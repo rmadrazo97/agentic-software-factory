@@ -4,8 +4,11 @@
 //
 // A row may `narrow`: v0.1 enforces the leaf only for some values (one runner, the `request`
 // and `session` lanes, GitHub repos, ...). v0.2 widens one row: the session lane's `maxOpenPRs`
-// is enforced (the review budget), no longer inert. Narrowing returns a refusal (rule
-// `unsupported-in-v0.1`), an inert notice, or null to keep the row's class.
+// is enforced (the review budget), no longer inert. v0.3 (plan-v0.3 §3.5, §10 item 5) enforces
+// `packs.core` (git and ref, against the lock), `factory.lock`, `packs.allow`, the core pack's
+// policies and the pack manifest: no `packs` leaf is inert. Narrowing returns a refusal (rule
+// `unsupported-in-v0.1`, kept for every rung so tools can match it), an inert notice, or null to
+// keep the row's class.
 //
 // The unclassified-leaf test (subset-table.test.ts) walks every schema and fails on a leaf with
 // no row, a row with no schema node, or a duplicate. Widening a later rung = changing rows here.
@@ -44,15 +47,14 @@ const SANDBOX =
   'the poc-vm sandbox delivers neither isolation nor egress control; an explicit sandbox block is refused (decision 55)';
 const NO_DOLLARS = 'no dollar count on route seat';
 const LOCAL_AGENT = 'v0.1 loads no local Agent file: lanes use the built-in core:implementer';
-const NO_PACK = 'v0.1 loads no pack: packs.core resolves to the built-in pack';
-const NO_LOCK = 'factory.lock is not read in v0.1: packs.core resolves to the built-in pack';
-const PACK_CORE =
-  'packs.core resolves to the built-in pack; its git and ref are not fetched and factory.lock is not read';
+const PACK_MANIFEST = 'loadPack reads pack.yaml first: v0.3 loads one pack, core';
+const LOCK = 'factory.lock pins packs.core: resolve checks it against factory.yaml; apply fetches that commit and hash';
 const LEVELS = 'a second level-holder; v0.1 has one owner (decision 47)';
 const AUTO_MERGE = 'v0.1 has no auto-merge tier; everything else gets approve-merge or full review';
 const NO_RAISE = 'no raise action exists in v0.1';
 const NO_CREDENTIALS = 'v0.1 runs get no credentials and no cross-app reads';
-const NO_PACK_TRUST = 'v0.1 fetches no pack, so there is no pack source to trust';
+const PACK_TRUST =
+  'the resolve layer refuses a packs.core URL outside packs.allow; local lines replace the official default, pack policies intersect';
 const NO_TOOLS = 'v0.1 registers no tools or MCP servers for runs';
 
 export const V01_TRIGGERS = ['request', 'session'] as const;
@@ -64,6 +66,9 @@ export const V01_REQUEST_LANE = 'development';
 export const V01_AGENT = 'core:implementer';
 export const V01_INTAKE = 'core:triage';
 export const V01_POLICY = 'local';
+/** v0.3: the one pack alias (core) and the manifest API a pack must require. */
+export const V03_PACK = 'core';
+export const V03_PACK_API = 'asf.dev/v1alpha1';
 
 export type LaneKind = 'request' | 'session' | 'other';
 
@@ -102,7 +107,12 @@ const policiesList = (v: SubsetValue): Narrowing => {
   const list = v.value as string[];
   for (const [i, ref] of list.entries()) {
     if (ref.includes(':')) {
-      return { refuse: `pack policy ${ref}: v0.1 applies no pack policy`, fix: 'Remove it.', at: [i] };
+      if (ref.startsWith(`${V03_PACK}:`)) continue; // a core pack policy: applied with the pack (v0.3)
+      return {
+        refuse: `pack policy ${ref}: v0.3 applies policies of the ${V03_PACK} pack only`,
+        fix: 'Remove it.',
+        at: [i],
+      };
     }
     if (ref !== V01_POLICY) {
       return {
@@ -197,9 +207,9 @@ const history = (v: SubsetValue): Narrowing =>
     : null;
 
 const packAlias = (v: SubsetValue): Narrowing =>
-  v.keys[0] === 'core'
+  v.keys[0] === V03_PACK
     ? null
-    : { refuse: `pack ${v.keys[0]}: v0.1 fetches no pack; only core, which is built in`, fix: 'Remove the pack.' };
+    : { refuse: `pack ${v.keys[0]}: v0.3 loads one pack, ${V03_PACK}`, fix: 'Remove the pack.' };
 
 const fixedValue = (what: string, expected: string) => {
   return (v: SubsetValue): Narrowing =>
@@ -236,25 +246,31 @@ function refusedAll(schema: string, leaves: readonly string[], reason: string): 
   ];
 }
 
-function inertAll(schema: string, leaves: readonly string[], reason: string): SubsetRow[] {
-  return [
-    { path: `${schema}:`, class: 'inert', reason },
-    ...leaves.map((l): SubsetRow => ({ path: `${schema}:${l}`, class: 'inert', reason })),
-  ];
-}
-
 export const SUBSET_TABLE: readonly SubsetRow[] = [
   // ---- factory.yaml ----
   { path: 'factory:apiVersion', class: 'enforced', reason: ENVELOPE },
   { path: 'factory:kind', class: 'enforced', reason: ENVELOPE },
   { path: 'factory:metadata.name', class: 'enforced', reason: ENVELOPE },
-  { path: 'factory:spec.packs.*', class: 'inert', reason: PACK_CORE, narrow: packAlias },
-  { path: 'factory:spec.packs.*.git', class: 'inert', reason: PACK_CORE },
-  { path: 'factory:spec.packs.*.ref', class: 'inert', reason: PACK_CORE },
+  {
+    path: 'factory:spec.packs.*',
+    class: 'enforced',
+    reason: 'packs.core: the pinned core pack (lock, packs.allow, commit and tree hash)',
+    narrow: packAlias,
+  },
+  {
+    path: 'factory:spec.packs.*.git',
+    class: 'enforced',
+    reason: 'the pack source: must pass packs.allow and equal the lock (resolve layer)',
+  },
+  {
+    path: 'factory:spec.packs.*.ref',
+    class: 'enforced',
+    reason: 'the pack tag or commit: must equal the lock (resolve layer); apply fetches the locked commit',
+  },
   {
     path: 'factory:spec.policies',
     class: 'enforced',
-    reason: 'exactly [local]: v0.1 reads .factory/policies/local.yaml',
+    reason: 'local (.factory/policies/local.yaml) and the core pack policies, combined by the table',
     narrow: policiesList,
   },
   ...runnerRows('factory:spec.runners.default', 'enforced'),
@@ -356,10 +372,12 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     reason: 'v0.1 checkouts carry no history, which meets none and aggregates',
     narrow: history,
   },
-  { path: 'policy:spec.packs', class: 'refused', reason: NO_PACK_TRUST },
-  { path: 'policy:spec.packs.allow', class: 'refused', reason: NO_PACK_TRUST },
+  { path: 'policy:spec.packs', class: 'enforced', reason: PACK_TRUST },
+  { path: 'policy:spec.packs.allow', class: 'enforced', reason: PACK_TRUST },
 
   // ---- agents/<name>.md, a pack's pack.yaml, factory.lock ----
+  // A pack's agents and skills are read by loadPack (pack/load.ts), not by these rows: local
+  // Agent files stay refused.
   ...refusedAll(
     'agent',
     [
@@ -374,8 +392,27 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     ],
     LOCAL_AGENT,
   ),
-  ...refusedAll('pack', ['apiVersion', 'kind', 'metadata.name', 'spec.description', 'spec.requires.api'], NO_PACK),
-  ...inertAll('lock', ['lockVersion', 'packs.*.git', 'packs.*.ref', 'packs.*.commit', 'packs.*.contentHash'], NO_LOCK),
+  { path: 'pack:', class: 'enforced', reason: PACK_MANIFEST },
+  { path: 'pack:apiVersion', class: 'enforced', reason: ENVELOPE },
+  { path: 'pack:kind', class: 'enforced', reason: ENVELOPE },
+  {
+    path: 'pack:metadata.name',
+    class: 'enforced',
+    reason: `the pack alias; v0.3 loads only ${V03_PACK}`,
+    narrow: fixedValue('metadata.name', V03_PACK),
+  },
+  { path: 'pack:spec.description', class: 'enforced', reason: 'one line, shown by factory install' },
+  {
+    path: 'pack:spec.requires.api',
+    class: 'enforced',
+    reason: 'the manifest API the pack is written for',
+    narrow: fixedValue('requires.api', V03_PACK_API),
+  },
+  { path: 'lock:', class: 'enforced', reason: LOCK },
+  { path: 'lock:lockVersion', class: 'enforced', reason: ENVELOPE },
+  ...(['git', 'ref', 'commit', 'contentHash'] as const).map(
+    (leaf): SubsetRow => ({ path: `lock:packs.*.${leaf}`, class: 'enforced', reason: LOCK }),
+  ),
 
   // ---- .factory/models.yaml (deployment config) ----
   {

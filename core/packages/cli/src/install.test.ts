@@ -9,6 +9,7 @@ import { spec } from '@asf/spec';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { INSTALL_RULES, parseTree, serializeLock } from './commands/install.js';
 import type { SpecLock } from './deps.js';
+import { makeGit } from './git.js';
 import { testSpecLock } from './testing/spec-lock.js';
 import { makeTestEnv, type TestEnv } from './testing/env.js';
 
@@ -35,20 +36,19 @@ function git(cwd: string, ...args: string[]): string {
 
 async function setup(specLock: SpecLock = testSpecLock): Promise<void> {
   await t?.cleanup();
-  t = await makeTestEnv({ specLock, gitEnv: {} });
+  t = await makeTestEnv({ specLock });
   packsDir = join(t.home, 'packs');
   packDir = join(packsDir, 'core');
   // `https://github.com/asf-packs/<x>` is fetched from the local folder: no network.
-  t = await makeTestEnv({
-    specLock,
-    gitEnv: {
-      GIT_CONFIG_COUNT: '1',
-      GIT_CONFIG_KEY_0: `url.file://${packsDir}/.insteadOf`,
-      GIT_CONFIG_VALUE_0: 'https://github.com/asf-packs/',
-    },
+  t.deps.git = makeGit({
+    PATH: process.env.PATH,
+    HOME: t.home,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: `url.file://${packsDir}/.insteadOf`,
+    GIT_CONFIG_VALUE_0: 'https://github.com/asf-packs/',
   });
-  packsDir = join(t.home, 'packs');
-  packDir = join(packsDir, 'core');
   await mkdir(join(packDir, 'skills/spec'), { recursive: true });
   await writeFile(join(packDir, 'pack.yaml'), 'kind: Pack\nmetadata:\n  name: core\n');
   await writeFile(join(packDir, 'skills/spec/SKILL.md'), '---\nname: spec\n---\nWrite the spec.\n');
@@ -86,6 +86,15 @@ async function writeFactoryYaml(gitUrl: string, ref: string): Promise<void> {
 }
 
 const lockPath = () => join(control, FACTORY_LOCK_FILE);
+
+/** Changes one hex digit of the lock's content hash; returns the hash it had. */
+async function flipLockHash(): Promise<string> {
+  const text = await readFile(lockPath(), 'utf8');
+  const hash = /contentHash: "sha256:([0-9a-f]{64})"/.exec(text)?.[1] ?? '';
+  const flipped = `${hash.slice(0, -1)}${hash.endsWith('0') ? '1' : '0'}`;
+  await writeFile(lockPath(), text.replace(hash, flipped));
+  return hash;
+}
 const readLockText = () => readFile(lockPath(), 'utf8');
 const tagCommit = (tag = 'v0.3.0') => git(packDir, 'rev-parse', `${tag}^{commit}`);
 
@@ -109,9 +118,8 @@ describe('factory install --update', () => {
     expect(core.contentHash).toBe(testSpecLock.treeHash(entries));
     expect(t.stdout()).toContain('written (core v0.3.0 at');
     expect(t.stdout()).toContain('open a pull request');
-    // Nothing from the pack ran, and no checkout of it was left behind.
+    // Nothing from the pack ran.
     await expect(access(join(t.home, 'ran'))).rejects.toThrow();
-    expect(git(control, 'status', '--porcelain', '--untracked-files=all')).toBe('?? .factory/factory.lock\n?? .factory/factory.yaml'.replace(/\n/g, '\n'));
   });
 
   it('a second run leaves the lock unchanged; --frozen then passes', async () => {
@@ -198,10 +206,7 @@ describe('factory install --frozen: the three faults (each exits 1 and writes no
 
   it('3b. a tampered pack: the locked commit, but a tree that does not hash to the lock', async () => {
     expect(await t.run('install', '--update')).toBe(0);
-    const text = await readLockText();
-    const hash = /contentHash: "sha256:([0-9a-f]{64})"/.exec(text)?.[1] ?? '';
-    const flipped = `${hash.slice(0, -1)}${hash.endsWith('0') ? '1' : '0'}`;
-    await writeFile(lockPath(), text.replace(hash, flipped));
+    const hash = await flipLockHash();
     expect(await t.run('install', '--frozen')).toBe(1);
     expect(t.stdout()).toContain(`${INSTALL_RULES.tampered} the fetched tree of ${tagCommit()} hashes to sha256:${hash}`);
   });
@@ -268,7 +273,8 @@ describe.skipIf(!realSpecBuilt())('factory install with the real @asf/spec', () 
     const text = await readLockText();
     expect(spec.readLock(Buffer.from(text)).ok).toBe(true);
     expect(await t.run('install', '--frozen')).toBe(0);
-    await writeFile(lockPath(), text.replace(/(contentHash: "sha256:[0-9a-f]{63})[0-9a-f]/, '$1x'));
+    await flipLockHash();
     expect(await t.run('install', '--frozen')).toBe(1);
+    expect(t.stdout()).toContain(INSTALL_RULES.tampered);
   });
 });

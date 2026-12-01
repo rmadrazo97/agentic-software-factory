@@ -15,7 +15,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 
-export type DoorRefusalCode = McpRefusal | McpFault | 'unknown';
+export type DoorRefusalCode = McpRefusal | McpFault | 'unknown-tool' | 'unknown';
 
 /** A tool call's outcome: the value, the door's refusal, or the action's `ApiError` body. */
 export type ToolCallResult =
