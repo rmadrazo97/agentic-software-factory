@@ -12,8 +12,14 @@ export interface StepInputSource {
    * the merge base of that head with the default branch.
    */
   forRunToken(tokenHash: string): Promise<Exclude<StepInput, SessionInput> | null>;
-  /** The item's accepted brief as a session input; null when the item has no accepted brief. */
-  forSession(key: string): Promise<SessionInput | null>;
+  /**
+   * The item's accepted brief as a session input; null when the item has no accepted brief, or
+   * has ended (`merged`, `failed`, `cancelled`: v0.1 review m6). One exception (v0.2 close-out,
+   * review M1): with `takeoverRunId` (a verified takeover token), a `failed` or `cancelled` item
+   * is served while that run is still its latest run and itself `failed` or `cancelled`; a
+   * takeover token is served nothing in any other case.
+   */
+  forSession(key: string, o?: { takeoverRunId?: string | null }): Promise<SessionInput | null>;
 }
 
 export interface McpDoorOptions {

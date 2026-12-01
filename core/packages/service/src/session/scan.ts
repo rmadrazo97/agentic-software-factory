@@ -75,6 +75,9 @@ export async function scanSessionDiff(
   head: string,
   deny: readonly string[],
 ): Promise<SessionScan> {
+  // Review m2: the App publishes the history, not only the net diff (invariant 9).
+  const history = await scanSessionHistory(gitDir, base, head, deny);
+  if (history !== null) return history;
   const changes = await diffTrees(gitDir, base, head);
   const unreadable = changes.filter((c) => c.path === null);
   if (unreadable.length > 0) return { ok: false, check: 'unreadable', paths: [] };
@@ -134,4 +137,58 @@ export async function scanSessionDiff(
   }
   if (hidden.any) return { ok: false, check: 'hidden-text', paths: hidden.list() };
   return { ok: true, changed: changed.length };
+}
+
+/** The most commits a hand-over publishes; a longer range refuses (`unreadable`): squash it first. */
+export const MAX_HANDOVER_COMMITS = 1000;
+/** Git's empty tree: what a root commit in the range is diffed against. */
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
+/** A forbidden path of §7 step 4 (no link resolution: links are judged at the head). */
+function forbiddenChange(c: TreeChange & { path: string }, deny: readonly string[]): boolean {
+  return (
+    c.oldMode === MODE_GITLINK ||
+    c.newMode === MODE_GITLINK ||
+    forbiddenClassFolded(c.path, deny) !== null ||
+    hasGitSegment(c.path)
+  );
+}
+
+/**
+ * Review m2: every commit in `base..head` against its parents, for §7 step 4's forbidden paths. A
+ * commit that adds a workflow and a later one that removes it leaves a clean net diff, but the App
+ * would still publish that history. A merge commit hits only on a path it changed against every
+ * parent (its own change); what a parent brought in is either scanned as its own commit in the
+ * range or already on the default branch. Null when the history is clean.
+ */
+async function scanSessionHistory(
+  gitDir: string,
+  base: string,
+  head: string,
+  deny: readonly string[],
+): Promise<SessionScan | null> {
+  const r = await git(['rev-list', '--parents', `--max-count=${MAX_HANDOVER_COMMITS + 1}`, `${base}..${head}`], {
+    gitDir,
+  });
+  const lines = r.stdout.split('\n').filter((l) => l !== '');
+  if (lines.length > MAX_HANDOVER_COMMITS) return { ok: false, check: 'unreadable', paths: [] };
+  const hits = new Hits();
+  for (const line of lines) {
+    const [commit, ...parents] = line.split(' ') as [string, ...string[]];
+    const sides = parents.length === 0 ? [EMPTY_TREE] : parents;
+    const perParent: Set<string>[] = [];
+    for (const parent of sides) {
+      const changes = await diffTrees(gitDir, parent, commit);
+      if (changes.some((c) => c.path === null)) return { ok: false, check: 'unreadable', paths: [] };
+      perParent.push(
+        new Set(
+          (changes as (TreeChange & { path: string })[]).filter((c) => forbiddenChange(c, deny)).map((c) => c.path),
+        ),
+      );
+    }
+    const [first, ...rest] = perParent;
+    const own = [...(first ?? [])].filter((p) => rest.every((set) => set.has(p)));
+    for (const p of own) hits.add(p);
+  }
+  return hits.any ? { ok: false, check: 'forbidden-path', paths: hits.list() } : null;
 }

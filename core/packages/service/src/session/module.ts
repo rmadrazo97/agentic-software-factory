@@ -4,14 +4,24 @@
 import type { Handover, Module, ServiceContext, SessionLane } from '../context.js';
 import { createHandover } from './handover.js';
 import { createSessionLane } from './lane.js';
-import { newSessionMemory, type SessionTickOptions, sessionTick } from './tick.js';
+import { DEFAULT_SESSION_POLL_MS, newSessionMemory, pollDue, type SessionTickOptions, sessionTick } from './tick.js';
 
+/**
+ * Review M3: the loop runs every 2 seconds; the session lane polls the forge only once per
+ * `pollMs` (default: the config's `sessionPollSeconds`, else 60 s), the first time at once.
+ */
 export function createSessionModule(opts: SessionTickOptions = {}): Module {
   const mem = newSessionMemory();
   return {
     name: 'session',
     register() {},
     async tick(ctx) {
+      const pollMs =
+        opts.pollMs ??
+        (ctx.config.sessionPollSeconds !== undefined ? ctx.config.sessionPollSeconds * 1000 : DEFAULT_SESSION_POLL_MS);
+      const now = ctx.clock.now().getTime();
+      if (!pollDue(mem, now, pollMs)) return;
+      mem.lastPollAt = now;
       await sessionTick(ctx, mem, opts);
     },
   };

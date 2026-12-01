@@ -16,7 +16,8 @@ import {
   TIER_REASONS,
   type TierReason,
 } from '@asf/api';
-import type { ServiceContext } from '../context.js';
+import type { LaneReads, ServiceContext } from '../context.js';
+import { laneReads } from '../session/lane.js';
 import { branchUrl, displayLine, prUrl, repoOf } from './common.js';
 import { briefCandidates, type LaneRows, laneRows, postedBriefs } from './lane-rows.js';
 import { readSessionRows } from './session-rows.js';
@@ -54,6 +55,9 @@ export async function handleNeedsYou(
   };
   const sessionLane: SessionLaneCount[] = [];
   let openSessionPrs = 0;
+  // Review M3: each repository's pull requests and branches are read once for the whole answer,
+  // and the rows and the lane snapshot are built from that one read.
+  const reads = laneReads(ctx.forge);
   const seen = new Set<string>();
   for (const [name, { repo }] of Object.entries(config?.apps ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
     const repoKey = `${repo.owner}/${repo.name}`.toLowerCase();
@@ -61,7 +65,7 @@ export async function handleNeedsYou(
     seen.add(repoKey);
     let read: Awaited<ReturnType<typeof readApp>>;
     try {
-      read = await readApp(ctx, name, repo);
+      read = await readApp(ctx, name, repo, reads);
     } catch {
       ctx.log.warn('intake.needs-you.forge-unavailable', { app: name });
       unavailable = true;
@@ -87,11 +91,11 @@ export async function handleNeedsYou(
   };
 }
 
-/** One app's forge rows and lane snapshot. Throws when either cannot be read. */
-async function readApp(ctx: ServiceContext, name: string, repo: Repo) {
+/** One app's forge rows and lane snapshot, from one shared read. Throws when either cannot be read. */
+async function readApp(ctx: ServiceContext, name: string, repo: Repo, reads: LaneReads) {
   const [rows, snapshot] = await Promise.all([
-    readSessionRows(ctx.forge, name, repo, ctx.config.owner.id),
-    ctx.sessionLane.snapshot(name),
+    readSessionRows(ctx.forge, name, repo, ctx.config.owner.id, reads),
+    ctx.sessionLane.snapshot(name, reads),
   ]);
   return { rows, snapshot };
 }

@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import type { BranchRules, Forge, ForgeCheckStatus, Pr, Repo, Review } from '@asf/seams';
 import { ForgeError, git, revParse } from '@asf/seams';
 import { AppAuth, type Kit, makeKit, type TokenClass } from './auth.js';
+import { ConditionalCache, type ConditionalStats } from './conditional.js';
 import { call, githubMessage, statusOf, toForgeError } from './errors.js';
 import { GitTransport } from './git-transport.js';
 import {
@@ -25,6 +26,36 @@ import { type GitHubForgeOptions, type ResolvedOptions, resolveOptions } from '.
 export const TEXT_LIMITS = { title: 256, body: 65536, statusDescription: 140, commitTitle: 250 } as const;
 /** At most this many pages (100 each) of activity are read to find who pushed a branch. */
 const ACTIVITY_PAGES = 3;
+/**
+ * Review M3: a pull request listed with the same `updated_at`, head and base as when it was last
+ * read in full is reused for at most this long; then it is read again (its `mergeable` can change
+ * when the base moves, which `updated_at` does not show).
+ */
+export const PR_REUSE_MAX_MS = 10 * 60 * 1000;
+/** Most pull requests, commit authors and merge bases remembered (each map). */
+const MEMO_MAX = 4000;
+
+/** A bounded memo: the oldest entry goes first. */
+function memoSet<K, V>(m: Map<K, V>, k: K, v: V): void {
+  m.delete(k);
+  m.set(k, v);
+  while (m.size > MEMO_MAX) {
+    const oldest = m.keys().next().value;
+    if (oldest === undefined) break;
+    m.delete(oldest);
+  }
+}
+
+function repoKeyOf(r: Repo): string {
+  return `${r.owner}/${r.name}`.toLowerCase();
+}
+
+interface ListedPull {
+  number: number;
+  updated_at?: string | null;
+  head: { sha: string };
+  base: { sha: string };
+}
 
 function cut(s: string, n: number): string {
   return s.length <= n ? s : s.slice(0, n);
@@ -38,6 +69,19 @@ export class GitHubForge implements Forge {
   private readonly transport: GitTransport;
   private readonly userKit: Kit;
   private readonly locks = new Map<string, Promise<unknown>>();
+  /** Review M3: polled reads are conditional (ETag); unchanged answers cost no rate limit. */
+  private readonly conditional = new ConditionalCache();
+  /** Review M3: pull requests read in full, by `<repo>#<number>`, reused while unchanged. */
+  private readonly pulls = new Map<string, { updatedAt: string; headSha: string; baseSha: string; pr: Pr; at: number }>();
+  /** A commit's author never changes: `<repo>@<sha>` → GitHub user ID (null: none). */
+  private readonly commitAuthors = new Map<string, number | null>();
+  /** The merge base of two commits never changes: `<repo>@<base>...<head>` → SHA. */
+  private readonly mergeBases = new Map<string, string>();
+
+  /** Review M3: polled reads answered fresh (rate limit used) and not modified (free). */
+  get readStats(): Readonly<ConditionalStats> {
+    return this.conditional.stats;
+  }
 
   constructor(options: GitHubForgeOptions) {
     this.o = resolveOptions(options);
@@ -215,37 +259,79 @@ export class GitHubForge implements Forge {
 
   async getPR(r: Repo, n: number): Promise<Pr> {
     const kit = this.kit(r);
-    const { data: pull } = await call('GET pull request', () =>
-      kit.rest.pulls.get({ owner: r.owner, repo: r.name, pull_number: n }),
+    const c = this.conditional;
+    const base = { owner: r.owner, repo: r.name };
+    const pull = await c.one<Parameters<typeof mapPull>[0] & ListedPull>(
+      kit,
+      'GET pull request',
+      'GET /repos/{owner}/{repo}/pulls/{pull_number}',
+      { ...base, pull_number: n },
     );
-    const files = await call('GET pull request files', () =>
-      kit.paginate(kit.rest.pulls.listFiles, { owner: r.owner, repo: r.name, pull_number: n, per_page: 100 }),
+    const files = await c.list<Parameters<typeof mapPull>[1][number]>(
+      kit,
+      'GET pull request files',
+      'GET /repos/{owner}/{repo}/pulls/{pull_number}/files',
+      { ...base, pull_number: n, per_page: 100 },
     );
-    const { data: cmp } = await call('GET compare', () =>
-      kit.rest.repos.compareCommitsWithBasehead({
-        owner: r.owner,
-        repo: r.name,
-        basehead: `${pull.base.sha}...${pull.head.sha}`,
-        per_page: 1,
-      }),
-    );
-    return mapPull(pull, files, cmp.merge_base_commit.sha);
+    const basehead = `${pull.base.sha}...${pull.head.sha}`;
+    const memo = `${repoKeyOf(r)}@${basehead}`;
+    let mergeBase = this.mergeBases.get(memo);
+    if (mergeBase === undefined) {
+      const { data: cmp } = await call('GET compare', () =>
+        kit.rest.repos.compareCommitsWithBasehead({ ...base, basehead, per_page: 1 }),
+      );
+      mergeBase = cmp.merge_base_commit.sha;
+      memoSet(this.mergeBases, memo, mergeBase);
+    }
+    return mapPull(pull, files, mergeBase);
   }
 
+  /**
+   * Review M3: the list is one conditional request (free when nothing changed); a pull request
+   * is read in full again only when its `updated_at`, head or base changed, or its last full read
+   * is older than `PR_REUSE_MAX_MS`.
+   */
   async listOpenPRs(r: Repo): Promise<Pr[]> {
     const kit = this.kit(r);
-    const pulls = await call('GET pull requests', () =>
-      kit.paginate(kit.rest.pulls.list, { owner: r.owner, repo: r.name, state: 'open', per_page: 100 }),
-    );
+    const pulls = await this.conditional.list<ListedPull>(kit, 'GET pull requests', 'GET /repos/{owner}/{repo}/pulls', {
+      owner: r.owner,
+      repo: r.name,
+      state: 'open',
+      per_page: 100,
+    });
     const out: Pr[] = [];
-    for (const p of pulls) out.push(await this.getPR(r, p.number));
+    const now = Date.now();
+    for (const p of pulls) {
+      const k = `${repoKeyOf(r)}#${p.number}`;
+      const known = this.pulls.get(k);
+      const updatedAt = typeof p.updated_at === 'string' ? p.updated_at : null;
+      if (
+        known !== undefined &&
+        updatedAt !== null &&
+        known.updatedAt === updatedAt &&
+        known.headSha === p.head.sha &&
+        known.baseSha === p.base.sha &&
+        now - known.at < PR_REUSE_MAX_MS
+      ) {
+        out.push(known.pr);
+        continue;
+      }
+      const pr = await this.getPR(r, p.number);
+      if (updatedAt !== null && pr.headSha === p.head.sha) {
+        memoSet(this.pulls, k, { updatedAt, headSha: p.head.sha, baseSha: p.base.sha, pr, at: now });
+      }
+      out.push(pr);
+    }
     return out;
   }
 
   async listBranches(r: Repo): Promise<{ name: string; sha: string; authorId: number | null }[]> {
     const kit = this.kit(r);
-    const branches = await call('GET branches', () =>
-      kit.paginate(kit.rest.repos.listBranches, { owner: r.owner, repo: r.name, per_page: 100 }),
+    const branches = await this.conditional.list<{ name: string; commit: { sha: string } }>(
+      kit,
+      'GET branches',
+      'GET /repos/{owner}/{repo}/branches',
+      { owner: r.owner, repo: r.name, per_page: 100 },
     );
     const pushers = await this.pushers(r);
     const out: { name: string; sha: string; authorId: number | null }[] = [];
@@ -267,19 +353,22 @@ export class GitHubForge implements Forge {
     const kit = this.kit(r);
     const out = new Map<string, number>();
     try {
-      let page = 0;
-      for await (const res of kit.paginate.iterator(kit.rest.repos.listActivities, {
-        owner: r.owner,
-        repo: r.name,
-        per_page: 100,
-        direction: 'desc',
-      })) {
-        for (const a of res.data) {
-          if (a.activity_type === 'branch_deletion' || !a.actor) continue;
-          const k = `${a.ref} ${a.after}`;
-          if (!out.has(k)) out.set(k, a.actor.id);
-        }
-        if (++page >= ACTIVITY_PAGES) break;
+      const activity = await this.conditional.list<{
+        activity_type: string;
+        ref: string;
+        after: string;
+        actor: { id: number } | null;
+      }>(
+        kit,
+        'GET activity',
+        'GET /repos/{owner}/{repo}/activity',
+        { owner: r.owner, repo: r.name, per_page: 100, direction: 'desc' },
+        { maxPages: ACTIVITY_PAGES, rawErrors: true },
+      );
+      for (const a of activity) {
+        if (a.activity_type === 'branch_deletion' || !a.actor) continue;
+        const k = `${a.ref} ${a.after}`;
+        if (!out.has(k)) out.set(k, a.actor.id);
       }
     } catch (e) {
       const s = statusOf(e);
@@ -288,12 +377,17 @@ export class GitHubForge implements Forge {
     return out;
   }
 
+  /** A commit's author, remembered: it never changes (review M3). */
   private async commitAuthor(r: Repo, sha: string): Promise<number | null> {
+    const memo = `${repoKeyOf(r)}@${sha}`;
+    if (this.commitAuthors.has(memo)) return this.commitAuthors.get(memo) ?? null;
     const kit = this.kit(r);
     const { data } = await call('GET commit', () =>
       kit.rest.repos.getCommit({ owner: r.owner, repo: r.name, ref: sha }),
     );
-    return data.author && typeof data.author.id === 'number' ? data.author.id : null;
+    const id = data.author && typeof data.author.id === 'number' ? data.author.id : null;
+    memoSet(this.commitAuthors, memo, id);
+    return id;
   }
 
   // ---- checks and statuses ----
@@ -301,17 +395,19 @@ export class GitHubForge implements Forge {
   async checks(r: Repo, sha: string): Promise<{ name: string; status: ForgeCheckStatus }[]> {
     if (!isSha(sha)) throw new ForgeError('not-found', 'not a commit SHA');
     const kit = this.kit(r);
-    const runs = await call('GET check runs', () =>
-      kit.paginate(kit.rest.checks.listForRef, {
-        owner: r.owner,
-        repo: r.name,
-        ref: sha,
-        filter: 'latest',
-        per_page: 100,
-      }),
+    // Review M3: both conditional; an unchanged head costs no rate limit.
+    const runs = await this.conditional.list<{ id: number; name: string; status: string; conclusion: string | null }>(
+      kit,
+      'GET check runs',
+      'GET /repos/{owner}/{repo}/commits/{ref}/check-runs',
+      { owner: r.owner, repo: r.name, ref: sha, filter: 'latest', per_page: 100 },
+      { items: (d) => ((d as { check_runs?: unknown }).check_runs as never[]) ?? [] },
     );
-    const statuses = await call('GET statuses', () =>
-      kit.paginate(kit.rest.repos.listCommitStatusesForRef, { owner: r.owner, repo: r.name, ref: sha, per_page: 100 }),
+    const statuses = await this.conditional.list<{ id: number; context: string; state: string }>(
+      kit,
+      'GET statuses',
+      'GET /repos/{owner}/{repo}/commits/{ref}/statuses',
+      { owner: r.owner, repo: r.name, ref: sha, per_page: 100 },
     );
     const latest = new Map<string, StatusLike>();
     for (const s of statuses) {

@@ -87,6 +87,7 @@ export function checkItem(key: string, s: ItemStatus): void {
 }
 
 interface SessionCount {
+  /** Ready session pull requests in the item's app's lane (held or waiting); drafts are not counted. */
   open: number;
   /** Ready session pull requests of the item's app waiting for a review slot; null: unknown. */
   waiting: number | null;
@@ -98,7 +99,13 @@ async function sessionCount(deps: StartDeps, app: string): Promise<SessionCount 
     const n = await deps.api.needsYou({});
     if (n.forgeUnavailable) return null;
     const lane = n.sessionLane?.find((l) => l.app === app);
-    return { open: n.openSessionPrs, waiting: lane?.waiting ?? null, max: lane?.max ?? null };
+    // Review nit: `openSessionPrs` counts drafts and every app; the lane counts only ready pull
+    // requests of this app. It is used only when the service sends no lane.
+    return {
+      open: lane ? lane.held + lane.waiting : n.openSessionPrs,
+      waiting: lane?.waiting ?? null,
+      max: lane?.max ?? null,
+    };
   } catch {
     return null;
   }
@@ -190,8 +197,26 @@ async function run(opts: StartOptions, deps: StartDeps): Promise<StartOutcome> {
   out('An apiKeyHelper setting also outranks your login: check /status in the session.');
   out('The brief arrives from the factory MCP tool get_step_input; it is in no prompt, argument or file.');
 
+  const takeover = wt.from === 'takeover';
+  if (takeover) {
+    out('Project settings (.claude/settings*.json) are not loaded in this session (--setting-sources user):');
+    out('  their hooks, status line and helpers would run files this run wrote. Read the diff before you load them.');
+  } else if (item.item.state === 'failed' || item.item.state === 'cancelled') {
+    // v0.2 close-out (review M1): only a takeover's session token reads an ended item's brief.
+    out(`${key} is ${item.item.state}: the factory serves its brief only to the session that took its run over.`);
+  }
+
   const now = deps.now();
-  const token = deriveSessionToken({ apiToken: deps.apiToken, key, now, expiresAt: new Date(now.getTime() + ttl) });
+  // Review M1 (owner call): after a passed takeover check, the token names the run taken over;
+  // the service serves it the ended item's brief until a new run starts or the item merges.
+  const takeoverRunId = takeover && run ? run.id.toLowerCase() : undefined;
+  const token = deriveSessionToken({
+    apiToken: deps.apiToken,
+    key,
+    now,
+    expiresAt: new Date(now.getTime() + ttl),
+    ...(takeoverRunId ? { takeoverRunId } : {}),
+  });
   const files = writeSessionFiles({
     ...(deps.tmpDir ? { tmpDir: deps.tmpDir } : {}),
     mcpUrl,
@@ -201,7 +226,7 @@ async function run(opts: StartOptions, deps: StartDeps): Promise<StartOutcome> {
   try {
     const r = await runInteractive({
       binary,
-      args: claudeArgs({ mcpConfig: files.mcpConfig, kit: files.kit }),
+      args: claudeArgs({ mcpConfig: files.mcpConfig, kit: files.kit, takeover }),
       cwd: wt.path,
       env,
     });

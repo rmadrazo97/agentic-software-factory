@@ -68,7 +68,15 @@ class FakeSource implements StepInputSource {
     return s?.running ? (s.input as Exclude<StepInput, SessionInput>) : null;
   }
 
-  async forSession(key: string): Promise<SessionInput | null> {
+  /** What each `forSession` call was asked: the key and the takeover run, if any. */
+  readonly sessionCalls: { key: string; takeoverRunId: string | null }[] = [];
+  /** Takeover runs the fake treats as still open, per key (review M1). */
+  readonly takeovers = new Map<string, string>();
+
+  async forSession(key: string, o?: { takeoverRunId?: string | null }): Promise<SessionInput | null> {
+    const takeoverRunId = o?.takeoverRunId ?? null;
+    this.sessionCalls.push({ key, takeoverRunId });
+    if (takeoverRunId !== null && this.takeovers.get(key) !== takeoverRunId) return null;
     return (this.briefs.get(key) as SessionInput | undefined) ?? null;
   }
 }
@@ -128,6 +136,26 @@ describe('the reference MCP client reads each input kind', () => {
 
   it('session: factory start reads the accepted brief with a session token', async () => {
     expect(await read(sessionToken('ASF-1'))).toEqual({ ok: true, input: sessionInput });
+  });
+
+  it('review M1: a takeover token reaches the source with its run; a token for another run reads no brief', async () => {
+    const run = '0f1e2d3c-4b5a-4968-8776-655443322110';
+    source.takeovers.set('ASF-1', run);
+    const token = (r: string) =>
+      deriveSessionToken({
+        apiToken: API_TOKEN,
+        key: 'ASF-1',
+        expiresAt: new Date(now.getTime() + 60_000),
+        now,
+        takeoverRunId: r,
+      });
+    expect(await read(token(run))).toEqual({ ok: true, input: sessionInput });
+    expect(source.sessionCalls.at(-1)).toEqual({ key: 'ASF-1', takeoverRunId: run });
+    expect(await read(token('11111111-2222-4333-8444-555555555555'))).toEqual({ ok: false, refusal: 'no-brief' });
+    // A plain token is asked about as plain: the source decides its own (stricter) rule.
+    await read(sessionToken('ASF-1'));
+    expect(source.sessionCalls.at(-1)).toEqual({ key: 'ASF-1', takeoverRunId: null });
+    source.takeovers.delete('ASF-1');
   });
 
   it('a verify diff near the cap arrives whole', async () => {

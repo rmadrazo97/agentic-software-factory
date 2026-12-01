@@ -139,7 +139,7 @@ async function itemRow(
  * v0.2: where the run's `app_commit` came from, read from its `run.created` row; `base` when the
  * row predates v0.2 (no `startFrom`) or is not found.
  */
-async function runStartFrom(ctx: ServiceContext, run: Run): Promise<RunStartFrom> {
+export async function runStartFrom(ctx: Pick<ServiceContext, 'store'>, run: Pick<Run, 'id'>): Promise<RunStartFrom> {
   // `run.created` is the run's first row.
   for (const e of await ctx.store.listLog({ runId: run.id, limit: 5 })) {
     if (e.event === 'run.created') return e.data.startFrom === 'session-head' ? 'session-head' : 'base';

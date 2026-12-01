@@ -185,7 +185,13 @@ export class StubReviewer implements Reviewer {
   readonly calls: { workItemId: string; pr: Pr; briefId: string }[] = [];
   /** What each call's `stillWanted` answered after the step (true when the caller gave none). */
   readonly stillWanted: boolean[] = [];
-  next: (Partial<ReviewHeadResult> & { throws?: Error; noStep?: boolean; during?: () => Promise<void> })[] = [];
+  next: (Partial<ReviewHeadResult> & {
+    throws?: Error;
+    noStep?: boolean;
+    during?: () => Promise<void>;
+    /** Runs after the comment and `onPosted` (review m7: a crash right after posting). */
+    afterPost?: () => Promise<void>;
+  })[] = [];
   constructor(
     private readonly store: MemoryStore,
     private readonly forge: FakeForge,
@@ -197,22 +203,25 @@ export class StubReviewer implements Reviewer {
     pr: Pr;
     briefId: string;
     stillWanted?: () => Promise<boolean>;
+    onPosted?: (verdict: 'pass' | 'concerns' | 'fail') => Promise<void>;
   }) {
     this.calls.push({ workItemId: i.workItemId, pr: i.pr, briefId: i.briefId });
     const s = this.next.shift() ?? {};
     if (!s.noStep) this.store.startSessionStep(i.workItemId, i.pr.headSha);
     await s.during?.();
     if (s.throws) throw s.throws;
+    if (s.noStep) return { posted: false, statusSet: null, verdict: null, ...(s.reason ? { reason: s.reason } : {}) };
     // As V2-5's Reviewer: the caller's check just before posting; false posts nothing.
     const wanted = i.stillWanted ? await i.stillWanted() : true;
     this.stillWanted.push(wanted);
     const posted = wanted && (s.posted ?? true);
-    if (posted) await this.forge.comment(i.repo, i.pr.number, `review brief for ${i.pr.headSha}`);
-    return {
-      posted,
-      statusSet: s.statusSet ?? (posted ? 'success' : null),
-      verdict: s.verdict !== undefined ? s.verdict : posted ? 'pass' : null,
-    } satisfies ReviewHeadResult;
+    const verdict = s.verdict !== undefined ? s.verdict : posted ? 'pass' : null;
+    if (posted) {
+      await this.forge.comment(i.repo, i.pr.number, `review brief for ${i.pr.headSha}`);
+      if (verdict !== null) await i.onPosted?.(verdict);
+      await s.afterPost?.();
+    }
+    return { posted, statusSet: s.statusSet ?? (posted ? 'success' : null), verdict } satisfies ReviewHeadResult;
   }
 }
 
@@ -241,15 +250,15 @@ export class StubGates implements Gates {
 }
 
 export class RecordingLog implements ServiceLogger {
-  readonly lines: { level: string; event: string }[] = [];
-  info(event: string): void {
-    this.lines.push({ level: 'info', event });
+  readonly lines: { level: string; event: string; fields?: Record<string, unknown> }[] = [];
+  info(event: string, fields?: Record<string, unknown>): void {
+    this.lines.push({ level: 'info', event, ...(fields ? { fields } : {}) });
   }
-  warn(event: string): void {
-    this.lines.push({ level: 'warn', event });
+  warn(event: string, fields?: Record<string, unknown>): void {
+    this.lines.push({ level: 'warn', event, ...(fields ? { fields } : {}) });
   }
-  error(event: string): void {
-    this.lines.push({ level: 'error', event });
+  error(event: string, fields?: Record<string, unknown>): void {
+    this.lines.push({ level: 'error', event, ...(fields ? { fields } : {}) });
   }
 }
 

@@ -13,7 +13,13 @@
 // when a method runs.
 import { type EffectiveConfig, type Repo, ShaSchema, sessionKeyOfBranch } from '@asf/api';
 import { git, type Pr } from '@asf/seams';
-import { type Reviewer, type ReviewHeadResult, SESSION_VERIFY_OVERLAY, type ServiceContext } from '../context.js';
+import {
+  type NotReviewedReason,
+  type Reviewer,
+  type ReviewHeadResult,
+  SESSION_VERIFY_OVERLAY,
+  type ServiceContext,
+} from '../context.js';
 import { ciChecks, ciState } from './rules.js';
 import { errorName } from './steps.js';
 import { type HeadReview, NOT_REVIEWED, parseReview, postReview, runVerifyStep, startVerify } from './verify.js';
@@ -25,6 +31,12 @@ export interface ReviewHeadInput {
   pr: Pr;
   briefId: string;
   stillWanted?: () => Promise<boolean>;
+  onPosted?: (verdict: 'pass' | 'concerns' | 'fail') => Promise<void>;
+}
+
+/** Review M2: no step, and why. */
+function notReviewed(reason: NotReviewedReason): ReviewHeadResult {
+  return { ...NOT_REVIEWED, reason };
 }
 
 export function createReviewer(ctx: ServiceContext): Reviewer {
@@ -37,7 +49,7 @@ export function createReviewer(ctx: ServiceContext): Reviewer {
       } catch (err) {
         // Unreadable facts: nothing more is posted (fail closed, invariant 16).
         ctx.log.warn('review.head_failed', { runId: i.runId ?? null, prNumber: i.pr.number, error: errorName(err) });
-        return NOT_REVIEWED;
+        return notReviewed('unreadable');
       }
     },
   };
@@ -77,65 +89,84 @@ async function reviewRunHead(ctx: ServiceContext, i: ReviewHeadInput & { runId: 
 
 /** A slotted session pull request (plan-v0.2 §3.3). */
 async function reviewSessionHead(ctx: ServiceContext, i: ReviewHeadInput): Promise<ReviewHeadResult> {
-  const head = await sessionFacts(ctx, i);
-  if (!head) return NOT_REVIEWED;
+  const facts = await sessionFacts(ctx, i);
+  if ('reason' in facts) {
+    ctx.log.info('review.session_not_ready', { prNumber: i.pr.number, reason: facts.reason });
+    return notReviewed(facts.reason);
+  }
+  const head = facts.head;
   const { outcome, truncated } = await runVerifyStep(ctx, head);
   if (outcome.kind !== 'ran') {
     if (outcome.kind === 'refused') {
       ctx.log.warn('review.session_refused', { prNumber: i.pr.number, reason: outcome.reason });
     }
-    return NOT_REVIEWED;
+    return notReviewed(outcome.kind === 'paused' ? 'paused' : 'refused');
   }
   const { result } = outcome;
   if (result.killed || result.timedOut) return NOT_REVIEWED;
   const review = parseReview(result);
   if (!review) return NOT_REVIEWED;
   // The head moved or the slot was lost during the step: nothing is posted for the old head.
-  // The caller's own check (the session tick's slot read) is asked as well as ours.
-  if (!(await stillSlotted(ctx, head)) || !(await callerStillWants(i))) {
+  // The caller's own check (the session tick's slot read) is asked as well as ours; ours reads
+  // the lane only when the caller has no check of its own (review M3: one lane read, not two).
+  const wanted = async (): Promise<boolean> =>
+    (await stillSlotted(ctx, head, i.stillWanted === undefined)) && (await callerStillWants(i));
+  if (!(await wanted())) {
     ctx.log.info('review.session_head_gone', { prNumber: i.pr.number });
     return NOT_REVIEWED;
   }
-  const { statusSet, posted } = await postReview(ctx, head, review, truncated);
+  // Review nit: asked again right before the comment, after the status and the tier.
+  const { statusSet, posted } = await postReview(ctx, head, review, truncated, wanted);
+  if (posted && i.onPosted) {
+    // Review m7: recorded at once; a failure here is logged, and the caller records it instead.
+    await i.onPosted(review.verdict).catch((err: unknown) =>
+      ctx.log.warn('review.session_record_failed', { prNumber: i.pr.number, error: errorName(err) }),
+    );
+  }
   return { posted, statusSet, verdict: posted ? review.verdict : null };
 }
 
 /**
- * Everything a session review reads before its step, or null when any of it is missing or does
- * not hold: an applied config naming the repo's app, the item and its accepted brief, an open,
- * ready pull request on `session/<the item's key>`, finished checks and a merge base.
+ * Everything a session review reads before its step, or why not (review M2): an applied config
+ * naming the repo's app, the item and its accepted brief, an open, ready pull request on
+ * `session/<the item's key>`, finished checks and a merge base.
  */
-async function sessionFacts(ctx: ServiceContext, i: ReviewHeadInput): Promise<HeadReview | null> {
+async function sessionFacts(
+  ctx: ServiceContext,
+  i: ReviewHeadInput,
+): Promise<{ head: HeadReview } | { reason: NotReviewedReason }> {
   const { pr, repo } = i;
-  if (pr.state !== 'open' || pr.draft || !ShaSchema.safeParse(pr.headSha).success) return null;
+  if (pr.state !== 'open' || pr.draft || !ShaSchema.safeParse(pr.headSha).success) return { reason: 'not-ready' };
   const config = ctx.factory.current();
-  if (!config) return null;
+  if (!config) return { reason: 'no-config' };
   const app = appOfRepo(config, repo);
-  if (!app) return null;
+  if (!app) return { reason: 'app-ambiguous' };
   const item = await ctx.store.getWorkItem(i.workItemId);
-  if (!item || item.app !== app || sessionKeyOfBranch(pr.headRef) !== item.key) return null;
+  if (!item || item.app !== app || sessionKeyOfBranch(pr.headRef) !== item.key) return { reason: 'no-item' };
   // §3.3: the item's accepted brief, or no step.
   const brief = await ctx.store.getBrief(i.briefId);
-  if (!brief || brief.workItemId !== item.id || brief.status !== 'accepted') return null;
+  if (!brief || brief.workItemId !== item.id || brief.status !== 'accepted') return { reason: 'no-accepted-brief' };
   // The tick starts a review only once checks finished; a head whose checks are running again is
   // left for the next tick rather than reviewed as red.
   const checks = ciChecks(await ctx.forge.checks(repo, pr.headSha));
-  if (ciState(checks).kind === 'pending') return null;
+  if (ciState(checks).kind === 'pending') return { reason: 'checks-pending' };
   const baseSha = await mergeBase(ctx, repo, pr.headSha);
-  if (!baseSha) return null;
+  if (!baseSha) return { reason: 'no-merge-base' };
   return {
-    key: item.key,
-    workItemId: item.id,
-    app,
-    runId: null,
-    repo,
-    pr,
-    config,
-    checks,
-    baseSha,
-    brief: brief.body,
-    budgetMs: config.runner.timeoutMinutes * 60_000,
-    overlayProtected: SESSION_VERIFY_OVERLAY,
+    head: {
+      key: item.key,
+      workItemId: item.id,
+      app,
+      runId: null,
+      repo,
+      pr,
+      config,
+      checks,
+      baseSha,
+      brief: brief.body,
+      budgetMs: config.runner.timeoutMinutes * 60_000,
+      overlayProtected: SESSION_VERIFY_OVERLAY,
+    },
   };
 }
 
@@ -160,11 +191,12 @@ async function callerStillWants(i: ReviewHeadInput): Promise<boolean> {
   }
 }
 
-/** The pull request is still open and ready at the reviewed head, and still holds a slot. */
-async function stillSlotted(ctx: ServiceContext, h: HeadReview): Promise<boolean> {
+/** The pull request is still open and ready at the reviewed head, and (`readLane`) still holds a slot. */
+async function stillSlotted(ctx: ServiceContext, h: HeadReview, readLane: boolean): Promise<boolean> {
   try {
     const now = await ctx.forge.getPR(h.repo, h.pr.number);
     if (now.state !== 'open' || now.draft || now.headSha !== h.pr.headSha) return false;
+    if (!readLane) return true;
     const lane = await ctx.sessionLane.snapshot(h.app);
     return lane.prs.some((p) => p.pr.number === h.pr.number && p.pr.headSha === h.pr.headSha && p.slot === 'held');
   } catch {

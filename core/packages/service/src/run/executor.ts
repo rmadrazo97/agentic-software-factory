@@ -40,6 +40,7 @@ import {
   StepPaused,
 } from '../context.js';
 import { runnerModelId, stepMaxTurns } from './limits.js';
+import { runStartFrom } from './status.js';
 import type { LiveEntry, LiveSteps } from './live.js';
 import type { StepInputs } from './step-inputs.js';
 
@@ -306,15 +307,18 @@ export class Executor implements StepExecutor {
    * run's `app_commit`. A run-less verify step (v0.2 §3.3) has no run: the protected head (the
    * default branch head), read on its own, never the step's own checkout, which would always
    * match. If the head moved between the overlay and this read, preflight refuses: fail closed.
+   * Review m1: a handed-over run (`run.created.startFrom` `session-head`) has the person's session
+   * head as its `app_commit`, so it compares with the protected head too (§3.5 step 3: a session
+   * head behind a `.claude/**` or `.mcp.json` change on the default branch fails with `preflight`).
    */
   private async protectedEntries(
     i: RunStepRequest,
-    run: { appCommit: string } | null,
+    run: { id: string; appCommit: string } | null,
     entries: TarEntry[] | null,
     config: EffectiveConfig,
   ): Promise<TarEntry[] | null> {
     if (!i.checkout) return entries;
-    if (run) {
+    if (run && (await runStartFrom(this.ctx(), run)) !== 'session-head') {
       return i.checkout.commit === run.appCommit
         ? entries
         : this.checkoutEntries({ repo: i.checkout.repo, commit: run.appCommit }, config);

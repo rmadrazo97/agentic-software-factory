@@ -17,13 +17,20 @@ const GIT_LOCATION_ENV = [
 
 const SAFE_ARGS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
 
+/**
+ * The most output one git call may return (review m5). `ls-tree -r -z` of a repository with about
+ * a million paths fits; a larger one still fails closed (`git-failed`), never passes unchecked.
+ */
+export const MAX_GIT_OUTPUT = 256 * 1024 * 1024;
+
 export interface GitResult {
   code: number;
   stdout: string;
   stderr: string;
 }
 
-export type Git = (cwd: string, args: readonly string[]) => Promise<GitResult>;
+/** `extraEnv` adds variables for this one call (e.g. `GIT_LFS_SKIP_SMUDGE` for a takeover checkout). */
+export type Git = (cwd: string, args: readonly string[], extraEnv?: Readonly<Record<string, string>>) => Promise<GitResult>;
 
 export function makeGit(hostEnv: Readonly<Record<string, string | undefined>>): Git {
   const env: Record<string, string> = {};
@@ -31,12 +38,13 @@ export function makeGit(hostEnv: Readonly<Record<string, string | undefined>>): 
     if (v !== undefined && !GIT_LOCATION_ENV.includes(k)) env[k] = v;
   }
   env.GIT_TERMINAL_PROMPT = '0';
-  return (cwd, args) =>
+  return (cwd, args, extraEnv) =>
     new Promise((resolve) => {
       execFile(
         'git',
         [...SAFE_ARGS, ...args],
-        { cwd, env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 },
+        // Review m5: `ls-tree -r` and `diff --raw` of a large repository run to tens of MiB.
+        { cwd, env: extraEnv ? { ...env, ...extraEnv } : env, encoding: 'utf8', maxBuffer: MAX_GIT_OUTPUT },
         (err, stdout, stderr) => {
           const code = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
           resolve({ code, stdout, stderr });
@@ -46,8 +54,14 @@ export function makeGit(hostEnv: Readonly<Record<string, string | undefined>>): 
 }
 
 /** Runs git and returns trimmed stdout, or throws `git-failed` with git's first error line. */
-export async function gitOk(git: Git, cwd: string, args: readonly string[], what: string): Promise<string> {
-  const r = await git(cwd, args);
+export async function gitOk(
+  git: Git,
+  cwd: string,
+  args: readonly string[],
+  what: string,
+  extraEnv?: Readonly<Record<string, string>>,
+): Promise<string> {
+  const r = await git(cwd, args, extraEnv);
   if (r.code !== 0) {
     const line = r.stderr.split('\n').find((l) => l.trim() !== '') ?? `exit ${r.code}`;
     throw new StartRefused('git-failed', `${what} failed: ${line.trim()}`);

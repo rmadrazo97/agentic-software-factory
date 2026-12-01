@@ -127,6 +127,11 @@ export async function postReview(
   h: HeadReview,
   review: ReviewBrief,
   truncated: boolean,
+  /**
+   * Review nit (session reviews): asked again right before the comment, after the status and the
+   * tier (a mirror read and a spec load) took their time. False posts no comment.
+   */
+  beforeComment?: () => Promise<boolean>,
 ): Promise<PostedReview> {
   const { pr } = h;
   const state = verifyStatus({
@@ -171,6 +176,10 @@ export async function postReview(
     diffTruncated: truncated,
     verifyStatus: statusSet,
   });
+  if (beforeComment && !(await beforeComment())) {
+    ctx.log.info('review.session_head_gone', { prNumber: pr.number });
+    return { statusSet, tier, posted: false };
+  }
   // A failed comment is retried by nobody on a run (the brief is stored either way), so say so in the log.
   const posted = await ctx.forge.comment(h.repo, pr.number, body).then(
     () => true,

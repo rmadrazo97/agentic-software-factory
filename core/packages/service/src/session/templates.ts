@@ -12,13 +12,27 @@ export interface SlotStatus {
 
 export const SLOT_STATUS_MAX_LENGTH = 140;
 
+/** Review M2: a slotted head the service could not review (fixed text; the reason is in the service log). */
+export const NO_BRIEF_DESCRIPTION = 'in review, but no review brief: this head could not be read; push again';
+
 /** Clamps a count to a safe, short integer for display. */
 function count(n: number): number {
   return Number.isSafeInteger(n) && n >= 0 ? Math.min(n, 9999) : 0;
 }
 
-/** The status for one lane pull request; `max` is the lane number (0: no `attended` lane). */
-export function slotStatus(p: Pick<SessionLanePr, 'slot' | 'ahead'>, max: number): SlotStatus {
+/**
+ * The status for one lane pull request; `max` is the lane number (0: no `attended` lane).
+ * `noBrief` (review M2): the head holds its slot but the service gave up reviewing it (it could
+ * not read what the review step needs); the person pushes again or reads the service log.
+ */
+export function slotStatus(
+  p: Pick<SessionLanePr, 'slot' | 'ahead'>,
+  max: number,
+  o: { noBrief?: boolean } = {},
+): SlotStatus {
+  if (p.slot === 'held' && o.noBrief === true) {
+    return { context: REVIEW_SLOT_STATUS_CONTEXT, state: 'success', description: NO_BRIEF_DESCRIPTION };
+  }
   if (p.slot === 'held') return { context: REVIEW_SLOT_STATUS_CONTEXT, state: 'success', description: 'in review' };
   if (max <= 0)
     return {

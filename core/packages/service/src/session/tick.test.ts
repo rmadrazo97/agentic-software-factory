@@ -1,9 +1,19 @@
 import { REVIEW_SLOT_STATUS_CONTEXT } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { StepPaused } from '../context.js';
+import { type ServiceContext, StepPaused } from '../context.js';
 import { readSessionLane } from './lane.js';
 import { APP, type Env, effectiveConfig, makeEnv, OTHER_ID, OWNER } from './testing/fixture.js';
-import { HEAD_SETTLE_MS, newSessionMemory, type SessionMemory, sessionTick, stillSlotted } from './tick.js';
+import { createSessionModule } from './module.js';
+import { NO_BRIEF_DESCRIPTION } from './templates.js';
+import {
+  HEAD_SETTLE_MS,
+  MAX_NO_STEP_TRIES,
+  NO_STEP_BACKOFF_MS,
+  newSessionMemory,
+  type SessionMemory,
+  sessionTick,
+  stillSlotted,
+} from './tick.js';
 
 const MIN = 60_000;
 const OPEN_RULES = { requiresPR: false, approvals: 0, codeOwnerReview: false, appCanBypass: false };
@@ -292,10 +302,37 @@ describe('slot statuses', () => {
       [a.headSha, 'success'],
       [b.headSha, 'pending'],
     ]);
-    // A fresh process (memory lost) does not rewrite a status the forge already shows.
+    // A fresh process (memory lost) does not rewrite a success the forge already shows; a pending
+    // one is written once more, as its "n ahead" text may have changed (review nit), then no more.
     mem = newSessionMemory();
     await tick();
-    expect(slotWrites()).toHaveLength(3);
+    await tick();
+    expect(slotWrites().map((w) => [w.sha, w.state])).toEqual([
+      [b.headSha, 'success'],
+      [a.headSha, 'success'],
+      [b.headSha, 'pending'],
+      [b.headSha, 'pending'],
+    ]);
+  });
+
+  it('review nit: after a restart a changed "n ahead" with an unchanged state is rewritten', async () => {
+    env.setConfig(effectiveConfig(env.repo, 1));
+    for (const k of ['ASF-1', 'ASF-2', 'ASF-3']) env.store.addItem(k);
+    const a = await env.sessionPr('ASF-1');
+    await env.sessionPr('ASF-2');
+    const c = await env.sessionPr('ASF-3');
+    await tick();
+    expect(env.forge.statusWrites.filter((w) => w.sha === c.headSha).map((w) => w.description)).toEqual([
+      'waiting for a review slot, 2 ahead (lane number 1)',
+    ]);
+    mem = newSessionMemory(); // restart
+    env.forge.setBranchRules(env.repo, 'main', OPEN_RULES);
+    await env.forge.merge(env.repo, a.number, a.headSha, 'merge');
+    await tick();
+    expect(env.forge.statusWrites.filter((w) => w.sha === c.headSha).map((w) => w.description)).toEqual([
+      'waiting for a review slot, 2 ahead (lane number 1)',
+      'waiting for a review slot, 1 ahead (lane number 1)',
+    ]);
   });
 
   it('an unreadable lane changes no status and starts nothing', async () => {
@@ -381,5 +418,169 @@ describe('stillSlotted (no brief for a head that moved or lost its slot during t
     expect(await stillSlotted(env.ctx, APP, a)).toBe(false);
     env.setConfig(null);
     expect(await stillSlotted(env.ctx, APP, b)).toBe(false);
+  });
+});
+
+describe('review M2: a head that never gets a step does not hold up the lane', () => {
+  it('the next head is reviewed in the same tick; the stuck head backs off, then is given up visibly', async () => {
+    env.store.addItem('ASF-1');
+    env.store.addItem('ASF-2');
+    const a = await env.sessionPr('ASF-1');
+    const b = await env.sessionPr('ASF-2');
+    green(a.headSha);
+    green(b.headSha);
+    env.reviewer.next = [{ noStep: true, reason: 'app-ambiguous' }];
+    await settleAndTick();
+    // a made no step; b was still reviewed in that tick.
+    expect(env.reviewer.calls.map((x) => x.pr.number)).toEqual([a.number, b.number]);
+    expect(env.forge.comments(env.repo, b.number)).toHaveLength(1);
+    expect(env.log.lines.find((l) => l.event === 'session.review_no_step')?.fields).toMatchObject({
+      prNumber: a.number,
+      reason: 'app-ambiguous',
+      tries: 1,
+    });
+
+    // Backing off: not tried again before its wait, then tried with doubling waits.
+    env.reviewer.next = [
+      { noStep: true, reason: 'app-ambiguous' },
+      { noStep: true, reason: 'app-ambiguous' },
+    ];
+    await tick();
+    expect(env.reviewer.calls).toHaveLength(2);
+    env.clock.advance(NO_STEP_BACKOFF_MS);
+    await tick();
+    expect(env.reviewer.calls).toHaveLength(3);
+    env.clock.advance(NO_STEP_BACKOFF_MS);
+    await tick();
+    expect(env.reviewer.calls).toHaveLength(3);
+    env.clock.advance(NO_STEP_BACKOFF_MS);
+    await tick();
+    expect(env.reviewer.calls).toHaveLength(4);
+
+    // Given up after MAX_NO_STEP_TRIES: no more calls, a visible status, a log row; no step was used.
+    expect(MAX_NO_STEP_TRIES).toBe(3);
+    for (let n = 0; n < 5; n++) {
+      env.clock.advance(60 * MIN);
+      await tick();
+    }
+    expect(env.reviewer.calls).toHaveLength(4);
+    expect(slotWrites(a.headSha).at(-1)).toMatchObject({ state: 'success', description: NO_BRIEF_DESCRIPTION });
+    expect(
+      env.store
+        .sessionReviews()
+        .filter((r) => r.data.prNumber === a.number)
+        .map((r) => [r.data.outcome, r.stepId]),
+    ).toEqual([['attempts-exhausted', null]]);
+    expect(env.store.steps.filter((x) => x.commitSha === a.headSha)).toEqual([]);
+
+    // A restart keeps it given up (the row); a new push is a new head and is tried again.
+    mem = newSessionMemory();
+    await settleAndTick();
+    expect(env.reviewer.calls).toHaveLength(4);
+    const head2 = await env.forge.pushAs(env.repo, 'session/ASF-1', { authorId: OWNER.id, files: { 'c.txt': 'c\n' } });
+    green(head2);
+    await settleAndTick();
+    expect(env.reviewer.calls.at(-1)?.pr.headSha).toBe(head2);
+    expect(env.forge.comments(env.repo, a.number)).toHaveLength(1);
+  });
+
+  it('a reviewer that throws before any step backs off that head only', async () => {
+    env.store.addItem('ASF-1');
+    env.store.addItem('ASF-2');
+    const a = await env.sessionPr('ASF-1');
+    const b = await env.sessionPr('ASF-2');
+    green(a.headSha);
+    green(b.headSha);
+    env.reviewer.next = [{ noStep: true, throws: new Error('schema') }];
+    await settleAndTick();
+    expect(env.reviewer.calls.map((x) => x.pr.number)).toEqual([a.number, b.number]);
+    expect(env.log.lines.find((l) => l.event === 'session.review_no_step')?.fields).toMatchObject({
+      reason: 'unreadable',
+    });
+  });
+});
+
+describe('review m7: the brief is recorded as soon as it is posted', () => {
+  it('a failure right after the comment still records it, so no second brief is posted', async () => {
+    env.store.addItem('ASF-1');
+    const p = await env.sessionPr('ASF-1');
+    green(p.headSha);
+    env.reviewer.next = [
+      {
+        afterPost: async () => {
+          throw new Error('crash after posting');
+        },
+      },
+    ];
+    await settleAndTick();
+    expect(env.store.sessionReviews().map((r) => r.data.outcome)).toEqual(['posted']);
+    await tick();
+    await tick();
+    expect(env.reviewer.calls).toHaveLength(1);
+    expect(env.forge.comments(env.repo, p.number)).toHaveLength(1);
+  });
+});
+
+describe('review M3: forge reads', () => {
+  /** Counts calls of the forge's read methods (wrapping the fake). */
+  function countReads() {
+    const counts = { listOpenPRs: 0, listBranches: 0, checks: 0 };
+    const f = env.forge;
+    for (const name of Object.keys(counts) as (keyof typeof counts)[]) {
+      const orig = (f[name] as (...a: unknown[]) => Promise<unknown>).bind(f);
+      (f as unknown as Record<string, unknown>)[name] = (...a: unknown[]) => {
+        counts[name]++;
+        return orig(...a);
+      };
+    }
+    return counts;
+  }
+
+  it('one tick reads the pull requests and branches once, and checks only for heads that need them', async () => {
+    for (const k of ['ASF-1', 'ASF-2', 'ASF-3']) {
+      env.store.addItem(k);
+      green((await env.sessionPr(k)).headSha);
+    }
+    const counts = countReads();
+    await settleAndTick(); // two ticks; the second reviews one head
+    // One read per tick, plus the fresh slot recheck right before the one brief is posted.
+    expect(counts.listOpenPRs).toBe(3);
+    expect(counts.listBranches).toBe(3);
+    // First tick: each head's slot status (3). Second: the one head reviewed (statuses known).
+    expect(counts.checks).toBe(4);
+    await tick();
+    await tick();
+    // Both remaining slotted heads reviewed... with lane 2 only the first two hold a slot.
+    expect(env.reviewer.calls).toHaveLength(2);
+    const before = { ...counts };
+    await tick(); // nothing due: no checks read at all
+    expect(counts.checks).toBe(before.checks);
+    expect(counts.listOpenPRs).toBe(before.listOpenPRs + 1);
+  });
+
+  it('the module polls the lane once per interval, not every loop iteration', async () => {
+    env.store.addItem('ASF-1');
+    green((await env.sessionPr('ASF-1')).headSha);
+    const counts = countReads();
+    const module = createSessionModule();
+    const ctx = env.ctx as unknown as ServiceContext;
+    // An hour of the 2-second loop.
+    for (let t = 0; t < 3600; t += 2) {
+      await module.tick?.(ctx);
+      env.clock.advance(2000);
+    }
+    // 60 polls, plus the one slot recheck before the brief was posted.
+    expect(counts.listOpenPRs).toBe(61);
+    expect(env.reviewer.calls).toHaveLength(1);
+
+    // The config's sessionPollSeconds sets the interval.
+    const slow = createSessionModule();
+    (env.ctx as { config: typeof env.ctx.config }).config = { ...env.ctx.config, sessionPollSeconds: 300 };
+    const n = counts.listOpenPRs;
+    for (let t = 0; t < 3600; t += 2) {
+      await slow.tick?.(ctx);
+      env.clock.advance(2000);
+    }
+    expect(counts.listOpenPRs - n).toBe(12);
   });
 });

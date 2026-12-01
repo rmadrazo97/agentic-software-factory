@@ -58,7 +58,12 @@ async function forSession(token: string, deps: AuthorizeDeps): Promise<Authorize
   if (!check.ok) return { ok: false, refusal: check.reason };
   let found: unknown;
   try {
-    found = await deps.source.forSession(check.key);
+    // A takeover token (v0.2 close-out, review M1) names the run it took over; the source serves
+    // it only while that run is the item's latest and the item is still failed or cancelled.
+    found = await deps.source.forSession(
+      check.key,
+      check.takeoverRunId === null ? undefined : { takeoverRunId: check.takeoverRunId },
+    );
   } catch {
     return { ok: false, fault: 'unavailable' };
   }

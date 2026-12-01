@@ -84,10 +84,17 @@ export interface AppSessionRows {
 }
 
 /** Reads one app's session rows. Throws on any forge failure (the caller marks the rows missing). */
-export async function readSessionRows(forge: Forge, app: string, repo: Repo, ownerId: number): Promise<AppSessionRows> {
+export async function readSessionRows(
+  forge: Pick<Forge, 'defaultBranch' | 'reviews' | 'checks'>,
+  app: string,
+  repo: Repo,
+  ownerId: number,
+  /** Review M3: the open pull requests and branches, shared with the lane snapshot of the same answer. */
+  reads: Pick<Forge, 'listOpenPRs' | 'listBranches'> = forge as Forge,
+): Promise<AppSessionRows> {
   const [open, branches, def] = await Promise.all([
-    forge.listOpenPRs(repo),
-    forge.listBranches(repo),
+    reads.listOpenPRs(repo),
+    reads.listBranches(repo),
     forge.defaultBranch(repo),
   ]);
   const own = open

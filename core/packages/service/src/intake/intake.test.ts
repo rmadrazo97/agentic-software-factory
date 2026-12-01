@@ -944,6 +944,34 @@ describe.skipIf(!hasDatabase)('intake: needsYou session lane (v0.2 §3.4, inv-19
       w.t.sessionLane.clear();
     }
   });
+
+  it('review M3: one answer reads each repository’s pull requests and branches once, for the rows and the lane', async () => {
+    const counts = { listOpenPRs: 0, listBranches: 0 };
+    const f = w.forge as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    const saved = { listOpenPRs: f.listOpenPRs, listBranches: f.listBranches };
+    for (const name of ['listOpenPRs', 'listBranches'] as const) {
+      const orig = (saved[name] as (...a: unknown[]) => Promise<unknown>).bind(w.forge);
+      f[name] = (...a: unknown[]) => {
+        counts[name]++;
+        return orig(...a);
+      };
+    }
+    try {
+      w.t.sessionLane.clear();
+      const before = w.t.sessionLane.sharedReads.length;
+      await w.http.call('needsYou', {}, caller());
+      const repos = new Set(
+        Object.values(w.t.state.config?.apps ?? {}).map((a) => `${a.repo.owner}/${a.repo.name}`.toLowerCase()),
+      ).size;
+      expect(repos).toBeGreaterThan(0);
+      // Before review M3 the rows and the snapshot each read them: twice per repository.
+      expect(counts).toEqual({ listOpenPRs: repos, listBranches: repos });
+      expect(w.t.sessionLane.sharedReads.slice(before).every(Boolean)).toBe(true);
+    } finally {
+      f.listOpenPRs = saved.listOpenPRs as (...a: unknown[]) => Promise<unknown>;
+      f.listBranches = saved.listBranches as (...a: unknown[]) => Promise<unknown>;
+    }
+  });
 });
 
 describe.skipIf(!hasDatabase)('intake: draft expiry (§8, runtime 8)', () => {

@@ -24,6 +24,7 @@ import type {
   Handover,
   HandoverStart,
   Http,
+  LaneReads,
   RunStepRequest,
   RunStepResult,
   ServiceConfig,
@@ -180,8 +181,11 @@ export class StubSessionLane implements SessionLane {
   clear(): void {
     this.scripted.clear();
   }
-  async snapshot(app: string): Promise<SessionLaneSnapshot> {
+  /** Whether each call was given the answer's shared reads (review M3). */
+  readonly sharedReads: boolean[] = [];
+  async snapshot(app: string, reads?: LaneReads): Promise<SessionLaneSnapshot> {
     this.calls.push(app);
+    this.sharedReads.push(reads !== undefined);
     const s = this.scripted.get(app);
     if (s instanceof Error) throw s;
     if (s) return s;
@@ -189,7 +193,7 @@ export class StubSessionLane implements SessionLane {
     const entry = config && Object.hasOwn(config.apps, app) ? config.apps[app] : undefined;
     if (!config || !entry) throw new Error(`StubSessionLane: unknown app ${app}`);
     const max = Math.min(config.attended?.maxOpenPRs ?? 0, config.policy.ceilings.maxOpenPRs);
-    const open = (await this.forge.listOpenPRs(entry.repo))
+    const open = (await (reads ?? this.forge).listOpenPRs(entry.repo))
       .filter((p) => p.state === 'open' && !p.draft && p.authorId === this.ownerId)
       .sort((a, b) => a.number - b.number);
     const prs = open.map((pr, n) => ({

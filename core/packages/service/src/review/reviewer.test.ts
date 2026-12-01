@@ -149,7 +149,7 @@ d('Reviewer.reviewHead', () => {
           await h.forge.pushAs(h.repo, pr.headRef, { authorId: h.forge.owner.id, files: { 'b.txt': 'b\n' } });
         },
       });
-      expect(await review(item, run, pr)).toEqual(NONE);
+      expect(await review(item, run, pr)).toMatchObject(NONE);
       expect(h.steps.calls).toHaveLength(1);
       expect(h.forge.comments(h.repo, pr.number)).toEqual([]);
       expect((await h.forge.checks(h.repo, head)).some((c) => c.name === VERIFY_STATUS_CONTEXT)).toBe(false);
@@ -158,7 +158,7 @@ d('Reviewer.reviewHead', () => {
     it('when the slot was lost during the step', async () => {
       const { run, item, pr, head } = await sessionPr();
       h.steps.push({ result: { structured: reviewBrief('pass') }, during: () => void h.lane.held.clear() });
-      expect(await review(item, run, pr)).toEqual(NONE);
+      expect(await review(item, run, pr)).toMatchObject(NONE);
       expect(h.forge.comments(h.repo, pr.number)).toEqual([]);
       expect((await h.forge.checks(h.repo, head)).some((c) => c.name === VERIFY_STATUS_CONTEXT)).toBe(false);
     });
@@ -169,12 +169,12 @@ d('Reviewer.reviewHead', () => {
         result: { structured: reviewBrief('pass') },
         during: () => h.forge.setDraft(h.repo, a.pr.number, true),
       });
-      expect(await review(a.item, a.run, a.pr)).toEqual(NONE);
+      expect(await review(a.item, a.run, a.pr)).toMatchObject(NONE);
       expect(h.forge.comments(h.repo, a.pr.number)).toEqual([]);
 
       const b = await sessionPr();
       h.steps.push({ result: { structured: reviewBrief('pass') }, during: () => h.forge.closePr(h.repo, b.pr.number) });
-      expect(await review(b.item, b.run, b.pr)).toEqual(NONE);
+      expect(await review(b.item, b.run, b.pr)).toMatchObject(NONE);
       expect(h.forge.comments(h.repo, b.pr.number)).toEqual([]);
     });
 
@@ -193,7 +193,7 @@ d('Reviewer.reviewHead', () => {
             return stillWanted();
           },
         });
-        expect(r).toEqual(NONE);
+        expect(r).toMatchObject(NONE);
         // Asked once, after the step ran (the step happened: an attempt was spent).
         expect(asked).toBe(1);
         expect(h.lane.held.has(pr.number)).toBe(true);
@@ -213,6 +213,38 @@ d('Reviewer.reviewHead', () => {
       expect(r).toMatchObject({ posted: true, verdict: 'pass' });
     });
 
+    it('review nit: the slot is asked again right before the comment; a no then posts no comment', async () => {
+      const { run, item, pr } = await sessionPr();
+      const answers = [true, false];
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      const r = await h.ctx.reviewer.reviewHead({
+        workItemId: item.id,
+        repo: h.repo,
+        pr,
+        briefId: run.briefId,
+        stillWanted: async () => answers.shift() ?? false,
+      });
+      expect(answers).toEqual([]);
+      expect(r).toMatchObject({ posted: false, verdict: null });
+      expect(h.forge.comments(h.repo, pr.number)).toEqual([]);
+    });
+
+    it('review m7: onPosted is called with the verdict right after the comment', async () => {
+      const { run, item, pr } = await sessionPr();
+      const seen: string[] = [];
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      await h.ctx.reviewer.reviewHead({
+        workItemId: item.id,
+        repo: h.repo,
+        pr,
+        briefId: run.briefId,
+        onPosted: async (v) => {
+          seen.push(`${v}:${h.forge.comments(h.repo, pr.number).length}`);
+        },
+      });
+      expect(seen).toEqual(['pass:1']);
+    });
+
     it('when the session lane cannot be read (fail closed)', async () => {
       const { run, item, pr, head } = await sessionPr();
       h.steps.push({
@@ -221,7 +253,7 @@ d('Reviewer.reviewHead', () => {
           h.lane.fail = true;
         },
       });
-      expect(await review(item, run, pr)).toEqual(NONE);
+      expect(await review(item, run, pr)).toMatchObject(NONE);
       expect(h.forge.comments(h.repo, pr.number)).toEqual([]);
       expect((await h.forge.checks(h.repo, head)).some((c) => c.name === VERIFY_STATUS_CONTEXT)).toBe(false);
     });
@@ -231,18 +263,18 @@ d('Reviewer.reviewHead', () => {
     it('for a draft, a closed pull request, or a branch other than session/<the item key>', async () => {
       const a = await sessionPr();
       h.forge.setDraft(h.repo, a.pr.number, true);
-      expect(await review(a.item, a.run, await h.forge.getPR(h.repo, a.pr.number))).toEqual(NONE);
+      expect(await review(a.item, a.run, await h.forge.getPR(h.repo, a.pr.number))).toMatchObject(NONE);
       await h.forge.closePr(h.repo, a.pr.number);
-      expect(await review(a.item, a.run, await h.forge.getPR(h.repo, a.pr.number))).toEqual(NONE);
+      expect(await review(a.item, a.run, await h.forge.getPR(h.repo, a.pr.number))).toMatchObject(NONE);
 
       const b = await sessionPr();
       const other = await waitingRun(h);
       // Another item's session pull request does not carry this item's brief.
-      expect(await review(other.item, other.run, b.pr)).toEqual(NONE);
+      expect(await review(other.item, other.run, b.pr)).toMatchObject(NONE);
       // An owner pull request on any other branch has no item (§3.1).
       await h.forge.pushAs(h.repo, 'feature/x', { authorId: h.forge.owner.id, files: { 'c.txt': 'c\n' } });
       const loose = await h.forge.openPrAs(h.repo, { branch: 'feature/x', title: 'x', authorId: h.forge.owner.id });
-      expect(await review(b.item, b.run, loose)).toEqual(NONE);
+      expect(await review(b.item, b.run, loose)).toMatchObject(NONE);
       expect(h.steps.calls).toHaveLength(0);
     });
 
@@ -251,7 +283,7 @@ d('Reviewer.reviewHead', () => {
       const b = await waitingRun(h);
       expect(
         await h.ctx.reviewer.reviewHead({ workItemId: a.item.id, repo: h.repo, pr: a.pr, briefId: b.run.briefId }),
-      ).toEqual(NONE);
+      ).toMatchObject(NONE);
       expect(
         await h.ctx.reviewer.reviewHead({
           workItemId: a.item.id,
@@ -259,14 +291,14 @@ d('Reviewer.reviewHead', () => {
           pr: a.pr,
           briefId: '00000000-0000-4000-8000-000000000000',
         }),
-      ).toEqual(NONE);
+      ).toMatchObject(NONE);
       expect(h.steps.calls).toHaveLength(0);
     });
 
     it('while a check on the head is still running', async () => {
       const { run, item, pr, head } = await sessionPr();
       h.forge.setCheck(h.repo, head, 'ci/lint', 'pending');
-      expect(await review(item, run, pr)).toEqual(NONE);
+      expect(await review(item, run, pr)).toMatchObject(NONE);
       expect(h.steps.calls).toHaveLength(0);
     });
 
@@ -274,7 +306,7 @@ d('Reviewer.reviewHead', () => {
       const { run, item, pr } = await sessionPr();
       const saved = h.config.current;
       h.config.current = null;
-      expect(await review(item, run, pr)).toEqual(NONE);
+      expect(await review(item, run, pr)).toMatchObject(NONE);
       h.config.current = saved;
       expect(
         await h.ctx.reviewer.reviewHead({
@@ -283,9 +315,26 @@ d('Reviewer.reviewHead', () => {
           pr,
           briefId: run.briefId,
         }),
-      ).toEqual(NONE);
+      ).toMatchObject(NONE);
       expect(h.steps.calls).toHaveLength(0);
     });
+  });
+
+  it('review M2: says why it made no step', async () => {
+    const reasonOf = async (i: Parameters<typeof h.ctx.reviewer.reviewHead>[0]) =>
+      (await h.ctx.reviewer.reviewHead(i)).reason;
+    const a = await sessionPr();
+    const base = { workItemId: a.item.id, repo: h.repo, pr: a.pr, briefId: a.run.briefId };
+    expect(await reasonOf({ ...base, pr: { ...a.pr, draft: true } })).toBe('not-ready');
+    expect(await reasonOf({ ...base, briefId: '00000000-0000-4000-8000-000000000000' })).toBe('no-accepted-brief');
+    expect(await reasonOf({ ...base, repo: { owner: h.repo.owner, name: 'elsewhere' } })).toBe('app-ambiguous');
+    h.forge.setCheck(h.repo, a.head, 'ci/lint', 'pending');
+    expect(await reasonOf(base)).toBe('checks-pending');
+    const saved = h.config.current;
+    h.config.current = null;
+    expect(await reasonOf(base)).toBe('no-config');
+    h.config.current = saved;
+    expect(h.steps.calls).toHaveLength(0);
   });
 
   describe('a step that gives no review posts nothing and sets no status', () => {
@@ -301,7 +350,7 @@ d('Reviewer.reviewHead', () => {
       it(name, async () => {
         const { run, item, pr, head } = await sessionPr();
         h.steps.push(script);
-        expect(await review(item, run, pr)).toEqual(NONE);
+        expect(await review(item, run, pr)).toMatchObject(NONE);
         expect(h.forge.comments(h.repo, pr.number)).toEqual([]);
         expect((await h.forge.checks(h.repo, head)).some((c) => c.name === VERIFY_STATUS_CONTEXT)).toBe(false);
       });
@@ -346,14 +395,14 @@ d('Reviewer.reviewHead', () => {
       h.forge.setCheck(h.repo, run.headSha as string, 'ci/test', 'success');
       const other = await waitingRun(h);
       const base = { workItemId: item.id, runId: run.id, repo: h.repo, pr, briefId: run.briefId };
-      expect(await h.ctx.reviewer.reviewHead({ ...base, pr: { ...pr, headSha: 'f'.repeat(40) } })).toEqual(NONE);
-      expect(await h.ctx.reviewer.reviewHead({ ...base, workItemId: other.item.id })).toEqual(NONE);
-      expect(await h.ctx.reviewer.reviewHead({ ...base, briefId: other.run.briefId })).toEqual(NONE);
-      expect(await h.ctx.reviewer.reviewHead({ ...base, pr: other.pr })).toEqual(NONE);
+      expect(await h.ctx.reviewer.reviewHead({ ...base, pr: { ...pr, headSha: 'f'.repeat(40) } })).toMatchObject(NONE);
+      expect(await h.ctx.reviewer.reviewHead({ ...base, workItemId: other.item.id })).toMatchObject(NONE);
+      expect(await h.ctx.reviewer.reviewHead({ ...base, briefId: other.run.briefId })).toMatchObject(NONE);
+      expect(await h.ctx.reviewer.reviewHead({ ...base, pr: other.pr })).toMatchObject(NONE);
       h.forge.setCheck(h.repo, run.headSha as string, 'ci/lint', 'pending');
-      expect(await h.ctx.reviewer.reviewHead(base)).toEqual(NONE);
+      expect(await h.ctx.reviewer.reviewHead(base)).toMatchObject(NONE);
       await h.control.kill(run.id, 'killed', 'service');
-      expect(await h.ctx.reviewer.reviewHead(base)).toEqual(NONE);
+      expect(await h.ctx.reviewer.reviewHead(base)).toMatchObject(NONE);
       expect(h.steps.calls).toHaveLength(0);
     });
   });

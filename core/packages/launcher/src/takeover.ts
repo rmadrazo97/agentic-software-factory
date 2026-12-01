@@ -224,6 +224,189 @@ export async function importHits(i: ImportWalkInput): Promise<StartHit[]> {
   return [...hits.values()];
 }
 
+// ---- files that project settings run on open (review M4) ----
+
+/**
+ * Keys of Claude Code settings whose string values are commands it runs by itself: hooks (on
+ * session start and around every tool call), the status line, credential and header helpers,
+ * file suggestion, and MCP servers. Every string under them, at any depth, is read as a command.
+ */
+const COMMAND_KEYS = new Set([
+  'hooks',
+  'statusLine',
+  'apiKeyHelper',
+  'awsAuthRefresh',
+  'awsCredentialExport',
+  'otelHeadersHelper',
+  'fileSuggestion',
+  'mcpServers',
+]);
+
+/**
+ * Programs that read a fixed file of the repository as their script, though the command does not
+ * name it (`make fmt` runs the `Makefile`). Matched on the token's last segment, folded.
+ */
+const RUNNER_FILES: Readonly<Record<string, readonly string[]>> = {
+  make: ['makefile', 'gnumakefile'],
+  gmake: ['makefile', 'gnumakefile'],
+  just: ['justfile', '.justfile'],
+  task: ['taskfile.yml', 'taskfile.yaml', 'taskfile.dist.yml', 'taskfile.dist.yaml'],
+  rake: ['rakefile', 'rakefile.rb'],
+  npm: ['package.json'],
+  npx: ['package.json'],
+  pnpm: ['package.json'],
+  yarn: ['package.json'],
+  bun: ['package.json'],
+};
+
+/** How deep the walk follows a script a command names into the files that script names. */
+export const MAX_COMMAND_DEPTH = 3;
+/** Largest script the walk reads for further paths; a larger one is a hit (`not all read`). */
+const MAX_SCRIPT_BYTES = 512 * 1024;
+
+/**
+ * Agent configuration whose commands run without the person typing them: Claude Code's project and
+ * local settings (`.claude/settings*.json`, at any depth) and `.mcp.json`. Folded, as on a
+ * case-insensitive disk.
+ */
+export function isCommandConfig(path: string): boolean {
+  return (takeoverFoldedPaths(path) ?? []).some(
+    (f) => /(?:^|\/)\.claude\/settings[^/]*\.json$/u.test(f) || /(?:^|\/)\.mcp\.json$/u.test(f),
+  );
+}
+
+/** Every string under a command key of a settings object, at any depth. */
+export function commandStrings(json: unknown): string[] {
+  const out: string[] = [];
+  const all = (v: unknown): void => {
+    if (typeof v === 'string') out.push(v);
+    else if (Array.isArray(v)) for (const x of v) all(x);
+    else if (v !== null && typeof v === 'object') for (const x of Object.values(v)) all(x);
+  };
+  if (json !== null && typeof json === 'object' && !Array.isArray(json)) {
+    for (const [k, v] of Object.entries(json)) if (COMMAND_KEYS.has(k)) all(v);
+  }
+  return out;
+}
+
+/**
+ * Repo-relative path candidates in a command or a script: shell words split on blanks, quotes and
+ * operators, with `$CLAUDE_PROJECT_DIR` and `$PWD` read as the repository root. Wider than any
+ * shell on purpose: an extra word only costs a lookup. Absolute, `~` and other variable paths
+ * point outside the repository and are left out. A runner's fixed script file is added.
+ */
+export function commandPathTokens(text: string): string[] {
+  const out = new Set<string>();
+  // Quotes join a word in the shell ("$DIR"/x is one word), so they are dropped, not split on.
+  const rooted = text.replace(/\$\{?(?:CLAUDE_PROJECT_DIR|PWD)\}?/gu, '.').replace(/["']/gu, '');
+  for (const raw of rooted.split(/[\s`;&|()<>=,{}[\]]+/u)) {
+    if (raw === '' || raw.startsWith('-') || raw.startsWith('/') || raw.startsWith('~') || raw.includes('$')) continue;
+    const path = normaliseInRepo(raw.replace(/\\(.)/gu, '$1'));
+    if (path === null || path === '') continue;
+    out.add(path);
+    const last = (path.split('/').pop() ?? '').toLowerCase();
+    for (const f of RUNNER_FILES[last] ?? []) out.add(f);
+  }
+  return [...out];
+}
+
+export interface CommandWalkInput {
+  tree: readonly TreeEntry[];
+  changed: readonly TakeoverDiffEntry[];
+  /** Reads one blob; throws when it cannot. */
+  readBlob: (sha: string) => Promise<string>;
+  maxFiles?: number;
+}
+
+/**
+ * Review M4: a run that rewrites a file the project's settings run on open (a `SessionStart`
+ * hook's script, the status line command, an `apiKeyHelper`, a hook's `make` target) changes
+ * what runs on the person's machine though the settings themselves are unchanged. Every changed
+ * path a command names (folded; a named folder covers what is under it), or that a script named
+ * by a command names in turn (to `MAX_COMMAND_DEPTH`), is an `instruction` hit. A settings file
+ * that cannot be read or parsed, and a script too large to read, are hits too (fail closed).
+ */
+export async function commandHits(i: CommandWalkInput): Promise<StartHit[]> {
+  const max = i.maxFiles ?? MAX_IMPORT_FILES;
+  const byPath = new FoldIndex<TreeEntry>();
+  for (const e of i.tree) byPath.add(e.path, e);
+  // Folded changed path, and each folder above it, to the changed paths at or under it.
+  const changedUnder = new Map<string, Set<string>>();
+  for (const c of i.changed) {
+    for (const f of takeoverFoldedPaths(c.path) ?? []) {
+      const segs = f.split('/');
+      for (let k = 1; k <= segs.length; k++) {
+        const key = segs.slice(0, k).join('/');
+        const set = changedUnder.get(key) ?? new Set<string>();
+        set.add(c.path);
+        changedUnder.set(key, set);
+      }
+    }
+  }
+
+  const hits = new Map<string, StartHit>();
+  const hit = (path: string, note: string): void => {
+    if (!hits.has(path)) hits.set(path, { path, class: 'instruction', note });
+  };
+  /** Changed paths at `token` or under it. */
+  const changedAt = (token: string): string[] => {
+    const found = new Set<string>();
+    for (const t of takeoverFoldedPaths(token) ?? []) for (const p of changedUnder.get(t) ?? []) found.add(p);
+    return [...found];
+  };
+
+  const queue: { text: string; from: string; depth: number }[] = [];
+  let read = 0;
+  for (const e of i.tree) {
+    if (!isCommandConfig(e.path)) continue;
+    let json: unknown;
+    try {
+      if (e.type !== 'blob' || e.mode === SYMLINK_MODE) throw new Error('not a file');
+      json = JSON.parse(await i.readBlob(e.sha));
+      read++;
+    } catch {
+      hit(e.path, 'settings that may run commands on open could not be read');
+      continue;
+    }
+    for (const cmd of commandStrings(json)) queue.push({ text: cmd, from: e.path, depth: 0 });
+  }
+
+  const visited = new Set<TreeEntry>();
+  while (queue.length > 0) {
+    const { text, from, depth } = queue.shift() as { text: string; from: string; depth: number };
+    for (const token of commandPathTokens(text)) {
+      for (const c of changedAt(token)) hit(c, `run by ${from} on open`);
+      if (depth >= MAX_COMMAND_DEPTH) continue;
+      for (const e of byPath.get(token)) {
+        if (visited.has(e)) continue;
+        visited.add(e);
+        if (e.type !== 'blob') continue;
+        if (++read > max) {
+          hit(e.path, `more than ${max} files named by settings commands; not all were read`);
+          return [...hits.values()];
+        }
+        let body: string;
+        try {
+          body = await i.readBlob(e.sha);
+        } catch {
+          hit(e.path, 'a file settings run on open is unreadable');
+          continue;
+        }
+        if (body.length > MAX_SCRIPT_BYTES) {
+          hit(e.path, 'a file settings run on open is too large to read for the paths it runs');
+          continue;
+        }
+        // A symlink's target is a path relative to its folder; a script's words are paths too.
+        if (e.mode === SYMLINK_MODE) {
+          if (body.startsWith('/')) continue; // outside the repository: no run-written file there
+          queue.push({ text: posix.join(posix.dirname(e.path), body), from, depth: depth + 1 });
+        } else queue.push({ text: body, from, depth: depth + 1 });
+      }
+    }
+  }
+  return [...hits.values()];
+}
+
 // ---- the check against the person's repository ----
 
 export interface TakeoverRunInfo {
@@ -375,5 +558,11 @@ async function check(i: TakeoverCheckInput, ref: string): Promise<TakeoverResult
     readBlob: (sha) => gitOk(git, top, ['cat-file', 'blob', sha], 'git cat-file'),
   });
   for (const h of imported) if (!hits.has(h.path)) hits.set(h.path, h);
+  const commands = await commandHits({
+    tree,
+    changed,
+    readBlob: (sha) => gitOk(git, top, ['cat-file', 'blob', sha], 'git cat-file'),
+  });
+  for (const h of commands) if (!hits.has(h.path)) hits.set(h.path, h);
   return { commit, fetchedHead, mergeBase, hits: [...hits.values()] };
 }

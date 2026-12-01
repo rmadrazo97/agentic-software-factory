@@ -125,6 +125,14 @@ export function parseClaudeVersion(stdout: string): string | null {
 /** Flags the launcher (`factory start`) passes to the owner's interactive `claude` (§10). No `-p`, no permission flag. */
 export const LAUNCHER_FLAGS = ['--mcp-config', '--strict-mcp-config', '--append-system-prompt-file'] as const;
 
+/**
+ * v0.2 close-out (review M4): added after `LAUNCHER_FLAGS` when `factory start` opens a taken-over
+ * run's commit. Only the person's own user settings load: the worktree's project and local
+ * settings (`.claude/settings*.json`), whose hooks, status line and helpers would run commands on
+ * open, do not. The takeover check also flags any changed file those settings name.
+ */
+export const LAUNCHER_TAKEOVER_FLAGS = ['--setting-sources', 'user'] as const;
+
 /** The generated `--mcp-config` file for a step with MCP (`token` is a run or session token). */
 export function mcpConfigFor(i: { url: string; token: string } | null): { mcpServers: Record<string, unknown> } {
   if (!i) return { mcpServers: {} };

@@ -123,6 +123,9 @@ export const ServiceConfigSchema = z
       .regex(/^[A-Za-z0-9-]{1,64}$/)
       .default('asf-service'),
     environment: z.enum(['production', 'pilot', 'local']).default('local'),
+    // Review M3: how often the session lane reads the forge. At least 30 s, so a misconfiguration
+    // cannot bring back a poll on every 2-second loop iteration (the App gets 5,000 requests an hour).
+    sessionPollSeconds: z.number().int().min(30).max(3600).default(60),
   })
   .strict()
   .superRefine((c, ctx) => {

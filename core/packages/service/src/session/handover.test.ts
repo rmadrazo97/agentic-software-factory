@@ -1,4 +1,5 @@
 import { type HandoverCheck, SESSION_HEAD_REFUSAL_RULES } from '@asf/api';
+import { git } from '@asf/seams';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HandoverRefused } from '../context.js';
 import { createHandover, sessionPrOf } from './handover.js';
@@ -99,6 +100,34 @@ describe('inv-20: refusals create nothing and name the check', () => {
     await env.forge.pushAs(env.repo, 'session/ASF-7', { authorId: OWNER.id, deletes: ['.github/workflows/ci.yml'] });
     await env.forge.openPrAs(env.repo, { branch: 'session/ASF-7', title: 't', authorId: OWNER.id });
     expect((await refusal()).check).toBe('forbidden-path');
+  });
+
+  it('review m2: a workflow added in one commit and removed in a later one refuses (the history is published)', async () => {
+    await env.forge.pushAs(env.repo, 'session/ASF-7', {
+      authorId: OWNER.id,
+      files: { '.github/workflows/x.yml': 'on: push\n', 'src/b.ts': 'b\n' },
+    });
+    await env.forge.pushAs(env.repo, 'session/ASF-7', { authorId: OWNER.id, deletes: ['.github/workflows/x.yml'] });
+    const p = await env.forge.openPrAs(env.repo, { branch: 'session/ASF-7', title: 't', authorId: OWNER.id });
+    const err = await refusal();
+    expect([err.check, err.sessionPr, err.paths]).toEqual(['forbidden-path', p.number, ['.github/workflows/x.yml']]);
+  });
+
+  it('review m2: a merge of the default branch that brought a workflow change in is not the session’s change', async () => {
+    const origin = env.forge.originDir(env.repo);
+    await env.sessionPr('ASF-7', { files: { 'src/b.ts': 'b\n' } });
+    // The default branch moves on with a workflow change; the person merges it into the session.
+    const main = await env.forge.pushAs(env.repo, 'main', {
+      authorId: OWNER.id,
+      files: { '.github/workflows/ci.yml': 'on: [push]\n' },
+    });
+    const session = (await git(['rev-parse', 'refs/heads/session/ASF-7'], { gitDir: origin })).stdout.trim();
+    const tree = (await git(['merge-tree', '--write-tree', session, main], { gitDir: origin })).stdout.trim();
+    const merge = (
+      await git(['commit-tree', tree, '-p', session, '-p', main, '-m', 'merge main'], { gitDir: origin })
+    ).stdout.trim();
+    await git(['update-ref', 'refs/heads/session/ASF-7', merge], { gitDir: origin });
+    await expect(resolve()).resolves.toMatchObject({ startFrom: 'session-head', commit: merge });
   });
 
   it('forbidden-path: a gitlink', async () => {
@@ -218,8 +247,16 @@ describe('sessionPrOf (§3.1)', () => {
     deletions: 0,
     mergeable: true,
   };
-  const branches = new Map([['session/ASF-7', sha]]);
+  const branches = new Map([['session/ASF-7', { sha, authorId: OWNER.id as number | null }]]);
   const who = { key: 'ASF-7', requesterId: OWNER.id, ownerId: OWNER.id };
+  it('review m4: refuses a head someone else pushed to the branch, or whose pusher is unknown', () => {
+    for (const authorId of [OWNER.id + 1, null]) {
+      expect(sessionPrOf([base], new Map([['session/ASF-7', { sha, authorId }]]), who)).toEqual({
+        refused: 'unreadable',
+        sessionPr: base.number,
+      });
+    }
+  });
   it('takes the lowest-numbered of several pull requests from the branch', () => {
     expect(sessionPrOf([{ ...base, number: 9 }, base], branches, who)).toEqual({ pr: base });
   });

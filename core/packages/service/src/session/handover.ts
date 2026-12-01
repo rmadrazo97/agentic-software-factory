@@ -24,7 +24,7 @@ export interface HandoverRequest {
  */
 export function sessionPrOf(
   open: readonly Pr[],
-  branches: ReadonlyMap<string, string>,
+  branches: ReadonlyMap<string, { sha: string; authorId: number | null }>,
   i: { key: string; requesterId: number; ownerId: number },
 ): { pr: Pr } | { pr: null } | { refused: 'unreadable'; sessionPr: number } {
   if (i.requesterId !== i.ownerId) return { pr: null };
@@ -33,11 +33,14 @@ export function sessionPrOf(
     .filter((p) => p.state === 'open' && p.headRef === branch && p.authorId === i.requesterId)
     .sort((a, b) => a.number - b.number);
   const first = mine[0];
-  const sha = branches.get(branch);
+  const b = branches.get(branch);
   // No such branch in the app's repo: every such pull request has a fork's head.
-  if (!first || sha === undefined) return { pr: null };
-  if (mine.some((p) => p.headSha !== sha) || !ShaSchema.safeParse(sha).success)
+  if (!first || b === undefined) return { pr: null };
+  if (mine.some((p) => p.headSha !== b.sha) || !ShaSchema.safeParse(b.sha).success)
     return { refused: 'unreadable', sessionPr: first.number };
+  // Review m4: the head must be the requester's own push. A head someone else pushed to the
+  // requester's branch (or whose pusher cannot be told) refuses; it is never a silent base start.
+  if (b.authorId !== i.requesterId) return { refused: 'unreadable', sessionPr: first.number };
   return { pr: first };
 }
 
@@ -50,7 +53,7 @@ export async function resolveStart(deps: HandoverDeps, i: HandoverRequest): Prom
   let found: ReturnType<typeof sessionPrOf>;
   try {
     const [open, branches] = await Promise.all([deps.forge.listOpenPRs(repo), deps.forge.listBranches(repo)]);
-    found = sessionPrOf(open, new Map(branches.map((b) => [b.name, b.sha])), {
+    found = sessionPrOf(open, new Map(branches.map((b) => [b.name, { sha: b.sha, authorId: b.authorId }])), {
       key: i.key,
       requesterId: i.requesterId,
       ownerId: deps.config.owner.id,

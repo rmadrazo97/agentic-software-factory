@@ -79,6 +79,11 @@ export interface ServiceConfig {
   slackApiTokenPath?: string;
   /** Names this process in `runs.claimed_by`. */
   workerId: string;
+  /**
+   * Review M3: seconds between session-lane polls (slot statuses, session review briefs). Default
+   * 60; the config file allows 30 to 3600. The loop itself runs every 2 seconds.
+   */
+  sessionPollSeconds?: number;
   environment: 'production' | 'pilot' | 'local';
 }
 
@@ -341,8 +346,11 @@ export interface SessionLanePr {
 
 /**
  * The `session` lane of one app now: a pure function of forge state and the applied config
- * (nothing is stored). Counted: the app's open, non-draft pull requests not authored by the App
- * and authored by the configured owner, by number; the first `max` hold a slot.
+ * (nothing is stored). Counted: open, non-draft pull requests not authored by the App and
+ * authored by the configured owner. v0.2 close-out (review m3): the lane number binds the whole
+ * lane, across apps: every app's lane pull requests are ordered by app name, then number, and the
+ * first `max` hold a slot. One app (v0.2's ring 0) is exactly §3.2's order. `held` and `waiting`
+ * count this app's pull requests; `ahead` is the place in the whole lane's queue.
  */
 export interface SessionLaneSnapshot {
   app: string;
@@ -360,8 +368,16 @@ export interface SessionLaneSnapshot {
  * session-review tick (V2-4), `needsYou` (V2-6).
  */
 export interface SessionLane {
-  snapshot(app: string): Promise<SessionLaneSnapshot>;
+  /**
+   * `reads` (review M3): where the open pull requests and branches come from, so one tick or one
+   * `needsYou` reads each repository once and shares it (`session/lane.ts` `laneReads`). Absent:
+   * the forge, read now.
+   */
+  snapshot(app: string, reads?: LaneReads): Promise<SessionLaneSnapshot>;
 }
+
+/** The two forge reads a lane snapshot is built from (review M3: shared within one tick or one answer). */
+export type LaneReads = Pick<Forge, 'listOpenPRs' | 'listBranches'>;
 
 /** Where a new run starts (v0.2 §3.5 step 1). `commit` becomes the run's `appCommit`. */
 export interface HandoverStart {
@@ -424,8 +440,32 @@ export interface Reviewer {
      * or a throw, posts nothing (the slot was lost during the step: §3.3).
      */
     stillWanted?: () => Promise<boolean>;
+    /**
+     * Session reviews (review m7): called right after the review brief comment was posted, with
+     * its verdict, so the caller records the brief before anything else can fail or restart.
+     */
+    onPosted?: (verdict: 'pass' | 'concerns' | 'fail') => Promise<void>;
   }): Promise<ReviewHeadResult>;
 }
+
+/**
+ * Why `reviewHead` made no step (review M2): the session tick backs off that head, logs the
+ * reason, and after a few tries gives the head up with a visible status instead of retrying it
+ * first forever. Fixed codes only.
+ */
+export const NOT_REVIEWED_REASONS = [
+  'not-ready',
+  'no-config',
+  'app-ambiguous',
+  'no-item',
+  'no-accepted-brief',
+  'checks-pending',
+  'no-merge-base',
+  'refused',
+  'paused',
+  'unreadable',
+] as const;
+export type NotReviewedReason = (typeof NOT_REVIEWED_REASONS)[number];
 
 export interface ReviewHeadResult {
   /** The review brief comment was posted on `pr.headSha`. */
@@ -434,6 +474,8 @@ export interface ReviewHeadResult {
   statusSet: 'success' | 'failure' | null;
   /** The step's verdict when `posted` (for the `session.review` row); null otherwise. */
   verdict: 'pass' | 'concerns' | 'fail' | null;
+  /** Review M2: set when no step ran, saying why. */
+  reason?: NotReviewedReason;
 }
 
 /** A v0.2 service part that is not wired yet. Every call fails, so a caller fails closed. */

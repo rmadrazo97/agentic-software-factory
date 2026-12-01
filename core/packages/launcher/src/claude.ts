@@ -6,16 +6,22 @@ import { spawn } from 'node:child_process';
 import { accessSync, constants, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
-import { CLAUDE_CLEAR_LIST, LAUNCHER_FLAGS, mcpConfigFor } from '@asf/api';
+import { CLAUDE_CLEAR_LIST, LAUNCHER_FLAGS, LAUNCHER_TAKEOVER_FLAGS, mcpConfigFor } from '@asf/api';
 import { StartRefused } from './types.js';
 
 export const MCP_CONFIG_FILE = 'mcp.json';
 export const KIT_FILE = 'session-kit.md';
 
-/** The argv after the binary: exactly `LAUNCHER_FLAGS`, in that order, with their files. */
-export function claudeArgs(files: { mcpConfig: string; kit: string }): string[] {
+/**
+ * The argv after the binary: exactly `LAUNCHER_FLAGS`, in that order, with their files. A takeover
+ * adds `LAUNCHER_TAKEOVER_FLAGS` (review M4): the run's commit opens with no project settings, so
+ * no project hook, status line or helper command runs on open.
+ */
+export function claudeArgs(files: { mcpConfig: string; kit: string; takeover?: boolean }): string[] {
   const [mcpConfig, strict, appendFile] = LAUNCHER_FLAGS;
-  return [mcpConfig, files.mcpConfig, strict, appendFile, files.kit];
+  const args = [mcpConfig, files.mcpConfig, strict, appendFile, files.kit];
+  if (files.takeover === true) args.push(...LAUNCHER_TAKEOVER_FLAGS);
+  return args;
 }
 
 /** The child's environment: the host's, minus every clear-list variable (model access). */

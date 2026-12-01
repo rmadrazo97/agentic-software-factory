@@ -4,7 +4,16 @@
 // limit, step tokens, status and retry.
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ApiError, type FixInput, hashRunToken, type RunLogEntry, STEP_LIMITS, type Store } from '@asf/api';
+import {
+  ApiError,
+  type FixInput,
+  hashRunToken,
+  type Run,
+  type RunLogEntry,
+  STEP_LIMITS,
+  type Store,
+  type WorkItem,
+} from '@asf/api';
 import { FAKE_CLAUDE_EDIT_FILE } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
 import { StartRefused } from '../context.js';
@@ -463,6 +472,51 @@ describe.skipIf(!hasDatabase)('step executor', () => {
     expect(ok.worktree).toBeDefined();
   });
 
+  it('review m1: a handed-over run whose session head is behind a .claude change on the default branch fails preflight', async () => {
+    const ww = await makeWorld('handover_pre');
+    w = ww;
+    const def = (await ww.forge.defaultBranch(ww.repo)).sha;
+    // The default branch changed its harness config after the session branched off.
+    ww.publisher.trees.set(def, { ...APP_FILES, '.claude/settings.json': '{"permissions":{"deny":["WebFetch"]}}\n' });
+    const sessionHead = 'e'.repeat(40);
+    ww.publisher.trees.set(sessionHead, { ...APP_FILES, 'src/b.ts': 'export const b = 1;\n' });
+    const build = (item: WorkItem, run: Run) =>
+      ww.run.steps.runStep({
+        kind: 'build',
+        workItemId: item.id,
+        runId: run.id,
+        stdinText: ww.ctx.pack.stdin.build,
+        input: {
+          kind: 'build',
+          key: item.key,
+          app: 'my-app',
+          brief: { title: BRIEF.title, intent: BRIEF.intent, acceptance: BRIEF.acceptance },
+        },
+        checkout: { repo: ww.repo, commit: run.appCommit },
+        budgetMs: 60_000,
+      });
+    const running = async (run: Run) =>
+      ww.store.moveRun(run.id, {
+        from: 'queued',
+        to: 'running',
+        actor: 'service',
+        item: { from: 'queued', to: 'running' },
+      });
+
+    const handed = await queuedRun(w, BRIEF, { startFrom: 'session-head', sessionPr: 3, appCommit: sessionHead });
+    await running(handed.run);
+    const p = build(handed.item, handed.run);
+    await expect(p).rejects.toMatchObject({ check: 'preflight', rules: ['harness-config-changed'] });
+    expect(ww.sandbox.execLog).toEqual([]);
+
+    // A base run (v0.1) compares with its own app_commit, as before.
+    const base = await queuedRun(w, BRIEF, undefined);
+    await ww.store.updateRun(base.run.id, { appCommit: sessionHead });
+    const again = (await ww.store.getRun(base.run.id)) as Run;
+    await running(again);
+    await expect(build(base.item, again)).resolves.toMatchObject({ killed: false });
+  });
+
   it('triage: no run, no token, no checkout, no worktree; the masked request is stdin only', async () => {
     w = await makeWorld('triage');
     const item = await w.store.createWorkItem({
@@ -514,6 +568,68 @@ describe.skipIf(!hasDatabase)('step executor', () => {
       item: { from: 'queued', to: 'cancelled' },
     });
     expect(await w.run.stepInputs.forSession(item.key)).toBeNull();
+  });
+
+  it('review M1 (owner call): a takeover token is served the cancelled item’s brief only while its run is the latest', async () => {
+    w = await makeWorld('session_takeover');
+    const { item, run } = await queuedRun(w);
+    const other = '11111111-2222-4333-8444-555555555555';
+    // While the run is live a takeover token is never served (only a failed or cancelled run is taken over).
+    expect(await w.run.stepInputs.forSession(item.key, { takeoverRunId: run.id })).toBeNull();
+    await w.store.moveRun(run.id, {
+      from: 'queued',
+      to: 'cancelled',
+      reason: 'killed',
+      actor: 'service',
+      item: { from: 'queued', to: 'cancelled' },
+    });
+    // Plain tokens stay revoked (m6); the takeover token of that run reads the stored snapshot.
+    expect(await w.run.stepInputs.forSession(item.key)).toBeNull();
+    expect(await w.run.stepInputs.forSession(item.key, { takeoverRunId: run.id })).toEqual({
+      kind: 'session',
+      key: item.key,
+      app: 'my-app',
+      brief: { title: BRIEF.title, intent: BRIEF.intent, acceptance: BRIEF.acceptance },
+    });
+    // A token bound to another run, or naming the item only by key, gets nothing.
+    expect(await w.run.stepInputs.forSession(item.key, { takeoverRunId: other })).toBeNull();
+    expect(await w.run.stepInputs.forSession('ASF-999', { takeoverRunId: run.id })).toBeNull();
+
+    // A new run (retry) revokes it, even after that run ends too.
+    const head = await w.forge.defaultBranch(w.repo);
+    const retry = await w.store.createRetryRun({
+      workItemId: item.id,
+      run: {
+        workItemId: item.id,
+        app: run.app,
+        lane: run.lane,
+        agent: run.agent,
+        route: run.route,
+        spendNote: run.spendNote,
+        isolationDelivered: run.isolationDelivered,
+        egressDelivered: run.egressDelivered,
+        harnessType: run.harnessType,
+        harnessVersion: run.harnessVersion,
+        modelTier: run.modelTier,
+        modelId: run.modelId,
+        factoryCommit: run.factoryCommit,
+        appCommit: head.sha,
+        branch: `factory/${item.key}-retry`,
+      },
+      actor: 'service',
+      startFrom: 'base',
+      sessionPr: null,
+    });
+    expect(await w.run.stepInputs.forSession(item.key, { takeoverRunId: run.id })).toBeNull();
+    await w.store.moveRun(retry.id, {
+      from: 'queued',
+      to: 'failed',
+      reason: 'sandbox',
+      actor: 'service',
+      item: { from: 'queued', to: 'failed' },
+    });
+    expect(await w.run.stepInputs.forSession(item.key, { takeoverRunId: run.id })).toBeNull();
+    expect(await w.run.stepInputs.forSession(item.key, { takeoverRunId: retry.id })).not.toBeNull();
   });
 });
 

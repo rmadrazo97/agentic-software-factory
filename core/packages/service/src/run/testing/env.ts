@@ -416,7 +416,12 @@ export async function makeWorld(
 }
 
 /** An item through triage and accept: a queued run on `my-app` at the repo's head. */
-export async function queuedRun(w: World, brief: DraftBrief = BRIEF): Promise<{ item: WorkItem; run: Run }> {
+export async function queuedRun(
+  w: World,
+  brief: DraftBrief = BRIEF,
+  /** v0.2: a handed-over run (`session-head`) starting at `appCommit`. */
+  start?: { startFrom: 'session-head'; sessionPr: number; appCommit: string },
+): Promise<{ item: WorkItem; run: Run }> {
   const item = await w.store.createWorkItem({
     app: 'my-app',
     requesterId: OWNER.id,
@@ -453,10 +458,11 @@ export async function queuedRun(w: World, brief: DraftBrief = BRIEF): Promise<{ 
       modelTier: 'tier/coding-mid',
       modelId: MODEL_ID,
       factoryCommit: SHA_C,
-      appCommit: head.sha,
+      appCommit: start?.appCommit ?? head.sha,
       branch: `factory/${item.key}-pending`,
     },
     actor: OWNER_ACTOR,
+    ...(start ? { startFrom: start.startFrom, sessionPr: start.sessionPr } : {}),
   });
   const fixed = await w.store.updateRun(run.id, { branch: `factory/${item.key}-${run.id}` });
   return { item: (await w.store.getWorkItem(item.id)) ?? item, run: fixed };

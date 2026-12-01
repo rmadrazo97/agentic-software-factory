@@ -11,6 +11,9 @@ import { parseOriginUrl, sameRepo } from './origin.js';
 import { type TakeoverRunInfo, takeoverCheck } from './takeover.js';
 import { type StartFrom, type StartHit, StartRefused } from './types.js';
 
+/** Extra environment for the takeover checkout: Git LFS fetches and smudges nothing. */
+export const TAKEOVER_CHECKOUT_ENV: Readonly<Record<string, string>> = { GIT_LFS_SKIP_SMUDGE: '1' };
+
 export const TAKEOVER_NOTE = 'a run branch opens only through the takeover check, as a new session branch';
 
 /** Run states after which `factory start` takes the run's branch over (v0.2 §3.6). */
@@ -263,11 +266,20 @@ async function takeOver(t: {
   if (reviewed !== undefined && r.commit !== r.fetchedHead) {
     out(`Opening the reviewed commit ${r.commit}, not the branch head ${r.fetchedHead}.`);
   }
-  // A new branch at the commit, tracking nothing: never `factory/**`, never its upstream.
-  await gitOk(git, top, ['worktree', 'add', '--no-track', '-b', branch, target, r.commit], 'git worktree add');
+  // A new branch at the commit, tracking nothing: never `factory/**`, never its upstream. Git LFS
+  // downloads nothing on this checkout (review nit, §12 call b): a run-written `.lfsconfig` could
+  // point the smudge filter at another server with the person's credentials.
+  await gitOk(
+    git,
+    top,
+    ['worktree', 'add', '--no-track', '-b', branch, target, r.commit],
+    'git worktree add',
+    TAKEOVER_CHECKOUT_ENV,
+  );
   const opened = await gitOk(git, target, ['rev-parse', 'HEAD'], 'git rev-parse');
   if (opened !== r.commit) throw new StartRefused('git-failed', `the worktree is at ${opened}, not ${r.commit}`);
   out(`${branch} starts at ${r.commit} from run branch ${runName}.`);
+  out('Git LFS content was not downloaded (GIT_LFS_SKIP_SMUDGE=1); check .lfsconfig before: git lfs pull');
   if (run.prNumber !== null) out(`Close pull request #${run.prNumber}: its run is superseded by your session.`);
   return {
     path: target,

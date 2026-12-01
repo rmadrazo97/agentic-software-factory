@@ -4,6 +4,8 @@
 // or the database. A session input is the item's accepted brief, read from the store.
 // v0.2 §3.3: a run-less `verify` step (a session review) is served the same way, and only while
 // its row names the input's head (`commit_sha`) and item.
+// v0.2 close-out (review M1, owner call): a takeover session token is served the brief of a
+// `failed` or `cancelled` item, only while the run it took over is still the item's latest run.
 import {
   ACCEPTABLE_ROUTES,
   type SessionInput,
@@ -56,11 +58,17 @@ export class StepInputs implements StepInputSource {
     return input;
   }
 
-  async forSession(key: string): Promise<SessionInput | null> {
+  async forSession(key: string, o: { takeoverRunId?: string | null } = {}): Promise<SessionInput | null> {
     const store = this.store();
     const item = await store.getWorkItemByKey(key);
-    // Review m6: a merged, failed or cancelled item revokes every session token for it.
-    if (!item || TERMINAL_ITEM_STATES.includes(item.state)) return null;
+    if (!item) return null;
+    const takeoverRunId = o.takeoverRunId ?? null;
+    if (takeoverRunId === null) {
+      // Review m6: a merged, failed or cancelled item revokes every plain session token for it.
+      if (TERMINAL_ITEM_STATES.includes(item.state)) return null;
+    } else if (!(await this.takeoverStillOpen(item, takeoverRunId))) {
+      return null;
+    }
     const brief = await store.getAcceptedBrief(item.id);
     if (!brief || !ACCEPTABLE_ROUTES.includes(brief.body.route)) return null;
     return {
@@ -70,4 +78,19 @@ export class StepInputs implements StepInputSource {
       brief: { title: brief.body.title, intent: brief.body.intent, acceptance: [...brief.body.acceptance] },
     };
   }
+
+  /**
+   * A takeover token serves only what `factory start` took over: the item is `failed` or
+   * `cancelled` (never `merged`, never live again), and the token's run is the item's latest run
+   * and itself `failed` or `cancelled`. A retry (a new run) or a merge revokes it for good.
+   */
+  private async takeoverStillOpen(item: { id: string; state: string }, runId: string): Promise<boolean> {
+    if (!TAKEOVER_ITEM_STATES.includes(item.state)) return false;
+    const [latest] = await this.store().listRuns({ workItemId: item.id, limit: 1 });
+    return latest !== undefined && latest.id === runId && TAKEOVER_RUN_STATES.includes(latest.state);
+  }
 }
+
+/** Item and run states a takeover session token is served in (v0.2 §3.6: a failed or cancelled run). */
+const TAKEOVER_ITEM_STATES: readonly string[] = ['failed', 'cancelled'];
+const TAKEOVER_RUN_STATES: readonly string[] = ['failed', 'cancelled'];
