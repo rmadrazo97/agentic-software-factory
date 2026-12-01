@@ -13,8 +13,8 @@ import {
   HOOK_BODY_MAX_BYTES,
   type HookAlertCaps,
   type HookAuth,
-  LOG_WATCH_ALERT_FIELDS,
   LaneNameSchema,
+  LOG_WATCH_ALERT_FIELDS,
   TOKEN_AUTH_KINDS,
 } from '@asf/api';
 import {

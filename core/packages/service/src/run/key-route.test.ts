@@ -23,7 +23,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildConfigView } from '../apply.js';
 import type { Budget, RunFacts } from '../context.js';
 import { doorItem } from '../items/testing/door-item.js';
-import { acceptedRunStartClass, eventRunStartClass, fastLaneWakeup, runStartClass, stepStartClass } from './key-route.js';
+import {
+  acceptedRunStartClass,
+  eventRunStartClass,
+  fastLaneWakeup,
+  runStartClass,
+  stepStartClass,
+} from './key-route.js';
 import {
   BRIEF,
   DAY,

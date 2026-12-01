@@ -112,14 +112,14 @@ export function triggerStore(db: Db): TriggerStore {
       return db.atomic(async (t) => {
         await lockSource(t, source);
         // A key's own expired row goes first, so it can be claimed again (the primary key).
-        await t.query('DELETE FROM hook_deliveries WHERE source = $1 AND key = ANY($2::text[]) AND expires_at <= now()', [
-          source,
-          keys,
-        ]);
-        const seen = await t.query('SELECT 1 FROM hook_deliveries WHERE source = $1 AND key = ANY($2::text[]) LIMIT 1', [
-          source,
-          keys,
-        ]);
+        await t.query(
+          'DELETE FROM hook_deliveries WHERE source = $1 AND key = ANY($2::text[]) AND expires_at <= now()',
+          [source, keys],
+        );
+        const seen = await t.query(
+          'SELECT 1 FROM hook_deliveries WHERE source = $1 AND key = ANY($2::text[]) LIMIT 1',
+          [source, keys],
+        );
         if (seen.length > 0) return 'seen';
         const live = await t.query<{ n: string }>(
           'SELECT count(*) AS n FROM hook_deliveries WHERE source = $1 AND expires_at > now()',

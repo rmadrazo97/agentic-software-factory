@@ -12,7 +12,10 @@ const config = (shop: string[], fromApps?: string[]): Pick<EffectiveConfig, 'app
   }) as unknown as Pick<EffectiveConfig, 'apps' | 'policy'>;
 
 const logs = { name: 'shop-logs', kind: 'alert', auth: 'token', secret: 's', app: 'shop', lane: 'log-watch' } as const;
-const hooks = (...sources: HooksConfig['sources']): HooksConfig => ({ listen: { host: '127.0.0.1', port: 1 }, sources });
+const hooks = (...sources: HooksConfig['sources']): HooksConfig => ({
+  listen: { host: '127.0.0.1', port: 1 },
+  sources,
+});
 
 describe('effectiveAlertSources', () => {
   it('a source naming an app with `alert` merged is in force, with the default caps', () => {

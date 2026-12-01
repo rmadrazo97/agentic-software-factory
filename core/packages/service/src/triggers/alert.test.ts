@@ -7,7 +7,14 @@ import { noopTelemetry } from '@asf/seams';
 import { FakeClock } from '@asf/seams/fakes';
 import { describe, expect, it } from 'vitest';
 import { triggerAllowed } from '../onboard/levels.js';
-import { alertAgentOf, alertCapsOf, handleAlert, isLogWatchSource, LOG_TRIAGE_AGENT, SCRIPT_TRIAGE_AGENT } from './alert.js';
+import {
+  alertAgentOf,
+  alertCapsOf,
+  handleAlert,
+  isLogWatchSource,
+  LOG_TRIAGE_AGENT,
+  SCRIPT_TRIAGE_AGENT,
+} from './alert.js';
 import { hookLedger, hooksIntakeOptions, hooksOn, purgeHookLedger } from './hooks.js';
 import { alertConfig, alertCtx, HEAD, HOOKS, LOG_SOURCE, logFields, MemoryTriggers, stubForge } from './testing/rig.js';
 
@@ -169,7 +176,11 @@ describe('the triage agent comes from the source’s field set', () => {
   });
 
   it('a source with no agent starts nothing', async () => {
-    const source = { ...LOG_SOURCE, auth: 'hmac' as const, fields: { alert_id: { kind: 'id' as const, required: true } } };
+    const source = {
+      ...LOG_SOURCE,
+      auth: 'hmac' as const,
+      fields: { alert_id: { kind: 'id' as const, required: true } },
+    };
     const ctx = alertCtx({ hooks: { ...HOOKS, sources: [source] } });
     expect(await handleAlert(ctx, wake(Object.freeze({ alert_id: 'a-1' }) as never))).toEqual({
       reject: 'unknown_source',
@@ -200,7 +211,11 @@ describe('hooks glue', () => {
     const base = alertCtx();
     const ctx = { ...base, clock: new FakeClock('2026-12-01T10:00:00Z'), telemetry: noopTelemetry };
     const forgeWakes: unknown[] = [];
-    const o = hooksIntakeOptions(ctx, { hooks: HOOKS, triggers: base.triggers as never, secrets: async () => undefined });
+    const o = hooksIntakeOptions(ctx, {
+      hooks: HOOKS,
+      triggers: base.triggers as never,
+      secrets: async () => undefined,
+    });
     expect(await o?.onWake(wake())).toBeUndefined();
     expect(base.triggers.runs).toHaveLength(1);
     const fw = {

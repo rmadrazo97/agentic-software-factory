@@ -315,7 +315,11 @@ describe('checkLockfile: the control (inv-86, FL-1)', () => {
     const twoDocs = `---\nconfigDependencies: {}\n---\n${pnpmHead(['left-pad@1.3.1'])}`;
     expect(await check({ head: twoDocs })).toEqual({ ok: true, problems: [], added: 1 });
     const v6 = `lockfileVersion: '6.0'\n\npackages:\n\n  /left-pad@1.3.1(react@18.2.0):\n    resolution: {integrity: x}\n`;
-    expect(parseLockfile('pnpm', v6)).toEqual({ ok: true, entries: [{ name: 'left-pad', version: '1.3.1' }], rejected: 0 });
+    expect(parseLockfile('pnpm', v6)).toEqual({
+      ok: true,
+      entries: [{ name: 'left-pad', version: '1.3.1' }],
+      rejected: 0,
+    });
   });
 
   it('reads npm lockfiles v2 and v3 (aliases, links and the root skipped) and refuses v1', async () => {

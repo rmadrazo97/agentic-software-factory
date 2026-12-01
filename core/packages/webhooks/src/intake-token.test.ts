@@ -7,16 +7,8 @@ import { describe, expect, it } from 'vitest';
 import type { AlertWakeUp, WakeUp } from './contract.js';
 import type { WakeVerdict } from './intake.js';
 import { MemoryDeliveryLedger } from './ledger.js';
+import { ALERT_SECRET, baseConfig, LOGS_TOKEN, logAlert, rig, tamperEvents, tokenDelivery } from './testing/harness.js';
 import { signAlert } from './verify.js';
-import {
-  ALERT_SECRET,
-  baseConfig,
-  LOGS_TOKEN,
-  logAlert,
-  rig,
-  tamperEvents,
-  tokenDelivery,
-} from './testing/harness.js';
 
 const config = () => baseConfig({ logs: {} });
 const DAY = 24 * 3_600_000;
@@ -32,7 +24,11 @@ describe('E-TRG-b (token source)', () => {
     expect({ ...w.fields }).toEqual(logAlert());
     expect(Object.isFrozen(w.fields)).toBe(true);
     expect(r.ledger.claims).toEqual([
-      { source: 'shop-logs', keys: ['alert:mon-17-1796000000'], expiresAt: new Date(r.clock.now().getTime() + 7 * DAY) },
+      {
+        source: 'shop-logs',
+        keys: ['alert:mon-17-1796000000'],
+        expiresAt: new Date(r.clock.now().getTime() + 7 * DAY),
+      },
     ]);
   });
 

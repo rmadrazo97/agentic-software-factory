@@ -2,7 +2,9 @@
 // `evaluateSreEvents` turns the forge's raw reads into `SreWakeup`s (enums, numbers, SHAs, GHSA/CVE
 // IDs, our own manifest names); this file maps a wake-up to the tracker's `EventFields` and to the
 // service-built brief. Both are re-validated here and built from the parsed wake-up only, so a check
-// name, branch, pull request title, package name or advisory text never reaches the item or a brief.
+// name, branch, pull request title or advisory text never reaches the item or a brief. v0.8 agentic
+// defence: a watch finding's package and version travel shape-checked and quoted as data, in the
+// brief only (plan-v0.8-security §5: "package names now travel shape-checked and quoted as data").
 import {
   type DraftBrief,
   DraftBriefSchema,
@@ -22,31 +24,56 @@ export function eventFieldsOf(raw: SreWakeup): EventFields {
     case 'dependency-update':
       return { kind: w.kind, commit: w.headSha, pullRequest: w.prNumber };
     case 'security-update':
-      // v0.8 agentic defence: a watch finding may have no GHSA ID or alert number (VS-4 renders the rest).
+      // v0.8 agentic defence (inv-87): a `MAL-` item is private, so its tracker item names the kind
+      // and severity only (no report ID, no package). A watch finding with no GHSA names its own ID.
+      if (w.malicious === true) return { kind: w.kind, severity: w.severity };
       return {
         kind: w.kind,
-        advisory: w.ghsaId ?? undefined,
+        advisory: w.ghsaId ?? w.advisory,
         alertNumber: w.alertNumber ?? undefined,
         severity: w.severity,
       };
   }
 }
 
-/** Fixed acceptance lines per kind (service text; no event field but the kind). */
-const ACCEPTANCE: Record<SreWakeup['kind'], string[]> = {
-  'ci-failure': [
-    'The named check passes on a factory branch from the named commit.',
-    'No test is skipped, deleted or weakened to make it pass.',
-  ],
-  'dependency-update': [
-    'The dependency update passes every required check on a factory branch.',
-    'Only dependency files and the code the update needs change.',
-  ],
-  'security-update': [
-    'The affected dependency is updated to a version the advisory lists as fixed.',
-    'Every required check passes on a factory branch.',
-  ],
-};
+/** Fixed acceptance lines per kind (service text; no event field but the kind and the watch's flags). */
+function acceptanceOf(w: SreWakeup): string[] {
+  switch (w.kind) {
+    case 'ci-failure':
+      return [
+        'The named check passes on a factory branch from the named commit.',
+        'No test is skipped, deleted or weakened to make it pass.',
+      ];
+    case 'dependency-update':
+      return [
+        'The dependency update passes every required check on a factory branch.',
+        'Only dependency files and the code the update needs change.',
+      ];
+    case 'security-update':
+      if (w.malicious === true) {
+        return [
+          'The reported package is removed, or pinned to a version published before the report.',
+          'The reported version is installed nowhere, and the lockfile no longer resolves it.',
+          'Every required check passes on a factory branch.',
+        ];
+      }
+      if (w.source === 'osv') {
+        return w.fixed
+          ? [
+              'The affected dependency resolves to exactly the named fixed version in the lockfile.',
+              'Every required check passes on a factory branch.',
+            ]
+          : [
+              'A mitigation is proposed on a factory branch, or the run stops; no unreviewed version is installed.',
+              'Every required check passes on a factory branch.',
+            ];
+      }
+      return [
+        'The affected dependency is updated to a version the advisory lists as fixed.',
+        'Every required check passes on a factory branch.',
+      ];
+  }
+}
 
 /**
  * The service-built brief of an event item (3.6: "a service-built row of the same fields; nobody
@@ -61,7 +88,7 @@ export function eventDraftBrief(raw: SreWakeup): DraftBrief {
     route: 'direct',
     title,
     intent: b.body,
-    acceptance: ACCEPTANCE[w.kind],
+    acceptance: acceptanceOf(w),
     questions: [],
   });
 }

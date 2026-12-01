@@ -5,12 +5,7 @@
 // protected commit, so only a person-merged rule can start a run (review A1), and the run reads the
 // same commit. A file that is missing, too large, not plain YAML or not `LogRulesSchema` accepts no
 // rule (fail closed). The file's text never leaves this module: only the rule IDs and the commit.
-import {
-  type AlertFieldValue,
-  type LogRules,
-  LogRulesSchema,
-  type Repo,
-} from '@asf/api';
+import { type AlertFieldValue, type LogRules, LogRulesSchema, type Repo } from '@asf/api';
 import type { Forge } from '@asf/seams';
 import { isAlias, isNode, parseAllDocuments, visit } from 'yaml';
 

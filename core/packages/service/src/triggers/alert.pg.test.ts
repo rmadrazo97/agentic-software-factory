@@ -54,7 +54,13 @@ describe.skipIf(!baseUrl)('alert runs on Postgres', () => {
     expect(await handleAlert(ctx, wake('a-2'))).toBeUndefined();
     expect(await handleAlert(ctx, wake('a-3'))).toBe('capped');
     expect(await store.listRuns({ app: 'shop' })).toHaveLength(2);
-    expect(await store.triggers.alertCounts({ source: 'shop-logs', rule: 'login-failures', now: new Date(Date.now() + 1000) })).toMatchObject({
+    expect(
+      await store.triggers.alertCounts({
+        source: 'shop-logs',
+        rule: 'login-failures',
+        now: new Date(Date.now() + 1000),
+      }),
+    ).toMatchObject({
       ruleHour: 2,
       hour: 2,
     });

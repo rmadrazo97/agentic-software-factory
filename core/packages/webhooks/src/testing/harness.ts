@@ -265,5 +265,13 @@ export function tokenDelivery(i: {
 
 /** A well-formed log-watch body for `shop`. */
 export function logAlert(over: Record<string, unknown> = {}): Record<string, unknown> {
-  return { app: 'shop', rule: 'login-failures', severity: 'high', count: 412, window: 300, alert_id: 'mon-17-1796000000', ...over };
+  return {
+    app: 'shop',
+    rule: 'login-failures',
+    severity: 'high',
+    count: 412,
+    window: 300,
+    alert_id: 'mon-17-1796000000',
+    ...over,
+  };
 }

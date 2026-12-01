@@ -224,9 +224,9 @@ describe.skipIf(!baseUrl)('the security fast lane in the store (inv-85, inv-86)'
 
     it('is refused on any other run, on a private (MAL-) item, on an ended run and for a non-token', async () => {
       const person = await queuedRun(s);
-      await expect(
-        setCooldownVersion(raw, { runId: person.run.id, version: '1.0.0', actor }),
-      ).rejects.toBeInstanceOf(StoreConflictError);
+      await expect(setCooldownVersion(raw, { runId: person.run.id, version: '1.0.0', actor })).rejects.toBeInstanceOf(
+        StoreConflictError,
+      );
       const mal = await eventRun('security', { private: true });
       await expect(setCooldownVersion(raw, { runId: mal.run.id, version: '1.0.0', actor })).rejects.toBeInstanceOf(
         StoreConflictError,

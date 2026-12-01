@@ -22,6 +22,9 @@ import { dropTemplates, hasDatabase } from './support/db.js';
 import { OWNER } from './support/repo.js';
 import { World } from './support/world.js';
 
+/** Local mode runs the seat route only (decision 69), whatever route the suite runs (`ASF_E2E_ROUTE`). */
+const LOCAL = { local: true, route: 'seat' } as const;
+
 /** True once the sandbox gate holds decision 80's local branch (request `local-mode.md` applied). */
 const LOCAL_GATE = sandboxStartGate({
   config: {
@@ -43,7 +46,7 @@ describe.skipIf(!hasDatabase)('(cu) local mode on the seat route', () => {
   afterAll(dropTemplates);
 
   it('(cu) starts local: the log line says what is off; healthz, status and the digest say local mode first', async () => {
-    w = await World.create('cu_start', { local: true });
+    w = await World.create('cu_start', LOCAL);
     const line = w.log.lines.map((l) => JSON.parse(l)).find((l) => l.event === 'startup.local_mode');
     expect(line).toMatchObject({
       level: 'warn',
@@ -81,7 +84,7 @@ describe.skipIf(!hasDatabase)('(cu) local mode on the seat route', () => {
         'deploy.tracker.repo',
       ],
     ] as const) {
-      const err = await World.create('cu_refused', { local: true, deployExtra: { ...extra } }).catch((e: unknown) => e);
+      const err = await World.create('cu_refused', { ...LOCAL, deployExtra: { ...extra } }).catch((e: unknown) => e);
       expect(err).toMatchObject({ name: 'ServiceStartError', code: 'config' });
       expect(String((err as Error).message)).toMatch(/^local mode: /);
       expect(String((err as Error).message)).toContain(text);
@@ -91,7 +94,7 @@ describe.skipIf(!hasDatabase)('(cu) local mode on the seat route', () => {
   it.skipIf(!LOCAL_GATE)(
     '(cu) request to merge on the seat route: the run records poc-vm and open egress (needs request local-mode.md)',
     async () => {
-      w = await World.create('cu_run', { local: true });
+      w = await World.create('cu_run', LOCAL);
       const { key, runId } = await w.accepted();
       await w.tick();
       // The build ran in the VM, through the in-VM seat host, behind the open-local proxy.
@@ -118,7 +121,7 @@ describe.skipIf(!hasDatabase)('(cu) local mode on the seat route', () => {
   it.skipIf(LOCAL_GATE)(
     '(cu) until request local-mode.md is applied, the gate refuses every local step: no harness runs',
     async () => {
-      w = await World.create('cu_gate', { local: true });
+      w = await World.create('cu_gate', LOCAL);
       await w.client.request({ app: w.app, text: 'Add a --json flag to the export command' });
       await w.tick();
       expect(w.sandbox.of('triage')).toEqual([]);

@@ -436,7 +436,9 @@ describe('cooldown-exception (VS-3, inv-86, decision 76)', () => {
     const blocked = gates.autoMergeReport(facts({ origin: 'agent', diffTruncated: true }));
     const r = withCooldownException(blocked, '2.0.0');
     expect(r.would).toBe(false);
-    expect(r.blockers).toEqual(AUTO_MERGE_BLOCKERS.filter((b) => [...blocked.blockers, 'cooldown-exception'].includes(b)));
+    expect(r.blockers).toEqual(
+      AUTO_MERGE_BLOCKERS.filter((b) => [...blocked.blockers, 'cooldown-exception'].includes(b)),
+    );
     expect(withCooldownException({ would: false, blockers: [] }, '2.0.0')).toEqual({
       would: false,
       blockers: ['data-unavailable', 'cooldown-exception'],

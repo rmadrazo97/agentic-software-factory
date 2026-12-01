@@ -111,7 +111,9 @@ export function fastLaneWakeup(w: Pick<SreWakeup, 'kind'> & { severity?: string;
  * fast-lane wake-up, else `background`. The store also raises a `private` item's run (a `MAL-`
  * finding) to `security` whatever is passed, so a missed call here cannot demote it.
  */
-export function eventRunStartClass(w: Pick<SreWakeup, 'kind'> & { severity?: string; malicious?: boolean }): StartClass {
+export function eventRunStartClass(
+  w: Pick<SreWakeup, 'kind'> & { severity?: string; malicious?: boolean },
+): StartClass {
   return startClassOf({ kind: 'run', trigger: w.kind, acceptedByLevelHolder: false, securityItem: fastLaneWakeup(w) });
 }
 

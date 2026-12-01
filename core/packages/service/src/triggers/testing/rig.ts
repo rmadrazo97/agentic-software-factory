@@ -61,7 +61,9 @@ export interface InsertedAlert {
 }
 
 /** The store's rules in memory: one row per (source, delivery); caps per rule-hour, hour and day. */
-export class MemoryTriggers implements Pick<TriggerStore, 'insertAlertRun' | 'claimHookDelivery' | 'purgeHookDeliveries'> {
+export class MemoryTriggers
+  implements Pick<TriggerStore, 'insertAlertRun' | 'claimHookDelivery' | 'purgeHookDeliveries'>
+{
   readonly runs: InsertedAlert[] = [];
   readonly ledger = new Map<string, Date>();
   async insertAlertRun(e: Parameters<TriggerStore['insertAlertRun']>[0]) {
@@ -125,7 +127,11 @@ export function alertCtx(
 ): AlertCtx & { log: RecordingLogger; triggers: MemoryTriggers; forge: StubForge } {
   const config = over.config === undefined ? alertConfig() : over.config;
   return {
-    factory: { current: () => config, refresh: async () => ({ applied: false, commit: '', problems: [] }), lastProblems: () => [] },
+    factory: {
+      current: () => config,
+      refresh: async () => ({ applied: false, commit: '', problems: [] }),
+      lastProblems: () => [],
+    },
     log: new RecordingLogger(),
     control: { appKilled: async () => over.killed === true } as unknown as AlertCtx['control'],
     routes: { 'anthropic-api': { name: 'anthropic-api' }, seat: { name: 'seat' } } as unknown as AlertCtx['routes'],

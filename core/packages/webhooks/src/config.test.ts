@@ -4,7 +4,14 @@ import { ALERT_FIELDS } from './testing/harness.js';
 
 const listen = { host: '127.0.0.1', port: 8790 };
 const gh = { name: 'github', kind: 'github', secret: 'hooks.github' };
-const alert = { name: 'sensor', kind: 'alert', secret: 'hooks.sensor', app: 'shop', lane: 'sensor', fields: ALERT_FIELDS };
+const alert = {
+  name: 'sensor',
+  kind: 'alert',
+  secret: 'hooks.sensor',
+  app: 'shop',
+  lane: 'sensor',
+  fields: ALERT_FIELDS,
+};
 
 function problems(raw: unknown): string[] {
   try {
@@ -111,7 +118,14 @@ describe('refusals', () => {
 });
 
 describe('v0.8 agentic defence: app, lane, token auth and caps', () => {
-  const logs = { name: 'shop-logs', kind: 'alert', auth: 'token', secret: 'hooks.shop-logs', app: 'shop', lane: 'log-watch' };
+  const logs = {
+    name: 'shop-logs',
+    kind: 'alert',
+    auth: 'token',
+    secret: 'hooks.shop-logs',
+    app: 'shop',
+    lane: 'log-watch',
+  };
 
   it('a token source gets the log-watch fields, the default caps, no window and a 7-day ledger', () => {
     const s = resolveHooksConfig({ listen, sources: [logs] })?.sources.get('shop-logs');

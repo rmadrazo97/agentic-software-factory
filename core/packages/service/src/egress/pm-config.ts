@@ -16,12 +16,7 @@
 //   the config: every version the run added is 7 days old or exactly the excepted one, no denied
 //   version is locked, and the excepted version is the one resolved.
 import { posix } from 'node:path';
-import {
-  type AdvisoryEcosystem,
-  PACKAGE_TOKEN_RE,
-  type SreWakeup,
-  SreWakeupSchema,
-} from '@asf/api';
+import { type AdvisoryEcosystem, PACKAGE_TOKEN_RE, type SreWakeup, SreWakeupSchema } from '@asf/api';
 import { parseAllDocuments } from 'yaml';
 
 /** The managers whose user-level files the service writes (FL-1's three). */

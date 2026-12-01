@@ -103,6 +103,7 @@ export interface HookIntakeOptions {
    * Receives each wake-up. Should only enqueue; a throw answers 500 and polling covers the miss. A
    * verdict (`WakeVerdict`) reports the service's own caps and checks.
    */
+  // biome-ignore lint/suspicious/noConfusingVoidType: a plain `void` callback (v1.x's) stays valid.
   onWake: (w: WakeUp) => WakeVerdict | void | Promise<WakeVerdict | void>;
   onCapNotice?: (n: CapNotice) => void | Promise<void>;
   clock?: Clock;
@@ -329,9 +330,9 @@ export async function createHookIntake(opts: HookIntakeOptions): Promise<HookInt
     };
     if (!rateCap.admit(label, src.perHour, now.getTime())) return capped(src.perHour);
 
-    let verdict: WakeVerdict | void;
+    let verdict: WakeVerdict | undefined;
     try {
-      verdict = await opts.onWake(wake);
+      verdict = (await opts.onWake(wake)) ?? undefined;
     } catch {
       countsFor(label).error += 1;
       return { outcome: 'error', status: 500 };

@@ -46,12 +46,7 @@ export const SCRIPT_TRIAGE_AGENT = 'security:script-triage';
  * What the intake does with the alert (`@asf/webhooks`' `WakeVerdict`, the same shape): nothing
  * (`undefined`): woken, a run is queued. The rest start no run.
  */
-export type AlertVerdict =
-  | undefined
-  | 'capped'
-  | 'duplicate'
-  | 'ignored'
-  | { reject: 'bad_shape' | 'unknown_source' };
+export type AlertVerdict = undefined | 'capped' | 'duplicate' | 'ignored' | { reject: 'bad_shape' | 'unknown_source' };
 
 export type AlertCtx = Pick<ServiceContext, 'factory' | 'log' | 'control' | 'routes' | 'sandbox'> & {
   forge: Pick<Forge, 'readProtected' | 'defaultBranch'>;

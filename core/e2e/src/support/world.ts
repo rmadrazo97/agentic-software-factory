@@ -348,6 +348,7 @@ export class World {
     this.sandbox = new ScriptedSandbox(this.fakeSandbox);
     this.harness = new FakeHarness({ version: PIN, ...(opts.harnessHome ? { home: opts.harnessHome } : {}) });
     this.route = opts.route ?? E2E_ROUTE;
+    if (opts.local && this.route !== 'seat') throw new Error('local mode runs the seat route only (decision 69)');
     const account = opts.repoOwner ?? OWNER.login;
     this.repo = account === REPO.owner ? REPO : { owner: account, name: REPO.name };
     this.trackerRepo = account === TRACKER_REPO.owner ? TRACKER_REPO : { owner: account, name: TRACKER_REPO.name };

@@ -82,7 +82,9 @@ describe.skipIf(!baseUrl)('trigger store: postgres only', () => {
       expect(await t.claimHookDelivery({ source: 'gh', keys: ['id:2'], expiresAt: later() })).toBe('new');
       // Another source's ledger is its own.
       expect(await t.claimHookDelivery({ source: 'logs', keys: ['id:1'], expiresAt: later() })).toBe('new');
-      const rows = await admin<{ source: string; key: string }>('SELECT source, key FROM hook_deliveries ORDER BY 1, 2');
+      const rows = await admin<{ source: string; key: string }>(
+        'SELECT source, key FROM hook_deliveries ORDER BY 1, 2',
+      );
       expect(rows).toEqual([
         { source: 'gh', key: 'body:aa' },
         { source: 'gh', key: 'id:1' },
@@ -158,7 +160,9 @@ describe.skipIf(!baseUrl)('trigger store: postgres only', () => {
           app_commit: 'b'.repeat(40),
         },
       ]);
-      const events = await admin<Record<string, unknown>>('SELECT source, delivery_id, app, fields, run_id FROM alert_events');
+      const events = await admin<Record<string, unknown>>(
+        'SELECT source, delivery_id, app, fields, run_id FROM alert_events',
+      );
       expect(events).toEqual([
         {
           source: 'shop-logs',
@@ -217,12 +221,12 @@ describe.skipIf(!baseUrl)('trigger store: postgres only', () => {
         `UPDATE alert_events SET received_at = GREATEST(date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
            now() - interval '61 minutes')`,
       );
-      expect(await t.insertAlertRun(alert('login-failures', 'a-3', { caps: { perRuleHour: 1, perHour: 1, perDay: 2 } }))).toBe(
-        'capped',
-      );
-      expect(await t.insertAlertRun(alert('login-failures', 'a-4', { caps: { perRuleHour: 1, perHour: 1, perDay: 3 } }))).toHaveProperty(
-        'runId',
-      );
+      expect(
+        await t.insertAlertRun(alert('login-failures', 'a-3', { caps: { perRuleHour: 1, perHour: 1, perDay: 2 } })),
+      ).toBe('capped');
+      expect(
+        await t.insertAlertRun(alert('login-failures', 'a-4', { caps: { perRuleHour: 1, perHour: 1, perDay: 3 } })),
+      ).toHaveProperty('runId');
     });
 
     it('alertCounts reads the sliding hour, the rule within it, and the UTC day of `now`', async () => {
@@ -241,12 +245,16 @@ describe.skipIf(!baseUrl)('trigger store: postgres only', () => {
       await at('2026-12-01T10:05:00Z', 'error-rate', 'a-3');
       await at('2026-11-30T23:50:00Z', 'login-failures', 'a-0'); // yesterday (UTC)
       await at('2026-12-01T10:40:00Z', 'login-failures', 'a-9'); // after `now`
-      expect(await t.alertCounts({ source: 'shop-logs', rule: 'login-failures', now: new Date('2026-12-01T10:30:00Z') })).toEqual({
+      expect(
+        await t.alertCounts({ source: 'shop-logs', rule: 'login-failures', now: new Date('2026-12-01T10:30:00Z') }),
+      ).toEqual({
         ruleHour: 1,
         hour: 2,
         day: 3,
       });
-      expect(await t.alertCounts({ source: 'shop-logs', rule: 'error-rate', now: new Date('2026-12-01T00:10:00Z') })).toEqual({
+      expect(
+        await t.alertCounts({ source: 'shop-logs', rule: 'error-rate', now: new Date('2026-12-01T00:10:00Z') }),
+      ).toEqual({
         ruleHour: 0,
         hour: 1,
         day: 0,
