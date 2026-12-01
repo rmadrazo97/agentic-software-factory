@@ -476,7 +476,9 @@ describe.skipIf(!baseUrl)('startService', () => {
     expect(res.status).toBe(403);
     const rows = (await store.listLog({})).filter((e) => e.event === 'brief.refused');
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ data: { check: 'door' }, actor: 'owner:1001@slack', decision: 'refused' });
+    // v0.8 (call 4): the owner's opaque ID, made at start, never the forge ID.
+    const owner = (await store.personId(1001)).id;
+    expect(rows[0]).toMatchObject({ data: { check: 'door' }, actor: `person:${owner}@slack`, decision: 'refused' });
   });
 
   it('wires the real WP-11..14 modules: status carries this health, config this view', async () => {
@@ -553,7 +555,10 @@ describe.skipIf(!baseUrl)('startService', () => {
       ),
     ).rejects.toMatchObject({ code: 'forbidden', rule: 'door' });
     const refused = (await store.listLog({ limit: 100 })).filter((e) => e.event === 'brief.refused');
-    expect(refused.at(-1)).toMatchObject({ data: { check: 'door' }, actor: 'owner:1001@mcp' });
+    expect(refused.at(-1)).toMatchObject({
+      data: { check: 'door' },
+      actor: `person:${(await store.personId(1001)).id}@mcp`,
+    });
     // Without `oauth` the door takes no owner session: a bearer that is no run token is refused.
     const r = await fetch(svc.mcpUrl, {
       method: 'POST',
