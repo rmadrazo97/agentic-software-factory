@@ -831,10 +831,6 @@
     {
       "what": "v0.7 fix round",
       "detail": "Fixing the findings of three reviews (security, correctness, wiring): unmetered provider tools, triage skipping the spend-limit check, count-mode month totals, budget-hold order, 401/403 must queue the run, pricing gaps, OpenRouter key, silent start-up, e2e that could reach real hosts."
-    },
-    {
-      "what": "v0.8 Onboarding (V8-7, ahead)",
-      "detail": "Onboarding steps, levels and the sre card; a red baseline still onboards."
     }
   ],
   "next": [
@@ -883,7 +879,7 @@
   "ahead": [
     {
       "rung": "v0.8",
-      "items": "tracker-github, value, heartbeat, operator-access, release (merged together, 825 tests); wave A running; People (V8-8, 124 tests); Replay (V8-10, 47 tests); Operations infra (V8-11: encrypted S3 dump, deploy kit, Dockerfile, compose); wave A contracts done on a v0.6 base (3769 tests), to rebase onto v0.7; Kit (V8-12, 78 tests, actionlint clean, actions pinned by SHA)"
+      "items": "tracker-github, value, heartbeat, operator-access, release (merged together, 825 tests); wave A running; People (V8-8, 124 tests); Replay (V8-10, 47 tests); Operations infra (V8-11: encrypted S3 dump, deploy kit, Dockerfile, compose); wave A contracts done on a v0.6 base (3769 tests), to rebase onto v0.7; Kit (V8-12, 78 tests, actionlint clean, actions pinned by SHA); Onboarding (V8-7)"
     },
     {
       "rung": "v1.x",

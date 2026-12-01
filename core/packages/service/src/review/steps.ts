@@ -4,6 +4,7 @@ import {
   type Actor,
   type BriefInput,
   CI_WAIT_EXPIRY_DAYS,
+  canMoveItem,
   type PublishCheck,
   type Run,
   type RunReason,
@@ -11,7 +12,7 @@ import {
   TERMINAL_RUN_STATES,
 } from '@asf/api';
 import { type RunStepRequest, type RunStepResult, type ServiceContext, StartRefused, StepPaused } from '../context.js';
-import { StepDeferred } from '../run/places.js';
+import { SandboxStartRefused, StepDeferred } from '../run/places.js';
 
 export const SERVICE: Actor = 'service';
 
@@ -58,6 +59,8 @@ export async function runStep(ctx: ServiceContext, req: RunStepRequest): Promise
   } catch (err) {
     if (err instanceof StepPaused) return { kind: 'paused' };
     if (err instanceof StepDeferred) return { kind: 'deferred', deferred: err };
+    if (err instanceof SandboxStartRefused && err.reason === 'route-changed')
+      return { kind: 'refused', reason: err.reason };
     if (err instanceof StartRefused) {
       return { kind: 'refused', reason: START_REFUSED_REASON[err.check] };
     }
@@ -73,6 +76,25 @@ export async function runStep(ctx: ServiceContext, req: RunStepRequest): Promise
 export async function failRun(ctx: ServiceContext, runId: string, reason: RunReason): Promise<void> {
   const run = await ctx.store.getRun(runId);
   if (!run || TERMINAL_RUN_STATES.includes(run.state)) return;
+  if (reason === 'route-changed') {
+    // Review fix C9 (plan 3.6 step 3): a waiting run whose route the map no longer selects is
+    // cancelled into the digest, not failed.
+    const item = await ctx.store.getWorkItem(run.workItemId);
+    try {
+      await ctx.store.moveRun(runId, {
+        from: run.state,
+        to: 'cancelled',
+        reason,
+        actor: SERVICE,
+        ...(item && canMoveItem(item.state, 'cancelled')
+          ? { item: { from: item.state, to: 'cancelled' as const } }
+          : {}),
+      });
+    } catch (err) {
+      if (!(err instanceof StoreConflictError)) throw err;
+    }
+    return;
+  }
   try {
     await ctx.store.moveRun(runId, {
       from: run.state,

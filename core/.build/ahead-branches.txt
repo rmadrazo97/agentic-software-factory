@@ -29,3 +29,4 @@ worktree-agent-a2a56c1b3e9acb037  v0.8 replay (V8-10)  e3a5f50  (1 commit, base 
 worktree-agent-a75687534c0fd7d18  v0.8 ops infra (V8-11: dump-s3, deploy, Dockerfile, compose)  33a509b  (1 commits)
 v08-wave-a  v0.8 merge prep + wave A contracts (base v0.6; 7 commits)  60bdb16
 worktree-agent-a45bcf10f0fc6122e  v0.8 kit (V8-12)  09164a4  (1 commits)
+worktree-agent-aa36a76c0eb00fc97  v0.8 onboarding (V8-7)  0f77584  (1 commits)
