@@ -4,7 +4,24 @@
 // is strict, so an unknown field is refused rather than stored.
 import { z } from 'zod';
 import { DOOR_KINDS, type DoorKind } from './door.js';
-import { AppNameSchema, ForgeUserIdSchema, Sha256HexSchema, ShaSchema, UuidSchema, WorkItemKeySchema } from './ids.js';
+import { NoOwnerSchema, ValueNoteDataSchema } from './heartbeat.js';
+import {
+  AppNameSchema,
+  ForgeUserIdSchema,
+  PersonIdSchema,
+  Sha256HexSchema,
+  ShaSchema,
+  UuidSchema,
+  WorkItemKeySchema,
+} from './ids.js';
+import {
+  ItemGatedDataSchema,
+  KILL_SCOPES,
+  OperatorAccessDataSchema,
+  PageSentDataSchema,
+  PatchStaleDataSchema,
+  RestoreCheckedDataSchema,
+} from './launch.js';
 import { PACK_REFUSALS } from './pack.js';
 import {
   ADMITTED_EVIDENCE,
@@ -14,6 +31,7 @@ import {
   RAISE_CAPS,
   RAISE_REFUSALS,
 } from './raise.js';
+import { SreWakeupSchema } from './sre.js';
 import {
   AUTO_MERGE_BLOCKERS,
   AUTO_MERGE_REPORT_POINTS,
@@ -50,13 +68,39 @@ export type Decision = (typeof DECISIONS)[number];
  * forge user whose action the service observed (`forge:<id>`, e.g. a review author). v0.3: the
  * MCP door is a door too (`owner:<id>@mcp`, an OAuth session the door verified as the owner's).
  */
-export type Actor = 'service' | `owner:${number}@${DoorKind}` | `forge:${number}`;
+export type Actor =
+  | 'service'
+  | `owner:${number}@${DoorKind}`
+  | `forge:${number}`
+  | `person:${string}@${DoorKind}`
+  | `person:${string}`;
 export const ActorSchema = z
   .string()
-  .regex(/^(?:service|owner:[1-9][0-9]*@(?:cli|slack|mcp)|forge:[1-9][0-9]*)$/) as unknown as z.ZodType<Actor>;
+  .regex(
+    /^(?:service|owner:[1-9][0-9]*@(?:cli|slack|mcp)|forge:[1-9][0-9]*|person:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:@(?:cli|slack|mcp))?)$/,
+  ) as unknown as z.ZodType<Actor>;
 
 export function ownerActor(forgeId: number, door: DoorKind): Actor {
   return `owner:${forgeId}@${door}`;
+}
+
+/**
+ * v0.8 (plan-v0.8 3.5, §6): the opaque actor. Every stored actor becomes `person:<opaque id>`
+ * (`person_ids.opaque_id`), with the door when the person acted through one, instead of a forge ID.
+ * The `owner:<forge id>` and `forge:<forge id>` forms stay valid until the rewrite of §6 (V8-1) and
+ * the writers (V8-8) move; V8-14 then narrows the check to this form and `service`.
+ */
+export function personActor(opaqueId: string, door?: DoorKind): Actor {
+  if (!PersonIdSchema.safeParse(opaqueId).success) throw new Error('personActor: not an opaque person ID');
+  return door === undefined ? `person:${opaqueId}` : `person:${opaqueId}@${door}`;
+}
+
+/** The opaque ID in a `person:<id>[@<door>]` actor; null for any other form. */
+export function opaqueIdOfActor(actor: string): string | null {
+  const m = /^person:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:@(?:cli|slack|mcp))?$/.exec(
+    actor,
+  );
+  return m?.[1] ?? null;
 }
 
 /** Start checks (§13 invariants 1, 4, 8, 14, 16). A run starts only when every one passes. */
@@ -86,6 +130,11 @@ export const START_CHECKS = [
   'isolation-floor',
   /** v0.6 (3.3) *(ours)*: `buildEgressPlan` or `Proxy.start` refused the run's plan (`EGRESS_PLAN_RULES`). */
   'proxy-refused',
+  /**
+   * v0.8 (plan-v0.8 3.1, inv-82): no restore check has passed on this install yet, so no lane but
+   * `session` starts (`factory_state.restore_checked_at` is null).
+   */
+  'install-incomplete',
 ] as const;
 export type StartCheck = (typeof START_CHECKS)[number];
 
@@ -371,7 +420,11 @@ export const LOG_EVENTS = {
    * counted (`fixSteps` is the count after), and the review it acted on (`reviewId`) is open again.
    */
   'fix.lost': z.object({ fixSteps: count, reviewId: z.number().int().positive().optional() }).strict(),
-  kill_switch: z.object({ scope: z.enum(['run', 'factory']), killLive: z.boolean() }).strict(),
+  /** v0.8 (3.1, inv-83): scope `app` (`kill --app`) names the app; `run` and `factory` never do. */
+  kill_switch: z
+    .object({ scope: z.enum(KILL_SCOPES), killLive: z.boolean(), app: AppNameSchema.optional() })
+    .strict()
+    .refine((k) => (k.scope === 'app') === (k.app !== undefined), { message: 'an app exactly with scope app' }),
   'factory.paused': z.object({ killLive: z.boolean() }).strict(),
   'factory.resumed': z.object({}).strict(),
   'config.applied': z.object({ commit: ShaSchema }).strict(),
@@ -577,6 +630,29 @@ export const LOG_EVENTS = {
    * it (held in the budget queue for `budget` and `answer-budget`). Decision `failed`.
    */
   'run.deferred': z.object({ why: z.enum(DEFERRED_WHYS) }).strict(),
+
+  // ---- v0.8 (plan-v0.8 §5): launch. Codes, counts, times and IDs only. ----
+
+  /** A host session the hook reported (3.1, inv-84); see `OperatorAccessDataSchema`. Actor `service`. */
+  'operator.access': OperatorAccessDataSchema,
+  /** The image or pack has gone unpatched since a release was offered (3.6, OP-2). Pages both destinations. */
+  'patch.stale': PatchStaleDataSchema,
+  /** A polled item no level-holder created (3.2, inv-71): triage only, `non-member` for good. Decision `info`. */
+  'item.gated': ItemGatedDataSchema,
+  /** The service opened an `sre` item from fixed fields (3.6, inv-81); the wake-up as `release` built it. */
+  'event.item_opened': SreWakeupSchema,
+  /** A value note's pull request was opened (3.4, value §4): the digest's one line. */
+  'value.note': ValueNoteDataSchema,
+  /** The no-owner rule started to hold (3.4, inv-75): one notice, one digest line. */
+  'owner.absent': NoOwnerSchema,
+  /** *(ours, request ahead-v08-heartbeat 5)* The no-owner rule lifted: an owner merged or accepted again. */
+  'owner.returned': z.object({}).strict(),
+  /** `factory-admin restore --check` ran (3.1, inv-82). Decision `ok` or `failed`. */
+  'install.restore_checked': RestoreCheckedDataSchema,
+  /** One page to one destination (3.1, inv-83): `ok` false is that destination down. */
+  'page.sent': PageSentDataSchema,
+  /** `factory-admin forget` deleted a person's link row (3.5, C7). Actor `service`; no data. */
+  'person.forgotten': z.object({}).strict(),
 } as const satisfies Record<string, z.ZodType>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;

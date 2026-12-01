@@ -1,5 +1,7 @@
 // Contract suites (plan §4). Each takes a name and a `make` that builds the adapter under test;
 // call it at the top level of a `*.test.ts` file. Suites import vitest (a peer dependency).
+
+export { type DumpStoreContractEnv, dumpStoreContract } from './dump-store.js';
 export { type EgressBoundaryProbes, type EgressContractEnv, egressContract } from './egress.js';
 export { type ForgeContractEnv, forgeContract } from './forge.js';
 export {
@@ -44,3 +46,4 @@ export {
   telemetryContract,
   telemetryExportContract,
 } from './small.js';
+export { type ContractAuthor, type TrackerContractEnv, trackerContract } from './tracker.js';

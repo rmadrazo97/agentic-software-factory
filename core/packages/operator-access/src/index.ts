@@ -5,6 +5,5 @@ export * from './aws.js';
 export * from './credentials.js';
 export * from './grant.js';
 export * from './hook.js';
-export * from './proposed-contract.js';
 export * from './result.js';
 export * from './types.js';

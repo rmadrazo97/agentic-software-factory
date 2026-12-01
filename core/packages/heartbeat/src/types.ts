@@ -1,12 +1,34 @@
-// Proposed contract for V8-0 (plan-v0.8 §5), written ahead of the rung. Nothing here exists in
-// `@asf/api` or `@asf/seams` yet; the exact diff is in `core/.build/requests/ahead-v08-heartbeat.md`.
-// The heartbeat package implements against these local copies; V8-0 moves the starred (*) types
-// to api/seams and this file then re-exports them.
+// The heartbeat's input shapes (package-local) and its output shapes, which V8-0 moved to `@asf/api`
+// (`heartbeat.ts`, `tracker.ts`; request ahead-v08-heartbeat) and this file re-exports under the
+// names the package uses (`HeartbeatRow` is api's `AppHeartbeatRow`, `VERDICTS` api's
+// `VALUE_VERDICTS`, `EVENT_TRIGGERS` api's `EVENT_KINDS`).
 //
 // Privacy rule (delivery "No per-person numbers", telemetry, inv-74): no input or output carries a
 // login, e-mail, name or forge user ID. Where a rule must count people (three reviewers, owner
 // activity), the input carries an opaque ID (`person_ids.opaque_id`), used only to count or to
 // match, and never copied into an output.
+
+import {
+  APP_HEARTBEAT_NUMBERS,
+  type AppHeartbeat,
+  type AppHeartbeatNumber,
+  type AppHeartbeatRow,
+  type AutoMergeBlocker,
+  EVENT_KINDS,
+  HEARTBEAT_ROW_NOTES,
+  HEARTBEAT_ROW_STATES,
+  HEARTBEAT_ROW_UNITS,
+  type HeartbeatRowNote,
+  type HeartbeatRowState,
+  type HeartbeatRowUnit,
+  type ItemFacts,
+  type MissLever,
+  type MissLine,
+  type OwnerActivity,
+  type OwnerStatus,
+  VALUE_VERDICTS,
+  type ValueVerdict,
+} from '@asf/api';
 
 /** An ISO-8601 week, `YYYY-Www` (UTC). */
 export type IsoWeek = string;
@@ -14,9 +36,11 @@ export type IsoWeek = string;
 /** Opaque person ID (`person_ids.opaque_id`, a UUID). Never a forge ID or login. */
 export type OpaqueId = string;
 
+export type { AppHeartbeat, ItemFacts, MissLever, MissLine, OwnerStatus };
+
 /** The heartbeat's eight numbers (delivery). */
-export const HEARTBEAT_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
-export type HeartbeatNumber = (typeof HEARTBEAT_NUMBERS)[number];
+export const HEARTBEAT_NUMBERS = APP_HEARTBEAT_NUMBERS;
+export type HeartbeatNumber = AppHeartbeatNumber;
 
 /** Delivery's "Defaults per size". */
 export const TEAM_SIZES = ['solo', 'startup', 'smb'] as const;
@@ -27,22 +51,13 @@ export type TeamSize = (typeof TEAM_SIZES)[number];
 // or reads through the tracker door. No text field anywhere.
 // ---------------------------------------------------------------------------------------------
 
-/** (*) seams `ItemFacts` as plan §5 writes it: key, status, times. No text, no author. */
-export interface ItemFacts {
-  key: string;
-  trackerId: string;
-  status: 'open' | 'merged' | 'completed' | 'cancelled';
-  completedAt: Date | null;
-  reopenedAt: Date[];
-}
-
 /** An item with the app the service's `work_items` row names (the tracker holds no app field). */
 export interface HeartbeatItem extends ItemFacts {
   app: string;
 }
 
-/** Run triggers that start without a brief acceptance (plan §5 `EVENT_KINDS`): lead time starts at the run. */
-export const EVENT_TRIGGERS = ['ci-failure', 'dependency-update', 'security-update'] as const;
+/** Run triggers that start without a brief acceptance (api `EVENT_KINDS`): lead time starts at the run. */
+export const EVENT_TRIGGERS = EVENT_KINDS;
 
 /** One run row, fixed fields only (run log). Every run counts in number 6, failed ones included. */
 export interface RunFact {
@@ -141,7 +156,7 @@ export interface HeartbeatInput {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Outputs (*): `DigestView.heartbeat` widens to these rows (plan §5 `actions.ts`).
+// Outputs: `DigestView.heartbeats[]` (api `AppHeartbeat`), under the package's names.
 // ---------------------------------------------------------------------------------------------
 
 /**
@@ -152,83 +167,37 @@ export interface HeartbeatInput {
  * - `not-measured`: 8 where no code-health job runs;
  * - `no-data`: a ratio with a zero denominator.
  */
-export const ROW_STATES = ['value', 'counts-only', 'no-release-data', 'not-measured', 'no-data'] as const;
-export type RowState = (typeof ROW_STATES)[number];
+export const ROW_STATES = HEARTBEAT_ROW_STATES;
+export type RowState = HeartbeatRowState;
 
-export const ROW_UNITS = ['changes', 'hours', 'percent', 'usd', 'minutes', 'trips'] as const;
-export type RowUnit = (typeof ROW_UNITS)[number];
+export const ROW_UNITS = HEARTBEAT_ROW_UNITS;
+export type RowUnit = HeartbeatRowUnit;
 
-export const ROW_NOTES = [
-  'early weeks',
-  'reverts and hotfixes, plus reopened items',
-  'harness-reported',
-  'at list price, not a bill',
-  'forge-visible minutes, a floor',
-  'still inside 30 days',
-] as const;
-export type RowNote = (typeof ROW_NOTES)[number];
+export const ROW_NOTES = HEARTBEAT_ROW_NOTES;
+export type RowNote = HeartbeatRowNote;
 
-export interface HeartbeatRow {
-  n: HeartbeatNumber;
-  label: string;
-  state: RowState;
-  unit: RowUnit;
-  /** Null unless `state` is `value`. */
-  value: number | null;
-  /** The events the number rests on; always shown. */
-  count: number;
-  /** Numerator and denominator (or sum and count) for ratios and totals. */
-  totals: { numerator: number; denominator: number } | null;
-  /** `week`, or `4 weeks` under the small-count rule or at Solo. */
-  window: 'week' | '4 weeks';
-  /** Only 3, 4 and 7, only from a baseline computed by the same rule. */
-  before: number | null;
-  notes: RowNote[];
-}
-
-/** The lever a miss line names (delivery "A miss"). */
-export type MissLever = 'maxOpenPRs' | 'mergeTiers.autoMerge';
-
-export interface MissLine {
-  n: 3 | 4;
-  lever: MissLever;
-}
-
-export interface AppHeartbeat {
-  app: string;
-  week: IsoWeek;
-  /** At most eight rows, six at Solo or under three reviewers; ordered 1, 2, 3, 5, 4, 6, 7, 8 (speed beside stability). */
-  rows: HeartbeatRow[];
-  miss: MissLine[];
-}
+/** One row of an app's block (api `AppHeartbeatRow`). */
+export type HeartbeatRow = AppHeartbeatRow;
 
 // ---------------------------------------------------------------------------------------------
-// The auto-merge report (*), v0.5 shape, with plan §5's two new blockers.
+// The auto-merge report, v0.5 shape; api's `AUTO_MERGE_BLOCKERS` ends with v0.8's `non-member`
+// and `no-owner`.
 // ---------------------------------------------------------------------------------------------
 
 /** The two blockers plan-v0.8 adds to v0.5's `AUTO_MERGE_BLOCKERS`. */
-export type V08AutoMergeBlocker = 'no-owner' | 'non-member';
+export type V08AutoMergeBlocker = Extract<AutoMergeBlocker, 'no-owner' | 'non-member'>;
 
-/** v0.5's report; `blockers` holds v0.5's codes plus the two above. */
+/**
+ * v0.5's report as `applyNoOwner` takes it: structurally api's `AutoMergeReportRecord` without its
+ * point, with `blockers` as plain codes so the rule can be tested on any list.
+ */
 export interface AutoMergeReport {
   would: boolean;
   blockers: string[];
 }
 
-/** One act that keeps an owner of `.factory/**` active (delivery "After we leave" 1). */
-export interface OwnerActivityFact {
-  person: OpaqueId;
-  kind: 'merge' | 'brief-accept';
-  at: Date;
-}
-
-/** The no-owner rule's answer (*: `DigestView.noOwner?`, event `owner.absent`). */
-export interface OwnerStatus {
-  noOwner: boolean;
-  reason: 'nobody-named' | 'inactive' | null;
-  /** The newest qualifying act, or null when there is none. */
-  lastActivityAt: Date | null;
-}
+/** One act that keeps an owner of `.factory/**` active (delivery "After we leave" 1): api `OwnerActivity`. */
+export type OwnerActivityFact = OwnerActivity;
 
 // ---------------------------------------------------------------------------------------------
 // Series mode and the value table (value §1 to §3).
@@ -251,5 +220,6 @@ export interface SeriesRow {
   denominator: number | null;
 }
 
-export const VERDICTS = ['better', 'no better', 'cannot tell'] as const;
-export type Verdict = (typeof VERDICTS)[number];
+/** The three words (api `VALUE_VERDICTS`). */
+export const VERDICTS = VALUE_VERDICTS;
+export type Verdict = ValueVerdict;

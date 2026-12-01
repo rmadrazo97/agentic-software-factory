@@ -3,8 +3,8 @@
 // (cost's default, ours). Labelled "forge-visible minutes, a floor": local testing and triage are
 // missed (cost spike 2 checks it against a week of hand-timed reviews).
 
-import type { ReviewEventFact } from './proposed-contract.js';
 import { inWindow, type Window } from './time.js';
+import type { ReviewEventFact } from './types.js';
 
 /** Events further apart than this start a new session (cost: "gaps up to 10 minutes"). */
 export const SESSION_GAP_MINUTES = 10;

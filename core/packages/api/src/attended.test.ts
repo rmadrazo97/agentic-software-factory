@@ -219,7 +219,7 @@ describe('refusal rules and the catalogue (v0.2 §5)', () => {
     expect(SESSION_HEAD_REFUSAL_RULES['forbidden-path']).toBe('session-head-forbidden-path');
   });
   it('v0.2 added no action; v0.3 adds answer, onboard and takeover and puts retry on every door', () => {
-    expect(ACTION_NAMES).toHaveLength(15); // v0.4 adds digest, v0.5 close
+    expect(ACTION_NAMES).toHaveLength(16); // v0.4 adds digest, v0.5 close, v0.8 replay
     expect(doorHolds('slack', 'retry')).toBe(true);
     expect([...ACTIONS.retry.doors].sort()).toEqual(['cli', 'mcp', 'slack']);
   });

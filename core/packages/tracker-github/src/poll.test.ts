@@ -1,9 +1,10 @@
 // The poll of one label (plan 3.2) on the fake Issues server with a page size of 2: keyset
 // paging, runs of equal `updated_at`, the per-poll bound, changes made while a poll pages, and a
 // seeded random history in which no change may be lost.
+
+import type { ItemFacts } from '@asf/seams';
+import { TrackerError } from '@asf/seams';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ItemFacts } from './proposed-contract.js';
-import { TrackerError } from './proposed-contract.js';
 import { MEMBER, makeEnv, OWNER, type TestEnv, TRACKER } from './testing/setup.js';
 
 vi.setConfig({ testTimeout: 60_000 });

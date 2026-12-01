@@ -5,6 +5,9 @@
 // Writes are exactly three, all from fixed fields: create an issue (a member's request, or an
 // event rendered from `EventFields`), add the "Merged" label, and one comment linking the merged
 // pull request. There is no code path that closes, reopens, edits or deletes an issue (inv-73).
+
+import type { AuthorOf, CreateItem, ItemFacts, RawText, SetMergedResult, Tracker } from '@asf/seams';
+import { TrackerError } from '@asf/seams';
 import { TrackerAuth } from './auth.js';
 import { call, malformed, toTrackerError } from './errors.js';
 import {
@@ -26,8 +29,6 @@ import {
 } from './mapping.js';
 import { type GitHubTrackerOptions, type ResolvedOptions, resolveOptions } from './options.js';
 import { pollChanged } from './poll.js';
-import type { AuthorOf, CreateItem, ItemFacts, RawText, SetMergedResult, Tracker } from './proposed-contract.js';
-import { TrackerError } from './proposed-contract.js';
 
 /** The first cursor: GitHub reads `since` as "updated at or after". */
 const EPOCH = '1970-01-01T00:00:00Z';

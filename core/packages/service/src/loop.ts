@@ -96,6 +96,8 @@ export const MODULE_ORDER: readonly ModuleName[] = [
   'raise',
   // v0.6: no action and no tick (the run worker calls it).
   'egress',
+  // v0.8: registers `replay` (V8-10); replays wait behind live work, so it comes last.
+  'replay',
 ];
 
 export interface LoopOptions {

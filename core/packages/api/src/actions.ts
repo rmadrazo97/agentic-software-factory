@@ -22,6 +22,7 @@ import {
   START_CHECKS,
 } from './events.js';
 import { GET_STEP_INPUT_TOOL } from './harness.js';
+import { AppHeartbeatSchema, DigestValueNoteSchema, NoOwnerSchema } from './heartbeat.js';
 import {
   AppNameSchema,
   BranchNameSchema,
@@ -30,8 +31,10 @@ import {
   ShaSchema,
   TimestampSchema,
   UuidSchema,
+  WORK_ITEM_KEY_SOURCE,
   WorkItemKeySchema,
 } from './ids.js';
+import { OperatorSessionRowSchema, ReplayViewSchema, RunnerNameSchema } from './launch.js';
 import { PACK_REFUSALS } from './pack.js';
 import { EVIDENCE_STATES, PERSON_CLOSE_REASONS } from './raise.js';
 import {
@@ -469,7 +472,7 @@ export const AcceptHandoverSchema = z
     route: z.enum(ITEM_ROUTES),
     criteria: z.number().int().nonnegative(),
     questions: z.number().int().nonnegative(),
-    command: z.string().regex(/^factory accept ASF-[1-9][0-9]{0,9}$/),
+    command: z.string().regex(new RegExp(`^factory accept ${WORK_ITEM_KEY_SOURCE}$`)),
   })
   .strict();
 export type AcceptHandover = z.infer<typeof AcceptHandoverSchema>;
@@ -726,6 +729,19 @@ export const DigestViewSchema = z
       .strict()
       .nullable()
       .optional(),
+    /**
+     * v0.8 §5 (3.4, inv-74): one heartbeat block per app the reader can read on the forge, eight
+     * rows at most, each with its count, and the miss line. Replaces v0.4's `heartbeat` once V8-6
+     * fills it and V8-13 renders it (V8-14 then drops `heartbeat`). Optional only so an older
+     * service's answer parses.
+     */
+    heartbeats: z.array(AppHeartbeatSchema).max(50).optional(),
+    /** v0.8 (3.4, inv-75): the no-owner rule holds: every merge decision is approve-merge. */
+    noOwner: NoOwnerSchema.optional(),
+    /** v0.8 (3.4, value §4): the newest value note's one line. */
+    valueNote: DigestValueNoteSchema.optional(),
+    /** v0.8 (3.1, inv-84): host sessions the hook saw in the window, one line each. Optional as above. */
+    operatorSessions: z.array(OperatorSessionRowSchema).max(200).optional(),
   })
   .strict();
 export type DigestView = z.infer<typeof DigestViewSchema>;
@@ -760,7 +776,11 @@ export const ACTIONS = {
     name: 'request',
     summary: 'Create a work item; triage starts',
     input: z.object({ app: AppNameSchema, text: z.string().min(1).max(STEP_LIMITS.requestText) }).strict(),
-    output: z.object({ key: WorkItemKeySchema, state: z.literal('created') }).strict(),
+    /**
+     * v0.8 (3.2): `key` is the tracker's key (`<prefix>-<n>`), and `url` the tracker item's link
+     * (`Tracker.url`), absent while no tracker is wired. Never a title.
+     */
+    output: z.object({ key: WorkItemKeySchema, state: z.literal('created'), url: url.optional() }).strict(),
     doors: ALL_DOORS,
     path: '/v1/request',
     mcpTool: 'request',
@@ -986,11 +1006,17 @@ export const ACTIONS = {
   /**
    * Run-level kill (`{ key }`): cancels the item's active run, ending its live step. Factory-level
    * (`{ all: true }`): pauses and ends the live step (`RunControl.pause(…, killLive: true)`).
+   * v0.8 (3.1, inv-83): app-level (`{ app }`): blocks the app's claims, cancels its active runs,
+   * stops their proxies and destroys their sandboxes; another app's step runs on.
    */
   kill: action({
     name: 'kill',
-    summary: 'Kill one item’s run, or everything (kill --all)',
-    input: z.union([z.object({ key: WorkItemKeySchema }).strict(), z.object({ all: z.literal(true) }).strict()]),
+    summary: 'Kill one item’s run, one app (kill --app), or everything (kill --all)',
+    input: z.union([
+      z.object({ key: WorkItemKeySchema }).strict(),
+      z.object({ app: AppNameSchema }).strict(),
+      z.object({ all: z.literal(true) }).strict(),
+    ]),
     output: z
       .object({
         cancelled: z.array(z.object({ key: WorkItemKeySchema, runId: UuidSchema }).strict()),
@@ -1169,6 +1195,23 @@ export const ACTIONS = {
     doors: ALL_DOORS,
     path: '/v1/close',
     mcpTool: 'close',
+    mutates: true,
+  }),
+  /**
+   * v0.8 (3.6, inv-80): `replay --runner <name>`, Ship level. Fixes the set (the newest merged items
+   * of 30 days with a stored brief and merged tests, at most `REPLAY_MAX_RUNS` runs) and answers
+   * `planned` with the worst-case cost first; the runs wait behind live work and publish nothing. A
+   * second call with the same runner after the runs ended answers `scored` with the table.
+   */
+  replay: action({
+    name: 'replay',
+    summary: 'Replay recent merged items on another runner; a table, publishes nothing',
+    // `set`: that set's view; absent: the runner's open set, else a new set is fixed.
+    input: z.object({ runner: RunnerNameSchema, set: Sha256HexSchema.optional() }).strict(),
+    output: ReplayViewSchema,
+    doors: ALL_DOORS,
+    path: '/v1/replay',
+    mcpTool: 'replay',
     mutates: true,
   }),
 } as const;

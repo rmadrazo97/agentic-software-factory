@@ -2,10 +2,10 @@
 // Week mode and series mode both call these and nothing else, so "before" and "after" are the
 // same rule by construction (delivery "Like-for-like baseline").
 
-import type { HeartbeatInput, HeartbeatNumber, RowUnit, SeriesVariant } from './proposed-contract.js';
-import { EVENT_TRIGGERS } from './proposed-contract.js';
 import { reviewMinutes } from './review-minutes.js';
 import { DAY_MS, inWindow, type Window } from './time.js';
+import type { HeartbeatInput, HeartbeatNumber, RowUnit, SeriesVariant } from './types.js';
+import { EVENT_TRIGGERS } from './types.js';
 
 /** Delivery's labels, fixed. */
 export const LABELS: Readonly<Record<HeartbeatNumber, string>> = {

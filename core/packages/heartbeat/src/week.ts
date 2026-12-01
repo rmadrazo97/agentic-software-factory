@@ -7,6 +7,9 @@
 // - 1, 2, 5, 6 and 8 read "early weeks" in the app's first weeks; never a baseline.
 // - The miss line: 3 or 4 worse than its "before" for two windows, each with at least 10 events.
 
+import { LABELS, type RawNumber, RULES, type RuleContext, UNITS } from './rules.js';
+import { beforeFrom, MIN_REVIEWERS } from './series.js';
+import { addWeeks, weekIndex, windowEnding } from './time.js';
 import type {
   AppFacts,
   AppHeartbeat,
@@ -18,10 +21,7 @@ import type {
   RowNote,
   SeriesRow,
   TeamSize,
-} from './proposed-contract.js';
-import { LABELS, type RawNumber, RULES, type RuleContext, UNITS } from './rules.js';
-import { beforeFrom, MIN_REVIEWERS } from './series.js';
-import { addWeeks, weekIndex, windowEnding } from './time.js';
+} from './types.js';
 
 /** Delivery "Small counts": the minimum events behind a shown value. */
 export const MIN_EVENTS = 10;

@@ -72,7 +72,7 @@ ASF_CORE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # shellcheck source=scripts/poc.sh
 . "$ASF_CORE_DIR/scripts/poc.sh"
 
-readonly MIN_NODE=22.22
+readonly MIN_NODE=24.11
 readonly DEFAULT_MODEL_ID=claude-opus-5-5
 readonly CLAUDE_VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+$'
 readonly LOGIN_RE='^[A-Za-z0-9][A-Za-z0-9-]{0,38}$'

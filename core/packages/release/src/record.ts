@@ -5,9 +5,8 @@
 // re-checks every promotion rule, so a hand-edited record that skipped a ring, shortened the soak
 // or hid an ERROR page does not parse.
 
-import { ShaSchema, TimestampSchema } from '@asf/api';
+import { PersonIdSchema, ShaSchema, TimestampSchema } from '@asf/api';
 import { z } from 'zod';
-import { PersonIdSchema } from './proposed-contract.js';
 import { compareVersions, ImageDigestSchema, ReleaseVersionSchema } from './version.js';
 
 export const DAY_MS = 86_400_000;

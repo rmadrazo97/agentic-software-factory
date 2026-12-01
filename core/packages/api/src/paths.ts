@@ -10,6 +10,7 @@
 //   (Exception: `takeoverClass` below matches folded paths, because the owner's disk may not be.)
 
 import { BIDI_CODE_POINTS, INVISIBLE_CODE_POINTS } from './hidden-text.js';
+import { WORK_ITEM_KEY_RE } from './ids.js';
 import type { StepKind } from './steps.js';
 
 /** Refuses empty, absolute, `.`/`..` and backslash paths; returns segments or null. */
@@ -477,13 +478,13 @@ export function controlBranch(key: string, runId: string): string {
 }
 /**
  * The item key of an attended session branch: `session/<key>` exactly, with `<key>` a work-item
- * key (`ASF-<n>`); null for anything else (`session/ASF-1/x`, `session/asf-1`, `session/`).
+ * key (`<prefix>-<n>`, v0.8); null for anything else (`session/ASF-1/x`, `session/asf-1`, `session/`).
  * Rule 3.1 of v0.2: only this branch maps a pull request to an item.
  */
 export function sessionKeyOfBranch(branch: string): string | null {
   if (!branch.startsWith(SESSION_BRANCH_PREFIX)) return null;
   const key = branch.slice(SESSION_BRANCH_PREFIX.length);
-  return /^ASF-[1-9][0-9]{0,9}$/.test(key) ? key : null;
+  return WORK_ITEM_KEY_RE.test(key) ? key : null;
 }
 export function isFactoryBranch(branch: string): boolean {
   return (

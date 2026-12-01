@@ -34,9 +34,9 @@
 //  reviewers); 8 "not measured".
 
 import { describe, expect, it } from 'vitest';
-import type { HeartbeatRow } from './proposed-contract.js';
 import { seriesFromCsv } from './series.js';
 import { csvRecords, fixtureText, loadFixtureInput } from './testing/fixtures.js';
+import type { HeartbeatRow } from './types.js';
 import { appHeartbeat, ROW_ORDER, weekHeartbeat } from './week.js';
 
 const input = loadFixtureInput();

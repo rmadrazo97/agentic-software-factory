@@ -1,3 +1,4 @@
+import { ReplayTableSchema } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import {
   checkReplayRun,
@@ -282,6 +283,8 @@ describe('the table', () => {
       bound: 'No regressions in 10 items still allows about 1 in 4',
     });
     if (t.ok) expect(t.table.columns.default?.itemsPassed3of3).toBe(7);
+    // The `replay` action answers this table as api's `ReplayTableSchema` (V8-0).
+    if (t.ok) expect(ReplayTableSchema.safeParse(t.table).success).toBe(true);
   });
 
   it('a regression needs a person to read it before anything else', () => {

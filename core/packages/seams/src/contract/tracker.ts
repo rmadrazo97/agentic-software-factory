@@ -1,11 +1,10 @@
-// PROPOSED `trackerContract` for `@asf/seams/contract` (plan v0.8 §5): run on `FakeTracker` and on
-// `tracker-github` against its fake server. Self-contained (vitest and the proposed contract
-// only) so wave A can move it into `packages/seams/src/contract/tracker.ts` unchanged.
+// `trackerContract` (plan v0.8 §5): run on `FakeTracker` and on `tracker-github` against its fake
+// server. Moved from `tracker-github/src/testing/tracker-contract.ts` (request ahead-v08-tracker 3).
 // It pins inv-73 (the key is `<prefix>-<n>`, never `#n`; the factory never completes an item),
 // the authorship half of inv-71 (only the forge's record of a person counts), inv-81 for event
 // items, and the two views of 3.2 (facts carry no text; only `rawText` does).
 import { afterEach, describe, expect, it } from 'vitest';
-import { type Tracker, TrackerError } from '../proposed-contract.js';
+import { type Tracker, TrackerError } from '../tracker.js';
 
 export type ContractAuthor =
   | { kind: 'person'; forgeId: number }

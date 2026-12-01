@@ -9,6 +9,7 @@ import {
   OnboardRepoUrlSchema,
   PERSON_CLOSE_REASONS,
   type PersonCloseReason,
+  RunnerNameSchema,
   STEP_LIMITS,
   WorkItemKeySchema,
 } from '@asf/api';
@@ -46,6 +47,8 @@ export type Command =
   | { kind: 'digest'; week: string | null }
   /** v0.5 §3.3: close an undecided agent-raised item (`close <key> <reason>`). */
   | { kind: 'close'; key: string; reason: PersonCloseReason }
+  /** v0.8 3.6 (V8-0's thin command; V8-13 owns it): `replay --runner <name>`. */
+  | { kind: 'replay'; runner: string }
   /** Accept is never completed here: the door answers with the hand-over and calls nothing. */
   | { kind: 'accept'; key: string | null }
   | { kind: 'cli-only'; name: CliOnlyCommand }
@@ -243,6 +246,12 @@ export function parseCommand(input: string): Command {
     }
     case 'close':
       return parseClose(args);
+    case 'replay': {
+      const runner = args.length === 2 && args[0] === '--runner' ? args[1] : args.length === 1 ? args[0] : undefined;
+      return runner !== undefined && RunnerNameSchema.safeParse(runner).success
+        ? { kind: 'replay', runner }
+        : { kind: 'help', problem: 'bad-arguments' };
+    }
     case 'accept':
       return { kind: 'accept', key: oneKey() };
     case 'help':

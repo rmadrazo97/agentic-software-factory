@@ -1,7 +1,7 @@
 // ISO weeks and windows, in UTC *(ours: one clock for every client; the digest names the week)*.
 // A window is half-open: [start, end).
 
-import type { IsoWeek } from './proposed-contract.js';
+import type { IsoWeek } from './types.js';
 
 export const DAY_MS = 86_400_000;
 export const WEEK_MS = 7 * DAY_MS;

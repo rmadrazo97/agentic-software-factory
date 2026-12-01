@@ -59,8 +59,10 @@ export type RunReason = (typeof RUN_REASONS)[number];
  * questions (no sandbox is held; the requester answers with `answer`); `accept`, a `spec` step
  * changed the acceptance criteria and the new draft version needs a CLI accept (§3.8). Both
  * leave the run with `waiting → queued`; the item stays `running` while the run is parked.
+ * v0.8 (plan-v0.8 3.5, identity 8; request ahead-v08-people 1): `level`, the run's accountable
+ * person no longer holds Build at a step start; it expires after `LEVEL_WAIT_EXPIRY_DAYS`.
  */
-export const WAIT_KINDS = ['ci', 'review', 'answer', 'accept'] as const;
+export const WAIT_KINDS = ['ci', 'review', 'answer', 'accept', 'level'] as const;
 export type WaitKind = (typeof WAIT_KINDS)[number];
 
 export const STEP_STATES = ['running', 'ok', 'failed', 'killed'] as const;
@@ -144,11 +146,25 @@ export const TIER_REASONS = [
 ] as const;
 export type TierReason = (typeof TIER_REASONS)[number];
 
-export const LANES = ['development', 'attended'] as const;
+/**
+ * v0.8 (plan-v0.8 §5): `maintenance`, the lane of `sre`'s runs on the three polled event kinds
+ * (3.6, call 3): opened by the service from fixed fields, with a service-built brief nobody accepts.
+ */
+export const LANES = ['development', 'attended', 'maintenance'] as const;
 export type Lane = (typeof LANES)[number];
 
-/** How a run came to exist. */
-export const RUN_TRIGGERS = ['request', 'retry'] as const;
+/**
+ * v0.8 (plan-v0.8 §5, call 3; decision 50): the three polled event kinds `sre` starts on. An event
+ * item is built from fixed fields only (inv-81). `backlog`, `schedule` and `alert` stay refused.
+ */
+export const EVENT_KINDS = ['ci-failure', 'dependency-update', 'security-update'] as const;
+export type EventKind = (typeof EVENT_KINDS)[number];
+
+/**
+ * How a run came to exist. v0.8: the three event kinds (an `sre` run, no accept) and `replay`
+ * (`replay --runner`: no work item, no publish, no `raise`; inv-80).
+ */
+export const RUN_TRIGGERS = ['request', 'retry', ...EVENT_KINDS, 'replay'] as const;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];
 
 /**
@@ -298,6 +314,8 @@ export const DRAFT_BRIEF_EXPIRY_DAYS = 14;
 export const REVIEW_WAIT_EXPIRY_DAYS = 14;
 /** A run waiting on CI (a check stuck `pending`, an unreadable PR) is cancelled `expired` after this. */
 export const CI_WAIT_EXPIRY_DAYS = 14;
+/** v0.8 (identity 8): a run parked on `level` is cancelled `expired` after this. */
+export const LEVEL_WAIT_EXPIRY_DAYS = 14;
 /** v0.3 §3.1 step 7 (runtime 8): a run parked on `answer` is cancelled `expired` after this. */
 export const ANSWER_WAIT_EXPIRY_DAYS = 14;
 /** v0.3 §3.1 step 6: a run waiting on the accept of a changed-criteria draft expires with that draft. */
@@ -474,6 +492,21 @@ export const AUTO_MERGE_BLOCKERS = [
   'not-a-run',
   'diff-truncated',
   'data-unavailable',
+  /**
+   * v0.8 (plan-v0.8 3.2, inv-71): the item was not created by a level-holder (a polled item whose
+   * author is not a member, a bot, unknown or unreadable). One-way: set for good on the item.
+   */
+  'non-member',
+  /**
+   * v0.8 (plan-v0.8 3.4, inv-75): nobody named for `.factory/**` in `CODEOWNERS` merged a pull
+   * request or accepted a brief for `OWNER_ACTIVE_WEEKS`, or the file names nobody.
+   */
+  'no-owner',
+  /**
+   * v0.8 *(ours; request ahead-v08-people 1)*: the run's accountable person holds Build, so the
+   * change stops at a pull request for someone with Ship (F-005).
+   */
+  'below-ship',
 ] as const;
 export type AutoMergeBlocker = (typeof AUTO_MERGE_BLOCKERS)[number];
 

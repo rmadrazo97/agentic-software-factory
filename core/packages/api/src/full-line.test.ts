@@ -89,7 +89,8 @@ describe('states (v0.3 §5 states.ts)', () => {
     expect(BriefBodySchema.safeParse(draft).success).toBe(true);
   });
   it('a run goes back to the queue from running (requeue) and waiting (answer, accept); a parked item stays running', () => {
-    expect(WAIT_KINDS).toEqual(['ci', 'review', 'answer', 'accept']);
+    // v0.8 adds `level` (identity 8).
+    expect(WAIT_KINDS).toEqual(['ci', 'review', 'answer', 'accept', 'level']);
     expect(canMoveRun('running', 'queued')).toBe(true);
     expect(canMoveRun('waiting', 'queued')).toBe(true);
     expect(canMoveItem('running', 'queued')).toBe(true);

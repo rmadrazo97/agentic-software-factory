@@ -1,10 +1,10 @@
-// The proposed `trackerContract` on both implementations: the in-memory `FakeTracker` (proposed
-// for `@asf/seams/fakes`) and the GitHub adapter on the stateful fake Issues server, with a page
-// size of 2 so every list call paginates.
+// `trackerContract` on both implementations: the in-memory `FakeTracker` (`@asf/seams/fakes`) and
+// the GitHub adapter on the stateful fake Issues server, with a page size of 2 so every list call
+// paginates.
+import { trackerContract } from '@asf/seams/contract';
+import { FakeTracker } from '@asf/seams/fakes';
 import { vi } from 'vitest';
-import { FakeTracker } from './testing/fake-tracker.js';
 import { contractEnv } from './testing/setup.js';
-import { trackerContract } from './testing/tracker-contract.js';
 
 vi.setConfig({ testTimeout: 30_000 });
 

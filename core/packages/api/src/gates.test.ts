@@ -152,7 +152,7 @@ describe('report only (3.6, inv-43)', () => {
     expect(AUTO_MERGE_MODE).toBe('report-only');
   });
 
-  it('the blockers are the plan’s fifteen, in its order', () => {
+  it('the blockers are v0.5’s fifteen and v0.8’s three, in order', () => {
     expect(AUTO_MERGE_BLOCKERS).toEqual([
       'no-auto-merge-tier',
       'not-approve-merge',
@@ -169,6 +169,9 @@ describe('report only (3.6, inv-43)', () => {
       'not-a-run',
       'diff-truncated',
       'data-unavailable',
+      'non-member',
+      'no-owner',
+      'below-ship',
     ]);
     expect(CODE_HEALTH_STATUS).toBe('code-health');
     expect(DIFF_COVERAGE_STATUS).toBe('diff-coverage');

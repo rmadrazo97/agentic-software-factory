@@ -1,6 +1,7 @@
 // Reference fakes (plan §4): the executable specification of each seam. Test code only
 // (dependency-cruiser refuses an import from shipped code).
 export { FakeClock } from './clock.js';
+export { FakeDumpStore } from './dump-store.js';
 export {
   editBehaviour,
   FAKE_CLAUDE_ADDED_CRITERION,
@@ -21,6 +22,7 @@ export {
   FAKE_DEFAULT_RULES,
   FakeForge,
   type FakeForgeOptions,
+  type FakeForgeRead,
   type FakeStatusWrite,
   fakeRepo,
   MergeGuardTripped,
@@ -55,3 +57,4 @@ export {
 } from './route.js';
 export { FakeSandbox, type FakeSandboxOptions } from './sandbox.js';
 export { RecordingTelemetry } from './telemetry.js';
+export { type FakeAuthor, FakeTracker } from './tracker.js';

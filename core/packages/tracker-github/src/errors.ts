@@ -1,6 +1,6 @@
 // Maps Octokit failures to `TrackerError` with fixed text. GitHub's message, headers, URLs and
 // any issue text never reach the error: they can echo tokens or untrusted text.
-import { TrackerError, type TrackerErrorCode } from './proposed-contract.js';
+import { TrackerError, type TrackerErrorCode } from '@asf/seams';
 
 interface HttpFailure {
   status: number;

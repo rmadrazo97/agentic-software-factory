@@ -56,6 +56,7 @@ import {
   notBuiltAutoMergeReport,
   notWiredBudget,
   notWiredFullLineParts,
+  notWiredLaunchParts,
   notWiredObservationParts,
   notWiredRaiseParts,
   PackRefused,
@@ -560,6 +561,8 @@ export async function makeWorld(
     ...notWiredObservationParts(),
     // v0.5: the raise part is V5-6's; a placeholder that admits nothing until it is wired.
     ...notWiredRaiseParts(),
+    // v0.8: the tracker, dump store, people and heartbeat placeholders (V8-0; wave B replaces).
+    ...notWiredLaunchParts(),
     // v0.6: the run proxy, the seat-box host, V6-8's egress module and the reaper.
     proxy,
     harnessHosts: { 'seat-box': seatHost },

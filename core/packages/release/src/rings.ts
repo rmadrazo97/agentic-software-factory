@@ -14,8 +14,8 @@
 // - Human gate: only a person of ours promotes; where a second person exists, the promoter is not
 //   the person who cut the release.
 
+import { PatchStaleDataSchema, type PersonId, PersonIdSchema } from '@asf/api';
 import type { z } from 'zod';
-import { PatchStaleDataSchema, type PersonId, PersonIdSchema } from './proposed-contract.js';
 import {
   DAY_MS,
   failedRunsRose,

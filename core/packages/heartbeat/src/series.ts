@@ -4,10 +4,10 @@
 // it in its own CI. Rows carry no person column: only week, app, number, rule and counts.
 
 import { AppNameSchema } from '@asf/api';
-import type { HeartbeatInput, HeartbeatNumber, IsoWeek, SeriesRow, SeriesVariant } from './proposed-contract.js';
-import { HEARTBEAT_NUMBERS } from './proposed-contract.js';
 import { BEFORE_NUMBERS, median, type Phase, type RawNumber, RULE_IDS, RULES } from './rules.js';
 import { isIsoWeek, weekRange, windowEnding } from './time.js';
+import type { HeartbeatInput, HeartbeatNumber, IsoWeek, SeriesRow, SeriesVariant } from './types.js';
+import { HEARTBEAT_NUMBERS } from './types.js';
 
 /** Numbers 4 and 7 rest on reviewers; under three in a window they are hidden (delivery). */
 export const MIN_REVIEWERS = 3;

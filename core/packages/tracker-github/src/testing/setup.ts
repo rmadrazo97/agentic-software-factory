@@ -1,10 +1,10 @@
 // Test only: one fake Issues server, the tracker repo, a second repo (for transfers) and the
 // adapter pointed at them.
 import type { Repo } from '@asf/seams';
+import type { ContractAuthor, TrackerContractEnv } from '@asf/seams/contract';
 import type { GitHubTrackerOptions } from '../options.js';
 import { GitHubTracker } from '../tracker.js';
 import { FakeIssuesServer, type Person, WEB } from './fake-issues-server.js';
-import type { ContractAuthor, TrackerContractEnv } from './tracker-contract.js';
 
 export const TRACKER: Repo = { owner: 'acme', name: 'tracker' };
 export const ELSEWHERE: Repo = { owner: 'acme', name: 'elsewhere' };

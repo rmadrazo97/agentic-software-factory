@@ -16,89 +16,35 @@
 
 import {
   AppNameSchema,
-  forbiddenClass,
-  hasHiddenPathCodePoint,
-  matchGlob,
-  NEVER_AUTO_MERGE_PATHS,
-  pathSegments,
-  ShaSchema,
-} from '@asf/api';
-import { z } from 'zod';
-import {
   EVENT_KINDS,
   type EventKind,
   type ForgeAdvisory,
   type ForgeCheckEvent,
   type ForgePullEvent,
-} from './proposed-contract.js';
+  forbiddenClass,
+  hasHiddenPathCodePoint,
+  MANIFEST_PATTERNS,
+  matchGlob,
+  PositiveForgeIdSchema,
+  pathSegments,
+  RED_CONCLUSIONS,
+  type SreWakeup,
+  SreWakeupSchema,
+} from '@asf/api';
 
-/** GitHub check conclusions that mean red. */
-export const RED_CONCLUSIONS = ['failure', 'timed_out', 'startup_failure'] as const;
-export const ADVISORY_SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
-/** GitHub's advisory ecosystems. */
-export const ADVISORY_ECOSYSTEMS = [
-  'actions',
-  'composer',
-  'erlang',
-  'go',
-  'maven',
-  'npm',
-  'nuget',
-  'other',
-  'pip',
-  'pub',
-  'rubygems',
-  'rust',
-  'swift',
-] as const;
-/** The manifest names a wake-up may carry: our own list, never the event's paths. */
-export const MANIFEST_PATTERNS: readonly string[] = NEVER_AUTO_MERGE_PATHS['dependency-manifest'];
+// The wake-up's fixed fields moved to `@asf/api` (`sre.ts`, the `event.item_opened` data); re-exported
+// here so this package's callers keep one import.
+export {
+  ADVISORY_ECOSYSTEMS,
+  ADVISORY_SEVERITIES,
+  MANIFEST_PATTERNS,
+  RED_CONCLUSIONS,
+  type SreWakeup,
+  SreWakeupSchema,
+} from '@asf/api';
+
 /** Wake-ups per app per poll (ours); the rest are deferred to the next poll, not dropped for good. */
 export const SRE_MAX_PER_APP_PER_POLL = 10;
-
-const GHSA = /^GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}$/;
-const CVE = /^CVE-[0-9]{4}-[0-9]{4,7}$/;
-const PositiveId = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
-const DedupKey = z
-  .string()
-  .regex(/^(?:ci-failure|dependency-update|security-update):[A-Za-z0-9._-]{1,63}:[A-Za-z0-9-]{1,64}$/);
-
-export const SreWakeupSchema = z.discriminatedUnion('kind', [
-  z
-    .object({
-      kind: z.literal('ci-failure'),
-      app: AppNameSchema,
-      dedupKey: DedupKey,
-      headSha: ShaSchema,
-      checkRunId: PositiveId,
-      conclusion: z.enum(RED_CONCLUSIONS),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal('dependency-update'),
-      app: AppNameSchema,
-      dedupKey: DedupKey,
-      prNumber: PositiveId,
-      headSha: ShaSchema,
-      manifests: z.array(z.enum(MANIFEST_PATTERNS as [string, ...string[]])).min(1),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal('security-update'),
-      app: AppNameSchema,
-      dedupKey: DedupKey,
-      alertNumber: PositiveId,
-      ghsaId: z.string().regex(GHSA),
-      cveId: z.string().regex(CVE).nullable(),
-      severity: z.enum(ADVISORY_SEVERITIES),
-      ecosystem: z.enum(ADVISORY_ECOSYSTEMS),
-    })
-    .strict(),
-]);
-/** The fixed fields of one wake-up; also the proposed `event.item_opened` log data. */
-export type SreWakeup = z.infer<typeof SreWakeupSchema>;
 
 /** One app as the applied (merged) Policy and deploy config describe it. */
 export interface SreApp {
@@ -150,7 +96,7 @@ export interface SrePollResult {
 }
 
 const repoKey = (r: { owner: string; name: string }): string => `${r.owner.toLowerCase()}/${r.name.toLowerCase()}`;
-const safeId = (n: unknown): number | null => (PositiveId.safeParse(n).success ? (n as number) : null);
+const safeId = (n: unknown): number | null => (PositiveForgeIdSchema.safeParse(n).success ? (n as number) : null);
 
 function manifestPattern(path: string): string | null {
   if (!pathSegments(path) || hasHiddenPathCodePoint(path) || forbiddenClass(path, []) !== null) return null;

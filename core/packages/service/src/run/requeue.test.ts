@@ -36,7 +36,7 @@ function recordSteps(world: World): RunStepRequest[] {
   const seen: RunStepRequest[] = [];
   const real = world.run.steps.runStep.bind(world.run.steps);
   world.run.steps.runStep = (i) => {
-    seen.push(i);
+    if (i.workItemId !== null) seen.push(i);
     return real(i);
   };
   return seen;

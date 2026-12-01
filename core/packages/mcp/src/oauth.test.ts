@@ -125,6 +125,27 @@ const CASES: { [N in Exclude<ActionName, CliOnlyAction>]: { input: Record<string
   retry: { input: { key: 'ASF-1' }, output: { key: 'ASF-1', runId: UUID, state: 'queued' } },
   // v0.5 §3.3 (V5-0).
   close: { input: { key: 'ASF-3', reason: 'later' }, output: { key: 'ASF-3', state: 'cancelled', reason: 'later' } },
+  // v0.8 3.6 (V8-0).
+  replay: {
+    input: { runner: 'next' },
+    output: {
+      phase: 'planned',
+      setId: 'a'.repeat(64),
+      runner: 'next',
+      incumbent: 'default',
+      fixedAt: '2026-12-01T00:00:00Z',
+      items: 3,
+      runs: 18,
+      graded: 0,
+      worstCaseUsd: 36,
+      advisory: true,
+      tooFewItems: true,
+      excluded: [{ reason: 'private', count: 1 }],
+      waiting: 'live-work',
+      ended: null,
+      table: null,
+    },
+  },
   config: { input: { refresh: true }, output: { apps: [] } },
   getStepInput: {
     input: { key: 'ASF-1' },

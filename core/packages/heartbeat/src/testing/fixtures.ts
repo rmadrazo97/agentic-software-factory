@@ -12,7 +12,7 @@ import type {
   PullFact,
   ReviewEventFact,
   RunFact,
-} from '../proposed-contract.js';
+} from '../types.js';
 
 export function fixturePath(name: string): URL {
   return new URL(`../../test/fixtures/${name}`, import.meta.url);

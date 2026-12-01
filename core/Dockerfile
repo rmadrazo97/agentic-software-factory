@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
-# The service image (plan-v0.6 §3.7): Node 22, the built service and the pinned Envoy. One image;
+# The service image (plan-v0.6 §3.7): Node 24 (plan-v0.8 §4), the built service and the pinned Envoy. One image;
 # `compose.yaml` runs it beside Postgres 16. Build from the repository root (the core pack lives
 # beside core/), with both bases pinned by digest: `scripts/image-build.sh` refuses anything else.
 #
-#   ASF_NODE_IMAGE=node:22-bookworm-slim@sha256:<digest> \
+#   ASF_NODE_IMAGE=node:24-bookworm-slim@sha256:<digest> \
 #   ASF_ENVOY_IMAGE=envoyproxy/envoy:v1.34.1@sha256:<digest> scripts/image-build.sh
 #
 # No secret is built in: service.yaml, the App key, the API tokens and the E2B key are mounted at

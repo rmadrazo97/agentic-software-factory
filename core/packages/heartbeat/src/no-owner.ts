@@ -5,8 +5,8 @@
 // lifts it. The rule only narrows: it can add a blocker and remove none.
 
 import { matchGlob } from '@asf/api';
-import type { AutoMergeReport, OpaqueId, OwnerActivityFact, OwnerStatus } from './proposed-contract.js';
 import { DAY_MS } from './time.js';
+import type { AutoMergeReport, OpaqueId, OwnerActivityFact, OwnerStatus } from './types.js';
 
 /** Delivery's 8 weeks (ours there). */
 export const OWNER_ACTIVE_WEEKS = 8;

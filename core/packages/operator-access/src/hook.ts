@@ -8,15 +8,15 @@
 // else is `unreadable`, and still recorded. The hook can be silenced by root, so the cloud audit
 // log stays the record that counts; this is the digest's view.
 
-import { type Grant, grantStatus } from './grant.js';
 import {
-  type AccessUser,
+  type AccessAccount,
   HOOK_SERVICES,
   type HookService,
   MAX_SESSION_PID,
   type OperatorAccessData,
   type OperatorSessionRow,
-} from './proposed-contract.js';
+} from '@asf/api';
+import { type Grant, grantStatus } from './grant.js';
 import { ok, type Result, refuse } from './result.js';
 import { OPERATOR_OS_USERS } from './types.js';
 
@@ -72,7 +72,7 @@ export function parseHookLine(raw: string | Uint8Array): Result<HookRecord> {
   return ok({ kind, at: when, osUser, service, session: Number(session) });
 }
 
-export function userClass(osUser: string): AccessUser {
+export function userClass(osUser: string): AccessAccount {
   if (osUser === OPERATOR_OS_USERS.read) return 'operator-read';
   if (osUser === OPERATOR_OS_USERS.write) return 'operator-write';
   return 'other';
@@ -101,7 +101,7 @@ export function toAccessEvent(raw: string | Uint8Array, receivedAt: Date): Opera
   return {
     kind: r.kind,
     at: iso(r.at),
-    user: userClass(r.osUser),
+    account: userClass(r.osUser),
     service: serviceName(r.service),
     session: r.session,
   };
@@ -118,13 +118,13 @@ export function pairSessions(events: readonly OperatorAccessData[]): OperatorSes
   const open = new Map<string, OperatorSessionRow[]>();
   for (const e of sorted) {
     if (e.kind === 'unreadable') {
-      rows.push({ user: null, service: null, openedAt: e.at, closedAt: null, minutes: null, unreadable: true });
+      rows.push({ account: null, service: null, openedAt: e.at, closedAt: null, minutes: null, unreadable: true });
       continue;
     }
-    const key = `${e.session}|${e.user}|${e.service}`;
+    const key = `${e.session}|${e.account}|${e.service}`;
     if (e.kind === 'open') {
       const row: OperatorSessionRow = {
-        user: e.user,
+        account: e.account,
         service: e.service,
         openedAt: e.at,
         closedAt: null,
@@ -141,7 +141,14 @@ export function pairSessions(events: readonly OperatorAccessData[]): OperatorSes
       row.closedAt = e.at;
       row.minutes = Math.round((Date.parse(e.at) - Date.parse(row.openedAt)) / 60_000);
     } else {
-      rows.push({ user: e.user, service: e.service, openedAt: null, closedAt: e.at, minutes: null, unreadable: false });
+      rows.push({
+        account: e.account,
+        service: e.service,
+        openedAt: null,
+        closedAt: e.at,
+        minutes: null,
+        unreadable: false,
+      });
     }
   }
   return rows;
@@ -149,7 +156,7 @@ export function pairSessions(events: readonly OperatorAccessData[]): OperatorSes
 
 export interface SessionAnomaly {
   at: string;
-  user: AccessUser | null;
+  account: AccessAccount | null;
   reason: 'no-active-grant' | 'unreadable';
 }
 
@@ -166,16 +173,16 @@ export function sessionsOutsideGrants(
   const out: SessionAnomaly[] = [];
   for (const e of events) {
     if (e.kind === 'unreadable') {
-      out.push({ at: e.at, user: null, reason: 'unreadable' });
+      out.push({ at: e.at, account: null, reason: 'unreadable' });
       continue;
     }
-    if (e.kind !== 'open' || e.user === 'other') continue;
-    const scope = e.user === 'operator-write' ? 'write' : 'read';
+    if (e.kind !== 'open' || e.account === 'other') continue;
+    const scope = e.account === 'operator-write' ? 'write' : 'read';
     const at = new Date(e.at);
     const covered = grants.some(
       (g) => g.request.clientId === clientId && g.request.scope === scope && grantStatus(g, at) === 'active',
     );
-    if (!covered) out.push({ at: e.at, user: e.user, reason: 'no-active-grant' });
+    if (!covered) out.push({ at: e.at, account: e.account, reason: 'no-active-grant' });
   }
   return out;
 }

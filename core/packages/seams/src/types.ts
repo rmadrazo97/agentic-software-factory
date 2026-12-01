@@ -2,16 +2,32 @@
 // OTel) implement these unchanged. A change here is its own pull request by the wave-0 owner.
 // Each seam has a contract suite in `./contract` and a reference fake in `./fakes`.
 import type { Readable } from 'node:stream';
-import type { AnswerClass, KeyRouteName, MeterMode, ModelRefusal, Repo, StepKind } from '@asf/api';
+import type {
+  AnswerClass,
+  ForgeAdvisory,
+  ForgeEvent,
+  ForgeReviewEvent,
+  KeyRouteName,
+  MeterMode,
+  ModelRefusal,
+  OrgRoster,
+  Repo,
+  StepKind,
+} from '@asf/api';
 
 export type {
   AnswerClass,
+  ForgeAdvisory,
+  ForgeEvent,
+  ForgeReviewEvent,
+  ForgeTeam,
   KeyRouteName,
   MeterMode,
   ModelAccount,
   ModelRefusal,
   ModelRouteName,
   OpenRouterRouteConfig,
+  OrgRoster,
   PriceRow,
   Prices,
   Repo,
@@ -459,6 +475,31 @@ export interface Forge {
   branchRules(r: Repo, branch: string): Promise<BranchRules>;
   /** Tries to create `ref` outside `factory/**` as the App; `refused` is the safe answer. A created ref is deleted again. */
   probeRefCreate(r: Repo, ref: string): Promise<'refused' | 'created'>;
+
+  // v0.8 (plan-v0.8 §5): five reads. Each throws `ForgeError` on failure, never answers empty for
+  // "unknown": a caller reads a throw as the worst case (no level, no owner, no event; fail closed).
+
+  /**
+   * The organisation's members and the teams named in `only` (each with member IDs, child teams
+   * included), one consistent snapshot (3.5: `levels.*` name teams; request ahead-v08-people 3:
+   * `only` so a large organisation is not listed on every action). An unknown slug is absent; any
+   * failure throws, never a partial roster. GitHub: organisation members (read).
+   */
+  teams(org: string, only: readonly string[]): Promise<OrgRoster>;
+  /**
+   * The raw `CODEOWNERS` text at `ref` (GitHub's order: `.github/`, root, `docs/`), or null when no
+   * file exists (3.4: the no-owner rule; null means nobody is named).
+   */
+  codeowners(r: Repo, ref: string): Promise<string | null>;
+  /** Review events by persons on pull request `n`: user ID, kind, time; no body (heartbeat 7). */
+  reviewEvents(r: Repo, n: number): Promise<ForgeReviewEvent[]>;
+  /**
+   * Completed check runs and pull request openings or updates since `since`, oldest first (3.6:
+   * `sre`'s poll). Free text in them is never copied into an item (inv-81).
+   */
+  events(r: Repo, since: Date): Promise<ForgeEvent[]>;
+  /** Open security alerts (3.6: `security-update`). */
+  advisories(r: Repo): Promise<ForgeAdvisory[]>;
 }
 
 // ---- model route (C10) ----

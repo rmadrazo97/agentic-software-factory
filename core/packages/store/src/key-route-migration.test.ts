@@ -25,8 +25,8 @@ if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI'
 const MIGRATION = '20261206000000000_key_route';
 /** v0.1's two, v0.2's one, v0.3's one, v0.4's one, v0.5's one and v0.6's one. */
 const V06_MIGRATIONS = 7;
-/** The v0.7 review fixes' migration (`20261206000000001_key_route_fixes`), right after this one. */
-const LATER_MIGRATIONS = 1;
+/** The v0.7 review fixes' migration (`20261206000000001_key_route_fixes`) and v0.8's launch, after this one. */
+const LATER_MIGRATIONS = 2;
 const SHA = 'a'.repeat(40);
 const created: string[] = [];
 

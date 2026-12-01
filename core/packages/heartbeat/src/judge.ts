@@ -3,8 +3,8 @@
 // call 6): this file takes their outputs as plain numbers and applies the rule, unchanged.
 // No run calls this: the service and the client's own CI do (inv-76).
 
-import type { HeartbeatNumber, SeriesRow, Verdict } from './proposed-contract.js';
 import { RULE_IDS } from './rules.js';
+import type { HeartbeatNumber, SeriesRow, Verdict } from './types.js';
 
 /** Baseline minimum (value §3, ours there): 12 weeks with 10 events each. */
 export const BASELINE_MIN_WEEKS = 12;

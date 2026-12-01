@@ -24,8 +24,8 @@ if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI'
 const MIGRATION = '20261205000000000_sandbox';
 /** v0.1's two, v0.2's one, v0.3's one, v0.4's one and v0.5's one. */
 const V05_MIGRATIONS = 6;
-/** v0.7's key-route migration (V7-0). */
-const LATER_MIGRATIONS = 2;
+/** v0.7 key-route migrations (V7-0, fixes) and v0.8 launch (V8-0). */
+const LATER_MIGRATIONS = 3;
 /** The reasons v0.7 added after this migration (its own CHECK names them, V7-0). */
 const LATER_REASONS: readonly string[] = ['budget', 'route-changed'];
 const SHA = 'a'.repeat(40);

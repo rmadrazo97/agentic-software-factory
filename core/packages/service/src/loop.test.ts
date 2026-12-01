@@ -88,6 +88,8 @@ describe('the tick loop', () => {
       'raise',
       // v0.6: no action and no tick.
       'egress',
+      // v0.8: registers `replay` (V8-10).
+      'replay',
     ]);
   });
 

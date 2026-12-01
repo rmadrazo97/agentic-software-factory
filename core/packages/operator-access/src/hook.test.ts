@@ -2,10 +2,10 @@
 
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { type OperatorAccessData, OperatorAccessDataSchema, OperatorSessionRowSchema } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { type Approval, approveGrant, requestDigest, requestGrant } from './grant.js';
 import { HOOK_LINE_MAX_BYTES, pairSessions, parseHookLine, sessionsOutsideGrants, toAccessEvent } from './hook.js';
-import { type OperatorAccessData, OperatorAccessDataSchema, OperatorSessionRowSchema } from './proposed-contract.js';
 import { ACME, ctx, GLOBEX, input, minutes, SOLO, T0 } from './testing/fixtures.js';
 
 const at = (d: Date) => d.toISOString().replace('.000Z', 'Z');
@@ -48,7 +48,7 @@ describe('parseHookLine', () => {
     ['pid with a sign', line('open', T0, 'asf-ops', 'sshd', '+12')],
     ['pid over pid_max', line('open', T0, 'asf-ops', 'sshd', '4194305')],
     ['too long', `${line('open', T0)}${' '.repeat(HOOK_LINE_MAX_BYTES)}`],
-    ['JSON instead', JSON.stringify({ kind: 'open', at: at(T0), user: 'asf-ops' })],
+    ['JSON instead', JSON.stringify({ kind: 'open', at: at(T0), account: 'asf-ops' })],
     ['invalid UTF-8 bytes', new Uint8Array([0x61, 0xff, 0xfe])],
   ];
   for (const [name, raw] of bad) {
@@ -64,13 +64,13 @@ describe('toAccessEvent', () => {
     expect(toAccessEvent(line('open', T0, 'asf-ops'), T0)).toEqual({
       kind: 'open',
       at: '2026-12-01T10:00:00Z',
-      user: 'operator-write',
+      account: 'operator-write',
       service: 'sshd',
       session: 4242,
     });
-    expect(toAccessEvent(line('close', T0, 'asf-read'), T0)).toMatchObject({ kind: 'close', user: 'operator-read' });
+    expect(toAccessEvent(line('close', T0, 'asf-read'), T0)).toMatchObject({ kind: 'close', account: 'operator-read' });
     const owner = toAccessEvent(line('open', T0, 'alice.smith'.replace('.', '_')), T0);
-    expect(owner).toMatchObject({ user: 'other' });
+    expect(owner).toMatchObject({ account: 'other' });
     expect(JSON.stringify(owner)).not.toContain('alice');
   });
 
@@ -96,8 +96,10 @@ describe('toAccessEvent', () => {
     }
     const extra = { ...toAccessEvent(line('open', T0), T0), rhost: '203.0.113.9' };
     expect(OperatorAccessDataSchema.safeParse(extra).success).toBe(false);
-    expect(OperatorAccessDataSchema.safeParse({ kind: 'unreadable', at: at(T0), user: 'other' }).success).toBe(false);
-    expect(OperatorAccessDataSchema.safeParse({ kind: 'open', at: at(T0), user: 'asf-ops' }).success).toBe(false);
+    expect(OperatorAccessDataSchema.safeParse({ kind: 'unreadable', at: at(T0), account: 'other' }).success).toBe(
+      false,
+    );
+    expect(OperatorAccessDataSchema.safeParse({ kind: 'open', at: at(T0), account: 'asf-ops' }).success).toBe(false);
   });
 });
 
@@ -107,7 +109,7 @@ describe('pairSessions (digest lines)', () => {
     const rows = pairSessions(events);
     expect(rows).toEqual([
       {
-        user: 'operator-write',
+        account: 'operator-write',
         service: 'sshd',
         openedAt: '2026-12-01T10:00:00Z',
         closedAt: '2026-12-01T10:12:00Z',
@@ -129,9 +131,9 @@ describe('pairSessions (digest lines)', () => {
     ];
     const rows = pairSessions(events);
     expect(rows).toHaveLength(4);
-    expect(rows[0]).toMatchObject({ user: 'operator-read', minutes: 4 });
-    expect(rows[1]).toMatchObject({ user: 'other', closedAt: null });
-    expect(rows[2]).toMatchObject({ user: 'operator-write', openedAt: null, closedAt: '2026-12-01T10:03:00Z' });
+    expect(rows[0]).toMatchObject({ account: 'operator-read', minutes: 4 });
+    expect(rows[1]).toMatchObject({ account: 'other', closedAt: null });
+    expect(rows[2]).toMatchObject({ account: 'operator-write', openedAt: null, closedAt: '2026-12-01T10:03:00Z' });
     expect(rows[3]).toMatchObject({ unreadable: true });
   });
 
@@ -208,7 +210,7 @@ describe('the hook script', () => {
       if (!r.ok) throw new Error(r.refusal.detail);
       expect(r.value).toMatchObject({ kind, osUser: 'asf-ops', service: 'sshd' });
       expect(r.value.session).toBeGreaterThan(0);
-      expect(toAccessEvent(out, new Date())).toMatchObject({ kind, user: 'operator-write' });
+      expect(toAccessEvent(out, new Date())).toMatchObject({ kind, account: 'operator-write' });
     }
   });
 

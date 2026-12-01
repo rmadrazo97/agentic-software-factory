@@ -26,6 +26,7 @@ import {
   killCommand,
   needsYouCommand,
   pauseCommand,
+  replayCommand,
   resumeCommand,
   retryCommand,
 } from './commands/control.js';
@@ -65,6 +66,8 @@ export const CLI_COMMAND_OF: Readonly<Record<ActionName, string>> = {
   digest: 'digest',
   // v0.5 3.3: close an undecided agent-raised item with a reason (blocks its key).
   close: 'close',
+  // v0.8 3.6: replay recent merged items on another runner (V8-13 builds the command).
+  replay: 'replay',
 };
 
 function parseKey(v: string): string {
@@ -292,6 +295,12 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     )
     .argument('<key>', 'the item key', parseKey)
     .action(run(async (key: string) => retryCommand(deps, (await api()).client, key)));
+
+  program
+    .command('replay')
+    .description('Replay recent merged items on another runner: a table, publishes nothing (Ship level)')
+    .requiredOption('--runner <name>', 'the runner to compare with the pinned one')
+    .action(run(async (o: { runner: string }) => replayCommand(deps, (await api()).client, o)));
 
   program
     .command('close')

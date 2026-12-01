@@ -1,0 +1,197 @@
+// v0.8 (plan-v0.8 §5 `store.ts`, §6): the store port's launch queries. `StoreQueries` extends this
+// interface; @asf/store implements it (V8-1; wave A leaves placeholders that throw). Kept in its own
+// file so the port's v0.7 and v0.8 additions do not interleave. Invariants (beside store.ts'):
+// - `work_items` stays the one item table (no second one): `putItemRef` and `itemRef` are over it.
+//   An item ref holds key, tracker ID, app, gate and event kind: no title, no text (inv-70).
+// - `gated` is one-way in the database (inv-71): `putItemRef` never clears it.
+// - Every stored actor is opaque from v0.8 on: `opaqueIdFor` creates the link row; `forgetPerson`
+//   deletes it and leaves the text-free log rows (C7, 12 months).
+import type { Actor } from './events.js';
+import type { OwnerActivity } from './heartbeat.js';
+import type { ReplayEndReason, ReplayOutcome } from './launch.js';
+import type { EventKind, RunState } from './states.js';
+
+/** One item as `work_items` holds it for the tracker door: no title, no text (3.2). */
+export interface ItemRef {
+  workItemId: string;
+  key: string;
+  /** Null for a Ring 0 `ASF-n` item not yet exported to the tracker. */
+  trackerId: string | null;
+  app: string;
+  /** One-way (inv-71). */
+  gated: boolean;
+  eventKind: EventKind | null;
+  /** The requester's opaque ID; null for an event item, an undecided agent item, or a forgotten person. */
+  requester: string | null;
+}
+
+/** A tracker item the service records (a door's `create` answered, or the poll found it). */
+export interface PutItemRef {
+  key: string;
+  trackerId: string;
+  app: string;
+  /** True for a polled item no level-holder created; true is kept for good. */
+  gated: boolean;
+  eventKind: EventKind | null;
+  requester: string | null;
+  actor: Actor;
+}
+
+// ---- replay (3.6, inv-80; request ahead-v08-replay 4) ----
+
+/**
+ * One merged item as the store reads it for a replay set (`replayCandidates`): the newest merged
+ * items of the window, with the run that merged them. `mergedFiles` is the merged change's changed
+ * paths (the service picks the test files); `private` is the item's own flag.
+ */
+export interface ReplayCandidateRow {
+  key: string;
+  app: string;
+  agent: string;
+  mergedAt: Date | null;
+  private: boolean;
+  cancelled: boolean;
+  /** The accepted brief the merging run read; null when there was none or it is gone. */
+  briefId: string | null;
+  /** `run.app_commit` of the merging run. */
+  appCommit: string | null;
+  /** The merge commit on the default branch. */
+  mergeCommit: string | null;
+  mergedFiles: string[];
+}
+
+/** An item the service left out before planning: the app has no baseline test command, or no build brief. */
+export interface ServiceExclusion {
+  key: string;
+  reason: 'no-test-command' | 'no-build-brief';
+}
+
+/**
+ * The fixed plan as the store keeps it (`replay_sets.plan`, `release`'s `ReplayPlan`): the store
+ * reads its set ID, runner, incumbent and time; the replay module re-derives and re-hashes the runs
+ * on every read (`release`'s `checkReplayRun`), so an edited row never runs.
+ */
+export interface ReplayPlanRecord {
+  readonly setId: string;
+  readonly runner: string;
+  readonly incumbent: string;
+  readonly fixedAt: string;
+}
+
+/** The fixed set as stored (`replay_sets`). */
+export interface StoredReplaySet<P extends ReplayPlanRecord = ReplayPlanRecord> {
+  plan: P;
+  serviceExcluded: ServiceExclusion[];
+  endedAt: Date | null;
+  ended: ReplayEndReason | null;
+}
+
+/** One graded run (`replay_results`). Written only by the service's grader (agents 4). */
+export interface StoredReplayResult {
+  setId: string;
+  /** `ReplayRun.id`: `<set16>:<key>:<runner>:<n>`. Unique per set. */
+  planRunId: string;
+  /** The `runs` row of the replay run (trigger `replay`, no work item, no brief, no branch). */
+  runId: string;
+  key: string;
+  runner: string;
+  n: 1 | 2 | 3;
+  outcome: ReplayOutcome;
+  usd: number;
+}
+
+/**
+ * A registered runner as the applied config resolves it (`default`, the candidate `next`; V8-2's
+ * `runners.next`). Route, tier, model and harness are fixed per run as v0.7 fixes them.
+ */
+export interface ReplayRunnerFacts {
+  name: string;
+  route: string;
+  modelTier: string;
+  modelId: string;
+  harness: { type: string; version: string };
+  /** The meter mode a run of it gets (v0.7 `DeployConfig.meter.usage`); a string here (v0.7's `MeterMode`). */
+  meterMode: string;
+  /** `limits.maxBudgetUsd` under `ceilings.maxBudgetUsd`: the replay's worst case per run. */
+  maxBudgetUsd: number;
+  /** The run's wall clock (`timeoutMinutes`). */
+  timeoutMs: number;
+}
+
+/** The `runs` row of a replay run (§6: trigger `replay`, `replay_set_id`, no item, brief or branch). */
+export interface NewReplayRun {
+  setId: string;
+  planRunId: string;
+  app: string;
+  agent: string;
+  lane: string;
+  runner: ReplayRunnerFacts;
+  appCommit: string;
+}
+
+/** `factory_state`'s operations columns (3.1, 3.6). Only the fields given change. */
+export interface OpsStatePatch {
+  restoreCheckedAt?: Date;
+  lastDumpAt?: Date;
+  lastOfferedRelease?: string;
+  offeredAt?: Date;
+}
+
+export interface LaunchStore {
+  /** The item with this key or (Ring 0 mapping) legacy key; null when none. */
+  itemRef(key: string): Promise<ItemRef | null>;
+  /** The item with this tracker ID; null when none. */
+  itemRefByTrackerId(trackerId: string): Promise<ItemRef | null>;
+  /**
+   * Records a tracker item in `work_items` (state `created`, an `item.created` row) or, for a key
+   * already recorded, returns it unchanged except that `gated: true` is kept. Never stores text.
+   */
+  putItemRef(i: PutItemRef): Promise<{ ref: ItemRef; created: boolean }>;
+  /** The poll's cursor (`tracker_cursor`); null before the first poll. */
+  trackerCursor(): Promise<string | null>;
+  /** Moves the cursor; written in the same transaction as the poll's item rows. */
+  setTrackerCursor(cursor: string): Promise<void>;
+  /** Merged items with `merged_at >= since`, newest first, at most `limit` (3.6: 30 days). */
+  replayCandidates(i: { since: Date; limit: number }): Promise<ReplayCandidateRow[]>;
+  /** Stores a fixed set once (primary key `plan.setId`); `created` false if it exists. */
+  putReplaySet(plan: ReplayPlanRecord, serviceExcluded: readonly ServiceExclusion[]): Promise<{ created: boolean }>;
+  getReplaySet(setId: string): Promise<StoredReplaySet | null>;
+  /** Sets not ended, oldest first (normally zero or one per runner). */
+  openReplaySets(): Promise<StoredReplaySet[]>;
+  /** Ends a set once; a set already ended keeps its first reason. */
+  endReplaySet(setId: string, reason: ReplayEndReason, at: Date): Promise<void>;
+  /**
+   * Creates the replay run's `runs` row, state `running` (never queued, so no claim ever takes it),
+   * `work_item_id`, `brief_id` and `branch` NULL; unique on (set, plan run ID): a repeat returns null.
+   */
+  createReplayRun(r: NewReplayRun): Promise<{ runId: string } | null>;
+  /** The replay runs rows of a set: plan run ID, `runs.id` and state. */
+  replayRunsOf(setId: string): Promise<{ planRunId: string; runId: string; state: RunState }[]>;
+  /** Ends a replay run's row (`done` or `failed`, never `waiting`: there is no pull request). */
+  endReplayRun(runId: string, state: 'done' | 'failed'): Promise<void>;
+  /** Adds a result once (unique on set and plan run ID): `added` false on a repeat. */
+  putReplayResult(r: StoredReplayResult): Promise<{ added: boolean }>;
+  replayResults(setId: string): Promise<StoredReplayResult[]>;
+  /**
+   * Acts that keep an owner of `.factory/**` active since `since` (3.4, inv-75): merges with a
+   * person actor and `brief.accepted` rows, as opaque IDs. Bots and the service never appear.
+   */
+  ownerActivity(since: Date): Promise<OwnerActivity[]>;
+  /**
+   * The opaque ID of `forgeId`, created on first use (one row per forge ID under concurrent first
+   * use) with a `person.created` row in the same transaction (3.5: any level-holder, not only the
+   * owner; v0.4's owner-only `opaqueId` stays until V8-14). Callers pass level-holders only, so a
+   * refused stranger never gets an ID.
+   */
+  personId(forgeId: number): Promise<{ id: string; created: boolean }>;
+  /** The forge ID behind an opaque ID; null once forgotten (or never known). Never creates. */
+  forgeIdOf(opaqueId: string): Promise<number | null>;
+  /**
+   * `factory-admin forget <id>` (C7): deletes the `person_ids` row and writes `person.forgotten`
+   * (actor `service`) in one transaction, so the opaque ID no longer names anyone; text-free log
+   * rows stay their 12 months. False: no such row, nothing written.
+   */
+  forgetPerson(opaqueId: string): Promise<boolean>;
+  /** Sets `factory_state`'s operations columns (restore check, dump, offered release). */
+  setOpsState(p: OpsStatePatch): Promise<void>;
+}

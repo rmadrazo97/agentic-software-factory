@@ -19,18 +19,35 @@ import {
   forbiddenClass,
   hasHiddenPathCodePoint,
   matchAny,
+  type PersonLevel,
   pathSegments,
+  REPLAY_MAX_RUNS,
+  REPLAY_REPEATS,
+  REPLAY_WINDOW_DAYS,
+  type ReplayItem,
+  ReplayItemSchema,
+  type ReplayRun,
+  ReplayRunSchema,
+  RunnerNameSchema,
   Sha256HexSchema,
   ShaSchema,
-  TimestampSchema,
   UuidSchema,
+  WorkItemKeySchema,
 } from '@asf/api';
-import { z } from 'zod';
-import { type Level, TrackerKeySchema } from './proposed-contract.js';
 
-export const REPLAY_WINDOW_DAYS = 30;
-export const REPLAY_REPEATS = 3;
-export const REPLAY_MAX_RUNS = 200;
+// The set and run shapes and their bounds moved to `@asf/api` (`launch.ts`: the replay form a
+// `StepExecutor` takes); re-exported here so this package's callers keep one import.
+export {
+  REPLAY_MAX_RUNS,
+  REPLAY_REPEATS,
+  REPLAY_WINDOW_DAYS,
+  type ReplayItem,
+  ReplayItemSchema,
+  type ReplayRun,
+  ReplayRunSchema,
+  RunnerNameSchema,
+} from '@asf/api';
+
 /** Under ten compared items the table is advisory; under five, keep the pin (agents). */
 export const REPLAY_ADVISORY_BELOW = 10;
 export const REPLAY_KEEP_PIN_BELOW = 5;
@@ -38,7 +55,6 @@ export const REPLAY_KEEP_PIN_BELOW = 5;
 export const REPLAY_BUDGET_QUEUE_AT = 0.8;
 
 const DAY_MS = 86_400_000;
-export const RunnerNameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
 
 /** One merged item as the run log holds it. */
 export interface ReplayCandidate {
@@ -70,7 +86,7 @@ export interface ReplayRequest {
   /** Registered runners and their per-run dollar limit. */
   readonly runners: Readonly<Record<string, { readonly maxBudgetUsd: number }>>;
   /** The caller's level, read now; replay needs Ship. */
-  readonly callerLevel: Level | null;
+  readonly callerLevel: PersonLevel | null;
   /** Items wanted (defaults per size: 10, 20, 30). */
   readonly setSize: number;
   /** Apps in scope; null for every app the caller may read. */
@@ -110,52 +126,6 @@ export type PlanRefusal =
   | 'no-items'
   | 'clock-invalid';
 
-export const ReplayItemSchema = z
-  .object({
-    key: TrackerKeySchema,
-    app: AppNameSchema,
-    agent: z.enum(['implementer', 'sre']),
-    briefId: UuidSchema,
-    briefSha256: Sha256HexSchema,
-    appCommit: ShaSchema,
-    mergeCommit: ShaSchema,
-    testFiles: z.array(z.string().min(1)).min(1),
-    inputsExpireAt: TimestampSchema,
-  })
-  .strict();
-export type ReplayItem = z.infer<typeof ReplayItemSchema>;
-
-/** One replay run. The literals are the read-only rule: a run that differs is not a replay run. */
-export const ReplayRunSchema = z
-  .object({
-    id: z.string().regex(/^[0-9a-f]{16}:[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,9}:[a-z][a-z0-9-]{0,31}:[123]$/),
-    setId: Sha256HexSchema,
-    trigger: z.literal('replay'),
-    key: TrackerKeySchema,
-    app: AppNameSchema,
-    agent: z.enum(['implementer', 'sre']),
-    runner: RunnerNameSchema,
-    n: z.union([z.literal(1), z.literal(2), z.literal(3)]),
-    workItem: z.null(),
-    publish: z.literal(false),
-    raise: z.literal(false),
-    branch: z.null(),
-    start: z.object({ briefId: UuidSchema, briefSha256: Sha256HexSchema, appCommit: ShaSchema }).strict(),
-    deny: z.array(z.string()),
-    maxBudgetUsd: z.number().positive(),
-    grade: z
-      .object({
-        model: z.null(),
-        egress: z.literal('none'),
-        fromCommit: ShaSchema,
-        addFiles: z.array(z.string().min(1)).min(1),
-      })
-      .strict(),
-    inputsExpireAt: TimestampSchema,
-  })
-  .strict();
-export type ReplayRun = z.infer<typeof ReplayRunSchema>;
-
 export interface ReplayPlan extends ReplaySet {
   readonly setId: string;
   readonly runs: readonly ReplayRun[];
@@ -177,7 +147,7 @@ const cents = (usd: number): number => Math.round(usd * 100);
 
 function exclusion(c: ReplayCandidate, req: ReplayRequest): ExclusionReason | null {
   if (
-    !TrackerKeySchema.safeParse(c.key).success ||
+    !WorkItemKeySchema.safeParse(c.key).success ||
     !AppNameSchema.safeParse(c.app).success ||
     (c.agent !== 'implementer' && c.agent !== 'sre')
   )

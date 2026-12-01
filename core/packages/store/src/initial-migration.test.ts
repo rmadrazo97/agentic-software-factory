@@ -156,10 +156,15 @@ describe.skipIf(!baseUrl)('initial migration', () => {
         'person_ids',
         'pgmigrations',
         'raise_occurrences',
+        // v0.8 (plan-v0.8 §6): replay sets and results.
+        'replay_results',
+        'replay_sets',
         'run_log',
         'run_steps',
         'run_text',
         'runs',
+        // v0.8: the tracker poll's cursor.
+        'tracker_cursor',
         'work_items',
       ]);
       const state = await c.query('SELECT id, paused FROM factory_state');

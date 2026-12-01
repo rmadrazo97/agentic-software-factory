@@ -10,9 +10,9 @@ import {
   verdictText,
   worseOf,
 } from './judge.js';
-import type { SeriesRow } from './proposed-contract.js';
 import { RULE_IDS } from './rules.js';
 import { addWeeks } from './time.js';
+import type { SeriesRow } from './types.js';
 
 const base: JudgeInput = {
   primary: 4,

@@ -1,8 +1,7 @@
 // Pure mapping between GitHub Issues and the tracker seam: keys, the issue and event shapes (read
 // as untrusted input: every field is type-checked, nothing is trusted for its claims), status,
 // authorship, and the fixed-field texts this adapter writes.
-import { malformed } from './errors.js';
-import { badKey, LABEL_RE, type ResolvedOptions } from './options.js';
+
 import {
   type AuthorOf,
   EVENT_KINDS,
@@ -11,7 +10,9 @@ import {
   type ItemStatus,
   TrackerError,
   WORK_ITEM_KEY_RE,
-} from './proposed-contract.js';
+} from '@asf/seams';
+import { malformed } from './errors.js';
+import { badKey, LABEL_RE, type ResolvedOptions } from './options.js';
 
 /** The label `setMerged` adds: the "Merged" status (signals, close the loop 1). */
 export const MERGED_LABEL = 'factory:merged';

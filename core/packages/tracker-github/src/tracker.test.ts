@@ -2,9 +2,9 @@
 // authorship (inv-71's tracker half), status write-back (inv-73), event items (inv-81), errors.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { TrackerError } from '@asf/seams';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MERGED_LABEL } from './mapping.js';
-import { TrackerError } from './proposed-contract.js';
 import { ELSEWHERE, MEMBER, makeEnv, OWNER, PR_URL, type TestEnv, TRACKER } from './testing/setup.js';
 
 vi.setConfig({ testTimeout: 30_000 });

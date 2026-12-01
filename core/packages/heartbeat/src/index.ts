@@ -4,11 +4,11 @@
 
 export * from './judge.js';
 export * from './no-owner.js';
-export * from './proposed-contract.js';
 export * from './render.js';
 export * from './reverts.js';
 export * from './review-minutes.js';
 export * from './rules.js';
 export * from './series.js';
 export * from './time.js';
+export * from './types.js';
 export * from './week.js';

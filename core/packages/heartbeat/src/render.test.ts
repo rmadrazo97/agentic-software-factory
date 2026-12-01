@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { AppHeartbeat, HeartbeatRow } from './proposed-contract.js';
 import { FOOTER, NO_OWNER_LINES, renderHeartbeat, rowLine, visibleBlocks } from './render.js';
 import { seriesFromCsv } from './series.js';
 import { fixtureText, loadFixtureInput } from './testing/fixtures.js';
+import type { AppHeartbeat, HeartbeatRow } from './types.js';
 import { weekHeartbeat } from './week.js';
 
 const blocks = weekHeartbeat(loadFixtureInput(), {

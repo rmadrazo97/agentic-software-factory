@@ -16,7 +16,7 @@ import { LOG_EVENTS, parseLogEntry } from './events.js';
 import { STEP_KINDS, STEP_OUTPUT_SCHEMAS, stepOutputJsonSchema } from './steps.js';
 
 describe('catalogue', () => {
-  it('holds exactly the v0.5 actions (v0.1, answer, onboard, takeover, digest and close)', () => {
+  it('holds exactly the v0.8 actions (v0.1, answer, onboard, takeover, digest, close and replay)', () => {
     expect([...ACTION_NAMES].sort()).toEqual(
       [
         'accept',
@@ -29,6 +29,7 @@ describe('catalogue', () => {
         'needsYou',
         'onboard',
         'pause',
+        'replay',
         'request',
         'resume',
         'retry',

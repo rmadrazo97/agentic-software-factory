@@ -3,13 +3,13 @@
 // under three reviewers 4 and 7 are absent; the output schema has no person key.
 
 import { describe, expect, it } from 'vitest';
-import type { HeartbeatInput, HeartbeatNumber, TeamSize } from './proposed-contract.js';
-import { HEARTBEAT_NUMBERS, ROW_NOTES, ROW_STATES, ROW_UNITS, TEAM_SIZES } from './proposed-contract.js';
 import { renderHeartbeat } from './render.js';
 import { BEFORE_NUMBERS, RULES } from './rules.js';
 import { beforeFrom, MIN_REVIEWERS, series } from './series.js';
 import { rng } from './testing/fixtures.js';
 import { addWeeks, WEEK_MS, weekStart, windowEnding } from './time.js';
+import type { HeartbeatInput, HeartbeatNumber, TeamSize } from './types.js';
+import { HEARTBEAT_NUMBERS, ROW_NOTES, ROW_STATES, ROW_UNITS, TEAM_SIZES } from './types.js';
 import { MIN_EVENTS, ROW_ORDER, weekHeartbeat } from './week.js';
 
 const WEEK = '2026-W50';

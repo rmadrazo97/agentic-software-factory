@@ -11,9 +11,9 @@ import {
   ownersOf,
   parseCodeowners,
 } from './no-owner.js';
-import type { AutoMergeReport, OwnerActivityFact } from './proposed-contract.js';
 import { rng } from './testing/fixtures.js';
 import { DAY_MS } from './time.js';
+import type { AutoMergeReport, OwnerActivityFact } from './types.js';
 
 const OWNER = '00000000-0000-4000-8000-000000000001';
 const OTHER = '00000000-0000-4000-8000-000000000002';

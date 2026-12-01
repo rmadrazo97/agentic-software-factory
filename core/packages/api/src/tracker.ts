@@ -1,0 +1,193 @@
+// v0.8 (plan-v0.8 3.2, §5): the data of the tracker door and of the forge's new reads. The
+// `Tracker` seam itself and `TrackerError` live in `@asf/seams`; these shapes live here because the
+// store, the heartbeat and `release` (which import api only) name them too. Request
+// ahead-v08-tracker moved them in from `tracker-github/src/proposed-contract.ts` unchanged.
+//
+// Rules the shapes carry (signals 1 to 3, inv-70, inv-71, inv-73, inv-81):
+// - The tracker is the source for an item's existence, text, author and completion. The service
+//   keeps key, tracker ID, app and queue state only.
+// - `ItemFacts` has no text and no author: a run or digest gets facts only. `rawText` is for the
+//   tool-less triage step alone. `authorOf` returns an ID the service judges; it never trusts what
+//   the tracker or the text claims about authorship.
+// - The adapter never completes, cancels, closes or reopens an item. Its only status write is
+//   "Merged", from fixed fields.
+// - An event item is rendered from fixed fields only (decision 50): no free text from a check
+//   name, branch, package or advisory title reaches the tracker.
+import type { Repo } from './ids.js';
+import type { EventKind } from './states.js';
+
+/** `open` and `merged` are open in the tracker; `completed` and `cancelled` are closed. */
+export const ITEM_STATUSES = ['open', 'merged', 'completed', 'cancelled'] as const;
+export type ItemStatus = (typeof ITEM_STATUSES)[number];
+
+/** What a run, the digest and the heartbeat get about an item. No title, text or author. */
+export interface ItemFacts {
+  /** `<prefix>-<n>` (plan 3.2), or the legacy key it was asked for (Ring 0 mapping). */
+  key: string;
+  /** The tracker's own stable ID for the item (GitHub: the issue's numeric `id`, as text). */
+  trackerId: string;
+  status: ItemStatus;
+  /** When it last reached `completed` or `cancelled`; null while open. */
+  completedAt: Date | null;
+  /** Every time it was reopened, oldest first. */
+  reopenedAt: Date[];
+}
+
+/** The advisory severities an event item may carry (GitHub's four). */
+export const ADVISORY_SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
+export type AdvisorySeverity = (typeof ADVISORY_SEVERITIES)[number];
+
+/**
+ * The fixed fields of an event item (decision 50, inv-81). Every field is a code, a number, a
+ * commit SHA or an advisory ID; nothing free-form. Unknown fields are refused, so a caller that
+ * tries to pass a check name, branch name or advisory title fails loudly.
+ */
+export interface EventFields {
+  kind: EventKind;
+  /** The commit the event is about: 40 or 64 lowercase hex. */
+  commit?: string;
+  /** GitHub check run ID (a red check on the protected branch). */
+  checkRunId?: number;
+  /** Pull request number (for example a dependency update's). Written as words, never `#n`. */
+  pullRequest?: number;
+  /** `GHSA-xxxx-xxxx-xxxx`. */
+  advisory?: string;
+  /** Dependabot alert number. */
+  alertNumber?: number;
+  severity?: AdvisorySeverity;
+}
+
+/**
+ * `request` at a door: the member's own text becomes the item (it is theirs; the service masked
+ * it). `event`: the adapter renders title and body from `EventFields` alone.
+ */
+export type CreateItem =
+  | { kind: 'request'; app: string; title: string; body: string }
+  | { kind: 'event'; app: string; event: EventFields };
+
+/** Why `authorOf` gave no person. Every one of these is a non-member to the service. */
+export const NO_AUTHOR_REASONS = ['bot', 'app', 'missing', 'not-found', 'unavailable'] as const;
+export type NoAuthorReason = (typeof NO_AUTHOR_REASONS)[number];
+
+/**
+ * The forge user that created the item, as the forge records it (never a login, never what the
+ * text or the tracker's association field claims). `null` with a reason otherwise. Never throws:
+ * any failure answers `{ forgeId: null, reason: 'unavailable' }`, so a caller cannot fail open.
+ */
+export type AuthorOf = { forgeId: number; reason: 'user' } | { forgeId: null; reason: NoAuthorReason };
+
+/** Result of `setMerged`: written, already so, or closed (nothing written). */
+export type SetMergedResult = 'set' | 'already' | 'closed';
+
+export interface RawText {
+  title: string;
+  body: string;
+  /** True when either was cut to the adapter's cap. */
+  truncated: boolean;
+}
+
+/** Tracker refusal codes (`TrackerError.code` in seams). */
+export const TRACKER_ERROR_CODES = [
+  'bad-key',
+  'bad-input',
+  'not-found',
+  'rate-limited',
+  'unavailable',
+  'bad-token',
+] as const;
+export type TrackerErrorCode = (typeof TRACKER_ERROR_CODES)[number];
+
+/**
+ * Why a polled item is gated (`item.gated`, inv-71): the author is no person (`NO_AUTHOR_REASONS`),
+ * or a person with no level (`no-level`: in no host team `levels.*` maps).
+ */
+export const ITEM_GATE_REASONS = [...NO_AUTHOR_REASONS, 'no-level'] as const;
+export type ItemGateReason = (typeof ITEM_GATE_REASONS)[number];
+
+// ---- the forge's new reads (plan-v0.8 §5: `Forge` gains five methods) ----
+// Raw shapes as the forge returns them. Every string field except SHAs and IDs is forge-controlled
+// free text: an evaluator may compare it, never copy it into an item, a brief or a prompt (inv-81).
+
+/** A completed check run, as `Forge.events(repo, since)` reports it. */
+export interface ForgeCheckEvent {
+  readonly type: 'check';
+  readonly repo: Repo;
+  /** The branch the check ran on (free text). */
+  readonly branch: string;
+  readonly headSha: string;
+  readonly checkRunId: number;
+  /** The check's display name (free text). Never copied. */
+  readonly name: string;
+  /** GitHub's conclusion string (free text until validated). */
+  readonly conclusion: string;
+  readonly completedAt: Date;
+}
+
+/** A pull request opened or updated, as `Forge.events(repo, since)` reports it. */
+export interface ForgePullEvent {
+  readonly type: 'pull';
+  readonly repo: Repo;
+  readonly number: number;
+  /** The author's numeric forge ID; null when the forge could not say. */
+  readonly authorId: number | null;
+  readonly headSha: string;
+  /** Base branch (free text). */
+  readonly baseBranch: string;
+  /** Head branch, title and body (free text). Never copied. */
+  readonly headBranch: string;
+  readonly title: string;
+  readonly body: string;
+  readonly changedPaths: readonly string[];
+  /** True when the forge returned only part of the file list (GitHub: past 3000 files). */
+  readonly changedPathsTruncated: boolean;
+  readonly state: 'open' | 'closed' | 'merged';
+}
+
+export type ForgeEvent = ForgeCheckEvent | ForgePullEvent;
+
+/** An open security alert, as `Forge.advisories(repo)` reports it. */
+export interface ForgeAdvisory {
+  readonly repo: Repo;
+  readonly alertNumber: number;
+  readonly ghsaId: string;
+  readonly cveId: string | null;
+  /** Free text until validated against `ADVISORY_SEVERITIES`. */
+  readonly severity: string;
+  /** Free text until validated against `ADVISORY_ECOSYSTEMS`. */
+  readonly ecosystem: string;
+  /** Package name, summary and description (free text). Never copied. */
+  readonly packageName: string;
+  readonly summary: string;
+  readonly description: string;
+  readonly state: 'open' | 'dismissed' | 'fixed' | 'auto_dismissed';
+}
+
+/**
+ * One host team and its members' numeric forge IDs, child teams included (`Forge.teams`, plan-v0.8
+ * 3.5): `levels.*` names teams. Never a login: the service maps an ID to `person_ids.opaque_id`.
+ */
+export interface ForgeTeam {
+  readonly slug: string;
+  readonly memberIds: readonly number[];
+}
+
+/**
+ * The linked organisation's members and the teams asked for, read in one call (request
+ * ahead-v08-people 3): one consistent snapshot. An unknown slug is absent, never an empty team.
+ */
+export interface OrgRoster {
+  readonly org: string;
+  /** Every member of the organisation by forge ID (the `'*'` level). */
+  readonly members: readonly number[];
+  readonly teams: readonly ForgeTeam[];
+}
+
+/**
+ * One review event by a person on one pull request (`Forge.reviewEvents`, heartbeat 7): forge user
+ * ID, kind and time; no body text. The service maps the ID to an opaque ID before the heartbeat.
+ */
+export interface ForgeReviewEvent {
+  readonly userId: number;
+  readonly kind: 'review' | 'comment';
+  readonly at: Date;
+}

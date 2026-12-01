@@ -269,6 +269,15 @@ export function closed(r: ActionOutput<'close'>): string {
   return `${r.key}: closed (${r.reason}). The agent cannot raise the same finding again for ${KEY_BLOCK_DAYS[r.reason]} days.`;
 }
 
+/** v0.8 3.6: the replay's worst case first, then the table's counts; keys and counts only. */
+export function replayed(r: ActionOutput<'replay'>): string {
+  const head = `worst case $${r.worstCaseUsd.toFixed(2)}; replay ${r.runner} vs ${r.incumbent} (${r.phase}): ${r.items} items, ${r.graded}/${r.runs} runs graded.`;
+  const tb = r.table;
+  return tb
+    ? `${head} ${tb.itemsCompared} compared; ${tb.regressions.length} regressions; ${tb.recommendation}.`
+    : head;
+}
+
 /** Never the answers themselves: how many were sent. */
 export function answered(r: ActionOutput<'answer'>, count: number): string {
   return `${r.key}: ${plural(count, 'answer')} sent; the run is queued again on its branch.`;

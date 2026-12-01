@@ -103,6 +103,30 @@ module.exports = {
       to: { path: FIRST_PARTY, pathNot: ['^packages/(seams|api)/'] },
     },
     {
+      name: 'heartbeat-imports-only-api-value',
+      comment:
+        'v0.8 (plan 3.4, request ahead-v08-heartbeat 1): the heartbeat is a fixed, pure script: api and (owner call, option a) value only; no node built-in, no npm package.',
+      severity: 'error',
+      from: { path: '^packages/heartbeat/', pathNot: TEST_CODE },
+      to: { pathNot: ['^packages/(heartbeat|api|value)/'] },
+    },
+    {
+      name: 'value-imports-nothing',
+      comment:
+        "v0.8 (value 4, request ahead-v08-value 5): the value judgement imports nothing but its own files, so the client's CI can rerun it alone.",
+      severity: 'error',
+      from: { path: '^packages/value/', pathNot: TEST_CODE },
+      to: { pathNot: ['^packages/value/'] },
+    },
+    {
+      name: 'release-and-operator-access-import-only-api',
+      comment:
+        'v0.8 (requests ahead-v08-release 1, ahead-v08-operator 3): pure packages on api; no other workspace package.',
+      severity: 'error',
+      from: { path: '^packages/(release|operator-access)/' },
+      to: { path: FIRST_PARTY, pathNot: ['^packages/$1/', '^packages/api/'] },
+    },
+    {
       name: 'no-fakes-outside-tests',
       comment: 'Reference fakes are for tests only (plan §15).',
       severity: 'error',

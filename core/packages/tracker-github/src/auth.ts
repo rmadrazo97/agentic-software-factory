@@ -3,13 +3,14 @@
 // carry a read-only token; write is asked for only to create an item, label it "Merged" and link
 // the pull request. Tokens live in auth-app's in-memory cache and leave the process only as an
 // HTTP header to the REST API. Nothing here logs.
+
+import { TrackerError } from '@asf/seams';
 import { createAppAuth } from '@octokit/auth-app';
 import { retry } from '@octokit/plugin-retry';
 import { throttling } from '@octokit/plugin-throttling';
 import { Octokit } from '@octokit/rest';
 import { call, statusOf } from './errors.js';
 import type { ResolvedOptions } from './options.js';
-import { TrackerError } from './proposed-contract.js';
 
 const TrackerOctokit = Octokit.plugin(retry, throttling);
 export type Kit = Octokit;

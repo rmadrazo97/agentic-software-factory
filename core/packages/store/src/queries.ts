@@ -4,6 +4,7 @@ import type { Db } from './db.js';
 import * as fullLine from './full-line.js';
 import * as items from './items.js';
 import { keyRouteQueries } from './key-route.js';
+import { launchQueries } from './launch.js';
 import * as log from './log.js';
 import * as observation from './observation.js';
 import * as raise from './raise.js';
@@ -114,5 +115,8 @@ export function bindQueries(db: Db): StoreQueries {
 
     appendLog: (entry) => log.appendLog(db, entry),
     listLog: (f) => log.listLog(db, f),
+
+    // v0.8 (V8-0): placeholders until V8-1 (`launch.ts`).
+    ...launchQueries(db),
   };
 }

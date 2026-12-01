@@ -1,6 +1,6 @@
-// PROPOSED `FakeTracker` for `@asf/seams/fakes` (plan v0.8 §5): an in-memory tracker with the
-// same rules as the GitHub adapter, for service tests. Self-contained (imports only the proposed
-// contract) so wave A can move it into `packages/seams/src/fakes/tracker.ts` unchanged.
+// `FakeTracker` (plan v0.8 §5): an in-memory tracker with the same rules as the GitHub adapter, for
+// service tests. Moved from `tracker-github/src/testing/fake-tracker.ts` (request ahead-v08-tracker
+// 3); it passes `trackerContract`.
 import {
   type AuthorOf,
   type CreateItem,
@@ -10,10 +10,9 @@ import {
   KEY_PREFIX_RE,
   type RawText,
   type SetMergedResult,
-  type Tracker,
-  TrackerError,
   WORK_ITEM_KEY_RE,
-} from '../proposed-contract.js';
+} from '@asf/api';
+import { type Tracker, TrackerError } from '../tracker.js';
 
 export type FakeAuthor =
   | { kind: 'person'; forgeId: number }

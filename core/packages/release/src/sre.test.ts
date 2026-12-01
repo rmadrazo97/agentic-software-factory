@@ -1,5 +1,5 @@
+import type { ForgeAdvisory, ForgeCheckEvent, ForgePullEvent } from '@asf/api';
 import { describe, expect, it } from 'vitest';
-import type { ForgeAdvisory, ForgeCheckEvent, ForgePullEvent } from './proposed-contract.js';
 import { evaluateSreEvents, renderEventBrief, type SreApp, type SrePollInput, SreWakeupSchema } from './sre.js';
 import { CANARY, hostileText, rng, sha } from './testing/fixtures.js';
 

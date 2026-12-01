@@ -1,7 +1,7 @@
 // Shared shapes and the fixed constants of the judgement (docs/value §3). A constant marked
 // "(ours)" has no source in the design and is this package's choice; the note documents each.
 
-/** The three words (docs/value §3). Proposed for `@asf/api` `VERDICTS`: see proposed-contract.ts. */
+/** The three words (docs/value §3): `@asf/api` `VALUE_VERDICTS` holds the same, in the same order (contract.test.ts). */
 export const WORDS = ['better', 'no better', 'cannot tell'] as const;
 export type Word = (typeof WORDS)[number];
 

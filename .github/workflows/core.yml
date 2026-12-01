@@ -1,5 +1,5 @@
-# Factory Core CI (plan §15). Node 22, frozen lockfile, actions pinned by full commit SHA.
-# No job holds the owner's login or any key. Nothing needs Testcontainers or Node 24; the only
+# Factory Core CI (plan §15). Node 24 (plan-v0.8 §4, V8-0), frozen lockfile, actions pinned by full
+# commit SHA. No job holds the owner's login or any key. Nothing needs Testcontainers; the only
 # container is GitHub's Postgres service container. Steps for files that later work packages
 # add are skipped (hashFiles) until those files exist.
 name: core
@@ -22,7 +22,7 @@ defaults:
     working-directory: core
 
 env:
-  NODE_VERSION: '22'
+  NODE_VERSION: '24'
 
 jobs:
   checks:

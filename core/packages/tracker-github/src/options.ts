@@ -1,7 +1,7 @@
 // Adapter configuration. `wiring.ts` builds it from `DeployConfig.tracker {adapter, repo, label,
 // keyPrefix}` (plan 3.2) and the App credentials; the App key lives only in this process's memory.
 import type { Repo } from '@asf/seams';
-import { KEY_PREFIX_RE, TrackerError, WORK_ITEM_KEY_RE } from './proposed-contract.js';
+import { KEY_PREFIX_RE, TrackerError, WORK_ITEM_KEY_RE } from '@asf/seams';
 
 export interface GitHubTrackerOptions {
   /** The GitHub App's numeric ID (the client's own App, C1). */

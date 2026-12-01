@@ -8,8 +8,7 @@
 //   reopens an item that reads "completed"; any other status gets no write.
 // - Comments are fixed templates over a validated app name and version: no commit text is copied.
 
-import { AppNameSchema, pathSegments, ShaSchema } from '@asf/api';
-import { TrackerKeySchema } from './proposed-contract.js';
+import { AppNameSchema, pathSegments, ShaSchema, WorkItemKeySchema } from '@asf/api';
 import { compareVersions, ReleaseVersionSchema } from './version.js';
 
 export type ItemStatus = 'open' | 'merged' | 'completed' | 'cancelled';
@@ -72,7 +71,7 @@ export function refsKeys(message: string): string[] {
   const keys: string[] = [];
   for (const line of last.split('\n')) {
     const m = TRAILER.exec(line);
-    if (m && TrackerKeySchema.safeParse(m[1]).success) keys.push(m[1] as string);
+    if (m && WorkItemKeySchema.safeParse(m[1]).success) keys.push(m[1] as string);
   }
   return keys;
 }

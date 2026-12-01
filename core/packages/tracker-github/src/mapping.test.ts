@@ -1,4 +1,6 @@
 // Pure mapping: keys, untrusted issue shapes, status, authorship and the fixed-field texts.
+
+import { TrackerError, WORK_ITEM_KEY_RE } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
 import {
   canonicalPrUrl,
@@ -12,7 +14,6 @@ import {
   renderEvent,
   statusOfIssue,
 } from './mapping.js';
-import { TrackerError, WORK_ITEM_KEY_RE } from './proposed-contract.js';
 
 const o = { keyPrefix: 'GH', legacyKeys: new Map([['ASF-7', 31]]) };
 

@@ -54,6 +54,21 @@
     },
     {
       "path": "../route-key"
+    },
+    {
+      "path": "../heartbeat"
+    },
+    {
+      "path": "../operator-access"
+    },
+    {
+      "path": "../release"
+    },
+    {
+      "path": "../tracker-github"
+    },
+    {
+      "path": "../value"
     }
   ]
 }

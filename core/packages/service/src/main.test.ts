@@ -129,6 +129,8 @@ describe.skipIf(!baseUrl)('startService', () => {
         owned('onboard'),
         owned('observe'),
         owned('raise'),
+        // v0.8: the `replay` action (V8-10).
+        owned('replay'),
       ],
       steps: {
         runStep: async () => Promise.reject(new Error('unused')),
@@ -454,7 +456,7 @@ describe.skipIf(!baseUrl)('startService', () => {
   it('ticks core and then the modules in order', async () => {
     svc = await start();
     await svc.tick();
-    expect(ticks).toEqual(['intake', 'run', 'session', 'review', 'onboard', 'observe', 'raise']);
+    expect(ticks).toEqual(['intake', 'run', 'session', 'review', 'onboard', 'observe', 'raise', 'replay']);
   });
 
   it('refuses accept through the Slack door and logs it', async () => {

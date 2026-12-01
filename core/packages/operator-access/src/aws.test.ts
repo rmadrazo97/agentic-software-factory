@@ -248,19 +248,11 @@ describe('never applied', () => {
     const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
       dependencies: Record<string, string>;
     };
-    expect(Object.keys(pkg.dependencies)).toEqual(['zod']);
+    expect(Object.keys(pkg.dependencies)).toEqual(['@asf/api']);
   });
 
   it('no source file imports a network or process module', () => {
-    for (const f of [
-      'aws.ts',
-      'grant.ts',
-      'credentials.ts',
-      'hook.ts',
-      'proposed-contract.ts',
-      'result.ts',
-      'types.ts',
-    ]) {
+    for (const f of ['aws.ts', 'grant.ts', 'credentials.ts', 'hook.ts', 'result.ts', 'types.ts']) {
       const text = readFileSync(new URL(`./${f}`, import.meta.url), 'utf8');
       expect(text, f).not.toMatch(/from 'node:(http|https|net|dgram|child_process|fs|tls|dns)'/);
       expect(text, f).not.toMatch(/@aws-sdk|aws-sdk|fetch\(/);

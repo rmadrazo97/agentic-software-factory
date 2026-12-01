@@ -6,7 +6,7 @@
   "license": "UNLICENSED",
   "type": "module",
   "engines": {
-    "node": ">=22.22"
+    "node": ">=24.11"
   },
   "exports": {
     ".": {
@@ -24,6 +24,7 @@
     "test": "vitest run --config ../../vitest.workspace.ts --project @asf/value"
   },
   "devDependencies": {
+    "@asf/api": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"

@@ -9,9 +9,25 @@ export const RepoSchema = z
   .strict();
 export type Repo = z.infer<typeof RepoSchema>;
 
-/** Work-item key, `ASF-<n>`, n ≥ 1. Allocated by the store, never by a door. */
-export const WorkItemKeySchema = z.string().regex(/^ASF-[1-9][0-9]{0,9}$/);
+/**
+ * Work-item key, `<prefix>-<n>`, n ≥ 1. v0.8 (plan-v0.8 3.2): the prefix is the tracker's
+ * (`DeployConfig.tracker.keyPrefix`, default `GH`), so `ASF-<n>` (the v0.1 store's keys and the Ring 0
+ * mapping) still parses. A key is never written as `#n` (a commit text could close the item).
+ */
+export const WORK_ITEM_KEY_RE = /^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,9}$/;
+/** v0.8: a key prefix, the part before the dash. */
+export const KEY_PREFIX_RE = /^[A-Z][A-Z0-9]{1,9}$/;
+/** The key's text without anchors, for patterns that embed it (tokens, mask, branches). */
+export const WORK_ITEM_KEY_SOURCE = '[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,9}';
+export const WorkItemKeySchema = z.string().regex(WORK_ITEM_KEY_RE);
 export type WorkItemKey = z.infer<typeof WorkItemKeySchema>;
+
+/**
+ * v0.8 (plan-v0.8 3.5, call 4 of v0.4): a person as every stored actor names them from v0.8 on,
+ * `person_ids.opaque_id`. Never a forge ID or login; `factory-admin forget <id>` drops the link row.
+ */
+export const PersonIdSchema = z.uuid();
+export type PersonId = z.infer<typeof PersonIdSchema>;
 
 /** Row IDs (work items, briefs, runs, steps, texts) are UUIDs; they also satisfy the runner's `[A-Za-z0-9-]+`. */
 export const UuidSchema = z.uuid();

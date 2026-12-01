@@ -15,7 +15,6 @@ describe('pure functions only', () => {
   it('finds the shipped modules', () => {
     expect(shipped.map((s) => s.f).sort()).toEqual([
       'index.ts',
-      'proposed-contract.ts',
       'record.ts',
       'release-mark.ts',
       'replay.ts',

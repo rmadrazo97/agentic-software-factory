@@ -5,8 +5,8 @@
 
 import { AppNameSchema, maskLine } from '@asf/api';
 import { OWNER_ACTIVE_WEEKS } from './no-owner.js';
-import type { AppHeartbeat, HeartbeatRow, MissLine, OwnerStatus } from './proposed-contract.js';
 import { LABELS } from './rules.js';
+import type { AppHeartbeat, HeartbeatRow, MissLine, OwnerStatus } from './types.js';
 
 export const FOOTER = 'measured from events; not a with-and-without-AI comparison';
 

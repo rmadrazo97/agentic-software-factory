@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import type { ChangeFact, HeartbeatInput, PullFact, ReviewEventFact } from './proposed-contract.js';
 import { revertedShas } from './reverts.js';
 import { reviewMinutes } from './review-minutes.js';
 import {
@@ -14,6 +13,7 @@ import {
   reviewWait,
 } from './rules.js';
 import { isIsoWeek, isoWeekOf, weekIndex, weekRange, weekStart, windowEnding } from './time.js';
+import type { ChangeFact, HeartbeatInput, PullFact, ReviewEventFact } from './types.js';
 
 const t = (s: string): Date => new Date(s);
 const window = windowEnding('2026-W50', 1); // 7 Dec 00:00 to 14 Dec 00:00 UTC

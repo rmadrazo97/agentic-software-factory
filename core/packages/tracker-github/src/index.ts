@@ -8,5 +8,4 @@ export {
   DEFAULT_WEB_BASE_URL,
   type GitHubTrackerOptions,
 } from './options.js';
-export * from './proposed-contract.js';
 export { createGitHubTracker, GitHubTracker } from './tracker.js';

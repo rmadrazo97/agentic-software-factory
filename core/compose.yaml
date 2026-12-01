@@ -32,7 +32,7 @@ services:
       context: ..
       dockerfile: core/Dockerfile
       args:
-        NODE_IMAGE: ${ASF_NODE_IMAGE:?pin node:22 by digest}
+        NODE_IMAGE: ${ASF_NODE_IMAGE:?pin node:24 by digest}
         ENVOY_IMAGE: ${ASF_ENVOY_IMAGE:?pin envoyproxy/envoy by digest}
     image: asf-service:local
     restart: unless-stopped
