@@ -145,7 +145,10 @@ export class EnvoyRunner implements ProxySeam {
     // filter"): which filter writes the key is ID-1, the admit and record filters are T-1. Until
     // then a model rule (or a binding) is refused here; the rendering is pinned by golden files.
     if (plan.model || model)
-      problems.push({ rule: EGRESS_PLAN_RULES.badModelRule, message: 'model: the Envoy model filters wait for spikes T-1 and ID-1' });
+      problems.push({
+        rule: EGRESS_PLAN_RULES.badModelRule,
+        message: 'model: the Envoy model filters wait for spikes T-1 and ID-1',
+      });
     if (plan.mcp) problems.push({ rule: EGRESS_PLAN_RULES.badMcpRule, message: 'mcp: the MCP door is not served yet' });
     plan.sandbox.inject.forEach((r, i) => {
       const s = secrets[r.secretRef];

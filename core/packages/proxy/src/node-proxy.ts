@@ -49,9 +49,9 @@ import { hostProblem, isPublicIPv4, splitAuthority } from './hosts.js';
 import { type MeterClient, meterClient } from './meter-client.js';
 import { decideModel } from './model-rule.js';
 import { planProblems } from './plan.js';
-import { guardedReader, usageRecordOf } from './usage.js';
 import { MIRROR_METHODS, SANDBOX_CREDENTIAL_HEADERS } from './render.js';
 import { DENY_BODY, type HostClass, type ListenerName } from './schema.js';
+import { guardedReader, usageRecordOf } from './usage.js';
 
 /** One access-log line: the same fixed fields as the rendered Envoy's JSON format. */
 export interface AccessLogLine {
@@ -554,7 +554,11 @@ export class NodeProxy implements EgressProxy {
     };
     // Envoy rejects underscores in header names; the reference refuses them too (never wider).
     if (Object.keys(req.headers).some((k) => k.includes('_'))) return deny('model');
-    const d = decideModel(rule, { method, host: authority, target: rawPath, headers: req.headers }, run.secrets[rule.secretRef] ?? '');
+    const d = decideModel(
+      rule,
+      { method, host: authority, target: rawPath, headers: req.headers },
+      run.secrets[rule.secretRef] ?? '',
+    );
     if (!d.ok) return deny('model');
 
     // Count mode reads no body: it streams through. Usage mode reads it for the route's check.
@@ -646,7 +650,8 @@ export class NodeProxy implements EgressProxy {
     });
     up.on('response', (ures) => {
       status = ures.statusCode ?? 0;
-      if (rule.mode === 'usage' && d.metered) reader = guardedReader(() => bound.route.usageReader(ures.headers['content-type']));
+      if (rule.mode === 'usage' && d.metered)
+        reader = guardedReader(() => bound.route.usageReader(ures.headers['content-type']));
       this.record(run, { listener, authority, method, code: status, action: 'allow', class: 'model' }, host, 443);
       const out: Record<string, string | string[]> = {};
       for (const [k, v] of Object.entries(ures.headers)) if (v !== undefined && !HOP_BY_HOP.has(k)) out[k] = v;
@@ -727,11 +732,16 @@ function modelStartProblems(
       typeof model.stepId === 'string' &&
       model.stepId.length > 0 &&
       model.stepId.length <= 128 &&
-      (model.runId === null || (typeof model.runId === 'string' && model.runId.length > 0 && model.runId.length <= 128)) &&
+      (model.runId === null ||
+        (typeof model.runId === 'string' && model.runId.length > 0 && model.runId.length <= 128)) &&
       model.route?.countsSpend === true &&
       typeof model.meter?.admit === 'function' &&
       typeof model.meter?.record === 'function';
-    if (!ok) out.push({ rule: EGRESS_PLAN_RULES.modelUnbound, message: 'model: the binding is not a step, a key route and a meter' });
+    if (!ok)
+      out.push({
+        rule: EGRESS_PLAN_RULES.modelUnbound,
+        message: 'model: the binding is not a step, a key route and a meter',
+      });
   }
   return out;
 }

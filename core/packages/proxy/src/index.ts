@@ -1,6 +1,7 @@
 // @asf/proxy: the per-run egress plan, the Envoy config generator and its structural checks
 // (plan-v0.6 §3.3, V6-4); the Envoy runner, the per-sandbox CA, the denial reader and the host
 // firewall for the Envoy user (V6-5). The reference proxy is test-only: `@asf/proxy/testing`.
+// v0.7 (V7-4): the model rule's checks and decision, the guarded meter client, the usage records.
 
 // The contract names this package used before V6-0 (requests ahead-v06-egress 1 to 3), now in seams.
 export {
@@ -46,6 +47,20 @@ export {
   resolversFromResolvConf,
 } from './host-firewall.js';
 export { hostProblem, isPublicIPv4, normaliseHost, splitAuthority } from './hosts.js';
+export { ADMIT_TIMEOUT_MS, type Admission, type MeterClient, meterClient, RECORD_TIMEOUT_MS } from './meter-client.js';
+export {
+  decideModel,
+  keptValues,
+  MODEL_CREDENTIAL_HEADERS,
+  MODEL_PATH,
+  type ModelDecision,
+  type ModelRequest,
+  mcpRuleProblems,
+  modelRuleProblems,
+  pathOf,
+  STRIP_ENTRY,
+  stripped,
+} from './model-rule.js';
 export {
   buildEgressPlan,
   type EgressPlanInput,
@@ -62,6 +77,7 @@ export {
   injectorName,
   type ListenAddress,
   MIRROR_METHODS,
+  modelStrippedHeaders,
   OPEN_DENY_AUTHORITY,
   type RenderOptions,
   RenderRefused,
@@ -77,7 +93,17 @@ export {
   envoyBootstrapSchema,
   HOST_CLASSES,
   type HostClass,
+  INTERNAL_LISTENERS,
   LISTENERS,
   type ListenerName,
 } from './schema.js';
+export {
+  guardedReader,
+  NAME_MAX,
+  NO_READING,
+  parseUsageLine,
+  type RecordIds,
+  USAGE_LINE_MAX,
+  usageRecordOf,
+} from './usage.js';
 export { checkEnvoyConfig, envoyValidate, findEnvoyBinary } from './validate.js';

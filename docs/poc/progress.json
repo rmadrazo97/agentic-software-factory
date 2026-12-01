@@ -105,7 +105,8 @@
       "id": "V7-7",
       "name": "Harness",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 581
     },
     {
       "id": "V7-8",

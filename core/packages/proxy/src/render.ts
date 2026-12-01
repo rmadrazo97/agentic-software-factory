@@ -300,7 +300,9 @@ function internalCluster(name: 'sandbox_ended' | 'sandbox_model'): EnvoyCluster 
     connect_timeout: CONNECT_TIMEOUT,
     load_assignment: {
       cluster_name: name,
-      endpoints: [{ lb_endpoints: [{ endpoint: { address: { envoy_internal_address: { server_listener_name: name } } } }] }],
+      endpoints: [
+        { lb_endpoints: [{ endpoint: { address: { envoy_internal_address: { server_listener_name: name } } } }] },
+      ],
     },
   };
 }

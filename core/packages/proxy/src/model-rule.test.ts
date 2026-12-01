@@ -104,18 +104,27 @@ describe('decideModel: the key goes on the bound host, POST and the exact path o
   });
 
   it('refuses another method or host', () => {
-    for (const method of ['GET', 'PUT', 'post', 'CONNECT']) expect(decideModel(RULE, req({ method }), KEY).ok).toBe(false);
+    for (const method of ['GET', 'PUT', 'post', 'CONNECT'])
+      expect(decideModel(RULE, req({ method }), KEY).ok).toBe(false);
     for (const host of ['other.example.com', 'model.example.com:8443', 'model.example.com.evil.test'])
       expect(decideModel(RULE, req({ host }), KEY)).toEqual({ ok: false, why: 'host' });
   });
 
   it('an unmetered path carries the key and is not admitted', () => {
     const r = { ...RULE, unmeteredPaths: ['/v1/messages/count_tokens'] };
-    expect(decideModel(r, req({ target: '/v1/messages/count_tokens' }), KEY)).toMatchObject({ ok: true, metered: false });
+    expect(decideModel(r, req({ target: '/v1/messages/count_tokens' }), KEY)).toMatchObject({
+      ok: true,
+      metered: false,
+    });
   });
 
   it('strips prefix entries, credential headers whatever the list says, and stripped values', () => {
-    const r: ModelRule = { ...RULE, header: 'authorization', valuePrefix: 'Bearer ', strip: [...RULE.strip, 'x-openrouter-*'] };
+    const r: ModelRule = {
+      ...RULE,
+      header: 'authorization',
+      valuePrefix: 'Bearer ',
+      strip: [...RULE.strip, 'x-openrouter-*'],
+    };
     const d = decideModel(
       r,
       req({

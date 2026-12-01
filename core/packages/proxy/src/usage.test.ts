@@ -64,13 +64,25 @@ describe('a line that cannot be read is dropped, and the admitted call is priced
     expect(await meter.admit(IDS.stepId)).toEqual({ ok: true, seq: 1 });
     await meter.close(IDS.stepId);
     const [call] = meter.callsOf(IDS.stepId);
-    expect(call?.price).toMatchObject({ row: 'max-call', priced: false, micros: toMicros(highestRow(PRICES).maxCallUsd) });
+    expect(call?.price).toMatchObject({
+      row: 'max-call',
+      priced: false,
+      micros: toMicros(highestRow(PRICES).maxCallUsd),
+    });
   });
 });
 
 describe('usageRecordOf', () => {
   const ids = { ...IDS, seq: 3 };
-  const full: UsageReading = { model: 'model-1', provider: null, input: 1, output: 2, cacheRead: 3, cacheWrite: 4, complete: true };
+  const full: UsageReading = {
+    model: 'model-1',
+    provider: null,
+    input: 1,
+    output: 2,
+    cacheRead: 3,
+    cacheWrite: 4,
+    complete: true,
+  };
 
   it('keeps a complete sane reading; an incomplete one keeps the model for the drift check only', () => {
     expect(usageRecordOf(ids, 200, full, 'usage')).toEqual({ ...ids, ...full, complete: undefined, status: 200 });
@@ -101,7 +113,9 @@ describe('usageRecordOf', () => {
 describe('guardedReader: a reader that throws makes the call incomplete, never a crash', () => {
   const reader = (o: { push?: () => void; finish?: () => UsageReading }): UsageReader => ({
     push: o.push ?? (() => {}),
-    finish: o.finish ?? (() => ({ ...NO_READING, model: 'm', input: 1, output: 1, cacheRead: 0, cacheWrite: 0, complete: true })),
+    finish:
+      o.finish ??
+      (() => ({ ...NO_READING, model: 'm', input: 1, output: 1, cacheRead: 0, cacheWrite: 0, complete: true })),
   });
 
   it('passes a good reading through, once', () => {

@@ -4,7 +4,7 @@
 // shapes below. A throw, a timeout or an answer of another shape refuses the call
 // (`meter-unavailable`); only a known refusal reason passes through (`open-calls` is answered 429,
 // the others 403).
-import { MODEL_REFUSALS, type Meter, type ModelRefusal, type UsageRecord } from '@asf/seams';
+import { type Meter, MODEL_REFUSALS, type ModelRefusal, type UsageRecord } from '@asf/seams';
 
 /** How long the proxy waits on the meter before it refuses the call (fail closed). */
 export const ADMIT_TIMEOUT_MS = 10_000;
@@ -30,15 +30,15 @@ function within<T>(p: Promise<T>, ms: number): Promise<T | typeof TIMEOUT> {
 }
 
 /** The proxy's guarded view of a step's meter. */
-export function meterClient(
-  meter: Meter,
-  o: { admitTimeoutMs?: number; recordTimeoutMs?: number } = {},
-): MeterClient {
+export function meterClient(meter: Meter, o: { admitTimeoutMs?: number; recordTimeoutMs?: number } = {}): MeterClient {
   return {
     async admit(stepId) {
       let a: unknown;
       try {
-        a = await within(Promise.resolve().then(() => meter.admit(stepId)), o.admitTimeoutMs ?? ADMIT_TIMEOUT_MS);
+        a = await within(
+          Promise.resolve().then(() => meter.admit(stepId)),
+          o.admitTimeoutMs ?? ADMIT_TIMEOUT_MS,
+        );
       } catch {
         return { ok: false, reason: 'meter-unavailable' };
       }
@@ -52,7 +52,10 @@ export function meterClient(
     },
     async record(r) {
       try {
-        await within(Promise.resolve().then(() => meter.record(r)), o.recordTimeoutMs ?? RECORD_TIMEOUT_MS);
+        await within(
+          Promise.resolve().then(() => meter.record(r)),
+          o.recordTimeoutMs ?? RECORD_TIMEOUT_MS,
+        );
       } catch {
         // `record` never throws (plan §5); a lost record is priced by `Meter.close` at step end.
       }

@@ -42,7 +42,12 @@ function status(v: unknown): number {
  * mode keeps the counts only when the reading is complete and every count is sane; the answering
  * model and provider are kept either way (the drift check reads them).
  */
-export function usageRecordOf(ids: RecordIds, httpStatus: number, reading: UsageReading | null, mode: MeterMode): UsageRecord {
+export function usageRecordOf(
+  ids: RecordIds,
+  httpStatus: number,
+  reading: UsageReading | null,
+  mode: MeterMode,
+): UsageRecord {
   const r = mode === 'usage' ? reading : null;
   const counts = r ? [count(r.input), count(r.output), count(r.cacheRead), count(r.cacheWrite)] : [];
   const whole = r?.complete === true && counts.every((c) => c !== null);
@@ -115,7 +120,11 @@ export function guardedReader(make: () => UsageReader): UsageReader {
  * `stepId` in the line is ignored. Counts are read as usage mode reads them: all four sane, or all
  * null.
  */
-export function parseUsageLine(line: string, ids: { runId: string | null; stepId: string }, mode: MeterMode): UsageRecord | null {
+export function parseUsageLine(
+  line: string,
+  ids: { runId: string | null; stepId: string },
+  mode: MeterMode,
+): UsageRecord | null {
   if (typeof line !== 'string' || Buffer.byteLength(line) > USAGE_LINE_MAX) return null;
   let o: unknown;
   try {

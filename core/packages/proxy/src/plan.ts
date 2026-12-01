@@ -145,7 +145,8 @@ export function buildEgressPlan(input: EgressPlanInput): EgressPlan | Refusal[] 
 
   let model: ModelRule | null = null;
   if (input.model) {
-    if (input.seat) refusals.push({ rule: R.modelWithSeat, message: 'a model rule and a seat listener never share a run' });
+    if (input.seat)
+      refusals.push({ rule: R.modelWithSeat, message: 'a model rule and a seat listener never share a run' });
     const own = modelRuleProblems(input.model);
     refusals.push(...own);
     if (own.length === 0) {

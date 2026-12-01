@@ -186,7 +186,9 @@ export function checkEnvoyConfig(config: unknown, plan: EgressPlan): string[] {
     // INJECTION_MODE is off) and no meter filter until T-1: only the forward proxy and the router.
     if (
       listener === 'sandbox_model' &&
-      !tc.http_filters.every((f) => ['envoy.filters.http.dynamic_forward_proxy', 'envoy.filters.http.router'].includes(f.name))
+      !tc.http_filters.every((f) =>
+        ['envoy.filters.http.dynamic_forward_proxy', 'envoy.filters.http.router'].includes(f.name),
+      )
     )
       out.push(`${at}: a filter other than the forward proxy and the router`);
     if (listener === 'sandbox_ended') {
@@ -222,7 +224,8 @@ export function checkEnvoyConfig(config: unknown, plan: EgressPlan): string[] {
         if (isConnect(r) !== (r.route.upgrade_configs !== undefined)) out.push(`${vat}/${r.name}: upgrade mismatch`);
         if (!internal(listener) && (!isConnect(r) || (r.match.headers && cls !== 'open')))
           out.push(`${vat}/${r.name}: not CONNECT`);
-        if ('path' in r.match && listener !== 'sandbox_model') out.push(`${vat}/${r.name}: an exact path outside the model`);
+        if ('path' in r.match && listener !== 'sandbox_model')
+          out.push(`${vat}/${r.name}: an exact path outside the model`);
         if (listener === 'sandbox_model' && model) {
           const m = r.match.headers;
           const ok =

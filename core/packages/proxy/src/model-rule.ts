@@ -73,11 +73,14 @@ export function modelRuleProblems(rule: ModelRule): Refusal[] {
   const hp = hostProblem(host);
   if (hp) out.push({ rule: R.badHost, message: `model.host is ${hp}` });
   else if (host !== rule.host) bad('host is not lower case');
-  if (!Array.isArray(rule.methods) || rule.methods.length !== 1 || rule.methods[0] !== 'POST') bad('methods is not [POST]');
+  if (!Array.isArray(rule.methods) || rule.methods.length !== 1 || rule.methods[0] !== 'POST')
+    bad('methods is not [POST]');
   const paths = Array.isArray(rule.paths) ? rule.paths : null;
   const unmetered = Array.isArray(rule.unmeteredPaths) ? rule.unmeteredPaths : null;
-  if (!paths || paths.length === 0 || paths.length > 4 || !paths.every(isPlainPath)) bad('paths are not exact plain paths');
-  if (!unmetered || unmetered.length > 4 || !unmetered.every(isPlainPath)) bad('unmeteredPaths are not exact plain paths');
+  if (!paths || paths.length === 0 || paths.length > 4 || !paths.every(isPlainPath))
+    bad('paths are not exact plain paths');
+  if (!unmetered || unmetered.length > 4 || !unmetered.every(isPlainPath))
+    bad('unmeteredPaths are not exact plain paths');
   const all = [...(paths ?? []), ...(unmetered ?? [])];
   if (new Set(all).size !== all.length) bad('a path is listed twice');
   if (!Object.hasOwn(HEADER_PREFIX, rule.header) || HEADER_PREFIX[rule.header] !== rule.valuePrefix)
@@ -173,7 +176,12 @@ export function decideModel(rule: ModelRule, req: ModelRequest, secret: string):
   const headers: Record<string, string | string[]> = {};
   for (const [k, v] of Object.entries(req.headers)) {
     const name = k.toLowerCase();
-    if (v === undefined || name === rule.header || stripped(rule.strip, name) || stripped(MODEL_CREDENTIAL_HEADERS, name))
+    if (
+      v === undefined ||
+      name === rule.header ||
+      stripped(rule.strip, name) ||
+      stripped(MODEL_CREDENTIAL_HEADERS, name)
+    )
       continue;
     const values = rule.stripValues.find((s) => s.header.toLowerCase() === name);
     if (values) {

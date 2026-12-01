@@ -42,7 +42,12 @@ interface Seen {
 /** How the fake model API answers; default: a Messages JSON answer naming the asked model. */
 type Answer = (req: { body: string }, res: http.ServerResponse) => void;
 const messages = (model: string, usage = { input_tokens: 100, output_tokens: 50 }) =>
-  JSON.stringify({ type: 'message', model, content: [], usage: { ...usage, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });
+  JSON.stringify({
+    type: 'message',
+    model,
+    content: [],
+    usage: { ...usage, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+  });
 const DEFAULT_ANSWER: Answer = (req, res) => {
   let model = 'unknown';
   try {
@@ -110,7 +115,13 @@ function meterFor(mode: MeterMode, o: { callCap?: number; maxBudgetUsd?: number 
 }
 
 async function startModel(
-  o: { mode?: MeterMode; route?: KeyRoute; meter?: FakeMeter; egress?: 'none' | 'open'; rule?: Partial<ModelRule> } = {},
+  o: {
+    mode?: MeterMode;
+    route?: KeyRoute;
+    meter?: FakeMeter;
+    egress?: 'none' | 'open';
+    rule?: Partial<ModelRule>;
+  } = {},
 ): Promise<{ h: ProxyHandle; meter: FakeMeter; rule: ModelRule; route: KeyRoute }> {
   const mode = o.mode ?? 'count';
   const route = o.route ?? fakeKeyRoute({ mode });
@@ -141,7 +152,14 @@ interface Reply {
 /** One absolute-form request through the sandbox listener; `cutAfter` aborts once that much body arrived. */
 function call(
   h: ProxyHandle,
-  i: { method?: string; path?: string; host?: string; headers?: Record<string, string>; body?: string; cutAfter?: number } = {},
+  i: {
+    method?: string;
+    path?: string;
+    host?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    cutAfter?: number;
+  } = {},
 ): Promise<Reply> {
   const u = new URL(h.sandbox.url);
   const host = i.host ?? FAKE_MODEL_HOST;
@@ -246,24 +264,37 @@ describe('inv-62: the key is only at the proxy, and only on the bound host, meth
   it('start refuses a missing secret, a rule without binding, a binding without rule, a seat listener, the MCP door', async () => {
     const route = fakeKeyRoute();
     const { model: rule } = await route.prepare({ runId: RUN, modelId: MODEL });
-    const plan: EgressPlan = { runId: 'run-x', sandbox: { mirrors: [], tunnels: [], open: false, inject: [] }, seat: null, model: rule };
+    const plan: EgressPlan = {
+      runId: 'run-x',
+      sandbox: { mirrors: [], tunnels: [], open: false, inject: [] },
+      seat: null,
+      model: rule,
+    };
     const binding: ModelBinding = { meter: meterFor('count'), route, runId: RUN, stepId: STEP };
     const rulesOf = async (p: Promise<unknown>) => {
-      const e = (await p.catch((x: unknown) => x)) as { name?: string; refusals?: { rule: string }[]; message?: string };
+      const e = (await p.catch((x: unknown) => x)) as {
+        name?: string;
+        refusals?: { rule: string }[];
+        message?: string;
+      };
       expect(e.name).toBe('ProxyRefused');
       expect(String(e.message)).not.toContain(CANARY);
       return (e.refusals ?? []).map((r) => r.rule);
     };
     expect(await rulesOf(proxy.start(plan, { other: CANARY }, binding))).toEqual([EGRESS_PLAN_RULES.missingSecret]);
-    expect(await rulesOf(proxy.start(plan, { [rule.secretRef]: 'a\r\nb' }, binding))).toEqual([EGRESS_PLAN_RULES.missingSecret]);
+    expect(await rulesOf(proxy.start(plan, { [rule.secretRef]: 'a\r\nb' }, binding))).toEqual([
+      EGRESS_PLAN_RULES.missingSecret,
+    ]);
     expect(await rulesOf(proxy.start(plan, { [rule.secretRef]: CANARY }))).toEqual([EGRESS_PLAN_RULES.modelUnbound]);
     expect(await rulesOf(proxy.start({ ...plan, model: null }, {}, binding))).toEqual([EGRESS_PLAN_RULES.modelUnbound]);
     expect(
-      await rulesOf(proxy.start({ ...plan, seat: { passThrough: ['seat.example.com'] } }, { [rule.secretRef]: CANARY }, binding)),
+      await rulesOf(
+        proxy.start({ ...plan, seat: { passThrough: ['seat.example.com'] } }, { [rule.secretRef]: CANARY }, binding),
+      ),
     ).toContain(EGRESS_PLAN_RULES.modelWithSeat);
-    expect(
-      await rulesOf(proxy.start(plan, { [rule.secretRef]: CANARY }, { ...binding, stepId: '' })),
-    ).toEqual([EGRESS_PLAN_RULES.modelUnbound]);
+    expect(await rulesOf(proxy.start(plan, { [rule.secretRef]: CANARY }, { ...binding, stepId: '' }))).toEqual([
+      EGRESS_PLAN_RULES.modelUnbound,
+    ]);
     expect(
       await rulesOf(proxy.start({ ...plan, mcp: { port: 7462, path: '/mcp' } }, { [rule.secretRef]: CANARY }, binding)),
     ).toEqual([EGRESS_PLAN_RULES.badMcpRule]);
@@ -369,7 +400,9 @@ describe('inv-58 at the proxy: no call closes for free', () => {
     answer = (_req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end('{"type":"message"}');
     await call(h);
     answer = (_req, res) =>
-      res.writeHead(529, { 'content-type': 'application/json' }).end('{"type":"error","error":{"type":"overloaded_error"}}');
+      res
+        .writeHead(529, { 'content-type': 'application/json' })
+        .end('{"type":"error","error":{"type":"overloaded_error"}}');
     expect((await call(h)).status).toBe(529);
     await until(() => meter.calls.size === 2);
     expect([...meter.calls.values()].map((c) => c.price.row)).toEqual(['max-call', 'none']);

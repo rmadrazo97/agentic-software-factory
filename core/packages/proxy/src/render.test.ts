@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import type { EgressPlan } from '@asf/seams';
+import type { EgressPlan, ModelRule } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
 import { hostProblem, splitAuthority } from './hosts.js';
 import type { EgressPlanInput } from './plan.js';
@@ -60,6 +60,22 @@ const INJECT_PLAN: EgressPlan = {
   seat: null,
 };
 
+/** v0.7: an Anthropic-shaped model rule (route-key's `anthropicRule`, rebuilt here: proxy imports only seams). */
+const MODEL_RULE: ModelRule = {
+  host: 'api.anthropic.com',
+  methods: ['POST'],
+  paths: ['/v1/messages'],
+  unmeteredPaths: [],
+  header: 'x-api-key',
+  valuePrefix: '',
+  secretRef: 'model-key',
+  strip: ['x-api-key', 'authorization', 'proxy-authorization', 'cookie'],
+  stripValues: [{ header: 'anthropic-beta', prefixes: ['server-side-fallback-', 'fallback-credit-', 'fast-mode-'] }],
+  models: ['claude-x-1'],
+  mode: 'count',
+  maxOpenCalls: 4,
+};
+
 const GOLDENS: [string, EgressPlan, RenderOptions][] = [
   ['none', built({ egress: 'none', allowHosts: ['api.github.com'], mirrors: ['registry.npmjs.org'] }), NO_SEAT],
   [
@@ -82,6 +98,20 @@ const GOLDENS: [string, EgressPlan, RenderOptions][] = [
     OPTS,
   ],
   ['inject', INJECT_PLAN, NO_SEAT],
+  [
+    'model-count',
+    built({ allowHosts: ['codeload.github.com'], mirrors: ['registry.npmjs.org'], model: MODEL_RULE }),
+    NO_SEAT,
+  ],
+  [
+    'model-usage-open',
+    built({
+      egress: 'open',
+      allowHosts: ['api.github.com'],
+      model: { ...MODEL_RULE, mode: 'usage', unmeteredPaths: ['/v1/messages/count_tokens'], stripValues: [] },
+    }),
+    NO_SEAT,
+  ],
 ];
 
 const goldenUrl = (name: string) => new URL(`../test/golden/${name}.json`, import.meta.url);
@@ -100,8 +130,15 @@ describe('renderEnvoy: golden files', () => {
   });
 });
 
-function verdict(c: EnvoyBootstrap, l: ListenerName, method: string, authority: string, path = '/') {
-  return simulateEnvoy(c, l, { method, authority, path });
+function verdict(
+  c: EnvoyBootstrap,
+  l: ListenerName,
+  method: string,
+  authority: string,
+  path = '/',
+  headers?: Record<string, string>,
+) {
+  return simulateEnvoy(c, l, { method, authority, path, ...(headers ? { headers } : {}) });
 }
 
 describe('default deny and host allow-listing in the rendered config', () => {
@@ -490,7 +527,13 @@ describe('property: random plans render to configs that only narrow (inv-53)', (
       const sb = plan.sandbox;
       const injectHosts = new Set(sb.inject.map((x) => x.host));
       const seatHosts = plan.seat?.passThrough ?? [];
-      const listed = [...sb.mirrors, ...sb.tunnels, ...injectHosts, ...seatHosts];
+      const listed = [
+        ...sb.mirrors,
+        ...sb.tunnels,
+        ...injectHosts,
+        ...seatHosts,
+        ...(plan.model ? [plan.model.host] : []),
+      ];
       const probes = [
         ...listed,
         // Envoy lowercases to pick a virtual host; a trailing dot is another name to it.
@@ -517,6 +560,7 @@ describe('property: random plans render to configs that only narrow (inv-53)', (
             (sb.tunnels.includes(lh) ||
               sb.mirrors.includes(lh) ||
               injectHosts.has(lh) ||
+              lh === plan.model?.host ||
               (sb.open && hostProblem(lh) === null));
           expect(v.action, `seed ${seed} sandbox CONNECT ${a}`).toBe(want ? 'allow' : 'deny');
           const s = verdict(config, 'seat', 'CONNECT', a);
@@ -536,8 +580,171 @@ describe('property: random plans render to configs that only narrow (inv-53)', (
           expect(v.action, `seed ${seed} ended ${m} ${h}`).toBe(mirrorOk || rule ? 'allow' : 'deny');
           if (v.action === 'allow' && rule) expect(v.injectors).toEqual([`asf.inject.${sb.inject.indexOf(rule)}`]);
           if (mirrorOk) expect(v.injectors).toEqual([]);
+          // The model host is never reachable on the ended listener, and only POST on a bound exact path on its own.
+          const mv = verdict(config, 'sandbox_model', m, h, '/v1/messages');
+          expect(mv.action, `seed ${seed} model ${m} ${h}`).toBe(
+            m === 'POST' && lh === plan.model?.host ? 'allow' : 'deny',
+          );
+        }
+        for (const path of ['/v1/messages/batches', '/v1//messages', '/V1/messages', '/v1/messages/', '/v1/x']) {
+          expect(verdict(config, 'sandbox_model', 'POST', h, path).action, `seed ${seed} model ${path}`).toBe('deny');
         }
       }
     }
+  });
+});
+
+describe('v0.7: the model rule in the rendered config (plan-v0.7 3.1; inv-53 with a model rule)', () => {
+  const plan = built({ mirrors: ['registry.npmjs.org'], model: MODEL_RULE });
+  const config = renderEnvoy(plan, NO_SEAT);
+  const H = MODEL_RULE.host;
+
+  it('the model host is a CONNECT to its own internal listener, which compares paths as sent', () => {
+    expect(verdict(config, 'sandbox', 'CONNECT', `${H}:443`)).toMatchObject({
+      action: 'allow',
+      class: 'model',
+      cluster: 'sandbox_model',
+    });
+    expect(verdict(config, 'sandbox', 'CONNECT', `${H}:80`).action).toBe('deny');
+    expect(verdict(config, 'sandbox_ended', 'POST', H, '/v1/messages').action).toBe('deny');
+    const model = config.static_resources.listeners.find((l) => l.name === 'sandbox_model');
+    const tc = model?.filter_chains[0].filters[0].typed_config;
+    expect(tc).toMatchObject({
+      normalize_path: false,
+      merge_slashes: false,
+      path_with_escaped_slashes_action: 'REJECT_REQUEST',
+    });
+    const ended = config.static_resources.listeners.find((l) => l.name === 'sandbox_ended');
+    expect(ended?.filter_chains[0].filters[0].typed_config).toMatchObject({
+      normalize_path: true,
+      merge_slashes: true,
+    });
+  });
+
+  it.each([
+    ['POST', '/v1/messages', 'allow'],
+    ['POST', '/v1/messages?beta=true', 'allow'],
+    ['GET', '/v1/messages', 'deny'],
+    ['PUT', '/v1/messages', 'deny'],
+    ['POST', '/v1/messages/batches', 'deny'],
+    ['POST', '/v1/messages/', 'deny'],
+    ['POST', '/v1//messages', 'deny'],
+    ['POST', '/V1/messages', 'deny'],
+    ['POST', '/v1/messages/../messages/batches', 'deny'],
+    ['POST', '/v1/messages/count_tokens', 'deny'],
+  ])('%s %s → %s', (method, path, want) => {
+    expect(verdict(config, 'sandbox_model', method, H, path).action).toBe(want);
+  });
+
+  it('removes every credential header; refuses a stripped beta value (narrower than the reference strip)', () => {
+    const vh = config.static_resources.listeners
+      .find((l) => l.name === 'sandbox_model')
+      ?.filter_chains[0].filters[0].typed_config.route_config.virtual_hosts.find((v) => v.name === `model:${H}`);
+    expect(vh?.request_headers_to_remove).toEqual(['authorization', 'cookie', 'proxy-authorization', 'x-api-key']);
+    expect(
+      verdict(config, 'sandbox_model', 'POST', H, '/v1/messages', { 'anthropic-beta': 'prompt-caching-1' }).action,
+    ).toBe('allow');
+    for (const beta of ['Server-Side-Fallback-2026', 'a, fast-mode-1', 'FALLBACK-CREDIT-x'])
+      expect(verdict(config, 'sandbox_model', 'POST', H, '/v1/messages', { 'anthropic-beta': beta }).action).toBe(
+        'deny',
+      );
+  });
+
+  it('writes no key and no meter filter yet (spikes ID-1 and T-1); never credential_injector while injection is off', () => {
+    const text = JSON.stringify(config);
+    expect(text).not.toContain('credential_injector');
+    expect(text).not.toContain('ext_authz');
+    expect(text).not.toContain(MODEL_RULE.secretRef);
+  });
+
+  it('refuses what the subset cannot render: a prefix strip, the MCP door', () => {
+    expect(() =>
+      renderEnvoy({ ...plan, model: { ...MODEL_RULE, strip: [...MODEL_RULE.strip, 'x-openrouter-*'] } }, NO_SEAT),
+    ).toThrow(RenderRefused);
+    expect(() => renderEnvoy({ ...plan, mcp: { port: 7462, path: '/mcp' } }, NO_SEAT)).toThrow(RenderRefused);
+    expect(() => renderEnvoy({ ...plan, seat: { passThrough: ['console.anthropic.com'] } }, OPTS)).toThrow(
+      RenderRefused,
+    );
+  });
+
+  describe('the structural checks catch a widened model listener', () => {
+    const clone = (): EnvoyBootstrap => JSON.parse(JSON.stringify(config));
+    const modelHcm = (c: EnvoyBootstrap) => {
+      const l = c.static_resources.listeners.find((x) => x.name === 'sandbox_model');
+      if (!l) throw new Error('no model listener');
+      return l.filter_chains[0].filters[0].typed_config;
+    };
+    const modelVh = (c: EnvoyBootstrap) => {
+      const v = modelHcm(c).route_config.virtual_hosts.find((x) => x.name === `model:${H}`);
+      if (!v) throw new Error('no model vhost');
+      return v;
+    };
+    const firstAllow = (c: EnvoyBootstrap) => {
+      const r = modelVh(c).routes.find((x) => 'route' in x);
+      if (!r || !('route' in r)) throw new Error('no allow');
+      return r;
+    };
+
+    it('the rendered config passes', () => {
+      expect(checkEnvoyConfig(config, plan)).toEqual([]);
+    });
+
+    it.each([
+      ['path normalising on', (c: EnvoyBootstrap) => Object.assign(modelHcm(c), { merge_slashes: true })],
+      [
+        'a prefix allow',
+        (c: EnvoyBootstrap) =>
+          Object.assign(firstAllow(c), { match: { prefix: '/v1/', headers: firstAllow(c).match.headers } }),
+      ],
+      ['another path', (c: EnvoyBootstrap) => Object.assign(firstAllow(c).match, { path: '/v1/messages/batches' })],
+      [
+        'a PUT route',
+        (c: EnvoyBootstrap) =>
+          Object.assign(firstAllow(c).match, { headers: [{ name: ':method', string_match: { exact: 'PUT' } }] }),
+      ],
+      [
+        'a kept credential header',
+        (c: EnvoyBootstrap) => Object.assign(modelVh(c), { request_headers_to_remove: ['x-api-key'] }),
+      ],
+      ['a missing value guard', (c: EnvoyBootstrap) => modelVh(c).routes.splice(0, 1)],
+      [
+        'an injector on the model listener',
+        (c: EnvoyBootstrap) => {
+          const ended = renderEnvoy(INJECT_PLAN, NO_SEAT).static_resources.listeners.find(
+            (l) => l.name === 'sandbox_ended',
+          );
+          const inj = ended?.filter_chains[0].filters[0].typed_config.http_filters.find((f) =>
+            f.name.startsWith('asf.inject.'),
+          );
+          if (inj) modelHcm(c).http_filters.unshift(inj);
+        },
+      ],
+      [
+        'an exact path on the ended listener',
+        (c: EnvoyBootstrap) => {
+          const ended = c.static_resources.listeners.find((l) => l.name === 'sandbox_ended');
+          const vh = ended?.filter_chains[0].filters[0].typed_config.route_config.virtual_hosts[0];
+          const r = vh?.routes[0];
+          if (r) Object.assign(r, { match: { path: '/x', headers: r.match.headers } });
+        },
+      ],
+      [
+        'the model cluster leading to the ended listener',
+        (c: EnvoyBootstrap) => {
+          const k = c.static_resources.clusters.find((x) => x.name === 'sandbox_model');
+          if (k && 'load_assignment' in k)
+            k.load_assignment.endpoints[0].lb_endpoints[0].endpoint.address.envoy_internal_address.server_listener_name =
+              'sandbox_ended';
+        },
+      ],
+    ])('%s', (_why, widen) => {
+      const c = clone();
+      widen(c);
+      expect(checkEnvoyConfig(c, plan).length).toBeGreaterThan(0);
+    });
+
+    it('a config with a model listener checked against a plan without one fails', () => {
+      expect(checkEnvoyConfig(config, { ...plan, model: null })).not.toEqual([]);
+    });
   });
 });

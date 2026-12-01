@@ -48,7 +48,10 @@ describe('meterClient', () => {
 
   it('refuses when the meter does not answer in time', async () => {
     const slow = meter(() => new Promise(() => {}));
-    expect(await meterClient(slow, { admitTimeoutMs: 20 }).admit('s')).toEqual({ ok: false, reason: 'meter-unavailable' });
+    expect(await meterClient(slow, { admitTimeoutMs: 20 }).admit('s')).toEqual({
+      ok: false,
+      reason: 'meter-unavailable',
+    });
   });
 
   it('record never throws or hangs', async () => {

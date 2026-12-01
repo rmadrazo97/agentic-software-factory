@@ -242,8 +242,16 @@ describe('v0.7: the model rule in the plan (plan-v0.7 3.1; inv-62, inv-64)', () 
     const p = plan({ model });
     expect(p.model).toEqual(model);
     expect(p.sandbox.inject).toEqual([]);
-    const inject: InjectRule = { host: 'api.github.com', methods: ['GET'], pathPrefix: '/', header: 'authorization', secretRef: 'gh' };
-    expect(rules({ model, allowHosts: ['api.github.com'], inject: [inject] })).toEqual([EGRESS_PLAN_RULES.injectionOff]);
+    const inject: InjectRule = {
+      host: 'api.github.com',
+      methods: ['GET'],
+      pathPrefix: '/',
+      header: 'authorization',
+      secretRef: 'gh',
+    };
+    expect(rules({ model, allowHosts: ['api.github.com'], inject: [inject] })).toEqual([
+      EGRESS_PLAN_RULES.injectionOff,
+    ]);
   });
 
   it('is a copy: changing the input later changes no plan', () => {
@@ -260,7 +268,9 @@ describe('v0.7: the model rule in the plan (plan-v0.7 3.1; inv-62, inv-64)', () 
   });
 
   it('never beside a seat listener (inv-64)', () => {
-    expect(rules({ model, seat: { passThroughHosts: ['console.anthropic.com'] } })).toEqual([EGRESS_PLAN_RULES.modelWithSeat]);
+    expect(rules({ model, seat: { passThroughHosts: ['console.anthropic.com'] } })).toEqual([
+      EGRESS_PLAN_RULES.modelWithSeat,
+    ]);
   });
 
   it('refuses a model host that is also a lane host: an unread tunnel would bypass the meter', () => {
@@ -270,7 +280,9 @@ describe('v0.7: the model rule in the plan (plan-v0.7 3.1; inv-62, inv-64)', () 
 
   it('refuses a malformed rule: a prefix path, another method, a kept credential header', () => {
     expect(rules({ model: { ...model, paths: ['/v1/'] } })).toEqual([EGRESS_PLAN_RULES.badModelRule]);
-    expect(rules({ model: { ...model, methods: ['GET'] as unknown as ['POST'] } })).toEqual([EGRESS_PLAN_RULES.badModelRule]);
+    expect(rules({ model: { ...model, methods: ['GET'] as unknown as ['POST'] } })).toEqual([
+      EGRESS_PLAN_RULES.badModelRule,
+    ]);
     expect(rules({ model: { ...model, strip: ['x-api-key'] } })).toEqual([EGRESS_PLAN_RULES.badModelRule]);
     expect(rules({ model: { ...model, host: 'localhost' } })).toEqual([EGRESS_PLAN_RULES.badHost]);
   });

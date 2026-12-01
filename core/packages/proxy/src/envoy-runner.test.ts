@@ -7,7 +7,7 @@ import { access, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { EgressPlan, InjectRule } from '@asf/seams';
+import type { EgressPlan, InjectRule, ModelRule } from '@asf/seams';
 import { hostPortOf, proxyConnect } from '@asf/seams/contract';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EnvoyRunner, type EnvoyRunnerOptions } from './envoy-runner.js';
@@ -163,6 +163,33 @@ describe('EnvoyRunner (stand-in binary)', () => {
       'missing-secret',
     ]);
     expect(JSON.stringify(err) + String(err)).not.toContain(CANARY);
+    expect(await exists(join(root, 'runs'))).toBe(false);
+  });
+
+  it('v0.7: refuses a model rule or a binding until spikes T-1 and ID-1, naming no secret, and makes no folder', async () => {
+    const r = runner();
+    const model: ModelRule = {
+      host: 'api.anthropic.com',
+      methods: ['POST'],
+      paths: ['/v1/messages'],
+      unmeteredPaths: [],
+      header: 'x-api-key',
+      valuePrefix: '',
+      secretRef: 'model-key',
+      strip: ['x-api-key', 'authorization', 'proxy-authorization', 'cookie'],
+      stripValues: [],
+      models: ['m-1'],
+      mode: 'count',
+      maxOpenCalls: 4,
+    };
+    const err = await r.start({ ...plan('run-m', {}, false), model }, { 'model-key': CANARY }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ name: 'ProxyRefused' });
+    expect((err as { refusals: { rule: string }[] }).refusals.map((x) => x.rule)).toEqual(['bad-model-rule']);
+    expect(JSON.stringify(err) + String(err)).not.toContain(CANARY);
+    const mcp = await r
+      .start({ ...plan('run-n', {}, false), mcp: { port: 7462, path: '/mcp' } }, {})
+      .catch((e: unknown) => e);
+    expect((mcp as { refusals: { rule: string }[] }).refusals.map((x) => x.rule)).toEqual(['bad-mcp-rule']);
     expect(await exists(join(root, 'runs'))).toBe(false);
   });
 

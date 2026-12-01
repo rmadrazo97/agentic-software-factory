@@ -1,7 +1,7 @@
 // Seeded random plans for the inv-53 property tests (no property-testing dependency: a small PRNG
 // is enough, and a failing seed is printed so a case can be replayed).
 
-import type { EgressPlan, InjectRule } from '@asf/seams';
+import type { EgressPlan, InjectRule, ModelRule } from '@asf/seams';
 import { INJECT_METHODS } from '../plan.js';
 
 /** mulberry32: deterministic for a seed. */
@@ -29,7 +29,7 @@ function host(r: () => number): string {
   return [...Array.from({ length: labels }, () => pick(r, WORDS)), pick(r, TLDS)].join('.');
 }
 
-/** A valid EgressPlan (it passes `planProblems`), inject rules included. */
+/** A valid EgressPlan (it passes `planProblems`), inject rules and (v0.7) a model rule included. */
 export function randomPlan(r: () => number, runId = 'run-1'): EgressPlan {
   const pool = [...new Set(Array.from({ length: Math.floor(r() * 14) }, () => host(r)))];
   const take = () => pool.splice(Math.floor(r() * pool.length), 1)[0];
@@ -55,5 +55,24 @@ export function randomPlan(r: () => number, runId = 'run-1'): EgressPlan {
       });
     }
   }
-  return { runId, sandbox: { mirrors, tunnels, open: r() < 0.3, inject }, seat };
+  // v0.7: a model rule on a host of its own, never beside a seat listener (inv-64).
+  const modelHost = seat === null && r() < 0.5 ? take() : undefined;
+  const model: ModelRule | null = modelHost
+    ? {
+        host: modelHost,
+        methods: ['POST'],
+        paths: ['/v1/messages'],
+        unmeteredPaths: r() < 0.5 ? ['/v1/messages/count_tokens'] : [],
+        header: r() < 0.5 ? 'x-api-key' : 'authorization',
+        valuePrefix: '',
+        secretRef: 'model-key',
+        strip: ['x-api-key', 'authorization', 'proxy-authorization', 'cookie', ...(r() < 0.5 ? ['x-title'] : [])],
+        stripValues: r() < 0.5 ? [{ header: 'anthropic-beta', prefixes: ['fast-mode-'] }] : [],
+        models: ['model-1'],
+        mode: r() < 0.5 ? 'count' : 'usage',
+        maxOpenCalls: 4,
+      }
+    : null;
+  if (model?.header === 'authorization') model.valuePrefix = 'Bearer ';
+  return { runId, sandbox: { mirrors, tunnels, open: r() < 0.3, inject }, seat, ...(model ? { model } : {}) };
 }
