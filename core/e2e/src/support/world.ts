@@ -527,6 +527,7 @@ export class World {
 
   /** v0.7: the budget sweep now (the timer's job; scenarios tick by hand). */
   async sweep(): Promise<void> {
+    this.lastSweep = this.clock.now().getTime();
     await this.svc.ctx.budget.sweep(this.clock.now());
   }
 

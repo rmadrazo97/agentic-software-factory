@@ -4,6 +4,7 @@
 import { CLAUDE_CLEAR_LIST } from '@asf/api';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { dropTemplates, hasDatabase } from './support/db.js';
+import { MODEL_ID } from './support/repo.js';
 import { itemFailReason, World } from './support/world.js';
 
 const KEY_VALUE = 'sk-ant-api03-E2Eclearlistvalue0123456789abcdefABCDEF';
@@ -54,10 +55,15 @@ describe.skipIf(!hasDatabase)('(f) clear-list variable set', () => {
     const after = await w.item(key);
     expect(after.run).toMatchObject({ state: 'waiting', waitKind: 'ci' });
     const build = w.sandbox.of('build-or-fix').at(-1);
-    // v0.7 (3.1): on a key route the route's own credential variable holds only its placeholder.
+    // v0.7 (3.1): on a key route the harness gets exactly the route's own variables (its base URL and
+    // the placeholder), never a value from the host.
+    const routeEnv =
+      w.keyRoute === null
+        ? {}
+        : ((await w.svc.ctx.routes[w.keyRoute]?.prepare({ runId: 'r', modelId: MODEL_ID }))?.env ?? {});
     const cleared = Object.entries(build?.env ?? {}).filter(([k]) =>
       (CLAUDE_CLEAR_LIST as readonly string[]).includes(k),
     );
-    expect(cleared.filter(([, v]) => !(w.route !== 'seat' && /^asf-placeholder-/.test(v)))).toEqual([]);
+    expect(cleared.filter(([k, v]) => (routeEnv as Record<string, string>)[k] !== v)).toEqual([]);
   }, 60_000);
 });
