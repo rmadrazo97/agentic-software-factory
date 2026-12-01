@@ -1,0 +1,134 @@
+// The combined policy as explain rows, in `EffectivePolicy`'s coordinates: `mergeTiers` and
+// `dataBoundaries` are flattened the way the effective configuration flattens them
+// (`policy.approveMerge.*`, `policy.deny`, `policy.packsAllow`), and the full spec's other fields
+// follow the same style (`policy.autoMerge.*`, `policy.history`, `policy.levels.*`).
+import type { PolicySpec, Tier } from '@asf/api';
+import { areaKey } from '../combine/table.js';
+import type { AttributedPolicy, PolicySeg } from './attribute.js';
+import type { ExplainBound, ExplainOrigin, RowList } from './rows.js';
+
+type Ceilings = NonNullable<PolicySpec['ceilings']>;
+export type CeilingKey = keyof Ceilings;
+
+/** Schema order. The first four are the ones `EffectivePolicy.ceilings` carries. */
+const CEILING_KEYS: readonly CeilingKey[] = [
+  'tools',
+  'models',
+  'egress',
+  'allowHosts',
+  'maxTurns',
+  'maxBudgetUsd',
+  'timeoutMinutes',
+  'maxOpenPRs',
+  'maxRaisedPerDay',
+  'maxOpenRaised',
+  'isolation',
+];
+
+/** A value a ceiling falls back to when no policy sets it (the setting it would bound). */
+export interface Fallback {
+  readonly value: number | string[];
+  readonly origin: ExplainOrigin;
+}
+
+export interface PolicyRowsOptions {
+  /** `policy` for the factory's combined policy; `policy/<name>` for a pack repo's own policies. */
+  readonly prefix: string;
+  /**
+   * The factory's effective policy (`EffectiveConfig.policy`): an app gate with no triggers allows
+   * `request`, absent blocks read as empty or null, unset ceilings fall back, and the policy name
+   * is shown. Off for a pack repo's policy, which is explained as written.
+   */
+  readonly effective?: {
+    readonly fallbacks: Partial<Record<CeilingKey, Fallback>>;
+    /** The one local policy in force, its name and the line of `metadata.name`. */
+    readonly name: { value: string; origin: ExplainOrigin } | null;
+    /** `packs.allow` as the resolve layer checked it. */
+    readonly packsAllow: string[];
+  };
+}
+
+/** The ceiling that bounds a setting, when a policy (or the built-in default) sets one. */
+export function boundOf(policy: PolicySpec, key: CeilingKey): ExplainBound | undefined {
+  const value = policy.ceilings?.[key];
+  if (value === undefined) return undefined;
+  return { by: `policy.ceilings.${key}`, value: Array.isArray(value) ? [...value] : value };
+}
+
+type Area = NonNullable<PolicySpec['areas']>[number];
+
+/**
+ * Areas in the effective configuration's order: those with a `maxTier` first (the only ones
+ * `EffectivePolicy.areas` keeps, in combine order), then the rest.
+ */
+function orderedAreas(areas: readonly Area[]): Area[] {
+  return [...areas.filter((a) => a.maxTier !== undefined), ...areas.filter((a) => a.maxTier === undefined)];
+}
+
+export function addPolicyRows(rows: RowList, policy: AttributedPolicy, o: PolicyRowsOptions): void {
+  const p = policy.spec;
+  const at = (...segs: PolicySeg[]) => policy.origin(segs);
+  const path = (rest: string) => `${o.prefix}.${rest}`;
+  const eff = o.effective;
+
+  if (eff?.name) rows.add(path('name'), eff.name.value, eff.name.origin);
+
+  for (const k of ['ship', 'build', 'propose'] as const) {
+    rows.add(path(`levels.${k}`), p.levels?.[k], at('levels', k));
+  }
+
+  for (const [app, gate] of Object.entries(p.apps ?? {})) {
+    if (gate.triggers !== undefined) rows.add(path(`apps.${app}.triggers`), gate.triggers, at('apps', app, 'triggers'));
+    // An app listed with no triggers allows every trigger; v0.1 has one, `request`.
+    else if (eff) rows.add(path(`apps.${app}.triggers`), ['request'], at('apps', app));
+    rows.add(path(`apps.${app}.readers`), gate.readers, at('apps', app, 'readers'));
+    rows.add(path(`apps.${app}.credentials`), gate.credentials, at('apps', app, 'credentials'));
+  }
+
+  const areas = orderedAreas(p.areas ?? []);
+  if (areas.length === 0 && eff) rows.add(path('areas'), [], at('areas') ?? 'built-in');
+  areas.forEach((area, i) => {
+    const id = { area: areaKey(area) };
+    const a = (rest: string) => path(`areas[${i}].${rest}`);
+    rows.add(a('apps'), area.apps ?? null, at('areas', id, 'apps') ?? at('areas', id));
+    rows.add(a('paths'), area.paths, at('areas', id, 'paths'));
+    rows.add(a('maxTier'), area.maxTier as Tier | undefined, at('areas', id, 'maxTier'));
+    rows.add(a('ship'), area.ship, at('areas', id, 'ship'));
+    rows.add(a('build'), area.build, at('areas', id, 'build'));
+  });
+
+  const approve = p.mergeTiers?.approveMerge;
+  if (approve) {
+    const am = (k: string) => at('mergeTiers', 'approveMerge', k);
+    rows.add(path('approveMerge.paths'), approve.paths, am('paths'));
+    rows.add(path('approveMerge.maxLines'), approve.maxLines, am('maxLines'));
+    rows.add(
+      path('approveMerge.require'),
+      approve.require ?? (eff ? [] : undefined),
+      am('require') ?? at('mergeTiers', 'approveMerge'),
+    );
+  } else if (eff) {
+    // No approve-merge tier: everything is full review (the built-in default).
+    rows.add(path('approveMerge'), null, 'built-in');
+  }
+  const auto = p.mergeTiers?.autoMerge;
+  for (const k of ['apps', 'paths', 'maxLines', 'require'] as const) {
+    rows.add(path(`autoMerge.${k}`), auto?.[k], at('mergeTiers', 'autoMerge', k));
+  }
+
+  for (const k of CEILING_KEYS) {
+    const set = p.ceilings?.[k];
+    const fb = eff?.fallbacks[k];
+    if (set !== undefined) rows.add(path(`ceilings.${k}`), set, at('ceilings', k));
+    else if (fb) rows.add(path(`ceilings.${k}`), fb.value, fb.origin);
+  }
+
+  const deny = p.dataBoundaries?.deny;
+  rows.add(path('deny'), deny ?? (eff ? [] : undefined), at('dataBoundaries', 'deny') ?? 'built-in');
+  rows.add(path('history'), p.dataBoundaries?.history, at('dataBoundaries', 'history'));
+  rows.add(
+    path('packsAllow'),
+    eff ? eff.packsAllow : p.packs?.allow,
+    at('packs', 'allow') ?? (eff ? 'built-in' : null),
+  );
+}

@@ -1,9 +1,11 @@
 // @asf/spec (C6): the `.factory/` loader and its five validation layers (plan §9), and (v0.3) the
 // lock, `packs.allow`, the pack tree hash and loader, the policy combine table and the onboarding
-// templates (plan-v0.3 §3.4, §3.5).
+// templates (plan-v0.3 §3.4, §3.5); (v0.4 §3.3) `explain`, its full-spec report and its diff.
 export { BUILT_IN_POLICY, combine } from './combine/table.js';
 export { BUILT_IN_CORE_PACK, CORE_PACK_ALIAS } from './core-pack.js';
 export { EffectiveConfigError } from './effective.js';
+export type { ExplainChange, ExplainReport } from './explain/index.js';
+export { diffExplainRows, explainTree, filterTarget, flattenEffective } from './explain/index.js';
 export type { ValidationOptions, ValidationReport, ValidationTarget } from './loader.js';
 export { loadWithPack, spec, validateFactory } from './loader.js';
 export type { EffectiveModelMap, ModelMapResult } from './model-map.js';

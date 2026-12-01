@@ -1,9 +1,10 @@
 // The `SpecApi` the service holds: `load` runs every layer (validate.ts) over the FACTORY_FILES
 // read at the protected head, plus the v0.3 parts: the lock reader, the pack tree hash, the
-// policy combine table and the onboarding templates. Pure: no I/O beyond the package's schemas.
+// policy combine table and the onboarding templates, and (v0.4) `explain`. Pure: no I/O beyond
+// the package's schemas.
 import type { PolicySpec, Repo, SpecApi, SpecResult } from '@asf/api';
-import { unbuiltExplain } from '@asf/api';
 import { combine } from './combine/table.js';
+import { explain } from './explain/index.js';
 import { checkModelMap } from './model-map.js';
 import { renderOnboarding } from './onboard/render.js';
 import { treeHash } from './pack/tree-hash.js';
@@ -52,6 +53,5 @@ export const spec: SpecApi = {
   treeHash,
   combine,
   renderOnboarding,
-  // v0.4 §3.3: a placeholder (V4-0) that throws `SpecNotBuilt` until V4-3 builds `src/explain/**`.
-  ...unbuiltExplain(),
+  explain,
 };

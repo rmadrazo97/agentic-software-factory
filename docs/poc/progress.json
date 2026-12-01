@@ -76,7 +76,8 @@
       "id": "V4-3",
       "name": "Explain",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 415
     },
     {
       "id": "V4-4",
@@ -117,13 +118,13 @@
       "id": "V4-9",
       "name": "Wiring and e2e",
       "wave": "C",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "V4-10",
       "name": "Setup",
       "wave": "C",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "R4",
