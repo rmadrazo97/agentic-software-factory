@@ -4,8 +4,8 @@
 // body is gone or changed since accept is left out by the planner (`inputs-expired`,
 // `brief-changed`). Nothing here comes from a run or a model.
 import { type Brief, BriefInputSchema, briefSha256 } from '@asf/api';
-import type { ReplayAppFacts, ReplayCandidateRow, ReplayStore, ServiceExclusion } from './types.js';
 import { REPLAY_WINDOW_DAYS, type ReplayCandidate } from '@asf/release';
+import type { ReplayAppFacts, ReplayCandidateRow, ReplayStore, ServiceExclusion } from './types.js';
 
 const DAY_MS = 86_400_000;
 

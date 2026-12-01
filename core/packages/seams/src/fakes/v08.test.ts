@@ -1,12 +1,11 @@
 // v0.8 (plan-v0.8 §5): the two new contract suites on their reference fakes, and FakeForge's five
 // new reads. `tracker-github` runs `trackerContract` on its adapter too; `dump-s3` (V8-11) runs
 // `dumpStoreContract`.
-import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ageFile, streamOf } from '../contract/dump-fixtures.js';
 import { dumpStoreContract } from '../contract/dump-store.js';
 import { trackerContract } from '../contract/tracker.js';
 import { ForgeError } from '../errors.js';
-import { AGE_HEADER } from '../tracker.js';
 import { FakeDumpStore } from './dump-store.js';
 import { FakeForge, fakeRepo } from './forge.js';
 import { FakeTracker } from './tracker.js';
@@ -27,14 +26,18 @@ trackerContract('FakeTracker', async () => {
   };
 });
 
-dumpStoreContract('FakeDumpStore', async () => ({ store: new FakeDumpStore(), cleanup: async () => {} }));
+dumpStoreContract('FakeDumpStore', async () => {
+  const store = new FakeDumpStore();
+  return { store, received: () => store.received };
+});
 
 describe('FakeDumpStore (inv-82)', () => {
-  it('records only age headers, and is down when told', async () => {
+  it('records only age files, and is down when told', async () => {
     const s = new FakeDumpStore();
-    await s.put('asf-20261201T020000Z.sql.age', Readable.from([Buffer.from(`${AGE_HEADER}x`)]));
-    expect(s.headers).toEqual(['age-encryption.org/v1']);
-    s.down = true;
+    const f = ageFile();
+    await s.put('asf-20261201T020000Z.dump.age', streamOf(f));
+    expect(s.received.map((b) => b.subarray(0, 22).toString('latin1'))).toEqual(['age-encryption.org/v1\n']);
+    s.down = 'unavailable';
     await expect(s.latest()).rejects.toMatchObject({ code: 'unavailable' });
   });
 });

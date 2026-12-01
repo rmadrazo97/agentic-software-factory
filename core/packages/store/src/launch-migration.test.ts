@@ -358,8 +358,18 @@ describe.skipIf(!baseUrl)('launch migration', () => {
   it('factory_state gains the operations facts; an offered release goes with its time', async () => {
     await withClient(url, async (c) => {
       expect(
-        await one(c, 'SELECT restore_checked_at, last_dump_at, last_offered_release, offered_at FROM factory_state'),
-      ).toEqual({ restore_checked_at: null, last_dump_at: null, last_offered_release: null, offered_at: null });
+        await one(
+          c,
+          'SELECT restore_checked_at, last_dump_at, last_dump_name, last_dump_counts, last_offered_release, offered_at FROM factory_state',
+        ),
+      ).toEqual({
+        restore_checked_at: null,
+        last_dump_at: null,
+        last_dump_name: null,
+        last_dump_counts: null,
+        last_offered_release: null,
+        offered_at: null,
+      });
       await c.query(
         `UPDATE factory_state SET last_offered_release = '0.8.0', offered_at = now(), restore_checked_at = now()`,
       );

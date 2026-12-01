@@ -9,7 +9,6 @@
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { Readable } from 'node:stream';
-import { type CredentialSource, instanceRoleCredentials } from './credentials.js';
 import {
   AGE_HEADER_MAX,
   checkAgeHeader,
@@ -17,7 +16,8 @@ import {
   type DumpStore,
   DumpStoreError,
   isDumpName,
-} from './proposed-contract.js';
+} from '@asf/seams';
+import { type CredentialSource, instanceRoleCredentials } from './credentials.js';
 import { type AwsCredentials, EMPTY_SHA256, sha256Hex, sign } from './sigv4.js';
 
 export const MIB = 1024 * 1024;

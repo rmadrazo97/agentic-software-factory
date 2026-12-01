@@ -74,6 +74,9 @@
       "path": "./packages/tracker-github"
     },
     {
+      "path": "./packages/dump-s3"
+    },
+    {
       "path": "./e2e"
     },
     {

@@ -133,7 +133,8 @@ export interface NewReplayRun {
 /** `factory_state`'s operations columns (3.1, 3.6). Only the fields given change. */
 export interface OpsStatePatch {
   restoreCheckedAt?: Date;
-  lastDumpAt?: Date;
+  /** A dump's three facts are set together (`factory_state_dump_triple`). */
+  lastDump?: { at: Date; name: string; counts: Readonly<Record<string, number>> };
   lastOfferedRelease?: string;
   offeredAt?: Date;
 }

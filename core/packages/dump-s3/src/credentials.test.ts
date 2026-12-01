@@ -1,8 +1,9 @@
 // The instance role through the fake IMDSv2: token first, role, credentials; cached until five
 // minutes before expiry; every failure is `unavailable` with a code; no other address is asked.
+
+import { DumpStoreError } from '@asf/seams';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { instanceRoleCredentials } from './credentials.js';
-import { DumpStoreError } from './proposed-contract.js';
 import { FakeImdsServer } from './testing/fake-imds-server.js';
 import { FakeS3Server } from './testing/fake-s3-server.js';
 

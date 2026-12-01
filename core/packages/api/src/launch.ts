@@ -4,6 +4,7 @@
 // moved the shapes in from the packages' `proposed-contract.ts`. Every log-data shape is strict and
 // holds codes, counts, times and IDs only.
 import { z } from 'zod';
+import { DUMP_NAME_RE, RESTORE_CHECK_FAILURES } from './dump.js';
 import { AppNameSchema, Sha256HexSchema, ShaSchema, TimestampSchema, UuidSchema, WorkItemKeySchema } from './ids.js';
 import { ITEM_GATE_REASONS } from './tracker.js';
 
@@ -119,17 +120,22 @@ export const PatchStaleDataSchema = z
 export type PatchStaleData = z.infer<typeof PatchStaleDataSchema>;
 
 /**
- * `install.restore_checked`: `factory-admin restore --check` restored the latest dump into a scratch
- * Postgres and compared row counts. `ok` only with every table equal. Counts only: no table name.
+ * `install.restore_checked` (3.1, inv-82; request ahead-v08-ops 4): what `factory-admin restore
+ * --check` found. Codes and numbers only: the dump's name, how many tables were compared and how
+ * many differed, and the failure. Never a key, a path, a row or a table's content. `ok` exactly
+ * when `failure` is null.
  */
 export const RestoreCheckedDataSchema = z
   .object({
     ok: z.boolean(),
+    dump: z.string().regex(DUMP_NAME_RE).nullable(),
     tables: z.number().int().nonnegative(),
     mismatched: z.number().int().nonnegative(),
+    failure: z.enum(RESTORE_CHECK_FAILURES).nullable(),
   })
   .strict()
-  .refine((r) => r.mismatched <= r.tables && (!r.ok || r.mismatched === 0), { message: 'ok ⇒ no mismatch' });
+  .refine((r) => r.mismatched <= r.tables && (!r.ok || r.mismatched === 0), { message: 'ok ⇒ no mismatch' })
+  .refine((r) => r.ok === (r.failure === null), { message: 'ok exactly when there is no failure' });
 export type RestoreCheckedData = z.infer<typeof RestoreCheckedDataSchema>;
 
 /** `item.gated` (inv-71): a polled item no level-holder created; triage only, `non-member` for good. */

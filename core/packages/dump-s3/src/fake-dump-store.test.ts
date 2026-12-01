@@ -2,11 +2,11 @@
 // binary: encrypt on the "host" with the recipient only, store, fetch, decrypt with the identity
 // given on a pipe. The recipient alone cannot decrypt (inv-82: what the host holds cannot read it).
 import { randomBytes } from 'node:crypto';
+import { checkAgeHeader, DumpStoreError } from '@asf/seams';
+import { dumpStoreContract } from '@asf/seams/contract';
+import { FakeDumpStore } from '@asf/seams/fakes';
 import { describe, expect, it } from 'vitest';
-import { DumpStoreError } from './proposed-contract.js';
 import { MIN_PART_SIZE, S3DumpStore } from './s3.js';
-import { dumpStoreContract } from './testing/dump-store-contract.js';
-import { FakeDumpStore } from './testing/fake-dump-store.js';
 import { FakeS3Server } from './testing/fake-s3-server.js';
 import {
   ageDecrypt,
@@ -59,5 +59,13 @@ describe.skipIf(!hasAge())('the whole path with the real age binary', () => {
     } finally {
       await s3.stop();
     }
+  });
+});
+
+describe('checkAgeHeader on real age output', () => {
+  it.skipIf(!hasAge())('accepts what the real `age -r` writes', () => {
+    const { recipient } = ageKeyPair();
+    const enc = ageEncrypt(randomBytes(1000), recipient);
+    expect(checkAgeHeader(enc).ok).toBe(true);
   });
 });

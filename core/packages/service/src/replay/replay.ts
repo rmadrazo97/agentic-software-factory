@@ -15,6 +15,16 @@
 // - **Grade.** `ReplayGrader`: held-out tests from the merge commit, a fresh sandbox, `egress: none`.
 // - **Table.** `scoreReplay` over the grader's results only.
 import { ApiError, briefSha256, StepReportSchema } from '@asf/api';
+import {
+  checkReplayRun,
+  planReplay,
+  REPLAY_MAX_RUNS,
+  type ReplayPlan,
+  type ReplayRun,
+  type ReplayTable,
+  replaySetId,
+  scoreReplay,
+} from '@asf/release';
 import type { Clock, Proxy as ProxySeam, Sandbox } from '@asf/seams';
 import { startClassOf } from '../budget/start-class.js';
 import type { Budget, Caller, RunControl, RunStepResult, ServiceContext, ServiceLogger } from '../context.js';
@@ -37,16 +47,6 @@ import {
   type StoredReplayResult,
   type StoredReplaySet,
 } from './types.js';
-import {
-  checkReplayRun,
-  planReplay,
-  REPLAY_MAX_RUNS,
-  type ReplayPlan,
-  type ReplayRun,
-  type ReplayTable,
-  replaySetId,
-  scoreReplay,
-} from '@asf/release';
 
 /** The incumbent runner's name (plan §4: `runners.default`; the candidate is `runners.next`). */
 export const INCUMBENT_RUNNER = 'default';

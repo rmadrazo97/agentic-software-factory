@@ -1,7 +1,8 @@
 // The listener rule (plan-v0.8 3.1): loopback or a private address, never public, wildcard or
 // link-local; each request's peer, Host and Origin checked against it.
-import { describe, expect, it } from 'vitest';
+
 import type { DeployListen } from '@asf/api';
+import { describe, expect, it } from 'vitest';
 import { boundMatches, checkListen, checkRequest, classifyAddress } from './index.js';
 
 describe('classifyAddress', () => {

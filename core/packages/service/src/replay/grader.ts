@@ -13,6 +13,7 @@
 // sandbox, proxy or put failure that is not the candidate's doing → `infra` (shown apart).
 import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
+import type { ReplayRun } from '@asf/release';
 import {
   type ExecReq,
   type ProxyHandle,
@@ -28,7 +29,6 @@ import {
 import type { ServiceLogger } from '../context.js';
 import { closedEgressPlan } from '../raise/evidence.js';
 import type { ReplayCheckout, ReplayOutcome, ReplayStore } from './types.js';
-import type { ReplayRun } from '@asf/release';
 
 /** The test command's limit (ours: the baseline's tests, not a build; 15 minutes). */
 export const REPLAY_TEST_TIMEOUT_MS = 15 * 60_000;

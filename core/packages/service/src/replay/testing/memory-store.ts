@@ -3,6 +3,7 @@
 // `listRuns`, `getBrief`, `spendOf` and `withSandboxSlot` over plain maps.
 import { randomUUID } from 'node:crypto';
 import type { Brief, Run, RunState } from '@asf/api';
+import type { ReplayPlan } from '@asf/release';
 import type {
   NewReplayRun,
   ReplayCandidateRow,
@@ -12,7 +13,6 @@ import type {
   StoredReplayResult,
   StoredReplaySet,
 } from '../types.js';
-import type { ReplayPlan } from '@asf/release';
 
 export class MemoryReplayStore implements ReplayStore {
   readonly candidates: ReplayCandidateRow[] = [];

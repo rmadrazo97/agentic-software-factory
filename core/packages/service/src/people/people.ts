@@ -1,10 +1,11 @@
 // `ServiceContext.people` (plan-v0.8 §5, 3.5; identity 8; inv-78). Reads the roster from the
 // forge on every call: no cache, so a person removed from a team loses the level at the next
 // action or step start. A forge error, an unapplied Policy or a forgotten person is never a level.
-import { ACCOUNTABLE_LEVEL, atLeast, levelFromRoster, namedSlugs, requiredLevel } from './levels.js';
+
 import type { EffectiveLevels } from '@asf/api';
 import type { LevelReading, People } from '../launch-context.js';
 import type { PersonAction } from './levels.js';
+import { ACCOUNTABLE_LEVEL, atLeast, levelFromRoster, namedSlugs, requiredLevel } from './levels.js';
 import type { ForgeTeams, PersonStore } from './types.js';
 
 export interface PeopleDeps {

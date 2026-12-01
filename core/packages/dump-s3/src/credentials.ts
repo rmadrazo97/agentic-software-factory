@@ -4,7 +4,7 @@
 // "Retrieve security credentials from instance metadata"). No key is configured, stored or logged:
 // the temporary credentials live in memory and are refreshed five minutes before they expire.
 import { request } from 'node:http';
-import { DumpStoreError } from './proposed-contract.js';
+import { DumpStoreError } from '@asf/seams';
 import type { AwsCredentials } from './sigv4.js';
 
 export const IMDS_URL = 'http://169.254.169.254';

@@ -1,6 +1,6 @@
 // The `pam_exec` session hook's record (plan v0.8 3.1, operator model "Who emits operator.access").
-// The hook (`hook/asf-session-hook`) writes one line per session open and close to the service's
-// Unix socket:
+// The hook (`core/deploy/hook/asf-session-hook`, installed by `deploy/install.sh`) writes one line
+// per session open and close to the service's Unix socket:
 //
 //   asf-access v1 <open|close> <YYYY-MM-DDTHH:MM:SSZ> <os user> <pam service> <session pid>
 //

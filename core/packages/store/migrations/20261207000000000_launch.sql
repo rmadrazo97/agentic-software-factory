@@ -186,9 +186,16 @@ ALTER TABLE factory_state
   -- The last passed `factory-admin restore --check`; NULL: no lane but `session` starts (inv-82).
   ADD COLUMN restore_checked_at timestamptz,
   ADD COLUMN last_dump_at timestamptz,
+  -- The last dump's name and its row counts per table, taken in the dump's own snapshot: the restore
+  -- check compares against these (request ahead-v08-ops 4). Table names and numbers only.
+  ADD COLUMN last_dump_name text CHECK (last_dump_name ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' AND last_dump_name !~ '\.\.'),
+  ADD COLUMN last_dump_counts jsonb CHECK (last_dump_counts IS NULL OR jsonb_typeof(last_dump_counts) = 'object'),
   ADD COLUMN last_offered_release text CHECK (last_offered_release ~ '^[0-9]+\.[0-9]+\.[0-9]+$'),
   ADD COLUMN offered_at timestamptz,
-  ADD CONSTRAINT factory_state_offered_pair CHECK ((last_offered_release IS NULL) = (offered_at IS NULL));
+  ADD CONSTRAINT factory_state_offered_pair CHECK ((last_offered_release IS NULL) = (offered_at IS NULL)),
+  ADD CONSTRAINT factory_state_dump_triple CHECK (
+    (last_dump_at IS NULL) = (last_dump_name IS NULL) AND (last_dump_name IS NULL) = (last_dump_counts IS NULL)
+  );
 
 -- ---- run_log: the opaque actor (3.5) ----
 

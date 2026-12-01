@@ -1,9 +1,8 @@
-// v0.8 (plan-v0.8 3.1, 3.2, §5): the tracker door and the dump store, two seams. The data shapes
+// v0.8 (plan-v0.8 3.2, §5): the tracker door (the dump store is `dump-store.ts`). The data shapes
 // (`ItemFacts`, `CreateItem`, `AuthorOf`, ...) live in `@asf/api` (`tracker.ts`) and are re-exported
 // by this package's index. Request ahead-v08-tracker 1 moved `Tracker` and `TrackerError` in from
 // `tracker-github/src/proposed-contract.ts` unchanged; the differences from plan §5 are in that
 // request (a `CreateItem` union, `authorOf` that never throws, `setMerged`'s result, `url`).
-import type { Readable } from 'node:stream';
 import type { AuthorOf, CreateItem, ItemFacts, RawText, SetMergedResult, TrackerErrorCode } from '@asf/api';
 
 export interface Tracker {
@@ -36,43 +35,6 @@ export class TrackerError extends Error {
   override readonly name = 'TrackerError';
   constructor(
     readonly code: TrackerErrorCode,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-/**
- * Where the nightly dump goes (3.1, inv-82): storage the client names. The service hands it only
- * `age`-encrypted bytes; the store never sees the clear dump or the identity. Names are the
- * service's own (`asf-<UTC timestamp>.sql.age`), never a path from outside.
- */
-export interface DumpStore {
-  /**
-   * Stores one encrypted dump under `name`. Refuses (rejects, stores nothing) a name outside
-   * `DUMP_NAME_RE`, a second `put` of the same name, and bytes that do not start with
-   * `AGE_HEADER` (a clear dump never leaves the host, inv-82).
-   */
-  put(name: string, data: Readable): Promise<void>;
-  /** The newest dump and when it was stored; null when none is. */
-  latest(): Promise<{ name: string; at: Date } | null>;
-  /** The stored bytes, as put. An unknown name rejects. */
-  get(name: string): Promise<Readable>;
-}
-
-/** The dump names the service writes, and the only ones a `DumpStore` accepts. */
-export const DUMP_NAME_RE = /^asf-\d{8}T\d{6}Z\.sql\.age$/;
-/** The first line of every `age` v1 file; a `DumpStore` refuses anything else. */
-export const AGE_HEADER = 'age-encryption.org/v1\n';
-
-export const DUMP_STORE_ERROR_CODES = ['bad-name', 'exists', 'not-age', 'not-found', 'unavailable'] as const;
-export type DumpStoreErrorCode = (typeof DUMP_STORE_ERROR_CODES)[number];
-
-/** A dump store refusal or failure. `message` is fixed text: never a key, a URL or a byte of the dump. */
-export class DumpStoreError extends Error {
-  override readonly name = 'DumpStoreError';
-  constructor(
-    readonly code: DumpStoreErrorCode,
     message: string,
   ) {
     super(message);

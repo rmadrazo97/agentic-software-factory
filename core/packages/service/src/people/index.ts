@@ -4,6 +4,8 @@
 // `DeployConfig.listen` with `checkListen` / `boundMatches` and each request with `checkRequest`.
 import { ApiError, type PeopleRefusal } from '@asf/api';
 
+/** The stored actor of a person acting through a door: the opaque ID, never the forge ID (api, V8-0). */
+export { personActor } from '@asf/api';
 export { FORGET_USAGE, forgetCommand } from './forget.js';
 export {
   ACCOUNTABLE_LEVEL,
@@ -14,8 +16,8 @@ export {
   mergeReach,
   namedSlugs,
   type ParsedTeam,
-  parseHostTeam,
   type PersonAction,
+  parseHostTeam,
   requiredLevel,
   type TeamMiss,
 } from './levels.js';
@@ -30,8 +32,6 @@ export {
   type RequestRefusal,
 } from './listener.js';
 export { createPeople, type PeopleDeps } from './people.js';
-/** The stored actor of a person acting through a door: the opaque ID, never the forge ID (api, V8-0). */
-export { personActor } from '@asf/api';
 export type { ForgeTeams, PersonStore } from './types.js';
 
 const MESSAGES: Readonly<Record<PeopleRefusal, string>> = {
@@ -44,4 +44,3 @@ const MESSAGES: Readonly<Record<PeopleRefusal, string>> = {
 export function peopleRefusal(rule: PeopleRefusal): ApiError {
   return new ApiError('refused', MESSAGES[rule], rule);
 }
-

@@ -4,6 +4,7 @@ export * from './client.js';
 export * from './config.js';
 export * from './deploy.js';
 export * from './door.js';
+export * from './dump.js';
 export * from './errors.js';
 export * from './events.js';
 export * from './export.js';

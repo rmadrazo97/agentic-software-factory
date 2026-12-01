@@ -13,10 +13,16 @@ export type { Mask } from '@asf/api';
 // model rule (V7-4) need from api: the route, meter and refusal names, the price rules (shared with
 // the service's budget module and `FakeMeter`), the lease length.
 // v0.8 (plan-v0.8 §5; requests ahead-v08-*): the tracker door's data shapes and the forge's new
-// read shapes, for `tracker-github` and `forge-github`, which import seams only.
+// read shapes, for `tracker-github` and `forge-github`, which import seams only; the dump rules
+// (`api/src/dump.ts`) for `dump-s3` (request ahead-v08-ops 1).
 export {
   ADVISORY_SEVERITIES,
   type AdvisorySeverity,
+  AGE_HEADER_MAX,
+  AGE_IDENTITY_MARK,
+  AGE_MAGIC,
+  AGE_RECIPIENT_RE,
+  type AgeHeaderCheck,
   ANSWER_CLASSES,
   ATTRIBUTE_ALLOW_LIST,
   type AuthorOf,
@@ -34,10 +40,13 @@ export {
   type Containment,
   CREDENTIAL_LEASE_MS,
   type CreateItem,
+  checkAgeHeader,
   checkAnthropicKey,
   checkOpenRouterKey,
   checkValue,
   DELIVERED_ISOLATION,
+  DUMP_NAME_RE,
+  dumpName,
   type EditInput,
   EditInputSchema,
   type EditOutput,
@@ -76,6 +85,7 @@ export {
   ITEM_STATUSES,
   type ItemFacts,
   type ItemStatus,
+  isDumpName,
   isFactoryBranch,
   isKeyRoute,
   isolationRank,
@@ -173,6 +183,7 @@ export {
   worstCaseMicros,
 } from '@asf/api';
 export { systemClock } from './clock.js';
+export * from './dump-store.js';
 export * from './errors.js';
 export { commitFiles, GIT_ENV, GIT_SAFE_ARGS, type GitResult, git, revParse } from './git.js';
 export { sandboxHarnessHost } from './harness-host.js';

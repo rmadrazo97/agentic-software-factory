@@ -2,11 +2,11 @@
 // contract, then what only an S3 adapter can get wrong (signing, the one prefix, the role's three
 // permissions, multipart, conditional writes, expired role credentials, errors that hold no secret).
 import { randomBytes } from 'node:crypto';
+import { AGE_MAGIC, DumpStoreError } from '@asf/seams';
+import { dumpStoreContract } from '@asf/seams/contract';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { instanceRoleCredentials } from './credentials.js';
-import { AGE_MAGIC, DumpStoreError } from './proposed-contract.js';
 import { MIB, MIN_PART_SIZE, S3DumpStore } from './s3.js';
-import { dumpStoreContract } from './testing/dump-store-contract.js';
 import { FakeImdsServer } from './testing/fake-imds-server.js';
 import { FakeS3Server } from './testing/fake-s3-server.js';
 import { ageFile, clearSqlDump, readAll, streamOf } from './testing/fixtures.js';

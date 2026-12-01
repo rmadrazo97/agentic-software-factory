@@ -2,8 +2,8 @@
 // Wiring builds it from `DeployConfig.dump` ({ bucket, prefix, region, endpoint? }); its credential
 // is the host's instance role. The service half (`ops/dump.ts`, `ops/restore.ts`) encrypts with
 // `age` before `put` and decrypts after `get`; this adapter refuses anything that is not `age`.
+// The seam (`DumpStore`, `DumpStoreError`) and its rules are `@asf/seams`' (request ahead-v08-ops 1).
 export { type CredentialSource, IMDS_URL, instanceRoleCredentials } from './credentials.js';
-export * from './proposed-contract.js';
 export {
   DEFAULT_MAX_BYTES,
   DEFAULT_PART_SIZE,

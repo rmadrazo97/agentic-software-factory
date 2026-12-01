@@ -304,6 +304,12 @@ export interface FactoryState {
   restoreCheckedAt?: Date | null;
   /** v0.8 §6: when the last nightly dump reached the `DumpStore`; null before the first. */
   lastDumpAt?: Date | null;
+  /**
+   * v0.8 (request ahead-v08-ops 4): the last dump's name and its row counts per table, counted in
+   * the dump's own snapshot; the restore check compares a restore against them. Null with `lastDumpAt`.
+   */
+  lastDumpName?: string | null;
+  lastDumpCounts?: Readonly<Record<string, number>> | null;
   /** v0.8 §6 (3.6, OP-2): the last release offered to this install, and when (`patch.stale` counts from it). */
   lastOfferedRelease?: string | null;
   offeredAt?: Date | null;

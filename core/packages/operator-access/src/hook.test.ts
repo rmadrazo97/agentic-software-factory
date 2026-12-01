@@ -192,7 +192,7 @@ describe('sessionsOutsideGrants', () => {
 });
 
 describe('the hook script', () => {
-  const script = fileURLToPath(new URL('../hook/asf-session-hook', import.meta.url));
+  const script = fileURLToPath(new URL('../../../deploy/hook/asf-session-hook', import.meta.url));
   const run = (env: Record<string, string>, args: string[] = ['--print']) =>
     execFileSync('bash', [script, ...args], {
       env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...env },

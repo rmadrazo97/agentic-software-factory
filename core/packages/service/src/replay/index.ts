@@ -7,7 +7,6 @@ import type { Module } from '../context.js';
 
 export { buildBrief, candidateOf, isTestPath, REPLAY_CANDIDATE_ROWS, readCandidates } from './candidates.js';
 export { GRADER_ENV, heldOutFiles, REPLAY_TEST_TIMEOUT_MS, ReplayGrader } from './grader.js';
-export * from './types.js';
 export {
   createReplay,
   INCUMBENT_RUNNER,
@@ -18,6 +17,7 @@ export {
   replayDepsFromContext,
   replayWait,
 } from './replay.js';
+export * from './types.js';
 
 export const replayModule: Module = {
   name: 'replay',

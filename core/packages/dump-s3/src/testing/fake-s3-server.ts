@@ -263,8 +263,11 @@ export class FakeS3Server {
       if (!o) return this.error(res, rec, 404, 'NoSuchKey');
       rec.status = 200;
       res.writeHead(200, { 'content-type': 'application/octet-stream', etag: o.etag, 'content-length': o.data.length });
-      // Several writes, so the client sees the body in more than one chunk.
-      for (let i = 0; i < o.data.length; i += 7) res.write(o.data.subarray(i, i + 7));
+      // Several writes, so the client sees the body in more than one chunk. At most 256 of them:
+      // on Node 24 a million 7-byte writes in one tick reach the socket as one writev that fails
+      // with EINVAL (too many buffers), which the client sees as a hang-up.
+      const step = Math.max(7, Math.ceil(o.data.length / 256));
+      for (let i = 0; i < o.data.length; i += step) res.write(o.data.subarray(i, i + step));
       res.end();
       return;
     }

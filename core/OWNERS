@@ -132,3 +132,9 @@ packages/service/src/credentials/**             V8-9    full
 packages/service/src/replay/**                  V8-10   full
 packages/service/src/value/**                   V8-6    full
 packages/service/src/ops/**                     V8-11   full
+# v0.8 integration: the ahead packages' requests (ahead-v08-ops 6, ahead-v08-kit 3).
+packages/dump-s3/**                             V8-11   full
+deploy/**                                       V8-11   full
+compose.build.yaml                              V8-11   full
+packs/kit/**                                    V8-12   full
+scripts/promote.sh                              V8-12   full

@@ -5,6 +5,7 @@
 // an `age` identity" and inv-84's "no endpoint the service reads from" hold because no such key
 // parses. Values (keys, tokens, webhook secrets) never sit here: files and Compose secrets only.
 import { z } from 'zod';
+import { AGE_IDENTITY_MARK, AGE_RECIPIENT_RE } from './dump.js';
 import { KEY_PREFIX_RE, RepoSchema } from './ids.js';
 
 /** A credential's registry name: what `Policy.apps.<app>.credentials` lists. */
@@ -45,20 +46,38 @@ export const DeployCredentialSchema = z
   .strict();
 export type DeployCredential = z.infer<typeof DeployCredentialSchema>;
 
+const BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
+const PREFIX_RE = /^[a-z0-9][a-z0-9._-]{0,62}(\/[a-z0-9][a-z0-9._-]{0,62}){0,3}$/;
+const REGION_RE = /^[a-z]{2}(-[a-z0-9]+){1,3}$/;
+
 /**
- * The nightly dump (3.1, inv-82): `pg_dump`, encrypted with `age` to `recipient` (the public half)
- * before it leaves the host, sent through the `DumpStore` seam. No field takes the identity.
+ * `DeployConfig.dump` (plan v0.8 3.1, inv-82; request ahead-v08-ops 3). Strict: there is no field
+ * for an `age` identity, a key, a token or a secret, and no string in it may hold an identity. The credential is the host's
+ * instance role (limited to put, get and list on `prefix`), so the config names none. `at` is the
+ * nightly time in UTC. `endpoint` is for S3-compatible storage; absent means AWS S3 in `region`.
  */
 export const DeployDumpSchema = z
   .object({
     adapter: z.literal('s3'),
-    bucket: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
-    prefix: z.string().regex(/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\/?$/),
-    region: z.string().regex(/^[a-z]{2}(?:-[a-z]+)+-\d$/),
-    /** An `age` X25519 recipient (`age1…`): the public half only. */
-    recipient: z.string().regex(/^age1[02-9ac-hj-np-z]{58}$/),
+    bucket: z.string().regex(BUCKET_RE),
+    prefix: z.string().regex(PREFIX_RE),
+    region: z.string().regex(REGION_RE),
+    endpoint: z
+      .url({ protocol: /^https$/ })
+      .refine((u) => {
+        const p = new URL(u);
+        return !p.username && !p.password && !p.search && !p.hash && (p.pathname === '/' || p.pathname === '');
+      }, 'an origin only: no credentials, path, query or fragment')
+      .optional(),
+    recipients: z.array(z.string().regex(AGE_RECIPIENT_RE)).min(1).max(4),
+    at: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/),
   })
-  .strict();
+  .strict()
+  .superRefine((c, ctx) => {
+    if (JSON.stringify(c).toUpperCase().includes(AGE_IDENTITY_MARK)) {
+      ctx.addIssue({ code: 'custom', message: 'an age identity never belongs in the host config (inv-82)' });
+    }
+  });
 export type DeployDump = z.infer<typeof DeployDumpSchema>;
 
 /** One page destination: an outbound, write-only webhook (inv-84). The secret part stays in `file`. */
