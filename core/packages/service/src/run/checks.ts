@@ -21,6 +21,7 @@ import {
   type WorkItem,
 } from '@asf/api';
 import { PackRefused, type ServiceContext } from '../context.js';
+import { sandboxStartGate } from '../gates/sandbox.js';
 import { packsAllowOf } from '../packs/allow.js';
 import { laneOpenPrLimit, utcDayStart } from './limits.js';
 
@@ -53,7 +54,10 @@ function refuse(check: StartCheck, rules: string[], fatal = false): Extract<Star
   return { ok: false, check, rules: clean.length > 0 ? clean : [check], fatal };
 }
 
-type CheckCtx = Pick<ServiceContext, 'config' | 'store' | 'factory' | 'gates' | 'clock' | 'forge' | 'packSource'>;
+type CheckCtx = Pick<
+  ServiceContext,
+  'config' | 'store' | 'factory' | 'gates' | 'clock' | 'forge' | 'packSource' | 'sandbox' | 'proxy'
+>;
 
 export async function runStartChecks(ctx: CheckCtx, run: Run, item: WorkItem): Promise<StartCheckResult> {
   const config = ctx.factory.current();
@@ -105,6 +109,17 @@ export async function runStartChecks(ctx: CheckCtx, run: Run, item: WorkItem): P
   if (config.runner.timeoutMinutes > ceilings.timeoutMinutes) over.push('timeout-minutes');
   if (config.lane.maxOpenPRs > ceilings.maxOpenPRs) over.push('max-open-prs');
   if (over.length > 0) return refuse('limits-over-ceiling', over);
+
+  // v0.6 (3.6, inv-50, runtime 1; V6-8's gate): the isolation floor, an adapter whose network is
+  // closed, the lane within its egress ceilings, a configured and wired proxy. What the adapter
+  // delivers below the run's floor fails it (decision 18); a configuration gap keeps it queued.
+  const gate = sandboxStartGate({
+    config,
+    delivered: ctx.sandbox.delivers(),
+    deploy: ctx.config.deploy,
+    proxy: ctx.proxy,
+  });
+  if (!gate.ok) return refuse(gate.check, gate.rules, gate.fatal);
 
   // Invariant 24: the pack that runs is the locked one. No lock, or a pack that does not load,
   // keeps every run queued until a valid lock is applied (§3.5: no built-in fallback).

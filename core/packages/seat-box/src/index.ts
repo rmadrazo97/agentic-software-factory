@@ -1,18 +1,27 @@
 // @asf/seat-box: containment candidate A on the `seat` route (v0.6 plan §3.4). Deleted in v0.7
 // with the route.
 //
-// Two places, two `Sandbox` instances that must never be the same:
-//   the microVM   the worktree; agent commands, through the four tools only; no login, no token
-//   the seat box  the owner's login and the harness folder (run token); no worktree
+// Two places:
+//   the microVM   a `Sandbox` (E2B): the worktree; agent commands, through the four tools only;
+//                 no login, no token
+//   the seat box  `vm/asf-seat-runner` behind a channel: the owner's login and the harness
+//                 folder (run token); no worktree
 // `createSeatBox` wires both and is the only way the service should use this package.
 
 import type { Sandbox, SandboxHandle, SeatListener, StepKind } from '@asf/seams';
 import { hashRunToken } from '@asf/seams';
 import { SeatBoxHarnessHost } from './harness-host.js';
+import type { SeatRunnerChannel } from './runner-channel.js';
 import { mentionsSeatListener, SeatGuardedSandbox } from './seat-isolation.js';
 import { SandboxTools } from './tools.js';
 
 export { SeatBoxHarnessHost, type SeatBoxHostOptions } from './harness-host.js';
+export {
+  directSeatChannel,
+  type SeatRunnerChannel,
+  type SeatSshChannelOptions,
+  sshSeatChannel,
+} from './runner-channel.js';
 export {
   checkSandboxProxy,
   isProxyVar,
@@ -28,10 +37,10 @@ export { parentRel, worktreeRelPath } from './worktree-path.js';
 export interface SeatBoxOptions {
   /** The microVM adapter (E2B in wiring). */
   microVm: Sandbox;
-  /** The seat box (the PoC VM's runner in wiring). */
-  seatBox: Sandbox;
+  /** The seat box's runner (`sshSeatChannel` to `asf-seat-runner` in wiring). */
+  seatRunner: SeatRunnerChannel;
   seat: SeatListener;
-  /** Absolute path of the pinned harness binary in the seat box. */
+  /** Absolute path of the pinned harness binary in the seat box (the runner's `harness_bin`). */
   harnessBinary: string;
   coreutilsDir?: string;
 }
@@ -53,10 +62,9 @@ export interface SeatBox {
 }
 
 export function createSeatBox(o: SeatBoxOptions): SeatBox {
-  if (o.microVm === o.seatBox) throw new TypeError('the microVM and the seat box must be different sandboxes');
   const sandbox = new SeatGuardedSandbox(o.microVm, { seat: o.seat });
   const tools = new SandboxTools({ sandbox, ...(o.coreutilsDir ? { coreutilsDir: o.coreutilsDir } : {}) });
-  const host = new SeatBoxHarnessHost({ seatBox: o.seatBox, binaryPath: o.harnessBinary, seat: o.seat });
+  const host = new SeatBoxHarnessHost({ channel: o.seatRunner, binaryPath: o.harnessBinary, seat: o.seat });
   return {
     sandbox,
     tools,

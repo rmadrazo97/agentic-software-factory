@@ -27,6 +27,17 @@ export { Control, type ControlOptions } from './control.js';
 export { canonicalCriterion, changedDraft, sameCriteria } from './criteria.js';
 export { Executor, type ExecutorOptions, harnessConfigHashes } from './executor.js';
 export {
+  CONTAINMENT_OF,
+  type LiveHarness,
+  ProxyLost,
+  SANDBOX_CHECK_REASON,
+  type SandboxStartCheck,
+  SandboxStartRefused,
+  type SeatStepTools,
+  type StepPlaces,
+} from './places.js';
+export { afterProxyLoss, type ProxyLossOutcome } from './proxy-lost.js';
+export {
   laneOpenPrLimit,
   remainingBudgetMs,
   runnerModelId,
@@ -37,7 +48,7 @@ export {
 export { failRun, publishRefusalReason } from './outcome.js';
 export { expireParked, type ParkedQuestion, ParkedRuns, parseQuestions } from './parked.js';
 export { checkWriteScope } from './scope.js';
-export { basicHealth, type FactoryHealth, type HealthProvider, prUrl } from './status.js';
+export { basicHealth, type FactoryHealth, type HealthProvider, prUrl, v06RunFields } from './status.js';
 export { StepInputs } from './step-inputs.js';
 export { recordTakeover, takeoverRunFor } from './takeover.js';
 export { ONBOARD_KIT_DIR, specDecided, specPathsValid, startCommit, Worker, type WorkerOptions } from './worker.js';
@@ -157,13 +168,21 @@ export async function briefForKey(
 }
 
 /**
- * Start-up (plan-v0.3 §3.3): every sandbox left from before is destroyed (no step of this process
+ * Start-up (plan-v0.3 §3.3): v0.6, the reaper sweeps first; then every sandbox left from before is destroyed (no step of this process
  * is live yet; its processes end with it) and this worker's claims on `queued` runs are released,
  * so they are claimable at once. `running` runs and steps are left to the crash sweep
  * (`Recovery.sweep`), which requeues or fails them: no `interrupted` marking here. A VM that does
  * not answer does not stop start-up (M4).
  */
 export async function startUp(ctx: ServiceContext): Promise<void> {
+  // v0.6 (runtime 7): the reaper first, so each orphan it removes is logged `sandbox.reaped`; what
+  // it spares (a step row from before still `running`, the crash sweep's) goes below.
+  try {
+    const r = await ctx.reaper.sweep();
+    if (r.sandboxes > 0 || r.proxies > 0) ctx.log.warn('run.start_reaped', r);
+  } catch (err) {
+    ctx.log.error('run.start_reap_failed', { error: err instanceof Error ? err.name : 'unknown' });
+  }
   let left: Awaited<ReturnType<ServiceContext['sandbox']['list']>> = [];
   try {
     left = await ctx.sandbox.list();

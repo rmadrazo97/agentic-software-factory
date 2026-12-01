@@ -11,8 +11,7 @@
 // KVM host is manual (plan §11) and `probeHostFirewall` checks it is there before `EnvoyRunner`
 // starts anything (fail closed). The ranges are the same as `hosts.ts`; a test proves it.
 import { spawn } from 'node:child_process';
-import { isIP } from 'node:net';
-import net, { type AddressInfo } from 'node:net';
+import net, { type AddressInfo, isIP } from 'node:net';
 
 /** Every IPv4 range Envoy's user may never open a connection to (the complement of `isPublicIPv4`). */
 export const NON_PUBLIC_V4 = [
@@ -152,10 +151,7 @@ export type GuardResult = { ok: true } | { ok: false; reason: string };
  * listener this process opens on 127.0.0.1 must fail. Needs the right to start a process as
  * another user (root). A connection that gets through, or a probe that cannot run, is not ok.
  */
-export async function probeHostFirewall(
-  runAs: { uid: number; gid: number },
-  timeoutMs = 5000,
-): Promise<GuardResult> {
+export async function probeHostFirewall(runAs: { uid: number; gid: number }, timeoutMs = 5000): Promise<GuardResult> {
   let reached = false;
   const server = net.createServer((s) => {
     reached = true;
@@ -191,7 +187,10 @@ export async function probeHostFirewall(
       return { ok: true };
     return { ok: false, reason: `unexpected probe result ${JSON.stringify(out)}` };
   } catch (e) {
-    return { ok: false, reason: `probe could not run as uid ${runAs.uid}: ${(e as NodeJS.ErrnoException).code ?? 'error'}` };
+    return {
+      ok: false,
+      reason: `probe could not run as uid ${runAs.uid}: ${(e as NodeJS.ErrnoException).code ?? 'error'}`,
+    };
   } finally {
     server.close();
   }

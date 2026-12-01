@@ -7,6 +7,7 @@
 import 'reflect-metadata';
 import { randomBytes, webcrypto } from 'node:crypto';
 import {
+  AuthorityKeyIdentifierExtension,
   BasicConstraintsExtension,
   cryptoProvider,
   ExtendedKeyUsage,
@@ -17,12 +18,11 @@ import {
   PemConverter,
   SubjectAlternativeNameExtension,
   SubjectKeyIdentifierExtension,
-  AuthorityKeyIdentifierExtension,
   X509CertificateGenerator,
 } from '@peculiar/x509';
 import { hostProblem } from './hosts.js';
 
-cryptoProvider.set(webcrypto as unknown as Crypto);
+cryptoProvider.set(webcrypto as unknown as Parameters<typeof cryptoProvider.set>[0]);
 
 /** A CA and one leaf whose SANs are every read host (mirrors, inject hosts) of the run's plan. */
 export interface CaFiles {
@@ -69,7 +69,7 @@ export async function makeSandboxCa(hosts: readonly string[], now: Date = new Da
   const runTag = randomBytes(8).toString('hex');
 
   // The CA key cannot be exported: it lives only in this call.
-  const caKeys = (await webcrypto.subtle.generateKey(EC, false, ['sign', 'verify'])) as CryptoKeyPair;
+  const caKeys = (await webcrypto.subtle.generateKey(EC, false, ['sign', 'verify'])) as webcrypto.CryptoKeyPair;
   const ca = await X509CertificateGenerator.createSelfSigned({
     serialNumber: serial(),
     name: `CN=asf per-sandbox CA ${runTag}`,
@@ -85,7 +85,7 @@ export async function makeSandboxCa(hosts: readonly string[], now: Date = new Da
     ],
   });
 
-  const leafKeys = (await webcrypto.subtle.generateKey(EC, true, ['sign', 'verify'])) as CryptoKeyPair;
+  const leafKeys = (await webcrypto.subtle.generateKey(EC, true, ['sign', 'verify'])) as webcrypto.CryptoKeyPair;
   const leaf = await X509CertificateGenerator.create({
     serialNumber: serial(),
     subject: `CN=${hosts[0]}`,

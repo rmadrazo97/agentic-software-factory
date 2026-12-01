@@ -92,7 +92,8 @@
       "id": "V6-5",
       "name": "Proxy processes",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 237
     },
     {
       "id": "V6-6",

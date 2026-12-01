@@ -4,6 +4,11 @@
 // short counts a try, and after `EVIDENCE_TRIES` the label is `unverified`. The raiser never
 // learns the result. The pure halves are `@asf/raise`'s; this file supplies the sandbox, the
 // forge read and the run log.
+//
+// v0.6 (plan-v0.6 §4, V6-9): the script runs in a fresh microVM whose run proxy allows nothing
+// (`egress: none`: no mirror, no tunnel, no seat listener, no inject rule, no secret). The proxy is
+// started before the sandbox and stopped after it (runtime 1, inv-47); a proxy that exits mid-check
+// destroys the sandbox and the check is cut short. The script gets no proxy variables either.
 import { randomUUID } from 'node:crypto';
 import type { EffectiveConfig, Evidence, EvidenceState, PendingEvidence, Repo, Store } from '@asf/api';
 import {
@@ -16,7 +21,15 @@ import {
   planCommandCheck,
   planQuoteCheck,
 } from '@asf/raise';
-import { type Forge, type Sandbox, type SandboxHandle, STEP_DIRS } from '@asf/seams';
+import {
+  type EgressPlan,
+  type Forge,
+  type ProxyHandle,
+  type Proxy as ProxySeam,
+  type Sandbox,
+  type SandboxHandle,
+  STEP_DIRS,
+} from '@asf/seams';
 import type { AppliedConfig, Publisher, ServiceLogger } from '../context.js';
 
 export interface EvidenceDeps {
@@ -33,6 +46,12 @@ export interface EvidenceDeps {
   >;
   forge: Pick<Forge, 'defaultBranch' | 'readProtected'>;
   sandbox: Sandbox;
+  /**
+   * v0.6: the run proxy the check's microVM gets, with a closed plan. Always set in the service
+   * (`ServiceContext.proxy`); optional only for a test world built before v0.6, where the sandbox
+   * is then created without one (the E2B adapter refuses that: `proxy-required`, a cut-short try).
+   */
+  proxy?: Pick<ProxySeam, 'start' | 'stop' | 'onExit'>;
   publisher: Pick<Publisher, 'checkout'>;
   factory: Pick<AppliedConfig, 'current'>;
   log: ServiceLogger;
@@ -71,6 +90,11 @@ const CODE_FAILURES: Readonly<Record<string, string>> = { 'step.ended': 'failed'
 
 function countsAsFailure(e: { event: string; decision: string }): boolean {
   return Object.hasOwn(CODE_FAILURES, e.event) && CODE_FAILURES[e.event] === e.decision;
+}
+
+/** The evidence re-run's egress: nothing at all (`egress: none`, no seat listener, no injection). */
+export function closedEgressPlan(runId: string): EgressPlan {
+  return { runId, sandbox: { mirrors: [], tunnels: [], open: false, inject: [] }, seat: null };
 }
 
 function appRepo(config: EffectiveConfig, app: string): Repo | null {
@@ -227,29 +251,45 @@ export class EvidenceChecker {
     const raiserAtStart = await this.raiserKilled(p.raisedRunId);
     const head = await d.forge.defaultBranch(repo);
     const tar = await d.publisher.checkout({ repo, commit: head.sha, deny: config.policy.deny });
-    // 3.2: the sandbox is named by the raiser's run and a new ID, with no step row; no proxy, no
-    // route: nothing a run step gets is given to the script.
-    const handle = await d.sandbox.create(p.raisedRunId, this.newId(), {});
+    // 3.2: the sandbox is named by the raiser's run and a new ID, with no step row; no route:
+    // nothing a run step gets is given to the script. v0.6: its proxy allows nothing, and starts
+    // first (a refusal throws: the try is cut short).
+    const proxy: ProxyHandle | null = d.proxy ? await d.proxy.start(closedEgressPlan(p.raisedRunId), {}) : null;
+    const lost = { yes: false, handle: null as SandboxHandle | null };
     try {
-      await d.sandbox.putFiles(handle, tar, STEP_DIRS.worktree);
-      if (await this.shouldStop(p, raiserAtStart)) return CUT_SHORT;
-      const exec = d.sandbox.exec(handle, {
-        argv: plan.argv,
-        env: plan.env,
-        cwdRel: STEP_DIRS.worktree,
-        stdin: plan.stdin,
-        timeoutMs: plan.timeoutMs,
-      });
-      exec.catch(() => undefined);
-      const res = await this.watch(exec, plan.timeoutMs, () => this.shouldStop(p, raiserAtStart));
-      if (res === 'stopped') return CUT_SHORT;
-      if (res === 'backstop') return { result: 'unverified' };
-      // A sandbox destroyed under the check (the reaper) is cut short, not a signal of the script.
-      if (!(await this.stillLive(handle))) return CUT_SHORT;
-      // Output is discarded: neither stdout nor stderr is read, stored or logged.
-      return { result: evaluateCommand({ exitCode: res.exitCode, timedOut: res.timedOut }) };
+      if (proxy && d.proxy) {
+        d.proxy.onExit(proxy, () => {
+          lost.yes = true;
+          if (lost.handle) d.sandbox.destroy(lost.handle).catch(() => undefined);
+        });
+      }
+      const handle = await d.sandbox.create(p.raisedRunId, this.newId(), proxy ? { proxy: proxy.sandbox } : {});
+      lost.handle = handle;
+      try {
+        if (lost.yes) return CUT_SHORT;
+        await d.sandbox.putFiles(handle, tar, STEP_DIRS.worktree);
+        if (await this.shouldStop(p, raiserAtStart)) return CUT_SHORT;
+        const exec = d.sandbox.exec(handle, {
+          argv: plan.argv,
+          env: plan.env,
+          cwdRel: STEP_DIRS.worktree,
+          stdin: plan.stdin,
+          timeoutMs: plan.timeoutMs,
+        });
+        exec.catch(() => undefined);
+        const res = await this.watch(exec, plan.timeoutMs, () => this.shouldStop(p, raiserAtStart));
+        if (res === 'stopped') return CUT_SHORT;
+        if (res === 'backstop') return { result: 'unverified' };
+        // A sandbox destroyed under the check (the reaper, a lost proxy) is cut short, not a signal of the script.
+        if (lost.yes || !(await this.stillLive(handle))) return CUT_SHORT;
+        // Output is discarded: neither stdout nor stderr is read, stored or logged.
+        return { result: evaluateCommand({ exitCode: res.exitCode, timedOut: res.timedOut }) };
+      } finally {
+        await d.sandbox.destroy(handle).catch(() => undefined);
+      }
     } finally {
-      await d.sandbox.destroy(handle).catch(() => undefined);
+      // After the sandbox, never before it (runtime 1).
+      if (proxy && d.proxy) await d.proxy.stop(proxy).catch(() => d.log.error('raise.evidence_proxy_stop_failed', {}));
     }
   }
 

@@ -47,6 +47,20 @@ proxyContract('NodeProxy', async (up) => {
   };
 });
 
+// The same suite with TLS to read hosts ended by a per-run CA (`makeSandboxCa`, as EnvoyRunner
+// does): the client trusts only `ProxyHandle.sandbox.caPem`.
+proxyContract('NodeProxy (ended TLS, per-run CA)', async (up) => {
+  const proxy = new NodeProxy({ ...options(up), endedTls: 'per-run' });
+  return {
+    proxy,
+    readVia: 'ended-tls',
+    crash: async (h) => proxy.crash(h),
+    cleanup: async () => {
+      for (const h of await proxy.list()) await proxy.stop(h);
+    },
+  };
+});
+
 egressContract('FakeSandbox with NodeProxy', async (up) => {
   const sandbox = new FakeSandbox();
   const proxy = new NodeProxy(options(up));

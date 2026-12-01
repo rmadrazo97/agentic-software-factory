@@ -274,7 +274,26 @@ describe('read, write, edit: the worktree only', () => {
 });
 
 describe('no direct host access (structural)', () => {
-  const shipped = ['tools.ts', 'seat-isolation.ts', 'worktree-path.ts', 'harness-host.ts', 'index.ts'];
+  // `runner-call.ts` is the one module that starts a process: the seat runner's channel (ssh in
+  // wiring), with a fixed argv; the tools never reach it (they import only the sandbox seam).
+  const shipped = [
+    'tools.ts',
+    'seat-isolation.ts',
+    'worktree-path.ts',
+    'harness-host.ts',
+    'runner-protocol.ts',
+    'runner-channel.ts',
+    'index.ts',
+  ];
+  it('the tools import no seat-box module but the path rule', () => {
+    const src = readFileSync(join(import.meta.dirname, 'tools.ts'), 'utf8');
+    const local = [...src.matchAll(/from '(\.[^']+)'/g)].map((m) => m[1]);
+    expect(local).toEqual(['./worktree-path.js']);
+  });
+  it('only runner-call.ts starts a process, and it imports nothing else of the host', () => {
+    const src = readFileSync(join(import.meta.dirname, 'runner-call.ts'), 'utf8');
+    expect([...src.matchAll(/from '([^']+)'/g)].map((m) => m[1])).toEqual(['node:child_process']);
+  });
   it.each(shipped)('%s imports nothing that reaches files, processes or the network', (f) => {
     const src = readFileSync(join(import.meta.dirname, f), 'utf8');
     const imports = [...src.matchAll(/from '([^']+)'/g)].map((m) => m[1]);

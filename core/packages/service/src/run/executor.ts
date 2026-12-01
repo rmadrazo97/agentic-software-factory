@@ -29,7 +29,6 @@ import {
   generateRunToken,
   hashRunToken,
   INJECTION_MODE,
-  isolationSatisfies,
   matchAny,
   type Run,
   type StepEnd,
@@ -64,6 +63,8 @@ import {
   type StepExecutor,
   StepPaused,
 } from '../context.js';
+import { egressStartFailure } from '../egress/index.js';
+import { sandboxStartGate } from '../gates/sandbox.js';
 import { lockedPack } from './checks.js';
 import { runnerModelId, runTimeoutMs, stepMaxTurns } from './limits.js';
 import type { LiveEntry, LiveSteps } from './live.js';
@@ -72,6 +73,8 @@ import {
   destroySandbox,
   killHarness,
   ProxyLost,
+  SANDBOX_CHECK_REASON,
+  type SandboxStartCheck,
   SandboxStartRefused,
   type SeatStepTools,
   type StepPlaces,
@@ -300,10 +303,16 @@ export class Executor implements StepExecutor {
         throw new SandboxStartRefused('sandbox-refused', ['harness-host-missing'], 'sandbox');
       if (host.name === 'seat-box' && token && !this.seatTools)
         throw new SandboxStartRefused('sandbox-refused', ['step-tools-missing'], 'sandbox');
-      // 3.6, inv-50: what the adapter delivers is at least the Runner's isolation.
-      const required = config.lane.sandbox?.isolation ?? DEFAULT_EFFECTIVE_SANDBOX.isolation;
-      if (!isolationSatisfies(ctx.sandbox.delivers().isolation, required))
-        throw new SandboxStartRefused('isolation-floor', ['isolation-floor'], 'isolation-unavailable');
+      // 3.6, inv-50, runtime 1 (V6-8's gate): the isolation floor, a closed adapter network, the
+      // lane within its egress ceilings, a configured and wired proxy. For every step, triage and
+      // session reviews included; a run's start checks ran it too, before the run turned `running`.
+      const gate = sandboxStartGate({
+        config,
+        delivered: ctx.sandbox.delivers(),
+        deploy: ctx.config.deploy,
+        proxy: ctx.proxy,
+      });
+      if (!gate.ok) throw refusedAs(gate.check, ruleCodes(gate.rules));
       const plan = this.egressPlan(sbRunId, config, route, await this.repoFacts(i, config));
       stop();
 
@@ -312,9 +321,8 @@ export class Executor implements StepExecutor {
         // inv-54: no secret while injection is off (the plan has no inject rule to need one).
         places.proxy = await ctx.proxy.start(plan, {});
       } catch (err) {
-        if (err instanceof ProxyRefused)
-          throw new SandboxStartRefused('proxy-refused', ruleCodes(err.refusals.map((r) => r.rule)), 'sandbox');
-        if (err instanceof NotWired) throw new SandboxStartRefused('proxy-refused', ['proxy-not-wired'], 'sandbox');
+        if (err instanceof ProxyRefused) throw egressRefused(err.refusals);
+        if (err instanceof NotWired) throw refusedAs('proxy-refused', ['proxy-not-wired']);
         throw err;
       }
       const proxy = places.proxy;
@@ -330,6 +338,8 @@ export class Executor implements StepExecutor {
       } catch (err) {
         if (err instanceof SandboxRefused) {
           const rules = ruleCodes(err.refusals.map((r) => r.rule));
+          // No usable KVM fails the run `isolation-unavailable` (decision 18); export keeps v0.4's
+          // `isolation.unavailable` for a refused `create`.
           const reason = rules.includes('isolation-unavailable') ? 'isolation-unavailable' : 'sandbox';
           throw new SandboxStartRefused('sandbox-refused', rules, reason);
         }
@@ -451,7 +461,7 @@ export class Executor implements StepExecutor {
   /**
    * The run's egress plan (3.3, 3.6): the egress module's gates and builder over the lane's
    * sandbox block and the deployment. A refusal throws: `egress-open-private` fails the run
-   * `preflight`, anything else `proxy-refused`. A plan with an inject rule is refused here too:
+   * `preflight`, anything else `proxy-refused` (`sandbox`). A plan with an inject rule is refused here too:
    * injection is off (`INJECTION_MODE`, inv-54), whatever the module returned.
    */
   private egressPlan(
@@ -472,8 +482,8 @@ export class Executor implements StepExecutor {
     });
     if (Array.isArray(planned)) throw egressRefused(planned);
     if (INJECTION_MODE === 'off' && planned.sandbox.inject.length > 0)
-      throw new SandboxStartRefused('proxy-refused', ['inject-off'], 'sandbox');
-    if (planned.runId !== runId) throw new SandboxStartRefused('proxy-refused', ['bad-run-id'], 'sandbox');
+      throw refusedAs('proxy-refused', ['inject-off']);
+    if (planned.runId !== runId) throw refusedAs('proxy-refused', ['bad-run-id']);
     return planned;
   }
 
@@ -713,13 +723,19 @@ export function trustedResult(parsed: HarnessResult, res: Pick<ExecRes, 'exitCod
   return parsed;
 }
 
-/** An egress module refusal as a start refusal: the `open` gate, else the proxy plan. */
+/** A v0.6 start refusal with its run fail reason. */
+function refusedAs(check: SandboxStartCheck, rules: string[]): SandboxStartRefused {
+  return new SandboxStartRefused(check, rules.length > 0 ? rules : [check], SANDBOX_CHECK_REASON[check]);
+}
+
+/**
+ * An egress module refusal, or `Proxy.start`'s, as a start refusal (V6-8's `egressStartFailure`):
+ * the `open` gate (`egress-open-private`), else `proxy-refused`.
+ */
 function egressRefused(refusals: readonly Refusal[]): SandboxStartRefused {
-  const rules = ruleCodes(refusals.map((r) => r.rule));
-  if (rules.includes('egress-open-private')) return new SandboxStartRefused('egress-open-private', rules, 'preflight');
-  if (rules.includes('isolation-floor'))
-    return new SandboxStartRefused('isolation-floor', rules, 'isolation-unavailable');
-  return new SandboxStartRefused('proxy-refused', rules.length > 0 ? rules : ['proxy-refused'], 'sandbox');
+  const f = egressStartFailure(refusals);
+  const check: SandboxStartCheck = f?.check === 'egress-open-private' ? 'egress-open-private' : 'proxy-refused';
+  return refusedAs(check, ruleCodes(f?.rules ?? []));
 }
 
 function ruleCodes(rules: string[]): string[] {

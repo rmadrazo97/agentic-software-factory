@@ -3,7 +3,7 @@
 // each request with 403 and writes one access-log line per request in the rendered JSON format,
 // to the path the config names. It proves nothing about Envoy's rules; the real binary runs in the
 // CI job (envoy-runner.envoy.test.ts). Flags before Envoy's own:
-//   --fake-exit-after <ms>   exit 3 after <ms> (a crash)
+//   --fake-exit-after <ms>   exit 3 after <ms> (a crash); 0: at once, before any listener
 //   --fake-no-listen         open no listener (a start that never gets ready)
 //   --fake-report <path>     write {env, argv, uid} to <path> at start
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
@@ -21,6 +21,7 @@ const config = JSON.parse(readFileSync(configPath, 'utf8'));
 const report = flag('--fake-report');
 if (report) writeFileSync(report, JSON.stringify({ env: process.env, argv, uid: process.getuid?.() }));
 const exitAfter = flag('--fake-exit-after');
+if (exitAfter === '0') process.exit(3);
 if (exitAfter) setTimeout(() => process.exit(3), Number(exitAfter));
 process.on('SIGTERM', () => process.exit(0));
 

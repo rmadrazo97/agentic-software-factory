@@ -30,12 +30,21 @@ describe('parseAccessLogLine', () => {
     expect(parseAccessLogLine(deny('a:b:c'))).toMatchObject({ host: 'a:b:c', port: 0, denied: true });
     // No route matched: Envoy writes null metadata. Not a denial, not dropped.
     expect(
-      parseAccessLogLine(line({ listener: 'sandbox', authority: 'x', method: null, code: 400, action: null, class: null })),
+      parseAccessLogLine(
+        line({ listener: 'sandbox', authority: 'x', method: null, code: 400, action: null, class: null }),
+      ),
     ).toMatchObject({ denied: false });
   });
 
   it('drops a line with a missing, unknown or extra field or a wrong type, never parsing it loosely', () => {
-    const good = { listener: 'sandbox', authority: 'a.example:443', method: 'CONNECT', code: 403, action: 'deny', class: 'default' };
+    const good = {
+      listener: 'sandbox',
+      authority: 'a.example:443',
+      method: 'CONNECT',
+      code: 403,
+      action: 'deny',
+      class: 'default',
+    };
     const { class: _c, ...missing } = good;
     for (const bad of [
       '',
@@ -95,7 +104,10 @@ describe('DenialReader', () => {
     const huge = `{"listener":"sandbox","authority":"${'x'.repeat(ACCESS_LOG_LINE_MAX)}`;
     await writeFile(path, huge.slice(0, ACCESS_LOG_LINE_MAX + 10));
     await r.read();
-    await appendFile(path, `${huge.slice(ACCESS_LOG_LINE_MAX + 10)}","method":"CONNECT","code":403,"action":"deny","class":"default"}\n`);
+    await appendFile(
+      path,
+      `${huge.slice(ACCESS_LOG_LINE_MAX + 10)}","method":"CONNECT","code":403,"action":"deny","class":"default"}\n`,
+    );
     await appendFile(path, `${deny('c.example:443')}\n`);
     expect(await r.read()).toEqual([{ host: 'c.example', port: 443, count: 1 }]);
     expect(r.dropped).toBe(1);

@@ -101,7 +101,10 @@ describe('EnvoyRunner (stand-in binary)', () => {
     expect(h.sandbox.caPem).not.toMatch(/PRIVATE/);
     // The secret is in its SDS file and nowhere else the runner wrote or returned.
     const secretSds = JSON.parse(await readFile(join(runDir, 'sds/secret-canary.yaml'), 'utf8'));
-    expect(secretSds.resources[0]).toMatchObject({ name: 'canary', generic_secret: { secret: { inline_string: CANARY } } });
+    expect(secretSds.resources[0]).toMatchObject({
+      name: 'canary',
+      generic_secret: { secret: { inline_string: CANARY } },
+    });
     for (const f of ['envoy.json', 'handle.json', 'pid', 'access.log'])
       expect(await readFile(join(runDir, f), 'utf8'), f).not.toContain(CANARY);
     expect(JSON.stringify([h, await r.list(), await r.denials(h)])).not.toContain(CANARY);
@@ -109,7 +112,9 @@ describe('EnvoyRunner (stand-in binary)', () => {
     // Envoy's process: no environment at all, the secret not in its argv.
     const rep = JSON.parse(await readFile(report, 'utf8'));
     expect(Object.keys(rep.env).filter((k) => k !== '__CF_USER_TEXT_ENCODING')).toEqual([]);
-    expect(rep.argv).toEqual(expect.arrayContaining(['--config-path', join(runDir, 'envoy.json'), '--disable-hot-restart']));
+    expect(rep.argv).toEqual(
+      expect.arrayContaining(['--config-path', join(runDir, 'envoy.json'), '--disable-hot-restart']),
+    );
     expect(JSON.stringify(rep.argv)).not.toContain(CANARY);
 
     expect((await r.list('run-a')).map((x) => x.id)).toEqual([h.id]);
@@ -163,7 +168,10 @@ describe('EnvoyRunner (stand-in binary)', () => {
 
   it('refuses to start without the host-firewall guard (default: Envoy needs its own user); checks again later', async () => {
     const noUser = runner({ guard: undefined });
-    await expect(noUser.start(plan('run-e'), {})).rejects.toMatchObject({ name: 'EnvoyRunnerError', code: 'unguarded' });
+    await expect(noUser.start(plan('run-e'), {})).rejects.toMatchObject({
+      name: 'EnvoyRunnerError',
+      code: 'unguarded',
+    });
     const rootUser = runner({ guard: undefined, runAs: { uid: 0, gid: 0 } });
     await expect(rootUser.start(plan('run-e'), {})).rejects.toMatchObject({ code: 'unguarded' });
     let ok = false;
@@ -203,6 +211,14 @@ describe('EnvoyRunner (stand-in binary)', () => {
     expect(calls).toBe(1);
     expect(await exists(join(root, 'runs', h.id))).toBe(false);
     expect(await r.list()).toEqual([]);
+    // Registered after the crash: called at once (the proxy is gone), still once.
+    let late = 0;
+    r.onExit(h, () => {
+      late += 1;
+    });
+    await new Promise((res) => setTimeout(res, 20));
+    expect(late).toBe(1);
+    expect(calls).toBe(1);
     // stop after a crash is a no-op; stop never calls onExit.
     await r.stop(h);
     const k = await r.start(plan('run-h2'), {});

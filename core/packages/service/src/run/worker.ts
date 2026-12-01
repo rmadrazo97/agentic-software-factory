@@ -74,6 +74,9 @@ const GLOBAL_CHECKS: readonly StartCheck[] = [
   'limits-over-ceiling',
   'lane-full',
   'lock',
+  // v0.6: the sandbox gate reads the deployment, the adapter and the lane: the same for every run.
+  'isolation-floor',
+  'proxy-refused',
 ];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -156,7 +159,8 @@ export class Worker {
           break;
         }
         await this.logRefusal(run, checks.check, checks.rules);
-        if (checks.fatal) await failRun(ctx, run.id, 'preflight');
+        // v0.6: an adapter that cannot deliver the run's isolation fails it `isolation-unavailable`.
+        if (checks.fatal) await failRun(ctx, run.id, checks.check === 'isolation-floor' ? 'isolation-unavailable' : 'preflight');
         else refused.push(run);
         if (GLOBAL_CHECKS.includes(checks.check)) break;
       }

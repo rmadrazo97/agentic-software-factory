@@ -42,6 +42,23 @@ export const CONTAINMENT_OF: Readonly<Record<HarnessHost['name'], Containment>> 
   sandbox: 'in-sandbox',
 };
 
+/** The start checks a v0.6 step start can fail beyond v0.1's (V6-8's gates and the proxy). */
+export type SandboxStartCheck = Extract<
+  StartCheck,
+  'sandbox-refused' | 'isolation-floor' | 'egress-open-private' | 'limits-over-ceiling' | 'proxy-refused'
+>;
+
+/** The run's fail reason for each of them: no isolation is `isolation-unavailable` (decision 18). */
+export const SANDBOX_CHECK_REASON: Readonly<
+  Record<SandboxStartCheck, Exclude<RunReason, 'killed' | 'expired' | 'closed'>>
+> = {
+  'sandbox-refused': 'sandbox',
+  'isolation-floor': 'isolation-unavailable',
+  'egress-open-private': 'preflight',
+  'limits-over-ceiling': 'preflight',
+  'proxy-refused': 'sandbox',
+};
+
 /**
  * A v0.6 start check failed (isolation floor, egress gate, proxy, sandbox create). `startCheck`
  * is the `run.start_refused` check and `reason` the run's fail reason. The base class's `check`
@@ -50,7 +67,7 @@ export const CONTAINMENT_OF: Readonly<Record<HarnessHost['name'], Containment>> 
  */
 export class SandboxStartRefused extends StartRefused {
   constructor(
-    readonly startCheck: Extract<StartCheck, 'sandbox-refused' | 'isolation-floor' | 'egress-open-private' | 'proxy-refused'>,
+    readonly startCheck: SandboxStartCheck,
     rules: string[],
     readonly reason: Exclude<RunReason, 'killed' | 'expired' | 'closed'>,
   ) {

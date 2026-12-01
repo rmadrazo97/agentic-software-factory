@@ -45,7 +45,11 @@ describe('hostFirewall (the rule set as data)', () => {
   });
 
   it('orders the rules: replies, resolvers, test allows, then host-local, non-public and IPv6 rejects', () => {
-    const fw = hostFirewall({ uid: 990, resolvers: ['10.0.0.2', '10.0.0.2'], allow: [{ address: '127.0.0.2', port: 443 }] });
+    const fw = hostFirewall({
+      uid: 990,
+      resolvers: ['10.0.0.2', '10.0.0.2'],
+      allow: [{ address: '127.0.0.2', port: 443 }],
+    });
     expect(fw.rules.map((r) => [r.verdict, Object.keys(r.match).join('+')])).toEqual([
       ['accept', 'ctState'],
       ['accept', 'daddr+proto+dport'],
@@ -84,7 +88,9 @@ describe('hostFirewall (the rule set as data)', () => {
 
   it('reads IPv4 nameservers from resolv.conf', () => {
     expect(
-      resolversFromResolvConf('# x\nnameserver 127.0.0.53\nnameserver ::1\nnameserver 8.8.8.8 \nsearch a\nnameserver 127.0.0.53\n'),
+      resolversFromResolvConf(
+        '# x\nnameserver 127.0.0.53\nnameserver ::1\nnameserver 8.8.8.8 \nsearch a\nnameserver 127.0.0.53\n',
+      ),
     ).toEqual(['127.0.0.53', '8.8.8.8']);
   });
 });
@@ -113,7 +119,10 @@ describe.skipIf(!canNetns)('hostFirewall in the kernel (a throwaway network name
     const dir = await mkdtemp(join(tmpdir(), 'asf-fw-'));
     try {
       const rules = join(dir, 'rules.nft');
-      await writeFile(rules, renderNft(hostFirewall({ uid: 65534, resolvers: [], allow: [{ address: '127.0.0.2', port: 18099 }] })));
+      await writeFile(
+        rules,
+        renderNft(hostFirewall({ uid: 65534, resolvers: [], allow: [{ address: '127.0.0.2', port: 18099 }] })),
+      );
       const driver = join(dir, 'driver.ts');
       const fwModule = fileURLToPath(new URL('./host-firewall.ts', import.meta.url));
       await writeFile(

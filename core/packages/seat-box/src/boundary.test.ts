@@ -1,8 +1,8 @@
 // inv-48 and inv-51 for the seat box: a process in the microVM cannot reach the seat listener
 // and cannot read the login, and nothing this package sends the microVM carries either.
 //
-// The whole topology is built through seams: the seat box is a FakeSandbox holding a canary
-// login and the harness folder; the microVM is another FakeSandbox; one run's Envoy is two
+// The topology: the seat box is the real `vm/asf-seat-runner` (its `user` mode, run directly) with
+// a canary login beside its step folders; the microVM is a FakeSandbox; one run's Envoy is two
 // listeners. Two groups:
 //
 // - **What we send**, run on every machine: the microVM gets the sandbox listener only, never
@@ -15,13 +15,13 @@
 //   port. Positive controls prove the probes could have succeeded: the microVM does reach its
 //   sandbox listener, and the seat box does reach the seat listener and read the login.
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { generateRunToken, type Sandbox, type SandboxHandle, STEP_DIRS, tarFromFiles } from '@asf/seams';
 import { FakeSandbox } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createSeatBox, type SeatBox } from './index.js';
+import { createSeatBox, directSeatChannel, type SeatBox } from './index.js';
 import {
   PROBE_SOURCE,
   SANDBOX_LISTENER_HELLO,
@@ -33,6 +33,7 @@ import { NamespacedSandbox, namespacesUsable } from './testing/namespaced-sandbo
 import { RecordingSandbox } from './testing/recording-sandbox.js';
 
 const NODE = process.execPath;
+const RUNNER = join(import.meta.dirname, '..', 'vm', 'asf-seat-runner');
 const PATH = '/usr/local/bin:/usr/bin:/bin';
 const LOGIN_REL = '.claude/.credentials.json';
 
@@ -63,8 +64,6 @@ function suite(mode: Mode): void {
     let listeners: TwoListeners;
     let seatRoot: string;
     let loginPath: string;
-    let seatSteps: FakeSandbox;
-    let seatRec: RecordingSandbox;
     let vmFake: FakeSandbox;
     let vmRec: RecordingSandbox;
     let nsSandbox: NamespacedSandbox | null = null;
@@ -94,8 +93,12 @@ function suite(mode: Mode): void {
       mkdirSync(join(seatRoot, 'bin'));
       writeFileSync(bin, seatClaudeSource());
       chmodSync(bin, 0o755);
-      seatSteps = new FakeSandbox({ root: join(seatRoot, 'steps') });
-      seatRec = new RecordingSandbox(seatSteps);
+      const conf = join(seatRoot, 'seat-runner.conf');
+      writeFileSync(conf, `base=${join(seatRoot, 'steps')}\nharness_bin=${bin}\n`);
+      const seatRunner = directSeatChannel({
+        runnerPath: RUNNER,
+        env: { ASF_SEAT_RUNNER_MODE: 'user', ASF_SEAT_RUNNER_CONF: conf },
+      });
 
       vmFake = new FakeSandbox({ delivers: { isolation: 'vm', egress: 'package-mirrors' } });
       let vm: Sandbox = vmFake;
@@ -110,7 +113,7 @@ function suite(mode: Mode): void {
         vm = nsSandbox;
       }
       vmRec = new RecordingSandbox(vm);
-      box = createSeatBox({ microVm: vmRec, seatBox: seatRec, seat: listeners.seat, harnessBinary: bin });
+      box = createSeatBox({ microVm: vmRec, seatRunner, seat: listeners.seat, harnessBinary: bin });
 
       const sandboxUrl = `http://${listeners.sandbox.host}:${listeners.sandbox.port}`;
       handle = await box.sandbox.create('run-1', 'step-1', { proxy: { url: sandboxUrl, caPem: 'CA' } });
@@ -133,7 +136,6 @@ function suite(mode: Mode): void {
       await box?.host.kill('run-1', 'step-1');
       await nsSandbox?.stop();
       await vmFake?.cleanup();
-      await seatSteps?.cleanup();
       await listeners?.close();
       if (seatRoot) rmSync(seatRoot, { recursive: true, force: true });
     });
@@ -198,10 +200,10 @@ function suite(mode: Mode): void {
         expect(sent).not.toContain(runToken);
         expect(sent).not.toContain(canary);
         expect(vmRec.log.puts.every((p) => p.destRel === STEP_DIRS.worktree)).toBe(true);
-        // The seat box did get the harness folder, with the token: that is where it belongs.
-        expect(seatRec.log.puts.map((p) => p.destRel)).toEqual([STEP_DIRS.harness]);
-        expect(seatRec.text()).toContain(runToken);
-        expect(seatRec.log.execs.every((e) => e.req.env.HTTPS_PROXY?.endsWith(`:${listeners.seat.port}`))).toBe(true);
+        // The seat box did get the harness folder, with the token: that is where it belongs (the
+        // positive control above reached the seat listener through the host's proxy variables).
+        const mcp = join(seatRoot, 'steps', 'run-1', 'step-1', STEP_DIRS.harness, 'mcp.json');
+        expect(readFileSync(mcp, 'utf8')).toContain(runToken);
       });
     });
 

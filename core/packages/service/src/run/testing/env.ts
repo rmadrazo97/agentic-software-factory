@@ -28,7 +28,9 @@ import {
 } from '@asf/api';
 import { corePack } from '@asf/pack-core';
 import { noopTelemetry, readTar, type TarEntry, tarFromEntries } from '@asf/seams';
-import { FakeClock, FakeForge, FakeHarness, FakeSandbox, fakeRepo, fakeSeatRoute } from '@asf/seams/fakes';
+import type { DeployConfig } from '@asf/api';
+import type { HarnessHost } from '@asf/seams';
+import { FakeClock, FakeForge, FakeHarness, FakeProxy, FakeSandbox, fakeRepo, fakeSeatRoute } from '@asf/seams/fakes';
 import { migrate, openStore } from '@asf/store';
 import pg from 'pg';
 import type {
@@ -55,10 +57,12 @@ import {
   notWiredFullLineParts,
   notWiredObservationParts,
   notWiredRaiseParts,
-  notWiredSandboxParts,
   PackRefused,
 } from '../../context.js';
+import { createEgress } from '../../egress/index.js';
+import { createReaper } from '../../reaper/index.js';
 import { basicHealth, createRunModule, type RunModule, type RunModuleOptions } from '../index.js';
+import { ColocatedSeatHost, RecordingStepTools } from './seat-host.js';
 
 const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
@@ -119,6 +123,19 @@ export const PIN = '2.1.332'; // FakeHarness's default `--version`
 export const MODEL_ID = 'claude-model-mid';
 export const SHA_C = 'c'.repeat(40);
 export const DAY = 24 * 60 * 60 * 1000;
+
+/** v0.6: a deployment with an E2B adapter and a proxy (paths and pins only; nothing is reached). */
+export const DEPLOY: DeployConfig = {
+  sandbox: {
+    adapter: 'e2b',
+    e2bUrl: 'http://127.0.0.1:1',
+    templateId: 'asf-template',
+    templateDigest: `sha256:${'1'.repeat(64)}`,
+    maxConcurrent: 1,
+    mirrors: ['registry.npmjs.org'],
+  },
+  proxy: { envoyBin: '/nonexistent/envoy', envoyDigest: `sha256:${'2'.repeat(64)}`, listenHost: '127.0.0.1', seatPort: 7470 },
+};
 
 export const BRIEF: DraftBrief = {
   route: 'direct',
@@ -403,6 +420,10 @@ export interface World {
   sandbox: FakeSandbox;
   sandboxRoot: string;
   harness: FakeHarness;
+  /** v0.6: the run proxy, the harness host and candidate A's tool binding. */
+  proxy: FakeProxy;
+  seatHost: HarnessHost;
+  stepTools: RecordingStepTools;
   publisher: StubPublisher;
   gates: StubGates;
   packSource: StubPackSource;
@@ -418,7 +439,13 @@ export interface World {
 
 export async function makeWorld(
   tag: string,
-  o: { config?: Partial<ServiceConfig>; module?: RunModuleOptions; mcpUrl?: string } = {},
+  o: {
+    config?: Partial<ServiceConfig>;
+    module?: RunModuleOptions;
+    mcpUrl?: string;
+    /** v0.6: the `seat-box` host; default `ColocatedSeatHost` over the world's sandbox. */
+    seatHost?: (sandbox: FakeSandbox) => HarnessHost;
+  } = {},
 ): Promise<World> {
   const db = await freshDatabase(tag);
   const forge = new FakeForge();
@@ -427,6 +454,9 @@ export async function makeWorld(
   const sandboxRoot = await realpath(await mkdtemp(join(tmpdir(), 'asf-wp12-sb-')));
   const sandbox = new FakeSandbox({ root: sandboxRoot });
   const harness = new FakeHarness();
+  const proxy = new FakeProxy();
+  const seatHost = o.seatHost ? o.seatHost(sandbox) : new ColocatedSeatHost(sandbox);
+  const stepTools = new RecordingStepTools();
   const applied = new StubApplied(effectiveConfig(repo));
   const publisher = new StubPublisher(() => db.store);
   const gates = new StubGates();
@@ -449,6 +479,7 @@ export async function makeWorld(
     apiTokenPath: '/nonexistent/token',
     workerId: 'worker-1',
     environment: 'local',
+    deploy: DEPLOY,
     ...o.config,
   };
   const mcpUrl = o.mcpUrl ?? `http://127.0.0.1:${config.ports.mcp}/mcp`;
@@ -458,9 +489,30 @@ export async function makeWorld(
       if (!ctx) throw new Error('ctx not built');
       return ctx;
     },
-    executor: { backstopGraceMs: 3000 },
     control: { killWaitMs: 15_000 },
     ...o.module,
+    executor: { backstopGraceMs: 3000, seatTools: stepTools, ...o.module?.executor },
+  });
+  const live = () => {
+    if (!ctx) throw new Error('ctx not built');
+    return ctx;
+  };
+  const egress = createEgress({
+    get proxy() {
+      return live().proxy;
+    },
+    get store() {
+      return live().store;
+    },
+    get mask() {
+      return live().mask;
+    },
+    get log() {
+      return live().log;
+    },
+    get config() {
+      return live().config;
+    },
   });
   ctx = {
     config,
@@ -500,8 +552,11 @@ export async function makeWorld(
     ...notWiredObservationParts(),
     // v0.5: the raise part is V5-6's; a placeholder that admits nothing until it is wired.
     ...notWiredRaiseParts(),
-    // v0.6: the sandbox parts are V6-8's, V6-9's and V6-11's; placeholders until they are wired.
-    ...notWiredSandboxParts(),
+    // v0.6: the run proxy, the seat-box host, V6-8's egress module and the reaper.
+    proxy,
+    harnessHosts: { 'seat-box': seatHost },
+    egress,
+    reaper: createReaper(live),
     packSource,
     parked: run.parked,
     controlPublisher,
@@ -519,6 +574,9 @@ export async function makeWorld(
     sandbox,
     sandboxRoot,
     harness,
+    proxy,
+    seatHost,
+    stepTools,
     publisher,
     gates,
     packSource,
@@ -532,6 +590,7 @@ export async function makeWorld(
     async close() {
       await run.worker.whenIdle().catch(() => undefined);
       await sandbox.cleanup().catch(() => undefined);
+      await proxy.cleanup().catch(() => undefined);
       harness.cleanup();
       await forge.cleanup().catch(() => undefined);
       await db.drop();

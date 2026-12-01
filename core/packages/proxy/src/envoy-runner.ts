@@ -59,8 +59,16 @@ export interface EnvoyRunnerOptions {
   readyTimeoutMs?: number;
   /** How long `stop` waits after SIGTERM before SIGKILL. Default 5 s. */
   stopTimeoutMs?: number;
-  /** Test hook: the command that runs the binary (a fake Envoy under `node`). Default: the binary itself. */
-  launch?: (bin: string, args: string[]) => { command: string; args: string[] };
+  /**
+   * Test hook: the command that runs the binary (a stand-in under `node`; the real one inside a
+   * fixture's mount namespace). Default: the binary itself. With `switchesUser`, the command itself
+   * drops to `runAs` (it must first do something as this process's user), so it is spawned as-is.
+   */
+  launch?: (
+    bin: string,
+    args: string[],
+    runAs: { uid: number; gid: number } | null,
+  ) => { command: string; args: string[]; switchesUser?: boolean };
 }
 
 export type EnvoyRunnerErrorCode = 'unguarded' | 'digest-mismatch' | 'start-failed';
@@ -82,14 +90,15 @@ interface Live {
   child: ChildProcess;
   exited: Promise<void>;
   stopping: boolean;
+  exitHandled: boolean;
   exitCbs: (() => void)[];
   reader: DenialReader;
 }
 
 const ID_RE = /^envoy-[A-Za-z0-9._-]{1,80}-[0-9a-f]{8}$/;
 const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
-/** Denial counts kept after `stop`, for a `collect` that runs late. */
-const FINAL_DENIALS_KEPT = 64;
+/** Runs remembered after they end (denial counts for a late `collect`; a late `onExit`). */
+const KEPT_AFTER_EXIT = 64;
 
 export class EnvoyRunner implements ProxySeam {
   readonly adapter = 'envoy';
@@ -97,6 +106,7 @@ export class EnvoyRunner implements ProxySeam {
   /** Run folders being set up by this process: `list` must not take them for leftovers. */
   private readonly starting = new Set<string>();
   private readonly finalDenials = new Map<string, ProxyDenial[]>();
+  private readonly crashed = new Map<string, Live>();
   private guardResult: Promise<GuardResult> | null = null;
   private digestKey: string | null = null;
 
@@ -110,7 +120,10 @@ export class EnvoyRunner implements ProxySeam {
     plan.sandbox.inject.forEach((r, i) => {
       const s = secrets[r.secretRef];
       if (typeof s !== 'string' || s.length === 0 || /[\r\n\0]/.test(s))
-        problems.push({ rule: EGRESS_PLAN_RULES.missingSecret, message: `inject[${i}]: no usable secret for its secretRef` });
+        problems.push({
+          rule: EGRESS_PLAN_RULES.missingSecret,
+          message: `inject[${i}]: no usable secret for its secretRef`,
+        });
     });
     if (problems.length > 0) throw new ProxyRefused(problems);
 
@@ -183,7 +196,11 @@ export class EnvoyRunner implements ProxySeam {
   }
 
   onExit(h: ProxyHandle, cb: () => void): void {
-    this.live.get(h.id)?.exitCbs.push(cb);
+    const l = this.live.get(h.id) ?? this.crashed.get(h.id);
+    if (!l) return;
+    // Registered after the crash was handled: the proxy is already gone, so say so now.
+    if (l.exitHandled) queueMicrotask(cb);
+    else l.exitCbs.push(cb);
   }
 
   async denials(h: ProxyHandle): Promise<ProxyDenial[]> {
@@ -228,7 +245,9 @@ export class EnvoyRunner implements ProxySeam {
   ): Promise<ProxyHandle> {
     const files = envoyRunFiles(runDir);
     const host = this.opts.listenHost;
-    const sandboxPort = await freePort(host);
+    // Never the seat port, even while no seat listener holds it: the sandbox reaches only its own (inv-48).
+    let sandboxPort = await freePort(host);
+    while (sandboxPort === this.opts.seatPort) sandboxPort = await freePort(host);
     const seatPort = plan.seat ? this.opts.seatPort || (await freePort(host)) : null;
 
     // The per-sandbox CA, only when a read host needs TLS ended.
@@ -283,12 +302,12 @@ export class EnvoyRunner implements ProxySeam {
       '--log-level',
       'warn',
     ];
-    const cmd = this.opts.launch?.(this.opts.envoyBin, args) ?? { command: this.opts.envoyBin, args };
+    const cmd = this.opts.launch?.(this.opts.envoyBin, args, runAs) ?? { command: this.opts.envoyBin, args };
     const child = spawn(cmd.command, cmd.args, {
       cwd: runDir,
       env: {},
       stdio: ['ignore', 'ignore', 'pipe'],
-      ...(runAs ? { uid: runAs.uid, gid: runAs.gid } : {}),
+      ...(runAs && !cmd.switchesUser ? { uid: runAs.uid, gid: runAs.gid } : {}),
     });
     let stderr = '';
     child.stderr?.on('data', (d: Buffer) => {
@@ -304,6 +323,7 @@ export class EnvoyRunner implements ProxySeam {
       child,
       exited,
       stopping: false,
+      exitHandled: false,
       exitCbs: [],
       reader: new DenialReader({ path: files.accessLog }),
     };
@@ -314,12 +334,14 @@ export class EnvoyRunner implements ProxySeam {
       exited,
       this.opts.readyTimeoutMs ?? 15_000,
     );
-    if (ready !== 'ready') {
+    // Exited right after its listeners answered: as good as not started.
+    const outcome = ready === 'ready' && (child.exitCode !== null || child.signalCode !== null) ? 'exited' : ready;
+    if (outcome !== 'ready') {
       await terminate(child, exited, 2000);
       const detail = redact(stderr, Object.values(secrets)).trim().split('\n').slice(-3).join(' | ');
       throw new EnvoyRunnerError(
         'start-failed',
-        `${ready === 'exited' ? `envoy exited (${child.exitCode ?? child.signalCode})` : 'listeners not ready in time'}${detail ? `: ${detail}` : ''}`,
+        `${outcome === 'exited' ? `envoy exited (${child.exitCode ?? child.signalCode})` : 'listeners not ready in time'}${detail ? `: ${detail}` : ''}`,
       );
     }
     await writeFile(join(runDir, 'pid'), `${child.pid}\n`, { mode: 0o600 });
@@ -329,8 +351,11 @@ export class EnvoyRunner implements ProxySeam {
       if (l.stopping) return;
       // An exit nobody asked for: proxy loss (inv-47). Callbacks run once; the folder goes.
       this.live.delete(id);
+      this.crashed.set(id, l);
+      trim(this.crashed, KEPT_AFTER_EXIT);
       this.keepFinal(id, await l.reader.read().catch(() => []));
       await rm(runDir, { recursive: true, force: true }).catch(() => {});
+      l.exitHandled = true;
       for (const cb of l.exitCbs.splice(0)) {
         try {
           cb();
@@ -342,11 +367,7 @@ export class EnvoyRunner implements ProxySeam {
 
   private keepFinal(id: string, d: ProxyDenial[]): void {
     this.finalDenials.set(id, d);
-    while (this.finalDenials.size > FINAL_DENIALS_KEPT) {
-      const first = this.finalDenials.keys().next().value;
-      if (first === undefined) break;
-      this.finalDenials.delete(first);
-    }
+    trim(this.finalDenials, KEPT_AFTER_EXIT);
   }
 
   /** The pid of a live Envoy serving this run folder's config, or null. */
@@ -494,6 +515,14 @@ async function killPid(pid: number, graceMs: number): Promise<void> {
     try {
       process.kill(pid, 'SIGKILL');
     } catch {}
+  }
+}
+
+function trim<V>(m: Map<string, V>, max: number): void {
+  while (m.size > max) {
+    const first = m.keys().next().value;
+    if (first === undefined) return;
+    m.delete(first);
   }
 }
 
