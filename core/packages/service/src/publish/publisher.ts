@@ -137,7 +137,6 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
    */
   async function openPr(
     ids: { runId: string; stepId: string; workItemId: string },
-    workItemId: string,
     repo: Repo,
     i: { branch: string; title: string; body: string; commit: string },
     changedPaths: string[],
@@ -155,7 +154,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
     await deps.store.appendLog({
       event: 'publish.done',
       data: { commit: i.commit, changedPaths: changedPaths.length, prNumber },
-      workItemId,
+      workItemId: ids.workItemId,
       runId: ids.runId,
       stepId: ids.stepId,
       decision: 'ok',
@@ -230,7 +229,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           // pushed head with no pull request: a redone step that adds nothing opens it now,
           // pushing nothing, so the pushed work is not lost (§3.3).
           if (run.headSha !== null && run.prNumber === null) {
-            return await openPr(ids, run.workItemId, repo, pr(run.headSha, 0), [], extras.signal);
+            return await openPr(ids, repo, pr(run.headSha, 0), [], extras.signal);
           }
           deps.log?.info('publish.unchanged', { runId, stepId });
           return { kind: 'unchanged' };
@@ -260,7 +259,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
         }
         await deps.store.updateRun(runId, { headSha: commit });
         await deps.store.setStepCommit(stepId, commit);
-        return await openPr(ids, run.workItemId, repo, pr(commit, changed), exp.changedPaths, extras.signal);
+        return await openPr(ids, repo, pr(commit, changed), exp.changedPaths, extras.signal);
       } finally {
         reader.close();
         await scratch.cleanup();

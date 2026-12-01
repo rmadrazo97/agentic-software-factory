@@ -15,7 +15,9 @@ import {
   type DraftBrief,
   type EffectiveConfig,
   type HttpActionName,
+  type LockedPack,
   mask,
+  type OnboardReport,
   matchAny,
   ownerActor,
   type Repo,
@@ -32,18 +34,20 @@ import pg from 'pg';
 import type {
   ActionHandler,
   AppliedConfig,
+  ControlPublisher,
   Caller,
   CiCheckResult,
   Gates,
   Http,
   PublishExtras,
   Publisher,
+  PackSource,
   PublishResult,
   ServiceConfig,
   ServiceContext,
   ServiceLogger,
 } from '../../context.js';
-import { type Handover, type HandoverStart, NotWired, notWiredFullLineParts } from '../../context.js';
+import { type Handover, type HandoverStart, NotWired, notWiredFullLineParts, PackRefused } from '../../context.js';
 import { basicHealth, createRunModule, type RunModule, type RunModuleOptions } from '../index.js';
 
 const baseUrl = process.env.DATABASE_URL;
@@ -116,13 +120,25 @@ export const BRIEF: DraftBrief = {
 
 export const APP_FILES: Record<string, string> = {
   'README.md': '# app\n',
+  // v0.3 §3.4 step 6: an app is live only with `AGENTS.md` at its protected head.
+  'AGENTS.md': '# Agents\n',
   'src/a.ts': 'export const a = 1;\n',
   '.claude/settings.json': '{"permissions":{}}\n',
+};
+
+/** The applied config's locked core pack (v0.3 §3.5); `StubPackSource` serves it. */
+export const LOCK: LockedPack = {
+  alias: 'core',
+  git: 'https://github.com/asf-packs/core',
+  ref: 'v0.3.0',
+  commit: 'f'.repeat(40),
+  contentHash: `sha256:${'a'.repeat(64)}`,
 };
 
 export function effectiveConfig(repo: Repo, over: Partial<EffectiveConfig['runner']> = {}): EffectiveConfig {
   return {
     commit: SHA_C,
+    pack: LOCK,
     runner: {
       harness: { type: 'claude-code', version: PIN },
       model: 'tier/coding-mid',
@@ -253,6 +269,63 @@ export class StubGates implements Gates {
 }
 
 /**
+ * V3-13 stand-in for `PackSource`: the fixture pack, stamped with the lock it was asked for, or
+ * `next` (a refusal to throw, or a pack stamped with another commit).
+ */
+export class StubPackSource implements PackSource {
+  next: PackRefused | Error | 'wrong-commit' | null = null;
+  readonly loads: LockedPack[] = [];
+  /** Kit text per kind, so a test can see which pack a step ran with. */
+  marker = 'LOCKED-PACK-MARKER';
+  async load(l: LockedPack) {
+    this.loads.push(l);
+    if (this.next instanceof Error) throw this.next;
+    const commit = this.next === 'wrong-commit' ? '0'.repeat(40) : l.commit;
+    const kitText = Object.fromEntries(
+      Object.entries(corePack.kitText).map(([k, v]) => [k, `${v}\n${this.marker}`]),
+    ) as typeof corePack.kitText;
+    return {
+      ...corePack,
+      kitText,
+      onboardScripts: [
+        { pathRel: 'detect', content: '#!/bin/sh\necho detect\n' },
+        { pathRel: 'level', content: '#!/bin/sh\necho 1\n' },
+      ],
+      source: { commit, contentHash: l.contentHash },
+    };
+  }
+}
+
+/** V3-14 stand-in for `ControlPublisher`: records each call; `next` scripts a throw. */
+export class StubControlPublisher implements ControlPublisher {
+  readonly calls: { runId: string; report: OnboardReport; at: number }[] = [];
+  next: Error | null = null;
+  private seq = 0;
+  async publishOnboarding(runId: string, report: OnboardReport) {
+    this.calls.push({ runId, report, at: (this.seq += 1) });
+    if (this.next) throw this.next;
+    return {
+      pr: {
+        number: 90 + this.calls.length,
+        title: 'onboarding',
+        headRef: `factory/control-${runId}`,
+        headSha: 'b'.repeat(40),
+        baseSha: 'c'.repeat(40),
+        state: 'open' as const,
+        draft: false,
+        authorId: 1,
+        files: [],
+        additions: 0,
+        deletions: 0,
+        mergeable: null,
+      },
+    };
+  }
+}
+
+export { PackRefused };
+
+/**
  * V2-4 stand-in for `Handover`: by default the v0.1 start (the default-branch head, `base`).
  * `next` scripts one answer: a session head, or an error to throw (`HandoverRefused`, any other).
  */
@@ -300,6 +373,8 @@ export interface World {
   harness: FakeHarness;
   publisher: StubPublisher;
   gates: StubGates;
+  packSource: StubPackSource;
+  controlPublisher: StubControlPublisher;
   handover: StubHandover;
   applied: StubApplied;
   clock: FakeClock;
@@ -324,6 +399,8 @@ export async function makeWorld(
   const publisher = new StubPublisher(() => db.store);
   const gates = new StubGates();
   const handover = new StubHandover(forge, repo);
+  const packSource = new StubPackSource();
+  const controlPublisher = new StubControlPublisher();
   const clock = new FakeClock(new Date());
   const log = new RecordingLog();
   const hostEnv: Record<string, string | undefined> = {};
@@ -384,8 +461,12 @@ export async function makeWorld(
     handover,
     sessionLane: { snapshot: () => Promise.reject(new NotWired('sessionLane')) },
     reviewer: { reviewHead: () => Promise.reject(new NotWired('reviewer')) },
-    // V3-0 placeholder (wave A): V3-10 replaces it with what the run module uses (`parked`, …).
+    // v0.3: the parts the run module uses are its own (`parked`) or stand-ins (V3-13, V3-14);
+    // the rest fail if touched.
     ...notWiredFullLineParts(),
+    packSource,
+    parked: run.parked,
+    controlPublisher,
   };
   const http = new RecordingHttp();
   run.module.register(ctx, http);
@@ -402,6 +483,8 @@ export async function makeWorld(
     harness,
     publisher,
     gates,
+    packSource,
+    controlPublisher,
     handover,
     applied,
     clock,

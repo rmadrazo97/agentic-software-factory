@@ -43,6 +43,8 @@ export const INSTALL_RULES = {
   fetch: 'install.fetch',
   /** `factory.yaml` has no usable `packs.core`. */
   packs: 'install.packs',
+  /** The pack's tree cannot be hashed (a link, a submodule, an unsafe path): nothing is locked. */
+  tree: 'install.pack-tree',
 } as const;
 
 export interface InstallOptions {
@@ -210,13 +212,30 @@ async function fetchPack(deps: CliDeps, pack: DeclaredPack): Promise<Fetched> {
   }
 }
 
+/** The spec's tree hash; a tree it refuses (e.g. a symbolic link in the pack) refuses install. */
+function hashOf(s: SpecLock, pack: DeclaredPack, fetched: Fetched): string {
+  try {
+    return s.treeHash(fetched.entries);
+  } catch (e) {
+    throw new Refused([
+      problem(
+        INSTALL_RULES.tree,
+        FACTORY_YAML,
+        pack.line,
+        `the tree of ${pack.ref} (${fetched.commit}) cannot be locked: ${e instanceof Error ? e.message : 'refused'}`,
+        'a pack holds regular files only: fix the pack, tag it again, then repeat',
+      ),
+    ]);
+  }
+}
+
 function lockOf(pack: DeclaredPack, fetched: Fetched, s: SpecLock): FactoryLock {
   const core: LockedPack = {
     alias: 'core',
     git: pack.git,
     ref: pack.ref,
     commit: fetched.commit,
-    contentHash: s.treeHash(fetched.entries),
+    contentHash: hashOf(s, pack, fetched),
   };
   return { lockVersion: 1, packs: { core } };
 }
@@ -290,7 +309,7 @@ async function frozen(deps: CliDeps, s: SpecLock, root: string, pack: DeclaredPa
       ),
     ]);
   }
-  const hash = s.treeHash(fetched.entries);
+  const hash = hashOf(s, pack, fetched);
   if (hash !== locked.contentHash) {
     throw new Refused([
       problem(

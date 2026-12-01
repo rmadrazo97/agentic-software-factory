@@ -277,4 +277,16 @@ describe.skipIf(!realSpecBuilt())('factory install with the real @asf/spec', () 
     expect(await t.run('install', '--frozen')).toBe(1);
     expect(t.stdout()).toContain(INSTALL_RULES.tampered);
   });
+
+  it('a pack holding a symbolic link cannot be locked (the spec hashes regular files only)', async () => {
+    await setup(spec);
+    execFileSync('ln', ['-s', '/etc/passwd', join(packDir, 'skills/spec/link')]);
+    git(packDir, 'add', '.');
+    git(packDir, 'commit', '-qm', 'link');
+    git(packDir, 'tag', '-a', 'v0.3.1', '-m', 'v0.3.1');
+    await writeFactoryYaml(PACK_URL, 'v0.3.1');
+    expect(await t.run('install', '--update')).toBe(1);
+    expect(t.stdout()).toContain(INSTALL_RULES.tree);
+    await expect(access(lockPath())).rejects.toThrow();
+  });
 });

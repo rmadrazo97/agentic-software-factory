@@ -30,6 +30,17 @@ cd "$root"
 [[ -f $state/detect.txt ]] || die "run detect first"
 [[ -f $state/secrets.txt ]] || die "run secret-scan first"
 
+# A digest of every AGENTS.md in the checkout (paths and contents), so `level` can tell that none
+# changed after the scan. Same function in `secret-scan` and `level`.
+agents_md_digest() {
+  git ls-files -z --cached --others --exclude-standard -- AGENTS.md '*/AGENTS.md' | sort -z |
+    while IFS= read -r -d '' p; do
+      [[ -f $p ]] || continue
+      printf '%s\0' "$p"
+      sha256sum <"$p"
+    done | sha256sum | cut -d' ' -f1
+}
+
 agents=()
 unsafe_agents=0
 while IFS= read -r -d '' p; do
@@ -37,9 +48,8 @@ while IFS= read -r -d '' p; do
   if [[ $p =~ ^[A-Za-z0-9._/-]+$ ]]; then agents+=("$p"); else unsafe_agents=$((unsafe_agents + 1)); fi
 done < <(git ls-files -z --cached --others --exclude-standard -- AGENTS.md '*/AGENTS.md')
 
-for p in "${agents[@]}"; do
-  [[ $p -nt $state/secrets.txt ]] && die "$p changed after the secret scan; run secret-scan again"
-done
+[[ $(agents_md_digest) == $(awk -F'\t' '$1 == "agents-md" { print $2; exit }' "$state/secrets.txt") ]] ||
+  die "an AGENTS.md file changed after the secret scan; run secret-scan again"
 
 field() { # file key -> the value after the first tab of the first line starting with key
   awk -F'\t' -v k="$1" '$1 == k { print $2; exit }' "$2"
@@ -104,7 +114,7 @@ fi
 
 # 4. AGENTS.md at the root, within the line cap for all of them together (onboarding §1).
 lines=0
-for p in "${agents[@]}"; do lines=$((lines + $(wc -l <"$p"))); done
+for p in "${agents[@]}"; do lines=$((lines + $(awk 'END { print NR }' "$p"))); done
 check "$([[ -f AGENTS.md ]] && echo true || echo false)" agents-md "There is no AGENTS.md at the repository root."
 check "$([[ $lines -le $AGENTS_MD_LINES_MAX ]] && echo true || echo false)" agents-md-lines \
   "The AGENTS.md files hold $lines lines together; at most $AGENTS_MD_LINES_MAX."
