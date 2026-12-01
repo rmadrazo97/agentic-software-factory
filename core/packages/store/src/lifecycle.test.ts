@@ -60,11 +60,12 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
     if (step) await s.finishStep(step.id, { ...STEP_OK, state: 'killed' }, 'service');
   }
 
-  it('creates an item with a key, its request text and an item.created row', async () => {
+  it("records a door's item with its key, tracker ID and requester, no text, and an item.created row", async () => {
     const item = await createItem(s);
-    expect(item.key).toMatch(/^ASF-[1-9][0-9]*$/);
+    expect(item.key).toMatch(/^GH-[1-9][0-9]*$/);
     expect(item.state).toBe('created');
-    expect(await s.getText(item.requestTextId ?? '')).toBe('please add a health endpoint');
+    expect(item).toMatchObject({ requesterId: OWNER, trackerId: expect.any(String) });
+    expect(item).not.toHaveProperty('requestTextId');
     expect(await s.getWorkItemByKey(item.key)).toEqual(item);
     const log = await s.listLog({ workItemId: item.id });
     expect(log).toHaveLength(1);
@@ -72,7 +73,7 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
       event: 'item.created',
       decision: 'ok',
       actor: ACTOR,
-      data: { key: item.key, app: 'my-app', requesterId: OWNER },
+      data: { key: item.key, app: 'my-app', requesterId: item.requester },
     });
   });
 

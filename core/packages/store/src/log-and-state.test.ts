@@ -196,16 +196,6 @@ describe.skipIf(!baseUrl)('run log and state', () => {
       expect(await s.deleteExpiredTexts(new Date())).toBeGreaterThanOrEqual(1);
       expect(await s.getText(live)).toBe('all good');
     });
-
-    it("clears an item's request text reference when the text expires", async () => {
-      const item = await createItem(s);
-      await withAdmin(db.url, (c) =>
-        c.query(`UPDATE run_text SET expires_at = now() - interval '1 second' WHERE id = $1`, [item.requestTextId]),
-      );
-      await s.deleteExpiredTexts(new Date());
-      const after = await s.getWorkItem(item.id);
-      expect(after?.requestTextId).toBeNull();
-    });
   });
 
   describe('CI credential check cache', () => {

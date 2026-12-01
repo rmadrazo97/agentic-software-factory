@@ -399,24 +399,22 @@ describe.skipIf(!baseUrl)('v0.3 store queries', () => {
       acceptance: ['AGENTS.md is at the protected head'],
       questions: [],
     });
-    const onboard = (app: string, body = brief(app), repoUrl = `https://github.com/octo-owner/${app}`) =>
+    const onboard = (app: string, body = brief(app), repo = { owner: 'octo-owner', name: app }) =>
       s.createOnboardItem({
         app,
-        repoUrl,
+        repo,
         requesterId: OWNER,
-        requesterLogin: 'octo-owner',
         brief: body,
         sha256: briefSha256(body),
         expiresAt: later(14),
-        textExpiresAt: later(30),
         actor: ACTOR,
       });
 
-    it('creates a triaged onboard item with the repo URL as its request text and draft v1', async () => {
+    it('creates a triaged onboard item with its repository (no request text, inv-70) and draft v1', async () => {
       const { item, brief: b } = await onboard('shop');
       expect(item).toMatchObject({ app: 'shop', state: 'triaged', route: 'onboard', parentId: null });
+      expect(item.onboardRepo).toEqual({ owner: 'octo-owner', name: 'shop' });
       expect(b).toMatchObject({ version: 1, status: 'draft', workItemId: item.id });
-      expect(await s.getText(item.requestTextId ?? '')).toBe('https://github.com/octo-owner/shop');
       const events = (await s.listLog({ workItemId: item.id })).map((e) => e.event);
       expect(events).toEqual(['item.created', 'brief.drafted', 'item.transition']);
     });
@@ -424,7 +422,10 @@ describe.skipIf(!baseUrl)('v0.3 store queries', () => {
     it('refuses a second open onboarding of one name, a bad URL and a non-onboard brief', async () => {
       await onboard('cart');
       expect((await conflict(onboard('cart'))).code).toBe('unique');
-      await expect(onboard('cart2', brief('cart2'), 'https://github.com/octo-owner/cart2.git')).rejects.toBeInstanceOf(
+      await expect(onboard('cart2', brief('cart2'), { owner: 'octo-owner', name: 'cart2.git' })).rejects.toBeInstanceOf(
+        StoreInputError,
+      );
+      await expect(onboard('cart4', brief('cart4'), { owner: '-bad', name: 'cart4' })).rejects.toBeInstanceOf(
         StoreInputError,
       );
       await expect(onboard('cart3', { ...brief('cart3'), route: 'brief' })).rejects.toBeInstanceOf(StoreInputError);
