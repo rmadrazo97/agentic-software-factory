@@ -385,8 +385,11 @@ describe('reading a pack tree', () => {
   });
 
   it('names the read paths', () => {
-    expect(['pack.yaml', 'agents/a.md', 'skills/x/SKILL.md', 'kit/t.txt'].every(isPackReadPath)).toBe(true);
-    expect(['pack.yaml.bak', 'package.json', 'policies/p.yaml', 'kitten', 'agents'].some(isPackReadPath)).toBe(false);
+    // Request V3-2: `policies/` is read too (YAML data for the combine, never executed).
+    expect(
+      ['pack.yaml', 'agents/a.md', 'skills/x/SKILL.md', 'kit/t.txt', 'policies/p.yaml'].every(isPackReadPath),
+    ).toBe(true);
+    expect(['pack.yaml.bak', 'package.json', 'policy/p.yaml', 'kitten', 'agents'].some(isPackReadPath)).toBe(false);
   });
 
   it('the disk cache keys only well-formed hashes', async () => {
