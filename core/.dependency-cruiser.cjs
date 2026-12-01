@@ -2,7 +2,7 @@
 // Workspace packages resolve through the `source` export condition to their src/ folders,
 // so these rules work before a build.
 
-const ADAPTERS = '(sandbox-poc|harness-claude|forge-github)';
+const ADAPTERS = '(sandbox-poc|harness-claude|forge-github|telemetry-otlp)';
 // Any first-party module: a workspace package, the e2e suite or the core pack.
 const FIRST_PARTY = '^(packages/[^/]+|e2e|\\.\\./packs/core)/';
 // Test code: test files, test folders, the e2e suite.
