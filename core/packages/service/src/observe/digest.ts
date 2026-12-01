@@ -33,7 +33,10 @@ export const DIGEST_ROW_LIMIT = 50_000;
 /** One `listLog` page per item or run: their first acceptance and first publish are near its start. */
 const HISTORY_PAGE = 1000;
 
-export type DigestContext = Pick<ServiceContext, 'store' | 'forge' | 'factory' | 'clock' | 'config' | 'invoker' | 'log'>;
+export type DigestContext = Pick<
+  ServiceContext,
+  'store' | 'forge' | 'factory' | 'clock' | 'config' | 'invoker' | 'log'
+>;
 
 export function createDigests(ctx: DigestContext): Digests {
   return { build: (week, reader) => buildFor(ctx, week, reader) };
@@ -84,10 +87,17 @@ async function buildFor(ctx: DigestContext, week: IsoWeek, reader: Caller): Prom
   if (!window.countsOnly && merged.size > 0) {
     factoryMerges = new Set(
       (await rowsBetween(ctx, new Date(0), end, ['merge.decision'])).flatMap((r) =>
-        r.event === 'merge.decision' && r.data.merged && r.data.mergeSha !== null ? [r.data.mergeSha.toLowerCase()] : [],
+        r.event === 'merge.decision' && r.data.merged && r.data.mergeSha !== null
+          ? [r.data.mergeSha.toLowerCase()]
+          : [],
       ),
     );
-    reverts = await revertsOrNull(ctx, config === null ? null : Object.values(config.apps).map((a) => a.repo), hbFrom, end);
+    reverts = await revertsOrNull(
+      ctx,
+      config === null ? null : Object.values(config.apps).map((a) => a.repo),
+      hbFrom,
+      end,
+    );
   }
 
   const backlog = await ctx.store.exportBacklog();
@@ -119,7 +129,11 @@ async function buildFor(ctx: DigestContext, week: IsoWeek, reader: Caller): Prom
  * log holds no row from before the Monday three weeks earlier (the install week is week one).
  */
 async function isEarly(ctx: DigestContext, start: Date): Promise<boolean> {
-  const before = await ctx.store.digestRows({ from: new Date(0), to: new Date(start.getTime() - 3 * WEEK_MS), limit: 1 });
+  const before = await ctx.store.digestRows({
+    from: new Date(0),
+    to: new Date(start.getTime() - 3 * WEEK_MS),
+    limit: 1,
+  });
   return before.length === 0;
 }
 

@@ -109,7 +109,8 @@
       "id": "V4-8",
       "name": "Retention",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 8
     },
     {
       "id": "V4-9",

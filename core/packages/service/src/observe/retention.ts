@@ -33,10 +33,10 @@ export function briefRedactionBound(now: Date): Date {
  * The `Retention` part (`ServiceContext.retention`). Takes the context or a getter for it (the
  * wiring builds parts before the context is frozen, like `createRecovery`).
  *
- * `sweep()` never throws once the context is wired: each of its three parts runs on its own, a failed part is a warning with
- * its name (no data) and counts 0, and a failed prune is tried again on the next sweep. Calls do
- * not overlap: a sweep started while one runs answers that one's result. Idempotent: a second
- * sweep at the same time deletes nothing and writes no row.
+ * `sweep()` never throws once the context is wired: each part runs on its own, a failed part is
+ * a warning with its name (no data) and counts 0, and a failed prune is tried again on the next
+ * sweep. Calls do not overlap: a sweep started while one runs answers that one's result.
+ * Idempotent: a second sweep at the same time deletes nothing and writes no row.
  */
 export function createRetention(
   ctx: RetentionContext | (() => RetentionContext),

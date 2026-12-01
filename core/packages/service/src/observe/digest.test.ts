@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   type ActionOutput,
+  type DigestView,
   DigestViewSchema,
   type LogEventData,
   type LogEventName,
@@ -19,7 +20,7 @@ import { git } from '@asf/seams';
 import { FakeClock } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Caller } from '../context.js';
-import { type DigestContext, createDigests, DIGEST_ROW_LIMIT } from './digest.js';
+import { createDigests, DIGEST_ROW_LIMIT, type DigestContext } from './digest.js';
 import { heartbeatWindow } from './digest-build.js';
 import { parseReverts } from './digest-reverts.js';
 
@@ -95,7 +96,7 @@ function change(log: Log, c: Change): { itemId: string; runId: string; mergeSha:
     new Date(c.opened.getTime() - H / 2),
     {
       kind: 'build',
-      state: 'succeeded',
+      state: 'ok',
       exitCode: 0,
       timedOut: false,
       turns: 3,
@@ -106,7 +107,12 @@ function change(log: Log, c: Change): { itemId: string; runId: string; mergeSha:
     },
     { workItemId: itemId, runId },
   );
-  log.add('publish.done', c.opened, { commit: sha(1000 + c.n), changedPaths: 1, prNumber: c.n }, { workItemId: itemId, runId });
+  log.add(
+    'publish.done',
+    c.opened,
+    { commit: sha(1000 + c.n), changedPaths: 1, prNumber: c.n },
+    { workItemId: itemId, runId },
+  );
   if (c.merged !== null) {
     const at = c.merged ?? new Date(c.opened.getTime() + H);
     log.add(
@@ -120,7 +126,11 @@ function change(log: Log, c: Change): { itemId: string; runId: string; mergeSha:
   return { itemId, runId, mergeSha };
 }
 
-const caller = (door: Caller['door'] = 'cli'): Caller => ({ door, owner: { login: 'owner', id: 1001 }, actor: `owner:1001@${door}` });
+const caller = (door: Caller['door'] = 'cli'): Caller => ({
+  door,
+  owner: { login: 'owner', id: 1001 },
+  actor: `owner:1001@${door}`,
+});
 
 interface CtxOpts {
   log: Log;
@@ -167,7 +177,8 @@ function makeCtx(o: CtxOpts) {
       all()
         .filter(
           (r) =>
-            (f.workItemId === undefined || r.workItemId === f.workItemId) && (f.runId === undefined || r.runId === f.runId),
+            (f.workItemId === undefined || r.workItemId === f.workItemId) &&
+            (f.runId === undefined || r.runId === f.runId),
         )
         .slice(0, f.limit ?? 1000),
     getWorkItem: async (id: string) => o.items?.find((i) => i.id === id) ?? null,
@@ -262,7 +273,13 @@ describe('digest heartbeat rules (one table per number)', () => {
       for (let k = 1; k <= c.unmerged; k += 1) change(log, { n: 100 + k, opened: t(1 + k * 0.1), merged: null });
       const v = await makeCtx({ log }).digests.build(WEEK, caller());
       expect(v.window).toMatchObject({ weeks: 1, countsOnly: false });
-      expect(hb(v, 1)).toEqual({ n: 1, label: 'changes released', value: c.expected, count: c.expected, note: 'merged, not released' });
+      expect(hb(v, 1)).toEqual({
+        n: 1,
+        label: 'changes released',
+        value: c.expected,
+        count: c.expected,
+        note: 'merged, not released',
+      });
     }
   });
 
@@ -271,7 +288,12 @@ describe('digest heartbeat rules (one table per number)', () => {
       // 10 even leads 1..10 h: median (5 + 6) / 2
       { name: 'even', leads: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], expected: 5.5, count: 10 },
       // null: no brief.accepted, so run.created (merge − 2 h with the fixture's defaults)
-      { name: 'run.created fallback', leads: [null, null, null, null, null, null, null, null, null, 30], expected: 2, count: 10 },
+      {
+        name: 'run.created fallback',
+        leads: [null, null, null, null, null, null, null, null, null, 30],
+        expected: 2,
+        count: 10,
+      },
     ];
     for (const c of cases) {
       const log = new Log();
@@ -333,7 +355,13 @@ describe('digest heartbeat rules (one table per number)', () => {
       const mirror = await repoWith(c.commits(ids));
       const { digests, reads } = makeCtx({ log, mirror });
       const v = await digests.build(WEEK, caller());
-      expect(hb(v, 3), c.name).toEqual({ n: 3, label: 'change fail rate', value: c.expected, count: 10, note: 'reverts only' });
+      expect(hb(v, 3), c.name).toEqual({
+        n: 3,
+        label: 'change fail rate',
+        value: c.expected,
+        count: 10,
+        note: 'reverts only',
+      });
       expect(reads.mirror, 'two apps on one repo: read once').toBe(1);
     }
   });
@@ -354,7 +382,7 @@ describe('digest heartbeat rules (one table per number)', () => {
         name: 'one open, one merged after 31 days',
         extra: (log) => {
           change(log, { n: 50, opened: t(2), merged: null });
-          change(log, { n: 51, opened: t(-20), merged: t(2) }); // opened before the 4-week window? no: W46
+          change(log, { n: 51, opened: t(-20), merged: t(2) }); // opened before the window (one week)
         },
         value: 0.909,
         count: 11,
@@ -399,7 +427,7 @@ describe('digest heartbeat rules (one table per number)', () => {
     change(log, { n: 80, opened: t(3), merged: null, cost: 5 }); // a run that never merged
     log.add('step.ended', t(4), {
       kind: 'triage',
-      state: 'succeeded',
+      state: 'ok',
       exitCode: 0,
       timedOut: false,
       turns: 1,
@@ -448,7 +476,14 @@ describe('digest small-count windows', () => {
     count1: number;
   }[] = [
     { name: '10 in the week: the week', inWeek: 10, before: 5, weeks: 1, countsOnly: false, count1: 10 },
-    { name: '9 in the week, 10 in four weeks: four weeks', inWeek: 9, before: 1, weeks: 4, countsOnly: false, count1: 10 },
+    {
+      name: '9 in the week, 10 in four weeks: four weeks',
+      inWeek: 9,
+      before: 1,
+      weeks: 4,
+      countsOnly: false,
+      count1: 10,
+    },
     { name: '5 in the week, 4 before: counts only', inWeek: 5, before: 4, weeks: 4, countsOnly: true, count1: 9 },
     { name: 'merges older than four weeks do not count', inWeek: 3, before: 0, weeks: 4, countsOnly: true, count1: 3 },
   ];
@@ -491,7 +526,10 @@ describe('digest small-count windows', () => {
       { installedDaysBefore: 22, early: false }, // W45: this is week five
     ];
     for (const c of cases) {
-      const v = await makeCtx({ log: new Log(), installedDaysBefore: c.installedDaysBefore }).digests.build(WEEK, caller());
+      const v = await makeCtx({ log: new Log(), installedDaysBefore: c.installedDaysBefore }).digests.build(
+        WEEK,
+        caller(),
+      );
       expect(v.window.early, String(c.installedDaysBefore)).toBe(c.early);
     }
   });
@@ -531,7 +569,7 @@ describe('digest below the block', () => {
         key: 'ASF-1',
         app: 'web',
         title,
-        route: 'simple',
+        route: 'brief',
         acceptable: true,
         version: 1,
         acceptanceCount: 2,
@@ -555,7 +593,8 @@ describe('digest below the block', () => {
       },
       { kind: 'failed-triage', id: 'failed-triage:ASF-4', key: 'ASF-4', app: 'web', reason: 'harness' },
     ] as NeedsYouRow[];
-    const item = (key: string, updatedAt: Date) => ({ id: uuid('5', Number(key.slice(4))), key, updatedAt }) as WorkItem;
+    const item = (key: string, updatedAt: Date) =>
+      ({ id: uuid('5', Number(key.slice(4))), key, updatedAt }) as WorkItem;
     const { digests, reads } = makeCtx({
       log: new Log(),
       now: t(6.5),
@@ -581,7 +620,7 @@ describe('digest below the block', () => {
     log.add('run.start_refused', t(3), { check: 'sandbox-refused', rules: [] });
     log.add('publish.refused', t(3), { check: 'hidden-text', paths: 1 });
     log.add('handover.refused', t(3), { check: 'forbidden-path', sessionPr: 4, paths: 1 });
-    log.add('pack.refused', t(3), { check: 'hash-mismatch' } as LogEventData<'pack.refused'>);
+    log.add('pack.refused', t(3), { check: 'hash' });
     log.add('door.auth', t(4), { door: 'mcp', outcome: 'bad-token' });
     log.add('door.auth', t(4), { door: 'mcp', outcome: 'not-owner' });
     log.add('door.auth', t(4), { door: 'mcp', outcome: 'ok' });
@@ -590,7 +629,7 @@ describe('digest below the block', () => {
     expect(v.refusals[0]).toEqual({ check: 'door-auth', count: 2 });
     expect(v.refusals[1]).toEqual({ check: 'not-owner', count: 2 });
     expect(v.refusals.map((r) => r.check).sort()).toEqual(
-      ['door-auth', 'forbidden-path', 'hash-mismatch', 'hidden-text', 'not-owner', 'sandbox-refused', 'stale-version'].sort(),
+      ['door-auth', 'forbidden-path', 'hash', 'hidden-text', 'not-owner', 'sandbox-refused', 'stale-version'].sort(),
     );
     expect(JSON.stringify(v)).not.toContain('4242');
   });
@@ -608,7 +647,8 @@ describe('digest below the block', () => {
     fail(2, t(2), 'checks');
     fail(3, t(-1), 'limit'); // last week
     fail(4, t(3), 'limit');
-    const run = (n: number, branch: string) => ({ id: uuid('2', n), workItemId: uuid('1', n), app: 'web', branch }) as Run;
+    const run = (n: number, branch: string) =>
+      ({ id: uuid('2', n), workItemId: uuid('1', n), app: 'web', branch }) as Run;
     const item = (n: number) => ({ id: uuid('1', n), key: `ASF-${n}` }) as WorkItem;
     const v = await makeCtx({
       log,
@@ -635,9 +675,11 @@ describe('digest below the block', () => {
   it('every door gets the same view, and no person field leaves (strict schema, no ID or login)', async () => {
     const log = new Log();
     tenInWeek(log);
-    const views = [];
+    const views: DigestView[] = [];
     for (const door of ['cli', 'mcp', 'slack'] as const) {
-      views.push(await makeCtx({ log, mirror: await repoWith([{ at: t(1), message: 'x' }]) }).digests.build(WEEK, caller(door)));
+      views.push(
+        await makeCtx({ log, mirror: await repoWith([{ at: t(1), message: 'x' }]) }).digests.build(WEEK, caller(door)),
+      );
     }
     expect(views[1]).toEqual(views[0]);
     expect(views[2]).toEqual(views[0]);
@@ -659,14 +701,14 @@ describe('parseReverts', () => {
   it('takes only the reverted SHA, in the window, one per line in the message', () => {
     const a = sha(1);
     const b = 'c'.repeat(64);
-    const rec = (s: string, at: Date, body: string) => `\x1e${s}\x1f${Math.floor(at.getTime() / 1000)}\x1f${body}`;
+    const rec = (at: Date, body: string) => `${Math.floor(at.getTime() / 1000)}\n${body}`;
     const out = parseReverts(
       [
-        rec(sha(10), t(1), `Revert two\n\nThis reverts commit ${a}.\nThis reverts commit ${b}.`),
-        rec(sha(11), t(1), 'This reverts commit 1234.'), // not a SHA
-        rec(sha(12), t(9), `This reverts commit ${a}.`), // after the window
-        rec(sha(13), t(2), `this reverts commit ${a}.`), // not git's text
-      ].join('\n'),
+        rec(t(1), `Revert two\n\nThis reverts commit ${a}.\nThis reverts commit ${b}.`),
+        rec(t(1), 'This reverts commit 1234.'), // not a SHA
+        rec(t(9), `This reverts commit ${a}.`), // after the window
+        rec(t(2), `this reverts commit ${a}.`), // not git's text
+      ].join('\0'),
       t(0),
       t(7),
     );

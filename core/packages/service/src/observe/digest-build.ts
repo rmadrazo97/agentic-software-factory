@@ -15,7 +15,7 @@
 // changes in the week the window is four weeks; under it there too, counts only.
 import {
   DIGEST_NEEDS_YOU_MAX,
-  DIGEST_REFUSAL_CHECKS,
+  type DIGEST_REFUSAL_CHECKS,
   DIGEST_SMALL_COUNT,
   type DigestView,
   DigestViewSchema,
@@ -82,11 +82,7 @@ export function mergedItems(rows: readonly RunLogEntry[], from: Date, to: Date):
  * The heartbeat window (delivery "Small counts"). `rows` must cover the four weeks before `end`.
  * `early`: the reported week is one of the first four after install.
  */
-export function heartbeatWindow(
-  week: IsoWeek,
-  rows: readonly RunLogEntry[],
-  early: boolean,
-): Window & { from: Date } {
+export function heartbeatWindow(week: IsoWeek, rows: readonly RunLogEntry[], early: boolean): Window & { from: Date } {
   const { start, end } = weekBounds(week);
   const inWeek = mergedItems(rows, start, end).size;
   const from4 = new Date(end.getTime() - 4 * WEEK_MS);
