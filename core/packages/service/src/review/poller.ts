@@ -59,29 +59,41 @@ async function pollRun(
 ): Promise<void> {
   const now = ctx.clock.now();
   // Both waits expire (§8; m3): a check stuck `pending`, or a PR that cannot be read, does not
-  // hold a lane slot forever.
-  if (run.expiresAt && run.expiresAt.getTime() <= now.getTime()) {
-    await ctx.control.kill(run.id, 'expired', SERVICE);
-    return;
-  }
+  // hold a lane slot forever. Lifecycle review M4: a merge is recorded first, so a pull request
+  // merged before the deadline is never ended `expired` (a Program's children are still made).
+  const expired = run.expiresAt !== null && run.expiresAt.getTime() <= now.getTime();
+  const expire = () => ctx.control.kill(run.id, 'expired', SERVICE);
   const item = await ctx.store.getWorkItem(run.workItemId);
   // v0.3 §3.4: two pull requests, merged by a person only; the app is not in the config yet.
   if (item && neverMerged(item)) {
-    await pollOnboarding(ctx, config, run, item);
+    if (expired) await expire();
+    else await pollOnboarding(ctx, config, run, item);
     return;
   }
   const repo = config.apps[run.app]?.repo;
   if (!repo || !item || run.prNumber === null || run.headSha === null) {
-    ctx.log.warn('review.run_unreadable', { runId: run.id });
+    if (expired) await expire();
+    else ctx.log.warn('review.run_unreadable', { runId: run.id });
     return;
   }
-  const pr = await ctx.forge.getPR(repo, run.prNumber);
-  if (pr.state === 'closed') {
-    await ctx.control.kill(run.id, 'closed', SERVICE);
+  let pr: Pr;
+  try {
+    pr = await ctx.forge.getPR(repo, run.prNumber);
+  } catch (err) {
+    if (!expired) throw err;
+    await expire();
     return;
   }
   if (pr.state === 'merged') {
     await finishMerged(ctx, run, item, null);
+    return;
+  }
+  if (expired) {
+    await expire();
+    return;
+  }
+  if (pr.state === 'closed') {
+    await ctx.control.kill(run.id, 'closed', SERVICE);
     return;
   }
   if (pr.headSha !== run.headSha) {
@@ -189,13 +201,19 @@ function receivedRow(run: Run, r: Review, headSha: string): LogEntryInput {
   };
 }
 
-/** Review IDs this run has already recorded (and so acted on). */
+/**
+ * Review IDs this run has already recorded (and so acted on), in log order: a `fix.lost` row
+ * (a fix lost to a crash, lifecycle review H1) reopens the review its fix acted on.
+ */
 async function receivedReviewIds(ctx: ServiceContext, runId: string): Promise<Set<number>> {
   const ids = new Set<number>();
   let afterId: number | undefined;
   for (;;) {
     const page = await ctx.store.listLog({ runId, ...(afterId !== undefined ? { afterId } : {}), limit: 1000 });
-    for (const e of page) if (e.event === 'review.received') ids.add(e.data.reviewId);
+    for (const e of page) {
+      if (e.event === 'review.received') ids.add(e.data.reviewId);
+      else if (e.event === 'fix.lost' && e.data.reviewId !== undefined) ids.delete(e.data.reviewId);
+    }
     if (page.length < 1000) return ids;
     afterId = page[page.length - 1]?.id;
   }

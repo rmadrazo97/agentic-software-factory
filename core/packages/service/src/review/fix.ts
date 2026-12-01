@@ -10,13 +10,16 @@ import {
   type Repo,
   type Run,
   STEP_LIMITS,
+  specDir,
   type StepReport,
   StepReportSchema,
   StoreConflictError,
   type WorkItem,
 } from '@asf/api';
-import type { Pr, Review } from '@asf/seams';
+import type { Readable } from 'node:stream';
+import { type Pr, type Review, readTar, type TarEntry } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
+import { checkWriteScope } from '../run/scope.js';
 import { inline } from './render.js';
 import { type Check, fixAllowed } from './rules.js';
 import {
@@ -98,7 +101,8 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
       await q.appendLog({
         ...runRow(run),
         event: 'fix.started',
-        data: { cause: f.cause, fixSteps },
+        // The review is named, so a fix lost to a crash reopens it (`fix.lost`, lifecycle review H1).
+        data: { cause: f.cause, fixSteps, ...(f.review ? { reviewId: f.review.id } : {}) },
         decision: 'ok',
       });
     });
@@ -111,6 +115,7 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
     kind: 'fix',
     workItemId: run.workItemId,
     runId: run.id,
+    // The executor gives a run's step the locked pack's stdin whatever is passed (V3-15 choice 1).
     stdinText: ctx.pack.stdin.fix,
     input,
     checkout: { repo: f.repo, commit: run.headSha },
@@ -126,8 +131,11 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   // Held live (isolation review 5): a kill during the publish aborts it and waits for it, so
   // nothing is pushed or opened once the kill returns.
   const publish = async (report: StepReport | null) => {
-    const worktree = result.worktree;
-    if (!worktree) return null;
+    const found = result.worktree;
+    if (!found) return null;
+    // Lifecycle review L3: a fix on a Program pull request may change its spec files only.
+    const worktree = f.item.route === 'program' ? await programScoped(ctx, f, run.headSha as string, found) : found;
+    if (worktree === null) return { kind: 'refused' as const, check: 'forbidden-path' as const, paths: [] };
     // Decided while still held: a kill waiting on this publish has not cancelled the run yet.
     return ctx.steps.holdLive({ runId: run.id, workItemId: run.workItemId, stepId: result.stepId }, async (signal) => {
       // A kill after the step ended (m1) or during the publish: nothing more is pushed.
@@ -184,4 +192,29 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   } catch (err) {
     if (!(err instanceof StoreConflictError)) throw err;
   }
+}
+
+/**
+ * The write-scope pre-check of a fix on a Program pull request (lifecycle review L3): the pull
+ * request holds specs only (§3.2), so a fix may change `specs/<key>/<n>-<slug>.md` and nothing
+ * else. Null when it changed anything else, or the parent cannot be read (fail closed).
+ */
+async function programScoped(
+  ctx: ServiceContext,
+  f: FixRequest,
+  parentCommit: string,
+  worktree: Readable,
+): Promise<Readable | null> {
+  let parent: TarEntry[];
+  try {
+    parent = await readTar(
+      await ctx.publisher.checkout({ repo: f.repo, commit: parentCommit, deny: f.config.policy.deny }),
+    );
+  } catch {
+    return null;
+  }
+  const r = await checkWriteScope(worktree, parent, [`${specDir(f.item.key)}/*-*.md`]);
+  if (r.ok) return r.worktree;
+  ctx.log.warn('review.fix_scope_refused', { runId: f.run.id, paths: r.paths.length });
+  return null;
 }
