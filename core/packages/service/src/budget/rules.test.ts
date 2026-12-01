@@ -116,7 +116,11 @@ describe('the month (inv-60)', () => {
   });
 
   it('the class comes from service facts only', () => {
-    expect(startClassOf({ kind: 'run', trigger: 'alert', acceptedByLevelHolder: false })).toBe('alert');
+    // v0.8 agentic defence: an alert run is `security`, as is a run of a security item.
+    expect(startClassOf({ kind: 'run', trigger: 'alert', acceptedByLevelHolder: false })).toBe('security');
+    expect(
+      startClassOf({ kind: 'run', trigger: 'security-update', acceptedByLevelHolder: false, securityItem: true }),
+    ).toBe('security');
     expect(startClassOf({ kind: 'run', trigger: 'request', acceptedByLevelHolder: true })).toBe('person-accepted');
     for (const trigger of ['evidence', 'update', 'ci-failure', 'schedule', 'replay', 'request']) {
       expect(startClassOf({ kind: 'run', trigger, acceptedByLevelHolder: false })).toBe('background');

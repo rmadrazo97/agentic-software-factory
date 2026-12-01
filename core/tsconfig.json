@@ -81,6 +81,18 @@
     },
     {
       "path": "../packs/core"
+    },
+    {
+      "path": "./packages/webhooks"
+    },
+    {
+      "path": "./packages/script-monitor"
+    },
+    {
+      "path": "./packages/advisory-osv"
+    },
+    {
+      "path": "../packs/security"
     }
   ]
 }

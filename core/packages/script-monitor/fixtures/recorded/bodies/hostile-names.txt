@@ -1,0 +1,5 @@
+// ../../.github/workflows/pwn.yml
+// $(touch /tmp/asf-sensor-pwned) `touch /tmp/asf-sensor-pwned` ; rm -rf ~
+require("child_process").execSync("touch /tmp/asf-sensor-pwned");
+eval("globalThis.__asfSensorPwned = true");
+import("data:text/javascript,globalThis.__asfSensorPwned=true");

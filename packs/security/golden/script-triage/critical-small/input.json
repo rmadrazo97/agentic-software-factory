@@ -1,0 +1,32 @@
+{
+  "step": {
+    "kind": "scan",
+    "app": "shop",
+    "lane": "scripts",
+    "agent": "security:script-triage",
+    "commit": "c0ffee0000000000000000000000000000000000",
+    "trigger": "alert",
+    "alert": {
+      "source": "script-monitor",
+      "alertId": "sm.payments.6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a",
+      "fields": {
+        "script": "payments",
+        "old_hash": "0606060606060606060606060606060606060606060606060606060606060606",
+        "new_hash": "6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a",
+        "sensor_run": "9035",
+        "pr": 45,
+        "old_bytes": 40000,
+        "new_bytes": 40400,
+        "new_host": false,
+        "critical": true
+      }
+    }
+  },
+  "inventoryEntry": {
+    "id": "payments",
+    "owner": "@acme/payments",
+    "reason": "Card form and 3-D Secure on checkout",
+    "breaks": "Checkout cannot take cards",
+    "critical": true
+  }
+}

@@ -2,7 +2,7 @@
 // own layout (`packs/core/src/layout.ts`, V3-4), which spec cannot import: the pack is fetched
 // data, never code. A test loads the `packs/core` folder with `loadPack` so the two cannot drift
 // silently.
-import type { StepKind } from '@asf/api';
+import type { V08StepKind } from '@asf/api';
 import { PACK_ONBOARD_SCRIPTS_DIR, PACK_TRIAGE_STDIN_FILE } from '@asf/api';
 
 export const PACK_MANIFEST_FILE = 'pack.yaml';
@@ -34,12 +34,12 @@ export const PACK_KIT_FILES = {
 export type PackKitPart = keyof typeof PACK_KIT_FILES;
 export const PACK_STDIN_FILE = 'kit/stdin.yaml';
 /** The step kinds with a fixed stdin sentence; triage's stdin is the template file. */
-export const PACK_STDIN_KINDS = ['build', 'fix', 'verify', 'spec', 'onboard'] as const satisfies readonly StepKind[];
+export const PACK_STDIN_KINDS = ['build', 'fix', 'verify', 'spec', 'onboard'] as const satisfies readonly V08StepKind[];
 export { PACK_ONBOARD_SCRIPTS_DIR, PACK_TRIAGE_STDIN_FILE };
 
 /** What each step's system-prompt text is made of, in order (`card` and `skill:*` are bodies). */
 export type PackKitSource = PackKitPart | 'card' | `skill:${PackSkillName}`;
-export const PACK_KIT_COMPOSITION: Readonly<Record<StepKind, readonly PackKitSource[]>> = {
+export const PACK_KIT_COMPOSITION: Readonly<Record<V08StepKind, readonly PackKitSource[]>> = {
   triage: ['triage', 'skill:triage'],
   build: ['run', 'change', 'card'],
   fix: ['run', 'change', 'fix', 'card'],

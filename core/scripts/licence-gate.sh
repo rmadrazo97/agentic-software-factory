@@ -21,11 +21,11 @@ checker="$core_dir/node_modules/.bin/license-checker-rseidelsohn"
 work="$(mktemp -d "${TMPDIR:-/tmp}/asf-licence.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-# Mirror the manifests only (no sources): core/ root, workspace packages, the core pack.
+# Mirror the manifests only (no sources): core/ root, workspace packages, the packs the image copies.
 mkdir -p "$work/core" "$work/packs"
 cp "$core_dir/package.json" "$core_dir/pnpm-workspace.yaml" "$core_dir/pnpm-lock.yaml" "$work/core/"
 manifests=()
-for dir in "$core_dir"/packages/*/ "$core_dir/e2e/" "$repo_dir/packs/core/"; do
+for dir in "$core_dir"/packages/*/ "$core_dir/e2e/" "$repo_dir/packs/core/" "$repo_dir/packs/security/"; do
   [ -f "$dir/package.json" ] || continue
   rel="${dir#"$repo_dir"/}"
   mkdir -p "$work/$rel"

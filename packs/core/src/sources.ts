@@ -11,7 +11,7 @@ import {
   RAISE_TOOL,
   RaiseInputSchema,
   STEP_OUTPUT_SCHEMAS,
-  type StepKind,
+  type V08StepKind,
 } from '@asf/api';
 import { parse } from 'yaml';
 import { z } from 'zod';
@@ -58,7 +58,9 @@ export const PACK_API = 'asf.dev/v1alpha1';
  * writes the spec step's questions, `spec` its spec. (v0.5) `raise` writes no step output: it
  * writes the `raise` tool's input.
  */
-export type SkillShape = { readonly kind: StepKind; readonly status?: string } | { readonly tool: typeof RAISE_TOOL };
+export type SkillShape =
+  | { readonly kind: V08StepKind; readonly status?: string }
+  | { readonly tool: typeof RAISE_TOOL };
 export const SKILL_OUTPUT: Readonly<Record<SkillName, SkillShape>> = {
   triage: { kind: 'triage' },
   verify: { kind: 'verify' },

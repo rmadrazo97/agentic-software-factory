@@ -22,7 +22,13 @@ export function eventFieldsOf(raw: SreWakeup): EventFields {
     case 'dependency-update':
       return { kind: w.kind, commit: w.headSha, pullRequest: w.prNumber };
     case 'security-update':
-      return { kind: w.kind, advisory: w.ghsaId, alertNumber: w.alertNumber, severity: w.severity };
+      // v0.8 agentic defence: a watch finding may have no GHSA ID or alert number (VS-4 renders the rest).
+      return {
+        kind: w.kind,
+        advisory: w.ghsaId ?? undefined,
+        alertNumber: w.alertNumber ?? undefined,
+        severity: w.severity,
+      };
   }
 }
 

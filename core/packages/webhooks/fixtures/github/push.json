@@ -1,0 +1,29 @@
+{
+  "ref": "refs/heads/main",
+  "before": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+  "after": "1b2c3d4e5f60718293a4b5c6d7e8f9012345678a",
+  "created": false,
+  "deleted": false,
+  "forced": false,
+  "compare": "https://github.com/octo-org/shop/compare/0a1b2c3d4e5f...1b2c3d4e5f60",
+  "commits": [
+    {
+      "id": "1b2c3d4e5f60718293a4b5c6d7e8f9012345678a",
+      "message": "Merge pull request #42\n\nRefs: SHOP-17",
+      "timestamp": "2026-11-30T10:30:00Z",
+      "author": { "name": "Octo Admin", "email": "admin@example.test", "username": "octo-admin" },
+      "added": [],
+      "removed": [],
+      "modified": ["src/checkout.ts"]
+    }
+  ],
+  "repository": {
+    "id": 600000123,
+    "name": "shop",
+    "full_name": "octo-org/shop",
+    "private": true,
+    "owner": { "name": "octo-org", "email": null, "login": "octo-org", "id": 8800001 }
+  },
+  "pusher": { "name": "octo-admin", "email": "admin@example.test" },
+  "sender": { "login": "octo-admin", "id": 8800002, "type": "User" }
+}

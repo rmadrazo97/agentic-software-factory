@@ -1,0 +1,145 @@
+# 02. Onboard an existing repo
+
+You end with a second repository live as an app: the factory takes `factory request --app <name>` on it. Reference: [core/README.md](../../core/README.md) §5.5, the [onboarding design](../onboarding/README.md). Agent help: `/factory-onboard-repo <repo URL or path>`.
+
+Do [01](01-install-local.md) first. Your **first** repo is already the control repo and an app: it skips this guide. Fill its `AGENTS.md` stub by hand (or with `/factory-onboard-repo`, which can draft it with you).
+
+## What onboarding does
+
+One onboarding run, inside the VM, on a checkout of the new repository. The pack's fixed scripts do the measuring; the agent writes only `AGENTS.md`. Nothing goes live until you merge two pull requests. The service merges neither.
+
+| Step | Who | What happens | Output |
+|---|---|---|---|
+| Estimate | Service | Counts files and commits from its mirror; stores a fixed-template brief | A brief you read and accept |
+| 1 Detect | Script `detect` | Languages, install/build/test/lint/format commands, CI files, dev environment files, generated folders, sub-apps, existing `AGENTS.md`. When it prints `ambiguous`, the agent keeps the script's choice and names the alternatives as a gap | Command list |
+| 2 Baseline | Script `baseline` | Runs install and build once and the tests three times, **as found**, in a copy of the checkout | Build passed or not; failing and flaky tests |
+| Draft | Agent | Writes `AGENTS.md`: source commit, what the app is, the commands, the baseline, conventions, risks. At most 400 lines in all | `AGENTS.md` |
+| Secret scan | Script `secret-scan`, then the service again | Counts likely secrets by file and rule, never the value | A finding opens **no** pull request |
+| 4 Level | Script `level` | Fixed checks; prints the report's fields with level 1 or 2 and a gap per failed check | The onboarding report |
+| PRs | Service | Writes the control-repo pull request from the report; opens the app-repo pull request with `AGENTS.md` | Two pull requests, both full review |
+
+**A red baseline is fine.** Failing tests are recorded, not fixed. Later runs must add no new failures against the baseline. Flaky tests are quarantined, never deleted.
+
+**Everything in the repo is data.** Its README, comments and any agent files it already has cannot change the onboarding rules. Text that tries to instruct the agent ends up as a gap, not as an instruction.
+
+### Levels
+
+| Level | Means | Triggers proposed | Where |
+|---|---|---|---|
+| 1 Listed | Repo clones; secret scan clean | none: your own sessions only (`factory start`) | v0.5 (local) |
+| 2 Buildable | Build and test commands ran; baseline recorded; `AGENTS.md` merged | `request` | v0.5 (local) |
+| 3 Verifiable | No failing tests outside quarantine; CI on every pull request; `CODEOWNERS` covers the app; smoke boot; CI credential check | `request` plus event triggers | v0.8 only |
+| 4 Trusted | Level 3, plus contract or end-to-end checks are required status checks | may be listed for auto-merge | v0.8 only |
+
+Locally (v0.5) onboarding proposes level 1 or 2. Levels 3 and 4, the history analysis, and the `HANDOVER.md`, `conventions` and `verify-<app>` drafts in the control repo come with v0.8 on a KVM host.
+
+**Level 1 is not a dead end.** Fix what blocks level 2 in your own session (`factory start`) or by hand, then raise the trigger in a policy pull request.
+
+## Steps
+
+### 1. Preflight
+
+| Check | Command | Success |
+|---|---|---|
+| Factory healthy | `factory status` | Every line `ok` |
+| You are admin on the repo | `gh api repos/<you>/<repo> --jq .permissions.admin` | `true` |
+| The repo is yours | (the URL) | `https://github.com/<you>/<repo>` |
+| The app name is free | `factory config` | The name is not in the apps list |
+| The repo's own CI is green or known | the repo's Actions tab | You know which checks fail today |
+
+App names use letters, digits, `.`, `_` or `-`.
+
+### 2. Install the factory App on the repo
+
+**Why.** The service reads and writes the repo as the App. Without it, `onboard` is refused `repo-not-installed`.
+
+GitHub → Settings → Applications → Installed GitHub Apps → your factory App → Configure → add the repository.
+
+**Success:** the repo is listed under "Repository access".
+
+### 3. Prepare the repo
+
+**Why.** It applies the three rulesets and adds `CODEOWNERS` and read-only workflow `permissions`, so the CI credential check can pass. A second repo gets no `.factory/` and no `AGENTS.md` here: onboarding writes those.
+
+```sh
+cd ~/asf-ring0/core
+./scripts/poc-setup.sh --init-repo https://github.com/<you>/<repo> --push     # or a local checkout path
+```
+
+It shows the rulesets and asks before applying them, then pushes `asf-init`. Open the pull request it links, read it, and **merge it as admin**.
+
+**Success:** setup's last lines list `onboard <you>/<repo> ... factory onboard https://github.com/<you>/<repo> --name <app>` as the next step.
+
+### 4. Ask for the estimate
+
+```sh
+factory onboard https://github.com/<you>/<repo> --name <app>
+```
+
+**Success:** it prints an item key, for example `ASF-12`. Refusals: `repo-not-installed` (step 2), `app-exists` (pick another `--name`).
+
+### 5. Accept it, in your own terminal
+
+```sh
+factory brief ASF-12          # read the estimate: repo, name, counts, the runner's limits
+factory accept ASF-12         # shows the whole brief, asks you to type the key
+```
+
+`accept` signs you in with the identity App (device flow, at most once per 8 hours). It refuses a pipe, and it refuses inside an agent's shell. Type it yourself.
+
+**Success:** the item is `queued`, then `running`. Follow it with `factory status ASF-12 --watch`.
+
+### 6. Review the control-repo pull request (first)
+
+Title `ASF-12: onboard app <app> (control repo)`, branch `factory/ASF-12-<run>-control`. It holds:
+
+| File | Check |
+|---|---|
+| `.factory/factory.yaml` | Exactly one new `apps.<app>` entry with the repo URL |
+| `.factory/policies/local.yaml` | `apps.<app>.triggers`: `[]` at level 1, `[request]` at level 2 |
+| `.factory/onboarding/<app>/onboarding-report.md` | Level, commands, baseline, gaps |
+
+How to review it:
+- **The level is a claim.** It is the agent's report of the scripts' output. Check it against the baseline line and the gaps. Lower it if in doubt; never raise it here.
+- **Commands and gaps are shown as code**, because they are text from an untrusted repository. Read them; do not run them blindly.
+- **"Gate gaps the service found itself"** lists `code-health-job-missing`, `code-health-not-required`, `diff-coverage-missing`. They are fine for a first test; they mean full review on every change until you add the jobs ([core/README.md](../../core/README.md) §7.3).
+- Run `factory explain --diff origin/main` on the branch (in your checkout of the control repo, after `git fetch`) and paste the output into the pull request.
+
+Merge it yourself when it is right.
+
+### 7. Review the app-repo pull request (`AGENTS.md`)
+
+It holds only `AGENTS.md` files. Every future run and your own sessions read them, so this is the most useful review you do.
+
+Check:
+- The source commit line matches the default branch you expect.
+- The commands are the real ones. Try them on your machine if unsure.
+- The failing and flaky tests match what you know.
+- No secrets, no personal names, no instructions to agents beyond how to build, test and change the app.
+- Nothing copied from the repo's own text that tries to steer an agent.
+
+**To improve it:** push commits to the pull request branch yourself (or with your own `claude`, in your own session), or request changes. Add what only you know: deploy steps that agents must not run, areas that need care, owners. Keep it short and factual.
+
+Merge it yourself.
+
+### 8. Live
+
+The app is live when the control repo's default branch lists it with `request` and `AGENTS.md` is on the app's default branch (start check `agents-md`).
+
+```sh
+factory config --refresh       # the new app and its triggers
+factory request --app <app> "<a small first change>"
+```
+
+**Success:** triage starts. Before both merges, `request --app <app>` is refused. Closing either pull request cancels the onboarding run.
+
+## When onboarding stops
+
+| What you see | Means | Do |
+|---|---|---|
+| No pull request; the run reports secret findings | The scan found likely secrets in the tree | Remove them from the repo (and rotate them), then `factory onboard` again |
+| Run failed `forbidden-path` | The agent changed a file other than `AGENTS.md` | `factory retry <key>`; if it repeats, read the run's events with `factory status <key>` |
+| Level 1 with a failed build | The build did not pass as found | Fine. Merge at level 1, fix in a session, raise the trigger later |
+| `factory request --app` refused | One of the two pull requests is not merged | Merge both; check `factory config --refresh` |
+
+More in [troubleshooting](troubleshooting.md).

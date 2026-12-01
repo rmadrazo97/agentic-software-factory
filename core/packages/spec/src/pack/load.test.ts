@@ -3,8 +3,8 @@
 // refuses the whole pack.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
-import type { LockedPack, StepKind } from '@asf/api';
-import { STEP_KINDS } from '@asf/api';
+import type { LockedPack, V08StepKind } from '@asf/api';
+import { V08_STEP_KINDS } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { stringify } from 'yaml';
 import { SPEC_DIR } from '../testing/tree-files.js';
@@ -87,7 +87,7 @@ describe('loadPack: a valid tree', () => {
       expect(pack.skills[n].name).toBe(`core:${n}`);
       expect(pack.skills[n].body).toBe(`# ${n}\n\nThe ${n} skill body.\n`);
     }
-    expect(Object.keys(pack.kitText).sort()).toEqual([...STEP_KINDS].sort());
+    expect(Object.keys(pack.kitText).sort()).toEqual([...V08_STEP_KINDS].sort());
     expect(pack.stdin).toEqual({
       build: 'Build sentence.',
       fix: 'Fix sentence.',
@@ -101,7 +101,7 @@ describe('loadPack: a valid tree', () => {
   });
 
   it('composes each kind as the pack layout says (spec: run, spec kit, interview, spec)', () => {
-    const expected: Record<StepKind, string> = {
+    const expected: Record<V08StepKind, string> = {
       triage: 'Triage kit.\n\n# triage\n\nThe triage skill body.\n',
       build: 'Run kit: call get_step_input.\n\nChange kit.\n\n# Implementer\n\nThe role card.\n',
       fix: 'Run kit: call get_step_input.\n\nChange kit.\n\nFix kit.\n\n# Implementer\n\nThe role card.\n',
@@ -426,7 +426,7 @@ describe('the packs/core folder (the pack source and test fixture)', () => {
     if (!r.ok) throw new Error(r.problems.map((p) => `${p.file}:${p.line ?? 0} ${p.rule} ${p.message}`).join('\n'));
     expect(r.pack.skills.spec.body.length).toBeGreaterThan(0);
     expect(r.pack.onboardScripts.length).toBeGreaterThan(0);
-    for (const kind of STEP_KINDS) expect(r.pack.kitText[kind].length, kind).toBeGreaterThan(0);
+    for (const kind of V08_STEP_KINDS) expect(r.pack.kitText[kind].length, kind).toBeGreaterThan(0);
     expect(r.pack.triageStdin('REQ').endsWith('----- REQUEST -----\nREQ')).toBe(true);
     expect(r.policies.size).toBe(0); // core ships no policy (§13 call 6)
     // v0.5 (V5-10): when the pack ships the raise skill and tool, both load; neither is required.

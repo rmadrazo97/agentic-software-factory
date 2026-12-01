@@ -192,6 +192,7 @@ async function keyRun(w: World, route: Run['route'] = 'anthropic-api'): Promise<
       factoryCommit: SHA_C,
       appCommit: head.sha,
       branch: `factory/${item.key}-pending`,
+      startClass: 'person-accepted',
     },
     actor: OWNER_ACTOR,
   });

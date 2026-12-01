@@ -32,8 +32,8 @@ const SKIP_REQUEST_TEXT_OUT = '\\..*|20261207000000002_request_text_out\\.sql';
 const MIGRATION = '20261204000000000_gates';
 /** v0.1's two, v0.2's one, v0.3's one and v0.4's one. */
 const V04_MIGRATIONS = 5;
-/** Migrations after this one (v0.6 sandbox, v0.7 key route and its fixes, v0.8 launch). */
-const LATER_MIGRATIONS = 6;
+/** Migrations after this one (v0.6 sandbox, v0.7 key route and its fixes, v0.8 launch, v0.8 agentic defence x3). */
+const LATER_MIGRATIONS = 9;
 const SHA = 'a'.repeat(40);
 const created: string[] = [];
 

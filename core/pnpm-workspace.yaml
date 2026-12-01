@@ -2,6 +2,7 @@ packages:
   - packages/*
   - e2e
   - ../packs/core
+  - ../packs/security
 
 # One pinned version per dependency. Packages refer to these with "catalog:".
 # Changing a version here is a ring-0 change (core/OWNERS): full review.

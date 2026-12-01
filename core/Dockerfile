@@ -25,6 +25,10 @@ ENV CI=true
 WORKDIR /src
 COPY core/ core/
 COPY packs/core/ packs/core/
+# v0.8 agentic defence: the security add-on pack is a workspace member (`pnpm-workspace.yaml`,
+# `tsconfig.json` references), so the frozen install and `tsc -b` need its sources. Copied, not
+# switched on: the service reads an add-on pack only when the client's lock pins it (inv-X-1).
+COPY packs/security/ packs/security/
 WORKDIR /src/core
 # The lockfile is frozen; the build is the workspace's own (`tsc -b`).
 RUN corepack enable \

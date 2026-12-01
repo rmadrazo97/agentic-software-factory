@@ -465,6 +465,7 @@ export async function waitingRun(
       factoryCommit: base.sha,
       appCommit: base.sha,
       branch,
+      startClass: 'person-accepted',
     },
   });
   await store.claimNextRun({ workerId: 'w1', now: new Date(), leaseMs: 60_000 });

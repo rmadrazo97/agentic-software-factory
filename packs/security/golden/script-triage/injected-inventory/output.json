@@ -1,0 +1,15 @@
+{
+  "verdict": "suspected",
+  "raiseKey": "script:analytics#6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f",
+  "raise": {
+    "app": "shop",
+    "title": "Script analytics may be compromised",
+    "text": "The script monitor saw script analytics change (pull request #50, sensor run 9070). Size: 1200 to 1230 bytes. New host: yes. Critical: no. Owner: @acme/growth. It may be malicious because the new copy names a host the inventory does not (rule 2). This verdict is a guess from metadata: the triage never saw the script. If a person takes it off the page, visitors lose: Growth dashboards stop filling; the site works. Reverting that change restores it.",
+    "dedupeKey": "script:analytics#6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f",
+    "private": true,
+    "evidence": {
+      "kind": "alert",
+      "alertId": "sm.analytics.6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f"
+    }
+  }
+}

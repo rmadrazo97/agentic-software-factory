@@ -71,6 +71,8 @@ function storableEvidence(e: Evidence | undefined): Evidence | null {
     case 'quote':
       return maskStable(e.path) && maskStable(e.quote) ? e : null;
     case 'run':
+    // v0.8 agentic defence (v1.x SEC): a delivery ID (`DeliveryIdSchema`): nothing the mask would change.
+    case 'alert':
       return e;
   }
 }

@@ -1,0 +1,313 @@
+// The intake: one function from an inbound delivery to a fixed outcome. Order of checks (TRG-2):
+// method, known source, capacity, content type, header formats, declared length, capped read,
+// signature (constant time), timestamp window, fixed shape, replay ledger, rate cap, wake-up.
+// Until the signature passes nothing is parsed; nothing of a body is ever stored; the only output
+// is a `WakeUp` with fixed fields.
+import { createHash } from 'node:crypto';
+import type { Clock, Telemetry } from '@asf/seams';
+import { noopTelemetry, systemClock } from '@asf/seams';
+import { checkDeclaredLength, readCapped } from './body.js';
+import { HooksConfigError, LIMITS, type ResolvedHooks, type ResolvedSource, resolveHooksConfig } from './config.js';
+import {
+  type CapNotice,
+  type DeliveryLedger,
+  GITHUB_WAKE_EVENTS,
+  type GithubWakeEvent,
+  type HookSecretResolver,
+  type RejectReason,
+  type WakeUp,
+  WEBHOOK_TAMPER_SIGNAL,
+} from './contract.js';
+import { HOUR_MS, OncePerWindow, SlidingCap } from './rate.js';
+import { alertFields, githubLookup, parseJsonObject } from './shape.js';
+import {
+  ALERT_DELIVERY_RE,
+  ALERT_HEADERS,
+  ALERT_TIMESTAMP_RE,
+  GITHUB_HEADERS,
+  verifyAlertSignature,
+  verifyGithubSignature,
+} from './verify.js';
+
+/** Telemetry and digest label for a request naming no configured source: never the request's text. */
+export const UNKNOWN_SOURCE_LABEL = '*';
+
+const GITHUB_DELIVERY_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const GITHUB_EVENT_RE = /^[a-z_]{1,64}$/;
+const JSON_TYPE_RE = /^application\/json[ \t]*(;[ -~]*)?$/i;
+
+export interface InboundDelivery {
+  method: string;
+  /** The path segment after `/v1/hooks/`: untrusted text, only ever compared with configured names. */
+  source: string;
+  /** Lower-case header names, as Node's `IncomingHttpHeaders`. */
+  headers: Readonly<Record<string, string | string[] | undefined>>;
+  body: AsyncIterable<Uint8Array>;
+}
+
+export type IntakeResult =
+  | { outcome: 'woken'; status: 202 }
+  | { outcome: 'ignored'; status: 200 }
+  | { outcome: 'duplicate'; status: 200 }
+  | { outcome: 'capped'; status: 429 }
+  | { outcome: 'error'; status: 500 }
+  | { outcome: 'rejected'; status: 400 | 401 | 404 | 405 | 408 | 413 | 415 | 503; reason: RejectReason };
+
+export interface SourceCounts {
+  woken: number;
+  ignored: number;
+  capped: number;
+  error: number;
+  /** `replay` here counts duplicates. */
+  rejected: Partial<Record<RejectReason, number>>;
+  /** Rejections not sent to telemetry because of the per-hour throttle (still counted above). */
+  telemetrySuppressed: number;
+}
+
+export interface HookIntakeOptions {
+  /** `DeployConfig.hooks` as loaded; validated here. Absent or no source: hooks are off. */
+  config: unknown;
+  secrets: HookSecretResolver;
+  ledger: DeliveryLedger;
+  /** Receives each wake-up. Should only enqueue; a throw answers 500 and polling covers the miss. */
+  onWake: (w: WakeUp) => void | Promise<void>;
+  onCapNotice?: (n: CapNotice) => void | Promise<void>;
+  clock?: Clock;
+  telemetry?: Telemetry;
+  /** Deadline for reading one body. Default 10 s. */
+  readTimeoutMs?: number;
+  /** Deliveries handled at once; more answer 503. Bounds memory at `maxInFlight × maxBodyBytes`. Default 16. */
+  maxInFlight?: number;
+  /** `tamper.signal` spans per source label per hour; the rest are only counted. Default 30. */
+  telemetryPerHour?: number;
+}
+
+export interface HookIntake {
+  readonly listen: { host: string; port: number };
+  readonly sourceNames: readonly string[];
+  receive(d: InboundDelivery): Promise<IntakeResult>;
+  /** Snapshot for the digest, per source name plus `UNKNOWN_SOURCE_LABEL`. */
+  counts(): Record<string, SourceCounts>;
+  resetCounts(): void;
+}
+
+const REJECT_STATUS: Record<Exclude<RejectReason, 'replay'>, 400 | 401 | 404 | 405 | 408 | 413 | 415 | 503> = {
+  method: 405,
+  unknown_source: 404,
+  content_type: 415,
+  too_large: 413,
+  timeout: 408,
+  aborted: 400,
+  busy: 503,
+  bad_headers: 400,
+  bad_signature: 401,
+  stale: 401,
+  bad_shape: 400,
+  ledger_full: 503,
+};
+
+function single(headers: InboundDelivery['headers'], name: string): string | undefined {
+  const v = headers[name];
+  return typeof v === 'string' ? v : undefined;
+}
+
+function toBytes(v: Uint8Array | string): Buffer {
+  return typeof v === 'string' ? Buffer.from(v, 'utf8') : Buffer.from(v);
+}
+
+function emptyCounts(): SourceCounts {
+  return { woken: 0, ignored: 0, capped: 0, error: 0, rejected: {}, telemetrySuppressed: 0 };
+}
+
+/**
+ * Builds the intake, or returns `null` when hooks are off (no listener is to be bound). Resolves
+ * every source's secret now and refuses to start if one is missing, short or shared.
+ */
+export async function createHookIntake(opts: HookIntakeOptions): Promise<HookIntake | null> {
+  const cfg: ResolvedHooks | null = resolveHooksConfig(opts.config);
+  if (!cfg) return null;
+  const clock = opts.clock ?? systemClock;
+  const telemetry = opts.telemetry ?? noopTelemetry;
+  const readTimeoutMs = opts.readTimeoutMs ?? 10_000;
+  const maxInFlight = opts.maxInFlight ?? 16;
+  const telemetryPerHour = opts.telemetryPerHour ?? 30;
+
+  const secrets = new Map<string, Buffer>();
+  const problems: string[] = [];
+  const seenValues: Buffer[] = [];
+  for (const src of cfg.sources.values()) {
+    const raw = await opts.secrets(src.secretName, 'hook-secret');
+    if (raw === undefined) {
+      problems.push(`source "${src.name}": secret "${src.secretName}" is not in the credential registry`);
+      continue;
+    }
+    const value = toBytes(raw);
+    if (value.length < LIMITS.minSecretBytes) {
+      problems.push(`source "${src.name}": secret "${src.secretName}" is shorter than ${LIMITS.minSecretBytes} bytes`);
+      continue;
+    }
+    if (seenValues.some((v) => v.equals(value))) {
+      problems.push(`source "${src.name}": secret "${src.secretName}" has the same value as another source's`);
+      continue;
+    }
+    seenValues.push(value);
+    secrets.set(src.name, value);
+  }
+  if (problems.length) throw new HooksConfigError(problems);
+
+  const counts = new Map<string, SourceCounts>();
+  const countsFor = (label: string): SourceCounts => {
+    let c = counts.get(label);
+    if (!c) {
+      c = emptyCounts();
+      counts.set(label, c);
+    }
+    return c;
+  };
+  const rateCap = new SlidingCap(HOUR_MS);
+  const notices = new OncePerWindow(HOUR_MS);
+  const telemetryCap = new SlidingCap(HOUR_MS);
+  let inFlight = 0;
+
+  const reject = (label: string, reason: RejectReason): IntakeResult => {
+    const c = countsFor(label);
+    c.rejected[reason] = (c.rejected[reason] ?? 0) + 1;
+    if (telemetryCap.admit(label, telemetryPerHour, clock.now().getTime())) {
+      telemetry.event({
+        event: 'tamper.signal',
+        decision: reason === 'replay' ? 'duplicate' : 'rejected',
+        reason,
+        extras: { signal: WEBHOOK_TAMPER_SIGNAL, hook_source: label, hook_reason: reason },
+      });
+    } else c.telemetrySuppressed += 1;
+    if (reason === 'replay') return { outcome: 'duplicate', status: 200 };
+    return { outcome: 'rejected', status: REJECT_STATUS[reason], reason };
+  };
+
+  async function handle(d: InboundDelivery, src: ResolvedSource, secret: Buffer): Promise<IntakeResult> {
+    const label = src.name;
+    const h = d.headers;
+    if (!JSON_TYPE_RE.test(single(h, 'content-type') ?? '')) return reject(label, 'content_type');
+
+    // Header formats, before a byte of body is read.
+    let deliveryId: string;
+    let event: string | undefined;
+    let timestamp: string | undefined;
+    if (src.kind === 'github') {
+      const id = single(h, GITHUB_HEADERS.delivery);
+      event = single(h, GITHUB_HEADERS.event);
+      if (!id || !GITHUB_DELIVERY_RE.test(id) || !event || !GITHUB_EVENT_RE.test(event)) {
+        return reject(label, 'bad_headers');
+      }
+      if (single(h, GITHUB_HEADERS.signature) === undefined) return reject(label, 'bad_signature');
+      deliveryId = id.toLowerCase();
+    } else {
+      const id = single(h, ALERT_HEADERS.delivery);
+      timestamp = single(h, ALERT_HEADERS.timestamp);
+      if (!id || !ALERT_DELIVERY_RE.test(id) || !timestamp || !ALERT_TIMESTAMP_RE.test(timestamp)) {
+        return reject(label, 'bad_headers');
+      }
+      if (single(h, ALERT_HEADERS.signature) === undefined) return reject(label, 'bad_signature');
+      deliveryId = id;
+    }
+
+    // Size cap before parsing: the declared length first, then while streaming.
+    const declared = checkDeclaredLength(single(h, 'content-length'), src.maxBodyBytes);
+    if (declared && !declared.ok) return reject(label, declared.reason);
+    const read = await readCapped(d.body, src.maxBodyBytes, readTimeoutMs);
+    if (!read.ok) return reject(label, read.reason);
+    const body = read.body;
+
+    // Signature over the raw bytes, constant-time compare.
+    const signed =
+      src.kind === 'github'
+        ? verifyGithubSignature(secret, body, single(h, GITHUB_HEADERS.signature))
+        : verifyAlertSignature(secret, {
+            source: src.name,
+            timestamp: timestamp as string,
+            deliveryId,
+            body,
+            header: single(h, ALERT_HEADERS.signature),
+          });
+    if (!signed) return reject(label, 'bad_signature');
+
+    const now = clock.now();
+    if (src.kind === 'alert') {
+      const skewMs = Math.abs(now.getTime() - Number(timestamp) * 1000);
+      if (skewMs > src.windowSeconds * 1000) return reject(label, 'stale');
+    }
+
+    // Fixed shape. The parsed object never leaves this function.
+    const parsed = parseJsonObject(body);
+    if (!parsed) return reject(label, 'bad_shape');
+    let wake: WakeUp;
+    const ledgerKeys = [`id:${deliveryId}`];
+    if (src.kind === 'github') {
+      if (!(GITHUB_WAKE_EVENTS as readonly string[]).includes(event as string)) {
+        countsFor(label).ignored += 1;
+        return { outcome: 'ignored', status: 200 };
+      }
+      const ev = event as GithubWakeEvent;
+      const lookup = githubLookup(ev, parsed);
+      if (!lookup) return reject(label, 'bad_shape');
+      // GitHub does not sign the delivery ID: a captured body under a fresh ID is the same delivery.
+      ledgerKeys.push(`body:${createHash('sha256').update(body).digest('hex')}`);
+      wake = { kind: 'forge', forge: 'github', source: label, event: ev, deliveryId, receivedAt: now, lookup };
+    } else {
+      const fields = alertFields(src, parsed);
+      if (!fields) return reject(label, 'bad_shape');
+      wake = { kind: 'alert', source: label, deliveryId, receivedAt: now, fields };
+    }
+
+    const claim = await opts.ledger.claim(label, ledgerKeys, new Date(now.getTime() + src.retentionMs));
+    if (claim === 'seen') return reject(label, 'replay');
+    if (claim === 'full') return reject(label, 'ledger_full');
+
+    if (!rateCap.admit(label, src.perHour, now.getTime())) {
+      countsFor(label).capped += 1;
+      if (notices.take(label, now.getTime()) && opts.onCapNotice) {
+        try {
+          await opts.onCapNotice({ source: label, perHour: src.perHour, at: now });
+        } catch {
+          // A failed notice changes nothing about the delivery; the digest still counts it.
+        }
+      }
+      return { outcome: 'capped', status: 429 };
+    }
+
+    try {
+      await opts.onWake(wake);
+    } catch {
+      countsFor(label).error += 1;
+      return { outcome: 'error', status: 500 };
+    }
+    countsFor(label).woken += 1;
+    return { outcome: 'woken', status: 202 };
+  }
+
+  return {
+    listen: cfg.listen,
+    sourceNames: [...cfg.sources.keys()],
+    async receive(d: InboundDelivery): Promise<IntakeResult> {
+      const src = cfg.sources.get(d.source);
+      const secret = src ? secrets.get(src.name) : undefined;
+      if (!src || !secret) return reject(UNKNOWN_SOURCE_LABEL, 'unknown_source');
+      if (d.method !== 'POST') return reject(src.name, 'method');
+      if (inFlight >= maxInFlight) return reject(src.name, 'busy');
+      inFlight += 1;
+      try {
+        return await handle(d, src, secret);
+      } finally {
+        inFlight -= 1;
+      }
+    },
+    counts(): Record<string, SourceCounts> {
+      const out: Record<string, SourceCounts> = {};
+      for (const [k, v] of counts) out[k] = { ...v, rejected: { ...v.rejected } };
+      return out;
+    },
+    resetCounts(): void {
+      counts.clear();
+    },
+  };
+}

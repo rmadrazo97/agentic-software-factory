@@ -1,0 +1,8 @@
+apiVersion: asf.dev/v1alpha1
+kind: Pack
+metadata:
+  name: security
+spec:
+  description: The security add-on pack. A scheduled scan that raises private requests; the script monitor (a CI sensor template a person commits, and the triage skill for its alert lane); the one-time script audit. Off unless the lock pins it. It ships no policy, trigger or route.
+  requires:
+    api: asf.dev/v1alpha1

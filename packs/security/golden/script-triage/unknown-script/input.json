@@ -1,0 +1,26 @@
+{
+  "step": {
+    "kind": "scan",
+    "app": "shop",
+    "lane": "scripts",
+    "agent": "security:script-triage",
+    "commit": "c0ffee0000000000000000000000000000000000",
+    "trigger": "alert",
+    "alert": {
+      "source": "script-monitor",
+      "alertId": "sm.widget.6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d",
+      "fields": {
+        "script": "widget",
+        "old_hash": "0909090909090909090909090909090909090909090909090909090909090909",
+        "new_hash": "6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d",
+        "sensor_run": "9056",
+        "pr": 48,
+        "old_bytes": 900,
+        "new_bytes": 905,
+        "new_host": false,
+        "critical": false
+      }
+    }
+  },
+  "inventoryEntry": null
+}

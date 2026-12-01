@@ -104,6 +104,7 @@ describe.skipIf(!baseUrl)('the ledger on Postgres (inv-58)', () => {
         factoryCommit: SHA,
         appCommit: SHA,
         branch: `factory/${it.key}-r1`,
+        startClass: 'person-accepted',
       },
       actor: 'service',
     });

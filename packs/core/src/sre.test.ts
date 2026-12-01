@@ -5,7 +5,7 @@
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { findHiddenText, STEP_KINDS } from '@asf/api';
+import { findHiddenText, V08_STEP_KINDS } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { corePack, PACK_ROOT } from './index.js';
 import { AGENT_FILES, ROLE_CARD_MAX_LINES, ROLE_CARD_SECTIONS } from './layout.js';
@@ -41,7 +41,7 @@ describe('the sre card', () => {
 
   it('is in no step kind’s kit text yet', () => {
     const body = (sre?.card ?? '').trim();
-    for (const kind of STEP_KINDS) expect(corePack.kitText[kind]).not.toContain(body);
+    for (const kind of V08_STEP_KINDS) expect(corePack.kitText[kind]).not.toContain(body);
     expect(corePack.sessionKitText).not.toContain(body);
   });
 

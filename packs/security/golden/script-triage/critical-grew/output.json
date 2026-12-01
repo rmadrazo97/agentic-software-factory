@@ -1,0 +1,15 @@
+{
+  "verdict": "suspected",
+  "raiseKey": "script:payments#6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c",
+  "raise": {
+    "app": "shop",
+    "title": "Script payments may be compromised",
+    "text": "The script monitor saw script payments change (pull request #47, sensor run 9049). Size: 40000 to 52000 bytes. New host: no. Critical: yes. Owner: @acme/payments. It may be malicious because the script is critical and its size changed by 30% (rule 3). This verdict is a guess from metadata: the triage never saw the script. It is marked critical, so this request proposes no change: a person decides what to do.",
+    "dedupeKey": "script:payments#6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c",
+    "private": true,
+    "evidence": {
+      "kind": "alert",
+      "alertId": "sm.payments.6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c"
+    }
+  }
+}

@@ -516,6 +516,7 @@ describe.skipIf(!hasDatabase)('route onboard', () => {
         factoryCommit: 'c'.repeat(40),
         appCommit: head.sha,
         branch: `factory/${item.key}-pending`,
+        startClass: 'person-accepted',
       },
       actor: OWNER_ACTOR,
     });
@@ -736,6 +737,7 @@ describe.skipIf(!hasDatabase)('the takeover marker (v0.2 review M1 under OAuth)'
         factoryCommit: run.factoryCommit,
         appCommit: run.appCommit,
         branch: `factory/${item.key}-retry`,
+        startClass: 'person-accepted',
       },
       actor: OWNER_ACTOR,
       startFrom: 'base',

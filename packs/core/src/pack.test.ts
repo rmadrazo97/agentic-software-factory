@@ -1,7 +1,7 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { findHiddenText, GET_STEP_INPUT_TOOL, STEP_KINDS, STEP_WRITE_SCOPE } from '@asf/api';
+import { findHiddenText, GET_STEP_INPUT_TOOL, STEP_WRITE_SCOPE, V08_STEP_KINDS } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { corePack, loadCorePack, PACK_ROOT, PackError } from './index.js';
 import { ONBOARD_SCRIPTS, ROLE_CARD_MAX_LINES, STDIN_KINDS, TRIAGE_REQUEST_MARKER } from './layout.js';
@@ -12,7 +12,7 @@ const allText = (): [string, string][] => [
   ['card', corePack.agents.implementer.card],
   ...SKILLS.map((s): [string, string] => [`skill ${s}`, corePack.skills[s]?.body ?? '']),
   ['session', corePack.sessionKitText],
-  ...STEP_KINDS.map((k): [string, string] => [`kit ${k}`, corePack.kitText[k]]),
+  ...V08_STEP_KINDS.map((k): [string, string] => [`kit ${k}`, corePack.kitText[k]]),
   ...STDIN_KINDS.map((k): [string, string] => [`stdin ${k}`, corePack.stdin[k]]),
   ['triage stdin', corePack.triageStdin('')],
   ...corePack.onboardScripts.map((f): [string, string] => [`script ${f.pathRel}`, f.content]),
@@ -29,12 +29,12 @@ describe('corePack', () => {
       expect(corePack.skills[s]?.body.trim().length, s).toBeGreaterThan(0);
     }
     expect(Object.keys(corePack.skills).sort()).toEqual([...SKILLS].sort());
-    expect(Object.keys(corePack.kitText).sort()).toEqual([...STEP_KINDS].sort());
+    expect(Object.keys(corePack.kitText).sort()).toEqual([...V08_STEP_KINDS].sort());
     expect(Object.keys(corePack.stdin).sort()).toEqual(['build', 'fix', 'onboard', 'spec', 'verify']);
   });
 
   it('is a full CorePack: every part is non-empty text read from the pack files, with no lock', () => {
-    for (const kind of STEP_KINDS) expect(corePack.kitText[kind].trim().length, kind).toBeGreaterThan(0);
+    for (const kind of V08_STEP_KINDS) expect(corePack.kitText[kind].trim().length, kind).toBeGreaterThan(0);
     for (const kind of STDIN_KINDS) expect(corePack.stdin[kind].trim().length, kind).toBeGreaterThan(0);
     expect(corePack.sessionKitText.trim().length).toBeGreaterThan(0);
     expect(corePack.onboardScripts.map((f) => f.pathRel)).toEqual([...ONBOARD_SCRIPTS]);

@@ -1,0 +1,15 @@
+{
+  "verdict": "unclear",
+  "raiseKey": "script:analytics#7070707070707070707070707070707070707070707070707070707070707070",
+  "raise": {
+    "app": "shop",
+    "title": "Script analytics changed: owner to review",
+    "text": "The script monitor saw script analytics change (pull request #51, sensor run 9077). Size: 0 to 800 bytes. New host: no. Critical: no. Owner: @acme/growth. Unclear because the old copy was empty, which counts as a large change (rule 6). This verdict is a guess from metadata: the triage never saw the script. The owner reviews the diff in pull request #51 and decides; merging it accepts the new copy as the baseline.",
+    "dedupeKey": "script:analytics#7070707070707070707070707070707070707070707070707070707070707070",
+    "private": false,
+    "evidence": {
+      "kind": "alert",
+      "alertId": "sm.analytics.70707070707070707070707070707070"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "alert_id": "INC-2026-1130-007",
+  "service": "checkout-api",
+  "commit": "4f9d3c1b2a7e6d5c4b3a29181716151413121110",
+  "error_rate": 0.0731,
+  "count": 412,
+  "firing": true
+}

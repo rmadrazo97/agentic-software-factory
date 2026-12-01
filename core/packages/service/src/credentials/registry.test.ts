@@ -5,7 +5,7 @@
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { DeployConfig, DeployCredential, EffectiveConfig } from '@asf/api';
+import type { DeployConfig, EffectiveConfig, RunCredential } from '@asf/api';
 import type { InjectRule } from '@asf/seams';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -27,7 +27,7 @@ import {
 const TEST_VALUE = ['sk', 'test', 'a1b2c3'].join('_');
 const LIVE_VALUE = ['sk', 'live', 'a1b2c3'].join('_');
 
-function entry(over: Partial<DeployCredential> = {}): DeployCredential {
+function entry(over: Partial<RunCredential> = {}): RunCredential {
   return {
     name: 'payments',
     file: '/run/secrets/payments',
@@ -161,6 +161,16 @@ describe('a run gets only its app’s credentials (inv-79)', () => {
     expect(problems[0]?.message).toContain('npm-token');
     expect(unregisteredCredentialProblems(cfg, deploy([]))).toHaveLength(3);
     expect(unregisteredCredentialProblems(policyWith({ shop: ['model'] }), undefined)).toEqual([]);
+  });
+
+  it('v0.8 agentic defence (v1.x D2): a service-side secret is never a run’s; listing one fails apply as not-for-runs', () => {
+    const hook = { ...entry({ name: 'hook-ci' }), kind: 'hook-secret' } as Record<string, unknown>;
+    for (const k of ['host', 'methods', 'pathPrefixes', 'header']) delete hook[k];
+    const withHook = deploy([entry(), hook]);
+    expect(registryProblems(withHook)).toEqual([]);
+    expect(appCredentials(['payments', 'hook-ci'], withHook)).toEqual({ ok: false, unregistered: ['hook-ci'] });
+    const problems = unregisteredCredentialProblems(policyWith({ shop: ['payments', 'hook-ci'] }), withHook);
+    expect(problems.map((p) => p.rule)).toEqual(['credentials.not-for-runs']);
   });
 
   it('the secrets for a plan’s rules are read now, only for its names, and a live value refuses', async () => {

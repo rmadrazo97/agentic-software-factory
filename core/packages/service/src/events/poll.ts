@@ -254,6 +254,9 @@ async function startEventRun(
         factoryCommit: config.commit,
         appCommit: head.sha,
         branch: `factory/${i.key}-pending`,
+        // v0.8 agentic defence (§4): written at insert; nobody accepts an event item. VS-3/VS-4 pass
+        // `securityItem` for `critical`, `high` and `MAL-` items.
+        startClass: 'background',
       },
       actor: 'service',
     });

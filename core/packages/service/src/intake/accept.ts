@@ -31,6 +31,7 @@ import {
 } from '@asf/api';
 import { ForgeError } from '@asf/seams';
 import { inLinkedAccount } from '../account.js';
+import { startClassOf } from '../budget/start-class.js';
 import { type Caller, HandoverRefused, type HandoverStart, NotWired, type ServiceContext } from '../context.js';
 import { newRunRoute } from '../run/key-route.js';
 import { type BriefRefusalCheck, displayLine, refuseAccept, requestApp } from './common.js';
@@ -410,5 +411,7 @@ function newRunFields(
     factoryCommit: config.commit,
     appCommit: i.appCommit,
     branch: '',
+    // v0.8 agentic defence (§4): written at insert. A person's accept; VS-3 adds the security class.
+    startClass: startClassOf({ kind: 'run', trigger: 'request', acceptedByLevelHolder: true }),
   };
 }

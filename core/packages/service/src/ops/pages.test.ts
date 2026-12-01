@@ -4,13 +4,15 @@
 // write-only (POST, no redirect, the answer never read); `DeployConfig` holds one organisation and,
 // of ours, only the write-only page webhook.
 import {
-  DeployCredentialSchema,
+  DepWatchConfigSchema,
   DeployDumpSchema,
   DeployImageSchema,
   type DeployLaunchFields,
   DeployListenSchema,
   DeployPagesSchema,
   DeployTrackerSchema,
+  RunCredentialSchema,
+  TokenSecretSchema,
   type LogEntryInput,
   PAGE_KINDS,
 } from '@asf/api';
@@ -211,7 +213,20 @@ describe('inv-83: pages come from rows written after the run was stopped', () =>
 });
 
 describe('inv-84 structural: one organisation, and of ours only a write-only webhook', () => {
-  const FIELDS = ['organisation', 'credentials', 'dump', 'pages', 'tracker', 'listen', 'channel', 'image'] as const;
+  // v0.8 agentic defence (plan-v0.8-security §4): `hooks` (a listener, never an endpoint the service
+  // reads) and `depWatch`, each absent by default.
+  const FIELDS = [
+    'organisation',
+    'credentials',
+    'dump',
+    'pages',
+    'tracker',
+    'listen',
+    'channel',
+    'image',
+    'hooks',
+    'depWatch',
+  ] as const;
   // Compile-time: every DeployLaunchFields key is listed here, and no other.
   type Missing = Exclude<keyof DeployLaunchFields, (typeof FIELDS)[number]>;
   const exhaustive: [Missing] extends [never] ? true : false = true;
@@ -224,7 +239,9 @@ describe('inv-84 structural: one organisation, and of ours only a write-only web
     const urls = (shape: Record<string, unknown>) => Object.keys(shape).filter((k) => /url|endpoint/i.test(k));
     expect(urls(DeployDumpSchema.shape)).toEqual(['endpoint']);
     expect(Object.keys(DeployPagesSchema.shape).sort()).toEqual(['client', 'ours']);
-    expect(urls(DeployCredentialSchema.shape)).toEqual([]);
+    expect(urls(RunCredentialSchema.shape)).toEqual([]);
+    expect(urls(TokenSecretSchema.shape)).toEqual([]);
+    expect(urls(DepWatchConfigSchema.shape)).toEqual([]);
     expect(urls(DeployTrackerSchema.shape)).toEqual([]);
     expect(urls(DeployListenSchema.shape)).toEqual([]);
     expect(urls(DeployImageSchema.shape)).toEqual([]);

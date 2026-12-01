@@ -358,6 +358,7 @@ describe.skipIf(!hasDatabase)('M3, L4: onboarding redone after a crash', () => {
         factoryCommit: 'c'.repeat(40),
         appCommit: head.sha,
         branch: `factory/${item.key}-pending`,
+        startClass: 'person-accepted',
       },
       actor: OWNER_ACTOR,
     });

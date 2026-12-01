@@ -12,6 +12,7 @@ import type {
   ForgeEvent,
   ForgeReviewEvent,
   ForgeTeam,
+  LockfileRef,
   OrgRoster,
   Pr,
   Repo,
@@ -898,6 +899,14 @@ export class GitHubForge implements Forge {
       timed.push({ at: updatedAt.getTime(), seq: timed.length, event });
     }
     return timed.sort((a, b) => a.at - b.at || a.seq - b.seq).map((t) => t.event);
+  }
+
+  /**
+   * v0.8 agentic defence (plan-v0.8-security §4): the lockfiles at `ref` (`LOCKFILE_TABLE`). A
+   * fail-closed stub until VS-4's `dependencies.ts` reads the tree: every lockfile is "not watched".
+   */
+  async lockfiles(_r: Repo, _ref: string): Promise<LockfileRef[]> {
+    throw new ForgeError('unavailable', 'lockfiles: not built');
   }
 
   /** Open Dependabot alerts, read with a token that holds the alerts permission only. */

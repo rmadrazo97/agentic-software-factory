@@ -1,0 +1,36 @@
+{
+  "provisional": true,
+  "note": "Hand-written in the documented shape of GitHub webhook payloads (sources in core/.build/notes/ahead-v1x-webhooks.md); not recorded from a live delivery. Tests sign each file's exact bytes with a test secret, as GitHub would.",
+  "cases": [
+    {
+      "file": "pull_request.opened.json",
+      "event": "pull_request",
+      "delivery": "72d3162e-cc78-11e3-81ab-4c9367dc0958",
+      "expect": { "outcome": "woken", "lookup": { "repositoryId": 600000123, "number": 42 } }
+    },
+    {
+      "file": "issue_comment.created.json",
+      "event": "issue_comment",
+      "delivery": "9a0c5b2e-6f1d-4e3a-8b7c-1d2e3f4a5b6c",
+      "expect": { "outcome": "woken", "lookup": { "repositoryId": 600000123, "number": 42 } }
+    },
+    {
+      "file": "check_run.completed.json",
+      "event": "check_run",
+      "delivery": "1f2e3d4c-5b6a-4987-8a1b-2c3d4e5f6a7b",
+      "expect": { "outcome": "woken", "lookup": { "repositoryId": 600000123 } }
+    },
+    {
+      "file": "push.json",
+      "event": "push",
+      "delivery": "aa11bb22-cc33-4d44-8e55-ff6677889900",
+      "expect": { "outcome": "woken", "lookup": { "repositoryId": 600000123 } }
+    },
+    {
+      "file": "ping.json",
+      "event": "ping",
+      "delivery": "0b1c2d3e-4f5a-4b6c-9d7e-8f9a0b1c2d3e",
+      "expect": { "outcome": "ignored" }
+    }
+  ]
+}

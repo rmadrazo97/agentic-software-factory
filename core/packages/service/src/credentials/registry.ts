@@ -20,7 +20,9 @@ import {
   type DeployCredential,
   DeployCredentialSchema,
   type EffectiveConfig,
+  isRunCredential,
   PrivateFileError,
+  type RunCredential,
   readPrivateFileChecked,
   type SpecProblem,
 } from '@asf/api';
@@ -111,6 +113,16 @@ export function registryOf(deploy: DeployConfig | null | undefined): readonly De
 }
 
 /**
+ * v0.8 agentic defence (v1.x D2): the registry's run credentials only (`kind` absent or `run`). A
+ * service-side secret (a hook secret; v1.x adds OAuth clients and chat tokens) is never bound to a
+ * run: a run that lists one gets it as unregistered (fail closed) and apply refuses it
+ * (`credentials.not-for-runs`).
+ */
+export function runRegistryOf(deploy: DeployConfig | null | undefined): readonly RunCredential[] {
+  return registryOf(deploy).filter(isRunCredential);
+}
+
+/**
  * The registry's structural problems (pure): each entry re-parsed with the strict schema (a
  * `production: true` entry, an unknown key, a bad host or path fails it; decision 7), and no two
  * entries of one name. The `model` entry must be bound to `POST` (its host is checked against the
@@ -130,7 +142,7 @@ export function registryProblems(deploy: DeployConfig | null | undefined): Crede
     const c = parsed.data;
     if (seen.has(c.name)) out.push({ rule: CREDENTIAL_RULES.duplicate, entry: c.name });
     seen.add(c.name);
-    if (c.name === MODEL_CREDENTIAL && !c.methods.includes('POST'))
+    if (c.name === MODEL_CREDENTIAL && (!isRunCredential(c) || !c.methods.includes('POST')))
       out.push({ rule: CREDENTIAL_RULES.modelBinding, entry: c.name });
   });
   return out;
@@ -166,7 +178,7 @@ export function modelCredentialProblem(
   deploy: DeployConfig | null | undefined,
   rule: { host: string } | null,
 ): CredentialProblem | null {
-  const entry = registryOf(deploy).find((c) => c.name === MODEL_CREDENTIAL);
+  const entry = runRegistryOf(deploy).find((c) => c.name === MODEL_CREDENTIAL);
   if (!entry) return null;
   if (!rule || entry.host !== rule.host.toLowerCase() || !entry.methods.includes('POST'))
     return { rule: CREDENTIAL_RULES.modelBinding, entry: MODEL_CREDENTIAL };
@@ -175,7 +187,7 @@ export function modelCredentialProblem(
 
 /** The key file of the key route from the registry's `model` entry, if there is one. */
 export function modelCredentialFile(deploy: DeployConfig | null | undefined): string | undefined {
-  return registryOf(deploy).find((c) => c.name === MODEL_CREDENTIAL)?.file;
+  return runRegistryOf(deploy).find((c) => c.name === MODEL_CREDENTIAL)?.file;
 }
 
 /** The names `app` lists (`Policy.apps.<app>.credentials`; absent: none), sorted and unique. */
@@ -190,10 +202,10 @@ export function appCredentialNames(config: Pick<EffectiveConfig, 'policy'>, app:
 export function appCredentials(
   names: readonly string[] | null,
   deploy: DeployConfig | null | undefined,
-): { ok: true; entries: DeployCredential[] } | { ok: false; unregistered: string[] } {
+): { ok: true; entries: RunCredential[] } | { ok: false; unregistered: string[] } {
   if (names === null) return { ok: false, unregistered: [] };
-  const byName = new Map(registryOf(deploy).map((c) => [c.name, c]));
-  const entries: DeployCredential[] = [];
+  const byName = new Map(runRegistryOf(deploy).map((c) => [c.name, c]));
+  const entries: RunCredential[] = [];
   const unregistered: string[] = [];
   for (const n of [...new Set(names)].sort()) {
     if (n === MODEL_CREDENTIAL) continue;
@@ -214,7 +226,7 @@ export async function credentialSecrets(
   deploy: DeployConfig | null | undefined,
   read: CredentialReader = readCredentialFile,
 ): Promise<Record<string, string>> {
-  const byName = new Map(registryOf(deploy).map((c) => [c.name, c]));
+  const byName = new Map(runRegistryOf(deploy).map((c) => [c.name, c]));
   const out: Record<string, string> = {};
   for (const name of new Set(rules.map((r) => r.secretRef))) {
     const c = byName.get(name);
@@ -239,11 +251,28 @@ export function unregisteredCredentialProblems(
   config: Pick<EffectiveConfig, 'policy'>,
   deploy: DeployConfig | null | undefined,
 ): SpecProblem[] {
-  const registered = new Set(registryOf(deploy).map((c) => c.name));
+  const registered = new Set(runRegistryOf(deploy).map((c) => c.name));
+  const serviceSide = new Set(
+    registryOf(deploy)
+      .filter((c) => !isRunCredential(c))
+      .map((c) => c.name),
+  );
   const out: SpecProblem[] = [];
   for (const app of Object.keys(config.policy.apps).sort()) {
     for (const name of appCredentialNames(config, app)) {
       if (name === MODEL_CREDENTIAL || registered.has(name)) continue;
+      if (serviceSide.has(name)) {
+        // v0.8 agentic defence (v1.x D2): a service-side secret never reaches a run.
+        out.push({
+          file: '.factory/policies',
+          line: null,
+          rule: 'credentials.not-for-runs',
+          layer: 'subset',
+          message: `app ${app} lists credential ${name}, a service-side secret that no run may hold`,
+          fix: 'Remove it from the app; only run credentials (no kind, or kind run) may be listed.',
+        });
+        continue;
+      }
       out.push({
         file: '.factory/policies',
         line: null,

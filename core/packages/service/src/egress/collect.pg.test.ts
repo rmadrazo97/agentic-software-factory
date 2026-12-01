@@ -73,6 +73,7 @@ describe.skipIf(!baseUrl)('collect on Postgres', () => {
         factoryCommit: 'c'.repeat(40),
         appCommit: 'd'.repeat(40),
         branch: 'factory/x-pending',
+        startClass: 'person-accepted',
       },
       actor: ACTOR,
     });

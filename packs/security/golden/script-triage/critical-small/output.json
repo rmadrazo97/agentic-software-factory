@@ -1,0 +1,15 @@
+{
+  "verdict": "unclear",
+  "raiseKey": "script:payments#6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a",
+  "raise": {
+    "app": "shop",
+    "title": "Script payments changed: owner to review",
+    "text": "The script monitor saw script payments change (pull request #45, sensor run 9035). Size: 40000 to 40400 bytes. New host: no. Critical: yes. Owner: @acme/payments. Unclear because the script is critical (rule 4). This verdict is a guess from metadata: the triage never saw the script. The owner reviews the diff in pull request #45 and decides; merging it accepts the new copy as the baseline.",
+    "dedupeKey": "script:payments#6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a",
+    "private": false,
+    "evidence": {
+      "kind": "alert",
+      "alertId": "sm.payments.6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a"
+    }
+  }
+}

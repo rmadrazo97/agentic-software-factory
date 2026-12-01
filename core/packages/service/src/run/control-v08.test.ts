@@ -74,6 +74,7 @@ async function queuedRunOf(
       factoryCommit: SHA_C,
       appCommit: head.sha,
       branch: `factory/${item.key}-pending`,
+      startClass: 'person-accepted',
     },
     actor: OWNER_ACTOR,
   });

@@ -663,6 +663,7 @@ export async function queuedRun(
       factoryCommit: SHA_C,
       appCommit: start?.appCommit ?? head.sha,
       branch: `factory/${item.key}-pending`,
+      startClass: 'person-accepted',
     },
     actor: OWNER_ACTOR,
     ...(start ? { startFrom: start.startFrom, sessionPr: start.sessionPr } : {}),

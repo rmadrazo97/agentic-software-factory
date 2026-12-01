@@ -29,6 +29,7 @@ import {
   generateRunToken,
   hashRunToken,
   INJECTION_MODE,
+  isV08StepKind,
   type ModelRefusal,
   type ModelRouteName,
   matchAny,
@@ -273,6 +274,9 @@ export class Executor implements StepExecutor {
     // never a fallback, whatever the caller passed (V3-15 choice 1: the built-in pack serves
     // triage and session reviews only). A requeued run uses the lock applied now (choice 2);
     // `step.started` records which pack each step ran with.
+    // v0.8 agentic defence (v1.x D3): `scan` has no core kit text until VS-2's `packs/core/kit/scan.md`
+    // lands; until then a `scan` step is refused here (fail closed).
+    if (!isV08StepKind(i.kind)) throw new StartRefused('preflight', ['no-kit-text']);
     let kitText = ctx.pack.kitText[i.kind];
     let stdinText = i.stdinText;
     let packUsed: string = ctx.pack.source?.commit ?? 'builtin';

@@ -1,0 +1,1 @@
+<!doctype html><html><head><script src="https://cdn.vendor.test/analytics.js"></script><script src="https://pay.vendor.test/v3/pay.js"></script></head><body><form id="pay"></form></body></html>

@@ -1,0 +1,45 @@
+// Checks every prompt-text file of the pack gets (role cards, skills): no hidden text, no control
+// characters, no model, harness or forge vendor names, no template placeholders, a size cap. Same
+// rules as the core pack's; the one difference is the monitor's fixed folder (`ALLOWED_FORGE_PATH`).
+import { findHiddenText } from '@asf/api';
+import {
+  ALLOWED_FORGE_PATH,
+  FORGE_VENDOR_NAMES,
+  PLACEHOLDER_MARKERS,
+  TEXT_FILE_MAX_BYTES,
+  VENDOR_NAMES,
+} from './layout.js';
+import type { PackProblem } from './problems.js';
+
+const vendorPattern = (names: readonly string[]) =>
+  new RegExp(`(?<![A-Za-z0-9])(${names.join('|')})(?![A-Za-z0-9])`, 'i');
+const ALL_VENDORS = vendorPattern([...VENDOR_NAMES, ...FORGE_VENDOR_NAMES]);
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point.
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
+
+/** `firstLine` is the file line of `text`'s first line (frontmatter bodies start later). */
+export function checkText(file: string, text: string, firstLine = 1): PackProblem[] {
+  const problems: PackProblem[] = [];
+  const add = (line: number, rule: PackProblem['rule'], message: string) =>
+    problems.push({ file, line, rule, message });
+
+  if (Buffer.byteLength(text, 'utf8') > TEXT_FILE_MAX_BYTES)
+    add(0, 'too-large', `larger than ${TEXT_FILE_MAX_BYTES} bytes`);
+  if (text.trim().length === 0) add(0, 'empty', 'the text is empty');
+  for (const hit of findHiddenText(text)) {
+    const what = hit.codePoint ? `${hit.kind} character ${hit.codePoint}` : 'an HTML comment';
+    add(hit.line + firstLine - 1, 'hidden-text', `${what} at column ${hit.column}`);
+  }
+  text.split('\n').forEach((lineText, i) => {
+    const line = i + firstLine;
+    if (CONTROL.test(lineText)) add(line, 'control-char', 'a control character (carriage returns included)');
+    const vendor = ALL_VENDORS.exec(lineText.split(ALLOWED_FORGE_PATH).join(''));
+    if (vendor)
+      add(line, 'vendor-name', `names a vendor, model, harness or forge ("${vendor[1]}"); pack text is neutral`);
+    for (const marker of PLACEHOLDER_MARKERS) {
+      if (lineText.includes(marker))
+        add(line, 'placeholder', `holds "${marker}"; pack text is fixed, never a template`);
+    }
+  });
+  return problems;
+}

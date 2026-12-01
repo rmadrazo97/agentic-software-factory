@@ -1,7 +1,7 @@
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { STEP_KINDS, STEP_OUTPUT_SCHEMAS } from '@asf/api';
+import { STEP_OUTPUT_SCHEMAS, V08_STEP_KINDS } from '@asf/api';
 import { afterEach, describe, expect, it } from 'vitest';
 import { formatPackProblem, lintPack, loadCorePack, PACK_ROOT, PackError, type PackRule } from './index.js';
 
@@ -35,7 +35,7 @@ describe('pack lint on the real pack', () => {
   });
 
   it('has golden outputs for every step kind, each parsing against the api shape', () => {
-    for (const kind of STEP_KINDS) {
+    for (const kind of V08_STEP_KINDS) {
       const cases = readdirSync(join(PACK_ROOT, 'golden', kind));
       expect(cases.length, kind).toBeGreaterThan(0);
       for (const c of cases) {

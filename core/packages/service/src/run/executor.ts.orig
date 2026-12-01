@@ -1,0 +1,1247 @@
+// The StepExecutor (plan §3 "How one build step runs", §6; context.ts). One step is one sandbox
+// lifetime: slot → step row and run token → preflight → create → harness pin → put checkout →
+// launch → exec under the wall clock → get worktree → destroy → step row ends. Never publishes.
+//
+// Invariants held here: the brief reaches the agent only through `get_step_input` (6); the
+// harness version equals the Runner's pin (4); preflight refuses clear-list variables and
+// changed harness config (3, 5); every step ends with `destroy`, which ends every process the
+// run user owns (7); the service owns the wall clock (8).
+//
+// v0.6 (plan-v0.6 §3.4, §3.5, §3.6): the step order is now
+//   isolation floor → egress plan → start the run's proxy → `create` with its sandbox listener →
+//   record the pair on the step row → harness pin on the harness host → put the checkout →
+//   bind the four tools (candidate A) → launch on the harness host → get the worktree →
+//   kill the harness → destroy the sandbox → collect denials → stop the proxy.
+// The harness runs where the route says (`RoutePrep.harnessHost`, `ctx.harnessHosts`): on `seat`
+// that is the seat box, which holds the login and the harness folder (the run token); the microVM
+// gets the worktree and nothing of the harness (inv-51). No `create` without a live proxy, and no
+// sandbox outlives it (inv-47): a proxy that exits mid-step ends the harness and the sandbox at
+// once, and the run is requeued (`proxy-lost` when attempts ran out). Every `Proxy.start` gets no
+// secret and every plan no inject rule (`INJECTION_MODE`, inv-54).
+import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
+import {
+  type CorePack,
+  DEFAULT_EFFECTIVE_SANDBOX,
+  type DeployConfig,
+  type EffectiveConfig,
+  FORBIDDEN_PATHS,
+  generateRunToken,
+  hashRunToken,
+  INJECTION_MODE,
+  type ModelRefusal,
+  type ModelRouteName,
+  matchAny,
+  type ReplayRun,
+  type Run,
+  type StepEnd,
+  StoreConflictError,
+  stepOutputJsonSchema,
+} from '@asf/api';
+import {
+  type EgressPlan,
+  type ExecRes,
+  type HarnessHost,
+  type HarnessResult,
+  type KeyRoute,
+  type LaunchPlan,
+  type Meter,
+  type ModelBinding,
+  type ProxyHandle,
+  ProxyRefused,
+  proxyEnvFor,
+  type Refusal,
+  type RoutePrep,
+  readTar,
+  SandboxError,
+  type SandboxHandle,
+  SandboxRefused,
+  STEP_DIRS,
+  type TarEntry,
+  tarFromEntries,
+} from '@asf/seams';
+import {
+  type AnyStepRequest,
+  NotWired,
+  type ReplayStepRequest,
+  type RepoFacts,
+  type RunStepRequest,
+  type RunStepResult,
+  SESSION_VERIFY_OVERLAY,
+  type ServiceContext,
+  StartRefused,
+  type StepExecutor,
+  StepPaused,
+} from '../context.js';
+import { appCredentialNames, CredentialRefused, credentialSecrets } from '../credentials/index.js';
+import { egressStartFailure, type KeyEgressPlanRequest } from '../egress/index.js';
+import { sandboxStartGate } from '../gates/sandbox.js';
+import { lockedPack } from './checks.js';
+import {
+  mcpDoorOf,
+  meterModeFor,
+  reportedMicros,
+  routeChanged,
+  runBudgetUsd,
+  runCallCap,
+  runStartClass,
+  type StopAnswer,
+  selectedRoute,
+  stepStartClass,
+  watchedMeter,
+} from './key-route.js';
+import { issueLease, type LeaseOptions, LeaseRefused, type StepLease } from './lease.js';
+import { runnerModelId, runTimeoutMs, stepMaxTurns } from './limits.js';
+import type { LiveEntry, LiveSteps } from './live.js';
+import {
+  CONTAINMENT_OF,
+  destroySandbox,
+  killHarness,
+  ProxyLost,
+  SANDBOX_CHECK_REASON,
+  type SandboxStartCheck,
+  SandboxStartRefused,
+  type SeatStepTools,
+  StepDeferred,
+  type StepPlaces,
+  stopProxy,
+} from './places.js';
+import { afterProxyLoss } from './proxy-lost.js';
+import { launchRaise, withRaiseSkill } from './raise-launch.js';
+import { runStartFrom } from './status.js';
+import type { StepInputs } from './step-inputs.js';
+
+export interface ExecutorOptions {
+  /**
+   * How long after the step's budget the service waits for `exec` to return before it destroys
+   * the sandbox itself (the in-sandbox timeout should have ended it already). Default 30 s.
+   */
+  backstopGraceMs?: number;
+  /** Monotonic milliseconds for wall time (default `performance.now`). Dates come from `ctx.clock`. */
+  monotonicMs?: () => number;
+  /** Waits before each retry of a failed `finishStep` (default 100 ms, 500 ms, 2 s). */
+  finishRetryMs?: readonly number[];
+  /**
+   * How often a running step's row is stamped seen (`touchStep`, default 30 s). A step lost to a
+   * crash is charged up to its last stamp (v0.3 §3.3, lifecycle review M1).
+   */
+  heartbeatMs?: number;
+  /**
+   * v0.6 (3.4): candidate A's tool binding, `createSeatBox(...)` in wiring. A step with a run token
+   * on the `seat-box` host is refused without it (`step-tools-missing`): its harness would have no
+   * hands at all, and nothing else may give it any.
+   */
+  seatTools?: SeatStepTools;
+  /**
+   * v0.7 (3.1): the lease writer's key reader, renewal sleep and lease length (tests pass a fixture
+   * key and a fake clock's sleep). Default: the key file, an unref'd timer, `CREDENTIAL_LEASE_MS`.
+   */
+  lease?: LeaseOptions;
+}
+
+/**
+ * v0.6: the microVM folder beside the worktree that holds a step's kit files (the onboard scripts);
+ * the agent reaches it at `KIT_DIR_FROM_CWD`. Never `harness/`: that folder is the seat box's.
+ */
+export const KIT_DIR = 'kit';
+export const KIT_DIR_FROM_CWD = `../${KIT_DIR}`;
+
+/** Step kinds whose worktree is taken for publish (v0.3: `spec` and `onboard` publish too). */
+const WORKTREE_KINDS: readonly RunStepRequest['kind'][] = ['build', 'fix', 'spec', 'onboard'];
+
+/** Internal: the step was killed; unwinds to the killed outcome. */
+class Killed extends Error {}
+/** Internal: the step's proxy exited; unwinds to the lost outcome. */
+class Lost extends Error {}
+
+/** A deployment with no sandbox and no proxy (a v0.5 `service.yaml`): every plan fails closed. */
+const NO_DEPLOY: DeployConfig = { sandbox: null, proxy: null };
+
+const NO_RESULT: HarnessResult = { ok: false, turns: 0, permissionDenials: 0 };
+const RULE_RE = /^[a-z0-9-]{1,64}$/;
+
+export class Executor implements StepExecutor {
+  private readonly graceMs: number;
+  private readonly mono: () => number;
+  private readonly finishRetryMs: readonly number[];
+  private readonly heartbeatMs: number;
+  private readonly seatTools: SeatStepTools | null;
+  private readonly leaseOpts: LeaseOptions;
+
+  constructor(
+    private readonly ctx: () => ServiceContext,
+    private readonly live: LiveSteps,
+    private readonly inputs: StepInputs,
+    opts: ExecutorOptions = {},
+  ) {
+    this.graceMs = opts.backstopGraceMs ?? 30_000;
+    this.mono = opts.monotonicMs ?? (() => performance.now());
+    this.finishRetryMs = opts.finishRetryMs ?? [100, 500, 2000];
+    this.heartbeatMs = opts.heartbeatMs ?? 30_000;
+    this.seatTools = opts.seatTools ?? null;
+    this.leaseOpts = opts.lease ?? {};
+  }
+
+  /**
+   * Ends a `running` step that no executor owns any more (its end was never recorded, M5), so it
+   * cannot wedge the queue. Takes the sandbox slot without waiting: a holder elsewhere means a
+   * step may be live there. True when no step is running afterwards.
+   */
+  async reapOrphanStep(): Promise<boolean> {
+    const store = this.ctx().store;
+    const running = await store.getRunningStep();
+    if (!running) return true;
+    // A step of this process is live, or about to take the slot: never touch it.
+    if (this.live.all().length > 0) return false;
+    // Lifecycle review M1: the stale step of a `running` run belongs to the crash sweep (§3.3,
+    // the only restart handling), which may be waiting for the sandbox to answer. Leave it.
+    if (running.runId && (await store.getRun(running.runId))?.state === 'running') return false;
+    const slot = await store.withSandboxSlot(
+      async () => {
+        await this.reapInSlot(null);
+        return (await store.getRunningStep()) === null;
+      },
+      { wait: false },
+    );
+    return slot.acquired && slot.value;
+  }
+
+  /** Inside the slot: a `running` step other than a live one of this process is an orphan. */
+  private async reapInSlot(own: LiveEntry | null): Promise<void> {
+    const ctx = this.ctx();
+    const running = await ctx.store.getRunningStep();
+    if (!running) return;
+    if (this.live.all().some((e) => e !== own && e.stepId === running.id)) return;
+    // Charged to its last heartbeat, and never past what was left of its run's limit (M1).
+    const run = running.runId ? await ctx.store.getRun(running.runId) : null;
+    const config = ctx.factory.current();
+    const capMs = run && config ? Math.max(0, runTimeoutMs(config) - run.wallMs) : undefined;
+    await ctx.store.failOrphanStep(running.id, 'service', capMs);
+    ctx.log.error('run.orphan_step_failed', { stepId: running.id, runId: running.runId });
+  }
+
+  async runStep(r: AnyStepRequest): Promise<RunStepResult> {
+    // v0.8 (3.6, inv-80): the replay form (`ReplayStepRequest`): one build step of a replay run, no
+    // work item, no publish, no `raise`, no branch. Its literals are checked before anything starts.
+    if (r.workItemId === null) checkReplayRequest(r);
+    const i: StepRequest = r;
+    const entry = this.live.register({ runId: i.runId ?? null, workItemId: i.workItemId ?? '' });
+    try {
+      const slot = await this.ctx().store.withSandboxSlot(() => this.inSlot(i, entry), { wait: true });
+      if (!slot.acquired) throw new Error('sandbox slot not acquired');
+      return slot.value;
+    } finally {
+      entry.settle();
+    }
+  }
+
+  async holdLive<T>(
+    i: { runId: string; workItemId: string; stepId: string },
+    publish: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    // The step row exists (stepId set), so a kill waits for `done`, which settles only once the
+    // publish has returned: after the kill, nothing more is pushed or opened (isolation review 5).
+    const entry = this.live.register(i);
+    try {
+      return await publish(entry.signal);
+    } finally {
+      entry.settle();
+    }
+  }
+
+  private async inSlot(i: StepRequest, entry: LiveEntry): Promise<RunStepResult> {
+    const ctx = this.ctx();
+    const t0 = this.mono();
+    const replay = i.workItemId === null ? (i.replay ?? null) : null;
+    if (entry.killed) throw new StoreConflictError('state', 'step killed before it started');
+    if (i.kind === 'triage' && i.runId !== undefined) throw new Error('triage has no run');
+    const runless = i.kind !== 'triage' && i.runId === undefined;
+    if (runless) checkRunlessVerify(i);
+    if (i.kind !== 'triage' && i.input?.kind !== i.kind) throw new Error('step input kind differs from the step kind');
+    checkKitFiles(i);
+
+    const applied = ctx.factory.current();
+    if (!applied) throw new StartRefused('harness-version', ['no-applied-config']);
+    const run = i.runId ? await ctx.store.getRun(i.runId) : null;
+    if (i.runId && !run) throw new StoreConflictError('not-found', 'run not found');
+    // v0.8 (inv-80): a replay step runs only on its own replay run, with the runner it names (the
+    // candidate's limits, harness pin and turns when it is `next`).
+    const config = replay ? replayConfig(applied, replay, run) : applied;
+    const modelId = run ? run.modelId : runnerModelId(config);
+    if (!modelId) throw new StartRefused('preflight', ['model-not-allowed']);
+    // v0.3 §3.5, invariant 24: a run's step gets its kit and its stdin from the locked pack,
+    // never a fallback, whatever the caller passed (V3-15 choice 1: the built-in pack serves
+    // triage and session reviews only). A requeued run uses the lock applied now (choice 2);
+    // `step.started` records which pack each step ran with.
+    let kitText = ctx.pack.kitText[i.kind];
+    let stdinText = i.stdinText;
+    let packUsed: string = ctx.pack.source?.commit ?? 'builtin';
+    let runPack: CorePack | null = null;
+    if (run) {
+      const locked = await lockedPack(ctx, config);
+      if ('rules' in locked) throw new StartRefused('preflight', ['lock']);
+      runPack = locked.pack;
+      kitText = locked.pack.kitText[i.kind];
+      // v0.8 (3.6): an event item's run is `sre`'s: its card in place of the implementer's. A locked
+      // pack that ships no `sre` card starts no such step.
+      if (run.agent === 'core:sre') kitText = sreKitText(kitText, locked.pack);
+      if (i.kind !== 'triage') stdinText = locked.pack.stdin[i.kind];
+      packUsed = locked.pack.source?.commit ?? 'builtin';
+    }
+
+    // Invariant 16 (M1): a pause that landed after the caller's own check stops a run's step
+    // here. The entry was registered before this read and `pauseAll` sets the flag before it
+    // scans the live entries, so a `kill --all` either sees this entry or this read sees the flag.
+    // v0.2: a session review (run-less verify) stops on a pause as well (plan-v0.2 §9 (v)).
+    if (i.kind !== 'triage' && (await ctx.store.getFactoryState()).paused) throw new StepPaused();
+    // We hold the slot: a `running` step row no live executor owns is left from a failed end.
+    await this.reapInSlot(entry);
+    // Review fixes S2, C3 (V7-10b requests §5b, §5c): triage and a session review ask the budget
+    // before any step row exists, so a deferred one leaves nothing behind and is tried again on a
+    // later tick (the item stays `created`). Asked again inside, as every start is.
+    if (!run) await this.runlessBudgetGate(i, config, modelId);
+
+    const token = i.kind === 'triage' ? null : generateRunToken();
+    const tokenHash = token ? hashRunToken(token) : null;
+    // v0.5 §3.1 step 1: the `raise` tool only for a run's build or fix step, and only when the
+    // effective agent's `tools` and `ceilings.tools` both hold it (the sink checks again). Its skill
+    // rides in that launch's kit text only (V5-10 choice 1): a run without the tool is never told of it.
+    const raise = replay === null && runPack !== null && token !== null && launchRaise(i.kind, config);
+    if (raise && runPack) kitText = withRaiseSkill(kitText, runPack);
+    const step = await ctx.store.startStep({
+      runId: i.runId ?? null,
+      workItemId: i.workItemId,
+      kind: i.kind,
+      mcpTokenHash: tokenHash,
+      // v0.2 §3.3: a run-less verify step names the head it reviews (its `commit_sha`).
+      ...(runless && i.checkout ? { commitSha: i.checkout.commit } : {}),
+      pack: packUsed,
+      actor: 'service',
+    });
+    entry.stepId = step.id;
+    // The heartbeat (M1): a crash loses at most one interval of the step's charged time.
+    const beat = setInterval(() => {
+      ctx.store.touchStep(step.id).catch(() => undefined);
+    }, this.heartbeatMs);
+    beat.unref();
+    if (tokenHash && i.input) this.inputs.hold(tokenHash, i.input);
+
+    const sbRunId = i.runId ?? `${runless ? 'session' : 'triage'}-${i.workItemId}`;
+    // The step's places (proxy, harness host, sandbox): on the live entry, so a kill reaches them.
+    const places: StepPlaces = entry;
+    const loss: { lost: boolean; teardown: Promise<void> | null } = { lost: false, teardown: null };
+    let tools: { end: () => void } | null = null;
+    let res: ExecRes | null = null;
+    let result: HarnessResult = NO_RESULT;
+    let parsed: HarnessResult | null = null;
+    let worktree: Readable | undefined;
+    let outcome: 'done' | 'killed' | 'refused' | 'lost' | 'error' = 'error';
+    // v0.7 (3.1, 3.2): the key route's lease and meter, and a cap or drift that ended the step.
+    let lease: StepLease | null = null;
+    let meter: Meter | null = null;
+    let meterMode: 'count' | 'usage' | null = null;
+    let keyRouteStep = false;
+    const cap: { reason: ModelRefusal | null; ending: Promise<void> | null; worktree?: Readable } = {
+      reason: null,
+      ending: null,
+    };
+    // Review fix C2: an answer that stops the step (spend limit, refused key, no upstream).
+    const stopped: { answer: StopAnswer | null } = { answer: null };
+    // Review fix S6: the proxy that holds this step's key, so the lease's end can make it drop it.
+    let leasedProxy: ProxyHandle | null = null;
+    const stop = () => {
+      if (entry.killed) throw new Killed();
+      if (loss.lost) throw new Lost();
+    };
+    try {
+      // Preflight is pure and needs no sandbox: do it first.
+      const entries = i.checkout ? await this.checkoutEntries(i.checkout, config, replay?.deny ?? []) : null;
+      const protectedEntries = await this.protectedEntries(i, run, entries, config);
+      const refusals = ctx.harness.preflight({
+        hostEnv: ctx.hostEnv,
+        protectedFiles: harnessConfigHashes(protectedEntries ?? []),
+        worktreeFiles: harnessConfigHashes(entries ?? []),
+      });
+      if (refusals.length > 0) throw new StartRefused('preflight', ruleCodes(refusals.map((r) => r.rule)));
+      stop();
+
+      // v0.7 (3.1, 3.6, inv-67): a run's step uses the route its row names (fixed at its start);
+      // triage and session reviews the one the applied model map selects. A run whose route the
+      // map no longer selects starts no step (`route-changed`), and a route not wired fails closed.
+      const routeName: ModelRouteName | null = run ? run.route : selectedRoute(config);
+      if (!routeName) throw new SandboxStartRefused('sandbox-refused', ['route-unknown'], 'sandbox');
+      if (run && routeChanged(run, config))
+        throw new SandboxStartRefused('sandbox-refused', ['route-changed'], 'route-changed');
+      const modelRoute = ctx.routes[routeName];
+      if (!modelRoute || modelRoute.name !== routeName)
+        throw new SandboxStartRefused('sandbox-refused', ['route-not-wired'], 'sandbox');
+      const keyRoute: KeyRoute | null = modelRoute.name === 'seat' ? null : modelRoute;
+      keyRouteStep = keyRoute !== null;
+      if (keyRoute) meterMode = run?.meterMode ?? meterModeFor(ctx.config.deploy, config.models.provider);
+      if (keyRoute) this.preflightKeyRoute(step.id);
+      // v0.8 (inv-80): a replay run's meter facts are fixed at its one step: `background`, and a
+      // dollar cap no higher than the set fixed for it.
+      if (replay && run && keyRoute && run.meterMode == null) await this.fixReplayMeter(run, replay, config);
+      // 3.3, inv-60: every start asks the budget. A run's step is a step start (at 100% none
+      // starts); triage and a session review are starts of their own, with a class the service derives.
+      await this.mayStart(i, run, routeName, modelId, meterMode ?? 'count', step.id);
+      stop();
+
+      let route: RoutePrep;
+      try {
+        route = await modelRoute.prepare({ runId: i.runId ?? step.id, modelId });
+      } catch {
+        // A key route refuses a model it does not pin, or one that is not concrete (3.1).
+        throw new SandboxStartRefused('sandbox-refused', ['route-prepare'], 'preflight');
+      }
+      if (keyRoute && (route.harnessHost !== 'sandbox' || !route.model || route.passThroughHosts.length > 0))
+        throw new SandboxStartRefused('sandbox-refused', ['route-prepare'], 'preflight');
+      if (!keyRoute && route.model) throw new SandboxStartRefused('sandbox-refused', ['route-prepare'], 'preflight');
+      // 3.4: the harness runs where the route says; a host that is not wired fails closed. v0.7
+      // (3.5; request V7-7 #3): the `sandbox` host is per microVM: a fixed `ctx.harnessHosts.sandbox`
+      // when wired, else the harness's own `sandboxHost(sb, handle)`, made right after `create`.
+      const fixedHost = ctx.harnessHosts[route.harnessHost];
+      const perMicroVm =
+        route.harnessHost === 'sandbox' && fixedHost === undefined && typeof ctx.harness.sandboxHost === 'function';
+      if (!perMicroVm && (!fixedHost || fixedHost.name !== route.harnessHost))
+        throw new SandboxStartRefused('sandbox-refused', ['harness-host-missing'], 'sandbox');
+      const hostName = route.harnessHost;
+      if (hostName === 'seat-box' && token && !this.seatTools)
+        throw new SandboxStartRefused('sandbox-refused', ['step-tools-missing'], 'sandbox');
+      // 3.6, inv-50, runtime 1 (V6-8's gate): the isolation floor, a closed adapter network, the
+      // lane within its egress ceilings, a configured and wired proxy. For every step, triage and
+      // session reviews included; a run's start checks ran it too, before the run turned `running`.
+      const gate = sandboxStartGate({
+        config,
+        delivered: ctx.sandbox.delivers(),
+        deploy: ctx.config.deploy,
+        proxy: ctx.proxy,
+      });
+      if (!gate.ok) throw refusedAs(gate.check, ruleCodes(gate.rules));
+      // 3.5, inv-69: with the harness in the microVM, a step with a run token reaches the MCP door
+      // through the proxy: its port and path only. No token (triage): no service path at all.
+      let mcp: KeyEgressPlanRequest['mcp'] = null;
+      if (token && hostName === 'sandbox') {
+        mcp = mcpDoorOf(ctx.mcpUrl());
+        if (!mcp) throw refusedAs('proxy-refused', ['bad-mcp-rule']);
+      }
+      // v0.8 (inv-79): the app's own credential names, from the applied policy (unknown app: null).
+      const app = run ? run.app : i.workItemId === null ? null : await this.itemApp(i.workItemId);
+      const names = app === null ? null : appCredentialNames(config, app);
+      // A replay never asks the forge (inv-80): its repo reads as private (`null`, the gate's reading).
+      const repos = replay ? replayRepoFacts(i) : await this.repoFacts(i, config);
+      const plan = this.egressPlan(sbRunId, config, route, repos, mcp, names);
+      stop();
+
+      // 3.1 (identity 7, 9; inv-62, inv-63): the key, checked and its issue recorded, goes to the
+      // run's proxy and nowhere else; the step's meter is bound beside it (3.2, run and step IDs
+      // from here, never from a request). A cap refusal or a drift record ends the step.
+      let binding: ModelBinding | undefined;
+      let secrets: Readonly<Record<string, string>> = {};
+      if (keyRoute && plan.model) {
+        const deadline = t0 + i.budgetMs;
+        try {
+          lease = await issueLease(
+            ctx,
+            {
+              route: keyRoute,
+              rule: plan.model,
+              runId: i.runId ?? null,
+              stepId: step.id,
+              mayRenew: () => this.mono() < deadline,
+              onLost: () => this.endFromMeter(i, places, cap, 'drift'),
+              // Review fix S6 (identity 9): at the lease's end or lapse the proxy drops the key, even
+              // a proxy kept for a quarantined sandbox.
+              onRevoke: async () => {
+                if (leasedProxy && ctx.proxy.revoke) await ctx.proxy.revoke(leasedProxy);
+              },
+              // Identity 7 (request V7-6 #3): the renewed value reaches the running proxy.
+              onRenew: async (renewed) => {
+                if (places.proxy && ctx.proxy.renew) await ctx.proxy.renew(places.proxy, { ...renewed });
+              },
+            },
+            this.leaseOpts,
+          );
+        } catch (err) {
+          if (err instanceof LeaseRefused) throw new SandboxStartRefused('sandbox-refused', [err.rule], 'preflight');
+          throw err;
+        }
+        secrets = lease.secrets;
+        meter = watchedMeter(
+          ctx.budget.meterFor({ runId: i.runId ?? null, stepId: step.id }),
+          step.id,
+          (reason) => this.endFromMeter(i, places, cap, reason),
+          ctx.log,
+          (cls) => this.endFromAnswer(places, cap, stopped, cls),
+        );
+        binding = { meter, route: keyRoute, runId: i.runId ?? null, stepId: step.id };
+      }
+      stop();
+
+      // v0.8 (inv-79, identity 3): the plan's credential rules get their values, read now from the
+      // registry's files and checked again; none while `INJECTION_MODE` is off (the plan has no rule).
+      if (plan.sandbox.inject.length > 0) {
+        try {
+          secrets = { ...secrets, ...(await credentialSecrets(plan.sandbox.inject, ctx.config.deploy)) };
+        } catch (err) {
+          throw refusedAs('proxy-refused', [err instanceof CredentialRefused ? err.rule : 'credential-unreadable']);
+        }
+      }
+      stop();
+
+      // Runtime 1, inv-47: the proxy first; no sandbox without it.
+      try {
+        // inv-54: no inject rule while injection is off; v0.7: the model rule's secret; v0.8: the app's credentials.
+        places.proxy = binding
+          ? await ctx.proxy.start(plan, { ...secrets }, binding)
+          : await ctx.proxy.start(plan, { ...secrets });
+      } catch (err) {
+        if (err instanceof ProxyRefused) throw egressRefused(err.refusals);
+        if (err instanceof NotWired) throw refusedAs('proxy-refused', ['proxy-not-wired']);
+        throw err;
+      } finally {
+        secrets = {};
+      }
+      const proxy = places.proxy;
+      if (lease) leasedProxy = proxy;
+      ctx.proxy.onExit(proxy, () => {
+        if (loss.lost || entry.killed) return;
+        loss.lost = true;
+        loss.teardown = this.lostTeardown(places, proxy.runId);
+      });
+      stop();
+
+      try {
+        places.handle = await ctx.sandbox.create(sbRunId, step.id, { proxy: proxy.sandbox });
+      } catch (err) {
+        if (err instanceof SandboxRefused) {
+          const rules = ruleCodes(err.refusals.map((r) => r.rule));
+          // No usable KVM fails the run `isolation-unavailable` (decision 18); export keeps v0.4's
+          // `isolation.unavailable` for a refused `create`.
+          const reason = rules.includes('isolation-unavailable') ? 'isolation-unavailable' : 'sandbox';
+          throw new SandboxStartRefused('sandbox-refused', rules, reason);
+        }
+        throw err;
+      }
+      const handle = places.handle;
+      if (loss.lost) await this.destroyNow(places);
+      stop();
+      // 3.5, inv-66: in the microVM, the harness binary is hashed right after `create`, before
+      // anything of the worktree arrives or the binary runs, and must be the deployment's digest.
+      const host = this.hostFor(fixedHost, handle);
+      if (host.name === 'sandbox') await this.checkDigest(host, sbRunId, step.id, config);
+      stop();
+      // For the reaper (runtime 7): the step owns this sandbox and this proxy.
+      await ctx.store.setStepSandbox(step.id, {
+        sandboxId: handle.id,
+        proxyId: proxy.id,
+        adapter: ctx.sandbox.adapter,
+      });
+      if (run && (run.containment ?? null) === null) await this.recordContainment(run, host);
+      places.harness = { host, runId: sbRunId, stepId: step.id };
+      stop();
+
+      // Invariant 4: the binary on the harness host reports exactly the Runner's pin.
+      const pin = config.runner.harness.version;
+      let found: string;
+      try {
+        found = await ctx.harness.version(host, sbRunId, step.id);
+      } catch (err) {
+        stop();
+        if (err instanceof SandboxError) throw err;
+        throw new StartRefused('harness-version', ['version-unreadable']);
+      }
+      if (found !== pin) throw new StartRefused('harness-version', ['version-mismatch']);
+      if (run && run.harnessVersion !== found) await ctx.store.updateRun(run.id, { harnessVersion: found });
+      stop();
+
+      if (entries) await ctx.sandbox.putFiles(handle, tarFromEntries(entries), STEP_DIRS.worktree);
+      const launch = ctx.harness.launch({
+        kind: i.kind,
+        modelId,
+        maxTurns: stepMaxTurns(config),
+        // The door's bound address, not the configured port (a test binds port 0).
+        ...(token ? { mcp: { url: ctx.mcpUrl(), token } } : {}),
+        outputSchema: stepOutputJsonSchema(i.kind),
+        kitText,
+        stdinText,
+        ...(raise ? { raise: true } : {}),
+        harnessHost: host.name,
+        // 3.5 (request V7-7 #1): the route's exact environment and the proxy; the harness checks
+        // both and builds the whole closed environment from them.
+        ...(keyRoute ? { route: { name: keyRoute.name, env: { ...route.env }, proxyUrl: proxy.sandbox.url } } : {}),
+      });
+      // v0.3 §3.4 step 3: fixed pack files (the onboard scripts) beside the worktree, never in it.
+      // v0.6: in the microVM, where the agent's commands run, in its own `kit/` folder: the
+      // microVM never has a `harness/` folder (the seat box's guard refuses one, inv-51), and the
+      // harness files (the MCP config with the run token) go to the harness host only.
+      const own = new Set(launch.files.map((f) => f.pathRel));
+      const nested = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+      if ((i.kitFiles ?? []).some((f) => [...own].some((o) => nested(o, f.pathRel))))
+        throw new Error('a kit file collides with the harness files');
+      const kit: TarEntry[] = (i.kitFiles ?? []).map((f) => ({
+        path: f.pathRel,
+        type: 'file',
+        content: Buffer.from(f.content, 'utf8'),
+        mode: f.mode,
+      }));
+      if (kit.length > 0) await ctx.sandbox.putFiles(handle, tarFromEntries(kit), KIT_DIR);
+      stop();
+
+      // Candidate A: the four tools reach this step's microVM, with the proxy variables of its
+      // sandbox listener (3.4); the run token is refused in anything sent there.
+      if (token && host.name === 'seat-box' && this.seatTools) {
+        tools = this.seatTools.startStep({ runToken: token, handle, kind: i.kind, env: proxyEnvFor(proxy.sandbox) });
+      }
+      const timeoutMs = Math.max(1, Math.floor(i.budgetMs - (this.mono() - t0)));
+      // A key route's environment is the harness's plan alone (it took the route's variables in
+      // `launch`). On `seat` the plan's closed set wins over anything the route adds (it adds nothing).
+      const toRun: LaunchPlan = keyRoute ? launch : { ...launch, env: { ...route.env, ...launch.env } };
+      res = await this.execWithBackstop(places, toRun, timeoutMs, entry);
+      stop();
+
+      parsed = ctx.harness.parseResult(res.stdout);
+      result = trustedResult(parsed, res);
+      if (stopped.answer) {
+        // Review fix C2: the provider's answer stopped the step; nothing of it is published.
+        await cap.ending;
+        stop();
+        result = { ok: false, turns: result.turns, permissionDenials: result.permissionDenials };
+      } else if (cap.reason) {
+        // 3.2: the meter ended the step. What the step wrote was taken before the harness was
+        // killed; a drift publishes nothing (the answer came from another model or provider).
+        await cap.ending;
+        stop();
+        ctx.log.warn('run.step_capped', { stepId: step.id, reason: cap.reason });
+        result = { ok: false, turns: result.turns, permissionDenials: result.permissionDenials };
+        if (cap.reason !== 'drift') worktree = cap.worktree;
+      } else if (WORKTREE_KINDS.includes(i.kind) && places.handle) {
+        // §7: on timeout too, take what exists so it can be published.
+        worktree = await this.takeWorktree(places.handle);
+      }
+      stop();
+      outcome = 'done';
+    } catch (err) {
+      if (entry.killed) outcome = 'killed';
+      else if (loss.lost) outcome = 'lost';
+      else if (err instanceof StartRefused) {
+        outcome = 'refused';
+        throw err;
+      } else throw err;
+    } finally {
+      clearInterval(beat);
+      if (tokenHash) this.inputs.drop(tokenHash);
+      tools?.end();
+      await this.endPlaces(places, loss, i.runId ?? null);
+      // 3.2: no call closes for free: calls admitted and never recorded are priced now, once the
+      // proxy (the only recorder) is gone. Then the lease ends (identity 9).
+      if (meter) {
+        try {
+          await meter.close(step.id);
+        } catch {
+          ctx.log.error('run.meter_close_failed', { stepId: step.id });
+        }
+      }
+      await lease?.end();
+      // Review fix S3/C4: count mode's reported dollars, triage and session reviews included,
+      // capped and counted in the month at once (the budget's `addReported`).
+      if (keyRouteStep && meterMode === 'count') await this.addReported(i.runId ?? null, step.id, parsed);
+      const wallMs = Math.max(0, Math.round(this.mono() - t0));
+      const end: StepEnd = {
+        state:
+          outcome === 'killed' || outcome === 'lost' ? 'killed' : outcome === 'done' && result.ok ? 'ok' : 'failed',
+        exitCode: res?.exitCode ?? null,
+        timedOut: res?.timedOut ?? false,
+        turns: outcome === 'done' || outcome === 'killed' ? result.turns : null,
+        reportedCostUsd: result.reportedCostUsd ?? null,
+        permissionDenials: result.permissionDenials,
+        errorCode: outcome === 'done' ? (result.errorCode ?? null) : null,
+        wallMs,
+      };
+      await this.endStep(step.id, end);
+    }
+    if (stopped.answer && outcome === 'done') {
+      // Review fix C2: the caller requeues the run (a `budget` answer into the budget queue), or
+      // leaves a triage item for a later tick; never retried elsewhere.
+      ctx.log.warn('run.step_answer_stopped', { stepId: step.id, answer: stopped.answer });
+      throw new StepDeferred(`answer-${stopped.answer}`, [stopped.answer], stopped.answer === 'budget', step.id);
+    }
+    if (outcome === 'lost') {
+      // A run-less step has nothing to requeue: its caller fails it.
+      // A replay run is never requeued: its caller records `infra`.
+      if (!i.runId || replay) throw new ProxyLost();
+      await afterProxyLoss(ctx, i.runId, step.id);
+    }
+    // A lost proxy reads as a kill to the caller: the run was requeued or failed here, and nothing
+    // of the step is published.
+    const killed = outcome === 'killed' || outcome === 'lost';
+    // A cap refusal is the step's limit (3.2): the caller publishes what exists and fails `limit`,
+    // before green checks and after (the pull request stays for full review).
+    const capped = outcome === 'done' && cap.reason !== null && cap.reason !== 'drift';
+    return {
+      stepId: step.id,
+      result: killed ? NO_RESULT : result,
+      timedOut: outcome === 'done' && ((res?.timedOut ?? false) || capped),
+      killed,
+      wallMs: Math.max(0, Math.round(this.mono() - t0)),
+      ...(outcome === 'done' && worktree ? { worktree } : {}),
+    };
+  }
+
+  /**
+   * The run's egress plan (3.3, 3.6): the egress module's gates and builder over the lane's
+   * sandbox block and the deployment. A refusal throws: `egress-open-private` fails the run
+   * `preflight`, anything else `proxy-refused` (`sandbox`). A plan with an inject rule is refused here too:
+   * injection is off (`INJECTION_MODE`, inv-54), whatever the module returned.
+   */
+  private egressPlan(
+    runId: string,
+    config: EffectiveConfig,
+    route: RoutePrep,
+    repos: RepoFacts[],
+    mcp: KeyEgressPlanRequest['mcp'],
+    appCredentials: readonly string[] | null,
+  ): EgressPlan {
+    const ctx = this.ctx();
+    const request: KeyEgressPlanRequest = {
+      runId,
+      lane: config.lane,
+      route,
+      repos,
+      // v0.8 (inv-79): `apps.<app>.credentials`; the plan holds the registry's rules for these only.
+      appCredentials,
+      deploy: ctx.config.deploy ?? NO_DEPLOY,
+      mcp,
+    };
+    const planned = ctx.egress.plan(request);
+    if (Array.isArray(planned)) throw egressRefused(planned);
+    if (INJECTION_MODE === 'off' && planned.sandbox.inject.length > 0) throw refusedAs('proxy-refused', ['inject-off']);
+    if (planned.runId !== runId) throw refusedAs('proxy-refused', ['bad-run-id']);
+    // v0.7 (inv-62, inv-64, inv-69): the plan carries exactly the route's model rule and the door asked for.
+    if (Boolean(planned.model) !== Boolean(route.model) || (planned.model && planned.seat))
+      throw refusedAs('proxy-refused', ['bad-model-rule']);
+    if (
+      (planned.mcp ?? null) === null ? mcp !== null : planned.mcp?.port !== mcp?.port || planned.mcp?.path !== mcp?.path
+    )
+      throw refusedAs('proxy-refused', ['bad-mcp-rule']);
+    return planned;
+  }
+
+  /**
+   * `Budget.mayStart` for this start (3.3, inv-60, inv-61). A run's step is a step start; triage and
+   * a session review are starts of their own class. `budget` refuses with the run's `limit` (a
+   * running run is never queued again here); `unpriced` with `preflight`. A throw fails closed.
+   * Decision 59: the record-only budget answers yes and `preflight` refuses only `route-unknown`;
+   * the caps reached are reported by the meter (`budget.warning`), never by ending the step.
+   */
+  private async mayStart(
+    i: StepRequest,
+    run: Run | null,
+    route: ModelRouteName,
+    modelId: string,
+    meterMode: 'count' | 'usage',
+    stepId: string | null = null,
+  ): Promise<void> {
+    const ctx = this.ctx();
+    let startClass: Run['startClass'];
+    if (run) startClass = runStartClass(run, null, ctx.config.owner.id);
+    else if (i.kind === 'triage' && i.workItemId !== null) {
+      const item = await ctx.store.getWorkItem(i.workItemId).catch(() => null);
+      startClass = stepStartClass('triage', item, ctx.config.owner.id);
+    } else startClass = stepStartClass('session-review', null, ctx.config.owner.id);
+    const ask = (): ReturnType<ServiceContext['budget']['mayStart']> => {
+      try {
+        return ctx.budget.mayStart(
+          { route, kind: run ? 'step' : 'run', startClass: startClass ?? 'background', modelId, meterMode },
+          ctx.clock.now(),
+        );
+      } catch {
+        throw new SandboxStartRefused('sandbox-refused', ['budget-unavailable'], 'sandbox');
+      }
+    };
+    let may = ask();
+    if (!may.ok && may.reason === 'month-unknown' && ctx.budget.refresh) {
+      // Review fix C3: the month is loading (just after 00:00 UTC on the 1st, or a failed sweep):
+      // wait on one load, then ask again. Still unknown: the step waits, it never fails `limit`.
+      await withinMs(ctx.budget.refresh(ctx.clock.now()), MONTH_LOAD_WAIT_MS).catch(() => undefined);
+      may = ask();
+    }
+    if (may.ok) return;
+    if (may.reason === 'unpriced') throw new SandboxStartRefused('sandbox-refused', ['unpriced'], 'preflight');
+    // 100% (inv-60) or unknown: the run waits (held for the month at 100%); triage waits too.
+    throw new StepDeferred(may.reason, [may.reason], may.reason === 'budget', stepId);
+  }
+
+  /** A run-less step's budget questions, before its step row: preflight, then `mayStart`. */
+  private async runlessBudgetGate(i: StepRequest, config: EffectiveConfig, modelId: string): Promise<void> {
+    const ctx = this.ctx();
+    const routeName = selectedRoute(config);
+    if (!routeName || routeName === 'seat' || ctx.routes[routeName]?.name !== routeName) return; // refused inside
+    this.preflightKeyRoute();
+    await this.mayStart(i, null, routeName, modelId, meterModeFor(ctx.config.deploy, config.models.provider));
+  }
+
+  /**
+   * Review fix S2 (inv-68): every key-route step, triage and session reviews included, starts only
+   * while `budget.preflight()` has no refusal (the caps and the provider's limit agree), before any
+   * lease is issued. A throw fails closed.
+   */
+  private preflightKeyRoute(stepId: string | null = null): void {
+    let refusals: { rule: string }[];
+    try {
+      refusals = this.ctx().budget.preflight();
+    } catch {
+      refusals = [{ rule: 'budget-unavailable' }];
+    }
+    if (refusals.length > 0) throw new StepDeferred('preflight', ruleCodes(refusals.map((r) => r.rule)), false, stepId);
+  }
+
+  /**
+   * The step's harness host: the wired one, else (3.5) the harness's own `sandbox` host over this
+   * microVM. A host of another name than the route's fails closed.
+   */
+  private hostFor(fixed: HarnessHost | undefined, handle: SandboxHandle): HarnessHost {
+    const ctx = this.ctx();
+    const host = fixed ?? ctx.harness.sandboxHost?.(ctx.sandbox, handle);
+    if (!host || (fixed === undefined && host.name !== 'sandbox'))
+      throw new SandboxStartRefused('sandbox-refused', ['harness-host-missing'], 'sandbox');
+    return host;
+  }
+
+  /** 3.5, inv-66: the host's hash of the harness binary equals `deploy.harness.digests[pin]`. */
+  private async checkDigest(host: HarnessHost, runId: string, stepId: string, config: EffectiveConfig): Promise<void> {
+    const want = this.ctx().config.deploy?.harness?.digests?.[config.runner.harness.version];
+    if (!want || !host.digest) throw new StartRefused('harness-version', ['digest-missing']);
+    let got: string;
+    try {
+      got = await host.digest(runId, stepId);
+    } catch (err) {
+      if (err instanceof SandboxError) throw err;
+      throw new StartRefused('harness-version', ['digest-unreadable']);
+    }
+    if (got !== want) throw new StartRefused('harness-version', ['digest-mismatch']);
+  }
+
+  /**
+   * 3.2: the meter refused at the run's cap, or recorded a drift (or the lease could not be renewed,
+   * read as a drift: nothing more is published). The step ends from outside, by the kill path: what
+   * the step wrote is taken first (not on a drift), then the harness is killed, which ends `exec`.
+   * Once per step; a kill or a lost proxy that came first wins.
+   */
+  private endFromMeter(
+    i: StepRequest,
+    places: StepPlaces,
+    cap: { reason: ModelRefusal | null; ending: Promise<void> | null; worktree?: Readable },
+    reason: ModelRefusal,
+  ): void {
+    if (cap.reason) return;
+    cap.reason = reason;
+    const ctx = this.ctx();
+    cap.ending = (async () => {
+      if (reason !== 'drift' && WORKTREE_KINDS.includes(i.kind) && places.handle) {
+        cap.worktree = await this.takeWorktree(places.handle);
+      }
+      await killHarness(ctx, places);
+    })().catch(() => {
+      ctx.log.error('run.cap_end_failed', { reason });
+    });
+  }
+
+  /**
+   * Review fix C2: the provider answered a spend-limit or billing error, a refused key or no
+   * upstream. The harness is killed (by the kill path); nothing of the step is taken. Once per step.
+   */
+  private endFromAnswer(
+    places: StepPlaces,
+    cap: { reason: ModelRefusal | null; ending: Promise<void> | null },
+    stopped: { answer: StopAnswer | null },
+    cls: StopAnswer,
+  ): void {
+    if (cap.reason || stopped.answer) return;
+    stopped.answer = cls;
+    const ctx = this.ctx();
+    cap.ending = killHarness(ctx, places).catch(() => {
+      ctx.log.error('run.answer_end_failed', { answer: cls });
+    });
+  }
+
+  /**
+   * Count mode (3.2; review fix S3/C4): the harness-reported dollars of the step, run or triage,
+   * go to the budget (capped, stored as evidence, counted in the month at once); never `spend_usd`.
+   */
+  private async addReported(runId: string | null, stepId: string, parsed: HarnessResult | null): Promise<void> {
+    const micros = reportedMicros(parsed?.reportedCostUsd);
+    if (micros === null) return;
+    const ctx = this.ctx();
+    if (!ctx.budget.addReported) {
+      ctx.log.warn('run.reported_usd_uncounted', { stepId });
+      return;
+    }
+    try {
+      await ctx.budget.addReported({ runId, stepId }, parsed?.reportedCostUsd ?? 0);
+    } catch {
+      ctx.log.warn('run.reported_usd_unrecorded', { stepId });
+    }
+  }
+
+  /**
+   * The mounted repo and whether it is private (3.6). Read only when the lane asks for `open`, the
+   * one level the fact decides; otherwise left unknown (`null`), which the gate reads as private.
+   */
+  private async repoFacts(i: StepRequest, config: EffectiveConfig): Promise<RepoFacts[]> {
+    if (!i.checkout) return [];
+    let priv: boolean | null = null;
+    if ((config.lane.sandbox?.egress ?? DEFAULT_EFFECTIVE_SANDBOX.egress) === 'open') {
+      try {
+        priv = (await this.ctx().forge.installation(i.checkout.repo)).private;
+      } catch {
+        priv = null;
+      }
+    }
+    return [{ repo: i.checkout.repo, private: priv }];
+  }
+
+  /** A run-less step's app (triage, a session review): its item's; null when unreadable (fail closed). */
+  private async itemApp(workItemId: string): Promise<string | null> {
+    try {
+      return (await this.ctx().store.getWorkItem(workItemId))?.app ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * v0.8 (inv-80): a replay run's meter facts, once, at its one step: the class `background` the
+   * store created it with, the runner's meter mode and a dollar cap no higher than the set's.
+   */
+  private async fixReplayMeter(run: Run, replay: ReplayRun, config: EffectiveConfig): Promise<void> {
+    const ctx = this.ctx();
+    const own = runBudgetUsd(config);
+    const meterMode = meterModeFor(ctx.config.deploy, config.models.provider);
+    try {
+      await ctx.store.setRunMeter(run.id, {
+        meterMode,
+        startClass: 'background',
+        budgetUsd: own === null ? replay.maxBudgetUsd : Math.min(own, replay.maxBudgetUsd),
+        callCap: meterMode === 'count' ? runCallCap(config) : null,
+      });
+    } catch {
+      throw new StartRefused('preflight', ['meter-unset']);
+    }
+  }
+
+  /** `runs.containment`, set once (the store's trigger refuses a change). */
+  private async recordContainment(run: Run, host: HarnessHost): Promise<void> {
+    await this.ctx().store.updateRun(run.id, { containment: CONTAINMENT_OF[host.name] });
+  }
+
+  /** The proxy exited by itself: the harness and the sandbox go at once (3.5). */
+  private async lostTeardown(places: StepPlaces, runId: string): Promise<void> {
+    const ctx = this.ctx();
+    ctx.log.error('run.proxy_lost', { runId });
+    places.proxy = null;
+    await killHarness(ctx, places);
+    await destroySandbox(ctx, places);
+  }
+
+  /** A proxy lost while `create` was in flight: the new sandbox goes at once. */
+  private async destroyNow(places: StepPlaces): Promise<void> {
+    await destroySandbox(this.ctx(), places);
+  }
+
+  /**
+   * The normal end, and the end after a kill or a loss (each part is idempotent): kill the
+   * harness, destroy the sandbox, collect the run's denials, stop the proxy only when the sandbox
+   * is confirmed gone (review M1). Never throws.
+   */
+  private async endPlaces(places: StepPlaces, loss: { teardown: Promise<void> | null }, runId: string | null) {
+    const ctx = this.ctx();
+    if (loss.teardown) await loss.teardown;
+    await killHarness(ctx, places);
+    places.harness = null;
+    const gone = await destroySandbox(ctx, places);
+    const proxy = places.proxy;
+    places.proxy = null;
+    if (!proxy) return;
+    // Counts per host and port, for `status` and the digest; nothing is killed for a denial.
+    if (runId) {
+      try {
+        await ctx.egress.collect(proxy, runId);
+      } catch {
+        ctx.log.error('run.denials_uncollected', { runId });
+      }
+    }
+    // Review M1: never before the sandbox is confirmed gone. A quarantined sandbox keeps its proxy
+    // (its own plan, its port held), so no later proxy can take that address; the reaper destroys
+    // the sandbox, then stops the proxy, once no running step owns them.
+    if (!gone) {
+      ctx.log.error('run.proxy_kept', { runId: proxy.runId });
+      return;
+    }
+    await stopProxy(ctx, proxy);
+  }
+
+  private async checkoutEntries(
+    c: { repo: { owner: string; name: string }; commit: string; overlayProtected?: readonly string[] },
+    config: EffectiveConfig,
+    /** v0.8: a replay set's own deny list (fixed into the set), beside the applied one. */
+    extraDeny: readonly string[] = [],
+  ): Promise<TarEntry[]> {
+    const tar = await this.ctx().publisher.checkout({
+      repo: c.repo,
+      commit: c.commit,
+      deny: [...new Set([...config.policy.deny, ...extraDeny])],
+      ...(c.overlayProtected && c.overlayProtected.length > 0 ? { overlayProtected: c.overlayProtected } : {}),
+    });
+    return readTar(tar);
+  }
+
+  /**
+   * What preflight compares the worktree's harness config with (invariant 5). A run's step: the
+   * run's `app_commit`. A run-less verify step (v0.2 §3.3) has no run: the protected head (the
+   * default branch head), read on its own, never the step's own checkout, which would always
+   * match. If the head moved between the overlay and this read, preflight refuses: fail closed.
+   * Review m1: a handed-over run (`run.created.startFrom` `session-head`) has the person's session
+   * head as its `app_commit`, so it compares with the protected head too (§3.5 step 3: a session
+   * head behind a `.claude/**` or `.mcp.json` change on the default branch fails with `preflight`).
+   */
+  private async protectedEntries(
+    i: StepRequest,
+    run: { id: string; appCommit: string } | null,
+    entries: TarEntry[] | null,
+    config: EffectiveConfig,
+  ): Promise<TarEntry[] | null> {
+    if (!i.checkout) return entries;
+    if (run && (await runStartFrom(this.ctx(), run)) !== 'session-head') {
+      return i.checkout.commit === run.appCommit
+        ? entries
+        : this.checkoutEntries({ repo: i.checkout.repo, commit: run.appCommit }, config);
+    }
+    let head: { sha: string };
+    try {
+      head = await this.ctx().forge.defaultBranch(i.checkout.repo);
+    } catch {
+      throw new StartRefused('preflight', ['protected-head-unreadable']);
+    }
+    return this.checkoutEntries({ repo: i.checkout.repo, commit: head.sha }, config);
+  }
+
+  /**
+   * Execs on the harness host with its own timeout; if `exec` has not returned `graceMs` after it,
+   * the service kills the harness and destroys the sandbox (every process ends) and treats the
+   * step as timed out with no output.
+   */
+  private async execWithBackstop(
+    places: StepPlaces,
+    plan: LaunchPlan,
+    timeoutMs: number,
+    entry: LiveEntry,
+  ): Promise<ExecRes> {
+    const h = places.harness;
+    if (!h) throw new SandboxError('internal', 'no harness host');
+    const exec = h.host.exec(h.runId, h.stepId, plan, timeoutMs);
+    exec.catch(() => undefined);
+    let timer: NodeJS.Timeout | undefined;
+    const backstop = new Promise<'backstop'>((resolve) => {
+      timer = setTimeout(() => resolve('backstop'), timeoutMs + this.graceMs);
+    });
+    try {
+      const first = await Promise.race([exec, backstop]);
+      if (first !== 'backstop') return first;
+    } finally {
+      clearTimeout(timer);
+    }
+    const ctx = this.ctx();
+    ctx.log.warn('run.step_backstop', { runId: entry.runId, stepId: entry.stepId });
+    // A timeout ends the seat-box harness the same way as a kill: `destroy` no longer reaches it.
+    await killHarness(ctx, places);
+    await destroySandbox(ctx, places);
+    await Promise.race([exec.catch(() => null), new Promise((r) => setTimeout(r, this.graceMs).unref())]);
+    return { exitCode: null, stdout: '', stderr: '', timedOut: true };
+  }
+
+  /** The worktree tar, fully buffered (the sandbox is destroyed right after). Absent on failure. */
+  private async takeWorktree(handle: SandboxHandle): Promise<Readable | undefined> {
+    try {
+      const stream = await this.ctx().sandbox.getFiles(handle, { kind: 'worktree', srcRel: STEP_DIRS.worktree });
+      const chunks: Buffer[] = [];
+      for await (const c of stream) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c as Uint8Array));
+      return Readable.from([Buffer.concat(chunks)]);
+    } catch {
+      this.ctx().log.warn('run.get_failed', {});
+      return undefined;
+    }
+  }
+
+  /**
+   * Ends the step row. Its span and generation are exported from the `step.ended` row this writes
+   * (v0.4 3.1: nothing is emitted inline; the export tick reads the log).
+   */
+  private async endStep(stepId: string, end: StepEnd): Promise<void> {
+    const ctx = this.ctx();
+    // One transaction ends the step and adds its wall time and turns to the run (m6). A
+    // transient failure is retried; if every try fails, the next slot holder or worker tick
+    // ends the orphaned row (M5) and recovers the wall time from its start.
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await ctx.store.finishStep(stepId, end, 'service');
+        break;
+      } catch (err) {
+        const wait = this.finishRetryMs[attempt];
+        if (err instanceof StoreConflictError || wait === undefined) {
+          ctx.log.error('run.finish_step_failed', { stepId, attempts: attempt + 1 });
+          break;
+        }
+        await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+  }
+}
+
+/**
+ * A run-less step is a session review only (v0.2 §3.3): `verify`, with a checkout of the reviewed
+ * head under the protected overlay, and an input about that same head. Anything else is a bug in
+ * the caller: refused before any row or sandbox exists.
+ */
+function checkRunlessVerify(i: StepRequest): void {
+  if (i.kind !== 'verify') throw new Error('only triage and a session verify step run without a run');
+  const overlay = i.checkout?.overlayProtected ?? [];
+  if (!i.checkout || overlay.length === 0) throw new Error('a session verify step needs the protected overlay');
+  if (!SESSION_VERIFY_OVERLAY.every((g) => overlay.includes(g)))
+    throw new Error('a session verify step overlays every harness-config path');
+  if (i.input?.kind !== 'verify' || i.input.headSha !== i.checkout.commit)
+    throw new Error('a session verify step reviews the head it checks out');
+}
+
+/**
+ * Kit files (v0.3) are fixed pack text for a run's step: relative paths with no empty, `.` or
+ * `..` segment, at most 64 files. Anything else is a bug in the caller, refused before any row.
+ */
+function checkKitFiles(i: StepRequest): void {
+  const kit = i.kitFiles ?? [];
+  if (kit.length === 0) return;
+  if (i.runId === undefined) throw new Error('kit files are for a run step only');
+  if (kit.length > 64) throw new Error('too many kit files');
+  const seen = new Set<string>();
+  for (const f of kit) {
+    const segs = f.pathRel.split('/');
+    if (f.pathRel.startsWith('/') || f.pathRel.includes('\\') || f.pathRel.includes('\0') || seen.has(f.pathRel))
+      throw new Error('a kit file path must be relative and unique');
+    if (segs.some((s) => s === '' || s === '.' || s === '..')) throw new Error('a kit file path must be relative');
+    seen.add(f.pathRel);
+  }
+}
+
+/** SHA-256 per harness-config path (`.claude/**`, `.mcp.json` at any depth) for preflight. */
+export function harnessConfigHashes(entries: readonly TarEntry[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const e of entries) {
+    if (!matchAny(FORBIDDEN_PATHS['harness-config'], e.path)) continue;
+    if (e.type === 'file') out.set(e.path, createHash('sha256').update(e.content).digest('hex'));
+    else if (e.type === 'symlink')
+      out.set(e.path, createHash('sha256').update(`symlink:${e.linkTarget}`).digest('hex'));
+    else if (e.type === 'other') out.set(e.path, createHash('sha256').update(`other:${e.tarType}`).digest('hex'));
+  }
+  return out;
+}
+
+/**
+ * What the service believes of the parsed harness output. A timed-out step has no result,
+ * whatever its stdout says. A success needs exit code 0 as well: a command inside the step can
+ * write a forged result object to the harness's stdout and then kill it (isolation review 12),
+ * so a non-zero or missing exit code is a crash, and the forged cost and output are dropped.
+ */
+export function trustedResult(parsed: HarnessResult, res: Pick<ExecRes, 'exitCode' | 'timedOut'>): HarnessResult {
+  if (res.timedOut) return { ok: false, turns: parsed.turns, permissionDenials: parsed.permissionDenials };
+  if (parsed.ok && res.exitCode !== 0) {
+    return { ok: false, turns: parsed.turns, permissionDenials: parsed.permissionDenials, errorCode: 'crash' };
+  }
+  return parsed;
+}
+
+/** A v0.6 start refusal with its run fail reason. */
+function refusedAs(check: SandboxStartCheck, rules: string[]): SandboxStartRefused {
+  return new SandboxStartRefused(check, rules.length > 0 ? rules : [check], SANDBOX_CHECK_REASON[check]);
+}
+
+/**
+ * An egress module refusal, or `Proxy.start`'s, as a start refusal (V6-8's `egressStartFailure`):
+ * the `open` gate (`egress-open-private`), else `proxy-refused`.
+ */
+function egressRefused(refusals: readonly Refusal[]): SandboxStartRefused {
+  const f = egressStartFailure(refusals);
+  const check: SandboxStartCheck = f?.check === 'egress-open-private' ? 'egress-open-private' : 'proxy-refused';
+  return refusedAs(check, ruleCodes(f?.rules ?? []));
+}
+
+function ruleCodes(rules: string[]): string[] {
+  const clean = [...new Set(rules.map((r) => (RULE_RE.test(r) ? r : 'unknown-rule')))];
+  return clean.slice(0, 20);
+}
+
+/** Review fix C3: how long a start waits on one month load before it defers. */
+const MONTH_LOAD_WAIT_MS = 10_000;
+
+/** `p`, or a rejection after `ms` (the timer never keeps the process up). */
+function withinMs<T>(p: Promise<T>, ms: number): Promise<T> {
+  let t: NodeJS.Timeout | undefined;
+  const timer = new Promise<never>((_, reject) => {
+    t = setTimeout(() => reject(new Error('timeout')), ms);
+    t.unref();
+  });
+  return Promise.race([p, timer]).finally(() => clearTimeout(t));
+}
+
+/** A step as the executor runs it: an item's step, or a replay run's build step (no item). */
+type StepRequest = Omit<RunStepRequest, 'workItemId'> & { workItemId: string | null; replay?: ReplayRun };
+
+/**
+ * The replay form's literals (`ReplayStepRequest`, inv-80): a build step of a run (`runId`), from
+ * the set's stored start commit, with the plan run's own read-only literals. Anything else refuses
+ * before a step row exists.
+ */
+function checkReplayRequest(r: ReplayStepRequest): void {
+  const p = r.replay;
+  const ok =
+    r.kind === 'build' &&
+    r.input?.kind === 'build' &&
+    typeof r.runId === 'string' &&
+    p.trigger === 'replay' &&
+    p.workItem === null &&
+    p.publish === false &&
+    p.raise === false &&
+    p.branch === null &&
+    r.checkout?.commit === p.start.appCommit &&
+    r.checkout.overlayProtected === undefined;
+  if (!ok) throw new StartRefused('preflight', ['replay-form']);
+}
+
+/**
+ * The configuration a replay step runs under: the applied one with the runner the plan run names
+ * (`next`: `EffectiveConfig.nextRunner`), checked against the run row (trigger `replay`, its set).
+ */
+function replayConfig(config: EffectiveConfig, replay: ReplayRun, run: Run | null): EffectiveConfig {
+  if (run?.trigger !== 'replay' || (run.replaySetId ?? null) !== replay.setId)
+    throw new StartRefused('preflight', ['replay-run']);
+  if (replay.runner === 'default') return config;
+  if (replay.runner === 'next' && config.nextRunner) return { ...config, runner: config.nextRunner };
+  throw new StartRefused('preflight', ['replay-runner-gone']);
+}
+
+/** A replay's mounted repo: never read from the forge (inv-80), so its visibility is unknown. */
+function replayRepoFacts(i: StepRequest): RepoFacts[] {
+  return i.checkout ? [{ repo: i.checkout.repo, private: null }] : [];
+}
+
+/**
+ * A step's kit text with `sre`'s card in place of the implementer's (plan 3.6). A kind whose kit
+ * carries no agent card (`verify`: the reviewer's skill) is unchanged; a pack with no `sre` card
+ * starts no build or fix step of an event run.
+ */
+function sreKitText(kitText: string, pack: CorePack): string {
+  const card = pack.agents.implementer.card;
+  if (!kitText.includes(card)) return kitText;
+  const sre = pack.agents.sre;
+  if (!sre) throw new StartRefused('preflight', ['sre-card-missing']);
+  return kitText.replace(card, sre.card);
+}

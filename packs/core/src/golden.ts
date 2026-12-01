@@ -14,13 +14,13 @@ import {
   type SpecInput,
   SpecInputSchema,
   type SpecOutput,
-  STEP_KINDS,
   STEP_LIMITS,
   STEP_OUTPUT_SCHEMAS,
-  type StepKind,
   specDir,
   specPath,
   UuidSchema,
+  V08_STEP_KINDS,
+  type V08StepKind,
   type VerifyInput,
   VerifyInputSchema,
 } from '@asf/api';
@@ -30,7 +30,7 @@ import type { PackProblem } from './problems.js';
 import { checkRaise } from './raise-rules.js';
 import { checkText } from './text-rules.js';
 
-const INPUT_SCHEMAS: Readonly<Record<Exclude<StepKind, 'triage'>, z.ZodType>> = {
+const INPUT_SCHEMAS: Readonly<Record<Exclude<V08StepKind, 'triage'>, z.ZodType>> = {
   build: BuildInputSchema,
   fix: FixInputSchema,
   verify: VerifyInputSchema,
@@ -234,12 +234,12 @@ export function checkGolden(root: string): PackProblem[] {
   const dir = join(root, GOLDEN_DIR);
 
   for (const name of listDirs(dir)) {
-    if (!(STEP_KINDS as readonly string[]).includes(name) && name !== GOLDEN_RAISE)
+    if (!(V08_STEP_KINDS as readonly string[]).includes(name) && name !== GOLDEN_RAISE)
       add(`${GOLDEN_DIR}/${name}`, 'golden-unknown', 'not a step kind or raise');
   }
   problems.push(...checkGoldenRaises(root));
 
-  for (const kind of STEP_KINDS) {
+  for (const kind of V08_STEP_KINDS) {
     const cases = listDirs(join(dir, kind));
     if (cases.length === 0) add(`${GOLDEN_DIR}/${kind}`, 'golden-missing', `no golden case for ${kind}`);
     for (const c of cases) {

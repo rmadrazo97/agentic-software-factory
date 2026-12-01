@@ -604,6 +604,7 @@ describe.skipIf(!hasDatabase)('step executor', () => {
         factoryCommit: run.factoryCommit,
         appCommit: head.sha,
         branch: `factory/${item.key}-retry`,
+        startClass: 'person-accepted',
       },
       actor: 'service',
       startFrom: 'base',

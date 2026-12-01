@@ -151,6 +151,7 @@ async function programRun(db: TestDb, forge: FakeForge, repo: Repo): Promise<{ r
       factoryCommit: base.sha,
       appCommit: base.sha,
       branch,
+      startClass: 'person-accepted',
     },
   });
   const files = Object.fromEntries(

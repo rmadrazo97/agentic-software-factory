@@ -1,0 +1,34 @@
+{
+  "name": "@asf/advisory-osv",
+  "version": "0.1.0",
+  "private": true,
+  "description": "v0.8 agentic defence: the dependency watch's adapters (OSV-Scanner, pinned and sandboxed, for lockfile rows; OSV's API at api.osv.dev for advisories), off unless the watch runs",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24.11"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/advisory-osv"
+  },
+  "dependencies": {
+    "@asf/seams": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

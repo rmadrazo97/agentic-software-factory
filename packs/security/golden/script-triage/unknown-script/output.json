@@ -1,0 +1,15 @@
+{
+  "verdict": "unclear",
+  "raiseKey": "script:widget#6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d",
+  "raise": {
+    "app": "shop",
+    "title": "Script widget changed: owner to review",
+    "text": "The script monitor saw script widget change (pull request #48, sensor run 9056). Size: 900 to 905 bytes. New host: no. Critical: no. The inventory names no owner for it. Unclear because the inventory has no entry for this script (rule 1). This verdict is a guess from metadata: the triage never saw the script. The owner reviews the diff in pull request #48 and decides; merging it accepts the new copy as the baseline.",
+    "dedupeKey": "script:widget#6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d",
+    "private": false,
+    "evidence": {
+      "kind": "alert",
+      "alertId": "sm.widget.6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d"
+    }
+  }
+}

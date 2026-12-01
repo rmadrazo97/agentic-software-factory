@@ -1,0 +1,1 @@
+/*! vendor analytics 4.18.0 */!function(){"use strict";var e="https://collect.vendor.test/v1/e",t=window,n=document;function r(r){var o=new XMLHttpRequest;o.open("POST",e),o.setRequestHeader("content-type","text/plain"),o.send(JSON.stringify({t:r,u:n.location.pathname,ts:Date.now()}))}t.vendorAnalytics={track:r},n.addEventListener("DOMContentLoaded",function(){r("pageview")})}();

@@ -72,7 +72,8 @@ export interface QueuedRun {
  * by queue time; ties by ID so the order is total. Whether each may start is still `mayStart`'s answer.
  */
 export function resumeOrder(runs: readonly QueuedRun[]): QueuedRun[] {
-  const rank: Record<StartClass, number> = { 'person-accepted': 0, alert: 1, background: 2 };
+  // v0.8 agentic defence: `security` first (VS-3 owns the store's claim order and old `alert` rows).
+  const rank: Record<StartClass, number> = { security: 0, 'person-accepted': 1, alert: 2, background: 3 };
   const key = (r: QueuedRun) => (r.startClass === 'person-accepted' && r.acceptedAt ? r.acceptedAt : r.queuedAt);
   return [...runs].sort(
     (a, b) =>

@@ -12,6 +12,7 @@ import {
   StoreConflictError,
   type WorkItem,
 } from '@asf/api';
+import { startClassOf } from '../budget/start-class.js';
 import { type Caller, HandoverRefused, type HandoverStart, type ServiceContext } from '../context.js';
 import type { Control } from './control.js';
 import { newRunRoute } from './key-route.js';
@@ -121,6 +122,8 @@ export async function retry(
     appCommit: start.commit,
     // The branch names the run ID, which exists only once the row does: set in the same transaction.
     branch: `factory/${item.key}-pending`,
+    // v0.8 agentic defence (§4): written at insert; a person's retry of an accepted brief (VS-3 refines).
+    startClass: startClassOf({ kind: 'run', trigger: 'retry', acceptedByLevelHolder: true }),
   };
   try {
     const run = await ctx.store.tx(async (q) => {

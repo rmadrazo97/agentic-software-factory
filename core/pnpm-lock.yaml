@@ -151,6 +151,34 @@ importers:
         specifier: 'catalog:'
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
+  ../packs/security:
+    dependencies:
+      '@asf/api':
+        specifier: workspace:*
+        version: link:../../core/packages/api
+      '@asf/script-monitor':
+        specifier: workspace:*
+        version: link:../../core/packages/script-monitor
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.1
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@asf/spec':
+        specifier: workspace:*
+        version: link:../../core/packages/spec
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.10.1
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
+
   e2e:
     dependencies:
       '@asf/api':
@@ -199,6 +227,22 @@ importers:
       '@types/tar-stream':
         specifier: 'catalog:'
         version: 3.1.5
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/advisory-osv:
+    dependencies:
+      '@asf/seams':
+        specifier: workspace:*
+        version: link:../seams
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.10.1
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
@@ -546,6 +590,22 @@ importers:
         specifier: 'catalog:'
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
 
+  packages/script-monitor:
+    dependencies:
+      '@asf/api':
+        specifier: workspace:*
+        version: link:../api
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.10.1
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
+
   packages/seams:
     dependencies:
       '@asf/api':
@@ -817,6 +877,25 @@ importers:
       '@asf/api':
         specifier: workspace:*
         version: link:../api
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.10.1
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/webhooks:
+    dependencies:
+      '@asf/api':
+        specifier: workspace:*
+        version: link:../api
+      '@asf/seams':
+        specifier: workspace:*
+        version: link:../seams
+    devDependencies:
       '@types/node':
         specifier: 'catalog:'
         version: 24.10.1

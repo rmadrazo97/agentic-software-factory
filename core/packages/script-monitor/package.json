@@ -1,0 +1,44 @@
+{
+  "name": "@asf/script-monitor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "v1.x SEC: the script-monitor sensor (client CI, Node built-ins only, bundled into packs/security) and the service-side rules for an alert run: fixed step input, withheld mount, the fourth page, the digest line",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24.11"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./sensor": {
+      "source": "./src/sensor/index.ts",
+      "types": "./dist/sensor/index.d.ts",
+      "default": "./dist/sensor/index.js"
+    },
+    "./testing": {
+      "source": "./src/testing/index.ts",
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/script-monitor"
+  },
+  "dependencies": {
+    "@asf/api": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

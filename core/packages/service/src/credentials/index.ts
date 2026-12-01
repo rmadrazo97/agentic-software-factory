@@ -18,5 +18,6 @@ export {
   readCredentialFile,
   registryOf,
   registryProblems,
+  runRegistryOf,
   unregisteredCredentialProblems,
 } from './registry.js';

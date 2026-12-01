@@ -1,0 +1,35 @@
+{
+  "name": "@asf/webhooks",
+  "version": "0.1.0",
+  "private": true,
+  "description": "v1.x TRG: signed inbound webhook intake (wake-ups only), off unless configured",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24.11"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/webhooks"
+  },
+  "dependencies": {
+    "@asf/api": "workspace:*",
+    "@asf/seams": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -13,7 +13,7 @@
 //
 // Any problem refuses the whole pack (the caller keeps the last valid version: `PackRefused
 // ('invalid')`). The tree hash is the caller's check (`treeHash` over `git ls-tree` entries).
-import type { CorePack, LockedPack, PackFile, PackOrigin, PolicySpec, SpecProblem, StepKind } from '@asf/api';
+import type { CorePack, LockedPack, PackFile, PackOrigin, PolicySpec, SpecProblem, V08StepKind } from '@asf/api';
 import { findHiddenText, formatSpecProblem, TRIAGE_STDIN_PLACEHOLDER } from '@asf/api';
 import { policySpecOf } from '../combine.js';
 import type { Agent } from '../generated/agent.js';
@@ -387,8 +387,8 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
   };
   const compose = (parts: readonly PackKitSource[]) => `${parts.map(part).join('\n\n')}\n`;
   const kitText = Object.fromEntries(
-    (Object.keys(PACK_KIT_COMPOSITION) as StepKind[]).map((k) => [k, compose(PACK_KIT_COMPOSITION[k])]),
-  ) as Record<StepKind, string>;
+    (Object.keys(PACK_KIT_COMPOSITION) as V08StepKind[]).map((k) => [k, compose(PACK_KIT_COMPOSITION[k])]),
+  ) as Record<V08StepKind, string>;
   const skill = (n: PackSkillName) => Object.freeze({ name: `core:${n}`, body: `${body(n)}\n` });
   const raise = optional.get('raise');
 

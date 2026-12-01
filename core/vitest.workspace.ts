@@ -15,6 +15,7 @@ const packageDirs = [
     .map((d) => join(coreDir, 'packages', d.name)),
   join(coreDir, 'e2e'),
   join(coreDir, '..', 'packs', 'core'),
+  join(coreDir, '..', 'packs', 'security'),
 ];
 
 const conditions = ['source', ...defaultServerConditions];

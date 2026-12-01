@@ -1,0 +1,43 @@
+{
+  "name": "@asf/pack-security",
+  "version": "0.1.0",
+  "private": true,
+  "description": "v1.x SEC: the security add-on pack: scheduled scan, script-monitor sensor template and its alert triage skill, one-time script audit",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24.11"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "agents",
+    "skills",
+    "templates",
+    "pack.yaml"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --config ../../core/vitest.workspace.ts --project @asf/pack-security",
+    "lint:pack": "node dist/lint.js"
+  },
+  "dependencies": {
+    "@asf/api": "workspace:*",
+    "@asf/script-monitor": "workspace:*",
+    "yaml": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@asf/spec": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

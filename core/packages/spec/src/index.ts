@@ -19,6 +19,7 @@ export type { EffectiveModelMap, ModelMapResult } from './model-map.js';
 export { checkModelMap, loadModelMap, MODELS_FILE } from './model-map.js';
 export type { OnboardingResult } from './onboard/render.js';
 export { LEVEL_TRIGGERS, renderOnboarding } from './onboard/render.js';
+export { ADD_ON_PACK_ENTRIES_MAX, AddOnPackError, type LoadAddOnPackInput, loadAddOnPack } from './pack/addon.js';
 export type { LoadPackInput, PackLoadResult } from './pack/load.js';
 export { loadPack, loadPackOrThrow, PackLoadError } from './pack/load.js';
 export { PackTreeError, treeHash } from './pack/tree-hash.js';

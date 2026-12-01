@@ -160,13 +160,18 @@ describe.skipIf(!baseUrl)('initial migration', () => {
       expect(tables.rows.map((r) => r.table_name)).toEqual([
         // v0.7 review fix S4: every admitted model call, written at admit.
         'admitted_calls',
+        // v0.8 agentic defence (plan-v0.8-security §4): TRG's alert rows, SEC's paged keys, the watch.
+        'alert_events',
+        'alert_pages',
         'app_checks',
         'briefs',
         // v0.7 (plan-v0.7 §6): the three tables of the key route.
         'budget_notices',
         'credential_leases',
+        'depwatch_runs',
         'egress_denials',
         'factory_state',
+        'hook_deliveries',
         'model_calls',
         // v0.4 (plan-v0.4 §6) and v0.5 (plan-v0.5 §6): the two tables added since v0.1.
         'person_ids',

@@ -118,6 +118,7 @@ export function newRun(item: WorkItem, n = 1): Omit<NewRun, 'briefId' | 'trigger
     factoryCommit: SHA,
     appCommit: SHA,
     branch: `factory/${item.key}-r${n}`,
+    startClass: 'person-accepted',
   };
 }
 

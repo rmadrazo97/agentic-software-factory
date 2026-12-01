@@ -11,8 +11,8 @@ import {
   PACK_TRIAGE_STDIN_FILE,
   RAISE_TOOL,
   STEP_WRITE_SCOPE,
-  type StepKind,
   TRIAGE_STDIN_PLACEHOLDER,
+  type V08StepKind,
 } from '@asf/api';
 
 export const PACK_MANIFEST = 'pack.yaml';
@@ -77,7 +77,7 @@ export const KIT_FILES = {
 export type KitPart = keyof typeof KIT_FILES;
 export const STDIN_FILE = 'kit/stdin.yaml';
 /** The step kinds with a fixed stdin sentence (triage's stdin is `TRIAGE_STDIN_FILE`). */
-export const STDIN_KINDS = ['build', 'fix', 'verify', 'spec', 'onboard'] as const satisfies readonly StepKind[];
+export const STDIN_KINDS = ['build', 'fix', 'verify', 'spec', 'onboard'] as const satisfies readonly V08StepKind[];
 /**
  * Triage's stdin template (v0.3 §3.5): fixed text, then the marker line, then a last line that is
  * exactly `TRIAGE_STDIN_PLACEHOLDER`, with no newline after it. The masked request replaces the
@@ -90,7 +90,7 @@ export const TRIAGE_REQUEST_MARKER = '----- REQUEST -----';
 
 /** What each step's system-prompt text is made of, in order. `card` and `skill:*` are bodies. */
 export type KitSource = KitPart | 'card' | `skill:${SkillName}`;
-export const KIT_COMPOSITION: Readonly<Record<StepKind, readonly KitSource[]>> = {
+export const KIT_COMPOSITION: Readonly<Record<V08StepKind, readonly KitSource[]>> = {
   triage: ['triage', 'skill:triage'],
   build: ['run', 'change', 'card'],
   fix: ['run', 'change', 'fix', 'card'],
@@ -111,7 +111,7 @@ export const KIT_PARTS_LISTING_FORBIDDEN: readonly KitPart[] = ['change'];
 export const KIT_WRITE_SCOPE_PARTS = {
   spec: { kind: 'spec', mustName: `\`${STEP_WRITE_SCOPE.spec[0].replace('/**', '/')}` },
   onboard: { kind: 'onboard', mustName: `\`${STEP_WRITE_SCOPE.onboard[0]}\`` },
-} as const satisfies Partial<Record<KitPart, { kind: StepKind; mustName: string }>>;
+} as const satisfies Partial<Record<KitPart, { kind: V08StepKind; mustName: string }>>;
 
 export const GOLDEN_DIR = 'golden';
 /** Golden raises (`golden/raise/<case>/`): what the `raise` skill should send, or `null` for no raise. */

@@ -1,0 +1,33 @@
+{
+  "step": {
+    "kind": "scan",
+    "app": "shop",
+    "lane": "scripts",
+    "agent": "security:script-triage",
+    "commit": "c0ffee0000000000000000000000000000000000",
+    "trigger": "alert",
+    "alert": {
+      "source": "script-monitor",
+      "alertId": "sm.analytics.70707070707070707070707070707070",
+      "fields": {
+        "script": "analytics",
+        "old_hash": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c",
+        "new_hash": "7070707070707070707070707070707070707070707070707070707070707070",
+        "sensor_run": "9077",
+        "pr": 51,
+        "old_bytes": 0,
+        "new_bytes": 800,
+        "new_host": false,
+        "critical": false
+      }
+    }
+  },
+  "inventoryEntry": {
+    "id": "analytics",
+    "owner": "@acme/growth",
+    "reason": "Page analytics for the growth team",
+    "breaks": "Growth dashboards stop filling; the site works",
+    "critical": false,
+    "hosts": ["collect.vendor.example"]
+  }
+}

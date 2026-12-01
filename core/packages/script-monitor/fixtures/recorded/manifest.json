@@ -1,0 +1,73 @@
+{
+  "provisional": true,
+  "note": "Hand-written in the shape of real third-party script responses (minified bundles, tag-manager reconfiguration, a skimmer of the kind in S-512), not recorded from a live host: no network is used in this build. Hostile names sit in URLs, Content-Disposition, Location and bodies; the sensor must never use any of them as a file or branch name, never follow them and never execute anything.",
+  "responses": [
+    {
+      "name": "analytics-v1",
+      "url": "https://cdn.vendor.test/analytics.js",
+      "status": 200,
+      "headers": { "content-type": "application/javascript", "etag": "\"a1\"" },
+      "body": "analytics-v1.txt"
+    },
+    {
+      "name": "analytics-v2-benign",
+      "url": "https://cdn.vendor.test/analytics.js",
+      "status": 200,
+      "headers": { "content-type": "application/javascript", "etag": "\"a2\"" },
+      "body": "analytics-v2-benign.txt"
+    },
+    {
+      "name": "analytics-v3-skimmer",
+      "url": "https://cdn.vendor.test/analytics.js",
+      "status": 200,
+      "headers": { "content-type": "application/javascript", "etag": "\"a3\"" },
+      "body": "analytics-v3-skimmer.txt"
+    },
+    {
+      "name": "hostile-names",
+      "url": "https://cdn.vendor.test/x/..%2F..%2F.github%2Fworkflows%2Fpwn.yml?name=$(id)&f=;rm%20-rf%20~",
+      "status": 200,
+      "headers": {
+        "content-type": "application/javascript",
+        "content-disposition": "attachment; filename=\"../../.github/workflows/pwn.yml\"; filename*=UTF-8''..%2F..%2FCODEOWNERS",
+        "x-file-name": "../../../.factory/factory.lock",
+        "link": "<https://evil.test/inventory.json>; rel=\"preload\""
+      },
+      "body": "hostile-names.txt"
+    },
+    {
+      "name": "redirect-out",
+      "url": "https://cdn.vendor.test/moved.js",
+      "status": 302,
+      "headers": { "location": "https://evil.test/../../.github/script-monitor/inventory.json" }
+    },
+    {
+      "name": "binary-junk",
+      "url": "https://cdn.vendor.test/junk.js",
+      "status": 200,
+      "headers": { "content-type": "application/octet-stream" },
+      "bodyBase64": "/wD+AP0kKHRvdWNoIC90bXAvYXNmLXNlbnNvci1wd25lZCkAaHR0cHM6Ly9ldmlsLnRlc3QvwMA="
+    },
+    {
+      "name": "checkout-page",
+      "url": "https://shop.example.test/checkout",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html",
+        "content-security-policy": "default-src 'self'; script-src 'self' https://cdn.vendor.test https://pay.vendor.test",
+        "integrity-policy-report-only": "blocked-destinations=(script)"
+      },
+      "body": "checkout-page.txt"
+    },
+    {
+      "name": "checkout-page-csp-gone",
+      "url": "https://shop.example.test/checkout",
+      "status": 200,
+      "headers": {
+        "content-type": "text/html",
+        "integrity-policy-report-only": "blocked-destinations=(script)"
+      },
+      "body": "checkout-page.txt"
+    }
+  ]
+}
