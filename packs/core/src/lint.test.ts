@@ -5,7 +5,7 @@ import { STEP_KINDS, STEP_OUTPUT_SCHEMAS } from '@asf/api';
 import { afterEach, describe, expect, it } from 'vitest';
 import { formatPackProblem, lintPack, loadCorePack, PACK_ROOT, PackError, type PackRule } from './index.js';
 
-const COPIED = ['pack.yaml', 'package.json', 'agents', 'skills', 'kit', 'golden'];
+const COPIED = ['pack.yaml', 'package.json', 'agents', 'skills', 'kit', 'golden', 'templates'];
 const temps: string[] = [];
 
 function copyPack(): string {
@@ -63,7 +63,14 @@ describe('pack lint on the real pack', () => {
   it('ships exactly the files loadPack reads, and the four onboard scripts', () => {
     const scripts = readdirSync(join(PACK_ROOT, 'skills/onboard/scripts')).sort();
     expect(scripts).toEqual(['baseline', 'detect', 'level', 'secret-scan']);
-    expect(readdirSync(join(PACK_ROOT, 'skills')).sort()).toEqual(['interview', 'onboard', 'spec', 'triage', 'verify']);
+    expect(readdirSync(join(PACK_ROOT, 'skills')).sort()).toEqual([
+      'interview',
+      'onboard',
+      'raise',
+      'spec',
+      'triage',
+      'verify',
+    ]);
   });
 });
 
@@ -94,9 +101,15 @@ describe('pack lint refuses', () => {
       rule: 'card-sections',
     },
     {
-      name: 'tools in the agent frontmatter',
+      name: 'a tool other than raise in the agent frontmatter',
       file: 'agents/implementer.md',
-      change: (t) => t.replace('spec:\n', 'spec:\n  tools: [shell]\n'),
+      change: (t) => t.replace('    - raise\n', '    - raise\n    - shell\n'),
+      rule: 'frontmatter',
+    },
+    {
+      name: 'raise named twice in the agent frontmatter',
+      file: 'agents/implementer.md',
+      change: (t) => t.replace('    - raise\n', '    - raise\n    - raise\n'),
       rule: 'frontmatter',
     },
     {

@@ -98,7 +98,8 @@
       "id": "V5-6",
       "name": "Raise",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 69
     },
     {
       "id": "V5-7",

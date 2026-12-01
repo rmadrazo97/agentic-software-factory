@@ -13,7 +13,7 @@ afterEach(async () => {
 
 describe.skipIf(!hasDatabase)('the build step’s launch', () => {
   async function buildArgv(agentTools: string[] | undefined, tools: string[] | null | undefined): Promise<string> {
-    w = await makeWorld('raise-launch');
+    w = await makeWorld('raiselaunch');
     const cfg = w.applied.config;
     if (!cfg) throw new Error('no config');
     if (agentTools === undefined) delete cfg.lane.agentTools;

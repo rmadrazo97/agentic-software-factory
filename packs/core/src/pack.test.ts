@@ -6,11 +6,11 @@ import { describe, expect, it } from 'vitest';
 import { corePack, loadCorePack, PACK_ROOT, PackError } from './index.js';
 import { ONBOARD_SCRIPTS, ROLE_CARD_MAX_LINES, STDIN_KINDS, TRIAGE_REQUEST_MARKER } from './layout.js';
 
-const SKILLS = ['triage', 'verify', 'interview', 'spec', 'onboard'] as const;
+const SKILLS = ['triage', 'verify', 'interview', 'spec', 'onboard', 'raise'] as const;
 
 const allText = (): [string, string][] => [
   ['card', corePack.agents.implementer.card],
-  ...SKILLS.map((s): [string, string] => [`skill ${s}`, corePack.skills[s].body]),
+  ...SKILLS.map((s): [string, string] => [`skill ${s}`, corePack.skills[s]?.body ?? '']),
   ['session', corePack.sessionKitText],
   ...STEP_KINDS.map((k): [string, string] => [`kit ${k}`, corePack.kitText[k]]),
   ...STDIN_KINDS.map((k): [string, string] => [`stdin ${k}`, corePack.stdin[k]]),
@@ -25,8 +25,8 @@ describe('corePack', () => {
     expect(corePack.version).toBe(pkg.version);
     expect(corePack.agents.implementer.name).toBe('core:implementer');
     for (const s of SKILLS) {
-      expect(corePack.skills[s].name).toBe(`core:${s}`);
-      expect(corePack.skills[s].body.trim().length, s).toBeGreaterThan(0);
+      expect(corePack.skills[s]?.name).toBe(`core:${s}`);
+      expect(corePack.skills[s]?.body.trim().length, s).toBeGreaterThan(0);
     }
     expect(Object.keys(corePack.skills).sort()).toEqual([...SKILLS].sort());
     expect(Object.keys(corePack.kitText).sort()).toEqual([...STEP_KINDS].sort());
