@@ -126,9 +126,8 @@ describe('createAppliedConfig', () => {
   it('keeps the last valid version on a commit the subset refuses', async () => {
     const applied = make();
     await applied.refresh();
-    // v0.5 §4: `mergeTiers.autoMerge` is `report-only` now; `ceilings.maxBudgetUsd` stays refused
-    // (route `seat` counts no dollars).
-    const policy = GOOD_FILES['.factory/policies/local.yaml']?.replace('maxTurns: 80', 'maxTurns: 80, maxBudgetUsd: 5');
+    // v0.7: `ceilings.maxBudgetUsd` is enforced now; a tool other than `raise` stays refused.
+    const policy = GOOD_FILES['.factory/policies/local.yaml']?.replace('maxTurns: 80', 'maxTurns: 80, tools: [github]');
     await push({ '.factory/policies/local.yaml': policy ?? '' });
     const r = await applied.refresh();
     expect(r.applied).toBe(false);

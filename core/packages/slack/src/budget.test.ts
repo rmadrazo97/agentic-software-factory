@@ -64,7 +64,7 @@ const USAGE = {
 const COUNT = { ...USAGE, meterMode: 'count', spendUsd: 0, reportedUsd: 0.42, calls: 3, callCap: 80 } as const;
 
 /** Built by concatenation: no source line looks like a secret. */
-const CANARY_KEY = ['sk', 'ant', 'api03', randomBytes(48).toString('base64url')].join('-');
+const CANARY_KEY = ['sk', 'ant', 'api03', randomBytes(36).toString('base64url')].join('-');
 
 function expectNoFragment(text: string, secret: string): void {
   for (let i = 0; i + 8 <= secret.length; i++) expect(text).not.toContain(secret.slice(i, i + 8));
@@ -318,6 +318,7 @@ describe('no post holds a key or a fragment of one', () => {
     await slack.deliver(ownerMessage('status ASF-58'));
     await slack.deliver(ownerMessage('config'));
     expect(slack.posts).toHaveLength(3);
+    expect(slack.posts[0]).toContain('$1.84 of $6.00');
     expect(slack.posts[1]).toContain('route anthropic-api · usage mode · $1.84 of $6.00 · 12 calls');
     expect(slack.posts[2]).toContain('Model route anthropic-api, usage mode');
     for (const p of slack.posts) expectNoFragment(p, CANARY_KEY);
