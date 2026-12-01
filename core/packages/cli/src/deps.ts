@@ -1,6 +1,7 @@
 // Everything the commands touch outside their own logic, injected so each command runs against a
 // stub server, a temp home and fake prompts in tests. `bin.ts` builds the real set.
 import type { StartDeps, StartOptions, StartOutcome } from '@asf/launcher';
+import type { SpecApi } from '@asf/api';
 import type { validateFactory } from '@asf/spec';
 
 export interface Io {
@@ -41,6 +42,24 @@ export type DeviceFlow = (i: {
 /** `@asf/spec`'s `validateFactory`: the service's own validation layers, with notices. */
 export type SpecValidate = typeof validateFactory;
 
+/**
+ * The two `@asf/spec` functions `factory install` needs (v0.3 §3.5): the lock reader and the tree
+ * hash, the same functions the service's apply uses, so the two cannot disagree.
+ */
+export type SpecLock = Pick<SpecApi, 'readLock' | 'treeHash'>;
+
+export interface GitResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+/**
+ * Runs the person's own `git` (v0.3 §3.5: `factory install` is local) in `cwd`, never through a
+ * shell. Resolves with the exit code; never rejects on a git failure.
+ */
+export type GitRunner = (cwd: string, args: readonly string[]) => Promise<GitResult>;
+
 /** The `factory start` launcher (WP-8's `factoryStart`); injected so tests use a fake. */
 export type StartSession = (opts: StartOptions, deps: StartDeps) => Promise<StartOutcome>;
 
@@ -59,6 +78,10 @@ export interface CliDeps {
   readHead(cwd: string): Promise<string | null>;
   deviceFlow: DeviceFlow;
   loadValidator(): Promise<SpecValidate>;
+  /** `@asf/spec`'s `readLock` and `treeHash` (`factory install`). */
+  loadSpecLock(): Promise<SpecLock>;
+  /** The person's own git (`factory install`). */
+  git: GitRunner;
   loadLauncher(): Promise<StartSession>;
   /** Runs a local script with inherited stdio; resolves to its exit code. */
   runScript(path: string, args: readonly string[]): Promise<number>;

@@ -6,9 +6,10 @@ import { homedir } from 'node:os';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { factoryStart } from '@asf/launcher';
-import { validateFactory } from '@asf/spec';
+import { spec, validateFactory } from '@asf/spec';
 import type { CliDeps } from './deps.js';
 import { githubDeviceFlow } from './device-flow.js';
+import { makeGit } from './git.js';
 
 /** Overrides where `factory up` finds the start-up script. */
 export const UP_SCRIPT_ENV = 'ASF_UP_SCRIPT';
@@ -85,6 +86,8 @@ export function realDeps(): CliDeps {
     readHead: (cwd) => gitOut(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']),
     deviceFlow: githubDeviceFlow,
     loadValidator: async () => validateFactory,
+    loadSpecLock: async () => spec,
+    git: makeGit(env),
     loadLauncher: async () => factoryStart,
     runScript: (path, args) =>
       new Promise((res) => {

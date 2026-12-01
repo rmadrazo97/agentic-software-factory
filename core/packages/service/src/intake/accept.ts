@@ -12,8 +12,12 @@ import {
   factoryBranch,
   isAcceptableRoute,
   type NewRun,
+  type Repo,
+  repoOfOnboardUrl,
   SESSION_HEAD_REFUSAL_RULES,
   StoreConflictError,
+  V03_ACTION_ERRORS,
+  type WorkItem,
 } from '@asf/api';
 import { ForgeError } from '@asf/seams';
 import { type Caller, HandoverRefused, type HandoverStart, NotWired, type ServiceContext } from '../context.js';
@@ -92,7 +96,8 @@ export async function handleAccept(
   input: ActionInput<'accept'>,
   caller: Caller,
 ): Promise<ActionOutput<'accept'>> {
-  // The door is checked first: from any other door no token is looked at and nothing is read.
+  // The door is checked first: from any other door no token is looked at and nothing is read
+  // but the item's ID for the refusal row (§3.8: MCP and Slack answer the hand-over instead).
   if (acceptDoorCheck(caller.door, input.key)) {
     const item = await ctx.store.getWorkItemByKey(input.key);
     throw await refuse(ctx, caller, item?.id ?? null, R.door(input.key));
@@ -105,27 +110,23 @@ export async function handleAccept(
     throw await refuse(ctx, caller, item.id, R.notOwner);
   }
 
-  // The snapshot: the latest brief must be the draft the person saw (version and hash).
+  // The snapshot: the latest brief must be the draft the person saw (version and hash), on an
+  // item waiting for a first accept or on a run waiting `(accept)` for a changed version.
   const brief = await ctx.store.getLatestBrief(item.id);
-  if (brief?.status !== 'draft' || item.state !== 'triaged' || brief.version !== input.version) {
-    throw await refuse(ctx, caller, item.id, R.stale);
-  }
+  if (brief?.status !== 'draft' || brief.version !== input.version) throw await refuse(ctx, caller, item.id, R.stale);
+  const mode = await acceptMode(ctx, item);
+  if (!mode) throw await refuse(ctx, caller, item.id, R.stale);
   if (brief.sha256 !== input.sha256) throw await refuse(ctx, caller, item.id, R.sha);
   const now = ctx.clock.now();
   if (brief.expiresAt.getTime() <= now.getTime()) throw await refuse(ctx, caller, item.id, R.expired);
-  if (!isAcceptableRoute(brief.body.route)) throw await refuse(ctx, caller, item.id, R.route);
+  const onboarding = brief.body.route === 'onboard';
+  // A changed version keeps its run's route; an onboarding estimate is only ever a first accept.
+  if (!isAcceptableRoute(brief.body.route) || (onboarding && mode.kind !== 'new')) {
+    throw await refuse(ctx, caller, item.id, R.route);
+  }
 
   const config = ctx.factory.current();
-  const target = requestApp(config, item.app);
-  if (!config || !target.ok) {
-    const check = target.ok ? 'config-invalid' : target.refusal.check;
-    throw await refuse(ctx, caller, item.id, {
-      check,
-      code: 'refused',
-      rule: target.ok ? 'config-invalid' : target.refusal.rule,
-      message: 'the app cannot take runs',
-    });
-  }
+  const target = onboarding ? await onboardTarget(ctx, caller, item, config) : await appTarget(ctx, caller, item, config);
 
   // The forge session: one `GET /user`. The token goes nowhere else.
   let user: { login: string; id: number };
@@ -147,17 +148,25 @@ export async function handleAccept(
     throw new ApiError('unavailable', 'the forge could not be read; nothing was accepted');
   }
   if (repoOwnerId !== owner.id) throw await refuse(ctx, caller, item.id, R.repoNotOwned);
-  // Where the run starts (v0.2 §3.5): read once, scanned, and stored as `app_commit`.
-  const start = await resolveStart(ctx, caller, { id: item.id, key: item.key, app: item.app }, item.requesterId);
-  const run = newRunFields(ctx, { workItemId: item.id, app: item.app, appCommit: start.commit, config });
+
+  const accept = { briefId: brief.id, version: input.version, sha256: input.sha256, acceptedBy: user.id, at: now };
   try {
+    if (mode.kind === 'resume') {
+      // §3.1 step 6: the stored draft supersedes the accepted version and the same run is queued,
+      // on its own branch from its own head: no hand-over, no new run.
+      const r = await ctx.store.resumeWithBrief({ ...accept, runId: mode.runId, actor: caller.actor });
+      ctx.log.info('intake.accept.resumed', { key: item.key, version: brief.version });
+      return { key: item.key, runId: r.run.id, state: 'queued' };
+    }
+    // Where the run starts. A first accept: v0.2 §3.5's hand-over (read once, scanned). An
+    // onboarding run (§3.4 step 2): the new repo's protected head, never a session pull request.
+    const start = onboarding
+      ? await repoHead(ctx, target.repo)
+      : await resolveStart(ctx, caller, { id: item.id, key: item.key, app: item.app }, item.requesterId);
+    const run = newRunFields(ctx, { workItemId: item.id, app: item.app, appCommit: start.commit, config: target.config });
     const accepted = await ctx.store.tx(async (q) => {
       const r = await q.acceptBrief({
-        briefId: brief.id,
-        version: input.version,
-        sha256: input.sha256,
-        acceptedBy: user.id,
-        at: now,
+        ...accept,
         run: { ...run, branch: `factory/${item.key}-pending` },
         actor: caller.actor,
         startFrom: start.startFrom,
@@ -173,6 +182,83 @@ export async function handleAccept(
     if (e.code === 'sha') throw await refuse(ctx, caller, item.id, R.sha);
     if (e.code === 'version' || e.code === 'state') throw await refuse(ctx, caller, item.id, R.stale);
     throw new ApiError('conflict', 'the item changed; show it again');
+  }
+}
+
+type AcceptMode = { kind: 'new' } | { kind: 'resume'; runId: string };
+
+/**
+ * `new`: the item waits in `triaged` for its first accept. `resume`: its run waits `(accept)` on
+ * a changed-criteria version (§3.1 step 6; the item stays `running`). Anything else: null.
+ */
+async function acceptMode(ctx: ServiceContext, item: WorkItem): Promise<AcceptMode | null> {
+  if (item.state === 'triaged') return { kind: 'new' };
+  if (item.state !== 'running') return null;
+  const run = await ctx.store.getActiveRun(item.id);
+  return run?.state === 'waiting' && run.waitKind === 'accept' ? { kind: 'resume', runId: run.id } : null;
+}
+
+type Target = { repo: Repo; config: EffectiveConfig };
+
+/** A configured app that takes requests (as `request` checks it). Refuses with its check. */
+async function appTarget(
+  ctx: ServiceContext,
+  caller: Caller,
+  item: WorkItem,
+  config: EffectiveConfig | null,
+): Promise<Target> {
+  const target = requestApp(config, item.app);
+  if (!config || !target.ok) {
+    const check = target.ok ? 'config-invalid' : target.refusal.check;
+    throw await refuse(ctx, caller, item.id, {
+      check,
+      code: 'refused',
+      rule: target.ok ? 'config-invalid' : target.refusal.rule,
+      message: 'the app cannot take runs',
+    });
+  }
+  return { repo: target.repo, config };
+}
+
+/**
+ * An onboarding item's repo (§3.4): read back from the item's request text (the canonical URL the
+ * `onboard` action stored), never from the brief. The name must still be free in the applied
+ * config: an app added meanwhile refuses (`app-exists`), so two control pull requests never race.
+ */
+async function onboardTarget(
+  ctx: ServiceContext,
+  caller: Caller,
+  item: WorkItem,
+  config: EffectiveConfig | null,
+): Promise<Target> {
+  if (!config) {
+    throw await refuse(ctx, caller, item.id, {
+      check: 'config-invalid',
+      code: 'refused',
+      rule: 'config-invalid',
+      message: 'no valid .factory configuration is applied',
+    });
+  }
+  if (Object.hasOwn(config.apps, item.app)) {
+    // `brief.refused` has no `app-exists` check (V3-0 request): the operator log only.
+    ctx.log.warn('intake.accept.refused', { check: 'app-exists', rule: 'app-exists' });
+    throw new ApiError(V03_ACTION_ERRORS['app-exists'], 'an app of that name is already configured', 'app-exists');
+  }
+  const url = item.requestTextId ? await ctx.store.getText(item.requestTextId) : null;
+  const repo = url === null ? null : repoOfOnboardUrl(url.trim());
+  if (!repo) {
+    ctx.log.warn('intake.accept.onboard-repo-unreadable', { key: item.key });
+    throw new ApiError('unavailable', 'the onboarding repo could not be read; nothing was accepted');
+  }
+  return { repo, config };
+}
+
+/** The new repo's protected (default) branch head: an onboarding run's base. Unreadable refuses. */
+async function repoHead(ctx: ServiceContext, repo: Repo): Promise<HandoverStart> {
+  try {
+    return { startFrom: 'base', commit: (await ctx.forge.defaultBranch(repo)).sha, sessionPr: null };
+  } catch {
+    throw new ApiError('unavailable', 'the forge could not be read; nothing was accepted');
   }
 }
 

@@ -1,0 +1,3512 @@
+From eeb25b0812fbffe1162f161db93885ee76818cc1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 02:47:22 +0000
+Subject: [PATCH] v0.8 ahead: heartbeat
+
+Delivery's fixed heartbeat script as pure functions (packages/heartbeat): the eight rules,
+week and series modes, baseline.csv, the digest block (masked, reader-filtered), value's
+verdict table and the no-owner rule. Proposed contract changes in
+core/.build/requests/ahead-v08-heartbeat.md.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XFDgWAx11SfQwBccSAMnQs
+---
+ core/.build/notes/ahead-v08-heartbeat.md      |  65 ++++
+ core/.build/requests/ahead-v08-heartbeat.md   |  96 ++++++
+ core/packages/heartbeat/package.json          |  34 ++
+ core/packages/heartbeat/src/index.ts          |  14 +
+ .../packages/heartbeat/src/invariants.test.ts | 242 ++++++++++++++
+ core/packages/heartbeat/src/judge.test.ts     | 126 +++++++
+ core/packages/heartbeat/src/judge.ts          | 137 ++++++++
+ core/packages/heartbeat/src/no-owner.test.ts  | 143 ++++++++
+ core/packages/heartbeat/src/no-owner.ts       | 154 +++++++++
+ .../heartbeat/src/proposed-contract.ts        | 255 +++++++++++++++
+ core/packages/heartbeat/src/purity.test.ts    |  30 ++
+ core/packages/heartbeat/src/render.test.ts    |  78 +++++
+ core/packages/heartbeat/src/render.ts         | 125 +++++++
+ core/packages/heartbeat/src/reverts.ts        |  24 ++
+ core/packages/heartbeat/src/review-minutes.ts |  61 ++++
+ core/packages/heartbeat/src/rules.test.ts     | 278 ++++++++++++++++
+ core/packages/heartbeat/src/rules.ts          | 308 ++++++++++++++++++
+ core/packages/heartbeat/src/series.test.ts    | 109 +++++++
+ core/packages/heartbeat/src/series.ts         | 199 +++++++++++
+ .../heartbeat/src/testing/fixtures.ts         | 115 +++++++
+ core/packages/heartbeat/src/time.ts           |  88 +++++
+ core/packages/heartbeat/src/week.test.ts      | 152 +++++++++
+ core/packages/heartbeat/src/week.ts           | 159 +++++++++
+ .../heartbeat/test/fixtures/accepts.csv       |  13 +
+ .../packages/heartbeat/test/fixtures/apps.csv |   3 +
+ .../heartbeat/test/fixtures/baseline.csv      |  14 +
+ .../heartbeat/test/fixtures/changes.csv       |  39 +++
+ .../heartbeat/test/fixtures/expected-week.csv |  15 +
+ .../heartbeat/test/fixtures/expected-week.txt |  19 ++
+ .../heartbeat/test/fixtures/health.csv        |  14 +
+ .../heartbeat/test/fixtures/items.csv         |  16 +
+ .../heartbeat/test/fixtures/pulls.csv         |  26 ++
+ .../heartbeat/test/fixtures/reviews.csv       |  11 +
+ .../packages/heartbeat/test/fixtures/runs.csv |  10 +
+ core/packages/heartbeat/tsconfig.json         |  14 +
+ core/pnpm-lock.yaml                           |  16 +
+ 36 files changed, 3202 insertions(+)
+ create mode 100644 core/.build/notes/ahead-v08-heartbeat.md
+ create mode 100644 core/.build/requests/ahead-v08-heartbeat.md
+ create mode 100644 core/packages/heartbeat/package.json
+ create mode 100644 core/packages/heartbeat/src/index.ts
+ create mode 100644 core/packages/heartbeat/src/invariants.test.ts
+ create mode 100644 core/packages/heartbeat/src/judge.test.ts
+ create mode 100644 core/packages/heartbeat/src/judge.ts
+ create mode 100644 core/packages/heartbeat/src/no-owner.test.ts
+ create mode 100644 core/packages/heartbeat/src/no-owner.ts
+ create mode 100644 core/packages/heartbeat/src/proposed-contract.ts
+ create mode 100644 core/packages/heartbeat/src/purity.test.ts
+ create mode 100644 core/packages/heartbeat/src/render.test.ts
+ create mode 100644 core/packages/heartbeat/src/render.ts
+ create mode 100644 core/packages/heartbeat/src/reverts.ts
+ create mode 100644 core/packages/heartbeat/src/review-minutes.ts
+ create mode 100644 core/packages/heartbeat/src/rules.test.ts
+ create mode 100644 core/packages/heartbeat/src/rules.ts
+ create mode 100644 core/packages/heartbeat/src/series.test.ts
+ create mode 100644 core/packages/heartbeat/src/series.ts
+ create mode 100644 core/packages/heartbeat/src/testing/fixtures.ts
+ create mode 100644 core/packages/heartbeat/src/time.ts
+ create mode 100644 core/packages/heartbeat/src/week.test.ts
+ create mode 100644 core/packages/heartbeat/src/week.ts
+ create mode 100644 core/packages/heartbeat/test/fixtures/accepts.csv
+ create mode 100644 core/packages/heartbeat/test/fixtures/apps.csv
+ create mode 100644 core/packages/heartbeat/test/fixtures/baseline.csv
+ create mode 100644 core/packages/heartbeat/test/fixtures/changes.csv
+ create mode 100644 core/packages/heartbeat/test/fixtures/expected-week.csv
+ create mode 100644 core/packages/heartbeat/test/fixtures/expected-week.txt
+ create mode 100644 core/packages/heartbeat/test/fixtures/health.csv
+ create mode 100644 core/packages/heartbeat/test/fixtures/items.csv
+ create mode 100644 core/packages/heartbeat/test/fixtures/pulls.csv
+ create mode 100644 core/packages/heartbeat/test/fixtures/reviews.csv
+ create mode 100644 core/packages/heartbeat/test/fixtures/runs.csv
+ create mode 100644 core/packages/heartbeat/tsconfig.json
+
+diff --git a/core/.build/notes/ahead-v08-heartbeat.md b/core/.build/notes/ahead-v08-heartbeat.md
+new file mode 100644
+index 0000000..bc2b0d8
+--- /dev/null
++++ b/core/.build/notes/ahead-v08-heartbeat.md
+@@ -0,0 +1,65 @@
++# ahead-v08-heartbeat: `packages/heartbeat` (V8-5, built ahead)
++
++Plan: `docs/poc/plan-v0.8.md` 3.4, §7 inv-74 to inv-76, V8-5. Design: `docs/delivery/README.md` (the heartbeat,
++the no-owner rule), `docs/value/README.md` §1 to §3, `docs/cost/README.md` (the two inputs).
++Branch: `worktree-agent-a8fbbb9c3b8893d40`. Contract requests: `.build/requests/ahead-v08-heartbeat.md`.
++
++State: `tsc -b` (package) passes; 296 tests (8 files) pass; Biome and dependency-cruiser pass (whole workspace).
++Only the new folder and the lockfile's importer entry changed. Not yet in the root `tsconfig.json` references (request 1).
++
++## What is here
++- `src/proposed-contract.ts`: input facts (items, runs, accepts, changes, pulls, review events, health checks, app
++  facts) and outputs (rows, blocks, miss lines, owner status, series rows, verdict words). No text field; person
++  references are opaque IDs used only to count or match.
++- `src/rules.ts`: the eight rules, one function each over one app and one window; `RULE_IDS` per number.
++- `src/week.ts`: week mode (cap, three-reviewer rule, Solo, small counts, early weeks, before, speed beside
++  stability, miss lines). `src/series.ts`: series mode, `baseline.csv` write/strict parse, "before" pooling,
++  recompute diff. `src/render.ts`: the digest block text, masked, reader-filtered. `src/review-minutes.ts`: sessions.
++  `src/judge.ts`: value §3's table, baseline minimum, note schedule. `src/no-owner.ts`: CODEOWNERS parse, the
++  8-week rule, `applyNoOwner`, the notice transition. `src/reverts.ts`: v0.4's revert-SHA read.
++- Tests: `week.test.ts` (the hand-counted fixture week, with the count written out in its header),
++  `render.test.ts` (the block text against `test/fixtures/expected-week.txt`), `invariants.test.ts` (inv-74,
++  150 seeded random weeks + a coverage check that both sides of each rule are reached; same rule both sides),
++  `no-owner.test.ts` (inv-75), `judge.test.ts` (inv-76's table), `series.test.ts`, `rules.test.ts`, `purity.test.ts`.
++- Fixtures: `test/fixtures/*.csv` (inputs, `baseline.csv`, `expected-week.csv`) and `expected-week.txt`.
++
++## Choices (ours unless the source is named)
++- All weeks are ISO weeks in UTC; windows are half-open.
++- Reverts, hotfixes and pending pull requests are read "as of" a passed instant; nothing reads the clock (purity test).
++- 1: completed in the window with no reopen after completion. 2: earliest `brief.accepted` at or before completion,
++  else the earliest event-trigger run; items with neither are left out of the count.
++- 3: all merged changes on the app (factory or not), so the rule is the same before install; reopened items in the
++  window are added after install, except an item already counted through its failed change. `no-auto` variant kept
++  in the series for value §2.
++- 4: over first human reviews in the window; a review before ready is no wait. The three-reviewer rule counts the
++  first reviewers behind the figure (an app with one reviewer would otherwise show that person's speed).
++- 5: pull requests opened in the window; those still open, unclosed and under 30 days old at "as of" are pending,
++  left out of both sides, and noted.
++- 6: cost's accepted change exactly (a key with a merged PR in the window, not reverted in it; one per key).
++- 7: the denominator is "merged changes not reverted in the window, one per key or per unkeyed PR", because
++  7 has a "before" and pre-install history has no keys. Flag for cost spike 2. Sessions: per person per PR, gaps up to
++  10 minutes join, a session counts at least 1 minute (a lone approval is not zero).
++- 8: failed checks in the window; the count is checks run.
++- Small counts apply per number. "Counts only" shows count and totals with no value. 4 and 7 are absent when the
++  window used has under three reviewers, and always at Solo. "no release data" and "not measured" carry no notes.
++- "Early weeks": week index 0 to 4 (week 0 = week of the first run row; an app with no run is early) on 1, 2, 5, 6, 8.
++- "Before": only 3, 4, 7, only from baseline rows with today's `RULE_IDS`; 3 and 7 pool numerators and
++  denominators, 4 is the median of weekly medians. A rule change must bump its ID, which voids old baselines.
++- Miss: this window and the previous one of the same length (a week; four weeks at Solo), each ≥ 10 events and above
++  the before. Lever: 3 → shrink `mergeTiers.autoMerge`; 4 → lower `maxOpenPRs`.
++- Series rows for 4 and 7 are omitted in weeks under three reviewers (a committed file is shared too).
++- `baseline.csv`: fixed nine-column header, sorted rows, numbers to 4 decimals; the parser refuses any other
++  header, cell count, text in a number, bad week, app, number, variant or rule.
++- No-owner: owners are the handles that own every `.factory/` path given (default: the three spec files, the value
++  files and a new-file probe), so a person named for one file only is not an owner. Teams and e-mails are returned
++  for the caller to resolve; only persons' acts count. Exactly 8 weeks old still counts; later acts than "now" are
++  ignored. `applyNoOwner` only adds the blocker (property-tested on 500 random reports).
++- CODEOWNERS globbing reuses api's `matchGlob` (gitignore-like); it differs from GitHub on `dir/*` (matches nested
++  paths too). Negation and `[...]` lines are dropped (GitHub does not support them).
++- Render: every line through `maskLine(…, 200)`; a block whose app fails `AppNameSchema` is dropped; footer always.
++
++## Not done (by design)
++- `simulate` and the model fit: spike VA-1's package (plan call 6). `judge.ts` takes the interval and d as inputs.
++- Lane breakdown (delivery: three people per lane, else roll up): the rules take one app; a lane view is the same
++  rules over a lane-filtered input, left for V8-6 with the people count it needs.
++- The value note file (`week-NN.md`) and the pull requests: V8-6.
+diff --git a/core/.build/requests/ahead-v08-heartbeat.md b/core/.build/requests/ahead-v08-heartbeat.md
+new file mode 100644
+index 0000000..0e57b04
+--- /dev/null
++++ b/core/.build/requests/ahead-v08-heartbeat.md
+@@ -0,0 +1,96 @@
++# ahead-v08-heartbeat: requests for V8-0 (contracts) and wave A
++
++Built ahead in `core/packages/heartbeat` (`@asf/heartbeat`). Its local stand-ins live in
++`packages/heartbeat/src/proposed-contract.ts`; once V8-0 lands the starred types there, that file
++re-exports them from `@asf/api` / `@asf/seams` and nothing else in the package changes.
++
++## 1. Workspace wiring (root files; coordinator)
++- `core/tsconfig.json` `references` gains `{ "path": "./packages/heartbeat" }` (after `./packages/seams`), so
++  `pnpm build` builds it. Vitest and dependency-cruiser already pick the folder up.
++- `.dependency-cruiser.cjs`, one rule (plan §8 wave B: "heartbeat imports only seams and api"; 3.4: no store, no
++  model, no network). The package's own `purity.test.ts` enforces the same today without touching the config:
++```js
++{
++  name: 'heartbeat-imports-only-api-seams',
++  comment: 'The heartbeat is a fixed, pure script (plan-v0.8 3.4): api and seams only, no npm package.',
++  severity: 'error',
++  from: { path: '^packages/heartbeat/', pathNot: TEST_CODE },
++  to: { pathNot: ['^packages/(heartbeat|api|seams)/'] },   // also refuses node built-ins and npm packages
++},
++```
++- `packages/service/package.json` gains `"@asf/heartbeat": "workspace:*"` and its tsconfig a reference (V8-6 calls it
++  from `observe/digest*.ts`, `value/**`, `gates/**`).
++
++## 2. `packages/seams/src/types.ts` (as plan §5, unchanged)
++`ItemFacts { key; trackerId; status: 'open'|'merged'|'completed'|'cancelled'; completedAt: Date|null; reopenedAt: Date[] }`.
++The heartbeat reads it with the app from `work_items` (`HeartbeatItem = ItemFacts & { app }`).
++
++Forge additions the heartbeat's inputs need (plan §5 names them; shapes proposed):
++```ts
++/** Raw CODEOWNERS text at `ref` (root, `.github/`, `docs/`, GitHub's order), or null if none. */
++codeowners(repo: Repo, ref: string): Promise<string | null>;
++/** Review events on one pull request by persons: forge user ID, kind, time. The service maps the ID to
++ *  `person_ids.opaque_id` before anything reaches the heartbeat; no body text. */
++reviewEvents(repo: Repo, pr: number): Promise<{ userId: number; kind: 'review' | 'comment'; at: Date }[]>;
++```
++
++## 3. `packages/api/src/states.ts`
++```ts
++// AUTO_MERGE_BLOCKERS (v0.5) gains:
++'no-owner', 'non-member',
++export const VERDICTS = ['better', 'no better', 'cannot tell'] as const;
++export const HEARTBEAT_ROW_STATES = ['value', 'counts-only', 'no-release-data', 'not-measured', 'no-data'] as const;
++export const HEARTBEAT_ROW_UNITS = ['changes', 'hours', 'percent', 'usd', 'minutes', 'trips'] as const;
++export const HEARTBEAT_ROW_NOTES = ['early weeks', 'reverts and hotfixes, plus reopened items', 'harness-reported',
++  'at list price, not a bill', 'forge-visible minutes, a floor', 'still inside 30 days'] as const;
++export const OWNER_ACTIVE_WEEKS = 8;
++```
++
++## 4. `packages/api/src/actions.ts`: `DigestView` (plan §5 "heartbeat to eight rows, miss?, noOwner?")
++Replaces v0.4's `heartbeat[]{n, label, value|null, count, note?}`. Strict, no person key, no title:
++```ts
++const HeartbeatRowSchema = z.object({
++  n: z.number().int().min(1).max(8),
++  label: z.string().max(60),
++  state: z.enum(HEARTBEAT_ROW_STATES),
++  unit: z.enum(HEARTBEAT_ROW_UNITS),
++  value: z.number().nullable(),
++  count: z.number().int().nonnegative(),
++  totals: z.object({ numerator: z.number(), denominator: z.number() }).strict().nullable(),
++  window: z.enum(['week', '4 weeks']),
++  before: z.number().nullable(),            // only n ∈ {3,4,7}: refine
++  notes: z.array(z.enum(HEARTBEAT_ROW_NOTES)),
++}).strict();
++const AppHeartbeatSchema = z.object({
++  app: AppNameSchema,
++  week: z.string().regex(/^\d{4}-W\d{2}$/),
++  rows: z.array(HeartbeatRowSchema).max(8),
++  miss: z.array(z.object({ n: z.union([z.literal(3), z.literal(4)]),
++                           lever: z.enum(['maxOpenPRs', 'mergeTiers.autoMerge']) }).strict()).max(2),
++}).strict();
++// DigestView: heartbeat: z.array(AppHeartbeatSchema)   (one block per app the reader can read)
++//             noOwner: z.object({ reason: z.enum(['nobody-named', 'inactive']) }).strict().optional()
++```
++(`miss?` in the plan is per app here: a miss names one app's number.)
++
++## 5. `packages/api/src/events.ts`
++- `owner.absent { reason: 'nobody-named' | 'inactive' }`: written when `ownerNotice(prev, next)` is `absent`.
++- Proposed, not in the plan: `owner.returned {}` when it is `returned`, so the "one notice" has its pair in the log
++  and the digest can say when the rule lifted. If declined, the service derives "lifted" from the next merge row.
++
++## 6. `packages/api/src/store.ts`
++`ownerActivity(since: Date): Promise<{ person: string /* opaque */; kind: 'merge' | 'brief-accept'; at: Date }[]>`:
++merges by a person (`merge.decision` with a person actor) and `brief.accepted` rows. Bots and the service never appear.
++
++## 7. `ServiceContext.heartbeat` (plan §5)
++The package is pure, so the context can hold the module itself:
++```ts
++heartbeat: Pick<typeof import('@asf/heartbeat'),
++  'weekHeartbeat' | 'series' | 'seriesToCsv' | 'seriesFromCsv' | 'renderHeartbeat' | 'visibleBlocks' |
++  'parseCodeowners' | 'factoryOwners' | 'ownerStatus' | 'applyNoOwner' | 'ownerNotice' | 'verdict' | 'noteSchedule'>;
++```
++`applyNoOwner(report, status)` is called by `gates` after v0.5's `autoMergeReport`, at tier and at merge.
++
++## 8. Open for V8-5 / VA-1 (not requests)
++- `simulate` (d by 1,000 simulated series and placebo install dates) and the model fit are VA-1's package
++  (plan call 6). `judge.ts` holds the fixed table and takes the model's interval and d as numbers.
+diff --git a/core/packages/heartbeat/package.json b/core/packages/heartbeat/package.json
+new file mode 100644
+index 0000000..adcd579
+--- /dev/null
++++ b/core/packages/heartbeat/package.json
+@@ -0,0 +1,34 @@
++{
++  "name": "@asf/heartbeat",
++  "version": "0.1.0",
++  "private": true,
++  "description": "Delivery's heartbeat: the fixed script (week and series modes, the verdict table, the no-owner rule, the digest block). Pure functions; no store, no model, no network",
++  "license": "UNLICENSED",
++  "type": "module",
++  "engines": {
++    "node": ">=22.22"
++  },
++  "exports": {
++    ".": {
++      "source": "./src/index.ts",
++      "types": "./dist/index.d.ts",
++      "default": "./dist/index.js"
++    }
++  },
++  "files": [
++    "dist"
++  ],
++  "scripts": {
++    "build": "tsc -b",
++    "typecheck": "tsc -b",
++    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/heartbeat"
++  },
++  "dependencies": {
++    "@asf/api": "workspace:*"
++  },
++  "devDependencies": {
++    "@types/node": "catalog:",
++    "typescript": "catalog:",
++    "vitest": "catalog:"
++  }
++}
+diff --git a/core/packages/heartbeat/src/index.ts b/core/packages/heartbeat/src/index.ts
+new file mode 100644
+index 0000000..16e6aa4
+--- /dev/null
++++ b/core/packages/heartbeat/src/index.ts
+@@ -0,0 +1,14 @@
++// @asf/heartbeat: delivery's one fixed script (plan-v0.8 3.4, V8-5). Pure functions over run-log
++// rows, forge facts and `ItemFacts`. No store, no model, no network; `simulate` and the model fit
++// wait for spike VA-1 (plan call 6).
++
++export * from './judge.js';
++export * from './no-owner.js';
++export * from './proposed-contract.js';
++export * from './render.js';
++export * from './reverts.js';
++export * from './review-minutes.js';
++export * from './rules.js';
++export * from './series.js';
++export * from './time.js';
++export * from './week.js';
+diff --git a/core/packages/heartbeat/src/invariants.test.ts b/core/packages/heartbeat/src/invariants.test.ts
+new file mode 100644
+index 0000000..1db6836
+--- /dev/null
++++ b/core/packages/heartbeat/src/invariants.test.ts
+@@ -0,0 +1,242 @@
++// inv-74: the heartbeat has at most eight numbers, each with its count, the same rule on both
++// sides, and no per-person row (delivery). Property test on random weeks (seeded, so deterministic):
++// under three reviewers 4 and 7 are absent; the output schema has no person key.
++
++import { describe, expect, it } from 'vitest';
++import type { HeartbeatInput, HeartbeatNumber, TeamSize } from './proposed-contract.js';
++import { HEARTBEAT_NUMBERS, ROW_NOTES, ROW_STATES, ROW_UNITS, TEAM_SIZES } from './proposed-contract.js';
++import { renderHeartbeat } from './render.js';
++import { BEFORE_NUMBERS, RULES } from './rules.js';
++import { beforeFrom, MIN_REVIEWERS, series } from './series.js';
++import { rng } from './testing/fixtures.js';
++import { addWeeks, WEEK_MS, weekStart, windowEnding } from './time.js';
++import { MIN_EVENTS, ROW_ORDER, weekHeartbeat } from './week.js';
++
++const WEEK = '2026-W50';
++const asOf = new Date(weekStart(WEEK).getTime() + WEEK_MS + 2 * 86_400_000);
++
++/** Every key an output object may hold. Nothing that names, or is keyed by, a person. */
++const ALLOWED_KEYS = new Set([
++  'app',
++  'week',
++  'rows',
++  'miss',
++  'n',
++  'label',
++  'state',
++  'unit',
++  'value',
++  'count',
++  'totals',
++  'numerator',
++  'denominator',
++  'window',
++  'before',
++  'notes',
++  'lever',
++  'variant',
++  'rule',
++]);
++
++function keysOf(v: unknown, out = new Set<string>()): Set<string> {
++  if (Array.isArray(v)) for (const x of v) keysOf(x, out);
++  else if (v !== null && typeof v === 'object' && !(v instanceof Date)) {
++    for (const [k, x] of Object.entries(v)) {
++      out.add(k);
++      keysOf(x, out);
++    }
++  }
++  return out;
++}
++
++function person(i: number): string {
++  return `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
++}
++
++/** A random history of 8 weeks around WEEK, 1 to 3 apps, a reviewer pool of 1 to 5 people. */
++function randomInput(seed: number): HeartbeatInput {
++  const r = rng(seed);
++  const pick = <T>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)] as T;
++  const span = 8 * WEEK_MS;
++  const start = weekStart(addWeeks(WEEK, -7)).getTime();
++  const at = (): Date => new Date(start + Math.floor(r() * span));
++  const apps = ['a', 'b', 'c'].slice(0, 1 + Math.floor(r() * 3));
++  const pool = Array.from({ length: 1 + Math.floor(r() * 5) }, (_, i) => person(i + 1));
++  const density = r() * 40; // some weeks sparse, some busy
++  const input: HeartbeatInput = {
++    apps: apps.map((app) => ({
++      app,
++      firstRunAt: r() < 0.2 ? null : new Date(start - Math.floor(r() * 20) * WEEK_MS),
++      releaseStep: r() < 0.7,
++      healthJob: r() < 0.6,
++      flatRate: r() < 0.3,
++      harnessReportedCost: r() < 0.2,
++    })),
++    items: [],
++    runs: [],
++    accepts: [],
++    changes: [],
++    pulls: [],
++    reviews: [],
++    health: [],
++  };
++  let key = 1;
++  let pr = 1;
++  for (let i = 0; i < density * 8; i++) {
++    const app = pick(apps);
++    const k = `GH-${key++}`;
++    const done = at();
++    const completed = r() < 0.6;
++    input.items.push({
++      key: k,
++      trackerId: String(key),
++      app,
++      status: completed ? 'completed' : pick(['open', 'merged', 'cancelled'] as const),
++      completedAt: completed ? done : null,
++      reopenedAt: r() < 0.1 ? [at()] : [],
++    });
++    if (r() < 0.8) input.accepts.push({ key: k, at: new Date(done.getTime() - Math.floor(r() * 10 * 86_400_000)) });
++    input.runs.push({
++      app,
++      trigger: pick(['request', 'ci-failure', 'replay', 'schedule']),
++      key: r() < 0.8 ? k : null,
++      startedAt: at(),
++      usd: Math.round(r() * 500) / 100,
++    });
++    const merged = at();
++    input.changes.push({
++      app,
++      prNumber: pr,
++      mergedAt: merged,
++      key: r() < 0.6 ? k : null,
++      autoMerged: r() < 0.1,
++      revertedAt: r() < 0.1 ? new Date(merged.getTime() + 86_400_000) : null,
++      hotfixedAt: r() < 0.05 ? new Date(merged.getTime() + 86_400_000) : null,
++    });
++    const opened = at();
++    const ready = r() < 0.8 ? new Date(opened.getTime() + Math.floor(r() * 3_600_000)) : null;
++    const reviewed = ready && r() < 0.7 ? new Date(ready.getTime() + Math.floor(r() * 30 * 3_600_000)) : null;
++    input.pulls.push({
++      app,
++      prNumber: pr,
++      factory: r() < 0.7,
++      openedAt: opened,
++      readyAt: ready,
++      firstHumanReviewAt: reviewed,
++      firstHumanReviewer: reviewed ? pick(pool) : null,
++      mergedAt: r() < 0.6 ? new Date(opened.getTime() + Math.floor(r() * 40 * 86_400_000)) : null,
++      closedAt: r() < 0.2 ? at() : null,
++      autoMerged: r() < 0.1,
++    });
++    if (reviewed) {
++      for (let j = 0; j < 1 + Math.floor(r() * 4); j++) {
++        input.reviews.push({
++          app,
++          prNumber: pr,
++          reviewer: pick(pool),
++          at: new Date(reviewed.getTime() + Math.floor(r() * 40) * 60_000),
++        });
++      }
++    }
++    input.health.push({ app, at: at(), passed: r() < 0.8 });
++    pr += 1;
++  }
++  return input;
++}
++
++describe('inv-74 on random weeks', () => {
++  const SEEDS = Array.from({ length: 150 }, (_, i) => i + 1);
++
++  it.each(SEEDS)('seed %i: cap, counts, three reviewers, speed with stability, no person', (seed) => {
++    const input = randomInput(seed);
++    const size: TeamSize = TEAM_SIZES[seed % 3] as TeamSize;
++    const baseline = series(input, { from: addWeeks(WEEK, -7), to: addWeeks(WEEK, -2), asOf, phase: 'baseline' });
++    const blocks = weekHeartbeat(input, { week: WEEK, asOf, size, baseline });
++    const people = new Set([...input.reviews.map((e) => e.reviewer), ...input.pulls.map((p) => p.firstHumanReviewer)]);
++
++    for (const b of blocks) {
++      const facts = input.apps.find((a) => a.app === b.app);
++      expect(b.rows.length).toBeLessThanOrEqual(size === 'solo' ? 6 : 8);
++      // order and uniqueness
++      const ns = b.rows.map((r) => r.n);
++      expect(ns).toEqual(ROW_ORDER.filter((n) => ns.includes(n)));
++      // speed never without stability
++      if (ns.some((n) => n === 1 || n === 2 || n === 5)) expect(ns).toContain(3);
++      for (const r of b.rows) {
++        expect(HEARTBEAT_NUMBERS).toContain(r.n);
++        expect(ROW_STATES).toContain(r.state);
++        expect(ROW_UNITS).toContain(r.unit);
++        for (const note of r.notes) expect(ROW_NOTES).toContain(note);
++        // each with its count
++        expect(Number.isInteger(r.count) && r.count >= 0).toBe(true);
++        if (r.state === 'value') expect(r.count).toBeGreaterThanOrEqual(MIN_EVENTS);
++        if (r.state !== 'value') expect(r.value).toBeNull();
++        if (r.before !== null) expect(BEFORE_NUMBERS).toContain(r.n);
++        if (r.before !== null) expect(r.before).toBe(beforeFrom(baseline, b.app, r.n));
++        if ((r.n === 1 || r.n === 2) && !facts?.releaseStep) expect(r.state).toBe('no-release-data');
++        if (r.n === 8 && !facts?.healthJob) expect(r.state).toBe('not-measured');
++        // under three reviewers 4 and 7 are absent
++        if (r.n === 4 || r.n === 7) {
++          expect(size).not.toBe('solo');
++          const weeks = r.window === 'week' ? 1 : 4;
++          const raw = RULES[r.n]({ input, app: b.app, window: windowEnding(WEEK, weeks), asOf, phase: 'install' });
++          expect(raw.reviewers ?? 0).toBeGreaterThanOrEqual(MIN_REVIEWERS);
++        }
++      }
++      for (const n of [4, 7] as HeartbeatNumber[]) {
++        if (ns.includes(n)) continue;
++        // absent only for a reason: Solo, or under three reviewers in every window it could use
++        if (size === 'solo') continue;
++        const reviewers = [1, 4].map(
++          (w) => RULES[n]({ input, app: b.app, window: windowEnding(WEEK, w), asOf, phase: 'install' }).reviewers ?? 0,
++        );
++        expect(reviewers.some((x) => x < MIN_REVIEWERS)).toBe(true);
++      }
++    }
++
++    // no person key, and no person ID anywhere in the block or its text
++    for (const k of keysOf(blocks)) expect(ALLOWED_KEYS).toContain(k);
++    for (const k of keysOf(baseline)) expect(ALLOWED_KEYS).toContain(k);
++    const text =
++      JSON.stringify(blocks) + renderHeartbeat(blocks, { readableApps: new Set(['a', 'b', 'c']) }).join('\n');
++    for (const p of people) if (p) expect(text).not.toContain(p);
++    expect(JSON.stringify(baseline)).not.toMatch(/00000000-0000-4000-8000/);
++  });
++
++  it('the random weeks reach both sides of every rule they test', () => {
++    const seen = new Set<string>();
++    for (const seed of SEEDS) {
++      const input = randomInput(seed);
++      const size = TEAM_SIZES[seed % 3] as TeamSize;
++      const baseline = series(input, { from: addWeeks(WEEK, -7), to: addWeeks(WEEK, -2), asOf, phase: 'baseline' });
++      for (const b of weekHeartbeat(input, { week: WEEK, asOf, size, baseline })) {
++        const ns = b.rows.map((r) => r.n);
++        if (size !== 'solo') seen.add(ns.includes(4) ? '4 shown' : '4 hidden');
++        if (size !== 'solo') seen.add(ns.includes(7) ? '7 shown' : '7 hidden');
++        for (const r of b.rows) seen.add(`${r.state} ${r.window}`);
++        if (b.rows.some((r) => r.before !== null)) seen.add('before');
++        if (b.miss.length > 0) seen.add('miss');
++      }
++    }
++    for (const s of [
++      '4 shown',
++      '4 hidden',
++      '7 shown',
++      '7 hidden',
++      'value week',
++      'value 4 weeks',
++      'counts-only 4 weeks',
++    ]) {
++      expect(seen).toContain(s);
++    }
++    expect(seen).toContain('before');
++  });
++
++  it.each(SEEDS.slice(0, 50))('seed %i: the same rule on both sides (no items: baseline = install)', (seed) => {
++    const input = { ...randomInput(seed), items: [] };
++    const range = { from: addWeeks(WEEK, -7), to: WEEK, asOf };
++    const before = series(input, { ...range, phase: 'baseline' });
++    const after = series(input, { ...range, phase: 'install' }).filter((r) => BEFORE_NUMBERS.includes(r.n));
++    expect(before).toEqual(after);
++  });
++});
+diff --git a/core/packages/heartbeat/src/judge.test.ts b/core/packages/heartbeat/src/judge.test.ts
+new file mode 100644
+index 0000000..17ac40f
+--- /dev/null
++++ b/core/packages/heartbeat/src/judge.test.ts
+@@ -0,0 +1,126 @@
++// inv-76's table half: the three words follow value §3's table, given the model's outputs.
++
++import { describe, expect, it } from 'vitest';
++import {
++  BASELINE_MIN_WEEKS,
++  baselineShort,
++  type JudgeInput,
++  noteSchedule,
++  verdict,
++  verdictText,
++  worseOf,
++} from './judge.js';
++import type { SeriesRow } from './proposed-contract.js';
++import { RULE_IDS } from './rules.js';
++import { addWeeks } from './time.js';
++
++const base: JudgeInput = {
++  primary: 4,
++  primaryInterval: { lo: -5, hi: -2 },
++  d: 1,
++  baselineLevel: 20,
++  guardInterval: { lo: -1, hi: 0.5 },
++  guardMargin: 1,
++  baselineAgreed: true,
++  baselineShort: false,
++  criteriaChanged: false,
++  otherChangeInJudgedWeeks: false,
++};
++
++describe('verdict: value §3 table', () => {
++  it.each<[string, Partial<JudgeInput>, string, string]>([
++    ['whole interval good, guard inside margin', {}, 'better', 'better'],
++    ['guard exactly at its margin', { guardInterval: { lo: -1, hi: 1 } }, 'better', 'better'],
++    ['interval touches zero', { primaryInterval: { lo: -5, hi: 0 } }, 'cannot tell', 'interval too wide'],
++    ['wholly bad side', { primaryInterval: { lo: 0.1, hi: 3 } }, 'no better', 'worse'],
++    ['rules out an improvement of d', { primaryInterval: { lo: -0.5, hi: 0.4 } }, 'no better', 'rules out d'],
++    ['wide: neither', { primaryInterval: { lo: -4, hi: 2 } }, 'cannot tell', 'interval too wide'],
++    [
++      'good but the guard is outside its margin',
++      { guardInterval: { lo: 0, hi: 2 } },
++      'cannot tell',
++      'guard outside margin',
++    ],
++    [
++      'good but small, guard outside margin: rules out d',
++      { primaryInterval: { lo: -0.8, hi: -0.2 }, guardInterval: { lo: 0, hi: 2 } },
++      'no better',
++      'rules out d',
++    ],
++  ])('%s', (_what, patch, word, reason) => {
++    expect(verdict({ ...base, ...patch })).toEqual({ word, reason });
++  });
++
++  it.each<[string, Partial<JudgeInput>, string]>([
++    ['no baseline agreed', { baselineAgreed: false }, 'no baseline agreed before install'],
++    ['criteria changed', { criteriaChanged: true }, 'criteria changed'],
++    ['short baseline', { baselineShort: true }, 'baseline short'],
++    ['d above the whole baseline level', { d: 25 }, 'd exceeds baseline level'],
++    ['another change inside the judged weeks', { otherChangeInJudgedWeeks: true }, 'other change in judged weeks'],
++  ])('forces "cannot tell" on %s, even with a clear result', (_what, patch, reason) => {
++    expect(verdict({ ...base, ...patch })).toEqual({ word: 'cannot tell', reason });
++    expect(verdict({ ...base, primaryInterval: { lo: 1, hi: 2 }, ...patch }).word).toBe('cannot tell');
++  });
++
++  it('prints "no better: worse" for the bad side', () => {
++    expect(verdictText(verdict({ ...base, primaryInterval: { lo: 1, hi: 2 } }))).toBe('no better: worse');
++    expect(verdictText(verdict(base))).toBe('better');
++  });
++
++  it('refuses malformed model outputs', () => {
++    expect(() => verdict({ ...base, primaryInterval: { lo: 2, hi: 1 } })).toThrow(RangeError);
++    expect(() => verdict({ ...base, d: 0 })).toThrow(RangeError);
++    expect(() => verdict({ ...base, guardInterval: { lo: Number.NaN, hi: 1 } })).toThrow(RangeError);
++    expect(() => verdict({ ...base, guardMargin: -1 })).toThrow(RangeError);
++  });
++
++  it('judges the worse of the two guard readings (with and without auto-merged)', () => {
++    expect(worseOf({ lo: -1, hi: 0.5 }, { lo: -2, hi: 1.5 })).toEqual({ lo: -2, hi: 1.5 });
++    expect(worseOf({ lo: 0, hi: 1 }, { lo: -1, hi: 1 })).toEqual({ lo: 0, hi: 1 });
++    // the worse guard flips a "better" to "cannot tell"
++    const guard = worseOf({ lo: -1, hi: 0.5 }, { lo: 0, hi: 2 });
++    expect(verdict({ ...base, guardInterval: guard }).word).toBe('cannot tell');
++  });
++});
++
++describe('baseline minimum and the note schedule', () => {
++  const row = (i: number, count: number, rule = RULE_IDS[3]): SeriesRow => ({
++    week: addWeeks('2026-W01', i),
++    app: 'web',
++    n: 3,
++    variant: 'all',
++    rule,
++    value: 10,
++    count,
++    numerator: 1,
++    denominator: count,
++  });
++
++  it('needs 12 weeks with 10 events each, under the current rule', () => {
++    const twelve = Array.from({ length: BASELINE_MIN_WEEKS }, (_, i) => row(i, 10));
++    expect(baselineShort(twelve, 'web', 3)).toBe(false);
++    expect(baselineShort(twelve.slice(1), 'web', 3)).toBe(true);
++    expect(baselineShort([...twelve.slice(1), row(20, 9)], 'web', 3)).toBe(true);
++    expect(
++      baselineShort(
++        twelve.map((r) => ({ ...r, rule: 'change-fail.v0' })),
++        'web',
++        3,
++      ),
++    ).toBe(true);
++    expect(baselineShort(twelve, 'other', 3)).toBe(true);
++  });
++
++  it('notes fall due at 12, 24, 36; judge weeks 5 on; 24 and later govern', () => {
++    expect(noteSchedule(4)).toEqual({ due: false, judged: [], governs: false });
++    expect(noteSchedule(11).due).toBe(false);
++    const n12 = noteSchedule(12);
++    expect(n12.judged).toEqual([5, 6, 7, 8, 9, 10, 11, 12]);
++    expect(n12.governs).toBe(false);
++    expect(noteSchedule(24)).toMatchObject({ due: true, governs: true });
++    expect(noteSchedule(24).judged[0]).toBe(5);
++    expect(noteSchedule(30).due).toBe(false);
++    expect(noteSchedule(36).due).toBe(true);
++    expect(() => noteSchedule(1.5)).toThrow(RangeError);
++  });
++});
+diff --git a/core/packages/heartbeat/src/judge.ts b/core/packages/heartbeat/src/judge.ts
+new file mode 100644
+index 0000000..bd90b18
+--- /dev/null
++++ b/core/packages/heartbeat/src/judge.ts
+@@ -0,0 +1,137 @@
++// The value judgement's fixed parts (value §3; inv-76's table). The model that turns the series into
++// an estimate and an interval, and the simulation that yields d, are spike VA-1's package (plan
++// call 6): this file takes their outputs as plain numbers and applies the rule, unchanged.
++// No run calls this: the service and the client's own CI do (inv-76).
++
++import type { HeartbeatNumber, SeriesRow, Verdict } from './proposed-contract.js';
++import { RULE_IDS } from './rules.js';
++
++/** Baseline minimum (value §3, ours there): 12 weeks with 10 events each. */
++export const BASELINE_MIN_WEEKS = 12;
++export const BASELINE_MIN_EVENTS = 10;
++
++/** Notes fall due at week 12, 24, then every 12 (plan 3.4); weeks 1 to 4 are never judged. */
++export const FIRST_NOTE_WEEK = 12;
++export const NOTE_EVERY_WEEKS = 12;
++export const FIRST_JUDGED_WEEK = 5;
++export const GOVERNING_WEEK = 24;
++
++/** A 95% interval on the change since install, in the number's units. Lower is better for 3 and 4. */
++export interface Interval {
++  lo: number;
++  hi: number;
++}
++
++export interface JudgeInput {
++  /** The primary judged number (value §1: 3 or 4). */
++  primary: 3 | 4;
++  /** The primary's change since install (after minus before). */
++  primaryInterval: Interval;
++  /** Smallest detectable change, positive, in the primary's units (computed, never typed). */
++  d: number;
++  /** The primary's whole baseline level (d above it forces "cannot tell"). */
++  baselineLevel: number;
++  /** Number 3, the guard: its change since install, the worse of `all` and `no-auto` (see `worseOf`). */
++  guardInterval: Interval;
++  /** The guard's not-worse margin, in points. */
++  guardMargin: number;
++  /** Forcing facts (value §1, §3). */
++  baselineAgreed: boolean;
++  baselineShort: boolean;
++  criteriaChanged: boolean;
++  otherChangeInJudgedWeeks: boolean;
++}
++
++export type VerdictReason =
++  | 'better'
++  | 'rules out d'
++  | 'worse'
++  | 'interval too wide'
++  | 'guard outside margin'
++  | 'no baseline agreed before install'
++  | 'criteria changed'
++  | 'baseline short'
++  | 'd exceeds baseline level'
++  | 'other change in judged weeks';
++
++export interface VerdictResult {
++  word: Verdict;
++  reason: VerdictReason;
++}
++
++function checkInterval(i: Interval, what: string): void {
++  if (!Number.isFinite(i.lo) || !Number.isFinite(i.hi) || i.lo > i.hi) throw new RangeError(`bad ${what} interval`);
++}
++
++/**
++ * Value §3's table:
++ * - **Better**: the whole interval is on the good side of zero, and the guard's interval lies inside its margin.
++ * - **No better**: the interval rules out an improvement of d, or lies wholly on the bad side ("worse").
++ * - **Cannot tell**: anything else; forced by a short or unagreed baseline, d above the baseline
++ *   level, an "other change" inside the judged weeks, or edited criteria.
++ */
++export function verdict(i: JudgeInput): VerdictResult {
++  checkInterval(i.primaryInterval, 'primary');
++  checkInterval(i.guardInterval, 'guard');
++  if (!(Number.isFinite(i.d) && i.d > 0)) throw new RangeError('d must be a positive number');
++  if (!(Number.isFinite(i.guardMargin) && i.guardMargin >= 0)) throw new RangeError('bad guard margin');
++  if (!i.baselineAgreed) return { word: 'cannot tell', reason: 'no baseline agreed before install' };
++  if (i.criteriaChanged) return { word: 'cannot tell', reason: 'criteria changed' };
++  if (i.baselineShort) return { word: 'cannot tell', reason: 'baseline short' };
++  if (i.d > i.baselineLevel) return { word: 'cannot tell', reason: 'd exceeds baseline level' };
++  if (i.otherChangeInJudgedWeeks) return { word: 'cannot tell', reason: 'other change in judged weeks' };
++
++  const { lo, hi } = i.primaryInterval;
++  const guardOk = i.guardInterval.hi <= i.guardMargin;
++  if (hi < 0 && guardOk) return { word: 'better', reason: 'better' };
++  if (lo > 0) return { word: 'no better', reason: 'worse' };
++  if (lo > -i.d) return { word: 'no better', reason: 'rules out d' };
++  return { word: 'cannot tell', reason: hi < 0 ? 'guard outside margin' : 'interval too wide' };
++}
++
++/** The printed word: "no better: worse" when the interval lies wholly on the bad side (value §3). */
++export function verdictText(r: VerdictResult): string {
++  return r.reason === 'worse' ? 'no better: worse' : r.word;
++}
++
++/** Value §2: number 3 is computed with and without auto-merged changes, and the worse reading is judged. */
++export function worseOf(a: Interval, b: Interval): Interval {
++  if (a.hi !== b.hi) return a.hi > b.hi ? a : b;
++  return a.lo >= b.lo ? a : b;
++}
++
++/** True when the committed baseline has under 12 weeks with 10 events each for the number, under today's rule. */
++export function baselineShort(baseline: readonly SeriesRow[], app: string, n: HeartbeatNumber): boolean {
++  const weeks = new Set(
++    baseline
++      .filter(
++        (r) =>
++          r.app === app &&
++          r.n === n &&
++          r.variant === 'all' &&
++          r.rule === RULE_IDS[n] &&
++          r.count >= BASELINE_MIN_EVENTS &&
++          r.value !== null,
++      )
++      .map((r) => r.week),
++  );
++  return weeks.size < BASELINE_MIN_WEEKS;
++}
++
++export interface NoteSchedule {
++  /** A `week-NN.md` falls due at this week index. */
++  due: boolean;
++  /** The judged week indexes (5 to the note's week). */
++  judged: number[];
++  /** Week 24 and later govern: early gains fade, and a surprise needs a replication. */
++  governs: boolean;
++}
++
++/** Which weeks a note at `index` judges (index = weeks since week 0, the app's first run row). */
++export function noteSchedule(index: number): NoteSchedule {
++  if (!Number.isInteger(index)) throw new RangeError('week index must be an integer');
++  const due = index >= FIRST_NOTE_WEEK && index % NOTE_EVERY_WEEKS === 0;
++  if (!due) return { due: false, judged: [], governs: false };
++  const judged = Array.from({ length: index - FIRST_JUDGED_WEEK + 1 }, (_, k) => FIRST_JUDGED_WEEK + k);
++  return { due, judged, governs: index >= GOVERNING_WEEK };
++}
+diff --git a/core/packages/heartbeat/src/no-owner.test.ts b/core/packages/heartbeat/src/no-owner.test.ts
+new file mode 100644
+index 0000000..e5a7fb8
+--- /dev/null
++++ b/core/packages/heartbeat/src/no-owner.test.ts
+@@ -0,0 +1,143 @@
++// inv-75: with no active owner of `.factory/**`, nothing auto-merges (delivery invariant 1).
++// Fake clock on both sides of 8 weeks; an empty CODEOWNERS; the rule only adds a blocker.
++
++import { describe, expect, it } from 'vitest';
++import {
++  applyNoOwner,
++  factoryOwners,
++  NO_OWNER_BLOCKER,
++  ownerNotice,
++  ownerStatus,
++  ownersOf,
++  parseCodeowners,
++} from './no-owner.js';
++import type { AutoMergeReport, OwnerActivityFact } from './proposed-contract.js';
++import { rng } from './testing/fixtures.js';
++import { DAY_MS } from './time.js';
++
++const OWNER = '00000000-0000-4000-8000-000000000001';
++const OTHER = '00000000-0000-4000-8000-000000000002';
++const now = new Date('2026-12-16T12:00:00Z');
++const ago = (ms: number): Date => new Date(now.getTime() - ms);
++const EIGHT_WEEKS = 56 * DAY_MS;
++
++describe('CODEOWNERS: who is named for .factory/**', () => {
++  it('last match wins; comments and blank lines are skipped', () => {
++    const rules = parseCodeowners(
++      [
++        '# owners',
++        '*       @dev-team/all',
++        '',
++        '/.factory/ @Alice @acme/factory-owners # inline',
++        '.factory/models.yaml @bob',
++      ].join('\n'),
++    );
++    expect(ownersOf(rules, 'src/a.ts')).toEqual(['@dev-team/all']);
++    expect(ownersOf(rules, '.factory/factory.yaml')).toEqual(['@Alice', '@acme/factory-owners']);
++    expect(ownersOf(rules, '.factory/models.yaml')).toEqual(['@bob']);
++  });
++
++  it('owners must cover every .factory path: one named only for a single file is not an owner', () => {
++    const rules = parseCodeowners('/.factory/ @alice @carol\n.factory/models.yaml @bob @alice\n');
++    expect(factoryOwners(rules)).toEqual({ users: ['@alice'], teams: [], emails: [] });
++    const narrow = parseCodeowners('.factory/models.yaml @bob\n');
++    expect(factoryOwners(narrow)).toEqual({ users: [], teams: [], emails: [] });
++  });
++
++  it('teams and e-mails are returned apart, for the caller to resolve to persons', () => {
++    const rules = parseCodeowners('.factory/** @acme/owners ops@example.com @dave\n');
++    expect(factoryOwners(rules)).toEqual({ users: ['@dave'], teams: ['@acme/owners'], emails: ['ops@example.com'] });
++  });
++
++  it('a file that names nobody, a pattern with no owners, or a broken line names nobody', () => {
++    expect(factoryOwners(parseCodeowners(''))).toEqual({ users: [], teams: [], emails: [] });
++    expect(factoryOwners(parseCodeowners('.factory/ @alice\n.factory/\n'))).toEqual({
++      users: [],
++      teams: [],
++      emails: [],
++    });
++    expect(factoryOwners(parseCodeowners('.factory/ @al!ce\n'))).toEqual({ users: [], teams: [], emails: [] });
++    expect(factoryOwners(parseCodeowners('!.factory/ @alice\n'))).toEqual({ users: [], teams: [], emails: [] });
++  });
++
++  it('refuses paths outside .factory/ and an empty path list', () => {
++    expect(() => factoryOwners([], [])).toThrow(RangeError);
++    expect(() => factoryOwners([], ['src/x'])).toThrow(RangeError);
++  });
++});
++
++describe('the rule, on a fake clock', () => {
++  const act = (at: Date, person = OWNER, kind: OwnerActivityFact['kind'] = 'merge'): OwnerActivityFact => ({
++    person,
++    kind,
++    at,
++  });
++
++  it('an empty CODEOWNERS: no-owner, whatever anyone did', () => {
++    expect(ownerStatus({ owners: [], activity: [act(ago(DAY_MS))], now })).toEqual({
++      noOwner: true,
++      reason: 'nobody-named',
++      lastActivityAt: null,
++    });
++  });
++
++  it('both sides of 8 weeks: exactly 8 weeks is active, one millisecond more is not', () => {
++    expect(ownerStatus({ owners: [OWNER], activity: [act(ago(EIGHT_WEEKS))], now }).noOwner).toBe(false);
++    expect(ownerStatus({ owners: [OWNER], activity: [act(ago(EIGHT_WEEKS + 1))], now })).toMatchObject({
++      noOwner: true,
++      reason: 'inactive',
++    });
++    expect(
++      ownerStatus({ owners: [OWNER], activity: [act(ago(EIGHT_WEEKS + 1), OWNER, 'brief-accept')], now }).noOwner,
++    ).toBe(true);
++    expect(ownerStatus({ owners: [OWNER], activity: [act(ago(DAY_MS), OWNER, 'brief-accept')], now }).noOwner).toBe(
++      false,
++    );
++  });
++
++  it("someone else's merge keeps nobody active; a future-dated act is ignored", () => {
++    expect(ownerStatus({ owners: [OWNER], activity: [act(ago(DAY_MS), OTHER)], now }).noOwner).toBe(true);
++    expect(ownerStatus({ owners: [OWNER], activity: [act(new Date(now.getTime() + DAY_MS))], now }).noOwner).toBe(true);
++    expect(ownerStatus({ owners: [OWNER], activity: [], now })).toEqual({
++      noOwner: true,
++      reason: 'inactive',
++      lastActivityAt: null,
++    });
++  });
++
++  it("eight silent weeks, then an owner's merge lifts it (scenario (by) shape)", () => {
++    const silent = ownerStatus({ owners: [OWNER], activity: [act(ago(60 * DAY_MS))], now });
++    const report: AutoMergeReport = { would: true, blockers: [] };
++    expect(applyNoOwner(report, silent)).toEqual({ would: false, blockers: [NO_OWNER_BLOCKER] });
++    const back = ownerStatus({ owners: [OWNER], activity: [act(ago(60 * DAY_MS)), act(now)], now });
++    expect(back.noOwner).toBe(false);
++    expect(applyNoOwner(report, back)).toBe(report);
++    expect(ownerNotice(null, silent)).toBe('absent');
++    expect(ownerNotice(silent, silent)).toBeNull();
++    expect(ownerNotice(silent, back)).toBe('returned');
++    expect(ownerNotice(back, back)).toBeNull();
++  });
++
++  it('only narrows: never removes a blocker, never sets would, adds no-owner once (random reports)', () => {
++    const r = rng(75);
++    const codes = ['no-auto-merge-tier', 'path-outside', 'non-member', 'no-owner', 'coverage-red'];
++    for (let i = 0; i < 500; i++) {
++      const blockers = codes.filter(() => r() < 0.4);
++      const report: AutoMergeReport = { would: blockers.length === 0 && r() < 0.8, blockers };
++      const status = ownerStatus({
++        owners: r() < 0.2 ? [] : [OWNER],
++        activity: [act(ago(Math.floor(r() * 2 * EIGHT_WEEKS)))],
++        now,
++      });
++      const out = applyNoOwner(report, status);
++      for (const b of report.blockers) expect(out.blockers).toContain(b);
++      if (!report.would) expect(out.would).toBe(false);
++      if (status.noOwner) {
++        expect(out.would).toBe(false);
++        expect(out.blockers.filter((b) => b === NO_OWNER_BLOCKER)).toHaveLength(1);
++      } else {
++        expect(out).toEqual(report);
++      }
++    }
++  });
++});
+diff --git a/core/packages/heartbeat/src/no-owner.ts b/core/packages/heartbeat/src/no-owner.ts
+new file mode 100644
+index 0000000..e9d3676
+--- /dev/null
++++ b/core/packages/heartbeat/src/no-owner.ts
+@@ -0,0 +1,154 @@
++// No owner, no auto-merge (delivery "After we leave" 1; plan-v0.8 3.4; inv-75).
++// If no person named for `.factory/**` in CODEOWNERS has merged a pull request or accepted a brief
++// for 8 weeks, or the file names nobody, every merge decision is approve-merge: the auto-merge
++// report gains the blocker `no-owner`, with one digest line and one notice. An owner's next merge
++// lifts it. The rule only narrows: it can add a blocker and remove none.
++
++import { matchGlob } from '@asf/api';
++import type { AutoMergeReport, OpaqueId, OwnerActivityFact, OwnerStatus } from './proposed-contract.js';
++import { DAY_MS } from './time.js';
++
++/** Delivery's 8 weeks (ours there). */
++export const OWNER_ACTIVE_WEEKS = 8;
++
++export const NO_OWNER_BLOCKER = 'no-owner' as const;
++
++/**
++ * Paths the owners must cover when the caller has no listing of `.factory/` *(ours)*: the three
++ * spec files, the value folder, and a file name no rule names on its own (a new file).
++ */
++export const FACTORY_PROBE_PATHS: readonly string[] = [
++  '.factory/factory.yaml',
++  '.factory/policies/local.yaml',
++  '.factory/models.yaml',
++  '.factory/value/criteria.md',
++  '.factory/value/baseline.csv',
++  '.factory/zz-new-file',
++];
++
++export interface CodeownersRule {
++  pattern: string;
++  owners: string[];
++}
++
++/** The owners a handle list names: `@user`, `@org/team`, or an e-mail address. */
++export interface NamedOwners {
++  users: string[];
++  teams: string[];
++  emails: string[];
++}
++
++/**
++ * Parses CODEOWNERS text: one rule per line, `#` starts a comment, a pattern with no owners makes
++ * its paths unowned. A line that is not a pattern and handles (bad handle, negation) is dropped:
++ * it names nobody, which can only narrow.
++ */
++export function parseCodeowners(text: string): CodeownersRule[] {
++  const rules: CodeownersRule[] = [];
++  for (const raw of text.replace(/\r\n/g, '\n').split('\n')) {
++    const line = raw.replace(/(^|\s)#.*$/, '').trim();
++    if (line === '') continue;
++    const [pattern, ...owners] = line.split(/\s+/) as [string, ...string[]];
++    if (pattern.startsWith('!') || pattern.includes('[')) continue; // unsupported by GitHub
++    if (!owners.every(isHandle)) continue;
++    rules.push({ pattern, owners });
++  }
++  return rules;
++}
++
++const USER_RE = /^@[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
++const TEAM_RE = /^@[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
++const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
++
++function isHandle(h: string): boolean {
++  return USER_RE.test(h) || TEAM_RE.test(h) || EMAIL_RE.test(h);
++}
++
++/** GitHub's rule: the last matching line wins. */
++export function ownersOf(rules: readonly CodeownersRule[], path: string): string[] {
++  let owners: string[] = [];
++  for (const r of rules) if (matchGlob(r.pattern, path)) owners = r.owners;
++  return owners;
++}
++
++/**
++ * The handles named for `.factory/**`: those that own every path given (the intersection), so a
++ * handle named only for one file under `.factory/` does not count as its owner. Paths outside
++ * `.factory/` are refused.
++ */
++export function factoryOwners(
++  rules: readonly CodeownersRule[],
++  paths: readonly string[] = FACTORY_PROBE_PATHS,
++): NamedOwners {
++  if (paths.length === 0) throw new RangeError('at least one .factory/ path is needed');
++  let common: string[] | null = null;
++  for (const p of paths) {
++    if (!p.startsWith('.factory/')) throw new RangeError('paths must be under .factory/');
++    const owners = new Set(ownersOf(rules, p).map((h) => h.toLowerCase()));
++    common = common === null ? [...owners] : common.filter((h) => owners.has(h));
++  }
++  const all = [...new Set(common ?? [])].sort();
++  return {
++    users: all.filter((h) => USER_RE.test(h)),
++    teams: all.filter((h) => TEAM_RE.test(h)),
++    emails: all.filter((h) => !h.startsWith('@')),
++  };
++}
++
++export interface OwnerStatusInput {
++  /**
++   * The persons named for `.factory/**`, as opaque IDs: the caller resolves `factoryOwners`'
++   * users (and team members, through the forge) and drops bots and unknown handles.
++   */
++  owners: readonly OpaqueId[];
++  /** Merges and brief acceptances by persons (any person; only owners' count). */
++  activity: readonly OwnerActivityFact[];
++  now: Date;
++}
++
++/**
++ * The rule. An owner act counts when it is at most 8 weeks old: at exactly 8 weeks the owner is
++ * still active, a moment later not. Acts dated after `now` are ignored (a skewed clock cannot keep
++ * the factory merging alone).
++ */
++export function ownerStatus(i: OwnerStatusInput): OwnerStatus {
++  if (i.owners.length === 0) return { noOwner: true, reason: 'nobody-named', lastActivityAt: null };
++  const owners = new Set(i.owners);
++  const now = i.now.getTime();
++  let last: number | null = null;
++  for (const a of i.activity) {
++    const t = a.at.getTime();
++    if (!owners.has(a.person) || t > now) continue;
++    if (a.kind !== 'merge' && a.kind !== 'brief-accept') continue;
++    if (last === null || t > last) last = t;
++  }
++  const lastActivityAt = last === null ? null : new Date(last);
++  if (last === null || now - last > OWNER_ACTIVE_WEEKS * 7 * DAY_MS) {
++    return { noOwner: true, reason: 'inactive', lastActivityAt };
++  }
++  return { noOwner: false, reason: null, lastActivityAt };
++}
++
++/**
++ * Applies the rule to an auto-merge report (v0.5 shape): with no owner, `would` is false and the
++ * blockers gain `no-owner` once. With an owner, the report is returned unchanged: the rule never
++ * removes a blocker or sets `would`.
++ */
++export function applyNoOwner(report: AutoMergeReport, status: OwnerStatus): AutoMergeReport {
++  if (!status.noOwner) return report;
++  const blockers = report.blockers.includes(NO_OWNER_BLOCKER)
++    ? [...report.blockers]
++    : [...report.blockers, NO_OWNER_BLOCKER];
++  return { would: false, blockers };
++}
++
++/**
++ * The one notice: `absent` when the rule starts to hold, `returned` when an owner's act lifts it,
++ * null otherwise (the service writes `owner.absent` and posts once per change, not per tick).
++ */
++export function ownerNotice(previous: OwnerStatus | null, next: OwnerStatus): 'absent' | 'returned' | null {
++  const was = previous?.noOwner ?? false;
++  if (!was && next.noOwner) return 'absent';
++  if (was && !next.noOwner) return 'returned';
++  return null;
++}
+diff --git a/core/packages/heartbeat/src/proposed-contract.ts b/core/packages/heartbeat/src/proposed-contract.ts
+new file mode 100644
+index 0000000..a74f247
+--- /dev/null
++++ b/core/packages/heartbeat/src/proposed-contract.ts
+@@ -0,0 +1,255 @@
++// Proposed contract for V8-0 (plan-v0.8 §5), written ahead of the rung. Nothing here exists in
++// `@asf/api` or `@asf/seams` yet; the exact diff is in `core/.build/requests/ahead-v08-heartbeat.md`.
++// The heartbeat package implements against these local copies; V8-0 moves the starred (*) types
++// to api/seams and this file then re-exports them.
++//
++// Privacy rule (delivery "No per-person numbers", telemetry, inv-74): no input or output carries a
++// login, e-mail, name or forge user ID. Where a rule must count people (three reviewers, owner
++// activity), the input carries an opaque ID (`person_ids.opaque_id`), used only to count or to
++// match, and never copied into an output.
++
++/** An ISO-8601 week, `YYYY-Www` (UTC). */
++export type IsoWeek = string;
++
++/** Opaque person ID (`person_ids.opaque_id`, a UUID). Never a forge ID or login. */
++export type OpaqueId = string;
++
++/** The heartbeat's eight numbers (delivery). */
++export const HEARTBEAT_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
++export type HeartbeatNumber = (typeof HEARTBEAT_NUMBERS)[number];
++
++/** Delivery's "Defaults per size". */
++export const TEAM_SIZES = ['solo', 'startup', 'smb'] as const;
++export type TeamSize = (typeof TEAM_SIZES)[number];
++
++// ---------------------------------------------------------------------------------------------
++// Inputs. Each is a fixed-field fact the service already holds (run log), reads from the forge,
++// or reads through the tracker door. No text field anywhere.
++// ---------------------------------------------------------------------------------------------
++
++/** (*) seams `ItemFacts` as plan §5 writes it: key, status, times. No text, no author. */
++export interface ItemFacts {
++  key: string;
++  trackerId: string;
++  status: 'open' | 'merged' | 'completed' | 'cancelled';
++  completedAt: Date | null;
++  reopenedAt: Date[];
++}
++
++/** An item with the app the service's `work_items` row names (the tracker holds no app field). */
++export interface HeartbeatItem extends ItemFacts {
++  app: string;
++}
++
++/** Run triggers that start without a brief acceptance (plan §5 `EVENT_KINDS`): lead time starts at the run. */
++export const EVENT_TRIGGERS = ['ci-failure', 'dependency-update', 'security-update'] as const;
++
++/** One run row, fixed fields only (run log). Every run counts in number 6, failed ones included. */
++export interface RunFact {
++  app: string;
++  /** `request`, `backlog`, `schedule`, `alert`, one of `EVENT_TRIGGERS`, or `replay`. */
++  trigger: string;
++  /** The work item, or null (a run with no work item still counts in number 6). */
++  key: string | null;
++  startedAt: Date;
++  /** Priced once when logged (cost invariant 1). Dollars, never recomputed here. */
++  usd: number;
++}
++
++/** A `brief.accepted` row: lead time (number 2) starts here. */
++export interface BriefAcceptFact {
++  key: string;
++  at: Date;
++}
++
++/**
++ * One merged change on the app's default branch (forge), factory or not: number 3 and the
++ * accepted-change denominators use the same rule before and after install.
++ */
++export interface ChangeFact {
++  app: string;
++  prNumber: number;
++  mergedAt: Date;
++  /** The work item the pull request carries (`Refs: <key>`), or null (pre-install history, human pull requests). */
++  key: string | null;
++  /** Merged by the auto-merge path (always false while `AUTO_MERGE_MODE` is report-only). */
++  autoMerged: boolean;
++  /** When a revert of this change reached the default branch (see `markReverts`), or null. */
++  revertedAt: Date | null;
++  /** When onboarding's hotfix rule marked a follow-up fix of this change, or null. */
++  hotfixedAt: Date | null;
++}
++
++/** One pull request (forge): numbers 4 and 5. */
++export interface PullFact {
++  app: string;
++  prNumber: number;
++  /** Opened by the factory (a `factory/**` branch). Number 5 reads only these. */
++  factory: boolean;
++  openedAt: Date;
++  /** Marked ready for review (or opened ready). */
++  readyAt: Date | null;
++  /** The first review by a person (not a bot, not the author). */
++  firstHumanReviewAt: Date | null;
++  /** Who gave that first review, opaque: counted for the three-reviewer rule, never output. */
++  firstHumanReviewer: OpaqueId | null;
++  mergedAt: Date | null;
++  closedAt: Date | null;
++  autoMerged: boolean;
++}
++
++/** One forge review event by a person on a pull request (review, review comment, approval). */
++export interface ReviewEventFact {
++  app: string;
++  prNumber: number;
++  reviewer: OpaqueId;
++  at: Date;
++}
++
++/** One `code-health` check result (number 8). */
++export interface HealthCheckFact {
++  app: string;
++  at: Date;
++  passed: boolean;
++}
++
++/** Per-app facts the service knows. */
++export interface AppFacts {
++  app: string;
++  /** Week 0's start: the app's first run row. Null before install (baseline mode). */
++  firstRunAt: Date | null;
++  /** A release step completes items (release-mark or the tracker's own releases). False: 1 and 2 read "no release data". */
++  releaseStep: boolean;
++  /** A `code-health` job runs. False: 8 reads "not measured". */
++  healthJob: boolean;
++  /** Flat-rate plan: number 6 is "at list price, not a bill". */
++  flatRate: boolean;
++  /** Telemetry spike 1 failed: cost is harness-reported. */
++  harnessReportedCost: boolean;
++}
++
++/** Everything the script reads. The caller has already filtered to the apps it computes. */
++export interface HeartbeatInput {
++  apps: AppFacts[];
++  items: HeartbeatItem[];
++  runs: RunFact[];
++  accepts: BriefAcceptFact[];
++  changes: ChangeFact[];
++  pulls: PullFact[];
++  reviews: ReviewEventFact[];
++  health: HealthCheckFact[];
++}
++
++// ---------------------------------------------------------------------------------------------
++// Outputs (*): `DigestView.heartbeat` widens to these rows (plan §5 `actions.ts`).
++// ---------------------------------------------------------------------------------------------
++
++/**
++ * How a row is shown:
++ * - `value`: the number, with its count;
++ * - `counts-only`: under 10 events in the week and in four weeks: counts and totals, no value;
++ * - `no-release-data`: 1 and 2 where no release step runs (never zero);
++ * - `not-measured`: 8 where no code-health job runs;
++ * - `no-data`: a ratio with a zero denominator.
++ */
++export const ROW_STATES = ['value', 'counts-only', 'no-release-data', 'not-measured', 'no-data'] as const;
++export type RowState = (typeof ROW_STATES)[number];
++
++export const ROW_UNITS = ['changes', 'hours', 'percent', 'usd', 'minutes', 'trips'] as const;
++export type RowUnit = (typeof ROW_UNITS)[number];
++
++export const ROW_NOTES = [
++  'early weeks',
++  'reverts and hotfixes, plus reopened items',
++  'harness-reported',
++  'at list price, not a bill',
++  'forge-visible minutes, a floor',
++  'still inside 30 days',
++] as const;
++export type RowNote = (typeof ROW_NOTES)[number];
++
++export interface HeartbeatRow {
++  n: HeartbeatNumber;
++  label: string;
++  state: RowState;
++  unit: RowUnit;
++  /** Null unless `state` is `value`. */
++  value: number | null;
++  /** The events the number rests on; always shown. */
++  count: number;
++  /** Numerator and denominator (or sum and count) for ratios and totals. */
++  totals: { numerator: number; denominator: number } | null;
++  /** `week`, or `4 weeks` under the small-count rule or at Solo. */
++  window: 'week' | '4 weeks';
++  /** Only 3, 4 and 7, only from a baseline computed by the same rule. */
++  before: number | null;
++  notes: RowNote[];
++}
++
++/** The lever a miss line names (delivery "A miss"). */
++export type MissLever = 'maxOpenPRs' | 'mergeTiers.autoMerge';
++
++export interface MissLine {
++  n: 3 | 4;
++  lever: MissLever;
++}
++
++export interface AppHeartbeat {
++  app: string;
++  week: IsoWeek;
++  /** At most eight rows, six at Solo or under three reviewers; ordered 1, 2, 3, 5, 4, 6, 7, 8 (speed beside stability). */
++  rows: HeartbeatRow[];
++  miss: MissLine[];
++}
++
++// ---------------------------------------------------------------------------------------------
++// The auto-merge report (*), v0.5 shape, with plan §5's two new blockers.
++// ---------------------------------------------------------------------------------------------
++
++/** The two blockers plan-v0.8 adds to v0.5's `AUTO_MERGE_BLOCKERS`. */
++export type V08AutoMergeBlocker = 'no-owner' | 'non-member';
++
++/** v0.5's report; `blockers` holds v0.5's codes plus the two above. */
++export interface AutoMergeReport {
++  would: boolean;
++  blockers: string[];
++}
++
++/** One act that keeps an owner of `.factory/**` active (delivery "After we leave" 1). */
++export interface OwnerActivityFact {
++  person: OpaqueId;
++  kind: 'merge' | 'brief-accept';
++  at: Date;
++}
++
++/** The no-owner rule's answer (*: `DigestView.noOwner?`, event `owner.absent`). */
++export interface OwnerStatus {
++  noOwner: boolean;
++  reason: 'nobody-named' | 'inactive' | null;
++  /** The newest qualifying act, or null when there is none. */
++  lastActivityAt: Date | null;
++}
++
++// ---------------------------------------------------------------------------------------------
++// Series mode and the value table (value §1 to §3).
++// ---------------------------------------------------------------------------------------------
++
++/** `all` counts every merged change; `no-auto` leaves auto-merged ones out (value §2 "Gaming"). */
++export type SeriesVariant = 'all' | 'no-auto';
++
++/** One weekly row of the series (`baseline.csv`, `week-NN.md` facts). No person column. */
++export interface SeriesRow {
++  week: IsoWeek;
++  app: string;
++  n: HeartbeatNumber;
++  variant: SeriesVariant;
++  /** The rule's identity; a "before" is shown only when it equals the current rule's. */
++  rule: string;
++  value: number | null;
++  count: number;
++  numerator: number | null;
++  denominator: number | null;
++}
++
++export const VERDICTS = ['better', 'no better', 'cannot tell'] as const;
++export type Verdict = (typeof VERDICTS)[number];
+diff --git a/core/packages/heartbeat/src/purity.test.ts b/core/packages/heartbeat/src/purity.test.ts
+new file mode 100644
+index 0000000..975af41
+--- /dev/null
++++ b/core/packages/heartbeat/src/purity.test.ts
+@@ -0,0 +1,30 @@
++// Plan-v0.8 3.4: "pure functions over run rows, forge facts and ItemFacts. No store, no model, no
++// network." Shipped code imports `@asf/api` and its own files only: no node built-in (no fs, net,
++// http, child_process), no other workspace package, no npm package; and no clock or randomness.
++
++import { readdirSync, readFileSync } from 'node:fs';
++import { describe, expect, it } from 'vitest';
++
++const srcDir = new URL('.', import.meta.url);
++const shipped = readdirSync(srcDir).filter((f) => /\.ts$/.test(f) && !/\.test\.ts$/.test(f));
++
++describe('the heartbeat is pure', () => {
++  it('finds the shipped files', () => {
++    expect(shipped).toEqual(
++      expect.arrayContaining(['week.ts', 'series.ts', 'judge.ts', 'render.ts', 'review-minutes.ts', 'no-owner.ts']),
++    );
++  });
++
++  it.each(shipped)('%s imports only @asf/api and sibling files', (file) => {
++    const text = readFileSync(new URL(file, srcDir), 'utf8');
++    const specs = [...text.matchAll(/(?:^|\n)\s*(?:import|export)[^'"]*?from\s+'([^']+)'/g)].map((m) => m[1]);
++    const dynamic = [...text.matchAll(/\bimport\s*\(/g)];
++    expect(dynamic).toHaveLength(0);
++    for (const s of specs) expect(s === '@asf/api' || /^\.\/[a-z-]+\.js$/.test(s as string)).toBe(true);
++  });
++
++  it.each(shipped)('%s reads no clock, randomness or environment', (file) => {
++    const text = readFileSync(new URL(file, srcDir), 'utf8');
++    expect(text).not.toMatch(/Date\.now\(|new Date\(\)|Math\.random|process\.|globalThis\.|fetch\(/);
++  });
++});
+diff --git a/core/packages/heartbeat/src/render.test.ts b/core/packages/heartbeat/src/render.test.ts
+new file mode 100644
+index 0000000..14be4b9
+--- /dev/null
++++ b/core/packages/heartbeat/src/render.test.ts
+@@ -0,0 +1,78 @@
++import { describe, expect, it } from 'vitest';
++import type { AppHeartbeat, HeartbeatRow } from './proposed-contract.js';
++import { FOOTER, NO_OWNER_LINES, renderHeartbeat, rowLine, visibleBlocks } from './render.js';
++import { seriesFromCsv } from './series.js';
++import { fixtureText, loadFixtureInput } from './testing/fixtures.js';
++import { weekHeartbeat } from './week.js';
++
++const blocks = weekHeartbeat(loadFixtureInput(), {
++  week: '2026-W50',
++  asOf: new Date('2026-12-16T00:00:00Z'),
++  size: 'startup',
++  baseline: seriesFromCsv(fixtureText('baseline.csv')),
++});
++
++describe('renderHeartbeat', () => {
++  it('renders the fixture week exactly as hand-checked in expected-week.txt', () => {
++    const lines = renderHeartbeat(blocks, {
++      readableApps: new Set(['web', 'api']),
++      owner: { noOwner: true, reason: 'inactive', lastActivityAt: null },
++    });
++    expect(`${lines.join('\n')}\n`).toBe(fixtureText('expected-week.txt'));
++  });
++
++  it('shows only apps the reader can read on the forge', () => {
++    const lines = renderHeartbeat(blocks, { readableApps: new Set(['web']) });
++    expect(lines.some((l) => l.includes('api'))).toBe(false);
++    expect(lines[0]).toBe('Heartbeat 2026-W50: web');
++    expect(renderHeartbeat(blocks, { readableApps: new Set() })).toEqual([FOOTER]);
++    expect(visibleBlocks(blocks, new Set(['api'])).map((b) => b.app)).toEqual(['api']);
++  });
++
++  it('always ends with the footer; the no-owner line only when the rule holds', () => {
++    const plain = renderHeartbeat(blocks, { readableApps: new Set(['web']) });
++    expect(plain.at(-1)).toBe(FOOTER);
++    expect(plain.some((l) => l.startsWith('No owner'))).toBe(false);
++    const nobody = renderHeartbeat(blocks, {
++      readableApps: new Set(['web']),
++      owner: { noOwner: true, reason: 'nobody-named', lastActivityAt: null },
++    });
++    expect(nobody.at(-2)).toBe(NO_OWNER_LINES['nobody-named']);
++    const fine = renderHeartbeat(blocks, {
++      readableApps: new Set(['web']),
++      owner: { noOwner: false, reason: null, lastActivityAt: new Date() },
++    });
++    expect(fine).toEqual(plain);
++  });
++
++  it('drops a block whose app name is not a well-formed name, and masks every line', () => {
++    const web = blocks.find((b) => b.app === 'web') as AppHeartbeat;
++    const hostile: AppHeartbeat[] = [
++      { ...web, app: 'evil‮noisserpmi' },
++      { ...web, app: 'ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }, // a well-formed name that looks like a token
++    ];
++    const lines = renderHeartbeat(hostile, {
++      readableApps: new Set(hostile.map((b) => b.app)),
++    });
++    expect(lines.join('\n')).not.toContain('‮');
++    expect(lines.join('\n')).not.toContain('ghp_aaaa');
++    expect(lines.join('\n')).toContain('Heartbeat 2026-W50: [github-token]');
++  });
++
++  it('formats long durations in days and short ones in hours', () => {
++    const base: HeartbeatRow = {
++      n: 2,
++      label: 'Lead time, median',
++      state: 'value',
++      unit: 'hours',
++      value: 47.94,
++      count: 12,
++      totals: null,
++      window: 'week',
++      before: null,
++      notes: [],
++    };
++    expect(rowLine(base)).toBe('2. Lead time, median: 47.9 h (12 items)');
++    expect(rowLine({ ...base, value: 72 })).toBe('2. Lead time, median: 3.0 d (12 items)');
++  });
++});
+diff --git a/core/packages/heartbeat/src/render.ts b/core/packages/heartbeat/src/render.ts
+new file mode 100644
+index 0000000..d824975
+--- /dev/null
++++ b/core/packages/heartbeat/src/render.ts
+@@ -0,0 +1,125 @@
++// The digest block as text (plan-v0.8 3.4; delivery). Fixed fields only: every line is built from
++// labels, numbers and codes in this package; the one outside string, the app name, must pass
++// `AppNameSchema` or the block is left out. Every line is masked again on the way out (inv-36's
++// rule, kept), and a reader sees only apps it can read on the forge.
++
++import { AppNameSchema, maskLine } from '@asf/api';
++import { OWNER_ACTIVE_WEEKS } from './no-owner.js';
++import type { AppHeartbeat, HeartbeatRow, MissLine, OwnerStatus } from './proposed-contract.js';
++import { LABELS } from './rules.js';
++
++export const FOOTER = 'measured from events; not a with-and-without-AI comparison';
++
++/** The longest line a door gets (masked, collapsed). */
++export const MAX_LINE = 200;
++
++export const NO_OWNER_LINES = {
++  'nobody-named': 'No owner: CODEOWNERS names no person for .factory/**. Every merge waits for a person.',
++  inactive: `No owner: no owner of .factory/** has merged or accepted a brief for ${OWNER_ACTIVE_WEEKS} weeks. Every merge waits for a person; an owner's next merge lifts this.`,
++} as const;
++
++function fixed(x: number, places: number): string {
++  return x.toFixed(places);
++}
++
++function duration(hours: number): string {
++  return hours < 48 ? `${fixed(hours, 1)} h` : `${fixed(hours / 24, 1)} d`;
++}
++
++function valueText(r: HeartbeatRow): string {
++  switch (r.state) {
++    case 'no-release-data':
++      return 'no release data';
++    case 'not-measured':
++      return 'not measured';
++    case 'counts-only':
++      return 'counts only';
++    case 'no-data':
++      return 'none in window';
++    case 'value':
++      break;
++  }
++  const v = r.value as number;
++  switch (r.unit) {
++    case 'changes':
++    case 'trips':
++      return String(Math.round(v));
++    case 'hours':
++      return duration(v);
++    case 'percent':
++      return `${fixed(v, 1)}%`;
++    case 'usd':
++      return `$${fixed(v, 2)}`;
++    case 'minutes':
++      return `${fixed(v, 1)} min`;
++  }
++}
++
++function countText(r: HeartbeatRow): string {
++  const t = r.totals;
++  switch (r.n) {
++    case 1:
++    case 2:
++      return `${r.count} items`;
++    case 3:
++      return `${t?.numerator ?? 0} of ${t?.denominator ?? 0} changes`;
++    case 4:
++      return `${r.count} pull requests`;
++    case 5:
++      return `${t?.numerator ?? 0} of ${t?.denominator ?? 0} pull requests`;
++    case 6:
++      return `$${fixed(t?.numerator ?? 0, 2)} over ${t?.denominator ?? 0} accepted changes`;
++    case 7:
++      return `${fixed(t?.numerator ?? 0, 1)} min over ${t?.denominator ?? 0} changes`;
++    case 8:
++      return `${t?.numerator ?? 0} of ${t?.denominator ?? 0} checks`;
++  }
++}
++
++function beforeText(r: HeartbeatRow): string {
++  if (r.before === null) return '';
++  const b: HeartbeatRow = { ...r, state: 'value', value: r.before };
++  return `; before ${valueText(b)}`;
++}
++
++/** One row, e.g. `3. Change fail rate: 8.0% (2 of 25 changes, 4 weeks; before 10.0%) [reverts and hotfixes, plus reopened items]`. */
++export function rowLine(r: HeartbeatRow): string {
++  const shown = r.state === 'no-release-data' || r.state === 'not-measured';
++  const detail = shown ? '' : ` (${countText(r)}${r.window === '4 weeks' ? ', 4 weeks' : ''}${beforeText(r)})`;
++  const notes = r.notes.length > 0 ? ` [${r.notes.join('; ')}]` : '';
++  return `${r.n}. ${LABELS[r.n]}: ${valueText(r)}${detail}${notes}`;
++}
++
++export function missText(m: MissLine): string {
++  const what = m.n === 3 ? 'Change fail rate' : 'Review wait';
++  const lever = m.lever === 'maxOpenPRs' ? 'lower maxOpenPRs' : 'shrink mergeTiers.autoMerge';
++  return `Miss: ${what} worse than before for two windows. Lever: ${lever}, by pull request.`;
++}
++
++export interface RenderOptions {
++  /** Apps the reader can read on the forge. Every other block is dropped. */
++  readableApps: ReadonlySet<string>;
++  /** The no-owner rule's answer for the factory; one line when it holds. */
++  owner?: OwnerStatus;
++}
++
++/** The blocks a reader may see: apps it can read on the forge, with a well-formed name. */
++export function visibleBlocks(blocks: readonly AppHeartbeat[], readableApps: ReadonlySet<string>): AppHeartbeat[] {
++  return blocks.filter((b) => readableApps.has(b.app) && AppNameSchema.safeParse(b.app).success);
++}
++
++/** The block's lines: per readable app its rows and miss lines, then the no-owner line and the footer. */
++export function renderHeartbeat(blocks: readonly AppHeartbeat[], o: RenderOptions): string[] {
++  const out: string[] = [];
++  for (const b of visibleBlocks(blocks, o.readableApps)) {
++    out.push(`Heartbeat ${b.week}: ${b.app}`);
++    for (const r of b.rows) out.push(`  ${rowLine(r)}`);
++    for (const m of b.miss) out.push(`  ${missText(m)}`);
++  }
++  if (o.owner?.noOwner && o.owner.reason) out.push(NO_OWNER_LINES[o.owner.reason]);
++  out.push(FOOTER);
++  return out.map((l) => {
++    const lead = /^ */.exec(l)?.[0] ?? '';
++    return lead + maskLine(l, MAX_LINE);
++  });
++}
+diff --git a/core/packages/heartbeat/src/reverts.ts b/core/packages/heartbeat/src/reverts.ts
+new file mode 100644
+index 0000000..2cb93f3
+--- /dev/null
++++ b/core/packages/heartbeat/src/reverts.ts
+@@ -0,0 +1,24 @@
++// Reverts for number 3 (v0.4 3.2's rule, kept): a default-branch commit whose message holds git's
++// `This reverts commit <sha>.` reverts that commit. Only the SHA is read from the message; nothing
++// else of the text leaves this function.
++
++/** A default-branch commit as the forge mirror lists it. */
++export interface BranchCommit {
++  message: string;
++  at: Date;
++}
++
++const REVERT_RE = /This reverts commit ([0-9a-f]{40}|[0-9a-f]{64})\b/g;
++
++/** Reverted SHA → when it was first reverted. */
++export function revertedShas(commits: readonly BranchCommit[]): Map<string, Date> {
++  const out = new Map<string, Date>();
++  for (const c of commits) {
++    for (const m of c.message.matchAll(REVERT_RE)) {
++      const sha = m[1] as string;
++      const seen = out.get(sha);
++      if (!seen || c.at.getTime() < seen.getTime()) out.set(sha, c.at);
++    }
++  }
++  return out;
++}
+diff --git a/core/packages/heartbeat/src/review-minutes.ts b/core/packages/heartbeat/src/review-minutes.ts
+new file mode 100644
+index 0000000..5bf0800
+--- /dev/null
++++ b/core/packages/heartbeat/src/review-minutes.ts
+@@ -0,0 +1,61 @@
++// Review minutes (cost "The two inputs"; delivery number 7). Forge review events on a pull request,
++// grouped into sessions: one person's events on one pull request with gaps up to 10 minutes
++// (cost's default, ours). Labelled "forge-visible minutes, a floor": local testing and triage are
++// missed (cost spike 2 checks it against a week of hand-timed reviews).
++
++import type { ReviewEventFact } from './proposed-contract.js';
++import { inWindow, type Window } from './time.js';
++
++/** Events further apart than this start a new session (cost: "gaps up to 10 minutes"). */
++export const SESSION_GAP_MINUTES = 10;
++
++/**
++ * A session's minutes: last event minus first, but at least this much *(ours)*: a lone event
++ * (one approval) is real review time the forge cannot see, and zero would make it vanish.
++ */
++export const SESSION_MIN_MINUTES = 1;
++
++export interface ReviewMinutes {
++  /** Σ session minutes, rounded to 0.1. */
++  minutes: number;
++  sessions: number;
++  /** Distinct reviewers among the counted events: the three-reviewer rule, never output per person. */
++  reviewers: number;
++}
++
++/** Groups the window's events into sessions. Events outside the window are ignored. */
++export function reviewMinutes(events: readonly ReviewEventFact[], window: Window): ReviewMinutes {
++  const groups = new Map<string, number[]>();
++  const reviewers = new Set<string>();
++  for (const e of events) {
++    if (!inWindow(e.at, window)) continue;
++    reviewers.add(e.reviewer);
++    const k = JSON.stringify([e.app, e.prNumber, e.reviewer]);
++    const list = groups.get(k) ?? [];
++    list.push(e.at.getTime());
++    groups.set(k, list);
++  }
++  const gapMs = SESSION_GAP_MINUTES * 60_000;
++  let ms = 0;
++  let sessions = 0;
++  for (const times of groups.values()) {
++    times.sort((a, b) => a - b);
++    let first = times[0] as number;
++    let last = first;
++    const close = (): void => {
++      sessions += 1;
++      ms += Math.max(SESSION_MIN_MINUTES * 60_000, last - first);
++    };
++    for (const t of times.slice(1)) {
++      if (t - last <= gapMs) {
++        last = t;
++      } else {
++        close();
++        first = t;
++        last = t;
++      }
++    }
++    close();
++  }
++  return { minutes: Math.round(ms / 6_000) / 10, sessions, reviewers: reviewers.size };
++}
+diff --git a/core/packages/heartbeat/src/rules.test.ts b/core/packages/heartbeat/src/rules.test.ts
+new file mode 100644
+index 0000000..c78d034
+--- /dev/null
++++ b/core/packages/heartbeat/src/rules.test.ts
+@@ -0,0 +1,278 @@
++import { describe, expect, it } from 'vitest';
++import type { ChangeFact, HeartbeatInput, PullFact, ReviewEventFact } from './proposed-contract.js';
++import { revertedShas } from './reverts.js';
++import { reviewMinutes } from './review-minutes.js';
++import {
++  acceptedChanges,
++  changeFailRate,
++  costPerChange,
++  leadTime,
++  median,
++  mergeRate,
++  type RuleContext,
++  released,
++  reviewWait,
++} from './rules.js';
++import { isIsoWeek, isoWeekOf, weekIndex, weekRange, weekStart, windowEnding } from './time.js';
++
++const t = (s: string): Date => new Date(s);
++const window = windowEnding('2026-W50', 1); // 7 Dec 00:00 to 14 Dec 00:00 UTC
++const asOf = t('2026-12-16T00:00:00Z');
++
++function empty(): HeartbeatInput {
++  return {
++    apps: [
++      { app: 'a', firstRunAt: null, releaseStep: true, healthJob: true, flatRate: false, harnessReportedCost: false },
++    ],
++    items: [],
++    runs: [],
++    accepts: [],
++    changes: [],
++    pulls: [],
++    reviews: [],
++    health: [],
++  };
++}
++
++function ctx(input: HeartbeatInput, extra: Partial<RuleContext> = {}): RuleContext {
++  return { input, app: 'a', window, asOf, phase: 'install', ...extra };
++}
++
++function change(pr: number, extra: Partial<ChangeFact> = {}): ChangeFact {
++  return {
++    app: 'a',
++    prNumber: pr,
++    mergedAt: t('2026-12-08T12:00:00Z'),
++    key: null,
++    autoMerged: false,
++    revertedAt: null,
++    hotfixedAt: null,
++    ...extra,
++  };
++}
++
++function pull(pr: number, extra: Partial<PullFact> = {}): PullFact {
++  return {
++    app: 'a',
++    prNumber: pr,
++    factory: true,
++    openedAt: t('2026-12-08T00:00:00Z'),
++    readyAt: null,
++    firstHumanReviewAt: null,
++    firstHumanReviewer: null,
++    mergedAt: null,
++    closedAt: null,
++    autoMerged: false,
++    ...extra,
++  };
++}
++
++describe('time', () => {
++  it('maps ISO weeks both ways, across a year with 53 weeks', () => {
++    expect(weekStart('2026-W50').toISOString()).toBe('2026-12-07T00:00:00.000Z');
++    expect(isoWeekOf(t('2026-12-13T23:59:59Z'))).toBe('2026-W50');
++    expect(isoWeekOf(t('2026-12-14T00:00:00Z'))).toBe('2026-W51');
++    expect(isoWeekOf(t('2027-01-01T00:00:00Z'))).toBe('2026-W53');
++    expect(isIsoWeek('2026-W53')).toBe(true);
++    expect(isIsoWeek('2025-W53')).toBe(false);
++    expect(isIsoWeek('2026-W5')).toBe(false);
++    expect(() => weekStart('2026-W00')).toThrow(RangeError);
++    expect(weekRange('2026-W52', '2027-W02')).toEqual(['2026-W52', '2026-W53', '2027-W01', '2027-W02']);
++    expect(() => weekRange('2026-W10', '2026-W09')).toThrow(RangeError);
++    expect(weekIndex('2026-W50', t('2026-12-01T09:00:00Z'))).toBe(1);
++    expect(weekIndex('2026-W50', null)).toBeNull();
++  });
++
++  it('windows are half-open', () => {
++    expect(windowEnding('2026-W50', 4).start.toISOString()).toBe('2026-11-16T00:00:00.000Z');
++  });
++});
++
++describe('the rules, edge by edge', () => {
++  it('median of none, odd and even counts', () => {
++    expect(median([])).toBeNull();
++    expect(median([3, 1, 2])).toBe(2);
++    expect(median([4, 1, 3, 2])).toBe(2.5);
++  });
++
++  it('1: an item completed, then reopened after completion, is not released', () => {
++    const input = empty();
++    input.items.push(
++      {
++        key: 'GH-1',
++        trackerId: '1',
++        app: 'a',
++        status: 'completed',
++        completedAt: t('2026-12-08T00:00:00Z'),
++        reopenedAt: [],
++      },
++      {
++        key: 'GH-2',
++        trackerId: '2',
++        app: 'a',
++        status: 'completed',
++        completedAt: t('2026-12-08T00:00:00Z'),
++        reopenedAt: [t('2026-12-09T00:00:00Z')],
++      },
++      {
++        key: 'GH-3',
++        trackerId: '3',
++        app: 'b',
++        status: 'completed',
++        completedAt: t('2026-12-08T00:00:00Z'),
++        reopenedAt: [],
++      },
++    );
++    expect(released(ctx(input)).value).toBe(1);
++  });
++
++  it('2: an acceptance after completion is no start; a `request` run is no start', () => {
++    const input = empty();
++    input.items.push({
++      key: 'GH-1',
++      trackerId: '1',
++      app: 'a',
++      status: 'completed',
++      completedAt: t('2026-12-08T00:00:00Z'),
++      reopenedAt: [],
++    });
++    input.accepts.push({ key: 'GH-1', at: t('2026-12-09T00:00:00Z') });
++    input.runs.push({ app: 'a', trigger: 'request', key: 'GH-1', startedAt: t('2026-12-07T00:00:00Z'), usd: 0 });
++    expect(leadTime(ctx(input))).toMatchObject({ value: null, count: 0 });
++    input.runs.push({
++      app: 'a',
++      trigger: 'security-update',
++      key: 'GH-1',
++      startedAt: t('2026-12-07T12:00:00Z'),
++      usd: 0,
++    });
++    expect(leadTime(ctx(input))).toMatchObject({ value: 12, count: 1 });
++  });
++
++  it('3: the no-auto variant leaves auto-merged changes out; a revert after asOf is not yet a failure', () => {
++    const input = empty();
++    input.changes.push(
++      change(1, { autoMerged: true, revertedAt: t('2026-12-09T00:00:00Z') }),
++      change(2),
++      change(3, { revertedAt: t('2026-12-30T00:00:00Z') }),
++      change(4, { hotfixedAt: t('2026-12-10T00:00:00Z') }),
++    );
++    expect(changeFailRate(ctx(input)).totals).toEqual({ numerator: 2, denominator: 4 });
++    expect(changeFailRate(ctx(input, { variant: 'no-auto' })).totals).toEqual({ numerator: 1, denominator: 3 });
++  });
++
++  it('3: reopened items count after install only, once per key', () => {
++    const input = empty();
++    input.changes.push(change(1, { key: 'GH-1', revertedAt: t('2026-12-09T00:00:00Z') }), change(2));
++    input.items.push(
++      {
++        key: 'GH-1',
++        trackerId: '1',
++        app: 'a',
++        status: 'open',
++        completedAt: null,
++        reopenedAt: [t('2026-12-09T00:00:00Z')],
++      },
++      {
++        key: 'GH-2',
++        trackerId: '2',
++        app: 'a',
++        status: 'open',
++        completedAt: null,
++        reopenedAt: [t('2026-12-10T00:00:00Z')],
++      },
++    );
++    expect(changeFailRate(ctx(input)).totals).toEqual({ numerator: 2, denominator: 2 });
++    expect(changeFailRate(ctx(input, { phase: 'baseline' })).totals).toEqual({ numerator: 1, denominator: 2 });
++  });
++
++  it('3: no merged change gives no value, never zero', () => {
++    expect(changeFailRate(ctx(empty()))).toMatchObject({ value: null, count: 0 });
++  });
++
++  it('4: counts distinct first reviewers; a draft review is no wait', () => {
++    const input = empty();
++    const at = t('2026-12-09T12:00:00Z');
++    input.pulls.push(
++      pull(1, { readyAt: t('2026-12-09T10:00:00Z'), firstHumanReviewAt: at, firstHumanReviewer: 'x' }),
++      pull(2, { readyAt: t('2026-12-09T11:00:00Z'), firstHumanReviewAt: at, firstHumanReviewer: 'x' }),
++      pull(3, { readyAt: t('2026-12-09T13:00:00Z'), firstHumanReviewAt: at, firstHumanReviewer: 'y' }),
++    );
++    expect(reviewWait(ctx(input))).toMatchObject({ value: 1.5, count: 2, reviewers: 1 });
++  });
++
++  it('5: auto-merged out, merged after 30 days counts as not merged, young open ones pending', () => {
++    const input = empty();
++    input.pulls.push(
++      pull(1, { mergedAt: t('2026-12-09T00:00:00Z') }),
++      pull(2, { autoMerged: true, mergedAt: t('2026-12-09T00:00:00Z') }),
++      pull(3),
++      pull(4, { closedAt: t('2026-12-09T00:00:00Z') }),
++      pull(5, { factory: false, mergedAt: t('2026-12-09T00:00:00Z') }),
++    );
++    expect(mergeRate(ctx(input))).toMatchObject({ totals: { numerator: 1, denominator: 2 }, pending: 1 });
++    // 40 days on, the open one is decided (not merged within 30 days), and a late merge does not count
++    const late = { ...ctx(input), asOf: t('2027-01-20T00:00:00Z') };
++    input.pulls.push(pull(6, { mergedAt: t('2027-01-15T00:00:00Z') }));
++    expect(mergeRate(late)).toMatchObject({ totals: { numerator: 1, denominator: 4 }, pending: 0 });
++  });
++
++  it('6: every run counts, failed or keyless, but not replays; one key counts once', () => {
++    const input = empty();
++    input.runs.push(
++      { app: 'a', trigger: 'request', key: 'GH-1', startedAt: t('2026-12-08T00:00:00Z'), usd: 1 },
++      { app: 'a', trigger: 'schedule', key: null, startedAt: t('2026-12-08T00:00:00Z'), usd: 2 },
++      { app: 'a', trigger: 'replay', key: null, startedAt: t('2026-12-08T00:00:00Z'), usd: 100 },
++    );
++    input.changes.push(change(1, { key: 'GH-1' }), change(2, { key: 'GH-1' }), change(3));
++    expect(acceptedChanges(ctx(input))).toBe(1);
++    expect(costPerChange(ctx(input))).toMatchObject({ value: 3, count: 1, totals: { numerator: 3, denominator: 1 } });
++  });
++});
++
++describe('review minutes', () => {
++  const ev = (reviewer: string, at: string, pr = 1): ReviewEventFact => ({
++    app: 'a',
++    prNumber: pr,
++    reviewer,
++    at: t(at),
++  });
++
++  it('a gap of exactly 10 minutes joins; 10 minutes and a second splits; lone events count one minute', () => {
++    expect(reviewMinutes([ev('x', '2026-12-08T10:00:00Z'), ev('x', '2026-12-08T10:10:00Z')], window)).toEqual({
++      minutes: 10,
++      sessions: 1,
++      reviewers: 1,
++    });
++    expect(reviewMinutes([ev('x', '2026-12-08T10:00:00Z'), ev('x', '2026-12-08T10:10:01Z')], window)).toEqual({
++      minutes: 2,
++      sessions: 2,
++      reviewers: 1,
++    });
++  });
++
++  it('sessions are per person and per pull request; out-of-window events are ignored', () => {
++    const r = reviewMinutes(
++      [
++        ev('x', '2026-12-08T10:00:00Z'),
++        ev('y', '2026-12-08T10:05:00Z'),
++        ev('x', '2026-12-08T10:05:00Z', 2),
++        ev('x', '2026-12-20T10:05:00Z'),
++      ],
++      window,
++    );
++    expect(r).toEqual({ minutes: 3, sessions: 3, reviewers: 2 });
++  });
++});
++
++describe('reverts', () => {
++  it('reads only the reverted SHA, earliest revert first', () => {
++    const sha = 'a'.repeat(40);
++    const m = revertedShas([
++      { message: `Revert "x"\n\nThis reverts commit ${sha}.`, at: t('2026-12-10T00:00:00Z') },
++      { message: `This reverts commit ${sha}.`, at: t('2026-12-09T00:00:00Z') },
++      { message: 'This reverts commit abc.', at: t('2026-12-09T00:00:00Z') },
++    ]);
++    expect([...m]).toEqual([[sha, t('2026-12-09T00:00:00Z')]]);
++  });
++});
+diff --git a/core/packages/heartbeat/src/rules.ts b/core/packages/heartbeat/src/rules.ts
+new file mode 100644
+index 0000000..7527a46
+--- /dev/null
++++ b/core/packages/heartbeat/src/rules.ts
+@@ -0,0 +1,308 @@
++// The eight rules (delivery "The heartbeat"), one function each, over one app and one window.
++// Week mode and series mode both call these and nothing else, so "before" and "after" are the
++// same rule by construction (delivery "Like-for-like baseline").
++
++import type { HeartbeatInput, HeartbeatNumber, RowUnit, SeriesVariant } from './proposed-contract.js';
++import { EVENT_TRIGGERS } from './proposed-contract.js';
++import { reviewMinutes } from './review-minutes.js';
++import { DAY_MS, inWindow, type Window } from './time.js';
++
++/** Delivery's labels, fixed. */
++export const LABELS: Readonly<Record<HeartbeatNumber, string>> = {
++  1: 'Changes released',
++  2: 'Lead time, median',
++  3: 'Change fail rate',
++  4: 'Review wait, median',
++  5: 'Merge rate',
++  6: 'Model cost per accepted change',
++  7: 'Review minutes per accepted change',
++  8: 'Health-gate trips',
++};
++
++export const UNITS: Readonly<Record<HeartbeatNumber, RowUnit>> = {
++  1: 'changes',
++  2: 'hours',
++  3: 'percent',
++  4: 'hours',
++  5: 'percent',
++  6: 'usd',
++  7: 'minutes',
++  8: 'trips',
++};
++
++/**
++ * Each rule's identity. A baseline row is a "before" only when its `rule` equals this; a change
++ * to a rule's arithmetic must bump its ID, which voids every older baseline for that number.
++ */
++export const RULE_IDS: Readonly<Record<HeartbeatNumber, string>> = {
++  1: 'released.v1',
++  2: 'lead-time.v1',
++  3: 'change-fail.v1',
++  4: 'review-wait.v1',
++  5: 'merge-rate.v1',
++  6: 'cost-per-change.v1',
++  7: 'review-minutes.v1',
++  8: 'health-trips.v1',
++};
++
++/** Only these have inputs from before install (delivery "Like-for-like baseline"). */
++export const BEFORE_NUMBERS: readonly HeartbeatNumber[] = [3, 4, 7];
++
++/** Number 5: "merged within 30 days" [S-435]. */
++export const MERGE_RATE_DAYS = 30;
++
++/** `install` adds reopened items to number 3; `baseline` has none (the one asymmetry, against us). */
++export type Phase = 'install' | 'baseline';
++
++export interface RuleContext {
++  input: HeartbeatInput;
++  app: string;
++  window: Window;
++  /** "Now" for this computation: reverts and pending pull requests are read as of this instant. */
++  asOf: Date;
++  phase: Phase;
++  /** Number 3 only (value §2 "Gaming"): `no-auto` leaves auto-merged changes out. */
++  variant?: SeriesVariant;
++}
++
++export interface RawNumber {
++  /** Null when the denominator is zero. */
++  value: number | null;
++  /** The events the number rests on. */
++  count: number;
++  totals: { numerator: number; denominator: number } | null;
++  /** Distinct reviewers behind 4 and 7 (the three-reviewer rule); null for the others. */
++  reviewers: number | null;
++  /** Number 5: pull requests still inside their 30 days, left out of both sides. */
++  pending: number;
++}
++
++const HOUR_MS = 3_600_000;
++
++function round(x: number, places: number): number {
++  const f = 10 ** places;
++  return Math.round(x * f) / f;
++}
++
++/** The median; the mean of the middle two for an even count. Null for none. */
++export function median(xs: readonly number[]): number | null {
++  if (xs.length === 0) return null;
++  const s = [...xs].sort((a, b) => a - b);
++  const mid = Math.floor(s.length / 2);
++  return s.length % 2 === 1 ? (s[mid] as number) : ((s[mid - 1] as number) + (s[mid] as number)) / 2;
++}
++
++function before(at: Date | null, limit: Date): boolean {
++  return at !== null && at.getTime() <= limit.getTime();
++}
++
++/** Items completed in the window and not reopened since (number 1, and number 2's set). */
++function releasedItems(c: RuleContext) {
++  return c.input.items.filter(
++    (i) =>
++      i.app === c.app &&
++      i.status === 'completed' &&
++      inWindow(i.completedAt, c.window) &&
++      !i.reopenedAt.some((r) => i.completedAt !== null && r.getTime() > i.completedAt.getTime()),
++  );
++}
++
++/** 1. Work items completed in the window and not reopened. Item status through the tracker door. */
++export function released(c: RuleContext): RawNumber {
++  const n = releasedItems(c).length;
++  return { value: n, count: n, totals: null, reviewers: null, pending: 0 };
++}
++
++/** 2. Median from `brief.accepted` (or run start on event-triggered lanes) to completion. */
++export function leadTime(c: RuleContext): RawNumber {
++  const hours: number[] = [];
++  for (const item of releasedItems(c)) {
++    const done = item.completedAt as Date;
++    let start: number | null = null;
++    for (const a of c.input.accepts) {
++      if (a.key === item.key && a.at.getTime() <= done.getTime())
++        start = Math.min(start ?? a.at.getTime(), a.at.getTime());
++    }
++    if (start === null) {
++      for (const r of c.input.runs) {
++        if (r.key === item.key && (EVENT_TRIGGERS as readonly string[]).includes(r.trigger)) {
++          if (r.startedAt.getTime() <= done.getTime())
++            start = Math.min(start ?? r.startedAt.getTime(), r.startedAt.getTime());
++        }
++      }
++    }
++    if (start !== null) hours.push((done.getTime() - start) / HOUR_MS);
++  }
++  const m = median(hours);
++  return { value: m === null ? null : round(m, 2), count: hours.length, totals: null, reviewers: null, pending: 0 };
++}
++
++/**
++ * 3. Merged changes reverted or hotfixed ÷ merged changes; after install, reopened items are
++ * added to the numerator (an item already counted through its reverted change is not counted twice).
++ */
++export function changeFailRate(c: RuleContext): RawNumber {
++  const merged = c.input.changes.filter(
++    (ch) => ch.app === c.app && inWindow(ch.mergedAt, c.window) && !(c.variant === 'no-auto' && ch.autoMerged),
++  );
++  const failed = merged.filter((ch) => before(ch.revertedAt, c.asOf) || before(ch.hotfixedAt, c.asOf));
++  let numerator = failed.length;
++  if (c.phase === 'install') {
++    const counted = new Set(failed.map((ch) => ch.key).filter((k): k is string => k !== null));
++    for (const item of c.input.items) {
++      if (item.app !== c.app || counted.has(item.key)) continue;
++      if (item.reopenedAt.some((r) => inWindow(r, c.window) && r.getTime() <= c.asOf.getTime())) numerator += 1;
++    }
++  }
++  const denominator = merged.length;
++  return {
++    value: denominator === 0 ? null : round((100 * numerator) / denominator, 2),
++    count: denominator,
++    totals: { numerator, denominator },
++    reviewers: null,
++    pending: 0,
++  };
++}
++
++/** 4. Median from ready for review to the first human review, over first reviews in the window. */
++export function reviewWait(c: RuleContext): RawNumber {
++  const hours: number[] = [];
++  const reviewers = new Set<string>();
++  for (const p of c.input.pulls) {
++    if (p.app !== c.app || !p.readyAt || !p.firstHumanReviewAt || !p.firstHumanReviewer) continue;
++    if (!inWindow(p.firstHumanReviewAt, c.window)) continue;
++    const wait = p.firstHumanReviewAt.getTime() - p.readyAt.getTime();
++    if (wait < 0) continue; // reviewed while a draft: no wait to measure
++    hours.push(wait / HOUR_MS);
++    reviewers.add(p.firstHumanReviewer);
++  }
++  const m = median(hours);
++  return {
++    value: m === null ? null : round(m, 2),
++    count: hours.length,
++    totals: null,
++    reviewers: reviewers.size,
++    pending: 0,
++  };
++}
++
++/**
++ * 5. Factory pull requests that needed a person, merged within 30 days ÷ opened, over those opened
++ * in the window. Auto-merged ones are excluded; ones still open inside their 30 days are pending.
++ */
++export function mergeRate(c: RuleContext): RawNumber {
++  const limit = MERGE_RATE_DAYS * DAY_MS;
++  let merged = 0;
++  let decided = 0;
++  let pending = 0;
++  for (const p of c.input.pulls) {
++    if (p.app !== c.app || !p.factory || p.autoMerged || !inWindow(p.openedAt, c.window)) continue;
++    const mergedIn = p.mergedAt !== null && p.mergedAt.getTime() <= c.asOf.getTime();
++    if (mergedIn && (p.mergedAt as Date).getTime() - p.openedAt.getTime() <= limit) {
++      merged += 1;
++      decided += 1;
++    } else if (!mergedIn && !before(p.closedAt, c.asOf) && c.asOf.getTime() - p.openedAt.getTime() < limit) {
++      pending += 1;
++    } else {
++      decided += 1;
++    }
++  }
++  return {
++    value: decided === 0 ? null : round((100 * merged) / decided, 2),
++    count: decided,
++    totals: { numerator: merged, denominator: decided },
++    reviewers: null,
++    pending,
++  };
++}
++
++/**
++ * Cost's "accepted change": a work-item key with a merged pull request in the window, not reverted
++ * in the window. One key counts once.
++ */
++export function acceptedChanges(c: RuleContext): number {
++  const keys = new Set<string>();
++  for (const ch of c.input.changes) {
++    if (ch.app !== c.app || ch.key === null || !inWindow(ch.mergedAt, c.window)) continue;
++    if (ch.revertedAt !== null && ch.revertedAt.getTime() < c.window.end.getTime()) continue;
++    keys.add(ch.key);
++  }
++  return keys.size;
++}
++
++/**
++ * Number 7's denominator *(ours)*: merged changes not reverted in the window, one per key and one per
++ * unkeyed pull request. Pre-install history has no keys, and 7 has a "before", so the rule that runs
++ * on both sides cannot require a key (cost's definition, read for history that predates the tracker).
++ */
++export function mergedChangesKept(c: RuleContext): number {
++  const seen = new Set<string>();
++  for (const ch of c.input.changes) {
++    if (ch.app !== c.app || !inWindow(ch.mergedAt, c.window)) continue;
++    if (ch.revertedAt !== null && ch.revertedAt.getTime() < c.window.end.getTime()) continue;
++    seen.add(ch.key !== null ? `k:${ch.key}` : `pr:${ch.prNumber}`);
++  }
++  return seen.size;
++}
++
++/** 6. Σ priced calls of every run of the app in the window (replays apart) ÷ accepted changes. */
++export function costPerChange(c: RuleContext): RawNumber {
++  let usd = 0;
++  for (const r of c.input.runs) {
++    if (r.app === c.app && r.trigger !== 'replay' && inWindow(r.startedAt, c.window)) usd += r.usd;
++  }
++  usd = round(usd, 2);
++  const accepted = acceptedChanges(c);
++  return {
++    value: accepted === 0 ? null : round(usd / accepted, 2),
++    count: accepted,
++    totals: { numerator: usd, denominator: accepted },
++    reviewers: null,
++    pending: 0,
++  };
++}
++
++/** 7. Σ review minutes on the app's pull requests ÷ merged changes kept (see `mergedChangesKept`). */
++export function reviewMinutesPerChange(c: RuleContext): RawNumber {
++  const rm = reviewMinutes(
++    c.input.reviews.filter((r) => r.app === c.app),
++    c.window,
++  );
++  const kept = mergedChangesKept(c);
++  return {
++    value: kept === 0 ? null : round(rm.minutes / kept, 2),
++    count: kept,
++    totals: { numerator: rm.minutes, denominator: kept },
++    reviewers: rm.reviewers,
++    pending: 0,
++  };
++}
++
++/** 8. Failed `code-health` checks in the window. */
++export function healthTrips(c: RuleContext): RawNumber {
++  let checks = 0;
++  let failed = 0;
++  for (const h of c.input.health) {
++    if (h.app !== c.app || !inWindow(h.at, c.window)) continue;
++    checks += 1;
++    if (!h.passed) failed += 1;
++  }
++  return {
++    value: failed,
++    count: checks,
++    totals: { numerator: failed, denominator: checks },
++    reviewers: null,
++    pending: 0,
++  };
++}
++
++export const RULES: Readonly<Record<HeartbeatNumber, (c: RuleContext) => RawNumber>> = {
++  1: released,
++  2: leadTime,
++  3: changeFailRate,
++  4: reviewWait,
++  5: mergeRate,
++  6: costPerChange,
++  7: reviewMinutesPerChange,
++  8: healthTrips,
++};
+diff --git a/core/packages/heartbeat/src/series.test.ts b/core/packages/heartbeat/src/series.test.ts
+new file mode 100644
+index 0000000..9d3e22c
+--- /dev/null
++++ b/core/packages/heartbeat/src/series.test.ts
+@@ -0,0 +1,109 @@
++import { describe, expect, it } from 'vitest';
++import { RULE_IDS, RULES } from './rules.js';
++import {
++  beforeFrom,
++  SERIES_CSV_HEADER,
++  SeriesCsvError,
++  series,
++  seriesFromCsv,
++  seriesToCsv,
++  weeksDiffering,
++} from './series.js';
++import { fixtureText, loadFixtureInput } from './testing/fixtures.js';
++import { windowEnding } from './time.js';
++
++const input = loadFixtureInput();
++const asOf = new Date('2026-12-16T00:00:00Z');
++
++describe('series mode', () => {
++  it('baseline mode emits only 3, 4 and 7, with 3 twice (all, no-auto)', () => {
++    const rows = series(input, { from: '2026-W45', to: '2026-W50', asOf, phase: 'baseline' });
++    expect(new Set(rows.map((r) => r.n))).toEqual(new Set([3, 4, 7]));
++    const w50 = rows.filter((r) => r.app === 'web' && r.week === '2026-W50' && r.n === 3);
++    expect(w50.map((r) => [r.variant, r.numerator, r.denominator])).toEqual([
++      ['all', 3, 25], // baseline phase: no reopened items (the asymmetry only counts against us)
++      ['no-auto', 3, 23],
++    ]);
++  });
++
++  it('is the same rule as week mode: each row equals the rule over that week', () => {
++    const rows = series(input, { from: '2026-W47', to: '2026-W50', asOf, phase: 'install' });
++    expect(rows.length).toBeGreaterThan(0);
++    for (const r of rows) {
++      if (r.variant !== 'all') continue;
++      const raw = RULES[r.n]({ input, app: r.app, window: windowEnding(r.week, 1), asOf, phase: 'install' });
++      expect(r.rule).toBe(RULE_IDS[r.n]);
++      expect([r.value, r.count]).toEqual([raw.value, raw.count]);
++    }
++  });
++
++  it('hides 4 and 7 in weeks with under three reviewers, and 1, 2, 8 where there are no inputs', () => {
++    const rows = series(input, { from: '2026-W47', to: '2026-W50', asOf, phase: 'install' });
++    // web W48 has four first reviews but all by... a, b, c, a: three reviewers, so 4 shows; 7 has no events
++    expect(rows.some((r) => r.app === 'web' && r.week === '2026-W48' && r.n === 4)).toBe(true);
++    expect(rows.some((r) => r.app === 'web' && r.week === '2026-W48' && r.n === 7)).toBe(false);
++    expect(rows.some((r) => r.app === 'api' && [1, 2, 4, 7, 8].includes(r.n))).toBe(false);
++  });
++
++  it('pools a "before" by the same rule only', () => {
++    const baseline = seriesFromCsv(fixtureText('baseline.csv'));
++    expect(beforeFrom(baseline, 'web', 3)).toBe(10);
++    expect(beforeFrom(baseline, 'web', 4)).toBe(6);
++    expect(beforeFrom(baseline, 'web', 7)).toBe(2);
++    expect(beforeFrom(baseline, 'web', 1)).toBeNull();
++    expect(beforeFrom(baseline, 'api', 3)).toBeNull();
++  });
++});
++
++describe('baseline.csv', () => {
++  it('round-trips, sorted and deterministic', () => {
++    const rows = series(input, { from: '2026-W45', to: '2026-W50', asOf, phase: 'install' });
++    const csv = seriesToCsv(rows);
++    expect(csv.startsWith(`${SERIES_CSV_HEADER}\n`)).toBe(true);
++    expect(csv.endsWith('\n')).toBe(true);
++    expect(seriesToCsv([...rows].reverse())).toBe(csv);
++    expect(seriesToCsv(seriesFromCsv(csv))).toBe(csv);
++  });
++
++  it('parses the committed fixture', () => {
++    const rows = seriesFromCsv(fixtureText('baseline.csv'));
++    expect(rows).toHaveLength(13);
++    expect(rows[3]).toEqual({
++      week: '2026-W30',
++      app: 'web',
++      n: 4,
++      variant: 'all',
++      rule: 'review-wait.v1',
++      value: 4,
++      count: 12,
++      numerator: null,
++      denominator: null,
++    });
++  });
++
++  it.each([
++    ['a wrong header', 'week,app,n,variant,rule,value,count,numerator,denominator,person\n', 1],
++    ['an extra cell (a name)', `${SERIES_CSV_HEADER}\n2026-W30,web,3,all,change-fail.v1,10,10,1,10,alice\n`, 2],
++    ['a bad week', `${SERIES_CSV_HEADER}\n2026-W99,web,3,all,change-fail.v1,10,10,1,10\n`, 2],
++    ['a bad number', `${SERIES_CSV_HEADER}\n2026-W30,web,9,all,change-fail.v1,10,10,1,10\n`, 2],
++    ['text in a value', `${SERIES_CSV_HEADER}\n2026-W30,web,3,all,change-fail.v1,ten,10,1,10\n`, 2],
++    ['a bad app', `${SERIES_CSV_HEADER}\n2026-W30,-web,3,all,change-fail.v1,10,10,1,10\n`, 2],
++    ['a bad rule', `${SERIES_CSV_HEADER}\n2026-W30,web,3,all,Change Fail,10,10,1,10\n`, 2],
++  ])('refuses %s', (_what, text, line) => {
++    try {
++      seriesFromCsv(text);
++      expect.unreachable();
++    } catch (e) {
++      expect(e).toBeInstanceOf(SeriesCsvError);
++      expect((e as SeriesCsvError).line).toBe(line);
++    }
++  });
++
++  it('counts the weeks a fresh recompute differs', () => {
++    const rows = series(input, { from: '2026-W48', to: '2026-W50', asOf, phase: 'install' });
++    expect(weeksDiffering(rows, rows)).toBe(0);
++    const edited = rows.map((r) => (r.week === '2026-W49' && r.app === 'web' && r.n === 3 ? { ...r, count: 99 } : r));
++    expect(weeksDiffering(rows, edited)).toBe(1);
++    expect(weeksDiffering(rows, rows.slice(1))).toBe(1);
++  });
++});
+diff --git a/core/packages/heartbeat/src/series.ts b/core/packages/heartbeat/src/series.ts
+new file mode 100644
+index 0000000..3f4ccf6
+--- /dev/null
++++ b/core/packages/heartbeat/src/series.ts
+@@ -0,0 +1,199 @@
++// Series mode (plan-v0.8 3.4; value §1). The same rules as week mode, over any range of weeks, one
++// row per week, app and number, each with its count. At install it runs once over the pre-install
++// history and the service commits the result as `.factory/value/baseline.csv`; the client can rerun
++// it in its own CI. Rows carry no person column: only week, app, number, rule and counts.
++
++import { AppNameSchema } from '@asf/api';
++import type { HeartbeatInput, HeartbeatNumber, IsoWeek, SeriesRow, SeriesVariant } from './proposed-contract.js';
++import { HEARTBEAT_NUMBERS } from './proposed-contract.js';
++import { BEFORE_NUMBERS, median, type Phase, type RawNumber, RULE_IDS, RULES } from './rules.js';
++import { isIsoWeek, weekRange, windowEnding } from './time.js';
++
++/** Numbers 4 and 7 rest on reviewers; under three in a window they are hidden (delivery). */
++export const MIN_REVIEWERS = 3;
++
++export interface SeriesOptions {
++  from: IsoWeek;
++  to: IsoWeek;
++  asOf: Date;
++  /** `baseline`: the pre-install history; only 3, 4 and 7 have inputs from before. */
++  phase: Phase;
++  /** Apps to compute; default every app in the input. */
++  apps?: readonly string[];
++}
++
++function toRow(week: IsoWeek, app: string, n: HeartbeatNumber, variant: SeriesVariant, raw: RawNumber): SeriesRow {
++  return {
++    week,
++    app,
++    n,
++    variant,
++    rule: RULE_IDS[n],
++    value: raw.value,
++    count: raw.count,
++    numerator: raw.totals?.numerator ?? null,
++    denominator: raw.totals?.denominator ?? null,
++  };
++}
++
++/**
++ * The weekly series. A week where 4 or 7 has under three reviewers has no row for that number
++ * (hidden, never a per-person figure); 1 and 2 have none without a release step, 8 none without a
++ * health job. Number 3 has two rows per week: `all` and `no-auto` (value §2 "Gaming").
++ */
++export function series(input: HeartbeatInput, o: SeriesOptions): SeriesRow[] {
++  const weeks = weekRange(o.from, o.to);
++  const numbers: readonly HeartbeatNumber[] = o.phase === 'baseline' ? BEFORE_NUMBERS : HEARTBEAT_NUMBERS;
++  const apps = o.apps ?? input.apps.map((a) => a.app);
++  const rows: SeriesRow[] = [];
++  for (const app of [...apps].sort()) {
++    const facts = input.apps.find((a) => a.app === app);
++    if (!facts) continue;
++    for (const week of weeks) {
++      const window = windowEnding(week, 1);
++      for (const n of numbers) {
++        if ((n === 1 || n === 2) && !facts.releaseStep) continue;
++        if (n === 8 && !facts.healthJob) continue;
++        const ctx = { input, app, window, asOf: o.asOf, phase: o.phase };
++        const raw = RULES[n](ctx);
++        if ((n === 4 || n === 7) && (raw.reviewers ?? 0) < MIN_REVIEWERS) continue;
++        rows.push(toRow(week, app, n, 'all', raw));
++        if (n === 3) rows.push(toRow(week, app, n, 'no-auto', RULES[3]({ ...ctx, variant: 'no-auto' })));
++      }
++    }
++  }
++  return rows;
++}
++
++/**
++ * The "before" for one number from a committed baseline (delivery: only where computed by the same
++ * rule). Rows under another rule ID are ignored; none left gives null. Ratios pool numerators and
++ * denominators (3 as a percentage, 7 as minutes per change); 4 is the median of the weekly medians.
++ */
++export function beforeFrom(baseline: readonly SeriesRow[], app: string, n: HeartbeatNumber): number | null {
++  if (!BEFORE_NUMBERS.includes(n)) return null;
++  const rows = baseline.filter((r) => r.app === app && r.n === n && r.variant === 'all' && r.rule === RULE_IDS[n]);
++  if (n === 4) {
++    const m = median(rows.map((r) => r.value).filter((v): v is number => v !== null));
++    return m === null ? null : Math.round(m * 100) / 100;
++  }
++  let num = 0;
++  let den = 0;
++  for (const r of rows) {
++    if (r.numerator === null || r.denominator === null) continue;
++    num += r.numerator;
++    den += r.denominator;
++  }
++  if (den === 0) return null;
++  const v = n === 3 ? (100 * num) / den : num / den;
++  return Math.round(v * 100) / 100;
++}
++
++// ---- CSV (baseline.csv) ----
++
++export const SERIES_CSV_HEADER = 'week,app,n,variant,rule,value,count,numerator,denominator';
++
++function num(x: number | null): string {
++  if (x === null) return '';
++  if (!Number.isFinite(x)) throw new RangeError('series values are finite');
++  return String(Math.round(x * 10_000) / 10_000);
++}
++
++/** Deterministic: rows sorted by app, week, number, variant; LF line ends; a trailing newline. */
++export function seriesToCsv(rows: readonly SeriesRow[]): string {
++  const sorted = [...rows].sort(
++    (a, b) =>
++      a.app.localeCompare(b.app) || a.week.localeCompare(b.week) || a.n - b.n || a.variant.localeCompare(b.variant),
++  );
++  const lines = [SERIES_CSV_HEADER];
++  for (const r of sorted) {
++    if (!AppNameSchema.safeParse(r.app).success) throw new RangeError('bad app name in series');
++    lines.push(
++      [r.week, r.app, r.n, r.variant, r.rule, num(r.value), r.count, num(r.numerator), num(r.denominator)].join(','),
++    );
++  }
++  return `${lines.join('\n')}\n`;
++}
++
++export class SeriesCsvError extends Error {
++  constructor(
++    readonly line: number,
++    message: string,
++  ) {
++    super(`baseline.csv line ${line}: ${message}`);
++    this.name = 'SeriesCsvError';
++  }
++}
++
++const RULE_RE = /^[a-z0-9-]{1,40}\.v[0-9]{1,4}$/;
++const NUM_RE = /^-?(?:0|[1-9][0-9]{0,14})(?:\.[0-9]{1,4})?$/;
++
++function parseNum(cell: string, line: number, nullable: boolean): number | null {
++  if (cell === '') {
++    if (nullable) return null;
++    throw new SeriesCsvError(line, 'empty number');
++  }
++  if (!NUM_RE.test(cell)) throw new SeriesCsvError(line, 'not a number');
++  return Number(cell);
++}
++
++/**
++ * Parses a committed series, strictly: the fixed header, nine cells per row, known numbers and
++ * variants, a rule ID, and no free text (an edited file that adds a column or a name is refused).
++ */
++export function seriesFromCsv(text: string): SeriesRow[] {
++  const lines = text.replace(/\r\n/g, '\n').split('\n');
++  if (lines[lines.length - 1] === '') lines.pop();
++  if (lines[0] !== SERIES_CSV_HEADER) throw new SeriesCsvError(1, 'unexpected header');
++  const rows: SeriesRow[] = [];
++  lines.slice(1).forEach((l, i) => {
++    const line = i + 2;
++    const cells = l.split(',');
++    if (cells.length !== 9) throw new SeriesCsvError(line, 'expected 9 cells');
++    const [week, app, n, variant, rule, value, count, numerator, denominator] = cells as [
++      string,
++      string,
++      string,
++      string,
++      string,
++      string,
++      string,
++      string,
++      string,
++    ];
++    if (!isIsoWeek(week)) throw new SeriesCsvError(line, 'bad week');
++    if (!AppNameSchema.safeParse(app).success) throw new SeriesCsvError(line, 'bad app');
++    if (!/^[1-8]$/.test(n)) throw new SeriesCsvError(line, 'bad number');
++    if (variant !== 'all' && variant !== 'no-auto') throw new SeriesCsvError(line, 'bad variant');
++    if (!RULE_RE.test(rule)) throw new SeriesCsvError(line, 'bad rule');
++    if (!/^(?:0|[1-9][0-9]{0,9})$/.test(count)) throw new SeriesCsvError(line, 'bad count');
++    rows.push({
++      week,
++      app,
++      n: Number(n) as HeartbeatNumber,
++      variant,
++      rule,
++      value: parseNum(value, line, true),
++      count: Number(count),
++      numerator: parseNum(numerator, line, true),
++      denominator: parseNum(denominator, line, true),
++    });
++  });
++  return rows;
++}
++
++/** How many weeks a fresh recompute differs from the committed series (value §1). */
++export function weeksDiffering(committed: readonly SeriesRow[], fresh: readonly SeriesRow[]): number {
++  const key = (r: SeriesRow): string => `${r.app}|${r.week}`;
++  const cell = (r: SeriesRow): string => `${r.n}|${r.variant}|${r.rule}|${num(r.value)}|${r.count}`;
++  const group = (rows: readonly SeriesRow[]): Map<string, string> => {
++    const m = new Map<string, string[]>();
++    for (const r of rows) m.set(key(r), [...(m.get(key(r)) ?? []), cell(r)]);
++    return new Map([...m].map(([k, v]) => [k, v.sort().join(';')]));
++  };
++  const a = group(committed);
++  const b = group(fresh);
++  let differ = 0;
++  for (const k of new Set([...a.keys(), ...b.keys()])) if (a.get(k) !== b.get(k)) differ += 1;
++  return differ;
++}
+diff --git a/core/packages/heartbeat/src/testing/fixtures.ts b/core/packages/heartbeat/src/testing/fixtures.ts
+new file mode 100644
+index 0000000..04cbdb1
+--- /dev/null
++++ b/core/packages/heartbeat/src/testing/fixtures.ts
+@@ -0,0 +1,115 @@
++// Test helper: loads the CSV fixtures in `test/fixtures/` (plain CSV, no quoting, ISO times, an
++// empty cell is null). Works from src/ under Vitest and from dist/ after tsc: both sit beside test/.
++
++import { readFileSync } from 'node:fs';
++import type {
++  AppFacts,
++  BriefAcceptFact,
++  ChangeFact,
++  HealthCheckFact,
++  HeartbeatInput,
++  HeartbeatItem,
++  PullFact,
++  ReviewEventFact,
++  RunFact,
++} from '../proposed-contract.js';
++
++export function fixturePath(name: string): URL {
++  return new URL(`../../test/fixtures/${name}`, import.meta.url);
++}
++
++export function fixtureText(name: string): string {
++  return readFileSync(fixturePath(name), 'utf8');
++}
++
++/** Rows as header → cell maps. */
++export function csvRecords(name: string): Record<string, string>[] {
++  const [header, ...lines] = fixtureText(name).trimEnd().split('\n');
++  const cols = (header as string).split(',');
++  return lines.map((l) => {
++    const cells = l.split(',');
++    if (cells.length !== cols.length) throw new Error(`${name}: ${cols.length} cells expected in ${JSON.stringify(l)}`);
++    return Object.fromEntries(cols.map((c, i) => [c, cells[i] as string]));
++  });
++}
++
++const date = (s: string | undefined): Date | null => (s ? new Date(s) : null);
++const must = (s: string | undefined): Date => {
++  const d = date(s);
++  if (!d || Number.isNaN(d.getTime())) throw new Error(`bad time ${JSON.stringify(s)}`);
++  return d;
++};
++const bool = (s: string | undefined): boolean => s === 'true';
++const str = (s: string | undefined): string | null => (s ? s : null);
++
++export function loadFixtureInput(): HeartbeatInput {
++  const apps: AppFacts[] = csvRecords('apps.csv').map((r) => ({
++    app: r.app as string,
++    firstRunAt: date(r.firstRunAt),
++    releaseStep: bool(r.releaseStep),
++    healthJob: bool(r.healthJob),
++    flatRate: bool(r.flatRate),
++    harnessReportedCost: bool(r.harnessReportedCost),
++  }));
++  const items: HeartbeatItem[] = csvRecords('items.csv').map((r) => ({
++    key: r.key as string,
++    trackerId: `T-${r.key}`,
++    app: r.app as string,
++    status: r.status as HeartbeatItem['status'],
++    completedAt: date(r.completedAt),
++    reopenedAt: r.reopenedAt ? (r.reopenedAt as string).split(';').map(must) : [],
++  }));
++  const runs: RunFact[] = csvRecords('runs.csv').map((r) => ({
++    app: r.app as string,
++    trigger: r.trigger as string,
++    key: str(r.key),
++    startedAt: must(r.startedAt),
++    usd: Number(r.usd),
++  }));
++  const accepts: BriefAcceptFact[] = csvRecords('accepts.csv').map((r) => ({ key: r.key as string, at: must(r.at) }));
++  const changes: ChangeFact[] = csvRecords('changes.csv').map((r) => ({
++    app: r.app as string,
++    prNumber: Number(r.prNumber),
++    mergedAt: must(r.mergedAt),
++    key: str(r.key),
++    autoMerged: bool(r.autoMerged),
++    revertedAt: date(r.revertedAt),
++    hotfixedAt: date(r.hotfixedAt),
++  }));
++  const pulls: PullFact[] = csvRecords('pulls.csv').map((r) => ({
++    app: r.app as string,
++    prNumber: Number(r.prNumber),
++    factory: bool(r.factory),
++    openedAt: must(r.openedAt),
++    readyAt: date(r.readyAt),
++    firstHumanReviewAt: date(r.firstHumanReviewAt),
++    firstHumanReviewer: str(r.firstHumanReviewer),
++    mergedAt: date(r.mergedAt),
++    closedAt: date(r.closedAt),
++    autoMerged: bool(r.autoMerged),
++  }));
++  const reviews: ReviewEventFact[] = csvRecords('reviews.csv').map((r) => ({
++    app: r.app as string,
++    prNumber: Number(r.prNumber),
++    reviewer: r.reviewer as string,
++    at: must(r.at),
++  }));
++  const health: HealthCheckFact[] = csvRecords('health.csv').map((r) => ({
++    app: r.app as string,
++    at: must(r.at),
++    passed: bool(r.passed),
++  }));
++  return { apps, items, runs, accepts, changes, pulls, reviews, health };
++}
++
++/** A seeded PRNG (mulberry32), so property tests are deterministic. */
++export function rng(seed: number): () => number {
++  let a = seed >>> 0;
++  return () => {
++    a = (a + 0x6d2b79f5) >>> 0;
++    let t = a;
++    t = Math.imul(t ^ (t >>> 15), t | 1);
++    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
++    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
++  };
++}
+diff --git a/core/packages/heartbeat/src/time.ts b/core/packages/heartbeat/src/time.ts
+new file mode 100644
+index 0000000..67c30ce
+--- /dev/null
++++ b/core/packages/heartbeat/src/time.ts
+@@ -0,0 +1,88 @@
++// ISO weeks and windows, in UTC *(ours: one clock for every client; the digest names the week)*.
++// A window is half-open: [start, end).
++
++import type { IsoWeek } from './proposed-contract.js';
++
++export const DAY_MS = 86_400_000;
++export const WEEK_MS = 7 * DAY_MS;
++
++export interface Window {
++  start: Date;
++  end: Date;
++}
++
++const WEEK_RE = /^(\d{4})-W(\d{2})$/;
++
++function mondayOfWeek1(year: number): number {
++  // ISO week 1 holds 4 January.
++  const jan4 = Date.UTC(year, 0, 4);
++  const dow = (new Date(jan4).getUTCDay() + 6) % 7; // Monday = 0
++  return jan4 - dow * DAY_MS;
++}
++
++function weeksInYear(year: number): number {
++  return Math.round((mondayOfWeek1(year + 1) - mondayOfWeek1(year)) / WEEK_MS);
++}
++
++/** True for a well-formed week that exists (`2026-W53` exists; `2025-W53` does not). */
++export function isIsoWeek(week: string): week is IsoWeek {
++  const m = WEEK_RE.exec(week);
++  if (!m) return false;
++  const year = Number(m[1]);
++  const w = Number(m[2]);
++  return w >= 1 && w <= weeksInYear(year);
++}
++
++/** The week's start (Monday 00:00 UTC). Throws on a malformed or non-existent week. */
++export function weekStart(week: IsoWeek): Date {
++  if (!isIsoWeek(week)) throw new RangeError(`not an ISO week: ${JSON.stringify(week)}`);
++  const m = WEEK_RE.exec(week) as RegExpExecArray;
++  return new Date(mondayOfWeek1(Number(m[1])) + (Number(m[2]) - 1) * WEEK_MS);
++}
++
++/** The ISO week holding `at`. */
++export function isoWeekOf(at: Date): IsoWeek {
++  const t = at.getTime();
++  const dayStart = Math.floor(t / DAY_MS) * DAY_MS;
++  const dow = (new Date(dayStart).getUTCDay() + 6) % 7;
++  const thursday = dayStart + (3 - dow) * DAY_MS;
++  const year = new Date(thursday).getUTCFullYear();
++  const w = Math.floor((thursday - mondayOfWeek1(year)) / WEEK_MS) + 1;
++  return `${year}-W${String(w).padStart(2, '0')}`;
++}
++
++export function addWeeks(week: IsoWeek, n: number): IsoWeek {
++  return isoWeekOf(new Date(weekStart(week).getTime() + n * WEEK_MS));
++}
++
++/** The window of `weeks` whole weeks ending with `week` (inclusive). */
++export function windowEnding(week: IsoWeek, weeks: number): Window {
++  const end = weekStart(week).getTime() + WEEK_MS;
++  return { start: new Date(end - weeks * WEEK_MS), end: new Date(end) };
++}
++
++export function inWindow(at: Date | null | undefined, w: Window): boolean {
++  if (!at) return false;
++  const t = at.getTime();
++  return t >= w.start.getTime() && t < w.end.getTime();
++}
++
++/** Weeks from `from` to `to`, inclusive, in order. Refuses a reversed or over-long range. */
++export function weekRange(from: IsoWeek, to: IsoWeek, maxWeeks = 520): IsoWeek[] {
++  const a = weekStart(from).getTime();
++  const b = weekStart(to).getTime();
++  if (b < a) throw new RangeError('week range is reversed');
++  const n = Math.round((b - a) / WEEK_MS) + 1;
++  if (n > maxWeeks) throw new RangeError(`week range longer than ${maxWeeks} weeks`);
++  return Array.from({ length: n }, (_, i) => addWeeks(from, i));
++}
++
++/**
++ * The app's week index: 0 is the week of its first run row (value §3 "Week 0"), negative before.
++ * Null when the app has no run row yet.
++ */
++export function weekIndex(week: IsoWeek, firstRunAt: Date | null): number | null {
++  if (!firstRunAt) return null;
++  const w0 = weekStart(isoWeekOf(firstRunAt)).getTime();
++  return Math.round((weekStart(week).getTime() - w0) / WEEK_MS);
++}
+diff --git a/core/packages/heartbeat/src/week.test.ts b/core/packages/heartbeat/src/week.test.ts
+new file mode 100644
+index 0000000..f01535d
+--- /dev/null
++++ b/core/packages/heartbeat/src/week.test.ts
+@@ -0,0 +1,152 @@
++// The hand-counted fixture week (plan-v0.8 V8-5 acceptance): 2026-W50 (Mon 7 to Sun 13 December),
++// two apps, every input from `test/fixtures/*.csv`, the expected rows in `expected-week.csv`.
++//
++// Hand count, app `web` (startup, release step, health job, installed 1 September):
++//  1  GH-1..GH-11 completed 10 Dec, GH-13 completed 10 Dec after a reopen on 9 Dec (still counts);
++//     GH-12 is open again (reopened 11 Dec), GH-14 completed in W49 → 12.
++//  2  Lead hours: GH-1..GH-10 from their earliest acceptance = 10, 20, ..., 100 (GH-10 has three
++//     acceptances; the earliest, 6 Dec 08:00, wins); GH-11 has none but a ci-failure run 5 h
++//     before; GH-13 has only a `request` run, so no start → 11 items, median 50 h.
++//  3  25 changes merged in W50 (PR 101..125). Failed: 102 (reverted 9 Dec), 105 (hotfixed 15 Dec,
++//     before asOf 16 Dec), 112 (reverted 11 Dec); 110's revert (20 Dec) is after asOf. Reopened in
++//     W50: GH-12 (already counted through PR 112) and GH-13 → +1. 4 / 25 = 16%.
++//     Before: baseline W30..W32 under change-fail.v1: (1 + 2 + 0) / 30 = 10% (W29's v0 row ignored).
++//  5  Factory PRs opened in W50, not auto-merged: 301..307 and 311 merged within 30 days (8), 308 and
++//     312 closed (decided, not merged), 309 still open and young (pending), 310 auto-merged (out),
++//     313 opened in W49 → 8 / 10 = 80%, one pending.
++//  4  First human reviews in W50: 6 (waits 1..6 h) < 10 → four weeks: + 4 in W48 (7..10 h) = 10,
++//     median 5.5 h; reviewers a, b, c. PR 211 (no ready time) and 212 (reviewed before ready) are
++//     out. Before: median of 4, 6, 8 = 6.
++//  6  Runs in W50 (replay and the W49 run out): 1.50 + 2.25 + 0.75 + 0.40 + 1.10 + 0.30 = 6.30.
++//     Accepted changes: keys with a merged PR in W50, not reverted in W50: GH-1, 3..11 (PR 113 is
++//     GH-3 again; 102 and 112 reverted in the window; 110's revert is after it) = 10 → $0.63.
++//  7  Sessions: a on 101 at 10:00, 10:05, 10:12 (12 min) and 11:00 (1); b on 101 (1); b on 104 at
++//     14:00 and 14:10 (gap of exactly 10 → one session, 10); c on 114 at 09:00 and 09:30 (1 + 1);
++//     the W51 event is out → 26 min. Kept changes: the 10 keys above + 12 unkeyed (114..125) = 22
++//     → 1.18. Before: (20 + 10 + 30) / 30 = 2.
++//  8  12 checks in W50, 2 failed.
++//  Miss: 3 is 16% and W49 is 2 / 10 = 20%, both above 10% with ≥ 10 events → lever
++//  mergeTiers.autoMerge. 4 has 6 events in W50 → no miss.
++//
++// App `api` (no release step, no health job, flat-rate, installed 1 Dec → W50 is week 1, early):
++//  1, 2 "no release data"; 3: 0 of 3 changes, still under 10 over four weeks → counts only;
++//  5: no factory PR → counts only, 0 of 0; 6: $0.80 over 1 → counts only; 4, 7 absent (no
++//  reviewers); 8 "not measured".
++
++import { describe, expect, it } from 'vitest';
++import type { HeartbeatRow } from './proposed-contract.js';
++import { seriesFromCsv } from './series.js';
++import { csvRecords, fixtureText, loadFixtureInput } from './testing/fixtures.js';
++import { appHeartbeat, ROW_ORDER, weekHeartbeat } from './week.js';
++
++const input = loadFixtureInput();
++const baseline = seriesFromCsv(fixtureText('baseline.csv'));
++const asOf = new Date('2026-12-16T00:00:00Z');
++const week = '2026-W50';
++
++function cell(s: string | undefined): number | null {
++  return s === undefined || s === '' ? null : Number(s);
++}
++
++describe('the hand-counted fixture week (2026-W50)', () => {
++  const blocks = weekHeartbeat(input, { week, asOf, size: 'startup', baseline });
++
++  it('matches expected-week.csv row by row, in display order', () => {
++    const expected = csvRecords('expected-week.csv');
++    const got = blocks.flatMap((b) => b.rows.map((r) => ({ app: b.app, r })));
++    // blocks come in app-name order: api, then web
++    const want = [...expected].sort((a, b) => (a.app as string).localeCompare(b.app as string));
++    expect(got.map((g) => `${g.app}:${g.r.n}`)).toEqual(want.map((e) => `${e.app}:${e.n}`));
++    for (const [i, e] of want.entries()) {
++      const r = (got[i] as { r: HeartbeatRow }).r;
++      expect({
++        state: r.state,
++        value: r.value,
++        count: r.count,
++        numerator: r.totals?.numerator ?? null,
++        denominator: r.totals?.denominator ?? null,
++        window: r.window,
++        before: r.before,
++      }).toEqual({
++        state: e.state,
++        value: cell(e.value),
++        count: Number(e.count),
++        numerator: cell(e.numerator),
++        denominator: cell(e.denominator),
++        window: e.window,
++        before: cell(e.before),
++      });
++    }
++  });
++
++  it('names the miss on 3 with its lever, and none on 4', () => {
++    const web = blocks.find((b) => b.app === 'web');
++    expect(web?.miss).toEqual([{ n: 3, lever: 'mergeTiers.autoMerge' }]);
++    expect(blocks.find((b) => b.app === 'api')?.miss).toEqual([]);
++  });
++
++  it('carries the fixed notes', () => {
++    const web = blocks.find((b) => b.app === 'web');
++    const api = blocks.find((b) => b.app === 'api');
++    const notes = (b: typeof web, n: number) => b?.rows.find((r) => r.n === n)?.notes;
++    expect(notes(web, 1)).toEqual([]); // week 14 after install: not early
++    expect(notes(web, 3)).toEqual(['reverts and hotfixes, plus reopened items']);
++    expect(notes(web, 5)).toEqual(['still inside 30 days']);
++    expect(notes(web, 7)).toEqual(['forge-visible minutes, a floor']);
++    expect(notes(api, 5)).toEqual(['early weeks']);
++    expect(notes(api, 6)).toEqual(['early weeks', 'at list price, not a bill']);
++    // "no release data" and "not measured" stand alone: there is no figure to call early
++    expect(notes(api, 1)).toEqual([]);
++    expect(notes(api, 8)).toEqual([]);
++    expect(notes(api, 3)).toEqual(['reverts and hotfixes, plus reopened items']); // 3 is never "early": it has a before
++  });
++
++  it('is a pure recompute: the same inputs give the same block', () => {
++    expect(weekHeartbeat(loadFixtureInput(), { week, asOf, size: 'startup', baseline })).toEqual(blocks);
++  });
++});
++
++describe('delivery rules on the fixture', () => {
++  it('Solo: rolling four weeks for every number, and six numbers at most (4 and 7 absent)', () => {
++    const web = appHeartbeat(input, 'web', { week, asOf, size: 'solo', baseline });
++    expect(web?.rows.map((r) => r.n)).toEqual([1, 2, 3, 5, 6, 8]);
++    expect(web?.rows.every((r) => r.window === '4 weeks' || r.state === 'not-measured')).toBe(true);
++  });
++
++  it('no baseline: no "before" anywhere, and no miss line', () => {
++    const web = appHeartbeat(input, 'web', { week, asOf, size: 'startup' });
++    expect(web?.rows.every((r) => r.before === null)).toBe(true);
++    expect(web?.miss).toEqual([]);
++  });
++
++  it('a baseline under another rule ID gives no "before" (same rule or none)', () => {
++    const renamed = baseline.map((r) => ({ ...r, rule: r.rule.replace('.v1', '.v9') }));
++    const web = appHeartbeat(input, 'web', { week, asOf, size: 'startup', baseline: renamed });
++    expect(web?.rows.every((r) => r.before === null)).toBe(true);
++  });
++
++  it('"before" appears only on 3, 4 and 7, whatever the baseline holds', () => {
++    const forged = [...baseline, ...[1, 2, 5, 6, 8].map((n) => ({ ...(baseline[1] as (typeof baseline)[number]), n }))];
++    const web = appHeartbeat(input, 'web', { week, asOf, size: 'startup', baseline: forged as typeof baseline });
++    for (const r of web?.rows ?? []) if (![3, 4, 7].includes(r.n)) expect(r.before).toBeNull();
++  });
++
++  it('speed beside stability: rows are ordered 1, 2, 3, 5, then the rest', () => {
++    const web = appHeartbeat(input, 'web', { week, asOf, size: 'smb', baseline });
++    expect(web?.rows.map((r) => r.n)).toEqual([...ROW_ORDER]);
++  });
++
++  it('an unknown app gives no block', () => {
++    expect(appHeartbeat(input, 'nope', { week, asOf, size: 'startup' })).toBeNull();
++  });
++
++  it('a week with nothing: counts of 0, never an invented value', () => {
++    const empty = appHeartbeat(input, 'web', { week: '2026-W20', asOf, size: 'startup' });
++    for (const r of empty?.rows ?? []) {
++      expect(r.count).toBe(0);
++      expect(r.value).toBeNull();
++    }
++    // 4 and 7 have no reviewers in an empty week: absent
++    expect(empty?.rows.map((r) => r.n)).toEqual([1, 2, 3, 5, 6, 8]);
++  });
++});
+diff --git a/core/packages/heartbeat/src/week.ts b/core/packages/heartbeat/src/week.ts
+new file mode 100644
+index 0000000..f1bce4a
+--- /dev/null
++++ b/core/packages/heartbeat/src/week.ts
+@@ -0,0 +1,159 @@
++// Week mode (plan-v0.8 3.4): the digest block for one week, per app, by delivery's rules.
++// - Eight is the cap; 4 and 7 are absent under three reviewers, and always at Solo (six numbers).
++// - Speed with stability: 1 and 2 are rendered with 3, and 5 beside 3; without 3 none of them shows.
++// - Small counts: under 10 events in the week the window is the last four weeks; under 10 there
++//   too, counts and totals only. Solo's window is always the rolling four weeks.
++// - A "before" only for 3, 4 and 7, only from a baseline computed by the same rule.
++// - 1, 2, 5, 6 and 8 read "early weeks" in the app's first weeks; never a baseline.
++// - The miss line: 3 or 4 worse than its "before" for two windows, each with at least 10 events.
++
++import type {
++  AppFacts,
++  AppHeartbeat,
++  HeartbeatInput,
++  HeartbeatNumber,
++  HeartbeatRow,
++  IsoWeek,
++  MissLine,
++  RowNote,
++  SeriesRow,
++  TeamSize,
++} from './proposed-contract.js';
++import { LABELS, type RawNumber, RULES, type RuleContext, UNITS } from './rules.js';
++import { beforeFrom, MIN_REVIEWERS } from './series.js';
++import { addWeeks, weekIndex, windowEnding } from './time.js';
++
++/** Delivery "Small counts": the minimum events behind a shown value. */
++export const MIN_EVENTS = 10;
++
++/** The small-count fallback and Solo's rolling window, in weeks. */
++export const WIDE_WINDOW_WEEKS = 4;
++
++/** Week indexes 0 to 4 read "early weeks" *(ours: week 0 and the four after it; value never judges 1 to 4)*. */
++export const EARLY_WEEKS_LAST_INDEX = 4;
++
++/** Display order: speed beside stability (1, 2 with 3; 5 beside 3), then the rest. */
++export const ROW_ORDER: readonly HeartbeatNumber[] = [1, 2, 3, 5, 4, 6, 7, 8];
++
++const SPEED: readonly HeartbeatNumber[] = [1, 2, 5];
++const EARLY: readonly HeartbeatNumber[] = [1, 2, 5, 6, 8];
++const REVIEWER_BOUND: readonly HeartbeatNumber[] = [4, 7];
++
++/** The lever each miss names *(ours: delivery names both levers; each number gets the one that moves it)*. */
++export const MISS_LEVERS = { 3: 'mergeTiers.autoMerge', 4: 'maxOpenPRs' } as const;
++
++export interface WeekOptions {
++  week: IsoWeek;
++  asOf: Date;
++  size: TeamSize;
++  /** The committed `baseline.csv`, parsed; absent or empty means no "before". */
++  baseline?: readonly SeriesRow[];
++}
++
++function rawOver(
++  n: HeartbeatNumber,
++  input: HeartbeatInput,
++  app: string,
++  week: IsoWeek,
++  weeks: number,
++  asOf: Date,
++): RawNumber {
++  const ctx: RuleContext = { input, app, window: windowEnding(week, weeks), asOf, phase: 'install' };
++  return RULES[n](ctx);
++}
++
++function rowFor(
++  n: HeartbeatNumber,
++  facts: AppFacts,
++  input: HeartbeatInput,
++  o: WeekOptions,
++  early: boolean,
++): HeartbeatRow | null {
++  const base = {
++    n,
++    label: LABELS[n],
++    unit: UNITS[n],
++    before: null,
++    notes: [] as RowNote[],
++  };
++  if (REVIEWER_BOUND.includes(n) && o.size === 'solo') return null;
++  if ((n === 1 || n === 2) && !facts.releaseStep) {
++    return { ...base, state: 'no-release-data', value: null, count: 0, totals: null, window: 'week' };
++  }
++  if (n === 8 && !facts.healthJob) {
++    return { ...base, state: 'not-measured', value: null, count: 0, totals: null, window: 'week' };
++  }
++
++  let weeks = o.size === 'solo' ? WIDE_WINDOW_WEEKS : 1;
++  let raw = rawOver(n, input, facts.app, o.week, weeks, o.asOf);
++  if (raw.count < MIN_EVENTS && weeks === 1) {
++    weeks = WIDE_WINDOW_WEEKS;
++    raw = rawOver(n, input, facts.app, o.week, weeks, o.asOf);
++  }
++  if (REVIEWER_BOUND.includes(n) && (raw.reviewers ?? 0) < MIN_REVIEWERS) return null;
++
++  const notes: RowNote[] = [];
++  if (early && EARLY.includes(n)) notes.push('early weeks');
++  if (n === 3) notes.push('reverts and hotfixes, plus reopened items');
++  if (n === 5 && raw.pending > 0) notes.push('still inside 30 days');
++  if (n === 6 && facts.harnessReportedCost) notes.push('harness-reported');
++  if (n === 6 && facts.flatRate) notes.push('at list price, not a bill');
++  if (n === 7) notes.push('forge-visible minutes, a floor');
++
++  const small = raw.count < MIN_EVENTS;
++  const state = small ? 'counts-only' : raw.value === null ? 'no-data' : 'value';
++  return {
++    ...base,
++    state,
++    value: state === 'value' ? raw.value : null,
++    count: raw.count,
++    totals: raw.totals,
++    window: weeks === 1 ? 'week' : '4 weeks',
++    before: o.baseline ? beforeFrom(o.baseline, facts.app, n) : null,
++    notes,
++  };
++}
++
++/** The miss lines for one app: 3 or 4 worse than its "before" in this window and the one before. */
++export function missLines(
++  input: HeartbeatInput,
++  app: string,
++  o: WeekOptions,
++  rows: readonly HeartbeatRow[],
++): MissLine[] {
++  const weeks = o.size === 'solo' ? WIDE_WINDOW_WEEKS : 1;
++  const out: MissLine[] = [];
++  for (const n of [3, 4] as const) {
++    const row = rows.find((r) => r.n === n);
++    if (!row || row.before === null) continue;
++    const reference = row.before;
++    const windowsWorse = [o.week, addWeeks(o.week, -weeks)].every((wk) => {
++      const raw = rawOver(n, input, app, wk, weeks, o.asOf);
++      if (n === 4 && (raw.reviewers ?? 0) < MIN_REVIEWERS) return false;
++      return raw.count >= MIN_EVENTS && raw.value !== null && raw.value > reference;
++    });
++    if (windowsWorse) out.push({ n, lever: MISS_LEVERS[n] });
++  }
++  return out;
++}
++
++/** One app's block for the week. Unknown apps give null. */
++export function appHeartbeat(input: HeartbeatInput, app: string, o: WeekOptions): AppHeartbeat | null {
++  const facts = input.apps.find((a) => a.app === app);
++  if (!facts) return null;
++  const idx = weekIndex(o.week, facts.firstRunAt);
++  const early = idx === null || idx <= EARLY_WEEKS_LAST_INDEX;
++  let rows = ROW_ORDER.map((n) => rowFor(n, facts, input, o, early)).filter((r): r is HeartbeatRow => r !== null);
++  // Speed is never shown without stability.
++  if (!rows.some((r) => r.n === 3)) rows = rows.filter((r) => !SPEED.includes(r.n));
++  return { app, week: o.week, rows, miss: missLines(input, app, o, rows) };
++}
++
++/** Every app's block, in name order. The caller passes only apps the reader can read (render filters again). */
++export function weekHeartbeat(input: HeartbeatInput, o: WeekOptions): AppHeartbeat[] {
++  return input.apps
++    .map((a) => a.app)
++    .sort()
++    .map((app) => appHeartbeat(input, app, o))
++    .filter((b): b is AppHeartbeat => b !== null);
++}
+diff --git a/core/packages/heartbeat/test/fixtures/accepts.csv b/core/packages/heartbeat/test/fixtures/accepts.csv
+new file mode 100644
+index 0000000..95ea925
+--- /dev/null
++++ b/core/packages/heartbeat/test/fixtures/accepts.csv
+@@ -0,0 +1,13 @@
++key,at
++GH-1,2026-12-10T02:00:00Z
++GH-2,2026-12-09T16:00:00Z
++GH-3,2026-12-09T06:00:00Z
++GH-4,2026-12-08T20:00:00Z
++GH-5,2026-12-08T10:00:00Z
++GH-6,2026-12-08T00:00:00Z
++GH-7,2026-12-07T14:00:00Z
++GH-8,2026-12-07T04:00:00Z
++GH-9,2026-12-06T18:00:00Z
++GH-10,2026-12-09T12:00:00Z
++GH-10,2026-12-06T08:00:00Z
++GH-10,2026-12-11T00:00:00Z
+diff --git a/core/packages/heartbeat/test/fixtures/apps.csv b/core/packages/heartbeat/test/fixtures/apps.csv
+new file mode 100644
+index 0000000..0911524
+--- /dev/null
++++ b/core/packages/heartbeat/test/fixtures/apps.csv
+@@ -0,0 +1,3 @@
++app,firstRunAt,releaseStep,healthJob,flatRate,harnessReportedCost
++web,2026-09-01T00:00:00Z,true,true,false,false
++api,2026-12-01T09:00:00Z,false,false,true,false
+diff --git a/core/packages/heartbeat/test/fixtures/baseline.csv b/core/packages/heartbeat/test/fixtures/baseline.csv
+new file mode 100644
+index 0000000..284f04c
+--- /dev/null
++++ b/core/packages/heartbeat/test/fixtures/baseline.csv
+@@ -0,0 +1,14 @@
++week,app,n,variant,rule,value,count,numerator,denominator
++2026-W29,web,3,all,change-fail.v0,90,10,9,10
++2026-W30,web,3,all,change-fail.v1,10,10,1,10
++2026-W30,web,3,no-auto,change-fail.v1,10,10,1,10
++2026-W30,web,4,all,review-wait.v1,4,12,,
++2026-W30,web,7,all,review-minutes.v1,2,10,20,10
++2026-W31,web,3,all,change-fail.v1,20,10,2,10
++2026-W31,web,3,no-auto,change-fail.v1,20,10,2,10
++2026-W31,web,4,all,review-wait.v1,6,11,,
++2026-W31,web,7,all,review-minutes.v1,1,10,10,10
++2026-W32,web,3,all,change-fail.v1,0,10,0,10
++2026-W32,web,3,no-auto,change-fail.v1,0,10,0,10
++2026-W32,web,4,all,review-wait.v1,8,13,,
++2026-W32,web,7,all,review-minutes.v1,3,10,30,10
+diff --git a/core/packages/heartbeat/test/fixtures/changes.csv b/core/packages/heartbeat/test/fixtures/changes.csv
+new file mode 100644
+index 0000000..10a254a
+--- /dev/null
++++ b/core/packages/heartbeat/test/fixtures/changes.csv
+@@ -0,0 +1,39 @@
++app,prNumber,mergedAt,key,autoMerged,revertedAt,hotfixedAt
++web,101,2026-12-08T12:00:00Z,GH-1,false,,
++web,102,2026-12-08T12:00:00Z,GH-2,false,2026-12-09T12:00:00Z,
++web,103,2026-12-08T12:00:00Z,GH-3,false,,
++web,104,2026-12-08T12:00:00Z,GH-4,false,,
++web,105,2026-12-08T12:00:00Z,GH-5,false,,2026-12-15T12:00:00Z
++web,106,2026-12-08T12:00:00Z,GH-6,false,,
++web,107,2026-12-08T12:00:00Z,GH-7,false,,
++web,108,2026-12-08T12:00:00Z,GH-8,false,,
++web,109,2026-12-08T12:00:00Z,GH-9,false,,
++web,110,2026-12-08T12:00:00Z,GH-10,false,2026-12-20T12:00:00Z,
++web,111,2026-12-08T12:00:00Z,GH-11,false,,
++web,112,2026-12-08T12:00:00Z,GH-12,false,2026-12-11T12:00:00Z,
++web,113,2026-12-09T12:00:00Z,GH-3,false,,
++web,114,2026-12-09T12:00:00Z,,false,,
++web,115,2026-12-09T12:00:00Z,,false,,
++web,116,2026-12-09T12:00:00Z,,false,,
++web,117,2026-12-09T12:00:00Z,,false,,
++web,118,2026-12-09T12:00:00Z,,false,,
++web,119,2026-12-09T12:00:00Z,,false,,
++web,120,2026-12-09T12:00:00Z,,true,,
++web,121,2026-12-09T12:00:00Z,,true,,
++web,122,2026-12-09T12:00:00Z,,false,,
++web,123,2026-12-09T12:00:00Z,,false,,
++web,124,2026-12-09T12:00:00Z,,false,,
++web,125,2026-12-09T12:00:00Z,,false,,
++web,401,2026-12-02T12:00:00Z,,false,2026-12-03T12:00:00Z,
++web,402,2026-12-02T12:00:00Z,,false,2026-12-03T12:00:00Z,
++web,403,2026-12-02T12:00:00Z,,false,,
++web,404,2026-12-02T12:00:00Z,,false,,
++web,405,2026-12-02T12:00:00Z,,false,,
++web,406,2026-12-02T12:00:00Z,,false,,
++web,407,2026-12-02T12:00:00Z,,false,,
++web,408,2026-12-02T12:00:00Z,,false,,
++web,409,2026-12-02T12:00:00Z,,false,,
++web,410,2026-12-02T12:00:00Z,,false,,
++api,1,2026-12-09T12:00:00Z,GH-50,false,,
++api,2,2026-12-09T12:00:00Z,,false,,
++api,3,2026-12-09T12:00:00Z,,false,,
+diff --git a/core/packages/heartbeat/test/fixtures/expected-week.csv b/core/packages/heartbeat/test/fixtures/expected-week.csv
+new file mode 100644
+index 0000000..49f885f
+--- /dev/null
++++ b/core/packages/heartbeat/test/fixtures/expected-week.csv
+@@ -0,0 +1,15 @@
++app,n,state,value,count,numerator,denominator,window,before
++web,1,value,12,12,,,week,
++web,2,value,50,11,,,week,
++web,3,value,16,25,4,25,week,10
++web,5,value,80,10,8,10,week,
++web,4,value,5.5,10,,,4 weeks,6
++web,6,value,0.63,10,6.3,10,week,
++web,7,value,1.18,22,26,22,week,2
++web,8,value,2,12,2,12,week,
++api,1,no-release-data,,0,,,week,
++api,2,no-release-data,,0,,,week,
++api,3,counts-only,,3,0,3,4 weeks,
++api,5,counts-only,,0,0,0,4 weeks,
++api,6,counts-only,,1,0.8,1,4 weeks,
++api,8,not-measured,,0,,,week,
+diff --git a/core/packages/heartbeat/test/fixtures/expected-week.txt b/core/packages/heartbeat/test/fixtures/expected-week.txt
+new file mode 100644
+index 0000000..82cf6a7
+--- /dev/null
++++ b/core/packages/heartbeat/test/fixtures/expected-week.txt
+@@ -0,0 +1,19 @@
++Heartbeat 2026-W50: api
++  1. Changes released: no release data
++  2. Lead time, median: no release data
++  3. Change fail rate: counts only (0 of 3 changes, 4 weeks) [reverts and hotfixes, plus reopened items]
++  5. Merge rate: counts only (0 of 0 pull requests, 4 weeks) [early weeks]
++  6. Model cost per accepted change: counts only ($0.80 over 1 accepted changes, 4 weeks) [early weeks; at list price, not a bill]
++  8. Health-gate trips: not measured
++Heartbeat 2026-W50: web
++  1. Changes released: 12 (12 items)
++  2. Lead time, median: 2.1 d (11 items)
++  3. Change fail rate: 16.0% (4 of 25 changes; before 10.0%) [reverts and hotfixes, plus reopened items]
++  5. Merge rate: 80.0% (8 of 10 pull requests) [still inside 30 days]
++  4. Review wait, median: 5.5 h (10 pull requests, 4 weeks; before 6.0 h)
++  6. Model cost per accepted change: $0.63 ($6.30 over 10 accepted changes)
++  7. Review minutes per accepted change: 1.2 min (26.0 min over 22 changes; before 2.0 min) [forge-visible minutes, a floor]
++  8. Health-gate trips: 2 (2 of 12 checks)
++  Miss: Change fail rate worse than before for two windows. Lever: shrink mergeTiers.autoMerge, by pull request.
++No owner: no owner of .factory/** has merged or accepted a brief for 8 weeks. Every merge waits for a person; an owner's next merge lifts this.
++measured from events; not a with-and-without-AI comparison
+diff --git a/core/packages/heartbeat/test/fixtures/health.csv b/core/packages/heartbeat/test/fixtures/health.csv
+new file mode 100644
+index 0000000..d932827
+--- /dev/null
++++ b/core/packages/heartbeat/test/fixtures/health.csv
+@@ -0,0 +1,14 @@
++app,at,passed
++web,2026-12-07T08:00:00Z,true
++web,2026-12-07T14:00:00Z,true
++web,2026-12-08T08:00:00Z,true
++web,2026-12-08T14:00:00Z,false
++web,2026-12-09T08:00:00Z,true
++web,2026-12-09T14:00:00Z,true
++web,2026-12-10T08:00:00Z,true
++web,2026-12-10T14:00:00Z,true
++web,2026-12-11T08:00:00Z,true
++web,2026-12-11T14:00:00Z,false
++web,2026-12-12T08:00:00Z,true
++web,2026-12-12T14:00:00Z,true
++web,2026-12-04T08:00:00Z,false
+diff --git a/core/packages/heartbeat/test/fixtures/items.csv b/core/packages/heartbeat/test/fixtures/items.csv
+new file mode 100644
+index 0000000..3d6636a
+--- /dev/null
++++ b/core/packages/heartbeat/test/fixtures/items.csv
+@@ -0,0 +1,16 @@
++key,app,status,completedAt,reopenedAt
++GH-1,web,completed,2026-12-10T12:00:00Z,
++GH-2,web,completed,2026-12-10T12:00:00Z,
++GH-3,web,completed,2026-12-10T12:00:00Z,
++GH-4,web,completed,2026-12-10T12:00:00Z,
++GH-5,web,completed,2026-12-10T12:00:00Z,
++GH-6,web,completed,2026-12-10T12:00:00Z,
++GH-7,web,completed,2026-12-10T12:00:00Z,
++GH-8,web,completed,2026-12-10T12:00:00Z,
++GH-9,web,completed,2026-12-10T12:00:00Z,
++GH-10,web,completed,2026-12-10T12:00:00Z,
++GH-11,web,completed,2026-12-10T12:00:00Z,
++GH-12,web,open,2026-12-08T12:00:00Z,2026-12-11T12:00:00Z
++GH-13,web,completed,2026-12-10T12:00:00Z,2026-12-09T12:00:00Z
++GH-14,web,completed,2026-12-02T12:00:00Z,
++GH-50,api,merged,,
+diff --git a/core/packages/heartbeat/test/fixtures/pulls.csv b/core/packages/heartbeat/test/fixtures/pulls.csv
+new file mode 100644
+index 0000000..754cd8c
+--- /dev/null
++++ b/core/packages/heartbeat/test/fixtures/pulls.csv
+@@ -0,0 +1,26 @@
++app,prNumber,factory,openedAt,readyAt,firstHumanReviewAt,firstHumanReviewer,mergedAt,closedAt,autoMerged
++web,201,false,2026-12-09T11:00:00Z,2026-12-09T11:00:00Z,2026-12-09T12:00:00Z,00000000-0000-4000-8000-00000000000a,,,false
++web,202,false,2026-12-09T10:00:00Z,2026-12-09T10:00:00Z,2026-12-09T12:00:00Z,00000000-0000-4000-8000-00000000000b,,,false
++web,203,false,2026-12-09T09:00:00Z,2026-12-09T09:00:00Z,2026-12-09T12:00:00Z,00000000-0000-4000-8000-00000000000c,,,false
++web,204,false,2026-12-09T08:00:00Z,2026-12-09T08:00:00Z,2026-12-09T12:00:00Z,00000000-0000-4000-8000-00000000000a,,,false
++web,205,false,2026-12-09T07:00:00Z,2026-12-09T07:00:00Z,2026-12-09T12:00:00Z,00000000-0000-4000-8000-00000000000b,,,false
++web,206,false,2026-12-09T06:00:00Z,2026-12-09T06:00:00Z,2026-12-09T12:00:00Z,00000000-0000-4000-8000-00000000000c,,,false
++web,207,false,2026-11-25T05:00:00Z,2026-11-25T05:00:00Z,2026-11-25T12:00:00Z,00000000-0000-4000-8000-00000000000a,,,false
++web,208,false,2026-11-25T04:00:00Z,2026-11-25T04:00:00Z,2026-11-25T12:00:00Z,00000000-0000-4000-8000-00000000000b,,,false
++web,209,false,2026-11-25T03:00:00Z,2026-11-25T03:00:00Z,2026-11-25T12:00:00Z,00000000-0000-4000-8000-00000000000c,,,false
++web,210,false,2026-11-25T02:00:00Z,2026-11-25T02:00:00Z,2026-11-25T12:00:00Z,00000000-0000-4000-8000-00000000000a,,,false
++web,211,false,2026-12-09T08:00:00Z,,2026-12-09T12:00:00Z,00000000-0000-4000-8000-00000000000a,,,false
++web,212,false,2026-12-09T13:00:00Z,2026-12-09T13:00:00Z,2026-12-09T12:00:00Z,00000000-0000-4000-8000-00000000000b,,,false
++web,301,true,2026-12-08T10:00:00Z,,,,2026-12-09T10:00:00Z,2026-12-09T10:00:00Z,false
++web,302,true,2026-12-08T10:00:00Z,,,,2026-12-09T10:00:00Z,2026-12-09T10:00:00Z,false
++web,303,true,2026-12-08T10:00:00Z,,,,2026-12-09T10:00:00Z,2026-12-09T10:00:00Z,false
++web,304,true,2026-12-08T10:00:00Z,,,,2026-12-09T10:00:00Z,2026-12-09T10:00:00Z,false
++web,305,true,2026-12-08T10:00:00Z,,,,2026-12-09T10:00:00Z,2026-12-09T10:00:00Z,false
++web,306,true,2026-12-08T10:00:00Z,,,,2026-12-09T10:00:00Z,2026-12-09T10:00:00Z,false
++web,307,true,2026-12-08T10:00:00Z,,,,2026-12-09T10:00:00Z,2026-12-09T10:00:00Z,false
++web,308,true,2026-12-08T10:00:00Z,,,,,2026-12-12T10:00:00Z,false
++web,309,true,2026-12-08T10:00:00Z,,,,,,false
++web,310,true,2026-12-08T10:00:00Z,,,,2026-12-08T11:00:00Z,2026-12-08T11:00:00Z,true
++web,311,true,2026-12-07T09:00:00Z,,,,2026-12-09T09:00:00Z,2026-12-09T09:00:00Z,false
++web,312,true,2026-12-07T09:00:00Z,,,,,2026-12-10T09:00:00Z,false
++web,313,true,2026-12-01T09:00:00Z,,,,2026-12-02T09:00:00Z,2026-12-02T09:00:00Z,false
+diff --git a/core/packages/heartbeat/test/fixtures/reviews.csv b/core/packages/heartbeat/test/fixtures/reviews.csv
+new file mode 100644
+index 0000000..cfc4e3b
+--- /dev/null
++++ b/core/packages/heartbeat/test/fixtures/reviews.csv
+@@ -0,0 +1,11 @@
++app,prNumber,reviewer,at
++web,101,00000000-0000-4000-8000-00000000000a,2026-12-08T10:00:00Z
++web,101,00000000-0000-4000-8000-00000000000a,2026-12-08T10:05:00Z
++web,101,00000000-0000-4000-8000-00000000000a,2026-12-08T10:12:00Z
++web,101,00000000-0000-4000-8000-00000000000a,2026-12-08T11:00:00Z
++web,101,00000000-0000-4000-8000-00000000000b,2026-12-08T10:03:00Z
++web,104,00000000-0000-4000-8000-00000000000b,2026-12-09T14:00:00Z
++web,104,00000000-0000-4000-8000-00000000000b,2026-12-09T14:10:00Z
++web,114,00000000-0000-4000-8000-00000000000c,2026-12-10T09:00:00Z
++web,114,00000000-0000-4000-8000-00000000000c,2026-12-10T09:30:00Z
++web,101,00000000-0000-4000-8000-00000000000a,2026-12-14T10:00:00Z
+diff --git a/core/packages/heartbeat/test/fixtures/runs.csv b/core/packages/heartbeat/test/fixtures/runs.csv
+new file mode 100644
+index 0000000..42338be
+--- /dev/null
++++ b/core/packages/heartbeat/test/fixtures/runs.csv
+@@ -0,0 +1,10 @@
++app,trigger,key,startedAt,usd
++web,request,GH-1,2026-12-10T02:00:00Z,1.50
++web,request,GH-2,2026-12-09T16:00:00Z,2.25
++web,request,GH-3,2026-12-09T06:00:00Z,0.75
++web,ci-failure,GH-11,2026-12-10T07:00:00Z,0.40
++web,request,GH-13,2026-12-08T09:00:00Z,1.10
++web,request,,2026-12-11T00:00:00Z,0.30
++web,replay,,2026-12-12T00:00:00Z,9.99
++web,request,GH-9,2026-12-06T18:00:00Z,5.00
++api,request,GH-50,2026-12-09T00:00:00Z,0.80
+diff --git a/core/packages/heartbeat/tsconfig.json b/core/packages/heartbeat/tsconfig.json
+new file mode 100644
+index 0000000..f39b4f1
+--- /dev/null
++++ b/core/packages/heartbeat/tsconfig.json
+@@ -0,0 +1,14 @@
++{
++  "extends": "../../tsconfig.base.json",
++  "compilerOptions": {
++    "rootDir": "src",
++    "outDir": "dist",
++    "tsBuildInfoFile": "dist/.tsbuildinfo"
++  },
++  "include": ["src/**/*"],
++  "references": [
++    {
++      "path": "../api"
++    }
++  ]
++}
+diff --git a/core/pnpm-lock.yaml b/core/pnpm-lock.yaml
+index b9f3fcc..85ce8d0 100644
+--- a/core/pnpm-lock.yaml
++++ b/core/pnpm-lock.yaml
+@@ -297,6 +297,22 @@ importers:
+         specifier: 'catalog:'
+         version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+ 
++  packages/heartbeat:
++    dependencies:
++      '@asf/api':
++        specifier: workspace:*
++        version: link:../api
++    devDependencies:
++      '@types/node':
++        specifier: 'catalog:'
++        version: 22.20.7
++      typescript:
++        specifier: 'catalog:'
++        version: 5.9.3
++      vitest:
++        specifier: 'catalog:'
++        version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
++
+   packages/launcher:
+     dependencies:
+       '@asf/api':
+-- 
+2.43.0
+
