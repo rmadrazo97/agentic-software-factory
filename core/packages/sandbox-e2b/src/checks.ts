@@ -45,13 +45,28 @@ export interface ProxyTarget {
 }
 
 /**
- * Parses `opts.proxy`. Refused: absent; not `http://<IPv4>:<port>` (a name would need a
- * resolver, a path or credentials have no place); a CA that is not one X.509 CA certificate,
- * or that carries a private key.
+ * Parses `opts.proxy` (refusal codes as `SANDBOX_CREATE_RULES`):
+ * - absent: `proxy-required` (no sandbox without its run's proxy, inv-47);
+ * - not `http://<IPv4>:<port>` (a name would need a resolver in the VM, a path or credentials
+ *   have no place), or a CA that is not one X.509 CA certificate or carries a private key:
+ *   `bad-proxy`;
+ * - on the seat listener's port: `seat-listener` (the microVM would get the seat box's unread
+ *   tunnel to the model host, inv-48). The port alone decides, whatever the address, as both
+ *   listeners are on one Envoy.
  */
-export function checkProxy(proxy: ProxySpec | undefined): { target: ProxyTarget } | { refusal: Refusal } {
-  const refuse = (message: string) => ({ refusal: { rule: SANDBOX_CREATE_RULES.proxyRequired, message } });
-  if (!proxy) return refuse('no proxy: a sandbox is never created without its run proxy');
+export function checkProxy(
+  proxy: ProxySpec | undefined,
+  seatPort?: number,
+): { target: ProxyTarget } | { refusal: Refusal } {
+  if (!proxy) {
+    return {
+      refusal: {
+        rule: SANDBOX_CREATE_RULES.proxyRequired,
+        message: 'no proxy: a sandbox is never created without its run proxy',
+      },
+    };
+  }
+  const refuse = (message: string) => ({ refusal: { rule: SANDBOX_CREATE_RULES.badProxy, message } });
   let u: URL;
   try {
     u = new URL(proxy.url);
@@ -64,6 +79,12 @@ export function checkProxy(proxy: ProxySpec | undefined): { target: ProxyTarget 
   if (isIP(u.hostname) !== 4) return refuse('proxy host must be an IPv4 literal');
   const port = Number(u.port);
   if (!u.port || !Number.isInteger(port) || port < 1 || port > 65535) return refuse('proxy url needs an explicit port');
+  if (seatPort !== undefined && port === seatPort) {
+    return {
+      refusal: { rule: SANDBOX_CREATE_RULES.seatListener, message: 'the sandbox proxy is the seat listener' },
+    };
+  }
+  if (typeof proxy.caPem !== 'string') return refuse('proxy CA does not parse');
   if (/PRIVATE KEY/.test(proxy.caPem)) return refuse('proxy CA must not contain a private key');
   const blocks = proxy.caPem.match(/-----BEGIN CERTIFICATE-----/g) ?? [];
   if (blocks.length !== 1) return refuse('proxy CA must be exactly one PEM certificate');
@@ -74,6 +95,12 @@ export function checkProxy(proxy: ProxySpec | undefined): { target: ProxyTarget 
     return refuse('proxy CA does not parse');
   }
   return { target: { ip: u.hostname, port, caPem: proxy.caPem.trim() } };
+}
+
+/** A TCP port number (1 to 65535), or a `TypeError`: deployment config, checked at construction. */
+export function validPort(port: number, what: string): number {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new TypeError(`${what} must be a TCP port`);
+  return port;
 }
 
 // ---- template ----

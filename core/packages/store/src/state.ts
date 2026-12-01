@@ -36,12 +36,20 @@ export async function getText(db: Db, id: string): Promise<string | null> {
  * Past `expires_at` at the caller's `now`, or (v0.4 §3.4 step 1, the backstop) created more than
  * `TEXT_TTL_DAYS` before the database's own `now()`, whatever `expires_at` says: no caller clock
  * or call-site expiry can keep text past 30 days (inv-34).
+ *
+ * v0.6 (plan-v0.6 §6, §13 call 7): the same statement prunes `egress_denials` first seen more than
+ * `TEXT_TTL_DAYS` before the database's `now()` (a denied host is run-chosen text). Only the
+ * database clock counts for them, so a caller's clock can neither keep nor drop one early. The
+ * count returned stays the `run_text` rows (`text.expired { texts }`); `runs.egress_denied` keeps
+ * the run's total.
  */
 export async function deleteExpiredTexts(db: Db, now: Date): Promise<number> {
   const rows = await db.query<{ n: number }>(
     `WITH gone AS (
-       DELETE FROM run_text WHERE expires_at <= $1 OR created_at < now() - make_interval(days => $2) RETURNING 1)
-     SELECT count(*)::int AS n FROM gone`,
+       DELETE FROM run_text WHERE expires_at <= $1 OR created_at < now() - make_interval(days => $2) RETURNING 1),
+     denials AS (
+       DELETE FROM egress_denials WHERE first_at < now() - make_interval(days => $2) RETURNING 1)
+     SELECT (SELECT count(*)::int FROM gone) AS n, (SELECT count(*)::int FROM denials) AS d`,
     [now, TEXT_TTL_DAYS],
   );
   return rows[0]?.n ?? 0;

@@ -37,6 +37,40 @@ describe('version', () => {
     expect(seen[0]?.files).toEqual([]);
   });
 
+  it('a timed-out --version ends the harness with HarnessHost.kill (v0.6 §3.5)', async () => {
+    const killed: string[] = [];
+    const host: HarnessHost = {
+      ...stub({ exitCode: null, timedOut: true }).host,
+      kill: async (runId, stepId) => {
+        killed.push(`${runId}/${stepId}`);
+      },
+    };
+    await expect(hs.version(host, 'r', 'st')).rejects.toThrow(expect.objectContaining({ code: 'timed-out' }));
+    expect(killed).toEqual(['r/st']);
+  });
+
+  it('a read version, or an unreadable one, does not kill (the step may exec again)', async () => {
+    let kills = 0;
+    for (const res of [{ stdout: `${PIN} (Claude Code)\n` }, { exitCode: 1 }]) {
+      const host: HarnessHost = {
+        ...stub(res).host,
+        kill: async () => {
+          kills++;
+        },
+      };
+      await hs.version(host, 'r', 'st').catch(() => undefined);
+    }
+    expect(kills).toBe(0);
+  });
+
+  it('a kill that fails on timeout propagates (never read as a version)', async () => {
+    const host: HarnessHost = {
+      ...stub({ exitCode: null, timedOut: true }).host,
+      kill: async () => Promise.reject(new Error('seat box gone')),
+    };
+    await expect(hs.checkPin(host, 'r', 'st', PIN)).rejects.toThrow('seat box gone');
+  });
+
   it.each<[string, Partial<ExecRes>, string]>([
     ['a non-zero exit', { exitCode: 127, stdout: `${PIN} (Claude Code)` }, 'unreadable'],
     ['no version', { stdout: 'command not found' }, 'unreadable'],

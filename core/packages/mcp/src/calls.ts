@@ -22,12 +22,14 @@ import {
   maskDeep,
   maskLine,
   type RaiseSink,
+  type SandboxToolSink,
   type StepInputSource,
 } from '@asf/api';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { type Principal, readRunInput } from './authorize.js';
 import type { McpEndpoint } from './http-guard.js';
 import { callRaise } from './raise.js';
+import { callSandboxTool } from './sandbox.js';
 import type { DoorTool } from './tools.js';
 
 /** Longest hand-over title (§3.8). */
@@ -78,6 +80,8 @@ export interface CallDeps {
   invoke: ActionInvoker | null;
   /** v0.5: `McpDoorOptions.raises`; absent or null: no `raise` tool. */
   raises?: RaiseSink | null;
+  /** v0.6: `McpDoorOptions.tools`; absent or null: no sandbox tools. */
+  tools?: SandboxToolSink | null;
 }
 
 /**
@@ -173,6 +177,11 @@ export async function callTool(
     // Only a run token on `/mcp` with a sink wired; anything else never reaches the sink.
     if (principal.kind !== 'run' || endpoint !== 'mcp' || !deps.raises) return refused('malformed');
     return callRaise(principal.token, args, { source: deps.source, raises: deps.raises });
+  }
+  if (tool.kind === 'sandbox') {
+    // Only a run token on `/mcp` with a sink wired; anything else never reaches the sink.
+    if (principal.kind !== 'run' || endpoint !== 'mcp' || !deps.tools) return refused('malformed');
+    return callSandboxTool(principal.token, tool.name, args, { source: deps.source, tools: deps.tools });
   }
   if (principal.kind !== 'owner' || !deps.invoke) return refused('malformed');
   const parsed = AcceptHandoverInputSchema.safeParse(args ?? {});

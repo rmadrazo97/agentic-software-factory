@@ -33,6 +33,7 @@ import {
   kvmUsable,
   type ProxyTarget,
   relSegments,
+  validPort,
 } from './checks.js';
 import { E2bApiError, type E2bClient, type EnvdConn, type VmUser } from './client.js';
 import {
@@ -75,9 +76,15 @@ export interface E2bSandboxOptions {
   probes?: readonly { host: string; port: number }[];
   /**
    * Ports tried on the KVM host (the VM's gateway) and on the proxy's address (its own port
-   * excepted). Deployment adds the seat listener's port. Default `DEFAULT_HOST_PROBE_PORTS`.
+   * excepted). `seatPort` is always added. Default `DEFAULT_HOST_PROBE_PORTS`.
    */
   hostProbePorts?: readonly number[];
+  /**
+   * The seat listener's fixed port (`DeployConfig.proxy.seatPort`, plan-v0.6 §3.1). A proxy on it
+   * is refused (`seat-listener`), and the in-VM probe must fail to reach it on the proxy's
+   * address and on the gateway (inv-48).
+   */
+  seatPort?: number;
   /** How long past `timeoutMs + 5 s` (the in-VM `timeout -k 5`) the adapter waits before killing. Default 15 s. */
   execGraceMs?: number;
   /** Time limit of the adapter's own in-VM scripts (put, get, probe, kill). Default 120 s. */
@@ -108,9 +115,13 @@ export class E2bSandbox implements Sandbox {
   private readonly checkKvm: () => Promise<boolean>;
   private readonly execGraceMs: number;
   private readonly opTimeoutMs: number;
+  private readonly hostProbePorts: readonly number[];
 
   constructor(private readonly o: E2bSandboxOptions) {
     this.client = o.client;
+    const ports = [...(o.hostProbePorts ?? DEFAULT_HOST_PROBE_PORTS)];
+    if (o.seatPort !== undefined) ports.push(o.seatPort);
+    this.hostProbePorts = [...new Set(ports.map((p) => validPort(p, 'a probe port')))];
     this.lifetimeS = o.lifetimeS ?? 4 * 3600;
     this.checkKvm = o.checkKvm ?? (() => kvmUsable());
     this.execGraceMs = o.execGraceMs ?? 15_000;
@@ -136,7 +147,7 @@ export class E2bSandbox implements Sandbox {
         message: 'no usable /dev/kvm: a microVM cannot start',
       });
     }
-    const proxy = checkProxy(opts.proxy);
+    const proxy = checkProxy(opts.proxy, this.o.seatPort);
     if ('refusal' in proxy) refusals.push(proxy.refusal);
     let templates: Awaited<ReturnType<E2bClient['listTemplates']>>;
     try {
@@ -222,7 +233,7 @@ export class E2bSandbox implements Sandbox {
 
   /** Destinations the VM reached that it must not; null when the probe did not finish (refused too). */
   private async probe(live: Live, proxy: ProxyTarget): Promise<string[] | null> {
-    const ports = this.o.hostProbePorts ?? DEFAULT_HOST_PROBE_PORTS;
+    const ports = this.hostProbePorts;
     const targets = (this.o.probes ?? DEFAULT_PROBES).map((p) => `${p.host}:${p.port}`);
     for (const p of ports) if (p !== proxy.port) targets.push(`${proxy.ip}:${p}`);
     const allowed = `${proxy.ip}:${proxy.port}`;

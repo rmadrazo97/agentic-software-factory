@@ -4,8 +4,10 @@
 // or a token. v0.3 (§3.7): never question or answer text either: a question notice is the key,
 // a count and the command. v0.5 (inv-41): never raised text either. An agent-raised item is its
 // key, app, the agent's name, its evidence label and counts; its title (triage wrote it from the
-// raised text) is never posted, and a private raise is only ever a count. Every variable string is masked, capped and escaped for Slack here,
-// and the whole post is masked again in `post` (door.ts).
+// raised text) is never posted, and a private raise is only ever a count. v0.6 (V6-10): never a
+// denied host either (a destination a hostile run chose): denied egress is only ever a count, and
+// the sandbox block of `config` posts its hosts as counts too. Every variable string is masked,
+// capped and escaped for Slack here, and the whole post is masked again in `post` (door.ts).
 import {
   type AcceptHandover,
   AcceptHandoverSchema,
@@ -14,8 +16,11 @@ import {
   acceptCommand as apiAcceptCommand,
   type BriefView,
   type ConfigView,
+  type Containment,
+  type DeliveredIsolation,
   DIGEST_FOOTER,
   type DigestView,
+  type EGRESS_ORDER,
   type EvidenceState,
   type ExportHealth,
   HEARTBEAT_NUMBERS,
@@ -30,6 +35,7 @@ import {
   NO_ACCEPTED_BRIEF_RULE,
   type OpenItemRow,
   PERSON_CLOSE_REASONS,
+  type RunReason,
   SESSION_HEAD_REFUSAL_RULES,
   type SessionLaneCount,
   type SessionRowState,
@@ -309,6 +315,8 @@ export function config(c: ConfigView): string {
         : `Pack ${field(c.pack.ref, 120)} · ${c.pack.commit.slice(0, 12)}`,
     );
   }
+  const sandbox = sandboxConfig(c.sandbox);
+  if (sandbox) lines.push(sandbox);
   lines.push(c.apps.length ? `Apps (${c.apps.length}):` : 'No app is configured yet.');
   for (const a of c.apps) {
     lines.push(
@@ -320,6 +328,26 @@ export function config(c: ConfigView): string {
   }
   lines.push(`Details on the CLI: ${code('factory config')}`);
   return lines.join('\n');
+}
+
+/**
+ * v0.6 §5: the `config` sandbox block as fixed fields: the adapter, codes, and the lane's allowed
+ * hosts and the mirrors as counts (their names stay on the CLI). '' from a service before v0.6.
+ */
+export function sandboxConfig(s: ConfigView['sandbox']): string {
+  if (s === undefined) return '';
+  if (s === null) return 'Sandbox: none configured; no run starts (isolation-unavailable).';
+  const readOnly = s.mirrors.filter((m) => m.readOnly).length;
+  return join([
+    `Sandbox ${field(s.adapter, 40)}`,
+    `delivers ${s.delivers.isolation}, egress ${s.delivers.egress}`,
+    `containment ${s.containment}`,
+    s.lane
+      ? `lane ${s.lane.isolation}, egress ${s.lane.egress}, ${plural(s.lane.allowHosts.length, 'allowed host')}`
+      : 'no lane sandbox applied',
+    `${plural(s.mirrors.length, 'mirror')}${s.mirrors.length ? ` (${readOnly} read-only)` : ''}`,
+    `injection ${s.injection}`,
+  ]);
 }
 
 export function serviceDown(): string {
@@ -360,6 +388,46 @@ export function autoMergeText(
   return `would auto-merge: no (${blockers?.length ? blockers.join(', ') : 'blockers not reported'})`;
 }
 
+/** v0.6: the four sandbox fields of a `status` row or run; each absent from an older service. */
+export interface SandboxFields {
+  isolation?: DeliveredIsolation | null | undefined;
+  egress?: (typeof EGRESS_ORDER)[number] | null | undefined;
+  containment?: Containment | null | undefined;
+  deniedEgress?: number | null | undefined;
+}
+
+/**
+ * v0.6 §1: `isolation vm · egress package-mirrors · containment candidate-a · denied egress 3`.
+ * Codes and a count only: never a denied host. '' when no field is set (an older service, or a run
+ * before v0.6).
+ */
+export function sandboxText(f: SandboxFields): string {
+  const set = (v: unknown) => v !== null && v !== undefined;
+  if (!set(f.isolation) && !set(f.egress) && !set(f.containment) && !set(f.deniedEgress)) return '';
+  return join([
+    set(f.isolation) ? `isolation ${f.isolation}` : 'isolation not delivered yet',
+    set(f.egress) ? `egress ${f.egress}` : '',
+    set(f.containment) ? `containment ${f.containment}` : '',
+    `denied egress ${f.deniedEgress ?? 0}`,
+  ]);
+}
+
+/**
+ * v0.6 §3.5, §3.6 (call 9): what the two new fail reasons mean, fixed text. They reach the owner
+ * through the state-change notice until v0.8's health pages.
+ */
+const REASON_NOTES: Partial<Record<RunReason, string>> = {
+  'isolation-unavailable': 'no microVM isolation on this host; nothing started',
+  'proxy-lost': "the run's egress proxy stopped and the restarts ran out",
+};
+
+/** `reason <code>`, with the fixed note of a v0.6 reason; '' for null. */
+function reasonText(r: RunReason | null): string {
+  if (r === null) return '';
+  const note = REASON_NOTES[r];
+  return `reason ${r}${note ? ` (${note})` : ''}`;
+}
+
 function itemLine(i: OpenItemRow): string {
   return join([
     `${i.key} ${i.state}`,
@@ -368,6 +436,8 @@ function itemLine(i: OpenItemRow): string {
     i.tier ? `tier ${i.tier}` : '',
     i.origin === 'agent' ? `agent-raised, ${evidenceText(i.evidence)}` : '',
     i.wouldAutoMerge === true ? 'would auto-merge' : '',
+    // v0.6: a run with denied requests shows the count (never a host).
+    i.deniedEgress ? `denied egress ${i.deniedEgress}` : '',
     prLink(i.prUrl, i.prNumber),
     itemTitle(i),
   ]);
@@ -418,7 +488,7 @@ export function itemStatus(s: ItemStatus): string {
     join([
       `state ${i.state}`,
       i.route ? `route ${i.route}` : '',
-      i.reason ? `reason ${i.reason}` : '',
+      reasonText(i.reason),
       i.tier ? `tier ${i.tier}` : '',
       // The run's report; the item's copy when the run object does not carry one.
       autoMergeText(s.run?.wouldAutoMerge ?? i.wouldAutoMerge, s.run?.autoMergeBlockers ?? i.autoMergeBlockers),
@@ -444,6 +514,14 @@ export function itemStatus(s: ItemStatus): string {
     // The questions' count and the commands; their text is shown by the CLI and MCP only.
     if (r.questions?.length) lines.push(questionsLine(i.key, r.questions.length));
   }
+  // v0.6 §1: the run's sandbox line; the item's copy when the run object does not carry it.
+  const sandbox = sandboxText({
+    isolation: s.run?.isolation ?? i.isolation,
+    egress: s.run?.egress ?? i.egress,
+    containment: s.run?.containment ?? i.containment,
+    deniedEgress: s.run?.deniedEgress ?? i.deniedEgress,
+  });
+  if (sandbox) lines.push(sandbox);
   if (s.step) lines.push(`step ${s.step.kind} #${s.step.seq} ${s.step.state}`);
   if (s.brief) lines.push(briefSummary(i.key, s.brief));
   return lines.join('\n');
@@ -682,7 +760,7 @@ export function stateChanged(i: ItemSnapshot): string {
   return join([
     `${i.key} → ${i.state}`,
     i.runState ? `run ${i.runState}${i.waitKind ? ` (${i.waitKind})` : ''}` : '',
-    i.reason ? `reason ${i.reason}` : '',
+    reasonText(i.reason),
     i.tier ? `tier ${i.tier}` : '',
     prLink(i.prUrl, i.prNumber),
   ]);
@@ -696,7 +774,7 @@ export function noLongerOpen(key: string): string {
 //
 // Fixed fields only: the window, the heartbeat numbers with their counts and fixed notes, "Needs
 // you" as key, app, kind and age (never a title), limit failures with their branch, refusals by
-// check, `unverified` as a count, the export backlog and the footer. Nothing per person: the view
+// check, `unverified` as a count, the export backlog and the footer; v0.6: denied egress as counts. Nothing per person: the view
 // has no such field and these templates read none. Only the fields named here are read, so a
 // field added to a view by mistake is never posted.
 
@@ -785,6 +863,16 @@ function autoMergeDigest(a: NonNullable<DigestView['autoMerge']>): string[] {
   return lines;
 }
 
+/** v0.6: denied egress in the window: requests, of them internal, runs. Never a host. */
+export function deniedDigest(d: NonNullable<DigestView['deniedEgress']>): string {
+  if (d.total === 0) return 'Denied egress: none';
+  return join([
+    `Denied egress: ${plural(d.total, 'request')}`,
+    `${d.internal} to an internal address`,
+    `in ${plural(d.runs, 'run')}`,
+  ]);
+}
+
 /** The digest of one week, as `digest [week]` answers it and the Monday post sends it. */
 export function digest(v: DigestView, head = 'Digest'): string {
   const lines = [windowLine(v.window, head)];
@@ -817,6 +905,8 @@ export function digest(v: DigestView, head = 'Digest'): string {
     for (const r of v.raised) lines.push(`• ${raisedDigestLine(r)}`);
   }
   if (v.autoMerge) lines.push(...autoMergeDigest(v.autoMerge));
+  // v0.6: denied egress in the window, counts only (absent from an older service).
+  if (v.deniedEgress) lines.push(deniedDigest(v.deniedEgress));
   lines.push(`unverified: ${v.unverified}`);
   const backlog = exportBacklog(v.export);
   if (backlog) lines.push(backlog);

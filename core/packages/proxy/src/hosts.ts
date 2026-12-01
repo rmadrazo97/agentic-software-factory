@@ -4,8 +4,12 @@ import { isIP } from 'node:net';
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 // Forms `inet_aton` (and so many resolvers) read as an IPv4 address: 1.2.3.4, 127.1, 0x7f.1, 2130706433.
 const INET_ATON = /^(?:0x[0-9a-f]*|[0-9]+)(?:\.(?:0x[0-9a-f]*|[0-9]+)){0,3}\.?$/i;
-// Names that only ever mean "this machine" or "this network", whatever DNS says.
-const LOCAL_SUFFIXES = ['localhost', 'local', 'internal', 'home.arpa', 'in-addr.arpa', 'ip6.arpa', 'lan'];
+/**
+ * Names that only ever mean "this machine" or "this network", whatever DNS says. All of `.arpa`
+ * (reverse zones, `home.arpa`): infrastructure, never a destination a run needs. The renderer's
+ * `open` guard is built from this list, so the two cannot drift.
+ */
+export const LOCAL_SUFFIXES = ['localhost', 'local', 'internal', 'arpa', 'lan'] as const;
 
 /**
  * Why `raw` is not a plain public host name, or null when it is. A listed host is a lowercase

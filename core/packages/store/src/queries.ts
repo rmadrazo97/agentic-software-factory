@@ -1,13 +1,13 @@
 import type { StoreQueries } from '@asf/api';
 import * as briefs from './briefs.js';
 import type { Db } from './db.js';
-import { StoreNotBuilt } from './errors.js';
 import * as fullLine from './full-line.js';
 import * as items from './items.js';
 import * as log from './log.js';
 import * as observation from './observation.js';
 import * as raise from './raise.js';
 import * as runs from './runs.js';
+import * as sandbox from './sandbox.js';
 import * as state from './state.js';
 import * as steps from './steps.js';
 import * as takeover from './takeover.js';
@@ -102,11 +102,11 @@ export function bindQueries(db: Db): StoreQueries {
     raisedItems: () => raise.raisedItems(db),
     setAutoMergeReport: (runId, report, actor) => raise.setAutoMergeReport(db, runId, report, actor),
 
-    // v0.6 (plan-v0.6 §5, §6): sandbox and egress. Wave-A placeholders: V6-1 builds them.
-    setStepSandbox: () => Promise.reject(new StoreNotBuilt('setStepSandbox')),
-    addDenials: () => Promise.reject(new StoreNotBuilt('addDenials')),
-    liveSteps: () => Promise.reject(new StoreNotBuilt('liveSteps')),
-    deniedDigestRows: () => Promise.reject(new StoreNotBuilt('deniedDigestRows')),
+    // v0.6 (plan-v0.6 §5, §6): sandbox and egress.
+    setStepSandbox: (stepId, sb) => sandbox.setStepSandbox(db, stepId, sb),
+    addDenials: (runId, rows, actor) => sandbox.addDenials(db, runId, rows, actor),
+    liveSteps: () => sandbox.liveSteps(db),
+    deniedDigestRows: (i) => sandbox.deniedDigestRows(db, i),
 
     appendLog: (entry) => log.appendLog(db, entry),
     listLog: (f) => log.listLog(db, f),

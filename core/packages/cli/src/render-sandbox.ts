@@ -6,10 +6,12 @@ import {
   type ConfigView,
   type Containment,
   type DeliveredIsolation,
-  type EgressMode,
-  type RunReason,
+  type EGRESS_ORDER,
   terminalLine as line,
+  type RunReason,
 } from '@asf/api';
+
+type EgressMode = (typeof EGRESS_ORDER)[number];
 
 /** The four v0.6 fields of a `status` row or run; each absent from an older service. */
 export interface SandboxFields {
@@ -65,7 +67,8 @@ export function renderSandboxConfig(s: ConfigView['sandbox']): string[] {
     out.push('lane sandbox   none applied');
   }
   if (s.mirrors.length === 0) out.push('mirrors        none');
-  for (const m of s.mirrors) out.push(`mirror         ${line(m.host)}${m.readOnly ? ' (read-only)' : ' (NOT read-only)'}`);
+  for (const m of s.mirrors)
+    out.push(`mirror         ${line(m.host)}${m.readOnly ? ' (read-only)' : ' (NOT read-only)'}`);
   return out;
 }
 

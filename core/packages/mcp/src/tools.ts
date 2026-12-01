@@ -7,6 +7,9 @@
 //   owner on `/session`     the read-only action tools only (`MCP_SESSION_ACTION_NAMES`)
 // v0.5 §3.1: a run token on `/mcp` also sees `raise` when the door has a raise sink and its step
 // is a running `build` or `fix` step (`raise.ts`). Never an owner, never `/session`.
+// v0.6 §3.4: a run token on `/mcp` also sees its step kind's sandbox tools (`sh`, `read`, `write`,
+// `edit`; `SANDBOX_TOOLS_BY_KIND`) when the door has a tool sink (`sandbox.ts`). Never an owner,
+// never `/session`.
 import {
   ACCEPT_HANDOVER_TOOL,
   ACTIONS,
@@ -17,11 +20,14 @@ import {
   type McpActionName,
   RAISE_TOOL,
   RaiseInputSchema,
+  SANDBOX_TOOL_INPUT_SCHEMAS,
+  type SandboxToolName,
 } from '@asf/api';
 import { z } from 'zod';
 import type { Principal } from './authorize.js';
 import type { McpEndpoint } from './http-guard.js';
 import { RAISE_DESCRIPTION } from './raise.js';
+import { SANDBOX_TOOL_DESCRIPTIONS } from './sandbox.js';
 
 /** A JSON Schema object as an MCP tool lists it (`type: 'object'` at the root). */
 export type ToolInputSchema = { type: 'object'; [k: string]: unknown };
@@ -36,7 +42,8 @@ export interface ToolAnnotations {
 export type DoorTool =
   | { kind: 'action'; name: string; action: McpActionName; description: string; inputSchema: ToolInputSchema }
   | { kind: 'handover'; name: typeof ACCEPT_HANDOVER_TOOL; description: string; inputSchema: ToolInputSchema }
-  | { kind: 'raise'; name: typeof RAISE_TOOL; description: string; inputSchema: ToolInputSchema };
+  | { kind: 'raise'; name: typeof RAISE_TOOL; description: string; inputSchema: ToolInputSchema }
+  | { kind: 'sandbox'; name: SandboxToolName; description: string; inputSchema: ToolInputSchema };
 
 /**
  * The JSON Schema of a Zod input, as listed: the catalogue's schema converted whole. MCP wants an
@@ -81,7 +88,26 @@ export const RAISE_DOOR_TOOL: DoorTool = {
   inputSchema: toolInputJsonSchema(RaiseInputSchema),
 };
 
+/** v0.6: the sandbox tool `name`, listed to a run token whose step kind may call it. */
+export function sandboxDoorTool(name: SandboxToolName): DoorTool {
+  return {
+    kind: 'sandbox',
+    name,
+    description: SANDBOX_TOOL_DESCRIPTIONS[name],
+    inputSchema: toolInputJsonSchema(SANDBOX_TOOL_INPUT_SCHEMAS[name]),
+  };
+}
+
 export function annotationsOf(t: DoorTool): ToolAnnotations {
+  if (t.kind === 'sandbox') {
+    // Inside the run's microVM only: closed world. `sh` may do anything there; `write` overwrites.
+    return {
+      readOnlyHint: t.name === 'read',
+      destructiveHint: t.name !== 'read',
+      idempotentHint: t.name === 'read' || t.name === 'write',
+      openWorldHint: false,
+    };
+  }
   const mutates = t.kind === 'raise' || (t.kind === 'action' && ACTIONS[t.action].mutates);
   return {
     readOnlyHint: !mutates,
@@ -93,17 +119,23 @@ export function annotationsOf(t: DoorTool): ToolAnnotations {
 
 /**
  * The tools `principal` may see and call on `endpoint`; with no invoker, no action tool. `mayRaise`
- * (a run token whose step may raise, with a sink wired) adds `raise` for a run token on `/mcp` only.
+ * (a run token whose step may raise, with a sink wired) adds `raise`, and `sandboxTools` (the step
+ * kind's tools, with a tool sink wired) add those, for a run token on `/mcp` only.
  */
 export function toolsFor(
   principal: Principal,
   endpoint: McpEndpoint,
   invoke: ActionInvoker | null,
   mayRaise = false,
+  sandboxTools: readonly SandboxToolName[] = [],
 ): DoorTool[] {
   if (principal.kind === 'run') {
     if (endpoint !== 'mcp') return [];
-    return mayRaise ? [actionTool('getStepInput'), RAISE_DOOR_TOOL] : [actionTool('getStepInput')];
+    return [
+      actionTool('getStepInput'),
+      ...sandboxTools.map(sandboxDoorTool),
+      ...(mayRaise ? [RAISE_DOOR_TOOL] : []),
+    ];
   }
   if (!invoke) return [];
   if (endpoint === 'session') return MCP_SESSION_ACTION_NAMES.map(actionTool);

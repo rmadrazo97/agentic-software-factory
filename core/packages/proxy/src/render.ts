@@ -5,7 +5,8 @@
 // - `sandbox` listener (socket): CONNECT only. `<tunnel>:443` → `dfp_tunnel` (bytes, unread);
 //   `<mirror|inject host>:443` → the internal listener `sandbox_ended`, which ends TLS with the
 //   per-sandbox leaf (SDS file) and routes the inner request by its Host; `open` adds `*:443`
-//   minus IP literals and local-only names. Everything else: 403.
+//   for plain DNS names only (a deny guard, then a positive `:authority` match), minus IP
+//   literals, local-only names and the seat's hosts. Everything else: 403.
 // - `sandbox_ended` (internal, no socket): mirrors GET/HEAD only with the sandbox's credential
 //   headers removed; inject hosts only on their bound method and path prefix, where a
 //   `credential_injector` disabled by default is enabled per route and overwrites any header of
@@ -15,6 +16,7 @@
 // - No admin listener, no `allow_any`, no original-destination cluster. One DNS cache, IPv4 only.
 
 import type { EgressPlan, InjectRule } from '@asf/seams';
+import { LOCAL_SUFFIXES } from './hosts.js';
 import { planProblems } from './plan.js';
 import {
   DENY_BODY,
@@ -62,12 +64,37 @@ export interface RenderOptions {
 /** Headers a sandbox may use to bring its own credential; never forwarded to a read host. */
 export const SANDBOX_CREDENTIAL_HEADERS = ['authorization', 'cookie', 'proxy-authorization'] as const;
 export const MIRROR_METHODS = ['GET', 'HEAD'] as const;
+/** RE2 (and JS) text matching a lowercase ASCII word in any case: `lan` → `[lL][aA][nN]`. */
+function anyCase(word: string): string {
+  return word.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`).replace(/\./g, '\\.');
+}
+const LABEL_RE = '[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?';
+const ATON_PART = '(0[xX][0-9a-fA-F]*|[0-9]+)';
 /**
- * Under `open`, CONNECT authorities that are refused before the wildcard: IPv4/IPv6 literals (and
- * inet_aton forms), single-label names and local-only suffixes. RE2 syntax.
+ * Under `open`, the CONNECT authorities refused before the wildcard (RE2 syntax, no inline flags:
+ * Envoy matches the raw `:authority` while its virtual-host choice lowercases, so letters match in
+ * any case). IPv6 literals; `inet_aton` forms (`127.1`, `0x7f.1`, `1.0x7f`, `2130706433`); a
+ * numeric last label; single labels; the local-only suffixes of `hostProblem`.
  */
-export const OPEN_DENY_AUTHORITY =
-  '^(\\[.*\\]|[0-9.]+|0[xX][0-9a-fA-F.xX]*|[^.:]+|.*\\.(localhost|local|internal|home\\.arpa|arpa|lan)\\.?)(:[0-9]+)?$';
+export const OPEN_DENY_AUTHORITY = [
+  '^(',
+  [
+    '\\[.*\\]',
+    '[0-9.]+',
+    `${ATON_PART}(\\.${ATON_PART}){0,3}\\.?`,
+    '.*\\.[0-9]+\\.?',
+    '[^.:]+',
+    `(.*\\.)?(${LOCAL_SUFFIXES.map(anyCase).join('|')})\\.?`,
+  ].join('|'),
+  ')(:[0-9]+)?$',
+].join('');
+/**
+ * Under `open`, the only authorities the wildcard route allows: two or more DNS labels, then
+ * `:443`. A positive match, so whatever the deny guard did not foresee (a trailing dot, which
+ * would dodge a seat host's exact deny; an empty label; a user part; any other character) falls
+ * to the 403 tail.
+ */
+export const OPEN_ALLOW_AUTHORITY = `^${LABEL_RE}(\\.${LABEL_RE})+:443$`;
 const TUNNEL_TIMEOUT = '0s';
 const READ_TIMEOUT = '300s';
 const CONNECT_TIMEOUT = '5s';
@@ -309,7 +336,13 @@ export function renderEnvoy(plan: EgressPlan, options: RenderOptions): EnvoyBoot
           },
           'open',
         ),
-        connectTo('open', 'open', 'dfp_tunnel'),
+        {
+          ...connectTo('open', 'open', 'dfp_tunnel'),
+          match: {
+            connect_matcher: {},
+            headers: [{ name: ':authority', string_match: { safe_regex: { regex: OPEN_ALLOW_AUTHORITY } } }],
+          },
+        },
         ...denyTail('open', 'open'),
       ],
     });

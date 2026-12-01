@@ -21,6 +21,7 @@ import {
   terminalClean,
   terminalLine,
 } from '@asf/api';
+import { deniedMarker, renderSandbox, renderSandboxConfig, SANDBOX_REASON_NOTES } from './render-sandbox.js';
 
 /** Escapes terminal control and invisible characters (shared with the launcher: `@asf/api`). */
 export const clean: (text: string) => string = terminalClean;
@@ -183,8 +184,10 @@ export function renderFactoryStatus(s: FactoryStatus): string {
       // v0.5: an agent item's label (evidence) and the run's auto-merge report, as codes.
       const raised = i.origin === 'agent' ? ` [agent-raised, evidence ${evidenceText(i.evidence)}]` : '';
       const would = i.wouldAutoMerge === true ? ' [would auto-merge]' : '';
+      // v0.6: the run's denied requests, as a count (never a host).
+      const denied = deniedMarker(i.deniedEgress);
       out.push(
-        `  ${i.key.padEnd(9)} ${line(i.app)}  ${i.state}${i.reason ? ` (${i.reason})` : ''}${run}${i.tier ? ` ${i.tier}` : ''}${raised}${would}  ${line(i.title ?? '(triage running)')}${pr}`,
+        `  ${i.key.padEnd(9)} ${line(i.app)}  ${i.state}${i.reason ? ` (${i.reason})` : ''}${run}${i.tier ? ` ${i.tier}` : ''}${raised}${would}${denied}  ${line(i.title ?? '(triage running)')}${pr}`,
       );
     }
   }
@@ -200,6 +203,10 @@ export function renderItemHeader(s: ItemStatus, now: Date): string {
   );
   const origin = renderOrigin(i);
   if (origin) out.push(origin);
+  // v0.6: what the two new fail reasons mean (the item's reason, else the run's).
+  const reason = i.reason ?? s.run?.reason ?? null;
+  const note = reason === null ? undefined : SANDBOX_REASON_NOTES[reason];
+  if (note) out.push(`  ${note}`);
   if (s.run) {
     const r = s.run;
     out.push(
@@ -211,6 +218,15 @@ export function renderItemHeader(s: ItemStatus, now: Date): string {
     // v0.5 3.6: the run's report; the item's copy when the run object does not carry one.
     const would = renderAutoMerge(r.wouldAutoMerge ?? i.wouldAutoMerge, r.autoMergeBlockers ?? i.autoMergeBlockers);
     if (would) out.push(would);
+    // v0.6 §1: isolation and egress delivered, containment, the denied count; the item's copy
+    // when the run object does not carry them.
+    const sandbox = renderSandbox({
+      isolation: r.isolation ?? i.isolation,
+      egress: r.egress ?? i.egress,
+      containment: r.containment ?? i.containment,
+      deniedEgress: r.deniedEgress ?? i.deniedEgress,
+    });
+    if (sandbox) out.push(sandbox);
     // v0.2: where the run started and the commit it last published (the takeover opens only that one).
     const from = r.startFrom === 'session-head' ? 'your session pull request head' : r.startFrom;
     const head = r.headSha === undefined ? undefined : (r.headSha ?? 'none published yet');
@@ -390,6 +406,8 @@ export function renderConfig(c: ConfigView): string {
       `lanes          development maxOpenPRs ${c.lanes.development.maxOpenPRs}${c.lanes.attended ? `, attended maxOpenPRs ${c.lanes.attended.maxOpenPRs} (session review slots)` : ', no attended lane (no session review slots)'}`,
     );
   }
+  // v0.6 §5: the sandbox block (absent from an older service).
+  out.push(...renderSandboxConfig(c.sandbox));
   out.push('apps');
   if (c.apps.length === 0) out.push('  none');
   for (const a of c.apps) {

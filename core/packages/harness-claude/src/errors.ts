@@ -28,7 +28,8 @@ export type HarnessLaunchErrorCode =
   | 'bad-schema'
   | 'bad-kind'
   | 'bad-text'
-  | 'bad-raise';
+  | 'bad-raise'
+  | 'bad-host';
 
 /** `launch` was given input it will not turn into an argv (a caller bug; the step does not run). */
 export class HarnessLaunchError extends Error {
@@ -41,7 +42,7 @@ export class HarnessLaunchError extends Error {
   }
 }
 
-/** `claude --version` in the sandbox failed or printed no version. */
+/** `claude --version` on the harness host failed or printed no version. */
 export class HarnessVersionError extends Error {
   override readonly name = 'HarnessVersionError';
   constructor(

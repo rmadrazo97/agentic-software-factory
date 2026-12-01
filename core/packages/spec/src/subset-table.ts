@@ -17,6 +17,14 @@
 // (`AUTO_MERGE_MODE`, inv-43). A local Agent file stays refused as a whole; a pack Agent's
 // `spec.tools` is held to the same one name by `loadPack` (`allowedToolsNarrow`).
 //
+// v0.6 (plan-v0.6 §3.6, §4): `sandbox.{isolation, egress, allowHosts}` and
+// `ceilings.{isolation, egress, allowHosts}` move from refused to enforced. The E2B adapter
+// delivers `vm` (every Runner value is met: stronger is always allowed); the guardrails layer holds
+// a Runner to its ceilings; the run's Envoy enforces egress (mirrors read-only, `allowHosts` as
+// tunnels, default deny); the gates refuse `open` on private code or a credential. A listed host
+// is a public DNS name: no IP literal, single label or local-only name (`allowHostsNarrow`, the
+// same refusals `buildEgressPlan` makes, inv-53).
+//
 // The unclassified-leaf test (subset-table.test.ts) walks every schema and fails on a leaf with
 // no row, a row with no schema node, or a duplicate. Widening a later rung = changing rows here.
 import { AUTO_MERGE_MODE, RAISE_TOOL } from '@asf/api';
@@ -55,8 +63,18 @@ export interface SubsetRow {
 // ---- reasons ----
 const ENVELOPE = 'envelope: checked by the schema layer';
 const ONE_RUNNER = 'v0.1 runs one runner, `default`';
-const SANDBOX =
-  'the poc-vm sandbox delivers neither isolation nor egress control; an explicit sandbox block is refused (decision 55)';
+const ISOLATION =
+  'the sandbox adapter delivers vm or the run fails closed (isolation-unavailable); a Runner may not be weaker than ceilings.isolation';
+const EGRESS =
+  "the run's proxy is the only way out: none, the deployment's read-only package mirrors, or open (refused on private code or a credential); bounded by ceilings.egress";
+const ALLOW_HOSTS =
+  "CONNECT tunnels to port 443 on these hosts only, through the run's proxy; each must be in ceilings.allowHosts (unset: none)";
+const CEILING_ISOLATION =
+  'the weakest isolation a Runner may request; combined by min (vm < gvisor < container); a pack policy cannot weaken it';
+const CEILING_EGRESS =
+  'the widest egress a Runner may request; combined by min (none < package-mirrors < open); a pack policy cannot widen it';
+const CEILING_ALLOW_HOSTS =
+  'the hosts a Runner may list in allowHosts, intersected; unset allows none, and a pack policy cannot grant any';
 const NO_DOLLARS = 'no dollar count on route seat';
 const LOCAL_AGENT = 'v0.1 loads no local Agent file: lanes use the built-in core:implementer';
 const PACK_MANIFEST = 'loadPack reads pack.yaml first: v0.3 loads one pack, core';
@@ -233,6 +251,40 @@ export const allowedToolsNarrow = (v: SubsetValue): Narrowing => {
       };
 };
 
+// Forms `inet_aton` (and so many resolvers) read as an IPv4 address: 1.2.3.4, 127.1, 0x7f.1, 2130706433.
+const INET_ATON = /^(?:0x[0-9a-f]*|[0-9]+)(?:\.(?:0x[0-9a-f]*|[0-9]+)){0,3}\.?$/i;
+// Names that only ever mean "this machine" or "this network", whatever DNS says.
+const LOCAL_SUFFIXES = ['localhost', 'local', 'internal', 'home.arpa', 'in-addr.arpa', 'ip6.arpa', 'lan'];
+
+/**
+ * v0.6: why `host` cannot be an `allowHosts` entry, or null. The schema already holds it to a
+ * lowercase DNS name of at most 253 characters (no wildcard, port, path or user part); this refuses
+ * what that pattern still lets through and the proxy's plan refuses too (inv-53): an IP literal,
+ * a single label, a local-only name.
+ */
+export function allowHostProblem(host: string): string | null {
+  if (INET_ATON.test(host) || /^[0-9]+$/.test(host.slice(host.lastIndexOf('.') + 1))) return 'an IP literal';
+  if (!host.includes('.')) return 'a single label';
+  if (LOCAL_SUFFIXES.some((s) => host === s || host.endsWith(`.${s}`))) return 'a local-only name';
+  return null;
+}
+
+/** `sandbox.allowHosts` and `ceilings.allowHosts`: public DNS names only (v0.6). */
+export const allowHostsNarrow = (v: SubsetValue): Narrowing => {
+  const list = v.value as string[];
+  for (const [i, host] of list.entries()) {
+    const why = allowHostProblem(host);
+    if (why) {
+      return {
+        refuse: `host ${host} is ${why}: the proxy tunnels only to public DNS names`,
+        fix: 'Use the public DNS name of the host.',
+        at: [i],
+      };
+    }
+  }
+  return null;
+};
+
 const packAlias = (v: SubsetValue): Narrowing =>
   v.keys[0] === V03_PACK
     ? null
@@ -256,10 +308,10 @@ function runnerRows(base: string, cls: 'enforced' | 'refused'): SubsetRow[] {
     r('harness.type', 'enforced', 'the harness adapter of v0.1', harnessType),
     r('harness.version', 'enforced', 'a step starts only if the harness reports this exact version (start check)'),
     r('model', 'enforced', 'resolved through .factory/models.yaml; bounded by ceilings.models'),
-    r('sandbox', 'refused', SANDBOX),
-    r('sandbox.isolation', 'refused', SANDBOX),
-    r('sandbox.egress', 'refused', SANDBOX),
-    r('sandbox.allowHosts', 'refused', SANDBOX),
+    r('sandbox', 'enforced', 'the sandbox block: isolation, egress and allowHosts, each bounded by its ceiling'),
+    r('sandbox.isolation', 'enforced', ISOLATION),
+    r('sandbox.egress', 'enforced', EGRESS),
+    r('sandbox.allowHosts', 'enforced', ALLOW_HOSTS, allowHostsNarrow),
     r('limits.maxTurns', 'enforced', '--max-turns of every step; bounded by ceilings.maxTurns'),
     r('limits.maxBudgetUsd', 'refused', NO_DOLLARS),
     r('limits.timeoutMinutes', 'enforced', 'the run wall clock; bounded by ceilings.timeoutMinutes'),
@@ -379,15 +431,20 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   { path: 'policy:spec.mergeTiers.approveMerge.require', class: 'enforced', reason: 'tier function: required checks' },
   { path: 'policy:spec.ceilings.tools', class: 'enforced', reason: RAISE_ONLY, narrow: allowedToolsNarrow },
   { path: 'policy:spec.ceilings.models', class: 'enforced', reason: 'guardrails layer: runner tiers' },
-  { path: 'policy:spec.ceilings.egress', class: 'refused', reason: SANDBOX },
-  { path: 'policy:spec.ceilings.allowHosts', class: 'refused', reason: SANDBOX },
+  { path: 'policy:spec.ceilings.egress', class: 'enforced', reason: CEILING_EGRESS },
+  {
+    path: 'policy:spec.ceilings.allowHosts',
+    class: 'enforced',
+    reason: CEILING_ALLOW_HOSTS,
+    narrow: allowHostsNarrow,
+  },
   { path: 'policy:spec.ceilings.maxTurns', class: 'enforced', reason: 'guardrails layer: runner limits' },
   { path: 'policy:spec.ceilings.maxBudgetUsd', class: 'refused', reason: NO_DOLLARS },
   { path: 'policy:spec.ceilings.timeoutMinutes', class: 'enforced', reason: 'guardrails layer: runner limits' },
   { path: 'policy:spec.ceilings.maxOpenPRs', class: 'enforced', reason: 'guardrails layer: lane review budgets' },
   { path: 'policy:spec.ceilings.maxRaisedPerDay', class: 'enforced', reason: `${RAISE_CAP}; 0 pauses raising` },
   { path: 'policy:spec.ceilings.maxOpenRaised', class: 'enforced', reason: RAISE_CAP },
-  { path: 'policy:spec.ceilings.isolation', class: 'refused', reason: SANDBOX },
+  { path: 'policy:spec.ceilings.isolation', class: 'enforced', reason: CEILING_ISOLATION },
   {
     path: 'policy:spec.dataBoundaries.deny',
     class: 'enforced',

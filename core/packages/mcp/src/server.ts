@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net';
 import {
   type ActionInvoker,
   type DoorAuthOutcome,
+  isRaiseStepKind,
   LOOPBACK_HOST,
   MCP_PATH,
   MCP_PROTECTED_RESOURCE_PATH,
@@ -16,11 +17,13 @@ import {
   type McpDoorOptions,
   type McpOAuthOptions,
   S3_DEFAULT_MCP_AUTH_MODE,
+  SANDBOX_TOOLS,
+  type SandboxToolName,
 } from '@asf/api';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { type AuthRefusal, identify, OwnerSessions, type Principal } from './authorize.js';
+import { type AuthRefusal, identify, OwnerSessions, type Principal, readRunInput } from './authorize.js';
 import { type CallDeps, callTool } from './calls.js';
 import {
   BAD_ORIGIN,
@@ -31,8 +34,8 @@ import {
   type McpEndpoint,
   readJsonBody,
 } from './http-guard.js';
-import { runMayRaise } from './raise.js';
-import { annotationsOf, type DoorTool, findTool, RAISE_DOOR_TOOL, toolsFor } from './tools.js';
+import { isSandboxToolName, kindMayCall } from './sandbox.js';
+import { annotationsOf, type DoorTool, findTool, RAISE_DOOR_TOOL, sandboxDoorTool, toolsFor } from './tools.js';
 
 export const MCP_SERVER_INFO = { name: 'asf-factory', version: '0.3.0' } as const;
 
@@ -103,36 +106,73 @@ function refuseAuth(res: ServerResponse, r: AuthRefusal, host: string, endpoint:
   sendRefusal(res, r.status, `refused: ${r.code}`, headers);
 }
 
+type RunPrincipal = Extract<Principal, { kind: 'run' }>;
+
 /** v0.5: whether `raise` is served to this caller at all (a run token on `/mcp`, a sink wired). */
-function raiseServed(
+function raiseServed(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps): principal is RunPrincipal {
+  return principal.kind === 'run' && endpoint === 'mcp' && !!deps.raises;
+}
+
+/** v0.6: whether the sandbox tools are served to this caller at all (a run token on `/mcp`, a sink wired). */
+function sandboxServed(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps): principal is RunPrincipal {
+  return principal.kind === 'run' && endpoint === 'mcp' && !!deps.tools;
+}
+
+/**
+ * What a run token's listing adds, from one read of its step: `raise` while the step is a running
+ * `build` or `fix` step, and the kind's sandbox tools. Any failure of the source adds nothing.
+ */
+async function runExtras(
   principal: Principal,
   endpoint: McpEndpoint,
   deps: DoorDeps,
-): principal is Extract<Principal, { kind: 'run' }> {
-  return principal.kind === 'run' && endpoint === 'mcp' && !!deps.raises;
+): Promise<{ mayRaise: boolean; sandbox: SandboxToolName[] }> {
+  const none = { mayRaise: false, sandbox: [] };
+  const raise = raiseServed(principal, endpoint, deps);
+  const sandbox = sandboxServed(principal, endpoint, deps);
+  if (principal.kind !== 'run' || (!raise && !sandbox)) return none;
+  const r = await readRunInput(principal.token, deps.source);
+  if (!r.ok) return none;
+  return {
+    mayRaise: raise && isRaiseStepKind(r.input.kind),
+    sandbox: sandbox ? SANDBOX_TOOLS.filter((t) => kindMayCall(r.input.kind, t)) : [],
+  };
+}
+
+/** The tool a call names. `raise` and the sandbox tools check the step themselves, so they are not "unknown". */
+function calledTool(
+  principal: Principal,
+  endpoint: McpEndpoint,
+  deps: DoorDeps,
+  tools: readonly DoorTool[],
+  name: string,
+): DoorTool | null {
+  if (raiseServed(principal, endpoint, deps) && name === RAISE_DOOR_TOOL.name) return RAISE_DOOR_TOOL;
+  if (sandboxServed(principal, endpoint, deps) && isSandboxToolName(name)) return sandboxDoorTool(name);
+  return findTool(tools, name);
 }
 
 function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps): Server {
   const tools = toolsFor(principal, endpoint, deps.invoke);
   const server = new Server(MCP_SERVER_INFO, { capabilities: { tools: {} } });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    // `raise` is listed only while the token's step is a running build or fix step.
-    tools: (raiseServed(principal, endpoint, deps) && (await runMayRaise(principal.token, deps.source))
-      ? toolsFor(principal, endpoint, deps.invoke, true)
-      : tools
-    ).map((t) => ({
-      name: t.name,
-      description: t.description,
-      inputSchema: t.inputSchema,
-      annotations: annotationsOf(t),
-    })),
-  }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    // `raise` and the sandbox tools are listed only while the token's step is running and may call them.
+    const extra = await runExtras(principal, endpoint, deps);
+    const listed =
+      extra.mayRaise || extra.sandbox.length > 0
+        ? toolsFor(principal, endpoint, deps.invoke, extra.mayRaise, extra.sandbox)
+        : tools;
+    return {
+      tools: listed.map((t) => ({
+        name: t.name,
+        description: t.description,
+        inputSchema: t.inputSchema,
+        annotations: annotationsOf(t),
+      })),
+    };
+  });
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
-    // A `raise` call checks the step itself (`callRaise`): `not-running` or `not-allowed`, not unknown.
-    const tool: DoorTool | null =
-      raiseServed(principal, endpoint, deps) && req.params.name === RAISE_DOOR_TOOL.name
-        ? RAISE_DOOR_TOOL
-        : findTool(tools, req.params.name);
+    const tool = calledTool(principal, endpoint, deps, tools, req.params.name);
     if (!tool) return { isError: true, content: [{ type: 'text' as const, text: 'refused: unknown-tool' }] };
     return callTool(principal, tool, req.params.arguments, deps, endpoint);
   });
@@ -209,6 +249,7 @@ export async function startMcpDoor(opts: McpDoorOptions): Promise<McpDoor> {
     source: opts.source,
     invoke,
     raises: opts.raises ?? null,
+    tools: opts.tools ?? null,
     onAuth: safeOnAuth(opts.onAuth),
     ...oauthDeps(opts),
   };

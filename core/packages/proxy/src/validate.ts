@@ -6,7 +6,7 @@ import { constants } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import type { EgressPlan } from '@asf/seams';
-import { injectorName, OPEN_DENY_AUTHORITY, SANDBOX_CREDENTIAL_HEADERS } from './render.js';
+import { injectorName, OPEN_ALLOW_AUTHORITY, OPEN_DENY_AUTHORITY, SANDBOX_CREDENTIAL_HEADERS } from './render.js';
 import {
   DENY_STATUS,
   type EnvoyBootstrap,
@@ -157,7 +157,7 @@ export function checkEnvoyConfig(config: unknown, plan: EgressPlan): string[] {
         if (r.route.cluster !== wantCluster[listener][cls]) out.push(`${vat}/${r.name}: cluster ${r.route.cluster}`);
         if (!clusterNames.has(r.route.cluster)) out.push(`${vat}/${r.name}: missing cluster`);
         if (isConnect(r) !== (r.route.upgrade_configs !== undefined)) out.push(`${vat}/${r.name}: upgrade mismatch`);
-        if (listener !== 'sandbox_ended' && (!isConnect(r) || r.match.headers))
+        if (listener !== 'sandbox_ended' && (!isConnect(r) || (r.match.headers && cls !== 'open')))
           out.push(`${vat}/${r.name}: not CONNECT`);
         if (r.typed_per_filter_config && cls !== 'inject') out.push(`${vat}/${r.name}: filter config outside inject`);
         if (cls === 'open') {
@@ -172,6 +172,16 @@ export function checkEnvoyConfig(config: unknown, plan: EgressPlan): string[] {
             regex.safe_regex.regex !== OPEN_DENY_AUTHORITY
           )
             out.push(`${vat}/${r.name}: open without the local-name guard before it`);
+          const own = r.match.headers;
+          const allowRe = own?.[0]?.string_match;
+          if (
+            own?.length !== 1 ||
+            own[0]?.name !== ':authority' ||
+            !allowRe ||
+            !('safe_regex' in allowRe) ||
+            allowRe.safe_regex.regex !== OPEN_ALLOW_AUTHORITY
+          )
+            out.push(`${vat}/${r.name}: open without the plain-name authority match`);
         }
         if (listener === 'sandbox_ended' && cls === 'mirror') {
           const m = r.match.headers;

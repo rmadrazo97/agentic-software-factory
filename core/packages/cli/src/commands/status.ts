@@ -37,6 +37,11 @@ function headerKey(s: ItemStatus): string {
     (r?.autoMergeBlockers ?? s.item.autoMergeBlockers)?.join(','),
     s.item.evidence,
     s.item.occurrences,
+    // v0.6: the sandbox line (a new denial reprints the header with its count).
+    r?.isolation ?? s.item.isolation,
+    r?.egress ?? s.item.egress,
+    r?.containment ?? s.item.containment,
+    r?.deniedEgress ?? s.item.deniedEgress,
     st?.kind,
     st?.seq,
     st?.state,

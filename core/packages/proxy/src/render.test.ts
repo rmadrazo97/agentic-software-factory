@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { EgressPlan } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
+import { hostProblem, splitAuthority } from './hosts.js';
 import type { EgressPlanInput } from './plan.js';
 import { buildEgressPlan, isEgressPlan } from './plan.js';
 import {
@@ -203,14 +204,65 @@ describe('default deny and host allow-listing in the rendered config', () => {
       '1.2.3.4:443',
       '[::1]:443',
       '0x7f.1:443',
+      '1.0x7f:443',
+      '2130706433:443',
+      'a.b.123:443',
       'host:443',
       'a.localhost:443',
+      'A.LOCALHOST:443',
+      'x.Internal.:443',
       'x.internal:443',
       'x.home.arpa:443',
+      '1.0.0.127.in-addr.arpa:443',
     ])
       expect(re.test(a), a).toBe(true);
-    for (const a of ['registry.npmjs.org:443', 'a.b.example:443', 'xn--bcher-kva.example:443'])
+    for (const a of ['registry.npmjs.org:443', 'a.b.example:443', 'xn--bcher-kva.example:443', '0xdead.example:443'])
       expect(re.test(a), a).toBe(false);
+  });
+
+  it('open allows exactly what hostProblem accepts, on 443, minus the seat (adversarial authorities)', () => {
+    const plan = GOLDENS[2]?.[1] as EgressPlan;
+    const open = renderEnvoy(plan, OPTS);
+    const seat = plan.seat?.passThrough ?? [];
+    for (const a of [
+      'anything.example:443',
+      'Anything.Example:443',
+      'api.anthropic.com.:443',
+      'API.ANTHROPIC.COM:443',
+      'console.anthropic.com.:443',
+      'registry.npmjs.org.:443',
+      'a..example:443',
+      '.example.com:443',
+      'example.com..:443',
+      'user@api.anthropic.com:443',
+      'x_y.example:443',
+      'x.example:0443',
+      'x.example:443:443',
+      'x.example:',
+      'x.example',
+      '-x.example:443',
+      'x-.example:443',
+      'X.LOCALHOST:443',
+      'x.Home.Arpa:443',
+      'metadata.google.INTERNAL:443',
+      '1.0x7f:443',
+      '0X7F.1:443',
+      '127.1:443',
+      'a.b.123:443',
+      'printer.lan:443',
+      '[::ffff:127.0.0.1]:443',
+      `${'a'.repeat(64)}.example:443`,
+    ]) {
+      const parts = splitAuthority(a, 0);
+      const want =
+        !!parts &&
+        a.endsWith(':443') &&
+        parts.port === 443 &&
+        /^[A-Za-z0-9.-]+:443$/.test(a) &&
+        hostProblem(parts.host) === null &&
+        !seat.includes(parts.host);
+      expect(verdict(open, 'sandbox', 'CONNECT', a).action, a).toBe(want ? 'allow' : 'deny');
+    }
   });
 
   it('inject: only the bound host, method and path prefix enable the injector', () => {
@@ -347,6 +399,26 @@ describe('structural checks catch a widened config (inv-53)', () => {
     expect(checkEnvoyConfig(e, INJECT_PLAN).join('\n')).toMatch(/filter config outside inject/);
   });
 
+  it('an open wildcard route without its guard or its plain-name match is caught', () => {
+    const openPlan = GOLDENS[2]?.[1] as EgressPlan;
+    const openVhost = (c: EnvoyBootstrap) => vhosts(c, 'sandbox').find((v) => v.name === 'open');
+    const a = JSON.parse(renderEnvoyJson(openPlan, OPTS)) as EnvoyBootstrap;
+    const allow = openVhost(a)?.routes[1];
+    if (!allow) throw new Error('fixture');
+    allow.match = { connect_matcher: {} };
+    expect(checkEnvoyConfig(a, openPlan).join('\n')).toMatch(/without the plain-name authority match/);
+
+    const b = JSON.parse(renderEnvoyJson(openPlan, OPTS)) as EnvoyBootstrap;
+    openVhost(b)?.routes.shift();
+    expect(checkEnvoyConfig(b, openPlan).join('\n')).toMatch(/without the local-name guard/);
+
+    const c = JSON.parse(renderEnvoyJson(openPlan, OPTS)) as EnvoyBootstrap;
+    const t = vhosts(c, 'sandbox').find((v) => v.name.startsWith('tunnel:'))?.routes[0];
+    if (!t) throw new Error('fixture');
+    t.match = { connect_matcher: {}, headers: [{ name: ':authority', string_match: { exact: 'x' } }] };
+    expect(checkEnvoyConfig(c, openPlan).join('\n')).toMatch(/not CONNECT/);
+  });
+
   it('a config checked against a narrower plan fails: the config may not exceed the plan', () => {
     const wider = renderEnvoy(plan, OPTS);
     const narrower = { ...plan, sandbox: { ...plan.sandbox, tunnels: ['api.github.com'] } };
@@ -403,27 +475,35 @@ describe('property: random plans render to configs that only narrow (inv-53)', (
       const listed = [...sb.mirrors, ...sb.tunnels, ...injectHosts, ...seatHosts];
       const probes = [
         ...listed,
+        // Envoy lowercases to pick a virtual host; a trailing dot is another name to it.
+        ...listed.map((h) => h.toUpperCase()),
+        ...listed.map((h) => `${h}.`),
         'unlisted.example',
+        'Unlisted.Example.',
         'evil.test.org',
         'metadata.google.internal',
+        'x.LOCALHOST',
         'localhost',
         '10.0.0.1',
+        '1.0x7f',
       ];
       for (const h of probes) {
+        // Expected verdicts read the lowercased name; `hostProblem` refuses the trailing dot.
+        const lh = h.toLowerCase();
         for (const port of [443, 22, 80]) {
           const a = `${h}:${port}`;
           const v = verdict(config, 'sandbox', 'CONNECT', a);
           const want =
             port === 443 &&
-            !seatHosts.includes(h) &&
-            (sb.tunnels.includes(h) ||
-              sb.mirrors.includes(h) ||
-              injectHosts.has(h) ||
-              (sb.open && /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(h) && !h.endsWith('.internal') && !/^[0-9.]+$/.test(h)));
+            !seatHosts.includes(lh) &&
+            (sb.tunnels.includes(lh) ||
+              sb.mirrors.includes(lh) ||
+              injectHosts.has(lh) ||
+              (sb.open && hostProblem(lh) === null));
           expect(v.action, `seed ${seed} sandbox CONNECT ${a}`).toBe(want ? 'allow' : 'deny');
           const s = verdict(config, 'seat', 'CONNECT', a);
           expect(s.action, `seed ${seed} seat CONNECT ${a}`).toBe(
-            port === 443 && seatHosts.includes(h) ? 'allow' : 'deny',
+            port === 443 && seatHosts.includes(lh) ? 'allow' : 'deny',
           );
           // A plain request on a socket listener is never allowed.
           expect(verdict(config, 'sandbox', 'GET', a).action).toBe('deny');
@@ -431,9 +511,9 @@ describe('property: random plans render to configs that only narrow (inv-53)', (
         // On the ended listener: only read hosts, and only within their rules.
         for (const m of ['GET', 'HEAD', 'POST', 'PUT', 'DELETE']) {
           const v = verdict(config, 'sandbox_ended', m, h, '/repos/o/r/x');
-          const mirrorOk = sb.mirrors.includes(h) && (m === 'GET' || m === 'HEAD');
+          const mirrorOk = sb.mirrors.includes(lh) && (m === 'GET' || m === 'HEAD');
           const rule = sb.inject.find(
-            (x) => x.host === h && x.methods.includes(m) && '/repos/o/r/x'.startsWith(x.pathPrefix),
+            (x) => x.host === lh && x.methods.includes(m) && '/repos/o/r/x'.startsWith(x.pathPrefix),
           );
           expect(v.action, `seed ${seed} ended ${m} ${h}`).toBe(mirrorOk || rule ? 'allow' : 'deny');
           if (v.action === 'allow' && rule) expect(v.injectors).toEqual([`asf.inject.${sb.inject.indexOf(rule)}`]);

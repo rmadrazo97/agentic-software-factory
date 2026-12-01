@@ -13,10 +13,12 @@
 // default for the fields they set; pack policies then combine with that result by the table.
 // Where the table's "unset adds no constraint" would let a pack *grant* something the base does
 // not have (a merge tier, readers, credentials, a level's teams, v0.5's `ceilings.tools`), the
-// pack's entry is dropped: a pack policy can only tighten. The raise caps are numbers the built-in
+// pack's entry is dropped: a pack policy can only tighten. v0.6: `ceilings.allowHosts` is such a
+// grant too (unset allows no host), so a pack can narrow the base's list, never create one; the
+// built-in default sets `egress` and `isolation`, so `min` keeps a pack from widening either. The raise caps are numbers the built-in
 // default always sets (2 and 3), so `min` keeps a pack from raising either.
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
-import { OFFICIAL_PACK_PREFIX } from '@asf/api';
+import { EGRESS_ORDER as API_EGRESS_ORDER, ISOLATION_ORDER as API_ISOLATION_ORDER, OFFICIAL_PACK_PREFIX } from '@asf/api';
 
 type Ceilings = NonNullable<PolicySpec['ceilings']>;
 type Area = NonNullable<PolicySpec['areas']>[number];
@@ -25,9 +27,9 @@ type Levels = NonNullable<PolicySpec['levels']>;
 type AutoMerge = NonNullable<NonNullable<PolicySpec['mergeTiers']>['autoMerge']>;
 type ApproveMerge = NonNullable<NonNullable<PolicySpec['mergeTiers']>['approveMerge']>;
 
-/** Least permissive first: `min` picks the lowest index. */
-export const EGRESS_ORDER: readonly EgressLevel[] = ['none', 'package-mirrors', 'open'];
-export const ISOLATION_ORDER: readonly IsolationLevel[] = ['vm', 'gvisor', 'container'];
+/** Least permissive first: `min` picks the lowest index. The api's orders (v0.6), one source. */
+export const EGRESS_ORDER: readonly EgressLevel[] = API_EGRESS_ORDER;
+export const ISOLATION_ORDER: readonly IsolationLevel[] = API_ISOLATION_ORDER;
 export const HISTORY_ORDER: readonly HistoryLevel[] = ['none', 'aggregates', 'full'];
 /** Most reviewed first. */
 export const TIER_ORDER: readonly Tier[] = ['full-review', 'approve-merge'];
@@ -209,7 +211,8 @@ function ceilings(a: Ceilings | undefined, b: Ceilings | undefined, mode: Mode):
     tools: mode === 'floor' && a?.tools === undefined ? undefined : intersect(a?.tools, b?.tools),
     models: intersect(a?.models, b?.models),
     egress: ordered(EGRESS_ORDER, a?.egress, b?.egress),
-    allowHosts: intersect(a?.allowHosts, b?.allowHosts),
+    // v0.6: unset allows no host (effective.ts), so a list is a grant, as `tools` (inv-25).
+    allowHosts: mode === 'floor' && a?.allowHosts === undefined ? undefined : intersect(a?.allowHosts, b?.allowHosts),
     maxTurns: min(a?.maxTurns, b?.maxTurns),
     maxBudgetUsd: min(a?.maxBudgetUsd, b?.maxBudgetUsd),
     timeoutMinutes: min(a?.timeoutMinutes, b?.timeoutMinutes),

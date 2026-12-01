@@ -12,5 +12,13 @@ export {
   type ToolCallResult,
 } from './client.js';
 export { bearerToken, checkRequest, MAX_BEARER_LENGTH, MAX_BODY_BYTES } from './http-guard.js';
+export {
+  callSandboxTool,
+  cutUtf8,
+  isSandboxToolName,
+  kindMayCall,
+  runSandboxTools,
+  SANDBOX_TOOL_DESCRIPTIONS,
+} from './sandbox.js';
 export { MCP_SERVER_INFO, protectedResourceMetadata, startMcpDoor } from './server.js';
-export { toolInputJsonSchema } from './tools.js';
+export { sandboxDoorTool, toolInputJsonSchema } from './tools.js';

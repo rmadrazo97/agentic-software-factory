@@ -11,18 +11,23 @@ import {
   CLAUDE_AUTOUPDATE_ENV,
   CLAUDE_NEVER_PERMISSION_MODES,
   CLAUDE_PERMISSION_MODE,
+  type HarnessHostName,
   S3_SETTINGS_MAY_LOAD_MID_RUN,
+  SANDBOX_TOOLS_BY_KIND,
+  SEAT_BOX_STEP_TOOLS,
   STEP_TOOLS,
   type StepKind,
+  stepToolsFor as apiStepToolsFor,
 } from '@asf/seams';
 
-export type { StepKind } from '@asf/seams';
+export type { HarnessHostName, StepKind } from '@asf/seams';
 export {
   CLAUDE_CLEAR_LIST,
   CLAUDE_HARNESS_TYPE,
   CLAUDE_NEVER_FLAGS,
   CLAUDE_PERMISSION_PROMPTS,
   GET_STEP_INPUT_TOOL_ID,
+  HARNESS_HOSTS,
   isRaiseStepKind,
   MCP_SERVER_NAME,
   parseClaudeVersion,
@@ -30,6 +35,9 @@ export {
   // (`LaunchInput.raise`) and only for `RAISE_STEP_KINDS` (request V5-3: from api through seams).
   RAISE_STEP_KINDS,
   RAISE_TOOL_ID,
+  // v0.6 §3.4: candidate A's four run-token tools, as `claude` sees them.
+  SANDBOX_TOOL_IDS,
+  SANDBOX_TOOLS_BY_KIND,
   STEP_KINDS,
 } from '@asf/seams';
 
@@ -62,8 +70,23 @@ export interface StepTools {
   maxTurns: number | 'limits';
 }
 
-/** The step table of §6. Triage: no tool, no MCP, 2 turns. Verify: read-only, 30 turns. */
+/**
+ * The step table of §6 for the harness in the sandbox (v0.5's path, until V6-12). Triage: no tool,
+ * no MCP, 2 turns. Verify: read-only, 30 turns.
+ */
 export const CLAUDE_STEP_TOOLS: Readonly<Record<StepKind, StepTools>> = STEP_TOOLS;
+
+/**
+ * v0.6 §3.4 (inv-51): the step table for the harness in the seat box (candidate A). `--tools` is
+ * empty for every kind; `--allowedTools` holds `get_step_input` and the kind's sandbox tools
+ * (`SANDBOX_TOOLS_BY_KIND`) only, plus `raise` per launch. Turns and MCP as `CLAUDE_STEP_TOOLS`.
+ */
+export const CLAUDE_SEAT_STEP_TOOLS: Readonly<Record<StepKind, StepTools>> = SEAT_BOX_STEP_TOOLS;
+
+/** The step table for a harness host (api's `stepToolsFor`). */
+export function stepToolsFor(host: HarnessHostName): Readonly<Record<StepKind, StepTools>> {
+  return apiStepToolsFor(host);
+}
 
 /**
  * Tools no step lists: network fetch and search (S0 question 1 checks `WebFetch` is denied),
@@ -80,9 +103,19 @@ export const HARNESS_FILES = { mcpConfig: 'mcp.json', kit: 'kit.md' } as const;
  */
 export const WRITING_TOOLS = ['Edit', 'Write', 'Bash', 'NotebookEdit'] as const;
 
-/** Whether a step kind's `--tools` include a tool that can write files (build, fix, spec, onboard). */
+/** v0.6: the sandbox tools that can change files in the worktree (candidate A). */
+export const WRITING_SANDBOX_TOOLS = ['sh', 'write', 'edit'] as const;
+
+/**
+ * Whether a step kind can write files (build, fix, spec, onboard), wherever its harness runs: its
+ * in-sandbox `--tools` hold a writing tool, or its seat-box sandbox tools do. Host-independent on
+ * purpose, so the post-step compare never depends on which table launched the step.
+ */
 export function stepMayWrite(kind: StepKind): boolean {
-  return CLAUDE_STEP_TOOLS[kind].tools.some((t) => (WRITING_TOOLS as readonly string[]).includes(t));
+  return (
+    CLAUDE_STEP_TOOLS[kind].tools.some((t) => (WRITING_TOOLS as readonly string[]).includes(t)) ||
+    SANDBOX_TOOLS_BY_KIND[kind].some((t) => (WRITING_SANDBOX_TOOLS as readonly string[]).includes(t))
+  );
 }
 
 /**

@@ -95,13 +95,8 @@ describe('the classes of plan §9', () => {
     'factory:spec.runners.*.harness.type',
     'factory:spec.runners.default.limits.maxBudgetUsd',
     'policy:spec.ceilings.maxBudgetUsd',
-    'factory:spec.runners.default.sandbox',
-    'factory:spec.runners.default.sandbox.isolation',
-    'factory:spec.runners.default.sandbox.egress',
-    'factory:spec.runners.default.sandbox.allowHosts',
-    'policy:spec.ceilings.egress',
-    'policy:spec.ceilings.allowHosts',
-    'policy:spec.ceilings.isolation',
+    'factory:spec.runners.*.sandbox',
+    'factory:spec.runners.*.sandbox.isolation',
     'agent:',
     'agent:spec.extends',
     'factory:spec.apps.*.path',
@@ -116,6 +111,51 @@ describe('the classes of plan §9', () => {
 
   it.each(enforced)('%s is enforced', (p) => expect(classOf(p)).toBe('enforced'));
   it.each(refused)('%s is refused', (p) => expect(classOf(p)).toBe('refused'));
+});
+
+describe('v0.6 moves (plan-v0.6 §4)', () => {
+  const moved = [
+    'factory:spec.runners.default.sandbox',
+    'factory:spec.runners.default.sandbox.isolation',
+    'factory:spec.runners.default.sandbox.egress',
+    'factory:spec.runners.default.sandbox.allowHosts',
+    'policy:spec.ceilings.isolation',
+    'policy:spec.ceilings.egress',
+    'policy:spec.ceilings.allowHosts',
+  ];
+  it.each(moved)('%s: refused → enforced', (p) => expect(classOf(p)).toBe('enforced'));
+
+  it('no row still names the poc-vm sandbox or decision 55', () => {
+    for (const row of SUBSET_TABLE) expect(row.reason, row.path).not.toMatch(/poc-vm|decision 55/);
+  });
+
+  it.each(['factory:spec.runners.default.sandbox.allowHosts', 'policy:spec.ceilings.allowHosts'])(
+    '%s: public DNS names only (the plan refuses the rest, inv-53)',
+    (p) => {
+      const row = SUBSET_TABLE.find((r) => r.path === p);
+      const narrow = (value: string[]) => row?.narrow?.({ value, keys: [], docPath: [], factory: null }) ?? null;
+      expect(narrow([])).toBeNull();
+      expect(narrow(['api.stripe.com', 'registry.npmjs.org'])).toBeNull();
+      expect(narrow(['xn--bcher-kva.example', 'a1.b2.io'])).toBeNull();
+      const refused: [string, string][] = [
+        ['10.0.0.1', 'an IP literal'],
+        ['169.254.169.254', 'an IP literal'],
+        ['127.1', 'an IP literal'],
+        ['0x7f.1', 'an IP literal'],
+        ['2130706433', 'an IP literal'],
+        ['example.123', 'an IP literal'],
+        ['localhost', 'a single label'],
+        ['metadata', 'a single label'],
+        ['db.internal', 'a local-only name'],
+        ['printer.local', 'a local-only name'],
+        ['router.home.arpa', 'a local-only name'],
+        ['1.0.0.127.in-addr.arpa', 'a local-only name'],
+      ];
+      for (const [host, why] of refused) {
+        expect(narrow(['ok.example.com', host]), host).toMatchObject({ refuse: expect.stringContaining(why), at: [1] });
+      }
+    },
+  );
 });
 
 describe('v0.5 moves (plan-v0.5 §4)', () => {

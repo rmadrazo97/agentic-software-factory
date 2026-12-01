@@ -1,13 +1,16 @@
 // Builds the `EffectiveConfig` (api) from a tree that passed all five layers. Only enforced
 // leaves appear in it. A ceiling no policy sets adds no constraint, so the effective ceiling is
 // the setting it would bound; v0.5's `ceilings.tools` is the exception (unset allows no tool), and
-// the raise caps fall back to the built-in default.
+// the raise caps fall back to the built-in default. v0.6: the sandbox ceilings read fail closed when
+// unset (`vm`, `none`, no host), and `lane.sandbox` is the default Runner's block narrowed to them
+// (sandbox.ts).
 import type { CorePack, EffectiveConfig, EffectivePolicy, LockedPack, PolicySpec, Repo, Tier } from '@asf/api';
 import { RAISE_DEFAULTS } from '@asf/api';
 import { policiesInForce, toCombined, treePolicy } from './combine.js';
 import type { Factory, Lane } from './generated/factory.js';
 import type { ModelMap } from './generated/models.js';
 import { toEffectiveModelMap } from './model-map.js';
+import { effectiveSandbox, effectiveSandboxCeilings } from './sandbox.js';
 import { laneKind, parseGitHubUrl, V01_POLICY, V01_REQUEST_LANE, V05_TOOLS } from './subset-table.js';
 import type { Tree } from './tree.js';
 
@@ -114,6 +117,8 @@ export function buildEffectiveConfig(
       maxOpenRaised: combined.ceilings.maxOpenRaised ?? RAISE_DEFAULTS.open,
       // Unset: no tool at all, so no raise (plan-v0.5 §13 call 8). Never the setting it bounds.
       tools: combined.ceilings.tools,
+      // v0.6 (3.6): the floor and the egress bounds the service's gates read.
+      ...effectiveSandboxCeilings(combined.ceilings),
     },
     deny: combined.deny,
     packsAllow: [...packs.allow],
@@ -134,6 +139,8 @@ export function buildEffectiveConfig(
       intake: 'core:triage',
       maxOpenPRs: laneMax,
       ...(packs.agentTools ? { agentTools: effectiveAgentTools(packs.agentTools) } : {}),
+      // v0.6: the request lane runs on the default runner (v0.1 has one).
+      sandbox: effectiveSandbox(runner.sandbox, combined.ceilings),
     },
     attended: session?.maxOpenPRs !== undefined ? { maxOpenPRs: session.maxOpenPRs } : null,
     // v0.3: each app's allowed triggers, copied from the policy (onboarding level 1 is []).

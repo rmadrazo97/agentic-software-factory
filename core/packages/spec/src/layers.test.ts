@@ -269,27 +269,6 @@ const REFUSED: [string, Edit, string][] = [
     'no dollar count',
   ],
   [
-    'an empty sandbox block',
-    (d) => {
-      d.factory.spec.runners.default.sandbox = {};
-    },
-    'decision 55',
-  ],
-  [
-    'sandbox egress open',
-    (d) => {
-      d.factory.spec.runners.default.sandbox = { egress: 'open' };
-    },
-    'decision 55',
-  ],
-  ['ceilings.egress', (d) => void Object.assign(d.policy.spec.ceilings ?? {}, { egress: 'open' }), 'decision 55'],
-  [
-    'ceilings.allowHosts',
-    (d) => void Object.assign(d.policy.spec.ceilings ?? {}, { allowHosts: ['a.com'] }),
-    'decision 55',
-  ],
-  ['ceilings.isolation', (d) => void Object.assign(d.policy.spec.ceilings ?? {}, { isolation: 'vm' }), 'decision 55'],
-  [
     'ceilings.tools beyond raise',
     (d) => void Object.assign(d.policy.spec.ceilings ?? {}, { tools: ['raise', 'github'] }),
     'tool github: v0.5 registers only raise',
@@ -759,6 +738,10 @@ describe('effective configuration', () => {
         maxRaisedPerDay: 2,
         maxOpenRaised: 3,
         tools: null,
+        // v0.6: the built-in floor and egress; no policy sets allowHosts, so none.
+        isolation: 'vm',
+        egress: 'package-mirrors',
+        allowHosts: [],
       },
       deny: [],
       packsAllow: ['https://github.com/asf-packs/'],

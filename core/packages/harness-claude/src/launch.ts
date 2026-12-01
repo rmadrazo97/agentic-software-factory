@@ -1,16 +1,22 @@
 // `launch`: the closed argv of §6 for one step (invariants 3 and 6). Pure: no I/O.
 // The brief never enters argv, env or a file: `stdinText` goes to stdin only, the step's input
 // arrives through `get_step_input`, and the MCP token sits only in the 0600 MCP config file.
+// v0.6 §3.4 (inv-51): `LaunchInput.harnessHost` picks the step table. `seat-box` (candidate A):
+// an empty `--tools` allow-list and `factory` MCP tool IDs only; the plan is otherwise the same.
 import { HARNESS_DIR_FROM_CWD, type LaunchInput, type LaunchPlan } from '@asf/seams';
 import {
   CLAUDE_PERMISSION_PROMPTS,
   CLAUDE_STEP_TOOLS,
   HARNESS_FILES,
+  HARNESS_HOSTS,
+  type HarnessHostName,
   isRaiseStepKind,
   MCP_SERVER_NAME,
   RAISE_TOOL_ID,
   STEP_KINDS,
   type StepKind,
+  type StepTools,
+  stepToolsFor,
 } from './constants.js';
 import { HarnessLaunchError } from './errors.js';
 import type { ResolvedOptions } from './options.js';
@@ -25,6 +31,18 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 function kindOf(kind: unknown): StepKind {
   if (!(STEP_KINDS as readonly unknown[]).includes(kind)) throw new HarnessLaunchError('bad-kind', 'unknown step kind');
   return kind as StepKind;
+}
+
+/**
+ * The step table for where the harness runs: absent is v0.5's in-sandbox table (until V6-12);
+ * anything but a known host name is a caller's bug and the step does not run.
+ */
+function tableFor(host: unknown): Readonly<Record<StepKind, StepTools>> {
+  if (host === undefined) return stepToolsFor('sandbox');
+  if (!(HARNESS_HOSTS as readonly unknown[]).includes(host)) {
+    throw new HarnessLaunchError('bad-host', 'unknown harness host');
+  }
+  return stepToolsFor(host as HarnessHostName);
 }
 
 /** The step's turns: fixed for triage, verify and spec; the item's limit for build, fix and onboard. */
@@ -67,8 +85,8 @@ function mcpConfig(kind: StepKind, mcp: LaunchInput['mcp']): string {
  * caller's bug and the step does not run. Nothing else changes: `--tools` lists built-in tools
  * only, and the `factory` MCP server in the config already serves the tool to the run token.
  */
-function allowedTools(kind: StepKind, raise: unknown): readonly string[] | null {
-  const base = CLAUDE_STEP_TOOLS[kind].allowedTools;
+function allowedTools(t: StepTools, kind: StepKind, raise: unknown): readonly string[] | null {
+  const base = t.allowedTools;
   if (raise === undefined || raise === false) return base;
   if (raise !== true) throw new HarnessLaunchError('bad-raise', 'raise must be a boolean');
   if (!isRaiseStepKind(kind) || base === null) {
@@ -87,8 +105,8 @@ function schemaArg(schema: unknown): string {
 /** The argv of one step. Order follows §6; `--allowedTools` is last so its variadic list ends the argv. */
 export function buildArgv(opts: ResolvedOptions, i: LaunchInput): string[] {
   const kind = kindOf(i.kind);
-  const t = CLAUDE_STEP_TOOLS[kind];
-  const allowed = allowedTools(kind, i.raise);
+  const t = tableFor(i.harnessHost)[kind];
+  const allowed = allowedTools(t, kind, i.raise);
   if (typeof i.modelId !== 'string' || !MODEL_ID_RE.test(i.modelId)) {
     throw new HarnessLaunchError('bad-model', 'model ID has unexpected characters');
   }

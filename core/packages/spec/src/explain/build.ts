@@ -5,7 +5,7 @@
 // and this reads it anyway, so the four spec examples explain under the full spec.
 import type { PolicySpec, Repo } from '@asf/api';
 import { BUILT_IN_POLICY } from '../combine/table.js';
-import { policiesInForce, policySpecOf } from '../combine.js';
+import { policiesInForce, policySpecOf, toCombined } from '../combine.js';
 import { CORE_PACK_ALIAS } from '../core-pack.js';
 import type { Agent } from '../generated/agent.js';
 import type { Factory, Lane, Runner } from '../generated/factory.js';
@@ -16,6 +16,7 @@ import type { Policy } from '../generated/policy.js';
 import type { PackResolution } from '../resolve/packs.js';
 import { resolvePacks } from '../resolve/packs.js';
 import { laneKind, parseGitHubUrl, V01_AGENT, V01_INTAKE } from '../subset-table.js';
+import { effectiveSandbox } from '../sandbox.js';
 import type { ManifestFile, Tree } from '../tree.js';
 import type { AttributedPolicy, PolicySource } from './attribute.js';
 import { attributePolicy } from './attribute.js';
@@ -74,6 +75,31 @@ function addRunnerRows(
   rows.add(`${prefix}.allowHosts`, sandbox.allowHosts, at('sandbox', 'allowHosts'), boundOf(policy, 'allowHosts'));
 }
 
+/**
+ * v0.6: `EffectiveConfig.lane.sandbox`, the default runner's block narrowed to the ceilings. A
+ * value the runner states is from its line; a default the ceiling narrowed is from the ceiling;
+ * any other default is built in.
+ */
+function addLaneSandboxRows(rows: RowList, f: ManifestFile, runner: Runner, attributed: AttributedPolicy): void {
+  const policy = attributed.spec;
+  const stated = runner.sandbox ?? {};
+  const eff = effectiveSandbox(runner.sandbox, toCombined(policy).ceilings);
+  const at = (k: string) => fileOrigin(f, ['spec', 'runners', 'default', 'sandbox', k]);
+  const origin = (k: 'isolation' | 'egress', value: string): ExplainOrigin => {
+    if (stated[k] === value) return at(k);
+    if (policy.ceilings?.[k] === value) return attributed.origin(['ceilings', k]) ?? 'built-in';
+    return 'built-in';
+  };
+  rows.add('lane.sandbox.isolation', eff.isolation, origin('isolation', eff.isolation), boundOf(policy, 'isolation'));
+  rows.add('lane.sandbox.egress', eff.egress, origin('egress', eff.egress), boundOf(policy, 'egress'));
+  rows.add(
+    'lane.sandbox.allowHosts',
+    eff.allowHosts,
+    stated.allowHosts !== undefined ? at('allowHosts') : 'built-in',
+    boundOf(policy, 'allowHosts'),
+  );
+}
+
 function addLaneRows(rows: RowList, f: ManifestFile, name: string, lane: Lane, policy: PolicySpec): void {
   const at = (...rest: string[]) => fileOrigin(f, ['spec', 'lanes', name, ...rest]);
   const prefix = `lanes.${name}`;
@@ -119,6 +145,8 @@ function ceilingFallbacks(f: ManifestFile, factory: Factory): Partial<Record<Cei
   out.models = { value: [runner.model], origin: at('runners', 'default', 'model') };
   // v0.5: no policy sets ceilings.tools: no tool at all (effective.ts), from no line.
   out.tools = { value: null, origin: 'built-in' };
+  // v0.6: no policy sets ceilings.allowHosts: no host (sandbox.ts).
+  out.allowHosts = { value: [], origin: 'built-in' };
   const { request, session } = lanesOf(factory);
   const laneMax = request?.[1].maxOpenPRs;
   if (request && laneMax !== undefined) {
@@ -160,6 +188,7 @@ function addFactoryRows(
     rows.add('lane.agent', lane.agent ?? V01_AGENT, lane.agent ? at('lanes', name, 'agent') : 'built-in');
     rows.add('lane.intake', lane.intake ?? V01_INTAKE, lane.intake ? at('lanes', name, 'intake') : 'built-in');
     rows.add('lane.maxOpenPRs', lane.maxOpenPRs, at('lanes', name, 'maxOpenPRs'), boundOf(policy, 'maxOpenPRs'));
+    addLaneSandboxRows(rows, f, spec.runners.default, attributed);
   }
   if (session?.[1].maxOpenPRs !== undefined) {
     const [name, lane] = session;

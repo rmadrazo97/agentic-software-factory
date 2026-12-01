@@ -3,6 +3,7 @@
 // but every string is still cleaned before it reaches the terminal.
 import { type ActionOutput, DIGEST_FOOTER, HEARTBEAT_NUMBERS, type HeartbeatRow, PERSON_CLOSE_REASONS } from '@asf/api';
 import { formatAge, line } from './render.js';
+import { renderDeniedDigest } from './render-sandbox.js';
 
 type DigestOutput = ActionOutput<'digest'>;
 
@@ -58,7 +59,7 @@ function autoMergeLines(a: NonNullable<DigestOutput['autoMerge']>): string[] {
 /**
  * The digest as the CLI prints it: the window, the heartbeat block (every number with its count),
  * "Needs you" (three rows at most, then a count), limit failures, refusals by check, agent requests
- * per agent and the auto-merge report (v0.5), `unverified` as a count, the export backlog when it is not zero, and delivery's footer, always.
+ * per agent and the auto-merge report (v0.5), denied egress as counts (v0.6), `unverified` as a count, the export backlog when it is not zero, and delivery's footer, always.
  */
 export function renderDigest(d: DigestOutput): string {
   const w = d.window;
@@ -109,6 +110,8 @@ export function renderDigest(d: DigestOutput): string {
     for (const r of d.raised) out.push(raisedLine(r, width));
   }
   if (d.autoMerge) out.push('', ...autoMergeLines(d.autoMerge));
+  // v0.6: denied egress in the window, counts only (absent from an older service).
+  if (d.deniedEgress) out.push('', renderDeniedDigest(d.deniedEgress));
 
   out.push('');
   out.push(`unverified: ${d.unverified}`);

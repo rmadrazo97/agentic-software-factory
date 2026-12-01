@@ -21,7 +21,12 @@ export async function readVersion(
     { argv: [opts.binaryPath, '--version'], env: { ...opts.env }, stdin: '', files: [] },
     opts.versionTimeoutMs,
   );
-  if (res.timedOut) throw new HarnessVersionError('timed-out', 'harness --version timed out');
+  if (res.timedOut) {
+    // v0.6 §3.5: a timeout ends the harness by `HarnessHost.kill` (idempotent), as for a step: in
+    // the seat box, destroying the microVM no longer reaches it. A kill failure propagates.
+    await host.kill(runId, stepId);
+    throw new HarnessVersionError('timed-out', 'harness --version timed out');
+  }
   const v = res.exitCode === 0 ? parseClaudeVersion(res.stdout) : null;
   if (!v) throw new HarnessVersionError('unreadable', 'harness --version printed no version');
   return v;

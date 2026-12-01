@@ -290,7 +290,7 @@
                                   "name": ":authority",
                                   "string_match": {
                                     "safe_regex": {
-                                      "regex": "^(\\[.*\\]|[0-9.]+|0[xX][0-9a-fA-F.xX]*|[^.:]+|.*\\.(localhost|local|internal|home\\.arpa|arpa|lan)\\.?)(:[0-9]+)?$"
+                                      "regex": "^(\\[.*\\]|[0-9.]+|(0[xX][0-9a-fA-F]*|[0-9]+)(\\.(0[xX][0-9a-fA-F]*|[0-9]+)){0,3}\\.?|.*\\.[0-9]+\\.?|[^.:]+|(.*\\.)?([lL][oO][cC][aA][lL][hH][oO][sS][tT]|[lL][oO][cC][aA][lL]|[iI][nN][tT][eE][rR][nN][aA][lL]|[aA][rR][pP][aA]|[lL][aA][nN])\\.?)(:[0-9]+)?$"
                                     }
                                   }
                                 }
@@ -314,7 +314,17 @@
                           {
                             "name": "open/connect",
                             "match": {
-                              "connect_matcher": {}
+                              "connect_matcher": {},
+                              "headers": [
+                                {
+                                  "name": ":authority",
+                                  "string_match": {
+                                    "safe_regex": {
+                                      "regex": "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+:443$"
+                                    }
+                                  }
+                                }
+                              ]
                             },
                             "metadata": {
                               "filter_metadata": {
