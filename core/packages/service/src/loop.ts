@@ -308,6 +308,8 @@ export function createReaperTimer(
  * (`BudgetOptions.snapshotMaxAgeMs`), past which every key-route start fails closed.
  */
 export const BUDGET_SWEEP_EVERY_MS = 5 * 60_000;
+/** Review fix W3: the first sweep after a start-up whose month load failed. */
+export const BUDGET_RETRY_AFTER_FAILED_START_MS = 30_000;
 
 export interface BudgetTimerOptions {
   /** Default `BUDGET_SWEEP_EVERY_MS`; never 10 minutes or more (the month would go stale first). */
