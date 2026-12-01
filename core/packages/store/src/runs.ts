@@ -4,6 +4,7 @@ import {
   canMoveRun,
   type NewRun,
   RUN_START_FROM,
+  SPEND_NOTES,
   type Run,
   type RunMove,
   type RunPatch,
@@ -41,7 +42,8 @@ export async function insertRun(db: Db, n: Omit<NewRun, 'trigger'>, trigger: Run
       n.agent,
       trigger,
       n.route,
-      n.spendNote,
+      // v0.7: the note is `seat`'s only (CHECK `runs_spend_note_seat`); a key route counts instead.
+      n.route === 'seat' ? (n.spendNote ?? SPEND_NOTES[0]) : null,
       n.isolationDelivered,
       n.egressDelivered,
       n.harnessType,
@@ -163,6 +165,8 @@ export async function listRuns(
  * The queue claim. One statement picks the oldest claimable `queued` row with
  * `FOR UPDATE SKIP LOCKED` and stamps the claim; a row another worker is claiming is skipped,
  * and a row it already claimed fails the re-check of the WHERE clause on the new version.
+ * v0.7 (3.3): a run in the budget queue (`budget_queued_at` set) is not claimable until the sweep
+ * takes it out (`setBudgetHold(held: false)`), so a held run never blocks the runs behind it.
  */
 export async function claimNextRun(db: Db, i: { workerId: string; now: Date; leaseMs: number }): Promise<Run | null> {
   if (!WORKER_ID.test(i.workerId)) throw new StoreInputError('worker-id', 'worker id must match [A-Za-z0-9-]{1,64}');
@@ -173,11 +177,13 @@ export async function claimNextRun(db: Db, i: { workerId: string; now: Date; lea
          expires_at = $2::timestamptz + make_interval(secs => $3::double precision / 1000)
        WHERE id = (
          SELECT id FROM runs
-         WHERE state = 'queued' AND (claimed_by IS NULL OR expires_at IS NULL OR expires_at <= $2)
+         WHERE state = 'queued' AND budget_queued_at IS NULL
+           AND (claimed_by IS NULL OR expires_at IS NULL OR expires_at <= $2)
          ORDER BY created_at, id
          LIMIT 1
          FOR UPDATE SKIP LOCKED
-       ) AND state = 'queued' AND (claimed_by IS NULL OR expires_at IS NULL OR expires_at <= $2)
+       ) AND state = 'queued' AND budget_queued_at IS NULL
+         AND (claimed_by IS NULL OR expires_at IS NULL OR expires_at <= $2)
        RETURNING id, work_item_id`,
       [i.workerId, i.now, i.leaseMs],
     );
@@ -258,13 +264,12 @@ export async function moveRunIn(db: Db, id: string, m: RunMove): Promise<Run> {
     throw new StoreConflictError('state', `run is ${run.state}, cannot move to ${m.to}`);
   }
   // expires_at is rewritten on every move: a claim lease never survives as a review deadline.
-  await db.query('UPDATE runs SET state = $2, wait_kind = $3, reason = $4, expires_at = $5 WHERE id = $1', [
-    id,
-    m.to,
-    waitKind,
-    reason,
-    expiresAt,
-  ]);
+  // v0.7: leaving `queued` takes the run out of the budget queue (CHECK `runs_budget_queued_while_queued`).
+  await db.query(
+    `UPDATE runs SET state = $2, wait_kind = $3, reason = $4, expires_at = $5,
+       budget_queued_at = CASE WHEN $2 = 'queued' THEN budget_queued_at END WHERE id = $1`,
+    [id, m.to, waitKind, reason, expiresAt],
+  );
   await appendLog(db, {
     event: 'run.transition',
     data: { from: run.state, to: m.to, waitKind },

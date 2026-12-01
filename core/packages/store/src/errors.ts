@@ -23,7 +23,13 @@ export class StoreInputError extends Error {
       | 'automerge'
       // v0.6 (V6-0): a malformed step sandbox record or denial batch.
       | 'sandbox'
-      | 'denial',
+      | 'denial'
+      // v0.7 (V7-1): a malformed meter, call, spend query, notice or lease.
+      | 'meter'
+      | 'call'
+      | 'spend'
+      | 'notice'
+      | 'lease',
     message: string,
     options?: { cause?: unknown },
   ) {

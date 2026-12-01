@@ -208,6 +208,7 @@ describe('inv-65 (bp): model and upstream pinned, no fallback, no gateway cache,
     const r = await hostileCall();
     expect(r.status).toBe(status);
     expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0]?.answer).toEqual({ status, stream: false, ended: 'whole' });
     expect(route.classifyAnswer(status, JSON.parse(r.text || '{}'))).toBe(outcome);
     await proxy.settled();
     expect(ended).toEqual([]);
@@ -245,8 +246,35 @@ describe('inv-58 at the route: usage is read from the answer and priced by the f
     fake.next({ kind: 'ok', cut: true });
     await hostileCall({ stream: true });
     await proxy.settled();
+    expect(fake.requests[0]?.answer).toEqual({ status: 200, stream: true, ended: 'cut' });
     expect(records()[0]?.record?.output).toBeNull();
     expect(records()[0]?.price).toMatchObject({ micros: 4_000_000n, priced: false, row: 'max-call' });
+  });
+
+  it('a connection dropped before any answer (status 0) is priced at the dearest call, unpriced', async () => {
+    fake.next({ kind: 'drop' });
+    await hostileCall({ stream: true });
+    await proxy.settled();
+    expect(fake.requests[0]?.answer).toEqual({ status: 0, stream: true, ended: 'dropped' });
+    expect(records()[0]?.record).toMatchObject({ status: 0, output: null });
+    expect(records()[0]?.price).toMatchObject({ micros: 4_000_000n, priced: false, row: 'max-call' });
+  });
+
+  it('a call admitted and never recorded by step end is priced at the dearest call when the step closes', async () => {
+    const a = await meter.admit(STEP);
+    expect(a.ok).toBe(true);
+    await meter.close(STEP);
+    expect(records().map((c) => c.price)).toEqual([expect.objectContaining({ micros: 4_000_000n, priced: false })]);
+  });
+
+  it('a request for fast speed or a pinned geography is refused price-modifier and never reaches the fake', async () => {
+    for (const extra of [{ speed: 'fast' }, { inference_geo: 'eu' }]) {
+      const r = await hostileCall(extra);
+      expect(r.status).toBe(403);
+      expect(r.text).toContain('price-modifier');
+    }
+    expect(fake.requests).toHaveLength(0);
+    expect(records()).toHaveLength(0);
   });
 
   it('a 2xx with no usage is priced at the dearest call, unpriced', async () => {

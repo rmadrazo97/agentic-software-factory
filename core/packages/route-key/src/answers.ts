@@ -32,11 +32,28 @@ export function classifyAnthropicAnswer(status: number, body: unknown): AnswerCl
 }
 
 /**
+ * A request that asks for a billed premium the price row cannot hold (decision 42: `prices` hold the
+ * list price, no multiplier): `speed` other than `standard` (fast mode, 2x and more) or an
+ * `inference_geo` other than `global`. Both Messages-speaking routes refuse it as `price-modifier`
+ * before the key is added. Count mode reads no body, so there only the fast-mode beta value is
+ * stripped (`STRIPPED_BETA_PREFIXES`); the provider's spend limit is count mode's stop (plan 3.2).
+ */
+export function priceModifier(body: Record<string, unknown>): RequestCheck | null {
+  if ('speed' in body && body.speed !== 'standard') {
+    return { ok: false, reason: 'price-modifier', detail: 'speed other than standard' };
+  }
+  if ('inference_geo' in body && body.inference_geo !== 'global') {
+    return { ok: false, reason: 'price-modifier', detail: 'inference_geo other than global' };
+  }
+  return null;
+}
+
+/**
  * Usage mode reads the request body (plan 3.1). The asked model is what the answer is checked
  * against. A request is refused when it asks for something the price row cannot price or the pin
- * cannot hold: `fallbacks` (another model answers: `drift`), `speed` other than `standard`, or an
- * `inference_geo` other than `global` (billed premiums: `price-modifier`, proposed). Another model ID
- * than the tier's is counted and priced, not refused (cost: stray calls are counted, not hidden).
+ * cannot hold: `fallbacks` (another model answers: `drift`) or a billed premium (`priceModifier`).
+ * Another model ID than the tier's is counted and priced, not refused (cost: stray calls are
+ * counted, not hidden).
  */
 export function checkAnthropicRequest(body: unknown): RequestCheck {
   if (!isObject(body)) return { ok: false, reason: 'drift', detail: 'body is not a JSON object' };
@@ -44,11 +61,5 @@ export function checkAnthropicRequest(body: unknown): RequestCheck {
     return { ok: false, reason: 'drift', detail: 'model is missing' };
   }
   if ('fallbacks' in body) return { ok: false, reason: 'drift', detail: 'fallbacks are not allowed' };
-  if ('speed' in body && body.speed !== 'standard') {
-    return { ok: false, reason: 'price-modifier', detail: 'speed other than standard' };
-  }
-  if ('inference_geo' in body && body.inference_geo !== 'global') {
-    return { ok: false, reason: 'price-modifier', detail: 'inference_geo other than global' };
-  }
-  return { ok: true, model: body.model };
+  return priceModifier(body) ?? { ok: true, model: body.model };
 }

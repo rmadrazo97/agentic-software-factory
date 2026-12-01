@@ -78,7 +78,9 @@ describe('prepare', () => {
       valuePrefix: 'Bearer ',
       secretRef: 'openrouter-key',
       strip: expect.arrayContaining(['authorization', 'x-api-key', 'x-openrouter-cache', 'x-openrouter-*']),
-      stripValues: [],
+      stripValues: [
+        { header: 'anthropic-beta', prefixes: ['server-side-fallback-', 'fallback-credit-', 'fast-mode-'] },
+      ],
       models: [MODEL],
       mode: 'usage',
       maxOpenCalls: 4,
@@ -180,6 +182,29 @@ describe('inv-65, request side: checkRequest (the body) and the rule (headers, p
 
   it.each([...FORBIDDEN_SLUGS, OTHER_CONCRETE])('refuses model %j as drift before any key is added', (m) => {
     expect(route().checkRequest({ model: m, messages: [] })).toMatchObject({ ok: false, reason: 'drift' });
+  });
+
+  it.each([
+    [{ speed: 'fast' }, 'speed other than standard'],
+    [{ speed: null }, 'speed other than standard'],
+    [{ inference_geo: 'us' }, 'inference_geo other than global'],
+  ])('refuses a billed premium %j as price-modifier before any key is added', (extra, detail) => {
+    expect(route().checkRequest({ model: MODEL, messages: [], ...extra })).toEqual({
+      ok: false,
+      reason: 'price-modifier',
+      detail,
+    });
+    const plain = route().checkRequest({ model: MODEL, messages: [], speed: 'standard', inference_geo: 'global' });
+    expect(plain.ok).toBe(true);
+  });
+
+  it('removes the fallback and fast-mode beta values from anthropic-beta, keeps the rest', async () => {
+    const f = await bound({
+      headers: { 'anthropic-beta': 'fast-mode-2026-02-01, Server-Side-Fallback-2026-07-01,context-1m-2025-08-07' },
+    });
+    expect(f.ok && f.headers['anthropic-beta']).toBe('context-1m-2025-08-07');
+    const none = await bound({ headers: { 'anthropic-beta': 'fallback-credit-2026-07-01' } });
+    expect(none.ok && 'anthropic-beta' in none.headers).toBe(false);
   });
 
   it('refuses a request with no model or a non-object body', () => {

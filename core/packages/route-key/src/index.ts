@@ -3,7 +3,7 @@
 // merged the ahead packages route-anthropic and route-openrouter here; their contract changes are in
 // seams and api (requests ahead-v07-*), the pricing half moved to `@asf/api` and the budget rules
 // to `service/src/budget/`.
-export { checkAnthropicRequest, classifyAnthropicAnswer } from './answers.js';
+export { checkAnthropicRequest, classifyAnthropicAnswer, priceModifier } from './answers.js';
 export {
   ANTHROPIC_MODEL_ID_RE,
   type AnthropicRouteOptions,

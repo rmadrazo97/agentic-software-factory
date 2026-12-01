@@ -113,7 +113,8 @@
       "id": "V7-9",
       "name": "Telemetry",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 90
     },
     {
       "id": "V7-10",

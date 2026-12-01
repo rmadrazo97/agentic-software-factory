@@ -1,10 +1,11 @@
 // An HTTP fake of OpenRouter's Anthropic Messages endpoint, built from its public docs (no
 // account, no network): POST /api/v1/messages with `Authorization: Bearer <key>` (S-489), the
 // Messages answer shape and stream events, and OpenRouter's error statuses (401 bad key, 402 no
-// credit, 403 key limit, 404 no endpoint). It records every request, on any path, so tests can
-// prove what reached it and what never did. It can answer as another provider or model (drift),
-// cut a stream before its last usage event, and report its own `usage.cost` (which the factory
-// must ignore). Loopback only.
+// credit, 403 key limit, 404 no endpoint). It records every call, on any path, with what it
+// answered (status, JSON or stream, whole, cut or dropped), so tests can prove what reached it and
+// what never did. It can answer as another provider or model (drift), cut a stream before its last
+// usage event, drop the connection before any answer, and report its own `usage.cost` (which the
+// factory must ignore). Loopback only.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -14,6 +15,15 @@ export interface RecordedRequest {
   /** Lower-case names. */
   headers: Record<string, string>;
   body: string;
+  /** What the fake answered. */
+  answer?: RecordedAnswer;
+}
+
+export interface RecordedAnswer {
+  /** 0: the connection was dropped before any status line. */
+  status: number;
+  stream: boolean;
+  ended: 'whole' | 'cut' | 'dropped';
 }
 
 export interface FakeUsage {
@@ -38,7 +48,9 @@ export type FakeAnswer =
       /** Stream only: end the body after `message_start` and a content delta. */
       cut?: boolean;
     }
-  | { kind: 'status'; status: number; message?: string };
+  | { kind: 'status'; status: number; message?: string }
+  /** The connection is destroyed before any answer: the proxy sees no status (0). */
+  | { kind: 'drop' };
 
 export interface FakeOpenRouterOptions {
   /** Keys the fake accepts. Any other bearer gets 401. */
@@ -103,35 +115,56 @@ export class FakeOpenRouter {
       if (v !== undefined) headers[k.toLowerCase()] = Array.isArray(v) ? v.join(', ') : v;
     }
     const path = req.url ?? '/';
-    this.requests.push({ method: req.method ?? '', path, headers, body });
+    const entry: RecordedRequest = { method: req.method ?? '', path, headers, body };
+    this.requests.push(entry);
+    // Every answer goes through `json`, `error` or `stream`, which record it on `entry`.
+    res.on('close', () => {
+      if (!entry.answer) entry.answer = { status: 0, stream: false, ended: 'dropped' };
+    });
+    const json = (status: number, b: unknown) => {
+      entry.answer = { status, stream: false, ended: 'whole' };
+      this.json(res, status, b);
+    };
+    const error = (status: number, message: string) => {
+      entry.answer = { status, stream: false, ended: 'whole' };
+      this.error(res, status, message);
+    };
 
     if (req.method !== 'POST' || path.split('?')[0] !== '/api/v1/messages') {
       // Other OpenRouter endpoints exist; the fake answers them blandly so a test can see a key arrive there.
-      return this.json(res, 200, { data: [] });
+      return json(200, { data: [] });
     }
     const auth = headers.authorization ?? '';
     const key = auth.startsWith('Bearer ') ? auth.slice(7) : '';
-    if (!this.opts.keys.includes(key)) return this.error(res, 401, 'No auth credentials found');
-    if (!this.credit) return this.error(res, 402, 'Insufficient credits');
-    if (this.keyLimitReached) return this.error(res, 403, 'Key limit exceeded');
+    if (!this.opts.keys.includes(key)) return error(401, 'No auth credentials found');
+    if (!this.credit) return error(402, 'Insufficient credits');
+    if (this.keyLimitReached) return error(403, 'Key limit exceeded');
 
     let parsed: Record<string, unknown>;
     try {
       parsed = JSON.parse(body) as Record<string, unknown>;
     } catch {
-      return this.error(res, 400, 'Invalid JSON');
+      return error(400, 'Invalid JSON');
     }
     const asked = typeof parsed.model === 'string' ? parsed.model : '';
     if (this.opts.models && !this.opts.models.includes(asked)) {
-      return this.error(res, 404, 'No endpoints found for this model');
+      return error(404, 'No endpoints found for this model');
     }
 
     const a = this.script.shift() ?? { kind: 'ok' };
-    if (a.kind === 'status') return this.error(res, a.status, a.message ?? 'Error');
+    if (a.kind === 'drop') {
+      entry.answer = { status: 0, stream: parsed.stream === true, ended: 'dropped' };
+      res.socket?.destroy();
+      return;
+    }
+    if (a.kind === 'status') return error(a.status, a.message ?? 'Error');
     const model = a.model ?? asked;
     const provider = a.provider === undefined ? (this.opts.provider ?? 'Anthropic') : a.provider;
     const usage = a.usage === undefined ? DEFAULT_USAGE : a.usage;
-    if (parsed.stream === true) return this.stream(res, model, provider, usage, a.cut === true);
+    if (parsed.stream === true) {
+      entry.answer = { status: 200, stream: true, ended: a.cut === true ? 'cut' : 'whole' };
+      return this.stream(res, model, provider, usage, a.cut === true);
+    }
 
     const msg: Record<string, unknown> = {
       id: 'msg_fake_1',
@@ -151,7 +184,7 @@ export class FakeOpenRouter {
         ...(a.cost === undefined ? {} : { cost: a.cost }),
       };
     }
-    return this.json(res, 200, msg);
+    return json(200, msg);
   }
 
   private stream(

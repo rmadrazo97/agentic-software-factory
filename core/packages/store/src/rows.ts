@@ -116,7 +116,8 @@ export const RUN_COLUMNS = `r.id, r.work_item_id, r.brief_id, r.app, r.lane, r.a
   r.harness_type, r.harness_version, r.model_tier, r.model_id, r.factory_commit, r.app_commit, r.branch,
   r.head_sha, r.pr_number, r.tier, r.fix_steps, r.turns, r.wall_ms, r.claimed_by, r.claimed_at,
   r.expires_at, r.attempts, r.question_text_id, r.answer_text_id, r.control_pr_number, r.specs_text_id,
-  r.onboard_report_text_id, r.created_at, r.would_auto_merge, r.auto_merge_blockers, r.containment, r.egress_denied`;
+  r.onboard_report_text_id, r.created_at, r.would_auto_merge, r.auto_merge_blockers, r.containment, r.egress_denied,
+  r.meter_mode, r.start_class, r.budget_usd, r.call_cap, r.spend_usd, r.calls, r.reported_usd, r.budget_queued_at`;
 
 export function toRun(r: Row): Run {
   return {
@@ -131,7 +132,8 @@ export function toRun(r: Row): Run {
     waitKind: (r.wait_kind ?? null) as Run['waitKind'],
     reason: (r.reason ?? null) as Run['reason'],
     route: r.route as Run['route'],
-    spendNote: r.spend_note as Run['spendNote'],
+    // v0.7: null on a key route (CHECK `runs_spend_note_seat`).
+    spendNote: (r.spend_note ?? null) as Run['spendNote'],
     isolationDelivered: str(r.isolation_delivered),
     egressDelivered: str(r.egress_delivered),
     harnessType: str(r.harness_type),
@@ -167,6 +169,15 @@ export function toRun(r: Row): Run {
     // v0.6 (V6-0, migration 20261205000000000_sandbox).
     containment: (r.containment ?? null) as Run['containment'],
     egressDenied: num(r.egress_denied ?? 0),
+    // v0.7 (V7-0, migration 20261206000000000_key_route): the meter facts, fixed at the run's start.
+    meterMode: (r.meter_mode ?? null) as Run['meterMode'],
+    startClass: (r.start_class ?? null) as Run['startClass'],
+    budgetUsd: numOrNull(r.budget_usd),
+    callCap: numOrNull(r.call_cap),
+    spendUsd: num(r.spend_usd ?? 0),
+    calls: num(r.calls ?? 0),
+    reportedUsd: numOrNull(r.reported_usd),
+    budgetQueuedAt: dateOrNull(r.budget_queued_at),
   };
 }
 

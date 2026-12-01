@@ -139,6 +139,7 @@ describe('the key is only at the proxy (inv-62)', () => {
     expect(fake.requests).toHaveLength(1);
     const seen = fake.requests[0];
     expect(seen?.target).toBe('/v1/messages');
+    expect(seen?.answer).toEqual({ status: 200, stream: false, ended: 'whole' });
     expect(seen?.headers['x-api-key']).toBe(key);
     expect(seen?.headers.authorization).toBeUndefined();
     expect(JSON.stringify(fake.requests)).not.toMatch(/sandbox-own/);
@@ -208,11 +209,38 @@ describe('usage mode: no call closes for free (inv-58)', () => {
     expect(c?.price).toMatchObject({ micros: 6_560_000n, priced: false, row: 'max-call' });
   });
 
+  it('the upstream drops the connection before any answer (status 0): stored at maxCallUsd', async () => {
+    const { fake, meter, proxy } = await setup({ mode: 'usage' });
+    fake.push({ kind: 'drop' });
+    const a = await call(proxy);
+    expect(a.status).toBe(502);
+    await proxy.settled();
+    expect(fake.requests.map((r) => r.answer)).toEqual([{ status: 0, stream: false, ended: 'dropped' }]);
+    const [c] = meter.callsOf(STEP_ID);
+    expect(c?.record).toMatchObject({ status: 0, input: null, output: null });
+    expect(c?.price).toMatchObject({ micros: 6_560_000n, priced: false, row: 'max-call' });
+  });
+
+  it('count mode: a dropped or cut call is a call, at $0, and counts toward the call cap', async () => {
+    const { fake, meter, proxy } = await setup({ mode: 'count', callCap: 2 });
+    fake.push({ kind: 'drop' }, { kind: 'cut', after: 'content' });
+    await call(proxy);
+    await call(proxy, { body: stream() });
+    expect((await call(proxy)).status).toBe(403);
+    await proxy.settled();
+    expect(fake.requests.map((r) => r.answer?.ended)).toEqual(['dropped', 'cut']);
+    expect(meter.callsOf(STEP_ID).map((c) => c.price)).toEqual([
+      expect.objectContaining({ micros: 0n, priced: false }),
+      expect.objectContaining({ micros: 0n, priced: false }),
+    ]);
+  });
+
   it('the client cuts the stream before its last usage event: stored at maxCallUsd', async () => {
     const { fake, meter, proxy } = await setup({ mode: 'usage' });
     fake.push({ kind: 'stall' });
     await call(proxy, { body: stream(), cutAfterBytes: 1 });
     await proxy.settled();
+    expect(fake.requests[0]?.answer).toEqual({ status: 200, stream: true, ended: 'stalled' });
     const [c] = meter.callsOf(STEP_ID);
     expect(c?.record?.status).toBe(200);
     expect(c?.price).toMatchObject({ micros: 6_560_000n, priced: false });
@@ -276,6 +304,15 @@ describe('drift fails closed (inv-65)', () => {
     });
   });
 
+  it('an answer naming an upstream provider is drift: Anthropic answers name none', async () => {
+    const { fake, proxy, ended } = await setup({ mode: 'usage' });
+    fake.push({ kind: 'ok', provider: 'Some Gateway' });
+    await call(proxy, { body: stream() });
+    await proxy.settled();
+    expect(ended).toEqual(['drift']);
+    expect(proxy.events.at(-1)?.record).toMatchObject({ provider: 'Some Gateway', drift: true });
+  });
+
   it('a fallback-served answer is drift', async () => {
     const { fake, proxy, ended } = await setup({ mode: 'usage' });
     fake.push({ kind: 'fallback', model: 'claude-opus-4-8' });
@@ -284,12 +321,24 @@ describe('drift fails closed (inv-65)', () => {
     expect(ended).toEqual(['drift']);
   });
 
-  it('a request naming fallbacks, fast speed or a pinned geography never reaches the fake', async () => {
-    const { fake, proxy } = await setup({ mode: 'usage' });
+  it('a request naming fallbacks, fast speed or a pinned geography never reaches the fake, and is no call', async () => {
+    const { fake, meter, proxy } = await setup({ mode: 'usage' });
+    const why: string[] = [];
     for (const extra of [{ fallbacks: 'default' }, { speed: 'fast' }, { inference_geo: 'us' }]) {
-      expect((await call(proxy, { body: stream(extra) })).status).toBe(403);
+      const a = await call(proxy, { body: stream(extra) });
+      expect(a.status).toBe(403);
+      why.push((JSON.parse(a.body) as { error: { message: string } }).error.message);
     }
+    expect(why).toEqual(['drift', 'price-modifier', 'price-modifier']);
     expect(fake.requests).toHaveLength(0);
+    expect(meter.callsOf(STEP_ID)).toHaveLength(0);
+  });
+
+  it('count mode reads no body, but the fast-mode beta value never reaches the fake', async () => {
+    const { fake, proxy } = await setup({ mode: 'count' });
+    await call(proxy, { headers: { 'anthropic-beta': 'fast-mode-2026-02-01' } });
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0]?.headers['anthropic-beta']).toBeUndefined();
   });
 
   it('403 and 404 are never retried by the proxy and read queue', async () => {
@@ -299,6 +348,7 @@ describe('drift fails closed (inv-65)', () => {
     const a = await call(proxy);
     const b = await call(proxy);
     expect([a.status, b.status]).toEqual([403, 404]);
+    expect(fake.requests.map((r) => r.answer?.status)).toEqual([403, 404]);
     expect(route.classifyAnswer(a.status, JSON.parse(a.body))).toBe('queue');
     expect(route.classifyAnswer(b.status, JSON.parse(b.body))).toBe('queue');
     expect(fake.messageCalls()).toHaveLength(2);

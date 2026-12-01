@@ -84,5 +84,8 @@ describe('anthropicRoute', () => {
       cacheWrite: null,
     };
     expect(make('count').checkAnswer(OPUS, rec)).toBe(true);
+    // Anthropic answers name no upstream: one that does fails closed, in both modes.
+    expect(make('count').checkAnswer(OPUS, { ...rec, provider: 'Anthropic' })).toBe(false);
+    expect(make('usage').checkAnswer(OPUS, { ...rec, model: OPUS, provider: 'Anthropic' })).toBe(false);
   });
 });

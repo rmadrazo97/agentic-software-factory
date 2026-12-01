@@ -5,4 +5,5 @@
 export { DEFAULT_SERVICE_NAME, type OtlpEnvConfig, otlpConfigFromEnv, tracesUrlFromEndpoint } from './config.js';
 export { type DropCounts, type DropReason, guardAttributes, guardResource } from './guard.js';
 export { isLoopbackHost, OTLP_TIMEOUT_MS, OtlpConfigError } from './post.js';
+export type { GenerationInput } from './spans.js';
 export { INSTRUMENTATION_SCOPE, MAX_BUFFERED_SPANS, OtlpTelemetry, type OtlpTelemetryOptions } from './telemetry.js';

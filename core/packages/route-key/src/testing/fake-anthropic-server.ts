@@ -1,8 +1,10 @@
 // An HTTP fake of the Anthropic Messages API, from its public docs (Messages, Streaming Messages,
 // Errors, Message Batches, Token Counting). Loopback only; no real key, no network. It records every
-// request (method, raw target, headers, body), answers JSON or SSE by the request's `stream` flag, and
-// can be scripted to cut a stream, drop `usage`, name another model, report a fallback, send an
-// `error` event mid-stream, answer any error status, or hold answers until released.
+// call, on any path, whatever it answered (method, raw target, headers, body, and the answer: status,
+// JSON or stream, and whether it was whole, cut, stalled or dropped), answers JSON or SSE by the
+// request's `stream` flag, and can be scripted to cut a stream, drop the connection before any answer,
+// drop `usage`, name another model or an upstream provider, report a fallback, send an `error` event
+// mid-stream, answer any error status (401 on a wrong key; 403, 404 by script), or hold answers.
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -14,6 +16,16 @@ export interface RecordedRequest {
   /** Lower-case names. */
   headers: Record<string, string | string[] | undefined>;
   body: string;
+  /** What the fake answered; absent while the answer is held. */
+  answer?: RecordedAnswer;
+}
+
+export interface RecordedAnswer {
+  status: number;
+  stream: boolean;
+  /** `whole`: the body ended normally; `cut`: the socket was destroyed mid-body; `stalled`: the body never
+   * ended; `dropped`: the socket was destroyed before any status line (status 0). */
+  ended: 'whole' | 'cut' | 'stalled' | 'dropped';
 }
 
 export interface WireUsage {
@@ -24,7 +36,9 @@ export interface WireUsage {
 }
 
 export type FakeBehaviour =
-  | { kind: 'ok'; model?: string; usage?: Partial<WireUsage> }
+  | { kind: 'ok'; model?: string; usage?: Partial<WireUsage>; provider?: string }
+  /** The connection is destroyed before any answer: the proxy sees no status (0). */
+  | { kind: 'drop' }
   /** 2xx with no `usage` at all (JSON) or no usage on any event (SSE). */
   | { kind: 'missing-usage' }
   /** SSE: the server destroys the socket after `message_start` (or after the first content delta). */
@@ -132,39 +146,64 @@ export class FakeAnthropicServer {
     for await (const c of req) chunks.push(c as Buffer);
     const body = Buffer.concat(chunks).toString('utf8');
     const target = req.url ?? '';
-    this.requests.push({ method: req.method ?? '', target, headers: { ...req.headers }, body });
+    const entry: RecordedRequest = { method: req.method ?? '', target, headers: { ...req.headers }, body };
+    this.requests.push(entry);
+    const said = (status: number, stream = false, ended: RecordedAnswer['ended'] = 'whole') => {
+      entry.answer = { status, stream, ended };
+    };
 
     const path = target.split('?')[0];
     if (req.headers['x-api-key'] !== this.validKey) {
+      said(401);
       return apiError(res, 401, 'authentication_error', 'invalid x-api-key');
     }
     if (typeof req.headers['anthropic-version'] !== 'string') {
+      said(400);
       return apiError(res, 400, 'invalid_request_error', 'anthropic-version: header is required');
     }
     if (req.method === 'POST' && path === '/v1/messages/batches') {
       // The danger the exact path guards against: accepted, no usage now, billed later.
+      said(200);
       return json(res, 200, { id: 'msgbatch_fake', type: 'message_batch', processing_status: 'in_progress' });
     }
     if (req.method === 'POST' && path === '/v1/messages/count_tokens') {
+      said(200);
       return json(res, 200, { input_tokens: 42 });
     }
     if (req.method !== 'POST' || path !== '/v1/messages') {
+      said(404);
       return apiError(res, 404, 'not_found_error', 'Not found');
     }
     let parsed: { model?: unknown; stream?: unknown };
     try {
       parsed = JSON.parse(body) as typeof parsed;
     } catch {
+      said(400);
       return apiError(res, 400, 'invalid_request_error', 'body: invalid JSON');
     }
-    if (typeof parsed.model !== 'string') return apiError(res, 400, 'invalid_request_error', 'model: required');
+    if (typeof parsed.model !== 'string') {
+      said(400);
+      return apiError(res, 400, 'invalid_request_error', 'model: required');
+    }
     if (this.holding) await new Promise<void>((r) => this.held.push(r));
     const b = this.script.shift() ?? this.fallback;
-    this.answer(res, b, parsed.model, parsed.stream === true);
+    this.answer(res, b, parsed.model, parsed.stream === true, said);
   }
 
-  private answer(res: ServerResponse, b: FakeBehaviour, asked: string, stream: boolean): void {
+  private answer(
+    res: ServerResponse,
+    b: FakeBehaviour,
+    asked: string,
+    stream: boolean,
+    said: (status: number, stream?: boolean, ended?: RecordedAnswer['ended']) => void,
+  ): void {
+    if (b.kind === 'drop') {
+      said(0, stream, 'dropped');
+      res.socket?.destroy();
+      return;
+    }
     if (b.kind === 'error') {
+      said(b.status);
       apiError(res, b.status, b.type, b.message, b.errorCode);
       return;
     }
@@ -191,7 +230,9 @@ export class FakeAnthropicServer {
         stop_reason: 'end_turn',
         stop_sequence: null,
       };
+      if (b.kind === 'ok' && b.provider) msg.provider = b.provider;
       if (b.kind !== 'missing-usage') msg.usage = iterations ? { ...usage, iterations } : usage;
+      said(200);
       json(res, 200, msg);
       return;
     }
@@ -208,14 +249,28 @@ export class FakeAnthropicServer {
           };
     const start = {
       type: 'message_start',
-      message: { id, type: 'message', role: 'assistant', model, content: [], stop_reason: null, usage: startUsage },
+      message: {
+        id,
+        type: 'message',
+        role: 'assistant',
+        model,
+        ...(b.kind === 'ok' && b.provider ? { provider: b.provider } : {}),
+        content: [],
+        stop_reason: null,
+        usage: startUsage,
+      },
     };
     if (b.kind === 'cut' && b.after === 'message_start') {
+      said(200, true, 'cut');
       sse(res, 'message_start', start, cutAfter(res));
       return;
     }
     sse(res, 'message_start', start);
-    if (b.kind === 'stall') return;
+    if (b.kind === 'stall') {
+      said(200, true, 'stalled');
+      return;
+    }
+    said(200, true, b.kind === 'cut' ? 'cut' : 'whole');
     if (b.kind === 'stream-error') {
       sse(res, 'error', { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } });
       res.end();

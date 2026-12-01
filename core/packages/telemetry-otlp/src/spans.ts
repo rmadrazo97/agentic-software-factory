@@ -1,7 +1,8 @@
 // Seam attributes to spans (plan 3.1 step 4; telemetry: "What is traced", "Security events").
 // Pure: the caller passes the time and the drop counter. One run is one trace: a zero-length root
-// `<lane>/<agent>`, a backdated span per step with one `generation` under it, zero-length event
-// spans, and a closing `run.end`. Anything without a run goes on the day's `factory` trace.
+// `<lane>/<agent>`, a backdated span per step with its `generation`s under it (one per priced call
+// from the proxy, or one from the harness result), zero-length event spans, and a closing
+// `run.end`. Anything without a run goes on the day's `factory` trace.
 import {
   checkValue,
   type Environment,
@@ -203,14 +204,44 @@ export function stepSpan(a: StepAttrs, ctx: BuildContext): SpanRecord | null {
 }
 
 /**
- * What `generation` reads: the seam's `GenAttrs`, which since request V4-2 carries a run-less
- * step's item key (`session.id`, like the step's) and an optional model (only runs store one).
+ * What `generation` reads: the seam's `GenAttrs` (since request V4-2 a run-less step's item key and
+ * an optional model), plus the per-call fields of request V7-9, local until seams carries them.
+ * A `source: 'proxy'` generation is one priced call: one `model_calls` row, keyed `(stepId, seq)`.
  */
-export type GenerationInput = GenAttrs;
+export type GenerationInput = GenAttrs & {
+  /** The call's number within its step (`model_calls.seq`): with `stepId`, its identity. Proxy only. */
+  seq?: number;
+  /** The call's dollars were priced from proxy-read counts (`model_calls.priced`). Proxy only. */
+  priced?: boolean;
+  /** The dollars the ledger stored for the call (`model_calls.usd`), priced once. Proxy only. */
+  costUsd?: number;
+};
+
+/** A model name, or nothing: an absent, null or empty model is no model (never counted as a drop). */
+function modelAttr(model: string | null | undefined): string | undefined {
+  return model === '' || model === null ? undefined : model;
+}
+
+function tokenAttributes(a: GenerationInput): Record<string, unknown> {
+  return {
+    'gen_ai.usage.input_tokens': a.inputTokens ?? undefined,
+    'gen_ai.usage.output_tokens': a.outputTokens ?? undefined,
+    'gen_ai.usage.cache_read_input_tokens': a.cacheReadTokens ?? undefined,
+    'gen_ai.usage.cache_creation_input_tokens': a.cacheWriteTokens ?? undefined,
+  };
+}
 
 /**
- * `generation`: one per step, numbers only. From the harness result it is marked evidence. An
- * absent or empty model is no model: the attribute is left out, not counted as a drop.
+ * `generation`. Two kinds, never mixed (v0.7 §8, V7-9):
+ * - `source: 'proxy'`: one span per priced call, under its step, keyed by `(stepId, seq)` so a
+ *   replayed row is the same span. Model, the four token counts and the ledger's stored dollars;
+ *   `priced` as stored, and `trust: truth` only when it is true (a lost count is charged at the
+ *   highest `maxCallUsd`, a cap and not a reading). No turns and no harness figure: a sandbox's
+ *   report never rides on a proxy span. A proxy generation without its `seq` is dropped and counted.
+ * - `source: 'harness-result'`: one per step (count mode: one per model and step), numbers only,
+ *   always `priced: false` and `trust: evidence`.
+ * Only fixed fields are read: no prompt, answer or body field exists here, and any other key on the
+ * input is never looked at (inv-29, inv-30).
  */
 export function generationSpan(a: GenerationInput, ctx: BuildContext): SpanRecord | null {
   const runId = validRunId(a.runId ?? a.run?.runId);
@@ -218,29 +249,33 @@ export function generationSpan(a: GenerationInput, ctx: BuildContext): SpanRecor
     ctx.counts.span += 1;
     return null;
   }
+  const proxy = a.source === 'proxy';
+  if (proxy && !(Number.isSafeInteger(a.seq) && (a.seq as number) >= 0)) {
+    ctx.counts.span += 1;
+    return null;
+  }
   const at = a.at ?? ctx.now;
   const parent = runId !== undefined ? spanIdFor({ kind: 'step', id: a.stepId }) : undefined;
+  const spanId = proxy
+    ? spanIdFor({ kind: 'anon', id: `call:${a.stepId}:${a.seq}` })
+    : spanIdFor(a.logId !== undefined ? { kind: 'log', id: a.logId } : { kind: 'anon', id: `gen:${a.stepId}` });
+  const priced = proxy && a.priced === true;
+  const fields = proxy
+    ? { step: a.stepId, source: 'proxy', priced, trust: priced ? 'truth' : 'evidence' }
+    : { step: a.stepId, turns: a.turns, source: 'harness-result', priced: false, trust: 'evidence' };
   return {
     ...placement(ctx, runId, at, parent),
-    spanId: spanIdFor(a.logId !== undefined ? { kind: 'log', id: a.logId } : { kind: 'anon', id: `gen:${a.stepId}` }),
+    spanId,
     name: 'generation',
     start: at,
     end: at,
     attributes: guardAttributes(
       {
         ...traceAttributes(ctx.environment, a.run, runId, a.workItemKey),
-        ...observationAttributes('generation', 'DEFAULT', {
-          step: a.stepId,
-          turns: a.turns,
-          source: a.source,
-          trust: a.source === 'proxy' ? 'truth' : 'evidence',
-        }),
-        'gen_ai.request.model': a.model === '' ? undefined : a.model,
-        'gen_ai.usage.input_tokens': a.inputTokens,
-        'gen_ai.usage.output_tokens': a.outputTokens,
-        'gen_ai.usage.cache_read_input_tokens': a.cacheReadTokens,
-        'gen_ai.usage.cache_creation_input_tokens': a.cacheWriteTokens,
-        'gen_ai.usage.cost': a.reportedCostUsd,
+        ...observationAttributes('generation', 'DEFAULT', fields),
+        'gen_ai.request.model': modelAttr(a.model),
+        ...tokenAttributes(a),
+        'gen_ai.usage.cost': proxy ? a.costUsd : a.reportedCostUsd,
       },
       ctx.counts,
     ),

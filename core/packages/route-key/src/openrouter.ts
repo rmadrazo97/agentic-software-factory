@@ -19,8 +19,10 @@ import type {
   RequestCheck,
   UsageRecord,
 } from '@asf/seams';
+import { priceModifier } from './answers.js';
 import { checkOpenRouterKey, checkSlug } from './key-form.js';
 import { loadOpenRouterConfig } from './openrouter-config.js';
+import { STRIPPED_BETA_PREFIXES } from './rules.js';
 import { messagesUsageReader } from './usage.js';
 
 export const OPENROUTER_HOST = 'openrouter.ai';
@@ -119,7 +121,9 @@ function build(raw: OpenRouterRouteConfig): OpenRouterRoute {
     valuePrefix: 'Bearer ',
     secretRef: config.secretRef,
     strip: [...OPENROUTER_STRIP_HEADERS],
-    stripValues: [],
+    // OpenRouter forwards `anthropic-beta` to an Anthropic upstream: the same fallback and fast-mode
+    // values are removed as on route `anthropic-api` (security 6, decision 42).
+    stripValues: [{ header: 'anthropic-beta', prefixes: [...STRIPPED_BETA_PREFIXES] }],
     models: [...models],
     // Body reading is always on for this route (strip and drift need it), so usage mode only.
     mode: 'usage',
@@ -167,6 +171,8 @@ function build(raw: OpenRouterRouteConfig): OpenRouterRoute {
       if (typeof body.model !== 'string' || checkSlug(body.model) !== null || !models.includes(body.model)) {
         return { ok: false, reason: 'drift', detail: 'the model is not pinned' };
       }
+      const premium = priceModifier(body);
+      if (premium) return premium;
       const out: Json = {};
       for (const [k, v] of Object.entries(body)) {
         if (!(OPENROUTER_ROUTING_FIELDS as readonly string[]).includes(k)) out[k] = v;

@@ -168,7 +168,7 @@ export class OtlpTelemetry implements Telemetry {
   step(a: StepAttrs): void {
     this.#add((ctx) => stepSpan(a, ctx));
   }
-  /** The seam's `GenAttrs` (a run-less step's too: item key, no model). */
+  /** The seam's `GenAttrs` (a run-less step's too: item key, no model); a proxy call's `seq`, `priced`, `costUsd` (V7-9). */
   generation(a: GenerationInput): void {
     this.#add((ctx) => generationSpan(a, ctx));
   }

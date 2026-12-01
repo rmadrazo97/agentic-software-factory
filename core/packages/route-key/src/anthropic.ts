@@ -87,7 +87,10 @@ export function anthropicRoute(o: AnthropicRouteOptions): KeyRoute {
     },
 
     checkAnswer(asked: string, r: UsageRecord): boolean {
-      // Count mode reads no body (model null): nothing to compare. A named model must be the asked one.
+      // Anthropic answers name no upstream: one that does came from something else (a gateway, a
+      // fallback), so it fails closed. Count mode reads no body (model null): nothing to compare. A
+      // named model must be the asked one.
+      if (r.provider !== null) return false;
       return r.model === null || r.model === asked;
     },
 
