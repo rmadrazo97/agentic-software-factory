@@ -17,6 +17,7 @@
 // opened, closed or changed for that app. The run row (`depwatch_runs`) holds counts and paths only.
 import {
   DEP_WATCH_DEFAULTS,
+  type DepItem,
   type DepWatchConfig,
   ECOSYSTEM_NAMES,
   GHSA_ID_RE,
@@ -26,7 +27,7 @@ import {
   type Store,
 } from '@asf/api';
 import { forgeDepKey } from '@asf/release';
-import type { DepItem, DepRow, DepScan, DependencyScanner, LockfileRef, LockfileText } from '@asf/seams';
+import type { DepRow, DepScan, DependencyScanner, LockfileRef, LockfileText } from '@asf/seams';
 import type { DefencePorts, ServiceConfig } from '../context.js';
 import {
   appBlocked,
@@ -329,7 +330,7 @@ async function startWaiting(
   if (!latest) return;
   if (ctx.store.getActiveRun && (await ctx.store.getActiveRun.call(ctx.store, item.workItemId))) return;
   const brief = await latest.call(ctx.store, item.workItemId);
-  if (!brief || brief.state !== 'draft' || brief.expiresAt.getTime() <= now.getTime()) return;
+  if (!brief || brief.status !== 'draft' || brief.redactedAt || brief.expiresAt.getTime() <= now.getTime()) return;
   await startUnderCap(
     ctx,
     depWatch,

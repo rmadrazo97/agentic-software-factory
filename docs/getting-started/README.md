@@ -1,28 +1,57 @@
 # Getting started: run the factory on your own machine
 
-> 2026-12-01. Decision 79: the PoC runs **locally first**, on your Mac (or Linux box): a Lima VM, a local Postgres, and your Claude subscription seat (decisions 47, 55/66, 69). This page is the map. The full reference is [core/README.md](../../core/README.md); what is still owed to a real machine is in the [owner runbook](../poc/owner-runbook.md).
+> 2026-12-01. Decision 79: the PoC runs **locally first**, on your Mac (or Linux box): a Lima VM, a local Postgres, and your Claude subscription seat (decisions 47, 55/66, 69). Decision 80: the latest version (`main`) runs there in **local mode** (`deploy.mode: local`). This page is the map. The full reference is [core/README.md](../../core/README.md); what is still owed to a real machine is in the [owner runbook](../poc/owner-runbook.md).
 
 ## Which code you run locally
 
-**The v0.5 release, commit `ffcd558`** (`ffcd558ea5d8a628bca6e4e2bb24f037e4a67838`).
+**`main` (v0.8), in local mode** (decision 80): one `deploy` block in `~/.config/asf/service.yaml` says `mode: local`.
 
-Why not `main` (v0.8)? Since v0.6 the service refuses to start without a `deploy` block: an E2B microVM, an Envoy proxy and a seat box, on a Linux host with KVM. Since v0.8, `request` also needs a GitHub tracker (`deploy.tracker`). Neither fits a laptop. Setup itself says so: *"stay on the v0.5 release until the real conformance run passes"*. The owner runbook and the v0.8 close-out say the same: ring 0 runs v0.5 until runbook steps 6.3 and 7.3 pass.
+```yaml
+deploy:
+  mode: local
+  clientWork: false              # required: local mode is never for client work
+  tracker:                       # required: GitHub Issues on a private repo of yours
+    adapter: github-issues
+    repo: { owner: <you>, name: factory-tracker }
+    label: factory
+    keyPrefix: GH
+```
 
-You keep `main` for the docs and these guides, and run the v0.5 release from a second folder (a git worktree). Guide 01 shows how.
+What local mode wires: the Lima VM sandbox (decision 66: open egress), your Claude seat (route `seat`, decision 69), your own repos only, and GitHub Issues on your own repo as the tracker. Without `mode: local`, `main` is a cloud install: it refuses to start without the E2B microVM, the Envoy proxy and the seat box on a KVM host (unchanged).
+
+**Local mode refuses to start** when:
+
+| You have | Why |
+|---|---|
+| `clientWork` missing or `true` | Local mode is for your own work only (decision 47). An unstated value counts as client work |
+| `deploy.organisation` | An organisation install is a client install |
+| `deploy.modelKey`, `openrouter`, `openrouterKey`, `modelAccount`, `meter` or `harness` | Seat route only (decision 69). API keys are for cloud installs |
+| `deploy.sandbox`, `proxy` or `seatBox` | Those are the cloud parts; remove them, or remove `mode` for a cloud install |
+| No `deploy.tracker`, or a tracker, control repo or app repo outside your own GitHub account | Your own repos only. A run on any other repo is refused at its start too |
+| `environment: pilot` or `production` | Local is `local` |
+| A model map that selects a key route (`plan: api`) | Seat route only |
+
+**What is off locally**, and shown everywhere: the start-up log line `startup.local_mode`, `factory status` (first line `mode  LOCAL MODE …`), `GET /healthz` (`localMode`), the Slack door and the weekly digest.
+
+- No microVM: every run shares one Lima VM (isolation `poc-vm`, recorded on each run row).
+- Open egress: no run proxy (recorded as `open` on each run row).
+- Your `claude` login is in the same VM as the agent's commands.
+
+The service, Postgres, the GitHub App key and the API tokens stay on your machine. The VM cannot connect to your machine.
+
+The v0.5 release (`ffcd558`) still works as before, but you no longer need it: use `main`.
 
 ## What you get locally
 
-| You get (v0.5) | Not locally (v0.6 to v0.8, needs a KVM host or a client install) |
+| You get (v0.8, local mode) | Not locally (cloud installs) |
 |---|---|
-| `factory request`, triage, `accept` in your terminal, build, CI fix, review brief, merge after your approval | The E2B microVM sandbox and Envoy egress proxy |
-| Spec and Program routes with parked questions (`factory answer`) | The key route (API key, metering, monthly budget) |
-| Your own sessions: `factory start`, takeover check, review slots | Items in a GitHub tracker; `factory-admin` |
-| Onboarding more repos: `factory onboard`, levels 1 and 2, two pull requests you merge | Levels 3 and 4, `HANDOVER.md` and skill drafts, history analysis |
-| MCP door for your own agent; optional Slack DM door | `factory login`, levels from teams, `kill --app`, `replay` |
-| Weekly digest, `factory explain`, optional Langfuse traces | `sre` events, dependency watch, low-risk auto-merge switch |
-| Agent requests (`raise`, `close`) and the auto-merge report, once you turn them on | |
-
-Every run happens inside one Lima VM that holds only your `claude` login and the run folders. The service, Postgres, the GitHub App key and the API tokens stay on your machine. The VM cannot connect to your machine.
+| `factory request`, triage, `accept` in your terminal, build, CI fix, review brief, merge after your approval | The E2B microVM sandbox and the Envoy egress proxy |
+| Items in your GitHub tracker repo; Spec and Program routes with parked questions (`factory answer`) | The key route (API key, metering, monthly budget) |
+| Your own sessions: `factory start`, takeover check, review slots | Client organisations, team levels from a client's GitHub teams |
+| Onboarding more repos: `factory onboard`, levels 1 to 4, `HANDOVER.md` and skill drafts | The nightly dump to S3 and the client page destinations, unless you configure them |
+| MCP door for your own agent; optional Slack DM door | |
+| Weekly digest, `factory explain`, `replay`, `kill --app`, optional Langfuse traces | |
+| Agent requests (`raise`, `close`), the auto-merge report and the low-risk switch, the security fast lane (guide 06) | |
 
 ## Order and time
 
@@ -40,7 +69,7 @@ Do 01 first. Then 04 on your control repo is the quickest proof that it works. D
 
 ## Let an agent walk you through it
 
-This repository ships four Claude Code project commands. Open `claude` in your checkout of this repository (the `main` one, not the v0.5 worktree) and type:
+This repository ships four Claude Code project commands. Open `claude` in your checkout of this repository (`main`) and type:
 
 | Command | What it does |
 |---|---|
@@ -60,7 +89,7 @@ The commands follow the same rules as the factory:
 
 | What | Where |
 |---|---|
-| Full runbook (setup steps, files, troubleshooting) | [core/README.md](../../core/README.md); for the v0.5 release, `core/README.md` in your v0.5 worktree |
+| Full runbook (setup steps, files, troubleshooting) | [core/README.md](../../core/README.md) |
 | What is still owed to a real machine (spikes, exit checks) | [owner runbook](../poc/owner-runbook.md) |
 | Onboarding design (steps, levels) | [onboarding](../onboarding/README.md) |
 | New product design (pitch, skeleton, go-live) | [new product](../new-product/README.md) |

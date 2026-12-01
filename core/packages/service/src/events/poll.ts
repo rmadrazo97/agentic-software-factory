@@ -135,10 +135,12 @@ export async function pollSreEvents(ctx: EventsCtx): Promise<EventsReport> {
       report.joined += 1;
       continue;
     }
-    const alert = w.kind === 'security-update' ? alertOf(advisories, apps, w) : undefined;
-    const key = await serialItems(ctx.tracker, () =>
-      openEventItem(ctx, w, now, alert ? (ref) => markForgeItem(ctx, w, alert, ref.workItemId, now) : undefined),
-    );
+    let afterOpen: ((ref: { workItemId: string }) => Promise<void>) | undefined;
+    if (w.kind === 'security-update') {
+      const alert = alertOf(advisories, apps, w);
+      if (alert) afterOpen = (ref) => markForgeItem(ctx, w, alert, ref.workItemId, now);
+    }
+    const key = await serialItems(ctx.tracker, () => openEventItem(ctx, w, now, afterOpen));
     if (key) report.opened.push(key);
   }
   return report;
