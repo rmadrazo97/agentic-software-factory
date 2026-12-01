@@ -5,7 +5,13 @@ import type { Repo } from '@asf/api';
 import { FAKE_DEFAULT_RULES, FakeForge } from '@asf/seams/fakes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { assessLevel } from './levels.js';
-import { ciOnEveryPr, codeownersCovers, contractCheckRequired, readRepoFacts } from './repo-facts.js';
+import {
+  ciOnEveryPr,
+  codeownersCovers,
+  contractCheckRequired,
+  licenceCheckFound,
+  readRepoFacts,
+} from './repo-facts.js';
 import { OWNER } from './testing/fixtures.js';
 
 const GOOD_WORKFLOW = `name: ci
@@ -68,6 +74,19 @@ describe('contractCheckRequired (level 4)', () => {
     expect(contractCheckRequired(['ae2e', 'contractor'])).toBe(false);
     expect(contractCheckRequired([])).toBe(false);
     expect(contractCheckRequired(null)).toBeNull();
+  });
+});
+
+describe('licenceCheckFound (v0.8 3.7, no level depends on it)', () => {
+  const wf = (path: string, text: string | null = 'on: pull_request\n') => ({ path, text });
+  it('finds a workflow or a required check of its own; false only when both were read', () => {
+    expect(licenceCheckFound([wf('.github/workflows/licence-check.yml')], [])).toBe(true);
+    expect(licenceCheckFound([wf('.github/workflows/ci.yml', 'uses: actions/dependency-review-action@x')], [])).toBe(true);
+    expect(licenceCheckFound([wf('.github/workflows/ci.yml')], ['fossa/license'])).toBe(true);
+    expect(licenceCheckFound([wf('.github/workflows/ci.yml')], ['ci'])).toBe(false);
+    expect(licenceCheckFound(null, ['ci'])).toBeNull();
+    expect(licenceCheckFound([wf('.github/workflows/ci.yml')], null)).toBeNull();
+    expect(licenceCheckFound([wf('.github/workflows/big.yml', null)], ['ci'])).toBeNull();
   });
 });
 
