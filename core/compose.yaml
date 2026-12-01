@@ -10,7 +10,8 @@
 #   on the host's instance role).
 # - The one root-equivalent channel to E2B Embed (spike RT-1b; the E2B key file, 0600) is mounted
 #   into the service only, read-only. No container is privileged; no Docker socket is mounted.
-# - The session hook's socket folder (v0.8 3.1, inv-84) is mounted into the service only.
+# - The session hook's socket folder (v0.8 3.1, inv-84) is mounted into the service only; so is the
+#   host's apt stamp folder, read-only (health's host-update age).
 # - Images are pinned by digest through the environment; compose refuses to start without them.
 name: asf
 
@@ -50,6 +51,11 @@ services:
       - envoy-runs:/var/lib/asf/envoy
       # The session hook posts to access.sock here (`operator.access`); the service owns the socket.
       - /run/asf-access:/run/asf/access
+      # The host's unattended-upgrades stamps, read-only: `GET /healthz`'s host-update age.
+      - /var/lib/apt/periodic:/run/asf/host-apt:ro
+    environment:
+      # The image reference install.sh ran (by digest): `GET /healthz`'s image digest. Not a secret.
+      ASF_SERVICE_IMAGE: ${ASF_SERVICE_IMAGE:?the service image by digest (registry/asf/service@sha256:...)}
     # Root in the container only to start Envoy as asf-envoy and own its run folders.
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]

@@ -62,9 +62,15 @@ COPY --from=envoy /usr/local/bin/envoy /opt/asf/envoy/envoy
 COPY --from=build /src /opt/asf/src
 WORKDIR /opt/asf/src/core
 # `factory-admin` (plan-v0.8 3.1): the host-only command table, run with `docker compose exec`;
-# not a door (it listens on nothing).
-RUN printf '#!/bin/sh\nexec node /opt/asf/src/core/packages/service/dist/admin.js "$@"\n' > /usr/local/bin/factory-admin \
+# not a door (it listens on nothing). `restore --check` reads the age identity on stdin only.
+RUN printf '#!/bin/sh\nexec node /opt/asf/src/core/packages/service/dist/ops/factory-admin.js "$@"\n' > /usr/local/bin/factory-admin \
  && chmod 0755 /usr/local/bin/factory-admin
+# The release this image is and when it was built (`GET /healthz`: version and image age;
+# `patch.stale` compares the running release with the one offered). The release job passes both;
+# an image built without them reports `unreleased` and no age.
+ARG ASF_RELEASE=unreleased
+ARG ASF_BUILT_AT=
+ENV ASF_RELEASE=${ASF_RELEASE} ASF_BUILT_AT=${ASF_BUILT_AT}
 # The service runs as root inside the container so it can start Envoy as asf-envoy (CAP_SETUID);
 # compose.yaml drops every other capability. Its config is the mounted service.yaml.
 # Accepted risk (review m3), until a later rung moves Envoy's start into a small root helper (or a
