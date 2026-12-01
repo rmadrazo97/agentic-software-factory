@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-01 15:43 UTC",
+  "updated": "2026-12-01 16:05 UTC",
   "current_rung": "v0.8",
   "rungs": [
     {
@@ -159,7 +159,7 @@
       "id": "R8",
       "name": "Review and fixes",
       "wave": "D",
-      "status": "todo"
+      "status": "in-progress"
     }
   ],
   "archive": {
@@ -937,8 +937,12 @@
   "ring0_release": "ffcd558 (v0.5)",
   "now": [
     {
-      "what": "v0.8 wiring and e2e (V8-14)",
-      "detail": "Connecting every v0.8 module in the service, applying the wave B requests, and running all scenarios v0.1-v0.8 on both routes."
+      "what": "v0.8 decision 56 removal",
+      "detail": "Dropping the stored request text: items live only in the tracker; inv-70 schema test."
+    },
+    {
+      "what": "v0.8 reviews (security, correctness)",
+      "detail": "Two independent reviewers on the committed v0.8 code."
     },
     {
       "what": "v1.x waves 2-3 contracts (ahead)",
