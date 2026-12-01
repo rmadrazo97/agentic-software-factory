@@ -29,6 +29,8 @@ import {
   generateRunToken,
   hashRunToken,
   INJECTION_MODE,
+  type ModelRefusal,
+  type ModelRouteName,
   matchAny,
   type Run,
   type StepEnd,
@@ -40,7 +42,10 @@ import {
   type ExecRes,
   type HarnessHost,
   type HarnessResult,
+  type KeyRoute,
   type LaunchPlan,
+  type Meter,
+  type ModelBinding,
   ProxyRefused,
   proxyEnvFor,
   type Refusal,
@@ -64,9 +69,20 @@ import {
   type StepExecutor,
   StepPaused,
 } from '../context.js';
-import { egressStartFailure } from '../egress/index.js';
+import { egressStartFailure, type KeyEgressPlanRequest } from '../egress/index.js';
 import { sandboxStartGate } from '../gates/sandbox.js';
 import { lockedPack } from './checks.js';
+import {
+  mcpDoorOf,
+  meterModeFor,
+  reportedMicros,
+  routeChanged,
+  runStartClass,
+  selectedRoute,
+  stepStartClass,
+  watchedMeter,
+} from './key-route.js';
+import { issueLease, LeaseRefused, type LeaseOptions, type StepLease } from './lease.js';
 import { runnerModelId, runTimeoutMs, stepMaxTurns } from './limits.js';
 import type { LiveEntry, LiveSteps } from './live.js';
 import {
@@ -107,6 +123,11 @@ export interface ExecutorOptions {
    * hands at all, and nothing else may give it any.
    */
   seatTools?: SeatStepTools;
+  /**
+   * v0.7 (3.1): the lease writer's key reader, renewal sleep and lease length (tests pass a fixture
+   * key and a fake clock's sleep). Default: the key file, an unref'd timer, `CREDENTIAL_LEASE_MS`.
+   */
+  lease?: LeaseOptions;
 }
 
 /**
@@ -136,6 +157,7 @@ export class Executor implements StepExecutor {
   private readonly finishRetryMs: readonly number[];
   private readonly heartbeatMs: number;
   private readonly seatTools: SeatStepTools | null;
+  private readonly leaseOpts: LeaseOptions;
 
   constructor(
     private readonly ctx: () => ServiceContext,
@@ -148,6 +170,7 @@ export class Executor implements StepExecutor {
     this.finishRetryMs = opts.finishRetryMs ?? [100, 500, 2000];
     this.heartbeatMs = opts.heartbeatMs ?? 30_000;
     this.seatTools = opts.seatTools ?? null;
+    this.leaseOpts = opts.lease ?? {};
   }
 
   /**
@@ -286,8 +309,17 @@ export class Executor implements StepExecutor {
     let tools: { end: () => void } | null = null;
     let res: ExecRes | null = null;
     let result: HarnessResult = NO_RESULT;
+    let parsed: HarnessResult | null = null;
     let worktree: Readable | undefined;
     let outcome: 'done' | 'killed' | 'refused' | 'lost' | 'error' = 'error';
+    // v0.7 (3.1, 3.2): the key route's lease and meter, and a cap or drift that ended the step.
+    let lease: StepLease | null = null;
+    let meter: Meter | null = null;
+    let meterMode: 'count' | 'usage' | null = null;
+    const cap: { reason: ModelRefusal | null; ending: Promise<void> | null; worktree?: Readable } = {
+      reason: null,
+      ending: null,
+    };
     const stop = () => {
       if (entry.killed) throw new Killed();
       if (loss.lost) throw new Lost();
@@ -304,12 +336,33 @@ export class Executor implements StepExecutor {
       if (refusals.length > 0) throw new StartRefused('preflight', ruleCodes(refusals.map((r) => r.rule)));
       stop();
 
-      // v0.7 (V7-0): the run's own route (fixed at its start, inv-67); triage and session reviews
-      // use `seat` until V7-6 gives them the model map's route. A key route is refused here until
-      // V7-6 builds its model rule, lease and meter binding (fail closed).
-      const modelRoute = ctx.routes[run?.route ?? 'seat'];
-      if (modelRoute?.name !== 'seat') throw new SandboxStartRefused('sandbox-refused', ['route-not-wired'], 'sandbox');
-      const route = await modelRoute.prepare({ runId: i.runId ?? step.id, modelId });
+      // v0.7 (3.1, 3.6, inv-67): a run's step uses the route its row names (fixed at its start);
+      // triage and session reviews the one the applied model map selects. A run whose route the
+      // map no longer selects starts no step (`route-changed`), and a route not wired fails closed.
+      const routeName: ModelRouteName | null = run ? run.route : selectedRoute(config);
+      if (!routeName) throw new SandboxStartRefused('sandbox-refused', ['route-unknown'], 'sandbox');
+      if (run && routeChanged(run, config))
+        throw new SandboxStartRefused('sandbox-refused', ['route-changed'], 'route-changed');
+      const modelRoute = ctx.routes[routeName];
+      if (!modelRoute || modelRoute.name !== routeName)
+        throw new SandboxStartRefused('sandbox-refused', ['route-not-wired'], 'sandbox');
+      const keyRoute: KeyRoute | null = modelRoute.name === 'seat' ? null : modelRoute;
+      if (keyRoute) meterMode = run?.meterMode ?? meterModeFor(ctx.config.deploy, config.models.provider);
+      // 3.3, inv-60: every start asks the budget. A run's step is a step start (at 100% none
+      // starts); triage and a session review are starts of their own, with a class the service derives.
+      await this.mayStart(i, run, routeName, modelId, meterMode ?? 'count');
+      stop();
+
+      let route: RoutePrep;
+      try {
+        route = await modelRoute.prepare({ runId: i.runId ?? step.id, modelId });
+      } catch {
+        // A key route refuses a model it does not pin, or one that is not concrete (3.1).
+        throw new SandboxStartRefused('sandbox-refused', ['route-prepare'], 'preflight');
+      }
+      if (keyRoute && (route.harnessHost !== 'sandbox' || !route.model || route.passThroughHosts.length > 0))
+        throw new SandboxStartRefused('sandbox-refused', ['route-prepare'], 'preflight');
+      if (!keyRoute && route.model) throw new SandboxStartRefused('sandbox-refused', ['route-prepare'], 'preflight');
       // 3.4: the harness runs where the route says; a host that is not wired fails closed.
       const host = ctx.harnessHosts[route.harnessHost];
       if (!host || host.name !== route.harnessHost)
@@ -326,17 +379,61 @@ export class Executor implements StepExecutor {
         proxy: ctx.proxy,
       });
       if (!gate.ok) throw refusedAs(gate.check, ruleCodes(gate.rules));
-      const plan = this.egressPlan(sbRunId, config, route, await this.repoFacts(i, config));
+      // 3.5, inv-69: with the harness in the microVM, a step with a run token reaches the MCP door
+      // through the proxy: its port and path only. No token (triage): no service path at all.
+      let mcp: KeyEgressPlanRequest['mcp'] = null;
+      if (token && host.name === 'sandbox') {
+        mcp = mcpDoorOf(ctx.mcpUrl());
+        if (!mcp) throw refusedAs('proxy-refused', ['bad-mcp-rule']);
+      }
+      const plan = this.egressPlan(sbRunId, config, route, await this.repoFacts(i, config), mcp);
+      stop();
+
+      // 3.1 (identity 7, 9; inv-62, inv-63): the key, checked and its issue recorded, goes to the
+      // run's proxy and nowhere else; the step's meter is bound beside it (3.2, run and step IDs
+      // from here, never from a request). A cap refusal or a drift record ends the step.
+      let binding: ModelBinding | undefined;
+      let secrets: Readonly<Record<string, string>> = {};
+      if (keyRoute && plan.model) {
+        const deadline = t0 + i.budgetMs;
+        try {
+          lease = await issueLease(
+            ctx,
+            {
+              route: keyRoute,
+              rule: plan.model,
+              runId: i.runId ?? null,
+              stepId: step.id,
+              mayRenew: () => this.mono() < deadline,
+              onLost: () => this.endFromMeter(i, places, cap, 'drift'),
+            },
+            this.leaseOpts,
+          );
+        } catch (err) {
+          if (err instanceof LeaseRefused) throw new SandboxStartRefused('sandbox-refused', [err.rule], 'preflight');
+          throw err;
+        }
+        secrets = lease.secrets;
+        meter = watchedMeter(
+          ctx.budget.meterFor({ runId: i.runId ?? null, stepId: step.id }),
+          step.id,
+          (reason) => this.endFromMeter(i, places, cap, reason),
+          ctx.log,
+        );
+        binding = { meter, route: keyRoute, runId: i.runId ?? null, stepId: step.id };
+      }
       stop();
 
       // Runtime 1, inv-47: the proxy first; no sandbox without it.
       try {
-        // inv-54: no secret while injection is off (the plan has no inject rule to need one).
-        places.proxy = await ctx.proxy.start(plan, {});
+        // inv-54: no inject rule (the plan has none); v0.7: only the model rule's secret, if any.
+        places.proxy = binding ? await ctx.proxy.start(plan, { ...secrets }, binding) : await ctx.proxy.start(plan, {});
       } catch (err) {
         if (err instanceof ProxyRefused) throw egressRefused(err.refusals);
         if (err instanceof NotWired) throw refusedAs('proxy-refused', ['proxy-not-wired']);
         throw err;
+      } finally {
+        secrets = {};
       }
       const proxy = places.proxy;
       ctx.proxy.onExit(proxy, () => {
@@ -360,6 +457,10 @@ export class Executor implements StepExecutor {
       }
       const handle = places.handle;
       if (loss.lost) await this.destroyNow(places);
+      stop();
+      // 3.5, inv-66: in the microVM, the harness binary is hashed right after `create`, before
+      // anything of the worktree arrives or the binary runs, and must be the deployment's digest.
+      if (host.name === 'sandbox') await this.checkDigest(host, sbRunId, step.id, config);
       stop();
       // For the reaper (runtime 7): the step owns this sandbox and this proxy.
       await ctx.store.setStepSandbox(step.id, {
@@ -426,8 +527,17 @@ export class Executor implements StepExecutor {
       res = await this.execWithBackstop(places, toRun, timeoutMs, entry);
       stop();
 
-      result = trustedResult(ctx.harness.parseResult(res.stdout), res);
-      if (WORKTREE_KINDS.includes(i.kind) && places.handle) {
+      parsed = ctx.harness.parseResult(res.stdout);
+      result = trustedResult(parsed, res);
+      if (cap.reason) {
+        // 3.2: the meter ended the step. What the step wrote was taken before the harness was
+        // killed; a drift publishes nothing (the answer came from another model or provider).
+        await cap.ending;
+        stop();
+        ctx.log.warn('run.step_capped', { stepId: step.id, reason: cap.reason });
+        result = { ok: false, turns: result.turns, permissionDenials: result.permissionDenials };
+        if (cap.reason !== 'drift') worktree = cap.worktree;
+      } else if (WORKTREE_KINDS.includes(i.kind) && places.handle) {
         // §7: on timeout too, take what exists so it can be published.
         worktree = await this.takeWorktree(places.handle);
       }
@@ -445,6 +555,17 @@ export class Executor implements StepExecutor {
       if (tokenHash) this.inputs.drop(tokenHash);
       tools?.end();
       await this.endPlaces(places, loss, i.runId ?? null);
+      // 3.2: no call closes for free: calls admitted and never recorded are priced now, once the
+      // proxy (the only recorder) is gone. Then the lease ends (identity 9).
+      if (meter) {
+        try {
+          await meter.close(step.id);
+        } catch {
+          ctx.log.error('run.meter_close_failed', { stepId: step.id });
+        }
+      }
+      await lease?.end();
+      if (run && meterMode === 'count') await this.addReported(run.id, parsed);
       const wallMs = Math.max(0, Math.round(this.mono() - t0));
       const end: StepEnd = {
         state:
@@ -467,10 +588,13 @@ export class Executor implements StepExecutor {
     // A lost proxy reads as a kill to the caller: the run was requeued or failed here, and nothing
     // of the step is published.
     const killed = outcome === 'killed' || outcome === 'lost';
+    // A cap refusal is the step's limit (3.2): the caller publishes what exists and fails `limit`,
+    // before green checks and after (the pull request stays for full review).
+    const capped = outcome === 'done' && cap.reason !== null && cap.reason !== 'drift';
     return {
       stepId: step.id,
       result: killed ? NO_RESULT : result,
-      timedOut: outcome === 'done' && (res?.timedOut ?? false),
+      timedOut: outcome === 'done' && ((res?.timedOut ?? false) || capped),
       killed,
       wallMs: Math.max(0, Math.round(this.mono() - t0)),
       ...(outcome === 'done' && worktree ? { worktree } : {}),
@@ -483,9 +607,15 @@ export class Executor implements StepExecutor {
    * `preflight`, anything else `proxy-refused` (`sandbox`). A plan with an inject rule is refused here too:
    * injection is off (`INJECTION_MODE`, inv-54), whatever the module returned.
    */
-  private egressPlan(runId: string, config: EffectiveConfig, route: RoutePrep, repos: RepoFacts[]): EgressPlan {
+  private egressPlan(
+    runId: string,
+    config: EffectiveConfig,
+    route: RoutePrep,
+    repos: RepoFacts[],
+    mcp: KeyEgressPlanRequest['mcp'],
+  ): EgressPlan {
     const ctx = this.ctx();
-    const planned = ctx.egress.plan({
+    const request: KeyEgressPlanRequest = {
       runId,
       lane: config.lane,
       route,
@@ -493,11 +623,100 @@ export class Executor implements StepExecutor {
       // `apps.<app>.credentials` is v0.8: no app lists one in v0.6.
       appCredentials: [],
       deploy: ctx.config.deploy ?? NO_DEPLOY,
-    });
+      mcp,
+    };
+    const planned = ctx.egress.plan(request);
     if (Array.isArray(planned)) throw egressRefused(planned);
     if (INJECTION_MODE === 'off' && planned.sandbox.inject.length > 0) throw refusedAs('proxy-refused', ['inject-off']);
     if (planned.runId !== runId) throw refusedAs('proxy-refused', ['bad-run-id']);
+    // v0.7 (inv-62, inv-64, inv-69): the plan carries exactly the route's model rule and the door asked for.
+    if (Boolean(planned.model) !== Boolean(route.model) || (planned.model && planned.seat))
+      throw refusedAs('proxy-refused', ['bad-model-rule']);
+    if ((planned.mcp ?? null) === null ? mcp !== null : planned.mcp?.port !== mcp?.port || planned.mcp?.path !== mcp?.path)
+      throw refusedAs('proxy-refused', ['bad-mcp-rule']);
     return planned;
+  }
+
+  /**
+   * `Budget.mayStart` for this start (3.3, inv-60, inv-61). A run's step is a step start; triage and
+   * a session review are starts of their own class. `budget` refuses with the run's `limit` (a
+   * running run is never queued again here); `unpriced` with `preflight`. A throw fails closed.
+   */
+  private async mayStart(
+    i: RunStepRequest,
+    run: Run | null,
+    route: ModelRouteName,
+    modelId: string,
+    meterMode: 'count' | 'usage',
+  ): Promise<void> {
+    const ctx = this.ctx();
+    let startClass: Run['startClass'];
+    if (run) startClass = runStartClass(run, null, ctx.config.owner.id);
+    else if (i.kind === 'triage') {
+      const item = await ctx.store.getWorkItem(i.workItemId).catch(() => null);
+      startClass = stepStartClass('triage', item, ctx.config.owner.id);
+    } else startClass = stepStartClass('session-review', null, ctx.config.owner.id);
+    let may: ReturnType<ServiceContext['budget']['mayStart']>;
+    try {
+      may = ctx.budget.mayStart(
+        { route, kind: run ? 'step' : 'run', startClass: startClass ?? 'background', modelId, meterMode },
+        ctx.clock.now(),
+      );
+    } catch {
+      throw new SandboxStartRefused('sandbox-refused', ['budget-unavailable'], 'sandbox');
+    }
+    if (!may.ok)
+      throw new SandboxStartRefused('sandbox-refused', [may.reason], may.reason === 'budget' ? 'limit' : 'preflight');
+  }
+
+  /** 3.5, inv-66: the host's hash of the harness binary equals `deploy.harness.digests[pin]`. */
+  private async checkDigest(host: HarnessHost, runId: string, stepId: string, config: EffectiveConfig): Promise<void> {
+    const want = this.ctx().config.deploy?.harness?.digests?.[config.runner.harness.version];
+    if (!want || !host.digest) throw new StartRefused('harness-version', ['digest-missing']);
+    let got: string;
+    try {
+      got = await host.digest(runId, stepId);
+    } catch (err) {
+      if (err instanceof SandboxError) throw err;
+      throw new StartRefused('harness-version', ['digest-unreadable']);
+    }
+    if (got !== want) throw new StartRefused('harness-version', ['digest-mismatch']);
+  }
+
+  /**
+   * 3.2: the meter refused at the run's cap, or recorded a drift (or the lease could not be renewed,
+   * read as a drift: nothing more is published). The step ends from outside, by the kill path: what
+   * the step wrote is taken first (not on a drift), then the harness is killed, which ends `exec`.
+   * Once per step; a kill or a lost proxy that came first wins.
+   */
+  private endFromMeter(
+    i: RunStepRequest,
+    places: StepPlaces,
+    cap: { reason: ModelRefusal | null; ending: Promise<void> | null; worktree?: Readable },
+    reason: ModelRefusal,
+  ): void {
+    if (cap.reason) return;
+    cap.reason = reason;
+    const ctx = this.ctx();
+    cap.ending = (async () => {
+      if (reason !== 'drift' && WORKTREE_KINDS.includes(i.kind) && places.handle) {
+        cap.worktree = await this.takeWorktree(places.handle);
+      }
+      await killHarness(ctx, places);
+    })().catch(() => {
+      ctx.log.error('run.cap_end_failed', { reason });
+    });
+  }
+
+  /** Count mode (3.2): the harness-reported dollars go to `runs.reported_usd`, evidence only. */
+  private async addReported(runId: string, parsed: HarnessResult | null): Promise<void> {
+    const micros = reportedMicros(parsed?.reportedCostUsd);
+    if (micros === null) return;
+    try {
+      await this.ctx().store.addReportedUsd(runId, micros);
+    } catch {
+      this.ctx().log.warn('run.reported_usd_unrecorded', { runId });
+    }
   }
 
   /**

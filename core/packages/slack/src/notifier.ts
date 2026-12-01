@@ -10,7 +10,14 @@
 // v0.3 (§3.7, §3.8): a `question` row posts the key, the count and the commands (never the
 // question text); a new brief row posts the accept hand-over, and the last brief rows read are
 // what `accept <key>` answers with, so that command calls no action.
+//
+// v0.7 (plan-v0.7 3.3): the month's notices. `config`'s budget block is read on each tick too; a
+// change of the month's level posts the notice of its kind (80%, 100%, fixed text naming the line
+// to change), and leaving 100% posts the resume line. With request V7-8's list of sent notices the
+// door posts each notice the service sent, the day notice included. A failed `config` read posts
+// nothing and does not count as the service being down (its notices wait for the next tick).
 import type { AcceptHandover, NeedsYouRow, OpenItemRow } from '@asf/api';
+import { type BudgetSnapshot, budgetPosts, budgetSnapshot } from './budget.js';
 import type { SlackApi } from './door.js';
 import { type DoorLogger, errorName } from './log.js';
 import * as t from './templates.js';
@@ -30,10 +37,12 @@ interface Baseline {
 }
 
 export interface NotifierOptions {
-  api: Pick<SlackApi, 'needsYou' | 'status'>;
+  api: Pick<SlackApi, 'needsYou' | 'status' | 'config'>;
   post: (text: string) => Promise<boolean>;
   logger: DoorLogger;
   intervalMs?: number;
+  /** The clock for the month's UTC boundary (default: the system clock). */
+  now?: () => Date;
 }
 
 export interface Notifier {
@@ -73,7 +82,11 @@ function sameSnapshot(a: t.ItemSnapshot, b: t.ItemSnapshot): boolean {
 
 export function createNotifier(o: NotifierOptions): Notifier {
   const intervalMs = o.intervalMs ?? POLL_INTERVAL_MS;
+  const now = o.now ?? (() => new Date());
   let baseline: Baseline | null = null;
+  /** The last budget block read; null before the first, on `seat` and from a service before v0.7. */
+  let budget: BudgetSnapshot | null = null;
+  let budgetFailing = false;
   let announced = false;
   let unreachable = false;
   let busy = false;
@@ -113,6 +126,22 @@ export function createNotifier(o: NotifierOptions): Notifier {
     }
   }
 
+  /**
+   * The month's budget block; null on `seat`, from an older service, or when the read failed
+   * (logged once per run of failures; never marks the service down).
+   */
+  async function readBudget(): Promise<BudgetSnapshot | null | 'failed'> {
+    try {
+      const b = (await o.api.config({})).budget;
+      budgetFailing = false;
+      return b ? budgetSnapshot(b, now()) : null;
+    } catch (e) {
+      if (!budgetFailing) o.logger.warn(`config poll failed (${errorName(e)})`);
+      budgetFailing = true;
+      return 'failed';
+    }
+  }
+
   async function diff(prev: Baseline, next: Baseline): Promise<string[]> {
     const posts: string[] = [];
     for (const [key, item] of next.items) {
@@ -144,9 +173,11 @@ export function createNotifier(o: NotifierOptions): Notifier {
         unreachable = true;
         return;
       }
+      const nextBudget = await readBudget();
       if (!announced) {
         announced = true;
         baseline = next;
+        if (nextBudget !== 'failed') budget = nextBudget;
         unreachable = false;
         await o.post(t.connected(true));
         return;
@@ -155,10 +186,15 @@ export function createNotifier(o: NotifierOptions): Notifier {
       unreachable = false;
       if (!baseline) {
         baseline = next;
+        if (nextBudget !== 'failed') budget = nextBudget;
         return;
       }
       const posts = await diff(baseline, next);
       baseline = next;
+      if (nextBudget !== 'failed') {
+        posts.push(...budgetPosts(budget, nextBudget));
+        budget = nextBudget;
+      }
       for (const p of posts) await o.post(p);
     } finally {
       busy = false;

@@ -26,6 +26,7 @@ import { join } from 'node:path';
 import {
   EGRESS_PLAN_RULES,
   type EgressPlan,
+  type ModelBinding,
   type ProxyDenial,
   type ProxyHandle,
   ProxyRefused,
@@ -138,8 +139,14 @@ export class EnvoyRunner implements ProxySeam {
       throw new EnvoyRunnerError('start-failed', 'listenHost must be one unicast address, never 0.0.0.0');
   }
 
-  async start(plan: EgressPlan, secrets: Record<string, string>): Promise<ProxyHandle> {
+  async start(plan: EgressPlan, secrets: Record<string, string>, model?: ModelBinding): Promise<ProxyHandle> {
     const problems: Refusal[] = planProblems(plan).map((p) => ({ rule: EGRESS_PLAN_RULES.badPlan, message: p }));
+    // v0.7: the Envoy model filters wait for spike S7 (plan-v0.7 §8, V7-4 "T-1 for the Envoy
+    // filter"): which filter writes the key is ID-1, the admit and record filters are T-1. Until
+    // then a model rule (or a binding) is refused here; the rendering is pinned by golden files.
+    if (plan.model || model)
+      problems.push({ rule: EGRESS_PLAN_RULES.badModelRule, message: 'model: the Envoy model filters wait for spikes T-1 and ID-1' });
+    if (plan.mcp) problems.push({ rule: EGRESS_PLAN_RULES.badMcpRule, message: 'mcp: the MCP door is not served yet' });
     plan.sandbox.inject.forEach((r, i) => {
       const s = secrets[r.secretRef];
       if (typeof s !== 'string' || s.length === 0 || /[\r\n\0]/.test(s))

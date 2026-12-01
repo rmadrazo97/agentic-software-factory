@@ -1,0 +1,155 @@
+// The run module's half of the key route (plan-v0.7 3.1 to 3.3, 3.5, 3.6; V7-6): which route a
+// start uses, its meter mode and start class, the MCP door the microVM harness may reach, and the
+// step's meter as the proxy sees it, watched for the refusals that end the step from outside.
+// Pure, except `watchedMeter`'s callbacks. The budget's own rules are V7-5's (`ctx.budget`).
+import {
+  type DeployConfig,
+  type EffectiveConfig,
+  MCP_PATH,
+  type MeterMode,
+  type ModelProvider,
+  type ModelRefusal,
+  type ModelRouteName,
+  routeOf,
+  type StartClass,
+  toMicros,
+  type WorkItem,
+} from '@asf/api';
+import type { Meter, UsageRecord } from '@asf/seams';
+import { startClassOf } from '../budget/start-class.js';
+import type { ServiceContext } from '../context.js';
+import type { McpDoorRule } from '../egress/index.js';
+import { stepMaxTurns } from './limits.js';
+
+/**
+ * The route the applied model map selects (plan 3.1): null for a pair `validate` refuses or a route
+ * no longer in `MODEL_ROUTES`. Triage and session reviews run on it; a run on its own row's route.
+ */
+export function selectedRoute(config: EffectiveConfig): ModelRouteName | null {
+  return routeOf(config.models.provider, config.models.plan);
+}
+
+/**
+ * Plan 3.6 step 3, `route-changed`: a run whose row names another route than the applied model map
+ * selects never starts a step (a queued run is cancelled, any later step refused): no run crosses
+ * the switch from `seat` to a key route, or back.
+ */
+export function routeChanged(run: { route: ModelRouteName }, config: EffectiveConfig): boolean {
+  return selectedRoute(config) !== run.route;
+}
+
+/** Usage mode only where the deployment turned it on for the provider (after spike T-1); else count. */
+export function meterModeFor(deploy: DeployConfig | null | undefined, provider: ModelProvider): MeterMode {
+  return deploy?.meter?.usage?.[provider] === true ? 'usage' : 'count';
+}
+
+/**
+ * The run's dollar cap: `limits.maxBudgetUsd`, never above `ceilings.maxBudgetUsd` (combined by
+ * min). Null when the Runner sets none.
+ */
+export function runBudgetUsd(config: EffectiveConfig): number | null {
+  const own = config.runner.limits?.maxBudgetUsd;
+  if (own === undefined) return null;
+  const ceiling = config.policy.ceilings.maxBudgetUsd;
+  return ceiling === undefined ? own : Math.min(own, ceiling);
+}
+
+/** Count mode's call cap: two calls per `maxTurns` (plan 3.2). */
+export function runCallCap(config: EffectiveConfig): number {
+  return 2 * stepMaxTurns(config);
+}
+
+/**
+ * A run's start class (3.3, ours), derived by the service from its accepted brief: a level-holder
+ * (the owner, v0.7) accepted it → `person-accepted`; anything else → `background`. A run's row,
+ * once fixed (`setRunMeter`, `setBudgetHold`), keeps its class.
+ */
+export function runStartClass(
+  run: { trigger: string; startClass?: StartClass | null },
+  brief: { status: string; acceptedBy: number | null } | null,
+  ownerId: number,
+): StartClass {
+  if (run.startClass) return run.startClass;
+  const accepted = brief?.status === 'accepted' && brief.acceptedBy === ownerId;
+  return startClassOf({ kind: 'run', trigger: run.trigger, acceptedByLevelHolder: accepted });
+}
+
+/**
+ * Triage's class (call 5): the triage of a level-holder's own request is `person-accepted`, of an
+ * agent-raised item (or an unknown item) `background`. A session review (a run-less `verify`) is the
+ * owner's own request: `person-accepted` (ours).
+ */
+export function stepStartClass(
+  kind: 'triage' | 'session-review',
+  item: Pick<WorkItem, 'origin' | 'requesterId'> | null,
+  ownerId: number,
+): StartClass {
+  if (kind === 'session-review') return 'person-accepted';
+  if (!item) return 'background';
+  const raisedBy =
+    item.origin === 'agent' ? 'agent' : item.requesterId === ownerId ? ('level-holder' as const) : ('person' as const);
+  return startClassOf({ kind: 'triage', trigger: 'request', raisedBy });
+}
+
+/**
+ * The MCP door as the microVM may reach it (3.5, inv-69): the door's bound port and `MCP_PATH`.
+ * Null when the URL is not an `http` URL on that path: no rule, so no step with a token starts.
+ */
+export function mcpDoorOf(mcpUrl: string): McpDoorRule | null {
+  let u: URL;
+  try {
+    u = new URL(mcpUrl);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'http:' || u.pathname !== MCP_PATH || u.search !== '' || u.username || u.password) return null;
+  const port = u.port === '' ? 80 : Number(u.port);
+  return Number.isSafeInteger(port) && port > 0 ? { port, path: MCP_PATH } : null;
+}
+
+/** A refusal or a record that ends the step from outside (3.2): the caps and drift; not `open-calls`. */
+export function endsStepOn(reason: ModelRefusal): boolean {
+  return reason === 'run-cap' || reason === 'call-cap' || reason === 'drift';
+}
+
+/**
+ * The step's meter as handed to the proxy (`ModelBinding.meter`): the budget's own, watched. A cap
+ * refusal at `admit` or a drift record calls `onEnd` (once per reason seen; the caller ends the step
+ * by the kill path, 3.2). `admit` throws through (the proxy refuses the call); `record` never throws.
+ */
+export function watchedMeter(
+  inner: Meter,
+  stepId: string,
+  onEnd: (reason: ModelRefusal) => void,
+  log: ServiceContext['log'],
+): Meter {
+  return {
+    async admit(s) {
+      const r = await inner.admit(s);
+      if (!r.ok && s === stepId && endsStepOn(r.reason)) onEnd(r.reason);
+      return r;
+    },
+    async record(r: UsageRecord) {
+      try {
+        await inner.record(r);
+      } catch {
+        log.error('run.meter_record_failed', { stepId: r.stepId, seq: r.seq });
+      }
+      if (r.drift === true && r.stepId === stepId) onEnd('drift');
+    },
+    close: (s) => inner.close(s),
+  };
+}
+
+/**
+ * Count mode's harness-reported dollars as micro-dollars for `runs.reported_usd` (evidence only;
+ * never part of `spend_usd`, inv-58). Null for anything that is not a finite, positive amount.
+ */
+export function reportedMicros(usd: number | undefined | null): bigint | null {
+  if (typeof usd !== 'number' || !Number.isFinite(usd) || usd <= 0 || usd > 1e6) return null;
+  try {
+    return toMicros(usd);
+  } catch {
+    return null;
+  }
+}

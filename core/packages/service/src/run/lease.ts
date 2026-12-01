@@ -162,9 +162,11 @@ export async function issueLease(ctx: LeaseCtx, r: LeaseRequest, o: LeaseOptions
   await record();
   let issues = 1;
   const stop = new AbortController();
+  // A sleep that ignores the signal (a fake clock's) still ends with the lease.
+  const aborted = new Promise<void>((resolve) => stop.signal.addEventListener('abort', () => resolve(), { once: true }));
   const renewals = (async () => {
     for (;;) {
-      await sleep(leaseMs, stop.signal);
+      await Promise.race([sleep(leaseMs, stop.signal), aborted]);
       if (stop.signal.aborted || !r.mayRenew()) return;
       try {
         await checkedModelKey(ctx.config.deploy, r.route, name, readKey);

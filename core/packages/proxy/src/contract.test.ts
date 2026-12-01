@@ -3,6 +3,8 @@
 // `NodeProxy`: its policy group runs from inside the fake's processes through the proxy; its
 // boundary group is skipped (FakeSandbox cannot close the network), never passed. No real
 // network: the contract names resolve through a table and their addresses dial local upstreams.
+// v0.7 (V7-4): the model group runs on both (`model: true`); the model host resolves to the HTTP
+// upstream, which answers `POST /v1/messages` as a Messages API.
 
 import net from 'node:net';
 import { type ContractUpstreams, egressContract, PROXY_CONTRACT_NAMES, proxyContract } from '@asf/seams/contract';
@@ -20,6 +22,7 @@ function options(up: ContractUpstreams): NodeProxyOptions {
     [n.unlisted]: [ECHO_IP],
     [n.mirror]: [HTTP_IP],
     [n.inject]: [HTTP_IP],
+    [n.model]: [HTTP_IP],
     [n.privateName]: ['10.0.0.5'],
   };
   const ports: Record<string, number> = { [ECHO_IP]: up.echo.port, [HTTP_IP]: up.http.port };
@@ -40,6 +43,7 @@ proxyContract('NodeProxy', async (up) => {
   return {
     proxy,
     readVia: 'absolute-form',
+    model: true,
     crash: async (h) => proxy.crash(h),
     cleanup: async () => {
       for (const h of await proxy.list()) await proxy.stop(h);
@@ -54,6 +58,7 @@ proxyContract('NodeProxy (ended TLS, per-run CA)', async (up) => {
   return {
     proxy,
     readVia: 'ended-tls',
+    model: true,
     crash: async (h) => proxy.crash(h),
     cleanup: async () => {
       for (const h of await proxy.list()) await proxy.stop(h);

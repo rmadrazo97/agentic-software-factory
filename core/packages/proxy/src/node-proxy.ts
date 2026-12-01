@@ -13,6 +13,12 @@
 //   removed; inject hosts only on a bound method and path prefix (first rule in plan order), the
 //   secret written over any header of that name the sandbox sent.
 // - seat listener: CONNECT `<pass-through>:443` only.
+// - v0.7 model rule (plan-v0.7 3.1, 3.2): CONNECT `<model host>:443` ends TLS like a read host.
+//   `decideModel` (model-rule.ts) admits only `POST` on an exact bound path; the key from the
+//   rule's secret is written over every credential header. Usage mode reads the request body and
+//   applies the route's `checkRequest` (forwarding the body it returns). A metered path is admitted
+//   by the binding's meter first (fail closed; `open-calls` is 429), and recorded once at call end
+//   with the binding's IDs, the route's reading of the answer and `drift` when `checkAnswer` fails.
 // - Every resolved address must be public IPv4 or the request is 403 (inv-48's "a listed name
 //   resolving to a private address"). This is the one rule Envoy's config cannot express: see
 //   notes/ahead-v06-egress.md.
@@ -29,14 +35,21 @@ import {
   type EgressPlan,
   type Proxy as EgressProxy,
   type InjectRule,
+  type KeyRoute,
+  type ModelBinding,
   type ProxyHandle,
   ProxyRefused,
   type ProxySpec,
   type Refusal,
+  type UsageReader,
+  type UsageRecord,
 } from '@asf/seams';
 import { makeSandboxCa } from './ca.js';
 import { hostProblem, isPublicIPv4, splitAuthority } from './hosts.js';
+import { type MeterClient, meterClient } from './meter-client.js';
+import { decideModel } from './model-rule.js';
 import { planProblems } from './plan.js';
+import { guardedReader, usageRecordOf } from './usage.js';
 import { MIRROR_METHODS, SANDBOX_CREDENTIAL_HEADERS } from './render.js';
 import { DENY_BODY, type HostClass, type ListenerName } from './schema.js';
 
@@ -68,7 +81,12 @@ export interface NodeProxyOptions {
   /** Address both listeners bind. Default 127.0.0.1. */
   listenHost?: string;
   onLog?: (line: AccessLogLine) => void;
+  /** v0.7: the meter's admit and record timeouts (`meter-client.ts`). */
+  meterTimeoutMs?: number;
 }
+
+/** The largest request body the model rule reads in usage mode; a larger one is 413. */
+export const MODEL_BODY_MAX = 32 * 1024 * 1024;
 
 /** The port of a plain-HTTP request whose authority names none. */
 const HTTP_PORT = 80;
@@ -95,6 +113,10 @@ interface Running {
   endedTls: EndedTls | null;
   plan: EgressPlan;
   secrets: Record<string, string>;
+  /** The model binding: the route, the guarded meter and the IDs every record carries. */
+  model: { route: KeyRoute; meter: MeterClient; runId: string | null; stepId: string } | null;
+  /** Records not yet handed to the meter (`stop` waits for them). */
+  pending: Set<Promise<void>>;
   servers: http.Server[];
   sockets: Set<Duplex>;
   denials: Map<string, { host: string; port: number; count: number }>;
@@ -116,16 +138,19 @@ export class NodeProxy implements EgressProxy {
     this.dial = opts.dial ?? ((address, port) => netConnect({ host: address, port }));
   }
 
-  async start(plan: EgressPlan, secrets: Record<string, string>): Promise<ProxyHandle> {
+  async start(plan: EgressPlan, secrets: Record<string, string>, model?: ModelBinding): Promise<ProxyHandle> {
     const problems: Refusal[] = planProblems(plan).map((p) => ({ rule: EGRESS_PLAN_RULES.badPlan, message: p }));
+    const usable = (s: unknown) => typeof s === 'string' && s.length > 0 && s.length <= 4096 && !/[\r\n\0]/.test(s);
     plan.sandbox.inject.forEach((r, i) => {
-      const s = secrets[r.secretRef];
-      if (typeof s !== 'string' || s.length === 0 || /[\r\n\0]/.test(s))
+      if (!usable(secrets[r.secretRef]))
         problems.push({
           rule: EGRESS_PLAN_RULES.missingSecret,
           message: `inject[${i}]: no usable secret for its secretRef`,
         });
     });
+    problems.push(...modelStartProblems(plan, secrets, model, usable));
+    // inv-69's door is checked by the plan; serving it is not built here yet (see notes V7-4).
+    if (plan.mcp) problems.push({ rule: EGRESS_PLAN_RULES.badMcpRule, message: 'mcp: the MCP door is not served yet' });
     if (problems.length > 0) throw new ProxyRefused(problems);
 
     const id = `np-${plan.runId}-${randomBytes(4).toString('hex')}`;
@@ -134,6 +159,19 @@ export class NodeProxy implements EgressProxy {
       endedTls: await this.endedTlsFor(plan),
       plan,
       secrets: { ...secrets },
+      model:
+        plan.model && model
+          ? {
+              route: model.route,
+              meter: meterClient(model.meter, {
+                ...(this.opts.meterTimeoutMs ? { admitTimeoutMs: this.opts.meterTimeoutMs } : {}),
+                ...(this.opts.meterTimeoutMs ? { recordTimeoutMs: this.opts.meterTimeoutMs } : {}),
+              }),
+              runId: model.runId,
+              stepId: model.stepId,
+            }
+          : null,
+      pending: new Set(),
       servers: [],
       sockets: new Set(),
       denials: new Map(),
@@ -191,7 +229,13 @@ export class NodeProxy implements EgressProxy {
   private async endedTlsFor(plan: EgressPlan): Promise<EndedTls | null> {
     const o = this.opts.endedTls;
     if (o !== 'per-run') return o ?? null;
-    const hosts = [...new Set([...plan.sandbox.mirrors, ...plan.sandbox.inject.map((r) => r.host)])];
+    const hosts = [
+      ...new Set([
+        ...plan.sandbox.mirrors,
+        ...plan.sandbox.inject.map((r) => r.host),
+        ...(plan.model ? [plan.model.host] : []),
+      ]),
+    ];
     if (hosts.length === 0) return null;
     const ca = await makeSandboxCa(hosts);
     return { key: ca.leafKeyPem, cert: ca.leafCertPem, caPem: ca.caPem };
@@ -201,6 +245,8 @@ export class NodeProxy implements EgressProxy {
     run.stopped = true;
     for (const s of run.sockets) s.destroy();
     await Promise.all(run.servers.map((s) => new Promise<void>((res) => s.close(() => res()))));
+    // Every call in flight is recorded (status 0 when no answer came) before the proxy is gone.
+    while (run.pending.size > 0) await Promise.allSettled([...run.pending]);
   }
 
   private async listen(run: Running, listener: 'sandbox' | 'seat', host: string): Promise<number> {
@@ -241,13 +287,15 @@ export class NodeProxy implements EgressProxy {
     if (sandbox.tunnels.includes(host)) return { cls: 'tunnel', readHost: false };
     if (sandbox.mirrors.includes(host)) return { cls: 'mirror', readHost: true };
     if (sandbox.inject.some((r) => r.host === host)) return { cls: 'inject', readHost: true };
+    if (run.plan.model?.host === host) return { cls: 'model', readHost: true };
     if (sandbox.open && hostProblem(host) === null) return { cls: 'open', readHost: false };
     return null;
   }
 
-  private readClass(run: Running, host: string): 'mirror' | 'inject' | null {
+  private readClass(run: Running, host: string): 'mirror' | 'inject' | 'model' | null {
     if (run.plan.sandbox.mirrors.includes(host)) return 'mirror';
     if (run.plan.sandbox.inject.some((r) => r.host === host)) return 'inject';
+    if (run.plan.model?.host === host) return 'model';
     return null;
   }
 
@@ -419,6 +467,7 @@ export class NodeProxy implements EgressProxy {
     const deny = (c: HostClass) => this.deny(run, listener, req, res, authority, c, defaultPort);
     const cls = this.readClass(run, host);
     if (!cls) return deny('default');
+    if (cls === 'model') return this.modelCall(run, req, res, host, rawPath, authority, deny);
     const path = normalisePath(rawPath);
     const method = req.method ?? '';
     if (path === null || Object.keys(req.headers).some((k) => k.includes('_'))) return deny(cls);
@@ -476,6 +525,166 @@ export class NodeProxy implements EgressProxy {
     });
     req.pipe(up);
   }
+
+  /**
+   * One request to the model host (plan-v0.7 3.1, 3.2). The order is fail-closed: the rule's
+   * decision, then (usage mode) the route's request check, then the host's address, then `admit`;
+   * only an admitted call is forwarded, and every admitted call gets one record.
+   */
+  private async modelCall(
+    run: Running,
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    host: string,
+    rawPath: string,
+    authority: string,
+    deny: (c: HostClass) => void,
+  ): Promise<void> {
+    const rule = run.plan.model;
+    const bound = run.model;
+    if (!rule || !bound) return deny('model');
+    const method = req.method ?? '';
+    const listener: ListenerName = 'sandbox_ended';
+    const refuse = (code: number, why: string) => {
+      this.record(run, { listener, authority, method, code, action: 'deny', class: 'model' }, host, 443);
+      req.resume();
+      res
+        .writeHead(code, { 'content-type': 'application/json', connection: 'close' })
+        .end(JSON.stringify({ type: 'error', error: { type: 'proxy_refused', message: why } }));
+    };
+    // Envoy rejects underscores in header names; the reference refuses them too (never wider).
+    if (Object.keys(req.headers).some((k) => k.includes('_'))) return deny('model');
+    const d = decideModel(rule, { method, host: authority, target: rawPath, headers: req.headers }, run.secrets[rule.secretRef] ?? '');
+    if (!d.ok) return deny('model');
+
+    // Count mode reads no body: it streams through. Usage mode reads it for the route's check.
+    let body: Buffer | null = null;
+    let asked: string | null = null;
+    if (d.metered && rule.mode === 'usage') {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const c of req) {
+        size += (c as Buffer).length;
+        if (size > MODEL_BODY_MAX) return refuse(413, 'request body too large');
+        chunks.push(c as Buffer);
+      }
+      body = Buffer.concat(chunks);
+      let parsed: unknown = null;
+      try {
+        parsed = JSON.parse(body.toString('utf8'));
+      } catch {
+        parsed = null;
+      }
+      let c: ReturnType<KeyRoute['checkRequest']>;
+      try {
+        c = bound.route.checkRequest(parsed);
+      } catch {
+        return refuse(403, 'request check failed');
+      }
+      if (!c.ok) return refuse(403, c.reason);
+      asked = c.model;
+      if (c.body) body = Buffer.from(JSON.stringify(c.body), 'utf8');
+    }
+
+    const address = await this.publicAddress(host);
+    if (!address) return deny('model');
+
+    let seq = 0;
+    if (d.metered) {
+      const a = await bound.meter.admit(bound.stepId);
+      if (!a.ok) return refuse(a.reason === 'open-calls' ? 429 : 403, a.reason);
+      seq = a.seq;
+    }
+
+    const headers: Record<string, string | string[]> = {};
+    for (const [k, v] of Object.entries(d.headers)) if (!HOP_BY_HOP.has(k) && k !== 'content-length') headers[k] = v;
+    if (body) headers['content-length'] = String(body.length);
+    else if (req.headers['content-length'] !== undefined) headers['content-length'] = req.headers['content-length'];
+    else if (req.headers['transfer-encoding'] !== undefined) headers['transfer-encoding'] = 'chunked';
+
+    let status = 0;
+    let reader: UsageReader | null = null;
+    let finished = false;
+    let settle!: () => void;
+    const settled = new Promise<void>((r) => {
+      settle = r;
+    });
+    if (d.metered) run.pending.add(settled);
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      if (!d.metered) return settle();
+      const reading = reader ? reader.finish() : null;
+      const rec = usageRecordOf({ runId: bound.runId, stepId: bound.stepId, seq }, status, reading, rule.mode);
+      let fine = true;
+      if (asked !== null) {
+        try {
+          fine = bound.route.checkAnswer(asked, rec) === true;
+        } catch {
+          fine = false;
+        }
+      }
+      const out: UsageRecord = fine ? rec : { ...rec, drift: true };
+      void bound.meter.record(out).finally(() => {
+        run.pending.delete(settled);
+        settle();
+      });
+    };
+
+    const raw = this.dial(address, 443);
+    run.sockets.add(raw);
+    raw.on('close', () => run.sockets.delete(raw));
+    const sock: Duplex =
+      this.opts.upstreamTls === false
+        ? raw
+        : tls.connect({ socket: raw, servername: host, ...(this.opts.upstreamCa ? { ca: this.opts.upstreamCa } : {}) });
+    const up = http.request({
+      createConnection: () => sock,
+      method,
+      path: rawPath,
+      headers: { ...headers, host, connection: 'close' },
+    });
+    up.on('response', (ures) => {
+      status = ures.statusCode ?? 0;
+      if (rule.mode === 'usage' && d.metered) reader = guardedReader(() => bound.route.usageReader(ures.headers['content-type']));
+      this.record(run, { listener, authority, method, code: status, action: 'allow', class: 'model' }, host, 443);
+      const out: Record<string, string | string[]> = {};
+      for (const [k, v] of Object.entries(ures.headers)) if (v !== undefined && !HOP_BY_HOP.has(k)) out[k] = v;
+      res.writeHead(status || 502, out);
+      ures.on('data', (c: Buffer) => {
+        reader?.push(c);
+        res.write(c);
+      });
+      ures.on('end', () => {
+        res.end();
+        finish();
+      });
+      ures.on('error', () => {
+        res.destroy();
+        finish();
+      });
+      ures.on('close', () => {
+        if (!ures.complete) res.destroy();
+        finish();
+      });
+    });
+    up.on('error', () => {
+      if (!res.headersSent) {
+        this.record(run, { listener, authority, method, code: 502, action: 'error', class: 'model' }, host, 443);
+        res.writeHead(502, { 'content-type': 'text/plain', connection: 'close' }).end('upstream failed\n');
+      } else res.destroy();
+      finish();
+    });
+    // The client cut the call: stop the upstream call and record what was read (incomplete).
+    res.on('close', () => {
+      if (!finished) {
+        up.destroy();
+        finish();
+      }
+    });
+    if (body) up.end(body);
+    else req.pipe(up);
+  }
 }
 
 /**
@@ -493,4 +702,36 @@ export function normalisePath(raw: string): string | null {
   const merged = p.replace(/\/{2,}/g, '/');
   if (merged.split('/').some((s) => s === '.' || s === '..')) return null;
   return merged + query;
+}
+
+/**
+ * `Proxy.start`'s model checks (plan-v0.7 §5): a rule and a binding go together (`model-unbound`);
+ * never beside a seat listener (`model-with-seat`, inv-64); the rule's secret is usable
+ * (`missing-secret`, naming no secret); the binding names the step and a key route.
+ */
+function modelStartProblems(
+  plan: EgressPlan,
+  secrets: Record<string, string>,
+  model: ModelBinding | undefined,
+  usable: (s: unknown) => boolean,
+): Refusal[] {
+  const out: Refusal[] = [];
+  if (plan.model && plan.seat)
+    out.push({ rule: EGRESS_PLAN_RULES.modelWithSeat, message: 'a model rule and a seat listener never share a run' });
+  if (Boolean(plan.model) !== Boolean(model))
+    out.push({ rule: EGRESS_PLAN_RULES.modelUnbound, message: 'a model rule and its binding go together' });
+  if (plan.model && !usable(secrets[plan.model.secretRef]))
+    out.push({ rule: EGRESS_PLAN_RULES.missingSecret, message: 'model: no usable secret for its secretRef' });
+  if (plan.model && model) {
+    const ok =
+      typeof model.stepId === 'string' &&
+      model.stepId.length > 0 &&
+      model.stepId.length <= 128 &&
+      (model.runId === null || (typeof model.runId === 'string' && model.runId.length > 0 && model.runId.length <= 128)) &&
+      model.route?.countsSpend === true &&
+      typeof model.meter?.admit === 'function' &&
+      typeof model.meter?.record === 'function';
+    if (!ok) out.push({ rule: EGRESS_PLAN_RULES.modelUnbound, message: 'model: the binding is not a step, a key route and a meter' });
+  }
+  return out;
 }
