@@ -4,7 +4,7 @@
 // no secrets on `factory/**`, a read-only token, no self-hosted runner, no environment on pull
 // request runs). Never from the step's report: an agent cannot report a gate as present. Files are
 // data: YAML is parsed, never run. Anything unreadable or not understood fails its check.
-import type { Repo } from '@asf/api';
+import type { AppReviews, Repo } from '@asf/api';
 import type { Forge } from '@asf/seams';
 import { parse } from 'yaml';
 import { runCiCheck } from '../gates/ci-check.js';
@@ -115,12 +115,30 @@ export function contractCheckRequired(requiredChecks: readonly string[] | null):
   return requiredChecks.some((c) => CONTRACT_CHECK_RE.test(c));
 }
 
+/**
+ * Decision 75: the repo's review mark as onboarding records it: `optional` when the default
+ * branch's rules read and require no approval or no code owner's review (the client relaxed them),
+ * else `required` (unreadable included: the default, fail closed). The person who merges the
+ * control pull request confirms it.
+ */
+export async function readReviewsMark(forge: Pick<Forge, 'defaultBranch' | 'branchRules'>, repo: Repo): Promise<AppReviews> {
+  try {
+    const branch = await forge.defaultBranch(repo);
+    const rules = await forge.branchRules(repo, branch.name);
+    return rules.approvals >= 1 && rules.codeOwnerReview === true ? 'required' : 'optional';
+  } catch {
+    return 'required';
+  }
+}
+
 export interface RepoFactsDeps {
   forge: Forge;
   /** The owner the CI credential check holds the installation and `CODEOWNERS` to (v0.1 §11). */
   owner: { login: string; id: number };
   /** v0.8 (correctness review 1): the linked account (`account.ts`); absent, the owner's own. */
   account?: { login: string; id: number | null };
+  /** Decision 75: the mark the CI credential check reads (absent: `required`). */
+  reviews?: AppReviews;
 }
 
 /**
@@ -143,6 +161,7 @@ export async function readRepoFacts(deps: RepoFactsDeps, repo: Repo, commit: str
       repo,
       owner: deps.owner,
       ...(deps.account ? { account: deps.account } : {}),
+      ...(deps.reviews ? { reviews: deps.reviews } : {}),
     });
     ciCredentialCheck = run.head !== null && run.failures.length === 0;
   } catch {

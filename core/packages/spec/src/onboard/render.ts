@@ -366,7 +366,7 @@ export function renderOnboarding(input: OnboardingRender): OnboardingResult {
   if (
     !app ||
     !isDeepStrictEqual(granted, [...LEVEL_TRIGGERS[i.level]]) ||
-    (app.reviews === 'optional') !== reviewsOptional ||
+    (report2.config?.policy.apps[i.app]?.reviews === 'optional') !== reviewsOptional ||
     !addsExactlyOneApp(factoryBefore, factoryAfter, i.app) ||
     !addsExactlyOneApp(policyBefore, policyAfter, i.app)
   ) {

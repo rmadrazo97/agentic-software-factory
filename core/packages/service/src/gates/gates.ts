@@ -4,7 +4,7 @@
 // runs, so the context may be completed after the call.
 
 import { createHash } from 'node:crypto';
-import { AppNameSchema, type Repo } from '@asf/api';
+import { AppNameSchema, type AppReviews, type EffectiveConfig, type Repo } from '@asf/api';
 import { git } from '@asf/seams';
 import { linkedAccount } from '../account.js';
 import type { CiCheckResult, Gates, ServiceContext } from '../context.js';
@@ -54,9 +54,11 @@ export function createGates(deps: GatesDeps): Gates {
       const repo = listed ?? onboardRepo;
       if (!repo) return closed('unknown-app', '.factory/factory.yaml', 'add the app under spec.apps');
       const target = { repo };
+      // Decision 75: the applied Policy's mark for this app (an onboarding app has none yet).
+      const reviews = reviewsOf(config, app);
       const tree = await readProtectedTree(deps.forge, target.repo);
       const now = deps.clock.now();
-      const key = tree ? await ciCheckKey(tree.gitDir, tree.head, tree.treeSha) : null;
+      const key = tree ? await ciCheckKey(tree.gitDir, tree.head, tree.treeSha, reviews) : null;
       if (tree && key) {
         const cached = await deps.store.getAppCheck(app, CI_CHECK_NAME, key).catch(() => null);
         const ttl = cached?.result === 'pass' ? CI_CHECK_TTL_MS.pass : CI_CHECK_TTL_MS.fail;
@@ -65,7 +67,13 @@ export function createGates(deps: GatesDeps): Gates {
         }
       }
       const run = await runCiCheck(
-        { forge: deps.forge, repo: target.repo, owner: deps.config.owner, account: linkedAccount(deps.config) },
+        {
+          forge: deps.forge,
+          repo: target.repo,
+          owner: deps.config.owner,
+          account: linkedAccount(deps.config),
+          reviews,
+        },
         tree,
       );
       const passed = run.treeSha !== null && run.failures.length === 0;
@@ -90,13 +98,28 @@ export function createGates(deps: GatesDeps): Gates {
   };
 }
 
+/** Decision 75: the app's `reviews` mark in `config`'s Policy; anything but `optional` is `required`. */
+export function reviewsOf(config: Pick<EffectiveConfig, 'policy'>, app: string): AppReviews {
+  return Object.hasOwn(config.policy.apps, app) && config.policy.apps[app]?.reviews === 'optional'
+    ? 'optional'
+    : 'required';
+}
+
 /**
  * The cache key of a check result (m5): the `.github` tree plus the blob of every CODEOWNERS path
  * outside it that GitHub reads (`CODEOWNERS`, `docs/CODEOWNERS`), so a change to any file rule 2
  * reads is a new key and is checked at once. Null when the head cannot be read (no caching).
+ * Decision 75: a repo marked review-optional is checked under other rules, so the mark is part of
+ * the key (a `required` key is v0.7's, unchanged): a changed mark is checked at once.
  */
-export async function ciCheckKey(gitDir: string, head: string, treeSha: string): Promise<string | null> {
+export async function ciCheckKey(
+  gitDir: string,
+  head: string,
+  treeSha: string,
+  reviews: AppReviews = 'required',
+): Promise<string | null> {
   const parts = ['ci-check-key-v1', treeSha];
+  if (reviews === 'optional') parts.push('reviews-optional');
   try {
     for (const path of CODEOWNERS_PATHS) {
       if (path.startsWith('.github/')) continue;

@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
+  type AppReviews,
   controlBranch,
   type EffectiveConfig,
   type FACTORY_FILES,
@@ -48,7 +49,7 @@ import { onboardGateGaps } from './gaps.js';
 import { readHistory } from './history.js';
 import { ackState, type HistoryScan, scanHistory } from './history-secrets.js';
 import { type Assessment, assessLevel, triggersKept } from './levels.js';
-import { type RepoFactsDeps, readRepoFacts } from './repo-facts.js';
+import { type RepoFactsDeps, readRepoFacts, readReviewsMark } from './repo-facts.js';
 import { checkReport, hasHiddenText } from './report.js';
 import { type CommitScan, scanCommit } from './secrets.js';
 
@@ -175,10 +176,12 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
       if (!config) throw refuse('unreadable', runId);
       if (Object.hasOwn(config.apps, run.app)) throw refuse('app-exists', runId);
 
+      // Decision 75: the repo's review mark as the service reads it (recorded in the pull request).
+      const reviews = await readReviewsMark(deps.forge, repo);
       // v0.8: the history gate, the service's level and step 3's aggregates.
       let v08: V08Facts | null = null;
       if (deps.v08) {
-        v08 = await v08Facts(deps, deps.v08, { run, itemId: item.id, repo, report, config }, refuse);
+        v08 = await v08Facts(deps, deps.v08, { run, itemId: item.id, repo, report, config, reviews }, refuse);
       }
       const level: OnboardLevelV08 = v08 ? v08.assessment.level : report.level;
 
@@ -206,6 +209,7 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
         report,
         key: item.key,
         serviceGaps,
+        ...(reviews === 'optional' ? { reviews } : {}),
       });
       if (!rendered.ok) {
         deps.log?.warn('onboard.render_problems', { runId, problems: rendered.problems.length });
@@ -217,6 +221,8 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
       if (!autoMergeKept(localPolicy, rendered3[LOCAL_POLICY] ?? '', run.app)) throw refuse('render', runId);
       // v0.8 (inv-77): the app gets exactly its level's triggers; no other app's entry moves.
       if (!triggersKept(localPolicy, rendered3[LOCAL_POLICY] ?? '', run.app, level)) throw refuse('render', runId);
+      // Decision 75: the app's `reviews` is exactly what the service read; no other app's moves.
+      if (!reviewsKept(rendered3[LOCAL_POLICY] ?? '', run.app, reviews)) throw refuse('render', runId);
       const reportText = rendered3[onboardingReportPath(run.app)] ?? '';
       if (hasHiddenText(reportText)) throw refuse('hidden-text', runId);
       let files: Record<string, string> = rendered3;
@@ -274,6 +280,7 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
             report,
             paths: Object.keys(files),
             serviceGaps,
+            reviews,
             ...(v08
               ? {
                   v08: {
@@ -316,7 +323,7 @@ interface V08Facts {
 async function v08Facts(
   deps: ControlPublisherDeps,
   v: OnboardV08Deps,
-  i: { run: Run; itemId: string; repo: Repo; report: OnboardReport; config: EffectiveConfig },
+  i: { run: Run; itemId: string; repo: Repo; report: OnboardReport; config: EffectiveConfig; reviews: AppReviews },
   refuse: (c: OnboardRefusal, runId: string) => OnboardRefused,
 ): Promise<V08Facts> {
   const runId = i.run.id;
@@ -358,8 +365,9 @@ async function v08Facts(
   } catch {
     throw refuse('unreadable', runId);
   }
+  // Decision 75: the CI credential check under the mark this pull request records.
   const facts = await readRepoFacts(
-    { forge: v.forge, owner: v.owner, ...(v.account ? { account: v.account } : {}) },
+    { forge: v.forge, owner: v.owner, ...(v.account ? { account: v.account } : {}), reviews: i.reviews },
     i.repo,
     i.run.appCommit,
   );
@@ -425,6 +433,24 @@ export function autoMergeKept(base: Buffer | string, rendered: string, app: stri
   if (!before.ok || !after.ok || !isDeepStrictEqual(before.value, after.value)) return false;
   const apps = isRecord(after.value) ? after.value.apps : undefined;
   return !(Array.isArray(apps) && apps.includes(app));
+}
+
+/**
+ * Decision 75 (defence in depth over `renderOnboarding`): the rendered local Policy's entry for the
+ * new app has `reviews: optional` exactly when the service read the repo as review-optional, and
+ * no `reviews` otherwise. Unparsable YAML is refused.
+ */
+export function reviewsKept(rendered: string, app: string, reviews: AppReviews): boolean {
+  try {
+    const doc: unknown = parse(rendered);
+    const spec = isRecord(doc) ? doc.spec : undefined;
+    const apps = isRecord(spec) ? spec.apps : undefined;
+    const entry = isRecord(apps) ? apps[app] : undefined;
+    if (!isRecord(entry)) return false;
+    return reviews === 'optional' ? entry.reviews === 'optional' : !Object.hasOwn(entry, 'reviews');
+  } catch {
+    return false;
+  }
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -544,6 +570,8 @@ export function prBody(i: {
   serviceGaps?: readonly OnboardGapCode[];
   /** v0.8: the service's level, the history scan's state and step 3's counts. */
   v08?: Pick<V08Facts, 'assessment' | 'history' | 'scan' | 'licenceCheck'>;
+  /** Decision 75: the repo's review mark the service read; absent or `required`: no line. */
+  reviews?: AppReviews;
 }): string {
   const r = i.report;
   const level: OnboardLevelV08 = i.v08 ? i.v08.assessment.level : r.level;
@@ -560,6 +588,11 @@ export function prBody(i: {
     ...(i.serviceGaps === undefined
       ? []
       : [`- Gate gaps the service found itself: ${i.serviceGaps.length === 0 ? 'none' : i.serviceGaps.join(', ')}`]),
+    ...(i.reviews === 'optional'
+      ? [
+          '- Required reviews: off on this repository, so the Policy marks it `reviews: optional` (decision 75): low-risk auto-merge may merge there with no approval once switched on. Delete that line to keep reviews required.',
+        ]
+      : []),
     `- Files: ${[...i.paths]
       .sort()
       .map((p) => `\`${p}\``)
