@@ -46,9 +46,11 @@ describe.skipIf(!URL_ || !haveBins)('inv-82 on real pg_dump, pg_restore and age'
     u.pathname = `/${DB}`;
     return u.toString();
   };
-  const client = keypair();
+  // Made in beforeAll, never at collection: a skipped suite still runs its describe body.
+  let client: { identity: string; recipient: string };
 
   beforeAll(() => {
+    client = keypair();
     psql(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
     psql(`CREATE DATABASE ${DB}`);
     psql(

@@ -280,7 +280,7 @@ export class EnvoyRunner implements ProxySeam {
     // Never the seat port, even while no seat listener holds it: the sandbox reaches only its own
     // (inv-48); never a port in quarantine (review M1).
     const sandboxPort = await this.claimSandboxPort(host);
-    const seatPort = plan.seat ? this.opts.seatPort || (await this.freePortOf(host)) : null;
+    const seatPort = plan.seat ? this.opts.seatPort || (await this.seatPortBeside(host, sandboxPort)) : null;
 
     // The per-sandbox CA, only when a read host needs TLS ended.
     const readHosts = [...new Set([...plan.sandbox.mirrors, ...plan.sandbox.inject.map((r) => r.host)])];
@@ -404,6 +404,19 @@ export class EnvoyRunner implements ProxySeam {
 
   private freePortOf(host: string): Promise<number> {
     return (this.opts.freePort ?? freePort)(host);
+  }
+
+  /**
+   * A free port for the seat listener that is never the sandbox port just claimed: neither is bound
+   * yet, so the OS may hand out the same free port twice (seen on CI as "the seat and sandbox
+   * listeners share an address and port").
+   */
+  private async seatPortBeside(host: string, sandboxPort: number): Promise<number> {
+    for (let i = 0; i < PORT_TRIES; i += 1) {
+      const port = await this.freePortOf(host);
+      if (port !== sandboxPort) return port;
+    }
+    throw new EnvoyRunnerError('start-failed', 'no free seat port apart from the sandbox port');
   }
 
   /**
