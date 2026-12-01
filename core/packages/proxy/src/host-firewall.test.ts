@@ -172,8 +172,8 @@ process.stdout.write(JSON.stringify(out));
 });
 
 describe('probeHostFirewall', () => {
-  it('is not ok when the probe cannot run as the user', async () => {
-    if (process.getuid?.() === 0) return; // root can always switch; covered in the namespace test
+  // As root the probe can always switch user: the namespace test covers both verdicts there.
+  it.skipIf(process.getuid?.() === 0)('is not ok when the probe cannot run as the user', async () => {
     expect(await probeHostFirewall({ uid: 65534, gid: 65534 })).toMatchObject({ ok: false });
   });
 });

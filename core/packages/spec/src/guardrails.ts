@@ -22,7 +22,7 @@
 import type { PolicySpec, SpecProblem } from '@asf/api';
 import type { CombinedPolicy } from './combine.js';
 import { policiesInForce, toCombined, treePolicy } from './combine.js';
-import type { Factory } from './generated/factory.js';
+import type { Factory, Sandbox } from './generated/factory.js';
 import type { ModelMap } from './generated/models.js';
 import type { Policy } from './generated/policy.js';
 import { problem, quote } from './problems.js';
@@ -120,7 +120,7 @@ function ceilingProblems(
 function sandboxProblems(
   f: ManifestFile,
   name: string,
-  sandbox: Factory['spec']['runners'][string]['sandbox'],
+  sandbox: Sandbox | undefined,
   combined: CombinedPolicy,
   setBy: SetBy,
 ): SpecProblem[] {

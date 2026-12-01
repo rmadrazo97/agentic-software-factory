@@ -20,7 +20,7 @@
 #                                  run-user process
 #   kill  <run> <step>             kill every run-user process, remove the step folder (and the
 #                                  run token in `harness/` with it), reset the home. Idempotent; a
-#                                  no-op while another step is the live one
+#                                  no-op for a step that does not exist
 #   list  [<run>]                  "<run> <step>" per step folder
 #
 # exec reads a header from stdin before the child's stdin, NUL-terminated fields:
@@ -592,14 +592,9 @@ cmd_kill() {
   local run=$1 step=$2 d sid=''
   d=$(step_dir "$run" "$step")
   KILL_DIR=$d
-  if ! step_exists "$run" "$step"; then
-    # Another step is the live one: this kill has nothing of its own to end.
-    [ -z "$(steps)" ] || return 0
-    [ "$MODE" = root ] || return 0
-    kill_all || die "$E_KILL" "a run-user process survived the kill"
-    clean_run_user
-    return 0
-  fi
+  # A step that is not there (already killed, never started, or another step is the live one)
+  # has nothing of its own to end; a leftover of the run user is `start`'s to refuse and end.
+  step_exists "$run" "$step" || return 0
   if [ "$MODE" = user ] && [ -f "$d/.asf-sid" ]; then read -r sid <"$d/.asf-sid" || sid=''; fi
   [[ $sid =~ ^[0-9]+$ ]] || sid=''
   kill_all "$sid" "$d" || die "$E_KILL" "a run-user process survived the kill"

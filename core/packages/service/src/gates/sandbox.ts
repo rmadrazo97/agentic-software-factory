@@ -123,9 +123,10 @@ export type SandboxGateResult =
       check: SandboxGateCheck;
       rules: string[];
       /**
-       * True when only a new adapter can change the answer (what it delivers): the run fails now.
-       * False for configuration (a Runner, a ceiling, the deployment), which a commit can fix:
-       * the run stays queued.
+       * True when what this deployment's adapter delivers is below what the run needs, or its
+       * network is not closed: that does not change while the run waits, so the run fails now
+       * (decision 18). False for a configuration problem alone (a Runner over its ceiling, no
+       * adapter or proxy configured), which a commit or a restart fixes: the run stays queued.
        */
       fatal: boolean;
       refusals: GateRefusal[];
@@ -180,7 +181,7 @@ const CHECK_ORDER: readonly SandboxGateCheck[] = [
   'limits-over-ceiling',
   'proxy-refused',
 ];
-/** Rules no configuration commit can fix: what the adapter delivers. */
+/** Rules about what the running adapter delivers (see `fatal`). */
 const FATAL_RULES: ReadonlySet<string> = new Set([
   G.deliveredBelowRunner,
   G.deliveredBelowCeiling,

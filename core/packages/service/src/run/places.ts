@@ -1,0 +1,115 @@
+// Where a v0.6 step runs (plan-v0.6 §3.1, §3.4, §3.5): the run's proxy, the microVM and the
+// harness host. One step holds one of each; this file is how they end, in the order the plan
+// gives, and the refusals a step start can now meet.
+//
+// Normal end: the harness is killed, the sandbox destroyed, the denials collected, the proxy
+// stopped (a sandbox never outlives its proxy, runtime 1, inv-47). Kill switch: the proxy first,
+// then the harness host, then the sandbox (runtime). Proxy loss: the proxy is gone already; the
+// harness and the sandbox go at once.
+import type { Containment, RunReason, StartCheck, StepKind } from '@asf/api';
+import type { HarnessHost, ProxyHandle, SandboxHandle } from '@asf/seams';
+import { type ServiceContext, StartRefused } from '../context.js';
+
+/** The harness of a live step: its host and the IDs it was started under. */
+export interface LiveHarness {
+  host: HarnessHost;
+  runId: string;
+  stepId: string;
+}
+
+/** What a live step holds; each part is null until it exists and after it is gone. */
+export interface StepPlaces {
+  proxy: ProxyHandle | null;
+  harness: LiveHarness | null;
+  handle: SandboxHandle | null;
+}
+
+/**
+ * Candidate A's tool binding (plan-v0.6 §3.4; `@asf/seat-box`'s `createSeatBox(...).startStep`,
+ * passed by wiring): the step's run token is refused in anything sent to the microVM, and its hash
+ * is bound to the step's microVM handle, kind and environment for the four `factory` tools. `end`
+ * undoes both; the executor calls it when the step ends, before `HarnessHost.kill`.
+ */
+export interface SeatStepTools {
+  startStep(i: { runToken: string; handle: SandboxHandle; kind: StepKind; env: Record<string, string> }): {
+    end: () => void;
+  };
+}
+
+/** How each harness host contains the run (`runs.containment`). */
+export const CONTAINMENT_OF: Readonly<Record<HarnessHost['name'], Containment>> = {
+  'seat-box': 'candidate-a',
+  sandbox: 'in-sandbox',
+};
+
+/**
+ * A v0.6 start check failed (isolation floor, egress gate, proxy, sandbox create). `startCheck`
+ * is the `run.start_refused` check and `reason` the run's fail reason. The base class's `check`
+ * stays `sandbox-refused` until `StartRefused.check` takes the v0.6 checks (request V6-9), so
+ * callers that read only the base class (triage, the review steps) fail with `sandbox`.
+ */
+export class SandboxStartRefused extends StartRefused {
+  constructor(
+    readonly startCheck: Extract<StartCheck, 'sandbox-refused' | 'isolation-floor' | 'egress-open-private' | 'proxy-refused'>,
+    rules: string[],
+    readonly reason: RunReason,
+  ) {
+    super('sandbox-refused', rules);
+  }
+}
+
+/**
+ * A run-less step (triage, a session review) lost its proxy mid-step: its harness and sandbox are
+ * gone and it has no result. A run's step does not throw this: the executor requeues the run.
+ */
+export class ProxyLost extends Error {
+  override readonly name = 'ProxyLost';
+  constructor() {
+    super('the step lost its proxy');
+  }
+}
+
+type PlacesCtx = Pick<ServiceContext, 'sandbox' | 'proxy' | 'log'>;
+
+/**
+ * The kill switch's order (runtime): stop the proxy, kill the harness, destroy the sandbox. Each
+ * part is tried even when an earlier one failed; failures are logged with IDs only. The parts are
+ * cleared on `p` as they go, so a second caller does nothing twice.
+ */
+export async function killPlaces(c: PlacesCtx, p: StepPlaces): Promise<void> {
+  const proxy = p.proxy;
+  p.proxy = null;
+  if (proxy) await stopProxy(c, proxy);
+  await killHarness(c, p);
+  await destroySandbox(c, p);
+}
+
+export async function killHarness(c: Pick<PlacesCtx, 'log'>, p: StepPlaces): Promise<void> {
+  const h = p.harness;
+  if (!h) return;
+  try {
+    await h.host.kill(h.runId, h.stepId);
+  } catch {
+    c.log.error('run.harness_kill_failed', { runId: h.runId, stepId: h.stepId });
+  }
+}
+
+export async function destroySandbox(c: Pick<PlacesCtx, 'sandbox' | 'log'>, p: StepPlaces): Promise<void> {
+  const h = p.handle;
+  if (!h) return;
+  p.handle = null;
+  try {
+    await c.sandbox.destroy(h);
+  } catch {
+    // `create` refuses the next step if a process survived (invariant 7); never hide it.
+    c.log.error('run.destroy_failed', { runId: h.runId, stepId: h.stepId });
+  }
+}
+
+export async function stopProxy(c: Pick<PlacesCtx, 'proxy' | 'log'>, h: ProxyHandle): Promise<void> {
+  try {
+    await c.proxy.stop(h);
+  } catch {
+    c.log.error('run.proxy_stop_failed', { runId: h.runId });
+  }
+}
