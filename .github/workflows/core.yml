@@ -113,6 +113,10 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Tests
         run: pnpm test
+      # v0.8 (request ahead-v08-kit 1): node:test, no workspace; with CI=true a missing
+      # @asf/release build or actionlint fails, never skips.
+      - name: Kit (packs/kit) tests, promote.sh included
+        run: node --test '../packs/kit/test/*.test.mjs'
 
   sshd:
     name: Runner and VM contract through sshd (root)
