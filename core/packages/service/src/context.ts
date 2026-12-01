@@ -16,9 +16,17 @@
 //   Reviewer ................................................. V2-5 (review/)
 //   overlayProtected in the checkout; run-less verify steps .. V2-7 (run/, publish/ checkout tar)
 //   wiring the three into ServiceContext ..................... V2-9 (main.ts, wiring.ts)
+//
+// v0.3 (plan-v0.3 §5), wave B:
+//   PackSource, Recovery (and the `recovery` module) ......... V3-13 (packs/, recovery/)
+//   Parked; the step sequence per route; writeScope, kitFiles  V3-10 (run/)
+//   ControlPublisher, Programs, the `onboard` module ......... V3-14 (onboard/, program/)
+//   `answer`, accept from a waiting run ...................... V3-9 (intake/)
+//   ActionInvoker, OAuth config, wiring the six .............. V3-15 (main.ts, wiring.ts, config.ts)
 import type { Readable } from 'node:stream';
 import {
   type ActionInput,
+  type ActionInvoker,
   type ActionOutput,
   type Actor,
   type CorePack,
@@ -27,7 +35,11 @@ import {
   FORBIDDEN_PATHS,
   type HandoverCheck,
   type HttpActionName,
+  type LockedPack,
   type Mask,
+  type McpAuthMode,
+  type OnboardReport,
+  type PackRefusal,
   type PublishCheck,
   type Repo,
   type RunReason,
@@ -35,6 +47,7 @@ import {
   type SessionInput,
   type SpecApi,
   type SpecProblem,
+  type SpecQuestion,
   type StepInput,
   type StepInputSource,
   type StepKind,
@@ -43,6 +56,8 @@ import {
   type TierReason,
 } from '@asf/api';
 import type { Clock, Forge, Harness, HarnessResult, ModelRoute, Pr, Sandbox, Telemetry } from '@asf/seams';
+
+export type { ActionInvoker } from '@asf/api';
 
 // ---- configuration ----
 
@@ -85,6 +100,24 @@ export interface ServiceConfig {
    */
   sessionPollSeconds?: number;
   environment: 'production' | 'pilot' | 'local';
+  /**
+   * v0.3 §3.6: the MCP door's authorization server, named in its protected-resource metadata
+   * (ring 0: GitHub, `https://github.com/login/oauth`, with the App's client ID). Absent
+   * (`poc-setup.sh --no-oauth`): OAuth is off and the door refuses every non-run bearer.
+   */
+  oauth?: { issuer: string; clientId: string; mode?: McpAuthMode };
+  /**
+   * v0.3 §3.5: the pack cache folder (files keyed by content hash, rebuilt from the forge).
+   * Default `~/.cache/asf/packs`. Holds no secret.
+   */
+  packCacheDir?: string;
+  /**
+   * Spike S3 (plan-v0.3 §12) has not been run; each answer is configurable here and defaults to
+   * the safer outcome. `settingsMayLoadMidRun` (S3-1, default `S3_SETTINGS_MAY_LOAD_MID_RUN`,
+   * true): publish byte-compares `.claude/**` after every step. `mcpAuthMode` (S3-2, default
+   * `S3_DEFAULT_MCP_AUTH_MODE`, `direct`): set `proxy` only after S3-2 failed.
+   */
+  spikeS3?: { settingsMayLoadMidRun?: boolean; mcpAuthMode?: McpAuthMode };
 }
 
 /** The applied `.factory/` (WP-10 `apply.ts`). Every reader fails closed on `null`. */
@@ -103,9 +136,13 @@ export interface AppliedConfig {
 
 // ---- HTTP ----
 
-/** Who called an action. v0.1: always the owner, through the door named in `x-asf-door`. */
+/**
+ * Who called an action. v0.1: always the owner, through the door whose API token matched.
+ * v0.3: also `mcp`, an owner OAuth session the MCP door verified, calling through
+ * `ActionInvoker` (never `accept`: the invoker refuses it for every door but `cli`).
+ */
 export interface Caller {
-  door: Exclude<DoorKind, 'mcp'>;
+  door: DoorKind;
   owner: { login: string; id: number };
   /** `owner:<id>@<door>`, for the run log. */
   actor: Actor;
@@ -140,10 +177,20 @@ export const ACTION_OWNERS = {
   resume: 'run',
   retry: 'run',
   config: 'core',
+  // v0.3: `answer` is V3-9's (intake), `getStepInput` over HTTP (`factory brief`) is V3-10's
+  // (run, beside `step-inputs.ts`), `onboard` is V3-14's `onboard` module.
+  answer: 'intake',
+  getStepInput: 'run',
+  onboard: 'onboard',
 } as const satisfies Record<HttpActionName, ModuleName>;
 
-/** v0.2: `session` is V2-4's module (the session-review tick); V2-9 places it in `MODULE_ORDER`. */
-export type ModuleName = 'core' | 'intake' | 'run' | 'publish' | 'review' | 'session';
+/**
+ * v0.2: `session` is V2-4's module (the session-review tick); V2-9 places it in `MODULE_ORDER`.
+ * v0.3: `recovery` is V3-13's (`Recovery.sweep` at start-up and on each tick, before `run`
+ * claims); `onboard` is V3-14's (the `onboard` action; both pull requests merged → `done`).
+ * V3-15 places both in `MODULE_ORDER`.
+ */
+export type ModuleName = 'core' | 'intake' | 'run' | 'publish' | 'review' | 'session' | 'recovery' | 'onboard';
 
 /** A service module (WP-10..14 each export one). `tick` runs from the loop, one at a time, never concurrently with itself. */
 export interface Module {
@@ -183,6 +230,19 @@ export interface RunStepRequest {
   checkout?: { repo: Repo; commit: string; overlayProtected?: readonly string[] };
   /** Wall-clock budget for this step: what is left of `timeoutMinutes` for the run. */
   budgetMs: number;
+  /**
+   * v0.3 §3.4 step 3: fixed pack files (the `onboard` scripts, `CorePack.onboardScripts`) written
+   * into the step's harness folder (`STEP_DIRS.harness`) under `pathRel` before exec: beside the
+   * worktree, never in it, never exported. The agent reaches them at `HARNESS_DIR_FROM_CWD/<pathRel>`
+   * (`OnboardInput.scriptsDir`). `pathRel` must not collide with the harness's own files.
+   */
+  kitFiles?: readonly { pathRel: string; content: string; mode: number }[];
+  /**
+   * v0.3 §3.1 step 5, §3.4 step 3: the step's write scope (`STEP_WRITE_SCOPE[kind]`, possibly
+   * narrowed, e.g. to the run's `specDir(key)`), passed on to publish: any changed path outside it
+   * refuses `forbidden-path`. Absent: no scope beyond the forbidden paths (build, fix).
+   */
+  writeScope?: readonly string[];
 }
 
 export interface RunStepResult {
@@ -478,10 +538,22 @@ export interface ReviewHeadResult {
   reason?: NotReviewedReason;
 }
 
-/** A v0.2 service part that is not wired yet. Every call fails, so a caller fails closed. */
+/** The service parts that may be placeholders until their wave wires them. */
+export type WirablePart =
+  | 'sessionLane'
+  | 'handover'
+  | 'reviewer'
+  | 'packSource'
+  | 'recovery'
+  | 'parked'
+  | 'controlPublisher'
+  | 'programs'
+  | 'invoker';
+
+/** A service part that is not wired yet. Every call fails, so a caller fails closed. */
 export class NotWired extends Error {
   override readonly name = 'NotWired';
-  constructor(readonly part: 'sessionLane' | 'handover' | 'reviewer') {
+  constructor(readonly part: WirablePart) {
     super(`${part} is not wired`);
   }
 }
@@ -496,6 +568,91 @@ export function notWiredSessionParts(): Pick<ServiceContext, 'sessionLane' | 'ha
     sessionLane: { snapshot: () => Promise.reject(new NotWired('sessionLane')) },
     handover: { resolveStart: () => Promise.reject(new NotWired('handover')) },
     reviewer: { reviewHead: () => Promise.reject(new NotWired('reviewer')) },
+  };
+}
+
+// ---- v0.3: packs, recovery, parked runs, onboarding, Program, the invoker (plan-v0.3 §5) ----
+
+/**
+ * The pack was not applied (§3.5, invariant 24). The caller logs `pack.refused { check }`, keeps
+ * the last valid version and caches nothing. `check`: `not-allowed` (URL fails `packs.allow`),
+ * `fetch` (the locked commit could not be fetched), `hash` (the tree hash differs from the lock),
+ * `invalid` (`loadPack` refused the files).
+ */
+export class PackRefused extends Error {
+  override readonly name = 'PackRefused';
+  constructor(readonly check: PackRefusal) {
+    super(`pack refused: ${check}`);
+  }
+}
+
+/**
+ * V3-13 (`packs/`). Fetches the locked pack with `Forge.mirror` at `l.commit` (never a moving
+ * ref), hashes its tree (`SpecApi.treeHash`), compares with `l.contentHash`, loads it with
+ * `loadPack` (files only: nothing from the tree is imported, built or executed) and caches it by
+ * hash. Throws `PackRefused`. A run reads the pack of its own `factory_commit`'s lock.
+ */
+export interface PackSource {
+  load(l: LockedPack): Promise<CorePack>;
+}
+
+/**
+ * V3-13 (`recovery/`): the only restart handling (§3.3). At start-up and on each tick, for every
+ * `running` run with no step live in this process: end the stale step `killed` and `destroy`
+ * every sandbox `Sandbox.list(runId)` returns; requeue (`store.requeueRun`) when `attempts <
+ * MAX_ATTEMPTS` and the forge branch head equals `head_sha` (or neither exists), else fail it
+ * `interrupted` (a moved branch fails closed). A run-less `verify` step found `running` is failed
+ * as in v0.2. An unreadable head or store means no requeue (invariant 16).
+ */
+export interface Recovery {
+  sweep(): Promise<{ requeued: number; failed: number }>;
+}
+
+/**
+ * V3-10 (`run/`): parks a run whose `spec` step returned questions (§3.1 step 2): masks them,
+ * stores them (`store.parkRun` with `answer`, expiring after `ANSWER_WAIT_EXPIRY_DAYS`); the
+ * sandbox is already gone (a step is one sandbox lifetime). Refuses a second round: the caller
+ * fails the run `harness` instead of calling this twice.
+ */
+export interface Parked {
+  park(runId: string, stepId: string, q: SpecQuestion[]): Promise<void>;
+}
+
+/**
+ * V3-14 (`onboard/`): writes the control-repo pull request of an onboarding run (§3.4 step 4) on
+ * `controlBranch(key, runId)`, from `SpecApi.renderOnboarding` (validated fields only: the agent
+ * writes nothing under `.factory/`), opened before the app-repo pull request. Never merges.
+ * Stores the number in `runs.control_pr_number`. Refuses (throws) with a secret finding.
+ */
+export interface ControlPublisher {
+  publishOnboarding(runId: string, r: OnboardReport): Promise<{ pr: Pr }>;
+}
+
+/**
+ * V3-14 (`program/`): on the merge of a Program run's pull request (§3.2), one child item per spec
+ * (`store.createChildItems`: `triaged`, route `brief`, `parent_id`, the requester's). Idempotent
+ * per run: a second call returns the same keys and writes nothing. Each child needs its own accept.
+ */
+export interface Programs {
+  spawn(runId: string): Promise<{ keys: string[] }>;
+}
+
+/**
+ * Placeholders for the six v0.3 parts until V3-15 wires the real ones (and for test contexts that
+ * do not use them): each method rejects with `NotWired`. The invoker rejects every call, `accept`
+ * included, so nothing reaches a handler through it.
+ */
+export function notWiredFullLineParts(): Pick<
+  ServiceContext,
+  'packSource' | 'recovery' | 'parked' | 'controlPublisher' | 'programs' | 'invoker'
+> {
+  return {
+    packSource: { load: () => Promise.reject(new NotWired('packSource')) },
+    recovery: { sweep: () => Promise.reject(new NotWired('recovery')) },
+    parked: { park: () => Promise.reject(new NotWired('parked')) },
+    controlPublisher: { publishOnboarding: () => Promise.reject(new NotWired('controlPublisher')) },
+    programs: { spawn: () => Promise.reject(new NotWired('programs')) },
+    invoker: { call: () => Promise.reject(new NotWired('invoker')) },
   };
 }
 
@@ -547,6 +704,21 @@ export interface ServiceContext {
   readonly handover: Handover;
   /** v0.2: the verify step and review brief of a pull request head (V2-5). */
   readonly reviewer: Reviewer;
+  /** v0.3: the locked core pack, fetched, hashed and loaded (V3-13). */
+  readonly packSource: PackSource;
+  /** v0.3: the crash sweep, the only restart handling (V3-13). */
+  readonly recovery: Recovery;
+  /** v0.3: parks a run on its questions (V3-10). */
+  readonly parked: Parked;
+  /** v0.3: the control-repo pull request of an onboarding run (V3-14). */
+  readonly controlPublisher: ControlPublisher;
+  /** v0.3: a merged Program run's children (V3-14). */
+  readonly programs: Programs;
+  /**
+   * v0.3: catalogue actions called in-process as a door (the MCP door's tools). `accept` with a
+   * door other than `cli` throws `ApiError` `forbidden` (rule `door`) before any handler (§3.8).
+   */
+  readonly invoker: ActionInvoker;
   /**
    * The URL the agent's MCP client is given for `get_step_input`: the MCP door's bound address
    * once it listens (so a test can bind port 0), the configured port before that.
