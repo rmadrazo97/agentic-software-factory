@@ -24,6 +24,7 @@ import type { Clock, HarnessHost, Telemetry } from '@asf/seams';
 import type { FakeClaudeBehaviour, FakeClaudeScript } from '@asf/seams/fakes';
 import { FakeForge, FakeHarness, FakeIdp, FakeSandbox, fakeSeatRoute } from '@asf/seams/fakes';
 import {
+  BUDGET_SWEEP_EVERY_MS,
   budgetFor,
   modelRoutesFor,
   parseServiceConfig,
@@ -273,6 +274,8 @@ export class World {
   readonly route: E2eRoute;
   /** v0.7: the fake model API behind the proxy (key routes only). */
   modelApi: FakeModelApi | null = null;
+  /** v0.7: the world clock's time of the last budget sweep `tick` ran. */
+  private lastSweep = Date.now();
   /** v0.7: the key file the deployment names (key routes only). */
   keyFile = '';
 
@@ -319,13 +322,12 @@ export class World {
     const key = this.keyRoute;
     if (!key) return new NodeProxy({ resolve: async () => [], ...o });
     const modelHost = MODEL_HOSTS[key];
-    const world = this;
     const options: NodeProxyOptions = {
       ...o,
       resolve: async (host: string) => (host === modelHost ? [MODEL_IP] : (o.resolve ?? (async () => []))(host)),
       dial: (address: string, port: number) =>
         address === MODEL_IP
-          ? connect({ host: '127.0.0.1', port: world.modelApi?.port ?? 1 })
+          ? connect({ host: '127.0.0.1', port: this.modelApi?.port ?? 1 })
           : o.dial
             ? o.dial(address, port)
             : connect({ host: '127.0.0.1', port: 1 }),
@@ -536,7 +538,16 @@ export class World {
   }
 
   /** One loop iteration: core, intake, run, session, publish, review. */
-  tick(): Promise<void> {
+  async tick(): Promise<void> {
+    // v0.7: the budget's own timer sweeps every five minutes apart from the loop; a scenario that
+    // moves the clock past that gets the sweep it would have had (the month is reloaded, fail closed).
+    if (this.keyRoute) {
+      const now = this.clock.now().getTime();
+      if (now - this.lastSweep >= BUDGET_SWEEP_EVERY_MS) {
+        this.lastSweep = now;
+        await this.svc.ctx.budget.sweep(this.clock.now());
+      }
+    }
     return this.svc.tick();
   }
 

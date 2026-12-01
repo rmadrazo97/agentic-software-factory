@@ -95,11 +95,25 @@ export async function ownerMerges(w: World, pr: Pr): Promise<void> {
  * seat box: no built-in tool at all, and only the `factory` MCP tools `get_step_input` and `read`.
  */
 export function expectVerifyOnly(w: World): void {
-  for (const e of w.sandbox.of('verify')) expect(verifyTools(e.argv)).toEqual(VERIFY_TOOLS);
+  for (const e of w.sandbox.of('verify')) expect(verifyTools(e.argv)).toEqual(verifyToolsOf(w));
 }
 
 /** v0.6: a seat-box verify step's `--tools` and `--allowedTools` (inv-51). */
 export const VERIFY_TOOLS = { tools: '', allowedTools: 'mcp__factory__get_step_input,mcp__factory__read' };
+
+/**
+ * v0.7 (3.5): on a key route the harness runs in the microVM with its read-only built-in tools and
+ * `get_step_input` only (no `factory` sandbox tools, inv-69).
+ */
+export const SANDBOX_VERIFY_TOOLS = {
+  tools: 'Read,Grep,Glob',
+  allowedTools: 'Read,Grep,Glob,mcp__factory__get_step_input',
+};
+
+/** The verify tools of the world's route. */
+export function verifyToolsOf(w: Pick<World, 'route'>): typeof VERIFY_TOOLS {
+  return w.route === 'seat' ? VERIFY_TOOLS : SANDBOX_VERIFY_TOOLS;
+}
 
 export function verifyTools(argv: readonly string[]): { tools: string | undefined; allowedTools: string | undefined } {
   return {

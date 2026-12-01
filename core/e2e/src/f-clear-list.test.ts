@@ -54,6 +54,10 @@ describe.skipIf(!hasDatabase)('(f) clear-list variable set', () => {
     const after = await w.item(key);
     expect(after.run).toMatchObject({ state: 'waiting', waitKind: 'ci' });
     const build = w.sandbox.of('build-or-fix').at(-1);
-    expect(Object.keys(build?.env ?? {}).some((k) => (CLAUDE_CLEAR_LIST as readonly string[]).includes(k))).toBe(false);
+    // v0.7 (3.1): on a key route the route's own credential variable holds only its placeholder.
+    const cleared = Object.entries(build?.env ?? {}).filter(([k]) =>
+      (CLAUDE_CLEAR_LIST as readonly string[]).includes(k),
+    );
+    expect(cleared.filter(([, v]) => !(w.route !== 'seat' && /^asf-placeholder-/.test(v)))).toEqual([]);
   }, 60_000);
 });

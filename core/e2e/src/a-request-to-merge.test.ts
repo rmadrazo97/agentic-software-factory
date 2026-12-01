@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { cacheUserToken, ensureCliBuilt, factory, factoryAtTerminal } from './support/cli.js';
 import { dropTemplates, hasDatabase } from './support/db.js';
 import { OWNER } from './support/repo.js';
-import { VERIFY_TOOLS, verifyTools } from './support/session.js';
+import { verifyTools, verifyToolsOf } from './support/session.js';
 import { API_TOKEN, BRIEF, USER_TOKEN, World } from './support/world.js';
 
 describe.skipIf(!hasDatabase)('(a) request to merge', () => {
@@ -95,7 +95,8 @@ describe.skipIf(!hasDatabase)('(a) request to merge', () => {
     expect(verify).toHaveLength(1);
     expect(verify[0]?.input).toMatchObject({ kind: 'verify', key, headSha: pr.headSha, diffTruncated: false });
     // v0.6 §3.4: on the seat box, no built-in tool; reading only through the `factory` MCP tools.
-    expect(verifyTools(verify[0]?.argv ?? [])).toEqual(VERIFY_TOOLS);
+    // v0.7 3.5: in the microVM, the read-only built-in tools and `get_step_input`.
+    expect(verifyTools(verify[0]?.argv ?? [])).toEqual(verifyToolsOf(w));
     const inReview = await w.item(key);
     expect(inReview.item.state).toBe('in_review');
     expect(inReview.run).toMatchObject({ state: 'waiting', waitKind: 'review', tier: 'approve-merge' });
