@@ -102,8 +102,16 @@ interface ERepo {
   /** v0.8: Dependabot alerts, as GitHub's REST answer holds them (raw). */
   alerts: Record<string, unknown>[];
   rulesets: Ruleset[];
+  /** Decision 75: classic branch protection by branch name (absent: the branch is not protected). */
+  protection: Map<string, ClassicProtection>;
   /** v0.8 (decision 60): scripted permissions by user ID; unscripted, the owner is admin. */
   permissions: Map<number, string>;
+}
+
+/** Classic branch protection's two settings decision 75 reads (GitHub's `allow_*.enabled`). */
+export interface ClassicProtection {
+  allowForcePushes: boolean;
+  allowDeletions: boolean;
 }
 
 /** v0.8: an organisation the App is installed on, with members and teams (child teams by `parent`). */
@@ -318,6 +326,7 @@ export class GitHubEmulator {
       reviewComments: new Map(),
       alerts: [],
       rulesets: o.rulesets ?? loadShippedRulesets(),
+      protection: new Map(),
       permissions: new Map(),
     };
     this.repos.set(this.key(repo), e);
@@ -463,6 +472,13 @@ export class GitHubEmulator {
 
   setRulesets(repo: Repo, rulesets: Ruleset[]): void {
     this.repoOf(repo).rulesets = rulesets;
+  }
+
+  /** Decision 75: classic branch protection on `branch` (null removes it). Rulesets are separate. */
+  setClassicProtection(repo: Repo, branch: string, p: ClassicProtection | null): void {
+    const e = this.repoOf(repo);
+    if (p === null) e.protection.delete(branch);
+    else e.protection.set(branch, p);
   }
 
   /** The next `times` calls matching `method` and `path` answer `status` instead. */
@@ -868,6 +884,28 @@ export class GitHubEmulator {
           return { name, commit: { sha, url: '' }, protected: false };
         });
       return this.page(ctx, rows);
+    }
+    m = /^\/branches\/([^/]+)\/protection$/.exec(rest);
+    if (m && method === 'GET') {
+      // GitHub shows classic protection only to a token with Administration read.
+      const token = typeof ctx.headers.authorization === 'string' ? ctx.headers.authorization.split(' ')[1] : '';
+      if (actor.kind === 'app' && !this.tokenAllows(token ?? '', 'administration', 'read')) {
+        this.permissionRefusals.push('GET branch protection administration');
+        return [403, { message: 'Resource not accessible by integration' }];
+      }
+      const p = e.protection.get(decodeURIComponent(m[1] as string));
+      if (!p) return [404, { message: 'Branch not protected' }];
+      return [
+        200,
+        { allow_force_pushes: { enabled: p.allowForcePushes }, allow_deletions: { enabled: p.allowDeletions } },
+      ];
+    }
+    m = /^\/branches\/([^/]+)$/.exec(rest);
+    if (m && method === 'GET') {
+      const name = decodeURIComponent(m[1] as string);
+      const sha = await this.sha(e, `refs/heads/${name}`);
+      if (!sha) return [404, { message: 'Branch not found' }];
+      return [200, { name, commit: { sha, url: '' }, protected: e.protection.has(name) }];
     }
     if (rest === '/activity' && method === 'GET') {
       const rows = [...e.activity].reverse().map((a) => ({

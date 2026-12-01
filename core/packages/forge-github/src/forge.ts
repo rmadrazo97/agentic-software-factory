@@ -26,11 +26,14 @@ import { GitTransport } from './git-transport.js';
 import {
   type BypassView,
   type CheckRunLike,
+  type ClassicProtectionLike,
+  classicBlocks,
   mapBranchRules,
   mapPull,
   mapReview,
   mergeChecks,
   type StatusLike,
+  withClassicBlocks,
 } from './mapping.js';
 import { checkOrg, checkRepo, isFactoryBranch, isLogin, isSha, isTreePath, isValidBranchName } from './names.js';
 import { type GitHubForgeOptions, type ResolvedOptions, resolveOptions } from './options.js';
@@ -646,7 +649,7 @@ export class GitHubForge implements Forge {
       if (rule.type === 'pull_request' && typeof rule.ruleset_id === 'number') ids.add(rule.ruleset_id);
     const bypass = new Map<number, BypassView>();
     for (const id of ids) bypass.set(id, await this.bypassView(r, id));
-    return mapBranchRules(
+    const mapped = mapBranchRules(
       rules.map((x) => ({
         type: x.type,
         ruleset_id: x.ruleset_id,
@@ -654,6 +657,35 @@ export class GitHubForge implements Forge {
       })),
       bypass,
     );
+    // Decision 75: rulesets answered both blocks; otherwise classic branch protection may hold them.
+    if (mapped.blocksForcePush === true && mapped.blocksDeletion === true) return mapped;
+    return withClassicBlocks(mapped, classicBlocks(await this.classicProtection(r, branch)));
+  }
+
+  /**
+   * Classic branch protection's force-push and deletion settings. `none`: the branch is missing or
+   * not protected. `unreadable`: protected, but the settings are not shown to the App (they need
+   * Administration read, which the App does not hold). Any other failure throws.
+   */
+  private async classicProtection(r: Repo, branch: string): Promise<ClassicProtectionLike | 'none' | 'unreadable'> {
+    const kit = this.kit(r);
+    let isProtected: boolean;
+    try {
+      const { data } = await kit.rest.repos.getBranch({ owner: r.owner, repo: r.name, branch });
+      isProtected = data.protected === true;
+    } catch (e) {
+      if (statusOf(e) === 404) return 'none';
+      throw toForgeError(e, 'GET branch');
+    }
+    if (!isProtected) return 'none';
+    try {
+      const { data } = await kit.rest.repos.getBranchProtection({ owner: r.owner, repo: r.name, branch });
+      return data;
+    } catch (e) {
+      const s = statusOf(e);
+      if (s === 403 || s === 404) return 'unreadable';
+      throw toForgeError(e, 'GET branch protection');
+    }
   }
 
   /** `current_user_can_bypass` of one ruleset as the App sees it; undefined when GitHub does not say. */

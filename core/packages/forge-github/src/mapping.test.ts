@@ -135,6 +135,8 @@ describe('branch rules', () => {
       codeOwnerReview: true,
       appCanBypass: false,
       requiredChecks: [],
+      blocksForcePush: false,
+      blocksDeletion: true,
     });
     expect(mapBranchRules(rules, new Map([[42, 'pull_requests_only']])).appCanBypass).toBe(true);
     expect(mapBranchRules(rules, new Map([[42, 'always']])).appCanBypass).toBe(true);
@@ -162,6 +164,8 @@ describe('branch rules', () => {
       codeOwnerReview: true,
       appCanBypass: true,
       requiredChecks: [],
+      blocksForcePush: false,
+      blocksDeletion: true,
     });
     expect(mapBranchRules([...rules, org], new Map([[42, 'always']])).appCanBypass).toBe(true);
   });
@@ -173,6 +177,42 @@ describe('branch rules', () => {
       codeOwnerReview: false,
       appCanBypass: false,
       requiredChecks: [],
+      blocksForcePush: false,
+      blocksDeletion: true,
+    });
+  });
+
+  it('decision 75: a non_fast_forward or deletion rule from any ruleset blocks; none, nothing blocks', () => {
+    const org = [
+      { type: 'non_fast_forward', ruleset_id: 9 },
+      { type: 'deletion', ruleset_id: 9 },
+    ];
+    expect(mapBranchRules([...rules, ...org], new Map([[42, 'never']]))).toMatchObject({
+      blocksForcePush: true,
+      blocksDeletion: true,
+    });
+    expect(mapBranchRules([], new Map())).toMatchObject({ blocksForcePush: false, blocksDeletion: false });
+  });
+
+  it('decision 75: classic branch protection fills a block the rulesets do not hold', () => {
+    expect(classicBlocks('none')).toEqual({ forcePush: false, deletion: false });
+    expect(classicBlocks('unreadable')).toEqual({ forcePush: null, deletion: null });
+    expect(
+      classicBlocks({ allow_force_pushes: { enabled: false }, allow_deletions: { enabled: true } }),
+    ).toEqual({ forcePush: true, deletion: false });
+    // A setting GitHub does not spell out as a boolean: the forge does not say.
+    expect(classicBlocks({ allow_force_pushes: { enabled: 'no' }, allow_deletions: null })).toEqual({
+      forcePush: null,
+      deletion: null,
+    });
+    const onlyDeletion = mapBranchRules([{ type: 'deletion', ruleset_id: 1 }], new Map());
+    expect(withClassicBlocks(onlyDeletion, { forcePush: true, deletion: false })).toMatchObject({
+      blocksForcePush: true,
+      blocksDeletion: true,
+    });
+    expect(withClassicBlocks(onlyDeletion, { forcePush: null, deletion: null })).toMatchObject({
+      blocksForcePush: null,
+      blocksDeletion: true,
     });
   });
 });

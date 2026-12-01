@@ -194,6 +194,7 @@ export function requiredChecksOf(rules: BranchRuleLike[]): string[] | null {
  * plus each pull-request ruleset's `current_user_can_bypass` as the App sees it. Several
  * pull-request rules: the strongest count wins. Any bypass, or an unknown answer, is reported
  * (`true` / `null`): the CI credential check refuses both. `requiredChecks`: `requiredChecksOf`.
+ * `blocksForcePush` / `blocksDeletion` (decision 75): a `non_fast_forward` / `deletion` rule applies.
  */
 export function mapBranchRules(rules: BranchRuleLike[], bypass: Map<number, BypassView>): BranchRules {
   const pr = rules.filter((r) => r.type === 'pull_request');
@@ -219,5 +220,43 @@ export function mapBranchRules(rules: BranchRuleLike[], bypass: Map<number, Bypa
     codeOwnerReview,
     appCanBypass,
     requiredChecks: requiredChecksOf(rules),
+    // Decision 75: presence only. A ruleset the App could bypass already fails §11 on its own.
+    blocksForcePush: rules.some((r) => r.type === 'non_fast_forward'),
+    blocksDeletion: rules.some((r) => r.type === 'deletion'),
+  };
+}
+
+/** `GET /repos/{o}/{r}/branches/{branch}/protection`, the two fields read. */
+export interface ClassicProtectionLike {
+  allow_force_pushes?: { enabled?: unknown } | null;
+  allow_deletions?: { enabled?: unknown } | null;
+}
+
+/**
+ * Decision 75: what classic branch protection says about force-push and deletion. `none`: the branch
+ * has no classic protection (blocks nothing). `unreadable`: protected, but the settings could not be
+ * read (the App holds no Administration permission): null, "the forge does not say" (fail closed).
+ * A setting GitHub does not spell out as a boolean is null too.
+ */
+export function classicBlocks(p: ClassicProtectionLike | 'none' | 'unreadable'): {
+  forcePush: boolean | null;
+  deletion: boolean | null;
+} {
+  if (p === 'none') return { forcePush: false, deletion: false };
+  if (p === 'unreadable') return { forcePush: null, deletion: null };
+  const blocks = (x: { enabled?: unknown } | null | undefined): boolean | null =>
+    typeof x?.enabled === 'boolean' ? !x.enabled : null;
+  return { forcePush: blocks(p.allow_force_pushes), deletion: blocks(p.allow_deletions) };
+}
+
+/** A block either source reports holds; otherwise classic protection's answer (false or null) stands. */
+export function withClassicBlocks(
+  rules: BranchRules,
+  classic: { forcePush: boolean | null; deletion: boolean | null },
+): BranchRules {
+  return {
+    ...rules,
+    blocksForcePush: rules.blocksForcePush === true ? true : classic.forcePush,
+    blocksDeletion: rules.blocksDeletion === true ? true : classic.deletion,
   };
 }
