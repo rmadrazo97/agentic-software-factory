@@ -1,0 +1,269 @@
+// Structural checks of a rendered bootstrap (plan-v0.6 §3.3 "Validation", inv-53): the zod schema
+// of the subset we emit, then the narrowing rules against the plan the config was rendered from.
+// `envoyValidate` runs `envoy --mode validate -c` when a binary exists (CI); nothing here needs it.
+import { spawn } from 'node:child_process';
+import { constants } from 'node:fs';
+import { access } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
+import type { EgressPlan } from './proposed-contract.js';
+import { injectorName, OPEN_DENY_AUTHORITY, SANDBOX_CREDENTIAL_HEADERS } from './render.js';
+import {
+  DENY_STATUS,
+  type EnvoyBootstrap,
+  type EnvoyHcm,
+  type EnvoyRoute,
+  type EnvoyVirtualHost,
+  envoyBootstrapSchema,
+  type HostClass,
+  type ListenerName,
+} from './schema.js';
+
+const BANNED_KEYS = new Set(['admin', 'allow_any', 'original_dst_lb_config', 'use_original_dst']);
+const BANNED_VALUE = /original_dst|ORIGINAL_DST|allow_any/;
+
+function walk(x: unknown, at: string, out: string[]): void {
+  if (Array.isArray(x))
+    x.forEach((v, i) => {
+      walk(v, `${at}[${i}]`, out);
+    });
+  else if (x !== null && typeof x === 'object') {
+    for (const [k, v] of Object.entries(x)) {
+      if (BANNED_KEYS.has(k)) out.push(`${at}.${k}: banned key`);
+      walk(v, `${at}.${k}`, out);
+    }
+  } else if (typeof x === 'string' && BANNED_VALUE.test(x)) out.push(`${at}: banned value`);
+}
+
+const isDeny = (r: EnvoyRoute): r is Extract<EnvoyRoute, { direct_response: unknown }> => 'direct_response' in r;
+const isConnect = (r: EnvoyRoute) => 'connect_matcher' in r.match;
+const routeClass = (r: EnvoyRoute): HostClass => r.metadata.filter_metadata['asf.egress'].class;
+
+function endsInDeny(v: EnvoyVirtualHost): boolean {
+  const n = v.routes.length;
+  const a = v.routes[n - 2];
+  const b = v.routes[n - 1];
+  return (
+    !!a &&
+    !!b &&
+    isDeny(a) &&
+    isDeny(b) &&
+    a.direct_response.status === DENY_STATUS &&
+    b.direct_response.status === DENY_STATUS &&
+    'connect_matcher' in a.match &&
+    a.match.headers === undefined &&
+    'prefix' in b.match &&
+    b.match.prefix === '/' &&
+    b.match.headers === undefined
+  );
+}
+
+function hcmOf(config: EnvoyBootstrap, name: ListenerName): EnvoyHcm | undefined {
+  return config.static_resources.listeners.find((l) => l.name === name)?.filter_chains[0].filters[0];
+}
+
+/**
+ * Every problem of `config` as the rendering of `plan`; empty when it passes. Checks: the schema;
+ * no banned key or value anywhere; the expected listeners; every virtual host ends in the two
+ * 403 routes and the `*` host only denies; every allow route's domains are hosts the plan gives
+ * that listener and class, on the right cluster; mirror routes are GET/HEAD and strip the
+ * sandbox's credential headers; inject routes match their rule and only enable its injector;
+ * no seat host is allowed on the sandbox side, and under `open` each has an exact deny.
+ */
+export function checkEnvoyConfig(config: unknown, plan: EgressPlan): string[] {
+  const parsed = envoyBootstrapSchema.safeParse(config);
+  if (!parsed.success) return parsed.error.issues.map((i) => `schema: ${i.path.join('.')}: ${i.message}`);
+  const c = parsed.data;
+  const out: string[] = [];
+  walk(c, '$', out);
+
+  const sb = plan.sandbox;
+  const injectHosts = [...new Set(sb.inject.map((r) => r.host))];
+  const ended = sb.mirrors.length + injectHosts.length > 0;
+  const expectListeners = ['sandbox', ...(ended ? ['sandbox_ended'] : []), ...(plan.seat ? ['seat'] : [])].sort();
+  const names = c.static_resources.listeners.map((l) => l.name).sort();
+  if (names.join() !== expectListeners.join()) out.push(`listeners: ${names.join()} (want ${expectListeners.join()})`);
+  if (!!c.bootstrap_extensions !== ended) out.push('bootstrap_extensions: internal listener extension mismatch');
+
+  const clusterNames = new Set(c.static_resources.clusters.map((k) => k.name));
+  if (clusterNames.size !== c.static_resources.clusters.length) out.push('clusters: duplicate name');
+
+  const seatHosts = plan.seat?.passThrough ?? [];
+  const port = (hs: string[]) => hs.map((h) => `${h}:443`);
+  // Allowed domains per listener and class.
+  const allowed: Record<ListenerName, Partial<Record<HostClass, Set<string>>>> = {
+    sandbox: {
+      tunnel: new Set(port(sb.tunnels)),
+      mirror: new Set(port(sb.mirrors)),
+      inject: new Set(port(injectHosts)),
+      ...(sb.open ? { open: new Set(['*:443']) } : {}),
+    },
+    sandbox_ended: {
+      mirror: new Set([...sb.mirrors, ...port(sb.mirrors)]),
+      inject: new Set([...injectHosts, ...port(injectHosts)]),
+    },
+    seat: { seat: new Set(port(seatHosts)) },
+  };
+  const wantCluster: Record<ListenerName, Partial<Record<HostClass, string>>> = {
+    sandbox: { tunnel: 'dfp_tunnel', open: 'dfp_tunnel', mirror: 'sandbox_ended', inject: 'sandbox_ended' },
+    sandbox_ended: { mirror: 'dfp_tls', inject: 'dfp_tls' },
+    seat: { seat: 'dfp_tunnel' },
+  };
+
+  for (const listener of ['sandbox', 'sandbox_ended', 'seat'] as const) {
+    const h = hcmOf(c, listener);
+    if (!h) continue;
+    const at = `${listener}`;
+    const tc = h.typed_config;
+    if ((listener === 'sandbox_ended') !== (tc.upgrade_configs === undefined))
+      out.push(`${at}: CONNECT upgrade mismatch`);
+    if (tc.access_log[0].typed_config.log_format.json_format.listener !== listener)
+      out.push(`${at}: access log listener`);
+    const vhosts = tc.route_config.virtual_hosts;
+    const stars = vhosts.filter((v) => v.domains.includes('*'));
+    if (stars.length !== 1 || stars[0]?.domains.length !== 1) out.push(`${at}: want exactly one '*' virtual host`);
+    const domains = vhosts.flatMap((v) => v.domains);
+    if (new Set(domains).size !== domains.length) out.push(`${at}: duplicate domain`);
+
+    const injectors = tc.http_filters.filter((f) => f.name.startsWith('asf.inject.'));
+    if (listener !== 'sandbox_ended' && injectors.length > 0) out.push(`${at}: injector outside the ended listener`);
+    if (listener === 'sandbox_ended') {
+      if (injectors.length !== sb.inject.length) out.push(`${at}: injector count`);
+      sb.inject.forEach((rule, i) => {
+        const f = injectors.find((x) => x.name === injectorName(i));
+        if (!f || !('disabled' in f) || f.disabled !== true) {
+          out.push(`${at}: injector ${i} missing or enabled by default`);
+          return;
+        }
+        const g = f.typed_config.credential.typed_config;
+        if (g.credential.name !== rule.secretRef || g.header !== rule.header) out.push(`${at}: injector ${i} binding`);
+      });
+    }
+    if (tc.http_filters.at(-1)?.name !== 'envoy.filters.http.router') out.push(`${at}: router is not last`);
+
+    for (const v of vhosts) {
+      const vat = `${at}/${v.name}`;
+      if (!endsInDeny(v)) out.push(`${vat}: does not end in the two 403 routes`);
+      if (v.domains.includes('*') && v.routes.some((r) => !isDeny(r))) out.push(`${vat}: '*' allows something`);
+      if (listener !== 'seat') {
+        for (const s of seatHosts)
+          if ((v.domains.includes(s) || v.domains.includes(`${s}:443`)) && v.routes.some((r) => !isDeny(r)))
+            out.push(`${vat}: a seat host is allowed on the sandbox side`);
+      }
+      for (const r of v.routes) {
+        if (isDeny(r)) continue;
+        const cls = routeClass(r);
+        const ok = allowed[listener][cls];
+        if (!ok || !v.domains.every((d) => ok.has(d))) out.push(`${vat}/${r.name}: domain outside the plan for ${cls}`);
+        if (r.route.cluster !== wantCluster[listener][cls]) out.push(`${vat}/${r.name}: cluster ${r.route.cluster}`);
+        if (!clusterNames.has(r.route.cluster)) out.push(`${vat}/${r.name}: missing cluster`);
+        if (isConnect(r) !== (r.route.upgrade_configs !== undefined)) out.push(`${vat}/${r.name}: upgrade mismatch`);
+        if (listener !== 'sandbox_ended' && (!isConnect(r) || r.match.headers))
+          out.push(`${vat}/${r.name}: not CONNECT`);
+        if (r.typed_per_filter_config && cls !== 'inject') out.push(`${vat}/${r.name}: filter config outside inject`);
+        if (cls === 'open') {
+          const i = v.routes.indexOf(r);
+          const guard = v.routes[i - 1];
+          const regex = guard?.match.headers?.[0]?.string_match;
+          if (
+            !guard ||
+            !isDeny(guard) ||
+            !regex ||
+            !('safe_regex' in regex) ||
+            regex.safe_regex.regex !== OPEN_DENY_AUTHORITY
+          )
+            out.push(`${vat}/${r.name}: open without the local-name guard before it`);
+        }
+        if (listener === 'sandbox_ended' && cls === 'mirror') {
+          const m = r.match.headers;
+          if (
+            !('prefix' in r.match) ||
+            r.match.prefix !== '/' ||
+            m?.length !== 1 ||
+            m[0]?.name !== ':method' ||
+            !('exact' in m[0].string_match) ||
+            !['GET', 'HEAD'].includes(m[0].string_match.exact)
+          )
+            out.push(`${vat}/${r.name}: a mirror route that is not GET or HEAD`);
+          const strip = v.request_headers_to_remove ?? [];
+          if (!SANDBOX_CREDENTIAL_HEADERS.every((x) => strip.includes(x))) out.push(`${vat}: credential headers kept`);
+        }
+        if (listener === 'sandbox_ended' && cls === 'inject') {
+          const keys = Object.keys(r.typed_per_filter_config ?? {});
+          const idx = keys.length === 1 ? Number(keys[0]?.replace('asf.inject.', '')) : Number.NaN;
+          const rule = sb.inject[idx];
+          const m = r.match.headers?.[0]?.string_match;
+          const method = m && 'exact' in m ? m.exact : '';
+          if (
+            !rule ||
+            keys[0] !== injectorName(idx) ||
+            !v.domains.every((d) => d === rule.host || d === `${rule.host}:443`) ||
+            !('prefix' in r.match) ||
+            r.match.prefix !== rule.pathPrefix ||
+            r.match.headers?.length !== 1 ||
+            !rule.methods.includes(method)
+          ) {
+            out.push(`${vat}/${r.name}: an inject route that does not match its rule`);
+            continue;
+          }
+          const strip = r.request_headers_to_remove ?? [];
+          if (strip.includes(rule.header)) out.push(`${vat}/${r.name}: strips its own injected header`);
+          if (!SANDBOX_CREDENTIAL_HEADERS.filter((x) => x !== rule.header).every((x) => strip.includes(x)))
+            out.push(`${vat}/${r.name}: credential headers kept`);
+        }
+      }
+    }
+    if (listener === 'sandbox' && sb.open) {
+      for (const s of seatHosts) {
+        const d = vhosts.find((v) => v.domains.includes(`${s}:443`));
+        if (!d || d.routes.some((r) => !isDeny(r))) out.push(`${at}: open without an exact deny for a seat host`);
+      }
+    }
+  }
+  return out;
+}
+
+/** The Envoy binary to validate with: `ENVOY_BIN`, else `envoy` on PATH, else null. */
+export async function findEnvoyBinary(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+  const candidates = env.ENVOY_BIN
+    ? [env.ENVOY_BIN]
+    : (env.PATH ?? '')
+        .split(delimiter)
+        .filter(Boolean)
+        .map((d) => join(d, 'envoy'));
+  for (const c of candidates) {
+    try {
+      await access(c, constants.X_OK);
+      return c;
+    } catch {}
+  }
+  return null;
+}
+
+/** `envoy --mode validate -c <configPath>`: exit 0 and Envoy's verdict text. */
+export function envoyValidate(
+  bin: string,
+  configPath: string,
+  timeoutMs = 60_000,
+): Promise<{ ok: boolean; output: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(bin, ['--mode', 'validate', '-c', configPath, '--log-level', 'warn'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin' },
+    });
+    let output = '';
+    const add = (b: Buffer) => {
+      if (output.length < 64 * 1024) output += b.toString('utf8');
+    };
+    child.stdout.on('data', add);
+    child.stderr.on('data', add);
+    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      resolve({ ok: false, output: String(e) });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ ok: code === 0, output });
+    });
+  });
+}
