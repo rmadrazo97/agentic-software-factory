@@ -34,7 +34,8 @@ describe.skipIf(!hasDatabase)('(bn), (bq) the key and the provider limit', () =>
 
     // The owner's request: its triage on the key route needs the key, which the lease refuses by form.
     const key = await w.request();
-    expect(w.sandbox.creates).toEqual([]);
+    // (The start-up health probe's own microVM, run `health`, carries no key and no model rule.)
+    expect(w.sandbox.creates.filter((c) => c.runId !== 'health')).toEqual([]);
     expect(w.sandbox.execs).toEqual([]);
     expect(await w.proxy.list()).toEqual([]);
     expect(w.modelApi?.calls).toEqual([]);
