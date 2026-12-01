@@ -51,7 +51,7 @@ describe.skipIf(!hasDatabase)('(bj) the run cap at the proxy', () => {
 
   it('usage mode, maxBudgetUsd 1: refused once the stored dollars reach the cap; failed limit, branch pushed', async () => {
     // 100 input tokens at $3000 per million: $0.30 a call. Four calls are admitted ($0.90 < $1 before
-    // the fourth); the fifth sees $1.20 stored and is refused (overshoot: at most the open calls).
+    // the fourth); once $1.20 is stored every call is refused (overshoot: at most the open calls).
     w = await World.create('bj_usage', {
       route: 'anthropic-api',
       usage: true,
@@ -64,10 +64,15 @@ describe.skipIf(!hasDatabase)('(bj) the run cap at the proxy', () => {
 
     const s = await w.item(key);
     expect(s.run).toMatchObject({ id: runId, state: 'failed', reason: 'limit' });
-    expect(w.modelApi?.messages()).toHaveLength(4);
+    // A call is recorded as it ends, so the next admit may run before the last record is stored:
+    // the cap is crossed by the fourth call, and overshoot past it is bounded by the open calls (4).
+    const n = w.modelApi?.messages().length ?? 0;
+    expect(n).toBeGreaterThanOrEqual(4);
+    expect(n).toBeLessThanOrEqual(4 + 4);
     const m = await meter(w, runId);
-    expect(m).toMatchObject({ calls: 4, meterMode: 'usage' });
-    expect(Number(m.spendUsd)).toBeCloseTo(1.20004, 5);
+    expect(m).toMatchObject({ calls: n, meterMode: 'usage' });
+    // Every call priced once from the proxy's record: 100 in at $3000/M, 20 out at $0.50/M.
+    expect(Number(m.spendUsd)).toBeCloseTo(n * 0.30001, 5);
     const refused = (await w.events()).filter((e) => e.event === 'model.refused');
     expect(refused.map((e) => (e.data as { reason: string }).reason)).toContain('run-cap');
     expect(await w.branches()).toContain(`factory/${key}-${runId}`);
