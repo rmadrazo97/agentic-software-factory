@@ -57,3 +57,13 @@
   via `ExportRunColumns.meterMode`; run-less: the applied map's key route + `deploy.meter.usage[provider]`).
   The harness-result generation then has no `reportedCostUsd`. Count mode / seat: unchanged. No new cursor:
   the run-log cursor is the durable one (calls are all stored before `step.ended`: `Meter.close` runs first).
+
+## V7-10b's requests applied here
+- `requests/V7-10b.md` §1 (main.ts: `startBudget` before module start hooks; `StartOptions.budget` timer,
+  `auto` follows the loop's), §2 (index.ts exports), §4 (config.ts `deploy.{modelKey, modelAccount, harness,
+  meter, openrouter}`; `seatBox` not required with `modelKey`, refused beside it). `tsc -b` is clean again.
+
+## Known limits (recorded, not fixed)
+- A call whose ledger write failed at `Meter.close` is retried by `budget.sweep` after `step.ended`; the
+  exporter has already passed that row, so that call gets no generation (its dollars are still in the ledger).
+- Run-less steps take the meter mode of the map applied at export time, not at step time.

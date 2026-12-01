@@ -296,6 +296,8 @@ describe.skipIf(!baseUrl)('observation queries', () => {
           appCommit: run.appCommit,
           factoryCommit: run.factoryCommit,
           requesterForgeId: OWNER,
+          // v0.7: `runs.meter_mode` (null on seat).
+          meterMode: null,
         },
         step: {
           stepId: build.id,

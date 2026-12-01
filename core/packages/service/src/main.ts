@@ -60,6 +60,8 @@ import { createDoorAuthLog } from './door-auth-log.js';
 import { createHealth, type HealthProbe } from './health.js';
 import { createHttpApi, type HttpApi } from './http.js';
 import {
+  type BudgetTimerOptions,
+  createBudgetTimer,
   createLoop,
   createObserveTimers,
   createRaiseTimers,
@@ -78,6 +80,7 @@ import {
   defaultServiceParts,
   OTLP_HEADERS_FILE_VAR,
   otlpEnvWithHeadersFile,
+  startBudget,
   TelemetryConfigError,
   telemetryFromEnv,
 } from './wiring.js';
@@ -135,6 +138,12 @@ export interface StartOptions {
    * `reaper` module, then the run module's) always runs.
    */
   reaper?: ReaperTimerOptions & { auto?: boolean };
+  /**
+   * v0.7: the budget's sweep (notices, the 14-day expiry, held runs released, the month reloaded)
+   * every `BUDGET_SWEEP_EVERY_MS`, apart from the loop. `auto` defaults to the loop's; with
+   * `auto: false` tests call `ctx.budget.sweep(now)` by hand. The start-up refresh always runs.
+   */
+  budget?: BudgetTimerOptions & { auto?: boolean };
 }
 
 export const DEFAULT_APPLY_EVERY_MS = 60_000;
@@ -489,6 +498,9 @@ export async function startService(
       log.warn('startup.config_unreadable', { error: e instanceof Error ? e.name : 'unknown' });
     }
 
+    // v0.7 (3.4, V7-5): the month is loaded before any module starts a step; preflight is logged.
+    await startBudget(ctx);
+
     // Restart recovery and other start hooks, in module order. A VM that does not answer does
     // not get here (recovery goes on without it); a store that fails mid-recovery refuses the
     // start, typed, rather than run with live rows from before.
@@ -584,6 +596,10 @@ export async function startService(
     const reaperTimer = createReaperTimer(ctx.reaper, log, options.reaper);
     cleanups.push(() => reaperTimer.stop());
     if ((options.reaper?.auto ?? options.loop?.auto) !== false) reaperTimer.start();
+    // v0.7: the budget sweep, apart from the loop as well (a long step never lets the month go stale).
+    const budgetTimer = createBudgetTimer(ctx, log, options.budget);
+    cleanups.push(() => budgetTimer.stop());
+    if ((options.budget?.auto ?? options.loop?.auto) !== false) budgetTimer.start();
     log.info('startup.listening', { api: apiUrl, mcp: mcpUrl });
 
     let stopped: Promise<void> | null = null;

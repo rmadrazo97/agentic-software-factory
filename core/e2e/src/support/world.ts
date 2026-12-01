@@ -32,7 +32,6 @@ import {
   type ServiceLogger,
   type StartOptions,
   seatBoxParts,
-  startBudget,
   startService,
   telemetryFromEnv,
 } from '@asf/service';
@@ -276,8 +275,7 @@ export class World {
   modelApi: FakeModelApi | null = null;
   /** v0.7: the key file the deployment names (key routes only). */
   keyFile = '';
-  /** v0.7: the MCP door's port (fixed on a key route: the proxy's door rule forwards to it). */
-  mcpPort = 0;
+
   /** v0.6: the real seat runner, with `seatRunner`. */
   seatRunner: SeatRunnerRig | null = null;
   readonly log = recordingLogger();
@@ -322,7 +320,7 @@ export class World {
     if (!key) return new NodeProxy({ resolve: async () => [], ...o });
     const modelHost = MODEL_HOSTS[key];
     const world = this;
-    const options: NodeProxyOptions & Record<string, unknown> = {
+    const options: NodeProxyOptions = {
       ...o,
       resolve: async (host: string) => (host === modelHost ? [MODEL_IP] : (o.resolve ?? (async () => []))(host)),
       dial: (address: string, port: number) =>
@@ -333,13 +331,8 @@ export class World {
             : connect({ host: '127.0.0.1', port: 1 }),
       endedTls: 'per-run',
       upstreamTls: false,
-      // V7-10a: where the proxy's MCP door rule forwards (the door listens on loopback).
-      mcpUpstream: {
-        address: '127.0.0.1',
-        get port() {
-          return world.mcpPort;
-        },
-      },
+      // Where the proxy's MCP door rule forwards: the door on loopback, at the plan's door port.
+      mcpUpstream: { address: '127.0.0.1' },
     };
     return new NodeProxy(options);
   }
@@ -375,7 +368,6 @@ export class World {
     this.ports = { api: await freePort() };
     const key = this.keyRoute;
     if (key) {
-      this.mcpPort = await freePort();
       this.modelApi = new FakeModelApi({
         kind: key === 'openrouter' ? 'openrouter' : 'anthropic',
         key: keyOf(key),
@@ -441,11 +433,7 @@ export class World {
   /** Starts a service on this world's database (a restart when one ran before). */
   async start(o: StartOverrides = {}): Promise<RunningService> {
     if (o.sandbox) this.sandbox = o.sandbox;
-    if (o.freshPorts) {
-      this.ports = { api: await freePort() };
-      // A crashed process may still hold the door's port; the proxy's door rule follows the new one.
-      if (this.keyRoute) this.mcpPort = await freePort();
-    }
+    if (o.freshPorts) this.ports = { api: await freePort() };
     // v0.4 §3.1 step 9: the adapter by environment, exactly as `main` chooses it.
     const otlp = telemetryFromEnv(o.otelEnv ?? this.opts.otelEnv ?? {}, { environment: 'local' });
     this.telemetry = otlp.telemetry;
@@ -457,7 +445,7 @@ export class World {
       vm: { sshTarget: 'asf-ctl@vm', sshKeyPath: '/nonexistent/key' },
       // The API port is fixed up front (the CLI bin finds the service by it); the MCP door binds
       // an ephemeral port and the agent is told the bound address (v0.1 close-out).
-      ports: { api: this.ports.api, mcp: this.keyRoute ? this.mcpPort : 0 },
+      ports: { api: this.ports.api, mcp: 0 },
       harnessBinaryPath: `/opt/asf/harness/${PIN}/claude`,
       extraUsageOffConfirmedAt: '2026-11-30',
       apiTokenPath: join(this.home, LOCAL_FILES.apiToken),
@@ -518,8 +506,6 @@ export class World {
     );
     this.services.push(svc);
     this.svc = svc;
-    // v0.7 (request V7-10b §1): the month loaded at start; idempotent once `main` does it too.
-    await startBudget(svc.ctx);
     this.client = createApiClient({ baseUrl: svc.apiUrl, apiToken: API_TOKEN, door: { kind: 'cli' } });
     return svc;
   }

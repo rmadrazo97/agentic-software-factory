@@ -334,6 +334,24 @@ describe('v0.6: deploy (the sandbox adapter, the run proxy, the seat box)', () =
       expect(fieldsOf({ ...DEPLOY, seatBox: { ...seat, address: a } }), a).toEqual(['deploy.seatBox.address']);
   });
 
+  it('v0.7 (request V7-10b §4): a key-route deployment names its key file and builds no seat box', () => {
+    const key = {
+      modelKey: { file: '/etc/asf/model-key', secretRef: 'model-key' },
+      modelAccount: { spendLimitUsd: 300, tierUsd: 500, checkedOn: '2026-11-20', dedicated: true },
+      harness: { digests: { '2.1.3': `sha256:${'a'.repeat(64)}` } },
+      meter: { usage: { anthropic: false } },
+    };
+    expect(fieldsOf({ ...DEPLOY, seatBox: undefined, ...key })).toEqual([]);
+    expect(fieldsOf({ ...DEPLOY, ...key })).toEqual(['deploy.seatBox']);
+    expect(fieldsOf({ ...DEPLOY, seatBox: undefined, ...key, harness: { digests: { '2.1.3': 'abc' } } })).toEqual([
+      'deploy.harness.digests.2.1.3',
+    ]);
+    expect(fieldsOf({ ...DEPLOY, seatBox: undefined, ...key, meter: { usage: { other: true } } })).not.toEqual([]);
+    expect(
+      fieldsOf({ ...DEPLOY, seatBox: undefined, ...key, modelKey: { file: 'relative', secretRef: 'model-key' } }),
+    ).not.toEqual([]);
+  });
+
   it('a sandbox needs its proxy and its seat box; the seat key is not the v0.1 runner key', () => {
     expect(fieldsOf({ ...DEPLOY, seatBox: undefined })).toEqual(['deploy.seatBox']);
     expect(fieldsOf({ ...DEPLOY, proxy: null })).toEqual(['deploy.proxy']);

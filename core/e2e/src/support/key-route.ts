@@ -27,8 +27,12 @@ export function keyOf(route: Exclude<E2eRoute, 'seat'>): string {
 
 /** The model hosts the routes bind (the proxy's resolver maps them to the fake API, never to a real host). */
 export const MODEL_HOSTS = { 'anthropic-api': 'api.anthropic.com', openrouter: 'openrouter.ai' } as const;
-/** A documentation address (TEST-NET-3) the resolver gives the model host; the dialer maps it to loopback. */
-export const MODEL_IP = '203.0.113.10';
+/**
+ * The address the resolver table gives the model host. It must be public IPv4 (the proxy refuses a
+ * private or reserved one, inv-48), and the world's dialer maps it to the fake API on loopback: no
+ * socket ever goes to it.
+ */
+export const MODEL_IP = '151.101.0.1';
 /** The SDS name of the key (`deploy.modelKey.secretRef`, the route's rule). */
 export const SECRET_REF = 'model-key';
 /** How the fake OpenRouter names its one upstream (`upstream.answersAs`, spike OR-1). */

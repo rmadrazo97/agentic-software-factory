@@ -5,9 +5,13 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, normalize } from 'node:path';
 import {
   DEFAULT_PORTS,
+  DeployModelKeySchema,
   LOCAL_FILES,
   LOOPBACK_HOST,
   MCP_AUTH_MODES,
+  MODEL_PROVIDERS,
+  ModelAccountSchema,
+  type OpenRouterRouteConfig,
   PrivateFileError,
   RepoSchema,
   readPrivateFileChecked,
@@ -197,11 +201,32 @@ const DeploySchema = z
       })
       .strict()
       .optional(),
+    // v0.7 (plan-v0.7 3.1, 3.2, 3.4, 3.5; request V7-10b §4): the key route's deployment facts,
+    // paths, names and figures only, never a key.
+    modelKey: DeployModelKeySchema.optional(),
+    modelAccount: ModelAccountSchema.optional(),
+    harness: z
+      .object({ digests: z.record(z.string().regex(/^\d+\.\d+\.\d+$/), z.string().regex(SHA256_PIN_RE)) })
+      .strict()
+      .optional(),
+    meter: z
+      .object({ usage: z.partialRecord(z.enum(MODEL_PROVIDERS), z.boolean()) })
+      .strict()
+      .optional(),
+    // Checked in full by route-key's loader at wiring (`openRouterRoute`); the route is off unless it passes.
+    openrouter: z
+      .custom<OpenRouterRouteConfig>((v) => v !== null && typeof v === 'object' && !Array.isArray(v))
+      .optional(),
   })
   .strict()
   .superRefine((d, c) => {
-    // Candidate A (3.4): the microVM holds no harness, so a sandbox without its seat box runs nothing.
-    if (d.sandbox && !d.seatBox) c.addIssue({ code: 'custom', path: ['seatBox'], message: 'required with sandbox' });
+    // Candidate A (3.4): the microVM holds no harness, so a sandbox without its seat box runs
+    // nothing. v0.7: a key-route deployment (`modelKey`) runs the harness in the microVM and never
+    // builds a seat box (inv-64).
+    if (d.sandbox && !d.seatBox && !d.modelKey)
+      c.addIssue({ code: 'custom', path: ['seatBox'], message: 'required with sandbox (or modelKey, v0.7)' });
+    if (d.modelKey && d.seatBox)
+      c.addIssue({ code: 'custom', path: ['seatBox'], message: 'a key-route deployment builds no seat box (inv-64)' });
     if (d.sandbox && !d.proxy) c.addIssue({ code: 'custom', path: ['proxy'], message: 'required with sandbox' });
   });
 
