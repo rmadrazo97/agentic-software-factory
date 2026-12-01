@@ -209,6 +209,16 @@ describe('deploy/install.sh on a scratch root', () => {
     expect(r.out).toContain("install incomplete: no lane but 'session' starts");
   });
 
+  it("installs when service.yaml's deploy.image.digest is the pulled image's (request V8-F 6)", () => {
+    writeFileSync(
+      join(env.root, 'etc/asf/service.yaml'),
+      `deploy:\n  image:\n    repository: registry.acme.example/asf/service\n    digest: ${DIGEST.replace(/^.*@/, '')}\n  dump:\n    recipients: [age1${'q'.repeat(58)}]\n`,
+    );
+    const r = run(env);
+    expect(r.err).toBe('');
+    expect(r.status).toBe(0);
+  });
+
   it('is idempotent: a second run changes nothing on the host', () => {
     expect(run(env).status).toBe(0);
     const first = snapshot(env.root);
@@ -266,6 +276,15 @@ describe('deploy/install.sh on a scratch root', () => {
       'a service.yaml with no deploy.dump (security review 6)',
       (e) => writeFileSync(join(e.root, 'etc/asf/service.yaml'), 'deploy:\n  tracker:\n    repo: a/b\ndump: x\n'),
       /no deploy\.dump/,
+    ],
+    [
+      "an image whose digest is not service.yaml's deploy.image.digest (request V8-F 6)",
+      (e) =>
+        writeFileSync(
+          join(e.root, 'etc/asf/service.yaml'),
+          `deploy:\n  image:\n    repository: registry.acme.example/asf/service\n    digest: sha256:${'b'.repeat(64)}\n  dump:\n    recipients: [age1${'q'.repeat(58)}]\n`,
+        ),
+      /deploy\.image\.digest/,
     ],
     ['an identity in deploy.yaml', (e) => writeConfig(e, {}, `# ${IDENTITY.toLowerCase()}\n`), /age identity/],
     [

@@ -260,9 +260,7 @@ describe('the digest’s v0.8 fields (inv-74, inv-75, inv-84)', () => {
     expect(post).toContain(NO_OWNER_TEXT['nobody-named']);
     expect(post).toContain(`Value, week 12 of shop: better · <${PR}|the note>`);
     expect(post).toContain('Host sessions (1):');
-    expect(post).toContain(
-      '• other via sshd · opened 2026-12-01 10:00 UTC · closed 2026-12-01 10:30 UTC · 30 min',
-    );
+    expect(post).toContain('• other via sshd · opened 2026-12-01 10:00 UTC · closed 2026-12-01 10:30 UTC · 30 min');
   });
 
   it('the Monday post carries them too', () => {

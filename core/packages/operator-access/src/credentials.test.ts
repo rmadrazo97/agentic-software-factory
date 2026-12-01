@@ -128,4 +128,9 @@ describe('client registry', () => {
     expect(code(validateRegistry([{ ...ACME, instanceId: 'i-xyz' }]))).toBe('registry-conflict');
     expect(code(validateRegistry([{ ...ACME, region: 'mars' }]))).toBe('registry-conflict');
   });
+
+  it('decision 62: the host login user is a plain login, never root', () => {
+    for (const loginUser of ['root', 'Ubuntu', 'a b', '', '$(id)'])
+      expect(code(validateRegistry([{ ...ACME, loginUser }])), loginUser).toBe('registry-conflict');
+  });
 });

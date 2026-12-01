@@ -64,23 +64,23 @@ describe('inv-84: the session hook socket', () => {
     expect(statSync(path).mode & 0o777).toBe(0o600);
   });
 
-  it('(cb) the real hook: an operator session opens and closes, two rows, one digest line, no login', async () => {
+  it('(cb) the real hook: a session opens and closes, two rows, one digest line, no login (decision 62: the host login user)', async () => {
     // The session PID is the hook's parent ($PPID): pinned here so open and close share it.
-    const open = hookLine('open_session', 'asf-ops', now);
+    const open = hookLine('open_session', 'ubuntu', now);
     await send(path, open.replace(/ \d+\n$/, ' 4242\n'));
     now = new Date('2026-12-01T10:25:00Z');
-    const close = hookLine('close_session', 'asf-ops', now);
+    const close = hookLine('close_session', 'ubuntu', now);
     await send(path, close.replace(/ \d+\n$/, ' 4242\n'));
     await listener.settled();
     const rows = store.events('operator.access');
     expect(rows.map((r) => r.data)).toEqual([
-      { kind: 'open', at: '2026-12-01T10:00:00Z', account: 'root', service: 'sshd', session: 4242 },
-      { kind: 'close', at: '2026-12-01T10:25:00Z', account: 'root', service: 'sshd', session: 4242 },
+      { kind: 'open', at: '2026-12-01T10:00:00Z', account: 'other', service: 'sshd', session: 4242 },
+      { kind: 'close', at: '2026-12-01T10:25:00Z', account: 'other', service: 'sshd', session: 4242 },
     ]);
     expect(rows.every((r) => r.actor === 'service' && r.runId === null && r.workItemId === null)).toBe(true);
     expect(pairSessions(rows.map((r) => r.data))).toEqual([
       {
-        account: 'root',
+        account: 'other',
         service: 'sshd',
         openedAt: '2026-12-01T10:00:00Z',
         closedAt: '2026-12-01T10:25:00Z',
@@ -88,7 +88,7 @@ describe('inv-84: the session hook socket', () => {
         unreadable: false,
       },
     ]);
-    expect(JSON.stringify(store.log)).not.toContain('asf-ops');
+    expect(JSON.stringify(store.log)).not.toContain('ubuntu');
   });
 
   it("the client's own login is `other`, never its name", async () => {
@@ -104,8 +104,8 @@ describe('inv-84: the session hook socket', () => {
       'hello\n',
       `asf-access v1 open 2026-12-01T10:00:00Z ? sshd 77\n`,
       `asf-access v1 open 2026-12-01T10:00:00Z root$(id) sshd 77\n`,
-      `asf-access v1 open 2026-12-01T09:50:00Z asf-read sshd 77\n`,
-      `asf-access v1 open 2026-12-01T10:00:00Z asf-read sshd 77\nasf-access v1 close 2026-12-01T10:00:00Z asf-read sshd 77\n`,
+      `asf-access v1 open 2026-12-01T09:50:00Z ubuntu sshd 77\n`,
+      `asf-access v1 open 2026-12-01T10:00:00Z ubuntu sshd 77\nasf-access v1 close 2026-12-01T10:00:00Z ubuntu sshd 77\n`,
       'x'.repeat(5000),
       Buffer.from([0x61, 0x00, 0xff, 0x0a]),
     ];
@@ -123,7 +123,7 @@ describe('inv-84: the session hook socket', () => {
     await listener.close();
     const again = createAccessListener({ store, now: () => now, log: silentLog, path });
     await again.listen();
-    await send(path, `asf-access v1 open 2026-12-01T10:00:00Z asf-read sshd 9\n`);
+    await send(path, `asf-access v1 open 2026-12-01T10:00:00Z ubuntu sshd 9\n`);
     await again.settled();
     expect(store.events('operator.access')).toHaveLength(1);
     await again.close();
@@ -148,7 +148,7 @@ describe('inv-84: the session hook socket', () => {
       path,
     });
     await listener.listen();
-    await send(path, `asf-access v1 open 2026-12-01T10:00:00Z asf-read sshd 9\n`);
+    await send(path, `asf-access v1 open 2026-12-01T10:00:00Z ubuntu sshd 9\n`);
     await listener.settled();
     expect(errors).toEqual(['ops.access_unrecorded']);
   });

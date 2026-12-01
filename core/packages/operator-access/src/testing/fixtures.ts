@@ -17,6 +17,7 @@ export const ACME: ClientRecord = {
   instanceId: 'i-0123456789abcdef0',
   principalArn: `arn:aws:iam::${OUR_ACCOUNT}:role/asf/operator-acme`,
   contacts: ['acme-contact-1'],
+  loginUser: 'ubuntu',
 };
 
 export const GLOBEX: ClientRecord = {
@@ -26,6 +27,7 @@ export const GLOBEX: ClientRecord = {
   instanceId: 'i-0fedcba9876543210',
   principalArn: `arn:aws:iam::${OUR_ACCOUNT}:role/asf/operator-globex`,
   contacts: ['globex-contact-1'],
+  loginUser: 'ec2-user',
 };
 
 export const CLIENTS = [ACME, GLOBEX] as const;

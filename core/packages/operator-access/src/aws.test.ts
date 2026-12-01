@@ -39,11 +39,11 @@ function writeGrant(): Grant {
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
 describe('rendering', () => {
-  it('a read grant: this host only, as asf-read, inside the exact window, MFA, item and identity bound', () => {
+  it('a read grant: this host only, as the host login user, inside the exact window, MFA, item and identity bound', () => {
     const g = readGrant();
     const d = value(renderAwsGrant(g, ACME, minutes(1), CLIENTS));
     expect(d.roleArn).toBe('arn:aws:iam::111111111111:role/asf/asf-operator-read');
-    expect(d.osUser).toBe('asf-read');
+    expect(d.osUser).toBe('ubuntu');
     expect(d.startsAt).toBe('2026-12-01T10:00:00Z');
     expect(d.endsAt).toBe('2026-12-01T10:30:00Z');
     const trust = d.trustPolicy.Statement[0] as PolicyStatement;
@@ -55,15 +55,20 @@ describe('rendering', () => {
     });
     const push = d.permissionPolicy.Statement.find((s) => s.Sid === 'PushKeyToHost') as PolicyStatement;
     expect(push.Resource).toBe('arn:aws:ec2:eu-central-1:111111111111:instance/i-0123456789abcdef0');
-    expect(push.Condition).toEqual({ StringEquals: { 'ec2:osuser': 'asf-read' } });
+    expect(push.Condition).toEqual({ StringEquals: { 'ec2:osuser': 'ubuntu' } });
     expect(d.assumeRole).toMatchObject({ RoleSessionName: g.request.id, DurationSeconds: 1800 });
     expect(auditAwsGrant(d, g, ACME, CLIENTS)).toEqual([]);
   });
 
-  it('a write grant uses the write role and asf-ops', () => {
+  it('decision 62: a write grant differs by its cloud role, not by OS user (no OS user of ours)', () => {
     const d = value(renderAwsGrant(writeGrant(), ACME, minutes(1), CLIENTS));
     expect(d.roleName).toBe('asf-operator-write');
-    expect(d.osUser).toBe('asf-ops');
+    expect(d.osUser).toBe('ubuntu');
+    expect(JSON.stringify(d)).not.toMatch(/asf-read|asf-ops/);
+    // A registry entry naming root (or garbage) as the login user renders nothing.
+    expect(code(renderAwsGrant(writeGrant(), { ...ACME, loginUser: 'root' }, minutes(1), CLIENTS))).toBe(
+      'document-unsafe',
+    );
   });
 
   it('expiry needs no cleanup: every action is denied after the end and once the sign-in is older than the grant', () => {
@@ -200,7 +205,8 @@ describe('audit catches tampered documents', () => {
     ],
     ['session too long', (d) => (d.assumeRole.DurationSeconds = 43200)],
     ['session name changed', (d) => (d.assumeRole.RoleSessionName = 'g-other000')],
-    ['os user switched to write user', (d) => (d.osUser = 'asf-ops')],
+    ['os user switched to another user', (d) => (d.osUser = 'ec2-user')],
+    ['os user switched to root', (d) => (d.osUser = 'root')],
     ["another client's account mentioned", (d) => (stmt(d, 'SeeHost').Sid = `See${GLOBEX.accountId}`)],
     [
       'NotAction allow added',

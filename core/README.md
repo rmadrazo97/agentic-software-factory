@@ -799,7 +799,10 @@ spec:
   ruleset 1: `required_approving_review_count: 0`, `require_code_owner_review: false`). The CI
   credential check (§11) then accepts the branch without a review, and still requires a pull
   request, at least one required status check, the force-push and deletion blocks (ruleset 1's
-  `non_fast_forward` and `deletion`), no App bypass, and `CODEOWNERS` naming you. On a repo without
+  `non_fast_forward` and `deletion`; any active ruleset counts, org ones too), no App bypass, and
+  `CODEOWNERS` naming you. Classic branch protection's force-push and deletion settings are hidden
+  from the App (it holds no Administration permission), so a block set only there reads as unknown
+  and fails the check: keep both rules in a ruleset. On a repo without
   the mark, the check keeps requiring one approval and your code-owner review (decision 49).
   Onboarding records the mark for you: when the new repo's rules need no review, the control pull
   request adds `reviews: optional` and says so; delete the line before merging to keep reviews.
@@ -1162,7 +1165,8 @@ map that names no route) still refuses, as `startup.budget_preflight`.
   `plan: seat` still validates and scenario (bo) is skipped. Afterwards: sign out, delete the seat
   box (the PoC VM), record decision 47 as retired.
 - `INJECTION_MODE` stays `off` (its own pull request after ID-1) for every secret but the model
-  key, which the proxy injects now (decision 58); `AUTO_MERGE_MODE` stays `report-only`.
+  key, which the proxy injects now (decision 58); `AUTO_MERGE_MODE` stays `report-only` as the
+  default, and the switch (`mode: low-risk`, decision 68) merges only on review-optional repos (§7.5).
 
 The e2e suite runs every scenario on route `anthropic-api` on fakes (the fake API behind the
 reference proxy; no real key, no socket to a model host); `ASF_E2E_ROUTE=seat` runs it on `seat`.
@@ -1230,11 +1234,13 @@ Plan: `docs/poc/plan-v0.8.md`. What a client install adds; every part below is o
 - **Operator access** (decision 62: a cloud-managed pass only). We reach a client host only through
   a 30-minute grant made with the client's cloud's own tool for that one client and work item
   (`@asf/operator-access` renders the AWS documents: closed roles, MFA, the exact window, a
-  one-minute key pushed by EC2 Instance Connect); nothing standing. The install adds **no OS user,
-  SSH key, token or agent** of ours. The session hook (`pam_exec`, `optional`, in `/etc/pam.d/sshd`
-  and `/etc/pam.d/login`) reports each session's open and close to the service, which writes
-  `operator.access` (the login's class only, never the name) and lists it in the weekly digest; the
-  cloud's audit log is the record that counts (`packs/kit/checklist.md` §6).
+  one-minute key pushed by EC2 Instance Connect for the host's own login user); nothing standing.
+  Read and write are two cloud roles (`asf-operator-read`, `asf-operator-write`), not OS users: the
+  install adds **no OS user, SSH key, token or agent** of ours. The session hook (`pam_exec`,
+  `optional`, in `/etc/pam.d/sshd` and `/etc/pam.d/login`) reports every session's open and close to
+  the service, which writes `operator.access` (class `root` or `other` only, never the name) and
+  lists it in the weekly digest; the cloud's audit log, which names the grant's role, is the record
+  that counts (`packs/kit/checklist.md` §6).
 - **Auto-merge** is report-only by default; `no-owner` (nobody named for `.factory/**` in CODEOWNERS merged or
   accepted in 8 weeks), `non-member` and `below-ship` are blockers. The switch (`mode: low-risk`,
   decision 68) merges the lowest tier with no click only on repos you mark `reviews: optional`

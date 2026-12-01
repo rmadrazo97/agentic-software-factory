@@ -118,6 +118,19 @@ dump_block() {
   ' "$1"
 }
 dump_block "$R${cfg[configDir]}/service.yaml" || die "service.yaml has no deploy.dump: the nightly dump and the restore check need it"
+# Request V8-F 6: the image the host pulls is the one the service's own config pins
+# (`deploy.image.digest`, when given), never another digest.
+pinned_digest() {
+  awk '
+    /^[^[:space:]#]/ { top = ($0 ~ /^deploy:[[:space:]]*(#.*)?$/); img = 0; next }
+    top && /^  [^[:space:]#]/ { img = ($0 ~ /^  image:[[:space:]]*(#.*)?$/); next }
+    top && img && /^[[:space:]]+digest:/ { sub(/^[[:space:]]+digest:[[:space:]]*/, ""); sub(/[[:space:]]*(#.*)?$/, ""); gsub(/["\047]/, ""); print; exit }
+  ' "$1"
+}
+want=$(pinned_digest "$R${cfg[configDir]}/service.yaml")
+if [ -n "$want" ] && [ "$want" != "${cfg[image]##*@}" ]; then
+  die "image's digest is not service.yaml's deploy.image.digest"
+fi
 for d in "${cfg[configDir]}" "${cfg[channelDir]}"; do
   if grep -rqsi -- "$AGE_IDENTITY" "$R$d"; then
     die "$d holds an age identity; the host holds the recipient only (the client's vault holds the key)"

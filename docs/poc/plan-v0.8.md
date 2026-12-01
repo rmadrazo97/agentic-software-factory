@@ -7,6 +7,8 @@
 > **Build limit.** No test touches a cloud account, a real tracker, Langfuse or a model. Code is proven on fakes and contract suites. The real account is spike S8 and wave D.
 >
 > **Thin rule.** Only what the first paid pilot needs (vision §8, step 2). The rest waits for a named need (§2).
+>
+> **Owner calls, Round 11 (2026-12-01).** Applied in the text below: 59 (budgets record only), 60 (default levels from repository writers), 61 (replay grades with the locked pack's `detect` and `baseline`), 62 (operator access: the cloud-managed pass only), 63 (the service records the offered release), 68 and 75 (auto-merge: low-risk only, on repositories the client marks review-optional). 58 is v0.7's.
 
 ## 1. Goal and "you can now"
 
@@ -48,12 +50,12 @@ factory kill --app shop                     # the app level of the kill switch
 - **The client's own accounts** (C1): its GitHub App, Langfuse project and model key. The App gains three permissions, listed in the checklist: issues (write) on the tracker repo, organisation members (read) and security alerts (read). It still has no `workflows` or admin permission (identity). The service binds a private address; people reach it over the client's network. No public listener *(ours)*.
 - **Credential registry.** `DeployConfig.credentials[]`: `{name, file, host, methods, pathPrefixes, header, owner, rotatesOn, production: false}`. Values stay in 0600 files or Compose secrets. v0.7's `modelKey.file` becomes the entry `model`. A run gets only the names in `Policy.apps.<app>.credentials`; the accept screen lists them. `production: true` fails start (decision 7), as does a key with a known live prefix (identity's fixed check).
 - **Dump.** Nightly `pg_dump`, encrypted with `age` before it leaves the host, sent through the `DumpStore` seam to storage the client names. The host holds only the `age` recipient (the public half). The client's vault holds the key. One adapter, `packages/dump-s3` *(ours; call 2)*: its credential is the host's instance role, limited to put, get and list on one prefix.
-- **Restore gate.** `factory-admin restore --check --identity <file>` restores the latest dump into a scratch Postgres and compares row counts. The client's contact supplies the key file for that command; it is never stored on the host.
+- **Restore gate.** `factory-admin restore --check --identity -` (the key on stdin; a path is refused) restores the latest dump into a scratch Postgres and compares row counts. The client's contact supplies the key file for that command; it is never stored on the host.
 - **`factory-admin`** is new here: a host-only binary in the service image, not a door. V8-0 scaffolds `service/src/admin.ts` with one command table; V8-4, V8-8 and V8-11 each export their command. Until one check has passed, no lane but `session` starts: `install-incomplete`.
 - **Health.** `GET /healthz`, fixed fields: version, image digest, isolation, export backlog, last dump and restore-check ages, host-update and image ages, last offered release.
 - **Pages.** The three `ERROR` cases and `patch.stale` go to two destinations: ours and the client's contact. Each is an outbound, write-only webhook; ours is one per client. The private-raise page waits for `alert` (v1.x).
 - **Kill switch.** `kill --app <name>` joins run and factory: it blocks the app's claims, stops its proxies and destroys its sandboxes, in v0.1's `RunControl`.
-- **Operator access.** A `pam_exec` script posts session open and close to a Unix socket; the service writes `operator.access {kind, at}` and the digest lists it. The grant itself is the cloud's own feature (spike OP-1). The cloud audit log is the record.
+- **Operator access (decision 62).** The cloud-managed 30-minute pass only: a per-client grant through the cloud's own tool (AWS: two closed roles, `asf-operator-read` and `asf-operator-write`, opened for the window with MFA; a one-minute key for the host's own login user). Read and write are cloud roles, not OS users; the install adds no OS user or key. A `pam_exec` script posts every session's open and close to a Unix socket; the service writes `operator.access {kind, at, account: root|other}` and the digest lists it. The cloud audit log, which names the role, is the record.
 
 ### 3.2 The tracker door
 
@@ -61,7 +63,7 @@ factory kill --app shop                     # the app level of the kill switch
 - **One tracker repo**, named in `DeployConfig.tracker {adapter, repo, label, keyPrefix}`. If any app repo is public, it must be private, or onboarding stops before the first lane (signals).
 - **Keys** *(ours)*: `<keyPrefix>-<issue number>`, default prefix `GH`. `WorkItemKeySchema` widens to `^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,9}$`, so `ASF-n` still parses. A key is never written as `#n`, and close-on-merge is off (TR-1), so no commit text closes an item.
 - **`request` at any door** creates the tracker item. An item created in the tracker is found by a poll of one label *(ours: `factory`)*. After accept it runs on trigger `request`; `backlog` stays refused.
-- **The gate** (signals 1). An item a door created for a level-holder is a member item. A polled item is judged by the service: `authorOf` → `people` → level. A bot, a missing author or a forge error is a non-member. A non-member item gets triage only, until a member accepts the brief; its fix carries the `non-member` auto-merge blocker for good. Its triage is start class `background` (v0.7 3.3), so a flood of issues stops at 80% of the month.
+- **The gate** (signals 1). An item a door created for a level-holder is a member item. A polled item is judged by the service: `authorOf` → `people` → level. A bot, a missing author or a forge error is a non-member. A non-member item gets triage only, until a member accepts the brief; its fix carries the `non-member` auto-merge blocker for good. Its triage is start class `background` (v0.7 3.3); budgets are record only (decision 59), so at 80% of the month a flood of issues is warned about and reported, and the provider's spend limit is the hard stop.
 - **Two views.** `ItemFacts` (key, status, times) is all a run or a digest gets. Only the tool-less triage step calls `rawText` (signals 2); the text is capped, masked and checked for hidden text like v0.1's request text. Door rows show the key and the tracker link; a title comes only from a brief.
 - **Statuses.** Merge sets "Merged"; the service never closes an item. Completion, cancellation and reopening are read back with their times.
 - **Ring 0 migration.** `factory-admin tracker export` creates one issue per open item and writes the mapping. Text columns are dropped by the second migration (§6). The mapping keeps old `ASF-n` keys readable.
@@ -86,14 +88,14 @@ Not service code: `packs/kit/ci/release-mark.{yml,mjs}`, which a person commits 
 - **`core:onboard` gains** step 3 (history aggregates by fixed tools), the history secret scan, step 5 (context drafts) and `HANDOVER.md` with the four exit checks.
 - **Levels 3 and 4** are onboarding §4's fixed checks. The service proposes `Policy.apps.<name>.triggers`; a person merging it is the gate. At level 3 it proposes only the three event kinds: `backlog`, `schedule` and `alert` stay refused by the subset.
 - **`dataBoundaries.deny`** paths are never checked out; `history` is `none` or `aggregates` (`full` stays refused); `ceilings.models` bounds tiers.
-- **People.** `levels.{ship,build,propose}` map host teams; an unknown person is a non-member. The requester's level is read again at each step start; if it is gone the run waits (identity 8). v0.7's `levels` refusal ends. Every stored actor becomes an opaque ID (v0.4, call 4); `factory-admin forget <id>` drops the link row; text-free log rows stay 12 months (C7).
+- **People.** `levels.{ship,build,propose}` map host teams (or `writers`, the control repository's writers); an unknown person is a non-member. With no `levels` (decision 60): the configured owner Ship, the control repository's writers Build, its readers Propose. The requester's level is read again at each step start; if it is gone the run waits (identity 8). v0.7's `levels` refusal ends. Every stored actor becomes an opaque ID (v0.4, call 4); `factory-admin forget <id>` drops the link row; text-free log rows stay 12 months (C7).
 - **Doors.** CLI and MCP serve every level-holder through the forge login. Slack stays one pinned workspace and user, plus the two page destinations *(call 4)*.
 
 ### 3.6 `sre`, replay and rings
 
 - **`sre`.** One poller reads three fixed event kinds from the forge: a red check on the protected branch, an update-bot pull request, a security advisory. The service opens the item from fixed fields, with no free text (decision 50), if the app's `triggers` list the kind. Its brief is a service-built row of the same fields; nobody accepts it. The pull request is `sre`'s own, on `factory/**`.
-- **Replay.** `replay --runner next` (Ship level). The set is fixed first. It is the newest merged items of 30 days with a stored brief and merged tests, private and cancelled ones left out, at most 200 runs. Each item runs three times per runner from the stored brief, with no work item, no `raise`, no branch; `dataBoundaries` apply. The grader adds the merged test files in a fresh sandbox with `egress: none`. The worst-case cost prints first; replays wait behind live work.
-- **Rings.** `packs/kit/update-bot/` is a config for the client's own bot: it follows the `stable` tag of the pack and the image. The bot opens a pull request with the pinned digest; the client merges it. `scripts/promote.sh` refuses a release younger than 7 days on ring 0 (one day with `--security`), then moves `stable` and writes ring 0's page and failed-run counts into the release notes. The fleet list holds client names, so it lives in our private operations repo; this tree ships only `packs/kit/fleet.example.yaml`.
+- **Replay.** `replay --runner next` (Ship level). The set is fixed first. It is the newest merged items of 30 days with a stored brief and merged tests, private and cancelled ones left out, at most 200 runs. Each item runs three times per runner from the stored brief, with no work item, no `raise`, no branch; `dataBoundaries` apply. The grader adds the merged test files in a fresh sandbox with `egress: none` and runs the locked pack's `detect` and `baseline` steps, as onboarding step 2 did (decision 61; no test command is configured); no test command found grades `infra`. The worst-case cost prints first; replays wait behind live work.
+- **Rings.** `packs/kit/update-bot/` is a config for the client's own bot: it follows the `stable` tag of the pack and the image. The bot opens a pull request with the pinned digest; the client merges it. The service reads that open pull request through the forge hourly and records the offered digest and the day it first saw it (decision 63); `patch.stale` counts from that day. `scripts/promote.sh` refuses a release younger than 7 days on ring 0 (one day with `--security`), then moves `stable` and writes ring 0's page and failed-run counts into the release notes. The fleet list holds client names, so it lives in our private operations repo; this tree ships only `packs/kit/fleet.example.yaml`.
 
 ### 3.7 The compliance kit
 
@@ -199,7 +201,7 @@ Tests are `inv-NN`; numbers continue v0.7 §7 and are provisional.
 | **V8-7** Onboarding | `service/src/onboard/**`, `packs/core/**` | 3.5's steps, levels, `sre` card | inv-77; a red baseline still onboards |
 | **V8-8** People | `service/src/people/**` | Levels from teams, the listener rule | inv-78 |
 | **V8-9** Credentials and control | `service/src/{credentials,egress,run}/**`, `packages/proxy/**` | The registry, app kill, the level re-read | inv-79, inv-83's kill half; inv-62 still green |
-| **V8-10** Replay | `service/src/replay/**` | Set, runs, grader, table | inv-80; the 80% rule queues it |
+| **V8-10** Replay | `service/src/replay/**` | Set, runs, grader, table | inv-80; the 80% rule warns (decision 59) |
 | **V8-11** Operations | `service/src/ops/**`, `service/src/health.ts`, `packages/dump-s3/**`, `deploy/**`, `Dockerfile`, `compose.yaml` | Dump, restore, health, pages, hook | inv-82 to inv-84; the Compose structural test of inv-57 |
 | **V8-12** Kit | `packs/kit/**`, `scripts/promote.sh` | 3.3, 3.6's rings, 3.7, the mirror job | `release-mark.mjs` on the fake issues server; `actionlint`; every action pinned; `promote.sh` refuses a 3-day-old release |
 | **V8-13** Doors | `cli`, `mcp`, `slack` | `replay`, `kill --app`, the new digest fields | One catalogue; no output names a person or holds an item title |
@@ -253,8 +255,8 @@ After v0.7's, on `FakeTracker`, `FakeForge`, `FakeSandbox`, `NodeProxy` and real
 | # | Question | If "no" |
 |---|---|---|
 | TR-1 | Do issue events give completion and reopen times, and can "Merged" be a label with close-on-merge off? | A project status field; else numbers 1 and 2 read "no release data" |
-| OP-1 | A 30-minute, per-client grant and the `pam_exec` hook on the first cloud; nested KVM for E2B there (RT-1b) | Another instance type or cloud; never a standing key |
-| OP-2 | Does `patch.stale` count from the day a release is offered? | Count from publication and say so |
+| OP-1 | A 30-minute, per-client grant and the `pam_exec` hook on the first cloud; nested KVM for E2B there (RT-1b) | Another instance type or cloud; never a standing key. **Decided (62):** the cloud-managed pass only |
+| OP-2 | Does `patch.stale` count from the day a release is offered? | Count from publication and say so. **Decided (63):** from the day the service first sees the update bot's pull request |
 | VA-1 | Criteria, d and one judgement by hand for ring 0; which statistics package? | Notes print facts only, every word "cannot tell" |
 | CO-2 | Review minutes against a week of hand-timed reviews | Number 7 stays hidden |
 | CS-1 | Does `validate` ignore the sheet under `.factory/`? | The sheet moves to `.github/` |

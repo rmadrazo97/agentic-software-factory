@@ -199,9 +199,10 @@ describe('branch rules', () => {
   it('decision 75: classic branch protection fills a block the rulesets do not hold', () => {
     expect(classicBlocks('none')).toEqual({ forcePush: false, deletion: false });
     expect(classicBlocks('unreadable')).toEqual({ forcePush: null, deletion: null });
-    expect(
-      classicBlocks({ allow_force_pushes: { enabled: false }, allow_deletions: { enabled: true } }),
-    ).toEqual({ forcePush: true, deletion: false });
+    expect(classicBlocks({ allow_force_pushes: { enabled: false }, allow_deletions: { enabled: true } })).toEqual({
+      forcePush: true,
+      deletion: false,
+    });
     // A setting GitHub does not spell out as a boolean: the forge does not say.
     expect(classicBlocks({ allow_force_pushes: { enabled: 'no' }, allow_deletions: null })).toEqual({
       forcePush: null,
