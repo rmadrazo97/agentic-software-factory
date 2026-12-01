@@ -27,6 +27,18 @@ export interface FactoryOptions {
   autoMerge?: { paths: string[]; maxLines: number; require: string[] };
   /** v0.5: `ceilings.tools: [raise]` (§13 call 8: absent allows no raise). */
   raiseTools?: boolean;
+  /** v0.6: the default Runner's `sandbox` block (absent: the spec's defaults, vm and package-mirrors). */
+  sandbox?: { isolation?: string; egress?: string; allowHosts?: string[] };
+  /** v0.6: the local policy's `ceilings.{isolation, egress, allowHosts}` (absent: the built-in ones). */
+  sandboxCeilings?: { isolation?: string; egress?: string; allowHosts?: string[] };
+}
+
+/** A YAML flow map of the set fields (v0.6 sandbox blocks). */
+function flowMap(o: Record<string, string | string[] | undefined>): string {
+  const parts = Object.entries(o)
+    .filter(([, v]) => v !== undefined)
+    .map(([k, v]) => `${k}: ${Array.isArray(v) ? list(v) : v}`);
+  return `{ ${parts.join(', ')} }`;
 }
 
 export function factoryYaml(o: FactoryOptions = {}): string {
@@ -43,7 +55,7 @@ spec:
     default:
       harness: { type: claude-code, version: "${PIN}" }
       model: tier/coding-mid
-      limits: { maxTurns: 60, timeoutMinutes: ${o.timeoutMinutes ?? 45} }
+      limits: { maxTurns: 60, timeoutMinutes: ${o.timeoutMinutes ?? 45} }${o.sandbox ? `\n      sandbox: ${flowMap(o.sandbox)}` : ''}
   lanes:
     development: { triggers: [request], agent: core:implementer, intake: core:triage, maxOpenPRs: ${o.maxOpenPRs ?? 2} }
     attended: { triggers: [session], maxOpenPRs: 2 }
@@ -62,13 +74,19 @@ export function policyYaml(o: FactoryOptions = {}): string {
     ? `autoMerge: { paths: ${list(o.autoMerge.paths)}, maxLines: ${o.autoMerge.maxLines}, require: ${list(o.autoMerge.require)} }, `
     : '';
   const tools = o.raiseTools ? ', tools: [raise]' : '';
+  const sb = o.sandboxCeilings
+    ? Object.entries(o.sandboxCeilings)
+        .filter(([, v]) => v !== undefined)
+        .map(([k, v]) => `, ${k}: ${Array.isArray(v) ? list(v) : v}`)
+        .join('')
+    : '';
   return `apiVersion: asf.dev/v1alpha1
 kind: Policy
 metadata: { name: local }
 spec:
   apps: { my-app: { triggers: [request] }${foreign} }
   mergeTiers: { ${auto}approveMerge: { maxLines: 200, require: ${list(o.require ?? ['factory/verify'])} } }
-  ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: [tier/coding-mid]${tools} }
+  ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: [tier/coding-mid]${tools}${sb} }
   dataBoundaries: { deny: [".env*", "secrets/**"] }
 `;
 }

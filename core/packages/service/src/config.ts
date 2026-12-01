@@ -92,6 +92,96 @@ function isGitHubIssuer(raw: string): boolean {
   }
 }
 
+/**
+ * v0.6: `deploy.sandbox.e2bUrl`, the E2B Embed control plane: http(s), no credentials, query or
+ * fragment (the key, when Embed needs one, is in the 0600 file `apiKeyPath`, never in the URL).
+ */
+export function checkE2bUrl(raw: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return 'not a URL';
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return 'must be http(s)';
+  if (url.username !== '' || url.password !== '') return 'holds credentials';
+  if (url.search !== '' || url.hash !== '') return 'has a query or fragment';
+  return null;
+}
+
+/** A lowercase DNS name of two or more labels (a mirror host): no IP literal, port, path or `*`. */
+const DNS_NAME_RE =
+  /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+const IPV4_RE = /^(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+/** A pin: `sha256:<64 hex>`. */
+const SHA256_PIN_RE = /^sha256:[0-9a-f]{64}$/;
+/** A template ID or build as E2B issues it (the adapter checks the same). */
+const TEMPLATE_RE = /^[A-Za-z0-9._@:-]{1,128}$/;
+
+/**
+ * v0.6 §5 (`DeployConfig`): the sandbox adapter, the run proxy and the seat box. Paths, pins and
+ * addresses only, never a secret. `sandbox: null` keeps the PoC VM (`poc-vm`) as the sandbox until
+ * the owner's real conformance run (plan §10 check 2, V6-12): its runs fail closed at the
+ * isolation floor (`isolation-unavailable`). `proxy: null`: no run proxy, so no run starts.
+ */
+const DeploySchema = z
+  .object({
+    sandbox: z
+      .object({
+        adapter: z.literal('e2b'),
+        e2bUrl: z
+          .string()
+          .max(2048)
+          .superRefine((u, c) => {
+            const why = checkE2bUrl(u);
+            if (why) c.addIssue({ code: 'custom', message: why });
+          }),
+        templateId: z.string().regex(TEMPLATE_RE),
+        templateDigest: z.string().regex(TEMPLATE_RE),
+        // Spike RT-2: one microVM per service today (the sandbox slot holds it).
+        maxConcurrent: z.number().int().min(1).max(64),
+        mirrors: z.array(z.string().regex(DNS_NAME_RE)).max(64),
+        apiKeyPath: absPath.optional(),
+      })
+      .strict()
+      .nullable(),
+    proxy: z
+      .object({
+        envoyBin: absPath,
+        envoyDigest: z.string().regex(SHA256_PIN_RE),
+        listenHost: z.string().regex(IPV4_RE),
+        seatPort: z.number().int().min(1).max(65535),
+        // Request V6-5: never root (the host firewall is keyed on this uid).
+        envoyUser: z
+          .object({
+            uid: z
+              .number()
+              .int()
+              .min(1)
+              .max(2 ** 31 - 2),
+            gid: z
+              .number()
+              .int()
+              .min(1)
+              .max(2 ** 31 - 2),
+          })
+          .strict(),
+        runRoot: absPath,
+      })
+      .strict()
+      .nullable(),
+    seatBox: z
+      .object({ sshTarget: z.string().regex(/^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/), sshKeyPath: absPath })
+      .strict()
+      .optional(),
+  })
+  .strict()
+  .superRefine((d, c) => {
+    // Candidate A (3.4): the microVM holds no harness, so a sandbox without its seat box runs nothing.
+    if (d.sandbox && !d.seatBox) c.addIssue({ code: 'custom', path: ['seatBox'], message: 'required with sandbox' });
+    if (d.sandbox && !d.proxy) c.addIssue({ code: 'custom', path: ['proxy'], message: 'required with sandbox' });
+  });
+
 export const ServiceConfigSchema = z
   .object({
     controlRepo: z.union([
@@ -191,6 +281,8 @@ export const ServiceConfigSchema = z
       .object({ settingsMayLoadMidRun: z.boolean().optional(), mcpAuthMode: z.enum(MCP_AUTH_MODES).optional() })
       .strict()
       .optional(),
+    // v0.6 §5: the sandbox adapter, the run proxy and the seat box (V6-11).
+    deploy: DeploySchema.optional(),
   })
   .strict()
   .superRefine((c, ctx) => {
@@ -215,6 +307,17 @@ export const ServiceConfigSchema = z
     // in at GitHub and then be refused at the door as `expired`, with no visible cause.
     if (c.oauth && isGitHubIssuer(c.oauth.issuer) && c.oauth.clientId !== c.identityApp?.clientId) {
       ctx.addIssue({ code: 'custom', path: ['oauth', 'clientId'], message: 'must be identityApp.clientId' });
+    }
+    // v0.6: the seat box's key is its own forced-command login, never the v0.1 runner's (request V6-6 §3).
+    if (c.deploy?.seatBox && c.deploy.seatBox.sshKeyPath === c.vm.sshKeyPath) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['deploy', 'seatBox', 'sshKeyPath'],
+        message: 'must differ from vm.sshKeyPath',
+      });
+    }
+    if (c.deploy?.proxy && c.deploy.proxy.seatPort === c.ports.mcp) {
+      ctx.addIssue({ code: 'custom', path: ['deploy', 'proxy', 'seatPort'], message: 'must differ from ports.mcp' });
     }
     if (c.slackApiTokenPath !== undefined && c.slackApiTokenPath === c.apiTokenPath) {
       ctx.addIssue({ code: 'custom', path: ['slackApiTokenPath'], message: 'must differ from apiTokenPath' });

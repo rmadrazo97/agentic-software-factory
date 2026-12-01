@@ -20,6 +20,7 @@ import {
   type ActionHandler,
   type Module,
   notWiredRaiseParts,
+  notWiredSandboxParts,
   type RunningService,
   type ServiceConfig,
   type ServiceLogger,
@@ -156,6 +157,9 @@ describe.skipIf(!baseUrl)('startService', () => {
       programs: { spawn: async () => Promise.reject(new Error('unused')) },
       ...notWiredRaiseParts(),
       ...(raises ? { raises } : {}),
+      // v0.6: egress and the reaper as `notWiredSandboxParts` has them (no step runs here).
+      egress: notWiredSandboxParts().egress,
+      reaper: notWiredSandboxParts().reaper,
     };
   }
 

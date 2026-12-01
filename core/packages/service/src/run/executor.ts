@@ -108,6 +108,13 @@ export interface ExecutorOptions {
   seatTools?: SeatStepTools;
 }
 
+/**
+ * v0.6: the microVM folder beside the worktree that holds a step's kit files (the onboard scripts);
+ * the agent reaches it at `KIT_DIR_FROM_CWD`. Never `harness/`: that folder is the seat box's.
+ */
+export const KIT_DIR = 'kit';
+export const KIT_DIR_FROM_CWD = `../${KIT_DIR}`;
+
 /** Step kinds whose worktree is taken for publish (v0.3: `spec` and `onboard` publish too). */
 const WORKTREE_KINDS: readonly RunStepRequest['kind'][] = ['build', 'fix', 'spec', 'onboard'];
 
@@ -386,8 +393,9 @@ export class Executor implements StepExecutor {
         harnessHost: host.name,
       });
       // v0.3 §3.4 step 3: fixed pack files (the onboard scripts) beside the worktree, never in it.
-      // v0.6: in the microVM, where the agent's commands run; the harness files (the MCP config
-      // with the run token) go to the harness host only (inv-51).
+      // v0.6: in the microVM, where the agent's commands run, in its own `kit/` folder: the
+      // microVM never has a `harness/` folder (the seat box's guard refuses one, inv-51), and the
+      // harness files (the MCP config with the run token) go to the harness host only.
       const own = new Set(launch.files.map((f) => f.pathRel));
       const nested = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
       if ((i.kitFiles ?? []).some((f) => [...own].some((o) => nested(o, f.pathRel))))
@@ -398,7 +406,7 @@ export class Executor implements StepExecutor {
         content: Buffer.from(f.content, 'utf8'),
         mode: f.mode,
       }));
-      if (kit.length > 0) await ctx.sandbox.putFiles(handle, tarFromEntries(kit), STEP_DIRS.harness);
+      if (kit.length > 0) await ctx.sandbox.putFiles(handle, tarFromEntries(kit), KIT_DIR);
       stop();
 
       // Candidate A: the four tools reach this step's microVM, with the proxy variables of its

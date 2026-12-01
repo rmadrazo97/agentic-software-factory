@@ -46,12 +46,8 @@ export interface EvidenceDeps {
   >;
   forge: Pick<Forge, 'defaultBranch' | 'readProtected'>;
   sandbox: Sandbox;
-  /**
-   * v0.6: the run proxy the check's microVM gets, with a closed plan. Always set in the service
-   * (`ServiceContext.proxy`); optional only for a test world built before v0.6, where the sandbox
-   * is then created without one (the E2B adapter refuses that: `proxy-required`, a cut-short try).
-   */
-  proxy?: Pick<ProxySeam, 'start' | 'stop' | 'onExit'>;
+  /** v0.6: the run proxy the check's microVM gets, with a closed plan (`ServiceContext.proxy`). */
+  proxy: Pick<ProxySeam, 'start' | 'stop' | 'onExit'>;
   publisher: Pick<Publisher, 'checkout'>;
   factory: Pick<AppliedConfig, 'current'>;
   log: ServiceLogger;
@@ -254,16 +250,14 @@ export class EvidenceChecker {
     // 3.2: the sandbox is named by the raiser's run and a new ID, with no step row; no route:
     // nothing a run step gets is given to the script. v0.6: its proxy allows nothing, and starts
     // first (a refusal throws: the try is cut short).
-    const proxy: ProxyHandle | null = d.proxy ? await d.proxy.start(closedEgressPlan(p.raisedRunId), {}) : null;
+    const proxy: ProxyHandle = await d.proxy.start(closedEgressPlan(p.raisedRunId), {});
     const lost = { yes: false, handle: null as SandboxHandle | null };
     try {
-      if (proxy && d.proxy) {
-        d.proxy.onExit(proxy, () => {
-          lost.yes = true;
-          if (lost.handle) d.sandbox.destroy(lost.handle).catch(() => undefined);
-        });
-      }
-      const handle = await d.sandbox.create(p.raisedRunId, this.newId(), proxy ? { proxy: proxy.sandbox } : {});
+      d.proxy.onExit(proxy, () => {
+        lost.yes = true;
+        if (lost.handle) d.sandbox.destroy(lost.handle).catch(() => undefined);
+      });
+      const handle = await d.sandbox.create(p.raisedRunId, this.newId(), { proxy: proxy.sandbox });
       lost.handle = handle;
       try {
         if (lost.yes) return CUT_SHORT;
@@ -289,7 +283,7 @@ export class EvidenceChecker {
       }
     } finally {
       // After the sandbox, never before it (runtime 1).
-      if (proxy && d.proxy) await d.proxy.stop(proxy).catch(() => d.log.error('raise.evidence_proxy_stop_failed', {}));
+      await d.proxy.stop(proxy).catch(() => d.log.error('raise.evidence_proxy_stop_failed', {}));
     }
   }
 

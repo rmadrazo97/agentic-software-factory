@@ -44,6 +44,8 @@ const DEPLOY: DeployConfig = {
     envoyDigest: `sha256:${'b'.repeat(64)}`,
     listenHost: 'proxy.example.net',
     seatPort: 15001,
+    envoyUser: { uid: 990, gid: 990 },
+    runRoot: '/var/lib/asf/envoy',
   },
 };
 const SEAT_ROUTE: RoutePrep = { env: {}, passThroughHosts: SEAT_HOSTS, harnessHost: 'seat-box' };

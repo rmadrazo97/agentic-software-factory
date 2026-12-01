@@ -18,7 +18,7 @@ import {
 } from '@asf/api';
 import { MemoryRaiseStore } from '@asf/raise/testing';
 import { tarFromEntries } from '@asf/seams';
-import { FakeClock, FakeForge, FakeSandbox, fakeRepo } from '@asf/seams/fakes';
+import { FakeClock, FakeForge, FakeProxy, FakeSandbox, fakeRepo } from '@asf/seams/fakes';
 import type { ServiceLogger } from '../../context.js';
 import { type EvidenceCheckOptions, type RaiseContext, RaiseParts } from '../index.js';
 
@@ -241,6 +241,8 @@ export interface RaiseWorld {
   forge: FakeForge;
   repo: Repo;
   sandbox: FakeSandbox;
+  /** v0.6 (request V6-9 §3): the run proxy the evidence re-run starts (`ServiceContext.proxy`). */
+  proxy: FakeProxy;
   clock: FakeClock;
   log: RecordingLog;
   config: { current: EffectiveConfig | null };
@@ -260,6 +262,7 @@ export async function raiseWorld(
   await forge.addRepo(repo, files);
   const sandboxRoot = await realpath(await mkdtemp(join(tmpdir(), 'asf-v56-sb-')));
   const sandbox = new FakeSandbox({ root: sandboxRoot });
+  const proxy = new FakeProxy();
   const clock = new FakeClock('2026-12-01T09:00:00Z');
   const log = new RecordingLog();
   const config = { current: raiseConfig(repo) as EffectiveConfig | null };
@@ -268,6 +271,7 @@ export async function raiseWorld(
     store,
     forge,
     sandbox,
+    proxy,
     clock,
     log,
     factory: { current: () => config.current },
@@ -287,6 +291,7 @@ export async function raiseWorld(
     forge,
     repo,
     sandbox,
+    proxy,
     clock,
     log,
     config,
@@ -295,6 +300,7 @@ export async function raiseWorld(
     parts,
     async close() {
       await sandbox.cleanup().catch(() => undefined);
+      await proxy.cleanup().catch(() => undefined);
       await forge.cleanup().catch(() => undefined);
       await rm(sandboxRoot, { recursive: true, force: true });
     },

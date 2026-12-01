@@ -258,3 +258,82 @@ describe('readApiToken', () => {
     await expect(readSlackApiToken(await file('slack-wide', good, 0o644))).rejects.toMatchObject({ code: 'mode' });
   });
 });
+
+describe('v0.6: deploy (the sandbox adapter, the run proxy, the seat box)', () => {
+  const DEPLOY = {
+    sandbox: {
+      adapter: 'e2b',
+      e2bUrl: 'http://127.0.0.1:3000',
+      templateId: 'asf-runner',
+      templateDigest: 'build-1',
+      maxConcurrent: 1,
+      mirrors: ['registry.npmjs.org', 'pypi.org'],
+      apiKeyPath: '/home/octo/.config/asf/e2b-key',
+    },
+    proxy: {
+      envoyBin: '/opt/asf/envoy/1.34.1/envoy',
+      envoyDigest: `sha256:${'a'.repeat(64)}`,
+      listenHost: '10.0.0.1',
+      seatPort: 7470,
+      envoyUser: { uid: 990, gid: 990 },
+      runRoot: '/var/lib/asf/envoy',
+    },
+    seatBox: { sshTarget: 'asf-seat@lima-asf', sshKeyPath: '/home/octo/.config/asf/seat-key' },
+  };
+  const parse = (deploy: unknown) => parseServiceConfig({ ...VALID, deploy });
+  const fieldsOf = (deploy: unknown): string[] => {
+    try {
+      parse(deploy);
+      return [];
+    } catch (e) {
+      return e instanceof ServiceConfigError ? e.fields : ['other'];
+    }
+  };
+
+  it('absent (a v0.5 config) or both null: valid, and nothing is configured', () => {
+    expect(parseServiceConfig(VALID).deploy).toBeUndefined();
+    expect(parse({ sandbox: null, proxy: null }).deploy).toEqual({ sandbox: null, proxy: null });
+  });
+
+  it('a whole deployment parses as given (paths and pins only)', () => {
+    expect(parse(DEPLOY).deploy).toEqual(DEPLOY);
+  });
+
+  it('refuses what would widen or leak: credentials in the URL, IP or wildcard mirrors, a loose pin, root Envoy', () => {
+    const sb = DEPLOY.sandbox;
+    const px = DEPLOY.proxy;
+    expect(fieldsOf({ ...DEPLOY, sandbox: { ...sb, e2bUrl: 'http://k:secret@127.0.0.1:3000' } })).toContain(
+      'deploy.sandbox.e2bUrl',
+    );
+    expect(fieldsOf({ ...DEPLOY, sandbox: { ...sb, e2bUrl: 'file:///etc/passwd' } })).toContain(
+      'deploy.sandbox.e2bUrl',
+    );
+    for (const m of ['10.0.0.5', '*.npmjs.org', 'npmjs.org:443', 'localhost', 'Registry.npmjs.org'])
+      expect(fieldsOf({ ...DEPLOY, sandbox: { ...sb, mirrors: [m] } })).toEqual(['deploy.sandbox.mirrors.0']);
+    expect(fieldsOf({ ...DEPLOY, sandbox: { ...sb, injection: 'on' } })).toEqual(['deploy.sandbox']);
+    expect(fieldsOf({ ...DEPLOY, proxy: { ...px, envoyDigest: 'latest' } })).toEqual(['deploy.proxy.envoyDigest']);
+    expect(fieldsOf({ ...DEPLOY, proxy: { ...px, envoyUser: { uid: 0, gid: 0 } } })).toContain(
+      'deploy.proxy.envoyUser.uid',
+    );
+    expect(fieldsOf({ ...DEPLOY, proxy: { ...px, listenHost: 'proxy.local' } })).toEqual(['deploy.proxy.listenHost']);
+    expect(fieldsOf({ ...DEPLOY, proxy: { ...px, runRoot: 'envoy' } })).toEqual(['deploy.proxy.runRoot']);
+  });
+
+  it('a sandbox needs its proxy and its seat box; the seat key is not the v0.1 runner key', () => {
+    expect(fieldsOf({ ...DEPLOY, seatBox: undefined })).toEqual(['deploy.seatBox']);
+    expect(fieldsOf({ ...DEPLOY, proxy: null })).toEqual(['deploy.proxy']);
+    expect(fieldsOf({ ...DEPLOY, seatBox: { ...DEPLOY.seatBox, sshKeyPath: VALID.vm.sshKeyPath } })).toEqual([
+      'deploy.seatBox.sshKeyPath',
+    ]);
+    expect(
+      (() => {
+        try {
+          parseServiceConfig({ ...VALID, ports: { api: 7461, mcp: 7470 }, deploy: DEPLOY });
+          return [];
+        } catch (e) {
+          return (e as ServiceConfigError).fields;
+        }
+      })(),
+    ).toEqual(['deploy.proxy.seatPort']);
+  });
+});

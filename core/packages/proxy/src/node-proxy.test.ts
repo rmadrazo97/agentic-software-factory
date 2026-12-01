@@ -232,6 +232,18 @@ describe('NodeProxy: default deny on the sandbox listener (inv-48 policy group)'
     expect(dials).toEqual([]);
   });
 
+  it('V6-11 fix: a plain-HTTP denial with no port in its authority counts under port 80, a CONNECT under its own', async () => {
+    const { p, h } = await start(planOf());
+    expect((await viaProxy(h.sandbox.url, 'http://169.254.169.254/latest/meta-data/')).status).toBe(403);
+    expect((await viaProxy(h.sandbox.url, 'http://evil.example/x', { path: '/x' })).status).toBe(403);
+    expect(await connectStatus(h.sandbox.url, 'evil.example:443')).toBe(403);
+    expect(await p.denials(h)).toEqual([
+      { host: '169.254.169.254', port: 80, count: 1 },
+      { host: 'evil.example', port: 80, count: 1 },
+      { host: 'evil.example', port: 443, count: 1 },
+    ]);
+  });
+
   it('a Host header that disagrees with the URL is 403 (no routing by one and sending by the other)', async () => {
     const { h } = await start(planOf());
     const r = await viaProxy(h.sandbox.url, 'http://registry.npmjs.org/react', { headers: { host: 'api.github.com' } });
@@ -316,7 +328,8 @@ describe('NodeProxy: mirrors are read-only (inv-52)', () => {
     const r = await viaProxy(h.sandbox.url, 'http://registry.npmjs.org/react', { method, body: '{"publish":true}' });
     expect(r.status).toBe(403);
     expect(seen).toEqual([]);
-    expect(await p.denials(h)).toEqual([{ host: 'registry.npmjs.org', port: 443, count: 1 }]);
+    // Absolute-form plain HTTP: counted under port 80 (V6-11 fix; it was 443).
+    expect(await p.denials(h)).toEqual([{ host: 'registry.npmjs.org', port: 80, count: 1 }]);
   });
 
   it('paths with dot segments, escaped slashes or control characters are 403', async () => {

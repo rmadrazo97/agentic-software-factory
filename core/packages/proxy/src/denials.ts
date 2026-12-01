@@ -57,7 +57,9 @@ export function parseAccessLogLine(line: string): AccessLogEntry | null {
   if (action !== null && (typeof action !== 'string' || !ACTIONS.has(action))) return null;
   if (cls !== null && (typeof cls !== 'string' || !(HOST_CLASSES as readonly string[]).includes(cls))) return null;
   // CONNECT authorities carry their port; an ended request's Host may not (the read hosts are 443).
-  const split = splitAuthority(authority, 443);
+  // A plain-HTTP request on a socket listener names port 80 when it names none (V6-11 fix: was 443).
+  const plainHttp = method !== 'CONNECT' && listener !== 'sandbox_ended';
+  const split = splitAuthority(authority, plainHttp ? 80 : 443);
   return {
     listener: listener as ListenerName,
     host: (split?.host ?? authority.trim().toLowerCase()).slice(0, HOST_MAX),

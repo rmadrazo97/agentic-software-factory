@@ -70,6 +70,9 @@ export interface NodeProxyOptions {
   onLog?: (line: AccessLogLine) => void;
 }
 
+/** The port of a plain-HTTP request whose authority names none. */
+const HTTP_PORT = 80;
+
 const HOP_BY_HOP = new Set([
   'connection',
   'keep-alive',
@@ -362,11 +365,11 @@ export class NodeProxy implements EgressProxy {
       const headerHost = (req.headers.host ?? '').toLowerCase();
       // The URL's host decides, and the Host header must agree with it (no routing by one, sending by the other).
       if (u.port !== '' || u.username !== '' || u.password !== '' || headerHost !== u.hostname) {
-        return this.deny(run, listener, req, res, u.host, 'default');
+        return this.deny(run, listener, req, res, u.host, 'default', HTTP_PORT);
       }
       // Pass the raw path after the authority, so the path checks see exactly what was sent.
       const rawPath = url.slice(`http://${u.host}`.length) || '/';
-      return this.read(run, req, res, u.hostname, rawPath, u.host);
+      return this.read(run, req, res, u.hostname, rawPath, u.host, HTTP_PORT);
     }
     const authority = req.headers.host ?? '';
     return this.deny(
@@ -376,6 +379,7 @@ export class NodeProxy implements EgressProxy {
       res,
       authority,
       listener === 'seat' ? 'default' : this.deniedClass(run, authority),
+      HTTP_PORT,
     );
   }
 
@@ -386,8 +390,10 @@ export class NodeProxy implements EgressProxy {
     res: http.ServerResponse,
     authority: string,
     cls: HostClass,
+    /** A plain-HTTP request names port 80 when its authority has none (V6-11 fix: was always 443). */
+    defaultPort = 443,
   ): void {
-    const p = splitAuthority(authority, 443);
+    const p = splitAuthority(authority, defaultPort);
     this.record(
       run,
       { listener, authority, method: req.method ?? '', code: 403, action: 'deny', class: cls },
@@ -406,14 +412,16 @@ export class NodeProxy implements EgressProxy {
     host: string,
     rawPath: string,
     authority: string,
+    /** The port a denial is counted under when the authority names none (80: absolute-form HTTP). */
+    defaultPort = 443,
   ): Promise<void> {
     const listener: ListenerName = 'sandbox_ended';
+    const deny = (c: HostClass) => this.deny(run, listener, req, res, authority, c, defaultPort);
     const cls = this.readClass(run, host);
-    if (!cls) return this.deny(run, listener, req, res, authority, 'default');
+    if (!cls) return deny('default');
     const path = normalisePath(rawPath);
     const method = req.method ?? '';
-    if (path === null || Object.keys(req.headers).some((k) => k.includes('_')))
-      return this.deny(run, listener, req, res, authority, cls);
+    if (path === null || Object.keys(req.headers).some((k) => k.includes('_'))) return deny(cls);
 
     const headers: Record<string, string | string[]> = {};
     for (const [k, v] of Object.entries(req.headers)) {
@@ -422,20 +430,19 @@ export class NodeProxy implements EgressProxy {
     }
     let rule: InjectRule | undefined;
     if (cls === 'mirror') {
-      if (!(MIRROR_METHODS as readonly string[]).includes(method))
-        return this.deny(run, listener, req, res, authority, cls);
+      if (!(MIRROR_METHODS as readonly string[]).includes(method)) return deny(cls);
       for (const h of SANDBOX_CREDENTIAL_HEADERS) delete headers[h];
     } else {
       rule = run.plan.sandbox.inject.find(
         (r) => r.host === host && r.methods.includes(method) && path.startsWith(r.pathPrefix),
       );
-      if (!rule) return this.deny(run, listener, req, res, authority, cls);
+      if (!rule) return deny(cls);
       for (const h of SANDBOX_CREDENTIAL_HEADERS) delete headers[h];
       headers[rule.header] = run.secrets[rule.secretRef] ?? '';
     }
 
     const address = await this.publicAddress(host);
-    if (!address) return this.deny(run, listener, req, res, authority, cls);
+    if (!address) return deny(cls);
     const raw = this.dial(address, 443);
     run.sockets.add(raw);
     raw.on('close', () => run.sockets.delete(raw));

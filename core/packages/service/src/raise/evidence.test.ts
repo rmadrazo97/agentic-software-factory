@@ -4,25 +4,20 @@
 import type { RaiseInput } from '@asf/api';
 import { needsYouRaised } from '@asf/raise';
 import { STEP_DIRS } from '@asf/seams';
-import { FakeProxy } from '@asf/seams/fakes';
+import type { FakeProxy } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
 import { closedEgressPlan, PENDING_READ_MAX } from './evidence.js';
 import { GOOD_QUOTE, type RaiseWorld, raiseInput, raiseWorld } from './testing/world.js';
 
 let w: RaiseWorld | undefined;
-let proxy: FakeProxy | undefined;
 afterEach(async () => {
-  await proxy?.cleanup();
-  proxy = undefined;
   await w?.close();
   w = undefined;
 });
 
-/** v0.6: the world's context with a run proxy (the service's `ServiceContext.proxy`). */
+/** v0.6: the world's run proxy (the service's `ServiceContext.proxy`; request V6-9 §3). */
 function withProxy(world: RaiseWorld): FakeProxy {
-  proxy = new FakeProxy();
-  Object.assign(world.ctx, { proxy });
-  return proxy;
+  return world.proxy;
 }
 
 type EvidenceIn = NonNullable<ReturnType<typeof raiseInput>['evidence']>;

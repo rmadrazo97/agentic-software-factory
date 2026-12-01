@@ -62,10 +62,12 @@ import {
   createLoop,
   createObserveTimers,
   createRaiseTimers,
+  createReaperTimer,
   type Loop,
   type ObserveTimerOptions,
   orderModules,
   type RaiseTimerOptions,
+  type ReaperTimerOptions,
   type ServiceParts,
   type ServicePartsFactory,
 } from './loop.js';
@@ -126,6 +128,12 @@ export interface StartOptions {
    * `ctx.raises.checkEvidence()` and `ctx.raises.sweep()` by hand. The start-up expiry always runs.
    */
   raise?: RaiseTimerOptions & { auto?: boolean };
+  /**
+   * v0.6: the reaper's sweep every two minutes (3.5), apart from the loop. `auto` defaults to the
+   * loop's; with `auto: false` tests call `ctx.reaper.sweep()` by hand. The start-up sweep (the
+   * `reaper` module, then the run module's) always runs.
+   */
+  reaper?: ReaperTimerOptions & { auto?: boolean };
 }
 
 export const DEFAULT_APPLY_EVERY_MS = 60_000;
@@ -308,11 +316,18 @@ export async function startService(
       if (!parts) throw new Error('service parts are not wired yet');
       return pick(parts);
     };
+    // v0.6: the run proxy and the harness hosts the deployment wired (`notWiredSandboxParts` fills
+    // what it did not: no proxy refuses every step, no host fails the step closed).
+    const notWired = notWiredSandboxParts();
+    const proxy = adapters.proxy ?? notWired.proxy;
+    const harnessHosts = adapters.harnessHosts ?? notWired.harnessHosts;
     const health = createHealth({
       config,
       store,
       sandbox: adapters.sandbox,
       harness: adapters.harness,
+      proxy,
+      harnessHosts,
       gates: () => wired((p) => p.gates),
       factory,
       log,
@@ -397,10 +412,15 @@ export async function startService(
       get raises() {
         return wired((p) => p.raises);
       },
-      // v0.6 (V6-0): placeholders until V6-11 wires the proxy, the seat box, egress and the reaper.
-      ...notWiredSandboxParts(),
-      ...(adapters.proxy ? { proxy: adapters.proxy } : {}),
-      ...(adapters.harnessHosts ? { harnessHosts: adapters.harnessHosts } : {}),
+      // v0.6: the run proxy and the seat box (adapters), the run's egress (V6-8) and the reaper (V6-9).
+      proxy,
+      harnessHosts,
+      get egress() {
+        return wired((p) => p.egress);
+      },
+      get reaper() {
+        return wired((p) => p.reaper);
+      },
       // The catalogue's handlers in-process (§5 `ActionInvoker`); `accept` only from `cli`.
       invoker: {
         call<N extends ActionName>(n: N, input: ActionInput<N>, caller: InvokeCaller): Promise<ActionOutput<N>> {
@@ -411,7 +431,7 @@ export async function startService(
     });
 
     try {
-      parts = await (options.parts ?? defaultServiceParts())(() => ctx);
+      parts = await (options.parts ?? defaultServiceParts(undefined, { seatTools: adapters.seatTools }))(() => ctx);
     } catch (e) {
       throw new ServiceStartError('modules', e instanceof Error ? e.message : 'modules could not be wired');
     }
@@ -513,6 +533,9 @@ export async function startService(
         now: () => clock.now(),
         // v0.5 §3.1: the `raise` tool on `/mcp`, for run tokens of a running build or fix step.
         raises: ctx.raises,
+        // v0.6 §3.4: candidate A's four tools (`sh`, `read`, `write`, `edit`) for run tokens, each one
+        // `Sandbox` verb in the step's microVM; not listed without a seat box.
+        ...(adapters.seatTools ? { tools: adapters.seatTools.tools } : {}),
         ...mcpOAuthOptions(config, adapters, ctx, (outcome) => doorAuth(outcome)),
       });
     } catch (e) {
@@ -554,6 +577,10 @@ export async function startService(
     const raiseTimers = createRaiseTimers(ctx.raises, log, options.raise);
     cleanups.push(() => raiseTimers.stop());
     if ((options.raise?.auto ?? options.loop?.auto) !== false) raiseTimers.start();
+    // v0.6: the reaper every two minutes (runtime 7), apart from the loop as well.
+    const reaperTimer = createReaperTimer(ctx.reaper, log, options.reaper);
+    cleanups.push(() => reaperTimer.stop());
+    if ((options.reaper?.auto ?? options.loop?.auto) !== false) reaperTimer.start();
     log.info('startup.listening', { api: apiUrl, mcp: mcpUrl });
 
     let stopped: Promise<void> | null = null;

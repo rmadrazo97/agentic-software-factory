@@ -1,0 +1,57 @@
+# The service and Postgres 16 (plan-v0.6 §3.7, inv-57). `docker compose up -d` on the KVM host.
+#
+# - Postgres listens on its unix socket only and publishes no port; the service reaches it through
+#   the shared socket volume (`postgres.url: postgresql://asf@localhost/asf?host=/run/postgresql`).
+# - The service shares the host's network (its API and MCP door bind 127.0.0.1 only; E2B Embed and
+#   Envoy's listeners are on the host, where the microVMs and the seat box reach them).
+# - The one root-equivalent channel to E2B Embed (spike RT-1b; the E2B key file, 0600) is mounted
+#   into the service only, read-only. No container is privileged; no Docker socket is mounted.
+# - Images are pinned by digest through the environment; compose refuses to start without them.
+name: asf
+
+services:
+  postgres:
+    image: ${ASF_POSTGRES_IMAGE:?pin postgres:16 by digest (postgres:16@sha256:...)}
+    restart: unless-stopped
+    command: ["postgres", "-c", "listen_addresses=", "-c", "unix_socket_permissions=0770"]
+    environment:
+      POSTGRES_USER: asf
+      POSTGRES_DB: asf
+      # Unix socket only (no TCP listener): the socket's folder mode is the access control.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - pgsocket:/var/run/postgresql
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+
+  service:
+    build:
+      context: ..
+      dockerfile: core/Dockerfile
+      args:
+        NODE_IMAGE: ${ASF_NODE_IMAGE:?pin node:22 by digest}
+        ENVOY_IMAGE: ${ASF_ENVOY_IMAGE:?pin envoyproxy/envoy by digest}
+    image: asf-service:local
+    restart: unless-stopped
+    depends_on: [postgres]
+    network_mode: host
+    volumes:
+      - pgsocket:/run/postgresql
+      # service.yaml and the files it names (App key, API tokens, seat-box key): 0600, root-owned.
+      - ${ASF_CONFIG_DIR:?the folder holding service.yaml}:/etc/asf:ro
+      # The root-equivalent channel to E2B Embed: here, and in no other service.
+      - ${ASF_E2B_CHANNEL:?the folder holding the 0600 E2B key file}:/run/asf/e2b:ro
+      # Envoy's per-run folders (0711; each run's 0700, owned by asf-envoy).
+      - envoy-runs:/var/lib/asf/envoy
+    # Root in the container only to start Envoy as asf-envoy and own its run folders.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  pgdata:
+  pgsocket:
+  envoy-runs:

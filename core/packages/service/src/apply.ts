@@ -12,9 +12,12 @@ import {
   ApiError,
   type ConfigView,
   type CorePack,
+  DELIVERED_ISOLATION,
   type EffectiveConfig,
+  EGRESS_ORDER,
   FACTORY_FILES,
   FACTORY_LOCK_FILE,
+  INJECTION_MODE,
   type LockedPack,
   MCP_SESSION_PATH,
   type PackRefusal,
@@ -400,6 +403,38 @@ export async function buildConfigView(ctx: ServiceContext, mcpUrl: string): Prom
     session: { kitText: ctx.pack.sessionKitText, mcpUrl: sessionMcpUrl(mcpUrl) },
     pack: cfg?.pack ? { ref: cfg.pack.ref, commit: cfg.pack.commit, contentHash: cfg.pack.contentHash } : null,
     oauth: ctx.config.oauth ? { issuer: ctx.config.oauth.issuer } : null,
+    sandbox: sandboxView(ctx, cfg),
+  };
+}
+
+/**
+ * v0.6 §5: the `config` sandbox block (V6-11). Null when no sandbox adapter is configured (the PoC
+ * VM default: no run starts) or what the adapter reports is not a known value (never a guess).
+ * Mirrors are read-only (the proxy ends TLS and allows `GET`/`HEAD` only) until spike ID-2 names
+ * a tool whose mirror must become a tunnel; injection is always `off` (inv-54).
+ */
+function sandboxView(
+  ctx: Pick<ServiceContext, 'config' | 'sandbox'>,
+  cfg: EffectiveConfig | null,
+): ConfigView['sandbox'] {
+  const deploy = ctx.config.deploy?.sandbox;
+  if (!deploy) return null;
+  const d = ctx.sandbox.delivers();
+  const isolation = (DELIVERED_ISOLATION as readonly string[]).includes(d.isolation) ? d.isolation : null;
+  const egress = (EGRESS_ORDER as readonly string[]).includes(d.egress) ? d.egress : null;
+  if (!isolation || !egress || !/^[a-z0-9-]{1,40}$/.test(ctx.sandbox.adapter)) return null;
+  const lane = cfg?.lane.sandbox;
+  return {
+    adapter: ctx.sandbox.adapter,
+    delivers: {
+      isolation: isolation as (typeof DELIVERED_ISOLATION)[number],
+      egress: egress as (typeof EGRESS_ORDER)[number],
+    },
+    // v0.6 runs only `seat`, whose harness is in the seat box (candidate A).
+    containment: 'candidate-a',
+    lane: lane ? { isolation: lane.isolation, egress: lane.egress, allowHosts: [...lane.allowHosts] } : null,
+    mirrors: deploy.mirrors.map((host) => ({ host, readOnly: true })),
+    injection: INJECTION_MODE,
   };
 }
 

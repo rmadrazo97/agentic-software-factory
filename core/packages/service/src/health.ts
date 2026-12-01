@@ -3,13 +3,28 @@
 //
 // The VM probe is the sandbox's own fail-closed `create` (no leftover run-user process, the host
 // unreachable from the VM, no host mount) followed by `destroy`; the pin check reads `--version`
-// of the pinned binary in that same sandbox. Both need the sandbox slot, so a probe never runs
+// of the pinned binary in that same sandbox. v0.6 (3.5): with a run proxy wired, the probe starts
+// one first with a plan that allows nothing (runtime 1: no sandbox without its proxy; a host
+// without Envoy's firewall fails here, `proxy-unguarded`), creates the microVM behind it, reads
+// the pin on the seat box (`HarnessHost`, where the harness runs) and ends all three in the
+// kill switch's order. Both need the sandbox slot, so a probe never runs
 // beside a step: when the slot is busy the last result stands. Probes are cached because
 // `status` is polled (the Slack door every 15 s); Postgres and the config are read live.
 // v0.4 §1: the export line (on or off, backlog rows, oldest unsent age), read live from the cursor.
 import type { ExportHealth, Store } from '@asf/api';
-import { type Harness, type Sandbox, type SandboxHandle, SandboxRefused, sandboxHarnessHost } from '@asf/seams';
-import type { FactoryHealth, Gates, HealthReporter, ServiceConfig, ServiceLogger } from './context.js';
+import {
+  type EgressPlan,
+  type Harness,
+  type HarnessHost,
+  type ProxyHandle,
+  ProxyRefused,
+  type Proxy as ProxySeam,
+  type Sandbox,
+  type SandboxHandle,
+  SandboxRefused,
+  sandboxHarnessHost,
+} from '@asf/seams';
+import type { FactoryHealth, Gates, HarnessHosts, HealthReporter, ServiceConfig, ServiceLogger } from './context.js';
 
 export type { FactoryHealth, HealthReporter };
 
@@ -31,6 +46,12 @@ export interface HealthDeps {
   store: Pick<Store, 'ping' | 'getFactoryState' | 'withSandboxSlot' | 'exportBacklog'>;
   sandbox: Sandbox;
   harness: Pick<Harness, 'version'>;
+  /**
+   * v0.6: the run proxy (`not-wired`: the v0.5 path, the PoC VM probed with no proxy) and the
+   * harness hosts (the pin is read on the seat box when one is wired). Absent: the v0.5 path.
+   */
+  proxy?: ProxySeam;
+  harnessHosts?: HarnessHosts;
   gates: () => Pick<Gates, 'ciCheck'>;
   /** The applied config (pin and apps), and whether the head's last refresh was refused. */
   factory: {
@@ -54,6 +75,22 @@ function rule(code: string): string {
 const PROBE_RUN = 'health';
 let probeSeq = 0;
 
+/** The probe's run proxy plan: no mirror, tunnel, seat listener or inject rule (nothing goes out). */
+const PROBE_PLAN: EgressPlan = Object.freeze({
+  runId: PROBE_RUN,
+  sandbox: { mirrors: [], tunnels: [], open: false, inject: [] },
+  seat: null,
+});
+
+/** A failed proxy start as a rule code (the error's text is never shown). */
+function proxyRule(e: unknown): string {
+  if (e instanceof ProxyRefused) return 'proxy-refused';
+  const code = e instanceof Error && 'code' in e ? (e as { code: unknown }).code : null;
+  // `EnvoyRunnerError` (`@asf/proxy`): `unguarded` is the host firewall missing (request V6-5).
+  if (e instanceof Error && e.name === 'EnvoyRunnerError' && typeof code === 'string') return rule(`proxy-${code}`);
+  return 'proxy-unavailable';
+}
+
 export function createHealth(deps: HealthDeps): HealthProbe {
   let vm: Check = { status: 'unknown', rule: 'not-probed' };
   let found: string | null = null;
@@ -63,17 +100,29 @@ export function createHealth(deps: HealthDeps): HealthProbe {
 
   async function probeVm(): Promise<void> {
     const stepId = `probe-${deps.now().getTime()}-${++probeSeq}`;
+    const proxySeam = deps.proxy && deps.proxy.adapter !== 'not-wired' ? deps.proxy : null;
+    const seatHost: HarnessHost | undefined = deps.harnessHosts?.['seat-box'];
+    let proxy: ProxyHandle | null = null;
     let h: SandboxHandle | null = null;
+    let hostUsed: HarnessHost | null = null;
     try {
-      h = await deps.sandbox.create(PROBE_RUN, stepId, {});
+      if (proxySeam) {
+        try {
+          proxy = await proxySeam.start(PROBE_PLAN, {});
+        } catch (e) {
+          found = null;
+          pinRule = 'vm-unavailable';
+          vm = { status: 'fail', rule: proxyRule(e) };
+          deps.log.warn('health.vm_failed', { rule: vm.rule ?? null });
+          return;
+        }
+      }
+      h = await deps.sandbox.create(PROBE_RUN, stepId, proxy ? { proxy: proxy.sandbox } : {});
       vm = { status: 'ok' };
       try {
-        // v0.5 path (until V6-11): the harness runs in the sandbox (the PoC VM).
-        found = await deps.harness.version(
-          sandboxHarnessHost(deps.sandbox, h, { holdsLogin: true }),
-          h.runId,
-          h.stepId,
-        );
+        // v0.6: the pin on the seat box when one is wired; the v0.5 path (the PoC VM) otherwise.
+        hostUsed = seatHost ?? sandboxHarnessHost(deps.sandbox, h, { holdsLogin: true });
+        found = await deps.harness.version(hostUsed, h.runId, h.stepId);
         pinRule = undefined;
       } catch {
         found = null;
@@ -88,6 +137,11 @@ export function createHealth(deps: HealthDeps): HealthProbe {
           : { status: 'fail', rule: 'vm-unreachable' };
       deps.log.warn('health.vm_failed', { rule: vm.rule ?? null });
     } finally {
+      // The kill switch's order (3.5): the proxy, the harness, the sandbox.
+      if (proxy && proxySeam) await proxySeam.stop(proxy).catch(() => deps.log.warn('health.proxy_stop_failed'));
+      if (seatHost && hostUsed === seatHost && h) {
+        await seatHost.kill(h.runId, h.stepId).catch(() => deps.log.warn('health.harness_kill_failed'));
+      }
       if (h) await deps.sandbox.destroy(h).catch(() => deps.log.warn('health.vm_destroy_failed'));
     }
   }

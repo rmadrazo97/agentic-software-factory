@@ -38,13 +38,24 @@ export type StepOutcome =
   /** The factory was paused before the step began (invariant 16): nothing ran. */
   | { kind: 'paused' };
 
+/** A refused start's run reason (v0.6, request V6-9: the sandbox gates and the proxy too). */
+const START_REFUSED_REASON: Readonly<Record<StartRefused['check'], RunReason>> = {
+  'harness-version': 'preflight',
+  preflight: 'preflight',
+  'sandbox-refused': 'sandbox',
+  'isolation-floor': 'isolation-unavailable',
+  'egress-open-private': 'preflight',
+  'limits-over-ceiling': 'preflight',
+  'proxy-refused': 'sandbox',
+};
+
 export async function runStep(ctx: ServiceContext, req: RunStepRequest): Promise<StepOutcome> {
   try {
     return { kind: 'ran', result: await ctx.steps.runStep(req) };
   } catch (err) {
     if (err instanceof StepPaused) return { kind: 'paused' };
     if (err instanceof StartRefused) {
-      return { kind: 'refused', reason: err.check === 'sandbox-refused' ? 'sandbox' : 'preflight' };
+      return { kind: 'refused', reason: START_REFUSED_REASON[err.check] };
     }
     ctx.log.warn('review.step_error', { runId: req.runId ?? null, kind: req.kind, error: errorName(err) });
     return { kind: 'refused', reason: 'sandbox' };

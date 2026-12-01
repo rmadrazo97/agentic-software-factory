@@ -139,6 +139,8 @@ export const DEPLOY: DeployConfig = {
     envoyDigest: `sha256:${'2'.repeat(64)}`,
     listenHost: '127.0.0.1',
     seatPort: 7470,
+    envoyUser: { uid: 990, gid: 990 },
+    runRoot: '/var/lib/asf/envoy',
   },
 };
 

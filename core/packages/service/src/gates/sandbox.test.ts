@@ -20,7 +20,14 @@ const DEPLOY: DeployConfig = {
     maxConcurrent: 1,
     mirrors: ['registry.npmjs.org'],
   },
-  proxy: { envoyBin: '/opt/envoy', envoyDigest: `sha256:${'b'.repeat(64)}`, listenHost: '10.0.0.1', seatPort: 15001 },
+  proxy: {
+    envoyBin: '/opt/envoy',
+    envoyDigest: `sha256:${'b'.repeat(64)}`,
+    listenHost: '10.0.0.1',
+    seatPort: 15001,
+    envoyUser: { uid: 990, gid: 990 },
+    runRoot: '/var/lib/asf/envoy',
+  },
 };
 
 type Ceilings = EffectiveConfig['policy']['ceilings'];

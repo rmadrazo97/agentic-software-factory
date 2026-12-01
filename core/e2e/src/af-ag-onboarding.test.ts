@@ -59,7 +59,8 @@ describe.skipIf(!hasDatabase)('(af), (ag) onboarding a second repo', () => {
     expect(steps[0]?.worktree).toContain('src/cart.js');
     expect(steps[0]?.worktree).not.toContain('AGENTS.md');
     expect(
-      Object.keys(steps[0]?.harnessFiles ?? {})
+      // v0.6: in the microVM's own `kit/` folder, never a harness folder there (inv-51).
+      Object.keys(steps[0]?.kitFiles ?? {})
         .filter((p) => p.startsWith('onboard-scripts/'))
         .sort(),
     ).toEqual([

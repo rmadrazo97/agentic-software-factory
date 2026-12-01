@@ -90,10 +90,20 @@ export async function ownerMerges(w: World, pr: Pr): Promise<void> {
   await w.forge.mergeByOwner(w.repo, pr.number, head, `Merge ${pr.headRef}`);
 }
 
-/** Every session review step ran in the sandbox with the same tools as a run's verify (v0.1 §6). */
+/**
+ * Every session review step ran with the same tools as a run's verify (v0.1 §6). v0.6 §3.4 on the
+ * seat box: no built-in tool at all, and only the `factory` MCP tools `get_step_input` and `read`.
+ */
 export function expectVerifyOnly(w: World): void {
-  for (const e of w.sandbox.of('verify')) {
-    const i = e.argv.indexOf('--tools');
-    expect(e.argv[i + 1]).toBe('Read,Grep,Glob');
-  }
+  for (const e of w.sandbox.of('verify')) expect(verifyTools(e.argv)).toEqual(VERIFY_TOOLS);
+}
+
+/** v0.6: a seat-box verify step's `--tools` and `--allowedTools` (inv-51). */
+export const VERIFY_TOOLS = { tools: '', allowedTools: 'mcp__factory__get_step_input,mcp__factory__read' };
+
+export function verifyTools(argv: readonly string[]): { tools: string | undefined; allowedTools: string | undefined } {
+  return {
+    tools: argv[argv.indexOf('--tools') + 1],
+    allowedTools: argv.includes('--allowedTools') ? argv[argv.indexOf('--allowedTools') + 1] : undefined,
+  };
 }

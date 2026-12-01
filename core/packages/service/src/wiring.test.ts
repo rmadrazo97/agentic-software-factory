@@ -14,7 +14,9 @@ import { parseServiceConfig } from './config.js';
 import type { Module, ServiceContext } from './context.js';
 import {
   createAdapters,
+  DeployWiringError,
   defaultServiceParts,
+  envoyRunnerFor,
   importServiceModule,
   MODULE_EXPORTS,
   type ModuleImporter,
@@ -22,6 +24,7 @@ import {
   OTLP_HEADERS_FILE_VAR,
   otlpEnvWithHeadersFile,
   SEAT_ROUTE,
+  seatChannel,
   TelemetryConfigError,
   telemetryFromEnv,
   vmChannel,
@@ -50,6 +53,27 @@ const config = (privateKeyPath: string) =>
     harnessBinaryPath: '/opt/asf/harness/2.1.7/claude',
     apiTokenPath: '/home/octo/.config/asf/api-token',
   });
+
+/** v0.6: a deployment with E2B Embed, Envoy and the seat box (paths and pins only; nothing is reached). */
+const deploy = () => ({
+  sandbox: {
+    adapter: 'e2b' as const,
+    e2bUrl: 'http://127.0.0.1:3000',
+    templateId: 'asf-runner',
+    templateDigest: 'build-1',
+    maxConcurrent: 1,
+    mirrors: ['registry.npmjs.org'],
+  },
+  proxy: {
+    envoyBin: '/opt/asf/envoy/envoy',
+    envoyDigest: `sha256:${'a'.repeat(64)}`,
+    listenHost: '10.0.0.1',
+    seatPort: 7470,
+    envoyUser: { uid: 990, gid: 990 },
+    runRoot: '/var/lib/asf/envoy',
+  },
+  seatBox: { sshTarget: 'asf-seat@lima-asf', sshKeyPath: '/home/octo/.config/asf/seat-key' },
+});
 
 describe('createAdapters', () => {
   it('maps the config to the poc-vm sandbox, the claude harness and route seat, with no network call', async () => {
@@ -88,6 +112,68 @@ describe('createAdapters', () => {
     expect(flag(none)).toBe('none');
     expect(none.filter((a) => a === '-F')).toHaveLength(1);
     expect(none.at(-1)).toBe('asf-ctl@lima-asf');
+  });
+
+  it('v0.6: without deploy.sandbox the PoC VM stays the sandbox; no proxy, seat box or tools are wired', async () => {
+    const a = await createAdapters(config(keyPath), { mirrorRoot: join(dir, 'mirrors') });
+    expect(a.sandbox.adapter).toBe('poc-vm');
+    expect(a.proxy).toBeUndefined();
+    expect(a.harnessHosts).toBeUndefined();
+    expect(a.seatTools).toBeUndefined();
+  });
+
+  it('v0.6: deploy.sandbox wires the guarded E2B microVM, Envoy, the seat box and its tools', async () => {
+    const base = config(keyPath);
+    const cfg = parseServiceConfig({ ...base, deploy: deploy(), ports: { api: 7461, mcp: 7462 } });
+    const a = await createAdapters(cfg, { mirrorRoot: join(dir, 'mirrors') });
+    // The guarded microVM (candidate A's `seatBox.sandbox`), never the raw adapter.
+    expect(a.sandbox.adapter).toBe('e2b');
+    expect(a.sandbox.constructor.name).toBe('SeatGuardedSandbox');
+    expect(a.sandbox.delivers()).toEqual({ isolation: 'vm', egress: 'package-mirrors' });
+    expect(a.proxy?.adapter).toBe('envoy');
+    expect(a.harnessHosts?.['seat-box']?.name).toBe('seat-box');
+    expect(a.harnessHosts?.['seat-box']?.holdsLogin).toBe(true);
+    expect(typeof a.seatTools?.startStep).toBe('function');
+    expect(typeof a.seatTools?.tools.sh).toBe('function');
+    // Inv-48: the microVM's proxy may not be the seat listener (refused before any VM exists).
+    await expect(
+      a.sandbox.create('r1', 's1', { proxy: { url: 'http://10.0.0.1:7470', caPem: 'x' } }),
+    ).rejects.toMatchObject({ name: 'SandboxRefused' });
+  });
+
+  it('v0.6: the seat channel is its own login, the factory ssh config and only the MCP forward', () => {
+    const cfg = config(keyPath);
+    const ch = seatChannel(
+      { ...cfg, ports: { api: 7461, mcp: 7462 } },
+      { sshTarget: 'asf-seat@lima-asf', sshKeyPath: '/k' },
+    );
+    expect(ch.prefix.at(-1)).toBe('asf-seat@lima-asf');
+    expect(ch.prefix[ch.prefix.indexOf('-F') + 1]).toBe('none');
+    expect(ch.prefix).toContain('ClearAllForwardings=yes');
+    expect(ch.execPrefix).toContain('127.0.0.1:7462:127.0.0.1:7462');
+  });
+
+  it('v0.6: Envoy never runs as root or as the service user (request V6-5)', () => {
+    const p = deploy().proxy;
+    expect(() => envoyRunnerFor({ ...p, envoyUser: { uid: 0, gid: 0 } })).toThrow(DeployWiringError);
+    expect(() => envoyRunnerFor({ ...p, envoyUser: { uid: 1234, gid: 1234 } }, { serviceUid: 1234 })).toThrow(
+      DeployWiringError,
+    );
+    expect(envoyRunnerFor(p, { serviceUid: 1000 }).adapter).toBe('envoy');
+  });
+
+  it('v0.6: an E2B key file wider than 0600 refuses the wiring, naming the field only', async () => {
+    const wide = join(dir, 'e2b-key');
+    await writeFile(wide, 'e2b_secret_key_value\n');
+    await chmod(wide, 0o644);
+    const cfg = parseServiceConfig({
+      ...config(keyPath),
+      deploy: { ...deploy(), sandbox: { ...deploy().sandbox, apiKeyPath: wide } },
+    });
+    const err = await createAdapters(cfg).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DeployWiringError);
+    expect(String((err as Error).message)).toContain('apiKeyPath');
+    expect(String((err as Error).message)).not.toContain('e2b_secret_key_value');
   });
 
   it('refuses an App key file wider than 0600', async () => {
@@ -259,13 +345,19 @@ const raises = {
   checkEvidence: async () => {},
   sweep: async () => ({ expired: 0 }),
 };
+const egress = { plan: () => [], collect: async () => {} };
+const reaper = { sweep: async () => ({ sandboxes: 0, proxies: 0 }) };
+const seatTools = { startStep: () => ({ end: () => {} }), tools: {} };
+
+const runOpts: unknown[] = [];
 
 function importer(over: Record<string, Record<string, unknown>> = {}): ModuleImporter {
   const table: Record<string, Record<string, unknown>> = {
     [MODULE_EXPORTS.intake.path]: { intakeModule: aModule('intake') },
     [MODULE_EXPORTS.run.path]: {
-      createRunParts: (c: unknown) => {
+      createRunParts: (c: unknown, opts: unknown) => {
         expect(c).toBe(ctx);
+        runOpts.push(opts);
         return run;
       },
     },
@@ -339,6 +431,21 @@ function importer(over: Record<string, Record<string, unknown>> = {}): ModuleImp
         return raises;
       },
     },
+    // v0.6: the egress module (its context is read when a method runs) and the reaper (a getter).
+    [MODULE_EXPORTS.egress.path]: {
+      egressModule: aModule('egress'),
+      createEgress: (c: { config: unknown }) => {
+        expect(c.config).toBe(theCtx.config);
+        return egress;
+      },
+    },
+    [MODULE_EXPORTS.reaper.path]: {
+      reaperModule: aModule('reaper'),
+      createReaper: (c: unknown) => {
+        expect(c).toBe(ctx);
+        return reaper;
+      },
+    },
     ...over,
   };
   return async (path) => {
@@ -360,6 +467,8 @@ describe('defaultServiceParts', () => {
       'onboard',
       'observe',
       'raise',
+      'egress',
+      'reaper',
     ]);
     expect(parts.steps).toBe(run.steps);
     expect(parts.control).toBe(run.control);
@@ -378,6 +487,26 @@ describe('defaultServiceParts', () => {
     expect(parts.retention).toBe(retention);
     // v0.5: the raise part, never the placeholder.
     expect(parts.raises).toBe(raises);
+    // v0.6: egress and the reaper; no seat tools given, so the run parts get no executor option.
+    expect(parts.egress).toBe(egress);
+    expect(parts.reaper).toBe(reaper);
+    expect(runOpts.at(-1)).toEqual({});
+  });
+
+  it("v0.6: hands candidate A's tool binding to the run parts (request V6-9 §2)", async () => {
+    await defaultServiceParts(importer(), { seatTools: seatTools as never })(ctx);
+    expect(runOpts.at(-1)).toEqual({ executor: { seatTools } });
+  });
+
+  it('v0.6: fails closed without the egress or reaper module or part', async () => {
+    for (const path of [MODULE_EXPORTS.egress.path, MODULE_EXPORTS.reaper.path]) {
+      await expect(defaultServiceParts(importer({ [path]: {} }))(ctx)).rejects.toThrow(ModuleWiringError);
+    }
+    await expect(
+      defaultServiceParts(
+        importer({ [MODULE_EXPORTS.egress.path]: { egressModule: aModule('egress'), createEgress: () => ({}) } }),
+      )(ctx),
+    ).rejects.toThrow(/egress does not implement plan, collect/);
   });
 
   it('v0.5: fails closed without the raise module or the raise part', async () => {
@@ -448,6 +577,8 @@ describe('defaultServiceParts', () => {
       'onboard',
       'observe',
       'raise',
+      'egress',
+      'reaper',
     ]);
   });
 
@@ -501,15 +632,19 @@ describe('defaultServiceParts', () => {
   it('assembles the real WP-11..14 modules and the v0.2 session parts', async () => {
     const parts = await defaultServiceParts()(ctx);
     expect(parts.modules.map((m) => m.name).sort()).toEqual([
+      'egress',
       'intake',
       'observe',
       'onboard',
       'raise',
+      'reaper',
       'recovery',
       'review',
       'run',
       'session',
     ]);
+    expect(typeof parts.egress.plan).toBe('function');
+    expect(typeof parts.reaper.sweep).toBe('function');
     expect(typeof parts.sessionLane.snapshot).toBe('function');
     expect(typeof parts.handover.resolveStart).toBe('function');
     expect(typeof parts.reviewer.reviewHead).toBe('function');

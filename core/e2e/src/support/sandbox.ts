@@ -8,7 +8,16 @@ import { dirname, join, relative } from 'node:path';
 import type { Readable } from 'node:stream';
 import { MCP_SERVER_NAME, type StepInput } from '@asf/api';
 import { readStepInput } from '@asf/mcp';
-import { type ExecReq, type ExecRes, type Sandbox, type SandboxHandle, STEP_DIRS } from '@asf/seams';
+import {
+  type ExecReq,
+  type ExecRes,
+  type ProxySpec,
+  type Refusal,
+  type Sandbox,
+  type SandboxHandle,
+  SandboxRefused,
+  STEP_DIRS,
+} from '@asf/seams';
 import type { FakeSandbox } from '@asf/seams/fakes';
 
 /**
@@ -16,6 +25,20 @@ import type { FakeSandbox } from '@asf/seams/fakes';
  * v0.5: `evidence`, the raise module's command check (`/bin/sh -e -s`, the script on stdin): no harness.
  */
 export type ExecKind = 'triage' | 'build-or-fix' | 'verify' | 'version' | 'spec' | 'onboard' | 'evidence';
+
+/** v0.6: one call of candidate A's four tools (`sh`, `read`, `write`, `edit`) in the microVM. */
+export interface ToolExec {
+  handle: SandboxHandle;
+  argv: string[];
+  env: Record<string, string>;
+  cwdRel: string;
+  res: ExecRes;
+}
+
+/** The fake harness's binary (`FakeHarness.binPath`): any other argv is a tool call or the evidence check. */
+function isHarness(argv: readonly string[]): boolean {
+  return (argv[0] ?? '').endsWith('/fake-claude.mjs');
+}
 
 export interface ExecRecord {
   kind: ExecKind;
@@ -27,6 +50,8 @@ export interface ExecRecord {
   worktree: string[];
   /** Every file under the step's `harness/` folder, path → content. */
   harnessFiles: Record<string, string>;
+  /** v0.6: every file under the microVM's `kit/` folder (the onboard scripts), path → content. */
+  kitFiles: Record<string, string>;
   /**
    * v0.2: the harness config the checkout gave the agent (`.claude/**`, `.mcp.json` at any depth),
    * path → content: what a session head may not steer (the protected overlay, invariant 5).
@@ -47,6 +72,10 @@ function execKind(argv: readonly string[]): ExecKind {
       const props = Object.keys((JSON.parse(argv[j + 1] ?? 'null') as { properties?: object }).properties ?? {});
       if (props.includes('status')) return 'spec';
       if (props.includes('level')) return 'onboard';
+      // v0.6: on the seat box every kind has an empty `--tools` list, so the schema tells them apart.
+      if (props.includes('route')) return 'triage';
+      if (props.includes('verdict')) return 'verify';
+      if (props.includes('summary')) return 'build-or-fix';
     } catch {
       // not JSON: by tools below
     }
@@ -84,6 +113,8 @@ function isHarnessConfig(path: string): boolean {
 export class ScriptedSandbox implements Sandbox {
   readonly adapter: string;
   readonly execs: ExecRecord[] = [];
+  /** v0.6: the tool calls the seat box's `SandboxTools` made in the microVM. */
+  readonly toolExecs: ToolExec[] = [];
   /** Read `get_step_input` before each step that has a token (default on). */
   readInputs = true;
   /** v0.4 (an): text every agent process writes to stderr besides its own (a canary). */
@@ -93,6 +124,10 @@ export class ScriptedSandbox implements Sandbox {
   private plants: Record<string, string>[] = [];
   private during: { kind: ExecKind; fn: () => Promise<void> | void }[] = [];
   private frozen = false;
+  /** v0.6 (bd): the next creates are refused with these rules (e.g. no usable `/dev/kvm`). */
+  refuseCreate: Refusal[] | null = null;
+  /** v0.6: every create's proxy, in order (inv-47: none without one). */
+  readonly creates: { runId: string; stepId: string; proxy: ProxySpec | null }[] = [];
   private released = false;
   private parked: (() => void)[] = [];
 
@@ -147,8 +182,16 @@ export class ScriptedSandbox implements Sandbox {
     });
   }
 
-  create(runId: string, stepId: string, opts: { image?: string; size?: string }): Promise<SandboxHandle> {
-    return this.guard(() => this.inner.create(runId, stepId, opts));
+  create(
+    runId: string,
+    stepId: string,
+    opts: { image?: string; size?: string; proxy?: ProxySpec },
+  ): Promise<SandboxHandle> {
+    return this.guard(async () => {
+      this.creates.push({ runId, stepId, proxy: opts.proxy ?? null });
+      if (this.refuseCreate) throw new SandboxRefused(this.refuseCreate);
+      return this.inner.create(runId, stepId, opts);
+    });
   }
 
   putFiles(h: SandboxHandle, tar: Readable, destRel: string): Promise<void> {
@@ -157,12 +200,20 @@ export class ScriptedSandbox implements Sandbox {
 
   exec(h: SandboxHandle, req: ExecReq): Promise<ExecRes> {
     return this.guard(async () => {
+      if (!isHarness(req.argv) && !(req.argv[0] === '/bin/sh' && req.argv[1] === '-e')) {
+        const res = await this.inner.exec(h, req);
+        this.toolExecs.push({ handle: h, argv: [...req.argv], env: { ...req.env }, cwdRel: req.cwdRel, res });
+        return res;
+      }
       const kind = execKind(req.argv);
       if (kind === 'version') return this.inner.exec(h, req);
       const dir = this.inner.pathOf(h);
       const harnessDir = join(dir, STEP_DIRS.harness);
       const harnessFiles: Record<string, string> = {};
       for (const f of await listFiles(harnessDir)) harnessFiles[f] = await readFile(join(harnessDir, f), 'utf8');
+      const kitDir = join(dir, 'kit');
+      const kitFiles: Record<string, string> = {};
+      for (const f of await listFiles(kitDir)) kitFiles[f] = await readFile(join(kitDir, f), 'utf8');
       const worktreeDir = join(dir, STEP_DIRS.worktree);
       const worktree = await listFiles(worktreeDir);
       const harnessConfig: Record<string, string> = {};
@@ -175,6 +226,7 @@ export class ScriptedSandbox implements Sandbox {
         stdin: req.stdin ?? '',
         worktree,
         harnessFiles,
+        kitFiles,
         harnessConfig,
       };
       this.execs.push(rec);

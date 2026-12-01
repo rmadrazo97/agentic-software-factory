@@ -3,10 +3,11 @@
 // another's or its own. A failing tick is logged by code and the loop goes on; the next
 // iteration starts `intervalMs` after the previous one ended, so a long step delays the loop
 // rather than stacking iterations.
-import type { StepInputSource } from '@asf/api';
+import { REAPER_INTERVAL_MS, type StepInputSource } from '@asf/api';
 import type {
   ControlPublisher,
   Digests,
+  EgressModule,
   Exporter,
   Gates,
   Handover,
@@ -16,6 +17,7 @@ import type {
   Programs,
   Publisher,
   Raises,
+  Reaper,
   Recovery,
   Retention,
   Reviewer,
@@ -57,6 +59,10 @@ export interface ServiceParts {
   retention: Retention;
   /** v0.5: agent requests (`raise/`, V5-6); the evidence and expiry ticks are `createRaiseTimers`. */
   raises: Raises;
+  /** v0.6: the run's egress plan and its denial collector (`egress/`, V6-8). */
+  egress: EgressModule;
+  /** v0.6: orphaned sandboxes and proxies (`reaper/`, V6-9); every two minutes by `createReaperTimer`. */
+  reaper: Reaper;
 }
 
 /**
@@ -75,6 +81,9 @@ export type ServicePartsFactory = (ctx: () => ServiceContext) => ServiceParts | 
 export const MODULE_ORDER: readonly ModuleName[] = [
   'core',
   'recovery',
+  // v0.6: sweeps orphaned sandboxes and proxies at start, after the crash sweep and before the run
+  // module (whose start-up sweeps once more, then destroys what its own runs left). No tick.
+  'reaper',
   'intake',
   'run',
   'session',
@@ -85,6 +94,8 @@ export const MODULE_ORDER: readonly ModuleName[] = [
   'observe',
   // v0.5: registers `close` (V5-6); no tick (its evidence and expiry timers run apart from the loop).
   'raise',
+  // v0.6: no action and no tick (the run worker calls it).
+  'egress',
 ];
 
 export interface LoopOptions {
@@ -253,6 +264,39 @@ export function createRaiseTimers(
     ],
     log,
     'raise.timer_failed',
+  );
+}
+
+// ---- v0.6: the reaper timer (plan-v0.6 §3.5, runtime 7, inv-55) ----
+
+export interface ReaperTimerOptions {
+  /** Default `REAPER_INTERVAL_MS` (two minutes). */
+  everyMs?: number;
+}
+
+/**
+ * The reaper's sweep every two minutes, apart from the loop as the other timers: it takes the
+ * sandbox slot without waiting (a live step goes first) and never throws by contract; a throw
+ * anyway is logged by name. What it reaped is logged by count (`reaper.swept`).
+ */
+export function createReaperTimer(
+  reaper: Pick<Reaper, 'sweep'>,
+  log: ServiceLogger,
+  opts: ReaperTimerOptions = {},
+): ObserveTimers {
+  return createPartTimers(
+    [
+      {
+        name: 'reaper',
+        everyMs: opts.everyMs ?? REAPER_INTERVAL_MS,
+        run: async () => {
+          const r = await reaper.sweep();
+          if (r.sandboxes > 0 || r.proxies > 0) log.warn('reaper.swept', { when: 'timer', ...r });
+        },
+      },
+    ],
+    log,
+    'reaper.timer_failed',
   );
 }
 

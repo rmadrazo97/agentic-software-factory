@@ -61,9 +61,9 @@ export const SANDBOX_CHECK_REASON: Readonly<
 
 /**
  * A v0.6 start check failed (isolation floor, egress gate, proxy, sandbox create). `startCheck`
- * is the `run.start_refused` check and `reason` the run's fail reason. The base class's `check`
- * stays `sandbox-refused` until `StartRefused.check` takes the v0.6 checks (request V6-9), so
- * callers that read only the base class (triage, the review steps) fail with `sandbox`.
+ * is the `run.start_refused` check and `reason` the run's fail reason. Since request V6-9 the base
+ * class's `check` is `startCheck` too, so callers that read only the base class (triage, the review
+ * steps) map it with their own table.
  */
 export class SandboxStartRefused extends StartRefused {
   constructor(
@@ -71,7 +71,7 @@ export class SandboxStartRefused extends StartRefused {
     rules: string[],
     readonly reason: Exclude<RunReason, 'killed' | 'expired' | 'closed'>,
   ) {
-    super('sandbox-refused', rules);
+    super(startCheck, rules);
   }
 }
 

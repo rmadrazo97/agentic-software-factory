@@ -1,6 +1,9 @@
 // One scenario's world (plan §15): the real `startService` with the real WP-11..14 modules and
 // the real MCP door, on a fresh Postgres database, with FakeForge, FakeHarness and FakeSandbox
-// (through `ScriptedSandbox`). The owner talks to it through the real API client (`createApiClient`,
+// (through `ScriptedSandbox`). v0.6 (plan-v0.6 §9): every step behind the reference proxy
+// (`NodeProxy`), in the microVM as the shipped seat box guards it (`seatBoxParts`), with candidate
+// A's four tools on the MCP door; the harness runs co-located in the microVM by default, or in the
+// real seat runner (`seatRunner: true`). The owner talks to it through the real API client (`createApiClient`,
 // the CLI's own) or the real CLI bin (`cli.ts`), and through the Slack door (`slack.ts`).
 import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -16,13 +19,16 @@ import {
   type StepReport,
   type Store,
 } from '@asf/api';
-import type { Clock, Telemetry } from '@asf/seams';
+import { NodeProxy, type NodeProxyOptions } from '@asf/proxy/testing';
+import type { Clock, HarnessHost, Telemetry } from '@asf/seams';
 import type { FakeClaudeBehaviour, FakeClaudeScript } from '@asf/seams/fakes';
 import { FakeForge, FakeHarness, FakeIdp, FakeSandbox, fakeSeatRoute } from '@asf/seams/fakes';
 import {
   parseServiceConfig,
   type RunningService,
   type ServiceLogger,
+  type StartOptions,
+  seatBoxParts,
   startService,
   telemetryFromEnv,
 } from '@asf/service';
@@ -31,6 +37,31 @@ import { type Database, freshDatabase } from './db.js';
 import { corePackFiles, lockText, publishPack } from './pack.js';
 import { APP, appFiles, type FactoryOptions, OWNER, PIN, REPO } from './repo.js';
 import { ScriptedSandbox } from './sandbox.js';
+import { ColocatedSeatHost, SEAT, SEAT_PORT, type SeatRunnerRig, userModeSeatRunner } from './seat.js';
+
+/** v0.6: the package mirror of every scenario's deployment (the fake mirror of (bg) answers for it). */
+export const MIRROR_HOST = 'registry.npmjs.org';
+
+/** v0.6: the scenarios' deployment (paths and pins only; the proxy, microVM and seat box are fakes). */
+export const E2E_DEPLOY = {
+  sandbox: {
+    adapter: 'e2b' as const,
+    e2bUrl: 'http://127.0.0.1:1',
+    templateId: 'asf-e2e',
+    templateDigest: 'build-e2e',
+    maxConcurrent: 1,
+    mirrors: [MIRROR_HOST],
+  },
+  proxy: {
+    envoyBin: '/nonexistent/envoy',
+    envoyDigest: `sha256:${'0'.repeat(64)}`,
+    listenHost: '127.0.0.1',
+    seatPort: SEAT_PORT,
+    envoyUser: { uid: 65534, gid: 65534 },
+    runRoot: '/nonexistent/envoy-runs',
+  },
+  seatBox: { sshTarget: 'asf-seat@vm', sshKeyPath: '/nonexistent/seat-key' },
+};
 
 export const API_TOKEN = `asf-e2e-${randomBytes(24).toString('base64url')}`;
 /** The Slack door's own API token: the service tells doors apart by token, never by header. */
@@ -162,6 +193,12 @@ export interface WorldOptions extends FactoryOptions {
    * collector fake's endpoint. Absent: no endpoint, export off.
    */
   otelEnv?: Record<string, string>;
+  /** v0.6: the reference proxy's resolver and dialer (default: every name unresolvable). */
+  proxy?: Pick<NodeProxyOptions, 'resolve' | 'dial' | 'upstreamTls'>;
+  /** v0.6: the harness in the real seat runner (user mode), not co-located in the microVM (scenario bf). */
+  seatRunner?: boolean;
+  /** v0.6: the fake harness's `HOME` (the seat box's login lives there in scenario bf). */
+  harnessHome?: string;
 }
 
 /** The identity App's client ID the fake IdP registers (never the factory App's `Iv1.e2e`). */
@@ -176,13 +213,21 @@ export interface StartOverrides {
   freshPorts?: boolean;
   /** v0.4: the `OTEL_*` variables for this start (default the world's `otelEnv`). */
   otelEnv?: Record<string, string>;
+  /** v0.6: start options beside the world's own (e.g. the reaper's timer). */
+  options?: Partial<StartOptions>;
 }
 
 export class World {
   readonly forge = new FakeForge({ owner: { ...OWNER } });
   readonly fakeSandbox = new FakeSandbox();
   sandbox = new ScriptedSandbox(this.fakeSandbox);
-  readonly harness = new FakeHarness({ version: PIN });
+  readonly harness: FakeHarness;
+  /** v0.6: one reference proxy for every start (a restarted service finds the orphans it left, bh). */
+  readonly proxy: NodeProxy;
+  /** v0.6: the `seat-box` host of the last start. */
+  seatHost!: HarnessHost;
+  /** v0.6: the real seat runner, with `seatRunner`. */
+  seatRunner: SeatRunnerRig | null = null;
   readonly log = recordingLogger();
   readonly clock = new OffsetClock();
   /** v0.3: the fake authorization server, with `oauth`. */
@@ -203,7 +248,10 @@ export class World {
   private constructor(
     readonly db: Database,
     private readonly opts: WorldOptions,
-  ) {}
+  ) {
+    this.harness = new FakeHarness({ version: PIN, ...(opts.harnessHome ? { home: opts.harnessHome } : {}) });
+    this.proxy = new NodeProxy({ resolve: async () => [], ...opts.proxy });
+  }
 
   static async create(tag: string, opts: WorldOptions = {}): Promise<World> {
     const w = new World(await freshDatabase(tag), opts);
@@ -234,6 +282,7 @@ export class World {
     await this.writePrivate(LOCAL_FILES.apiToken, `${API_TOKEN}\n`);
     await this.writePrivate(LOCAL_FILES.slackApiToken, `${SLACK_API_TOKEN}\n`);
     this.ports = { api: await freePort() };
+    if (this.opts.seatRunner) this.seatRunner = await userModeSeatRunner(this.harness.binPath);
     this.script('edit');
     await this.start();
   }
@@ -253,14 +302,29 @@ export class World {
    * Sets the fake agent's behaviour; outputs default to a valid brief, report and passing review.
    * v0.5: `raise` is behaviour `raise`'s tool input, call count and answers file (`support/raise.ts`).
    */
-  script(behaviour: FakeClaudeBehaviour, outputs: Outputs = {}, key?: string, raise?: FakeClaudeScript['raise']): void {
+  script(
+    behaviour: FakeClaudeBehaviour,
+    outputs: Outputs = {},
+    key?: string,
+    raise?: FakeClaudeScript['raise'],
+    tools?: FakeClaudeScript['tools'],
+  ): void {
     this.outputs = { triage: BRIEF, build: REPORT, verify: PASSING_REVIEW, ...outputs };
     this.harness.setScript({
       behaviour,
       outputs: this.outputs as Record<string, unknown>,
       ...(key ? { key } : {}),
       ...(raise ? { raise } : {}),
+      ...(tools ? { tools } : {}),
     });
+  }
+
+  /** v0.6: a waiting run to its merge: CI green, verify, the owner's approval on the head. */
+  async mergeOnApproval(key: string): Promise<void> {
+    await this.ci(key, 'success');
+    await this.tick();
+    await this.review(key, 'approved');
+    await this.tick();
   }
 
   /** Starts a service on this world's database (a restart when one ran before). */
@@ -286,20 +350,38 @@ export class World {
       workerId: 'asf-e2e',
       ...(this.idp ? { oauth: { issuer: this.idp.issuer, clientId: OAUTH_CLIENT_ID, mode: 'direct' } } : {}),
       telemetry: otlp.settings,
+      deploy: E2E_DEPLOY,
     });
+    // v0.6: the shipped seat box over the scripted microVM; its guarded sandbox is the service's.
+    const seat = seatBoxParts({
+      microVm: this.sandbox,
+      seatRunner: this.seatRunner?.channel ?? { prefix: ['/bin/false'] },
+      seat: SEAT,
+      harnessBinary: this.harness.binPath,
+    });
+    this.seatHost = this.seatRunner ? seat.host : new ColocatedSeatHost(this.sandbox);
     const svc = await startService(
       config,
       {
         forge: this.forge,
-        sandbox: this.sandbox,
+        sandbox: seat.sandbox,
         harness: this.harness,
         route: fakeSeatRoute,
         telemetry: otlp.telemetry,
         clock: this.clock,
         hostEnv: o.hostEnv ?? this.opts.hostEnv ?? { PATH: '/usr/bin:/bin', HOME: this.home },
+        proxy: this.proxy,
+        harnessHosts: { 'seat-box': this.seatHost },
+        seatTools: seat,
       },
       // The scenarios tick the loop by hand: the session lane polls on every tick.
-      { loop: { auto: false }, sessionPollSeconds: 0, log: this.log, ...(o.store ? { store: o.store } : {}) },
+      {
+        loop: { auto: false },
+        sessionPollSeconds: 0,
+        log: this.log,
+        ...(o.store ? { store: o.store } : {}),
+        ...o.options,
+      },
     );
     this.services.push(svc);
     this.svc = svc;
@@ -410,6 +492,8 @@ export class World {
     for (const s of this.services.reverse()) await s.stop().catch(() => undefined);
     for (const c of this.cleanups.reverse()) await c().catch(() => undefined);
     await this.fakeSandbox.cleanup().catch(() => undefined);
+    for (const h of await this.proxy.list()) await this.proxy.stop(h).catch(() => undefined);
+    await this.seatRunner?.cleanup().catch(() => undefined);
     this.harness.cleanup();
     await this.forge.cleanup().catch(() => undefined);
     await this.idp?.close().catch(() => undefined);

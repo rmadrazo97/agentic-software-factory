@@ -1,0 +1,97 @@
+// Inv-57 (plan-v0.6 §7, runtime 10): only the service holds the runtime channel. A structural test
+// of `core/compose.yaml` and `core/Dockerfile` (no Docker daemon here; the owner's `docker compose
+// up` on a clean host is §10 check 4): the E2B channel is mounted into `service` only, nothing is
+// privileged or holds the Docker socket, Postgres publishes no port, every image is pinned.
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
+
+const CORE = fileURLToPath(new URL('../../', import.meta.url));
+const composeText = readFileSync(`${CORE}compose.yaml`, 'utf8');
+const dockerfile = readFileSync(`${CORE}Dockerfile`, 'utf8');
+const ignore = readFileSync(`${CORE}Dockerfile.dockerignore`, 'utf8');
+
+interface Service {
+  image?: string;
+  build?: { context?: string; dockerfile?: string; args?: Record<string, string> };
+  volumes?: string[];
+  ports?: unknown[];
+  privileged?: boolean;
+  network_mode?: string;
+  cap_add?: string[];
+  cap_drop?: string[];
+  devices?: unknown[];
+  security_opt?: string[];
+  pid?: string;
+  ipc?: string;
+  userns_mode?: string;
+}
+const compose = parse(composeText) as { services: Record<string, Service>; volumes?: Record<string, unknown> };
+const services = Object.entries(compose.services);
+const CHANNEL = '${ASF_E2B_CHANNEL';
+
+describe('inv-57: only the service holds the runtime channel (compose.yaml, Dockerfile)', () => {
+  it('two services: the service and Postgres 16', () => {
+    expect(Object.keys(compose.services).sort()).toEqual(['postgres', 'service']);
+  });
+
+  it('the E2B channel is mounted into `service` only, read-only', () => {
+    const holders = services.filter(([, s]) => (s.volumes ?? []).some((v) => v.includes(CHANNEL))).map(([n]) => n);
+    expect(holders).toEqual(['service']);
+    const mount = compose.services.service?.volumes?.find((v) => v.includes(CHANNEL));
+    expect(mount).toMatch(/:ro$/);
+  });
+
+  it('no container is privileged, holds the Docker socket or a device, or shares the host PID or IPC', () => {
+    for (const [name, s] of services) {
+      expect(s.privileged ?? false, name).toBe(false);
+      expect(s.devices, name).toBeUndefined();
+      expect(s.pid, name).toBeUndefined();
+      expect(s.ipc, name).toBeUndefined();
+      expect(s.userns_mode, name).toBeUndefined();
+      expect(s.cap_drop, name).toEqual(['ALL']);
+      expect(s.cap_add ?? [], name).not.toContain('SYS_ADMIN');
+      expect(s.cap_add ?? [], name).not.toContain('NET_ADMIN');
+      expect(s.security_opt, name).toContain('no-new-privileges:true');
+    }
+    expect(composeText).not.toMatch(/docker\.sock|\/dev\/kvm|privileged:\s*true/);
+    expect(dockerfile).not.toMatch(/docker\.sock|privileged|sudo /);
+  });
+
+  it('Postgres publishes no port and has no network: the service reaches it on its unix socket', () => {
+    const pg = compose.services.postgres as Service;
+    expect(pg.ports).toBeUndefined();
+    expect(pg.network_mode).toBe('none');
+    expect(JSON.stringify(pg)).toContain('listen_addresses=');
+    expect(pg.volumes).toContain('pgsocket:/var/run/postgresql');
+    expect(compose.services.service?.volumes).toContain('pgsocket:/run/postgresql');
+  });
+
+  it('every image is pinned through a required variable; the Dockerfile builds from pinned args only', () => {
+    expect(compose.services.postgres?.image).toMatch(/^\$\{ASF_POSTGRES_IMAGE:\?/);
+    const args = compose.services.service?.build?.args ?? {};
+    expect(args.NODE_IMAGE).toMatch(/^\$\{ASF_NODE_IMAGE:\?/);
+    expect(args.ENVOY_IMAGE).toMatch(/^\$\{ASF_ENVOY_IMAGE:\?/);
+    const froms = dockerfile.split('\n').filter((l) => /^FROM\s/.test(l));
+    expect(froms.map((l) => l.replace(/\$\{([A-Z_]+)\}/, 'ARG:$1'))).toEqual([
+      'FROM ARG:ENVOY_IMAGE AS envoy',
+      'FROM ARG:NODE_IMAGE AS build',
+      'FROM ARG:NODE_IMAGE',
+    ]);
+    expect(dockerfile).toContain('pnpm install --frozen-lockfile');
+  });
+
+  it('no secret is built into the image: only core/ and packs/core/ are copied, without local state', () => {
+    const copies = dockerfile.split('\n').filter((l) => /^COPY\s/.test(l));
+    expect(copies).toEqual([
+      'COPY core/ core/',
+      'COPY packs/core/ packs/core/',
+      'COPY --from=envoy /usr/local/bin/envoy /opt/asf/envoy/envoy',
+      'COPY --from=build /src /opt/asf/src',
+    ]);
+    for (const line of ['**', '!core/', '!packs/core/', '**/node_modules', '**/.git', 'core/.build'])
+      expect(ignore.split('\n')).toContain(line);
+    expect(dockerfile).not.toMatch(/\b(ENV|ARG)\s+\S*(KEY|TOKEN|SECRET|PASSWORD)/i);
+  });
+});

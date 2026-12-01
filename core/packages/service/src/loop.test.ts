@@ -4,6 +4,7 @@ import {
   createLoop,
   createObserveTimers,
   createRaiseTimers,
+  createReaperTimer,
   EVIDENCE_EVERY_MS,
   MODULE_ORDER,
   orderModules,
@@ -74,6 +75,8 @@ describe('the tick loop', () => {
     expect(MODULE_ORDER).toEqual([
       'core',
       'recovery',
+      // v0.6: the reaper's start-up sweep after the crash sweep, before the run module.
+      'reaper',
       'intake',
       'run',
       'session',
@@ -83,6 +86,8 @@ describe('the tick loop', () => {
       'observe',
       // v0.5: registers `close`; its ticks are V5-11's.
       'raise',
+      // v0.6: no action and no tick.
+      'egress',
     ]);
   });
 
@@ -275,5 +280,40 @@ describe('the observe timers (v0.4 3.1 step 2, invariant 32)', () => {
     const after = { checks, sweeps };
     await wait(20);
     expect({ checks, sweeps }).toEqual(after);
+  });
+
+  it('v0.6: the reaper sweeps every two minutes on its own timer; what it reaped is logged; a throw goes on', async () => {
+    const warns: Record<string, unknown>[] = [];
+    const errors: Record<string, unknown>[] = [];
+    const log: ServiceLogger = {
+      info() {},
+      warn: (e, f) => {
+        warns.push({ e, ...f });
+      },
+      error: (_e, f) => {
+        errors.push(f ?? {});
+      },
+    };
+    let sweeps = 0;
+    const timer = createReaperTimer(
+      {
+        async sweep() {
+          sweeps += 1;
+          if (sweeps === 2) throw new TypeError('boom');
+          return sweeps === 1 ? { sandboxes: 1, proxies: 2 } : { sandboxes: 0, proxies: 0 };
+        },
+      },
+      log,
+      { everyMs: 2 },
+    );
+    timer.start();
+    await wait(40);
+    await timer.stop();
+    expect(sweeps).toBeGreaterThan(2);
+    expect(warns).toEqual([{ e: 'reaper.swept', when: 'timer', sandboxes: 1, proxies: 2 }]);
+    expect(errors).toContainEqual({ part: 'reaper', error: 'TypeError' });
+    const after = sweeps;
+    await wait(10);
+    expect(sweeps).toBe(after);
   });
 });

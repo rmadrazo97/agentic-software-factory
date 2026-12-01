@@ -31,12 +31,12 @@ import {
   TEXT_TTL_DAYS,
   type WorkItem,
 } from '@asf/api';
-import { HARNESS_DIR_FROM_CWD, readTar, type TarEntry } from '@asf/seams';
+import { readTar, type TarEntry } from '@asf/seams';
 import { type RunStepRequest, type RunStepResult, type ServiceContext, StartRefused, StepPaused } from '../context.js';
 import { checkReport } from '../onboard/report.js';
 import { runStartChecks, type StartCheckResult } from './checks.js';
 import { parkForAccept, sameCriteria } from './criteria.js';
-import type { Executor } from './executor.js';
+import { type Executor, KIT_DIR_FROM_CWD } from './executor.js';
 import { remainingBudgetMs } from './limits.js';
 import type { LiveSteps } from './live.js';
 import { failRun, publishRefusalReason } from './outcome.js';
@@ -503,7 +503,7 @@ export class Worker {
       kind: 'onboard',
       app: run.app,
       repo: c.repo,
-      scriptsDir: `${HARNESS_DIR_FROM_CWD}/${ONBOARD_KIT_DIR}`,
+      scriptsDir: `${KIT_DIR_FROM_CWD}/${ONBOARD_KIT_DIR}`,
     };
     const res = await this.execStep(run, {
       kind: 'onboard',

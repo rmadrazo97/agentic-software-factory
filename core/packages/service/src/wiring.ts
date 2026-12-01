@@ -3,16 +3,29 @@
 // `only-wiring-imports-adapters`); everything else sees the seams.
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { SEAT_PASS_THROUGH_HOSTS, type StepInputSource } from '@asf/api';
+import { type DeployConfig, type DeployProxyConfig, SEAT_PASS_THROUGH_HOSTS, type StepInputSource } from '@asf/api';
 import { createGitHubForge } from '@asf/forge-github';
 import { ClaudeHarness } from '@asf/harness-claude';
+import { EnvoyRunner, type GuardResult, probeHostFirewall } from '@asf/proxy';
+import { createE2bSandbox } from '@asf/sandbox-e2b';
 import { PocVmSandbox, type RunnerChannel, sshChannel } from '@asf/sandbox-poc';
-import { type Clock, type Environment, type ModelRoute, noopTelemetry, systemClock, type Telemetry } from '@asf/seams';
+import {
+  type Clock,
+  type Environment,
+  type ModelRoute,
+  noopTelemetry,
+  type Sandbox,
+  type SeatListener,
+  systemClock,
+  type Telemetry,
+} from '@asf/seams';
+import { createSeatBox, type SeatBox, type SeatRunnerChannel, sshSeatChannel } from '@asf/seat-box';
 import { OtlpTelemetry, otlpConfigFromEnv } from '@asf/telemetry-otlp';
 import { readPrivateFile } from './config.js';
 import type {
   ControlPublisher,
   Digests,
+  EgressModule,
   Exporter,
   Gates,
   Handover,
@@ -21,6 +34,7 @@ import type {
   Programs,
   Publisher,
   Raises,
+  Reaper,
   Recovery,
   Retention,
   Reviewer,
@@ -30,6 +44,7 @@ import type {
   SessionLane,
   StepExecutor,
 } from './context.js';
+import * as egressFolder from './egress/index.js';
 import * as gatesFolder from './gates/index.js';
 import * as intakeFolder from './intake/index.js';
 import type { ServiceParts, ServicePartsFactory } from './loop.js';
@@ -38,6 +53,7 @@ import * as onboardFolder from './onboard/index.js';
 import * as programFolder from './program/index.js';
 import * as publishFolder from './publish/index.js';
 import * as raiseFolder from './raise/index.js';
+import * as reaperFolder from './reaper/index.js';
 import * as recoveryFolder from './recovery/index.js';
 import * as reviewFolder from './review/index.js';
 import * as runFolder from './run/index.js';
@@ -45,9 +61,9 @@ import * as sessionFolder from './session/index.js';
 
 /**
  * Route `seat` (plan §3: "one constant in wiring"): the owner's own plan inside decision 47's
- * scope. It adds nothing to the step environment and counts no spend. v0.6 §5 (V6-0): it names
- * its pass-through hosts (the seat listener's, `SEAT_PASS_THROUGH_HOSTS`) and runs the harness in
- * the seat box; until V6-9 the run path ignores both (the v0.5 path).
+ * scope. It adds nothing to the step environment and counts no spend. v0.6 §3.4: it names its
+ * pass-through hosts (the seat listener's, `SEAT_PASS_THROUGH_HOSTS`) and runs the harness in the
+ * seat box (candidate A).
  */
 export const SEAT_ROUTE: ModelRoute = Object.freeze({
   name: 'seat',
@@ -152,6 +168,129 @@ export async function otlpEnvWithHeadersFile(
   return out;
 }
 
+/** The deployment could not be wired (fixed text: a path or field, never a key or a file's content). */
+export class DeployWiringError extends Error {
+  override readonly name = 'DeployWiringError';
+}
+
+/**
+ * v0.6 (request V6-5): the run proxy, one Envoy per run. No `guard` override: the default
+ * (`probeHostFirewall` as `envoyUser`) refuses every start until the host firewall is installed
+ * (`scripts/envoy-firewall.sh`), so no run starts on a host where Envoy could reach a private
+ * address. Envoy never runs as root or as the service's own user (the firewall could not tell it
+ * apart): refused here, before anything starts.
+ */
+export function envoyRunnerFor(p: DeployProxyConfig, opts: { serviceUid?: number } = {}): EnvoyRunner {
+  const own = opts.serviceUid ?? (typeof process.getuid === 'function' ? process.getuid() : -1);
+  if (p.envoyUser.uid === 0 || p.envoyUser.uid === own) {
+    throw new DeployWiringError('deploy.proxy.envoyUser must be its own user, never root or the service user');
+  }
+  return new EnvoyRunner({
+    envoyBin: p.envoyBin,
+    envoyDigest: p.envoyDigest,
+    listenHost: p.listenHost,
+    seatPort: p.seatPort,
+    runRoot: p.runRoot,
+    runAs: { ...p.envoyUser },
+  });
+}
+
+/** v0.6: whether the host firewall holds for Envoy's user (for `startup.proxy`; never throws). */
+export async function hostFirewallHolds(p: DeployProxyConfig): Promise<GuardResult> {
+  try {
+    return await probeHostFirewall(p.envoyUser);
+  } catch {
+    return { ok: false, reason: 'the probe could not run' };
+  }
+}
+
+/**
+ * v0.6 §3.4 (request V6-6 §4): candidate A over a microVM adapter. `sandbox` is the guarded
+ * microVM (the only `Sandbox` the service may use on `seat`), `host` the seat box's harness host,
+ * `tools` the MCP door's sink and `startStep` the executor's binding. Also what the e2e suite
+ * wires (with the runner reached directly, in user mode), so the scenarios run the shipped code.
+ */
+export function seatBoxParts(o: {
+  microVm: Sandbox;
+  seatRunner: SeatRunnerChannel;
+  seat: SeatListener;
+  harnessBinary: string;
+}): SeatBox {
+  return createSeatBox(o);
+}
+
+/** The ssh channel to the seat box's runner: its own login and key, the PoC VM's ssh config. */
+export function seatChannel(
+  config: Pick<ServiceConfig, 'vm' | 'ports'>,
+  seatBox: NonNullable<DeployConfig['seatBox']>,
+): SeatRunnerChannel {
+  return sshSeatChannel({
+    target: seatBox.sshTarget,
+    identityFile: seatBox.sshKeyPath,
+    configFile: config.vm.sshConfigPath ?? 'none',
+    ...(config.ports.mcp > 0 ? { mcpPort: config.ports.mcp } : {}),
+  });
+}
+
+/**
+ * v0.6: the sandbox, proxy, harness host and tools a deployment wires (plan §3, §5). With
+ * `deploy.sandbox` (E2B Embed): the guarded microVM, the seat box and its tools, and Envoy. Without
+ * it, the PoC VM stays the sandbox (`poc-vm`, the configured default until the owner's real
+ * conformance run, plan §10 check 2 and V6-12): its runs fail closed at the isolation floor
+ * (`isolation-unavailable`), so ring 0 stays on the v0.5 release meanwhile (§8 wave D).
+ */
+export async function sandboxAdapters(
+  config: ServiceConfig,
+  o: { fetch?: typeof fetch } = {},
+): Promise<Pick<ServiceAdapters, 'sandbox' | 'proxy' | 'harnessHosts' | 'seatTools'>> {
+  const deploy = config.deploy;
+  const proxy = deploy?.proxy ? envoyRunnerFor(deploy.proxy) : undefined;
+  if (!deploy?.sandbox) {
+    return { sandbox: new PocVmSandbox({ channel: vmChannel(config) }), ...(proxy ? { proxy } : {}) };
+  }
+  if (!deploy.proxy || !deploy.seatBox)
+    throw new DeployWiringError('deploy.sandbox needs deploy.proxy and deploy.seatBox');
+  let microVm: Sandbox | null;
+  try {
+    microVm = await createE2bSandbox(deploy, o.fetch ? { fetch: o.fetch } : {});
+  } catch (e) {
+    // The adapter's messages are fixed text naming the field (never the key or the path's content).
+    throw new DeployWiringError(e instanceof Error ? e.message : 'deploy.sandbox could not be wired');
+  }
+  if (!microVm) throw new DeployWiringError('deploy.sandbox could not be wired');
+  const seatBox = seatBoxParts({
+    microVm,
+    seatRunner: seatChannel(config, deploy.seatBox),
+    seat: { host: deploy.proxy.listenHost, port: deploy.proxy.seatPort },
+    harnessBinary: config.harnessBinaryPath,
+  });
+  return {
+    sandbox: seatBox.sandbox,
+    ...(proxy ? { proxy } : {}),
+    harnessHosts: { 'seat-box': seatBox.host },
+    seatTools: seatBox,
+  };
+}
+
+/**
+ * Plan §10 check 2 (`pnpm conformance --adapter e2b --proxy envoy`, wave D): the raw E2B adapter
+ * (not the seat box's guarded one: the contracts test the adapter itself) and Envoy, as this
+ * deployment configures them. Only the conformance suite uses it; it refuses a deployment
+ * without both.
+ */
+export async function conformanceAdapters(
+  config: ServiceConfig,
+): Promise<{ sandbox: Sandbox; proxy: EnvoyRunner; deploy: DeployConfig }> {
+  const deploy = config.deploy;
+  if (!deploy?.sandbox || !deploy.proxy)
+    throw new DeployWiringError('conformance needs deploy.sandbox and deploy.proxy');
+  const sandbox = await createE2bSandbox(deploy).catch((e: unknown) => {
+    throw new DeployWiringError(e instanceof Error ? e.message : 'deploy.sandbox could not be wired');
+  });
+  if (!sandbox) throw new DeployWiringError('deploy.sandbox could not be wired');
+  return { sandbox, proxy: envoyRunnerFor(deploy.proxy), deploy };
+}
+
 /** The real adapters for `startService`. Reads the App key from its 0600 file; makes no network call. */
 export async function createAdapters(config: ServiceConfig, opts: WiringOptions = {}): Promise<ServiceAdapters> {
   const privateKey = (await readPrivateFile(config.githubApp.privateKeyPath)).toString('utf8');
@@ -163,7 +302,7 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
     privateKey,
     mirrorRoot: opts.mirrorRoot ?? join(homedir(), '.local', 'share', 'asf', 'mirrors'),
   });
-  const sandbox = new PocVmSandbox({ channel: vmChannel(config) });
+  const places = await sandboxAdapters(config);
   // Spike S3-1 (request V3-3 #3): undefined keeps the safe default (settings may load mid-run).
   const harness = new ClaudeHarness({
     binaryPath: config.harnessBinaryPath,
@@ -171,7 +310,14 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
       ? { settingsMayLoadMidRun: config.spikeS3.settingsMayLoadMidRun }
       : {}),
   });
-  return { forge, sandbox, harness, route: SEAT_ROUTE, telemetry: opts.telemetry ?? noopTelemetry, clock: systemClock };
+  return {
+    forge,
+    ...places,
+    harness,
+    route: SEAT_ROUTE,
+    telemetry: opts.telemetry ?? noopTelemetry,
+    clock: systemClock,
+  };
 }
 
 /**
@@ -205,6 +351,10 @@ export function vmChannel(config: Pick<ServiceConfig, 'vm' | 'ports'>): RunnerCh
  *   observe/index.ts  observeModule: Module; createExporter(ctx): Exporter (V4-6);
  *                     createDigests(ctx): Digests (V4-7); createRetention(ctx): Retention (V4-8)   (v0.4)
  *   raise/index.ts    raiseModule: Module; createRaises(ctx: () => ServiceContext): Raises  (v0.5, V5-6)
+ *   egress/index.ts   egressModule: Module; createEgress(ctx): EgressModule                 (v0.6, V6-8)
+ *   reaper/index.ts   reaperModule: Module; createReaper(ctx: () => ServiceContext): Reaper (v0.6, V6-9)
+ * v0.6: the run parts get candidate A's tool binding (`seatTools`, request V6-9 §2) as executor
+ * options; `defaultServiceParts` takes it from the adapters.
  * The run parts also give `parked` and `isLive` (v0.3, V3-10): the crash sweep never touches a
  * run or step this process holds live.
  * `createRunParts` and `createSessionParts` get a getter (their parts read the context when they
@@ -233,6 +383,10 @@ export const MODULE_EXPORTS = {
   // v0.5: the `raise` module (the `close` action) and the `Raises` part (the MCP door's `raise`
   // sink); its evidence and expiry timers are main's (`createRaiseTimers`).
   raise: { path: './raise/index.js', module: 'raiseModule', factory: 'createRaises' },
+  // v0.6: the run's egress (V6-8) and the reaper (V6-9); the reaper's timer is main's
+  // (`createReaperTimer`).
+  egress: { path: './egress/index.js', module: 'egressModule', factory: 'createEgress' },
+  reaper: { path: './reaper/index.js', module: 'reaperModule', factory: 'createReaper' },
 } as const;
 
 export type ModuleImporter = (path: string) => Promise<Record<string, unknown>>;
@@ -254,6 +408,8 @@ const MODULE_FOLDERS: Readonly<Record<string, Record<string, unknown>>> = {
   [MODULE_EXPORTS.program.path]: programFolder,
   [MODULE_EXPORTS.observe.path]: observeFolder,
   [MODULE_EXPORTS.raise.path]: raiseFolder,
+  [MODULE_EXPORTS.egress.path]: egressFolder,
+  [MODULE_EXPORTS.reaper.path]: reaperFolder,
 };
 
 /** A module folder by its `MODULE_EXPORTS` path. Tests inject another importer to check the start-up checks. */
@@ -302,7 +458,10 @@ function factoryOf(mod: Record<string, unknown>, name: string, path: string): (a
  * a missing export refuses start-up (a missing `Handover` or `SessionLane` would otherwise refuse
  * every accept and grant no review slot, silently).
  */
-export function defaultServiceParts(importer: ModuleImporter = importServiceModule): ServicePartsFactory {
+export function defaultServiceParts(
+  importer: ModuleImporter = importServiceModule,
+  o: { seatTools?: ServiceAdapters['seatTools'] } = {},
+): ServicePartsFactory {
   return async (ctx) => {
     const load = async (path: string) => {
       try {
@@ -312,7 +471,7 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
       }
     };
     const E = MODULE_EXPORTS;
-    const [intake, run, publish, review, gates, session, recovery, onboard, program, observe, raise] =
+    const [intake, run, publish, review, gates, session, recovery, onboard, program, observe, raise, egress, reaper] =
       await Promise.all([
         load(E.intake.path),
         load(E.run.path),
@@ -325,9 +484,15 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
         load(E.program.path),
         load(E.observe.path),
         load(E.raise.path),
+        load(E.egress.path),
+        load(E.reaper.path),
       ]);
 
-    const runParts = factoryOf(run, E.run.factory, E.run.path)(ctx) as Record<string, unknown>;
+    const runFactory = factoryOf(run, E.run.factory, E.run.path) as unknown as (
+      c: unknown,
+      opts: unknown,
+    ) => Record<string, unknown>;
+    const runParts = runFactory(ctx, o.seatTools ? { executor: { seatTools: o.seatTools } } : {});
     const sessionParts = factoryOf(session, E.session.factory, E.session.path)(ctx) as Record<string, unknown>;
     const modules: Module[] = [
       moduleFrom(exported(recovery, E.recovery.module, E.recovery.path), E.recovery.module),
@@ -338,6 +503,8 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
       moduleFrom(exported(onboard, E.onboard.module, E.onboard.path), E.onboard.module),
       moduleFrom(exported(observe, E.observe.module, E.observe.path), E.observe.module),
       moduleFrom(exported(raise, E.raise.module, E.raise.path), E.raise.module),
+      moduleFrom(exported(egress, E.egress.module, E.egress.path), E.egress.module),
+      moduleFrom(exported(reaper, E.reaper.module, E.reaper.path), E.reaper.module),
     ];
     // v0.3: the crash sweep never touches what this process holds live (V3-13, V3-10).
     if (typeof runParts.isLive !== 'function') throw new ModuleWiringError('run parts do not implement isLive');
@@ -420,6 +587,34 @@ export function defaultServiceParts(importer: ModuleImporter = importServiceModu
         ['raise', 'checkEvidence', 'sweep'],
         'raises',
       ),
+      // v0.6: the egress module reads the context when a method runs (proxy, store, mask, log,
+      // config); the reaper takes the getter.
+      egress: hasMethods<EgressModule>(
+        factoryOf(
+          egress,
+          E.egress.factory,
+          E.egress.path,
+        )({
+          get proxy() {
+            return ctx().proxy;
+          },
+          get store() {
+            return ctx().store;
+          },
+          get mask() {
+            return ctx().mask;
+          },
+          get log() {
+            return ctx().log;
+          },
+          get config() {
+            return ctx().config;
+          },
+        }),
+        ['plan', 'collect'],
+        'egress',
+      ),
+      reaper: hasMethods<Reaper>(factoryOf(reaper, E.reaper.factory, E.reaper.path)(ctx), ['sweep'], 'reaper'),
     } satisfies ServiceParts;
   };
 }

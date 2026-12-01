@@ -116,6 +116,8 @@ describe('injection stays off (inv-54)', () => {
         envoyDigest: `sha256:${'a'.repeat(64)}`,
         listenHost: '10.0.0.1',
         seatPort: 7470,
+        envoyUser: { uid: 990, gid: 990 },
+        runRoot: '/var/lib/asf/envoy',
       },
     };
     expect(JSON.stringify(deploy)).not.toMatch(/inject/i);

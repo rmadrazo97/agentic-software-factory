@@ -27,7 +27,7 @@ import {
 } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Caller, RunStepRequest } from '../context.js';
-import { specPathsValid } from './index.js';
+import { KIT_DIR, specPathsValid } from './index.js';
 import { lineCount } from './scope.js';
 import {
   BRIEF,
@@ -74,12 +74,12 @@ function recordSteps(world: World): RunStepRequest[] {
   return seen;
 }
 
-/** Records the harness-folder files each step was given. */
-function recordHarnessFiles(world: World): TarEntry[][] {
+/** Records the files each step was given in one microVM folder (default the harness folder). */
+function recordHarnessFiles(world: World, folder: string = STEP_DIRS.harness): TarEntry[][] {
   const out: TarEntry[][] = [];
   const real = world.sandbox.putFiles.bind(world.sandbox);
   world.sandbox.putFiles = async (h, tar, dest) => {
-    if (dest !== STEP_DIRS.harness) return real(h, tar, dest);
+    if (dest !== folder) return real(h, tar, dest);
     const entries = await readTar(tar);
     out.push(entries);
     const { tarFromEntries } = await import('@asf/seams');
@@ -522,7 +522,10 @@ describe.skipIf(!hasDatabase)('route onboard', () => {
   it('inv-26: one onboard step with the fixed scripts beside the worktree; control PR first, then the app PR; waiting (ci)', async () => {
     w = await makeWorld('onboard');
     const steps = recordSteps(w);
-    const files = recordHarnessFiles(w);
+    // V6-11 fix: the scripts go to the microVM's own `kit/` folder, never `harness/` (the seat
+    // box's guard refuses a harness folder in the microVM, so onboarding failed under it).
+    const harnessFiles = recordHarnessFiles(w);
+    const files = recordHarnessFiles(w, KIT_DIR);
     const order: string[] = [];
     const realPublish = w.publisher.publishStep.bind(w.publisher);
     w.publisher.publishStep = async (...a) => {
@@ -550,7 +553,7 @@ describe.skipIf(!hasDatabase)('route onboard', () => {
     expect(steps).toHaveLength(1);
     expect(steps[0]).toMatchObject({
       kind: 'onboard',
-      input: { kind: 'onboard', app: 'shop', repo, scriptsDir: '../harness/onboard-scripts' },
+      input: { kind: 'onboard', app: 'shop', repo, scriptsDir: '../kit/onboard-scripts' },
       checkout: { repo, commit: head.sha },
       writeScope: ['AGENTS.md', '**/AGENTS.md'],
     });
@@ -558,6 +561,7 @@ describe.skipIf(!hasDatabase)('route onboard', () => {
     expect(names).toEqual(expect.arrayContaining(['onboard-scripts/detect', 'onboard-scripts/level']));
     const detect = files[0]?.find((e) => e.path === 'onboard-scripts/detect');
     expect(detect?.type === 'file' && (detect.mode ?? 0) & 0o100).toBeTruthy();
+    expect(harnessFiles.flat().map((e) => e.path)).not.toContain('onboard-scripts/detect');
     expect(w.publisher.published[0]?.entries.map((e) => e.path)).toContain('AGENTS.md');
   });
 

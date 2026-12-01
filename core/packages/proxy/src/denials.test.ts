@@ -24,6 +24,10 @@ describe('parseAccessLogLine', () => {
       port: 443,
       denied: true,
     });
+    // V6-11 fix: a plain-HTTP request on a socket listener with no port names port 80, not 443.
+    expect(parseAccessLogLine(deny('169.254.169.254', 'sandbox', 'GET'))).toMatchObject({ port: 80, denied: true });
+    expect(parseAccessLogLine(deny('evil.example', 'seat', 'POST'))).toMatchObject({ port: 80 });
+    expect(parseAccessLogLine(deny('evil.example:8080', 'sandbox', 'GET'))).toMatchObject({ port: 8080 });
     expect(parseAccessLogLine(allow('ok.example:443'))?.denied).toBe(false);
     expect(parseAccessLogLine(deny('[2606:4700::1111]:443'))).toMatchObject({ host: '2606:4700::1111', port: 443 });
     // An unreadable authority is still counted, under its raw (lowercased, capped) text and port 0.

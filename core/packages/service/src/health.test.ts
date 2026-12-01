@@ -1,8 +1,8 @@
 // Health (WP-10 acceptance): reports Postgres, the harness pin and the VM probe; plus config and
 // the CI check. FakeSandbox and FakeHarness stand in for the VM; the store is stubbed.
 import type { FactoryState, Store } from '@asf/api';
-import { SANDBOX_CREATE_RULES } from '@asf/seams';
-import { FakeHarness, FakeSandbox } from '@asf/seams/fakes';
+import { type HarnessHost, SANDBOX_CREATE_RULES } from '@asf/seams';
+import { FakeHarness, FakeProxy, FakeSandbox } from '@asf/seams/fakes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CiCheckResult, ServiceLogger } from './context.js';
 import { createHealth, type HealthDeps } from './health.js';
@@ -208,5 +208,71 @@ describe('createHealth', () => {
       { app: 'a', status: 'fail', rule: 'secrets', failures },
       { app: 'b', status: 'unknown', rule: 'ci-check-unavailable', failures: [] },
     ]);
+  });
+});
+
+describe('v0.6: the probe behind its own run proxy, the pin on the seat box (3.5)', () => {
+  function seatHost(calls: string[], version = '2.1.7'): HarnessHost {
+    return {
+      name: 'seat-box',
+      holdsLogin: true,
+      async exec(runId, _stepId, plan) {
+        calls.push(`exec:${runId}:${plan.argv.includes('--version') ? 'version' : 'other'}`);
+        return { exitCode: 0, stdout: `${version} (Claude Code)\n`, stderr: '', timedOut: false };
+      },
+      async kill(runId) {
+        calls.push(`kill:${runId}`);
+      },
+    };
+  }
+
+  it('starts a proxy that allows nothing, creates the microVM behind it, reads the pin on the seat box, ends all three', async () => {
+    const proxy = new FakeProxy();
+    const calls: string[] = [];
+    try {
+      const h = createHealth(deps({ proxy, harnessHosts: { 'seat-box': seatHost(calls) } }));
+      await h.probe();
+      const r = await h.report();
+      expect(r.vm.status).toBe('ok');
+      expect(r.harnessPin).toMatchObject({ status: 'ok', found: '2.1.7' });
+      expect(proxy.starts).toHaveLength(1);
+      expect(proxy.starts[0]?.plan.sandbox).toEqual({ mirrors: [], tunnels: [], open: false, inject: [] });
+      expect(proxy.starts[0]?.plan.seat).toBeNull();
+      expect(proxy.starts[0]?.secretNames).toEqual([]);
+      // Runtime 1: the sandbox was created with the live proxy's sandbox listener.
+      expect(sandbox.createLog[0]?.proxy).toEqual(proxy.starts[0]?.handle?.sandbox);
+      expect(calls).toEqual(['exec:health:version', 'kill:health']);
+      expect(await proxy.list()).toEqual([]);
+      expect(await sandbox.list()).toEqual([]);
+    } finally {
+      await proxy.cleanup();
+    }
+  });
+
+  it('a refused or unguarded proxy fails the VM check with a code and creates no sandbox', async () => {
+    const proxy = new FakeProxy();
+    try {
+      proxy.refuseNextStart([{ rule: 'bad-plan', message: 'x' }]);
+      const h = createHealth(deps({ proxy, harnessHosts: { 'seat-box': seatHost([]) } }));
+      await h.probe();
+      expect((await h.report()).vm).toEqual({ status: 'fail', rule: 'proxy-refused' });
+      expect(sandbox.createLog).toEqual([]);
+
+      class EnvoyRunnerError extends Error {
+        override readonly name = 'EnvoyRunnerError';
+        readonly code = 'unguarded';
+      }
+      const unguarded = {
+        ...proxy,
+        adapter: 'envoy',
+        start: () => Promise.reject(new EnvoyRunnerError('no firewall')),
+      };
+      const h2 = createHealth(deps({ proxy: unguarded as never }));
+      await h2.probe();
+      expect((await h2.report()).vm).toEqual({ status: 'fail', rule: 'proxy-unguarded' });
+      expect((await h2.report()).harnessPin.rule).toBe('vm-unavailable');
+    } finally {
+      await proxy.cleanup();
+    }
   });
 });

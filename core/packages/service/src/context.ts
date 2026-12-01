@@ -68,6 +68,7 @@ import {
   type Repo,
   type RunReason,
   type RunStartFrom,
+  type SandboxToolSink,
   type SessionInput,
   type SpecApi,
   type SpecProblem,
@@ -93,6 +94,7 @@ import type {
   Refusal,
   RoutePrep,
   Sandbox,
+  SandboxHandle,
   Telemetry,
 } from '@asf/seams';
 
@@ -367,7 +369,15 @@ export interface StepExecutor {
 export class StartRefused extends Error {
   override readonly name = 'StartRefused';
   constructor(
-    readonly check: 'harness-version' | 'preflight' | 'sandbox-refused',
+    // v0.6 (request V6-9): the sandbox gates, the egress plan and the proxy (`SandboxStartRefused`).
+    readonly check:
+      | 'harness-version'
+      | 'preflight'
+      | 'sandbox-refused'
+      | 'isolation-floor'
+      | 'egress-open-private'
+      | 'limits-over-ceiling'
+      | 'proxy-refused',
     readonly rules: string[],
   ) {
     super(`start refused: ${check}`);
@@ -951,6 +961,19 @@ export interface Reaper {
 export type HarnessHosts = Readonly<Partial<Record<HarnessHost['name'], HarnessHost>>>;
 
 /**
+ * Candidate A's tools (3.4; request V6-9 §2): `startStep` binds a step's run token to its microVM
+ * for the four `factory` tools (the run module's `ExecutorOptions.seatTools`); `tools` is the sink
+ * the MCP door serves them from (`McpDoorOptions.tools`). Wiring builds both with
+ * `createSeatBox(...)` (V6-11); absent, a step with a run token on the seat box is refused.
+ */
+export interface SeatTools {
+  startStep(i: { runToken: string; handle: SandboxHandle; kind: StepKind; env: Record<string, string> }): {
+    end: () => void;
+  };
+  readonly tools: SandboxToolSink;
+}
+
+/**
  * Placeholders for the four v0.6 parts until V6-11 wires the real ones (and for test contexts that
  * do not use them). `proxy.start` rejects `NotWired`, so no v0.6 step can start; `stop`, `list` and
  * `denials` are empty and idempotent. No harness host. `egress.plan` refuses every run
@@ -1083,6 +1106,8 @@ export interface ServiceAdapters {
   proxy?: ProxySeam;
   /** v0.6: harness hosts (the seat box in `main.ts`). Absent: none. */
   harnessHosts?: HarnessHosts;
+  /** v0.6: candidate A's tool binding and the MCP door's sink (`createSeatBox` in wiring). Absent: none. */
+  seatTools?: SeatTools;
 }
 
 export interface RunningService {

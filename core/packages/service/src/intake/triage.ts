@@ -69,6 +69,11 @@ const START_REFUSED_REASON: Record<StartRefused['check'], RunReason> = {
   'harness-version': 'harness',
   preflight: 'preflight',
   'sandbox-refused': 'sandbox',
+  // v0.6 (request V6-9): as the run module's `SANDBOX_CHECK_REASON` (no isolation: decision 18).
+  'isolation-floor': 'isolation-unavailable',
+  'egress-open-private': 'preflight',
+  'limits-over-ceiling': 'preflight',
+  'proxy-refused': 'sandbox',
 };
 
 /**

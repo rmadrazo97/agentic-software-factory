@@ -21,6 +21,7 @@
     "licence-gate": "bash scripts/licence-gate.sh",
     "test": "vitest run --config vitest.workspace.ts",
     "validate:examples": "bash scripts/validate-examples.sh",
+    "conformance": "bash scripts/conformance.sh",
     "check": "pnpm run build && pnpm run lint && pnpm run depcruise && pnpm run licence-gate"
   },
   "devDependencies": {

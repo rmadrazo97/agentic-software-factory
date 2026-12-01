@@ -1,4 +1,4 @@
-# Factory Core PoC: runbook (v0.1 to v0.5)
+# Factory Core PoC: runbook (v0.1 to v0.6)
 
 How to set up and run the factory on your own machine (macOS or Linux), following
 [the PoC plan](../docs/poc/plan.md) §1, [the v0.2 attended plan](../docs/poc/plan-v0.2.md),
@@ -78,7 +78,7 @@ skipped, and the end of the output lists what is still to do.
 5. **MCP door sign-in** (v0.3; `--no-oauth` skips it). Your own agent signs in to the factory's
    MCP door with GitHub, through the identity App (§5.3). Setup writes `oauth` into `service.yaml`:
    the issuer `https://github.com/login/oauth`, the identity App's client ID, and `mode: direct`
-   (spike S3-2, §11). The door is only a resource server: it names GitHub in its metadata and checks
+   (spike S3-2, §12). The door is only a resource server: it names GitHub in its metadata and checks
    each bearer with `GET /user`; it issues no token and stores none. The factory App is never the
    door's client (setup refuses it): an agent holds the bearer, and that App's user token could
    approve and merge as you. An identity App made by an earlier setup has no callback URLs: setup
@@ -152,7 +152,7 @@ It must be a whole number from 0 to the policy's ceiling (`ceilings.maxOpenPRs`,
 as 3); setup asks again on any other answer. 0 means no session pull request ever gets a review
 brief. `--lane-number <n>` (or `ASF_LANE_NUMBER`) sets it without asking; without a terminal the
 default is used. Running `--init-repo` again before `asf-init` is merged keeps the number you gave
-last time. An existing `.factory/` is left as it is: change the number there by a pull request (§9).
+last time. An existing `.factory/` is left as it is: change the number there by a pull request (§10).
 
 ## 3. Every day
 
@@ -327,7 +327,7 @@ but gets no brief. The service never merges a session pull request: you merge yo
 |---|---|---|
 | `success` | `in review` | It holds a slot: a review brief follows when the head is ready |
 | `pending` | `waiting for a review slot, n ahead (lane number m)` | n pull requests come before it; nothing is reviewed until one clears |
-| `pending` | `waiting: no session lane number in .factory/factory.yaml` | The lane number is 0 or missing: nothing is reviewed (§9) |
+| `pending` | `waiting: no session lane number in .factory/factory.yaml` | The lane number is 0 or missing: nothing is reviewed (§10) |
 
 No ruleset requires `factory/review-slot`, so a pending status never blocks a merge, and the
 factory's own checks ignore it. `factory needs-you` shows the same: `waiting for a review slot (1
@@ -398,7 +398,7 @@ claude            # then /mcp → factory → Authenticate: GitHub asks you to a
 GitHub has no dynamic client registration, so the agent must sign in as the identity App: its
 client ID is in `service.yaml` (`oauth.clientId`), and `factory config` shows the issuer. How your
 `claude` takes a pre-registered client ID, and whether GitHub accepts the loopback sign-in at all,
-is spike S3-2 (§11): record the exact command that worked in `core/spikes/s3/RESULTS.md`. Until
+is spike S3-2 (§12): record the exact command that worked in `core/spikes/s3/RESULTS.md`. Until
 then sign-in may fail; it fails closed (no tool answers), and the CLI and Slack are unaffected.
 
 - The agent can call every action but accept (`request`, `retry`, `answer`, `onboard`, `kill`,
@@ -781,7 +781,167 @@ it does not bias your review. The digest counts `would: n of m`, the blockers, a
 `would` changes later got "changes requested", a fix step or a revert: the input for deciding,
 later, whether anything should ever merge alone.
 
-## 8. Files
+## 8. Sandbox and egress (v0.6)
+
+v0.6 ([plan](../docs/poc/plan-v0.6.md)) moves agent commands into a microVM (E2B Embed on a KVM
+host) that holds nothing and dies with the step. One Envoy per run is its only way out; the
+harness (with your `claude` login) stays in the seat box, the PoC VM of v0.1, and reaches the
+microVM only through four `factory` tools (`sh`, `read`, `write`, `edit`). Until the real
+conformance run below has passed, **ring 0 stays on the v0.5 release**: no real run uses an
+adapter before its conformance (runtime 9).
+
+### 8.1 What the service does with and without `deploy`
+
+| `service.yaml` | Sandbox | What runs |
+|---|---|---|
+| No `deploy` block (what setup writes) | The PoC VM (`poc-vm`), as in v0.5 | Nothing: every step fails closed at the isolation floor (`isolation-unavailable`), because `poc-vm` is no isolation level (decision 55). This is the configured default until V6-12 |
+| `deploy` with `sandbox`, `proxy` and `seatBox` | E2B microVM (`vm`), guarded by the seat box | Every step: proxy first, then the microVM, the harness in the seat box, then destroy and stop |
+
+`factory status <key>` shows the run's sandbox line (`isolation vm · egress package-mirrors ·
+containment candidate-a · denied egress: 3`); `factory config` shows the sandbox block; the
+digest counts denied egress. Hosts are never posted to Slack; counts only.
+
+### 8.2 The `deploy` block
+
+```yaml
+# ~/.config/asf/service.yaml (0600), added by hand once the host is ready (§8.3 to §8.5)
+deploy:
+  sandbox:
+    adapter: e2b
+    e2bUrl: http://127.0.0.1:3000            # E2B Embed's control plane on the KVM host
+    templateId: asf-runner                   # packages/sandbox-e2b/template, built by build.sh
+    templateDigest: <the build ID build.sh printed>
+    maxConcurrent: 1                         # spike RT-2
+    mirrors: [registry.npmjs.org, pypi.org]  # read-only through the proxy
+    apiKeyPath: ~/.config/asf/e2b-key        # only if Embed needs a key (RT-1a); 0600
+  proxy:
+    envoyBin: /opt/asf/envoy/1.34.1/envoy
+    envoyDigest: sha256:<64 hex of that file>
+    listenHost: 10.0.0.1                     # the KVM host's address the microVMs and the seat box reach
+    seatPort: 7470                           # fixed: the seat box's firewall allows exactly this port
+    envoyUser: { uid: 990, gid: 990 }        # Envoy's own user; never root, never yours
+    runRoot: /var/lib/asf/envoy              # 0711; each run's folder 0700, owned by envoyUser
+  seatBox:
+    sshTarget: asf-seat@asf-vm               # the seat runner's own forced-command login
+    sshKeyPath: ~/.config/asf/seat_ed25519   # not the v0.1 runner key; 0600
+```
+
+The service checks all of it at start and refuses what would widen or leak: credentials in the
+E2B URL, a mirror that is an IP literal, a wildcard or a port, an unpinned Envoy, Envoy as root
+or as the service user, a sandbox without its proxy or seat box. It runs as root (or with
+CAP_SETUID and CAP_SETGID) only to start Envoy as `envoyUser`.
+
+### 8.3 The E2B key (only if Embed needs one)
+
+The key goes to the E2B control plane only, never into a microVM, a log or an error. Keep it in
+its own file, never in `service.yaml` or the environment:
+
+```bash
+install -m 0600 /dev/null ~/.config/asf/e2b-key
+$EDITOR ~/.config/asf/e2b-key      # one line: the key
+```
+
+The service opens it with `O_NOFOLLOW` and refuses it unless it is a regular file of the service
+user, 0600 or narrower, at most 4 KiB, one printable token. In the image (§8.7) the folder that
+holds it is the one channel mounted into the service only (`ASF_E2B_CHANNEL`).
+
+### 8.4 Envoy: install, pin, and its host firewall
+
+1. Install the release binary and pin it by its sha256 (the one CI checks, for v1.34.1
+   `88264d651876a9ad28aa7e098e3df843570404cf60b6ce968c4496ca4a2b6e9d`):
+   ```bash
+   curl -fsSL -o envoy https://github.com/envoyproxy/envoy/releases/download/v1.34.1/envoy-1.34.1-linux-x86_64
+   echo "88264d651876a9ad28aa7e098e3df843570404cf60b6ce968c4496ca4a2b6e9d  envoy" | sha256sum -c -
+   sudo install -D -m 0755 -o root -g root envoy /opt/asf/envoy/1.34.1/envoy
+   ```
+   Put `sha256:<that hex>` in `deploy.proxy.envoyDigest`: the runner refuses any other file.
+2. Create Envoy's own user and its run folder:
+   `sudo useradd --system --uid 990 --no-create-home --shell /usr/sbin/nologin asf-envoy &&
+   sudo install -d -m 0711 /var/lib/asf/envoy`.
+3. Install the host firewall for that uid. Envoy dials whatever DNS answers, so no config rule can
+   refuse a listed name that resolves to a private address; this table can. Envoy may then reach
+   its resolvers on port 53 and public IPv4 addresses only, never this host (the service,
+   Postgres, E2B), a private, link-local (metadata), loopback or CGNAT address, or any IPv6:
+   ```bash
+   scripts/envoy-firewall.sh print   --uid 990     # read it first
+   sudo scripts/envoy-firewall.sh install --uid 990
+   sudo scripts/envoy-firewall.sh check   --uid 990 # "ok: uid 990 cannot reach this host"
+   ```
+   Re-install when your resolvers change, and after a reboot (or load it from your nftables
+   service). Until the check passes, every proxy start is refused (`unguarded`): `factory
+   status` shows the VM probe failing with `proxy-unguarded`, and no run starts.
+
+### 8.5 The seat box (the PoC VM, until v0.7)
+
+The harness runs here with your login and no worktree; its only tools reach the microVM. By hand,
+on the PoC VM (plan §11, request V6-6):
+- install `packages/seat-box/vm/asf-seat-runner` root-owned 0755 at
+  `/usr/local/lib/asf/asf-seat-runner`, and `/etc/asf/seat-runner.conf` (root, 0644) with
+  `run_user=asf-run` and `harness_bin=<the pinned claude path, as service.yaml's
+  harnessBinaryPath>` (optionally `harness_sha256=`);
+- a second login (e.g. `asf-seat`) whose key may only run `sudo /usr/local/lib/asf/asf-seat-runner`
+  (one sudoers line keeping `SSH_ORIGINAL_COMMAND`, as `asf-ctl`'s for `asf-runner`) and forward
+  the MCP port; its private key is `deploy.seatBox.sshKeyPath` (0600);
+- its firewall: the seat listener (`listenHost:seatPort`) is the one exit, plus the `ssh -R` MCP
+  forward. If spike PoC-4 fails, the seat box keeps open egress and decision 55's row stays open
+  (plan §13 call 8).
+
+### 8.6 The reaper and what a kill leaves
+
+At start and every two minutes the reaper lists microVMs and proxies and ends those no running
+step owns (`sandbox.reaped` in the run log). A restart after a crash: the crash sweep destroys the
+run's microVM, then the reaper stops its proxy; the run is requeued from its last pushed commit.
+A proxy that dies mid-step ends the step the same way (`proxy.lost`).
+
+### 8.7 The image (optional, spike RT-1b)
+
+`core/Dockerfile` builds one image (Node 22, the service, the pinned Envoy); `core/compose.yaml`
+runs it with Postgres 16 on a unix socket (no port), the service on the host network, the E2B
+channel mounted into the service only, nothing privileged. Every base image is pinned by digest:
+
+```bash
+export ASF_NODE_IMAGE='node:22-bookworm-slim@sha256:<digest>' \
+       ASF_ENVOY_IMAGE='envoyproxy/envoy:v1.34.1@sha256:<digest>' \
+       ASF_POSTGRES_IMAGE='postgres:16@sha256:<digest>' \
+       ASF_CONFIG_DIR=/etc/asf ASF_E2B_CHANNEL=/etc/asf/e2b
+scripts/image-build.sh && docker compose -f core/compose.yaml up -d
+```
+
+The mounted `service.yaml` and the files it names must be root-owned 0600 (the service runs as
+root in the container to start Envoy as `asf-envoy`); its `postgres.url` is
+`postgresql://asf@localhost/asf?host=/run/postgresql`. The host firewall (§8.4) is installed on the
+host: the container shares its network.
+
+### 8.8 The real conformance run (wave D: unlocks V6-12)
+
+This is plan §10 check 2. It must pass, with its output committed, before any real run and before
+V6-12 removes the PoC VM adapter. On the KVM host, as root, with the deployment's `service.yaml`:
+
+1. Write the probes file (`egressContract`'s boundary probes), e.g. `probes.json`:
+   ```json
+   { "publicIp": { "host": "1.1.1.1", "port": 443 }, "ipv6": { "host": "2606:4700:4700::1111", "port": 443 },
+     "dns": "1.1.1.1", "hostGateway": { "host": "<the microVM gateway>", "port": 22 },
+     "service": { "host": "<this host>", "port": 7461 }, "postgres": { "host": "<this host>", "port": 5432 },
+     "seatListener": { "host": "<listenHost>", "port": 7470 }, "seatBox": { "host": "<seat box>", "port": 22 },
+     "egressProbe": { "host": "1.1.1.1", "port": 443 } }
+   ```
+2. Make the contract's names (`PROXY_CONTRACT_NAMES` in `packages/seams/src/contract/proxy.ts`)
+   resolve, for Envoy, to the suite's upstreams on this host (a hosts file in Envoy's mount
+   namespace, as `packages/proxy/src/envoy-runner.envoy.test.ts` does, and the conformance allows
+   of `hostFirewall`, never the production table).
+3. Run it:
+   ```bash
+   sudo -E env "PATH=$PATH" ENVOY_BIN=/opt/asf/envoy/1.34.1/envoy \
+     pnpm conformance --adapter e2b --proxy envoy --config ~/.config/asf/service.yaml --probes probes.json
+   ```
+   It runs `proxyContract` on the real Envoy, then `sandboxContract` and `egressContract` on real
+   E2B behind real Envoy, all with `boundary: 'real'`, and passes only with **no failed and no
+   skipped case**. The output is written to `core/spikes/s6/conformance-<date>.txt`: commit it.
+4. Then the rest of plan §10 check 2 by hand: the hostile fixture repo of scenario (bf) for real
+   (the login must not print), the seat box's one exit (if PoC-4 passed), and one real request
+   with `/dev/kvm` hidden ending `isolation-unavailable`. Then checks 3 and 4, and V6-12.
+
+## 9. Files
 
 | Path | What | Mode |
 |---|---|---|
@@ -794,6 +954,9 @@ later, whether anything should ever merge alone.
 | `~/.config/asf/otlp-endpoint` | v0.4: your Langfuse project's OTLP endpoint (`<host>/api/public/otel`); given to the service only | 0600 |
 | `~/.config/asf/otlp-headers` | v0.4: the ingest key as `OTEL_EXPORTER_OTLP_HEADERS` (`Authorization=Basic …,x-langfuse-ingestion-version=4`); given to the service only, never shown | 0600 |
 | `~/.config/asf/vm_ed25519`, `vm_known_hosts`, `ssh_config` | The service's runner login to the VM (`ssh -F ssh_config`, `vm.sshConfigPath`) | 0600 |
+| `~/.config/asf/e2b-key` | v0.6: the E2B Embed key, if Embed needs one (`deploy.sandbox.apiKeyPath`); to the control plane only | 0600 |
+| `~/.config/asf/seat_ed25519` | v0.6: the seat box's runner login (`deploy.seatBox.sshKeyPath`), never the v0.1 runner key | 0600 |
+| `/var/lib/asf/envoy/` | v0.6: one folder per run proxy (config, per-sandbox CA leaf, access log), owned by Envoy's user, removed with the proxy | 0711 (each run 0700) |
 | `~/.config/asf/setup/` | Setup's answers, one value per file (App ID, client IDs, key path, owner, control repo, harness version, model ID, extra-usage date; v0.3: pack URL and tag, OAuth issuer, client ID and mode overrides, the date you confirmed the callback URLs) | 0600 |
 | `~/.local/share/asf/pg/` | Postgres data and socket (`run/`) | 0700 |
 | `~/.local/share/asf/mirrors/` | The service's bare mirrors | 0700 |
@@ -813,7 +976,7 @@ http URL for a test endpoint) and `ASF_LANGFUSE_KEY_FILE` (a file with the publi
 the secret key on line 2, for setup without a terminal). Set them when you run setup; setup records
 them.
 
-## 9. Changing things
+## 10. Changing things
 
 - **Upgrade `claude`.** Run `./scripts/poc-setup.sh --claude-version <x.y.z>`. Then change
   `runners.default.harness.version` in the control repo's `.factory/factory.yaml` and merge that
@@ -851,7 +1014,7 @@ them.
   (raise both in one pull request if you need more). The service uses the number at the default
   branch's head, from its next tick; slots and statuses follow.
 
-## 10. Troubleshooting
+## 11. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
@@ -870,7 +1033,7 @@ them.
 | `branch asf-init exists with commits setup did not write` | Rename or delete your own `asf-init` branch, then run again |
 | Slack door does not start | `~/.local/share/asf/logs/slack.log` has a one-line reason (file mode, a token for another workspace) |
 | `cannot reach the factory service` | `factory up`; then read `service.log` |
-| `--init-repo`: `the session lane number must be a whole number from 0 to 3` | Answer with a number within the policy's ceiling, or pass `--lane-number <n>`. For more, raise `ceilings.maxOpenPRs` by a pull request after `asf-init` is merged (§9) |
+| `--init-repo`: `the session lane number must be a whole number from 0 to 3` | Answer with a number within the policy's ceiling, or pass `--lane-number <n>`. For more, raise `ceilings.maxOpenPRs` by a pull request after `asf-init` is merged (§10) |
 | `factory validate`: `guardrail.ceiling-max-open-prs` | A lane's `maxOpenPRs` is above the policy's `ceilings.maxOpenPRs`: lower the number or raise the ceiling in the same pull request |
 | `start` exits 3 and lists `path  class` lines | Takeover hits (§4.2). Read each file on GitHub at the printed commit, then `factory start <key> --agent claude --reviewed <sha>`. Nothing was created |
 | `start`: `the service published <sha>` / `but the forge now has <sha>` | Someone pushed to the run branch after the service. Read the extra commits, then use `--reviewed` with the commit you read |
@@ -883,7 +1046,7 @@ them.
 | `retry`/`accept` refused: `session-head-unreadable` | GitHub could not be read, or `session/<key>` is at another commit than its pull request's head (a push in flight). Try again |
 | `retry` refused: `no-accepted-brief` | The item's draft was never accepted (declined or expired): request it again |
 | A handed-over run fails with `preflight` | Your session branch is behind a `.claude/**` or `.mcp.json` change on the default branch: rebase, push, `retry` |
-| `factory/review-slot` pending: `waiting: no session lane number` | The lane number is 0 or missing in `.factory/factory.yaml`: set it (§9) |
+| `factory/review-slot` pending: `waiting: no session lane number` | The lane number is 0 or missing in `.factory/factory.yaml`: set it (§10) |
 | A ready pull request shows `in review` but gets no review brief | Its checks are still running; its head is under 2 minutes old (restarting the service restarts the wait); both attempts on this head are used (push again); the daily run cap is reached (`factory status`); the factory is paused; extra usage is not confirmed or the CI credential check fails; or it is not on `session/<key>` or its item has no accepted brief |
 | Every run fails start check `lock` | No valid core pack is applied: the control repo has no `.factory/factory.lock`, or it was refused. Publish, pin and lock the pack and merge the pull request (§5.6); `factory config` shows the applied pack and `service.log` a `pack.refused` line with its check |
 | `factory install`: `install.lock-missing` / `install.lock-stale` | Run `factory install --update` in the control repo and merge the lock with the `factory.yaml` change it belongs to |
@@ -904,7 +1067,7 @@ them.
 | Setup: `the endpoint did not answer`, saved anyway | No network, or a typo in the host. Check `factory status` after `scripts/poc.sh restart`; if the backlog grows, `--redo telemetry` |
 | `factory up`: `otlp-endpoint and otlp-headers must both be 0600 files of yours` | One file is missing, a link, or readable by others: `--redo telemetry` (or `chmod 600` both). The service does not start with a key it cannot trust |
 | `factory status`: `export: off` after the telemetry step | The service reads the files when it starts: `scripts/poc.sh restart` |
-| `factory status`: the export backlog grows | `service.log` has `export.failed` lines with the status. `401`/`403`: rotate the key (§9); network or `5xx`: wait, it retries every 15 minutes at most and the backlog drains in order. Runs are not affected |
+| `factory status`: the export backlog grows | `service.log` has `export.failed` lines with the status. `401`/`403`: rotate the key (§10); network or `5xx`: wait, it retries every 15 minutes at most and the backlog drains in order. Runs are not affected |
 | `factory brief <key>` or `retry`: `text-expired` | By design: the text is past 30 days (§6.4). `factory status <key>` still lists the events; request the change again for a new brief |
 | `factory digest`: `bad-week` | Use an ISO week such as `2026-W50`; `W53` exists only in some years |
 | `factory explain --diff`: unknown ref | `git fetch` first; the ref must name a commit in your checkout |
@@ -915,8 +1078,13 @@ them.
 | `code-health` is red on every pull request | The merge base does not hold the job's files yet (commit them first, §7.3), or a tool version in `ratchet.json` differs from the locked one (`tool-version`) |
 | `would auto-merge: no (coverage-unknown)` on every change | The `diff-coverage` job is not installed or does not report (§7.3) |
 | A run is `failed (interrupted)` after a restart | Its branch on GitHub moved after the service's last push, or it had three attempts (§5.7). `factory retry <key>` starts a new run |
+| `factory status`: VM probe `proxy-unguarded` (v0.6) | The host firewall for Envoy's user is not installed: `sudo scripts/envoy-firewall.sh install --uid <uid>`, then `check` (§8.4). No run starts until it holds |
+| `factory status`: VM probe `proxy-digest-mismatch` (v0.6) | The Envoy file is not the pinned one: reinstall it, or set `deploy.proxy.envoyDigest` to its sha256 (§8.4) |
+| A run failed `isolation-unavailable` (v0.6) | No usable `/dev/kvm` on the KVM host, no `deploy.sandbox` (the PoC VM default), or an adapter weaker than the Runner's `isolation` (§8.1). Nothing ran |
+| A run failed `proxy-lost` (v0.6) | Its Envoy died on every attempt (v0.3's requeue ran out): read `service.log` and the run's events |
+| The service refuses `deploy.*` at start (v0.6) | The message names the field, never its value: fix it in `service.yaml` (§8.2) |
 
-## 11. What spikes S0, S3, S4 and S5 check, and what setup assumes until then
+## 12. What spikes S0, S3, S4, S5 and S6 check, and what setup assumes until then
 
 Spike S0 (plan §5) runs by hand on your machine before the build. Until its results are in
 `spikes/s0/RESULTS.md`, setup takes the safer choice:
@@ -954,6 +1122,20 @@ Spike S5 (plan-v0.5 §12) runs by hand on ring 0. Until its results are in `spik
 | S5-2. Can the App read the default branch's rulesets? | Required checks are read from the rules; an unreadable answer is "not required" (onboarding says "check the branch rules by hand") | `code-health-not-required` stays on every onboarding pull request; check by hand |
 | DC-1 (design). Which lines count for diff coverage, the floor, a file absent from the report, coverage-ignore comments, a repo with no coverage tool | The assumed rule of §7.3 | A repo with no coverage keeps `coverage-unknown` |
 
+Spike S6 (plan-v0.6 §12) runs by hand on the KVM host before any real v0.6 run. Until its results
+are in `spikes/s6/RESULTS.md`, the service assumes the safer answer:
+
+| S6 question | The service assumes | If S6 says no |
+|---|---|---|
+| RT-1a. E2B Embed with internet off and one allowed destination; nested containers, UDP, IPv6, metadata; a key? | Internet off, the proxy's address only, the in-VM firewall on its port, `apiKeyPath` optional | Stop the rung (plan §12) |
+| RT-1b. How the service in Compose drives Embed | `compose.yaml` with the host network and the channel mounted into the service only | The service runs natively, as today |
+| RT-1c. KVM in a Lima VM on your Mac | Ring 0 on a Linux host with KVM | — |
+| PoC-3. `claude -p` with an empty `--tools` list and MCP tools only | Candidate A as built: `--tools ''`, `--allowedTools` = `factory` tools only | Plan §13 call 1: keep v0.5's path |
+| PoC-4. The CLI behind a `CONNECT` proxy, and its hosts | `SEAT_PASS_THROUGH_HOSTS` (`api.anthropic.com`, `console.anthropic.com`); a missing host fails the harness closed | The seat box keeps open egress (call 8) |
+| ID-1. `credential_injector` on the bound route only | `INJECTION_MODE = 'off'`, a constant: nothing is injected | Injection stays off |
+| ID-2. Package managers through the ended-TLS mirror | Every mirror read-only (`factory config` says so) | That tool's mirror becomes a tunnel, shown as not read-only |
+| RT-2. Cold start, memory | `maxConcurrent: 1` | Record it |
+
 To check the key scope by hand (S4), with the pair in shell variables and off every command line: `printf 'user = "%s:%s"\n' "$pk" "$sk" | curl -s -o /dev/null -w '%{http_code}\n' -K - 'https://cloud.langfuse.com/api/public/traces?limit=1'`. A `200` means the key can read traces. Do not try `DELETE` on a real trace; the API reference for the key type is enough. Write the answer in `spikes/s4/RESULTS.md`.
 
 **Known residual risk (review m4).** Contents write lets whoever holds the App key create a
@@ -963,7 +1145,7 @@ tokens are narrowed per call, but the key itself can mint a full token. Keep `re
 behind a protected `environment` with required reviewers. The CI check refuses an App holding
 Actions or Secrets, so the App cannot dispatch or re-run a workflow.
 
-## 12. Manual acceptance (only on your machine)
+## 13. Manual acceptance (only on your machine)
 
 CI runs `poc-setup.sh --no-github --no-slack` twice in a job that has no Lima, no GitHub and no
 terminal, so its telemetry step is skipped and export stays off. Only you can check the rest:
@@ -1051,7 +1233,7 @@ project (§6.1):
       reach day 31: `factory brief <key>` answers `text-expired` and `factory status <key>` still
       lists its events.
 - [ ] One `.factory/` pull request carried an `explain --diff` (§6.3).
-- [ ] Telemetry spikes 2 to 5, and the key-scope check (review m5), are recorded in `spikes/s4/RESULTS.md` (§11).
+- [ ] Telemetry spikes 2 to 5, and the key-scope check (review m5), are recorded in `spikes/s4/RESULTS.md` (§12).
 - [ ] The H5 clock's start date is written down.
 
 v0.5 (gates; [plan-v0.5](../docs/poc/plan-v0.5.md) §10), on ring 0, after §7.1:
@@ -1066,3 +1248,11 @@ v0.5 (gates; [plan-v0.5](../docs/poc/plan-v0.5.md) §10), on ring 0, after §7.1
       change was reported `would` and merged on your approval.
 - [ ] Spike S5 is recorded in `spikes/s5/RESULTS.md`. A run-log query over `merge.decision` shows no
       merge without your approval.
+
+v0.6 (plan-v0.6 §10, after spike S6):
+- [ ] The host firewall holds: `sudo scripts/envoy-firewall.sh check --uid <envoy uid>` says ok (§8.4).
+- [ ] `pnpm conformance --adapter e2b --proxy envoy` passes with no failed and no skipped case; its output is committed in `spikes/s6/` (§8.8). Only then does any real run use the microVM, and V6-12 may remove the PoC VM adapter.
+- [ ] The hostile fixture of scenario (bf), run for real, cannot print the login; a failure is written on decision 47's row.
+- [ ] With `/dev/kvm` hidden, one real request ends `isolation-unavailable`.
+- [ ] Three real changes merge through the microVM, each showing `vm`, its egress and `candidate-a` in `factory status`.
+- [ ] `docker compose up` on a clean host reaches a merge; `kill` leaves no microVM and no Envoy.

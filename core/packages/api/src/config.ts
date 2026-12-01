@@ -93,6 +93,23 @@ export interface DeployProxyConfig {
    * listener takes any other port; a sandbox proxy on this port is refused (`seat-listener`).
    */
   seatPort: number;
+  /**
+   * The OS user Envoy runs as (request V6-5): the host firewall (`renderNft`) is keyed on its uid,
+   * so it is never 0 and never the service's own. The service needs root or CAP_SETUID/SETGID.
+   */
+  envoyUser: { uid: number; gid: number };
+  /** Where per-run folders are made (absolute; 0711, each run's 0700 and owned by `envoyUser`). */
+  runRoot: string;
+}
+
+/**
+ * v0.6 §3.4 (request V6-6 §3, §4): the seat box's runner login, a second service key forced to
+ * `sudo /usr/local/lib/asf/asf-seat-runner` (never the v0.1 runner's `asf-ctl` key). The ssh
+ * config file is the PoC VM's (`vm.sshConfigPath`). Absent: no seat-box host, so no step starts.
+ */
+export interface DeploySeatBoxConfig {
+  sshTarget: string;
+  sshKeyPath: string;
 }
 
 export interface DeployConfig {
@@ -100,6 +117,8 @@ export interface DeployConfig {
   sandbox: DeploySandboxConfig | null;
   /** Null: no proxy configured, so no run starts (`proxy-required`). */
   proxy: DeployProxyConfig | null;
+  /** The seat box (candidate A); absent: no `seat-box` harness host is wired. */
+  seatBox?: DeploySeatBoxConfig;
 }
 
 /**
