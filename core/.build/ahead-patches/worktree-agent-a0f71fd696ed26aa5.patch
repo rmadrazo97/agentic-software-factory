@@ -1,0 +1,2505 @@
+From 9a262d80da4ec33d2e83494f7b6e8583b446234e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 03:47:48 +0000
+Subject: [PATCH] v0.8 ahead: operator-access
+
+Grant rules (30-minute default, one client per grant, approver for writes,
+solo-firm rule, no self-approval), AWS grant documents as audited data,
+the pam_exec session-hook record for operator.access, and refusal of any
+credential reuse across clients. Contract request: ahead-v08-operator.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XFDgWAx11SfQwBccSAMnQs
+---
+ core/.build/notes/ahead-v08-operator.md       |  78 ++++
+ core/.build/requests/ahead-v08-operator.md    |  78 ++++
+ .../operator-access/hook/asf-session-hook     |  57 +++
+ core/packages/operator-access/package.json    |  35 ++
+ core/packages/operator-access/src/aws.test.ts | 269 ++++++++++++
+ core/packages/operator-access/src/aws.ts      | 401 ++++++++++++++++++
+ .../operator-access/src/credentials.test.ts   | 131 ++++++
+ .../operator-access/src/credentials.ts        | 149 +++++++
+ .../operator-access/src/grant.test.ts         | 235 ++++++++++
+ core/packages/operator-access/src/grant.ts    | 239 +++++++++++
+ .../packages/operator-access/src/hook.test.ts | 233 ++++++++++
+ core/packages/operator-access/src/hook.ts     | 181 ++++++++
+ core/packages/operator-access/src/index.ts    |  10 +
+ .../operator-access/src/proposed-contract.ts  |  62 +++
+ core/packages/operator-access/src/result.ts   |  54 +++
+ .../operator-access/src/testing/fixtures.ts   |  58 +++
+ core/packages/operator-access/src/types.ts    |  36 ++
+ core/packages/operator-access/tsconfig.json   |   9 +
+ core/pnpm-lock.yaml                           |  16 +
+ 19 files changed, 2331 insertions(+)
+ create mode 100644 core/.build/notes/ahead-v08-operator.md
+ create mode 100644 core/.build/requests/ahead-v08-operator.md
+ create mode 100755 core/packages/operator-access/hook/asf-session-hook
+ create mode 100644 core/packages/operator-access/package.json
+ create mode 100644 core/packages/operator-access/src/aws.test.ts
+ create mode 100644 core/packages/operator-access/src/aws.ts
+ create mode 100644 core/packages/operator-access/src/credentials.test.ts
+ create mode 100644 core/packages/operator-access/src/credentials.ts
+ create mode 100644 core/packages/operator-access/src/grant.test.ts
+ create mode 100644 core/packages/operator-access/src/grant.ts
+ create mode 100644 core/packages/operator-access/src/hook.test.ts
+ create mode 100644 core/packages/operator-access/src/hook.ts
+ create mode 100644 core/packages/operator-access/src/index.ts
+ create mode 100644 core/packages/operator-access/src/proposed-contract.ts
+ create mode 100644 core/packages/operator-access/src/result.ts
+ create mode 100644 core/packages/operator-access/src/testing/fixtures.ts
+ create mode 100644 core/packages/operator-access/src/types.ts
+ create mode 100644 core/packages/operator-access/tsconfig.json
+
+diff --git a/core/.build/notes/ahead-v08-operator.md b/core/.build/notes/ahead-v08-operator.md
+new file mode 100644
+index 0000000..b5b6e73
+--- /dev/null
++++ b/core/.build/notes/ahead-v08-operator.md
+@@ -0,0 +1,78 @@
++# Ahead v08-operator: `packages/operator-access` notes
++
++Built ahead for v0.8 (plan `docs/poc/plan-v0.8.md` 3.1, §7 inv-84, §9 (cb), §11, spike OP-1; design
++`docs/operator-model/README.md`). Branch `worktree-agent-a0f71fd696ed26aa5`. State: `tsc -b` (package),
++113 tests, Biome, dependency-cruiser (whole workspace) and shellcheck on the hook all pass. Contract
++request: `core/.build/requests/ahead-v08-operator.md`.
++
++## What it is
++`@asf/operator-access`, pure functions, one dependency (`zod`). No clock, file, network, SDK or
++credential: callers pass `now` and store what comes back.
++
++| File | Holds |
++|---|---|
++| `grant.ts` | `requestGrant`, `approveGrant`, `grantStatus`, `requireActive`, `revokeGrant`, `requestDigest` |
++| `credentials.ts` | Credential ledger (`bindCredential`), principal and long-lived-secret checks, `validateRegistry` |
++| `aws.ts` | `renderAwsGrant`, `renderAwsRoleSetup`, `renderAwsRevoke`, `auditAwsGrant` (IAM JSON as data) |
++| `hook.ts` | `parseHookLine`, `toAccessEvent`, `pairSessions`, `sessionsOutsideGrants` |
++| `proposed-contract.ts` | `operator.access` data schema, `OperatorSessionRow` (for V8-0) |
++| `hook/asf-session-hook` | The `pam_exec` script (reference for V8-11's `deploy/`) |
++
++## Rules implemented (and where tested)
++- **Grant**: one client, one work-item key (v0.8 `WorkItemKeySchema` shape), 30 minutes default,
++  15 to 60 allowed; read active at once; write pending until approved, window opens at approval
++  (`grant.test.ts`). Property test: no grant is active outside `[start, end)`.
++- **Approver for writes**: never the requester; at a solo firm (one distinct member) only this
++  client's contact; at two or more, a colleague or this client's contact; never another client's
++  contact. An approval carries `requestDigest`, so it cannot be moved to another request or survive an
++  edit of client, minutes, key or item. Stale after 60 minutes; used once.
++- **One client at a time** *(ours)*: an operator with an active or pending grant on one client cannot
++  open one on another, so one session never bridges two clients.
++- **No credential across clients**: ledger binds each principal ARN and each session SSH key
++  fingerprint to one client; registry refuses a shared principal, a principal in another client's
++  account, an account root (trusts every principal, so every client), IAM users and wildcards (long-
++  lived or broad), shared accounts/hosts/contacts, an operator listed as a client contact. AWS access
++  keys, GitHub tokens and private-key blocks are refused wherever they appear.
++- **AWS documents** (built for AWS: the plan's dump adapter is `dump-s3` on the instance role; call 2
++  says build for one): two roles per client, created closed (trust policy denies all). A grant renders
++  a trust policy (this client's principal, MFA, exact window, session name = grant ID, source identity
++  = operator opaque ID, `asf-item` session tag = work item) and an inline policy that allows only
++  `ec2-instance-connect:SendSSHPublicKey` to the one host as `asf-read`/`asf-ops` plus
++  `ec2:DescribeInstances`. Expiry needs no cleanup: Deny `*` before and after the window and when
++  `aws:MultiFactorAuthAge` exceeds the grant. Denied always: SSM sessions/commands, serial console,
++  EIC tunnel, user data, image/snapshot, key pairs, `iam:*`, `sts:*`, `organizations:*`, `cloudtrail:*`
++  (hook bypasses, widening, the audit log). `auditAwsGrant` re-checks every rule plus unknown keys
++  (`NotAction`, `NotPrincipal`), the apply list equal to the audited documents, another client's
++  account anywhere in the JSON, and AWS size limits; 23 tamper cases in `aws.test.ts`. Expired,
++  pending, revoked, other-client and stretched-window grants render nothing.
++- **Hook record**: `asf-access v1 <open|close> <time Z> <os user> <service> <ppid>`, printable ASCII,
++  ≤ 256 bytes. The user is stored as a class (`operator-read`/`operator-write`/`other`), never the
++  login. Anything malformed or > 120 s off the receive time becomes `{kind:'unreadable', at}`, still a
++  row (inv-84). 26 hostile lines in `hook.test.ts`; the real script is run with hostile `PAM_USER`
++  (newline injection, spaces, `$(id)`) and still emits one line. `pairSessions` gives (cb)'s one line
++  per session; `sessionsOutsideGrants` flags operator sessions with no active grant of their scope.
++
++## Choices *(ours)*, one line each
++- Max 60 minutes (the draft's figure; AWS role sessions floor at 15 min, `MaxSessionDuration` at 1 h).
++- Request TTL 60 minutes; pending write requests count for the one-client-at-a-time rule.
++- Hook is PAM `optional`: it never blocks a login (the client's break-glass must work with the
++  service down); the cloud audit log is the record, as the design says.
++- Hook arguments only from the PAM line (`--socket`, `--print`); no environment switch a user could set.
++- Session pairing by the parent PID of `pam_exec` (sshd's monitor runs both open and close).
++- A shared contact between two clients is refused (approver identity must map to one client).
++
++## For spike OP-1 (unverified here, from AWS documentation knowledge, no live call)
++- Whether MFA context (`aws:MultiFactorAuthPresent`/`Age`) survives role chaining from our per-client
++  principal into the client's role; if not, the principal must live in the client's account (the
++  registry already allows that) or the MFA checks move to our side.
++- FIDO2 hardware keys are not accepted by `sts:AssumeRole` (TOTP only); the hardware-key sign-in may
++  need IAM Identity Center or a hardware TOTP token.
++- That OpenSSH calls PAM open and close from the same process (pairing by PPID) on the chosen image.
++- Sources: AWS IAM JSON policy reference (condition keys `aws:CurrentTime`, `aws:MultiFactorAuthAge`,
++  `sts:RoleSessionName`, `sts:SourceIdentity`, `ec2:osuser`), EC2 Instance Connect docs, IAM quotas
++  (trust policy 2048 chars, inline 10240), `pam_exec(8)` (`PAM_TYPE`, `PAM_USER`, `PAM_SERVICE`).
++
++## Not done
++- No socket listener or store write: `service/src/ops/access.ts` (V8-11) calls `toAccessEvent` per
++  connection and writes the row; the digest (V8-6) calls `pairSessions`.
++- Root `core/tsconfig.json` reference and `lint-sh.sh` path: in the request (files outside the package).
+diff --git a/core/.build/requests/ahead-v08-operator.md b/core/.build/requests/ahead-v08-operator.md
+new file mode 100644
+index 0000000..f601f07
+--- /dev/null
++++ b/core/.build/requests/ahead-v08-operator.md
+@@ -0,0 +1,78 @@
++# Request ahead-v08-operator: contract changes for `packages/operator-access` (v0.8, apply at V8-0)
++
++From the build-ahead package `@asf/operator-access` (branch `worktree-agent-a0f71fd696ed26aa5`). The
++package defines these locally in `packages/operator-access/src/proposed-contract.ts`; once V8-0 lands
++them, that file becomes re-exports from `@asf/api` (or is deleted and its importers switch).
++
++## 1. `packages/api/src/events.ts`: `operator.access` (plan §5 row `events.ts`)
++
++```diff
+++/** PAM services the session hook reports by name; any other is `other`. */
+++export const HOOK_SERVICES = ['sshd', 'login', 'su', 'sudo', 'other'] as const;
+++/** OS user as a class, never a login name: `asf-read`, `asf-ops`, anything else. */
+++export const ACCESS_USERS = ['operator-read', 'operator-write', 'other'] as const;
+++export const MAX_SESSION_PID = 4_194_304;
+++
++ export const LOG_EVENTS = {
++   ...
++   kill_switch: z.object({ scope: z.enum(['run', 'factory']), killLive: z.boolean() }).strict(),
+++  /**
+++   * One row per session-hook report (plan v0.8 3.1, inv-84). `at` is when the hook ran; `session`
+++   * is the PID of the sshd/login process, shared by open and close. `unreadable`: a report that did
+++   * not parse or whose time was off by more than 120 s; still written, so every report is recorded.
+++   * Row columns: workItemId, runId, stepId null; actor 'service'; decision as for kill_switch.
+++   */
+++  'operator.access': z.discriminatedUnion('kind', [
+++    z
+++      .object({
+++        kind: z.enum(['open', 'close']),
+++        at: TimestampSchema,
+++        user: z.enum(ACCESS_USERS),
+++        service: z.enum(HOOK_SERVICES),
+++        session: z.number().int().positive().max(MAX_SESSION_PID),
+++      })
+++      .strict(),
+++    z.object({ kind: z.literal('unreadable'), at: TimestampSchema }).strict(),
+++  ]),
++```
++
++Why a class instead of the login: v0.8 3.5 makes every stored actor opaque; a client that creates
++per-person Unix users would otherwise put names in the run log. Why `unreadable`: inv-84 says every
++session the hook sees is recorded; dropping a malformed line would let a crafted `PAM_USER` hide a
++session. No remote host (`PAM_RHOST`) and no TTY: personal data with no named use.
++
++## 2. `packages/api/src/actions.ts`: `DigestView.operatorSessions` (plan §5 row `actions.ts`)
++
++```diff
+++export const OperatorSessionRowSchema = z
+++  .object({
+++    user: z.enum(ACCESS_USERS).nullable(),
+++    service: z.enum(HOOK_SERVICES).nullable(),
+++    openedAt: TimestampSchema.nullable(),   // null: a close whose open the service missed
+++    closedAt: TimestampSchema.nullable(),   // null: still open at digest time
+++    minutes: z.number().int().nonnegative().nullable(),
+++    unreadable: z.boolean(),
+++  })
+++  .strict();
++ DigestView = { ...,
+++  operatorSessions: z.array(OperatorSessionRowSchema),
++ }
++```
++`pairSessions(events)` in the package builds these rows (scenario (cb): two events, one line).
++
++## 3. Workspace wiring (files outside the package; coordinator)
++
++- `core/tsconfig.json`: add `{ "path": "./packages/operator-access" }` to `references` so root `tsc -b`
++  builds it (it builds alone with `tsc -b` in its folder today).
++- `core/scripts/lint-sh.sh`: add `packages/*/hook` to the `find` so CI shellchecks
++  `packages/operator-access/hook/asf-session-hook` (it passes `shellcheck --severity=style` now). Or
++  V8-11 moves the script to `deploy/` and the find already covers it once `deploy` is added.
++- `core/OWNERS`: `packages/operator-access/**` → V8-11 (Operations), which imports it from
++  `service/src/ops/access.ts`. No dependency-cruiser rule is needed: the package imports no workspace
++  package (only `zod`, already in the catalog). Optional rule: `operator-access-imports-no-workspace`.
++- `deploy/` (V8-11): install the hook as `/usr/local/lib/asf/asf-session-hook`, add
++  `session optional pam_exec.so quiet /usr/local/lib/asf/asf-session-hook` to `/etc/pam.d/sshd` and
++  `/etc/pam.d/login` only (not `common-session`: cron would flood the log), create OS users
++  `asf-read` (no sudo) and `asf-ops` (sudo) with no keys, and have the service listen on
++  `/run/asf/access.sock` (one line per stream connection, ≤ 256 bytes). The hook sends with `socat`;
++  the image or host needs it, or V8-11 swaps the transport (the line format stays).
+diff --git a/core/packages/operator-access/hook/asf-session-hook b/core/packages/operator-access/hook/asf-session-hook
+new file mode 100755
+index 0000000..f6d5073
+--- /dev/null
++++ b/core/packages/operator-access/hook/asf-session-hook
+@@ -0,0 +1,57 @@
++#!/usr/bin/env bash
++# Factory session hook (plan v0.8 3.1, operator model): reports each host session open and close
++# to the service's Unix socket as one fixed-field line, which the service writes as
++# `operator.access`. Reference copy for deploy/ (V8-11), which installs it as
++# /usr/local/lib/asf/asf-session-hook and adds to /etc/pam.d/sshd and /etc/pam.d/login:
++#
++#   session optional pam_exec.so quiet /usr/local/lib/asf/asf-session-hook
++#
++# `optional`: the hook never blocks a login, so the client's break-glass owner login works with the
++# service down. Root can silence it; the cloud audit log is the record that counts.
++#
++# Arguments come only from the PAM line (a user cannot add any):
++#   --socket PATH   the service's socket (default /run/asf/access.sock)
++#   --print         print the line instead of sending it (tests)
++# Reads PAM_TYPE, PAM_USER and PAM_SERVICE, set by pam_exec. The session ID is $PPID: the sshd or
++# login process that opens and closes the session, so open and close carry the same one.
++set -u
++
++socket=/run/asf/access.sock
++print=0
++while [ "$#" -gt 0 ]; do
++  case "$1" in
++    --socket)
++      socket="${2:-}"
++      shift 2 || exit 0
++      ;;
++    --print)
++      print=1
++      shift
++      ;;
++    *) shift ;;
++  esac
++done
++
++case "${PAM_TYPE:-}" in
++  open_session) kind=open ;;
++  close_session) kind=close ;;
++  *) exit 0 ;;
++esac
++
++# Fields keep their fixed shape here; a value that does not fit becomes `?`, which the service
++# records as an unreadable report rather than dropping it.
++user="${PAM_USER:-}"
++service="${PAM_SERVICE:-}"
++[[ "$user" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || user='?'
++[[ "$service" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || service='?'
++at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
++line="asf-access v1 ${kind} ${at} ${user} ${service} ${PPID}"
++
++if [ "$print" -eq 1 ]; then
++  printf '%s\n' "$line"
++  exit 0
++fi
++
++# One line per connection; give up after two seconds so a stuck service never holds a login.
++printf '%s\n' "$line" | timeout 2 socat -u - "UNIX-CONNECT:${socket}" >/dev/null 2>&1 || true
++exit 0
+diff --git a/core/packages/operator-access/package.json b/core/packages/operator-access/package.json
+new file mode 100644
+index 0000000..8712d6c
+--- /dev/null
++++ b/core/packages/operator-access/package.json
+@@ -0,0 +1,35 @@
++{
++  "name": "@asf/operator-access",
++  "version": "0.1.0",
++  "private": true,
++  "description": "v0.8 operator access: grant rules, cloud grant documents as data, the session-hook record",
++  "license": "UNLICENSED",
++  "type": "module",
++  "engines": {
++    "node": ">=22.22"
++  },
++  "exports": {
++    ".": {
++      "source": "./src/index.ts",
++      "types": "./dist/index.d.ts",
++      "default": "./dist/index.js"
++    }
++  },
++  "files": [
++    "dist",
++    "hook"
++  ],
++  "scripts": {
++    "build": "tsc -b",
++    "typecheck": "tsc -b",
++    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/operator-access"
++  },
++  "dependencies": {
++    "zod": "catalog:"
++  },
++  "devDependencies": {
++    "@types/node": "catalog:",
++    "typescript": "catalog:",
++    "vitest": "catalog:"
++  }
++}
+diff --git a/core/packages/operator-access/src/aws.test.ts b/core/packages/operator-access/src/aws.test.ts
+new file mode 100644
+index 0000000..6c413c8
+--- /dev/null
++++ b/core/packages/operator-access/src/aws.test.ts
+@@ -0,0 +1,269 @@
++// AWS grant documents: generated as data, audited, never applied. No test here (or anywhere in this
++// package) holds an SDK, a credential or a network call.
++
++import { readFileSync } from 'node:fs';
++import { describe, expect, it } from 'vitest';
++import {
++  type AwsGrantDocuments,
++  auditAwsGrant,
++  closedTrustPolicy,
++  DENIED_ACTIONS,
++  INLINE_POLICY_MAX,
++  type PolicyStatement,
++  renderAwsGrant,
++  renderAwsRevoke,
++  renderAwsRoleSetup,
++  TRUST_POLICY_MAX,
++} from './aws.js';
++import { type Approval, approveGrant, type Grant, requestDigest, requestGrant, revokeGrant } from './grant.js';
++import type { Result } from './result.js';
++import { ACME, CLIENTS, ctx, GLOBEX, input, minutes, SOLO, T0 } from './testing/fixtures.js';
++
++function value<T>(r: Result<T>): T {
++  if (!r.ok) throw new Error(`refused: ${r.refusal.code} ${r.refusal.detail}`);
++  return r.value;
++}
++function code<T>(r: Result<T>): string {
++  return r.ok ? 'ok' : r.refusal.code;
++}
++
++function readGrant(): Grant {
++  return value(requestGrant(input({ workItem: 'GH-7' }), ctx(), T0)).grant;
++}
++function writeGrant(): Grant {
++  const g = value(requestGrant(input({ scope: 'write' }), ctx(SOLO), T0)).grant;
++  const a: Approval = { requestId: g.request.id, requestDigest: requestDigest(g.request), approver: 'acme-contact-1' };
++  return value(approveGrant(g, a, ctx(SOLO), T0));
++}
++
++const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
++
++describe('rendering', () => {
++  it('a read grant: this host only, as asf-read, inside the exact window, MFA, item and identity bound', () => {
++    const g = readGrant();
++    const d = value(renderAwsGrant(g, ACME, minutes(1), CLIENTS));
++    expect(d.roleArn).toBe('arn:aws:iam::111111111111:role/asf/asf-operator-read');
++    expect(d.osUser).toBe('asf-read');
++    expect(d.startsAt).toBe('2026-12-01T10:00:00Z');
++    expect(d.endsAt).toBe('2026-12-01T10:30:00Z');
++    const trust = d.trustPolicy.Statement[0] as PolicyStatement;
++    expect(trust.Principal).toEqual({ AWS: ACME.principalArn });
++    expect(trust.Condition?.StringEquals).toEqual({
++      'sts:RoleSessionName': g.request.id,
++      'sts:SourceIdentity': 'op-ana',
++      'aws:RequestTag/asf-item': 'GH-7',
++    });
++    const push = d.permissionPolicy.Statement.find((s) => s.Sid === 'PushKeyToHost') as PolicyStatement;
++    expect(push.Resource).toBe('arn:aws:ec2:eu-central-1:111111111111:instance/i-0123456789abcdef0');
++    expect(push.Condition).toEqual({ StringEquals: { 'ec2:osuser': 'asf-read' } });
++    expect(d.assumeRole).toMatchObject({ RoleSessionName: g.request.id, DurationSeconds: 1800 });
++    expect(auditAwsGrant(d, g, ACME, CLIENTS)).toEqual([]);
++  });
++
++  it('a write grant uses the write role and asf-ops', () => {
++    const d = value(renderAwsGrant(writeGrant(), ACME, minutes(1), CLIENTS));
++    expect(d.roleName).toBe('asf-operator-write');
++    expect(d.osUser).toBe('asf-ops');
++  });
++
++  it('expiry needs no cleanup: every action is denied after the end and once the sign-in is older than the grant', () => {
++    const d = value(renderAwsGrant(readGrant(), ACME, minutes(1), CLIENTS));
++    const after = d.permissionPolicy.Statement.find((s) => s.Sid === 'AfterWindow');
++    expect(after).toMatchObject({ Effect: 'Deny', Action: '*', Resource: '*' });
++    expect(after?.Condition).toEqual({ DateGreaterThanEquals: { 'aws:CurrentTime': '2026-12-01T10:30:00Z' } });
++    const mfa = d.permissionPolicy.Statement.find((s) => s.Sid === 'StaleSignIn');
++    expect(mfa?.Condition).toEqual({ NumericGreaterThan: { 'aws:MultiFactorAuthAge': '1800' } });
++  });
++
++  it('denies every path that bypasses the session hook or widens access, and allows nothing else', () => {
++    const d = value(renderAwsGrant(readGrant(), ACME, minutes(1), CLIENTS));
++    const allowed = d.permissionPolicy.Statement.filter((s) => s.Effect === 'Allow').flatMap((s) => [s.Action].flat());
++    expect(allowed.sort()).toEqual(['ec2-instance-connect:SendSSHPublicKey', 'ec2:DescribeInstances']);
++    const denied = d.permissionPolicy.Statement.find((s) => s.Sid === 'NoBypassNoWidening');
++    for (const a of [
++      'ssm:StartSession',
++      'ec2-instance-connect:SendSerialConsoleSSHPublicKey',
++      'cloudtrail:*',
++      'iam:*',
++    ]) {
++      expect([denied?.Action].flat()).toContain(a);
++    }
++  });
++
++  it('documents fit AWS size limits and the apply list writes exactly these two documents', () => {
++    const d = value(renderAwsGrant(writeGrant(), ACME, minutes(1), CLIENTS));
++    expect(JSON.stringify(d.trustPolicy).length).toBeLessThanOrEqual(TRUST_POLICY_MAX);
++    expect(JSON.stringify(d.permissionPolicy).length).toBeLessThanOrEqual(INLINE_POLICY_MAX);
++    expect(d.apply.map((c) => c.api)).toEqual(['iam:PutRolePolicy', 'iam:UpdateAssumeRolePolicy']);
++    // Permissions go on before the trust opens; both are the rendered documents.
++    const [put, trust] = d.apply as unknown as [
++      { input: { PolicyDocument: string } },
++      { input: { PolicyDocument: string } },
++    ];
++    expect(JSON.parse(put.input.PolicyDocument)).toEqual(d.permissionPolicy);
++    expect(JSON.parse(trust.input.PolicyDocument)).toEqual(d.trustPolicy);
++  });
++
++  it('roles are created closed (trust nobody) and a revoke closes them again', () => {
++    const setup = renderAwsRoleSetup(ACME);
++    expect(setup.map((c) => c.api)).toEqual(['iam:CreateRole', 'iam:CreateRole']);
++    for (const c of setup) {
++      if (c.api !== 'iam:CreateRole') throw new Error('shape');
++      expect(JSON.parse(c.input.AssumeRolePolicyDocument)).toEqual(closedTrustPolicy());
++      expect(c.input.MaxSessionDuration).toBe(3600);
++    }
++    const revoke = renderAwsRevoke('write');
++    expect(revoke[0]).toEqual({
++      api: 'iam:UpdateAssumeRolePolicy',
++      input: { RoleName: 'asf-operator-write', PolicyDocument: JSON.stringify(closedTrustPolicy()) },
++    });
++    expect(revoke[1]?.api).toBe('iam:DeleteRolePolicy');
++  });
++});
++
++describe('refusals (adversarial)', () => {
++  it('an expired grant renders nothing', () => {
++    expect(code(renderAwsGrant(readGrant(), ACME, minutes(30), CLIENTS))).toBe('grant-expired');
++    expect(code(renderAwsGrant(readGrant(), ACME, minutes(600), CLIENTS))).toBe('grant-expired');
++  });
++
++  it('a pending or revoked grant renders nothing', () => {
++    const pending = value(requestGrant(input({ scope: 'write' }), ctx(), T0)).grant;
++    expect(code(renderAwsGrant(pending, ACME, minutes(1), CLIENTS))).toBe('grant-pending');
++    expect(code(renderAwsGrant(revokeGrant(readGrant(), minutes(1)), ACME, minutes(2), CLIENTS))).toBe('grant-revoked');
++  });
++
++  it("a grant for one client cannot be rendered on another client's account", () => {
++    expect(code(renderAwsGrant(readGrant(), GLOBEX, minutes(1), CLIENTS))).toBe('credential-other-client');
++    // Same id, but someone swapped the principal in the client record.
++    const swapped = { ...ACME, principalArn: GLOBEX.principalArn };
++    expect(code(renderAwsGrant(readGrant(), swapped, minutes(1), CLIENTS))).toBe('credential-other-client');
++  });
++
++  it('a grant whose stored window was stretched is caught by the audit, not rendered', () => {
++    const g = readGrant();
++    const stretched: Grant = { ...g, endsAt: minutes(24 * 60) };
++    const r = renderAwsGrant(stretched, ACME, minutes(1), CLIENTS);
++    expect(code(r)).toBe('document-unsafe');
++  });
++});
++
++describe('audit catches tampered documents', () => {
++  const g = readGrant();
++  const good = value(renderAwsGrant(g, ACME, minutes(1), CLIENTS));
++  const tamper = (f: (d: AwsGrantDocuments) => void): string[] => {
++    const d = clone(good);
++    f(d);
++    return auditAwsGrant(d, g, ACME, CLIENTS);
++  };
++  const stmt = (d: AwsGrantDocuments, sid: string) =>
++    d.permissionPolicy.Statement.find((s) => s.Sid === sid) as PolicyStatement;
++  const trust = (d: AwsGrantDocuments) => d.trustPolicy.Statement[0] as PolicyStatement;
++
++  const cases: [string, (d: AwsGrantDocuments) => void][] = [
++    ['principal widened to *', (d) => (trust(d).Principal = { AWS: '*' })],
++    ["principal swapped to another client's", (d) => (trust(d).Principal = { AWS: GLOBEX.principalArn })],
++    ['MFA dropped', (d) => delete trust(d).Condition?.Bool],
++    [
++      'trust window end moved',
++      (d) =>
++        ((trust(d).Condition as Record<string, Record<string, string>>).DateLessThan = {
++          'aws:CurrentTime': '2027-01-01T00:00:00Z',
++        }),
++    ],
++    ['trust allows role chaining', (d) => (trust(d).Action = ['sts:AssumeRole', 'sts:AssumeRoleWithWebIdentity'])],
++    ['second Allow in trust', (d) => d.trustPolicy.Statement.push({ ...trust(d), Sid: 'More' })],
++    ['action wildcard allowed', (d) => (stmt(d, 'PushKeyToHost').Action = '*')],
++    [
++      'ssm allowed',
++      (d) =>
++        d.permissionPolicy.Statement.push({ Sid: 'X', Effect: 'Allow', Action: 'ssm:StartSession', Resource: '*' }),
++    ],
++    ['key push on every host', (d) => (stmt(d, 'PushKeyToHost').Resource = '*')],
++    [
++      'key push on another account host',
++      (d) =>
++        (stmt(d, 'PushKeyToHost').Resource = `arn:aws:ec2:eu-west-1:${GLOBEX.accountId}:instance/${GLOBEX.instanceId}`),
++    ],
++    ['key push for root', (d) => (stmt(d, 'PushKeyToHost').Condition = { StringEquals: { 'ec2:osuser': 'root' } })],
++    [
++      'after-window deny removed',
++      (d) => (d.permissionPolicy.Statement = d.permissionPolicy.Statement.filter((s) => s.Sid !== 'AfterWindow')),
++    ],
++    [
++      'MFA-age deny loosened',
++      (d) => (stmt(d, 'StaleSignIn').Condition = { NumericGreaterThan: { 'aws:MultiFactorAuthAge': '86400' } }),
++    ],
++    [
++      'cloudtrail no longer denied',
++      (d) => (stmt(d, 'NoBypassNoWidening').Action = DENIED_ACTIONS.filter((a) => a !== 'cloudtrail:*')),
++    ],
++    ['session too long', (d) => (d.assumeRole.DurationSeconds = 43200)],
++    ['session name changed', (d) => (d.assumeRole.RoleSessionName = 'g-other000')],
++    ['os user switched to write user', (d) => (d.osUser = 'asf-ops')],
++    ["another client's account mentioned", (d) => (stmt(d, 'SeeHost').Sid = `See${GLOBEX.accountId}`)],
++    [
++      'NotAction allow added',
++      (d) =>
++        d.permissionPolicy.Statement.push({
++          Sid: 'Y',
++          Effect: 'Allow',
++          NotAction: 'iam:*',
++          Resource: '*',
++        } as unknown as PolicyStatement),
++    ],
++    ['NotPrincipal in trust', (d) => Object.assign(trust(d), { NotPrincipal: { AWS: GLOBEX.principalArn } })],
++    [
++      'apply list swapped for a wider policy',
++      (d) => {
++        const wide = {
++          Version: '2012-10-17',
++          Statement: [{ Sid: 'All', Effect: 'Allow', Action: '*', Resource: '*' }],
++        };
++        d.apply[0] = {
++          api: 'iam:PutRolePolicy',
++          input: { RoleName: d.roleName, PolicyName: 'asf-grant', PolicyDocument: JSON.stringify(wide) },
++        };
++      },
++    ],
++    [
++      'apply list targets the write role',
++      (d) => {
++        const c = d.apply[1];
++        if (c?.api === 'iam:UpdateAssumeRolePolicy') c.input.RoleName = 'asf-operator-write';
++      },
++    ],
++    ['trust policy bloated past the limit', (d) => (trust(d).Sid = 'x'.repeat(TRUST_POLICY_MAX))],
++  ];
++
++  for (const [name, f] of cases) {
++    it(name, () => {
++      expect(tamper(f).length).toBeGreaterThan(0);
++    });
++  }
++});
++
++describe('never applied', () => {
++  it('the package depends on no cloud SDK and no HTTP client', () => {
++    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
++      dependencies: Record<string, string>;
++    };
++    expect(Object.keys(pkg.dependencies)).toEqual(['zod']);
++  });
++
++  it('no source file imports a network or process module', () => {
++    for (const f of [
++      'aws.ts',
++      'grant.ts',
++      'credentials.ts',
++      'hook.ts',
++      'proposed-contract.ts',
++      'result.ts',
++      'types.ts',
++    ]) {
++      const text = readFileSync(new URL(`./${f}`, import.meta.url), 'utf8');
++      expect(text, f).not.toMatch(/from 'node:(http|https|net|dgram|child_process|fs|tls|dns)'/);
++      expect(text, f).not.toMatch(/@aws-sdk|aws-sdk|fetch\(/);
++    }
++  });
++});
+diff --git a/core/packages/operator-access/src/aws.ts b/core/packages/operator-access/src/aws.ts
+new file mode 100644
+index 0000000..441c3fb
+--- /dev/null
++++ b/core/packages/operator-access/src/aws.ts
+@@ -0,0 +1,401 @@
++// Grant documents for AWS, the cloud this package is built for (plan v0.8 call 2: "build for one";
++// the dump adapter is `dump-s3` on the host's instance role). Documents are data: this module
++// renders IAM JSON and the shapes of the API calls that would apply them. It holds no SDK, no
++// credential and no network; nothing here is ever applied by a test.
++//
++// The mechanism (spike OP-1 confirms or replaces it):
++// - Two roles per client account, `asf/asf-operator-read` and `asf/asf-operator-write`. At rest
++//   their trust policy denies everyone (`renderAwsRoleSetup`): no standing access.
++// - A grant writes a trust policy that admits only this client's principal of ours, with MFA, with
++//   the grant ID as session name, the operator's opaque ID as source identity and the work item as
++//   a session tag, between the grant's start and end; and an inline policy that allows only pushing
++//   a one-minute SSH key (EC2 Instance Connect) to this one host as the scope's OS user.
++// - Expiry holds without cleanup: the inline policy denies every action outside the window and
++//   once the MFA sign-in is older than the grant, so even a session issued inside the window dies
++//   with it. The hook-bypassing paths (SSM, serial console, user data) and IAM, STS, CloudTrail are
++//   denied, so the `pam_exec` hook sees every session and the audit log stays intact.
++
++import { GRANT_MAX_MINUTES, GRANT_MIN_MINUTES, type Grant, requireActive } from './grant.js';
++import { ok, type Result, refuse } from './result.js';
++import { type ClientRecord, type GrantScope, OPERATOR_OS_USERS } from './types.js';
++
++export const ROLE_PATH = '/asf/';
++export const INLINE_POLICY_NAME = 'asf-grant';
++/** AWS limits: trust policy 2048 characters (default quota), inline role policies 10240 in total. */
++export const TRUST_POLICY_MAX = 2048;
++export const INLINE_POLICY_MAX = 10240;
++/** AWS role `MaxSessionDuration` floor; the real bound is the window and the MFA-age deny. */
++export const ROLE_MAX_SESSION_SECONDS = 3600;
++
++/** Actions denied in every grant: each is a way into the host the hook would not see, or a way to
++ * widen access, or to touch the record that counts (the cloud audit log). */
++export const DENIED_ACTIONS = [
++  'ssm:StartSession',
++  'ssm:SendCommand',
++  'ssm:StartAutomationExecution',
++  'ec2-instance-connect:SendSerialConsoleSSHPublicKey',
++  'ec2-instance-connect:OpenTunnel',
++  'ec2:ModifyInstanceAttribute',
++  'ec2:GetPasswordData',
++  'ec2:CreateImage',
++  'ec2:CreateSnapshot',
++  'ec2:CreateSnapshots',
++  'ec2:CreateKeyPair',
++  'ec2:ImportKeyPair',
++  'iam:*',
++  'sts:*',
++  'organizations:*',
++  'cloudtrail:*',
++] as const;
++
++/** The only actions a grant allows. `ec2:DescribeInstances` has no resource-level permission. */
++const ALLOWED_ACTIONS = new Set(['ec2-instance-connect:SendSSHPublicKey', 'ec2:DescribeInstances']);
++const STAR_RESOURCE_ACTIONS = new Set(['ec2:DescribeInstances']);
++const STATEMENT_KEYS = new Set(['Sid', 'Effect', 'Principal', 'Action', 'Resource', 'Condition']);
++
++export interface PolicyStatement {
++  Sid: string;
++  Effect: 'Allow' | 'Deny';
++  Principal?: { AWS: string };
++  Action: string | string[];
++  Resource?: string | string[];
++  Condition?: Record<string, Record<string, string | string[]>>;
++}
++
++export interface PolicyDocument {
++  Version: '2012-10-17';
++  Statement: PolicyStatement[];
++}
++
++/** One IAM call, as its request shape. Policy documents are JSON strings, as the API takes them. */
++export type AwsCall =
++  | {
++      api: 'iam:CreateRole';
++      input: {
++        RoleName: string;
++        Path: string;
++        AssumeRolePolicyDocument: string;
++        MaxSessionDuration: number;
++        Description: string;
++        Tags: { Key: string; Value: string }[];
++      };
++    }
++  | { api: 'iam:UpdateAssumeRolePolicy'; input: { RoleName: string; PolicyDocument: string } }
++  | { api: 'iam:PutRolePolicy'; input: { RoleName: string; PolicyName: string; PolicyDocument: string } }
++  | { api: 'iam:DeleteRolePolicy'; input: { RoleName: string; PolicyName: string } };
++
++export interface AwsGrantDocuments {
++  accountId: string;
++  roleName: string;
++  roleArn: string;
++  trustPolicy: PolicyDocument;
++  permissionPolicy: PolicyDocument;
++  /** What the client's access feature (or its contact) applies to open the window. */
++  apply: AwsCall[];
++  /** The operator's `sts:AssumeRole` request (the MFA serial and code are added at sign-in). */
++  assumeRole: {
++    RoleArn: string;
++    RoleSessionName: string;
++    DurationSeconds: number;
++    SourceIdentity: string;
++    Tags: { Key: string; Value: string }[];
++  };
++  osUser: string;
++  startsAt: string;
++  endsAt: string;
++}
++
++export function roleName(scope: GrantScope): string {
++  return `asf-operator-${scope}`;
++}
++
++function roleArn(client: ClientRecord, scope: GrantScope): string {
++  return `arn:aws:iam::${client.accountId}:role${ROLE_PATH}${roleName(scope)}`;
++}
++
++function instanceArn(client: ClientRecord): string {
++  return `arn:aws:ec2:${client.region}:${client.accountId}:instance/${client.instanceId}`;
++}
++
++/** At rest a role trusts nobody. */
++export function closedTrustPolicy(): PolicyDocument {
++  return {
++    Version: '2012-10-17',
++    Statement: [{ Sid: 'AsfClosed', Effect: 'Deny', Principal: { AWS: '*' }, Action: 'sts:AssumeRole' }],
++  };
++}
++
++/** The one-time role creation, done by the client at install. The roles start closed. */
++export function renderAwsRoleSetup(client: ClientRecord): AwsCall[] {
++  return (['read', 'write'] as const).map((scope) => ({
++    api: 'iam:CreateRole',
++    input: {
++      RoleName: roleName(scope),
++      Path: ROLE_PATH,
++      AssumeRolePolicyDocument: JSON.stringify(closedTrustPolicy()),
++      MaxSessionDuration: ROLE_MAX_SESSION_SECONDS,
++      Description: `Factory operator ${scope} access; closed except during a grant`,
++      Tags: [{ Key: 'asf-client', Value: client.id }],
++    },
++  }));
++}
++
++/** Closes a role now: trust nobody, drop the grant policy. Safe to repeat. */
++export function renderAwsRevoke(scope: GrantScope): AwsCall[] {
++  return [
++    {
++      api: 'iam:UpdateAssumeRolePolicy',
++      input: { RoleName: roleName(scope), PolicyDocument: JSON.stringify(closedTrustPolicy()) },
++    },
++    { api: 'iam:DeleteRolePolicy', input: { RoleName: roleName(scope), PolicyName: INLINE_POLICY_NAME } },
++  ];
++}
++
++function iso(d: Date): string {
++  return d.toISOString().replace(/\.\d{3}Z$/, 'Z');
++}
++
++/**
++ * Renders the documents for an active grant on its client. Refused for a pending, expired or
++ * revoked grant, for a client that is not the grant's, and for any document the audit flags.
++ */
++export function renderAwsGrant(
++  grant: Grant,
++  client: ClientRecord,
++  now: Date,
++  others: readonly ClientRecord[] = [],
++): Result<AwsGrantDocuments> {
++  const active = requireActive(grant, now);
++  if (!active.ok) return active;
++  const r = grant.request;
++  if (r.clientId !== client.id || r.principalArn !== client.principalArn) {
++    return refuse('credential-other-client', 'the grant belongs to another client');
++  }
++  // requireActive guarantees both are set.
++  const start = iso(grant.startsAt as Date);
++  const end = iso(grant.endsAt as Date);
++  const maxMfaAge = String(r.minutes * 60);
++  const osUser = OPERATOR_OS_USERS[r.scope];
++  const name = roleName(r.scope);
++  const arn = roleArn(client, r.scope);
++
++  const trustPolicy: PolicyDocument = {
++    Version: '2012-10-17',
++    Statement: [
++      {
++        Sid: 'AsfGrant',
++        Effect: 'Allow',
++        Principal: { AWS: client.principalArn },
++        Action: ['sts:AssumeRole', 'sts:SetSourceIdentity', 'sts:TagSession'],
++        Condition: {
++          Bool: { 'aws:MultiFactorAuthPresent': 'true' },
++          DateGreaterThanEquals: { 'aws:CurrentTime': start },
++          DateLessThan: { 'aws:CurrentTime': end },
++          StringEquals: {
++            'sts:RoleSessionName': r.id,
++            'sts:SourceIdentity': r.requester,
++            'aws:RequestTag/asf-item': r.workItem,
++          },
++        },
++      },
++    ],
++  };
++
++  const permissionPolicy: PolicyDocument = {
++    Version: '2012-10-17',
++    Statement: [
++      {
++        Sid: 'PushKeyToHost',
++        Effect: 'Allow',
++        Action: 'ec2-instance-connect:SendSSHPublicKey',
++        Resource: instanceArn(client),
++        Condition: { StringEquals: { 'ec2:osuser': osUser } },
++      },
++      {
++        Sid: 'SeeHost',
++        Effect: 'Allow',
++        Action: 'ec2:DescribeInstances',
++        Resource: '*',
++        Condition: { StringEquals: { 'aws:RequestedRegion': client.region } },
++      },
++      {
++        Sid: 'OnlyThisUser',
++        Effect: 'Deny',
++        Action: 'ec2-instance-connect:SendSSHPublicKey',
++        Resource: '*',
++        Condition: { StringNotEquals: { 'ec2:osuser': osUser } },
++      },
++      {
++        Sid: 'BeforeWindow',
++        Effect: 'Deny',
++        Action: '*',
++        Resource: '*',
++        Condition: { DateLessThan: { 'aws:CurrentTime': start } },
++      },
++      {
++        Sid: 'AfterWindow',
++        Effect: 'Deny',
++        Action: '*',
++        Resource: '*',
++        Condition: { DateGreaterThanEquals: { 'aws:CurrentTime': end } },
++      },
++      {
++        Sid: 'StaleSignIn',
++        Effect: 'Deny',
++        Action: '*',
++        Resource: '*',
++        Condition: { NumericGreaterThan: { 'aws:MultiFactorAuthAge': maxMfaAge } },
++      },
++      {
++        Sid: 'NoMfa',
++        Effect: 'Deny',
++        Action: '*',
++        Resource: '*',
++        Condition: { BoolIfExists: { 'aws:MultiFactorAuthPresent': 'false' } },
++      },
++      { Sid: 'NoBypassNoWidening', Effect: 'Deny', Action: [...DENIED_ACTIONS], Resource: '*' },
++    ],
++  };
++
++  const docs: AwsGrantDocuments = {
++    accountId: client.accountId,
++    roleName: name,
++    roleArn: arn,
++    trustPolicy,
++    permissionPolicy,
++    apply: [
++      {
++        api: 'iam:PutRolePolicy',
++        input: { RoleName: name, PolicyName: INLINE_POLICY_NAME, PolicyDocument: JSON.stringify(permissionPolicy) },
++      },
++      { api: 'iam:UpdateAssumeRolePolicy', input: { RoleName: name, PolicyDocument: JSON.stringify(trustPolicy) } },
++    ],
++    assumeRole: {
++      RoleArn: arn,
++      RoleSessionName: r.id,
++      DurationSeconds: Math.max(900, r.minutes * 60),
++      SourceIdentity: r.requester,
++      Tags: [{ Key: 'asf-item', Value: r.workItem }],
++    },
++    osUser,
++    startsAt: start,
++    endsAt: end,
++  };
++  const problems = auditAwsGrant(docs, grant, client, others);
++  if (problems.length > 0) return refuse('document-unsafe', problems.join('; '));
++  return ok(docs);
++}
++
++function list(v: string | string[] | undefined): string[] {
++  return v === undefined ? [] : Array.isArray(v) ? v : [v];
++}
++
++/**
++ * Independent check of rendered documents against the grant and the client. Returns every problem
++ * found; empty means safe. `renderAwsGrant` runs it on its own output, and a caller that edits or
++ * stores documents runs it again before applying them.
++ */
++export function auditAwsGrant(
++  docs: AwsGrantDocuments,
++  grant: Grant,
++  client: ClientRecord,
++  others: readonly ClientRecord[] = [],
++): string[] {
++  const p: string[] = [];
++  const r = grant.request;
++  const start = grant.startsAt ? iso(grant.startsAt) : null;
++  const end = grant.endsAt ? iso(grant.endsAt) : null;
++  if (start === null || end === null) p.push('grant has no window');
++  if (grant.startsAt && grant.endsAt && grant.endsAt.getTime() - grant.startsAt.getTime() !== r.minutes * 60_000) {
++    p.push('window is not the granted minutes');
++  }
++  if (r.minutes > GRANT_MAX_MINUTES || r.minutes < GRANT_MIN_MINUTES) p.push('minutes out of bounds');
++  if (docs.accountId !== client.accountId) p.push('wrong account');
++  if (docs.roleArn !== roleArn(client, r.scope)) p.push('wrong role');
++
++  // Trust: one Allow, this client's principal only, MFA, the exact window, session name and identity.
++  const trust = docs.trustPolicy.Statement;
++  const allows = trust.filter((s) => s.Effect === 'Allow');
++  if (allows.length !== 1) p.push('trust policy must have exactly one Allow');
++  for (const s of allows) {
++    if (s.Principal?.AWS !== client.principalArn) p.push("trust principal is not this client's");
++    for (const a of list(s.Action)) {
++      if (!['sts:AssumeRole', 'sts:SetSourceIdentity', 'sts:TagSession'].includes(a)) p.push(`trust allows ${a}`);
++    }
++    const c = s.Condition ?? {};
++    if (c.Bool?.['aws:MultiFactorAuthPresent'] !== 'true') p.push('trust lacks MFA');
++    if (c.DateGreaterThanEquals?.['aws:CurrentTime'] !== start) p.push('trust window start');
++    if (c.DateLessThan?.['aws:CurrentTime'] !== end) p.push('trust window end');
++    if (c.StringEquals?.['sts:RoleSessionName'] !== r.id) p.push('trust session name');
++    if (c.StringEquals?.['sts:SourceIdentity'] !== r.requester) p.push('trust source identity');
++    if (c.StringEquals?.['aws:RequestTag/asf-item'] !== r.workItem) p.push('trust work item');
++  }
++
++  // Permissions: allows limited to the two actions on this host; the expiry and bypass denies present.
++  const perm = docs.permissionPolicy.Statement;
++  for (const s of perm.filter((x) => x.Effect === 'Allow')) {
++    if (s.Principal) p.push('permission statement has a principal');
++    for (const a of list(s.Action)) {
++      if (!ALLOWED_ACTIONS.has(a)) p.push(`allows ${a}`);
++      for (const res of list(s.Resource)) {
++        if (res === '*' ? !STAR_RESOURCE_ACTIONS.has(a) : res !== instanceArn(client)) p.push(`allows ${a} on ${res}`);
++      }
++      if (a === 'ec2-instance-connect:SendSSHPublicKey' && s.Condition?.StringEquals?.['ec2:osuser'] !== docs.osUser) {
++        p.push('key push not bound to the scope user');
++      }
++    }
++  }
++  if (docs.osUser !== OPERATOR_OS_USERS[r.scope]) p.push('os user does not match scope');
++  const denyAll = (key: string, cond: string, value: string | null) =>
++    perm.some(
++      (s) =>
++        s.Effect === 'Deny' &&
++        list(s.Action).includes('*') &&
++        list(s.Resource).includes('*') &&
++        s.Condition?.[key]?.[cond] === value,
++    );
++  if (!denyAll('DateLessThan', 'aws:CurrentTime', start)) p.push('no deny before the window');
++  if (!denyAll('DateGreaterThanEquals', 'aws:CurrentTime', end)) p.push('no deny after the window');
++  if (!denyAll('NumericGreaterThan', 'aws:MultiFactorAuthAge', String(r.minutes * 60))) p.push('no MFA-age deny');
++  if (!denyAll('BoolIfExists', 'aws:MultiFactorAuthPresent', 'false')) p.push('no MFA deny');
++  const denied = new Set(perm.filter((s) => s.Effect === 'Deny' && !s.Condition).flatMap((s) => list(s.Action)));
++  for (const a of DENIED_ACTIONS) if (!denied.has(a)) p.push(`does not deny ${a}`);
++
++  // Only the keys we write: `NotAction`, `NotResource` or `NotPrincipal` would invert a statement.
++  for (const s of [...trust, ...perm]) {
++    for (const k of Object.keys(s)) if (!STATEMENT_KEYS.has(k)) p.push(`statement key ${k}`);
++    if (s.Effect === 'Allow' && list(s.Resource).length === 0 && !s.Principal) p.push('allow without a resource');
++  }
++
++  // What gets applied is exactly what was audited.
++  const expected = JSON.stringify([
++    {
++      api: 'iam:PutRolePolicy',
++      input: {
++        RoleName: docs.roleName,
++        PolicyName: INLINE_POLICY_NAME,
++        PolicyDocument: JSON.stringify(docs.permissionPolicy),
++      },
++    },
++    {
++      api: 'iam:UpdateAssumeRolePolicy',
++      input: { RoleName: docs.roleName, PolicyDocument: JSON.stringify(docs.trustPolicy) },
++    },
++  ]);
++  if (JSON.stringify(docs.apply) !== expected) p.push('apply list differs from the documents');
++  if (docs.roleName !== roleName(r.scope)) p.push('role name');
++
++  // The session the operator asks for matches the grant.
++  if (docs.assumeRole.RoleSessionName !== r.id) p.push('session name');
++  if (docs.assumeRole.SourceIdentity !== r.requester) p.push('source identity');
++  if (docs.assumeRole.DurationSeconds > ROLE_MAX_SESSION_SECONDS) p.push('session too long');
++
++  // Nothing names another client's account, and the documents fit AWS's limits.
++  const text = JSON.stringify(docs);
++  for (const o of others) {
++    if (o.id !== client.id && text.includes(o.accountId)) p.push("names another client's account");
++  }
++  if (JSON.stringify(docs.trustPolicy).length > TRUST_POLICY_MAX) p.push('trust policy too large');
++  if (JSON.stringify(docs.permissionPolicy).length > INLINE_POLICY_MAX) p.push('inline policy too large');
++  return p;
++}
+diff --git a/core/packages/operator-access/src/credentials.test.ts b/core/packages/operator-access/src/credentials.test.ts
+new file mode 100644
+index 0000000..090beab
+--- /dev/null
++++ b/core/packages/operator-access/src/credentials.test.ts
+@@ -0,0 +1,131 @@
++// No credential of ours spans two clients (operator invariant 1, inv-84); no long-lived secret.
++
++import { describe, expect, it } from 'vitest';
++import {
++  bindCredential,
++  type CredentialLedger,
++  type CredentialRef,
++  EMPTY_LEDGER,
++  principalAccount,
++  refuseSecret,
++  validateRegistry,
++} from './credentials.js';
++import type { Result } from './result.js';
++import { ACME, CLIENTS, fingerprint, GLOBEX, OUR_ACCOUNT } from './testing/fixtures.js';
++
++function code<T>(r: Result<T>): string {
++  return r.ok ? 'ok' : r.refusal.code;
++}
++
++describe('credential ledger', () => {
++  const refs: CredentialRef[] = [
++    { kind: 'aws-principal', id: `arn:aws:iam::${OUR_ACCOUNT}:role/asf/operator-x` },
++    { kind: 'ssh-key', id: fingerprint('x') },
++  ];
++
++  it('binds once per client; rebinding to the same client is a no-op', () => {
++    for (const ref of refs) {
++      const a = bindCredential(EMPTY_LEDGER, ref, 'acme');
++      expect(code(a)).toBe('ok');
++      const again = bindCredential((a as { value: CredentialLedger }).value, ref, 'acme');
++      expect(code(again)).toBe('ok');
++      expect((again as { value: CredentialLedger }).value.size).toBe(1);
++    }
++  });
++
++  it('refuses binding a credential to a second client, in either order', () => {
++    for (const ref of refs) {
++      for (const [first, second] of [
++        ['acme', 'globex'],
++        ['globex', 'acme'],
++      ] as const) {
++        const a = bindCredential(EMPTY_LEDGER, ref, first);
++        if (!a.ok) throw new Error('setup');
++        expect(code(bindCredential(a.value, ref, second))).toBe('credential-other-client');
++      }
++    }
++  });
++
++  it('never mutates the ledger it was given', () => {
++    const before = new Map<string, string>();
++    bindCredential(before, refs[0] as CredentialRef, 'acme');
++    expect(before.size).toBe(0);
++  });
++
++  it('refuses malformed references and unknown kinds', () => {
++    expect(code(bindCredential(EMPTY_LEDGER, { kind: 'ssh-key', id: 'MD5:aa:bb' }, 'acme'))).toBe('bad-credential');
++    expect(code(bindCredential(EMPTY_LEDGER, { kind: 'password' as 'ssh-key', id: 'x' }, 'acme'))).toBe(
++      'bad-credential',
++    );
++  });
++});
++
++describe('principals', () => {
++  it('accepts a named role and returns its account', () => {
++    const r = principalAccount(ACME.principalArn);
++    expect(r).toEqual({ ok: true, value: OUR_ACCOUNT });
++  });
++
++  it('refuses an account root (it trusts every principal in the account, so every client)', () => {
++    expect(code(principalAccount(`arn:aws:iam::${OUR_ACCOUNT}:root`))).toBe('broad-principal');
++  });
++
++  it('refuses IAM users (long-lived keys) and wildcards', () => {
++    expect(code(principalAccount(`arn:aws:iam::${OUR_ACCOUNT}:user/ana`))).toBe('long-lived-credential');
++    expect(code(principalAccount(`arn:aws:iam::${OUR_ACCOUNT}:role/*`))).toBe('broad-principal');
++    expect(code(principalAccount('*'))).toBe('bad-credential');
++    expect(code(principalAccount(`arn:aws:sts::${OUR_ACCOUNT}:assumed-role/x/y`))).toBe('bad-credential');
++  });
++});
++
++describe('long-lived secrets', () => {
++  it('refuses access keys, GitHub tokens and private keys wherever they appear', () => {
++    for (const v of [
++      'AKIAIOSFODNN7EXAMPLE',
++      'arn:aws:iam::123456789012:role/AKIAIOSFODNN7EXAMPLE',
++      'ASIAIOSFODNN7EXAMPLE',
++      `ghp_${'a'.repeat(36)}`,
++      `github_pat_${'a'.repeat(40)}`,
++      '-----BEGIN OPENSSH PRIVATE KEY-----',
++    ]) {
++      expect(code(refuseSecret(v)), v).toBe('long-lived-credential');
++    }
++    expect(code(refuseSecret(ACME.principalArn))).toBe('ok');
++  });
++});
++
++describe('client registry', () => {
++  it('accepts the fixture registry and binds each principal to its client', () => {
++    const r = validateRegistry(CLIENTS);
++    if (!r.ok) throw new Error(r.refusal.detail);
++    expect(r.value.get(`aws-principal:${ACME.principalArn}`)).toBe('acme');
++    expect(r.value.get(`aws-principal:${GLOBEX.principalArn}`)).toBe('globex');
++  });
++
++  it('refuses one principal for two clients', () => {
++    expect(code(validateRegistry([ACME, { ...GLOBEX, principalArn: ACME.principalArn }]))).toBe(
++      'credential-other-client',
++    );
++  });
++
++  it("refuses a principal that lives in another client's account", () => {
++    const inAcme = `arn:aws:iam::${ACME.accountId}:role/asf/operator-globex`;
++    expect(code(validateRegistry([ACME, { ...GLOBEX, principalArn: inAcme }]))).toBe('credential-other-client');
++    // In the client's own account is fine (federated into the client's account).
++    const own = `arn:aws:iam::${GLOBEX.accountId}:role/asf/operator`;
++    expect(code(validateRegistry([ACME, { ...GLOBEX, principalArn: own }]))).toBe('ok');
++  });
++
++  it('refuses two clients in one account, a shared host, a shared contact, and a client with no contact', () => {
++    expect(code(validateRegistry([ACME, { ...GLOBEX, accountId: ACME.accountId }]))).toBe('registry-conflict');
++    expect(code(validateRegistry([ACME, { ...ACME }]))).toBe('registry-conflict');
++    expect(code(validateRegistry([ACME, { ...GLOBEX, contacts: ['acme-contact-1'] }]))).toBe('registry-conflict');
++    expect(code(validateRegistry([{ ...ACME, contacts: [] }]))).toBe('registry-conflict');
++  });
++
++  it('refuses malformed account, host and region', () => {
++    expect(code(validateRegistry([{ ...ACME, accountId: '1234' }]))).toBe('registry-conflict');
++    expect(code(validateRegistry([{ ...ACME, instanceId: 'i-xyz' }]))).toBe('registry-conflict');
++    expect(code(validateRegistry([{ ...ACME, region: 'mars' }]))).toBe('registry-conflict');
++  });
++});
+diff --git a/core/packages/operator-access/src/credentials.ts b/core/packages/operator-access/src/credentials.ts
+new file mode 100644
+index 0000000..c5e2acb
+--- /dev/null
++++ b/core/packages/operator-access/src/credentials.ts
+@@ -0,0 +1,149 @@
++// No credential of ours spans two clients (operator invariant 1, inv-84). Every credential a grant
++// uses is bound to exactly one client in a ledger; binding it to a second client is refused. A
++// long-lived secret is refused outright: we keep no token on a laptop (operator model, §11).
++
++import { ok, type Result, refuse } from './result.js';
++import type { ClientRecord } from './types.js';
++
++export type CredentialKind = 'aws-principal' | 'ssh-key';
++
++export interface CredentialRef {
++  kind: CredentialKind;
++  id: string;
++}
++
++/** `<kind>:<id>` → client ID. Immutable: every bind returns a new ledger. */
++export type CredentialLedger = ReadonlyMap<string, string>;
++
++export const EMPTY_LEDGER: CredentialLedger = new Map();
++
++/** An IAM role ARN. Users are refused (they hold passwords and access keys); so is an account root. */
++const ROLE_ARN = /^arn:aws:iam::(\d{12}):role\/([\w+=,.@-]{1,64}(?:\/[\w+=,.@-]{1,64})*)$/;
++const ANY_IAM_ARN = /^arn:aws:iam::(\d{12}):(root|user\/.+|role\/.+)$/;
++/** OpenSSH SHA256 fingerprint, as `ssh-keygen -lf` prints it. */
++const SSH_FINGERPRINT = /^SHA256:[A-Za-z0-9+/]{43}$/;
++
++/**
++ * Prefixes of long-lived secrets we must never hold: AWS user access key IDs (`AKIA`; `ASIA` is a
++ * temporary session key and also not ours to keep), GitHub tokens, private key blocks.
++ */
++const LONG_LIVED = [
++  /\bAKIA[0-9A-Z]{16}\b/,
++  /\bASIA[0-9A-Z]{16}\b/,
++  /\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/,
++  /\bgithub_pat_[A-Za-z0-9_]{20,}/,
++  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
++];
++
++/** Refuses any value that is, or contains, a long-lived secret. Used on every credential ID. */
++export function refuseSecret(value: string): Result<void> {
++  for (const re of LONG_LIVED) {
++    if (re.test(value)) return refuse('long-lived-credential', 'a secret value, not a credential reference');
++  }
++  return ok(undefined);
++}
++
++/** The account of an IAM role ARN, or a refusal. Only a named role in one account is a principal. */
++export function principalAccount(arn: string): Result<string> {
++  const secret = refuseSecret(arn);
++  if (!secret.ok) return secret;
++  const any = ANY_IAM_ARN.exec(arn);
++  if (any && any[2] === 'root') return refuse('broad-principal', 'an account root trusts every principal in it');
++  if (any?.[2]?.startsWith('user/')) return refuse('long-lived-credential', 'an IAM user holds long-lived keys');
++  if (any && arn.includes('*')) return refuse('broad-principal', 'a wildcard principal');
++  const role = ROLE_ARN.exec(arn);
++  if (!role?.[1]) return refuse('bad-credential', 'not an IAM role ARN');
++  return ok(role[1]);
++}
++
++export function checkCredentialRef(ref: CredentialRef): Result<void> {
++  const secret = refuseSecret(ref.id);
++  if (!secret.ok) return secret;
++  if (ref.kind === 'aws-principal') {
++    const acct = principalAccount(ref.id);
++    return acct.ok ? ok(undefined) : acct;
++  }
++  if (ref.kind === 'ssh-key') {
++    return SSH_FINGERPRINT.test(ref.id) ? ok(undefined) : refuse('bad-credential', 'not an SSH SHA256 fingerprint');
++  }
++  return refuse('bad-credential', 'unknown credential kind');
++}
++
++function ledgerKey(ref: CredentialRef): string {
++  return `${ref.kind}:${ref.id}`;
++}
++
++/** The client a credential is bound to, if any. */
++export function boundClient(ledger: CredentialLedger, ref: CredentialRef): string | undefined {
++  return ledger.get(ledgerKey(ref));
++}
++
++/**
++ * Binds a credential to one client. Binding it again to the same client is a no-op; binding it to
++ * another client is refused, whatever the order or the kind.
++ */
++export function bindCredential(
++  ledger: CredentialLedger,
++  ref: CredentialRef,
++  clientId: string,
++): Result<CredentialLedger> {
++  const valid = checkCredentialRef(ref);
++  if (!valid.ok) return valid;
++  const existing = ledger.get(ledgerKey(ref));
++  if (existing !== undefined && existing !== clientId) {
++    return refuse('credential-other-client', `${ref.kind} already bound to another client`);
++  }
++  if (existing === clientId) return ok(ledger);
++  const next = new Map(ledger);
++  next.set(ledgerKey(ref), clientId);
++  return ok(next);
++}
++
++const ACCOUNT_ID = /^\d{12}$/;
++const INSTANCE_ID = /^i-(?:[0-9a-f]{8}|[0-9a-f]{17})$/;
++const REGION = /^[a-z]{2}(?:-[a-z]+)+-\d$/;
++const OPAQUE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{2,63}$/;
++
++/**
++ * Checks the client registry as a whole: one client per account and per host, one principal per
++ * client, and no principal living in another client's account. Returns the ledger with every
++ * client's principal bound, so later grant checks start from it.
++ */
++export function validateRegistry(clients: readonly ClientRecord[]): Result<CredentialLedger> {
++  const ids = new Set<string>();
++  const accounts = new Map<string, string>();
++  const instances = new Set<string>();
++  const contacts = new Map<string, string>();
++  for (const c of clients) {
++    if (!OPAQUE_ID.test(c.id)) return refuse('registry-conflict', 'bad client id');
++    if (ids.has(c.id)) return refuse('registry-conflict', 'duplicate client id');
++    ids.add(c.id);
++    if (!ACCOUNT_ID.test(c.accountId)) return refuse('registry-conflict', 'bad account id');
++    if (accounts.has(c.accountId)) return refuse('registry-conflict', 'two clients share one account');
++    accounts.set(c.accountId, c.id);
++    if (!INSTANCE_ID.test(c.instanceId)) return refuse('registry-conflict', 'bad instance id');
++    if (instances.has(`${c.accountId}/${c.instanceId}`)) return refuse('registry-conflict', 'duplicate host');
++    instances.add(`${c.accountId}/${c.instanceId}`);
++    if (!REGION.test(c.region)) return refuse('registry-conflict', 'bad region');
++    if (c.contacts.length === 0) return refuse('registry-conflict', 'a client needs a named contact');
++    for (const p of c.contacts) {
++      if (!OPAQUE_ID.test(p)) return refuse('registry-conflict', 'bad contact id');
++      const other = contacts.get(p);
++      if (other !== undefined && other !== c.id) return refuse('registry-conflict', 'a contact of two clients');
++      contacts.set(p, c.id);
++    }
++  }
++  let ledger: CredentialLedger = EMPTY_LEDGER;
++  for (const c of clients) {
++    const acct = principalAccount(c.principalArn);
++    if (!acct.ok) return acct;
++    const home = accounts.get(acct.value);
++    if (home !== undefined && home !== c.id) {
++      return refuse('credential-other-client', "the principal lives in another client's account");
++    }
++    const bound = bindCredential(ledger, { kind: 'aws-principal', id: c.principalArn }, c.id);
++    if (!bound.ok) return bound;
++    ledger = bound.value;
++  }
++  return ok(ledger);
++}
+diff --git a/core/packages/operator-access/src/grant.test.ts b/core/packages/operator-access/src/grant.test.ts
+new file mode 100644
+index 0000000..29d544e
+--- /dev/null
++++ b/core/packages/operator-access/src/grant.test.ts
+@@ -0,0 +1,235 @@
++// Grant rules (operator model "Access without standing rights"; plan v0.8 §11, OP-1): 30 minutes by
++// default, one client per grant, an approver for writes, the solo-firm rule, no self-approval.
++
++import { describe, expect, it } from 'vitest';
++import {
++  type Approval,
++  approveGrant,
++  GRANT_DEFAULT_MINUTES,
++  type Grant,
++  type GrantContext,
++  grantStatus,
++  REQUEST_TTL_MINUTES,
++  requestDigest,
++  requestGrant,
++  requireActive,
++  revokeGrant,
++} from './grant.js';
++import type { Result } from './result.js';
++import { ACME, ctx, fingerprint, GLOBEX, input, minutes, PAIR, SOLO, T0 } from './testing/fixtures.js';
++
++function value<T>(r: Result<T>): T {
++  if (!r.ok) throw new Error(`refused: ${r.refusal.code} ${r.refusal.detail}`);
++  return r.value;
++}
++
++function code<T>(r: Result<T>): string {
++  return r.ok ? 'ok' : r.refusal.code;
++}
++
++function approvalFor(g: Grant, approver: string): Approval {
++  return { requestId: g.request.id, requestDigest: requestDigest(g.request), approver };
++}
++
++function pendingWrite(c: GrantContext = ctx(SOLO), over = {}): Grant {
++  return value(requestGrant(input({ scope: 'write', ...over }), c, T0)).grant;
++}
++
++describe('request', () => {
++  it('a read grant is active at once for 30 minutes by default, and expires at the end', () => {
++    const { grant } = value(requestGrant(input(), ctx(), T0));
++    expect(grant.request.minutes).toBe(GRANT_DEFAULT_MINUTES);
++    expect(grant.startsAt).toEqual(T0);
++    expect(grant.endsAt).toEqual(minutes(30));
++    expect(grantStatus(grant, minutes(29.99))).toBe('active');
++    expect(grantStatus(grant, minutes(30))).toBe('expired');
++    expect(code(requireActive(grant, minutes(30)))).toBe('grant-expired');
++    expect(code(requireActive(grant, minutes(-1)))).toBe('grant-not-started');
++  });
++
++  it('a write grant waits for its approver and is not usable before', () => {
++    const g = pendingWrite();
++    expect(g.startsAt).toBeNull();
++    expect(grantStatus(g, T0)).toBe('pending');
++    expect(code(requireActive(g, T0))).toBe('grant-pending');
++  });
++
++  it('refuses a malformed id, no work item, and durations outside 15 to 60 minutes', () => {
++    expect(code(requestGrant(input({ id: 'G-UPPER' }), ctx(), T0))).toBe('bad-grant-id');
++    expect(code(requestGrant(input({ id: 'g-has space' }), ctx(), T0))).toBe('bad-grant-id');
++    for (const workItem of ['', '#42', 'gh-42', 'GH-0', 'GH-42 rm -rf', 'closes GH-1']) {
++      expect(code(requestGrant(input({ workItem }), ctx(), T0)), workItem).toBe('bad-work-item');
++    }
++    for (const m of [0, 14, 61, 1440, 30.5, Number.NaN, -30]) {
++      expect(code(requestGrant(input({ minutes: m }), ctx(), T0)), String(m)).toBe('bad-duration');
++    }
++    expect(code(requestGrant(input({ minutes: 60 }), ctx(), T0))).toBe('ok');
++    expect(code(requestGrant(input({ scope: 'admin' as 'read' }), ctx(), T0))).toBe('bad-scope');
++  });
++
++  it('refuses a reused grant id', () => {
++    const first = value(requestGrant(input({ id: 'g-aaaaaaaa' }), ctx(), T0)).grant;
++    expect(code(requestGrant(input({ id: 'g-aaaaaaaa' }), ctx(SOLO, [first]), T0))).toBe('bad-grant-id');
++  });
++
++  it('only our operators request, only for a known client', () => {
++    expect(code(requestGrant(input({ requester: 'acme-contact-1' }), ctx(), T0))).toBe('requester-not-operator');
++    expect(code(requestGrant(input({ requester: 'stranger' }), ctx(), T0))).toBe('requester-not-operator');
++    expect(code(requestGrant(input({ clientId: 'initech' }), ctx(), T0))).toBe('unknown-client');
++  });
++
++  it('binds the session key and the principal to the one client of the grant', () => {
++    const { ledger } = value(requestGrant(input({ sshKeyFingerprint: fingerprint('k1') }), ctx(), T0));
++    expect(ledger.get(`ssh-key:${fingerprint('k1')}`)).toBe(ACME.id);
++    expect(ledger.get(`aws-principal:${ACME.principalArn}`)).toBe(ACME.id);
++  });
++});
++
++describe('one client per grant, one client at a time', () => {
++  it('an operator with an active grant on one client cannot open one on another', () => {
++    const a = value(requestGrant(input({ clientId: ACME.id }), ctx(), T0)).grant;
++    const r = requestGrant(input({ clientId: GLOBEX.id }), ctx(SOLO, [a]), minutes(10));
++    expect(code(r)).toBe('other-client-grant-active');
++    // After it expires, or once revoked, the other client is fine.
++    expect(code(requestGrant(input({ clientId: GLOBEX.id }), ctx(SOLO, [a]), minutes(30)))).toBe('ok');
++    const revoked = revokeGrant(a, minutes(5));
++    expect(code(requestGrant(input({ clientId: GLOBEX.id }), ctx(SOLO, [revoked]), minutes(6)))).toBe('ok');
++  });
++
++  it('a pending write request elsewhere also blocks, until it goes stale', () => {
++    const w = pendingWrite(ctx(PAIR), { clientId: GLOBEX.id });
++    expect(code(requestGrant(input({ clientId: ACME.id }), ctx(PAIR, [w]), minutes(5)))).toBe(
++      'other-client-grant-active',
++    );
++    expect(code(requestGrant(input({ clientId: ACME.id }), ctx(PAIR, [w]), minutes(REQUEST_TTL_MINUTES + 1)))).toBe(
++      'ok',
++    );
++  });
++
++  it("a colleague's grant on another client does not block mine", () => {
++    const b = value(requestGrant(input({ clientId: GLOBEX.id, requester: 'op-ben' }), ctx(PAIR), T0)).grant;
++    expect(code(requestGrant(input({ clientId: ACME.id }), ctx(PAIR, [b]), minutes(1)))).toBe('ok');
++  });
++
++  it('a session key used for one client is refused for another', () => {
++    const key = fingerprint('shared-key');
++    const first = value(requestGrant(input({ clientId: ACME.id, sshKeyFingerprint: key }), ctx(), T0));
++    const later = { ...ctx(SOLO, [first.grant]), ledger: first.ledger };
++    const r = requestGrant(input({ clientId: GLOBEX.id, sshKeyFingerprint: key }), later, minutes(31));
++    expect(code(r)).toBe('credential-other-client');
++  });
++
++  it("a ledger that binds a client's principal elsewhere is refused", () => {
++    const tampered: GrantContext = { ...ctx(), ledger: new Map([[`aws-principal:${ACME.principalArn}`, GLOBEX.id]]) };
++    expect(code(requestGrant(input({ clientId: ACME.id }), tampered, T0))).toBe('credential-other-client');
++  });
++
++  it('a registry where one principal serves two clients is refused', () => {
++    const shared = { ...GLOBEX, principalArn: ACME.principalArn };
++    const bad: GrantContext = { ...ctx(), clients: [ACME, shared] };
++    expect(code(requestGrant(input(), bad, T0))).toBe('credential-other-client');
++  });
++
++  it('an operator listed as a client contact is refused (they could approve themself)', () => {
++    const bad: GrantContext = { ...ctx(PAIR), clients: [{ ...ACME, contacts: ['op-ben'] }, GLOBEX] };
++    expect(code(requestGrant(input(), bad, T0))).toBe('registry-conflict');
++  });
++});
++
++describe('approval', () => {
++  it("solo firm: the client's contact approves, and the window opens at approval for the grant's minutes", () => {
++    const g = pendingWrite(ctx(SOLO), { minutes: 20 });
++    const a = value(approveGrant(g, approvalFor(g, 'acme-contact-1'), ctx(SOLO), minutes(3)));
++    expect(a.startsAt).toEqual(minutes(3));
++    expect(a.endsAt).toEqual(minutes(23));
++    expect(grantStatus(a, minutes(22))).toBe('active');
++    expect(code(requireActive(a, minutes(23)))).toBe('grant-expired');
++  });
++
++  it('self-approval is refused, at any firm size', () => {
++    for (const firm of [SOLO, PAIR]) {
++      const g = pendingWrite(ctx(firm));
++      expect(code(approveGrant(g, approvalFor(g, 'op-ana'), ctx(firm), minutes(1)))).toBe('self-approval');
++    }
++  });
++
++  it('solo firm: no one of ours can approve, only the client', () => {
++    const g = pendingWrite(ctx(SOLO));
++    // A "colleague" who is not in the firm is unknown; at a solo firm there is no colleague.
++    expect(code(approveGrant(g, approvalFor(g, 'op-ben'), ctx(SOLO), minutes(1)))).toBe('unknown-approver');
++  });
++
++  it('a firm of two: a colleague or the client approves', () => {
++    const g = pendingWrite(ctx(PAIR));
++    expect(code(approveGrant(g, approvalFor(g, 'op-ben'), ctx(PAIR), minutes(1)))).toBe('ok');
++    expect(code(approveGrant(g, approvalFor(g, 'acme-contact-1'), ctx(PAIR), minutes(1)))).toBe('ok');
++  });
++
++  it('a firm that shrinks to one falls back to the solo rule', () => {
++    const g = pendingWrite(ctx(PAIR));
++    const shrunk = { ...ctx(SOLO), firm: { members: ['op-ana'] } };
++    expect(code(approveGrant(g, approvalFor(g, 'op-ben'), shrunk, minutes(1)))).toBe('unknown-approver');
++    const both = { ...ctx(SOLO), firm: { members: ['op-ana', 'op-ana'] } };
++    expect(code(approveGrant(g, approvalFor(g, 'op-ana'), both, minutes(1)))).toBe('self-approval');
++  });
++
++  it("another client's contact cannot approve", () => {
++    const g = pendingWrite(ctx(SOLO));
++    expect(code(approveGrant(g, approvalFor(g, 'globex-contact-1'), ctx(SOLO), minutes(1)))).toBe(
++      'approver-other-client',
++    );
++  });
++
++  it('an approval names one request: moved to another request, or to an edited one, it is refused', () => {
++    const g1 = pendingWrite(ctx(PAIR));
++    const g2 = pendingWrite(ctx(PAIR), { clientId: ACME.id });
++    expect(code(approveGrant(g2, approvalFor(g1, 'op-ben'), ctx(PAIR), minutes(1)))).toBe('approval-mismatch');
++    // Same id, but the request was edited after the approver saw it (longer, other client, other key).
++    const a = approvalFor(g1, 'acme-contact-1');
++    for (const edit of [
++      { minutes: 60 },
++      { clientId: GLOBEX.id, principalArn: GLOBEX.principalArn },
++      { sshKeyFingerprint: fingerprint('swap') },
++      { workItem: 'GH-43' },
++    ]) {
++      const edited: Grant = { ...g1, request: { ...g1.request, ...edit } };
++      expect(code(approveGrant(edited, a, ctx(PAIR), minutes(1))), JSON.stringify(edit)).toBe('approval-mismatch');
++    }
++  });
++
++  it('a stale request is refused, and an approval is used once', () => {
++    const g = pendingWrite(ctx(SOLO));
++    const a = approvalFor(g, 'acme-contact-1');
++    expect(code(approveGrant(g, a, ctx(SOLO), minutes(REQUEST_TTL_MINUTES + 1)))).toBe('request-stale');
++    const approved = value(approveGrant(g, a, ctx(SOLO), minutes(1)));
++    expect(code(approveGrant(approved, a, ctx(SOLO), minutes(2)))).toBe('already-decided');
++  });
++
++  it('a revoked request cannot be approved; a read needs no approval', () => {
++    const g = revokeGrant(pendingWrite(ctx(SOLO)), minutes(1));
++    expect(code(approveGrant(g, approvalFor(g, 'acme-contact-1'), ctx(SOLO), minutes(2)))).toBe('already-decided');
++    const r = value(requestGrant(input(), ctx(), T0)).grant;
++    expect(code(approveGrant(r, approvalFor(r, 'acme-contact-1'), ctx(), minutes(1)))).toBe('approval-not-needed');
++  });
++});
++
++describe('expiry and revocation', () => {
++  it('revocation ends the grant at once, and the first revocation time stands', () => {
++    const g = value(requestGrant(input(), ctx(), T0)).grant;
++    const r = revokeGrant(revokeGrant(g, minutes(5)), minutes(20));
++    expect(r.revokedAt).toEqual(minutes(5));
++    expect(grantStatus(r, minutes(4))).toBe('active');
++    expect(code(requireActive(r, minutes(5)))).toBe('grant-revoked');
++  });
++
++  it('no grant is active past its end, whatever the duration (property over 15..60 and random times)', () => {
++    for (let m = 15; m <= 60; m++) {
++      const g = value(requestGrant(input({ minutes: m }), ctx(), T0)).grant;
++      for (let i = 0; i < 20; i++) {
++        const t = minutes(Math.random() * 200 - 50);
++        const active = grantStatus(g, t) === 'active';
++        expect(active).toBe(t >= T0 && t < minutes(m));
++      }
++    }
++  });
++});
+diff --git a/core/packages/operator-access/src/grant.ts b/core/packages/operator-access/src/grant.ts
+new file mode 100644
+index 0000000..336f2e0
+--- /dev/null
++++ b/core/packages/operator-access/src/grant.ts
+@@ -0,0 +1,239 @@
++// Host-session grants (operator model, "Access without standing rights"; plan v0.8 §11, OP-1).
++// A grant covers one client, links one work item and lasts 30 minutes by default. Reading needs no
++// approver. Writing needs one: a colleague, or the client's contact; at a solo firm only the client's
++// contact. Nobody approves their own grant. Pure functions: the caller passes `now` and stores the
++// returned values; nothing here reads a clock, a file or the network.
++
++import { createHash } from 'node:crypto';
++import { bindCredential, boundClient, type CredentialLedger, validateRegistry } from './credentials.js';
++import { ok, type Result, refuse } from './result.js';
++import type { ClientRecord, Firm, GrantScope } from './types.js';
++
++/** Operator model: "30 minutes by default [S-457]". */
++export const GRANT_DEFAULT_MINUTES = 30;
++/** *(ours)* AWS STS refuses sessions under 15 minutes. */
++export const GRANT_MIN_MINUTES = 15;
++/** *(ours)* The draft's "at most 60 minutes"; a longer job takes a second grant. */
++export const GRANT_MAX_MINUTES = 60;
++/** *(ours)* A write request nobody approves within an hour goes stale; the operator asks again. */
++export const REQUEST_TTL_MINUTES = 60;
++
++/** v0.8 3.2 `WorkItemKeySchema`: `<prefix>-<n>`, so `ASF-n` and `GH-n` both parse. */
++export const WORK_ITEM_KEY = /^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,9}$/;
++/** Grant IDs double as the cloud session name (AWS `RoleSessionName`: `[\w+=,.@-]{2,64}`). */
++export const GRANT_ID = /^g-[a-z0-9]{8,32}$/;
++
++const MINUTE = 60_000;
++
++export interface GrantRequestInput {
++  /** Caller-generated, random. */
++  id: string;
++  clientId: string;
++  /** Opaque ID of the operator asking. */
++  requester: string;
++  scope: GrantScope;
++  workItem: string;
++  minutes?: number;
++  /** The fresh SSH key the session will push (EC2 Instance Connect). Bound to this client. */
++  sshKeyFingerprint: string;
++}
++
++export interface GrantRequest {
++  id: string;
++  clientId: string;
++  requester: string;
++  scope: GrantScope;
++  workItem: string;
++  minutes: number;
++  sshKeyFingerprint: string;
++  principalArn: string;
++  requestedAt: Date;
++}
++
++export interface Approval {
++  requestId: string;
++  /** `requestDigest(request)`: an approval names exactly what it approves, so it cannot be moved. */
++  requestDigest: string;
++  approver: string;
++}
++
++export interface Grant {
++  request: GrantRequest;
++  approval: (Approval & { at: Date }) | null;
++  /** Null while a write grant waits for its approver. */
++  startsAt: Date | null;
++  endsAt: Date | null;
++  revokedAt: Date | null;
++}
++
++export type GrantStatus = 'pending' | 'stale' | 'active' | 'not-started' | 'expired' | 'revoked';
++
++export interface GrantContext {
++  firm: Firm;
++  clients: readonly ClientRecord[];
++  /** Every grant the firm holds, any client; used for the one-client-at-a-time rule. */
++  grants: readonly Grant[];
++  ledger: CredentialLedger;
++}
++
++/** Canonical SHA-256 of the fields an approver sees. */
++export function requestDigest(r: GrantRequest): string {
++  const canonical = JSON.stringify([
++    'asf-grant-v1',
++    r.id,
++    r.clientId,
++    r.requester,
++    r.scope,
++    r.workItem,
++    r.minutes,
++    r.sshKeyFingerprint,
++    r.principalArn,
++    r.requestedAt.toISOString(),
++  ]);
++  return createHash('sha256').update(canonical).digest('hex');
++}
++
++export function grantStatus(g: Grant, now: Date): GrantStatus {
++  if (g.revokedAt !== null && g.revokedAt.getTime() <= now.getTime()) return 'revoked';
++  if (g.startsAt === null || g.endsAt === null) {
++    const age = now.getTime() - g.request.requestedAt.getTime();
++    return age > REQUEST_TTL_MINUTES * MINUTE ? 'stale' : 'pending';
++  }
++  if (now.getTime() < g.startsAt.getTime()) return 'not-started';
++  if (now.getTime() >= g.endsAt.getTime()) return 'expired';
++  return 'active';
++}
++
++/** The grant, if it may be used at `now`; otherwise why not. Every use of a grant goes through this. */
++export function requireActive(g: Grant, now: Date): Result<Grant> {
++  switch (grantStatus(g, now)) {
++    case 'active':
++      return ok(g);
++    case 'pending':
++    case 'stale':
++      return refuse('grant-pending', 'a write grant needs its approver first');
++    case 'not-started':
++      return refuse('grant-not-started', 'the window has not opened');
++    case 'expired':
++      return refuse('grant-expired', 'the window has closed');
++    case 'revoked':
++      return refuse('grant-revoked', 'the grant was revoked');
++  }
++}
++
++function clientOf(ctx: GrantContext, id: string): ClientRecord | undefined {
++  return ctx.clients.find((c) => c.id === id);
++}
++
++/**
++ * Validates a request and issues the grant. A read grant is active at once; a write grant waits for
++ * `approveGrant`. Returns the ledger with the session's SSH key bound to this client.
++ */
++export function requestGrant(
++  input: GrantRequestInput,
++  ctx: GrantContext,
++  now: Date,
++): Result<{ grant: Grant; ledger: CredentialLedger }> {
++  if (!GRANT_ID.test(input.id)) return refuse('bad-grant-id', 'grant id must match g-[a-z0-9]{8,32}');
++  if (ctx.grants.some((g) => g.request.id === input.id)) return refuse('bad-grant-id', 'grant id already used');
++  if (!WORK_ITEM_KEY.test(input.workItem)) return refuse('bad-work-item', 'a grant links one work item key');
++  const minutes = input.minutes ?? GRANT_DEFAULT_MINUTES;
++  if (!Number.isInteger(minutes) || minutes < GRANT_MIN_MINUTES || minutes > GRANT_MAX_MINUTES) {
++    return refuse('bad-duration', `minutes must be an integer from ${GRANT_MIN_MINUTES} to ${GRANT_MAX_MINUTES}`);
++  }
++  if (input.scope !== 'read' && input.scope !== 'write') return refuse('bad-scope', 'scope is read or write');
++
++  const registry = validateRegistry(ctx.clients);
++  if (!registry.ok) return registry;
++  const client = clientOf(ctx, input.clientId);
++  if (!client) return refuse('unknown-client', 'no such client');
++  if (!ctx.firm.members.includes(input.requester)) return refuse('requester-not-operator', 'only our operators ask');
++  if (ctx.clients.some((c) => c.contacts.some((p) => ctx.firm.members.includes(p)))) {
++    return refuse('registry-conflict', 'an operator is also listed as a client contact');
++  }
++
++  // One client at a time per operator: an open grant elsewhere would let one session bridge two clients.
++  for (const g of ctx.grants) {
++    if (g.request.requester !== input.requester || g.request.clientId === input.clientId) continue;
++    const s = grantStatus(g, now);
++    if (s === 'active' || s === 'pending' || s === 'not-started') {
++      return refuse('other-client-grant-active', 'close or let expire the grant on the other client first');
++    }
++  }
++
++  // The principal must be this client's, in the ledger and in the registry.
++  const principal = { kind: 'aws-principal' as const, id: client.principalArn };
++  const owner = boundClient(ctx.ledger, principal) ?? boundClient(registry.value, principal);
++  if (owner !== client.id) return refuse('credential-other-client', 'the principal is bound to another client');
++  let ledger = ctx.ledger;
++  for (const ref of [principal, { kind: 'ssh-key' as const, id: input.sshKeyFingerprint }]) {
++    const bound = bindCredential(ledger, ref, client.id);
++    if (!bound.ok) return bound;
++    ledger = bound.value;
++  }
++
++  const request: GrantRequest = {
++    id: input.id,
++    clientId: client.id,
++    requester: input.requester,
++    scope: input.scope,
++    workItem: input.workItem,
++    minutes,
++    sshKeyFingerprint: input.sshKeyFingerprint,
++    principalArn: client.principalArn,
++    requestedAt: now,
++  };
++  const grant: Grant =
++    input.scope === 'read'
++      ? {
++          request,
++          approval: null,
++          startsAt: now,
++          endsAt: new Date(now.getTime() + minutes * MINUTE),
++          revokedAt: null,
++        }
++      : { request, approval: null, startsAt: null, endsAt: null, revokedAt: null };
++  return ok({ grant, ledger });
++}
++
++/**
++ * Approves a pending write grant. The window opens at approval: `now` to `now + minutes`.
++ * Refused: a read grant, a decided or stale request, an approval naming another request, the
++ * requester approving themself, an unknown approver, another client's contact, and at a solo firm
++ * anyone but this client's contact.
++ */
++export function approveGrant(g: Grant, approval: Approval, ctx: GrantContext, now: Date): Result<Grant> {
++  const r = g.request;
++  if (r.scope === 'read') return refuse('approval-not-needed', 'reading needs no approver');
++  if (g.approval !== null || g.revokedAt !== null) return refuse('already-decided', 'the request is decided');
++  const status = grantStatus(g, now);
++  if (status === 'stale') return refuse('request-stale', 'ask again');
++  if (status !== 'pending') return refuse('already-decided', 'the request is decided');
++  if (approval.requestId !== r.id || approval.requestDigest !== requestDigest(r)) {
++    return refuse('approval-mismatch', 'the approval names another request');
++  }
++  if (approval.approver === r.requester) return refuse('self-approval', 'nobody approves their own grant');
++
++  const client = clientOf(ctx, r.clientId);
++  if (!client) return refuse('unknown-client', 'no such client');
++  const isContact = client.contacts.includes(approval.approver);
++  const isOtherContact = ctx.clients.some((c) => c.id !== client.id && c.contacts.includes(approval.approver));
++  const isColleague = ctx.firm.members.includes(approval.approver);
++  const solo = new Set(ctx.firm.members).size <= 1;
++
++  if (isOtherContact && !isContact) return refuse('approver-other-client', "another client's contact");
++  if (!isContact && !isColleague) return refuse('unknown-approver', "not a colleague or this client's contact");
++  if (solo && !isContact) return refuse('solo-needs-client-contact', "a solo firm's write grant needs the client");
++
++  return ok({
++    ...g,
++    approval: { ...approval, at: now },
++    startsAt: now,
++    endsAt: new Date(now.getTime() + r.minutes * MINUTE),
++  });
++}
++
++/** Ends a grant early. Revoking twice keeps the first time. */
++export function revokeGrant(g: Grant, now: Date): Grant {
++  return g.revokedAt !== null ? g : { ...g, revokedAt: now };
++}
+diff --git a/core/packages/operator-access/src/hook.test.ts b/core/packages/operator-access/src/hook.test.ts
+new file mode 100644
+index 0000000..a552eec
+--- /dev/null
++++ b/core/packages/operator-access/src/hook.test.ts
+@@ -0,0 +1,233 @@
++// The `operator.access` record from the pam_exec hook (plan v0.8 3.1, inv-84, scenario (cb)).
++
++import { execFileSync } from 'node:child_process';
++import { fileURLToPath } from 'node:url';
++import { describe, expect, it } from 'vitest';
++import { type Approval, approveGrant, requestDigest, requestGrant } from './grant.js';
++import { HOOK_LINE_MAX_BYTES, pairSessions, parseHookLine, sessionsOutsideGrants, toAccessEvent } from './hook.js';
++import { type OperatorAccessData, OperatorAccessDataSchema, OperatorSessionRowSchema } from './proposed-contract.js';
++import { ACME, ctx, GLOBEX, input, minutes, SOLO, T0 } from './testing/fixtures.js';
++
++const at = (d: Date) => d.toISOString().replace('.000Z', 'Z');
++const line = (kind: string, when: Date, user = 'asf-ops', service = 'sshd', pid = '4242') =>
++  `asf-access v1 ${kind} ${at(when)} ${user} ${service} ${pid}`;
++
++describe('parseHookLine', () => {
++  it('reads the fixed fields, with or without the trailing newline, from text or bytes', () => {
++    for (const raw of [line('open', T0), `${line('open', T0)}\n`, Buffer.from(line('open', T0))]) {
++      const r = parseHookLine(raw);
++      expect(r).toEqual({
++        ok: true,
++        value: { kind: 'open', at: T0, osUser: 'asf-ops', service: 'sshd', session: 4242 },
++      });
++    }
++  });
++
++  const bad: [string, string | Uint8Array][] = [
++    ['empty', ''],
++    ['wrong magic', line('open', T0).replace('asf-access', 'asf-acces')],
++    ['wrong version', line('open', T0).replace(' v1 ', ' v2 ')],
++    ['unknown kind', line('opened', T0)],
++    ['an extra field', `${line('open', T0)} extra`],
++    ['a missing field', line('open', T0).replace(' 4242', '')],
++    ['two spaces', line('open', T0).replace(' sshd', '  sshd')],
++    ['a tab', line('open', T0).replace(' sshd', '\tsshd')],
++    ['two lines (injection)', `${line('open', T0)}\n${line('close', T0)}`],
++    ['CR', `${line('open', T0)}\r\n`],
++    ['NUL', line('open', T0).replace('sshd', 'ss\u0000d')],
++    ['non-ASCII user', line('open', T0, 'asf-öps')],
++    ['bidi control', line('open', T0, 'asf‮ops')],
++    ['an ANSI escape', line('open', T0, '\u001b[31m')],
++    ['a user too long', line('open', T0, `a${'b'.repeat(32)}`)],
++    ['a user with a slash', line('open', T0, '../root')],
++    ['uppercase service', line('open', T0, 'asf-ops', 'SSHD')],
++    ['a local time', line('open', T0).replace('Z ', '+01:00 ')],
++    ['milliseconds', line('open', T0).replace('Z ', '.123Z ')],
++    ['an impossible date', 'asf-access v1 open 2026-02-30T10:00:00Z asf-ops sshd 1'],
++    ['pid zero', line('open', T0, 'asf-ops', 'sshd', '0')],
++    ['pid with a sign', line('open', T0, 'asf-ops', 'sshd', '+12')],
++    ['pid over pid_max', line('open', T0, 'asf-ops', 'sshd', '4194305')],
++    ['too long', `${line('open', T0)}${' '.repeat(HOOK_LINE_MAX_BYTES)}`],
++    ['JSON instead', JSON.stringify({ kind: 'open', at: at(T0), user: 'asf-ops' })],
++    ['invalid UTF-8 bytes', new Uint8Array([0x61, 0xff, 0xfe])],
++  ];
++  for (const [name, raw] of bad) {
++    it(`refuses ${name}`, () => {
++      const r = parseHookLine(raw);
++      expect(r.ok ? 'ok' : r.refusal.code).toBe('hook-line-unreadable');
++    });
++  }
++});
++
++describe('toAccessEvent', () => {
++  it('keeps the user as a class, never the login name', () => {
++    expect(toAccessEvent(line('open', T0, 'asf-ops'), T0)).toEqual({
++      kind: 'open',
++      at: '2026-12-01T10:00:00Z',
++      user: 'operator-write',
++      service: 'sshd',
++      session: 4242,
++    });
++    expect(toAccessEvent(line('close', T0, 'asf-read'), T0)).toMatchObject({ kind: 'close', user: 'operator-read' });
++    const owner = toAccessEvent(line('open', T0, 'alice.smith'.replace('.', '_')), T0);
++    expect(owner).toMatchObject({ user: 'other' });
++    expect(JSON.stringify(owner)).not.toContain('alice');
++  });
++
++  it('maps an unlisted PAM service to other', () => {
++    expect(toAccessEvent(line('open', T0, 'asf-ops', 'cron'), T0)).toMatchObject({ service: 'other' });
++  });
++
++  it('records every report: an unreadable line still yields a row, at the receive time, with nothing else', () => {
++    const e = toAccessEvent('garbage; rm -rf /', minutes(1));
++    expect(e).toEqual({ kind: 'unreadable', at: '2026-12-01T10:01:00Z' });
++  });
++
++  it('a line whose time is far from the receive time (replayed or forged) is unreadable', () => {
++    expect(toAccessEvent(line('open', minutes(-10)), T0)).toEqual({ kind: 'unreadable', at: at(T0) });
++    expect(toAccessEvent(line('open', minutes(10)), T0)).toEqual({ kind: 'unreadable', at: at(T0) });
++    expect(toAccessEvent(line('open', minutes(-1)), T0)).toMatchObject({ kind: 'open' });
++  });
++
++  it('every output passes the proposed strict event schema, and the schema refuses extra fields', () => {
++    const raws = [line('open', T0), line('close', T0, 'asf-read', 'login'), 'x', line('open', T0, 'ubuntu', 'su')];
++    for (const raw of raws) {
++      expect(OperatorAccessDataSchema.safeParse(toAccessEvent(raw, T0)).success, raw).toBe(true);
++    }
++    const extra = { ...toAccessEvent(line('open', T0), T0), rhost: '203.0.113.9' };
++    expect(OperatorAccessDataSchema.safeParse(extra).success).toBe(false);
++    expect(OperatorAccessDataSchema.safeParse({ kind: 'unreadable', at: at(T0), user: 'other' }).success).toBe(false);
++    expect(OperatorAccessDataSchema.safeParse({ kind: 'open', at: at(T0), user: 'asf-ops' }).success).toBe(false);
++  });
++});
++
++describe('pairSessions (digest lines)', () => {
++  it('scenario (cb): a session opens and closes, two events, one line with its minutes', () => {
++    const events = [toAccessEvent(line('open', T0), T0), toAccessEvent(line('close', minutes(12)), minutes(12))];
++    const rows = pairSessions(events);
++    expect(rows).toEqual([
++      {
++        user: 'operator-write',
++        service: 'sshd',
++        openedAt: '2026-12-01T10:00:00Z',
++        closedAt: '2026-12-01T10:12:00Z',
++        minutes: 12,
++        unreadable: false,
++      },
++    ]);
++    for (const r of rows) expect(OperatorSessionRowSchema.safeParse(r).success).toBe(true);
++  });
++
++  it('pairs by session, in any arrival order; keeps unmatched opens, closes and unreadable reports', () => {
++    const ev = (raw: string, t: Date) => toAccessEvent(raw, t);
++    const events: OperatorAccessData[] = [
++      ev(line('close', minutes(5), 'asf-read', 'sshd', '7'), minutes(5)),
++      ev(line('open', minutes(1), 'asf-read', 'sshd', '7'), minutes(1)),
++      ev(line('open', minutes(2), 'ubuntu', 'sshd', '8'), minutes(2)),
++      ev(line('close', minutes(3), 'asf-ops', 'sshd', '9'), minutes(3)),
++      ev('junk', minutes(4)),
++    ];
++    const rows = pairSessions(events);
++    expect(rows).toHaveLength(4);
++    expect(rows[0]).toMatchObject({ user: 'operator-read', minutes: 4 });
++    expect(rows[1]).toMatchObject({ user: 'other', closedAt: null });
++    expect(rows[2]).toMatchObject({ user: 'operator-write', openedAt: null, closedAt: '2026-12-01T10:03:00Z' });
++    expect(rows[3]).toMatchObject({ unreadable: true });
++  });
++
++  it('a close from another user with the same pid does not close the session', () => {
++    const rows = pairSessions([
++      toAccessEvent(line('open', T0, 'asf-ops', 'sshd', '5'), T0),
++      toAccessEvent(line('close', minutes(1), 'asf-read', 'sshd', '5'), minutes(1)),
++    ]);
++    expect(rows).toHaveLength(2);
++    expect(rows[0]?.closedAt).toBeNull();
++  });
++});
++
++describe('sessionsOutsideGrants', () => {
++  const read = (() => {
++    const r = requestGrant(input({ clientId: ACME.id }), ctx(), T0);
++    if (!r.ok) throw new Error('setup');
++    return r.value.grant;
++  })();
++
++  it('an operator session inside an active grant of its scope is fine; the client’s own sessions are not judged', () => {
++    const events = [
++      toAccessEvent(line('open', minutes(5), 'asf-read'), minutes(5)),
++      toAccessEvent(line('open', minutes(5), 'ubuntu'), minutes(5)),
++    ];
++    expect(sessionsOutsideGrants(events, [read], ACME.id)).toEqual([]);
++  });
++
++  it('flags a session after the grant expired, one of a higher scope, one on a grant for another client, and unreadable lines', () => {
++    const late = toAccessEvent(line('open', minutes(31), 'asf-read'), minutes(31));
++    const write = toAccessEvent(line('open', minutes(5), 'asf-ops'), minutes(5));
++    const junk = toAccessEvent('junk', minutes(6));
++    const anomalies = sessionsOutsideGrants([late, write, junk], [read], ACME.id);
++    expect(anomalies.map((a) => a.reason)).toEqual(['no-active-grant', 'no-active-grant', 'unreadable']);
++    // The same read grant does not cover GLOBEX's host.
++    const elsewhere = toAccessEvent(line('open', minutes(5), 'asf-read'), minutes(5));
++    expect(sessionsOutsideGrants([elsewhere], [read], GLOBEX.id)).toHaveLength(1);
++  });
++
++  it('an approved write grant covers asf-ops sessions in its window', () => {
++    const r = requestGrant(input({ scope: 'write' }), ctx(SOLO), T0);
++    if (!r.ok) throw new Error('setup');
++    const g = r.value.grant;
++    const a: Approval = {
++      requestId: g.request.id,
++      requestDigest: requestDigest(g.request),
++      approver: 'acme-contact-1',
++    };
++    const approved = approveGrant(g, a, ctx(SOLO), minutes(2));
++    if (!approved.ok) throw new Error('setup');
++    const inside = toAccessEvent(line('open', minutes(3)), minutes(3));
++    const before = toAccessEvent(line('open', minutes(1)), minutes(1));
++    expect(sessionsOutsideGrants([inside], [approved.value], ACME.id)).toEqual([]);
++    expect(sessionsOutsideGrants([before], [approved.value], ACME.id)).toHaveLength(1);
++  });
++});
++
++describe('the hook script', () => {
++  const script = fileURLToPath(new URL('../hook/asf-session-hook', import.meta.url));
++  const run = (env: Record<string, string>, args: string[] = ['--print']) =>
++    execFileSync('bash', [script, ...args], {
++      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...env },
++    }).toString();
++
++  it('prints one line the parser reads, for open and close, with its parent pid as the session', () => {
++    for (const [type, kind] of [
++      ['open_session', 'open'],
++      ['close_session', 'close'],
++    ] as const) {
++      const out = run({ PAM_TYPE: type, PAM_USER: 'asf-ops', PAM_SERVICE: 'sshd' });
++      expect(out.endsWith('\n')).toBe(true);
++      expect(out.trimEnd().split('\n')).toHaveLength(1);
++      const r = parseHookLine(out);
++      if (!r.ok) throw new Error(r.refusal.detail);
++      expect(r.value).toMatchObject({ kind, osUser: 'asf-ops', service: 'sshd' });
++      expect(r.value.session).toBeGreaterThan(0);
++      expect(toAccessEvent(out, new Date())).toMatchObject({ kind, user: 'operator-write' });
++    }
++  });
++
++  it('a hostile PAM_USER or PAM_SERVICE cannot add a line or a field: the report becomes unreadable, not dropped', () => {
++    for (const user of ['asf-ops\nasf-access v1 close 2026-12-01T10:00:00Z asf-ops sshd 1', 'a b', '$(id)', '']) {
++      const out = run({ PAM_TYPE: 'open_session', PAM_USER: user, PAM_SERVICE: 'sshd' });
++      expect(out.trimEnd().split('\n')).toHaveLength(1);
++      expect(toAccessEvent(out, new Date()).kind).toBe('unreadable');
++    }
++    const out = run({ PAM_TYPE: 'open_session', PAM_USER: 'asf-ops', PAM_SERVICE: 'sshd extra' });
++    expect(toAccessEvent(out, new Date()).kind).toBe('unreadable');
++  });
++
++  it('other PAM stages print nothing, and a missing socket never fails the login', () => {
++    expect(run({ PAM_TYPE: 'auth', PAM_USER: 'asf-ops', PAM_SERVICE: 'sshd' })).toBe('');
++    const out = run({ PAM_TYPE: 'open_session', PAM_USER: 'asf-ops', PAM_SERVICE: 'sshd' }, [
++      '--socket',
++      '/nonexistent/asf/access.sock',
++    ]);
++    expect(out).toBe('');
++  });
++});
+diff --git a/core/packages/operator-access/src/hook.ts b/core/packages/operator-access/src/hook.ts
+new file mode 100644
+index 0000000..12ffac2
+--- /dev/null
++++ b/core/packages/operator-access/src/hook.ts
+@@ -0,0 +1,181 @@
++// The `pam_exec` session hook's record (plan v0.8 3.1, operator model "Who emits operator.access").
++// The hook (`hook/asf-session-hook`) writes one line per session open and close to the service's
++// Unix socket:
++//
++//   asf-access v1 <open|close> <YYYY-MM-DDTHH:MM:SSZ> <os user> <pam service> <session pid>
++//
++// Fixed fields, single spaces, printable ASCII, at most 256 bytes. The parser is the gate: anything
++// else is `unreadable`, and still recorded. The hook can be silenced by root, so the cloud audit
++// log stays the record that counts; this is the digest's view.
++
++import { type Grant, grantStatus } from './grant.js';
++import {
++  type AccessUser,
++  HOOK_SERVICES,
++  type HookService,
++  MAX_SESSION_PID,
++  type OperatorAccessData,
++  type OperatorSessionRow,
++} from './proposed-contract.js';
++import { ok, type Result, refuse } from './result.js';
++import { OPERATOR_OS_USERS } from './types.js';
++
++export const HOOK_LINE_MAX_BYTES = 256;
++/** The hook and the service read one host clock; a line further off than this is replayed or forged. */
++export const HOOK_MAX_SKEW_SECONDS = 120;
++
++export interface HookRecord {
++  kind: 'open' | 'close';
++  at: Date;
++  /** The raw OS user. Never stored: `toAccessEvent` keeps only its class. */
++  osUser: string;
++  service: string;
++  session: number;
++}
++
++const AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
++const OS_USER = /^[a-z_][a-z0-9_-]{0,31}$/;
++const SERVICE = /^[a-z][a-z0-9-]{0,31}$/;
++const PID = /^[1-9][0-9]{0,6}$/;
++
++/** Parses one hook line. Accepts a string or the socket's bytes. */
++export function parseHookLine(raw: string | Uint8Array): Result<HookRecord> {
++  const bytes = typeof raw === 'string' ? Buffer.from(raw, 'utf8') : Buffer.from(raw);
++  if (bytes.length > HOOK_LINE_MAX_BYTES) return refuse('hook-line-unreadable', 'too long');
++  let end = bytes.length;
++  if (end > 0 && bytes[end - 1] === 0x0a) end -= 1;
++  for (let i = 0; i < end; i++) {
++    const b = bytes[i] as number;
++    if (b < 0x20 || b > 0x7e) return refuse('hook-line-unreadable', 'not printable ASCII');
++  }
++  const parts = bytes.subarray(0, end).toString('ascii').split(' ');
++  if (parts.length !== 7) return refuse('hook-line-unreadable', 'not seven fields');
++  const [magic, version, kind, at, osUser, service, session] = parts as [
++    string,
++    string,
++    string,
++    string,
++    string,
++    string,
++    string,
++  ];
++  if (magic !== 'asf-access' || version !== 'v1') return refuse('hook-line-unreadable', 'not an asf-access v1 line');
++  if (kind !== 'open' && kind !== 'close') return refuse('hook-line-unreadable', 'kind');
++  if (!AT.test(at)) return refuse('hook-line-unreadable', 'time');
++  const when = new Date(at);
++  if (Number.isNaN(when.getTime()) || when.toISOString().replace('.000Z', 'Z') !== at) {
++    return refuse('hook-line-unreadable', 'time');
++  }
++  if (!OS_USER.test(osUser)) return refuse('hook-line-unreadable', 'user');
++  if (!SERVICE.test(service)) return refuse('hook-line-unreadable', 'service');
++  if (!PID.test(session) || Number(session) > MAX_SESSION_PID) return refuse('hook-line-unreadable', 'session');
++  return ok({ kind, at: when, osUser, service, session: Number(session) });
++}
++
++export function userClass(osUser: string): AccessUser {
++  if (osUser === OPERATOR_OS_USERS.read) return 'operator-read';
++  if (osUser === OPERATOR_OS_USERS.write) return 'operator-write';
++  return 'other';
++}
++
++function serviceName(service: string): HookService {
++  return (HOOK_SERVICES as readonly string[]).includes(service) ? (service as HookService) : 'other';
++}
++
++function iso(d: Date): string {
++  return d.toISOString().replace(/\.\d{3}Z$/, 'Z');
++}
++
++/**
++ * The `operator.access` data for one received line. Never refuses: a line that does not parse, or
++ * whose time is off by more than the skew, becomes `unreadable` at the receive time, so the service
++ * writes a row for every report the hook makes (inv-84).
++ */
++export function toAccessEvent(raw: string | Uint8Array, receivedAt: Date): OperatorAccessData {
++  const parsed = parseHookLine(raw);
++  if (!parsed.ok) return { kind: 'unreadable', at: iso(receivedAt) };
++  const r = parsed.value;
++  if (Math.abs(r.at.getTime() - receivedAt.getTime()) > HOOK_MAX_SKEW_SECONDS * 1000) {
++    return { kind: 'unreadable', at: iso(receivedAt) };
++  }
++  return {
++    kind: r.kind,
++    at: iso(r.at),
++    user: userClass(r.osUser),
++    service: serviceName(r.service),
++    session: r.session,
++  };
++}
++
++/**
++ * Pairs open and close events into digest lines, oldest first. A close matches the latest unmatched
++ * open with the same session, user and service; a close with no open and an open with no close each
++ * still get a line. Every `unreadable` event is its own line.
++ */
++export function pairSessions(events: readonly OperatorAccessData[]): OperatorSessionRow[] {
++  const sorted = [...events].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
++  const rows: OperatorSessionRow[] = [];
++  const open = new Map<string, OperatorSessionRow[]>();
++  for (const e of sorted) {
++    if (e.kind === 'unreadable') {
++      rows.push({ user: null, service: null, openedAt: e.at, closedAt: null, minutes: null, unreadable: true });
++      continue;
++    }
++    const key = `${e.session}|${e.user}|${e.service}`;
++    if (e.kind === 'open') {
++      const row: OperatorSessionRow = {
++        user: e.user,
++        service: e.service,
++        openedAt: e.at,
++        closedAt: null,
++        minutes: null,
++        unreadable: false,
++      };
++      rows.push(row);
++      open.set(key, [...(open.get(key) ?? []), row]);
++      continue;
++    }
++    const pending = open.get(key);
++    const row = pending?.pop();
++    if (row?.openedAt) {
++      row.closedAt = e.at;
++      row.minutes = Math.round((Date.parse(e.at) - Date.parse(row.openedAt)) / 60_000);
++    } else {
++      rows.push({ user: e.user, service: e.service, openedAt: null, closedAt: e.at, minutes: null, unreadable: false });
++    }
++  }
++  return rows;
++}
++
++export interface SessionAnomaly {
++  at: string;
++  user: AccessUser | null;
++  reason: 'no-active-grant' | 'unreadable';
++}
++
++/**
++ * Cross-checks the host's session events against the client's grants: an operator session that
++ * opens with no active grant of its scope on this client is an anomaly, as is an unreadable line.
++ * The client's own sessions (`other`) are not ours to judge. For the digest and the 90-day drill.
++ */
++export function sessionsOutsideGrants(
++  events: readonly OperatorAccessData[],
++  grants: readonly Grant[],
++  clientId: string,
++): SessionAnomaly[] {
++  const out: SessionAnomaly[] = [];
++  for (const e of events) {
++    if (e.kind === 'unreadable') {
++      out.push({ at: e.at, user: null, reason: 'unreadable' });
++      continue;
++    }
++    if (e.kind !== 'open' || e.user === 'other') continue;
++    const scope = e.user === 'operator-write' ? 'write' : 'read';
++    const at = new Date(e.at);
++    const covered = grants.some(
++      (g) => g.request.clientId === clientId && g.request.scope === scope && grantStatus(g, at) === 'active',
++    );
++    if (!covered) out.push({ at: e.at, user: e.user, reason: 'no-active-grant' });
++  }
++  return out;
++}
+diff --git a/core/packages/operator-access/src/index.ts b/core/packages/operator-access/src/index.ts
+new file mode 100644
+index 0000000..cdd4372
+--- /dev/null
++++ b/core/packages/operator-access/src/index.ts
+@@ -0,0 +1,10 @@
++// @asf/operator-access: operator host access for v0.8 (plan §3.1, §11; operator model). Pure:
++// grant rules, cloud grant documents as data, the session-hook record and its digest lines.
++
++export * from './aws.js';
++export * from './credentials.js';
++export * from './grant.js';
++export * from './hook.js';
++export * from './proposed-contract.js';
++export * from './result.js';
++export * from './types.js';
+diff --git a/core/packages/operator-access/src/proposed-contract.ts b/core/packages/operator-access/src/proposed-contract.ts
+new file mode 100644
+index 0000000..c1ed976
+--- /dev/null
++++ b/core/packages/operator-access/src/proposed-contract.ts
+@@ -0,0 +1,62 @@
++// Proposed contract changes for V8-0 (plan v0.8 §5: `events.ts` gains `operator.access`;
++// `actions.ts` `DigestView` gains `operatorSessions`). Defined here so this package builds before
++// wave A; the exact diff is in core/.build/requests/ahead-v08-operator.md. When V8-0 lands it,
++// this file is replaced by imports from @asf/api.
++
++import { z } from 'zod';
++
++/** PAM services the hook reports by name; any other is `other` (cron and the like are not hooked). */
++export const HOOK_SERVICES = ['sshd', 'login', 'su', 'sudo', 'other'] as const;
++export type HookService = (typeof HOOK_SERVICES)[number];
++
++/**
++ * The OS user, as a class: never a login name, so no person's name reaches the run log (v0.8 3.5,
++ * opaque IDs). `operator-read` is `asf-read`, `operator-write` is `asf-ops`; anything else,
++ * including the client's own owner login, is `other`.
++ */
++export const ACCESS_USERS = ['operator-read', 'operator-write', 'other'] as const;
++export type AccessUser = (typeof ACCESS_USERS)[number];
++
++/** Linux `pid_max` ceiling (2^22). */
++export const MAX_SESSION_PID = 4_194_304;
++
++const Timestamp = z.iso.datetime({ offset: true });
++
++/**
++ * `LOG_EVENTS['operator.access']`: one row per hook report. `at` is when the hook ran (the row's
++ * own `at` is when it was written). `session` is the PID of the sshd/login process that opened the
++ * session; open and close share it, which is how the digest pairs them.
++ *
++ * `unreadable` keeps inv-84's "every host session the hook sees is recorded" when a line does not
++ * parse or its time is off: the service still writes a row, with the receive time and nothing else.
++ */
++export const OperatorAccessDataSchema = z.discriminatedUnion('kind', [
++  z
++    .object({
++      kind: z.enum(['open', 'close']),
++      at: Timestamp,
++      user: z.enum(ACCESS_USERS),
++      service: z.enum(HOOK_SERVICES),
++      session: z.number().int().positive().max(MAX_SESSION_PID),
++    })
++    .strict(),
++  z.object({ kind: z.literal('unreadable'), at: Timestamp }).strict(),
++]);
++export type OperatorAccessData = z.infer<typeof OperatorAccessDataSchema>;
++
++/**
++ * `DigestView.operatorSessions[]`: one line per host session (scenario (cb): two events, one line).
++ * `openedAt` is null for a close whose open the service missed; `closedAt` null for a session still
++ * open at digest time; `minutes` only when both ends are known.
++ */
++export const OperatorSessionRowSchema = z
++  .object({
++    user: z.enum(ACCESS_USERS).nullable(),
++    service: z.enum(HOOK_SERVICES).nullable(),
++    openedAt: Timestamp.nullable(),
++    closedAt: Timestamp.nullable(),
++    minutes: z.number().int().nonnegative().nullable(),
++    unreadable: z.boolean(),
++  })
++  .strict();
++export type OperatorSessionRow = z.infer<typeof OperatorSessionRowSchema>;
+diff --git a/core/packages/operator-access/src/result.ts b/core/packages/operator-access/src/result.ts
+new file mode 100644
+index 0000000..585f55d
+--- /dev/null
++++ b/core/packages/operator-access/src/result.ts
+@@ -0,0 +1,54 @@
++// Every decision in this package returns a value, never throws: a refusal carries a fixed code and
++// a short fixed-vocabulary detail, so a caller can log it without copying free text.
++
++/** Why a grant, an approval, a document or a credential was refused. Fixed list. */
++export const REFUSALS = [
++  // grant request
++  'bad-grant-id',
++  'bad-work-item',
++  'bad-duration',
++  'bad-scope',
++  'unknown-client',
++  'requester-not-operator',
++  'other-client-grant-active',
++  // approval
++  'approval-not-needed',
++  'already-decided',
++  'request-stale',
++  'approval-mismatch',
++  'self-approval',
++  'unknown-approver',
++  'approver-other-client',
++  'solo-needs-client-contact',
++  // grant state
++  'grant-pending',
++  'grant-expired',
++  'grant-revoked',
++  'grant-not-started',
++  // credentials
++  'bad-credential',
++  'long-lived-credential',
++  'broad-principal',
++  'credential-other-client',
++  'registry-conflict',
++  // cloud documents
++  'document-unsafe',
++  // session hook
++  'hook-line-unreadable',
++] as const;
++export type RefusalCode = (typeof REFUSALS)[number];
++
++export interface Refusal {
++  code: RefusalCode;
++  detail: string;
++}
++
++export type Result<T> = { ok: true; value: T } | { ok: false; refusal: Refusal };
++
++export function ok<T>(value: T): Result<T> {
++  return { ok: true, value };
++}
++
++export function refuse<T = never>(code: RefusalCode, detail: string): Result<T> {
++  return { ok: false, refusal: { code, detail } };
++}
+diff --git a/core/packages/operator-access/src/testing/fixtures.ts b/core/packages/operator-access/src/testing/fixtures.ts
+new file mode 100644
+index 0000000..2549b11
+--- /dev/null
++++ b/core/packages/operator-access/src/testing/fixtures.ts
+@@ -0,0 +1,58 @@
++// Shared fixtures: two clients in two accounts, each with its own principal of ours. All IDs are
++// made up; no account here exists.
++
++import { EMPTY_LEDGER } from '../credentials.js';
++import type { Grant, GrantContext, GrantRequestInput } from '../grant.js';
++import type { ClientRecord, Firm } from '../types.js';
++
++export const T0 = new Date('2026-12-01T10:00:00Z');
++export const minutes = (n: number, from: Date = T0) => new Date(from.getTime() + n * 60_000);
++
++export const OUR_ACCOUNT = '999900001111';
++
++export const ACME: ClientRecord = {
++  id: 'acme',
++  accountId: '111111111111',
++  region: 'eu-central-1',
++  instanceId: 'i-0123456789abcdef0',
++  principalArn: `arn:aws:iam::${OUR_ACCOUNT}:role/asf/operator-acme`,
++  contacts: ['acme-contact-1'],
++};
++
++export const GLOBEX: ClientRecord = {
++  id: 'globex',
++  accountId: '222222222222',
++  region: 'eu-west-1',
++  instanceId: 'i-0fedcba9876543210',
++  principalArn: `arn:aws:iam::${OUR_ACCOUNT}:role/asf/operator-globex`,
++  contacts: ['globex-contact-1'],
++};
++
++export const CLIENTS = [ACME, GLOBEX] as const;
++
++export const SOLO: Firm = { members: ['op-ana'] };
++export const PAIR: Firm = { members: ['op-ana', 'op-ben'] };
++
++/** Distinct, well-formed SSH SHA256 fingerprints (43 base64 characters). */
++export function fingerprint(seed: string): string {
++  const body = Buffer.from(seed.padEnd(32, '.')).toString('base64').replace(/=+$/, '');
++  return `SHA256:${body.slice(0, 43).padEnd(43, 'A')}`;
++}
++
++export function ctx(firm: Firm = SOLO, grants: readonly Grant[] = []): GrantContext {
++  return { firm, clients: CLIENTS, grants, ledger: EMPTY_LEDGER };
++}
++
++let n = 0;
++export function input(over: Partial<GrantRequestInput> = {}): GrantRequestInput {
++  n += 1;
++  return {
++    id: `g-${String(n).padStart(8, '0')}`,
++    clientId: ACME.id,
++    requester: 'op-ana',
++    scope: 'read',
++    workItem: 'GH-42',
++    sshKeyFingerprint: fingerprint(`key-${n}`),
++    ...over,
++  };
++}
+diff --git a/core/packages/operator-access/src/types.ts b/core/packages/operator-access/src/types.ts
+new file mode 100644
+index 0000000..d8eff6c
+--- /dev/null
++++ b/core/packages/operator-access/src/types.ts
+@@ -0,0 +1,36 @@
++// The records the grant rules read. People are opaque IDs (v0.8 3.5): no name or login here.
++
++/** Our firm: the operators (opaque IDs). One member means a solo firm (operator model, defaults per size). */
++export interface Firm {
++  members: readonly string[];
++}
++
++/**
++ * One client: the cloud account that holds its Line A host, the host itself, the one principal of
++ * ours that may be granted access there, and the client's own contacts (opaque IDs) who may approve
++ * a write grant. One client per account, one host per client (decision 16).
++ */
++export interface ClientRecord {
++  id: string;
++  /** The client's cloud account (AWS: 12 digits). The client is its owner. */
++  accountId: string;
++  region: string;
++  /** The Line A host (AWS: `i-` followed by 8 or 17 hex digits). */
++  instanceId: string;
++  /**
++   * The principal of ours this client trusts for grants. Used for this client only: the credential
++   * checks refuse it anywhere else (operator invariant 1).
++   */
++  principalArn: string;
++  /** The client's named contacts: approvers of a write grant at a solo firm. */
++  contacts: readonly string[];
++}
++
++export type GrantScope = 'read' | 'write';
++export const GRANT_SCOPES = ['read', 'write'] as const satisfies readonly GrantScope[];
++
++/**
++ * *(ours)* The host OS users a grant may push a key for: `asf-read` has no sudo, `asf-ops` has.
++ * The session hook maps them to the event's `user` class; any other user is `other`.
++ */
++export const OPERATOR_OS_USERS = { read: 'asf-read', write: 'asf-ops' } as const satisfies Record<GrantScope, string>;
+diff --git a/core/packages/operator-access/tsconfig.json b/core/packages/operator-access/tsconfig.json
+new file mode 100644
+index 0000000..3dfdda2
+--- /dev/null
++++ b/core/packages/operator-access/tsconfig.json
+@@ -0,0 +1,9 @@
++{
++  "extends": "../../tsconfig.base.json",
++  "compilerOptions": {
++    "rootDir": "src",
++    "outDir": "dist",
++    "tsBuildInfoFile": "dist/.tsbuildinfo"
++  },
++  "include": ["src/**/*"]
++}
+diff --git a/core/pnpm-lock.yaml b/core/pnpm-lock.yaml
+index b9f3fcc..f29e80c 100644
+--- a/core/pnpm-lock.yaml
++++ b/core/pnpm-lock.yaml
+@@ -341,6 +341,22 @@ importers:
+         specifier: 'catalog:'
+         version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+ 
++  packages/operator-access:
++    dependencies:
++      zod:
++        specifier: 'catalog:'
++        version: 4.6.7
++    devDependencies:
++      '@types/node':
++        specifier: 'catalog:'
++        version: 22.20.7
++      typescript:
++        specifier: 'catalog:'
++        version: 5.9.3
++      vitest:
++        specifier: 'catalog:'
++        version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
++
+   packages/sandbox-poc:
+     dependencies:
+       '@asf/seams':
+-- 
+2.43.0
+

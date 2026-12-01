@@ -176,8 +176,9 @@ else if (behaviour === 'double-fork') {
   };
   const outputs = script.outputs || {};
   const structured = outputs[kind] ?? (kind === 'build' ? outputs.fix : undefined) ?? defaults[kind];
-  // \`hang\`: the work is on disk, the step never reports (a crash of the service ends it).
-  if (behaviour === 'hang') forever();
+  // \`hang\`: build/fix (fix reads as build here) put the work on disk and never report (a crash
+  // of the service ends them); every other kind behaves as \`edit\`, as the header says.
+  if (behaviour === 'hang' && kind === 'build') forever();
   else {
     process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, duration_ms: 10, duration_api_ms: 8, num_turns: 3, result: 'Done.', session_id: '00000000-0000-4000-8000-000000000000', total_cost_usd: 0.01, permission_denials: [], structured_output: structured }) + '\\n');
     process.exit(0);

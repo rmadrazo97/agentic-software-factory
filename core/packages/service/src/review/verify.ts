@@ -16,6 +16,7 @@ import {
   type Run,
   STEP_LIMITS,
   StoreConflictError,
+  specPath,
   VERIFY_STATUS_CONTEXT,
   type VerifyInput,
   VerifyInputSchema,
@@ -92,6 +93,8 @@ export async function runVerifyStep(
     diff,
     diffTruncated: truncated,
     checks: h.checks.map((c) => ({ name: inline(c.name, STEP_LIMITS.checkName) || 'check', status: c.status })),
+    // v0.3 §3.1 step 7 (V3-15 fix): a Spec-route run's verify reads the spec the build worked to.
+    ...(h.route === 'spec' ? { specPath: specPath(h.key) } : {}),
   });
   const outcome = await runStep(ctx, {
     kind: 'verify',

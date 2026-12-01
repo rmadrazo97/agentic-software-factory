@@ -48,6 +48,31 @@ export const PASSING_REVIEW: ReviewBrief = {
   focus: [],
 };
 
+/** v0.3: a triage brief on route `spec` or `program`, with the criterion every fake spec step keeps. */
+export function routedBrief(route: 'spec' | 'program', criterion: string): DraftBrief {
+  return {
+    route,
+    title: route === 'spec' ? 'Specify the export formats' : 'Plan the export rework',
+    intent:
+      route === 'spec'
+        ? 'Exports need a written spec before they change: formats, flags and errors.'
+        : 'Rework the export command in parts, one specified change each.',
+    acceptance: [criterion],
+    questions: [],
+  };
+}
+
+/** A passing review of `criteria`. */
+export function passingReview(criteria: readonly string[]): ReviewBrief {
+  return {
+    verdict: 'pass',
+    summary: 'Every criterion is met.',
+    acceptance: criteria.map((criterion) => ({ criterion, met: 'yes', evidence: 'FAKE_CLAUDE.md' })),
+    risks: [],
+    focus: [],
+  };
+}
+
 export const REPORT: StepReport = {
   summary: 'Added the --json flag.',
   testsRun: [{ command: 'npm test', passed: true }],
@@ -58,6 +83,8 @@ export interface Outputs {
   build?: unknown;
   fix?: unknown;
   verify?: unknown;
+  spec?: unknown;
+  onboard?: unknown;
 }
 
 /** Operator log lines (JSON), kept to prove no secret reaches them. */
@@ -203,9 +230,9 @@ export class World {
   }
 
   /** Sets the fake agent's behaviour; outputs default to a valid brief, report and passing review. */
-  script(behaviour: FakeClaudeBehaviour, outputs: Outputs = {}): void {
+  script(behaviour: FakeClaudeBehaviour, outputs: Outputs = {}, key?: string): void {
     this.outputs = { triage: BRIEF, build: REPORT, verify: PASSING_REVIEW, ...outputs };
-    this.harness.setScript({ behaviour, outputs: this.outputs as Record<string, unknown> });
+    this.harness.setScript({ behaviour, outputs: this.outputs as Record<string, unknown>, ...(key ? { key } : {}) });
   }
 
   /** Starts a service on this world's database (a restart when one ran before). */

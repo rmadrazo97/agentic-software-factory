@@ -188,6 +188,14 @@ describe('fake-claude behaviours through FakeSandbox', () => {
       expect(await paths(h)).toContain(FAKE_CLAUDE_EDIT_FILE);
       await sb.destroy(h);
     });
+    it('hang (V3-15 fix): triage, spec and verify report as edit, so a run reaches its build step', async () => {
+      for (const kind of ['triage', 'spec', 'verify'] as const) {
+        const { h, res } = await runStep(kind, { behaviour: 'hang' }, 5000);
+        expect(res.timedOut).toBe(false);
+        expect(hs.parseResult(res.stdout).ok).toBe(true);
+        await sb.destroy(h);
+      }
+    });
   });
   it('wrong-version changes --version', async () => {
     hs.setScript({ behaviour: 'wrong-version' });

@@ -90,6 +90,21 @@ d('review poller', () => {
     expect((await db.store.getWorkItem(item.id))?.state).toBe('failed');
   });
 
+  it('V3-15 fix: a Spec-route run tells verify the spec the build worked to; another route does not', async () => {
+    const { run, item } = await waitingRun(h, { route: 'spec' });
+    await green(run.headSha as string);
+    h.steps.push({ result: { structured: reviewBrief('pass') } });
+    await tick();
+    expect(h.steps.calls[0]?.input).toMatchObject({ kind: 'verify', specPath: `specs/${item.key}/SPEC.md` });
+
+    const direct = await waitingRun(h);
+    await green(direct.run.headSha as string);
+    h.steps.push({ result: { structured: reviewBrief('pass') } });
+    await tick();
+    expect(h.steps.calls[1]?.input).toMatchObject({ kind: 'verify', key: direct.item.key });
+    expect(h.steps.calls[1]?.input).not.toHaveProperty('specPath');
+  });
+
   it('green checks run verify: review brief posted, factory/verify set, tier chosen, review wait with expiry', async () => {
     const { run, item } = await waitingRun(h);
     await green(run.headSha as string);

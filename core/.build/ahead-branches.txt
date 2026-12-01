@@ -15,3 +15,4 @@ worktree-agent-a605ec1ea47caf526  v1.x campaigns  071eb97
 worktree-agent-acdbe8a0509c62ff2  v0.5 raise  0fb1786
 worktree-agent-abaf840fd476c0042  v1.x new-product pack  6e957f0
 worktree-agent-ab45551d7456dee77  v1.x shadowing  068a286
+worktree-agent-a0f71fd696ed26aa5  v0.8 operator-access  9a262d8

@@ -178,8 +178,7 @@ export class ScriptedSandbox implements Sandbox {
       const res = await running;
       const i = this.during.findIndex((d) => d.kind === kind);
       if (i >= 0) await this.during.splice(i, 1)[0]?.fn();
-      const plant =
-        kind === 'build-or-fix' || kind === 'spec' || kind === 'onboard' ? this.plants.shift() : undefined;
+      const plant = kind === 'build-or-fix' || kind === 'spec' || kind === 'onboard' ? this.plants.shift() : undefined;
       if (plant) {
         for (const [p, content] of Object.entries(plant)) {
           const target = join(dir, STEP_DIRS.worktree, p);
