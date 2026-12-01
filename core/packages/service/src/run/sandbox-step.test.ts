@@ -3,6 +3,7 @@
 // proxy loss requeues), inv-50 (the isolation floor, no KVM fails closed before any harness call),
 // inv-51's structural half (no harness file or run token enters the microVM; the seat launch has
 // no built-in tool), inv-54 (no secret, no inject rule), the kill switch's order, `status`.
+
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +12,7 @@ import { type ProxyHandle, proxyEnvFor, readTar, type SandboxHandle, tarFromEntr
 import { FAKE_SEAT_PASS_THROUGH, FakeSandbox } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ProxyLost } from './places.js';
+import { PM_DIR, stepPackageConfig } from './pm-files.js';
 import { hasDatabase, makeWorld, OWNER_ACTOR, queuedRun, until, type World } from './testing/env.js';
 import { SeparateSeatHost } from './testing/seat-host.js';
 
@@ -89,7 +91,8 @@ describe.skipIf(!hasDatabase)('v0.6 step: proxy, microVM, harness host', () => {
         handleId: step?.sandboxId,
         stepId: step?.id,
         kind: 'build',
-        env: proxyEnvFor(proxy.sandbox),
+        // v0.8 agentic defence (VS-3, VS-6): and the package managers' variables (no exception here).
+        env: { ...proxyEnvFor(proxy.sandbox), ...stepPackageConfig(null).env },
         ended: true,
       },
     ]);
@@ -135,10 +138,11 @@ describe.skipIf(!hasDatabase)('v0.6 step: proxy, microVM, harness host', () => {
     for (const id of allowed) expect(id.startsWith('mcp__factory__')).toBe(true);
     expect(launch?.files).toContain('mcp.json');
 
-    // The token is in the seat box's MCP config; the microVM got the worktree only.
+    // The token is in the seat box's MCP config; the microVM got the worktree and (v0.8 agentic
+    // defence, VS-3) the package managers' user-level files beside it, nothing else.
     const binding = w.stepTools.bindings[0];
     expect(binding).toBeDefined();
-    expect(microPuts.map((p) => p.destRel)).toEqual(['worktree']);
+    expect(microPuts.map((p) => p.destRel)).toEqual(['worktree', PM_DIR]);
     for (const p of microPuts) {
       expect(p.paths).not.toContain('mcp.json');
       expect(p.paths).not.toContain('kit.md');
