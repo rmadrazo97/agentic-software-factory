@@ -196,6 +196,7 @@ async function itemRow(
       updatedAt: item.updatedAt.toISOString(),
       ...v05ItemFields(item, run),
       ...v06RunFields(run),
+      ...v07RunFields(run),
     },
   };
 }
@@ -217,6 +218,37 @@ export function v06RunFields(
     ? (run.egressDelivered as (typeof EGRESS_ORDER)[number])
     : null;
   return { isolation, egress, containment: run.containment ?? null, deniedEgress: run.egressDenied ?? 0 };
+}
+
+/**
+ * v0.7 §5: the run's route and spend (plan-v0.7 3.2): `meterMode`, the dollar cap and the call cap
+ * as fixed at its start (null on `seat`, printed "seat, uncounted"); `spendUsd` and `calls` the
+ * stored sums (inv-58); `reportedUsd` count mode's harness-reported evidence, never part of
+ * `spendUsd`. All null with no run.
+ */
+export function v07RunFields(
+  run: Pick<Run, 'route' | 'meterMode' | 'spendUsd' | 'reportedUsd' | 'budgetUsd' | 'calls' | 'callCap'> | null,
+): Pick<OpenItemRow, 'modelRoute' | 'meterMode' | 'spendUsd' | 'reportedUsd' | 'budgetUsd' | 'calls' | 'callCap'> {
+  if (!run)
+    return {
+      modelRoute: null,
+      meterMode: null,
+      spendUsd: null,
+      reportedUsd: null,
+      budgetUsd: null,
+      calls: null,
+      callCap: null,
+    };
+  const keyRoute = run.route !== 'seat';
+  return {
+    modelRoute: run.route,
+    meterMode: keyRoute ? (run.meterMode ?? null) : null,
+    spendUsd: keyRoute ? (run.spendUsd ?? 0) : null,
+    reportedUsd: keyRoute ? (run.reportedUsd ?? null) : null,
+    budgetUsd: keyRoute ? (run.budgetUsd ?? null) : null,
+    calls: keyRoute ? (run.calls ?? 0) : null,
+    callCap: keyRoute ? (run.callCap ?? null) : null,
+  };
 }
 
 /**

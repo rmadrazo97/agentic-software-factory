@@ -19,6 +19,8 @@ export {
   kindMayCall,
   runSandboxTools,
   SANDBOX_TOOL_DESCRIPTIONS,
+  type StepBoundSink,
+  sinkServes,
 } from './sandbox.js';
 export { MCP_SERVER_INFO, protectedResourceMetadata, startMcpDoor } from './server.js';
 export { sandboxDoorTool, toolInputJsonSchema } from './tools.js';

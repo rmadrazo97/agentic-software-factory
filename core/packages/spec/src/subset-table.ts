@@ -37,7 +37,15 @@
 import { AUTO_MERGE_MODE, RAISE_TOOL } from '@asf/api';
 import type { Factory, Lane } from './generated/factory.js';
 import type { ModelMapV07 } from './model-route.js';
-import { MODEL_ID_RULE, modelIdProblem, onSeatPlan, selectRoute, USD_RULE, usdProblem } from './model-route.js';
+import {
+  MODEL_ID_RULE,
+  modelIdProblem,
+  onKeyRoute,
+  onSeatPlan,
+  selectRoute,
+  USD_RULE,
+  usdProblem,
+} from './model-route.js';
 import type { DocPath } from './parse.js';
 import type { SchemaPath } from './schema-walk.js';
 
@@ -324,9 +332,11 @@ const modelPlan = (v: SubsetValue): Narrowing => {
 /** A tier's model on a key route: a concrete model ID of the provider (route-key refuses the rest). */
 const tierModel = (v: SubsetValue): Narrowing => {
   const m = v.models;
-  if (!m || onSeatPlan(m)) return null;
+  if (!m || !onKeyRoute(m)) return null; // a plan no route takes is refused by its own row
   const why = modelIdProblem(m.provider, String(v.value));
-  return why ? { refuse: `model ${String(v.value)} is ${why}`, fix: 'Use the concrete model ID.', rule: MODEL_ID_RULE } : null;
+  return why
+    ? { refuse: `model ${String(v.value)} is ${why}`, fix: 'Use the concrete model ID.', rule: MODEL_ID_RULE }
+    : null;
 };
 
 const seatIgnores = (v: SubsetValue): Narrowing => (onSeatPlan(v.models) ? { inert: SEAT_IGNORES } : null);
@@ -334,9 +344,13 @@ const seatIgnores = (v: SubsetValue): Narrowing => (onSeatPlan(v.models) ? { ine
 const priceModel = (v: SubsetValue): Narrowing => {
   const m = v.models;
   const id = v.keys[0] ?? '';
-  const why = m ? modelIdProblem(m.provider, id) : null;
+  const why = m && onKeyRoute(m) ? modelIdProblem(m.provider, id) : null;
   return why
-    ? { refuse: `a price row for ${id}, which is ${why}`, fix: 'Key the row by a concrete model ID.', rule: MODEL_ID_RULE }
+    ? {
+        refuse: `a price row for ${id}, which is ${why}`,
+        fix: 'Key the row by a concrete model ID.',
+        rule: MODEL_ID_RULE,
+      }
     : null;
 };
 

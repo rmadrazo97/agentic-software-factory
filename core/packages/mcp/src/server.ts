@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net';
 import {
   type ActionInvoker,
   type DoorAuthOutcome,
+  hashRunToken,
   isRaiseStepKind,
   LOOPBACK_HOST,
   MCP_PATH,
@@ -34,7 +35,7 @@ import {
   type McpEndpoint,
   readJsonBody,
 } from './http-guard.js';
-import { isSandboxToolName, kindMayCall } from './sandbox.js';
+import { isSandboxToolName, kindMayCall, sinkServes } from './sandbox.js';
 import { annotationsOf, type DoorTool, findTool, RAISE_DOOR_TOOL, sandboxDoorTool, toolsFor } from './tools.js';
 
 export const MCP_SERVER_INFO = { name: 'asf-factory', version: '0.3.0' } as const;
@@ -121,6 +122,8 @@ function sandboxServed(principal: Principal, endpoint: McpEndpoint, deps: DoorDe
 /**
  * What a run token's listing adds, from one read of its step: `raise` while the step is a running
  * `build` or `fix` step, and the kind's sandbox tools. Any failure of the source adds nothing.
+ * v0.7 (3.5, inv-69): the sandbox tools only for a step the sink serves (`sinkServes`): on the
+ * `sandbox` harness host the listing is `get_step_input` and, where allowed, `raise`.
  */
 async function runExtras(
   principal: Principal,
@@ -133,9 +136,10 @@ async function runExtras(
   if (principal.kind !== 'run' || (!raise && !sandbox)) return none;
   const r = await readRunInput(principal.token, deps.source);
   if (!r.ok) return none;
+  const served = sandbox && !!deps.tools && (await sinkServes(deps.tools, hashRunToken(principal.token)));
   return {
     mayRaise: raise && isRaiseStepKind(r.input.kind),
-    sandbox: sandbox ? SANDBOX_TOOLS.filter((t) => kindMayCall(r.input.kind, t)) : [],
+    sandbox: served ? SANDBOX_TOOLS.filter((t) => kindMayCall(r.input.kind, t)) : [],
   };
 }
 

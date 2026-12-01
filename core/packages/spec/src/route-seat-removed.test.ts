@@ -23,7 +23,9 @@ describe('after V7-11: route seat removed', () => {
 
   it('a model map with plan: seat fails validate with route-seat-removed, at the plan line', () => {
     const r = validateFactory(v01Files(), target);
-    expect(r.problems.map((p) => `${p.file}:${p.line} ${p.rule}`)).toEqual(['.factory/models.yaml:2 route-seat-removed']);
+    expect(r.problems.map((p) => `${p.file}:${p.line} ${p.rule}`)).toEqual([
+      '.factory/models.yaml:2 route-seat-removed',
+    ]);
     expect(r.problems[0]?.fix).toMatch(/plan: api/);
     expect(r.config).toBeNull();
     const alone = loadModelMap(Buffer.from('provider: anthropic\nplan: seat\ntiers: { tier/a: m }\n', 'utf8'));

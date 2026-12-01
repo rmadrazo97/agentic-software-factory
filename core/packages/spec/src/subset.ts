@@ -3,9 +3,9 @@
 // (`required-in-v0.1`). Driven by the subset table; a leaf with no row is refused (fail closed).
 import type { SpecProblem } from '@asf/api';
 import { isKeyRoute } from '@asf/api';
+import { policiesInForce } from './combine.js';
 import type { Factory } from './generated/factory.js';
 import type { Policy } from './generated/policy.js';
-import { policiesInForce } from './combine.js';
 import type { ModelMapV07 } from './model-route.js';
 import { modelIdProblem, routeOfMap, TIER_UNPRICED_RULE } from './model-route.js';
 import type { DocPath } from './parse.js';
@@ -113,7 +113,12 @@ function keyRouteRequirements(tree: Tree): SpecProblem[] {
   const onKey = `route ${route}`;
   if (map.prices === undefined) {
     out.push(
-      required(m, [], `the model map needs prices on ${onKey}`, 'Add prices: <model ID>: { input, output, cacheRead, cacheWrite, maxCallUsd }.'),
+      required(
+        m,
+        [],
+        `the model map needs prices on ${onKey}`,
+        'Add prices: <model ID>: { input, output, cacheRead, cacheWrite, maxCallUsd }.',
+      ),
     );
   } else {
     for (const [tier, id] of Object.entries(map.tiers)) {
@@ -131,7 +136,14 @@ function keyRouteRequirements(tree: Tree): SpecProblem[] {
     }
   }
   if (map.monthlyBudgetUsd === undefined) {
-    out.push(required(m, [], `the model map needs monthlyBudgetUsd on ${onKey}`, 'Add monthlyBudgetUsd: the monthly cap in USD.'));
+    out.push(
+      required(
+        m,
+        [],
+        `the model map needs monthlyBudgetUsd on ${onKey}`,
+        'Add monthlyBudgetUsd: the monthly cap in USD.',
+      ),
+    );
   }
   const f = tree.factory;
   if (f && (f.parsed.value as Factory).spec.runners.default?.limits?.maxBudgetUsd === undefined) {
@@ -145,7 +157,11 @@ function keyRouteRequirements(tree: Tree): SpecProblem[] {
     );
   }
   const local = policiesInForce(tree);
-  if (f && local.length > 0 && !local.some((p) => (p.parsed.value as Policy).spec.ceilings?.maxBudgetUsd !== undefined)) {
+  if (
+    f &&
+    local.length > 0 &&
+    !local.some((p) => (p.parsed.value as Policy).spec.ceilings?.maxBudgetUsd !== undefined)
+  ) {
     const first = local[0] as ManifestFile;
     const ceilings = (first.parsed.value as Policy).spec.ceilings;
     out.push(

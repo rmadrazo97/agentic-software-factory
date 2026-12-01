@@ -40,6 +40,27 @@ export const SANDBOX_TOOL_DESCRIPTIONS: Readonly<Record<SandboxToolName, string>
   edit: 'Replace `oldText` with `newText` in a file of the worktree; `oldText` must match once unless `replaceAll`.',
 };
 
+/**
+ * v0.7 (plan-v0.7 3.5, inv-69; request V7-7 #2): a sink that knows which run tokens it serves. The
+ * four tools reach a microVM only for a step whose harness runs in the seat box (the sink bound
+ * the token to that step's microVM); a step whose harness runs inside its microVM (host `sandbox`,
+ * a key route) has built-in tools there and is offered `get_step_input` and `raise` only. A sink
+ * without `serves` is v0.6's (seat only): every running step of a kind that may call the tools.
+ */
+export interface StepBoundSink extends SandboxToolSink {
+  serves?(tokenHash: string): boolean | Promise<boolean>;
+}
+
+/** Whether `sink` serves the step of `tokenHash`; a `serves` that throws or answers anything but true: no. */
+export async function sinkServes(sink: StepBoundSink, tokenHash: string): Promise<boolean> {
+  if (typeof sink.serves !== 'function') return true;
+  try {
+    return (await sink.serves(tokenHash)) === true;
+  } catch {
+    return false;
+  }
+}
+
 /** Whether a step kind may call `tool` (api's `SANDBOX_TOOLS_BY_KIND`). */
 export function kindMayCall(kind: StepKind, tool: SandboxToolName): boolean {
   return (SANDBOX_TOOLS_BY_KIND[kind] as readonly SandboxToolName[]).includes(tool);
@@ -53,9 +74,14 @@ export function isSandboxToolName(name: string): name is SandboxToolName {
  * The sandbox tools listed to a run token: its running step's kind's tools, in `SANDBOX_TOOLS`
  * order. Any failure of the source lists none (closed).
  */
-export async function runSandboxTools(token: string, source: StepInputSource): Promise<SandboxToolName[]> {
+export async function runSandboxTools(
+  token: string,
+  source: StepInputSource,
+  sink?: StepBoundSink,
+): Promise<SandboxToolName[]> {
   const r = await readRunInput(token, source);
   if (!r.ok) return [];
+  if (sink && !(await sinkServes(sink, hashRunToken(token)))) return [];
   return SANDBOX_TOOLS.filter((t) => kindMayCall(r.input.kind, t));
 }
 
@@ -137,14 +163,16 @@ export async function callSandboxTool(
   token: string,
   tool: SandboxToolName,
   args: unknown,
-  deps: { source: StepInputSource; tools: SandboxToolSink },
+  deps: { source: StepInputSource; tools: StepBoundSink },
 ): Promise<CallToolResult> {
   const step = await readRunInput(token, deps.source);
   if (!step.ok) return refusedCall('refusal' in step ? step.refusal : step.fault);
   if (!kindMayCall(step.input.kind, tool)) return refusedCall('not-allowed');
+  const hash = hashRunToken(token);
+  // v0.7: a step whose harness is in its own microVM is never served these tools (inv-69).
+  if (!(await sinkServes(deps.tools, hash))) return refusedCall('not-allowed');
   const raw = args ?? {};
   if (!SANDBOX_TOOL_INPUT_SCHEMAS[tool].safeParse(raw).success) return refusedCall('bad-input');
-  const hash = hashRunToken(token);
   let answer: unknown;
   try {
     switch (tool) {

@@ -8,6 +8,11 @@
 // queued); `agents-md`, an app is live only with `AGENTS.md` at its protected head (an
 // onboarding run is the one that writes it). An onboarding run's app is not in `factory.yaml`
 // yet: its repo is the item's request text, it must be the owner's and the name unused.
+//
+// v0.7 (plan-v0.7 3.1, 3.4, 3.6; V7-6): a run whose route the applied model map no longer selects
+// is cancelled `route-changed` (no run crosses the switch); on a key route the route must be wired,
+// the budget's preflight pass (the provider limit and tier, inv-68), the key read and keep the API-key
+// form (inv-63), and usage mode needs a dollar cap. Each such refusal keeps the run queued.
 import {
   type Brief,
   type CorePack,
@@ -23,6 +28,8 @@ import {
 import { PackRefused, type ServiceContext } from '../context.js';
 import { sandboxStartGate } from '../gates/sandbox.js';
 import { packsAllowOf } from '../packs/allow.js';
+import { meterModeFor, routeChanged, runBudgetUsd } from './key-route.js';
+import { checkedModelKey, LeaseRefused, type ModelKeyReader, readModelKey } from './lease.js';
 import { laneOpenPrLimit, utcDayStart } from './limits.js';
 
 export type StartCheckResult =
@@ -43,6 +50,8 @@ export type StartCheckResult =
       rules: string[];
       /** The run cannot ever pass this check: fail it now instead of leaving it queued. */
       fatal: boolean;
+      /** v0.7 (3.6 step 3): cancel the run with this reason instead of failing it. */
+      cancel?: 'route-changed';
     };
 
 const RULE_RE = /^[a-z0-9-]{1,64}$/;
@@ -57,11 +66,24 @@ function refuse(check: StartCheck, rules: string[], fatal = false): Extract<Star
 type CheckCtx = Pick<
   ServiceContext,
   'config' | 'store' | 'factory' | 'gates' | 'clock' | 'forge' | 'packSource' | 'sandbox' | 'proxy'
->;
+> &
+  Partial<Pick<ServiceContext, 'routes' | 'budget'>>;
 
-export async function runStartChecks(ctx: CheckCtx, run: Run, item: WorkItem): Promise<StartCheckResult> {
+export interface StartCheckOptions {
+  /** v0.7: the key file reader (default `readModelKey`; tests pass a fixture). */
+  readKey?: ModelKeyReader;
+}
+
+export async function runStartChecks(
+  ctx: CheckCtx,
+  run: Run,
+  item: WorkItem,
+  opts: StartCheckOptions = {},
+): Promise<StartCheckResult> {
   const config = ctx.factory.current();
   if (!config) return refuse('config-invalid', ['no-applied-config']);
+  // v0.7 (3.6 step 3): a queued run on a route the applied model map no longer selects never starts.
+  if (routeChanged(run, config)) return { ...refuse('config-invalid', ['route-changed'], true), cancel: 'route-changed' };
   // Invariant 13: the run reads only its stored, accepted snapshot; nothing else will do.
   const brief = await ctx.store.getBrief(run.briefId);
   if (brief?.status !== 'accepted' || brief.workItemId !== item.id)
@@ -121,6 +143,9 @@ export async function runStartChecks(ctx: CheckCtx, run: Run, item: WorkItem): P
   });
   if (!gate.ok) return refuse(gate.check, gate.rules, gate.fatal);
 
+  const keyRoute = await keyRouteChecks(ctx, run, config, opts);
+  if (keyRoute) return keyRoute;
+
   // Invariant 24: the pack that runs is the locked one. No lock, or a pack that does not load,
   // keeps every run queued until a valid lock is applied (§3.5: no built-in fallback).
   const lock = await lockedPack(ctx, config);
@@ -161,6 +186,39 @@ export async function runStartChecks(ctx: CheckCtx, run: Run, item: WorkItem): P
   }
 
   return { ok: true, config, pack: lock.pack, repo, brief, route };
+}
+
+/**
+ * v0.7: the key route's start checks (none on `seat`). A route not wired, a budget preflight
+ * refusal (`budget-over-tier`, `provider-limit-mismatch`, ...), a key that is missing, unreadable or
+ * not in the API-key form, or usage mode without a dollar cap: the run stays queued until fixed.
+ */
+async function keyRouteChecks(
+  ctx: CheckCtx,
+  run: Run,
+  config: EffectiveConfig,
+  opts: StartCheckOptions,
+): Promise<Extract<StartCheckResult, { ok: false }> | null> {
+  if (run.route === 'seat') return null;
+  const route = ctx.routes?.[run.route];
+  if (!route || route.name !== run.route) return refuse('sandbox-refused', ['route-not-wired']);
+  if (!ctx.budget) return refuse('config-invalid', ['budget-not-wired']);
+  let refusals: { rule: string }[];
+  try {
+    refusals = ctx.budget.preflight();
+  } catch {
+    refusals = [{ rule: 'budget-unavailable' }];
+  }
+  if (refusals.length > 0) return refuse('config-invalid', refusals.map((r) => r.rule));
+  const mode = run.meterMode ?? meterModeFor(ctx.config.deploy, config.models.provider);
+  if (mode === 'usage' && (run.budgetUsd ?? runBudgetUsd(config)) === null)
+    return refuse('limits-over-ceiling', ['max-budget-missing']);
+  try {
+    await checkedModelKey(ctx.config.deploy, route, null, opts.readKey ?? readModelKey);
+  } catch (err) {
+    return refuse('preflight', [err instanceof LeaseRefused ? err.rule : 'key-unreadable']);
+  }
+  return null;
 }
 
 /**

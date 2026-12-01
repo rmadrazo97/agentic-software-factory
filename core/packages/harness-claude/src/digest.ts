@@ -6,9 +6,9 @@
 import {
   type HarnessHost,
   type Refusal,
-  STEP_DIRS,
   type Sandbox,
   type SandboxHandle,
+  STEP_DIRS,
   sandboxHarnessHost,
 } from '@asf/seams';
 import { HarnessDigestError } from './errors.js';
@@ -80,7 +80,8 @@ export function digestRefusals(
 ): Refusal[] {
   const want = digests && Object.hasOwn(digests, version) ? digests[version] : undefined;
   if (typeof want !== 'string') return [refusal(`no harness digest is recorded for version ${version}`)];
-  if (!HARNESS_DIGEST_RE.test(want)) return [refusal(`the harness digest recorded for version ${version} is malformed`)];
+  if (!HARNESS_DIGEST_RE.test(want))
+    return [refusal(`the harness digest recorded for version ${version} is malformed`)];
   if (reported === null) return [refusal('the harness digest could not be read')];
   if (reported !== want) return [refusal(`the harness binary does not match the digest of version ${version}`)];
   return [];

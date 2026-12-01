@@ -48,7 +48,7 @@ export {
 } from './places.js';
 export { afterProxyLoss, type ProxyLossOutcome } from './proxy-lost.js';
 export { checkWriteScope } from './scope.js';
-export { basicHealth, type FactoryHealth, type HealthProvider, prUrl, v06RunFields } from './status.js';
+export { basicHealth, type FactoryHealth, type HealthProvider, prUrl, v06RunFields, v07RunFields } from './status.js';
 export { StepInputs } from './step-inputs.js';
 export { recordTakeover, takeoverRunFor } from './takeover.js';
 export { ONBOARD_KIT_DIR, specDecided, specPathsValid, startCommit, Worker, type WorkerOptions } from './worker.js';
@@ -225,3 +225,29 @@ async function expireWaits(ctx: ServiceContext): Promise<void> {
     ctx.log.warn('run.wait_expiry_failed', { error: err instanceof Error ? err.name : 'unknown' });
   }
 }
+export {
+  endsStepOn,
+  mcpDoorOf,
+  meterModeFor,
+  reportedMicros,
+  routeChanged,
+  runBudgetUsd,
+  runCallCap,
+  runStartClass,
+  selectedRoute,
+  stepStartClass,
+  watchedMeter,
+} from './key-route.js';
+export {
+  checkedModelKey,
+  issueLease,
+  LEASE_RULES,
+  type LeaseOptions,
+  LeaseRefused,
+  type LeaseRequest,
+  type LeaseSleep,
+  type ModelKeyReader,
+  readModelKey,
+  type StepLease,
+  timerSleep,
+} from './lease.js';

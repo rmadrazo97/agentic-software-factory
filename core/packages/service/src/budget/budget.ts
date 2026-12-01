@@ -26,10 +26,10 @@ import {
   tierPriced,
   toMicros,
 } from '@asf/api';
-import type { Clock, Meter, Refusal, UsageRecord } from '@asf/seams';
+import type { Clock, Refusal, UsageRecord } from '@asf/seams';
 import type { Budget, RunFacts, ServiceLogger } from '../context.js';
-import { type BudgetStore, errorName, type LedgerCore, LedgerMeter, type MeterEnd } from './ledger.js';
 import { configRoute, MONTH_LINE, meterModeOf } from './facts.js';
+import { type BudgetStore, errorName, type LedgerCore, LedgerMeter, type MeterEnd } from './ledger.js';
 import { dayPeriod, type MonthLevel, mayStart, monthLevel, monthPeriod, resumeOrder } from './month.js';
 import { type Notice, noticesDue } from './notices.js';
 import { preflight } from './preflight.js';
@@ -227,7 +227,8 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
       if (monthly === undefined) return { ok: false, reason: 'budget' };
       const m = knownMonth(at);
       if (!m) return { ok: false, reason: 'budget' };
-      const what = run.kind === 'run' ? { kind: 'run' as const, startClass: run.startClass } : { kind: 'step' as const };
+      const what =
+        run.kind === 'run' ? { kind: 'run' as const, startClass: run.startClass } : { kind: 'step' as const };
       return mayStart(what, { spentMicros: spentOf(m), monthlyBudgetUsd: monthly }, true);
     },
 
@@ -236,7 +237,12 @@ export function createBudget(ctx: BudgetContext | (() => BudgetContext), o: Budg
       if (have && have.runId === step.runId) return have;
       const conf = cfg();
       const prices = conf?.models.prices;
-      const meter = new LedgerMeter(core, step.runId, step.stepId, conf && prices ? { prices, commit: conf.commit } : null);
+      const meter = new LedgerMeter(
+        core,
+        step.runId,
+        step.stepId,
+        conf && prices ? { prices, commit: conf.commit } : null,
+      );
       meters.set(step.stepId, meter);
       return meter;
     },

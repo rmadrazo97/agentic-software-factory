@@ -200,7 +200,11 @@ export class LedgerMeter implements Meter {
       } catch (e) {
         // Without facts or prices nothing can be priced; the calls are logged and left to no one:
         // a meter with no facts admitted nothing, so this is unreachable in practice.
-        this.core.log.error('budget.close_unpriced', { stepId: this.stepId, calls: unrecorded.length, error: errorName(e) });
+        this.core.log.error('budget.close_unpriced', {
+          stepId: this.stepId,
+          calls: unrecorded.length,
+          error: errorName(e),
+        });
         return;
       }
       for (const seq of unrecorded) {

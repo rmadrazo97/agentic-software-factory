@@ -14,7 +14,15 @@
 //   and the api's `UsdSchema`/`pricesSchemaFor` (the service's rule set) check six decimals and that
 //   each row names a concrete model of the provider.
 import type { ModelRouteName, Prices } from '@asf/api';
-import { isKeyRoute, MODEL_PLANS, MODEL_PROVIDERS, MODEL_ROUTES, priceModelFits, pricesSchemaFor, UsdSchema } from '@asf/api';
+import {
+  isKeyRoute,
+  MODEL_PLANS,
+  MODEL_PROVIDERS,
+  MODEL_ROUTES,
+  priceModelFits,
+  pricesSchemaFor,
+  UsdSchema,
+} from '@asf/api';
 import type { ModelMap } from './generated/models.js';
 
 /** The rule of a `plan: seat` map once route `seat` is gone (plan-v0.7 3.6 step 2, inv-64). */
@@ -46,11 +54,7 @@ const SET_API = 'Set plan: api, with prices and monthlyBudgetUsd.';
  * The route `provider` and `plan` select, keyed on `routes` (`MODEL_ROUTES`; a test passes the
  * list as V7-11 leaves it). Agrees with the api's `routeOf` on the current list.
  */
-export function selectRoute(
-  provider: string,
-  plan: string,
-  routes: readonly string[] = MODEL_ROUTES,
-): RouteSelection {
+export function selectRoute(provider: string, plan: string, routes: readonly string[] = MODEL_ROUTES): RouteSelection {
   if (!(MODEL_PROVIDERS as readonly string[]).includes(provider)) {
     return {
       ok: false,
@@ -60,7 +64,12 @@ export function selectRoute(
     };
   }
   if (!(MODEL_PLANS as readonly string[]).includes(plan)) {
-    return { ok: false, rule: 'unsupported-in-v0.1', refuse: `plan ${plan}: the plans are ${MODEL_PLANS.join(' and ')}`, fix: SET_API };
+    return {
+      ok: false,
+      rule: 'unsupported-in-v0.1',
+      refuse: `plan ${plan}: the plans are ${MODEL_PLANS.join(' and ')}`,
+      fix: SET_API,
+    };
   }
   const route = PAIR_ROUTE[`${provider}/${plan}`];
   if (route === undefined) {

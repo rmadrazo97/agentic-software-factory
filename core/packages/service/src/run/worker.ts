@@ -5,12 +5,20 @@
 // A refused run stays queued (claim released) unless it can never pass; `run.start_refused` is
 // logged once per run and refusal, not on every tick. A step row left `running` by a failed end
 // is reaped first.
+//
+// v0.7 (plan-v0.7 3.2, 3.3, 3.6; V7-6): a claimed run that passed its checks asks the budget
+// (`mayStart`, inv-60, inv-61): refused for the month, it is put on budget hold (`setBudgetHold`; the
+// store no longer offers a held run, the budget's sweep releases it in resume order); unpriced, it
+// stays queued. A run whose route the model map no longer selects is cancelled `route-changed`. On a
+// key route the run's meter facts are fixed once, as it turns `running` (`setRunMeter`, inv-67).
 import type { Readable } from 'node:stream';
 import {
   type Brief,
   type BriefInput,
   type BuildInput,
   CI_WAIT_EXPIRY_DAYS,
+  canMoveItem,
+  TERMINAL_RUN_STATES,
   type ItemRoute,
   type OnboardInput,
   type OnboardReport,
@@ -35,6 +43,8 @@ import { readTar, type TarEntry } from '@asf/seams';
 import { type RunStepRequest, type RunStepResult, type ServiceContext, StartRefused, StepPaused } from '../context.js';
 import { checkReport } from '../onboard/report.js';
 import { runStartChecks, type StartCheckResult } from './checks.js';
+import { meterModeFor, runBudgetUsd, runCallCap, runStartClass } from './key-route.js';
+import type { ModelKeyReader } from './lease.js';
 import { parkForAccept, sameCriteria } from './criteria.js';
 import { type Executor, KIT_DIR_FROM_CWD } from './executor.js';
 import { remainingBudgetMs } from './limits.js';
@@ -60,6 +70,8 @@ export interface WorkerOptions {
    * flight (`whenIdle` awaits it). Default false: `tick` returns when the build step is done.
    */
   detach?: boolean;
+  /** v0.7: the key file reader for the key route's start checks (default: the key file). */
+  readKey?: ModelKeyReader;
 }
 
 /**
@@ -91,6 +103,7 @@ export class Worker {
   private readonly leaseMs: number;
   private readonly maxClaims: number;
   private readonly detach: boolean;
+  private readonly readKey: ModelKeyReader | undefined;
 
   constructor(
     private readonly ctx: () => ServiceContext,
@@ -102,6 +115,7 @@ export class Worker {
     this.leaseMs = opts.leaseMs ?? 5 * 60_000;
     this.maxClaims = opts.maxClaimsPerTick ?? 20;
     this.detach = opts.detach ?? false;
+    this.readKey = opts.readKey;
   }
 
   async tick(): Promise<void> {
@@ -152,15 +166,25 @@ export class Worker {
           refused.push(run);
           continue;
         }
-        const checks = await runStartChecks(ctx, run, item);
+        const checks = await runStartChecks(ctx, run, item, this.readKey ? { readKey: this.readKey } : {});
         if (checks.ok) {
-          this.lastRefusal.delete(run.id);
-          chosen = { run, item, checks };
-          break;
+          // v0.7 (3.3): the month decides last; a held run leaves the queue's claimable set.
+          const budget = await this.budgetGate(run, checks);
+          if (budget === 'go') {
+            this.lastRefusal.delete(run.id);
+            chosen = { run, item, checks };
+            break;
+          }
+          if (budget === 'unpriced') {
+            await this.logRefusal(run, 'model-not-allowed', ['unpriced']);
+            refused.push(run);
+          }
+          continue;
         }
         await this.logRefusal(run, checks.check, checks.rules);
+        if (checks.cancel) await this.cancelRun(run.id, checks.cancel);
         // v0.6: an adapter that cannot deliver the run's isolation fails it `isolation-unavailable`.
-        if (checks.fatal)
+        else if (checks.fatal)
           await failRun(ctx, run.id, checks.check === 'isolation-floor' ? 'isolation-unavailable' : 'preflight');
         else refused.push(run);
         if (GLOBAL_CHECKS.includes(checks.check)) break;
@@ -169,6 +193,90 @@ export class Worker {
       for (const r of refused) await ctx.store.releaseClaim(r.id, ctx.config.workerId).catch(() => undefined);
     }
     if (chosen) await this.start(chosen.run, chosen.item, chosen.checks);
+  }
+
+  /**
+   * `Budget.mayStart` at a run start (3.3; inv-60, inv-61). A run with steps already is a step
+   * start (steps of a running run go on at 80%). `held`: refused for the month, put on budget hold
+   * once (`run.budget_queued`); `unpriced`: the tier's model has no price row, the run stays queued;
+   * `go`: start. A budget that throws holds nothing and starts nothing (fail closed).
+   */
+  private async budgetGate(run: Run, c: StartReady): Promise<'go' | 'held' | 'unpriced' | 'refused'> {
+    const ctx = this.ctx();
+    const continued = (await ctx.store.listSteps({ runId: run.id })).length > 0;
+    const startClass = runStartClass(run, c.brief, ctx.config.owner.id);
+    let may: ReturnType<ServiceContext['budget']['mayStart']>;
+    try {
+      may = ctx.budget.mayStart(
+        {
+          route: run.route,
+          kind: continued ? 'step' : 'run',
+          startClass,
+          modelId: run.modelId,
+          meterMode: run.meterMode ?? meterModeFor(ctx.config.deploy, c.config.models.provider),
+        },
+        ctx.clock.now(),
+      );
+    } catch {
+      await ctx.store.releaseClaim(run.id, ctx.config.workerId).catch(() => undefined);
+      ctx.log.error('run.budget_unavailable', { runId: run.id });
+      return 'refused';
+    }
+    if (may.ok) return 'go';
+    if (may.reason === 'unpriced') return 'unpriced';
+    try {
+      // The store drops the claim and writes `run.budget_queued {startClass}` (once per hold).
+      await ctx.store.setBudgetHold(run.id, { held: true, startClass, actor: 'service' });
+    } catch (err) {
+      await ctx.store.releaseClaim(run.id, ctx.config.workerId).catch(() => undefined);
+      if (!(err instanceof StoreConflictError)) throw err;
+    }
+    return 'held';
+  }
+
+  /**
+   * On a key route, the run's meter facts as it turns `running` (3.2, inv-67): the meter mode, the
+   * class, the dollar cap and count mode's call cap, set once and never recomputed (a requeued run
+   * keeps them). Not stored: the run fails `preflight`, no step starts without them.
+   */
+  private async fixMeter(run: Run, c: StartReady): Promise<boolean> {
+    if (run.route === 'seat' || run.meterMode != null) return true;
+    const ctx = this.ctx();
+    const brief = c.brief;
+    const meterMode = meterModeFor(ctx.config.deploy, c.config.models.provider);
+    try {
+      await ctx.store.setRunMeter(run.id, {
+        meterMode,
+        startClass: runStartClass(run, brief, ctx.config.owner.id),
+        budgetUsd: runBudgetUsd(c.config),
+        callCap: meterMode === 'count' ? runCallCap(c.config) : null,
+      });
+      return true;
+    } catch (err) {
+      ctx.log.error('run.meter_unset', { runId: run.id, error: err instanceof Error ? err.name : 'unknown' });
+      await failRun(ctx, run.id, 'preflight');
+      return false;
+    }
+  }
+
+  /** 3.6 step 3: cancels a queued run (and its item) with `reason`; a run that moved meanwhile is left. */
+  private async cancelRun(runId: string, reason: 'route-changed'): Promise<void> {
+    const ctx = this.ctx();
+    const run = await ctx.store.getRun(runId);
+    if (!run || TERMINAL_RUN_STATES.includes(run.state)) return;
+    const item = await ctx.store.getWorkItem(run.workItemId);
+    try {
+      await ctx.store.moveRun(runId, {
+        from: run.state,
+        to: 'cancelled',
+        reason,
+        actor: 'service',
+        ...(item && canMoveItem(item.state, 'cancelled') ? { item: { from: item.state, to: 'cancelled' } } : {}),
+      });
+    } catch (err) {
+      if (!(err instanceof StoreConflictError)) throw err;
+      await ctx.store.releaseClaim(runId, ctx.config.workerId).catch(() => undefined);
+    }
   }
 
   private async logRefusal(run: Run, check: StartCheck, rules: string[]): Promise<void> {
@@ -215,6 +323,7 @@ export class Worker {
         }
         throw err;
       }
+      if (!(await this.fixMeter(run, checks))) return;
       await this.sequence(run, item, checks);
     } finally {
       held?.settle();

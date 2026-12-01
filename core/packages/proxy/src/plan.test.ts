@@ -1,8 +1,8 @@
-import { EGRESS_PLAN_RULES, type EgressPlan, INJECTION_MODE, type InjectRule } from '@asf/seams';
+import { EGRESS_PLAN_RULES, type EgressPlan, INJECTION_MODE, type InjectRule, type ModelRule } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
 import { hostProblem, isPublicIPv4, splitAuthority } from './hosts.js';
 import type { EgressPlanInput } from './plan.js';
-import { buildEgressPlan, isEgressPlan } from './plan.js';
+import { buildEgressPlan, isEgressPlan, planProblems } from './plan.js';
 
 const base: EgressPlanInput = {
   runId: 'run-1',
@@ -218,5 +218,78 @@ describe('injection is off (inv-54)', () => {
   ])('a malformed rule is refused: %j', (over) => {
     const r = rules({ allowHosts: ['api.github.com'], inject: [{ ...rule, ...over } as InjectRule] });
     expect(r.some((x) => x === EGRESS_PLAN_RULES.badInjectRule || x === EGRESS_PLAN_RULES.badHost)).toBe(true);
+  });
+});
+
+describe('v0.7: the model rule in the plan (plan-v0.7 3.1; inv-62, inv-64)', () => {
+  const model: ModelRule = {
+    host: 'api.anthropic.com',
+    methods: ['POST'],
+    paths: ['/v1/messages'],
+    unmeteredPaths: [],
+    header: 'x-api-key',
+    valuePrefix: '',
+    secretRef: 'model-key',
+    strip: ['x-api-key', 'authorization', 'proxy-authorization', 'cookie'],
+    stripValues: [],
+    models: ['claude-x-1'],
+    mode: 'count',
+    maxOpenCalls: 4,
+  };
+
+  it('is accepted while INJECTION_MODE is off: the model key is the plan exception, inject rules stay refused', () => {
+    expect(INJECTION_MODE).toBe('off');
+    const p = plan({ model });
+    expect(p.model).toEqual(model);
+    expect(p.sandbox.inject).toEqual([]);
+    const inject: InjectRule = { host: 'api.github.com', methods: ['GET'], pathPrefix: '/', header: 'authorization', secretRef: 'gh' };
+    expect(rules({ model, allowHosts: ['api.github.com'], inject: [inject] })).toEqual([EGRESS_PLAN_RULES.injectionOff]);
+  });
+
+  it('is a copy: changing the input later changes no plan', () => {
+    const input = { ...model, paths: ['/v1/messages'] };
+    const p = plan({ model: input });
+    input.paths.push('/v1/messages/batches');
+    expect(p.model?.paths).toEqual(['/v1/messages']);
+  });
+
+  it('stays under egress none (the model host is the route, not the lane)', () => {
+    const p = plan({ egress: 'none', allowHosts: ['api.github.com'], model });
+    expect(p.sandbox).toEqual({ mirrors: [], tunnels: [], open: false, inject: [] });
+    expect(p.model?.host).toBe('api.anthropic.com');
+  });
+
+  it('never beside a seat listener (inv-64)', () => {
+    expect(rules({ model, seat: { passThroughHosts: ['console.anthropic.com'] } })).toEqual([EGRESS_PLAN_RULES.modelWithSeat]);
+  });
+
+  it('refuses a model host that is also a lane host: an unread tunnel would bypass the meter', () => {
+    expect(rules({ model, allowHosts: ['api.anthropic.com'] })).toEqual([EGRESS_PLAN_RULES.badModelRule]);
+    expect(rules({ model, mirrors: ['api.anthropic.com'] })).toEqual([EGRESS_PLAN_RULES.badModelRule]);
+  });
+
+  it('refuses a malformed rule: a prefix path, another method, a kept credential header', () => {
+    expect(rules({ model: { ...model, paths: ['/v1/'] } })).toEqual([EGRESS_PLAN_RULES.badModelRule]);
+    expect(rules({ model: { ...model, methods: ['GET'] as unknown as ['POST'] } })).toEqual([EGRESS_PLAN_RULES.badModelRule]);
+    expect(rules({ model: { ...model, strip: ['x-api-key'] } })).toEqual([EGRESS_PLAN_RULES.badModelRule]);
+    expect(rules({ model: { ...model, host: 'localhost' } })).toEqual([EGRESS_PLAN_RULES.badHost]);
+  });
+
+  it('carries the MCP door, a port and one path (inv-69)', () => {
+    expect(plan({ model, mcp: { port: 7462, path: '/mcp' } }).mcp).toEqual({ port: 7462, path: '/mcp' });
+    expect(rules({ mcp: { port: 7462, path: '/' } })).toEqual([EGRESS_PLAN_RULES.badMcpRule]);
+  });
+
+  it('planProblems re-checks a hand-made plan', () => {
+    const p = plan({ model });
+    expect(planProblems(p)).toEqual([]);
+    expect(planProblems({ ...p, seat: { passThrough: ['console.anthropic.com'] } })).toContain(
+      'a model rule with a seat listener',
+    );
+    expect(planProblems({ ...p, sandbox: { ...p.sandbox, tunnels: ['api.anthropic.com'] } })).toContain(
+      'the model host is in another class',
+    );
+    expect(planProblems({ ...p, model: { ...model, paths: ['/v1/messages/'] } })).toContain('model');
+    expect(planProblems({ ...p, mcp: { port: 0, path: '/mcp' } })).toContain('mcp');
   });
 });

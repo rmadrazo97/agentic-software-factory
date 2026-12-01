@@ -78,7 +78,9 @@ describe('the ledger prices each record once and stores it (inv-58)', () => {
     w.store.addRun('r1', usageRun(100));
     const m = w.budget.meterFor({ runId: 'r1', stepId: 's1' });
     await m.record(rec('r1', 's1', await admitOk(m, 's1'), { output: null })); // stream cut before its last usage event
-    await m.record(rec('r1', 's1', await admitOk(m, 's1'), { input: null, output: null, cacheRead: null, cacheWrite: null }));
+    await m.record(
+      rec('r1', 's1', await admitOk(m, 's1'), { input: null, output: null, cacheRead: null, cacheWrite: null }),
+    );
     await m.record(rec('r1', 's1', await admitOk(m, 's1'), { status: 0, input: null, output: null }));
     await admitOk(m, 's1'); // admitted, never recorded
     await m.close('s1');

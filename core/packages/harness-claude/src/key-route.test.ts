@@ -5,7 +5,14 @@
 // CA file and the proxy variables. Key-shaped fixtures are built by concatenation.
 import { CLAUDE_CLEAR_LIST, HARNESS_ENV_KEYS, type LaunchPlan, PREFLIGHT_RULES } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
-import { CLAUDE_STEP_TOOLS, GET_STEP_INPUT_TOOL_ID, HARNESS_FILES, SANDBOX_TOOL_IDS, STEP_KINDS, type StepKind } from './constants.js';
+import {
+  CLAUDE_STEP_TOOLS,
+  GET_STEP_INPUT_TOOL_ID,
+  HARNESS_FILES,
+  SANDBOX_TOOL_IDS,
+  STEP_KINDS,
+  type StepKind,
+} from './constants.js';
 import { HarnessLaunchError } from './errors.js';
 import { ClaudeHarness } from './harness.js';
 import {
@@ -98,7 +105,12 @@ describe('key-route argv (3.5): the in-sandbox launch, built-in tools, never the
   it.each(STEP_KINDS)('%s: argv equals the in-sandbox launch without a route', (kind) => {
     for (const name of ['anthropic-api', 'openrouter'] as const) {
       const keyed = hs.launch(input(kind, { route: route(name) })).argv;
-      const plain = hs.launch(input(kind, { route: undefined, ...(kind === 'triage' ? {} : { mcp: { url: 'http://127.0.0.1:7462/mcp', token: TOKEN } }) })).argv;
+      const plain = hs.launch(
+        input(kind, {
+          route: undefined,
+          ...(kind === 'triage' ? {} : { mcp: { url: 'http://127.0.0.1:7462/mcp', token: TOKEN } }),
+        }),
+      ).argv;
       expect(keyed).toEqual(plain);
       expect(flag(keyed, '--tools')).toBe(CLAUDE_STEP_TOOLS[kind].tools.join(','));
       const allowed = flag(keyed, '--allowedTools') ?? '';
@@ -246,7 +258,7 @@ function seatMcp(kind: StepKind): Partial<ClaudeLaunchInput> {
   return kind === 'triage' ? {} : { mcp: { url: 'http://127.0.0.1:7462/mcp', token: TOKEN } };
 }
 
-describe('the route environment must be exactly the route\'s (3.5)', () => {
+describe("the route environment must be exactly the route's (3.5)", () => {
   it('both routes pass as `route-key` returns them', () => {
     expect(routeEnvRefusals('anthropic-api', ROUTE_ENV['anthropic-api'])).toEqual([]);
     expect(routeEnvRefusals('openrouter', ROUTE_ENV.openrouter)).toEqual([]);
@@ -264,11 +276,15 @@ describe('the route environment must be exactly the route\'s (3.5)', () => {
     }
   });
 
-  it('another route\'s variable, or any other, is refused', () => {
-    expect(routeEnvRefusals('anthropic-api', { ...ROUTE_ENV['anthropic-api'], ANTHROPIC_AUTH_TOKEN: 'asf-placeholder-x' })).toEqual([
+  it("another route's variable, or any other, is refused", () => {
+    expect(
+      routeEnvRefusals('anthropic-api', { ...ROUTE_ENV['anthropic-api'], ANTHROPIC_AUTH_TOKEN: 'asf-placeholder-x' }),
+    ).toEqual([
       { rule: ROUTE_ENV_RULE, message: "ANTHROPIC_AUTH_TOKEN is not part of route anthropic-api's environment" },
     ]);
-    expect(routeEnvRefusals('openrouter', { ...ROUTE_ENV.openrouter, ANTHROPIC_API_KEY: 'asf-placeholder-x' })).toHaveLength(1);
+    expect(
+      routeEnvRefusals('openrouter', { ...ROUTE_ENV.openrouter, ANTHROPIC_API_KEY: 'asf-placeholder-x' }),
+    ).toHaveLength(1);
     expect(routeEnvRefusals('anthropic-api', { ...ROUTE_ENV['anthropic-api'], OPENAI_API_KEY: 'x' })).toHaveLength(1);
   });
 
@@ -303,7 +319,9 @@ describe('the route environment must be exactly the route\'s (3.5)', () => {
     ] as const) {
       const cred = KEY_ROUTE_CREDENTIAL_ENV[name];
       const env = { ...ROUTE_ENV[name], [cred]: key };
-      expect(routeEnvRefusals(name, env)).toEqual([{ rule: ROUTE_ENV_RULE, message: `${cred} is not the route's placeholder` }]);
+      expect(routeEnvRefusals(name, env)).toEqual([
+        { rule: ROUTE_ENV_RULE, message: `${cred} is not the route's placeholder` },
+      ]);
       const e = launchError(input('build', { route: route(name, { env }) }));
       expect(e.code).toBe('bad-route-env');
       if (key !== '') expect(e.message).not.toContain(key);
@@ -318,9 +336,10 @@ describe('the route environment must be exactly the route\'s (3.5)', () => {
       'https://api.anthropic.com:8443',
       'not a url',
     ]) {
-      expect(routeEnvRefusals('anthropic-api', { ...ROUTE_ENV['anthropic-api'], ANTHROPIC_BASE_URL: url }), url).toEqual([
-        { rule: ROUTE_ENV_RULE, message: 'ANTHROPIC_BASE_URL is not an https URL' },
-      ]);
+      expect(
+        routeEnvRefusals('anthropic-api', { ...ROUTE_ENV['anthropic-api'], ANTHROPIC_BASE_URL: url }),
+        url,
+      ).toEqual([{ rule: ROUTE_ENV_RULE, message: 'ANTHROPIC_BASE_URL is not an https URL' }]);
     }
   });
 
@@ -361,9 +380,18 @@ describe('where a key route runs, and how it reaches out', () => {
       'http://10.11.0.1:15001/?q',
       '',
     ]) {
-      expect(launchError(input('verify', { route: route('anthropic-api', { proxyUrl }) })).code, proxyUrl).toBe('bad-proxy');
+      expect(launchError(input('verify', { route: route('anthropic-api', { proxyUrl }) })).code, proxyUrl).toBe(
+        'bad-proxy',
+      );
     }
-    expect(hs.launch(input('verify', { route: route('anthropic-api', { proxyUrl: 'http://127.0.0.1:9' }), mcp: { url: 'http://127.0.0.1:7/mcp', token: TOKEN } })).env.HTTPS_PROXY).toBe('http://127.0.0.1:9');
+    expect(
+      hs.launch(
+        input('verify', {
+          route: route('anthropic-api', { proxyUrl: 'http://127.0.0.1:9' }),
+          mcp: { url: 'http://127.0.0.1:7/mcp', token: TOKEN },
+        }),
+      ).env.HTTPS_PROXY,
+    ).toBe('http://127.0.0.1:9');
   });
 
   it('inv-69: the MCP URL is the proxy (or loopback), plain http, path /mcp exactly', () => {

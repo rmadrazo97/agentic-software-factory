@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { RunFacts } from '../context.js';
 import { createBudget, type SentNotice } from './budget.js';
 import { runMeterOf } from './facts.js';
-import { ACCOUNT, deployConfig, keyConfig, MODEL, T0, usageRun, type World, world } from './testing/world.js';
+import { ACCOUNT, deployConfig, keyConfig, MODEL, T0, type World, world } from './testing/world.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -254,17 +254,17 @@ describe('preflight: the caps and the provider limit agree, or nothing starts (i
   });
 
   it('checks nothing on seat; refuses a map that names no route', () => {
-    expect(rules(world({ config: keyConfig({ plan: 'seat', prices: undefined }), deploy: deployConfig(false, null) }))).toEqual(
-      [],
-    );
+    expect(
+      rules(world({ config: keyConfig({ plan: 'seat', prices: undefined }), deploy: deployConfig(false, null) })),
+    ).toEqual([]);
     expect(rules(world({ config: keyConfig({ provider: 'openrouter', plan: 'seat' }) }))).toEqual(['route-unknown']);
   });
 
   it('a provider check older than 35 days is a "Needs you" line, not a refusal', () => {
-    const w = world({ deploy: deployConfig(true, { ...ACCOUNT, checkedOn: '2026-11-01' }) });
+    const w = world({ deploy: deployConfig(true, { ...ACCOUNT, checkedOn: '2026-11-10' }) });
     expect(rules(w)).toEqual([]);
     expect(w.budget.needsYou(T0)).toHaveLength(0);
-    expect(w.budget.needsYou(new Date('2026-12-08T00:00:00Z'))).toHaveLength(1);
+    expect(w.budget.needsYou(new Date('2026-12-16T00:00:00Z'))).toHaveLength(1);
   });
 });
 
@@ -276,7 +276,7 @@ describe('a run meter at start (inv-67) and the config view', () => {
     });
     expect(runMeterOf(keyConfig(), deployConfig(true), 'background')).toEqual({
       ok: true,
-      meter: usageRun(6) && { meterMode: 'usage', startClass: 'background', budgetUsd: 6, callCap: null },
+      meter: { meterMode: 'usage', startClass: 'background', budgetUsd: 6, callCap: null },
     });
     expect(runMeterOf(keyConfig({}, null), deployConfig(true), 'alert')).toMatchObject({
       ok: false,

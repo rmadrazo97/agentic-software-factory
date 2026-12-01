@@ -17,7 +17,10 @@ export const PRICES: Prices = {
   [MODEL]: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, maxCallUsd: 2 },
 };
 
-export function keyConfig(over: Partial<EffectiveConfig['models']> = {}, maxBudgetUsd: number | null = 6): EffectiveConfig {
+export function keyConfig(
+  over: Partial<EffectiveConfig['models']> = {},
+  maxBudgetUsd: number | null = 6,
+): EffectiveConfig {
   return {
     commit: COMMIT_A,
     runner: {
@@ -27,7 +30,13 @@ export function keyConfig(over: Partial<EffectiveConfig['models']> = {}, maxBudg
       timeoutMinutes: 45,
       ...(maxBudgetUsd === null ? {} : { limits: { maxBudgetUsd } }),
     },
-    lane: { name: 'development', triggers: ['request'], agent: 'core:implementer', intake: 'core:triage', maxOpenPRs: 2 },
+    lane: {
+      name: 'development',
+      triggers: ['request'],
+      agent: 'core:implementer',
+      intake: 'core:triage',
+      maxOpenPRs: 2,
+    },
     attended: null,
     apps: {},
     policy: {

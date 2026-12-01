@@ -9,7 +9,12 @@
 // A price row is strict (no fee, markup, multiplier or discount key: decision 42, inv-61) and every
 // figure is positive. Six decimals and the provider's model-ID form are checked by the subset rows
 // with the api's `pricesSchemaFor` (one rule set with the service).
-import type { SchemaNode } from './schemas.js';
+
+/** The part of a JSON Schema node this module touches (schemas.ts's `SchemaNode` has both). */
+interface SchemaRoot {
+  readonly properties?: Readonly<Record<string, unknown>>;
+  readonly $defs?: Readonly<Record<string, unknown>>;
+}
 
 const USD = { type: 'number', exclusiveMinimum: 0, maximum: 1_000_000 } as const;
 
@@ -46,11 +51,11 @@ export const MODEL_MAP_V07_PROPERTIES = {
 } as const;
 
 /** The model map schema with the v0.7 fields: unchanged when the file already has them. */
-export function withModelMapV07(schema: SchemaNode): SchemaNode {
+export function withModelMapV07<T extends SchemaRoot>(schema: T): T {
   if (schema.properties?.prices !== undefined) return schema;
   return {
     ...schema,
-    $defs: { ...(schema.$defs ?? {}), priceRow: PRICE_ROW_SCHEMA as unknown as SchemaNode },
-    properties: { ...(schema.properties ?? {}), ...(MODEL_MAP_V07_PROPERTIES as unknown as Record<string, SchemaNode>) },
+    $defs: { ...(schema.$defs ?? {}), priceRow: PRICE_ROW_SCHEMA },
+    properties: { ...(schema.properties ?? {}), ...MODEL_MAP_V07_PROPERTIES },
   };
 }

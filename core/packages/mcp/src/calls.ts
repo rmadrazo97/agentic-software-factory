@@ -22,14 +22,13 @@ import {
   maskDeep,
   maskLine,
   type RaiseSink,
-  type SandboxToolSink,
   type StepInputSource,
 } from '@asf/api';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { type Principal, readRunInput } from './authorize.js';
 import type { McpEndpoint } from './http-guard.js';
 import { callRaise } from './raise.js';
-import { callSandboxTool } from './sandbox.js';
+import { callSandboxTool, type StepBoundSink } from './sandbox.js';
 import type { DoorTool } from './tools.js';
 
 /** Longest hand-over title (§3.8). */
@@ -80,8 +79,11 @@ export interface CallDeps {
   invoke: ActionInvoker | null;
   /** v0.5: `McpDoorOptions.raises`; absent or null: no `raise` tool. */
   raises?: RaiseSink | null;
-  /** v0.6: `McpDoorOptions.tools`; absent or null: no sandbox tools. */
-  tools?: SandboxToolSink | null;
+  /**
+   * v0.6: `McpDoorOptions.tools`; absent or null: no sandbox tools. v0.7: served only to the steps
+   * the sink `serves` (`StepBoundSink`), so a key-route deployment wires none.
+   */
+  tools?: StepBoundSink | null;
 }
 
 /**

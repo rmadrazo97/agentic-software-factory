@@ -88,7 +88,12 @@ describe('the model map on a key route', () => {
       (tier: string, priced = tier): Edit =>
       (d) => {
         keyRoute(d);
-        d.models = { ...d.models, provider: 'openrouter', tiers: { 'tier/coding-mid': tier }, prices: { [priced]: ROW } };
+        d.models = {
+          ...d.models,
+          provider: 'openrouter',
+          tiers: { 'tier/coding-mid': tier },
+          prices: { [priced]: ROW },
+        };
       };
     expect(rules(openrouter(slug))).toEqual([]);
     expect(run(openrouter(slug)).config?.models.provider).toBe('openrouter');
@@ -103,7 +108,10 @@ describe('the model map on a key route', () => {
       delete d.models.prices;
       delete d.models.monthlyBudgetUsd;
     });
-    expect(briefs(bare)).toEqual(['.factory/models.yaml:1 required-in-v0.1', '.factory/models.yaml:1 required-in-v0.1']);
+    expect(briefs(bare)).toEqual([
+      '.factory/models.yaml:1 required-in-v0.1',
+      '.factory/models.yaml:1 required-in-v0.1',
+    ]);
     expect(run(bare).problems.map((p) => p.message)).toEqual([
       'the model map needs prices on route anthropic-api',
       'the model map needs monthlyBudgetUsd on route anthropic-api',
@@ -182,7 +190,13 @@ describe('the model map on a key route', () => {
     const ok = loadModelMap(text(`${prices}monthlyBudgetUsd: 300\n`));
     expect(ok).toEqual({
       ok: true,
-      models: { provider: 'anthropic', plan: 'api', tiers: { 'tier/a': MODEL }, prices: { [MODEL]: ROW }, monthlyBudgetUsd: 300 },
+      models: {
+        provider: 'anthropic',
+        plan: 'api',
+        tiers: { 'tier/a': MODEL },
+        prices: { [MODEL]: ROW },
+        monthlyBudgetUsd: 300,
+      },
     });
     const r = loadModelMap(text(prices));
     expect(r.ok ? [] : r.problems.map((p) => p.rule)).toEqual(['required-in-v0.1']);
@@ -193,7 +207,11 @@ describe('plan: seat before V7-11', () => {
   it('validates with no prices and no monthly cap; the effective map has neither', () => {
     const r = run(() => {});
     expect(r.problems).toEqual([]);
-    expect(r.config?.models).toEqual({ provider: 'anthropic', plan: 'seat', tiers: { 'tier/coding-mid': 'model-id-from-setup' } });
+    expect(r.config?.models).toEqual({
+      provider: 'anthropic',
+      plan: 'seat',
+      tiers: { 'tier/coding-mid': 'model-id-from-setup' },
+    });
     expect(r.config?.runner.limits).toBeUndefined();
     expect(r.config?.policy.ceilings.maxBudgetUsd).toBeUndefined();
   });
@@ -214,9 +232,11 @@ describe('plan: seat before V7-11', () => {
   });
 
   it('needs neither dollar cap; a run cap stated on seat is still held to its ceiling', () => {
-    const runCap = (n: number): Edit => (d) => {
-      d.factory.spec.runners.default.limits = { maxTurns: 60, timeoutMinutes: 45, maxBudgetUsd: n };
-    };
+    const runCap =
+      (n: number): Edit =>
+      (d) => {
+        d.factory.spec.runners.default.limits = { maxTurns: 60, timeoutMinutes: 45, maxBudgetUsd: n };
+      };
     expect(rules(runCap(5))).toEqual([]);
     expect(run(runCap(5)).config?.runner.limits).toEqual({ maxBudgetUsd: 5 });
     const capped = then(runCap(5), (d) => {

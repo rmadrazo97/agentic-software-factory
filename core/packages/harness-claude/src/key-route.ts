@@ -105,7 +105,8 @@ function baseUrlOk(value: string): boolean {
  */
 export function routeEnvRefusals(route: unknown, env: unknown): Refusal[] {
   if (typeof route !== 'string' || !isKeyRoute(route)) return [refusal('not a key route')];
-  if (env === null || typeof env !== 'object' || Array.isArray(env)) return [refusal('the route environment is not a map')];
+  if (env === null || typeof env !== 'object' || Array.isArray(env))
+    return [refusal('the route environment is not a map')];
   const want = KEY_ROUTE_ENV_KEYS[route];
   const have = env as Record<string, unknown>;
   const out: Refusal[] = [];

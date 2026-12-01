@@ -150,7 +150,7 @@ export class MemoryBudgetStore implements BudgetStore {
 
   async setBudgetHold(runId: string, h: { held: boolean; startClass: StartClass }): Promise<void> {
     const r = this.runs.get(runId);
-    if (!r || r.state !== 'queued') throw new StoreConflictError('state', 'not queued');
+    if (r?.state !== 'queued') throw new StoreConflictError('state', 'not queued');
     if (h.held) {
       r.budgetQueuedAt ??= this.now();
       r.startClass = h.startClass;

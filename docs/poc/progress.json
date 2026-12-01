@@ -91,7 +91,8 @@
       "id": "V7-5",
       "name": "Budget",
       "wave": "B",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 102
     },
     {
       "id": "V7-6",

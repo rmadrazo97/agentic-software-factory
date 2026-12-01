@@ -5,13 +5,7 @@
 // an empty `--tools` allow-list and `factory` MCP tool IDs only; the plan is otherwise the same.
 // v0.7 (3.5): `ClaudeLaunchInput.route` is a key-route launch in the run's microVM (host `sandbox`,
 // built-in tools): the route's exact environment, the proxy, and the MCP door through the proxy.
-import {
-  HARNESS_DIR_FROM_CWD,
-  type KeyRouteName,
-  type LaunchInput,
-  type LaunchPlan,
-  proxyEnvFor,
-} from '@asf/seams';
+import { HARNESS_DIR_FROM_CWD, type KeyRouteName, type LaunchInput, type LaunchPlan, proxyEnvFor } from '@asf/seams';
 import {
   CLAUDE_PERMISSION_PROMPTS,
   CLAUDE_STEP_TOOLS,
@@ -210,8 +204,7 @@ export function buildLaunchPlan(opts: ResolvedOptions, i: ClaudeLaunchInput): La
   if (typeof i.kitText !== 'string' || typeof i.stdinText !== 'string') {
     throw new HarnessLaunchError('bad-text', 'kit text and stdin text must be strings');
   }
-  const { env, urlOk } =
-    i.route === undefined ? { env: { ...opts.env }, urlOk: loopbackUrlOk } : keyRoute(opts, i);
+  const { env, urlOk } = i.route === undefined ? { env: { ...opts.env }, urlOk: loopbackUrlOk } : keyRoute(opts, i);
   return {
     argv,
     env,

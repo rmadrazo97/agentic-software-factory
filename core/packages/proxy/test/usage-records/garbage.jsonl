@@ -1,0 +1,11 @@
+not json
+[1,2,3]
+"a string"
+null
+{}
+{"seq":0,"status":200,"model":"model-1","input":100,"output":50,"cacheRead":0,"cacheWrite":0,"complete":true}
+{"seq":-1,"status":200,"model":"model-1","input":100,"output":50,"cacheRead":0,"cacheWrite":0,"complete":true}
+{"seq":"1","status":200,"model":"model-1","input":100,"output":50,"cacheRead":0,"cacheWrite":0,"complete":true}
+{"seq":1.5,"status":200,"model":"model-1","input":100,"output":50,"cacheRead":0,"cacheWrite":0,"complete":true}
+{"status":200,"model":"model-1","input":100,"output":50,"cacheRead":0,"cacheWrite":0,"complete":true}
+{"seq":1,"status":200,"model":"model-1","input":100,
