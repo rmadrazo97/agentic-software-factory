@@ -92,8 +92,9 @@ describe('the v0.8 log events are strict', () => {
     expect(ok('item.gated', { reason: 'bot', login: 'x' })).toBe(false);
     expect(ok('owner.absent', { reason: 'inactive' })).toBe(true);
     expect(ok('owner.returned', {})).toBe(true);
-    expect(ok('install.restore_checked', { ok: true, tables: 14, mismatched: 0 })).toBe(true);
-    expect(ok('install.restore_checked', { ok: true, tables: 14, mismatched: 1 })).toBe(false);
+    const checked = { ok: true, dump: 'asf-20261201T023000Z.dump.age', tables: 14, mismatched: 0, failure: null };
+    expect(ok('install.restore_checked', checked)).toBe(true);
+    expect(ok('install.restore_checked', { ...checked, mismatched: 1 })).toBe(false);
     expect(ok('page.sent', { kind: 'tamper.signal', destination: 'client', ok: false })).toBe(true);
     expect(() =>
       parseLogEntry({
@@ -204,13 +205,14 @@ describe('deploy fields (3.1, inv-82, inv-84)', () => {
     const d = {
       adapter: 's3',
       bucket: 'acme-asf-dumps',
-      prefix: 'asf/',
+      prefix: 'asf',
       region: 'eu-west-1',
-      recipient: `age1${'q'.repeat(58)}`,
+      recipients: [`age1${'q'.repeat(58)}`],
+      at: '02:30',
     };
     expect(DeployDumpSchema.safeParse(d).success).toBe(true);
     expect(DeployDumpSchema.safeParse({ ...d, identity: 'AGE-SECRET-KEY-1X' }).success).toBe(false);
-    expect(DeployDumpSchema.safeParse({ ...d, recipient: 'AGE-SECRET-KEY-1QQQ' }).success).toBe(false);
+    expect(DeployDumpSchema.safeParse({ ...d, recipients: ['AGE-SECRET-KEY-1QQQ'] }).success).toBe(false);
   });
   it('pages go to two https webhooks; the tracker has a prefix and a label', () => {
     expect(
