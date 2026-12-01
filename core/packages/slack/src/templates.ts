@@ -409,22 +409,21 @@ export function sessionLane(l: SessionLaneCount): string {
  * Parked questions (plan-v0.3 §3.7): the key, the count and the commands. Never the question
  * text: the person reads it with `factory status <key>` and may answer here or on the CLI.
  */
-function questionsLine(key: string, count: number): string {
+function questionsLine(key: string, count: number, expiresAt: string | null = null): string {
+  const expires = expiresAt === null ? '' : day(expiresAt);
+  const example = [`answer ${key} 1 "<text>"`, count > 1 ? '2 --recommended' : '', count > 2 ? '…' : '']
+    .filter((p) => p !== '')
+    .join(' ');
   return join([
     `${plural(count, 'question')} parked`,
-    `read on the CLI: ${code(`factory status ${key}`)}`,
-    `answer: ${code(`answer ${key} 1 "<text>" 2 --recommended`)}`,
+    expires ? `expires ${expires}` : '',
+    `read them on the CLI: ${code(`factory status ${key}`)}`,
+    `answer here: ${code(example)}`,
   ]);
 }
 
 function questionRow(r: QuestionRow): string {
-  const expires = day(r.expiresAt);
-  return join([
-    `${r.key} ${plural(r.count, 'question')} parked`,
-    expires ? `expires ${expires}` : '',
-    `read on the CLI: ${code(`factory status ${r.key}`)}`,
-    `answer: ${code(`answer ${r.key} 1 "<text>" 2 --recommended`)}`,
-  ]);
+  return `${r.key} ${questionsLine(r.key, r.count, r.expiresAt)}`;
 }
 
 export function needsYouRow(r: NeedsYouRow): string {
