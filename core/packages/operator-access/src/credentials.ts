@@ -3,7 +3,7 @@
 // long-lived secret is refused outright: we keep no token on a laptop (operator model, §11).
 
 import { ok, type Result, refuse } from './result.js';
-import type { ClientRecord } from './types.js';
+import { type ClientRecord, OS_LOGIN_USER } from './types.js';
 
 export type CredentialKind = 'aws-principal' | 'ssh-key';
 
@@ -125,6 +125,9 @@ export function validateRegistry(clients: readonly ClientRecord[]): Result<Crede
     if (instances.has(`${c.accountId}/${c.instanceId}`)) return refuse('registry-conflict', 'duplicate host');
     instances.add(`${c.accountId}/${c.instanceId}`);
     if (!REGION.test(c.region)) return refuse('registry-conflict', 'bad region');
+    if (!OS_LOGIN_USER.test(c.loginUser) || c.loginUser === 'root') {
+      return refuse('registry-conflict', 'bad host login user');
+    }
     if (c.contacts.length === 0) return refuse('registry-conflict', 'a client needs a named contact');
     for (const p of c.contacts) {
       if (!OPAQUE_ID.test(p)) return refuse('registry-conflict', 'bad contact id');

@@ -5,11 +5,13 @@
 //
 // The mechanism (spike OP-1 confirms or replaces it):
 // - Two roles per client account, `asf/asf-operator-read` and `asf/asf-operator-write`. At rest
-//   their trust policy denies everyone (`renderAwsRoleSetup`): no standing access.
+//   their trust policy denies everyone (`renderAwsRoleSetup`): no standing access. Decision 62:
+//   read and write differ by role (and write's approval), never by OS user; there is no OS user of ours.
 // - A grant writes a trust policy that admits only this client's principal of ours, with MFA, with
 //   the grant ID as session name, the operator's opaque ID as source identity and the work item as
 //   a session tag, between the grant's start and end; and an inline policy that allows only pushing
-//   a one-minute SSH key (EC2 Instance Connect) to this one host as the scope's OS user.
+//   a one-minute SSH key (EC2 Instance Connect) to this one host for the host's own login user
+//   (`ClientRecord.loginUser`, the cloud image's; the install adds none).
 // - Expiry holds without cleanup: the inline policy denies every action outside the window and
 //   once the MFA sign-in is older than the grant, so even a session issued inside the window dies
 //   with it. The hook-bypassing paths (SSM, serial console, user data) and IAM, STS, CloudTrail are
@@ -17,7 +19,7 @@
 
 import { GRANT_MAX_MINUTES, GRANT_MIN_MINUTES, type Grant, requireActive } from './grant.js';
 import { ok, type Result, refuse } from './result.js';
-import { type ClientRecord, type GrantScope, OPERATOR_OS_USERS } from './types.js';
+import { type ClientRecord, type GrantScope, OS_LOGIN_USER } from './types.js';
 
 export const ROLE_PATH = '/asf/';
 export const INLINE_POLICY_NAME = 'asf-grant';
@@ -100,6 +102,7 @@ export interface AwsGrantDocuments {
     SourceIdentity: string;
     Tags: { Key: string; Value: string }[];
   };
+  /** The host's own login user the key is pushed for (decision 62: no OS user of ours). */
   osUser: string;
   startsAt: string;
   endsAt: string;
@@ -175,7 +178,10 @@ export function renderAwsGrant(
   const start = iso(grant.startsAt as Date);
   const end = iso(grant.endsAt as Date);
   const maxMfaAge = String(r.minutes * 60);
-  const osUser = OPERATOR_OS_USERS[r.scope];
+  if (!OS_LOGIN_USER.test(client.loginUser) || client.loginUser === 'root') {
+    return refuse('document-unsafe', 'the host login user is not a plain login user');
+  }
+  const osUser = client.loginUser;
   const name = roleName(r.scope);
   const arn = roleArn(client, r.scope);
 
@@ -345,7 +351,7 @@ export function auditAwsGrant(
       }
     }
   }
-  if (docs.osUser !== OPERATOR_OS_USERS[r.scope]) p.push('os user does not match scope');
+  if (docs.osUser !== client.loginUser || docs.osUser === 'root') p.push("os user is not the host's login user");
   const denyAll = (key: string, cond: string, value: string | null) =>
     perm.some(
       (s) =>

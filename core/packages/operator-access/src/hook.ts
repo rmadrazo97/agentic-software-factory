@@ -6,7 +6,10 @@
 //
 // Fixed fields, single spaces, printable ASCII, at most 256 bytes. The parser is the gate: anything
 // else is `unreadable`, and still recorded. The hook can be silenced by root, so the cloud audit
-// log stays the record that counts; this is the digest's view.
+// log stays the record that counts; this is the digest's view. Decision 62: there is no OS user of
+// ours, and a pass logs in as the host's own login user, as the client's people do; the hook logs
+// every session alike. Whether a session was ours is the cloud audit log's to say (the grant's role
+// and session name); `sessionGrants` lines the sessions up with the grant windows for that check.
 
 import {
   type AccessAccount,
@@ -18,7 +21,7 @@ import {
 } from '@asf/api';
 import { type Grant, grantStatus } from './grant.js';
 import { ok, type Result, refuse } from './result.js';
-import { OPERATOR_OS_USERS } from './types.js';
+import type { GrantScope } from './types.js';
 
 export const HOOK_LINE_MAX_BYTES = 256;
 /** The hook and the service read one host clock; a line further off than this is replayed or forged. */
@@ -72,10 +75,9 @@ export function parseHookLine(raw: string | Uint8Array): Result<HookRecord> {
   return ok({ kind, at: when, osUser, service, session: Number(session) });
 }
 
+/** The OS account as a class, never its name: `root`, or `other` (every other login). */
 export function userClass(osUser: string): AccessAccount {
-  if (osUser === OPERATOR_OS_USERS.read) return 'operator-read';
-  if (osUser === OPERATOR_OS_USERS.write) return 'operator-write';
-  return 'other';
+  return osUser === 'root' ? 'root' : 'other';
 }
 
 function serviceName(service: string): HookService {
@@ -154,35 +156,43 @@ export function pairSessions(events: readonly OperatorAccessData[]): OperatorSes
   return rows;
 }
 
-export interface SessionAnomaly {
+/** One host session open (or unreadable report) beside the client's grants active at that time. */
+export interface SessionGrantRow {
   at: string;
+  /** Null for an unreadable report. */
   account: AccessAccount | null;
-  reason: 'no-active-grant' | 'unreadable';
+  unreadable: boolean;
+  /**
+   * The client's grants active when the session opened: the grant ID is the cloud role's session
+   * name and the scope its role (`asf-operator-read` / `-write`). Empty: no pass was open, so the
+   * session was not ours, or the audit log shows one that should not exist.
+   */
+  grants: { id: string; scope: GrantScope }[];
 }
 
 /**
- * Cross-checks the host's session events against the client's grants: an operator session that
- * opens with no active grant of its scope on this client is an anomaly, as is an unreadable line.
- * The client's own sessions (`other`) are not ours to judge. For the digest and the 90-day drill.
+ * Lines up the host's session opens with the client's grant windows, for the digest's cross-check
+ * against the cloud audit log and the 90-day drill. It judges nothing: the hook cannot tell our
+ * session from the client's (decision 62), so a session inside a window is matched in the audit log
+ * by the grant's role session, and an unreadable report is always listed.
  */
-export function sessionsOutsideGrants(
+export function sessionGrants(
   events: readonly OperatorAccessData[],
   grants: readonly Grant[],
   clientId: string,
-): SessionAnomaly[] {
-  const out: SessionAnomaly[] = [];
+): SessionGrantRow[] {
+  const out: SessionGrantRow[] = [];
   for (const e of events) {
     if (e.kind === 'unreadable') {
-      out.push({ at: e.at, account: null, reason: 'unreadable' });
+      out.push({ at: e.at, account: null, unreadable: true, grants: [] });
       continue;
     }
-    if (e.kind !== 'open' || e.account === 'other') continue;
-    const scope = e.account === 'operator-write' ? 'write' : 'read';
+    if (e.kind !== 'open') continue;
     const at = new Date(e.at);
-    const covered = grants.some(
-      (g) => g.request.clientId === clientId && g.request.scope === scope && grantStatus(g, at) === 'active',
-    );
-    if (!covered) out.push({ at: e.at, account: e.account, reason: 'no-active-grant' });
+    const active = grants
+      .filter((g) => g.request.clientId === clientId && grantStatus(g, at) === 'active')
+      .map((g) => ({ id: g.request.id, scope: g.request.scope }));
+    out.push({ at: e.at, account: e.account, unreadable: false, grants: active });
   }
   return out;
 }

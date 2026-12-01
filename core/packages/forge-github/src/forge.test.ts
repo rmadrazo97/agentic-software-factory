@@ -310,6 +310,8 @@ describe('branchRules and probeRefCreate against the shipped rulesets', () => {
       codeOwnerReview: true,
       appCanBypass: false,
       requiredChecks: [],
+      blocksForcePush: true,
+      blocksDeletion: true,
     });
   });
 
@@ -351,6 +353,8 @@ describe('branchRules and probeRefCreate against the shipped rulesets', () => {
       codeOwnerReview: true,
       appCanBypass: false,
       requiredChecks: ['build', 'code-health', 'diff-coverage'],
+      blocksForcePush: true,
+      blocksDeletion: true,
     });
     // Ruleset 1 is the default branch's only: a factory branch requires none.
     await expect(e.forge.branchRules(e.repo, 'factory/ASF-1-x')).resolves.toMatchObject({ requiredChecks: [] });
@@ -370,6 +374,8 @@ describe('branchRules and probeRefCreate against the shipped rulesets', () => {
       codeOwnerReview: true,
       appCanBypass: false,
       requiredChecks: null,
+      blocksForcePush: true,
+      blocksDeletion: true,
     });
     // A ruleset whose bypass view is unreadable still names its checks (they come with the rules).
     e.emu.setRulesets(e.repo, withRequiredChecks(loadShippedRulesets(), ['code-health']));
@@ -394,7 +400,49 @@ describe('branchRules and probeRefCreate against the shipped rulesets', () => {
       codeOwnerReview: false,
       appCanBypass: false,
       requiredChecks: [],
+      blocksForcePush: false,
+      blocksDeletion: false,
     });
+  });
+
+  it('decision 75: a review-optional ruleset (no pull-request rule) still reports both blocks', async () => {
+    const relaxed = loadShippedRulesets().map((r) =>
+      r.id === 1 ? { ...r, rules: r.rules.filter((x) => x.type !== 'pull_request') } : r,
+    );
+    const e = await setup({ rulesets: relaxed });
+    await expect(e.forge.branchRules(e.repo, 'main')).resolves.toMatchObject({
+      requiresPR: false,
+      blocksForcePush: true,
+      blocksDeletion: true,
+    });
+    // Both answered by the rulesets: classic protection is not read.
+    expect(e.emu.calls.some((c) => /^\/repos\/[^/]+\/[^/]+\/branches\//.test(c.path))).toBe(false);
+  });
+
+  it('decision 75: classic branch protection is read only for a block the rulesets lack', async () => {
+    const onlyDeletion = loadShippedRulesets().map((r) =>
+      r.id === 1 ? { ...r, rules: r.rules.filter((x) => x.type !== 'non_fast_forward') } : r,
+    );
+    const e = await setup({ rulesets: onlyDeletion });
+    // Not protected: nothing more blocks.
+    await expect(e.forge.branchRules(e.repo, 'main')).resolves.toMatchObject({
+      blocksForcePush: false,
+      blocksDeletion: true,
+    });
+    // Protected, but the App holds no Administration read: the forge does not say (fail closed).
+    e.emu.setClassicProtection(e.repo, 'main', { allowForcePushes: false, allowDeletions: false });
+    await expect(e.forge.branchRules(e.repo, 'main')).resolves.toMatchObject({
+      blocksForcePush: null,
+      blocksDeletion: true,
+    });
+    expect(e.emu.permissionRefusals).toEqual(['GET branch protection administration']);
+    // A branch that does not exist has no classic protection; any other failure throws.
+    await expect(e.forge.branchRules(e.repo, 'factory/ASF-1-x')).resolves.toMatchObject({
+      blocksForcePush: false,
+      blocksDeletion: false,
+    });
+    e.emu.fail({ method: 'GET', path: /\/branches\/main$/, status: 500 });
+    await expect(e.forge.branchRules(e.repo, 'main')).rejects.toBeInstanceOf(ForgeError);
   });
 
   it('the probe is refused by ruleset 2 and leaves no ref', async () => {

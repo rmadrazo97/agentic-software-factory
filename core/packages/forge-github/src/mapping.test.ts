@@ -2,12 +2,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   checkRunStatus,
+  classicBlocks,
   commitStatusState,
   mapBranchRules,
   mapPull,
   mapReview,
   mergeChecks,
   requiredChecksOf,
+  withClassicBlocks,
 } from './mapping.js';
 import { isFactoryBranch, isSha, isTreePath, isValidBranchName } from './names.js';
 
@@ -236,6 +238,8 @@ describe('required status checks (v0.5 §5)', () => {
       codeOwnerReview: false,
       appCanBypass: false,
       requiredChecks: ['code-health', 'diff-coverage'],
+      blocksForcePush: false,
+      blocksDeletion: false,
     });
   });
 

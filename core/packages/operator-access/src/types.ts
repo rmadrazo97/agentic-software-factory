@@ -24,13 +24,21 @@ export interface ClientRecord {
   principalArn: string;
   /** The client's named contacts: approvers of a write grant at a solo firm. */
   contacts: readonly string[];
+  /**
+   * The host's own login user (the cloud image's, e.g. `ubuntu`), the one a pass pushes its
+   * one-minute key for. Decision 62: not a user of ours, never `root`; the same for both scopes.
+   */
+  loginUser: string;
 }
 
 export type GrantScope = 'read' | 'write';
 export const GRANT_SCOPES = ['read', 'write'] as const satisfies readonly GrantScope[];
 
 /**
- * *(ours)* The host OS users a grant may push a key for: `asf-read` has no sudo, `asf-ops` has.
- * The session hook maps them to the event's `user` class; any other user is `other`.
+ * Decision 62: operator access is the cloud-managed 30-minute pass only. Read and write are two
+ * cloud roles (`asf-operator-read`, `asf-operator-write`; write needs a client contact's approval at
+ * a solo firm), never two OS users: the install adds no user or key of ours, and the pass logs in as
+ * the host's own login user (`ClientRecord.loginUser`). The session hook logs every session; the
+ * cloud audit log names the role.
  */
-export const OPERATOR_OS_USERS = { read: 'asf-read', write: 'asf-ops' } as const satisfies Record<GrantScope, string>;
+export const OS_LOGIN_USER = /^[a-z_][a-z0-9_-]{0,31}$/;

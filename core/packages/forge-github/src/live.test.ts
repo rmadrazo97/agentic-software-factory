@@ -72,6 +72,8 @@ if (!live) {
         codeOwnerReview: true,
         appCanBypass: false,
         requiredChecks: [],
+        blocksForcePush: true,
+        blocksDeletion: true,
       },
       arrangeReview: async (n, r) => {
         const event =

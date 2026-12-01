@@ -19,6 +19,8 @@ forgeContract('GitHubForge on nock fixtures', async () => {
       codeOwnerReview: true,
       appCanBypass: false,
       requiredChecks: [],
+      blocksForcePush: true,
+      blocksDeletion: true,
     },
     arrangeReview: async (n, r) => {
       const state =

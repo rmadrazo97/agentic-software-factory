@@ -61,10 +61,11 @@ export type HookService = (typeof HOOK_SERVICES)[number];
 /**
  * The OS account, as a class (`account`; ahead-v08-operator's `user`, renamed: no digest key may
  * read as a person, inv-31): never a login name, so no person's name reaches the run log (3.5, opaque
- * IDs). `operator-read` is `asf-read`, `operator-write` is `asf-ops`; anything else, including the
- * client's own owner login, is `other`.
+ * IDs). `root`, or `other` for every other login. Decision 62: there is no OS user of ours (a pass
+ * logs in as the host's own login user, as the client's people do), so no class says "ours"; the
+ * grant's read or write is its cloud role, which the cloud audit log records.
  */
-export const ACCESS_ACCOUNTS = ['operator-read', 'operator-write', 'other'] as const;
+export const ACCESS_ACCOUNTS = ['root', 'other'] as const;
 export type AccessAccount = (typeof ACCESS_ACCOUNTS)[number];
 
 /** Linux `pid_max` ceiling (2^22). */
