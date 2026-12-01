@@ -398,13 +398,17 @@ describe.skipIf(!baseUrl)('observation queries', () => {
         actor: 'service',
       });
       const live = await queuedRun(s);
+      await s.moveRun(live.run.id, { from: 'queued', to: 'running', actor: 'service', item: { from: 'queued', to: 'running' } });
       const liveBrief = await s.getAcceptedBrief(live.item.id);
+      // Review m3: a run still queued does not hold its brief (it may wait without bound).
+      const waiting = await queuedRun(s);
+      const queuedBrief = await s.getAcceptedBrief(waiting.item.id);
       // A call site that asked for more than 30 days (the backstop needs no caller to be right).
       const stray = await s.putText('report', 'a report', new Date(now.getTime() + 90 * DAY));
       const young = await s.putText('report', 'a young report', new Date(now.getTime() + 90 * DAY));
       for (const id of [idle.requestTextId ?? '', stray]) await backdate('run_text', id, 31);
       await backdate('run_text', young, 29);
-      for (const id of [draft.id, liveBrief?.id ?? '']) await backdate('briefs', id, 31);
+      for (const id of [draft.id, liveBrief?.id ?? '', queuedBrief?.id ?? '']) await backdate('briefs', id, 31);
 
       const logBefore = [
         ...(await s.listLog({ workItemId: idle.id })),
@@ -416,13 +420,20 @@ describe.skipIf(!baseUrl)('observation queries', () => {
       expect((await s.getWorkItem(idle.id))?.requestTextId).toBeNull();
 
       const olderThan = new Date(now.getTime() - 30 * DAY);
-      expect(await s.redactBriefs({ olderThan })).toBe(1);
+      expect(await s.redactBriefs({ olderThan })).toBe(2);
+      expect(await s.getBrief(queuedBrief?.id ?? '')).toMatchObject({ body: {}, sha256: queuedBrief?.sha256 });
       const redacted = await s.getBrief(draft.id);
       expect(redacted).toMatchObject({ body: {}, sha256: draft.sha256, version: draft.version, status: 'draft' });
       expect(redacted?.redactedAt).toBeInstanceOf(Date);
       // The live run's brief waits until the run ends (§13 call 3); then the next sweep takes it.
       expect((await s.getBrief(liveBrief?.id ?? ''))?.body).toEqual(liveBrief?.body);
-      await s.moveRun(live.run.id, { from: 'queued', to: 'cancelled', reason: 'killed', actor: 'service' });
+      await s.moveRun(live.run.id, {
+        from: 'running',
+        to: 'cancelled',
+        reason: 'killed',
+        actor: 'service',
+        item: { from: 'running', to: 'cancelled' },
+      });
       expect(await s.redactBriefs({ olderThan })).toBe(1);
       const ended = await s.getBrief(liveBrief?.id ?? '');
       expect(ended).toMatchObject({ body: {}, sha256: liveBrief?.sha256, acceptedBy: OWNER });
@@ -435,6 +446,21 @@ describe.skipIf(!baseUrl)('observation queries', () => {
         ...(await s.listLog({ workItemId: live.item.id })),
       ];
       expect(logAfter.slice(0, logBefore.length)).toEqual(logBefore);
+    });
+
+    it('review m3: the database clock is a backstop when the service clock runs behind', async () => {
+      const item = await createItem(s);
+      const draft = await s.insertDraftBrief({
+        workItemId: item.id,
+        body: BRIEF,
+        sha256: briefSha256(BRIEF),
+        expiresAt: new Date(Date.now() + 14 * DAY),
+        actor: 'service',
+      });
+      await backdate('briefs', draft.id, 31);
+      // A service clock a year behind asks for nothing; the database's own clock still redacts.
+      expect(await s.redactBriefs({ olderThan: new Date(Date.now() - 400 * DAY) })).toBeGreaterThanOrEqual(1);
+      expect(await s.getBrief(draft.id)).toMatchObject({ body: {} });
     });
 
     it('a brief younger than the cut-off keeps its body', async () => {
@@ -564,4 +590,64 @@ describe.skipIf(!baseUrl)('observation queries', () => {
       }
     });
   });
+});
+
+// v0.4 review M1: refusals are counted in SQL, so a flooded log is one row per check to the service.
+describe.skipIf(!baseUrl)('digestRefusals (review M1)', () => {
+  let db: TestDb;
+  let s: Store;
+
+  beforeAll(async () => {
+    db = await freshDatabase('obsref');
+    s = await db.store();
+  }, 60_000);
+
+  afterAll(async () => {
+    await db?.drop();
+  });
+
+  it('counts each check in SQL, door.auth by its count, ok never, only inside [from, to)', async () => {
+    const FLOOD = 60_000;
+    await withAdmin(db.url, async (c) => {
+      // A flood past `DIGEST_ROWS_MAX`, written the way the coalescer never would (one row each).
+      await c.query(
+        `INSERT INTO run_log (at, event, decision, actor, data)
+         SELECT now() - interval '1 hour', 'door.auth', 'refused', 'service', '{"door":"mcp","outcome":"bad-origin"}'::jsonb
+           FROM generate_series(1, $1)`,
+        [FLOOD],
+      );
+      await c.query(
+        `INSERT INTO run_log (at, event, decision, actor, data) VALUES
+           (now() - interval '1 hour', 'door.auth', 'refused', 'service', '{"door":"mcp","outcome":"no-token","count":12345}'),
+           (now() - interval '1 hour', 'door.auth', 'info', 'service', '{"door":"mcp","outcome":"ok"}'),
+           (now() - interval '1 hour', 'brief.refused', 'refused', 'service', '{"check":"expired"}'),
+           (now() - interval '1 hour', 'publish.refused', 'refused', 'service', '{"check":"hidden-text","paths":1}'),
+           (now() - interval '1 hour', 'publish.refused', 'refused', 'service', '{"check":"hidden-text","paths":2}'),
+           (now() - interval '1 hour', 'factory.resumed', 'ok', 'service', '{}'),
+           (now() - interval '9 days', 'brief.refused', 'refused', 'service', '{"check":"expired"}')`,
+      );
+    });
+    const now = Date.now();
+    const from = new Date(now - 2 * DAY);
+    const to = new Date(now + DAY);
+    expect(await s.digestRefusals({ from, to })).toEqual([
+      { check: 'door-auth', count: FLOOD + 12345 },
+      { check: 'hidden-text', count: 2 },
+      { check: 'expired', count: 1 },
+    ]);
+    expect(await s.digestRefusals({ from: new Date(now - 20 * DAY), to: new Date(now - 2 * DAY) })).toEqual([
+      { check: 'expired', count: 1 },
+    ]);
+    // The heartbeat read never sees the flood: it asks for its own events only.
+    expect(await s.digestRows({ from, to, events: ['factory.resumed'] })).toHaveLength(1);
+    // The planner can use the (event, at) index for both reads.
+    const plan = await withAdmin(db.url, async (c) => {
+      await c.query('ANALYZE run_log');
+      const r = await c.query<{ 'QUERY PLAN': string }>(
+        `EXPLAIN SELECT 1 FROM run_log WHERE at >= now() - interval '2 days' AND at < now() AND event = ANY('{brief.refused}'::text[])`,
+      );
+      return r.rows.map((x) => x['QUERY PLAN']).join('\n');
+    });
+    expect(plan).toMatch(/run_log_event_at/);
+  }, 60_000);
 });

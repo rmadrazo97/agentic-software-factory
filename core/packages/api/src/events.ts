@@ -145,6 +145,11 @@ export const DOOR_AUTH_OUTCOMES = [
   'unavailable',
 ] as const;
 export type DoorAuthOutcome = (typeof DOOR_AUTH_OUTCOMES)[number];
+/**
+ * v0.4 review M1: refused door authentications are written as at most one `door.auth` row per
+ * outcome per window (the first refusal of a quiet window at once, the rest summed into the next).
+ */
+export const DOOR_AUTH_WINDOW_MS = 60_000;
 const id = UuidSchema;
 
 /** Every event name and its `data` shape. Adding an event is a contracts change (wave-0 owner). */
@@ -363,9 +368,17 @@ export const LOG_EVENTS = {
   'program.spawn_refused': z.object({ check: z.enum(['no-specs', 'invalid-specs', 'hidden-text']) }).strict(),
   /**
    * A door's authentication outcome (invariant 27). Logged for refusals; never the token, its
-   * hash, the login or the user ID of a non-owner.
+   * hash, the login or the user ID of a non-owner. v0.4 review M1: refusals are coalesced per
+   * outcome, at most one row per `DOOR_AUTH_WINDOW_MS`, and `count` is how many refusals the row
+   * stands for (absent: one, as written before v0.4's fix round).
    */
-  'door.auth': z.object({ door: z.enum(DOOR_KINDS), outcome: z.enum(DOOR_AUTH_OUTCOMES) }).strict(),
+  'door.auth': z
+    .object({
+      door: z.enum(DOOR_KINDS),
+      outcome: z.enum(DOOR_AUTH_OUTCOMES),
+      count: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    })
+    .strict(),
   /**
    * The takeover marker (v0.2 review M1 kept under OAuth; request V3-7, coordinator note): the
    * owner's `factory start` passed its takeover check for this item and run (`work_item_id`,

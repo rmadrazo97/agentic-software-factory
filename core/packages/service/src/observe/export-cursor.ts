@@ -8,12 +8,15 @@
 // - Retryable failure (no response, a timeout, 401, 403, 404, 408, 429, 5xx, and any 3xx, which is
 //   never followed): nothing moves, and the next attempt backs off, doubling from the tick to 15
 //   minutes at most.
-// - Any other 4xx can never succeed: the batch is lost, the cursor moves, and the rows are
-//   counted, because the run log is the record.
+// - Any other 4xx can never succeed for that body. The tick first splits the batch (review m2,
+//   `export.ts`); only a single row the backend still refuses is lost: the cursor moves past it and
+//   it is counted, because the run log is the record.
 // - Spans rejected in a partial success are lost the same way, under status 200.
-// - `export.failed {rows, status}` is written when a streak starts and when its status changes,
-//   never per tick. A loss streak that keeps losing writes one more row when it ends, carrying the
-//   rows lost since its first row, so the rows of every loss row sum to everything lost.
+// - `export.failed {rows, status}`: a retry streak writes one row when it starts and when its
+//   status changes, never per tick. Every loss writes its own row in the tick that loses it, before
+//   the cursor moves (review m1: a count held in memory until a streak closed was lost with the
+//   process), so the loss rows sum to everything lost. A crash between that row and the cursor
+//   re-sends the batch: it can be counted twice, never missed.
 // - The cursor never moves backwards, and an empty batch (nothing after the cursor, or export
 //   off) moves it to the bound so it follows the log.
 import { ExportFailed, type ExportFailureStatus, type FlushResult } from '@asf/seams';
@@ -90,26 +93,9 @@ export interface TickResult {
   log: ExportFailedRow[];
 }
 
-/** Closes the current streak: a loss streak reports what it lost after its first row. */
-function closeStreak(streak: FailureStreak | null): ExportFailedRow[] {
-  if (streak === null || streak.class !== 'lost' || streak.total <= streak.reported) return [];
-  return [{ rows: streak.total - streak.reported, status: streak.status }];
-}
-
-/** Records a loss of `rows` under `status`, opening or extending a loss streak. */
-function lose(
-  state: ExportCursorState,
-  status: ExportFailureStatus,
-  rows: number,
-): { streak: FailureStreak; log: ExportFailedRow[] } {
-  const cur = state.streak;
-  if (cur !== null && cur.class === 'lost' && cur.status === status) {
-    return { streak: { ...cur, total: cur.total + rows }, log: [] };
-  }
-  return {
-    streak: { status, class: 'lost', reported: rows, total: rows },
-    log: [...closeStreak(cur), { rows, status }],
-  };
+/** Records a loss of `rows` under `status`: one `export.failed` row now, whatever came before. */
+function lose(status: ExportFailureStatus, rows: number): { streak: FailureStreak; log: ExportFailedRow[] } {
+  return { streak: { status, class: 'lost', reported: rows, total: rows }, log: [{ rows, status }] };
 }
 
 /** Applies one tick's outcome. Pure: `now` and the tick length are the only inputs besides state. */
@@ -129,14 +115,14 @@ export function applyTick(
     case 'sent': {
       const base = { cursor: advance(outcome.upTo), failures: 0, notBefore: t + tickMs };
       if (outcome.rejected > 0) {
-        const { streak, log } = lose(state, 200, outcome.rejected);
+        const { streak, log } = lose(200, outcome.rejected);
         return { state: { ...base, streak }, log };
       }
-      return { state: { ...base, streak: null }, log: closeStreak(state.streak) };
+      return { state: { ...base, streak: null }, log: [] };
     }
     case 'failed': {
       if (classifyFailure(outcome.status) === 'lost') {
-        const { streak, log } = lose(state, outcome.status, outcome.rows);
+        const { streak, log } = lose(outcome.status, outcome.rows);
         return { state: { cursor: advance(outcome.upTo), streak, failures: 0, notBefore: t + tickMs }, log };
       }
       const failures = state.failures + 1;
@@ -152,7 +138,7 @@ export function applyTick(
           failures,
           notBefore,
         },
-        log: [...closeStreak(cur), { rows: outcome.rows, status: outcome.status }],
+        log: [{ rows: outcome.rows, status: outcome.status }],
       };
     }
   }

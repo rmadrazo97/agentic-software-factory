@@ -47,3 +47,7 @@ END
 $$;
 GRANT DELETE ON run_log TO asf_service;
 CREATE INDEX run_log_at ON run_log (at);
+-- The digest reads by event and time (3.2): its heartbeat events, its refusal counts (summed in
+-- SQL) and the week's `digest.posted` claim. With this index a log flooded with other events
+-- costs those reads nothing (v0.4 review M1; added before v0.4 reached any database).
+CREATE INDEX run_log_event_at ON run_log (event, at);

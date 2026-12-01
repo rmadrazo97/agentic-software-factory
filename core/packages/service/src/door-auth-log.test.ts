@@ -1,0 +1,118 @@
+// v0.4 review M1: `door.auth` refusals are coalesced per outcome, at most one row per window. The
+// first refusal of a quiet window is written at once; the rest are summed into one row when the
+// next window opens; nothing is lost on a failed write or at stop; one insert is in flight at most.
+import type { LogEntryInput } from '@asf/api';
+import { describe, expect, it } from 'vitest';
+import type { ServiceLogger } from './context.js';
+import { createDoorAuthLog } from './door-auth-log.js';
+
+const quiet: ServiceLogger = { info() {}, warn() {}, error() {} };
+
+function fakeStore(o: { fail?: () => boolean; hold?: Promise<void> } = {}) {
+  const rows: { outcome: string; count: number }[] = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  return {
+    rows,
+    maxInFlight: () => maxInFlight,
+    store: {
+      async appendLog(e: LogEntryInput): Promise<number> {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        try {
+          await o.hold;
+          if (o.fail?.()) throw new Error('db down');
+          if (e.event !== 'door.auth') throw new Error('wrong event');
+          expect(e).toMatchObject({ decision: 'refused', actor: 'service', workItemId: null, runId: null });
+          rows.push({ outcome: e.data.outcome, count: e.data.count ?? 1 });
+          return rows.length;
+        } finally {
+          inFlight -= 1;
+        }
+      },
+    },
+  };
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const total = (rows: { count: number }[]) => rows.reduce((n, r) => n + r.count, 0);
+
+describe('door.auth coalescing (review M1)', () => {
+  it('writes the first refusal per outcome at once and the rest of the window as one counted row', async () => {
+    const f = fakeStore();
+    const d = createDoorAuthLog(f.store, quiet, { timer: false });
+    for (let i = 0; i < 1000; i += 1) d.record(i % 2 === 0 ? 'bad-origin' : 'no-token');
+    d.record('ok'); // operator log only
+    await settle();
+    expect(f.rows).toEqual([
+      { outcome: 'bad-origin', count: 1 },
+      { outcome: 'no-token', count: 1 },
+    ]);
+    await d.flush();
+    expect(f.rows).toHaveLength(4);
+    expect(f.rows.slice(2)).toEqual([
+      { outcome: 'bad-origin', count: 499 },
+      { outcome: 'no-token', count: 499 },
+    ]);
+    // The window that just opened was used by those rows: more refusals wait for the next one.
+    d.record('bad-origin');
+    await settle();
+    expect(f.rows).toHaveLength(4);
+    await d.flush();
+    expect(f.rows[4]).toEqual({ outcome: 'bad-origin', count: 1 });
+    // A quiet window: the next refusal is prompt again.
+    await d.flush();
+    d.record('bad-token');
+    await settle();
+    expect(f.rows[5]).toEqual({ outcome: 'bad-token', count: 1 });
+    await d.stop();
+    expect(total(f.rows)).toBe(1002);
+  });
+
+  it('a failed write keeps its count for the next window', async () => {
+    let down = true;
+    const f = fakeStore({ fail: () => down });
+    const errors: string[] = [];
+    const d = createDoorAuthLog(f.store, { ...quiet, error: (e) => errors.push(e) }, { timer: false });
+    d.record('not-owner');
+    d.record('not-owner');
+    await settle();
+    expect(f.rows).toEqual([]);
+    expect(errors).toEqual(['door.auth_log_failed']);
+    down = false;
+    await d.flush();
+    expect(f.rows).toEqual([{ outcome: 'not-owner', count: 2 }]);
+    await d.stop();
+  });
+
+  it('a hanging store holds one insert at most, and stop writes every count still held', async () => {
+    let release: () => void = () => undefined;
+    const hold = new Promise<void>((r) => {
+      release = r;
+    });
+    const f = fakeStore({ hold });
+    const d = createDoorAuthLog(f.store, quiet, { timer: false });
+    for (let i = 0; i < 10_000; i += 1) d.record(i % 3 === 0 ? 'bad-token' : 'bad-origin');
+    const flushing = d.flush();
+    await settle();
+    expect(f.maxInFlight()).toBe(1);
+    release();
+    await flushing;
+    await d.stop();
+    expect(f.maxInFlight()).toBe(1);
+    expect(total(f.rows)).toBe(10_000);
+    expect(f.rows.length).toBeLessThanOrEqual(4);
+  });
+
+  it('the window timer opens windows on its own', async () => {
+    const f = fakeStore();
+    const d = createDoorAuthLog(f.store, quiet, { windowMs: 20 });
+    for (let i = 0; i < 5; i += 1) d.record('unavailable');
+    for (let i = 0; i < 50 && f.rows.length < 2; i += 1) await new Promise((r) => setTimeout(r, 10));
+    expect(f.rows).toEqual([
+      { outcome: 'unavailable', count: 1 },
+      { outcome: 'unavailable', count: 4 },
+    ]);
+    await d.stop();
+  });
+});

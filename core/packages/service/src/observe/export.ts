@@ -7,11 +7,12 @@
 // error, a throwing adapter or a hanging endpoint costs at most this tick (invariant 32). With
 // export off it maps nothing and creates no `person_ids` row: the cursor follows the log.
 import { EXPORT_BATCH_MAX, type ExportBatch } from '@asf/api';
-import type { Environment, Telemetry } from '@asf/seams';
+import type { Environment, ExportFailureStatus, Telemetry } from '@asf/seams';
 import type { Exporter, ServiceContext } from '../context.js';
 import { runnerModelId } from '../run/limits.js';
 import {
   applyTick,
+  classifyFailure,
   EXPORT_TICK_MS,
   type ExportCursorState,
   flushOutcome,
@@ -22,6 +23,9 @@ import {
 import { type MapContext, mapRow, type SeamCall } from './export-map.js';
 
 export { EXPORT_TICK_MS } from './export-cursor.js';
+
+/** Review m2: sends per tick while a refused batch is being split (bisecting 500 rows takes about 20). */
+export const MAX_SENDS_PER_TICK = 32;
 
 export type ExporterContext = Pick<ServiceContext, 'config' | 'store' | 'telemetry' | 'clock' | 'factory' | 'log'>;
 
@@ -126,16 +130,32 @@ export function createExporter(ctx: ExporterContext, opts: ExporterOptions = {})
     }
   }
 
-  async function once(): Promise<{ sent: number; backlog: number }> {
-    const now = ctx.clock.now();
-    // Only a failure streak waits: a healthy tick runs whenever the timer fires.
-    if (state.failures > 0 && !isDue(state, now)) return { sent: 0, backlog };
-    const batch = await ctx.store.exportBatch({ limit });
+  /**
+   * Review m2: a batch the backend refuses for good (a 400 for one span it dislikes, a 413 for a
+   * body over its limit) is split in half and re-sent, not lost: the halves that pass move the
+   * cursor, and only a single row the backend still refuses is counted lost. After a 413 (the
+   * body's size) the smaller size holds for the rest of the tick, so it does not oscillate; after
+   * any other status (one row's fault) it doubles back once the cursor has moved. Each tick
+   * starts at double the last size.
+   */
+  let size = limit;
+  let splitBy: ExportFailureStatus | null = null;
+
+  /** One batch read, send and cursor move. `split`: the batch was refused for good and halved instead. */
+  async function attempt(now: Date): Promise<{ outcome: TickOutcome; rows: number; split: boolean }> {
+    const batch = await ctx.store.exportBatch({ limit: size });
     let outcome: TickOutcome;
     if (batch.kind === 'busy') outcome = { kind: 'skipped' };
     else {
       state = { ...state, cursor: batch.cursor };
       outcome = batch.rows.length === 0 || !exportOn() ? { kind: 'empty', upTo: batch.upTo } : await send(batch);
+    }
+    const rows = batch.kind === 'batch' ? batch.rows.length : 0;
+    if (outcome.kind === 'failed' && rows > 1 && classifyFailure(outcome.status) === 'lost') {
+      size = Math.max(1, Math.floor(rows / 2));
+      splitBy = outcome.status;
+      ctx.log.warn('export.split', { status: outcome.status, rows: size });
+      return { outcome, rows, split: true };
     }
     const r = applyTick(state, outcome, now, tickMs);
     // The rows first: if the cursor then fails to move, the batch is re-sent with the same IDs.
@@ -145,8 +165,31 @@ export function createExporter(ctx: ExporterContext, opts: ExporterOptions = {})
     }
     state = r.state;
     if (outcome.kind === 'failed' && r.log.length > 0) ctx.log.warn('export.failed', { status: outcome.status });
+    return { outcome, rows, split: false };
+  }
+
+  async function once(): Promise<{ sent: number; backlog: number }> {
+    const now = ctx.clock.now();
+    // Only a failure streak waits: a healthy tick runs whenever the timer fires.
+    if (state.failures > 0 && !isDue(state, now)) return { sent: 0, backlog };
+    // A split from an earlier tick grows back, one doubling per tick.
+    size = Math.min(limit, size * 2);
+    if (size === limit) splitBy = null;
+    let sent = 0;
+    for (let n = 0; n < MAX_SENDS_PER_TICK; n += 1) {
+      const before = size;
+      const a = await attempt(now);
+      if (a.split) continue;
+      if (a.outcome.kind === 'sent') sent += a.outcome.sent;
+      // While split, the rest of the backlog goes in this tick.
+      const lostRow = a.outcome.kind === 'failed' && classifyFailure(a.outcome.status) === 'lost';
+      const moved = a.outcome.kind === 'sent' || lostRow;
+      if (!(before < limit && moved && a.rows === before)) break;
+      // Past the one row at fault, full batches again; on the way to it, grow back by doubling.
+      if (splitBy !== 413) size = lostRow ? limit : Math.min(limit, size * 2);
+    }
     backlog = (await ctx.store.exportBacklog()).rows;
-    return { sent: outcome.kind === 'sent' ? outcome.sent : 0, backlog };
+    return { sent, backlog };
   }
 
   return {

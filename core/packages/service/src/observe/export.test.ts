@@ -316,11 +316,17 @@ const PER_ENTRY = {
     const { calls } = await exportRows([
       row('door.auth', { door: 'mcp', outcome: 'bad-token' }, { run: null, key: null, decision: 'refused', id: 1 }),
       row('door.auth', { door: 'mcp', outcome: 'ok' }, { run: null, key: null, id: 2 }),
+      // Review M1: a coalesced row carries how many refusals it stands for.
+      row('door.auth', { door: 'mcp', outcome: 'no-token', count: 4096 }, { run: null, key: null, decision: 'refused', id: 3 }),
     ]);
     expect(calls).toEqual([
       {
         kind: 'event',
         a: { event: 'gate.refused', decision: 'refused', extras: { gate: 'door-auth' }, at: AT, logId: 1 },
+      },
+      {
+        kind: 'event',
+        a: { event: 'gate.refused', decision: 'refused', extras: { gate: 'door-auth', count: 4096 }, at: AT, logId: 3 },
       },
     ]);
   },
@@ -514,13 +520,73 @@ describe('the tick: cursor and failures', () => {
     expect(s.telemetry.flushes).toBe(12);
   });
 
-  it('a permanent 4xx counts the batch lost and moves the cursor', async () => {
+  it('a permanent 4xx on a single row counts that row lost and moves the cursor', async () => {
     const s = setup();
-    s.store.rows = rowsOf(3);
+    s.store.rows = rowsOf(1);
     s.telemetry.failNextFlush(400);
     await s.exporter.tick();
-    expect(s.store.cursor).toBe(3);
-    expect(s.store.appended.map((e) => e.data)).toEqual([{ rows: 3, status: 400 }]);
+    expect(s.store.cursor).toBe(1);
+    expect(s.store.appended.map((e) => e.data)).toEqual([{ rows: 1, status: 400 }]);
+  });
+
+  /** The backend decides per flush from the log IDs it was sent; returns the IDs it accepted. */
+  function judged(s: ReturnType<typeof setup>, judge: (ids: number[]) => number | null): number[] {
+    const original = s.telemetry.flush.bind(s.telemetry);
+    const accepted: number[] = [];
+    let mark = 0;
+    s.telemetry.flush = async () => {
+      const ids = s.telemetry.calls.slice(mark).map((c) => (c.a as { logId?: number }).logId ?? 0);
+      mark = s.telemetry.calls.length;
+      const status = judge(ids);
+      if (status === null) accepted.push(...ids);
+      else s.telemetry.failNextFlush(status);
+      return original();
+    };
+    return accepted;
+  }
+
+  it('review m2: a 400 for one row splits the batch; only that row is lost, the rest are sent', async () => {
+    const s = setup();
+    s.store.rows = rowsOf(500);
+    const BAD = 333;
+    const accepted = judged(s, (ids) => (ids.includes(BAD) ? 400 : null));
+    await s.exporter.tick();
+    expect(s.store.cursor).toBe(500);
+    expect(s.store.appended.map((e) => e.data)).toEqual([{ rows: 1, status: 400 }]);
+    expect(accepted.sort((a, b) => a - b)).toEqual(Array.from({ length: 500 }, (_, i) => i + 1).filter((i) => i !== BAD));
+    expect(s.logged.filter((l) => l.event === 'export.split').length).toBeGreaterThan(0);
+    // The next tick is back to full batches.
+    s.store.rows.push(...Array.from({ length: 10 }, (_, i) => row('run.created', { trigger: 'request', briefId: ITEM }, { id: 501 + i })));
+    const before = s.telemetry.flushes;
+    await s.exporter.tick();
+    expect(s.telemetry.flushes - before).toBe(1);
+    expect(s.store.cursor).toBe(510);
+  });
+
+  it('review m2: a 413 halves the batch and keeps the smaller size for the tick; nothing is lost', async () => {
+    const s = setup();
+    s.store.rows = rowsOf(300);
+    const sizes: number[] = [];
+    const accepted = judged(s, (ids) => {
+      sizes.push(ids.length);
+      return ids.length > 100 ? 413 : null;
+    });
+    await s.exporter.tick();
+    expect(s.store.cursor).toBe(300);
+    expect(s.store.appended).toEqual([]);
+    expect(accepted).toHaveLength(300);
+    // 300 refused, 150 refused, then 75 at a time: no oscillation back to a refused size.
+    expect(sizes).toEqual([300, 150, 75, 75, 75, 75]);
+  });
+
+  it('review m2: a single row the backend refuses at any size is the only loss', async () => {
+    const s = setup();
+    s.store.rows = rowsOf(4);
+    const accepted = judged(s, (ids) => (ids.includes(2) ? 413 : null));
+    await s.exporter.tick();
+    expect(s.store.cursor).toBe(4);
+    expect(s.store.appended.map((e) => e.data)).toEqual([{ rows: 1, status: 413 }]);
+    expect(accepted.sort()).toEqual([1, 3, 4]);
   });
 
   it('spans rejected in a partial success are counted under status 200', async () => {

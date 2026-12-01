@@ -15,7 +15,7 @@
 // changes in the week the window is four weeks; under it there too, counts only.
 import {
   DIGEST_NEEDS_YOU_MAX,
-  type DIGEST_REFUSAL_CHECKS,
+  DIGEST_REFUSAL_CHECKS,
   DIGEST_SMALL_COUNT,
   type DigestView,
   DigestViewSchema,
@@ -38,7 +38,11 @@ export const MERGE_RATE_DAYS = 30;
 /** `limitFailures` is capped by its schema. */
 export const LIMIT_FAILURES_MAX = 50;
 
-/** The run-log events the digest reads; every other event is ignored. */
+/**
+ * The run-log events the digest reads as rows; every other event is ignored. Refusals are not
+ * among them (v0.4 review M1): anyone who reaches a door can cause one, so they are counted in
+ * SQL (`store.digestRefusals`) and never read as rows.
+ */
 export const DIGEST_EVENTS = [
   'item.transition',
   'brief.accepted',
@@ -47,13 +51,6 @@ export const DIGEST_EVENTS = [
   'publish.done',
   'merge.decision',
   'step.ended',
-  'request.refused',
-  'brief.refused',
-  'run.start_refused',
-  'publish.refused',
-  'handover.refused',
-  'pack.refused',
-  'door.auth',
 ] as const satisfies readonly LogEventName[];
 
 type Refusal = (typeof DIGEST_REFUSAL_CHECKS)[number];
@@ -119,6 +116,8 @@ export interface DigestInput {
   needsYou: { rows: readonly NeedsYouRow[]; total: number };
   /** Runs failed at a limit in the week, resolved to key, app and branch, oldest first. */
   limitFailures: DigestView['limitFailures'];
+  /** The week's refusals per check, as `store.digestRefusals` counted them. */
+  refusals: readonly { check: string; count: number }[];
   export: DigestView['export'];
 }
 
@@ -209,29 +208,19 @@ export function heartbeat(i: DigestInput): HeartbeatRow[] {
   return RING0_HEARTBEAT.flatMap((n) => byN.get(n) ?? []);
 }
 
-/** Refusals in the week, per check, most first (ties by check name). */
-export function refusalCounts(rows: readonly RunLogEntry[], start: Date, end: Date): DigestView['refusals'] {
+const KNOWN_REFUSALS: ReadonlySet<string> = new Set(DIGEST_REFUSAL_CHECKS);
+
+/**
+ * Refusals in the week, per check, most first (ties by check name), from the store's SQL counts
+ * (review M1). A check the view does not know, or a count that is not a positive integer, is
+ * dropped: the view is strict and fails closed.
+ */
+export function refusalCounts(counted: readonly { check: string; count: number }[]): DigestView['refusals'] {
   const counts = new Map<Refusal, number>();
-  const add = (c: Refusal): void => {
-    counts.set(c, (counts.get(c) ?? 0) + 1);
-  };
-  for (const r of rows) {
-    if (r.at < start || r.at >= end) continue;
-    switch (r.event) {
-      case 'request.refused':
-      case 'brief.refused':
-      case 'run.start_refused':
-      case 'publish.refused':
-      case 'handover.refused':
-      case 'pack.refused':
-        add(r.data.check);
-        break;
-      case 'door.auth':
-        if (r.data.outcome !== 'ok') add('door-auth');
-        break;
-      default:
-        break;
-    }
+  for (const { check, count } of counted) {
+    if (!KNOWN_REFUSALS.has(check) || !Number.isSafeInteger(count) || count <= 0) continue;
+    const c = check as Refusal;
+    counts.set(c, (counts.get(c) ?? 0) + count);
   }
   return [...counts]
     .map(([check, count]) => ({ check, count }))
@@ -251,7 +240,7 @@ export function limitFailedRuns(rows: readonly RunLogEntry[], start: Date, end: 
 
 /** The whole view, checked against the strict schema (a field out of shape fails closed). */
 export function buildDigest(i: DigestInput): DigestView {
-  const { start, end } = weekBounds(i.week);
+  weekBounds(i.week); // throws on a week `isoWeekRange` refuses
   const { from: _from, ...window } = i.window;
   const shown = i.needsYou.rows.slice(0, DIGEST_NEEDS_YOU_MAX);
   return DigestViewSchema.parse({
@@ -260,7 +249,7 @@ export function buildDigest(i: DigestInput): DigestView {
     needsYou: shown,
     needsYouMore: Math.max(0, i.needsYou.total - shown.length),
     limitFailures: i.limitFailures.slice(0, LIMIT_FAILURES_MAX),
-    refusals: refusalCounts(i.rows, start, end),
+    refusals: refusalCounts(i.refusals),
     // Changes merged without verified evidence: no evidence re-runs before v0.5, so always 0.
     unverified: 0,
     export: i.export,

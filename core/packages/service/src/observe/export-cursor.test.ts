@@ -133,19 +133,24 @@ describe('applyTick', () => {
     expect(r.state.notBefore).toBe(later(EXPORT_TICK_MS).getTime());
   });
 
-  it('a long loss streak writes two rows whose counts sum to every lost row', () => {
-    const { state, log } = drive([
-      { kind: 'failed', upTo: 500, rows: 500, status: 413 },
-      { kind: 'failed', upTo: 1000, rows: 500, status: 413 },
-      { kind: 'failed', upTo: 1200, rows: 200, status: 413 },
-      { kind: 'sent', upTo: 1300, rows: 100, sent: 150, rejected: 0 },
-    ]);
-    expect(state.cursor).toBe(1300);
+  it('review m1: every loss writes its own row at once, so a restart mid-streak loses no count', () => {
+    const losses: TickOutcome[] = [
+      { kind: 'failed', upTo: 1, rows: 1, status: 413 },
+      { kind: 'failed', upTo: 2, rows: 1, status: 413 },
+      { kind: 'failed', upTo: 3, rows: 1, status: 413 },
+    ];
+    const { state, log } = drive([...losses, { kind: 'sent', upTo: 100, rows: 97, sent: 150, rejected: 0 }]);
+    expect(state.cursor).toBe(100);
     expect(log).toEqual([
-      { rows: 500, status: 413 },
-      { rows: 700, status: 413 },
+      { rows: 1, status: 413 },
+      { rows: 1, status: 413 },
+      { rows: 1, status: 413 },
     ]);
-    expect(log.reduce((n, r) => n + r.rows, 0)).toBe(1200);
+    // A restart after the second loss: a fresh state (the streak was memory only) still sums right,
+    // because each tick's row was written before its cursor moved.
+    const first = drive(losses.slice(0, 2));
+    const after = drive(losses.slice(2), initialExportState(first.state.cursor));
+    expect([...first.log, ...after.log].reduce((n, r) => n + r.rows, 0)).toBe(3);
   });
 
   it('spans rejected in a partial success are counted under status 200', () => {

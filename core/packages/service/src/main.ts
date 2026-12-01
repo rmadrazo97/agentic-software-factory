@@ -53,6 +53,7 @@ import type {
   ServiceContext,
   ServiceLogger,
 } from './context.js';
+import { createDoorAuthLog } from './door-auth-log.js';
 import { createHealth, type HealthProbe } from './health.js';
 import { createHttpApi, type HttpApi } from './http.js';
 import {
@@ -106,6 +107,8 @@ export interface StartOptions {
    * `ctx.exporter.tick()` and `ctx.retention.sweep()` by hand. The start-up sweep always runs.
    */
   observe?: ObserveTimerOptions & { auto?: boolean };
+  /** For tests: the `door.auth` coalescing window (default `DOOR_AUTH_WINDOW_MS`, review M1). */
+  doorAuthWindowMs?: number;
 }
 
 export const DEFAULT_APPLY_EVERY_MS = 60_000;
@@ -462,31 +465,13 @@ export async function startService(
     }
     log.info('startup.export', { on: exportOn });
 
-    // `door.auth` (invariant 27): every refusal is a run-log row (never the token or a
-    // non-owner's identity); an owner session goes to the operator log only.
-    // The rows are written one after another, in the order the door refused (each insert takes
-    // the export lock in its own transaction, so fire-and-forget inserts could commit out of order).
-    let doorAuthWrites: Promise<unknown> = Promise.resolve();
-    const doorAuth = (outcome: DoorAuthOutcome): void => {
-      if (outcome === 'ok') {
-        log.info('door.auth', { door: 'mcp', outcome });
-        return;
-      }
-      doorAuthWrites = doorAuthWrites
-        .then(() =>
-          store.appendLog({
-            event: 'door.auth',
-            data: { door: 'mcp', outcome },
-            workItemId: null,
-            runId: null,
-            stepId: null,
-            decision: 'refused',
-            reason: null,
-            actor: 'service',
-          }),
-        )
-        .catch(() => log.error('door.auth_log_failed'));
-    };
+    // `door.auth` (invariant 27): refusals are run-log rows (never the token or a non-owner's
+    // identity), coalesced per outcome to one row per window (v0.4 review M1); an owner session
+    // goes to the operator log only. Registered before the door, so its cleanup runs after the
+    // door has closed and writes every count still held.
+    const doorAuthLog = createDoorAuthLog(store, log, { windowMs: options.doorAuthWindowMs });
+    cleanups.push(() => doorAuthLog.stop());
+    const doorAuth = (outcome: DoorAuthOutcome): void => doorAuthLog.record(outcome);
 
     // The MCP door before the probe: the VM's `exec` forwards its port.
     let mcp: McpDoor;

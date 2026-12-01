@@ -484,7 +484,8 @@ export const EXPORT_MAP = {
   // A refused door authentication; `ok` is never a run-log row (v0.3 owner call 12).
   'door.auth': gate(
     { outcome: ['no-token', 'bad-token', 'not-owner', 'session-token-retired', 'bad-origin', 'unavailable'] },
-    { gate: { value: 'door-auth' } },
+    // `count`: how many refusals the coalesced row stands for (review M1); absent on older rows.
+    { gate: { value: 'door-auth' }, count: { data: 'count' } },
   ),
   'session.takeover': null,
   'export.failed': null,

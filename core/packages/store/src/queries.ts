@@ -87,6 +87,7 @@ export function bindQueries(db: Db): StoreQueries {
     redactBriefs: (i) => observation.redactBriefs(db, i),
     pruneLog: () => observation.pruneLog(db),
     digestRows: (i) => observation.digestRows(db, i),
+    digestRefusals: (i) => observation.digestRefusals(db, i),
     claimDigestPost: (i) => observation.claimDigestPost(db, i),
 
     appendLog: (entry) => log.appendLog(db, entry),

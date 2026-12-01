@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   type ActionOutput,
+  DIGEST_REFUSAL_EVENTS,
   type DigestView,
   DigestViewSchema,
   type LogEventData,
@@ -35,6 +36,18 @@ const t = (days: number): Date => new Date(MON + days * D);
 const sha = (n: number): string => n.toString(16).padStart(40, 'a');
 const uuid = (prefix: string, n: number): string =>
   `${prefix}0000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
+
+const STEP_ENDED: LogEventData<'step.ended'> = {
+  kind: 'triage',
+  state: 'ok',
+  exitCode: 0,
+  timedOut: false,
+  turns: 1,
+  reportedCostUsd: null,
+  permissionDenials: 0,
+  errorCode: null,
+  wallMs: 10,
+};
 
 class Log {
   rows: RunLogEntry[] = [];
@@ -147,7 +160,7 @@ interface CtxOpts {
 }
 
 function makeCtx(o: CtxOpts) {
-  const reads = { mirror: 0, needsYouDoors: [] as string[] };
+  const reads = { mirror: 0, needsYouDoors: [] as string[], rows: 0 };
   const installed = o.installedDaysBefore === undefined ? 400 : o.installedDaysBefore;
   const all = (): RunLogEntry[] => {
     const rows = o.log.sorted();
@@ -169,10 +182,26 @@ function makeCtx(o: CtxOpts) {
     ];
   };
   const store = {
-    digestRows: async (i: { from: Date; to: Date; events?: readonly string[]; limit?: number }) =>
-      all()
+    digestRows: async (i: { from: Date; to: Date; events?: readonly string[]; limit?: number }) => {
+      const out = all()
         .filter((r) => r.at >= i.from && r.at < i.to && (i.events === undefined || i.events.includes(r.event)))
-        .slice(0, i.limit ?? DIGEST_ROW_LIMIT),
+        .slice(0, i.limit ?? DIGEST_ROW_LIMIT);
+      reads.rows += out.length;
+      return out;
+    },
+    // The SQL of `store.digestRefusals` (review M1), over the same rows.
+    digestRefusals: async (i: { from: Date; to: Date }) => {
+      const counts = new Map<string, number>();
+      for (const r of all()) {
+        if (r.at < i.from || r.at >= i.to || !(DIGEST_REFUSAL_EVENTS as readonly string[]).includes(r.event)) continue;
+        const d = r.data as { check?: string; outcome?: string; count?: number };
+        if (r.event === 'door.auth' && d.outcome === 'ok') continue;
+        const check = r.event === 'door.auth' ? 'door-auth' : d.check;
+        if (check === undefined) continue;
+        counts.set(check, (counts.get(check) ?? 0) + (r.event === 'door.auth' ? (d.count ?? 1) : 1));
+      }
+      return [...counts].map(([check, count]) => ({ check, count }));
+    },
     listLog: async (f: { workItemId?: string; runId?: string; limit?: number }) =>
       all()
         .filter(
@@ -690,10 +719,24 @@ describe('digest below the block', () => {
     expect(() => DigestViewSchema.parse({ ...views[0], requesterId: 1 })).toThrow();
   });
 
-  it('refuses rather than guess when the window holds more rows than one read returns', async () => {
+  it('refuses rather than guess when the window holds more heartbeat rows than one read returns', async () => {
     const log = new Log();
-    for (let k = 0; k < DIGEST_ROW_LIMIT; k += 1) log.add('brief.refused', t(1), { check: 'expired' });
+    for (let k = 0; k < DIGEST_ROW_LIMIT; k += 1) log.add('step.ended', t(1), STEP_ENDED);
     await expect(makeCtx({ log }).digests.build(WEEK, caller())).rejects.toThrow(/too many/);
+  });
+
+  it('review M1: a refusal flood past the row limit neither breaks the digest nor is read as rows', async () => {
+    const log = new Log();
+    for (let k = 0; k < DIGEST_ROW_LIMIT + 10; k += 1) log.add('door.auth', t(1), { door: 'mcp', outcome: 'bad-origin' });
+    log.add('door.auth', t(2), { door: 'mcp', outcome: 'no-token', count: 70_000 }); // one coalesced row
+    log.add('brief.refused', t(2), { check: 'expired' });
+    const { digests, reads } = makeCtx({ log });
+    const v = await digests.build(WEEK, caller());
+    expect(v.refusals).toEqual([
+      { check: 'door-auth', count: DIGEST_ROW_LIMIT + 10 + 70_000 },
+      { check: 'expired', count: 1 },
+    ]);
+    expect(reads.rows).toBeLessThan(10);
   });
 });
 

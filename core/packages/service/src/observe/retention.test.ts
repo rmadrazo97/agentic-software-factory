@@ -210,10 +210,17 @@ describe.skipIf(!hasDatabase)('Retention on the store: 30 days later (ap)', () =
     w = await makeWorld('v48_ap');
     const world = w;
     const { item, run } = await queuedRun(world);
+    // A run in progress holds its brief (plan §13 call 3; a queued one does not, review m3).
+    await world.store.moveRun(run.id, {
+      from: 'queued',
+      to: 'running',
+      actor: 'service',
+      item: { from: 'queued', to: 'running' },
+    });
     const retention = createRetention({ store: world.store, clock: world.clock, log: world.log });
     const eventsBefore = (await world.store.listLog({ workItemId: item.id, limit: 1000 })).map((e) => e.id);
 
-    // Day 31: the request text is past `expires_at`; the brief's run is still queued (live).
+    // Day 31: the request text is past `expires_at`; the brief's run is still running (live).
     world.clock.advance(31 * DAY);
     expect(await retention.sweep()).toMatchObject({ texts: 1, briefs: 0 });
     expect(item.requestTextId).not.toBeNull();
@@ -223,7 +230,13 @@ describe.skipIf(!hasDatabase)('Retention on the store: 30 days later (ap)', () =
     expect(live?.body.title).toBe('Add a --json flag to export');
 
     // The run ends; the next sweep redacts the brief: body `{}`, sha256 and version kept.
-    await world.run.control.kill(run.id, 'killed', 'service');
+    await world.store.moveRun(run.id, {
+      from: 'running',
+      to: 'cancelled',
+      reason: 'killed',
+      actor: 'service',
+      item: { from: 'running', to: 'cancelled' },
+    });
     world.clock.advance(HOUR);
     expect(await retention.sweep()).toMatchObject({ texts: 0, briefs: 1 });
     const redacted = await world.store.getAcceptedBrief(item.id);
@@ -255,5 +268,23 @@ describe.skipIf(!hasDatabase)('Retention on the store: 30 days later (ap)', () =
     expect(status.brief).toBeNull();
     const after = status.events.map((e) => e.id);
     for (const id of eventsBefore) expect(after).toContain(id);
+  }, 60_000);
+
+  it('review m3: a queued run does not hold its brief; the start check then fails the run text-expired', async () => {
+    w = await makeWorld('v48_m3');
+    const world = w;
+    const { item, run } = await queuedRun(world);
+    const retention = createRetention({ store: world.store, clock: world.clock, log: world.log });
+    // A paused factory or a backlog: the run is still queued 31 days later.
+    world.clock.advance(31 * DAY);
+    expect(await retention.sweep()).toMatchObject({ briefs: 1 });
+    expect(await world.store.getAcceptedBrief(item.id)).toMatchObject({ body: {} });
+    await world.run.worker.tick();
+    expect((await world.store.getRun(run.id))?.state).toBe('failed');
+    const refused = (await world.store.listLog({ runId: run.id, limit: 1000 })).filter(
+      (e) => e.event === 'run.start_refused',
+    );
+    expect(refused.map((e) => e.data)).toEqual([{ check: 'config-invalid', rules: ['text-expired'] }]);
+    expect(world.sandbox.execLog).toEqual([]);
   }, 60_000);
 });

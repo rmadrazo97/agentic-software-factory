@@ -3,10 +3,11 @@
 // call to `sweep`, outside the loop that drives runs); the sweep decides when a prune is due.
 //
 // Clocks. Text expiry is judged at the service clock's `now` (`expires_at` comes from it), with the
-// store's database-clock backstop at `TEXT_TTL_DAYS`; brief redaction at `now - TEXT_TTL_DAYS`;
-// the run-log prune by the database's `now()` only, like the trigger that guards the delete, so no
-// caller can widen it. A live run's brief is skipped by the store (§13 call 3) and redacted by the
-// first sweep after the run ends.
+// store's database-clock backstop at `TEXT_TTL_DAYS`; brief redaction at `now - TEXT_TTL_DAYS`,
+// with the same database-clock backstop (review m3); the run-log prune by the database's `now()`
+// only, like the trigger that guards the delete, so no caller can widen it. A running or waiting
+// run's brief is skipped by the store (§13 call 3) and redacted by the first sweep after the run
+// ends; a queued run's is not skipped (review m3), and its start check refuses `text-expired`.
 import { TEXT_TTL_DAYS } from '@asf/api';
 import type { Retention, ServiceContext } from '../context.js';
 

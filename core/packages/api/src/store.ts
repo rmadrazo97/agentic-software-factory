@@ -54,6 +54,20 @@ export const EXPORT_LOCK = { namespace: 0x41534602, key: 1 } as const;
 /** Rows one export tick reads at most (3.1 step 2). */
 export const EXPORT_BATCH_MAX = 500;
 
+/**
+ * v0.4 review M1: the refusal events the digest counts in SQL (`digestRefusals`), never as rows.
+ * `door.auth` counts as the check `door-auth`, by its `count`.
+ */
+export const DIGEST_REFUSAL_EVENTS = [
+  'request.refused',
+  'brief.refused',
+  'run.start_refused',
+  'publish.refused',
+  'handover.refused',
+  'pack.refused',
+  'door.auth',
+] as const satisfies readonly LogEventName[];
+
 /** A run's fixed columns, joined to each exported row of the run (3.1 step 2). */
 export interface ExportRunColumns {
   runId: string;
@@ -545,10 +559,11 @@ export interface StoreQueries {
   opaqueId(i: { forgeId: number; ownerId: number }): Promise<{ id: string; created: boolean } | null>;
   /**
    * 3.4 step 2: sets `body = '{}'` and `redacted_at = now()` on every not-yet-redacted brief whose
-   * `created_at` is before `olderThan` and whose item has no run in `ACTIVE_RUN_STATES` (*ours*:
-   * a live run's brief waits until the run ends). `sha256`, version and acceptor stay. Returns the
-   * briefs redacted. The caller writes `text.expired` when this or `deleteExpiredTexts` changed
-   * anything.
+   * `created_at` is before `olderThan`, or more than `TEXT_TTL_DAYS` before the database's `now()`
+   * (a backstop, review m3), and whose item has no run in `BRIEF_HOLDING_RUN_STATES` (*ours*, plan
+   * §13 call 3: a running or waiting run's brief waits until the run ends; a queued run's does
+   * not, review m3). `sha256`, version and acceptor stay. Returns the briefs redacted. The caller
+   * writes `text.expired` when this or `deleteExpiredTexts` changed anything.
    */
   redactBriefs(i: { olderThan: Date }): Promise<number>;
   /**
@@ -563,6 +578,13 @@ export interface StoreQueries {
    * (`listWorkItems`) and the forge mirror, and nothing is stored.
    */
   digestRows(i: { from: Date; to: Date; events?: readonly LogEventName[]; limit?: number }): Promise<RunLogEntry[]>;
+  /**
+   * 3.2, v0.4 review M1: refusals with `from <= at < to`, counted in SQL per check (most first,
+   * ties by check), so a flooded log never reaches the service as rows. The checks are the
+   * `data.check` of the `DIGEST_REFUSAL_EVENTS` rows; `door.auth` rows other than `ok` count as
+   * `door-auth`, each for its `count` (absent: one). Callers keep only the checks they know.
+   */
+  digestRefusals(i: { from: Date; to: Date }): Promise<{ check: string; count: number }[]>;
   /**
    * 3.2 (Slack door, `digest { claimPost: true }`): writes `digest.posted { week }` (decision
    * `info`) unless a row for `week` exists, under a transaction advisory lock so two callers cannot

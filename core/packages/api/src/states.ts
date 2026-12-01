@@ -185,6 +185,15 @@ export const OPEN_ITEM_STATES: readonly ItemState[] = ['created', 'triaged', 'qu
 export const TERMINAL_ITEM_STATES: readonly ItemState[] = ['merged', 'failed', 'cancelled'];
 /** A run in one of these states blocks `factory start` and a second run on the item. */
 export const ACTIVE_RUN_STATES: readonly RunState[] = ['queued', 'running', 'waiting'];
+/**
+ * v0.4 review m3 (plan §13 call 3, made explicit): the run states whose item keeps its brief body
+ * past `TEXT_TTL_DAYS`. Not `queued`: a queued run can wait without bound, so its brief is
+ * redacted on time and its start check refuses `text-expired`. A `running` run is bounded by its
+ * limits and a parked one (`answer`, `accept`) by its 14-day expiry; a run waiting on `ci` or
+ * `review` holds its brief until its pull request is merged or closed (accepted: its fix steps
+ * read the brief, and the owner ends the wait).
+ */
+export const BRIEF_HOLDING_RUN_STATES: readonly RunState[] = ['running', 'waiting'];
 export const TERMINAL_RUN_STATES: readonly RunState[] = ['done', 'failed', 'cancelled'];
 
 /**

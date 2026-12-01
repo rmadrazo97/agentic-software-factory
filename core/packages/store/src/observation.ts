@@ -2,8 +2,9 @@
 // owner's opaque ID, brief redaction, run-log pruning, the digest's rows and the digest-post claim.
 // The export bound relies on `appendLog` taking `EXPORT_LOCK` shared before every insert (log.ts).
 import {
-  ACTIVE_RUN_STATES,
   type Actor,
+  BRIEF_HOLDING_RUN_STATES,
+  DIGEST_REFUSAL_EVENTS,
   EXPORT_BATCH_MAX,
   EXPORT_LOCK,
   type ExportBatch,
@@ -14,6 +15,7 @@ import {
   LOG_RETENTION_MONTHS,
   type LogEventName,
   type RunLogEntry,
+  TEXT_TTL_DAYS,
 } from '@asf/api';
 import type { Db, Row } from './db.js';
 import { StoreInputError } from './errors.js';
@@ -198,16 +200,25 @@ export async function opaqueId(
 
 // ---- retention (3.4 step 2, 3.5) ----
 
+/**
+ * Plan §13 call 3, made explicit by review m3: only a run in `BRIEF_HOLDING_RUN_STATES`
+ * (`running`, `waiting`) holds its brief body past `TEXT_TTL_DAYS`; it is the snapshot that run is
+ * executing or will resume or fix from. A `queued` run does not: it may wait without bound (a
+ * paused factory, a backlog), so its brief is redacted on time and the start check then refuses it
+ * `text-expired` (fatal). Besides the caller's `olderThan`, the database's own clock is a backstop
+ * (as for `run_text`), so a service clock running behind cannot delay redaction.
+ */
 export async function redactBriefs(db: Db, i: { olderThan: Date }): Promise<number> {
   const olderThan = validDate(i.olderThan, 'olderThan');
   const rows = await db.query<{ n: number }>(
     `WITH gone AS (
        UPDATE briefs b SET body = '{}'::jsonb, redacted_at = now()
-        WHERE b.redacted_at IS NULL AND b.created_at < $1
+        WHERE b.redacted_at IS NULL
+          AND (b.created_at < $1 OR b.created_at < now() - make_interval(days => $3))
           AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.work_item_id = b.work_item_id AND r.state = ANY($2::text[]))
        RETURNING 1)
      SELECT count(*)::int AS n FROM gone`,
-    [olderThan, ACTIVE_RUN_STATES],
+    [olderThan, BRIEF_HOLDING_RUN_STATES, TEXT_TTL_DAYS],
   );
   return rows[0]?.n ?? 0;
 }
@@ -270,6 +281,32 @@ export async function digestRows(
     params,
   );
   return rows.map(toLogEntry);
+}
+
+/**
+ * Review M1: counted by the database, so the answer is one row per check however many refusal
+ * rows the window holds (the `(event, at)` index bounds the scan to refusal events). A `door.auth`
+ * row stands for its `count` refusals; a value that is not a positive integer counts as one.
+ */
+export async function digestRefusals(db: Db, i: { from: Date; to: Date }): Promise<{ check: string; count: number }[]> {
+  const from = validDate(i.from, 'from');
+  const to = validDate(i.to, 'to');
+  const rows = await db.query<{ chk: string; n: string }>(
+    `SELECT chk, sum(n)::text AS n FROM (
+       SELECT CASE WHEN event = 'door.auth' THEN 'door-auth' ELSE data->>'check' END AS chk,
+              CASE WHEN event = 'door.auth' AND jsonb_typeof(data->'count') = 'number'
+                        AND (data->>'count') ~ '^[1-9][0-9]{0,14}$'
+                   THEN (data->>'count')::bigint ELSE 1 END AS n
+         FROM run_log
+        WHERE at >= $1 AND at < $2 AND event = ANY($3::text[])
+          AND NOT (event = 'door.auth' AND data->>'outcome' = 'ok')
+     ) r
+     WHERE chk IS NOT NULL
+     GROUP BY chk
+     ORDER BY sum(n) DESC, chk ASC`,
+    [from, to, [...DIGEST_REFUSAL_EVENTS]],
+  );
+  return rows.map((r) => ({ check: r.chk, count: Number(r.n) }));
 }
 
 /**

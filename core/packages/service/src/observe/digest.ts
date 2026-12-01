@@ -28,7 +28,11 @@ import { type RevertCommit, readReverts } from './digest-reverts.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEK_MS = 7 * DAY_MS;
-/** One `digestRows` read; a full page means rows were cut, and the digest refuses to guess. */
+/**
+ * One `digestRows` read; a full page means rows were cut, and the digest refuses to guess. Only
+ * the heartbeat's events are read as rows (refusals are counted in SQL, review M1), and each of
+ * them needs an accepted brief, a run or a merge: no caller outside the owner's work adds one.
+ */
 export const DIGEST_ROW_LIMIT = 50_000;
 /** One `listLog` page per item or run: their first acceptance and first publish are near its start. */
 const HISTORY_PAGE = 1000;
@@ -113,6 +117,7 @@ async function buildFor(ctx: DigestContext, week: IsoWeek, reader: Caller): Prom
     seat: (config?.models.plan ?? 'seat') === 'seat',
     needsYou: await needsYou(ctx, reader, now),
     limitFailures: await limitFailures(ctx, limitFailedRuns(rows, start, end)),
+    refusals: await ctx.store.digestRefusals({ from: start, to: end }),
     export: {
       on: ctx.config.telemetry?.enabled === true,
       backlog: backlog.rows,

@@ -8,7 +8,14 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { ApiError, createApiClient, DOOR_HEADER, type HttpActionName, type Repo, type Store } from '@asf/api';
+import {
+  ApiError,
+  createApiClient,
+  DOOR_HEADER,
+  type HttpActionName,
+  type Repo,
+  type Store,
+} from '@asf/api';
 import { corePack } from '@asf/pack-core';
 import type { Telemetry } from '@asf/seams';
 import { FakeClock, FakeForge, FakeHarness, FakeSandbox, fakeSeatRoute, RecordingTelemetry } from '@asf/seams/fakes';
@@ -293,36 +300,98 @@ describe.skipIf(!baseUrl)('startService', () => {
     expect((await svc.ctx.health.report()).export).toEqual({ on: true, backlog: 0, oldestAgeSeconds: null });
   });
 
-  it('door.auth rows are written in the order the door refused (V4-9 fix: inserts take the export lock)', async () => {
-    svc = await start();
-    const mcpUrl = svc.mcpUrl;
-    const post = (origin: boolean) =>
-      fetch(mcpUrl, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          accept: 'application/json, text/event-stream',
-          ...(origin ? { origin: 'http://127.0.0.1:9' } : {}),
-        },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
-      });
-    // The database is shared with the other cases: count from here on.
-    const from = Math.max(0, ...(await store.listLog({ limit: 1000 })).map((e) => e.id));
-    const expected: string[] = [];
+  const refuse = (mcpUrl: string, origin: boolean) =>
+    fetch(mcpUrl, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        ...(origin ? { origin: 'http://127.0.0.1:9' } : {}),
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
+    });
+  const doorAuthRows = async (from: number) =>
+    (await store.listLog({ limit: 1000 }))
+      .filter((e) => e.event === 'door.auth' && e.id > from)
+      .map((e) => e.data as { outcome: string; count?: number });
+  const lastLogId = async () => Math.max(0, ...(await store.listLog({ limit: 1000 })).map((e) => e.id));
+  const until = async (ok: () => Promise<boolean>) => {
+    for (let i = 0; i < 200 && !(await ok()); i += 1) await new Promise((r) => setTimeout(r, 20));
+  };
+
+  it('door.auth: the first refusal per outcome is a row at once; the rest of the window is one counted row (review M1)', async () => {
+    // A window longer than the test: only `stop` opens the next one.
+    svc = await startService(
+      config(),
+      {
+        forge,
+        sandbox,
+        harness: new FakeHarness({ version: '2.1.7' }),
+        route: fakeSeatRoute,
+        apiToken: TOKEN,
+        slackApiToken: SLACK_TOKEN,
+        hostEnv: {},
+      },
+      { parts: () => parts(), loop: { auto: false }, store, log: quiet, doorAuthWindowMs: 3_600_000 },
+    );
+    const from = await lastLogId();
     for (let i = 0; i < 4; i += 1) {
-      for (const origin of [false, true]) {
-        expect((await post(origin)).status).toBeGreaterThanOrEqual(400);
-        expected.push(origin ? 'bad-origin' : 'no-token');
-      }
+      for (const origin of [false, true]) expect((await refuse(svc.mcpUrl, origin)).status).toBeGreaterThanOrEqual(400);
     }
-    const outcomes = async () =>
-      (await store.listLog({ limit: 1000 }))
-        .filter((e) => e.event === 'door.auth' && e.id > from)
-        .map((e) => (e.data as { outcome: string }).outcome);
-    for (let i = 0; i < 100 && (await outcomes()).length < expected.length; i += 1) {
-      await new Promise((r) => setTimeout(r, 20));
-    }
-    expect(await outcomes()).toEqual(expected);
+    await until(async () => (await doorAuthRows(from)).length >= 2);
+    // Prompt: one row per outcome, in the order the door first refused, each standing for one.
+    expect(await doorAuthRows(from)).toEqual([
+      { door: 'mcp', outcome: 'no-token', count: 1 },
+      { door: 'mcp', outcome: 'bad-origin', count: 1 },
+    ]);
+    // Stopping writes what the window still held: one row per outcome, nothing lost.
+    await svc.stop();
+    svc = null;
+    const rows = await doorAuthRows(from);
+    expect(rows).toHaveLength(4);
+    const sum = (o: string) => rows.filter((r) => r.outcome === o).reduce((n, r) => n + (r.count ?? 1), 0);
+    expect([sum('no-token'), sum('bad-origin')]).toEqual([4, 4]);
+  });
+
+  it('door.auth flood: rows stay bounded, every refusal is counted, the next security event exports in one tick (review M1)', async () => {
+    const telemetry = new RecordingTelemetry();
+    svc = await startService(
+      config({ telemetry: { enabled: true, environment: 'pilot' } }),
+      {
+        forge,
+        sandbox,
+        harness: new FakeHarness({ version: '2.1.7' }),
+        route: fakeSeatRoute,
+        apiToken: TOKEN,
+        slackApiToken: SLACK_TOKEN,
+        hostEnv: {},
+        telemetry,
+      },
+      { loop: { auto: false }, store, log: quiet, doorAuthWindowMs: 3_600_000 },
+    );
+    // Drain whatever earlier cases left, so the tick below sees this case's rows only.
+    for (let i = 0; i < 50 && (await svc.ctx.exporter.tick()).backlog > 0; i += 1);
+    const from = await lastLogId();
+    const FLOOD = 300;
+    await Promise.all(Array.from({ length: FLOOD }, (_, i) => refuse(svc?.mcpUrl ?? '', i % 2 === 0)));
+    await until(async () => (await doorAuthRows(from)).length >= 2);
+    expect((await doorAuthRows(from)).length).toBe(2);
+    // A security event after the flood leaves in the very next tick.
+    await svc.ctx.control.pause('test', true, 'owner:1001@cli');
+    telemetry.calls.length = 0;
+    await svc.ctx.exporter.tick();
+    expect(telemetry.calls.flatMap((c) => (c.kind === 'event' ? [c.a.event] : []))).toContain('kill_switch');
+    // The digest still builds, and counts the refusals from the rows' `count`, not the rows.
+    const view = await cli(svc).digest({});
+    expect(view.refusals.find((r) => r.check === 'door-auth')?.count).toBeGreaterThanOrEqual(2);
+    await svc.stop();
+    svc = null;
+    const rows = await doorAuthRows(from);
+    expect(rows.length).toBeLessThanOrEqual(4);
+    expect(rows.reduce((n, r) => n + (r.count ?? 1), 0)).toBe(FLOOD);
+    const now = Date.now();
+    const refusals = await store.digestRefusals({ from: new Date(now - 3_600_000), to: new Date(now + 3_600_000) });
+    expect(refusals.find((r) => r.check === 'door-auth')?.count).toBeGreaterThanOrEqual(FLOOD);
   });
 
   it('ticks core and then the modules in order', async () => {

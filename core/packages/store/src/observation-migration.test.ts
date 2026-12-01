@@ -182,6 +182,9 @@ describe.skipIf(!baseUrl)('observation migration', () => {
       expect((await c.query('SELECT count(*)::int AS n FROM person_ids')).rows[0]).toEqual({ n: 0 });
       const idx = await c.query(`SELECT indexdef FROM pg_indexes WHERE indexname = 'run_log_at'`);
       expect(idx.rows[0]?.indexdef).toMatch(/ON public\.run_log USING btree \(at\)/);
+      // Review M1: the digest's reads by event and time stay bounded on a flooded log.
+      const byEvent = await c.query(`SELECT indexdef FROM pg_indexes WHERE indexname = 'run_log_event_at'`);
+      expect(byEvent.rows[0]?.indexdef).toMatch(/ON public\.run_log USING btree \(event, at\)/);
     });
     await migrate(url);
     await withClient(url, async (c) => expect(await appliedNames(c)).toHaveLength(V03_MIGRATIONS + 1));
