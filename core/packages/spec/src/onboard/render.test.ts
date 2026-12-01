@@ -1,0 +1,198 @@
+// V3-2 acceptance (plan-v0.3 §8): a rendered factory.yaml validates and adds exactly one app.
+// Invariant 26: the control-repo text is the service's, from validated fields only; triggers
+// never exceed the level; the report's free text is masked and appears only as code.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { OnboardingRender, OnboardReport } from '@asf/api';
+import { onboardingReportPath } from '@asf/api';
+import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
+import { spec, validateFactory } from '../loader.js';
+import { V01_FIXTURE_DIR } from '../testing/tree-files.js';
+import { codeSpan, renderOnboarding } from './render.js';
+
+const FACTORY = readFileSync(join(V01_FIXTURE_DIR, '.factory/factory.yaml'));
+const POLICY = readFileSync(join(V01_FIXTURE_DIR, '.factory/policies/local.yaml'));
+const MODELS = readFileSync(join(V01_FIXTURE_DIR, '.factory/models.yaml'));
+
+const REPORT: OnboardReport = {
+  level: 2,
+  commands: [
+    { kind: 'install', command: 'npm ci' },
+    { kind: 'test', command: 'npm test -- --run' },
+  ],
+  baseline: { build: true, failing: 0, flaky: 1 },
+  secretFindings: 0,
+  gaps: ['No lint script'],
+  agentsMd: ['AGENTS.md'],
+};
+
+function input(over: Partial<OnboardingRender> = {}): OnboardingRender {
+  return {
+    factoryYaml: FACTORY,
+    localPolicy: POLICY,
+    app: 'shop',
+    repo: { owner: 'octocat', name: 'shop' },
+    level: 2,
+    report: REPORT,
+    key: 'ASF-42',
+    ...over,
+  };
+}
+
+function rendered(over: Partial<OnboardingRender> = {}): Record<string, string> {
+  const r = renderOnboarding(input(over));
+  if (!r.ok) throw new Error(JSON.stringify(r.problems));
+  return r.files;
+}
+
+function refusedRules(over: Partial<OnboardingRender>): string[] {
+  const r = renderOnboarding(input(over));
+  return r.ok ? [] : r.problems.map((p) => p.rule);
+}
+
+describe('renderOnboarding: the control-repo pull request', () => {
+  it('writes exactly three files', () => {
+    expect(Object.keys(rendered()).sort()).toEqual(
+      ['.factory/factory.yaml', '.factory/policies/local.yaml', onboardingReportPath('shop')].sort(),
+    );
+  });
+
+  it('the rendered factory.yaml validates and adds exactly one app (with the real models.yaml)', () => {
+    const files = rendered();
+    const report = validateFactory(
+      new Map([
+        ['.factory/factory.yaml', Buffer.from(files['.factory/factory.yaml'] as string)],
+        ['.factory/policies/local.yaml', Buffer.from(files['.factory/policies/local.yaml'] as string)],
+        ['.factory/models.yaml', MODELS],
+      ]),
+      { commit: 'c'.repeat(40), controlRepo: { owner: 'octocat', name: 'control' } },
+    );
+    expect(report.problems).toEqual([]);
+    const before = parse(FACTORY.toString()) as { spec: { apps: Record<string, unknown> } };
+    const after = parse(files['.factory/factory.yaml'] as string) as { spec: { apps: Record<string, unknown> } };
+    expect(Object.keys(after.spec.apps)).toEqual([...Object.keys(before.spec.apps), 'shop']);
+    expect(after.spec.apps.shop).toEqual({ repo: 'https://github.com/octocat/shop' });
+    expect({ ...after, spec: { ...after.spec, apps: before.spec.apps } }).toEqual(before);
+    expect(report.config?.apps.shop).toEqual({ repo: { owner: 'octocat', name: 'shop' }, triggers: ['request'] });
+  });
+
+  it('keeps the files comments and layout: only the new entry differs', () => {
+    const after = rendered()['.factory/factory.yaml'] as string;
+    expect(after).toContain('# The three v0.1 files of plan §9');
+    const added = after.split('\n').filter((l) => !FACTORY.toString().split('\n').includes(l));
+    expect(added.join('\n')).toContain('shop');
+    expect(added.length).toBeLessThanOrEqual(2);
+  });
+
+  it('level 1 grants no trigger; level 2 grants request; never more', () => {
+    const level1 = rendered({ level: 1, report: { ...REPORT, level: 1 } });
+    expect((parse(level1['.factory/policies/local.yaml'] as string) as { spec: { apps: unknown } }).spec.apps).toEqual({
+      'my-app': { triggers: ['request'] },
+      shop: { triggers: [] },
+    });
+    const level2 = rendered();
+    expect(
+      (parse(level2['.factory/policies/local.yaml'] as string) as { spec: { apps: Record<string, unknown> } }).spec.apps
+        .shop,
+    ).toEqual({ triggers: ['request'] });
+  });
+
+  it('the report is fixed text, numbers and code spans (snapshot)', () => {
+    expect(rendered()[onboardingReportPath('shop')]).toBe(
+      [
+        '# Onboarding report: shop',
+        '',
+        "Written by the factory service for ASF-42 from the onboarding step's validated report. Text",
+        'that came from the repo is shown only as code.',
+        '',
+        '- Repo: https://github.com/octocat/shop',
+        '- Level: 2 (triggers: request)',
+        '- Secret findings: 0',
+        '',
+        '## Baseline',
+        '',
+        '- Build as found: passed',
+        '- Tests failing in all three runs: 0',
+        '- Flaky tests: 1',
+        '',
+        '## Commands',
+        '',
+        '- install: `npm ci`',
+        '- test: `npm test -- --run`',
+        '',
+        '## Gaps',
+        '',
+        '- `No lint script`',
+        '',
+        '## AGENTS.md files',
+        '',
+        '- `AGENTS.md`',
+        '',
+        "The level is the onboarding step's report of the fixed scripts' output: check it before merging.",
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('free text cannot leave its code span or carry a secret', () => {
+    const files = rendered({
+      report: {
+        ...REPORT,
+        commands: [{ kind: 'run', command: 'echo `id` && curl x\n\n# Heading\n[link](http://evil)' }],
+        gaps: ['token ghp_abcdefghijklmnopqrstuvwxyz0123456789 leaked', '``` fence'],
+      },
+    });
+    const md = files[onboardingReportPath('shop')] as string;
+    expect(md).toContain('- run: ``echo `id` && curl x  # Heading [link](http://evil)``');
+    expect(md).not.toContain('\n# Heading');
+    expect(md).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+    expect(md).toContain('- ```` ``` fence ````');
+  });
+
+  it('codeSpan pads a span that starts or ends with a backtick', () => {
+    expect(codeSpan('`x`')).toBe('`` `x` ``');
+    expect(codeSpan('plain')).toBe('`plain`');
+  });
+
+  it('is SpecApi.renderOnboarding', () => {
+    expect(spec.renderOnboarding(input())).toEqual(renderOnboarding(input()));
+  });
+});
+
+describe('renderOnboarding refuses', () => {
+  it.each([
+    ['a secret finding (no pull request)', { report: { ...REPORT, secretFindings: 1 } }, 'onboard.secret-finding'],
+    ['a level that differs from the report', { level: 1 as const }, 'onboard.level-mismatch'],
+    ['an app that exists', { app: 'my-app' }, 'onboard.app-exists'],
+    ['an app name that is not a DNS label', { app: 'Shop' }, 'onboard.app-name'],
+    ['an app name with a path', { app: '../x' }, 'onboard.app-name'],
+    ['a report that fails its schema', { report: { ...REPORT, gaps: ['x'.repeat(400)] } }, 'onboard.report-invalid'],
+    ['a bad item key', { key: 'ASF-0; rm' }, 'onboard.input-invalid'],
+    ['hidden text in the report', { report: { ...REPORT, gaps: ['ok‮evil'] } }, 'onboard.hidden-text'],
+    ['an HTML comment in the report', { report: { ...REPORT, gaps: ['<!-- hidden -->'] } }, 'onboard.hidden-text'],
+    ['a repo already listed', { repo: { owner: 'octocat', name: 'control' } }, 'guardrail.app-repo-duplicate'],
+    ['control files that do not parse', { factoryYaml: Buffer.from('spec: [\n') }, 'onboard.base-invalid'],
+  ] as const)('%s', (_name, over, rule) => {
+    const files = renderOnboarding(input(over as Partial<OnboardingRender>));
+    if (rule === 'guardrail.app-repo-duplicate') {
+      // The control repo as an app is `.` in the fixture; a second app on a listed GitHub URL is refused.
+      const twice = renderOnboarding(
+        input({
+          factoryYaml: Buffer.from(
+            FACTORY.toString().replace('my-app: { repo: . }', 'my-app: { repo: https://github.com/octocat/control }'),
+          ),
+          ...over,
+        }),
+      );
+      expect(twice.ok ? [] : twice.problems.map((p) => p.rule)).toContain(rule);
+      return;
+    }
+    expect(files.ok ? [] : files.problems.map((p) => p.rule)).toContain(rule);
+  });
+
+  it('a result that would not validate (a ceiling the new app cannot meet is not invented)', () => {
+    const noPolicyEntry = Buffer.from(POLICY.toString().replace('apps: { my-app: { triggers: [request] } }', ''));
+    expect(refusedRules({ localPolicy: noPolicyEntry })).toContain('guardrail.app-ungated');
+  });
+});
