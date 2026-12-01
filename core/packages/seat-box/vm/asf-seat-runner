@@ -1,0 +1,677 @@
+#!/bin/bash
+# asf-seat-runner: the seat box's root-owned runner (v0.6 plan §3.4, §3.5; inv-51). Deleted in
+# v0.7 with the `seat` route.
+#
+# v0.1's `asf-runner` reduced to what the seat box still does: run the pinned harness binary in
+# an empty working folder with the home reset to its keep-list (the owner's login), and kill.
+# Agent commands no longer run here (they run in the microVM through the four MCP tools), so the
+# worktree verbs (`put` of a worktree, `get`) and `create`'s host probes are gone.
+#
+# Installed root-owned at /usr/local/lib/asf/asf-seat-runner. The service's seat key is forced to
+# `sudo /usr/local/lib/asf/asf-seat-runner` (one sudoers line, keeping SSH_ORIGINAL_COMMAND), so
+# the words of the ssh command select one verb:
+#
+#   start <run> <step>             a fresh step folder: `worktree/` (empty) and `harness/`. Refused
+#                                  while another step's folder exists (one step at a time, v0.1
+#                                  §12) or a run-user process was left over (then ended)
+#   exec  <run> <step> <seconds>   write the harness files of the stdin header to `harness/`, empty
+#                                  `worktree/`, reset the home, then run the pinned binary as the
+#                                  run user in `worktree/` under `timeout -k 5`; then kill every
+#                                  run-user process
+#   kill  <run> <step>             kill every run-user process, remove the step folder (and the
+#                                  run token in `harness/` with it), reset the home. Idempotent; a
+#                                  no-op while another step is the live one
+#   list  [<run>]                  "<run> <step>" per step folder
+#
+# exec reads a header from stdin before the child's stdin, NUL-terminated fields:
+#   ASF-SEAT-EXEC-1, argc, argv..., envc, NAME=VALUE..., filec, then per file: path (relative to
+#   `harness/`), mode (octal), content (text; no NUL)
+# and reports, as the last line on stderr after every run-user process is gone:
+#   ASF-RUNNER-STATUS <exit code> <timed out 0|1>
+#
+# The pinned binary: argv[0] must be exactly `harness_bin` of the configuration; root mode also
+# needs its real file and every folder above it root-owned and writable by root only, and, when
+# `harness_sha256` is set, that digest. Anything else exits 5 before any process starts.
+#
+# Every verb but `list` holds one lock (/run/asf-runner.lock, shared with `asf-runner` while both
+# are installed, since both run as the same run user), so a `kill` never runs in the middle of
+# another verb's setup: exec holds it until its child is started.
+#
+# Exit codes: 0 ok, 1 failure, 2 usage, 3 start refused ("refused <rule>" lines on stdout), 4 no
+# such step, 5 not the pinned binary, 6 a run-user process survived the kill, 7 configuration,
+# 8 another step is live.
+#
+# Modes. `root` (the default, and the only mode reachable through ssh) runs the binary as the run
+# user and kills by user. `user` (ASF_SEAT_RUNNER_MODE=user, direct invocation only) is a test
+# channel: it runs as the caller, resets no home, checks the binary by path (and digest) only and
+# kills by session and working folder. It isolates nothing.
+#
+# Configuration: /etc/asf/seat-runner.conf (root-owned, key=value), or ASF_SEAT_RUNNER_CONF on
+# direct invocation only. Through ssh every override is refused.
+# SC2015: `check && check || die` is deliberate (die exits). SC2016: single-quoted scripts run as
+# the run user and take their values as positional parameters, never by interpolation.
+# shellcheck disable=SC2015,SC2016
+set -uo pipefail
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+export LC_ALL=C
+umask 022
+shopt -s nullglob
+cd / || exit 1
+
+readonly E_FAIL=1 E_USAGE=2 E_REFUSED=3 E_NOTFOUND=4 E_BINARY=5 E_KILL=6 E_CONFIG=7 E_BUSY=8
+readonly ID_RE='^[A-Za-z0-9][A-Za-z0-9-]{0,127}$'
+readonly SEG_RE='^[A-Za-z0-9._-]+$'
+readonly STATUS_TAG='ASF-RUNNER-STATUS'
+readonly EXEC_MAGIC='ASF-SEAT-EXEC-1'
+readonly MAX_FILES=16 MAX_FILE_BYTES=1048576
+
+# ---- configuration (defaults) ----
+RUN_USER=asf-run
+BASE=/srv/asf/seat
+HARNESS_BIN=''
+HARNESS_SHA256=''
+SKEL=/usr/local/lib/asf/skel
+KEEP=(.claude/.credentials.json .claude.json)
+SWEEP=(/tmp /var/tmp /dev/shm /run/lock /var/crash /dev/mqueue)
+LOGIN_JSON=.claude.json
+LOGIN_JSON_KEYS=(oauthAccount userID hasCompletedOnboarding lastOnboardingVersion primaryApiKey customApiKeyResponses)
+LOGIN_JSON_MAX=1048576
+LOCK=/run/asf-runner.lock
+LOCK_WAIT=300
+CONF=/etc/asf/seat-runner.conf
+CONF_EXPLICIT=0
+MODE=root
+
+# ---- state ----
+RUN_UID=''
+RUN_GID=''
+RUN_HOME=''
+CHILD_SID=''
+KILL_DIR=''
+
+die() {
+  local code=$1
+  shift
+  printf 'asf-seat-runner: %s\n' "$*" >&2
+  exit "$code"
+}
+
+# ---- helpers ----
+
+valid_rel() { # a relative path of plain segments
+  local rel=$1 seg
+  [ -n "$rel" ] && [ "${#rel}" -le 512 ] || return 1
+  [[ $rel != /* && $rel != */ && $rel != *//* ]] || return 1
+  local IFS=/
+  for seg in $rel; do
+    [[ $seg =~ $SEG_RE && $seg != . && $seg != .. ]] || return 1
+  done
+}
+
+valid_abs() {
+  [[ $1 == /* && $1 != / && $1 =~ ^[A-Za-z0-9._/-]+$ && $1 != */../* && $1 != */.. && $1 != */./* ]]
+}
+
+mode_of() { stat -c '%a' -- "$1" 2>/dev/null; }
+owner_of() { stat -c '%u' -- "$1" 2>/dev/null; }
+
+# Every component of $1, up to /, is owned by root and writable by nobody else (a sticky
+# directory, such as /tmp, may be world-writable: others cannot rename root's entries in it).
+secure_chain() {
+  local p=$1 m
+  while :; do
+    [ "$(owner_of "$p")" = 0 ] || return 1
+    m=$(mode_of "$p") || return 1
+    if (((8#$m) & 8#022)); then
+      [ -d "$p" ] && (((8#$m) & 8#1000)) || return 1
+    fi
+    [ "$p" = / ] && return 0
+    p=$(dirname -- "$p")
+  done
+}
+
+root_dir_ok() { # a real directory owned by root that nobody else can write
+  local m
+  [ -d "$1" ] && [ ! -L "$1" ] && [ "$(owner_of "$1")" = 0 ] || return 1
+  m=$(mode_of "$1") || return 1
+  (((8#$m) & 8#022)) && return 1
+  return 0
+}
+
+# Runs "$@" as the run user: no groups, no capabilities, no new privileges. `user` mode runs as is.
+as_run_user() {
+  if [ "$MODE" = root ]; then
+    setpriv --reuid="$RUN_UID" --regid="$RUN_GID" --clear-groups --no-new-privs \
+      --inh-caps=-all --bounding-set=-all -- "$@" 9>&-
+  else
+    "$@" 9>&-
+  fi
+}
+
+# PIDs this runner must end: root mode, every live process with the run user as real, effective
+# or saved UID; user mode, the processes in session $1 or with a working folder under $2.
+target_pids() {
+  local sid=${1:-} dir=${2:-} p pid key a b c d state uids stat rest sess cwd
+  for p in /proc/[0-9]*; do
+    pid=${p#/proc/}
+    [ "$pid" = "$$" ] || [ "$pid" = "$BASHPID" ] && continue
+    if [ "$MODE" = root ]; then
+      state='' uids=''
+      {
+        while IFS=$'\t' read -r key a b c d; do
+          case $key in
+          State:) state=${a%% *} ;;
+          Uid:)
+            uids=" $a $b $c "
+            break
+            ;;
+          esac
+        done <"$p/status"
+      } 2>/dev/null || continue
+      [ "$state" = Z ] || [ "$state" = X ] && continue
+      [[ $uids == *" $RUN_UID "* ]] && printf '%s\n' "$pid"
+    else
+      { stat=$(<"$p/stat"); } 2>/dev/null || continue
+      rest=${stat##*) }
+      read -r state _ _ sess _ <<<"$rest"
+      [ "$state" = Z ] || [ "$state" = X ] && continue
+      if [ -n "$sid" ] && [ "$sess" = "$sid" ]; then
+        printf '%s\n' "$pid"
+        continue
+      fi
+      if [ -n "$dir" ]; then
+        cwd=$(readlink -- "$p/cwd" 2>/dev/null) || continue
+        if [ "$cwd" = "$dir" ] || [[ $cwd == "$dir"/* ]]; then printf '%s\n' "$pid"; fi
+      fi
+    fi
+  done
+}
+
+# Ends every process of the run user (root) or of the step (user), until none is left. Root mode
+# kills as the run user: kill(-1) reaches exactly the processes that user may signal, in one
+# sweep the kernel makes atomic against fork.
+kill_all() {
+  local sid=${1:-} dir=${2:-} i
+  local -a pids
+  for ((i = 0; i < 100; i++)); do
+    if [ "$MODE" = root ]; then
+      # The guard stops a failed identity switch from ever running kill -1 as root.
+      as_run_user /bin/bash -c '[ "$EUID" = "$0" ] && [ "$UID" = "$0" ] && [ "$EUID" != 0 ] && kill -KILL -1' \
+        "$RUN_UID" </dev/null >/dev/null 2>&1
+    fi
+    mapfile -t pids < <(target_pids "$sid" "$dir")
+    [ "${#pids[@]}" -eq 0 ] && return 0
+    if [ "$MODE" = root ]; then
+      as_run_user /bin/kill -KILL "${pids[@]}" </dev/null >/dev/null 2>&1
+    else
+      kill -KILL "${pids[@]}" 2>/dev/null
+    fi
+    sleep 0.05
+  done
+  return 1
+}
+
+# shellcheck disable=SC2317 # invoked by the trap
+on_signal() {
+  trap - HUP INT TERM
+  kill_all "$CHILD_SID" "$KILL_DIR"
+  exit "$E_FAIL"
+}
+
+# ---- lock ----
+
+take_lock() {
+  local lock=$LOCK
+  if [ "$MODE" = root ]; then
+    [ ! -L "$lock" ] && { [ ! -e "$lock" ] || [ "$(owner_of "$lock")" = 0 ]; } || die "$E_CONFIG" "the runner lock is not root's"
+  else
+    lock=$BASE.lock
+    mkdir -p -- "$(dirname -- "$lock")" || die "$E_FAIL" "cannot create the runner lock"
+  fi
+  exec 9>>"$lock" || die "$E_FAIL" "cannot open the runner lock"
+  flock -w "$LOCK_WAIT" 9 || die "$E_FAIL" "the runner is busy"
+}
+
+release_lock() { exec 9>&-; }
+
+# ---- configuration ----
+
+load_conf() {
+  local line key val
+  if [ ! -e "$CONF" ]; then
+    [ "$CONF_EXPLICIT" = 1 ] && die "$E_CONFIG" "configuration file missing"
+    return 0
+  fi
+  [ -f "$CONF" ] && [ ! -L "$CONF" ] || die "$E_CONFIG" "configuration is not a regular file"
+  if [ "$MODE" = root ]; then
+    secure_chain "$CONF" || die "$E_CONFIG" "configuration must be root-owned and writable by root only"
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ $line =~ ^[[:space:]]*(#.*)?$ ]] && continue
+    [[ $line =~ ^([a-z_0-9]+)=([A-Za-z0-9\ ._/-]*)$ ]] || die "$E_CONFIG" "bad configuration line"
+    key=${BASH_REMATCH[1]}
+    val=${BASH_REMATCH[2]}
+    case $key in
+    run_user) RUN_USER=$val ;;
+    base) BASE=$val ;;
+    harness_bin) HARNESS_BIN=$val ;;
+    harness_sha256) HARNESS_SHA256=$val ;;
+    skel) SKEL=$val ;;
+    keep) read -r -a KEEP <<<"$val" ;;
+    sweep) read -r -a SWEEP <<<"$val" ;;
+    login_json_keys) read -r -a LOGIN_JSON_KEYS <<<"$val" ;;
+    *) die "$E_CONFIG" "unknown configuration key" ;;
+    esac
+  done <"$CONF"
+}
+
+check_conf() {
+  local k t s entry
+  valid_abs "$BASE" || die "$E_CONFIG" "base must be an absolute path"
+  valid_abs "$HARNESS_BIN" || die "$E_CONFIG" "harness_bin must be an absolute path"
+  [ -z "$HARNESS_SHA256" ] || [[ $HARNESS_SHA256 =~ ^[0-9a-f]{64}$ ]] || die "$E_CONFIG" "bad harness_sha256"
+  [ "$MODE" = root ] || return 0
+  valid_abs "$SKEL" || die "$E_CONFIG" "skel must be an absolute path"
+  [ "${#KEEP[@]}" -gt 0 ] || die "$E_CONFIG" "keep must name the login files"
+  for k in "${KEEP[@]}"; do valid_rel "$k" || die "$E_CONFIG" "bad keep path"; done
+  for t in "${SWEEP[@]}"; do valid_abs "$t" || die "$E_CONFIG" "bad sweep folder"; done
+  for t in "${LOGIN_JSON_KEYS[@]}"; do [[ $t =~ ^[A-Za-z][A-Za-z0-9_]{0,63}$ ]] || die "$E_CONFIG" "bad login_json_keys"; done
+  # Without these the run user can hard-link a root file into its home (the reset keeps login
+  # files) or plant a symlink in a sticky folder for root to follow.
+  for s in protected_hardlinks protected_symlinks; do
+    [ "$(cat "/proc/sys/fs/$s" 2>/dev/null)" = 1 ] || die "$E_CONFIG" "fs.$s must be 1"
+  done
+  # The run user's home is emptied before every exec: refuse anything but a dedicated account.
+  [[ $RUN_USER =~ ^asf-[a-z0-9-]+$ && $RUN_USER != asf-ctl ]] || die "$E_CONFIG" "run_user must be a dedicated asf-* account"
+  [ "$RUN_USER" != "${SUDO_USER:-}" ] || die "$E_CONFIG" "run_user is the login user"
+  entry=$(getent passwd "$RUN_USER") || die "$E_CONFIG" "run_user does not exist"
+  IFS=: read -r _ _ RUN_UID RUN_GID _ RUN_HOME _ <<<"$entry"
+  [[ $RUN_UID =~ ^[0-9]+$ && $RUN_GID =~ ^[0-9]+$ ]] || die "$E_CONFIG" "bad passwd entry"
+  [ "$RUN_UID" != 0 ] && [ "$RUN_GID" != 0 ] || die "$E_CONFIG" "run_user must not be root"
+  [ "$RUN_UID" != "${SUDO_UID:-}" ] || die "$E_CONFIG" "run_user is the login user"
+  valid_abs "$RUN_HOME" || die "$E_CONFIG" "run_user home must be an absolute path"
+  secure_chain "$(dirname -- "$RUN_HOME")" || die "$E_CONFIG" "the folder holding the home must be root-owned"
+}
+
+# ---- layout ----
+
+step_dir() { printf '%s/%s/%s' "$BASE" "$1" "$2"; }
+
+ensure_root_dir() { # creates $1 (root, 0711) if missing; refuses anything else
+  local d=$1 up
+  if [ "$MODE" = root ]; then
+    if [ ! -e "$d" ] && [ ! -L "$d" ]; then
+      up=$(dirname -- "$d")
+      while [ ! -e "$up" ] && [ ! -L "$up" ]; do up=$(dirname -- "$up"); done
+      secure_chain "$up" || die "$E_CONFIG" "parent of a runner folder is not root-owned"
+      mkdir -p -- "$(dirname -- "$d")" || die "$E_FAIL" "cannot create a runner folder"
+      mkdir -m 0711 -- "$d" 2>/dev/null || [ -d "$d" ] || die "$E_FAIL" "cannot create a runner folder"
+    fi
+    root_dir_ok "$d" || die "$E_CONFIG" "runner folder is not a root-owned directory"
+  else
+    mkdir -p -- "$d" && chmod 0700 -- "$d" || die "$E_FAIL" "cannot create a runner folder"
+  fi
+}
+
+check_base() {
+  if [ "$MODE" = root ]; then
+    [ -e "$BASE" ] || return 1
+    root_dir_ok "$BASE" && secure_chain "$BASE" || die "$E_CONFIG" "base is not a root-owned directory"
+  else
+    [ -d "$BASE" ] || return 1
+  fi
+}
+
+step_exists() {
+  local run=$1 step=$2 d
+  check_base || return 1
+  d=$(step_dir "$run" "$step")
+  [ -d "$BASE/$run" ] && [ ! -L "$BASE/$run" ] || return 1
+  if [ "$MODE" = root ]; then root_dir_ok "$BASE/$run" || die "$E_CONFIG" "run folder is not root-owned"; fi
+  [ -d "$d" ] && [ ! -L "$d" ]
+}
+
+# "<run> <step>" of every step folder (anything else under the base counts as a step too, so a
+# stray folder blocks a start rather than being ignored).
+steps() {
+  local r s rn sn
+  check_base || return 0
+  for r in "$BASE"/*/; do
+    rn=${r%/}
+    rn=${rn##*/}
+    for s in "$BASE/$rn"/*/; do
+      sn=${s%/}
+      sn=${sn##*/}
+      printf '%s %s\n' "$rn" "$sn"
+    done
+  done
+}
+
+# ---- the pinned binary ----
+
+# Prints the real path of the pinned binary, or fails: argv[0] is exactly `harness_bin`; root
+# mode, its real file and every folder above it are root-owned and writable by root only.
+pin_binary() {
+  local real sum
+  [ "$1" = "$HARNESS_BIN" ] || return 1
+  real=$(realpath -e -- "$HARNESS_BIN" 2>/dev/null) || return 1
+  [ -f "$real" ] && [ -x "$real" ] || return 1
+  if [ "$MODE" = root ]; then secure_chain "$real" || return 1; fi
+  if [ -n "$HARNESS_SHA256" ]; then
+    sum=$(sha256sum -- "$real" 2>/dev/null) || return 1
+    [ "${sum%% *}" = "$HARNESS_SHA256" ] || return 1
+  fi
+  printf '%s' "$real"
+}
+
+# ---- home reset (root mode) ----
+
+# A kept login file: a regular file of the run user with no other name. A hard link (to
+# /etc/shadow, say) is never kept, so root never acts on an inode the run user did not make.
+kept_file_ok() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%h %u' -- "$1" 2>/dev/null)" = "1 $RUN_UID" ]
+}
+
+# `.claude.json` is Claude Code's whole global config (project trust, allowed tools, MCP servers),
+# not only the login: keep its login keys and drop the rest, so a step cannot leave settings for
+# the next one. Parsed by jq as the run user; anything odd removes the file.
+filter_login_json() {
+  local home=$1 f out
+  f=$home/$LOGIN_JSON
+  [ -f "$f" ] && [ ! -L "$f" ] || return 0
+  command -v jq >/dev/null || die "$E_CONFIG" "jq is required to reset the login config"
+  if [ "$(stat -c %s -- "$f")" -gt "$LOGIN_JSON_MAX" ]; then
+    rm -f -- "$f"
+    return
+  fi
+  if ! out=$(as_run_user env -i PATH="$PATH" jq -c \
+    'if type == "object" then with_entries(select(.key | IN($ARGS.positional[]))) else error("not an object") end' \
+    --args "${LOGIN_JSON_KEYS[@]}" <"$f" 2>/dev/null) || [[ $out != '{'* ]]; then
+    rm -f -- "$f"
+    return
+  fi
+  rm -f -- "$f.asf-new" || return 1
+  (
+    umask 077
+    set -C
+    printf '%s\n' "$out" >"$f.asf-new"
+  ) || return 1
+  chown -h "$RUN_UID:$RUN_GID" -- "$f.asf-new" && mv -f -- "$f.asf-new" "$f"
+}
+
+# Empties the home except the keep-list (moved past by name, never opened), then copies the
+# skeleton. No run-user process exists while this runs (kill_all just passed).
+reset_home() {
+  local home=$RUN_HOME k p rel
+  local -A keep=() ancestors=()
+  secure_chain "$SKEL" && [ -d "$SKEL" ] || die "$E_CONFIG" "skeleton missing or not root-owned"
+  [ -z "$(find "$SKEL" \( ! -user 0 -o -perm /022 \) ! -type l -print -quit)" ] || die "$E_CONFIG" "skeleton not root-owned"
+  for k in "${KEEP[@]}"; do
+    [ ! -e "$SKEL/$k" ] && [ ! -L "$SKEL/$k" ] || die "$E_CONFIG" "skeleton holds a keep-list path"
+    keep[$k]=1
+    p=$k
+    while [[ $p == */* ]]; do
+      p=${p%/*}
+      ancestors[$p]=1
+    done
+  done
+  if [ -L "$home" ] || { [ -e "$home" ] && [ ! -d "$home" ]; }; then rm -f -- "$home" || return 1; fi
+  [ -d "$home" ] || install -d -m 0700 -o "$RUN_UID" -g "$RUN_GID" -- "$home" || return 1
+  while IFS= read -r -d '' p; do
+    rel=${p#"$home"/}
+    if [ -n "${keep[$rel]+x}" ] && kept_file_ok "$p"; then continue; fi
+    if [ -n "${ancestors[$rel]+x}" ] && [ -d "$p" ] && [ ! -L "$p" ] && [ "$(owner_of "$p")" = "$RUN_UID" ]; then
+      continue
+    fi
+    rm -rf -- "$p" || return 1
+  done < <(find "$home" -xdev -mindepth 1 -depth -print0)
+  cp -R -P --preserve=mode,timestamps -- "$SKEL/." "$home/" || return 1
+  (cd -- "$SKEL" && find . -mindepth 1 -print0) | while IFS= read -r -d '' p; do
+    chown -h "$RUN_UID:$RUN_GID" -- "$home/${p#./}" || exit 1
+  done || return 1
+  if [ -n "${keep[$LOGIN_JSON]+x}" ]; then filter_login_json "$home" || return 1; fi
+  chown -h "$RUN_UID:$RUN_GID" -- "$home" || return 1
+  chmod 0700 -- "$home"
+}
+
+sweep_tmp() { # deletes the run user's files in the shared temporary folders
+  local d
+  for d in "${SWEEP[@]}"; do
+    [ -d "$d" ] && [ ! -L "$d" ] || continue
+    find "$d" -xdev -mindepth 1 \( -path "$BASE" -o -path "$RUN_HOME" \) -prune -o \
+      -user "$RUN_UID" -prune -exec rm -rf -- {} + 2>/dev/null
+    [ -z "$(find "$d" -xdev -mindepth 1 \( -path "$BASE" -o -path "$RUN_HOME" \) -prune -o \
+      -user "$RUN_UID" -print -quit 2>/dev/null)" ] || return 1
+  done
+}
+
+# SysV IPC objects outlive every process: removed as the run user (its own objects only).
+remove_ipc() { as_run_user env -i PATH="$PATH" ipcrm --all </dev/null >/dev/null 2>&1 || true; }
+
+# Root mode: nothing of the run user survives into the next exec or past a kill.
+clean_run_user() {
+  [ "$MODE" = root ] || return 0
+  reset_home || die "$E_FAIL" "home reset failed"
+  sweep_tmp || die "$E_FAIL" "temporary folder sweep failed"
+  remove_ipc
+  kill_all "" "$KILL_DIR" || die "$E_KILL" "a run-user process survived the kill"
+}
+
+# ---- start ----
+
+cmd_start() {
+  local run=$1 step=$2 d
+  d=$(step_dir "$run" "$step")
+  KILL_DIR=$d
+  [ ! -e "$d" ] && [ ! -L "$d" ] || die "$E_USAGE" "step folder already exists"
+  [ -z "$(steps)" ] || die "$E_BUSY" "the seat box holds another step"
+  if [ "$MODE" = root ] && [ -n "$(target_pids)" ]; then
+    # A leftover is ended, so it can do no more and the next start can pass.
+    kill_all || die "$E_KILL" "a run-user process survived the kill"
+    printf 'refused leftover-process\n'
+    exit "$E_REFUSED"
+  fi
+  clean_run_user
+  ensure_root_dir "$BASE"
+  [ "$MODE" = root ] && { secure_chain "$BASE" || die "$E_CONFIG" "base is not root-owned"; }
+  ensure_root_dir "$BASE/$run"
+  if [ "$MODE" = root ]; then
+    install -d -m 0700 -o "$RUN_UID" -g "$RUN_GID" -- "$d" || die "$E_FAIL" "cannot create the step folder"
+    as_run_user mkdir -m 0755 -- "$d/worktree" "$d/harness" || die "$E_FAIL" "cannot create the step folder"
+  else
+    mkdir -m 0700 -- "$d" && mkdir -m 0755 -- "$d/worktree" "$d/harness" || die "$E_FAIL" "cannot create the step folder"
+  fi
+}
+
+# ---- exec ----
+
+read_field() {
+  IFS= read -r -d '' "$1" || die "$E_USAGE" "short exec header"
+}
+
+read_count() { # read_count <var> <max>
+  local v
+  read_field v
+  [[ $v =~ ^(0|[1-9][0-9]{0,2})$ ]] && ((v <= $2)) || die "$E_USAGE" "bad count in the exec header"
+  printf -v "$1" '%s' "$v"
+}
+
+read_exec_header() {
+  local magic n i v p m
+  read_field magic
+  [ "$magic" = "$EXEC_MAGIC" ] || die "$E_USAGE" "bad exec header"
+  read_count n 256
+  ((n >= 1)) || die "$E_USAGE" "bad argc"
+  ARGV=()
+  for ((i = 0; i < n; i++)); do
+    read_field v
+    ARGV+=("$v")
+  done
+  read_count n 256
+  ENVV=()
+  for ((i = 0; i < n; i++)); do
+    read_field v
+    [[ $v =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || die "$E_USAGE" "bad environment entry"
+    ENVV+=("$v")
+  done
+  read_count n "$MAX_FILES"
+  FILE_PATHS=()
+  FILE_MODES=()
+  FILE_DATA=()
+  for ((i = 0; i < n; i++)); do
+    read_field p
+    valid_rel "$p" || die "$E_USAGE" "bad harness file path"
+    read_field m
+    # No setuid, setgid or sticky bit, and the run user always reads its own file.
+    [[ $m =~ ^0?[0-7]{3}$ ]] && (((8#$m) & 8#400)) || die "$E_USAGE" "bad harness file mode"
+    read_field v
+    [ "${#v}" -le "$MAX_FILE_BYTES" ] || die "$E_USAGE" "harness file too large"
+    FILE_PATHS+=("$p")
+    FILE_MODES+=("$m")
+    FILE_DATA+=("$v")
+  done
+}
+
+# Empties `worktree/` and writes the harness files, as the run user (who owns the step folder;
+# no run-user process exists while this runs).
+prepare_step() {
+  local d=$1 i
+  as_run_user /bin/bash -c 'rm -rf -- "$0/worktree" && mkdir -m 0755 -- "$0/worktree"' "$d" </dev/null ||
+    return 1
+  for i in "${!FILE_PATHS[@]}"; do
+    printf '%s' "${FILE_DATA[$i]}" | as_run_user /bin/bash -c \
+      'umask 077 && mkdir -p -- "${0%/*}" && rm -f -- "$0" && cat >"$0" && chmod "$1" -- "$0"' \
+      "$d/harness/${FILE_PATHS[$i]}" "${FILE_MODES[$i]}" || return 1
+  done
+}
+
+now_us() { printf '%s' "${EPOCHREALTIME/./}"; }
+
+cmd_exec() {
+  local run=$1 step=$2 secs=$3 d bin rc timed=0 start elapsed
+  # Checked under the lock: a kill that ran while this exec waited for it is seen here.
+  step_exists "$run" "$step" || die "$E_NOTFOUND" "no such step"
+  d=$(step_dir "$run" "$step")
+  KILL_DIR=$d
+  ARGV=()
+  ENVV=()
+  read_exec_header
+  bin=$(pin_binary "${ARGV[0]}") || die "$E_BINARY" "not the pinned harness binary"
+  ARGV[0]=$bin
+  kill_all "" "$d" || die "$E_KILL" "a run-user process survived the kill"
+  clean_run_user
+  prepare_step "$d" || die "$E_FAIL" "cannot write the harness files"
+
+  start=$(now_us)
+  exec 3<&0
+  # setsid: the child's session is the kill scope in user mode. timeout runs as root in root
+  # mode, so the run user cannot end it; it ends the step even if the service is gone.
+  if [ "$MODE" = root ]; then
+    setsid -w timeout -k 5 "$secs" setpriv --reuid="$RUN_UID" --regid="$RUN_GID" --clear-groups --no-new-privs \
+      --inh-caps=-all --bounding-set=-all -- env -i -C "$d/worktree" -- "${ENVV[@]}" "${ARGV[@]}" 0<&3 3<&- 9>&- &
+  else
+    setsid -w timeout -k 5 "$secs" env -i -C "$d/worktree" -- "${ENVV[@]}" "${ARGV[@]}" 0<&3 3<&- 9>&- &
+  fi
+  CHILD_SID=$!
+  exec 3<&- 0</dev/null
+  [ "$MODE" = user ] && printf '%s\n' "$CHILD_SID" >"$d/.asf-sid"
+  # The child is in place: a kill may now run, and it reaches the child.
+  release_lock
+  wait "$CHILD_SID"
+  rc=$?
+  elapsed=$(($(now_us) - start))
+  if { [ "$rc" = 124 ] || [ "$rc" = 137 ]; } && ((elapsed >= secs * 1000000)); then timed=1; fi
+  kill_all "$CHILD_SID" "$d" || die "$E_KILL" "a run-user process survived the kill"
+  printf '\n%s %d %d\n' "$STATUS_TAG" "$rc" "$timed" >&2
+}
+
+# ---- kill / list ----
+
+cmd_kill() {
+  local run=$1 step=$2 d sid=''
+  d=$(step_dir "$run" "$step")
+  KILL_DIR=$d
+  if ! step_exists "$run" "$step"; then
+    # Another step is the live one: this kill has nothing of its own to end.
+    [ -z "$(steps)" ] || return 0
+    [ "$MODE" = root ] || return 0
+    kill_all || die "$E_KILL" "a run-user process survived the kill"
+    clean_run_user
+    return 0
+  fi
+  if [ "$MODE" = user ] && [ -f "$d/.asf-sid" ]; then read -r sid <"$d/.asf-sid" || sid=''; fi
+  [[ $sid =~ ^[0-9]+$ ]] || sid=''
+  kill_all "$sid" "$d" || die "$E_KILL" "a run-user process survived the kill"
+  rm -rf -- "$d" || die "$E_FAIL" "cannot remove the step folder"
+  rmdir -- "$BASE/$run" 2>/dev/null
+  # The owner may later log in as the run user (`sudo -iu asf-run claude`): nothing a step
+  # planted in the home may be there then.
+  clean_run_user
+}
+
+cmd_list() {
+  local only=${1:-} rn sn
+  while read -r rn sn; do
+    [[ $rn =~ $ID_RE && $sn =~ $ID_RE ]] || continue
+    [ -z "$only" ] || [ "$rn" = "$only" ] || continue
+    [ -L "$BASE/$rn" ] || [ -L "$BASE/$rn/$sn" ] && continue
+    printf '%s %s\n' "$rn" "$sn"
+  done < <(steps)
+}
+
+# ---- entry ----
+
+main() {
+  local -a w
+  if [ -n "${SSH_ORIGINAL_COMMAND+x}" ]; then
+    [ "$#" -eq 0 ] || die "$E_USAGE" "arguments and an ssh command both given"
+    [ -z "${ASF_SEAT_RUNNER_MODE+x}" ] && [ -z "${ASF_SEAT_RUNNER_CONF+x}" ] || die "$E_USAGE" "overrides are refused through ssh"
+    [[ $SSH_ORIGINAL_COMMAND =~ ^[A-Za-z0-9\ ._/-]{1,1024}$ ]] || die "$E_USAGE" "bad characters in the command"
+    read -r -a w <<<"$SSH_ORIGINAL_COMMAND"
+  else
+    w=("$@")
+    MODE=${ASF_SEAT_RUNNER_MODE:-root}
+    if [ -n "${ASF_SEAT_RUNNER_CONF+x}" ]; then
+      CONF=$ASF_SEAT_RUNNER_CONF
+      CONF_EXPLICIT=1
+    fi
+  fi
+  case $MODE in
+  root) [ "$EUID" = 0 ] || die "$E_USAGE" "root mode needs root" ;;
+  user) ;;
+  *) die "$E_USAGE" "unknown mode" ;;
+  esac
+  [ "${BASH_VERSINFO[0]}" -ge 5 ] || die "$E_CONFIG" "bash 5 or later is required"
+  load_conf
+  check_conf
+  trap on_signal HUP INT TERM
+
+  local verb=${w[0]:-} n=${#w[@]}
+  case $verb in
+  start | kill)
+    [ "$n" = 3 ] || die "$E_USAGE" "usage: $verb <run> <step>"
+    ;;
+  exec)
+    [ "$n" = 4 ] || die "$E_USAGE" "usage: exec <run> <step> <seconds>"
+    [[ ${w[3]} =~ ^[1-9][0-9]{0,5}$ ]] || die "$E_USAGE" "bad seconds"
+    ;;
+  list)
+    [ "$n" -le 2 ] || die "$E_USAGE" "usage: list [<run>]"
+    if [ "$n" = 2 ]; then [[ ${w[1]} =~ $ID_RE ]] || die "$E_USAGE" "bad id"; fi
+    cmd_list "${w[1]:-}"
+    exit 0
+    ;;
+  *) die "$E_USAGE" "unknown verb" ;;
+  esac
+  [[ ${w[1]} =~ $ID_RE && ${w[2]} =~ $ID_RE ]] || die "$E_USAGE" "bad id"
+  take_lock
+  case $verb in
+  start) cmd_start "${w[1]}" "${w[2]}" ;;
+  exec) cmd_exec "${w[1]}" "${w[2]}" "${w[3]}" ;;
+  kill) cmd_kill "${w[1]}" "${w[2]}" ;;
+  esac
+  exit 0
+}
+
+main "$@"
