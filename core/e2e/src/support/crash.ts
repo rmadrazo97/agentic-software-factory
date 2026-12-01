@@ -30,11 +30,16 @@ export async function doomedService(w: World): Promise<Doomed> {
     },
   };
   // A dead service's frozen calls must unwind before the world stops it.
-  w.onClose(async () => {
+  w.beforeStop(async () => {
     sandbox.release();
     await d.ticking?.catch(() => undefined);
   });
   return d;
+}
+
+/** The next service after a crash: a sandbox wrapper of its own (the dead one's is frozen), new ports. */
+export function restart(w: World): Promise<RunningService> {
+  return w.start({ sandbox: new ScriptedSandbox(w.fakeSandbox), freshPorts: true });
 }
 
 /** Ticks `d` until a build or fix step's agent is live, then kills the process. */

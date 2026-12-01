@@ -179,6 +179,7 @@ export class World {
   home!: string;
   private services: RunningService[] = [];
   private cleanups: (() => Promise<unknown>)[] = [];
+  private preStops: (() => Promise<unknown>)[] = [];
   private outputs: Outputs = {};
   private ports!: { api: number };
 
@@ -365,7 +366,13 @@ export class World {
     this.cleanups.push(fn);
   }
 
+  /** Runs first at `close`, before any service stops (e.g. letting a "crashed" service's code unwind). */
+  beforeStop(fn: () => Promise<unknown>): void {
+    this.preStops.push(fn);
+  }
+
   async close(): Promise<void> {
+    for (const f of this.preStops.splice(0)) await f().catch(() => undefined);
     // A scenario that failed mid-step leaves a tick waiting on it: end every live step first.
     if (this.svc) await this.svc.ctx.control.pause('teardown', true, 'service').catch(() => undefined);
     for (const s of this.services.reverse()) await s.stop().catch(() => undefined);

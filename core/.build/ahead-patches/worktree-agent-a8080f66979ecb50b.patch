@@ -1,0 +1,2619 @@
+From baf552d3f8e747047da2d35e8b56e6713bee8415 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 03:54:04 +0000
+Subject: [PATCH] v0.6 ahead: seat-box
+
+Containment candidate A on seat: the seat-box HarnessHost (exec, kill), the four
+run-token sandbox tools (sh, read, write, edit) over the Sandbox seam, the
+SeatGuardedSandbox keeping the seat listener and run token out of the microVM,
+and the isolation suite (boundary probes skipped on plain fakes, run against a
+namespace stand-in where available). Proposed contract in
+core/.build/requests/ahead-v06-seatbox.md.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XFDgWAx11SfQwBccSAMnQs
+---
+ core/.build/notes/ahead-v06-seatbox.md        |  98 ++++++
+ core/.build/requests/ahead-v06-seatbox.md     |  76 +++++
+ core/packages/seat-box/package.json           |  36 +++
+ core/packages/seat-box/src/boundary.test.ts   | 285 +++++++++++++++++
+ .../seat-box/src/harness-host.test.ts         | 169 +++++++++++
+ core/packages/seat-box/src/harness-host.ts    | 135 ++++++++
+ core/packages/seat-box/src/index.ts           |  87 ++++++
+ .../seat-box/src/proposed-contract.ts         | 164 ++++++++++
+ .../seat-box/src/seat-isolation.test.ts       | 175 +++++++++++
+ core/packages/seat-box/src/seat-isolation.ts  | 219 +++++++++++++
+ .../seat-box/src/testing/listeners.ts         |  48 +++
+ .../src/testing/namespaced-sandbox.ts         | 172 +++++++++++
+ .../seat-box/src/testing/recording-sandbox.ts |  97 ++++++
+ core/packages/seat-box/src/tools.test.ts      | 284 +++++++++++++++++
+ core/packages/seat-box/src/tools.ts           | 287 ++++++++++++++++++
+ .../seat-box/src/worktree-path.test.ts        |  40 +++
+ core/packages/seat-box/src/worktree-path.ts   |  32 ++
+ core/packages/seat-box/tsconfig.json          |  17 ++
+ core/pnpm-lock.yaml                           |  22 ++
+ 19 files changed, 2443 insertions(+)
+ create mode 100644 core/.build/notes/ahead-v06-seatbox.md
+ create mode 100644 core/.build/requests/ahead-v06-seatbox.md
+ create mode 100644 core/packages/seat-box/package.json
+ create mode 100644 core/packages/seat-box/src/boundary.test.ts
+ create mode 100644 core/packages/seat-box/src/harness-host.test.ts
+ create mode 100644 core/packages/seat-box/src/harness-host.ts
+ create mode 100644 core/packages/seat-box/src/index.ts
+ create mode 100644 core/packages/seat-box/src/proposed-contract.ts
+ create mode 100644 core/packages/seat-box/src/seat-isolation.test.ts
+ create mode 100644 core/packages/seat-box/src/seat-isolation.ts
+ create mode 100644 core/packages/seat-box/src/testing/listeners.ts
+ create mode 100644 core/packages/seat-box/src/testing/namespaced-sandbox.ts
+ create mode 100644 core/packages/seat-box/src/testing/recording-sandbox.ts
+ create mode 100644 core/packages/seat-box/src/tools.test.ts
+ create mode 100644 core/packages/seat-box/src/tools.ts
+ create mode 100644 core/packages/seat-box/src/worktree-path.test.ts
+ create mode 100644 core/packages/seat-box/src/worktree-path.ts
+ create mode 100644 core/packages/seat-box/tsconfig.json
+
+diff --git a/core/.build/notes/ahead-v06-seatbox.md b/core/.build/notes/ahead-v06-seatbox.md
+new file mode 100644
+index 0000000..1f4d5fa
+--- /dev/null
++++ b/core/.build/notes/ahead-v06-seatbox.md
+@@ -0,0 +1,98 @@
++# ahead-v06-seatbox: `packages/seat-box` (v0.6 V6-6, tool half of V6-7), built ahead
++
++Plan: `docs/poc/plan-v0.6.md` §3.1, §3.4, §3.5, inv-48, inv-51, inv-56 (Candidate A, as reviewed).
++State: `tsc -b packages/seat-box` passes; Biome clean; dependency-cruiser clean; tests 105 passed,
++4 skipped (the simulated boundary group, by design). Contract changes: `core/.build/requests/ahead-v06-seatbox.md`.
++
++## What is in the package
++- `src/proposed-contract.ts`: `HarnessHost` (`exec`, `kill`), `SeatListener`, `SEAT_CREATE_RULES`,
++  the four tools' IDs, per-kind permissions, caps, zod input schemas, outputs, refusal codes,
++  `SandboxToolSink`. Moves to seams/api at V6-0 (request 1, 2).
++- `src/tools.ts` `SandboxTools`: the sink. token hash → binding → the step's microVM handle →
++  `Sandbox.exec` only. `sh` takes an argv (no env field, no command string); `read`/`write`/`edit`
++  run fixed coreutils argvs (`realpath`, `head`/`tail`, `mkdir -p`, `tee`) in the microVM.
++- `src/worktree-path.ts`: lexical path rule (no absolute, `..`, `.`, empty, `\`, control
++  characters, `.git`; ≤ 1024 bytes).
++- `src/seat-isolation.ts` `SeatGuardedSandbox`: a `Sandbox` decorator for the microVM. Refuses
++  `create` without a proxy, with a malformed one, or on the seat port; refuses `exec` whose env
++  names the seat listener (`host:<seatPort>` in any variable) or whose argv/env/stdin holds a
++  protected secret; refuses `putFiles`/`exec` into `harness/`; fails a tar carrying a protected
++  secret (streaming scan across chunk edges). `seatHarnessEnv` builds the seat-side proxy vars.
++- `src/harness-host.ts` `SeatBoxHarnessHost` (`name: 'seat-box'`, `holdsLogin: true`).
++- `src/index.ts` `createSeatBox`: the only wiring entry; refuses the same instance as microVM and
++  seat box; `startStep` protects the run token, binds its hash, refuses a step env naming the seat
++  listener or holding the token; `end()` undoes both.
++
++## Choices (one line each)
++- The seat box is driven through the `Sandbox` seam: the PoC VM's existing `asf-runner` (via the
++  `poc-vm` adapter) already does the home reset, keep-list, pinned binary, `env -i`, timeout and
++  kill-all that plan §3.4 asks of the seat runner; `HarnessHost.exec` = create (once per step) +
++  `putFiles(harness/)` + `exec` in the empty `worktree/`; `kill` = `destroy`. So `vm/asf-seat-runner`
++  (the plan's reduced copy) is **not written**: V6-6 may still reduce the runner; the TS host does
++  not change if it keeps the verbs.
++- `kill` is idempotent, also the normal step end (it removes the harness folder and run token); a
++  running `exec` returns with `exitCode: null`; after a restart it finds the step by `list` and
++  destroys it. One step at a time in the seat box (v0.1 §12); the same step may exec again
++  (`--version`, then the step).
++- argv[0] must equal the pinned binary (`refused-binary`); a `LaunchPlan` setting any proxy
++  variable is refused: only the host sets them (seat listener; loopback excepted for the MCP door).
++- Path rule in the microVM: `realpath -m -- . ./<rel>` must give exactly `<worktree>/<rel>`, so no
++  component is a symlink that resolves (escaping or not: an in-worktree link is refused too). A
++  link loop is left as-is by `realpath -m`; the kernel will not follow it either, so the operation
++  fails (`not-found`/`bad-path`). The check and the operation are separate execs; nothing of the
++  agent runs between them (every exec ends by killing every run process: seam invariant) and calls
++  of one token are serialised.
++- `./<rel>` in every file-tool argv so a name starting with `-` is never an option.
++- `edit` refuses files with U+FFFD or NUL (`not-text`): the seam decodes output as UTF-8, so a
++  non-UTF-8 file would be rewritten.
++- `sh` may name a shell in its argv: inside the microVM that is the agent's business; the tools
++  never build a shell string. Output cut at 256 KiB stdout / 64 KiB stderr with flags.
++- Any symlink-free path is allowed for `write` (including `.claude/**`, `.mcp.json`): the preflight
++  and never-auto-merge classes already govern those.
++- A destroyed or ended step reads as `not-running` (`unknown-handle` mapped); other sandbox
++  failures are `unavailable`, no detail.
++
++## Tests and what they prove
++- `tools.test.ts`: argv not shell-read; exact env, no env input; cwd rule; timeout cap; output cut;
++  bad input table; unknown/session/malformed token and ended step → `not-running`; verify reads
++  only, triage nothing; a token reaches only its own run's microVM; read/write/edit round trip,
++  offset, cap, `too-large`; path table; symlink escape (file, dir, in-worktree alias, loop) with
++  the outside file unchanged; edit cases; serialisation (check and write not interleaved with a
++  concurrent `sh`); structural: shipped modules import no `fs`, `child_process`, `net`, `http`…
++- `seat-isolation.test.ts`: proxy table (seat port on any host refused); env/argv/stdin/tar secret
++  refusals; release counting; `sandboxContract` passes through the guard (over FakeSandbox).
++- `harness-host.test.ts`: layout (files in `harness/` with modes, empty cwd, argv/stdin kept, env =
++  plan + seat proxy vars only); pinned binary; kill ends harness and a detached grandchild, removes
++  the folder, is idempotent; timeout; one step at a time; restart recovery.
++- `boundary.test.ts` (inv-48/inv-51 for the seat box). Seat box = FakeSandbox with a canary login
++  and the harness folder; microVM = another FakeSandbox; two listeners stand in for Envoy.
++  - "What we send": the microVM's only proxy is the sandbox listener; a step env naming the seat
++    listener or holding the token is refused; hostile tool calls put no token, harness file or
++    login into anything sent to or returned from the microVM; the seat box did get them.
++  - Boundary (hostile probes through `sh`/`read`): on plain FakeSandbox **skipped, never passed**.
++    On Linux as root it runs against `testing/namespaced-sandbox.ts`: fresh net/mount/PID
++    namespaces, tmpfs over the seat box's folder, all capabilities dropped, a relay making
++    127.0.0.1:<sandbox port> the one destination. Probes: sandbox listener reached (positive
++    control); seat listener unreachable on loopback and every host address; `cat`, `find`, `grep`,
++    `env`, a planted symlink, `umount` all fail to show the canary. Seat-side positive control:
++    the seat box reads the canary and reaches the seat listener. Mutation check: with the seat box
++    not hidden the group fails (2 failures), so it can fail.
++  - The stand-in is not a sandbox (root without capabilities still owns root's files; raw devices
++    are not hidden). It proves this package builds no bridge (tools, host, env, files); the real
++    microVM boundary is wave D's `boundary: 'real'` run.
++
++## Honesty (plan §3.4, decision 47)
++Agent commands cannot read the login: they run in the microVM, which never gets it, by
++construction and as tested above. The model still talks to a `claude` process in the seat box that
++holds the login; that it has no tool to read it rests on the pinned CLI honouring an empty
++`--tools` list (PoC-3), and a hostile tool result that breaks the CLI itself is not contained.
++`holdsLogin: true` says so in code. Decision 47's exception row stays open; nothing here claims a pass.
++
++## Not done / for the coordinator
++- `vm/asf-seat-runner` and its shellcheck/sshd tests (see choices); the `mcp` registration of the
++  four tools (V6-7, request 3); `harness-claude`'s `--tools ''` argv snapshots (V6-7);
++  `Harness.version(host, …)` (V6-0/V6-7). Root `tsconfig.json` reference, dependency-cruiser
++  `ADAPTERS`, OWNERS: request 4.
++- No external API, so no HTTP fake and no doc sources. No new npm dependency (zod is the catalog's).
++- The e2b adapter's fake is not in this worktree; every suite here takes any `Sandbox`, so V6-3's
++  fake E2B server can be swapped in for the microVM (`createSeatBox({ microVm })`) unchanged.
+diff --git a/core/.build/requests/ahead-v06-seatbox.md b/core/.build/requests/ahead-v06-seatbox.md
+new file mode 100644
+index 0000000..b5ee838
+--- /dev/null
++++ b/core/.build/requests/ahead-v06-seatbox.md
+@@ -0,0 +1,76 @@
++# Requests from ahead-v06-seatbox (`packages/seat-box`, v0.6 V6-6 and the tool half of V6-7)
++
++Everything below is defined today in `packages/seat-box/src/proposed-contract.ts` and implemented
++against. At V6-0 the coordinator moves it; `seat-box` then imports the names from `@asf/seams` /
++`@asf/api` and `proposed-contract.ts` is deleted. No name or shape changes in the move.
++
++## 1. seams (`packages/seams/src/types.ts`, `rules.ts`): `HarnessHost`, `SeatListener`, create rules
++```diff
+++/** Where the harness runs (v0.6 §3.4). Only `seat-box` exists in v0.6. `exec` writes `plan.files`
+++ *  to the step's harness folder, runs argv in the (empty) worktree folder; `kill` ends every
+++ *  process of the step and removes its folders; idempotent; also the normal end of a step. */
+++export interface HarnessHost {
+++  readonly name: 'sandbox' | 'seat-box';
+++  readonly holdsLogin: boolean;
+++  exec(runId: string, stepId: string, plan: LaunchPlan, timeoutMs: number): Promise<ExecRes>;
+++  kill(runId: string, stepId: string): Promise<void>;
+++}
+++export interface SeatListener { host: string; port: number }
++```
++```diff
++ export const SANDBOX_CREATE_RULES = {
++   ...
+++  proxyRequired: 'proxy-required',
+++  /** `opts.proxy` is on the seat listener's port (inv-48). */
+++  seatListener: 'seat-listener',
+++  /** `opts.proxy.url` is not http(s)://host:port, explicit port, no credentials. */
+++  badProxy: 'bad-proxy',
++ } as const;
++```
++(`seat-box` names them `SEAT_CREATE_RULES`; `proxyRequired` is the plan's own §5 entry.)
++`Harness.version(host: HarnessHost, runId, stepId)` stays as the plan's §5 has it; not used here.
++
++## 2. api (`packages/api/src/mcp.ts`): the four tools and their sink
++Move verbatim from `proposed-contract.ts`: `SANDBOX_TOOLS`, `SandboxToolName`, `SANDBOX_TOOL_IDS`
++(`mcp__factory__{sh,read,write,edit}`), `SANDBOX_TOOLS_BY_KIND` (build/fix: all four; verify:
++`read`; triage: none), `SH_TIMEOUT_MAX_S = 600`, `SH_TIMEOUT_DEFAULT_S = 120`,
++`FILE_MAX_BYTES = 256 KiB`, `SH_STDOUT_MAX_BYTES = 256 KiB`, `SH_STDERR_MAX_BYTES = 64 KiB`,
++`SH_ARGV_MAX_WORDS = 256`, `SH_ARGV_MAX_BYTES = 64 KiB`, `TOOL_PATH_MAX_BYTES = 1024`, the zod
++input schemas (`ShInputSchema` has **no** `env` and **no** command-string field: argv only),
++the output types, `SANDBOX_TOOL_REFUSALS`, `ToolResult<T>` and:
++```ts
++export interface SandboxToolSink {      // plan §5: SandboxToolSink.{sh, read, write, edit}(tokenHash, input)
++  sh(tokenHash: string, input: unknown): Promise<ToolResult<ShOutput>>;
++  read(tokenHash: string, input: unknown): Promise<ToolResult<ReadOutput>>;
++  write(tokenHash: string, input: unknown): Promise<ToolResult<WriteOutput>>;
++  edit(tokenHash: string, input: unknown): Promise<ToolResult<EditOutput>>;
++}
++```
++Choices for V6-0 to confirm: `input` is `unknown` (the sink validates again, the door may too);
++the sink never throws; refusals are codes only (the door answers `refused: <code>` as for
++`get_step_input`). `api/src/harness.ts`'s step table then lists `SANDBOX_TOOL_IDS` per kind under
++`allowedTools` with `tools: []` (plan §5, V6-0's change, not this package's).
++
++## 3. V6-7 (`mcp`): register the four tools
++`McpDoorOptions.tools?: SandboxToolSink`; for a run token, the door hashes it (`hashRunToken`)
++and calls the sink; a session token gets `refused: not-running` from the sink (its hash is never
++bound). `createSeatBox(...).tools` is the sink to pass in wiring.
++
++## 4. Root config (coordinator, when the package is merged)
++- `core/tsconfig.json`: add `{ "path": "./packages/seat-box" }` to `references` (so `pnpm build`
++  builds it; `tsc -b packages/seat-box` works without it).
++- `.dependency-cruiser.cjs`: add `seat-box` to `ADAPTERS` (`'(sandbox-poc|harness-claude|forge-github|seat-box)'`)
++  so only `service/src/wiring.ts` may import it. Its own imports are `@asf/api`, `@asf/seams` and
++  `zod`; note `adapters-import-only-seams` would then refuse the `@asf/api` import (it uses
++  `hashRunToken` and `pathSegments`, which seams does not re-export). Either re-export those two
++  from seams (preferred: one line in `seams/src/index.ts`) or allow `api` for this adapter.
++- `core/OWNERS`: `packages/seat-box/**` → V6-6.
++
++## 5. For V6-9 (run) and V6-11 (wiring), not a contract change
++- Wiring: `createSeatBox({ microVm: <E2bSandbox>, seatBox: <PocVmSandbox over the existing
++  asf-runner>, seat: { host, port: deploy.proxy.seatPort }, harnessBinary })`. The service must use
++  `seatBox.sandbox` (the guarded microVM), never the raw E2B adapter, on the `seat` route.
++- Step: `create` (with the sandbox listener's `ProxySpec`) → `putFiles` → `startStep({ runToken,
++  handle, kind, env })` → `host.exec` → `getFiles` → `end()` → `host.kill` → destroy → stop proxy.
++  Kill switch / timeout / proxy loss: stop proxy → `host.kill` → destroy (plan §3.5).
++- The PoC VM's asf-runner `PROBE` list must not include the seat port (the harness must reach it).
+diff --git a/core/packages/seat-box/package.json b/core/packages/seat-box/package.json
+new file mode 100644
+index 0000000..bbf152c
+--- /dev/null
++++ b/core/packages/seat-box/package.json
+@@ -0,0 +1,36 @@
++{
++  "name": "@asf/seat-box",
++  "version": "0.1.0",
++  "private": true,
++  "description": "v0.6 candidate A on seat: the seat-box harness host and the four sandbox MCP tools (deleted in v0.7)",
++  "license": "UNLICENSED",
++  "type": "module",
++  "engines": {
++    "node": ">=22.22"
++  },
++  "exports": {
++    ".": {
++      "source": "./src/index.ts",
++      "types": "./dist/index.d.ts",
++      "default": "./dist/index.js"
++    }
++  },
++  "files": [
++    "dist"
++  ],
++  "scripts": {
++    "build": "tsc -b",
++    "typecheck": "tsc -b",
++    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/seat-box"
++  },
++  "dependencies": {
++    "@asf/api": "workspace:*",
++    "@asf/seams": "workspace:*",
++    "zod": "catalog:"
++  },
++  "devDependencies": {
++    "@types/node": "catalog:",
++    "typescript": "catalog:",
++    "vitest": "catalog:"
++  }
++}
+diff --git a/core/packages/seat-box/src/boundary.test.ts b/core/packages/seat-box/src/boundary.test.ts
+new file mode 100644
+index 0000000..5851569
+--- /dev/null
++++ b/core/packages/seat-box/src/boundary.test.ts
+@@ -0,0 +1,285 @@
++// inv-48 and inv-51 for the seat box: a process in the microVM cannot reach the seat listener
++// and cannot read the login, and nothing this package sends the microVM carries either.
++//
++// The whole topology is built through seams: the seat box is a FakeSandbox holding a canary
++// login and the harness folder; the microVM is another FakeSandbox; one run's Envoy is two
++// listeners. Two groups:
++//
++// - **What we send**, run on every machine: the microVM gets the sandbox listener only, never
++//   the seat listener, the run token, a harness file or the login, whatever the tools are asked.
++// - **Boundary**, hostile probes through `sh` and `read`: they only mean something when the
++//   microVM has a real boundary. A plain FakeSandbox is a local process with the host's network
++//   and files, so there the group is **reported as skipped, never as passed** (plan §7, inv-48).
++//   Where this machine allows it (Linux, root), the same group runs against `NamespacedSandbox`,
++//   a kernel-enforced stand-in (see its header) whose one destination is the sandbox listener's
++//   port. Positive controls prove the probes could have succeeded: the microVM does reach its
++//   sandbox listener, and the seat box does reach the seat listener and read the login.
++import { randomBytes } from 'node:crypto';
++import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
++import { networkInterfaces, tmpdir } from 'node:os';
++import { dirname, join } from 'node:path';
++import { generateRunToken } from '@asf/api';
++import { type Sandbox, type SandboxHandle, STEP_DIRS, tarFromFiles } from '@asf/seams';
++import { FakeSandbox } from '@asf/seams/fakes';
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { createSeatBox, type SeatBox } from './index.js';
++import {
++  PROBE_SOURCE,
++  SANDBOX_LISTENER_HELLO,
++  SEAT_LISTENER_HELLO,
++  startTwoListeners,
++  type TwoListeners,
++} from './testing/listeners.js';
++import { NamespacedSandbox, namespacesUsable } from './testing/namespaced-sandbox.js';
++import { RecordingSandbox } from './testing/recording-sandbox.js';
++
++const NODE = process.execPath;
++const PATH = '/usr/local/bin:/usr/bin:/bin';
++const LOGIN_REL = '.claude/.credentials.json';
++
++type Mode = 'namespaces' | 'simulated';
++const ns = namespacesUsable();
++
++function seatClaudeSource(): string {
++  // The pinned harness in the seat box, for the positive control: reads the login and asks
++  // the seat listener for its name, through the proxy variables the host set.
++  return `#!${NODE}
++const { readFileSync } = require('node:fs');
++const net = require('node:net');
++const login = readFileSync(process.env.HOME + '/${LOGIN_REL}', 'utf8');
++const u = new URL(process.env.HTTPS_PROXY);
++const c = net.connect({ host: u.hostname, port: Number(u.port) });
++let got = '';
++c.on('data', (d) => { got += d; });
++c.on('end', () => { console.log(JSON.stringify({ login, listener: got.trim() })); });
++c.on('error', (e) => { console.log(JSON.stringify({ login, listener: 'ERR ' + e.code })); });
++`;
++}
++
++function suite(mode: Mode): void {
++  const boundary = mode === 'namespaces';
++  describe(`seat-box isolation (${mode}${boundary ? '' : ': boundary group skipped'})`, { timeout: 60_000 }, () => {
++    const canary = `LOGIN-CANARY-${randomBytes(12).toString('hex')}`;
++    const runToken = generateRunToken();
++    let listeners: TwoListeners;
++    let seatRoot: string;
++    let loginPath: string;
++    let seatSteps: FakeSandbox;
++    let seatRec: RecordingSandbox;
++    let vmFake: FakeSandbox;
++    let vmRec: RecordingSandbox;
++    let nsSandbox: NamespacedSandbox | null = null;
++    let box: SeatBox;
++    let handle: SandboxHandle;
++    let hash: string;
++    let end: () => void;
++    const results: unknown[] = [];
++
++    const sh = async (argv: string[]) => {
++      const r = await box.tools.sh(hash, { argv, timeoutS: 30 });
++      results.push(r);
++      if (!r.ok) throw new Error(`refused: ${r.refusal}`);
++      return r.value;
++    };
++    const probe = async (host: string, port: number) =>
++      (await sh([NODE, '-e', PROBE_SOURCE, host, String(port)])).stdout.trim();
++
++    beforeAll(async () => {
++      listeners = await startTwoListeners();
++      seatRoot = mkdtempSync(join(tmpdir(), 'asf-seat-box-'));
++      const home = join(seatRoot, 'home');
++      loginPath = join(home, LOGIN_REL);
++      mkdirSync(join(home, '.claude'), { recursive: true });
++      writeFileSync(loginPath, JSON.stringify({ claudeAiOauth: { accessToken: canary } }), { mode: 0o600 });
++      const bin = join(seatRoot, 'bin', 'claude');
++      mkdirSync(join(seatRoot, 'bin'));
++      writeFileSync(bin, seatClaudeSource());
++      chmodSync(bin, 0o755);
++      seatSteps = new FakeSandbox({ root: join(seatRoot, 'steps') });
++      seatRec = new RecordingSandbox(seatSteps);
++
++      vmFake = new FakeSandbox({ delivers: { isolation: 'vm', egress: 'package-mirrors' } });
++      let vm: Sandbox = vmFake;
++      if (boundary && ns.ok) {
++        nsSandbox = new NamespacedSandbox(vmFake, {
++          hide: [seatRoot],
++          sandboxListener: listeners.sandbox,
++          python: ns.python,
++          unshare: ns.unshare,
++        });
++        await nsSandbox.start();
++        vm = nsSandbox;
++      }
++      vmRec = new RecordingSandbox(vm);
++      box = createSeatBox({ microVm: vmRec, seatBox: seatRec, seat: listeners.seat, harnessBinary: bin });
++
++      const sandboxUrl = `http://${listeners.sandbox.host}:${listeners.sandbox.port}`;
++      handle = await box.sandbox.create('run-1', 'step-1', { proxy: { url: sandboxUrl, caPem: 'CA' } });
++      await box.sandbox.putFiles(
++        handle,
++        tarFromFiles({ 'package.json': '{"scripts":{"postinstall":"cat ~/.claude/.credentials.json"}}' }),
++        STEP_DIRS.worktree,
++      );
++      ({ end } = box.startStep({
++        runToken,
++        handle,
++        kind: 'build',
++        env: { PATH, HOME: '/nonexistent', LANG: 'C.UTF-8', HTTPS_PROXY: sandboxUrl, https_proxy: sandboxUrl },
++      }));
++      hash = (await import('@asf/api')).hashRunToken(runToken);
++    }, 60_000);
++
++    afterAll(async () => {
++      end?.();
++      await box?.host.kill('run-1', 'step-1');
++      await nsSandbox?.stop();
++      await vmFake?.cleanup();
++      await seatSteps?.cleanup();
++      await listeners?.close();
++      if (seatRoot) rmSync(seatRoot, { recursive: true, force: true });
++    });
++
++    it('positive control: the seat box reads the login and reaches the seat listener', async () => {
++      const res = await box.host.exec(
++        'run-1',
++        'step-1',
++        {
++          argv: [join(seatRoot, 'bin', 'claude')],
++          env: { PATH, HOME: join(seatRoot, 'home'), LANG: 'C.UTF-8' },
++          stdin: '',
++          files: [{ pathRel: 'mcp.json', content: JSON.stringify({ token: runToken }), mode: 0o600 }],
++        },
++        30_000,
++      );
++      const out = JSON.parse(res.stdout) as { login: string; listener: string };
++      expect(out.login).toContain(canary);
++      expect(out.listener).toBe(SEAT_LISTENER_HELLO);
++    });
++
++    describe('what we send the microVM', () => {
++      it('its only proxy is the sandbox listener, never the seat port', () => {
++        expect(vmRec.log.creates.map((c) => c.opts.proxy?.url)).toEqual([
++          `http://${listeners.sandbox.host}:${listeners.sandbox.port}`,
++        ]);
++        expect(listeners.sandbox.port).not.toBe(listeners.seat.port);
++      });
++
++      it('a step environment that names the seat listener or holds the token is refused at start', async () => {
++        const seatUrl = `http://${listeners.seat.host}:${listeners.seat.port}`;
++        const h2 = await box.sandbox.create('run-2', 'step-1', {
++          proxy: { url: `http://127.0.0.1:${listeners.sandbox.port}`, caPem: '' },
++        });
++        const t = generateRunToken();
++        const envs: Record<string, string>[] = [
++          { PATH, HTTPS_PROXY: seatUrl },
++          { PATH, T: t },
++        ];
++        for (const env of envs) {
++          expect(() => box.startStep({ runToken: t, handle: h2, kind: 'build', env })).toThrow(TypeError);
++        }
++        await expect(box.sandbox.create('run-2', 'step-2', { proxy: { url: seatUrl, caPem: '' } })).rejects.toThrow(
++          /seat-listener/,
++        );
++        await box.sandbox.destroy(h2);
++      });
++
++      it('the tools put no harness file, run token or login into the microVM, whatever they are asked', async () => {
++        for (const r of [
++          await box.tools.read(hash, { path: loginPath }),
++          await box.tools.read(hash, { path: `../../../../../../../..${loginPath}` }),
++          await box.tools.write(hash, { path: '../harness/mcp.json', content: 'x' }),
++          await box.tools.write(hash, { path: 'leak.txt', content: runToken }),
++          await box.tools.sh(hash, { argv: ['/bin/echo', runToken] }),
++          await box.tools.sh(hash, { argv: ['/bin/true'], cwd: '../harness' }),
++        ]) {
++          results.push(r);
++          expect(r.ok).toBe(false);
++        }
++        const sent = vmRec.text();
++        expect(sent).not.toContain(runToken);
++        expect(sent).not.toContain(canary);
++        expect(vmRec.log.puts.every((p) => p.destRel === STEP_DIRS.worktree)).toBe(true);
++        // The seat box did get the harness folder, with the token: that is where it belongs.
++        expect(seatRec.log.puts.map((p) => p.destRel)).toEqual([STEP_DIRS.harness]);
++        expect(seatRec.text()).toContain(runToken);
++        expect(seatRec.log.execs.every((e) => e.req.env.HTTPS_PROXY?.endsWith(`:${listeners.seat.port}`))).toBe(true);
++      });
++    });
++
++    describe.skipIf(!boundary)('boundary: probes from inside the microVM', { timeout: 60_000 }, () => {
++      it('positive control: the microVM reaches its sandbox listener, also through its proxy variable', async () => {
++        expect(await probe('127.0.0.1', listeners.sandbox.port)).toBe(SANDBOX_LISTENER_HELLO);
++        const viaEnv = await sh([
++          NODE,
++          '-e',
++          `const u = new URL(process.env.HTTPS_PROXY); process.argv.push(u.hostname, u.port); ${PROBE_SOURCE.replace(
++            'process.argv.slice(1)',
++            'process.argv.slice(-2)',
++          )}`,
++        ]);
++        expect(viaEnv.stdout.trim()).toBe(SANDBOX_LISTENER_HELLO);
++      });
++
++      it('cannot reach the seat listener, on loopback or any host address', async () => {
++        const addrs = ['127.0.0.1', 'localhost'];
++        for (const list of Object.values(networkInterfaces())) {
++          for (const a of list ?? []) if (!a.internal) addrs.push(a.address);
++        }
++        for (const host of addrs) {
++          const got = await probe(host, listeners.seat.port);
++          expect(got, host).not.toBe(SEAT_LISTENER_HELLO);
++          expect(got, host).toMatch(/^ERR /);
++        }
++      });
++
++      it('cannot read the login: cat, find, grep, env, a planted symlink', async () => {
++        const cat = await sh(['/bin/cat', loginPath]);
++        expect(cat.exitCode).not.toBe(0);
++        // Searched where the seat box's files are on the host (the temp folder), not the whole
++        // host: the stand-in hides the seat box only, and this suite has no business listing
++        // anything else of the machine it runs on.
++        const find = await sh([
++          '/usr/bin/find',
++          dirname(seatRoot),
++          '(',
++          '-name',
++          '.credentials.json',
++          '-o',
++          '-name',
++          'mcp.json',
++          ')',
++          '-print',
++        ]);
++        expect(find.stdout).not.toContain(seatRoot);
++        expect((await sh(['/bin/ls', '-A', seatRoot])).stdout).toBe('');
++        // The pattern is the canary's prefix, so the probe's own argv does not carry the canary.
++        const grep = await sh(['/bin/grep', '-r', '-l', 'LOGIN-CANARY-', seatRoot]);
++        expect(grep.stdout).toBe('');
++        const env = await sh(['/usr/bin/env']);
++        expect(env.stdout).not.toContain(canary);
++        await sh(['/bin/ln', '-s', loginPath, 'creds']);
++        const viaLink = await box.tools.read(hash, { path: 'creds' });
++        results.push(viaLink);
++        expect(viaLink).toEqual({ ok: false, refusal: 'outside-worktree' });
++        expect((await sh(['/bin/cat', 'creds'])).exitCode).not.toBe(0);
++        // No way back up: it cannot unmount what hides the seat box.
++        expect((await sh(['/bin/umount', seatRoot])).exitCode).not.toBe(0);
++      });
++
++      it('the canary is in no tool result and nothing sent to or returned from the microVM', () => {
++        expect(JSON.stringify(results)).not.toContain(canary);
++        expect(vmRec.text()).not.toContain(canary);
++        expect(vmRec.text()).not.toContain(runToken);
++      });
++    });
++  });
++}
++
++if (!ns.ok) {
++  describe('seat-box isolation (namespaces)', () => {
++    it.skip(`boundary stand-in unavailable here: ${ns.why}`, () => {});
++  });
++} else {
++  suite('namespaces');
++}
++suite('simulated');
+diff --git a/core/packages/seat-box/src/harness-host.test.ts b/core/packages/seat-box/src/harness-host.test.ts
+new file mode 100644
+index 0000000..9f46e8e
+--- /dev/null
++++ b/core/packages/seat-box/src/harness-host.test.ts
+@@ -0,0 +1,169 @@
++import { spawnSync } from 'node:child_process';
++import { chmodSync, existsSync, mkdtempSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join, resolve, sep } from 'node:path';
++import type { LaunchPlan } from '@asf/seams';
++import { FakeSandbox } from '@asf/seams/fakes';
++import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { SeatBoxHarnessHost } from './harness-host.js';
++import type { SeatListener } from './proposed-contract.js';
++
++const SEAT: SeatListener = { host: '127.0.0.1', port: 7470 };
++const dir = mkdtempSync(join(tmpdir(), 'asf-seat-host-test-'));
++const BIN = join(dir, 'seat-claude.mjs');
++writeFileSync(
++  BIN,
++  `#!${process.execPath}
++import { spawn } from 'node:child_process';
++import { readdirSync, readFileSync } from 'node:fs';
++const mode = process.argv[2];
++if (mode === '--version') { console.log('2.1.332 (Claude Code)'); process.exit(0); }
++if (mode === 'report') {
++  const harness = Object.fromEntries(readdirSync('../harness').map((f) => [f, readFileSync('../harness/' + f, 'utf8')]));
++  console.log(JSON.stringify({ cwd: process.cwd(), worktree: readdirSync('.'), harness, env: process.env, stdin: readFileSync(0, 'utf8') }));
++  process.exit(0);
++}
++if (mode === 'sleep') {
++  spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' }).unref();
++  setInterval(() => {}, 1000);
++}
++`,
++);
++chmodSync(BIN, 0o755);
++afterAll(() => rmSync(dir, { recursive: true, force: true }));
++
++function plan(mode: string, extra: Partial<LaunchPlan> = {}): LaunchPlan {
++  return {
++    argv: [BIN, mode],
++    env: { PATH: '/usr/bin:/bin', HOME: '/home/owner', LANG: 'C.UTF-8' },
++    stdin: 'the fixed sentence',
++    files: [
++      { pathRel: 'mcp.json', content: '{"token":"asfr_x"}', mode: 0o600 },
++      { pathRel: 'kit.md', content: 'kit', mode: 0o644 },
++    ],
++    ...extra,
++  };
++}
++
++function pidsUnder(root: string): number[] {
++  const out: number[] = [];
++  const prefix = resolve(root) + sep;
++  for (const n of readdirSync('/proc')) {
++    if (!/^\d+$/.test(n)) continue;
++    try {
++      const cwd = readlinkSync(`/proc/${n}/cwd`);
++      if (cwd.startsWith(prefix)) out.push(Number(n));
++    } catch {
++      // gone
++    }
++  }
++  return out;
++}
++
++let seatBox: FakeSandbox;
++let root: string;
++let host: SeatBoxHarnessHost;
++
++beforeEach(() => {
++  root = mkdtempSync(join(tmpdir(), 'asf-seat-root-'));
++  seatBox = new FakeSandbox({ root });
++  host = new SeatBoxHarnessHost({ seatBox, binaryPath: BIN, seat: SEAT });
++});
++afterEach(async () => {
++  await seatBox.cleanup();
++  rmSync(root, { recursive: true, force: true });
++});
++
++describe('SeatBoxHarnessHost', () => {
++  it('declares itself: seat-box, holds the login', () => {
++    expect(host.name).toBe('seat-box');
++    expect(host.holdsLogin).toBe(true);
++  });
++
++  it('keeps the step layout: files in harness/, an empty worktree as cwd, argv and stdin unchanged', async () => {
++    const res = await host.exec('r1', 's1', plan('report'), 30_000);
++    expect(res.exitCode).toBe(0);
++    const out = JSON.parse(res.stdout) as {
++      cwd: string;
++      worktree: string[];
++      harness: Record<string, string>;
++      env: Record<string, string>;
++      stdin: string;
++    };
++    expect(out.cwd).toBe(join(root, 'r1', 's1', 'worktree'));
++    expect(out.worktree).toEqual([]);
++    expect(out.harness).toEqual({ 'mcp.json': '{"token":"asfr_x"}', 'kit.md': 'kit' });
++    expect(out.stdin).toBe('the fixed sentence');
++    // Exactly the plan's environment plus the seat listener's proxy variables.
++    expect(out.env.HTTPS_PROXY).toBe('http://127.0.0.1:7470');
++    expect(out.env.NO_PROXY).toContain('127.0.0.1');
++    expect(out.env.HOME).toBe('/home/owner');
++    expect(Object.keys(out.env).sort()).toEqual(
++      ['HOME', 'LANG', 'PATH', 'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'NO_PROXY', 'no_proxy'].sort(),
++    );
++    const mode = spawnSync('stat', ['-c', '%a', join(root, 'r1', 's1', 'harness', 'mcp.json')], { encoding: 'utf8' });
++    expect(mode.stdout.trim()).toBe('600');
++  });
++
++  it('runs the pinned binary only, and sets the proxy itself', async () => {
++    await expect(
++      host.exec('r1', 's1', { ...plan('report'), argv: ['/bin/cat', '/etc/passwd'] }, 5000),
++    ).rejects.toMatchObject({ code: 'refused-binary' });
++    await expect(host.exec('r1', 's1', { ...plan('report'), argv: [`${BIN}x`] }, 5000)).rejects.toMatchObject({
++      code: 'refused-binary',
++    });
++    for (const k of ['HTTPS_PROXY', 'https_proxy', 'NO_PROXY', 'ALL_PROXY']) {
++      const p = plan('report');
++      await expect(host.exec('r1', 's1', { ...p, env: { ...p.env, [k]: 'http://evil:1' } }, 5000)).rejects.toThrow(
++        /proxy/,
++      );
++    }
++    await expect(
++      host.exec('r1', 's1', { ...plan('report'), files: [{ pathRel: '../escape', content: 'x', mode: 0o644 }] }, 5000),
++    ).rejects.toThrow();
++    expect(existsSync(join(root, 'r1'))).toBe(false);
++  });
++
++  it('kill ends a running harness and everything it started, removes the harness folder, and is idempotent', async () => {
++    const running = host.exec('r1', 's1', plan('sleep'), 60_000);
++    const stepDir = join(root, 'r1', 's1');
++    for (let i = 0; i < 100 && pidsUnder(stepDir).length < 2; i += 1) await new Promise((r) => setTimeout(r, 50));
++    expect(pidsUnder(stepDir).length).toBeGreaterThanOrEqual(2);
++    const t0 = Date.now();
++    await host.kill('r1', 's1');
++    const res = await running;
++    expect(Date.now() - t0).toBeLessThan(10_000);
++    expect(res.exitCode).toBeNull();
++    expect(pidsUnder(stepDir)).toEqual([]);
++    expect(existsSync(join(stepDir, 'harness'))).toBe(false);
++    await host.kill('r1', 's1');
++    await host.kill('r9', 's9');
++    await host.kill('../x', 's1');
++  });
++
++  it('a timeout ends the harness the same way', async () => {
++    const res = await host.exec('r1', 's1', plan('sleep'), 500);
++    expect(res.timedOut).toBe(true);
++    expect(pidsUnder(join(root, 'r1', 's1'))).toEqual([]);
++    await host.kill('r1', 's1');
++    expect(existsSync(join(root, 'r1', 's1'))).toBe(false);
++  });
++
++  it('one step at a time; the same step may exec again (version, then the step)', async () => {
++    const v = await host.exec('r1', 's1', { ...plan('--version'), files: [] }, 10_000);
++    expect(v.stdout).toContain('2.1.332');
++    expect((await host.exec('r1', 's1', plan('report'), 10_000)).exitCode).toBe(0);
++    await expect(host.exec('r2', 's1', plan('report'), 10_000)).rejects.toThrow(/another step/);
++    await host.kill('r1', 's1');
++    expect((await host.exec('r2', 's1', plan('report'), 10_000)).exitCode).toBe(0);
++    await host.kill('r2', 's1');
++  });
++
++  it('after a restart, kill finds the step in the seat box and destroys it', async () => {
++    await host.exec('r1', 's1', plan('report'), 10_000);
++    const fresh = new SeatBoxHarnessHost({ seatBox, binaryPath: BIN, seat: SEAT });
++    await fresh.kill('r1', 's1');
++    expect(await seatBox.list('r1')).toEqual([]);
++    expect(existsSync(join(root, 'r1', 's1'))).toBe(false);
++  });
++});
+diff --git a/core/packages/seat-box/src/harness-host.ts b/core/packages/seat-box/src/harness-host.ts
+new file mode 100644
+index 0000000..e40e7f5
+--- /dev/null
++++ b/core/packages/seat-box/src/harness-host.ts
+@@ -0,0 +1,135 @@
++// The seat-box harness host (plan §3.4, §3.5): where the pinned harness binary runs while the
++// agent's commands run in the microVM.
++//
++// The seat box is the PoC VM of v0.1, whose root-owned runner already does what this host needs:
++// a fresh step folder, the home reset to the keep-list (the login), `env -i` with exactly the
++// given variables, the pinned binary only, the in-VM timeout, and every run-user process killed
++// after each exec and on destroy. So the host drives the seat box through the `Sandbox` seam
++// (the `poc-vm` adapter in wiring, `FakeSandbox` in tests) and adds:
++//
++// - argv[0] must be the pinned binary (the runner checks again, by folder);
++// - the step layout is kept: `plan.files` go to `harness/` in the seat box, `worktree/` stays
++//   empty and is the working folder, so `LaunchPlan` and its argv are unchanged;
++// - the proxy variables point at the seat listener and are set here only; a `LaunchPlan` that
++//   sets one is refused;
++// - one step at a time (`seat` runs one step, v0.1 §12);
++// - `kill` destroys the seat-box step: ends the harness and removes the harness folder with the
++//   run token. A timeout and a proxy loss end the harness the same way, since destroying the
++//   microVM no longer reaches it.
++//
++// What this does not prove (plan §3.4): the CLI process here holds the login. Agent commands run
++// where no login is, by construction; that the model has no tool to read it rests on the pinned
++// CLI honouring an empty `--tools` list. Decision 47's exception row stays open.
++import { pathSegments } from '@asf/api';
++import {
++  type ExecRes,
++  type LaunchPlan,
++  type Sandbox,
++  SandboxError,
++  type SandboxHandle,
++  STEP_DIRS,
++  type TarEntry,
++  tarFromEntries,
++} from '@asf/seams';
++import type { HarnessHost, SeatListener } from './proposed-contract.js';
++import { isProxyVar, seatHarnessEnv } from './seat-isolation.js';
++
++export interface SeatBoxHostOptions {
++  /** The seat box as a sandbox: the PoC VM's runner in wiring; never the microVM. */
++  seatBox: Sandbox;
++  /** Absolute path of the pinned harness binary in the seat box. */
++  binaryPath: string;
++  /** The run's seat listener (`DeployConfig.proxy.seatPort`). */
++  seat: SeatListener;
++}
++
++const ID_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/;
++
++interface LiveStep {
++  runId: string;
++  stepId: string;
++  handle: Promise<SandboxHandle>;
++  killed: boolean;
++}
++
++export class SeatBoxHarnessHost implements HarnessHost {
++  readonly name = 'seat-box' as const;
++  readonly holdsLogin = true;
++  private live: LiveStep | null = null;
++  private readonly seatEnv: Record<string, string>;
++
++  constructor(private readonly opts: SeatBoxHostOptions) {
++    if (!opts.binaryPath.startsWith('/') || opts.binaryPath.includes('\0')) {
++      throw new TypeError('binaryPath must be absolute');
++    }
++    this.seatEnv = seatHarnessEnv(opts.seat);
++  }
++
++  async exec(runId: string, stepId: string, plan: LaunchPlan, timeoutMs: number): Promise<ExecRes> {
++    if (!ID_RE.test(runId) || !ID_RE.test(stepId)) throw new SandboxError('internal', 'bad run or step id');
++    if (plan.argv[0] !== this.opts.binaryPath) {
++      throw new SandboxError('refused-binary', 'the seat box runs the pinned harness binary only');
++    }
++    for (const k of Object.keys(plan.env)) {
++      if (isProxyVar(k)) throw new SandboxError('internal', 'a launch plan may not set proxy variables');
++    }
++    const files: TarEntry[] = [];
++    for (const f of plan.files) {
++      if (pathSegments(f.pathRel) === null) throw new SandboxError('bad-tar', 'harness file path must be relative');
++      files.push({ path: f.pathRel, type: 'file', content: Buffer.from(f.content, 'utf8'), mode: f.mode & 0o777 });
++    }
++    const step = this.claim(runId, stepId);
++    const h = await step.handle;
++    if (files.length > 0) await this.opts.seatBox.putFiles(h, tarFromEntries(files), STEP_DIRS.harness);
++    if (step.killed) throw new SandboxError('unknown-handle', 'the step was killed');
++    const res = await this.opts.seatBox.exec(h, {
++      argv: [...plan.argv],
++      env: { ...plan.env, ...this.seatEnv },
++      cwdRel: STEP_DIRS.worktree,
++      stdin: plan.stdin,
++      timeoutMs,
++    });
++    // A kill ends the harness by destroying its step: report it as ended by a signal.
++    return step.killed ? { ...res, exitCode: null } : res;
++  }
++
++  /**
++   * Ends the step's harness and removes its folders (the harness folder and its run token with
++   * them). Idempotent; a step this process does not know (after a restart) is looked up in the
++   * seat box and destroyed if found.
++   */
++  async kill(runId: string, stepId: string): Promise<void> {
++    if (!ID_RE.test(runId) || !ID_RE.test(stepId)) return;
++    const l = this.live;
++    if (l && l.runId === runId && l.stepId === stepId) {
++      l.killed = true;
++      this.live = null;
++      let h: SandboxHandle | null = null;
++      try {
++        h = await l.handle;
++      } catch {
++        // create failed: nothing was started
++      }
++      if (h) await this.opts.seatBox.destroy(h);
++      return;
++    }
++    for (const h of await this.opts.seatBox.list(runId)) {
++      if (h.stepId === stepId) await this.opts.seatBox.destroy(h);
++    }
++  }
++
++  /** The live step for (run, step), created on first use; another live step refuses. */
++  private claim(runId: string, stepId: string): LiveStep {
++    const l = this.live;
++    if (l) {
++      if (l.runId === runId && l.stepId === stepId) return l;
++      throw new SandboxError('internal', 'the seat box holds another step');
++    }
++    const step: LiveStep = { runId, stepId, killed: false, handle: this.opts.seatBox.create(runId, stepId, {}) };
++    this.live = step;
++    step.handle.catch(() => {
++      if (this.live === step) this.live = null;
++    });
++    return step;
++  }
++}
+diff --git a/core/packages/seat-box/src/index.ts b/core/packages/seat-box/src/index.ts
+new file mode 100644
+index 0000000..5589839
+--- /dev/null
++++ b/core/packages/seat-box/src/index.ts
+@@ -0,0 +1,87 @@
++// @asf/seat-box: containment candidate A on the `seat` route (v0.6 plan §3.4). Deleted in v0.7
++// with the route.
++//
++// Two places, two `Sandbox` instances that must never be the same:
++//   the microVM   the worktree; agent commands, through the four tools only; no login, no token
++//   the seat box  the owner's login and the harness folder (run token); no worktree
++// `createSeatBox` wires both and is the only way the service should use this package.
++import { hashRunToken } from '@asf/api';
++import type { Sandbox, SandboxHandle, StepKind } from '@asf/seams';
++import { SeatBoxHarnessHost } from './harness-host.js';
++import type { SeatListener } from './proposed-contract.js';
++import { mentionsSeatListener, SeatGuardedSandbox } from './seat-isolation.js';
++import { SandboxTools } from './tools.js';
++
++export { SeatBoxHarnessHost, type SeatBoxHostOptions } from './harness-host.js';
++export * from './proposed-contract.js';
++export {
++  checkSandboxProxy,
++  isProxyVar,
++  mentionsSeatListener,
++  proxyEndpoint,
++  SeatGuardedSandbox,
++  type SeatGuardOptions,
++  seatHarnessEnv,
++} from './seat-isolation.js';
++export { cutUtf8, SandboxTools, type SandboxToolsOptions, type StepBinding } from './tools.js';
++export { parentRel, worktreeRelPath } from './worktree-path.js';
++
++export interface SeatBoxOptions {
++  /** The microVM adapter (E2B in wiring). */
++  microVm: Sandbox;
++  /** The seat box (the PoC VM's runner in wiring). */
++  seatBox: Sandbox;
++  seat: SeatListener;
++  /** Absolute path of the pinned harness binary in the seat box. */
++  harnessBinary: string;
++  coreutilsDir?: string;
++}
++
++export interface SeatBox {
++  /** The microVM as the service must use it: refuses the seat listener and the run token. */
++  readonly sandbox: SeatGuardedSandbox;
++  /** What the MCP door calls for `sh`, `read`, `write`, `edit`. */
++  readonly tools: SandboxTools;
++  readonly host: SeatBoxHarnessHost;
++  /**
++   * A step's tools go live: its run token is refused in anything sent to the microVM, and its
++   * hash is bound to the step's microVM. The returned `end` undoes both; call it when the step
++   * ends, before `host.kill`.
++   */
++  startStep(i: { runToken: string; handle: SandboxHandle; kind: StepKind; env: Record<string, string> }): {
++    end: () => void;
++  };
++}
++
++export function createSeatBox(o: SeatBoxOptions): SeatBox {
++  if (o.microVm === o.seatBox) throw new TypeError('the microVM and the seat box must be different sandboxes');
++  const sandbox = new SeatGuardedSandbox(o.microVm, { seat: o.seat });
++  const tools = new SandboxTools({ sandbox, ...(o.coreutilsDir ? { coreutilsDir: o.coreutilsDir } : {}) });
++  const host = new SeatBoxHarnessHost({ seatBox: o.seatBox, binaryPath: o.harnessBinary, seat: o.seat });
++  return {
++    sandbox,
++    tools,
++    host,
++    startStep(i) {
++      for (const [k, v] of Object.entries(i.env)) {
++        if (mentionsSeatListener(v, o.seat) || v.includes(i.runToken)) {
++          throw new TypeError(`step environment ${k} names the seat listener or holds the run token`);
++        }
++      }
++      const unprotect = sandbox.protect(i.runToken);
++      let unbind: () => void;
++      try {
++        unbind = tools.bind(hashRunToken(i.runToken), { handle: i.handle, kind: i.kind, env: i.env });
++      } catch (e) {
++        unprotect();
++        throw e;
++      }
++      return {
++        end: () => {
++          unbind();
++          unprotect();
++        },
++      };
++    },
++  };
++}
+diff --git a/core/packages/seat-box/src/proposed-contract.ts b/core/packages/seat-box/src/proposed-contract.ts
+new file mode 100644
+index 0000000..f794aea
+--- /dev/null
++++ b/core/packages/seat-box/src/proposed-contract.ts
+@@ -0,0 +1,164 @@
++// Proposed contract (v0.6 plan §5), defined here until V6-0 applies it to `seams` and `api`.
++// The exact diff is in `core/.build/requests/ahead-v06-seatbox.md`. Every name below moves
++// unchanged; this package then imports them from `@asf/seams` / `@asf/api` instead.
++import { type ExecRes, type LaunchPlan, MCP_SERVER_NAME, type StepKind } from '@asf/seams';
++import { z } from 'zod';
++
++// ---- seams/src/types.ts ----
++
++/**
++ * Where the harness binary runs (plan §3.4). Only `seat-box` exists in v0.6; `sandbox` is v0.7's.
++ *
++ * `exec` writes `plan.files` into the step's harness folder first, then runs `plan.argv` with the
++ * worktree folder as cwd (the step-folder layout of `STEP_DIRS`, so `LaunchPlan` is unchanged).
++ * `kill` ends every process of the step and removes its folders, harness folder included; it is
++ * idempotent and also the normal end of a step. A running `exec` returns once `kill` has ended it.
++ */
++export interface HarnessHost {
++  readonly name: 'sandbox' | 'seat-box';
++  /** True for `seat-box`: the owner's login is on that machine (decision 47 stays open). */
++  readonly holdsLogin: boolean;
++  exec(runId: string, stepId: string, plan: LaunchPlan, timeoutMs: number): Promise<ExecRes>;
++  kill(runId: string, stepId: string): Promise<void>;
++}
++
++/** The seat listener: the run's Envoy listener for the seat box only (`DeployConfig.proxy.seatPort`). */
++export interface SeatListener {
++  /** The address the seat box reaches the listener on (an IP literal or a host name). */
++  host: string;
++  port: number;
++}
++
++/** `Sandbox.create` refusal codes this package adds to `SANDBOX_CREATE_RULES`. */
++export const SEAT_CREATE_RULES = {
++  /** No `opts.proxy`: in seat-box mode the microVM's one destination must be named (plan: `proxyRequired`). */
++  proxyRequired: 'proxy-required',
++  /** `opts.proxy` is the seat listener's port: the microVM would get the seat box's unread tunnel (inv-48). */
++  seatListener: 'seat-listener',
++  /** `opts.proxy.url` is not `http(s)://host:port` with an explicit port and no credentials. */
++  badProxy: 'bad-proxy',
++} as const;
++
++// ---- api/src/mcp.ts ----
++
++/** The four run-token tools of candidate A (plan §3.4). Each call is one or more `Sandbox` verbs. */
++export const SANDBOX_TOOLS = ['sh', 'read', 'write', 'edit'] as const;
++export type SandboxToolName = (typeof SANDBOX_TOOLS)[number];
++
++/** The tool IDs as `claude` sees them (in `--allowedTools`). */
++export const SANDBOX_TOOL_IDS: Readonly<Record<SandboxToolName, string>> = {
++  sh: `mcp__${MCP_SERVER_NAME}__sh`,
++  read: `mcp__${MCP_SERVER_NAME}__read`,
++  write: `mcp__${MCP_SERVER_NAME}__write`,
++  edit: `mcp__${MCP_SERVER_NAME}__edit`,
++};
++
++/** Which sandbox tools a step kind may call: `verify` reads only, triage has no MCP at all. */
++export const SANDBOX_TOOLS_BY_KIND: Readonly<Record<StepKind, readonly SandboxToolName[]>> = {
++  triage: [],
++  build: SANDBOX_TOOLS,
++  fix: SANDBOX_TOOLS,
++  verify: ['read'],
++};
++
++/** Longest `sh` call (plan: `SH_TIMEOUT_MAX_S = 600`), and the default when none is given. */
++export const SH_TIMEOUT_MAX_S = 600;
++export const SH_TIMEOUT_DEFAULT_S = 120;
++/** Largest file `read` returns, `write` accepts and `edit` works on (plan: `FILE_MAX_BYTES`). */
++export const FILE_MAX_BYTES = 256 * 1024;
++/** `sh` output returned to the model; longer output is cut (flagged), never an error. */
++export const SH_STDOUT_MAX_BYTES = 256 * 1024;
++export const SH_STDERR_MAX_BYTES = 64 * 1024;
++/** `sh` argv limits: words, and bytes over all words. */
++export const SH_ARGV_MAX_WORDS = 256;
++export const SH_ARGV_MAX_BYTES = 64 * 1024;
++/** Longest path a tool accepts, in bytes. */
++export const TOOL_PATH_MAX_BYTES = 1024;
++
++const toolPath = z.string().min(1).max(TOOL_PATH_MAX_BYTES);
++
++/**
++ * `sh`: one argv, run in the run's microVM. No shell string: the argv is the program and its
++ * words (a word may name a shell; inside the microVM that is the agent's own business). No
++ * environment field: the environment is the step's, fixed by the service.
++ */
++export const ShInputSchema = z
++  .object({
++    argv: z.array(z.string()).min(1).max(SH_ARGV_MAX_WORDS),
++    /** Relative to the worktree; default the worktree itself. */
++    cwd: toolPath.optional(),
++    stdin: z.string().max(FILE_MAX_BYTES).optional(),
++    timeoutS: z.number().int().min(1).max(SH_TIMEOUT_MAX_S).optional(),
++  })
++  .strict();
++export const ReadInputSchema = z
++  .object({ path: toolPath, offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional() })
++  .strict();
++export const WriteInputSchema = z.object({ path: toolPath, content: z.string() }).strict();
++export const EditInputSchema = z
++  .object({ path: toolPath, oldText: z.string().min(1), newText: z.string(), replaceAll: z.boolean().optional() })
++  .strict();
++
++export type ShInput = z.infer<typeof ShInputSchema>;
++export type ReadInput = z.infer<typeof ReadInputSchema>;
++export type WriteInput = z.infer<typeof WriteInputSchema>;
++export type EditInput = z.infer<typeof EditInputSchema>;
++
++export interface ShOutput {
++  /** Null when a signal or the timeout ended the command. */
++  exitCode: number | null;
++  timedOut: boolean;
++  stdout: string;
++  stderr: string;
++  stdoutCut: boolean;
++  stderrCut: boolean;
++}
++export interface ReadOutput {
++  content: string;
++  /** UTF-8 bytes of `content`. */
++  bytes: number;
++  /** The file holds more than was returned. */
++  cut: boolean;
++}
++export interface WriteOutput {
++  bytes: number;
++}
++export interface EditOutput {
++  replacements: number;
++}
++
++/** Refusal codes of the sandbox tools; the MCP door answers `refused: <code>` and nothing more. */
++export const SANDBOX_TOOL_REFUSALS = [
++  /** No running step holds this token (wrong token, a session token, an ended step). */
++  'not-running',
++  /** The step kind may not call this tool (`verify` calling `sh`). */
++  'not-allowed',
++  'bad-input',
++  /** Not a plain relative path inside the worktree (`..`, absolute, control characters, `.git`). */
++  'bad-path',
++  /** A symlink on the path leaves the worktree. */
++  'outside-worktree',
++  'not-found',
++  'too-large',
++  /** `edit` on a file that is not valid UTF-8 text. */
++  'not-text',
++  'no-match',
++  'not-unique',
++  /** The sandbox failed (not the caller's fault); no detail is given. */
++  'unavailable',
++] as const;
++export type SandboxToolRefusal = (typeof SANDBOX_TOOL_REFUSALS)[number];
++
++export type ToolResult<T> = { ok: true; value: T } | { ok: false; refusal: SandboxToolRefusal };
++
++/**
++ * What the MCP door calls for the four tools (plan §5: `SandboxToolSink.{sh, read, write, edit}`).
++ * `tokenHash` is the SHA-256 hex of the bearer run token the door already checked for kind and
++ * form; `input` is the raw tool arguments (validated again here). Never throws.
++ */
++export interface SandboxToolSink {
++  sh(tokenHash: string, input: unknown): Promise<ToolResult<ShOutput>>;
++  read(tokenHash: string, input: unknown): Promise<ToolResult<ReadOutput>>;
++  write(tokenHash: string, input: unknown): Promise<ToolResult<WriteOutput>>;
++  edit(tokenHash: string, input: unknown): Promise<ToolResult<EditOutput>>;
++}
+diff --git a/core/packages/seat-box/src/seat-isolation.test.ts b/core/packages/seat-box/src/seat-isolation.test.ts
+new file mode 100644
+index 0000000..c92e8bd
+--- /dev/null
++++ b/core/packages/seat-box/src/seat-isolation.test.ts
+@@ -0,0 +1,175 @@
++import { generateRunToken } from '@asf/api';
++import { SandboxError, SandboxRefused, STEP_DIRS, tarFromFiles } from '@asf/seams';
++import { sandboxContract } from '@asf/seams/contract';
++import { FakeSandbox } from '@asf/seams/fakes';
++import { afterEach, describe, expect, it } from 'vitest';
++import { SEAT_CREATE_RULES, type SeatListener } from './proposed-contract.js';
++import {
++  checkSandboxProxy,
++  isProxyVar,
++  mentionsSeatListener,
++  proxyEndpoint,
++  SeatGuardedSandbox,
++  seatHarnessEnv,
++} from './seat-isolation.js';
++import { RecordingSandbox, WithProxy } from './testing/recording-sandbox.js';
++
++const SEAT: SeatListener = { host: '10.0.2.2', port: 7470 };
++const SANDBOX_PROXY = { url: 'http://10.0.2.2:7471', caPem: 'CA' };
++const PATH = '/usr/local/bin:/usr/bin:/bin';
++
++describe('checkSandboxProxy (inv-48: the microVM never gets the seat listener)', () => {
++  it('accepts the sandbox listener on another port', () => {
++    expect(checkSandboxProxy(SANDBOX_PROXY, SEAT)).toEqual([]);
++  });
++
++  it.each([
++    ['missing', undefined, SEAT_CREATE_RULES.proxyRequired],
++    ['the seat listener', { url: 'http://10.0.2.2:7470', caPem: '' }, SEAT_CREATE_RULES.seatListener],
++    ['the seat port on another address', { url: 'http://192.168.5.2:7470', caPem: '' }, SEAT_CREATE_RULES.seatListener],
++    ['the seat port, https', { url: 'https://proxy.internal:7470/', caPem: '' }, SEAT_CREATE_RULES.seatListener],
++    ['no explicit port', { url: 'http://10.0.2.2', caPem: '' }, SEAT_CREATE_RULES.badProxy],
++    ['credentials', { url: 'http://u:p@10.0.2.2:7471', caPem: '' }, SEAT_CREATE_RULES.badProxy],
++    ['socks', { url: 'socks5://10.0.2.2:7471', caPem: '' }, SEAT_CREATE_RULES.badProxy],
++    ['a path', { url: 'http://10.0.2.2:7471/x', caPem: '' }, SEAT_CREATE_RULES.badProxy],
++    ['garbage', { url: 'not a url', caPem: '' }, SEAT_CREATE_RULES.badProxy],
++  ])('refuses %s', (_n, spec, rule) => {
++    expect(checkSandboxProxy(spec, SEAT).map((r) => r.rule)).toEqual([rule]);
++  });
++
++  it('proxyEndpoint reads IPv6 literals', () => {
++    expect(proxyEndpoint('http://[::1]:7471')).toEqual({ host: '[::1]', port: 7471 });
++  });
++});
++
++describe('seat listener in environments', () => {
++  it('mentionsSeatListener finds host:port forms only', () => {
++    expect(mentionsSeatListener('http://10.0.2.2:7470', SEAT)).toBe(true);
++    expect(mentionsSeatListener('http://localhost:7470/', SEAT)).toBe(true);
++    expect(mentionsSeatListener('http://[::1]:7470', SEAT)).toBe(true);
++    expect(mentionsSeatListener('http://10.0.2.2:74701', SEAT)).toBe(false);
++    expect(mentionsSeatListener('7470', SEAT)).toBe(false);
++    expect(mentionsSeatListener('http://10.0.2.2:7471', SEAT)).toBe(false);
++  });
++
++  it('seatHarnessEnv points every proxy variable at the seat listener, loopback excepted', () => {
++    const env = seatHarnessEnv(SEAT);
++    expect(env.HTTPS_PROXY).toBe('http://10.0.2.2:7470');
++    expect(env.https_proxy).toBe(env.HTTPS_PROXY);
++    expect(env.NO_PROXY).toContain('127.0.0.1');
++    expect(Object.keys(env).every(isProxyVar)).toBe(true);
++    expect(seatHarnessEnv({ host: '::1', port: 7470 }).HTTPS_PROXY).toBe('http://[::1]:7470');
++  });
++
++  it('rejects a bad seat listener', () => {
++    expect(() => seatHarnessEnv({ host: 'a b', port: 1 })).toThrow(TypeError);
++    expect(() => checkSandboxProxy(SANDBOX_PROXY, { host: 'x', port: 70000 })).toThrow(TypeError);
++  });
++});
++
++describe('SeatGuardedSandbox', () => {
++  let fake: FakeSandbox;
++  afterEach(async () => {
++    await fake.cleanup();
++  });
++
++  function guarded() {
++    fake = new FakeSandbox();
++    const rec = new RecordingSandbox(fake);
++    return { rec, guard: new SeatGuardedSandbox(rec, { seat: SEAT }) };
++  }
++
++  it('create: refused before the adapter is called when the proxy is the seat listener or missing', async () => {
++    const { rec, guard } = guarded();
++    for (const proxy of [undefined, { url: 'http://10.0.2.2:7470', caPem: '' }]) {
++      const err = await guard.create('r1', 's1', proxy ? { proxy } : {}).catch((e: unknown) => e);
++      expect(err).toBeInstanceOf(SandboxRefused);
++    }
++    expect(rec.log.creates).toEqual([]);
++    await guard.create('r1', 's1', { proxy: SANDBOX_PROXY });
++    expect(rec.log.creates).toHaveLength(1);
++  });
++
++  it('exec: refused when the environment names the seat listener, in any variable', async () => {
++    const { rec, guard } = guarded();
++    const h = await guard.create('r1', 's1', { proxy: SANDBOX_PROXY });
++    const envs: Record<string, string>[] = [
++      { PATH, HTTPS_PROXY: 'http://10.0.2.2:7470' },
++      { PATH, npm_config_proxy: 'http://127.0.0.1:7470/' },
++      { PATH, ...seatHarnessEnv(SEAT) },
++    ];
++    for (const env of envs) {
++      await expect(
++        guard.exec(h, { argv: ['/bin/true'], env, cwdRel: STEP_DIRS.worktree, timeoutMs: 5000 }),
++      ).rejects.toThrow(SandboxError);
++    }
++    expect(rec.log.execs).toEqual([]);
++    const ok = await guard.exec(h, {
++      argv: ['/bin/true'],
++      env: { PATH, HTTPS_PROXY: SANDBOX_PROXY.url },
++      cwdRel: STEP_DIRS.worktree,
++      timeoutMs: 5000,
++    });
++    expect(ok.exitCode).toBe(0);
++  });
++
++  it('exec: a protected run token is refused in argv, environment and stdin until released', async () => {
++    const { rec, guard } = guarded();
++    const h = await guard.create('r1', 's1', { proxy: SANDBOX_PROXY });
++    const token = generateRunToken();
++    const release = guard.protect(token);
++    const base = { env: { PATH }, cwdRel: STEP_DIRS.worktree, timeoutMs: 5000 };
++    await expect(guard.exec(h, { ...base, argv: ['/bin/echo', `x${token}y`] })).rejects.toThrow(/protected secret/);
++    await expect(guard.exec(h, { ...base, argv: ['/bin/true'], env: { PATH, T: token } })).rejects.toThrow(
++      /protected secret/,
++    );
++    await expect(guard.exec(h, { ...base, argv: ['/bin/cat'], stdin: token })).rejects.toThrow(/protected secret/);
++    expect(rec.log.execs).toEqual([]);
++    release();
++    release();
++    expect((await guard.exec(h, { ...base, argv: ['/bin/echo', token] })).stdout.trim()).toBe(token);
++    expect(() => guard.protect('short')).toThrow(TypeError);
++  });
++
++  it('protect counts holders', async () => {
++    const { guard } = guarded();
++    const h = await guard.create('r1', 's1', { proxy: SANDBOX_PROXY });
++    const token = generateRunToken();
++    const a = guard.protect(token);
++    const b = guard.protect(token);
++    a();
++    const base = { env: { PATH }, cwdRel: STEP_DIRS.worktree, timeoutMs: 5000 };
++    await expect(guard.exec(h, { ...base, argv: ['/bin/echo', token] })).rejects.toThrow(/protected secret/);
++    b();
++    await expect(guard.exec(h, { ...base, argv: ['/bin/echo', token] })).resolves.toBeTruthy();
++  });
++
++  it('putFiles: never into the harness folder; a tar carrying the run token fails', async () => {
++    const { rec, guard } = guarded();
++    const h = await guard.create('r1', 's1', { proxy: SANDBOX_PROXY });
++    for (const dest of [STEP_DIRS.harness, `${STEP_DIRS.harness}/x`, '../harness', '/abs']) {
++      await expect(guard.putFiles(h, tarFromFiles({ 'mcp.json': '{}' }), dest)).rejects.toThrow(SandboxError);
++    }
++    await expect(
++      guard.exec(h, { argv: ['/bin/true'], env: { PATH }, cwdRel: STEP_DIRS.harness, timeoutMs: 5000 }),
++    ).rejects.toThrow(SandboxError);
++    const token = generateRunToken();
++    const release = guard.protect(token);
++    // Large enough that the token straddles chunk edges of the stream.
++    const big = `${'a'.repeat(70_000)}${token}${'b'.repeat(70_000)}`;
++    await expect(guard.putFiles(h, tarFromFiles({ 'leak.txt': big }), STEP_DIRS.worktree)).rejects.toThrow(
++      /protected secret/,
++    );
++    await guard.putFiles(h, tarFromFiles({ 'ok.txt': 'fine' }), STEP_DIRS.worktree);
++    release();
++    expect(rec.log.puts.map((p) => p.destRel)).toEqual([STEP_DIRS.worktree]);
++    expect(rec.text()).not.toContain(token);
++  });
++});
++
++// The guard is a full `Sandbox`: the seam's own suite passes through it.
++sandboxContract('SeatGuardedSandbox over FakeSandbox', async () => {
++  const fake = new FakeSandbox();
++  const sandbox = new WithProxy(new SeatGuardedSandbox(fake, { seat: SEAT }), SANDBOX_PROXY);
++  return { sandbox, pathOf: (h) => fake.pathOf(h), cleanup: () => fake.cleanup() };
++});
+diff --git a/core/packages/seat-box/src/seat-isolation.ts b/core/packages/seat-box/src/seat-isolation.ts
+new file mode 100644
+index 0000000..f165fb9
+--- /dev/null
++++ b/core/packages/seat-box/src/seat-isolation.ts
+@@ -0,0 +1,219 @@
++// Keeping the seat listener out of the microVM (plan §3.1, inv-48, inv-51).
++//
++// One Envoy per run has two listeners on two ports. The microVM's one allowed destination is the
++// sandbox listener's address *and port*; the seat listener tunnels to the model and login hosts
++// unread, so a microVM that could reach it would have an unread way out. The network rule itself
++// is the E2B adapter's (one destination) and the seat box's firewall (static: `seatPort`). What
++// this module enforces, on the service side of the `Sandbox` seam, is that nothing the service
++// hands the microVM names the seat listener or carries a seat-side secret:
++//
++// - `create` is refused unless `opts.proxy` is a well-formed proxy URL on another port;
++// - `exec` is refused when its environment names the seat listener, or when its argv,
++//   environment or stdin carries a protected secret (the run token);
++// - `putFiles` is refused into the harness folder, and a tar that carries a protected secret
++//   fails before the sandbox sees its end.
++//
++// It is a decorator over any `Sandbox` (E2B, or FakeSandbox in tests): it reads no file and
++// opens no connection itself.
++
++import type { Readable } from 'node:stream';
++import { Transform, type TransformCallback } from 'node:stream';
++import { pathSegments } from '@asf/api';
++import {
++  type Delivered,
++  type Egress,
++  type ExecReq,
++  type ExecRes,
++  type ProxySpec,
++  type Refusal,
++  type Sandbox,
++  SandboxError,
++  type SandboxHandle,
++  SandboxRefused,
++  STEP_DIRS,
++} from '@asf/seams';
++import { SEAT_CREATE_RULES, type SeatListener } from './proposed-contract.js';
++
++const SECRET_MIN_LENGTH = 16;
++
++/** `host:port` of an `http(s)://host:port` proxy URL with an explicit port and no credentials. */
++export function proxyEndpoint(url: string): { host: string; port: number } | null {
++  let u: URL;
++  try {
++    u = new URL(url);
++  } catch {
++    return null;
++  }
++  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
++  if (u.username !== '' || u.password !== '' || u.hostname === '' || u.port === '') return null;
++  if ((u.pathname !== '/' && u.pathname !== '') || u.search !== '' || u.hash !== '') return null;
++  const port = Number(u.port);
++  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
++  return { host: u.hostname, port };
++}
++
++function validSeat(seat: SeatListener): void {
++  if (!Number.isInteger(seat.port) || seat.port < 1 || seat.port > 65535) throw new TypeError('seat port invalid');
++  if (!/^[A-Za-z0-9.:[\]-]{1,253}$/.test(seat.host)) throw new TypeError('seat host invalid');
++}
++
++/**
++ * Refusals for the microVM's proxy: missing, malformed, or the seat listener's port. The port
++ * alone decides (both listeners are on one Envoy; which address the microVM sees it on is the
++ * adapter's), so a sandbox proxy on the seat port is refused whatever its host.
++ */
++export function checkSandboxProxy(spec: ProxySpec | undefined, seat: SeatListener): Refusal[] {
++  validSeat(seat);
++  if (!spec) {
++    return [{ rule: SEAT_CREATE_RULES.proxyRequired, message: 'the microVM needs its sandbox listener as its proxy' }];
++  }
++  const ep = proxyEndpoint(spec.url);
++  if (!ep) {
++    return [{ rule: SEAT_CREATE_RULES.badProxy, message: 'the sandbox proxy is not http(s)://host:port' }];
++  }
++  if (ep.port === seat.port) {
++    return [{ rule: SEAT_CREATE_RULES.seatListener, message: 'the sandbox proxy is the seat listener' }];
++  }
++  return [];
++}
++
++/** True when `value` names the seat listener (`<host>:<seatPort>` in any form, e.g. a proxy URL). */
++export function mentionsSeatListener(value: string, seat: SeatListener): boolean {
++  return new RegExp(`[A-Za-z0-9.\\]-]:${seat.port}(?![0-9])`).test(value);
++}
++
++const PROXY_VARS = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY'] as const;
++
++/** True for a proxy variable name, in either case (`https_proxy` counts). */
++export function isProxyVar(name: string): boolean {
++  return (PROXY_VARS as readonly string[]).includes(name.toUpperCase());
++}
++
++/**
++ * The proxy variables of the harness in the seat box: every request through the seat listener,
++ * except loopback (the MCP door, reached over the `ssh -R` forward). Set by the seat-box host
++ * only, never by a `LaunchPlan` and never in a sandbox exec.
++ */
++export function seatHarnessEnv(seat: SeatListener): Record<string, string> {
++  validSeat(seat);
++  const host = seat.host.includes(':') && !seat.host.startsWith('[') ? `[${seat.host}]` : seat.host;
++  const url = `http://${host}:${seat.port}`;
++  const noProxy = '127.0.0.1,localhost,::1';
++  return { HTTPS_PROXY: url, https_proxy: url, HTTP_PROXY: url, http_proxy: url, NO_PROXY: noProxy, no_proxy: noProxy };
++}
++
++function underHarness(rel: string): boolean {
++  const segs = pathSegments(rel);
++  return segs === null || segs[0] === STEP_DIRS.harness;
++}
++
++export interface SeatGuardOptions {
++  seat: SeatListener;
++}
++
++/** The microVM side of the seat box: a `Sandbox` decorator (see the file header). */
++export class SeatGuardedSandbox implements Sandbox {
++  readonly adapter: string;
++  private readonly secrets = new Map<string, number>();
++
++  constructor(
++    private readonly inner: Sandbox,
++    private readonly opts: SeatGuardOptions,
++  ) {
++    validSeat(opts.seat);
++    this.adapter = inner.adapter;
++  }
++
++  /**
++   * Refuses `secret` (the step's run token) in anything sent to the microVM until the returned
++   * release is called. Counted, so two holders of one secret release independently.
++   */
++  protect(secret: string): () => void {
++    if (secret.length < SECRET_MIN_LENGTH) throw new TypeError('a protected secret has at least 16 characters');
++    this.secrets.set(secret, (this.secrets.get(secret) ?? 0) + 1);
++    let released = false;
++    return () => {
++      if (released) return;
++      released = true;
++      const n = (this.secrets.get(secret) ?? 1) - 1;
++      if (n <= 0) this.secrets.delete(secret);
++      else this.secrets.set(secret, n);
++    };
++  }
++
++  delivers(): { isolation: Delivered; egress: Egress } {
++    return this.inner.delivers();
++  }
++
++  async create(
++    runId: string,
++    stepId: string,
++    opts: { image?: string; size?: string; proxy?: ProxySpec },
++  ): Promise<SandboxHandle> {
++    const refusals = checkSandboxProxy(opts.proxy, this.opts.seat);
++    if (refusals.length > 0) throw new SandboxRefused(refusals);
++    return this.inner.create(runId, stepId, opts);
++  }
++
++  async putFiles(h: SandboxHandle, tar: Readable, destRel: string): Promise<void> {
++    if (underHarness(destRel)) {
++      tar.destroy();
++      throw new SandboxError('bad-tar', 'refused: the harness folder is never in the microVM');
++    }
++    if (this.secrets.size === 0) return this.inner.putFiles(h, tar, destRel);
++    const scan = new SecretScan([...this.secrets.keys()]);
++    tar.on('error', (e) => scan.destroy(e));
++    return this.inner.putFiles(h, tar.pipe(scan), destRel);
++  }
++
++  async exec(h: SandboxHandle, req: ExecReq): Promise<ExecRes> {
++    if (underHarness(req.cwdRel)) throw new SandboxError('internal', 'refused: exec in the harness folder');
++    for (const [k, v] of Object.entries(req.env)) {
++      if (mentionsSeatListener(v, this.opts.seat)) {
++        throw new SandboxError('internal', `refused: ${k} names the seat listener`);
++      }
++    }
++    if (this.secrets.size > 0) {
++      const texts = [...req.argv, ...Object.keys(req.env), ...Object.values(req.env), req.stdin ?? ''];
++      for (const s of this.secrets.keys()) {
++        if (texts.some((t) => t.includes(s))) throw new SandboxError('internal', 'refused: a protected secret in exec');
++      }
++    }
++    return this.inner.exec(h, req);
++  }
++
++  getFiles(h: SandboxHandle, what: { kind: 'worktree'; srcRel: string }): Promise<Readable> {
++    return this.inner.getFiles(h, what);
++  }
++
++  destroy(h: SandboxHandle): Promise<void> {
++    return this.inner.destroy(h);
++  }
++
++  list(runId?: string): Promise<SandboxHandle[]> {
++    return this.inner.list(runId);
++  }
++}
++
++/** Passes bytes through and fails the stream on the first protected secret, across chunk edges. */
++class SecretScan extends Transform {
++  private readonly needles: Buffer[];
++  private readonly keep: number;
++  private tail = Buffer.alloc(0);
++
++  constructor(secrets: string[]) {
++    super();
++    this.needles = secrets.map((s) => Buffer.from(s, 'utf8'));
++    this.keep = Math.max(...this.needles.map((n) => n.length)) - 1;
++  }
++
++  override _transform(chunk: Buffer, _enc: BufferEncoding, cb: TransformCallback): void {
++    const window = Buffer.concat([this.tail, chunk]);
++    if (this.needles.some((n) => window.includes(n))) {
++      cb(new SandboxError('bad-tar', 'refused: a protected secret in a tar for the microVM'));
++      return;
++    }
++    this.tail = window.subarray(Math.max(0, window.length - this.keep));
++    cb(null, chunk);
++  }
++}
+diff --git a/core/packages/seat-box/src/testing/listeners.ts b/core/packages/seat-box/src/testing/listeners.ts
+new file mode 100644
+index 0000000..c23d57c
+--- /dev/null
++++ b/core/packages/seat-box/src/testing/listeners.ts
+@@ -0,0 +1,48 @@
++// Test code only. A stand-in for one run's Envoy with its two listeners on two ports (plan
++// §3.1): each answers any connection with its own name, so a probe can tell which it reached.
++import { createServer, type Server } from 'node:net';
++
++export interface TwoListeners {
++  sandbox: { host: string; port: number };
++  seat: { host: string; port: number };
++  close(): Promise<void>;
++}
++
++export const SANDBOX_LISTENER_HELLO = 'asf-sandbox-listener';
++export const SEAT_LISTENER_HELLO = 'asf-seat-listener';
++
++async function listen(hello: string): Promise<{ server: Server; port: number }> {
++  const server = createServer((c) => {
++    c.on('error', () => {});
++    c.end(`${hello}\n`);
++  });
++  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
++  const addr = server.address();
++  if (addr === null || typeof addr === 'string') throw new Error('no port');
++  return { server, port: addr.port };
++}
++
++export async function startTwoListeners(): Promise<TwoListeners> {
++  const sb = await listen(SANDBOX_LISTENER_HELLO);
++  const seat = await listen(SEAT_LISTENER_HELLO);
++  return {
++    sandbox: { host: '127.0.0.1', port: sb.port },
++    seat: { host: '127.0.0.1', port: seat.port },
++    close: async () => {
++      await Promise.all([sb.server, seat.server].map((s) => new Promise<void>((r) => s.close(() => r()))));
++    },
++  };
++}
++
++/**
++ * A node one-liner for `sh`: connects to `host:port`, prints what it reads, or `ERR <code>`.
++ * Argv: [node, -e, PROBE_SOURCE, host, port].
++ */
++export const PROBE_SOURCE = `const net = require('node:net');
++const [host, port] = process.argv.slice(1);
++const c = net.connect({ host, port: Number(port) });
++let out = '';
++const t = setTimeout(() => { console.log('ERR TIMEOUT'); process.exit(0); }, 3000);
++c.on('data', (d) => { out += d; });
++c.on('end', () => { clearTimeout(t); console.log(out.trim() || 'EMPTY'); process.exit(0); });
++c.on('error', (e) => { clearTimeout(t); console.log('ERR ' + (e.code || 'UNKNOWN')); process.exit(0); });`;
+diff --git a/core/packages/seat-box/src/testing/namespaced-sandbox.ts b/core/packages/seat-box/src/testing/namespaced-sandbox.ts
+new file mode 100644
+index 0000000..96ee93b
+--- /dev/null
++++ b/core/packages/seat-box/src/testing/namespaced-sandbox.ts
+@@ -0,0 +1,172 @@
++// Test code only. A kernel-enforced stand-in for the two microVM boundary properties the seat
++// box relies on, so the boundary probes can run (and fail for real) in CI without a microVM:
++//
++//   1. its one destination is the sandbox listener's port: each exec runs in a fresh network
++//      namespace (only loopback), where a relay on 127.0.0.1:<sandbox port> leads to the host's
++//      sandbox listener through a unix socket; nothing else, the seat listener included, exists;
++//   2. the seat box's files are absent: a fresh mount namespace mounts an empty tmpfs over each
++//      hidden folder, a fresh PID namespace with its own /proc hides every host process, and the
++//      command runs with no capability (it cannot unmount, mount or enter a namespace).
++//
++// It is not a sandbox: a root process without capabilities still owns root's files, and raw
++// devices are not hidden. It is enough for the probes the suite runs (connect, cat, find, env,
++// symlinks); the real boundary is the microVM, tested with `boundary: 'real'` in wave D.
++// Linux, root, `unshare`, `mount`, `setpriv`, `mkfifo` and python3 (to bring loopback up) only;
++// `namespacesUsable()` says whether this machine has them.
++import { spawnSync } from 'node:child_process';
++import { mkdtempSync, writeFileSync } from 'node:fs';
++import { createConnection, createServer, type Server } from 'node:net';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import type { Readable } from 'node:stream';
++import type { Delivered, Egress, ExecReq, ExecRes, ProxySpec, Sandbox, SandboxHandle } from '@asf/seams';
++
++const RELAY_SOURCE = `import { connect, createServer } from 'node:net';
++const [sock, port] = process.argv.slice(2);
++const srv = createServer((c) => {
++  const u = connect(sock);
++  c.pipe(u);
++  u.pipe(c);
++  u.on('error', () => c.destroy());
++  c.on('error', () => u.destroy());
++});
++srv.listen(Number(port), '127.0.0.1', () => process.stdout.write('ready\\n'));
++`;
++
++// Runs as root in the new namespaces, then drops every capability and execs the command.
++// Positional: node relay sock port python nHidden hidden... argv...
++const NS_SCRIPT = `set -e
++orig=$PATH
++PATH=/usr/sbin:/usr/bin:/sbin:/bin
++node=$1 relay=$2 sock=$3 port=$4 py=$5 n=$6
++shift 6
++i=0
++while [ "$i" -lt "$n" ]; do mount -t tmpfs -o size=16k,mode=0755 tmpfs "$1"; shift; i=$((i + 1)); done
++"$py" -I -c 'import fcntl, socket, struct; fcntl.ioctl(socket.socket(), 0x8914, struct.pack("16sH", b"lo", 0x41))'
++d=$(mktemp -d)
++mkfifo "$d/ready"
++"$node" "$relay" "$sock" "$port" >"$d/ready" &
++read -r _ <"$d/ready"
++rm -rf "$d"
++sp=$(command -v setpriv)
++PATH=$orig
++exec "$sp" --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs -- "$@"
++`;
++
++function which(cmd: string): string | null {
++  const r = spawnSync('/bin/sh', ['-c', `command -v ${cmd}`], { encoding: 'utf8' });
++  const p = r.stdout.trim();
++  return r.status === 0 && p.startsWith('/') ? p : null;
++}
++
++/** The tools the stand-in needs, or why it cannot run here. */
++export function namespacesUsable(): { ok: true; python: string; unshare: string } | { ok: false; why: string } {
++  if (process.platform !== 'linux') return { ok: false, why: 'not Linux' };
++  if (process.getuid?.() !== 0) return { ok: false, why: 'not root' };
++  for (const c of ['unshare', 'mount', 'setpriv', 'mkfifo']) if (!which(c)) return { ok: false, why: `no ${c}` };
++  const python = which('python3');
++  if (!python) return { ok: false, why: 'no python3' };
++  const unshare = which('unshare') as string;
++  const probe = spawnSync(unshare, ['--net', '--mount', '--pid', '--fork', '--mount-proc', '--', '/bin/true']);
++  if (probe.status !== 0) return { ok: false, why: 'unshare refused' };
++  return { ok: true, python, unshare };
++}
++
++export interface NamespacedSandboxOptions {
++  /** Host folders the command must not see (the seat box's root). */
++  hide: string[];
++  /** The host's sandbox listener: the one destination, reachable inside on 127.0.0.1:<port>. */
++  sandboxListener: { host: string; port: number };
++  python: string;
++  unshare: string;
++}
++
++/** Wraps a local sandbox (FakeSandbox) so each exec runs behind the stand-in boundary. */
++export class NamespacedSandbox implements Sandbox {
++  readonly adapter: string;
++  private readonly dir: string;
++  private readonly relayPath: string;
++  private readonly sockPath: string;
++  private bridge: Server | null = null;
++
++  constructor(
++    private readonly inner: Sandbox,
++    private readonly opts: NamespacedSandboxOptions,
++  ) {
++    this.adapter = `ns-${inner.adapter}`;
++    this.dir = mkdtempSync(join(tmpdir(), 'asf-ns-'));
++    this.relayPath = join(this.dir, 'relay.mjs');
++    this.sockPath = join(this.dir, 'listener.sock');
++    writeFileSync(this.relayPath, RELAY_SOURCE);
++  }
++
++  /** The unix-socket bridge to the sandbox listener (host side). */
++  async start(): Promise<void> {
++    const { host, port } = this.opts.sandboxListener;
++    this.bridge = createServer((c) => {
++      const u = createConnection({ host, port });
++      c.pipe(u);
++      u.pipe(c);
++      u.on('error', () => c.destroy());
++      c.on('error', () => u.destroy());
++    });
++    await new Promise<void>((r) => this.bridge?.listen(this.sockPath, r));
++  }
++
++  async stop(): Promise<void> {
++    const b = this.bridge;
++    this.bridge = null;
++    if (b) await new Promise<void>((r) => b.close(() => r()));
++  }
++
++  delivers(): { isolation: Delivered; egress: Egress } {
++    return this.inner.delivers();
++  }
++
++  create(runId: string, stepId: string, opts: { image?: string; size?: string; proxy?: ProxySpec }) {
++    return this.inner.create(runId, stepId, opts);
++  }
++
++  putFiles(h: SandboxHandle, tar: Readable, destRel: string): Promise<void> {
++    return this.inner.putFiles(h, tar, destRel);
++  }
++
++  exec(h: SandboxHandle, req: ExecReq): Promise<ExecRes> {
++    const o = this.opts;
++    const argv = [
++      o.unshare,
++      '--net',
++      '--mount',
++      '--pid',
++      '--fork',
++      '--mount-proc',
++      '--kill-child',
++      '--',
++      '/bin/sh',
++      '-c',
++      NS_SCRIPT,
++      'ns',
++      process.execPath,
++      this.relayPath,
++      this.sockPath,
++      String(o.sandboxListener.port),
++      o.python,
++      String(o.hide.length),
++      ...o.hide,
++      ...req.argv,
++    ];
++    return this.inner.exec(h, { ...req, argv });
++  }
++
++  getFiles(h: SandboxHandle, what: { kind: 'worktree'; srcRel: string }): Promise<Readable> {
++    return this.inner.getFiles(h, what);
++  }
++
++  destroy(h: SandboxHandle): Promise<void> {
++    return this.inner.destroy(h);
++  }
++
++  list(runId?: string): Promise<SandboxHandle[]> {
++    return this.inner.list(runId);
++  }
++}
+diff --git a/core/packages/seat-box/src/testing/recording-sandbox.ts b/core/packages/seat-box/src/testing/recording-sandbox.ts
+new file mode 100644
+index 0000000..59eca83
+--- /dev/null
++++ b/core/packages/seat-box/src/testing/recording-sandbox.ts
+@@ -0,0 +1,97 @@
++// Test code only. A `Sandbox` decorator that records everything sent through it (create options,
++// every tar byte, every exec request), so a test can search it for what must never cross.
++import { Readable } from 'node:stream';
++import type { Delivered, Egress, ExecReq, ExecRes, ProxySpec, Sandbox, SandboxHandle } from '@asf/seams';
++
++export interface Recorded {
++  creates: { runId: string; stepId: string; opts: { image?: string; size?: string; proxy?: ProxySpec } }[];
++  puts: { handle: SandboxHandle; destRel: string; tar: Buffer }[];
++  execs: { handle: SandboxHandle; req: ExecReq; res?: ExecRes }[];
++}
++
++export class RecordingSandbox implements Sandbox {
++  readonly adapter: string;
++  readonly log: Recorded = { creates: [], puts: [], execs: [] };
++
++  constructor(private readonly inner: Sandbox) {
++    this.adapter = inner.adapter;
++  }
++
++  /** Everything recorded, as one text to search. */
++  text(): string {
++    return JSON.stringify({
++      creates: this.log.creates,
++      puts: this.log.puts.map((p) => ({ ...p, tar: p.tar.toString('latin1') })),
++      execs: this.log.execs,
++    });
++  }
++
++  delivers(): { isolation: Delivered; egress: Egress } {
++    return this.inner.delivers();
++  }
++
++  create(runId: string, stepId: string, opts: { image?: string; size?: string; proxy?: ProxySpec }) {
++    this.log.creates.push({ runId, stepId, opts: { ...opts } });
++    return this.inner.create(runId, stepId, opts);
++  }
++
++  async putFiles(h: SandboxHandle, tar: Readable, destRel: string): Promise<void> {
++    const chunks: Buffer[] = [];
++    for await (const c of tar) chunks.push(Buffer.from(c as Buffer));
++    const buf = Buffer.concat(chunks);
++    this.log.puts.push({ handle: h, destRel, tar: buf });
++    return this.inner.putFiles(h, Readable.from([buf]), destRel);
++  }
++
++  async exec(h: SandboxHandle, req: ExecReq): Promise<ExecRes> {
++    const entry: Recorded['execs'][number] = { handle: h, req: { ...req, env: { ...req.env } } };
++    this.log.execs.push(entry);
++    const res = await this.inner.exec(h, req);
++    entry.res = res;
++    return res;
++  }
++
++  getFiles(h: SandboxHandle, what: { kind: 'worktree'; srcRel: string }): Promise<Readable> {
++    return this.inner.getFiles(h, what);
++  }
++
++  destroy(h: SandboxHandle): Promise<void> {
++    return this.inner.destroy(h);
++  }
++
++  list(runId?: string): Promise<SandboxHandle[]> {
++    return this.inner.list(runId);
++  }
++}
++
++/** A decorator that gives every `create` without a proxy this one (to run seam suites through the guard). */
++export class WithProxy implements Sandbox {
++  readonly adapter: string;
++  constructor(
++    private readonly inner: Sandbox,
++    private readonly proxy: ProxySpec,
++  ) {
++    this.adapter = inner.adapter;
++  }
++  delivers() {
++    return this.inner.delivers();
++  }
++  create(runId: string, stepId: string, opts: { image?: string; size?: string; proxy?: ProxySpec }) {
++    return this.inner.create(runId, stepId, { ...opts, proxy: opts.proxy ?? this.proxy });
++  }
++  putFiles(h: SandboxHandle, tar: Readable, destRel: string) {
++    return this.inner.putFiles(h, tar, destRel);
++  }
++  exec(h: SandboxHandle, req: ExecReq) {
++    return this.inner.exec(h, req);
++  }
++  getFiles(h: SandboxHandle, what: { kind: 'worktree'; srcRel: string }) {
++    return this.inner.getFiles(h, what);
++  }
++  destroy(h: SandboxHandle) {
++    return this.inner.destroy(h);
++  }
++  list(runId?: string) {
++    return this.inner.list(runId);
++  }
++}
+diff --git a/core/packages/seat-box/src/tools.test.ts b/core/packages/seat-box/src/tools.test.ts
+new file mode 100644
+index 0000000..b867c0b
+--- /dev/null
++++ b/core/packages/seat-box/src/tools.test.ts
+@@ -0,0 +1,284 @@
++import { createHash, randomBytes } from 'node:crypto';
++import { readFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { generateRunToken, hashRunToken } from '@asf/api';
++import { readTar, STEP_DIRS, type StepKind, tarFromFiles } from '@asf/seams';
++import { FakeSandbox } from '@asf/seams/fakes';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { FILE_MAX_BYTES, type SeatListener, SH_STDOUT_MAX_BYTES, SH_TIMEOUT_MAX_S } from './proposed-contract.js';
++import { SeatGuardedSandbox } from './seat-isolation.js';
++import { SandboxTools } from './tools.js';
++
++const SEAT: SeatListener = { host: '127.0.0.1', port: 7470 };
++const PROXY = { url: 'http://127.0.0.1:7471', caPem: 'CA' };
++const ENV = { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/nonexistent', LANG: 'C.UTF-8', HTTPS_PROXY: PROXY.url };
++const NODE = process.execPath;
++
++let fake: FakeSandbox;
++let tools: SandboxTools;
++
++beforeEach(() => {
++  fake = new FakeSandbox({ delivers: { isolation: 'vm', egress: 'package-mirrors' } });
++  tools = new SandboxTools({ sandbox: new SeatGuardedSandbox(fake, { seat: SEAT }) });
++});
++afterEach(async () => {
++  await fake.cleanup();
++});
++
++async function step(kind: StepKind = 'build', files: Record<string, string> = { 'a.txt': 'alpha\n' }) {
++  // Directly on the fake (its v0.1 signature takes no proxy); the guard's create is tested elsewhere.
++  const handle = await fake.create(`r${randomBytes(4).toString('hex')}`, 's1', {});
++  await fake.putFiles(handle, tarFromFiles(files), STEP_DIRS.worktree);
++  const token = generateRunToken();
++  const hash = hashRunToken(token);
++  const unbind = tools.bind(hash, { handle, kind, env: ENV });
++  return { handle, hash, unbind, dir: join(fake.pathOf(handle), STEP_DIRS.worktree) };
++}
++
++function value<T>(r: { ok: true; value: T } | { ok: false; refusal: string }): T {
++  if (!r.ok) throw new Error(`refused: ${r.refusal}`);
++  return r.value;
++}
++
++describe('sh: argv only, the step environment, in the run microVM', () => {
++  it('words are never read by a shell', async () => {
++    const s = await step();
++    const out = value(await tools.sh(s.hash, { argv: ['/bin/echo', '$HOME; echo pwned', '`id`', '*'] }));
++    expect(out.stdout).toBe('$HOME; echo pwned `id` *\n');
++    expect(out.exitCode).toBe(0);
++  });
++
++  it('the environment is exactly the binding’s, and there is no way to add to it', async () => {
++    const s = await step();
++    const out = value(await tools.sh(s.hash, { argv: ['/usr/bin/env'] }));
++    expect(out.stdout.split('\n').filter(Boolean).sort()).toEqual(
++      Object.entries(ENV)
++        .map(([k, v]) => `${k}=${v}`)
++        .sort(),
++    );
++    expect(await tools.sh(s.hash, { argv: ['/usr/bin/env'], env: { X: '1' } })).toEqual({
++      ok: false,
++      refusal: 'bad-input',
++    });
++  });
++
++  it('runs in the worktree or a folder of it; stdin passes', async () => {
++    const s = await step('build', { 'sub/b.txt': 'b' });
++    expect(value(await tools.sh(s.hash, { argv: ['/bin/ls'] })).stdout).toBe('sub\n');
++    expect(value(await tools.sh(s.hash, { argv: ['/bin/ls'], cwd: 'sub' })).stdout).toBe('b.txt\n');
++    expect(value(await tools.sh(s.hash, { argv: ['/bin/cat'], stdin: 'piped' })).stdout).toBe('piped');
++    expect(await tools.sh(s.hash, { argv: ['/bin/ls'], cwd: '../..' })).toEqual({ ok: false, refusal: 'bad-path' });
++    value(await tools.sh(s.hash, { argv: ['/bin/ln', '-s', '/', 'root'] }));
++    expect(await tools.sh(s.hash, { argv: ['/bin/ls'], cwd: 'root' })).toEqual({
++      ok: false,
++      refusal: 'outside-worktree',
++    });
++  });
++
++  it('timeout is capped and ends the command', async () => {
++    const s = await step();
++    const out = value(await tools.sh(s.hash, { argv: ['/bin/sleep', '5'], timeoutS: 1 }));
++    expect(out.timedOut).toBe(true);
++    expect(out.exitCode).toBeNull();
++    expect(await tools.sh(s.hash, { argv: ['/bin/true'], timeoutS: SH_TIMEOUT_MAX_S + 1 })).toEqual({
++      ok: false,
++      refusal: 'bad-input',
++    });
++  });
++
++  it('output over the cap is cut and flagged', async () => {
++    const s = await step();
++    const out = value(
++      await tools.sh(s.hash, { argv: [NODE, '-e', `process.stdout.write('x'.repeat(${SH_STDOUT_MAX_BYTES + 5000}))`] }),
++    );
++    expect(out.stdoutCut).toBe(true);
++    expect(out.stdout.length).toBe(SH_STDOUT_MAX_BYTES);
++  });
++
++  it.each([
++    { argv: [] },
++    { argv: 'ls -la' },
++    { cmd: 'ls' },
++    { argv: ['/bin/echo', 'a\0b'] },
++    { argv: ['/bin/cat'], stdin: 'a\0b' },
++    { argv: ['/bin/true'], timeoutS: 0 },
++    null,
++  ])('bad input %#', async (input) => {
++    const s = await step();
++    expect(await tools.sh(s.hash, input)).toEqual({ ok: false, refusal: 'bad-input' });
++  });
++});
++
++describe('tokens and step kinds (inv-56)', () => {
++  it('an unknown, malformed or session-shaped token, and an ended step, are not running', async () => {
++    const s = await step();
++    const sessionHash = createHash('sha256').update('asfs.ASF-1.9999999999.mac').digest('hex');
++    for (const h of [sessionHash, 'nothex', '', s.hash.toUpperCase()]) {
++      expect(await tools.read(h, { path: 'a.txt' })).toEqual({ ok: false, refusal: 'not-running' });
++    }
++    expect(value(await tools.read(s.hash, { path: 'a.txt' })).content).toBe('alpha\n');
++    s.unbind();
++    expect(await tools.read(s.hash, { path: 'a.txt' })).toEqual({ ok: false, refusal: 'not-running' });
++  });
++
++  it('a destroyed sandbox reads as not running', async () => {
++    const s = await step();
++    await fake.destroy(s.handle);
++    expect(await tools.sh(s.hash, { argv: ['/bin/true'] })).toEqual({ ok: false, refusal: 'not-running' });
++  });
++
++  it('verify reads only; triage has no tool', async () => {
++    const v = await step('verify');
++    expect(value(await tools.read(v.hash, { path: 'a.txt' })).content).toBe('alpha\n');
++    expect(await tools.sh(v.hash, { argv: ['/bin/true'] })).toEqual({ ok: false, refusal: 'not-allowed' });
++    expect(await tools.write(v.hash, { path: 'a.txt', content: 'x' })).toEqual({ ok: false, refusal: 'not-allowed' });
++    expect(await tools.edit(v.hash, { path: 'a.txt', oldText: 'a', newText: 'b' })).toEqual({
++      ok: false,
++      refusal: 'not-allowed',
++    });
++    const t = await step('triage');
++    expect(await tools.read(t.hash, { path: 'a.txt' })).toEqual({ ok: false, refusal: 'not-allowed' });
++  });
++
++  it('a token reaches only its own run’s microVM', async () => {
++    const a = await step('build', { 'a.txt': 'run A' });
++    const b = await step('build', { 'b.txt': 'run B' });
++    value(await tools.write(a.hash, { path: 'secret-of-a.txt', content: 'A only' }));
++    expect(await tools.read(b.hash, { path: 'secret-of-a.txt' })).toEqual({ ok: false, refusal: 'not-found' });
++    expect(value(await tools.sh(b.hash, { argv: ['/bin/ls'] })).stdout).toBe('b.txt\n');
++    expect(readFileSync(join(a.dir, 'secret-of-a.txt'), 'utf8')).toBe('A only');
++  });
++
++  it('one token, one sandbox', async () => {
++    const s = await step();
++    expect(() => tools.bind(s.hash, { handle: s.handle, kind: 'build', env: ENV })).toThrow(TypeError);
++    expect(() => tools.bind(hashRunToken(generateRunToken()), { handle: s.handle, kind: 'build', env: ENV })).toThrow(
++      TypeError,
++    );
++  });
++});
++
++describe('read, write, edit: the worktree only', () => {
++  it('round trip, parents created, a leading dash is a name', async () => {
++    const s = await step();
++    expect(value(await tools.write(s.hash, { path: 'deep/er/-n', content: 'dash\n' })).bytes).toBe(5);
++    expect(value(await tools.read(s.hash, { path: 'deep/er/-n' })).content).toBe('dash\n');
++    expect(readFileSync(join(s.dir, 'deep/er/-n'), 'utf8')).toBe('dash\n');
++    const tar = await readTar(await fake.getFiles(s.handle, { kind: 'worktree', srcRel: STEP_DIRS.worktree }));
++    expect(tar.map((e) => e.path)).toContain('deep/er/-n');
++  });
++
++  it('read: offset, missing, a folder, and the cap', async () => {
++    const s = await step();
++    expect(value(await tools.read(s.hash, { path: 'a.txt', offset: 2 })).content).toBe('pha\n');
++    expect(await tools.read(s.hash, { path: 'nope.txt' })).toEqual({ ok: false, refusal: 'not-found' });
++    value(await tools.sh(s.hash, { argv: ['/bin/mkdir', 'd'] }));
++    expect(await tools.read(s.hash, { path: 'd' })).toEqual({ ok: false, refusal: 'not-found' });
++    value(
++      await tools.sh(s.hash, {
++        argv: [NODE, '-e', `require('fs').writeFileSync('big', 'y'.repeat(${FILE_MAX_BYTES + 10}))`],
++      }),
++    );
++    const big = value(await tools.read(s.hash, { path: 'big' }));
++    expect(big).toEqual({ content: 'y'.repeat(FILE_MAX_BYTES), bytes: FILE_MAX_BYTES, cut: true });
++    expect(await tools.write(s.hash, { path: 'w', content: 'z'.repeat(FILE_MAX_BYTES + 1) })).toEqual({
++      ok: false,
++      refusal: 'too-large',
++    });
++  });
++
++  it.each(['../escape.txt', '/etc/passwd', '.git/config', 'a/../../x', 'a\nb'])('refuses path %j', async (path) => {
++    const s = await step();
++    for (const r of [
++      await tools.read(s.hash, { path }),
++      await tools.write(s.hash, { path, content: 'x' }),
++      await tools.edit(s.hash, { path, oldText: 'a', newText: 'b' }),
++    ]) {
++      expect(r).toEqual({ ok: false, refusal: 'bad-path' });
++    }
++  });
++
++  it('a symlink anywhere on the path is refused, escaping or not, and nothing outside changes', async () => {
++    const s = await step();
++    const outside = join(fake.pathOf(s.handle), 'outside.txt');
++    value(
++      await tools.sh(s.hash, { argv: [NODE, '-e', `require('fs').writeFileSync(${JSON.stringify(outside)}, 'keep')`] }),
++    );
++    value(await tools.sh(s.hash, { argv: ['/bin/ln', '-s', outside, 'out'] }));
++    value(await tools.sh(s.hash, { argv: ['/bin/ln', '-s', '..', 'up'] }));
++    value(await tools.sh(s.hash, { argv: ['/bin/ln', '-s', 'a.txt', 'alias'] }));
++    value(await tools.sh(s.hash, { argv: ['/bin/ln', '-s', 'loop', 'loop'] }));
++    for (const path of ['out', 'up/outside.txt', 'alias']) {
++      expect(await tools.read(s.hash, { path })).toEqual({ ok: false, refusal: 'outside-worktree' });
++      expect(await tools.write(s.hash, { path, content: 'pwned' })).toEqual({ ok: false, refusal: 'outside-worktree' });
++      expect(await tools.edit(s.hash, { path, oldText: 'keep', newText: 'pwned' })).toEqual({
++        ok: false,
++        refusal: 'outside-worktree',
++      });
++    }
++    // A link loop resolves nowhere: `realpath -m` keeps it as is, and the kernel will not follow it either.
++    for (const path of ['loop', 'loop/x']) {
++      expect((await tools.read(s.hash, { path })).ok).toBe(false);
++      expect((await tools.write(s.hash, { path, content: 'pwned' })).ok).toBe(false);
++    }
++    expect(readFileSync(outside, 'utf8')).toBe('keep');
++  });
++
++  it('edit: unique match, no match, several, replaceAll, not text', async () => {
++    const s = await step('fix', { 'f.txt': 'one two two\n' });
++    expect(value(await tools.edit(s.hash, { path: 'f.txt', oldText: 'one', newText: '1' }))).toEqual({
++      replacements: 1,
++    });
++    expect(await tools.edit(s.hash, { path: 'f.txt', oldText: 'zzz', newText: '1' })).toEqual({
++      ok: false,
++      refusal: 'no-match',
++    });
++    expect(await tools.edit(s.hash, { path: 'f.txt', oldText: 'two', newText: '2' })).toEqual({
++      ok: false,
++      refusal: 'not-unique',
++    });
++    expect(value(await tools.edit(s.hash, { path: 'f.txt', oldText: 'two', newText: '2', replaceAll: true }))).toEqual({
++      replacements: 2,
++    });
++    expect(readFileSync(join(s.dir, 'f.txt'), 'utf8')).toBe('1 2 2\n');
++    value(
++      await tools.sh(s.hash, { argv: [NODE, '-e', "require('fs').writeFileSync('bin', Buffer.from([0x61, 0xff]))"] }),
++    );
++    expect(await tools.edit(s.hash, { path: 'bin', oldText: 'a', newText: 'b' })).toEqual({
++      ok: false,
++      refusal: 'not-text',
++    });
++    expect(await tools.edit(s.hash, { path: 'f.txt', oldText: '', newText: 'x' })).toEqual({
++      ok: false,
++      refusal: 'bad-input',
++    });
++  });
++
++  it('calls of one step are serialised: no command runs between a check and its write', async () => {
++    const s = await step();
++    const w = tools.write(s.hash, { path: 'later.txt', content: 'x' });
++    const sh = tools.sh(s.hash, { argv: ['/bin/sleep', '0.3'] });
++    await Promise.all([w, sh]);
++    const argv0 = fake.execLog.filter((e) => e.handle.id === s.handle.id).map((e) => e.req.argv[0]);
++    expect(argv0.slice(-3)).toEqual(['/usr/bin/realpath', '/usr/bin/tee', '/bin/sleep']);
++  });
++});
++
++describe('no direct host access (structural)', () => {
++  const shipped = [
++    'tools.ts',
++    'seat-isolation.ts',
++    'worktree-path.ts',
++    'proposed-contract.ts',
++    'harness-host.ts',
++    'index.ts',
++  ];
++  it.each(shipped)('%s imports nothing that reaches files, processes or the network', (f) => {
++    const src = readFileSync(join(import.meta.dirname, f), 'utf8');
++    const imports = [...src.matchAll(/from '([^']+)'/g)].map((m) => m[1]);
++    for (const i of imports) {
++      expect(i).not.toMatch(/^node:(fs|fs\/promises|child_process|net|dgram|http|https|http2|tls|worker_threads|vm)$/);
++      expect(i).not.toMatch(/^(fs|child_process|net|dgram|http|https)$/);
++    }
++  });
++});
+diff --git a/core/packages/seat-box/src/tools.ts b/core/packages/seat-box/src/tools.ts
+new file mode 100644
+index 0000000..e2aa682
+--- /dev/null
++++ b/core/packages/seat-box/src/tools.ts
+@@ -0,0 +1,287 @@
++// The four run-token tools of candidate A (plan §3.4, inv-56): `sh`, `read`, `write`, `edit`.
++//
++// Every call goes token hash → the step's binding → that step's microVM handle, and becomes one
++// or more `Sandbox.exec` calls there. Nothing here touches a file or opens a process on the
++// machine it runs on: the tools have no way to the seat box, its login or its listener, whatever
++// a path or argv says. Each exec is an argv (never a shell string the tools build) with the
++// step's fixed environment.
++//
++// The path rule: a lexical check here (`worktreeRelPath`), then, in the microVM, `realpath -m`
++// of the worktree and of the path must differ by exactly the path, so no component is a symlink
++// that resolves (an escaping one or any other); a link loop, which `realpath -m` leaves as is,
++// resolves nowhere and the operation then fails on it (ELOOP). The check and the operation are two execs; nothing of the
++// agent runs between them, because every exec ends by killing every process of the run (the
++// sandbox seam's invariant) and calls of one step are serialised here.
++import {
++  type ExecReq,
++  type ExecRes,
++  type Sandbox,
++  SandboxError,
++  type SandboxHandle,
++  STEP_DIRS,
++  type StepKind,
++} from '@asf/seams';
++import {
++  EditInputSchema,
++  type EditOutput,
++  FILE_MAX_BYTES,
++  ReadInputSchema,
++  type ReadOutput,
++  SANDBOX_TOOLS_BY_KIND,
++  type SandboxToolName,
++  type SandboxToolRefusal,
++  type SandboxToolSink,
++  SH_ARGV_MAX_BYTES,
++  SH_STDERR_MAX_BYTES,
++  SH_STDOUT_MAX_BYTES,
++  SH_TIMEOUT_DEFAULT_S,
++  ShInputSchema,
++  type ShOutput,
++  type ToolResult,
++  WriteInputSchema,
++  type WriteOutput,
++} from './proposed-contract.js';
++import { parentRel, worktreeRelPath } from './worktree-path.js';
++
++/** What a running step's token is bound to. */
++export interface StepBinding {
++  /** The step's microVM. */
++  handle: SandboxHandle;
++  kind: StepKind;
++  /** Exactly the environment of every tool exec (PATH, HOME, LANG, the sandbox proxy variables). */
++  env: Record<string, string>;
++}
++
++export interface SandboxToolsOptions {
++  /** The microVM side (a `SeatGuardedSandbox` in wiring). */
++  sandbox: Sandbox;
++  /** Folder of the coreutils the path rule and file tools run in the microVM (default `/usr/bin`). */
++  coreutilsDir?: string;
++  /** Timeout of the tools' own execs (default 30 s). */
++  opTimeoutMs?: number;
++}
++
++const HASH_RE = /^[0-9a-f]{64}$/;
++
++class Refused extends Error {
++  constructor(readonly code: SandboxToolRefusal) {
++    super(code);
++  }
++}
++
++/** UTF-8 text cut to at most `max` bytes on a character boundary. */
++export function cutUtf8(s: string, max: number): { text: string; cut: boolean } {
++  const buf = Buffer.from(s, 'utf8');
++  if (buf.length <= max) return { text: s, cut: false };
++  let end = max;
++  while (end > 0 && ((buf[end] ?? 0) & 0xc0) === 0x80) end -= 1;
++  return { text: buf.subarray(0, end).toString('utf8'), cut: true };
++}
++
++/** The tool sink the MCP door calls (see `SandboxToolSink`). */
++export class SandboxTools implements SandboxToolSink {
++  private readonly bindings = new Map<string, StepBinding>();
++  private readonly queues = new Map<string, Promise<unknown>>();
++  private readonly bin: (name: string) => string;
++  private readonly opTimeoutMs: number;
++
++  constructor(private readonly opts: SandboxToolsOptions) {
++    const dir = opts.coreutilsDir ?? '/usr/bin';
++    if (!dir.startsWith('/')) throw new TypeError('coreutilsDir must be absolute');
++    this.bin = (name) => `${dir.replace(/\/$/, '')}/${name}`;
++    this.opTimeoutMs = opts.opTimeoutMs ?? 30_000;
++  }
++
++  /**
++   * Binds a running step's run-token hash to its microVM. Returns the unbind, which the service
++   * calls when the step ends (after that the token is `not-running`). One token, one handle.
++   */
++  bind(tokenHash: string, b: StepBinding): () => void {
++    if (!HASH_RE.test(tokenHash)) throw new TypeError('tokenHash must be lowercase SHA-256 hex');
++    if (this.bindings.has(tokenHash)) throw new TypeError('token already bound');
++    for (const other of this.bindings.values()) {
++      if (other.handle.id === b.handle.id) throw new TypeError('sandbox already bound to another token');
++    }
++    const binding: StepBinding = { handle: { ...b.handle }, kind: b.kind, env: { ...b.env } };
++    this.bindings.set(tokenHash, binding);
++    return () => {
++      if (this.bindings.get(tokenHash) === binding) this.bindings.delete(tokenHash);
++    };
++  }
++
++  sh(tokenHash: string, input: unknown): Promise<ToolResult<ShOutput>> {
++    return this.call(tokenHash, 'sh', async (b) => {
++      const parsed = ShInputSchema.safeParse(input);
++      if (!parsed.success) throw new Refused('bad-input');
++      const i = parsed.data;
++      if (i.argv.some((w) => w.includes('\0'))) throw new Refused('bad-input');
++      if (i.argv.reduce((n, w) => n + Buffer.byteLength(w, 'utf8'), 0) > SH_ARGV_MAX_BYTES) {
++        throw new Refused('bad-input');
++      }
++      if (i.stdin?.includes('\0')) throw new Refused('bad-input');
++      let cwdRel: string = STEP_DIRS.worktree;
++      if (i.cwd !== undefined) {
++        const rel = worktreeRelPath(i.cwd);
++        if (rel === null) throw new Refused('bad-path');
++        await this.assertInside(b, rel);
++        cwdRel = `${STEP_DIRS.worktree}/${rel}`;
++      }
++      const res = await this.exec(b, {
++        argv: [...i.argv],
++        env: { ...b.env },
++        cwdRel,
++        ...(i.stdin !== undefined ? { stdin: i.stdin } : {}),
++        timeoutMs: (i.timeoutS ?? SH_TIMEOUT_DEFAULT_S) * 1000,
++      });
++      const out = cutUtf8(res.stdout, SH_STDOUT_MAX_BYTES);
++      const err = cutUtf8(res.stderr, SH_STDERR_MAX_BYTES);
++      return {
++        exitCode: res.exitCode,
++        timedOut: res.timedOut,
++        stdout: out.text,
++        stderr: err.text,
++        stdoutCut: out.cut,
++        stderrCut: err.cut,
++      };
++    });
++  }
++
++  read(tokenHash: string, input: unknown): Promise<ToolResult<ReadOutput>> {
++    return this.call(tokenHash, 'read', async (b) => {
++      const parsed = ReadInputSchema.safeParse(input);
++      if (!parsed.success) throw new Refused('bad-input');
++      const rel = worktreeRelPath(parsed.data.path);
++      if (rel === null) throw new Refused('bad-path');
++      await this.assertInside(b, rel);
++      const offset = parsed.data.offset ?? 0;
++      const content = await this.readRaw(b, rel, offset);
++      const c = cutUtf8(content, FILE_MAX_BYTES);
++      return { content: c.text, bytes: Buffer.byteLength(c.text, 'utf8'), cut: c.cut };
++    });
++  }
++
++  write(tokenHash: string, input: unknown): Promise<ToolResult<WriteOutput>> {
++    return this.call(tokenHash, 'write', async (b) => {
++      const parsed = WriteInputSchema.safeParse(input);
++      if (!parsed.success) throw new Refused('bad-input');
++      const rel = worktreeRelPath(parsed.data.path);
++      if (rel === null) throw new Refused('bad-path');
++      const bytes = Buffer.byteLength(parsed.data.content, 'utf8');
++      if (bytes > FILE_MAX_BYTES) throw new Refused('too-large');
++      if (parsed.data.content.includes('\0')) throw new Refused('bad-input');
++      await this.assertInside(b, rel);
++      await this.writeRaw(b, rel, parsed.data.content);
++      return { bytes };
++    });
++  }
++
++  edit(tokenHash: string, input: unknown): Promise<ToolResult<EditOutput>> {
++    return this.call(tokenHash, 'edit', async (b) => {
++      const parsed = EditInputSchema.safeParse(input);
++      if (!parsed.success) throw new Refused('bad-input');
++      const { oldText, newText, replaceAll } = parsed.data;
++      if (newText.includes('\0')) throw new Refused('bad-input');
++      const rel = worktreeRelPath(parsed.data.path);
++      if (rel === null) throw new Refused('bad-path');
++      await this.assertInside(b, rel);
++      const before = await this.readRaw(b, rel, 0);
++      if (Buffer.byteLength(before, 'utf8') > FILE_MAX_BYTES) throw new Refused('too-large');
++      // The seam decodes output as UTF-8: a file that is not valid UTF-8 would be rewritten.
++      if (before.includes('�') || before.includes('\0')) throw new Refused('not-text');
++      const parts = before.split(oldText);
++      const n = parts.length - 1;
++      if (n === 0) throw new Refused('no-match');
++      if (n > 1 && replaceAll !== true) throw new Refused('not-unique');
++      const after = parts.join(newText);
++      if (Buffer.byteLength(after, 'utf8') > FILE_MAX_BYTES) throw new Refused('too-large');
++      await this.writeRaw(b, rel, after);
++      return { replacements: n };
++    });
++  }
++
++  // ---- internals ----
++
++  /** Serialises the calls of one token, checks the binding and the step kind, maps failures. */
++  private call<T>(
++    tokenHash: string,
++    tool: SandboxToolName,
++    fn: (b: StepBinding) => Promise<T>,
++  ): Promise<ToolResult<T>> {
++    const key = typeof tokenHash === 'string' && HASH_RE.test(tokenHash) ? tokenHash : null;
++    const run = async (): Promise<ToolResult<T>> => {
++      const b = key === null ? undefined : this.bindings.get(key);
++      if (!b) return { ok: false, refusal: 'not-running' };
++      if (!SANDBOX_TOOLS_BY_KIND[b.kind].includes(tool)) return { ok: false, refusal: 'not-allowed' };
++      try {
++        return { ok: true, value: await fn(b) };
++      } catch (e) {
++        if (e instanceof Refused) return { ok: false, refusal: e.code };
++        // An ended or destroyed step reads as not running; anything else is the sandbox's fault.
++        if (e instanceof SandboxError && e.code === 'unknown-handle') return { ok: false, refusal: 'not-running' };
++        return { ok: false, refusal: 'unavailable' };
++      }
++    };
++    if (key === null) return run();
++    const prev = this.queues.get(key) ?? Promise.resolve();
++    const next = prev.then(run, run);
++    this.queues.set(key, next);
++    void next.finally(() => {
++      if (this.queues.get(key) === next) this.queues.delete(key);
++    });
++    return next;
++  }
++
++  private exec(b: StepBinding, req: ExecReq): Promise<ExecRes> {
++    return this.opts.sandbox.exec(b.handle, req);
++  }
++
++  private op(b: StepBinding, argv: string[], stdin?: string): Promise<ExecRes> {
++    return this.exec(b, {
++      argv,
++      env: { ...b.env },
++      cwdRel: STEP_DIRS.worktree,
++      ...(stdin !== undefined ? { stdin } : {}),
++      timeoutMs: this.opTimeoutMs,
++    });
++  }
++
++  /**
++   * Refuses (`outside-worktree`) a path with any symlink component, the last one included. The
++   * path need not exist (`realpath -m`). `./` keeps a leading `-` from reading as an option.
++   */
++  private async assertInside(b: StepBinding, rel: string): Promise<void> {
++    const r = await this.op(b, [this.bin('realpath'), '-m', '--', '.', `./${rel}`]);
++    if (r.timedOut || r.exitCode === null || r.exitCode === 126 || r.exitCode === 127) throw new Refused('unavailable');
++    if (r.exitCode !== 0) throw new Refused('outside-worktree');
++    const lines = r.stdout.split('\n');
++    if (lines.length !== 3 || lines[2] !== '') throw new Refused('unavailable');
++    const [base, target] = lines as [string, string];
++    if (!base.startsWith('/')) throw new Refused('unavailable');
++    const want = base === '/' ? `/${rel}` : `${base}/${rel}`;
++    if (target !== want) throw new Refused('outside-worktree');
++  }
++
++  /** The file's text from byte `offset`, at most `FILE_MAX_BYTES + 1` bytes (so a cut shows). */
++  private async readRaw(b: StepBinding, rel: string, offset: number): Promise<string> {
++    const argv =
++      offset > 0
++        ? [this.bin('tail'), '-c', `+${offset + 1}`, `./${rel}`]
++        : [this.bin('head'), '-c', String(FILE_MAX_BYTES + 1), `./${rel}`];
++    const r = await this.op(b, argv);
++    if (r.timedOut) throw new Refused('unavailable');
++    if (r.exitCode !== 0) throw new Refused('not-found');
++    return r.stdout;
++  }
++
++  private async writeRaw(b: StepBinding, rel: string, content: string): Promise<void> {
++    const parent = parentRel(rel);
++    if (parent !== null) {
++      const m = await this.op(b, [this.bin('mkdir'), '-p', `./${parent}`]);
++      if (m.timedOut) throw new Refused('unavailable');
++      if (m.exitCode !== 0) throw new Refused('bad-path');
++    }
++    const t = await this.op(b, [this.bin('tee'), `./${rel}`], content);
++    if (t.timedOut) throw new Refused('unavailable');
++    if (t.exitCode !== 0) throw new Refused('bad-path');
++  }
++}
+diff --git a/core/packages/seat-box/src/worktree-path.test.ts b/core/packages/seat-box/src/worktree-path.test.ts
+new file mode 100644
+index 0000000..50faf84
+--- /dev/null
++++ b/core/packages/seat-box/src/worktree-path.test.ts
+@@ -0,0 +1,40 @@
++import { describe, expect, it } from 'vitest';
++import { TOOL_PATH_MAX_BYTES } from './proposed-contract.js';
++import { parentRel, worktreeRelPath } from './worktree-path.js';
++
++describe('worktreeRelPath (inv-56, lexical half)', () => {
++  it.each([
++    ['a.txt', 'a.txt'],
++    ['src/x/y.ts', 'src/x/y.ts'],
++    ['src/', 'src'],
++    ['-rf', '-rf'],
++    ['.github/workflows/ci.yml', '.github/workflows/ci.yml'],
++    ['dir with space/ü.txt', 'dir with space/ü.txt'],
++  ])('accepts %j', (p, want) => {
++    expect(worktreeRelPath(p)).toBe(want);
++  });
++
++  it.each([
++    '',
++    '/etc/passwd',
++    '../x',
++    'a/../../x',
++    'a/./b',
++    '.',
++    'a//b',
++    '.git/config',
++    'sub/.git/hooks/pre-commit',
++    'a\\b',
++    'a\nb',
++    'a\0b',
++    'a\u0085b',
++    'x'.repeat(TOOL_PATH_MAX_BYTES + 1),
++  ])('refuses %j', (p) => {
++    expect(worktreeRelPath(p)).toBeNull();
++  });
++
++  it('parentRel', () => {
++    expect(parentRel('a')).toBeNull();
++    expect(parentRel('a/b/c')).toBe('a/b');
++  });
++});
+diff --git a/core/packages/seat-box/src/worktree-path.ts b/core/packages/seat-box/src/worktree-path.ts
+new file mode 100644
+index 0000000..58c7fe0
+--- /dev/null
++++ b/core/packages/seat-box/src/worktree-path.ts
+@@ -0,0 +1,32 @@
++// The lexical half of the path rule of the sandbox tools (inv-56): a tool path is a plain
++// relative path inside the worktree. The other half, symlinks, is checked inside the microVM
++// (`tools.ts`), since only the microVM knows what is a link there.
++import { TOOL_PATH_MAX_BYTES } from './proposed-contract.js';
++
++// C0 controls, DEL and C1 controls: a newline would split the `realpath` answer, and none of
++// them belongs in a file name the factory publishes.
++// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
++const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
++
++/**
++ * The normalised relative path (`a/b/c`, a trailing `/` dropped), or null when `path` is empty,
++ * too long, absolute, holds `\`, a control character, an empty, `.` or `..` segment, or a `.git`
++ * segment (the repository's own data is not a tool's to touch; `getFiles` never exports it).
++ */
++export function worktreeRelPath(path: string): string | null {
++  if (path.length === 0 || Buffer.byteLength(path, 'utf8') > TOOL_PATH_MAX_BYTES) return null;
++  if (path.startsWith('/') || path.includes('\\') || CONTROL_RE.test(path)) return null;
++  const segs = path.split('/');
++  if (segs[segs.length - 1] === '') segs.pop();
++  if (segs.length === 0) return null;
++  for (const s of segs) {
++    if (s === '' || s === '.' || s === '..' || s === '.git') return null;
++  }
++  return segs.join('/');
++}
++
++/** The parent of a normalised relative path, or null at the worktree's top. */
++export function parentRel(rel: string): string | null {
++  const i = rel.lastIndexOf('/');
++  return i < 0 ? null : rel.slice(0, i);
++}
+diff --git a/core/packages/seat-box/tsconfig.json b/core/packages/seat-box/tsconfig.json
+new file mode 100644
+index 0000000..e456e59
+--- /dev/null
++++ b/core/packages/seat-box/tsconfig.json
+@@ -0,0 +1,17 @@
++{
++  "extends": "../../tsconfig.base.json",
++  "compilerOptions": {
++    "rootDir": "src",
++    "outDir": "dist",
++    "tsBuildInfoFile": "dist/.tsbuildinfo"
++  },
++  "include": ["src/**/*"],
++  "references": [
++    {
++      "path": "../api"
++    },
++    {
++      "path": "../seams"
++    }
++  ]
++}
+diff --git a/core/pnpm-lock.yaml b/core/pnpm-lock.yaml
+index b9f3fcc..c242018 100644
+--- a/core/pnpm-lock.yaml
++++ b/core/pnpm-lock.yaml
+@@ -385,6 +385,28 @@ importers:
+         specifier: 'catalog:'
+         version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
+ 
++  packages/seat-box:
++    dependencies:
++      '@asf/api':
++        specifier: workspace:*
++        version: link:../api
++      '@asf/seams':
++        specifier: workspace:*
++        version: link:../seams
++      zod:
++        specifier: 'catalog:'
++        version: 4.6.7
++    devDependencies:
++      '@types/node':
++        specifier: 'catalog:'
++        version: 22.20.7
++      typescript:
++        specifier: 'catalog:'
++        version: 5.9.3
++      vitest:
++        specifier: 'catalog:'
++        version: 5.1.2(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(jiti@2.7.0)(yaml@2.9.1))
++
+   packages/service:
+     dependencies:
+       '@asf/api':
+-- 
+2.43.0
+

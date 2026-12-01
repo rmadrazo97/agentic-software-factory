@@ -8,7 +8,7 @@ import { specPath } from '@asf/api';
 import { git } from '@asf/seams';
 import { FAKE_CLAUDE_CRITERION } from '@asf/seams/fakes';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
-import { crashMidBuild, doomedService } from './support/crash.js';
+import { crashMidBuild, doomedService, restart } from './support/crash.js';
 import { dropTemplates, hasDatabase } from './support/db.js';
 import { OWNER } from './support/repo.js';
 import { passingReview, routedBrief, World } from './support/world.js';
@@ -34,7 +34,7 @@ describe.skipIf(!hasDatabase)('(ad), (ae) crash recovery', () => {
 
     // Restart: the sweep finds the branch where the run left it and queues the same run.
     w.script('edit', OUTPUTS);
-    const svc = await w.start({ freshPorts: true });
+    const svc = await restart(w);
     const s = await w.item(key);
     expect(s.run).toMatchObject({ id: runId, state: 'queued', attempts: 1, headSha: pushed });
     expect((await w.events()).filter((e) => e.event === 'run.requeued').map((e) => e.data)).toEqual([
@@ -72,14 +72,14 @@ describe.skipIf(!hasDatabase)('(ad), (ae) crash recovery', () => {
     const { key, runId } = await w.accepted();
     await w.svc.stop();
 
-    // Three crashes, three requeues of the same run.
-    for (let attempt = 1; attempt <= 3; attempt += 1) {
+    // Four crashes: the first three are requeued (attempts 1 to 3) ...
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
       const d = await doomedService(w);
       if (attempt > 1) expect((await w.item(key)).run).toMatchObject({ state: 'queued', attempts: attempt - 1 });
       await crashMidBuild(w, d);
     }
-    // The fourth: no attempt left, the run fails `interrupted` at the restart, with no sandbox left.
-    const svc = await w.start({ freshPorts: true });
+    // ... the fourth has no attempt left: the run fails `interrupted` at the restart, no sandbox left.
+    const svc = await restart(w);
     const failed = await w.item(key);
     expect(failed.run).toMatchObject({ id: runId, state: 'failed', reason: 'interrupted', attempts: 3 });
     expect(failed.item.state).toBe('failed');
@@ -104,7 +104,7 @@ describe.skipIf(!hasDatabase)('(ad), (ae) crash recovery', () => {
     await crashMidBuild(w, d);
     const branch = waiting.run?.branch as string;
     await w.forge.pushAs(w.repo, branch, { authorId: OWNER.id, files: { 'src/by-hand.ts': 'export const x = 1;\n' } });
-    await w.start({ freshPorts: true });
+    await restart(w);
     const moved = await w.item(second.key);
     expect(moved.run).toMatchObject({ id: second.runId, state: 'failed', reason: 'interrupted', attempts: 0 });
     expect(
