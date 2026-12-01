@@ -26,10 +26,16 @@ type SdkAuth = (
   o: { serverUrl: string; authorizationCode?: string },
 ) => Promise<'AUTHORIZED' | 'REDIRECT'>;
 
+/**
+ * The SDK's client module, resolved from `@asf/mcp` (seams has no SDK dependency, so the name is
+ * not a static import of this package: dependency-cruiser would rightly call it unresolvable).
+ */
+const SDK_CLIENT_AUTH = '@modelcontextprotocol/sdk/client/auth.js';
+
 /** Node's own `require` (not the test transform) of the SDK build `@asf/mcp` resolves. */
 function loadSdkAuth(): SdkAuth {
   const require = createRequire(new URL('../../../mcp/package.json', import.meta.url));
-  return (require('@modelcontextprotocol/sdk/client/auth.js') as { auth: SdkAuth }).auth;
+  return (require(SDK_CLIENT_AUTH) as { auth: SdkAuth }).auth;
 }
 
 const pkce = () => {

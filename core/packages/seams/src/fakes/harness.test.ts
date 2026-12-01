@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { STEP_OUTPUT_SCHEMAS, type StepKind, stepOutputJsonSchema } from '@asf/api';
+import { OnboardReportSchema, SpecOutputSchema, type StepKind, stepOutputJsonSchema } from '@asf/api';
 import { afterAll, describe, expect, it } from 'vitest';
 import { harnessContract } from '../contract/harness.js';
 import { listLocalProcesses } from '../contract/processes.js';
@@ -124,12 +124,12 @@ describe('fake-claude behaviours through FakeSandbox', () => {
   describe('v0.3 behaviours', () => {
     const paths = async (h: Awaited<ReturnType<typeof runStep>>['h']) =>
       (await readTar(await sb.getFiles(h, { kind: 'worktree', srcRel: STEP_DIRS.worktree }))).map((f) => f.path);
-    const parsed = <K extends StepKind>(kind: K, stdout: string) =>
-      STEP_OUTPUT_SCHEMAS[kind].parse(hs.parseResult(stdout).structured);
+    const parsedSpec = (stdout: string) => SpecOutputSchema.parse(hs.parseResult(stdout).structured);
+    const parsedOnboard = (stdout: string) => OnboardReportSchema.parse(hs.parseResult(stdout).structured);
 
     it('unscripted spec writes specs/<key>/SPEC.md and keeps the criteria; the output parses', async () => {
       const { h, res } = await runStep('spec', { behaviour: 'edit', key: 'ASF-9' });
-      expect(parsed('spec', res.stdout)).toEqual({
+      expect(parsedSpec(res.stdout)).toEqual({
         status: 'spec',
         summary: 'Fake spec.',
         acceptance: [FAKE_CLAUDE_CRITERION],
@@ -148,7 +148,7 @@ describe('fake-claude behaviours through FakeSandbox', () => {
     });
     it('ask-questions returns three questions with recommended answers and writes nothing', async () => {
       const { h, res } = await runStep('spec', { behaviour: 'ask-questions' });
-      const out = parsed('spec', res.stdout);
+      const out = parsedSpec(res.stdout);
       expect(out.status).toBe('questions');
       expect(out.status === 'questions' ? out.questions : []).toHaveLength(3);
       expect(await paths(h)).toEqual(['README.md']);
@@ -156,7 +156,7 @@ describe('fake-claude behaviours through FakeSandbox', () => {
     });
     it('write-spec:<n> writes n Program specs', async () => {
       const { h, res } = await runStep('spec', { behaviour: writeSpecBehaviour(3), key: 'ASF-4' });
-      const out = parsed('spec', res.stdout);
+      const out = parsedSpec(res.stdout);
       expect(out.status === 'spec' ? out.specs.map((s) => s.path) : []).toEqual([
         'specs/ASF-4/1-part-1.md',
         'specs/ASF-4/2-part-2.md',
@@ -168,16 +168,16 @@ describe('fake-claude behaviours through FakeSandbox', () => {
     });
     it('change-criteria adds a criterion', async () => {
       const { h, res } = await runStep('spec', { behaviour: 'change-criteria' });
-      const out = parsed('spec', res.stdout);
+      const out = parsedSpec(res.stdout);
       expect(out.status === 'spec' ? out.acceptance : []).toEqual([FAKE_CLAUDE_CRITERION, FAKE_CLAUDE_ADDED_CRITERION]);
       await sb.destroy(h);
     });
     it('onboard:<level> writes AGENTS.md and reports that level; unscripted onboard is level 1', async () => {
       const a = await runStep('onboard', { behaviour: onboardBehaviour(2) });
-      expect(parsed('onboard', a.res.stdout)).toMatchObject({ level: 2, secretFindings: 0, agentsMd: ['AGENTS.md'] });
+      expect(parsedOnboard(a.res.stdout)).toMatchObject({ level: 2, secretFindings: 0, agentsMd: ['AGENTS.md'] });
       expect(await paths(a.h)).toContain('AGENTS.md');
       const b = await runStep('onboard');
-      expect(parsed('onboard', b.res.stdout)).toMatchObject({ level: 1 });
+      expect(parsedOnboard(b.res.stdout)).toMatchObject({ level: 1 });
       await sb.destroy(a.h);
       await sb.destroy(b.h);
     });

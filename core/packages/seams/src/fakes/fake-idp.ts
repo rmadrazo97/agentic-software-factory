@@ -64,9 +64,11 @@ function loopbackRedirect(uri: string): boolean {
   }
 }
 
-function json(res: ServerResponse, status: number, body: unknown): void {
+/** Sends a JSON answer; `undefined`, so a handler can `return json(…)`. */
+function json(res: ServerResponse, status: number, body: unknown): undefined {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
   res.end(JSON.stringify(body));
+  return undefined;
 }
 
 async function readForm(req: IncomingMessage): Promise<URLSearchParams | null> {
@@ -164,7 +166,7 @@ export class FakeIdp {
     return (this.o.now?.() ?? new Date()).getTime();
   }
 
-  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  private async handle(req: IncomingMessage, res: ServerResponse): Promise<undefined> {
     const url = new URL(req.url ?? '/', this.issuer);
     if (req.method === 'GET' && url.pathname === '/.well-known/oauth-authorization-server') {
       return json(res, 200, this.metadata());
@@ -174,7 +176,7 @@ export class FakeIdp {
     return json(res, 404, { error: 'not_found' });
   }
 
-  private authorize(q: URLSearchParams, res: ServerResponse): void {
+  private authorize(q: URLSearchParams, res: ServerResponse): undefined {
     const redirectUri = q.get('redirect_uri') ?? '';
     // Errors before the redirect URI is trusted are shown here, never redirected (RFC 6749 §4.1.2.1).
     if (q.get('client_id') !== this.o.clientId) return json(res, 400, { error: 'invalid_client' });
@@ -199,9 +201,10 @@ export class FakeIdp {
     if (state !== null) to.searchParams.set('state', state);
     res.writeHead(302, { location: to.toString(), 'cache-control': 'no-store' });
     res.end();
+    return undefined;
   }
 
-  private token(form: URLSearchParams | null, res: ServerResponse): void {
+  private token(form: URLSearchParams | null, res: ServerResponse): undefined {
     if (!form) return json(res, 400, { error: 'invalid_request' });
     if (form.get('grant_type') !== 'authorization_code') return json(res, 400, { error: 'unsupported_grant_type' });
     if (form.get('client_id') !== this.o.clientId) return json(res, 401, { error: 'invalid_client' });
@@ -224,6 +227,6 @@ export class FakeIdp {
     const token = `gho_${randomBytes(27).toString('base64url')}`;
     this.issued += 1;
     this.o.onIssue(token, pending.user, new Date(this.now() + ttl * 1000));
-    json(res, 200, { access_token: token, token_type: 'bearer', expires_in: ttl });
+    return json(res, 200, { access_token: token, token_type: 'bearer', expires_in: ttl });
   }
 }
