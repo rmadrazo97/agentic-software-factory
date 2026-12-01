@@ -199,8 +199,10 @@ describe.skipIf(!baseUrl)('full line migration', () => {
           'answer_text_id',
           'control_pr_number',
           'specs_text_id',
+          'onboard_report_text_id',
         ]),
       );
+      expect(await columns(c, 'run_steps')).toContain('seen_at');
       expect(await columns(c, 'work_items')).toContain('parent_id');
       const r = await c.query(
         `SELECT state, wait_kind, attempts, question_text_id, answer_text_id, control_pr_number, specs_text_id, brief_id FROM runs WHERE id = $1`,

@@ -66,8 +66,7 @@ async function pollRun(
   const item = await ctx.store.getWorkItem(run.workItemId);
   // v0.3 §3.4: two pull requests, merged by a person only; the app is not in the config yet.
   if (item && neverMerged(item)) {
-    if (expired) await expire();
-    else await pollOnboarding(ctx, config, run, item);
+    await pollOnboarding(ctx, config, run, item, expired);
     return;
   }
   const repo = config.apps[run.app]?.repo;

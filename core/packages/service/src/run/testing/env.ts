@@ -308,18 +308,24 @@ export class StubPackSource implements PackSource {
   }
 }
 
-/** V3-14 stand-in for `ControlPublisher`: records each call; `next` scripts a throw. */
+/**
+ * V3-14 stand-in for `ControlPublisher`: records each call; `next` scripts a throw. Records the
+ * pull request number on the run, as the real one does (`controlPrNumber`), when given the store.
+ */
 export class StubControlPublisher implements ControlPublisher {
   readonly calls: { runId: string; report: OnboardReport; at: number }[] = [];
   next: Error | null = null;
   private seq = 0;
+  constructor(private readonly store: (() => Store) | null = null) {}
   async publishOnboarding(runId: string, report: OnboardReport) {
     this.seq += 1;
     this.calls.push({ runId, report, at: this.seq });
     if (this.next) throw this.next;
+    const number = 90 + this.calls.length;
+    await this.store?.().updateRun(runId, { controlPrNumber: number });
     return {
       pr: {
-        number: 90 + this.calls.length,
+        number,
         title: 'onboarding',
         headRef: `factory/control-${runId}`,
         headSha: 'b'.repeat(40),
@@ -413,7 +419,7 @@ export async function makeWorld(
   const gates = new StubGates();
   const handover = new StubHandover(forge, repo);
   const packSource = new StubPackSource();
-  const controlPublisher = new StubControlPublisher();
+  const controlPublisher = new StubControlPublisher(() => db.store);
   const clock = new FakeClock(new Date());
   const log = new RecordingLog();
   const hostEnv: Record<string, string | undefined> = {};

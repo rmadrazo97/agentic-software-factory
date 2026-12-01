@@ -1,11 +1,12 @@
 // `Programs.spawn` (plan-v0.3 §3.2): children only for a merged Program pull request, from the
-// step's validated fields (masked), once per run. Stub store; FakeForge for the pull request.
+// merged spec files (security review m1, fix round), masked, once per run. Stub store; FakeForge
+// for the pull request and the merged tree.
 import { DraftBriefSchema, mask, type Run, type SpecEntry, type StoreQueries, type WorkItem } from '@asf/api';
 import { FakeClock, FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Programs } from '../context.js';
 import { appliedConfig, OWNER, recordingLog, run, workItem } from '../onboard/testing/fixtures.js';
-import { childDrafts } from './children.js';
+import { childDrafts, parseSpecFile } from './children.js';
 import { createPrograms, ProgramRefused, type ProgramSpecSource, textSpecSource } from './index.js';
 
 type ChildInput = Parameters<StoreQueries['createChildItems']>[0];
@@ -20,6 +21,34 @@ function spec(n: number, over: Partial<SpecEntry> = {}): SpecEntry {
   };
 }
 
+/** A spec file in the `core:spec` layout. */
+function specFile(e: Pick<SpecEntry, 'title' | 'intent' | 'acceptance'>): string {
+  return [
+    `# ${e.title}`,
+    '',
+    '## Goal',
+    '',
+    e.intent,
+    '',
+    '## Today',
+    '',
+    'The app has no such part (src/a.ts).',
+    '',
+    '## Acceptance criteria',
+    '',
+    ...e.acceptance.map((a) => `- ${a}`),
+    '',
+    '## Tests',
+    '',
+    '- a unit test per criterion',
+    '',
+  ].join('\n');
+}
+
+function files(entries: SpecEntry[]): Record<string, string> {
+  return Object.fromEntries(entries.map((e) => [e.path, specFile(e)]));
+}
+
 describe('Programs.spawn', () => {
   let forge: FakeForge;
   const app = fakeRepo('owner');
@@ -27,25 +56,27 @@ describe('Programs.spawn', () => {
   let current: Run;
   let items: WorkItem[];
   let calls: ChildInput[];
-  let specs: unknown;
+  /** What the step reported (stored): never what children are made from. */
+  let stored: unknown;
   let programs: Programs;
   let prNumber: number;
+
+  async function openProgramPr(branchFiles: Record<string, string>): Promise<void> {
+    await forge.pushAs(app, 'factory/ASF-7-r1', { authorId: forge.appId, files: branchFiles });
+    prNumber = (await forge.openPrAs(app, { branch: 'factory/ASF-7-r1', title: 'specs', authorId: forge.appId }))
+      .number;
+    current = run({ state: 'waiting', waitKind: 'review', prNumber });
+  }
 
   beforeEach(async () => {
     forge = new FakeForge({ owner: OWNER });
     await forge.addRepo(app, { 'README.md': '# app\n' });
-    await forge.pushAs(app, 'factory/ASF-7-r1', {
-      authorId: forge.appId,
-      files: { 'specs/ASF-7/1-part-1.md': '# one\n' },
-    });
-    prNumber = (await forge.openPrAs(app, { branch: 'factory/ASF-7-r1', title: 'specs', authorId: forge.appId }))
-      .number;
     parent = workItem({ app: 'shop', route: 'program', state: 'in_review' });
-    current = run({ state: 'waiting', waitKind: 'review', prNumber });
     items = [];
     calls = [];
-    specs = [spec(1), spec(2), spec(3)];
-    const source: ProgramSpecSource = { specsOf: async () => specs };
+    stored = [spec(1), spec(2), spec(3)];
+    await openProgramPr(files([spec(1), spec(2), spec(3)]));
+    const source: ProgramSpecSource = { specsOf: async () => stored };
     programs = createPrograms({
       store: {
         getRun: async (id) => (id === current.id ? current : null),
@@ -78,23 +109,25 @@ describe('Programs.spawn', () => {
   });
   afterEach(() => forge.cleanup());
 
-  async function merge(): Promise<void> {
+  /** Merges the pull request (the service's way); returns the squash commit. */
+  async function merge(): Promise<string> {
     const pr = await forge.getPR(app, prNumber);
     forge.setBranchRules(app, 'main', { requiresPR: false, approvals: 0, codeOwnerReview: false, appCanBypass: false });
-    await forge.merge(app, prNumber, pr.headSha, 'merge');
+    return (await forge.merge(app, prNumber, pr.headSha, 'merge')).sha;
   }
 
-  async function refused(check: string): Promise<void> {
-    const err = await programs.spawn(current.id).then(
+  async function refused(check: string, permanent: boolean, mergeSha?: string): Promise<void> {
+    const err = await programs.spawn(current.id, mergeSha).then(
       () => null,
       (e: unknown) => e,
     );
     expect(err).toBeInstanceOf(ProgramRefused);
     expect((err as ProgramRefused).check).toBe(check);
+    expect((err as ProgramRefused).permanent).toBe(permanent);
     expect(calls).toEqual([]);
   }
 
-  it('creates one triaged brief child per spec, with parent_id, after the merge', async () => {
+  it('creates one triaged brief child per merged spec file, with parent_id, after the merge', async () => {
     await merge();
     const { keys } = await programs.spawn(current.id);
     expect(keys).toEqual(['ASF-10', 'ASF-11', 'ASF-12']);
@@ -115,45 +148,145 @@ describe('Programs.spawn', () => {
     for (const x of c.children) expect(DraftBriefSchema.parse(x.body)).toEqual(x.body);
   });
 
+  it('m1: the children say what was merged, not what the step reported', async () => {
+    // The step reported one thing; the files the owner reviewed and merged say another.
+    stored = [spec(1, { intent: 'Reported intent.', acceptance: ['reported criterion'] })];
+    await forge.pushAs(app, 'factory/ASF-7-r1', {
+      authorId: forge.appId,
+      files: { 'specs/ASF-7/2-part-2.md': specFile(spec(2, { intent: 'Merged intent of part two.' })) },
+    });
+    const sha = await merge();
+    await programs.spawn(current.id, sha);
+    const bodies = (calls[0] as ChildInput).children.map((x) => x.body);
+    expect(bodies.map((b) => b.intent)).toEqual([
+      'Build part 1 of the program.',
+      'Merged intent of part two.',
+      'Build part 3 of the program.',
+    ]);
+    expect(JSON.stringify(bodies)).not.toContain('Reported');
+  });
+
+  it('m1: reads at the merge commit, not a later protected head', async () => {
+    const sha = await merge();
+    // A later commit on the default branch rewrites a spec file: the merge commit still decides.
+    await forge.pushAs(app, 'main', {
+      authorId: OWNER.id,
+      files: { 'specs/ASF-7/1-part-1.md': specFile(spec(1, { title: 'Rewritten later' })) },
+    });
+    await programs.spawn(current.id, sha);
+    expect((calls[0] as ChildInput).children[0]?.body.title).toBe('Part 1');
+  });
+
   it('is idempotent per run: a second call returns the same keys and writes nothing', async () => {
     await merge();
     const first = await programs.spawn(current.id);
-    specs = null; // even with the stored list gone
+    stored = null;
     const second = await programs.spawn(current.id);
     expect(second.keys).toEqual(first.keys);
     expect(calls).toHaveLength(1);
   });
 
-  it('refuses before the merge, and when the pull request cannot be read', async () => {
-    await refused('not-merged');
+  it('refuses before the merge, and when the pull request cannot be read (not permanent)', async () => {
+    await refused('not-merged', false);
     await forge.closePr(app, prNumber);
-    await refused('not-merged');
+    await refused('not-merged', false);
     current = run({ state: 'waiting', prNumber: null });
-    await refused('unreadable');
+    await refused('unreadable', false);
   });
 
   it('refuses a run whose item is not a Program', async () => {
     parent = workItem({ route: 'spec' });
     await merge();
-    await refused('not-program');
+    await refused('not-program', false);
   });
 
-  it('refuses a missing, invalid or hidden-text spec list, creating nothing', async () => {
+  it('M4: missing, misnumbered, unreadable-layout or hidden-text files refuse permanently, creating nothing', async () => {
+    const sha = await merge();
+    // No such folder at the merge commit.
+    parent = workItem({ app: 'shop', route: 'program', state: 'in_review', key: 'ASF-8' });
+    await refused('no-specs', true, sha);
+    parent = workItem({ app: 'shop', route: 'program', state: 'in_review' });
+
+    const at = async (extra: Record<string, string>): Promise<string> =>
+      forge.pushAs(app, 'main', { authorId: OWNER.id, files: extra });
+    // A gap in the numbering.
+    await refused('invalid-specs', true, await at({ 'specs/ASF-7/5-part-5.md': specFile(spec(5)) }));
+  });
+
+  it('M4: a file without its criteria, and a title with hidden text, refuse permanently', async () => {
     await merge();
-    specs = null;
-    await refused('no-specs');
-    specs = [1, 2, 3, 4, 5, 6].map((n) => spec(n));
-    await refused('invalid-specs');
-    specs = [{ ...spec(1), extra: true }];
-    await refused('invalid-specs');
-    specs = [spec(1, { title: 'Part ‮1' })];
-    await refused('hidden-text');
+    await forge.pushAs(app, 'main', {
+      authorId: OWNER.id,
+      files: { 'specs/ASF-7/2-part-2.md': '# Part 2\n\n## Goal\n\nNo criteria here.\n' },
+    });
+    await refused('invalid-specs', true);
+    await forge.pushAs(app, 'main', {
+      authorId: OWNER.id,
+      files: { 'specs/ASF-7/2-part-2.md': specFile(spec(2, { title: 'Part \u202e2' })) },
+    });
+    await refused('hidden-text', true);
   });
 
-  it('masks every field from the step (a token never reaches a brief)', async () => {
+  it('masks every field (a token never reaches a brief)', async () => {
     const token = `ghp_${'b'.repeat(36)}`;
     const r = childDrafts([spec(1, { intent: `use ${token} to deploy` })], mask);
     expect(r.ok && r.children[0]?.body.intent).toBe('use [github-token] to deploy');
+  });
+});
+
+describe('parseSpecFile', () => {
+  it('reads headings, bold labels and numbered sections; one criterion per list item', () => {
+    expect(
+      parseSpecFile(
+        [
+          '# Export as JSON',
+          '',
+          '**Goal**: People who script the export',
+          'need machine-readable output.',
+          '',
+          '**Change**',
+          'A --json flag.',
+          '',
+          '## 7. Acceptance criteria',
+          '',
+          '1. `export --json` prints JSON.',
+          '2. [ ] Without the flag, the table is unchanged.',
+          '',
+          '## Tests',
+          '- covered',
+        ].join('\r\n'),
+      ),
+    ).toEqual({
+      title: 'Export as JSON',
+      intent: 'People who script the export need machine-readable output.',
+      acceptance: ['`export --json` prints JSON.', 'Without the flag, the table is unchanged.'],
+    });
+  });
+
+  it('takes plain lines as criteria when there is no list, and ignores fenced headings', () => {
+    const text = [
+      '# T',
+      '## Goal',
+      'Do it.',
+      '```',
+      '## Acceptance criteria',
+      '- fake',
+      '```',
+      '## Acceptance',
+      'It works.',
+    ];
+    expect(parseSpecFile(text.join('\n'))).toEqual({
+      title: 'T',
+      intent: 'Do it. ``` ## Acceptance criteria - fake ```',
+      acceptance: ['It works.'],
+    });
+  });
+
+  it('is null without a title, a goal or criteria', () => {
+    expect(parseSpecFile('## Goal\nx\n## Acceptance criteria\n- y\n')).toBeNull();
+    expect(parseSpecFile('# T\n## Acceptance criteria\n- y\n')).toBeNull();
+    expect(parseSpecFile('# T\n## Goal\nx\n')).toBeNull();
+    expect(parseSpecFile('# T\n## Goal\n\n## Acceptance criteria\n- y\n')).toBeNull();
   });
 });
 

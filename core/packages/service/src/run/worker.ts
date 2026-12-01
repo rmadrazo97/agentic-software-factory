@@ -617,7 +617,10 @@ export class Worker {
       await ctx.store.updateRun(run.id, { onboardReportTextId: textId });
       return checked.report;
     } catch (err) {
-      ctx.log.error('run.onboard_report_unrecorded', { runId: run.id, error: err instanceof Error ? err.name : 'unknown' });
+      ctx.log.error('run.onboard_report_unrecorded', {
+        runId: run.id,
+        error: err instanceof Error ? err.name : 'unknown',
+      });
       await failRun(ctx, run.id, 'harness');
       return 'ended';
     }

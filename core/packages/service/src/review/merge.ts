@@ -20,6 +20,7 @@ import {
 } from '@asf/api';
 import { ForgeError, type Pr } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
+import { ProgramRefused } from '../program/index.js';
 import { type Check, ciState } from './rules.js';
 import { errorName, runRow, SERVICE } from './steps.js';
 
@@ -118,19 +119,35 @@ export function hasMergeHook(item: Pick<WorkItem, 'route'>): boolean {
 }
 
 /**
- * The merge hook: a Program run's children (`Programs.spawn`, idempotent per run). False when it
- * failed: the run is left waiting and the next tick tries again.
+ * The merge hook: a Program run's children (`Programs.spawn`, idempotent per run), from the merged
+ * spec files at `mergeSha`. False when it failed for now: the run is left waiting and the next
+ * tick tries again. A permanent refusal (lifecycle review M4: no child can ever be made) is
+ * recorded as `program.spawn_refused` and the merge is recorded as usual: never retried forever.
  */
-async function runMergeHook(ctx: ServiceContext, run: Run, item: WorkItem): Promise<boolean> {
+async function runMergeHook(ctx: ServiceContext, run: Run, item: WorkItem, mergeSha: string | null): Promise<boolean> {
   if (!hasMergeHook(item)) return true;
   try {
-    const { keys } = await ctx.programs.spawn(run.id);
+    const { keys } = await ctx.programs.spawn(run.id, mergeSha);
     ctx.log.info('review.program_spawned', { runId: run.id, children: keys.length });
     return true;
   } catch (err) {
+    if (err instanceof ProgramRefused && err.permanent && isSpawnRefusal(err.check)) {
+      ctx.log.error('review.spawn_refused', { runId: run.id, check: err.check });
+      await ctx.store.appendLog({
+        ...runRow(run),
+        event: 'program.spawn_refused',
+        data: { check: err.check },
+        decision: 'refused',
+      });
+      return true;
+    }
     ctx.log.warn('review.spawn_failed', { runId: run.id, error: errorName(err) });
     return false;
   }
+}
+
+function isSpawnRefusal(check: string): check is LogEventData<'program.spawn_refused'>['check'] {
+  return check === 'no-specs' || check === 'invalid-specs' || check === 'hidden-text';
 }
 
 /** The merge row, item through `in_review` if needed, run `done`, item `merged`. Inside a `tx`. */
@@ -161,7 +178,7 @@ export async function finishMerged(
   item: WorkItem,
   mergeSha: string | null,
 ): Promise<boolean> {
-  if (!(await runMergeHook(ctx, run, item))) return false;
+  if (!(await runMergeHook(ctx, run, item, mergeSha))) return false;
   try {
     await ctx.store.tx((q) => recordMerged(q, run, item, mergeSha));
   } catch (err) {

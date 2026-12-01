@@ -4,6 +4,7 @@
 import { REVIEW_WAIT_EXPIRY_DAYS, type RunLogEntry } from '@asf/api';
 import type { Repo } from '@asf/seams';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
+import { ProgramRefused } from '../program/index.js';
 import { tryMerge } from './merge.js';
 import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
 import {
@@ -132,6 +133,41 @@ d('merge hook and v0.3 tiers', () => {
       expect((await named(run.id, 'merge.decision')).filter((e) => 'merged' in e.data && e.data.merged)).toHaveLength(
         1,
       );
+    });
+
+    it('M4 (fix round): merged by hand after the review wait expired: done with its children, never expired', async () => {
+      const { run, item } = await inReview();
+      await mergeByHand(h.repo, run.prNumber as number);
+      h.clock.advance((REVIEW_WAIT_EXPIRY_DAYS + 1) * DAY);
+      await tick();
+      expect(h.programs.calls).toEqual([run.id]);
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+      expect((await db.store.getWorkItem(item.id))?.state).toBe('merged');
+    });
+
+    it('M4 (fix round): passes the merge commit to spawn when the service merged', async () => {
+      const { run } = await inReview();
+      h.forge.addReview(h.repo, run.prNumber as number, {
+        authorId: h.forge.owner.id,
+        state: 'approved',
+        commitSha: run.headSha as string,
+      });
+      const spawn = vi.spyOn(h.programs, 'spawn');
+      await tick();
+      const mergeSha = (await named(run.id, 'merge.decision')).at(-1)?.data as { mergeSha: string };
+      expect(spawn).toHaveBeenCalledWith(run.id, mergeSha.mergeSha);
+    });
+
+    it('M4 (fix round): a permanent spawn refusal is recorded once and the merge is recorded: no retry forever', async () => {
+      const { run, item } = await inReview();
+      vi.spyOn(h.programs, 'spawn').mockRejectedValueOnce(new ProgramRefused('no-specs'));
+      await mergeByHand(h.repo, run.prNumber as number);
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+      expect((await db.store.getWorkItem(item.id))?.state).toBe('merged');
+      expect((await named(run.id, 'program.spawn_refused')).map((e) => e.data)).toEqual([{ check: 'no-specs' }]);
+      await tick();
+      expect(await named(run.id, 'program.spawn_refused')).toHaveLength(1);
     });
 
     it('a merge of any other route calls no spawn', async () => {

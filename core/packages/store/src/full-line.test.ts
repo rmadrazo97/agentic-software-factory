@@ -118,6 +118,23 @@ describe.skipIf(!baseUrl)('v0.3 store queries', () => {
       expect((await conflict(park(run.id, 1))).code).toBe('state');
     });
 
+    it('M2 (fix round): an answer keeps the questions as long as the answers, past the wait deadline', async () => {
+      const { run } = await runningRun();
+      const parked = await park(run.id, 2);
+      await s.answerRun({
+        runId: run.id,
+        maskedAnswersJson: JSON.stringify([{ n: 1 }, { n: 2 }]),
+        count: 2,
+        textExpiresAt: later(30),
+        actor: ACTOR,
+      });
+      // The hourly text sweep a day after the park's 14 days leaves the questions.
+      await s.deleteExpiredTexts(later(15));
+      expect(await s.getText(parked.questionTextId ?? '')).not.toBeNull();
+      await s.deleteExpiredTexts(later(31));
+      expect((await s.getRun(run.id))?.questionTextId).toBeNull();
+    });
+
     it('refuses an answer after the wait has expired', async () => {
       const { run } = await runningRun();
       await park(run.id, 1);
@@ -254,7 +271,9 @@ describe.skipIf(!baseUrl)('v0.3 store queries', () => {
       const step = await s.startStep({ runId, workItemId, kind: 'build', mcpTokenHash: null, actor: 'service' });
       await withAdmin(db.url, (c) =>
         c.query(
-          `UPDATE run_steps SET started_at = now() - make_interval(secs => $2::double precision / 1000) WHERE id = $1`,
+          // Started that long ago and seen running (its heartbeat) until now: the crash just came.
+          `UPDATE run_steps SET started_at = now() - make_interval(secs => $2::double precision / 1000), seen_at = now()
+           WHERE id = $1`,
           [step.id, startedAgoMs],
         ),
       );
@@ -305,6 +324,62 @@ describe.skipIf(!baseUrl)('v0.3 store queries', () => {
       const queued = await requeue(run.id, HEAD);
       expect(queued).toMatchObject({ state: 'queued', attempts: 1, headSha: HEAD });
       expect((await s.getWorkItem(item.id))?.state).toBe('queued');
+    });
+
+    it('L1 (fix round): adopts the run’s own commit on top of its head, in the same transaction', async () => {
+      const { item, run } = await runningRun();
+      await s.updateRun(run.id, { headSha: HEAD });
+      const own = 'e'.repeat(40);
+      await expect(
+        s.requeueRun({ runId: run.id, fromSha: HEAD, adoptSha: HEAD, stepCapMs: 1, now: new Date(), actor: 'service' }),
+      ).rejects.toBeInstanceOf(StoreInputError);
+      // The recorded head must still be `fromSha`.
+      const moved = s.requeueRun({
+        runId: run.id,
+        fromSha: SHA,
+        adoptSha: own,
+        stepCapMs: 1,
+        now: new Date(),
+        actor: 'service',
+      });
+      expect((await conflict(moved)).code).toBe('sha');
+      const queued = await s.requeueRun({
+        runId: run.id,
+        fromSha: HEAD,
+        adoptSha: own,
+        stepCapMs: 1,
+        now: new Date(),
+        actor: 'service',
+      });
+      expect(queued).toMatchObject({ state: 'queued', attempts: 1, headSha: own });
+      expect((await s.getWorkItem(item.id))?.state).toBe('queued');
+      const requeued = (await s.listLog({ runId: run.id })).filter((e) => e.event === 'run.requeued').at(-1);
+      expect(requeued?.data).toEqual({ attempt: 1, fromSha: own });
+    });
+
+    it('records the pack a step runs with on step.started (V3-15 choice 2)', async () => {
+      const { item, run } = await runningRun();
+      const step = await s.startStep({
+        runId: run.id,
+        workItemId: item.id,
+        kind: 'build',
+        mcpTokenHash: null,
+        pack: 'f'.repeat(40),
+        actor: 'service',
+      });
+      const started = (await s.listLog({ runId: run.id })).find((e) => e.event === 'step.started');
+      expect(started?.data).toEqual({ kind: 'build', seq: step.seq, pack: 'f'.repeat(40) });
+      await s.failOrphanStep(step.id, 'service');
+      await expect(
+        s.startStep({
+          runId: run.id,
+          workItemId: item.id,
+          kind: 'build',
+          mcpTokenHash: null,
+          pack: 'x',
+          actor: 'service',
+        }),
+      ).rejects.toBeInstanceOf(StoreInputError);
     });
 
     it('refuses a run that is not running', async () => {

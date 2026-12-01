@@ -1,6 +1,8 @@
 // A fix step (plan §6, §12; D16): red checks or the owner's "request changes" start one, within
 // the run's budget of two. The step runs on the branch head, publishes what exists, and the run
 // goes back to waiting on CI (then verify again).
+
+import type { Readable } from 'node:stream';
 import {
   type EffectiveConfig,
   type FixInput,
@@ -10,13 +12,12 @@ import {
   type Repo,
   type Run,
   STEP_LIMITS,
-  specDir,
   type StepReport,
   StepReportSchema,
   StoreConflictError,
+  specDir,
   type WorkItem,
 } from '@asf/api';
-import type { Readable } from 'node:stream';
 import { type Pr, type Review, readTar, type TarEntry } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
 import { checkWriteScope } from '../run/scope.js';

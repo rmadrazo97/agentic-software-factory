@@ -134,7 +134,8 @@ else if (behaviour === 'double-fork') {
     if (m) {
       for (let n = 1; n <= Number(m[1]); n++) {
         const path = 'specs/' + key + '/' + n + '-part-' + n + '.md';
-        writeFileSync(path, '# Part ' + n + '\\n\\nWritten by fake claude.\\n');
+        // The \`core:spec\` layout: title, Goal, Acceptance criteria (a Program child reads these).
+        writeFileSync(path, '# Part ' + n + '\\n\\nWritten by fake claude.\\n\\n## Goal\\n\\nBuild part ' + n + '.\\n\\n## Acceptance criteria\\n\\n- Part ' + n + ' works.\\n');
         specs.push({ path, title: 'Part ' + n, intent: 'Build part ' + n + '.', acceptance: ['Part ' + n + ' works.'] });
       }
     } else {

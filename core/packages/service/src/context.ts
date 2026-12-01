@@ -652,7 +652,13 @@ export interface ControlPublisher {
  * per run: a second call returns the same keys and writes nothing. Each child needs its own accept.
  */
 export interface Programs {
-  spawn(runId: string): Promise<{ keys: string[] }>;
+  /**
+   * Fix round (security review m1): each child's brief comes from the merged spec files, read at
+   * `mergeSha` (the squash commit, when the service merged) or else at the protected head (a
+   * merge by hand: the forge names no commit). Throws a refusal whose `permanent` is true when no
+   * child can ever be made (the files are missing, invalid or carry hidden text).
+   */
+  spawn(runId: string, mergeSha?: string | null): Promise<{ keys: string[] }>;
 }
 
 /**
@@ -702,6 +708,11 @@ export interface ServiceContext {
   readonly route: ModelRoute;
   readonly telemetry: Telemetry;
   readonly spec: SpecApi;
+  /**
+   * The pack for triage and session reviews only (V3-15 choice 1): the applied locked pack, or
+   * the built-in one before any lock applies. A run's steps never read it: the executor gives
+   * them the locked pack's kit and stdin (`lockedPack`), and `step.started` names the pack used.
+   */
   readonly pack: CorePack;
   readonly clock: Clock;
   readonly mask: Mask;

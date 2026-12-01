@@ -332,7 +332,11 @@ d('review poller', () => {
       // WP-15 regression: the old head's tier is cleared until verify judges the new head.
       expect(cur).toMatchObject({ state: 'waiting', waitKind: 'ci', fixSteps: 1, tier: null });
       expect((await db.store.getWorkItem(item.id))?.state).toBe('running');
-      expect((await named(run.id, 'fix.started'))[0]?.data).toEqual({ cause: 'review', fixSteps: 1 });
+      expect((await named(run.id, 'fix.started'))[0]?.data).toEqual({
+        cause: 'review',
+        fixSteps: 1,
+        reviewId: expect.any(Number),
+      });
 
       // CI on the new head, then verify again.
       await green(cur?.headSha as string);
@@ -353,6 +357,74 @@ d('review poller', () => {
       await tick();
       expect((await db.store.getRun(run.id))?.state).toBe('done');
       expect((await db.store.getWorkItem(item.id))?.state).toBe('merged');
+    });
+
+    it('H1 (fix round): a fix lost to a crash reopens the owner’s review: CI, verify, then the fix again', async () => {
+      const { run } = await inReview();
+      const n = run.prNumber as number;
+      const reviewId = h.forge.addReview(h.repo, n, {
+        authorId: h.forge.owner.id,
+        state: 'changes_requested',
+        commitSha: run.headSha as string,
+        body: 'Please also handle --pretty.',
+      }).id;
+      const row = { workItemId: run.workItemId, runId: run.id, stepId: null, reason: null } as const;
+      // The fix start as `startFix` writes it, then the crash: the step is lost, nothing published.
+      await db.store.tx(async (q) => {
+        await q.appendLog({
+          ...row,
+          actor: `forge:${h.forge.owner.id}`,
+          event: 'review.received',
+          data: { reviewId, state: 'changes_requested', commitSha: run.headSha as string, onHead: true },
+          decision: 'info',
+        });
+        await q.moveRun(run.id, {
+          from: 'waiting',
+          to: 'running',
+          actor: 'service',
+          item: { from: 'in_review', to: 'running' },
+        });
+        await q.updateRun(run.id, { fixSteps: 1, tier: null });
+        await q.appendLog({
+          ...row,
+          actor: 'service',
+          event: 'fix.started',
+          data: { cause: 'review', fixSteps: 1, reviewId },
+          decision: 'ok',
+        });
+      });
+      // The requeued run's worker (`fixLost`): back to CI, the fix uncounted, the review reopened.
+      await db.store.tx(async (q) => {
+        await q.updateRun(run.id, { fixSteps: 0 });
+        await q.appendLog({
+          ...row,
+          actor: 'service',
+          event: 'fix.lost',
+          data: { fixSteps: 0, reviewId },
+          decision: 'info',
+        });
+        await q.moveRun(run.id, {
+          from: 'running',
+          to: 'waiting',
+          waitKind: 'ci',
+          expiresAt: new Date(Date.now() + DAY),
+          actor: 'service',
+        });
+      });
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+      await tick(); // CI green: verify, then the review wait
+      await tick(); // the owner's request, open again: the fix
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify', 'verify', 'fix']);
+      const fix = h.steps.calls[2]?.input as { reviewText?: string };
+      expect(fix.reviewText).toContain('Please also handle --pretty.');
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci', fixSteps: 1 });
+      // Acted on once more, then handled: no third fix.
+      await green((await db.store.getRun(run.id))?.headSha as string);
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      await tick();
+      await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify', 'verify', 'fix', 'verify']);
     });
 
     it("someone else's request for changes starts nothing", async () => {

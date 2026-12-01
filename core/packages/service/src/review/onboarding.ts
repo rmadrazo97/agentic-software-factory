@@ -15,6 +15,7 @@ import {
   StoreConflictError,
   type WorkItem,
 } from '@asf/api';
+import type { Pr } from '@asf/seams';
 import type { ServiceContext, TierDecision } from '../context.js';
 import { recordMerged } from './merge.js';
 import { DAY_MS, runRow, SERVICE } from './steps.js';
@@ -58,27 +59,45 @@ export async function controlPrOf(ctx: ServiceContext, run: Run, item: WorkItem)
   return open.find((p) => p.headRef === branch)?.number ?? null;
 }
 
-/** One poll of an onboarding run waiting on CI or review. Never merges. */
+/**
+ * One poll of an onboarding run waiting on CI or review. Never merges. `expired`: the wait's
+ * deadline has passed; both pull requests merged before it still finish the run (lifecycle
+ * review M4), anything else ends it `expired`, unreadable facts included.
+ */
 export async function pollOnboarding(
   ctx: ServiceContext,
   config: EffectiveConfig,
   run: Run,
   item: WorkItem,
+  expired = false,
 ): Promise<void> {
-  const repo = await onboardingRepo(ctx, item, config);
-  const controlNumber = run.prNumber === null ? null : await controlPrOf(ctx, run, item);
-  if (!repo || run.prNumber === null || controlNumber === null) {
+  const expire = () => ctx.control.kill(run.id, 'expired', SERVICE);
+  let states: { app: Pr['state']; control: Pr['state'] } | null = null;
+  try {
+    const repo = await onboardingRepo(ctx, item, config);
+    const controlNumber = run.prNumber === null ? null : await controlPrOf(ctx, run, item);
+    if (repo && run.prNumber !== null && controlNumber !== null) {
+      const appPr = await ctx.forge.getPR(repo, run.prNumber);
+      const controlPr = await ctx.forge.getPR(ctx.config.controlRepo, controlNumber);
+      states = { app: appPr.state, control: controlPr.state };
+    }
+  } catch (err) {
+    if (!expired) throw err;
+  }
+  if (states?.app === 'merged' && states.control === 'merged') {
+    await finishOnboarding(ctx, run, item);
+    return;
+  }
+  if (expired) {
+    await expire();
+    return;
+  }
+  if (!states) {
     ctx.log.warn('review.onboarding_unreadable', { runId: run.id });
     return;
   }
-  const appPr = await ctx.forge.getPR(repo, run.prNumber);
-  const controlPr = await ctx.forge.getPR(ctx.config.controlRepo, controlNumber);
-  if (appPr.state === 'closed' || controlPr.state === 'closed') {
+  if (states.app === 'closed' || states.control === 'closed') {
     await ctx.control.kill(run.id, 'closed', SERVICE);
-    return;
-  }
-  if (appPr.state === 'merged' && controlPr.state === 'merged') {
-    await finishOnboarding(ctx, run, item);
     return;
   }
   if (run.waitKind !== 'review' || run.tier !== ONBOARDING_TIER.tier) await handToOwner(ctx, run);

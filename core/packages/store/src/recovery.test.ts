@@ -96,6 +96,8 @@ describe.skipIf(!baseUrl)('lifecycle fixes', () => {
     await withAdmin(db.url, (c) =>
       c.query(`UPDATE run_steps SET started_at = now() - interval '90 seconds' WHERE id = $1`, [step.id]),
     );
+    // v0.3 fix round (M1): charged to its last heartbeat only; seen running until now.
+    await s.touchStep(step.id);
     const ended = await s.failOrphanStep(step.id, 'service');
     expect(ended).toMatchObject({ id: step.id, state: 'failed' });
     expect(await s.getRunningStep()).toBeNull();
@@ -106,6 +108,51 @@ describe.skipIf(!baseUrl)('lifecycle fixes', () => {
     expect(await s.failOrphanStep('nope', 'service')).toBeNull();
     const ev = (await s.listLog({ runId: run.id })).at(-1);
     expect(ev).toMatchObject({ event: 'step.ended', data: { state: 'failed' } });
+    await s.moveRun(run.id, { from: 'running', to: 'failed', reason: 'sandbox', actor: 'service' });
+  });
+
+  it('M1 (v0.3 fix round): a lost step is charged to its last heartbeat, never the downtime, and at most capMs', async () => {
+    const { item, run } = await runningRun();
+    const step = await s.startStep({
+      runId: run.id,
+      workItemId: item.id,
+      kind: 'build',
+      mcpTokenHash: null,
+      actor: 'service',
+    });
+    // Started ten hours ago, last seen three minutes after it started: then the service died.
+    await withAdmin(db.url, (c) =>
+      c.query(
+        `UPDATE run_steps SET started_at = now() - interval '10 hours',
+           seen_at = now() - interval '10 hours' + interval '3 minutes' WHERE id = $1`,
+        [step.id],
+      ),
+    );
+    expect((await s.getStep(step.id))?.seenAt).toBeInstanceOf(Date);
+    await s.failOrphanStep(step.id, 'service');
+    const after = await s.getRun(run.id);
+    expect(after?.wallMs).toBeGreaterThanOrEqual(180_000);
+    expect(after?.wallMs).toBeLessThan(181_000);
+
+    // Capped: seen for two minutes, at most one minute left.
+    const second = await s.startStep({
+      runId: run.id,
+      workItemId: item.id,
+      kind: 'build',
+      mcpTokenHash: null,
+      actor: 'service',
+    });
+    await withAdmin(db.url, (c) =>
+      c.query(`UPDATE run_steps SET started_at = now() - interval '2 minutes', seen_at = now() WHERE id = $1`, [
+        second.id,
+      ]),
+    );
+    await s.failOrphanStep(second.id, 'service', 60_000);
+    expect((await s.getRun(run.id))?.wallMs).toBe((after?.wallMs ?? 0) + 60_000);
+    await expect(s.failOrphanStep(second.id, 'service', -1)).rejects.toThrow();
+    // A heartbeat on an ended step changes nothing.
+    await s.touchStep(second.id);
+    expect((await s.getStep(second.id))?.state).toBe('failed');
     await s.moveRun(run.id, { from: 'running', to: 'failed', reason: 'sandbox', actor: 'service' });
   });
 
@@ -148,6 +195,7 @@ describe.skipIf(!baseUrl)('lifecycle fixes', () => {
     await withAdmin(db.url, (c) =>
       c.query(`UPDATE run_steps SET started_at = now() - interval '2 minutes' WHERE id = $1`, [step.id]),
     );
+    await s.touchStep(step.id);
     await s.failInterrupted('service');
     const after = await s.getRun(run.id);
     expect(after).toMatchObject({ state: 'failed', reason: 'interrupted' });

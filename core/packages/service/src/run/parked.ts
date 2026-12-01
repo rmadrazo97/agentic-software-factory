@@ -9,6 +9,7 @@
 //   answer row:   exactly `SpecInput.answers`, `[{ n, question, answer }]`, recommended resolved
 import {
   ANSWER_WAIT_EXPIRY_DAYS,
+  canMoveItem,
   maskLine,
   ParkedAnswersSchema,
   ParkedQuestionsSchema,
@@ -130,16 +131,37 @@ export async function openQuestions(ctx: Pick<ServiceContext, 'store'>, run: Run
 
 /**
  * Runs parked on `answer` or `accept` past their deadline end `expired` (§3.1 step 7, runtime 8:
- * 14 days). The review module expires the `ci` and `review` waits.
+ * 14 days). The review module expires the `ci` and `review` waits. Lifecycle review L6: the run
+ * is re-read under its row lock and cancelled in the same transaction, only while it still waits
+ * on that kind past its deadline, so an answer or accept that queued it meanwhile always wins
+ * (`answerRun` and `resumeWithBrief` take the same lock). A parked run holds no step or sandbox.
  */
 export async function expireParked(ctx: ServiceContext): Promise<number> {
   const now = ctx.clock.now().getTime();
   let n = 0;
   for (const kind of ['answer', 'accept'] as const) {
-    for (const run of await ctx.store.listRuns({ states: ['waiting'], waitKind: kind })) {
-      if (!run.expiresAt || run.expiresAt.getTime() > now) continue;
-      await ctx.control.kill(run.id, 'expired', 'service');
-      n += 1;
+    for (const listed of await ctx.store.listRuns({ states: ['waiting'], waitKind: kind })) {
+      if (!listed.expiresAt || listed.expiresAt.getTime() > now) continue;
+      const cancelled = await ctx.store
+        .tx(async (q) => {
+          const run = await q.lockRun(listed.id);
+          if (run?.state !== 'waiting' || run.waitKind !== kind) return false;
+          if (!run.expiresAt || run.expiresAt.getTime() > now) return false;
+          const item = await q.getWorkItem(run.workItemId);
+          await q.moveRun(run.id, {
+            from: 'waiting',
+            to: 'cancelled',
+            reason: 'expired',
+            actor: 'service',
+            ...(item && canMoveItem(item.state, 'cancelled') ? { item: { from: item.state, to: 'cancelled' } } : {}),
+          });
+          return true;
+        })
+        .catch((err: unknown) => {
+          if (err instanceof StoreConflictError) return false;
+          throw err;
+        });
+      if (cancelled) n += 1;
     }
   }
   return n;

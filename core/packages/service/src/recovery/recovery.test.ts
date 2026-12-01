@@ -4,8 +4,8 @@ import { MAX_ATTEMPTS, StoreConflictError } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { NotWired, type ServiceContext } from '../context.js';
 import { decideRequeue } from './decide.js';
-import { parseCommit } from './own-commit.js';
 import { recoveryModule } from './module.js';
+import { parseCommit } from './own-commit.js';
 import { createRecovery, type LiveCheck } from './sweep.js';
 import { APP_REPO, SHA_A, SHA_B, sweepEnv, T0 } from './testing/memory.js';
 
@@ -61,11 +61,33 @@ describe('inv-23: the requeue decision', () => {
 
   it('L1: a commit is the run’s own only with its `Run:` trailer in the last paragraph', () => {
     const raw = (trailer: string, parents: string[]) =>
-      [`tree ${'e'.repeat(40)}`, ...parents.map((p) => `parent ${p}`), 'author a <a@b> 1 +0000', '', 'ASF-1: x', '', 'Body.', '', 'Refs: ASF-1', trailer, ''].join('\n');
+      [
+        `tree ${'e'.repeat(40)}`,
+        ...parents.map((p) => `parent ${p}`),
+        'author a <a@b> 1 +0000',
+        '',
+        'ASF-1: x',
+        '',
+        'Body.',
+        '',
+        'Refs: ASF-1',
+        trailer,
+        '',
+      ].join('\n');
     expect(parseCommit(raw('Run: r1', [SHA_A]), 'r1')).toEqual({ parents: [SHA_A], namesRun: true });
     expect(parseCommit(raw('Run: r2', [SHA_A]), 'r1').namesRun).toBe(false);
     expect(parseCommit(raw('Run: r1', [SHA_A, SHA_B]), 'r1').parents).toHaveLength(2);
-    const inBody = [`tree ${'e'.repeat(40)}`, `parent ${SHA_A}`, '', 'ASF-1: x', '', 'Run: r1', '', 'Refs: ASF-1', ''].join('\n');
+    const inBody = [
+      `tree ${'e'.repeat(40)}`,
+      `parent ${SHA_A}`,
+      '',
+      'ASF-1: x',
+      '',
+      'Run: r1',
+      '',
+      'Refs: ASF-1',
+      '',
+    ].join('\n');
     expect(parseCommit(inBody, 'r1').namesRun).toBe(false);
   });
 
