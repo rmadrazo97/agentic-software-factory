@@ -120,7 +120,9 @@ describe('status: the run line of plan-v0.7 §1', () => {
     expect(renderItemHeader(s, NOW, renderMonth(BUDGET))).toContain(
       '\nroute anthropic-api · usage mode · $1.84 of $6.00 · 12 calls · month $212.00 of $300.00',
     );
-    expect(renderItemHeader(s, NOW).endsWith('\nroute anthropic-api · usage mode · $1.84 of $6.00 · 12 calls')).toBe(true);
+    expect(renderItemHeader(s, NOW).endsWith('\nroute anthropic-api · usage mode · $1.84 of $6.00 · 12 calls')).toBe(
+      true,
+    );
   });
 
   it('the month in count mode is "reported, not counted"', () => {
@@ -129,7 +131,10 @@ describe('status: the run line of plan-v0.7 §1', () => {
   });
 
   it('budget and route-changed carry a fixed note; budget names the line to change', () => {
-    const b = renderItemHeader(itemStatus({ state: 'cancelled', reason: 'budget', run: run({ state: 'cancelled' }) }), NOW);
+    const b = renderItemHeader(
+      itemStatus({ state: 'cancelled', reason: 'budget', run: run({ state: 'cancelled' }) }),
+      NOW,
+    );
     expect(b).toContain('state: cancelled (budget)');
     expect(b).toContain(MONTHLY_CAP_LINE);
     const r = renderItemHeader(
@@ -153,7 +158,9 @@ describe('factory status <key> end to end', () => {
     t.server.on('status', () => withSpend(itemStatus({ key: 'ASF-58', state: 'running', run: run() }), USAGE));
     t.server.on('config', () => configView({ budget: BUDGET }));
     expect(await t.run('status', 'ASF-58')).toBe(0);
-    expect(t.stdout()).toContain('route anthropic-api · usage mode · $1.84 of $6.00 · 12 calls · month $212.00 of $300.00');
+    expect(t.stdout()).toContain(
+      'route anthropic-api · usage mode · $1.84 of $6.00 · 12 calls · month $212.00 of $300.00',
+    );
     expect(t.server.callsOf('config')).toHaveLength(1);
   });
 
@@ -232,9 +239,7 @@ describe('factory config: the budget block', () => {
       'checked 2026-11-14, older than 35 days: read the console again',
     );
     expect(renderBudgetConfig({ ...BUDGET, checkedOn: '2026-11-15' }, NOW)[2]).not.toContain('older');
-    expect(
-      renderBudgetConfig({ ...BUDGET, checkedOn: null, providerLimitUsd: null, tierUsd: null }, NOW)[2],
-    ).toBe(
+    expect(renderBudgetConfig({ ...BUDGET, checkedOn: null, providerLimitUsd: null, tierUsd: null }, NOW)[2]).toBe(
       'provider       provider limit not recorded (never checked: record deploy.modelAccount; no run starts) · tier not recorded',
     );
   });

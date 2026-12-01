@@ -140,7 +140,10 @@ export function budgetDigest(b: NonNullable<DigestView['budget']>): string {
 }
 
 /** One notice (3.3), fixed text over the month's numbers. */
-export function budgetNotice(kind: BudgetNoticeKind, b: Pick<Budget, 'monthSpentUsd' | 'monthlyBudgetUsd' | 'monthCounted'>): string {
+export function budgetNotice(
+  kind: BudgetNoticeKind,
+  b: Pick<Budget, 'monthSpentUsd' | 'monthlyBudgetUsd' | 'monthCounted'>,
+): string {
   const month = monthText(b);
   switch (kind) {
     case 'day':

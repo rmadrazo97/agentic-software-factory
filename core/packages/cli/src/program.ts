@@ -20,7 +20,6 @@ import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import { ZodError } from 'zod';
 import { acceptCommand, assertTypedKeyPossible, requestCommand } from './commands/accept.js';
 import { answerCommand, RECOMMENDED_FLAG } from './commands/answer.js';
-import { credentialCheckCommand } from './commands/credential.js';
 import {
   closeCommand,
   configCommand,
@@ -30,6 +29,7 @@ import {
   resumeCommand,
   retryCommand,
 } from './commands/control.js';
+import { credentialCheckCommand } from './commands/credential.js';
 import { digestCommand, parseWeek } from './commands/digest.js';
 import { explainCommand, parseRef, parseTarget } from './commands/explain.js';
 import { installCommand } from './commands/install.js';

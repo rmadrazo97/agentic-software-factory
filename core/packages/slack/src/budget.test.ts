@@ -199,16 +199,18 @@ describe('the three notices (plan 3.3)', () => {
       budgetSnapshot({ ...BUDGET, monthSpentUsd: spent, notices: sent } as Budget, NOW);
     const day = { period: '2026-12-20', kind: 'day' as const };
     const p80 = { period: '2026-12-01', kind: 'p80' as const };
-    expect(budgetPosts(withList(100, []), withList(140, [day]))).toEqual([budgetNotice('day', { ...BUDGET, monthSpentUsd: 140 })]);
+    expect(budgetPosts(withList(100, []), withList(140, [day]))).toEqual([
+      budgetNotice('day', { ...BUDGET, monthSpentUsd: 140 }),
+    ]);
     expect(budgetPosts(withList(140, [day]), withList(150, [day]))).toEqual([]);
     // The level crossing 80% is not posted from the level: only the listed notice.
     expect(budgetPosts(withList(200, [day]), withList(250, [day]))).toEqual([]);
     expect(budgetPosts(withList(250, [day]), withList(250, [day, p80]))).toHaveLength(1);
     // A first list (the service was upgraded) is a baseline.
     expect(budgetPosts(snap(250), withList(250, [day, p80]))).toEqual([]);
-    expect(sentNoticesOf({ ...BUDGET, notices: [day, { period: 'x', kind: 'p80' }, { kind: 'nope' }] } as Budget)).toEqual([
-      day,
-    ]);
+    expect(
+      sentNoticesOf({ ...BUDGET, notices: [day, { period: 'x', kind: 'p80' }, { kind: 'nope' }] } as Budget),
+    ).toEqual([day]);
     expect(sentNoticesOf(BUDGET)).toBeNull();
   });
 });
@@ -306,7 +308,9 @@ describe('no post holds a key or a fragment of one', () => {
     // A title is model text from untrusted request text: say it carries the key.
     stub.on('status', (i) =>
       i.key
-        ? itemStatus({ item: { key: i.key, state: 'running', runState: 'running', title: `see ${CANARY_KEY}`, ...USAGE } })
+        ? itemStatus({
+            item: { key: i.key, state: 'running', runState: 'running', title: `see ${CANARY_KEY}`, ...USAGE },
+          })
         : factoryStatus({ items: [openItem({ key: 'ASF-58', title: `see ${CANARY_KEY}`, ...USAGE })] }),
     );
     stub.on('config', () => ({ ...configView(), budget: BUDGET }));
