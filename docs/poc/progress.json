@@ -830,11 +830,7 @@
   "now": [
     {
       "what": "v0.7 fix round",
-      "detail": "Fixing the 8 major and 13 minor review findings: unmetered provider tools, triage skipping the spend-limit check, count-mode month totals, budget-hold order, 401/403 must queue the run, 1-hour cache and tiered pricing."
-    },
-    {
-      "what": "v0.7 wiring review",
-      "detail": "Third reviewer checks the service wiring and end-to-end tests, which the first two reviews skipped."
+      "detail": "Fixing the findings of three reviews (security, correctness, wiring): unmetered provider tools, triage skipping the spend-limit check, count-mode month totals, budget-hold order, 401/403 must queue the run, pricing gaps, OpenRouter key, silent start-up, e2e that could reach real hosts."
     },
     {
       "what": "v0.8 wave A (ahead)",

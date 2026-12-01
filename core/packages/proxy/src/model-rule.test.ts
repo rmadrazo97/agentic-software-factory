@@ -15,6 +15,7 @@ const RULE: ModelRule = {
   secretRef: 'model-key',
   strip: ['x-api-key', 'authorization', 'proxy-authorization', 'cookie'],
   stripValues: [{ header: 'anthropic-beta', prefixes: ['server-side-fallback-', 'fast-mode-'] }],
+  keepValues: [{ header: 'anthropic-beta', prefixes: ['claude-code-', 'interleaved-thinking-'] }],
   models: ['model-1'],
   mode: 'count',
   maxOpenCalls: 4,

@@ -71,6 +71,7 @@ const MODEL_RULE: ModelRule = {
   secretRef: 'model-key',
   strip: ['x-api-key', 'authorization', 'proxy-authorization', 'cookie'],
   stripValues: [{ header: 'anthropic-beta', prefixes: ['server-side-fallback-', 'fallback-credit-', 'fast-mode-'] }],
+  keepValues: [],
   models: ['claude-x-1'],
   mode: 'count',
   maxOpenCalls: 4,

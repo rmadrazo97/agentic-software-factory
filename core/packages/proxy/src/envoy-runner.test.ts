@@ -178,6 +178,7 @@ describe('EnvoyRunner (stand-in binary)', () => {
       secretRef: 'model-key',
       strip: ['x-api-key', 'authorization', 'proxy-authorization', 'cookie'],
       stripValues: [],
+      keepValues: [],
       models: ['m-1'],
       mode: 'count',
       maxOpenCalls: 4,

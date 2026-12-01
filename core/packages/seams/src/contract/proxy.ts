@@ -582,6 +582,7 @@ function contractRoute(mode: MeterMode, drift: boolean): KeyRoute {
     secretRef: 'canary',
     strip: ['x-api-key', 'authorization', 'proxy-authorization', 'cookie'],
     stripValues: [],
+    keepValues: [],
     models: ['contract-model-1'],
     mode,
     maxOpenCalls: 4,

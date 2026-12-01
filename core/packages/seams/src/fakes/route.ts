@@ -130,6 +130,7 @@ export function fakeKeyRoute(o: FakeKeyRouteOptions = {}): KeyRoute {
     secretRef: o.secretRef ?? 'model-key',
     strip: ['x-api-key', 'authorization', 'proxy-authorization', 'cookie'],
     stripValues: [],
+    keepValues: [],
     models: [model],
     mode,
     maxOpenCalls: 4,

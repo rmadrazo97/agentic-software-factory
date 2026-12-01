@@ -36,6 +36,8 @@ import { type AddressInfo, isIP, connect as netConnect, type Socket } from 'node
 import type { Duplex } from 'node:stream';
 import tls from 'node:tls';
 import {
+  ANSWER_CLASSES,
+  type AnswerClass,
   EGRESS_PLAN_RULES,
   type EgressPlan,
   type Proxy as EgressProxy,
@@ -549,7 +551,7 @@ export class NodeProxy implements EgressProxy {
       rule = run.plan.sandbox.inject.find(
         (r) => r.host === host && r.methods.includes(method) && path.startsWith(r.pathPrefix),
       );
-      if (!rule) return deny(cls);
+      if (!rule || run.revoked) return deny(cls);
       for (const h of SANDBOX_CREDENTIAL_HEADERS) delete headers[h];
       headers[rule.header] = run.secrets[rule.secretRef] ?? '';
     }
@@ -685,6 +687,8 @@ export class NodeProxy implements EgressProxy {
     };
     // Envoy rejects underscores in header names; the reference refuses them too (never wider).
     if (Object.keys(req.headers).some((k) => k.includes('_'))) return deny('model');
+    // Review fix S6: after the lease ended no request to the model host carries anything.
+    if (run.revoked) return refuse(403, 'lease-ended');
     const d = decideModel(
       rule,
       { method, host: authority, target: rawPath, headers: req.headers },
@@ -692,10 +696,13 @@ export class NodeProxy implements EgressProxy {
     );
     if (!d.ok) return deny('model');
 
-    // Count mode reads no body: it streams through. Usage mode reads it for the route's check.
+    // Review fix S1: every metered request's body is read and passes the route's check, in both
+    // meter modes (count mode reads it only for this; it prices nothing from it): no server tool,
+    // remote MCP server, fetched source or priced field reaches the provider. Usage mode also takes
+    // the asked model for the drift check. (Envoy: an ext_authz with the body, spikes T-1/ID-1.)
     let body: Buffer | null = null;
     let asked: string | null = null;
-    if (d.metered && rule.mode === 'usage') {
+    if (d.metered) {
       const chunks: Buffer[] = [];
       let size = 0;
       for await (const c of req) {
@@ -717,7 +724,7 @@ export class NodeProxy implements EgressProxy {
         return refuse(403, 'request check failed');
       }
       if (!c.ok) return refuse(403, c.reason);
-      asked = c.model;
+      if (rule.mode === 'usage') asked = c.model;
       if (c.body) body = Buffer.from(JSON.stringify(c.body), 'utf8');
     }
 
@@ -739,6 +746,10 @@ export class NodeProxy implements EgressProxy {
 
     let status = 0;
     let reader: UsageReader | null = null;
+    // Review fix C2: a non-2xx answer's body (its first `ERROR_BODY_MAX` bytes) for the route's
+    // `classifyAnswer`, in both meter modes.
+    let errorBody: Buffer[] | null = null;
+    let errorBytes = 0;
     let finished = false;
     let settle!: () => void;
     const settled = new Promise<void>((r) => {
@@ -759,7 +770,8 @@ export class NodeProxy implements EgressProxy {
           fine = false;
         }
       }
-      const out: UsageRecord = fine ? rec : { ...rec, drift: true };
+      const answer = status === 0 ? undefined : classify(bound.route, status, errorBody);
+      const out: UsageRecord = { ...rec, ...(fine ? {} : { drift: true }), ...(answer ? { answer } : {}) };
       void bound.meter.record(out).finally(() => {
         run.pending.delete(settled);
         settle();
@@ -783,12 +795,18 @@ export class NodeProxy implements EgressProxy {
       status = ures.statusCode ?? 0;
       if (rule.mode === 'usage' && d.metered)
         reader = guardedReader(() => bound.route.usageReader(ures.headers['content-type']));
+      if (d.metered && (status < 200 || status >= 300)) errorBody = [];
       this.record(run, { listener, authority, method, code: status, action: 'allow', class: 'model' }, host, 443);
       const out: Record<string, string | string[]> = {};
       for (const [k, v] of Object.entries(ures.headers)) if (v !== undefined && !HOP_BY_HOP.has(k)) out[k] = v;
       res.writeHead(status || 502, out);
       ures.on('data', (c: Buffer) => {
         reader?.push(c);
+        if (errorBody && errorBytes < ERROR_BODY_MAX) {
+          const part = c.subarray(0, ERROR_BODY_MAX - errorBytes);
+          errorBody.push(part);
+          errorBytes += part.length;
+        }
         res.write(c);
       });
       ures.on('end', () => {
@@ -820,6 +838,27 @@ export class NodeProxy implements EgressProxy {
     });
     if (body) up.end(body);
     else req.pipe(up);
+  }
+}
+
+/** The most of a non-2xx answer's body read for its class (error bodies are small JSON). */
+export const ERROR_BODY_MAX = 64 * 1024;
+
+/** The route's class of an answer; a throw or an unknown class reads as `refused` (never `ok`). */
+function classify(route: KeyRoute, status: number, errorBody: Buffer[] | null): AnswerClass {
+  let body: unknown = null;
+  if (errorBody && errorBody.length > 0) {
+    try {
+      body = JSON.parse(Buffer.concat(errorBody).toString('utf8'));
+    } catch {
+      body = null;
+    }
+  }
+  try {
+    const c = route.classifyAnswer(status, body);
+    return (ANSWER_CLASSES as readonly string[]).includes(c) ? c : 'refused';
+  } catch {
+    return 'refused';
   }
 }
 

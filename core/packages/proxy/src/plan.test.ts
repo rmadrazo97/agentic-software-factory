@@ -232,6 +232,7 @@ describe('v0.7: the model rule in the plan (plan-v0.7 3.1; inv-62, inv-64)', () 
     secretRef: 'model-key',
     strip: ['x-api-key', 'authorization', 'proxy-authorization', 'cookie'],
     stripValues: [],
+    keepValues: [],
     models: ['claude-x-1'],
     mode: 'count',
     maxOpenCalls: 4,

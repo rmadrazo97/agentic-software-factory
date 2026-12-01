@@ -68,6 +68,7 @@ export function randomPlan(r: () => number, runId = 'run-1'): EgressPlan {
         secretRef: 'model-key',
         strip: ['x-api-key', 'authorization', 'proxy-authorization', 'cookie', ...(r() < 0.5 ? ['x-title'] : [])],
         stripValues: r() < 0.5 ? [{ header: 'anthropic-beta', prefixes: ['fast-mode-'] }] : [],
+        keepValues: r() < 0.5 ? [{ header: 'anthropic-beta', prefixes: ['claude-code-'] }] : [],
         models: ['model-1'],
         mode: r() < 0.5 ? 'count' : 'usage',
         maxOpenCalls: 4,
