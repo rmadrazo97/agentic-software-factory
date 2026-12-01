@@ -53,137 +53,80 @@
   ],
   "work_packages": [
     {
-      "id": "S3",
-      "name": "Spike S3 (owner, by hand)",
-      "wave": "S3",
-      "status": "owner"
-    },
-    {
-      "id": "V3-0",
+      "id": "V4-0",
       "name": "Contracts",
       "wave": "A",
-      "status": "done"
+      "status": "in-progress"
     },
     {
-      "id": "V3-1",
+      "id": "V4-1",
       "name": "Store",
       "wave": "B",
-      "status": "done",
-      "tests": 166
+      "status": "todo"
     },
     {
-      "id": "V3-2",
-      "name": "Spec and packs",
+      "id": "V4-2",
+      "name": "OTLP adapter",
       "wave": "B",
-      "status": "done",
-      "tests": 377
+      "status": "todo"
     },
     {
-      "id": "V3-3",
-      "name": "Harness",
+      "id": "V4-3",
+      "name": "Explain",
       "wave": "B",
-      "status": "done",
-      "tests": 149
+      "status": "todo"
     },
     {
-      "id": "V3-4",
-      "name": "Core pack",
-      "wave": "B",
-      "status": "done",
-      "tests": 88
-    },
-    {
-      "id": "V3-5",
-      "name": "MCP door with OAuth",
-      "wave": "B",
-      "status": "done",
-      "tests": 67
-    },
-    {
-      "id": "V3-6",
+      "id": "V4-4",
       "name": "CLI",
       "wave": "B",
-      "status": "done",
-      "tests": 115
+      "status": "todo"
     },
     {
-      "id": "V3-7",
-      "name": "Launcher",
+      "id": "V4-5",
+      "name": "MCP and Slack",
       "wave": "B",
-      "status": "done",
-      "tests": 95
+      "status": "todo"
     },
     {
-      "id": "V3-8",
-      "name": "Slack",
+      "id": "V4-6",
+      "name": "Export",
       "wave": "B",
-      "status": "done",
-      "tests": 151
+      "status": "todo"
     },
     {
-      "id": "V3-9",
-      "name": "Intake",
+      "id": "V4-7",
+      "name": "Digest",
       "wave": "B",
-      "status": "done",
-      "tests": 94
+      "status": "todo"
     },
     {
-      "id": "V3-10",
-      "name": "Runs",
+      "id": "V4-8",
+      "name": "Retention",
       "wave": "B",
-      "status": "done",
-      "tests": 79
+      "status": "todo"
     },
     {
-      "id": "V3-11",
-      "name": "Publish",
-      "wave": "B",
-      "status": "done",
-      "tests": 224
-    },
-    {
-      "id": "V3-12",
-      "name": "Review",
-      "wave": "B",
-      "status": "done",
-      "tests": 156
-    },
-    {
-      "id": "V3-13",
-      "name": "Recovery and packs",
-      "wave": "B",
-      "status": "done",
-      "tests": 71
-    },
-    {
-      "id": "V3-14",
-      "name": "Onboard and program",
-      "wave": "B",
-      "status": "done",
-      "tests": 32
-    },
-    {
-      "id": "V3-15",
+      "id": "V4-9",
       "name": "Wiring and e2e",
       "wave": "C",
-      "status": "done",
-      "tests": 46
+      "status": "todo"
     },
     {
-      "id": "V3-16",
+      "id": "V4-10",
       "name": "Setup",
       "wave": "C",
-      "status": "done"
+      "status": "todo"
     },
     {
-      "id": "R3",
+      "id": "R4",
       "name": "Code review and fixes",
       "wave": "D",
-      "status": "done"
+      "status": "todo"
     },
     {
-      "id": "M3",
-      "name": "Owner's manual run",
+      "id": "M4",
+      "name": "Owner's manual run (real Langfuse)",
       "wave": "E",
       "status": "owner"
     }
