@@ -230,8 +230,9 @@ export type RunPatch = Partial<
  *    = an item with `raised_run_id = run` or a `raise_occurrences` row with `run_id = run`;
  *    `refusalsLogged` = the run's `raise.refused` rows; `matches` = items with the same `(app,
  *    private, dedupe_key)`, any state; `admittedToday` = agent items with `raised_by = agent`, the
- *    same `private`, `created_at` in the UTC day of `now`; `undecided` = agent items in
- *    `UNDECIDED_ITEM_STATES` with the same `private`.
+ *    same `private`, `created_at` in the UTC day of `now`; `undecided` = agent items that are
+ *    undecided (`isUndecidedItem`: `UNDECIDED_ITEM_STATES`, or `failed` with no requester, review
+ *    F1) with the same `private`.
  * 2. **Backstops.** `UNIQUE (raised_run_id)`, `raise_occurrences UNIQUE (run_id)`, the triggers
  *    that keep a run from both making an item and adding an occurrence, and the partial unique
  *    index on open `(app, private, dedupe_key)` hold even if a caller skips the lock; a violation
@@ -261,12 +262,12 @@ export interface RaiseStore {
   setEvidence(itemId: string, state: EvidenceState): Promise<void>;
   /**
    * `close {key, reason}`: under the item's row lock, refuses `not-found`, `not-agent-raised` and
-   * `already-decided` (not in `UNDECIDED_ITEM_STATES`), else moves it to `cancelled` with the reason
+   * `already-decided` (not `isUndecidedItem`), else moves it to `cancelled` with the reason
    * and `closed_at = now` (see invariant 7). The caller maps the refusals to `V05_ACTION_ERRORS`.
    */
   closeRaised(i: CloseRaisedInput): Promise<{ ok: true } | { ok: false; error: CloseError }>;
   /**
-   * The daily tick: non-private undecided agent items created at or before `cutoff` (`now −
+   * The daily tick: non-private undecided (`isUndecidedItem`) agent items created at or before `cutoff` (`now −
    * RAISED_EXPIRY_DAYS`) close as `expired`, actor `service`. Private items never expire.
    */
   expireRaised(i: { cutoff: Date; now: Date }): Promise<{ expired: number }>;

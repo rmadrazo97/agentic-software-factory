@@ -212,6 +212,8 @@ export const TERMINAL_RUN_STATES: readonly RunState[] = ['done', 'failed', 'canc
  * `in_review → running` is a fix step after "changes requested". Only `merged` is final.
  * v0.3: `running → queued` when its run goes back to the queue (answered, re-accepted, or
  * requeued after a crash: §3.1 steps 3 and 6, §3.3). A parked item stays `running`.
+ * v0.5 review F1: `failed → cancelled` is `close` or the expiry of an agent item whose triage
+ * failed (`isUndecidedItem`); the store refuses it for any other item.
  */
 export const ITEM_TRANSITIONS: Readonly<Record<ItemState, readonly ItemState[]>> = {
   created: ['triaged', 'failed', 'cancelled'],
@@ -220,7 +222,7 @@ export const ITEM_TRANSITIONS: Readonly<Record<ItemState, readonly ItemState[]>>
   running: ['in_review', 'queued', 'failed', 'cancelled'],
   in_review: ['running', 'merged', 'failed', 'cancelled'],
   merged: [],
-  failed: ['queued'],
+  failed: ['queued', 'cancelled'],
   cancelled: ['queued'],
 };
 

@@ -23,6 +23,8 @@ import {
   type TestDb,
 } from './testing/harness.js';
 import { triageNext } from './triage.js';
+import type { Caller } from '../context.js';
+import { type HealthProvider, mayShowBrief, status } from '../run/status.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const USER_TOKEN = 'gho_TestUserToken0123456789abcdefABCDEF';
@@ -310,6 +312,54 @@ describe.skipIf(!hasDatabase)('agent items: needsYou (raised rows and counts; in
     noCanary(out);
   });
 
+});
+
+describe.skipIf(!hasDatabase)('agent items: a failed triage (review F1)', () => {
+  let w: World;
+  beforeAll(async () => {
+    w = await world('v5f1');
+  });
+  afterAll(async () => {
+    await w?.db.drop();
+    await w?.forge.cleanup();
+  });
+
+  it('review F1: a failed triage leaves the item undecided: counted, never a raised row, and closable', async () => {
+    const before = await w.http.call('needsYou', {}, caller());
+    const failTriage = async (item: WorkItem) => {
+      w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: { bad: 'output' } } });
+      expect(await triageNext(w.t.ctx)).toBe(item.key);
+      expect((await w.db.store.getWorkItem(item.id))?.state).toBe('failed');
+      return item;
+    };
+    const unverified = await failTriage(await raised(w, {}, 'unverified'));
+    const priv = await failTriage(await raised(w, { private: true }, 'checked'));
+    const out = await w.http.call('needsYou', {}, caller());
+    expect(out.raisedUnverified).toBe((before.raisedUnverified ?? 0) + 1);
+    expect(out.raisedPrivate).toBe((before.raisedPrivate ?? 0) + 1);
+    expect(out.raisedTotal).toBe(before.raisedTotal);
+    expect(out.rows.filter((r) => r.key === unverified.key || r.key === priv.key)).toEqual([]);
+    for (const item of [unverified, priv]) {
+      const closed = await w.db.store.closeRaised({ key: item.key, reason: 'wrong', now: w.t.clock.now(), actor: 'service' });
+      expect(closed).toEqual({ ok: true });
+      expect((await w.db.store.getWorkItem(item.id))?.state).toBe('cancelled');
+    }
+    const after = await w.http.call('needsYou', {}, caller());
+    expect(after.raisedUnverified).toBe(before.raisedUnverified);
+    expect(after.raisedPrivate).toBe(before.raisedPrivate);
+  });
+
+  it('review F1: a person’s failed item never moves to cancelled', async () => {
+    const { key } = await w.http.call('request', { app: 'my-app', text: 'Rename a flag' }, caller());
+    w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: { bad: 'output' } } });
+    expect(await triageNext(w.t.ctx)).toBe(key);
+    const item = await w.db.store.getWorkItemByKey(key);
+    expect(item?.state).toBe('failed');
+    await expect(
+      w.db.store.moveItem(item?.id ?? '', { from: 'failed', to: 'cancelled', actor: 'service' }),
+    ).rejects.toThrow(/only an unaccepted agent item/);
+  });
+
   it('a store that cannot list the items: rows missing (forgeUnavailable), counts absent, never zero', async () => {
     const store = w.t.ctx.store;
     const broken = Object.create(store) as typeof store;
@@ -329,6 +379,66 @@ describe.skipIf(!hasDatabase)('agent items: needsYou (raised rows and counts; in
     expect(out.forgeUnavailable).toBe(true);
     expect(out.raisedTotal).toBeUndefined();
     expect(out.rows.filter((r) => r.kind === 'raised')).toEqual([]);
+  });
+});
+
+describe.skipIf(!hasDatabase)('agent items: status by door (review F4)', () => {
+  let w: World;
+  beforeAll(async () => {
+    w = await world('v5f4');
+  });
+  afterAll(async () => {
+    await w?.db.drop();
+    await w?.forge.cleanup();
+  });
+  const health = (async () => ({})) as unknown as HealthProvider;
+  const itemOf = async (key: string, door: Caller['door']) => {
+    const out = await status(w.t.ctx, { key }, health, caller(door));
+    if (out.kind !== 'item') throw new Error('not an item status');
+    return out;
+  };
+
+  it('an unaccepted agent item’s triage-written brief reaches the CLI only; MCP and Slack get no title or brief', async () => {
+    const item = await raised(w, {}, 'checked');
+    await triage(w, item.key); // ECHO_BRIEF copies the raised title, as a model may
+    for (const door of ['mcp', 'slack'] as const) {
+      const one = await itemOf(item.key, door);
+      expect(one.brief).toBeNull();
+      expect(one.item.title).toBeNull();
+      noCanary(one);
+      const all = await status(w.t.ctx, {}, health, caller(door));
+      noCanary(all);
+    }
+    expect(await status(w.t.ctx, { key: item.key }, health)).toMatchObject({ brief: null }); // no caller: the strictest
+    const cli = await itemOf(item.key, 'cli');
+    expect(cli.brief?.title).toContain(CANARY_TITLE);
+  });
+
+  it('a private agent item’s brief never leaves the CLI, even once accepted; a public accepted one does', async () => {
+    const priv = await raised(w, { private: true }, 'checked');
+    const { brief: privBrief } = await triage(w, priv.key);
+    await w.http.call('accept', acceptInput(priv.key, privBrief), caller());
+    expect((await w.db.store.getWorkItem(priv.id))?.requesterId).toBe(OWNER.id);
+    for (const door of ['mcp', 'slack'] as const) {
+      const one = await itemOf(priv.key, door);
+      expect([one.brief, one.item.title]).toEqual([null, null]);
+    }
+    expect((await itemOf(priv.key, 'cli')).brief).not.toBeNull();
+
+    const pub = await raised(w, {}, 'checked');
+    const { brief: pubBrief } = await triage(w, pub.key, BRIEF);
+    await w.http.call('accept', acceptInput(pub.key, pubBrief), caller());
+    expect((await itemOf(pub.key, 'mcp')).item.title).toBe(BRIEF.title);
+  });
+
+  it('mayShowBrief: a person’s item everywhere; an agent item off the CLI only when accepted and public', () => {
+    const r = (o: Partial<NonNullable<WorkItem['raise']>> = {}) => raise(o);
+    expect(mayShowBrief({ origin: 'person', requesterId: OWNER.id, raise: null }, false)).toBe(true);
+    expect(mayShowBrief({ requesterId: OWNER.id }, false)).toBe(true);
+    expect(mayShowBrief({ origin: 'agent', requesterId: null, raise: r() }, false)).toBe(false);
+    expect(mayShowBrief({ origin: 'agent', requesterId: OWNER.id, raise: r({ private: true }) }, false)).toBe(false);
+    expect(mayShowBrief({ origin: 'agent', requesterId: OWNER.id, raise: r() }, false)).toBe(true);
+    expect(mayShowBrief({ origin: 'agent', requesterId: null, raise: r({ private: true }) }, true)).toBe(true);
   });
 });
 

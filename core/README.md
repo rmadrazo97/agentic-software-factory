@@ -737,7 +737,7 @@ file's place:
 | `code-health/workflow.yml` | `.github/workflows/code-health.yml` | Required status `code-health` (§7.1 step 4); `code-health` in `approveMerge.require` |
 | `code-health/{compare.mjs,ratchet.json,biome.json,.jscpd.json}` | `.github/code-health/` | Clones (jscpd) are report-only for a month: set `reportOnly: false` in `ratchet.json` then |
 | `code-health/tools/{package.json,package-lock.json}` | `.github/code-health/tools/` | The pinned Biome and jscpd; never your app's manifest |
-| `diff-coverage/workflow.yml` | `.github/workflows/diff-coverage.yml` | Edit its two app steps so your tests write the coverage file `config.json` names |
+| `diff-coverage/workflow.yml` | `.github/workflows/diff-coverage.yml` | Edit the two app steps of its `tests` job so your tests write the coverage file `config.json` names |
 | `diff-coverage/{rule.mjs,config.json,requirements.txt}` | `.github/diff-coverage/` | List your code and test files in `config.json` |
 
 - **code-health** compares the merge base with the head, per rule: a count that rises, a new rule
@@ -750,7 +750,10 @@ file's place:
   missing from the coverage report, or gains a coverage-ignore comment; green when no changed file
   is code. It never changes the tier: without `success`, a change is never "would auto-merge",
   listed in `require` or not (decision 44). Its tests are the head's own code, so green is evidence,
-  not proof.
+  not proof. They run in a job of their own (`diff-coverage-tests`), which hands over only the
+  coverage file; the `diff-coverage` job runs no head code, and reads its rule, config and pinned
+  diff-cover from the merge base, so a change cannot replace the judge (v0.5 review F2). When the
+  tests fail, `diff-coverage` is skipped: not green.
 - **Onboarding** (§5.5) checks the new repo itself and lists `code-health-job-missing`,
   `code-health-not-required` (also when GitHub does not say) and `diff-coverage-missing` under
   "Checked by the factory service" in the onboarding pull request. What the onboarding step

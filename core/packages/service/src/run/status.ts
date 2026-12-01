@@ -41,18 +41,29 @@ export async function status(
   caller?: Pick<Caller, 'door'>,
 ) {
   const showQuestions = caller !== undefined && caller.door !== 'slack';
-  // v0.5 (agent requests, "Security privacy"): the Slack door shows a private raised item's row
-  // with no title, as it shows no question text; the CLI and MCP doors are the owner's.
-  const showPrivate = showQuestions;
+  // v0.5 review F4: a triage-written brief of an agent item is a model's rewrite of raised text.
+  // It reaches the CLI only (the accept screen reads it there, by choice), never the MCP door (an
+  // LLM's context) or Slack: not while the item is unaccepted, and never for a private item.
+  const agentBriefs = caller?.door === 'cli';
   return input.key === undefined
-    ? factoryStatus(ctx, health, showPrivate)
-    : itemStatus(ctx, input.key, input.sinceLogId, showQuestions, showPrivate);
+    ? factoryStatus(ctx, health, agentBriefs)
+    : itemStatus(ctx, input.key, input.sinceLogId, showQuestions, agentBriefs);
+}
+
+/**
+ * Review F4: whether `status` may return this item's brief (and so its title) on this door. A
+ * person's item and an accepted public agent item: every door. An unaccepted or private agent
+ * item: the CLI only.
+ */
+export function mayShowBrief(item: Pick<WorkItem, 'origin' | 'requesterId' | 'raise'>, agentBriefs: boolean): boolean {
+  if (item.origin !== 'agent' || agentBriefs) return true;
+  return item.requesterId !== null && item.raise != null && !item.raise.private;
 }
 
 async function factoryStatus(
   ctx: ServiceContext,
   health: HealthProvider,
-  showPrivate: boolean,
+  agentBriefs: boolean,
 ): Promise<FactoryStatus> {
   const state = await ctx.store.getFactoryState();
   const used = await dailyRunsUsed(ctx);
@@ -60,7 +71,7 @@ async function factoryStatus(
   const liveItem = running ? await ctx.store.getWorkItem(running.workItemId) : null;
   const open = await ctx.store.listWorkItems({ states: OPEN_ITEM_STATES, limit: 200 });
   const items: OpenItemRow[] = [];
-  for (const item of open) items.push((await itemRow(ctx, item, showPrivate)).row);
+  for (const item of open) items.push((await itemRow(ctx, item, agentBriefs)).row);
   return {
     kind: 'factory',
     health: await health(ctx),
@@ -80,11 +91,11 @@ async function itemStatus(
   key: string,
   sinceLogId: number | undefined,
   showQuestions: boolean,
-  showPrivate: boolean,
+  agentBriefs: boolean,
 ): Promise<ItemStatus> {
   const item = await ctx.store.getWorkItemByKey(key);
   if (!item) throw new ApiError('not-found', 'no such item', 'unknown-key');
-  const { row, run, brief } = await itemRow(ctx, item, showPrivate);
+  const { row, run, brief } = await itemRow(ctx, item, agentBriefs);
   const steps = await ctx.store.listSteps({ workItemId: item.id });
   const step = steps.reduce<(typeof steps)[number] | null>((a, s) => (a === null || s.seq > a.seq ? s : a), null);
   const events = await ctx.store.listLog({
@@ -155,13 +166,13 @@ async function itemStatus(
 async function itemRow(
   ctx: ServiceContext,
   item: WorkItem,
-  showPrivate: boolean,
+  agentBriefs: boolean,
 ): Promise<{ row: OpenItemRow; run: Run | null; brief: Brief | null }> {
   const run = (await ctx.store.listRuns({ workItemId: item.id, limit: 1 }))[0] ?? null;
   const latest = await ctx.store.getLatestBrief(item.id);
   // v0.4 §3.4 step 3: a redacted brief has no title or view; the item and its log events stay.
   const redacted = latest?.redactedAt ? null : latest;
-  const brief = !showPrivate && item.origin === 'agent' && item.raise?.private ? null : redacted;
+  const brief = mayShowBrief(item, agentBriefs) ? redacted : null;
   const repo = ctx.factory.current()?.apps[item.app]?.repo ?? null;
   return {
     run,

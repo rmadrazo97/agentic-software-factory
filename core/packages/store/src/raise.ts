@@ -34,6 +34,7 @@ import {
   type RaiseRefusal,
   type RaiseSnapshot,
   StoreConflictError,
+  isUndecidedItem,
   TEXT_TTL_DAYS,
   UNDECIDED_ITEM_STATES,
 } from '@asf/api';
@@ -43,6 +44,14 @@ import { isUuid, moveItemIn } from './items.js';
 import { appendLog } from './log.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * `isUndecidedItem` in SQL, for agent rows (review F1): `created`/`triaged`, or `failed` with no
+ * requester (its triage failed before anyone accepted it). `$n` holds `UNDECIDED_ITEM_STATES`.
+ */
+function undecidedSql(n: number): string {
+  return `(state = ANY($${n}::text[]) OR (state = 'failed' AND requester_id IS NULL))`;
+}
 /** A retry after a backstop fired outside the lock (a caller that moved a matched item meanwhile). */
 const ADMIT_ATTEMPTS = 3;
 
@@ -133,7 +142,7 @@ async function readSnapshot(t: Db, i: AdmitRaiseInput): Promise<RaiseSnapshot> {
          WHERE origin = 'agent' AND raised_by = $1 AND private = $2
            AND created_at >= $3 AND created_at < $4)::int AS today,
        (SELECT count(*) FROM work_items
-         WHERE origin = 'agent' AND private = $2 AND state = ANY($5::text[]))::int AS undecided`,
+         WHERE origin = 'agent' AND private = $2 AND ${undecidedSql(5)})::int AS undecided`,
     [i.raisedBy, i.raise.private, dayStart, new Date(dayStart.getTime() + DAY_MS), UNDECIDED_ITEM_STATES],
   );
   return {
@@ -390,7 +399,8 @@ export async function setEvidence(db: Db, itemId: string, state: EvidenceState):
 
 async function closeIn(t: Db, id: string, reason: CloseReason, now: Date, actor: Actor): Promise<void> {
   await moveItemIn(t, id, {
-    from: UNDECIDED_ITEM_STATES,
+    // `failed`: only an unaccepted one gets here (the callers' check; `moveItemIn` refuses others).
+    from: [...UNDECIDED_ITEM_STATES, 'failed'],
     to: 'cancelled',
     reason: reason === 'expired' ? 'expired' : null,
     actor,
@@ -414,11 +424,14 @@ export async function closeRaised(
 ): Promise<{ ok: true } | { ok: false; error: CloseError }> {
   if (!(PERSON_CLOSE_REASONS as readonly string[]).includes(i.reason)) return { ok: false, error: 'bad-reason' };
   return db.atomic(async (t) => {
-    const rows = await t.query('SELECT id, origin, state FROM work_items WHERE key = $1 FOR UPDATE', [i.key]);
+    const rows = await t.query('SELECT id, origin, state, requester_id FROM work_items WHERE key = $1 FOR UPDATE', [
+      i.key,
+    ]);
     const row = rows[0];
     if (!row) return { ok: false, error: 'not-found' };
     if (row.origin !== 'agent') return { ok: false, error: 'not-agent-raised' };
-    if (!(UNDECIDED_ITEM_STATES as readonly string[]).includes(String(row.state))) {
+    const accepted = row.requester_id !== null && row.requester_id !== undefined;
+    if (!isUndecidedItem({ state: row.state as ItemState, accepted })) {
       return { ok: false, error: 'already-decided' };
     }
     await closeIn(t, String(row.id), i.reason, i.now, i.actor);
@@ -431,7 +444,7 @@ export function expireRaised(db: Db, i: { cutoff: Date; now: Date }): Promise<{ 
     // SKIP LOCKED: an item a person is deciding right now is left for tomorrow's tick.
     const rows = await t.query(
       `SELECT id FROM work_items
-       WHERE origin = 'agent' AND NOT private AND state = ANY($1::text[]) AND created_at <= $2
+       WHERE origin = 'agent' AND NOT private AND ${undecidedSql(1)} AND created_at <= $2
        ORDER BY created_at, id FOR UPDATE SKIP LOCKED`,
       [UNDECIDED_ITEM_STATES, i.cutoff],
     );

@@ -6,7 +6,7 @@
 // - each workflow runs on every pull request (no path or branch filter, never
 //   `pull_request_target`), with read-only permissions, actions pinned by full commit SHA, no
 //   checkout credentials kept, no secrets, no `${{ }}` inside a script, and a job whose name is
-//   the status the service reads;
+//   the status the service reads (any other job is one it `needs`: review F2);
 // - the Node scripts import Node built-ins only;
 // - every tool is pinned: npm versions exact and locked, `ratchet.json` naming the same
 //   versions, the Python requirements pinned by version and hash.
@@ -121,11 +121,24 @@ function checkWorkflow(c: Checker, status: string, file: string): void {
   }
   const jobs = isRecord(wf.jobs) ? wf.jobs : {};
   const job = jobs[status];
-  if (Object.keys(jobs).length !== 1 || !isRecord(job) || job.name !== status) {
-    bad(`must have one job, \`${status}\`, named \`${status}\`: the status the service reads`);
+  if (!isRecord(job) || job.name !== status) {
+    bad(`must have a job \`${status}\` named \`${status}\`: the status the service reads`);
   }
-  if (isRecord(job) && 'if' in job) bad('the job has no `if`: it always runs');
-  const steps = isRecord(job) && Array.isArray(job.steps) ? job.steps : [];
+  // v0.5 review F2: a job that runs head code (diff-coverage's tests) is a job of its own, which
+  // the status job `needs`; nothing else may share the workflow, and no other job takes the name.
+  const needs = isRecord(job) ? (typeof job.needs === 'string' ? [job.needs] : job.needs) : undefined;
+  const needed = Array.isArray(needs) ? needs.filter((n): n is string => typeof n === 'string') : [];
+  for (const [id, other] of Object.entries(jobs)) {
+    if (id === status) continue;
+    if (!needed.includes(id)) bad(`job \`${id}\` must be one the \`${status}\` job needs`);
+    if (isRecord(other) && (other.name === status || other.name === undefined)) {
+      bad(`job \`${id}\` needs a name other than \`${status}\``);
+    }
+  }
+  for (const [id, j] of Object.entries(jobs)) {
+    if (isRecord(j) && 'if' in j) bad(`job \`${id}\` has an \`if\`: the workflow always runs and reports`);
+  }
+  const steps = Object.values(jobs).flatMap((j) => (isRecord(j) && Array.isArray(j.steps) ? j.steps : []));
   for (const step of steps) {
     if (!isRecord(step)) continue;
     if (typeof step.uses === 'string') {

@@ -275,6 +275,52 @@ export function raiseStoreContract(name: string, make: () => Promise<RaiseStoreC
       });
     });
 
+    describe('review F1: an unaccepted item whose triage failed stays undecided', () => {
+      const failedItem = async (key: string, caps?: RaiseCaps) => {
+        const a = await raiseOnce(env.store, { runId: await run(), key, ...(caps ? { caps } : {}) });
+        const itemKey = 'key' in a ? a.key : '';
+        await env.moveItem(itemKey, 'failed'); // as triage does: created -> failed, nobody accepted it
+        return itemKey;
+      };
+
+      it('counts toward the open cap, and close frees the slot and blocks the key', async () => {
+        const caps = { perDay: 10, open: 1 };
+        const a = await failedItem('k', caps);
+        expect(refusedWith(await raiseOnce(env.store, { runId: await run(), key: 'other', caps }))).toBe('cap-open');
+        const actor = 'owner:1@cli' as const;
+        expect(await env.store.closeRaised({ key: a, reason: 'wrong', now: T0, actor })).toEqual({ ok: true });
+        expect(refusedWith(await raiseOnce(env.store, { runId: await run(), key: 'k', caps }))).toBe('key-blocked');
+        expect(admitted(await raiseOnce(env.store, { runId: await run(), key: 'other', caps }))).toBe(true);
+        const closed = (await env.store.raisedItems()).find((i) => i.key === a);
+        expect(closed?.state).toBe('cancelled');
+        expect(closed?.closeReason).toBe('wrong');
+      });
+
+      it('expires after 14 days and then releases its key', async () => {
+        const a = await failedItem('k');
+        const now = new Date(T0.getTime() + 15 * DAY_MS);
+        expect(await env.store.expireRaised({ cutoff: expiryCutoff(now), now })).toEqual({ expired: 1 });
+        expect((await env.store.raisedItems()).find((i) => i.key === a)?.closeReason).toBe('expired');
+        const b = await raiseOnce(env.store, { runId: await run(), key: 'k', now });
+        expect('admitted' in b && b.admitted).toBe('new');
+      });
+
+      it('an accepted item whose run failed is decided: no close, no expiry, no cap slot', async () => {
+        const caps = { perDay: 10, open: 1 };
+        const a = await raiseOnce(env.store, { runId: await run(), key: 'k', caps });
+        const key = 'key' in a ? a.key : '';
+        await env.moveItem(key, 'failed', { accepted: true });
+        const actor = 'owner:1@cli' as const;
+        expect(await env.store.closeRaised({ key, reason: 'wrong', now: T0, actor })).toEqual({
+          ok: false,
+          error: 'already-decided',
+        });
+        const now = new Date(T0.getTime() + 15 * DAY_MS);
+        expect(await env.store.expireRaised({ cutoff: expiryCutoff(now), now })).toEqual({ expired: 0 });
+        expect(admitted(await raiseOnce(env.store, { runId: await run(), key: 'other', caps, now }))).toBe(true);
+      });
+    });
+
     describe('evidence', () => {
       it('is set once; a second set is a conflict', async () => {
         const a = await raiseOnce(env.store, {

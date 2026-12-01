@@ -49,5 +49,6 @@ export {
   type RaiseSink,
   type RaiseSnapshot,
   type RaiseStore,
+  isUndecidedItem,
   UNDECIDED_ITEM_STATES,
 } from '@asf/api';

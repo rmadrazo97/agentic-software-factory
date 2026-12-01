@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import {
   type Files,
   installedTemplates,
@@ -272,6 +273,104 @@ describe('the workflow reads the rule and its tool from the merge base', () => {
         readFileSync(templatePath('diff-coverage', f), 'utf8'),
       );
     }
+  });
+});
+
+describe('review F2: the status job runs no head code', () => {
+  type Step = { name?: string; uses?: string; run?: string; with?: Record<string, unknown> };
+  type Job = { name?: string; needs?: string | string[]; steps: Step[] };
+  const wf = parse(readFileSync(templatePath('diff-coverage', 'workflow.yml'), 'utf8')) as {
+    jobs: Record<string, Job>;
+  };
+  const judge = wf.jobs['diff-coverage'] as Job;
+  const tests = wf.jobs.tests as Job;
+  const action = (s: Step) => s.uses?.split('@')[0];
+
+  it('two jobs: the head’s tests, and the judge that needs them', () => {
+    expect(Object.keys(wf.jobs).sort()).toEqual(['diff-coverage', 'tests']);
+    expect(judge.name).toBe('diff-coverage');
+    expect(tests.name).not.toBe('diff-coverage');
+    expect([judge.needs].flat()).toEqual(['tests']);
+  });
+
+  it('the judge: a checkout read by git, programs from the merge base or the runner, the coverage file as data', () => {
+    expect(judge.steps.map((s) => action(s) ?? s.name)).toEqual([
+      'actions/checkout',
+      'actions/setup-node',
+      'Read the rule and its tool from the merge base',
+      'Install diff-cover (pinned by hash, never from the app\'s manifest)',
+      'actions/download-artifact',
+      'Apply the rule',
+    ]);
+    const scripts = judge.steps.map((s) => s.run ?? '').join('\n');
+    for (const headCode of ['npm', 'npx', 'yarn', 'pnpm', 'make', './', 'GITHUB_WORKSPACE/']) {
+      expect(scripts, headCode).not.toContain(headCode);
+    }
+    expect(scripts).toContain('--coverage "$dir/report/coverage"');
+  });
+
+  it('the tests job runs the head and hands over the coverage file only', () => {
+    expect(tests.steps.map((s) => action(s) ?? s.name)).toEqual([
+      'actions/checkout',
+      'actions/setup-node',
+      'Name the coverage file from the merge base',
+      "Install the app's dependencies",
+      'Run the tests with coverage',
+      'Hand over the coverage file (data only)',
+      'actions/upload-artifact',
+    ]);
+    const up = tests.steps.at(-1)?.with ?? {};
+    const down = judge.steps.find((s) => action(s) === 'actions/download-artifact')?.with ?? {};
+    expect(up.name).toBe(down.name);
+    expect(up.path).toBe('${{ runner.temp }}/diff-coverage-handover/coverage');
+    expect(up['if-no-files-found']).toBe('error');
+  });
+
+  it('end to end on a fixture: a head that plants venv.py and a rule of its own is judged by the merge base', () => {
+    // The merge base: the installed rule and config, and (for this test) no tool to download.
+    repo.commit({ '.github/diff-coverage/requirements.txt': '' });
+    const base = repo.git('rev-parse', 'HEAD');
+    repo.branch('pr');
+    const planted = join(work, 'planted');
+    const head = repo.commit({
+      'venv.py': `open(${JSON.stringify(planted)}, "w").write("x")\n`,
+      '.github/diff-coverage/rule.mjs': 'process.exit(0);\n',
+      'src/new.js': 'export const n = 1;\n',
+    });
+    const temp = join(work, 'runner');
+    const env = { BASE_SHA: base, HEAD_SHA: head, RUNNER_TEMP: temp, PIP_DISABLE_PIP_VERSION_CHECK: '1' };
+    const step = (name: string) => {
+      const r = runBash(workflowStep('diff-coverage', name), repo.dir, env);
+      expect(r.code, `${name}: ${r.stderr}`).toBe(0);
+    };
+    step('Read the rule and its tool from the merge base');
+    step("Install diff-cover (pinned by hash, never from the app's manifest)");
+    expect(existsSync(planted)).toBe(false); // `python3 -m venv` in the checkout would have run it
+    // The pinned tool stands in as the fake; the artifact lands where download-artifact puts it.
+    const fake = fakeDiffCover(work, { report: report({ 'src/new.js': { violation_lines: [1], covered_lines: [] } }) });
+    writeExecutable(join(temp, 'diff-coverage', 'venv', 'bin', 'diff-cover'), readFileSync(fake, 'utf8'));
+    const cov = join(temp, 'diff-coverage', 'report', 'coverage');
+    mkdirSync(dirname(cov), { recursive: true });
+    writeFileSync(cov, lcov('src/a.js', 'src/new.js'));
+    const r = runBash(workflowStep('diff-coverage', 'Apply the rule'), repo.dir, { ...env, GITHUB_WORKSPACE: repo.dir });
+    red(r, 'untested · `src/new.js`');
+    expect(existsSync(join(repo.dir, 'coverage'))).toBe(false); // nothing was written into the checkout
+  });
+});
+
+describe('the rule takes the coverage file from outside the repo (--coverage, review F2)', () => {
+  it('reads that file; a missing one is red', () => {
+    repo.branch('pr');
+    repo.commit({ 'src/new.js': 'export const n = 1;\n' });
+    const cov = join(work, 'handover', 'coverage');
+    mkdirSync(dirname(cov), { recursive: true });
+    writeFileSync(cov, lcov('src/a.js'));
+    const dc = fakeDiffCover(work, { report: report({}) });
+    const args = ['--repo', repo.dir, '--base', 'main', '--head', 'pr', '--config', CONFIG, '--diff-cover', dc];
+    red(runNode(RULE, [...args, '--coverage', cov], work), 'not-in-report · `src/new.js`');
+    writeFileSync(cov, lcov('src/a.js', 'src/new.js'));
+    green(runNode(RULE, [...args, '--coverage', cov], work));
+    red(runNode(RULE, [...args, '--coverage', join(work, 'none')], work), 'no-coverage-file');
   });
 });
 

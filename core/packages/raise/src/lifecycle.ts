@@ -1,6 +1,7 @@
 // Item states of agent-raised items (plan-v0.5 §3.3; inv-38): no new state. Undecided is
-// `created` or `triaged`; open is every state but `merged` and `cancelled`; closed is `cancelled`
-// with a reason. `close` and the daily expiry move undecided items only.
+// `created` or `triaged`, or `failed` before anyone accepted it (its triage failed; review F1);
+// open is every state but `merged` and `cancelled`; closed is `cancelled` with a reason. `close`
+// and the daily expiry move undecided items only.
 import type { ItemState } from '@asf/api';
 import { DAY_MS } from './admission.js';
 import {
@@ -8,10 +9,12 @@ import {
   NOT_OPEN_ITEM_STATES,
   PERSON_CLOSE_REASONS,
   type PersonCloseReason,
+  isUndecidedItem,
   RAISED_EXPIRY_DAYS,
   UNDECIDED_ITEM_STATES,
 } from './proposed-contract.js';
 
+/** The states in which any agent item is undecided; `isUndecidedItem` adds an unaccepted `failed` one. */
 export function isUndecided(state: ItemState): boolean {
   return (UNDECIDED_ITEM_STATES as readonly string[]).includes(state);
 }
@@ -27,13 +30,13 @@ export type CloseError = 'not-found' | 'not-agent-raised' | 'already-decided' | 
  * person may give (`expired` is the tick's alone). The store runs this under the item's row lock.
  */
 export function closeCheck(
-  item: { origin: ItemOrigin; state: ItemState } | null,
+  item: { origin: ItemOrigin; state: ItemState; accepted: boolean } | null,
   reason: string,
 ): { ok: true; reason: PersonCloseReason } | { ok: false; error: CloseError } {
   if (!(PERSON_CLOSE_REASONS as readonly string[]).includes(reason)) return { ok: false, error: 'bad-reason' };
   if (item === null) return { ok: false, error: 'not-found' };
   if (item.origin !== 'agent') return { ok: false, error: 'not-agent-raised' };
-  if (!isUndecided(item.state)) return { ok: false, error: 'already-decided' };
+  if (!isUndecidedItem(item)) return { ok: false, error: 'already-decided' };
   return { ok: true, reason: reason as PersonCloseReason };
 }
 
@@ -44,13 +47,13 @@ export function expiryCutoff(now: Date): Date {
 
 /** The daily tick closes an item as `expired` only when it is agent-raised, undecided, public and old. */
 export function expiryDue(
-  item: { origin: ItemOrigin; state: ItemState; private: boolean; createdAt: Date },
+  item: { origin: ItemOrigin; state: ItemState; accepted: boolean; private: boolean; createdAt: Date },
   now: Date,
 ): boolean {
   return (
     item.origin === 'agent' &&
     !item.private &&
-    isUndecided(item.state) &&
+    isUndecidedItem(item) &&
     item.createdAt.getTime() <= expiryCutoff(now).getTime()
   );
 }

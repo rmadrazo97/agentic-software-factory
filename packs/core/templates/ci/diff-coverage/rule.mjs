@@ -2,6 +2,11 @@
 // short design DC-1. Copy it to `.github/diff-coverage/rule.mjs`. Node 22, Node built-ins only.
 //
 //   node rule.mjs --repo <dir> --base <sha> --head <sha> --config <config.json> --diff-cover <bin>
+//                 [--coverage <file>]
+//
+// `--coverage` names the coverage file when it is not at the config's path in the repo: the
+// workflow's test job (head code) hands it over as an artifact, and this rule runs in a job of its
+// own that runs no head code (v0.5 review F2).
 //
 // Red when a changed code file
 //   - has measurable changed lines and none of them was executed (`untested`),
@@ -205,7 +210,7 @@ export function evaluate(o) {
   if (checkedOut === null || checkedOut.trim() !== head) {
     return { verdict: 'red', files: code, failures: [...failures, { code: 'head-not-checked-out', detail: head }] };
   }
-  const coverageFile = join(o.repo, config.coverage);
+  const coverageFile = o.coverageFile ?? join(o.repo, config.coverage);
   if (!existsSync(coverageFile)) {
     return {
       verdict: 'red',
@@ -228,7 +233,7 @@ export function evaluate(o) {
     const dc = run(
       o.diffCover,
       [
-        config.coverage,
+        o.coverageFile ?? config.coverage,
         '--compare-branch',
         mb,
         '--format',
@@ -281,12 +286,13 @@ export function main(argv, io) {
         head: { type: 'string' },
         config: { type: 'string' },
         'diff-cover': { type: 'string' },
+        coverage: { type: 'string' },
       },
       strict: true,
       allowPositionals: false,
     }));
   } catch {
-    io.stderr('usage: rule --base <sha> --head <sha> --config <file> --diff-cover <bin> [--repo <dir>]\n');
+    io.stderr('usage: rule --base <sha> --head <sha> --config <file> --diff-cover <bin> [--repo <dir>] [--coverage <file>]\n');
     return 2;
   }
   if (!values.base || !values.head || !values.config || !values['diff-cover']) {
@@ -305,6 +311,7 @@ export function main(argv, io) {
     head: values.head,
     configText,
     diffCover: values['diff-cover'],
+    ...(values.coverage ? { coverageFile: resolve(values.coverage) } : {}),
   });
   const text = renderSummary(r);
   io.stdout(`${text}\n`);

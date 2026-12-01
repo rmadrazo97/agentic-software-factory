@@ -155,6 +155,24 @@ describe('pack lint refuses in the templates', () => {
       rule: 'template-workflow',
     },
     {
+      name: 'review F2: a job the status job does not need (head code beside the judge)',
+      file: `${DC}/workflow.yml`,
+      change: (t) => t.replace('    needs: tests\n', ''),
+      rule: 'template-workflow',
+    },
+    {
+      name: 'review F2: a second job that reports the status',
+      file: `${DC}/workflow.yml`,
+      change: (t) => t.replace('    name: diff-coverage-tests\n', '    name: diff-coverage\n'),
+      rule: 'template-workflow',
+    },
+    {
+      name: 'review F2: the test job skipped by a condition',
+      file: `${DC}/workflow.yml`,
+      change: (t) => t.replace('    name: diff-coverage-tests\n', "    name: diff-coverage-tests\n    if: github.actor == 'x'\n"),
+      rule: 'template-workflow',
+    },
+    {
       name: 'a script that imports a package',
       file: `${DC}/rule.mjs`,
       change: (t) =>

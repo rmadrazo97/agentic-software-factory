@@ -4,7 +4,7 @@
 // loop turn, so a store that skipped the lock would race exactly as Postgres would.
 import { type Actor, type ItemState, StoreConflictError } from '@asf/api';
 import { DAY_MS, utcDayStart } from '../admission.js';
-import { type CloseError, closeCheck, isOpen, isUndecided } from '../lifecycle.js';
+import { type CloseError, closeCheck, isOpen } from '../lifecycle.js';
 import {
   type AdmitRaiseInput,
   type AdmitRaiseResult,
@@ -13,6 +13,7 @@ import {
   type Evidence,
   type EvidenceState,
   type ItemOrigin,
+  isUndecidedItem,
   type PendingEvidence,
   type PersonCloseReason,
   type RaisedItemView,
@@ -112,7 +113,7 @@ export class MemoryRaiseStore implements RaiseStore {
           x.createdAt.getTime() >= dayStart &&
           x.createdAt.getTime() < dayStart + DAY_MS,
       ).length,
-      undecided: all.filter((x) => x.private === i.raise.private && isUndecided(x.state)).length,
+      undecided: all.filter((x) => x.private === i.raise.private && isUndecidedItem(x)).length,
     };
   }
 
@@ -244,7 +245,7 @@ export class MemoryRaiseStore implements RaiseStore {
     return this.withLock(async () => {
       let expired = 0;
       for (const x of this.items.values()) {
-        const due = x.origin === 'agent' && !x.private && isUndecided(x.state);
+        const due = x.origin === 'agent' && !x.private && isUndecidedItem(x);
         if (!due || x.createdAt.getTime() > i.cutoff.getTime()) continue;
         x.state = 'cancelled';
         x.closeReason = 'expired';

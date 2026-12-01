@@ -66,6 +66,21 @@ describe('needsYouRaised', () => {
     expect(v).toEqual({ rows: [], checkedTotal: 0, unverified: 0, pending: 0, private: 0 });
   });
 
+  it('review F1: an unaccepted item whose triage failed is counted (no raised row: needsYou shows it as failed-triage)', () => {
+    const v = needsYouRaised([
+      item({ state: 'failed', evidence: 'checked' }),
+      item({ state: 'failed', evidence: 'unverified' }),
+      item({ state: 'failed', private: true }),
+      item({ state: 'failed', accepted: true }),
+    ]);
+    expect(v).toEqual({ rows: [], checkedTotal: 0, unverified: 1, pending: 0, private: 1 });
+    const [d] = raisedDigest([item({ state: 'failed' }), item({ state: 'failed', accepted: true })], {
+      from: new Date(0),
+      to: new Date(0),
+    });
+    expect(d?.undecided).toBe(1);
+  });
+
   it('a row holds codes, names and counts only, with a stable id', () => {
     const [row] = needsYouRaised([item({ key: 'ASF-7', occurrences: 3 })]).rows;
     expect(row).toEqual({

@@ -278,8 +278,9 @@ function needsYouRow(r: NeedsYouRow): string {
     case 'failed-run':
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  failed (${r.reason})${r.branch ? `  branch ${line(r.branch)}` : ''}${r.prUrl ? `  ${line(r.prUrl)}` : ''}${controlPr(r.controlPr)}  factory retry ${r.key}`;
     case 'failed-triage':
-      // No brief exists, so there is nothing to retry: the owner sends the request again.
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  triage failed (${r.reason})  factory status ${r.key}; request again to retry`;
+      // No brief exists, so there is nothing to retry: the owner sends the request again. An
+      // agent-raised one is closed instead (v0.5 review F1); the row does not say which it is.
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  triage failed (${r.reason})  factory status ${r.key}; request again to retry, or (agent-raised) factory close ${r.key} --reason <reason>`;
     case 'session-pr': {
       const shared = r.sharedFiles.map((f) => `${line(f.path)} (#${f.prNumbers.join(', #')})`).join(', ');
       const states = r.states.map((st) => sessionState(st, r.slot)).join(', ') || 'open';

@@ -6,7 +6,7 @@
 // private. `unverified` items are one count with no slot ("counted, never pushed"); private items
 // are one count; items still waiting for their check are one count too.
 
-import { isUndecided } from './lifecycle.js';
+import { isUndecidedItem } from './proposed-contract.js';
 import type {
   AdmitRaiseResult,
   PreparedRaise,
@@ -45,10 +45,12 @@ export interface RaisedNeedsYou {
 
 export function needsYouRaised(items: readonly RaisedItemView[], max: number = NEEDS_YOU_RAISED_MAX): RaisedNeedsYou {
   const limit = Math.max(0, Math.min(max, NEEDS_YOU_RAISED_MAX));
-  const undecided = items.filter((i) => isUndecided(i.state));
+  // Review F1: an unaccepted item whose triage failed is undecided, so it is counted; it has no
+  // brief to accept, so a checked public one is the `failed-triage` row of `needsYou`, not a `raised` row.
+  const undecided = items.filter(isUndecidedItem);
   const pub = undecided.filter((i) => !i.private);
   const checked = pub
-    .filter((i) => i.evidence === 'checked')
+    .filter((i) => i.evidence === 'checked' && i.state !== 'failed')
     .sort(
       (a, b) =>
         b.occurrences - a.occurrences ||
@@ -113,7 +115,7 @@ export function raisedDigest(items: readonly RaisedItemView[], window: { from: D
       if (i.private) r.private += 1;
       if (i.accepted) r.accepted += 1;
     }
-    if (isUndecided(i.state)) r.undecided += 1;
+    if (isUndecidedItem(i)) r.undecided += 1;
     if (i.closeReason && inWindow(i.closedAt)) {
       if (i.closeReason === 'expired') r.expired += 1;
       else r.closed[i.closeReason] += 1;

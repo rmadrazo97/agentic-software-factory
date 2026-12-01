@@ -72,14 +72,17 @@ export function raisedView(item: WorkItem): RaisedItemView | null {
 
 /**
  * The `raised` rows and counts of `needsYou` (§5 `actions.ts`): undecided agent items of `app`
- * (all apps when absent), read with the item list. At most `NEEDS_YOU_RAISED_MAX` rows, most
- * occurrences first; unverified, pending and private items are counts only.
+ * (all apps when absent; an unaccepted `failed` one included, review F1), read with the item list.
+ * At most `NEEDS_YOU_RAISED_MAX` rows, most occurrences first; unverified, pending and private
+ * items are counts only.
  */
 export async function raisedNeedsYou(
   ctx: Pick<ServiceContext, 'store'>,
   app: string | undefined,
 ): Promise<RaisedNeedsYou> {
-  const items = await ctx.store.listWorkItems({ states: UNDECIDED_ITEM_STATES, ...(app ? { app } : {}), limit: 1000 });
+  // Review F1: `failed` too; `needsYouRaised` counts an unaccepted one (its triage failed) as undecided.
+  const states = [...UNDECIDED_ITEM_STATES, 'failed' as const];
+  const items = await ctx.store.listWorkItems({ states, ...(app ? { app } : {}), limit: 1000 });
   const views: RaisedItemView[] = [];
   for (const item of items) {
     const v = raisedView(item);

@@ -111,8 +111,22 @@ export const COMMAND_CHECK_TIMEOUT_MS = 5 * 60 * 1000;
 /** "Needs you" shows at most this many raised rows (agent requests, "Routing" 2). */
 export const NEEDS_YOU_RAISED_MAX = 3;
 
-/** *Undecided*: an agent item no person has accepted or closed (3.3). */
+/**
+ * *Undecided*: an agent item no person has accepted or closed (3.3). An agent item in one of these
+ * states is unaccepted by construction. See `isUndecidedItem` for the one more case (review F1).
+ */
 export const UNDECIDED_ITEM_STATES = ['created', 'triaged'] as const satisfies readonly ItemState[];
+
+/**
+ * v0.5 review F1: an agent item whose triage failed is `failed` with no requester (nobody
+ * accepted it; `retry` refuses it). It is still *undecided*: it counts toward `maxOpenRaised`,
+ * the daily tick expires it, the owner can `close` it, and its private and unverified counts show.
+ * Otherwise a raise written to make triage fail would leave every cap and every control while
+ * holding its dedupe key. A failed item a person accepted (its run failed) is decided.
+ */
+export function isUndecidedItem(i: { state: ItemState; accepted: boolean }): boolean {
+  return (UNDECIDED_ITEM_STATES as readonly string[]).includes(i.state) || (i.state === 'failed' && !i.accepted);
+}
 /** *Open* is every state but these; a `failed` item can be retried, so it stays open (3.3, §13 call 9). */
 export const NOT_OPEN_ITEM_STATES = ['merged', 'cancelled'] as const satisfies readonly ItemState[];
 
