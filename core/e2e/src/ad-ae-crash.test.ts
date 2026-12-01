@@ -88,16 +88,13 @@ describe.skipIf(!hasDatabase)('(ad), (ae) crash recovery', () => {
     expect((await w.item(key)).run).toMatchObject({ id: runId, state: 'failed' });
 
     // A branch moved by hand: a later crash finds a head the run did not push and fails at once.
-    w.script('hang');
-    await w.svc.stop();
-    const second = await w.accepted('Add a --yaml flag too');
-    await w.svc.stop();
-    const d = await doomedService(w);
-    // The first (plain) build hangs before any push: give the run a pushed head first.
     w.script('edit');
-    await d.svc.tick();
+    const second = await w.accepted('Add a --yaml flag too');
+    await svc.tick();
     const waiting = await w.item(second.key);
     expect(waiting.run).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+    await w.svc.stop();
+    const d = await doomedService(w);
     // CI red: a fix step starts and hangs; the crash comes while it runs.
     w.script('hang');
     await w.ci(second.key, 'failure');
