@@ -22,6 +22,7 @@ import {
   type Run,
   type Store,
   type WorkItem,
+  unbuiltSpecParts,
 } from '@asf/api';
 import { corePack } from '@asf/pack-core';
 import { readTar, type TarEntry, tarFromEntries } from '@asf/seams';
@@ -42,7 +43,7 @@ import type {
   ServiceContext,
   ServiceLogger,
 } from '../../context.js';
-import { type Handover, type HandoverStart, NotWired } from '../../context.js';
+import { type Handover, type HandoverStart, NotWired, notWiredFullLineParts } from '../../context.js';
 import { basicHealth, createRunModule, type RunModule, type RunModuleOptions } from '../index.js';
 
 const baseUrl = process.env.DATABASE_URL;
@@ -363,6 +364,7 @@ export async function makeWorld(
     spec: {
       load: () => ({ ok: false, problems: [] }),
       checkModelMap: () => [],
+      ...unbuiltSpecParts(),
     },
     pack: corePack,
     clock,
@@ -382,6 +384,8 @@ export async function makeWorld(
     handover,
     sessionLane: { snapshot: () => Promise.reject(new NotWired('sessionLane')) },
     reviewer: { reviewHead: () => Promise.reject(new NotWired('reviewer')) },
+    // V3-0 placeholder (wave A): V3-10 replaces it with what the run module uses (`parked`, …).
+    ...notWiredFullLineParts(),
   };
   const http = new RecordingHttp();
   run.module.register(ctx, http);

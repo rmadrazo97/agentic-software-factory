@@ -7,6 +7,7 @@ import {
   type RunLogEntry,
   type SpecApi,
   VERIFY_STATUS_CONTEXT,
+  unbuiltSpecParts,
 } from '@asf/api';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { StartRefused } from '../context.js';
@@ -414,6 +415,7 @@ d('review poller', () => {
           return atBase;
         },
         checkModelMap: () => [],
+        ...unbuiltSpecParts(),
       },
     });
     const { run, pr } = await waitingRun(h);

@@ -173,6 +173,7 @@ export async function setup(i: {
     route: 'brief',
     requestTextId: null,
     reason: null,
+    parentId: null,
     createdAt: now,
     updatedAt: now,
   };
@@ -225,6 +226,10 @@ export async function setup(i: {
     claimedBy: null,
     claimedAt: null,
     expiresAt: null,
+    attempts: 0,
+    questionTextId: null,
+    answerTextId: null,
+    controlPrNumber: null,
     createdAt: now,
   });
   let seq = 0;

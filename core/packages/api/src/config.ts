@@ -236,3 +236,33 @@ export const ConfigViewSchema = z
 export type ConfigView = z.infer<typeof ConfigViewSchema>;
 
 export const TierSchema = z.enum(TIERS);
+
+/** A wave-A placeholder (V3-0) for a `SpecApi` method that is not built yet. */
+export class SpecNotBuilt extends Error {
+  override readonly name = 'SpecNotBuilt';
+  constructor(readonly method: 'readLock' | 'treeHash' | 'combine' | 'renderOnboarding') {
+    super(`spec: ${method} is not built yet`);
+  }
+}
+
+/**
+ * The four v0.3 `SpecApi` methods as placeholders that throw `SpecNotBuilt`, so a caller fails
+ * closed (no lock read means no pack and no run). For `@asf/spec` until V3-2 builds them, and for
+ * test doubles of `SpecApi` that never reach them.
+ */
+export function unbuiltSpecParts(): Pick<SpecApi, 'readLock' | 'treeHash' | 'combine' | 'renderOnboarding'> {
+  return {
+    readLock: () => {
+      throw new SpecNotBuilt('readLock');
+    },
+    treeHash: () => {
+      throw new SpecNotBuilt('treeHash');
+    },
+    combine: () => {
+      throw new SpecNotBuilt('combine');
+    },
+    renderOnboarding: () => {
+      throw new SpecNotBuilt('renderOnboarding');
+    },
+  };
+}

@@ -1,4 +1,5 @@
 import type { StoreQueries } from '@asf/api';
+import { StoreNotBuilt } from './errors.js';
 import * as briefs from './briefs.js';
 import type { Db } from './db.js';
 import * as items from './items.js';
@@ -61,6 +62,15 @@ export function bindQueries(db: Db): StoreQueries {
     setPaused: (i) => state.setPaused(db, i),
     setApplied: (i) => state.setApplied(db, i),
     setLastFailed: (i) => state.setLastFailed(db, i),
+
+    // V3-0 placeholders (wave A): V3-1 builds these six (plan-v0.3 §5 `store.ts`). Each rejects,
+    // writing nothing, so a caller fails closed.
+    parkRun: () => Promise.reject(new StoreNotBuilt('parkRun')),
+    answerRun: () => Promise.reject(new StoreNotBuilt('answerRun')),
+    resumeWithBrief: () => Promise.reject(new StoreNotBuilt('resumeWithBrief')),
+    requeueRun: () => Promise.reject(new StoreNotBuilt('requeueRun')),
+    createOnboardItem: () => Promise.reject(new StoreNotBuilt('createOnboardItem')),
+    createChildItems: () => Promise.reject(new StoreNotBuilt('createChildItems')),
 
     getAppCheck: (app, name, tree) => state.getAppCheck(db, app, name, tree),
     putAppCheck: (c) => state.putAppCheck(db, c),

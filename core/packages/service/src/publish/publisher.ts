@@ -2,7 +2,7 @@
 // the step's worktree. The service, never the sandbox, builds the commit, pushes and opens the
 // pull request through the forge seam. Writes `head_sha`, `pr_number`, the step's `commit_sha`
 // and the `publish.*` log rows itself; run and item state moves stay with the caller (WP-12).
-import { type DraftBrief, isFactoryBranch, type Mask, type PublishCheck, type Repo, type StoreQueries } from '@asf/api';
+import { type BriefBody, isFactoryBranch, type Mask, type PublishCheck, type Repo, type StoreQueries } from '@asf/api';
 import { type Forge, ForgeError } from '@asf/seams';
 import type { AppliedConfig, PublishExtras, Publisher, PublishResult, ServiceLogger } from '../context.js';
 import { checkoutTar } from './checkout.js';
@@ -145,7 +145,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           return { kind: 'unchanged' };
         }
 
-        const brief: DraftBrief | null = (await deps.store.getBrief(run.briefId))?.body ?? null;
+        const brief: BriefBody | null = (await deps.store.getBrief(run.briefId))?.body ?? null;
         const changed = exp.changedPaths.length;
         const message = commitMessage({
           key: item.key,

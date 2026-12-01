@@ -2,7 +2,7 @@
 // from a person or a model is masked; the commit subject is one line; trailers carry only the
 // key and the run ID (no agent text). In the PR body, brief and agent text sit inside code
 // fences, so they cannot render as links, images or @-mentions.
-import { type DraftBrief, type Mask, type StepKind, type StepReport, TRAILER_REFS, TRAILER_RUN } from '@asf/api';
+import { type BriefBody, type Mask, type StepKind, type StepReport, TRAILER_REFS, TRAILER_RUN } from '@asf/api';
 
 export const SUBJECT_MAX = 72;
 export const PR_TITLE_MAX = 120;
@@ -55,7 +55,7 @@ export function prBody(i: {
   key: string;
   runId: string;
   kind: StepKind;
-  brief: DraftBrief | null;
+  brief: BriefBody | null;
   report: StepReport | null;
   changed: number;
   mask: Mask;

@@ -111,7 +111,7 @@ export interface StoreQueries {
    */
   insertDraftBrief(i: {
     workItemId: string;
-    body: BriefBody;
+    body: DraftBrief;
     sha256: string;
     expiresAt: Date;
     actor: Actor;

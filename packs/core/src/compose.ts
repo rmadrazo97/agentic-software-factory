@@ -27,12 +27,26 @@ export function composeCorePack(sources: PackSources): CorePack {
     skills: {
       triage: Object.freeze({ name: 'core:triage', body: `${sources.skills.triage}\n` }),
       verify: Object.freeze({ name: 'core:verify', body: `${sources.skills.verify}\n` }),
+      // V3-0 placeholders (wave A): V3-4 adds `skills/interview`, `skills/spec`, `skills/onboard`.
+      interview: Object.freeze({ name: 'core:interview', body: '' }),
+      spec: Object.freeze({ name: 'core:spec', body: '' }),
+      onboard: Object.freeze({ name: 'core:onboard', body: '' }),
     },
     kitText: Object.freeze(kitText),
-    stdin: Object.freeze({ build: sources.stdin.build, fix: sources.stdin.fix, verify: sources.stdin.verify }),
+    stdin: Object.freeze({
+      build: sources.stdin.build,
+      fix: sources.stdin.fix,
+      verify: sources.stdin.verify,
+      // V3-0 placeholders (wave A): V3-4 adds the `spec` and `onboard` sentences to `kit/stdin.yaml`.
+      spec: sources.stdin.build,
+      onboard: sources.stdin.build,
+    }),
     // The request runs to the end of the input, so no text inside it can close a delimiter early.
     triageStdin: (maskedRequest: string): string => triagePrefix + maskedRequest,
     sessionKitText: compose(sources, SESSION_COMPOSITION),
+    // V3-0 placeholders (wave A): V3-4 ships the onboard scripts; a local folder has no lock.
+    onboardScripts: Object.freeze([]),
+    source: null,
   };
   return Object.freeze(pack);
 }

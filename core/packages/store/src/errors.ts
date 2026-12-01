@@ -16,6 +16,14 @@ export class StoreInputError extends Error {
   }
 }
 
+/** A wave-A placeholder (V3-0) for a v0.3 query V3-1 has not built yet. Nothing was written. */
+export class StoreNotBuilt extends Error {
+  override readonly name = 'StoreNotBuilt';
+  constructor(readonly query: string) {
+    super(`store: ${query} is not built yet`);
+  }
+}
+
 interface PgErrorLike {
   code?: unknown;
   constraint?: unknown;

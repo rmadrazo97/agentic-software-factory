@@ -36,6 +36,9 @@ const TIER_REASON_TEXT: Record<TierReason, string> = {
   'area-cap': 'an area caps these paths at full review',
   'diff-truncated': 'the diff was too long to review whole',
   'data-unavailable': 'some data could not be read',
+  // v0.3 (V3-0 wave-A text; V3-12 owns the tiers): both always get full review.
+  program: 'a Program run publishes specs only: always full review',
+  onboarding: 'an onboarding pull request: always full review, merged by a person',
 };
 
 /** One line of untrusted text: masked, no line breaks, no HTML, no mentions, no table breaks. */

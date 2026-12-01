@@ -1,7 +1,6 @@
 // The `status` action (plan §10): factory health and open items, or one item with its brief,
 // run, step, elapsed time and log events. Codes, IDs, counts and masked titles only.
 import {
-  ACCEPTABLE_ROUTES,
   type ActionInput,
   type ActionOutput,
   ApiError,
@@ -15,6 +14,7 @@ import {
   type RunLogEntryWire,
   type RunStartFrom,
   type WorkItem,
+  isAcceptableRoute,
 } from '@asf/api';
 import type { ServiceContext } from '../context.js';
 import { dailyRunsUsed } from './checks.js';
@@ -157,7 +157,7 @@ function briefView(b: Brief): BriefView {
     version: b.version,
     status: b.status,
     sha256: b.sha256,
-    acceptable: ACCEPTABLE_ROUTES.includes(b.body.route),
+    acceptable: isAcceptableRoute(b.body.route),
     expiresAt: b.expiresAt.toISOString(),
   };
 }

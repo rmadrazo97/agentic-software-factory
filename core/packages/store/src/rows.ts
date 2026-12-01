@@ -4,7 +4,7 @@ import type {
   Actor,
   AppCheck,
   Brief,
-  DraftBrief,
+  BriefBody,
   FactoryState,
   Repo,
   Run,
@@ -54,7 +54,7 @@ function strOrNull(v: unknown): string | null {
 // ---- records ----
 
 export const ITEM_COLUMNS =
-  'id, key, app, requester_id, requester_login, state, route, request_text_id, reason, created_at, updated_at';
+  'id, key, app, requester_id, requester_login, state, route, request_text_id, reason, parent_id, created_at, updated_at';
 
 export function toWorkItem(r: Row): WorkItem {
   return {
@@ -68,6 +68,8 @@ export function toWorkItem(r: Row): WorkItem {
     // Null once the text row has expired (ON DELETE SET NULL).
     requestTextId: strOrNull(r.request_text_id),
     reason: (r.reason ?? null) as WorkItem['reason'],
+    // v0.3 (migration 20261202000000000_full_line): a Program child's parent item.
+    parentId: strOrNull(r.parent_id),
     createdAt: date(r.created_at),
     updatedAt: date(r.updated_at),
   };
@@ -82,7 +84,7 @@ export function toBrief(r: Row): Brief {
     workItemId: str(r.work_item_id),
     version: num(r.version),
     status: r.status as Brief['status'],
-    body: r.body as DraftBrief,
+    body: r.body as BriefBody,
     sha256: str(r.sha256),
     acceptedBy: numOrNull(r.accepted_by),
     acceptedAt: dateOrNull(r.accepted_at),
@@ -94,7 +96,7 @@ export function toBrief(r: Row): Brief {
 export const RUN_COLUMNS = `r.id, r.work_item_id, r.brief_id, r.app, r.lane, r.agent, r.trigger, r.state, r.wait_kind, r.reason, r.route, r.spend_note, r.isolation_delivered, r.egress_delivered,
   r.harness_type, r.harness_version, r.model_tier, r.model_id, r.factory_commit, r.app_commit, r.branch,
   r.head_sha, r.pr_number, r.tier, r.fix_steps, r.turns, r.wall_ms, r.claimed_by, r.claimed_at,
-  r.expires_at, r.created_at`;
+  r.expires_at, r.attempts, r.question_text_id, r.answer_text_id, r.control_pr_number, r.created_at`;
 
 export function toRun(r: Row): Run {
   return {
@@ -128,6 +130,11 @@ export function toRun(r: Row): Run {
     claimedBy: strOrNull(r.claimed_by),
     claimedAt: dateOrNull(r.claimed_at),
     expiresAt: dateOrNull(r.expires_at),
+    // v0.3 (migration 20261202000000000_full_line).
+    attempts: num(r.attempts),
+    questionTextId: strOrNull(r.question_text_id),
+    answerTextId: strOrNull(r.answer_text_id),
+    controlPrNumber: numOrNull(r.control_pr_number),
     createdAt: date(r.created_at),
   };
 }

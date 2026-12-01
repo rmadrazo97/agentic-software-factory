@@ -27,6 +27,10 @@ export const KIT_COMPOSITION: Readonly<Record<StepKind, readonly KitSource[]>> =
   build: ['run', 'change', 'card'],
   fix: ['run', 'change', 'fix', 'card'],
   verify: ['run', 'skill:verify'],
+  // V3-0 placeholders (wave A): V3-4 composes these from the `interview`, `spec` and `onboard`
+  // skills. Until then they carry the shared run rules only, and no run reaches these kinds.
+  spec: ['run'],
+  onboard: ['run'],
 };
 export const SESSION_COMPOSITION: readonly KitSource[] = ['session'];
 

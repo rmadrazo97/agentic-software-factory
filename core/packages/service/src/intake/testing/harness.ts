@@ -33,7 +33,7 @@ import type {
   SessionLane,
   SessionLaneSnapshot,
 } from '../../context.js';
-import { notWiredSessionParts } from '../../context.js';
+import { notWiredFullLineParts, notWiredSessionParts } from '../../context.js';
 
 const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
@@ -322,6 +322,8 @@ export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig
     // v0.2: intake reads the session lane (needsYou) and the hand-over (accept); the reviewer is
     // never intake's, so it stays a placeholder that fails.
     ...notWiredSessionParts(),
+    // V3-0 placeholder (wave A): V3-9 replaces what intake uses.
+    ...notWiredFullLineParts(),
     sessionLane,
     handover,
     mcpUrl: () => {

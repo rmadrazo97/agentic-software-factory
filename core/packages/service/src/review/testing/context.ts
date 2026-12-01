@@ -17,6 +17,7 @@ import {
   type Store,
   TERMINAL_RUN_STATES,
   type WorkItem,
+  unbuiltSpecParts,
 } from '@asf/api';
 import type { HarnessResult, Pr, Repo } from '@asf/seams';
 import { FakeClock, FakeForge, fakeRepo } from '@asf/seams/fakes';
@@ -87,11 +88,19 @@ const PACK: CorePack = {
   name: 'core',
   version: '0.1.0',
   agents: { implementer: { name: 'core:implementer', card: 'card' } },
-  skills: { triage: { name: 'core:triage', body: 't' }, verify: { name: 'core:verify', body: 'v' } },
-  kitText: { triage: 'k', build: 'k', fix: 'k', verify: 'k' },
-  stdin: { build: 'Build.', fix: 'Fix.', verify: 'Verify.' },
+  skills: {
+    triage: { name: 'core:triage', body: 't' },
+    verify: { name: 'core:verify', body: 'v' },
+    interview: { name: 'core:interview', body: 'i' },
+    spec: { name: 'core:spec', body: 's' },
+    onboard: { name: 'core:onboard', body: 'o' },
+  },
+  kitText: { triage: 'k', build: 'k', fix: 'k', verify: 'k', spec: 'k', onboard: 'k' },
+  stdin: { build: 'Build.', fix: 'Fix.', verify: 'Verify.', spec: 'Spec.', onboard: 'Onboard.' },
   triageStdin: (t) => t,
   sessionKitText: 's',
+  onboardScripts: [],
+  source: null,
 };
 
 /** What a scripted step does. Returning `edit: true` makes the publisher push a new head. */
@@ -317,6 +326,7 @@ export async function makeHarness(store: Store, opts: { spec?: SpecApi } = {}): 
   const spec: SpecApi = opts.spec ?? {
     load: () => ({ ok: false, problems: [] }),
     checkModelMap: () => [],
+    ...unbuiltSpecParts(),
   };
   const partial = {
     config: serviceConfig,

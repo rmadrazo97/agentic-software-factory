@@ -6,10 +6,12 @@ import { join } from 'node:path';
 import {
   BuildInputSchema,
   FixInputSchema,
+  OnboardInputSchema,
   type ReviewBrief,
   STEP_KINDS,
   STEP_LIMITS,
   STEP_OUTPUT_SCHEMAS,
+  SpecInputSchema,
   type StepKind,
   type VerifyInput,
   VerifyInputSchema,
@@ -23,7 +25,14 @@ const INPUT_SCHEMAS: Readonly<Record<Exclude<StepKind, 'triage'>, z.ZodType>> = 
   build: BuildInputSchema,
   fix: FixInputSchema,
   verify: VerifyInputSchema,
+  spec: SpecInputSchema,
+  onboard: OnboardInputSchema,
 };
+/**
+ * V3-0 placeholder (wave A): step kinds v0.3 added whose golden cases V3-4 writes. Until then a
+ * missing case for them is not a problem; any case that exists is checked as usual.
+ */
+const GOLDEN_OPTIONAL_KINDS: readonly StepKind[] = ['spec', 'onboard'];
 const REQUEST_FILE = 'request.txt';
 const INPUT_FILE = 'input.json';
 const OUTPUT_FILE = 'output.json';
@@ -75,7 +84,7 @@ export function checkGolden(root: string): PackProblem[] {
 
   for (const kind of STEP_KINDS) {
     const cases = listDirs(join(dir, kind));
-    if (cases.length === 0) add(`${GOLDEN_DIR}/${kind}`, 'golden-missing', `no golden case for ${kind}`);
+    if (cases.length === 0 && !GOLDEN_OPTIONAL_KINDS.includes(kind)) add(`${GOLDEN_DIR}/${kind}`, 'golden-missing', `no golden case for ${kind}`);
     for (const c of cases) {
       const base = `${GOLDEN_DIR}/${kind}/${c}`;
       const read = (file: string): string | null => {

@@ -4,7 +4,6 @@
 // v0.2 §3.5: the run's start commit comes from `Handover` (the requester's open session pull
 // request head, else the default branch head); a refused hand-over creates nothing.
 import {
-  ACCEPTABLE_ROUTES,
   type ActionInput,
   type ActionOutput,
   ApiError,
@@ -14,6 +13,7 @@ import {
   type NewRun,
   SESSION_HEAD_REFUSAL_RULES,
   StoreConflictError,
+  isAcceptableRoute,
 } from '@asf/api';
 import { ForgeError } from '@asf/seams';
 import { type Caller, HandoverRefused, type HandoverStart, NotWired, type ServiceContext } from '../context.js';
@@ -113,7 +113,7 @@ export async function handleAccept(
   if (brief.sha256 !== input.sha256) throw await refuse(ctx, caller, item.id, R.sha);
   const now = ctx.clock.now();
   if (brief.expiresAt.getTime() <= now.getTime()) throw await refuse(ctx, caller, item.id, R.expired);
-  if (!ACCEPTABLE_ROUTES.includes(brief.body.route)) throw await refuse(ctx, caller, item.id, R.route);
+  if (!isAcceptableRoute(brief.body.route)) throw await refuse(ctx, caller, item.id, R.route);
 
   const config = ctx.factory.current();
   const target = requestApp(config, item.app);

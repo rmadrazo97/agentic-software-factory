@@ -105,6 +105,7 @@ export class MemoryStore {
       route: 'direct',
       requestTextId: null,
       reason: 'killed',
+      parentId: null,
       createdAt: now,
       updatedAt: now,
     };

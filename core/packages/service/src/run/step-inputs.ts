@@ -7,12 +7,12 @@
 // v0.2 close-out (review M1, owner call): a takeover session token is served the brief of a
 // `failed` or `cancelled` item, only while the run it took over is still the item's latest run.
 import {
-  ACCEPTABLE_ROUTES,
   type SessionInput,
   type StepInput,
   type StepInputSource,
   type Store,
   TERMINAL_ITEM_STATES,
+  isAcceptableRoute,
 } from '@asf/api';
 
 export type RunStepInput = Exclude<StepInput, SessionInput>;
@@ -70,7 +70,7 @@ export class StepInputs implements StepInputSource {
       return null;
     }
     const brief = await store.getAcceptedBrief(item.id);
-    if (!brief || !ACCEPTABLE_ROUTES.includes(brief.body.route)) return null;
+    if (!brief || !isAcceptableRoute(brief.body.route)) return null;
     return {
       kind: 'session',
       key: item.key,

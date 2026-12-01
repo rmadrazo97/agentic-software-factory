@@ -5,7 +5,6 @@
 // Every string is masked and capped here; rows the service cannot build are reported as missing
 // (`forgeUnavailable`), never as an empty list.
 import {
-  ACCEPTABLE_ROUTES,
   type ActionInput,
   type ActionOutput,
   ApiError,
@@ -15,6 +14,7 @@ import {
   type SessionLaneCount,
   TIER_REASONS,
   type TierReason,
+  isAcceptableRoute,
 } from '@asf/api';
 import type { LaneReads, ServiceContext } from '../context.js';
 import { laneReads } from '../session/lane.js';
@@ -118,7 +118,7 @@ async function briefRows(
       app: item.app,
       title: displayLine(b.body.title),
       route: b.body.route,
-      acceptable: ACCEPTABLE_ROUTES.includes(b.body.route),
+      acceptable: isAcceptableRoute(b.body.route),
       version: b.version,
       acceptanceCount: b.body.acceptance.length,
       questionCount: b.body.questions.length,
