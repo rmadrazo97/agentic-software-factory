@@ -65,7 +65,9 @@ export const PREPARE_SCRIPT = [
 const NOT_GRADED_CODES: ReadonlySet<number> = new Set([90, 91, 92]);
 
 /** The locked pack's `detect` and `baseline` from its onboarding scripts; throws when either is missing. */
-export function replayScriptsOf(pack: { readonly onboardScripts: readonly { pathRel: string; content: string }[] }): ReplayScripts {
+export function replayScriptsOf(pack: {
+  readonly onboardScripts: readonly { pathRel: string; content: string }[];
+}): ReplayScripts {
   const of = (name: string): string => {
     const f = pack.onboardScripts.find((s) => s.pathRel === name);
     if (!f) throw new Error(`replay: the locked pack has no ${name} script`);

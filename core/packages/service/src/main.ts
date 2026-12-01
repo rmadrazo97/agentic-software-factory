@@ -85,7 +85,7 @@ import {
   type ServiceParts,
   type ServicePartsFactory,
 } from './loop.js';
-import { createOps, type OpsDeps } from './ops/index.js';
+import { createOps, type OpsDeps, readOfferedImage } from './ops/index.js';
 import { createPackSource } from './packs/index.js';
 import { checkListen, createPeople } from './people/index.js';
 import type { ReplayWiring } from './replay/index.js';
@@ -746,6 +746,8 @@ export async function startService(
       dumpStore: ctx.dumpStore,
       now: () => clock.now(),
       log,
+      // Decision 63: the update bot's open pull request on the control repo is the offer.
+      offer: () => readOfferedImage(adapters.forge, config.controlRepo),
       ...opsTest,
     });
     cleanups.push(() => ops.stop());

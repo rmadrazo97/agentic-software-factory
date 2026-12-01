@@ -27,6 +27,7 @@ import { FakeForge, FakeHarness, FakeIdp, FakeSandbox, FakeTracker, fakeSeatRout
 import {
   BUDGET_SWEEP_EVERY_MS,
   budgetFor,
+  type Healthz,
   modelRoutesFor,
   parseServiceConfig,
   type RunningService,
@@ -662,10 +663,10 @@ export class World {
   }
 
   /** v0.8 (3.1): `GET /healthz` as a door calls it (its token, loopback). */
-  async healthz(): Promise<{ restoreCheckAgeHours: number | null; lastDumpAgeHours: number | null }> {
+  async healthz(): Promise<Healthz> {
     const r = await fetch(`${this.svc.apiUrl}/healthz`, { headers: { authorization: `Bearer ${API_TOKEN}` } });
     if (r.status !== 200) throw new Error(`healthz answered ${r.status}`);
-    return (await r.json()) as { restoreCheckAgeHours: number | null; lastDumpAgeHours: number | null };
+    return (await r.json()) as Healthz;
   }
 
   /** v0.8: the tracker's clock moved up to the world's (its completions and reopenings land now). */

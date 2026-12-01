@@ -898,8 +898,8 @@ export function defaultServiceParts(
       moduleFrom(exported(raise, E.raise.module, E.raise.path), E.raise.module),
       moduleFrom(exported(egress, E.egress.module, E.egress.path), E.egress.module),
       moduleFrom(exported(reaper, E.reaper.module, E.reaper.path), E.reaper.module),
-      // v0.8 (3.6): the replay module; a deployment (or a test) may name the baseline test command
-      // source, an owner call that is open, so by default every item is left out (`no-test-command`).
+      // v0.8 (3.6): the replay module; a test may set the grader's options (decision 61: the grader
+      // runs the locked pack's `detect` and `baseline`, so there is no command to configure).
       o.replay
         ? replayFolder.replayModuleWith(o.replay)
         : moduleFrom(exported(replay, E.replay.module, E.replay.path), E.replay.module),

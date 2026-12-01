@@ -27,9 +27,9 @@
 // pack's `mode` is dropped unless the base sets one, and then only narrows it.
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
 import {
-  AUTO_MERGE_MODES,
   EGRESS_ORDER as API_EGRESS_ORDER,
   ISOLATION_ORDER as API_ISOLATION_ORDER,
+  AUTO_MERGE_MODES,
   OFFICIAL_PACK_PREFIX,
 } from '@asf/api';
 
@@ -212,8 +212,7 @@ function autoMerge(a: AutoMerge | undefined, b: AutoMerge | undefined, mode: Mod
       require: union(a?.require, b?.require),
       // Decision 68: the switch, least permissive first. Turning it on is a grant (unset is
       // `report-only`): under the floor a pack can turn the base's switch off, never on.
-      mode:
-        mode === 'floor' && a?.mode === undefined ? undefined : ordered(AUTO_MERGE_MODES, a?.mode, b?.mode),
+      mode: mode === 'floor' && a?.mode === undefined ? undefined : ordered(AUTO_MERGE_MODES, a?.mode, b?.mode),
     }) ?? {}
   );
 }

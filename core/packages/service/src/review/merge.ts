@@ -118,9 +118,7 @@ export async function tryMerge(
   // the head, so the merge row is that person's act (by the opaque ID made at start), which the
   // no-owner rule counts. Decision 68: an auto merge is nobody's act (actor `service`).
   const approver = basis.by === 'owner' ? await ownerPersonActor(ctx) : undefined;
-  type Outcome =
-    | { kind: 'merged'; sha: string }
-    | { kind: 'ended' | 'killed' | 'head-mismatch' | 'not-mergeable' };
+  type Outcome = { kind: 'merged'; sha: string } | { kind: 'ended' | 'killed' | 'head-mismatch' | 'not-mergeable' };
   const outcome = await ctx.store.tx(async (q): Promise<Outcome> => {
     // m1: a kill or expiry that landed while the facts were read is seen here; one that lands
     // now waits on this lock, then finds the run done.

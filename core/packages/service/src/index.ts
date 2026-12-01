@@ -9,7 +9,7 @@ export {
   ServiceConfigError,
 } from './config.js';
 export * from './context.js';
-export { createHealth, type HealthDeps, type HealthProbe } from './health.js';
+export { createHealth, type HealthDeps, type HealthProbe, type Healthz } from './health.js';
 export { MAX_BODY_BYTES } from './http.js';
 export {
   BUDGET_SWEEP_EVERY_MS,

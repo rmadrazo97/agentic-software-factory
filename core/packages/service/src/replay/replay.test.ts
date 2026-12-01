@@ -5,6 +5,7 @@ import { ApiError } from '@asf/api';
 import { FakeForge } from '@asf/seams/fakes';
 import { describe, expect, it } from 'vitest';
 import type { ServiceContext } from '../context.js';
+import { GRADE_SCRIPT, PREPARE_SCRIPT } from './grader.js';
 import { createReplay, replayDepsFromContext, replayWait } from './replay.js';
 import { APP_COMMIT, drain, HELD_OUT, mergeCommitOf, replayWorld, SECRET, SHIP, spendMonth } from './testing/world.js';
 
@@ -242,8 +243,8 @@ describe('graded only by the service, with held-out tests (inv-80)', () => {
     await drain(w);
     const out = w.store.results.filter((r) => r.runner === 'next').map((r) => r.outcome);
     expect(out).toEqual(['failed', 'failed', 'failed']);
-    // The grader never ran for them: one sandbox per incumbent run only.
-    expect(w.sandbox.execLog).toHaveLength(3);
+    // The grader never ran for them: one sandbox per incumbent run only (prepare, then grade).
+    expect(w.sandbox.execLog).toHaveLength(6);
   });
 
   it('a run at its time limit failed (not graded)', async () => {
@@ -273,8 +274,19 @@ describe('graded only by the service, with held-out tests (inv-80)', () => {
       expect(s.model).toBeUndefined();
     }
     const execs = w.sandbox.execLog.map((e) => e.req);
-    expect(execs.map((e) => e.argv)).toEqual([['sh', '-c', 'sh test/check.sh']]);
+    // Decision 61: the tree made one commit, then the locked pack's detect and baseline; no stored command.
+    expect(execs.map((e) => e.argv)).toEqual([
+      ['sh', '-c', PREPARE_SCRIPT],
+      ['bash', '-c', GRADE_SCRIPT],
+    ]);
     expect(execs[0]?.env).toEqual({ PATH: '/usr/local/bin:/usr/bin:/bin', HOME: '/tmp', CI: '1' });
+    expect(execs[1]?.env).toEqual({
+      PATH: '/usr/local/bin:/usr/bin:/bin',
+      HOME: '/tmp',
+      CI: '1',
+      ASF_ONBOARD_STATE: '../replay-state',
+      ASF_BASELINE_TIMEOUT: '20',
+    });
     expect(JSON.stringify(execs)).not.toContain('canary');
     expect(w.proxy.stops).toHaveLength(1);
     expect(await w.sandbox.list()).toEqual([]);
@@ -345,13 +357,25 @@ describe('replays wait behind live work (inv-80; (bx))', () => {
 });
 
 describe('the 80% rule queues it (v0.7 budget, inv-60)', () => {
+  it.each([79, 80, 99, 100])(
+    'decision 59 (record only): at %s%% of the month a replay run still starts',
+    async (pct) => {
+      const w = await replayWorld();
+      w.addItems(1);
+      await w.replay.invoke({ runner: 'next' }, SHIP);
+      await spendMonth(w.budget, (300 * pct) / 100);
+      await w.replay.tick();
+      expect(w.steps.requests.length).toBeGreaterThan(0);
+    },
+  );
+
   it.each([
     [79, true],
     [80, false],
     [99, false],
     [100, false],
-  ])('at %s%% of the month a replay run starts: %s', async (pct, starts) => {
-    const w = await replayWorld();
+  ])('the enforcing path (kept, off): at %s%% of the month a replay run starts: %s', async (pct, starts) => {
+    const w = await replayWorld({ enforce: true });
     w.addItems(1);
     await w.replay.invoke({ runner: 'next' }, SHIP);
     await spendMonth(w.budget, (300 * pct) / 100);

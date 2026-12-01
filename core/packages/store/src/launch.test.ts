@@ -634,6 +634,13 @@ describe.skipIf(!baseUrl)('launch queries', () => {
       await expect(s.setOpsState(bad as never)).rejects.toBeInstanceOf(StoreInputError);
     }
     expect((await s.getFactoryState()).lastOfferedRelease).toBe('0.8.1');
+    // Decision 63: the update bot's pull request offers an image digest.
+    const digest = `sha256:${'ab'.repeat(32)}`;
+    await s.setOpsState({ lastOfferedRelease: digest, offeredAt: dumpAt });
+    expect((await s.getFactoryState()).lastOfferedRelease).toBe(digest);
+    await expect(s.setOpsState({ lastOfferedRelease: 'sha256:abc', offeredAt: dumpAt })).rejects.toBeInstanceOf(
+      StoreInputError,
+    );
   });
 });
 

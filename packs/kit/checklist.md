@@ -52,5 +52,7 @@ The client's own steps before and at install (plan-v0.8 3.1, 3.3, 3.6, 3.7 and Â
 
 ## 6. Operator access
 
+- [ ] Decision 62: our only way onto this host is a 30-minute grant for this one client and work item, made with your cloud's own tool (AWS: the two closed roles `asf/asf-operator-read` and `asf/asf-operator-write`, opened for the grant's window with MFA; a one-minute key pushed by EC2 Instance Connect). Nothing standing: `install.sh` adds no OS user, SSH key, token or agent of ours.
+- [ ] The session hook is in `/etc/pam.d/sshd` and `/etc/pam.d/login` (`session optional pam_exec.so quiet /usr/local/lib/asf/asf-session-hook`): each session's open and close become `operator.access` rows and a line in the weekly digest. `optional`: it never blocks a login, so your break-glass works with the service down.
 - [ ] The cloud's audit log is the record of every host session and command. The session hook reports `sshd` and `login` sessions only: `docker compose exec` (every `factory-admin` command), `su`, `sudo` and a session manager that bypasses sshd are not reported by it. Add an `auditd` rule on the Docker socket (`-w /var/run/docker.sock -p rwxa -k asf-docker`) where the cloud's log does not record commands.
 - [ ] The restore check's identity is piped on stdin only (`--restore-check < identity file`); `factory-admin` refuses a file path.

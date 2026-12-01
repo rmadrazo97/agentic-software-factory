@@ -97,7 +97,12 @@ function inList(forgeId: number, list: readonly HostTeam[], org: string, f: Leve
  * list: a Ship team member is Ship whatever the other lists say, and highest wins. `writers` is
  * the forge's own answer for the repository (an outside collaborator who writes is a writer).
  */
-export function levelFromFacts(forgeId: number, levels: EffectiveLevels, org: string, f: LevelFacts): PersonLevel | null {
+export function levelFromFacts(
+  forgeId: number,
+  levels: EffectiveLevels,
+  org: string,
+  f: LevelFacts,
+): PersonLevel | null {
   if (!Number.isSafeInteger(forgeId) || forgeId <= 0) return null;
   for (const l of PERSON_LEVELS) {
     if (inList(forgeId, levels[l], org, f)) return l;

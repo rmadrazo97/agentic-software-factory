@@ -1,0 +1,366 @@
+// Decision 68: the auto-merge switch through the poller, on the real store and FakeForge.
+// - Off (no `mode`, or `report-only`): report-only exactly as before: no merge, no `merge.auto`
+//   row, the merge guard never trips, the owner's approval merges.
+// - On (`low-risk`): a low-tier run merges with no person (actor `service`, `merge.auto` merged);
+//   every blocker refuses, read again right before the merge (no-owner, non-member, below-ship,
+//   code health, the branch's reviews, green CI on the head, the head unchanged since the checks,
+//   a pause or an app kill); higher tiers stay report-only; the factory's own files never merge.
+import { CODE_HEALTH_STATUS, DIFF_COVERAGE_STATUS, type EffectiveAutoMerge, type Store } from '@asf/api';
+import type { BranchRules } from '@asf/seams';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
+import { APP, effectiveConfig, type Harness, makeHarness, reviewBrief, waitingRun } from './testing/context.js';
+import { baseUrl, freshDatabase, type TestDb } from './testing/db.js';
+
+const d = baseUrl ? describe : describe.skip;
+const DAY_MS = 86_400_000;
+
+const DOCS: EffectiveAutoMerge = { apps: null, paths: ['docs/**'], maxLines: 50, require: ['ci/test'] };
+const ON: EffectiveAutoMerge = { ...DOCS, mode: 'low-risk' };
+const DOCS_CHANGE = { 'docs/guide.md': '# Guide\n\nRun `export --json`.\n' };
+const ALL_GREEN = { 'ci/test': 'success', [DIFF_COVERAGE_STATUS]: 'success', [CODE_HEALTH_STATUS]: 'success' } as const;
+/** A branch whose rules need no approval (the App still cannot bypass them). */
+const NO_REVIEW: BranchRules = {
+  requiresPR: true,
+  approvals: 0,
+  codeOwnerReview: false,
+  appCanBypass: false,
+  requiredChecks: [],
+};
+
+d('decision 68: the auto-merge switch', () => {
+  let db: TestDb;
+  let h: Harness;
+  let mem: PollerMemory;
+  let realActivity: Store['ownerActivity'];
+  let realForgeIdOf: Store['forgeIdOf'];
+  let realGetItem: Store['getWorkItem'];
+  let ownerActedMsAgo: number | null;
+  let gatedItems: Set<string>;
+  const tick = () => pollReviews(h.ctx, mem, { noChecksGraceMs: 60_000 });
+
+  beforeAll(async () => {
+    db = await freshDatabase('auto_merge_switch');
+    realActivity = db.store.ownerActivity;
+    realForgeIdOf = db.store.forgeIdOf;
+    realGetItem = db.store.getWorkItem;
+  });
+  afterAll(async () => {
+    db.store.ownerActivity = realActivity;
+    db.store.forgeIdOf = realForgeIdOf;
+    db.store.getWorkItem = realGetItem;
+    await db?.drop();
+  });
+  beforeEach(async () => {
+    ownerActedMsAgo = DAY_MS;
+    gatedItems = new Set();
+    h = await makeHarness(db.store);
+    const harness = h;
+    db.store.ownerActivity = async () =>
+      ownerActedMsAgo === null
+        ? []
+        : [{ person: 'p-owner', kind: 'merge', at: new Date(harness.clock.now().getTime() - ownerActedMsAgo) }];
+    db.store.forgeIdOf = async (p) => (p === 'p-owner' ? harness.forge.owner.id : realForgeIdOf.call(db.store, p));
+    db.store.getWorkItem = async (id) => {
+      const item = await realGetItem.call(db.store, id);
+      return item && gatedItems.has(id) ? { ...item, gated: true, trackerId: '41' } : item;
+    };
+    mem = newPollerMemory();
+    setPolicy(ON);
+  });
+  afterEach(async () => {
+    for (const r of await db.store.listRuns({ states: ['waiting', 'running', 'queued'] })) {
+      await h.control.kill(r.id, 'killed', 'service').catch(() => undefined);
+    }
+    await h.forge.cleanup();
+  });
+
+  function setPolicy(autoMerge: EffectiveAutoMerge | null) {
+    const current = h.config.current;
+    if (!current) throw new Error('no config');
+    h.config.current = effectiveConfig(h.repo, current.commit, { autoMerge });
+  }
+
+  function setChecks(head: string, checks: Record<string, 'success' | 'failure' | 'neutral' | 'pending'>) {
+    for (const [name, status] of Object.entries(checks)) h.forge.setCheck(h.repo, head, name, status);
+  }
+
+  /** A change through verify to the review wait, checks as given. */
+  async function reviewed(
+    opts: {
+      files?: Record<string, string>;
+      checks?: Record<string, 'success' | 'neutral'>;
+      verdict?: 'pass' | 'concerns';
+    } = {},
+  ) {
+    const w = await waitingRun(h, { files: opts.files ?? DOCS_CHANGE });
+    setChecks(w.run.headSha as string, opts.checks ?? ALL_GREEN);
+    h.steps.push({ result: { structured: reviewBrief(opts.verdict ?? 'pass') } });
+    await tick();
+    const run = await db.store.getRun(w.run.id);
+    expect(run?.waitKind).toBe('review');
+    return { ...w, run: run ?? w.run };
+  }
+
+  async function events(runId: string, event: string) {
+    return (await db.store.listLog({ runId, limit: 1000 })).filter((e) => e.event === event);
+  }
+  const autoRows = async (runId: string) => (await events(runId, 'merge.auto')).map((e) => e.data);
+
+  /** The run's merge.auto refusal reasons, once the switch had its chance. */
+  async function refusedWith(runId: string) {
+    const rows = await autoRows(runId);
+    expect(rows.length).toBeGreaterThan(0);
+    return rows[rows.length - 1] as { refusals: string[]; blockers: string[]; merged: boolean };
+  }
+
+  const relax = () => h.forge.setBranchRules(h.repo, 'main', { ...NO_REVIEW });
+  const prState = async (n: number | null) => (await h.forge.getPR(h.repo, n as number)).state;
+
+  describe('off', () => {
+    it.each([
+      ['no mode', DOCS],
+      ['mode report-only', { ...DOCS, mode: 'report-only' } as EffectiveAutoMerge],
+    ])('%s: report-only exactly as before, the owner merges', async (_label, policy) => {
+      setPolicy(policy);
+      relax();
+      const { run } = await reviewed();
+      expect(await db.store.getRun(run.id)).toMatchObject({ tier: 'approve-merge', wouldAutoMerge: true });
+      for (let i = 0; i < 20; i += 1) await tick();
+      expect(h.forge.merges).toEqual([]);
+      expect(h.forge.mergeGuardTrips).toEqual([]);
+      expect(await autoRows(run.id)).toEqual([]);
+      expect(await prState(run.prNumber)).toBe('open');
+
+      h.forge.addReview(h.repo, run.prNumber as number, {
+        authorId: h.forge.owner.id,
+        state: 'approved',
+        commitSha: run.headSha as string,
+      });
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+      expect(h.forge.mergeGuardTrips).toEqual([]);
+      const [merge] = await events(run.id, 'merge.decision');
+      expect(merge?.actor).toMatch(/^person:/);
+      expect(await autoRows(run.id)).toEqual([]);
+    });
+  });
+
+  describe('on', () => {
+    beforeEach(() => {
+      // The guard is inv-43's test double for "only the owner's approval merges"; decision 68
+      // adds the switch's own basis, which these tests check themselves.
+      h.forge.mergeGuard = false;
+    });
+
+    it('a low-tier run merges with no person: merge.auto merged, merge row by the service, reported at merge', async () => {
+      relax();
+      const { run, item } = await reviewed();
+      await tick();
+      expect(h.forge.merges).toHaveLength(1);
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+      expect((await db.store.getWorkItem(item.id))?.state).toBe('merged');
+      const [auto] = await autoRows(run.id);
+      expect(auto).toMatchObject({ mode: 'low-risk', merged: true, headSha: run.headSha, refusals: [], blockers: [] });
+      expect((auto as { mergeSha: string }).mergeSha).toMatch(/^[0-9a-f]{40}$/);
+      const [merge] = await events(run.id, 'merge.decision');
+      expect(merge).toMatchObject({ actor: 'service', decision: 'ok', data: { merged: true, check: 'merged' } });
+      const reports = (await events(run.id, 'automerge.report')).map((e) => e.data);
+      expect(reports).toEqual([
+        { would: true, blockers: [], at: 'tier' },
+        { would: true, blockers: [], at: 'merge' },
+      ]);
+    });
+
+    it('the branch requires a review: refused reviews-required, logged once; a teammate approval is not the owner’s', async () => {
+      const { run } = await reviewed(); // FakeForge's default rules: 1 approval, code-owner review
+      for (let i = 0; i < 5; i += 1) await tick();
+      expect(h.forge.merges).toEqual([]);
+      const rows = await autoRows(run.id);
+      expect(rows).toEqual([
+        {
+          mode: 'low-risk',
+          merged: false,
+          headSha: run.headSha,
+          refusals: ['reviews-required'],
+          blockers: [],
+          mergeSha: null,
+        },
+      ]);
+      // A teammate's approval meets the count, not the code-owner review (§11: the owner alone).
+      h.forge.addReview(h.repo, run.prNumber as number, {
+        authorId: 4242,
+        state: 'approved',
+        commitSha: run.headSha as string,
+      });
+      await tick();
+      expect(h.forge.merges).toEqual([]);
+      expect(await prState(run.prNumber)).toBe('open');
+      // Approvals by count only: the teammate's approval is enough.
+      h.forge.setBranchRules(h.repo, 'main', { ...NO_REVIEW, approvals: 1 });
+      await tick();
+      expect(h.forge.merges).toHaveLength(1);
+    });
+
+    it('the rules cannot be read, or the App could bypass them: branch-rules', async () => {
+      h.forge.setBranchRules(h.repo, 'main', { ...NO_REVIEW, appCanBypass: null });
+      const { run } = await reviewed();
+      await tick();
+      expect((await refusedWith(run.id)).refusals).toEqual(['reviews-required', 'branch-rules']);
+      expect(h.forge.merges).toEqual([]);
+    });
+
+    it('no-owner after the tier: refused with the blocker, read again at merge', async () => {
+      relax();
+      const { run } = await reviewed();
+      ownerActedMsAgo = 8 * 7 * DAY_MS + 1;
+      await tick();
+      expect(await refusedWith(run.id)).toMatchObject({ refusals: ['report-blocked'], blockers: ['no-owner'] });
+      expect(h.forge.merges).toEqual([]);
+    });
+
+    it('non-member after the tier (a gated item): refused', async () => {
+      relax();
+      const { run, item } = await reviewed();
+      gatedItems.add(item.id);
+      await tick();
+      expect(await refusedWith(run.id)).toMatchObject({ refusals: ['report-blocked'], blockers: ['non-member'] });
+      expect(h.forge.merges).toEqual([]);
+    });
+
+    it('below-ship after the tier (the requester now holds Build): refused', async () => {
+      relax();
+      const { run } = await reviewed();
+      const people = h.ctx.people as { stepStart: (p: string) => Promise<unknown> };
+      people.stepStart = async () => ({ go: true, level: 'build' });
+      await tick();
+      expect(await refusedWith(run.id)).toMatchObject({ refusals: ['report-blocked'], blockers: ['below-ship'] });
+      expect(h.forge.merges).toEqual([]);
+    });
+
+    it('code-health missing (not in require, so the tier said would): refused', async () => {
+      relax();
+      const { run } = await reviewed({ checks: { 'ci/test': 'success', [DIFF_COVERAGE_STATUS]: 'success' } });
+      expect(await db.store.getRun(run.id)).toMatchObject({ wouldAutoMerge: true });
+      await tick();
+      expect((await refusedWith(run.id)).refusals).toEqual(['code-health-not-green']);
+      expect(h.forge.merges).toEqual([]);
+    });
+
+    it('CI red on the head SHA after the tier: refused', async () => {
+      relax();
+      const { run } = await reviewed();
+      h.forge.setCheck(h.repo, run.headSha as string, 'ci/test', 'failure');
+      await tick();
+      const r = await refusedWith(run.id);
+      expect(r.refusals).toEqual(expect.arrayContaining(['report-blocked', 'checks-not-green']));
+      expect(h.forge.merges).toEqual([]);
+    });
+
+    it('the head moved after the checks were read: refused, nothing merged', async () => {
+      relax();
+      const { run } = await reviewed();
+      const realChecks = h.forge.checks.bind(h.forge);
+      const realGetPR = h.forge.getPR.bind(h.forge);
+      let checked = false;
+      h.forge.checks = async (r, sha) => {
+        checked = true;
+        return realChecks(r, sha);
+      };
+      h.forge.getPR = async (r, n) => {
+        const pr = await realGetPR(r, n);
+        return checked ? { ...pr, headSha: 'f'.repeat(40) } : pr;
+      };
+      try {
+        await tick();
+      } finally {
+        h.forge.checks = realChecks;
+        h.forge.getPR = realGetPR;
+      }
+      expect((await refusedWith(run.id)).refusals).toEqual(['head-moved']);
+      expect(h.forge.merges).toEqual([]);
+    });
+
+    it('a paused factory, a killed app, or an unreadable kill state: refused killed', async () => {
+      relax();
+      const { run } = await reviewed();
+      h.control.isPaused = true;
+      await tick();
+      expect((await refusedWith(run.id)).refusals).toEqual(['killed']);
+      h.control.isPaused = false;
+      h.control.killedApps.add(APP);
+      await tick();
+      expect(h.forge.merges).toEqual([]);
+      h.control.killedApps.clear();
+      const real = h.control.appKilled.bind(h.control);
+      h.control.appKilled = async () => {
+        throw new Error('log unreadable');
+      };
+      await tick();
+      expect(h.forge.merges).toEqual([]);
+      h.control.appKilled = real;
+      await tick();
+      expect(h.forge.merges).toHaveLength(1);
+    });
+
+    it('a pause that lands right before the merge, under the run lock: refused killed', async () => {
+      relax();
+      const { run } = await reviewed();
+      let asked = 0;
+      h.control.paused = async () => {
+        asked += 1;
+        // Clear while the facts are read; paused when asked again under the lock.
+        return asked > 1;
+      };
+      await tick();
+      expect(h.forge.merges).toEqual([]);
+      expect((await refusedWith(run.id)).refusals).toEqual(['killed']);
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'review' });
+    });
+
+    it('higher tiers stay report-only: outside docs/**, and a verify with concerns', async () => {
+      relax();
+      const outside = await reviewed({ files: { 'src/export.ts': 'export const x = 3;\n' } });
+      expect(await db.store.getRun(outside.run.id)).toMatchObject({ wouldAutoMerge: false });
+      const concerns = await reviewed({ files: { 'docs/b.md': '# B\n' }, verdict: 'concerns' });
+      expect(await db.store.getRun(concerns.run.id)).toMatchObject({ tier: 'full-review' });
+      for (let i = 0; i < 10; i += 1) await tick();
+      expect(h.forge.merges).toEqual([]);
+      expect(await autoRows(outside.run.id)).toEqual([]);
+      expect(await autoRows(concerns.run.id)).toEqual([]);
+    });
+
+    it('the switch never merges itself: a change to .factory/** is full review and stays open', async () => {
+      setPolicy({ ...ON, paths: ['**'] });
+      relax();
+      const { run } = await reviewed({ files: { '.factory/notes.md': 'x\n' } });
+      expect(await db.store.getRun(run.id)).toMatchObject({ tier: 'full-review', wouldAutoMerge: false });
+      for (let i = 0; i < 5; i += 1) await tick();
+      expect(h.forge.merges).toEqual([]);
+      expect(await autoRows(run.id)).toEqual([]);
+    });
+
+    it('the switch turned off after the tier: nothing merges, nothing logged', async () => {
+      relax();
+      const { run } = await reviewed();
+      setPolicy(DOCS);
+      for (let i = 0; i < 5; i += 1) await tick();
+      expect(h.forge.merges).toEqual([]);
+      expect(await autoRows(run.id)).toEqual([]);
+    });
+
+    it("the owner's approval still merges as the owner's act", async () => {
+      const { run } = await reviewed();
+      h.forge.addReview(h.repo, run.prNumber as number, {
+        authorId: h.forge.owner.id,
+        state: 'approved',
+        commitSha: run.headSha as string,
+      });
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+      const [merge] = await events(run.id, 'merge.decision');
+      expect(merge?.actor).toMatch(/^person:/);
+      expect(await autoRows(run.id)).toEqual([]);
+    });
+  });
+});

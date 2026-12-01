@@ -130,7 +130,7 @@ const LEVELS =
 const AREA_LEVELS = 'v0.8 reads levels per factory: an area cannot replace the teams of a level';
 const AUTO_MERGE = `read for the would-auto-merge report; with mode ${AUTO_MERGE_MODE} (the default) nothing merges without the owner's approval`;
 const AUTO_MERGE_SWITCH =
-  "the auto-merge switch (decision 68): report-only (the default), or low-risk, where the service merges a run whose change is in this tier once every check and blocker passes again right before the merge; every other tier stays report-only; a pack policy cannot turn it on";
+  'the auto-merge switch (decision 68): report-only (the default), or low-risk, where the service merges a run whose change is in this tier once every check and blocker passes again right before the merge; every other tier stays report-only; a pack policy cannot turn it on';
 const RAISE_CAP = 'the raise admission caps, counted under the raise lock (built-in default 2 a day, 3 open)';
 const NO_READERS = 'v0.8 runs read no other app: cross-app changes wait for a pilot with two coupled apps';
 const CREDENTIALS =

@@ -4,10 +4,18 @@
 import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import { type Brief, briefSha256, matchAny, type PersonLevel } from '@asf/api';
+import { corePack } from '@asf/pack-core';
 import { tarFromFiles } from '@asf/seams';
 import { FakeProxy, FakeSandbox } from '@asf/seams/fakes';
-import { corePack } from '@asf/pack-core';
-import { world as budgetWorld, keyConfig, MODEL, RecordingLog, T0, type World } from '../../budget/testing/world.js';
+import {
+  world as budgetWorld,
+  enforced as enforcedBudgetWorld,
+  keyConfig,
+  MODEL,
+  RecordingLog,
+  T0,
+  type World,
+} from '../../budget/testing/world.js';
 import type { Caller, RunStepResult } from '../../context.js';
 import { replayScriptsOf } from '../grader.js';
 import { createReplay, type ReplayDeps, type ReplayModule } from '../replay.js';
@@ -136,12 +144,13 @@ export interface ReplayWorld {
   addItems(count: number): Brief[];
 }
 
-export async function replayWorld(): Promise<ReplayWorld> {
+/** `enforce`: v0.7's enforcing budget path (decision 59 keeps it off; its tests turn it on). */
+export async function replayWorld(o: { enforce?: boolean } = {}): Promise<ReplayWorld> {
   const store = new MemoryReplayStore();
   const steps = new FakeReplayExecutor(store);
   const sandbox = new FakeSandbox();
   const proxy = new FakeProxy();
-  const budget = budgetWorld();
+  const budget = o.enforce ? enforcedBudgetWorld() : budgetWorld();
   await budget.budget.refresh(T0);
   const log = new RecordingLog();
   const level: ReplayWorld['level'] = { value: 'ship' };

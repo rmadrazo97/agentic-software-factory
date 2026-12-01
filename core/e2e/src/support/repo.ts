@@ -50,8 +50,11 @@ export interface FactoryOptions {
   packUrl?: string;
   /** v0.5: `mergeTiers.approveMerge.require` (default `[factory/verify]`), e.g. with `code-health`. */
   require?: string[];
-  /** v0.5: a `mergeTiers.autoMerge` block (report only), e.g. `docs/**` (§11: the owner's merged line). */
-  autoMerge?: { paths: string[]; maxLines: number; require: string[] };
+  /**
+   * v0.5: a `mergeTiers.autoMerge` block, e.g. `docs/**` (§11: the owner's merged line). Decision
+   * 68: `mode`, the switch (absent: report only).
+   */
+  autoMerge?: { paths: string[]; maxLines: number; require: string[]; mode?: 'report-only' | 'low-risk' };
   /** v0.5: `ceilings.tools: [raise]` (§13 call 8: absent allows no raise). */
   raiseTools?: boolean;
   /** v0.6: the default Runner's `sandbox` block (absent: the spec's defaults, vm and package-mirrors). */
@@ -136,7 +139,7 @@ const list = (xs: readonly string[]) =>
 export function policyYaml(o: FactoryOptions = {}): string {
   const foreign = o.foreignApp ? ', their-app: { triggers: [request] }' : '';
   const auto = o.autoMerge
-    ? `autoMerge: { paths: ${list(o.autoMerge.paths)}, maxLines: ${o.autoMerge.maxLines}, require: ${list(o.autoMerge.require)} }, `
+    ? `autoMerge: { paths: ${list(o.autoMerge.paths)}, maxLines: ${o.autoMerge.maxLines}, require: ${list(o.autoMerge.require)}${o.autoMerge.mode ? `, mode: ${o.autoMerge.mode}` : ''} }, `
     : '';
   const tools = o.raiseTools ? ', tools: [raise]' : '';
   const budget = keyed(o) ? `, maxBudgetUsd: ${o.ceilingBudgetUsd ?? 10}` : '';

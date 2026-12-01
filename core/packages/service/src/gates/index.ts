@@ -1,3 +1,13 @@
+export {
+  AUTO_MERGE_ON,
+  AUTO_MERGE_PROTECTED_PATHS,
+  type AutoMergeFacts,
+  autoMergeRefusals,
+  autoMergeSwitch,
+  isLowestTier,
+  protectedPathHits,
+  reviewsMet,
+} from './auto-merge.js';
 export { joinReports, reportAutoMerge } from './automerge.js';
 export {
   type CiCheckInput,

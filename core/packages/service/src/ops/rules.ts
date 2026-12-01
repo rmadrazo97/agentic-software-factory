@@ -55,15 +55,19 @@ export function dumpDue(at: string, lastDumpAt: Date | null, now: Date): boolean
 
 /**
  * `patch.stale` for the image (OP-2: counted from the day the release was offered, `offered_at`):
- * due when the offered release is not the one running and the offer is at least 14 days old. An
- * unknown running release (no `ASF_RELEASE` in the image) counts as not running it: fail closed.
+ * due when the offered release is not the one running and the offer is at least 14 days old. The
+ * offer is the image digest the update bot's pull request pins (decision 63), matched against the
+ * running image's digest (`ASF_SERVICE_IMAGE`), or a release name matched against `ASF_RELEASE`. An
+ * unknown running release or digest counts as not running it: fail closed.
  */
 export function patchStaleOf(
-  running: string | null,
+  running: { release: string | null; digest: string | null },
   offered: { release: string | null; at: Date | null },
   now: Date,
 ): { component: 'image'; ageDays: number } | null {
-  if (offered.release === null || offered.at === null || running === offered.release) return null;
+  if (offered.release === null || offered.at === null) return null;
+  const runs = offered.release.startsWith('sha256:') ? running.digest : running.release;
+  if (runs === offered.release) return null;
   const ageDays = Math.max(0, Math.floor((now.getTime() - offered.at.getTime()) / 86_400_000));
   return ageDays >= PATCH_STALE_DAYS ? { component: 'image', ageDays } : null;
 }

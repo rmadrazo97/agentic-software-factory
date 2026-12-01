@@ -286,8 +286,10 @@ export const HEALTHZ_PATH = '/healthz';
 /** The host's unattended-upgrades stamps, mounted read-only into the service (compose.yaml). */
 export const HOST_APT_STAMPS = ['/run/asf/host-apt/upgrade-stamp', '/run/asf/host-apt/update-success-stamp'] as const;
 
-/** A release name as `/healthz` and `factory-admin release-offered` take it. */
+/** A release name as `/healthz` shows it. */
 export const RELEASE_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+/** Decision 63: an offered release is a release name or the image digest the update bot offers. */
+export const OFFERED_RE = /^(?:[A-Za-z0-9][A-Za-z0-9._+-]{0,63}|sha256:[0-9a-f]{64})$/;
 const hours = z.number().int().nonnegative().nullable();
 
 export const HealthzSchema = z
@@ -313,7 +315,7 @@ export const HealthzSchema = z
     hostUpdateAgeHours: hours,
     imageAgeHours: hours,
     lastOfferedRelease: z
-      .object({ release: z.string().regex(RELEASE_RE), offeredAgeDays: z.number().int().nonnegative().nullable() })
+      .object({ release: z.string().regex(OFFERED_RE), offeredAgeDays: z.number().int().nonnegative().nullable() })
       .strict()
       .nullable(),
   })
@@ -337,6 +339,11 @@ export function runningRelease(env: Readonly<Record<string, string | undefined>>
   return v !== undefined && RELEASE_RE.test(v) ? v : null;
 }
 
+/** The running image's digest (`ASF_SERVICE_IMAGE`, `<image>@sha256:<64 hex>`), or null. */
+export function runningDigest(env: Readonly<Record<string, string | undefined>> = process.env): string | null {
+  return /@(sha256:[0-9a-f]{64})$/.exec(env.ASF_SERVICE_IMAGE ?? '')?.[1] ?? null;
+}
+
 async function aptStampTime(): Promise<Date | null> {
   let best: Date | null = null;
   for (const p of HOST_APT_STAMPS) {
@@ -357,7 +364,7 @@ export function createHealthz(d: HealthzDeps): { read(): Promise<Healthz> } {
         d.store.getFactoryState().catch(() => null),
         hostUpdatedAt().catch(() => null),
       ]);
-      const digest = /@(sha256:[0-9a-f]{64})$/.exec(env.ASF_SERVICE_IMAGE ?? '')?.[1] ?? null;
+      const digest = runningDigest(env);
       const built = env.ASF_BUILT_AT ? new Date(env.ASF_BUILT_AT) : null;
       const offered = state?.lastOfferedRelease ?? null;
       const offeredAt = state?.offeredAt ?? null;
@@ -371,7 +378,7 @@ export function createHealthz(d: HealthzDeps): { read(): Promise<Healthz> } {
         hostUpdateAgeHours: ageHours(hostAt, now),
         imageAgeHours: ageHours(built && !Number.isNaN(built.getTime()) ? built : null, now),
         lastOfferedRelease:
-          offered !== null && RELEASE_RE.test(offered)
+          offered !== null && OFFERED_RE.test(offered)
             ? {
                 release: offered,
                 offeredAgeDays:

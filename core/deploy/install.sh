@@ -17,7 +17,9 @@
 #      `session` starts (`install-incomplete`).
 #
 # It adds no user, SSH key, token or agent of ours (inv-84): no useradd, no authorized_keys, no
-# `docker login` (the registry is the client's, reached with the host's own credentials).
+# `docker login` (the registry is the client's, reached with the host's own credentials). Operator
+# access is a cloud-managed pass only (decision 62): a 30-minute per-client grant made with the
+# cloud's own tool; the session hook reports each sshd/login session, the cloud audit log records it.
 #
 # --root DIR installs under DIR instead of / (tests, image builds); everything else is the same.
 set -euo pipefail

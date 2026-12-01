@@ -72,7 +72,8 @@ const TRACKER_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /** `tracker_cursor.cursor`'s CHECK: 1 to 512 printable ASCII characters. */
 const CURSOR = /^[ -~]{1,512}$/;
 const SET_ID = /^[0-9a-f]{64}$/;
-const SEMVER = /^[0-9]+\.[0-9]+\.[0-9]+$/;
+/** Decision 63: an offered release is a release name or the offered image's digest (the update bot's pull request). */
+const OFFERED = /^(?:[0-9]+\.[0-9]+\.[0-9]+|sha256:[0-9a-f]{64})$/;
 /** A table name in a dump's row counts. */
 const TABLE_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
 const MAX_DUMP_TABLES = 256;
@@ -688,8 +689,8 @@ export async function setOpsState(db: Db, p: OpsStatePatch): Promise<void> {
     throw new StoreInputError('ops', 'an offered release goes with its time');
   }
   if (p.lastOfferedRelease !== undefined) {
-    if (typeof p.lastOfferedRelease !== 'string' || !SEMVER.test(p.lastOfferedRelease)) {
-      throw new StoreInputError('ops', 'a release is <major>.<minor>.<patch>');
+    if (typeof p.lastOfferedRelease !== 'string' || !OFFERED.test(p.lastOfferedRelease)) {
+      throw new StoreInputError('ops', 'an offered release is <major>.<minor>.<patch> or an image digest');
     }
     if (!isDate(p.offeredAt)) throw new StoreInputError('ops', 'offeredAt must be a valid date');
     set('last_offered_release', p.lastOfferedRelease);

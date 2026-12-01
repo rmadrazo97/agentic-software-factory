@@ -1,7 +1,7 @@
 // Test support for the run module (WP-12): a fresh Postgres database per test file (the real
 // store on dev-pg), the seams fakes for sandbox, harness and forge, stub Publisher and Gates
 // (WP-13, WP-14), and a recording Http. Test code only.
-import { createPeople } from '../../people/index.js';
+
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, readdir, readlink, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -64,6 +64,7 @@ import {
 } from '../../context.js';
 import { createEgress } from '../../egress/index.js';
 import { doorItem } from '../../items/testing/door-item.js';
+import { createPeople } from '../../people/index.js';
 import { createReaper } from '../../reaper/index.js';
 import { basicHealth, createRunModule, type RunModule, type RunModuleOptions } from '../index.js';
 import { ColocatedSeatHost, RecordingStepTools } from './seat-host.js';

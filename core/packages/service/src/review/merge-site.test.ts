@@ -1,10 +1,11 @@
-// inv-43 (plan-v0.5 §7): report-only never merges. Two tiers only, `AUTO_MERGE_MODE` a constant,
-// and the forge's merge called from exactly one place in the service source: `tryMerge`, behind
-// the owner's approval of the head.
+// inv-43 (plan-v0.5 §7): report-only never merges. Two tiers only, `AUTO_MERGE_MODE` the default
+// (`report-only`), and the forge's merge called from exactly one place in the service source:
+// `tryMerge`, behind the owner's approval of the head or (decision 68) the auto-merge switch, which
+// only the Policy's `mergeTiers.autoMerge.mode` turns on, read in one place (`gates/auto-merge.ts`).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AUTO_MERGE_MODE, type AutoMergeMode, TIERS, type Tier } from '@asf/api';
+import { AUTO_MERGE_MODE, AUTO_MERGE_MODES, type AutoMergeMode, TIERS, type Tier } from '@asf/api';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
 const SRC = fileURLToPath(new URL('..', import.meta.url));
@@ -26,7 +27,9 @@ describe('inv-43: report-only never merges', () => {
   it('TIERS holds two values and no auto-merge', () => {
     expect([...TIERS]).toEqual(['approve-merge', 'full-review']);
     expectTypeOf<Tier>().toEqualTypeOf<'approve-merge' | 'full-review'>();
-    expectTypeOf<AutoMergeMode>().toEqualTypeOf<'report-only'>();
+    // Decision 68: two modes; the default is off.
+    expectTypeOf<AutoMergeMode>().toEqualTypeOf<'report-only' | 'low-risk'>();
+    expect([...AUTO_MERGE_MODES]).toEqual(['report-only', 'low-risk']);
     expect(AUTO_MERGE_MODE).toBe('report-only');
   });
 
@@ -42,14 +45,25 @@ describe('inv-43: report-only never merges', () => {
     }
     expect(hits).toHaveLength(1);
     expect(hits[0]).toMatch(/^review\/merge\.ts: forge\.merge\($/);
+    // Decision 68: the auto path reaches it through `tryMerge` only.
+    const auto = readFileSync(join(SRC, 'review/auto-merge.ts'), 'utf8');
+    expect(auto).toMatch(/tryMerge\(/);
   });
 
-  it('nothing in the service source reads or sets an auto-merge mode other than the constant', () => {
+  it('nothing in the service source sets a mode; the Policy switch is read in gates/auto-merge.ts only', () => {
     const hits: string[] = [];
+    const reads: string[] = [];
     for (const file of sources(SRC)) {
       const text = readFileSync(file, 'utf8');
       if (/AUTO_MERGE_MODE\s*=|autoMergeMode\s*[:=]|['"]auto-merge['"]/.test(text)) hits.push(relative(SRC, file));
+      // Code only: comments may name the field.
+      const code = text
+        .split('\n')
+        .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
+        .join('\n');
+      if (/autoMerge\??\.mode\b|\.mode\s*===\s*AUTO_MERGE_ON/.test(code)) reads.push(relative(SRC, file));
     }
     expect(hits).toEqual([]);
+    expect(reads).toEqual(['gates/auto-merge.ts']);
   });
 });

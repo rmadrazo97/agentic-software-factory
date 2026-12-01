@@ -4,6 +4,8 @@
 // cannot be read is left where it is (fail closed) and tried again next tick.
 // v0.3: an onboarding run goes to `onboarding.ts` (never merged); a Program run's merge, by the
 // service or by hand, runs the merge hook (`merge.ts`).
+// Decision 68: with the auto-merge switch on, a low-risk run with no owner approval of its head
+// goes to `auto-merge.ts`, which merges it only when every fact read again allows it.
 import {
   type EffectiveConfig,
   type LogEntryInput,
@@ -14,6 +16,7 @@ import {
 } from '@asf/api';
 import type { Pr, Repo, Review } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
+import { tryAutoMerge } from './auto-merge.js';
 import { startFix } from './fix.js';
 import { finishMerged, neverMerged, reportAtMerge, tryMerge } from './merge.js';
 import { pollOnboarding } from './onboarding.js';
@@ -194,7 +197,16 @@ async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Pr
     return;
   }
   for (const row of fresh) await ctx.store.appendLog(row);
-  if (action.kind !== 'merge') return;
+  if (action.kind !== 'merge') {
+    // Decision 68: no owner approval of the head. With the switch on, a low-risk run may still be
+    // merged by the service (`auto-merge.ts`); off, nothing happens here (report-only, inv-43).
+    await tryAutoMerge(ctx, f, (key) => {
+      if (mem.mergeLogged.has(key)) return false;
+      mem.mergeLogged.add(key);
+      return true;
+    });
+    return;
+  }
   await tryMerge(ctx, f, (check) => {
     const k = `${f.run.id}:${f.pr.headSha}:${check}`;
     if (mem.mergeLogged.has(k)) return false;

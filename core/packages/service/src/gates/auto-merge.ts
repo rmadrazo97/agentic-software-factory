@@ -7,18 +7,21 @@
 //   one that cannot be read, or says anything else, keeps it off (report-only exactly as v0.5).
 //   The applied Policy comes from the control repo's protected branch, so only a person's merged
 //   pull request turns it on; a pack policy cannot (spec's combine floor), and the service never
-//   merges a change to the factory's own files (`AUTO_MERGE_PROTECTED_PATHS`).
+//   merges a change to the factory's own files (`AUTO_MERGE_PROTECTED_PATHS`; the tier already
+//   makes those full review).
 // - A candidate is a run in the lowest-risk tier: `approve-merge`, with a report at the tier that
 //   said "would". Every other run stays report-only: no reason is logged for it.
 // - Every reason that applies is listed, in `AUTO_MERGE_REFUSALS` order; a fact that could not be
 //   read is the worst case (fail closed).
 import {
+  ALWAYS_HUMAN_PATHS,
   AUTO_MERGE_REFUSALS,
   type AutoMergeRefusal,
   CODE_HEALTH_STATUS,
   type EffectiveConfig,
   matchAny,
   type Run,
+  takeoverClass,
 } from '@asf/api';
 import type { BranchRules, Review } from '@asf/seams';
 import type { AutoMergeReport } from '../context.js';
@@ -28,20 +31,15 @@ export const AUTO_MERGE_ON = 'low-risk' as const;
 
 /**
  * Paths only a person merges, whatever the switch and the Policy's `autoMerge.paths` say: the
- * factory's own definition (the switch itself among it), the CI and its checks, and the owners.
+ * always-human paths (the factory's own definition, the switch among it; the CI and its checks;
+ * the owners), and GitHub's other CODEOWNERS place. The tier already makes them full review; this
+ * holds even if a later rung changed that.
  */
-export const AUTO_MERGE_PROTECTED_PATHS: readonly string[] = [
-  '.factory/**',
-  '.github/**',
-  'CODEOWNERS',
-  'docs/CODEOWNERS',
-];
+export const AUTO_MERGE_PROTECTED_PATHS: readonly string[] = [...ALWAYS_HUMAN_PATHS, 'docs/CODEOWNERS'];
 
 /** Whether the switch is on: every judging Policy readable and set to `low-risk`. */
 export function autoMergeSwitch(configs: readonly (EffectiveConfig | null)[]): boolean {
-  return (
-    configs.length > 0 && configs.every((c) => c !== null && c.policy.autoMerge?.mode === AUTO_MERGE_ON)
-  );
+  return configs.length > 0 && configs.every((c) => c !== null && c.policy.autoMerge?.mode === AUTO_MERGE_ON);
 }
 
 /** A run in the lowest-risk tier: approve-merge, and "would" when its tier was chosen. */
@@ -53,9 +51,13 @@ export function isLowestTier(run: Pick<Run, 'tier' | 'wouldAutoMerge' | 'autoMer
   );
 }
 
-/** Changed files only a person merges. */
+/**
+ * Changed files only a person merges: the list above, and (case-folded, as the launcher's takeover
+ * check reads them) every never-auto-merge, always-human and forbidden class, or a path that might
+ * pass for one.
+ */
 export function protectedPathHits(files: readonly string[]): string[] {
-  return files.filter((f) => matchAny(AUTO_MERGE_PROTECTED_PATHS, f));
+  return files.filter((f) => matchAny(AUTO_MERGE_PROTECTED_PATHS, f) || takeoverClass(f) !== null);
 }
 
 /**
@@ -77,7 +79,9 @@ export function reviewsMet(i: {
   }
   const all = [...latest.values()];
   if (all.some((r) => r.state === 'changes_requested')) return false;
-  const approvers = all.filter((r) => r.state === 'approved' && r.commitSha === i.headSha && r.authorId !== i.prAuthorId);
+  const approvers = all.filter(
+    (r) => r.state === 'approved' && r.commitSha === i.headSha && r.authorId !== i.prAuthorId,
+  );
   if (approvers.length < i.rules.approvals) return false;
   if (i.rules.codeOwnerReview && !approvers.some((r) => i.codeOwnerIds.has(r.authorId))) return false;
   return true;

@@ -1,14 +1,17 @@
+export { type AutoMergeOutcome, type AutoMergeRequest, stillClear, tryAutoMerge } from './auto-merge.js';
 export { cutUtf8, readDiff } from './diff.js';
 export { type FixRequest, startFix } from './fix.js';
 export {
   checksAllowMerge,
   finishMerged,
   hasMergeHook,
+  type MergeBasis,
   type MergeRequest,
   mergeTitle,
   neverMerged,
   recordMerged,
   reportAtMerge,
+  storedTier,
   tryMerge,
 } from './merge.js';
 export { createReviewModule, type ReviewModuleOptions } from './module.js';
@@ -37,6 +40,7 @@ export {
   type HeadJudgement,
   type HeadReview,
   judgeHead,
+  judgingConfigs,
   NOT_REVIEWED,
   originOf,
   type PostedReview,

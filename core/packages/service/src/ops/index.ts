@@ -1,21 +1,24 @@
 // V8-11's running parts (plan-v0.8 3.1), one object for `main.ts` to start and stop (request V8-11
-// §3): the session-hook socket (`operator.access`), and one tick a minute that takes the nightly
-// dump when due, writes `patch.stale` once a day while the offered release is not running, and
-// pages from the run log (both destinations). The admin commands are `ops/admin.ts`; the binary
+// §3): the session-hook socket (`operator.access`), and one tick a minute that records the update
+// bot's offer (decision 63: read through the forge, hourly), takes the nightly dump when due, writes
+// `patch.stale` once a day while the offered release is not running, and pages from the run log
+// (both destinations). The admin commands are `ops/admin.ts`; the binary
 // is `ops/factory-admin.ts`.
 import type { DeployDump, DeployPages, Store } from '@asf/api';
 import type { DumpStore } from '@asf/seams';
 import type { ServiceLogger } from '../context.js';
-import { runningRelease } from '../health.js';
+import { runningDigest, runningRelease } from '../health.js';
 import { type AccessListener, createAccessListener } from './access.js';
 import { type DbTools, pgCliTools } from './db-tools.js';
 import { createDumpScheduler } from './dump.js';
+import { OFFER_READ_EVERY_MS } from './offer.js';
 import { createPager, createPageWatcher, type Pager } from './pages.js';
 import { patchStaleOf } from './rules.js';
 
 export { ACCESS_SOCKET_PATH, createAccessListener } from './access.js';
 export { type DbTools, pgCliTools, RESTORE_SCRATCH_DB } from './db-tools.js';
 export { createDumpScheduler, runDump } from './dump.js';
+export { OFFER_READ_EVERY_MS, offeredDigestOf, RELEASE_FILE_RE, readOfferedImage } from './offer.js';
 export { createPager, createPageWatcher, pageKindOf, pageText } from './pages.js';
 export { runRestoreCheck } from './restore.js';
 export { ageHours, compareRowCounts, dumpDue, installGate, patchStaleOf } from './rules.js';
@@ -36,6 +39,12 @@ export interface OpsDeps {
   env?: Readonly<Record<string, string | undefined>>;
   /** Default true; false leaves the socket off (a host without the hook folder). */
   access?: boolean;
+  /**
+   * Decision 63: the image digest the update bot's open pull request offers (`readOfferedImage` on
+   * the control repo), null when none is open; throws when the forge cannot be read. Absent: no
+   * offer is read (an install without a forge, a test).
+   */
+  offer?: () => Promise<string | null>;
 }
 
 export interface Ops {
@@ -74,19 +83,35 @@ export function createOps(d: OpsDeps): Ops {
           ...(d.accessSocketPath ? { path: d.accessSocketPath } : {}),
         });
   let staleDay: string | null = null;
+  let offerReadAt: number | null = null;
   let timer: NodeJS.Timeout | null = null;
   let ticking: Promise<void> | null = null;
+
+  /** Decision 63: a new offer is recorded with the day it was first seen; an unchanged one is left as it is. */
+  async function recordOffer(): Promise<void> {
+    if (!d.offer) return;
+    const now = d.now();
+    if (offerReadAt !== null && now.getTime() - offerReadAt < OFFER_READ_EVERY_MS) return;
+    offerReadAt = now.getTime();
+    const digest = await d.offer();
+    if (digest === null) return;
+    const state = await d.store.getFactoryState();
+    if (state.lastOfferedRelease === digest) return;
+    await d.store.setOpsState({ lastOfferedRelease: digest, offeredAt: now });
+    d.log.info('ops.release_offered');
+  }
 
   async function patchStale(): Promise<void> {
     const now = d.now();
     const day = now.toISOString().slice(0, 10);
     if (staleDay === day) return;
     const state = await d.store.getFactoryState();
-    // Correctness review 3: with no offer recorded (`factory-admin release-offered`), `patch.stale`
-    // cannot fire; say so once a day rather than stay silent.
+    // Correctness review 3: with no offer seen yet (decision 63: the update bot's pull request),
+    // `patch.stale` cannot fire; say so once a day rather than stay silent.
     if (!state.lastOfferedRelease) d.log.warn('ops.patch_stale_untracked');
+    const env = d.env ?? process.env;
     const due = patchStaleOf(
-      runningRelease(d.env ?? process.env),
+      { release: runningRelease(env), digest: runningDigest(env) },
       { release: state.lastOfferedRelease ?? null, at: state.offeredAt ?? null },
       now,
     );
@@ -114,6 +139,7 @@ export function createOps(d: OpsDeps): Ops {
 
   async function tick(): Promise<void> {
     ticking ??= (async () => {
+      await step('offer', recordOffer);
       await step('patch-stale', patchStale);
       // Pages first: a dump can take minutes.
       await step('pages', () => watcher.tick());

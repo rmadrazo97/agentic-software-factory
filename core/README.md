@@ -1165,27 +1165,49 @@ Plan: `docs/poc/plan-v0.8.md`. What a client install adds; every part below is o
   tracker item (key `<prefix>-<n>`, the request's link in its answer); the service keeps key, tracker
   ID, app and queue state, no title or text. Without `deploy.tracker`, `request` refuses
   (`no-tracker`) and creates nothing. Agent-raised items keep their `raised` text, which expires as
-  before. **Ring 0 upgrade order:** migrate without the last file (`node-pg-migrate up
-  --ignore-pattern '\..*|20261207000000002_request_text_out\.sql'`), run `factory-admin tracker
-  export`, then migrate again: `20261207000000002_request_text_out` drops the request text and the
-  requester login, and refuses to run while an open item is still outside the tracker. Issues with the label are polled every minute; one no level-holder filed is
+  before. **Ring 0 upgrade order:** migrate without the last two files (`node-pg-migrate up
+  --ignore-pattern '\..*|20261207000000002_request_text_out\.sql|20261207000000003_offered_image\.sql'`;
+  the migration order is checked, so the later file waits too), run `factory-admin tracker export`,
+  then migrate again: `20261207000000002_request_text_out` drops the request text and the requester
+  login, and refuses to run while an open item is still outside the tracker. Issues with the label are polled every minute; one no level-holder filed is
   gated (triage only, `non-member` in every auto-merge report, for good). Merge sets "Merged"; the
   client's release step (`packs/kit/ci/release-mark.yml`) completes or reopens it.
-- **People.** `levels.{ship,build,propose}` in a Policy map host teams (`'*'` or `@org/team`), read
-  again on every call; a person in no team is a non-member; the forge down refuses. Without `levels`
-  the configured owner alone acts, as before. Every stored actor is an opaque ID (`person:<uuid>`).
+- **People.** `levels.{ship,build,propose}` in a Policy map host teams (`'*'`, `@org/team`, or
+  `writers`: the control repository's writers), read again on every call; a person in none is a
+  non-member; the forge down refuses. **Without `levels`** (decision 60) the configured owner is Ship,
+  the control repository's writers (write or admin, read from GitHub on every call) are Build and its
+  readers Propose; anyone else is a non-member. The owner's level needs no forge read, so stopping
+  never waits on GitHub; a writer's level is read again at each step start and an unreadable read
+  makes the run wait (`waiting (level)`). A person acts as themselves after `factory login`. Every
+  stored actor is an opaque ID (`person:<uuid>`).
+- **A client organisation.** With `deploy.organisation` the organisation is the account: its repos
+  pass `request`, `accept`, `onboard` and the CI credential check where the App is installed on it
+  (the owner is a person in it; correctness review 1).
 - **`sre`.** An app whose merged Policy lists `ci-failure`, `dependency-update` or `security-update`
   gets an item from fixed fields when the forge reports one; its run is `sre`'s (maintenance lane)
   and its pull request waits for a person.
 - **Replay.** `factory replay --runner next` (Ship level) needs `runners.next` in `factory.yaml` and a
-  key route (a dollar cap). The baseline test command a replay grades with is an **owner call that is
-  still open** (`core/.build/notes/V8-F.md`): until it is made, every item is left out
-  (`no-test-command`) and a set is refused `no-items`.
+  key route (a dollar cap). The grader runs the locked pack's onboarding `detect` and `baseline`
+  steps on the graded tree, as onboarding step 2 did (decision 61): `detect` picks the app's own
+  test command, `baseline` runs install, build and the tests once with no network. Nothing is
+  configured or stored; a tree where `detect` finds no test command grades `infra`, never `passed`.
+- **Offered releases** (decision 63). The service reads the update bot's open pull request on the
+  control repo (the one that moves only `factory-release.yaml`'s pinned digest) through the forge,
+  hourly, and records the offered digest with the day it first saw it (`factory_state`,
+  `/healthz`'s `lastOfferedRelease`). `patch.stale` pages once the offer is 14 days old and the
+  running image (`ASF_SERVICE_IMAGE`'s digest) is still another one. Nothing runs on the host for it.
+- **Operator access** (decision 62: a cloud-managed pass only). We reach a client host only through
+  a 30-minute grant made with the client's cloud's own tool for that one client and work item
+  (`@asf/operator-access` renders the AWS documents: closed roles, MFA, the exact window, a
+  one-minute key pushed by EC2 Instance Connect); nothing standing. The install adds **no OS user,
+  SSH key, token or agent** of ours. The session hook (`pam_exec`, `optional`, in `/etc/pam.d/sshd`
+  and `/etc/pam.d/login`) reports each session's open and close to the service, which writes
+  `operator.access` (the login's class only, never the name) and lists it in the weekly digest; the
+  cloud's audit log is the record that counts (`packs/kit/checklist.md` §6).
 - **Auto-merge** stays report-only; `no-owner` (nobody named for `.factory/**` in CODEOWNERS merged or
   accepted in 8 weeks), `non-member` and `below-ship` are blockers.
-- **Open owner calls** (the code refuses until each is made): the OS users `asf-read`/`asf-ops` and
-  the grant (OP-1), who records an offered release (OP-2; `patch.stale` counts from `offered_at`),
-  the replay baseline command, and the "repository writers" default level (no `levels`: owner only).
+- **Owner calls made** (Round 11, 2026-12-01): default levels (60), the replay grader's commands
+  (61), operator access (62) and who records an offered release (63), as described above.
 
 ## 10. Files
 

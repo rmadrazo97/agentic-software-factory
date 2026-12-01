@@ -29,8 +29,8 @@ import type {
   ForgeTeam,
   OrgRoster,
   Pr,
-  RepoPermission,
   Repo,
+  RepoPermission,
   Review,
   ReviewState,
 } from '../types.js';

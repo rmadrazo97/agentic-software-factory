@@ -20,6 +20,8 @@ const DUMP = {
   recipients: ['age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p'],
   at: '02:00',
 } as const;
+/** The client's update bot (Renovate): a forge user of its own. */
+const UPDATE_BOT_ID = 4900;
 const PAGES = {
   ours: { url: 'https://pages.factory.example/acme' },
   client: { url: 'https://hooks.acme.example/factory' },
@@ -83,14 +85,36 @@ describe.skipIf(!hasDatabase)('(bz, cb) the install', () => {
     const kills = (await w.events()).filter((e) => e.event === 'kill_switch');
     expect(kills.at(-1)?.data).toMatchObject({ scope: 'app', app: APP });
 
-    // A page: the offered release has not run for 20 days (`patch.stale`); both destinations get it.
+    // Decision 63: the update bot opens its pull request on the control repo (only factory-release.yaml
+    // moves); the service reads it through the forge and records the offer, with the day it saw it.
+    const offered = `sha256:${'ab'.repeat(32)}`;
+    await w.forge.pushAs(w.repo, 'renovate/factory-image', {
+      authorId: UPDATE_BOT_ID,
+      files: { 'factory-release.yaml': `image: ghcr.io/our-org/factory:stable@${offered}\n` },
+    });
+    await w.forge.openPrAs(w.repo, {
+      branch: 'renovate/factory-image',
+      title: 'factory: update factory digest',
+      authorId: UPDATE_BOT_ID,
+    });
+    await w.svc.ops.tick();
+    const state = await w.store.getFactoryState();
+    expect(state.lastOfferedRelease).toBe(offered);
+    expect(Math.abs((state.offeredAt?.getTime() ?? 0) - w.clock.now().getTime())).toBeLessThan(60_000);
+    expect((await w.healthz()).lastOfferedRelease).toEqual({ release: offered, offeredAgeDays: 0 });
+    expect((await w.events()).some((e) => e.event === 'patch.stale')).toBe(false);
+
+    // A page: 15 days on, the offered image is still not the one running (`patch.stale`); both
+    // destinations get it.
+    w.clock.advance(15 * 86_400_000);
+    // (The nightly dump stays not due.)
     await w.store.setOpsState({
-      lastOfferedRelease: '2026.11.1',
-      offeredAt: new Date(now.getTime() - 20 * 86_400_000),
+      lastDump: { at: w.clock.now(), name: 'asf-20261216T020000Z.dump.age', counts: { work_items: 0 } },
     });
     await w.svc.ops.tick();
     await w.svc.ops.tick();
     expect((await w.events()).some((e) => e.event === 'patch.stale')).toBe(true);
+    expect((await w.store.getFactoryState()).offeredAt?.getTime()).toBe(state.offeredAt?.getTime());
     expect(sent.map((p) => new URL(p.url).origin).sort()).toEqual(
       [new URL(PAGES.client.url).origin, new URL(PAGES.ours.url).origin].sort(),
     );
@@ -111,10 +135,10 @@ describe.skipIf(!hasDatabase)('(bz, cb) the install', () => {
     });
     const at = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
     const opened = w.clock.now();
-    await hookLine(socket, `asf-access v1 open ${at(opened)} asf-ops sshd 4242\n`);
+    await hookLine(socket, `asf-access v1 open ${at(opened)} ubuntu sshd 4242\n`);
     // 25 minutes later (the listener refuses a time skewed from its own clock).
     w.clock.advance(25 * 60_000);
-    await hookLine(socket, `asf-access v1 close ${at(w.clock.now())} asf-ops sshd 4242\n`);
+    await hookLine(socket, `asf-access v1 close ${at(w.clock.now())} ubuntu sshd 4242\n`);
     const rows = await waitFor('two operator.access rows', async () => {
       const r = (await w.events()).filter((e) => e.event === 'operator.access');
       return r.length >= 2 ? r : null;
@@ -124,8 +148,9 @@ describe.skipIf(!hasDatabase)('(bz, cb) the install', () => {
     expect(rows.every((r) => r.actor === 'service')).toBe(true);
     const digest = await w.client.digest({});
     expect(digest.operatorSessions).toHaveLength(1);
-    expect(digest.operatorSessions?.[0]).toMatchObject({ account: 'operator-write', minutes: 25 });
-    expect(JSON.stringify(await w.events())).not.toContain('asf-ops');
-    expect(JSON.stringify(digest)).not.toContain('asf-ops');
+    // Decision 62: the cloud's pass logs in as the image's own user (no OS user of ours): class `other`.
+    expect(digest.operatorSessions?.[0]).toMatchObject({ account: 'other', minutes: 25 });
+    expect(JSON.stringify(await w.events())).not.toContain('ubuntu');
+    expect(JSON.stringify(digest)).not.toContain('ubuntu');
   }, 240_000);
 });

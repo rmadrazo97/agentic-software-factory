@@ -314,7 +314,11 @@ export interface FactoryState {
    */
   lastDumpName?: string | null;
   lastDumpCounts?: Readonly<Record<string, number>> | null;
-  /** v0.8 §6 (3.6, OP-2): the last release offered to this install, and when (`patch.stale` counts from it). */
+  /**
+   * v0.8 §6 (3.6, OP-2; decision 63): the last release offered to this install, and when
+   * (`patch.stale` counts from it): the image digest the update bot's open pull request pins, as the
+   * service read it through the forge (a release name `<n>.<n>.<n>` stays valid).
+   */
   lastOfferedRelease?: string | null;
   offeredAt?: Date | null;
 }

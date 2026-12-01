@@ -2,7 +2,7 @@
 // run control and WP-13's publisher stubbed (the plan's wave-2 rule: cross-module calls are
 // stubbed in unit tests). A run is brought to `waiting (ci)` with an open PR, as the worker
 // would leave it after the build step.
-import { createPeople } from '../../people/index.js';
+
 import { Readable } from 'node:stream';
 import {
   type Actor,
@@ -44,6 +44,7 @@ import {
 } from '../../context.js';
 import { createGates } from '../../gates/gates.js';
 import { doorItem } from '../../items/testing/door-item.js';
+import { createPeople } from '../../people/index.js';
 import { createReviewer } from '../reviewer.js';
 
 export const APP = 'my-app';

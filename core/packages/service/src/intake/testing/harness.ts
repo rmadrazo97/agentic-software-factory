@@ -1,6 +1,6 @@
 // Test support for intake (WP-11): a fresh Postgres database per describe block (the real store
 // on dev-pg, as wave 2 does), a ServiceContext whose other modules are stubs, and recorders.
-import { createPeople } from '../../people/index.js';
+
 import { randomBytes } from 'node:crypto';
 import {
   type ActionInput,
@@ -35,6 +35,7 @@ import type {
   SessionLaneSnapshot,
 } from '../../context.js';
 import { notWiredLaunchParts, notWiredSessionParts } from '../../context.js';
+import { createPeople } from '../../people/index.js';
 
 const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');

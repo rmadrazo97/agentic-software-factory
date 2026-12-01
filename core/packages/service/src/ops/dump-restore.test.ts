@@ -6,10 +6,12 @@ import { createHash } from 'node:crypto';
 import { PassThrough, Readable } from 'node:stream';
 import { dumpName, RestoreCheckedDataSchema } from '@asf/api';
 import { ageFile, clearSqlDump } from '@asf/seams/contract';
-import { FakeDumpStore } from '@asf/seams/fakes';
+import { FakeDumpStore, FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { describe, expect, it } from 'vitest';
 import { DbToolError, type DbTools } from './db-tools.js';
 import { createDumpScheduler, runDump } from './dump.js';
+import { createOps } from './index.js';
+import { offeredDigestOf, readOfferedImage } from './offer.js';
 import { identityLines, runRestoreCheck } from './restore.js';
 import { dumpDue, installGate, patchStaleOf } from './rules.js';
 import { FakeOpsStore, silentLog } from './testing/fake-ops-store.js';
@@ -276,13 +278,98 @@ describe('patch.stale (OP-2)', () => {
   it('counts from the offer; due at 14 days when the offered release is not running', () => {
     const at = new Date('2026-11-01T00:00:00Z');
     const offered = { release: '0.8.1', at };
-    expect(patchStaleOf('0.8.1', offered, new Date('2026-12-01T00:00:00Z'))).toBeNull();
-    expect(patchStaleOf('0.8.0', offered, new Date('2026-11-14T23:00:00Z'))).toBeNull();
-    expect(patchStaleOf('0.8.0', offered, new Date('2026-11-15T00:00:00Z'))).toEqual({
+    const run = (release: string | null, digest: string | null = null) => ({ release, digest });
+    expect(patchStaleOf(run('0.8.1'), offered, new Date('2026-12-01T00:00:00Z'))).toBeNull();
+    expect(patchStaleOf(run('0.8.0'), offered, new Date('2026-11-14T23:00:00Z'))).toBeNull();
+    expect(patchStaleOf(run('0.8.0'), offered, new Date('2026-11-15T00:00:00Z'))).toEqual({
       component: 'image',
       ageDays: 14,
     });
-    expect(patchStaleOf(null, offered, new Date('2026-11-20T00:00:00Z'))).toMatchObject({ ageDays: 19 });
-    expect(patchStaleOf('0.8.0', { release: null, at: null }, new Date())).toBeNull();
+    expect(patchStaleOf(run(null), offered, new Date('2026-11-20T00:00:00Z'))).toMatchObject({ ageDays: 19 });
+    expect(patchStaleOf(run('0.8.0'), { release: null, at: null }, new Date())).toBeNull();
+  });
+
+  it("decision 63: an offered image digest is matched against the running image's digest", () => {
+    const at = new Date('2026-11-01T00:00:00Z');
+    const offered = { release: DIGEST_A, at };
+    const late = new Date('2026-11-20T00:00:00Z');
+    expect(patchStaleOf({ release: '0.8.1', digest: DIGEST_A }, offered, late)).toBeNull();
+    expect(patchStaleOf({ release: '0.8.1', digest: DIGEST_B }, offered, late)).toMatchObject({ ageDays: 19 });
+    // An unknown running digest is not running it (fail closed); a release name never stands for a digest.
+    expect(patchStaleOf({ release: DIGEST_A, digest: null }, offered, late)).toMatchObject({ ageDays: 19 });
+  });
+});
+
+const DIGEST_A = `sha256:${'a'.repeat(64)}`;
+const DIGEST_B = `sha256:${'b'.repeat(64)}`;
+
+describe('decision 63: the offer is the update bot pull request, read through the forge', () => {
+  const bot = 4900;
+  const file = (d: string) => `# factory-release.yaml\nimage: ghcr.io/our-org/factory:stable@${d}\n`;
+
+  async function forgeWithRepo() {
+    const forge = new FakeForge();
+    const repo = fakeRepo();
+    await forge.addRepo(repo, { 'factory-release.yaml': file(DIGEST_A), 'README.md': 'x\n' });
+    return { forge, repo };
+  }
+
+  it('the newest open pull request that moves only factory-release.yaml offers its pinned digest', async () => {
+    const { forge, repo } = await forgeWithRepo();
+    try {
+      expect(await readOfferedImage(forge, repo)).toBeNull();
+      // A person's pull request that also changes other files is no offer; a draft neither.
+      await forge.pushAs(repo, 'feature', {
+        authorId: 7,
+        files: { 'factory-release.yaml': file(DIGEST_B), 'a.ts': '1' },
+      });
+      await forge.openPrAs(repo, { branch: 'feature', title: 'x', authorId: 7 });
+      await forge.pushAs(repo, 'renovate/draft', { authorId: bot, files: { 'factory-release.yaml': file(DIGEST_B) } });
+      const draft = await forge.openPrAs(repo, { branch: 'renovate/draft', title: 'x', authorId: bot, draft: true });
+      expect(await readOfferedImage(forge, repo)).toBeNull();
+      // Off the one shape (a tag other than `stable`): no offer.
+      await forge.pushAs(repo, 'renovate/odd', {
+        authorId: bot,
+        files: { 'factory-release.yaml': 'image: ghcr.io/our-org/factory:latest@sha256:00\n' },
+      });
+      await forge.openPrAs(repo, { branch: 'renovate/odd', title: 'x', authorId: bot });
+      expect(await readOfferedImage(forge, repo)).toBeNull();
+      forge.setDraft(repo, draft.number, false);
+      expect(await readOfferedImage(forge, repo)).toBe(DIGEST_B);
+      expect(offeredDigestOf(file(DIGEST_A))).toBe(DIGEST_A);
+    } finally {
+      await forge.cleanup();
+    }
+  });
+
+  it('the ops tick records a new offer once, with the day it was first seen; patch.stale fires 14 days on', async () => {
+    let now = new Date('2026-11-01T10:00:00Z');
+    const store = new FakeOpsStore(() => now);
+    let offer: string | null = DIGEST_B;
+    const ops = createOps({
+      deploy: undefined,
+      postgresUrl: 'postgresql:///unused',
+      store: store as never,
+      dumpStore: {} as never,
+      now: () => now,
+      log: { info() {}, warn() {}, error() {} },
+      access: false,
+      tools: {} as never,
+      env: { ASF_RELEASE: '0.8.1', ASF_SERVICE_IMAGE: `registry/asf/service@${DIGEST_A}` },
+      offer: async () => offer,
+    });
+    await ops.tick();
+    expect(store.state.lastOfferedRelease).toBe(DIGEST_B);
+    expect(store.state.offeredAt?.toISOString()).toBe('2026-11-01T10:00:00.000Z');
+    // Seen again later: the day stays the first one.
+    now = new Date('2026-11-16T10:00:00Z');
+    await ops.tick();
+    expect(store.state.offeredAt?.toISOString()).toBe('2026-11-01T10:00:00.000Z');
+    expect(store.log.filter((r) => r.event === 'patch.stale')).toHaveLength(1);
+    // The pull request merged (none open): nothing new is recorded, the last offer stands.
+    offer = null;
+    now = new Date('2026-11-17T12:00:00Z');
+    await ops.tick();
+    expect(store.state.lastOfferedRelease).toBe(DIGEST_B);
   });
 });

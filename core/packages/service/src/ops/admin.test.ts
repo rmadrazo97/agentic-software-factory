@@ -10,13 +10,7 @@ import { ADMIN_EXIT, type AdminDeps, runAdmin } from '../admin.js';
 import type { ServiceConfig } from '../context.js';
 import { createHealthz, HealthzSchema, runningRelease } from '../health.js';
 import { notWiredLaunchParts } from '../launch-context.js';
-import {
-  makeDumpCommand,
-  makeHealthCommand,
-  makeReleaseOfferedCommand,
-  makeRestoreCheckCommand,
-  OPS_ADMIN_COMMANDS,
-} from './admin.js';
+import { makeDumpCommand, makeHealthCommand, makeRestoreCheckCommand, OPS_ADMIN_COMMANDS } from './admin.js';
 import type { DbTools } from './db-tools.js';
 import { adminMain, wiredAdminAdapters } from './factory-admin.js';
 import { FakeOpsStore } from './testing/fake-ops-store.js';
@@ -101,30 +95,6 @@ describe('factory-admin: the ops commands', () => {
     });
   });
 
-  it('release-offered records the offer patch.stale counts from (correctness review 3)', async () => {
-    const e = deps();
-    const cmd = makeReleaseOfferedCommand();
-    expect(await cmd.run(['v0.8.1'], e.d)).toEqual({
-      code: ADMIN_EXIT.ok,
-      out: `offered release recorded: v0.8.1 on ${e.d.clock.now().toISOString().slice(0, 10)}`,
-    });
-    let state = await e.d.store.getFactoryState();
-    expect(state.lastOfferedRelease).toBe('v0.8.1');
-    expect(state.offeredAt?.getTime()).toBe(e.d.clock.now().getTime());
-    expect((await cmd.run(['v0.8.2', '--at', '2026-11-20'], e.d)).code).toBe(ADMIN_EXIT.ok);
-    state = await e.d.store.getFactoryState();
-    expect(state.offeredAt?.toISOString()).toBe('2026-11-20T00:00:00.000Z');
-    for (const args of [
-      [],
-      ['bad release'],
-      ['v1', '--at'],
-      ['v1', '--at', '2026-13-40'],
-      ['v1', '--at', '2999-01-01'],
-    ]) {
-      expect((await cmd.run(args, e.d)).code, args.join(' ')).toBe(ADMIN_EXIT.usage);
-    }
-  });
-
   it('dump [--if-older-hours N]: stored, skipped, or failed with a code', async () => {
     const e = deps();
     const dump = makeDumpCommand(opts);
@@ -166,7 +136,7 @@ describe('factory-admin: the ops commands', () => {
   });
 
   it("the three commands, by name, for admin.ts's table", () => {
-    expect(OPS_ADMIN_COMMANDS.map((c) => c.name)).toEqual(['restore', 'dump', 'health', 'release-offered']);
+    expect(OPS_ADMIN_COMMANDS.map((c) => c.name)).toEqual(['restore', 'dump', 'health']);
   });
 });
 

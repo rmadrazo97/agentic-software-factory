@@ -306,7 +306,13 @@ describe('decision 60: the `writers` selector in `levels`', () => {
     const forge = new FakeTeams('acme').addTeam('leads', SHIP);
     forge.members.add(MEMBER);
     forge.perms.set(OUTSIDE_WRITER, 'write').set(MEMBER, 'read').set(SHIP, 'admin');
-    const people = createPeople({ forge, store: new MemoryPersonStore(), org: 'acme', levels: () => levels, writersRepo: CONTROL });
+    const people = createPeople({
+      forge,
+      store: new MemoryPersonStore(),
+      org: 'acme',
+      levels: () => levels,
+      writersRepo: CONTROL,
+    });
     return { forge, people };
   }
 

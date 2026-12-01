@@ -173,6 +173,7 @@ export interface OpsStatePatch {
   restoreCheckedAt?: Date;
   /** A dump's three facts are set together (`factory_state_dump_triple`). */
   lastDump?: { at: Date; name: string; counts: Readonly<Record<string, number>> };
+  /** Decision 63: a release name (`<n>.<n>.<n>`) or the offered image digest (`sha256:<64 hex>`). */
   lastOfferedRelease?: string;
   offeredAt?: Date;
 }
