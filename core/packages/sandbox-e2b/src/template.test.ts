@@ -1,15 +1,18 @@
 // Structural checks that the template (`template/`) matches what the adapter assumes of the VM.
 // The template itself is built and run only on the KVM host (spike S6, wave D).
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { LOCKDOWN_BIN, RUN_HOME, RUN_USER } from './vm.js';
 
 const dir = fileURLToPath(new URL('../template/', import.meta.url));
 const dockerfile = readFileSync(join(dir, 'Dockerfile'), 'utf8');
 const lockdown = readFileSync(join(dir, 'asf-lockdown'), 'utf8');
+const managed = readFileSync(join(dir, 'managed-settings.json'), 'utf8');
 const code = (s: string) =>
   s
     .split('\n')
@@ -34,8 +37,84 @@ describe('template/Dockerfile', () => {
       expect(dockerfile).toMatch(new RegExp(`\\b${pkg}\\b`));
     }
   });
-  it('holds no credential or harness', () => {
-    expect(code(dockerfile)).not.toMatch(/ENV |ARG [A-Z_]*(KEY|TOKEN|SECRET)|claude|\.mcp/i);
+  it('holds no credential, login or MCP config', () => {
+    expect(code(dockerfile)).not.toMatch(/ENV |ARG [A-Z_]*(KEY|TOKEN|SECRET)|ANTHROPIC|OAUTH|\.mcp/i);
+    expect(managed).not.toMatch(/KEY|TOKEN|SECRET|ANTHROPIC_|apiKeyHelper/i);
+  });
+  // v0.7 (plan-v0.7 3.5, inv-66; V7-7): the pinned harness, root-owned, where `harness-claude`'s
+  // pinned root expects it (`/opt/asf/harness/<version>/claude`); the run user can run it only.
+  it('installs the pinned harness root-owned under /opt/asf/harness/<version>/, never writable by the run user', () => {
+    const body = code(dockerfile);
+    expect(body).toMatch(/^ARG HARNESS_VERSION=$/m);
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a Dockerfile build argument
+    expect(body).toContain('COPY harness/claude /opt/asf/harness/${HARNESS_VERSION}/claude');
+    expect(body).toContain("grep -Eq '^[0-9]+\\.[0-9]+\\.[0-9]+$'");
+    expect(body).toContain('chown -R root:root /opt/asf');
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a Dockerfile build argument
+    expect(body).toContain('chmod 0755 "/opt/asf/harness/${HARNESS_VERSION}/claude"');
+    // Nothing is fetched at build time, nothing is given to the run user, nothing is group- or world-writable.
+    expect(body).not.toMatch(/chown[^\n]*\basf\b|curl|wget|npm /);
+    const modes = [...body.matchAll(/chmod (?:-R )?([0-7]{3,4}) /g)].map((m) => m[1]);
+    expect(modes.length).toBeGreaterThan(0);
+    for (const m of modes) expect(['0700', '0755', '0644']).toContain(m);
+  });
+  it('managed settings: bypass mode off, auto-update and nonessential traffic off, root-owned', () => {
+    expect(JSON.parse(managed)).toEqual({
+      permissions: { disableBypassPermissionsMode: 'disable' },
+      env: { DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
+    });
+    expect(code(dockerfile)).toContain('COPY managed-settings.json /etc/claude-code/managed-settings.json');
+    expect(code(dockerfile)).toContain('chmod 0644 /etc/claude-code/managed-settings.json');
+  });
+});
+
+describe('template/build.sh (v0.7: the harness binary)', () => {
+  const run = (env: Record<string, string>) => {
+    const bin = mkdtempSync(join(tmpdir(), 'asf-e2b-cli-'));
+    // A stand-in `e2b` CLI: records that a build ran, builds nothing.
+    writeFileSync(join(bin, 'e2b'), `#!/bin/sh\necho built >"${bin}/ran"\n`, { mode: 0o755 });
+    try {
+      const r = spawnSync('bash', [join(dir, 'build.sh')], {
+        env: { PATH: `${bin}:/usr/bin:/bin`, ...env },
+        encoding: 'utf8',
+      });
+      return { code: r.status, out: r.stdout, err: r.stderr, built: existsSync(join(bin, 'ran')) };
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  };
+  const work = mkdtempSync(join(tmpdir(), 'asf-e2b-harness-'));
+  const binary = join(work, 'claude');
+  writeFileSync(binary, 'not really a harness\n');
+  const sha = createHash('sha256').update(readFileSync(binary)).digest('hex');
+  const good = {
+    ASF_TEMPLATE_BASE: `debian:bookworm-slim@sha256:${'0'.repeat(64)}`,
+    ASF_HARNESS_VERSION: '2.1.332',
+    ASF_HARNESS_BINARY: binary,
+    ASF_HARNESS_SHA256: sha,
+  };
+  afterAll(() => rmSync(work, { recursive: true, force: true }));
+
+  it('builds with the checked binary and prints the digest to record', () => {
+    const r = run(good);
+    expect(r.code).toBe(0);
+    expect(r.built).toBe(true);
+    expect(r.out).toContain(`harness.digests: { "2.1.332": "sha256:${sha}" }`);
+  });
+  it('a binary whose SHA-256 is not the given one never enters a build', () => {
+    const r = run({ ...good, ASF_HARNESS_SHA256: 'f'.repeat(64) });
+    expect(r.code).toBe(2);
+    expect(r.built).toBe(false);
+  });
+  it.each([
+    ['ASF_HARNESS_VERSION', 'latest'],
+    ['ASF_HARNESS_BINARY', join(work, 'missing')],
+    ['ASF_HARNESS_SHA256', 'abc'],
+    ['ASF_TEMPLATE_BASE', 'debian:bookworm-slim'],
+  ])('refuses a bad %s', (k, v) => {
+    const r = run({ ...good, [k]: v });
+    expect(r.code).toBe(2);
+    expect(r.built).toBe(false);
   });
 });
 
