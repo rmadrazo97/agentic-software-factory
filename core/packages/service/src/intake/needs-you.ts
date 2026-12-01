@@ -18,7 +18,6 @@ import {
   type NeedsYouRow,
   type Repo,
   type Run,
-  repoOfOnboardUrl,
   type SessionLaneCount,
   TIER_REASONS,
   type TierReason,
@@ -355,13 +354,12 @@ async function runFacts(
 
 /**
  * The repo of a run's pull request: the configured app's, or (§3.4) an onboarding run's new repo,
- * not yet in `factory.yaml`, read back from its item's canonical URL.
+ * not yet in `factory.yaml`, read back from its item's `onboardRepo` (v0.8 inv-70).
  */
 async function runRepo(ctx: ServiceContext, run: Run, item: WorkItem): Promise<Repo | null> {
   const configured = repoOf(ctx.factory.current(), run.app);
-  if (configured || item.route !== 'onboard' || !item.requestTextId) return configured;
-  const url = await ctx.store.getText(item.requestTextId);
-  return url === null ? null : repoOfOnboardUrl(url.trim());
+  if (configured || item.route !== 'onboard') return configured;
+  return item.onboardRepo ?? null;
 }
 
 /** §3.4: an onboarding run's control-repo pull request, in the control repo. */

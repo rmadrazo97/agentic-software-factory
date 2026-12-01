@@ -7,6 +7,7 @@ import { migrate, openStore } from '@asf/store';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ServiceContext } from '../context.js';
+import { doorItem } from '../items/testing/door-item.js';
 import { createEgress } from './index.js';
 
 const baseUrl = process.env.DATABASE_URL;
@@ -42,14 +43,7 @@ describe.skipIf(!baseUrl)('collect on Postgres', () => {
     await admin(`CREATE DATABASE ${name}`);
     await migrate({ databaseUrl: urlFor(name) });
     store = await openStore({ databaseUrl: urlFor(name), poolMax: 4 });
-    const item = await store.createWorkItem({
-      app: 'my-app',
-      requesterId: OWNER.id,
-      requesterLogin: OWNER.login,
-      maskedRequestText: 'x',
-      textExpiresAt: new Date(Date.now() + 86_400_000),
-      actor: ACTOR,
-    });
+    const item = await doorItem(store, { app: 'my-app', requesterId: OWNER.id, actor: ACTOR });
     const draft = await store.insertDraftBrief({
       workItemId: item.id,
       body: BRIEF,

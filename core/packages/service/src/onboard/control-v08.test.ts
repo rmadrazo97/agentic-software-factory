@@ -25,7 +25,7 @@ import { createControlPublisher, OnboardRefused } from './control.js';
 import { onboardStepFacts } from './gate.js';
 import { ackLine, scanHistory } from './history-secrets.js';
 import { triggerAllowed } from './levels.js';
-import { appliedConfig, OWNER, RUN_ID, report, run, TEXT_ID, workItem } from './testing/fixtures.js';
+import { appliedConfig, OWNER, RUN_ID, report, run, workItem } from './testing/fixtures.js';
 import { ALICE, BOB, commitAs } from './testing/history.js';
 
 const FACTORY_YAML = 'apiVersion: factory/v1\nkind: Factory\nspec:\n  apps:\n    core: { repo: . }\n';
@@ -82,7 +82,6 @@ describe('ControlPublisher, v0.8', () => {
       store: {
         getRun: async (id) => (id === current.id ? current : null),
         getWorkItem: async (id) => (id === item.id ? item : null),
-        getText: async (id) => (id === TEXT_ID ? 'https://github.com/owner/shop' : null),
         updateRun: async (_id, patch) => {
           current = { ...current, controlPrNumber: patch.controlPrNumber ?? current.controlPrNumber };
           return current;

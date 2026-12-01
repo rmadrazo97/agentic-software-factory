@@ -5,6 +5,8 @@
 import { Readable } from 'node:stream';
 import {
   type Actor,
+  type Brief,
+  type BriefBody,
   briefSha256,
   type CorePack,
   controlBranch,
@@ -40,6 +42,7 @@ import {
   type StepExecutor,
 } from '../../context.js';
 import { createGates } from '../../gates/gates.js';
+import { doorItem } from '../../items/testing/door-item.js';
 import { createReviewer } from '../reviewer.js';
 
 export const APP = 'my-app';
@@ -219,6 +222,11 @@ export class StubPublisher implements Publisher {
 /** WP-12's RunControl, reduced to what review calls: cancel a run and its item. */
 export class StubControl implements RunControl {
   isPaused = false;
+  /** v0.8: the apps an app kill blocks (tests set it). */
+  readonly killedApps = new Set<string>();
+  async appKilled(app: string): Promise<boolean> {
+    return this.killedApps.has(app);
+  }
   readonly kills: { runId: string; reason: RunReason }[] = [];
   constructor(private readonly store: Store) {}
   async kill(runId: string, reason: 'killed' | 'expired' | 'closed', actor: Actor): Promise<void> {
@@ -381,7 +389,8 @@ export interface WaitingRunOptions {
   /** The app (default `APP`) and the repo its pull request is on (default `h.repo`). */
   app?: string;
   repo?: Repo;
-  requestText?: string;
+  /** v0.8 (inv-70): an onboarding item for this repo (`createOnboardItem`, route `onboard`). */
+  onboardRepo?: Repo;
   /** The files the build pushes (default: one change to `src/export.ts`). */
   files?: Record<string, string>;
 }
@@ -396,21 +405,29 @@ export async function waitingRun(
   const repo = opts.repo ?? h.repo;
   const body: DraftBrief = { ...BRIEF, route: opts.route ?? BRIEF.route };
   const owner: Actor = `owner:${h.forge.owner.id}@cli`;
-  const item = await store.createWorkItem({
-    app,
-    requesterId: h.forge.owner.id,
-    requesterLogin: h.forge.owner.login,
-    maskedRequestText: opts.requestText ?? 'add a json flag',
-    textExpiresAt: new Date(Date.now() + 30 * DAY),
-    actor: owner,
-  });
-  const draft = await store.insertDraftBrief({
-    workItemId: item.id,
-    body,
-    sha256: briefSha256(body),
-    expiresAt: new Date(Date.now() + 14 * DAY),
-    actor: 'service',
-  });
+  let item: WorkItem;
+  let draft: Brief;
+  if (opts.onboardRepo) {
+    const onboard: BriefBody = { ...BRIEF, route: 'onboard' };
+    ({ item, brief: draft } = await store.createOnboardItem({
+      app,
+      repo: opts.onboardRepo,
+      requesterId: h.forge.owner.id,
+      brief: onboard,
+      sha256: briefSha256(onboard),
+      expiresAt: new Date(Date.now() + 14 * DAY),
+      actor: owner,
+    }));
+  } else {
+    item = await doorItem(store, { app, requesterId: h.forge.owner.id, actor: owner });
+    draft = await store.insertDraftBrief({
+      workItemId: item.id,
+      body,
+      sha256: briefSha256(body),
+      expiresAt: new Date(Date.now() + 14 * DAY),
+      actor: 'service',
+    });
+  }
   const base = await h.forge.defaultBranch(repo);
   const branch = `factory/${item.key}-r1`;
   const { run: queued } = await store.acceptBrief({
@@ -486,12 +503,12 @@ export const NEW_APP = 'shop';
 export async function onboardingRun(
   h: Harness,
   setControlPr: (runId: string, n: number) => Promise<void>,
+  /** The new app (default `NEW_APP`); one open onboarding per app name (the store's rule). */
+  app: string = NEW_APP,
 ): Promise<{ run: Run; item: WorkItem; appRepo: Repo; appPr: Pr; controlPr: Pr }> {
   const appRepo: Repo = { owner: h.forge.owner.login, name: `shop-${Math.random().toString(36).slice(2, 8)}` };
   await h.forge.addRepo(appRepo, { 'README.md': 'shop\n', 'src/index.ts': 'export {};\n' });
-  const url = `https://github.com/${appRepo.owner}/${appRepo.name}`;
-  const { run, item, pr } = await waitingRun(h, { app: NEW_APP, repo: appRepo, requestText: url });
-  await h.ctx.store.setItemRoute(item.id, 'onboard');
+  const { run, item, pr } = await waitingRun(h, { app, repo: appRepo, onboardRepo: appRepo });
   const branch = controlBranch(item.key, run.id);
   await h.forge.pushAs(h.repo, branch, {
     authorId: h.forge.appId,

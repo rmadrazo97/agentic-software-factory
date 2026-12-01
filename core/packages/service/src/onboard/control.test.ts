@@ -18,7 +18,7 @@ import { renderOnboarding } from '@asf/spec';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ControlPublisher } from '../context.js';
 import { type ControlPrPatch, controlFiles, createControlPublisher, OnboardRefused } from './control.js';
-import { appliedConfig, OWNER, RUN_ID, recordingLog, report, run, TEXT_ID, workItem } from './testing/fixtures.js';
+import { appliedConfig, OWNER, RUN_ID, recordingLog, report, run, workItem } from './testing/fixtures.js';
 
 const FACTORY_YAML = 'apiVersion: factory/v1\nkind: Factory\nspec:\n  apps:\n    core: { repo: . }\n';
 const LOCAL_POLICY = 'apiVersion: factory/v1\nkind: Policy\nspec:\n  apps:\n    core: { triggers: [request] }\n';
@@ -50,7 +50,8 @@ describe('ControlPublisher', () => {
   let shop: Repo;
   let current: Run;
   let item: WorkItem;
-  let requestText: string | null;
+  /** The onboarding item's repository column (v0.8 inv-70: no request text). */
+  let onboardRepo: Repo | null;
   let patches: ControlPrPatch[];
   let renders: OnboardingRender[];
   let render: SpecApi['renderOnboarding'];
@@ -72,7 +73,7 @@ describe('ControlPublisher', () => {
     const { sha: shopHead } = await forge.addRepo(shop, { 'package.json': '{}' });
     current = run({ appCommit: shopHead });
     item = workItem();
-    requestText = 'https://github.com/owner/shop';
+    onboardRepo = { owner: 'owner', name: 'shop' };
     patches = [];
     renders = [];
     render = fakeRender;
@@ -87,8 +88,7 @@ describe('ControlPublisher', () => {
           if (killAfterReads !== null && runReads > killAfterReads) current = { ...current, state: 'cancelled' };
           return id === current.id ? current : null;
         },
-        getWorkItem: async (id) => (id === item.id ? item : null),
-        getText: async (id) => (id === TEXT_ID ? requestText : null),
+        getWorkItem: async (id) => (id === item.id ? { ...item, onboardRepo } : null),
         updateRun: async (_id, patch) => {
           patches.push(patch);
           current = { ...current, controlPrNumber: patch.controlPrNumber ?? current.controlPrNumber };
@@ -194,7 +194,7 @@ describe('ControlPublisher', () => {
       'config.py': `key = "${key}"\n`,
       'blob.dat': `\u0000\u0001${key}\n`,
     });
-    requestText = 'https://github.com/owner/leaky';
+    onboardRepo = { owner: 'owner', name: 'leaky' };
     current = run({ appCommit: sha });
     // The agent says 0 (a fooled agent, or a scan the repo blinded).
     await refused(report({ secretFindings: 0 }), 'secret-finding');
@@ -267,7 +267,7 @@ describe('ControlPublisher', () => {
       ...(await forge.branchRules(ready, 'main')),
       requiredChecks: ['code-health'],
     });
-    requestText = 'https://github.com/owner/ready';
+    onboardRepo = { owner: 'owner', name: 'ready' };
     current = run({ appCommit: sha });
     const { pr } = await publisher.publishOnboarding(RUN_ID, report());
     expect(renders[0]?.serviceGaps).toEqual([]);
@@ -284,7 +284,7 @@ describe('ControlPublisher', () => {
     await refused(report(), 'render');
   });
 
-  it('refuses a run that is not an onboarding run, not running, or whose repo text is not canonical', async () => {
+  it('refuses a run that is not an onboarding run, not running, or whose repository is unreadable', async () => {
     item = workItem({ route: 'brief' });
     await refused(report(), 'not-onboarding');
     item = workItem();
@@ -292,9 +292,9 @@ describe('ControlPublisher', () => {
     current = { ...live, state: 'cancelled' };
     await refused(report(), 'run-ended');
     current = live;
-    requestText = 'https://github.com/owner/shop.git';
+    onboardRepo = { owner: '-owner', name: 'shop' };
     await refused(report(), 'unreadable');
-    requestText = null;
+    onboardRepo = null;
     await refused(report(), 'unreadable');
   });
 
@@ -303,8 +303,7 @@ describe('ControlPublisher', () => {
       config: { controlRepo: control },
       store: {
         getRun: async () => current,
-        getWorkItem: async () => item,
-        getText: async () => requestText,
+        getWorkItem: async () => ({ ...item, onboardRepo }),
         updateRun: async () => current,
       },
       forge,
@@ -386,8 +385,7 @@ describe('ControlPublisher', () => {
       config: { controlRepo: real },
       store: {
         getRun: async () => current,
-        getWorkItem: async () => item,
-        getText: async () => requestText,
+        getWorkItem: async () => ({ ...item, onboardRepo }),
         updateRun: async () => current,
       },
       forge,

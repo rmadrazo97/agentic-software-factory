@@ -88,6 +88,17 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   // v0.8 (3.5, identity 8; request V8-9 §6): no fix while the accountable person's level is gone;
   // the run keeps waiting (its CI or review wait) and the poller tries again on a later tick.
   if (!(await levelGate(ctx, f.config, f.item)).go) return;
+  // v0.8 (inv-83; security review 3): no fix for a killed app (its waiting runs were cancelled by
+  // the kill; this covers one that raced it). An unreadable block starts nothing (fail closed).
+  if (ctx.control.appKilled) {
+    let blocked: boolean;
+    try {
+      blocked = await ctx.control.appKilled(run.app);
+    } catch {
+      blocked = true;
+    }
+    if (blocked) return;
+  }
 
   const fixSteps = run.fixSteps + 1;
   try {

@@ -714,6 +714,16 @@ export class GitHubEmulator {
       walk(slug);
       return this.page(ctx, [...ids].map(user));
     }
+    // GitHub's "list child teams": the direct children of a team, by slug.
+    const tc = /^\/teams\/([^/]+)\/teams$/.exec(rest);
+    if (tc) {
+      const slug = decodeURIComponent(tc[1] as string);
+      if (!o.teams.some((t2) => t2.slug === slug)) return [404, { message: 'Not Found' }];
+      return this.page(
+        ctx,
+        o.teams.filter((x) => x.parent === slug).map((x) => ({ slug: x.slug, name: x.slug })),
+      );
+    }
     return [404, { message: 'Not Found' }];
   }
 

@@ -21,7 +21,20 @@ const DAY_MS = 86_400_000;
 
 export type MarkMergedResult = 'set' | 'already' | 'closed' | 'not-tracked' | 'failed';
 
-export type MergedDeps = Pick<ServiceContext, 'tracker' | 'log'>;
+export type MergedDeps = Pick<ServiceContext, 'tracker' | 'log'> & { store?: Pick<ServiceContext['store'], 'itemRef'> };
+
+/**
+ * The key the tracker knows the item by (correctness review 7): a mapped Ring 0 item keeps `ASF-n`
+ * in the service and is `<prefix>-<n>` in the tracker (`ItemRef.trackerKey`); any other is its key.
+ */
+export async function trackerKeyOf(store: MergedDeps['store'], item: Pick<WorkItem, 'key'>): Promise<string> {
+  if (!store) return item.key;
+  try {
+    return (await store.itemRef(item.key))?.trackerKey ?? item.key;
+  } catch {
+    return item.key;
+  }
+}
 
 /** Marks one merged item "Merged" with its pull request's link. Never throws. */
 export async function markMerged(
@@ -32,7 +45,8 @@ export async function markMerged(
 ): Promise<MarkMergedResult> {
   if (item.trackerId === undefined || item.trackerId === null) return 'not-tracked';
   try {
-    const r = await ctx.tracker.setMerged(item.key, prUrl(repo, prNumber));
+    const key = await trackerKeyOf(ctx.store, item);
+    const r = await ctx.tracker.setMerged(key, prUrl(repo, prNumber));
     if (r === 'closed') ctx.log.info('tracker.merged_item_closed', { key: item.key });
     return r;
   } catch (err) {
@@ -70,7 +84,8 @@ export async function reconcileMerged(
     const repo = config.apps[run.app]?.repo;
     const item = await ctx.store.getWorkItem(run.workItemId);
     if (!repo || !item || item.trackerId === undefined || item.trackerId === null) continue;
-    merged.set(item.key, { item, repo, prNumber: run.prNumber });
+    // By the tracker's key: `facts` answers in it (a Ring 0 item's is not its `ASF-n` key).
+    merged.set(await trackerKeyOf(ctx.store, item), { item, repo, prNumber: run.prNumber });
   }
   let marked = 0;
   const keys = [...merged.keys()];

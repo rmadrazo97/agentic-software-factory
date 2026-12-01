@@ -37,7 +37,7 @@ import { digestCommand, parseWeek } from './commands/digest.js';
 import { explainCommand, parseRef, parseTarget } from './commands/explain.js';
 import { installCommand } from './commands/install.js';
 import { briefCommand, onboardCommand } from './commands/items.js';
-import { logoutCommand, startCommand, upCommand } from './commands/local.js';
+import { loginCommand, logoutCommand, startCommand, upCommand } from './commands/local.js';
 import { statusCommand } from './commands/status.js';
 import { validateCommand } from './commands/validate.js';
 import { type Connection, connect } from './connect.js';
@@ -316,8 +316,9 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
 
   program
     .command('resume')
-    .description('Start runs again')
-    .action(run(async () => resumeCommand(deps, (await api()).client)));
+    .description('Start runs again and lift every app kill; --app lifts one app kill only')
+    .option('--app <name>', 'lift one app kill; the pause stays as it is', parseAppName)
+    .action(run(async (o: { app?: string }) => resumeCommand(deps, (await api()).client, o)));
 
   program
     .command('retry')
@@ -430,6 +431,11 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .description('Start the VM, Postgres, the service and the Slack door if set up')
     .argument('[args...]', 'passed to the start-up script')
     .action(run(async (args: string[]) => upCommand(deps, args)));
+
+  program
+    .command('login')
+    .description('Sign in with GitHub so this CLI acts as you, at your level (v0.8)')
+    .action(run(async () => loginCommand(deps)));
 
   program
     .command('logout')

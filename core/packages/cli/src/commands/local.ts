@@ -4,7 +4,7 @@ import { connect } from '../connect.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { line, renderFactoryStatus } from '../render.js';
-import { dropUserToken } from '../user-token.js';
+import { dropUserToken, getUserToken, markActAsPerson } from '../user-token.js';
 
 /**
  * Launcher refusal codes that mean "the takeover check found hits" (v0.2 §3.6 step 4): the CLI
@@ -89,6 +89,18 @@ export async function upCommand(deps: CliDeps, extra: readonly string[]): Promis
     if (deps.now().getTime() >= deadline) throw new CliError(`the service did not answer at ${url}`);
     await deps.sleep(deps.pollMs);
   }
+}
+
+/**
+ * v0.8 (3.5): signs in with GitHub (the identity-only device flow, at most once per 8 hours) and
+ * marks this CLI as the person's. While the token is cached every call of this CLI carries it, and the service acts as that person at the
+ * level their host teams give them now (not as the owner whose API token the host holds).
+ */
+export async function loginCommand(deps: CliDeps): Promise<ExitCode> {
+  await getUserToken(deps);
+  await markActAsPerson(deps.homeDir);
+  deps.io.out('Signed in: this CLI now acts as you, at your level, until the token expires or `factory logout`.');
+  return EXIT.ok;
 }
 
 export async function logoutCommand(deps: CliDeps): Promise<ExitCode> {

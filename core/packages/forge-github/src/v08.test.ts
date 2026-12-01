@@ -39,7 +39,7 @@ const READ_PERMISSIONS = {
 };
 
 describe('teams (organisation members read)', () => {
-  it('reads members and the named teams, child teams included, with a members-only org token', async () => {
+  it('reads members and the named teams, direct members only (security review 9), with a members-only org token', async () => {
     const e = await setup();
     e.emu.addOrg('acme', {
       members: [11, 12, 13, 14, 15],
@@ -54,7 +54,8 @@ describe('teams (organisation members read)', () => {
       org: 'acme',
       members: [11, 12, 13, 14, 15],
       teams: [
-        { slug: 'eng', memberIds: [11, 12, 13] },
+        // 13 is in the child team `eng-web`: GitHub lists it under `eng`, but it holds no `eng` level.
+        { slug: 'eng', memberIds: [11, 12] },
         { slug: 'ops', memberIds: [14] },
       ],
     });

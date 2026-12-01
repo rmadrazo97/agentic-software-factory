@@ -16,6 +16,13 @@ const migrateBin = fileURLToPath(new URL('../node_modules/node-pg-migrate/bin/no
 const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
 
+/**
+ * V8-14: this file's checks run on the schema before decision 56's removal
+ * (`20261207000000002_request_text_out`, its own test in request-text-out-migration.test.ts), which
+ * refuses a database holding open items outside the tracker: this file's migrate leaves it out.
+ */
+const SKIP_REQUEST_TEXT_OUT = '\\..*|20261207000000002_request_text_out\\.sql';
+
 const created: string[] = [];
 
 function urlFor(database: string): string {
@@ -45,7 +52,16 @@ async function freshDatabase(): Promise<string> {
 async function migrate(url: string): Promise<string> {
   const { stdout } = await run(
     process.execPath,
-    [migrateBin, 'up', '--migrations-dir', 'migrations', '--database-url-var', 'DATABASE_URL'],
+    [
+      migrateBin,
+      'up',
+      '--ignore-pattern',
+      SKIP_REQUEST_TEXT_OUT,
+      '--migrations-dir',
+      'migrations',
+      '--database-url-var',
+      'DATABASE_URL',
+    ],
     { cwd: storeDir, env: { ...process.env, DATABASE_URL: url } },
   );
   return stdout;

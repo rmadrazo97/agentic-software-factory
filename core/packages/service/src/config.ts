@@ -360,9 +360,15 @@ export const ServiceConfigSchema = z
     if (c.ports.api !== 0 && c.ports.api === c.ports.mcp) {
       ctx.addIssue({ code: 'custom', path: ['ports'], message: 'api and mcp ports must differ' });
     }
-    // Decision 47: the control repo is in the owner's own account.
-    if (c.controlRepo.owner.toLowerCase() !== c.owner.login.toLowerCase()) {
-      ctx.addIssue({ code: 'custom', path: ['controlRepo'], message: 'must be in the owner account' });
+    // Decision 47: the control repo is in the owner's own account; v0.8 (§1, §10.2; correctness
+    // review 1): on a client organisation (`deploy.organisation`), in that organisation.
+    const account = c.deploy?.organisation ?? c.owner.login;
+    if (c.controlRepo.owner.toLowerCase() !== account.toLowerCase()) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['controlRepo'],
+        message: c.deploy?.organisation ? 'must be in deploy.organisation' : 'must be in the owner account',
+      });
     }
     // Review M1: the factory App's user tokens carry its write permissions.
     if (c.identityApp && c.identityApp.clientId === c.githubApp.clientId) {

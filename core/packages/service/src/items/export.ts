@@ -8,14 +8,17 @@
 // exported (its text is raised text: data no person chose to publish; inv-40, inv-41). The text that
 // goes to the tracker is what the service stored and masked (the request text, else the brief); a
 // fixed line otherwise. A failure stops the run at that item and says which keys moved.
-import { type ItemState, maskLine, STEP_LIMITS, type Store, type WorkItem } from '@asf/api';
+// V8-14: the export runs before the `request_text_out` migration (which refuses until it has) and
+// reads through `exportCandidates`, which works on the schema before and after it: before, the
+// stored request text goes to the tracker; after, there is none and the brief or the fixed line goes.
+import { type ExportCandidate, type ItemState, maskLine, STEP_LIMITS, type Store } from '@asf/api';
 import type { Tracker } from '@asf/seams';
 import { requestTitle } from '../intake/request.js';
 
 /** Items the export moves: every state that is not closed (`merged`, `failed`, `cancelled`). */
 export const EXPORT_STATES: readonly ItemState[] = ['created', 'triaged', 'queued', 'running', 'in_review'];
 
-export type ExportStore = Pick<Store, 'listWorkItems' | 'getLatestBrief' | 'getText'>;
+export type ExportStore = Pick<Store, 'exportCandidates' | 'getLatestBrief'>;
 
 /**
  * Writes one mapping: the item `workItemId` (old key `legacyKey`) is the tracker item `key` with
@@ -42,9 +45,9 @@ export interface ExportReport {
 export const EXPORT_FIXED_BODY =
   'Exported from the factory. The request text had expired; the accepted brief is in the run log.';
 
-async function itemText(store: ExportStore, item: WorkItem): Promise<{ title: string; body: string }> {
-  const request = item.requestTextId ? await store.getText(item.requestTextId) : null;
-  const brief = await store.getLatestBrief(item.id);
+async function itemText(store: ExportStore, item: ExportCandidate): Promise<{ title: string; body: string }> {
+  const request = item.requestText;
+  const brief = await store.getLatestBrief(item.workItemId);
   const fromBrief = brief && !brief.redactedAt ? brief.body : null;
   const title = fromBrief ? maskLine(fromBrief.title, STEP_LIMITS.title) : null;
   if (request !== null && request.trim() !== '') {
@@ -64,14 +67,14 @@ export async function exportOpenItems(
   o: { dryRun?: boolean } = {},
 ): Promise<ExportReport> {
   const report: ExportReport = { moved: [], skipped: { alreadyInTracker: 0, raised: 0 }, stopped: null };
-  const items = await deps.store.listWorkItems({ states: EXPORT_STATES, limit: 100_000 });
-  // `listWorkItems` is newest first: export oldest first, so issue numbers follow the old order.
-  for (const item of [...items].reverse()) {
+  // Oldest first, so issue numbers follow the old order.
+  const items = await deps.store.exportCandidates(EXPORT_STATES);
+  for (const item of items) {
     if (typeof item.trackerId === 'string') {
       report.skipped.alreadyInTracker += 1;
       continue;
     }
-    if (item.raise?.private === true || (item.origin === 'agent' && item.requesterId === null)) {
+    if (item.private || (item.origin === 'agent' && item.requesterId === null)) {
       report.skipped.raised += 1;
       continue;
     }
@@ -84,7 +87,7 @@ export async function exportOpenItems(
       const { title, body } = await itemText(deps.store, item);
       const facts = await deps.tracker.create({ kind: 'request', app: item.app, title, body });
       orphan = facts.key;
-      await mapItem({ workItemId: item.id, legacyKey: item.key, key: facts.key, trackerId: facts.trackerId });
+      await mapItem({ workItemId: item.workItemId, legacyKey: item.key, key: facts.key, trackerId: facts.trackerId });
       report.moved.push({ legacyKey: item.key, key: facts.key });
     } catch {
       report.stopped = { legacyKey: item.key, orphan };

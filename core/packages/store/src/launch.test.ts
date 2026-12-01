@@ -21,6 +21,7 @@ import {
   BRIEF,
   baseUrl,
   createItem,
+  createLegacyItem,
   DAY,
   freshDatabase,
   newRun,
@@ -127,11 +128,11 @@ describe.skipIf(!baseUrl)('launch queries', () => {
     });
     expect(await s.itemRef('GH-11')).toEqual(put.ref);
     expect(await s.itemRefByTrackerId('9011')).toEqual(put.ref);
-    const [row] = await admin<{ state: string; request_text_id: string | null; requester_id: string | null }>(
-      'SELECT state, request_text_id, requester_id FROM work_items WHERE id = $1',
+    const [row] = await admin<{ state: string; requester_id: string | null }>(
+      'SELECT state, requester_id FROM work_items WHERE id = $1',
       [put.ref.workItemId],
     );
-    expect(row).toEqual({ state: 'created', request_text_id: null, requester_id: null });
+    expect(row).toEqual({ state: 'created', requester_id: null });
     const log = await s.listLog({ workItemId: put.ref.workItemId });
     expect(log.map((e) => [e.event, e.data])).toEqual([
       ['item.created', { key: 'GH-11', app: 'my-app', requesterId: person }],
@@ -179,7 +180,7 @@ describe.skipIf(!baseUrl)('launch queries', () => {
     await expect(s.putItemRef({ ...base, key: 'GH-14', trackerId: '9099' })).rejects.toBeInstanceOf(StoreConflictError);
     await expect(s.putItemRef({ ...base, key: 'GH-98', trackerId: '9014' })).rejects.toBeInstanceOf(StoreConflictError);
     // A Ring 0 item (no tracker ID yet) is not taken over by a tracker item of the same key.
-    const legacy = await createItem(s);
+    const legacy = await createLegacyItem(db, s);
     await expect(s.putItemRef({ ...base, key: legacy.key, trackerId: '9097' })).rejects.toBeInstanceOf(
       StoreConflictError,
     );
@@ -196,13 +197,21 @@ describe.skipIf(!baseUrl)('launch queries', () => {
     ]) {
       await expect(s.putItemRef(bad)).rejects.toBeInstanceOf(StoreInputError);
     }
+    // V8-14: a forge requester only on a door's item, with its opaque requester.
+    for (const bad of [
+      { ...base, key: 'GH-15', trackerId: '9015', requesterId: 7 },
+      { ...base, key: 'GH-15', trackerId: '9015', requester: randomUUID(), requesterId: 0 },
+      { ...base, key: 'GH-15', trackerId: '9015', requester: randomUUID(), requesterId: 7, gated: true },
+    ]) {
+      await expect(s.putItemRef(bad)).rejects.toBeInstanceOf(StoreInputError);
+    }
     expect(await s.itemRef('GH-15')).toBeNull();
     expect(await s.itemRef('#7')).toBeNull();
     expect(await s.itemRefByTrackerId('no such; id')).toBeNull();
   });
 
   it('Ring 0 mapping: an exported item keeps its key, gains tracker ID and key, and answers to both', async () => {
-    const legacy = await createItem(s);
+    const legacy = await createLegacyItem(db, s);
     const q = s;
     const map = { workItemId: legacy.id, legacyKey: legacy.key, key: 'GH-301', trackerId: '9301' };
     await q.mapLegacyItem(map);
@@ -221,7 +230,7 @@ describe.skipIf(!baseUrl)('launch queries', () => {
     await expect(q.mapLegacyItem({ ...map, key: 'GH-302', trackerId: '9302' })).rejects.toBeInstanceOf(
       StoreConflictError,
     );
-    const second = await createItem(s);
+    const second = await createLegacyItem(db, s);
     await expect(q.mapLegacyItem({ ...map, workItemId: second.id })).rejects.toBeInstanceOf(StoreConflictError);
     await expect(
       q.mapLegacyItem({ workItemId: second.id, legacyKey: second.key, key: legacy.key, trackerId: '9303' }),
@@ -586,7 +595,7 @@ describe.skipIf(!baseUrl)('launch queries', () => {
 
   it('a v0.7 item gets the opaque requester when its person has a link row', async () => {
     const owner = (await s.personId(OWNER)).id;
-    const item = await createItem(s);
+    const item = await createLegacyItem(db, s);
     expect(item.requester).toBe(owner);
     expect((await s.itemRef(item.key))?.requester).toBe(owner);
   });

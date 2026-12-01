@@ -5,6 +5,9 @@
 import { briefSha256, type DraftBrief, type EffectiveConfig, type Run, type WorkItem } from '@asf/api';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { People } from '../context.js';
+import { doorItem } from '../items/testing/door-item.js';
+import { Control } from './control.js';
+import { LiveSteps } from './live.js';
 import {
   BRIEF,
   DAY,
@@ -34,14 +37,7 @@ async function queuedRunOf(
   app: string,
   brief: DraftBrief = BRIEF,
 ): Promise<{ item: WorkItem; run: Run }> {
-  const item = await world.store.createWorkItem({
-    app,
-    requesterId: OWNER.id,
-    requesterLogin: OWNER.login,
-    maskedRequestText: 'another app',
-    textExpiresAt: new Date(Date.now() + 30 * DAY),
-    actor: OWNER_ACTOR,
-  });
+  const item = await doorItem(world.store, { app: app, requesterId: OWNER.id, actor: OWNER_ACTOR });
   const draft = await world.store.insertDraftBrief({
     workItemId: item.id,
     body: brief,
@@ -145,6 +141,30 @@ describe.skipIf(!hasDatabase)('inv-83: kill --app', () => {
     const again = await queuedRun(w);
     await w.run.worker.tick();
     expect(await w.store.getRun(again.run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+  }, 40_000);
+
+  it('the block survives a restart (read from the log); resume --app lifts that app only (security 3, correctness 5)', async () => {
+    w = await makeWorld('killrestart');
+    withOtherApp(w);
+    await w.http.call('kill', { app: 'other-app' });
+    await w.http.call('kill', { app: 'my-app' });
+    const world = w;
+    // A new process: nothing in memory, the log alone.
+    const restarted = () => new Control(() => world.ctx, new LiveSteps());
+    expect(await restarted().appKilled('other-app')).toBe(true);
+    expect(await restarted().appKilled('my-app')).toBe(true);
+    // A run of the killed app queued now is cancelled at the claim by a fresh worker's check too.
+    expect(await restarted().killedAppList()).toEqual(['my-app', 'other-app']);
+
+    expect(await w.http.call('resume', { app: 'other-app' })).toEqual({ paused: false });
+    expect(await restarted().appKilled('other-app')).toBe(false);
+    expect(await restarted().appKilled('my-app')).toBe(true);
+    const resumed = (await w.store.listLog({ limit: 1000 })).filter((e) => e.event === 'factory.resumed');
+    expect(resumed.map((e) => e.data)).toEqual([{ app: 'other-app' }]);
+
+    // `resume` (no app) lifts every block, for every later process as well.
+    await w.http.call('resume', {});
+    expect(await restarted().killedAppList()).toEqual([]);
   }, 40_000);
 
   it('an app nobody configured and no run names is refused, never read as a kill', async () => {

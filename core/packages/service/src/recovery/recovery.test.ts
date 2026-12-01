@@ -302,13 +302,15 @@ describe('inv-23: the crash sweep', () => {
 
   it('reads an onboarding run’s repo from its item, not the configuration', async () => {
     const env = sweepEnv();
-    env.store.texts.set('t1', 'https://github.com/owner/shop');
-    env.store.addRun({ id: 'r1', app: 'shop', headSha: SHA_A }, { route: 'onboard', requestTextId: 't1' });
+    env.store.addRun(
+      { id: 'r1', app: 'shop', headSha: SHA_A },
+      { route: 'onboard', onboardRepo: { owner: 'owner', name: 'shop' } },
+    );
     env.forge.set({ owner: 'owner', name: 'shop' }, 'factory/r1', SHA_A);
     expect(await createRecovery(env.ctx, nothingLive).sweep()).toEqual({ requeued: 1, failed: 0 });
 
     const gone = sweepEnv();
-    gone.store.addRun({ id: 'r2', app: 'shop' }, { route: 'onboard', requestTextId: null });
+    gone.store.addRun({ id: 'r2', app: 'shop' }, { route: 'onboard', onboardRepo: null });
     expect(await createRecovery(gone.ctx, nothingLive).sweep()).toEqual({ requeued: 0, failed: 1 });
   });
 

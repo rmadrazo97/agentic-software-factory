@@ -70,16 +70,27 @@ jobs:
       DEPLOY_SHA: ${{ inputs.sha || github.event.deployment.sha }}
       RELEASE_MARK_APP_ID: ${{ vars.RELEASE_MARK_APP_ID }}
     steps:
+      # The script runs from the commit of this workflow (`github.workflow_sha`), never from the
+      # deployed commit: a caller can name any SHA (a fork pull request's head included), and only
+      # its history is read, as data (v0.8 security review 11).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: trusted
+          sparse-checkout: .github/release-mark
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.sha || github.event.deployment.sha }}
+          path: deployed
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
       - name: Mark the deployed items
+        working-directory: deployed
         env:
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE_MARK_APP_KEY: ${{ secrets.RELEASE_MARK_APP_KEY }}
-        run: node .github/release-mark/release-mark.mjs
+        run: node ../trusted/.github/release-mark/release-mark.mjs

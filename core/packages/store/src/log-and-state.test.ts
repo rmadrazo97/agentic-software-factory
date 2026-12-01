@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { serviceClientConfig } from './connection.js';
 import { migrate } from './migrate.js';
 import { openStore } from './store.js';
-import { baseUrl, createItem, DAY, freshDatabase, SHA, type TestDb, withAdmin } from './testing/db.js';
+import { baseUrl, DAY, freshDatabase, SHA, type TestDb, withAdmin } from './testing/db.js';
 
 const PAUSED: LogEntryInput = {
   event: 'factory.paused',

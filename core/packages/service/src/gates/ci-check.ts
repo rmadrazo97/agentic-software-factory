@@ -40,6 +40,12 @@ export interface CiCheckInput {
   forge: Forge;
   repo: Repo;
   owner: { login: string; id: number };
+  /**
+   * v0.8 (correctness review 1): the linked account (`account.ts`): on a client organisation the
+   * installation is the organisation's, whose ID the config does not hold; then the repo's owner
+   * login must be the organisation. Absent: the owner's own account (v0.1 to v0.7).
+   */
+  account?: { login: string; id: number | null };
 }
 
 export interface CiCheckRun {
@@ -102,7 +108,10 @@ async function installationRule(i: CiCheckInput): Promise<CheckFailure[]> {
     if ('workflows' in inst.permissions) out.push(failure(f, 'app-permission-workflows'));
     if ('actions' in inst.permissions) out.push(failure(f, 'app-permission-actions'));
     if ('secrets' in inst.permissions) out.push(failure(f, 'app-permission-secrets'));
-    if (inst.ownerId !== i.owner.id) out.push(failure(f, 'installation-owner'));
+    const account = i.account ?? i.owner;
+    const inAccount =
+      account.id === null ? i.repo.owner.toLowerCase() === account.login.toLowerCase() : inst.ownerId === account.id;
+    if (!inAccount) out.push(failure(f, 'installation-owner'));
     return out;
   } catch {
     return [failure(f, 'data-unavailable')];

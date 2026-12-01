@@ -37,7 +37,7 @@ const OPEN_ITEM_STATES: readonly ItemState[] = ITEM_STATES.filter((s) => !TERMIN
 /** What the handler reads and writes: a narrow view of the context, so tests can stub it. */
 export interface OnboardActionDeps {
   config: Pick<ServiceContext['config'], 'owner' | 'controlRepo'>;
-  store: Pick<StoreQueries, 'listWorkItems' | 'createOnboardItem' | 'appendLog' | 'getText'>;
+  store: Pick<StoreQueries, 'listWorkItems' | 'createOnboardItem' | 'appendLog'>;
   forge: Pick<ServiceContext['forge'], 'installation' | 'defaultBranch' | 'mirror'>;
   factory: Pick<ServiceContext['factory'], 'current'>;
   control: Pick<RunControl, 'paused'>;
@@ -132,13 +132,11 @@ export async function handleOnboard(
   try {
     created = await deps.store.createOnboardItem({
       app: input.name,
-      repoUrl: canonicalRepoUrl(repo),
+      repo,
       requesterId: owner.id,
-      requesterLogin: owner.login,
       brief,
       sha256: briefSha256(brief),
       expiresAt: new Date(now.getTime() + DRAFT_BRIEF_EXPIRY_DAYS * DAY_MS),
-      textExpiresAt: new Date(now.getTime() + ONBOARD_TEXT_DAYS * DAY_MS),
       actor: caller.actor,
     });
   } catch (err) {
@@ -172,8 +170,8 @@ function repoTaken(config: EffectiveConfig, control: Repo, repo: Repo): boolean 
 const OPEN_ITEMS_MAX = 1000;
 
 /**
- * True when an open `onboard` item names `repo` (its request text is the canonical URL `onboard`
- * stored). Unreadable or too many open items: the repo is treated as taken (fail closed).
+ * True when an open `onboard` item names `repo` (its `onboardRepo`, v0.8 inv-70). An onboarding item
+ * without one, or too many open items: the repo is treated as taken (fail closed).
  */
 async function repoOnboarding(deps: OnboardActionDeps, repo: Repo): Promise<boolean> {
   const items = await deps.store.listWorkItems({ states: OPEN_ITEM_STATES, limit: OPEN_ITEMS_MAX });
@@ -181,9 +179,7 @@ async function repoOnboarding(deps: OnboardActionDeps, repo: Repo): Promise<bool
   const want = canonicalRepoUrl(repo).toLowerCase();
   for (const item of items) {
     if (item.route !== 'onboard') continue;
-    if (!item.requestTextId) return true;
-    const url = await deps.store.getText(item.requestTextId);
-    if (url === null || url.trim().toLowerCase() === want) return true;
+    if (!item.onboardRepo || canonicalRepoUrl(item.onboardRepo).toLowerCase() === want) return true;
   }
   return false;
 }

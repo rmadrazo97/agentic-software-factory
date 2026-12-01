@@ -17,6 +17,13 @@ const migrateBin = fileURLToPath(new URL('../node_modules/node-pg-migrate/bin/no
 const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
 
+/**
+ * V8-14: this file's checks run on the schema before decision 56's removal
+ * (`20261207000000002_request_text_out`, its own test in request-text-out-migration.test.ts), which
+ * refuses a database holding open items outside the tracker: this file's migrate leaves it out.
+ */
+const SKIP_REQUEST_TEXT_OUT = '\\..*|20261207000000002_request_text_out\\.sql';
+
 const MIGRATION = '20261201000000000_session_verify_steps';
 /** v0.1's migrations: the initial one and the close-out's item reason. */
 const V01_MIGRATIONS = 2;
@@ -55,6 +62,8 @@ async function migrate(url: string, count?: number): Promise<void> {
       migrateBin,
       'up',
       ...(count === undefined ? [] : [String(count)]),
+      '--ignore-pattern',
+      SKIP_REQUEST_TEXT_OUT,
       '--migrations-dir',
       'migrations',
       '--database-url-var',
@@ -187,7 +196,8 @@ describe.skipIf(!baseUrl)('session verify migration', () => {
     const files = readdirSync(fileURLToPath(new URL('../migrations', import.meta.url))).filter((f) =>
       f.endsWith('.sql'),
     );
-    await withClient(url, async (c) => expect(await appliedNames(c)).toHaveLength(files.length));
+    // - 1: V8-14's removal, which this file's migrate leaves out.
+    await withClient(url, async (c) => expect(await appliedNames(c)).toHaveLength(files.length - 1));
   }, 60_000);
 
   describe('after it', () => {

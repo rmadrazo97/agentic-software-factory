@@ -735,7 +735,30 @@ export class GitHubForge implements Forge {
         if (statusOf(e) === 404) continue;
         throw toForgeError(e, 'GET team members');
       }
-      teams.push({ slug, memberIds: memberIds(rows, 'team members') });
+      // v0.8 security review 9: GitHub lists a team's members with every child team's members, so a
+      // child of a Ship team would silently hold Ship. A level is held by direct members only: the
+      // child teams' members are taken out (a person both direct and in a child loses it: fail closed).
+      const children = await this.conditional.list<unknown>(
+        kit,
+        'GET child teams',
+        'GET /orgs/{org}/teams/{team_slug}/teams',
+        { org, team_slug: slug, per_page: 100 },
+      );
+      const inChildren = new Set<number>();
+      for (const child of children) {
+        const childSlug = (child as { slug?: unknown }).slug;
+        if (typeof childSlug !== 'string' || !isTeamSlug(childSlug)) {
+          throw new ForgeError('unavailable', 'child team answer out of shape');
+        }
+        const childRows = await this.conditional.list<unknown>(
+          kit,
+          'GET team members',
+          'GET /orgs/{org}/teams/{team_slug}/members',
+          { org, team_slug: childSlug.toLowerCase(), per_page: 100 },
+        );
+        for (const id of memberIds(childRows, 'team members')) inChildren.add(id);
+      }
+      teams.push({ slug, memberIds: memberIds(rows, 'team members').filter((id) => !inChildren.has(id)) });
     }
     return roster(org, members, teams);
   }

@@ -29,8 +29,8 @@ describe.skipIf(!hasDatabase)('(av, aw, ax) agent requests', () => {
     const script = 'grep -q -- --json src/export.ts';
     const input = raiseInput('TypeError:src/export.ts#exportAll', { evidence: { kind: 'command', script } });
     const raiser = await raisingRun(w, input, { keep: true });
-    expect(raiser.answers.map(answerOf)).toEqual(['ASF-2']);
-    const key = 'ASF-2';
+    expect(raiser.answers.map(answerOf)).toEqual(['ASF-1']);
+    const key = 'ASF-1';
     // The launch carried the tool, and the build kit text the raise skill (V5-10).
     const build = w.sandbox.of('build-or-fix').at(-1);
     expect(build?.argv[(build?.argv.indexOf('--allowedTools') ?? 0) + 1]).toContain('mcp__factory__raise');
@@ -38,7 +38,7 @@ describe.skipIf(!hasDatabase)('(av, aw, ax) agent requests', () => {
 
     // Admitted with no requester; evidence unset, so intake does not triage it yet.
     const admitted = await w.store.getWorkItemByKey(key);
-    expect(admitted).toMatchObject({ origin: 'agent', state: 'created', requesterId: null, requesterLogin: null });
+    expect(admitted).toMatchObject({ origin: 'agent', state: 'created', requesterId: null });
     expect(admitted?.raise).toMatchObject({ evidence: null, occurrences: 1, private: false });
     const triagesBefore = w.sandbox.of('triage').length;
     await w.tick();
@@ -92,7 +92,7 @@ describe.skipIf(!hasDatabase)('(av, aw, ax) agent requests', () => {
     const acc = await factoryAtTerminal(w, ['accept', key], `${key}\n`);
     expect(acc.code, acc.stdout).toBe(0);
     expect(s.brief?.status).toBe('draft');
-    expect(await w.store.getWorkItemByKey(key)).toMatchObject({ requesterId: OWNER.id, requesterLogin: OWNER.login });
+    expect(await w.store.getWorkItemByKey(key)).toMatchObject({ requesterId: OWNER.id });
     await w.tick();
     await w.ci(key, 'success');
     await w.ci(key, 'success', 'diff-coverage');

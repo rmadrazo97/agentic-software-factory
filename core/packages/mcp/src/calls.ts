@@ -92,9 +92,10 @@ export interface CallDeps {
  * there (v0.2 review M1 kept under OAuth).
  */
 export function invokeCaller(principal: Principal, endpoint: McpEndpoint): InvokeCaller {
-  return principal.kind === 'owner' && endpoint === 'session'
-    ? { door: 'mcp', sessionUserId: principal.user.id }
-    : { door: 'mcp' };
+  if (principal.kind !== 'owner') return { door: 'mcp' };
+  // v0.8 (3.5): the verified user rides every call, so the service acts at that person's level.
+  const user = { login: principal.user.login, id: principal.user.id };
+  return endpoint === 'session' ? { door: 'mcp', user, sessionUserId: principal.user.id } : { door: 'mcp', user };
 }
 
 /**
@@ -102,8 +103,12 @@ export function invokeCaller(principal: Principal, endpoint: McpEndpoint): Invok
  * `accept` is never called: the door holds no path to it (`ACTIONS.accept.mcpTool` is null and the
  * service refuses `accept` from `mcp`).
  */
-export async function handover(key: string, invoke: ActionInvoker): Promise<AcceptHandover> {
-  const s = await invoke.call('status', { key }, { door: 'mcp' });
+export async function handover(
+  key: string,
+  invoke: ActionInvoker,
+  caller: InvokeCaller = { door: 'mcp' },
+): Promise<AcceptHandover> {
+  const s = await invoke.call('status', { key }, caller);
   if (s.kind !== 'item' || s.item.key !== key) throw new ApiError('internal', 'unexpected status answer');
   const b = s.brief;
   if (b === null) throw new ApiError('not-found', 'the item has no brief yet', 'no-brief');
@@ -214,5 +219,6 @@ export async function callTool(
   const parsed = AcceptHandoverInputSchema.safeParse(args ?? {});
   if (!parsed.success) return invalidInput();
   const invoke = deps.invoke;
-  return guarded(() => handover(parsed.data.key, invoke));
+  const caller = invokeCaller(principal, endpoint);
+  return guarded(() => handover(parsed.data.key, invoke, caller));
 }

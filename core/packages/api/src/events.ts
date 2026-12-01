@@ -15,6 +15,7 @@ import {
   WorkItemKeySchema,
 } from './ids.js';
 import {
+  DumpStoredDataSchema,
   ItemGatedDataSchema,
   KILL_SCOPES,
   OperatorAccessDataSchema,
@@ -441,7 +442,8 @@ export const LOG_EVENTS = {
     .strict()
     .refine((k) => (k.scope === 'app') === (k.app !== undefined), { message: 'an app exactly with scope app' }),
   'factory.paused': z.object({ killLive: z.boolean() }).strict(),
-  'factory.resumed': z.object({}).strict(),
+  /** v0.8 (inv-83): `app` when `resume {app}` lifts one app kill only; `{}` lifts every block and the pause. */
+  'factory.resumed': z.object({ app: AppNameSchema.optional() }).strict(),
   'config.applied': z.object({ commit: ShaSchema }).strict(),
   'config.refused': z
     .object({ commit: ShaSchema, problems: count, rules: z.array(z.string().regex(/^[a-z0-9.-]{1,64}$/)).max(20) })
@@ -666,6 +668,8 @@ export const LOG_EVENTS = {
   'install.restore_checked': RestoreCheckedDataSchema,
   /** One page to one destination (3.1, inv-83): `ok` false is that destination down. */
   'page.sent': PageSentDataSchema,
+  /** The nightly dump was stored (3.1; security review 4): name, ciphertext SHA-256, size. Decision `ok`. */
+  'dump.stored': DumpStoredDataSchema,
   /** `factory-admin forget` deleted a person's link row (3.5, C7). Actor `service`; no data. */
   'person.forgotten': z.object({}).strict(),
 } as const satisfies Record<string, z.ZodType>;

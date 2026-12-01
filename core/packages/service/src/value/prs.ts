@@ -135,13 +135,24 @@ export async function openBaselinePr(ctx: ValuePrDeps): Promise<number | null> {
   return n;
 }
 
-/** The note due now, if any: the last whole week's index from week 0 is 12, 24, 36, ... */
+/**
+ * The note due now, if any: the highest note week (12, 24, 36, ...) at or below the last whole
+ * week's index from week 0, judged as of that week's end. v0.8 correctness review 10: it stays due
+ * until the next note week, so an outage or a forge failure across week 12 delays the note rather
+ * than losing it (`openNotePr` opens it once: its `value.note` row).
+ */
 export function dueNote(first: Date | null, now: Date): { week: number; lastWeek: string } | null {
-  const lastWeek = addWeeks(isoWeekOf(now), -1);
-  const index = weekIndex(lastWeek, first);
-  if (index === null || !noteSchedule(index).due) return null;
-  return { week: index, lastWeek };
+  const current = addWeeks(isoWeekOf(now), -1);
+  const index = weekIndex(current, first);
+  if (index === null) return null;
+  for (let week = index; week >= 0 && week > index - NOTE_STEP_WEEKS; week -= 1) {
+    if (noteSchedule(week).due) return { week, lastWeek: addWeeks(current, week - index) };
+  }
+  return null;
 }
+
+/** Note weeks are this far apart (heartbeat's `noteSchedule`: 12, 24, then every 12). */
+const NOTE_STEP_WEEKS = 12;
 
 /** Opens the week's note pull request and writes its `value.note` row, once per week. Returns the row's data or null. */
 export async function openNotePr(ctx: ValuePrDeps): Promise<ValueNoteData | null> {

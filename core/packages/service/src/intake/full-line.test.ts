@@ -351,13 +351,11 @@ describe.skipIf(!hasDatabase)('intake v0.3: onboarding accept (§3.4 step 2)', (
     const now = w.t.clock.now();
     return w.db.store.createOnboardItem({
       app,
-      repoUrl: `https://github.com/${repo.owner}/${repo.name}`,
+      repo,
       requesterId: OWNER.id,
-      requesterLogin: OWNER.login,
       brief: ESTIMATE,
       sha256: briefSha256(ESTIMATE),
       expiresAt: new Date(now.getTime() + 14 * DAY),
-      textExpiresAt: new Date(now.getTime() + 30 * DAY),
       actor: 'service',
     });
   }

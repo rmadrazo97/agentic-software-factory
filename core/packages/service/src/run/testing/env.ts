@@ -62,6 +62,7 @@ import {
   PackRefused,
 } from '../../context.js';
 import { createEgress } from '../../egress/index.js';
+import { doorItem } from '../../items/testing/door-item.js';
 import { createReaper } from '../../reaper/index.js';
 import { basicHealth, createRunModule, type RunModule, type RunModuleOptions } from '../index.js';
 import { ColocatedSeatHost, RecordingStepTools } from './seat-host.js';
@@ -619,14 +620,7 @@ export async function queuedRun(
   /** v0.2: a handed-over run (`session-head`) starting at `appCommit`. */
   start?: { startFrom: 'session-head'; sessionPr: number; appCommit: string },
 ): Promise<{ item: WorkItem; run: Run }> {
-  const item = await w.store.createWorkItem({
-    app: 'my-app',
-    requesterId: OWNER.id,
-    requesterLogin: OWNER.login,
-    maskedRequestText: 'please add a json flag',
-    textExpiresAt: new Date(Date.now() + 30 * DAY),
-    actor: OWNER_ACTOR,
-  });
+  const item = await doorItem(w.store, { app: 'my-app', requesterId: OWNER.id, actor: OWNER_ACTOR });
   const draft = await w.store.insertDraftBrief({
     workItemId: item.id,
     body: brief,

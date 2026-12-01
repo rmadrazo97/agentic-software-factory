@@ -68,6 +68,7 @@ import {
 import * as egressFolder from './egress/index.js';
 import * as gatesFolder from './gates/index.js';
 import * as intakeFolder from './intake/index.js';
+import { privateTracker } from './items/index.js';
 import type { ServiceParts, ServicePartsFactory } from './loop.js';
 import * as observeFolder from './observe/index.js';
 import * as onboardFolder from './onboard/index.js';
@@ -624,9 +625,23 @@ export function dumpStoreOf(config: ServiceConfig): DumpStore | null {
  */
 export async function adminAdapters(config: ServiceConfig): Promise<{ tracker?: Tracker; dumpStore?: DumpStore }> {
   const dumpStore = dumpStoreOf(config);
-  const tracker = config.deploy?.tracker
-    ? trackerFromDeploy(config, (await readPrivateFile(config.githubApp.privateKeyPath)).toString('utf8'))
-    : null;
+  const t = config.deploy?.tracker;
+  let tracker: Tracker | null = null;
+  if (t) {
+    const privateKey = (await readPrivateFile(config.githubApp.privateKeyPath)).toString('utf8');
+    const raw = trackerFromDeploy(config, privateKey);
+    if (raw) {
+      // v0.8 security review 2: `tracker export` writes only to a private (or internal) tracker repo.
+      // This process reads no applied config, so no app list can excuse a public one.
+      const forge = createGitHubForge({
+        appId: config.githubApp.appId,
+        clientId: config.githubApp.clientId,
+        privateKey,
+        mirrorRoot: join(homedir(), '.local', 'share', 'asf', 'mirrors'),
+      });
+      tracker = privateTracker(raw, { forge, trackerRepo: t.repo, appRepos: () => null });
+    }
+  }
   return { ...(tracker ? { tracker } : {}), ...(dumpStore ? { dumpStore } : {}) };
 }
 

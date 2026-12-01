@@ -50,9 +50,13 @@ export function mayTriage(
   item: Pick<WorkItem, 'origin' | 'requesterId' | 'raise' | 'trackerId' | 'eventKind'>,
   ownerId: number,
 ): boolean {
-  // v0.8 (3.2, inv-71): a tracker item is triaged whoever filed it (a gated one gets triage only);
-  // an event item has the service's own brief and is never triaged (3.6).
-  if (isTrackerItem(item)) return !isEventItem(item);
+  // v0.8 (3.2, inv-71): a polled tracker item is triaged whoever filed it (a gated one gets triage
+  // only); an event item has the service's own brief and is never triaged (3.6). A door's item
+  // (V8-14: it names its requester's forge ID) keeps invariant 1: only the configured owner's.
+  if (isTrackerItem(item)) {
+    if (isEventItem(item)) return false;
+    return item.requesterId === null || item.requesterId === ownerId;
+  }
   if (!isAgentItem(item)) return item.requesterId === ownerId;
   return item.requesterId === null && item.raise != null && item.raise.evidence !== null;
 }

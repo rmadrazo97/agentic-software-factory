@@ -262,6 +262,11 @@ describe('deploy/install.sh on a scratch root', () => {
     ['a relative folder', (e) => writeConfig(e, { configDir: 'etc/asf' }), /absolute path/],
     ['a folder with ..', (e) => writeConfig(e, { configDir: '/etc/asf/../asf' }), /absolute path/],
     ['no service.yaml', (e) => rmSync(join(e.root, 'etc/asf/service.yaml')), /no service.yaml/],
+    [
+      'a service.yaml with no deploy.dump (security review 6)',
+      (e) => writeFileSync(join(e.root, 'etc/asf/service.yaml'), 'deploy:\n  tracker:\n    repo: a/b\ndump: x\n'),
+      /no deploy\.dump/,
+    ],
     ['an identity in deploy.yaml', (e) => writeConfig(e, {}, `# ${IDENTITY.toLowerCase()}\n`), /age identity/],
     [
       'an identity in the config folder',

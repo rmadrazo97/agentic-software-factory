@@ -4,4 +4,11 @@ export { type ExportReport, type ExportStore, exportOpenItems, type MapLegacyIte
 export { type GateVerdict, type ItemStage, itemBlockers, judgeAuthor, mayStart } from './gate.js';
 export { serialItems } from './lock.js';
 export { type PollCtx, type PollReport, type PollStore, pollApp, pollTrackerItems } from './poll.js';
+export {
+  privateTracker,
+  TRACKER_PUBLIC_MESSAGE,
+  type TrackerPrivacy,
+  type TrackerPrivacyDeps,
+  trackerPrivacy,
+} from './privacy.js';
 export { TRIAGE_TEXT_MAX, type TriageText, triageTextOf } from './text.js';

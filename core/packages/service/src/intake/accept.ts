@@ -24,7 +24,6 @@ import {
   type PeopleRefusal,
   personActor,
   type Repo,
-  repoOfOnboardUrl,
   SESSION_HEAD_REFUSAL_RULES,
   StoreConflictError,
   V03_ACTION_ERRORS,
@@ -235,9 +234,9 @@ export async function handleAccept(
     });
     const accepted = await ctx.store.tx(async (q) => {
       const r = await q.acceptBrief({
+        // An agent item's requester is the forge-verified accepter (`accept.acceptedBy`; inv-38: only
+        // this CLI accept starts it). V8-14: no login is stored.
         ...accept,
-        // An agent item's requester is the forge-verified accepter (inv-38: only this CLI accept starts it).
-        ...(item.requesterId === null ? { acceptorLogin: user.login } : {}),
         run: { ...run, branch: `factory/${item.key}-pending` },
         actor: caller.actor,
         startFrom: start.startFrom,
@@ -318,8 +317,8 @@ async function onboardTarget(
       message: 'an app of that name is already configured',
     });
   }
-  const url = item.requestTextId ? await ctx.store.getText(item.requestTextId) : null;
-  const repo = url === null ? null : repoOfOnboardUrl(url.trim());
+  // v0.8 (inv-70): the item's repository column, set when it was created; no request text.
+  const repo = item.onboardRepo ?? null;
   if (!repo) {
     ctx.log.warn('intake.accept.onboard-repo-unreadable', { key: item.key });
     throw new ApiError('unavailable', 'the onboarding repo could not be read; nothing was accepted');

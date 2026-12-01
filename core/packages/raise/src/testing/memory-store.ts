@@ -21,7 +21,7 @@ import {
   type RaiseSnapshot,
   type RaiseStore,
 } from '../proposed-contract.js';
-import { admissionLogRows } from '../render.js';
+import { admissionLogRows, raisedRequestText } from '../render.js';
 
 export interface MemItem {
   itemId: string;
@@ -185,6 +185,14 @@ export class MemoryRaiseStore implements RaiseStore {
       for (const r of logRows) this.log.push({ ...r, runId: i.runId, itemId });
       return { admitted: 'new', key, itemId, regressionOf: d.regressionOf };
     });
+  }
+
+  /** v0.8 (inv-70): the agent item's triage text from its `raised` row; null otherwise. */
+  async raisedTriageText(itemId: string): Promise<string | null> {
+    const item = this.items.get(itemId);
+    if (item?.origin !== 'agent' || !item.raisedRunId) return null;
+    const row = this.runText.get(item.raisedRunId);
+    return row ? raisedRequestText(row) : null;
   }
 
   async pendingEvidence(limit: number): Promise<PendingEvidence[]> {

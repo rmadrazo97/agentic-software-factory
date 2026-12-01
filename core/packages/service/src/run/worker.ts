@@ -46,7 +46,6 @@ import { type RunStepRequest, type RunStepResult, type ServiceContext, StartRefu
 import { onboardStepFacts } from '../onboard/gate.js';
 import { checkReport } from '../onboard/report.js';
 import { runStartChecks, type StartCheckResult } from './checks.js';
-import type { KilledApps } from './control.js';
 import { parkForAccept, sameCriteria } from './criteria.js';
 import { type Executor, KIT_DIR_FROM_CWD } from './executor.js';
 import { meterModeFor, runBudgetUsd, runCallCap, runStartClass } from './key-route.js';
@@ -117,8 +116,8 @@ export class Worker {
     opts: WorkerOptions = {},
     /** The live tracker (v0.3): the run is held live between its steps too (crash sweep). */
     private readonly live: LiveSteps | null = null,
-    /** v0.8 (inv-83): apps an app kill blocked; a claimed run of one is cancelled, never started. */
-    private readonly killedApps: Pick<KilledApps, 'has'> | null = null,
+    /** v0.8 (inv-83): whether an app kill blocks the app (read from the log; throws: not readable). */
+    private readonly appKilled: ((app: string) => Promise<boolean>) | null = null,
   ) {
     this.leaseMs = opts.leaseMs ?? 5 * 60_000;
     this.maxClaims = opts.maxClaimsPerTick ?? 20;
@@ -170,7 +169,16 @@ export class Worker {
         });
         if (!run) break;
         // v0.8 (3.1, inv-83): an app kill blocks the app's claims.
-        if (this.killedApps?.has(run.app)) {
+        let blocked: boolean;
+        try {
+          blocked = this.appKilled ? await this.appKilled(run.app) : false;
+        } catch {
+          // The blocks could not be read: start nothing (fail closed); the claim is released.
+          ctx.log.error('run.app_blocks_unread', { runId: run.id });
+          refused.push(run);
+          break;
+        }
+        if (blocked) {
           await this.cancelRun(run.id, 'killed');
           continue;
         }

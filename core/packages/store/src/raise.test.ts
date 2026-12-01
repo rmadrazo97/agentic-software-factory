@@ -351,7 +351,7 @@ describe.skipIf(!baseUrl)('raise store: postgres only', () => {
     it('sets the requester on an agent item (no login, inv-70); raisedItems says accepted', async () => {
       const a = await raiseAt({ runId: await env.newRun(), key: 'k' });
       const key = 'key' in a ? a.key : '';
-      expect((await env.store.getWorkItemByKey(key))?.state).toBe('triaged');
+      expect((await env.store.getWorkItemByKey(key))?.requesterId).toBeNull();
       const { run } = await accept(env.store, key);
       expect(run.state).toBe('queued');
       const item = await env.store.getWorkItemByKey(key);

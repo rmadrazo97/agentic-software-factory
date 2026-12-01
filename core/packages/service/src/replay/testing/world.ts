@@ -113,6 +113,8 @@ export interface ReplayWorld {
   log: RecordingLog;
   level: { value: PersonLevel | null | 'throws' };
   paused: { value: boolean };
+  /** v0.8 (inv-83): the apps an app kill blocks. */
+  killed: Set<string>;
   apps: Record<string, ReplayAppFacts>;
   runners: Record<string, ReplayRunnerFacts>;
   setSize: { value: number };
@@ -133,6 +135,7 @@ export async function replayWorld(o: { testCommand?: string | null } = {}): Prom
   const log = new RecordingLog();
   const level: ReplayWorld['level'] = { value: 'ship' };
   const paused = { value: false };
+  const killed = new Set<string>();
   const apps: Record<string, ReplayAppFacts> = {
     shop: { repo: REPO, testCommand: o.testCommand === undefined ? 'sh test/check.sh' : o.testCommand },
   };
@@ -150,7 +153,7 @@ export async function replayWorld(o: { testCommand?: string | null } = {}): Prom
       return tarFromFiles(files) as Readable;
     },
     budget: budget.budget,
-    control: { paused: async () => paused.value },
+    control: { paused: async () => paused.value, appKilled: async (app: string) => killed.has(app) },
     people: {
       levelOf: async () => {
         if (level.value === 'throws') throw new Error('forge down');
@@ -176,6 +179,7 @@ export async function replayWorld(o: { testCommand?: string | null } = {}): Prom
     log,
     level,
     paused,
+    killed,
     apps,
     runners,
     setSize,

@@ -2,6 +2,7 @@
 // dump's counts are kept with its name, the restore check records one row per run (codes and
 // numbers only), the identity is zeroed and never stored, the scratch database is always dropped,
 // and only a passed check opens the install gate. The real tools are `db-tools.real.test.ts`.
+import { createHash } from 'node:crypto';
 import { PassThrough, Readable } from 'node:stream';
 import { dumpName, RestoreCheckedDataSchema } from '@asf/api';
 import { ageFile, clearSqlDump } from '@asf/seams/contract';
@@ -91,6 +92,13 @@ describe('inv-82: the dump', () => {
     expect(e.dumpStore.received[0]?.subarray(0, 22).toString('latin1')).toBe('age-encryption.org/v1\n');
     expect(e.store.state).toMatchObject({ lastDumpAt: T0, lastDumpName: dumpName(T0), lastDumpCounts: COUNTS });
     expect(e.tools.released).toBe(1);
+    // Security review 4: the ciphertext's digest as it left, for the restore check.
+    const stored = e.store.events('dump.stored')[0]?.data;
+    expect(stored).toEqual({
+      name: dumpName(T0),
+      sha256: createHash('sha256').update(e.tools.dumpBytes).digest('hex'),
+      bytes: e.tools.dumpBytes.length,
+    });
   });
 
   it('clear text never leaves: the store refuses it before a byte is kept, and nothing is recorded', async () => {
@@ -213,15 +221,43 @@ describe('inv-82: the restore check', () => {
     expect(JSON.stringify(e.store.log)).not.toContain('run_log');
   });
 
-  it('no dump stored, or counts from another dump: refused', async () => {
+  it('no dump stored: refused', async () => {
     const none = env();
     expect(await runRestoreCheck(none.deps, Buffer.from(IDENTITY))).toMatchObject({ failure: 'no-dump', dump: null });
-    const other = await dumped();
-    other.setNow(new Date(T0.getTime() + 86_400_000));
-    // A dump this install did not count (its name is not last_dump_name).
-    await other.dumpStore.put(dumpName(new Date(T0.getTime() + 3_600_000 * 23)), Readable.from([ageFile()]));
-    other.store.state.lastDumpName = dumpName(T0);
-    expect(await runRestoreCheck(other.deps, Buffer.from(IDENTITY))).toMatchObject({ failure: 'counts' });
+  });
+
+  it('security review 4: a later dump planted under the prefix is never restored; only the recorded one is', async () => {
+    const e = await dumped();
+    e.setNow(new Date(T0.getTime() + 86_400_000));
+    const planted = dumpName(new Date(T0.getTime() + 3_600_000 * 23));
+    await e.dumpStore.put(planted, Readable.from([ageFile()]));
+    const r = await runRestoreCheck(e.deps, Buffer.from(IDENTITY));
+    expect(r).toMatchObject({ ok: true, dump: dumpName(T0) });
+    expect(JSON.stringify(e.store.log)).not.toContain(planted);
+  });
+
+  it('security review 4: a replaced ciphertext or a missing digest record restores nothing (digest)', async () => {
+    const swapped = await dumped();
+    const name = dumpName(T0);
+    const kept = swapped.dumpStore.objects.get(name);
+    if (!kept) throw new Error('no dump');
+    // Same size, other bytes: a planted dump under the recorded name.
+    const other = Buffer.from(kept.data);
+    other[other.length - 1] = (other[other.length - 1] ?? 0) ^ 0xff;
+    swapped.dumpStore.objects.set(name, { ...kept, data: other });
+    let restores = 0;
+    const restore = swapped.tools.restoreScratch.bind(swapped.tools);
+    swapped.tools.restoreScratch = async (enc, id) => {
+      restores += 1;
+      return restore(enc, id);
+    };
+    expect(await runRestoreCheck(swapped.deps, Buffer.from(IDENTITY))).toMatchObject({ failure: 'digest', dump: name });
+    expect(restores).toBe(0);
+
+    const unrecorded = await dumped();
+    unrecorded.store.log = unrecorded.store.log.filter((r) => r.event !== 'dump.stored');
+    expect(await runRestoreCheck(unrecorded.deps, Buffer.from(IDENTITY))).toMatchObject({ failure: 'digest' });
+    expect(unrecorded.store.state.restoreCheckedAt).toBeNull();
   });
 
   it('identityLines: X25519 identities and comments only; anything else or too large is refused', () => {

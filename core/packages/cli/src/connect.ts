@@ -4,6 +4,7 @@ import type { CliDeps } from './deps.js';
 import { CliError } from './errors.js';
 import { LocalFileError, localPath, readPrivateFile } from './local-files.js';
 import { apiUrl } from './service-config.js';
+import { personToken } from './user-token.js';
 
 export interface Connection {
   url: string;
@@ -27,11 +28,16 @@ export async function readApiToken(homeDir: string): Promise<string> {
 export async function connect(deps: CliDeps): Promise<Connection> {
   const url = await apiUrl(deps.homeDir, deps.env);
   const apiToken = await readApiToken(deps.homeDir);
+  // v0.8 (3.5): after `factory login` the person's forge token rides every call, so the service acts
+  // as that person at their level; otherwise the API token is the owner's (the token goes in accept's
+  // body only, as before).
+  const userToken = await personToken(deps.homeDir, deps.now());
   try {
     const client = createApiClient({
       baseUrl: url,
       apiToken,
       door: { kind: 'cli' },
+      ...(userToken ? { userToken } : {}),
       ...(deps.fetch ? { fetch: deps.fetch } : {}),
     });
     return { url, client };

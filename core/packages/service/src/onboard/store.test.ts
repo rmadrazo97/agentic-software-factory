@@ -14,6 +14,7 @@ import {
 } from '@asf/api';
 import { FakeClock, FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { doorItem } from '../items/testing/door-item.js';
 import { createPrograms } from '../program/index.js';
 import { handleOnboard } from './action.js';
 import { onboardRepo } from './control.js';
@@ -63,7 +64,8 @@ d('onboard and program on the store', () => {
     expect(item.state).toBe('triaged');
     expect(item.route).toBe('onboard');
     expect(item.app).toBe(name);
-    expect(await onboardRepo({ store: db.store }, item.requestTextId)).toEqual(shop);
+    expect(onboardRepo(item)).toEqual(shop);
+    expect(item.onboardRepo).toEqual(shop);
     const brief = await db.store.getLatestBrief(item.id);
     expect(brief?.version).toBe(1);
     expect(brief?.status).toBe('draft');
@@ -116,14 +118,7 @@ async function programRun(db: TestDb, forge: FakeForge, repo: Repo): Promise<{ r
     acceptance: ['the parts are specified'],
     questions: [],
   };
-  const created = await db.store.createWorkItem({
-    app: 'shop',
-    requesterId: OWNER.id,
-    requesterLogin: OWNER.login,
-    maskedRequestText: 'a program',
-    textExpiresAt: new Date(Date.now() + 30 * DAY),
-    actor: OWNER_ACTOR,
-  });
+  const created = await doorItem(db.store, { app: 'shop', requesterId: OWNER.id, actor: OWNER_ACTOR });
   const draft = await db.store.insertDraftBrief({
     workItemId: created.id,
     body,

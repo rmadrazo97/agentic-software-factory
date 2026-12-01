@@ -17,7 +17,7 @@ import { type RunStepResult, type ServiceContext, StartRefused } from '../contex
 import { triageTextOf } from '../items/text.js';
 import { StepDeferred } from '../run/places.js';
 import { DAY_MS, requestApp } from './common.js';
-import { isTrackerItem, mayTriage } from './raised.js';
+import { isAgentItem, isTrackerItem, mayTriage } from './raised.js';
 
 /** Wall-clock budget for one triage step (two turns, no tools), capped by the Runner's timeout. */
 export const TRIAGE_BUDGET_MS = 10 * 60 * 1000;
@@ -115,7 +115,9 @@ export async function triageNext(ctx: ServiceContext): Promise<string | null> {
       }
       text = read.text;
     } else {
-      text = item.requestTextId ? await ctx.store.getText(item.requestTextId) : null;
+      // v0.8 (inv-70): an agent item's words are its `raised` row (they expire as before); the
+      // service holds no other item text, so any other untracked item has none to triage.
+      text = isAgentItem(item) ? await ctx.store.raisedTriageText(item.id) : null;
     }
     if (text === null) {
       await fail(ctx, item, 'expired');

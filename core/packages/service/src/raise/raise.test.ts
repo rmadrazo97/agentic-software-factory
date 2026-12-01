@@ -373,7 +373,6 @@ describe('agent items start no run before a person accepts (inv-38)', () => {
       app: 'my-app',
       state: 'cancelled',
       requesterId: null,
-      requesterLogin: null,
       origin: 'agent',
     } as unknown as WorkItem;
     let created = 0;

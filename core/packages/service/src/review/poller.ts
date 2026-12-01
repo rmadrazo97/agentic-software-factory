@@ -4,7 +4,14 @@
 // cannot be read is left where it is (fail closed) and tried again next tick.
 // v0.3: an onboarding run goes to `onboarding.ts` (never merged); a Program run's merge, by the
 // service or by hand, runs the merge hook (`merge.ts`).
-import { type EffectiveConfig, type LogEntryInput, type Run, ShaSchema, StoreConflictError } from '@asf/api';
+import {
+  type EffectiveConfig,
+  type LogEntryInput,
+  personActor,
+  type Run,
+  ShaSchema,
+  StoreConflictError,
+} from '@asf/api';
 import type { Pr, Repo, Review } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
 import { startFix } from './fix.js';
@@ -177,7 +184,8 @@ async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Pr
     (r) => ShaSchema.safeParse(r.commitSha).success && Number.isSafeInteger(r.authorId) && r.authorId > 0,
   );
   const handled = await receivedReviewIds(ctx, f.run.id);
-  const fresh = reviews.filter((r) => !handled.has(r.id)).map((r) => receivedRow(f.run, r, f.pr.headSha));
+  const fresh: LogEntryInput[] = [];
+  for (const r of reviews) if (!handled.has(r.id)) fresh.push(await receivedRow(ctx, f.run, r, f.pr.headSha));
   const action = reviewAction({ reviews, ownerId, headSha: f.pr.headSha, handled });
 
   if (action.kind === 'fix') {
@@ -195,10 +203,15 @@ async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Pr
   });
 }
 
-function receivedRow(run: Run, r: Review, headSha: string): LogEntryInput {
+/**
+ * The `review.received` row. v0.8 (3.5, call 4, C7; correctness review 6): the reviewer is stored as
+ * an opaque ID (`person:<id>`, made on first use), never the forge ID, so `forget` reaches it.
+ */
+async function receivedRow(ctx: ServiceContext, run: Run, r: Review, headSha: string): Promise<LogEntryInput> {
+  const { id } = await ctx.store.personId(r.authorId);
   return {
     ...runRow(run),
-    actor: `forge:${r.authorId}`,
+    actor: personActor(id),
     event: 'review.received',
     data: { reviewId: r.id, state: r.state, commitSha: r.commitSha, onHead: r.commitSha === headSha },
     decision: 'info',

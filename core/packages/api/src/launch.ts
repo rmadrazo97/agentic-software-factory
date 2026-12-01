@@ -138,6 +138,20 @@ export const RestoreCheckedDataSchema = z
   .refine((r) => r.ok === (r.failure === null), { message: 'ok exactly when there is no failure' });
 export type RestoreCheckedData = z.infer<typeof RestoreCheckedDataSchema>;
 
+/**
+ * `dump.stored` (3.1, inv-82; v0.8 security review 4): the dump the service just stored, by name,
+ * with the SHA-256 of its ciphertext as it left the host and its size. The restore check restores
+ * only the dump `factory_state` names, and only when the bytes it reads back have this digest.
+ */
+export const DumpStoredDataSchema = z
+  .object({
+    name: z.string().regex(DUMP_NAME_RE),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    bytes: z.number().int().nonnegative(),
+  })
+  .strict();
+export type DumpStoredData = z.infer<typeof DumpStoredDataSchema>;
+
 /** `item.gated` (inv-71): a polled item no level-holder created; triage only, `non-member` for good. */
 export const ItemGatedDataSchema = z.object({ reason: z.enum(ITEM_GATE_REASONS) }).strict();
 export type ItemGatedData = z.infer<typeof ItemGatedDataSchema>;

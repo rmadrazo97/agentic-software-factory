@@ -7,7 +7,8 @@
 # Steps, each idempotent (a second run changes nothing it already did):
 #   1. refuse a host with no KVM, no Docker Compose or no socat (the session hook sends with it);
 #   2. read deploy.yaml: both images pinned by digest; refuse any age identity in it, in the config
-#      folder or in the channel folder (inv-82: the host holds only the recipient);
+#      folder or in the channel folder (inv-82: the host holds only the recipient); refuse a
+#      service.yaml with no deploy.dump (no dump, no restore check: the install gate needs both);
 #   3. lay down /opt/asf/{compose.yaml,compose.env}, the session hook and its PAM lines;
 #   4. pull by digest and `up --no-build`: the host never builds;
 #   5. the first encrypted dump (`factory-admin dump`, skipped when one is less than 20 hours old);
@@ -105,6 +106,16 @@ for key in configDir channelDir; do
   [ -d "$R$d" ] || die "$key does not exist: $d"
 done
 [ -f "$R${cfg[configDir]}/service.yaml" ] || die "no service.yaml in ${cfg[configDir]}"
+# v0.8 security review 6: without `deploy.dump` the install gate never closes and no dump is taken;
+# refuse before anything is written or started (the service validates the block itself at start).
+dump_block() {
+  awk '
+    /^[^[:space:]#]/ { top = ($0 ~ /^deploy:[[:space:]]*(#.*)?$/) }
+    top && /^[[:space:]]+dump:/ { found = 1 }
+    END { exit found ? 0 : 1 }
+  ' "$1"
+}
+dump_block "$R${cfg[configDir]}/service.yaml" || die "service.yaml has no deploy.dump: the nightly dump and the restore check need it"
 for d in "${cfg[configDir]}" "${cfg[channelDir]}"; do
   if grep -rqsi -- "$AGE_IDENTITY" "$R$d"; then
     die "$d holds an age identity; the host holds the recipient only (the client's vault holds the key)"

@@ -21,7 +21,7 @@ describe.skipIf(!hasDatabase)('(a) request to merge', () => {
 
     // Request; the next tick triages it (no tool, no checkout, the masked text on stdin only).
     const { key } = await w.client.request({ app: w.app, text });
-    expect(key).toBe('ASF-1');
+    expect(key).toBe('GH-1');
     expect((await w.item(key)).item.state).toBe('created');
     await w.tick();
     const triage = w.sandbox.of('triage');
@@ -42,7 +42,7 @@ describe.skipIf(!hasDatabase)('(a) request to merge', () => {
     const piped = await factory(w, ['accept', key], `${key}\n`);
     expect(piped.code).toBe(1);
     expect(piped.stderr).toContain('needs a person at a terminal');
-    const wrong = await factoryAtTerminal(w, ['accept', key], 'ASF-2\n');
+    const wrong = await factoryAtTerminal(w, ['accept', key], 'GH-2\n');
     expect(wrong.code).toBe(1);
     expect((await w.item(key)).item.state).toBe('triaged');
     expect(w.forge.verifyCalls).toBe(0);
@@ -50,7 +50,7 @@ describe.skipIf(!hasDatabase)('(a) request to merge', () => {
     expect(acc.code).toBe(0);
     expect(acc.stdout).toContain(BRIEF.intent);
     expect(acc.stdout).toContain(BRIEF.acceptance[1]);
-    expect(acc.stdout).toMatch(/Accepted ASF-1: run [0-9a-f-]{36} is queued/);
+    expect(acc.stdout).toMatch(/Accepted GH-1: run [0-9a-f-]{36} is queued/);
     expect(w.forge.verifyCalls).toBe(1);
     const queued = await w.item(key);
     expect(queued.item.state).toBe('queued');

@@ -13,8 +13,17 @@ export const LOCAL_FILES = {
    * a call carries, never by a header, so the Slack door cannot pass for the CLI.
    */
   slackApiToken: '.config/asf/api-token-slack',
-  /** The 8-hour GitHub user access token from device flow. Read only by the CLI; never sent anywhere but `accept`. */
+  /**
+   * The 8-hour GitHub user access token from device flow. Read only by the CLI; sent to the loopback
+   * service only: in the body of `accept`, and (v0.8, after `factory login`) as `USER_TOKEN_HEADER`.
+   */
   userToken: '.config/asf/user-token',
+  /**
+   * v0.8 (3.5): present after `factory login` (removed by `factory logout`): this CLI acts as the
+   * signed-in person, so every call carries the cached user token. Absent: the CLI is the owner's and
+   * the token goes in `accept`'s body only, as before. Holds no secret.
+   */
+  actAsPerson: '.config/asf/act-as-person',
   /** Slack door config. Read only by the Slack door. */
   slack: '.config/asf/slack.yaml',
 } as const;

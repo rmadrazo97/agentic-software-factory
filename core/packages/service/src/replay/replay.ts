@@ -64,7 +64,7 @@ export interface ReplayDeps {
   proxy: Pick<ProxySeam, 'start' | 'stop' | 'onExit'>;
   checkout: ReplayCheckout;
   budget: Pick<Budget, 'mayStart'>;
-  control: Pick<RunControl, 'paused'>;
+  control: Pick<RunControl, 'paused' | 'appKilled'>;
   people: ReplayPeople;
   /** The applied configuration's commit (a replay run records it as a live run does); null: none. */
   factoryCommit(): string | null;
@@ -117,7 +117,10 @@ export function replayDepsFromContext(
     proxy: ctx.proxy,
     checkout: (i) => publisher.checkout({ repo: { ...i.repo }, commit: i.commit, deny: i.deny }),
     budget: { mayStart: (run, at) => budget.mayStart(run, at) },
-    control: { paused: () => control.paused() },
+    control: {
+      paused: () => control.paused(),
+      ...(control.appKilled ? { appKilled: (app: string) => control.appKilled?.(app) ?? Promise.resolve(false) } : {}),
+    },
     clock: ctx.clock,
     log: ctx.log,
   };
@@ -183,7 +186,18 @@ class Replay implements ReplayModule {
     const now = this.d.clock.now();
     const runners = this.d.runners();
     if (!runners) throw new ApiError('refused', 'No applied config: no runner is registered.', 'no-config');
-    const read = await readCandidates(this.d.store, this.d.apps(), now, this.d.mergedFiles);
+    // v0.8 (correctness review 4): with no app's baseline test command known, every item would be left
+    // out and the set refused `no-items`; say why instead. Where the command comes from is an owner
+    // call (core/.build/notes/V8-F.md, "replay baseline"); until it is made replay cannot grade.
+    const apps = this.d.apps();
+    if (!Object.values(apps).some((a) => a.testCommand)) {
+      throw new ApiError(
+        'refused',
+        'No app has a baseline test command, so nothing can be graded: where it comes from is an open owner call.',
+        'no-test-command',
+      );
+    }
+    const read = await readCandidates(this.d.store, apps, now, this.d.mergedFiles);
     const planned = planReplay({
       runner: input.runner,
       incumbent: INCUMBENT_RUNNER,
@@ -292,7 +306,23 @@ class Replay implements ReplayModule {
       return this.end(plan, 'inputs-expired');
     const app = Object.hasOwn(this.d.apps(), run.app) ? this.d.apps()[run.app] : undefined;
     const runner = this.d.runners()?.[run.runner];
-    if (!app?.testCommand || !runner) return;
+    // The app, its baseline test command or the runner went away after the set was fixed: the set
+    // can never finish, so it ends now (`set-changed`) rather than stay open and refuse every later
+    // replay `replay-open` (v0.8 correctness review 4).
+    if (!app?.testCommand || !runner) {
+      this.d.log.warn('replay.inputs_gone', { app: !!app, testCommand: !!app?.testCommand, runner: !!runner });
+      return this.end(plan, 'set-changed');
+    }
+    // v0.8 (inv-83): a killed app's replay ends `killed` (an unreadable block too: fail closed).
+    if (this.d.control.appKilled) {
+      let blocked: boolean;
+      try {
+        blocked = await this.d.control.appKilled(run.app);
+      } catch {
+        blocked = true;
+      }
+      if (blocked) return this.end(plan, 'killed');
+    }
 
     const factoryCommit = this.d.factoryCommit();
     if (factoryCommit === null) return;

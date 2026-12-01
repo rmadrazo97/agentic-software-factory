@@ -45,10 +45,26 @@ describe.skipIf(!hasDatabase)('(bv) levels from host teams', () => {
     await expect(w.accept(key, tokens.proposer)).rejects.toMatchObject({ code: 'refused', rule: 'level-too-low' });
     // Not in the organisation, so in no team: a non-member.
     await expect(w.accept(key, tokens.outsider)).rejects.toMatchObject({ code: 'refused', rule: 'not-a-member' });
-    // The forge down: refused, never a level.
+    // The forge down: refused, never a level. Every door action reads the acting person's level now
+    // (security review 1), so even the owner's `status` is refused; the accept itself refuses too.
+    const shown = (await w.item(key)).brief;
+    if (!shown) throw new Error('no brief');
     w.forge.failReads(new Set(['teams']));
-    await expect(w.accept(key, tokens.builder)).rejects.toMatchObject({ code: 'refused', rule: 'level-unreadable' });
+    await expect(w.item(key)).rejects.toMatchObject({ code: 'refused', rule: 'level-unreadable' });
+    await expect(
+      w.client.accept({
+        key,
+        confirmKey: key,
+        version: shown.version,
+        sha256: shown.sha256,
+        userToken: tokens.builder,
+      }),
+    ).rejects.toMatchObject({ code: 'refused', rule: 'level-unreadable' });
+    // Stopping never waits on the forge: the owner's pause still works.
+    expect(await w.client.pause({})).toEqual({ paused: true });
+    await expect(w.client.resume({})).rejects.toMatchObject({ rule: 'level-unreadable' });
     w.forge.failReads(new Set());
+    expect(await w.client.resume({})).toEqual({ paused: false });
     expect((await w.item(key)).run ?? null).toBeNull();
 
     // A Build holder accepts: the run starts and reaches its pull request.

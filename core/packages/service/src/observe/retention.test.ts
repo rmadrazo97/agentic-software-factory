@@ -219,12 +219,17 @@ describe.skipIf(!hasDatabase)('Retention on the store: 30 days later (ap)', () =
     });
     const retention = createRetention({ store: world.store, clock: world.clock, log: world.log });
     const eventsBefore = (await world.store.listLog({ workItemId: item.id, limit: 1000 })).map((e) => e.id);
+    // A run's text row (v0.8 inv-70: an item has no request text; its words are in the tracker).
+    const textId = await world.store.putText(
+      'report',
+      'a step report',
+      new Date(world.clock.now().getTime() + 30 * DAY),
+    );
 
-    // Day 31: the request text is past `expires_at`; the brief's run is still running (live).
+    // Day 31: the text is past `expires_at`; the brief's run is still running (live).
     world.clock.advance(31 * DAY);
     expect(await retention.sweep()).toMatchObject({ texts: 1, briefs: 0 });
-    expect(item.requestTextId).not.toBeNull();
-    expect(await world.store.getText(item.requestTextId as string)).toBeNull();
+    expect(await world.store.getText(textId)).toBeNull();
     const live = await world.store.getAcceptedBrief(item.id);
     expect(live?.redactedAt ?? null).toBeNull();
     expect(live?.body.title).toBe('Add a --json flag to export');

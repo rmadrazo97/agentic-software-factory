@@ -286,7 +286,8 @@ export const HEALTHZ_PATH = '/healthz';
 /** The host's unattended-upgrades stamps, mounted read-only into the service (compose.yaml). */
 export const HOST_APT_STAMPS = ['/run/asf/host-apt/upgrade-stamp', '/run/asf/host-apt/update-success-stamp'] as const;
 
-const RELEASE_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+/** A release name as `/healthz` and `factory-admin release-offered` take it. */
+export const RELEASE_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 const hours = z.number().int().nonnegative().nullable();
 
 export const HealthzSchema = z

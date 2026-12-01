@@ -17,6 +17,7 @@ import {
 import { FAKE_CLAUDE_EDIT_FILE } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
 import { StartRefused } from '../context.js';
+import { doorItem } from '../items/testing/door-item.js';
 import {
   APP_FILES,
   BRIEF,
@@ -514,14 +515,7 @@ describe.skipIf(!hasDatabase)('step executor', () => {
 
   it('triage: no run, no token, no checkout, no worktree; the masked request is stdin only', async () => {
     w = await makeWorld('triage');
-    const item = await w.store.createWorkItem({
-      app: 'my-app',
-      requesterId: w.config.owner.id,
-      requesterLogin: w.config.owner.login,
-      maskedRequestText: 'Add a json flag',
-      textExpiresAt: new Date(Date.now() + 86_400_000),
-      actor: OWNER_ACTOR,
-    });
+    const item = await doorItem(w.store, { app: 'my-app', requesterId: w.config.owner.id, actor: OWNER_ACTOR });
     const res = await w.run.steps.runStep({
       kind: 'triage',
       workItemId: item.id,

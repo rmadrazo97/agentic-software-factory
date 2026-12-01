@@ -17,6 +17,7 @@ import {
 import { corePack } from '@asf/pack-core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HandoverRefused, SESSION_VERIFY_OVERLAY, StartRefused, StepPaused } from '../context.js';
+import { doorItem } from '../items/testing/door-item.js';
 import { startUp } from './index.js';
 import {
   APP_FILES,
@@ -132,14 +133,7 @@ describe.skipIf(!hasDatabase)('retry from cancelled through Handover (v0.2 §3.5
 
   it('a declined draft (cancelled, never accepted) stays ended: refused with no-accepted-brief', async () => {
     w = await makeWorld('declined');
-    const item = await w.store.createWorkItem({
-      app: 'my-app',
-      requesterId: OWNER.id,
-      requesterLogin: OWNER.login,
-      maskedRequestText: 'please add a json flag',
-      textExpiresAt: new Date(Date.now() + 30 * DAY),
-      actor: OWNER_ACTOR,
-    });
+    const item = await doorItem(w.store, { app: 'my-app', requesterId: OWNER.id, actor: OWNER_ACTOR });
     await w.store.insertDraftBrief({
       workItemId: item.id,
       body: BRIEF,

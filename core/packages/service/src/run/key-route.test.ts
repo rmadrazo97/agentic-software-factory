@@ -19,6 +19,7 @@ import { FAKE_KEY_PLACEHOLDER, FAKE_MODEL_HOST, fakeKeyRoute, fakeSeatRoute } fr
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildConfigView } from '../apply.js';
 import type { Budget, RunFacts } from '../context.js';
+import { doorItem } from '../items/testing/door-item.js';
 import { stepStartClass } from './key-route.js';
 import {
   BRIEF,
@@ -157,14 +158,7 @@ async function keyWorld(tag: string, o: { sleep?: (ms: number) => Promise<void> 
 /** An accepted item and its queued run on `route` (a key route by default). */
 async function keyRun(w: World, route: Run['route'] = 'anthropic-api'): Promise<{ item: WorkItem; run: Run }> {
   if (route === 'seat') return queuedRun(w);
-  const item = await w.store.createWorkItem({
-    app: 'my-app',
-    requesterId: OWNER.id,
-    requesterLogin: OWNER.login,
-    maskedRequestText: 'please add a json flag',
-    textExpiresAt: new Date(Date.now() + 30 * DAY),
-    actor: OWNER_ACTOR,
-  });
+  const item = await doorItem(w.store, { app: 'my-app', requesterId: OWNER.id, actor: OWNER_ACTOR });
   const draft = await w.store.insertDraftBrief({
     workItemId: item.id,
     body: BRIEF,
@@ -585,14 +579,7 @@ describe.skipIf(!hasDatabase)('v0.7 key route: starts', () => {
   it('review fix S2 (inv-68): a preflight refusal stops a triage before any step row or lease', async () => {
     const k = await keyWorld('v76pretriage');
     k.budget.refusals = [{ rule: 'provider-limit-mismatch', message: 'limit above the month' }];
-    const item = await k.w.store.createWorkItem({
-      app: 'my-app',
-      requesterId: OWNER.id,
-      requesterLogin: OWNER.login,
-      maskedRequestText: 'please add a json flag',
-      textExpiresAt: new Date(Date.now() + 30 * DAY),
-      actor: OWNER_ACTOR,
-    });
+    const item = await doorItem(k.w.store, { app: 'my-app', requesterId: OWNER.id, actor: OWNER_ACTOR });
     await expect(
       k.w.run.steps.runStep({ kind: 'triage', workItemId: item.id, stdinText: 'x', budgetMs: 60_000 }),
     ).rejects.toMatchObject({ name: 'StepDeferred', why: 'preflight', stepId: null });
@@ -619,14 +606,7 @@ describe.skipIf(!hasDatabase)('v0.7 key route: starts', () => {
 
   it('3.2: triage on the key route is metered by step (run null), with no MCP door and its own class', async () => {
     const k = await keyWorld('v76triage');
-    const item = await k.w.store.createWorkItem({
-      app: 'my-app',
-      requesterId: OWNER.id,
-      requesterLogin: OWNER.login,
-      maskedRequestText: 'please add a json flag',
-      textExpiresAt: new Date(Date.now() + 30 * DAY),
-      actor: OWNER_ACTOR,
-    });
+    const item = await doorItem(k.w.store, { app: 'my-app', requesterId: OWNER.id, actor: OWNER_ACTOR });
     await k.w.run.steps
       .runStep({ kind: 'triage', workItemId: item.id, stdinText: 'triage this', budgetMs: 60_000 })
       .catch(() => undefined);

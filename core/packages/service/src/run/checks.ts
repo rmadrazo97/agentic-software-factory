@@ -21,10 +21,10 @@ import {
   isFactoryBranch,
   type Repo,
   type Run,
-  repoOfOnboardUrl,
   type StartCheck,
   type WorkItem,
 } from '@asf/api';
+import { inLinkedAccount } from '../account.js';
 import { PackRefused, type ServiceContext } from '../context.js';
 import { sandboxStartGate } from '../gates/sandbox.js';
 import { installGate } from '../ops/rules.js';
@@ -100,8 +100,8 @@ export async function runStartChecks(
   if (onboarding) {
     // §3.4: the app is added by the onboarding pull requests; until then it is not in the config.
     if (config.apps[run.app]) return refuse('config-invalid', ['app-exists'], true);
-    const url = item.requestTextId ? await ctx.store.getText(item.requestTextId) : null;
-    const found = url === null ? null : repoOfOnboardUrl(url.trim());
+    // v0.8 (inv-70): the item's repository column (`onboard_repo`), set when it was created.
+    const found = item.onboardRepo ?? null;
     if (!found) return refuse('config-invalid', ['repo-unreadable'], true);
     repo = found;
   } else {
@@ -128,8 +128,8 @@ export async function runStartChecks(
   // v0.8 (3.6): an event item has no person behind it (its brief is the service's own fixed fields).
   if (item.app !== run.app || (!item.eventKind && !levelsOn(config) && item.requesterId !== ctx.config.owner.id))
     return refuse('owner-mismatch', ['not-owner'], true);
-  if (repo.owner.toLowerCase() !== ctx.config.owner.login.toLowerCase())
-    return refuse('owner-mismatch', ['repo-not-owned'], true);
+  // v0.8 (correctness review 1): on a client organisation the repo is the organisation's.
+  if (!inLinkedAccount(ctx.config, repo)) return refuse('owner-mismatch', ['repo-not-owned'], true);
 
   if (!ctx.config.extraUsageOffConfirmedAt) return refuse('extra-usage-unconfirmed', ['extra-usage-unconfirmed']);
 

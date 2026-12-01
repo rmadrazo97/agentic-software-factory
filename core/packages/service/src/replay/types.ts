@@ -72,10 +72,15 @@ export interface ReplayPeople {
   levelOf(caller: Caller): Promise<PersonLevel | null>;
 }
 
-/** `ReplayPeople` over V8-8's `People`: `authorize(…, 'replay')` (Ship), read again on every call. */
+/**
+ * `ReplayPeople` over V8-8's `People`, for the acting person (v0.8 security review 1): a caller the
+ * door bound to a person (`Caller.person`) holds the level the door read for this very call; a call
+ * with no person (the owner's door token) is read again with `authorize(owner, 'replay')` (Ship).
+ */
 export function replayPeopleOf(people: Pick<People, 'authorize'>): ReplayPeople {
   return {
     async levelOf(caller) {
+      if (caller.person) return caller.person.level;
       const a = await people.authorize(caller.owner.id, 'replay');
       return a.ok ? a.person.level : null;
     },

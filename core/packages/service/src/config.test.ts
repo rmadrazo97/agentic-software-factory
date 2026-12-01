@@ -70,6 +70,12 @@ describe('parseServiceConfig', () => {
     expect(codeOf(() => parseServiceConfig({ ...VALID, controlRepo: 'someone/else' }))).toBe('not-owner-repo');
   });
 
+  it("v0.8 correctness review 1: on a client organisation the control repo is the organisation's", () => {
+    const org = { ...VALID, controlRepo: 'acme/factory', deploy: { sandbox: null, proxy: null, organisation: 'acme' } };
+    expect(parseServiceConfig(org).controlRepo).toEqual({ owner: 'acme', name: 'factory' });
+    expect(codeOf(() => parseServiceConfig({ ...org, controlRepo: 'octo/my-app' }))).toBe('not-owner-repo');
+  });
+
   it('refuses unknown keys and inline secrets', () => {
     expect(codeOf(() => parseServiceConfig({ ...VALID, apiToken: 'x'.repeat(40) }))).toBe('invalid');
     expect(codeOf(() => parseServiceConfig({ ...VALID, githubApp: { ...VALID.githubApp, privateKey: 'pem' } }))).toBe(

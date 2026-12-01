@@ -3,8 +3,11 @@
 // a REPEATABLE READ snapshot, every table counted in it, `pg_dump --snapshot` piped through
 // `age -r <recipient>…` straight into `DumpStore.put(dumpName(now))`. Nothing touches disk and the
 // host holds only recipients: what leaves is `age`, which the host cannot read (the store refuses
-// anything else, before a byte leaves). Then `factory_state.last_dump_{at,name,counts}`, which the
-// restore check compares against and health reports.
+// anything else, before a byte leaves). Then a `dump.stored` row with the ciphertext's SHA-256 as it
+// left (security review 4: the restore check restores only bytes with that digest) and
+// `factory_state.last_dump_{at,name,counts}`, which the restore check compares against and health reports.
+import { createHash } from 'node:crypto';
+import { PassThrough } from 'node:stream';
 import { type DeployDump, dumpName, type Store } from '@asf/api';
 import { type DumpStore, DumpStoreError } from '@asf/seams';
 import type { ServiceLogger } from '../context.js';
@@ -30,7 +33,7 @@ export type DumpOutcome =
 export interface DumpDeps {
   /** `DeployConfig.dump`; absent: no dump (and so no restore check can pass). */
   dump: Pick<DeployDump, 'recipients' | 'at'> | undefined;
-  store: Pick<Store, 'getFactoryState' | 'setOpsState'>;
+  store: Pick<Store, 'getFactoryState' | 'setOpsState' | 'appendLog'>;
   dumpStore: DumpStore;
   tools: DbTools;
   now: () => Date;
@@ -62,9 +65,19 @@ export async function runDump(d: DumpDeps, o: { ifOlderHours?: number } = {}): P
     return { status: 'failed', reason: 'snapshot' };
   }
   const name = dumpName(at);
+  // The ciphertext's digest as it leaves (every byte the store reads passes the hash first).
+  const hash = createHash('sha256');
+  let bytes = 0;
   try {
     const { data, done } = d.tools.dumpEncrypted(snap.id, d.dump.recipients);
-    const [put, tool] = await Promise.allSettled([d.dumpStore.put(name, data), done]);
+    const hashed = new PassThrough();
+    data.on('data', (c: Buffer) => {
+      hash.update(c);
+      bytes += c.length;
+    });
+    data.on('error', (e) => hashed.destroy(e));
+    data.pipe(hashed);
+    const [put, tool] = await Promise.allSettled([d.dumpStore.put(name, hashed), done]);
     // A tool failure explains a store `source` refusal: report the tool.
     if (tool.status === 'rejected') {
       return {
@@ -76,6 +89,18 @@ export async function runDump(d: DumpDeps, o: { ifOlderHours?: number } = {}): P
   } finally {
     await snap.release().catch(() => d.log.warn('ops.dump_release_failed'));
   }
+  // The digest first: a dump `factory_state` names always has its `dump.stored` row (a crash in
+  // between leaves the older dump named, which has its own).
+  await d.store.appendLog({
+    event: 'dump.stored',
+    data: { name, sha256: hash.digest('hex'), bytes },
+    workItemId: null,
+    runId: null,
+    stepId: null,
+    decision: 'ok',
+    reason: null,
+    actor: 'service',
+  });
   await d.store.setOpsState({ lastDump: { at, name, counts: snap.counts } });
   return { status: 'done', name, tables: Object.keys(snap.counts).length };
 }

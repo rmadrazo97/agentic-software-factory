@@ -18,7 +18,9 @@ The client's own steps before and at install (plan-v0.8 3.1, 3.3, 3.6, 3.7 and Â
   | Administration, Workflows, Secrets, Actions | **None** | Identity |
 
 - [ ] A second, identity-only App with no permission and device flow on (it only confirms who a person is).
-- [ ] If any app repo is public, the tracker repo is private; onboarding stops before the first lane otherwise.
+- [ ] If any app repo is private, the tracker repo is private (or internal): the service writes to and polls a public tracker only when every app repo is public, and refuses otherwise (an event item names an open advisory).
+- [ ] Teams named in `levels` have no child teams: a level is held by a team's direct members only.
+- [ ] The host's API token files are the owner's. Every other person signs in with `factory login` on their own account; the CLI then acts as them, at their level. Never share a door token.
 - [ ] The client's own Langfuse project and model key. The key file is 0600 on the host and named once in `DeployConfig.credentials` (`model`).
 - [ ] `CODEOWNERS` names a person of the client for `.factory/**`. With nobody named, every merge decision is approve-merge (`no-owner`).
 
@@ -47,3 +49,8 @@ The client's own steps before and at install (plan-v0.8 3.1, 3.3, 3.6, 3.7 and Â
 ## 5. The compliance sheet
 
 - [ ] `compliance/sheet.md` filled for this deployment and committed as `.factory/sheet.md` (or under `.github/`, spike CS-1). Not used before counsel has read it (K1).
+
+## 6. Operator access
+
+- [ ] The cloud's audit log is the record of every host session and command. The session hook reports `sshd` and `login` sessions only: `docker compose exec` (every `factory-admin` command), `su`, `sudo` and a session manager that bypasses sshd are not reported by it. Add an `auditd` rule on the Docker socket (`-w /var/run/docker.sock -p rwxa -k asf-docker`) where the cloud's log does not record commands.
+- [ ] The restore check's identity is piped on stdin only (`--restore-check < identity file`); `factory-admin` refuses a file path.

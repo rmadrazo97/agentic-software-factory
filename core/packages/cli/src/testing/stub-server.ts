@@ -11,6 +11,7 @@ import {
   DOOR_HEADER,
   HTTP_ACTION_NAMES,
   type HttpActionName,
+  USER_TOKEN_HEADER,
 } from '@asf/api';
 
 export type StubHandler<N extends HttpActionName> = (
@@ -22,6 +23,8 @@ export interface StubCall {
   name: HttpActionName;
   body: unknown;
   door: string | undefined;
+  /** v0.8: the person's forge token header (`USER_TOKEN_HEADER`), when the CLI sent one. */
+  userToken?: string;
 }
 
 export interface StubServer {
@@ -62,7 +65,13 @@ export async function startStubServer(apiToken: string): Promise<StubServer> {
     } catch {
       return send(400, new ApiError('invalid-input', 'not JSON').toBody());
     }
-    calls.push({ name, body, door: typeof door === 'string' ? door : undefined });
+    const userToken = req.headers[USER_TOKEN_HEADER];
+    calls.push({
+      name,
+      body,
+      door: typeof door === 'string' ? door : undefined,
+      ...(typeof userToken === 'string' ? { userToken } : {}),
+    });
     if (door !== 'cli' || !(ACTIONS[name].doors as readonly string[]).includes(door)) {
       return send(403, new ApiError('forbidden', 'door does not hold the action', 'door').toBody());
     }

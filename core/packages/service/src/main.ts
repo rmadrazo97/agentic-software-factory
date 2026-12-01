@@ -19,6 +19,7 @@ import {
   DEFAULT_PORTS,
   type DoorAuthOutcome,
   type DoorKind,
+  type HttpActionName,
   type InvokeCaller,
   LOOPBACK_HOST,
   MCP_PATH,
@@ -50,6 +51,7 @@ import {
   readSlackApiToken,
 } from './config.js';
 import {
+  type AppliedConfig,
   type Module,
   notWiredBudget,
   notWiredLaunchParts,
@@ -64,7 +66,9 @@ import {
 import { checkCredentialRegistry } from './credentials/index.js';
 import { createDoorAuthLog } from './door-auth-log.js';
 import { createHealth, createHealthz, type HealthProbe } from './health.js';
-import { createHttpApi, type HttpApi } from './http.js';
+import { createHttpApi, type DoorAuthorization, type HttpApi } from './http.js';
+import { privateTracker } from './items/index.js';
+import type { People } from './launch-context.js';
 import {
   BUDGET_RETRY_AFTER_FAILED_START_MS,
   type BudgetTimerOptions,
@@ -228,7 +232,7 @@ function coreModule(
 export function mcpOAuthOptions(
   config: ServiceConfig,
   adapters: Pick<ServiceAdapters, 'forge'>,
-  ctx: Pick<ServiceContext, 'invoker'>,
+  ctx: Pick<ServiceContext, 'invoker'> & Partial<Pick<ServiceContext, 'factory'>>,
   onAuth: (outcome: DoorAuthOutcome) => void,
 ): Partial<Parameters<typeof startMcpDoor>[0]> {
   if (!config.oauth) return { onAuth };
@@ -244,6 +248,9 @@ export function mcpOAuthOptions(
       }
     },
     ownerId: config.owner.id,
+    // v0.8 (3.5): with `policy.levels` any verified forge user reaches the catalogue and the service
+    // authorizes each call at that person's level (`authorizeDoorCall`); without, the owner alone.
+    anyPerson: () => Boolean(ctx.factory?.current()?.policy.levels),
     invoke: ctx.invoker,
     oauth: {
       issuer: config.oauth.issuer,
@@ -253,6 +260,23 @@ export function mcpOAuthOptions(
     },
     onAuth,
   };
+}
+
+/**
+ * v0.8 (3.5, inv-78): the door's level check. With no applied configuration only the configured
+ * owner acts (as v0.7: nobody else holds anything yet); otherwise `People.authorize` reads the
+ * acting person's level from the host teams now (without `policy.levels`: the owner alone, Ship).
+ */
+export async function authorizeDoorCall(
+  deps: { people: Pick<People, 'authorize'>; factory: Pick<AppliedConfig, 'current'>; ownerId: number },
+  who: { forgeId: number; ownerToken: boolean },
+  action: HttpActionName,
+): Promise<DoorAuthorization> {
+  if (!deps.factory.current()) {
+    return who.forgeId === deps.ownerId ? { ok: true, person: null } : { ok: false, rule: 'level-unreadable' };
+  }
+  const a = await deps.people.authorize(who.forgeId, action);
+  return a.ok ? { ok: true, person: a.person } : { ok: false, rule: a.rule };
 }
 
 async function checkPostgres(store: Store): Promise<void> {
@@ -384,6 +408,19 @@ export async function startService(
       },
       warn: (event) => log.warn(event),
     });
+    const trackerRepo = config.deploy?.tracker?.repo;
+    const tracker =
+      adapters.tracker && trackerRepo
+        ? privateTracker(adapters.tracker, {
+            forge: adapters.forge,
+            trackerRepo,
+            appRepos: () => {
+              const applied = factory.current();
+              return applied ? Object.values(applied.apps).map((a) => a.repo) : null;
+            },
+            warn: (event) => log.warn(event),
+          })
+        : adapters.tracker;
     let parts: ServiceParts | null = null;
     const wired = <T>(pick: (p: ServiceParts) => T): T => {
       if (!parts) throw new Error('service parts are not wired yet');
@@ -499,7 +536,8 @@ export async function startService(
       },
       // v0.8: the tracker and the dump store when the deployment passes them, else the fail-closed
       // placeholders; people from host teams; the heartbeat is the pure module itself.
-      tracker: adapters.tracker ?? launchNotWired.tracker,
+      // v0.8 security review 2: no write or poll while the tracker repo is public and an app is private.
+      tracker: tracker ?? launchNotWired.tracker,
       dumpStore: adapters.dumpStore ?? launchNotWired.dumpStore,
       people,
       heartbeat: heartbeatScript,
@@ -545,6 +583,17 @@ export async function startService(
       log,
       healthz: () => healthz.read(),
       actorOf,
+      // v0.8 (3.5, inv-78; v0.8 reviews: security 1, correctness 2): a person's user token binds the
+      // call to that person; every action is authorized at the acting person's level, read now.
+      verifyUser: async (token) => {
+        try {
+          return await adapters.forge.verifyUserSession(token);
+        } catch (e) {
+          if (e instanceof ForgeError) throw e;
+          throw new ForgeError('bad-token', 'the token could not be verified');
+        }
+      },
+      authorizeCall: (who, action) => authorizeDoorCall({ people, factory, ownerId: config.owner.id }, who, action),
       onDoorRefused: async (name, door) => {
         // Accept needs a forge session; the Slack door must never reach it (invariant 13, 17).
         if (name !== 'accept') return;

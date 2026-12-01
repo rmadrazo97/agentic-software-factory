@@ -159,3 +159,23 @@ describe('replayModule', () => {
     expect(await store.openReplaySets()).toEqual([]);
   });
 });
+
+describe('security review 1: the replay Ship check reads the acting person', () => {
+  it("a door-bound person's level is theirs; only a call with no person reads the owner", async () => {
+    const { replayPeopleOf } = await import('./types.js');
+    const asked: number[] = [];
+    const people = replayPeopleOf({
+      authorize: async (id: number) => {
+        asked.push(id);
+        return { ok: true, person: { opaqueId: '0b8a2d5e-2f0e-4c1a-9d7e-1f2a3b4c5d6e', level: 'ship' } } as const;
+      },
+    });
+    const base = { door: 'cli', owner: { login: 'octo', id: 7 }, actor: 'service' } as const;
+    expect(
+      await people.levelOf({ ...base, person: { opaqueId: '0b8a2d5e-2f0e-4c1a-9d7e-1f2a3b4c5d6e', level: 'propose' } }),
+    ).toBe('propose');
+    expect(asked).toEqual([]);
+    expect(await people.levelOf(base)).toBe('ship');
+    expect(asked).toEqual([7]);
+  });
+});

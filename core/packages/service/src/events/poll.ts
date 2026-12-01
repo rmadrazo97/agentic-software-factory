@@ -2,9 +2,9 @@
 // three fixed event kinds for every app whose merged Policy `triggers` list one: a red check on the
 // protected branch, an update-bot pull request, an open security alert. `release`'s
 // `evaluateSreEvents` keeps the well-formed ones as fixed-field wake-ups, drops the rest and
-// deduplicates against the items already opened (`event.item_opened` rows). Each wake-up opens one
-// tracker item from `EventFields` (no free text), one `work_items` row (`event_kind`, never gated,
-// no requester), the `event.item_opened` row and the service-built brief.
+// deduplicates against the items already opened (`event.item_opened` rows). Each wake-up writes its
+// `event.item_opened` row first, then opens one tracker item from `EventFields` (no free text), one
+// `work_items` row (`event_kind`, never gated, no requester) and the service-built brief.
 //
 // Nobody accepts an event brief (3.6). The store has no query yet that queues a run on a brief the
 // service accepted (request V8-4 §1), so the item waits `triaged` with its brief: nothing starts on
@@ -81,6 +81,8 @@ export async function pollSreEvents(ctx: EventsCtx): Promise<EventsReport> {
     const policy = Object.hasOwn(config.policy.apps, app) ? config.policy.apps[app] : undefined;
     const kinds = (policy?.triggers ?? []).filter(isEventKind);
     if (kinds.length === 0) continue;
+    // v0.8 (inv-83): a killed app opens no item and queues no run until it is resumed.
+    if (await appBlocked(ctx, app)) continue;
     try {
       const branch = await ctx.forge.defaultBranch(entry.repo);
       const events = kinds.some((k) => k !== 'security-update') ? await ctx.forge.events(entry.repo, since) : [];
@@ -111,8 +113,7 @@ export async function pollSreEvents(ctx: EventsCtx): Promise<EventsReport> {
     events: ['event.item_opened'],
     limit: OPENED_ROWS_MAX,
   });
-  const opened = new Set<string>();
-  for (const r of rows) if (r.event === 'event.item_opened') opened.add(r.data.dedupKey);
+  const opened = openedKeys(rows);
 
   const result = evaluateSreEvents({ apps, checks, pulls, advisories, opened });
   report.skipped = result.skipped.length;
@@ -124,17 +125,60 @@ export async function pollSreEvents(ctx: EventsCtx): Promise<EventsReport> {
 }
 
 /**
- * Opens one event item. The tracker item first (its key is the item's key), then the row, the log
- * row and the brief. A tracker refusal opens nothing and the wake-up comes back next poll.
+ * The wake-ups already opened, from the `event.item_opened` rows oldest first: a row records its
+ * dedup key, and a later row of the same key with decision `failed` (the tracker refused it) lets
+ * the next poll try it again (v0.8 correctness review 11).
+ */
+export function openedKeys(rows: readonly { event: string; decision: string; data: unknown }[]): Set<string> {
+  const opened = new Set<string>();
+  for (const r of rows) {
+    if (r.event !== 'event.item_opened') continue;
+    const key = (r.data as { dedupKey?: unknown }).dedupKey;
+    if (typeof key !== 'string') continue;
+    if (r.decision === 'failed') opened.delete(key);
+    else opened.add(key);
+  }
+  return opened;
+}
+
+/** v0.8 (inv-83): whether an app kill blocks `app`; an unreadable block reads blocked (fail closed). */
+async function appBlocked(ctx: Pick<EventsCtx, 'control' | 'log'>, app: string): Promise<boolean> {
+  if (!ctx.control.appKilled) return false;
+  try {
+    return await ctx.control.appKilled(app);
+  } catch {
+    ctx.log.warn('events.poll.app-blocks-unread', { app });
+    return true;
+  }
+}
+
+/**
+ * Opens one event item. The dedup row first (v0.8 correctness review 11: a crash or a store error
+ * after the tracker write can never open the wake-up twice), then the tracker item (its key is the
+ * item's key), the row and the brief. A tracker refusal writes the dedup key's `failed` row, so the
+ * wake-up comes back next poll; a crash between the two loses it rather than doubling it.
  */
 export async function openEventItem(ctx: EventsCtx, w: SreWakeup, now: Date): Promise<string | null> {
   const fields = eventFieldsOf(w);
   const brief = eventDraftBrief(w);
+  const dedupRow = (decision: 'ok' | 'failed') =>
+    ctx.store.appendLog({
+      event: 'event.item_opened',
+      data: w,
+      workItemId: null,
+      runId: null,
+      stepId: null,
+      decision,
+      reason: null,
+      actor: 'service',
+    });
+  await dedupRow('ok');
   let facts: Awaited<ReturnType<EventsCtx['tracker']['create']>>;
   try {
     facts = await ctx.tracker.create({ kind: 'event', app: w.app, event: fields });
   } catch {
     ctx.log.warn('events.open.tracker-unavailable', { kind: w.kind, app: w.app });
+    await dedupRow('failed');
     return null;
   }
   const { ref, created } = await ctx.store.putItemRef({
@@ -147,16 +191,6 @@ export async function openEventItem(ctx: EventsCtx, w: SreWakeup, now: Date): Pr
     actor: 'service',
   });
   if (!created) return null;
-  await ctx.store.appendLog({
-    event: 'event.item_opened',
-    data: w,
-    workItemId: ref.workItemId,
-    runId: null,
-    stepId: null,
-    decision: 'ok',
-    reason: null,
-    actor: 'service',
-  });
   const draft = await ctx.store.insertDraftBrief({
     workItemId: ref.workItemId,
     body: brief,
@@ -190,6 +224,8 @@ async function startEventRun(
   const config = ctx.factory.current();
   const app = config?.apps[i.app];
   if (!accept || !update || !ctx.routes || !ctx.sandbox || !config || !app) return;
+  // v0.8 (inv-83): a run of a killed app is never queued (the item waits `triaged`, as when unreadable).
+  if (await appBlocked(ctx, i.app)) return;
   try {
     const modelId = Object.hasOwn(config.models.tiers, config.runner.model)
       ? config.models.tiers[config.runner.model]

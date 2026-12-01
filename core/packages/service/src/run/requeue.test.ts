@@ -169,6 +169,8 @@ describe.skipIf(!hasDatabase)('H1: a requeued run picks up at the step it lost',
   it('a build lost mid-step is redone, and a redo that adds nothing to the open pull request is fine', async () => {
     w = await makeWorld('rq_buildredo');
     const { item, run } = await queuedRun(w, SPEC_BRIEF);
+    // The spec step writes `specs/<key>/` (v0.8: a tracker key, not the fake's default `ASF-1`).
+    w.harness.setScript({ behaviour: 'edit', key: item.key });
     // The spec is published; the build step is lost to a crash.
     const real = w.run.steps.runStep.bind(w.run.steps);
     w.run.steps.runStep = async (i) => {
@@ -326,13 +328,11 @@ describe.skipIf(!hasDatabase)('M3, L4: onboarding redone after a crash', () => {
     };
     const { item, brief } = await world.store.createOnboardItem({
       app: 'shop',
-      repoUrl: `https://github.com/${repo.owner}/${repo.name}`,
+      repo,
       requesterId: OWNER.id,
-      requesterLogin: OWNER.login,
       brief: body,
       sha256: briefSha256(body),
       expiresAt: new Date(Date.now() + 14 * DAY),
-      textExpiresAt: new Date(Date.now() + 30 * DAY),
       actor: OWNER_ACTOR,
     });
     const head = await world.forge.defaultBranch(repo);

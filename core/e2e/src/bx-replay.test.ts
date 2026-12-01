@@ -6,7 +6,7 @@
 // the tracker record zero writes from the replay; the result is one table.
 //
 // The baseline test command is an open owner call (notes/V8-F.md): the service names none by
-// default (every item `no-test-command`, the set refused `no-items`); the scenario passes one.
+// default (the set refused `no-test-command`, with that reason); the scenario passes one.
 // The scenario names its route: a replay needs a dollar cap, which only a key route has.
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { dropTemplates, hasDatabase } from './support/db.js';
@@ -27,7 +27,11 @@ describe.skipIf(!hasDatabase)('(bx) replay', () => {
     await w.tick();
     await w.mergeOnApproval(merged.key);
     expect((await w.item(merged.key)).item.state).toBe('merged');
-    await expect(w.client.replay({ runner: 'next' })).rejects.toMatchObject({ code: 'refused', rule: 'no-items' });
+    // Correctness review 4: refused with the reason (no app's baseline test command is known).
+    await expect(w.client.replay({ runner: 'next' })).rejects.toMatchObject({
+      code: 'refused',
+      rule: 'no-test-command',
+    });
 
     // With the test command named, the set is fixed: one item, three runs per runner.
     await w.svc.stop();

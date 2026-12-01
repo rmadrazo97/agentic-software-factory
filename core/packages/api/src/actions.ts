@@ -1040,11 +1040,15 @@ export const ACTIONS = {
     mcpTool: 'pause',
     mutates: true,
   }),
+  /**
+   * `{}`: lifts the pause and every app kill. v0.8 (inv-83; correctness review 5): `{app}` lifts that
+   * app's kill only (`resume --app`); the pause stays as it was, and `paused` says which.
+   */
   resume: action({
     name: 'resume',
-    summary: 'Start runs again',
-    input: z.object({}).strict(),
-    output: z.object({ paused: z.literal(false) }).strict(),
+    summary: 'Start runs again (resume --app: one killed app only)',
+    input: z.union([z.object({}).strict(), z.object({ app: AppNameSchema }).strict()]),
+    output: z.object({ paused: z.boolean() }).strict(),
     doors: ALL_DOORS,
     path: '/v1/resume',
     mcpTool: 'resume',

@@ -21,7 +21,7 @@ describe.skipIf(!hasDatabase)('(ap) text expiry', () => {
 
   it('31 days later the text is gone and the record stays; readers answer text-expired', async () => {
     w = await World.create('ap', { oauth: true });
-    // A merged change and a failed one (retry, takeover), each with its request text.
+    // A merged change and a failed one (retry, takeover), each with its brief.
     const merged = await w.accepted();
     await w.tick();
     await w.ci(merged.key, 'success');
@@ -35,10 +35,11 @@ describe.skipIf(!hasDatabase)('(ap) text expiry', () => {
     expect((await w.item(failed.key)).item.state).toBe('failed');
     w.script('edit');
 
-    // The service keeps request text in `run_text`; a build report and a review brief go to the
-    // pull request (the repo's record, outside this job: plan-v0.4 §7) and only their codes to the log.
+    // v0.8 (inv-70): the request text is in the tracker, so `run_text` holds none; a build report
+    // and a review brief go to the pull request (the repo's record, outside this job: plan-v0.4 §7)
+    // and only their codes to the log. The briefs are the text that expires here.
     const before = await textRows(w);
-    expect(before).toEqual({ request: 2 });
+    expect(before).toEqual({});
     const eventsOf = async (key: string) => {
       const s = await w.item(key);
       return s.events.map((e) => `${e.at}:${e.event}`);

@@ -1,5 +1,5 @@
 // Which repo a run's branch lives on, for the crash sweep's head check (plan-v0.3 §3.3, §3.4).
-import { type EffectiveConfig, type Repo, type Run, repoOfOnboardUrl } from '@asf/api';
+import type { EffectiveConfig, Repo, Run } from '@asf/api';
 import type { ServiceContext } from '../context.js';
 
 export type RepoLookup =
@@ -22,8 +22,7 @@ export async function repoOfRun(
   const item = await c.store.getWorkItem(run.workItemId);
   if (!item) return { kind: 'gone' };
   if (item.route === 'onboard') {
-    const text = item.requestTextId ? await c.store.getText(item.requestTextId) : null;
-    const repo = text === null ? null : repoOfOnboardUrl(text.trim());
+    const repo = item.onboardRepo ?? null;
     return repo ? { kind: 'repo', repo } : { kind: 'gone' };
   }
   if (!config) return { kind: 'unknown' };

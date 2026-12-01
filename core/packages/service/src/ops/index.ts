@@ -82,6 +82,9 @@ export function createOps(d: OpsDeps): Ops {
     const day = now.toISOString().slice(0, 10);
     if (staleDay === day) return;
     const state = await d.store.getFactoryState();
+    // Correctness review 3: with no offer recorded (`factory-admin release-offered`), `patch.stale`
+    // cannot fire; say so once a day rather than stay silent.
+    if (!state.lastOfferedRelease) d.log.warn('ops.patch_stale_untracked');
     const due = patchStaleOf(
       runningRelease(d.env ?? process.env),
       { release: state.lastOfferedRelease ?? null, at: state.offeredAt ?? null },

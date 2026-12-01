@@ -449,6 +449,14 @@ export interface RunControl {
   resume(actor: Actor): Promise<void>;
   /** Whether the factory is paused (claims blocked). */
   paused(): Promise<boolean>;
+  /**
+   * v0.8 (3.1, inv-83): whether an app kill (`kill --app`) blocks `app` now. The block is read from
+   * the run log, so it survives a restart, until `resume` (every app) or `resume --app`. Throws when
+   * the log cannot be read: a caller then starts nothing for any app (fail closed). Every starter
+   * checks it: the worker's claim, triage, the item and event polls, the review fix and replay.
+   * The run module's control always has it; it is optional only so a test's stub control need not.
+   */
+  appKilled?(app: string): Promise<boolean>;
 }
 
 // ---- publish (WP-13) ----

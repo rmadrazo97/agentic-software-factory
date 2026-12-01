@@ -248,7 +248,11 @@ export interface WorldOptions extends FactoryOptions {
   account?: Partial<E2eModelAccount>;
   /** v0.7: the key file's content (default the route's canary key). */
   keyText?: string;
-  /** v0.8 (3.2): the tracker door (`deploy.tracker` on `FakeTracker`); `request` creates the tracker item. */
+  /**
+   * v0.8 (3.2): the tracker door (`deploy.tracker` on `FakeTracker`); `request` creates the tracker
+   * item. On by default (V8-14, inv-70: items live in the tracker); `false` is an install without
+   * one, where `request` refuses (`no-tracker`).
+   */
   tracker?: boolean;
   /** v0.8: more `deploy` fields (e.g. `dump`, `pages`, `organisation`), beside the route's. */
   deployExtra?: Record<string, unknown>;
@@ -281,7 +285,7 @@ export interface StartOverrides {
 
 export class World {
   readonly forge = new FakeForge({ owner: { ...OWNER } });
-  /** v0.8: the tracker (used when the world has `tracker`). */
+  /** v0.8: the tracker (used unless the world has `tracker: false`). */
   readonly tracker = new FakeTracker({ keyPrefix: 'GH' });
   readonly fakeSandbox = new FakeSandbox();
   sandbox = new ScriptedSandbox(this.fakeSandbox);
@@ -380,6 +384,9 @@ export class World {
       ...appFiles({ ...this.opts, ...(lock ? { lock } : {}) }),
       ...this.opts.files,
     });
+    // v0.8 security review 2: the tracker repo exists and is private (the service reads its visibility).
+    if (this.opts.tracker !== false)
+      await this.forge.addRepo(TRACKER_REPO, { 'README.md': 'tracker\n' }, { private: true });
     this.forge.addUser(USER_TOKEN, { ...OWNER });
     if (this.opts.oauth) {
       this.idp = await FakeIdp.forForge(this.forge, { clientId: OAUTH_CLIENT_ID, now: () => this.clock.now() });
@@ -485,7 +492,7 @@ export class World {
     });
     const common = {
       forge: this.forge,
-      ...(this.opts.tracker ? { tracker: this.tracker } : {}),
+      ...(this.opts.tracker !== false ? { tracker: this.tracker } : {}),
       harness: this.harness,
       telemetry: otlp.telemetry,
       clock: this.clock,
@@ -541,7 +548,7 @@ export class World {
 
   /** The deployment block: v0.6's seat deployment, or a key route's (v0.7). */
   async deploy() {
-    const v08 = { ...(this.opts.tracker ? { tracker: TRACKER_DEPLOY } : {}), ...this.opts.deployExtra };
+    const v08 = { ...(this.opts.tracker !== false ? { tracker: TRACKER_DEPLOY } : {}), ...this.opts.deployExtra };
     const key = this.keyRoute;
     if (!key) return { ...E2E_DEPLOY, ...v08 };
     const routeDeploy = keyRouteDeploy({

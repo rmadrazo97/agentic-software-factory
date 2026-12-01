@@ -100,7 +100,10 @@ describe('the value note (value §4)', () => {
   it('due at weeks 12, 24, then every 12, counted from the first run row’s week', () => {
     const first = new Date('2026-03-04T10:00:00Z'); // 2026-W10
     expect(dueNote(first, new Date('2026-06-01T00:00:00Z'))).toEqual({ week: 12, lastWeek: '2026-W22' });
-    expect(dueNote(first, new Date('2026-06-08T00:00:00Z'))).toBeNull();
+    // Correctness review 10: a missed week 12 stays due (judged as of week 12) until week 24.
+    expect(dueNote(first, new Date('2026-06-08T00:00:00Z'))).toEqual({ week: 12, lastWeek: '2026-W22' });
+    expect(dueNote(first, new Date('2026-08-17T00:00:00Z'))).toEqual({ week: 12, lastWeek: '2026-W22' });
+    expect(dueNote(first, new Date('2026-05-25T00:00:00Z'))).toBeNull();
     expect(dueNote(first, new Date('2026-08-24T00:00:00Z'))?.week).toBe(24);
     expect(dueNote(null, new Date('2026-08-24T00:00:00Z'))).toBeNull();
     expect(noteBranch(12)).toBe('factory/value/week-12');

@@ -60,7 +60,6 @@ export class StubStore implements PublisherStore {
   readonly steps = new Map<string, RunStep>();
   readonly logs: LogEntryInput[] = [];
   readonly stepCommits = new Map<string, string>();
-  readonly texts = new Map<string, string>();
 
   async getRun(id: string): Promise<Run | null> {
     return this.runs.get(id) ?? null;
@@ -86,9 +85,6 @@ export class StubStore implements PublisherStore {
     if (!r || this.steps.get(stepId)?.runId !== runId) throw new Error('no step');
     this.runs.set(runId, { ...r, headSha: commitSha });
     this.stepCommits.set(stepId, commitSha);
-  }
-  async getText(id: string): Promise<string | null> {
-    return this.texts.get(id) ?? null;
   }
   async appendLog(entry: LogEntryInput): Promise<number> {
     this.logs.push(parseLogEntry(entry));
@@ -156,8 +152,8 @@ export async function setup(i: {
   title?: string;
   /** The item's route (default `brief`). */
   route?: ItemRoute;
-  /** The item's request text (an `onboard` item keeps its repo URL there). */
-  requestText?: string;
+  /** An `onboard` item's repository (`onboardRepo`; v0.8 inv-70: no request text). */
+  onboardRepo?: Repo | null;
 }): Promise<Env> {
   const forge = new FakeForge();
   await forge.addRepo(REPO, i.files);
@@ -174,8 +170,6 @@ export async function setup(i: {
 
   const itemId = randomUUID();
   const runId = randomUUID();
-  const requestTextId = i.requestText === undefined ? null : randomUUID();
-  if (requestTextId !== null) store.texts.set(requestTextId, i.requestText as string);
   const briefId = randomUUID();
   const now = new Date();
   const item: WorkItem = {
@@ -183,10 +177,9 @@ export async function setup(i: {
     key: 'ASF-7',
     app: 'my-app',
     requesterId: forge.owner.id,
-    requesterLogin: forge.owner.login,
     state: 'running',
     route: i.route ?? 'brief',
-    requestTextId,
+    ...(i.onboardRepo !== undefined ? { onboardRepo: i.onboardRepo } : {}),
     reason: null,
     parentId: null,
     createdAt: now,

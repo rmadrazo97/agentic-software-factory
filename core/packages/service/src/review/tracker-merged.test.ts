@@ -91,3 +91,42 @@ describe('reconcileMerged: the sweep after a tracker outage', () => {
     expect(await reconcileMerged(world(t, [a, b, c]))).toBe(0);
   });
 });
+
+describe('correctness review 7: a mapped Ring 0 item is marked under its tracker key', () => {
+  it('markMerged and the sweep use ItemRef.trackerKey, never the ASF-n key', async () => {
+    const t = new FakeTracker();
+    const gh = filed(t);
+    const legacy = { id: 'w0', key: 'ASF-4', app: 'shop', trackerId: '1' } as WorkItem;
+    const store = {
+      itemRef: async (k: string) => (k === 'ASF-4' ? { key: 'ASF-4', trackerKey: gh } : null),
+    } as unknown as Pick<ServiceContext['store'], 'itemRef'>;
+    expect(await markMerged({ tracker: t, log, store }, legacy, REPO, 12)).toBe('set');
+    expect((await t.facts([gh]))[0]?.status).toBe('merged');
+
+    const t2 = new FakeTracker();
+    const gh2 = filed(t2);
+    const run = { id: 'r0', app: 'shop', workItemId: 'w0', prNumber: 30 } as Run;
+    const row = {
+      id: 1,
+      at: new Date(),
+      event: 'merge.decision',
+      data: { tier: 'full-review', merged: true, check: 'merged', mergeSha: null },
+      runId: 'r0',
+      workItemId: 'w0',
+    } as unknown as RunLogEntry;
+    const ctx = {
+      tracker: t2,
+      log,
+      clock: { now: () => new Date() },
+      factory: { current: () => ({ apps: { shop: { repo: REPO } } }) },
+      store: {
+        digestRows: async () => [row],
+        getRun: async () => run,
+        getWorkItem: async () => legacy,
+        itemRef: async () => ({ key: 'ASF-4', trackerKey: gh2 }),
+      },
+    } as unknown as Parameters<typeof reconcileMerged>[0];
+    expect(await reconcileMerged(ctx)).toBe(1);
+    expect((await t2.facts([gh2]))[0]?.status).toBe('merged');
+  });
+});

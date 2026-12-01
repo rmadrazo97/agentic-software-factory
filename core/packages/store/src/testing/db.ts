@@ -149,6 +149,27 @@ export async function createItem(
   return item;
 }
 
+/**
+ * A Ring 0 item (v0.7's `ASF-n`, no tracker ID, no text), written as the owner role: no store
+ * method creates one any more (inv-70), but such rows stay until the export maps them.
+ */
+export async function createLegacyItem(
+  db: Pick<TestDb, 'url'>,
+  store: Pick<Store, 'getWorkItem'>,
+  app = 'my-app',
+): Promise<WorkItem> {
+  const rows = await withAdmin(db.url, (c) =>
+    c.query<{ id: string }>(
+      `INSERT INTO work_items (app, requester_id, requester)
+       VALUES ($1, $2, (SELECT opaque_id FROM person_ids WHERE forge_id = $2)) RETURNING id`,
+      [app, OWNER],
+    ),
+  );
+  const item = await store.getWorkItem(String(rows.rows[0]?.id));
+  if (!item) throw new Error('createLegacyItem: the item was not stored');
+  return item;
+}
+
 /** An item through triage and accept: a queued run. */
 export async function queuedRun(store: Store, app = 'my-app'): Promise<{ item: WorkItem; run: Run }> {
   const item = await createItem(store, app);

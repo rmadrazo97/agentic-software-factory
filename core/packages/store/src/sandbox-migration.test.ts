@@ -21,6 +21,13 @@ const migrateBin = fileURLToPath(new URL('../node_modules/node-pg-migrate/bin/no
 const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
 
+/**
+ * V8-14: this file's checks run on the schema before decision 56's removal
+ * (`20261207000000002_request_text_out`, its own test in request-text-out-migration.test.ts), which
+ * refuses a database holding open items outside the tracker: this file's migrate leaves it out.
+ */
+const SKIP_REQUEST_TEXT_OUT = '\\..*|20261207000000002_request_text_out\\.sql';
+
 const MIGRATION = '20261205000000000_sandbox';
 /** v0.1's two, v0.2's one, v0.3's one, v0.4's one and v0.5's one. */
 const V05_MIGRATIONS = 6;
@@ -61,6 +68,8 @@ async function migrate(url: string, count?: number): Promise<void> {
       migrateBin,
       'up',
       ...(count === undefined ? [] : [String(count)]),
+      '--ignore-pattern',
+      SKIP_REQUEST_TEXT_OUT,
       '--migrations-dir',
       'migrations',
       '--database-url-var',
@@ -124,7 +133,8 @@ describe('sandbox migration file', () => {
     const files = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort((a, b) => a.localeCompare(b));
-    expect(files).toHaveLength(V05_MIGRATIONS + 1 + LATER_MIGRATIONS);
+    // + 1: V8-14's removal, which this file's migrate leaves out.
+    expect(files).toHaveLength(V05_MIGRATIONS + 1 + LATER_MIGRATIONS + 1);
     expect(files[V05_MIGRATIONS]).toBe(`${MIGRATION}.sql`);
   });
   it('names exactly the api’s fail reasons of v0.6 (twice) and containments', () => {

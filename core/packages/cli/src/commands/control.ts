@@ -39,9 +39,15 @@ export async function pauseCommand(deps: CliDeps, client: ApiClient): Promise<Ex
   return EXIT.ok;
 }
 
-export async function resumeCommand(deps: CliDeps, client: ApiClient): Promise<ExitCode> {
+export async function resumeCommand(deps: CliDeps, client: ApiClient, o: { app?: string } = {}): Promise<ExitCode> {
+  if (o.app) {
+    const r = await client.resume({ app: o.app });
+    deps.io.out(`App ${line(o.app)} resumed: its runs may be claimed again.`);
+    if (r.paused) deps.io.out('The factory is still paused: no run starts until `factory resume`.');
+    return EXIT.ok;
+  }
   await client.resume({});
-  deps.io.out('Resumed: queued runs may start.');
+  deps.io.out('Resumed: queued runs may start; every app kill is lifted.');
   return EXIT.ok;
 }
 

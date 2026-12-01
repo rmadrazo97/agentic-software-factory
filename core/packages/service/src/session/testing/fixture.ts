@@ -100,10 +100,8 @@ export class MemoryStore {
       key,
       app: opts.app ?? APP,
       requesterId: opts.requesterId ?? OWNER.id,
-      requesterLogin: OWNER.login,
       state: 'cancelled',
       route: 'direct',
-      requestTextId: null,
       reason: 'killed',
       parentId: null,
       createdAt: now,
@@ -229,6 +227,9 @@ export class StubReviewer implements Reviewer {
 export class StubControl implements RunControl {
   isPaused = false;
   async kill(): Promise<void> {}
+  async appKilled(): Promise<boolean> {
+    return false;
+  }
   async pause(): Promise<void> {
     this.isPaused = true;
   }

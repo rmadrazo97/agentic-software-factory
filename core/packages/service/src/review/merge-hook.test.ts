@@ -267,7 +267,8 @@ d('merge hook and v0.3 tiers', () => {
 
     it('without control_pr_number: the onboard.published row, else the open control-branch pull request', async () => {
       const noColumn = async () => undefined;
-      const a = await onboardingRun(h, noColumn);
+      // Another name: one open onboarding per app (`createOnboardItem`), and `a` stays open.
+      const a = await onboardingRun(h, noColumn, `${NEW_APP}-a`);
       await tick();
       expect(await db.store.getRun(a.run.id)).toMatchObject({ waitKind: 'review', tier: 'full-review' });
 
@@ -291,7 +292,7 @@ d('merge hook and v0.3 tiers', () => {
     });
 
     it('fail closed: a control pull request no record names, or a config that names another repo, moves nothing', async () => {
-      const a = await onboardingRun(h, async () => undefined);
+      const a = await onboardingRun(h, async () => undefined, `${NEW_APP}-a`);
       await mergeByHand(h.repo, a.controlPr.number);
       await mergeByHand(a.appRepo, a.appPr.number);
       await tick();

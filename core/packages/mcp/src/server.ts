@@ -239,7 +239,10 @@ function oauthDeps(opts: McpDoorOptions): { sessions: OwnerSessions | null; oaut
     throw new Error('MCP door OAuth issuer must be https (or loopback http, for tests)');
   }
   return {
-    sessions: new OwnerSessions({ verifyUser: opts.verifyUser, ownerId: opts.ownerId }, opts.now),
+    sessions: new OwnerSessions(
+      { verifyUser: opts.verifyUser, ownerId: opts.ownerId, ...(opts.anyPerson ? { anyPerson: opts.anyPerson } : {}) },
+      opts.now,
+    ),
     oauth: opts.oauth,
   };
 }

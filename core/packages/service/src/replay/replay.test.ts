@@ -57,10 +57,34 @@ describe('the set (inv-80)', () => {
     await expect(w.replay.invoke({ runner: 'other' }, SHIP)).rejects.toMatchObject({ rule: 'replay-open' });
   });
 
-  it('an app with no baseline test command leaves its items out (counted, never run)', async () => {
+  it('no app has a baseline test command: refused, and says why (correctness review 4: an owner call)', async () => {
     const w = await replayWorld({ testCommand: null });
     w.addItems(2);
-    await expect(w.replay.invoke({ runner: 'next' }, SHIP)).rejects.toMatchObject({ rule: 'no-items' });
+    await expect(w.replay.invoke({ runner: 'next' }, SHIP)).rejects.toMatchObject({
+      code: 'refused',
+      rule: 'no-test-command',
+    });
+    expect(w.store.sets.size).toBe(0);
+  });
+
+  it('correctness review 4: a set whose test command goes away after planning ends (set-changed), never hangs open', async () => {
+    const w = await replayWorld();
+    w.addItems(2);
+    const v = await w.replay.invoke({ runner: 'next' }, SHIP);
+    (w.apps.shop as { testCommand: string | null }).testCommand = null;
+    await w.replay.tick();
+    expect((await w.store.getReplaySet(v.setId))?.ended).toBe('set-changed');
+    expect(await w.store.openReplaySets()).toEqual([]);
+  });
+
+  it('security review 3: a killed app ends its replay set (killed) and starts no run', async () => {
+    const w = await replayWorld();
+    w.addItems(2);
+    const v = await w.replay.invoke({ runner: 'next' }, SHIP);
+    w.killed.add('shop');
+    await w.replay.tick();
+    expect((await w.store.getReplaySet(v.setId))?.ended).toBe('killed');
+    expect(w.steps.requests).toHaveLength(0);
   });
 
   it('private, cancelled and test-less items are left out and counted by reason', async () => {

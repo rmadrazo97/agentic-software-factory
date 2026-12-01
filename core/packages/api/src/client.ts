@@ -4,7 +4,7 @@
 // so a door renders only fields the catalogue declares.
 import { ACTIONS, type ActionInput, type ActionOutput, HTTP_ACTION_NAMES, type HttpActionName } from './actions.js';
 import type { DoorIdentity } from './door.js';
-import { DOOR_HEADER } from './door.js';
+import { DOOR_HEADER, USER_TOKEN_HEADER } from './door.js';
 import { ApiError, ApiErrorBodySchema } from './errors.js';
 
 export interface ApiClientOptions {
@@ -17,6 +17,11 @@ export interface ApiClientOptions {
   fetch?: typeof fetch;
   /** Per-call timeout; default 30 s. */
   timeoutMs?: number;
+  /**
+   * v0.8 (3.5): the person's forge user token, sent as `USER_TOKEN_HEADER` on every call so the
+   * service acts as that person at their level. Absent: the call is the API token's (the owner's).
+   */
+  userToken?: string;
 }
 
 export type ApiClient = {
@@ -47,6 +52,7 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
         'content-type': 'application/json',
         authorization: `Bearer ${o.apiToken}`,
         [DOOR_HEADER]: o.door.kind,
+        ...(o.userToken ? { [USER_TOKEN_HEADER]: o.userToken } : {}),
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),

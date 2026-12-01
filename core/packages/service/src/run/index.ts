@@ -103,7 +103,7 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
   const steps = new Executor(ctx, live, stepInputs, opts.executor);
   const killedApps = new KilledApps();
   const control = new Control(ctx, live, opts.control, killedApps);
-  const worker = new Worker(ctx, steps, opts.worker, live, killedApps);
+  const worker = new Worker(ctx, steps, opts.worker, live, (app) => control.appKilled(app));
   const health = opts.health ?? contextHealth;
   const parked = new ParkedRuns(ctx);
   const liveRunIds = (): Set<string> => {
@@ -126,7 +126,12 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
         await control.pause('owner', false, caller.actor);
         return { paused: true };
       });
-      http.handle('resume', async (_input, caller) => {
+      http.handle('resume', async (input, caller) => {
+        if ('app' in input) {
+          // v0.8 (inv-83): one app's kill only; the pause stays as it was.
+          await control.resumeApp(input.app, caller.actor);
+          return { paused: await control.paused() };
+        }
         await control.resume(caller.actor);
         return { paused: false };
       });
@@ -143,6 +148,15 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
     async start(c: ServiceContext): Promise<void> {
       bound = c;
       await startUp(c);
+      // v0.8 (inv-83): the app kills from the log, before anything is claimed (a failed read is
+      // tried again at the next check, and every check fails closed meanwhile).
+      try {
+        await control.loadBlocks();
+        const blocked = control.killedApps.list();
+        if (blocked.length > 0) c.log.warn('run.apps_killed', { apps: blocked.length });
+      } catch (err) {
+        c.log.error('run.app_blocks_unread', { error: err instanceof Error ? err.name : 'unknown' });
+      }
     },
   };
   return { module, steps, control, stepInputs, worker, parked, live, isLive, liveRunIds };

@@ -31,7 +31,10 @@ import {
   LOOPBACK_HOST,
   mask,
   ownerActor,
+  personActor,
   StoreConflictError,
+  USER_TOKEN_HEADER,
+  type VerifiedUser,
 } from '@asf/api';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import {
@@ -43,6 +46,7 @@ import {
   type ServiceLogger,
 } from './context.js';
 import { HEALTHZ_PATH } from './health.js';
+import type { ActingPerson } from './launch-context.js';
 
 /** Largest request body: the biggest input is a request text (≤ 8000 chars) in JSON. */
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -68,7 +72,41 @@ export interface HttpApiOptions {
    * passes the owner's opaque form (`person:<uuid>@door`); absent: v0.7's `owner:<id>@door`.
    */
   actorOf?: (door: DoorKind) => Actor;
+  /**
+   * v0.8 (3.5, inv-78; v0.8 security review 1): verifies a person's forge user token
+   * (`USER_TOKEN_HEADER`; `Forge.verifyUserSession`). A rejection whose `code` is `bad-token` is the
+   * token's fault; any other is the forge's. Absent: a call carrying the header is refused.
+   */
+  verifyUser?: (token: string) => Promise<VerifiedUser>;
+  /**
+   * v0.8 (3.5, inv-78; v0.8 security review 1, correctness review 2): may the acting person invoke
+   * `action` now? Called for every door action but `accept` (which binds its own person from its
+   * `userToken`) and, for the owner's door token, the stop actions (`STOP_ACTIONS`: stopping never
+   * waits on the forge). `forgeId` is the verified person's, or the configured owner's when the call
+   * carries no user token (a door token is the owner's credential). A person comes back as the call's
+   * actor; null: the configured owner acts as before (no applied configuration yet). Absent: every
+   * call is the owner's (v0.7; tests).
+   */
+  authorizeCall?: (who: { forgeId: number; ownerToken: boolean }, action: HttpActionName) => Promise<DoorAuthorization>;
 }
+
+/** What `authorizeCall` answers: the acting person (null: the configured owner), or a person rule. */
+export type DoorAuthorization =
+  | { ok: true; person: ActingPerson | null }
+  | { ok: false; rule: 'not-a-member' | 'level-too-low' | 'level-unreadable' };
+
+/**
+ * Stop actions the owner's door token may always take, whatever the forge says (v0.1 §12: stopping
+ * must never wait). A person's own token is still checked at their level for them.
+ */
+export const STOP_ACTIONS: readonly HttpActionName[] = ['kill', 'pause'];
+
+/** The fixed text of a person rule at a door (no name, no level list). */
+export const DOOR_PEOPLE_LINES: Readonly<Record<Extract<DoorAuthorization, { ok: false }>['rule'], string>> = {
+  'not-a-member': 'you hold no level in this factory',
+  'level-too-low': 'your level does not allow this action',
+  'level-unreadable': 'levels could not be read; nothing was done',
+};
 
 export interface HttpApi {
   /** The route table as one module sees it: it may register only the actions it owns. */
@@ -128,6 +166,52 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     return found;
   };
   const actorOf = o.actorOf ?? ((door: DoorKind): Actor => ownerActor(o.owner.id, door));
+
+  /**
+   * The person a call's user token names: the verified user, null (no token: the owner's door
+   * token), or a refusal. A forge outage on a stop action falls back to the owner's token (stopping
+   * never waits on the forge); on any other action it refuses `unavailable`.
+   */
+  async function userOf(token: string | undefined, name: HttpActionName): Promise<VerifiedUser | null> {
+    if (token === undefined) return null;
+    if (!o.verifyUser) throw new ApiError('unavailable', 'person sign-in is not wired on this door', 'user-token');
+    try {
+      const u = await o.verifyUser(token);
+      if (!Number.isSafeInteger(u.id) || u.id <= 0)
+        throw new ApiError('unauthorized', 'the user token was refused', 'user-token');
+      return { login: String(u.login), id: u.id };
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      const code = typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined;
+      if (code === 'bad-token')
+        throw new ApiError('unauthorized', 'the user token was refused; sign in again', 'user-token');
+      if (STOP_ACTIONS.includes(name)) {
+        o.log.warn('http.user_unverified_stop', { action: name });
+        return null;
+      }
+      throw new ApiError('unavailable', 'the forge could not verify the user token; nothing was done');
+    }
+  }
+
+  /** The call's `Caller`: the door, the owner, and the acting person at their level now (inv-78). */
+  async function callerFor(
+    door: DoorKind,
+    name: HttpActionName,
+    user: VerifiedUser | null,
+    extra: Pick<Caller, 'sessionUserId'> = {},
+  ): Promise<Caller> {
+    const base: Caller = { door, owner: { ...o.owner }, actor: actorOf(door), ...extra };
+    // `accept` binds its own person from its `userToken` (intake/accept.ts), whatever door token sent it.
+    if (!o.authorizeCall || name === 'accept') return base;
+    if (user === null && STOP_ACTIONS.includes(name)) return base;
+    const a = await o.authorizeCall({ forgeId: user?.id ?? o.owner.id, ownerToken: user === null }, name);
+    if (!a.ok) {
+      o.log.info('http.person_refused', { action: name, door, rule: a.rule });
+      throw new ApiError('refused', DOOR_PEOPLE_LINES[a.rule], a.rule);
+    }
+    if (a.person === null) return base;
+    return { ...base, actor: personActor(a.person.opaqueId, door), person: a.person };
+  }
   const doorByRequest = new WeakMap<FastifyRequest, HttpDoor>();
   const handlers = new Map<HttpActionName, ActionHandler<HttpActionName>>();
   let boundPort = -1;
@@ -204,8 +288,10 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
         const fields = [...new Set(input.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
         return send(reply, 'invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
       }
-      const caller: Caller = { door, owner: { ...o.owner }, actor: actorOf(door) };
+      const userToken = req.headers[USER_TOKEN_HEADER];
       try {
+        if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
+        const caller = await callerFor(door, name, await userOf(userToken, name));
         const out = await handler(input.data as never, caller);
         const checked = def.output.safeParse(out);
         if (!checked.success) {
@@ -259,14 +345,14 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       const fields = [...new Set(input.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
       throw new ApiError('invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
     }
-    const caller: Caller = {
-      door: who.door,
-      owner: { ...o.owner },
-      actor: actorOf(who.door),
-      ...(who.sessionUserId !== undefined ? { sessionUserId: who.sessionUserId } : {}),
-    };
     let out: unknown;
     try {
+      const caller = await callerFor(
+        who.door,
+        name as HttpActionName,
+        who.user ? { login: String(who.user.login), id: Number(who.user.id) } : null,
+        who.sessionUserId !== undefined ? { sessionUserId: who.sessionUserId } : {},
+      );
       out = await handler(input.data as never, caller);
     } catch (e) {
       if (e instanceof ApiError) {

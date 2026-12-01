@@ -2,13 +2,15 @@
 // `docker compose exec -T service factory-admin …` (deploy/install.sh); output is codes, counts and
 // ages only.
 //
-//   restore --check --identity -|<file>   the restore check (inv-82); the identity on stdin (install.sh
-//                                         pipes it) or a file the contact brings; never stored
+//   restore --check --identity -          the restore check (inv-82); the identity on stdin only (install.sh
+//                                         pipes it), never a file: a file would have to be copied into the
+//                                         container's writable layer (v0.8 security review 7); never stored
 //   dump [--if-older-hours N]             one encrypted dump now (install.sh's first: N = 20)
 //   health                                the `GET /healthz` fields, as JSON
-import { readFile } from 'node:fs/promises';
+//   release-offered <release> [--at D]    records the release the update bot offered and when (`patch.stale`
+//                                         counts from it, OP-2); `--at YYYY-MM-DD`: another day (publication)
 import { ADMIN_EXIT, type AdminCommand, type AdminDeps } from '../admin-command.js';
-import { createHealthz } from '../health.js';
+import { createHealthz, RELEASE_RE } from '../health.js';
 import { type DbTools, pgCliTools } from './db-tools.js';
 import { runDump } from './dump.js';
 import { IDENTITY_MAX_BYTES, runRestoreCheck } from './restore.js';
@@ -18,7 +20,6 @@ export interface OpsAdminOptions {
   tools?: (deps: AdminDeps) => DbTools;
   /** The identity file's bytes from stdin; refuses a terminal. */
   readStdin?: () => Promise<Buffer>;
-  readIdentityFile?: (path: string) => Promise<Buffer>;
   env?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -42,7 +43,7 @@ function toolsOf(o: OpsAdminOptions, deps: AdminDeps): DbTools {
   return o.tools ? o.tools(deps) : pgCliTools({ url: deps.config.postgres.url });
 }
 
-const RESTORE_USAGE = 'restore --check --identity -|<file>';
+const RESTORE_USAGE = 'restore --check --identity -';
 
 export function makeRestoreCheckCommand(o: OpsAdminOptions = {}): AdminCommand {
   return {
@@ -54,12 +55,13 @@ export function makeRestoreCheckCommand(o: OpsAdminOptions = {}): AdminCommand {
       if (!args.includes('--check') || source === undefined || args.length !== 3) {
         return { code: ADMIN_EXIT.usage, out: `usage: factory-admin ${RESTORE_USAGE}` };
       }
+      // Stdin only (security review 7): a key file inside the container would stay in its layer.
+      if (source !== '-') {
+        return { code: ADMIN_EXIT.usage, out: 'pipe the identity on stdin (--identity -); a file is refused' };
+      }
       let identity: Buffer;
       try {
-        identity =
-          source === '-'
-            ? await (o.readStdin ?? readStdinLimited)()
-            : await (o.readIdentityFile ?? ((p: string) => readFile(p)))(source);
+        identity = await (o.readStdin ?? readStdinLimited)();
       } catch {
         return { code: ADMIN_EXIT.usage, out: 'the identity could not be read (pipe it on stdin: --identity -)' };
       }
@@ -152,9 +154,48 @@ export function makeHealthCommand(o: OpsAdminOptions = {}): AdminCommand {
   };
 }
 
+const RELEASE_OFFERED_USAGE = 'release-offered <release> [--at YYYY-MM-DD]';
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * v0.8 (3.6, OP-2; correctness review 3): records the release the update bot offered and the day it
+ * did (`factory_state.last_offered_release`, `offered_at`), the facts `patch.stale` and `/healthz`
+ * read. Nothing else writes them: until this runs, `patch.stale` cannot fire and the ops tick says
+ * so (`ops.patch_stale_untracked`). `--at` sets another day (OP-2's fallback: the publication day);
+ * a future day is refused.
+ */
+export function makeReleaseOfferedCommand(): AdminCommand {
+  return {
+    name: 'release-offered',
+    usage: RELEASE_OFFERED_USAGE,
+    async run(args, deps) {
+      const [release, flag, day] = args;
+      const usage = { code: ADMIN_EXIT.usage, out: `usage: factory-admin ${RELEASE_OFFERED_USAGE}` };
+      if (release === undefined || !RELEASE_RE.test(release)) return usage;
+      if (!(args.length === 1 || (args.length === 3 && flag === '--at' && day !== undefined && DAY_RE.test(day)))) {
+        return usage;
+      }
+      const now = deps.clock.now();
+      const at = day === undefined ? now : new Date(`${day}T00:00:00Z`);
+      if (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== (day ?? at.toISOString().slice(0, 10))) {
+        return usage;
+      }
+      if (at.getTime() > now.getTime()) return { code: ADMIN_EXIT.usage, out: 'the offer day is in the future' };
+      await deps.store.setOpsState({ lastOfferedRelease: release, offeredAt: at });
+      return { code: ADMIN_EXIT.ok, out: `offered release recorded: ${release} on ${at.toISOString().slice(0, 10)}` };
+    },
+  };
+}
+
 /** `restore --check` (the name V8-0's table imports). */
 export const restoreCheckCommand: AdminCommand = makeRestoreCheckCommand();
 export const dumpCommand: AdminCommand = makeDumpCommand();
 export const healthCommand: AdminCommand = makeHealthCommand();
-/** V8-11's rows of `ADMIN_COMMANDS` (request V8-11 §2: `admin.ts` lists all three). */
-export const OPS_ADMIN_COMMANDS: readonly AdminCommand[] = [restoreCheckCommand, dumpCommand, healthCommand];
+export const releaseOfferedCommand: AdminCommand = makeReleaseOfferedCommand();
+/** V8-11's rows of `ADMIN_COMMANDS` (request V8-11 §2: `admin.ts` lists all of them). */
+export const OPS_ADMIN_COMMANDS: readonly AdminCommand[] = [
+  restoreCheckCommand,
+  dumpCommand,
+  healthCommand,
+  releaseOfferedCommand,
+];

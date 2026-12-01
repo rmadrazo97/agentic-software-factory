@@ -393,7 +393,7 @@ describe('one catalogue (inv-28)', () => {
     // `start` is also `takeover`'s command (the launcher records the takeover marker).
     // v0.4 §3.3: `explain` is a local spec verb, like `validate` and `install`.
     // v0.7 3.1: `credential check` reads the key file on this host; no service action.
-    const local = ['validate', 'install', 'explain', 'up', 'logout', 'credential'];
+    const local = ['validate', 'install', 'explain', 'up', 'login', 'logout', 'credential'];
     expect(commands.filter((c) => !Object.values(CLI_COMMAND_OF).includes(c)).sort()).toEqual(local.sort());
   });
 });

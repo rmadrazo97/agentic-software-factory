@@ -102,15 +102,40 @@ describe('pollTrackerItems', () => {
     expect(s.store.refs).toHaveLength(1);
   });
 
-  it('no single app: nothing is recorded (fail closed), and the cursor still moves', async () => {
+  it('no single app: nothing is recorded (fail closed), and the cursor holds so nothing is lost (correctness 9)', async () => {
     for (const config of [effectiveConfig({ web: REPO, api: { owner: 'owner', name: 'api' } }), null]) {
       const s = setup(config);
       s.tracker.fileAs({ kind: 'person', forgeId: 7 }, { title: 't', body: 'b' });
+      const before = s.store.cursor;
       const r = await pollTrackerItems(s.ctx);
       expect(r.unplaced).toBe(1);
       expect(s.store.refs).toEqual([]);
       expect(s.people.calls).toEqual([]);
+      expect(s.store.cursor).toBe(before);
     }
+  });
+
+  it('an item unplaced at first is recorded once the config names one app (correctness 9)', async () => {
+    let config: ReturnType<typeof effectiveConfig> | null = null;
+    const s = setup(effectiveConfig({ web: REPO }));
+    const ctx = { ...s.ctx, factory: { current: () => config } } as typeof s.ctx;
+    const key = s.tracker.fileAs({ kind: 'person', forgeId: 7 }, { title: 't', body: 'b' });
+    expect((await pollTrackerItems(ctx)).unplaced).toBe(1);
+    config = effectiveConfig({ web: REPO });
+    expect(await pollTrackerItems(ctx)).toMatchObject({ recorded: 1, unplaced: 0 });
+    expect(s.store.refs.map((r) => r.key)).toEqual([key]);
+    expect(s.store.cursor).toMatch(/^fake:/);
+  });
+
+  it('correctness review 8: no poll while the factory is paused; the item is read after resume', async () => {
+    const s = setup();
+    let paused = true;
+    const ctx = { ...s.ctx, control: { paused: async () => paused } } as typeof s.ctx;
+    s.tracker.fileAs({ kind: 'person', forgeId: 7 }, { title: 't', body: 'b' });
+    expect(await pollTrackerItems(ctx)).toEqual({ seen: 0, recorded: 0, gated: 0, unplaced: 0 });
+    expect(s.store.cursor).toBeNull();
+    paused = false;
+    expect((await pollTrackerItems(ctx)).recorded).toBe(1);
   });
 
   it('passes the cursor back and moves it only when the tracker moved it', async () => {

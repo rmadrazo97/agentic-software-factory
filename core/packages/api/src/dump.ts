@@ -98,5 +98,12 @@ export const RESTORE_CHECK_FAILURES = [
   'counts',
   'store-unavailable',
   'store-denied',
+  /**
+   * v0.8 security review 4: the stored ciphertext is not the one the service wrote (its SHA-256 at
+   * dump time, `dump.stored`), or no such record exists: nothing was restored.
+   */
+  'digest',
+  /** The ciphertext is over `RESTORE_MAX_BYTES` (it is held in memory to check its digest first). */
+  'too-large',
 ] as const;
 export type RestoreCheckFailure = (typeof RESTORE_CHECK_FAILURES)[number];

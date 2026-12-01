@@ -573,6 +573,7 @@ export const EXPORT_MAP = {
   'owner.returned': null,
   'install.restore_checked': null,
   'page.sent': null,
+  'dump.stored': null,
   'person.forgotten': null,
 } as const satisfies Record<LogEventName, ExportEntry>;
 

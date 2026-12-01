@@ -2,14 +2,14 @@
 // `FakeForge`:
 // - inv-70 (V8-4's half): `request` creates the tracker item; the service stores key, tracker ID,
 //   app and an opaque requester, and no request text (no `run_text` `request` row, no text column
-//   set on a tracker item). The schema half (columns dropped) is V8-14's second migration.
+//   set on a tracker item). The schema half (columns dropped) is V8-14's `request_text_out`.
 // - inv-71: a bot's issue is gated: triage only; the owner's accept lets its run start and the
 //   hand-over never shows its brief's title; `gated` stays true after accept.
 // - inv-72: a canary in an issue body reaches the triage step's stdin and nothing else: no row,
 //   no stored text, no brief, no run.
 // - inv-81: an `sre` item opened on Postgres stores the fixed fields only; triage skips it and
 //   nobody can accept it.
-// v0.7's key-route intake (no tracker deployed) stays in `intake.test.ts` and `full-line.test.ts`.
+// V8-14: without a tracker `request` refuses (`no-tracker`) and creates nothing.
 import { ApiError, type DeployConfig, type DraftBrief, type ForgeEvent, type Repo, type Store } from '@asf/api';
 import { FakeForge, FakeTracker, fakeRepo } from '@asf/seams/fakes';
 import pg from 'pg';
@@ -145,16 +145,19 @@ describe.skipIf(!hasDatabase)('intake with the tracker door (v0.8 3.2)', () => {
       text: `Fix the invoice dates\nFix the invoice dates\n\nDetails ${OWN_MARK}`,
     });
     const item = await w.db.store.getWorkItemByKey('GH-1');
-    expect(item).toMatchObject({ key: 'GH-1', state: 'created', requestTextId: null });
+    expect(item).toMatchObject({ key: 'GH-1', state: 'created', requesterId: OWNER.id });
+    expect(item).not.toHaveProperty('requestTextId');
     expect(item?.gated ?? false).toBe(false);
     expect(item?.trackerId).toBe('100001');
     expect(item?.requester).toMatch(/^[0-9a-f-]{36}$/);
     const texts = await w.pg.query("SELECT count(*)::int AS n FROM run_text WHERE kind = 'request'");
     expect(texts.rows[0].n).toBe(0);
+    // V8-14: the schema half (the columns are gone; the store's request-text-out test holds the rest).
     const cols = await w.pg.query(
-      'SELECT requester_login, request_text_id FROM work_items WHERE tracker_id IS NOT NULL',
+      `SELECT column_name FROM information_schema.columns WHERE table_name = 'work_items'
+         AND column_name IN ('requester_login', 'request_text_id')`,
     );
-    for (const r of cols.rows) expect(r).toEqual({ requester_login: null, request_text_id: null });
+    expect(cols.rows).toEqual([]);
     expect(await everything(w.pg)).not.toContain(CANARY);
   });
 
@@ -300,5 +303,25 @@ describe.skipIf(!hasDatabase)('intake with the tracker door (v0.8 3.2)', () => {
     w.tracker.advance();
     await pollsDue(w.t.ctx);
     expect(await w.db.store.getWorkItemByKey(next)).toBeNull();
+  });
+});
+
+describe.skipIf(!hasDatabase)('V8-14: an install without a tracker (inv-70, fail closed)', () => {
+  let w: World;
+  beforeAll(async () => {
+    w = await world('notracker');
+    const ctx = w.t.ctx as { -readonly [K in keyof typeof w.t.ctx]: (typeof w.t.ctx)[K] };
+    ctx.config = { ...w.t.ctx.config, deploy: {} as DeployConfig };
+  });
+  afterAll(async () => closeWorld(w));
+
+  it('request refuses `no-tracker`: no item, no text, no tracker write, one refusal row', async () => {
+    const e = await refusal(w.http.call('request', { app: 'my-app', text: `Add a flag ${OWN_MARK}` }, caller()));
+    expect(e).toMatchObject({ code: 'refused', rule: 'no-tracker' });
+    expect(await w.db.store.listWorkItems({})).toEqual([]);
+    expect(w.tracker.written).toEqual([]);
+    expect(await everything(w.pg)).not.toContain(OWN_MARK);
+    const rows = await w.pg.query(`SELECT data FROM run_log WHERE event = 'request.refused'`);
+    expect(rows.rows.map((r: { data: { check: string } }) => r.data.check)).toEqual(['config-invalid']);
   });
 });

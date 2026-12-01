@@ -342,3 +342,112 @@ describe('v0.3: the in-process invoker (ActionInvoker)', () => {
     expect((e as ApiError).message).toBe('internal error');
   });
 });
+
+// v0.8 security review 1, correctness review 2 (plan-v0.8 3.5, inv-78): every door action is
+// authorized at the acting person's level, read now; a person's user token binds the call to them.
+describe('v0.8: doors act at the acting person’s level', () => {
+  const PERSON = { login: 'p-proposer', id: 3102 };
+  const OPAQUE = '0b8a2d5e-2f0e-4c1a-9d7e-1f2a3b4c5d6e';
+  const LEVELS: Record<number, 'propose' | 'build' | 'ship'> = { [OWNER.id]: 'ship', [PERSON.id]: 'propose' };
+  const NEED: Partial<Record<HttpActionName, 'propose' | 'build' | 'ship'>> = {
+    request: 'propose',
+    kill: 'build',
+    retry: 'build',
+    replay: 'ship',
+  };
+  const RANK = { propose: 1, build: 2, ship: 3 } as const;
+  let asked: { forgeId: number; ownerToken: boolean; action: string }[];
+  let forgeDown: boolean;
+  let lvApi: HttpApi;
+  let lvUrl: string;
+
+  beforeEach(async () => {
+    asked = [];
+    forgeDown = false;
+    lvApi = createHttpApi({
+      apiToken: TOKEN,
+      owner: OWNER,
+      log: quiet,
+      verifyUser: async (t) => {
+        if (forgeDown) throw Object.assign(new Error('down'), { code: 'unavailable' });
+        if (t === 'ghu_person') return PERSON;
+        if (t === 'ghu_owner') return OWNER;
+        throw Object.assign(new Error('bad'), { code: 'bad-token' });
+      },
+      authorizeCall: async (who, action) => {
+        asked.push({ ...who, action });
+        const held = LEVELS[who.forgeId];
+        if (!held) return { ok: false, rule: 'not-a-member' };
+        if (RANK[held] < RANK[NEED[action] ?? 'propose']) return { ok: false, rule: 'level-too-low' };
+        return { ok: true, person: { opaqueId: OPAQUE, level: held } };
+      },
+    });
+    registerAll(lvApi);
+    next.kill = async () => ({ cancelled: [], paused: false, killedLiveStep: false });
+    lvUrl = await lvApi.listen(0);
+  });
+  afterEach(async () => {
+    await lvApi.close();
+  });
+  const as = (userToken?: string) =>
+    createApiClient({ baseUrl: lvUrl, apiToken: TOKEN, door: { kind: 'cli' }, ...(userToken ? { userToken } : {}) });
+
+  it("a Propose holder's own token: request runs as that person; kill and retry are refused, nothing called", async () => {
+    await as('ghu_person').request({ app: 'web', text: 'Add a flag' });
+    const c = calls.at(-1);
+    expect(c?.caller.person).toEqual({ opaqueId: OPAQUE, level: 'propose' });
+    expect(c?.caller.actor).toBe(`person:${OPAQUE}@cli`);
+    const before = calls.length;
+    await expect(as('ghu_person').kill({ key: 'ASF-1' })).rejects.toMatchObject({
+      code: 'refused',
+      rule: 'level-too-low',
+    });
+    await expect(as('ghu_person').retry({ key: 'ASF-1' })).rejects.toMatchObject({ rule: 'level-too-low' });
+    expect(calls.length).toBe(before);
+    expect(asked.map((a) => [a.forgeId, a.action])).toEqual([
+      [PERSON.id, 'request'],
+      [PERSON.id, 'kill'],
+      [PERSON.id, 'retry'],
+    ]);
+  });
+
+  it("the owner's door token alone is the owner, checked at the owner's level; stop actions skip the check", async () => {
+    await as().retry({ key: 'ASF-1' });
+    expect(asked.at(-1)).toEqual({ forgeId: OWNER.id, ownerToken: true, action: 'retry' });
+    const n = asked.length;
+    await as().kill({ key: 'ASF-1' });
+    await as().pause({});
+    expect(asked.length).toBe(n);
+  });
+
+  it('accept binds its own person from its body: no door check', async () => {
+    await as('ghu_person').accept({
+      key: 'ASF-1',
+      confirmKey: 'ASF-1',
+      version: 1,
+      sha256: 'a'.repeat(64),
+      userToken: 'u',
+    });
+    expect(asked).toEqual([]);
+  });
+
+  it('a refused token is unauthorized; the forge down refuses, except a stop action (the owner token then)', async () => {
+    await expect(as('ghu_wrong').request({ app: 'web', text: 'x' })).rejects.toMatchObject({
+      code: 'unauthorized',
+      rule: 'user-token',
+    });
+    forgeDown = true;
+    await expect(as('ghu_person').request({ app: 'web', text: 'x' })).rejects.toMatchObject({ code: 'unavailable' });
+    await as('ghu_person').kill({ key: 'ASF-1' });
+    expect(calls.at(-1)?.name).toBe('kill');
+    expect(calls.at(-1)?.caller.person).toBeUndefined();
+  });
+
+  it('the in-process invoker authorizes the MCP door’s verified user too', async () => {
+    await expect(lvApi.invoker.call('replay', { runner: 'next' }, { door: 'mcp', user: PERSON })).rejects.toMatchObject(
+      { code: 'refused', rule: 'level-too-low' },
+    );
+    await lvApi.invoker.call('request', { app: 'web', text: 'x' }, { door: 'mcp', user: PERSON });
+    expect(calls.at(-1)?.caller.actor).toBe(`person:${OPAQUE}@mcp`);
+  });
+});

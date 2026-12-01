@@ -6,7 +6,10 @@ import {
   AppNameSchema,
   EVENT_KINDS,
   type EventKind,
+  type ExportCandidate,
+  ITEM_STATES,
   type ItemRef,
+  type ItemState,
   isDumpName,
   type LaunchStore,
   type LogEntryInput,
@@ -38,6 +41,7 @@ import { appendLog } from './log.js';
 export function launchQueries(db: Db): LaunchStore {
   return {
     mapLegacyItem: (i) => mapLegacyItem(db, i),
+    exportCandidates: (states) => exportCandidates(db, states),
     itemRef: (key) => itemRef(db, key),
     itemRefByTrackerId: (trackerId) => itemRefByTrackerId(db, trackerId),
     putItemRef: (i) => putItemRef(db, i),
@@ -91,6 +95,34 @@ function toItemRef(r: Row): ItemRef {
     eventKind: (r.event_kind ?? null) as EventKind | null,
     requester: r.requester === null || r.requester === undefined ? null : String(r.requester),
   };
+}
+
+/**
+ * The export's read (Ring 0's migration). It names no column V8-14's `request_text_out` drops: the
+ * request text is joined through the row's JSON (`request_text_id` is there before that migration
+ * and absent after), so one query serves the export on either schema.
+ */
+export async function exportCandidates(db: Db, states: readonly ItemState[]): Promise<ExportCandidate[]> {
+  const wanted = states.filter((s) => (ITEM_STATES as readonly string[]).includes(s));
+  if (wanted.length === 0) return [];
+  const rows = await db.query(
+    `SELECT w.id, w.key, w.app, w.origin, w.requester_id, w.private, w.tracker_id, t.body AS request_text
+       FROM work_items w
+       LEFT JOIN run_text t ON t.id::text = (to_jsonb(w) ->> 'request_text_id') AND t.expires_at > now()
+      WHERE w.state = ANY($1::text[])
+      ORDER BY w.created_at, length(w.key), w.key`,
+    [wanted],
+  );
+  return rows.map((r) => ({
+    workItemId: String(r.id),
+    key: String(r.key),
+    app: String(r.app),
+    origin: r.origin === 'agent' ? 'agent' : 'person',
+    requesterId: r.requester_id === null || r.requester_id === undefined ? null : Number(r.requester_id),
+    private: r.private === true,
+    trackerId: r.tracker_id === null || r.tracker_id === undefined ? null : String(r.tracker_id),
+    requestText: typeof r.request_text === 'string' ? r.request_text : null,
+  }));
 }
 
 /**
@@ -600,10 +632,9 @@ export async function forgeIdOf(db: Db, opaqueId: string): Promise<number | null
 export async function forgetPerson(db: Db, opaqueId: string): Promise<boolean> {
   if (!isPerson(opaqueId)) return false;
   return db.atomic(async (t) => {
-    const gone = await t.query<{ forge_id: string }>(
-      'DELETE FROM person_ids WHERE opaque_id = $1 RETURNING forge_id',
-      [opaqueId],
-    );
+    const gone = await t.query<{ forge_id: string }>('DELETE FROM person_ids WHERE opaque_id = $1 RETURNING forge_id', [
+      opaqueId,
+    ]);
     if (!gone[0]) return false;
     const forgeId = gone[0].forge_id;
     await t.query('UPDATE work_items SET requester_id = NULL WHERE requester_id = $1', [forgeId]);

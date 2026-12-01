@@ -2,6 +2,7 @@
 // app: read the lane, set `factory/review-slot` where it changed, then pick at most one slotted
 // session head that is due a review brief and hand it to the `Reviewer`. A waiting pull request
 // gets no step, no comment and no `factory/verify`. Nothing runs while the factory is paused.
+
 import {
   type EffectiveConfig,
   isFactoryStatusContext,
@@ -14,6 +15,7 @@ import {
   type WorkItem,
 } from '@asf/api';
 import type { ForgeCheckStatus } from '@asf/seams';
+import { inLinkedAccount } from '../account.js';
 import {
   type LaneReads,
   type NotReviewedReason,
@@ -437,7 +439,7 @@ export async function skipReason(
  */
 async function startAllowed(ctx: SessionTickCtx, config: EffectiveConfig, app: string, repo: Repo): Promise<boolean> {
   if (!ctx.config.extraUsageOffConfirmedAt) return false;
-  if (repo.owner.toLowerCase() !== ctx.config.owner.login.toLowerCase()) return false;
+  if (!inLinkedAccount(ctx.config, repo)) return false;
   if (!config.policy.apps[app]) return false;
   const since = utcDayStart(ctx.clock.now());
   const [runs, sessions] = await Promise.all([

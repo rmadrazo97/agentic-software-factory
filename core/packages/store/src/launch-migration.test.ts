@@ -23,6 +23,13 @@ const migrateBin = fileURLToPath(new URL('../node_modules/node-pg-migrate/bin/no
 const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
 
+/**
+ * V8-14: this file's checks run on the schema before decision 56's removal
+ * (`20261207000000002_request_text_out`, its own test in request-text-out-migration.test.ts), which
+ * refuses a database holding open items outside the tracker: this file's migrate leaves it out.
+ */
+const SKIP_REQUEST_TEXT_OUT = '\\..*|20261207000000002_request_text_out\\.sql';
+
 const MIGRATION = '20261207000000000_launch';
 const SHA = 'a'.repeat(40);
 const SET = 'e'.repeat(64);
@@ -58,6 +65,8 @@ async function migrate(url: string, count?: number): Promise<void> {
       migrateBin,
       'up',
       ...(count === undefined ? [] : [String(count)]),
+      '--ignore-pattern',
+      SKIP_REQUEST_TEXT_OUT,
       '--migrations-dir',
       'migrations',
       '--database-url-var',
@@ -130,9 +139,12 @@ describe('launch migration file', () => {
     expect(text.match(/^\s*--[\s-]*up\s+migration/gim)).toHaveLength(1);
     expect(text).not.toMatch(/^\s*--[\s-]*down\s+migration/im);
   });
-  it("sorts after every earlier migration; only V8-14's `items_out` follows it", () => {
+  it("sorts after every earlier migration; only V8-14's two `items_out` parts follow it", () => {
     const files = migrationFiles();
-    expect(files.slice(files.indexOf(`${MIGRATION}.sql`) + 1)).toEqual(['20261207000000001_items_out.sql']);
+    expect(files.slice(files.indexOf(`${MIGRATION}.sql`) + 1)).toEqual([
+      '20261207000000001_items_out.sql',
+      '20261207000000002_request_text_out.sql',
+    ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {
     const kinds = /event_kind IN \(([^)]*)\)/.exec(text)?.[1] ?? '';

@@ -38,6 +38,8 @@ export type AuthRefusal = {
 export interface OwnerCheck {
   verifyUser: (token: string) => Promise<VerifiedUser>;
   ownerId: number;
+  /** v0.8 (3.5): while it answers true, any verified user is served; the service authorizes each call. */
+  anyPerson?: () => boolean;
 }
 
 /** Most verified sessions held at once (one person, a few agents). */
@@ -99,7 +101,11 @@ export class OwnerSessions {
       this.remember(key, user, t);
     }
     // The ID is compared on every call, cached or not.
-    if (!Number.isSafeInteger(user.id) || user.id !== this.check.ownerId) {
+    if (
+      !Number.isSafeInteger(user.id) ||
+      user.id <= 0 ||
+      (user.id !== this.check.ownerId && this.check.anyPerson?.() !== true)
+    ) {
       return { ok: false, refusal: { status: 403, code: 'not-owner', challenge: null } };
     }
     return { ok: true, user };

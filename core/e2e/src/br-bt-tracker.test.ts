@@ -28,7 +28,8 @@ describe.skipIf(!hasDatabase)('(br, bt) the tracker door', () => {
     expect(w.tracker.written[0]).toMatchObject({ op: 'create', key });
     const item = await w.store.getWorkItemByKey(key);
     expect(item?.trackerId).toBeTruthy();
-    expect(item?.requestTextId ?? null).toBeNull();
+    expect(item).not.toHaveProperty('requestTextId');
+    expect(item).not.toHaveProperty('requesterLogin');
     expect(runId).toBeTruthy();
 
     await w.tick();
@@ -63,4 +64,14 @@ describe.skipIf(!hasDatabase)('(br, bt) the tracker door', () => {
     const json = JSON.stringify(await w.client.digest({}));
     for (const t of [BRIEF.title, BRIEF.intent, text]) expect(json).not.toContain(t);
   }, 240_000);
+
+  it('(br, V8-14) an install without a tracker creates nothing: request refuses (fail closed, inv-70)', async () => {
+    w = await World.create('br0', { tracker: false });
+    await expect(w.client.request({ app: w.app, text: 'Add a --json flag' })).rejects.toMatchObject({
+      code: 'refused',
+      rule: 'no-tracker',
+    });
+    expect(await w.store.listWorkItems({})).toEqual([]);
+    expect(w.tracker.written).toEqual([]);
+  }, 120_000);
 });

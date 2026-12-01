@@ -16,10 +16,8 @@ function item(key: string, state: WorkItem['state'], extra: Partial<WorkItem> = 
     key,
     app: 'web',
     requesterId: 1001,
-    requesterLogin: 'owner',
     state,
     route: null,
-    requestTextId: null,
     reason: null,
     parentId: null,
     createdAt: new Date(),
@@ -43,13 +41,12 @@ function setup() {
 describe('exportOpenItems', () => {
   it('open items move oldest first with their stored text; closed and raised ones stay', async () => {
     const s = setup();
-    s.store.texts.set('t1', 'Add a dark mode\nwith a toggle');
     s.store.items.push(
-      item('ASF-1', 'created', { requestTextId: 't1' }),
+      item('ASF-1', 'created'),
       item('ASF-2', 'triaged'),
       item('ASF-3', 'merged'),
       item('ASF-4', 'failed'),
-      item('ASF-5', 'created', { origin: 'agent', requesterId: null, requesterLogin: null }),
+      item('ASF-5', 'created', { origin: 'agent', requesterId: null }),
       item('ASF-6', 'queued', { raise: { private: true } as WorkItem['raise'] }),
       item('ASF-7', 'running'),
     );
@@ -63,6 +60,8 @@ describe('exportOpenItems', () => {
       },
     };
     s.store.briefs.set(s.store.items[1]?.id as string, brief2 as unknown as Brief);
+    // Ring 0's stored request text (the export runs before V8-14's removal).
+    s.store.requestTexts.set(s.store.items[0]?.id as string, 'Add a dark mode\nwith a toggle');
     const r = await exportOpenItems(s, s.mapItem);
     expect(r.moved).toEqual([
       { legacyKey: 'ASF-1', key: 'GH-1' },
@@ -127,13 +126,28 @@ describe('trackerExportCommand', () => {
 
   it('with the store query: exports and prints `old new` lines and counts only', async () => {
     const s = setup();
-    s.store.texts.set('t1', 'secret-ish request words');
-    s.store.items.push(item('ASF-1', 'created', { requestTextId: 't1' }));
-    const store = Object.assign(s.store, { mapLegacyItem: s.mapItem });
+    s.store.items.push(item('ASF-1', 'created'));
+    s.store.requestTexts.set(s.store.items[0]?.id as string, 'secret-ish request words');
+    const store = Object.assign(s.store, { mapLegacyItem: s.mapItem, getFactoryState: async () => ({ paused: true }) });
     const r = await trackerExportCommand.run(['export'], deps(store, s.tracker));
     expect(r.code).toBe(ADMIN_EXIT.ok);
     expect(r.out.split('\n')).toEqual(['ASF-1 GH-1', 'exported 1; already in the tracker 0; raised, not exported 0']);
     expect(r.out).not.toContain('request words');
+  });
+
+  it('correctness review 8: refuses unless the factory is paused (no poll can race the mapping)', async () => {
+    const s = setup();
+    s.store.items.push(item('ASF-1', 'created'));
+    const store = Object.assign(s.store, {
+      mapLegacyItem: s.mapItem,
+      getFactoryState: async () => ({ paused: false }),
+    });
+    const r = await trackerExportCommand.run(['export'], deps(store, s.tracker));
+    expect(r).toEqual({
+      code: ADMIN_EXIT.usage,
+      out: 'tracker export: pause the factory first (factory pause), then export, then factory resume',
+    });
+    expect(s.tracker.written).toEqual([]);
   });
 
   it('bad usage', async () => {

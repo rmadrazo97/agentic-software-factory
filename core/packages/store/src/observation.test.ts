@@ -364,6 +364,14 @@ describe.skipIf(!baseUrl)('observation queries', () => {
 
     it('is created once, stable under concurrent first use, with one person.created row', async () => {
       const owner = 9001;
+      // Other cases' door items made their requester's link row (V8-14: `createItem` is a door's item).
+      const personRows = async () =>
+        (
+          await withAdmin(db.url, (c) =>
+            c.query(`SELECT data, actor, decision FROM run_log WHERE event = 'person.created'`),
+          )
+        ).rows;
+      const before = (await personRows()).length;
       const all = await Promise.all(
         Array.from({ length: 8 }, (_, n) => (n % 2 ? s : s2).opaqueId({ forgeId: owner, ownerId: owner })),
       );
@@ -371,12 +379,11 @@ describe.skipIf(!baseUrl)('observation queries', () => {
       expect(ids.size).toBe(1);
       expect([...ids][0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
       expect(all.filter((a) => a?.created)).toHaveLength(1);
-      const rows = await withAdmin(db.url, (c) =>
-        c.query(`SELECT data, actor, decision FROM run_log WHERE event = 'person.created'`),
-      );
-      expect(rows.rows).toEqual([{ data: {}, actor: 'service', decision: 'info' }]);
+      expect((await personRows()).slice(before)).toEqual([{ data: {}, actor: 'service', decision: 'info' }]);
       expect(await s.opaqueId({ forgeId: owner, ownerId: owner })).toEqual({ id: [...ids][0], created: false });
-      const stored = await withAdmin(db.url, (c) => c.query('SELECT forge_id FROM person_ids'));
+      const stored = await withAdmin(db.url, (c) =>
+        c.query('SELECT forge_id FROM person_ids WHERE forge_id = $1', [owner]),
+      );
       expect(stored.rows).toEqual([{ forge_id: String(owner) }]);
     });
   });

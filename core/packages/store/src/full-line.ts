@@ -411,7 +411,10 @@ export async function createOnboardItem(
   if (!AppNameSchema.safeParse(i.app).success) throw new StoreInputError('run', 'app must be an app name');
   // The repository is an identifier (`onboard_repo`), checked as the onboarding URL was.
   const repo = RepoSchema.safeParse(i.repo);
-  if (!repo.success || !OnboardRepoUrlSchema.safeParse(`https://github.com/${repo.data.owner}/${repo.data.name}`).success) {
+  if (
+    !repo.success ||
+    !OnboardRepoUrlSchema.safeParse(`https://github.com/${repo.data.owner}/${repo.data.name}`).success
+  ) {
     throw new StoreInputError('run', 'repo must be a GitHub owner and name');
   }
   const body = parseBody(BriefBodySchema, i.brief, i.sha256);

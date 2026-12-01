@@ -222,7 +222,7 @@ describe.skipIf(!hasDatabase)('agent items: triage waits for the evidence label 
 
   it('an item whose check has not run is not triaged; once set, it is, with its text as data', async () => {
     const item = await raised(w);
-    expect(item).toMatchObject({ origin: 'agent', state: 'created', requesterId: null, requesterLogin: null });
+    expect(item).toMatchObject({ origin: 'agent', state: 'created', requesterId: null });
     expect(item.raise?.evidence).toBeNull();
     const before = w.t.steps.requests.length;
     expect(await triageNext(w.t.ctx)).toBeNull();
@@ -491,13 +491,13 @@ describe.skipIf(!hasDatabase)('agent items: accept (inv-38; the requester is set
       origin: 'agent',
       state: 'queued',
       requesterId: OWNER.id,
-      requesterLogin: OWNER.login,
     });
+    expect(after).not.toHaveProperty('requesterLogin');
     expect(w.t.handover.calls.slice(handovers)).toEqual([{ key: item.key, app: 'my-app', requesterId: OWNER.id }]);
     // Once: a second accept is refused and the requester stays.
     const e = await refusal(w.http.call('accept', acceptInput(item.key, brief), caller()));
     expect(e.code).toBe('conflict');
-    expect(await w.db.store.getWorkItem(item.id)).toMatchObject({ requesterId: OWNER.id, requesterLogin: OWNER.login });
+    expect(await w.db.store.getWorkItem(item.id)).toMatchObject({ requesterId: OWNER.id });
     // Once accepted, the item is no longer a raised row or count.
     const ny = await w.http.call('needsYou', {}, caller());
     expect(ny.rows.filter((r) => r.key === item.key)).toEqual([]);

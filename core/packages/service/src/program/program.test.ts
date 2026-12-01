@@ -91,7 +91,6 @@ describe('Programs.spawn', () => {
               state: 'triaged',
               route: 'brief',
               parentId: parent.id,
-              requestTextId: null,
               createdAt: new Date(Date.UTC(2026, 11, 1, 9, n)),
             }),
           );

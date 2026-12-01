@@ -15,7 +15,7 @@ import {
   sessionKeyOfBranch,
 } from '@asf/api';
 import type { Forge } from '@asf/seams';
-import { FakeClock, fakeSeatRoute } from '@asf/seams/fakes';
+import { FakeClock, FakeTracker, fakeSeatRoute } from '@asf/seams/fakes';
 import { migrate, openStore } from '@asf/store';
 import pg from 'pg';
 import type {
@@ -116,8 +116,20 @@ export function effectiveConfig(apps: Record<string, Repo>, noRequest: readonly 
   };
 }
 
+/**
+ * v0.8 (3.2, inv-70): the tracker door every intake test deploys. Items live in the tracker; an
+ * install without one refuses `request` (V8-14), which `tracker.test.ts` shows by clearing it.
+ */
+export const TEST_TRACKER_DEPLOY = {
+  adapter: 'github-issues',
+  repo: { owner: 'owner', name: 'tracker' },
+  label: 'factory',
+  keyPrefix: 'GH',
+} as const;
+
 export function serviceConfig(controlRepo: Repo): ServiceConfig {
   return {
+    deploy: { tracker: TEST_TRACKER_DEPLOY } as unknown as NonNullable<ServiceConfig['deploy']>,
     controlRepo,
     owner: { ...OWNER },
     githubApp: { appId: 1, clientId: 'Iv1.test', privateKeyPath: '/nonexistent/key.pem' },
@@ -271,6 +283,8 @@ export interface TestCtx {
   state: { config: EffectiveConfig | null; paused: boolean };
   sessionLane: StubSessionLane;
   handover: StubHandover;
+  /** v0.8: the tracker `request` writes to (`TEST_TRACKER_DEPLOY`). */
+  tracker: FakeTracker;
 }
 
 export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig | null; controlRepo: Repo }): TestCtx {
@@ -280,9 +294,12 @@ export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig
   const state = { config: i.config, paused: false };
   const sessionLane = new StubSessionLane(i.forge, () => state.config, OWNER.id);
   const handover = new StubHandover(i.forge, () => state.config);
+  const tracker = new FakeTracker();
   const ctx: ServiceContext = {
-    // v0.8: the tracker, dump store, people and heartbeat placeholders (V8-0; wave B replaces).
+    // v0.8: the dump store, people and heartbeat placeholders (V8-0; wave B replaces); the tracker
+    // is a `FakeTracker` (V8-14: `request` needs one).
     ...notWiredLaunchParts(),
+    tracker,
     config: serviceConfig(i.controlRepo),
     store: i.store,
     forge: i.forge,
@@ -353,7 +370,7 @@ export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig
       throw new Error('intake used ctx.mcpUrl');
     },
   };
-  return { ctx, steps, clock, log, state, sessionLane, handover };
+  return { ctx, steps, clock, log, state, sessionLane, handover, tracker };
 }
 
 /** Collects the handlers a module registers. */

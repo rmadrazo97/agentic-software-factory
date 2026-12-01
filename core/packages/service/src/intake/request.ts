@@ -1,15 +1,15 @@
 // `request` (plan §10, §12; invariants 1 and 6). Creates an item in `created` from the owner's
-// text. The text is untrusted input whichever door sent it (decision 23): it is masked here,
-// stored only as `run_text` (kind `request`), and read again only by triage, as data.
-// v0.8 (plan-v0.8 3.2, inv-70): with `DeployConfig.tracker` set, `request` creates the tracker item
-// instead (the masked text is its title and body: the member's own words, in their tracker) and
-// the service records key, tracker ID, app and requester only. No `run_text` row is written; triage
-// reads the text back from the tracker (`items/text.ts`). Without a tracker: v0.7's path, until
-// V8-14's second migration ends it.
+// text. The text is untrusted input whichever door sent it (decision 23): it is masked here.
+// v0.8 (plan-v0.8 3.2, inv-70; decision 56's end): `request` creates the tracker item (the masked
+// text is its title and body: the member's own words, in their tracker) and the service records
+// key, tracker ID, app and requester only. The service stores no request text; triage reads the
+// text back from the tracker (`items/text.ts`). v0.7's local intake is gone (V8-14): an install
+// without `deploy.tracker` has nowhere to put an item, so `request` refuses (`config-invalid`,
+// rule `no-tracker`) before it reads or writes anything (fail closed).
 import { type ActionInput, type ActionOutput, ApiError, maskLine } from '@asf/api';
 import type { Caller, ServiceContext } from '../context.js';
 import { serialItems } from '../items/lock.js';
-import { DAY_MS, REQUEST_TEXT_DAYS, refuseRequest, requestApp } from './common.js';
+import { refuseRequest, requestApp } from './common.js';
 
 export async function handleRequest(
   ctx: ServiceContext,
@@ -34,6 +34,14 @@ export async function handleRequest(
   }
   const target = requestApp(ctx.factory.current(), input.app);
   if (!target.ok) throw await refuseRequest(ctx, caller.actor, owner.id, 'refused', target.refusal);
+  // v0.8 (3.2, inv-70): items live in the tracker; with none deployed nothing is created.
+  if (!ctx.config.deploy?.tracker) {
+    throw await refuseRequest(ctx, caller.actor, owner.id, 'refused', {
+      check: 'config-invalid',
+      rule: 'no-tracker',
+      message: 'no tracker is configured (deploy.tracker); items live in the tracker, so nothing was created',
+    });
+  }
 
   // The repo must be in the owner's own account (decision 47's scope). Unreadable: refuse.
   let ownerId: number;
@@ -51,20 +59,7 @@ export async function handleRequest(
     });
   }
 
-  // v0.8 (3.2): with the tracker door deployed, the item lives in the tracker (inv-70).
-  if (ctx.config.deploy?.tracker) return requestInTracker(ctx, input, caller);
-
-  const now = ctx.clock.now();
-  const item = await ctx.store.createWorkItem({
-    app: input.app,
-    requesterId: owner.id,
-    requesterLogin: owner.login,
-    maskedRequestText: ctx.mask(input.text),
-    textExpiresAt: new Date(now.getTime() + REQUEST_TEXT_DAYS * DAY_MS),
-    actor: caller.actor,
-  });
-  ctx.log.info('intake.request.created', { key: item.key, door: caller.door });
-  return { key: item.key, state: 'created' };
+  return requestInTracker(ctx, input, caller);
 }
 
 /** The tracker item's title (ours): the masked text's first line, capped. Never shown by a door. */
@@ -100,6 +95,8 @@ async function requestInTracker(
       gated: false,
       eventKind: null,
       requester,
+      // The configured owner's forge ID, as v0.1's items held it (every requester check reads it).
+      requesterId: ctx.config.owner.id,
       actor: caller.actor,
     });
     return put.ref;

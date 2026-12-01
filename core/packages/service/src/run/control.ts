@@ -2,32 +2,77 @@
 // live step through the sandbox seam's `destroy`, which ends every process the run user owns,
 // before the run is cancelled; the executor then publishes nothing for that step. v0.6: the run's
 // proxy is stopped first and the harness host's step killed before the sandbox goes.
-import { type Actor, canMoveItem, type Run, type RunReason, StoreConflictError, TERMINAL_RUN_STATES } from '@asf/api';
+import {
+  type Actor,
+  canMoveItem,
+  type Run,
+  type RunLogEntry,
+  type RunReason,
+  StoreConflictError,
+  TERMINAL_RUN_STATES,
+} from '@asf/api';
 import type { RunControl, ServiceContext } from '../context.js';
 import type { LiveEntry, LiveSteps } from './live.js';
 import { killPlaces } from './places.js';
 
 /**
- * v0.8 (3.1, inv-83): the apps whose claims an app kill blocks, in this process. The worker cancels
- * a claimed run of a blocked app instead of starting it; `resume` lifts every block. The kill also
- * cancels every active run of the app, so after a restart (the block is not stored) nothing of the
- * app is left to claim: a new run needs a person's request, accept or retry again.
+ * v0.8 (3.1, inv-83): the apps an app kill blocks. The block is the run log's own record: a
+ * `kill_switch {scope: 'app', app}` row blocks the app, a later `factory.resumed {app}` lifts that
+ * app's block and a later `factory.resumed {}` (`resume`) lifts every block. It is read from the log
+ * once per process (`load`), so it survives a restart, and kept in memory as this process kills or
+ * resumes (v0.8 reviews: security 3, correctness 5).
  */
 export class KilledApps {
   private readonly apps = new Set<string>();
+  /** Bumped on every in-process change, so a load that raced one reads again. */
+  private generation = 0;
   block(app: string): void {
     this.apps.add(app);
+    this.generation += 1;
+  }
+  unblock(app: string): void {
+    this.apps.delete(app);
+    this.generation += 1;
   }
   has(app: string): boolean {
     return this.apps.has(app);
   }
   clear(): void {
     this.apps.clear();
+    this.generation += 1;
   }
   list(): string[] {
     return [...this.apps].sort();
   }
+  get changes(): number {
+    return this.generation;
+  }
+  /** Replaces the set with what the log says (`blocksFromLog`). */
+  replace(apps: Iterable<string>): void {
+    this.apps.clear();
+    for (const a of apps) this.apps.add(a);
+  }
 }
+
+/** The log events that carry an app block, oldest first (`blocksFromLog`). */
+export const APP_BLOCK_EVENTS = ['kill_switch', 'factory.resumed'] as const;
+
+/** The blocked apps after `rows` (oldest first), as `KilledApps` documents. Pure. */
+export function blocksFromLog(rows: readonly Pick<RunLogEntry, 'event' | 'data'>[]): Set<string> {
+  const out = new Set<string>();
+  for (const r of rows) {
+    const data = (r.data ?? {}) as { scope?: unknown; app?: unknown };
+    if (r.event === 'kill_switch' && data.scope === 'app' && typeof data.app === 'string') out.add(data.app);
+    else if (r.event === 'factory.resumed') {
+      if (typeof data.app === 'string') out.delete(data.app);
+      else out.clear();
+    }
+  }
+  return out;
+}
+
+/** Page size of the block read (the store's largest `digestRows` page). */
+const BLOCK_PAGE = 50_000;
 
 export interface ControlOptions {
   /** How long a kill waits for the executor to wind the step down after `destroy`. Default 60 s. */
@@ -58,6 +103,7 @@ export class Control implements RunControl {
    */
   async killApp(app: string, actor: Actor): Promise<{ cancelled: Run[]; killedLive: boolean }> {
     const store = this.ctx().store;
+    await this.loadBlocks().catch(() => undefined);
     this.killedApps.block(app);
     const runApp = new Map<string, string | null>();
     const appOf = async (e: LiveEntry): Promise<string | null> => {
@@ -160,8 +206,89 @@ export class Control implements RunControl {
 
   async resume(actor: Actor): Promise<void> {
     await this.ctx().store.setPaused({ paused: false, reason: null, killLive: false, actor });
-    // v0.8: `resume` lifts the app blocks too (the one way to start an app's runs again in-process).
+    // v0.8: `resume` lifts the app blocks too (its `factory.resumed {}` row lifts them in the log).
     this.killedApps.clear();
+  }
+
+  /**
+   * v0.8 (correctness review 5): lifts one app's block and nothing else (the factory stays paused if
+   * it was). Logs `factory.resumed {app}`, the log's record of the lift. False: the app was not blocked.
+   */
+  async resumeApp(app: string, actor: Actor): Promise<boolean> {
+    if (!(await this.appKilled(app))) return false;
+    await this.ctx().store.appendLog({
+      event: 'factory.resumed',
+      data: { app },
+      workItemId: null,
+      runId: null,
+      stepId: null,
+      decision: 'ok',
+      reason: null,
+      actor,
+    });
+    this.killedApps.unblock(app);
+    return true;
+  }
+
+  /**
+   * v0.8 (inv-83): whether an app kill blocks `app` now, read from the log once per process. A log
+   * that cannot be read throws, so a caller starts nothing (fail closed).
+   */
+  async appKilled(app: string): Promise<boolean> {
+    await this.loadBlocks();
+    return this.killedApps.has(app);
+  }
+
+  /** The apps blocked now (sorted). */
+  async killedAppList(): Promise<string[]> {
+    await this.loadBlocks();
+    return this.killedApps.list();
+  }
+
+  private loading: Promise<void> | null = null;
+  private loaded = false;
+
+  /** Reads the blocks from the log once; a failed read is tried again at the next call. */
+  loadBlocks(): Promise<void> {
+    if (this.loaded) return Promise.resolve();
+    this.loading ??= this.readBlocks().then(
+      () => {
+        this.loaded = true;
+        this.loading = null;
+      },
+      (e: unknown) => {
+        this.loading = null;
+        throw e;
+      },
+    );
+    return this.loading;
+  }
+
+  private async readBlocks(): Promise<void> {
+    const ctx = this.ctx();
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const before = this.killedApps.changes;
+      const rows: RunLogEntry[] = [];
+      let from = new Date(0);
+      let lastId = 0;
+      // A little past now: a row written this millisecond is read too.
+      const to = new Date(ctx.clock.now().getTime() + 60_000);
+      for (;;) {
+        const page = await ctx.store.digestRows({ from, to, events: APP_BLOCK_EVENTS, limit: BLOCK_PAGE });
+        const fresh = page.filter((r) => r.id > lastId);
+        rows.push(...fresh);
+        const last = page.at(-1);
+        if (page.length < BLOCK_PAGE || fresh.length === 0 || !last) break;
+        lastId = Math.max(lastId, ...fresh.map((r) => r.id));
+        from = last.at;
+      }
+      rows.sort((a, b) => a.id - b.id);
+      // An in-process kill or resume during the read: read again so its row is in.
+      if (this.killedApps.changes !== before) continue;
+      this.killedApps.replace(blocksFromLog(rows));
+      return;
+    }
+    throw new Error('app blocks kept changing while they were read');
   }
 
   async paused(): Promise<boolean> {

@@ -5,7 +5,8 @@
 // status, completion and reopening stay in the tracker and are read back as `ItemFacts`.
 //
 // The cursor moves in the same call as the rows, after them: a crash between the two re-reads a
-// page, and `putItemRef` answers an item already recorded unchanged (gated kept).
+// page, and `putItemRef` answers an item already recorded unchanged (gated kept). A page with an
+// item that has no app to run on leaves the cursor where it was, so that item is read again.
 import type { EffectiveConfig, ItemFacts, ItemGateReason, Store } from '@asf/api';
 import type { People, ServiceContext } from '../context.js';
 import { requestApp } from '../intake/common.js';
@@ -17,10 +18,11 @@ export type PollStore = Pick<
   'trackerCursor' | 'setTrackerCursor' | 'itemRefByTrackerId' | 'putItemRef' | 'appendLog'
 >;
 
-export type PollCtx = Pick<ServiceContext, 'tracker' | 'factory' | 'log'> & {
-  store: PollStore;
-  people: Pick<People, 'authorize'>;
-};
+export type PollCtx = Pick<ServiceContext, 'tracker' | 'factory' | 'log'> &
+  Partial<Pick<ServiceContext, 'control'>> & {
+    store: PollStore;
+    people: Pick<People, 'authorize'>;
+  };
 
 /** What one poll did: counts only (no key list in logs beyond the per-item lines). */
 export interface PollReport {
@@ -45,12 +47,19 @@ export function pollApp(config: EffectiveConfig | null): string | null {
 /** One poll of the tracker label. Throws only what the tracker or the store throws. */
 export async function pollTrackerItems(ctx: PollCtx): Promise<PollReport> {
   const report: PollReport = { seen: 0, recorded: 0, gated: 0, unplaced: 0 };
+  // Correctness review 8: no poll while paused (`tracker export` runs then, and maps each issue it
+  // creates before a poll can record it as a new item). The cursor stays: nothing is lost.
+  if (ctx.control && (await ctx.control.paused())) return report;
   const cursor = await ctx.store.trackerCursor();
   const { items, cursor: next } = await ctx.tracker.changedSince(cursor);
   for (const facts of items) {
     report.seen += 1;
     await serialItems(ctx.tracker, () => recordOne(ctx, facts, report));
   }
+  // Correctness review 9: an item with no app to run on is not lost. The cursor stays where it was,
+  // so the next poll reads it again (and it is recorded once the config names one app); what this
+  // poll recorded is read again and left as it is (`itemRefByTrackerId`).
+  if (report.unplaced > 0) return report;
   if (next !== cursor) await ctx.store.setTrackerCursor(next);
   return report;
 }

@@ -5,6 +5,7 @@
 import { briefSha256, type DraftBrief, type StepEnd, type Store, toMicros, type WorkItem } from '@asf/api';
 import type { UsageRecord } from '@asf/seams';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { doorItem } from '../items/testing/door-item.js';
 import { baseUrl, freshDatabase, type TestDb } from '../review/testing/db.js';
 import { createBudget, type LedgerBudget } from './budget.js';
 import { deployConfig, keyConfig, MODEL, RecordingLog } from './testing/world.js';
@@ -67,14 +68,7 @@ describe.skipIf(!baseUrl)('the ledger on Postgres (inv-58)', () => {
   });
 
   async function item(): Promise<WorkItem> {
-    return store.createWorkItem({
-      app: 'my-app',
-      requesterId: 4242,
-      requesterLogin: 'octo-owner',
-      maskedRequestText: 'please add a health endpoint',
-      textExpiresAt: new Date(Date.now() + 30 * DAY),
-      actor: 'service',
-    });
+    return doorItem(store, { app: 'my-app', requesterId: 4242, actor: 'service' });
   }
 
   /** A running key-route run with its meter facts and one running build step. */

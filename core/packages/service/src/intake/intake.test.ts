@@ -104,15 +104,20 @@ describe.skipIf(!hasDatabase)('intake: request (invariants 1 and 6)', () => {
     expect([...w.http.handlers.keys()].sort()).toEqual(['accept', 'answer', 'needsYou', 'request']);
   });
 
-  it('the owner creates an item; the text is masked and stored only as request text', async () => {
+  it('the owner creates a tracker item; the text is masked and goes only to the tracker (inv-70)', async () => {
     const out = await request(w, `Use key ${SECRET} and mail ops@example.com`);
-    expect(out).toEqual({ key: expect.stringMatching(/^ASF-\d+$/), state: 'created' });
+    expect(out).toMatchObject({ key: expect.stringMatching(/^GH-\d+$/), state: 'created' });
     const item = await w.db.store.getWorkItemByKey(out.key);
-    expect(item).toMatchObject({ app: 'my-app', state: 'created', requesterId: OWNER.id, requesterLogin: OWNER.login });
-    const text = item?.requestTextId ? await w.db.store.getText(item.requestTextId) : null;
-    expect(text).not.toBeNull();
-    expect(text).not.toContain(SECRET);
-    expect(text).not.toContain('ops@example.com');
+    expect(item).toMatchObject({
+      app: 'my-app',
+      state: 'created',
+      requesterId: OWNER.id,
+      trackerId: expect.any(String),
+    });
+    const issue = w.t.tracker.written.find((x) => x.op === 'create' && x.key === out.key);
+    expect(issue?.text).toBeTruthy();
+    expect(issue?.text).not.toContain(SECRET);
+    expect(issue?.text).not.toContain('ops@example.com');
     const events = await logEvents(w.db.store, item?.id);
     expect(events.map((e) => e.event)).toEqual(['item.created']);
     expect(JSON.stringify(events)).not.toContain(SECRET);
@@ -121,8 +126,8 @@ describe.skipIf(!hasDatabase)('intake: request (invariants 1 and 6)', () => {
   it('text from the Slack door is the same untrusted input, masked the same way', async () => {
     const out = await request(w, `please ${SECRET}`, 'slack');
     const item = await w.db.store.getWorkItemByKey(out.key);
-    const text = item?.requestTextId ? await w.db.store.getText(item.requestTextId) : null;
-    expect(text).not.toContain(SECRET);
+    const issue = w.t.tracker.written.find((x) => x.op === 'create' && x.key === out.key);
+    expect(issue?.text).not.toContain(SECRET);
     const [created] = await logEvents(w.db.store, item?.id);
     expect(created?.actor).toBe(`owner:${OWNER.id}@slack`);
   });

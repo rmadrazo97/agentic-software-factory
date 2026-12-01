@@ -198,7 +198,7 @@ describe('inv-09 (extended): the spec step writes only numbered specs (route Pro
 
 describe('inv-26: the onboard step writes only AGENTS.md files, 400 lines in all', () => {
   async function onboard(): Promise<Env> {
-    const e = await start({ route: 'onboard', requestText: 'https://github.com/owner/app' });
+    const e = await start({ route: 'onboard', onboardRepo: { owner: 'owner', name: 'app' } });
     if (e.config.current) e.config.current = { ...e.config.current, apps: {} }; // not listed yet (§3.4)
     return e;
   }
@@ -267,17 +267,17 @@ describe('inv-26: the onboard step writes only AGENTS.md files, 400 lines in all
     expect(r).toMatchObject({ kind: 'published', changedPaths: ['AGENTS.md', 'src/AGENTS.md'] });
   });
 
-  it('fails closed when the item’s repo cannot be read (no request text, a bad URL, another listed repo)', async () => {
+  it('fails closed when the item’s repo cannot be read (none, a null one, another listed repo)', async () => {
     const cases: Parameters<typeof setup>[0][] = [
       { files: BASE, route: 'onboard' },
-      { files: BASE, route: 'onboard', requestText: 'https://example.com/owner/app' },
-      { files: BASE, route: 'onboard', requestText: 'https://github.com/owner/other' },
+      { files: BASE, route: 'onboard', onboardRepo: null },
+      { files: BASE, route: 'onboard', onboardRepo: { owner: 'owner', name: 'other' } },
     ];
     for (const c of cases) {
       const e = await setup(c);
       try {
         // The last case keeps `my-app` listed at owner/app: the item names another repo.
-        if (c.requestText === undefined || c.requestText.startsWith('https://example')) {
+        if (!c.onboardRepo) {
           if (e.config.current) e.config.current = { ...e.config.current, apps: {} };
         }
         await expect(e.step(put('AGENTS.md', 'x\n'), 'onboard')).rejects.toMatchObject({
@@ -292,7 +292,7 @@ describe('inv-26: the onboard step writes only AGENTS.md files, 400 lines in all
   });
 
   it('a listed app on the same repo publishes as usual', async () => {
-    const e = await start({ route: 'onboard', requestText: 'https://github.com/Owner/App' });
+    const e = await start({ route: 'onboard', onboardRepo: { owner: 'Owner', name: 'App' } });
     const r = await e.step(put('AGENTS.md', 'x\n'), 'onboard');
     expect(r).toMatchObject({ kind: 'published', changedPaths: ['AGENTS.md'] });
   });

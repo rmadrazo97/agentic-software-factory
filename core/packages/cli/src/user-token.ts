@@ -69,8 +69,27 @@ export async function writeCachedUserToken(
   return until;
 }
 
-export function dropUserToken(homeDir: string): Promise<boolean> {
-  return removePrivateFile(cachePath(homeDir));
+export async function dropUserToken(homeDir: string): Promise<boolean> {
+  const marker = await removePrivateFile(localPath(homeDir, 'actAsPerson'));
+  return (await removePrivateFile(cachePath(homeDir))) || marker;
+}
+
+/** v0.8 (3.5): `factory login` marks this CLI as the signed-in person's (`LOCAL_FILES.actAsPerson`). */
+export function markActAsPerson(homeDir: string): Promise<void> {
+  return writePrivateFile(localPath(homeDir, 'actAsPerson'), "v0.8: calls carry the signed-in person's token\n");
+}
+
+/**
+ * The token every call carries, or null: only after `factory login` (the marker) and while the cached
+ * token is good. The owner's CLI (no marker) sends it in `accept`'s body only. Never throws.
+ */
+export async function personToken(homeDir: string, now: Date): Promise<string | null> {
+  try {
+    if ((await readPrivateFile(localPath(homeDir, 'actAsPerson'))) === null) return null;
+    return await readCachedUserToken(homeDir, now);
+  } catch {
+    return null;
+  }
 }
 
 /** The cached user token, or a new one from the GitHub device flow (which the person completes in a browser). */

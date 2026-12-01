@@ -12,7 +12,6 @@ export const OWNER = { login: 'owner', id: 1001 } as const;
 export const RUN_ID = '00000000-0000-4000-8000-000000000001';
 export const ITEM_ID = '00000000-0000-4000-8000-000000000002';
 export const BRIEF_ID = '00000000-0000-4000-8000-000000000003';
-export const TEXT_ID = '00000000-0000-4000-8000-000000000004';
 
 export function appliedConfig(control: Repo, apps: Record<string, Repo> = {}): EffectiveConfig {
   return {
@@ -82,10 +81,9 @@ export function workItem(over: Partial<WorkItem> = {}): WorkItem {
     key: 'ASF-7',
     app: 'shop',
     requesterId: OWNER.id,
-    requesterLogin: OWNER.login,
     state: 'running',
     route: 'onboard',
-    requestTextId: TEXT_ID,
+    onboardRepo: { owner: 'owner', name: 'shop' },
     reason: null,
     parentId: null,
     createdAt: new Date('2026-12-01T09:00:00Z'),

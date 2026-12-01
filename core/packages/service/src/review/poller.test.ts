@@ -291,9 +291,10 @@ d('review poller', () => {
       await tick();
       expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'review' });
       expect((await h.forge.getPR(h.repo, n)).state).toBe('open');
+      // Correctness review 6: reviewers are stored as opaque IDs, never forge IDs.
       expect((await named(run.id, 'review.received')).map((e) => e.actor)).toEqual([
-        'forge:777',
-        `forge:${h.forge.owner.id}`,
+        `person:${(await db.store.personId(777)).id}`,
+        `person:${(await db.store.personId(h.forge.owner.id)).id}`,
       ]);
     });
 

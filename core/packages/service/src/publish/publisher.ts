@@ -13,7 +13,6 @@ import {
   type PublishCheck,
   type Repo,
   type Run,
-  repoOfOnboardUrl,
   type StoreQueries,
   type WorkItem,
 } from '@asf/api';
@@ -31,7 +30,7 @@ import { DEFAULT_TAR_LIMITS, readWorktreeTar, type TarLimits, type WorktreeEntry
 /** The store calls the publisher makes (a narrow view of `Store`, so tests can stub it). */
 export type PublisherStore = Pick<
   StoreQueries,
-  'getRun' | 'getWorkItem' | 'getBrief' | 'getStep' | 'updateRun' | 'recordPushedCommit' | 'appendLog' | 'getText'
+  'getRun' | 'getWorkItem' | 'getBrief' | 'getStep' | 'updateRun' | 'recordPushedCommit' | 'appendLog'
 >;
 
 export interface PublisherDeps {
@@ -80,17 +79,16 @@ function sameRepo(a: Repo, b: Repo): boolean {
 
 /**
  * The repo a run publishes to. An `onboard` run's app is not listed yet (§3.4): its repo is the
- * one its item was created for (the item's request text, `createOnboardItem`), and if the app is
+ * one its item was created for (the item's `onboardRepo`, `createOnboardItem`), and if the app is
  * listed meanwhile it must be that same repo. Anything unreadable fails closed (`unknown-app`).
  */
-async function repoOf(store: PublisherStore, config: EffectiveConfig, run: Run, item: WorkItem): Promise<Repo> {
+async function repoOf(_store: PublisherStore, config: EffectiveConfig, run: Run, item: WorkItem): Promise<Repo> {
   const listed = config.apps[run.app]?.repo ?? null;
   if (item.route !== 'onboard') {
     if (!listed) throw new PublishError('unknown-app');
     return listed;
   }
-  const url = item.requestTextId === null ? null : await store.getText(item.requestTextId);
-  const repo = url === null ? null : repoOfOnboardUrl(url.trim());
+  const repo = item.onboardRepo ?? null;
   if (!repo || (listed && !sameRepo(listed, repo))) throw new PublishError('unknown-app');
   return repo;
 }

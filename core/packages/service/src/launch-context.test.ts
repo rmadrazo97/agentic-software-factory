@@ -60,13 +60,20 @@ describe('factory-admin', () => {
   }
 
   it('holds the commands of plan 3.1: tracker export, forget and the operations commands', () => {
-    expect(ADMIN_COMMANDS.map((c) => c.name)).toEqual(['tracker', 'forget', 'restore', 'dump', 'health']);
+    expect(ADMIN_COMMANDS.map((c) => c.name)).toEqual([
+      'tracker',
+      'forget',
+      'restore',
+      'dump',
+      'health',
+      'release-offered',
+    ]);
   });
 
   it('lists them on help; an unknown command is a usage error', async () => {
     const h = deps();
     expect(await runAdmin(['help'], h.d)).toBe(ADMIN_EXIT.ok);
-    expect(h.out).toHaveLength(5);
+    expect(h.out).toHaveLength(6);
     const u = deps();
     expect(await runAdmin(['drop-database'], u.d)).toBe(ADMIN_EXIT.usage);
   });

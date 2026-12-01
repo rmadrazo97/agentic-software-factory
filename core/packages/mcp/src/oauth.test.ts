@@ -623,6 +623,31 @@ describe('the 60-second user cache', () => {
     expect(sessions.hasKey(t)).toBe(false);
   });
 
+  it('v0.8 (3.5): while levels are on another verified user is served, and every call carries that user', async () => {
+    idp.setUser(MALLORY);
+    const other = await signIn();
+    idp.setUser(OWNER);
+    let levels = true;
+    const sessions = new OwnerSessions(
+      { verifyUser: users.verifyUser, ownerId: OWNER.id, anyPerson: () => levels },
+      clock,
+    );
+    expect(await sessions.verify(other)).toEqual({ ok: true, user: MALLORY });
+    // Read on every call: without levels the door is the owner's again (cached session included).
+    levels = false;
+    expect(await sessions.verify(other)).toMatchObject({ ok: false, refusal: { code: 'not-owner' } });
+    const { invokeCaller } = await import('./calls.js');
+    expect(invokeCaller({ kind: 'owner', user: MALLORY }, 'mcp')).toEqual({ door: 'mcp', user: MALLORY });
+    expect(invokeCaller({ kind: 'owner', user: MALLORY }, 'session')).toEqual({
+      door: 'mcp',
+      user: MALLORY,
+      sessionUserId: MALLORY.id,
+    });
+    // Without it (v0.3's door), the owner alone.
+    const ownerOnly = new OwnerSessions({ verifyUser: users.verifyUser, ownerId: OWNER.id }, clock);
+    expect(await ownerOnly.verify(other)).toMatchObject({ ok: false, refusal: { code: 'not-owner' } });
+  });
+
   it('a cached session of another user stays refused on every call', async () => {
     idp.setUser(MALLORY);
     const mallory = await signIn();

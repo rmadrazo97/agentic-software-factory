@@ -16,6 +16,14 @@ export const DoorKindSchema = z.enum(DOOR_KINDS);
  */
 export const DOOR_HEADER = 'x-asf-door';
 
+/**
+ * v0.8 (3.5): the HTTP header a CLI sends with the person's forge user token (the identity-only
+ * device-flow token, `LOCAL_FILES.userToken`). The service verifies it (`GET /user`) and acts as that
+ * person at the level read from the host teams for this call; without it the door's API token is the
+ * configured owner's (door tokens are owner-only credentials). Never logged or stored.
+ */
+export const USER_TOKEN_HEADER = 'x-asf-user-token';
+
 /** Slack IDs: workspace (team) `T…`, user `U…`/`W…`, DM channel `D…`. */
 export const SlackWorkspaceIdSchema = z.string().regex(/^T[A-Z0-9]{2,20}$/);
 export const SlackUserIdSchema = z.string().regex(/^[UW][A-Z0-9]{2,20}$/);

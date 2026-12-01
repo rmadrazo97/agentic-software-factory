@@ -2,6 +2,8 @@
 // per open item and the key mapping (`export.ts`). Output: counts and keys only, never a title.
 // The mapping is the store's `mapLegacyItem` (api `LaunchStore`); a store without it (a test
 // double) refuses before any issue is created, so a rerun can never duplicate issues it could not map.
+// The factory must be paused (the service's tracker poll stops while it is), so no poll records an
+// exported issue between its creation and its mapping.
 import { ADMIN_EXIT, type AdminCommand, type AdminDeps } from '../admin-command.js';
 import { type ExportReport, exportOpenItems, type MapLegacyItem } from './export.js';
 
@@ -38,6 +40,15 @@ export const trackerExportCommand: AdminCommand = {
     const mapItem = storeMapLegacyItem(deps.store);
     if (!mapItem && !dryRun) {
       return { code: ADMIN_EXIT.notBuilt, out: 'tracker export: the store cannot write the key mapping yet' };
+    }
+    // Correctness review 8: the export creates each issue before it maps it, from another process; a
+    // service poll in between would record the issue as a new (gated) item and the mapping would then
+    // fail. The poll does not run while the factory is paused, so the export runs only then.
+    if (!dryRun && !(await deps.store.getFactoryState()).paused) {
+      return {
+        code: ADMIN_EXIT.usage,
+        out: 'tracker export: pause the factory first (factory pause), then export, then factory resume',
+      };
     }
     const report = await exportOpenItems(
       { store: deps.store, tracker: deps.tracker },

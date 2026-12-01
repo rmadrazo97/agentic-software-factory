@@ -189,6 +189,14 @@ describe('the workflows', () => {
     assert.match(rm, /^ {6}contents: read\n {6}deployments: read\n {4}env:/m);
   });
 
+  it('release-mark runs its script from the workflow commit, never the deployed one (security review 11)', () => {
+    const rm = read('ci/release-mark.yml');
+    assert.match(rm, /ref: \$\{\{ github\.workflow_sha \}\}\n {10}path: trusted\n/);
+    const run = steps(rm).find((s) => s.name === 'Mark the deployed items');
+    assert.equal(run.run.trim(), 'node ../trusted/.github/release-mark/release-mark.mjs');
+    assert.match(rm, /working-directory: deployed\n/);
+  });
+
   it("the mirror writes packages only, with the job's own token", () => {
     const m = read('ci/mirror.yml');
     assert.match(m, /^ {6}contents: read\n {6}packages: write$/m);

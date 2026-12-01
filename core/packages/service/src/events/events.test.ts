@@ -119,7 +119,7 @@ function hostileEvents(): { events: ForgeEvent[]; advisories: ForgeAdvisory[] } 
   };
 }
 
-function setup(c: EffectiveConfig | null, o: { down?: boolean; paused?: boolean } = {}) {
+function setup(c: EffectiveConfig | null, o: { down?: boolean; paused?: boolean; killed?: string[] } = {}) {
   const tracker = new FakeTracker();
   const store = new MemoryItems();
   const log = new RecordingLogger();
@@ -147,7 +147,10 @@ function setup(c: EffectiveConfig | null, o: { down?: boolean; paused?: boolean 
     forge,
     clock: new FakeClock('2026-11-30T09:00:00Z'),
     factory: { current: () => c },
-    control: { paused: async () => o.paused === true },
+    control: {
+      paused: async () => o.paused === true,
+      appKilled: async (app: string) => (o.killed ?? []).includes(app),
+    },
   } as unknown as Parameters<typeof pollSreEvents>[0];
   return { tracker, store, log, ctx, reads };
 }
@@ -177,6 +180,32 @@ describe('inv-81: event items from fixed fields only', () => {
     // The malformed advisory fields (an ID with text after it, a severity that is text) drop the event.
     expect(trackerText(s.tracker)).not.toContain('GHSA-2222-3333-5555');
     expect(r.skipped).toBeGreaterThanOrEqual(4);
+  });
+
+  it('correctness review 11: the dedup row comes first; a tracker refusal releases it, so nothing doubles', async () => {
+    const s = setup(config(['ci-failure']));
+    const create = s.tracker.create.bind(s.tracker);
+    let down = true;
+    s.tracker.create = async (i) => {
+      // The dedup row is already written when the tracker is called.
+      expect(s.store.log.at(-1)).toMatchObject({ event: 'event.item_opened', decision: 'ok', workItemId: null });
+      if (down) throw new Error('tracker down');
+      return create(i);
+    };
+    expect((await pollSreEvents(s.ctx)).opened).toEqual([]);
+    expect(s.store.log.map((l) => l.decision)).toEqual(['ok', 'failed']);
+    down = false;
+    expect((await pollSreEvents(s.ctx)).opened).toHaveLength(1);
+    expect((await pollSreEvents(s.ctx)).opened).toEqual([]);
+    expect(s.store.refs).toHaveLength(1);
+  });
+
+  it('security review 3: a killed app opens no event item and queues nothing', async () => {
+    const s = setup(config(ALL), { killed: ['web'] });
+    const r = await pollSreEvents(s.ctx);
+    expect(r.opened).toEqual([]);
+    expect(s.reads).toEqual([]);
+    expect(s.tracker.written).toEqual([]);
   });
 
   it('a repeat poll opens nothing (dedup on the event.item_opened rows)', async () => {

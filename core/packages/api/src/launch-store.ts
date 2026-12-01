@@ -9,7 +9,7 @@
 import type { Actor } from './events.js';
 import type { OwnerActivity } from './heartbeat.js';
 import type { ReplayEndReason, ReplayOutcome } from './launch.js';
-import type { EventKind, Lane, MeterMode, ModelRouteName, RunState } from './states.js';
+import type { EventKind, ItemOrigin, ItemState, Lane, MeterMode, ModelRouteName, RunState } from './states.js';
 
 /** One item as `work_items` holds it for the tracker door: no title, no text (3.2). */
 export interface ItemRef {
@@ -17,6 +17,12 @@ export interface ItemRef {
   key: string;
   /** Null for a Ring 0 `ASF-n` item not yet exported to the tracker. */
   trackerId: string | null;
+  /**
+   * v0.8 correctness review 7: the tracker's own key (`work_items.tracker_key`) when it differs from
+   * `key`: a mapped Ring 0 item keeps `ASF-n` as `key` and is `GH-n` in the tracker. Null or absent:
+   * `key` is the tracker's (request R8-after-removal asks the store to fill it).
+   */
+  trackerKey?: string | null;
   app: string;
   /** One-way (inv-71). */
   gated: boolean;
@@ -141,6 +147,23 @@ export interface NewReplayRun {
   egressDelivered: string;
 }
 
+/**
+ * One item `factory-admin tracker export` looks at (Ring 0's migration, 3.2). `requestText` is the
+ * item's stored, masked request text while the database still holds it: the export runs before
+ * V8-14's `request_text_out` migration (which refuses to run until it has), so the words reach the
+ * tracker before the service drops them; null after that migration, or once the text expired.
+ */
+export interface ExportCandidate {
+  workItemId: string;
+  key: string;
+  app: string;
+  origin: ItemOrigin;
+  requesterId: number | null;
+  private: boolean;
+  trackerId: string | null;
+  requestText: string | null;
+}
+
 /** `factory_state`'s operations columns (3.1, 3.6). Only the fields given change. */
 export interface OpsStatePatch {
   restoreCheckedAt?: Date;
@@ -158,6 +181,11 @@ export interface LaunchStore {
    * `ASF-n` key; `itemRef` answers to either key.
    */
   mapLegacyItem(i: { workItemId: string; legacyKey: string; key: string; trackerId: string }): Promise<void>;
+  /**
+   * Items in `states`, oldest first, as the export needs them (`ExportCandidate`). Reads only
+   * columns both sides of V8-14's removal hold, so `factory-admin tracker export` runs before it.
+   */
+  exportCandidates(states: readonly ItemState[]): Promise<ExportCandidate[]>;
   /** The item with this key or (Ring 0 mapping) legacy key; null when none. */
   itemRef(key: string): Promise<ItemRef | null>;
   /** The item with this tracker ID; null when none. */

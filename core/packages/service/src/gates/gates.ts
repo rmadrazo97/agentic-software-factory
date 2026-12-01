@@ -2,9 +2,11 @@
 // other CODEOWNERS files GitHub reads, the merge tier and (v0.5) the report-only auto-merge
 // report. Built by WP-10's wiring with `createGates(ctx)`: every dependency is read when a method
 // runs, so the context may be completed after the call.
+
 import { createHash } from 'node:crypto';
 import { AppNameSchema, type Repo } from '@asf/api';
 import { git } from '@asf/seams';
+import { linkedAccount } from '../account.js';
 import type { CiCheckResult, Gates, ServiceContext } from '../context.js';
 import { reportAutoMerge } from './automerge.js';
 import { readProtectedTree, runCiCheck } from './ci-check.js';
@@ -62,7 +64,10 @@ export function createGates(deps: GatesDeps): Gates {
           return { passed: cached.result === 'pass', treeSha: tree.treeSha, failures: cached.details };
         }
       }
-      const run = await runCiCheck({ forge: deps.forge, repo: target.repo, owner: deps.config.owner }, tree);
+      const run = await runCiCheck(
+        { forge: deps.forge, repo: target.repo, owner: deps.config.owner, account: linkedAccount(deps.config) },
+        tree,
+      );
       const passed = run.treeSha !== null && run.failures.length === 0;
       if (run.treeSha && key) await record(deps, app, { key, treeSha: run.treeSha }, passed, run.failures, now);
       return { passed, treeSha: run.treeSha, failures: run.failures };

@@ -63,6 +63,12 @@ export interface InvokeCaller {
    * `/mcp` and on every other door (no marker is honoured there).
    */
   sessionUserId?: number;
+  /**
+   * v0.8 (3.5): the forge user the door verified for this call (the MCP door's OAuth session). The
+   * service acts as that person at the level read from the host teams now; absent: the call is the
+   * configured owner's (the in-process doors of the owner).
+   */
+  user?: VerifiedUser;
 }
 
 /** A forge user as `Forge.verifyUserSession` reports it. */
@@ -114,6 +120,14 @@ export interface McpDoorOptions {
   verifyUser?: (token: string) => Promise<VerifiedUser>;
   /** v0.3: the owner's forge ID; an OAuth caller with any other ID is refused (`not-owner`). */
   ownerId?: number;
+  /**
+   * v0.8 (3.5, "CLI and MCP serve every level-holder"): asked on every call; while it answers true
+   * (the applied Policy sets `levels`) any verified forge user is served and the service authorizes
+   * each tool call at that person's level, read from the host teams now (a non-member is refused
+   * there). False or absent: v0.3's owner-only door (`ownerId` compared, `not-owner`). Every tool call
+   * carries the verified user either way (`InvokeCaller.user`).
+   */
+  anyPerson?: () => boolean;
   /** v0.3: the catalogue actions behind the tools (every action but `accept`). Absent: no action tools. */
   invoke?: ActionInvoker;
   /** v0.3: the protected-resource metadata (RFC 9728). Absent with `verifyUser`: refuse every OAuth bearer. */

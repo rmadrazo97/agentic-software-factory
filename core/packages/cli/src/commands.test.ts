@@ -367,6 +367,19 @@ describe('factory start, up, logout', () => {
     expect(t.stderr()).toContain('start-up failed (exit 3)');
   });
 
+  it('v0.8 (3.5): after login every call carries the person’s token, so the service acts as them; logout ends it', async () => {
+    t.server.on('pause', () => ({ paused: true }));
+    await t.run('pause');
+    expect(t.server.callsOf('pause')[0]?.userToken).toBeUndefined();
+    expect(await t.run('login')).toBe(0);
+    expect(t.deviceFlows).toHaveLength(1);
+    await t.run('pause');
+    expect(t.server.callsOf('pause')[1]?.userToken).toBe('ghu_testtoken1');
+    expect(await t.run('logout')).toBe(0);
+    await t.run('pause');
+    expect(t.server.callsOf('pause')[2]?.userToken).toBeUndefined();
+  });
+
   it('logout drops the cached user token', async () => {
     await writeFile(join(t.home, '.config/asf/user-token'), '{}', { mode: 0o600 });
     expect(await t.run('logout')).toBe(0);

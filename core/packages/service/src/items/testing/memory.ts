@@ -6,7 +6,9 @@
 import type {
   Brief,
   DraftBrief,
+  ExportCandidate,
   ItemRef,
+  ItemState,
   LogEntryInput,
   LogEventName,
   PutItemRef,
@@ -25,7 +27,8 @@ export class MemoryItems implements PollStore, EventsStore, ExportStore {
   readonly log: RunLogEntry[] = [];
   readonly drafts: { workItemId: string; body: DraftBrief; sha256: string }[] = [];
   readonly items: WorkItem[] = [];
-  readonly texts = new Map<string, string>();
+  /** Ring 0's stored request text by item id (the schema before V8-14's removal). */
+  readonly requestTexts = new Map<string, string>();
   readonly briefs = new Map<string, Brief>();
   private seq = 0;
 
@@ -82,8 +85,20 @@ export class MemoryItems implements PollStore, EventsStore, ExportStore {
   async getLatestBrief(workItemId: string): Promise<Brief | null> {
     return this.briefs.get(workItemId) ?? null;
   }
-  async getText(id: string): Promise<string | null> {
-    return this.texts.get(id) ?? null;
+  async exportCandidates(states: readonly ItemState[]): Promise<ExportCandidate[]> {
+    // Oldest first, as the store answers.
+    return this.items
+      .filter((w) => states.includes(w.state))
+      .map((w) => ({
+        workItemId: w.id,
+        key: w.key,
+        app: w.app,
+        origin: w.origin ?? 'person',
+        requesterId: w.requesterId,
+        private: w.raise?.private === true,
+        trackerId: w.trackerId ?? null,
+        requestText: this.requestTexts.get(w.id) ?? null,
+      }));
   }
 
   /** Everything written, as one string: for "no text / no hostile field was stored" checks. */

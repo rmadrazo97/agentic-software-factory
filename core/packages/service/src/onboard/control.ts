@@ -28,14 +28,15 @@ import {
   type OnboardReport,
   onboardingReportPath,
   type Repo,
+  RepoSchema,
   type Run,
   type RunPatch,
   type RunReason,
-  repoOfOnboardUrl,
   type SpecApi,
   type StoreQueries,
   TRAILER_REFS,
   TRAILER_RUN,
+  type WorkItem,
 } from '@asf/api';
 import { commitFiles, type Forge, ForgeError, git, type Pr } from '@asf/seams';
 import { parse } from 'yaml';
@@ -118,7 +119,7 @@ export type ControlPrPatch = RunPatch;
 
 export interface ControlPublisherDeps {
   config: Pick<ServiceConfig, 'controlRepo'>;
-  store: Pick<StoreQueries, 'getRun' | 'getWorkItem' | 'getText'> & {
+  store: Pick<StoreQueries, 'getRun' | 'getWorkItem'> & {
     updateRun(id: string, patch: ControlPrPatch): Promise<Run>;
   };
   forge: Pick<
@@ -163,7 +164,7 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
       const item = await deps.store.getWorkItem(run.workItemId);
       if (!item) throw refuse('unreadable', runId);
       if (item.route !== 'onboard' || item.app !== run.app) throw refuse('not-onboarding', runId);
-      const repo = await onboardRepo(deps, item.requestTextId);
+      const repo = onboardRepo(item);
       if (!repo) throw refuse('unreadable', runId);
       // M1: the service's own scan of the commit the run started from, whatever the agent
       // reported. Any finding opens nothing; an unreadable tree is not known to be clean.
@@ -373,17 +374,14 @@ async function v08Facts(
   return { assessment, licenceCheck: facts.licenceCheck ?? null, history, scan: { ...scan, state } };
 }
 
-/** The new repo, read back from the item's request text (the canonical URL `onboard` stored). */
-export async function onboardRepo(
-  deps: { store: Pick<StoreQueries, 'getText'> },
-  requestTextId: string | null,
-): Promise<Repo | null> {
-  if (!requestTextId) return null;
-  const url = await deps.store.getText(requestTextId);
-  if (url === null) return null;
-  const repo = repoOfOnboardUrl(url.trim());
-  // Only the exact canonical form the action wrote: anything else was not written by `onboard`.
-  return repo && canonicalRepoUrl(repo) === url.trim() ? repo : null;
+/**
+ * The new repo: the item's `onboard_repo` column, which `onboard` wrote when it created the item
+ * (v0.8 inv-70: no request text). Only on an onboarding item; it never changes (a database rule).
+ */
+export function onboardRepo(item: Pick<WorkItem, 'route' | 'onboardRepo'>): Repo | null {
+  if (item.route !== 'onboard' || !item.onboardRepo) return null;
+  const r = RepoSchema.safeParse(item.onboardRepo);
+  return r.success ? r.data : null;
 }
 
 /**

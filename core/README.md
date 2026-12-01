@@ -1141,9 +1141,14 @@ Plan: `docs/poc/plan-v0.8.md`. What a client install adds; every part below is o
   open item and the `ASF-n GH-m` mapping; run it with the service stopped, so the label poll does not
   record an exported issue as a new, gated item), `forget <opaque id>`, `restore --check --identity -`,
   `dump [--if-older-hours N]`, `health`.
-- **The tracker door.** With `deploy.tracker`, `request` creates the tracker item (key
-  `<prefix>-<n>`, the request's link in its answer); the service keeps key, tracker ID, app and queue
-  state, no title or text. Issues with the label are polled every minute; one no level-holder filed is
+- **The tracker door.** Items live in the tracker (decision 56's end, inv-70): `request` creates the
+  tracker item (key `<prefix>-<n>`, the request's link in its answer); the service keeps key, tracker
+  ID, app and queue state, no title or text. Without `deploy.tracker`, `request` refuses
+  (`no-tracker`) and creates nothing. Agent-raised items keep their `raised` text, which expires as
+  before. **Ring 0 upgrade order:** migrate without the last file (`node-pg-migrate up
+  --ignore-pattern '\..*|20261207000000002_request_text_out\.sql'`), run `factory-admin tracker
+  export`, then migrate again: `20261207000000002_request_text_out` drops the request text and the
+  requester login, and refuses to run while an open item is still outside the tracker. Issues with the label are polled every minute; one no level-holder filed is
   gated (triage only, `non-member` in every auto-merge report, for good). Merge sets "Merged"; the
   client's release step (`packs/kit/ci/release-mark.yml`) completes or reopens it.
 - **People.** `levels.{ship,build,propose}` in a Policy map host teams (`'*'` or `@org/team`), read

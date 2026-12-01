@@ -34,6 +34,12 @@ export class FakeOpsStore {
     return this.log.filter((r) => r.id > (f.afterId ?? 0)).slice(0, f.limit ?? 1000);
   }
 
+  async digestRows(i: { from: Date; to: Date; events?: readonly string[]; limit?: number }): Promise<RunLogEntry[]> {
+    return this.log
+      .filter((r) => r.at >= i.from && r.at < i.to && (i.events === undefined || i.events.includes(r.event)))
+      .slice(0, i.limit ?? 50_000);
+  }
+
   async exportBacklog(): Promise<{ cursor: number; rows: number; oldestAt: Date | null }> {
     const rows = this.log.filter((r) => r.id > this.exportCursor);
     return { cursor: this.exportCursor, rows: rows.length, oldestAt: rows[0]?.at ?? null };

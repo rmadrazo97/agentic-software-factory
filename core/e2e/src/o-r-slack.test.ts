@@ -33,7 +33,7 @@ describe.skipIf(!hasDatabase)('(o–r) the Slack door', () => {
 
     await d.slack.deliver(ownerMessage(`request ${BRIEF.title}`));
     expect(d.slack.take()).toEqual([
-      'ASF-1 created; triage started. I will post the brief summary here when it is ready.',
+      'GH-1 created; triage started. I will post the brief summary here when it is ready. <https://github.com/tracker/issues/1|GH-1 in the tracker>',
     ]);
     expect(d.calls).toContain('/v1/request');
     // The same request through the door is the same as through the CLI: the owner's, masked.
@@ -43,7 +43,7 @@ describe.skipIf(!hasDatabase)('(o–r) the Slack door', () => {
     // Triage; the door posts the summary and the command, not the brief.
     await w.tick();
     const handOver = (await d.poll()).join('\n');
-    expect(handOver).toContain('`factory accept ASF-1`');
+    expect(handOver).toContain('`factory accept GH-1`');
     expect(handOver).toContain(BRIEF.title);
     expect(handOver).toContain('2 acceptance criteria');
     expect(handOver).not.toContain(BRIEF.intent);
@@ -53,30 +53,30 @@ describe.skipIf(!hasDatabase)('(o–r) the Slack door', () => {
 
     // Accept on the CLI, with its forge session.
     await cacheUserToken(w);
-    expect((await factoryAtTerminal(w, ['accept', 'ASF-1'], 'ASF-1\n')).code).toBe(0);
+    expect((await factoryAtTerminal(w, ['accept', 'GH-1'], 'GH-1\n')).code).toBe(0);
     const queued = await d.poll();
-    expect(queued).toContain('ASF-1 → queued · run queued');
-    expect(queued).toContain('Cleared: ASF-1 brief v1.');
+    expect(queued).toContain('GH-1 → queued · run queued');
+    expect(queued).toContain('Cleared: GH-1 brief v1.');
 
     await w.tick();
     const building = (await d.poll()).join('\n');
-    expect(building).toContain('ASF-1 → running · run waiting (ci)');
-    await w.ci('ASF-1', 'success');
+    expect(building).toContain('GH-1 → running · run waiting (ci)');
+    await w.ci('GH-1', 'success');
     await w.tick();
-    const pr = await w.pr('ASF-1');
+    const pr = await w.pr('GH-1');
     const review = (await d.poll()).join('\n');
-    expect(review).toContain('ASF-1 → in_review · run waiting (review) · tier approve-merge');
+    expect(review).toContain('GH-1 → in_review · run waiting (review) · tier approve-merge');
     expect(review).toContain(`PR #${pr.number}`);
     expect(await d.poll()).toEqual([]);
 
-    await w.review('ASF-1', 'approved');
+    await w.review('GH-1', 'approved');
     await w.tick();
     const merged = await d.poll();
-    expect(merged.join('\n')).toContain('ASF-1 → merged');
+    expect(merged.join('\n')).toContain('GH-1 → merged');
     expect(await d.poll()).toEqual([]);
 
     // Each change was posted exactly once.
-    const states = d.slack.history.filter((p) => p.startsWith('ASF-1 →'));
+    const states = d.slack.history.filter((p) => p.startsWith('GH-1 →'));
     expect(new Set(states).size).toBe(states.length);
     const all = slackText(d);
     for (const secret of [BOT_TOKEN, APP_TOKEN, API_TOKEN, SLACK_API_TOKEN, USER_TOKEN, BRIEF.intent])
@@ -123,12 +123,12 @@ describe.skipIf(!hasDatabase)('(o–r) the Slack door', () => {
     d.slack.take();
     const before = d.calls.length;
 
-    await d.slack.deliver(ownerMessage('accept ASF-1'));
+    await d.slack.deliver(ownerMessage('accept GH-1'));
     const reply = d.slack.take().join('\n');
-    expect(reply).toContain('`factory accept ASF-1`');
+    expect(reply).toContain('`factory accept GH-1`');
     expect(d.calls.length).toBe(before);
     expect(w.forge.verifyCalls).toBe(0);
-    const s = await w.item('ASF-1');
+    const s = await w.item('GH-1');
     expect(s.item.state).toBe('triaged');
     expect(s.brief?.status).toBe('draft');
 
@@ -142,8 +142,8 @@ describe.skipIf(!hasDatabase)('(o–r) the Slack door', () => {
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        key: 'ASF-1',
-        confirmKey: 'ASF-1',
+        key: 'GH-1',
+        confirmKey: 'GH-1',
         version: s.brief?.version,
         sha256: s.brief?.sha256,
         userToken: USER_TOKEN,
@@ -151,7 +151,7 @@ describe.skipIf(!hasDatabase)('(o–r) the Slack door', () => {
     });
     expect(res.status).toBe(403);
     expect(w.forge.verifyCalls).toBe(0);
-    expect((await w.item('ASF-1')).item.state).toBe('triaged');
+    expect((await w.item('GH-1')).item.state).toBe('triaged');
     const refused = (await w.events()).filter((e) => e.event === 'brief.refused');
     expect(refused).toMatchObject([{ data: { check: 'door' }, actor: await w.ownerActor('slack') }]);
     expect(JSON.stringify(await w.events()) + w.log.lines.join('\n')).not.toContain(USER_TOKEN);
@@ -178,21 +178,22 @@ describe.skipIf(!hasDatabase)('(o–r) the Slack door', () => {
     const stdin = triage?.stdin ?? '';
     expect(stdin).toContain('Add a --json flag.');
     for (const s of Object.values(secrets)) expect(stdin).not.toContain(s);
-    const item = await w.store.getWorkItemByKey('ASF-1');
-    const stored = await w.store.getText(item?.requestTextId as string);
+    // The masked words went to the tracker (inv-70); the service stores none.
+    const stored = w.tracker.written.find((x) => x.op === 'create')?.text;
+    expect(stored).toContain('Add a --json flag.');
     for (const s of Object.values(secrets)) expect(stored ?? '').not.toContain(s);
-    const s = await w.item('ASF-1');
+    const s = await w.item('GH-1');
     expect(s.brief?.intent).toContain(code);
     for (const v of Object.values(secrets)) expect(JSON.stringify(s.brief)).not.toContain(v);
 
     // On to a pull request and its review brief.
     await d.poll();
-    await w.accept('ASF-1');
+    await w.accept('GH-1');
     await w.tick();
-    await w.ci('ASF-1', 'success');
+    await w.ci('GH-1', 'success');
     await w.tick();
     await d.poll();
-    const pr = await w.pr('ASF-1');
+    const pr = await w.pr('GH-1');
     const forgeText = JSON.stringify([w.forge.prText(w.repo, pr.number), w.forge.comments(w.repo, pr.number)]);
     for (const v of Object.values(secrets)) expect(forgeText).not.toContain(v);
 

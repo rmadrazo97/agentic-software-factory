@@ -486,13 +486,11 @@ describe.skipIf(!hasDatabase)('route onboard', () => {
     };
     const { item, brief } = await world.store.createOnboardItem({
       app: 'shop',
-      repoUrl: `https://github.com/${repo.owner}/${repo.name}`,
+      repo,
       requesterId: OWNER.id,
-      requesterLogin: OWNER.login,
       brief: body,
       sha256: briefSha256(body),
       expiresAt: new Date(Date.now() + 14 * DAY),
-      textExpiresAt: new Date(Date.now() + 30 * DAY),
       actor: OWNER_ACTOR,
     });
     const head = await world.forge.defaultBranch(repo);

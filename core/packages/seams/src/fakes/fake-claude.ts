@@ -16,7 +16,7 @@
 //   file: the takeover check must stop on it).
 // v0.3 (plan-v0.3 §5). Unscripted (`edit`), a `spec` step writes `specs/<key>/SPEC.md` and returns
 // a spec whose criteria equal the triage default; an `onboard` step writes `AGENTS.md` and
-// returns a level-1 report. `<key>` is the script's `key` (default `ASF-1`).
+// returns a level-1 report. `<key>` is the script's `key` (any `<prefix>-<n>`, v0.8; default `ASF-1`).
 // - `ask-questions`: a `spec` step returns three questions with recommended answers, writes nothing.
 // - `write-spec` / `write-spec:<n>`: a `spec` step writes `SPEC.md` (route Spec) or `n` Program
 //   specs `specs/<key>/<i>-part-<i>.md` (1 to 5) and returns them, criteria unchanged.
@@ -170,7 +170,11 @@ try { props = Object.keys(JSON.parse(opt('--json-schema') ?? 'null').properties 
 const kind = props
   ? props.includes('route') ? 'triage' : props.includes('verdict') ? 'verify' : props.includes('status') ? 'spec' : props.includes('level') ? 'onboard' : 'build'
   : tools === '' ? 'triage' : tools.includes('Edit') ? 'build' : 'verify';
-const key = typeof script.key === 'string' && /^ASF-[1-9][0-9]{0,9}$/.test(script.key) ? script.key : 'ASF-1';
+// v0.8 (V8-14): any \`<prefix>-<n>\` key. Unscripted, a spec step reads its own input's key through
+// \`get_step_input\` (as the real agent does) when it has the factory server; else ASF-1.
+const KEY_RE = /^[A-Z][A-Z0-9]{1,9}-[1-9][0-9]{0,9}$/;
+const scriptedKey = typeof script.key === 'string' && KEY_RE.test(script.key) ? script.key : null;
+let key = scriptedKey ?? 'ASF-1';
 const CRITERION = ${JSON.stringify(FAKE_CLAUDE_CRITERION)};
 const RAISE_TOOL_ID = ${JSON.stringify(RAISE_TOOL_ID)};
 const DEFAULT_RAISE_INPUT = ${JSON.stringify(FAKE_CLAUDE_RAISE_INPUT)};
@@ -265,6 +269,17 @@ else if (behaviour === 'double-fork') {
   process.exit(1);
 } else {
   const specs = [];
+  if (kind === 'spec' && !scriptedKey) {
+    let server = null;
+    try { server = JSON.parse(readFileSync(opt('--mcp-config') ?? '', 'utf8')).mcpServers.factory ?? null; } catch {}
+    if (server) {
+      try {
+        const a = await callTool(server, 'get_step_input', {});
+        const k = a && a.ok && a.value && typeof a.value === 'object' ? a.value.key : null;
+        if (typeof k === 'string' && KEY_RE.test(k)) key = k;
+      } catch {}
+    }
+  }
   if (kind === 'spec' && behaviour !== 'ask-questions') {
     const m = typeof behaviour === 'string' ? /^write-spec:([1-5])$/.exec(behaviour) : null;
     mkdirSync('specs/' + key, { recursive: true });

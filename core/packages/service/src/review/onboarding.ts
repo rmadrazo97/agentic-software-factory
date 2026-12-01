@@ -11,7 +11,6 @@ import {
   REVIEW_WAIT_EXPIRY_DAYS,
   type Repo,
   type Run,
-  repoOfOnboardUrl,
   StoreConflictError,
   type WorkItem,
 } from '@asf/api';
@@ -28,17 +27,16 @@ function sameRepo(a: Repo, b: Repo): boolean {
 }
 
 /**
- * The new app's repo: the canonical URL the onboard item holds as its request text (V3-0's
- * `createOnboardItem`). Once the control pull request is merged the applied config lists the app
+ * The new app's repo: the onboard item's `onboardRepo` (V3-0's `createOnboardItem`; v0.8 inv-70: a
+ * column, no request text). Once the control pull request is merged the applied config lists the app
  * too; if both are known they must agree. Null when neither can be read, or they disagree.
  */
 export async function onboardingRepo(
-  ctx: ServiceContext,
+  _ctx: ServiceContext,
   item: WorkItem,
   config: EffectiveConfig,
 ): Promise<Repo | null> {
-  const text = item.requestTextId ? await ctx.store.getText(item.requestTextId) : null;
-  const fromItem = text === null ? null : repoOfOnboardUrl(text.trim());
+  const fromItem = item.route === 'onboard' ? (item.onboardRepo ?? null) : null;
   const fromConfig = config.apps[item.app]?.repo ?? null;
   if (fromItem && fromConfig) return sameRepo(fromItem, fromConfig) ? fromItem : null;
   return fromItem ?? fromConfig;

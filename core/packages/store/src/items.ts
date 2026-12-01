@@ -1,6 +1,6 @@
-import { type Actor, canMoveItem, type ItemMove, type ItemState, StoreConflictError, type WorkItem } from '@asf/api';
+import { canMoveItem, type ItemMove, type ItemState, StoreConflictError, type WorkItem } from '@asf/api';
 import type { Db } from './db.js';
-import { appendLog, decisionForMove, personRef } from './log.js';
+import { appendLog, decisionForMove } from './log.js';
 import { ITEM_COLUMNS, toWorkItem } from './rows.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
