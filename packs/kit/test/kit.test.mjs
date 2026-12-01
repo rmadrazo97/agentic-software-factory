@@ -117,14 +117,24 @@ describe('the install checklist (request ahead-v08-kit 5)', () => {
   });
 
   it("lists the App's three v0.8 permissions and grants no administration or workflows", () => {
-    for (const p of ['| Issues | Read and write, **tracker repo only**', '| Organisation members | Read', '| Dependabot alerts | Read'])
+    for (const p of [
+      '| Issues | Read and write, **tracker repo only**',
+      '| Organisation members | Read',
+      '| Dependabot alerts | Read',
+    ])
       assert.ok(text.includes(p), p);
     assert.match(text, /^\s*\| Administration, Workflows, Secrets, Actions \| \*\*None\*\* \|/m);
     assert.ok(!/\| (Administration|Workflows) \| (Read|Write)/.test(text));
   });
 
   it('pins the image by digest, and names the release-mark App, environment and the licence status', () => {
-    for (const s of ['`DeployConfig.image`', '`FACTORY_MIRROR_IMAGE`', '`release-mark`', '`RELEASE_MARK_APP_KEY`', '`licence-check`'])
+    for (const s of [
+      '`DeployConfig.image`',
+      '`FACTORY_MIRROR_IMAGE`',
+      '`release-mark`',
+      '`RELEASE_MARK_APP_KEY`',
+      '`licence-check`',
+    ])
       assert.ok(text.includes(s), s);
     assert.ok(text.includes('never a tag'));
   });

@@ -690,10 +690,11 @@ export class GitHubEmulator {
       const inst = this.installations.get(o.installationId);
       return [200, { id: o.installationId, account: { id: o.id, login: o.org }, permissions: inst?.permissions ?? {} }];
     }
-    if (!auth || auth.kind !== 'installation') return [401, { message: 'Bad credentials' }];
+    if (auth?.kind !== 'installation') return [401, { message: 'Bad credentials' }];
     if (!o) return [404, { message: 'Not Found' }];
     const t = this.tokens.get(auth.token);
-    if (!t || t.installationId !== o.installationId) return [403, { message: 'Resource not accessible by integration' }];
+    if (!t || t.installationId !== o.installationId)
+      return [403, { message: 'Resource not accessible by integration' }];
     if (!this.tokenAllows(auth.token, 'members', 'read')) {
       this.permissionRefusals.push(`GET /orgs/${name}${rest} members`);
       return [403, { message: 'Resource not accessible by integration' }];

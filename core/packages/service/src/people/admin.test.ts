@@ -1,8 +1,8 @@
 // `factory-admin forget` through the command table (plan-v0.8 3.1, 3.5): the table runs the
 // people module's command, which drops the link row and prints no forge ID.
 import type { Store } from '@asf/api';
-import { FakeClock } from '@asf/seams/fakes';
 import type { DumpStore, Tracker } from '@asf/seams';
+import { FakeClock } from '@asf/seams/fakes';
 import { describe, expect, it } from 'vitest';
 import { ADMIN_COMMANDS, ADMIN_EXIT, type AdminDeps, runAdmin } from '../admin.js';
 import type { ServiceConfig } from '../context.js';

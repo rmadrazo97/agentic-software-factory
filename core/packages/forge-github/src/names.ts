@@ -18,7 +18,8 @@ export function checkRepo(r: Repo): Repo {
 
 /** v0.8: a GitHub organisation name (it becomes a URL segment). */
 export function checkOrg(org: string): string {
-  if (typeof org !== 'string' || !OWNER_RE.test(org)) throw new ForgeError('not-found', 'not a GitHub organisation name');
+  if (typeof org !== 'string' || !OWNER_RE.test(org))
+    throw new ForgeError('not-found', 'not a GitHub organisation name');
   return org;
 }
 

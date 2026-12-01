@@ -11,14 +11,23 @@ const tracker = await importBuilt('tracker-github', 'mapping.js', 'ASF_TRACKER_G
 const API = 'https://api.github.com';
 const CFG = { apiUrl: API, tracker: { owner: 'acme', name: 'tracker' } };
 
-describe('parity with @asf/tracker-github', { skip: tracker === null && '@asf/tracker-github is not built here' }, () => {
+describe('parity with @asf/tracker-github', {
+  skip: tracker === null && '@asf/tracker-github is not built here',
+}, () => {
   it('uses the one MERGED_LABEL tracker-github exports', () => {
     assert.equal(MERGED_LABEL, tracker.MERGED_LABEL);
   });
 
   it('reads the same status for every state, reason and label set', () => {
     const reasons = [null, 'completed', 'not_planned', 'duplicate', 'reopened', 'something-new'];
-    const labelSets = [[], [MERGED_LABEL], ['factory', MERGED_LABEL], ['bug'], [{ name: MERGED_LABEL }], ['Factory:Merged']];
+    const labelSets = [
+      [],
+      [MERGED_LABEL],
+      ['factory', MERGED_LABEL],
+      ['bug'],
+      [{ name: MERGED_LABEL }],
+      ['Factory:Merged'],
+    ];
     let n = 0;
     for (const state of ['open', 'closed']) {
       for (const state_reason of reasons) {

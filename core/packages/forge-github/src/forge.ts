@@ -846,12 +846,17 @@ export class GitHubForge implements Forge {
   /** Open Dependabot alerts, read with a token that holds the alerts permission only. */
   async advisories(r: Repo): Promise<ForgeAdvisory[]> {
     const kit = this.kit(r, 'alerts');
-    const rows = await this.conditional.list<unknown>(kit, 'GET alerts', 'GET /repos/{owner}/{repo}/dependabot/alerts', {
-      owner: r.owner,
-      repo: r.name,
-      state: 'open',
-      per_page: 100,
-    });
+    const rows = await this.conditional.list<unknown>(
+      kit,
+      'GET alerts',
+      'GET /repos/{owner}/{repo}/dependabot/alerts',
+      {
+        owner: r.owner,
+        repo: r.name,
+        state: 'open',
+        per_page: 100,
+      },
+    );
     return rows.map((row) => advisoryOf(r, row));
   }
 }

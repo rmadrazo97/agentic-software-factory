@@ -81,7 +81,9 @@ describe('licenceCheckFound (v0.8 3.7, no level depends on it)', () => {
   const wf = (path: string, text: string | null = 'on: pull_request\n') => ({ path, text });
   it('finds a workflow or a required check of its own; false only when both were read', () => {
     expect(licenceCheckFound([wf('.github/workflows/licence-check.yml')], [])).toBe(true);
-    expect(licenceCheckFound([wf('.github/workflows/ci.yml', 'uses: actions/dependency-review-action@x')], [])).toBe(true);
+    expect(licenceCheckFound([wf('.github/workflows/ci.yml', 'uses: actions/dependency-review-action@x')], [])).toBe(
+      true,
+    );
     expect(licenceCheckFound([wf('.github/workflows/ci.yml')], ['fossa/license'])).toBe(true);
     expect(licenceCheckFound([wf('.github/workflows/ci.yml')], ['ci'])).toBe(false);
     expect(licenceCheckFound(null, ['ci'])).toBeNull();

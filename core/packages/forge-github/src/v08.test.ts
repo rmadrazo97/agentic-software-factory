@@ -80,7 +80,11 @@ describe('teams (organisation members read)', () => {
 
   it('without the members permission, or on any failure, it throws: never a partial roster', async () => {
     const e = await setup();
-    e.emu.addOrg('acme', { members: [11], teams: [{ slug: 'eng', memberIds: [11] }], permissions: { metadata: 'read' } });
+    e.emu.addOrg('acme', {
+      members: [11],
+      teams: [{ slug: 'eng', memberIds: [11] }],
+      permissions: { metadata: 'read' },
+    });
     expect(await codeOf(e.forge.teams('acme', ['eng']))).toBe('not-found');
     const f = await setup();
     f.emu.addOrg('acme', { members: [11, 12, 13], teams: [{ slug: 'eng', memberIds: [11] }] });
@@ -272,13 +276,23 @@ describe('the mapping, on hostile shapes', () => {
       }),
     ).toEqual([]);
     expect(() =>
-      reviewEventsOf({ reviews: [{ state: 'APPROVED', user: { id: 5, type: 'User' } }], reviewComments: [], issueComments: [] }),
+      reviewEventsOf({
+        reviews: [{ state: 'APPROVED', user: { id: 5, type: 'User' } }],
+        reviewComments: [],
+        issueComments: [],
+      }),
     ).toThrow(ForgeError);
   });
 
   it('check runs: only completed ones since the time; an off-shape run fails the read', () => {
     const since = new Date('2026-11-02T10:00:00Z');
-    const run = { id: 1, status: 'completed', conclusion: 'failure', head_sha: sha, completed_at: '2026-11-02T10:00:00Z' };
+    const run = {
+      id: 1,
+      status: 'completed',
+      conclusion: 'failure',
+      head_sha: sha,
+      completed_at: '2026-11-02T10:00:00Z',
+    };
     expect(checkEventOf(repo, 'main', run, since)?.checkRunId).toBe(1);
     expect(checkEventOf(repo, 'main', { ...run, status: 'queued', completed_at: null }, since)).toBeNull();
     expect(checkEventOf(repo, 'main', { ...run, completed_at: '2026-11-02T09:59:59Z' }, since)).toBeNull();

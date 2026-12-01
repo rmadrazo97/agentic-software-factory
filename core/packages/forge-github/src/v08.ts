@@ -82,7 +82,7 @@ function personAt(row: unknown, timeKey: string, what: string): { userId: number
   if (!r) throw malformed(what);
   if (obj(r.performed_via_github_app)) return null;
   const u = obj(r.user);
-  if (!u || u.type !== 'User') return null;
+  if (u?.type !== 'User') return null;
   const userId = posInt(u.id);
   const at = isoTime(r[timeKey]);
   if (userId === null || at === null) throw malformed(what);
