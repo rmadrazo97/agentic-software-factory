@@ -7,7 +7,7 @@
 // the CLI's own) or the real CLI bin (`cli.ts`), and through the Slack door (`slack.ts`).
 import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -19,7 +19,6 @@ import {
   type StepReport,
   type Store,
 } from '@asf/api';
-import { connect } from 'node:net';
 import { NodeProxy, type NodeProxyOptions } from '@asf/proxy/testing';
 import type { Clock, HarnessHost, Telemetry } from '@asf/seams';
 import type { FakeClaudeBehaviour, FakeClaudeScript } from '@asf/seams/fakes';

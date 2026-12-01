@@ -175,7 +175,8 @@ describe('a key-route deployment builds no seat box (inv-64, 3.5)', () => {
 /** A context the budget reads: an applied key-route map, a store with a month, a log that records. */
 function budgetContext(o: { spentMicros?: bigint; deploy?: DeployConfig; cfg?: EffectiveConfig | null } = {}) {
   const lines: { level: string; event: string; fields?: Record<string, unknown> }[] = [];
-  const at = (level: string) => (event: string, fields?: Record<string, unknown>) => lines.push({ level, event, fields });
+  const at = (level: string) => (event: string, fields?: Record<string, unknown>) =>
+    lines.push({ level, event, fields });
   const cfg =
     o.cfg === undefined
       ? ({

@@ -141,7 +141,9 @@ export interface ModelRouteWiring {
  */
 export function modelRoutesFor(deploy: DeployConfig | undefined, o: KeyRouteWiringOptions = {}): ModelRouteWiring {
   if (!deploy?.modelKey) return { routes: { seat: SEAT_ROUTE }, off: [] };
-  const routes: { -readonly [K in keyof ModelRoutes]: ModelRoutes[K] } = { 'anthropic-api': anthropicApiRoute(deploy, o) };
+  const routes: { -readonly [K in keyof ModelRoutes]: ModelRoutes[K] } = {
+    'anthropic-api': anthropicApiRoute(deploy, o),
+  };
   const off: Refusal[] = [];
   if (deploy.openrouter !== undefined) {
     const r = openRouterRoute(deploy.openrouter, o.now ?? new Date());
@@ -155,7 +157,10 @@ export function modelRoutesFor(deploy: DeployConfig | undefined, o: KeyRouteWiri
  * The model map against the route map (3.1): the route its provider and plan select, and whether
  * this deployment wires it. Null when it does; else one refusal (fixed text, rule first).
  */
-export function modelRouteProblem(models: Pick<EffectiveModels, 'provider' | 'plan'>, routes: ModelRoutes): Refusal | null {
+export function modelRouteProblem(
+  models: Pick<EffectiveModels, 'provider' | 'plan'>,
+  routes: ModelRoutes,
+): Refusal | null {
   const name: ModelRouteName | null = routeOf(models.provider, models.plan);
   if (name === null) return { rule: 'route-unknown', message: 'models.provider and models.plan name no model route.' };
   const route: ModelRoute | undefined = routes[name];

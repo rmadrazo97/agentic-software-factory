@@ -68,9 +68,9 @@ describe.skipIf(!hasDatabase)('(bn), (bq) the key and the provider limit', () =>
 
   it('(bq) count mode, provider limit above the monthly cap: no run starts; service start says so', async () => {
     w = await World.create('bq', { route: 'anthropic-api', account: { spendLimitUsd: 400 } });
-    expect(w.log.lines.some((l) => l.includes('startup.budget_preflight') && l.includes('provider-limit-mismatch'))).toBe(
-      true,
-    );
+    expect(
+      w.log.lines.some((l) => l.includes('startup.budget_preflight') && l.includes('provider-limit-mismatch')),
+    ).toBe(true);
     const { key, runId } = await w.accepted();
     const creates = w.sandbox.creates.length;
     await w.tick();

@@ -9,13 +9,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import {
-  type ExecRes,
-  type HarnessHost,
-  type LaunchPlan,
-  SandboxError,
-  sandboxHarnessHost,
-} from '@asf/seams';
+import { type ExecRes, type HarnessHost, type LaunchPlan, SandboxError, sandboxHarnessHost } from '@asf/seams';
 import { type E2eRoute, OPENROUTER_MODEL, PIN } from './repo.js';
 import type { ScriptedSandbox } from './sandbox.js';
 
@@ -67,7 +61,13 @@ export function openRouterDeploy() {
     upstream: { slug: 'anthropic', answersAs: OPENROUTER_ANSWERS_AS },
     secretRef: SECRET_REF,
     byok: { exclusive: true, includeInKeyLimit: true, includeInWorkspaceBudget: true },
-    account: { training: 'off' as const, promptLogging: 'off' as const, responseCache: 'off' as const, zdr: false, checkedOn: today() },
+    account: {
+      training: 'off' as const,
+      promptLogging: 'off' as const,
+      responseCache: 'off' as const,
+      zdr: false,
+      checkedOn: today(),
+    },
   };
 }
 

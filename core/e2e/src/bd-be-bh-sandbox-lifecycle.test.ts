@@ -9,8 +9,8 @@ import { SANDBOX_CREATE_RULES } from '@asf/seams';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { crashMidBuild, doomedService, restart } from './support/crash.js';
 import { dropTemplates, hasDatabase } from './support/db.js';
-import { startSlackDoor } from './support/slack.js';
 import { BOTH_ROUTES } from './support/repo.js';
+import { startSlackDoor } from './support/slack.js';
 import { World } from './support/world.js';
 
 describe.skipIf(!hasDatabase).each(BOTH_ROUTES)('(bd), (be), (bh) the sandbox and its proxy, route %s', (route) => {

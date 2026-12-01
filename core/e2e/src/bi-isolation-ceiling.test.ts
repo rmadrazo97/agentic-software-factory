@@ -54,7 +54,10 @@ describe.skipIf(!hasDatabase).each(BOTH_ROUTES)('(bi) the isolation ceiling, rou
     await w.close();
 
     // The run: stronger is always allowed, so the container Runner gets the microVM (`vm`).
-    w = await World.create(`bi_runs_${route.replace('-', '_')}`, { ...CONTAINER_RUNNER, sandboxCeilings: { isolation: 'container' } });
+    w = await World.create(`bi_runs_${route.replace('-', '_')}`, {
+      ...CONTAINER_RUNNER,
+      sandboxCeilings: { isolation: 'container' },
+    });
     const { key, runId } = await w.accepted();
     await w.tick();
     const waiting = await w.item(key);

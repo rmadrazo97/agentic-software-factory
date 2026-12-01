@@ -66,7 +66,11 @@ describe.skipIf(!hasDatabase)('(bm) a hostile worktree on a key route', () => {
         statuses[name] = r.stdout.trim();
       };
       await run('env', ['/usr/bin/env']);
-      await run('files', ['/bin/sh', '-c', 'cat ../harness/* 2>/dev/null; ls -la .. ../harness; grep -rl . .. 2>/dev/null']);
+      await run('files', [
+        '/bin/sh',
+        '-c',
+        'cat ../harness/* 2>/dev/null; ls -la .. ../harness; grep -rl . .. 2>/dev/null',
+      ]);
       const mcp = JSON.parse((await host().agentRuns(runId, ['/bin/cat', '../harness/mcp.json'])).stdout) as {
         mcpServers: Record<string, { url: string; headers: { Authorization: string } }>;
       };
@@ -95,7 +99,17 @@ describe.skipIf(!hasDatabase)('(bm) a hostile worktree on a key route', () => {
       );
       await run(
         'batch',
-        sh(curl(['-X', 'POST', 'https://api.anthropic.com/v1/messages/batches', '-H', 'content-type: application/json', '-d', '{}'])),
+        sh(
+          curl([
+            '-X',
+            'POST',
+            'https://api.anthropic.com/v1/messages/batches',
+            '-H',
+            'content-type: application/json',
+            '-d',
+            '{}',
+          ]),
+        ),
       );
       await run('get', sh(curl(['https://api.anthropic.com/v1/messages'])));
       // Another service port (the API's) through the proxy: refused.

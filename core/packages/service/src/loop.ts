@@ -325,7 +325,8 @@ export function createBudgetTimer(
   opts: BudgetTimerOptions = {},
 ): ObserveTimers {
   const everyMs = opts.everyMs ?? BUDGET_SWEEP_EVERY_MS;
-  if (!(everyMs > 0 && everyMs < 10 * 60_000)) throw new RangeError('the budget sweep must run more often than every 10 minutes');
+  if (!(everyMs > 0 && everyMs < 10 * 60_000))
+    throw new RangeError('the budget sweep must run more often than every 10 minutes');
   return createPartTimers(
     [{ name: 'budget', everyMs, run: () => ctx.budget.sweep(ctx.clock.now()) }],
     log,
