@@ -31,7 +31,7 @@ import { DEFAULT_TAR_LIMITS, readWorktreeTar, type TarLimits, type WorktreeEntry
 /** The store calls the publisher makes (a narrow view of `Store`, so tests can stub it). */
 export type PublisherStore = Pick<
   StoreQueries,
-  'getRun' | 'getWorkItem' | 'getBrief' | 'getStep' | 'updateRun' | 'setStepCommit' | 'appendLog' | 'getText'
+  'getRun' | 'getWorkItem' | 'getBrief' | 'getStep' | 'updateRun' | 'recordPushedCommit' | 'appendLog' | 'getText'
 >;
 
 export interface PublisherDeps {
@@ -281,8 +281,8 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           if (err instanceof ForgeError && err.code === 'refused-branch') throw new PublishError('bad-branch');
           throw err;
         }
-        await deps.store.updateRun(runId, { headSha: commit });
-        await deps.store.setStepCommit(stepId, commit);
+        // One transaction (lifecycle review L1): never the head recorded without its step's commit.
+        await deps.store.recordPushedCommit(runId, stepId, commit);
         return await openPr(ids, repo, pr(commit, changed), exp.changedPaths, extras.signal);
       } finally {
         reader.close();

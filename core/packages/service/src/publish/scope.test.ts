@@ -170,6 +170,30 @@ describe('inv-09 (extended): the spec step writes only numbered specs (route Pro
     expect(r).toMatchObject({ kind: 'refused', check: 'forbidden-path', paths: ['docs/x.md', 'specs/ASF-7/SPEC.md'] });
     await noPush(e);
   });
+
+  it('lifecycle review L3: a fix on route Program has the Program spec scope; on any other route none', () => {
+    expect(writeScopeFor('fix', 'ASF-7', 'program')).toEqual({
+      kind: 'spec',
+      globs: ['specs/ASF-7/*-*.md'],
+      linesMax: null,
+    });
+    expect(writeScopeFor('fix', 'ASF-7/../x', 'program')?.globs).toEqual([]);
+    for (const route of ['brief', 'spec', 'onboard', null] as const)
+      expect(writeScopeFor('fix', 'ASF-7', route)).toBeNull();
+  });
+
+  it('lifecycle review L3: a fix on route Program may change its numbered specs and nothing else', async () => {
+    const e = await start({ route: 'program' });
+    const ok = await e.step(put('specs/ASF-7/1-part-1.md', '# One\n\nFixed.\n'), 'fix');
+    expect(ok).toMatchObject({ kind: 'published', changedPaths: ['specs/ASF-7/1-part-1.md'] });
+    const head = e.run().headSha;
+    const r = await e.step(
+      both(put('specs/ASF-7/1-part-1.md', '# One\n\nAgain.\n'), put('src/index.ts', 'evil\n')),
+      'fix',
+    );
+    expect(r).toMatchObject({ kind: 'refused', check: 'forbidden-path', paths: ['src/index.ts'] });
+    expect(e.run().headSha).toBe(head);
+  });
 });
 
 describe('inv-26: the onboard step writes only AGENTS.md files, 400 lines in all', () => {

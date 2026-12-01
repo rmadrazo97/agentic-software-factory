@@ -255,6 +255,12 @@ export interface StoreQueries {
    */
   failOrphanStep(id: string, actor: Actor, capMs?: number): Promise<RunStep | null>;
   setStepCommit(id: string, commitSha: string): Promise<void>;
+  /**
+   * Publish's push record (v0.3 lifecycle review L1): the run's `head_sha` and the step's
+   * `commit_sha` set to `commitSha` in one transaction, so a crash never leaves the head recorded
+   * without the step that pushed it. Refuses a step that is not the run's.
+   */
+  recordPushedCommit(runId: string, stepId: string, commitSha: string): Promise<void>;
   getStep(id: string): Promise<RunStep | null>;
   listSteps(f: { runId?: string; workItemId?: string }): Promise<RunStep[]>;
   /** The one `running` step, if any (the sandbox slot allows at most one). */

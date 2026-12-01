@@ -81,8 +81,11 @@ export class StubStore implements PublisherStore {
     this.runs.set(id, next);
     return next;
   }
-  async setStepCommit(id: string, commitSha: string): Promise<void> {
-    this.stepCommits.set(id, commitSha);
+  async recordPushedCommit(runId: string, stepId: string, commitSha: string): Promise<void> {
+    const r = this.runs.get(runId);
+    if (!r || this.steps.get(stepId)?.runId !== runId) throw new Error('no step');
+    this.runs.set(runId, { ...r, headSha: commitSha });
+    this.stepCommits.set(stepId, commitSha);
   }
   async getText(id: string): Promise<string | null> {
     return this.texts.get(id) ?? null;

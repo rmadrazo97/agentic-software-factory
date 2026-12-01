@@ -213,6 +213,21 @@ export async function setStepCommit(db: Db, id: string, commitSha: string): Prom
   if (!rows[0]) throw new StoreConflictError('not-found', 'step not found');
 }
 
+/** Run head and step commit, one transaction (lifecycle review L1). */
+export async function recordPushedCommit(db: Db, runId: string, stepId: string, commitSha: string): Promise<void> {
+  if (!isUuid(runId) || !isUuid(stepId)) throw new StoreConflictError('not-found', 'step not found');
+  await db.atomic(async (t) => {
+    const steps = await t.query('UPDATE run_steps SET commit_sha = $3 WHERE id = $2 AND run_id = $1 RETURNING id', [
+      runId,
+      stepId,
+      commitSha,
+    ]);
+    if (!steps[0]) throw new StoreConflictError('not-found', 'step not found');
+    const runs = await t.query('UPDATE runs SET head_sha = $2 WHERE id = $1 RETURNING id', [runId, commitSha]);
+    if (!runs[0]) throw new StoreConflictError('not-found', 'run not found');
+  });
+}
+
 export async function getStep(db: Db, id: string): Promise<RunStep | null> {
   if (!isUuid(id)) return null;
   const rows = await db.query(`SELECT ${STEP_COLUMNS} FROM run_steps WHERE id = $1`, [id]);

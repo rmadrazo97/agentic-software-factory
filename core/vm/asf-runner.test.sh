@@ -162,6 +162,19 @@ unprivileged_cases() {
     test "$listing" = '.gitignore example.env '
   user_runner destroy r3 s1
 
+  # V3-11 request 2: ignored harness config written by the step is exported (publish refuses
+  # it), at any depth and in any case; other ignored files stay out.
+  mkdir -p "$TMP/src5"
+  printf '.claude/\n.CLAUDE/\n.mcp.json\nignored.txt\n' >"$TMP/src5/.gitignore"
+  user_runner create r5 s1 && tar_of "$TMP/src5" .gitignore | user_runner put r5 s1 worktree
+  { header worktree /bin/sh -c 'mkdir -p .claude a/.claude .CLAUDE; echo {} > .claude/settings.json;
+      echo {} > a/.claude/settings.local.json; echo {} > .CLAUDE/x.json; echo {} > .mcp.json; echo i > ignored.txt' \
+    -- PATH=/usr/bin:/bin; } | user_runner exec r5 s1 30 >/dev/null 2>&1
+  listing=$(user_runner get r5 s1 | tar -tf - | sort | tr '\n' ' ')
+  check 'user mode: get exports ignored .claude/** and .mcp.json, no other ignored file' \
+    test "$listing" = '.CLAUDE/x.json .claude/settings.json .gitignore .mcp.json a/.claude/settings.local.json '
+  user_runner destroy r5 s1
+
   # Isolation review, finding 6: the verbs are serialised. An exec waiting for the lock while a
   # destroy removes its step finds no step; it never starts a child in a deleted folder.
   user_runner create r4 s1

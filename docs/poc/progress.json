@@ -1,6 +1,6 @@
 {
   "updated": "2026-12-01",
-  "current_rung": "v0.3",
+  "current_rung": "v0.4",
   "rungs": [
     {
       "id": "v0.1",
@@ -17,12 +17,13 @@
     {
       "id": "v0.3",
       "name": "Full line",
-      "status": "building"
+      "status": "done",
+      "note": "Built and tested (2668 tests); owner manual run and spike S3 pending"
     },
     {
       "id": "v0.4",
       "name": "Observation",
-      "status": "planned"
+      "status": "building"
     },
     {
       "id": "v0.5",
@@ -178,7 +179,7 @@
       "id": "R3",
       "name": "Code review and fixes",
       "wave": "D",
-      "status": "in-progress"
+      "status": "done"
     },
     {
       "id": "M3",
@@ -431,6 +432,143 @@
       },
       {
         "id": "M2",
+        "name": "Owner's manual run",
+        "wave": "E",
+        "status": "owner"
+      }
+    ],
+    "v0.3": [
+      {
+        "id": "S3",
+        "name": "Spike S3 (owner, by hand)",
+        "wave": "S3",
+        "status": "owner"
+      },
+      {
+        "id": "V3-0",
+        "name": "Contracts",
+        "wave": "A",
+        "status": "done"
+      },
+      {
+        "id": "V3-1",
+        "name": "Store",
+        "wave": "B",
+        "status": "done",
+        "tests": 166
+      },
+      {
+        "id": "V3-2",
+        "name": "Spec and packs",
+        "wave": "B",
+        "status": "done",
+        "tests": 377
+      },
+      {
+        "id": "V3-3",
+        "name": "Harness",
+        "wave": "B",
+        "status": "done",
+        "tests": 149
+      },
+      {
+        "id": "V3-4",
+        "name": "Core pack",
+        "wave": "B",
+        "status": "done",
+        "tests": 88
+      },
+      {
+        "id": "V3-5",
+        "name": "MCP door with OAuth",
+        "wave": "B",
+        "status": "done",
+        "tests": 67
+      },
+      {
+        "id": "V3-6",
+        "name": "CLI",
+        "wave": "B",
+        "status": "done",
+        "tests": 115
+      },
+      {
+        "id": "V3-7",
+        "name": "Launcher",
+        "wave": "B",
+        "status": "done",
+        "tests": 95
+      },
+      {
+        "id": "V3-8",
+        "name": "Slack",
+        "wave": "B",
+        "status": "done",
+        "tests": 151
+      },
+      {
+        "id": "V3-9",
+        "name": "Intake",
+        "wave": "B",
+        "status": "done",
+        "tests": 94
+      },
+      {
+        "id": "V3-10",
+        "name": "Runs",
+        "wave": "B",
+        "status": "done",
+        "tests": 79
+      },
+      {
+        "id": "V3-11",
+        "name": "Publish",
+        "wave": "B",
+        "status": "done",
+        "tests": 224
+      },
+      {
+        "id": "V3-12",
+        "name": "Review",
+        "wave": "B",
+        "status": "done",
+        "tests": 156
+      },
+      {
+        "id": "V3-13",
+        "name": "Recovery and packs",
+        "wave": "B",
+        "status": "done",
+        "tests": 71
+      },
+      {
+        "id": "V3-14",
+        "name": "Onboard and program",
+        "wave": "B",
+        "status": "done",
+        "tests": 32
+      },
+      {
+        "id": "V3-15",
+        "name": "Wiring and e2e",
+        "wave": "C",
+        "status": "done",
+        "tests": 46
+      },
+      {
+        "id": "V3-16",
+        "name": "Setup",
+        "wave": "C",
+        "status": "done"
+      },
+      {
+        "id": "R3",
+        "name": "Code review and fixes",
+        "wave": "D",
+        "status": "done"
+      },
+      {
+        "id": "M3",
         "name": "Owner's manual run",
         "wave": "E",
         "status": "owner"

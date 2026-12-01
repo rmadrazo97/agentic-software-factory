@@ -158,7 +158,13 @@ async function programRun(db: TestDb, forge: FakeForge, repo: Repo): Promise<{ r
       branch,
     },
   });
-  await forge.pushAs(repo, branch, { authorId: forge.appId, files: { [`specs/${created.key}/1-part.md`]: '# 1\n' } });
+  const files = Object.fromEntries(
+    [1, 2, 3].map((n) => [
+      `specs/${created.key}/${n}-part.md`,
+      `# Part ${n}\n\n## Goal\n\nDo part ${n}.\n\n## Acceptance criteria\n\n- part ${n} done\n`,
+    ]),
+  );
+  await forge.pushAs(repo, branch, { authorId: forge.appId, files });
   const pr = await forge.openPrAs(repo, { branch, title: 'specs', authorId: forge.appId });
   forge.setBranchRules(repo, 'main', { requiresPR: false, approvals: 0, codeOwnerReview: false, appCanBypass: false });
   await forge.merge(repo, pr.number, pr.headSha, 'merge');

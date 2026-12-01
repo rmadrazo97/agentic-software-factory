@@ -49,6 +49,7 @@ export function bindQueries(db: Db): StoreQueries {
     failOrphanStep: (id, actor, capMs) => steps.failOrphanStep(db, id, actor, capMs),
     touchStep: (id) => steps.touchStep(db, id),
     setStepCommit: (id, sha) => steps.setStepCommit(db, id, sha),
+    recordPushedCommit: (runId, stepId, sha) => steps.recordPushedCommit(db, runId, stepId, sha),
     getStep: (id) => steps.getStep(db, id),
     listSteps: (f) => steps.listSteps(db, f),
     getRunningStep: () => steps.getRunningStep(db),

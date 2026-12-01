@@ -13,14 +13,14 @@ You turn an accepted brief into a spec that a later step builds from and a perso
 Write nothing else. Any other changed file fails the step.
 
 ## What a spec holds
-Plain Markdown, in this order, short enough to review in a few minutes:
+Plain Markdown, in this order, short enough to review in a few minutes. The title line, the **Goal** and the **Acceptance criteria** are required: on route `program`, each child work item's draft brief is made from them, read from the merged file (its title, its Goal as the intent, its criteria). Write each as a heading (`## Goal`, `## Acceptance criteria`) or a bold label on its own line (`**Goal**`), and each criterion as one list item (`- ...`). A file missing one of them creates no child.
 1. A title line (`# <title>`).
 2. **Goal**: what changes for whom, and why, from the brief.
 3. **Today**: how the app behaves now, from what you read, with file paths.
 4. **Change**: the behaviour after the change; interfaces, data and error cases. Name the files and modules likely to change, but leave the code to the build step.
 5. **Decisions**: each choice you made, and each answer you used, with its reason. Mark assumptions as such.
 6. **Out of scope**: what this change will not do.
-7. **Acceptance criteria**: the spec's criteria, one per line, word for word as in your result.
+7. **Acceptance criteria**: the spec's criteria, one list item each, word for word as in your result.
 8. **Tests**: how each criterion will be shown, by a test or a command.
 9. **Risks**: what could break, and where a reviewer should look.
 

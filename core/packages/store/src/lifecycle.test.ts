@@ -1,5 +1,6 @@
 // Items, briefs, runs and steps through the port: each state move and its log row commit
 // together, and a refused move changes nothing (plan §8, §12; runtime 8).
+import { randomUUID } from 'node:crypto';
 import { briefSha256, type DraftBrief, type RunLogEntry, type Store, StoreConflictError } from '@asf/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -136,6 +137,18 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
     expect(await s.findRunningStepByTokenHash(hash)).toBeNull();
     await s.setStepCommit(build.id, 'b'.repeat(40));
     expect((await s.getStep(build.id))?.commitSha).toBe('b'.repeat(40));
+
+    // Lifecycle review L1: publish records the head and the step's commit in one transaction; a
+    // step of another run, or a refused head, writes neither.
+    const before = (await s.getRun(run.id))?.headSha ?? null;
+    expect((await conflict(s.recordPushedCommit(run.id, randomUUID(), 'c'.repeat(40)))).code).toBe('not-found');
+    expect((await s.getRun(run.id))?.headSha ?? null).toBe(before);
+    await expect(s.recordPushedCommit(run.id, build.id, 'not-a-sha')).rejects.toThrow();
+    expect((await s.getStep(build.id))?.commitSha).toBe('b'.repeat(40));
+    expect((await s.getRun(run.id))?.headSha ?? null).toBe(before);
+    await s.recordPushedCommit(run.id, build.id, 'c'.repeat(40));
+    expect((await s.getStep(build.id))?.commitSha).toBe('c'.repeat(40));
+    expect((await s.getRun(run.id))?.headSha).toBe('c'.repeat(40));
 
     // The step's end added its wall time and turns to the run, in the same transaction.
     expect(await s.getRun(run.id)).toMatchObject({ turns: 7, wallMs: 1200 });

@@ -28,14 +28,18 @@ export interface WriteScope {
  * The write scope of a step, or null when its kind has none (build, fix: the forbidden paths
  * bound them). A `spec` step's scope is narrowed to the run's own spec folder, and by route to
  * the files §3.1 and §3.2 name: `specs/<key>/SPEC.md` (Spec), `specs/<key>/<n>-<slug>.md`
- * (Program). An unexpected key gives an empty scope: every change is refused.
+ * (Program). A `fix` on route Program gets the Program spec scope too (lifecycle review L3,
+ * behind `review/fix.ts`'s pre-check): its pull request holds specs only, so a fix can never put
+ * code into it. An unexpected key gives an empty scope: every change is refused.
  */
 export function writeScopeFor(kind: StepKind, key: string, route: ItemRoute | null): WriteScope | null {
-  if (kind === 'spec') {
-    if (!WorkItemKeySchema.safeParse(key).success) return { kind, globs: [], linesMax: null };
+  if (kind === 'spec' || (kind === 'fix' && route === 'program')) {
+    // The contract's `spec` scope (`specs/**`) bounds both kinds; `fix` has none of its own.
+    const scopeKind: StepKind = 'spec';
+    if (!WorkItemKeySchema.safeParse(key).success) return { kind: scopeKind, globs: [], linesMax: null };
     const globs =
       route === 'spec' ? [specPath(key)] : route === 'program' ? [`${specDir(key)}/*-*.md`] : [`${specDir(key)}/*.md`];
-    return { kind, globs, linesMax: null };
+    return { kind: scopeKind, globs, linesMax: null };
   }
   if (kind === 'onboard') return { kind, globs: ['AGENTS.md', '**/AGENTS.md'], linesMax: STEP_LIMITS.agentsMdLinesMax };
   return null;

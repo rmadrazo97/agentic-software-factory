@@ -97,7 +97,7 @@ describe.skipIf(!hasDatabase)('(i, j) fix steps', () => {
     expect(merged.item.state).toBe('merged');
     expect(merged.run).toMatchObject({ state: 'done', fixSteps: 1 });
     const fixes = (await w.events()).filter((e) => e.event === 'fix.started').map((e) => e.data);
-    expect(fixes).toEqual([{ cause: 'review', fixSteps: 1 }]);
+    expect(fixes).toEqual([{ cause: 'review', fixSteps: 1, reviewId: expect.any(Number) }]);
     // The review text with its token never reaches the forge or the log.
     const pr = await w.pr(key);
     const published = JSON.stringify([w.forge.prText(w.repo, pr.number), w.forge.comments(w.repo, pr.number)]);
