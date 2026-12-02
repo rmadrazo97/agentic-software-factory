@@ -1,0 +1,35 @@
+{
+  "name": "@asf/multi-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "v1.x MAP: app roots, readers mounts, write scope, per-app tiers and cross-app items (expand, migrate, contract) as pure functions over a proposed contract",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/multi-app"
+  },
+  "dependencies": {
+    "@asf/api": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
