@@ -1,0 +1,387 @@
+// The page's routes (plan-v1.x ACC; security 5, decision 24). The link holds the item key only.
+//
+//   GET  /accept/<key>  signed out: a sign-in button, no brief text. Signed in as the owner: the
+//                       whole brief, its criteria and credential names, and the accept form.
+//   POST /sign-in       starts the forge web flow (state + PKCE, bound to this browser).
+//   GET  /callback      ends it: one code exchange, one `GET /user`, owner check, a session.
+//   POST /accept/<key>  completes accept: the service's own `accept` action with the session's token.
+//   POST /sign-out
+//
+// Every request: loopback peer, Host equal to the configured origin's host (DNS rebinding), no
+// caching, no framing, no script. Every POST: Origin equal to the configured origin (and
+// `Sec-Fetch-Site: same-origin` when the browser sends it), a form body under a small cap, every
+// field exactly once. A GET changes no item: a chat unfurler that fetches the link sees the
+// sign-in button and starts nothing (ACC-3). The OAuth callback is a GET by the protocol; it only
+// consumes a sign-in this browser started.
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { ApiError, WorkItemKeySchema } from '@asf/api';
+import { type AcceptBriefView, AcceptBriefViewSchema } from './backend.js';
+import type { AcceptScreenOptions } from './config.js';
+import { GitHubWebFlow, IdentityRefused, pkceChallenge } from './idp.js';
+import { briefPage, csp, messagePage, type Rendered, signInPage } from './page.js';
+import { newSecret, type Session, SessionStore, sameSecret } from './session.js';
+
+export interface AcceptScreen {
+  handle(req: IncomingMessage, res: ServerResponse): void;
+  /** Counts of live sign-ins, sessions and nonces (no secrets). */
+  sizes(): { logins: number; sessions: number; nonces: number };
+}
+
+const LOOPBACK_PEERS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+const MAX_URL = 2048;
+const FORM_TYPE = 'application/x-www-form-urlencoded';
+
+class Reply {
+  constructor(
+    readonly status: number,
+    readonly page: Rendered | null,
+    readonly headers: Record<string, string | string[]> = {},
+  ) {}
+}
+
+/** The link a door hands over (ACC-3): the origin and the item key, nothing else. */
+export function acceptLink(origin: string, key: string): string {
+  if (!WorkItemKeySchema.safeParse(key).success) throw new Error('not a work item key');
+  return `${new URL(origin).origin}/accept/${key}`;
+}
+
+export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
+  const store = new SessionStore(o.limits, o.now);
+  const flow = new GitHubWebFlow({
+    webBaseUrl: o.idp.webBaseUrl,
+    apiBaseUrl: o.idp.apiBaseUrl,
+    identity: o.identity,
+    factoryClientId: o.factoryClientId,
+    fetch: o.fetch,
+    now: o.now,
+  });
+  const originUrl = new URL(o.origin);
+  const expectedHost = originUrl.host.toLowerCase();
+  const secure = originUrl.protocol === 'https:';
+  const idpOrigin = new URL(o.idp.webBaseUrl).origin;
+  const redirectUri = `${o.origin}/callback`;
+  const COOKIE = secure
+    ? { session: '__Host-asf-accept', login: '__Host-asf-login' }
+    : { session: 'asf-accept', login: 'asf-login' };
+  const attrs = `Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
+  const setCookie = (name: string, value: string, maxAgeS: number) => `${name}=${value}; ${attrs}; Max-Age=${maxAgeS}`;
+  const clearCookie = (name: string) => `${name}=; ${attrs}; Max-Age=0`;
+
+  const refuse = (status: number, rule: string, title: string, message: string, key: string | null = null): Reply => {
+    o.log('accept.page.refused', { rule, status });
+    return new Reply(
+      status,
+      messagePage(title, message, key ? { href: `/accept/${key}`, text: 'View the brief again' } : null),
+    );
+  };
+
+  // ---- request plumbing ----
+
+  function cookies(req: IncomingMessage): Map<string, string | null> {
+    const out = new Map<string, string | null>();
+    const raw = req.headers.cookie;
+    if (typeof raw !== 'string') return out;
+    for (const part of raw.split(';')) {
+      const i = part.indexOf('=');
+      if (i <= 0) continue;
+      const name = part.slice(0, i).trim();
+      const value = part.slice(i + 1).trim();
+      // A name sent twice (cookie tossing) counts as absent: fail closed.
+      out.set(name, out.has(name) ? null : value);
+    }
+    return out;
+  }
+
+  function postProblem(req: IncomingMessage): string | null {
+    if (req.headers.origin !== o.origin) return 'origin';
+    const site = req.headers['sec-fetch-site'];
+    if (site !== undefined && site !== 'same-origin') return 'fetch-site';
+    const type = (req.headers['content-type'] ?? '').split(';')[0]?.trim().toLowerCase();
+    if (type !== FORM_TYPE) return 'content-type';
+    return null;
+  }
+
+  async function readForm(req: IncomingMessage, allowed: readonly string[]): Promise<Map<string, string> | Reply> {
+    const max = o.limits.maxBodyBytes;
+    const declared = Number(req.headers['content-length'] ?? '0');
+    if (Number.isFinite(declared) && declared > max)
+      return refuse(413, 'body-too-large', 'Refused', 'The form is too large.');
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const c of req) {
+      const b = c as Buffer;
+      size += b.length;
+      // Past the cap the body is drained, not kept; far past it the connection goes.
+      if (size > 16 * max) return refuse(413, 'body-too-large', 'Refused', 'The form is too large.');
+      if (size <= max) chunks.push(b);
+    }
+    if (size > max) return refuse(413, 'body-too-large', 'Refused', 'The form is too large.');
+    const params = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+    const out = new Map<string, string>();
+    for (const [k, v] of params) {
+      if (!allowed.includes(k) || out.has(k)) return refuse(400, 'bad-form', 'Refused', 'The form is not valid.');
+      out.set(k, v);
+    }
+    return out;
+  }
+
+  function sessionOf(req: IncomingMessage): Session | null {
+    return store.get(cookies(req).get(COOKIE.session) ?? null);
+  }
+
+  function isOwner(u: { id: number; login: string }): boolean {
+    return u.id === o.owner.id && u.login.toLowerCase() === o.owner.login.toLowerCase();
+  }
+
+  async function readView(key: string): Promise<AcceptBriefView | null | 'unavailable'> {
+    let raw: unknown;
+    try {
+      raw = await o.backend.brief(key);
+    } catch {
+      return 'unavailable';
+    }
+    if (raw === null) return null;
+    // Fixed fields, capped lengths: anything else is not shown (fail closed).
+    const parsed = AcceptBriefViewSchema.safeParse(raw);
+    if (!parsed.success || parsed.data.key !== key) return 'unavailable';
+    return parsed.data;
+  }
+
+  /** Why a brief cannot be accepted now; null when it can. */
+  function notAcceptable(v: AcceptBriefView): string | null {
+    const b = v.brief;
+    if (!b) return 'This item has no brief yet.';
+    if (b.status !== 'draft') return `This brief is ${b.status}; there is nothing to accept.`;
+    if (!b.acceptable) return 'This route cannot be accepted yet.';
+    if (Date.parse(b.expiresAt) <= o.now()) return 'This draft brief has expired.';
+    return null;
+  }
+
+  // ---- routes ----
+
+  async function getBrief(req: IncomingMessage, key: string): Promise<Reply> {
+    const s = sessionOf(req);
+    if (!s) return new Reply(200, signInPage(key, idpOrigin));
+    const view = await readView(key);
+    if (view === 'unavailable')
+      return refuse(502, 'backend', 'Not available', 'The factory could not show this brief.');
+    if (view === null) return refuse(404, 'not-found', 'Not found', 'There is no such item.');
+    const why = notAcceptable(view);
+    const b = view.brief;
+    const nonce = why === null && b ? store.issueNonce(s, { key, version: b.version, sha256: b.sha256 }) : null;
+    return new Reply(200, briefPage({ view, login: s.user.login, csrf: s.csrf, nonce, why }));
+  }
+
+  async function postSignIn(req: IncomingMessage): Promise<Reply> {
+    const form = await readForm(req, ['key']);
+    if (form instanceof Reply) return form;
+    const key = form.get('key') ?? null;
+    if (key !== null && !WorkItemKeySchema.safeParse(key).success) {
+      return refuse(400, 'bad-form', 'Refused', 'The form is not valid.');
+    }
+    const verifier = newSecret();
+    const { state, browser } = store.startLogin(key ?? '', verifier);
+    const location = flow.authorizeUrl({
+      redirectUri,
+      state,
+      codeChallenge: pkceChallenge(verifier),
+      login: o.owner.login,
+    });
+    o.log('accept.page.sign-in.started');
+    return new Reply(303, null, {
+      location,
+      'set-cookie': setCookie(COOKIE.login, browser, Math.floor(o.limits.loginMs / 1000)),
+    });
+  }
+
+  async function getCallback(req: IncomingMessage, url: URL): Promise<Reply> {
+    const clear = { 'set-cookie': clearCookie(COOKIE.login) };
+    const one = (n: string) => (url.searchParams.getAll(n).length === 1 ? url.searchParams.get(n) : null);
+    const state = one('state');
+    const code = one('code');
+    const pending = state === null ? null : store.takeLogin(state, cookies(req).get(COOKIE.login) ?? null);
+    if (!pending) {
+      const r = refuse(
+        400,
+        'bad-state',
+        'Sign-in not valid',
+        'This sign-in was not started in this browser, or it expired. Start again from the link.',
+      );
+      return new Reply(r.status, r.page, clear);
+    }
+    const back = pending.key || null;
+    if (code === null) {
+      const r = refuse(400, 'no-code', 'Sign-in cancelled', 'GitHub did not complete the sign-in.', back);
+      return new Reply(r.status, r.page, clear);
+    }
+    let user: { id: number; login: string };
+    let token: string;
+    let expiresAt: number | null;
+    try {
+      ({ token, expiresAt } = await flow.exchange({ code, redirectUri, codeVerifier: pending.verifier }));
+      user = await flow.identify(token);
+    } catch (e) {
+      const why = e instanceof IdentityRefused ? e.code : 'idp-error';
+      const r = refuse(
+        403,
+        `sign-in-${why}`,
+        'Sign-in refused',
+        'GitHub did not confirm an identity this page accepts.',
+        back,
+      );
+      return new Reply(r.status, r.page, clear);
+    }
+    if (!isOwner(user)) {
+      // A real identity, but not one who may accept (ACC-1): no session, nothing shown.
+      const r = refuse(403, 'not-owner', 'Not allowed', 'Only the factory owner can see and accept briefs here.');
+      return new Reply(r.status, r.page, clear);
+    }
+    const sid = store.open(user, token, expiresAt);
+    o.log('accept.page.sign-in.ok', { userId: user.id });
+    return new Reply(303, null, {
+      location: back ? `/accept/${back}` : '/',
+      'set-cookie': [clearCookie(COOKIE.login), setCookie(COOKIE.session, sid, Math.floor(o.limits.sessionMs / 1000))],
+    });
+  }
+
+  async function postAccept(req: IncomingMessage, key: string): Promise<Reply> {
+    const form = await readForm(req, ['csrf', 'nonce', 'version', 'sha256', 'confirmKey']);
+    if (form instanceof Reply) return form;
+    const s = sessionOf(req);
+    if (!s) {
+      o.log('accept.page.refused', { rule: 'no-session', status: 401 });
+      return new Reply(401, signInPage(key, idpOrigin, 'Your session ended. Sign in again, then accept.'));
+    }
+    const csrf = form.get('csrf');
+    if (csrf === undefined || !sameSecret(csrf, s.csrf)) {
+      return refuse(403, 'csrf', 'Refused', 'This form did not come from this page.', key);
+    }
+    // Single use: the nonce is consumed here, before any other check.
+    const snap = store.takeNonce(s, form.get('nonce') ?? '', key);
+    if (typeof snap === 'string') {
+      return refuse(
+        409,
+        `nonce-${snap}`,
+        'Form used or expired',
+        'This accept form was already used or has expired.',
+        key,
+      );
+    }
+    if (form.get('version') !== String(snap.version) || form.get('sha256') !== snap.sha256) {
+      return refuse(409, 'snapshot-mismatch', 'Refused', 'The form does not match the brief that was shown.', key);
+    }
+    const confirmKey = (form.get('confirmKey') ?? '').trim();
+    if (confirmKey !== key) {
+      return refuse(422, 'key-mismatch', 'Not accepted', 'The typed key is not the key of this item.', key);
+    }
+    // ACC-2: the brief must still be the snapshot shown; the service checks again on its side.
+    const view = await readView(key);
+    if (view === 'unavailable')
+      return refuse(502, 'backend', 'Not available', 'The factory could not be reached.', key);
+    const b = view?.brief ?? null;
+    if (!view || !b || b.version !== snap.version || b.sha256 !== snap.sha256 || notAcceptable(view) !== null) {
+      return refuse(409, 'brief-changed', 'Brief changed', 'The brief changed since it was shown. Read it again.', key);
+    }
+    try {
+      const out = await o.backend.accept({
+        key,
+        confirmKey,
+        version: snap.version,
+        sha256: snap.sha256,
+        userToken: s.token,
+      });
+      o.log('accept.page.accepted', { userId: s.user.id });
+      return new Reply(200, messagePage('Accepted', `${out.key} is accepted. Run ${out.runId} is ${out.state}.`));
+    } catch (e) {
+      if (e instanceof ApiError) {
+        return refuse(
+          e.status >= 400 && e.status < 600 ? e.status : 502,
+          e.rule ?? e.code,
+          'Not accepted',
+          `The factory refused (${e.rule ?? e.code}): ${e.message}`,
+          key,
+        );
+      }
+      return refuse(502, 'backend', 'Not available', 'The factory could not be reached.', key);
+    }
+  }
+
+  async function postSignOut(req: IncomingMessage): Promise<Reply> {
+    const form = await readForm(req, ['csrf']);
+    if (form instanceof Reply) return form;
+    const c = cookies(req).get(COOKIE.session) ?? null;
+    const s = store.get(c);
+    const csrf = form.get('csrf');
+    if (s && (csrf === undefined || !sameSecret(csrf, s.csrf))) {
+      return refuse(403, 'csrf', 'Refused', 'This form did not come from this page.');
+    }
+    store.close(c);
+    return new Reply(303, null, { location: '/', 'set-cookie': clearCookie(COOKIE.session) });
+  }
+
+  async function route(req: IncomingMessage): Promise<Reply> {
+    const peer = req.socket.remoteAddress ?? '';
+    if (!LOOPBACK_PEERS.has(peer)) return refuse(403, 'peer', 'Refused', 'Not a loopback connection.');
+    // DNS rebinding: a page on another name that resolves here has another Host.
+    const host = req.headers.host;
+    if (typeof host !== 'string' || host.toLowerCase() !== expectedHost) {
+      return refuse(421, 'host', 'Wrong host', 'This page answers only on its configured address.');
+    }
+    const rawUrl = req.url ?? '/';
+    if (rawUrl.length > MAX_URL || !rawUrl.startsWith('/'))
+      return refuse(414, 'url', 'Refused', 'The address is not valid.');
+    const url = new URL(rawUrl, o.origin);
+    const path = url.pathname;
+    const method = req.method ?? 'GET';
+    const m = /^\/accept\/([^/]+)$/.exec(path);
+    const key = m?.[1] && WorkItemKeySchema.safeParse(m[1]).success ? m[1] : null;
+    const known = path === '/' || path === '/callback' || path === '/sign-in' || path === '/sign-out' || key !== null;
+    if (!known) return refuse(404, 'not-found', 'Not found', 'There is nothing here.');
+
+    if (method === 'GET') {
+      if (path === '/')
+        return new Reply(200, messagePage('Accept a brief', 'Open the link from your hand-over message.'));
+      if (path === '/callback') return getCallback(req, url);
+      if (key !== null) return getBrief(req, key);
+    } else if (method === 'POST') {
+      if (url.search !== '') return refuse(400, 'query', 'Refused', 'The address is not valid.');
+      const problem = postProblem(req);
+      if (problem) return refuse(403, problem, 'Refused', 'This form did not come from this page.');
+      if (path === '/sign-in') return postSignIn(req);
+      if (path === '/sign-out') return postSignOut(req);
+      if (key !== null) return postAccept(req, key);
+    }
+    return new Reply(405, messagePage('Not allowed', 'That method is not allowed here.'));
+  }
+
+  function send(res: ServerResponse, r: Reply): void {
+    res.statusCode = r.status;
+    res.setHeader('cache-control', 'no-store, max-age=0');
+    res.setHeader('pragma', 'no-cache');
+    res.setHeader('expires', '0');
+    res.setHeader('x-content-type-options', 'nosniff');
+    res.setHeader('x-frame-options', 'DENY');
+    res.setHeader('referrer-policy', 'same-origin');
+    res.setHeader('cross-origin-opener-policy', 'same-origin');
+    res.setHeader('cross-origin-resource-policy', 'same-origin');
+    res.setHeader('content-security-policy', r.page?.csp ?? csp(null));
+    for (const [k, v] of Object.entries(r.headers)) res.setHeader(k, v);
+    if (r.status === 405) res.setHeader('allow', 'GET, POST');
+    if (r.page) {
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      res.end(r.page.html);
+    } else {
+      res.end();
+    }
+  }
+
+  return {
+    handle(req, res) {
+      route(req)
+        .catch(() => refuse(500, 'internal', 'Error', 'Something went wrong. Nothing was accepted.'))
+        .then((r) => send(res, r))
+        .catch(() => res.destroy());
+    },
+    sizes: () => store.sizes(),
+  };
+}
