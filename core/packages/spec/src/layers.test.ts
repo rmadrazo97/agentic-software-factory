@@ -551,6 +551,31 @@ describe('v1.x MAP wired (wave 2): roots and readers are enforced; environment s
     expect(report.config).toBeNull();
   });
 
+  // Fix round `fix-map-cur` (security review w23 finding 1): policy paths are app-relative once an
+  // app has a root, so a path written repo-relative (starting with the root) would silently stop
+  // matching. Validate refuses it at its line, naming the fix; an app-relative path applies.
+  it('an area or auto-merge path that starts with its app root is refused; app-relative applies', () => {
+    const rooted = (paths: [string, ...string[]], auto: string[]) =>
+      run(
+        v01Files((d) => {
+          d.factory.spec.apps = { 'my-app': { repo: '.', path: 'apps/web' } };
+          d.policy.spec.areas = [{ paths, maxTier: 'full-review' }];
+          d.policy.spec.mergeTiers = {
+            ...d.policy.spec.mergeTiers,
+            autoMerge: { paths: auto, maxLines: 10, require: [] },
+          } as never;
+        }),
+      );
+    const bad = rooted(['apps/web/payments/**'], ['./apps/web/docs/**']);
+    expect(bad.problems.filter((p) => p.rule === 'guardrail.policy-path-app-root')).toHaveLength(2);
+    expect(bad.problems.find((p) => p.rule === 'guardrail.policy-path-app-root')?.message).toContain(
+      'policy paths are relative to the app root',
+    );
+    expect(bad.config).toBeNull();
+    const good = rooted(['payments/**'], ['docs/**']);
+    expect(good.problems.map((p) => p.rule)).not.toContain('guardrail.policy-path-app-root');
+  });
+
   it('the same repo and root twice is a duplicate (a trailing / does not hide it)', () => {
     const report = run(
       v01Files((d) => {

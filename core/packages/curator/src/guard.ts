@@ -16,7 +16,7 @@ import { type ParsedDoc, parseDoc } from './doc.js';
 import { type ApplyError, applyEdits, changedLineCount, type FileChange, type LineEdit } from './edits.js';
 import { type CuratorPlan, type CuratorProposal, type ProposalKind, proposalId, withinBounds } from './plan.js';
 import type { Finding, RepoSnapshot } from './scan.js';
-import { FIXED_CONTEXT_FILES, type TargetRefusal, targetRefusal } from './targets.js';
+import { isFixedContextFile, type TargetRefusal, targetRefusal } from './targets.js';
 
 export type GuardRefusal =
   | { code: 'not-proposing'; decision: CuratorPlan['decision'] }
@@ -187,7 +187,7 @@ export function checkCandidate(
   let change: FileChange;
 
   if (c.change.type === 'delete') {
-    if ((FIXED_CONTEXT_FILES as readonly string[]).includes(c.path)) refusals.push({ code: 'fixed-file' });
+    if (isFixedContextFile(c.path, snapshot.appRoots)) refusals.push({ code: 'fixed-file' });
     if (!g.deletable) refusals.push({ code: 'delete-not-flagged' });
     kinds.add('remove-file');
     change = { type: 'delete' };
@@ -249,7 +249,7 @@ export function checkCandidate(
     ok: true,
     masked,
     proposal: {
-      id: proposalId(snapshot.repo, plan.commit, c.path, kindList),
+      id: proposalId(snapshot.repo, c.path, kindList, file.content, change),
       repo: snapshot.repo,
       baseCommit: plan.commit,
       path: c.path,

@@ -19,6 +19,7 @@ import { formatLock, loadWithPack, spec, validateFactory } from '@asf/spec';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type ApplyPackSource, createAppliedConfig, type PackPolicyLoads } from './apply.js';
 import { PackRefused, type ServiceLogger } from './context.js';
+import { mapLoaded } from './mounts.js';
 
 const FIXTURE = fileURLToPath(new URL('../../spec/src/testing/fixtures/v0.1/.factory/', import.meta.url));
 const read = (p: string) => readFileSync(join(FIXTURE, p), 'utf8');
@@ -230,6 +231,9 @@ describe('v1.x MAP (inv-X-4): app roots and readers on and wrong refuse the vers
   it('valid roots apply; nine reader repos for one app (over the mount cap) refuse, MAP named', async () => {
     const applied = make();
     await applied.refresh();
+    // inv-X-2 (fix round, security w23 finding 6): a version with no MAP field never loads
+    // `@asf/multi-app`; apply loads it (dynamic import) for the first version that sets one.
+    expect(mapLoaded()).toBe(false);
     const roots = (extra: string, policyExtra: string) => ({
       '.factory/factory.yaml': (GOOD_FILES['.factory/factory.yaml'] ?? '').replace(
         '    my-app: { repo: . }',
@@ -243,6 +247,7 @@ describe('v1.x MAP (inv-X-4): app roots and readers on and wrong refuse the vers
     const ok = await push(roots('', ''));
     expect(await applied.refresh()).toMatchObject({ applied: true, commit: ok });
     expect(applied.current()?.apps.admin?.path).toBe('apps/admin');
+    expect(mapLoaded()).toBe(true);
 
     const libs = Array.from({ length: 9 }, (_, n) => `lib${n}`);
     await push(

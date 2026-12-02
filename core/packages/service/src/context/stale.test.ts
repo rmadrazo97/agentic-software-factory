@@ -86,4 +86,26 @@ describe('curator: context at a commit', () => {
     );
     expect(printed).toEqual({ 'AGENTS.md': 0, 'context/data/orders.md': 2, 'services/legacy/AGENTS.md': 2 });
   });
+
+  // Fix round (security review w23, info): a tracked name is read as a literal path. A folder
+  // named `:(glob)**` would otherwise make its AGENTS.md match every AGENTS.md (the root one
+  // changed at the head), and the count would read 0.
+  it('pathspec magic in a file name does not widen the count (service and script)', async () => {
+    const gitDir = await mkdtemp(join(tmpdir(), 'asf-cur-'));
+    dirs.push(gitDir);
+    await git(['init', '-q', '--bare', gitDir]);
+    const magic = ':(glob)**/AGENTS.md';
+    const c1 = await commitFiles(gitDir, {
+      parent: null,
+      files: { 'AGENTS.md': '# Agents\n', [magic]: '# Odd\n' },
+      message: 'one',
+    });
+    const c2 = await commitFiles(gitDir, { parent: c1, files: { 'AGENTS.md': '# Agents 2\n' }, message: 'two' });
+    expect(await commitsBehindOf(gitDir, c2, magic)).toBe(1);
+    expect((await readRepoContext(gitDir, c2)).commitsBehind).toEqual({ [magic]: 1 });
+    const { stdout } = await run('bash', [SCRIPT, c2], {
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', GIT_DIR: gitDir, GIT_CONFIG_NOSYSTEM: '1', HOME: tmpdir() },
+    });
+    expect(stdout.trim().split('\n').sort()).toEqual(['0\tAGENTS.md', `1\t${magic}`]);
+  });
 });

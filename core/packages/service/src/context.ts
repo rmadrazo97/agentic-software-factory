@@ -557,6 +557,12 @@ export interface Publisher {
      * or MAP off: every path (as before).
      */
     apps?: readonly string[];
+    /**
+     * v1.x fix round (correctness review w23 finding 6): false for a read no publish follows (a
+     * reader mount, a write-scope or evidence read): the deny list and app view saved for
+     * `repo@commit` (invariant 10) stay the worktree checkout's. Absent: remembered, as before.
+     */
+    remember?: boolean;
   }): Promise<Readable>;
   publishStep(runId: string, stepId: string, worktree: Readable, extras?: PublishExtras): Promise<PublishResult>;
 }

@@ -2,7 +2,7 @@
 // paths (`areas[].paths`, `mergeTiers.autoMerge.paths`) are relative to that root (§6). Several
 // apps may share one repo; a repo path belongs to the app with the deepest root holding it.
 // Absent `path` is the repo root, which is exactly what every rung before MAP does.
-import { forbiddenClass, pathSegments, type Repo } from '@asf/api';
+import { pathSegments, type Repo } from '@asf/api';
 import type { EffectiveAppV1x, MapConfig } from './contract.js';
 
 /** Repos compare case-insensitively, as the forge does. */
@@ -73,29 +73,9 @@ export function ownership(path: string, apps: readonly RootedApp[]): Ownership {
   return { kind: 'app', name: (best[0] as RootedApp).name };
 }
 
-export type AppRootProblem = 'unsafe-path' | 'forbidden-root';
-
-/**
- * Why `path` cannot be an app root: not a plain relative path (`.`, `..`, empty segments,
- * backslash), or inside a folder no app can live in (`.git`, `.github`, `.factory`, `.claude`, ...).
- */
-export function appRootProblem(path: string): AppRootProblem | null {
-  const p = path.endsWith('/') ? path.slice(0, -1) : path;
-  if (pathSegments(p) === null || p.includes('//')) return 'unsafe-path';
-  if (forbiddenClass(p, []) !== null) return 'forbidden-root';
-  return null;
-}
-
-export type EnvironmentProblem = 'unsafe-path' | 'not-devcontainer';
-
-const DEVCONTAINER = /^\.?devcontainer\.json$/u;
-
-/** Why `env` cannot be `apps.<name>.environment` (a devcontainer.json under the app root). */
-export function environmentProblem(env: string): EnvironmentProblem | null {
-  const segs = pathSegments(env);
-  if (segs === null || env.endsWith('/')) return 'unsafe-path';
-  return DEVCONTAINER.test(segs[segs.length - 1] as string) ? null : 'not-devcontainer';
-}
+// The root and environment checks live in `@asf/api` (`map-rules.ts`), so the spec layer reads
+// them without loading this package (inv-X-2).
+export { type AppRootProblem, appRootProblem, type EnvironmentProblem, environmentProblem } from '@asf/api';
 
 /** The repo path of the app's environment file, or null when it has none. */
 export function environmentRepoPath(app: EffectiveAppV1x): string | null {

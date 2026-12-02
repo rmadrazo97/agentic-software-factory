@@ -42,6 +42,7 @@ import {
 import { commitFiles, type Forge, ForgeError, git, type Pr } from '@asf/seams';
 import { parse } from 'yaml';
 import type { AppliedConfig, ControlPublisher, ServiceConfig, ServiceLogger } from '../context.js';
+import { denyFor } from '../mounts.js';
 import { CONTROL_PR_LINES_MAX, CONVENTIONS_SKILL_PATH, HANDOVER_PATH, verifySkillPath } from './constants.js';
 import { draftFiles } from './drafts.js';
 import { canonicalRepoUrl } from './estimate.js';
@@ -352,7 +353,8 @@ async function v08Facts(
     throw refuse('history-unacknowledged', runId);
   }
   const policy = i.config.policy;
-  const deny = policy.deny;
+  // v1.x MAP (fix round): deny as the checkout reads it, under the repo's app roots too.
+  const deny = denyFor(i.config, i.repo);
   let history: HistoryAggregates | null;
   try {
     history = await readHistory({

@@ -14,7 +14,12 @@
 // A proposal that needs written text (a refresh, a rule) is the `core:context-review` skill's: its
 // step is not wired in this wave (owner call, wave notes), so it is logged and held, never guessed.
 // The run ends `done` whatever it decided; it publishes nothing on its own branch and has no item.
-import { CURATOR_AGENT, type EffectiveConfig, type Run } from '@asf/api';
+//
+// Fix round (v1x-fix-map-cur): a proposal's ID is keyed by content, and a curator branch left
+// without an open pull request is a proposal a person closed: never re-opened, and no existing
+// branch is ever reused (the push must create it). Its pull request is not a development lane
+// slot (`run/checks.ts`). Under MAP the run reads and proposes within its own app only.
+import { CURATOR_AGENT, type EffectiveConfig, matchAny, matchGlobWhole, type Run } from '@asf/api';
 import {
   aggregateCounts,
   type CuratorPlan,
@@ -24,20 +29,21 @@ import {
   planCuration,
   type RepoSnapshot,
 } from '@asf/curator';
-import { commitFiles } from '@asf/seams';
+import { commitFiles, ForgeError } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
+import { appExclusion, appRootsOf, contextReviewScopeOf, denyFor, outsideAppPaths } from '../mounts.js';
 import { createScratch } from '../publish/git-objects.js';
+import { CURATOR_BRANCH_PREFIX, isCuratorBranch } from './branch.js';
 import { itemCountEvents } from './counts.js';
 import { readRepoContext } from './stale.js';
 
-/** The curator's branch prefix: one branch per proposal. */
-export const CURATOR_BRANCH_PREFIX = 'factory/context-review/';
+export { CURATOR_BRANCH_PREFIX };
 
 export type CuratorDeps = Pick<ServiceContext, 'store' | 'forge' | 'log' | 'clock' | 'factory' | 'defence'>;
 
 export type CuratorOutcome =
   | { decision: 'proposed'; pr: number; path: string }
-  | { decision: 'held'; reason: 'needs-text' | 'guard' | 'materialize' }
+  | { decision: 'held'; reason: 'needs-text' | 'guard' | 'materialize' | 'branch-exists' }
   | { decision: 'idle' | 'blocked' | 'off'; reason: string };
 
 /** The curator lane of a run (the lane its schedule queued it for), as `curatorSwitch` reads lanes. */
@@ -62,22 +68,44 @@ export async function curateOnce(ctx: CuratorDeps, run: Run): Promise<CuratorOut
   const repo = app.repo;
   const { gitDir } = await ctx.forge.mirror(repo);
   const read = await readRepoContext(gitDir, run.appCommit);
+  // v1.x MAP (fix round, correctness review w23 finding 3): with app roots, the run reads its own
+  // app's view (another app's root that grants no read is left out) and proposes only inside its
+  // own app's context-review scope; deny is read under the app roots too. MAP off: all no-ops.
+  const deny = denyFor(config, repo);
+  const view = appExclusion(config, repo, [run.app]);
+  const roots = appRootsOf(config, repo);
+  const scope = contextReviewScopeOf(config, repo);
+  const writable = (path: string): boolean =>
+    !view?.(path) &&
+    !matchAny(deny, path) &&
+    scope.some((g) => matchGlobWhole(g, path)) &&
+    outsideAppPaths(config, repo, [run.app], [path]).length === 0;
   const snapshot: RepoSnapshot = {
-    repo: run.app,
+    // Keyed by repo, not app: two apps of one repo never make two branches for one file.
+    repo: `${repo.owner}/${repo.name}`.toLowerCase(),
     commit: run.appCommit,
-    appRoots: [''],
+    appRoots: roots.length > 0 ? roots : [''],
     trackedPaths: read.trackedPaths,
-    files: read.files,
+    files: read.files.filter((f) => !view?.(f.path) && !matchAny(deny, f.path)),
   };
   const counts = aggregateCounts(await itemCountEvents(ctx, config, run.app), read.commitsBehind);
-  const open = (await ctx.forge.listOpenPRs(repo)).filter((p) => p.headRef.startsWith(CURATOR_BRANCH_PREFIX)).length;
+  const openPrs = (await ctx.forge.listOpenPRs(repo)).filter((p) => isCuratorBranch(p.headRef));
+  // Correctness review w23 finding 2: a curator branch with no open pull request is a proposal a
+  // person closed (the IDs are keyed by content, so an unchanged file plans the same ID again).
+  // It is never re-opened, and its branch is never reused (security review w23 finding 4).
+  const openRefs = new Set(openPrs.map((p) => p.headRef));
+  const declined = (await ctx.forge.listBranches(repo))
+    .filter((b) => isCuratorBranch(b.name) && !openRefs.has(b.name))
+    .map((b) => b.name.slice(CURATOR_BRANCH_PREFIX.length));
   const plan: CuratorPlan = planCuration({
     switch: sw,
     snapshot,
     counts,
-    openCuratorPRs: open,
-    deny: config.policy.deny,
+    openCuratorPRs: openPrs.length,
+    deny,
     now: ctx.clock.now().toISOString(),
+    declined,
+    writable,
   });
   if (plan.decision !== 'propose') {
     return {
@@ -88,24 +116,31 @@ export async function curateOnce(ctx: CuratorDeps, run: Run): Promise<CuratorOut
   const p = plan.selected;
   if (p === null) return { decision: 'idle', reason: 'none' };
   if (p.status !== 'ready') return { decision: 'held', reason: 'needs-text' };
-  // The guard again, at publish (CUR-2's caps, the allowlist, deny, fixed files, hidden text).
-  if (!checkProposal(p, plan, snapshot, config.policy.deny).ok) return { decision: 'held', reason: 'guard' };
+  // The guard again, at publish (CUR-2's caps, the allowlist, deny, fixed files, hidden text), and
+  // the run's own write scope (MAP: its app's context-review scope).
+  if (!checkProposal(p, plan, snapshot, deny).ok || !writable(p.path)) return { decision: 'held', reason: 'guard' };
   const m = materialize(p, snapshot);
   if (!m.ok) return { decision: 'held', reason: 'materialize' };
   const branch = `${CURATOR_BRANCH_PREFIX}${p.id}`;
-  if (!(await ctx.forge.listBranches(repo)).some((b) => b.name === branch)) {
-    const scratch = await createScratch(gitDir);
+  // Security review w23 finding 4: the branch is always the service's own new commit. A branch
+  // that already exists (made by someone else, or a proposal a person closed) is never reused:
+  // the push refuses it (`expectHead` null: must not exist), and nothing is opened.
+  const scratch = await createScratch(gitDir);
+  try {
+    const file = m.publish.file;
+    const commit = await commitFiles(scratch.gitDir, {
+      parent: p.baseCommit,
+      ...(file.content === null ? { deletes: [file.path] } : { files: { [file.path]: file.content } }),
+      message: m.publish.pullRequest.title,
+    });
     try {
-      const file = m.publish.file;
-      const commit = await commitFiles(scratch.gitDir, {
-        parent: p.baseCommit,
-        ...(file.content === null ? { deletes: [file.path] } : { files: { [file.path]: file.content } }),
-        message: m.publish.pullRequest.title,
-      });
       await ctx.forge.push(repo, scratch.gitDir, commit, branch, null);
-    } finally {
-      await scratch.cleanup();
+    } catch (e) {
+      if (e instanceof ForgeError && e.code === 'head-moved') return { decision: 'held', reason: 'branch-exists' };
+      throw e;
     }
+  } finally {
+    await scratch.cleanup();
   }
   const pr = await ctx.forge.openOrUpdatePR(repo, {
     branch,

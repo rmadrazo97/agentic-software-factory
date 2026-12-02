@@ -3,7 +3,7 @@
 // pass-through (inv-X-1). On: the app view, `outside-app`, reader mounts, the app-relative tier and
 // the start-up check (inv-X-4).
 import type { EffectiveConfig, Repo } from '@asf/api';
-import { contextReviewScope, outsideContextReviewScope } from '@asf/api';
+import { contextReviewScope, matchAny, outsideContextReviewScope } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { chooseTier, type TierInput } from './gates/tier.js';
 import {
@@ -11,6 +11,8 @@ import {
   appRelativeFiles,
   appTier,
   contextReviewScopeOf,
+  denyFor,
+  loadMap,
   mapConfigProblems,
   mapOn,
   outsideAppPaths,
@@ -19,6 +21,9 @@ import {
   readerMountsOf,
 } from './mounts.js';
 import { effectiveConfig } from './review/testing/context.js';
+
+// Apply loads the module for a MAP version (inv-X-2); these tests call the door directly.
+await loadMap();
 
 const MONO: Repo = { owner: 'acme', name: 'platform' };
 const SHARED: Repo = { owner: 'acme', name: 'shared' };
@@ -100,6 +105,60 @@ describe('MAP-1: the app view of a run', () => {
 
   it('a repo with no listed app has no view', () => {
     expect(appExclusion(c, { owner: 'acme', name: 'other' }, ['web'])).toBeNull();
+  });
+});
+
+describe('dataBoundaries.deny with app roots (fix round, security review w23 finding 1)', () => {
+  const withDeny = (deny: string[]): EffectiveConfig => {
+    const c = on();
+    return { ...c, policy: { ...c.policy, deny } };
+  };
+
+  it('MAP off: the list as written, nothing added', () => {
+    const off = { ...OFF, policy: { ...OFF.policy, deny: ['config/secrets/**', '*.pem'] } };
+    expect(denyFor(off, MONO)).toEqual(['config/secrets/**', '*.pem']);
+  });
+
+  it('each entry as written and under every app root of the repo; a bare name needs no copy', () => {
+    const c = withDeny(['config/secrets/**', './private/keys/', '*.pem']);
+    expect(denyFor(c, MONO)).toEqual([
+      'config/secrets/**',
+      './private/keys/',
+      '*.pem',
+      'apps/admin/config/secrets/**',
+      'apps/docs/config/secrets/**',
+      'apps/web/config/secrets/**',
+      'apps/admin/private/keys',
+      'apps/docs/private/keys',
+      'apps/web/private/keys',
+    ]);
+    // Another repo reads its own roots only (shared has none but the repo root).
+    expect(denyFor(c, SHARED)).toEqual(['config/secrets/**', './private/keys/', '*.pem']);
+  });
+
+  it('the app view and the deny list together: web never sees its own app-relative secrets', () => {
+    const c = withDeny(['config/secrets/**']);
+    const deny = denyFor(c, MONO);
+    const seen = (p: string) => !matchAny(deny, p) && !appExclusion(c, MONO, ['web'])?.(p);
+    expect(seen('apps/web/config/secrets/prod.env')).toBe(false);
+    expect(seen('config/secrets/root.env')).toBe(false); // the repo-relative reading still holds
+    expect(seen('apps/web/config/app.yaml')).toBe(true);
+  });
+
+  it('a reader mount of an app with a root drops the app-relative deny entries', () => {
+    const UI: Repo = { owner: 'acme', name: 'ui' };
+    const base = on({ readers: { ui: ['web'] }, extra: { ui: UI } });
+    const c: EffectiveConfig = {
+      ...base,
+      apps: { ...base.apps, ui: { repo: UI, path: 'packages/ui' } },
+      policy: { ...base.policy, deny: ['config/secrets/**'] },
+    };
+    const plan = readerMountsOf(c, ['web']);
+    if (!plan.ok) throw new Error('plan');
+    const mount = plan.mounts.find((m) => m.app === 'ui');
+    if (!mount) throw new Error('mount');
+    expect(readerEntry(c, mount, 'packages/ui/config/secrets/prod.env')).toBeNull();
+    expect(readerEntry(c, mount, 'packages/ui/config/app.yaml')).toBe('config/app.yaml');
   });
 });
 

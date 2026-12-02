@@ -231,7 +231,7 @@ async function programScoped(
   let parent: TarEntry[];
   try {
     parent = await readTar(
-      await ctx.publisher.checkout({ repo: f.repo, commit: parentCommit, deny: f.config.policy.deny }),
+      await ctx.publisher.checkout({ repo: f.repo, commit: parentCommit, deny: f.config.policy.deny, remember: false }),
     );
   } catch {
     return null;

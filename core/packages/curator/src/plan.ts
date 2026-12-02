@@ -15,7 +15,7 @@ import { bodyLineNumbers, type ParsedDoc, parseDoc } from './doc.js';
 import { changedLineCount, type FileChange, type LineEdit } from './edits.js';
 import { type Finding, type RepoSnapshot, scan } from './scan.js';
 import type { CuratorSwitch } from './switch.js';
-import { FIXED_CONTEXT_FILES } from './targets.js';
+import { isFixedContextFile } from './targets.js';
 
 /** What a proposal does (api `PROPOSAL_KINDS`). */
 export type { ProposalKind };
@@ -61,11 +61,22 @@ export interface PlanInput {
   readonly deny: readonly string[];
   /** ISO 8601 instant of the scheduled tick: the clock `stale_after` is read against. */
   readonly now: string;
+  /**
+   * Proposal IDs a person already saw and closed (their curator branch is still there, unmerged).
+   * Never selected again: the curator backs off until the file changes, which makes a new ID
+   * (correctness review w23 finding 2).
+   */
+  readonly declined?: readonly string[];
+  /**
+   * The paths this run may propose (MAP: its own app's context-review scope; correctness review
+   * w23 finding 3). Absent: every path the guard admits.
+   */
+  readonly writable?: (path: string) => boolean;
 }
 
 export type PlanDecision =
   | { decision: 'off'; reason: 'curator-off' }
-  | { decision: 'idle'; reason: 'empty-counts' | 'no-findings' | 'nothing-in-bounds' }
+  | { decision: 'idle'; reason: 'empty-counts' | 'no-findings' | 'nothing-in-bounds' | 'declined' }
   | { decision: 'blocked'; reason: 'open-pr-limit' }
   | { decision: 'propose' };
 
@@ -81,9 +92,22 @@ export type CuratorPlan = PlanDecision & {
   readonly selected: CuratorProposal | null;
 };
 
-export function proposalId(repo: string, commit: string, path: string, kinds: readonly string[]): string {
+/**
+ * The proposal's ID, keyed by content (fix round, correctness review w23 finding 2): the repo,
+ * the path, the kinds, the file's text it was planned on and the change, never the commit. So
+ * the same proposal on an unchanged file has the same ID (and branch) after the branch moves on,
+ * and a proposal a person closed is known again; a change to the file makes a new one.
+ */
+export function proposalId(
+  repo: string,
+  path: string,
+  kinds: readonly string[],
+  content: string,
+  change: FileChange,
+): string {
+  const text = createHash('sha256').update(content).digest('hex');
   const h = createHash('sha256')
-    .update(JSON.stringify([repo, commit, path, kinds]))
+    .update(JSON.stringify([repo, path, kinds, text, change]))
     .digest('hex');
   return `cur-${h.slice(0, 16)}`;
 }
@@ -153,7 +177,7 @@ function planFile(path: string, evidence: Finding[], input: PlanInput, lane: str
     const changedLines = changedLineCount(change, doc.lines.length);
     return {
       ...base,
-      id: proposalId(base.repo, base.baseCommit, path, kinds),
+      id: proposalId(base.repo, path, kinds, file.content, change),
       kinds,
       invites: kinds.includes('remove-file') ? [] : invites,
       status,
@@ -164,7 +188,7 @@ function planFile(path: string, evidence: Finding[], input: PlanInput, lane: str
   };
 
   const orphanFile = evidence.find((f) => f.code === 'orphan-file');
-  if (orphanFile && !(FIXED_CONTEXT_FILES as readonly string[]).includes(path)) {
+  if (orphanFile && !isFixedContextFile(path, input.snapshot.appRoots)) {
     const del: FileChange = { type: 'delete' };
     if (withinBounds(doc, del) === null) return make(['remove-file'], del, 'ready');
   }
@@ -229,6 +253,7 @@ export function planCuration(input: PlanInput): CuratorPlan {
   }
   const proposals: CuratorProposal[] = [];
   for (const path of [...byPath.keys()].sort()) {
+    if (input.writable && !input.writable(path)) continue; // another app's file (MAP): not this run's
     const p = planFile(path, byPath.get(path) as Finding[], input, lane);
     if (p) proposals.push(p);
   }
@@ -243,5 +268,10 @@ export function planCuration(input: PlanInput): CuratorPlan {
   if (input.openCuratorPRs >= budget) {
     return { ...head, decision: 'blocked', reason: 'open-pr-limit', lane, findings, proposals, selected: null };
   }
-  return { ...head, decision: 'propose', lane, findings, proposals, selected: proposals[0] as CuratorProposal };
+  const declined = new Set(input.declined ?? []);
+  const selected = proposals.find((p) => !declined.has(p.id));
+  if (selected === undefined) {
+    return { ...head, decision: 'idle', reason: 'declined', lane, findings, proposals, selected: null };
+  }
+  return { ...head, decision: 'propose', lane, findings, proposals, selected };
 }

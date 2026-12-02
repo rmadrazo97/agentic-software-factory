@@ -80,12 +80,12 @@ import {
   APP_TRIGGERS,
   AUTO_MERGE_MODE,
   HISTORY_MODES,
+  MAP_SUBSET_ROWS,
   ONBOARD_TRIGGERS,
   RAISE_TOOL,
   TRG_LANE_TRIGGERS,
   type TrgLaneTrigger,
 } from '@asf/api';
-import { MAP_SUBSET_ROWS } from '@asf/multi-app';
 import { LOADED_ADD_ON_PACKS } from './core-pack.js';
 import type { Factory, Lane } from './generated/factory.js';
 import type { ModelMapV07 } from './model-route.js';

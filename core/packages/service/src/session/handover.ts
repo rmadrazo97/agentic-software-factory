@@ -5,6 +5,7 @@
 import { ShaSchema, sessionBranch, sessionKeyOfBranch } from '@asf/api';
 import type { Pr } from '@asf/seams';
 import { type Handover, HandoverRefused, type HandoverStart, type ServiceContext } from '../context.js';
+import { denyFor } from '../mounts.js';
 import { commitInMirror, mergeBase, scanSessionDiff } from './scan.js';
 
 export type HandoverDeps = Pick<ServiceContext, 'config' | 'forge' | 'factory'>;
@@ -83,7 +84,7 @@ export async function resolveStart(deps: HandoverDeps, i: HandoverRequest): Prom
     if (!(await commitInMirror(gitDir, head)) || !(await commitInMirror(gitDir, def.sha))) throw new Error('missing');
     const base = await mergeBase(gitDir, def.sha, head);
     if (base === null) throw new Error('no merge base');
-    scan = await scanSessionDiff(gitDir, base, head, config.policy.deny);
+    scan = await scanSessionDiff(gitDir, base, head, denyFor(config, repo));
   } catch {
     throw new HandoverRefused('unreadable', pr.number);
   }

@@ -56,4 +56,19 @@ describe('mountRefusal', () => {
     expect(mountRefusal('.factory/AGENTS.md', [])).toBe('not-context');
     expect(mountRefusal('context/.git/AGENTS.md', [])).toBe('not-context');
   });
+
+  // v1.x MAP (fix round `fix-map-cur`, correctness review w23 finding 3): the repo's context-review
+  // scope (service `contextReviewScopeOf`) adds each app root's `context/`; nothing else.
+  it('with app roots, an app root’s context folder is mounted; other nested context folders stay out', () => {
+    const scope = ['AGENTS.md', '**/AGENTS.md', 'context/**/*.md', 'apps/web/context/**/*.md'];
+    expect(mountRefusal('apps/web/context/a.md', [], scope)).toBeNull();
+    expect(mountRefusal('apps/web/context/deep/a.md', [], scope)).toBeNull();
+    expect(mountRefusal('apps/web/context/a.md', [])).toBe('not-context'); // no scope: root only
+    expect(mountRefusal('apps/api/context/a.md', [], scope)).toBe('not-context');
+    expect(mountRefusal('apps/web/src/context/a.md', [], scope)).toBe('not-context');
+    expect(mountRefusal('apps/web/context/a.ts', [], scope)).toBe('not-context');
+    // Every refusal still applies inside the scope: deny under the root, folded deny.
+    expect(mountRefusal('apps/web/context/private/x.md', ['apps/web/context/private/**'], scope)).toBe('denied');
+    expect(mountRefusal('apps/web/context/Private/x.md', ['apps/web/context/private/**'], scope)).toBe('folded-denied');
+  });
 });

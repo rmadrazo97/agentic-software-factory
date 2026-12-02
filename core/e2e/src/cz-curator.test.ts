@@ -82,6 +82,21 @@ describe.skipIf(!hasDatabase)(
       expect(
         (await w.forge.listOpenPRs(w.repo)).filter((p) => p.headRef.startsWith('factory/context-review/')),
       ).toHaveLength(1);
+
+      // Fix round (correctness review w23 finding 2): a person closes it; the next firing does not
+      // open it again (nor a copy from a new branch): the "no" is kept while the file is unchanged.
+      await w.forge.closePr(w.repo, pr?.number ?? 0);
+      const branches = (await w.forge.listBranches(w.repo)).map((b) => b.name).sort();
+      w.clock.advance(61 * 60_000);
+      expect((await w.svc.schedules?.tick())?.fired).toBe(1);
+      await w.tick();
+      expect(
+        (await w.forge.listOpenPRs(w.repo)).filter((p) => p.headRef.startsWith('factory/context-review/')),
+      ).toEqual([]);
+      expect((await w.forge.listBranches(w.repo)).map((b) => b.name).sort()).toEqual(branches);
+      const all = (await w.store.listRuns({ limit: 20 })).filter((r) => r.trigger === 'schedule');
+      expect(all).toHaveLength(3);
+      expect(all.every((r) => r.state === 'done')).toBe(true);
     }, 90_000);
 
     it('CUR-2: empty counts propose nothing (the orphan has no commit behind it and no item touched it)', async () => {

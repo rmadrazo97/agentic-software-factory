@@ -111,6 +111,7 @@ async function readRepo(
   src: MountSource,
   deny: readonly string[],
   mount: Mount,
+  scope: readonly string[],
 ): Promise<MountRepo> {
   const { sha } = await forge.defaultBranch(src.repo);
   const { gitDir } = await forge.mirror(src.repo);
@@ -120,7 +121,7 @@ async function readRepo(
   const files = new Map<string, string>();
   for (const e of await listTree(gitDir, sha)) {
     // A name that is not valid UTF-8 decodes with U+FFFD and cannot be named exactly: left out.
-    if (e.path.includes('\uFFFD') || !isMountable(e.path, deny)) continue;
+    if (e.path.includes('\uFFFD') || !isMountable(e.path, deny, scope)) continue;
     // Regular files only: no symlink (120000), no gitlink (160000).
     if (e.type !== 'blob' || (e.mode !== '100644' && e.mode !== '100755')) {
       mount.excluded.notBlob += 1;
@@ -159,6 +160,8 @@ export async function buildMount(i: {
   sources: readonly MountSource[];
   asker: { login: string; id: number };
   deny: readonly string[];
+  /** v1.x MAP (fix round): a repo's context-review globs (app roots' `context/`); absent: none. */
+  scopeOf?: (repo: Repo) => readonly string[];
 }): Promise<Mount> {
   const mount: Mount = { repos: [], unreadable: 0, excluded: { oversize: 0, notUtf8: 0, hiddenText: 0, notBlob: 0 } };
   for (const src of i.sources) {
@@ -175,7 +178,7 @@ export async function buildMount(i: {
       continue;
     }
     try {
-      mount.repos.push(await readRepo(i.forge, src, i.deny, mount));
+      mount.repos.push(await readRepo(i.forge, src, i.deny, mount, i.scopeOf?.(src.repo) ?? []));
     } catch (e) {
       if (e instanceof MountError) throw e;
       throw new MountError('forge-unavailable', 'protected-branch read failed');

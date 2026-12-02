@@ -23,7 +23,8 @@ git ls-tree -r -z --name-only "${head}" | while IFS= read -r -d '' path; do
     context/*.md | */context/*.md) ;;
     *) continue ;;
   esac
-  last="$(git log -1 --format=%H "${head}" -- "${path}")"
+  # A tracked name is a literal path, never pathspec magic (`:(glob)**` would widen the match).
+  last="$(git --literal-pathspecs log -1 --format=%H "${head}" -- "${path}")"
   [ -n "${last}" ] || continue
   behind="$(git rev-list --count "${last}..${head}")"
   printf '%s\t%s\n' "${behind}" "${path}"
