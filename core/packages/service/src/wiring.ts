@@ -1382,3 +1382,66 @@ export async function askServingFor(
     expire: () => ask.expire(),
   };
 }
+
+// ---- v1.x PRS (wave 3; plan-v1.x §4 "PRS"; inv-X-2): the redactor in front of triage ----
+
+/** What the redactor wiring logs to (codes and numbers only). */
+export interface RedactorWiringOptions {
+  readonly log: Pick<ServiceContext['log'], 'info' | 'warn'>;
+}
+
+/**
+ * v1.x PRS: the Presidio redactor when `DeployConfig.redactor` is set (null: off, nothing imported,
+ * triage reads the masked text as v0.8; inv-X-1, X-2). `@asf/redactor-presidio` is loaded here by
+ * a dynamic import only. A present but wrong block refuses the start, naming `redactor` (X-4):
+ * one with no `request.text` field (the field triage asks for), one whose `maxChars` is below the
+ * triage text cap (a long item would wait for ever), an invalid config, or an Analyzer that does
+ * not pass its start-up check (down, or an allow-listed entity it cannot find). Each call is
+ * logged with codes and numbers only (PRS-3: never text).
+ */
+export async function redactorFor(
+  deploy: DeployConfig | undefined,
+  o: RedactorWiringOptions,
+): Promise<import('@asf/api').Redactor | null> {
+  const config = deploy?.redactor;
+  if (config === undefined) return null;
+  const { TRIAGE_REDACT_FIELD } = await import('./intake/triage.js');
+  const { TRIAGE_TEXT_MAX } = await import('./items/text.js');
+  if (!config.fields[TRIAGE_REDACT_FIELD]) {
+    throw new DeployWiringError(`redactor presidio: fields.${TRIAGE_REDACT_FIELD} is required (triage reads it)`);
+  }
+  const mod = await import('@asf/redactor-presidio');
+  if ((config.maxChars ?? mod.DEFAULT_MAX_CHARS) < TRIAGE_TEXT_MAX) {
+    throw new DeployWiringError(
+      `redactor presidio: maxChars must be at least ${TRIAGE_TEXT_MAX} (the triage text cap)`,
+    );
+  }
+  let redactor: InstanceType<typeof mod.PresidioRedactor>;
+  try {
+    redactor = new mod.PresidioRedactor(config, {
+      onEvent: (e) => {
+        const fields = {
+          redactor: e.redactor,
+          field: e.field,
+          ok: e.ok,
+          ...(e.reason ? { reason: e.reason } : {}),
+          spans: e.spans,
+          ms: e.ms,
+        };
+        if (e.ok) o.log.info('redactor.call', fields);
+        else o.log.warn('redactor.call', fields);
+      },
+    });
+  } catch (e) {
+    throw new DeployWiringError(e instanceof Error ? e.message : 'redactor presidio: invalid config');
+  }
+  const check = await redactor.check();
+  if (!check.ok) {
+    const what = check.entity ? ` (${check.entity}${check.language ? `, ${check.language}` : ''})` : '';
+    throw new DeployWiringError(
+      `redactor presidio: the ${check.service} start-up check failed: ${check.reason}${what}`,
+    );
+  }
+  return redactor;
+}
+// ---- end v1.x PRS ----

@@ -90,6 +90,9 @@
     },
     {
       "path": "../campaigns"
+    },
+    {
+      "path": "../redactor-presidio"
     }
   ]
 }

@@ -1,0 +1,42 @@
+# v1.x PRS (plan-v1.x §4 "PRS"; decision 20): the Presidio Analyzer beside the service, for a regulated
+# client only. Off by default: the default install runs `compose.yaml` alone and `DeployConfig.redactor`
+# is absent (inv-X-1). On, with this overlay and the redactor block in service.yaml:
+#
+#   docker compose -f compose.yaml -f deploy/compose.presidio.yaml up -d --no-build
+#   deploy.redactor: { kind: presidio, url: http://172.31.250.2:3000, fields: { request.text: { entities: [PERSON, ...] } } }
+#
+# PRS-3, checked by `e2e/src/dp-prs-presidio.test.ts` over this file:
+# - The container publishes no port and sits on one network, `presidio`, which is `internal`: it has
+#   no route out (no egress) and nothing outside the host reaches it. The service (host network)
+#   reaches it at its fixed address on that bridge, a private address the redactor URL must name.
+# - The Analyzer logs nothing it is sent: `LOG_LEVEL=CRITICAL` (its ERROR lines can echo input).
+#   The service logs codes and numbers only (`redactor.call`).
+# - The image is pinned by digest through the environment, like every image here; compose refuses
+#   to start without it. No Anonymizer: the adapter applies the Analyzer's spans itself.
+# - Read-only root, no capabilities, no new privileges; it mounts nothing of the host.
+#
+# Manual (open, core/.build/notes/v1x-shd-prs.md): that the host reaches a container on an internal
+# bridge on the client's Docker version; the recall spike on consented real tickets (its result goes
+# on the compliance sheet).
+services:
+  presidio-analyzer:
+    image: ${ASF_PRESIDIO_ANALYZER_IMAGE:?pin mcr.microsoft.com/presidio-analyzer by digest (presidio-analyzer@sha256:...)}
+    pull_policy: missing
+    restart: unless-stopped
+    environment:
+      PORT: "3000"
+      LOG_LEVEL: CRITICAL
+    networks:
+      presidio:
+        ipv4_address: 172.31.250.2
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+networks:
+  presidio:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.250.0/29

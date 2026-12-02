@@ -9,6 +9,10 @@ import {
   DraftBriefSchema,
   isUnsafeForTerminal,
   type Mask,
+  REDACT_FAILURES,
+  type RedactFailure,
+  type RedactField,
+  type Redactor,
   type RunReason,
   StoreConflictError,
   type WorkItem,
@@ -133,6 +137,22 @@ export async function triageNext(ctx: ServiceContext): Promise<string | null> {
       await fail(ctx, item, 'expired');
       return item.key;
     }
+    // ---- v1.x PRS (wave 3): the redactor in front of triage, only while `DeployConfig.redactor`
+    // is set. PRS-1: the mask ran on the text already, the redactor masks before and after, and the
+    // mask runs once more here. PRS-2: a redactor that cannot redact (down, slow, a bad answer)
+    // leaves the item `created`, untouched and queued; no step starts and nothing is stored, so the
+    // raw (mask-only) text never goes on. A later tick asks again; a redactor that is down stops
+    // this tick (the next item would wait on it too), a text too long for it skips that item only. ----
+    if (ctx.redactor) {
+      const r = await redactTriageText(ctx.redactor, text);
+      if (!r.ok) {
+        ctx.log.warn('intake.triage.redactor-unavailable', { key: item.key, reason: r.reason });
+        if (r.reason === 'too-long') continue;
+        return null;
+      }
+      text = ctx.mask(r.text);
+    }
+    // ---- end v1.x PRS ----
     const ran = await runTriage(ctx, item, text, Math.min(TRIAGE_BUDGET_MS, config.runner.timeoutMinutes * 60_000));
     // A deferred triage started nothing: the next item may still start (at 80% the owner's own
     // request goes ahead of an agent-raised item that waits).
@@ -141,6 +161,29 @@ export async function triageNext(ctx: ServiceContext): Promise<string | null> {
   }
   return null;
 }
+
+// ---- v1.x PRS (wave 3) ----
+/** The field every triage text is redacted as (api `REDACT_FIELDS`); `wiring.redactorFor` requires it. */
+export const TRIAGE_REDACT_FIELD = 'request.text' as const satisfies RedactField;
+
+/**
+ * Asks the redactor about one triage text. Never throws: a redactor that breaks its contract
+ * (throws, or answers no result) is `internal`, and the item waits like any other failure.
+ */
+export async function redactTriageText(
+  redactor: Redactor,
+  text: string,
+): Promise<{ ok: true; text: string } | { ok: false; reason: RedactFailure }> {
+  try {
+    const r = await redactor.redact({ field: TRIAGE_REDACT_FIELD, text });
+    if (r?.ok === true && typeof r.text === 'string') return { ok: true, text: r.text };
+    const reason = r?.ok === false && (REDACT_FAILURES as readonly string[]).includes(r.reason) ? r.reason : 'internal';
+    return { ok: false, reason };
+  } catch {
+    return { ok: false, reason: 'internal' };
+  }
+}
+// ---- end v1.x PRS ----
 
 async function runTriage(
   ctx: ServiceContext,

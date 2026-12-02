@@ -224,6 +224,9 @@ importers:
       '@asf/service':
         specifier: workspace:*
         version: link:../packages/service
+      '@asf/shadowing':
+        specifier: workspace:*
+        version: link:../packages/shadowing
       '@asf/slack':
         specifier: workspace:*
         version: link:../packages/slack
@@ -393,6 +396,9 @@ importers:
       '@asf/launcher':
         specifier: workspace:*
         version: link:../launcher
+      '@asf/shadowing':
+        specifier: workspace:*
+        version: link:../shadowing
       '@asf/spec':
         specifier: workspace:*
         version: link:../spec
@@ -870,6 +876,9 @@ importers:
       '@asf/raise':
         specifier: workspace:*
         version: link:../raise
+      '@asf/redactor-presidio':
+        specifier: workspace:*
+        version: link:../redactor-presidio
       '@asf/release':
         specifier: workspace:*
         version: link:../release

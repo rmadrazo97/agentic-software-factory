@@ -96,6 +96,8 @@ interface TakeRecord {
   rawMedia: RawMediaRecord[];
   /** Every raw input path, for the SHD-2 check. */
   rawPaths: string[];
+  /** v1.x wave 3: the prep's flags, written once the prep is done (`readTakeRecord`). */
+  flags?: string[];
 }
 
 function isInside(parent: string, child: string): boolean {
@@ -367,6 +369,12 @@ export async function prepareTake(o: PrepareOptions): Promise<Checked<Take>> {
       }
     }
     await rm(work, { recursive: true, force: true });
+    // v1.x wave 3: the flags join the record, so `bundle` (another process) carries them on.
+    await writeFile(
+      join(takeDir, 'private', 'take.json'),
+      `${JSON.stringify({ ...record, flags: [...flags].sort() } satisfies TakeRecord, null, 2)}\n`,
+      { mode: 0o600 },
+    );
     await writeFile(join(sessionDir, 'intent.txt'), `${mask(`Task: ${manifest.task}\nGoal: ${manifest.goal}`)}\n`, {
       mode: 0o600,
     });

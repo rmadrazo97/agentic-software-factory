@@ -5,6 +5,7 @@
 export * from './bundle.js';
 export * from './gate.js';
 export * from './inputs.js';
+export * from './local.js';
 export * from './manifest.js';
 export * from './outcome-check.js';
 export * from './purpose.js';
