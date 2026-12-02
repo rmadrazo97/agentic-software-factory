@@ -4,26 +4,17 @@ You end with a new, empty-ish repository scaffolded by you, onboarded, and ready
 
 ## What exists today
 
-| Part of the design | Local (v0.5) | `main` (v0.8) | v1.x (`v1x-wave23` branch, not merged) |
-|---|---|---|---|
-| Pitch interview, `pitch.md` template | No | No | Yes: `packs/new-product` skill `new-product`, `templates/pitch.md` |
-| Stack reference (Next.js, Postgres, Render) | No | No | Yes: `references/stack-nextjs.md` |
-| Baseline and go-live checklists | No | No | Yes: `checklists/baseline.md`, `checklists/go-live.md` |
-| Product `HANDOVER.md` template (accounts, plans, deploy, rollback, exit) | No | No | Yes: `templates/HANDOVER.md` |
-| Onboarding a new repo (`factory onboard`) | Yes, levels 1 and 2 | Yes, levels 1 to 4; drafts an exit-check `HANDOVER.md` in the control repo | Same as v0.8 |
-| Spec and Program routes, parked questions | Yes | Yes | Yes |
+| Part of the design | `main` (v1.x, local mode) |
+|---|---|
+| Pitch interview, `pitch.md` template | Yes: `packs/new-product/skills/new-product/SKILL.md`, `templates/pitch.md` |
+| Stack reference (Next.js, Postgres, Render) | Yes: `references/stack-nextjs.md` |
+| Baseline and go-live checklists | Yes: `checklists/baseline.md`, `checklists/go-live.md` |
+| Product `HANDOVER.md` template (accounts, plans, deploy, rollback, exit) | Yes: `templates/HANDOVER.md` |
+| Onboarding a new repo (`factory onboard`) | Yes, levels 1 to 4; drafts an exit-check `HANDOVER.md` in the control repo |
+| Spec and Program routes, parked questions | Yes |
+| The skill loaded into every `spec` step | Yes, once you pin the new-product pack ([guide 07, NPR](07-optional-modules.md#npr-new-product-pack)) |
 
-So today a new project is **an ordinary repo you scaffold yourself, then onboard**. The pitch, checklists and handover are manual steps. The v1.x pack's text is a good guide for them; read it with:
-
-```sh
-git show v1x-wave23:packs/new-product/skills/new-product/SKILL.md
-git show v1x-wave23:packs/new-product/skills/new-product/templates/pitch.md
-git show v1x-wave23:packs/new-product/skills/new-product/templates/HANDOVER.md
-git show v1x-wave23:packs/new-product/skills/new-product/checklists/baseline.md
-git show v1x-wave23:packs/new-product/skills/new-product/checklists/go-live.md
-```
-
-That text is v1.x: no command in your local factory loads it.
+So a new project is **a repo you scaffold yourself, then onboard**. The pitch, checklists and handover come from the new-product pack's text, all on `main` under `packs/new-product/skills/new-product/`. You can follow them by hand from the start. Once the project is onboarded, pin the pack so every `spec` step reads them too.
 
 ## A practical path today
 
@@ -31,7 +22,7 @@ That text is v1.x: no command in your local factory loads it.
 
 **Why.** It fixes the problem, one user, the time budget and what the first slice is **not**, before any code.
 
-Copy the v1.x template's lines into `pitch.md` (keep it outside the app repo, or commit it under `docs/` later):
+Copy the template's lines (`packs/new-product/skills/new-product/templates/pitch.md`) into `pitch.md` (keep it outside the app repo, or commit it under `docs/` later):
 
 - Problem, One user, Appetite, First slice, Not in scope (at least one item)
 - Stack, Bought services, Data region

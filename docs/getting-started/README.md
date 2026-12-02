@@ -4,7 +4,7 @@
 
 ## Which code you run locally
 
-**`main` (v0.8), in local mode** (decision 80): one `deploy` block in `~/.config/asf/service.yaml` says `mode: local`.
+**`main` (v1.x: v0.8 plus the optional modules), in local mode** (decision 80): one `deploy` block in `~/.config/asf/service.yaml` says `mode: local`.
 
 ```yaml
 deploy:
@@ -43,7 +43,7 @@ The v0.5 release (`ffcd558`) still works as before, but you no longer need it: u
 
 ## What you get locally
 
-| You get (v0.8, local mode) | Not locally (cloud installs) |
+| You get (main, local mode) | Not locally (cloud installs) |
 |---|---|
 | `factory request`, triage, `accept` in your terminal, build, CI fix, review brief, merge after your approval | The E2B microVM sandbox and the Envoy egress proxy |
 | Items in your GitHub tracker repo; Spec and Program routes with parked questions (`factory answer`) | The key route (API key, metering, monthly budget) |

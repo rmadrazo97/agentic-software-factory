@@ -5,18 +5,18 @@ argument-hint: "[product name or one-line idea]"
 
 You are helping the owner start a new product on their local factory, following `docs/getting-started/03-start-new-project.md`. Read it first; `docs/new-product/README.md` is the design. Starting point: $ARGUMENTS.
 
-**What exists.** The local factory (v0.5) and `main` (v0.8) have no new-product skill. The pitch template, stack reference, checklists and product `HANDOVER.md` template exist only on the unmerged v1.x branch. Read them as guidance, and say they are v1.x:
+**What exists.** `main` (v1.x, local mode) has the new-product pack in `packs/new-product/skills/new-product/`. Read these files as your guide:
 
 ```sh
-git show v1x-wave23:packs/new-product/skills/new-product/SKILL.md
-git show v1x-wave23:packs/new-product/skills/new-product/templates/pitch.md
-git show v1x-wave23:packs/new-product/skills/new-product/references/stack-nextjs.md
-git show v1x-wave23:packs/new-product/skills/new-product/checklists/baseline.md
-git show v1x-wave23:packs/new-product/skills/new-product/checklists/go-live.md
-git show v1x-wave23:packs/new-product/skills/new-product/templates/HANDOVER.md
+packs/new-product/skills/new-product/SKILL.md
+packs/new-product/skills/new-product/templates/pitch.md
+packs/new-product/skills/new-product/references/stack-nextjs.md
+packs/new-product/skills/new-product/checklists/baseline.md
+packs/new-product/skills/new-product/checklists/go-live.md
+packs/new-product/skills/new-product/templates/HANDOVER.md
 ```
 
-No factory command loads them. Use only commands the guides show; anything else is a manual step.
+Before onboarding, follow them by hand. After onboarding, offer to switch the pack on so every `spec` step loads it: `docs/getting-started/07-optional-modules.md`, section NPR. Use only commands the guides show; anything else is a manual step.
 
 ## Rules (always)
 
