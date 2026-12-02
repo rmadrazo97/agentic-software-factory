@@ -393,7 +393,8 @@ describe('one catalogue (inv-28)', () => {
     // `start` is also `takeover`'s command (the launcher records the takeover marker).
     // v0.4 §3.3: `explain` is a local spec verb, like `validate` and `install`.
     // v0.7 3.1: `credential check` reads the key file on this host; no service action.
-    const local = ['validate', 'install', 'explain', 'up', 'login', 'logout', 'credential'];
+    // v1.x SHD (wave 3): `shadow`, the local prep of `core:shadow` (hidden; no service action).
+    const local = ['validate', 'install', 'explain', 'up', 'login', 'logout', 'credential', 'shadow'];
     // v1.x ASK (wave 1): `ask`, an optional action (`OPTIONAL_ACTIONS`), hidden from the help: the
     // service serves it only while `DeployConfig.ask` is set.
     const optional = ['ask'];
@@ -405,7 +406,7 @@ describe('one catalogue (inv-28)', () => {
       program
         .helpInformation()
         .split('\n')
-        .filter((l) => /^ {2}ask\b/.test(l)),
+        .filter((l) => /^ {2}(ask|shadow)\b/.test(l)),
     ).toEqual([]);
   });
 });

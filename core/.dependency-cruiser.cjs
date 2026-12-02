@@ -138,10 +138,11 @@ module.exports = {
     },
     {
       name: 'cli-imports-api-spec-launcher',
-      comment: 'The CLI imports api, spec and launcher only.',
+      // v1.x SHD (wave 3): and `shadowing`, the local prep `factory shadow` loads (dynamic import).
+      comment: 'The CLI imports api, spec and launcher only (v1.x SHD: and shadowing).',
       severity: 'error',
       from: { path: '^packages/cli/' },
-      to: { path: FIRST_PARTY, pathNot: ['^packages/(cli|api|spec|launcher)/'] },
+      to: { path: FIRST_PARTY, pathNot: ['^packages/(cli|api|spec|launcher|shadowing)/'] },
     },
     {
       name: 'launcher-mcp-slack-import-only-api',

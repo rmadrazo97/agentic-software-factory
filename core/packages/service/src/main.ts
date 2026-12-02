@@ -115,6 +115,7 @@ import {
   defencePortsFor,
   OTLP_HEADERS_FILE_VAR,
   otlpEnvWithHeadersFile,
+  redactorFor,
   startAcceptPage,
   startBudget,
   TelemetryConfigError,
@@ -519,9 +520,21 @@ export async function startService(
     let mcpUrl = mcpUrlFor(config.ports.mcp);
     // The invoker is the HTTP API's handlers, in-process (built below, before any door calls it).
     let http: HttpApi | null = null;
+    // ---- v1.x PRS (wave 3): the redactor in front of triage, only while `DeployConfig.redactor` is
+    // set (else nothing is loaded; inv-X-1, X-2). A wrong block, or an Analyzer that fails its
+    // start-up check, refuses the start, naming `redactor` (X-4). ----
+    let redactor: Awaited<ReturnType<typeof redactorFor>>;
+    try {
+      redactor = await redactorFor(config.deploy, { log });
+    } catch (e) {
+      throw new ServiceStartError('config', e instanceof Error ? e.message : 'redactor could not be wired');
+    }
+    if (redactor) log.info('startup.redactor', { on: true, redactor: redactor.name });
+    // ---- end v1.x PRS ----
     const ctx: ServiceContext = Object.freeze({
       config,
       store,
+      ...(redactor ? { redactor } : {}),
       forge: adapters.forge,
       sandbox: adapters.sandbox,
       harness: adapters.harness,

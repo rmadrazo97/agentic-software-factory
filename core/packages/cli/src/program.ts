@@ -39,6 +39,7 @@ import { explainCommand, parseRef, parseTarget } from './commands/explain.js';
 import { installCommand } from './commands/install.js';
 import { briefCommand, onboardCommand } from './commands/items.js';
 import { loginCommand, logoutCommand, startCommand, upCommand } from './commands/local.js';
+import { shadowBundleCommand, shadowCheckCommand, shadowCleanCommand, shadowPrepCommand } from './commands/shadow.js';
 import { statusCommand } from './commands/status.js';
 import { validateCommand } from './commands/validate.js';
 import { type Connection, connect } from './connect.js';
@@ -442,6 +443,63 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .description('Start the VM, Postgres, the service and the Slack door if set up')
     .argument('[args...]', 'passed to the start-up script')
     .action(run(async (args: string[]) => upCommand(deps, args)));
+
+  // ---- v1.x SHD (wave 3): `core:shadow`'s local prep (its `scripts/prep.sh` calls these). Hidden
+  // and local: no service action; off until the sheet's shadowing block and a written consent are
+  // given; session and text only (owner call 7). ----
+  const shadow = program
+    .command('shadow', { hidden: true })
+    .description('Shadowing, on your machine: prep a take, bundle the draft, check it, clean up');
+  shadow
+    .command('prep')
+    .description('Gate, scan and stage one take (text only); prints the folder the drafting session may open')
+    .requiredOption('--manifest <file>', 'the take manifest (YAML or JSON)')
+    .requiredOption('--take <dir>', 'a new folder outside the repo')
+    .option('--sheet <file>', "the compliance sheet's shadowing block (YAML or JSON); absent: off")
+    .option('--consent <file>', "the person's written consent record (YAML or JSON)")
+    .option('--repo <dir>', 'the repo the skill is for (default: this folder)')
+    .action(
+      run(async (o: { manifest: string; take: string; sheet?: string; consent?: string; repo?: string }) =>
+        shadowPrepCommand(deps, o),
+      ),
+    );
+  shadow
+    .command('bundle')
+    .description("Turn the session's draft into the skill and its outcome check (new files), after the self-test")
+    .requiredOption('--take <dir>', 'the take folder')
+    .option('--sheet <file>', "the compliance sheet's shadowing block")
+    .option('--consent <file>', "the person's written consent record")
+    .option('--draft <file>', 'the draft (default: <take>/session/draft.json)')
+    .option('--repo <dir>', 'the app repo worktree (default: this folder)')
+    .option('--control-repo <dir>', 'the control repo worktree, when the sheet says control-repo')
+    .action(
+      run(
+        async (o: {
+          take: string;
+          sheet?: string;
+          consent?: string;
+          draft?: string;
+          repo?: string;
+          controlRepo?: string;
+        }) => shadowBundleCommand(deps, o),
+      ),
+    );
+  shadow
+    .command('check')
+    .description('The local hidden-text and raw-path check over the draft files, before you push')
+    .argument('<files...>', 'the draft files')
+    .requiredOption('--take <dir>', 'the take folder')
+    .action(run(async (files: string[], o: { take: string }) => shadowCheckCommand(deps, files, o)));
+  shadow
+    .command('clean')
+    .description('At merge or withdrawal: delete the take folder and the raw files it owns')
+    .argument('<take>', 'the take folder')
+    .option('--merged', 'the draft pull request merged')
+    .option('--withdrawn', 'the person withdrew, or the pull request closed')
+    .action(
+      run(async (take: string, o: { merged?: boolean; withdrawn?: boolean }) => shadowCleanCommand(deps, take, o)),
+    );
+  // ---- end v1.x SHD ----
 
   program
     .command('login')

@@ -45,6 +45,10 @@ Every change passes the fixed checks. A person approves changes on these tiers: 
 - **Dependency watch:** `<"On for <apps>" | "Off">`. Once a day the factory service (never a sandbox or a model) sends **OSV** (`api.osv.dev`, Google's public open-source vulnerability database; no account and no contract; its terms read on `<date>`) the ecosystem, name and version of each dependency from a public registry, from the host's own address. Nothing else is sent: no code, file, path, repository or client name. Packages from a private registry and names starting with `<depWatch.privatePrefixes, or "none">` are never sent. `factory explain` names it under the Policy's `dataBoundaries`. `depWatch.osv: false` stops it; the forge's own alerts remain.
 - **Log watch:** `<"Off" | per app: the client's monitoring tool and its region>`. The client's own tool sends six fixed fields (app, rule, severity, count, window, alert ID) to the client's install; no log line, link or customer data. The triage run gets no credential and reaches only the model. A suspected attack is a private item; our destination gets only a page kind and a count.
 
+## Redaction before triage
+
+`<"The built-in pattern mask only (secrets, emails, card-like numbers)", or:>` a Presidio Analyzer on the install's internal network (no published port, no egress, logging off; `deploy/compose.presidio.yaml`) also replaces `<entities, e.g. PERSON, PHONE_NUMBER>` in request text before any model reads it; the mask runs as well. While it is down, triage waits; nothing goes on unredacted. Measured recall on `<n>` consented tickets: `<result, date>` (spike; a name it misses reaches the provider).
+
 ## Browser scripts
 
 `<"Not applicable: no app loads third-party scripts", or per app:>` CSP state `<enforcing | report-only | none>`; script monitor `<installed | not installed>`, interval `<interval>`; who answers its page and checks it still runs: `<person>`. For pages that take cards: supports the script inventory of PCI DSS 6.4.3; does not by itself meet 6.4.3 or 11.6.1.
@@ -65,7 +69,7 @@ Personal data we process: client staff (names, emails, forge handles, requester 
 
 ## Shadowing
 
-**Off until this block is filled.** `<"Off", or: inputs allowed; each recorder, where it masks (before capture | on the device | server-side or not at all: flagged), who views its console, its retention; raw takes stay on the person's machine and are deleted at merge or withdrawal; pasted step text is brief text; the purpose limit (work, never a worker: no scoring, timing or emotion inference); DPO and works-council dates where they apply; who owns a contractor's skill>`
+**Off until this block is filled.** The block and its records (K6) are [shadowing.md](shadowing.md). `<"Off", or: inputs allowed; each recorder, where it masks (before capture | on the device | server-side or not at all: flagged), who views its console, its retention; raw takes stay on the person's machine and are deleted at merge or withdrawal; pasted step text is brief text; the purpose limit (work, never a worker: no scoring, timing or emotion inference); DPO and works-council dates where they apply; who owns a contractor's skill>`
 
 ## Incident contacts
 

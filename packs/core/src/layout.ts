@@ -45,8 +45,19 @@ export const SKILL_FILES = {
    * lane attaches it with CMP's scans (wave 2). Text only: shipping it switches nothing on (X-3).
    */
   migrate: 'skills/migrate/SKILL.md',
+  /**
+   * v1.x SHD (wave 3): shadowing's drafting session, on the person's own machine (never a step:
+   * carried in no kit text and no `CorePack` field). Text only: shipping it switches nothing on (X-3).
+   */
+  shadow: 'skills/shadow/SKILL.md',
 } as const;
 export type SkillName = keyof typeof SKILL_FILES;
+
+/**
+ * v1.x SHD (wave 3): `core:shadow`'s fixed prep script, run by the person at a terminal (never in a
+ * sandbox or a prompt). It calls `factory shadow`; the lint holds it to the script text rules.
+ */
+export const SHADOW_SCRIPT = 'skills/shadow/scripts/prep.sh';
 
 /**
  * v0.5 §4: the only tool names a pack agent may list in `spec.tools` (any other stays refused, as

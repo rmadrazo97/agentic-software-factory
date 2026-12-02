@@ -74,6 +74,7 @@ import {
   type PagedKeys,
   type PublishCheck,
   type RaiseSink,
+  type Redactor,
   type ReplayRun,
   type Repo,
   type RunReason,
@@ -1301,6 +1302,14 @@ export interface ServiceContext {
    * (or a port absent): that module is off. VS-6 wires them; nothing reads them while off.
    */
   readonly defence?: DefencePorts;
+  // ---- v1.x PRS (wave 3) ----
+  /**
+   * The redactor in front of triage (`wiring.redactorFor`), set only while `DeployConfig.redactor`
+   * is. Absent: the built-in mask alone, as v0.8 (inv-X-1). Triage asks it before any model reads
+   * an item's text; `ok: false` leaves the item queued (PRS-2).
+   */
+  readonly redactor?: Redactor;
+  // ---- end v1.x PRS ----
   /**
    * The URL the agent's MCP client is given for `get_step_input`: the MCP door's bound address
    * once it listens (so a test can bind port 0), the configured port before that.

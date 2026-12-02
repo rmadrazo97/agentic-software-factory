@@ -24,6 +24,7 @@ import {
   MODEL_PROVIDERS,
   ModelAccountSchema,
   type OpenRouterRouteConfig,
+  PresidioRedactorConfigSchema,
   PrivateFileError,
   RELEASE_CHANNELS,
   RepoSchema,
@@ -263,6 +264,12 @@ const DeploySchema = z
     accept: AcceptDeployConfigSchema.optional(),
     schedules: DeploySchedulesSchema.optional(),
     ask: DeployAskConfigSchema.optional(),
+    // ---- v1.x PRS (wave 3): the redactor in front of triage. Absent: the built-in mask only, nothing
+    // loaded (inv-X-1, X-2); `@asf/redactor-presidio` is loaded by `wiring.redactorFor` only when set.
+    // A present but wrong block (a public host, an unknown field, no `request.text`) refuses the
+    // start, naming `redactor` (X-4). ----
+    redactor: PresidioRedactorConfigSchema.optional(),
+    // ---- end v1.x PRS ----
   })
   .strict()
   .superRefine((d, c) => {

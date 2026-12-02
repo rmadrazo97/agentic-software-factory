@@ -33,6 +33,7 @@ import {
   PACKAGE_MANIFEST,
   ROLE_CARD_MAX_LINES,
   ROLE_CARD_SECTIONS,
+  SHADOW_SCRIPT,
   SKILL_DESCRIPTION_MAX,
   SKILL_FILES,
   SKILL_NAME_MAX,
@@ -60,7 +61,10 @@ export const PACK_API = 'asf.dev/v1alpha1';
  */
 export type SkillShape =
   | { readonly kind: V08StepKind | 'ask'; readonly status?: string }
-  | { readonly tool: typeof RAISE_TOOL };
+  | { readonly tool: typeof RAISE_TOOL }
+  // v1.x SHD (wave 3): a skill that writes no step output or tool input: its output is a local
+  // tool's input (`factory shadow bundle` checks the draft), so the lint checks its text only.
+  | { readonly local: 'shadow' };
 export const SKILL_OUTPUT: Readonly<Record<SkillName, SkillShape>> = {
   triage: { kind: 'triage' },
   verify: { kind: 'verify' },
@@ -70,6 +74,7 @@ export const SKILL_OUTPUT: Readonly<Record<SkillName, SkillShape>> = {
   raise: { tool: RAISE_TOOL },
   answer: { kind: 'ask' },
   migrate: { kind: 'build' },
+  shadow: { local: 'shadow' },
 };
 
 export type StdinKind = (typeof STDIN_KINDS)[number];
@@ -324,6 +329,7 @@ function fieldNames(schema: z.ZodType): string[] {
 }
 
 function checkSkillAgainstOutput(r: Reader, file: string, body: string, firstLine: number, output: SkillShape): void {
+  if ('local' in output) return;
   const isTool = 'tool' in output;
   const schema = isTool ? RaiseInputSchema : variant(STEP_OUTPUT_SCHEMAS[output.kind], output.status);
   const kind = isTool ? `${output.tool} tool's input` : `${output.kind} output`;
@@ -554,6 +560,24 @@ function readOnboardScripts(r: Reader): PackFile[] | null {
   return ok ? scripts : null;
 }
 
+/** v1.x SHD: the shadowing prep script, held to the onboard scripts' rules (bash, script text). */
+function readShadowScript(r: Reader): boolean {
+  const content = r.read(SHADOW_SCRIPT);
+  if (content === null) return false;
+  const problems = checkScriptText(SHADOW_SCRIPT, content);
+  r.problems.push(...problems);
+  let ok = problems.length === 0;
+  if (content.split('\n', 1)[0] !== ONBOARD_SCRIPT_SHEBANG) {
+    r.add(SHADOW_SCRIPT, 1, 'onboard-script', `the first line must be "${ONBOARD_SCRIPT_SHEBANG}"`);
+    ok = false;
+  }
+  if (!content.endsWith('\n')) {
+    r.add(SHADOW_SCRIPT, 0, 'onboard-script', 'the script must end with a newline');
+    ok = false;
+  }
+  return ok;
+}
+
 /** Every file `loadPack` may read (§3.5 `PACK_READ_PATHS`) that this pack ships. */
 function expectedReadFiles(): Set<string> {
   return new Set<string>([
@@ -561,6 +585,7 @@ function expectedReadFiles(): Set<string> {
     ...Object.values(AGENT_FILES),
     ...Object.values(SKILL_FILES),
     ...ONBOARD_SCRIPTS.map((s) => `${ONBOARD_SCRIPTS_DIR}/${s}`),
+    SHADOW_SCRIPT,
     ...Object.values(KIT_FILES),
     STDIN_FILE,
     TRIAGE_STDIN_FILE,
@@ -613,6 +638,7 @@ export function readPackSources(root: string): { sources: PackSources | null; pr
   const stdin = readStdin(r);
   const triageStdin = readTriageStdin(r);
   const onboardScripts = readOnboardScripts(r);
+  const shadowScript = readShadowScript(r);
   checkReadPaths(r, root);
   const sources =
     version !== null &&
@@ -623,7 +649,8 @@ export function readPackSources(root: string): { sources: PackSources | null; pr
     kit !== null &&
     stdin !== null &&
     triageStdin !== null &&
-    onboardScripts !== null
+    onboardScripts !== null &&
+    shadowScript
       ? { version, card: agent.card, tools: agent.tools, sre, answer, skills, kit, stdin, triageStdin, onboardScripts }
       : null;
   return { sources, problems: r.problems };

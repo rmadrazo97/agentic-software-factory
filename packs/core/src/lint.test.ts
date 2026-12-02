@@ -69,10 +69,13 @@ describe('pack lint on the real pack', () => {
       'migrate',
       'onboard',
       'raise',
+      // v1.x SHD (wave 3): shadowing's drafting skill and its one fixed prep script.
+      'shadow',
       'spec',
       'triage',
       'verify',
     ]);
+    expect(readdirSync(join(PACK_ROOT, 'skills/shadow/scripts')).sort()).toEqual(['prep.sh']);
   });
 });
 

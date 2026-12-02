@@ -31,6 +31,7 @@
     "@asf/proxy": "workspace:*",
     "@asf/seams": "workspace:*",
     "@asf/service": "workspace:*",
+    "@asf/shadowing": "workspace:*",
     "@asf/slack": "workspace:*",
     "@asf/spec": "workspace:*",
     "@asf/store": "workspace:*",
