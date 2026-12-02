@@ -1,10 +1,14 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { findHiddenText, GET_STEP_INPUT_TOOL, STEP_KINDS, STEP_WRITE_SCOPE } from '@asf/api';
+import { findHiddenText, GET_STEP_INPUT_TOOL, type PackKitStepKind, STEP_WRITE_SCOPE, V08_STEP_KINDS } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { corePack, loadCorePack, PACK_ROOT, PackError } from './index.js';
 import { ONBOARD_SCRIPTS, ROLE_CARD_MAX_LINES, STDIN_KINDS, TRIAGE_REQUEST_MARKER } from './layout.js';
+
+// The kinds this pack composes kit text for: v0.8's six and (agentic defence) `scan`; v1.x's `ask` and
+// `context-review` have none until their module's pack text lands.
+const STEP_KINDS: readonly PackKitStepKind[] = [...V08_STEP_KINDS, 'scan'];
 
 const SKILLS = ['triage', 'verify', 'interview', 'spec', 'onboard', 'raise'] as const;
 

@@ -9,9 +9,13 @@ import type { StepKind, V08StepKind } from './steps.js';
 
 /**
  * v0.8 agentic defence (VS-2): the step kinds whose kit text and stdin sentence a pinned core pack
- * may lack (`scan`). A pack that ships one ships both; a pack that ships neither still loads.
+ * may lack (`scan`). A pack that ships one ships both; a pack that ships neither still loads. The
+ * v1.x kinds (`ask`, `context-review`) have no core kit text at all until their module's pack text
+ * lands (wiring): a launch of either is refused (`preflight: no-kit-text`).
  */
-export type OptionalKitStepKind = Exclude<StepKind, V08StepKind>;
+export type OptionalKitStepKind = Extract<StepKind, 'scan'>;
+/** The step kinds a core pack composes kit text for: v0.8's six and `OptionalKitStepKind`. */
+export type PackKitStepKind = V08StepKind | OptionalKitStepKind;
 
 export interface PackAgent {
   /** `core:implementer`. */
@@ -132,9 +136,10 @@ export const PACK_ONBOARD_SCRIPTS_DIR = 'skills/onboard/scripts/';
  * v0.8 agentic defence (ported from v1.x D5, `security` only): the add-on packs a lock may pin
  * beside `core`. Each is off until the lock (human-merged) has its own entry; none can add
  * policies, triggers, routes, hooks, schedules, lanes or models (`loadAddOnPack` refuses them: X3).
- * v1.x adds `new-product`.
+ * v1.x (V1x contracts design D5) adds `new-product`; NPR placement is an owner call: folding it into
+ * `core` deletes its entry.
  */
-export const ADD_ON_PACKS = ['security'] as const;
+export const ADD_ON_PACKS = ['security', 'new-product'] as const;
 /** v0.8 agentic defence: the security add-on's alias (log and script triage, VS-2). */
 export const SECURITY_PACK_ALIAS = 'security' as const satisfies (typeof ADD_ON_PACKS)[number];
 export type AddOnPack = (typeof ADD_ON_PACKS)[number];

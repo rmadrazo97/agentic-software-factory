@@ -9,11 +9,13 @@ import type {
   AutoMergeBlocker,
   BriefStatus,
   Containment,
+  CrossAppPhase,
   EventKind,
   ItemOrigin,
   ItemRoute,
   ItemState,
   Lane,
+  LegState,
   MeterMode,
   ModelRouteName,
   RunReason,
@@ -198,6 +200,11 @@ export interface Run {
    * report its control pull request was rendered from), reused when the run is redone after a crash.
    */
   onboardReportTextId?: string | null;
+  /**
+   * v1.x MAP: the cross-app leg this run is (`runs.cross_app_leg`, 1 to 6); null for every other
+   * run. Absent: a record built before MAP (read as null).
+   */
+  crossAppLeg?: number | null;
   createdAt: Date;
   /**
    * v0.5 3.6: the latest auto-merge report (`runs.would_auto_merge`, `auto_merge_blockers`); null
@@ -445,4 +452,18 @@ export interface CredentialLease {
   host: string;
   issuedAt: Date;
   endedAt: Date | null;
+}
+
+/** v1.x MAP: one `cross_app_legs` row. */
+export interface CrossAppLeg {
+  workItemId: string;
+  /** 1-based, phase order then app order; fixed at accept. */
+  seq: number;
+  phase: CrossAppPhase;
+  /** Sorted; all in `repo`. */
+  apps: string[];
+  repo: Repo;
+  state: LegState;
+  runId: string | null;
+  prNumber: number | null;
 }

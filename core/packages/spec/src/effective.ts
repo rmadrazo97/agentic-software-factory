@@ -15,6 +15,7 @@
 // triggers list `alert`. Log watch is off unless both switches are merged; neither alone starts a
 // run. `factory.yaml` lanes stay request and session only (the subset table), so the lane is the
 // source's own name for the run's `scan` input.
+// v1.x CHT (decision 65): `chat.history` when the factory writes `chat` (default false).
 import type {
   CorePack,
   EffectiveConfig,
@@ -158,6 +159,8 @@ export function buildEffectiveConfig(
           ...(gate.credentials !== null ? { credentials: [...gate.credentials] } : {}),
           // Decision 75: set only when the repo is marked review-optional (absent: required).
           ...(gate.reviews === 'optional' ? { reviews: gate.reviews } : {}),
+          // v1.x MAP: set only when a policy lists readers; absent stays absent (X1).
+          ...(gate.readers !== null ? { readers: [...gate.readers] } : {}),
         },
       ]),
     ),
@@ -227,6 +230,9 @@ export function buildEffectiveConfig(
         {
           repo: repoOf(app.repo, controlRepo),
           triggers: [...need(policy.apps[name], `apps.${name} in the local policy`).triggers],
+          // v1.x MAP: the app root (no trailing `/`) and its devcontainer; absent stays absent (X1).
+          ...(app.path !== undefined ? { path: app.path.replace(/\/+$/u, '') } : {}),
+          ...(app.environment !== undefined ? { environment: app.environment } : {}),
         },
       ]),
     ),
@@ -235,6 +241,9 @@ export function buildEffectiveConfig(
     pack: packs.pack === null ? null : { ...packs.pack },
     // v0.8 agentic defence (VS-6): present only with a pinned security pack (X-1: absent by default).
     ...(packs.security ? { addOnPacks: { security: { ...packs.security } } } : {}),
+    // v1.x CHT (decision 65): only when the factory writes `chat`; absent stays absent (X1), and
+    // an unset `history` reads false.
+    ...(spec.chat !== undefined ? { chat: { history: spec.chat.history === true } } : {}),
   };
 }
 

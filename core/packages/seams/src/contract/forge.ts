@@ -49,6 +49,15 @@ export interface ForgeContractEnv {
    * `repo`. Optional: without it only the owner and the unknown user are checked.
    */
   arrangePermission?(userId: number, p: 'write' | 'read'): Promise<void>;
+  /**
+   * v1.x ASK (spike ASK-S1): scripts `canRead` for `repo`: grant or revoke a user's read access, and
+   * take the forge's answer down. Optional: without it the four read-access cases are skipped.
+   */
+  arrangeReadAccess?: {
+    grant(user: { login: string; id: number }): Promise<void>;
+    revoke(user: { login: string; id: number }): Promise<void>;
+    outage(down: boolean): Promise<void>;
+  };
   cleanup?: () => Promise<void>;
 }
 
@@ -311,6 +320,44 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       expect(typeof inst.ownerId).toBe('number');
       expect(typeof inst.private).toBe('boolean');
       expect(inst.permissions).not.toHaveProperty('administration');
+    });
+
+    // ---- v1.x ASK (V1x contracts design §3; spike ASK-S1): canRead ----
+
+    describe('v1.x canRead', () => {
+      const reader = { login: 'asf-contract-reader', id: 9_100_001 };
+      const skip = () => env.arrangeReadAccess === undefined;
+
+      it('an unknown user reads nothing', async (ctx) => {
+        if (skip()) ctx.skip();
+        expect(await f.canRead(r, { login: 'asf-nobody-here', id: 9_100_999 })).toBe(false);
+      });
+
+      it('a granted user reads; the same login with another ID does not', async (ctx) => {
+        if (skip()) ctx.skip();
+        await env.arrangeReadAccess?.grant(reader);
+        expect(await f.canRead(r, reader)).toBe(true);
+        expect(await f.canRead(r, { login: reader.login, id: reader.id + 1 })).toBe(false);
+      });
+
+      it('a revoked user stops reading at once (nothing is cached)', async (ctx) => {
+        if (skip()) ctx.skip();
+        await env.arrangeReadAccess?.grant(reader);
+        expect(await f.canRead(r, reader)).toBe(true);
+        await env.arrangeReadAccess?.revoke(reader);
+        expect(await f.canRead(r, reader)).toBe(false);
+      });
+
+      it('an outage throws unavailable, never false or true', async (ctx) => {
+        if (skip()) ctx.skip();
+        await env.arrangeReadAccess?.grant(reader);
+        await env.arrangeReadAccess?.outage(true);
+        try {
+          await isForgeError(f.canRead(r, reader), 'unavailable');
+        } finally {
+          await env.arrangeReadAccess?.outage(false);
+        }
+      });
     });
   });
 }

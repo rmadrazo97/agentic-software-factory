@@ -585,12 +585,19 @@ export const EXPORT_MAP = {
   'page.sent': null,
   'dump.stored': null,
   'person.forgotten': null,
-  // v0.8 agentic defence: no new event is exported.
+  // v0.8 agentic defence and v1.x (V1x contracts design §3): no new event is exported.
   'alert.received': null,
   'depwatch.ran': null,
   'alert.triaged': null,
   'alert.capped': null,
   'cooldown.excepted': null,
+  'ask.answered': null,
+  'ask.refused': null,
+  'chat.linked': null,
+  'chat.unlinked': null,
+  'crossapp.planned': null,
+  'crossapp.leg': null,
+  'crossapp.flagged': null,
 } as const satisfies Record<LogEventName, ExportEntry>;
 
 function matches(

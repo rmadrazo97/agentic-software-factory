@@ -46,6 +46,7 @@ export {
   OtlpCollector,
 } from './otlp-collector.js';
 export { FakeProxy } from './proxy.js';
+export { type FakeModule, FakeRecipeRunner, type FakeRecipeRunnerOptions } from './recipe-runner.js';
 export {
   FAKE_KEY_PLACEHOLDER,
   FAKE_KEY_RE,

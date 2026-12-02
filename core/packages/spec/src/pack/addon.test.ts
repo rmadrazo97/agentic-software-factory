@@ -34,12 +34,22 @@ function packFiles(alias: AddOnPack): Map<string, Buffer | null> {
   return out;
 }
 
-describe('the lock admits the security pack, and nothing else', () => {
+describe('the lock admits the add-on packs (security; v1.x new-product), and nothing else', () => {
   it('core plus security read back as typed entries', () => {
     const r = readLock(Buffer.from(stringify({ lockVersion: 1, packs: { core: { ...PIN }, security: { ...PIN } } })));
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.lock.packs.security).toEqual({ alias: 'security', ...PIN });
+    expect(readLock(Buffer.from(formatLock(r.lock)))).toEqual(r);
+  });
+
+  it('v1.x D5: core plus new-product reads back as a typed entry', () => {
+    const r = readLock(
+      Buffer.from(stringify({ lockVersion: 1, packs: { core: { ...PIN }, 'new-product': { ...PIN } } })),
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.lock.packs['new-product']).toEqual({ alias: 'new-product', ...PIN });
     expect(readLock(Buffer.from(formatLock(r.lock)))).toEqual(r);
   });
 
@@ -52,7 +62,6 @@ describe('the lock admits the security pack, and nothing else', () => {
 
   it.each([
     ['an unknown alias', { core: { ...PIN }, 'stack-nextjs': { ...PIN } }],
-    ['a v1.x alias not in v0.8', { core: { ...PIN }, 'new-product': { ...PIN } }],
     ['security without core', { security: { ...PIN } }],
   ])('refuses %s', (_n, packs) => {
     expect(readLock(Buffer.from(stringify({ lockVersion: 1, packs }))).ok).toBe(false);
@@ -60,17 +69,20 @@ describe('the lock admits the security pack, and nothing else', () => {
 });
 
 describe('loadAddOnPack', () => {
-  it.each(['security'] as const)('loads the shipped %s pack: named, text only, tools raise only', (alias) => {
-    const p = loadAddOnPack(alias, { files: packFiles(alias), lock: { alias, ...PIN } });
-    expect(p.alias).toBe(alias);
-    expect(p.version).toBe('1.0.0');
-    for (const [name, a] of Object.entries(p.agents)) {
-      expect(a.name).toBe(`${alias}:${name}`);
-      expect(a.tools?.every((t) => t === 'raise')).toBe(true);
-    }
-    for (const [name, s] of Object.entries(p.skills)) expect(s.name).toBe(`${alias}:${name}`);
-    expect(Object.keys(p.skills).length).toBeGreaterThan(0);
-  });
+  it.each(['security', 'new-product'] as const)(
+    'loads the shipped %s pack: named, text only, tools raise only',
+    (alias) => {
+      const p = loadAddOnPack(alias, { files: packFiles(alias), lock: { alias, ...PIN } });
+      expect(p.alias).toBe(alias);
+      expect(p.version).toBe('1.0.0');
+      for (const [name, a] of Object.entries(p.agents)) {
+        expect(a.name).toBe(`${alias}:${name}`);
+        expect(a.tools?.every((t) => t === 'raise')).toBe(true);
+      }
+      for (const [name, s] of Object.entries(p.skills)) expect(s.name).toBe(`${alias}:${name}`);
+      expect(Object.keys(p.skills).length).toBeGreaterThan(0);
+    },
+  );
 
   it('the security pack’s agents are the lanes’ cards', () => {
     const p = loadAddOnPack('security', { files: packFiles('security') });

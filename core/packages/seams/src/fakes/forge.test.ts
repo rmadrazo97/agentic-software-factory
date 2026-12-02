@@ -39,6 +39,11 @@ forgeContract('FakeForge', async () => {
     arrangePermission: async (userId, p) => {
       forge.setPermission(repo, userId, p);
     },
+    arrangeReadAccess: {
+      grant: async (u) => forge.allowRead(repo, u),
+      revoke: async (u) => forge.allowRead(repo, u, false),
+      outage: async (down) => forge.failReads(new Set(down ? (['canRead'] as const) : [])),
+    },
     cleanup: () => forge.cleanup(),
   };
 });

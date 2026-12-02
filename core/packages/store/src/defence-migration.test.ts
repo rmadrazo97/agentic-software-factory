@@ -134,11 +134,15 @@ describe('agentic-defence migration files', () => {
     expect(text).not.toMatch(/^\s*--[\s-]*down\s+migration/im);
   });
 
-  it('come last, in order, after v0.8’s `…07000000003`', () => {
-    expect(migrationFiles().slice(-(NEW.length + 1))).toEqual([
+  it('come in order right after v0.8’s `…07000000003`; only v1.x’s migrations follow', () => {
+    const files = migrationFiles();
+    const at = files.indexOf('20261207000000003_offered_image.sql');
+    expect(files.slice(at, at + NEW.length + 1)).toEqual([
       '20261207000000003_offered_image.sql',
       ...NEW.map((n) => `${n}.sql`),
     ]);
+    // v1.x (V1x contracts design §6; plan-v0.8-security §3 step 7): sort after the defence files.
+    expect(files.slice(at + NEW.length + 1).every((f) => f > '20261210')).toBe(true);
   });
 
   it('the trg file has no clock: no `schedules` table and no `schedule` arm (v1.x)', () => {
@@ -153,9 +157,10 @@ describe.skipIf(!baseUrl)('agentic-defence migrations over a v0.8 database', () 
 
   beforeAll(async () => {
     url = await freshDatabase();
-    await migrate(url, migrationFiles().length - NEW.length);
+    await migrate(url, migrationFiles().indexOf(`${NEW[0]}.sql`));
     before = await withClient(url, (c) => itemRun(c, 'security-update'));
-    await migrate(url);
+    // Only the defence files: v1.x's later migrations (one restores `schedules`) are not applied here.
+    await migrate(url, NEW.length);
   }, 180_000);
 
   afterAll(async () => {
@@ -354,7 +359,7 @@ describe.skipIf(!baseUrl)('dep_denied: backfill from the watch rows', () => {
 
   it('copies each open MAL- item’s package version once; nothing else', async () => {
     url = await freshDatabase();
-    await migrate(url, migrationFiles().length - 1);
+    await migrate(url, migrationFiles().indexOf(`${NEW[3]}.sql`));
     const ids = await withClient(url, async (c) => {
       const mk = async (key: string, priv: boolean) => {
         const { item } = await itemRun(c, 'security-update');
@@ -387,7 +392,7 @@ describe.skipIf(!baseUrl)('dep_denied: backfill from the watch rows', () => {
       await row(`security-update:npm:${'d'.repeat(64)}`, 'lodash', 'ok', false);
       return { mal, plain };
     });
-    await migrate(url);
+    await migrate(url, 1);
     await withClient(url, async (c) => {
       const rows = (await c.query('SELECT work_item_id, package, version FROM dep_denied ORDER BY id')).rows;
       expect(rows).toEqual([{ work_item_id: ids.mal, package: 'evil-pkg', version: '6.6.6' }]);

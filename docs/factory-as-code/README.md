@@ -38,6 +38,7 @@ Names are DNS labels (`a-z`, `0-9`, `-`). `metadata.name` must equal the file na
 | `runners.<name>` | Runner | yes, incl. `default` | How agents run |
 | `lanes.<name>` | Lane | yes, ≥1 | Who starts work (F-003) |
 | `apps.<name>` | App | no | Applications the factory works on. Omitted: the repo holding `.factory/` is the only app. See [onboarding](../onboarding/README.md) |
+| `chat.history` | boolean | no | Team chat channel history ([decision 65](../decisions/README.md)). `false` (default): the bot works only through `/factory` in DMs and asks for the minimal Slack scopes. `true`: the install asks for the channel history scopes and the bot may read the channels it is in. Read only while the deployment turns team chat on |
 
 **Runner:** `harness: {type, version}` (required; `type` is the name of a harness registered in the deployment, like a tool name: the spec lists none; version is exact), `model` (required, `tier/<name>`), `sandbox: {isolation: vm|gvisor|container, egress: none|package-mirrors|open, allowHosts: [host]}` (default `vm`, `package-mirrors`), `limits: {maxTurns, maxBudgetUsd, timeoutMinutes}`. `isolation` is the kernel boundary around the agent and the app it boots; which adapter delivers it is deployment config. `limits.timeoutMinutes` is wall-clock time summed over the run's sandboxes. See [runtime](../runtime/README.md).
 

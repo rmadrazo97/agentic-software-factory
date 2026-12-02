@@ -34,6 +34,14 @@ forgeContract('GitHubForge on nock fixtures', async () => {
       env.emu.addUser(`ghu_contractUser${userId}`, { login: `user-${userId}`, id: userId });
       env.emu.setPermission(env.repo, userId, p);
     },
+    arrangeReadAccess: {
+      grant: async (u) => {
+        env.emu.addUser(`ghu_reader_${u.id}`, u);
+        env.emu.setReadAccess(env.repo, u.id, 'read');
+      },
+      revoke: async (u) => env.emu.setReadAccess(env.repo, u.id, null),
+      outage: async (down) => env.emu.setReadAccessDown(down),
+    },
     cleanup: env.cleanup,
   };
 });

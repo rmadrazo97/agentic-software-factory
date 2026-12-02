@@ -253,13 +253,17 @@ export function isHiddenTextScope(path: string): boolean {
  * The only paths a step of these kinds may change (`matchGlob` semantics). Publish refuses any
  * other changed path with `forbidden-path` and opens no pull request; the forbidden classes and
  * `dataBoundaries.deny` still apply inside a scope. Kinds absent here (build, fix) are bounded by
- * the forbidden paths only; triage and verify publish nothing.
+ * the forbidden paths only; triage and verify publish nothing. v1.x (V1x design D3): `ask` and
+ * `scan` have an empty scope, which refuses every path (ASK "writes nothing", TRG-4); CUR's
+ * `context-review` is bounded to context files (`AGENTS.md`, `context/**`).
  */
 export const STEP_WRITE_SCOPE = {
   spec: ['specs/**'],
   onboard: ['AGENTS.md', '**/AGENTS.md'],
-  /** v0.8 agentic defence: a `scan` step writes nothing (every path refused). */
+  ask: [],
   scan: [],
+  /** v1.x CUR: the one context file the guarded proposal changes is one of these. */
+  'context-review': ['AGENTS.md', '**/AGENTS.md', 'context/**', '**/context/**'],
 } as const satisfies Partial<Record<StepKind, readonly string[]>>;
 
 function matchWhole(pat: readonly string[], pi: number, path: readonly string[], si: number): boolean {

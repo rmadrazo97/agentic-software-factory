@@ -40,16 +40,24 @@
 // `aggregates` reaches `EffectivePolicy.history`) and `runners.next`, the candidate runner
 // `replay --runner next` measures (any other runner name stays refused). `ceilings.models` bounds
 // both runners. A pack policy can only narrow levels, triggers and credentials (combine/table.ts).
-// `areas[].ship`/`build`, `apps.*.readers`, `path` and `environment` stay refused; the sre agent
+// `areas[].ship`/`build` stay refused (v1.x MAP moves `apps.*.readers`, `path` and `environment`,
+// below); the sre agent
 // is read by loadPack (`agents/sre.md`), not by these rows. `mergeTiers.autoMerge` stays
 // `report-only`.
 //
 // v0.8 agentic defence (plan-v0.8-security §4): `alert` joins `apps.*.triggers` (`APP_TRIGGERS`). It
 // starts work only while `DeployConfig.hooks` (the deployment's file, not a `.factory/` row) has a
-// source naming the app (inv-X-1, X-3); `backlog` and `schedule` stay refused. The dependency watch
-// (`DeployConfig.depWatch`) reads `security-update` in the same list: an app without it is not
-// watched. `dataBoundaries` now also names what the watch sends: public-registry package names and
-// versions, to `api.osv.dev` only (`depWatch.osv: false` refuses the host).
+// source naming the app (inv-X-1, X-3). The dependency watch (`DeployConfig.depWatch`) reads
+// `security-update` in the same list: an app without it is not watched. `dataBoundaries` now also
+// names what the watch sends: public-registry package names and versions, to `api.osv.dev` only
+// (`depWatch.osv: false` refuses the host).
+//
+// v1.x TRG (V1x contracts design D4): the lane and Policy trigger narrowings also admit `schedule`
+// (`APP_TRIGGERS`, `LANE_TRIGGERS`), one trigger per lane. A `schedule` or `alert` lane is a scan
+// lane: any number of them, each its own name, with no intake. Admitting `schedule` switches nothing
+// on (inv-X-1, X-3): a `schedule` lane fires only with `DeployConfig.schedules[<lane>]`, and the
+// run-time gate (`REFUSED_APP_TRIGGERS`) keeps refusing it until the clock is wired. `backlog` stays
+// refused.
 //
 // Decision 68: `mergeTiers.autoMerge.mode` (new leaf), enforced: the auto-merge switch, off
 // (`report-only`) by default. A pack repo's policy cannot set `low-risk` (refused by `checkSubset`; the
@@ -58,6 +66,9 @@
 // Decision 75: `apps.*.reviews` (new leaf), enforced: the per-repo opt-out of required reviews,
 // `required` by default. A pack repo's policy cannot set `optional` (refused by `checkSubset`; the
 // combine table's floor drops it anyway).
+//
+// v1.x CHT (decision 65): `factory:spec.chat.history` is enforced (default false): it reaches
+// `EffectiveConfig.chat` only when written, and the team chat door reads it.
 //
 // The unclassified-leaf test (subset-table.test.ts) walks every schema and fails on a leaf with
 // no row, a row with no schema node, or a duplicate. Widening a later rung = changing rows here.
@@ -68,8 +79,10 @@ import {
   HISTORY_MODES,
   ONBOARD_TRIGGERS,
   RAISE_TOOL,
-  REFUSED_APP_TRIGGERS,
+  TRG_LANE_TRIGGERS,
+  type TrgLaneTrigger,
 } from '@asf/api';
+import { MAP_SUBSET_ROWS } from '@asf/multi-app';
 import type { Factory, Lane } from './generated/factory.js';
 import type { ModelMapV07 } from './model-route.js';
 import {
@@ -153,12 +166,13 @@ const AUTO_MERGE_SWITCH =
 const APP_REVIEWS_REASON =
   "required reviews on the app's repo (decision 75): required (the default), or optional, where the CI credential check accepts a default branch with no required review (still a pull request, required status checks, no force-push or deletion, CODEOWNERS) and low-risk auto-merge may merge; a pack policy cannot set optional";
 const RAISE_CAP = 'the raise admission caps, counted under the raise lock (built-in default 2 a day, 3 open)';
-const NO_READERS = 'v0.8 runs read no other app: cross-app changes wait for a pilot with two coupled apps';
 const CREDENTIALS =
   "the deployment's credential registry: a run of the app gets only these names, each bound to host, method and path at its proxy; an unregistered name fails apply; a pack policy can only narrow the list";
-const APP_TRIGGERS_REASON = `the run-time gate: an app starts work only on a listed trigger (${APP_TRIGGERS.join(', ')}; session always; alert only while a hook source names the app; security-update also lets the dependency watch read the app); a pack policy can only narrow the list`;
+const APP_TRIGGERS_REASON = `the run-time gate: an app starts work only on a listed trigger (${APP_TRIGGERS.join(', ')}; session always; alert only while a hook source names the app; schedule only once the v1.x clock is on; security-update also lets the dependency watch read the app); a pack policy can only narrow the list`;
 const HISTORY =
   'none: no history analysis; aggregates (the built-in default): onboarding computes history statistics by fixed tools, and runs get shallow checkouts';
+const CHAT_HISTORY =
+  'the team chat door (only while DeployConfig.chat is set): false, the default, works through /factory in DMs only with the minimal Slack scopes; true, the install asks for the channel history scopes and the door reads mentions in the channels its bot is in';
 const PACK_TRUST =
   'the resolve layer refuses a packs.core URL outside packs.allow; local lines replace the official default, pack policies intersect';
 const RAISE_ONLY = `v0.5 registers one tool, ${RAISE_TOOL}: a build or fix step carries it only when the agent's tools and ceilings.tools both list it`;
@@ -177,14 +191,21 @@ export const V01_POLICY = 'local';
 export const V03_PACK = 'core';
 export const V03_PACK_API = 'asf.dev/v1alpha1';
 
-export type LaneKind = 'request' | 'session' | 'other';
+/** v1.x TRG: `schedule` and `alert` lanes are scan lanes (step kind `scan`). */
+export type LaneKind = 'request' | 'session' | TrgLaneTrigger | 'other';
 
 export function laneKind(lane: Lane | undefined): LaneKind {
   const t = lane?.triggers ?? [];
   if (t.length === 1 && t[0] === 'request') return 'request';
   if (t.length === 1 && t[0] === 'session') return 'session';
+  if (t.length === 1 && (TRG_LANE_TRIGGERS as readonly string[]).includes(t[0] as string))
+    return t[0] as TrgLaneTrigger;
   return 'other';
 }
+
+/** v1.x TRG: a scan lane's name, the key of `DeployConfig.schedules` (`LaneNameSchema`). */
+const SCAN_LANE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+const isScanLane = (k: LaneKind): k is TrgLaneTrigger => (TRG_LANE_TRIGGERS as readonly string[]).includes(k);
 
 function laneOf(v: SubsetValue): Lane | undefined {
   const name = v.keys[0];
@@ -236,6 +257,15 @@ const laneEntry = (v: SubsetValue): Narrowing => {
   const name = v.keys[0] as string;
   const kind = laneKind(v.value as Lane);
   if (kind === 'other') return null; // the triggers row says why
+  if (isScanLane(kind)) {
+    // v1.x TRG: any number of scan lanes, each named like a `DeployConfig.schedules` key.
+    return SCAN_LANE_NAME.test(name)
+      ? null
+      : {
+          refuse: `the ${kind} lane is named ${name}: a scan lane's name is ${SCAN_LANE_NAME.source}`,
+          fix: 'Rename the lane.',
+        };
+  }
   const lanes = Object.entries(v.factory?.spec.lanes ?? {});
   const first = lanes.find(([, l]) => laneKind(l) === kind)?.[0];
   if (first !== name) {
@@ -253,7 +283,7 @@ const laneEntry = (v: SubsetValue): Narrowing => {
 const laneTriggers = (v: SubsetValue): Narrowing => {
   const list = v.value as string[];
   for (const [i, t] of list.entries()) {
-    if (!(V01_TRIGGERS as readonly string[]).includes(t)) {
+    if (!(V01_TRIGGERS as readonly string[]).includes(t) && !(TRG_LANE_TRIGGERS as readonly string[]).includes(t)) {
       const event = (ONBOARD_TRIGGERS as readonly string[]).includes(t);
       return {
         refuse: event
@@ -265,9 +295,16 @@ const laneTriggers = (v: SubsetValue): Narrowing => {
     }
   }
   if (list.length > 1) {
+    if (list.every((t) => (V01_TRIGGERS as readonly string[]).includes(t))) {
+      return {
+        refuse: 'one lane with both request and session: v0.1 keeps them in separate lanes',
+        fix: 'Split it into a request lane and a session lane.',
+      };
+    }
+    // v1.x TRG: one trigger per lane.
     return {
-      refuse: 'one lane with both request and session: v0.1 keeps them in separate lanes',
-      fix: 'Split it into a request lane and a session lane.',
+      refuse: `a lane with ${list.length} triggers: one trigger per lane`,
+      fix: 'Split it into one lane per trigger.',
     };
   }
   return null;
@@ -280,6 +317,13 @@ const laneRef = (field: 'agent' | 'intake', expected: string) => {
       return {
         refuse: `a session lane with ${field}: v0.1 sessions run the owner's own agent (factory start)`,
         fix: `Remove ${field}.`,
+      };
+    }
+    if (isScanLane(kind) && field === 'intake') {
+      // v1.x TRG: a scan accepts nothing, so it has no intake; its agent is checked by resolve.
+      return {
+        refuse: `a ${kind} lane with intake: a scan lane has no intake (it accepts nothing)`,
+        fix: 'Remove intake.',
       };
     }
     if (kind === 'request' && v.value !== expected) {
@@ -301,8 +345,8 @@ const appRepo = (v: SubsetValue): Narrowing =>
       };
 
 /**
- * v0.8: `apps.*.triggers` admits `ONBOARD_TRIGGERS`; v0.8 agentic defence: and `alert`
- * (`APP_TRIGGERS`). `REFUSED_APP_TRIGGERS` (`backlog`, `schedule`) need a backlog and a clock.
+ * v0.8: `apps.*.triggers` admits `ONBOARD_TRIGGERS`; v0.8 agentic defence: and `alert`; v1.x TRG:
+ * and `schedule` (`APP_TRIGGERS`; it starts work only once the clock is on). `backlog` stays refused.
  */
 export const appTriggersNarrow = (v: SubsetValue): Narrowing => {
   const list = v.value as string[];
@@ -310,9 +354,10 @@ export const appTriggersNarrow = (v: SubsetValue): Narrowing => {
   if (i < 0) return null;
   const t = list[i] as string;
   return {
-    refuse: (REFUSED_APP_TRIGGERS as readonly string[]).includes(t)
-      ? `trigger ${t}: v0.8 does not start work on ${REFUSED_APP_TRIGGERS.join(', ')} (they need a backlog and a clock)`
-      : `trigger ${t}: v0.8 starts work only on ${APP_TRIGGERS.join(', ')}`,
+    refuse:
+      t === 'backlog'
+        ? `trigger ${t}: an app does not start work on backlog (it needs a backlog)`
+        : `trigger ${t}: an app starts work only on ${APP_TRIGGERS.join(', ')}`,
     fix: 'Remove the trigger.',
     at: [i],
   };
@@ -543,8 +588,14 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     reason: 'the repo a run checks out and publishes to',
     narrow: appRepo,
   },
-  { path: 'factory:spec.apps.*.path', class: 'refused', reason: 'v0.1 checks out whole repos (no monorepo subfolder)' },
-  { path: 'factory:spec.apps.*.environment', class: 'refused', reason: 'v0.1 boots no app environment' },
+  // v1.x MAP (V1x contracts design §4; request ahead-v1x-map §1): refused → enforced, with MAP's
+  // narrowings. Absent, an app is its whole repo with no environment, exactly as v0.8 (X1).
+  ...MAP_SUBSET_ROWS.filter((r) => r.path.startsWith('factory:')),
+  // v1.x CHT (decision 65): the factory's code chooses whether the team chat door reads channels.
+  // Absent: history off (X1: `EffectiveConfig.chat` stays absent, and nothing reads it while
+  // `DeployConfig.chat` is unset).
+  { path: 'factory:spec.chat', class: 'enforced', reason: CHAT_HISTORY },
+  { path: 'factory:spec.chat.history', class: 'enforced', reason: CHAT_HISTORY },
 
   // ---- policies/<name>.yaml ----
   { path: 'policy:apiVersion', class: 'enforced', reason: ENVELOPE },
@@ -555,7 +606,8 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   { path: 'policy:spec.levels.build', class: 'enforced', reason: LEVELS },
   { path: 'policy:spec.levels.propose', class: 'enforced', reason: LEVELS },
   { path: 'policy:spec.apps.*.triggers', class: 'enforced', reason: APP_TRIGGERS_REASON, narrow: appTriggersNarrow },
-  { path: 'policy:spec.apps.*.readers', class: 'refused', reason: NO_READERS },
+  // v1.x MAP: readers (absent: none); a pack policy alone can never set or widen it (MAP-2).
+  ...MAP_SUBSET_ROWS.filter((r) => r.path.startsWith('policy:')),
   { path: 'policy:spec.apps.*.credentials', class: 'enforced', reason: CREDENTIALS },
   { path: 'policy:spec.apps.*.reviews', class: 'enforced', reason: APP_REVIEWS_REASON },
   { path: 'policy:spec.areas[].apps', class: 'enforced', reason: 'scopes the area to these apps (tier function)' },

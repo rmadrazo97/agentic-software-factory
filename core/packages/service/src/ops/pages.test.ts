@@ -4,6 +4,10 @@
 // write-only (POST, no redirect, the answer never read); `DeployConfig` holds one organisation and,
 // of ours, only the write-only page webhook.
 import {
+  AcceptDeployConfigSchema,
+  ChatDeployConfigSchema,
+  ClientSecretSchema,
+  DeployAskConfigSchema,
   DeployDumpSchema,
   DeployImageSchema,
   type DeployLaunchFields,
@@ -13,6 +17,7 @@ import {
   DepWatchConfigSchema,
   type LogEntryInput,
   PAGE_KINDS,
+  PresidioRedactorConfigSchema,
   RunCredentialSchema,
   TokenSecretSchema,
 } from '@asf/api';
@@ -214,7 +219,9 @@ describe('inv-83: pages come from rows written after the run was stopped', () =>
 
 describe('inv-84 structural: one organisation, and of ours only a write-only webhook', () => {
   // v0.8 agentic defence (plan-v0.8-security §4): `hooks` (a listener, never an endpoint the service
-  // reads) and `depWatch`, each absent by default.
+  // reads) and `depWatch`; v1.x (V1x design §3): `accept`, `schedules`, `ask`, `chat`, `redactor`.
+  // Each absent by default. `accept.url` is the accept page's own origin (where people reach it),
+  // not an endpoint the service reads.
   const FIELDS = [
     'organisation',
     'credentials',
@@ -226,6 +233,11 @@ describe('inv-84 structural: one organisation, and of ours only a write-only web
     'image',
     'hooks',
     'depWatch',
+    'accept',
+    'schedules',
+    'ask',
+    'chat',
+    'redactor',
   ] as const;
   // Compile-time: every DeployLaunchFields key is listed here, and no other.
   type Missing = Exclude<keyof DeployLaunchFields, (typeof FIELDS)[number]>;
@@ -242,9 +254,16 @@ describe('inv-84 structural: one organisation, and of ours only a write-only web
     expect(urls(RunCredentialSchema.shape)).toEqual([]);
     expect(urls(TokenSecretSchema.shape)).toEqual([]);
     expect(urls(DepWatchConfigSchema.shape)).toEqual([]);
+    expect(urls(ClientSecretSchema.shape)).toEqual([]);
+    expect(urls(AcceptDeployConfigSchema.shape)).toEqual(['url']);
+    expect(urls(DeployAskConfigSchema.shape)).toEqual([]);
     expect(urls(DeployTrackerSchema.shape)).toEqual([]);
     expect(urls(DeployListenSchema.shape)).toEqual([]);
     expect(urls(DeployImageSchema.shape)).toEqual([]);
+    // v1.x wave 2 and 3: the team door names IDs and registry names only; the redactor's two URLs
+    // are the operator's own Presidio on the internal network (PRS-3), never a third party's.
+    expect(urls(ChatDeployConfigSchema.shape)).toEqual([]);
+    expect(urls(PresidioRedactorConfigSchema.shape)).toEqual(['url', 'anonymizerUrl']);
     // One `ours` destination, never a list (one per client).
     expect(DeployPagesSchema.safeParse({ ours: [{ url: OURS }], client: { url: CLIENT } }).success).toBe(false);
     expect(

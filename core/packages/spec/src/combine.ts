@@ -47,6 +47,8 @@ export interface CombinedAppGate {
   credentials: string[] | null;
   /** Decision 75: the repo's required reviews; null: none set (`required`). */
   reviews: AppReviews | null;
+  /** v1.x MAP: the apps whose runs may read this one (`"*"`: all); null: none set (none). */
+  readers: string[] | null;
 }
 
 /** v0.8: `levels.*` as combined; a level no policy sets is null (nobody holds it from teams). */
@@ -85,7 +87,12 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
     apps: new Map(
       Object.entries(spec.apps ?? {}).map(([app, gate]) => [
         app,
-        { triggers: gate.triggers ?? null, credentials: gate.credentials ?? null, reviews: gate.reviews ?? null },
+        {
+          triggers: gate.triggers ?? null,
+          credentials: gate.credentials ?? null,
+          reviews: gate.reviews ?? null,
+          readers: gate.readers ?? null,
+        },
       ]),
     ),
     levels: l ? { ship: l.ship ?? null, build: l.build ?? null, propose: l.propose ?? null } : null,

@@ -1,5 +1,5 @@
 // The layers on variants of the v0.1 files: schema, resolve, guardrails and the subset rows.
-import { formatSpecProblem } from '@asf/api';
+import { chatHistoryOn, formatSpecProblem } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { stringify } from 'yaml';
 import type { Lane } from './generated/factory.js';
@@ -279,9 +279,29 @@ const REFUSED: [string, Edit, string][] = [
     // v0.8 agentic defence admits `alert`; `schedule` stays refused (it needs a clock).
     'another policy trigger',
     (d) => {
-      d.policy.spec.apps = { 'my-app': { triggers: ['request', 'schedule'] } };
+      d.policy.spec.apps = { 'my-app': { triggers: ['request', 'backlog'] } };
     },
-    'trigger schedule',
+    'trigger backlog',
+  ],
+  // v1.x TRG: scan lanes have one trigger each, a schedules-key name and no intake.
+  [
+    'a lane with schedule and alert',
+    (d) => {
+      lanes(d).scan = { triggers: ['schedule', 'alert'], agent: 'core:implementer', maxOpenPRs: 1 } as Lane;
+    },
+    'one trigger per lane',
+  ],
+  [
+    'a scan lane with intake',
+    (d) => {
+      lanes(d).scan = {
+        triggers: ['schedule'],
+        agent: 'core:implementer',
+        intake: 'core:triage',
+        maxOpenPRs: 1,
+      } as Lane;
+    },
+    'a scan lane has no intake',
   ],
   [
     'a second request lane',
@@ -334,18 +354,19 @@ const REFUSED: [string, Edit, string][] = [
     'loads one pack, core',
   ],
   [
-    'apps.*.path',
-    (d) => {
-      d.factory.spec.apps = { 'my-app': { repo: '.', path: 'web' } };
-    },
-    'whole repos',
-  ],
-  [
-    'apps.*.environment',
+    // v1.x MAP: enforced, narrowed to a devcontainer.json (`appEnvironmentNarrow`).
+    'apps.*.environment that is not a devcontainer.json',
     (d) => {
       d.factory.spec.apps = { 'my-app': { repo: '.', environment: 'dev.json' } };
     },
-    'no app environment',
+    'not a devcontainer.json',
+  ],
+  [
+    'apps.*.path inside .github (MAP)',
+    (d) => {
+      d.factory.spec.apps = { 'my-app': { repo: '.', path: '.github/web' } };
+    },
+    'no app may live in',
   ],
   [
     'a repo off GitHub',
@@ -355,11 +376,11 @@ const REFUSED: [string, Edit, string][] = [
     'GitHub repos only',
   ],
   [
-    'policy readers',
+    'policy readers naming the app itself (MAP)',
     (d) => {
-      d.policy.spec.apps = { 'my-app': { triggers: ['request'], readers: ['*'] } };
+      d.policy.spec.apps = { 'my-app': { triggers: ['request'], readers: ['my-app'] } };
     },
-    'cross-app',
+    'lists itself as a reader',
   ],
   [
     'areas[].ship',
@@ -467,6 +488,83 @@ describe('v0.2: the session lane number (review budget, plan-v0.2 §3.2 step 2)'
     expect(report.problems).toEqual([]);
     expect(report.config?.attended).toBeNull();
     expect(report.config?.policy.ceilings.maxOpenPRs).toBe(2);
+  });
+});
+
+describe('v1.x TRG: schedule and alert validate (and switch nothing on: inv-X-1, X-3)', () => {
+  it('any number of scan lanes, and schedule and alert in an app’s triggers', () => {
+    const files = v01Files((d) => {
+      lanes(d)['dead-code'] = { triggers: ['schedule'], agent: 'core:implementer', maxOpenPRs: 1 } as Lane;
+      lanes(d)['script-alerts'] = { triggers: ['alert'], agent: 'core:implementer', maxOpenPRs: 1 } as Lane;
+      d.policy.spec.apps = { 'my-app': { triggers: ['request', 'schedule', 'alert'] } };
+    });
+    expect(run(files).problems.filter((p) => p.rule === 'unsupported-in-v0.1')).toEqual([]);
+  });
+});
+
+describe('v1.x MAP: path, environment and readers are enforced (absent: v0.8, inv-X-1)', () => {
+  it('a monorepo app root, its devcontainer and a reader grant validate and reach the configuration', () => {
+    const report = run(
+      v01Files((d) => {
+        d.factory.spec.apps = {
+          'my-app': { repo: '.', path: 'apps/web/', environment: '.devcontainer/devcontainer.json' },
+          api: { repo: 'https://github.com/octocat/api.git' },
+        };
+        d.policy.spec.apps = {
+          'my-app': { triggers: ['request'] },
+          api: { triggers: ['request'], readers: ['my-app'] },
+        };
+      }),
+    );
+    expect(report.problems).toEqual([]);
+    expect(report.config?.apps['my-app']).toMatchObject({
+      path: 'apps/web',
+      environment: '.devcontainer/devcontainer.json',
+    });
+    expect(report.config?.apps.api).not.toHaveProperty('path');
+    expect(report.config?.policy.apps.api?.readers).toEqual(['my-app']);
+    expect(report.config?.policy.apps['my-app']).not.toHaveProperty('readers');
+  });
+
+  it('a reader that is not an app is refused (guardrail)', () => {
+    const files = v01Files((d) => {
+      d.policy.spec.apps = { 'my-app': { triggers: ['request'], readers: ['ghost'] } };
+    });
+    expect(rulesOf(files)).toContain('unsupported-in-v0.1');
+  });
+});
+
+describe('v1.x CHT: chat.history is set in the factory code (decision 65; absent: off, inv-X-1)', () => {
+  it('absent: the configuration carries no chat block, so history reads off', () => {
+    const report = run(v01Files());
+    expect(report.problems).toEqual([]);
+    expect(report.config).not.toHaveProperty('chat');
+    expect(chatHistoryOn(report.config)).toBe(false);
+  });
+
+  it.each([
+    [{ history: true }, true],
+    [{ history: false }, false],
+    [{}, false],
+  ])('chat: %j validates, with no notice, and reads history %s', (chat, on) => {
+    const report = run(
+      v01Files((d) => {
+        (d.factory.spec as { chat?: object }).chat = chat;
+      }),
+    );
+    expect(report.problems).toEqual([]);
+    expect(report.config?.chat).toEqual({ history: on });
+    expect(chatHistoryOn(report.config)).toBe(on);
+  });
+
+  it.each([
+    ['a string', { history: 'yes' }, 'schema.type'],
+    ['an unknown key', { history: true, channels: ['C0TEAMCH1'] }, 'schema.unknown-key'],
+  ])('refuses %s', (_n, chat, rule) => {
+    const files = v01Files((d) => {
+      (d.factory.spec as { chat?: object }).chat = chat;
+    });
+    expect(rulesOf(files)).toEqual([rule]);
   });
 });
 

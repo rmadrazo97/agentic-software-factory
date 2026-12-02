@@ -523,6 +523,14 @@ export interface Forge {
    * failure throws (a caller reads a throw as no level). GitHub: repository metadata (read).
    */
   permission(r: Repo, userId: number): Promise<RepoPermission>;
+  /**
+   * v1.x ASK (V1x contracts design §3; spike ASK-S1): whether the forge user may read repo `r`.
+   * True only when the forge names a read role or higher for `user.login` *and* the user it
+   * answers for has the numeric ID `user.id`. Never cached: a revoked person stops reading at once.
+   * Throws `ForgeError('unavailable')` when the forge cannot say (the caller refuses: fail closed).
+   * GitHub: `GET /repos/{o}/{r}/collaborators/{login}/permission`.
+   */
+  canRead(r: Repo, user: { login: string; id: number }): Promise<boolean>;
 }
 
 // ---- model route (C10) ----

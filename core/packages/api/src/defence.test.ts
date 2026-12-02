@@ -27,9 +27,11 @@ const GHSA = 'GHSA-35jh-r3h4-6jhm';
 describe('lists grow by appending, never by a second list', () => {
   it('step kinds, triggers, classes and severities', () => {
     expect(STEP_KINDS.slice(0, V08_STEP_KINDS.length)).toEqual([...V08_STEP_KINDS]);
-    expect(STEP_KINDS.slice(V08_STEP_KINDS.length)).toEqual(['scan']);
+    // v1.x appends ASK's `ask` and CUR's `context-review` around `scan` (V1x design D3).
+    expect(STEP_KINDS.slice(V08_STEP_KINDS.length)).toEqual(['ask', 'scan', 'context-review']);
     expect(INPUT_KINDS).toContain('scan');
-    expect(RUN_TRIGGERS.at(-1)).toBe('alert');
+    // v1.x: TRG's `schedule` before `alert`, ASK's `ask` after it.
+    expect(RUN_TRIGGERS.slice(-3)).toEqual(['schedule', 'alert', 'ask']);
     expect(START_CLASSES.at(-1)).toBe('security');
     expect(ADVISORY_SEVERITIES.at(-1)).toBe('unknown');
     expect(REFUSED_APP_TRIGGERS).toEqual(['backlog', 'schedule']);
@@ -144,9 +146,10 @@ describe('the scan step and the alert raise', () => {
     trigger: 'alert',
     alert: { source: 'logs', alertId: 'a-1', fields: { rule: 'error-rate', count: 12 } },
   };
-  it('a scan input is alert-only in v0.8 (schedule lanes stay v1.x)', () => {
+  it('a scan input carries its alert exactly when the trigger is alert (v1.x: schedule has none)', () => {
     expect(ScanInputSchema.safeParse(scan).success).toBe(true);
-    expect(ScanInputSchema.safeParse({ ...scan, trigger: 'schedule', alert: null }).success).toBe(false);
+    expect(ScanInputSchema.safeParse({ ...scan, trigger: 'schedule', alert: null }).success).toBe(true);
+    expect(ScanInputSchema.safeParse({ ...scan, trigger: 'schedule' }).success).toBe(false);
     expect(ScanInputSchema.safeParse({ ...scan, alert: null }).success).toBe(false);
   });
 

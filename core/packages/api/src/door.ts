@@ -29,6 +29,21 @@ export const SlackWorkspaceIdSchema = z.string().regex(/^T[A-Z0-9]{2,20}$/);
 export const SlackUserIdSchema = z.string().regex(/^[UW][A-Z0-9]{2,20}$/);
 export const SlackChannelIdSchema = z.string().regex(/^D[A-Z0-9]{2,20}$/);
 
+// v1.x CHT: the team door's channel shapes.
+/** A channel the team door may answer mentions in: public `C…` or private `G…`; never a DM `D…`. */
+export const SlackTeamChannelIdSchema = z.string().regex(/^[CG][A-Z0-9]{2,20}$/);
+/** A DM channel (`D…`): the only kind the team door posts to (CHT-3). The v0.1 door's shape. */
+export const SlackDmChannelIdSchema = SlackChannelIdSchema;
+
+/**
+ * v1.x CHT: a chat account's key, `T…:U…` (workspace, user), as the team door names the person it
+ * acts for (`chatUser` on `request`, `status`, `needsYou`, `ask`) and as `chat_links.chat_user`
+ * holds it. The service honours it only from the `slack` door's token while `DeployConfig.chat`
+ * is set; otherwise `forbidden` (rule `door`).
+ */
+export const ChatUserKeySchema = z.string().regex(/^T[A-Z0-9]{2,20}:[UW][A-Z0-9]{2,20}$/);
+export type ChatUserKey = z.infer<typeof ChatUserKeySchema>;
+
 /**
  * The pinned Slack identity, read by the Slack door from its own 0600 `slack.yaml`. The pinned
  * user stands for the owner (decision 47). It is checked by the door before any parse

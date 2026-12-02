@@ -5,12 +5,22 @@
 // an `age` identity" and inv-84's "no endpoint the service reads from" hold because no such key
 // parses. Values (keys, tokens, webhook secrets) never sit here: files and Compose secrets only.
 import { z } from 'zod';
+import type { DeployAskConfig } from './ask.js';
+import { SlackTeamChannelIdSchema, SlackWorkspaceIdSchema } from './door.js';
 import { AGE_IDENTITY_MARK, AGE_RECIPIENT_RE } from './dump.js';
 import { KEY_PREFIX_RE, RepoSchema } from './ids.js';
-import type { HooksConfig } from './triggers.js';
+import type { RedactorConfig } from './redactor.js';
+import type { DeploySchedules, HooksConfig } from './triggers.js';
 
-/** A credential's registry name: what `Policy.apps.<app>.credentials` lists. */
-export const CredentialNameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,62}$/);
+/**
+ * A credential's registry name: what `Policy.apps.<app>.credentials` lists. v1.x (V1x design D2):
+ * v0.8's pattern kept, plus CHT's refusal of a token pasted where a name belongs (`xoxb-…`,
+ * `xapp-…`, `sk-ant-…`, `sk-or-…`).
+ */
+export const CredentialNameSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]{0,62}$/)
+  .refine((s) => !/^(xox[a-z]|xapp|sk-ant|sk-or)-/.test(s), { message: 'a token, not a registry name' });
 
 /** An absolute path to a 0600 file or a Compose secret (`/run/secrets/<name>`). */
 const SecretFileSchema = z
@@ -24,16 +34,34 @@ const HostSchema = z
   .regex(/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/);
 
 /**
- * v0.8 agentic defence (ported from v1.x D2, `hook-secret` only): the service-side secret kinds.
- * One registry holds them beside the run credentials, so there is one list to audit and rotate;
- * none is ever injected into a run (`Policy.apps.*.credentials` takes run entries only:
- * `credentials.not-for-runs`). `hook-secret`: `hooks.sources[].secret` (at least
- * `HOOK_SECRET_MIN_BYTES`, one per source). v1.x adds ACC's and CHT's kinds.
+ * v0.8 agentic defence and v1.x (V1x design D2): the service-side secret kinds. One registry holds
+ * them beside the run credentials, so there is one list to audit and rotate; none of them is ever
+ * injected into a run (`Policy.apps.*.credentials` takes run entries only:
+ * `credentials.not-for-runs`). `hook-secret` (v0.8): `hooks.sources[].secret` (at least
+ * `HOOK_SECRET_MIN_BYTES`, one per source). v1.x: `github-app`, `oauth-app` (ACC's
+ * `accept.oauthClient`) and the three `slack-*` (CHT's `chat.install.*`).
  */
-export const SERVICE_SECRET_KINDS = ['hook-secret'] as const;
+export const SERVICE_SECRET_KINDS = [
+  'github-app',
+  'oauth-app',
+  'slack-oauth-client',
+  'slack-bot-token',
+  'slack-app-token',
+  'hook-secret',
+] as const;
 export type ServiceSecretKind = (typeof SERVICE_SECRET_KINDS)[number];
+/** The service-secret kinds with a public client ID beside the secret file (v1.x). */
+export const CLIENT_SECRET_KINDS = [
+  'github-app',
+  'oauth-app',
+  'slack-oauth-client',
+] as const satisfies readonly ServiceSecretKind[];
 /** The service-secret kinds that are one secret value only. */
-export const TOKEN_SECRET_KINDS = ['hook-secret'] as const satisfies readonly ServiceSecretKind[];
+export const TOKEN_SECRET_KINDS = [
+  'slack-bot-token',
+  'slack-app-token',
+  'hook-secret',
+] as const satisfies readonly ServiceSecretKind[];
 /** A `hook-secret` value is at least this many bytes (v1.x D2). */
 export const HOOK_SECRET_MIN_BYTES = 32;
 
@@ -68,19 +96,29 @@ export const RunCredentialSchema = z
   .strict();
 export type RunCredential = z.infer<typeof RunCredentialSchema>;
 
-/** v1.x D2: a token or shared secret the service itself uses; the value in `file`. */
+/** v1.x (D2): an OAuth or app client the service itself uses: its public client ID; the secret in `file`. */
+export const ClientSecretSchema = z
+  .object({
+    ...credentialBase,
+    kind: z.enum(CLIENT_SECRET_KINDS),
+    clientId: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/),
+  })
+  .strict();
+export type ClientSecret = z.infer<typeof ClientSecretSchema>;
+
+/** v1.x (D2): a token or shared secret the service itself uses; the value in `file`. */
 export const TokenSecretSchema = z.object({ ...credentialBase, kind: z.enum(TOKEN_SECRET_KINDS) }).strict();
 export type TokenSecret = z.infer<typeof TokenSecretSchema>;
 
 /**
- * One entry of the credential registry (v1.x D2): a run credential (`kind` absent or `run`) or a
+ * One entry of the credential registry (D2): a run credential (`kind` absent or `run`) or a
  * service-side secret. Injection fields exist on run entries only, so a service secret can never
  * be bound to a run's proxy.
  */
-export const DeployCredentialSchema = z.union([RunCredentialSchema, TokenSecretSchema]);
+export const DeployCredentialSchema = z.union([RunCredentialSchema, ClientSecretSchema, TokenSecretSchema]);
 export type DeployCredential = z.infer<typeof DeployCredentialSchema>;
 /** A service-side registry entry (any kind but `run`). */
-export type ServiceSecret = TokenSecret;
+export type ServiceSecret = ClientSecret | TokenSecret;
 
 /** True for a run credential: `kind` absent or `run` (D2). Only these reach a proxy. */
 export function isRunCredential(c: DeployCredential): c is RunCredential {
@@ -241,6 +279,69 @@ export function localModeLine(v: LocalModeView): string {
     .map((p) => LOCAL_MODE_PROTECTION_TEXT[p])
     .join('; ')})`;
 }
+/**
+ * v1.x ACC (V1x contracts design §3): `DeployConfig.accept`. `url` is the accept page's public
+ * origin, which the link and every Host/Origin check use. `oauthClient` names the identity-only
+ * client's registry entry (kind `github-app` or `oauth-app`, D2): never a value, never the factory
+ * App. `listen` *(ours)*: the page binds loopback only; anything in front of it (a TLS proxy, a
+ * tunnel) is the operator's and forwards `url`'s Host. Present and invalid fails start, naming
+ * `accept` (X4). Absent: no page route is bound.
+ */
+export const AcceptDeployConfigSchema = z
+  .object({
+    url: z.url(),
+    oauthClient: CredentialNameSchema,
+    listen: z
+      .object({
+        host: z.enum(['127.0.0.1', '::1']),
+        port: z.number().int().min(1).max(65535),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export type AcceptDeployConfig = z.infer<typeof AcceptDeployConfigSchema>;
+
+/** The accept page's default listener *(ours)*: next to the API and MCP ports (`DEFAULT_PORTS.accept`). */
+export const DEFAULT_ACCEPT_LISTEN = { host: '127.0.0.1', port: 7463 } as const;
+
+// ---- v1.x CHT (V1x contracts design §4): the team chat door's config ----
+
+/** The credential-registry kinds `DeployConfig.chat.install` names (D2's service-secret kinds). */
+export const CHAT_CREDENTIAL_KINDS = {
+  oauthClient: 'slack-oauth-client',
+  botToken: 'slack-bot-token',
+  appToken: 'slack-app-token',
+} as const;
+
+/** Most channels the team door reads mentions in *(ours)*. */
+export const CHAT_CHANNELS_MAX = 50;
+
+/**
+ * `DeployConfig.chat` (CHT). `workspace`: the one Slack workspace the door serves; `install.*`:
+ * registry names (kinds in `CHAT_CREDENTIAL_KINDS`), never values (decision 71: the client's own
+ * app, installed by the client's admin; its tokens stay in the client's registry); `channels`
+ * *(ours)*: which channels are read when `factory.yaml` turns `chat.history` on (decision 73:
+ * absent or empty reads every channel the bot is in; a list narrows it). With history off (the
+ * default, decision 65) only `/factory` in a DM is read and the list is ignored. It needs
+ * `DeployConfig.accept` (the link page and install callback are ACC's page): start refuses
+ * `chat` without it, naming `chat door` (X4).
+ */
+export const ChatDeployConfigSchema = z
+  .object({
+    kind: z.literal('slack'),
+    workspace: SlackWorkspaceIdSchema,
+    install: z
+      .object({
+        oauthClient: CredentialNameSchema,
+        botToken: CredentialNameSchema,
+        appToken: CredentialNameSchema,
+      })
+      .strict(),
+    channels: z.array(SlackTeamChannelIdSchema).max(CHAT_CHANNELS_MAX).optional(),
+  })
+  .strict();
+export type ChatDeployConfig = z.infer<typeof ChatDeployConfigSchema>;
 
 /** The v0.8 deployment fields, as `DeployConfig` holds them. Each absent: fails closed where read. */
 export interface DeployLaunchFields {
@@ -264,6 +365,25 @@ export interface DeployLaunchFields {
    * where `security-update` is merged for an app (call 3); the watch itself is VS-4's and VS-6's.
    */
   depWatch?: DepWatchConfig;
+
+  // ---- v1.x (V1x contracts design §3): each absent is its module off (inv-X-1, X-3) ----
+
+  /** ACC: the accept page (`AcceptDeployConfigSchema`). Absent: no page route is bound. */
+  accept?: AcceptDeployConfig;
+  /** TRG (v1.x clock half): lane name → cron (`DeploySchedulesSchema`). Absent: no clock tick runs. */
+  schedules?: DeploySchedules;
+  /** ASK: `{}` is on (with the `core:answer` agent); absent is off (`DeployAskConfigSchema`). */
+  ask?: DeployAskConfig;
+  /**
+   * CHT (wave 2): the team chat door (`ChatDeployConfigSchema`); needs `accept`. Absent: the v0.1
+   * pinned DM door only; nothing of CHT loads and no team action is served.
+   */
+  chat?: ChatDeployConfig;
+  /**
+   * PRS (wave 3): the redactor run on every text field before triage reads it
+   * (`PresidioRedactorConfigSchema`). Absent: `maskRedactor`, the built-in mask only.
+   */
+  redactor?: RedactorConfig;
 }
 
 /**

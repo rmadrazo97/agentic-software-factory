@@ -2,7 +2,7 @@
 // request, brief or repo is ever added, except triage's stdin, which frames the masked request.
 // The same files make the same value in the service's `loadPack` (v0.3 §3.5), which reads the
 // pinned pack's files only: see `layout.ts` for the composition both follow.
-import type { CorePack, PackSkill, StepKind } from '@asf/api';
+import type { CorePack, PackKitStepKind, PackSkill } from '@asf/api';
 import { KIT_COMPOSITION, type KitSource, SESSION_COMPOSITION, type SkillName } from './layout.js';
 import type { PackSources } from './sources.js';
 
@@ -21,8 +21,8 @@ const skill = (sources: PackSources, name: SkillName): PackSkill =>
 
 export function composeCorePack(sources: PackSources): CorePack {
   const kitText = Object.fromEntries(
-    (Object.keys(KIT_COMPOSITION) as StepKind[]).map((kind) => [kind, compose(sources, KIT_COMPOSITION[kind])]),
-  ) as Record<StepKind, string>;
+    (Object.keys(KIT_COMPOSITION) as PackKitStepKind[]).map((kind) => [kind, compose(sources, KIT_COMPOSITION[kind])]),
+  ) as Record<PackKitStepKind, string>;
   const triagePrefix = sources.triageStdin.before;
   // v0.8 (V8-7): `sre` rides along as `CorePack.agents.sre` (proposed for V8-0's `pack.ts`; the
   // maintenance lane's card). No step kind composes it yet: no kit text holds it.

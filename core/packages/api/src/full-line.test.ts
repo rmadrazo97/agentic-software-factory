@@ -107,8 +107,18 @@ describe('states (v0.3 §5 states.ts)', () => {
 
 describe('steps (v0.3 §5 steps.ts)', () => {
   it('adds spec and onboard as step and input kinds, each with an object JSON Schema', () => {
-    // v0.8 agentic defence appends `scan` (never replaces).
-    expect(STEP_KINDS).toEqual(['triage', 'build', 'fix', 'verify', 'spec', 'onboard', 'scan']);
+    // v0.8 agentic defence appends `scan`; v1.x appends `ask` and `context-review` (never replaces).
+    expect(STEP_KINDS).toEqual([
+      'triage',
+      'build',
+      'fix',
+      'verify',
+      'spec',
+      'onboard',
+      'ask',
+      'scan',
+      'context-review',
+    ]);
     expect(INPUT_KINDS).toEqual(expect.arrayContaining(['spec', 'onboard']));
     for (const k of ['spec', 'onboard'] as const) {
       const s = stepOutputJsonSchema(k);
@@ -218,9 +228,17 @@ describe('paths (v0.3 §5 paths.ts)', () => {
     expect(isHiddenTextScope('src/specs.ts')).toBe(false);
   });
   it('invariant 9 extended: write scopes, matched on the whole path', () => {
-    // v0.8 agentic defence: `scan` writes nothing (every path outside its empty scope).
-    expect(STEP_WRITE_SCOPE).toEqual({ spec: ['specs/**'], onboard: ['AGENTS.md', '**/AGENTS.md'], scan: [] });
+    // v0.8 agentic defence: `scan` writes nothing (every path outside its empty scope); v1.x: `ask`
+    // writes nothing either, CUR's `context-review` context files only.
+    expect(STEP_WRITE_SCOPE).toEqual({
+      spec: ['specs/**'],
+      onboard: ['AGENTS.md', '**/AGENTS.md'],
+      ask: [],
+      scan: [],
+      'context-review': ['AGENTS.md', '**/AGENTS.md', 'context/**', '**/context/**'],
+    });
     expect(outsideWriteScope('scan', 'README.md')).toBe(true);
+    expect(outsideWriteScope('ask', 'README.md')).toBe(true);
     expect(outsideWriteScope('spec', 'specs/ASF-9/SPEC.md')).toBe(false);
     expect(outsideWriteScope('spec', 'specs/ASF-9/2-x.md')).toBe(false);
     for (const p of ['specs', 'src/specs/x.md', 'SPEC.md', 'README.md', '.github/workflows/ci.yml']) {

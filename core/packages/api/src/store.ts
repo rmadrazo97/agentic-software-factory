@@ -32,6 +32,7 @@ import type {
   Brief,
   BudgetQueuedRun,
   CredentialLease,
+  CrossAppLeg,
   FactoryState,
   ModelCall,
   MonthSpend,
@@ -50,8 +51,10 @@ import type {
   AutoMergeReportPoint,
   BudgetNoticeKind,
   Containment,
+  CrossAppPhase,
   ItemState,
   Lane,
+  LegState,
   MeterMode,
   ModelRouteName,
   RunReason,
@@ -125,6 +128,13 @@ export interface TriggerStore {
    * not a running alert run (nothing written).
    */
   endAlertRun?(runId: string): Promise<boolean>;
+  /**
+   * v1.x TRG (the clock half, D4): when a lane's schedule last fired for an app; null: never. Optional
+   * on the port: implemented with the clock (no clock tick runs while `DeployConfig.schedules` is
+   * absent, inv-X-1).
+   */
+  scheduleFired?(app: string, lane: string): Promise<Date | null>;
+  markScheduleFired?(app: string, lane: string, at: Date): Promise<void>;
 }
 
 // ---- v0.8 agentic defence (plan-v0.8-security §4): the dependency watch's store port ----
@@ -209,6 +219,28 @@ export interface DepWatchStore {
       version: string | null;
     }[]
   >;
+}
+
+// ---- v1.x MAP (request ahead-v1x-map §8): cross-app legs ----
+
+/**
+ * MAP's rows (migration `…_map.sql`): `cross_app_legs`. A port of its own, empty until a brief with
+ * `crossApp` is accepted (inv-X-1). `insertLegs` writes `crossapp.planned` and `moveLeg` writes
+ * `crossapp.leg` in the same transaction; a merged leg is final (the table's trigger refuses).
+ */
+export interface CrossAppLegStore {
+  insertLegs(
+    itemId: string,
+    legs: readonly { seq: number; phase: CrossAppPhase; apps: readonly string[]; repo: Repo }[],
+    actor: Actor,
+  ): Promise<void>;
+  moveLeg(
+    itemId: string,
+    seq: number,
+    to: { state: LegState; runId?: string; prNumber?: number },
+    actor: Actor,
+  ): Promise<CrossAppLeg>;
+  legs(itemId: string): Promise<CrossAppLeg[]>;
 }
 
 // ---- v0.4 (plan-v0.4 §3.1, §3.4, §3.5, §5): export, retention, digest ----

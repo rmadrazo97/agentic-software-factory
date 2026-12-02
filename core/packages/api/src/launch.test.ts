@@ -46,8 +46,7 @@ describe('the opaque actor (3.5)', () => {
 
 describe('states (plan §5)', () => {
   it('triggers gain the three event kinds and replay; lanes gain maintenance; kill gains app', () => {
-    // v0.8 agentic defence appends `alert`.
-    expect(RUN_TRIGGERS).toEqual(['request', 'retry', ...EVENT_KINDS, 'replay', 'alert']);
+    expect(RUN_TRIGGERS).toEqual(['request', 'retry', ...EVENT_KINDS, 'replay', 'schedule', 'alert', 'ask']); // v1.x: TRG, ASK
     expect(LANES).toContain('maintenance');
     expect(KILL_SCOPES).toEqual(['run', 'app', 'factory']);
     expect(AUTO_MERGE_BLOCKERS.slice(-4)).toEqual(['non-member', 'no-owner', 'below-ship', 'cooldown-exception']);

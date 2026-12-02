@@ -1,6 +1,6 @@
 // WP-2 acceptance: the unclassified-leaf test (plan §9). Every leaf of every schema has exactly
 // one row in the subset table; every row names a node that exists; §9's classes hold.
-import { ONBOARD_TRIGGERS, PRICE_ROW_KEYS, REFUSED_APP_TRIGGERS } from '@asf/api';
+import { APP_TRIGGERS, ONBOARD_TRIGGERS, PRICE_ROW_KEYS } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import type { SchemaPath } from './schema-walk.js';
 import { allSchemaContainers, allSchemaLeaves } from './schema-walk.js';
@@ -90,17 +90,13 @@ describe('the classes of plan §9', () => {
     'pack:',
     'pack:metadata.name',
     'pack:spec.requires.api',
-  ];
-  // v0.8 moved `runners.*` (for `next`), `apps.*.credentials` and `levels` to enforced.
-  const refused = [
-    'agent:',
-    'agent:spec.extends',
+    // v1.x MAP (V1x contracts design §4): an app root, its devcontainer and reader grants.
     'factory:spec.apps.*.path',
     'factory:spec.apps.*.environment',
     'policy:spec.apps.*.readers',
-    'policy:spec.areas[].ship',
-    'policy:spec.areas[].build',
   ];
+  // v0.8 moved `runners.*` (for `next`), `apps.*.credentials` and `levels` to enforced.
+  const refused = ['agent:', 'agent:spec.extends', 'policy:spec.areas[].ship', 'policy:spec.areas[].build'];
 
   it.each(enforced)('%s is enforced', (p) => expect(classOf(p)).toBe('enforced'));
   it.each(refused)('%s is refused', (p) => expect(classOf(p)).toBe('refused'));
@@ -133,27 +129,20 @@ describe('v0.8 moves (plan-v0.8 §4)', () => {
     'factory:spec.runners.*.limits.timeoutMinutes',
   ])('%s: enforced', (p) => expect(classOf(p)).toBe('enforced'));
 
-  it('mergeTiers.autoMerge stays report-only; readers, areas[].ship/build, path and environment stay refused', () => {
+  it('mergeTiers.autoMerge stays report-only; areas[].ship/build stay refused (v1.x MAP moved readers, path, environment)', () => {
     expect(classOf('policy:spec.mergeTiers.autoMerge')).toBe('report-only');
-    for (const p of [
-      'policy:spec.apps.*.readers',
-      'policy:spec.areas[].ship',
-      'policy:spec.areas[].build',
-      'factory:spec.apps.*.path',
-      'factory:spec.apps.*.environment',
-    ]) {
+    for (const p of ['policy:spec.areas[].ship', 'policy:spec.areas[].build']) {
       expect(classOf(p), p).toBe('refused');
     }
   });
 
-  it('apps.*.triggers admits request and the three event kinds; backlog, schedule and alert stay refused', () => {
+  it('apps.*.triggers admits request, the three event kinds, schedule and alert (v1.x TRG); backlog stays refused', () => {
     const p = 'policy:spec.apps.*.triggers';
     expect(narrow(p, [...ONBOARD_TRIGGERS])).toBeNull();
     expect(narrow(p, [])).toBeNull();
     expect(narrow(p, ['request', 'ci-failure'])).toBeNull();
-    // v0.8 agentic defence: `alert` is admitted (it starts nothing without a hook source naming the app).
-    expect(narrow(p, ['request', 'alert'])).toBeNull();
-    for (const t of REFUSED_APP_TRIGGERS) {
+    expect(narrow(p, [...APP_TRIGGERS])).toBeNull();
+    for (const t of ['backlog', 'webhook']) {
       expect(narrow(p, ['request', t]), t).toMatchObject({ refuse: expect.stringContaining(`trigger ${t}`), at: [1] });
     }
   });

@@ -26,6 +26,11 @@ export const LOCAL_FILES = {
   actAsPerson: '.config/asf/act-as-person',
   /** Slack door config. Read only by the Slack door. */
   slack: '.config/asf/slack.yaml',
+  /**
+   * v1.x CHT: the team door's config (workspace, channels, origin and the registry files of its
+   * tokens; no token values), rendered by `factory up` only when `DeployConfig.chat` is set.
+   */
+  slackTeam: '.config/asf/slack-team.yaml',
 } as const;
 
 /** Required file mode for every file in `LOCAL_FILES`; readers refuse a wider mode. */
@@ -35,6 +40,7 @@ export const LOCAL_DIR_MODE = 0o700;
 /** Listeners bind loopback only (invariant 1). */
 export const LOOPBACK_HOST = '127.0.0.1';
 /** Default ports; `service.yaml` may override, and doors then read `ASF_API_URL`. */
-export const DEFAULT_PORTS = { api: 7461, mcp: 7462 } as const;
+/** v1.x ACC: `accept` is the accept page's port, bound only when `DeployConfig.accept` is present. */
+export const DEFAULT_PORTS = { api: 7461, mcp: 7462, accept: 7463 } as const;
 /** Environment variable a door may set to reach a non-default API URL (loopback only). */
 export const API_URL_ENV = 'ASF_API_URL';

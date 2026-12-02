@@ -1,25 +1,43 @@
 // v0.8 agentic defence (plan-v0.8-security §3, §4; ported from `v1x-wave23`, TRG's alert half):
 // the `alert` trigger and the inbound endpoint. Off by default (inv-X-1): with `DeployConfig.hooks`
 // absent no listener is bound; a Policy that lists `alert` starts nothing until a hook source names
-// the app (X3). `schedule` lanes, the clock and `DeployConfig.schedules` stay v1.x. The webhook
-// names below moved verbatim from `@asf/webhooks`' proposed contract.
+// the app (X3). v1.x (TRG's clock half, D4): `schedule` lanes and `DeployConfig.schedules`; with
+// `schedules` absent no clock tick runs, and `schedule` stays a refused run trigger
+// (`REFUSED_APP_TRIGGERS`) until the clock is wired. The webhook names below moved verbatim from
+// `@asf/webhooks`' proposed contract.
 import { z } from 'zod';
 
-// ---- lanes ----
+// ---- lanes, and the clock half (v1.x D4) ----
 
 /**
  * The triggers a lane may list (`factory.yaml` `lanes.<name>.triggers`): one per lane. `request`
- * and `session` as v0.1; `alert` only through a hook source that names the lane (X3). v1.x adds
- * `schedule` with its clock.
+ * and `session` as v0.1; `schedule` (v1.x) fires only with `DeployConfig.schedules[<lane>]`,
+ * `alert` only through a hook source that names the lane (X3).
  */
-export const LANE_TRIGGERS = ['request', 'session', 'alert'] as const;
+export const LANE_TRIGGERS = ['request', 'session', 'schedule', 'alert'] as const;
 export type LaneTrigger = (typeof LANE_TRIGGERS)[number];
-/** The lane trigger TRG adds in v0.8; each lane of it is a scan lane (step kind `scan`). */
-export const TRG_LANE_TRIGGERS = ['alert'] as const satisfies readonly LaneTrigger[];
+/** The two lane triggers TRG adds; each lane of one of them is a scan lane (step kind `scan`). */
+export const TRG_LANE_TRIGGERS = ['schedule', 'alert'] as const satisfies readonly LaneTrigger[];
 export type TrgLaneTrigger = (typeof TRG_LANE_TRIGGERS)[number];
 
-/** A lane's name in `factory.yaml` (and, from v1.x, the key of `DeployConfig.schedules`). */
+/** A lane's name in `factory.yaml`, and the key of `DeployConfig.schedules`. */
 export const LaneNameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
+
+/** A cron line: five fields, UTC. Parsed by the clock's `parseCron` at start (X4); here only bounded. */
+export const CronSchema = z.string().min(9).max(100);
+/** *(ours)* A schedule fires at most once an hour: a tighter cron fails start. */
+export const SCHEDULE_MIN_INTERVAL_MINUTES = 60;
+/** At most this many scheduled lanes. */
+export const SCHEDULES_MAX = 16;
+
+/**
+ * `DeployConfig.schedules` (code health: "cadence is deployment config"): lane name → cron.
+ * Absent: no clock tick runs.
+ */
+export const DeploySchedulesSchema = z
+  .record(LaneNameSchema, CronSchema)
+  .refine((r) => Object.keys(r).length <= SCHEDULES_MAX, { message: `at most ${SCHEDULES_MAX} schedules` });
+export type DeploySchedules = z.infer<typeof DeploySchedulesSchema>;
 
 // ---- the inbound endpoint (moved from @asf/webhooks) ----
 

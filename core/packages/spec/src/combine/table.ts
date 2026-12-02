@@ -28,6 +28,7 @@
 // Decision 75: `apps.<name>.reviews: optional` (the per-repo opt-out of required reviews) is a
 // grant too: min in `APP_REVIEWS` order (required < optional); a pack's `reviews` is dropped unless
 // the base sets one, and then only narrows it (a pack can put reviews back, never take them off).
+
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
 import {
   EGRESS_ORDER as API_EGRESS_ORDER,
@@ -36,6 +37,7 @@ import {
   AUTO_MERGE_MODES,
   OFFICIAL_PACK_PREFIX,
 } from '@asf/api';
+import { intersectReaders } from '@asf/multi-app';
 
 type Ceilings = NonNullable<PolicySpec['ceilings']>;
 type Area = NonNullable<PolicySpec['areas']>[number];
@@ -123,8 +125,14 @@ function levels(a: Levels | undefined, b: Levels | undefined, mode: Mode): Level
 
 function appGate(a: AppGate | undefined, b: AppGate | undefined, mode: Mode): AppGate | undefined {
   // Readers and credentials default to none: a pack can narrow a list the base sets, never add one.
+  // v1.x MAP: readers intersect aware of `"*"` (`"*"` ∩ X = X), so a pack's narrowing of a local
+  // `"*"` holds instead of emptying the list; it still never widens (MAP-2).
   const grant = (k: 'readers' | 'credentials') =>
-    mode === 'floor' && a?.[k] === undefined ? undefined : intersect(a?.[k], b?.[k]);
+    mode === 'floor' && a?.[k] === undefined
+      ? undefined
+      : k === 'readers'
+        ? intersectReaders(a?.readers, b?.readers)
+        : intersect(a?.[k], b?.[k]);
   // Triggers: the base's unset list is the default under the floor, never "every trigger" (v0.8).
   const base = mode === 'floor' && b?.triggers !== undefined ? (a?.triggers ?? DEFAULT_APP_TRIGGERS) : a?.triggers;
   return prune({

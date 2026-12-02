@@ -3,6 +3,7 @@
 // stderr, error text, request, brief, review and report text never enter it. Every data shape
 // is strict, so an unknown field is refused rather than stored.
 import { z } from 'zod';
+import { ASK_REFUSALS } from './ask.js';
 import { DOOR_KINDS, type DoorKind } from './door.js';
 import { NoOwnerSchema, ValueNoteDataSchema } from './heartbeat.js';
 import {
@@ -39,11 +40,15 @@ import {
   AUTO_MERGE_REPORT_POINTS,
   type AutoMergeMode,
   BUDGET_NOTICE_KINDS,
+  CROSS_APP_FLAGS,
+  CROSS_APP_PHASES,
   DEFERRED_WHYS,
   HANDOVER_CHECKS,
   ITEM_ROUTES,
   ITEM_STATES,
+  LEG_STATES,
   MAX_ATTEMPTS,
+  MAX_CROSS_APP_LEGS,
   MODEL_REFUSALS,
   REAPED_KINDS,
   RUN_REASONS,
@@ -139,6 +144,13 @@ export const START_CHECKS = [
    * `session` starts (`factory_state.restore_checked_at` is null).
    */
   'install-incomplete',
+  // ---- v1.x MAP (written only while a MAP field is set) ----
+  /** A reader app's protected head could not be read, or more than 8 reader mounts. */
+  'reader-unavailable',
+  /** `apps.<n>.environment` missing or denied at the app commit, or the adapter cannot boot it. */
+  'environment-missing',
+  /** A cross-app leg's stored plan no longer passes on the current config. */
+  'cross-app-plan',
 ] as const;
 export type StartCheck = (typeof START_CHECKS)[number];
 
@@ -155,6 +167,8 @@ export const PUBLISH_CHECKS = [
   'secret-finding',
   // v0.8 agentic defence (inv-86, inv-88): a changed lockfile failed the post-install check.
   'lockfile-check',
+  /** v1.x MAP: a changed path outside every one of the run's app roots (onboarding §6 "Write"). */
+  'outside-app',
 ] as const;
 export type PublishCheck = (typeof PUBLISH_CHECKS)[number];
 
@@ -189,6 +203,8 @@ export const BRIEF_REFUSAL_CHECKS = [
   'config-invalid',
   // v0.3 (request V3-9): an onboarding accept whose app name the applied config already lists.
   'app-exists',
+  // v1.x MAP: the brief's `crossApp` plan fails `checkCrossAppPlan` at accept.
+  'cross-app-plan',
 ] as const;
 export type BriefRefusalCheck = (typeof BRIEF_REFUSAL_CHECKS)[number];
 
@@ -300,6 +316,8 @@ export const LOG_EVENTS = {
       sha256: Sha256HexSchema,
       /** Null only for an event item's service-built brief (3.6: nobody accepts it). */
       acceptorId: PersonRefSchema.nullable(),
+      /** v1.x ACC: `page` when the accept completed on the accept page; absent for every other door. */
+      via: z.enum(['page']).optional(),
     })
     .strict(),
   'brief.refused': z
@@ -746,6 +764,32 @@ export const LOG_EVENTS = {
    * notice). `perHour`: the source's hourly cap. The capped deliveries are counted, never run.
    */
   'alert.capped': z.object({ source: HookSourceNameSchema, perHour: count }).strict(),
+
+  // ---- v1.x (V1x contracts design §3): written only while the module is on. None is exported. ----
+
+  /** ASK: an ask was answered: checked claims, claims dropped by the quote check (ASK-2), repos mounted. */
+  'ask.answered': z.object({ claims: count, dropped: count, repos: count }).strict(),
+  /** ASK: an ask was refused (`ASK_REFUSALS`). Decision `refused`. */
+  'ask.refused': z.object({ rule: z.enum(ASK_REFUSALS) }).strict(),
+
+  // ---- wave 2 ----
+
+  /** CHT: a chat account was linked to a person (codes only: no ID, login or name). */
+  'chat.linked': z.object({}).strict(),
+  /** CHT: a chat account's link was dropped. */
+  'chat.unlinked': z.object({}).strict(),
+  /** MAP: a cross-app item's legs were planned at accept. */
+  'crossapp.planned': z.object({ legs: z.number().int().min(1).max(MAX_CROSS_APP_LEGS) }).strict(),
+  /** MAP: one leg moved. */
+  'crossapp.leg': z
+    .object({
+      seq: z.number().int().min(1).max(MAX_CROSS_APP_LEGS),
+      phase: z.enum(CROSS_APP_PHASES),
+      state: z.enum(LEG_STATES),
+    })
+    .strict(),
+  /** MAP: the item went on the needs-you list for a cross-app reason. */
+  'crossapp.flagged': z.object({ flag: z.enum(CROSS_APP_FLAGS) }).strict(),
 } as const satisfies Record<string, z.ZodType>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;

@@ -6,7 +6,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import type { OnboardingRender, OnboardReport, PolicySpec } from '@asf/api';
-import { EVENT_KINDS, LEVEL_TRIGGERS, onboardingReportPath, REFUSED_APP_TRIGGERS } from '@asf/api';
+import { EVENT_KINDS, LEVEL_TRIGGERS, onboardingReportPath } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { parse, stringify } from 'yaml';
 import { BUILT_IN_POLICY, combine } from './combine/table.js';
@@ -108,7 +108,7 @@ describe('v0.8 fields reach the effective configuration', () => {
 });
 
 describe('what stays refused', () => {
-  it.each(REFUSED_APP_TRIGGERS)('apps.*.triggers: %s', (t) => {
+  it.each(['backlog'] as const)('apps.*.triggers: %s', (t) => {
     const edit: Edit = (d) => {
       d.policy.spec.apps = { 'my-app': { triggers: ['request', t] } };
     };
@@ -133,12 +133,12 @@ describe('what stays refused', () => {
     expect(run(edit).problems[0]?.fix).toContain('apps.<name>.triggers');
   });
 
-  it('credentials on an unlisted app, readers and an area level', () => {
+  it('an area level (v1.x MAP moved readers to enforced)', () => {
     expect(
       rules((d) => {
         d.policy.spec.apps = { 'my-app': { triggers: ['request'], readers: ['*'] } };
       }),
-    ).toEqual(['unsupported-in-v0.1']);
+    ).toEqual([]);
     expect(
       rules((d) => {
         d.policy.spec.areas = [{ paths: ['db/**'], ship: ['@acme/leads'] }];

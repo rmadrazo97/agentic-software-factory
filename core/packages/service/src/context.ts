@@ -42,6 +42,7 @@
 //   wiring `proxy`, `harnessHosts`, `egress`, `reaper`, the reaper timer ..... V6-11 (wiring.ts, main.ts, loop.ts)
 import type { Readable } from 'node:stream';
 import {
+  type AcceptVia,
   type ActionInput,
   type ActionInvoker,
   type ActionOutput,
@@ -233,6 +234,12 @@ export interface Caller {
    * (opaque ID and the level read just now). Absent: v0.7's single-owner path.
    */
   person?: ActingPerson;
+  /**
+   * v1.x ACC (V1x contracts design §3): `page` for an `accept` the accept page makes in-process in
+   * a forge session (ACC-1); recorded as `brief.accepted.via`. Absent for every door call: no new
+   * door kind (`DOOR_KINDS` stays three, ADR-0003).
+   */
+  via?: AcceptVia;
 }
 
 /**

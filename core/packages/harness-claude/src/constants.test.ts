@@ -50,9 +50,19 @@ describe('tool constants of §6', () => {
   });
 
   it('every step kind has a row, and only triage and verify cannot write', () => {
-    expect([...STEP_KINDS].sort()).toEqual(['build', 'fix', 'onboard', 'scan', 'spec', 'triage', 'verify']);
-    // v0.8 agentic defence: `scan` reads only.
-    expect(STEP_KINDS.filter((k) => !stepMayWrite(k))).toEqual(['triage', 'verify', 'scan']);
+    expect([...STEP_KINDS].sort()).toEqual([
+      'ask',
+      'build',
+      'context-review',
+      'fix',
+      'onboard',
+      'scan',
+      'spec',
+      'triage',
+      'verify',
+    ]);
+    // v1.x: ask, scan and context-review read only (CUR's proposal is the step's output).
+    expect(STEP_KINDS.filter((k) => !stepMayWrite(k))).toEqual(['triage', 'verify', 'ask', 'scan', 'context-review']);
   });
 
   it('S3 question 1 is unanswered: settings may load mid-run (the safer default)', () => {
@@ -84,8 +94,8 @@ describe('tool constants of §6', () => {
     expect(GET_STEP_INPUT_TOOL_ID).toBe('mcp__factory__get_step_input');
     // v0.5 §3.1 step 1: added per launch, never in the step table.
     expect(RAISE_TOOL_ID).toBe('mcp__factory__raise');
-    expect(RAISE_STEP_KINDS).toEqual(['build', 'fix', 'scan']); // v0.8 agentic defence (v1.x D3)
-    expect(STEP_KINDS.filter(isRaiseStepKind)).toEqual(['build', 'fix', 'scan']);
+    expect(RAISE_STEP_KINDS).toEqual(['build', 'fix', 'ask', 'scan']); // v1.x (D3)
+    expect(STEP_KINDS.filter(isRaiseStepKind)).toEqual(['build', 'fix', 'ask', 'scan']);
     for (const kind of STEP_KINDS) expect(CLAUDE_STEP_TOOLS[kind].allowedTools ?? []).not.toContain(RAISE_TOOL_ID);
     expect(CLAUDE_CLEAR_LIST).toEqual(
       expect.arrayContaining(['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_OAUTH_TOKEN']),

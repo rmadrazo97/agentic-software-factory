@@ -161,13 +161,19 @@ describe.skipIf(!baseUrl)('initial migration', () => {
         // v0.7 review fix S4: every admitted model call, written at admit.
         'admitted_calls',
         // v0.8 agentic defence (plan-v0.8-security §4): TRG's alert rows, SEC's paged keys, the watch.
+        // v1.x (V1x contracts design §6): ASK's log, CHT's links, MAP's legs, TRG's schedules; each
+        // empty while its module is off.
         'alert_events',
         'alert_pages',
         'app_checks',
+        'ask_log',
         'briefs',
         // v0.7 (plan-v0.7 §6): the three tables of the key route.
         'budget_notices',
+        // v1.x wave 2: CHT's links and MAP's legs.
+        'chat_links',
         'credential_leases',
+        'cross_app_legs',
         'dep_denied',
         'depwatch_runs',
         'egress_denials',
@@ -185,6 +191,7 @@ describe.skipIf(!baseUrl)('initial migration', () => {
         'run_steps',
         'run_text',
         'runs',
+        'schedules',
         // v0.8: the tracker poll's cursor.
         'tracker_cursor',
         'work_items',

@@ -22,12 +22,12 @@ export const RAISE_TOOL = 'raise' as const;
 export const RAISE_TOOL_ID = `mcp__${MCP_SERVER_NAME}__${RAISE_TOOL}` as const;
 /**
  * The only step kinds that may carry the `raise` tool; a harness throws for any other (v0.5 §5
- * seams). v0.8 agentic defence (v1.x D3): `scan` (a finding of an `alert` run). `RAISE_TOOL_ID`
- * stays out of `STEP_TOOLS`: it is added per launch, as v0.5, when the agent's `tools` and
- * `ceilings.tools` both hold `raise`. One gate.
+ * seams). v1.x (V1x design D3): `ask` (a gap in certified context) and `scan` (a finding of a
+ * schedule or alert lane). `RAISE_TOOL_ID` stays out of `STEP_TOOLS`: it is added per launch, as
+ * v0.5, when the agent's `tools` and `ceilings.tools` both hold `raise`. One gate.
  */
-export const RAISE_STEP_KINDS = ['build', 'fix', 'scan'] as const satisfies readonly StepKind[];
-/** True for `build`, `fix` and `scan`. */
+export const RAISE_STEP_KINDS = ['build', 'fix', 'ask', 'scan'] as const satisfies readonly StepKind[];
+/** True for `build`, `fix`, `ask` and `scan`. */
 export function isRaiseStepKind(kind: StepKind): boolean {
   return (RAISE_STEP_KINDS as readonly StepKind[]).includes(kind);
 }
@@ -80,12 +80,29 @@ export const STEP_TOOLS: Readonly<
     mcp: true,
     maxTurns: 'limits',
   },
-  /** v0.8 agentic defence (v1.x TRG-4): read, maybe raise, never write (`STEP_WRITE_SCOPE.scan` is empty). */
+  /** v1.x ASK (ASK-5): read tools over the mount only; writes nothing (`STEP_WRITE_SCOPE.ask` is empty). */
+  ask: {
+    tools: ['Read', 'Grep', 'Glob'],
+    allowedTools: ['Read', 'Grep', 'Glob', GET_STEP_INPUT_TOOL_ID],
+    mcp: true,
+    maxTurns: STEP_LIMITS.askTurns,
+  },
+  /** v1.x TRG (TRG-4): read, maybe raise, never write (`STEP_WRITE_SCOPE.scan` is empty). */
   scan: {
     tools: ['Read', 'Grep', 'Glob'],
     allowedTools: ['Read', 'Grep', 'Glob', GET_STEP_INPUT_TOOL_ID],
     mcp: true,
     maxTurns: STEP_LIMITS.scanTurns,
+  },
+  /**
+   * v1.x CUR: read tools only; the proposal is the step's output (`CandidateSchema`), which the
+   * service guards and publishes itself (`STEP_WRITE_SCOPE['context-review']` bounds that file).
+   */
+  'context-review': {
+    tools: ['Read', 'Grep', 'Glob'],
+    allowedTools: ['Read', 'Grep', 'Glob', GET_STEP_INPUT_TOOL_ID],
+    mcp: true,
+    maxTurns: STEP_LIMITS.contextReviewTurns,
   },
 };
 
@@ -118,8 +135,11 @@ export const SANDBOX_TOOLS_BY_KIND: Readonly<Record<StepKind, readonly SandboxTo
   verify: ['read'],
   spec: ['read', 'write', 'edit'],
   onboard: SANDBOX_TOOLS,
-  /** v0.8 agentic defence: `scan` reads only, as `verify`. */
+  /** v1.x: `ask` and `scan` read only, as `verify`. */
+  ask: ['read'],
   scan: ['read'],
+  /** v1.x CUR: reads only; its one-file proposal is output, not a write. */
+  'context-review': ['read'],
 };
 
 /**

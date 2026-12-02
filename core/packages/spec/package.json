@@ -28,6 +28,7 @@
   },
   "dependencies": {
     "@asf/api": "workspace:*",
+    "@asf/multi-app": "workspace:*",
     "ajv": "catalog:",
     "ajv-formats": "catalog:",
     "yaml": "catalog:"

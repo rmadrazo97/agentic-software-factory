@@ -11,9 +11,20 @@
 // `Authorization: Bearer <api token>` and `x-asf-door: <kind>`; 200 carries the output,
 // anything else the `ApiErrorBody`. Outputs are already masked by the service.
 import { z } from 'zod';
+import { AskInputSchema, AskReplySchema } from './ask.js';
+import {
+  ChatLinkCodeInputSchema,
+  ChatLinkCodeOutputSchema,
+  ChatUnlinkInputSchema,
+  ChatUnlinkOutputSchema,
+  ChatWhoamiInputSchema,
+  ChatWhoamiOutputSchema,
+  ExternalStatusInputSchema,
+  ExternalStatusViewSchema,
+} from './chat.js';
 import { ConfigViewSchema } from './config.js';
 import { LocalModeViewSchema } from './deploy.js';
-import type { DoorKind } from './door.js';
+import { ChatUserKeySchema, type DoorKind } from './door.js';
 import { ApiError, type ApiErrorCode } from './errors.js';
 import {
   BRIEF_REFUSAL_CHECKS,
@@ -478,6 +489,11 @@ export const AcceptHandoverSchema = z
     criteria: z.number().int().nonnegative(),
     questions: z.number().int().nonnegative(),
     command: z.string().regex(new RegExp(`^factory accept ${WORK_ITEM_KEY_SOURCE}$`)),
+    /**
+     * v1.x ACC: the accept page's link, set only when `DeployConfig.accept` is present. It holds
+     * the item key only: no token and no brief text (ACC-3). Absent: v0.3's hand-over, unchanged.
+     */
+    url: z.url().optional(),
   })
   .strict();
 export type AcceptHandover = z.infer<typeof AcceptHandoverSchema>;
@@ -853,6 +869,15 @@ export const DIGEST_CLAIM_DOOR = 'slack' as const satisfies DoorKind;
 
 const ALL_DOORS = ['cli', 'slack', 'mcp'] as const satisfies readonly DoorKind[];
 
+/**
+ * v1.x CHT (V1x design §4): the person the team door acts for, on `request`, `status`,
+ * `needsYou` (and ASK's `ask`). Optional and absent from every v0.x call. The service honours it
+ * only from the `slack` door's token while `DeployConfig.chat` is set, and refuses any other
+ * caller that sends it (`forbidden`, rule `door`); an unlinked one is refused `forbidden`, rule
+ * `unlinked`, before a handler runs (CHT-1).
+ */
+const chatUser = ChatUserKeySchema.optional();
+
 // ---- the catalogue ----
 
 export const ACTIONS = {
@@ -860,7 +885,7 @@ export const ACTIONS = {
   request: action({
     name: 'request',
     summary: 'Create a work item; triage starts',
-    input: z.object({ app: AppNameSchema, text: z.string().min(1).max(STEP_LIMITS.requestText) }).strict(),
+    input: z.object({ app: AppNameSchema, text: z.string().min(1).max(STEP_LIMITS.requestText), chatUser }).strict(),
     /**
      * v0.8 (3.2): `key` is the tracker's key (`<prefix>-<n>`), and `url` the tracker item's link
      * (`Tracker.url`), absent while no tracker is wired. Never a title.
@@ -908,7 +933,7 @@ export const ACTIONS = {
   needsYou: action({
     name: 'needsYou',
     summary: 'What needs the owner',
-    input: z.object({ app: AppNameSchema.optional() }).strict(),
+    input: z.object({ app: AppNameSchema.optional(), chatUser }).strict(),
     output: z
       .object({
         rows: z.array(NeedsYouRowSchema),
@@ -955,7 +980,11 @@ export const ACTIONS = {
     name: 'status',
     summary: 'Factory health and open items, or one item',
     input: z
-      .object({ key: WorkItemKeySchema.optional(), sinceLogId: z.number().int().nonnegative().optional() })
+      .object({
+        key: WorkItemKeySchema.optional(),
+        sinceLogId: z.number().int().nonnegative().optional(),
+        chatUser,
+      })
       .strict(),
     output: z.discriminatedUnion('kind', [
       z
@@ -1352,6 +1381,84 @@ export const MCP_ACTION_NAMES = ACTION_NAMES.filter((n) => ACTIONS[n].mcpTool !=
  * no use for the owner's weekly numbers, and v0.3's list is closed).
  */
 export const MCP_SESSION_EXCLUDED = ['digest'] as const satisfies readonly ActionName[];
+/**
+ * v1.x (V1x contracts design §3, inv-X-1): actions of optional modules. The static catalogue grows
+ * here; the served one (`ACTIONS`, from which every door's list, the HTTP routes and the MCP tools
+ * are derived) does not. A door serves one of these only when its module is on, through the wave's
+ * wiring (`servedActions`); while off, a direct call answers the module's `not-enabled` rule.
+ * Wave 1: ASK's `ask` (all doors; `mutates`: it spends one of the person's 20 a day, so no blind retry).
+ * Wave 2: CHT's `chatWhoami`, `chatLinkCode`, `chatUnlink` (`slack`) and `externalStatus` (`mcp`).
+ */
+export const OPTIONAL_ACTIONS = {
+  ask: action({
+    name: 'ask',
+    summary: 'Ask certified context a question: checked quotes, or not found',
+    input: AskInputSchema,
+    output: AskReplySchema,
+    doors: ALL_DOORS,
+    path: '/v1/ask',
+    mcpTool: 'ask',
+    mutates: true,
+  }),
+  /**
+   * Wave 2, CHT: is this chat account linked? Reads `chat_links` only. `slack` door only, and only
+   * while `DeployConfig.chat` is set.
+   */
+  chatWhoami: action({
+    name: 'chatWhoami',
+    summary: 'Is this chat account linked to a person',
+    input: ChatWhoamiInputSchema,
+    output: ChatWhoamiOutputSchema,
+    doors: ['slack'],
+    path: '/v1/chat/whoami',
+    mcpTool: null,
+    mutates: false,
+  }),
+  /** Wave 2, CHT (CHT-2): a single-use link code, posted to the person's own DM only. */
+  chatLinkCode: action({
+    name: 'chatLinkCode',
+    summary: 'Issue a single-use code to link this chat account on the accept page',
+    input: ChatLinkCodeInputSchema,
+    output: ChatLinkCodeOutputSchema,
+    doors: ['slack'],
+    path: '/v1/chat/link-code',
+    mcpTool: null,
+    mutates: true,
+  }),
+  /** Wave 2, CHT: drops this chat account's link. */
+  chatUnlink: action({
+    name: 'chatUnlink',
+    summary: 'Unlink this chat account',
+    input: ChatUnlinkInputSchema,
+    output: ChatUnlinkOutputSchema,
+    doors: ['slack'],
+    path: '/v1/chat/unlink',
+    mcpTool: null,
+    mutates: true,
+  }),
+  /**
+   * Wave 2, CHT (CHT-4, decision 52): the external status view, a key and one of five words per
+   * item. MCP door only, to a registered external agent whose `statusView` switch is on; none
+   * registered: refused, so the view is off. Its own action, not a `status` input: `status`'s
+   * output union is narrowed on `kind` by every door (design deviation, V1x-23).
+   */
+  externalStatus: action({
+    name: 'externalStatus',
+    summary: 'Item keys and status words for a registered external agent',
+    input: ExternalStatusInputSchema,
+    output: ExternalStatusViewSchema,
+    doors: ['mcp'],
+    path: null,
+    mcpTool: 'external_status',
+    mutates: false,
+  }),
+} as const;
+export type OptionalActions = typeof OPTIONAL_ACTIONS;
+export type OptionalActionName = keyof OptionalActions;
+export type OptionalActionInput<N extends OptionalActionName> = z.infer<OptionalActions[N]['input']>;
+export type OptionalActionOutput<N extends OptionalActionName> = z.infer<OptionalActions[N]['output']>;
+export const OPTIONAL_ACTION_NAMES = Object.keys(OPTIONAL_ACTIONS) as OptionalActionName[];
+
 /**
  * v0.3 §3.6: the tools the launcher's `/session` endpoint lists: read-only ones only (a session
  * may read run-written text, so it gets nothing that starts, stops or answers a run).

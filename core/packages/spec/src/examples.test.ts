@@ -103,14 +103,12 @@ const EXPECTED: Record<string, string[]> = {
     '.factory/factory.yaml:22 unsupported-in-v0.1', // maintenance: other triggers
     // v0.8: core:sre (line 23) is a core pack agent.
     '.factory/factory.yaml:26 unsupported-in-v0.1', // development: backlog
-    '.factory/factory.yaml:35 unsupported-in-v0.1', // apps.*.path
-    '.factory/factory.yaml:38 unsupported-in-v0.1', // apps.*.environment
+    // v1.x MAP: apps.*.path (line 35) and apps.*.environment (line 38) are enforced.
     '.factory/models.yaml:0 required-in-v0.1',
     // v0.8: levels (line 8) are enforced.
     '.factory/policies/acme.yaml:14 unsupported-in-v0.1', // policy apps triggers: backlog
-    '.factory/policies/acme.yaml:15 unsupported-in-v0.1', // readers
+    // v1.x MAP: readers (lines 15, 18) are enforced.
     '.factory/policies/acme.yaml:17 unsupported-in-v0.1',
-    '.factory/policies/acme.yaml:18 unsupported-in-v0.1',
     '.factory/policies/acme.yaml:20 unsupported-in-v0.1',
     '.factory/policies/acme.yaml:26 unsupported-in-v0.1', // areas[].ship
     '.factory/policies/acme.yaml:30 unsupported-in-v0.1',

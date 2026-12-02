@@ -1,4 +1,6 @@
 export type { Mask } from '@asf/api';
+// v1.x PRS (V1x contracts design D1): the one `Redactor` contract, defined in api (SHD's local tool
+// and the doors import api only); the suite is `contract/redactor.ts`.
 // Re-exported from api for adapters, which may import seams only: the one mask (invariant 15,
 // defined in api so doors can use it), the `claude` contract of plan §6 (harness adapter), and
 // the factory branch names (forge adapter).
@@ -122,6 +124,7 @@ export {
   mask,
   maskDeep,
   maskLine,
+  maskRedactor,
   mcpConfigFor,
   NO_AUTHOR_REASONS,
   type NoAuthorReason,
@@ -131,6 +134,8 @@ export {
   PACKAGE_TOKEN_RE,
   PERSON_ATTRIBUTE_KEYS,
   PROVIDER_CHECK_MAX_DAYS,
+  type PresidioRedactorConfig,
+  PresidioRedactorConfigSchema,
   type PricedCounts,
   parseClaudeVersion,
   parsePrices,
@@ -140,11 +145,23 @@ export {
   RAISE_TOOL,
   RAISE_TOOL_ID,
   type RawText,
+  REDACT_ENTITY_RE,
+  REDACT_FAILURES,
+  REDACT_FIELDS,
   REPO_PERMISSIONS,
   RESOURCE_ALLOW_LIST,
   type ReadInput,
   ReadInputSchema,
   type ReadOutput,
+  type RedactFailure,
+  type RedactField,
+  RedactFieldSchema,
+  type Redactor,
+  type RedactorConfig,
+  type RedactorEvent,
+  type RedactorFieldConfig,
+  type RedactRequest,
+  type RedactResult,
   type RepoPermission,
   S3_SETTINGS_MAY_LOAD_MID_RUN,
   SANDBOX_TOOL_IDS,
@@ -204,6 +221,7 @@ export { sandboxHarnessHost } from './harness-host.js';
 export * from './layout.js';
 export type * from './otlp-collected.js';
 export { proxyEnvFor } from './proxy-env.js';
+export type * from './recipe.js';
 export * from './rules.js';
 export * from './tar.js';
 export { noopTelemetry } from './telemetry.js';

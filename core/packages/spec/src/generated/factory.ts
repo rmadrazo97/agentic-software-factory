@@ -59,6 +59,7 @@ export interface FactorySpec {
   apps?: {
     [k: string]: App;
   };
+  chat?: Chat;
 }
 export interface PackSource {
   git: HttpsUrl;
@@ -130,4 +131,13 @@ export interface App {
    * Path to the app's devcontainer.json, relative to the app root.
    */
   environment?: string;
+}
+/**
+ * The team chat door's settings the factory chooses (read only while the deployment turns the door on). Omitted: history false.
+ */
+export interface Chat {
+  /**
+   * false (default): the bot works only through /factory in DMs and asks for the minimal Slack scopes. true: the install asks for the channel history scopes and the bot may read the channels it is in.
+   */
+  history?: boolean;
 }

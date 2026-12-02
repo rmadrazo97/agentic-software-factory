@@ -990,7 +990,38 @@ export class GitHubForge implements Forge {
     if (data.user?.id !== userId) throw malformed('permission');
     return permissionOf(data.permission);
   }
+
+  /**
+   * v1.x ASK (spike ASK-S1): `GET /repos/{o}/{r}/collaborators/{login}/permission`. True only for a
+   * read role or higher *and* the answering user's numeric ID equal to `user.id`. A 404 (no such
+   * user) is false; any other failure throws `unavailable` (fail closed). Never cached.
+   */
+  async canRead(r: Repo, user: { login: string; id: number }): Promise<boolean> {
+    checkRepo(r);
+    if (!GITHUB_LOGIN_RE.test(user.login) || !Number.isSafeInteger(user.id) || user.id <= 0) return false;
+    const kit = this.kit(r);
+    let data: unknown;
+    try {
+      ({ data } = await kit.request('GET /repos/{owner}/{repo}/collaborators/{username}/permission', {
+        owner: r.owner,
+        repo: r.name,
+        username: user.login,
+      }));
+    } catch (e) {
+      if (statusOf(e) === 404) return false;
+      throw new ForgeError('unavailable', 'GET collaborator permission');
+    }
+    const d = data as { permission?: unknown; role_name?: unknown; user?: { id?: unknown } | null };
+    if (d.user?.id !== user.id) return false;
+    const role = typeof d.role_name === 'string' ? d.role_name : d.permission;
+    return typeof role === 'string' && READ_ROLES.has(role);
+  }
 }
+
+/** GitHub logins: letters, digits and single hyphens, at most 39 characters. */
+const GITHUB_LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+/** Roles (and legacy permissions) that may read a repository. */
+const READ_ROLES: ReadonlySet<string> = new Set(['read', 'triage', 'write', 'maintain', 'admin']);
 
 export function createGitHubForge(options: GitHubForgeOptions): Forge {
   return new GitHubForge(options);

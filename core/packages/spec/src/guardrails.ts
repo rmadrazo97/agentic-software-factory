@@ -20,6 +20,7 @@
 // a pack policy can only lower them (combine/table.ts).
 
 import type { PolicySpec, SpecProblem } from '@asf/api';
+import { appRootKey, readersWidening } from '@asf/multi-app';
 import type { CombinedPolicy } from './combine.js';
 import { policiesInForce, toCombined, treePolicy } from './combine.js';
 import type { Factory, Sandbox } from './generated/factory.js';
@@ -214,13 +215,17 @@ function appProblems(f: ManifestFile, factory: Factory, inForce: readonly Manife
     (spec.mergeTiers?.autoMerge?.apps ?? []).forEach((app, j) => {
       unknown(p, ['spec', 'mergeTiers', 'autoMerge', 'apps', j], app);
     });
+    // v1.x MAP: every reader but `"*"` is a listed app.
+    for (const [app, gate] of Object.entries(spec.apps ?? {})) {
+      (gate.readers ?? []).forEach((r, j) => {
+        if (r !== '*') unknown(p, ['spec', 'apps', app, 'readers', j], r);
+      });
+    }
   }
   const seen = new Map<string, string>();
   for (const [name, app] of Object.entries(apps)) {
-    const key = `${app.repo
-      .toLowerCase()
-      .replace(/\.git$/, '')
-      .replace(/\/$/, '')}\u0000${app.path ?? ''}`;
+    // v1.x MAP: `apps/web` and `apps/web/` are one root.
+    const key = appRootKey(app.repo, app.path);
     const first = seen.get(key);
     if (first !== undefined) {
       out.push(
@@ -276,6 +281,33 @@ export function checkGuardrails(tree: Tree, packs: readonly PolicySpec[] = []): 
   return [
     ...ceilingProblems(f, factory, combined, from, setBy),
     ...appProblems(f, factory, inForce),
+    ...readersProblems(f, tree, combined, packs),
     ...modelProblems(f, factory, tree.models),
   ];
+}
+
+/**
+ * v1.x MAP-2, the check of record: every reader grant in force is one the local (human-merged)
+ * policies make. Empty by construction of the combine (`intersectReaders` under the floor rule).
+ */
+function readersProblems(
+  f: ManifestFile,
+  tree: Tree,
+  combined: CombinedPolicy,
+  packs: readonly PolicySpec[],
+): SpecProblem[] {
+  if (packs.length === 0) return [];
+  const local = toCombined(treePolicy(tree, []));
+  const localApps = Object.fromEntries([...local.apps].map(([n, g]) => [n, { readers: g.readers ?? undefined }]));
+  const effective = Object.fromEntries([...combined.apps].map(([n, g]) => [n, { readers: g.readers ?? [] }]));
+  return readersWidening(localApps, effective).map((w) =>
+    problem(
+      'guardrails',
+      'guardrail.readers-widened',
+      f.path,
+      null,
+      `app ${quote(w.app)} grants reader ${quote(w.reader)} that no local policy grants`,
+      'Grant readers in a local policy only; a pack policy can narrow them, never set them.',
+    ),
+  );
 }

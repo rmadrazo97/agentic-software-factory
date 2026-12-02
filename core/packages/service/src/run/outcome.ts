@@ -17,6 +17,8 @@ export function publishRefusalReason(
 ): Extract<RunReason, 'forbidden-path' | 'hidden-text' | 'harness' | 'checks'> {
   switch (check) {
     case 'forbidden-path':
+    // v1.x MAP: a path outside every one of the run's app roots is a forbidden path for that run.
+    case 'outside-app':
       return 'forbidden-path';
     case 'hidden-text':
       return 'hidden-text';

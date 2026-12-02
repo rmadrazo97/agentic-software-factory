@@ -4,7 +4,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import type { LockedPack, V08StepKind } from '@asf/api';
-import { STEP_KINDS, V08_STEP_KINDS } from '@asf/api';
+import { V08_STEP_KINDS } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { stringify } from 'yaml';
 import { SPEC_DIR } from '../testing/tree-files.js';
@@ -126,7 +126,8 @@ describe('loadPack: a valid tree', () => {
     if (!withScan.ok) throw new Error(JSON.stringify(withScan.problems));
     expect(withScan.pack.kitText.scan).toBe('Scan kit.\n');
     expect(withScan.pack.stdin.scan).toBe('Scan sentence.');
-    expect(Object.keys(withScan.pack.kitText).sort()).toEqual([...STEP_KINDS].sort());
+    // v1.x's `ask` and `context-review` have no core kit text (their launch is refused).
+    expect(Object.keys(withScan.pack.kitText).sort()).toEqual([...V08_STEP_KINDS, 'scan'].sort());
   });
 
   it('triageStdin places the request verbatim at the end, never as a pattern', () => {

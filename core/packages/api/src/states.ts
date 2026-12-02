@@ -174,20 +174,22 @@ export type OnboardTrigger = (typeof ONBOARD_TRIGGERS)[number];
 export const REFUSED_APP_TRIGGERS = ['backlog', 'schedule'] as const;
 
 /**
- * v0.8 agentic defence: the triggers `Policy.apps.<name>.triggers` validates (the subset table).
- * `alert` starts work only while a `DeployConfig.hooks` source names the app (inv-X-1, X-3);
- * `backlog` and `schedule` stay refused.
+ * The triggers `Policy.apps.<name>.triggers` validates (the subset table). v0.8 agentic defence:
+ * `alert` starts work only while a `DeployConfig.hooks` source names the app (inv-X-1, X-3). v1.x
+ * TRG (V1x design D4): `schedule` validates too but stays in `REFUSED_APP_TRIGGERS`, the run-time
+ * gate's list, until the clock is wired. `backlog` stays refused everywhere.
  */
-export const APP_TRIGGERS = [...ONBOARD_TRIGGERS, 'alert'] as const;
+export const APP_TRIGGERS = [...ONBOARD_TRIGGERS, 'schedule', 'alert'] as const;
 export type AppTrigger = (typeof APP_TRIGGERS)[number];
 
 /**
  * How a run came to exist. v0.8: the three event kinds (an `sre` run, no accept) and `replay`
- * (`replay --runner`: no work item, no publish, no `raise`; inv-80). v0.8 agentic defence (v1.x
- * TRG): `alert` (a `scan` run on an accepted delivery: no item, brief, branch or pull request;
- * TRG-4), written only while a hook source exists.
+ * (`replay --runner`: no work item, no publish, no `raise`; inv-80). v1.x (V1x design D3, D4):
+ * TRG's `schedule` (a scan lane on its clock: no item, no brief) and `alert` (a scan lane on a
+ * signed delivery: no item, brief, branch or pull request; TRG-4), then ASK's `ask` (one run per
+ * ask, writes nothing). Each is written only while its module is on.
  */
-export const RUN_TRIGGERS = ['request', 'retry', ...EVENT_KINDS, 'replay', 'alert'] as const;
+export const RUN_TRIGGERS = ['request', 'retry', ...EVENT_KINDS, 'replay', 'schedule', 'alert', 'ask'] as const;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];
 
 /**
@@ -671,3 +673,24 @@ export type ReapedKind = (typeof REAPED_KINDS)[number];
 
 /** v0.6 §3.5: the reaper's sweep period (it also sweeps once at start). */
 export const REAPER_INTERVAL_MS = 2 * 60 * 1000;
+
+// ---- v1.x MAP (V1x contracts design §4; request ahead-v1x-map §6): cross-app items ----
+
+/** Expand, migrate, contract (onboarding §6): the provider adds, consumers move, the provider removes. */
+export const CROSS_APP_PHASES = ['expand', 'migrate', 'contract'] as const;
+export type CrossAppPhase = (typeof CROSS_APP_PHASES)[number];
+
+/**
+ * One leg = one repo and one phase = one run, one branch and one pull request *(ours)*. `planned` →
+ * `running` (its run is live, no pull request yet) → `open` → `merged` | `closed` (closed
+ * unmerged). `refused`: its run ended before a pull request existed. `merged` is final.
+ */
+export const LEG_STATES = ['planned', 'running', 'open', 'merged', 'closed', 'refused'] as const;
+export type LegState = (typeof LEG_STATES)[number];
+
+/** Why a cross-app item is flagged on the needs-you list. Codes, never text. */
+export const CROSS_APP_FLAGS = ['stalled', 'leg-refused', 'complete-me'] as const;
+export type CrossAppFlag = (typeof CROSS_APP_FLAGS)[number];
+
+/** *(ours)* Legs per cross-app item: two phases on a provider plus four consumers. */
+export const MAX_CROSS_APP_LEGS = 6;

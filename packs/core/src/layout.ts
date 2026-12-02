@@ -9,9 +9,9 @@ import {
   DIFF_COVERAGE_STATUS,
   PACK_ONBOARD_SCRIPTS_DIR,
   PACK_TRIAGE_STDIN_FILE,
+  type PackKitStepKind,
   RAISE_TOOL,
   STEP_WRITE_SCOPE,
-  type StepKind,
   TRIAGE_STDIN_PLACEHOLDER,
   type V08StepKind,
 } from '@asf/api';
@@ -84,7 +84,7 @@ export type KitPart = keyof typeof KIT_FILES;
 export const STDIN_FILE = 'kit/stdin.yaml';
 /** The step kinds with a fixed stdin sentence (triage's stdin is `TRIAGE_STDIN_FILE`). */
 export const STDIN_KINDS = ['build', 'fix', 'verify', 'spec', 'onboard', 'scan'] as const satisfies readonly Exclude<
-  StepKind,
+  PackKitStepKind,
   'triage'
 >[];
 /**
@@ -103,7 +103,7 @@ export type KitSource = KitPart | 'card' | `skill:${SkillName}`;
  * v0.8 agentic defence: keyed by every step kind. `scan` is its read-only rules alone (not `run`,
  * which allows installs); the lane's add-on agent card and skill are appended at launch.
  */
-export const KIT_COMPOSITION: Readonly<Record<StepKind, readonly KitSource[]>> = {
+export const KIT_COMPOSITION: Readonly<Record<PackKitStepKind, readonly KitSource[]>> = {
   triage: ['triage', 'skill:triage'],
   build: ['run', 'change', 'card'],
   fix: ['run', 'change', 'fix', 'card'],

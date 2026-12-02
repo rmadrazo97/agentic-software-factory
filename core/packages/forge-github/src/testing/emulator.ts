@@ -373,6 +373,25 @@ export class GitHubEmulator {
     this.repoOf(repo).checkRuns.push({ id: this.nextId++, sha, name, status, conclusion, completedAt: at });
   }
 
+  // ---- v1.x scripting: read access (`Forge.canRead`) ----
+
+  /** Repo key → user ID → repository role. */
+  private readonly readAccess = new Map<string, Map<number, string>>();
+  /** True: the permission endpoint answers 502. */
+  private readAccessDown = false;
+
+  /** Sets (or, with null, removes) a user's role on `repo`: `read`, `triage`, `write`, `maintain` or `admin`. */
+  setReadAccess(repo: Repo, userId: number, role: string | null): void {
+    const m = this.readAccess.get(this.key(repo)) ?? new Map<number, string>();
+    if (role === null) m.delete(userId);
+    else m.set(userId, role);
+    this.readAccess.set(this.key(repo), m);
+  }
+
+  setReadAccessDown(down: boolean): void {
+    this.readAccessDown = down;
+  }
+
   // ---- v0.8 scripting: organisations, review comments, alerts, pull times ----
 
   /** An organisation with the App installed (members read by default), its members and teams. */
@@ -709,6 +728,17 @@ export class GitHubEmulator {
         ? { kind: 'app', appId: this.appId }
         : { kind: 'user', repositoryRoleId: auth.user.roleId };
     const actorId = auth.kind === 'installation' ? this.botId : auth.user.id;
+    const perm = /^\/collaborators\/([^/]+)\/permission$/.exec(rest);
+    if (perm && method === 'GET') {
+      // v1.x ASK: the collaborator permission `Forge.canRead` reads.
+      if (this.readAccessDown) return [502, { message: 'Bad Gateway' }];
+      const login = decodeURIComponent(perm[1] as string).toLowerCase();
+      const u = [...this.usersById.values()].find((x) => x.login.toLowerCase() === login);
+      if (!u) return [404, { message: 'Not Found' }];
+      const role = this.readAccess.get(this.key({ owner: m[1] as string, name: m[2] as string }))?.get(u.id) ?? null;
+      const permission = role === null ? 'none' : role === 'triage' ? 'read' : role === 'maintain' ? 'write' : role;
+      return [200, { permission, role_name: role ?? 'none', user: { login: u.login, id: u.id, type: 'User' } }];
+    }
     return this.repoRoute(e, ctx, rest, actor, actorId);
   }
 

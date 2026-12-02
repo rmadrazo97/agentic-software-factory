@@ -52,6 +52,8 @@ export {
   type ProxyContractEnv,
   proxyContract,
 } from './proxy.js';
+export { type RecipeRunnerFixture, recipeRunnerContract } from './recipe-runner.js';
+export { CONTRACT_SECRETS, type RedactorContractEnv, redactorContract } from './redactor.js';
 export { type SandboxContractEnv, sandboxContract } from './sandbox.js';
 export { ROOT_TESTS_ENABLED, type SandboxVmContractEnv, sandboxVmContract } from './sandbox-vm.js';
 export {

@@ -387,7 +387,19 @@ export interface EffectivePolicy {
    * Decision 75: `reviews`, set only when the Policy marks the app's repo `optional`; absent (or
    * anything else) reads as `required`.
    */
-  apps: Record<string, { triggers: string[]; credentials?: string[]; reviews?: AppReviews }>;
+  apps: Record<
+    string,
+    {
+      triggers: string[];
+      credentials?: string[];
+      reviews?: AppReviews;
+      /**
+       * v1.x MAP: `Policy.apps.<n>.readers` after the combine (`"*"` or app names): whose runs may
+       * read this app's repo. Absent: none (and a pack policy alone can never set it: MAP-2).
+       */
+      readers?: string[];
+    }
+  >;
   /**
    * v0.8 (3.5): who holds which level. Absent or null: no level from teams, so only the configured
    * owner acts (v0.7's single-owner rule) and every other person is a non-member.
@@ -473,7 +485,17 @@ export interface EffectiveConfig {
    * (level 1 of onboarding: `[]`; level 2: `['request']`); absent means read `policy.apps`, and an
    * app absent there allows nothing.
    */
-  apps: Record<string, { repo: Repo; triggers?: string[] }>;
+  apps: Record<
+    string,
+    {
+      repo: Repo;
+      triggers?: string[];
+      /** v1.x MAP: `apps.<n>.path`, no trailing `/`. Absent or null: the repo root (v0.8). */
+      path?: string | null;
+      /** v1.x MAP: `apps.<n>.environment`, relative to the app root. Absent or null: none. */
+      environment?: string | null;
+    }
+  >;
   policy: EffectivePolicy;
   models: EffectiveModels;
   /**
@@ -487,6 +509,24 @@ export interface EffectiveConfig {
    * the log- and script-triage agents of `alert` runs). Absent: no add-on pack is on.
    */
   addOnPacks?: { security?: LockedPack<'security'> };
+  /**
+   * v1.x CHT (decision 65): `factory.yaml` `spec.chat`, set only when the factory writes the block.
+   * `history` (default false): the team chat door reads the channels its bot is in (mentions, and
+   * the install asks for the history scopes). Absent or false: `/factory` in DMs only, minimal
+   * scopes. Read only while `DeployConfig.chat` is set; a pack cannot set it (`factory.yaml` is
+   * local, under the always-human `.factory/**`). Use `chatHistoryOn` to read it.
+   */
+  chat?: EffectiveChat;
+}
+
+/** v1.x CHT (decision 65): the team chat settings the factory's code sets. */
+export interface EffectiveChat {
+  history: boolean;
+}
+
+/** Decision 65: channel history is on only when the factory's code says `chat.history: true`. */
+export function chatHistoryOn(config: Pick<EffectiveConfig, 'chat'> | null | undefined): boolean {
+  return config?.chat?.history === true;
 }
 
 // ---- v0.3 §3.5: policy combine (spec "Reuse and merging") ----

@@ -103,6 +103,19 @@
           "type": "object",
           "propertyNames": { "$ref": "#/$defs/dnsLabel" },
           "additionalProperties": { "$ref": "#/$defs/app" }
+        },
+        "chat": { "$ref": "#/$defs/chat" }
+      }
+    },
+    "chat": {
+      "title": "Chat",
+      "description": "The team chat door's settings the factory chooses (read only while the deployment turns the door on). Omitted: history false.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "history": {
+          "description": "false (default): the bot works only through /factory in DMs and asks for the minimal Slack scopes. true: the install asks for the channel history scopes and the bot may read the channels it is in.",
+          "type": "boolean"
         }
       }
     },

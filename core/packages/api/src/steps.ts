@@ -2,9 +2,18 @@
 // validated with these shapes after `parseResult`, then every string is masked. Inputs reach
 // the agent only through the MCP tool `get_step_input` (never argv, environment or a file).
 import { z } from 'zod';
+import { AnswerOutputSchema } from './ask.js';
+import { CandidateSchema, ContextReviewInputSchema } from './context-review.js';
 import { AppNameSchema, RepoSchema, ShaSchema, WorkItemKeySchema } from './ids.js';
 import { DedupeKeySchema } from './raise.js';
-import { EVENT_KINDS, ITEM_ROUTES, type OnboardTrigger, ROUTES } from './states.js';
+import {
+  CROSS_APP_PHASES,
+  EVENT_KINDS,
+  ITEM_ROUTES,
+  MAX_CROSS_APP_LEGS,
+  type OnboardTrigger,
+  ROUTES,
+} from './states.js';
 import {
   ALERT_FIELD_NAME_RE,
   ALERT_FIELDS_MAX,
@@ -18,11 +27,22 @@ import {
  * Steps the service runs in a sandbox. `session` is not a step: it is `factory start`.
  * v0.3: `spec` (routes Spec and Program, plan-v0.3 §3.1, §3.2: questions or a spec) and
  * `onboard` (§3.4: one step in a checkout of the new repo, returning `OnboardReport`).
- * v0.8 agentic defence (ported from v1.x D3; appended, never replaced): `scan`, the read-only kind
- * of an `alert` run: read, maybe raise, never write. It runs only while a hook source names the app,
- * and only with kit text for it (the executor refuses a kind without: `preflight: no-kit-text`).
+ * v1.x (V1x design D3; appended, never replaced): `ask` (ASK: read certified context, return
+ * quotes) and `scan` (TRG: the read-only kind of `schedule` and `alert` lanes: read, maybe raise,
+ * never write). Each runs only while its module is on. Wave 2: `context-review` (CUR: the curator
+ * reads certified context and proposes one bounded edit to one context file).
  */
-export const STEP_KINDS = ['triage', 'build', 'fix', 'verify', 'spec', 'onboard', 'scan'] as const;
+export const STEP_KINDS = [
+  'triage',
+  'build',
+  'fix',
+  'verify',
+  'spec',
+  'onboard',
+  'ask',
+  'scan',
+  'context-review',
+] as const;
 export type StepKind = (typeof STEP_KINDS)[number];
 export const StepKindSchema = z.enum(STEP_KINDS);
 /** The step kinds of v0.8, each with kit text in the core pack (`PACK_KIT_COMPOSITION`). */
@@ -41,7 +61,17 @@ export function isV08StepKind(kind: StepKind): kind is V08StepKind {
 }
 
 /** Kinds `get_step_input` serves: every step but triage, plus the attended `session`. */
-export const INPUT_KINDS = ['build', 'fix', 'verify', 'session', 'spec', 'onboard', 'scan'] as const;
+export const INPUT_KINDS = [
+  'build',
+  'fix',
+  'verify',
+  'session',
+  'spec',
+  'onboard',
+  'ask',
+  'scan',
+  'context-review',
+] as const;
 export type InputKind = (typeof INPUT_KINDS)[number];
 
 /** Fixed caps. Lengths are in UTF-16 code units (JavaScript string length) unless named bytes. */
@@ -88,13 +118,47 @@ export const STEP_LIMITS = {
   agentsMdFilesMax: 20,
   /** A repo-relative path a step reports (spec paths, `AGENTS.md` paths). */
   reportedPath: 300,
-  /** v0.8 agentic defence (v1.x TRG) *(ours)*: fixed turns of a `scan` step. */
+  /** v1.x ASK: fixed turns and wall clock (seconds) of an `ask` step (`ASK_LIMITS`). */
+  askTurns: 12,
+  askTimeoutSeconds: 180,
+  /** v1.x TRG *(ours)*: fixed turns of a `scan` step. */
   scanTurns: 30,
+  /** v1.x ASK: one `ask` step's mount holds at most this many repo folders (scopes). */
+  askScopesMax: 64,
+  /** v1.x CUR *(ours)*: fixed turns of a `context-review` step. */
+  contextReviewTurns: 20,
 } as const;
 
 const text = (max: number) => z.string().min(1).max(max);
 
 // ---- outputs (what the agent returns; `--json-schema`) ----
+
+/**
+ * v1.x MAP: the plan `core:plan` writes for a cross-app change, carried in the brief so the accept
+ * names it by the brief's hash and a person approves which apps are written. One leg is one repo
+ * and one phase. Untrusted until `checkCrossAppPlan` passes at accept; checked again at each leg's
+ * start (`cross-app-plan`).
+ */
+export const CrossAppPlanSchema = z
+  .object({
+    legs: z
+      .array(
+        z
+          .object({
+            /** `factory.yaml` app names (DNS labels, as the schema's `apps` keys). */
+            apps: z
+              .array(z.string().regex(/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/))
+              .min(1)
+              .max(MAX_CROSS_APP_LEGS),
+            phase: z.enum(CROSS_APP_PHASES),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(MAX_CROSS_APP_LEGS),
+  })
+  .strict();
+export type CrossAppPlan = z.infer<typeof CrossAppPlanSchema>;
 
 /** Triage output. Spec and Program routes cannot be accepted in v0.1. */
 export const DraftBriefSchema = z
@@ -150,7 +214,16 @@ export type ReviewBrief = z.infer<typeof ReviewBriefSchema>;
  * service route (v0.3 §3.4: an `onboard` item's fixed-template brief). Triage still returns
  * `DraftBriefSchema` only (its `--json-schema`), so triage can never produce `onboard`.
  */
-export const BriefBodySchema = DraftBriefSchema.extend({ route: z.enum(ITEM_ROUTES) }).strict();
+/**
+ * v1.x MAP: `crossApp`, the cross-app plan, rides on the brief (so `briefSha256` covers it and the
+ * person who accepts approves which apps are written). It is on the brief body, not on triage's
+ * output: triage's `--json-schema` and the core pack's triage skill stay v0.8's (X1); MAP's plan
+ * step writes it. Absent: today's single-app item, unchanged.
+ */
+export const BriefBodySchema = DraftBriefSchema.extend({
+  route: z.enum(ITEM_ROUTES),
+  crossApp: CrossAppPlanSchema.optional(),
+}).strict();
 export type BriefBody = z.infer<typeof BriefBodySchema>;
 
 const criteria = z.array(text(STEP_LIMITS.criterion)).min(STEP_LIMITS.acceptanceMin).max(STEP_LIMITS.acceptanceMax);
@@ -356,7 +429,9 @@ export const STEP_OUTPUT_SCHEMAS = {
   verify: ReviewBriefSchema,
   spec: SpecOutputSchema,
   onboard: OnboardReportSchema,
+  ask: AnswerOutputSchema,
   scan: ScanOutputSchema,
+  'context-review': CandidateSchema,
 } as const satisfies Record<StepKind, z.ZodType>;
 export type StepOutput<K extends StepKind> = z.infer<(typeof STEP_OUTPUT_SCHEMAS)[K]>;
 
@@ -645,14 +720,42 @@ export const OnboardInputSchema = z
   .strict();
 export type OnboardInput = z.infer<typeof OnboardInputSchema>;
 
-// ---- v0.8 agentic defence (ported from v1.x D3): `scan` ----
+// ---- v1.x (V1x contracts design D3): `ask` and `scan` ----
 
-/** A pack agent reference, `<pack>:<name>` (e.g. `security:log-triage`). */
+/** A pack agent reference, `<pack>:<name>` (e.g. `security:log-triage`, `core:answer`). */
 export const AgentRefSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}:[a-z0-9][a-z0-9-]{0,62}$/);
 
+/** Masked text a step reads as data (the service masks it before it is stored or served). */
+const MaskedQuestionSchema = z.string().min(1).max(4000);
+
 /**
- * A `scan` step's input. `trigger` is `alert` (v1.x adds `schedule`); `alert` is the delivery's
- * fixed-shape fields (TRG-1). Nothing of a delivery's body but those fields reaches the step (TRG-5).
+ * v1.x ASK: an `ask` step's input. `question` is masked (ASK-3) and data, not instructions (ASK-5);
+ * `scopes` names each mounted repo folder (`control` or `apps/<app>`) and the commit it was read
+ * at. Paths and commits only: no file text.
+ */
+export const AnswerStepInputSchema = z
+  .object({
+    kind: z.literal('ask'),
+    question: MaskedQuestionSchema,
+    scopes: z
+      .array(
+        z
+          .object({
+            scope: z.string().regex(/^(?:control|apps\/[A-Za-z0-9][A-Za-z0-9._-]{0,62})$/),
+            commit: ShaSchema,
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(STEP_LIMITS.askScopesMax),
+  })
+  .strict();
+export type AnswerStepInput = z.infer<typeof AnswerStepInputSchema>;
+
+/**
+ * v1.x TRG: a `scan` step's input. `trigger` says how the lane fired; `alert` is the delivery's
+ * fixed-shape fields (TRG-1) on an `alert` lane, null on a `schedule` lane. Nothing of a delivery's
+ * body but those fields reaches the step (TRG-5).
  */
 export const ScanInputSchema = z
   .object({
@@ -661,7 +764,7 @@ export const ScanInputSchema = z
     lane: LaneNameSchema,
     agent: AgentRefSchema,
     commit: ShaSchema,
-    trigger: z.enum(['alert']),
+    trigger: z.enum(['schedule', 'alert']),
     alert: z
       .object({
         source: HookSourceNameSchema,
@@ -684,6 +787,8 @@ export const StepInputSchema = z.discriminatedUnion('kind', [
   SessionInputSchema,
   SpecInputSchema,
   OnboardInputSchema,
+  AnswerStepInputSchema,
   ScanInputSchema,
+  ContextReviewInputSchema,
 ]);
 export type StepInput = z.infer<typeof StepInputSchema>;

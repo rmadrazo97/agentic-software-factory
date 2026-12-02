@@ -29,6 +29,7 @@ import {
   generateRunToken,
   hashRunToken,
   INJECTION_MODE,
+  isV08StepKind,
   type ModelRefusal,
   type ModelRouteName,
   matchAny,
@@ -294,6 +295,9 @@ export class Executor implements StepExecutor {
     if ((i.kind === 'scan') !== alertRun || (alertRun && i.alert !== true)) {
       throw new StartRefused('preflight', ['no-kit-text']);
     }
+    // v1.x (V1x design D3): `ask` and `context-review` have no core kit text until their module's
+    // pack text lands (wiring); until then a step of either is refused here (fail closed).
+    if (i.kind !== 'scan' && !isV08StepKind(i.kind)) throw new StartRefused('preflight', ['no-kit-text']);
     let kitText: string = i.kind === 'scan' ? '' : ctx.pack.kitText[i.kind];
     let stdinText = i.stdinText;
     let packUsed: string = ctx.pack.source?.commit ?? 'builtin';

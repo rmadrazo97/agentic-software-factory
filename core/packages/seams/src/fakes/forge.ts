@@ -809,9 +809,29 @@ export class FakeForge implements Forge {
     if (set) return set;
     return userId === s.installation.ownerId ? 'admin' : 'none';
   }
+
+  // ---- v1.x ASK (V1x contracts design §3): read access ----
+
+  /** Repo key → forge user ID → login, for each user who may read the repo. */
+  private readonly readers = new Map<string, Map<number, string>>();
+
+  /** Scripts `canRead`: grants (or, with `allowed` false, revokes) read access to `repo` for `user`. */
+  allowRead(repo: Repo, user: { login: string; id: number }, allowed = true): void {
+    this.state(repo);
+    const m = this.readers.get(key(repo)) ?? new Map<number, string>();
+    if (allowed) m.set(user.id, user.login.toLowerCase());
+    else m.delete(user.id);
+    this.readers.set(key(repo), m);
+  }
+
+  async canRead(r: Repo, user: { login: string; id: number }): Promise<boolean> {
+    this.down('canRead');
+    this.state(r);
+    return this.readers.get(key(r))?.get(user.id) === user.login.toLowerCase();
+  }
 }
 
-/** The v0.8 reads `FakeForge.failReads` can take down. */
+/** The v0.8 reads (and v1.x's `canRead`) `FakeForge.failReads` can take down. */
 export type FakeForgeRead =
   | 'teams'
   | 'codeowners'
@@ -819,7 +839,8 @@ export type FakeForgeRead =
   | 'events'
   | 'advisories'
   | 'permission'
-  | 'lockfiles';
+  | 'lockfiles'
+  | 'canRead';
 
 /** Where GitHub looks for `CODEOWNERS`, in its order. */
 const CODEOWNERS_PATHS = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'] as const;

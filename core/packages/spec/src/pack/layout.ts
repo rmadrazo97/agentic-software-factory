@@ -2,7 +2,7 @@
 // own layout (`packs/core/src/layout.ts`, V3-4), which spec cannot import: the pack is fetched
 // data, never code. A test loads the `packs/core` folder with `loadPack` so the two cannot drift
 // silently.
-import type { OptionalKitStepKind, StepKind, V08StepKind } from '@asf/api';
+import type { OptionalKitStepKind, PackKitStepKind, V08StepKind } from '@asf/api';
 import { PACK_ONBOARD_SCRIPTS_DIR, PACK_TRIAGE_STDIN_FILE } from '@asf/api';
 
 export const PACK_MANIFEST_FILE = 'pack.yaml';
@@ -49,10 +49,10 @@ export { PACK_ONBOARD_SCRIPTS_DIR, PACK_TRIAGE_STDIN_FILE };
 /** What each step's system-prompt text is made of, in order (`card` and `skill:*` are bodies). */
 export type PackKitSource = PackKitPart | PackOptionalKitPart | 'card' | `skill:${PackSkillName}`;
 /**
- * v0.8 agentic defence: keyed by every step kind. `scan` is its read-only rules alone (not `run`,
+ * v0.8 agentic defence: keyed by every kit step kind (`PackKitStepKind`). `scan` is its read-only rules alone (not `run`,
  * which allows installing dependencies): the lane's add-on agent card and skill follow at launch.
  */
-export const PACK_KIT_COMPOSITION: Readonly<Record<StepKind, readonly PackKitSource[]>> = {
+export const PACK_KIT_COMPOSITION: Readonly<Record<PackKitStepKind, readonly PackKitSource[]>> = {
   triage: ['triage', 'skill:triage'],
   build: ['run', 'change', 'card'],
   fix: ['run', 'change', 'fix', 'card'],

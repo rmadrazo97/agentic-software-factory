@@ -20,10 +20,10 @@ import type {
   LockedPack,
   OptionalKitStepKind,
   PackFile,
+  PackKitStepKind,
   PackOrigin,
   PolicySpec,
   SpecProblem,
-  StepKind,
 } from '@asf/api';
 import { findHiddenText, formatSpecProblem, TRIAGE_STDIN_PLACEHOLDER } from '@asf/api';
 import { policySpecOf } from '../combine.js';
@@ -428,7 +428,7 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
   };
   // A kind whose optional part the pack does not ship has no kit text (its launch is refused).
   const kitText = Object.fromEntries(
-    (Object.keys(PACK_KIT_COMPOSITION) as StepKind[]).flatMap((k) => {
+    (Object.keys(PACK_KIT_COMPOSITION) as PackKitStepKind[]).flatMap((k) => {
       const t = compose(PACK_KIT_COMPOSITION[k]);
       return t === null ? [] : [[k, t]];
     }),
