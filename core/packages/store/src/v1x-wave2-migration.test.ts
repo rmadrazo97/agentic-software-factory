@@ -1,4 +1,4 @@
-// v1.x wave 2 acceptance for migrations/20261220000000000_cht.sql and …02_map.sql, and for SEC's
+// v1.x wave 2 acceptance for migrations/20261208000000006_cht.sql and …02_map.sql, and for SEC's
 // `alert_pages` (moved to v0.8's `20261208000000001_sec.sql` by the agentic defence port) (V1x
 // contracts design §6): they sort after wave 1, CHT then MAP (MAP last: it alters `runs`); their tables are empty on a fresh install (inv-X-1); a chat link is one per chat account
 // and one per person and goes with the person; a paged key pages once and is insert-only; a merged
@@ -18,8 +18,8 @@ if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI'
 
 // v0.8 agentic defence moved TRG's alert half and SEC's `alert_pages` to `20261208000000000_trg.sql`
 // and `…01_sec.sql`; v1.x keeps the clock half (`trg_schedule`), ASK, CHT and MAP.
-const WAVE1 = ['20261210000000000_trg_schedule.sql', '20261210000000001_ask.sql'];
-const WAVE2 = ['20261220000000000_cht.sql', '20261220000000002_map.sql'];
+const WAVE1 = ['20261208000000004_trg_schedule.sql', '20261208000000005_ask.sql'];
+const WAVE2 = ['20261208000000006_cht.sql', '20261208000000007_map.sql'];
 const SHA = 'a'.repeat(40);
 const created: string[] = [];
 

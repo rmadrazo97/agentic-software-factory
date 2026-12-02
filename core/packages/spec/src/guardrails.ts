@@ -224,8 +224,9 @@ function appProblems(f: ManifestFile, factory: Factory, inForce: readonly Manife
   }
   const seen = new Map<string, string>();
   for (const [name, app] of Object.entries(apps)) {
-    // v1.x MAP: `apps/web` and `apps/web/` are one root.
-    const key = appRootKey(app.repo, app.path);
+    // v1.x wave 1 fix (security review 1): the repo alone, as v0.8, while `path` is refused. MAP's
+    // wiring keys roots by `appRootKey(repo, path)` (two apps of one monorepo) when it enforces `path`.
+    const key = appRootKey(app.repo, undefined);
     const first = seen.get(key);
     if (first !== undefined) {
       out.push(

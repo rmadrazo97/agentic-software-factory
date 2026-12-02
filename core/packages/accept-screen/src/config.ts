@@ -91,6 +91,15 @@ export function isLoopbackHostname(hostname: string): boolean {
 }
 
 /**
+ * A host whose cookies every local port shares (security review 2): a loopback name or address, or
+ * a `*.localhost` name (browsers resolve those to loopback). The page's session needs its path key there.
+ */
+export function isLoopbackOriginHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return isLoopbackHostname(h) || h === 'localhost.' || h.endsWith('.localhost') || h.endsWith('.localhost.');
+}
+
+/**
  * `DeployConfig.accept` → options, or null when absent (the module is off). Throws
  * `AcceptScreenConfigError` when present and wrong.
  */

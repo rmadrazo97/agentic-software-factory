@@ -95,7 +95,10 @@ export async function startHarness(o: { limits?: Partial<AcceptScreenLimits> } =
       if (start.status !== 303 || !start.location) return start;
       const approved = await b.get(start.location);
       if (approved.status !== 302 || !approved.location) return approved;
-      return b.get(approved.location);
+      const cb = await b.get(approved.location);
+      const m = cb.location ? /^(.*\/s\/[A-Za-z0-9_-]{43})\//.exec(cb.location) : null;
+      if (m?.[1]) b.sessionBase = m[1];
+      return cb;
     },
     async close() {
       await page.close();

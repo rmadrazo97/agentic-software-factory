@@ -1,4 +1,4 @@
-// `AskLogStore` on Postgres (`ask_log`: `@asf/store` migration `20261210000000001_ask.sql`).
+// `AskLogStore` on Postgres (`ask_log`: `@asf/store` migration `20261208000000005_ask.sql`).
 // The cap is enforced here, not by the caller (ASK-4): `admit` takes a per-person transaction lock
 // (`ASK_LOCK`, keyed by the person's UUID hash), counts the last 24 hours and inserts, so two
 // concurrent asks at 19 cannot both pass. Typed against a minimal pool shape, so shipped code

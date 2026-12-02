@@ -133,12 +133,13 @@ describe('what stays refused', () => {
     expect(run(edit).problems[0]?.fix).toContain('apps.<name>.triggers');
   });
 
-  it('an area level (v1.x MAP moved readers to enforced)', () => {
+  it('credentials on an unlisted app, readers and an area level', () => {
+    // v1.x wave 1 fix (security review 1): readers stay refused until MAP's wiring.
     expect(
       rules((d) => {
         d.policy.spec.apps = { 'my-app': { triggers: ['request'], readers: ['*'] } };
       }),
-    ).toEqual([]);
+    ).toEqual(['unsupported-in-v0.1']);
     expect(
       rules((d) => {
         d.policy.spec.areas = [{ paths: ['db/**'], ship: ['@acme/leads'] }];

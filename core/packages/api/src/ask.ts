@@ -4,7 +4,6 @@
 // absent no door serves `ask` and a direct call answers `not-enabled`. The action is in
 // `OPTIONAL_ACTIONS` (actions.ts), never in the served `ACTIONS` catalogue while off.
 import { z } from 'zod';
-import { ChatUserKeySchema } from './door.js';
 import { ShaSchema } from './ids.js';
 
 export const ASK_LIMITS = {
@@ -52,8 +51,6 @@ export const AskInputSchema = z
       .string()
       .min(1)
       .refine((s) => [...s].length <= ASK_LIMITS.questionMax, { message: 'question too long' }),
-    /** v1.x CHT (C10): the linked person the team door asks for (`ChatUserKeySchema`). */
-    chatUser: ChatUserKeySchema.optional(),
   })
   .strict();
 export type AskInput = z.infer<typeof AskInputSchema>;

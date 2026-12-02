@@ -120,44 +120,17 @@ describe('routes', () => {
 });
 
 describe('refusals', () => {
-  it('v1.x CHT: a chatUser is refused on every door while the team door is off (no handler sees one)', async () => {
+  it('v1.x CHT: no served schema takes a chatUser (wave 1 fix: the team inputs are wave 2 wiring)', async () => {
     const body = JSON.stringify({ app: 'my-app', text: 'add a flag', chatUser: 'T0001:U0001' });
     for (const token of [TOKEN, SLACK_TOKEN]) {
       const r = await raw('/v1/request', { body, token });
-      expect(r.status).toBe(403);
-      expect(r.json.error).toMatchObject({ code: 'forbidden', rule: 'door' });
+      expect(r.status).toBe(400);
+      expect(r.json.error).toMatchObject({ code: 'invalid-input', rule: 'schema' });
     }
-    await expect(api.invoker.call('status', { chatUser: 'T0001:U0001' }, { door: 'mcp' })).rejects.toMatchObject({
-      code: 'forbidden',
-      rule: 'door',
-    });
+    await expect(api.invoker.call('status', { chatUser: 'T0001:U0001' } as never, { door: 'mcp' })).rejects.toMatchObject(
+      { code: 'invalid-input' },
+    );
     expect(calls).toEqual([]);
-  });
-
-  it('v1.x CHT: with the team door on, only the slack door may name a chatUser', async () => {
-    const on = createHttpApi({
-      apiToken: TOKEN,
-      slackApiToken: SLACK_TOKEN,
-      owner: OWNER,
-      log: quiet,
-      chatUserDoor: 'slack',
-    });
-    registerAll(on);
-    const onUrl = await on.listen(0);
-    try {
-      const post = (token: string) =>
-        fetch(`${onUrl}/v1/needs-you`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-          body: JSON.stringify({ chatUser: 'T0001:U0001' }),
-        });
-      expect((await post(TOKEN)).status).toBe(403);
-      calls = [];
-      await post(SLACK_TOKEN);
-      expect(calls.map((c) => c.name)).toEqual(['needsYou']);
-    } finally {
-      await on.close();
-    }
   });
 
   it('refuses a missing or wrong token before any handler', async () => {

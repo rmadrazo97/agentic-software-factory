@@ -142,7 +142,8 @@ describe('agentic-defence migration files', () => {
       ...NEW.map((n) => `${n}.sql`),
     ]);
     // v1.x (V1x contracts design §6; plan-v0.8-security §3 step 7): sort after the defence files.
-    expect(files.slice(at + NEW.length + 1).every((f) => f > '20261210')).toBe(true);
+    const last = `${NEW[NEW.length - 1]}.sql`;
+    expect(files.slice(at + NEW.length + 1).every((f) => f > last)).toBe(true);
   });
 
   it('the trg file has no clock: no `schedules` table and no `schedule` arm (v1.x)', () => {

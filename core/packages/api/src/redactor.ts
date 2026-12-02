@@ -100,7 +100,30 @@ export interface RedactorEvent {
 /** Presidio entity names, e.g. `PERSON`, `EMAIL_ADDRESS`. */
 export const REDACT_ENTITY_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
 
-/** http(s) only; no credentials, query or fragment (nothing that could carry a secret or text). */
+/**
+ * v1.x wave 1 fix (security review 6; PRS-3): the redactor sits on the internal network only. Its
+ * host is loopback, a private or link-local address, or an internal name: one label (a Compose
+ * service, `presidio-analyzer`) or one under `.internal`, `.local`, `.localhost` or `.home.arpa`.
+ * A public name or address is refused, whatever the scheme: names and addresses the mask misses
+ * would leave the install in clear text.
+ */
+export function isInternalRedactorHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/\.$/, '');
+  if (h.startsWith('[')) {
+    const a = h.slice(1, -1);
+    return a === '::1' || /^f[cd][0-9a-f]{2}:/.test(a) || /^fe[89ab][0-9a-f]:/.test(a);
+  }
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+  }
+  if (!/^[a-z0-9.-]+$/.test(h) || h.length === 0) return false;
+  if (!h.includes('.')) return true;
+  return ['.internal', '.local', '.localhost', '.home.arpa'].some((s) => h.endsWith(s));
+}
+
+/** http(s) only; no credentials, query or fragment (nothing that could carry a secret or text); an internal host. */
 const RedactorBaseUrlSchema = z.string().refine(
   (s) => {
     let u: URL;
@@ -114,10 +137,11 @@ const RedactorBaseUrlSchema = z.string().refine(
       u.username === '' &&
       u.password === '' &&
       u.search === '' &&
-      u.hash === ''
+      u.hash === '' &&
+      isInternalRedactorHost(u.hostname)
     );
   },
-  { message: 'must be an http(s) base URL without credentials, query or fragment' },
+  { message: 'must be an http(s) base URL on the internal network, without credentials, query or fragment' },
 );
 
 /** One field's allow-list: the entity types the backend is asked to find for this field. */

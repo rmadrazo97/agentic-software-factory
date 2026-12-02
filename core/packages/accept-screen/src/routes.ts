@@ -7,6 +7,14 @@
 //   POST /accept/<key>  completes accept: the service's own `accept` action with the session's token.
 //   POST /sign-out
 //
+// v1.x wave 1 fix (security review 2): on a loopback origin (`localhost`, `127.0.0.1`, `[::1]`,
+// `*.localhost`), a cookie reaches every port of that host, so a dev server of agent-written code on
+// another port would get the session cookie and could replay it from loopback. There the session
+// is two secrets: the cookie (named for this port) and a path key that only this origin's own URLs
+// carry (`/s/<path key>/accept/<key>`, `/s/<path key>/sign-out`; the callback redirects there). A
+// request needs both; the bare link `/accept/<key>` always shows the sign-in button there, so it
+// never reveals a path key. Other origins keep the `__Host-` cookie alone.
+//
 // Every request: loopback peer, Host equal to the configured origin's host (DNS rebinding), no
 // caching, no framing, no script. Every POST: Origin equal to the configured origin (and
 // `Sec-Fetch-Site: same-origin` when the browser sends it), a form body under a small cap, every
@@ -16,7 +24,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ApiError, WorkItemKeySchema } from '@asf/api';
 import { type AcceptBriefView, AcceptBriefViewSchema } from './backend.js';
-import type { AcceptScreenOptions } from './config.js';
+import { type AcceptScreenOptions, isLoopbackOriginHost } from './config.js';
 import { GitHubWebFlow, IdentityRefused, pkceChallenge } from './idp.js';
 import { briefPage, csp, messagePage, type Rendered, signInPage } from './page.js';
 import { newSecret, type Session, SessionStore, sameSecret } from './session.js';
@@ -60,9 +68,14 @@ export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
   const secure = originUrl.protocol === 'https:';
   const idpOrigin = new URL(o.idp.webBaseUrl).origin;
   const redirectUri = `${o.origin}/callback`;
-  const COOKIE = secure
-    ? { session: '__Host-asf-accept', login: '__Host-asf-login' }
-    : { session: 'asf-accept', login: 'asf-login' };
+  // Security review 2: on a loopback host every port shares cookies; the session needs a path key.
+  const pathKeyed = isLoopbackOriginHost(originUrl.hostname);
+  const port = originUrl.port || (secure ? '443' : '80');
+  const COOKIE = pathKeyed
+    ? { session: `asf-accept-${port}`, login: `asf-login-${port}` }
+    : secure
+      ? { session: '__Host-asf-accept', login: '__Host-asf-login' }
+      : { session: 'asf-accept', login: 'asf-login' };
   const attrs = `Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
   const setCookie = (name: string, value: string, maxAgeS: number) => `${name}=${value}; ${attrs}; Max-Age=${maxAgeS}`;
   const clearCookie = (name: string) => `${name}=; ${attrs}; Max-Age=0`;
@@ -125,9 +138,17 @@ export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
     return out;
   }
 
-  function sessionOf(req: IncomingMessage): Session | null {
-    return store.get(cookies(req).get(COOKIE.session) ?? null);
+  /** The session of this request: its cookie, and on a loopback origin the URL's path key too. */
+  function sessionOf(req: IncomingMessage, pathKey: string | null): Session | null {
+    if (pathKeyed && pathKey === null) return null;
+    const s = store.get(cookies(req).get(COOKIE.session) ?? null, pathKeyed ? pathKey : null);
+    // Security review 3: only the owner's sessions show or accept a brief (sessions open for the
+    // owner only today; this holds when another kind of session joins the store).
+    return s && isOwner(s.user) ? s : null;
   }
+
+  /** The URL prefix of a session's own pages: `/s/<path key>` on a loopback origin, else none. */
+  const baseOf = (pathKey: string | null): string => (pathKeyed && pathKey !== null ? `/s/${pathKey}` : '');
 
   function isOwner(u: { id: number; login: string }): boolean {
     return u.id === o.owner.id && u.login.toLowerCase() === o.owner.login.toLowerCase();
@@ -159,8 +180,8 @@ export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
 
   // ---- routes ----
 
-  async function getBrief(req: IncomingMessage, key: string): Promise<Reply> {
-    const s = sessionOf(req);
+  async function getBrief(req: IncomingMessage, key: string, pathKey: string | null): Promise<Reply> {
+    const s = sessionOf(req, pathKey);
     if (!s) return new Reply(200, signInPage(key, idpOrigin));
     const view = await readView(key);
     if (view === 'unavailable')
@@ -169,7 +190,7 @@ export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
     const why = notAcceptable(view);
     const b = view.brief;
     const nonce = why === null && b ? store.issueNonce(s, { key, version: b.version, sha256: b.sha256 }) : null;
-    return new Reply(200, briefPage({ view, login: s.user.login, csrf: s.csrf, nonce, why }));
+    return new Reply(200, briefPage({ view, login: s.user.login, csrf: s.csrf, nonce, why, base: baseOf(pathKey) }));
   }
 
   async function postSignIn(req: IncomingMessage): Promise<Reply> {
@@ -236,18 +257,22 @@ export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
       const r = refuse(403, 'not-owner', 'Not allowed', 'Only the factory owner can see and accept briefs here.');
       return new Reply(r.status, r.page, clear);
     }
-    const sid = store.open(user, token, expiresAt);
+    const opened = store.open(user, token, expiresAt, pathKeyed);
     o.log('accept.page.sign-in.ok', { userId: user.id });
+    const base = baseOf(opened.pathKey);
     return new Reply(303, null, {
-      location: back ? `/accept/${back}` : '/',
-      'set-cookie': [clearCookie(COOKIE.login), setCookie(COOKIE.session, sid, Math.floor(o.limits.sessionMs / 1000))],
+      location: back ? `${base}/accept/${back}` : `${base}/`,
+      'set-cookie': [
+        clearCookie(COOKIE.login),
+        setCookie(COOKIE.session, opened.cookie, Math.floor(o.limits.sessionMs / 1000)),
+      ],
     });
   }
 
-  async function postAccept(req: IncomingMessage, key: string): Promise<Reply> {
+  async function postAccept(req: IncomingMessage, key: string, pathKey: string | null): Promise<Reply> {
     const form = await readForm(req, ['csrf', 'nonce', 'version', 'sha256', 'confirmKey']);
     if (form instanceof Reply) return form;
-    const s = sessionOf(req);
+    const s = sessionOf(req, pathKey);
     if (!s) {
       o.log('accept.page.refused', { rule: 'no-session', status: 401 });
       return new Reply(401, signInPage(key, idpOrigin, 'Your session ended. Sign in again, then accept.'));
@@ -306,11 +331,12 @@ export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
     }
   }
 
-  async function postSignOut(req: IncomingMessage): Promise<Reply> {
+  async function postSignOut(req: IncomingMessage, pathKey: string | null): Promise<Reply> {
     const form = await readForm(req, ['csrf']);
     if (form instanceof Reply) return form;
     const c = cookies(req).get(COOKIE.session) ?? null;
-    const s = store.get(c);
+    const s = store.get(c, pathKeyed ? pathKey : null);
+    if (pathKeyed && !s) return new Reply(303, null, { location: '/' });
     const csrf = form.get('csrf');
     if (s && (csrf === undefined || !sameSecret(csrf, s.csrf))) {
       return refuse(403, 'csrf', 'Refused', 'This form did not come from this page.');
@@ -331,25 +357,30 @@ export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
     if (rawUrl.length > MAX_URL || !rawUrl.startsWith('/'))
       return refuse(414, 'url', 'Refused', 'The address is not valid.');
     const url = new URL(rawUrl, o.origin);
-    const path = url.pathname;
+    // A session's own pages on a loopback origin: `/s/<path key>/…` (security review 2).
+    const scoped = pathKeyed ? /^\/s\/([A-Za-z0-9_-]{43})(\/.*)$/.exec(url.pathname) : null;
+    const pathKey = scoped?.[1] ?? null;
+    const path = scoped?.[2] ?? url.pathname;
     const method = req.method ?? 'GET';
     const m = /^\/accept\/([^/]+)$/.exec(path);
     const key = m?.[1] && WorkItemKeySchema.safeParse(m[1]).success ? m[1] : null;
-    const known = path === '/' || path === '/callback' || path === '/sign-in' || path === '/sign-out' || key !== null;
+    const known = scoped
+      ? path === '/' || path === '/sign-out' || key !== null
+      : path === '/' || path === '/callback' || path === '/sign-in' || path === '/sign-out' || key !== null;
     if (!known) return refuse(404, 'not-found', 'Not found', 'There is nothing here.');
 
     if (method === 'GET') {
       if (path === '/')
         return new Reply(200, messagePage('Accept a brief', 'Open the link from your hand-over message.'));
       if (path === '/callback') return getCallback(req, url);
-      if (key !== null) return getBrief(req, key);
+      if (key !== null) return getBrief(req, key, pathKey);
     } else if (method === 'POST') {
       if (url.search !== '') return refuse(400, 'query', 'Refused', 'The address is not valid.');
       const problem = postProblem(req);
       if (problem) return refuse(403, problem, 'Refused', 'This form did not come from this page.');
       if (path === '/sign-in') return postSignIn(req);
-      if (path === '/sign-out') return postSignOut(req);
-      if (key !== null) return postAccept(req, key);
+      if (path === '/sign-out') return postSignOut(req, pathKey);
+      if (key !== null) return postAccept(req, key, pathKey);
     }
     return new Reply(405, messagePage('Not allowed', 'That method is not allowed here.'));
   }

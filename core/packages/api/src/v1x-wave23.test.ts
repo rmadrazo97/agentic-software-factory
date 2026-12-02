@@ -9,6 +9,7 @@ import {
   HTTP_ACTION_NAMES,
   OPTIONAL_ACTION_NAMES,
   OPTIONAL_ACTIONS,
+  TEAM_CHAT_INPUTS,
 } from './actions.js';
 import { AskInputSchema } from './ask.js';
 import {
@@ -33,7 +34,7 @@ import { mask } from './mask.js';
 import { ADD_ON_PACKS, isAddOnPack, LockedPackEntrySchema } from './pack.js';
 import { outsideWriteScope, STEP_WRITE_SCOPE } from './paths.js';
 import { AlertRaiseInputSchema, EVIDENCE_KINDS, EvidenceSchema, RaiseInputSchema } from './raise.js';
-import { maskRedactor, PresidioRedactorConfigSchema, REDACT_FIELDS } from './redactor.js';
+import { isInternalRedactorHost, maskRedactor, PresidioRedactorConfigSchema, REDACT_FIELDS } from './redactor.js';
 import { SCRIPT_MONITOR_ALERT_FIELDS, ScriptAlertFieldsSchema, scriptRaiseKey } from './script-monitor.js';
 import { MAX_CROSS_APP_LEGS } from './states.js';
 import {
@@ -74,9 +75,28 @@ describe('PRS (D1): one Redactor contract in api', () => {
       { ...ok, fields: { 'no.such-field': { entities: ['PERSON'] } } },
       { ...ok, url: 'http://u:p@presidio:3000' },
       { ...ok, extra: true },
+      // Wave 1 fix (security review 6, PRS-3): never a public host, whatever the scheme.
+      { ...ok, url: 'http://third-party.example' },
+      { ...ok, url: 'https://presidio.example.com' },
+      { ...ok, url: 'http://8.8.8.8:3000' },
+      { ...ok, url: 'http://[2001:db8::1]:3000' },
+      { ...ok, anonymizerUrl: 'https://anon.example.org' },
     ]) {
       expect(PresidioRedactorConfigSchema.safeParse(bad).success).toBe(false);
     }
+    for (const url of [
+      'http://127.0.0.1:5002',
+      'http://10.1.2.3:3000',
+      'http://172.20.0.5:3000',
+      'http://192.168.1.9:3000',
+      'http://[::1]:3000',
+      'http://[fd00::5]:3000',
+      'http://presidio.internal:3000',
+      'http://presidio-analyzer.local',
+    ]) {
+      expect(PresidioRedactorConfigSchema.safeParse({ ...ok, url }).success, url).toBe(true);
+    }
+    expect(isInternalRedactorHost('172.32.0.1')).toBe(false);
   });
 });
 
@@ -98,13 +118,17 @@ describe('CHT: the team door', () => {
     expect(CHAT_PATHS.installCallback).toBe('/chat/install/callback');
   });
 
-  it('chatUser is optional on request, status, needsYou and ask; the team actions are optional, slack only', () => {
+  it('chatUser is on the team inputs only, never on the served catalogue; the team actions are optional, slack only', () => {
     expect(chatUserKey({ workspace: 'T0TEAM001', user: 'U0ALICE01' })).toBe('T0TEAM001:U0ALICE01');
     expect(ChatUserKeySchema.safeParse('U0ALICE01').success).toBe(false);
+    // Wave 1 fix (correctness review 2): the default doors' schemas and MCP tools stay v0.8's.
     for (const n of ['request', 'status', 'needsYou'] as const) {
-      expect(Object.keys((ACTIONS[n].input as unknown as { shape: object }).shape)).toContain('chatUser');
+      expect(Object.keys((ACTIONS[n].input as unknown as { shape: object }).shape)).not.toContain('chatUser');
+      expect(Object.keys(TEAM_CHAT_INPUTS[n].shape)).toContain('chatUser');
     }
-    expect(AskInputSchema.safeParse({ question: 'why?', chatUser: 'T0TEAM001:U0ALICE01' }).success).toBe(true);
+    expect(AskInputSchema.safeParse({ question: 'why?', chatUser: 'T0TEAM001:U0ALICE01' }).success).toBe(false);
+    expect(TEAM_CHAT_INPUTS.ask.safeParse({ question: 'why?', chatUser: 'T0TEAM001:U0ALICE01' }).success).toBe(true);
+    expect(TEAM_CHAT_INPUTS.ask.safeParse({ question: 'why?' }).success).toBe(false);
     for (const n of ['chatWhoami', 'chatLinkCode', 'chatUnlink'] as const) {
       expect(OPTIONAL_ACTIONS[n].doors).toEqual(['slack']);
       expect(ACTION_NAMES as readonly string[]).not.toContain(n);

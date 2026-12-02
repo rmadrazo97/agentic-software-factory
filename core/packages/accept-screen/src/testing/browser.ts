@@ -19,11 +19,21 @@ export interface RequestOptions {
 
 export class TestBrowser {
   private readonly jar = new Map<string, Map<string, string>>();
+  /**
+   * The signed-in session's own prefix (`<origin>/s/<path key>` on a loopback origin), as the
+   * callback's redirect gave it; null before sign-in. A real browser keeps it in its address bar.
+   */
+  sessionBase: string | null = null;
 
   constructor(
     /** The page's origin: the default `Origin` of a form POST. */
     private readonly origin: string,
   ) {}
+
+  /** Where this browser's session pages are: the session prefix, else the origin. */
+  at(): string {
+    return this.sessionBase ?? this.origin;
+  }
 
   cookies(host: string): Map<string, string> {
     let m = this.jar.get(host);
@@ -55,7 +65,8 @@ export class TestBrowser {
   send(method: string, url: string, body: string | null, o: RequestOptions = {}): Promise<BrowserResponse> {
     const u = new URL(url, this.origin);
     const headers: Record<string, string> = { host: u.host };
-    const jar = this.cookies(u.host);
+    // Per host name, as a browser keeps them: cookies have no port (security review 2).
+    const jar = this.cookies(u.hostname);
     if (!o.noCookies && jar.size > 0) {
       headers.cookie = [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
     }

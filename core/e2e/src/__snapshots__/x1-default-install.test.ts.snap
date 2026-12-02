@@ -203,6 +203,95 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
 }
 `;
 
+exports[`inv-X-1: the default install serves what v0.8 serves > each served action’s input and output schema, and each MCP tool’s listed schema 1`] = `
+{
+  "actions": {
+    "accept": {
+      "input": "99cc370ed6e021767b6bbb1e57f57674fb4198a285e3fc762899b5938490e650",
+      "output": "755926c4583e5f873638e9bd9b5896b8e775ca4a0ba3b4509b179b2330970fbc",
+    },
+    "answer": {
+      "input": "7e9f59db48abf1df34a71f4f60f52f8df1ca58db1816e8cefd93301188126b60",
+      "output": "755926c4583e5f873638e9bd9b5896b8e775ca4a0ba3b4509b179b2330970fbc",
+    },
+    "close": {
+      "input": "ce968e026e79951d4d7c395c0b74062bc348f6c6b9509335d97807a14f682edf",
+      "output": "1aed92326654503998e49b175c6f588a3f4515e86168c6666ae4ff1c05c061d1",
+    },
+    "config": {
+      "input": "b15f72694b8394e15d0f075122cbce08cdd3299275cb6e7932463f322e1d1a1c",
+      "output": "d77e0f3dbfbfe6b23696714d74651c4f32c52abad3caf656227a8416e7ff1552",
+    },
+    "digest": {
+      "input": "f1af15926f1fcaca578fd2e5034146e0d42815278d3b47574bac3223b03f5b8a",
+      "output": "d731e51325cd9e85072b7b133063a37cde6adbd7a5a5633c79cfc8e77a68cb42",
+    },
+    "getStepInput": {
+      "input": "f847bbde1219ae10c5fc31c09595767e494eeb096f85e417bd3ad649c62ebc70",
+      "output": "54599d39806eb9100dd8490cd4d71ebbcdf1ba05cec7a2aaeb5f8bdf42a0b638",
+    },
+    "kill": {
+      "input": "0f9c430eeb6b9d4284aa2df4aecee39a1f8427f9d031d71d3531e3a7a02674bb",
+      "output": "c75684a81e9e29a8f385f3519a872e5c88baaf1c8d1ffcbe14b1865ce7466270",
+    },
+    "needsYou": {
+      "input": "452564cb8eaec35e5ca78a946f13da61558e48ffe9ae1e67201b3e4d7a962c20",
+      "output": "05355986c147e7eee8a6a7bb8860238d5d1d54f920fba832ef7d5c993eedc899",
+    },
+    "onboard": {
+      "input": "44b9a2787af96364fcec01c78a1329afbc71e32cb7013a7b08a84187798ab29e",
+      "output": "73caa6138cb8bf66b3adabb3f12f5c997f6dbf8a24a604f10f05da8f1a72373f",
+    },
+    "pause": {
+      "input": "32062bdb9024160d3b9816f12ba2f337808ee107449f8bf08d55b0026944f51e",
+      "output": "d7341bb873972611ba10c9092500b04b2ea0f959719a1d7ab5e8b0cc09e2f6e1",
+    },
+    "replay": {
+      "input": "7a75b03a180f5eb6b259327f4ae8bf50f6dbbe958fb94e0f18ffeae57d639ccc",
+      "output": "366a96da6b91be007f766899e456c36749b5717441769e9ad49ea7f2e337567e",
+    },
+    "request": {
+      "input": "34452571e28f5a542e148059c2c125c0cdff17ab120bc0a939fd5bd24a41844c",
+      "output": "53fce087ac5a326620f2a582ce025f222d6bea352f12795586957c99a9480c8a",
+    },
+    "resume": {
+      "input": "1554250c4dc3afa72fbaf6c74d0ca45109b170897d23a5e64e4b1780c7e94786",
+      "output": "e714174bbda8e34613994bcaae1fc9ef7526d126ab156f09dd5ac67ecb627e5c",
+    },
+    "retry": {
+      "input": "81ef343912a21c850ac3d404122281fd371365547e593ab96b47bc8dce3d002b",
+      "output": "755926c4583e5f873638e9bd9b5896b8e775ca4a0ba3b4509b179b2330970fbc",
+    },
+    "status": {
+      "input": "10102489f5a0154f5a42f65158e5efa062f4191d6dba3be91e9c7b91fe4f2ac1",
+      "output": "6def6a0f925f6f9ce9413420aa17bfd9c9e021fbfc330ba01c0906ab0d7e5dca",
+    },
+    "takeover": {
+      "input": "8ee868a46c4fff33c0fc986e42c027739d7688f6fc1c3a233cde064722511bc6",
+      "output": "976852b63ba01b777c086b7d5d241144572c12abd65455aaca37c6490e28d8d4",
+    },
+  },
+  "mcpTools": {
+    "accept": "81ef343912a21c850ac3d404122281fd371365547e593ab96b47bc8dce3d002b",
+    "answer": "7e9f59db48abf1df34a71f4f60f52f8df1ca58db1816e8cefd93301188126b60",
+    "close": "ce968e026e79951d4d7c395c0b74062bc348f6c6b9509335d97807a14f682edf",
+    "config": "b15f72694b8394e15d0f075122cbce08cdd3299275cb6e7932463f322e1d1a1c",
+    "digest": "f1af15926f1fcaca578fd2e5034146e0d42815278d3b47574bac3223b03f5b8a",
+    "get_step_input": "f847bbde1219ae10c5fc31c09595767e494eeb096f85e417bd3ad649c62ebc70",
+    "kill": "0f9c430eeb6b9d4284aa2df4aecee39a1f8427f9d031d71d3531e3a7a02674bb",
+    "needs_you": "452564cb8eaec35e5ca78a946f13da61558e48ffe9ae1e67201b3e4d7a962c20",
+    "onboard": "44b9a2787af96364fcec01c78a1329afbc71e32cb7013a7b08a84187798ab29e",
+    "pause": "32062bdb9024160d3b9816f12ba2f337808ee107449f8bf08d55b0026944f51e",
+    "raise": "9c6edee6334d052faad62c658080ec79e0261d87e4b3c4573fea460365ebbe11",
+    "replay": "7a75b03a180f5eb6b259327f4ae8bf50f6dbbe958fb94e0f18ffeae57d639ccc",
+    "request": "34452571e28f5a542e148059c2c125c0cdff17ab120bc0a939fd5bd24a41844c",
+    "resume": "1554250c4dc3afa72fbaf6c74d0ca45109b170897d23a5e64e4b1780c7e94786",
+    "retry": "81ef343912a21c850ac3d404122281fd371365547e593ab96b47bc8dce3d002b",
+    "status": "10102489f5a0154f5a42f65158e5efa062f4191d6dba3be91e9c7b91fe4f2ac1",
+  },
+}
+`;
+
 exports[`inv-X-1: the default install serves what v0.8 serves > the Compose services 1`] = `
 {
   "postgres": {
@@ -342,7 +431,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > the core pack’
 }
 `;
 
-exports[`inv-X-1: the default install serves what v0.8 serves > the image’s third-party production dependencies (core/packages/* and packs/core, as the image copies them) 1`] = `
+exports[`inv-X-1: the default install serves what v0.8 serves > the image’s third-party production dependencies (core/packages/* and the packs, as the image copies them) 1`] = `
 [
   "@modelcontextprotocol/sdk",
   "@octokit/auth-app",

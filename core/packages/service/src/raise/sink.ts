@@ -79,13 +79,19 @@ export async function raiseFromRunToken(
     // only from its `scan` step; there it may cite its own alert (evidence `alert`, checked later).
     const alertScan = run.trigger === 'alert' && step.kind === 'scan';
     if ((run.trigger === 'alert' || step.kind === 'scan') && !alertScan) return NOT_ALLOWED;
+    // v1.x ASK: an `ask` step raises only on its own `ask` run, and an `ask` run only from that step.
+    const askStep = run.trigger === 'ask' && step.kind === 'ask';
+    if ((run.trigger === 'ask' || step.kind === 'ask') && !askStep) return NOT_ALLOWED;
     // The door parsed it; the sink is the authority, so it parses again (a bypassed door changes nothing).
     const parsed = parseRaiseInput(raw, { alertEvidence: alertScan });
     if (!parsed.ok) {
       deps.log.warn('raise.malformed', { fields: parsed.fields.length });
       return NOT_ALLOWED;
     }
-    const input = parsed.input;
+    // v1.x wave 1 fix (security review 5): an `ask` run reads every repo its asker can read and an
+    // untrusted question, so a gap it raises may quote another app's private context. Its raises are
+    // always private (only the owner and the app's readers see them), whatever the agent asked for.
+    const input = askStep ? { ...parsed.input, private: true } : parsed.input;
 
     // An alert run's tools are its add-on agent's (`raise` only, VS-2), read from the security pack
     // the launch loaded (`alertAgentTools`); never the development lane's.

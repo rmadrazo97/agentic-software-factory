@@ -1,4 +1,4 @@
-// v1.x wave 1 acceptance for migrations/20261210000000000_trg.sql and 20261210000000001_ask.sql
+// v1.x wave 1 acceptance for migrations/20261210000000000_trg.sql and 20261208000000005_ask.sql
 // (V1x contracts design §6): both sort after every v0.8 migration; their tables are empty on a fresh
 // install (inv-X-1); the run form admits `alert` and `ask` runs with no item, brief, branch or pull
 // request and `schedule` runs with no item or brief, and keeps every v0.8 form; an alert delivery is
@@ -17,8 +17,10 @@ const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
 
 // v0.8 agentic defence moved TRG's alert half to `20261208000000000_trg.sql`; v1.x keeps the clock.
-const TRG = '20261210000000000_trg_schedule.sql';
-const ASK = '20261210000000001_ask.sql';
+const TRG = '20261208000000004_trg_schedule.sql';
+const ASK = '20261208000000005_ask.sql';
+/** main's last migration when the v1.x files were dated (agentic defence). */
+const MAIN_LAST = '20261208000000003_dep_denied.sql';
 const SHA = 'a'.repeat(40);
 const created: string[] = [];
 
@@ -61,13 +63,21 @@ function runSql(trigger: string, cols: Record<string, string> = {}): { text: str
 }
 
 describe('v1.x wave 1 migration files', () => {
-  it('sort after every v0.8 migration, TRG before ASK', () => {
+  it('sort right after main’s last migration, TRG before ASK', () => {
     const files = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort((a, b) => a.localeCompare(b));
-    expect(files.filter((f) => f.startsWith('20261210'))).toEqual([TRG, ASK]);
-    expect(files.slice(-4, -2)).toEqual([TRG, ASK]); // wave 2 (cht, map) sorts after
-    expect(files.filter((f) => f < '20261210').every((f) => f.localeCompare(TRG) < 0)).toBe(true);
+    // v1.x wave 1 fix (correctness review 4): `checkOrder` refuses an unrun file that sorts before
+    // a run one, so a v1.x file dated after main's next migration would stop main's start. They
+    // follow main's last file directly, with the next sequence numbers of its day.
+    const at = files.indexOf(MAIN_LAST);
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(files.slice(at + 1, at + 3)).toEqual([TRG, ASK]);
+    // Every v1.x file (the four modules' tables) carries main's last day, so a later-dated main file
+    // never sorts before one (it runs after them on a database that ran v1.x).
+    const v1x = files.filter((f) => /_(trg_schedule|ask|cht|map)\.sql$/.test(f));
+    expect(v1x).toHaveLength(4);
+    expect(v1x.every((f) => f > MAIN_LAST && f.startsWith(MAIN_LAST.slice(0, 8)))).toBe(true);
   });
 
   it('the run trigger check names exactly the api’s run triggers (session and backlog kept)', () => {

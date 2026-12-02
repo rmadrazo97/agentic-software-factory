@@ -82,12 +82,15 @@ export interface BriefPageInput {
   /** Null when the brief cannot be accepted now (not a draft, expired, route not acceptable). */
   nonce: string | null;
   why: string | null;
+  /** The session's URL prefix (`/s/<path key>` on a loopback origin, else ''): its forms post there. */
+  base?: string;
 }
 
 export function briefPage(p: BriefPageInput): Rendered {
   const { view } = p;
   const b = view.brief;
-  const who = `<p>Signed in as <strong>${show(p.login)}</strong>.</p>${signOutForm(p.csrf)}`;
+  const base = p.base ?? '';
+  const who = `<p>Signed in as <strong>${show(p.login)}</strong>.</p>${signOutForm(p.csrf, base)}`;
   if (!b) {
     return layout(
       `${view.key}`,
@@ -101,7 +104,7 @@ export function briefPage(p: BriefPageInput): Rendered {
       ? '<p>None. The run gets no credential.</p>'
       : `<ul>${view.credentials.map((c) => `<li><code>${show(c)}</code></li>`).join('')}</ul>`;
   const form = p.nonce
-    ? `<form method="post" action="/accept/${escapeHtml(view.key)}">
+    ? `<form method="post" action="${escapeHtml(base)}/accept/${escapeHtml(view.key)}">
 <input type="hidden" name="csrf" value="${escapeHtml(p.csrf)}">
 <input type="hidden" name="nonce" value="${escapeHtml(p.nonce)}">
 <input type="hidden" name="version" value="${b.version}">
@@ -127,8 +130,8 @@ ${form}`,
   );
 }
 
-function signOutForm(csrf: string): string {
-  return `<form method="post" action="/sign-out"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><button type="submit">Sign out</button></form>`;
+function signOutForm(csrf: string, base: string): string {
+  return `<form method="post" action="${escapeHtml(base)}/sign-out"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><button type="submit">Sign out</button></form>`;
 }
 
 export function messagePage(

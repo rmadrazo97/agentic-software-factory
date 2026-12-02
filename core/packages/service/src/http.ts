@@ -88,18 +88,6 @@ export interface HttpApiOptions {
    * call is the owner's (v0.7; tests).
    */
   authorizeCall?: (who: { forgeId: number; ownerToken: boolean }, action: HttpActionName) => Promise<DoorAuthorization>;
-  /**
-   * v1.x CHT: the one door whose calls may carry `chatUser` (`slack`, set by the wiring only while
-   * `DeployConfig.chat` is set). Absent or null (the default): any call with `chatUser` is refused
-   * `forbidden`, rule `door`, before a handler runs, so no v0.x handler ever sees one (X1).
-   */
-  chatUserDoor?: 'slack' | null;
-}
-
-/** v1.x CHT: true when the parsed input names a chat account the door may not act for. */
-function chatUserRefused(input: unknown, door: Caller['door'], allowed: 'slack' | null | undefined): boolean {
-  const chatUser = (input as { chatUser?: unknown } | null)?.chatUser;
-  return chatUser !== undefined && (allowed == null || door !== allowed);
 }
 
 /** What `authorizeCall` answers: the acting person (null: the configured owner), or a person rule. */
@@ -300,9 +288,6 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
         const fields = [...new Set(input.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
         return send(reply, 'invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
       }
-      if (chatUserRefused(input.data, door, o.chatUserDoor)) {
-        return send(reply, 'forbidden', `the ${door} door cannot act for a chat account`, 'door');
-      }
       const userToken = req.headers[USER_TOKEN_HEADER];
       try {
         if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
@@ -359,9 +344,6 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     if (!input.success) {
       const fields = [...new Set(input.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
       throw new ApiError('invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
-    }
-    if (chatUserRefused(input.data, who.door, o.chatUserDoor)) {
-      throw new ApiError('forbidden', `the ${who.door} door cannot act for a chat account`, 'door');
     }
     let out: unknown;
     try {

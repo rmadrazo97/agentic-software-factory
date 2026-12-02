@@ -40,8 +40,10 @@
 // `aggregates` reaches `EffectivePolicy.history`) and `runners.next`, the candidate runner
 // `replay --runner next` measures (any other runner name stays refused). `ceilings.models` bounds
 // both runners. A pack policy can only narrow levels, triggers and credentials (combine/table.ts).
-// `areas[].ship`/`build` stay refused (v1.x MAP moves `apps.*.readers`, `path` and `environment`,
-// below); the sre agent
+// `areas[].ship`/`build`, `apps.*.readers`, `path` and `environment` stay refused (v1.x wave 1
+// fix, security review 1, correctness review 1: MAP's rows, `MAP_SUBSET_ROWS`, become `enforced`
+// only with MAP's service wiring, the mounts and the `outside-app` check; until then a monorepo
+// run would check out and edit every app under one app's tier). The sre agent
 // is read by loadPack (`agents/sre.md`), not by these rows. `mergeTiers.autoMerge` stays
 // `report-only`.
 //
@@ -82,7 +84,6 @@ import {
   TRG_LANE_TRIGGERS,
   type TrgLaneTrigger,
 } from '@asf/api';
-import { MAP_SUBSET_ROWS } from '@asf/multi-app';
 import type { Factory, Lane } from './generated/factory.js';
 import type { ModelMapV07 } from './model-route.js';
 import {
@@ -166,6 +167,9 @@ const AUTO_MERGE_SWITCH =
 const APP_REVIEWS_REASON =
   "required reviews on the app's repo (decision 75): required (the default), or optional, where the CI credential check accepts a default branch with no required review (still a pull request, required status checks, no force-push or deletion, CODEOWNERS) and low-risk auto-merge may merge; a pack policy cannot set optional";
 const RAISE_CAP = 'the raise admission caps, counted under the raise lock (built-in default 2 a day, 3 open)';
+const NO_READERS = 'v0.8 runs read no other app: cross-app changes wait for MAP\'s wiring (v1.x wave 2)';
+const NO_APP_PATH = 'runs check out whole repos (no monorepo subfolder) until MAP\'s mounts and outside-app check are wired';
+const NO_ENVIRONMENT = 'no app environment is booted until MAP\'s wiring';
 const CREDENTIALS =
   "the deployment's credential registry: a run of the app gets only these names, each bound to host, method and path at its proxy; an unregistered name fails apply; a pack policy can only narrow the list";
 const APP_TRIGGERS_REASON = `the run-time gate: an app starts work only on a listed trigger (${APP_TRIGGERS.join(', ')}; session always; alert only while a hook source names the app; schedule only once the v1.x clock is on; security-update also lets the dependency watch read the app); a pack policy can only narrow the list`;
@@ -588,9 +592,10 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     reason: 'the repo a run checks out and publishes to',
     narrow: appRepo,
   },
-  // v1.x MAP (V1x contracts design §4; request ahead-v1x-map §1): refused → enforced, with MAP's
-  // narrowings. Absent, an app is its whole repo with no environment, exactly as v0.8 (X1).
-  ...MAP_SUBSET_ROWS.filter((r) => r.path.startsWith('factory:')),
+  // v1.x MAP (V1x contracts design §4): `MAP_SUBSET_ROWS` replace these three rows with MAP's
+  // wiring wave (wave 2), not before: nothing in the service reads them yet (fail closed).
+  { path: 'factory:spec.apps.*.path', class: 'refused', reason: NO_APP_PATH },
+  { path: 'factory:spec.apps.*.environment', class: 'refused', reason: NO_ENVIRONMENT },
   // v1.x CHT (decision 65): the factory's code chooses whether the team chat door reads channels.
   // Absent: history off (X1: `EffectiveConfig.chat` stays absent, and nothing reads it while
   // `DeployConfig.chat` is unset).
@@ -606,8 +611,8 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   { path: 'policy:spec.levels.build', class: 'enforced', reason: LEVELS },
   { path: 'policy:spec.levels.propose', class: 'enforced', reason: LEVELS },
   { path: 'policy:spec.apps.*.triggers', class: 'enforced', reason: APP_TRIGGERS_REASON, narrow: appTriggersNarrow },
-  // v1.x MAP: readers (absent: none); a pack policy alone can never set or widen it (MAP-2).
-  ...MAP_SUBSET_ROWS.filter((r) => r.path.startsWith('policy:')),
+  // v1.x MAP: readers stay refused until MAP's wiring (absent: none, as v0.8).
+  { path: 'policy:spec.apps.*.readers', class: 'refused', reason: NO_READERS },
   { path: 'policy:spec.apps.*.credentials', class: 'enforced', reason: CREDENTIALS },
   { path: 'policy:spec.apps.*.reviews', class: 'enforced', reason: APP_REVIEWS_REASON },
   { path: 'policy:spec.areas[].apps', class: 'enforced', reason: 'scopes the area to these apps (tier function)' },

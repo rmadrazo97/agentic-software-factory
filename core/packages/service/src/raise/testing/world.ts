@@ -82,7 +82,9 @@ export class FakeRaiseStore extends MemoryRaiseStore {
   }
 
   /** A run of `app` with a running step of `kind`; returns the token hash the door would pass. */
-  addRunningStep(o: { kind?: StepKind; app?: string; agent?: string; runState?: Run['state'] } = {}): {
+  addRunningStep(
+    o: { kind?: StepKind; app?: string; agent?: string; runState?: Run['state']; trigger?: Run['trigger'] } = {},
+  ): {
     tokenHash: string;
     runId: string;
     step: RunStep;
@@ -91,6 +93,7 @@ export class FakeRaiseStore extends MemoryRaiseStore {
       app: o.app ?? 'my-app',
       agent: o.agent ?? 'core:implementer',
       state: o.runState ?? 'running',
+      ...(o.trigger ? { trigger: o.trigger } : {}),
     });
     this.runs.set(run.id, run);
     const tokenHash = hashRunToken(`asf_run_${randomUUID().replaceAll('-', '')}`);

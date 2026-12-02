@@ -90,13 +90,18 @@ describe('the classes of plan §9', () => {
     'pack:',
     'pack:metadata.name',
     'pack:spec.requires.api',
-    // v1.x MAP (V1x contracts design §4): an app root, its devcontainer and reader grants.
+  ];
+  // v0.8 moved `runners.*` (for `next`), `apps.*.credentials` and `levels` to enforced. v1.x wave 1
+  // fix (security review 1): MAP's three rows stay refused until MAP's service wiring.
+  const refused = [
+    'agent:',
+    'agent:spec.extends',
     'factory:spec.apps.*.path',
     'factory:spec.apps.*.environment',
     'policy:spec.apps.*.readers',
+    'policy:spec.areas[].ship',
+    'policy:spec.areas[].build',
   ];
-  // v0.8 moved `runners.*` (for `next`), `apps.*.credentials` and `levels` to enforced.
-  const refused = ['agent:', 'agent:spec.extends', 'policy:spec.areas[].ship', 'policy:spec.areas[].build'];
 
   it.each(enforced)('%s is enforced', (p) => expect(classOf(p)).toBe('enforced'));
   it.each(refused)('%s is refused', (p) => expect(classOf(p)).toBe('refused'));
@@ -129,9 +134,15 @@ describe('v0.8 moves (plan-v0.8 §4)', () => {
     'factory:spec.runners.*.limits.timeoutMinutes',
   ])('%s: enforced', (p) => expect(classOf(p)).toBe('enforced'));
 
-  it('mergeTiers.autoMerge stays report-only; areas[].ship/build stay refused (v1.x MAP moved readers, path, environment)', () => {
+  it('mergeTiers.autoMerge stays report-only; readers, areas[].ship/build, path and environment stay refused', () => {
     expect(classOf('policy:spec.mergeTiers.autoMerge')).toBe('report-only');
-    for (const p of ['policy:spec.areas[].ship', 'policy:spec.areas[].build']) {
+    for (const p of [
+      'policy:spec.apps.*.readers',
+      'policy:spec.areas[].ship',
+      'policy:spec.areas[].build',
+      'factory:spec.apps.*.path',
+      'factory:spec.apps.*.environment',
+    ]) {
       expect(classOf(p), p).toBe('refused');
     }
   });

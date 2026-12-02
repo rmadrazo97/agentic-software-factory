@@ -52,6 +52,13 @@ interface NonceRecord extends Snapshot {
 
 export interface Session {
   user: ForgeIdentity;
+  /**
+   * v1.x wave 1 fix (security review 2): digest of the session's path key, or null. On a loopback
+   * origin a cookie reaches every port of the host (cookies have no port), so a local server on
+   * another port gets it; the session then also needs this key, which only ever travels in this
+   * origin's own URLs (`/s/<key>/…`), never in a cookie.
+   */
+  pathKey: string | null;
   /** The forge user token: handed only to the service's `accept`. */
   token: string;
   /** The per-session CSRF token (sent in each form, compared in constant time). */
@@ -116,16 +123,26 @@ export class SessionStore {
     return p;
   }
 
-  /** Opens a session; returns the cookie value. */
-  open(user: ForgeIdentity, token: string, tokenExpiresAt: number | null): string {
+  /**
+   * Opens a session; returns the cookie value and, with `withPathKey`, the path key the session's
+   * URLs carry (both are needed then: `get(cookie, pathKey)`).
+   */
+  open(
+    user: ForgeIdentity,
+    token: string,
+    tokenExpiresAt: number | null,
+    withPathKey = false,
+  ): { cookie: string; pathKey: string | null } {
     this.sweep();
     const id = newSecret();
+    const pathKey = withPathKey ? newSecret() : null;
     const cap = this.now() + this.limits.sessionMs;
     putCapped(
       this.sessions,
       digest(id),
       {
         user,
+        pathKey: pathKey === null ? null : digest(pathKey),
         token,
         csrf: newSecret(),
         expiresAt: tokenExpiresAt === null ? cap : Math.min(cap, tokenExpiresAt),
@@ -133,10 +150,14 @@ export class SessionStore {
       },
       this.limits.maxSessions,
     );
-    return id;
+    return { cookie: id, pathKey };
   }
 
-  get(cookie: string | null): Session | null {
+  /**
+   * The session of `cookie`. A session opened with a path key is returned only with that key; one
+   * opened without is returned only without one.
+   */
+  get(cookie: string | null, pathKey: string | null = null): Session | null {
     if (cookie === null || !isSecretShape(cookie)) return null;
     const k = digest(cookie);
     const s = this.sessions.get(k);
@@ -145,6 +166,8 @@ export class SessionStore {
       this.sessions.delete(k);
       return null;
     }
+    if (s.pathKey === null) return pathKey === null ? s : null;
+    if (pathKey === null || !isSecretShape(pathKey) || !sameSecret(s.pathKey, digest(pathKey))) return null;
     return s;
   }
 

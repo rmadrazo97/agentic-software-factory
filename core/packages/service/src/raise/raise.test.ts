@@ -59,6 +59,21 @@ describe('raise sink: the checks of 3.1 step 3, in order (inv-39)', () => {
     ]);
   });
 
+  it('v1.x ASK (security review 5): an ask run’s raise is always private, and only its ask step raises', async () => {
+    w = await raiseWorld();
+    const ask = w.store.addRunningStep({ kind: 'ask', trigger: 'ask', agent: 'core:answer' });
+    expect(await raise(w, { private: false }, ask)).toEqual({ key: 'ASF-1' });
+    const [item] = await w.store.raisedItems();
+    expect(item).toMatchObject({ raisedBy: 'core:answer', private: true });
+    expect(rows(w, 'raise.admitted')).toEqual([expect.objectContaining({ data: expect.objectContaining({ private: true }) })]);
+    // An ask step of another run, or another step of an ask run, raises nothing.
+    expect(await raise(w, { dedupeKey: 'b' }, w.store.addRunningStep({ kind: 'ask' }))).toEqual({ refused: 'not-allowed' });
+    expect(await raise(w, { dedupeKey: 'c' }, w.store.addRunningStep({ kind: 'build', trigger: 'ask' }))).toEqual({
+      refused: 'not-allowed',
+    });
+    expect(w.store.items.size).toBe(1);
+  });
+
   it('a fix step may raise as well', async () => {
     w = await raiseWorld();
     expect(await raise(w, {}, w.store.addRunningStep({ kind: 'fix' }))).toEqual({ key: 'ASF-1' });

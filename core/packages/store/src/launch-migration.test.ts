@@ -151,10 +151,10 @@ describe('launch migration file', () => {
       '20261208000000002_defence.sql',
       '20261208000000003_dep_denied.sql',
       // v1.x (V1x contracts design §6), every table empty while its module is off.
-      '20261210000000000_trg_schedule.sql',
-      '20261210000000001_ask.sql',
-      '20261220000000000_cht.sql',
-      '20261220000000002_map.sql',
+      '20261208000000004_trg_schedule.sql',
+      '20261208000000005_ask.sql',
+      '20261208000000006_cht.sql',
+      '20261208000000007_map.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {

@@ -869,15 +869,6 @@ export const DIGEST_CLAIM_DOOR = 'slack' as const satisfies DoorKind;
 
 const ALL_DOORS = ['cli', 'slack', 'mcp'] as const satisfies readonly DoorKind[];
 
-/**
- * v1.x CHT (V1x design §4): the person the team door acts for, on `request`, `status`,
- * `needsYou` (and ASK's `ask`). Optional and absent from every v0.x call. The service honours it
- * only from the `slack` door's token while `DeployConfig.chat` is set, and refuses any other
- * caller that sends it (`forbidden`, rule `door`); an unlinked one is refused `forbidden`, rule
- * `unlinked`, before a handler runs (CHT-1).
- */
-const chatUser = ChatUserKeySchema.optional();
-
 // ---- the catalogue ----
 
 export const ACTIONS = {
@@ -885,7 +876,7 @@ export const ACTIONS = {
   request: action({
     name: 'request',
     summary: 'Create a work item; triage starts',
-    input: z.object({ app: AppNameSchema, text: z.string().min(1).max(STEP_LIMITS.requestText), chatUser }).strict(),
+    input: z.object({ app: AppNameSchema, text: z.string().min(1).max(STEP_LIMITS.requestText) }).strict(),
     /**
      * v0.8 (3.2): `key` is the tracker's key (`<prefix>-<n>`), and `url` the tracker item's link
      * (`Tracker.url`), absent while no tracker is wired. Never a title.
@@ -933,7 +924,7 @@ export const ACTIONS = {
   needsYou: action({
     name: 'needsYou',
     summary: 'What needs the owner',
-    input: z.object({ app: AppNameSchema.optional(), chatUser }).strict(),
+    input: z.object({ app: AppNameSchema.optional() }).strict(),
     output: z
       .object({
         rows: z.array(NeedsYouRowSchema),
@@ -983,7 +974,6 @@ export const ACTIONS = {
       .object({
         key: WorkItemKeySchema.optional(),
         sinceLogId: z.number().int().nonnegative().optional(),
-        chatUser,
       })
       .strict(),
     output: z.discriminatedUnion('kind', [
@@ -1339,6 +1329,20 @@ export const ACTIONS = {
     mcpTool: 'replay',
     mutates: true,
   }),
+} as const;
+
+/**
+ * v1.x CHT (V1x design §4; wave 1 fix, correctness review 2, security review 4): the inputs of the
+ * team chat door, which name the person it acts for (`chatUser`). Not on the served catalogue: the
+ * default doors' schemas (and the owner's MCP tools) stay v0.8's. CHT's wiring (wave 2) serves
+ * these on the `slack` door only, resolving `chatUser` to a linked person in the same guard and
+ * refusing a handler with no person-scoped path.
+ */
+export const TEAM_CHAT_INPUTS = {
+  request: ACTIONS.request.input.extend({ chatUser: ChatUserKeySchema }).strict(),
+  status: ACTIONS.status.input.extend({ chatUser: ChatUserKeySchema }).strict(),
+  needsYou: ACTIONS.needsYou.input.extend({ chatUser: ChatUserKeySchema }).strict(),
+  ask: AskInputSchema.extend({ chatUser: ChatUserKeySchema }).strict(),
 } as const;
 
 /**

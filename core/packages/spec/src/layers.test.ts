@@ -354,19 +354,19 @@ const REFUSED: [string, Edit, string][] = [
     'loads one pack, core',
   ],
   [
-    // v1.x MAP: enforced, narrowed to a devcontainer.json (`appEnvironmentNarrow`).
-    'apps.*.environment that is not a devcontainer.json',
+    // v1.x wave 1 fix (security review 1): refused until MAP's wiring, whatever the value.
+    'apps.*.environment',
     (d) => {
-      d.factory.spec.apps = { 'my-app': { repo: '.', environment: 'dev.json' } };
+      d.factory.spec.apps = { 'my-app': { repo: '.', environment: '.devcontainer/devcontainer.json' } };
     },
-    'not a devcontainer.json',
+    'no app environment is booted',
   ],
   [
-    'apps.*.path inside .github (MAP)',
+    'apps.*.path (a monorepo app root)',
     (d) => {
-      d.factory.spec.apps = { 'my-app': { repo: '.', path: '.github/web' } };
+      d.factory.spec.apps = { 'my-app': { repo: '.', path: 'apps/web' } };
     },
-    'no app may live in',
+    'whole repos',
   ],
   [
     'a repo off GitHub',
@@ -376,11 +376,11 @@ const REFUSED: [string, Edit, string][] = [
     'GitHub repos only',
   ],
   [
-    'policy readers naming the app itself (MAP)',
+    'policy readers',
     (d) => {
-      d.policy.spec.apps = { 'my-app': { triggers: ['request'], readers: ['my-app'] } };
+      d.policy.spec.apps = { 'my-app': { triggers: ['request'], readers: ['*'] } };
     },
-    'lists itself as a reader',
+    'read no other app',
   ],
   [
     'areas[].ship',
@@ -502,35 +502,35 @@ describe('v1.x TRG: schedule and alert validate (and switch nothing on: inv-X-1,
   });
 });
 
-describe('v1.x MAP: path, environment and readers are enforced (absent: v0.8, inv-X-1)', () => {
-  it('a monorepo app root, its devcontainer and a reader grant validate and reach the configuration', () => {
+describe('v1.x MAP stays refused until its wiring (wave 1 fix; security review 1, correctness review 1)', () => {
+  it('two apps of one monorepo with roots, an environment and readers: nothing reaches the configuration', () => {
     const report = run(
       v01Files((d) => {
         d.factory.spec.apps = {
-          'my-app': { repo: '.', path: 'apps/web/', environment: '.devcontainer/devcontainer.json' },
-          api: { repo: 'https://github.com/octocat/api.git' },
+          'my-app': { repo: '.', path: 'apps/web' },
+          admin: { repo: '.', path: 'apps/admin', environment: '.devcontainer/devcontainer.json' },
         };
         d.policy.spec.apps = {
-          'my-app': { triggers: ['request'] },
-          api: { triggers: ['request'], readers: ['my-app'] },
+          'my-app': { triggers: ['request'], readers: ['*'] },
+          admin: { triggers: ['request'] },
         };
       }),
     );
-    expect(report.problems).toEqual([]);
-    expect(report.config?.apps['my-app']).toMatchObject({
-      path: 'apps/web',
-      environment: '.devcontainer/devcontainer.json',
-    });
-    expect(report.config?.apps.api).not.toHaveProperty('path');
-    expect(report.config?.policy.apps.api?.readers).toEqual(['my-app']);
-    expect(report.config?.policy.apps['my-app']).not.toHaveProperty('readers');
+    const rules = report.problems.map((p) => p.rule);
+    expect(rules).toContain('unsupported-in-v0.1');
+    // The repo alone is the duplicate-root key again: one repo, two apps is refused.
+    expect(rules).toContain('guardrail.app-repo-duplicate');
+    expect(report.config).toBeNull();
   });
 
-  it('a reader that is not an app is refused (guardrail)', () => {
-    const files = v01Files((d) => {
-      d.policy.spec.apps = { 'my-app': { triggers: ['request'], readers: ['ghost'] } };
-    });
-    expect(rulesOf(files)).toContain('unsupported-in-v0.1');
+  it('one repo named by two apps without a path is a duplicate (the v0.8 key)', () => {
+    const report = run(
+      v01Files((d) => {
+        d.factory.spec.apps = { 'my-app': { repo: '.' }, admin: { repo: '.' } };
+        d.policy.spec.apps = { 'my-app': { triggers: ['request'] }, admin: { triggers: ['request'] } };
+      }),
+    );
+    expect(report.problems.map((p) => p.rule)).toContain('guardrail.app-repo-duplicate');
   });
 });
 

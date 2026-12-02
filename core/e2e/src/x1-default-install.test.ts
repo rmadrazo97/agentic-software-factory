@@ -13,6 +13,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ACCEPT_HANDOVER_TOOL,
+  AcceptHandoverInputSchema,
   ACTION_NAMES,
   ACTIONS,
   DOOR_KINDS,
@@ -20,9 +21,12 @@ import {
   HTTP_ACTION_NAMES,
   MCP_ACTION_NAMES,
   MCP_SESSION_ACTION_NAMES,
+  RAISE_TOOL,
+  RaiseInputSchema,
   SEAT_PASS_THROUGH_HOSTS,
   V08_STEP_KINDS,
 } from '@asf/api';
+import { toolInputJsonSchema } from '@asf/mcp';
 import { corePack } from '@asf/pack-core';
 import { MODULE_ORDER } from '@asf/service';
 import { validateFactory } from '@asf/spec';
@@ -54,6 +58,26 @@ describe('inv-X-1: the default install serves what v0.8 serves', () => {
     }).toMatchSnapshot();
   });
 
+  // v1.x wave 1 fix (correctness review 2): names alone missed a field added to a served schema
+  // (`chatUser` on `request`, `status`, `needsYou`). Every served action's input and output schema,
+  // and every tool's listed schema (the owner's, the session's, the hand-over and `raise`), as
+  // JSON Schema digests. Checked equal to v0.8's (a2f8e9e) when recorded.
+  it('each served action’s input and output schema, and each MCP tool’s listed schema', () => {
+    const json = (s: Parameters<typeof toolInputJsonSchema>[0]) => sha(JSON.stringify(toolInputJsonSchema(s)));
+    expect({
+      actions: Object.fromEntries(
+        HTTP_ACTION_NAMES.map((n) => [n, { input: json(ACTIONS[n].input), output: json(ACTIONS[n].output) }]),
+      ),
+      mcpTools: Object.fromEntries(
+        [
+          ...MCP_ACTION_NAMES.map((n) => [ACTIONS[n].mcpTool as string, toolInputJsonSchema(ACTIONS[n].input)] as const),
+          [ACCEPT_HANDOVER_TOOL, toolInputJsonSchema(AcceptHandoverInputSchema)] as const,
+          [RAISE_TOOL, toolInputJsonSchema(RaiseInputSchema)] as const,
+        ].map(([name, schema]) => [name, sha(JSON.stringify(schema))]),
+      ),
+    }).toMatchSnapshot();
+  });
+
   it('the loop’s modules and the pass-through hosts', () => {
     expect({ modules: [...MODULE_ORDER], passThrough: [...SEAT_PASS_THROUGH_HOSTS] }).toMatchSnapshot();
   });
@@ -63,10 +87,13 @@ describe('inv-X-1: the default install serves what v0.8 serves', () => {
     expect(compose.services).toMatchSnapshot();
   });
 
-  it('the image’s third-party production dependencies (core/packages/* and packs/core, as the image copies them)', () => {
+  it('the image’s third-party production dependencies (core/packages/* and the packs, as the image copies them)', () => {
+    // v1.x wave 1 fix (correctness review 8): the image copies packs/security and packs/new-product too.
     const manifests = [
       ...readdirSync(`${CORE}packages`).map((p) => join(CORE, 'packages', p, 'package.json')),
       join(PACK_CORE, 'package.json'),
+      join(PACK_CORE, '..', 'security', 'package.json'),
+      join(PACK_CORE, '..', 'new-product', 'package.json'),
     ];
     const deps = new Set<string>();
     for (const m of manifests) {

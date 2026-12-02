@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-02 01:10 UTC",
+  "updated": "2026-12-02 01:20 UTC",
   "current_rung": "v1.x",
   "rungs": [
     {
@@ -971,12 +971,13 @@
   "ring0_release": "ffcd558 (v0.5)",
   "now": [
     {
-      "what": "v1.x reviews (security, correctness)",
-      "detail": "11 modules merged on main's code, all off by default: 9854 tests green. Reviewers check safety and what is still unwired."
+      "what": "v1.x fixes + wave 1 wiring",
+      "detail": "Fix both v1.x reviews (multi-app fields refused until wired, accept cookie per port, private ask raises, MCP schema); wire accept screen, schedule triggers, campaigns and Ask so they can be switched on."
     }
   ],
   "next": [
-    "v1.x fix round and wiring of the modules the first pilots need, then push to main",
+    "v1.x waves 2-3 wiring: team chat, curator, multi-app, new-product, shadowing, Presidio",
+    "Push v1.x to main and confirm CI",
     "Refresh white paper and progress page; morning report"
   ],
   "done_log": [
