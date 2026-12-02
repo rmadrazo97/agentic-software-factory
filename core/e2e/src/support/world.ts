@@ -179,14 +179,39 @@ export function recordingLogger(): ServiceLogger & { lines: string[] } {
   return { lines, info: at('info'), warn: at('warn'), error: at('error') };
 }
 
+/**
+ * A free loopback port for a service under test. Port 0 hands out ephemeral ports (32768+), so
+ * a port probed free here can be taken by another worker's outbound socket before the service
+ * binds it (EADDRINUSE). Each Vitest worker instead walks its own slice of 20000-31999, below the
+ * ephemeral range, and checks that the port binds; port 0 is the fallback.
+ */
+let portCursor = 0;
 export async function freePort(): Promise<number> {
+  const pool = Number(process.env.VITEST_POOL_ID ?? '0') || 0;
+  const base = 20000 + (pool % 24) * 500;
+  for (let i = 0; i < 500; i++) {
+    const port = base + (portCursor++ % 500);
+    if (await bindable(port)) return port;
+  }
+  return probe(0);
+}
+
+async function bindable(port: number): Promise<boolean> {
+  try {
+    return (await probe(port)) === port;
+  } catch {
+    return false;
+  }
+}
+
+function probe(port: number): Promise<number> {
   return new Promise((resolve, reject) => {
     const s = createServer();
     s.once('error', reject);
-    s.listen(0, '127.0.0.1', () => {
+    s.listen(port, '127.0.0.1', () => {
       const a = s.address();
-      const port = typeof a === 'object' && a ? a.port : 0;
-      s.close(() => resolve(port));
+      const got = typeof a === 'object' && a ? a.port : 0;
+      s.close(() => resolve(got));
     });
   });
 }

@@ -95,7 +95,9 @@ describe.skipIf(!hasDatabase)('(aq) the weekly digest', () => {
     expect(posts).toHaveLength(1);
     const post = posts[0] as string;
     // The same content as the command's reply, under the weekly heading.
-    expect(post).toBe(reply.replace(`Digest ${week}`, `Weekly digest ${week}`));
+    // The export backlog's age ticks on the clock between the reply and the post: compare it apart.
+    const age = (t: string) => t.replace(/oldest \d+s/g, 'oldest Ns');
+    expect(age(post)).toBe(age(reply.replace(`Digest ${week}`, `Weekly digest ${week}`)));
     for (const r of v.needsYou) expect(post).toContain(r.key ?? '');
     expect(post).toContain('unverified: 0');
     expect(post).toContain('1 more');
