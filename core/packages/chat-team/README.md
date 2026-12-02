@@ -12,11 +12,11 @@ The factory's chat door for a team (plan-v1.x CHT), built ahead on fakes. Off un
 
 - **`chat.history: false` (default).** The bot works only through `/factory` in a DM. It reads no
   mention and no channel, and the app asks for the minimal scopes: `chat:write`, `commands`,
-  `im:write`, `users:read` (`TEAM_BOT_SCOPES`). Use `kit/manifest.yaml`.
+  `im:write`, `users:read` (`TEAM_BOT_SCOPES`). Use `packs/kit/slack/manifest.yaml`.
 - **`chat.history: true`.** The install also asks for `app_mentions:read`, `channels:history` and
   `groups:history` (`TEAM_HISTORY_SCOPES`), and the bot may read the public and private channels it
   is a member of: mentions and `/factory` there. When `DeployConfig.chat.channels` lists channels,
-  only those are read. Never a DM's or a group DM's history. Use `kit/manifest-history.yaml`.
+  only those are read. Never a DM's or a group DM's history. Use `packs/kit/slack/manifest-history.yaml`.
 
 Replies always go to the person's own DM, whatever the setting.
 
@@ -36,8 +36,14 @@ Replies always go to the person's own DM, whatever the setting.
 5. The factory owner opens `<accept.url>/chat/install`, signed in with their forge login, and
    approves. The flow checks the workspace and that Slack granted exactly the scopes for the
    setting, then writes the bot token into the registry entry `install.botToken`. Nobody sees or
-   pastes the bot token.
+   pastes the bot token. (Wave 2 wiring: the entry must exist before the install, kind
+   `slack-bot-token`, its 0600 file holding a placeholder such as `pending-install`, because the
+   service reads every registry file at start; the install replaces the file whole.)
 6. With history on, invite the bot to each channel it should read (`/invite @factory`).
+7. Render `~/.config/asf/slack-team.yaml` (0600; `packages/slack/src/team-config.ts` lists its
+   fields: workspace, accept origin, `history`, optional channels, the two token files) and start
+   the team door, `node packages/slack/dist/team-main.js`, beside the service. Each person then
+   links once: `/factory link` in a DM, and the code on `<accept.url>/chat/link`.
 
 ## Owner decisions this follows
 
@@ -53,13 +59,13 @@ Replies always go to the person's own DM, whatever the setting.
 
 ## Changing `chat.history` later
 
-- **Off → on:** merge the change, switch the app to `kit/manifest-history.yaml` (or add the three
+- **Off → on:** merge the change, switch the app to `packs/kit/slack/manifest-history.yaml` (or add the three
   scopes and the `app_mention` event in the app's settings), and run step 5 again. Until then the
   old token has no mention or history scope, so Slack sends the door no mention, and an install
   against the old manifest is refused (`scopes`).
 - **On → off:** merge the change. Once it is applied the door reads no channel (the gate drops
   them, `history-off`). To give the scopes back, uninstall the app from the workspace (or revoke
-  the bot token), switch to `kit/manifest.yaml`, and run step 5 again: a reinstall alone keeps
+  the bot token), switch to `packs/kit/slack/manifest.yaml`, and run step 5 again: a reinstall alone keeps
   scopes Slack already granted, and the install flow refuses a grant with more than the minimal
   scopes.
 

@@ -28,6 +28,8 @@ while IFS= read -r -d '' f; do files+=("$f"); done < <(
   find ../packs/core/skills/onboard/scripts -type f -print0 2>/dev/null
   # v1.x SHD (wave 3): core:shadow's fixed prep script.
   find ../packs/core/skills/shadow/scripts -type f -print0 2>/dev/null
+  # v1.x CUR (wave 2): the core pack's staleness script.
+  find ../packs/core/scripts -type f -name '*.sh' -print0 2>/dev/null
 )
 
 if [ "${#files[@]}" -eq 0 ]; then

@@ -37,6 +37,11 @@ import {
   ownerActor,
   personActor,
   StoreConflictError,
+  TEAM_CHAT_ACTION_NAMES,
+  TEAM_CHAT_ACTIONS,
+  type TeamChatActionName,
+  type TeamChatInput,
+  type TeamChatOutput,
   USER_TOKEN_HEADER,
   type VerifiedUser,
 } from '@asf/api';
@@ -71,6 +76,26 @@ export type OptionalActionHandler<N extends OptionalActionName> = (
 export interface OptionalActionHandlers {
   /** v1.x ASK: `DeployConfig.ask` present. Authorized at Propose (asking is a read). */
   ask?: OptionalActionHandler<'ask'>;
+  // v1.x CHT (wave 2): the `slack` door's link actions, only while `DeployConfig.chat` is set.
+  chatWhoami?: OptionalActionHandler<'chatWhoami'>;
+  chatLinkCode?: OptionalActionHandler<'chatLinkCode'>;
+  chatUnlink?: OptionalActionHandler<'chatUnlink'>;
+}
+
+/**
+ * v1.x CHT (wave 2): the team chat door's person-scoped routes (`TEAM_CHAT_ACTIONS`), bound only
+ * while `DeployConfig.chat` is set, on the `slack` door's token only. `resolve` maps the call's
+ * `chatUser` to the linked person (null: refused `forbidden`, rule `unlinked`, before any handler);
+ * the call is then authorized at that person's level now and runs as them.
+ */
+export interface TeamChatRouteOptions {
+  resolve(chatUser: string): Promise<{ person: string; forgeId: number } | null>;
+  /** The person's verified identity for `ask` (null: the login is not known to this process). */
+  userOf(p: { person: string; forgeId: number }): VerifiedUser | null;
+  /** The one configured app, for a `request` with no `app` (null: none, or several). */
+  soleApp(): string | null;
+  status(p: { person: string; forgeId: number }, i: { key?: string | undefined }): Promise<TeamChatOutput<'status'>>;
+  needsYou(p: { person: string; forgeId: number }): Promise<TeamChatOutput<'needsYou'>>;
 }
 
 export interface HttpApiOptions {
@@ -79,6 +104,8 @@ export interface HttpApiOptions {
    * optional route is bound and the invoker refuses every optional action (X-1: v0.8's routes).
    */
   optional?: OptionalActionHandlers;
+  /** v1.x CHT (wave 2): the team routes. Absent (the default): none is bound (X-1). */
+  team?: TeamChatRouteOptions;
   /** The CLI door's token (`LOCAL_FILES.apiToken`). */
   apiToken: string;
   /** The Slack door's own token (`LOCAL_FILES.slackApiToken`); null or absent: the Slack door cannot call. */
@@ -363,6 +390,104 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     chatUnlink: 'status',
     externalStatus: 'status',
   };
+  // ---- v1.x CHT (wave 2): the team chat door's routes (`slack` only; bound only while on) ----
+  /** One team call: `slack` door, linked person, that person's level now, then the action as them. */
+  async function runTeam(name: TeamChatActionName, door: HttpDoor, raw: unknown, userToken: unknown): Promise<unknown> {
+    const team = o.team;
+    const def = TEAM_CHAT_ACTIONS[name];
+    if (!team || door !== 'slack')
+      throw new ApiError('forbidden', `the ${door} door does not hold ${def.name}`, 'door');
+    // A team call is the door token's, for the chat account it names: never a user token as well.
+    if (userToken !== undefined) throw new ApiError('invalid-input', 'a team call carries no user token', 'user-token');
+    // Without the person check the call would be the owner's: fail closed (never act as the owner).
+    if (!o.authorizeCall) throw new ApiError('unavailable', 'person checks are not wired', 'unwired');
+    const parsed = def.input.safeParse(raw ?? {});
+    if (!parsed.success) {
+      const fields = [...new Set(parsed.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
+      throw new ApiError('invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
+    }
+    const input = parsed.data as TeamChatInput<TeamChatActionName>;
+    // CHT-1 at the service as well as the door: an unlinked chat account reaches no handler.
+    const p = await team.resolve(input.chatUser);
+    if (!p) throw new ApiError('forbidden', 'this chat account is not linked; type `/factory link`', 'unlinked');
+    const a = await o.authorizeCall({ forgeId: p.forgeId, ownerToken: false }, def.levelAs);
+    if (!a.ok) {
+      o.log.info('http.person_refused', { action: def.name, door, rule: a.rule });
+      throw new ApiError('refused', DOOR_PEOPLE_LINES[a.rule], a.rule);
+    }
+    // With no applied configuration only the owner passes (`a.person` null): they act as the owner.
+    const caller: Caller =
+      a.person === null
+        ? { door, owner: { ...o.owner }, actor: actorOf(door) }
+        : { door, owner: { ...o.owner }, actor: personActor(a.person.opaqueId, door), person: a.person };
+    if (a.person !== null && a.person.opaqueId !== p.person) {
+      throw new ApiError('forbidden', 'the link does not name this person', 'unlinked');
+    }
+    let out: unknown;
+    if (name === 'request') {
+      const i = input as TeamChatInput<'request'>;
+      const app = i.app ?? team.soleApp();
+      if (app === null) throw new ApiError('invalid-input', 'name the app: `request --app <app> …`', 'app-needed');
+      const handler = handlers.get('request');
+      if (!handler) throw new ApiError('unavailable', 'action not available', 'no-handler');
+      const r = (await handler({ app, text: i.text } as never, caller)) as { key: string };
+      out = { key: r.key };
+    } else if (name === 'status') {
+      out = await team.status(p, { key: (input as TeamChatInput<'status'>).key });
+    } else if (name === 'needsYou') {
+      out = await team.needsYou(p);
+    } else {
+      const ask = optional.ask;
+      if (!ask) throw new ApiError('forbidden', 'ask is not enabled', 'not-enabled');
+      const user = team.userOf(p);
+      if (!user) {
+        throw new ApiError(
+          'refused',
+          'open the link page once (sign in) so the factory knows your login',
+          'sign-in-again',
+        );
+      }
+      out = await ask({ question: (input as TeamChatInput<'ask'>).question }, caller, user);
+    }
+    const checked = def.output.safeParse(out);
+    if (!checked.success) {
+      o.log.error('http.bad_output', { action: def.name });
+      throw new ApiError('internal', 'internal error', 'bad-output');
+    }
+    return checked.data;
+  }
+  if (o.team) {
+    for (const name of TEAM_CHAT_ACTION_NAMES) {
+      const def = TEAM_CHAT_ACTIONS[name];
+      app.post(def.path, async (req: FastifyRequest, reply: FastifyReply) => {
+        const door = doorByRequest.get(req);
+        if (door === undefined) return send(reply, 'forbidden', 'unknown door', 'door');
+        try {
+          const out = await runTeam(name, door, req.body, req.headers[USER_TOKEN_HEADER]);
+          o.log.info('http.ok', { action: def.name, door });
+          return reply.code(200).type('application/json').send(out);
+        } catch (e) {
+          if (e instanceof ApiError) {
+            o.log.info('http.refused', { action: def.name, door, code: e.code, rule: e.rule ?? null });
+            return send(reply, e.code, e.message, e.rule);
+          }
+          if (e instanceof StoreConflictError) {
+            return e.code === 'not-found'
+              ? send(reply, 'not-found', 'not found')
+              : send(reply, 'conflict', 'state changed; try again', e.code);
+          }
+          o.log.error('http.handler_failed', {
+            action: def.name,
+            door,
+            error: e instanceof Error ? e.name : 'unknown',
+          });
+          return send(reply, 'internal', 'internal error');
+        }
+      });
+    }
+  }
+  // ---- end v1.x CHT ----
+
   async function runOptional(
     name: OptionalActionName,
     door: DoorKind,

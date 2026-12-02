@@ -19,7 +19,13 @@ export const PACK_SKILLS = ['triage', 'verify', 'interview', 'spec', 'onboard'] 
  * v0.5: skills a pack may ship (`CorePack.skills.raise`). Read like the others when any file of
  * the folder is present; absent, the pack has no such skill (the tool is gated by `tools`).
  */
-export const PACK_OPTIONAL_SKILLS = ['raise', 'answer', 'migrate'] as const;
+export const PACK_OPTIONAL_SKILLS = [
+  'raise',
+  'answer',
+  'migrate',
+  // v1.x CUR (wave 2): the curator's skill (read, carried in no kit text).
+  'context-review',
+] as const;
 export type PackSkillName = (typeof PACK_SKILLS)[number];
 export type PackOptionalSkillName = (typeof PACK_OPTIONAL_SKILLS)[number];
 export const packSkillFile = (name: PackSkillName | PackOptionalSkillName): string => `skills/${name}/SKILL.md`;

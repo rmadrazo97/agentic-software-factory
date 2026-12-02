@@ -28,6 +28,10 @@ const KIT_FILES = {
   'compliance/services-cover-page.md': null,
   'log-watch/SETUP.md': null,
   'log-watch/rules.example.yaml': '.github/log-watch/rules.yaml',
+  // v1.x CHT (wave 2): the team Slack app's manifests; the client's admin creates the app from one
+  // in the client's own workspace (decision 71). Not installed in a repository.
+  'slack/manifest.yaml': null,
+  'slack/manifest-history.yaml': null,
 };
 const WORKFLOWS = ['ci/release-mark.yml', 'ci/mirror.yml', 'ci/licence-check.yml'];
 

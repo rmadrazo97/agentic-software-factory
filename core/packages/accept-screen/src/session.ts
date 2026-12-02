@@ -32,11 +32,21 @@ export function isSecretShape(s: string): boolean {
   return SECRET_RE.test(s);
 }
 
+/**
+ * v1.x CHT (wave 2; correctness review 3): what a sign-in is for. `accept` and `install` open the
+ * owner's session (owner only); `link` opens a link session for any forge identity, which the CHT
+ * link page alone honours (it never shows or accepts a brief).
+ */
+export type LoginPurpose = 'accept' | 'link' | 'install';
+/** The kind of a session: the owner's (`accept`, `install`), or a link session (the link page only). */
+export type SessionKind = 'owner' | 'link';
+
 export interface PendingLogin {
   /** digest of the pre-sign-in cookie that must come back with the callback. */
   browser: string;
   verifier: string;
   key: string;
+  purpose: LoginPurpose;
   expiresAt: number;
 }
 
@@ -51,6 +61,10 @@ interface NonceRecord extends Snapshot {
 }
 
 export interface Session {
+  /** v1.x CHT: `owner` (opened only for the owner) or `link` (the link page only). */
+  kind: SessionKind;
+  /** The session cookie's digest: stable for the session, never the cookie itself (CHT's `ForgeSession.id`). */
+  id: string;
   user: ForgeIdentity;
   /**
    * v1.x wave 1 fix (security review 2): digest of the session's path key, or null. On a loopback
@@ -98,14 +112,14 @@ export class SessionStore {
   }
 
   /** Starts a sign-in. Returns the OAuth state and the pre-sign-in cookie value. */
-  startLogin(key: string, verifier: string): { state: string; browser: string } {
+  startLogin(key: string, verifier: string, purpose: LoginPurpose = 'accept'): { state: string; browser: string } {
     this.sweep();
     const state = newSecret();
     const browser = newSecret();
     putCapped(
       this.logins,
       digest(state),
-      { browser: digest(browser), verifier, key, expiresAt: this.now() + this.limits.loginMs },
+      { browser: digest(browser), verifier, key, purpose, expiresAt: this.now() + this.limits.loginMs },
       this.limits.maxPendingLogins,
     );
     return { state, browser };
@@ -132,6 +146,7 @@ export class SessionStore {
     token: string,
     tokenExpiresAt: number | null,
     withPathKey = false,
+    kind: SessionKind = 'owner',
   ): { cookie: string; pathKey: string | null } {
     this.sweep();
     const id = newSecret();
@@ -141,6 +156,8 @@ export class SessionStore {
       this.sessions,
       digest(id),
       {
+        kind,
+        id: digest(id),
         user,
         pathKey: pathKey === null ? null : digest(pathKey),
         token,
@@ -168,6 +185,24 @@ export class SessionStore {
     }
     if (s.pathKey === null) return pathKey === null ? s : null;
     if (pathKey === null || !isSecretShape(pathKey) || !sameSecret(s.pathKey, digest(pathKey))) return null;
+    return s;
+  }
+
+  /**
+   * v1.x CHT: the session of `cookie` for the Slack install callback, which Slack's redirect reaches
+   * without the path key (the manifest's one redirect URL). Safe there because the callback is also
+   * bound to a single-use `state` that only Slack's redirect carries and to the install's own cookie
+   * (`SlackInstall.finish`), and only an owner session is honoured.
+   */
+  getIgnoringPathKey(cookie: string | null): Session | null {
+    if (cookie === null || !isSecretShape(cookie)) return null;
+    const k = digest(cookie);
+    const s = this.sessions.get(k);
+    if (!s) return null;
+    if (s.expiresAt <= this.now()) {
+      this.sessions.delete(k);
+      return null;
+    }
     return s;
   }
 

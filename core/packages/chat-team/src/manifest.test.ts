@@ -1,5 +1,5 @@
-// The team app manifests (kit/manifest.yaml with history off, the default, and
-// kit/manifest-history.yaml with `chat.history: true`; proposed home kit/slack/): each asks for
+// The team app manifests (`packs/kit/slack/manifest.yaml` with history off, the default, and
+// `packs/kit/slack/manifest-history.yaml` with `chat.history: true`; moved there at wave 2): each asks for
 // exactly the bot scopes the install flow checks for that setting and no user scope (CHT-5,
 // decision 65), one slash command, Socket Mode, and one redirect URL on the accept page. Off: no
 // event and no mention or history scope; on: the app_mention event and the history scopes, never
@@ -13,7 +13,7 @@ import { CHAT_PATHS, TEAM_BOT_SCOPES, TEAM_SLASH_COMMAND, teamBotScopes } from '
 type Manifest = Record<string, Record<string, unknown>>;
 
 function load(name: string): { text: string; m: Manifest } {
-  const text = readFileSync(fileURLToPath(new URL(`../kit/${name}`, import.meta.url)), 'utf8');
+  const text = readFileSync(fileURLToPath(new URL(`../../../../packs/kit/slack/${name}`, import.meta.url)), 'utf8');
   return { text, m: parse(text) as Manifest };
 }
 const off = load('manifest.yaml');

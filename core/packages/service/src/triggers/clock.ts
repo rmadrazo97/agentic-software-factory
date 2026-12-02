@@ -16,6 +16,7 @@
 // key route (TRG-3, v0.7's rule). The first sight of a schedule records its last due time and fires
 // nothing, so switching a schedule on never starts a burst.
 import {
+  CURATOR_AGENT,
   type DeploySchedules,
   DeploySchedulesSchema,
   type EffectiveConfig,
@@ -201,8 +202,12 @@ export function scheduleScanInput(
   return r.success ? r.data : null;
 }
 
-/** True when the service can run `agent`'s scan step: an add-on agent of the pinned security pack. */
+/**
+ * True when the service can run `agent`'s scheduled run: an add-on agent of the pinned security pack
+ * (its scan step), or v1.x CUR's `core:context-review` (the service's own curator run, wave 2).
+ */
 export function scheduleAgentRunnable(config: Pick<EffectiveConfig, 'addOnPacks'>, agent: string): boolean {
+  if (agent === CURATOR_AGENT) return true; // v1.x CUR (wave 2)
   return agent.startsWith('security:') && config.addOnPacks?.security !== undefined;
 }
 

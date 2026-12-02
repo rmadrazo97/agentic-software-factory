@@ -1,7 +1,7 @@
 // One page on loopback, wired to the fake IdP and the stub service, for the tests.
 import { createServer } from 'node:net';
 import type { DraftBrief } from '@asf/api';
-import { type AcceptScreenLimits, resolveAcceptScreen } from '../config.js';
+import { type AcceptScreenLimits, type ChatPagesPort, resolveAcceptScreen } from '../config.js';
 import { type RunningAcceptScreen, startAcceptScreen } from '../server.js';
 import { type BrowserResponse, TestBrowser } from './browser.js';
 import { FakeIdp } from './fake-idp.js';
@@ -48,7 +48,9 @@ export interface Harness {
   close(): Promise<void>;
 }
 
-export async function startHarness(o: { limits?: Partial<AcceptScreenLimits> } = {}): Promise<Harness> {
+export async function startHarness(
+  o: { limits?: Partial<AcceptScreenLimits>; chat?: ChatPagesPort } = {},
+): Promise<Harness> {
   const idp = await FakeIdp.start();
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
@@ -75,6 +77,8 @@ export async function startHarness(o: { limits?: Partial<AcceptScreenLimits> } =
       now: () => clock.t,
       log: (event, fields = {}) => events.push({ event, fields }),
       ...(o.limits ? { limits: o.limits } : {}),
+      // v1.x CHT: the chat pages (link, install), when a test passes them.
+      ...(o.chat ? { chat: o.chat } : {}),
     },
   );
   if (!options) throw new Error('accept screen is off');

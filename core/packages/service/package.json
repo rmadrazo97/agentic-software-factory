@@ -28,6 +28,8 @@
     "@asf/accept-screen": "workspace:*",
     "@asf/advisory-osv": "workspace:*",
     "@asf/api": "workspace:*",
+    "@asf/curator": "workspace:*",
+    "@asf/chat-team": "workspace:*",
     "@asf/ask": "workspace:*",
     "@asf/campaigns": "workspace:*",
     "@asf/code-health": "workspace:*",

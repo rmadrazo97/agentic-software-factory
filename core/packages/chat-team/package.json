@@ -21,8 +21,7 @@
     }
   },
   "files": [
-    "dist",
-    "kit"
+    "dist"
   ],
   "scripts": {
     "build": "tsc -b",

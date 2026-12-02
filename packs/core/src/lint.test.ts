@@ -65,6 +65,8 @@ describe('pack lint on the real pack', () => {
     expect(scripts).toEqual(['baseline', 'detect', 'level', 'secret-scan']);
     expect(readdirSync(join(PACK_ROOT, 'skills')).sort()).toEqual([
       'answer',
+      // v1.x CUR (wave 2): the curator's skill (text only, carried in no kit).
+      'context-review',
       'interview',
       'migrate',
       'onboard',

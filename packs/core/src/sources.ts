@@ -60,7 +60,7 @@ export const PACK_API = 'asf.dev/v1alpha1';
  * writes the `raise` tool's input.
  */
 export type SkillShape =
-  | { readonly kind: V08StepKind | 'ask'; readonly status?: string }
+  | { readonly kind: V08StepKind | 'ask' | 'context-review'; readonly status?: string }
   | { readonly tool: typeof RAISE_TOOL }
   // v1.x SHD (wave 3): a skill that writes no step output or tool input: its output is a local
   // tool's input (`factory shadow bundle` checks the draft), so the lint checks its text only.
@@ -75,6 +75,8 @@ export const SKILL_OUTPUT: Readonly<Record<SkillName, SkillShape>> = {
   answer: { kind: 'ask' },
   migrate: { kind: 'build' },
   shadow: { local: 'shadow' },
+  // v1.x CUR (wave 2): the curator's one-file candidate (api `CandidateSchema`).
+  'context-review': { kind: 'context-review' },
 };
 
 export type StdinKind = (typeof STDIN_KINDS)[number];

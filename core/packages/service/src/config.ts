@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, normalize } from 'node:path';
 import {
   AcceptDeployConfigSchema,
+  ChatDeployConfigSchema,
   DEFAULT_PORTS,
   DEPLOY_MODES,
   DeployAskConfigSchema,
@@ -270,6 +271,11 @@ const DeploySchema = z
     // start, naming `redactor` (X-4). ----
     redactor: PresidioRedactorConfigSchema.optional(),
     // ---- end v1.x PRS ----
+    // v1.x wave 2, CHT (the `chat` start-up refusal lifted): the team chat door. Off while absent
+    // (nothing of `@asf/chat-team` is loaded, no route is bound, `chat_links` stays empty); present,
+    // it needs `accept` (the link page and the install run on ACC's page) and its registry entries,
+    // checked at wiring (`resolveChat`), and a wrong one refuses the start naming `chat door` (X-4).
+    chat: ChatDeployConfigSchema.optional(),
   })
   .strict()
   .superRefine((d, c) => {

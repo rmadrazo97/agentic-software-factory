@@ -16,7 +16,9 @@ export const LOADED_ADD_ON_PACKS: readonly string[] = ['security'];
 
 export const BUILT_IN_CORE_PACK = {
   // v0.8 (3.6): `sre`, the maintenance lane's card (optional in a pack: `CorePack.agents.sre`).
-  agents: ['implementer', 'sre'],
+  // v1.x CUR (wave 2): `context-review`, the curator a `schedule` lane may name (the service's own
+  // run; naming it switches nothing on without the deployment's cron and the app's trigger, X-3).
+  agents: ['implementer', 'sre', 'context-review'],
   // v0.5: `raise` (optional in a pack: `CorePack.skills.raise`).
   skills: ['triage', 'verify', 'interview', 'spec', 'onboard', 'raise'],
   policies: [] as string[],

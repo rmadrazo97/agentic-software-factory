@@ -14,6 +14,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./team": {
+      "source": "./src/team-run.ts",
+      "types": "./dist/team-run.d.ts",
+      "default": "./dist/team-run.js"
+    },
     "./testing": {
       "source": "./src/testing/index.ts",
       "types": "./dist/testing/index.d.ts",
@@ -31,6 +36,7 @@
   },
   "dependencies": {
     "@asf/api": "workspace:*",
+    "@asf/chat-team": "workspace:*",
     "@slack/bolt": "catalog:"
   },
   "devDependencies": {
