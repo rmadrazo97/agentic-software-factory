@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-02T04:25Z",
+ "updated": "2026-12-02T04:50Z",
  "current_rung": "v1.x",
  "rungs": [
   {
@@ -84,7 +84,34 @@
    "id": "X-R",
    "name": "v1.x review and fixes",
    "wave": "2",
-   "status": "in-progress"
+   "status": "done",
+   "tests": 10049
+  },
+  {
+   "id": "X-W1",
+   "name": "v1.x wave 1: accept screen, schedules, Ask, campaigns skill",
+   "wave": "3",
+   "status": "done",
+   "tests": 9905
+  },
+  {
+   "id": "X-W2",
+   "name": "v1.x wave 2: team chat, curator, multi-app",
+   "wave": "3",
+   "status": "done"
+  },
+  {
+   "id": "X-W3",
+   "name": "v1.x wave 3: new-product pack, scheduled scan, shadowing, Presidio",
+   "wave": "3",
+   "status": "done"
+  },
+  {
+   "id": "X-F",
+   "name": "v1.x waves 2-3 reviews and fixes (12 findings)",
+   "wave": "4",
+   "status": "done",
+   "tests": 10049
   }
  ],
  "archive": {
@@ -971,13 +998,12 @@
  "ring0_release": "ffcd558 (v0.5)",
  "now": [
   {
-   "what": "Final v1.x test run after the review fixes",
-   "detail": "Two independent reviews of waves 2-3 found 1 medium security issue, 4 medium correctness issues and 7 lows; all fixed with regression tests. GitHub CI is green on main (cb21794, v1.x waves 1-3). Now re-running every test on the fixed tree before pushing it to main."
+   "what": "Last v1.x touches",
+   "detail": "v1.x is on main (dd3cb05): 10,049 tests and 206 seat e2e pass, CI green. Now fixing one leftover multi-app scope check and writing a guide to switching each optional module on."
   }
  ],
  "next": [
-  "Push the review fixes to main and confirm CI",
-  "v1.x close-out note, progress page, morning report"
+  "Morning report: what is done, what needs the owner"
  ],
  "done_log": [
   {
@@ -1049,6 +1075,11 @@
    "rung": "v1.x fix",
    "what": "Review fixes: multi-app deny paths, curator PR limits and closed proposals, team door gets its own narrow token, signed shadowing records, owner accept session protected",
    "tests": 10031
+  },
+  {
+   "rung": "v1.x",
+   "what": "All v1.x modules built and on main, each off until switched on; default install unchanged",
+   "tests": 10049
   }
  ],
  "ahead": [
