@@ -26,6 +26,9 @@ const KIT_FILES = {
   'compliance/sheet.md': '.factory/sheet.md',
   'compliance/dpa-cover-page.md': null,
   'compliance/services-cover-page.md': null,
+  // v1.x SHD (wave 3): the K6 block for shadowing (written consent, purpose limit, works council);
+  // read by the owner and the client, never installed in a repository.
+  'compliance/shadowing.md': null,
   'log-watch/SETUP.md': null,
   'log-watch/rules.example.yaml': '.github/log-watch/rules.yaml',
   // v1.x CHT (wave 2): the team Slack app's manifests; the client's admin creates the app from one
