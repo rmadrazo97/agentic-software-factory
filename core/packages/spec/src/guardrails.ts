@@ -224,9 +224,9 @@ function appProblems(f: ManifestFile, factory: Factory, inForce: readonly Manife
   }
   const seen = new Map<string, string>();
   for (const [name, app] of Object.entries(apps)) {
-    // v1.x wave 1 fix (security review 1): the repo alone, as v0.8, while `path` is refused. MAP's
-    // wiring keys roots by `appRootKey(repo, path)` (two apps of one monorepo) when it enforces `path`.
-    const key = appRootKey(app.repo, undefined);
+    // v1.x MAP (wave 2 wiring): roots are keyed by repo and path (two apps of one monorepo, each its
+    // own root, now that the service enforces roots); the same repo and root twice is still refused.
+    const key = appRootKey(app.repo, app.path);
     const first = seen.get(key);
     if (first !== undefined) {
       out.push(

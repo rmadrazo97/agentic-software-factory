@@ -134,12 +134,17 @@ describe('what stays refused', () => {
   });
 
   it('credentials on an unlisted app, readers and an area level', () => {
-    // v1.x wave 1 fix (security review 1): readers stay refused until MAP's wiring.
+    // v1.x MAP (wave 2 wiring): readers are enforced; an app reading itself is still refused.
+    expect(
+      rules((d) => {
+        d.policy.spec.apps = { 'my-app': { triggers: ['request'], readers: ['my-app'] } };
+      }),
+    ).toEqual(['unsupported-in-v0.1']);
     expect(
       rules((d) => {
         d.policy.spec.apps = { 'my-app': { triggers: ['request'], readers: ['*'] } };
       }),
-    ).toEqual(['unsupported-in-v0.1']);
+    ).toEqual([]);
     expect(
       rules((d) => {
         d.policy.spec.areas = [{ paths: ['db/**'], ship: ['@acme/leads'] }];

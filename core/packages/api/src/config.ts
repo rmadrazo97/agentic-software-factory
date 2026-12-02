@@ -508,7 +508,11 @@ export interface EffectiveConfig {
    * v0.8 agentic defence (VS-6): the pinned add-on packs that resolved with the lock (`security`:
    * the log- and script-triage agents of `alert` runs). Absent: no add-on pack is on.
    */
-  addOnPacks?: { security?: LockedPack<'security'> };
+  addOnPacks?: {
+    security?: LockedPack<'security'>;
+    /** v1.x NPR (wave 3 wiring): the `new-product` pack; its skill joins `spec` steps while pinned. */
+    'new-product'?: LockedPack<'new-product'>;
+  };
   /**
    * v1.x TRG (wave 1 wiring; correctness review 6): `factory.yaml`'s scan lanes, by name: a lane with
    * the one trigger `schedule` or `alert` and its agent. Set only when the factory declares one, so a

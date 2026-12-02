@@ -99,6 +99,9 @@
     },
     {
       "path": "../redactor-presidio"
+    },
+    {
+      "path": "../multi-app"
     }
   ]
 }

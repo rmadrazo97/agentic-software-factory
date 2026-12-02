@@ -128,6 +128,8 @@ export class ScriptedSandbox implements Sandbox {
   private plants: Record<string, string>[] = [];
   /** v0.8 agentic defence: each step's package-manager user files, by run. */
   readonly pmFiles: { runId: string; files: Record<string, string> }[] = [];
+  /** v1.x MAP: each reader mount (`readers/<app>/`) a step got, path → content, as given. */
+  readonly readerFiles: { runId: string; dest: string; files: Record<string, string> }[] = [];
   private during: { kind: ExecKind; fn: () => Promise<void> | void }[] = [];
   private frozen = false;
   /** v0.6 (bd): the next creates are refused with these rules (e.g. no usable `/dev/kvm`). */
@@ -208,6 +210,16 @@ export class ScriptedSandbox implements Sandbox {
         const files: Record<string, string> = {};
         for (const e of entries) if (e.type === 'file') files[e.path] = e.content.toString('utf8');
         this.pmFiles.push({ runId: h.runId, files });
+        await this.inner.putFiles(h, tarFromEntries(entries), destRel);
+      });
+    }
+    // v1.x MAP: reader mounts are recorded too (what another repo's app gave the step).
+    if (destRel.startsWith('readers/')) {
+      return this.guard(async () => {
+        const entries = await readTar(tar);
+        const files: Record<string, string> = {};
+        for (const e of entries) if (e.type === 'file') files[e.path] = e.content.toString('utf8');
+        this.readerFiles.push({ runId: h.runId, dest: destRel, files });
         await this.inner.putFiles(h, tarFromEntries(entries), destRel);
       });
     }

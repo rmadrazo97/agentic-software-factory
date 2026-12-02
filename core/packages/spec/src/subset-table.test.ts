@@ -91,14 +91,12 @@ describe('the classes of plan §9', () => {
     'pack:metadata.name',
     'pack:spec.requires.api',
   ];
-  // v0.8 moved `runners.*` (for `next`), `apps.*.credentials` and `levels` to enforced. v1.x wave 1
-  // fix (security review 1): MAP's three rows stay refused until MAP's service wiring.
+  // v0.8 moved `runners.*` (for `next`), `apps.*.credentials` and `levels` to enforced. v1.x MAP
+  // (wave 2 wiring): `apps.*.path` and `readers` are enforced (below); `environment` stays refused.
   const refused = [
     'agent:',
     'agent:spec.extends',
-    'factory:spec.apps.*.path',
     'factory:spec.apps.*.environment',
-    'policy:spec.apps.*.readers',
     'policy:spec.areas[].ship',
     'policy:spec.areas[].build',
   ];
@@ -134,17 +132,22 @@ describe('v0.8 moves (plan-v0.8 §4)', () => {
     'factory:spec.runners.*.limits.timeoutMinutes',
   ])('%s: enforced', (p) => expect(classOf(p)).toBe('enforced'));
 
-  it('mergeTiers.autoMerge stays report-only; readers, areas[].ship/build, path and environment stay refused', () => {
+  it('mergeTiers.autoMerge stays report-only; areas[].ship/build and environment stay refused', () => {
     expect(classOf('policy:spec.mergeTiers.autoMerge')).toBe('report-only');
-    for (const p of [
-      'policy:spec.apps.*.readers',
-      'policy:spec.areas[].ship',
-      'policy:spec.areas[].build',
-      'factory:spec.apps.*.path',
-      'factory:spec.apps.*.environment',
-    ]) {
+    for (const p of ['policy:spec.areas[].ship', 'policy:spec.areas[].build', 'factory:spec.apps.*.environment']) {
       expect(classOf(p), p).toBe('refused');
     }
+  });
+
+  it('v1.x MAP (wave 2 wiring): apps.*.path and readers are enforced by MAP rows with their narrowings', () => {
+    expect(classOf('factory:spec.apps.*.path')).toBe('enforced');
+    expect(classOf('policy:spec.apps.*.readers')).toBe('enforced');
+    expect(narrow('factory:spec.apps.*.path', 'apps/web')).toBeNull();
+    expect(narrow('factory:spec.apps.*.path', '../x')).toMatchObject({ refuse: expect.any(String) });
+    expect(narrow('factory:spec.apps.*.path', '.github/x')).toMatchObject({ refuse: expect.any(String) });
+    expect(narrow('policy:spec.apps.*.readers', ['*'], ['web'])).toBeNull();
+    expect(narrow('policy:spec.apps.*.readers', ['*', 'api'], ['web'])).toMatchObject({ refuse: expect.any(String) });
+    expect(narrow('policy:spec.apps.*.readers', ['web'], ['web'])).toMatchObject({ refuse: expect.any(String) });
   });
 
   it('apps.*.triggers admits request, the three event kinds, schedule and alert (v1.x TRG); backlog stays refused', () => {

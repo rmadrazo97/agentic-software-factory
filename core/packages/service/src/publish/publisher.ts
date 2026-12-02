@@ -27,6 +27,7 @@ import type {
   ServiceLogger,
 } from '../context.js';
 import { type LockedVersion, managerOfLockfile } from '../egress/pm-config.js';
+import { appExclusion, outsideAppPaths } from '../mounts.js';
 import { scanContent } from '../onboard/secrets.js';
 import { maliciousRunGuard } from '../watch/watch.js';
 import { checkoutTar } from './checkout.js';
@@ -34,7 +35,7 @@ import { exportTree } from './export.js';
 import { BlobReader, commitExists, commitTree, createScratch, MODE_GITLINK, type TreeChange } from './git-objects.js';
 import { type ChangedLockfile, cooldownNote, lockfileRefusals } from './lockfile-check.js';
 import { commitMessage, prBody, prTitle } from './message.js';
-import { classifyParent } from './parent.js';
+import { classifyParent, type PathExclusion } from './parent.js';
 import { writeScopeFor } from './scope.js';
 import { DEFAULT_TAR_LIMITS, readWorktreeTar, type TarLimits, type WorktreeEntry } from './tar-reader.js';
 
@@ -155,6 +156,15 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
   // export keeps: a path left out of the checkout is never read as deleted (invariant 10).
   const denyUsed = new Map<string, readonly string[]>();
   const denyKey = (r: Repo, commit: string): string => `${r.owner}/${r.name}@${commit}`;
+  // v1.x MAP: the app view each checkout used, kept like the deny list: a path another app's root
+  // held out of the checkout stays kept at export even if the view changed in between.
+  const viewUsed = new Map<string, PathExclusion>();
+  const viewOf = (repo: Repo, commit: string, apps: readonly string[]): PathExclusion | null => {
+    const now = appExclusion(deps.factory.current(), repo, apps);
+    const then = viewUsed.get(denyKey(repo, commit)) ?? null;
+    if (!now) return then;
+    return then ? (p: string) => now(p) || then(p) : now;
+  };
 
   async function refuse(
     ids: { runId: string; stepId: string; workItemId: string },
@@ -225,13 +235,18 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
         // read before the mirror fetch, so the fetch brings that commit in.
         const protectedHead = await deps.forge.defaultBranch(i.repo);
         const { gitDir } = await deps.forge.mirror(i.repo);
-        return checkoutTar(gitDir, i.commit, i.deny, { commit: protectedHead.sha, globs: i.overlayProtected });
+        const view = appExclusion(deps.factory.current(), i.repo, i.apps ?? []);
+        return checkoutTar(gitDir, i.commit, i.deny, { commit: protectedHead.sha, globs: i.overlayProtected }, view);
       }
       const { gitDir } = await deps.forge.mirror(i.repo);
-      const tar = await checkoutTar(gitDir, i.commit, i.deny);
+      const view = appExclusion(deps.factory.current(), i.repo, i.apps ?? []);
+      const tar = await checkoutTar(gitDir, i.commit, i.deny, undefined, view);
       denyUsed.delete(denyKey(i.repo, i.commit));
       denyUsed.set(denyKey(i.repo, i.commit), [...i.deny]);
       while (denyUsed.size > DENY_MEMORY) denyUsed.delete(denyUsed.keys().next().value as string);
+      viewUsed.delete(denyKey(i.repo, i.commit));
+      if (view) viewUsed.set(denyKey(i.repo, i.commit), view);
+      while (viewUsed.size > DENY_MEMORY) viewUsed.delete(viewUsed.keys().next().value as string);
       return tar;
     },
 
@@ -259,10 +274,26 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
       const reader = new BlobReader(scratch.gitDir);
       try {
         if (!(await commitExists(scratch.gitDir, parentCommit))) throw new PublishError('parent-missing');
-        const parent = await classifyParent(scratch.gitDir, parentCommit, deny, reader);
+        const parent = await classifyParent(
+          scratch.gitDir,
+          parentCommit,
+          deny,
+          reader,
+          viewOf(repo, parentCommit, [run.app]),
+        );
         const scope = writeScopeFor(step.kind, item.key, item.route);
         const exp = await exportTree({ scratch, reader, parentCommit, parent, entries: tar.entries, deny, scope });
-        if (!exp.ok) return refuse(ids, exp.check, exp.paths);
+        if (!exp.ok) {
+          // v1.x MAP: a write into another app's root (held out of the checkout) is `outside-app`.
+          const otherApp =
+            exp.check === 'forbidden-path' &&
+            exp.classes.length > 0 &&
+            exp.classes.every((c) => c === 'other-app' || c === 'kept-other-app');
+          return refuse(ids, otherApp ? 'outside-app' : exp.check, exp.paths);
+        }
+        // v1.x MAP: a change outside the run's app roots opens and updates no pull request.
+        const outside = outsideAppPaths(config, repo, [run.app], exp.changedPaths);
+        if (outside.length > 0) return refuse(ids, 'outside-app', outside);
         // v0.8 agentic defence: every changed lockfile passes the post-install check, or nothing is pushed.
         const lockfiles: ChangedLockfile[] = [];
         for (const c of exp.changes) {

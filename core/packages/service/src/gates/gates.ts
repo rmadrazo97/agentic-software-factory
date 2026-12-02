@@ -8,6 +8,7 @@ import { AppNameSchema, type AppReviews, type EffectiveConfig, type Repo } from 
 import { git } from '@asf/seams';
 import { linkedAccount } from '../account.js';
 import type { CiCheckResult, Gates, ServiceContext } from '../context.js';
+import { appTier } from '../mounts.js';
 import { reportAutoMerge } from './automerge.js';
 import { readProtectedTree, runCiCheck } from './ci-check.js';
 import { CODEOWNERS_PATHS } from './codeowners.js';
@@ -82,13 +83,17 @@ export function createGates(deps: GatesDeps): Gates {
     },
 
     tier(i) {
-      return chooseTier({
-        app: i.app,
-        pr: i.pr,
-        checks: i.checks,
-        config: i.config,
-        diffTruncated: i.diffTruncated,
-      });
+      // v1.x MAP: with app roots, each run app's files relative to its root (MAP off: as before).
+      return appTier(
+        {
+          app: i.app,
+          pr: i.pr,
+          checks: i.checks,
+          config: i.config,
+          diffTruncated: i.diffTruncated,
+        },
+        chooseTier,
+      );
     },
 
     // v0.5 3.6: report only, pure, fail closed (`automerge.ts`).

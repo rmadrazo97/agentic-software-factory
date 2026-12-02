@@ -51,6 +51,8 @@ const START_REFUSED_REASON: Readonly<Record<StartRefused['check'], RunReason>> =
   'egress-open-private': 'preflight',
   'limits-over-ceiling': 'preflight',
   'proxy-refused': 'sandbox',
+  // v1.x MAP: a reader app's head unreadable or over the reader cap.
+  'reader-unavailable': 'preflight',
 };
 
 export async function runStep(ctx: ServiceContext, req: RunStepRequest): Promise<StepOutcome> {

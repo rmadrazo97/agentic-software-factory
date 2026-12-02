@@ -89,6 +89,16 @@ export interface FactoryOptions {
   scanLanes?: Record<string, { trigger: 'schedule' | 'alert'; agent: string }>;
   /** v1.x CHT (wave 2): `chat: { history }` in `factory.yaml` (decision 65); absent: no `chat` block. */
   chatHistory?: boolean;
+  // ---- v1.x MAP (wave 2 wiring) ----
+  /** The `factory.yaml` apps, as YAML flow lines under `apps:` (absent: `my-app: { repo: . }`). */
+  mapApps?: string[];
+  /** The local policy's `apps` entries, as YAML flow entries (absent: `my-app` with `appTriggers`). */
+  mapPolicyApps?: string[];
+  /** The local policy's `areas`, as YAML flow entries (absent: none). */
+  mapAreas?: string[];
+  // ---- v1.x NPR (wave 3 wiring) ----
+  /** `packs.new-product` pinned beside core (the world publishes it). */
+  newProductPack?: boolean;
 }
 
 const keyed = (o: FactoryOptions) => (o.route ?? E2E_ROUTE) !== 'seat';
@@ -109,7 +119,7 @@ export function factoryYaml(o: FactoryOptions = {}): string {
 kind: Factory
 metadata: { name: owner }
 spec:
-  packs: { core: { git: ${o.packUrl ?? 'https://github.com/asf-packs/core'}, ref: v0.1.0 }${o.securityPack ? ', security: { git: https://github.com/asf-packs/security, ref: v0.1.0 }' : ''} }
+  packs: { core: { git: ${o.packUrl ?? 'https://github.com/asf-packs/core'}, ref: v0.1.0 }${o.securityPack ? ', security: { git: https://github.com/asf-packs/security, ref: v0.1.0 }' : ''}${o.newProductPack ? ', new-product: { git: https://github.com/asf-packs/new-product, ref: v0.1.0 }' : ''} }
   policies: [${['local', ...(o.packPolicies ?? []).map((n) => `core:${n}`)].join(', ')}]
   runners:
     default:
@@ -121,7 +131,7 @@ spec:
     attended: { triggers: [session], maxOpenPRs: 2 }${Object.entries(o.scanLanes ?? {})
       .map(([name, l]) => `\n    ${name}: { triggers: [${l.trigger}], agent: ${l.agent}, maxOpenPRs: 1 }`)
       .join('')}
-  apps:${o.noApps ? ' {}' : `\n    my-app: { repo: . }${foreign}`}${o.chatHistory === undefined ? '' : `\n  chat: { history: ${o.chatHistory} }`}
+  apps:${o.noApps ? ' {}' : o.mapApps ? o.mapApps.map((l) => `\n    ${l}`).join('') : `\n    my-app: { repo: . }${foreign}`}${o.chatHistory === undefined ? '' : `\n  chat: { history: ${o.chatHistory} }`}
 `;
 }
 
@@ -163,10 +173,10 @@ export function policyYaml(o: FactoryOptions = {}): string {
 kind: Policy
 metadata: { name: local }
 spec:
-  apps: {${o.noApps ? '' : ` my-app: { triggers: ${list(o.appTriggers ?? ['request'])}${o.reviews ? `, reviews: ${o.reviews}` : ''} }${foreign} `}}
+  apps: {${o.noApps ? '' : o.mapPolicyApps ? ` ${o.mapPolicyApps.join(', ')} ` : ` my-app: { triggers: ${list(o.appTriggers ?? ['request'])}${o.reviews ? `, reviews: ${o.reviews}` : ''} }${foreign} `}}
   mergeTiers: { ${auto}approveMerge: { maxLines: 200, require: ${list(o.require ?? ['factory/verify'])} } }
   ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: [tier/coding-mid]${budget}${tools}${sb} }
-  dataBoundaries: { deny: [".env*", "secrets/**"] }${o.levels ? levelsYaml(o.levels) : ''}
+  dataBoundaries: { deny: [".env*", "secrets/**"] }${o.levels ? levelsYaml(o.levels) : ''}${o.mapAreas ? `\n  areas: [${o.mapAreas.join(', ')}]` : ''}
 `;
 }
 

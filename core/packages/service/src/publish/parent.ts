@@ -5,8 +5,14 @@ import { foldPath, hasGitSegment, isDenied } from './fold.js';
 import { type BlobReader, lsTree, MODE_EXEC, MODE_FILE, MODE_GITLINK, MODE_LINK } from './git-objects.js';
 import { DEFAULT_TAR_LIMITS, pathProblem, symlinkProblem } from './tar-reader.js';
 
-/** Why a parent entry is kept on the host and never exported. */
-export type KeptReason = 'denied' | 'submodule' | 'nested-git' | 'unexportable';
+/**
+ * Why a parent entry is kept on the host and never exported. v1.x MAP: `other-app`, a path of an
+ * app the run may not read (`mounts.ts` `appExclusion`).
+ */
+export type KeptReason = 'denied' | 'submodule' | 'nested-git' | 'unexportable' | 'other-app';
+
+/** v1.x MAP: true for a repo path the run does not see (another app's root); absent: none. */
+export type PathExclusion = (path: string) => boolean;
 
 export interface ExportableEntry {
   mode: typeof MODE_FILE | typeof MODE_EXEC | typeof MODE_LINK;
@@ -29,12 +35,14 @@ export async function classifyParent(
   commit: string,
   deny: readonly string[],
   reader: BlobReader,
+  /** v1.x MAP: the run's app view; one predicate for checkout and export, as `deny`. */
+  exclude?: PathExclusion | null,
 ): Promise<ParentView> {
   const exportable = new Map<string, ExportableEntry>();
   const kept = new Map<string, KeptReason>();
   for (const e of await lsTree(gitDir, commit)) {
     if (e.path === null) continue; // kept, and no step can name it
-    const reason = keptReason(e.path, e.mode, deny);
+    const reason = keptReason(e.path, e.mode, deny) ?? (exclude?.(e.path) ? 'other-app' : null);
     if (reason) {
       kept.set(e.path, reason);
       continue;

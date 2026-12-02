@@ -38,6 +38,7 @@
     "@asf/harness-claude": "workspace:*",
     "@asf/heartbeat": "workspace:*",
     "@asf/mcp": "workspace:*",
+    "@asf/multi-app": "workspace:*",
     "@asf/operator-access": "workspace:*",
     "@asf/pack-core": "workspace:*",
     "@asf/proxy": "workspace:*",

@@ -141,6 +141,14 @@ const R = {
     rule: 'route-unsupported',
     message: 'this brief cannot be accepted on its route',
   },
+  // v1.x MAP (wave 2 wiring): cross-app items (linked legs, decision 21) are not wired; a brief that
+  // carries a cross-app plan is refused, never accepted as a single-app item (fail closed).
+  crossApp: {
+    check: 'cross-app-plan',
+    code: 'refused',
+    rule: 'cross-app-plan',
+    message: 'cross-app items are not enabled in this install; split the change into one item per app',
+  },
 } as const satisfies Record<string, Refusal | ((key: string) => Refusal)>;
 
 export async function handleAccept(
@@ -179,6 +187,7 @@ export async function handleAccept(
   if (!isAcceptableRoute(brief.body.route) || (onboarding && mode.kind !== 'new')) {
     throw await refuse(ctx, caller, item.id, R.route);
   }
+  if (brief.body.crossApp !== undefined) throw await refuse(ctx, caller, item.id, R.crossApp);
 
   const config = ctx.factory.current();
   const target = onboarding

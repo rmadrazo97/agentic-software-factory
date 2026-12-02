@@ -68,8 +68,10 @@ export interface ExportInput {
   scope?: WriteScope | null;
 }
 
-const KEPT_CLASS: Record<KeptReason, ForbiddenClass | 'submodule' | 'unexportable'> = {
+const KEPT_CLASS: Record<KeptReason, ForbiddenClass | 'submodule' | 'unexportable' | 'other-app'> = {
   denied: 'denied',
+  // v1.x MAP: a path of an app the run may not read was never checked out; writing it is refused.
+  'other-app': 'other-app',
   submodule: 'submodule',
   'nested-git': 'nested-git',
   unexportable: 'unexportable',

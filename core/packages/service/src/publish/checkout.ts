@@ -12,7 +12,7 @@ import { matchAny } from '@asf/api';
 import tar from 'tar-stream';
 import { matchAnyFolded } from './fold.js';
 import { BlobReader, commitExists, MODE_EXEC, MODE_LINK } from './git-objects.js';
-import { classifyParent, type ExportableEntry } from './parent.js';
+import { classifyParent, type ExportableEntry, type PathExclusion } from './parent.js';
 
 export class CheckoutError extends Error {
   override readonly name = 'CheckoutError';
@@ -35,15 +35,17 @@ export async function checkoutTar(
   commit: string,
   deny: readonly string[],
   overlay?: CheckoutOverlay,
+  /** v1.x MAP: the run's app view (`mounts.ts` `appExclusion`); absent or null: every path. */
+  exclude?: PathExclusion | null,
 ): Promise<Readable> {
   if (!(await isCommit(gitDir, commit))) throw new CheckoutError('commit-missing');
   if (overlay && !(await isCommit(gitDir, overlay.commit))) throw new CheckoutError('commit-missing');
   const reader = new BlobReader(gitDir);
   let exportable: Map<string, ExportableEntry>;
   try {
-    exportable = (await classifyParent(gitDir, commit, deny, reader)).exportable;
+    exportable = (await classifyParent(gitDir, commit, deny, reader, exclude)).exportable;
     if (overlay) {
-      const prot = (await classifyParent(gitDir, overlay.commit, deny, reader)).exportable;
+      const prot = (await classifyParent(gitDir, overlay.commit, deny, reader, exclude)).exportable;
       exportable = overlayEntries(exportable, prot, overlay.globs);
     }
   } catch (err) {

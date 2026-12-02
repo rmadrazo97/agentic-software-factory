@@ -181,20 +181,42 @@ describe('packs.allow patterns', () => {
   });
 });
 
-describe('v1.x wave 1 fix (correctness review 5): an add-on pack the service does not load', () => {
-  it('a new-product pin in factory.yaml and the lock is refused, never silently ignored', () => {
-    const files = withLock(lockText({ core: { ...CORE }, 'new-product': { ...CORE } }), (d) => {
-      d.factory.spec.packs = { ...d.factory.spec.packs, 'new-product': { git: CORE.git, ref: CORE.ref } };
-    });
-    const report = validateFactory(files, target);
-    const rules = report.problems.map((p) => p.rule);
-    expect(rules).toContain('unsupported-in-v0.1');
-    expect(rules).toContain('resolve.lock-pack-unsupported');
+describe('v1.x NPR (wave 3 wiring; correctness review 5): the new-product pin is checked, never ignored', () => {
+  const NP = { ...CORE, git: 'https://github.com/asf-packs/new-product', commit: 'd'.repeat(40) };
+  const declared = (git = NP.git, ref = NP.ref) =>
+    ((d) => {
+      d.factory.spec.packs = { ...d.factory.spec.packs, 'new-product': { git, ref } };
+    }) satisfies Parameters<typeof v01Files>[0];
+
+  it('pinned in factory.yaml and the lock alike: the pack is on (addOnPacks.new-product)', () => {
+    const report = validateFactory(withLock(lockText({ core: CORE, 'new-product': NP }), declared()), target);
+    expect(report.problems).toEqual([]);
+    expect(report.config?.addOnPacks).toEqual({ 'new-product': { alias: 'new-product', ...NP } });
+  });
+
+  it('no pin: off, nothing in the configuration (inv-X-1)', () => {
+    const report = validateFactory(withLock(lockText({ core: CORE })), target);
+    expect(report.problems).toEqual([]);
+    expect(report.config).not.toHaveProperty('addOnPacks');
+  });
+
+  it.each([
+    ['a lock pin alone (no factory.yaml entry)', lockText({ core: CORE, 'new-product': NP }), undefined],
+    ['a factory.yaml entry alone (no lock pin)', lockText({ core: CORE }), declared()],
+    ['a ref the lock does not hold', lockText({ core: CORE, 'new-product': NP }), declared(NP.git, 'v9.9.9')],
+  ])('%s is refused (resolve.lock-mismatch)', (_name, lock, edit) => {
+    const report = validateFactory(withLock(lock, edit), target);
+    expect(report.problems.map((p) => p.rule)).toEqual(['resolve.lock-mismatch']);
     expect(report.config).toBeNull();
   });
 
-  it('a lock pin alone (no factory.yaml entry) is refused too', () => {
-    const report = validateFactory(withLock(lockText({ core: { ...CORE }, 'new-product': { ...CORE } })), target);
-    expect(report.problems.map((p) => p.rule)).toEqual(['resolve.lock-pack-unsupported']);
+  it('a source outside packs.allow is refused (resolve.pack-not-allowed)', () => {
+    const elsewhere = 'https://github.com/someone/new-product';
+    const report = validateFactory(
+      withLock(lockText({ core: CORE, 'new-product': { ...NP, git: elsewhere } }), declared(elsewhere)),
+      target,
+    );
+    expect(report.problems.map((p) => p.rule)).toEqual(['resolve.pack-not-allowed']);
+    expect(report.config).toBeNull();
   });
 });

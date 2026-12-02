@@ -20,6 +20,7 @@ import {
   SESSION_VERIFY_OVERLAY,
   type ServiceContext,
 } from '../context.js';
+import { appIsInRepo, mapOn } from '../mounts.js';
 import { ciChecks, ciState } from './rules.js';
 import { errorName } from './steps.js';
 import {
@@ -83,7 +84,8 @@ async function reviewRunHead(ctx: ServiceContext, i: ReviewHeadInput & { runId: 
     run.briefId !== i.briefId ||
     run.prNumber !== i.pr.number ||
     run.headSha !== i.pr.headSha ||
-    appOfRepo(config, i.repo) !== run.app
+    // v1.x MAP: several apps may share the repo; the run's own app must be one of them.
+    !appIsInRepo(config, run.app, i.repo)
   ) {
     return NOT_REVIEWED;
   }
@@ -149,10 +151,13 @@ async function sessionFacts(
   if (pr.state !== 'open' || pr.draft || !ShaSchema.safeParse(pr.headSha).success) return { reason: 'not-ready' };
   const config = ctx.factory.current();
   if (!config) return { reason: 'no-config' };
+  // v1.x MAP: several apps may share one repo (each its own root); the item's app names which.
+  // MAP off: one app per repo, exactly as before.
   const app = appOfRepo(config, repo);
-  if (!app) return { reason: 'app-ambiguous' };
   const item = await ctx.store.getWorkItem(i.workItemId);
-  if (!item || item.app !== app || sessionKeyOfBranch(pr.headRef) !== item.key) return { reason: 'no-item' };
+  if (!app && !(mapOn(config) && item && appIsInRepo(config, item.app, repo))) return { reason: 'app-ambiguous' };
+  if (!item || !appIsInRepo(config, item.app, repo) || sessionKeyOfBranch(pr.headRef) !== item.key)
+    return { reason: 'no-item' };
   // §3.3: the item's accepted brief, or no step.
   const brief = await ctx.store.getBrief(i.briefId);
   // v0.4 §3.4: a redacted brief has no criteria to review against.
@@ -168,7 +173,7 @@ async function sessionFacts(
     head: {
       key: item.key,
       workItemId: item.id,
-      app,
+      app: item.app,
       runId: null,
       repo,
       pr,

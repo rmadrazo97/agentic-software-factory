@@ -40,6 +40,7 @@ import { addBlockers, itemBlockers, type LaunchItemFacts, withNoOwner } from '..
 import { readOwnerStatus } from '../gates/owner.js';
 import { areaCapHits, chooseTier, coverageFact, neverAutoMergeHits, stricterTier } from '../gates/tier.js';
 import { watchFixExempt, withoutDependencyManifest } from '../gates/watch-fix.js';
+import { appRelativeFiles, appTier, outsideAppPaths } from '../mounts.js';
 import { postStampedComment } from '../publish/stamp.js';
 import { NO_REGISTRY_META } from '../watch/registry.js';
 import { maliciousRunGuard } from '../watch/watch.js';
@@ -224,7 +225,8 @@ export async function postReview(
     deletions: pr.deletions,
     files: pr.files.length,
     neverAutoMerge: neverAutoMergeHits(pr.files),
-    areaCapped: areaCapHits(h.config, h.app, pr.files),
+    // v1.x MAP: area paths are relative to the app root (MAP off: the files as they are).
+    areaCapped: areaCapHits(h.config, h.app, appRelativeFiles(h.config, h.app, pr.files)),
     coverage: coverageFact(h.checks),
     diffTruncated: truncated,
     verifyStatus: statusSet,
@@ -379,7 +381,7 @@ function tierBy(
 ): TierDecision {
   return stricterTier(
     configs.map((config) =>
-      chooseTier({ app: v.app, pr: v.pr, checks, config, diffTruncated, route: v.route ?? null }),
+      appTier({ app: v.app, pr: v.pr, checks, config, diffTruncated, route: v.route ?? null }, chooseTier),
     ),
   );
 }
@@ -426,7 +428,7 @@ export async function judgeHead(
     try {
       return ctx.gates.autoMergeReport({
         app: v.app,
-        pr: v.pr,
+        pr: mapAutoMergePr(config, v),
         checks: [...checks],
         config,
         diffTruncated,
@@ -521,4 +523,18 @@ async function policyAt(ctx: ServiceContext, repo: Repo, commit: string): Promis
   } catch {
     return null;
   }
+}
+
+/**
+ * v1.x MAP: `autoMerge.paths` are relative to the app root, so the would-auto-merge report reads the
+ * app's files relative to it, but only when every file is the app's: a file outside it is full
+ * review already (`appTier`), and the report then reads the repo paths unchanged. MAP off: `v.pr`.
+ */
+function mapAutoMergePr<P extends { files: readonly string[] }>(
+  config: EffectiveConfig | null,
+  v: { app: string; repo: Repo; pr: P },
+): P {
+  if (!config || outsideAppPaths(config, v.repo, [v.app], v.pr.files).length > 0) return v.pr;
+  const files = appRelativeFiles(config, v.app, v.pr.files);
+  return files === v.pr.files ? v.pr : { ...v.pr, files: [...files] };
 }
