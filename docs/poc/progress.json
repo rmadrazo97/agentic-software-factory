@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-02 00:20 UTC",
+  "updated": "2026-12-02 01:10 UTC",
   "current_rung": "v1.x",
   "rungs": [
     {
@@ -77,13 +77,14 @@
       "id": "X-1",
       "name": "v1.x: rebase modules onto v0.8 + security",
       "wave": "1",
-      "status": "in-progress"
+      "status": "done",
+      "tests": 9854
     },
     {
       "id": "X-R",
       "name": "v1.x review and fixes",
       "wave": "2",
-      "status": "todo"
+      "status": "in-progress"
     }
   ],
   "archive": {
@@ -970,12 +971,12 @@
   "ring0_release": "ffcd558 (v0.5)",
   "now": [
     {
-      "what": "Push to main and confirm GitHub CI",
-      "detail": "Agentic defence and local mode, 8694 tests green here."
+      "what": "v1.x reviews (security, correctness)",
+      "detail": "11 modules merged on main's code, all off by default: 9854 tests green. Reviewers check safety and what is still unwired."
     }
   ],
   "next": [
-    "v1.x: rebase the early-built modules onto main (drop moved TRG/SEC pieces), apply decisions 64-65 and 70-73, review, push",
+    "v1.x fix round and wiring of the modules the first pilots need, then push to main",
     "Refresh white paper and progress page; morning report"
   ],
   "done_log": [
@@ -1032,12 +1033,8 @@
   ],
   "ahead": [
     {
-      "rung": "v0.8",
-      "items": "tracker-github, value, heartbeat, operator-access, release (merged together, 825 tests); wave A running; People (V8-8, 124 tests); Replay (V8-10, 47 tests); Operations infra (V8-11: encrypted S3 dump, deploy kit, Dockerfile, compose); wave A contracts done on a v0.6 base (3769 tests), to rebase onto v0.7; Kit (V8-12, 78 tests, actionlint clean, actions pinned by SHA); Onboarding (V8-7)"
-    },
-    {
       "rung": "v1.x",
-      "items": "webhooks, accept screen, campaigns, curator, Presidio redactor, shadowing, new-product pack, Ask (128 tests), team chat (116), multi-app (168), security pack (184); OpenRouter route built in v0.7; all 11 merged together (1357 tests); 4 contract conflicts to settle at v1.x wave A; wave 1-3 contracts done on v0.8 (all modules off by default)"
+      "items": "Merged on the branch (not yet on main): accept screen, schedule triggers, campaigns, Ask, team chat, curator, multi-app, new-product pack, shadowing, Presidio redactor; OpenRouter route from v0.7. Holds (decision 70): Teams, cloud routes, Kubernetes, OpenBao, SPIRE"
     }
   ],
   "owner_items": [
