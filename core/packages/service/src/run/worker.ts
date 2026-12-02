@@ -1001,7 +1001,15 @@ export class Worker {
     try {
       parent = await readTar(
         // v1.x fix round (correctness w23 finding 6): a read only; the run's saved view stays.
-        await ctx.publisher.checkout({ repo: c.repo, commit, deny: c.config.policy.deny, remember: false }),
+        // v1.x MAP: the parent in the run's app view, the one its step's checkout used (executor
+        // `viewApps`), so another app's root held out of the worktree is never read as deleted.
+        await ctx.publisher.checkout({
+          repo: c.repo,
+          commit,
+          deny: c.config.policy.deny,
+          apps: [run.app],
+          remember: false,
+        }),
       );
     } catch {
       await failRun(ctx, run.id, 'sandbox');

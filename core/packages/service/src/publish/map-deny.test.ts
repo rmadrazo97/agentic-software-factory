@@ -113,3 +113,32 @@ describe('a read no publish follows leaves the saved view and deny list alone', 
     expect(await e.headFile('apps/admin/src/admin.ts')).toBe('admin\n');
   });
 });
+
+describe('a write-scope step of one app in a two-app monorepo (the worker’s pre-check reads this view)', () => {
+  async function onboarding(): Promise<Env> {
+    const e = await setup({ files: FILES, deny: [], route: 'onboard', onboardRepo: REPO });
+    env = e;
+    e.config.current = rooted(e.config.current as EffectiveConfig, []);
+    return e;
+  }
+
+  it('an onboard step of my-app publishes its AGENTS.md; admin’s root is kept, not read as deleted', async () => {
+    const e = await onboarding();
+    const files = await own(e);
+    expect(files.has('apps/admin/src/admin.ts')).toBe(false);
+    files.set('apps/web/AGENTS.md', file('apps/web/AGENTS.md', '# Web\n'));
+    const r = await e.publisher.publishStep(e.runId, e.newStep('onboard'), tarFromEntries([...files.values()]));
+    expect(r).toMatchObject({ kind: 'published', changedPaths: ['apps/web/AGENTS.md'] });
+    expect(await e.headFile('apps/admin/src/admin.ts')).toBe('admin\n');
+  });
+
+  it('a real deletion outside the scope is still refused (forbidden-path), in the app’s own root', async () => {
+    const e = await onboarding();
+    const files = await own(e);
+    files.set('apps/web/AGENTS.md', file('apps/web/AGENTS.md', '# Web\n'));
+    files.delete('apps/web/src/a.ts');
+    const r = await e.publisher.publishStep(e.runId, e.newStep('onboard'), tarFromEntries([...files.values()]));
+    expect(r).toMatchObject({ kind: 'refused', check: 'forbidden-path', paths: ['apps/web/src/a.ts'] });
+    expect(e.run().headSha).toBeNull();
+  });
+});

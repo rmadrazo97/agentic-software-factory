@@ -250,6 +250,13 @@ export class StubPublisher implements Publisher {
   readonly trees = new Map<string, Record<string, string>>();
   /** Every checkout asked for (v0.2: to see `overlayProtected`). */
   readonly checkouts: { commit: string; overlayProtected: readonly string[] | null }[] = [];
+  /** v1.x MAP: every checkout's app view asked, whether remembered, and the paths it held. */
+  readonly views: { commit: string; apps: readonly string[] | null; remember: boolean; paths: string[] }[] = [];
+  /**
+   * v1.x MAP: the app view to apply to a checkout that names its apps (`mounts.appExclusion`, as
+   * WP-13 does); null: every path, as before.
+   */
+  appView: ((repo: Repo, apps: readonly string[]) => ((path: string) => boolean) | null) | null = null;
   /**
    * v0.2: the commit whose files replace the overlay globs' paths (as WP-13's real overlay does with
    * the protected head); null ignores the overlay, as a broken publisher would.
@@ -266,8 +273,9 @@ export class StubPublisher implements Publisher {
     commit: string;
     deny: readonly string[];
     overlayProtected?: readonly string[];
+    apps?: readonly string[];
+    remember?: boolean;
   }): Promise<Readable> {
-    this.checkouts.push({ commit: i.commit, overlayProtected: i.overlayProtected ?? null });
     let files = this.trees.get(i.commit) ?? APP_FILES;
     const globs = i.overlayProtected ?? [];
     if (globs.length > 0 && this.overlayFrom !== null) {
@@ -277,9 +285,18 @@ export class StubPublisher implements Publisher {
         ...Object.entries(prot).filter(([p]) => matchAny(globs, p)),
       ]);
     }
+    const view = this.appView && i.apps ? this.appView(i.repo, i.apps) : null;
     const entries: TarEntry[] = Object.entries(files)
       .filter(([p]) => !i.deny.some((d) => p.startsWith(d.replace(/\*+.*$/, ''))))
+      .filter(([p]) => !view?.(p))
       .map(([path, c]) => ({ path, type: 'file', content: Buffer.from(c) }));
+    this.checkouts.push({ commit: i.commit, overlayProtected: i.overlayProtected ?? null });
+    this.views.push({
+      commit: i.commit,
+      apps: i.apps ?? null,
+      remember: i.remember !== false,
+      paths: entries.map((e) => e.path),
+    });
     return tarFromEntries(entries);
   }
 

@@ -231,7 +231,14 @@ async function programScoped(
   let parent: TarEntry[];
   try {
     parent = await readTar(
-      await ctx.publisher.checkout({ repo: f.repo, commit: parentCommit, deny: f.config.policy.deny, remember: false }),
+      // v1.x MAP: in the run's app view, as the fix step's own checkout (see the worker's check).
+      await ctx.publisher.checkout({
+        repo: f.repo,
+        commit: parentCommit,
+        deny: f.config.policy.deny,
+        apps: [f.run.app],
+        remember: false,
+      }),
     );
   } catch {
     return null;
