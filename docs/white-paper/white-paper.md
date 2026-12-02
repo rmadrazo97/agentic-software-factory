@@ -1,7 +1,7 @@
 # The Governed Software Factory (working title)
 
 > Status: **v3.2 — final draft for the owner (10 points of view, compact edit; attended lane and decisions 48–54 added; section 6, agentic defence, added for decision 74)** · 2026-12-01 · Name undecided.
-> Design phase: nothing is built or tested. "We" is one person. No client already under GDPR yet. No vendor named here has reviewed this paper.
+> The proof of concept is built and tested on fakes and runs locally; no client runs it yet. "We" is one person. No client already under GDPR yet. No vendor named here has reviewed this paper.
 > *Harness*: a vendor's agent program (Claude Code, Codex). *(spike)*: a claim awaiting a test. Bracketed numbers: section 11.
 
 ## 1. Abstract
@@ -85,7 +85,7 @@ Masked brief text stays in the run log 30 days, and up to 30 more in nightly dum
 
 Defenders have the same tools. In DARPA's AI Cyber Challenge, the finalists' systems found 86% of planted bugs and patched 68%, at about 45 minutes and $152 per task. Google says its Big Sleep agent found an SQLite flaw known only to attackers, and it was fixed before it was exploited [29]. Some of these sources were read only in summary.
 
-**Our thesis.** A team patching by hand cannot keep pace with attackers who use AI. Only agentic development that finds, fixes and patches at the same speed and scale, live and on demand, can. A software factory does that work under tiers that people control. This is the owner's reading of the evidence; nothing is built or measured yet.
+**Our thesis.** A team patching by hand cannot keep pace with attackers who use AI. Only agentic development that finds, fixes and patches at the same speed and scale, live and on demand, can. A software factory does that work under tiers that people control. This is the owner's reading of the evidence; the parts below are built in the proof of concept but not yet measured on a client.
 
 **What the first version (v0.8) adds** [29]:
 
