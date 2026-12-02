@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-02T03:20Z",
+ "updated": "2026-12-02T04:25Z",
  "current_rung": "v1.x",
  "rungs": [
   {
@@ -971,13 +971,13 @@
  "ring0_release": "ffcd558 (v0.5)",
  "now": [
   {
-   "what": "v1.x full test run after merging all three waves",
-   "detail": "Every v1.x module is wired and merged: team chat, curator, multi-app, new-product pack, scheduled security scan, shadowing, Presidio. Now running the full checks and all tests before pushing v1.x to main."
+   "what": "Final v1.x test run after the review fixes",
+   "detail": "Two independent reviews of waves 2-3 found 1 medium security issue, 4 medium correctness issues and 7 lows; all fixed with regression tests. GitHub CI is green on main (cb21794, v1.x waves 1-3). Now re-running every test on the fixed tree before pushing it to main."
   }
  ],
  "next": [
-  "Push v1.x to main and confirm CI",
-  "Close-out note, progress page, morning report"
+  "Push the review fixes to main and confirm CI",
+  "v1.x close-out note, progress page, morning report"
  ],
  "done_log": [
   {
@@ -1039,6 +1039,16 @@
    "rung": "v1.x w2-3",
    "what": "Team chat door + curator, multi-app + new-product pack + scheduled security scan, shadowing + Presidio: wired, each off until configured",
    "tests": 9958
+  },
+  {
+   "rung": "CI",
+   "what": "GitHub CI green on main with all v1.x modules wired (4/4 checks)",
+   "tests": 10004
+  },
+  {
+   "rung": "v1.x fix",
+   "what": "Review fixes: multi-app deny paths, curator PR limits and closed proposals, team door gets its own narrow token, signed shadowing records, owner accept session protected",
+   "tests": 10031
   }
  ],
  "ahead": [
