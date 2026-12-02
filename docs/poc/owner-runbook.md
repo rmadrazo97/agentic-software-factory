@@ -9,6 +9,7 @@
 - Spike results go in `core/spikes/<spike>/RESULTS.md`. That folder does not exist yet. Only the conformance run (6.3) and the GitHub live test (1.1) have scripts; write a throwaway script for the rest.
 - Rung runs have no results file. Suggested: `core/spikes/ring0/RESULTS.md`, one dated section per rung. Also tick `core/README.md` §14.
 - README §9.5–9.8 still describe hard caps and list OP-1, OP-2, the replay command and writers' level as open. Decisions 59 to 63 settled them; the code change is in progress.
+- v1.x modules are built ahead, each off: [guide 07](../getting-started/07-optional-modules.md) says how to switch each on locally (plan-v1.x exit check 3 is yours).
 
 | You need | First at |
 |---|---|

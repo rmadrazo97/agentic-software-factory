@@ -1,0 +1,473 @@
+# 07. Optional modules (v1.x)
+
+> 2026-12-02. The v1.x modules are built on `main` and tested on fakes. Each is **off** until you switch it on. This page says how to switch on each one on your local install (`deploy.mode: local`, decision 80), how to check it, and how to switch it off. Sources: the [v1.x plan](../poc/plan-v1.x.md) and the build notes in `core/.build/notes/` (`v1x-closeout.md`, `v1x-wave1.md`, `v1x-cht-cur.md`, `v1x-map-npr.md`, `v1x-shd-prs.md`, `v1x-fix-*.md`). Every key below was checked against the code on `main`.
+
+None of this is needed for daily use. Do guides 01 to 05 first.
+
+## How the switches work
+
+- **Absent is off.** With a module's key absent, nothing of it is loaded, bound, listed or ticked. Your install behaves as v0.8.
+- **Present but wrong refuses.** A wrong key in `service.yaml` refuses the start and names the module: `start refused (config): accept: …`, `schedules.<lane>: …`, `ask …`, `chat door: …`, `redactor presidio: …`. A wrong module setting in `.factory/` makes apply refuse that version, and `service.log` names it (`MAP: …`, `pack.new-product-…`).
+- **Two kinds of switch.** Keys in the `deploy` block of `~/.config/asf/service.yaml` take effect when you restart the service (`scripts/poc.sh restart` in your checkout's `core/`). Keys in `.factory/` take effect once you merge them in the control repo, as usual: `factory validate .`, `factory explain --diff origin/main`, pull request, merge.
+- **Secrets stay in files.** `service.yaml` names files and registry entries, never a value. Every secret file is 0600. Never paste a secret into chat.
+
+**Check a start.** After a restart, read the start-up lines:
+
+```sh
+grep -E '"startup\.(accept|schedules|ask|chat|redactor)"' ~/.local/share/asf/logs/service.log | tail -n 5
+```
+
+## At a glance
+
+| Module | What it does | Switch (absent = off) | Works in local mode? |
+|---|---|---|---|
+| [ACC](#acc-accept-screen) | Accept a brief on a web page | `deploy.accept` | Yes (tested in local mode on fakes) |
+| [TRG](#trg-schedules) | Start a lane's agent on a clock | `deploy.schedules` + a `schedule` lane + `schedule` in the app's triggers | Yes (tested in local mode) |
+| [ASK](#ask) | Answer a question from your context files, with checked quotes | `deploy.ask: {}` + `core:answer` in the locked core pack | Yes (tested in local mode) |
+| [CHT](#cht-team-chat) | A Slack door for your team, each person as themselves | `deploy.chat` (needs `accept`) + the team door's own token | On fakes yes; a real Slack install on a loopback page is untried |
+| [CUR](#cur-curator) | Propose removals of stale context, one pull request at a time | a `schedule` lane naming `core:context-review` | Yes (tested in local mode) |
+| [MAP](#map-multi-app) | Several apps in one repo; read access to other apps | `apps.<n>.path` in `factory.yaml`, `apps.<n>.readers` in a policy | Yes, one-repo apps and readers (tested in local mode). Cross-app items are not built |
+| [NPR](#npr-new-product-pack) | The new-product skill in every `spec` step | `packs.new-product` in `factory.yaml` and the lock | Yes (tested in local mode) |
+| [SEC](#sec-scheduled-scan) | A scheduled security scan that raises a private request | the security pack pinned + a `schedule` lane naming `security:scanner` | Should: the clock is tested locally, this scenario on the key route only |
+| [SHD](#shd-shadowing) | Draft a skill from one recorded task, text only | the sheet's shadowing block + written consent, on your machine | Yes: no service involved |
+| [PRS](#prs-presidio) | Redact names and the like before triage reads a request | `deploy.redactor` | The code yes (tested in local mode with a fake Analyzer); the shipped Compose overlay is not for a Mac |
+
+A good order: ACC, then ASK, then TRG with CUR or SEC. MAP and NPR when a project needs them. CHT, SHD and PRS only when you have the need.
+
+## Shared steps
+
+### A credential registry entry
+
+ACC and CHT name **registry entries**, not secrets. Each entry is one item of `deploy.credentials`; the secret sits in its own 0600 file.
+
+```yaml
+deploy:
+  credentials:
+    - name: accept-identity          # the name the module refers to: a-z, 0-9, -
+      kind: github-app               # github-app | oauth-app | slack-oauth-client | slack-bot-token | slack-app-token
+      clientId: <public client ID>   # only for github-app, oauth-app and slack-oauth-client
+      file: /Users/<you>/.config/asf/accept-client-secret   # absolute path, 0600 (on Linux /home/<you>/…)
+      owner: owner                   # a role, never a person's name
+      rotatesOn: on-departure        # or a date, yyyy-mm-dd
+      production: false              # always false
+```
+
+A name that looks like a token (`xoxb-…`, `xapp-…`, `sk-ant-…`) is refused: a token never goes in this file.
+
+### Publish an add-on pack (NPR, SEC)
+
+Same as the core pack ([01](01-install-local.md) step 4), one repo per pack. For the security pack:
+
+```sh
+cd ~/asf
+gh repo create <you>/asf-pack-security --private
+pack="$(mktemp -d)"
+git archive HEAD:packs/security pack.yaml agents skills | tar -x -C "$pack"
+factory validate "$pack"                      # prints "<folder>: valid (pack)"
+cd "$pack" && git init -q -b main && git add -A && git commit -qm "security pack v0.1.0"
+git tag v0.1.0 && git push https://github.com/<you>/asf-pack-security main v0.1.0
+```
+
+For the new-product pack: `packs/new-product`, archive `pack.yaml skills`, repo `asf-pack-new-product`. Then:
+
+1. Install the factory App on the new pack repo.
+2. Add its URL to `packs.allow` in `.factory/policies/local.yaml`. Setup wrote that list with the core pack's URL only:
+   ```yaml
+   spec:
+     packs: { allow: ["https://github.com/<you>/asf-pack-core", "https://github.com/<you>/asf-pack-security"] }
+   ```
+3. Pin it in `.factory/factory.yaml` (`packs.<alias>: { git, ref }`, below), run `factory install --update`, `factory validate .`, and merge the pull request.
+
+`factory validate` checks the pack folder's general shape. The add-on pack's own checks run when the service applies it.
+
+### Turn on agent requests (SEC)
+
+A scan reports by raising a request, so the policy must allow the `raise` tool: `ceilings.tools: [raise]` in `.factory/policies/local.yaml` ([core/README.md](../../core/README.md) §7.1).
+
+---
+
+## ACC: accept screen
+
+**What it does.** A page on `127.0.0.1` where you read a brief and accept it, instead of `factory accept` in your terminal.
+
+**Why.** Hand-overs from your MCP door (and Slack, if set) then carry a link you can click. Only you, the owner, can open a brief or accept on it.
+
+**Switch on.** In `~/.config/asf/service.yaml`, inside `deploy`:
+
+```yaml
+  credentials:
+    - name: accept-identity
+      kind: github-app                     # or oauth-app
+      clientId: <the identity client's client ID>
+      file: /Users/<you>/.config/asf/accept-client-secret
+      owner: owner
+      rotatesOn: on-departure
+      production: false
+  accept:
+    url: http://127.0.0.1:7463             # the page's origin: links and every Host check use it
+    oauthClient: accept-identity           # the registry entry above
+    listen: { host: 127.0.0.1, port: 7463 }   # optional; this is the default (host 127.0.0.1 or ::1)
+```
+
+**Needs.**
+- An identity-only GitHub App (or OAuth app) with **no permissions**, callback URL `http://127.0.0.1:7463/callback`. Never the factory App.
+- Its client secret in `~/.config/asf/accept-client-secret`, 0600.
+- Optional: `acceptUrl: http://127.0.0.1:7463` in `~/.config/asf/slack.yaml`, so Slack hand-overs link the page (two files, one origin).
+
+**Check.** `scripts/poc.sh restart`; `service.log` has `startup.accept` with the port. Open `http://127.0.0.1:7463`: it shows the GitHub sign-in. A brief's link opens only after you sign in as the owner. `factory accept` still works.
+
+**Off.** Remove `accept` (and `chat`, which needs it) and restart. No page route is bound. The registry entry may stay.
+
+## TRG: schedules
+
+**What it does.** A clock that queues one run of a lane's agent on a cron line, with no item, brief or branch.
+
+**Why.** Recurring checks (SEC, CUR) start without you. It is the clock only: a schedule runs nothing unless its lane names an agent that can run on a schedule.
+
+**Switch on.** Three switches, all needed.
+
+`~/.config/asf/service.yaml`, inside `deploy` (restart after):
+
+```yaml
+  schedules:
+    nightly: "17 3 * * *"        # lane name → cron line: five fields, UTC
+```
+
+`.factory/factory.yaml`, under `spec.lanes` (one trigger per lane):
+
+```yaml
+    nightly: { triggers: [schedule], agent: security:scanner, maxOpenPRs: 1 }
+```
+
+`.factory/policies/local.yaml`, the app's triggers:
+
+```yaml
+  apps:
+    my-app: { triggers: [request, schedule] }
+```
+
+**Rules.**
+
+| Rule | Value |
+|---|---|
+| Cron | Five fields in UTC. The minute is one number, so runs are at least an hour apart. No names, `@` macros or seconds |
+| Schedules | At most 16. A lane name is `a-z`, `0-9`, `-`, starting with a letter |
+| First sight | Records the due time only: switching a schedule on starts no burst |
+| Missed times | One run per due time; after your Mac slept, the catch-up is one run |
+| Live runs | One per app and lane at a time |
+| Agents | Only `security:scanner` (SEC, with the security pack pinned) and `core:context-review` (CUR). Any other is logged `schedule.no-agent` and fires nothing |
+
+**Needs.** Nothing else. A scheduled run is read-only, gets no credential and opens no pull request (CUR's is the service's own, below).
+
+**Check.** `service.log` has `startup.schedules` with the lane count. After the next due time: `schedule.fired` (app, lane, run ID). `schedule.live` means a run of that lane is still going.
+
+**Off.** Remove the lane's key from `deploy.schedules` (or the whole `schedules` key: the clock stops) and restart. Or remove `schedule` from the app's triggers by a pull request.
+
+## ASK
+
+**What it does.** `ask "<question>"` answers from your context files (`AGENTS.md`, `context/**/*.md`) with quotes the service checks, or says "not found".
+
+**Why.** A fast, read-only answer that cites the file it came from. It never changes anything.
+
+**Switch on.** In `service.yaml`, inside `deploy`:
+
+```yaml
+  ask: {}            # present means on; any key inside refuses the start, naming ask
+```
+
+And the **locked core pack** must hold the `core:answer` agent (`agents/answer.md`, `skills/answer/`, `kit/ask.md`). `main`'s `packs/core` has them; a core pack tag published before v1.x does not. Publish a new tag ([01](01-install-local.md) step 4, for example `v0.9.0`), change `packs.core.ref` in `.factory/factory.yaml`, `factory install --update`, merge.
+
+**Needs.** No secret. Built-in caps: 20 questions per person per day, a question of at most 1000 characters; the masked question and cited paths are kept 30 days. If the answering agent raises a request, it is always private.
+
+**Check.** `service.log` has `startup.ask`. Then:
+
+```sh
+factory ask "Where are the deploy steps written down?"    # a hidden command
+```
+
+Your own `claude` on the MCP door lists an `ask` tool; the Slack DM door takes `ask <question>`. An ask waits for the sandbox slot, so on a busy factory the answer can take minutes. With `ask: {}` set but no `core:answer` in the locked pack, a call is refused as not enabled.
+
+**Off.** Remove `ask` and restart. `factory ask` then says `ask is not enabled on this factory`, and the MCP tool is gone.
+
+## CHT: team chat
+
+**What it does.** A Slack app for your team: each person links their GitHub login once, then uses `/factory request | status | needs-you | ask` in a DM, as themselves.
+
+**Why.** Others can file and follow work without your CLI or your token. Each call runs at the person's own level; they see only their own items.
+
+**Switch on.** Needs ACC. In `service.yaml`, inside `deploy`:
+
+```yaml
+  credentials:
+    - { name: accept-identity, … }                 # ACC's entry
+    - { name: slack-client, kind: slack-oauth-client, clientId: <Slack app client ID>,
+        file: /Users/<you>/.config/asf/slack-client-secret, owner: owner, rotatesOn: on-departure, production: false }
+    - { name: slack-bot, kind: slack-bot-token,
+        file: /Users/<you>/.config/asf/slack-bot-token, owner: owner, rotatesOn: on-departure, production: false }
+    - { name: slack-app, kind: slack-app-token,
+        file: /Users/<you>/.config/asf/slack-app-token, owner: owner, rotatesOn: on-departure, production: false }
+  accept: { url: http://127.0.0.1:7463, oauthClient: accept-identity }
+  chat:
+    kind: slack
+    workspace: T0123ABCD                           # the one Slack workspace (its ID)
+    install: { oauthClient: slack-client, botToken: slack-bot, appToken: slack-app }
+    channels: [C0123ABCD]                          # optional: with history on, only these are read
+```
+
+Optional, in `.factory/factory.yaml` under `spec` (decision 65):
+
+```yaml
+  chat: { history: false }     # default. true: the bot may also read mentions in channels it is in
+```
+
+**Needs.** The full steps are in [core/packages/chat-team/README.md](../../core/packages/chat-team/README.md). In short:
+
+1. Create a Slack app from `packs/kit/slack/manifest.yaml` (or `manifest-history.yaml` with history on), with `https://factory.example.com` replaced by your `accept.url` (decision 71: your own app).
+2. The app's client secret into `slack-client-secret` (0600).
+3. An app-level token with the one scope `connections:write`, made by hand in the app's settings, into `slack-app-token` (0600).
+4. `slack-bot-token` (0600) holding a placeholder such as `pending-install`. The install writes the real bot token; nobody pastes it.
+5. **The team door's own token**, `~/.config/asf/api-token-slack-team` (0600, 32 or more random characters):
+   ```sh
+   od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > ~/.config/asf/api-token-slack-team && chmod 600 ~/.config/asf/api-token-slack-team
+   ```
+   It must differ from the CLI's and the DM door's tokens. It is narrow: it reaches only the four team routes (`/v1/chat/request`, `status`, `needs-you`, `ask`) and the three link actions. Every other action and `/healthz` answer 403 `door`, and those seven routes take no other token. With `chat` set and this file missing, the start is refused, naming `chat door`. (`service.yaml` may point elsewhere with the top-level `slackTeamApiTokenPath`; the default is this file.)
+6. Restart the service. Open `http://127.0.0.1:7463/chat/install`, signed in as you, and approve.
+7. Write `~/.config/asf/slack-team.yaml` (0600; names and paths only): `workspaceId`, `origin` (your `accept.url`), `history`, optional `channels` (comma-separated), `botTokenFile`, `appTokenFile`. Start the team door yourself, beside the service: `node packages/slack/dist/team-main.js` in your checkout's `core/`. `factory up` does not start it yet.
+8. Each person: `/factory link` in a DM with the bot, then the code on `http://127.0.0.1:7463/chat/link`.
+
+**Check.** `service.log` has `startup.chat`. The team door prints `not started: …` and exits if a file is missing or wrong. `/factory help` in a DM answers.
+
+**Local mode.** Tested in local mode on fakes. Locally there is no organisation, so levels are the defaults (decision 60): you Ship, the control repo's writers Build, its readers Propose. A GitHub login with no level cannot link. Slack may want an `https` redirect URL; whether it takes `http://127.0.0.1:7463/chat/install/callback` is untried.
+
+**Limits today.** Only you accept briefs, on the page; a member's `accept <key>` says the owner accepts it. A person's GitHub login is kept in memory only, so after a service restart a team `ask` needs them to open the link page once.
+
+**Off.** Remove `chat` and restart; stop the team door process. The team token is no longer read; delete it. Uninstall the Slack app from the workspace.
+
+## CUR: curator
+
+**What it does.** A scheduled run that finds stale context (an orphan file, orphan lines, the losing side of a conflict) and opens **one** pull request that removes it.
+
+**Why.** Context files drift. The curator proposes; you decide. No model call, no item.
+
+**Switch on.** TRG's three switches, with the curator as the lane's agent:
+
+```yaml
+# service.yaml, inside deploy
+  schedules:
+    context: "41 4 * * 1"              # Mondays 04:41 UTC
+
+# .factory/factory.yaml, spec.lanes
+    context: { triggers: [schedule], agent: core:context-review, maxOpenPRs: 1 }
+
+# .factory/policies/local.yaml, spec.apps
+    my-app: { triggers: [request, schedule] }
+```
+
+**Needs.** Nothing else: `core:context-review` is built in, and no pack change is needed. It reads `AGENTS.md`, `**/AGENTS.md` and `context/**/*.md` (with MAP, also each app root's `context/**/*.md`).
+
+**How it behaves.**
+- The pull request comes from a branch `factory/context-review/<id>`. It never auto-merges, the service never merges it, and it does not take a development lane slot.
+- While one curator pull request is open, no next one is proposed.
+- Closing it declines the proposal: it is not proposed again unless the file changes. If you also delete the branch, it can come back once.
+- With no ended items yet for the app, it proposes nothing.
+
+**Check.** `schedule.fired` for the lane, then a pull request from `factory/context-review/…`. A proposal that needs written text is held and logged `curator.held needs-text` (not built, below).
+
+**Off.** Remove the `context` schedule (or the lane) and restart or merge. Close any open curator pull request.
+
+## MAP: multi-app
+
+**What it does.** Several apps in one repo, each in its own folder, and read-only access from one app's runs to another app.
+
+**Why.** A monorepo works without one app's run touching another's code.
+
+**Switch on.** `.factory/factory.yaml`, under `spec`:
+
+```yaml
+  apps:
+    web:    { repo: ., path: apps/web }
+    admin:  { repo: ., path: apps/admin }
+    shared: { repo: https://github.com/<you>/shared }
+```
+
+`.factory/policies/local.yaml`, under `spec` (readers only in a local policy):
+
+```yaml
+  apps:
+    web:    { triggers: [request] }
+    admin:  { triggers: [request] }
+    shared: { triggers: [request], readers: [web] }    # web's runs may read shared; "*" means all apps
+```
+
+**What changes.**
+- A run sees its own app root, files under no root, and roots that grant it `readers`. Nothing else.
+- A change outside the run's own root publishes nothing (`outside-app`).
+- An app in another repo that grants the read is mounted read-only at `readers/<app>/` beside the worktree, from that repo's protected head, less denied paths and harness configs. At most 8 mounts and 400 MB.
+- Merge tiers are worked out on app-relative paths. Area paths in a policy are app-relative; one that starts with its app's root is refused (`guardrail.policy-path-app-root`).
+- Each `dataBoundaries.deny` entry matches as written **and** under every app root. Adding `path` never un-denies a path.
+
+**Needs.** No secret. In local mode every app repo must be in your own account.
+
+**Check.** `factory validate .` passes; `factory explain` shows each `apps.<n>.readers` row and where it comes from. A version whose settings break a MAP rule is refused at apply, one `MAP: <code> (app <name>)` line each in `service.log`.
+
+**Off.** Remove `path` and `readers` by a pull request. Two apps on one repo with no `path` are refused (`guardrail.app-repo-duplicate`), so going back means one app per repo.
+
+**Not built.** `apps.<n>.environment` (a devcontainer per app) stays refused. Cross-app items (decision 21) are not wired: a brief that spans apps is refused at accept (`cross-app-plan`). The agent is not yet told where the reader mounts are. Two apps of one repo that both list an event trigger (`ci-failure`, `dependency-update`) each poll that repo: let one app per repo list event triggers.
+
+## NPR: new-product pack
+
+**What it does.** Every `spec` step also gets the new-product skill: the pitch interview, one stack reference, the baseline and go-live checklists, and the handover template.
+
+**Why.** Helps guide [03](03-start-new-project.md): a new product's first spec starts from a checklist, not a blank page.
+
+**Switch on.** Publish `packs/new-product` ([shared steps](#publish-an-add-on-pack-npr-sec)), allow it, then in `.factory/factory.yaml`:
+
+```yaml
+spec:
+  packs:
+    core: { git: https://github.com/<you>/asf-pack-core, ref: v0.9.0 }
+    new-product: { git: https://github.com/<you>/asf-pack-new-product, ref: v0.1.0 }
+```
+
+`factory install --update` writes the lock entry; merge both together.
+
+**Needs.** The pack repo, the factory App installed on it, its URL in `packs.allow`.
+
+**Check.** `factory install --frozen` passes. The pin is strict: a lock entry without the `factory.yaml` entry, the reverse, or a git or ref mismatch is `resolve.lock-mismatch`; a URL outside `packs.allow` is `resolve.pack-not-allowed`. A pack that does not load refuses the version (`pack.new-product-<check>`), and no `spec` step starts (`preflight: new-product-pack`). Triage, build, fix and verify are unchanged.
+
+**Off.** Remove `packs.new-product` from `factory.yaml` and run `factory install --update` (it drops the lock entry). Merge both in one pull request.
+
+## SEC: scheduled scan
+
+**What it does.** The security pack's `security:scanner` runs on a schedule, reads the app (read-only, no credential), and raises at most one **private** request when it suspects something. No pull request, no page.
+
+**Why.** A regular second look, and nothing happens without you: the raised item waits for you to accept it.
+
+**Switch on.** Publish and allow `packs/security` ([shared steps](#publish-an-add-on-pack-npr-sec)), then:
+
+```yaml
+# .factory/factory.yaml, spec
+  packs:
+    core: { git: https://github.com/<you>/asf-pack-core, ref: v0.9.0 }
+    security: { git: https://github.com/<you>/asf-pack-security, ref: v0.1.0 }
+  lanes:
+    nightly: { triggers: [schedule], agent: security:scanner, maxOpenPRs: 1 }
+
+# .factory/policies/local.yaml, spec
+  apps:
+    my-app: { triggers: [request, schedule] }
+  ceilings: { …, tools: [raise] }
+
+# service.yaml, inside deploy
+  schedules:
+    nightly: "17 3 * * *"
+```
+
+`factory install --update`, `factory validate .`, merge; restart for `schedules`.
+
+**Needs.** The pack repo with the factory App on it. No secret.
+
+**Check.** `schedule.fired` for the lane; the run (agent `security:scanner`) ends `done` with no pull request. When it raises, `factory needs-you` shows a private agent-raised item; nothing runs on it until you accept it. `schedule.no-agent` means the security pack is not loaded. Unlike NPR, a security pin that disagrees with `factory.yaml` is silently off (v0.8 behaviour, an open call), so check `factory install --frozen`.
+
+**Local mode.** The clock and the scan step run in local mode (tested). The scheduled-scan scenario itself is tested on the key route only.
+
+**Off.** Remove the lane's schedule (or the lane) and restart or merge. To unpin, remove `packs.security` and run `factory install --update`.
+
+## SHD: shadowing
+
+**What it does.** On your machine, turns one recorded task (an agent session, a terminal cast with no input capture, documents, transcripts, a typed description) into a draft skill and its outcome check. **Text only.** You push the pull request yourself.
+
+**Why.** A way to write down how a task is really done. It is a process gate on a person's machine: no service, door or step is involved.
+
+**Switch on.** Two records, both required, passed on every command:
+
+- `--sheet`: the shadowing block of the compliance sheet, [packs/kit/compliance/shadowing.md](../../packs/kit/compliance/shadowing.md) (`version`, `client`, `size`, `level`, `purposeLimitTerm`, `worksCouncil`, `dpo`, `factoryOwners`, `layout`, `outcomeCheckDir`). Without it: `refused (off)`.
+- `--consent`: the shadowed person's **written** consent record, same file (`subjectRef`, `task`, `form: written`, `signedOn`, `documentRef`, `purpose: describe-one-named-task`, `inputs`).
+
+Each take also has a manifest:
+
+```yaml
+version: 1
+takeId: release-notes-1
+task: Write the release notes
+goal: Notes a customer can read in two minutes
+subjectRef: <opaque ref, the same as the consent's>
+onlySubjectAppears: true
+inputs:
+  - { kind: session, path: /Users/<you>/takes/raw/session.jsonl }
+  - { kind: typed-description, path: /Users/<you>/takes/raw/steps.md, author: subject }
+```
+
+**Use.** In a terminal (a piped run is refused):
+
+```sh
+factory shadow prep --manifest take.yaml --take ~/takes/t1 --sheet sheet.yaml --consent consent.yaml
+# open a fresh drafting session on the folder it prints, and only that folder; it writes draft.json
+factory shadow bundle --take ~/takes/t1 --sheet sheet.yaml --consent consent.yaml
+factory shadow check <draft files> --take ~/takes/t1        # before you push
+factory shadow clean ~/takes/t1 --merged                    # or --withdrawn
+```
+
+`factory shadow` is hidden from the help. The core pack's `skills/shadow/scripts/prep.sh` runs the same command. The take folder is new and outside the repo.
+
+**Needs.** The two records. The first `prep` makes a take key, `~/.config/asf/shadow-take.key` (0600), that seals each take's record. Keep the drafting session out of `~/.config/asf`.
+
+**Check.** `prep` prints `Prepared take <id>: … no frames` and the folder to open. `check` prints `no hidden text, no raw input path`.
+
+**Self-shadowing.** You can shadow yourself (`level: self-shadowing`), but the gate still wants both records. No code checks that a record is genuine, or that the person at the terminal is the `subjectRef`.
+
+**Off.** Do not pass a sheet: everything refuses `off` and nothing is written. A person withdraws by setting `withdrawnOn` in their consent; then `clean --withdrawn`.
+
+**Not built.** Video, recorder exports and screenshots are refused (`media-off`) by a code constant until the local speech-to-text and OCR spikes pass (call 7). The drafting session's permission config is still a spike.
+
+## PRS: Presidio
+
+**What it does.** A Presidio Analyzer on your own machine finds names, emails and the like in a request's text, and triage reads the redacted text.
+
+**Why.** Less personal data reaches the model. It fails closed: no redaction, no triage.
+
+**Switch on.** In `service.yaml`, inside `deploy`:
+
+```yaml
+  redactor:
+    kind: presidio
+    url: http://127.0.0.1:3000      # an internal host only: loopback, a private address, one label, or .internal/.local/.localhost/.home.arpa
+    fields:
+      request.text: { entities: [PERSON, EMAIL_ADDRESS, PHONE_NUMBER] }   # request.text is required
+    # optional: timeoutMs (default 5000), maxChars (default 20000; at least 8000), anonymizerUrl
+```
+
+The URL takes no credentials, query or fragment. Each field may also set `language` (default `en`) and `scoreThreshold`.
+
+**Needs.** A Presidio Analyzer image, **pinned by digest** (none is shipped; you choose it). The shipped overlay, `core/deploy/compose.presidio.yaml`, is for a Compose install: the Analyzer on an internal network at `172.31.250.2:3000`, no published port, no egress, `ASF_PRESIDIO_ANALYZER_IMAGE` set to the digest. On a Mac, Docker Desktop's containers are not reachable from the host by that address, so locally you would publish it on loopback only, with the overlay's hardening:
+
+```sh
+docker run -d --name presidio-analyzer -p 127.0.0.1:3000:3000 -e PORT=3000 -e LOG_LEVEL=CRITICAL \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+  mcr.microsoft.com/presidio-analyzer@sha256:<digest>
+```
+
+This sets aside one rule of the design (the Analyzer "publishes no port"), which is an open owner call. The code accepts a loopback URL and is tested that way with a fake Analyzer; a real Analyzer on a Mac is untried. Docker is not part of the local setup.
+
+**Check.** At start the service checks the Analyzer's `/health` and the entities; a failure refuses the start, naming `redactor presidio`. `service.log` has `startup.redactor`, then one `redactor.call` line per triage (field, `ok`, span count, time; never text). If the Analyzer goes down later, items stay `created` (`intake.triage.redactor-unavailable`) and triage goes on when it is back.
+
+**Off.** Remove `redactor` and restart: triage uses the built-in mask only. Stop the container.
+
+---
+
+## What is not built yet
+
+| Area | Not built, or held |
+|---|---|
+| CMP campaigns | Skill half only; nothing switches it on. One pull request per run until owner call 10 |
+| ORT OpenRouter | Refused until spike OR-1; local mode runs the seat route only anyway |
+| TMS, CLD, K8S, BAO, SPR | Held (decision 70) |
+| ACC | Members cannot accept on the page: owner only |
+| CHT | `factory up` does not start the team door or create its token. The external status view is not served. Logins are remembered in memory only |
+| CUR | Proposals that need written text (a refresh, a rule) are held; the model step is not wired. Reverts, failed checks and citations are not counted yet |
+| MAP | Cross-app items; `apps.<n>.environment`; the agent is not told about reader mounts |
+| SEC | No digest line for scheduled scans; the security pin is not strict |
+| SHD | Media inputs; the drafting session's permission config |
+| PRS | A health or digest line; the recall spike on real tickets; a shipped image digest; host reachability on Docker |
+
+Plan exit check 3 is yours: switch each module on in ring 0 by a merged pull request and use it once ([owner runbook](../poc/owner-runbook.md)).
