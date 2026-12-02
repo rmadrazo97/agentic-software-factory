@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-02T02:30Z",
+ "updated": "2026-12-02T03:20Z",
  "current_rung": "v1.x",
  "rungs": [
   {
@@ -971,13 +971,13 @@
  "ring0_release": "ffcd558 (v0.5)",
  "now": [
   {
-   "what": "v1.x waves 2-3 wiring (3 agents in parallel)",
-   "detail": "A: team chat door + curator. B: multi-app + new-product pack. C: shadowing + Presidio redactor. Each in its own worktree; merged and gated when all three report."
+   "what": "v1.x full test run after merging all three waves",
+   "detail": "Every v1.x module is wired and merged: team chat, curator, multi-app, new-product pack, scheduled security scan, shadowing, Presidio. Now running the full checks and all tests before pushing v1.x to main."
   }
  ],
  "next": [
-  "Merge the three waves, full gate, push to main, confirm CI",
-  "Refresh white paper and progress page; morning report"
+  "Push v1.x to main and confirm CI",
+  "Close-out note, progress page, morning report"
  ],
  "done_log": [
   {
@@ -1034,6 +1034,11 @@
    "rung": "v1.x w1",
    "what": "v1.x review fixes + wave 1 wired: accept screen, scheduled triggers, Ask, campaigns skill (one PR per run until owner call 10)",
    "tests": 9905
+  },
+  {
+   "rung": "v1.x w2-3",
+   "what": "Team chat door + curator, multi-app + new-product pack + scheduled security scan, shadowing + Presidio: wired, each off until configured",
+   "tests": 9958
   }
  ],
  "ahead": [
