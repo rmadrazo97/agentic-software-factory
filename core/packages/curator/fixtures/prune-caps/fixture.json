@@ -1,0 +1,15 @@
+{
+  "repo": "caps",
+  "commit": "cab0000000000000000000000000000000000003",
+  "now": "2026-12-01T09:00:00Z",
+  "appRoots": [""],
+  "mergedAt": {},
+  "events": [
+    {
+      "path": "lib/live.ts",
+      "kind": "merged",
+      "private": false
+    }
+  ],
+  "commitsBehind": {}
+}

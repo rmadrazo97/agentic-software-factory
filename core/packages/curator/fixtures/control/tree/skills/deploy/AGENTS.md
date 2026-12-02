@@ -1,0 +1,1 @@
+- Old: `apps/legacy/deploy.sh`.

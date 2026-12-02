@@ -1,0 +1,35 @@
+{
+  "name": "@asf/curator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "v1.x CUR: the curator's pure planning logic (stale, conflicting and orphaned context; bounded edit proposals as data)",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/curator"
+  },
+  "dependencies": {
+    "@asf/api": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

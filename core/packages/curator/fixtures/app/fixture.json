@@ -1,0 +1,31 @@
+{
+  "repo": "shop",
+  "commit": "abc0000000000000000000000000000000000002",
+  "now": "2026-12-01T09:00:00Z",
+  "appRoots": [""],
+  "mergedAt": {
+    "AGENTS.md": "2026-08-01T00:00:00Z",
+    "services/api/AGENTS.md": "2026-02-01T00:00:00Z"
+  },
+  "events": [
+    {
+      "path": "services/api/src/handlers/orders.ts",
+      "kind": "reverted",
+      "private": false
+    },
+    {
+      "path": "services/api/src/handlers/orders.ts",
+      "kind": "merged",
+      "private": false,
+      "rounds": 3
+    },
+    {
+      "path": "AGENTS.md",
+      "kind": "citation",
+      "private": false
+    }
+  ],
+  "commitsBehind": {
+    "AGENTS.md": 2
+  }
+}

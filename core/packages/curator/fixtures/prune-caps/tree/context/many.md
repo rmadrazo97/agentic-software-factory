@@ -1,0 +1,82 @@
+# Many gone things
+
+- Module 1 is in `lib/gone1.ts`.
+- Module 2 is in `lib/gone2.ts`.
+- Module 3 is in `lib/gone3.ts`.
+- Module 4 is in `lib/gone4.ts`.
+- Module 5 is in `lib/gone5.ts`.
+- Module 6 is in `lib/gone6.ts`.
+- Module 7 is in `lib/gone7.ts`.
+- Module 8 is in `lib/gone8.ts`.
+- Module 9 is in `lib/gone9.ts`.
+- Module 10 is in `lib/gone10.ts`.
+- Module 11 is in `lib/gone11.ts`.
+- Module 12 is in `lib/gone12.ts`.
+- Module 13 is in `lib/gone13.ts`.
+- Module 14 is in `lib/gone14.ts`.
+- Module 15 is in `lib/gone15.ts`.
+- Module 16 is in `lib/gone16.ts`.
+- Module 17 is in `lib/gone17.ts`.
+- Module 18 is in `lib/gone18.ts`.
+- Module 19 is in `lib/gone19.ts`.
+- Module 20 is in `lib/gone20.ts`.
+- Module 21 is in `lib/gone21.ts`.
+- Module 22 is in `lib/gone22.ts`.
+- Module 23 is in `lib/gone23.ts`.
+- Module 24 is in `lib/gone24.ts`.
+- Module 25 is in `lib/gone25.ts`.
+- Module 26 is in `lib/gone26.ts`.
+- Module 27 is in `lib/gone27.ts`.
+- Module 28 is in `lib/gone28.ts`.
+- Module 29 is in `lib/gone29.ts`.
+- Module 30 is in `lib/gone30.ts`.
+- Module 31 is in `lib/gone31.ts`.
+- Module 32 is in `lib/gone32.ts`.
+- Module 33 is in `lib/gone33.ts`.
+- Module 34 is in `lib/gone34.ts`.
+- Module 35 is in `lib/gone35.ts`.
+- Module 36 is in `lib/gone36.ts`.
+- Module 37 is in `lib/gone37.ts`.
+- Module 38 is in `lib/gone38.ts`.
+- Module 39 is in `lib/gone39.ts`.
+- Module 40 is in `lib/gone40.ts`.
+- Still true fact 1.
+- Still true fact 2.
+- Still true fact 3.
+- Still true fact 4.
+- Still true fact 5.
+- Still true fact 6.
+- Still true fact 7.
+- Still true fact 8.
+- Still true fact 9.
+- Still true fact 10.
+- Still true fact 11.
+- Still true fact 12.
+- Still true fact 13.
+- Still true fact 14.
+- Still true fact 15.
+- Still true fact 16.
+- Still true fact 17.
+- Still true fact 18.
+- Still true fact 19.
+- Still true fact 20.
+- Still true fact 21.
+- Still true fact 22.
+- Still true fact 23.
+- Still true fact 24.
+- Still true fact 25.
+- Still true fact 26.
+- Still true fact 27.
+- Still true fact 28.
+- Still true fact 29.
+- Still true fact 30.
+- Still true fact 31.
+- Still true fact 32.
+- Still true fact 33.
+- Still true fact 34.
+- Still true fact 35.
+- Still true fact 36.
+- Still true fact 37.
+- Still true fact 38.
+- Still true fact 39.
+- Still true fact 40.

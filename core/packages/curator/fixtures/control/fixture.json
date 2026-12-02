@@ -1,0 +1,47 @@
+{
+  "repo": "control",
+  "commit": "c0ffee0000000000000000000000000000000001",
+  "now": "2026-12-01T09:00:00Z",
+  "appRoots": [],
+  "mergedAt": {
+    "AGENTS.md": "2026-01-10T00:00:00Z",
+    "context/glossary.md": "2026-03-01T00:00:00Z",
+    "context/system-map.md": "2026-06-01T00:00:00Z"
+  },
+  "events": [
+    {
+      "path": "AGENTS.md",
+      "kind": "merged",
+      "private": false,
+      "rounds": 2,
+      "title": "CANARY-PR-TITLE-91c2"
+    },
+    {
+      "path": "context/pricing.md",
+      "kind": "citation",
+      "private": false
+    },
+    {
+      "path": "src/billing/invoice.ts",
+      "kind": "failed-check",
+      "check": "unit tests",
+      "private": false
+    },
+    {
+      "path": "src/billing/invoice.ts",
+      "kind": "rejected",
+      "private": true,
+      "gap": "CANARY-PRIVATE-GAP-5d10"
+    },
+    {
+      "path": "context/glossary.md",
+      "kind": "merged",
+      "private": false,
+      "body": "CANARY-GAP-TEXT-e211"
+    }
+  ],
+  "commitsBehind": {
+    "AGENTS.md": 14,
+    "context/glossary.md": 3
+  }
+}
