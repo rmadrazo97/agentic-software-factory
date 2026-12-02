@@ -6,6 +6,10 @@
 // request is merged (no built-in fallback). A lock that disagrees is refused.
 import type { LockedPack, PolicySpec, SpecProblem } from '@asf/api';
 import { SECURITY_PACK_ALIAS } from '@asf/api';
+
+/** v1.x NPR: the new-product add-on's alias (an `ADD_ON_PACKS` entry). */
+const NEW_PRODUCT_ALIAS = 'new-product' as const;
+
 import { treePolicy } from '../combine.js';
 import { CORE_PACK_ALIAS, LOADED_ADD_ON_PACKS } from '../core-pack.js';
 import type { Factory } from '../generated/factory.js';
@@ -26,6 +30,12 @@ export interface PackResolution {
    * `packs.allow`. Absent otherwise (the add-on is off; nothing is refused for it here).
    */
   security?: LockedPack<'security'>;
+  /**
+   * v1.x NPR (wave 3 wiring): the locked `new-product` add-on entry, on the same terms as `security`
+   * (the core pack resolved, `packs.new-product` declared with the same source and ref, the URL
+   * passes `packs.allow`). Absent otherwise.
+   */
+  newProduct?: LockedPack<'new-product'>;
   /** The effective `packs.allow`. */
   allow: string[];
 }
@@ -142,5 +152,66 @@ export function resolvePacks(tree: Tree, packPolicies: readonly PolicySpec[] = [
     packUrlAllowed(sec.git, out.allow)
   )
     out.security = sec;
+  // v1.x NPR (wave 3 wiring; correctness review 5): the new-product pin is checked like the core
+  // pin, never ignored: the lock and `factory.yaml` must agree (both or neither, same source and
+  // ref) and the URL must pass `packs.allow`. Any disagreement refuses the version; agreement with a
+  // resolved core pack turns the pack on.
+  const np = read.lock.packs[NEW_PRODUCT_ALIAS];
+  const npDeclared = (f.parsed.value as Factory).spec.packs?.[NEW_PRODUCT_ALIAS];
+  const npPath = ['spec', 'packs', NEW_PRODUCT_ALIAS];
+  const npLock = (k?: 'git' | 'ref') => lockFile.parsed.locate(['packs', NEW_PRODUCT_ALIAS, ...(k ? [k] : [])]);
+  const before = out.problems.length;
+  if (np && !npDeclared) {
+    out.problems.push(
+      problem(
+        'resolve',
+        'resolve.lock-mismatch',
+        lockFile.path,
+        npLock(),
+        `the lock pins pack ${quote(NEW_PRODUCT_ALIAS)}, which factory.yaml spec.packs does not declare`,
+        FIX_LOCK,
+      ),
+    );
+  } else if (!np && npDeclared) {
+    out.problems.push(
+      problem(
+        'resolve',
+        'resolve.lock-mismatch',
+        f.path,
+        f.parsed.locate(npPath),
+        `factory.yaml declares pack ${quote(NEW_PRODUCT_ALIAS)}, which the lock does not pin`,
+        FIX_LOCK,
+      ),
+    );
+  } else if (np && npDeclared) {
+    for (const k of ['git', 'ref'] as const) {
+      if (np[k] !== npDeclared[k]) {
+        out.problems.push(
+          problem(
+            'resolve',
+            'resolve.lock-mismatch',
+            lockFile.path,
+            npLock(k),
+            `the lock's ${k} ${quote(np[k])} differs from factory.yaml's packs.${NEW_PRODUCT_ALIAS}.${k} ${quote(npDeclared[k])}`,
+            FIX_LOCK,
+          ),
+        );
+      }
+    }
+    if (!packUrlAllowed(npDeclared.git, out.allow)) {
+      out.problems.push(
+        problem(
+          'resolve',
+          'resolve.pack-not-allowed',
+          f.path,
+          f.parsed.locate([...npPath, 'git']),
+          `pack ${NEW_PRODUCT_ALIAS}'s git URL ${quote(npDeclared.git)} does not pass packs.allow`,
+          FIX_ALLOW,
+        ),
+      );
+    }
+  }
+  if (out.problems.length > before) out.pack = null;
+  else if (out.pack !== null && np && npDeclared) out.newProduct = np;
   return out;
 }

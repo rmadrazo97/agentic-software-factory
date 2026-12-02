@@ -99,6 +99,7 @@ import {
 } from './loop.js';
 import { createOps, type DefencePageDeps, maliciousPageText, type OpsDeps, readOfferedImage } from './ops/index.js';
 import { createPackSource } from './packs/index.js';
+import { newProductSkillFiles } from './packs/new-product.js';
 import { checkListen, createPeople } from './people/index.js';
 import type { ReplayWiring } from './replay/index.js';
 import { type ClockTick, scheduleProblems, schedulesOn, tickSchedules } from './triggers/clock.js';
@@ -435,6 +436,11 @@ export async function startService(
         loadPack: loadPackOrThrow,
         // v0.8 agentic defence (VS-6): the pinned security pack of `alert` runs (text only).
         loadAddOn: (i) => loadAddOnPack('security', { files: i.files, lock: i.lock }),
+        // v1.x NPR (wave 3 wiring): the pinned new-product pack of `spec` steps (text only).
+        loadNewProductPack: (i) => ({
+          pack: loadAddOnPack('new-product', { files: i.files, lock: i.lock }),
+          files: newProductSkillFiles(i.files),
+        }),
         ...(config.packCacheDir ? { cacheDir: config.packCacheDir } : {}),
       });
     const packPolicies: PackPolicyLoads = {

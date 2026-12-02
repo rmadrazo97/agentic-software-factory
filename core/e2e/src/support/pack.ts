@@ -73,8 +73,42 @@ export async function publishPack(
 }
 
 /** `.factory/factory.lock` for `core` (what `factory install --update` writes), and `security` when pinned. */
-export function lockText(core: LockedPack, security?: LockedPack<'security'>): string {
-  return formatLock({ lockVersion: 1, packs: { core, ...(security ? { security } : {}) } });
+export function lockText(
+  core: LockedPack,
+  security?: LockedPack<'security'>,
+  newProduct?: LockedPack<'new-product'>,
+): string {
+  return formatLock({
+    lockVersion: 1,
+    packs: { core, ...(security ? { security } : {}), ...(newProduct ? { 'new-product': newProduct } : {}) },
+  });
+}
+
+// ---- v1.x NPR (wave 3 wiring): the new-product add-on pack, pinned beside core ----
+
+export const NEW_PRODUCT_PACK_REPO: Repo = { owner: 'asf-packs', name: 'new-product' };
+export const NEW_PRODUCT_PACK_URL = `https://github.com/${NEW_PRODUCT_PACK_REPO.owner}/${NEW_PRODUCT_PACK_REPO.name}`;
+const NEW_PRODUCT_DIR = fileURLToPath(new URL('../../../../packs/new-product/', import.meta.url));
+
+/** The new-product pack's files as published (`pack.yaml` and the skill folder). */
+export function newProductPackFiles(): Record<string, string> {
+  const files: Record<string, string> = {};
+  for (const top of ['pack.yaml', 'skills']) {
+    const abs = join(NEW_PRODUCT_DIR, top);
+    const paths = top.includes('.') ? [abs] : walk(abs);
+    for (const p of paths) files[relative(NEW_PRODUCT_DIR, p).split('\\').join('/')] = readFileSync(p, 'utf8');
+  }
+  return files;
+}
+
+/** Publishes the new-product pack (or `files`) at `PACK_TAG` and returns its lock entry. */
+export async function publishNewProductPack(
+  forge: FakeForge,
+  files: Record<string, string> = newProductPackFiles(),
+): Promise<LockedPack<'new-product'>> {
+  const { commit } = await forge.addPackRepo(NEW_PRODUCT_PACK_REPO, files, PACK_TAG);
+  const core = await lockFor(forge, NEW_PRODUCT_PACK_REPO, PACK_TAG, commit);
+  return { ...core, alias: 'new-product' };
 }
 
 // ---- v0.8 agentic defence (VS-6): the security add-on pack, pinned beside core ----

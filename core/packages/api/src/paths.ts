@@ -270,6 +270,29 @@ export const STEP_WRITE_SCOPE = {
   'context-review': ['AGENTS.md', '**/AGENTS.md', 'context/**/*.md'],
 } as const satisfies Partial<Record<StepKind, readonly string[]>>;
 
+// ---- v1.x MAP (wave 2 wiring): the context-review scope joins app roots ----
+
+/**
+ * `context-review`'s scope in a repo whose apps have roots (`apps.<n>.path`, repo-relative, `''`
+ * for the repo root): the static scope plus each root's `context/**\/*.md`. Markdown under a
+ * `context/` folder anywhere else stays outside (security review 7). No roots: the static scope.
+ */
+export function contextReviewScope(appRoots: readonly string[]): string[] {
+  const out: string[] = [...STEP_WRITE_SCOPE['context-review']];
+  for (const raw of appRoots) {
+    const root = raw.replace(/\/+$/u, '');
+    if (root === '' || pathSegments(root) === null) continue;
+    const glob = `${root}/context/**/*.md`;
+    if (!out.includes(glob)) out.push(glob);
+  }
+  return out;
+}
+
+/** True when `path` is outside `contextReviewScope(appRoots)` (whole-path matching, as write scopes). */
+export function outsideContextReviewScope(path: string, appRoots: readonly string[]): boolean {
+  return !contextReviewScope(appRoots).some((g) => matchGlobWhole(g, path));
+}
+
 function matchWhole(pat: readonly string[], pi: number, path: readonly string[], si: number): boolean {
   if (pi === pat.length) return si === path.length;
   const p = pat[pi] as string;

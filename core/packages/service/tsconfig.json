@@ -90,6 +90,9 @@
     },
     {
       "path": "../campaigns"
+    },
+    {
+      "path": "../multi-app"
     }
   ]
 }

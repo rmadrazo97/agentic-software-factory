@@ -56,7 +56,7 @@ import {
   SECRET_REF,
 } from './key-route.js';
 import { FakeModelApi } from './model-api.js';
-import { corePackFiles, lockText, publishPack, publishSecurityPack } from './pack.js';
+import { corePackFiles, lockText, publishNewProductPack, publishPack, publishSecurityPack } from './pack.js';
 import { APP, appFiles, E2E_ROUTE, type E2eRoute, type FactoryOptions, OWNER, PIN, REPO } from './repo.js';
 import { ScriptedSandbox } from './sandbox.js';
 import { ColocatedSeatHost, SEAT, SEAT_PORT, type SeatRunnerRig, userModeSeatRunner } from './seat.js';
@@ -441,6 +441,8 @@ export class World {
       : lockText(
           await publishPack(this.forge, { ...corePackFiles(), ...this.opts.packFiles }),
           this.opts.securityPack ? await publishSecurityPack(this.forge) : undefined,
+          // v1.x NPR: the new-product pack, pinned beside core.
+          this.opts.newProductPack ? await publishNewProductPack(this.forge) : undefined,
         );
     await this.forge.addRepo(this.repo, {
       ...appFiles({ ...this.opts, ...(lock ? { lock } : {}) }),

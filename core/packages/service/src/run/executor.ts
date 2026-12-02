@@ -85,6 +85,8 @@ import { appCredentialNames, CredentialRefused, credentialSecrets } from '../cre
 import { egressStartFailure, type KeyEgressPlanRequest } from '../egress/index.js';
 import { sandboxStartGate } from '../gates/sandbox.js';
 import { isLocalMode } from '../local-mode.js';
+import { READER_MOUNT_CAPS, type ReaderMount, readerEntry, readerMountsOf } from '../mounts.js';
+import { newProductKitFiles, newProductPackOf, withNewProductSkill } from '../packs/new-product.js';
 import { securityAgentTools, securityPackOf } from '../triggers/addon.js';
 import { maliciousRunGuard } from '../watch/watch.js';
 import { withheldFromAlertRun } from './alert-run.js';
@@ -321,6 +323,8 @@ export class Executor implements StepExecutor {
     let stdinText = i.stdinText;
     let packUsed: string = ctx.pack.source?.commit ?? 'builtin';
     let runPack: CorePack | null = null;
+    /** v1.x NPR: the new-product skill's files of a `spec` step while the pack is pinned. */
+    let npKitFiles: { pathRel: string; content: string; mode: number }[] = [];
     /** An `alert` run's agent tools, from its security pack (never the development lane's). */
     let alertTools: readonly string[] | null = null;
     if (run) {
@@ -348,6 +352,19 @@ export class Executor implements StepExecutor {
         // pack that ships no `sre` card starts no such step.
         if (run.agent === 'core:sre') kitText = sreKitText(kitText, locked.pack);
         if (i.kind !== 'triage') stdinText = locked.pack.stdin[i.kind];
+        // v1.x NPR (wave 3 wiring): while the new-product pack is pinned, a `spec` step's kit carries
+        // its skill after the core spec kit, and the skill's files beside the worktree (text only;
+        // no right). A pinned pack that does not load starts no spec step (fail closed).
+        if (i.kind === 'spec') {
+          const np = await newProductPackOf(ctx, config);
+          if (np && 'rules' in np) throw new StartRefused('preflight', ['new-product-pack']);
+          if (np) {
+            const text = withNewProductSkill(kitText, np.pack, KIT_DIR_FROM_CWD);
+            if (!text) throw new StartRefused('preflight', ['new-product-pack']);
+            kitText = text;
+            npKitFiles = newProductKitFiles(np.pack);
+          }
+        }
       }
       packUsed = locked.pack.source?.commit ?? 'builtin';
     }
@@ -436,13 +453,23 @@ export class Executor implements StepExecutor {
       // Preflight is pure and needs no sandbox: do it first.
       // v0.8 agentic defence (SEC-1): an `alert` run never mounts the withheld paths.
       // v1.x ASK: an ask step's worktree is its mount (AGENTS.md and context files only, ASK-1).
+      // v1.x MAP (MAP-1): the run's apps; with app roots, the checkout leaves out other apps' roots
+      // that do not grant them the read (publish uses the same view).
+      const viewApps = run
+        ? [run.app]
+        : i.checkout
+          ? [(i.workItemId ? await this.itemApp(i.workItemId) : null) ?? '']
+          : [];
       const checkedOut = i.checkout
-        ? await this.checkoutEntries(i.checkout, config, replay?.deny ?? [])
+        ? await this.checkoutEntries(i.checkout, config, replay?.deny ?? [], viewApps)
         : askRun
           ? [...(i.mount ?? [])]
           : null;
       const entries = checkedOut && scanRun ? checkedOut.filter((e) => !withheldFromAlertRun(e.path)) : checkedOut;
-      const protectedEntries = await this.protectedEntries(i, run, entries, config);
+      const protectedEntries = await this.protectedEntries(i, run, entries, config, viewApps);
+      // v1.x MAP (MAP-1): the read-only folders of apps in other repos that grant the run's app the
+      // read, each at its repo's protected head; read before anything starts (a failure starts nothing).
+      const readers = run && entries && !askRun && !scanRun && !replay ? await this.readerTars(run.app, config) : [];
       const refusals = ctx.harness.preflight({
         hostEnv: ctx.hostEnv,
         protectedFiles: harnessConfigHashes(protectedEntries ?? []),
@@ -657,6 +684,8 @@ export class Executor implements StepExecutor {
       stop();
 
       if (entries) await ctx.sandbox.putFiles(handle, tarFromEntries(entries), STEP_DIRS.worktree);
+      // v1.x MAP: each reader mount beside the worktree (`readers/<app>/`), never in it: never exported.
+      for (const r of readers) await ctx.sandbox.putFiles(handle, tarFromEntries(r.entries), r.mount.dest);
       // v0.8 agentic defence (VS-3, VS-6; inv-86): a run step's package-manager settings, with the
       // run's one exception when it has one (written to the run row first).
       if (run && entries && !askRun) {
@@ -697,9 +726,11 @@ export class Executor implements StepExecutor {
       // harness files (the MCP config with the run token) go to the harness host only.
       const own = new Set(launch.files.map((f) => f.pathRel));
       const nested = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
-      if ((i.kitFiles ?? []).some((f) => [...own].some((o) => nested(o, f.pathRel))))
+      // v1.x NPR: the new-product skill's files join a `spec` step's kit while the pack is pinned.
+      const kitFiles = [...(i.kitFiles ?? []), ...npKitFiles];
+      if (kitFiles.some((f) => [...own].some((o) => nested(o, f.pathRel))))
         throw new Error('a kit file collides with the harness files');
-      const kit: TarEntry[] = (i.kitFiles ?? []).map((f) => ({
+      const kit: TarEntry[] = kitFiles.map((f) => ({
         path: f.pathRel,
         type: 'file',
         content: Buffer.from(f.content, 'utf8'),
@@ -1124,14 +1155,53 @@ export class Executor implements StepExecutor {
     config: EffectiveConfig,
     /** v0.8: a replay set's own deny list (fixed into the set), beside the applied one. */
     extraDeny: readonly string[] = [],
+    /** v1.x MAP: the run's apps (the checkout's app view); empty: every path. */
+    apps: readonly string[] = [],
   ): Promise<TarEntry[]> {
     const tar = await this.ctx().publisher.checkout({
       repo: c.repo,
       commit: c.commit,
       deny: [...new Set([...config.policy.deny, ...extraDeny])],
       ...(c.overlayProtected && c.overlayProtected.length > 0 ? { overlayProtected: c.overlayProtected } : {}),
+      ...(apps.length > 0 ? { apps } : {}),
     });
     return readTar(tar);
+  }
+
+  /**
+   * v1.x MAP (MAP-1): the reader mounts of a run of `app`: for each app in another repo whose
+   * `readers` grant it, that app's root at its repo's protected head (never a factory branch),
+   * less `dataBoundaries.deny`, harness configs, nested `.git`, deeper apps and every link. MAP off:
+   * none. An unreadable head, or over the caps, is start check `reader-unavailable`.
+   */
+  private async readerTars(
+    app: string,
+    config: EffectiveConfig,
+  ): Promise<{ mount: ReaderMount; entries: TarEntry[] }[]> {
+    const plan = readerMountsOf(config, [app]);
+    if (!plan.ok) throw new StartRefused('reader-unavailable', [plan.check]);
+    const out: { mount: ReaderMount; entries: TarEntry[] }[] = [];
+    let bytes = 0;
+    for (const mount of plan.mounts) {
+      let all: TarEntry[];
+      try {
+        const head = await this.ctx().forge.defaultBranch(mount.repo);
+        all = await this.checkoutEntries({ repo: mount.repo, commit: head.sha }, config);
+      } catch {
+        throw new StartRefused('reader-unavailable', ['head-unreadable']);
+      }
+      const entries: TarEntry[] = [];
+      for (const e of all) {
+        if (e.type !== 'file') continue;
+        const rel = readerEntry(config, mount, e.path);
+        if (rel === null) continue;
+        bytes += e.content.length;
+        if (bytes > READER_MOUNT_CAPS.maxTotalBytes) throw new StartRefused('reader-unavailable', ['over-cap']);
+        entries.push({ path: rel, type: 'file', content: e.content, mode: 0o444 });
+      }
+      out.push({ mount, entries });
+    }
+    return out;
   }
 
   /**
@@ -1148,12 +1218,14 @@ export class Executor implements StepExecutor {
     run: { id: string; appCommit: string } | null,
     entries: TarEntry[] | null,
     config: EffectiveConfig,
+    /** v1.x MAP: the same app view as the step's checkout. */
+    apps: readonly string[] = [],
   ): Promise<TarEntry[] | null> {
     if (!i.checkout) return entries;
     if (run && (await runStartFrom(this.ctx(), run)) !== 'session-head') {
       return i.checkout.commit === run.appCommit
         ? entries
-        : this.checkoutEntries({ repo: i.checkout.repo, commit: run.appCommit }, config);
+        : this.checkoutEntries({ repo: i.checkout.repo, commit: run.appCommit }, config, [], apps);
     }
     let head: { sha: string };
     try {
@@ -1161,7 +1233,7 @@ export class Executor implements StepExecutor {
     } catch {
       throw new StartRefused('preflight', ['protected-head-unreadable']);
     }
-    return this.checkoutEntries({ repo: i.checkout.repo, commit: head.sha }, config);
+    return this.checkoutEntries({ repo: i.checkout.repo, commit: head.sha }, config, [], apps);
   }
 
   /**

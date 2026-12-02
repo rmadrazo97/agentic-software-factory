@@ -91,6 +91,8 @@ export interface EffectivePacks {
   pack: LockedPack | null;
   /** v0.8 agentic defence: the locked `security` add-on entry (`resolvePacks`); absent: off. */
   security?: LockedPack<'security'>;
+  /** v1.x NPR: the locked `new-product` add-on entry (`resolvePacks`); absent: off. */
+  newProduct?: LockedPack<'new-product'>;
   /** The effective `packs.allow`. */
   allow: string[];
   /** The listed core pack policies, looked up in the loaded pack (none before it loads). */
@@ -247,7 +249,15 @@ export function buildEffectiveConfig(
     models: toEffectiveModelMap(need(tree.models, 'models.yaml').parsed.value as ModelMapV07),
     pack: packs.pack === null ? null : { ...packs.pack },
     // v0.8 agentic defence (VS-6): present only with a pinned security pack (X-1: absent by default).
-    ...(packs.security ? { addOnPacks: { security: { ...packs.security } } } : {}),
+    ...(packs.security || packs.newProduct
+      ? {
+          addOnPacks: {
+            ...(packs.security ? { security: { ...packs.security } } : {}),
+            // v1.x NPR (wave 3 wiring): present only with a pinned new-product pack (X-1).
+            ...(packs.newProduct ? { 'new-product': { ...packs.newProduct } } : {}),
+          },
+        }
+      : {}),
     // v1.x TRG: only when the factory declares a scan lane; absent stays absent (X1).
     ...(scanLanes.length > 0 ? { scanLanes: Object.fromEntries(scanLanes) } : {}),
     // v1.x CHT (decision 65): only when the factory writes `chat`; absent stays absent (X1), and

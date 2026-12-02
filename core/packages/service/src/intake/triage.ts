@@ -76,6 +76,8 @@ const START_REFUSED_REASON: Record<StartRefused['check'], RunReason> = {
   'egress-open-private': 'preflight',
   'limits-over-ceiling': 'preflight',
   'proxy-refused': 'sandbox',
+  // v1.x MAP: triage reads no reader mount; kept total.
+  'reader-unavailable': 'preflight',
 };
 
 /**

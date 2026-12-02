@@ -354,19 +354,12 @@ const REFUSED: [string, Edit, string][] = [
     'loads one pack, core',
   ],
   [
-    // v1.x wave 1 fix (security review 1): refused until MAP's wiring, whatever the value.
+    // v1.x MAP (wave 2 wiring): refused until a sandbox adapter boots an app's devcontainer.
     'apps.*.environment',
     (d) => {
       d.factory.spec.apps = { 'my-app': { repo: '.', environment: '.devcontainer/devcontainer.json' } };
     },
-    'no app environment is booted',
-  ],
-  [
-    'apps.*.path (a monorepo app root)',
-    (d) => {
-      d.factory.spec.apps = { 'my-app': { repo: '.', path: 'apps/web' } };
-    },
-    'whole repos',
+    'no sandbox adapter boots',
   ],
   [
     'a repo off GitHub',
@@ -374,13 +367,6 @@ const REFUSED: [string, Edit, string][] = [
       d.factory.spec.apps = { 'my-app': { repo: 'https://gitlab.com/o/r' } };
     },
     'GitHub repos only',
-  ],
-  [
-    'policy readers',
-    (d) => {
-      d.policy.spec.apps = { 'my-app': { triggers: ['request'], readers: ['*'] } };
-    },
-    'read no other app',
   ],
   [
     'areas[].ship',
@@ -514,24 +500,65 @@ describe('v1.x TRG: schedule and alert validate (and switch nothing on: inv-X-1,
   });
 });
 
-describe('v1.x MAP stays refused until its wiring (wave 1 fix; security review 1, correctness review 1)', () => {
-  it('two apps of one monorepo with roots, an environment and readers: nothing reaches the configuration', () => {
+describe('v1.x MAP wired (wave 2): roots and readers are enforced; environment stays refused', () => {
+  const monorepo = (env?: string, readers: string[] = ['*']) =>
+    v01Files((d) => {
+      d.factory.spec.apps = {
+        'my-app': { repo: '.', path: 'apps/web' },
+        admin: { repo: '.', path: 'apps/admin', ...(env ? { environment: env } : {}) },
+      };
+      d.policy.spec.apps = {
+        'my-app': { triggers: ['request'], readers },
+        admin: { triggers: ['request'] },
+      };
+    });
+
+  it('two apps of one monorepo with roots and readers reach the configuration', () => {
+    const report = run(monorepo());
+    expect(report.problems).toEqual([]);
+    expect(report.config?.apps['my-app']?.path).toBe('apps/web');
+    expect(report.config?.apps.admin?.path).toBe('apps/admin');
+    expect(report.config?.policy.apps['my-app']?.readers).toEqual(['*']);
+    expect(report.config?.policy.apps.admin).not.toHaveProperty('readers');
+  });
+
+  it('an environment is still refused (no adapter boots a devcontainer), and nothing applies', () => {
+    const report = run(monorepo('.devcontainer/devcontainer.json'));
+    expect(report.problems.map((p) => p.rule)).toContain('unsupported-in-v0.1');
+    expect(report.config).toBeNull();
+  });
+
+  it.each([
+    ['"*" with other names', ['*', 'admin']],
+    ['an app reading itself', ['my-app']],
+    ['an unknown reader', ['nobody']],
+  ])('readers: %s is refused', (_name, readers) => {
+    const report = run(monorepo(undefined, readers));
+    expect(report.problems.length).toBeGreaterThan(0);
+    expect(report.config).toBeNull();
+  });
+
+  it.each([['../web'], ['.github/web'], ['.factory']])('a root %s outside a plain app folder is refused', (path) => {
     const report = run(
       v01Files((d) => {
-        d.factory.spec.apps = {
-          'my-app': { repo: '.', path: 'apps/web' },
-          admin: { repo: '.', path: 'apps/admin', environment: '.devcontainer/devcontainer.json' },
-        };
-        d.policy.spec.apps = {
-          'my-app': { triggers: ['request'], readers: ['*'] },
-          admin: { triggers: ['request'] },
-        };
+        d.factory.spec.apps = { 'my-app': { repo: '.', path } };
       }),
     );
-    const rules = report.problems.map((p) => p.rule);
-    expect(rules).toContain('unsupported-in-v0.1');
-    // The repo alone is the duplicate-root key again: one repo, two apps is refused.
-    expect(rules).toContain('guardrail.app-repo-duplicate');
+    // The schema's path pattern or MAP's row refuses it; either way nothing applies.
+    expect(report.problems.map((p) => p.rule).some((r) => r === 'unsupported-in-v0.1' || r === 'schema.pattern')).toBe(
+      true,
+    );
+    expect(report.config).toBeNull();
+  });
+
+  it('the same repo and root twice is a duplicate (a trailing / does not hide it)', () => {
+    const report = run(
+      v01Files((d) => {
+        d.factory.spec.apps = { 'my-app': { repo: '.', path: 'apps/web' }, admin: { repo: '.', path: 'apps/web/' } };
+        d.policy.spec.apps = { 'my-app': { triggers: ['request'] }, admin: { triggers: ['request'] } };
+      }),
+    );
+    expect(report.problems.map((p) => p.rule)).toContain('guardrail.app-repo-duplicate');
     expect(report.config).toBeNull();
   });
 

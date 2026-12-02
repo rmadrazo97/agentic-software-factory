@@ -34,13 +34,22 @@ import {
 } from '@asf/api';
 import { type Forge, git } from '@asf/seams';
 import { withPackAgentTools } from '@asf/spec';
-import { type AppliedConfig, PackRefused, type ServiceContext, type ServiceLogger } from './context.js';
+import {
+  type AppliedConfig,
+  PackRefused,
+  type PackSource,
+  type ServiceContext,
+  type ServiceLogger,
+} from './context.js';
 import { unregisteredCredentialProblems } from './credentials/index.js';
+import { mapConfigProblems } from './mounts.js';
 import { packsAllowOf } from './packs/allow.js';
 
 /** The pack source apply uses: `LockedPackSource.load` with the `packs.allow` of the version being applied. */
 export interface ApplyPackSource {
   load(l: LockedPack, allow?: readonly string[]): Promise<CorePack>;
+  /** v1.x NPR (wave 3 wiring): the pinned new-product pack; absent, a version that pins it is refused. */
+  loadNewProduct?: PackSource['loadNewProduct'];
 }
 
 /** The spec loads apply needs for a listed `core:<policy>` (V3-2: `validateFactory`, `loadWithPack`). */
@@ -236,6 +245,49 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     if (unregistered.length > 0) return { ok: false, problems: unregistered };
     const mapProblems = deps.spec.checkModelMap(storedModelMap, loaded.config.models.tiers);
     if (mapProblems.length > 0) return { ok: false, problems: mapProblems };
+    // v1.x MAP (inv-X-4): app roots or readers that are on and wrong refuse the version, naming MAP
+    // (validate refuses most of this first; this holds whatever produced the configuration).
+    const multiApp = mapConfigProblems(loaded.config).map(
+      (line): SpecProblem => ({
+        file: '.factory/factory.yaml',
+        line: null,
+        rule: 'MAP.config',
+        layer: 'guardrails',
+        message: line,
+        fix: 'Give each app its own root in its repo, and list only other apps in readers.',
+      }),
+    );
+    if (multiApp.length > 0) return { ok: false, problems: multiApp };
+    // v1.x NPR (inv-X-4): a pinned new-product pack loads now (allow, commit, tree hash, its text), or
+    // the version is refused naming the pack; the last valid version stays. With no pack source at
+    // all (a read-only CLI apply), no pack loads, the core pack's included, as before.
+    const np = loaded.config.addOnPacks?.['new-product'];
+    if (np && deps.packSource) {
+      let check: PackRefusal | 'unavailable' | null = null;
+      if (!deps.packSource.loadNewProduct) check = 'unavailable';
+      else {
+        try {
+          await deps.packSource.loadNewProduct(np, packsAllowOf(loaded.config));
+        } catch (err) {
+          check = err instanceof PackRefused ? err.check : 'unavailable';
+        }
+      }
+      if (check !== null) {
+        return {
+          ok: false,
+          problems: [
+            {
+              file: FACTORY_LOCK_FILE,
+              line: null,
+              rule: `pack.new-product-${check}`,
+              layer: 'resolve',
+              message: `the pinned new-product pack did not load (${check})`,
+              fix: 'Check the new-product pin (source, commit, content hash), or remove it from factory.yaml and the lock.',
+            },
+          ],
+        };
+      }
+    }
     return loaded;
   }
 

@@ -16,6 +16,7 @@ import type { Forge } from '@asf/seams';
 import { PackRefused, type PackSource } from '../context.js';
 import { packAllowed, packRepo } from './allow.js';
 import { DiskPackCache } from './cache.js';
+import type { NewProductContents } from './new-product.js';
 import { DEFAULT_PACK_TREE_LIMITS, OBJECT_ID, type PackTree, type PackTreeLimits, readPackTree } from './tree.js';
 
 const CONTENT_HASH = /^sha256:[0-9a-f]{64}$/;
@@ -37,6 +38,14 @@ export interface PackSourceOptions {
    * add-on never loads (`loadSecurity` refuses `invalid`).
    */
   loadAddOn?: (i: { files: ReadonlyMap<string, Buffer>; lock: LockedPack<'security'> }) => AddOnPackContents;
+  /**
+   * v1.x NPR (wave 3 wiring): the `new-product` pack's reader (`loadAddOnPack` for the skill, then
+   * `newProductSkillFiles`). Absent: `loadNewProduct` refuses `invalid`.
+   */
+  loadNewProductPack?: (i: {
+    files: ReadonlyMap<string, Buffer>;
+    lock: LockedPack<'new-product'>;
+  }) => NewProductContents;
   /**
    * `packs.allow` of the configuration the lock was read with (`EffectivePolicy.packsAllow`), when
    * `load` is not given one. Absent or undefined: the built-in default `[OFFICIAL_PACK_PREFIX]`.
@@ -114,6 +123,34 @@ export class LockedPackSource implements PackSource {
 
   loadedSecurity(l: LockedPack<'security'>): AddOnPackContents | null {
     return this.addOns.get(`${l.git}\n${l.commit}\n${l.contentHash}`) ?? null;
+  }
+
+  private readonly newProducts = new Map<string, NewProductContents>();
+
+  /** v1.x NPR (wave 3 wiring): the pinned new-product pack, checked as the core pack is. */
+  async loadNewProduct(l: LockedPack<'new-product'>, allow?: readonly string[]): Promise<NewProductContents> {
+    const prefixes = allow ?? this.o.packsAllow?.() ?? [OFFICIAL_PACK_PREFIX];
+    if (!packAllowed(l.git, prefixes)) throw new PackRefused('not-allowed');
+    if (!OBJECT_ID.test(l.commit)) throw new PackRefused('fetch');
+    if (!CONTENT_HASH.test(l.contentHash)) throw new PackRefused('hash');
+    const key = `${l.git}\n${l.commit}\n${l.contentHash}`;
+    const hit = this.newProducts.get(key);
+    if (hit) return hit;
+    const tree = await this.fetchTree(l as unknown as LockedPack);
+    if (!this.o.loadNewProductPack) throw new PackRefused('invalid');
+    let pack: NewProductContents;
+    try {
+      pack = this.o.loadNewProductPack({ files: tree.files, lock: l });
+    } catch {
+      throw new PackRefused('invalid');
+    }
+    this.newProducts.set(key, pack);
+    while (this.newProducts.size > this.memoryEntries) {
+      const oldest = this.newProducts.keys().next().value;
+      if (oldest === undefined) break;
+      this.newProducts.delete(oldest);
+    }
+    return pack;
   }
 
   private remember(key: string, pack: CorePack): void {

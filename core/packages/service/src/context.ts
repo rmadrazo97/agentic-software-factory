@@ -467,7 +467,9 @@ export class StartRefused extends Error {
       | 'isolation-floor'
       | 'egress-open-private'
       | 'limits-over-ceiling'
-      | 'proxy-refused',
+      | 'proxy-refused'
+      // v1.x MAP: a reader app's protected head could not be read, or over the reader cap.
+      | 'reader-unavailable',
     readonly rules: string[],
   ) {
     super(`start refused: ${check}`);
@@ -543,6 +545,12 @@ export interface Publisher {
     commit: string;
     deny: readonly string[];
     overlayProtected?: readonly string[];
+    /**
+     * v1.x MAP: the run's apps. With app roots in the config, the checkout leaves out the roots
+     * of other apps that do not grant them the read (MAP-1); publish uses the same view. Absent
+     * or MAP off: every path (as before).
+     */
+    apps?: readonly string[];
   }): Promise<Readable>;
   publishStep(runId: string, stepId: string, worktree: Readable, extras?: PublishExtras): Promise<PublishResult>;
 }
@@ -854,6 +862,20 @@ export interface PackSource {
   loadSecurity?(l: LockedPack<'security'>, allow?: readonly string[]): Promise<AddOnPackContents>;
   /** The `security` pack `loadSecurity` last loaded for exactly this lock entry, or null (sync). */
   loadedSecurity?(l: LockedPack<'security'>): AddOnPackContents | null;
+  /**
+   * v1.x NPR (wave 3 wiring): the pinned `new-product` pack by the same checks (allow, commit, tree
+   * hash), its skill read by `loadAddOnPack` and its skill's Markdown files (`packs/new-product.ts`).
+   * Absent: the pack cannot load (a pinned version is refused at apply).
+   */
+  loadNewProduct?(l: LockedPack<'new-product'>, allow?: readonly string[]): Promise<NewProductContents>;
+}
+
+/** v1.x NPR (wave 3 wiring): the pinned new-product pack as a `spec` step reads it (`packs/new-product.ts`). */
+export interface NewProductContents {
+  /** The skill, as `loadAddOnPack` reads it (text only). */
+  readonly pack: AddOnPackContents;
+  /** The skill folder's Markdown files but `SKILL.md`, by path inside the folder. */
+  readonly files: Readonly<Record<string, string>>;
 }
 
 /**

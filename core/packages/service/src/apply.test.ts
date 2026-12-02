@@ -226,6 +226,40 @@ describe('createAppliedConfig', () => {
   });
 });
 
+describe('v1.x MAP (inv-X-4): app roots and readers on and wrong refuse the version, naming MAP', () => {
+  it('valid roots apply; nine reader repos for one app (over the mount cap) refuse, MAP named', async () => {
+    const applied = make();
+    await applied.refresh();
+    const roots = (extra: string, policyExtra: string) => ({
+      '.factory/factory.yaml': (GOOD_FILES['.factory/factory.yaml'] ?? '').replace(
+        '    my-app: { repo: . }',
+        `    my-app: { repo: ., path: apps/web }\n    admin: { repo: ., path: apps/admin }${extra}`,
+      ),
+      '.factory/policies/local.yaml': (GOOD_FILES['.factory/policies/local.yaml'] ?? '').replace(
+        'apps: { my-app: { triggers: [request] } }',
+        `apps: { my-app: { triggers: [request] }, admin: { triggers: [request] }${policyExtra} }`,
+      ),
+    });
+    const ok = await push(roots('', ''));
+    expect(await applied.refresh()).toMatchObject({ applied: true, commit: ok });
+    expect(applied.current()?.apps.admin?.path).toBe('apps/admin');
+
+    const libs = Array.from({ length: 9 }, (_, n) => `lib${n}`);
+    await push(
+      roots(
+        libs.map((l) => `\n    ${l}: { repo: https://github.com/owner/${l} }`).join(''),
+        libs.map((l) => `, ${l}: { triggers: [request], readers: [my-app] }`).join(''),
+      ),
+    );
+    const r = await applied.refresh();
+    expect(r.applied).toBe(false);
+    expect(r.problems).toEqual([
+      expect.objectContaining({ rule: 'MAP.config', message: 'MAP: readers-over-cap (app my-app)' }),
+    ]);
+    expect(applied.current()?.commit).toBe(ok);
+  });
+});
+
 describe('v0.3: the locked pack (invariants 24, 25)', () => {
   const LOCK = {
     alias: 'core' as const,

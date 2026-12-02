@@ -10,9 +10,10 @@ export const CORE_PACK_ALIAS = 'core';
  * The add-on packs the service loads today (v1.x wave 1 fix, correctness review 5). `ADD_ON_PACKS`
  * (api) is the static list the lock format admits; a pin of an alias outside this list would
  * validate and then load nothing, so `factory.yaml` and the resolve layer refuse it until its
- * module's wiring loads it (`new-product`: NPR, wave 3).
+ * module's wiring loads it. v1.x NPR (wave 3 wiring): `new-product` loads (apply checks its pin as
+ * the core pack's; its skill joins the `spec` step's kit while pinned).
  */
-export const LOADED_ADD_ON_PACKS: readonly string[] = ['security'];
+export const LOADED_ADD_ON_PACKS: readonly string[] = ['security', 'new-product'];
 
 export const BUILT_IN_CORE_PACK = {
   // v0.8 (3.6): `sre`, the maintenance lane's card (optional in a pack: `CorePack.agents.sre`).
