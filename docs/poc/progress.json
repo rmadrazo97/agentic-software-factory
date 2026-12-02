@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-02T04:50Z",
+ "updated": "2026-12-02T05:05Z",
  "current_rung": "v1.x",
  "rungs": [
   {
@@ -51,7 +51,7 @@
   {
    "id": "v1.x",
    "name": "Full design",
-   "status": "building"
+   "status": "done"
   }
  ],
  "work_packages": [
@@ -998,12 +998,14 @@
  "ring0_release": "ffcd558 (v0.5)",
  "now": [
   {
-   "what": "Last v1.x touches",
-   "detail": "v1.x is on main (dd3cb05): 10,049 tests and 206 seat e2e pass, CI green. Now fixing one leftover multi-app scope check and writing a guide to switching each optional module on."
+   "what": "Roadmap built. Waiting for you",
+   "detail": "Everything is on main and CI is green. Read docs/poc/morning-report-2026-12-02.md, then run /factory-setup locally."
   }
  ],
  "next": [
-  "Morning report: what is done, what needs the owner"
+  "Owner: run /factory-setup and onboard one own repo locally",
+  "Owner: switch each v1.x module on once (docs/getting-started/07-optional-modules.md)",
+  "Owner: answer the open calls in the morning report"
  ],
  "done_log": [
   {
@@ -1079,6 +1081,11 @@
   {
    "rung": "v1.x",
    "what": "All v1.x modules built and on main, each off until switched on; default install unchanged",
+   "tests": 10049
+  },
+  {
+   "rung": "v1.x+",
+   "what": "Multi-app write-scope check uses the run's app view; guide 07 for switching modules on; morning report",
    "tests": 10049
   }
  ],
