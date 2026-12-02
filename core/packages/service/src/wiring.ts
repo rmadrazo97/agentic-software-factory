@@ -89,6 +89,7 @@ import * as intakeFolder from './intake/index.js';
 import { privateTracker } from './items/index.js';
 import { isLocalMode, localEgress, localModeRefusal, localModeStartProblems } from './local-mode.js';
 import type { ServiceParts, ServicePartsFactory } from './loop.js';
+import { contextReviewScopeOf, denyForAllRepos } from './mounts.js';
 import * as observeFolder from './observe/index.js';
 import * as onboardFolder from './onboard/index.js';
 import * as programFolder from './program/index.js';
@@ -1364,7 +1365,11 @@ export async function askServingFor(
       return {
         controlRepo: ctx.config.controlRepo,
         apps: Object.fromEntries(Object.entries(c.apps).map(([name, a]) => [name, { repo: a.repo }])),
-        deny: c.policy.deny,
+        // v1.x MAP (fix round `fix-map-cur`, correctness review w23 finding 3): an app root's
+        // `context/` is mounted (the repo's context-review scope), and deny is read under every
+        // app root as well. MAP off: the static scope and the list as written (unchanged).
+        deny: denyForAllRepos(c),
+        contextScope: (repo: { owner: string; name: string }) => contextReviewScopeOf(c, repo),
       };
     },
     forge: ctx.forge,

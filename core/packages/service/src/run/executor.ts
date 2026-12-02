@@ -1157,13 +1157,18 @@ export class Executor implements StepExecutor {
     extraDeny: readonly string[] = [],
     /** v1.x MAP: the run's apps (the checkout's app view); empty: every path. */
     apps: readonly string[] = [],
+    /** v1.x fix round (correctness w23 finding 6): false for a reader mount (no publish follows). */
+    remember = true,
   ): Promise<TarEntry[]> {
+    // v1.x MAP (fix round, security w23 finding 1): the publisher reads this list under the repo's
+    // app roots as well (`mounts.denyFor`), the same reading publish and the reader mounts use.
     const tar = await this.ctx().publisher.checkout({
       repo: c.repo,
       commit: c.commit,
       deny: [...new Set([...config.policy.deny, ...extraDeny])],
       ...(c.overlayProtected && c.overlayProtected.length > 0 ? { overlayProtected: c.overlayProtected } : {}),
       ...(apps.length > 0 ? { apps } : {}),
+      ...(remember ? {} : { remember: false }),
     });
     return readTar(tar);
   }
@@ -1186,7 +1191,8 @@ export class Executor implements StepExecutor {
       let all: TarEntry[];
       try {
         const head = await this.ctx().forge.defaultBranch(mount.repo);
-        all = await this.checkoutEntries({ repo: mount.repo, commit: head.sha }, config);
+        // Never remembered: the reader's repo may be another run's own (its saved view stays).
+        all = await this.checkoutEntries({ repo: mount.repo, commit: head.sha }, config, [], [], false);
       } catch {
         throw new StartRefused('reader-unavailable', ['head-unreadable']);
       }

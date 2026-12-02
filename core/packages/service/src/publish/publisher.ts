@@ -27,7 +27,7 @@ import type {
   ServiceLogger,
 } from '../context.js';
 import { type LockedVersion, managerOfLockfile } from '../egress/pm-config.js';
-import { appExclusion, outsideAppPaths } from '../mounts.js';
+import { appExclusion, denyFor, outsideAppPaths } from '../mounts.js';
 import { scanContent } from '../onboard/secrets.js';
 import { maliciousRunGuard } from '../watch/watch.js';
 import { checkoutTar } from './checkout.js';
@@ -230,19 +230,26 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
 
   return {
     async checkout(i) {
+      // v1.x MAP (fix round, security review w23 finding 1): with app roots, deny is read as
+      // written and under every app root of the repo (the docs' app-relative reading); off: as is.
+      const deny = denyFor(deps.factory.current(), i.repo, i.deny);
       if (i.overlayProtected && i.overlayProtected.length > 0) {
         // v0.2 §3.3: a session review's checkout (no publish follows it). The protected head is
         // read before the mirror fetch, so the fetch brings that commit in.
         const protectedHead = await deps.forge.defaultBranch(i.repo);
         const { gitDir } = await deps.forge.mirror(i.repo);
         const view = appExclusion(deps.factory.current(), i.repo, i.apps ?? []);
-        return checkoutTar(gitDir, i.commit, i.deny, { commit: protectedHead.sha, globs: i.overlayProtected }, view);
+        return checkoutTar(gitDir, i.commit, deny, { commit: protectedHead.sha, globs: i.overlayProtected }, view);
       }
       const { gitDir } = await deps.forge.mirror(i.repo);
       const view = appExclusion(deps.factory.current(), i.repo, i.apps ?? []);
-      const tar = await checkoutTar(gitDir, i.commit, i.deny, undefined, view);
+      const tar = await checkoutTar(gitDir, i.commit, deny, undefined, view);
+      // v1.x MAP (fix round, correctness review w23 finding 6): a read no publish follows (a
+      // reader mount, a write-scope or evidence read) leaves the saved deny list and view of
+      // `repo@commit` alone: only the checkout a worktree comes from is remembered.
+      if (i.remember === false) return tar;
       denyUsed.delete(denyKey(i.repo, i.commit));
-      denyUsed.set(denyKey(i.repo, i.commit), [...i.deny]);
+      denyUsed.set(denyKey(i.repo, i.commit), deny);
       while (denyUsed.size > DENY_MEMORY) denyUsed.delete(denyUsed.keys().next().value as string);
       viewUsed.delete(denyKey(i.repo, i.commit));
       if (view) viewUsed.set(denyKey(i.repo, i.commit), view);
@@ -263,7 +270,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
       if (!isFactoryBranch(run.branch)) throw new PublishError('bad-branch');
       const ids = { runId, stepId, workItemId: run.workItemId };
       const parentCommit = run.headSha ?? run.appCommit;
-      const deny = [...new Set([...config.policy.deny, ...(denyUsed.get(denyKey(repo, parentCommit)) ?? [])])];
+      const deny = [...new Set([...denyFor(config, repo), ...(denyUsed.get(denyKey(repo, parentCommit)) ?? [])])];
 
       // §7 step 2: the tar is data, read before anything else touches it.
       const tar = await readWorktreeTar(worktree, limits);

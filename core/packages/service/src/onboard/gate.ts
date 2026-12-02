@@ -5,6 +5,7 @@
 // §5). Reads only; writes nothing.
 import type { EffectiveConfig, HistoryAggregates, Repo, Run, StoreQueries } from '@asf/api';
 import type { Forge } from '@asf/seams';
+import { denyFor } from '../mounts.js';
 import { readHistory } from './history.js';
 import { ackState, scanHistory } from './history-secrets.js';
 
@@ -22,7 +23,7 @@ export type StepFacts =
 /** The history gate and the aggregates for `run`'s `onboard` step, at its start commit. */
 export async function onboardStepFacts(
   deps: StepFactsDeps,
-  i: { run: Pick<Run, 'workItemId' | 'appCommit'>; repo: Repo; config: Pick<EffectiveConfig, 'policy'> },
+  i: { run: Pick<Run, 'workItemId' | 'appCommit'>; repo: Repo; config: Pick<EffectiveConfig, 'policy' | 'apps'> },
 ): Promise<StepFacts> {
   try {
     const { gitDir } = await deps.forge.mirror(i.repo);
@@ -37,7 +38,8 @@ export async function onboardStepFacts(
       head: i.run.appCommit,
       now: deps.now(),
       mode: policy.history ?? 'none',
-      deny: policy.deny,
+      // v1.x MAP (fix round): deny as the checkout reads it, under the repo's app roots too.
+      deny: denyFor(i.config, i.repo),
     });
     return { ok: true, history, gate };
   } catch {

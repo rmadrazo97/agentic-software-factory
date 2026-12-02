@@ -31,6 +31,7 @@ import {
   STEP_DIRS,
 } from '@asf/seams';
 import type { AppliedConfig, Publisher, ServiceLogger } from '../context.js';
+import { denyFor } from '../mounts.js';
 
 export interface EvidenceDeps {
   store: Pick<
@@ -211,9 +212,10 @@ export class EvidenceChecker {
     const d = this.deps();
     if (e.kind === 'quote') {
       // The path guard runs before the read: a denied path is never fetched.
-      const plan = planQuoteCheck(e, config.policy.deny);
-      if ('result' in plan) return plan;
+      // v1.x MAP (fix round): deny as the checkout reads it, under the repo's app roots too.
       const repo = appRepo(config, p.app);
+      const plan = planQuoteCheck(e, repo ? denyFor(config, repo) : config.policy.deny);
+      if ('result' in plan) return plan;
       if (!repo) return { result: 'unverified' };
       const read = await d.forge.readProtected(repo, [plan.read]);
       const file = read.files.get(plan.read) ?? null;
@@ -256,7 +258,7 @@ export class EvidenceChecker {
     if (!repo) return { result: 'unverified' };
     const raiserAtStart = await this.raiserKilled(p.raisedRunId);
     const head = await d.forge.defaultBranch(repo);
-    const tar = await d.publisher.checkout({ repo, commit: head.sha, deny: config.policy.deny });
+    const tar = await d.publisher.checkout({ repo, commit: head.sha, deny: config.policy.deny, remember: false });
     // 3.2: the sandbox is named by the raiser's run and a new ID, with no step row; no route:
     // nothing a run step gets is given to the script. v0.6: its proxy allows nothing, and starts
     // first (a refusal throws: the try is cut short).

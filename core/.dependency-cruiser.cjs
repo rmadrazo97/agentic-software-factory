@@ -55,11 +55,13 @@ const V1X_MODULES = [
     importers: [WIRING, '^packages/service/src/context/'],
     by: 'wiring-and-service-context',
   },
+  // Fix round (security review w23 finding 6): spec reads MAP's rules from api; the service's
+  // `mounts.ts` reaches the package by a dynamic `import()` only (rule `multi-app-dynamic-only`).
   {
     pkg: 'multi-app',
     imports: ['api'],
-    importers: ['^packages/spec/', '^packages/service/src/(mounts|items/cross-app)\\.ts$'],
-    by: 'spec-and-service-mounts',
+    importers: ['^packages/service/src/mounts\\.ts$'],
+    by: 'service-mounts',
   },
   {
     pkg: 'chat-team',
@@ -95,6 +97,14 @@ module.exports = {
       severity: 'error',
       from: {},
       to: { path: '@anthropic-ai/(claude-agent-sdk|claude-code)(/|$)' },
+    },
+    {
+      name: 'multi-app-dynamic-only',
+      comment:
+        'v1.x inv-X-2 (fix round): service/src/mounts.ts loads @asf/multi-app by dynamic import() (and types) only, so a default start never loads it.',
+      severity: 'error',
+      from: { path: '^packages/service/src/mounts\\.ts$' },
+      to: { path: '^packages/multi-app/', dependencyTypesNot: ['dynamic-import', 'type-only', 'type-import'] },
     },
     {
       name: 'adapters-import-only-seams',

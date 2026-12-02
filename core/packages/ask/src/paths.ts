@@ -5,13 +5,17 @@ import {
   forbiddenClass,
   hasHiddenPathCodePoint,
   matchAny,
+  matchGlobWhole,
   pathSegments,
   takeoverFoldedPaths,
 } from '@asf/api';
 
 /** The instruction file every agent reads; at any depth (root, app, area). Case-sensitive. */
 export const CONTEXT_FILE = 'AGENTS.md';
-/** The context folder, at the repo root only (design "Shared context"). */
+/**
+ * The context folder, at the repo root (design "Shared context"), and with MAP's app roots at each
+ * app root too: the repo's context-review scope (`scope` below, service `contextReviewScopeOf`).
+ */
 export const CONTEXT_DIR = 'context';
 /** (ours) Context is Markdown (design summary): `context/**` files must end in `.md`. */
 export const CONTEXT_EXT = '.md';
@@ -36,15 +40,22 @@ export type MountRefusal =
 /**
  * The allowlist and the guards, in order. `deny` is the effective `dataBoundaries.deny`. A case
  * or Unicode variant of a denied or forbidden path is refused too (`Secrets/…`, `.GitHub/…`), as
- * the raise quote guard does: the guard fails closed (ours).
+ * the raise quote guard does: the guard fails closed (ours). `scope` (v1.x MAP, fix round): the
+ * repo's context-review globs; a path one of them names whole is context too (an app root's
+ * `context/**\/*.md`). Every refusal below still applies to it.
  */
-export function mountRefusal(path: string, deny: readonly string[]): MountRefusal | null {
+export function mountRefusal(
+  path: string,
+  deny: readonly string[],
+  scope: readonly string[] = [],
+): MountRefusal | null {
   const segs = pathSegments(path);
   if (!segs) return 'unsafe-path';
   if (hasHiddenPathCodePoint(path)) return 'hidden-code-point';
   const last = segs[segs.length - 1] as string;
   const isAgents = last === CONTEXT_FILE;
-  const isContextDir = segs.length >= 2 && segs[0] === CONTEXT_DIR;
+  const inScope = scope.some((g) => matchGlobWhole(g, path));
+  const isContextDir = (segs.length >= 2 && segs[0] === CONTEXT_DIR) || (inScope && !isAgents);
   if (!isAgents && !isContextDir) return 'not-context';
   if (isContextDir && !isAgents && !last.endsWith(CONTEXT_EXT)) return 'not-markdown';
   const dirs = segs.slice(0, -1);
@@ -68,6 +79,6 @@ export function mountRefusal(path: string, deny: readonly string[]): MountRefusa
   return null;
 }
 
-export function isMountable(path: string, deny: readonly string[]): boolean {
-  return mountRefusal(path, deny) === null;
+export function isMountable(path: string, deny: readonly string[], scope: readonly string[] = []): boolean {
+  return mountRefusal(path, deny, scope) === null;
 }

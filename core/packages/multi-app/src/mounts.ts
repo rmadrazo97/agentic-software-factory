@@ -6,11 +6,12 @@
 //   that repo that do not list a run app in `readers`. Files under no app root (a monorepo's root
 //   manifest, its lockfile) are read by every app of the repo. A path two apps claim is nobody's.
 // - Each readable app in another repo is a read-only folder `readers/<app>/` holding that app's
-//   root at its protected head, less `dataBoundaries.deny`, harness configs and nested `.git`,
+//   root at its protected head, less `dataBoundaries.deny` (as written and under each app root of
+//   that repo: `denyInRepo`), harness configs and nested `.git`,
 //   and less the subtrees of deeper apps there (each has its own mount if it grants the read).
 // - No `path` and no `readers` anywhere (every install before MAP): the own checkout keeps every
 //   path and there is no reader mount (inv-X-1).
-import { FORBIDDEN_PATHS, matchAny, NEVER_AUTO_MERGE_PATHS, type Repo } from '@asf/api';
+import { FORBIDDEN_PATHS, matchAny, NEVER_AUTO_MERGE_PATHS, type Repo, rootedDeny } from '@asf/api';
 import { appRelative, appsInRepo, ownership, repoKey } from './apps.js';
 import {
   type MapConfig,
@@ -80,15 +81,28 @@ export function planMounts(config: Pick<MapConfig, 'apps' | 'policy'>, runApps: 
 }
 
 /**
+ * `dataBoundaries.deny` as a checkout of `repo` reads it once apps have roots: each entry as
+ * written (repo-relative, as v0.1) and under every app root of the repo (the docs' "relative to
+ * the app root"). Both readings deny, so adding `path` never un-denies a path (security review
+ * w23 finding 1).
+ */
+export function denyInRepo(config: Pick<MapConfig, 'apps' | 'policy'>, repo: Repo): string[] {
+  return rootedDeny(
+    config.policy.deny,
+    appsInRepo(config, repo).map((a) => a.root),
+  );
+}
+
+/**
  * Whether a repo path of the run's own repo is in its checkout. `deny` is `dataBoundaries.deny`
- * (repo-relative, as v0.1). An unsafe or ambiguous path is left out.
+ * read by `denyInRepo`. An unsafe or ambiguous path is left out.
  */
 export function ownCheckoutIncludes(
   config: Pick<MapConfig, 'apps' | 'policy'>,
   plan: Extract<MountPlan, { ok: true }>,
   path: string,
 ): boolean {
-  if (matchAny(config.policy.deny, path)) return false;
+  if (matchAny(denyInRepo(config, plan.repo), path)) return false;
   const o = ownership(path, appsInRepo(config, plan.repo));
   if (o.kind === 'none') return true;
   if (o.kind !== 'app') return false;
@@ -119,7 +133,7 @@ export function readerEntryPath(
   mount: ReaderMount,
   path: string,
 ): string | null {
-  if (matchAny(config.policy.deny, path)) return null;
+  if (matchAny(denyInRepo(config, mount.repo), path)) return null;
   const rel = appRelative(path, mount.root);
   if (rel === null) return null;
   if (matchAny(READER_DROP, path) || matchAny(READER_DROP, rel)) return null;

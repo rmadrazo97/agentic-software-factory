@@ -59,8 +59,17 @@ export function askRefusal(rule: AskRefusal): ApiError {
 export interface AskDeps {
   /** Read on every call, so a config apply that removes the agent turns `ask` off at once. */
   askSwitch: () => AskSwitch;
-  /** The applied config: the control repo, the apps and `dataBoundaries.deny`. */
-  config: () => { controlRepo: Repo; apps: Record<string, { repo: Repo }>; deny: readonly string[] };
+  /**
+   * The applied config: the control repo, the apps and `dataBoundaries.deny`. v1.x MAP (fix
+   * round): `contextScope`, a repo's context-review globs (its app roots' `context/`), so an
+   * app root's context is mounted too; absent: the repo root's `context/` only.
+   */
+  config: () => {
+    controlRepo: Repo;
+    apps: Record<string, { repo: Repo }>;
+    deny: readonly string[];
+    contextScope?: (repo: Repo) => readonly string[];
+  };
   forge: MountForge;
   store: AskLogStore;
   runner: AnswerRunner;
@@ -112,6 +121,7 @@ export function createAsk(deps: AskDeps): AskModule {
           sources: mountSources({ controlRepo: cfg.controlRepo, apps: cfg.apps }),
           asker: member.forge,
           deny: cfg.deny,
+          ...(cfg.contextScope ? { scopeOf: cfg.contextScope } : {}),
         });
       } catch (e) {
         if (e instanceof MountError) refuse(e.rule);

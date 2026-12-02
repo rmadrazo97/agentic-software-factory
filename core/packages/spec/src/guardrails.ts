@@ -19,8 +19,7 @@
 // tool (plan-v0.5 §13 call 8). The raise caps need no guardrail: they bound no other setting, and
 // a pack policy can only lower them (combine/table.ts).
 
-import type { PolicySpec, SpecProblem } from '@asf/api';
-import { appRootKey, readersWidening } from '@asf/multi-app';
+import { appRootKey, type PolicySpec, policyPathUnderRoot, readersWidening, type SpecProblem } from '@asf/api';
 import type { CombinedPolicy } from './combine.js';
 import { policiesInForce, toCombined, treePolicy } from './combine.js';
 import type { Factory, Sandbox } from './generated/factory.js';
@@ -221,6 +220,34 @@ function appProblems(f: ManifestFile, factory: Factory, inForce: readonly Manife
         if (r !== '*') unknown(p, ['spec', 'apps', app, 'readers', j], r);
       });
     }
+    // v1.x MAP (fix round, security review w23 finding 1): area and auto-merge paths are read
+    // relative to the app root once an app has one. A path that starts with that root was
+    // written repo-relative: it would silently stop matching (`apps/web/apps/web/...`).
+    const rootOf = (app: string) => String(apps[app]?.path ?? '');
+    const rooted = (path: string, only: readonly string[] | undefined) =>
+      (only ?? Object.keys(apps)).find((a) => Object.hasOwn(apps, a) && policyPathUnderRoot(path, apps[a]?.path));
+    const underRoot = (at: (string | number)[], path: string, app: string) =>
+      out.push(
+        problem(
+          'guardrails',
+          'guardrail.policy-path-app-root',
+          p.path,
+          p.parsed.locate(at),
+          `path ${quote(path)} starts with app ${quote(app)}'s root ${quote(rootOf(app))}; policy paths are relative to the app root`,
+          `Write it relative to the app root (drop the leading ${quote(rootOf(app))}).`,
+        ),
+      );
+    (spec.areas ?? []).forEach((area, i) => {
+      (area.paths ?? []).forEach((path, j) => {
+        const app = rooted(path, area.apps);
+        if (app !== undefined) underRoot(['spec', 'areas', i, 'paths', j], path, app);
+      });
+    });
+    const auto = spec.mergeTiers?.autoMerge;
+    (auto?.paths ?? []).forEach((path, j) => {
+      const app = rooted(path, auto?.apps);
+      if (app !== undefined) underRoot(['spec', 'mergeTiers', 'autoMerge', 'paths', j], path, app);
+    });
   }
   const seen = new Map<string, string>();
   for (const [name, app] of Object.entries(apps)) {

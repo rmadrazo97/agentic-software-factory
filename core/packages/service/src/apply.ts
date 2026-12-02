@@ -42,7 +42,7 @@ import {
   type ServiceLogger,
 } from './context.js';
 import { unregisteredCredentialProblems } from './credentials/index.js';
-import { mapConfigProblems } from './mounts.js';
+import { loadMap, mapConfigProblems, mapOn } from './mounts.js';
 import { packsAllowOf } from './packs/allow.js';
 
 /** The pack source apply uses: `LockedPackSource.load` with the `packs.allow` of the version being applied. */
@@ -247,6 +247,27 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     if (mapProblems.length > 0) return { ok: false, problems: mapProblems };
     // v1.x MAP (inv-X-4): app roots or readers that are on and wrong refuse the version, naming MAP
     // (validate refuses most of this first; this holds whatever produced the configuration).
+    // inv-X-2 (fix round): `@asf/multi-app` loads here, by a dynamic import, only for a version
+    // that sets a MAP field; a version that cannot load it is refused (fail closed).
+    if (mapOn(loaded.config)) {
+      try {
+        await loadMap();
+      } catch {
+        return {
+          ok: false,
+          problems: [
+            {
+              file: '.factory/factory.yaml',
+              line: null,
+              rule: 'MAP.config',
+              layer: 'guardrails',
+              message: 'MAP: module-unavailable',
+              fix: 'Remove apps.*.path and Policy apps.*.readers, or reinstall the factory image.',
+            },
+          ],
+        };
+      }
+    }
     const multiApp = mapConfigProblems(loaded.config).map(
       (line): SpecProblem => ({
         file: '.factory/factory.yaml',

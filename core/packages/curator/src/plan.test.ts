@@ -166,3 +166,46 @@ describe('proposals are bounded and one file each', () => {
     expect(planCuration(input(fx, { snapshot: reordered }))).toEqual(planCuration(input(fx)));
   });
 });
+
+// Fix round `fix-map-cur` (correctness review w23 findings 2 and 3).
+describe('a closed proposal is not re-opened; a run proposes inside its own scope', () => {
+  it('the ID is keyed by content: the same file and change keep it after the branch moves on', () => {
+    const fx = loadFixture('app');
+    const first = planCuration(input(fx)).selected;
+    const moved = planCuration(input(fx, { snapshot: { ...fx.snapshot, commit: 'f'.repeat(40) } })).selected;
+    expect(first?.id).toMatch(/^cur-[0-9a-f]{16}$/);
+    expect(moved?.id).toBe(first?.id);
+    // A change to the file is a new proposal.
+    const edited = {
+      ...fx.snapshot,
+      files: fx.snapshot.files.map((f) => (f.path === first?.path ? { ...f, content: `${f.content}\n` } : f)),
+    };
+    expect(planCuration(input(fx, { snapshot: edited })).selected?.id).not.toBe(first?.id);
+  });
+
+  it('a declined ID is never selected again: the next proposal is, or nothing', () => {
+    const fx = loadFixture('app');
+    const plan = planCuration(input(fx));
+    const ids = plan.proposals.map((p) => p.id);
+    const next = planCuration(input(fx, { declined: [ids[0] as string] }));
+    expect(next.selected?.id).not.toBe(ids[0]);
+    if (ids.length > 1) expect(next).toMatchObject({ decision: 'propose', selected: { id: ids[1] } });
+    expect(planCuration(input(fx, { declined: ids }))).toMatchObject({
+      decision: 'idle',
+      reason: 'declined',
+      selected: null,
+    });
+  });
+
+  it('writable narrows the proposals to the run’s own paths (MAP: its app root)', () => {
+    const fx = loadFixture('app');
+    const all = planCuration(input(fx));
+    const path = all.selected?.path as string;
+    const narrowed = planCuration(input(fx, { writable: (p) => p !== path }));
+    expect(narrowed.proposals.some((p) => p.path === path)).toBe(false);
+    expect(planCuration(input(fx, { writable: () => false }))).toMatchObject({
+      decision: 'idle',
+      reason: 'nothing-in-bounds',
+    });
+  });
+});

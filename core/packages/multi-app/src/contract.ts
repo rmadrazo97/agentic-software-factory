@@ -33,7 +33,7 @@ export type EffectivePolicyAppV1x = EffectiveConfig['policy']['apps'][string];
 export type MapConfig = EffectiveConfig;
 
 /** `readers: ["*"]`: every app's runs may read this one (onboarding §6: shared context). */
-export const READER_WILDCARD = '*';
+export { READER_WILDCARD } from '@asf/api';
 
 /**
  * The step folder gains `readers/<app>/`: one read-only folder per reader app in another repo.

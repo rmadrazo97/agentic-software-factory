@@ -36,6 +36,16 @@ const DEFINITION_FOLDERS = ['skills', 'agents', '.agents'];
 export const FIXED_CONTEXT_FILES = ['AGENTS.md', 'context/system-map.md', 'context/glossary.md'] as const;
 
 /**
+ * True for a fixed context file at the repo root or at an app root (v1.x MAP, fix round: an app
+ * root's `AGENTS.md` is that app's main instruction file, never an orphan to remove).
+ */
+export function isFixedContextFile(path: string, appRoots: readonly string[]): boolean {
+  const fixed = FIXED_CONTEXT_FILES as readonly string[];
+  if (fixed.includes(path)) return true;
+  return appRoots.some((r) => r !== '' && path.startsWith(`${r}/`) && fixed.includes(path.slice(r.length + 1)));
+}
+
+/**
  * The scope root a context path belongs to: the directory holding an `AGENTS.md`, or the
  * directory holding the `context/` folder. Null when the path is neither.
  */

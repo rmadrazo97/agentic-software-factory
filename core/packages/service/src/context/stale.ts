@@ -33,7 +33,9 @@ async function out(gitDir: string, args: string[]): Promise<string | null> {
 
 /** Commits since `path` last changed at `commit` (0 when it changed in `commit`, null when unknown). */
 export async function commitsBehindOf(gitDir: string, commit: string, path: string): Promise<number | null> {
-  const last = (await out(gitDir, ['log', '-1', '--format=%H', commit, '--', path]))?.trim();
+  // Security review w23 (info): a tracked name is a literal path, never pathspec magic
+  // (`:(glob)**` would widen the match and skew the count).
+  const last = (await out(gitDir, ['--literal-pathspecs', 'log', '-1', '--format=%H', commit, '--', path]))?.trim();
   if (!last || !/^[0-9a-f]{40,64}$/.test(last)) return null;
   const n = (await out(gitDir, ['rev-list', '--count', `${last}..${commit}`]))?.trim();
   return n !== undefined && /^\d+$/.test(n) ? Number(n) : null;
@@ -55,7 +57,7 @@ export async function readRepoContext(gitDir: string, commit: string): Promise<R
     if (!size || !/^\d+$/.test(size) || Number(size) > CURATOR_MAX_FILE_BYTES) continue;
     const content = await out(gitDir, ['cat-file', 'blob', `${commit}:${path}`]);
     if (content === null) continue;
-    const at = (await out(gitDir, ['log', '-1', '--format=%cI', commit, '--', path]))?.trim();
+    const at = (await out(gitDir, ['--literal-pathspecs', 'log', '-1', '--format=%cI', commit, '--', path]))?.trim();
     files.push({
       path,
       content,

@@ -37,60 +37,12 @@ export function readableApps(config: Pick<MapConfig, 'apps' | 'policy'>, runApps
   return { ok: true, apps };
 }
 
-function dedupe(list: readonly string[]): string[] {
-  return [...new Set(list)];
-}
-
-/**
- * The combine table's `intersect` for `readers`, aware of `"*"`: `"*"` ∩ X = X. Unset adds no
- * constraint.
- */
-export function intersectReaders(
-  a: readonly string[] | undefined,
-  b: readonly string[] | undefined,
-): string[] | undefined {
-  if (a === undefined) return b === undefined ? undefined : dedupe(b);
-  if (b === undefined) return dedupe(a);
-  if (a.includes(READER_WILDCARD)) return dedupe(b);
-  if (b.includes(READER_WILDCARD)) return dedupe(a);
-  return dedupe(a.filter((x) => b.includes(x)));
-}
-
-/**
- * The floor rule for a pack policy's `readers` against the local result: where the local
- * policies set none, the pack's entry is dropped (a pack can narrow a list, never create one).
- */
-export function combineReadersFloor(
-  local: readonly string[] | undefined,
-  pack: readonly string[] | undefined,
-): string[] | undefined {
-  return local === undefined ? undefined : intersectReaders(local, pack);
-}
-
-export interface ReadersWidening {
-  /** The app whose `readers` grants more than the local policies did. */
-  app: string;
-  /** The grant no local policy made (`"*"` included). */
-  reader: string;
-}
-
-/**
- * Every reader grant in `effective` that the local (human-merged) policies' combined `readers`
- * do not make (MAP-2). Empty on a correct combine; anything else fails the start-up check.
- */
-export function readersWidening(
-  local: Readonly<Record<string, { readers?: readonly string[] } | undefined>>,
-  effective: Readonly<Record<string, { readers?: readonly string[] }>>,
-): ReadersWidening[] {
-  const out: ReadersWidening[] = [];
-  for (const app of Object.keys(effective).sort()) {
-    const granted = effective[app]?.readers ?? [];
-    const base = Object.hasOwn(local, app) ? local[app]?.readers : undefined;
-    for (const reader of granted) {
-      const ok =
-        base !== undefined && (base.includes(READER_WILDCARD) || (reader !== READER_WILDCARD && base.includes(reader)));
-      if (!ok) out.push({ app, reader });
-    }
-  }
-  return out;
-}
+// The combine rules (`intersectReaders`, `combineReadersFloor`) and the check of record
+// (`readersWidening`) live in `@asf/api` (`map-rules.ts`), so the spec layer reads them without
+// loading this package (inv-X-2).
+export {
+  combineReadersFloor,
+  intersectReaders,
+  type ReadersWidening,
+  readersWidening,
+} from '@asf/api';

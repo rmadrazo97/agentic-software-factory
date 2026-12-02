@@ -37,6 +37,8 @@ const MAP = {
     'apps/web/src/app.ts': 'export const web = 1;\n',
     'apps/admin/src/admin.ts': 'export const ADMIN_ONLY = "never in a web run";\n',
     'apps/docs/guide.md': '# Guide\n',
+    // `dataBoundaries.deny` holds `secrets/**`: under an app root it is read app-relative too.
+    'apps/web/secrets/key.pem': 'WEB_SECRET\n',
   },
   prepare: async (forge: World['forge']) => {
     await forge.addRepo(SHARED, {
@@ -72,6 +74,8 @@ describe.skipIf(!hasDatabase)('(dm) v1.x MAP: app roots and readers', () => {
     expect(tree).toContain('apps/docs/guide.md'); // docs grants my-app the read
     expect(tree).toContain('README.md'); // under no root: read by every app of the repo
     expect(tree.filter((p) => p.startsWith('apps/admin/'))).toEqual([]);
+    // Fix round (security review w23 finding 1): `secrets/**` denies the app root's secrets too.
+    expect(tree).not.toContain('apps/web/secrets/key.pem');
 
     // The other repo's app: a read-only folder at its protected head, less deny and harness files.
     const mounts = w.sandbox.readerFiles.filter((r) => r.runId === runId);
@@ -87,6 +91,7 @@ describe.skipIf(!hasDatabase)('(dm) v1.x MAP: app roots and readers', () => {
     const tracked = (await git(['ls-tree', '-r', '--name-only', pr.headSha], { gitDir: w.forge.originDir(w.repo) }))
       .stdout;
     expect(tracked).toContain('apps/admin/src/admin.ts');
+    expect(tracked).toContain('apps/web/secrets/key.pem'); // denied: kept, never read as deleted
     await w.ci(key, 'success');
     await w.tick();
     const review = await w.item(key);

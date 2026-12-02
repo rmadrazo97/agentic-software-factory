@@ -25,6 +25,7 @@ import {
   type WorkItem,
 } from '@asf/api';
 import { inLinkedAccount } from '../account.js';
+import { isCuratorBranch } from '../context/branch.js';
 import { PackRefused, type ServiceContext } from '../context.js';
 import { sandboxStartGate } from '../gates/sandbox.js';
 import { installGate } from '../ops/rules.js';
@@ -300,7 +301,9 @@ export async function openLanePrs(
     for (const [key, repo] of repos) {
       try {
         for (const pr of await ctx.forge.listOpenPRs(repo)) {
-          if (isFactoryBranch(pr.headRef)) open.add(`${key}#${pr.number}`);
+          // v1.x CUR (fix round, correctness review w23 finding 1): a curator proposal's pull
+          // request is held to its own lane (one per repo, CUR-2), never a development slot.
+          if (isFactoryBranch(pr.headRef) && !isCuratorBranch(pr.headRef)) open.add(`${key}#${pr.number}`);
         }
       } catch {
         return null;

@@ -7,8 +7,8 @@ import { bodyLineNumbers, type ContextFile, isOverdue, lineMergedAt, type Parsed
 import {
   appRootOf,
   contextScope,
-  FIXED_CONTEXT_FILES,
   isContextPath,
+  isFixedContextFile,
   isStrictAncestor,
   isUnder,
   targetRefusal,
@@ -277,7 +277,7 @@ export function scan(
         });
       }
     }
-    const fixed = (FIXED_CONTEXT_FILES as readonly string[]).includes(file.path);
+    const fixed = isFixedContextFile(file.path, snapshot.appRoots);
     if (!fixed) {
       const scopeGone =
         scope !== '' && !snapshot.trackedPaths.some((p) => isUnder(scope, p) && !isContextPath(p, snapshot.appRoots));

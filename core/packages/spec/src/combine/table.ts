@@ -35,9 +35,9 @@ import {
   ISOLATION_ORDER as API_ISOLATION_ORDER,
   APP_REVIEWS,
   AUTO_MERGE_MODES,
+  intersectReaders,
   OFFICIAL_PACK_PREFIX,
 } from '@asf/api';
-import { intersectReaders } from '@asf/multi-app';
 
 type Ceilings = NonNullable<PolicySpec['ceilings']>;
 type Area = NonNullable<PolicySpec['areas']>[number];

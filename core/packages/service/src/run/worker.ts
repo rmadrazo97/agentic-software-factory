@@ -999,7 +999,10 @@ export class Worker {
     const ctx = this.ctx();
     let parent: TarEntry[];
     try {
-      parent = await readTar(await ctx.publisher.checkout({ repo: c.repo, commit, deny: c.config.policy.deny }));
+      parent = await readTar(
+        // v1.x fix round (correctness w23 finding 6): a read only; the run's saved view stays.
+        await ctx.publisher.checkout({ repo: c.repo, commit, deny: c.config.policy.deny, remember: false }),
+      );
     } catch {
       await failRun(ctx, run.id, 'sandbox');
       return 'ended';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contextScope, targetRefusal } from './targets.js';
+import { contextScope, isFixedContextFile, targetRefusal } from './targets.js';
 
 describe('targetRefusal: shared context files only, never instruction or settings paths', () => {
   it.each([
@@ -67,5 +67,13 @@ describe('contextScope', () => {
     expect(contextScope('context/glossary.md')).toBe('');
     expect(contextScope('apps/web/context/data/x.md')).toBe('apps/web');
     expect(contextScope('src/main.ts')).toBeNull();
+  });
+
+  it('fixed files: at the repo root, and at each app root under MAP (fix round)', () => {
+    expect(isFixedContextFile('AGENTS.md', [''])).toBe(true);
+    expect(isFixedContextFile('apps/web/AGENTS.md', [''])).toBe(false);
+    expect(isFixedContextFile('apps/web/AGENTS.md', ['apps/web'])).toBe(true);
+    expect(isFixedContextFile('apps/web/context/glossary.md', ['apps/web', 'apps/api'])).toBe(true);
+    expect(isFixedContextFile('apps/web/legacy/AGENTS.md', ['apps/web'])).toBe(false);
   });
 });
