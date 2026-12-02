@@ -1,1050 +1,1054 @@
 {
-  "updated": "2026-12-02 01:20 UTC",
-  "current_rung": "v1.x",
-  "rungs": [
-    {
-      "id": "v0.1",
-      "name": "Loop",
-      "status": "done",
-      "note": "Built and tested (1491 tests); owner manual run pending"
-    },
-    {
-      "id": "v0.2",
-      "name": "Attended",
-      "status": "done",
-      "note": "Built and tested (1901 tests); owner manual run pending"
-    },
-    {
-      "id": "v0.3",
-      "name": "Full line",
-      "status": "done",
-      "note": "Built and tested (2668 tests); owner manual run and spike S3 pending"
-    },
-    {
-      "id": "v0.4",
-      "name": "Observation",
-      "status": "done",
-      "note": "Built and tested (3431 tests incl. merged v0.5 packages); owner manual run and spike S4 pending"
-    },
-    {
-      "id": "v0.5",
-      "name": "Gates",
-      "status": "done",
-      "note": "Built and tested (4361 tests); owner manual run and spike S5 pending"
-    },
-    {
-      "id": "v0.6",
-      "name": "Sandbox and egress",
-      "status": "done",
-      "note": "Built and tested (5283 tests); needs an E2B account, Envoy and the real conformance run; ring 0 stays on v0.5 (commit ffcd558) until then"
-    },
-    {
-      "id": "v0.7",
-      "name": "Key route",
-      "status": "done"
-    },
-    {
-      "id": "v0.8",
-      "name": "Launch-ready",
-      "status": "done"
-    },
-    {
-      "id": "v1.x",
-      "name": "Full design",
-      "status": "building"
-    }
-  ],
-  "work_packages": [
-    {
-      "id": "S-0",
-      "name": "Security port (TRG/SEC) + contracts",
-      "wave": "S",
-      "status": "done"
-    },
-    {
-      "id": "S-B",
-      "name": "Security build: port TRG/SEC, fast lane, dependency watch (OSV-Scanner), alert intake, log watch",
-      "wave": "S",
-      "status": "done"
-    },
-    {
-      "id": "S-C",
-      "name": "Security wiring, e2e (ce)-(cl), review, fix",
-      "wave": "S",
-      "status": "done"
-    },
-    {
-      "id": "X-1",
-      "name": "v1.x: rebase modules onto v0.8 + security",
-      "wave": "1",
-      "status": "done",
-      "tests": 9854
-    },
-    {
-      "id": "X-R",
-      "name": "v1.x review and fixes",
-      "wave": "2",
-      "status": "in-progress"
-    }
-  ],
-  "archive": {
-    "v0.1": [
-      {
-        "id": "S0",
-        "name": "Spike S0 (owner, by hand)",
-        "wave": "S0",
-        "status": "owner"
-      },
-      {
-        "id": "0a",
-        "name": "Scaffold",
-        "wave": "0",
-        "status": "done",
-        "tests": 0
-      },
-      {
-        "id": "0b",
-        "name": "Contracts",
-        "wave": "0",
-        "status": "done",
-        "tests": 187
-      },
-      {
-        "id": "0c",
-        "name": "Schemas and migration",
-        "wave": "0",
-        "status": "done",
-        "tests": 93
-      },
-      {
-        "id": "1",
-        "name": "Store",
-        "wave": "1",
-        "status": "done",
-        "tests": 78
-      },
-      {
-        "id": "2",
-        "name": "Spec",
-        "wave": "1",
-        "status": "done",
-        "tests": 199
-      },
-      {
-        "id": "3",
-        "name": "Sandbox",
-        "wave": "1",
-        "status": "done",
-        "tests": 82
-      },
-      {
-        "id": "4",
-        "name": "Harness",
-        "wave": "1",
-        "status": "done",
-        "tests": 112
-      },
-      {
-        "id": "5",
-        "name": "Forge",
-        "wave": "1",
-        "status": "done",
-        "tests": 62
-      },
-      {
-        "id": "6",
-        "name": "Core pack",
-        "wave": "1",
-        "status": "done",
-        "tests": 41
-      },
-      {
-        "id": "7",
-        "name": "CLI",
-        "wave": "1",
-        "status": "done",
-        "tests": 60
-      },
-      {
-        "id": "8",
-        "name": "Launcher",
-        "wave": "1",
-        "status": "done",
-        "tests": 45
-      },
-      {
-        "id": "9",
-        "name": "MCP",
-        "wave": "1",
-        "status": "done",
-        "tests": 38
-      },
-      {
-        "id": "10",
-        "name": "Service core",
-        "wave": "2",
-        "status": "done",
-        "tests": 65
-      },
-      {
-        "id": "11",
-        "name": "Intake",
-        "wave": "2",
-        "status": "done",
-        "tests": 51
-      },
-      {
-        "id": "12",
-        "name": "Runs",
-        "wave": "2",
-        "status": "done",
-        "tests": 23
-      },
-      {
-        "id": "13",
-        "name": "Publish",
-        "wave": "2",
-        "status": "done",
-        "tests": 143
-      },
-      {
-        "id": "14",
-        "name": "Review",
-        "wave": "2",
-        "status": "done",
-        "tests": 93
-      },
-      {
-        "id": "17",
-        "name": "Slack door",
-        "wave": "2",
-        "status": "done",
-        "tests": 112
-      },
-      {
-        "id": "15",
-        "name": "End to end",
-        "wave": "3",
-        "status": "done",
-        "tests": 21
-      },
-      {
-        "id": "16",
-        "name": "Setup",
-        "wave": "3",
-        "status": "done"
-      },
-      {
-        "id": "R",
-        "name": "Code review and fixes",
-        "wave": "4",
-        "status": "done"
-      },
-      {
-        "id": "M",
-        "name": "Owner's manual run",
-        "wave": "5",
-        "status": "owner"
-      }
-    ],
-    "v0.2": [
-      {
-        "id": "V2-0",
-        "name": "Contracts",
-        "wave": "A",
-        "status": "done"
-      },
-      {
-        "id": "V2-1",
-        "name": "Store",
-        "wave": "B",
-        "status": "done",
-        "tests": 132
-      },
-      {
-        "id": "V2-2",
-        "name": "Spec",
-        "wave": "B",
-        "status": "done",
-        "tests": 206
-      },
-      {
-        "id": "V2-3",
-        "name": "Launcher takeover",
-        "wave": "B",
-        "status": "done",
-        "tests": 76
-      },
-      {
-        "id": "V2-4",
-        "name": "Session lane",
-        "wave": "B",
-        "status": "done",
-        "tests": 68
-      },
-      {
-        "id": "V2-5",
-        "name": "Review",
-        "wave": "B",
-        "status": "done",
-        "tests": 131
-      },
-      {
-        "id": "V2-6",
-        "name": "Intake",
-        "wave": "B",
-        "status": "done",
-        "tests": 73
-      },
-      {
-        "id": "V2-7",
-        "name": "Runs",
-        "wave": "B",
-        "status": "done",
-        "tests": 25
-      },
-      {
-        "id": "V2-8",
-        "name": "Doors and pack",
-        "wave": "B",
-        "status": "done",
-        "tests": 247
-      },
-      {
-        "id": "V2-9",
-        "name": "Wiring and e2e",
-        "wave": "C",
-        "status": "done",
-        "tests": 30
-      },
-      {
-        "id": "V2-10",
-        "name": "Setup",
-        "wave": "C",
-        "status": "done"
-      },
-      {
-        "id": "R2",
-        "name": "Code review and fixes",
-        "wave": "D",
-        "status": "done"
-      },
-      {
-        "id": "M2",
-        "name": "Owner's manual run",
-        "wave": "E",
-        "status": "owner"
-      }
-    ],
-    "v0.3": [
-      {
-        "id": "S3",
-        "name": "Spike S3 (owner, by hand)",
-        "wave": "S3",
-        "status": "owner"
-      },
-      {
-        "id": "V3-0",
-        "name": "Contracts",
-        "wave": "A",
-        "status": "done"
-      },
-      {
-        "id": "V3-1",
-        "name": "Store",
-        "wave": "B",
-        "status": "done",
-        "tests": 166
-      },
-      {
-        "id": "V3-2",
-        "name": "Spec and packs",
-        "wave": "B",
-        "status": "done",
-        "tests": 377
-      },
-      {
-        "id": "V3-3",
-        "name": "Harness",
-        "wave": "B",
-        "status": "done",
-        "tests": 149
-      },
-      {
-        "id": "V3-4",
-        "name": "Core pack",
-        "wave": "B",
-        "status": "done",
-        "tests": 88
-      },
-      {
-        "id": "V3-5",
-        "name": "MCP door with OAuth",
-        "wave": "B",
-        "status": "done",
-        "tests": 67
-      },
-      {
-        "id": "V3-6",
-        "name": "CLI",
-        "wave": "B",
-        "status": "done",
-        "tests": 115
-      },
-      {
-        "id": "V3-7",
-        "name": "Launcher",
-        "wave": "B",
-        "status": "done",
-        "tests": 95
-      },
-      {
-        "id": "V3-8",
-        "name": "Slack",
-        "wave": "B",
-        "status": "done",
-        "tests": 151
-      },
-      {
-        "id": "V3-9",
-        "name": "Intake",
-        "wave": "B",
-        "status": "done",
-        "tests": 94
-      },
-      {
-        "id": "V3-10",
-        "name": "Runs",
-        "wave": "B",
-        "status": "done",
-        "tests": 79
-      },
-      {
-        "id": "V3-11",
-        "name": "Publish",
-        "wave": "B",
-        "status": "done",
-        "tests": 224
-      },
-      {
-        "id": "V3-12",
-        "name": "Review",
-        "wave": "B",
-        "status": "done",
-        "tests": 156
-      },
-      {
-        "id": "V3-13",
-        "name": "Recovery and packs",
-        "wave": "B",
-        "status": "done",
-        "tests": 71
-      },
-      {
-        "id": "V3-14",
-        "name": "Onboard and program",
-        "wave": "B",
-        "status": "done",
-        "tests": 32
-      },
-      {
-        "id": "V3-15",
-        "name": "Wiring and e2e",
-        "wave": "C",
-        "status": "done",
-        "tests": 46
-      },
-      {
-        "id": "V3-16",
-        "name": "Setup",
-        "wave": "C",
-        "status": "done"
-      },
-      {
-        "id": "R3",
-        "name": "Code review and fixes",
-        "wave": "D",
-        "status": "done"
-      },
-      {
-        "id": "M3",
-        "name": "Owner's manual run",
-        "wave": "E",
-        "status": "owner"
-      }
-    ],
-    "v0.4": [
-      {
-        "id": "V4-0",
-        "name": "Contracts",
-        "wave": "A",
-        "status": "done"
-      },
-      {
-        "id": "V4-1",
-        "name": "Store",
-        "wave": "B",
-        "status": "done",
-        "tests": 214
-      },
-      {
-        "id": "V4-2",
-        "name": "OTLP adapter",
-        "wave": "B",
-        "status": "done",
-        "tests": 91
-      },
-      {
-        "id": "V4-3",
-        "name": "Explain",
-        "wave": "B",
-        "status": "done",
-        "tests": 415
-      },
-      {
-        "id": "V4-4",
-        "name": "CLI",
-        "wave": "B",
-        "status": "done",
-        "tests": 148
-      },
-      {
-        "id": "V4-5",
-        "name": "MCP and Slack",
-        "wave": "B",
-        "status": "done",
-        "tests": 259
-      },
-      {
-        "id": "V4-6",
-        "name": "Export",
-        "wave": "B",
-        "status": "done",
-        "tests": 48
-      },
-      {
-        "id": "V4-7",
-        "name": "Digest",
-        "wave": "B",
-        "status": "done",
-        "tests": 23
-      },
-      {
-        "id": "V4-8",
-        "name": "Retention",
-        "wave": "B",
-        "status": "done",
-        "tests": 8
-      },
-      {
-        "id": "V4-9",
-        "name": "Wiring and e2e",
-        "wave": "C",
-        "status": "done"
-      },
-      {
-        "id": "V4-10",
-        "name": "Setup",
-        "wave": "C",
-        "status": "done"
-      },
-      {
-        "id": "R4",
-        "name": "Code review and fixes",
-        "wave": "D",
-        "status": "done"
-      },
-      {
-        "id": "M4",
-        "name": "Owner's manual run (real Langfuse)",
-        "wave": "E",
-        "status": "owner"
-      }
-    ],
-    "v0.5": [
-      {
-        "id": "V5-0",
-        "name": "Contracts",
-        "wave": "A",
-        "status": "done"
-      },
-      {
-        "id": "V5-1",
-        "name": "Store",
-        "wave": "B",
-        "status": "done",
-        "tests": 276
-      },
-      {
-        "id": "V5-2",
-        "name": "Spec",
-        "wave": "B",
-        "status": "done",
-        "tests": 452
-      },
-      {
-        "id": "V5-3",
-        "name": "MCP and harness",
-        "wave": "B",
-        "status": "done",
-        "tests": 296
-      },
-      {
-        "id": "V5-4",
-        "name": "Forge",
-        "wave": "B",
-        "status": "done",
-        "tests": 84
-      },
-      {
-        "id": "V5-5",
-        "name": "CLI and Slack",
-        "wave": "B",
-        "status": "done",
-        "tests": 375
-      },
-      {
-        "id": "V5-6",
-        "name": "Raise",
-        "wave": "B",
-        "status": "done",
-        "tests": 69
-      },
-      {
-        "id": "V5-7",
-        "name": "Gates and review",
-        "wave": "B",
-        "status": "done",
-        "tests": 59
-      },
-      {
-        "id": "V5-8",
-        "name": "Intake and onboard",
-        "wave": "B",
-        "status": "done",
-        "tests": 153
-      },
-      {
-        "id": "V5-9",
-        "name": "Digest",
-        "wave": "B",
-        "status": "done",
-        "tests": 43
-      },
-      {
-        "id": "V5-10",
-        "name": "Pack",
-        "wave": "B",
-        "status": "done",
-        "tests": 176
-      },
-      {
-        "id": "V5-11",
-        "name": "Wiring, e2e, runbook",
-        "wave": "C",
-        "status": "done",
-        "tests": 62
-      },
-      {
-        "id": "R5",
-        "name": "Code review and fixes",
-        "wave": "D",
-        "status": "done"
-      },
-      {
-        "id": "M5",
-        "name": "Owner's manual run",
-        "wave": "E",
-        "status": "owner"
-      }
-    ],
-    "v0.6": [
-      {
-        "id": "V6-0",
-        "name": "Contracts (+ merge ahead packages)",
-        "wave": "A",
-        "status": "done"
-      },
-      {
-        "id": "V6-1",
-        "name": "Store",
-        "wave": "B",
-        "status": "done",
-        "tests": 307
-      },
-      {
-        "id": "V6-2",
-        "name": "Spec",
-        "wave": "B",
-        "status": "done",
-        "tests": 491
-      },
-      {
-        "id": "V6-3",
-        "name": "E2B adapter",
-        "wave": "B",
-        "status": "done",
-        "tests": 104
-      },
-      {
-        "id": "V6-4",
-        "name": "Proxy plan and render",
-        "wave": "B",
-        "status": "done",
-        "tests": 210
-      },
-      {
-        "id": "V6-5",
-        "name": "Proxy processes",
-        "wave": "B",
-        "status": "done",
-        "tests": 237
-      },
-      {
-        "id": "V6-6",
-        "name": "Seat box",
-        "wave": "B",
-        "status": "done",
-        "tests": 117
-      },
-      {
-        "id": "V6-7",
-        "name": "MCP and harness",
-        "wave": "B",
-        "status": "done",
-        "tests": 394
-      },
-      {
-        "id": "V6-8",
-        "name": "Egress and gates",
-        "wave": "B",
-        "status": "done",
-        "tests": 226
-      },
-      {
-        "id": "V6-9",
-        "name": "Run and reaper",
-        "wave": "B",
-        "status": "done",
-        "tests": 20
-      },
-      {
-        "id": "V6-10",
-        "name": "CLI and Slack",
-        "wave": "B",
-        "status": "done",
-        "tests": 27
-      },
-      {
-        "id": "V6-11",
-        "name": "Wiring, image, e2e",
-        "wave": "C",
-        "status": "done"
-      },
-      {
-        "id": "R6",
-        "name": "Code review and fixes",
-        "wave": "D",
-        "status": "done"
-      },
-      {
-        "id": "V6-12",
-        "name": "Remove poc-vm (after real conformance)",
-        "wave": "E",
-        "status": "owner"
-      },
-      {
-        "id": "M6",
-        "name": "Owner: E2B + Envoy spikes, real conformance",
-        "wave": "E",
-        "status": "owner"
-      }
-    ],
-    "v0.7": [
-      {
-        "id": "V7-0",
-        "name": "Contracts (+ merge ahead routes)",
-        "wave": "A",
-        "status": "done"
-      },
-      {
-        "id": "V7-1",
-        "name": "Store",
-        "wave": "B",
-        "status": "done",
-        "tests": 347
-      },
-      {
-        "id": "V7-2",
-        "name": "Spec",
-        "wave": "B",
-        "status": "done",
-        "tests": 527
-      },
-      {
-        "id": "V7-3",
-        "name": "Key route",
-        "wave": "B",
-        "status": "done",
-        "tests": 297
-      },
-      {
-        "id": "V7-4",
-        "name": "Proxy metering",
-        "wave": "B",
-        "status": "done",
-        "tests": 405
-      },
-      {
-        "id": "V7-5",
-        "name": "Budget",
-        "wave": "B",
-        "status": "done",
-        "tests": 102
-      },
-      {
-        "id": "V7-6",
-        "name": "Run and egress",
-        "wave": "B",
-        "status": "done",
-        "tests": 193
-      },
-      {
-        "id": "V7-7",
-        "name": "Harness",
-        "wave": "B",
-        "status": "done",
-        "tests": 581
-      },
-      {
-        "id": "V7-8",
-        "name": "CLI and Slack",
-        "wave": "B",
-        "status": "done",
-        "tests": 452
-      },
-      {
-        "id": "V7-9",
-        "name": "Telemetry",
-        "wave": "B",
-        "status": "done",
-        "tests": 90
-      },
-      {
-        "id": "V7-10",
-        "name": "Wiring and e2e",
-        "wave": "C",
-        "status": "done",
-        "note": "service 1510, e2e 94 key route / 90 seat",
-        "tests": 1604
-      },
-      {
-        "id": "R7",
-        "name": "Code review and fixes",
-        "wave": "D",
-        "status": "done",
-        "note": "reviews done (security 3 major, correctness 5 major); fix round running"
-      },
-      {
-        "id": "V7-11",
-        "name": "Remove seat route (after real key route)",
-        "wave": "E",
-        "status": "owner"
-      },
-      {
-        "id": "M7",
-        "name": "Owner: Anthropic key, spend limit, real run",
-        "wave": "E",
-        "status": "owner"
-      }
-    ],
-    "v0.8": [
-      {
-        "id": "V8-0",
-        "name": "Contracts + integration onto v0.7",
-        "wave": "A",
-        "status": "done",
-        "tests": 5817
-      },
-      {
-        "id": "V8-1",
-        "name": "Store",
-        "wave": "B",
-        "status": "done",
-        "tests": 388
-      },
-      {
-        "id": "V8-2",
-        "name": "Spec",
-        "wave": "B",
-        "status": "done",
-        "tests": 571
-      },
-      {
-        "id": "V8-3",
-        "name": "Tracker adapter (built ahead)",
-        "wave": "B",
-        "status": "done",
-        "tests": 70
-      },
-      {
-        "id": "V8-4",
-        "name": "Items and events",
-        "wave": "B",
-        "status": "done",
-        "tests": 64,
-        "note": "event items wait triaged until request \u00a71 (api+store) lands in wave C"
-      },
-      {
-        "id": "V8-5",
-        "name": "Heartbeat (built ahead)",
-        "wave": "B",
-        "status": "done"
-      },
-      {
-        "id": "V8-6",
-        "name": "Value and digest (built ahead)",
-        "wave": "B",
-        "status": "done"
-      },
-      {
-        "id": "V8-7",
-        "name": "Onboarding (built ahead)",
-        "wave": "B",
-        "status": "done"
-      },
-      {
-        "id": "V8-8",
-        "name": "People (built ahead)",
-        "wave": "B",
-        "status": "done"
-      },
-      {
-        "id": "V8-9",
-        "name": "Credentials and control",
-        "wave": "B",
-        "status": "done"
-      },
-      {
-        "id": "V8-10",
-        "name": "Replay (built ahead)",
-        "wave": "B",
-        "status": "done"
-      },
-      {
-        "id": "V8-11",
-        "name": "Operations (infra built ahead)",
-        "wave": "B",
-        "status": "done",
-        "tests": 98
-      },
-      {
-        "id": "V8-12",
-        "name": "Kit (built ahead)",
-        "wave": "B",
-        "status": "done",
-        "tests": 84
-      },
-      {
-        "id": "V8-13",
-        "name": "Doors",
-        "wave": "B",
-        "status": "done",
-        "tests": 688
-      },
-      {
-        "id": "V8-14",
-        "name": "Wiring, e2e, removal",
-        "wave": "C",
-        "status": "done",
-        "note": "wiring, e2e both routes, decision 56 removal"
-      },
-      {
-        "id": "R8",
-        "name": "Review and fixes",
-        "wave": "D",
-        "status": "done",
-        "note": "reviews done; fix round done except after-removal request"
-      }
-    ]
+ "updated": "2026-12-02T02:30Z",
+ "current_rung": "v1.x",
+ "rungs": [
+  {
+   "id": "v0.1",
+   "name": "Loop",
+   "status": "done",
+   "note": "Built and tested (1491 tests); owner manual run pending"
   },
-  "ring0_release": "ffcd558 (v0.5)",
-  "now": [
-    {
-      "what": "v1.x fixes + wave 1 wiring",
-      "detail": "Fix both v1.x reviews (multi-app fields refused until wired, accept cookie per port, private ask raises, MCP schema); wire accept screen, schedule triggers, campaigns and Ask so they can be switched on."
-    }
+  {
+   "id": "v0.2",
+   "name": "Attended",
+   "status": "done",
+   "note": "Built and tested (1901 tests); owner manual run pending"
+  },
+  {
+   "id": "v0.3",
+   "name": "Full line",
+   "status": "done",
+   "note": "Built and tested (2668 tests); owner manual run and spike S3 pending"
+  },
+  {
+   "id": "v0.4",
+   "name": "Observation",
+   "status": "done",
+   "note": "Built and tested (3431 tests incl. merged v0.5 packages); owner manual run and spike S4 pending"
+  },
+  {
+   "id": "v0.5",
+   "name": "Gates",
+   "status": "done",
+   "note": "Built and tested (4361 tests); owner manual run and spike S5 pending"
+  },
+  {
+   "id": "v0.6",
+   "name": "Sandbox and egress",
+   "status": "done",
+   "note": "Built and tested (5283 tests); needs an E2B account, Envoy and the real conformance run; ring 0 stays on v0.5 (commit ffcd558) until then"
+  },
+  {
+   "id": "v0.7",
+   "name": "Key route",
+   "status": "done"
+  },
+  {
+   "id": "v0.8",
+   "name": "Launch-ready",
+   "status": "done"
+  },
+  {
+   "id": "v1.x",
+   "name": "Full design",
+   "status": "building"
+  }
+ ],
+ "work_packages": [
+  {
+   "id": "S-0",
+   "name": "Security port (TRG/SEC) + contracts",
+   "wave": "S",
+   "status": "done"
+  },
+  {
+   "id": "S-B",
+   "name": "Security build: port TRG/SEC, fast lane, dependency watch (OSV-Scanner), alert intake, log watch",
+   "wave": "S",
+   "status": "done"
+  },
+  {
+   "id": "S-C",
+   "name": "Security wiring, e2e (ce)-(cl), review, fix",
+   "wave": "S",
+   "status": "done"
+  },
+  {
+   "id": "X-1",
+   "name": "v1.x: rebase modules onto v0.8 + security",
+   "wave": "1",
+   "status": "done",
+   "tests": 9854
+  },
+  {
+   "id": "X-R",
+   "name": "v1.x review and fixes",
+   "wave": "2",
+   "status": "in-progress"
+  }
+ ],
+ "archive": {
+  "v0.1": [
+   {
+    "id": "S0",
+    "name": "Spike S0 (owner, by hand)",
+    "wave": "S0",
+    "status": "owner"
+   },
+   {
+    "id": "0a",
+    "name": "Scaffold",
+    "wave": "0",
+    "status": "done",
+    "tests": 0
+   },
+   {
+    "id": "0b",
+    "name": "Contracts",
+    "wave": "0",
+    "status": "done",
+    "tests": 187
+   },
+   {
+    "id": "0c",
+    "name": "Schemas and migration",
+    "wave": "0",
+    "status": "done",
+    "tests": 93
+   },
+   {
+    "id": "1",
+    "name": "Store",
+    "wave": "1",
+    "status": "done",
+    "tests": 78
+   },
+   {
+    "id": "2",
+    "name": "Spec",
+    "wave": "1",
+    "status": "done",
+    "tests": 199
+   },
+   {
+    "id": "3",
+    "name": "Sandbox",
+    "wave": "1",
+    "status": "done",
+    "tests": 82
+   },
+   {
+    "id": "4",
+    "name": "Harness",
+    "wave": "1",
+    "status": "done",
+    "tests": 112
+   },
+   {
+    "id": "5",
+    "name": "Forge",
+    "wave": "1",
+    "status": "done",
+    "tests": 62
+   },
+   {
+    "id": "6",
+    "name": "Core pack",
+    "wave": "1",
+    "status": "done",
+    "tests": 41
+   },
+   {
+    "id": "7",
+    "name": "CLI",
+    "wave": "1",
+    "status": "done",
+    "tests": 60
+   },
+   {
+    "id": "8",
+    "name": "Launcher",
+    "wave": "1",
+    "status": "done",
+    "tests": 45
+   },
+   {
+    "id": "9",
+    "name": "MCP",
+    "wave": "1",
+    "status": "done",
+    "tests": 38
+   },
+   {
+    "id": "10",
+    "name": "Service core",
+    "wave": "2",
+    "status": "done",
+    "tests": 65
+   },
+   {
+    "id": "11",
+    "name": "Intake",
+    "wave": "2",
+    "status": "done",
+    "tests": 51
+   },
+   {
+    "id": "12",
+    "name": "Runs",
+    "wave": "2",
+    "status": "done",
+    "tests": 23
+   },
+   {
+    "id": "13",
+    "name": "Publish",
+    "wave": "2",
+    "status": "done",
+    "tests": 143
+   },
+   {
+    "id": "14",
+    "name": "Review",
+    "wave": "2",
+    "status": "done",
+    "tests": 93
+   },
+   {
+    "id": "17",
+    "name": "Slack door",
+    "wave": "2",
+    "status": "done",
+    "tests": 112
+   },
+   {
+    "id": "15",
+    "name": "End to end",
+    "wave": "3",
+    "status": "done",
+    "tests": 21
+   },
+   {
+    "id": "16",
+    "name": "Setup",
+    "wave": "3",
+    "status": "done"
+   },
+   {
+    "id": "R",
+    "name": "Code review and fixes",
+    "wave": "4",
+    "status": "done"
+   },
+   {
+    "id": "M",
+    "name": "Owner's manual run",
+    "wave": "5",
+    "status": "owner"
+   }
   ],
-  "next": [
-    "v1.x waves 2-3 wiring: team chat, curator, multi-app, new-product, shadowing, Presidio",
-    "Push v1.x to main and confirm CI",
-    "Refresh white paper and progress page; morning report"
+  "v0.2": [
+   {
+    "id": "V2-0",
+    "name": "Contracts",
+    "wave": "A",
+    "status": "done"
+   },
+   {
+    "id": "V2-1",
+    "name": "Store",
+    "wave": "B",
+    "status": "done",
+    "tests": 132
+   },
+   {
+    "id": "V2-2",
+    "name": "Spec",
+    "wave": "B",
+    "status": "done",
+    "tests": 206
+   },
+   {
+    "id": "V2-3",
+    "name": "Launcher takeover",
+    "wave": "B",
+    "status": "done",
+    "tests": 76
+   },
+   {
+    "id": "V2-4",
+    "name": "Session lane",
+    "wave": "B",
+    "status": "done",
+    "tests": 68
+   },
+   {
+    "id": "V2-5",
+    "name": "Review",
+    "wave": "B",
+    "status": "done",
+    "tests": 131
+   },
+   {
+    "id": "V2-6",
+    "name": "Intake",
+    "wave": "B",
+    "status": "done",
+    "tests": 73
+   },
+   {
+    "id": "V2-7",
+    "name": "Runs",
+    "wave": "B",
+    "status": "done",
+    "tests": 25
+   },
+   {
+    "id": "V2-8",
+    "name": "Doors and pack",
+    "wave": "B",
+    "status": "done",
+    "tests": 247
+   },
+   {
+    "id": "V2-9",
+    "name": "Wiring and e2e",
+    "wave": "C",
+    "status": "done",
+    "tests": 30
+   },
+   {
+    "id": "V2-10",
+    "name": "Setup",
+    "wave": "C",
+    "status": "done"
+   },
+   {
+    "id": "R2",
+    "name": "Code review and fixes",
+    "wave": "D",
+    "status": "done"
+   },
+   {
+    "id": "M2",
+    "name": "Owner's manual run",
+    "wave": "E",
+    "status": "owner"
+   }
   ],
-  "done_log": [
-    {
-      "rung": "v0.1",
-      "what": "Loop: a request becomes a reviewed pull request",
-      "tests": 1491
-    },
-    {
-      "rung": "v0.2",
-      "what": "Attended lane: factory start, takeover, parallel sessions",
-      "tests": 1901
-    },
-    {
-      "rung": "v0.3",
-      "what": "Full line: spec, plan, build, review, merge",
-      "tests": 2668
-    },
-    {
-      "rung": "v0.4",
-      "what": "Observation: telemetry, traces, door limits",
-      "tests": 3431
-    },
-    {
-      "rung": "v0.5",
-      "what": "Gates: code health, raise, report-only auto-merge",
-      "tests": 4361
-    },
-    {
-      "rung": "v0.6",
-      "what": "Sandbox and egress: E2B microVM, per-run proxy, default deny",
-      "tests": 5283
-    },
-    {
-      "rung": "v0.7",
-      "what": "Key route: dollar caps, monthly 80/100% rule, proxy-only key, metering",
-      "tests": 5946
-    },
-    {
-      "rung": "v0.8",
-      "what": "Launch-ready: client install, tracker, levels, ops, replay, kit, owner decisions 58-63, 68, 75",
-      "tests": 7747
-    },
-    {
-      "rung": "CI",
-      "what": "GitHub CI green on main: all 4 checks (first time since v0.5)",
-      "tests": 4
-    },
-    {
-      "rung": "v0.8+",
-      "what": "Agentic defence (fast lane, dependency watch, alerts, security pack, log-watch kit) and local mode",
-      "tests": 8694
-    }
+  "v0.3": [
+   {
+    "id": "S3",
+    "name": "Spike S3 (owner, by hand)",
+    "wave": "S3",
+    "status": "owner"
+   },
+   {
+    "id": "V3-0",
+    "name": "Contracts",
+    "wave": "A",
+    "status": "done"
+   },
+   {
+    "id": "V3-1",
+    "name": "Store",
+    "wave": "B",
+    "status": "done",
+    "tests": 166
+   },
+   {
+    "id": "V3-2",
+    "name": "Spec and packs",
+    "wave": "B",
+    "status": "done",
+    "tests": 377
+   },
+   {
+    "id": "V3-3",
+    "name": "Harness",
+    "wave": "B",
+    "status": "done",
+    "tests": 149
+   },
+   {
+    "id": "V3-4",
+    "name": "Core pack",
+    "wave": "B",
+    "status": "done",
+    "tests": 88
+   },
+   {
+    "id": "V3-5",
+    "name": "MCP door with OAuth",
+    "wave": "B",
+    "status": "done",
+    "tests": 67
+   },
+   {
+    "id": "V3-6",
+    "name": "CLI",
+    "wave": "B",
+    "status": "done",
+    "tests": 115
+   },
+   {
+    "id": "V3-7",
+    "name": "Launcher",
+    "wave": "B",
+    "status": "done",
+    "tests": 95
+   },
+   {
+    "id": "V3-8",
+    "name": "Slack",
+    "wave": "B",
+    "status": "done",
+    "tests": 151
+   },
+   {
+    "id": "V3-9",
+    "name": "Intake",
+    "wave": "B",
+    "status": "done",
+    "tests": 94
+   },
+   {
+    "id": "V3-10",
+    "name": "Runs",
+    "wave": "B",
+    "status": "done",
+    "tests": 79
+   },
+   {
+    "id": "V3-11",
+    "name": "Publish",
+    "wave": "B",
+    "status": "done",
+    "tests": 224
+   },
+   {
+    "id": "V3-12",
+    "name": "Review",
+    "wave": "B",
+    "status": "done",
+    "tests": 156
+   },
+   {
+    "id": "V3-13",
+    "name": "Recovery and packs",
+    "wave": "B",
+    "status": "done",
+    "tests": 71
+   },
+   {
+    "id": "V3-14",
+    "name": "Onboard and program",
+    "wave": "B",
+    "status": "done",
+    "tests": 32
+   },
+   {
+    "id": "V3-15",
+    "name": "Wiring and e2e",
+    "wave": "C",
+    "status": "done",
+    "tests": 46
+   },
+   {
+    "id": "V3-16",
+    "name": "Setup",
+    "wave": "C",
+    "status": "done"
+   },
+   {
+    "id": "R3",
+    "name": "Code review and fixes",
+    "wave": "D",
+    "status": "done"
+   },
+   {
+    "id": "M3",
+    "name": "Owner's manual run",
+    "wave": "E",
+    "status": "owner"
+   }
   ],
-  "ahead": [
-    {
-      "rung": "v1.x",
-      "items": "Merged on the branch (not yet on main): accept screen, schedule triggers, campaigns, Ask, team chat, curator, multi-app, new-product pack, shadowing, Presidio redactor; OpenRouter route from v0.7. Holds (decision 70): Teams, cloud routes, Kubernetes, OpenBao, SPIRE"
-    }
+  "v0.4": [
+   {
+    "id": "V4-0",
+    "name": "Contracts",
+    "wave": "A",
+    "status": "done"
+   },
+   {
+    "id": "V4-1",
+    "name": "Store",
+    "wave": "B",
+    "status": "done",
+    "tests": 214
+   },
+   {
+    "id": "V4-2",
+    "name": "OTLP adapter",
+    "wave": "B",
+    "status": "done",
+    "tests": 91
+   },
+   {
+    "id": "V4-3",
+    "name": "Explain",
+    "wave": "B",
+    "status": "done",
+    "tests": 415
+   },
+   {
+    "id": "V4-4",
+    "name": "CLI",
+    "wave": "B",
+    "status": "done",
+    "tests": 148
+   },
+   {
+    "id": "V4-5",
+    "name": "MCP and Slack",
+    "wave": "B",
+    "status": "done",
+    "tests": 259
+   },
+   {
+    "id": "V4-6",
+    "name": "Export",
+    "wave": "B",
+    "status": "done",
+    "tests": 48
+   },
+   {
+    "id": "V4-7",
+    "name": "Digest",
+    "wave": "B",
+    "status": "done",
+    "tests": 23
+   },
+   {
+    "id": "V4-8",
+    "name": "Retention",
+    "wave": "B",
+    "status": "done",
+    "tests": 8
+   },
+   {
+    "id": "V4-9",
+    "name": "Wiring and e2e",
+    "wave": "C",
+    "status": "done"
+   },
+   {
+    "id": "V4-10",
+    "name": "Setup",
+    "wave": "C",
+    "status": "done"
+   },
+   {
+    "id": "R4",
+    "name": "Code review and fixes",
+    "wave": "D",
+    "status": "done"
+   },
+   {
+    "id": "M4",
+    "name": "Owner's manual run (real Langfuse)",
+    "wave": "E",
+    "status": "owner"
+   }
   ],
-  "owner_items": [
-    "Run it locally: /factory-setup in Claude Code, then /factory-onboard-repo (docs/getting-started)",
-    "Run spikes by hand: S0, S3-S7; for v0.7 ID-1, T-1, OR-1, KR-2",
-    "Real E2B and Envoy conformance run (ring 0 stays on v0.5 ffcd558 until then)",
-    "Langfuse instance for telemetry",
-    "Docker build and compose run on a real host (not testable here: no Docker daemon)",
-    "Kit, real-service checks: GitHub deployment_status trigger, Renovate digest updates, real ScanCode output (running ScanCode here was denied)"
+  "v0.5": [
+   {
+    "id": "V5-0",
+    "name": "Contracts",
+    "wave": "A",
+    "status": "done"
+   },
+   {
+    "id": "V5-1",
+    "name": "Store",
+    "wave": "B",
+    "status": "done",
+    "tests": 276
+   },
+   {
+    "id": "V5-2",
+    "name": "Spec",
+    "wave": "B",
+    "status": "done",
+    "tests": 452
+   },
+   {
+    "id": "V5-3",
+    "name": "MCP and harness",
+    "wave": "B",
+    "status": "done",
+    "tests": 296
+   },
+   {
+    "id": "V5-4",
+    "name": "Forge",
+    "wave": "B",
+    "status": "done",
+    "tests": 84
+   },
+   {
+    "id": "V5-5",
+    "name": "CLI and Slack",
+    "wave": "B",
+    "status": "done",
+    "tests": 375
+   },
+   {
+    "id": "V5-6",
+    "name": "Raise",
+    "wave": "B",
+    "status": "done",
+    "tests": 69
+   },
+   {
+    "id": "V5-7",
+    "name": "Gates and review",
+    "wave": "B",
+    "status": "done",
+    "tests": 59
+   },
+   {
+    "id": "V5-8",
+    "name": "Intake and onboard",
+    "wave": "B",
+    "status": "done",
+    "tests": 153
+   },
+   {
+    "id": "V5-9",
+    "name": "Digest",
+    "wave": "B",
+    "status": "done",
+    "tests": 43
+   },
+   {
+    "id": "V5-10",
+    "name": "Pack",
+    "wave": "B",
+    "status": "done",
+    "tests": 176
+   },
+   {
+    "id": "V5-11",
+    "name": "Wiring, e2e, runbook",
+    "wave": "C",
+    "status": "done",
+    "tests": 62
+   },
+   {
+    "id": "R5",
+    "name": "Code review and fixes",
+    "wave": "D",
+    "status": "done"
+   },
+   {
+    "id": "M5",
+    "name": "Owner's manual run",
+    "wave": "E",
+    "status": "owner"
+   }
   ],
-  "decided": "Decisions 58-73 (2026-12-01): see docs/decisions/README.md Rounds 11. Highlights: PoC stays on the Claude subscription until ship; budgets record-only; low-risk auto-merge; decision 55 accepted; dry run on the first pilot's cloud; v1.x holds kept."
+  "v0.6": [
+   {
+    "id": "V6-0",
+    "name": "Contracts (+ merge ahead packages)",
+    "wave": "A",
+    "status": "done"
+   },
+   {
+    "id": "V6-1",
+    "name": "Store",
+    "wave": "B",
+    "status": "done",
+    "tests": 307
+   },
+   {
+    "id": "V6-2",
+    "name": "Spec",
+    "wave": "B",
+    "status": "done",
+    "tests": 491
+   },
+   {
+    "id": "V6-3",
+    "name": "E2B adapter",
+    "wave": "B",
+    "status": "done",
+    "tests": 104
+   },
+   {
+    "id": "V6-4",
+    "name": "Proxy plan and render",
+    "wave": "B",
+    "status": "done",
+    "tests": 210
+   },
+   {
+    "id": "V6-5",
+    "name": "Proxy processes",
+    "wave": "B",
+    "status": "done",
+    "tests": 237
+   },
+   {
+    "id": "V6-6",
+    "name": "Seat box",
+    "wave": "B",
+    "status": "done",
+    "tests": 117
+   },
+   {
+    "id": "V6-7",
+    "name": "MCP and harness",
+    "wave": "B",
+    "status": "done",
+    "tests": 394
+   },
+   {
+    "id": "V6-8",
+    "name": "Egress and gates",
+    "wave": "B",
+    "status": "done",
+    "tests": 226
+   },
+   {
+    "id": "V6-9",
+    "name": "Run and reaper",
+    "wave": "B",
+    "status": "done",
+    "tests": 20
+   },
+   {
+    "id": "V6-10",
+    "name": "CLI and Slack",
+    "wave": "B",
+    "status": "done",
+    "tests": 27
+   },
+   {
+    "id": "V6-11",
+    "name": "Wiring, image, e2e",
+    "wave": "C",
+    "status": "done"
+   },
+   {
+    "id": "R6",
+    "name": "Code review and fixes",
+    "wave": "D",
+    "status": "done"
+   },
+   {
+    "id": "V6-12",
+    "name": "Remove poc-vm (after real conformance)",
+    "wave": "E",
+    "status": "owner"
+   },
+   {
+    "id": "M6",
+    "name": "Owner: E2B + Envoy spikes, real conformance",
+    "wave": "E",
+    "status": "owner"
+   }
+  ],
+  "v0.7": [
+   {
+    "id": "V7-0",
+    "name": "Contracts (+ merge ahead routes)",
+    "wave": "A",
+    "status": "done"
+   },
+   {
+    "id": "V7-1",
+    "name": "Store",
+    "wave": "B",
+    "status": "done",
+    "tests": 347
+   },
+   {
+    "id": "V7-2",
+    "name": "Spec",
+    "wave": "B",
+    "status": "done",
+    "tests": 527
+   },
+   {
+    "id": "V7-3",
+    "name": "Key route",
+    "wave": "B",
+    "status": "done",
+    "tests": 297
+   },
+   {
+    "id": "V7-4",
+    "name": "Proxy metering",
+    "wave": "B",
+    "status": "done",
+    "tests": 405
+   },
+   {
+    "id": "V7-5",
+    "name": "Budget",
+    "wave": "B",
+    "status": "done",
+    "tests": 102
+   },
+   {
+    "id": "V7-6",
+    "name": "Run and egress",
+    "wave": "B",
+    "status": "done",
+    "tests": 193
+   },
+   {
+    "id": "V7-7",
+    "name": "Harness",
+    "wave": "B",
+    "status": "done",
+    "tests": 581
+   },
+   {
+    "id": "V7-8",
+    "name": "CLI and Slack",
+    "wave": "B",
+    "status": "done",
+    "tests": 452
+   },
+   {
+    "id": "V7-9",
+    "name": "Telemetry",
+    "wave": "B",
+    "status": "done",
+    "tests": 90
+   },
+   {
+    "id": "V7-10",
+    "name": "Wiring and e2e",
+    "wave": "C",
+    "status": "done",
+    "note": "service 1510, e2e 94 key route / 90 seat",
+    "tests": 1604
+   },
+   {
+    "id": "R7",
+    "name": "Code review and fixes",
+    "wave": "D",
+    "status": "done",
+    "note": "reviews done (security 3 major, correctness 5 major); fix round running"
+   },
+   {
+    "id": "V7-11",
+    "name": "Remove seat route (after real key route)",
+    "wave": "E",
+    "status": "owner"
+   },
+   {
+    "id": "M7",
+    "name": "Owner: Anthropic key, spend limit, real run",
+    "wave": "E",
+    "status": "owner"
+   }
+  ],
+  "v0.8": [
+   {
+    "id": "V8-0",
+    "name": "Contracts + integration onto v0.7",
+    "wave": "A",
+    "status": "done",
+    "tests": 5817
+   },
+   {
+    "id": "V8-1",
+    "name": "Store",
+    "wave": "B",
+    "status": "done",
+    "tests": 388
+   },
+   {
+    "id": "V8-2",
+    "name": "Spec",
+    "wave": "B",
+    "status": "done",
+    "tests": 571
+   },
+   {
+    "id": "V8-3",
+    "name": "Tracker adapter (built ahead)",
+    "wave": "B",
+    "status": "done",
+    "tests": 70
+   },
+   {
+    "id": "V8-4",
+    "name": "Items and events",
+    "wave": "B",
+    "status": "done",
+    "tests": 64,
+    "note": "event items wait triaged until request §1 (api+store) lands in wave C"
+   },
+   {
+    "id": "V8-5",
+    "name": "Heartbeat (built ahead)",
+    "wave": "B",
+    "status": "done"
+   },
+   {
+    "id": "V8-6",
+    "name": "Value and digest (built ahead)",
+    "wave": "B",
+    "status": "done"
+   },
+   {
+    "id": "V8-7",
+    "name": "Onboarding (built ahead)",
+    "wave": "B",
+    "status": "done"
+   },
+   {
+    "id": "V8-8",
+    "name": "People (built ahead)",
+    "wave": "B",
+    "status": "done"
+   },
+   {
+    "id": "V8-9",
+    "name": "Credentials and control",
+    "wave": "B",
+    "status": "done"
+   },
+   {
+    "id": "V8-10",
+    "name": "Replay (built ahead)",
+    "wave": "B",
+    "status": "done"
+   },
+   {
+    "id": "V8-11",
+    "name": "Operations (infra built ahead)",
+    "wave": "B",
+    "status": "done",
+    "tests": 98
+   },
+   {
+    "id": "V8-12",
+    "name": "Kit (built ahead)",
+    "wave": "B",
+    "status": "done",
+    "tests": 84
+   },
+   {
+    "id": "V8-13",
+    "name": "Doors",
+    "wave": "B",
+    "status": "done",
+    "tests": 688
+   },
+   {
+    "id": "V8-14",
+    "name": "Wiring, e2e, removal",
+    "wave": "C",
+    "status": "done",
+    "note": "wiring, e2e both routes, decision 56 removal"
+   },
+   {
+    "id": "R8",
+    "name": "Review and fixes",
+    "wave": "D",
+    "status": "done",
+    "note": "reviews done; fix round done except after-removal request"
+   }
+  ]
+ },
+ "ring0_release": "ffcd558 (v0.5)",
+ "now": [
+  {
+   "what": "v1.x waves 2-3 wiring (3 agents in parallel)",
+   "detail": "A: team chat door + curator. B: multi-app + new-product pack. C: shadowing + Presidio redactor. Each in its own worktree; merged and gated when all three report."
+  }
+ ],
+ "next": [
+  "Merge the three waves, full gate, push to main, confirm CI",
+  "Refresh white paper and progress page; morning report"
+ ],
+ "done_log": [
+  {
+   "rung": "v0.1",
+   "what": "Loop: a request becomes a reviewed pull request",
+   "tests": 1491
+  },
+  {
+   "rung": "v0.2",
+   "what": "Attended lane: factory start, takeover, parallel sessions",
+   "tests": 1901
+  },
+  {
+   "rung": "v0.3",
+   "what": "Full line: spec, plan, build, review, merge",
+   "tests": 2668
+  },
+  {
+   "rung": "v0.4",
+   "what": "Observation: telemetry, traces, door limits",
+   "tests": 3431
+  },
+  {
+   "rung": "v0.5",
+   "what": "Gates: code health, raise, report-only auto-merge",
+   "tests": 4361
+  },
+  {
+   "rung": "v0.6",
+   "what": "Sandbox and egress: E2B microVM, per-run proxy, default deny",
+   "tests": 5283
+  },
+  {
+   "rung": "v0.7",
+   "what": "Key route: dollar caps, monthly 80/100% rule, proxy-only key, metering",
+   "tests": 5946
+  },
+  {
+   "rung": "v0.8",
+   "what": "Launch-ready: client install, tracker, levels, ops, replay, kit, owner decisions 58-63, 68, 75",
+   "tests": 7747
+  },
+  {
+   "rung": "CI",
+   "what": "GitHub CI green on main: all 4 checks (first time since v0.5)",
+   "tests": 4
+  },
+  {
+   "rung": "v0.8+",
+   "what": "Agentic defence (fast lane, dependency watch, alerts, security pack, log-watch kit) and local mode",
+   "tests": 8694
+  },
+  {
+   "rung": "v1.x w1",
+   "what": "v1.x review fixes + wave 1 wired: accept screen, scheduled triggers, Ask, campaigns skill (one PR per run until owner call 10)",
+   "tests": 9905
+  }
+ ],
+ "ahead": [
+  {
+   "rung": "v1.x",
+   "items": "Merged on the branch (not yet on main): accept screen, schedule triggers, campaigns, Ask, team chat, curator, multi-app, new-product pack, shadowing, Presidio redactor; OpenRouter route from v0.7. Holds (decision 70): Teams, cloud routes, Kubernetes, OpenBao, SPIRE"
+  }
+ ],
+ "owner_items": [
+  "Run it locally: /factory-setup in Claude Code, then /factory-onboard-repo (docs/getting-started)",
+  "Run spikes by hand: S0, S3-S7; for v0.7 ID-1, T-1, OR-1, KR-2",
+  "Real E2B and Envoy conformance run (ring 0 stays on v0.5 ffcd558 until then)",
+  "Langfuse instance for telemetry",
+  "Docker build and compose run on a real host (not testable here: no Docker daemon)",
+  "Kit, real-service checks: GitHub deployment_status trigger, Renovate digest updates, real ScanCode output (running ScanCode here was denied)"
+ ],
+ "decided": "Decisions 58-73 (2026-12-01): see docs/decisions/README.md Rounds 11. Highlights: PoC stays on the Claude subscription until ship; budgets record-only; low-risk auto-merge; decision 55 accepted; dry run on the first pilot's cloud; v1.x holds kept."
 }
