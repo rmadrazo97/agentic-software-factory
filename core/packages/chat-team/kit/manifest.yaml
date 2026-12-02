@@ -1,0 +1,51 @@
+# Slack app manifest for the factory's team chat door, channel history OFF (the default:
+# factory.yaml has no `chat.history: true`; plan-v1.x CHT, decision 65; proposed home:
+# kit/slack/manifest.yaml). The client's admin creates the client's own app from it ("Create New
+# App" → "From an app manifest"); we distribute no app (owner call 3). With `chat.history: true`
+# use manifest-history.yaml instead.
+#
+# Before creating the app, replace https://factory.example.com with DeployConfig.accept.url: the
+# install flow's callback lives on the accept page. Then put the app's client ID and client secret
+# in the credential registry under DeployConfig.chat.install.oauthClient, create one app-level token
+# by hand with the single scope connections:write (Basic Information → App-Level Tokens; Socket
+# Mode needs it, and Slack offers no manifest field or API for it) under install.appToken, and open
+# <accept.url>/chat/install signed in as the factory owner. The bot token is written by that flow:
+# nobody pastes it. Full steps: packages/chat-team/README.md.
+#
+# Socket Mode: no request URL, no public endpoint, no event subscription. The minimal scopes
+# (TEAM_BOT_SCOPES): no mention and no history scope (CHT-5), so the app reads only what a person
+# types after /factory in a DM, never a channel's or a DM's other messages.
+_metadata:
+  major_version: 2
+  minor_version: 1
+display_information:
+  name: Factory
+  description: The team's software factory. Use /factory in a DM; replies come to your DM.
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: factory
+    always_online: false
+  slash_commands:
+    - command: /factory
+      description: Ask the factory (replies come to your DM)
+      usage_hint: request | status | needs-you | ask | accept | link | unlink | help
+      should_escape: false
+oauth_config:
+  redirect_urls:
+    - https://factory.example.com/chat/install/callback
+  scopes:
+    bot:
+      - chat:write
+      - commands
+      - im:write
+      - users:read
+settings:
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false

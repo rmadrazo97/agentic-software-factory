@@ -1,0 +1,59 @@
+# Slack app manifest for the factory's team chat door, channel history ON (factory.yaml
+# `spec.chat.history: true`; plan-v1.x CHT, decision 65; proposed home:
+# kit/slack/manifest-history.yaml). The client's admin creates the client's own app from it
+# ("Create New App" → "From an app manifest"); we distribute no app (owner call 3). With history
+# off (the default) use manifest.yaml instead.
+#
+# Before creating the app, replace https://factory.example.com with DeployConfig.accept.url: the
+# install flow's callback lives on the accept page. Then put the app's client ID and client secret
+# in the credential registry under DeployConfig.chat.install.oauthClient, create one app-level token
+# by hand with the single scope connections:write (Basic Information → App-Level Tokens; Socket
+# Mode needs it, and Slack offers no manifest field or API for it) under install.appToken, and open
+# <accept.url>/chat/install signed in as the factory owner. The bot token is written by that flow:
+# nobody pastes it. Full steps: packages/chat-team/README.md.
+#
+# Socket Mode: no request URL, no public endpoint. Beyond the minimal scopes it asks for
+# TEAM_HISTORY_SCOPES: app_mentions:read (the app_mention event) and channels:history and
+# groups:history (the public and private channels the bot is a member of). Never the history
+# scope of a DM or a group DM: a person's other DMs stay unread. A channel is read only once someone invites the
+# bot to it, and only a listed one when DeployConfig.chat.channels lists any.
+_metadata:
+  major_version: 2
+  minor_version: 1
+display_information:
+  name: Factory
+  description: The team's software factory. Mention it or use /factory; replies come to your DM.
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: factory
+    always_online: false
+  slash_commands:
+    - command: /factory
+      description: Ask the factory (replies come to your DM)
+      usage_hint: request | status | needs-you | ask | accept | link | unlink | help
+      should_escape: false
+oauth_config:
+  redirect_urls:
+    - https://factory.example.com/chat/install/callback
+  scopes:
+    bot:
+      - app_mentions:read
+      - channels:history
+      - chat:write
+      - commands
+      - groups:history
+      - im:write
+      - users:read
+settings:
+  event_subscriptions:
+    bot_events:
+      - app_mention
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false
