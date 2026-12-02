@@ -64,7 +64,9 @@ describe('pack lint on the real pack', () => {
     const scripts = readdirSync(join(PACK_ROOT, 'skills/onboard/scripts')).sort();
     expect(scripts).toEqual(['baseline', 'detect', 'level', 'secret-scan']);
     expect(readdirSync(join(PACK_ROOT, 'skills')).sort()).toEqual([
+      'answer',
       'interview',
+      'migrate',
       'onboard',
       'raise',
       'spec',

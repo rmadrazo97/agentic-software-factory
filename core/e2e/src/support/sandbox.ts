@@ -26,7 +26,7 @@ import type { FakeSandbox } from '@asf/seams/fakes';
  * v0.3: `spec` and `onboard` steps (told apart by their output schema, as `fake-claude` does).
  * v0.5: `evidence`, the raise module's command check (`/bin/sh -e -s`, the script on stdin): no harness.
  */
-export type ExecKind = 'triage' | 'build-or-fix' | 'verify' | 'version' | 'spec' | 'onboard' | 'evidence';
+export type ExecKind = 'triage' | 'build-or-fix' | 'verify' | 'version' | 'spec' | 'onboard' | 'evidence' | 'ask';
 
 /** v0.6: one call of candidate A's four tools (`sh`, `read`, `write`, `edit`) in the microVM. */
 export interface ToolExec {
@@ -76,6 +76,8 @@ function execKind(argv: readonly string[]): ExecKind {
       if (props.includes('level')) return 'onboard';
       // v0.6: on the seat box every kind has an empty `--tools` list, so the schema tells them apart.
       if (props.includes('route')) return 'triage';
+      // v1.x ASK: the ask step's output holds `claims`.
+      if (props.includes('claims')) return 'ask';
       if (props.includes('verdict')) return 'verify';
       if (props.includes('summary')) return 'build-or-fix';
     } catch {

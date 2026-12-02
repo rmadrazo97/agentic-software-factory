@@ -35,6 +35,11 @@ export interface RaiseSinkDeps {
    * the security pack the step launched with declares them; null or absent: none (fail closed).
    */
   alertAgentTools?: (agent: string) => readonly string[] | null;
+  /**
+   * v1.x ASK (wave 1): the `tools` of the locked core pack's `core:answer` agent, which an `ask`
+   * step's raise is held to (never the development lane's); null or absent: none (fail closed).
+   */
+  answerAgentTools?: () => readonly string[] | null;
 }
 
 /** The answer to a token with no running step of a run: nothing is stored or logged (no run to log on). */
@@ -77,8 +82,11 @@ export async function raiseFromRunToken(
     if (run.trigger === 'replay') return NOT_ALLOWED;
     // v0.8 agentic defence (VS-6): a `scan` step raises only on an `alert` run, and an `alert` run
     // only from its `scan` step; there it may cite its own alert (evidence `alert`, checked later).
-    const alertScan = run.trigger === 'alert' && step.kind === 'scan';
-    if ((run.trigger === 'alert' || step.kind === 'scan') && !alertScan) return NOT_ALLOWED;
+    // v1.x TRG: a `schedule` run's scan step likewise (its agent an add-on agent; no alert evidence).
+    const scanRun = run.trigger === 'alert' || run.trigger === 'schedule';
+    const scanStep = scanRun && step.kind === 'scan';
+    if ((scanRun || step.kind === 'scan') && !scanStep) return NOT_ALLOWED;
+    const alertScan = run.trigger === 'alert' && scanStep;
     // v1.x ASK: an `ask` step raises only on its own `ask` run, and an `ask` run only from that step.
     const askStep = run.trigger === 'ask' && step.kind === 'ask';
     if ((run.trigger === 'ask' || step.kind === 'ask') && !askStep) return NOT_ALLOWED;
@@ -91,19 +99,24 @@ export async function raiseFromRunToken(
     // v1.x wave 1 fix (security review 5): an `ask` run reads every repo its asker can read and an
     // untrusted question, so a gap it raises may quote another app's private context. Its raises are
     // always private (only the owner and the app's readers see them), whatever the agent asked for.
-    const input = askStep ? { ...parsed.input, private: true } : parsed.input;
+    // A security agent's scheduled scan raises privately too (its skill says so; the sink holds it).
+    const forcePrivate = askStep || (scanStep && run.agent.startsWith('security:'));
+    const input = forcePrivate ? { ...parsed.input, private: true } : parsed.input;
 
     // An alert run's tools are its add-on agent's (`raise` only, VS-2), read from the security pack
     // the launch loaded (`alertAgentTools`); never the development lane's.
     const applied = deps.factory.current();
-    const alertTools = alertScan ? (deps.alertAgentTools?.(run.agent) ?? null) : null;
-    const facts = alertScan
-      ? factsFor(
-          applied && alertTools ? { ...applied, lane: { ...applied.lane, agentTools: [...alertTools] } } : null,
-          step.kind,
-          input,
-        )
-      : factsFor(applied, step.kind, input);
+    const alertTools = scanStep ? (deps.alertAgentTools?.(run.agent) ?? null) : null;
+    const askTools = askStep ? (deps.answerAgentTools?.() ?? null) : null;
+    const ownTools = scanStep ? alertTools : askStep ? askTools : undefined;
+    const facts =
+      ownTools !== undefined
+        ? factsFor(
+            applied && ownTools ? { ...applied, lane: { ...applied.lane, agentTools: [...ownTools] } } : null,
+            step.kind,
+            input,
+          )
+        : factsFor(applied, step.kind, input);
     // The mask runs whatever the decision: a refusal stores nothing, so masking early costs nothing.
     const prepared = prepareRaise(input);
     const admit = () => {

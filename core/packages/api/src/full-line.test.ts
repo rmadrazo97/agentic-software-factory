@@ -235,7 +235,7 @@ describe('paths (v0.3 §5 paths.ts)', () => {
       onboard: ['AGENTS.md', '**/AGENTS.md'],
       ask: [],
       scan: [],
-      'context-review': ['AGENTS.md', '**/AGENTS.md', 'context/**', '**/context/**'],
+      'context-review': ['AGENTS.md', '**/AGENTS.md', 'context/**/*.md'],
     });
     expect(outsideWriteScope('scan', 'README.md')).toBe(true);
     expect(outsideWriteScope('ask', 'README.md')).toBe(true);

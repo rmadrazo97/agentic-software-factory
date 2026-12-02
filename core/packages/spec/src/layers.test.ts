@@ -500,6 +500,18 @@ describe('v1.x TRG: schedule and alert validate (and switch nothing on: inv-X-1,
     });
     expect(run(files).problems.filter((p) => p.rule === 'unsupported-in-v0.1')).toEqual([]);
   });
+
+  it('wave 1 wiring: the scan lanes reach the configuration by name (absent without one, X1)', () => {
+    const report = run(
+      v01Files((d) => {
+        lanes(d).nightly = { triggers: ['schedule'], agent: 'core:implementer', maxOpenPRs: 1 } as Lane;
+        d.policy.spec.apps = { 'my-app': { triggers: ['request', 'schedule'] } };
+      }),
+    );
+    expect(report.problems).toEqual([]);
+    expect(report.config?.scanLanes).toEqual({ nightly: { trigger: 'schedule', agent: 'core:implementer' } });
+    expect(run(v01Files()).config).not.toHaveProperty('scanLanes');
+  });
 });
 
 describe('v1.x MAP stays refused until its wiring (wave 1 fix; security review 1, correctness review 1)', () => {

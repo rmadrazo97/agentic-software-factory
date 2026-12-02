@@ -59,21 +59,23 @@ function checkStepShape(i: StartStepInput): void {
  */
 /**
  * A step of a run with no item: a replay run's `build` step (v0.8, inv-80), or (v0.8 agentic
- * defence, TRG-4) an `alert` run's one `scan` step. Any other pairing is refused.
+ * defence, TRG-4) an `alert` run's one `scan` step, or (v1.x TRG) a `schedule` run's. Any other
+ * pairing is refused.
  */
 async function startReplayStep(db: Db, i: StartStepInput & { runId: string }): Promise<RunStep> {
-  if (i.kind !== 'build' && i.kind !== 'scan') {
-    throw new StoreInputError('step', 'a run with no item has build (replay) or scan (alert) steps only');
+  if (i.kind !== 'build' && i.kind !== 'scan' && i.kind !== 'ask') {
+    throw new StoreInputError('step', 'a run with no item has build (replay), scan (alert) or ask (ask) steps only');
   }
   if (!isUuid(i.runId)) throw new StoreConflictError('not-found', 'run not found');
-  const trigger = i.kind === 'build' ? 'replay' : 'alert';
+  // v1.x: a `schedule` run's scan step (TRG), an `ask` run's ask step (ASK).
+  const triggers = i.kind === 'build' ? ['replay'] : i.kind === 'scan' ? ['alert', 'schedule'] : ['ask'];
   return db.atomic(async (t) => {
     const runs = await t.query<{ trigger: string; state: string }>(
       'SELECT trigger, state FROM runs WHERE id = $1 FOR UPDATE',
       [i.runId],
     );
     const run = runs[0];
-    if (run?.trigger !== trigger) throw new StoreConflictError('not-found', 'run not found');
+    if (!run || !triggers.includes(run.trigger)) throw new StoreConflictError('not-found', 'run not found');
     if (run.state !== 'running') throw new StoreConflictError('state', `run is ${run.state}, cannot start a step`);
     const rows = await t.query(
       `INSERT INTO run_steps (run_id, work_item_id, seq, kind, mcp_token_hash)

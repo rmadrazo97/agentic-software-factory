@@ -5,11 +5,15 @@
 -- the `schedules` table and `runs_form`'s `schedule` arm (plan-v0.8-security §3 step 7). Empty while
 -- `DeployConfig.schedules` is absent (no clock tick runs; inv-X-1).
 
--- When a scheduled lane last fired for an app (the clock's catch-up: one firing per missed window).
+-- When a scheduled lane last fired for an app (the clock's catch-up: one firing per missed window),
+-- and the `schedule` run that firing queued (null: the first sight, which fires nothing). A run's
+-- lane name is read here (`runs.lane` records the lane kind, `maintenance`); the clock queues no new
+-- run while this one is live. (v1.x wave 1 wiring: `run_id` added in place, the file is unreleased.)
 CREATE TABLE schedules (
   app text NOT NULL CHECK (app ~ '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'),
   lane text NOT NULL CHECK (lane ~ '^[a-z][a-z0-9-]{0,31}$'),
   last_fired_at timestamptz NOT NULL,
+  run_id uuid UNIQUE REFERENCES runs (id),
   PRIMARY KEY (app, lane)
 );
 REVOKE ALL ON schedules FROM PUBLIC;

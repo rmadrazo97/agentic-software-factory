@@ -127,9 +127,9 @@ describe('refusals', () => {
       expect(r.status).toBe(400);
       expect(r.json.error).toMatchObject({ code: 'invalid-input', rule: 'schema' });
     }
-    await expect(api.invoker.call('status', { chatUser: 'T0001:U0001' } as never, { door: 'mcp' })).rejects.toMatchObject(
-      { code: 'invalid-input' },
-    );
+    await expect(
+      api.invoker.call('status', { chatUser: 'T0001:U0001' } as never, { door: 'mcp' }),
+    ).rejects.toMatchObject({ code: 'invalid-input' });
     expect(calls).toEqual([]);
   });
 

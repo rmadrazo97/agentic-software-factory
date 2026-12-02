@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { parseCommand } from './commands.js';
 
+describe('v1.x ASK: ask <question>', () => {
+  it('the rest of the message is the question, as data; empty or over 1000 characters is help', () => {
+    expect(parseCommand('ask how do refunds work?')).toEqual({ kind: 'ask', question: 'how do refunds work?' });
+    expect(parseCommand('ask   ')).toEqual({ kind: 'help', problem: 'bad-arguments' });
+    expect(parseCommand(`ask ${'x'.repeat(1001)}`)).toEqual({ kind: 'help', problem: 'bad-arguments' });
+  });
+});
+
 describe('parseCommand', () => {
   it('reads each command', () => {
     expect(parseCommand('status')).toEqual({ kind: 'status', key: null });

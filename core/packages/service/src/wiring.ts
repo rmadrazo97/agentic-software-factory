@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { type OsvFetch, osvScanner, osvSource } from '@asf/advisory-osv';
 import {
+  type AskStore,
   type DeployConfig,
   type DeployProxyConfig,
   deployModeOf,
@@ -95,6 +96,7 @@ import * as replayFolder from './replay/index.js';
 import * as reviewFolder from './review/index.js';
 import * as runFolder from './run/index.js';
 import * as sessionFolder from './session/index.js';
+import { schedulesOn } from './triggers/clock.js';
 import { hooksOn } from './triggers/hooks.js';
 import { registryMeta } from './watch/registry.js';
 import { sandboxScannerExec } from './watch/scanner-exec.js';
@@ -856,9 +858,11 @@ export function defencePortsFor(
   const pg = store as Store & DefenceStore;
   const deploy = config.deploy;
   const hooks = hooksOn(deploy?.hooks);
+  // v1.x TRG: the clock's rows live in the same trigger store.
+  const scheduled = schedulesOn(deploy?.schedules);
   const watch = deploy?.depWatch;
   const out: { -readonly [K in keyof DefencePorts]: DefencePorts[K] } = { ...given };
-  if (hooks && !out.triggers && pg.triggers) out.triggers = pg.triggers;
+  if ((hooks || scheduled) && !out.triggers && pg.triggers) out.triggers = pg.triggers;
   if ((hooks || watch) && !out.pagedKeys && pg.pagedKeys) out.pagedKeys = pg.pagedKeys;
   // Defence-fix §2, §3: the watch's store is always given (a read port; it turns nothing on): the
   // `MAL-` run guard reads it (absent: "none open"), and the forge poll counts the per-app cap with it.
@@ -879,7 +883,7 @@ export function defencePortsFor(
     delete out.dependencyScanner;
     delete out.advisories;
   }
-  if (!hooks) delete out.triggers;
+  if (!hooks && !scheduled) delete out.triggers;
   return Object.values(out).some((v) => v !== undefined) ? out : undefined;
 }
 
@@ -1268,5 +1272,113 @@ export function defaultServiceParts(
       ),
       reaper: hasMethods<Reaper>(factoryOf(reaper, E.reaper.factory, E.reaper.path)(ctx), ['sweep'], 'reaper'),
     } satisfies ServiceParts;
+  };
+}
+
+// ---- v1.x wave 1 (plan-v1.x §3, §5; inv-X-2): the optional modules, loaded only when switched on ----
+
+/** A running accept page (ACC): its public origin, the hand-over link of a key, and its close. */
+export interface AcceptPage {
+  readonly origin: string;
+  readonly address: { host: string; port: number };
+  /** `<origin>/accept/<key>`: the origin and the key, nothing else (ACC-3). */
+  link(key: string): string;
+  close(): Promise<void>;
+}
+
+/** Test seams for the accept page: the identity provider's origins, a fetch, the listen port, the clock. */
+export interface AcceptPageOptions {
+  idp?: { webBaseUrl: string; apiBaseUrl: string };
+  fetch?: typeof fetch;
+  port?: number;
+  now?: () => number;
+}
+
+/**
+ * v1.x ACC: binds the accept page when `DeployConfig.accept` is set (null: off, nothing imported or
+ * bound; inv-X-1, X-2). `@asf/accept-screen` is loaded here by a dynamic import only. A present but
+ * wrong block (an origin that is not https or loopback http, a registry entry that is missing, of
+ * another kind or the factory App's) throws, naming `accept` (X-4).
+ */
+export async function startAcceptPage(ctx: ServiceContext, o: AcceptPageOptions = {}): Promise<AcceptPage | null> {
+  const accept = ctx.config.deploy?.accept;
+  if (!accept) return null;
+  const { acceptBackendFor, acceptIdentityFor } = await import('./accept/index.js');
+  const identity = await acceptIdentityFor(ctx.config.deploy);
+  const mod = await import('@asf/accept-screen');
+  const options = mod.resolveAcceptScreen(accept, {
+    credential: (name) => (identity && name === accept.oauthClient ? identity : null),
+    factoryClientId: ctx.config.githubApp.clientId,
+    owner: { id: ctx.config.owner.id, login: ctx.config.owner.login },
+    backend: acceptBackendFor(ctx),
+    ...(o.idp ? { idp: o.idp } : {}),
+    ...(o.fetch ? { fetch: o.fetch } : {}),
+    ...(o.now ? { now: o.now } : {}),
+    log: (event, fields = {}) => ctx.log.info(event, fields),
+  });
+  if (!options) return null;
+  const running = await mod.startAcceptScreen(
+    o.port === undefined ? options : { ...options, listen: { ...options.listen, port: o.port } },
+  );
+  return {
+    origin: options.origin,
+    address: running.address,
+    link: (key) => mod.acceptLink(options.origin, key),
+    close: () => running.close(),
+  };
+}
+
+/**
+ * v1.x ASK: the `ask` action when `DeployConfig.ask` is set (null: off, nothing imported, no door
+ * serves it; inv-X-1, X-2). `@asf/ask` is loaded here by a dynamic import only. A present but wrong
+ * block, or a store with no ask port, throws, naming `ask` (X-4). On, each call reads the design's
+ * own switch again: the applied locked core pack must hold `core:answer` (else `not-enabled`).
+ */
+export async function askServingFor(
+  ctx: ServiceContext,
+  asks: AskStore | undefined,
+): Promise<import('./ask/index.js').AskServing | null> {
+  const deployAsk = ctx.config.deploy?.ask;
+  if (deployAsk === undefined) return null;
+  const mod = await import('@asf/ask');
+  mod.parseDeployAsk(deployAsk);
+  if (!asks) throw new DeployWiringError('ask: the store has no ask port (the ask_log table)');
+  const { askerOf, askRunnerFor } = await import('./ask/index.js');
+  const ask = mod.createAsk({
+    // The applied locked pack's (`source` set); the built-in fallback never switches `ask` on.
+    askSwitch: () =>
+      mod.askSwitch({ deployAsk, packAgents: ctx.pack.source !== null && ctx.pack.agents.answer ? ['answer'] : [] }),
+    config: () => {
+      const c = ctx.factory.current();
+      if (!c) throw new DeployWiringError('ask: no applied configuration');
+      return {
+        controlRepo: ctx.config.controlRepo,
+        apps: Object.fromEntries(Object.entries(c.apps).map(([name, a]) => [name, { repo: a.repo }])),
+        deny: c.policy.deny,
+      };
+    },
+    forge: ctx.forge,
+    store: asks,
+    runner: askRunnerFor(ctx, asks),
+    now: () => ctx.clock.now(),
+    // Numbers and codes only (`ask.answered`, `ask.refused`); never the question.
+    log: (e) => {
+      void ctx.store
+        .appendLog({
+          event: e.event,
+          data: e.data,
+          workItemId: null,
+          runId: null,
+          stepId: null,
+          decision: e.event === 'ask.answered' ? 'ok' : 'refused',
+          reason: null,
+          actor: 'service',
+        } as Parameters<ServiceContext['store']['appendLog']>[0])
+        .catch(() => ctx.log.error('ask.log_failed', { event: e.event }));
+    },
+  });
+  return {
+    ask: async (input, caller, user) => ask.ask(input, await askerOf(ctx, caller, user)),
+    expire: () => ask.expire(),
   };
 }

@@ -21,6 +21,7 @@
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import {
+  type AnswerStepInput,
   type CorePack,
   DEFAULT_EFFECTIVE_SANDBOX,
   type DeployConfig,
@@ -68,6 +69,7 @@ import { addOnKitText } from '@asf/spec';
 import {
   type AlertStepRequest,
   type AnyStepRequest,
+  type AskStepRequest,
   NotWired,
   type ReplayStepRequest,
   type RepoFacts,
@@ -82,6 +84,7 @@ import {
 import { appCredentialNames, CredentialRefused, credentialSecrets } from '../credentials/index.js';
 import { egressStartFailure, type KeyEgressPlanRequest } from '../egress/index.js';
 import { sandboxStartGate } from '../gates/sandbox.js';
+import { isLocalMode } from '../local-mode.js';
 import { securityAgentTools, securityPackOf } from '../triggers/addon.js';
 import { maliciousRunGuard } from '../watch/watch.js';
 import { withheldFromAlertRun } from './alert-run.js';
@@ -235,8 +238,11 @@ export class Executor implements StepExecutor {
     // work item, no publish, no `raise`, no branch. Its literals are checked before anything starts.
     // v0.8 agentic defence (TRG-4, VS-6): the alert form (`AlertStepRequest`): an `alert` run's one
     // `scan` step, no work item, no publish, no branch; checked before anything starts too.
+    // v1.x ASK (wave 1): the ask form (`AskStepRequest`): an `ask` run's one `ask` step over its
+    // mount (no checkout, no work item, no publish, no branch); checked before anything starts too.
     if (r.workItemId === null) {
       if (r.kind === 'scan') checkAlertRequest(r);
+      else if (r.kind === 'ask') checkAskRequest(r);
       else checkReplayRequest(r);
     }
     const i: StepRequest = r;
@@ -292,13 +298,26 @@ export class Executor implements StepExecutor {
     // only an `alert` run runs one (TRG-4); its kit is the locked core pack's scan rules, then the
     // locked security pack's agent card and skill (`addOnKitText`). Either missing refuses it.
     const alertRun = run?.trigger === 'alert';
-    if ((i.kind === 'scan') !== alertRun || (alertRun && i.alert !== true)) {
+    // v1.x TRG (wave 1 wiring): a `schedule` run's one `scan` step takes the alert form too (no item,
+    // no publish, no credential, nothing but the model), its input's trigger the run's own.
+    const scheduleRun = run?.trigger === 'schedule';
+    const scanRun = alertRun || scheduleRun;
+    if ((i.kind === 'scan') !== scanRun || (scanRun && i.alert !== true)) {
       throw new StartRefused('preflight', ['no-kit-text']);
     }
-    // v1.x (V1x design D3): `ask` and `context-review` have no core kit text until their module's
-    // pack text lands (wiring); until then a step of either is refused here (fail closed).
-    if (i.kind !== 'scan' && !isV08StepKind(i.kind)) throw new StartRefused('preflight', ['no-kit-text']);
-    let kitText: string = i.kind === 'scan' ? '' : ctx.pack.kitText[i.kind];
+    if (scanRun && (i.input as ScanInput | undefined)?.trigger !== run?.trigger) {
+      throw new StartRefused('preflight', ['alert-form']);
+    }
+    // v1.x ASK (wave 1): an `ask` step runs only as an `ask` run's own step, and an `ask` run runs
+    // nothing else; its kit is the locked core pack's `ask` text (`core:answer`'s card and skill).
+    const askRun = run?.trigger === 'ask';
+    if ((i.kind === 'ask') !== askRun || (askRun && i.ask !== true))
+      throw new StartRefused('preflight', ['no-kit-text']);
+    // v1.x (V1x design D3): `context-review` has no core kit text until CUR's pack text lands (wave
+    // 2); until then a step of it is refused here (fail closed).
+    if (i.kind !== 'scan' && i.kind !== 'ask' && !isV08StepKind(i.kind))
+      throw new StartRefused('preflight', ['no-kit-text']);
+    let kitText: string = i.kind === 'scan' || i.kind === 'ask' ? '' : ctx.pack.kitText[i.kind];
     let stdinText = i.stdinText;
     let packUsed: string = ctx.pack.source?.commit ?? 'builtin';
     let runPack: CorePack | null = null;
@@ -317,6 +336,12 @@ export class Executor implements StepExecutor {
         kitText = text;
         stdinText = stdin;
         alertTools = securityAgentTools(ctx, run.agent);
+      } else if (i.kind === 'ask') {
+        const text = locked.pack.kitText.ask;
+        const stdin = locked.pack.stdin.ask;
+        if (!text || !stdin || !locked.pack.agents.answer) throw new StartRefused('preflight', ['no-kit-text']);
+        kitText = text;
+        stdinText = stdin;
       } else {
         kitText = locked.pack.kitText[i.kind];
         // v0.8 (3.6): an event item's run is `sre`'s: its card in place of the implementer's. A locked
@@ -352,7 +377,13 @@ export class Executor implements StepExecutor {
       token !== null &&
       (i.kind === 'scan'
         ? raiseToolAllowed({ stepKind: 'scan', agentTools: alertTools, ceilingsTools: config.policy.ceilings.tools })
-        : launchRaise(i.kind, config));
+        : i.kind === 'ask'
+          ? raiseToolAllowed({
+              stepKind: 'ask',
+              agentTools: runPack?.agents.answer?.tools ?? null,
+              ceilingsTools: config.policy.ceilings.tools,
+            })
+          : launchRaise(i.kind, config));
     if (raise && runPack && i.kind !== 'scan') kitText = withRaiseSkill(kitText, runPack);
     const step = await ctx.store.startStep({
       runId: i.runId ?? null,
@@ -404,8 +435,13 @@ export class Executor implements StepExecutor {
     try {
       // Preflight is pure and needs no sandbox: do it first.
       // v0.8 agentic defence (SEC-1): an `alert` run never mounts the withheld paths.
-      const checkedOut = i.checkout ? await this.checkoutEntries(i.checkout, config, replay?.deny ?? []) : null;
-      const entries = checkedOut && alertRun ? checkedOut.filter((e) => !withheldFromAlertRun(e.path)) : checkedOut;
+      // v1.x ASK: an ask step's worktree is its mount (AGENTS.md and context files only, ASK-1).
+      const checkedOut = i.checkout
+        ? await this.checkoutEntries(i.checkout, config, replay?.deny ?? [])
+        : askRun
+          ? [...(i.mount ?? [])]
+          : null;
+      const entries = checkedOut && scanRun ? checkedOut.filter((e) => !withheldFromAlertRun(e.path)) : checkedOut;
       const protectedEntries = await this.protectedEntries(i, run, entries, config);
       const refusals = ctx.harness.preflight({
         hostEnv: ctx.hostEnv,
@@ -482,14 +518,20 @@ export class Executor implements StepExecutor {
       const names =
         app === null
           ? null
-          : alertRun || !(await this.testCredentialsAllowed(app))
+          : scanRun || askRun || !(await this.testCredentialsAllowed(app))
             ? []
             : appCredentialNames(config, app);
       // A replay never asks the forge (inv-80): its repo reads as private (`null`, the gate's reading).
       const repos = replay ? replayRepoFacts(i) : await this.repoFacts(i, config);
-      const plan = this.egressPlan(sbRunId, alertRun ? modelOnly(config) : config, route, repos, mcp, names);
+      const plan = this.egressPlan(sbRunId, scanRun || askRun ? modelOnly(config) : config, route, repos, mcp, names);
       // inv-90: an `alert` run's step reaches the model (and on its key route the MCP door) only.
       if (alertRun && !planIsModelOnly(plan)) throw refusedAs('proxy-refused', ['alert-egress']);
+      // v1.x TRG: a `schedule` run's likewise; on the seat route its harness reaches the seat
+      // listener as every seat step does (the schedule is the owner's own config, not outside input).
+      // v1.x ASK (ASK-5): an `ask` run's step likewise. Decision 80: in local mode egress is open for
+      // every step (a protection named off at start), so the check does not apply there.
+      if ((scheduleRun || askRun) && !isLocalMode(ctx.config) && !planIsModelOnly({ ...plan, seat: null }))
+        throw refusedAs('proxy-refused', ['alert-egress']);
       stop();
 
       // 3.1 (identity 7, 9; inv-62, inv-63): the key, checked and its issue recorded, goes to the
@@ -617,7 +659,7 @@ export class Executor implements StepExecutor {
       if (entries) await ctx.sandbox.putFiles(handle, tarFromEntries(entries), STEP_DIRS.worktree);
       // v0.8 agentic defence (VS-3, VS-6; inv-86): a run step's package-manager settings, with the
       // run's one exception when it has one (written to the run row first).
-      if (run && entries) {
+      if (run && entries && !askRun) {
         const exception = i.kind === 'build' || i.kind === 'fix' ? await runException(ctx, run) : null;
         const pm = stepPackageConfig(exception);
         pmEnv = pm.env;
@@ -632,7 +674,12 @@ export class Executor implements StepExecutor {
       const launch = ctx.harness.launch({
         kind: i.kind,
         modelId,
-        maxTurns: i.kind === 'scan' ? Math.min(stepMaxTurns(config), STEP_LIMITS.scanTurns) : stepMaxTurns(config),
+        maxTurns:
+          i.kind === 'scan'
+            ? Math.min(stepMaxTurns(config), STEP_LIMITS.scanTurns)
+            : i.kind === 'ask'
+              ? Math.min(stepMaxTurns(config), STEP_LIMITS.askTurns)
+              : stepMaxTurns(config),
         // The door's bound address, not the configured port (a test binds port 0).
         ...(token ? { mcp: { url: ctx.mcpUrl(), token } } : {}),
         outputSchema: stepOutputJsonSchema(i.kind),
@@ -1286,9 +1333,12 @@ function withinMs<T>(p: Promise<T>, ms: number): Promise<T> {
 /** A step as the executor runs it: an item's step, or a replay run's build step (no item). */
 type StepRequest = Omit<RunStepRequest, 'workItemId' | 'input'> & {
   workItemId: string | null;
-  input?: RunStepRequest['input'] | ScanInput;
+  input?: RunStepRequest['input'] | ScanInput | AnswerStepInput;
   replay?: ReplayRun;
   alert?: true;
+  /** v1.x ASK: the ask form's literal and its mount (the worktree; no checkout). */
+  ask?: true;
+  mount?: readonly TarEntry[];
 };
 
 /**
@@ -1321,11 +1371,27 @@ function checkAlertRequest(r: AlertStepRequest): void {
     r.alert === true &&
     r.kind === 'scan' &&
     r.input?.kind === 'scan' &&
-    r.input.trigger === 'alert' &&
+    (r.input.trigger === 'alert' || r.input.trigger === 'schedule') &&
     typeof r.runId === 'string' &&
     r.checkout?.commit === r.input.commit &&
     r.checkout.overlayProtected === undefined;
   if (!ok) throw new StartRefused('preflight', ['alert-form']);
+}
+
+/**
+ * v1.x ASK: the ask form's literals (`AskStepRequest`): an `ask` step of a run, its input an `ask`
+ * input, a mount and no checkout, no kit file. Anything else refuses first.
+ */
+function checkAskRequest(r: AskStepRequest): void {
+  const ok =
+    r.ask === true &&
+    r.kind === 'ask' &&
+    r.input?.kind === 'ask' &&
+    typeof r.runId === 'string' &&
+    (r as { checkout?: unknown }).checkout === undefined &&
+    Array.isArray(r.mount) &&
+    ((r as { kitFiles?: unknown[] }).kitFiles ?? []).length === 0;
+  if (!ok) throw new StartRefused('preflight', ['ask-form']);
 }
 
 /**

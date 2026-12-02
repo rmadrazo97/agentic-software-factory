@@ -140,6 +140,13 @@ export function buildEffectiveConfig(
     'a request lane',
   );
   const session: Lane | undefined = lanes.find((l) => laneKind(l) === 'session');
+  // v1.x TRG: the scan lanes (one `schedule` or `alert` trigger each, with an agent), by name.
+  const scanLanes = Object.entries(spec.lanes).flatMap(([name, l]) => {
+    const kind = laneKind(l);
+    return (kind === 'schedule' || kind === 'alert') && typeof l.agent === 'string'
+      ? [[name, { trigger: kind, agent: l.agent }] as const]
+      : [];
+  });
   const laneMax = need(request.maxOpenPRs, 'the request lane maxOpenPRs');
 
   const inForce = policiesInForce(tree);
@@ -241,6 +248,8 @@ export function buildEffectiveConfig(
     pack: packs.pack === null ? null : { ...packs.pack },
     // v0.8 agentic defence (VS-6): present only with a pinned security pack (X-1: absent by default).
     ...(packs.security ? { addOnPacks: { security: { ...packs.security } } } : {}),
+    // v1.x TRG: only when the factory declares a scan lane; absent stays absent (X1).
+    ...(scanLanes.length > 0 ? { scanLanes: Object.fromEntries(scanLanes) } : {}),
     // v1.x CHT (decision 65): only when the factory writes `chat`; absent stays absent (X1), and
     // an unset `history` reads false.
     ...(spec.chat !== undefined ? { chat: { history: spec.chat.history === true } } : {}),

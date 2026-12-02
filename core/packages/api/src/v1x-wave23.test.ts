@@ -203,9 +203,15 @@ describe('CUR (D3): context-review', () => {
     expect(STEP_TOOLS['context-review'].tools).toEqual(['Read', 'Grep', 'Glob']);
     expect(SANDBOX_TOOLS_BY_KIND['context-review']).toEqual(['read']);
     expect(RAISE_STEP_KINDS as readonly string[]).not.toContain('context-review');
-    expect(STEP_WRITE_SCOPE['context-review']).toContain('**/context/**');
-    expect(outsideWriteScope('context-review', 'apps/web/context/a.md')).toBe(false);
+    expect(STEP_WRITE_SCOPE['context-review']).toEqual(['AGENTS.md', '**/AGENTS.md', 'context/**/*.md']);
+    expect(outsideWriteScope('context-review', 'context/a.md')).toBe(false);
+    expect(outsideWriteScope('context-review', 'context/data/orders.md')).toBe(false);
+    expect(outsideWriteScope('context-review', 'apps/web/AGENTS.md')).toBe(false);
     expect(outsideWriteScope('context-review', 'src/x.ts')).toBe(true);
+    // Wave 1 fix (security review 7): no `context/` folder elsewhere, and Markdown only.
+    expect(outsideWriteScope('context-review', 'src/context/db.ts')).toBe(true);
+    expect(outsideWriteScope('context-review', 'src/context/notes.md')).toBe(true);
+    expect(outsideWriteScope('context-review', 'context/run.sh')).toBe(true);
     expect(STEP_OUTPUT_SCHEMAS['context-review']).toBe(CandidateSchema);
     expect(stepOutputJsonSchema('context-review').type).toBe('object');
   });

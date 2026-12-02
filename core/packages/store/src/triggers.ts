@@ -48,6 +48,15 @@ function checkSource(source: string): void {
   if (!HookSourceNameSchema.safeParse(source).success) refuse('hook source name refused');
 }
 
+/** `pg_advisory_xact_lock(int, int)` namespace of the clock, per app and lane ('ASF\5'). */
+const SCHEDULE_NAMESPACE = 0x41534605;
+const LANE_RE = /^[a-z][a-z0-9-]{0,31}$/;
+
+function checkLane(app: string, lane: string): void {
+  if (typeof app !== 'string' || !APP_RE.test(app)) refuse('schedule app refused');
+  if (typeof lane !== 'string' || !LANE_RE.test(lane)) refuse('schedule lane refused');
+}
+
 function validDate(d: Date): boolean {
   return d instanceof Date && Number.isFinite(d.getTime());
 }
@@ -117,7 +126,7 @@ export function triggerStore(db: Db): TriggerStore & HookLedgerRelease {
       return db.atomic(async (t) => {
         const rows = await t.query<{ id: string }>(
           `UPDATE runs SET state = 'done', expires_at = NULL, claimed_by = NULL, claimed_at = NULL
-            WHERE id = $1 AND trigger = 'alert' AND state = 'running' RETURNING id`,
+            WHERE id = $1 AND trigger IN ('alert', 'schedule') AND state = 'running' RETURNING id`,
           [runId],
         );
         if (!rows[0]) return false;
@@ -181,6 +190,100 @@ export function triggerStore(db: Db): TriggerStore & HookLedgerRelease {
       if (!validDate(now)) refuse('purge time refused');
       const rows = await db.query('DELETE FROM hook_deliveries WHERE expires_at <= $1 RETURNING 1', [now]);
       return rows.length;
+    },
+
+    // ---- v1.x TRG: the clock (`schedules`; wave 1 wiring) ----
+
+    async scheduleFired(app, lane) {
+      checkLane(app, lane);
+      const rows = await db.query<{ at: Date }>(
+        'SELECT last_fired_at AS at FROM schedules WHERE app = $1 AND lane = $2',
+        [app, lane],
+      );
+      return rows[0]?.at ?? null;
+    },
+
+    async markScheduleFired(app, lane, at) {
+      checkLane(app, lane);
+      if (!validDate(at)) refuse('schedule time refused');
+      await db.query(
+        `INSERT INTO schedules (app, lane, last_fired_at) VALUES ($1, $2, $3)
+         ON CONFLICT (app, lane) DO UPDATE SET last_fired_at = greatest(schedules.last_fired_at, EXCLUDED.last_fired_at)`,
+        [app, lane, at],
+      );
+    },
+
+    async fireSchedule(e) {
+      checkLane(e.app, e.lane);
+      if (!validDate(e.due)) refuse('schedule time refused');
+      if (e.run !== null && e.run.app !== e.app) refuse('schedule run is for another app');
+      if (e.run !== null && e.run.lane !== 'maintenance') refuse('a schedule run records the lane kind maintenance');
+      return db.atomic(async (t) => {
+        await t.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [SCHEDULE_NAMESPACE, `${e.app}/${e.lane}`]);
+        const last = await t.query<{ at: Date }>(
+          'SELECT last_fired_at AS at FROM schedules WHERE app = $1 AND lane = $2',
+          [e.app, e.lane],
+        );
+        const at = last[0]?.at;
+        if (at && (e.run === null || at.getTime() >= e.due.getTime())) return 'seen' as const;
+        if (e.run !== null) {
+          const live = await t.query(
+            `SELECT 1 FROM schedules s JOIN runs r ON r.id = s.run_id
+              WHERE s.app = $1 AND s.lane = $2 AND r.state IN ('queued', 'running')`,
+            [e.app, e.lane],
+          );
+          if (live.length > 0) return 'live' as const;
+        }
+        await t.query(
+          `INSERT INTO schedules (app, lane, last_fired_at) VALUES ($1, $2, $3)
+           ON CONFLICT (app, lane) DO UPDATE SET last_fired_at = EXCLUDED.last_fired_at`,
+          [e.app, e.lane, e.due],
+        );
+        if (e.run === null) return { runId: null };
+        const run = e.run;
+        const inserted = await t.query<{ id: string }>(
+          `INSERT INTO runs (app, lane, agent, trigger, route, spend_note, isolation_delivered, egress_delivered,
+             harness_type, harness_version, model_tier, model_id, factory_commit, app_commit, start_class)
+           VALUES ($1, $2, $3, 'schedule', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'background')
+           RETURNING id`,
+          [
+            run.app,
+            run.lane,
+            run.agent,
+            run.route,
+            run.route === 'seat' ? (run.spendNote ?? 'seat, uncounted') : null,
+            run.isolationDelivered,
+            run.egressDelivered,
+            run.harnessType,
+            run.harnessVersion,
+            run.modelTier,
+            run.modelId,
+            run.factoryCommit,
+            run.appCommit,
+          ],
+        );
+        const runId = String(inserted[0]?.id);
+        await t.query('UPDATE schedules SET run_id = $3 WHERE app = $1 AND lane = $2', [e.app, e.lane, runId]);
+        await appendLog(t, {
+          event: 'schedule.fired',
+          data: { lane: e.lane },
+          workItemId: null,
+          runId,
+          stepId: null,
+          decision: 'ok',
+          reason: null,
+          actor: e.actor as Actor,
+        });
+        return { runId };
+      });
+    },
+
+    async scheduleOfRun(runId) {
+      if (typeof runId !== 'string' || !isUuid(runId)) return null;
+      const rows = await db.query<{ app: string; lane: string }>('SELECT app, lane FROM schedules WHERE run_id = $1', [
+        runId,
+      ]);
+      return rows[0] ? { app: rows[0].app, lane: rows[0].lane } : null;
     },
 
     async alertCounts({ source, rule, now }) {

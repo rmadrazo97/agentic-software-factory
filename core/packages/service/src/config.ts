@@ -4,14 +4,17 @@
 import { homedir } from 'node:os';
 import { isAbsolute, join, normalize } from 'node:path';
 import {
+  AcceptDeployConfigSchema,
   DEFAULT_PORTS,
   DEPLOY_MODES,
+  DeployAskConfigSchema,
   DeployCredentialSchema,
   DeployDumpSchema,
   DeployImageSchema,
   DeployListenSchema,
   DeployModelKeySchema,
   DeployPagesSchema,
+  DeploySchedulesSchema,
   DeployTrackerSchema,
   DepWatchConfigSchema,
   type HooksConfig,
@@ -252,6 +255,14 @@ const DeploySchema = z
     // in full by `@asf/webhooks`' loader at wiring (VS-1); absent, no listener is bound (inv-X-1).
     hooks: z.custom<HooksConfig>((v) => v !== null && typeof v === 'object' && !Array.isArray(v)).optional(),
     depWatch: DepWatchConfigSchema.optional(),
+    // v1.x wave 1 (plan-v1.x §4; the start-up refusals lifted only for these three): each module is
+    // off while its key is absent (inv-X-1), and a present but wrong one refuses the start, naming
+    // the module (X-4). ACC: the accept page (`accept/`, `@asf/accept-screen` loaded by wiring only
+    // when set). TRG: the clock (`triggers/clock.ts`; each cron is parsed at start). ASK: the `ask`
+    // action (`ask/`, `@asf/ask`), on with the locked core pack's `core:answer` agent too.
+    accept: AcceptDeployConfigSchema.optional(),
+    schedules: DeploySchedulesSchema.optional(),
+    ask: DeployAskConfigSchema.optional(),
   })
   .strict()
   .superRefine((d, c) => {

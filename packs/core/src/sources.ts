@@ -59,7 +59,7 @@ export const PACK_API = 'asf.dev/v1alpha1';
  * writes the `raise` tool's input.
  */
 export type SkillShape =
-  | { readonly kind: V08StepKind; readonly status?: string }
+  | { readonly kind: V08StepKind | 'ask'; readonly status?: string }
   | { readonly tool: typeof RAISE_TOOL };
 export const SKILL_OUTPUT: Readonly<Record<SkillName, SkillShape>> = {
   triage: { kind: 'triage' },
@@ -68,6 +68,8 @@ export const SKILL_OUTPUT: Readonly<Record<SkillName, SkillShape>> = {
   spec: { kind: 'spec', status: 'spec' },
   onboard: { kind: 'onboard' },
   raise: { tool: RAISE_TOOL },
+  answer: { kind: 'ask' },
+  migrate: { kind: 'build' },
 };
 
 export type StdinKind = (typeof STDIN_KINDS)[number];
@@ -87,6 +89,8 @@ export interface PackSources {
   readonly tools: readonly string[];
   /** (v0.8) The `sre` role card body and tools, read and checked like the implementer's. */
   readonly sre: { readonly card: string; readonly tools: readonly string[] };
+  /** (v1.x ASK) The `answer` role card body and tools, read and checked like the others. */
+  readonly answer: { readonly card: string; readonly tools: readonly string[] };
   readonly skills: Readonly<Record<SkillName, string>>;
   readonly kit: Readonly<Record<KitPart, string>>;
   readonly stdin: StdinSentences;
@@ -156,6 +160,7 @@ const StdinSchema = z
     spec: z.string(),
     onboard: z.string(),
     scan: z.string(),
+    ask: z.string(),
   })
   .strict();
 const PackageSchema = z.object({ version: z.string().regex(/^\d+\.\d+\.\d+$/) });
@@ -596,6 +601,7 @@ export function readPackSources(root: string): { sources: PackSources | null; pr
   const version = readVersion(r);
   const agent = readCard(r, 'implementer');
   const sre = readCard(r, 'sre');
+  const answer = readCard(r, 'answer');
   const skills = {} as Record<SkillName, string>;
   let skillsOk = true;
   for (const name of Object.keys(SKILL_FILES) as SkillName[]) {
@@ -612,12 +618,13 @@ export function readPackSources(root: string): { sources: PackSources | null; pr
     version !== null &&
     agent !== null &&
     sre !== null &&
+    answer !== null &&
     skillsOk &&
     kit !== null &&
     stdin !== null &&
     triageStdin !== null &&
     onboardScripts !== null
-      ? { version, card: agent.card, tools: agent.tools, sre, skills, kit, stdin, triageStdin, onboardScripts }
+      ? { version, card: agent.card, tools: agent.tools, sre, answer, skills, kit, stdin, triageStdin, onboardScripts }
       : null;
   return { sources, problems: r.problems };
 }

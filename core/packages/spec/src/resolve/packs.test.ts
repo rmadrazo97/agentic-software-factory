@@ -180,3 +180,21 @@ describe('packs.allow patterns', () => {
     expect(isPlainPackUrl('https://github.com/a/b#x')).toBe(false);
   });
 });
+
+describe('v1.x wave 1 fix (correctness review 5): an add-on pack the service does not load', () => {
+  it('a new-product pin in factory.yaml and the lock is refused, never silently ignored', () => {
+    const files = withLock(lockText({ core: { ...CORE }, 'new-product': { ...CORE } }), (d) => {
+      d.factory.spec.packs = { ...d.factory.spec.packs, 'new-product': { git: CORE.git, ref: CORE.ref } };
+    });
+    const report = validateFactory(files, target);
+    const rules = report.problems.map((p) => p.rule);
+    expect(rules).toContain('unsupported-in-v0.1');
+    expect(rules).toContain('resolve.lock-pack-unsupported');
+    expect(report.config).toBeNull();
+  });
+
+  it('a lock pin alone (no factory.yaml entry) is refused too', () => {
+    const report = validateFactory(withLock(lockText({ core: { ...CORE }, 'new-product': { ...CORE } })), target);
+    expect(report.problems.map((p) => p.rule)).toEqual(['resolve.lock-pack-unsupported']);
+  });
+});

@@ -23,7 +23,12 @@ export const PACKAGE_MANIFEST = 'package.json';
  * The pack's agents (agents design: `core` ships two). v0.8 (plan-v0.8 3.6, V8-7): `sre`, the
  * maintenance lane's agent, started on the three event kinds with a service-built brief.
  */
-export const AGENT_FILES = { implementer: 'agents/implementer.md', sre: 'agents/sre.md' } as const;
+export const AGENT_FILES = {
+  implementer: 'agents/implementer.md',
+  sre: 'agents/sre.md',
+  /** v1.x ASK (wave 1): the `ask` step's card. */
+  answer: 'agents/answer.md',
+} as const;
 export type AgentName = keyof typeof AGENT_FILES;
 export const SKILL_FILES = {
   triage: 'skills/triage/SKILL.md',
@@ -33,6 +38,13 @@ export const SKILL_FILES = {
   onboard: 'skills/onboard/SKILL.md',
   /** v0.5 §4: carried in build and fix only when the run may raise (the service appends it). */
   raise: 'skills/raise/SKILL.md',
+  /** v1.x ASK (wave 1): the `ask` step's skill, with the `answer` card. */
+  answer: 'skills/answer/SKILL.md',
+  /**
+   * v1.x CMP (wave 1, the skill half): a cleanup campaign's sweep, carried in no v0.8 kit text; a
+   * lane attaches it with CMP's scans (wave 2). Text only: shipping it switches nothing on (X-3).
+   */
+  migrate: 'skills/migrate/SKILL.md',
 } as const;
 export type SkillName = keyof typeof SKILL_FILES;
 
@@ -79,14 +91,21 @@ export const KIT_FILES = {
    * the service's `loadPack` (an older pinned tag has none); this pack ships it.
    */
   scan: 'kit/scan.md',
+  /** v1.x ASK (wave 1): the read-only rules of an `ask` step. */
+  ask: 'kit/ask.md',
 } as const;
 export type KitPart = keyof typeof KIT_FILES;
 export const STDIN_FILE = 'kit/stdin.yaml';
 /** The step kinds with a fixed stdin sentence (triage's stdin is `TRIAGE_STDIN_FILE`). */
-export const STDIN_KINDS = ['build', 'fix', 'verify', 'spec', 'onboard', 'scan'] as const satisfies readonly Exclude<
-  PackKitStepKind,
-  'triage'
->[];
+export const STDIN_KINDS = [
+  'build',
+  'fix',
+  'verify',
+  'spec',
+  'onboard',
+  'scan',
+  'ask',
+] as const satisfies readonly Exclude<PackKitStepKind, 'triage'>[];
 /**
  * Triage's stdin template (v0.3 §3.5): fixed text, then the marker line, then a last line that is
  * exactly `TRIAGE_STDIN_PLACEHOLDER`, with no newline after it. The masked request replaces the
@@ -98,7 +117,7 @@ export { TRIAGE_STDIN_PLACEHOLDER };
 export const TRIAGE_REQUEST_MARKER = '----- REQUEST -----';
 
 /** What each step's system-prompt text is made of, in order. `card` and `skill:*` are bodies. */
-export type KitSource = KitPart | 'card' | `skill:${SkillName}`;
+export type KitSource = KitPart | 'card' | 'card:answer' | `skill:${SkillName}`;
 /**
  * v0.8 agentic defence: keyed by every step kind. `scan` is its read-only rules alone (not `run`,
  * which allows installs); the lane's add-on agent card and skill are appended at launch.
@@ -111,11 +130,13 @@ export const KIT_COMPOSITION: Readonly<Record<PackKitStepKind, readonly KitSourc
   spec: ['run', 'spec', 'skill:interview', 'skill:spec'],
   onboard: ['run', 'onboard', 'skill:onboard'],
   scan: ['scan'],
+  // v1.x ASK (wave 1): the read-only rules, then `core:answer`'s card and skill.
+  ask: ['ask', 'card:answer', 'skill:answer'],
 };
 export const SESSION_COMPOSITION: readonly KitSource[] = ['session'];
 
 /** Kit parts that must tell the agent to read its input from `get_step_input`. */
-export const KIT_PARTS_NAMING_TOOL: readonly KitPart[] = ['run', 'session', 'scan'];
+export const KIT_PARTS_NAMING_TOOL: readonly KitPart[] = ['run', 'session', 'scan', 'ask'];
 /** Kit parts that must list the forbidden paths (§7 step 4) a change may not touch. */
 export const KIT_PARTS_LISTING_FORBIDDEN: readonly KitPart[] = ['change'];
 /**

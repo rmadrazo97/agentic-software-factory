@@ -1,5 +1,5 @@
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { OpenGate } from './gate.js';
 import { cleanTake, type PrepareOptions, prepareTake, type Take } from './stage.js';
@@ -225,10 +225,37 @@ describe('clean at merge or withdrawal', () => {
     const { r, video, doc } = await videoTake();
     const take = ok(r);
     const res = await take.clean('withdrawn');
-    expect(res).toEqual({ reason: 'withdrawn', rawMediaDeleted: 1 });
+    expect(res).toEqual({ reason: 'withdrawn', rawMediaDeleted: 1, rawMediaRefused: 0 });
     expect(await exists(video)).toBe(false);
     expect(await exists(take.takeDir)).toBe(false);
     expect(await exists(doc)).toBe(true);
+  });
+
+  it('security review 8: a take record edited to list another file deletes nothing but the take', async () => {
+    const { r, video, doc } = await videoTake();
+    const take = ok(r);
+    const recordFile = join(take.takeDir, 'private', 'take.json');
+    const record = JSON.parse(await readFile(recordFile, 'utf8')) as { rawMedia: Record<string, unknown>[] };
+    const staged = record.rawMedia[0] as Record<string, unknown>;
+    // Another path with the staged file's identity, a bare path (the old format), and a link to the doc.
+    const link = join(dirname(video), 'link-to-doc');
+    await symlink(doc, link);
+    record.rawMedia = [{ ...staged, path: doc }, doc as never, { ...staged, path: link }];
+    await writeFile(recordFile, JSON.stringify(record));
+    const res = await cleanTake(take.takeDir, 'merged');
+    expect(res).toEqual({ reason: 'merged', rawMediaDeleted: 0, rawMediaRefused: 3 });
+    expect(await exists(doc)).toBe(true);
+    expect(await exists(video)).toBe(true);
+    expect(await exists(take.takeDir)).toBe(false);
+  });
+
+  it('a staged file replaced by another one (same path, new inode) is left alone', async () => {
+    const { r, video } = await videoTake();
+    const take = ok(r);
+    await rm(video);
+    await writeFile(video, 'a different file now');
+    expect(await take.clean('merged')).toMatchObject({ rawMediaDeleted: 0, rawMediaRefused: 1 });
+    expect(await exists(video)).toBe(true);
   });
 
   it('refuses a folder that is not a take', async () => {

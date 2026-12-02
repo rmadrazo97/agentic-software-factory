@@ -48,6 +48,7 @@ import {
   type ActionOutput,
   type Actor,
   type AddOnPackContents,
+  type AnswerStepInput,
   type AutoMergeBlocker,
   type BuildInput,
   type ConfigView,
@@ -111,6 +112,7 @@ import type {
   RoutePrep,
   Sandbox,
   SandboxHandle,
+  TarEntry,
   Telemetry,
   Tracker,
   UsageRecord,
@@ -399,8 +401,23 @@ export interface AlertStepRequest extends Omit<RunStepRequest, 'workItemId' | 'i
   alert: true;
 }
 
-/** What `StepExecutor.runStep` takes: an item's step, a replay step or an alert run's scan step (narrow on `workItemId`, then `kind`). */
-export type AnyStepRequest = RunStepRequest | ReplayStepRequest | AlertStepRequest;
+/**
+ * v1.x ASK (wave 1): the one `ask` step of an `ask` run. No work item, checkout, publish or branch:
+ * its worktree is the mount (`AGENTS.md` and `context/**` at each readable repo's protected commit,
+ * ASK-1); no credential and nothing reachable but the model (ASK-5).
+ */
+export interface AskStepRequest
+  extends Omit<RunStepRequest, 'workItemId' | 'input' | 'kitFiles' | 'writeScope' | 'checkout'> {
+  workItemId: null;
+  runId: string;
+  kind: 'ask';
+  input: AnswerStepInput;
+  mount: readonly TarEntry[];
+  ask: true;
+}
+
+/** What `StepExecutor.runStep` takes: an item's step, a replay step, an alert or schedule run's scan step, or an ask run's step (narrow on `workItemId`, then `kind`). */
+export type AnyStepRequest = RunStepRequest | ReplayStepRequest | AlertStepRequest | AskStepRequest;
 
 export interface RunStepResult {
   stepId: string;
@@ -1368,6 +1385,12 @@ export interface RunningService {
     watch(): Promise<readonly DepWatchSummary[]>;
     tick(): Promise<readonly DepWatchSummary[]>;
   };
+  /**
+   * v1.x wave 1: the accept page's origin (null: `DeployConfig.accept` absent, nothing bound) and one
+   * clock tick now (tests; with `DeployConfig.schedules` absent it fires nothing and writes nothing).
+   */
+  readonly accept?: { readonly url: string | null };
+  readonly schedules?: { tick(): Promise<{ fired: number; baseline: number; skipped: number }> };
   /** Runs one loop iteration now (tests drive the loop instead of waiting). */
   tick(): Promise<void>;
   stop(): Promise<void>;

@@ -25,8 +25,11 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
+    "@asf/accept-screen": "workspace:*",
     "@asf/advisory-osv": "workspace:*",
     "@asf/api": "workspace:*",
+    "@asf/ask": "workspace:*",
+    "@asf/campaigns": "workspace:*",
     "@asf/code-health": "workspace:*",
     "@asf/dump-s3": "workspace:*",
     "@asf/forge-github": "workspace:*",

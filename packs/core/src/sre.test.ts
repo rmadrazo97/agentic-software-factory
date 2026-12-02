@@ -17,7 +17,7 @@ const sre = (
 
 describe('the sre card', () => {
   it('ships beside the implementer as core:sre, with no tool', () => {
-    expect(Object.keys(AGENT_FILES).sort()).toEqual(['implementer', 'sre']);
+    expect(Object.keys(AGENT_FILES).sort()).toEqual(['answer', 'implementer', 'sre']);
     expect(sre?.name).toBe('core:sre');
     expect(sre?.tools).toEqual([]);
   });

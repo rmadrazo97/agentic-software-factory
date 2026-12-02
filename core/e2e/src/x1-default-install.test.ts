@@ -7,15 +7,25 @@
 // dependencies, the `validate` output of the e2e fixture, and the core pack's text and goldens for
 // v0.8's step kinds. The live half (bound listeners, loop ticks, loaded workspace packages: inv-X-2)
 // belongs with `wiring.ts` and is the wave's wiring agent's to record.
+//
+// v1.x wave 1 (fix-and-wire, core/.build/notes/v1x-wave1.md "X-1"): (1) a new snapshot of every
+// served action's input and output schema and every MCP tool's listed schema, so a field added to
+// a served schema fails here (correctness review 2: `chatUser` did not). Checked against v0.8 + the
+// agentic defence (main, a2f8e9e): every input and every tool schema is byte-equal; the outputs of
+// `digest`, `getStepInput` and `status` differ only by enum values the static catalogue grew (new
+// step-input kinds, check codes and log events no default install produces). (2) The image's
+// dependencies also read `packs/security` and `packs/new-product` (the image copies them; review 8);
+// unchanged. (3) The core pack's stdin is snapshotted for the kinds v0.8 served (its six and
+// `scan`): the `ask` sentence a v1.x module adds is loaded by no v0.8 step (X-3).
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ACCEPT_HANDOVER_TOOL,
-  AcceptHandoverInputSchema,
   ACTION_NAMES,
   ACTIONS,
+  AcceptHandoverInputSchema,
   DOOR_KINDS,
   doorHolds,
   HTTP_ACTION_NAMES,
@@ -70,7 +80,9 @@ describe('inv-X-1: the default install serves what v0.8 serves', () => {
       ),
       mcpTools: Object.fromEntries(
         [
-          ...MCP_ACTION_NAMES.map((n) => [ACTIONS[n].mcpTool as string, toolInputJsonSchema(ACTIONS[n].input)] as const),
+          ...MCP_ACTION_NAMES.map(
+            (n) => [ACTIONS[n].mcpTool as string, toolInputJsonSchema(ACTIONS[n].input)] as const,
+          ),
           [ACCEPT_HANDOVER_TOOL, toolInputJsonSchema(AcceptHandoverInputSchema)] as const,
           [RAISE_TOOL, toolInputJsonSchema(RaiseInputSchema)] as const,
         ].map(([name, schema]) => [name, sha(JSON.stringify(schema))]),
@@ -116,7 +128,13 @@ describe('inv-X-1: the default install serves what v0.8 serves', () => {
   it('the core pack’s text for v0.8’s step kinds, and its goldens', () => {
     expect({
       kitText: Object.fromEntries(V08_STEP_KINDS.map((k) => [k, sha(corePack.kitText[k])])),
-      stdin: Object.fromEntries(Object.entries(corePack.stdin).map(([k, v]) => [k, sha(v)])),
+      // v1.x wave 1: the kinds v0.8 served (its six and the agentic defence's `scan`); a kind a v1.x
+      // module adds (`ask`) is loaded by no v0.8 step (X-3: a core-pack update alone changes nothing here).
+      stdin: Object.fromEntries(
+        Object.entries(corePack.stdin)
+          .filter(([k]) => k === 'scan' || (V08_STEP_KINDS as readonly string[]).includes(k))
+          .map(([k, v]) => [k, sha(v)]),
+      ),
       session: sha(corePack.sessionKitText),
       goldens: Object.fromEntries(
         walk(join(PACK_CORE, 'golden')).map((p) => [

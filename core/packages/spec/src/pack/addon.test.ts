@@ -143,10 +143,18 @@ describe('addOnKitText: a scan step’s kit text', () => {
     expect(t?.endsWith('\n')).toBe(true);
   });
 
+  it('v1.x TRG: security:scanner (a schedule lane’s agent) reads the scan skill, as its card says', () => {
+    const t = addOnKitText(CORE_SCAN, pack, 'security:scanner');
+    const card = (pack.agents.scanner?.card ?? '').trim();
+    const skill = (pack.skills.scan?.body ?? '').trim();
+    expect(t?.indexOf(card)).toBeGreaterThan(0);
+    expect(t?.indexOf(skill)).toBeGreaterThan(t?.indexOf(card) ?? 0);
+  });
+
   it.each([
     ['no core scan text (an older core pin)', undefined, 'security:log-triage'],
     ['another pack', CORE_SCAN, 'core:log-triage'],
-    ['an agent with no skill of its name', CORE_SCAN, 'security:scanner'],
+    ['a skill with no agent of its name', CORE_SCAN, 'security:script-audit'],
     ['an unknown agent', CORE_SCAN, 'security:nobody'],
     ['an inherited name', CORE_SCAN, 'security:constructor'],
     ['no alias', CORE_SCAN, 'log-triage'],

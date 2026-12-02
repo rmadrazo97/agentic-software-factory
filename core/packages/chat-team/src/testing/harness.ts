@@ -80,6 +80,8 @@ export async function startHarness(o: { channels?: string[]; history?: boolean }
     workspace: TEAM,
     store,
     personOf: fakePersonOf,
+    // The scenario's people are all members; a stranger never reaches a forge session here.
+    isMember: async () => true,
     notify: linkedNotifier(poster),
     log: (l) => logs.push(l),
   });

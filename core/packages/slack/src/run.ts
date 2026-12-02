@@ -57,6 +57,7 @@ export async function runSlackDoor(d: RunDeps): Promise<RunningDoor> {
     logger: d.logger,
     ...(d.pollMs ? { intervalMs: d.pollMs } : {}),
     ...(d.now ? { now: d.now } : {}),
+    ...(config.acceptUrl ? { acceptOrigin: config.acceptUrl } : {}),
   });
   notifierRef = notifier;
   await notifier.start();

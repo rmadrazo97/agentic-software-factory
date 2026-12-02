@@ -72,6 +72,72 @@ describe.skipIf(!baseUrl)('trigger store: postgres only', () => {
   const admin = <T>(sql: string, params: unknown[] = []) =>
     withAdmin(db.url, async (c) => (await c.query(sql, params)).rows as T[]);
 
+  describe('v1.x TRG: the clock (fireSchedule, scheduleOfRun)', () => {
+    const SCHED: AlertRunFields = { ...RUN, agent: 'security:scanner', route: 'seat', spendNote: 'seat, uncounted' };
+    const fire = (due: string, run: AlertRunFields | null = SCHED) =>
+      t.fireSchedule?.({ app: 'shop', lane: 'nightly', due: new Date(due), run, actor: 'service' });
+
+    it('first sight writes the row only; a later due time queues one schedule run (background, no item); a repeat is seen', async () => {
+      expect(await fire('2026-12-02T03:17:00Z', null)).toEqual({ runId: null });
+      expect(await t.scheduleFired?.('shop', 'nightly')).toEqual(new Date('2026-12-02T03:17:00Z'));
+      expect(await admin('SELECT id FROM runs')).toEqual([]);
+      // A first sight again (another process) writes nothing.
+      expect(await fire('2026-12-03T03:17:00Z', null)).toBe('seen');
+      expect(await fire('2026-12-02T03:17:00Z')).toBe('seen');
+      const r = await fire('2026-12-03T03:17:00Z');
+      if (typeof r !== 'object' || r.runId === null) throw new Error('not fired');
+      const [row] = await admin<Record<string, unknown>>(
+        'SELECT trigger, lane, agent, state, start_class, work_item_id, brief_id, branch FROM runs WHERE id = $1',
+        [r.runId],
+      );
+      expect(row).toEqual({
+        trigger: 'schedule',
+        lane: 'maintenance',
+        agent: 'security:scanner',
+        state: 'queued',
+        start_class: 'background',
+        work_item_id: null,
+        brief_id: null,
+        branch: null,
+      });
+      expect(await t.scheduleOfRun?.(r.runId)).toEqual({ app: 'shop', lane: 'nightly' });
+      expect(await fire('2026-12-03T03:17:00Z')).toBe('seen');
+      const log = await admin<{ event: string; data: unknown }>('SELECT event, data FROM run_log WHERE run_id = $1', [
+        r.runId,
+      ]);
+      expect(log).toEqual([{ event: 'schedule.fired', data: { lane: 'nightly' } }]);
+    });
+
+    it('one live run per app and lane: the next due time waits; done, it fires; the run ends done after its scan step', async () => {
+      await fire('2026-12-01T03:17:00Z', null);
+      const r = await fire('2026-12-02T03:17:00Z');
+      if (typeof r !== 'object' || r.runId === null) throw new Error('not fired');
+      expect(await fire('2026-12-03T03:17:00Z')).toBe('live');
+      // The waiting due time is not consumed.
+      expect(await t.scheduleFired?.('shop', 'nightly')).toEqual(new Date('2026-12-02T03:17:00Z'));
+      await admin(`UPDATE runs SET state = 'running' WHERE id = $1`, [r.runId]);
+      expect(await t.endAlertRun?.(r.runId)).toBe(true);
+      const next = await fire('2026-12-03T03:17:00Z');
+      expect(typeof next === 'object' && next.runId).toBeTruthy();
+    });
+
+    it('refuses a lane, an app or a run lane it does not know', async () => {
+      await expect(
+        t.fireSchedule?.({ app: 'shop', lane: 'Bad', due: new Date(), run: null, actor: 'service' }),
+      ).rejects.toThrow(StoreInputError);
+      await expect(
+        t.fireSchedule?.({
+          app: 'shop',
+          lane: 'nightly',
+          due: new Date(),
+          run: { ...SCHED, lane: 'development' },
+          actor: 'service',
+        }),
+      ).rejects.toThrow(StoreInputError);
+      expect(await t.scheduleOfRun?.('not-a-uuid')).toBeNull();
+    });
+  });
+
   describe('VS-6: an alert run ends done after its one scan step', () => {
     it('only a running alert run, with its transition row; anything else is left as it is', async () => {
       const r = await t.insertAlertRun(alert('login-spike', 'end-1'));

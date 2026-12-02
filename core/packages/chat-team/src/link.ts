@@ -61,8 +61,11 @@ export interface ChatLinksOptions {
    */
   personOf: (forgeId: number) => Promise<string>;
   now?: () => number;
-  /** v0.8 members: a forge login with no level gains nothing from a link, so none is made. */
-  isMember?: (forgeId: number) => Promise<boolean>;
+  /**
+   * v0.8 members: a forge login with no level gains nothing from a link, so none is made. Required
+   * (v1.x wave 1 fix, security review 9): without it any forge login could link.
+   */
+  isMember: (forgeId: number) => Promise<boolean>;
   /** Posts a fixed text to the chat account's own DM (the door's `TeamPoster`). Never throws. */
   notify?: (chat: ChatUserRef, forgeLogin: string) => Promise<void>;
   /** Counts and reason codes only. */
@@ -209,7 +212,7 @@ export class ChatLinks {
     const r = this.liveCode(n.code);
     if (!r || r.claimedBy === null || !sameSecret(r.claimedBy, session.id)) return refuse('bad-code');
     this.burn(n.code);
-    if (this.o.isMember && !(await this.o.isMember(session.user.id))) return refuse('not-member');
+    if (!(await this.o.isMember(session.user.id))) return refuse('not-member');
     const row: ChatLinkRow = {
       chatUser: r.chatUser,
       person: await this.o.personOf(session.user.id),

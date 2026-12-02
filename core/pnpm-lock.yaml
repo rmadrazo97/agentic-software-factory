@@ -203,6 +203,9 @@ importers:
 
   e2e:
     dependencies:
+      '@asf/accept-screen':
+        specifier: workspace:*
+        version: link:../packages/accept-screen
       '@asf/api':
         specifier: workspace:*
         version: link:../packages/api
@@ -822,12 +825,21 @@ importers:
 
   packages/service:
     dependencies:
+      '@asf/accept-screen':
+        specifier: workspace:*
+        version: link:../accept-screen
       '@asf/advisory-osv':
         specifier: workspace:*
         version: link:../advisory-osv
       '@asf/api':
         specifier: workspace:*
         version: link:../api
+      '@asf/ask':
+        specifier: workspace:*
+        version: link:../ask
+      '@asf/campaigns':
+        specifier: workspace:*
+        version: link:../campaigns
       '@asf/code-health':
         specifier: workspace:*
         version: link:../code-health

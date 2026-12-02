@@ -2,7 +2,16 @@
 // kind for the logs, never the Slack pin; the service ignores that header and knows the door by
 // the API token (each door has its own: review m2). Inputs are validated before sending and outputs after receiving,
 // so a door renders only fields the catalogue declares.
-import { ACTIONS, type ActionInput, type ActionOutput, HTTP_ACTION_NAMES, type HttpActionName } from './actions.js';
+import {
+  ACTIONS,
+  type ActionInput,
+  type ActionOutput,
+  HTTP_ACTION_NAMES,
+  type HttpActionName,
+  OPTIONAL_ACTIONS,
+  type OptionalActionInput,
+  type OptionalActionOutput,
+} from './actions.js';
 import type { DoorIdentity } from './door.js';
 import { DOOR_HEADER, USER_TOKEN_HEADER } from './door.js';
 import { ApiError, ApiErrorBodySchema } from './errors.js';
@@ -28,6 +37,11 @@ export type ApiClient = {
   [N in HttpActionName]: (input: ActionInput<N>) => Promise<ActionOutput<N>>;
 } & {
   call<N extends HttpActionName>(name: N, input: ActionInput<N>): Promise<ActionOutput<N>>;
+  /**
+   * v1.x ASK (wave 1): `ask`, an optional action. The service serves `/v1/ask` only while
+   * `DeployConfig.ask` is set; otherwise the call answers `not-found` (no such route).
+   */
+  ask(input: OptionalActionInput<'ask'>): Promise<OptionalActionOutput<'ask'>>;
 };
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -41,7 +55,19 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
   const timeoutMs = o.timeoutMs ?? 30_000;
 
   async function call<N extends HttpActionName>(name: N, input: ActionInput<N>): Promise<ActionOutput<N>> {
-    const def = ACTIONS[name];
+    return post(ACTIONS[name] as unknown as Def, input) as Promise<ActionOutput<N>>;
+  }
+
+  type Def = {
+    name: string;
+    doors: readonly string[];
+    path: string;
+    input: { parse(v: unknown): unknown };
+    output: { parse(v: unknown): unknown };
+  };
+
+  async function post(def: Def, input: unknown): Promise<unknown> {
+    const name = def.name;
     if (!(def.doors as readonly string[]).includes(o.door.kind)) {
       throw new ApiError('forbidden', `the ${o.door.kind} door does not hold ${name}`, 'door');
     }
@@ -66,10 +92,14 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
       }
       throw new ApiError('internal', `unexpected answer ${res.status}`, undefined, res.status);
     }
-    return def.output.parse(json) as ActionOutput<N>;
+    return def.output.parse(json);
   }
 
-  const client = { call } as Record<string, unknown>;
+  const client = {
+    call,
+    ask: (input: OptionalActionInput<'ask'>) =>
+      post(OPTIONAL_ACTIONS.ask as unknown as Def, input) as Promise<OptionalActionOutput<'ask'>>,
+  } as Record<string, unknown>;
   for (const n of HTTP_ACTION_NAMES) client[n] = (input: never) => call(n, input);
   return client as ApiClient;
 }

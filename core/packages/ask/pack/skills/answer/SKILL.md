@@ -33,12 +33,13 @@ sends them to the person who asked. You never see the reply.
 
 ## Raising a gap
 When the context does not answer a question it should, or two files disagree, you may raise one
-context gap with the `raise` tool (see `core:raise`): name the file that should hold the answer,
-suggest one line, and set `private` to `false` unless the question touches a secret. Never put the
-person's question in a raise word for word. Most answers raise nothing.
+context gap with the `raise` tool (see `core:raise`): name the file that should hold the answer and
+suggest one line. Set `private` to `true`: the factory keeps every raise from an answer private,
+because you read context the readers of that file may not see. Never put the person's question in a
+raise word for word. Most answers raise nothing.
 
 ## Output
-Return only the structured result, exactly `{"claims": [...]}`; each claim has exactly `quote`,
+Return only the structured result: one field, `claims`, a list; each claim has exactly `quote`,
 `scope` (the folder: `control` or `apps/<app>`), `path` (relative to that folder) and `commit`
 (the scope's commit from the step input). An example:
 

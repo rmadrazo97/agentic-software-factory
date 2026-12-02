@@ -2,7 +2,7 @@
 // checks the bearer token's kind and form, then asks the service for the input. The service
 // (WP-12) implements `StepInputSource`; wiring (WP-10) starts the door with it.
 import { z } from 'zod';
-import type { ActionInput, ActionName, ActionOutput } from './actions.js';
+import type { ActionInput, ActionName, ActionOutput, OptionalActionInput, OptionalActionOutput } from './actions.js';
 import type { DoorKind } from './door.js';
 import type { DoorAuthOutcome } from './events.js';
 import type { AlertRaiseInput, RaiseInput, RaiseRefusal } from './raise.js';
@@ -70,6 +70,11 @@ export interface InvokeCaller {
    * configured owner's (the in-process doors of the owner).
    */
   user?: VerifiedUser;
+  /**
+   * v1.x ACC: set only by the service's own accept page, calling `accept` in-process on the `cli`
+   * door in a forge session (ACC-1); recorded as `brief.accepted.via`. Ignored on any other action.
+   */
+  via?: 'page';
 }
 
 /** A forge user as `Forge.verifyUserSession` reports it. */
@@ -154,6 +159,16 @@ export interface McpDoorOptions {
    * raw arguments; the sink validates them again and decides everything else from the token's step.
    */
   tools?: SandboxToolSink;
+  /**
+   * v1.x ACC: the accept page's link for an item key (`AcceptHandover.url`: the origin and the key,
+   * nothing else, ACC-3), while `DeployConfig.accept` is set; null or absent: no link (v0.3's hand-over).
+   */
+  acceptLink?: (key: string) => string | null;
+  /**
+   * v1.x ASK (wave 1): the `ask` tool's handler, while `DeployConfig.ask` is set (the service's
+   * optional action, in process). Absent: the tool is not listed (X-1: v0.8's tools).
+   */
+  ask?: (input: OptionalActionInput<'ask'>, caller: InvokeCaller) => Promise<OptionalActionOutput<'ask'>>;
 }
 
 // ---- v0.6 (plan-v0.6 §3.4, §5; request ahead-v06-seatbox 2): the four sandbox tools ----

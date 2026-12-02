@@ -771,6 +771,11 @@ export const LOG_EVENTS = {
   'ask.answered': z.object({ claims: count, dropped: count, repos: count }).strict(),
   /** ASK: an ask was refused (`ASK_REFUSALS`). Decision `refused`. */
   'ask.refused': z.object({ rule: z.enum(ASK_REFUSALS) }).strict(),
+  /**
+   * v1.x TRG (wave 1 wiring): a lane's schedule fired and queued its `schedule` run (the run's own
+   * first row, as `alert.received` is an alert run's). `lane` is the configured lane name.
+   */
+  'schedule.fired': z.object({ lane: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/) }).strict(),
 
   // ---- wave 2 ----
 

@@ -593,6 +593,7 @@ export const EXPORT_MAP = {
   'cooldown.excepted': null,
   'ask.answered': null,
   'ask.refused': null,
+  'schedule.fired': null,
   'chat.linked': null,
   'chat.unlinked': null,
   'crossapp.planned': null,

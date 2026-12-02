@@ -13,7 +13,7 @@ import type { StepKind, V08StepKind } from './steps.js';
  * v1.x kinds (`ask`, `context-review`) have no core kit text at all until their module's pack text
  * lands (wiring): a launch of either is refused (`preflight: no-kit-text`).
  */
-export type OptionalKitStepKind = Extract<StepKind, 'scan'>;
+export type OptionalKitStepKind = Extract<StepKind, 'scan' | 'ask'>;
 /** The step kinds a core pack composes kit text for: v0.8's six and `OptionalKitStepKind`. */
 export type PackKitStepKind = V08StepKind | OptionalKitStepKind;
 
@@ -54,7 +54,15 @@ export interface CorePack {
   /** The pack's version, e.g. `0.1.0`. */
   readonly version: string;
   /** v0.8 3.6: `sre`, the maintenance lane's card (`agents/sre.md`); optional until every pinned pack ships it. */
-  readonly agents: { readonly implementer: PackAgent; readonly sre?: PackAgent };
+  readonly agents: {
+    readonly implementer: PackAgent;
+    readonly sre?: PackAgent;
+    /**
+     * v1.x ASK (wave 1): `core:answer`, the `ask` step's card (`agents/answer.md`). Optional: absent,
+     * `ask` stays off whatever the deployment says (the design's own off switch).
+     */
+    readonly answer?: PackAgent;
+  };
   /**
    * v0.3 adds `interview` and `spec` (the `spec` step's kit, §3.1) and `onboard` (§3.4).
    */
@@ -70,6 +78,13 @@ export interface CorePack {
      * caps hold with no skill loaded (inv-39); the tool itself is gated by `tools`, never by this.
      */
     readonly raise?: PackSkill;
+    /** v1.x ASK (wave 1): `core:answer`, the `ask` step's skill. Optional, as its agent. */
+    readonly answer?: PackSkill;
+    /**
+     * v1.x CMP (wave 1, the skill half): `core:migrate`, a cleanup campaign's sweep. Optional; in no
+     * v0.8 step's kit text (a lane attaches it with CMP's scans, wave 2).
+     */
+    readonly migrate?: PackSkill;
   };
   /**
    * The fixed system-prompt text per step kind, passed as `kitText` to `Harness.launch` and

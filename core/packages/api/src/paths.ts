@@ -262,8 +262,12 @@ export const STEP_WRITE_SCOPE = {
   onboard: ['AGENTS.md', '**/AGENTS.md'],
   ask: [],
   scan: [],
-  /** v1.x CUR: the one context file the guarded proposal changes is one of these. */
-  'context-review': ['AGENTS.md', '**/AGENTS.md', 'context/**', '**/context/**'],
+  /**
+   * v1.x CUR: the one context file the guarded proposal changes is one of these. Wave 1 fix
+   * (security review 7): Markdown under the repo root's `context/` only, as the curator's guard
+   * (`curator/targets.ts`); an app root's `context/` joins with MAP's app roots.
+   */
+  'context-review': ['AGENTS.md', '**/AGENTS.md', 'context/**/*.md'],
 } as const satisfies Partial<Record<StepKind, readonly string[]>>;
 
 function matchWhole(pat: readonly string[], pi: number, path: readonly string[], si: number): boolean {

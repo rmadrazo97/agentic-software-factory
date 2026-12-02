@@ -242,6 +242,8 @@ export async function handleAccept(
         ...accept,
         run: { ...run, branch: `factory/${item.key}-pending` },
         actor: caller.actor,
+        // v1.x ACC: the accept page's in-process call (ACC-1: in a forge session, checked above).
+        ...(caller.via === 'page' ? { via: 'page' as const } : {}),
         startFrom: start.startFrom,
         sessionPr: start.sessionPr,
       });

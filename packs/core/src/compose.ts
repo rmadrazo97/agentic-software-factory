@@ -8,8 +8,9 @@ import type { PackSources } from './sources.js';
 
 function part(sources: PackSources, source: KitSource): string {
   if (source === 'card') return sources.card;
+  if (source === 'card:answer') return sources.answer.card;
   if (source.startsWith('skill:')) return sources.skills[source.slice('skill:'.length) as SkillName];
-  return sources.kit[source as Exclude<KitSource, 'card' | `skill:${string}`>];
+  return sources.kit[source as Exclude<KitSource, 'card' | 'card:answer' | `skill:${string}`>];
 }
 
 function compose(sources: PackSources, parts: readonly KitSource[]): string {
@@ -29,6 +30,8 @@ export function composeCorePack(sources: PackSources): CorePack {
   const agents = {
     implementer: Object.freeze({ name: 'core:implementer', card: `${sources.card}\n`, tools: sources.tools }),
     sre: Object.freeze({ name: 'core:sre', card: `${sources.sre.card}\n`, tools: sources.sre.tools }),
+    // v1.x ASK (wave 1): the `ask` step's card (its kit text composes it).
+    answer: Object.freeze({ name: 'core:answer', card: `${sources.answer.card}\n`, tools: sources.answer.tools }),
   };
   const pack: CorePack = {
     name: 'core',
@@ -41,6 +44,8 @@ export function composeCorePack(sources: PackSources): CorePack {
       spec: skill(sources, 'spec'),
       onboard: skill(sources, 'onboard'),
       raise: skill(sources, 'raise'),
+      answer: skill(sources, 'answer'),
+      migrate: skill(sources, 'migrate'),
     }),
     kitText: Object.freeze(kitText),
     stdin: Object.freeze({ ...sources.stdin }),

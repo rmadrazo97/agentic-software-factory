@@ -28,6 +28,7 @@ function setup(o: { isMember?: (id: number) => Promise<boolean> } = {}) {
       notices.push({ user: c.user, login });
     },
     log: (l) => logs.push(l),
+    isMember: async () => true,
     ...o,
   });
   return { links, store, notices, logs, tick: (ms: number) => (clock += ms) };

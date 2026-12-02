@@ -394,6 +394,18 @@ describe('one catalogue (inv-28)', () => {
     // v0.4 §3.3: `explain` is a local spec verb, like `validate` and `install`.
     // v0.7 3.1: `credential check` reads the key file on this host; no service action.
     const local = ['validate', 'install', 'explain', 'up', 'login', 'logout', 'credential'];
-    expect(commands.filter((c) => !Object.values(CLI_COMMAND_OF).includes(c)).sort()).toEqual(local.sort());
+    // v1.x ASK (wave 1): `ask`, an optional action (`OPTIONAL_ACTIONS`), hidden from the help: the
+    // service serves it only while `DeployConfig.ask` is set.
+    const optional = ['ask'];
+    expect(commands.filter((c) => !Object.values(CLI_COMMAND_OF).includes(c)).sort()).toEqual(
+      [...local, ...optional].sort(),
+    );
+    expect(program.commands.find((c) => c.name() === 'ask')?.helpInformation()).toBeTruthy();
+    expect(
+      program
+        .helpInformation()
+        .split('\n')
+        .filter((l) => /^ {2}ask\b/.test(l)),
+    ).toEqual([]);
   });
 });

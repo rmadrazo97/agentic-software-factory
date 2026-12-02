@@ -85,6 +85,8 @@ export interface FactoryOptions {
   noApps?: boolean;
   /** v0.8 agentic defence (VS-6): `packs.security` pinned beside core (the world publishes it). */
   securityPack?: boolean;
+  /** v1.x TRG: scan lanes in `factory.yaml` (name → its one trigger and its agent). */
+  scanLanes?: Record<string, { trigger: 'schedule' | 'alert'; agent: string }>;
 }
 
 const keyed = (o: FactoryOptions) => (o.route ?? E2E_ROUTE) !== 'seat';
@@ -114,7 +116,9 @@ spec:
       limits: { maxTurns: ${o.maxTurns ?? 60}, timeoutMinutes: ${o.timeoutMinutes ?? 45}${keyed(o) ? `, maxBudgetUsd: ${o.maxBudgetUsd ?? 6}` : ''} }${o.sandbox ? `\n      sandbox: ${flowMap(o.sandbox)}` : ''}${o.nextRunner ? nextRunner(o) : ''}
   lanes:
     development: { triggers: [request], agent: core:implementer, intake: core:triage, maxOpenPRs: ${o.maxOpenPRs ?? 2} }
-    attended: { triggers: [session], maxOpenPRs: 2 }
+    attended: { triggers: [session], maxOpenPRs: 2 }${Object.entries(o.scanLanes ?? {})
+      .map(([name, l]) => `\n    ${name}: { triggers: [${l.trigger}], agent: ${l.agent}, maxOpenPRs: 1 }`)
+      .join('')}
   apps:${o.noApps ? ' {}' : `\n    my-app: { repo: . }${foreign}`}
 `;
 }

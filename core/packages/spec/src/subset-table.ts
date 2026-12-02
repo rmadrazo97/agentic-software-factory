@@ -84,6 +84,7 @@ import {
   TRG_LANE_TRIGGERS,
   type TrgLaneTrigger,
 } from '@asf/api';
+import { LOADED_ADD_ON_PACKS } from './core-pack.js';
 import type { Factory, Lane } from './generated/factory.js';
 import type { ModelMapV07 } from './model-route.js';
 import {
@@ -167,9 +168,10 @@ const AUTO_MERGE_SWITCH =
 const APP_REVIEWS_REASON =
   "required reviews on the app's repo (decision 75): required (the default), or optional, where the CI credential check accepts a default branch with no required review (still a pull request, required status checks, no force-push or deletion, CODEOWNERS) and low-risk auto-merge may merge; a pack policy cannot set optional";
 const RAISE_CAP = 'the raise admission caps, counted under the raise lock (built-in default 2 a day, 3 open)';
-const NO_READERS = 'v0.8 runs read no other app: cross-app changes wait for MAP\'s wiring (v1.x wave 2)';
-const NO_APP_PATH = 'runs check out whole repos (no monorepo subfolder) until MAP\'s mounts and outside-app check are wired';
-const NO_ENVIRONMENT = 'no app environment is booted until MAP\'s wiring';
+const NO_READERS = "v0.8 runs read no other app: cross-app changes wait for MAP's wiring (v1.x wave 2)";
+const NO_APP_PATH =
+  "runs check out whole repos (no monorepo subfolder) until MAP's mounts and outside-app check are wired";
+const NO_ENVIRONMENT = "no app environment is booted until MAP's wiring";
 const CREDENTIALS =
   "the deployment's credential registry: a run of the app gets only these names, each bound to host, method and path at its proxy; an unregistered name fails apply; a pack policy can only narrow the list";
 const APP_TRIGGERS_REASON = `the run-time gate: an app starts work only on a listed trigger (${APP_TRIGGERS.join(', ')}; session always; alert only while a hook source names the app; schedule only once the v1.x clock is on; security-update also lets the dependency watch read the app); a pack policy can only narrow the list`;
@@ -434,10 +436,16 @@ export const allowHostsNarrow = (v: SubsetValue): Narrowing => {
 
 // v0.8 agentic defence (VS-6): `security` (an `ADD_ON_PACKS` alias) is loaded too: its lock entry
 // pins it, and only `alert` runs read its agents and skills (`loadAddOnPack`: text, never a policy).
+// v1.x wave 1 fix (correctness review 5): an add-on the service does not load yet is refused.
 const packAlias = (v: SubsetValue): Narrowing =>
-  v.keys[0] === V03_PACK || (ADD_ON_PACKS as readonly string[]).includes(String(v.keys[0]))
+  v.keys[0] === V03_PACK || LOADED_ADD_ON_PACKS.includes(String(v.keys[0]))
     ? null
-    : { refuse: `pack ${v.keys[0]}: v0.3 loads one pack, ${V03_PACK}`, fix: 'Remove the pack.' };
+    : (ADD_ON_PACKS as readonly string[]).includes(String(v.keys[0]))
+      ? {
+          refuse: `pack ${v.keys[0]}: the service does not load this add-on pack yet (its module is not wired)`,
+          fix: 'Remove the pack.',
+        }
+      : { refuse: `pack ${v.keys[0]}: v0.3 loads one pack, ${V03_PACK}`, fix: 'Remove the pack.' };
 
 const modelProvider = (v: SubsetValue): Narrowing => {
   const r = selectRoute(String(v.value), 'api');

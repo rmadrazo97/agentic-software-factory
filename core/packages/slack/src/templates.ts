@@ -14,7 +14,9 @@ import {
   type AcceptHandover,
   AcceptHandoverSchema,
   type ActionOutput,
+  type AskReply,
   type AutoMergeBlocker,
+  acceptPageLink,
   alertsDigestLine,
   acceptCommand as apiAcceptCommand,
   type BriefView,
@@ -150,7 +152,7 @@ export function cliOnly(name: string): string {
  * The hand-over from a brief row: the fields the MCP `accept` tool returns (key, masked title
  * ≤ 80, route, the two counts, the CLI command). Null when the row makes no valid hand-over.
  */
-export function handOverOf(r: BriefRow): AcceptHandover | null {
+export function handOverOf(r: BriefRow, acceptOrigin: string | null = null): AcceptHandover | null {
   const h = AcceptHandoverSchema.safeParse({
     key: r.key,
     title: maskLine(r.title, TITLE_MAX),
@@ -158,6 +160,8 @@ export function handOverOf(r: BriefRow): AcceptHandover | null {
     criteria: r.acceptanceCount,
     questions: r.questionCount,
     command: apiAcceptCommand(r.key),
+    // v1.x ACC: the page's link, while `slack.yaml` names the page (`acceptUrl`).
+    ...(acceptOrigin ? { url: acceptPageLink(acceptOrigin, r.key) } : {}),
   });
   return h.success ? h.data : null;
 }
@@ -171,6 +175,9 @@ export function handOver(h: AcceptHandover, head = `${h.key} brief`): string {
     plural(h.criteria, 'acceptance criterion', 'acceptance criteria'),
     plural(h.questions, 'question'),
   ]);
+  // v1.x ACC: the page first (a person with no CLI), the terminal still works.
+  if (h.url)
+    return `${summary}\nRead the whole brief and accept it on the page: ${h.url} (or on the CLI: ${code(h.command)})`;
   return `${summary}\nRead the whole brief and accept it on the CLI: ${code(h.command)}`;
 }
 
@@ -183,6 +190,24 @@ export function acceptHandOver(key: string | null, h: AcceptHandover | null = nu
   if (key === null) return `${head} Read the whole brief and accept it on the CLI: \`factory accept <key>\``;
   if (h !== null && h.key === key) return `${head}\n${handOver(h)}`;
   return `${head} Read the whole brief and accept it on the CLI: ${acceptCommand(key)}`;
+}
+
+/** v1.x ASK: the service does not serve `ask` (no `DeployConfig.ask`). */
+export function askOff(): string {
+  return 'ask is not enabled on this factory.';
+}
+
+/** v1.x ASK: the checked quotes (masked by the service), each with where it was read; or not found. */
+export function askReply(r: AskReply): string {
+  if (r.notFound || r.claims.length === 0) return 'Not found: the certified context does not answer that.';
+  return r.claims
+    .map((c, i) => {
+      const age = [c.behind > 0 ? `${c.behind} commits behind` : '', c.overdue ? 'review overdue' : '']
+        .filter((s) => s !== '')
+        .join(', ');
+      return `${i + 1}. ${escapeSlack(maskLine(c.quote, 1000))}\n    ${code(`${c.scope}/${c.path}`)} at ${c.commit.slice(0, 12)}${age ? ` (${age})` : ''}`;
+    })
+    .join('\n');
 }
 
 /** v0.8 (3.2): with a tracker wired, the item's link (never a title). */
@@ -710,8 +735,8 @@ export function serviceBack(): string {
  * A new brief row: the hand-over (§3.8). Also a changed-criteria version of a waiting run, an
  * onboarding estimate and each Program child (the service makes each a brief row).
  */
-export function briefReady(r: BriefRow): string {
-  const h = r.acceptable ? handOverOf(r) : null;
+export function briefReady(r: BriefRow, acceptOrigin: string | null = null): string {
+  const h = r.acceptable ? handOverOf(r, acceptOrigin) : null;
   if (h) return handOver(h, `${r.key} brief ready`);
   const head = join([
     `${r.key} brief ready`,
@@ -729,8 +754,8 @@ export function briefReady(r: BriefRow): string {
  */
 export type NotifiedRow = Exclude<NeedsYouRow, { kind: 'session-review' }>;
 
-export function rowAdded(r: NotifiedRow): string {
-  return r.kind === 'brief' ? briefReady(r) : `Needs you: ${needsYouRow(r)}`;
+export function rowAdded(r: NotifiedRow, acceptOrigin: string | null = null): string {
+  return r.kind === 'brief' ? briefReady(r, acceptOrigin) : `Needs you: ${needsYouRow(r)}`;
 }
 
 export function rowCleared(r: NotifiedRow): string {

@@ -17,7 +17,7 @@
 // paths in text are replaced, and `sessionInputs` re-checks every session file before it answers.
 
 import { constants } from 'node:fs';
-import { copyFile, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Redactor } from '@asf/api';
 import { mask } from '@asf/api';
@@ -76,11 +76,24 @@ export interface PrepareOptions {
   readonly maxFramesPerRecording?: number;
 }
 
+/**
+ * One raw input the take owns, as it was when staged (v1.x wave 1 fix, security review 8): its
+ * real path and its identity on disk. `cleanTake` deletes a path only while it is still that same
+ * regular file, so a record edited later (the take folder is the person's, and a drafting session
+ * may reach it) cannot turn `clean` into a delete of any other file.
+ */
+interface RawMediaRecord {
+  path: string;
+  dev: number;
+  ino: number;
+  size: number;
+}
+
 interface TakeRecord {
   marker: typeof TAKE_MARKER;
   takeId: string;
   /** Raw inputs the take owns and `cleanTake` deletes: recordings, screenshots, casts. */
-  rawMedia: string[];
+  rawMedia: RawMediaRecord[];
   /** Every raw input path, for the SHD-2 check. */
   rawPaths: string[];
 }
@@ -284,14 +297,14 @@ export async function prepareTake(o: PrepareOptions): Promise<Checked<Take>> {
   try {
     for (const d of [join(takeDir, 'private'), textDir, withheld, work])
       await mkdir(d, { recursive: true, mode: 0o700 });
-    const record: TakeRecord = {
-      marker: TAKE_MARKER,
-      takeId: manifest.takeId,
-      rawMedia: inputs
-        .filter((i) => ['video', 'recorder-export', 'screenshot', 'terminal-cast'].includes(i.kind))
-        .map((i) => i.path),
-      rawPaths,
-    };
+    const rawMedia: RawMediaRecord[] = [];
+    for (const i of inputs) {
+      if (!['video', 'recorder-export', 'screenshot', 'terminal-cast'].includes(i.kind)) continue;
+      const path = await realpath(i.path);
+      const st = await lstat(path);
+      if (st.isFile()) rawMedia.push({ path, dev: st.dev, ino: st.ino, size: st.size });
+    }
+    const record: TakeRecord = { marker: TAKE_MARKER, takeId: manifest.takeId, rawMedia, rawPaths };
     await writeFile(join(takeDir, 'private', 'take.json'), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
 
     const texts: StagedText[] = [];
@@ -381,6 +394,23 @@ export async function prepareTake(o: PrepareOptions): Promise<Checked<Take>> {
 export interface CleanResult {
   readonly reason: 'merged' | 'withdrawn';
   readonly rawMediaDeleted: number;
+  /** Listed files left alone: not the regular file staged (another file, a link, changed, or a bad entry). */
+  readonly rawMediaRefused: number;
+}
+
+/** True when `r` names, by its real path, the very regular file that was staged. */
+async function sameStagedFile(r: unknown): Promise<boolean> {
+  if (r === null || typeof r !== 'object') return false;
+  const { path, dev, ino, size } = r as Partial<RawMediaRecord>;
+  if (typeof path !== 'string' || !isAbsolute(path) || resolve(path) !== path) return false;
+  if (![dev, ino, size].every((n) => typeof n === 'number' && Number.isFinite(n))) return false;
+  try {
+    if ((await realpath(path)) !== path) return false;
+    const st = await lstat(path);
+    return st.isFile() && st.dev === dev && st.ino === ino && st.size === size;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -399,13 +429,17 @@ export async function cleanTake(takeDir: string, reason: 'merged' | 'withdrawn')
     throw new ShadowingRefused([refusal('not-a-take', 'no take record in this folder')]);
   }
   let rawMediaDeleted = 0;
-  for (const p of record.rawMedia) {
-    if (typeof p !== 'string' || !isAbsolute(p)) continue;
-    if (await exists(p)) {
-      await rm(p, { force: true });
-      rawMediaDeleted += 1;
+  let rawMediaRefused = 0;
+  for (const r of record.rawMedia as unknown[]) {
+    const path = (r as { path?: unknown } | null)?.path;
+    if (typeof path === 'string' && isAbsolute(path) && !(await exists(path))) continue; // already gone
+    if (!(await sameStagedFile(r))) {
+      rawMediaRefused += 1;
+      continue;
     }
+    await rm(path as string, { force: true });
+    rawMediaDeleted += 1;
   }
   await rm(takeDir, { recursive: true, force: true });
-  return { reason, rawMediaDeleted };
+  return { reason, rawMediaDeleted, rawMediaRefused };
 }

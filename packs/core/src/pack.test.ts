@@ -8,9 +8,9 @@ import { ONBOARD_SCRIPTS, ROLE_CARD_MAX_LINES, STDIN_KINDS, TRIAGE_REQUEST_MARKE
 
 // The kinds this pack composes kit text for: v0.8's six and (agentic defence) `scan`; v1.x's `ask` and
 // `context-review` have none until their module's pack text lands.
-const STEP_KINDS: readonly PackKitStepKind[] = [...V08_STEP_KINDS, 'scan'];
+const STEP_KINDS: readonly PackKitStepKind[] = [...V08_STEP_KINDS, 'scan', 'ask'];
 
-const SKILLS = ['triage', 'verify', 'interview', 'spec', 'onboard', 'raise'] as const;
+const SKILLS = ['triage', 'verify', 'interview', 'spec', 'onboard', 'raise', 'answer', 'migrate'] as const;
 
 const allText = (): [string, string][] => [
   ['card', corePack.agents.implementer.card],
@@ -35,7 +35,10 @@ describe('corePack', () => {
     expect(Object.keys(corePack.skills).sort()).toEqual([...SKILLS].sort());
     // v0.8 agentic defence (VS-2): this pack ships `scan`'s kit text and stdin sentence.
     expect(Object.keys(corePack.kitText).sort()).toEqual([...STEP_KINDS].sort());
-    expect(Object.keys(corePack.stdin).sort()).toEqual(['build', 'fix', 'onboard', 'scan', 'spec', 'verify']);
+    // v1.x ASK (wave 1): and `ask`'s, with the `answer` card and skill.
+    expect(Object.keys(corePack.stdin).sort()).toEqual(['ask', 'build', 'fix', 'onboard', 'scan', 'spec', 'verify']);
+    expect(corePack.agents.answer?.name).toBe('core:answer');
+    expect(corePack.agents.answer?.tools).toEqual(['raise']);
   });
 
   it('is a full CorePack: every part is non-empty text read from the pack files, with no lock', () => {

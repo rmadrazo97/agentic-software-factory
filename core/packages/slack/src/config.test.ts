@@ -21,6 +21,16 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+describe('v1.x ACC: acceptUrl', () => {
+  it('an origin is read; a path, a query or a non-URL is refused', () => {
+    expect(parseSlackConfig(`${GOOD}acceptUrl: http://127.0.0.1:7463\n`).acceptUrl).toBe('http://127.0.0.1:7463');
+    expect(parseSlackConfig(GOOD)).not.toHaveProperty('acceptUrl');
+    for (const bad of ['https://a.example.com/accept', 'https://a.example.com/?k=1', 'not a url']) {
+      expect(() => parseSlackConfig(`${GOOD}acceptUrl: "${bad}"\n`)).toThrow(SlackConfigError);
+    }
+  });
+});
+
 async function file(name: string, content: string, mode: number): Promise<string> {
   const p = join(dir, name);
   await writeFile(p, content, { mode });

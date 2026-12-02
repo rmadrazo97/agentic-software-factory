@@ -84,7 +84,7 @@ export function parseSlackConfig(text: string, path: string = LOCAL_FILES.slack)
     const fields = [...new Set(parsed.error.issues.map((i) => (i.path.length ? i.path.join('.') : '(file)')))];
     throw new SlackConfigError(
       'invalid',
-      `${path}: invalid or unexpected field(s): ${fields.join(', ')} (expected workspaceId, userId, botToken, appToken)`,
+      `${path}: invalid or unexpected field(s): ${fields.join(', ')} (expected workspaceId, userId, botToken, appToken, and optionally acceptUrl)`,
     );
   }
   return parsed.data;

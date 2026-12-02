@@ -212,9 +212,9 @@ describe('wrong identity (ACC-1)', () => {
   it('a GitHub user who is not the owner gets no session and sees no brief', async () => {
     const cb = await h.signIn(h.browser, STRANGER.login);
     expect(cb.status).toBe(403);
-    expect(([] as string[]).concat(cb.headers['set-cookie'] ?? []).some((c) => c.startsWith(`${sessionCookie()}=`))).toBe(
-      false,
-    );
+    expect(
+      ([] as string[]).concat(cb.headers['set-cookie'] ?? []).some((c) => c.startsWith(`${sessionCookie()}=`)),
+    ).toBe(false);
     const page = await h.browser.get(`${h.browser.at()}/accept/${KEY}`);
     expect(page.body).toContain('Sign in with GitHub');
     expect(page.body).not.toContain(BRIEF.title);

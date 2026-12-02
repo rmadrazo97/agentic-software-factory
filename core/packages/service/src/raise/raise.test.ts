@@ -65,9 +65,13 @@ describe('raise sink: the checks of 3.1 step 3, in order (inv-39)', () => {
     expect(await raise(w, { private: false }, ask)).toEqual({ key: 'ASF-1' });
     const [item] = await w.store.raisedItems();
     expect(item).toMatchObject({ raisedBy: 'core:answer', private: true });
-    expect(rows(w, 'raise.admitted')).toEqual([expect.objectContaining({ data: expect.objectContaining({ private: true }) })]);
+    expect(rows(w, 'raise.admitted')).toEqual([
+      expect.objectContaining({ data: expect.objectContaining({ private: true }) }),
+    ]);
     // An ask step of another run, or another step of an ask run, raises nothing.
-    expect(await raise(w, { dedupeKey: 'b' }, w.store.addRunningStep({ kind: 'ask' }))).toEqual({ refused: 'not-allowed' });
+    expect(await raise(w, { dedupeKey: 'b' }, w.store.addRunningStep({ kind: 'ask' }))).toEqual({
+      refused: 'not-allowed',
+    });
     expect(await raise(w, { dedupeKey: 'c' }, w.store.addRunningStep({ kind: 'build', trigger: 'ask' }))).toEqual({
       refused: 'not-allowed',
     });

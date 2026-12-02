@@ -30,6 +30,10 @@ import {
   type InvokeCaller,
   LOOPBACK_HOST,
   mask,
+  OPTIONAL_ACTIONS,
+  type OptionalActionInput,
+  type OptionalActionName,
+  type OptionalActionOutput,
   ownerActor,
   personActor,
   StoreConflictError,
@@ -53,7 +57,28 @@ export const MAX_BODY_BYTES = 64 * 1024;
 const RULE_RE = /^[a-z0-9-]{1,64}$/;
 type HttpDoor = Extract<Caller['door'], 'cli' | 'slack'>;
 
+/**
+ * v1.x (wave 1): the handler of an optional action (`OPTIONAL_ACTIONS`), given the call's `Caller`
+ * and the person's verified forge identity (null: the door token's own call, the owner).
+ */
+export type OptionalActionHandler<N extends OptionalActionName> = (
+  input: OptionalActionInput<N>,
+  caller: Caller,
+  user: VerifiedUser | null,
+) => Promise<OptionalActionOutput<N>>;
+
+/** The optional actions a start serves, each only while its module's switch is on (inv-X-1). */
+export interface OptionalActionHandlers {
+  /** v1.x ASK: `DeployConfig.ask` present. Authorized at Propose (asking is a read). */
+  ask?: OptionalActionHandler<'ask'>;
+}
+
 export interface HttpApiOptions {
+  /**
+   * v1.x (wave 1): the optional actions this start serves. Absent or empty (the default): no
+   * optional route is bound and the invoker refuses every optional action (X-1: v0.8's routes).
+   */
+  optional?: OptionalActionHandlers;
   /** The CLI door's token (`LOCAL_FILES.apiToken`). */
   apiToken: string;
   /** The Slack door's own token (`LOCAL_FILES.slackApiToken`); null or absent: the Slack door cannot call. */
@@ -124,6 +149,14 @@ export interface HttpApi {
    * `mcp` or `slack` reaches no handler (§3.8). Throws `ApiError` to refuse.
    */
   readonly invoker: ActionInvoker;
+  /** v1.x (wave 1): the optional actions this start serves (`HttpApiOptions.optional`). */
+  optionalActions(): OptionalActionName[];
+  /** v1.x (wave 1): an optional action in-process (the MCP door's tool), behind the same guards. */
+  invokeOptional<N extends OptionalActionName>(
+    name: N,
+    input: OptionalActionInput<N>,
+    who: InvokeCaller,
+  ): Promise<OptionalActionOutput<N>>;
 }
 
 export class HttpSetupError extends Error {
@@ -317,6 +350,67 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     });
   }
 
+  // v1.x (wave 1): each optional action the start serves, behind the same guards as the catalogue's.
+  const optional = o.optional ?? {};
+  const optionalNames = (Object.keys(optional) as OptionalActionName[]).filter(
+    (n) => Object.hasOwn(OPTIONAL_ACTIONS, n) && optional[n as keyof OptionalActionHandlers] !== undefined,
+  );
+  /** The level an optional action needs, as the catalogue action it reads like (asking is a read). */
+  const optionalLevelAs: Readonly<Record<OptionalActionName, HttpActionName>> = {
+    ask: 'status',
+    chatWhoami: 'status',
+    chatLinkCode: 'status',
+    chatUnlink: 'status',
+    externalStatus: 'status',
+  };
+  async function runOptional(
+    name: OptionalActionName,
+    door: DoorKind,
+    raw: unknown,
+    user: VerifiedUser | null,
+    extra: Pick<Caller, 'sessionUserId'> = {},
+  ): Promise<unknown> {
+    const def = OPTIONAL_ACTIONS[name];
+    const handler = optional[name as keyof OptionalActionHandlers];
+    if (!handler || !(def.doors as readonly string[]).includes(door)) {
+      throw new ApiError('forbidden', `the ${door} door does not hold ${name}`, 'door');
+    }
+    const input = def.input.safeParse(raw ?? {});
+    if (!input.success) {
+      const fields = [...new Set(input.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
+      throw new ApiError('invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
+    }
+    const caller = await callerFor(door, optionalLevelAs[name], user, extra);
+    const out = await handler(input.data as never, caller, user);
+    const checked = def.output.safeParse(out);
+    if (!checked.success) {
+      o.log.error('http.bad_output', { action: name });
+      throw new ApiError('internal', 'internal error', 'bad-output');
+    }
+    return checked.data;
+  }
+  for (const name of optionalNames) {
+    const def = OPTIONAL_ACTIONS[name];
+    app.post(def.path as string, async (req: FastifyRequest, reply: FastifyReply) => {
+      const door = doorByRequest.get(req);
+      if (door === undefined) return send(reply, 'forbidden', 'unknown door', 'door');
+      const userToken = req.headers[USER_TOKEN_HEADER];
+      try {
+        if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
+        const out = await runOptional(name, door, req.body, await userOf(userToken, 'status'));
+        o.log.info('http.ok', { action: name, door });
+        return reply.code(200).type('application/json').send(out);
+      } catch (e) {
+        if (e instanceof ApiError) {
+          o.log.info('http.refused', { action: name, door, code: e.code, rule: e.rule ?? null });
+          return send(reply, e.code, e.message, e.rule);
+        }
+        o.log.error('http.handler_failed', { action: name, door, error: e instanceof Error ? e.name : 'unknown' });
+        return send(reply, 'internal', 'internal error');
+      }
+    });
+  }
+
   async function invoke<N extends ActionName>(
     name: N,
     raw: ActionInput<N>,
@@ -353,7 +447,10 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
         who.user ? { login: String(who.user.login), id: Number(who.user.id) } : null,
         who.sessionUserId !== undefined ? { sessionUserId: who.sessionUserId } : {},
       );
-      out = await handler(input.data as never, caller);
+      // v1.x ACC: the page's in-process accept (never reachable over HTTP: `via` is not a header).
+      const withVia =
+        name === 'accept' && who.door === 'cli' && who.via === 'page' ? { ...caller, via: who.via } : caller;
+      out = await handler(input.data as never, withVia);
     } catch (e) {
       if (e instanceof ApiError) {
         o.log.info('invoke.refused', { action: name, door: who.door, code: e.code, rule: e.rule ?? null });
@@ -384,6 +481,30 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   return {
     server: app,
     invoker: { call: invoke },
+    optionalActions: () => [...optionalNames],
+    async invokeOptional(name, input, who) {
+      try {
+        const user = who.user ? { login: String(who.user.login), id: Number(who.user.id) } : null;
+        return (await runOptional(
+          name,
+          who.door,
+          input,
+          user,
+          who.sessionUserId !== undefined ? { sessionUserId: who.sessionUserId } : {},
+        )) as never;
+      } catch (e) {
+        if (e instanceof ApiError) {
+          o.log.info('invoke.refused', { action: name, door: who.door, code: e.code, rule: e.rule ?? null });
+          throw e;
+        }
+        o.log.error('invoke.handler_failed', {
+          action: name,
+          door: who.door,
+          error: e instanceof Error ? e.name : 'unknown',
+        });
+        throw new ApiError('internal', 'internal error');
+      }
+    },
     forModule(module: ModuleName): Http {
       return {
         handle<N extends HttpActionName>(name: N, handler: ActionHandler<N>): void {

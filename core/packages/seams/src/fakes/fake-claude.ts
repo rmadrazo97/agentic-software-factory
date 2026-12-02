@@ -168,7 +168,7 @@ const tools = opt('--tools') ?? '';
 let props = null;
 try { props = Object.keys(JSON.parse(opt('--json-schema') ?? 'null').properties ?? {}); } catch {}
 const kind = props
-  ? props.includes('route') ? 'triage' : props.includes('raiseKey') ? 'scan' : props.includes('verdict') ? 'verify' : props.includes('status') ? 'spec' : props.includes('level') ? 'onboard' : 'build'
+  ? props.includes('route') ? 'triage' : props.includes('claims') ? 'ask' : props.includes('raiseKey') ? 'scan' : props.includes('verdict') ? 'verify' : props.includes('status') ? 'spec' : props.includes('level') ? 'onboard' : 'build'
   : tools === '' ? 'triage' : tools.includes('Edit') ? 'build' : 'verify';
 // v0.8 (V8-14): any \`<prefix>-<n>\` key. Unscripted, a spec step reads its own input's key through
 // \`get_step_input\` (as the real agent does) when it has the factory server; else ASF-1.
@@ -328,6 +328,7 @@ else if (behaviour === 'double-fork') {
     build: { summary: 'Fake claude edited ${FAKE_CLAUDE_EDIT_FILE}.', testsRun: [{ command: 'true', passed: true }] },
     verify: { verdict: 'pass', summary: 'Fake review.', acceptance: [], risks: [], focus: [] },
     scan: { verdict: 'benign', raiseKey: null },
+    ask: { claims: [] },
     spec: behaviour === 'ask-questions'
       ? { status: 'questions', questions: [1, 2, 3].map((n) => ({ text: 'Question ' + n + '?', recommended: 'Answer ' + n + '.' })) }
       : { status: 'spec', summary: 'Fake spec.', acceptance: behaviour === 'change-criteria' ? [CRITERION, ${JSON.stringify(FAKE_CLAUDE_ADDED_CRITERION)}] : [CRITERION], specs },

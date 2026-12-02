@@ -15,6 +15,7 @@ import {
   type ActionName,
   type ActionOutput,
   type Actor,
+  type AskStore,
   type CorePack,
   DEFAULT_PORTS,
   type DoorAuthOutcome,
@@ -100,16 +101,21 @@ import { createOps, type DefencePageDeps, maliciousPageText, type OpsDeps, readO
 import { createPackSource } from './packs/index.js';
 import { checkListen, createPeople } from './people/index.js';
 import type { ReplayWiring } from './replay/index.js';
+import { type ClockTick, scheduleProblems, schedulesOn, tickSchedules } from './triggers/clock.js';
 import { purgeHookLedger } from './triggers/hooks.js';
 import { type HooksListener, startHooks } from './triggers/listen.js';
 import { ruleDashboard } from './triggers/verify.js';
 import { type DepWatchAppReport, depWatchOn, runDepWatch, tickDepWatch } from './watch/index.js';
 import {
+  type AcceptPage,
+  type AcceptPageOptions,
+  askServingFor,
   createAdapters,
   defaultServiceParts,
   defencePortsFor,
   OTLP_HEADERS_FILE_VAR,
   otlpEnvWithHeadersFile,
+  startAcceptPage,
   startBudget,
   TelemetryConfigError,
   telemetryFromEnv,
@@ -189,6 +195,11 @@ export interface StartOptions {
    * route's port (tests bind 0; default the hooks block's own).
    */
   defence?: DefenceTimerOptions & { auto?: boolean; hooksPort?: number };
+  /**
+   * v1.x ACC (wave 1): the accept page's test seams (the fake IdP's origins, a fetch, the port to
+   * bind). The page is bound only while `DeployConfig.accept` is set.
+   */
+  accept?: AcceptPageOptions;
 }
 
 export const DEFAULT_APPLY_EVERY_MS = 60_000;
@@ -372,6 +383,9 @@ export async function startService(
       `deploy.listen: ${rules.length > 0 ? rules.join(', ') : 'a private listen address is not wired yet; the doors bind loopback only'}`,
     );
   }
+  // v1.x TRG (wave 1; X-4): every cron line of `DeployConfig.schedules` parses, at most hourly.
+  const schedulesWrong = scheduleProblems(config.deploy?.schedules);
+  if (schedulesWrong.length > 0) throw new ServiceStartError('config', schedulesWrong.join(', '));
   const credentialProblems = await checkCredentialRegistry(config.deploy);
   if (credentialProblems.length > 0) {
     throw new ServiceStartError(
@@ -631,9 +645,20 @@ export async function startService(
     );
     const modules = orderModules([core, ...parts.modules]);
 
+    // v1.x ASK (wave 1): `ask`, only while `DeployConfig.ask` is set (else nothing is loaded and no
+    // door serves it; inv-X-1, X-2). A wrong block refuses the start, naming `ask` (X-4).
+    let askServing: Awaited<ReturnType<typeof askServingFor>>;
+    try {
+      askServing = await askServingFor(ctx, (store as Store & { asks?: AskStore }).asks);
+    } catch (e) {
+      throw new ServiceStartError('config', e instanceof Error ? e.message : 'ask could not be wired');
+    }
+    if (askServing) log.info('startup.ask', { on: true });
+
     // v0.8 (3.1): `GET /healthz`, the fixed health fields, under the same token and Host rules.
     const healthz = createHealthz({ health, store, now: () => clock.now() });
     const api: HttpApi = createHttpApi({
+      ...(askServing ? { optional: { ask: (input, caller, user) => askServing.ask(input, caller, user) } } : {}),
       apiToken,
       slackApiToken,
       owner: config.owner,
@@ -727,6 +752,8 @@ export async function startService(
     // identity), coalesced per outcome to one row per window (v0.4 review M1); an owner session
     // goes to the operator log only. Registered before the door, so its cleanup runs after the
     // door has closed and writes every count still held.
+    // v1.x ACC: bound after the API listens (its backend is the in-process invoker).
+    let acceptPage: AcceptPage | null = null;
     const doorAuthLog = createDoorAuthLog(store, log, { windowMs: options.doorAuthWindowMs });
     cleanups.push(() => doorAuthLog.stop());
     const doorAuth = (outcome: DoorAuthOutcome): void => doorAuthLog.record(outcome);
@@ -745,6 +772,10 @@ export async function startService(
         // v0.6 §3.4: candidate A's four tools (`sh`, `read`, `write`, `edit`) for run tokens, each one
         // `Sandbox` verb in the step's microVM; not listed without a seat box.
         ...(adapters.seatTools ? { tools: adapters.seatTools.tools } : {}),
+        // v1.x ASK: the `ask` tool, only while the service serves `ask`.
+        ...(askServing ? { ask: (input, caller) => api.invokeOptional('ask', input, caller) } : {}),
+        // v1.x ACC: the hand-over links the accept page while it is bound (read at each call).
+        ...(config.deploy?.accept ? { acceptLink: (key: string) => acceptPage?.link(key) ?? null } : {}),
         ...mcpOAuthOptions(config, adapters, ctx, (outcome) => doorAuth(outcome)),
       });
     } catch (e) {
@@ -768,6 +799,22 @@ export async function startService(
       apiUrl = await api.listen(config.ports.api);
     } catch (e) {
       throw new ServiceStartError('listen', e instanceof Error ? e.message : 'could not listen');
+    }
+
+    // v1.x ACC (wave 1): the accept page, only while `DeployConfig.accept` is set (else nothing is
+    // loaded or bound; inv-X-1, X-2). A wrong block refuses the start, naming `accept` (X-4).
+    try {
+      acceptPage = await startAcceptPage(ctx, options.accept ?? {});
+    } catch (e) {
+      throw new ServiceStartError(
+        'config',
+        `accept: ${e instanceof Error ? e.message : 'the accept page could not start'}`,
+      );
+    }
+    if (acceptPage) {
+      const page = acceptPage;
+      cleanups.push(() => page.close());
+      log.info('startup.accept', { port: page.address.port });
     }
 
     const activeLoop: Loop = createLoop(ctx, modules, log, { intervalMs: options.loop?.intervalMs });
@@ -846,7 +893,31 @@ export async function startService(
     const watchTick = depWatchOn(ctx) ? () => tickDepWatch(ctx).then(pageMalicious) : null;
     const triggerStore = ctx.defence?.triggers;
     const purge = triggerStore && hooks ? () => purgeHookLedger(triggerStore, clock.now()) : null;
-    const defenceTimers = createDefenceTimers({ watch: watchTick, purge }, log, defenceOpts);
+    // v1.x TRG (wave 1): the clock, only while `DeployConfig.schedules` names a lane and the store
+    // holds the clock's port (no tick and no row otherwise; inv-X-1).
+    const clockTick =
+      triggerStore?.fireSchedule && schedulesOn(config.deploy?.schedules)
+        ? () =>
+            tickSchedules({
+              factory: ctx.factory,
+              log: ctx.log,
+              clock: ctx.clock,
+              routes: ctx.routes,
+              sandbox: ctx.sandbox,
+              control: ctx.control,
+              config: ctx.config,
+              forge: ctx.forge,
+              triggers: triggerStore,
+            })
+        : null;
+    if (clockTick) log.info('startup.schedules', { lanes: Object.keys(config.deploy?.schedules ?? {}).length });
+    // v1.x ASK: the ask log's daily expiry (rows past 30 days, text and all), only while `ask` is served.
+    const askExpire = askServing ? () => askServing.expire() : null;
+    const defenceTimers = createDefenceTimers(
+      { watch: watchTick, purge, schedules: clockTick, askExpire },
+      log,
+      defenceOpts,
+    );
     cleanups.push(() => defenceTimers.stop());
     if ((defenceAuto ?? options.loop?.auto) !== false) defenceTimers.start();
     log.info('startup.listening', { api: apiUrl, mcp: mcpUrl });
@@ -861,6 +932,12 @@ export async function startService(
         hooksUrl: hooks?.url ?? null,
         watch: () => runDepWatch(ctx).then(pageMalicious),
         tick: () => tickDepWatch(ctx).then(pageMalicious),
+      },
+      // v1.x wave 1: the accept page's origin (null: off) and one clock tick now (tests).
+      accept: { url: acceptPage?.origin ?? null },
+      schedules: {
+        tick: (): Promise<ClockTick> =>
+          clockTick ? clockTick() : Promise.resolve({ fired: 0, baseline: 0, skipped: 0 }),
       },
       tick: () => activeLoop.tick(),
       stop() {

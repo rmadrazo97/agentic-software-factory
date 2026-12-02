@@ -25,7 +25,7 @@ import {
   type AskReply,
   AskReplySchema,
 } from './contract.js';
-import { buildMount, MountError, type MountForge, mountSources, mountTar } from './mount.js';
+import { buildMount, MountError, type MountForge, mountFiles, mountSources, mountTar } from './mount.js';
 import { checkQuotes, parseAnswer, toClaims } from './quotes.js';
 import type { AskSwitch } from './switch.js';
 
@@ -137,6 +137,7 @@ export function createAsk(deps: AskDeps): AskModule {
         output = await deps.runner.run({
           runId,
           mountTar: await mountTar(mount),
+          mountFiles: mountFiles(mount),
           input: { question: maskedQuestion, scopes: mount.repos.map((r) => ({ scope: r.folder, commit: r.commit })) },
         });
       } catch {

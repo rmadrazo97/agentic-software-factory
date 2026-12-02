@@ -128,7 +128,13 @@ export interface AnswerRunner {
    * the log row, and returns its ID. Metering, `kill` and the one-raise-per-run backstop key on it.
    */
   open(i: { personId: string }): Promise<{ runId: string }>;
-  run(i: { runId: string; mountTar: Buffer; input: AnswerStepInput }): Promise<unknown | null>;
+  run(i: {
+    runId: string;
+    mountTar: Buffer;
+    /** The same mount as files (`<folder>/<path>` → text), for a runner that builds its own tar. */
+    mountFiles: Readonly<Record<string, string>>;
+    input: AnswerStepInput;
+  }): Promise<unknown | null>;
   /** Ends an opened run that `admit` refused (the cap was reached under the lock): no step runs. */
   abandon(runId: string): Promise<void>;
 }

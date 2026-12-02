@@ -157,14 +157,14 @@ function calledTool(
 }
 
 function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps): Server {
-  const tools = toolsFor(principal, endpoint, deps.invoke);
+  const tools = toolsFor(principal, endpoint, deps.invoke, false, [], !!deps.ask);
   const server = new Server(MCP_SERVER_INFO, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     // `raise` and the sandbox tools are listed only while the token's step is running and may call them.
     const extra = await runExtras(principal, endpoint, deps);
     const listed =
       extra.mayRaise || extra.sandbox.length > 0
-        ? toolsFor(principal, endpoint, deps.invoke, extra.mayRaise, extra.sandbox)
+        ? toolsFor(principal, endpoint, deps.invoke, extra.mayRaise, extra.sandbox, !!deps.ask)
         : tools;
     return {
       tools: listed.map((t) => ({
@@ -257,6 +257,8 @@ export async function startMcpDoor(opts: McpDoorOptions): Promise<McpDoor> {
     invoke,
     raises: opts.raises ?? null,
     tools: opts.tools ?? null,
+    acceptLink: opts.acceptLink ?? null,
+    ask: opts.ask ?? null,
     onAuth: safeOnAuth(opts.onAuth),
     ...oauthDeps(opts),
   };

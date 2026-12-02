@@ -425,7 +425,12 @@ export interface DefenceTimerOptions {
   watchEveryMs?: number;
   /** Default `HOOK_LEDGER_PURGE_MS`. */
   purgeEveryMs?: number;
+  /** v1.x TRG: the clock's tick, default `SCHEDULE_TICK_MS`. */
+  scheduleEveryMs?: number;
 }
+
+/** v1.x TRG: how often the clock looks at the schedules (a due time is a whole minute). */
+export const SCHEDULE_TICK_MS = 60_000;
 
 /**
  * The dependency watch's daily timer (no clock module: a tick that runs each watched app once per
@@ -434,11 +439,22 @@ export interface DefenceTimerOptions {
  * there is no timer at all (inv-X-1). Neither throws by contract; a throw is logged by name.
  */
 export function createDefenceTimers(
-  parts: { watch: (() => Promise<unknown>) | null; purge: (() => Promise<unknown>) | null },
+  parts: {
+    watch: (() => Promise<unknown>) | null;
+    purge: (() => Promise<unknown>) | null;
+    /** v1.x TRG: the clock (`tickSchedules`), only while `DeployConfig.schedules` names a lane. */
+    schedules?: (() => Promise<unknown>) | null;
+    /** v1.x ASK: the ask log's daily expiry, only while `ask` is served. */
+    askExpire?: (() => Promise<unknown>) | null;
+  },
   log: ServiceLogger,
   opts: DefenceTimerOptions = {},
 ): ObserveTimers {
   const timers: PartTimer[] = [];
+  if (parts.schedules)
+    timers.push({ name: 'schedules', everyMs: opts.scheduleEveryMs ?? SCHEDULE_TICK_MS, run: parts.schedules });
+  if (parts.askExpire)
+    timers.push({ name: 'ask-expire', everyMs: 24 * 3_600_000, firstMs: 60_000, run: parts.askExpire });
   if (parts.watch) timers.push({ name: 'depwatch', everyMs: opts.watchEveryMs ?? DEP_WATCH_TICK_MS, run: parts.watch });
   if (parts.purge)
     timers.push({ name: 'hook-ledger', everyMs: opts.purgeEveryMs ?? HOOK_LEDGER_PURGE_MS, run: parts.purge });

@@ -418,6 +418,20 @@ describe('§3.8, invariant 13 extended: accept hands over and calls nothing', ()
     });
   });
 
+  it('v1.x ACC: with the accept page bound the hand-over carries its link (origin and key only)', async () => {
+    invoker.answers.status = () => itemStatus('ASF-9', draft);
+    await withDoor(
+      async (d) => {
+        const r = await callDoorTool({ url: d.url, token: ownerToken, name: 'accept', args: { key: 'ASF-9' } });
+        const h = AcceptHandoverSchema.parse((r as { value: unknown }).value);
+        expect(h.url).toBe('http://127.0.0.1:7463/accept/ASF-9');
+        expect(h.command).toBe('factory accept ASF-9');
+        expect(invoker.calls).toEqual([{ name: 'status', input: { key: 'ASF-9' }, door: 'mcp' }]);
+      },
+      { acceptLink: (key) => `http://127.0.0.1:7463/accept/${key}` },
+    );
+  });
+
   it('the hand-over takes {key} only: no version, hash, typed key or user token', async () => {
     await withDoor(async (d) => {
       for (const args of [

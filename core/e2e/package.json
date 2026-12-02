@@ -24,6 +24,7 @@
     "test": "vitest run --config ../vitest.workspace.ts --project @asf/e2e"
   },
   "dependencies": {
+    "@asf/accept-screen": "workspace:*",
     "@asf/api": "workspace:*",
     "@asf/mcp": "workspace:*",
     "@asf/pack-core": "workspace:*",

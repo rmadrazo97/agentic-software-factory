@@ -68,6 +68,24 @@ export const SlackDoorConfigSchema = z
     userId: SlackUserIdSchema,
     botToken: z.string().regex(/^xoxb-[A-Za-z0-9-]+$/),
     appToken: z.string().regex(/^xapp-[A-Za-z0-9-]+$/),
+    /**
+     * v1.x ACC: the accept page's origin (`DeployConfig.accept.url`), set beside it. Present: each
+     * hand-over post links the page (`<origin>/accept/<key>`: the key only, ACC-3). Absent: v0.3's
+     * hand-over, unchanged.
+     */
+    acceptUrl: z
+      .url()
+      .max(2048)
+      .refine(
+        (s) => URL.canParse(s) && new URL(s).origin === s.replace(/\/$/, ''),
+        'an origin: no path, query or fragment',
+      )
+      .optional(),
   })
   .strict();
 export type SlackDoorConfig = z.infer<typeof SlackDoorConfigSchema>;
+
+/** v1.x ACC: the accept page's link for `key` on `origin` (the origin and the key, nothing else). */
+export function acceptPageLink(origin: string, key: string): string {
+  return `${new URL(origin).origin}/accept/${key}`;
+}

@@ -94,6 +94,7 @@ export async function acceptBrief(
     at: Date;
     run: Omit<NewRun, 'briefId' | 'trigger'>;
     actor: Actor;
+    via?: 'page';
   } & RunStart,
 ): Promise<{ brief: Brief; run: Run }> {
   const start = runStartFields(i);
@@ -149,6 +150,7 @@ export async function acceptBrief(
         version: brief.version,
         sha256: brief.sha256,
         acceptorId: await personRef(t, i.acceptedBy),
+        ...(i.via === 'page' ? { via: 'page' as const } : {}),
       },
     });
     await appendLog(t, { ...common, event: 'run.created', data: { trigger: 'request', briefId: brief.id, ...start } });

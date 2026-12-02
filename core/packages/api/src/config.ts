@@ -510,6 +510,13 @@ export interface EffectiveConfig {
    */
   addOnPacks?: { security?: LockedPack<'security'> };
   /**
+   * v1.x TRG (wave 1 wiring; correctness review 6): `factory.yaml`'s scan lanes, by name: a lane with
+   * the one trigger `schedule` or `alert` and its agent. Set only when the factory declares one, so a
+   * v0.8 configuration is the same value (X1). A `schedule` lane fires only while
+   * `DeployConfig.schedules[<name>]` holds its cron (the clock, `service/src/triggers/clock.ts`).
+   */
+  scanLanes?: Record<string, { trigger: 'schedule' | 'alert'; agent: string }>;
+  /**
    * v1.x CHT (decision 65): `factory.yaml` `spec.chat`, set only when the factory writes the block.
    * `history` (default false): the team chat door reads the channels its bot is in (mentions, and
    * the install asks for the history scopes). Absent or false: `/factory` in DMs only, minimal

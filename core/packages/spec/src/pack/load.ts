@@ -38,6 +38,7 @@ import type { Tree } from '../tree.js';
 import { readTree } from '../tree.js';
 import {
   PACK_AGENT_FILE,
+  PACK_ANSWER_AGENT_FILE,
   PACK_KIT_COMPOSITION,
   PACK_KIT_FILES,
   PACK_MANIFEST_FILE,
@@ -308,7 +309,7 @@ function readScripts(r: Reader, paths: readonly string[]): PackFile[] | null {
 function readAgent(
   r: Reader,
   tree: Tree,
-  name: 'implementer' | 'sre',
+  name: 'implementer' | 'sre' | 'answer',
   file: string,
 ): { card: string | null; tools: string[] } | undefined {
   const agent = tree.agents.get(name);
@@ -370,6 +371,8 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
   const tools = implementer?.tools ?? [];
   // v0.8: the sre card is optional; shipped, it must load like the implementer's.
   const sre = readAgent(r, tree, 'sre', PACK_SRE_AGENT_FILE);
+  // v1.x ASK: the answer card is optional too; shipped, it loads like the others.
+  const answer = readAgent(r, tree, 'answer', PACK_ANSWER_AGENT_FILE);
   const skills = Object.fromEntries(PACK_SKILLS.map((n) => [n, readSkill(r, n)])) as Record<
     PackSkillName,
     string | null
@@ -403,6 +406,8 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
     card === '' ||
     sre?.card === null ||
     sre?.card === '' ||
+    answer?.card === null ||
+    answer?.card === '' ||
     kit === null ||
     stdin === null ||
     triagePrefix === null ||
@@ -417,8 +422,11 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
     return { ok: false, problems: tidy(r.problems) };
   }
   const body = (n: PackSkillName) => skills[n] as string;
+  const answerSkill = optional.get('answer') ?? undefined;
   const part = (s: PackKitSource): string | undefined => {
     if (s === 'card') return card as string;
+    if (s === 'card:answer') return answer?.card ?? undefined;
+    if (s === 'skill:answer') return answerSkill === null ? undefined : answerSkill;
     if (s.startsWith('skill:')) return body(s.slice('skill:'.length) as PackSkillName);
     return kit[s as PackKitPart | PackOptionalKitPart];
   };
@@ -459,6 +467,16 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
             }),
           }
         : {}),
+      // v1.x ASK: set only when the pack ships `agents/answer.md`.
+      ...(answer
+        ? {
+            answer: Object.freeze({
+              name: 'core:answer',
+              card: `${answer.card}\n`,
+              ...(answer.tools.length > 0 ? { tools: Object.freeze([...new Set(answer.tools)]) } : {}),
+            }),
+          }
+        : {}),
     },
     skills: Object.freeze({
       triage: skill('triage'),
@@ -467,6 +485,10 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
       spec: skill('spec'),
       onboard: skill('onboard'),
       ...(raise ? { raise: Object.freeze({ name: 'core:raise', body: `${raise}\n` }) } : {}),
+      ...(answerSkill ? { answer: Object.freeze({ name: 'core:answer', body: `${answerSkill}\n` }) } : {}),
+      ...((m) => (m ? { migrate: Object.freeze({ name: 'core:migrate', body: `${m}\n` }) } : {}))(
+        optional.get('migrate'),
+      ),
     }),
     kitText: Object.freeze(kitText),
     stdin: Object.freeze({ ...stdin }),

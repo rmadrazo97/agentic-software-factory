@@ -30,6 +30,7 @@ export type SlackApi = Pick<
   | 'digest'
   | 'close'
   | 'replay'
+  | 'ask'
 >;
 
 export type Outcome =
@@ -135,6 +136,12 @@ export async function startDoor(o: DoorOptions): Promise<Door> {
 
   async function run(c: Command): Promise<string> {
     switch (c.kind) {
+      case 'ask': {
+        // v1.x ASK: the question goes to the service unchanged, as data; the reply is the person's.
+        const r = await call('ask', () => o.api.ask({ question: c.question }));
+        if (!r.ok) return r.code === 'not-found' ? t.askOff() : r.reply;
+        return t.askReply(r.value);
+      }
       case 'request': {
         const app = await resolveApp(c.app);
         if (!app.ok) return app.reply;

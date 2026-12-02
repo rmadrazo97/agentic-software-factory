@@ -17,10 +17,12 @@ import {
   DIGEST_CLAIM_DOOR,
   type InvokeCaller,
   type McpActionName,
+  type McpDoorOptions,
   type McpFault,
   type McpRefusal,
   maskDeep,
   maskLine,
+  OPTIONAL_ACTIONS,
   type RaiseSink,
   type StepInputSource,
 } from '@asf/api';
@@ -84,6 +86,10 @@ export interface CallDeps {
    * the sink `serves` (`StepBoundSink`), so a key-route deployment wires none.
    */
   tools?: StepBoundSink | null;
+  /** v1.x ACC: `McpDoorOptions.acceptLink`; absent or null: the hand-over carries no link. */
+  acceptLink?: ((key: string) => string | null) | null;
+  /** v1.x ASK: `McpDoorOptions.ask`; absent or null: no `ask` tool. */
+  ask?: McpDoorOptions['ask'] | null;
 }
 
 /**
@@ -107,6 +113,7 @@ export async function handover(
   key: string,
   invoke: ActionInvoker,
   caller: InvokeCaller = { door: 'mcp' },
+  acceptLink: ((key: string) => string | null) | null = null,
 ): Promise<AcceptHandover> {
   const s = await invoke.call('status', { key }, caller);
   if (s.kind !== 'item' || s.item.key !== key) throw new ApiError('internal', 'unexpected status answer');
@@ -120,6 +127,8 @@ export async function handover(
     criteria: b.acceptance.length,
     questions: b.questions.length,
     command: acceptCommand(key),
+    // v1.x ACC: the accept page's link (origin and key only), while the page is on.
+    ...((u) => (u ? { url: u } : {}))(acceptLink?.(key) ?? null),
   });
 }
 
@@ -205,6 +214,15 @@ export async function callTool(
   endpoint: McpEndpoint = 'mcp',
 ): Promise<CallToolResult> {
   if (tool.kind === 'action') return callAction(principal, endpoint, tool.action, args, deps);
+  if (tool.kind === 'ask') {
+    // v1.x ASK: an owner session on `/mcp`, with the service's `ask` wired; the question is data.
+    const ask = deps.ask;
+    if (principal.kind !== 'owner' || endpoint !== 'mcp' || !ask) return refused('malformed');
+    const parsed = OPTIONAL_ACTIONS.ask.input.safeParse(args ?? {});
+    if (!parsed.success) return invalidInput();
+    const caller = invokeCaller(principal, endpoint);
+    return guarded(() => ask(parsed.data, caller));
+  }
   if (tool.kind === 'raise') {
     // Only a run token on `/mcp` with a sink wired; anything else never reaches the sink.
     if (principal.kind !== 'run' || endpoint !== 'mcp' || !deps.raises) return refused('malformed');
@@ -220,5 +238,5 @@ export async function callTool(
   if (!parsed.success) return invalidInput();
   const invoke = deps.invoke;
   const caller = invokeCaller(principal, endpoint);
-  return guarded(() => handover(parsed.data.key, invoke, caller));
+  return guarded(() => handover(parsed.data.key, invoke, caller, deps.acceptLink ?? null));
 }

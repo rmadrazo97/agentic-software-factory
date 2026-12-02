@@ -22,6 +22,7 @@ import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import { ZodError } from 'zod';
 import { acceptCommand, assertTypedKeyPossible, requestCommand } from './commands/accept.js';
 import { answerCommand, RECOMMENDED_FLAG } from './commands/answer.js';
+import { askCommand } from './commands/ask.js';
 import {
   closeCommand,
   configCommand,
@@ -284,6 +285,16 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
       run(async (key: string | undefined, o: { watch?: boolean; json?: boolean }) =>
         statusCommand(deps, (await api()).client, key, o),
       ),
+    );
+
+  // v1.x ASK (wave 1): hidden while no door lists `ask` (the service serves it only with `DeployConfig.ask`).
+  program
+    .command('ask', { hidden: true })
+    .description('Ask the certified context a question: checked quotes, or not found')
+    .argument('<question>', 'the question (data, at most 1000 characters)')
+    .option('--json', 'print the answer as JSON')
+    .action(
+      run(async (question: string, o: { json?: boolean }) => askCommand(deps, (await api()).client, question, o)),
     );
 
   program

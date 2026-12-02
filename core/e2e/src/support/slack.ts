@@ -24,12 +24,14 @@ export interface SlackDoor {
 export interface SlackDoorOptions {
   now?: () => Date;
   weeklyMs?: number;
+  /** v1.x ACC: the accept page's origin in `slack.yaml` (hand-overs link it). */
+  acceptUrl?: string;
 }
 
 export async function startSlackDoor(w: World, o: SlackDoorOptions = {}): Promise<SlackDoor> {
   await w.writePrivate(
     LOCAL_FILES.slack,
-    `workspaceId: ${PIN.workspaceId}\nuserId: ${PIN.userId}\nbotToken: ${BOT_TOKEN}\nappToken: ${APP_TOKEN}\n`,
+    `workspaceId: ${PIN.workspaceId}\nuserId: ${PIN.userId}\nbotToken: ${BOT_TOKEN}\nappToken: ${APP_TOKEN}\n${o.acceptUrl ? `acceptUrl: ${o.acceptUrl}\n` : ''}`,
   );
   const slack = new FakeSlack();
   const log = rawLogger();

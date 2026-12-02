@@ -7,7 +7,7 @@
 import type { LockedPack, PolicySpec, SpecProblem } from '@asf/api';
 import { SECURITY_PACK_ALIAS } from '@asf/api';
 import { treePolicy } from '../combine.js';
-import { CORE_PACK_ALIAS } from '../core-pack.js';
+import { CORE_PACK_ALIAS, LOADED_ADD_ON_PACKS } from '../core-pack.js';
 import type { Factory } from '../generated/factory.js';
 import type { SpecNotice } from '../problems.js';
 import { notice, problem, quote } from '../problems.js';
@@ -81,6 +81,24 @@ export function resolvePacks(tree: Tree, packPolicies: readonly PolicySpec[] = [
     out.problems.push(...read.problems);
     return out;
   }
+  // v1.x wave 1 fix (correctness review 5): a pinned add-on the service does not load is refused,
+  // never silently ignored.
+  const unloaded = Object.keys(read.lock.packs).filter(
+    (a) => a !== CORE_PACK_ALIAS && !LOADED_ADD_ON_PACKS.includes(a),
+  );
+  for (const alias of unloaded) {
+    out.problems.push(
+      problem(
+        'resolve',
+        'resolve.lock-pack-unsupported',
+        lockFile.path,
+        lockFile.parsed.locate(['packs', alias]),
+        `the lock pins pack ${quote(alias)}, which the service does not load yet`,
+        'Remove the pin until its module is wired.',
+      ),
+    );
+  }
+  if (unloaded.length > 0) return out;
   const locked = read.lock.packs.core;
   const lockLine = (k?: 'git' | 'ref') =>
     lockFile.parsed.locate(['packs', CORE_PACK_ALIAS, ...(k === undefined ? [] : [k])]);

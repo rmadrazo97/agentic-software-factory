@@ -5,6 +5,7 @@
 import {
   type AnswerItem,
   AppNameSchema,
+  ASK_LIMITS,
   IsoWeekSchema,
   OnboardRepoUrlSchema,
   PERSON_CLOSE_REASONS,
@@ -53,6 +54,8 @@ export type Command =
   | { kind: 'replay'; runner: string; set: string | null }
   /** Accept is never completed here: the door answers with the hand-over and calls nothing. */
   | { kind: 'accept'; key: string | null }
+  /** v1.x ASK (wave 1): `ask <question>`; served only while the service serves `ask` (not in the help). */
+  | { kind: 'ask'; question: string }
   | { kind: 'cli-only'; name: CliOnlyCommand }
   | { kind: 'help'; problem: HelpProblem | null };
 
@@ -237,6 +240,12 @@ export function parseCommand(input: string): Command {
   switch (cmd) {
     case 'request':
       return parseRequest(rest);
+    case 'ask': {
+      const question = rest.trim();
+      if (question === '' || [...question].length > ASK_LIMITS.questionMax)
+        return { kind: 'help', problem: 'bad-arguments' };
+      return { kind: 'ask', question };
+    }
     case 'status': {
       if (args.length === 0) return { kind: 'status', key: null };
       const k = oneKey();

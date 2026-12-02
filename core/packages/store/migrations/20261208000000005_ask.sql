@@ -42,6 +42,12 @@ REVOKE ALL ON ask_log FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE (paths), DELETE ON ask_log TO asf_service;
 GRANT USAGE ON SEQUENCE ask_log_id_seq TO asf_service;
 
+-- ---- run_steps: an `ask` run's one `ask` step (no item; `startStep` pairs it with trigger `ask` only) ----
+-- (v1.x wave 1 wiring: added in place, the file is unreleased.)
+ALTER TABLE run_steps DROP CONSTRAINT run_steps_kind_check;
+ALTER TABLE run_steps ADD CONSTRAINT run_steps_kind_check
+  CHECK (kind IN ('triage', 'build', 'fix', 'verify', 'spec', 'onboard', 'scan', 'ask'));
+
 -- ---- runs: the `ask` trigger and its form (no work item, brief, branch or pull request) ----
 ALTER TABLE runs DROP CONSTRAINT runs_trigger_check;
 ALTER TABLE runs ADD CONSTRAINT runs_trigger_check CHECK (trigger IN ('backlog', 'schedule', 'request', 'alert',

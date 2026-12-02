@@ -8,6 +8,7 @@ import {
   type ActionOutput,
   type AlertRaiseInput,
   ApiError,
+  type CorePack,
   type RaiseAnswer,
   type RaiseInput,
   type Store,
@@ -62,6 +63,8 @@ export type RaiseContext = RaiseSinkDeps &
     clock: Pick<Clock, 'now'>;
     /** v0.8 agentic defence: the pinned security pack (an `alert` run's agent tools). */
     packSource?: PackSource;
+    /** v1.x ASK: the applied locked core pack (its `core:answer` agent's tools). */
+    pack?: Pick<CorePack, 'agents'>;
   };
 
 /** The `Raises` part. `ctx` is a getter, read when a raise, check or sweep runs. No method throws. */
@@ -78,7 +81,16 @@ export class RaiseParts implements Raises {
   raise(tokenHash: string, input: RaiseInput | AlertRaiseInput): Promise<RaiseAnswer> {
     const ctx = this.ctx();
     // v0.8 agentic defence (VS-6): an `alert` run's agent tools come from its security pack.
-    return raiseFromRunToken({ ...ctx, alertAgentTools: (agent) => securityAgentTools(ctx, agent) }, tokenHash, input);
+    return raiseFromRunToken(
+      {
+        ...ctx,
+        alertAgentTools: (agent) => securityAgentTools(ctx, agent),
+        // v1.x ASK: the locked pack's `core:answer` tools, for an ask step's raise.
+        answerAgentTools: () => ctx.pack?.agents.answer?.tools ?? null,
+      },
+      tokenHash,
+      input,
+    );
   }
 
   checkEvidence(): Promise<void> {

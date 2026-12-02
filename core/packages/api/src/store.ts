@@ -125,7 +125,8 @@ export interface TriggerStore {
   /**
    * VS-6: ends a `running` `alert` run `done` once its one `scan` step ended (an alert run has no
    * pull request to wait for, so it never passes `waiting`), with its `run.transition` row. False:
-   * not a running alert run (nothing written).
+   * not a running alert run (nothing written). v1.x TRG: a `schedule` run's one `scan` step ends
+   * the same way.
    */
   endAlertRun?(runId: string): Promise<boolean>;
   /**
@@ -135,6 +136,57 @@ export interface TriggerStore {
    */
   scheduleFired?(app: string, lane: string): Promise<Date | null>;
   markScheduleFired?(app: string, lane: string, at: Date): Promise<void>;
+  /**
+   * v1.x TRG (wave 1 wiring): one firing of a lane's schedule for an app, in one transaction under
+   * the lane's lock: `last_fired_at` moves to `due`, and a `schedule` run is queued with no item, brief, branch or pull
+   * request, class `background` (TRG-3: it waits from 80% of the month), and `run.created` is
+   * logged. `run` null is the first sight of the schedule: the row is written only when there is
+   * none yet, and nothing fires (switching a schedule on starts no burst). `seen`: the row already
+   * holds `due` or later (another tick fired it), or (`run` null) a row exists; `live`: a `schedule`
+   * run of this app and lane is still queued or running (one at a time: the clock's cap); both
+   * write nothing.
+   */
+  fireSchedule?(e: {
+    app: string;
+    lane: string;
+    due: Date;
+    run: AlertRunFields | null;
+    actor: Actor;
+  }): Promise<{ runId: string | null } | 'seen' | 'live'>;
+  /** v1.x TRG: the app and lane whose schedule queued `runId` (`schedules.run_id`); null for any other run. */
+  scheduleOfRun?(runId: string): Promise<{ app: string; lane: string } | null>;
+}
+
+// ---- v1.x ASK (wave 1 wiring): the `ask` run and its log (`ask_log`, migration `…_ask.sql`) ----
+
+/**
+ * The `ask` store port (D3), apart from `StoreQueries`; `@asf/store`'s `ask.ts` implements it. The
+ * log half has `@asf/ask`'s `AskLogStore` shape (the cap counted and the row inserted in one locked
+ * transaction, ASK-4; masked text only, ASK-3; 30-day expiry). Empty while `DeployConfig.ask` is
+ * absent (inv-X-1).
+ */
+export interface AskStore {
+  /**
+   * D3: an ask's `runs` row, recorded before its log row: trigger `ask`, no item, brief, branch or
+   * pull request, `running` and claimed by `workerId` (the ask is answered in the caller's request;
+   * no worker claims it), class `person-accepted` (a person's own question).
+   */
+  openAskRun(i: { run: AlertRunFields; workerId: string }): Promise<{ runId: string }>;
+  /** Ends a running `ask` run `done`, or `failed` with a reason code, with its transition row. */
+  endAskRun(
+    runId: string,
+    end: { state: 'done' } | { state: 'failed'; reason: 'preflight' | 'harness' },
+  ): Promise<void>;
+  countSince(personId: string, since: Date): Promise<number>;
+  admit(i: {
+    runId: string;
+    personId: string;
+    maskedQuestion: string;
+    at: Date;
+    perDay: number;
+  }): Promise<{ admitted: { id: string } } | { refused: 'cap-per-day' }>;
+  cited(id: string, paths: readonly string[]): Promise<void>;
+  expire(now: Date): Promise<number>;
 }
 
 // ---- v0.8 agentic defence (plan-v0.8-security §4): the dependency watch's store port ----
@@ -587,6 +639,8 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
       at: Date;
       run: Omit<NewRun, 'briefId' | 'trigger'>;
       actor: Actor;
+      /** v1.x ACC: `page` when the accept completed on the accept page (`brief.accepted.via`). */
+      via?: 'page';
     } & RunStart,
   ): Promise<{ brief: Brief; run: Run }>;
   /**

@@ -278,6 +278,13 @@ export async function raiseWorld(
     clock,
     log,
     factory: { current: () => config.current },
+    // v1.x ASK: the locked pack's `core:answer` agent lists `raise` (its tools hold an ask step's raise).
+    pack: {
+      agents: {
+        implementer: { name: 'core:implementer', card: '' },
+        answer: { name: 'core:answer', card: '', tools: ['raise'] },
+      },
+    },
     publisher: {
       async checkout(i: { repo: Repo; commit: string; deny: readonly string[] }): Promise<Readable> {
         checkouts.push({ commit: i.commit });

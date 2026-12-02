@@ -81,6 +81,15 @@
     },
     {
       "path": "../advisory-osv"
+    },
+    {
+      "path": "../accept-screen"
+    },
+    {
+      "path": "../ask"
+    },
+    {
+      "path": "../campaigns"
     }
   ]
 }

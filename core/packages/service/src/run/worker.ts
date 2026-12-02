@@ -29,6 +29,7 @@ import {
   PROGRAM_SPECS_TEXT_DAYS,
   ProgramSpecsSchema,
   type Run,
+  type ScanInput,
   type SpecEntry,
   type SpecInput,
   SpecOutputSchema,
@@ -55,6 +56,7 @@ import {
 } from '../context.js';
 import { onboardStepFacts } from '../onboard/gate.js';
 import { checkReport } from '../onboard/report.js';
+import { scheduleScanInput } from '../triggers/clock.js';
 import { alertScanInput, alertStepPlace, endAlertRun, recordTriage, triageOf } from './alert-run.js';
 import { runStartChecks, type StartCheckResult } from './checks.js';
 import { parkForAccept, sameCriteria } from './criteria.js';
@@ -195,7 +197,8 @@ export class Worker {
           continue;
         }
         // v0.8 agentic defence (TRG-4, VS-6): an `alert` run has no item; it takes its own path.
-        if (run.trigger === 'alert') {
+        // v1.x TRG: a `schedule` run too (no item; one `scan` step, as an alert run's).
+        if (run.trigger === 'alert' || run.trigger === 'schedule') {
           alert = run;
           break;
         }
@@ -267,14 +270,22 @@ export class Worker {
         throw err;
       }
       if (!(await this.fixMeter(run, { brief: null, config } as unknown as StartReady))) return;
-      const sources = ctx.config.deploy?.hooks?.sources ?? [];
       const triggers = ctx.defence?.triggers;
-      const alertRow = triggers ? await triggers.alertOfRun(run.id) : null;
-      const input = alertScanInput(run, sources, alertRow, ctx.clock.now());
+      const scheduled = run.trigger === 'schedule';
+      let input: ScanInput | null;
+      if (scheduled) {
+        // v1.x TRG: the lane its schedule queued it for, still a `schedule` lane of this agent.
+        const of = triggers?.scheduleOfRun ? await triggers.scheduleOfRun(run.id) : null;
+        input = scheduleScanInput(run, config, of);
+      } else {
+        const sources = ctx.config.deploy?.hooks?.sources ?? [];
+        const alertRow = triggers ? await triggers.alertOfRun(run.id) : null;
+        input = alertScanInput(run, sources, alertRow, ctx.clock.now());
+      }
       const place = alertStepPlace(config, run);
       if (!input || !place) {
         await this.logRefusal(run, 'preflight', ['alert-form']);
-        await recordTriage(ctx, run, 'none');
+        if (!scheduled) await recordTriage(ctx, run, 'none');
         await failRun(ctx, run.id, 'preflight');
         return;
       }
@@ -289,11 +300,12 @@ export class Worker {
         alert: true,
       });
       if (res === 'ended') {
-        await recordTriage(ctx, run, 'none');
+        if (!scheduled) await recordTriage(ctx, run, 'none');
         return;
       }
       const verdict = triageOf(res);
-      await recordTriage(ctx, run, verdict);
+      // `alert.triaged` is the alert digest's count; a scheduled scan's verdict ends its run only.
+      if (!scheduled) await recordTriage(ctx, run, verdict);
       if (res.timedOut) await failRun(ctx, run.id, 'limit');
       else if (verdict === 'none') await failRun(ctx, run.id, 'harness');
       else await endAlertRun(ctx, run.id);
@@ -414,7 +426,8 @@ export class Worker {
     await this.ctx().store.appendLog({
       event: 'run.start_refused',
       data: { check, rules },
-      workItemId: run.workItemId,
+      // An item-less run (alert, schedule) reads `''` here: its row names no item (else the insert fails).
+      workItemId: run.workItemId === '' ? null : run.workItemId,
       runId: run.id,
       stepId: null,
       decision: 'refused',

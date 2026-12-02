@@ -43,6 +43,8 @@ export interface NotifierOptions {
   intervalMs?: number;
   /** The clock for the month's UTC boundary (default: the system clock). */
   now?: () => Date;
+  /** v1.x ACC: the accept page's origin (`slack.yaml` `acceptUrl`); hand-overs link it. */
+  acceptOrigin?: string | null;
 }
 
 export interface Notifier {
@@ -150,7 +152,7 @@ export function createNotifier(o: NotifierOptions): Notifier {
       if (before ? !sameSnapshot(before, item) : item.state !== 'created') posts.push(t.stateChanged(item));
     }
     for (const key of prev.items.keys()) if (!next.items.has(key)) posts.push(await finalState(key));
-    for (const [id, row] of next.rows) if (!prev.rows.has(id)) posts.push(t.rowAdded(row));
+    for (const [id, row] of next.rows) if (!prev.rows.has(id)) posts.push(t.rowAdded(row, o.acceptOrigin ?? null));
     for (const [id, row] of prev.rows) if (!next.rows.has(id)) posts.push(t.rowCleared(row));
     return posts;
   }
@@ -215,7 +217,7 @@ export function createNotifier(o: NotifierOptions): Notifier {
         latest = r;
       }
     }
-    return latest === null ? null : t.handOverOf(latest);
+    return latest === null ? null : t.handOverOf(latest, o.acceptOrigin ?? null);
   }
 
   return {

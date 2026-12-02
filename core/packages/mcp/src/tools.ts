@@ -18,6 +18,7 @@ import {
   MCP_ACTION_NAMES,
   MCP_SESSION_ACTION_NAMES,
   type McpActionName,
+  OPTIONAL_ACTIONS,
   RAISE_TOOL,
   RaiseInputSchema,
   SANDBOX_TOOL_INPUT_SCHEMAS,
@@ -43,7 +44,8 @@ export type DoorTool =
   | { kind: 'action'; name: string; action: McpActionName; description: string; inputSchema: ToolInputSchema }
   | { kind: 'handover'; name: typeof ACCEPT_HANDOVER_TOOL; description: string; inputSchema: ToolInputSchema }
   | { kind: 'raise'; name: typeof RAISE_TOOL; description: string; inputSchema: ToolInputSchema }
-  | { kind: 'sandbox'; name: SandboxToolName; description: string; inputSchema: ToolInputSchema };
+  | { kind: 'sandbox'; name: SandboxToolName; description: string; inputSchema: ToolInputSchema }
+  | { kind: 'ask'; name: 'ask'; description: string; inputSchema: ToolInputSchema };
 
 /**
  * The JSON Schema of a Zod input, as listed: the catalogue's schema converted whole. MCP wants an
@@ -80,6 +82,17 @@ const HANDOVER_TOOL: DoorTool = {
   inputSchema: toolInputJsonSchema(AcceptHandoverInputSchema),
 };
 
+/**
+ * v1.x ASK (wave 1): the `ask` tool, listed to an owner session on `/mcp` only while the service
+ * serves `ask` (`McpDoorOptions.ask`). Its schema is the optional action's input, converted whole.
+ */
+export const ASK_DOOR_TOOL: DoorTool = {
+  kind: 'ask',
+  name: 'ask',
+  description: OPTIONAL_ACTIONS.ask.summary,
+  inputSchema: toolInputJsonSchema(OPTIONAL_ACTIONS.ask.input),
+};
+
 /** v0.5: the `raise` tool, listed to a run token whose step may raise (`server.ts` `runExtras`). */
 export const RAISE_DOOR_TOOL: DoorTool = {
   kind: 'raise',
@@ -108,7 +121,7 @@ export function annotationsOf(t: DoorTool): ToolAnnotations {
       openWorldHint: false,
     };
   }
-  const mutates = t.kind === 'raise' || (t.kind === 'action' && ACTIONS[t.action].mutates);
+  const mutates = t.kind === 'raise' || t.kind === 'ask' || (t.kind === 'action' && ACTIONS[t.action].mutates);
   return {
     readOnlyHint: !mutates,
     destructiveHint: t.kind === 'action' && t.action === 'kill',
@@ -128,6 +141,7 @@ export function toolsFor(
   invoke: ActionInvoker | null,
   mayRaise = false,
   sandboxTools: readonly SandboxToolName[] = [],
+  withAsk = false,
 ): DoorTool[] {
   if (principal.kind === 'run') {
     if (endpoint !== 'mcp') return [];
@@ -135,7 +149,7 @@ export function toolsFor(
   }
   if (!invoke) return [];
   if (endpoint === 'session') return MCP_SESSION_ACTION_NAMES.map(actionTool);
-  return [...MCP_ACTION_NAMES.map(actionTool), HANDOVER_TOOL];
+  return [...MCP_ACTION_NAMES.map(actionTool), HANDOVER_TOOL, ...(withAsk ? [ASK_DOOR_TOOL] : [])];
 }
 
 /** The tool `name` among `tools`, or null (an unknown or unlisted tool is never called). */
