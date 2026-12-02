@@ -156,3 +156,16 @@ packages/forge-github/src/dependencies.ts       VS-4    full
 packages/store/src/depwatch.ts                  VS-4    full
 packages/service/src/watch/**                   VS-4    full
 packs/kit/log-watch/**                          VS-5    full
+# v1.x modules built ahead (plan-v1.x §4; core/.build/notes/v1x-on-main.md): off by default, each
+# owned by its module until its wiring lands. Shared contract files stay under their rows above.
+packages/accept-screen/**                       ACC     full
+packages/ask/**                                 ASK     full
+packages/campaigns/**                           CMP     full
+packages/chat-team/**                           CHT     full
+packages/curator/**                             CUR     full
+packages/multi-app/**                           MAP     full
+packages/redactor-presidio/**                   PRS     full
+packages/shadowing/**                           SHD     full
+packs/new-product/**                            NPR     full
+packs/new-product/package.json                  WP-0a   full
+packs/new-product/tsconfig.json                 WP-0a   full

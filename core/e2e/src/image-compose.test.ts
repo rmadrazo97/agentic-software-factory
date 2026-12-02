@@ -152,8 +152,9 @@ describe('inv-57: only the service holds the runtime channel (compose.yaml, Dock
     expect(copies).toEqual([
       'COPY core/ core/',
       'COPY packs/core/ packs/core/',
-      // v0.8 agentic defence: the security add-on pack is a workspace member; the lock switches it on.
+      // v1.x D5: the add-on packs are workspace members; the image builds them, the lock switches them.
       'COPY packs/security/ packs/security/',
+      'COPY packs/new-product/ packs/new-product/',
       'COPY --from=pg /usr/local/share/keyrings/postgres.gpg.asc /usr/local/share/keyrings/postgres.gpg.asc',
       'COPY --from=pg /etc/apt/sources.list.d/pgdg.list /etc/apt/sources.list.d/pgdg.list',
       'COPY --from=envoy /usr/local/bin/envoy /opt/asf/envoy/envoy',
@@ -164,6 +165,7 @@ describe('inv-57: only the service holds the runtime channel (compose.yaml, Dock
       '!core/',
       '!packs/core/',
       '!packs/security/',
+      '!packs/new-product/',
       '**/node_modules',
       '**/.git',
       'core/.build',

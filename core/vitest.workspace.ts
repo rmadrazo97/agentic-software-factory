@@ -16,6 +16,7 @@ const packageDirs = [
   join(coreDir, 'e2e'),
   join(coreDir, '..', 'packs', 'core'),
   join(coreDir, '..', 'packs', 'security'),
+  join(coreDir, '..', 'packs', 'new-product'),
 ];
 
 const conditions = ['source', ...defaultServerConditions];

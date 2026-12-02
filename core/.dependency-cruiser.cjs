@@ -6,20 +6,21 @@
 // v0.7 (V7-0): `route-key` (C10, both key routes; was route-anthropic and route-openrouter).
 // v0.8 agentic defence: `advisory-osv` (the watch's OSV-Scanner and OSV adapters).
 const ADAPTERS =
-  '(sandbox-poc|sandbox-e2b|proxy|seat-box|harness-claude|forge-github|telemetry-otlp|route-key|tracker-github|dump-s3|advisory-osv)';
+  '(sandbox-poc|sandbox-e2b|proxy|seat-box|harness-claude|forge-github|telemetry-otlp|route-key|tracker-github|dump-s3|advisory-osv|redactor-presidio)';
 // The reference proxy (plan-v0.6 owner call 5): test code only, never wiring.
 const REFERENCE_PROXY = '^packages/proxy/src/(node-proxy\\.ts|testing/)';
 // An adapter's own test code (test files and testing/ folders).
 const ADAPTER_TEST_CODE = `^packages/${ADAPTERS}/(.*\\.(test|spec)\\.[cm]?[jt]s$|(test|tests|__tests__|testing)/|.*/(test|tests|__tests__|testing)/)`;
-// Any first-party module: a workspace package, the e2e suite, the core pack or (v0.8 agentic
-// defence) the security add-on pack.
-const FIRST_PARTY = '^(packages/[^/]+|e2e|\\.\\./packs/(core|security))/';
+// Any first-party module: a workspace package, the e2e suite, the core pack or an add-on pack
+// (v0.8 agentic defence: security; v1.x: new-product).
+const FIRST_PARTY = '^(packages/[^/]+|e2e|\\.\\./packs/(core|security|new-product))/';
 // Test code: test files, test folders, the e2e suite.
 const TEST_CODE = ['\\.(test|spec)\\.[cm]?[jt]s$', '(^|/)(test|tests|__tests__|testing)/', '^e2e/'];
 
-// v0.8 agentic defence (ported from v1.x C6; inv-X-2): each optional module imports only the listed
-// workspace packages, and only the listed importers (and test code) import it. A static importer
-// under `service/src/<module>/` is itself reached only from `wiring.ts` when the module is on.
+// v0.8 agentic defence and v1.x (V1x contracts design C6; inv-X-2): each optional module imports
+// only the listed workspace packages, and only the listed importers (and test code) import it. A
+// static importer under `service/src/<module>/` is itself reached only from `wiring.ts` when the
+// module is on, so a default start loads none. `redactor-presidio` is an adapter (`ADAPTERS`).
 const WIRING = '^packages/service/src/wiring\\.ts$';
 const DEFENCE_MODULES = [
   {
@@ -38,17 +39,47 @@ const DEFENCE_MODULES = [
     by: 'service-alerts-and-the-security-pack',
   },
 ];
-const DEFENCE_MODULE_RULES = DEFENCE_MODULES.flatMap((m) => [
+// v1.x modules, built ahead and off by default: nothing on a default start imports them.
+const V1X_MODULES = [
+  { pkg: 'accept-screen', imports: ['api'], importers: [WIRING], by: 'wiring' },
+  { pkg: 'ask', imports: ['api', 'seams'], importers: [WIRING], by: 'wiring' },
+  {
+    pkg: 'campaigns',
+    imports: ['api', 'seams'],
+    importers: [WIRING, '^packages/service/src/gates/sweep\\.ts$'],
+    by: 'wiring-and-gates-sweep',
+  },
+  {
+    pkg: 'curator',
+    imports: ['api'],
+    importers: [WIRING, '^packages/service/src/context/'],
+    by: 'wiring-and-service-context',
+  },
+  {
+    pkg: 'multi-app',
+    imports: ['api'],
+    importers: ['^packages/spec/', '^packages/service/src/(mounts|items/cross-app)\\.ts$'],
+    by: 'spec-and-service-mounts',
+  },
+  {
+    pkg: 'chat-team',
+    imports: ['api'],
+    importers: [WIRING, '^packages/slack/src/team-[^/]*\\.ts$'],
+    by: 'wiring-and-slack-team',
+  },
+  { pkg: 'shadowing', imports: ['api'], importers: ['^packages/cli/'], by: 'cli' },
+];
+const OPTIONAL_MODULE_RULES = [...DEFENCE_MODULES, ...V1X_MODULES].flatMap((m) => [
   {
     name: `${m.pkg}-imports-only-${m.imports.join('-')}`,
-    comment: `v0.8 agentic defence (v1.x C6): ${m.pkg} imports only ${m.imports.join(' and ')} (and its own files).`,
+    comment: `v1.x C6: ${m.pkg} imports only ${m.imports.join(' and ')} (and its own files).`,
     severity: 'error',
     from: { path: `^packages/${m.pkg}/`, pathNot: TEST_CODE },
     to: { path: FIRST_PARTY, pathNot: [`^packages/${m.pkg}/`, ...m.imports.map((i) => `^packages/${i}/`)] },
   },
   {
     name: `nothing-imports-${m.pkg}-but-${m.by}`,
-    comment: `v0.8 agentic defence (v1.x C6, inv-X-2): only the listed importers (and test code) import ${m.pkg}.`,
+    comment: `v1.x C6, inv-X-2: only the listed importers (and test code) import ${m.pkg}.`,
     severity: 'error',
     from: { pathNot: [`^packages/${m.pkg}/`, ...m.importers, ...TEST_CODE] },
     to: { path: `^packages/${m.pkg}/` },
@@ -183,7 +214,7 @@ module.exports = {
       from: { path: '^packages/(release|operator-access)/' },
       to: { path: FIRST_PARTY, pathNot: ['^packages/$1/', '^packages/api/'] },
     },
-    ...DEFENCE_MODULE_RULES,
+    ...OPTIONAL_MODULE_RULES,
     {
       name: 'no-fakes-outside-tests',
       comment: 'Reference fakes are for tests only (plan §15).',
@@ -228,7 +259,7 @@ module.exports = {
   ],
   options: {
     doNotFollow: { path: 'node_modules' },
-    exclude: { path: ['^(packages/[^/]+|e2e|\\.\\./packs/(core|security))/(dist|coverage)/'] },
+    exclude: { path: ['^(packages/[^/]+|e2e|\\.\\./packs/(core|security|new-product))/(dist|coverage)/'] },
     tsPreCompilationDeps: true,
     combinedDependencies: false,
     moduleSystems: ['es6', 'cjs'],

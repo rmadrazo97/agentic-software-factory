@@ -92,7 +92,34 @@
       "path": "./packages/advisory-osv"
     },
     {
+      "path": "./packages/accept-screen"
+    },
+    {
+      "path": "./packages/ask"
+    },
+    {
+      "path": "./packages/campaigns"
+    },
+    {
+      "path": "./packages/chat-team"
+    },
+    {
+      "path": "./packages/curator"
+    },
+    {
+      "path": "./packages/multi-app"
+    },
+    {
+      "path": "./packages/redactor-presidio"
+    },
+    {
+      "path": "./packages/shadowing"
+    },
+    {
       "path": "../packs/security"
+    },
+    {
+      "path": "../packs/new-product"
     }
   ]
 }

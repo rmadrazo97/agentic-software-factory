@@ -1,10 +1,11 @@
 # The build context is the repository root (Dockerfile beside this file); only core/, packs/core/
-# and (v0.8 agentic defence) the add-on pack packs/security/ are copied, never a build output, a
-# dependency folder or local state.
+# and (v1.x) the add-on packs packs/security/ and packs/new-product/ are copied, never a build
+# output, a dependency folder or local state.
 **
 !core/
 !packs/core/
 !packs/security/
+!packs/new-product/
 **/node_modules
 **/dist
 **/coverage

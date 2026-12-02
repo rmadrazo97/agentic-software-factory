@@ -25,7 +25,8 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/core" "$work/packs"
 cp "$core_dir/package.json" "$core_dir/pnpm-workspace.yaml" "$core_dir/pnpm-lock.yaml" "$work/core/"
 manifests=()
-for dir in "$core_dir"/packages/*/ "$core_dir/e2e/" "$repo_dir/packs/core/" "$repo_dir/packs/security/"; do
+for dir in "$core_dir"/packages/*/ "$core_dir/e2e/" "$repo_dir/packs/core/" "$repo_dir/packs/security/" \
+  "$repo_dir/packs/new-product/"; do
   [ -f "$dir/package.json" ] || continue
   rel="${dir#"$repo_dir"/}"
   mkdir -p "$work/$rel"
