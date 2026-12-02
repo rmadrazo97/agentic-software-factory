@@ -110,6 +110,15 @@ export interface HttpApiOptions {
   apiToken: string;
   /** The Slack door's own token (`LOCAL_FILES.slackApiToken`); null or absent: the Slack door cannot call. */
   slackApiToken?: string | null;
+  /**
+   * v1.x fix-cht-shd (security review w23 finding 3): the team chat door's own token
+   * (`LOCAL_FILES.slackTeamApiToken`), honoured only while `team` is set. It reaches the team routes
+   * and the three link actions and nothing else (no catalogue action, no health), and those routes
+   * take no other token: the process that parses every workspace member's input never holds a token
+   * that acts as the owner, and the service tells it apart from the owner's pinned DM door. Its calls
+   * still run as the `slack` door kind (`DOOR_KINDS` stays three, ADR-0003).
+   */
+  slackTeamApiToken?: string | null;
   owner: { login: string; id: number };
   log: ServiceLogger;
   /** Told when a door calls an action it does not hold (e.g. Slack calling `accept`), after the refusal. */
@@ -186,6 +195,9 @@ export interface HttpApi {
   ): Promise<OptionalActionOutput<N>>;
 }
 
+/** v1.x fix-cht-shd: the link actions the team door's token reaches (and only it, over HTTP). */
+const TEAM_LINK_ACTIONS = ['chatWhoami', 'chatLinkCode', 'chatUnlink'] as const satisfies readonly OptionalActionName[];
+
 export class HttpSetupError extends Error {
   override readonly name = 'HttpSetupError';
 }
@@ -216,15 +228,29 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   if (o.slackApiToken && o.slackApiToken === o.apiToken) {
     throw new HttpSetupError('the Slack door needs its own API token');
   }
-  const doorTokens: { door: HttpDoor; digest: Buffer }[] = [{ door: 'cli', digest: sha256(o.apiToken) }];
-  if (o.slackApiToken) doorTokens.push({ door: 'slack', digest: sha256(o.slackApiToken) });
+  // v1.x fix-cht-shd: the team door's token, only while the team routes are bound.
+  const teamToken = o.team && o.slackTeamApiToken ? o.slackTeamApiToken : null;
+  if (teamToken !== null && (teamToken === o.apiToken || teamToken === o.slackApiToken)) {
+    throw new HttpSetupError('the team chat door needs its own API token');
+  }
+  const doorTokens: { door: HttpDoor; team: boolean; digest: Buffer }[] = [
+    { door: 'cli', team: false, digest: sha256(o.apiToken) },
+  ];
+  if (o.slackApiToken) doorTokens.push({ door: 'slack', team: false, digest: sha256(o.slackApiToken) });
+  if (teamToken !== null) doorTokens.push({ door: 'slack', team: true, digest: sha256(teamToken) });
   /** The door whose token this is; every digest is compared, so timing names no door. */
-  const doorOf = (token: string): HttpDoor | null => {
+  const doorOf = (token: string): { door: HttpDoor; team: boolean } | null => {
     const given = sha256(token);
-    let found: HttpDoor | null = null;
-    for (const t of doorTokens) if (timingSafeEqual(given, t.digest)) found = t.door;
+    let found: { door: HttpDoor; team: boolean } | null = null;
+    for (const t of doorTokens) if (timingSafeEqual(given, t.digest)) found = { door: t.door, team: t.team };
     return found;
   };
+  /** The only paths the team door's token reaches: the team routes and the three link actions. */
+  const teamPaths = new Set<string>([
+    ...TEAM_CHAT_ACTION_NAMES.map((n) => TEAM_CHAT_ACTIONS[n].path as string),
+    ...TEAM_LINK_ACTIONS.map((n) => OPTIONAL_ACTIONS[n].path as string),
+  ]);
+  const teamCalls = new WeakSet<FastifyRequest>();
   const actorOf = o.actorOf ?? ((door: DoorKind): Actor => ownerActor(o.owner.id, door));
 
   /**
@@ -295,9 +321,17 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     if (req.headers.origin !== undefined) return send(reply, 'forbidden', 'browser requests are refused', 'origin');
     const auth = req.headers.authorization;
     const m = typeof auth === 'string' ? /^Bearer ([^\s]+)$/.exec(auth) : null;
-    const door = m?.[1] ? doorOf(m[1]) : null;
-    if (door === null) return send(reply, 'unauthorized', 'missing or bad API token');
-    doorByRequest.set(req, door);
+    const found = m?.[1] ? doorOf(m[1]) : null;
+    if (found === null) return send(reply, 'unauthorized', 'missing or bad API token');
+    if (found.team) {
+      // v1.x fix-cht-shd: the team door's token reaches its own routes only, before any body is read.
+      if (req.method !== 'POST' || !teamPaths.has((req.url ?? '').split('?')[0] ?? '')) {
+        o.log.warn('http.door_refused', { action: 'team-only', door: found.door });
+        return send(reply, 'forbidden', 'the team chat door holds no such action', 'door');
+      }
+      teamCalls.add(req);
+    }
+    doorByRequest.set(req, found.door);
     return undefined;
   });
 
@@ -335,6 +369,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       // The `x-asf-door` header a client sends is ignored: a door is bound to its token.
       const door = doorByRequest.get(req);
       if (door === undefined) return send(reply, 'forbidden', 'unknown door', 'door');
+      // fix-cht-shd: defence in depth behind the onRequest hook: the team door holds no catalogue action.
+      if (teamCalls.has(req)) return send(reply, 'forbidden', 'the team chat door holds no such action', 'door');
       if (!doorHolds(door as DoorKind, name as ActionName)) {
         o.log.warn('http.door_refused', { action: name, door });
         await o.onDoorRefused?.(name, door).catch(() => o.log.error('http.door_refused_log_failed'));
@@ -392,10 +428,17 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   };
   // ---- v1.x CHT (wave 2): the team chat door's routes (`slack` only; bound only while on) ----
   /** One team call: `slack` door, linked person, that person's level now, then the action as them. */
-  async function runTeam(name: TeamChatActionName, door: HttpDoor, raw: unknown, userToken: unknown): Promise<unknown> {
+  async function runTeam(
+    name: TeamChatActionName,
+    door: HttpDoor,
+    teamCall: boolean,
+    raw: unknown,
+    userToken: unknown,
+  ): Promise<unknown> {
     const team = o.team;
     const def = TEAM_CHAT_ACTIONS[name];
-    if (!team || door !== 'slack')
+    // fix-cht-shd: the team door's own token only (never the owner's pinned DM door's or the CLI's).
+    if (!team || door !== 'slack' || !teamCall)
       throw new ApiError('forbidden', `the ${door} door does not hold ${def.name}`, 'door');
     // A team call is the door token's, for the chat account it names: never a user token as well.
     if (userToken !== undefined) throw new ApiError('invalid-input', 'a team call carries no user token', 'user-token');
@@ -463,7 +506,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
         const door = doorByRequest.get(req);
         if (door === undefined) return send(reply, 'forbidden', 'unknown door', 'door');
         try {
-          const out = await runTeam(name, door, req.body, req.headers[USER_TOKEN_HEADER]);
+          const out = await runTeam(name, door, teamCalls.has(req), req.body, req.headers[USER_TOKEN_HEADER]);
           o.log.info('http.ok', { action: def.name, door });
           return reply.code(200).type('application/json').send(out);
         } catch (e) {
@@ -494,6 +537,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     raw: unknown,
     user: VerifiedUser | null,
     extra: Pick<Caller, 'sessionUserId'> = {},
+    teamCall = false,
   ): Promise<unknown> {
     const def = OPTIONAL_ACTIONS[name];
     const handler = optional[name as keyof OptionalActionHandlers];
@@ -505,7 +549,11 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       const fields = [...new Set(input.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
       throw new ApiError('invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
     }
-    const caller = await callerFor(door, optionalLevelAs[name], user, extra);
+    // fix-cht-shd: a team door link action is that door's own bookkeeping for the chat account it
+    // names (the link book's rules apply); it is never authorized as the owner.
+    const caller = teamCall
+      ? { door, owner: { ...o.owner }, actor: actorOf(door) }
+      : await callerFor(door, optionalLevelAs[name], user, extra);
     const out = await handler(input.data as never, caller, user);
     const checked = def.output.safeParse(out);
     if (!checked.success) {
@@ -522,7 +570,18 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       const userToken = req.headers[USER_TOKEN_HEADER];
       try {
         if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
-        const out = await runOptional(name, door, req.body, await userOf(userToken, 'status'));
+        // fix-cht-shd: the link actions take the team door's token only (the onRequest hook keeps
+        // that token off every other route).
+        const teamCall = (TEAM_LINK_ACTIONS as readonly string[]).includes(name);
+        if (teamCall !== teamCalls.has(req)) {
+          throw new ApiError('forbidden', `the ${door} door does not hold ${name}`, 'door');
+        }
+        if (teamCall && userToken !== undefined) {
+          throw new ApiError('invalid-input', 'a team call carries no user token', 'user-token');
+        }
+        const out = teamCall
+          ? await runOptional(name, door, req.body, null, {}, true)
+          : await runOptional(name, door, req.body, await userOf(userToken, 'status'));
         o.log.info('http.ok', { action: name, door });
         return reply.code(200).type('application/json').send(out);
       } catch (e) {

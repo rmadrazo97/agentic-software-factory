@@ -1,8 +1,10 @@
 // v1.x CHT (wave 2 wiring): the team door's port to the service (`@asf/chat-team`'s `TeamApi`) over
-// the loopback API, with the `slack` door's own API token. Every call names the chat account it acts
-// for (`chatUser`); the service resolves it to the linked person, refuses an unlinked one
-// (`forbidden`, rule `unlinked`) and acts at that person's level. Inputs are checked before sending
-// and outputs after receiving, with the catalogue's schemas (the door renders declared fields only).
+// the loopback API, with the team door's own API token (`LOCAL_FILES.slackTeamApiToken`;
+// fix-cht-shd: it reaches the team routes and the link actions only, never an owner action). Every
+// call names the chat account it acts for (`chatUser`); the service resolves it to the linked
+// person, refuses an unlinked one (`forbidden`, rule `unlinked`) and acts at that
+// person's level. Inputs are checked before sending and outputs after receiving, with the
+// catalogue's schemas (the door renders declared fields only).
 import {
   API_ERROR_STATUS,
   ApiError,
@@ -16,7 +18,7 @@ import type { TeamApi } from '@asf/chat-team';
 
 export interface TeamApiClientOptions {
   baseUrl: string;
-  /** The Slack door's own API token (`LOCAL_FILES.slackApiToken`). */
+  /** The team door's own API token (`LOCAL_FILES.slackTeamApiToken`). */
   apiToken: string;
   fetch?: typeof fetch;
   timeoutMs?: number;

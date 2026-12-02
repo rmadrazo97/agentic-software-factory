@@ -56,10 +56,16 @@ describe('resolveChat', () => {
     expect(resolveChat(good, { ...ctx, history: true })).toMatchObject({ history: true, scopes: teamBotScopes(true) });
   });
 
-  it('lets the bot token entry be missing before the first install', () => {
+  it('fix-cht-shd (correctness w23 #5): refuses a missing or wrong-kind bot token entry at start, naming chat door', () => {
+    // Before, a missing entry passed and the install failed after Slack's code exchange.
     expect(
-      resolveChat(good, { ...ctx, credentialKind: (n) => (n === 'slack-bot' ? null : (kinds[n] ?? null)) }),
-    ).not.toBeNull();
+      rule(() => resolveChat(good, { ...ctx, credentialKind: (n) => (n === 'slack-bot' ? null : (kinds[n] ?? null)) })),
+    ).toBe('missing-credential');
+    expect(
+      rule(() =>
+        resolveChat(good, { ...ctx, credentialKind: (n) => (n === 'slack-bot' ? 'forge-token' : (kinds[n] ?? null)) }),
+      ),
+    ).toBe('wrong-credential-kind');
   });
 
   const table: [string, unknown, Partial<typeof ctx> | null, string][] = [

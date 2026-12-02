@@ -362,6 +362,8 @@ export const ServiceConfigSchema = z
     // The Slack door's own API token (review m2): the door a call comes through is the door whose
     // token it carries. Absent or unreadable: the Slack door cannot call the API.
     slackApiTokenPath: absPath.optional(),
+    // v1.x fix-cht-shd: the team chat door's own token, read only while `DeployConfig.chat` is set.
+    slackTeamApiTokenPath: absPath.optional(),
     workerId: z
       .string()
       .regex(/^[A-Za-z0-9-]{1,64}$/)
@@ -449,6 +451,16 @@ export const ServiceConfigSchema = z
     if (c.slackApiTokenPath !== undefined && c.slackApiTokenPath === c.apiTokenPath) {
       ctx.addIssue({ code: 'custom', path: ['slackApiTokenPath'], message: 'must differ from apiTokenPath' });
     }
+    if (
+      c.slackTeamApiTokenPath !== undefined &&
+      (c.slackTeamApiTokenPath === c.apiTokenPath || c.slackTeamApiTokenPath === c.slackApiTokenPath)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['slackTeamApiTokenPath'],
+        message: 'must differ from apiTokenPath and slackApiTokenPath',
+      });
+    }
   });
 
 /** Validates a config object (from YAML or a test); throws `ServiceConfigError`. */
@@ -528,6 +540,7 @@ export async function loadServiceConfig(path: string, home: string = homedir()):
   const withDefaults = {
     apiTokenPath: join(home, LOCAL_FILES.apiToken),
     slackApiTokenPath: join(home, LOCAL_FILES.slackApiToken),
+    slackTeamApiTokenPath: join(home, LOCAL_FILES.slackTeamApiToken),
     // v0.3 §3.5: the pack cache (files keyed by content hash; holds no secret).
     packCacheDir: join(home, '.cache', 'asf', 'packs'),
     ...(raw as Record<string, unknown>),

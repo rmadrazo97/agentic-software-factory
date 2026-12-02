@@ -6,7 +6,8 @@
 // 4. Only then can the drafting session open, on the take's `session/` folder alone.
 //
 // Take folder layout (mode 0700, created fresh):
-//   private/take.json        raw input paths, for `cleanTake`; never inside `session/`
+//   private/take.json        raw input paths, for `cleanTake`; never inside `session/`; MAC'd under
+//                            a per-machine key outside the take (`record-key.ts`; fix-cht-shd)
 //   staging/withheld/<id>/   frames before the pick; deleted at the pick
 //   staging/work/            narration audio; deleted after transcription
 //   session/intent.txt       the intent line, masked
@@ -24,6 +25,7 @@ import { mask } from '@asf/api';
 import { isOpenGate, type OpenGate } from './gate.js';
 import { MAX_TAKE_SECONDS } from './inputs.js';
 import { type TakeInput, validateManifest } from './manifest.js';
+import { openTakeRecord, sealTakeRecord, takeRecordKey } from './record-key.js';
 import { maskRedactor, REDACTOR_UNAVAILABLE, redactorUnavailable, redactText } from './redact.js';
 import { formatTranscript, type MediaReducer, type Transcriber } from './reduce.js';
 import { type Checked, refusal, ShadowingRefused } from './refusal.js';
@@ -74,6 +76,11 @@ export interface PrepareOptions {
   readonly transcriber?: Transcriber;
   readonly redactor?: Redactor;
   readonly maxFramesPerRecording?: number;
+  /**
+   * v1.x fix-cht-shd (security review w23 finding 5): the person's home, whose config folder holds
+   * the per-machine key the take record is MAC'd under (`LOCAL_FILES.shadowTakeKey`, made on first use).
+   */
+  readonly keyHome: string;
 }
 
 /**
@@ -132,6 +139,7 @@ export class Take {
   readonly flags: readonly string[];
   private state: 'staged' | 'picked' | 'cleaned' = 'staged';
   readonly #rawPaths: readonly string[];
+  readonly #keyHome: string;
 
   constructor(init: {
     takeId: string;
@@ -142,6 +150,7 @@ export class Take {
     texts: StagedText[];
     flags: string[];
     rawPaths: string[];
+    keyHome: string;
   }) {
     this.takeId = init.takeId;
     this.takeDir = init.takeDir;
@@ -152,6 +161,7 @@ export class Take {
     this.texts = init.texts;
     this.flags = init.flags;
     this.#rawPaths = init.rawPaths;
+    this.#keyHome = init.keyHome;
   }
 
   get status(): 'staged' | 'picked' | 'cleaned' {
@@ -203,7 +213,7 @@ export class Take {
 
   /** Deletes the take folder and the raw media it owns (at merge or withdrawal). */
   async clean(reason: 'merged' | 'withdrawn'): Promise<CleanResult> {
-    const r = await cleanTake(this.takeDir, reason);
+    const r = await cleanTake(this.takeDir, reason, this.#keyHome);
     this.state = 'cleaned';
     return r;
   }
@@ -266,6 +276,16 @@ export async function prepareTake(o: PrepareOptions): Promise<Checked<Take>> {
   if (await exists(takeDir)) {
     return { ok: false, refusals: [refusal('take-dir-exists', 'the take folder must be new')] };
   }
+  if (!isAbsolute(o.keyHome)) {
+    return { ok: false, refusals: [refusal('take-key-invalid', 'the key home must be absolute')] };
+  }
+  let key: Buffer;
+  try {
+    key = await takeRecordKey(o.keyHome, true);
+  } catch (e) {
+    if (e instanceof ShadowingRefused) return { ok: false, refusals: [...e.refusals] };
+    return { ok: false, refusals: [refusal('take-key-invalid', 'the take record key could not be made')] };
+  }
   const media = inputs.filter((i) => i.kind === 'video' || i.kind === 'recorder-export');
   if (media.length > 0 && (!o.reducer || !o.transcriber)) {
     return { ok: false, refusals: [refusal('reducer-missing', 'a recording needs the local reducer and transcriber')] };
@@ -307,7 +327,8 @@ export async function prepareTake(o: PrepareOptions): Promise<Checked<Take>> {
       if (st.isFile()) rawMedia.push({ path, dev: st.dev, ino: st.ino, size: st.size });
     }
     const record: TakeRecord = { marker: TAKE_MARKER, takeId: manifest.takeId, rawMedia, rawPaths };
-    await writeFile(join(takeDir, 'private', 'take.json'), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+    const sealed = (r: TakeRecord) => `${JSON.stringify(sealTakeRecord(key, takeDir, r), null, 2)}\n`;
+    await writeFile(join(takeDir, 'private', 'take.json'), sealed(record), { mode: 0o600 });
 
     const texts: StagedText[] = [];
     const frames: StagedFrame[] = [];
@@ -370,11 +391,9 @@ export async function prepareTake(o: PrepareOptions): Promise<Checked<Take>> {
     }
     await rm(work, { recursive: true, force: true });
     // v1.x wave 3: the flags join the record, so `bundle` (another process) carries them on.
-    await writeFile(
-      join(takeDir, 'private', 'take.json'),
-      `${JSON.stringify({ ...record, flags: [...flags].sort() } satisfies TakeRecord, null, 2)}\n`,
-      { mode: 0o600 },
-    );
+    await writeFile(join(takeDir, 'private', 'take.json'), sealed({ ...record, flags: [...flags].sort() }), {
+      mode: 0o600,
+    });
     await writeFile(join(sessionDir, 'intent.txt'), `${mask(`Task: ${manifest.task}\nGoal: ${manifest.goal}`)}\n`, {
       mode: 0o600,
     });
@@ -390,6 +409,7 @@ export async function prepareTake(o: PrepareOptions): Promise<Checked<Take>> {
         texts,
         flags: [...flags].sort(),
         rawPaths,
+        keyHome: o.keyHome,
       }),
     };
   } catch (err) {
@@ -422,17 +442,40 @@ async function sameStagedFile(r: unknown): Promise<boolean> {
 }
 
 /**
- * `prep clean`: at merge or withdrawal, deletes the raw media the take owns and the take folder.
- * Refuses a folder without the take marker, so it never deletes anything else.
+ * Reads and verifies `<takeDir>/private/take.json` (fix-cht-shd): its MAC, under this machine's key,
+ * must cover the record and the take folder's real path. Returns the folder's real path and the
+ * verified fields; refuses (`not-a-take`, `take-key-missing`, `take-record-forged`) otherwise.
  */
-export async function cleanTake(takeDir: string, reason: 'merged' | 'withdrawn'): Promise<CleanResult> {
-  const recordFile = join(takeDir, 'private', 'take.json');
-  let record: TakeRecord;
+export async function readVerifiedTakeRecord(
+  takeDir: string,
+  keyHome: string,
+): Promise<{ realDir: string; record: Record<string, unknown> }> {
+  if (!isAbsolute(takeDir)) throw new ShadowingRefused([refusal('not-a-take', 'the take folder must be absolute')]);
+  let realDir: string;
+  let text: string;
   try {
-    record = JSON.parse(await readFile(recordFile, 'utf8')) as TakeRecord;
+    realDir = await realpath(takeDir);
+    text = await readFile(join(realDir, 'private', 'take.json'), 'utf8');
   } catch {
     throw new ShadowingRefused([refusal('not-a-take', 'no take record in this folder')]);
   }
+  if (!isAbsolute(keyHome)) throw new ShadowingRefused([refusal('take-key-invalid', 'the key home must be absolute')]);
+  const key = await takeRecordKey(keyHome, false);
+  return { realDir, record: openTakeRecord(key, realDir, text) };
+}
+
+/**
+ * `prep clean`: at merge or withdrawal, deletes the raw media the take owns and the take folder.
+ * Refuses a folder without the take marker, or whose record does not verify (fix-cht-shd), so it
+ * never deletes anything else.
+ */
+export async function cleanTake(
+  takeDir: string,
+  reason: 'merged' | 'withdrawn',
+  keyHome: string,
+): Promise<CleanResult> {
+  const { realDir, record: verified } = await readVerifiedTakeRecord(takeDir, keyHome);
+  const record = verified as unknown as TakeRecord;
   if (record.marker !== TAKE_MARKER || !Array.isArray(record.rawMedia)) {
     throw new ShadowingRefused([refusal('not-a-take', 'no take record in this folder')]);
   }
@@ -448,6 +491,6 @@ export async function cleanTake(takeDir: string, reason: 'merged' | 'withdrawn')
     await rm(path as string, { force: true });
     rawMediaDeleted += 1;
   }
-  await rm(takeDir, { recursive: true, force: true });
+  await rm(realDir, { recursive: true, force: true });
   return { reason, rawMediaDeleted, rawMediaRefused };
 }

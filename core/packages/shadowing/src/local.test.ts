@@ -56,15 +56,16 @@ describe('the take record', () => {
       fromTerminal: true,
       takeDir: join(root.dir, 'take'),
       repoRoot: repo,
+      keyHome: root.dir,
     });
     if (!prepared.ok) throw new Error(prepared.refusals.map((r) => r.code).join(','));
-    const record = await readTakeRecord(join(root.dir, 'take'));
+    const record = await readTakeRecord(join(root.dir, 'take'), root.dir);
     expect(record).toEqual({ takeId: 'take-1', rawPaths: [doc], flags: ['hidden-text-in-input'] });
     expect(JSON.parse(await readFile(join(root.dir, 'take', 'private', 'take.json'), 'utf8')).flags).toEqual([
       'hidden-text-in-input',
     ]);
-    await expect(readTakeRecord(repo)).rejects.toBeInstanceOf(ShadowingRefused);
-    await expect(readTakeRecord('take')).rejects.toBeInstanceOf(ShadowingRefused);
+    await expect(readTakeRecord(repo, root.dir)).rejects.toBeInstanceOf(ShadowingRefused);
+    await expect(readTakeRecord('take', root.dir)).rejects.toBeInstanceOf(ShadowingRefused);
   });
 });
 

@@ -66,7 +66,9 @@ export async function startHarness(o: { channels?: string[]; history?: boolean }
           ? CHAT_CREDENTIAL_KINDS.oauthClient
           : n === 'slack-app'
             ? CHAT_CREDENTIAL_KINDS.appToken
-            : null,
+            : n === 'slack-bot'
+              ? CHAT_CREDENTIAL_KINDS.botToken
+              : null,
       history: o.history === true,
     },
   );

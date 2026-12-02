@@ -56,7 +56,7 @@ function needTerminal(deps: CliDeps, verb: string): void {
 /** The take's record, or null after printing why the folder is not a take. */
 async function takeRecord(deps: CliDeps, s: Shadowing, takeDir: string) {
   try {
-    return await s.readTakeRecord(takeDir);
+    return await s.readTakeRecord(takeDir, deps.homeDir);
   } catch (e) {
     if (e instanceof s.ShadowingRefused) {
       refused(deps, e.refusals);
@@ -117,6 +117,8 @@ export async function shadowPrepCommand(deps: CliDeps, o: ShadowPrepOptions): Pr
     takeDir: abs(deps, o.take),
     repoRoot: abs(deps, o.repo ?? '.'),
     redactor: s.maskRedactor,
+    // fix-cht-shd: the take record is MAC'd under a key in the person's own config folder.
+    keyHome: deps.homeDir,
   });
   if (!prepared.ok) return refused(deps, prepared.refusals);
   const take = prepared.value;
@@ -248,7 +250,7 @@ export async function shadowCleanCommand(
   if (o.merged === o.withdrawn) throw new CliError('shadow clean needs exactly one of --merged or --withdrawn');
   const s = await load();
   try {
-    const r = await s.cleanTake(abs(deps, take), o.merged ? 'merged' : 'withdrawn');
+    const r = await s.cleanTake(abs(deps, take), o.merged ? 'merged' : 'withdrawn', deps.homeDir);
     deps.io.out(
       `Deleted the take (${r.reason}): ${r.rawMediaDeleted} raw file(s) deleted` +
         (r.rawMediaRefused > 0 ? `, ${r.rawMediaRefused} left alone (not the file staged)` : '') +

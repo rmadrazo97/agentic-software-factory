@@ -3,7 +3,7 @@
 // reaches them; a call carries no user token; an unlinked chat account reaches no handler
 // (`forbidden`, `unlinked`); a linked one acts at its own person's level, as that person; without
 // the person check wired a team call is refused, never the owner's. A person reads their own items only.
-import { ApiError, HTTP_ACTION_NAMES, type HttpActionName, type WorkItem } from '@asf/api';
+import { ACTIONS, ApiError, HTTP_ACTION_NAMES, type HttpActionName, type WorkItem } from '@asf/api';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ACTION_OWNERS, type ActionHandler, type Caller, type ServiceLogger } from '../context.js';
 import { createHttpApi, type DoorAuthorization, type HttpApi, type TeamChatRouteOptions } from '../http.js';
@@ -11,6 +11,8 @@ import { isMemberFor, LinkedLogins, linkActionsFor, teamRoutesFor } from './chat
 
 const TOKEN = 'T'.repeat(48);
 const SLACK_TOKEN = 'S'.repeat(48);
+/** fix-cht-shd: the team door's own token (team routes and link actions only). */
+const TEAM_TOKEN = 'M'.repeat(48);
 const OWNER = { login: 'octo', id: 4242 };
 const quiet: ServiceLogger = { info() {}, warn() {}, error() {} };
 const ALICE = { person: '00000000-0000-4000-8000-0000000000a1', forgeId: 3201 };
@@ -36,14 +38,25 @@ function team(over: Partial<TeamChatRouteOptions> = {}): TeamChatRouteOptions {
 async function start(o: {
   team?: TeamChatRouteOptions;
   authorize?: (who: { forgeId: number; ownerToken: boolean }, action: HttpActionName) => Promise<DoorAuthorization>;
+  link?: boolean;
 }) {
   const calls: { name: string; caller: Caller; input: unknown }[] = [];
   api = createHttpApi({
     apiToken: TOKEN,
     slackApiToken: SLACK_TOKEN,
+    slackTeamApiToken: TEAM_TOKEN,
     owner: OWNER,
     log: quiet,
     ...(o.team ? { team: o.team } : {}),
+    ...(o.link
+      ? {
+          optional: {
+            chatWhoami: async () => ({ linked: true }),
+            chatLinkCode: async () => ({ code: 'ABCDE-FGHJK', expiresAt: new Date(0).toISOString() }),
+            chatUnlink: async () => ({ unlinked: true }),
+          },
+        }
+      : {}),
     ...(o.authorize ? { authorizeCall: o.authorize } : {}),
   });
   for (const name of HTTP_ACTION_NAMES) {
@@ -54,7 +67,7 @@ async function start(o: {
     api.forModule(ACTION_OWNERS[name]).handle(name, handler);
   }
   const url = await api.listen(0);
-  const post = async (path: string, body: unknown, token = SLACK_TOKEN, extra: Record<string, string> = {}) => {
+  const post = async (path: string, body: unknown, token = TEAM_TOKEN, extra: Record<string, string> = {}) => {
     const r = await fetch(`${url}${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, ...extra },
@@ -73,7 +86,9 @@ const asPerson = async (who: { forgeId: number }): Promise<DoorAuthorization> =>
 describe('CHT team routes (http)', () => {
   it('off (X-1): without the chat door no team route is bound', async () => {
     const { post } = await start({ authorize: asPerson });
-    expect((await post('/v1/chat/request', { chatUser: LINKED, text: 'x' })).status).toBe(404);
+    // The DM door's token: no route. The team door's token is not even honoured while the door is off.
+    expect((await post('/v1/chat/request', { chatUser: LINKED, text: 'x' }, SLACK_TOKEN)).status).toBe(404);
+    expect((await post('/v1/chat/request', { chatUser: LINKED, text: 'x' })).status).toBe(401);
   });
 
   it('a linked person requests as themselves, at their own level; `app` absent is the one app', async () => {
@@ -94,9 +109,44 @@ describe('CHT team routes (http)', () => {
     const cli = await post('/v1/chat/status', { chatUser: LINKED }, TOKEN);
     expect(cli.status).toBe(403);
     expect(cli.json.error?.rule).toBe('door');
-    const withUser = await post('/v1/chat/status', { chatUser: LINKED }, SLACK_TOKEN, { 'x-asf-user-token': 'ghu_x' });
+    const withUser = await post('/v1/chat/status', { chatUser: LINKED }, TEAM_TOKEN, { 'x-asf-user-token': 'ghu_x' });
     expect(withUser.status).toBe(400);
     expect(calls).toHaveLength(0);
+  });
+
+  it("fix-cht-shd (security w23 #3): the team door's token reaches its own routes only; the owner's DM token none of them", async () => {
+    const { calls, post } = await start({ team: team(), authorize: asPerson, link: true });
+    // The team token: every catalogue action (owner actions included) is refused before any handler.
+    for (const name of HTTP_ACTION_NAMES) {
+      const r = await post(ACTIONS[name].path as string, {});
+      expect([name, r.status, r.json.error?.rule]).toEqual([name, 403, 'door']);
+    }
+    expect(calls).toHaveLength(0);
+    // …and it does reach the team routes and the three link actions.
+    expect((await post('/v1/chat/status', { chatUser: LINKED })).status).toBe(200);
+    expect((await post('/v1/chat/whoami', { chatUser: LINKED })).json).toEqual({ linked: true });
+    expect((await post('/v1/chat/unlink', { chatUser: LINKED })).json).toEqual({ unlinked: true });
+    // The owner's pinned DM door token (acts as the owner) reaches no team route and no link action.
+    for (const path of ['/v1/chat/request', '/v1/chat/status', '/v1/chat/whoami', '/v1/chat/unlink']) {
+      const r = await post(path, { chatUser: LINKED, text: 'x' }, SLACK_TOKEN);
+      expect([path, r.status, r.json.error?.rule]).toEqual([path, 403, 'door']);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it('fix-cht-shd: the team token must be its own, and it is not honoured while the team routes are off', async () => {
+    expect(() =>
+      createHttpApi({
+        apiToken: TOKEN,
+        slackApiToken: SLACK_TOKEN,
+        slackTeamApiToken: SLACK_TOKEN,
+        team: team(),
+        owner: OWNER,
+        log: quiet,
+      }),
+    ).toThrow(/own API token/);
+    const { post } = await start({ authorize: asPerson });
+    expect((await post('/v1/status', {})).status).toBe(401);
   });
 
   it("the person check is not optional: unwired, a team call is refused (never the owner's)", async () => {
@@ -142,18 +192,28 @@ function item(key: string, requester: string | null, state: WorkItem['state'] = 
 
 describe('CHT team views over the store', () => {
   const items = [item('GH-1', ALICE.person), item('GH-2', 'someone-else'), item('GH-3', ALICE.person, 'in_review')];
-  const ctx = {
-    store: {
-      getWorkItemByKey: async (k: string) => items.find((i) => i.key === k) ?? null,
-      listWorkItems: async (f: { states?: readonly string[] }) =>
-        items.filter((i) => f.states?.includes(i.state) ?? true),
-      getLatestBrief: async () => ({ status: 'draft', body: { title: 'Add a flag' }, redactedAt: null }),
-      forgeIdOf: async () => ALICE.forgeId,
-      personId: async () => ({ id: ALICE.person, created: false }),
-    },
-    people: { levelOf: async () => ({ kind: 'level', level: 'propose' }) },
-    log: quiet,
-  } as never;
+  /** As the store answers: newest first (the array's end is newest), filtered, then the limit. */
+  const listOver = (all: WorkItem[]) => async (f: { states?: readonly string[]; requester?: string; limit?: number }) =>
+    [...all]
+      .reverse()
+      .filter((i) => f.states?.includes(i.state) ?? true)
+      .filter((i) => f.requester === undefined || i.requester === f.requester)
+      .slice(0, f.limit ?? 1000)
+      .reverse();
+  const ctxOver = (all: WorkItem[], ownerId = OWNER.id) =>
+    ({
+      store: {
+        getWorkItemByKey: async (k: string) => all.find((i) => i.key === k) ?? null,
+        listWorkItems: listOver(all),
+        getLatestBrief: async () => ({ status: 'draft', body: { title: 'Add a flag' }, redactedAt: null }),
+        forgeIdOf: async () => ALICE.forgeId,
+        personId: async () => ({ id: ALICE.person, created: false }),
+      },
+      people: { levelOf: async () => ({ kind: 'level', level: 'propose' }) },
+      config: { owner: { ...OWNER, id: ownerId } },
+      log: quiet,
+    }) as never;
+  const ctx = ctxOver(items);
   const book = {
     issueCode: () => ({ code: 'ABCDE-FGHJK', expiresAt: new Date(0) }),
     resolve: async (k: string) => (k === LINKED ? ALICE.person : null),
@@ -172,10 +232,29 @@ describe('CHT team views over the store', () => {
       item: { key: 'GH-1', title: 'Add a flag' },
     });
     await expect(r.status(p, { key: 'GH-2' })).rejects.toMatchObject({ code: 'not-found' });
-    expect((await r.needsYou(p)).items).toEqual([
+    // fix-cht-shd (correctness w23 #4): Alice is not the owner, and the accept page is owner-only,
+    // so her draft brief is not offered to her as `accept`; her PR is hers to review.
+    expect((await r.needsYou(p)).items).toEqual([{ key: 'GH-3', what: 'review' }]);
+  });
+
+  it('fix-cht-shd (correctness w23 #4): only the owner, linked in chat, is offered `accept`', async () => {
+    const r = teamRoutesFor(ctxOver(items, ALICE.forgeId), book, new LinkedLogins());
+    expect((await r.needsYou(ALICE)).items).toEqual([
       { key: 'GH-1', what: 'accept' },
       { key: 'GH-3', what: 'review' },
     ]);
+  });
+
+  it('fix-cht-shd (correctness w23 #7): status and needs-you find the person past 500 newer open items', async () => {
+    const many = [
+      item('GH-1', ALICE.person, 'in_review'),
+      item('GH-2', ALICE.person, 'queued'),
+      ...Array.from({ length: 600 }, (_, i) => item(`GH-${i + 10}`, 'someone-else', 'queued')),
+    ];
+    const r = teamRoutesFor(ctxOver(many), book, new LinkedLogins());
+    const mine = await r.status(ALICE, {});
+    expect(mine.kind === 'mine' && mine.items.map((i) => i.key)).toEqual(['GH-1', 'GH-2']);
+    expect((await r.needsYou(ALICE)).items).toEqual([{ key: 'GH-1', what: 'review' }]);
   });
 
   it('logins are remembered in memory only, and only plain forge logins', () => {

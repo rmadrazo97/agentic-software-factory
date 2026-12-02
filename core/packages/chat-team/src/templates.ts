@@ -83,8 +83,12 @@ export function askReply(r: AskReply): string {
   return lines.join('\n');
 }
 
+/**
+ * v1.x fix-cht-shd (correctness w23 #4): the accept page is owner-only (ACC), and the door cannot
+ * tell the owner from a member, so the hand-over says who accepts.
+ */
 export function acceptHandOver(key: string, pageUrl: string): string {
-  return `Accept ${key} on the accept page, signed in with your forge login: ${pageUrl}\nA click in chat cannot accept.`;
+  return `The factory owner accepts ${key} on the accept page, signed in with their forge login: ${pageUrl}\nIf you are not the owner, there is nothing to do: the owner accepts it. A click in chat cannot accept.`;
 }
 
 export function ownerOnly(name: string): string {
@@ -111,7 +115,7 @@ export function help(problem: TeamHelpProblem | null, history: boolean): string 
     '- `status [<key>]`',
     '- `needs-you`',
     '- `ask <question>`',
-    '- `accept <key>` (gives the accept page link)',
+    '- `accept <key>` (the accept page link; the owner accepts)',
     '- `link`, `unlink`',
   ].join('\n');
 }

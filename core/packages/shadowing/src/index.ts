@@ -9,6 +9,7 @@ export * from './local.js';
 export * from './manifest.js';
 export * from './outcome-check.js';
 export * from './purpose.js';
+export * from './record-key.js';
 export * from './redact.js';
 export * from './reduce.js';
 export * from './refusal.js';

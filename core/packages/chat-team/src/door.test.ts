@@ -250,6 +250,23 @@ describe('CHT-5: chat text is data', () => {
     await h.deliver(mention(PEOPLE.alice.id, 'accept ASF-4'));
     expect(h.service.actionCalls()).toEqual([]);
     expect(h.slack.postsTo(PEOPLE.alice.id).at(-1)).toContain('https://factory.example.com/accept/ASF-4');
+    // fix-cht-shd (correctness w23 #4): the page is owner-only, so the hand-over says the owner accepts
+    // and never tells a member to accept it themselves.
+    const reply = h.slack.postsTo(PEOPLE.alice.id).at(-1) ?? '';
+    expect(reply).toContain('The factory owner accepts ASF-4');
+    expect(reply).toContain('the owner accepts it');
+    expect(reply).not.toMatch(/^Accept ASF-4/);
+  });
+
+  it('fix-cht-shd (correctness w23 #4): needs-you offers a member no brief to accept; the owner gets it', async () => {
+    await linkPerson(h, PEOPLE.alice);
+    await h.deliver(mention(PEOPLE.alice.id, 'request a thing'));
+    await h.deliver(mention(PEOPLE.alice.id, 'needs-you'));
+    expect(h.slack.postsTo(PEOPLE.alice.id).at(-1)).toBe('Nothing needs you.');
+    const alice = h.service.actionCalls().find((c) => c.action === 'request')?.person ?? '';
+    h.service.ownerPersons.add(alice);
+    await h.deliver(mention(PEOPLE.alice.id, 'needs-you'));
+    expect(h.slack.postsTo(PEOPLE.alice.id).at(-1)).toContain('a brief to accept');
   });
 });
 

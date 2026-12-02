@@ -18,6 +18,8 @@ export class StubTeamService implements TeamApi {
   readonly items = new Map<string, TeamItemView & { requester: string }>();
   private next = 1;
   askAnswer: AskReply = { claims: [], notFound: true };
+  /** The persons who are the owner (only they are offered `accept`: the accept page is owner-only). */
+  readonly ownerPersons = new Set<string>();
 
   constructor(private readonly links: ChatLinks) {}
 
@@ -73,7 +75,8 @@ export class StubTeamService implements TeamApi {
     const person = await this.person('needsYou', as, null);
     return {
       items: [...this.items.values()]
-        .filter((i) => i.requester === person && i.state === 'triaged')
+        // As the service: a draft needs the owner (the accept page is owner-only); members see no `accept`.
+        .filter((i) => i.requester === person && i.state === 'triaged' && this.ownerPersons.has(person))
         .map((i) => ({ key: i.key, what: 'accept' as const })),
     };
   }

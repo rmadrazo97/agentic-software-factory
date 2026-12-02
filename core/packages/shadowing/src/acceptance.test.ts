@@ -73,6 +73,7 @@ describe('E-SHD-a: a text-only take', () => {
       fromTerminal: true,
       takeDir: join(root.dir, 'take'),
       repoRoot: repo,
+      keyHome: root.dir,
     });
     if (!prepared.ok) throw new Error(prepared.refusals.map((r) => r.code).join(','));
     const take = prepared.value;

@@ -23,6 +23,12 @@ export interface AcceptScreenLimits {
   loginMs: number;
   maxSessions: number;
   maxPendingLogins: number;
+  /**
+   * v1.x fix-cht-shd (security w23 finding 2): CHT link sessions and link sign-ins, capped apart
+   * from the owner's so a flood of them never evicts the owner's.
+   */
+  maxLinkSessions: number;
+  maxPendingLinkLogins: number;
   /** Outstanding nonces per session; the oldest is dropped. */
   maxNoncesPerSession: number;
   /** Form body bytes. */
@@ -35,6 +41,8 @@ export const DEFAULT_LIMITS: AcceptScreenLimits = {
   loginMs: 10 * 60_000,
   maxSessions: 16,
   maxPendingLogins: 64,
+  maxLinkSessions: 64,
+  maxPendingLinkLogins: 64,
   maxNoncesPerSession: 8,
   maxBodyBytes: 4096,
 };

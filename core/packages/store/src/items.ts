@@ -27,7 +27,7 @@ export async function getWorkItemByKey(db: Db, key: string): Promise<WorkItem | 
 
 export async function listWorkItems(
   db: Db,
-  f: { states?: readonly ItemState[]; app?: string; limit?: number },
+  f: { states?: readonly ItemState[]; app?: string; requester?: string; limit?: number },
 ): Promise<WorkItem[]> {
   const where: string[] = [];
   const params: unknown[] = [];
@@ -38,6 +38,11 @@ export async function listWorkItems(
   if (f.app !== undefined) {
     params.push(f.app);
     where.push(`app = $${params.length}`);
+  }
+  // v1.x fix-cht-shd (correctness w23 #7): a team member's own items, filtered in the query.
+  if (f.requester !== undefined) {
+    params.push(f.requester);
+    where.push(`requester = $${params.length}`);
   }
   params.push(Math.max(1, Math.min(f.limit ?? 1000, 1000)));
   const rows = await db.query(

@@ -36,14 +36,24 @@ Replies always go to the person's own DM, whatever the setting.
 5. The factory owner opens `<accept.url>/chat/install`, signed in with their forge login, and
    approves. The flow checks the workspace and that Slack granted exactly the scopes for the
    setting, then writes the bot token into the registry entry `install.botToken`. Nobody sees or
-   pastes the bot token. (Wave 2 wiring: the entry must exist before the install, kind
-   `slack-bot-token`, its 0600 file holding a placeholder such as `pending-install`, because the
-   service reads every registry file at start; the install replaces the file whole.)
+   pastes the bot token. (The entry must exist before the install, kind `slack-bot-token`, its
+   0600 file holding a placeholder such as `pending-install`: the service reads every registry
+   file at start, and a missing or wrong-kind entry refuses the start naming `chat door`. The
+   install replaces the file whole.)
 6. With history on, invite the bot to each channel it should read (`/invite @factory`).
-7. Render `~/.config/asf/slack-team.yaml` (0600; `packages/slack/src/team-config.ts` lists its
+7. Create the team door's own API token, `~/.config/asf/api-token-slack-team` (0600, 32 or more
+   random characters from `[A-Za-z0-9._~+/=-]`, e.g. `od -An -tx1 -N32 /dev/urandom | tr -d ' \n'`).
+   It is not the pinned DM door's token: it reaches only the team routes and the three link
+   actions, never an owner action, and those routes take no other token. With `chat` set and the
+   file missing, the service refuses to start, naming `chat door`.
+8. Render `~/.config/asf/slack-team.yaml` (0600; `packages/slack/src/team-config.ts` lists its
    fields: workspace, accept origin, `history`, optional channels, the two token files) and start
    the team door, `node packages/slack/dist/team-main.js`, beside the service. Each person then
    links once: `/factory link` in a DM, and the code on `<accept.url>/chat/link`.
+
+Accepting a brief stays on the accept page, which only the factory owner can use (ACC). A team
+member's `accept <key>` gets the page link and the line that the owner accepts; `needs-you` lists
+a brief to accept for the owner only.
 
 ## Owner decisions this follows
 
