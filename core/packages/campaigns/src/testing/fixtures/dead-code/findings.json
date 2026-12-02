@@ -1,0 +1,129 @@
+{
+  "comment": "Normalised finder output for E-CMP-a (knip unused exports) after the sweep's text search. Untrusted input.",
+  "ignores": [
+    {
+      "path": "apps/web/src/legacy/ignored.ts",
+      "finding": "knip:unused-export",
+      "reason": "loaded by name from the CMS plugin registry"
+    }
+  ],
+  "targets": [
+    {
+      "id": "web-banner",
+      "finding": "knip:unused-export",
+      "path": "apps/web/src/legacy/banner.ts",
+      "lines": 12,
+      "deletes": true,
+      "symbol": "Banner",
+      "textMatches": ["apps/web/src/legacy/banner.ts"]
+    },
+    {
+      "id": "web-old-modal",
+      "finding": "knip:unused-export",
+      "path": "apps/web/src/legacy/old-modal.ts",
+      "lines": 20,
+      "deletes": true,
+      "symbol": "OldModal",
+      "textMatches": []
+    },
+    {
+      "id": "api-v1",
+      "finding": "knip:unused-export",
+      "path": "apps/api/src/handlers/v1.ts",
+      "lines": 18,
+      "deletes": true,
+      "symbol": "handleV1",
+      "textMatches": ["apps/api/src/handlers/v1.ts"]
+    },
+    {
+      "id": "api-v1-helpers",
+      "finding": "knip:unused-export",
+      "path": "apps/api/src/handlers/v1-helpers.ts",
+      "lines": 9,
+      "deletes": true,
+      "symbol": "toV1",
+      "textMatches": []
+    },
+    {
+      "id": "shared-internal",
+      "finding": "knip:unused-export",
+      "path": "packages/shared/src/internal/unused.ts",
+      "lines": 30,
+      "deletes": true,
+      "symbol": "unusedHelper",
+      "textMatches": []
+    },
+    {
+      "id": "shared-entry",
+      "finding": "knip:unused-export",
+      "path": "packages/shared/src/index.ts",
+      "lines": 4,
+      "deletes": true,
+      "symbol": "publicApi",
+      "textMatches": []
+    },
+    {
+      "id": "code-health-config",
+      "finding": "knip:unused-export",
+      "path": ".github/code-health/knip.config.ts",
+      "lines": 3,
+      "deletes": true,
+      "symbol": "config",
+      "textMatches": []
+    },
+    {
+      "id": "web-used-by-text",
+      "finding": "knip:unused-export",
+      "path": "apps/web/src/legacy/used-by-text.ts",
+      "lines": 6,
+      "deletes": true,
+      "symbol": "registerLegacyRoutes",
+      "textMatches": ["apps/web/src/legacy/used-by-text.ts", "scripts/build.sh"]
+    },
+    {
+      "id": "api-unchecked",
+      "finding": "knip:unused-export",
+      "path": "apps/api/src/old.ts",
+      "lines": 5,
+      "deletes": true,
+      "symbol": "oldThing"
+    },
+    {
+      "id": "web-ignored",
+      "finding": "knip:unused-export",
+      "path": "apps/web/src/legacy/ignored.ts",
+      "lines": 7,
+      "deletes": true,
+      "symbol": "Plugin",
+      "textMatches": []
+    },
+    {
+      "id": "agents-md",
+      "finding": "knip:unused-export",
+      "path": "AGENTS.md",
+      "lines": 2,
+      "deletes": false
+    },
+    {
+      "id": "clone",
+      "finding": "jscpd:clone",
+      "path": "apps/web/src/util/format.ts",
+      "lines": 11,
+      "deletes": false
+    },
+    {
+      "id": "web-banner",
+      "finding": "knip:unused-export",
+      "path": "apps/web/src/legacy/banner.ts",
+      "lines": 12,
+      "deletes": true,
+      "textMatches": []
+    },
+    {
+      "id": "zero-lines",
+      "finding": "knip:unused-export",
+      "path": "apps/web/src/zero.ts",
+      "lines": 0
+    }
+  ]
+}

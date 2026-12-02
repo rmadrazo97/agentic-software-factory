@@ -1,0 +1,6 @@
+# Fixture repo for E-CMP-a: four areas. The last matching rule wins.
+*                   @acme/founder
+/apps/web/          @acme/web
+/apps/api/          @acme/api @acme/Backend
+/packages/shared/   @acme/platform
+docs/*              @acme/docs

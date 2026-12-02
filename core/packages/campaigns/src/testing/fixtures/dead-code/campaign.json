@@ -1,0 +1,9 @@
+{
+  "id": "dead-exports-2026-12",
+  "app": "shop",
+  "kind": "cleanup",
+  "finding": "knip:unused-export",
+  "source": { "kind": "finder", "command": "npx knip --reporter json --include exports" },
+  "limits": { "maxItems": 10 },
+  "skip": ["packages/shared/src/index.ts"]
+}
