@@ -146,3 +146,28 @@ export function messagePage(
     }`,
   );
 }
+
+// ---- v1.x CHT (wave 2): the chat pages' sign-in ----
+/**
+ * Sign-in for the team chat pages: `link` (any forge identity, a link session that can only link a
+ * chat account) or `install` (the owner, to install the client's Slack app). No item, no brief.
+ */
+export function chatSignInPage(purpose: 'link' | 'install', idpOrigin: string): Rendered {
+  const title = purpose === 'link' ? 'Link your chat account' : 'Install the chat app';
+  const why =
+    purpose === 'link'
+      ? 'Sign in with GitHub, then type the code the factory sent to your chat DM. This session can only link a chat account.'
+      : 'Sign in with GitHub as the factory owner to install the Slack app your admin created.';
+  return layout(
+    title,
+    `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(why)}</p>
+<form method="post" action="/sign-in"><input type="hidden" name="for" value="${purpose}"><button type="submit">Sign in with GitHub</button></form>`,
+    idpOrigin,
+  );
+}
+
+/** A chat page's own HTML (built and escaped by the chat port), with this server's policy. */
+export function chatPage(html: string): Rendered {
+  return { html, csp: csp(null) };
+}
+// ---- end v1.x CHT ----

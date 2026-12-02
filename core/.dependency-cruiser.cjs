@@ -147,8 +147,16 @@ module.exports = {
       name: 'launcher-mcp-slack-import-only-api',
       comment: 'launcher, mcp and the Slack door import api only.',
       severity: 'error',
-      from: { path: '^packages/(launcher|mcp|slack)/' },
+      // v1.x CHT (wave 2 wiring): the Slack door's team files have their own rule (below).
+      from: { path: '^packages/(launcher|mcp|slack)/', pathNot: '^packages/slack/src/team-[^/]*\\.ts$' },
       to: { path: FIRST_PARTY, pathNot: ['^packages/$1/', '^packages/api/'] },
+    },
+    {
+      name: 'slack-team-imports-api-and-chat-team',
+      comment: 'v1.x CHT: the Slack team files (`team-*.ts`) import api, chat-team and their own package only.',
+      severity: 'error',
+      from: { path: '^packages/slack/src/team-[^/]*\\.ts$' },
+      to: { path: FIRST_PARTY, pathNot: ['^packages/slack/', '^packages/api/', '^packages/chat-team/'] },
     },
     {
       name: 'slack-npm-only-slack',

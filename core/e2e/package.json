@@ -26,6 +26,7 @@
   "dependencies": {
     "@asf/accept-screen": "workspace:*",
     "@asf/api": "workspace:*",
+    "@asf/chat-team": "workspace:*",
     "@asf/mcp": "workspace:*",
     "@asf/pack-core": "workspace:*",
     "@asf/proxy": "workspace:*",

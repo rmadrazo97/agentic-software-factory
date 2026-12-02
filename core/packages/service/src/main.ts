@@ -110,6 +110,8 @@ import {
   type AcceptPage,
   type AcceptPageOptions,
   askServingFor,
+  type ChatServingOptions,
+  chatServingFor,
   createAdapters,
   defaultServiceParts,
   defencePortsFor,
@@ -200,6 +202,8 @@ export interface StartOptions {
    * bind). The page is bound only while `DeployConfig.accept` is set.
    */
   accept?: AcceptPageOptions;
+  /** v1.x CHT (wave 2): the team chat door's test seams (Slack's Web API). On only with `DeployConfig.chat`. */
+  chat?: ChatServingOptions;
 }
 
 export const DEFAULT_APPLY_EVERY_MS = 60_000;
@@ -655,10 +659,35 @@ export async function startService(
     }
     if (askServing) log.info('startup.ask', { on: true });
 
+    // v1.x CHT (wave 2): the team chat door's service half, only while `DeployConfig.chat` is set
+    // (else nothing is loaded, no route is bound and no page is mounted; inv-X-1, X-2). A wrong
+    // block refuses the start, naming `chat door` (X-4).
+    let chatServing: Awaited<ReturnType<typeof chatServingFor>>;
+    try {
+      chatServing = await chatServingFor(
+        ctx,
+        (store as Store & { chatLinks?: import('@asf/api').LinkStore }).chatLinks,
+        options.chat ?? {},
+      );
+    } catch (e) {
+      throw new ServiceStartError('config', e instanceof Error ? e.message : 'chat door: could not be wired');
+    }
+    if (chatServing) log.info('startup.chat', { on: true });
+
     // v0.8 (3.1): `GET /healthz`, the fixed health fields, under the same token and Host rules.
     const healthz = createHealthz({ health, store, now: () => clock.now() });
     const api: HttpApi = createHttpApi({
-      ...(askServing ? { optional: { ask: (input, caller, user) => askServing.ask(input, caller, user) } } : {}),
+      ...(askServing || chatServing
+        ? {
+            optional: {
+              ...(askServing ? { ask: (input, caller, user) => askServing.ask(input, caller, user) } : {}),
+              // v1.x CHT (wave 2): the `slack` door's link actions.
+              ...(chatServing ? chatServing.optional : {}),
+            },
+          }
+        : {}),
+      // v1.x CHT (wave 2): the team routes (`slack` door only), only while the chat door is on.
+      ...(chatServing ? { team: chatServing.team } : {}),
       apiToken,
       slackApiToken,
       owner: config.owner,
@@ -804,7 +833,7 @@ export async function startService(
     // v1.x ACC (wave 1): the accept page, only while `DeployConfig.accept` is set (else nothing is
     // loaded or bound; inv-X-1, X-2). A wrong block refuses the start, naming `accept` (X-4).
     try {
-      acceptPage = await startAcceptPage(ctx, options.accept ?? {});
+      acceptPage = await startAcceptPage(ctx, options.accept ?? {}, chatServing?.pages ?? null);
     } catch (e) {
       throw new ServiceStartError(
         'config',

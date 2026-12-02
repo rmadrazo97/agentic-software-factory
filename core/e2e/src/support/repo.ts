@@ -87,6 +87,8 @@ export interface FactoryOptions {
   securityPack?: boolean;
   /** v1.x TRG: scan lanes in `factory.yaml` (name → its one trigger and its agent). */
   scanLanes?: Record<string, { trigger: 'schedule' | 'alert'; agent: string }>;
+  /** v1.x CHT (wave 2): `chat: { history }` in `factory.yaml` (decision 65); absent: no `chat` block. */
+  chatHistory?: boolean;
 }
 
 const keyed = (o: FactoryOptions) => (o.route ?? E2E_ROUTE) !== 'seat';
@@ -119,7 +121,7 @@ spec:
     attended: { triggers: [session], maxOpenPRs: 2 }${Object.entries(o.scanLanes ?? {})
       .map(([name, l]) => `\n    ${name}: { triggers: [${l.trigger}], agent: ${l.agent}, maxOpenPRs: 1 }`)
       .join('')}
-  apps:${o.noApps ? ' {}' : `\n    my-app: { repo: . }${foreign}`}
+  apps:${o.noApps ? ' {}' : `\n    my-app: { repo: . }${foreign}`}${o.chatHistory === undefined ? '' : `\n  chat: { history: ${o.chatHistory} }`}
 `;
 }
 

@@ -59,7 +59,7 @@ export const PACK_API = 'asf.dev/v1alpha1';
  * writes the `raise` tool's input.
  */
 export type SkillShape =
-  | { readonly kind: V08StepKind | 'ask'; readonly status?: string }
+  | { readonly kind: V08StepKind | 'ask' | 'context-review'; readonly status?: string }
   | { readonly tool: typeof RAISE_TOOL };
 export const SKILL_OUTPUT: Readonly<Record<SkillName, SkillShape>> = {
   triage: { kind: 'triage' },
@@ -70,6 +70,8 @@ export const SKILL_OUTPUT: Readonly<Record<SkillName, SkillShape>> = {
   raise: { tool: RAISE_TOOL },
   answer: { kind: 'ask' },
   migrate: { kind: 'build' },
+  // v1.x CUR (wave 2): the curator's one-file candidate (api `CandidateSchema`).
+  'context-review': { kind: 'context-review' },
 };
 
 export type StdinKind = (typeof STDIN_KINDS)[number];

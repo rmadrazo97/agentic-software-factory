@@ -1,12 +1,15 @@
 // The one wiring file (plan §3): maps the service config to the real adapters, and assembles the
 // service modules. It is the only file that imports an adapter package (dependency-cruiser rule
 // `only-wiring-imports-adapters`); everything else sees the seams.
+import { rename as renameFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { type OsvFetch, osvScanner, osvSource } from '@asf/advisory-osv';
 import {
   type AskStore,
+  chatHistoryOn,
   type DeployConfig,
+  type DeployCredential,
   type DeployProxyConfig,
   deployModeOf,
   type EffectiveModels,
@@ -79,6 +82,7 @@ import {
   type SessionLane,
   type StepExecutor,
 } from './context.js';
+import { readCredentialFile } from './credentials/index.js';
 import * as egressFolder from './egress/index.js';
 import * as gatesFolder from './gates/index.js';
 import * as intakeFolder from './intake/index.js';
@@ -1300,7 +1304,11 @@ export interface AcceptPageOptions {
  * wrong block (an origin that is not https or loopback http, a registry entry that is missing, of
  * another kind or the factory App's) throws, naming `accept` (X-4).
  */
-export async function startAcceptPage(ctx: ServiceContext, o: AcceptPageOptions = {}): Promise<AcceptPage | null> {
+export async function startAcceptPage(
+  ctx: ServiceContext,
+  o: AcceptPageOptions = {},
+  chat: import('@asf/accept-screen').ChatPagesPort | null = null,
+): Promise<AcceptPage | null> {
   const accept = ctx.config.deploy?.accept;
   if (!accept) return null;
   const { acceptBackendFor, acceptIdentityFor } = await import('./accept/index.js');
@@ -1311,6 +1319,8 @@ export async function startAcceptPage(ctx: ServiceContext, o: AcceptPageOptions 
     factoryClientId: ctx.config.githubApp.clientId,
     owner: { id: ctx.config.owner.id, login: ctx.config.owner.login },
     backend: acceptBackendFor(ctx),
+    // v1.x CHT (wave 2): the link page and the install, only while the chat door is on.
+    ...(chat ? { chat } : {}),
     ...(o.idp ? { idp: o.idp } : {}),
     ...(o.fetch ? { fetch: o.fetch } : {}),
     ...(o.now ? { now: o.now } : {}),
@@ -1382,3 +1392,147 @@ export async function askServingFor(
     expire: () => ask.expire(),
   };
 }
+
+// ---- v1.x wave 2 (plan-v1.x §4 "CHT"; inv-X-1, X-2, X-4): the team chat door ----
+
+/** Test seams for the team chat door: Slack's Web API (a fake) and its authorize URL. */
+export interface ChatServingOptions {
+  web?: import('@asf/chat-team').SlackWeb;
+  authorizeUrl?: string;
+  now?: () => number;
+}
+
+/** What the service serves while `DeployConfig.chat` is set. */
+export interface ChatServing {
+  workspace: string;
+  /** The `slack` door's link actions (optional actions). */
+  optional: Pick<import('./http.js').OptionalActionHandlers, 'chatWhoami' | 'chatLinkCode' | 'chatUnlink'>;
+  /** The person-scoped team routes (`TEAM_CHAT_ACTIONS`). */
+  team: import('./http.js').TeamChatRouteOptions;
+  /** The link page and the install on the accept page. */
+  pages: import('@asf/accept-screen').ChatPagesPort;
+}
+
+/**
+ * v1.x CHT: the team chat door's service half when `DeployConfig.chat` is set (null: off, nothing
+ * imported, bound or listed; inv-X-1, X-2). `@asf/chat-team` is loaded here by a dynamic import
+ * only. A present but wrong block (no `accept`, a registry name missing or of another kind, two
+ * names for one entry), or a store with no link port, throws, naming `chat door` (X-4).
+ */
+export async function chatServingFor(
+  ctx: ServiceContext,
+  links: import('@asf/api').LinkStore | undefined,
+  o: ChatServingOptions = {},
+): Promise<ChatServing | null> {
+  const raw = ctx.config.deploy?.chat;
+  if (raw === undefined) return null;
+  const mod = await import('@asf/chat-team');
+  const registry = ctx.config.deploy?.credentials ?? [];
+  const entry = (name: string) => registry.find((c) => c.name === name);
+  const resolve = () =>
+    mod.resolveChat(raw, {
+      accept: ctx.config.deploy?.accept,
+      credentialKind: (name) => {
+        const e = entry(name);
+        return e ? (e.kind ?? 'run') : null;
+      },
+      // Decision 65: the factory's code (`factory.yaml` `chat.history`), read again at each use.
+      history: chatHistoryOn(ctx.factory.current()),
+    });
+  const chat = resolve();
+  if (!chat) return null;
+  if (!links) throw new DeployWiringError('chat door: the store has no link port (the chat_links table)');
+  const people = await import('./people/chat-link.js');
+  const oauth = entry(chat.install.oauthClient);
+  if (oauth?.kind !== 'slack-oauth-client' || !('clientId' in oauth)) {
+    throw new DeployWiringError('chat door: install.oauthClient is not a slack-oauth-client entry');
+  }
+  let clientSecret: string;
+  try {
+    clientSecret = await readCredentialFile(oauth.file);
+  } catch {
+    throw new DeployWiringError('chat door: install.oauthClient: the client secret file is not readable');
+  }
+  const web = o.web ?? mod.createSlackWeb();
+  const log = (line: string) => ctx.log.info('chat.event', { line: line.slice(0, 80) });
+  const logins = new people.LinkedLogins();
+  // The "now linked" DM (defence in depth; CHT-2's control is the code and the confirm): the bot
+  // token is read when a link is made, so an install after start is used; no token, no notice.
+  const notify = async (ref: { workspace: string; user: string }, forgeLogin: string) => {
+    const bot = entry(chat.install.botToken);
+    if (!bot) return;
+    try {
+      const botToken = await readCredentialFile(bot.file);
+      if (!botToken.startsWith('xoxb-')) return;
+      await mod.linkedNotifier(mod.createSlackPoster({ web, botToken, log }))(ref, forgeLogin);
+    } catch {
+      log('link notice not sent');
+    }
+  };
+  const book = new mod.ChatLinks({
+    workspace: chat.workspace,
+    store: links,
+    personOf: people.personOfFor(ctx),
+    isMember: people.isMemberFor(ctx),
+    notify,
+    log,
+    ...(o.now ? { now: o.now } : {}),
+  });
+  // The install's scopes follow `chat.history` as applied when the owner installs (decision 65).
+  const installChat = {
+    ...chat,
+    get scopes() {
+      return resolve()?.scopes ?? chat.scopes;
+    },
+  };
+  const install = new mod.SlackInstall({
+    chat: installChat,
+    client: { clientId: oauth.clientId, clientSecret },
+    web,
+    sink: { write: (name, value) => writeBotToken(entry(name), value) },
+    ownerForgeId: ctx.config.owner.id,
+    ...(o.authorizeUrl ? { authorizeUrl: o.authorizeUrl } : {}),
+    ...(o.now ? { now: o.now } : {}),
+    log,
+  });
+  const actions = people.linkActionsFor(book, chat.workspace);
+  const routes = people.teamRoutesFor(ctx, book, logins);
+  return {
+    workspace: chat.workspace,
+    optional: {
+      chatWhoami: (input) => actions.chatWhoami(input),
+      chatLinkCode: (input) => actions.chatLinkCode(input),
+      chatUnlink: (input) => actions.chatUnlink(input),
+    },
+    team: {
+      resolve: (chatUser) => routes.resolve(chatUser),
+      userOf: (p) => routes.userOf(p),
+      soleApp: () => {
+        const c = ctx.factory.current();
+        const apps = c ? Object.keys(c.apps) : [];
+        return apps.length === 1 ? (apps[0] ?? null) : null;
+      },
+      status: (p, i) => routes.status(p, i),
+      needsYou: (p) => routes.needsYou(p),
+    },
+    pages: {
+      linkGet: (s) => mod.handleLinkGet(s),
+      linkPost: (s, form) => mod.handleLinkPost(book, s, form),
+      installStart: (s) => install.start(s),
+      async installFinish(s, query, cookie) {
+        const r = await install.finish(s, query, cookie);
+        return r.ok ? { ok: true } : { ok: false, reason: r.reason };
+      },
+      signedIn: (u) => logins.remember(u),
+    },
+  };
+}
+
+/** The install's one output: the bot token into the file its `slack-bot-token` entry names (0600, replaced whole). */
+async function writeBotToken(bot: DeployCredential | undefined, value: string): Promise<void> {
+  if (bot?.kind !== 'slack-bot-token') throw new Error('no slack-bot-token entry');
+  const tmp = `${bot.file}.${process.pid}.tmp`;
+  await writeFile(tmp, `${value}\n`, { mode: 0o600, flag: 'wx' });
+  await renameFile(tmp, bot.file);
+}
+// ---- end v1.x wave 2 CHT ----

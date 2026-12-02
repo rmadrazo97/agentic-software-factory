@@ -39,6 +39,39 @@ export const DEFAULT_LIMITS: AcceptScreenLimits = {
   maxBodyBytes: 4096,
 };
 
+// ---- v1.x CHT (wave 2): the team chat pages on this page server ----
+/** A session as the chat pages see it: its digest, the forge identity and the per-session CSRF token. */
+export interface ChatPageSession {
+  id: string;
+  user: { id: number; login: string };
+  csrf: string;
+}
+
+/** A page the chat port renders: fixed, escaped HTML with no script and no style. */
+export interface ChatPageAnswer {
+  status: number;
+  html: string;
+}
+
+/**
+ * The team chat door's pages (plan-v1.x CHT), mounted only when the service passes this port
+ * (`DeployConfig.chat` set). The link page runs in a *link* session (any forge identity; it can
+ * never show or accept a brief: correctness review 3); the install runs in the owner's session.
+ */
+export interface ChatPagesPort {
+  linkGet(s: ChatPageSession): ChatPageAnswer;
+  linkPost(s: ChatPageSession, form: Readonly<Record<string, string | undefined>>): Promise<ChatPageAnswer>;
+  installStart(s: ChatPageSession): { location: string; browserCookie: string } | { refused: string };
+  installFinish(
+    s: ChatPageSession,
+    query: { code: string | null; state: string | null; error: string | null },
+    browserCookie: string | null,
+  ): Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** Told of each identity signed in for the link page (the service remembers the login in memory). */
+  signedIn?(u: { id: number; login: string }): void;
+}
+// ---- end v1.x CHT ----
+
 /** Resolved options of a running page. */
 export interface AcceptScreenOptions {
   /** The page's public origin (`DeployConfig.accept.url`), no path. */
@@ -52,6 +85,8 @@ export interface AcceptScreenOptions {
   /** GitHub web origin (authorize, token) and REST base. Defaults: github.com, api.github.com. */
   idp: { webBaseUrl: string; apiBaseUrl: string };
   backend: AcceptBackend;
+  /** v1.x CHT: the chat pages; absent (the default): no chat route exists (404). */
+  chat?: ChatPagesPort;
   limits: AcceptScreenLimits;
   now: () => number;
   fetch: typeof fetch;
@@ -65,6 +100,8 @@ export interface ResolveDeps {
   factoryClientId: string | null;
   owner: { id: number; login: string };
   backend: AcceptBackend;
+  /** v1.x CHT: the chat pages (`DeployConfig.chat` set). */
+  chat?: ChatPagesPort;
   idp?: Partial<AcceptScreenOptions['idp']>;
   limits?: Partial<AcceptScreenLimits>;
   now?: () => number;
@@ -151,6 +188,7 @@ export function resolveAcceptScreen(raw: unknown, deps: ResolveDeps): AcceptScre
     owner: { ...deps.owner },
     idp,
     backend: deps.backend,
+    ...(deps.chat ? { chat: deps.chat } : {}),
     limits,
     now: deps.now ?? Date.now,
     fetch: deps.fetch ?? fetch,

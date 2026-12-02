@@ -21,6 +21,8 @@ import {
   ChatWhoamiOutputSchema,
   ExternalStatusInputSchema,
   ExternalStatusViewSchema,
+  TeamNeedsYouSchema,
+  TeamStatusSchema,
 } from './chat.js';
 import { ConfigViewSchema } from './config.js';
 import { LocalModeViewSchema } from './deploy.js';
@@ -1344,6 +1346,54 @@ export const TEAM_CHAT_INPUTS = {
   needsYou: ACTIONS.needsYou.input.extend({ chatUser: ChatUserKeySchema }).strict(),
   ask: AskInputSchema.extend({ chatUser: ChatUserKeySchema }).strict(),
 } as const;
+
+// ---- v1.x CHT (wave 2 wiring): the team chat door's routes ----
+/**
+ * The team door's four person-scoped actions (`TEAM_CHAT_INPUTS`), served on the `slack` door only
+ * and only while `DeployConfig.chat` is set (absent: no route is bound; inv-X-1). The service
+ * resolves `chatUser` to a linked person before any handler runs (CHT-1: unlinked is `forbidden`,
+ * rule `unlinked`) and acts at that person's level, read now. Outputs are the team views: narrower
+ * than the owner's (`status` and `needsYou` show the person's own items only).
+ */
+export const TEAM_CHAT_ACTIONS = {
+  request: {
+    name: 'teamRequest',
+    // `app` absent: the one configured app (as the v0.1 door does); several apps: refused `app-needed`.
+    input: TEAM_CHAT_INPUTS.request.extend({ app: AppNameSchema.optional() }).strict(),
+    output: z.object({ key: WorkItemKeySchema }).strict(),
+    path: '/v1/chat/request',
+    levelAs: 'request',
+  },
+  status: {
+    name: 'teamStatus',
+    input: TEAM_CHAT_INPUTS.status,
+    output: TeamStatusSchema,
+    path: '/v1/chat/status',
+    levelAs: 'status',
+  },
+  needsYou: {
+    name: 'teamNeedsYou',
+    input: TEAM_CHAT_INPUTS.needsYou,
+    output: TeamNeedsYouSchema,
+    path: '/v1/chat/needs-you',
+    levelAs: 'needsYou',
+  },
+  ask: {
+    name: 'teamAsk',
+    input: TEAM_CHAT_INPUTS.ask,
+    output: AskReplySchema,
+    path: '/v1/chat/ask',
+    levelAs: 'status',
+  },
+} as const satisfies Record<
+  keyof typeof TEAM_CHAT_INPUTS,
+  { path: string; levelAs: string; name: string; input: unknown; output: unknown }
+>;
+export type TeamChatActionName = keyof typeof TEAM_CHAT_ACTIONS;
+export const TEAM_CHAT_ACTION_NAMES = Object.keys(TEAM_CHAT_ACTIONS) as TeamChatActionName[];
+export type TeamChatInput<N extends TeamChatActionName> = z.infer<(typeof TEAM_CHAT_ACTIONS)[N]['input']>;
+export type TeamChatOutput<N extends TeamChatActionName> = z.infer<(typeof TEAM_CHAT_ACTIONS)[N]['output']>;
+// ---- end v1.x CHT ----
 
 /**
  * Actions only the CLI holds (inv-28's exceptions): `accept` (§3.8, the accept step) and

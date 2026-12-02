@@ -45,6 +45,12 @@ export const SKILL_FILES = {
    * lane attaches it with CMP's scans (wave 2). Text only: shipping it switches nothing on (X-3).
    */
   migrate: 'skills/migrate/SKILL.md',
+  /**
+   * v1.x CUR (wave 2): the curator's skill, for the text a person's context file needs (a refresh, a
+   * rule). Carried in no v0.8 kit text; the service's scheduled curator run plans and opens the
+   * deterministic proposals itself. Text only: shipping it switches nothing on (X-3).
+   */
+  'context-review': 'skills/context-review/SKILL.md',
 } as const;
 export type SkillName = keyof typeof SKILL_FILES;
 

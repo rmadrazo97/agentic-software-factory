@@ -20,6 +20,7 @@ import {
   type BriefInput,
   type BuildInput,
   CI_WAIT_EXPIRY_DAYS,
+  CURATOR_AGENT,
   canMoveItem,
   fromMicros,
   type ItemRoute,
@@ -270,6 +271,15 @@ export class Worker {
         throw err;
       }
       if (!(await this.fixMeter(run, { brief: null, config } as unknown as StartReady))) return;
+      // ---- v1.x CUR (wave 2): a curator lane's scheduled run is the service's own: no step, no
+      // model; it may open one pull request a person merges. Loaded only for such a run (inv-X-2).
+      if (run.trigger === 'schedule' && run.agent === CURATOR_AGENT) {
+        const { runCuratorRun } = await import('../context/curator.js');
+        await runCuratorRun(ctx, run);
+        await endAlertRun(ctx, run.id);
+        return;
+      }
+      // ---- end v1.x CUR ----
       const triggers = ctx.defence?.triggers;
       const scheduled = run.trigger === 'schedule';
       let input: ScanInput | null;

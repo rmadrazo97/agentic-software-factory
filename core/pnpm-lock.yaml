@@ -209,6 +209,9 @@ importers:
       '@asf/api':
         specifier: workspace:*
         version: link:../packages/api
+      '@asf/chat-team':
+        specifier: workspace:*
+        version: link:../packages/chat-team
       '@asf/mcp':
         specifier: workspace:*
         version: link:../packages/mcp
@@ -840,9 +843,15 @@ importers:
       '@asf/campaigns':
         specifier: workspace:*
         version: link:../campaigns
+      '@asf/chat-team':
+        specifier: workspace:*
+        version: link:../chat-team
       '@asf/code-health':
         specifier: workspace:*
         version: link:../code-health
+      '@asf/curator':
+        specifier: workspace:*
+        version: link:../curator
       '@asf/dump-s3':
         specifier: workspace:*
         version: link:../dump-s3
@@ -965,6 +974,9 @@ importers:
       '@asf/api':
         specifier: workspace:*
         version: link:../api
+      '@asf/chat-team':
+        specifier: workspace:*
+        version: link:../chat-team
       '@slack/bolt':
         specifier: 'catalog:'
         version: 4.7.3(@types/express@5.0.6)

@@ -26,8 +26,8 @@ import { ApiError, WorkItemKeySchema } from '@asf/api';
 import { type AcceptBriefView, AcceptBriefViewSchema } from './backend.js';
 import { type AcceptScreenOptions, isLoopbackOriginHost } from './config.js';
 import { GitHubWebFlow, IdentityRefused, pkceChallenge } from './idp.js';
-import { briefPage, csp, messagePage, type Rendered, signInPage } from './page.js';
-import { newSecret, type Session, SessionStore, sameSecret } from './session.js';
+import { briefPage, chatPage, chatSignInPage, csp, messagePage, type Rendered, signInPage } from './page.js';
+import { type LoginPurpose, newSecret, type Session, SessionStore, sameSecret } from './session.js';
 
 export interface AcceptScreen {
   handle(req: IncomingMessage, res: ServerResponse): void;
@@ -142,9 +142,9 @@ export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
   function sessionOf(req: IncomingMessage, pathKey: string | null): Session | null {
     if (pathKeyed && pathKey === null) return null;
     const s = store.get(cookies(req).get(COOKIE.session) ?? null, pathKeyed ? pathKey : null);
-    // Security review 3: only the owner's sessions show or accept a brief (sessions open for the
-    // owner only today; this holds when another kind of session joins the store).
-    return s && isOwner(s.user) ? s : null;
+    // Security review 3: only the owner's sessions show or accept a brief. v1.x CHT (correctness
+    // review 3): a link session (any forge identity, opened for the link page) never does.
+    return s && s.kind === 'owner' && isOwner(s.user) ? s : null;
   }
 
   /** The URL prefix of a session's own pages: `/s/<path key>` on a loopback origin, else none. */
@@ -194,19 +194,26 @@ export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
   }
 
   async function postSignIn(req: IncomingMessage): Promise<Reply> {
-    const form = await readForm(req, ['key']);
+    const form = await readForm(req, o.chat ? ['key', 'for'] : ['key']);
     if (form instanceof Reply) return form;
     const key = form.get('key') ?? null;
     if (key !== null && !WorkItemKeySchema.safeParse(key).success) {
       return refuse(400, 'bad-form', 'Refused', 'The form is not valid.');
     }
+    // v1.x CHT: a sign-in for the link page or the install (never with an item key).
+    const purposeRaw = form.get('for') ?? null;
+    if (purposeRaw !== null && ((purposeRaw !== 'link' && purposeRaw !== 'install') || key !== null)) {
+      return refuse(400, 'bad-form', 'Refused', 'The form is not valid.');
+    }
+    const purpose: LoginPurpose = purposeRaw ?? 'accept';
     const verifier = newSecret();
-    const { state, browser } = store.startLogin(key ?? '', verifier);
+    const { state, browser } = store.startLogin(key ?? '', verifier, purpose);
     const location = flow.authorizeUrl({
       redirectUri,
       state,
       codeChallenge: pkceChallenge(verifier),
-      login: o.owner.login,
+      // The owner's login as a hint, except on the link page (anyone links their own account there).
+      ...(purpose === 'link' ? {} : { login: o.owner.login }),
     });
     o.log('accept.page.sign-in.started');
     return new Reply(303, null, {
@@ -252,6 +259,20 @@ export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
       );
       return new Reply(r.status, r.page, clear);
     }
+    if (pending.purpose === 'link' && o.chat) {
+      // v1.x CHT: a link session, for any forge identity: it serves the link page only (membership
+      // is read at confirm, CHT-2); it never shows or accepts a brief (correctness review 3).
+      const linked = store.open(user, token, expiresAt, pathKeyed, 'link');
+      o.chat.signedIn?.({ id: user.id, login: user.login });
+      o.log('accept.page.sign-in.link');
+      return new Reply(303, null, {
+        location: `${baseOf(linked.pathKey)}/chat/link`,
+        'set-cookie': [
+          clearCookie(COOKIE.login),
+          setCookie(COOKIE.session, linked.cookie, Math.floor(o.limits.sessionMs / 1000)),
+        ],
+      });
+    }
     if (!isOwner(user)) {
       // A real identity, but not one who may accept (ACC-1): no session, nothing shown.
       const r = refuse(403, 'not-owner', 'Not allowed', 'Only the factory owner can see and accept briefs here.');
@@ -260,8 +281,9 @@ export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
     const opened = store.open(user, token, expiresAt, pathKeyed);
     o.log('accept.page.sign-in.ok', { userId: user.id });
     const base = baseOf(opened.pathKey);
+    const next = pending.purpose === 'install' && o.chat ? `${base}/chat/install` : null;
     return new Reply(303, null, {
-      location: back ? `${base}/accept/${back}` : `${base}/`,
+      location: next ?? (back ? `${base}/accept/${back}` : `${base}/`),
       'set-cookie': [
         clearCookie(COOKIE.login),
         setCookie(COOKIE.session, opened.cookie, Math.floor(o.limits.sessionMs / 1000)),
@@ -345,6 +367,90 @@ export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
     return new Reply(303, null, { location: '/', 'set-cookie': clearCookie(COOKIE.session) });
   }
 
+  // ---- v1.x CHT (wave 2): the link page and the Slack install, only while `o.chat` is set ----
+  const INSTALL_COOKIE = pathKeyed ? `asf-slack-install-${port}` : 'asf-slack-install';
+  const installAttrs = `Path=/chat/install/callback; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
+
+  /** The link session of this request (any forge identity); an owner session does not serve here. */
+  function linkSessionOf(req: IncomingMessage, pathKey: string | null): Session | null {
+    if (pathKeyed && pathKey === null) return null;
+    const s = store.get(cookies(req).get(COOKIE.session) ?? null, pathKeyed ? pathKey : null);
+    return s && s.kind === 'link' ? s : null;
+  }
+
+  const chatSession = (s: Session) => ({ id: s.id, user: { id: s.user.id, login: s.user.login }, csrf: s.csrf });
+  const chatReply = (a: { status: number; html: string }) =>
+    new Reply(a.status >= 200 && a.status < 600 ? a.status : 500, chatPage(a.html));
+
+  function getLink(req: IncomingMessage, pathKey: string | null): Reply {
+    const chat = o.chat;
+    if (!chat) return refuse(404, 'not-found', 'Not found', 'There is nothing here.');
+    const s = linkSessionOf(req, pathKey);
+    if (!s) return new Reply(200, chatSignInPage('link', idpOrigin));
+    return chatReply(chat.linkGet(chatSession(s)));
+  }
+
+  async function postLink(req: IncomingMessage, pathKey: string | null): Promise<Reply> {
+    const chat = o.chat;
+    if (!chat) return refuse(404, 'not-found', 'Not found', 'There is nothing here.');
+    const form = await readForm(req, ['csrf', 'step', 'code', 'nonce']);
+    if (form instanceof Reply) return form;
+    const s = linkSessionOf(req, pathKey);
+    if (!s) return new Reply(401, chatSignInPage('link', idpOrigin));
+    return chatReply(await chat.linkPost(chatSession(s), Object.fromEntries(form)));
+  }
+
+  function getInstall(req: IncomingMessage, pathKey: string | null): Reply {
+    const chat = o.chat;
+    if (!chat) return refuse(404, 'not-found', 'Not found', 'There is nothing here.');
+    const s = sessionOf(req, pathKey);
+    if (!s) return new Reply(200, chatSignInPage('install', idpOrigin));
+    const started = chat.installStart(chatSession(s));
+    if ('refused' in started) {
+      return refuse(403, 'install-not-owner', 'Not allowed', 'Only the factory owner can install.');
+    }
+    o.log('accept.page.install.started');
+    return new Reply(302, null, {
+      location: started.location,
+      'set-cookie': `${INSTALL_COOKIE}=${started.browserCookie}; ${installAttrs}; Max-Age=600`,
+    });
+  }
+
+  async function getInstallCallback(req: IncomingMessage, url: URL): Promise<Reply> {
+    const chat = o.chat;
+    if (!chat) return refuse(404, 'not-found', 'Not found', 'There is nothing here.');
+    const clear = { 'set-cookie': `${INSTALL_COOKIE}=; ${installAttrs}; Max-Age=0` };
+    // Slack's redirect carries no path key (see `getIgnoringPathKey`); an owner session alone serves.
+    const s = store.getIgnoringPathKey(cookies(req).get(COOKIE.session) ?? null);
+    if (s?.kind !== 'owner' || !isOwner(s.user)) {
+      const r = refuse(401, 'install-no-session', 'Sign in first', 'Open the install page again and sign in.');
+      return new Reply(r.status, r.page, clear);
+    }
+    const one = (n: string) => (url.searchParams.getAll(n).length === 1 ? url.searchParams.get(n) : null);
+    const r = await chat.installFinish(
+      chatSession(s),
+      { code: one('code'), state: one('state'), error: one('error') },
+      cookies(req).get(INSTALL_COOKIE) ?? null,
+    );
+    if (!r.ok) {
+      const rule = /^[a-z-]{1,40}$/.test(r.reason) ? r.reason : 'refused';
+      const x = refuse(
+        400,
+        `install-${rule}`,
+        'Install refused',
+        `The install was refused (${rule}); nothing was stored.`,
+      );
+      return new Reply(x.status, x.page, clear);
+    }
+    o.log('accept.page.install.done');
+    return new Reply(
+      200,
+      messagePage('Installed', 'The chat app is installed. Restart the chat door to use it.'),
+      clear,
+    );
+  }
+  // ---- end v1.x CHT ----
+
   async function route(req: IncomingMessage): Promise<Reply> {
     const peer = req.socket.remoteAddress ?? '';
     if (!LOOPBACK_PEERS.has(peer)) return refuse(403, 'peer', 'Refused', 'Not a loopback connection.');
@@ -364,9 +470,18 @@ export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
     const method = req.method ?? 'GET';
     const m = /^\/accept\/([^/]+)$/.exec(path);
     const key = m?.[1] && WorkItemKeySchema.safeParse(m[1]).success ? m[1] : null;
+    // v1.x CHT: the chat pages exist only while the chat door is on.
+    const chatPath = o.chat !== undefined && (path === '/chat/link' || path === '/chat/install');
+    const chatCallback = o.chat !== undefined && !scoped && path === '/chat/install/callback';
     const known = scoped
-      ? path === '/' || path === '/sign-out' || key !== null
-      : path === '/' || path === '/callback' || path === '/sign-in' || path === '/sign-out' || key !== null;
+      ? path === '/' || path === '/sign-out' || key !== null || chatPath
+      : path === '/' ||
+        path === '/callback' ||
+        path === '/sign-in' ||
+        path === '/sign-out' ||
+        key !== null ||
+        chatPath ||
+        chatCallback;
     if (!known) return refuse(404, 'not-found', 'Not found', 'There is nothing here.');
 
     if (method === 'GET') {
@@ -374,6 +489,9 @@ export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
         return new Reply(200, messagePage('Accept a brief', 'Open the link from your hand-over message.'));
       if (path === '/callback') return getCallback(req, url);
       if (key !== null) return getBrief(req, key, pathKey);
+      if (path === '/chat/link' && chatPath) return getLink(req, pathKey);
+      if (path === '/chat/install' && chatPath) return getInstall(req, pathKey);
+      if (chatCallback) return getInstallCallback(req, url);
     } else if (method === 'POST') {
       if (url.search !== '') return refuse(400, 'query', 'Refused', 'The address is not valid.');
       const problem = postProblem(req);
@@ -381,6 +499,7 @@ export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
       if (path === '/sign-in') return postSignIn(req);
       if (path === '/sign-out') return postSignOut(req, pathKey);
       if (key !== null) return postAccept(req, key, pathKey);
+      if (path === '/chat/link' && chatPath) return postLink(req, pathKey);
     }
     return new Reply(405, messagePage('Not allowed', 'That method is not allowed here.'));
   }
