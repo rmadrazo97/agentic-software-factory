@@ -1,0 +1,8 @@
+apiVersion: asf.dev/v1alpha1
+kind: Pack
+metadata:
+  name: new-product
+spec:
+  description: Starting a new product. The pitch interview, one replaceable stack reference, the baseline and go-live checklists, and the handover template.
+  requires:
+    api: asf.dev/v1alpha1
