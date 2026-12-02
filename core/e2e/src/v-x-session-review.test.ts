@@ -27,7 +27,8 @@ describe.skipIf(!hasDatabase)('(v), (x) the session review step', () => {
   afterAll(dropTemplates);
 
   it('(v) a draft never takes a slot; a new push gets a new brief; a third attempt never runs; pause stops reviews', async () => {
-    w = await World.create('v');
+    // Six settles of HEAD_SETTLE_MS + 1 s (about 12 minutes) before the daily-cap read.
+    w = await World.create('v', { sameUtcDayMs: 15 * 60 * 1000 });
     const [a] = (await killedItems(w, 1)) as [{ key: string; id: string }];
 
     // A draft: no slot, no status, no step, however long it waits.

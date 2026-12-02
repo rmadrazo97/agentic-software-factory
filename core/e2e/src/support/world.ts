@@ -205,6 +205,10 @@ export async function waitFor<T>(
   }
 }
 
+const UTC_DAY_MS = 86_400_000;
+/** `sameUtcDayMs`'s margin: more than a scenario's own run time. */
+const SAME_DAY_MARGIN_MS = 5 * 60 * 1000;
+
 /**
  * Real time plus an offset the scenario moves forward (v0.2: the session review's 2-minute rule,
  * a draft's expiry). Sleeps are real. With no `advance` it is the system clock.
@@ -259,6 +263,16 @@ export interface WorldOptions extends FactoryOptions {
   tracker?: boolean;
   /** v0.8: more `deploy` fields (e.g. `dump`, `pages`, `organisation`), beside the route's. */
   deployExtra?: Record<string, unknown>;
+  /**
+   * The furthest (ms) the scenario moves the world clock forward while it still reads a count of
+   * "today (UTC)" over database stamps (the daily run cap). The service takes the day from the
+   * world clock, but Postgres stamps rows with real time (`now()`), so a forward offset that
+   * carries the world clock past a UTC midnight the database has not reached yet makes every row
+   * "yesterday" (scenario v read `dailyRuns.used` 0 when run just before 00:00 UTC). When the
+   * offset could cross the next midnight, the world clock starts that far (plus a margin) behind
+   * real time, so the service's day never runs ahead of the database's.
+   */
+  sameUtcDayMs?: number;
   /**
    * Decision 80: `deploy.mode: local` on the seat route: the shipped `localModeParts` over the
    * scripted VM (it delivers what the Lima VM does: `poc-vm`, open egress), no E2B, Envoy or seat box.
@@ -367,6 +381,11 @@ export class World {
     this.harness = new FakeHarness({ version: PIN, ...(opts.harnessHome ? { home: opts.harnessHome } : {}) });
     this.route = opts.route ?? E2E_ROUTE;
     if (opts.local && this.route !== 'seat') throw new Error('local mode runs the seat route only (decision 69)');
+    if (opts.sameUtcDayMs !== undefined) {
+      const lead = opts.sameUtcDayMs + SAME_DAY_MARGIN_MS;
+      if (UTC_DAY_MS - (Date.now() % UTC_DAY_MS) <= lead) this.clock.advance(-lead);
+      this.lastSweep = this.clock.now().getTime();
+    }
     const account = opts.repoOwner ?? OWNER.login;
     this.repo = account === REPO.owner ? REPO : { owner: account, name: REPO.name };
     this.trackerRepo = account === TRACKER_REPO.owner ? TRACKER_REPO : { owner: account, name: TRACKER_REPO.name };

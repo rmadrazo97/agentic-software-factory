@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-01 23:17 UTC",
+  "updated": "2026-12-02 00:20 UTC",
   "current_rung": "v1.x",
   "rungs": [
     {
@@ -71,13 +71,13 @@
       "id": "S-C",
       "name": "Security wiring, e2e (ce)-(cl), review, fix",
       "wave": "S",
-      "status": "in-progress"
+      "status": "done"
     },
     {
       "id": "X-1",
       "name": "v1.x: rebase modules onto v0.8 + security",
       "wave": "1",
-      "status": "todo"
+      "status": "in-progress"
     },
     {
       "id": "X-R",
@@ -970,18 +970,13 @@
   "ring0_release": "ffcd558 (v0.5)",
   "now": [
     {
-      "what": "Agentic defence wiring and e2e (VS-6)",
-      "detail": "Connects the security parts, finishes local mode, decisions 81-82, no-credential alert runs, private package names kept off OSV."
-    },
-    {
-      "what": "Agentic defence fix round",
-      "detail": "Both reviews: lockfile source/integrity check, malware guard fails closed, ledger and caps order, poll cap, install scripts after the check, silent lockfile skips, alert retry."
+      "what": "Push to main and confirm GitHub CI",
+      "detail": "Agentic defence and local mode, 8694 tests green here."
     }
   ],
   "next": [
-    "Fix review findings, final check, push to main",
-    "v1.x: rebase modules onto main, review, push",
-    "Refresh white paper and morning report"
+    "v1.x: rebase the early-built modules onto main (drop moved TRG/SEC pieces), apply decisions 64-65 and 70-73, review, push",
+    "Refresh white paper and progress page; morning report"
   ],
   "done_log": [
     {
@@ -1028,6 +1023,11 @@
       "rung": "CI",
       "what": "GitHub CI green on main: all 4 checks (first time since v0.5)",
       "tests": 4
+    },
+    {
+      "rung": "v0.8+",
+      "what": "Agentic defence (fast lane, dependency watch, alerts, security pack, log-watch kit) and local mode",
+      "tests": 8694
     }
   ],
   "ahead": [
@@ -1041,7 +1041,7 @@
     }
   ],
   "owner_items": [
-    "Follow docs/poc/owner-runbook.md (all manual steps with commands and pass criteria)",
+    "Run it locally: /factory-setup in Claude Code, then /factory-onboard-repo (docs/getting-started)",
     "Run spikes by hand: S0, S3-S7; for v0.7 ID-1, T-1, OR-1, KR-2",
     "Real E2B and Envoy conformance run (ring 0 stays on v0.5 ffcd558 until then)",
     "Langfuse instance for telemetry",

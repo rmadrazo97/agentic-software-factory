@@ -255,11 +255,25 @@ describe.skipIf(!baseUrl)('trigger store: postgres only', () => {
         `UPDATE alert_events SET received_at = GREATEST(date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
            now() - interval '61 minutes')`,
       );
+      // The day cap alone (hour caps out of the way): both moved events count today, at any clock time.
       expect(
-        await t.insertAlertRun(alert('login-failures', 'a-3', { caps: { perRuleHour: 1, perHour: 1, perDay: 2 } })),
+        await t.insertAlertRun(alert('login-failures', 'a-3', { caps: { perRuleHour: 99, perHour: 99, perDay: 2 } })),
       ).toBe('capped');
       expect(
-        await t.insertAlertRun(alert('login-failures', 'a-4', { caps: { perRuleHour: 1, perHour: 1, perDay: 3 } })),
+        await t.insertAlertRun(alert('login-failures', 'a-4', { caps: { perRuleHour: 99, perHour: 99, perDay: 3 } })),
+      ).toHaveProperty('runId');
+      // The sliding hour: past the first 61 minutes of the UTC day the moved events are outside it, so an
+      // hour cap of 1 still admits one (a-4 holds it); in the first 61 minutes they cannot leave the hour.
+      const early =
+        (
+          await admin<{ early: boolean }>(
+            `SELECT now() - (date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') < interval '61 minutes' AS early`,
+          )
+        )[0]?.early === true;
+      expect(
+        await t.insertAlertRun(
+          alert('error-rate', 'a-5', { caps: { perRuleHour: early ? 99 : 1, perHour: early ? 99 : 2, perDay: 9 } }),
+        ),
       ).toHaveProperty('runId');
     });
 
