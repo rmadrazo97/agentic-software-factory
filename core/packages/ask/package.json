@@ -1,0 +1,48 @@
+{
+  "name": "@asf/ask",
+  "version": "0.1.0",
+  "private": true,
+  "description": "v1.x module ASK: the read-only `ask` action. Switch, asker gate, context-only mount, quote check, mask, per-person cap and the ask log, as a module the service wires in only when DeployConfig.ask is present",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "source": "./src/testing/index.ts",
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "pack"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "test": "vitest run --config ../../vitest.workspace.ts --project @asf/ask"
+  },
+  "dependencies": {
+    "@asf/api": "workspace:*",
+    "@asf/seams": "workspace:*",
+    "zod": "catalog:"
+  },
+  "peerDependencies": {
+    "vitest": "catalog:"
+  },
+  "devDependencies": {
+    "@asf/store": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/pg": "catalog:",
+    "pg": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
