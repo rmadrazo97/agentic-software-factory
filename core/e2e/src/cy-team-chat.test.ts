@@ -278,20 +278,37 @@ describe.skipIf(!hasDatabase)('(cy) E-CHT-a: two linked people and one stranger 
     expect(await w.store.getWorkItemByKey('GH-2')).toBeNull();
 
     // CHT-1 at the service too: an unlinked chat account reaches no handler.
-    const direct = await fetch(`${w.svc.apiUrl}/v1/chat/status`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${await slackToken(w)}` },
-      body: JSON.stringify({ chatUser: `${TEAM}:${STRANGER_SLACK}` }),
+    const call = async (path: string, token: string, body: unknown) => {
+      const r = await fetch(`${w.svc.apiUrl}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      });
+      return { status: r.status, rule: ((await r.json()) as { error?: { rule?: string } }).error?.rule };
+    };
+    expect(await call('/v1/chat/status', await teamToken(w), { chatUser: `${TEAM}:${STRANGER_SLACK}` })).toEqual({
+      status: 403,
+      rule: 'unlinked',
     });
-    expect(direct.status).toBe(403);
-    expect(((await direct.json()) as { error: { rule?: string } }).error.rule).toBe('unlinked');
     // …and the CLI's token holds no team route.
-    const cli = await fetch(`${w.svc.apiUrl}/v1/chat/status`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${await cliToken(w)}` },
-      body: JSON.stringify({ chatUser: `${TEAM}:${ALICE.slack}` }),
-    });
-    expect(cli.status).toBe(403);
+    expect((await call('/v1/chat/status', await cliToken(w), { chatUser: `${TEAM}:${ALICE.slack}` })).status).toBe(403);
+    // fix-cht-shd (security review w23 #3): the team door's token is not the owner's. It reaches no
+    // owner action (refused before any handler), and the owner's pinned DM door token reaches no team
+    // route or link action, so the service tells the two doors apart.
+    const before = (await w.store.getWorkItemByKey('GH-1'))?.state;
+    for (const path of ['/v1/kill', '/v1/close', '/v1/pause', '/v1/request', '/v1/status', '/v1/config']) {
+      expect(await call(path, await teamToken(w), { key: 'GH-1', app: 'my-app', text: 'x' })).toEqual({
+        status: 403,
+        rule: 'door',
+      });
+    }
+    expect((await w.store.getWorkItemByKey('GH-1'))?.state).toBe(before);
+    for (const path of ['/v1/chat/status', '/v1/chat/whoami', '/v1/chat/link-code']) {
+      expect(await call(path, await slackToken(w), { chatUser: `${TEAM}:${ALICE.slack}` })).toMatchObject({
+        status: 403,
+        rule: 'door',
+      });
+    }
 
     // CHT-3: every post went to a person's own DM; the channel got nothing.
     expect(t.slack.posts.length).toBeGreaterThan(0);
@@ -372,10 +389,36 @@ describe.skipIf(!hasDatabase)('(cy) E-CHT-a: two linked people and one stranger 
       World.create('cybad', { ...teamWorld(t, { history: false }), deployExtra: withoutAccept }),
     ).rejects.toThrow(/chat door/);
   }, 60_000);
+
+  it('fix-cht-shd X-4: no bot-token registry entry, or a wrong-kind one, refuses the start naming the chat door', async () => {
+    t = await teamSetup({ history: false });
+    const creds = t.deployExtra.credentials as { name: string; kind: string }[];
+    const noBot = { ...t.deployExtra, credentials: creds.filter((c) => c.name !== 'slack-bot') };
+    await expect(World.create('cybot', { ...teamWorld(t, { history: false }), deployExtra: noBot })).rejects.toThrow(
+      /chat door: install\.botToken names no registry entry/,
+    );
+    const wrongKind = {
+      ...t.deployExtra,
+      credentials: creds.map((c) => (c.name === 'slack-bot' ? { ...c, kind: 'slack-app-token' } : c)),
+    };
+    await expect(
+      World.create('cybotk', { ...teamWorld(t, { history: false }), deployExtra: wrongKind }),
+    ).rejects.toThrow(/chat door: install\.botToken must be a slack-bot-token/);
+  }, 60_000);
+
+  it('fix-cht-shd X-4: no team door API token refuses the start, naming the chat door', async () => {
+    t = await teamSetup({ history: false });
+    await expect(World.create('cytok', { ...teamWorld(t, { history: false }), noTeamToken: true })).rejects.toThrow(
+      /chat door: the team door's API token/,
+    );
+  }, 60_000);
 });
 
 async function slackToken(w: World): Promise<string> {
   return (await readFile(join(w.home, LOCAL_FILES.slackApiToken), 'utf8')).trim();
+}
+async function teamToken(w: World): Promise<string> {
+  return (await readFile(join(w.home, LOCAL_FILES.slackTeamApiToken), 'utf8')).trim();
 }
 async function cliToken(w: World): Promise<string> {
   return (await readFile(join(w.home, LOCAL_FILES.apiToken), 'utf8')).trim();

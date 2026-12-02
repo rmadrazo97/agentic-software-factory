@@ -31,6 +31,17 @@ export const LOCAL_FILES = {
    * tokens; no token values), rendered by `factory up` only when `DeployConfig.chat` is set.
    */
   slackTeam: '.config/asf/slack-team.yaml',
+  /**
+   * v1.x fix-cht-shd (security review w23 finding 3): the team chat door's own API bearer token.
+   * The service honours it only while `DeployConfig.chat` is set, and only on the team routes and
+   * the link actions: the team door process never holds a token that acts as the owner.
+   */
+  slackTeamApiToken: '.config/asf/api-token-slack-team',
+  /**
+   * v1.x fix-cht-shd (security review w23 finding 5): the per-machine key `factory shadow` MACs each
+   * take record under (64 hex characters, made on the first prep). Outside every take folder.
+   */
+  shadowTakeKey: '.config/asf/shadow-take.key',
 } as const;
 
 /** Required file mode for every file in `LOCAL_FILES`; readers refuse a wider mode. */

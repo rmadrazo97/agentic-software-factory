@@ -144,6 +144,21 @@ describe.skipIf(!baseUrl)('launch queries', () => {
     expect(item?.gated).toBe(false);
   });
 
+  it('fix-cht-shd (correctness w23 #7): listWorkItems filters by the opaque requester in the query', async () => {
+    const mine = (await s.personId(5002)).id;
+    const theirs = (await s.personId(5003)).id;
+    const base = { app: 'my-app', gated: false, eventKind: null, actor: 'service' as const };
+    await s.putItemRef({ ...base, key: 'GH-21', trackerId: '9021', requester: mine });
+    for (let i = 0; i < 3; i += 1) {
+      await s.putItemRef({ ...base, key: `GH-3${i}`, trackerId: `903${i}`, requester: theirs });
+    }
+    // The newest two open items are someone else's; filtered in the query, the limit still finds mine.
+    expect((await s.listWorkItems({ states: ['created'], limit: 2 })).map((w) => w.key)).not.toContain('GH-21');
+    const filtered = await s.listWorkItems({ states: ['created'], requester: mine, limit: 2 });
+    expect(filtered.map((w) => w.key)).toEqual(['GH-21']);
+    expect(filtered.every((w) => w.requester === mine)).toBe(true);
+  });
+
   it('a repeat is unchanged; gated is raised, never lowered (inv-71)', async () => {
     const base = { key: 'GH-12', trackerId: '9012', app: 'my-app', eventKind: null, requester: null, actor: ACTOR };
     const first = await s.putItemRef({ ...base, gated: false });

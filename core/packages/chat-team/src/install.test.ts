@@ -31,7 +31,9 @@ function chat(history = false) {
           ? CHAT_CREDENTIAL_KINDS.oauthClient
           : n === 'slack-app'
             ? CHAT_CREDENTIAL_KINDS.appToken
-            : null,
+            : n === 'slack-bot'
+              ? CHAT_CREDENTIAL_KINDS.botToken
+              : null,
       history,
     },
   );

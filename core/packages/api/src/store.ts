@@ -600,8 +600,13 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
   // `request` creates the tracker item and records it with `putItemRef` (`LaunchStore`).
   getWorkItem(id: string): Promise<WorkItem | null>;
   getWorkItemByKey(key: string): Promise<WorkItem | null>;
-  /** Newest first. */
-  listWorkItems(f: { states?: readonly ItemState[]; app?: string; limit?: number }): Promise<WorkItem[]>;
+  /** Newest first. `requester` (v1.x CHT): the opaque person ID of the items' requester. */
+  listWorkItems(f: {
+    states?: readonly ItemState[];
+    app?: string;
+    requester?: string;
+    limit?: number;
+  }): Promise<WorkItem[]>;
   moveItem(id: string, m: ItemMove): Promise<WorkItem>;
   setItemRoute(id: string, route: WorkItem['route']): Promise<void>;
 

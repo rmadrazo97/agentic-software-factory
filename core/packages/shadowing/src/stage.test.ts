@@ -1,7 +1,9 @@
-import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { OpenGate } from './gate.js';
+import { readTakeRecord } from './local.js';
+import { sealTakeRecord, takeRecordKey } from './record-key.js';
 import { cleanTake, type PrepareOptions, prepareTake, type Take } from './stage.js';
 import { FakeMediaReducer, FakeRedactor, FakeTranscriber } from './testing/fakes.js';
 import { gate, mediaGate, SUBJECT, TASK, tempRoot } from './testing/fixtures.js';
@@ -55,6 +57,7 @@ async function videoTake(over: Partial<PrepareOptions> = {}, g: OpenGate = media
     takeDir: join(root.dir, 'take-1'),
     repoRoot: repo,
     reducer,
+    keyHome: root.dir,
     transcriber,
     redactor: new FakeRedactor({ words: ['Globex'] }),
     ...over,
@@ -203,6 +206,7 @@ describe('SHD-3 and the take folder', () => {
       takeDir: join(root.dir, 'take-2'),
       repoRoot: repo,
       reducer: new FakeMediaReducer({ seconds: 10, frameTimes: [] }),
+      keyHome: root.dir,
       transcriber: new FakeTranscriber([]),
     });
     expect(r.ok ? [] : r.refusals.map((x) => x.code)).toEqual(['raw-in-repo']);
@@ -231,22 +235,78 @@ describe('clean at merge or withdrawal', () => {
     expect(await exists(doc)).toBe(true);
   });
 
-  it('security review 8: a take record edited to list another file deletes nothing but the take', async () => {
+  it('security review 8, under a verifying MAC (the key leaked): a record listing another file deletes nothing but the take', async () => {
     const { r, video, doc } = await videoTake();
     const take = ok(r);
     const recordFile = join(take.takeDir, 'private', 'take.json');
-    const record = JSON.parse(await readFile(recordFile, 'utf8')) as { rawMedia: Record<string, unknown>[] };
+    const { mac: _mac, ...record } = JSON.parse(await readFile(recordFile, 'utf8')) as {
+      mac: string;
+      rawMedia: Record<string, unknown>[];
+    };
     const staged = record.rawMedia[0] as Record<string, unknown>;
     // Another path with the staged file's identity, a bare path (the old format), and a link to the doc.
     const link = join(dirname(video), 'link-to-doc');
     await symlink(doc, link);
     record.rawMedia = [{ ...staged, path: doc }, doc as never, { ...staged, path: link }];
-    await writeFile(recordFile, JSON.stringify(record));
-    const res = await cleanTake(take.takeDir, 'merged');
+    // Defence in depth: even re-sealed with this machine's key, the identity check holds.
+    await writeFile(
+      recordFile,
+      JSON.stringify(sealTakeRecord(await takeRecordKey(root.dir, false), take.takeDir, record)),
+    );
+    const res = await cleanTake(take.takeDir, 'merged', root.dir);
     expect(res).toEqual({ reason: 'merged', rawMediaDeleted: 0, rawMediaRefused: 3 });
     expect(await exists(doc)).toBe(true);
     expect(await exists(video)).toBe(true);
     expect(await exists(take.takeDir)).toBe(false);
+  });
+
+  it('fix-cht-shd (security w23 #5): a record forged by the session (no key) is refused; nothing is deleted', async () => {
+    const { r, video, doc } = await videoTake();
+    const take = ok(r);
+    const recordFile = join(take.takeDir, 'private', 'take.json');
+    const original = await readFile(recordFile, 'utf8');
+    const record = JSON.parse(original) as { mac: string; rawMedia: Record<string, unknown>[]; rawPaths: string[] };
+    const { mac: _mac, ...unsealed } = record;
+    const docStat = await stat(doc);
+    // The finding's attack: the doc's real identity in rawMedia, and rawPaths emptied (SHD-2 off).
+    const forgeries: unknown[] = [
+      { ...record, rawMedia: [{ path: doc, dev: docStat.dev, ino: docStat.ino, size: docStat.size }] },
+      { ...record, rawPaths: [] },
+      { ...record, flags: ['injected flag text'] },
+      unsealed,
+      // Sealed under another machine's key.
+      sealTakeRecord(Buffer.alloc(32, 7), take.takeDir, unsealed),
+    ];
+    for (const forged of forgeries) {
+      await writeFile(recordFile, JSON.stringify(forged));
+      await expect(cleanTake(take.takeDir, 'merged', root.dir)).rejects.toThrow(/take-record-forged/);
+      await expect(readTakeRecord(take.takeDir, root.dir)).rejects.toThrow(/take-record-forged/);
+    }
+    expect(await exists(doc)).toBe(true);
+    expect(await exists(video)).toBe(true);
+    expect(await exists(take.takeDir)).toBe(true);
+    // A valid record copied into another take does not verify there (the MAC binds the folder).
+    const other = join(root.dir, 'take-copy');
+    await mkdir(join(other, 'private'), { recursive: true });
+    await writeFile(join(other, 'private', 'take.json'), original);
+    await expect(cleanTake(other, 'merged', root.dir)).rejects.toThrow(/take-record-forged/);
+    // Without this machine's key nothing verifies; the untouched record still cleans with it.
+    await writeFile(recordFile, original);
+    await expect(cleanTake(take.takeDir, 'merged', join(root.dir, 'elsewhere'))).rejects.toThrow(/take-key-missing/);
+    expect(await cleanTake(take.takeDir, 'merged', root.dir)).toMatchObject({ rawMediaDeleted: 1 });
+    expect(await exists(video)).toBe(false);
+    expect(await exists(doc)).toBe(true);
+  });
+
+  it('fix-cht-shd: the key lives in the config folder, 0600, outside the take; a wide key file is refused', async () => {
+    const { r } = await videoTake();
+    const take = ok(r);
+    const keyFile = join(root.dir, '.config', 'asf', 'shadow-take.key');
+    expect((await stat(keyFile)).mode & 0o777).toBe(0o600);
+    expect(keyFile.startsWith(take.takeDir)).toBe(false);
+    await chmod(keyFile, 0o644);
+    await expect(cleanTake(take.takeDir, 'merged', root.dir)).rejects.toThrow(/take-key-invalid/);
+    expect(await exists(take.takeDir)).toBe(true);
   });
 
   it('a staged file replaced by another one (same path, new inode) is left alone', async () => {
@@ -259,7 +319,7 @@ describe('clean at merge or withdrawal', () => {
   });
 
   it('refuses a folder that is not a take', async () => {
-    await expect(cleanTake(repo, 'merged')).rejects.toThrow(/not-a-take/);
+    await expect(cleanTake(repo, 'merged', root.dir)).rejects.toThrow(/not-a-take/);
     expect(await exists(repo)).toBe(true);
   });
 });

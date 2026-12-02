@@ -115,4 +115,38 @@ describe('chat pages on the accept page', () => {
     expect(done.status).toBe(200);
     expect(done.body).toContain('installed');
   });
+
+  it('fix-cht-shd (security w23 #2): a flood of link sign-ins never evicts the owner (session, pending sign-in)', async () => {
+    const seen = { link: [] as ChatPageSession[], install: [] as ChatPageSession[], signedIn: [] as number[] };
+    h = await startHarness({
+      chat: port(seen),
+      limits: { maxSessions: 2, maxPendingLogins: 2, maxLinkSessions: 2, maxPendingLinkLogins: 2 },
+    });
+    const harness = h;
+    // The owner is signed in and reviewing; a second owner browser has a sign-in in flight.
+    const owner = harness.newBrowser();
+    const cb = await harness.signIn(owner, OWNER.login);
+    expect(cb.status).toBe(303);
+    const pendingOwner = harness.newBrowser();
+    harness.idp.signInAs(OWNER.login);
+    const ownerStart = await pendingOwner.post(`${harness.origin}/sign-in`, { key: KEY });
+    const ownerApproved = await pendingOwner.get(ownerStart.location ?? '');
+    // A stranger loops link sign-ins, far past every cap, each in a fresh browser.
+    for (let i = 0; i < 6; i += 1) {
+      const b = harness.newBrowser();
+      harness.idp.signInAs(STRANGER.login);
+      const start = await b.post(`${harness.origin}/sign-in`, { for: 'link' });
+      const done = await b.get((await b.get(start.location ?? '')).location ?? '');
+      expect(done.status).toBe(303);
+    }
+    // The owner's session still shows the brief, and the owner's started sign-in still completes.
+    const page = await owner.get(cb.location ?? '');
+    expect(page.body).toContain(BRIEF.intent);
+    harness.idp.signInAs(OWNER.login);
+    const finished = await pendingOwner.get(ownerApproved.location ?? '');
+    expect(finished.status).toBe(303);
+    expect(finished.location).toMatch(new RegExp(`/accept/${KEY}$`));
+    // One live link session per forge identity: the stranger holds one, not six (or two).
+    expect(harness.page.screen.sizes().sessions).toBe(3);
+  });
 });

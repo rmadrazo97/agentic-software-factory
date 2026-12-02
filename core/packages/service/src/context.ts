@@ -158,6 +158,11 @@ export interface ServiceConfig {
   apiTokenPath: string;
   /** The Slack door's own API token file (0600; review m2). Absent: the Slack door cannot call. */
   slackApiTokenPath?: string;
+  /**
+   * v1.x fix-cht-shd: the team chat door's own API token file (0600), read only while
+   * `DeployConfig.chat` is set (then required: the start refuses naming `chat door`).
+   */
+  slackTeamApiTokenPath?: string;
   /** Names this process in `runs.claimed_by`. */
   workerId: string;
   /**
@@ -1373,6 +1378,8 @@ export interface ServiceAdapters extends LaunchAdapters {
   apiToken?: string;
   /** For tests: the Slack door's token instead of reading `slackApiTokenPath` (null: none). */
   slackApiToken?: string | null;
+  /** v1.x fix-cht-shd, for tests: the team chat door's token instead of reading `slackTeamApiTokenPath`. */
+  slackTeamApiToken?: string | null;
   /** v0.6: the run proxy (`EnvoyRunner` in `main.ts`; `FakeProxy` or `NodeProxy` in tests). Absent: not wired. */
   proxy?: ProxySeam;
   /** v0.6: harness hosts (the seat box in `main.ts`). Absent: none. */

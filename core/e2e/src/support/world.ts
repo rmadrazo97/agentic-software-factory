@@ -112,6 +112,8 @@ export function keyRouteDeploy(o: {
 export const API_TOKEN = `asf-e2e-${randomBytes(24).toString('base64url')}`;
 /** The Slack door's own API token: the service tells doors apart by token, never by header. */
 export const SLACK_API_TOKEN = `asf-e2e-slack-${randomBytes(24).toString('base64url')}`;
+/** v1.x fix-cht-shd: the team chat door's own token (read by the service only while `chat` is set). */
+export const SLACK_TEAM_API_TOKEN = `asf-e2e-slack-team-${randomBytes(24).toString('base64url')}`;
 /** A GitHub user token FakeForge's `verifyUserSession` accepts for the owner. */
 export const USER_TOKEN = `ghu_${randomBytes(18).toString('hex')}`;
 
@@ -288,6 +290,8 @@ export interface WorldOptions extends FactoryOptions {
   tracker?: boolean;
   /** v0.8: more `deploy` fields (e.g. `dump`, `pages`, `organisation`), beside the route's. */
   deployExtra?: Record<string, unknown>;
+  /** v1.x fix-cht-shd: leave the team chat door's API token file out (its X-4 refusal). */
+  noTeamToken?: boolean;
   /**
    * The furthest (ms) the scenario moves the world clock forward while it still reads a count of
    * "today (UTC)" over database stamps (the daily run cap). The service takes the day from the
@@ -485,6 +489,7 @@ export class World {
     await mkdir(join(this.home, LOCAL_FILES.dir), { recursive: true, mode: 0o700 });
     await this.writePrivate(LOCAL_FILES.apiToken, `${API_TOKEN}\n`);
     await this.writePrivate(LOCAL_FILES.slackApiToken, `${SLACK_API_TOKEN}\n`);
+    if (!this.opts.noTeamToken) await this.writePrivate(LOCAL_FILES.slackTeamApiToken, `${SLACK_TEAM_API_TOKEN}\n`);
     this.ports = { api: await freePort() };
     const key = this.keyRoute;
     if (key) {
@@ -576,6 +581,7 @@ export class World {
       extraUsageOffConfirmedAt: '2026-11-30',
       apiTokenPath: join(this.home, LOCAL_FILES.apiToken),
       slackApiTokenPath: join(this.home, LOCAL_FILES.slackApiToken),
+      slackTeamApiTokenPath: join(this.home, LOCAL_FILES.slackTeamApiToken),
       workerId: 'asf-e2e',
       ...(this.idp ? { oauth: { issuer: this.idp.issuer, clientId: OAUTH_CLIENT_ID, mode: 'direct' } } : {}),
       telemetry: otlp.settings,

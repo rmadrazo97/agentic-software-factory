@@ -37,6 +37,9 @@ export interface ChatLinkBook {
   unlink(chatUser: string): Promise<boolean>;
 }
 
+/** The most items a team `status` or `needsYou` lists (the output schemas' cap). */
+const TEAM_LIST_MAX = 500;
+
 /** Open item states a team member's `status` lists (the owner's list has every open item). */
 const OPEN_STATES: readonly ItemState[] = ['created', 'triaged', 'queued', 'running', 'in_review'];
 
@@ -53,7 +56,7 @@ export class LinkedLogins {
   }
 }
 
-export type TeamLinkDeps = Pick<ServiceContext, 'store' | 'people' | 'log'>;
+export type TeamLinkDeps = Pick<ServiceContext, 'store' | 'people' | 'log' | 'config'>;
 
 /** `ChatLinks`' `personOf`: the person's opaque ID, made on first use (a link never names a forge ID). */
 export function personOfFor(ctx: Pick<ServiceContext, 'store'>): (forgeId: number) => Promise<string> {
@@ -163,26 +166,32 @@ export function teamRoutesFor(ctx: TeamLinkDeps, book: ChatLinkBook, logins: Lin
         if (!item || item.requester !== p.person) throw new ApiError('not-found', 'no such item of yours');
         return { kind: 'item', item: await teamView(ctx, item) };
       }
-      const items = (await ctx.store.listWorkItems({ states: OPEN_STATES, limit: 500 })).filter(
-        (w) => w.requester === p.person,
-      );
+      // fix-cht-shd (correctness w23 #7): filtered by requester in the query, so a busy install's
+      // newest 500 open items of everyone never hide this person's older ones.
+      const items = (
+        await ctx.store.listWorkItems({ states: OPEN_STATES, requester: p.person, limit: TEAM_LIST_MAX })
+      ).filter((w) => w.requester === p.person);
       const views: TeamItemView[] = [];
-      for (const w of items.slice(0, 500)) views.push(await teamView(ctx, w));
+      for (const w of items.slice(0, TEAM_LIST_MAX)) views.push(await teamView(ctx, w));
       return { kind: 'mine', items: views };
     },
     async needsYou(p) {
-      const items = (await ctx.store.listWorkItems({ states: ['triaged', 'in_review'], limit: 500 })).filter(
-        (w) => w.requester === p.person,
-      );
+      const items = (
+        await ctx.store.listWorkItems({ states: ['triaged', 'in_review'], requester: p.person, limit: TEAM_LIST_MAX })
+      ).filter((w) => w.requester === p.person);
       const out: TeamChatOutput<'needsYou'>['items'] = [];
       for (const w of items) {
         if (w.state === 'in_review') out.push({ key: w.key, what: 'review' });
         else {
+          // fix-cht-shd (correctness w23 #4): the accept page is owner-only (ACC), so a draft
+          // brief needs the owner, not a team member: only the owner is offered `accept`.
+          // (Letting level-authorized members accept on the page is an open owner call.)
+          if (p.forgeId !== ctx.config.owner.id) continue;
           const b = await ctx.store.getLatestBrief(w.id).catch(() => null);
           if (b?.status === 'draft') out.push({ key: w.key, what: 'accept' });
         }
       }
-      return { items: out.slice(0, 500) };
+      return { items: out.slice(0, TEAM_LIST_MAX) };
     },
   };
 }

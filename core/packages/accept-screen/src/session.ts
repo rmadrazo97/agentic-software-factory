@@ -97,6 +97,12 @@ function putCapped<V>(m: Map<string, V>, k: string, v: V, cap: number): void {
 export class SessionStore {
   private readonly logins = new Map<string, PendingLogin>();
   private readonly sessions = new Map<string, Session>();
+  // v1.x fix-cht-shd (security review w23 finding 2): link sign-ins and link sessions live in their
+  // own capped maps. Any forge identity can open one, so a flood of them must never evict the
+  // owner's session, the owner's pending sign-in or an install in flight; at most one live link
+  // session per forge identity (a new one replaces the old).
+  private readonly linkLogins = new Map<string, PendingLogin>();
+  private readonly linkSessions = new Map<string, Session>();
 
   constructor(
     private readonly limits: AcceptScreenLimits,
@@ -108,7 +114,12 @@ export class SessionStore {
     this.sweep();
     let nonces = 0;
     for (const s of this.sessions.values()) nonces += s.nonces.size;
-    return { logins: this.logins.size, sessions: this.sessions.size, nonces };
+    for (const s of this.linkSessions.values()) nonces += s.nonces.size;
+    return {
+      logins: this.logins.size + this.linkLogins.size,
+      sessions: this.sessions.size + this.linkSessions.size,
+      nonces,
+    };
   }
 
   /** Starts a sign-in. Returns the OAuth state and the pre-sign-in cookie value. */
@@ -116,11 +127,12 @@ export class SessionStore {
     this.sweep();
     const state = newSecret();
     const browser = newSecret();
+    const link = purpose === 'link';
     putCapped(
-      this.logins,
+      link ? this.linkLogins : this.logins,
       digest(state),
       { browser: digest(browser), verifier, key, purpose, expiresAt: this.now() + this.limits.loginMs },
-      this.limits.maxPendingLogins,
+      link ? this.limits.maxPendingLinkLogins : this.limits.maxPendingLogins,
     );
     return { state, browser };
   }
@@ -129,9 +141,10 @@ export class SessionStore {
   takeLogin(state: string, browser: string | null): PendingLogin | null {
     if (!isSecretShape(state)) return null;
     const k = digest(state);
-    const p = this.logins.get(k);
+    const from = this.logins.has(k) ? this.logins : this.linkLogins;
+    const p = from.get(k);
     if (!p) return null;
-    this.logins.delete(k);
+    from.delete(k);
     if (p.expiresAt <= this.now()) return null;
     if (browser === null || !isSecretShape(browser) || !sameSecret(p.browser, digest(browser))) return null;
     return p;
@@ -152,8 +165,11 @@ export class SessionStore {
     const id = newSecret();
     const pathKey = withPathKey ? newSecret() : null;
     const cap = this.now() + this.limits.sessionMs;
+    if (kind === 'link') {
+      for (const [k, v] of this.linkSessions) if (v.user.id === user.id) this.linkSessions.delete(k);
+    }
     putCapped(
-      this.sessions,
+      kind === 'link' ? this.linkSessions : this.sessions,
       digest(id),
       {
         kind,
@@ -165,7 +181,7 @@ export class SessionStore {
         expiresAt: tokenExpiresAt === null ? cap : Math.min(cap, tokenExpiresAt),
         nonces: new Map(),
       },
-      this.limits.maxSessions,
+      kind === 'link' ? this.limits.maxLinkSessions : this.limits.maxSessions,
     );
     return { cookie: id, pathKey };
   }
@@ -175,14 +191,8 @@ export class SessionStore {
    * opened without is returned only without one.
    */
   get(cookie: string | null, pathKey: string | null = null): Session | null {
-    if (cookie === null || !isSecretShape(cookie)) return null;
-    const k = digest(cookie);
-    const s = this.sessions.get(k);
+    const s = this.live(cookie);
     if (!s) return null;
-    if (s.expiresAt <= this.now()) {
-      this.sessions.delete(k);
-      return null;
-    }
     if (s.pathKey === null) return pathKey === null ? s : null;
     if (pathKey === null || !isSecretShape(pathKey) || !sameSecret(s.pathKey, digest(pathKey))) return null;
     return s;
@@ -195,19 +205,27 @@ export class SessionStore {
    * (`SlackInstall.finish`), and only an owner session is honoured.
    */
   getIgnoringPathKey(cookie: string | null): Session | null {
-    if (cookie === null || !isSecretShape(cookie)) return null;
-    const k = digest(cookie);
-    const s = this.sessions.get(k);
-    if (!s) return null;
-    if (s.expiresAt <= this.now()) {
-      this.sessions.delete(k);
-      return null;
-    }
-    return s;
+    return this.live(cookie);
   }
 
   close(cookie: string | null): void {
-    if (cookie !== null && isSecretShape(cookie)) this.sessions.delete(digest(cookie));
+    if (cookie === null || !isSecretShape(cookie)) return;
+    this.sessions.delete(digest(cookie));
+    this.linkSessions.delete(digest(cookie));
+  }
+
+  /** The unexpired session of `cookie` in either map (an expired one is dropped). */
+  private live(cookie: string | null): Session | null {
+    if (cookie === null || !isSecretShape(cookie)) return null;
+    const k = digest(cookie);
+    const m = this.sessions.has(k) ? this.sessions : this.linkSessions;
+    const s = m.get(k);
+    if (!s) return null;
+    if (s.expiresAt <= this.now()) {
+      m.delete(k);
+      return null;
+    }
+    return s;
   }
 
   /** One nonce per brief view, bound to this session and the snapshot shown. */
@@ -232,13 +250,17 @@ export class SessionStore {
 
   private sweep(): void {
     const t = this.now();
-    for (const [k, v] of this.logins) if (v.expiresAt <= t) this.logins.delete(k);
-    for (const [k, v] of this.sessions) {
-      if (v.expiresAt <= t) {
-        this.sessions.delete(k);
-        continue;
+    for (const logins of [this.logins, this.linkLogins]) {
+      for (const [k, v] of logins) if (v.expiresAt <= t) logins.delete(k);
+    }
+    for (const sessions of [this.sessions, this.linkSessions]) {
+      for (const [k, v] of sessions) {
+        if (v.expiresAt <= t) {
+          sessions.delete(k);
+          continue;
+        }
+        for (const [nk, nv] of v.nonces) if (nv.expiresAt <= t) v.nonces.delete(nk);
       }
-      for (const [nk, nv] of v.nonces) if (nv.expiresAt <= t) v.nonces.delete(nk);
     }
   }
 }

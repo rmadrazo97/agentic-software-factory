@@ -104,8 +104,10 @@ export function resolveChat(raw: unknown, ctx: ResolveChatContext): ResolvedChat
   }
   for (const field of ['oauthClient', 'botToken', 'appToken'] as const) {
     const kind = ctx.credentialKind(c.install[field]);
-    // The bot token's entry is written by the install flow, so it may not exist yet.
-    if (kind === null && field !== 'botToken') {
+    // v1.x fix-cht-shd (correctness w23 #5): the bot token's entry must exist before the install
+    // (its file may hold a placeholder such as `pending-install`; the install replaces it whole).
+    // A missing or wrong-kind entry refuses the start here (X-4), not after Slack's code exchange.
+    if (kind === null) {
       throw new ChatConfigError('missing-credential', `install.${field} names no registry entry`);
     }
     if (kind !== null && kind !== CHAT_CREDENTIAL_KINDS[field]) {

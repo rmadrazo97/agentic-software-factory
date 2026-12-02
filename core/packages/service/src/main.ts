@@ -692,6 +692,25 @@ export async function startService(
       throw new ServiceStartError('config', e instanceof Error ? e.message : 'chat door: could not be wired');
     }
     if (chatServing) log.info('startup.chat', { on: true });
+    // v1.x fix-cht-shd (security review w23 finding 3): the team door's own, narrow token; required
+    // while the chat door is on (X-4), never read while it is off.
+    let slackTeamApiToken: string | null = null;
+    if (chatServing) {
+      try {
+        slackTeamApiToken =
+          adapters.slackTeamApiToken !== undefined
+            ? adapters.slackTeamApiToken
+            : await readSlackApiToken(config.slackTeamApiTokenPath);
+      } catch {
+        slackTeamApiToken = null;
+      }
+      if (!slackTeamApiToken) {
+        throw new ServiceStartError(
+          'config',
+          "chat door: the team door's API token file (slackTeamApiTokenPath, 0600) is missing or not valid",
+        );
+      }
+    }
 
     // v0.8 (3.1): `GET /healthz`, the fixed health fields, under the same token and Host rules.
     const healthz = createHealthz({ health, store, now: () => clock.now() });
@@ -709,6 +728,7 @@ export async function startService(
       ...(chatServing ? { team: chatServing.team } : {}),
       apiToken,
       slackApiToken,
+      ...(slackTeamApiToken ? { slackTeamApiToken } : {}),
       owner: config.owner,
       log,
       healthz: () => healthz.read(),

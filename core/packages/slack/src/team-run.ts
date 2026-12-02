@@ -14,7 +14,7 @@ import {
   type TeamApi,
   type TeamDoor,
 } from '@asf/chat-team';
-import { apiBaseUrl, doorPaths, loadApiToken } from './config.js';
+import { apiBaseUrl, loadApiToken } from './config.js';
 import type { DoorLogger } from './log.js';
 import { createTeamApiClient } from './team-api.js';
 import { loadSlackTeamConfig, readTokenFile, type SlackTeamConfig } from './team-config.js';
@@ -38,7 +38,9 @@ export interface RunningTeamDoor {
 export async function runSlackTeamDoor(d: TeamRunDeps): Promise<RunningTeamDoor> {
   const home = d.homeDir ?? homedir();
   const config = await loadSlackTeamConfig(join(home, LOCAL_FILES.slackTeam));
-  const apiToken = await loadApiToken(doorPaths(home).apiToken);
+  // fix-cht-shd (security review w23 finding 3): the team door's own token, which reaches only the
+  // team routes and the link actions; never the pinned DM door's, which acts as the owner.
+  const apiToken = await loadApiToken(join(home, LOCAL_FILES.slackTeamApiToken));
   const botToken = await readTokenFile(config.botTokenFile, 'xoxb-');
   const appToken = await readTokenFile(config.appTokenFile, 'xapp-');
   const baseUrl = apiBaseUrl(d.env ?? process.env);

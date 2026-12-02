@@ -10,12 +10,10 @@
 //   `session` pull request, until the spike confirms the publish-time check covers that pull request.
 //   It also refuses any raw input path in those files (SHD-2).
 
-import { readFile } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
 import { findHiddenText } from '@asf/api';
 import { type InputKind, MEDIA_KINDS } from './inputs.js';
 import { type Refusal, refusal, ShadowingRefused } from './refusal.js';
-import { TAKE_MARKER } from './stage.js';
+import { readVerifiedTakeRecord, TAKE_MARKER } from './stage.js';
 
 /**
  * Owner call 7: media paths stay off until the STT and OCR spikes pass. A code change, not a sheet
@@ -52,15 +50,12 @@ export interface TakeRecordView {
   readonly flags: readonly string[];
 }
 
-/** Reads `<takeDir>/private/take.json`. Refuses a folder that is not a take. */
-export async function readTakeRecord(takeDir: string): Promise<TakeRecordView> {
-  if (!isAbsolute(takeDir)) throw new ShadowingRefused([refusal('not-a-take', 'the take folder must be absolute')]);
-  let raw: unknown;
-  try {
-    raw = JSON.parse(await readFile(join(takeDir, 'private', 'take.json'), 'utf8'));
-  } catch {
-    throw new ShadowingRefused([refusal('not-a-take', 'no take record in this folder')]);
-  }
+/**
+ * Reads `<takeDir>/private/take.json`. Refuses a folder that is not a take, and (fix-cht-shd) a
+ * record whose MAC under this machine's key (`keyHome`'s config folder) does not verify.
+ */
+export async function readTakeRecord(takeDir: string, keyHome: string): Promise<TakeRecordView> {
+  const raw: unknown = (await readVerifiedTakeRecord(takeDir, keyHome)).record;
   const r = raw as { marker?: unknown; takeId?: unknown; rawPaths?: unknown; flags?: unknown } | null;
   const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === 'string');
   if (r?.marker !== TAKE_MARKER || typeof r.takeId !== 'string' || !strings(r.rawPaths)) {

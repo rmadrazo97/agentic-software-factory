@@ -76,10 +76,11 @@ export class MemoryItems implements PollStore, EventsStore, ExportStore {
     this.drafts.push({ workItemId: i.workItemId, body: i.body, sha256: i.sha256 });
     return { id: `brief-${this.drafts.length}`, workItemId: i.workItemId, version: 1 } as unknown as Brief;
   }
-  async listWorkItems(f: { states?: readonly string[]; limit?: number }): Promise<WorkItem[]> {
+  async listWorkItems(f: { states?: readonly string[]; requester?: string; limit?: number }): Promise<WorkItem[]> {
     // Newest first, as the store answers.
     return [...this.items]
       .filter((w) => !f.states || f.states.includes(w.state))
+      .filter((w) => f.requester === undefined || w.requester === f.requester)
       .reverse()
       .slice(0, f.limit ?? 1000);
   }
