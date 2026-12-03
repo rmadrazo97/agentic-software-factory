@@ -43,7 +43,7 @@ Work it top to bottom: accept or let expire, answer, review, retry or kill.
 | Start again | `factory resume` | Runs start again |
 | Stop one item | `factory kill <key>` | Cancels its run |
 | Stop everything now | `factory kill --all` | Pauses the factory and ends the live step. `factory resume` to go on |
-| Stop the processes | `scripts/poc.sh down` (in `~/asf-ring0/core`) | Stops the service and the Slack door; `down --all` also Postgres and the VM |
+| Stop the processes | `scripts/poc.sh down` (in `~/asf/core`) | Stops the service and the Slack door; `down --all` also Postgres and the VM |
 | Restart the service | `scripts/poc.sh restart` | Needed after setup's `--redo` steps |
 
 **Crash or sleep.** At start-up and on every tick, the service requeues a run that lost its step, from the commit it last pushed, up to three attempts. Otherwise the run fails `interrupted`: `factory retry <key>`. A waiting run (questions, accept, review) loses nothing.

@@ -29,14 +29,14 @@ Report a table: check, result, fix.
 - `gh api repos/<owner>/<repo> --jq '{admin: .permissions.admin, private: .private, default: .default_branch}'`: admin `true`; the owner is the owner's own login (`gh api user --jq .login`).
 - The app name: letters, digits, `.`, `_`, `-`; not already in `factory config`.
 - Is the factory App installed on the repo? Ask the owner to check GitHub → Settings → Applications → Installed GitHub Apps → the factory App → Configure. (You cannot see it with the owner's token reliably.)
-- A first look at the repo, read-only: languages, manifests, CI files under `.github/workflows/`, an existing `AGENTS.md`, `CODEOWNERS`. With a local checkout and the owner's yes, you may run the pack's `detect` script, which reads file names and manifests and runs nothing from the repo: `cd <checkout> && ASF_ONBOARD_STATE="$(mktemp -d)" bash ~/asf-ring0/packs/core/skills/onboard/scripts/detect`. Never run `baseline` locally (it runs the repo's code).
+- A first look at the repo, read-only: languages, manifests, CI files under `.github/workflows/`, an existing `AGENTS.md`, `CODEOWNERS`. With a local checkout and the owner's yes, you may run the pack's `detect` script, which reads file names and manifests and runs nothing from the repo: `cd <checkout> && ASF_ONBOARD_STATE="$(mktemp -d)" bash ~/asf/packs/core/skills/onboard/scripts/detect`. Never run `baseline` locally (it runs the repo's code).
 - Workflows the CI credential check will flag: triggers other than `push`/`pull_request`, `secrets.*` other than `GITHUB_TOKEN`, no read-only `permissions` block, `self-hosted`, `environment`. `--init-repo` adds `permissions` blocks; the rest the owner fixes by hand.
 
 Tell the owner what to expect: likely level 1 or 2, a red baseline is fine, which gaps will show.
 
 ## 3. Prepare the repo
 
-The owner runs, in their own terminal, from `~/asf-ring0/core`:
+The owner runs, in their own terminal, from `~/asf/core`:
 
 ```sh
 ./scripts/poc-setup.sh --init-repo https://github.com/<owner>/<repo> --push

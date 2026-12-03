@@ -62,7 +62,7 @@ GitHub → Settings → Applications → Installed GitHub Apps → your factory 
 **Why.** It applies the three rulesets and adds `CODEOWNERS` and read-only workflow `permissions`, so the CI credential check can pass. A second repo gets no `.factory/` and no `AGENTS.md` here: onboarding writes those.
 
 ```sh
-cd ~/asf-ring0/core
+cd ~/asf/core
 ./scripts/poc-setup.sh --init-repo https://github.com/<you>/<repo> --push     # or a local checkout path
 ```
 
