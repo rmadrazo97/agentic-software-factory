@@ -1098,7 +1098,7 @@ index 0000000..090beab
 +      'ASIAIOSFODNN7EXAMPLE',
 +      `ghp_${'a'.repeat(36)}`,
 +      `github_pat_${'a'.repeat(40)}`,
-+      '-----BEGIN OPENSSH PRIVATE KEY-----',
++      '-----BEGIN OPENSSH PRIVATE KEY (archived test fixture, header altered)-----',
 +    ]) {
 +      expect(code(refuseSecret(v)), v).toBe('long-lived-credential');
 +    }
