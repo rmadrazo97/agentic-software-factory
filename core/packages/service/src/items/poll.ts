@@ -34,13 +34,19 @@ export interface PollReport {
 }
 
 /**
- * The app a polled item runs on. One tracker repo serves the install and the first pilots have one
- * app (owner call 5), so an item goes to the one app that takes requests; none or several: null,
- * and the item is not recorded (fail closed: nothing starts on a guess).
+ * The app a polled item runs on. One tracker repo serves the install. An item with no
+ * `app:<name>` label goes to the one app that takes requests (owner call 5); none or several:
+ * null. An item with `app:<name>` labels (proposed decision 84) goes to the app its one label
+ * names, if that app takes requests; two or more labels, or a name that is not such an app: null.
+ * A null item is not recorded (fail closed: nothing starts on a guess).
  */
-export function pollApp(config: EffectiveConfig | null): string | null {
+export function pollApp(config: EffectiveConfig | null, appLabels: readonly string[] = []): string | null {
   if (!config) return null;
   const apps = Object.keys(config.apps).filter((a) => requestApp(config, a).ok);
+  if (appLabels.length > 0) {
+    const named = appLabels[0] as string;
+    return appLabels.length === 1 && apps.includes(named) ? named : null;
+  }
   return apps.length === 1 ? (apps[0] as string) : null;
 }
 
@@ -68,7 +74,7 @@ async function recordOne(ctx: PollCtx, facts: ItemFacts, report: PollReport): Pr
   if (await ctx.store.itemRefByTrackerId(facts.trackerId)) return;
   // Closed before the service saw it: nobody asked for work.
   if (facts.status === 'completed' || facts.status === 'cancelled') return;
-  const app = pollApp(ctx.factory.current());
+  const app = pollApp(ctx.factory.current(), facts.appLabels);
   if (!app) {
     report.unplaced += 1;
     ctx.log.warn('items.poll.unplaced', { key: facts.key });

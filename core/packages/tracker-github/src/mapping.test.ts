@@ -6,6 +6,7 @@ import {
   canonicalPrUrl,
   decodeCursor,
   encodeCursor,
+  factsOf,
   issueNumberOf,
   judgeAuthor,
   mergedComment,
@@ -114,6 +115,17 @@ describe('status', () => {
     expect(s({ ...closed, state_reason: 'duplicate' })).toBe('cancelled');
     expect(s({ ...closed, state_reason: 'something-new' })).toBe('cancelled');
     expect(s({ ...closed, state_reason: 'completed', labels: [{ name: 'factory:merged' }] })).toBe('completed');
+  });
+});
+
+describe('app labels (proposed decision 84)', () => {
+  it('facts carry the app names of app:<name> labels, and nothing when there are none', () => {
+    const f = (labels: string[]) =>
+      factsOf('GH-3', parseIssue(issue({ labels: labels.map((name) => ({ name })) })), []);
+    expect(f(['factory'])).not.toHaveProperty('appLabels');
+    expect(f(['factory', 'app:getrusty', 'rusty:bug']).appLabels).toEqual(['getrusty']);
+    expect(f(['app:web', 'factory', 'app:api']).appLabels).toEqual(['web', 'api']);
+    expect(f(['factory', 'app:']).appLabels).toEqual(['']);
   });
 });
 

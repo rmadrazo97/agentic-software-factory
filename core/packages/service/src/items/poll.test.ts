@@ -157,4 +157,39 @@ describe('pollApp', () => {
     expect(pollApp(effectiveConfig({ web: REPO }, ['web']))).toBeNull();
     expect(pollApp(null)).toBeNull();
   });
+
+  it('proposed decision 84: one app:<name> label names the app, if it takes requests', () => {
+    const two = effectiveConfig({ web: REPO, api: REPO });
+    expect(pollApp(two, ['api'])).toBe('api');
+    expect(pollApp(two, ['web'])).toBe('web');
+    // Two labels, an unknown app, or an app without the request trigger: not placed.
+    expect(pollApp(two, ['web', 'api'])).toBeNull();
+    expect(pollApp(two, ['shop'])).toBeNull();
+    expect(pollApp(two, [''])).toBeNull();
+    expect(pollApp(effectiveConfig({ web: REPO, api: REPO }, ['api']), ['api'])).toBeNull();
+    // With one request app, a label naming another app does not fall back to it.
+    expect(pollApp(effectiveConfig({ web: REPO }), ['api'])).toBeNull();
+    expect(pollApp(effectiveConfig({ web: REPO }), ['web'])).toBe('web');
+    expect(pollApp(null, ['web'])).toBeNull();
+  });
+});
+
+describe('pollTrackerItems with several apps (proposed decision 84)', () => {
+  const two = () => effectiveConfig({ web: REPO, api: REPO });
+
+  it('an item labelled app:api is recorded for api, and still gated by its author (inv-71)', async () => {
+    const s = setup(two());
+    const key = s.tracker.fileAs({ kind: 'app-on-behalf', forgeId: 7 }, { title: 't', body: 'b', appLabels: ['api'] });
+    const r = await pollTrackerItems(s.ctx);
+    expect(r).toEqual({ seen: 1, recorded: 1, gated: 1, unplaced: 0 });
+    expect(s.store.refs).toEqual([expect.objectContaining({ key, app: 'api', gated: true, requester: null })]);
+  });
+
+  it('an unlabelled item is still unplaced, and holds the cursor, as before', async () => {
+    const s = setup(two());
+    s.tracker.fileAs({ kind: 'person', forgeId: 7 }, { title: 't', body: 'b' });
+    const r = await pollTrackerItems(s.ctx);
+    expect(r).toEqual({ seen: 1, recorded: 0, gated: 0, unplaced: 1 });
+    expect(s.store.cursor).toBeNull();
+  });
 });

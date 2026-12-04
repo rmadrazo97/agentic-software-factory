@@ -35,6 +35,8 @@ interface FItem {
   reopenedAt: Date[];
   updatedAt: number;
   labelled: boolean;
+  /** App names of the item's `app:<name>` labels (proposed decision 84). */
+  appLabels: string[];
 }
 
 const EVENT_FIELDS = new Set([
@@ -75,9 +77,14 @@ export class FakeTracker implements Tracker {
     this.nowMs += seconds * 1000;
   }
 
-  /** An item filed in the tracker directly (with the poll label unless `labelled: false`). */
-  fileAs(author: FakeAuthor, t: { title: string; body: string; labelled?: boolean }): string {
-    return this.add(author, t.title, t.body, t.labelled ?? true);
+  /**
+   * An item filed in the tracker directly (with the poll label unless `labelled: false`), with
+   * `app:<name>` labels for each of `appLabels`.
+   */
+  fileAs(author: FakeAuthor, t: { title: string; body: string; labelled?: boolean; appLabels?: string[] }): string {
+    const key = this.add(author, t.title, t.body, t.labelled ?? true);
+    this.get(key).appLabels = [...(t.appLabels ?? [])];
+    return key;
   }
 
   complete(key: string): void {
@@ -247,6 +254,7 @@ export class FakeTracker implements Tracker {
       reopenedAt: [],
       updatedAt: this.nowMs,
       labelled,
+      appLabels: [],
     });
     return `${this.keyPrefix}-${n}`;
   }
@@ -265,6 +273,7 @@ export class FakeTracker implements Tracker {
       status: i.status,
       completedAt: i.completedAt,
       reopenedAt: [...i.reopenedAt],
+      ...(i.appLabels.length > 0 ? { appLabels: [...i.appLabels] } : {}),
     };
   }
 }
