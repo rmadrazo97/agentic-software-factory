@@ -39,6 +39,9 @@ describe('fixtureGlobProblem', () => {
       './Tests/',
       'pkg/testdata/**',
       '**/*.spec.ts',
+      '**/*_spec.rb',
+      '**/*.fixture.json',
+      'src/**/__tests__/**',
       'sdk/mocks/*.json',
       'docs/examples/config.yaml',
       'src/payments/stripe_fake.go',
@@ -63,8 +66,27 @@ describe('fixtureGlobProblem', () => {
     ['a/q*/*.ts'],
     ['latest/**'],
     ['contest.ts/**'],
+    // Re-review of #24: a literal folder chain is fully literal; a marker is a whole word.
+    ['core/packages/**/*.ts'],
+    ['core/**/src/**/*.ts'],
+    ['core/packages/**/*e*.ts'],
+    ['a/q*/b/*.ts'],
+    ['spec'],
+    ['**/spec/**'],
+    ['*example*'],
+    ['*fake*'],
+    ['test*'],
+    ['**/test*/**'],
+    ['examples/**'],
+    ['samples/**'],
+    ['**/*.tests'],
+    ['*test.ts'],
   ])('refuses the broad glob %j', (glob) => {
     expect(fixtureGlobProblem(glob)).toMatch(/too broad/);
+  });
+
+  it('refuses a wildcard folder in a folder chain whatever the reason', () => {
+    expect(fixtureGlobProblem('a/*/b/*.ts')).not.toBeNull();
   });
 
   it.each([['*i*'], ['*_*'], ['*-*'], ['*1*'], ['test/*.c'], ['fixtures/*ab']])(

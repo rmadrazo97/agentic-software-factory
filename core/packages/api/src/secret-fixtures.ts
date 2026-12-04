@@ -7,9 +7,10 @@
 //   are secrets by name, and anything under `ALWAYS_BLOCK_PATHS` (`.env*`, a `secrets` folder at
 //   any depth, `*.pem`, `*.key`, compared case-insensitively), checked on the finding's own path at
 //   scan time;
-// - a glob is refused at validation unless it is narrow (`fixtureGlobProblem`): it names a test
-//   marker, or a literal file, or two literal folders and a literal extension; and none of its
-//   segments could name an always-blocking path.
+// - a glob is refused at validation unless it is narrow (`fixtureGlobProblem`): a whole test folder,
+//   a whole test word before a literal extension in the file name, a literal file, or a fully
+//   literal folder chain with a literal extension; and none of its segments could name an
+//   always-blocking path.
 // Globs use `matchGlob`'s semantics (paths.ts, as `dataBoundaries.deny`) over a narrow character
 // set, so each compiles to one anchored extended regular expression (`fixtureGlobEre`) that the
 // pack's `secret-scan` script applies with bash's `=~`: one list, the same answer in the sandbox
@@ -40,13 +41,12 @@ export const ALWAYS_BLOCK_PATHS: readonly string[] = ['.env*', 'secrets', '*.pem
 const PROTECTED_NAMES: readonly string[] = ['.env', '.env.local', '.env.test', 'secrets', 'x.pem', 'x.key'];
 
 /**
- * Words that mark test data (case-insensitive, a whole word of a segment split at anything but a
- * letter or digit): a glob that holds one is narrow enough.
+ * Folder names that mark test data: a whole, wildcard-free folder segment, compared
+ * case-insensitively with surrounding underscores dropped (`__tests__`, `__fixtures__`).
  */
-export const TEST_MARKERS: readonly string[] = [
+export const TEST_FOLDER_MARKERS: readonly string[] = [
   'test',
   'tests',
-  'spec',
   'fixture',
   'fixtures',
   'golden',
@@ -54,12 +54,15 @@ export const TEST_MARKERS: readonly string[] = [
   'mocks',
   'fake',
   'fakes',
-  'example',
-  'examples',
-  'sample',
-  'samples',
   'testdata',
 ];
+
+/**
+ * Words that mark a test file: a whole, wildcard-free word of the file-name pattern, split at `.`,
+ * `-` and `_`, before a literal extension (`*.test.ts`, `*_spec.rb`, `*.fixture.json`). `spec`
+ * counts here only, never as a folder.
+ */
+export const TEST_FILE_MARKERS: readonly string[] = [...TEST_FOLDER_MARKERS, 'spec'];
 
 /** One repo's declared fixtures, as the combined policy holds them. */
 export interface SecretScanFixtures {
@@ -91,21 +94,33 @@ function segmentPattern(seg: string): RegExp {
 }
 
 const hasWildcard = (seg: string): boolean => seg.includes('*');
-const hasMarker = (seg: string): boolean =>
-  seg
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .some((w) => TEST_MARKERS.includes(w));
+const LITERAL_EXTENSION = /\.[A-Za-z0-9]+$/;
+
+/** A whole, wildcard-free folder segment that is a test folder (`golden`, `__tests__`, `Fixtures`). */
+const isMarkerFolder = (seg: string): boolean =>
+  !hasWildcard(seg) && TEST_FOLDER_MARKERS.includes(seg.toLowerCase().replace(/^_+|_+$/g, ''));
+
+/** A file-name pattern with a literal extension and a whole, wildcard-free marker word before it. */
+const isMarkerFile = (name: string): boolean => {
+  if (!LITERAL_EXTENSION.test(name)) return false;
+  const words = name.split(/[._-]/);
+  return words.slice(0, -1).some((w) => !hasWildcard(w) && TEST_FILE_MARKERS.includes(w.toLowerCase()));
+};
 
 /**
  * Why a fixture glob is refused, or null when it is allowed. Allowed only when all of these hold:
  * - the characters are `A-Za-z0-9 . _ - @ + / *`; relative; no empty, `.` or `..` segment;
  * - not only wildcards;
- * - narrow: a segment (folder or file name) holds a test marker (`TEST_MARKERS`), or the glob is a
- *   literal file path (no wildcard, the last segment has an extension), or it has at least two
- *   literal folder segments and a file name with a literal extension (`core/.build/review/*.md`);
+ * - no segment could name `.env*`, `secrets`, `*.pem` or `*.key`, case-insensitively;
  * - the file name is not a wildcard around one or two literal characters (`*i*`, `*_*`, `*.c`);
- * - no segment could name `.env*`, `secrets`, `*.pem` or `*.key`, case-insensitively.
+ * - narrow, one of:
+ *   - a test folder: a whole, wildcard-free segment in `TEST_FOLDER_MARKERS` (`golden/`,
+ *     `__tests__/`, `fixtures/`);
+ *   - a test file name: a whole, wildcard-free word of `TEST_FILE_MARKERS` before a literal
+ *     extension (`*.test.ts`, `*_spec.rb`, `*.fixture.json`); `test*`, `*fake*` do not count;
+ *   - a literal file path: no wildcard, the file name has an extension;
+ *   - a literal folder chain: at least two folder segments, none `**` or holding a wildcard, and a
+ *     file name with a literal extension (`core/.build/ahead-patches/*.patch`).
  */
 export function fixtureGlobProblem(glob: string): string | null {
   if (glob.length === 0) return 'the glob is empty';
@@ -134,12 +149,13 @@ export function fixtureGlobProblem(glob: string): string | null {
   if (hasWildcard(name) && literalLength >= 1 && literalLength <= 2) {
     return `the file name ${JSON.stringify(name)} is a wildcard around ${literalLength} character(s); it matches too much`;
   }
-  const extension = /\.[A-Za-z0-9]+$/.test(name);
+  const extension = LITERAL_EXTENSION.test(name);
+  const folders = segs.slice(0, -1);
+  const marked = segs.some(isMarkerFolder) || isMarkerFile(name);
   const literalFile = !segs.some(hasWildcard) && extension;
-  const literalDirs = segs.slice(0, -1).filter((d) => d !== '**' && !hasWildcard(d)).length;
-  const narrowFolder = literalDirs >= 2 && extension;
-  if (!segs.some(hasMarker) && !literalFile && !narrowFolder) {
-    return `the glob is too broad: name a test folder or file (one of ${TEST_MARKERS.join(', ')}), a literal file, or two literal folders and a literal extension`;
+  const literalChain = folders.length >= 2 && !folders.some(hasWildcard) && extension;
+  if (!marked && !literalFile && !literalChain) {
+    return `the glob is too broad: name a test folder (${TEST_FOLDER_MARKERS.join(', ')}), a test file word before its extension (also spec), a literal file, or a literal folder chain of two or more with a literal extension`;
   }
   return null;
 }

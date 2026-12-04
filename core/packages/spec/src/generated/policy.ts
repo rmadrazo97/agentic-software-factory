@@ -162,7 +162,7 @@ export interface Onboarding {
 }
 export interface SecretFixtures {
   /**
-   * Globs relative to the repo root (as dataBoundaries.deny): letters, digits, . _ - @ + / and * only. Each must be narrow: a test marker word (test, spec, fixtures, golden, mock, fake, example, sample, testdata, ...) in a segment, a literal file, or two literal folders and a literal extension; not a wildcard around one or two characters; no segment that could name .env*, secrets, *.pem or *.key in any case. See docs/onboarding/README.md section 3.
+   * Globs relative to the repo root (as dataBoundaries.deny): letters, digits, . _ - @ + / and * only. Each must be narrow: a whole test folder (test, tests, fixture(s), golden, mock(s), fake(s), testdata, __tests__), a whole test word before a literal extension in the file name (also spec: *.test.ts, *_spec.rb), a literal file, or a fully literal chain of two or more folders and a literal extension; not a wildcard around one or two characters; no segment that could name .env*, secrets, *.pem or *.key in any case. See docs/onboarding/README.md section 3.
    *
    * @minItems 1
    * @maxItems 50

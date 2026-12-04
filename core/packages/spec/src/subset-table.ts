@@ -177,7 +177,7 @@ const APP_REVIEWS_REASON =
   "required reviews on the app's repo (decision 75): required (the default), or optional, where the CI credential check accepts a default branch with no required review (still a pull request, required status checks, no force-push or deletion, CODEOWNERS) and low-risk auto-merge may merge; a pack policy cannot set optional";
 const RAISE_CAP = 'the raise admission caps, counted under the raise lock (built-in default 2 a day, 3 open)';
 const SECRET_FIXTURES =
-  "onboarding's secret scan (issue 24): a finding in a declared fixture path of the repo is counted as a fixture and does not block; private keys, live payment keys, files secret by name, .env*, a secrets folder at any depth, *.pem and *.key (any case) always block; a glob must name a test marker, a literal file, or two literal folders and a literal extension; a pack policy cannot declare fixtures";
+  "onboarding's secret scan (issue 24): a finding in a declared fixture path of the repo is counted as a fixture and does not block; private keys, live payment keys, files secret by name, .env*, a secrets folder at any depth, *.pem and *.key (any case) always block; a glob must name a test folder, a test file word before a literal extension, a literal file, or a fully literal folder chain with a literal extension; a pack policy cannot declare fixtures";
 // v1.x MAP (wave 2 wiring): `path` and `readers` are MAP's own rows; `environment` stays refused.
 const NO_ENVIRONMENT =
   "no sandbox adapter boots an app's devcontainer yet: environment stays refused until one does (MAP)";

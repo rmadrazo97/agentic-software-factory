@@ -461,8 +461,8 @@ lists it. It goes live only through two pull requests that you merge.
    its paths under `onboarding.secretScan.<repo URL>` in the local policy before onboarding
    (`docs/getting-started/02-onboard-existing-repo.md`); hits there are counted, not blocking, but
    a private key, a live payment key, a `.env*` file or a `secrets/` folder still blocks, and a glob
-   must name test data (a marker such as `test` or `fixtures`, a literal file, or two literal folders
-   and an extension). The run is `done` when both
+   must name test data (a test folder such as `fixtures/`, a test file word such as `*.test.ts`, a
+   literal file, or a fully literal folder chain with an extension). The run is `done` when both
    are merged and `cancelled` if you close one.
 6. **Live** means the control repo's default branch lists the app with `request` and `AGENTS.md` is
    on the app's default branch (start check `agents-md`). Until then only `factory start` (your own

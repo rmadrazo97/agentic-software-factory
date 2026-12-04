@@ -69,6 +69,16 @@ describe('issue 24: secret-scan fixtures through the loader', () => {
     ['*7*'],
     ['test/.ENV'],
     ['test/Secrets/**'],
+    // Re-review: a fully literal folder chain, and markers only as whole words.
+    ['core/packages/**/*.ts'],
+    ['core/**/src/**/*.ts'],
+    ['core/packages/**/*e*.ts'],
+    ['spec'],
+    ['**/spec/**'],
+    ['*example*'],
+    ['*fake*'],
+    ['test*'],
+    ['**/test*/**'],
   ])('refuses the glob %j at validation', (glob) => {
     const r = validateFactory(v01Files(withFixtures({ [URL]: { fixtures: ['test/**', glob], reason: 'x' } })), target);
     expect(r.config).toBeNull();
