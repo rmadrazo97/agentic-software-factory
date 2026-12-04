@@ -533,6 +533,8 @@ export class Executor implements StepExecutor {
       if (!gate.ok) throw refusedAs(gate.check, ruleCodes(gate.rules));
       // 3.5, inv-69: with the harness in the microVM, a step with a run token reaches the MCP door
       // through the proxy: its port and path only. No token (triage): no service path at all.
+      // Draft decision 85: in local mode the rule is the plan's record; the harness in the Lima VM
+      // reaches the door through the runner's ssh forward (the open-local proxy starts nothing).
       let mcp: KeyEgressPlanRequest['mcp'] = null;
       if (token && hostName === 'sandbox') {
         mcp = mcpDoorOf(ctx.mcpUrl());
@@ -656,8 +658,11 @@ export class Executor implements StepExecutor {
       stop();
       // 3.5, inv-66: in the microVM, the harness binary is hashed right after `create`, before
       // anything of the worktree arrives or the binary runs, and must be the deployment's digest.
+      // Draft decision 85: local mode's seat route also runs on a `sandbox` host (the Lima VM step
+      // folder, where the runner pins the binary); the digest is a key route's check (inv-66), and
+      // the version check below (invariant 4) holds on every host.
       const host = this.hostFor(fixedHost, handle);
-      if (host.name === 'sandbox') await this.checkDigest(host, sbRunId, step.id, config);
+      if (host.name === 'sandbox' && keyRoute) await this.checkDigest(host, sbRunId, step.id, config);
       stop();
       // For the reaper (runtime 7): the step owns this sandbox and this proxy.
       await ctx.store.setStepSandbox(step.id, {

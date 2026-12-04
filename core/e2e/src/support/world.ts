@@ -364,7 +364,7 @@ export class World {
   readonly harness: FakeHarness;
   /** v0.6: one reference proxy for every start (a restarted service finds the orphans it left, bh). */
   proxy!: NodeProxy;
-  /** v0.6: the `seat-box` host of the last start (v0.7: the `sandbox` host on a key route). */
+  /** v0.6: the `seat-box` host of the last start (v0.7: the `sandbox` host on a key route and in local mode). */
   seatHost!: HarnessHost;
   /** v0.7: the route this world's model map selects. */
   readonly route: E2eRoute;
@@ -599,12 +599,13 @@ export class World {
     };
     let adapters: ServiceAdapters;
     if (this.opts.local) {
-      // Decision 80: the shipped local parts (open-local proxy, the in-VM seat host, the four tools).
+      // Decision 80: the shipped local parts (open-local proxy, the in-VM `sandbox` host, draft
+      // decision 85) and the shipped route map (local mode's seat route).
       const local = localModeParts({ vm: this.sandbox });
-      const host = local.harnessHosts['seat-box'];
-      if (!host) throw new Error('local mode wired no seat-box host');
+      const host = local.harnessHosts.sandbox;
+      if (!host) throw new Error('local mode wired no sandbox host');
       this.seatHost = host;
-      adapters = { ...common, ...local, routes: { seat: fakeSeatRoute } };
+      adapters = { ...common, ...local, routes: modelRoutesFor(config.deploy).routes };
     } else if (this.keyRoute) {
       // v0.7: the shipped route map and budget over this deployment; the harness in the raw microVM
       // (no seat box, inv-64), the step's `sandbox` host colocated there.

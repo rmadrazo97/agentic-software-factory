@@ -18,6 +18,7 @@ import {
   localModeView,
   type Repo,
   type Store,
+  stepOutputJsonSchema,
 } from '@asf/api';
 import { FakeForge, FakeHarness, FakeSandbox } from '@asf/seams/fakes';
 import { migrate, openStore } from '@asf/store';
@@ -32,7 +33,15 @@ import {
   localModeViewOf,
 } from './local-mode.js';
 import { ServiceStartError, startService } from './main.js';
-import { createAdapters, DeployWiringError, localModeParts, NO_DEPLOY_MESSAGE, SEAT_ROUTE } from './wiring.js';
+import {
+  createAdapters,
+  DeployWiringError,
+  LOCAL_SEAT_ROUTE,
+  localModeParts,
+  modelRoutesFor,
+  NO_DEPLOY_MESSAGE,
+  SEAT_ROUTE,
+} from './wiring.js';
 
 const OWNER = { login: 'owner', id: 1001 };
 const R = LOCAL_MODE_RULES;
@@ -204,7 +213,7 @@ describe('decision 80: the applied config in local mode', () => {
 describe('decision 80: the egress plan in local mode', () => {
   const req = {
     runId: 'r1',
-    route: { env: {}, passThroughHosts: ['api.anthropic.com'], harnessHost: 'seat-box' as const },
+    route: { env: {}, passThroughHosts: ['api.anthropic.com'], harnessHost: 'sandbox' as const },
     appCredentials: [] as string[],
     mcp: null,
   };
@@ -217,14 +226,24 @@ describe('decision 80: the egress plan in local mode', () => {
     });
   });
 
-  it('refuses a model rule, another harness host, the MCP rule and any app credential', () => {
+  it('draft decision 85: keeps the MCP door rule a run-token step asks for (reached through the ssh forward)', () => {
+    expect(localEgressPlan({ ...req, mcp: { port: 7462, path: '/mcp' } })).toEqual({
+      runId: 'r1',
+      sandbox: { mirrors: [], tunnels: [], open: true, inject: [] },
+      seat: null,
+      mcp: { port: 7462, path: '/mcp' },
+    });
+  });
+
+  it('refuses a model rule, another harness host, a malformed MCP rule and any app credential', () => {
     const codes = (p: ReturnType<typeof localEgressPlan>) => (Array.isArray(p) ? p.map((r) => r.rule) : []);
     const model = { host: 'api.anthropic.com', paths: ['/v1/messages'], secretRef: 'k' };
     expect(codes(localEgressPlan({ ...req, route: { ...req.route, model } as never }))).toEqual([R.modelRule]);
-    expect(codes(localEgressPlan({ ...req, route: { ...req.route, harnessHost: 'sandbox' } }))).toEqual([
+    expect(codes(localEgressPlan({ ...req, route: { ...req.route, harnessHost: 'seat-box' } }))).toEqual([
       R.harnessHost,
     ]);
-    expect(codes(localEgressPlan({ ...req, mcp: { port: 1, path: '/mcp' } }))).toEqual([R.mcpRule]);
+    expect(codes(localEgressPlan({ ...req, mcp: { port: 0, path: '/mcp' } }))).toEqual([R.mcpRule]);
+    expect(codes(localEgressPlan({ ...req, mcp: { port: 1, path: '/other' } }))).toEqual([R.mcpRule]);
     expect(codes(localEgressPlan({ ...req, appCredentials: ['stripe'] }))).toEqual([R.appCredential]);
     expect(codes(localEgressPlan({ ...req, appCredentials: null }))).toEqual([R.appCredentialsUnknown]);
   });
@@ -251,16 +270,24 @@ describe('decision 80: wiring', () => {
     );
   const adapters = (c: ServiceConfig) => createAdapters(c, { mirrorRoot: join(dir, 'mirrors') });
 
-  it('local mode wires the Lima VM (poc-vm, open egress), the open-local proxy, the in-VM seat host and route seat', async () => {
+  it('local mode wires the Lima VM (poc-vm, open egress), the open-local proxy, the in-VM sandbox host and route seat', async () => {
     const a = await adapters(withKey(LOCAL));
     expect(a.sandbox.adapter).toBe('poc-vm');
     expect(a.sandbox.delivers()).toEqual({ isolation: 'poc-vm', egress: 'open' });
     expect(a.proxy?.adapter).toBe(LOCAL_OPEN_PROXY_ADAPTER);
-    expect(a.harnessHosts?.['seat-box']).toMatchObject({ name: 'seat-box', holdsLogin: true });
-    expect(a.harnessHosts?.sandbox).toBeUndefined();
-    expect(typeof a.seatTools?.startStep).toBe('function');
-    expect(a.routes).toEqual({ seat: SEAT_ROUTE });
+    // Draft decision 85: the harness on the `sandbox` host in the VM; no seat-box host, no seat tools.
+    expect(a.harnessHosts?.sandbox).toMatchObject({ name: 'sandbox', holdsLogin: true });
+    expect(a.harnessHosts?.['seat-box']).toBeUndefined();
+    expect(a.seatTools).toBeUndefined();
+    expect(a.routes).toEqual({ seat: LOCAL_SEAT_ROUTE });
+    expect((await a.routes.seat?.prepare({ runId: 'r1', modelId: 'm' }))?.harnessHost).toBe('sandbox');
     expect(a.tracker).toBeDefined();
+  });
+
+  it('draft decision 85: a cloud seat deployment keeps the seat-box route', () => {
+    expect(modelRoutesFor({ sandbox: null, proxy: null } as never).routes).toEqual({ seat: SEAT_ROUTE });
+    expect(modelRoutesFor({ mode: 'cloud', sandbox: null, proxy: null } as never).routes).toEqual({ seat: SEAT_ROUTE });
+    expect(modelRoutesFor(undefined).routes).toEqual({ seat: SEAT_ROUTE });
   });
 
   it('local mode with a key route, client work or cloud parts never wires anything', async () => {
@@ -293,26 +320,67 @@ describe('decision 80: wiring', () => {
       const p = localModeParts({ vm });
       const plan = localEgressPlan({
         runId: 'r1',
-        route: { env: {}, passThroughHosts: [], harnessHost: 'seat-box' },
+        route: await LOCAL_SEAT_ROUTE.prepare({ runId: 'r1', modelId: 'm' }),
         appCredentials: [],
+        mcp: { port: 7462, path: '/mcp' },
       });
       if (Array.isArray(plan)) throw new Error('refused');
       const h = await p.proxy.start(plan, {});
       const sb = await p.sandbox.create('r1', 's1', { proxy: h.sandbox });
-      const step = p.seatTools.startStep({
-        runToken: `asf_rt_${'a'.repeat(43)}`,
-        handle: sb,
-        kind: 'build',
-        env: { PATH: '/usr/bin:/bin' },
-      });
-      step.end();
-      await p.harnessHosts['seat-box']?.kill('r1', 's1');
+      const host = p.harnessHosts.sandbox;
+      if (!host) throw new Error('no sandbox host');
+      const res = await host.exec(
+        'r1',
+        's1',
+        {
+          argv: ['/bin/sh', '-c', 'cat ../harness/kit.md'],
+          env: { PATH: '/usr/bin:/bin' },
+          stdin: '',
+          files: [{ pathRel: 'kit.md', content: 'kit', mode: 0o644 }],
+        },
+        10_000,
+      );
+      expect(res).toMatchObject({ exitCode: 0, stdout: 'kit' });
+      expect(sb.stepId).toBe('s1');
+      await host.kill('r1', 's1');
       expect(await vm.list('r1')).toEqual([]);
       await p.proxy.stop(h);
       expect(await p.proxy.list()).toEqual([]);
     } finally {
       await vm.cleanup();
     }
+  });
+
+  it('draft decision 85: a local build launch gets the built-in tools and the MCP config (the shipped harness)', async () => {
+    const a = await adapters(withKey(LOCAL));
+    const prep = await a.routes.seat?.prepare({ runId: 'r1', modelId: 'claude-sonnet-4-5' });
+    const host = prep ? a.harnessHosts?.[prep.harnessHost] : undefined;
+    expect(host?.name).toBe('sandbox');
+    const token = `asfr_${'a'.repeat(43)}`;
+    const launch = a.harness.launch({
+      kind: 'build',
+      modelId: 'claude-sonnet-4-5',
+      maxTurns: 40,
+      mcp: { url: 'http://127.0.0.1:7462/mcp', token },
+      outputSchema: stepOutputJsonSchema('build'),
+      kitText: 'kit',
+      stdinText: 'go',
+      harnessHost: host?.name ?? 'seat-box',
+    });
+    const at = (flag: string) => launch.argv[launch.argv.indexOf(flag) + 1];
+    expect(at('--tools')).toBe('Read,Grep,Glob,Edit,Write,Bash');
+    expect(at('--allowedTools')).toBe('Read,Grep,Glob,Edit,Write,Bash,mcp__factory__get_step_input');
+    expect(at('--mcp-config')).toMatch(/mcp/);
+    const mcp = launch.files.find((f) => launch.argv.some((x) => x.endsWith(f.pathRel) && x.includes('mcp')));
+    expect(mcp?.mode).toBe(0o600);
+    expect(JSON.parse(mcp?.content ?? '{}')).toEqual({
+      mcpServers: {
+        factory: { type: 'http', url: 'http://127.0.0.1:7462/mcp', headers: { Authorization: `Bearer ${token}` } },
+      },
+    });
+    // The token sits in the MCP config file only, never in argv or env.
+    expect(launch.argv.join(' ')).not.toContain(token);
+    expect(JSON.stringify(launch.env)).not.toContain(token);
   });
 });
 
@@ -386,7 +454,7 @@ describe.skipIf(!baseUrl)('decision 80: startService in local mode (fakes, real 
   const start = (c: ServiceConfig) =>
     startService(
       c,
-      { forge, harness, routes: { seat: SEAT_ROUTE }, apiToken: TOKEN, hostEnv: {}, ...localModeParts({ vm }) },
+      { forge, harness, routes: { seat: LOCAL_SEAT_ROUTE }, apiToken: TOKEN, hostEnv: {}, ...localModeParts({ vm }) },
       { loop: { auto: false }, store, log },
     );
 
@@ -406,7 +474,7 @@ describe.skipIf(!baseUrl)('decision 80: startService in local mode (fakes, real 
     });
     const h = await svc.ctx.health.report();
     expect(h.localMode).toEqual(localModeView());
-    // The VM probe ran through the open-local proxy and the in-VM seat host.
+    // The VM probe ran through the open-local proxy and the in-VM harness bridge.
     expect(h.vm.status).toBe('ok');
     expect(h.harnessPin).toMatchObject({ status: 'ok', found: '2.1.7' });
     const hz = await fetch(`${svc.apiUrl}/healthz`, { headers: { authorization: `Bearer ${TOKEN}` } });
@@ -420,7 +488,7 @@ describe.skipIf(!baseUrl)('decision 80: startService in local mode (fakes, real 
       svc.ctx.egress.plan({
         runId: 'r1',
         lane: { ...(svc.ctx.factory.current()?.lane ?? ({} as never)), sandbox: { ...DEFAULT_EFFECTIVE_SANDBOX } },
-        route: await SEAT_ROUTE.prepare({ runId: 'r1' }),
+        route: await LOCAL_SEAT_ROUTE.prepare({ runId: 'r1' }),
         repos: [{ repo: REPO, private: true }] as never,
         appCredentials: [],
         deploy: svc.ctx.config.deploy as never,

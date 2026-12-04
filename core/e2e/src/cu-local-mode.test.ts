@@ -1,12 +1,14 @@
 // Scenario (cu), decision 80: `deploy.mode: local` on the seat route, the owner's Mac. The shipped
-// local parts (`localModeParts`: the open-local proxy, the in-VM `seat-box` host, the four tools)
-// over the scripted VM, which delivers what the Lima VM does (`poc-vm`, open egress, decision 66).
+// local parts (`localModeParts`: the open-local proxy, the in-VM `sandbox` host of draft decision 85)
+// and the shipped route map over the scripted VM, which delivers what the Lima VM does (`poc-vm`,
+// open egress, decision 66).
 // (cu) start: the log line names what is off; `GET /healthz`, `status` (the real CLI bin) and the
 //      digest show local mode first.
 // (cu) refusals: client work (unstated or true), a key route, the cloud sandbox parts, a tracker
 //      outside the owner's account: the service never starts.
 // (cu) a request to merge on the seat route: the run row records `poc-vm` and `open`; nothing ran
-//      through E2B, Envoy or the seat box. Needs the sandbox gate's local branch
+//      through E2B, Envoy or the seat box; the build had Claude's built-in tools and the MCP config
+//      (draft decision 85). Needs the sandbox gate's local branch
 //      (`core/.build/requests/local-mode.md`): skipped, with the reason, until it is applied.
 import {
   DEFAULT_EFFECTIVE_SANDBOX,
@@ -61,6 +63,7 @@ describe.skipIf(!hasDatabase)('(cu) local mode on the seat route', () => {
     expect(w.svc.ctx.sandbox.delivers()).toEqual({ isolation: 'poc-vm', egress: 'open' });
     expect(w.svc.ctx.proxy.adapter).toBe(LOCAL_OPEN_PROXY_ADAPTER);
     expect(Object.keys(w.svc.ctx.routes)).toEqual(['seat']);
+    expect((await w.svc.ctx.routes.seat?.prepare({ runId: 'r', modelId: 'm' }))?.harnessHost).toBe('sandbox');
 
     const st = await factory(w, ['status']);
     expect(st.code).toBe(0);
@@ -97,12 +100,19 @@ describe.skipIf(!hasDatabase)('(cu) local mode on the seat route', () => {
       w = await World.create('cu_run', LOCAL);
       const { key, runId } = await w.accepted();
       await w.tick();
-      // The build ran in the VM, through the in-VM seat host, behind the open-local proxy.
+      // The build ran in the VM, through the in-VM `sandbox` host, behind the open-local proxy.
       const build = w.sandbox.of('build-or-fix');
       expect(build).toHaveLength(1);
       expect(build[0]?.input).toMatchObject({ kind: 'build', key });
-      // Candidate A's argv still: no built-in tools; and no proxy variable points anywhere.
-      expect(build[0]?.argv[(build[0]?.argv.indexOf('--tools') ?? 0) + 1]).toBe('');
+      // Draft decision 85: Claude's built-in tools (v0.5's table), the task over MCP; never the four
+      // seat tools, which the VM runner refuses.
+      const argv = build[0]?.argv ?? [];
+      expect(argv[argv.indexOf('--tools') + 1]).toBe('Read,Grep,Glob,Edit,Write,Bash');
+      expect(argv[argv.indexOf('--allowedTools') + 1]).toBe(
+        'Read,Grep,Glob,Edit,Write,Bash,mcp__factory__get_step_input',
+      );
+      expect(argv).toContain('--mcp-config');
+      expect(w.seatHost.name).toBe('sandbox');
       const run = await w.store.getRun(runId);
       expect(run).toMatchObject({ isolationDelivered: 'poc-vm', egressDelivered: 'open', route: 'seat' });
       const pr = await w.pr(key);
