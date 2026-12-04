@@ -6,16 +6,19 @@
 // finding (nothing unscanned is called clean). The fingerprint binds an acknowledgement to
 // exactly this result.
 // Issue 24: with the repo's declared fixtures (`Policy.onboarding.secretScan`), a finding in a
-// fixture path that does not always block is counted in `fixtures` (per rule) instead: it needs no
-// acknowledgement and is not in the fingerprint. Every caller (the estimate, the step's gate, the
+// fixture path that does not always block is counted in `fixtures` (per rule and path) instead: it
+// needs no acknowledgement and is not in the fingerprint. Each blob is read once, but every path
+// that ever held it is kept: its content findings are fixtures only when every one of those paths
+// is a fixture path and none always blocks (content first committed under `test/` and later copied
+// to `.env.production` or `src/config.txt` blocks), and the name rules run on every path. Every caller (the estimate, the step's gate, the
 // control publisher) passes the applied config's list, so a list changed between the estimate and
 // the publish changes the fingerprint and the acknowledgement no longer holds (fail closed).
 import { createHash } from 'node:crypto';
-import { type FixtureHit, fixtureHits, splitFindings } from '@asf/api';
+import { isFixtureHit, type ScanFindingLike } from '@asf/api';
 import { git } from '@asf/seams';
 import { BlobReader, decodePath, MODE_GITLINK } from '../publish/git-objects.js';
 import { HISTORY_ACK_PREFIX, HISTORY_SCAN_LIMITS, type HistoryFinding } from './constants.js';
-import { scanContent } from './secrets.js';
+import { nameFinding, scanBytes } from './secrets.js';
 
 export interface HistoryScanLimits {
   maxBlobs: number;
@@ -27,8 +30,8 @@ export type HistoryScan =
       ok: true;
       /** The findings that need an acknowledgement: outside the declared fixtures, or always blocking. */
       findings: HistoryFinding[];
-      /** Issue 24: findings in declared fixture paths, summed per rule (counts only). */
-      fixtures: FixtureHit[];
+      /** Issue 24: findings in declared fixture paths, by rule and path (counts only), first path of each blob. */
+      fixtures: ScanFindingLike[];
       /** The bounds stopped the scan: blobs were left unread. Acknowledged like a finding. */
       truncated: boolean;
       blobs: number;
@@ -113,43 +116,73 @@ export async function scanHistory(
     return { ok: false };
   }
   const reader = new BlobReader(gitDir);
-  const seen = new Set<string>();
-  const findings: HistoryFinding[] = [];
+  /** Content findings per blob read (each distinct blob once). */
+  const content = new Map<string, { rule: string; count: number }[]>();
+  /** Every place a blob was added, in history order (paths are checked UTF-8 below). */
+  const places: { blob: string; commit: string; path: string }[] = [];
   let bytes = 0;
   let truncated = false;
+  let stopped = false;
   try {
     for (const a of parsed.added) {
       if (a.path === null) return { ok: false };
-      if (seen.has(a.blob)) continue;
-      if (seen.size >= limits.maxBlobs) {
-        truncated = true;
-        break;
+      if (!content.has(a.blob)) {
+        // Past the bounds, blobs are left unread (truncated) but every path is still kept, so a
+        // blob read earlier is classified by all the paths that held it.
+        if (stopped || content.size >= limits.maxBlobs) {
+          truncated = true;
+          places.push({ blob: a.blob, commit: a.commit, path: a.path });
+          continue;
+        }
+        const bytesOf = await reader.read(a.blob);
+        bytes += bytesOf.length;
+        content.set(a.blob, scanBytes(bytesOf));
+        if (bytes >= limits.maxBytes) stopped = true;
       }
-      seen.add(a.blob);
-      const content = await reader.read(a.blob);
-      bytes += content.length;
-      for (const f of scanContent(a.path, content)) {
-        findings.push({ rule: f.rule, commit: a.commit, path: a.path, count: f.count });
-      }
-      if (bytes >= limits.maxBytes) {
-        truncated = parsed.added.some((x) => !seen.has(x.blob));
-        break;
-      }
+      places.push({ blob: a.blob, commit: a.commit, path: a.path });
     }
   } catch {
     return { ok: false };
   } finally {
     reader.close();
   }
-  const split = splitFindings(findings, fixtures);
-  return {
-    ok: true,
-    findings: split.blocking,
-    fixtures: fixtureHits(split.fixtures),
-    truncated,
-    blobs: seen.size,
-    commits: parsed.commits,
-  };
+  return { ok: true, ...classify(content, places, fixtures), truncated, blobs: content.size, commits: parsed.commits };
+}
+
+/**
+ * Issue 24: findings by place, in history order. A blob's content finding is a fixture hit (counted
+ * once, at its first path) only when every path that held the blob is a fixture hit for that rule;
+ * otherwise it is a finding at each place that is not. The name rules run on every place and
+ * always block. Pure.
+ */
+export function classify(
+  content: ReadonlyMap<string, readonly { rule: string; count: number }[]>,
+  places: readonly { blob: string; commit: string; path: string }[],
+  globs: readonly string[],
+): { findings: HistoryFinding[]; fixtures: ScanFindingLike[] } {
+  const pathsOf = new Map<string, string[]>();
+  for (const p of places) pathsOf.set(p.blob, [...(pathsOf.get(p.blob) ?? []), p.path]);
+  const fixtureOnly = (blob: string, rule: string) =>
+    (pathsOf.get(blob) ?? []).every((path) => isFixtureHit(globs, rule, path));
+  const findings: HistoryFinding[] = [];
+  const hits = new Map<string, ScanFindingLike>();
+  const counted = new Set<string>();
+  for (const p of places) {
+    for (const f of content.get(p.blob) ?? []) {
+      if (fixtureOnly(p.blob, f.rule)) {
+        const once = `${p.blob}\u0000${f.rule}`;
+        if (counted.has(once)) continue;
+        counted.add(once);
+        const k = `${f.rule}\u0000${p.path}`;
+        hits.set(k, { rule: f.rule, path: p.path, count: (hits.get(k)?.count ?? 0) + f.count });
+      } else if (!isFixtureHit(globs, f.rule, p.path)) {
+        findings.push({ rule: f.rule, commit: p.commit, path: p.path, count: f.count });
+      }
+    }
+    const named = nameFinding(p.path);
+    if (named) findings.push({ rule: named, commit: p.commit, path: p.path, count: 1 });
+  }
+  return { findings, fixtures: [...hits.values()] };
 }
 
 /** True when the scan needs an acknowledgement before any pull request opens. */

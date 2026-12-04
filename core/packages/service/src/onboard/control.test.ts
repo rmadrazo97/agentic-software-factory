@@ -480,9 +480,17 @@ describe('ControlPublisher', () => {
           { rule: 'cloud-access-key', count: 1 },
           { rule: 'forge-token', count: 2 },
         ],
+        paths: [
+          { rule: 'cloud-access-key', path: 'src/mask.test.ts', count: 1 },
+          { rule: 'forge-token', path: 'src/mask.test.ts', count: 1 },
+          { rule: 'forge-token', path: 'test/auth.json', count: 1 },
+        ],
       });
       const body = forge.prText(control, pr.number).body;
       expect(body).toContain('found nothing outside the fixture paths your policy declares');
+      // Finding 3 of the review: the paths too (not secret), as code, never a value.
+      expect(body).toContain('- Fixture hits by path:\n  - cloud-access-key `src/mask.test.ts` 1\n');
+      expect(body).toContain('  - forge-token `test/auth.json` 1');
       expect(body).toContain('1 cloud-access-key, 2 forge-token');
       expect(log.lines.find((l) => l.event === 'onboard.secret_fixtures')?.fields).toEqual({ runId: RUN_ID, hits: 3 });
       expect(JSON.stringify([body, renders, log.lines])).not.toContain(TOKEN);
@@ -525,7 +533,11 @@ describe('ControlPublisher', () => {
         level: 1,
         report: report({ level: 1 }),
         key: item.key,
-        secretScan: { ...DECLARED, hits: [{ rule: 'forge-token', count: 1 }] },
+        secretScan: {
+          ...DECLARED,
+          hits: [{ rule: 'forge-token', count: 1 }],
+          paths: [{ rule: 'forge-token', path: 'test/auth.json', count: 1 }],
+        },
       });
       expect(r.ok).toBe(true);
       if (!r.ok) return;
@@ -535,6 +547,7 @@ describe('ControlPublisher', () => {
       expect(md).toContain('- Globs: `test/**`, `**/*.test.ts`');
       expect(md).toContain("- Fixture hits in the tree at the run's start commit: 1 forge-token");
       expect(md).toContain('- Secret-scan fixture hits: 1 (see below)');
+      expect(md).toContain('- By path:\n  - forge-token `test/auth.json` 1');
       // A glob the policy would refuse never renders.
       const bad = renderOnboarding({
         factoryYaml: Buffer.from(REAL_FACTORY),

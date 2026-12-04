@@ -22,7 +22,8 @@ import {
   controlBranch,
   type EffectiveConfig,
   type FACTORY_FILES,
-  type FixtureHit,
+  FIXTURE_PATHS_LISTED,
+  fixtureHits,
   type HistoryAggregates,
   LEVEL_TRIGGERS,
   type OnboardGapCode,
@@ -34,6 +35,7 @@ import {
   type Run,
   type RunPatch,
   type RunReason,
+  type ScanFindingLike,
   type SpecApi,
   type StoreQueries,
   TRAILER_REFS,
@@ -52,7 +54,7 @@ import {
   verifySkillPath,
 } from './constants.js';
 import { draftFiles } from './drafts.js';
-import { canonicalRepoUrl } from './estimate.js';
+import { canonicalRepoUrl, safePath } from './estimate.js';
 import { onboardGateGaps } from './gaps.js';
 import { readHistory } from './history.js';
 import { ackState, type HistoryScan, scanHistory } from './history-secrets.js';
@@ -225,7 +227,7 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
         key: item.key,
         serviceGaps,
         ...(reviews === 'optional' ? { reviews } : {}),
-        ...(declared ? { secretScan: { ...declared, hits: treeHits } } : {}),
+        ...(declared ? { secretScan: { ...declared, hits: fixtureHits(treeHits), paths: treeHits } } : {}),
       });
       if (!rendered.ok) {
         deps.log?.warn('onboard.render_problems', { runId, problems: rendered.problems.length });
@@ -495,7 +497,7 @@ async function scanRepo(
   run: Run,
   fixtures: readonly string[],
   refuse: (c: OnboardRefusal, runId: string) => OnboardRefused,
-): Promise<FixtureHit[]> {
+): Promise<ScanFindingLike[]> {
   let scan: CommitScan;
   try {
     const { gitDir } = await deps.forge.mirror(repo);
@@ -566,13 +568,25 @@ function commitMessage(key: string, runId: string, app: string): string {
 }
 
 /** Issue 24: fixture hits per rule as fixed text around rule names and numbers. */
-function hitsText(hits: readonly FixtureHit[]): string {
-  return hits.map((h) => `${h.count} ${h.rule}`).join(', ');
+function hitsText(hits: readonly ScanFindingLike[]): string {
+  return fixtureHits(hits)
+    .map((h) => `${h.count} ${h.rule}`)
+    .join(', ');
 }
 
 function historyFixtures(scan: Pick<V08Facts['scan'], 'fixtures'>): string {
   const hits = scan.fixtures ?? [];
-  return hits.length === 0 ? '' : ` outside the declared fixtures (fixture hits: ${hitsText(hits)})`;
+  return hits.length === 0
+    ? ''
+    : ` outside the declared fixtures (fixture hits: ${hitsText(hits)}, in ${new Set(hits.map((h) => h.path)).size} path(s))`;
+}
+
+/** Issue 24: the tree's fixture hits as `rule path count` lines (paths as code, capped). */
+function fixturePathLines(hits: readonly ScanFindingLike[]): string[] {
+  if (hits.length === 0) return [];
+  const listed = hits.slice(0, FIXTURE_PATHS_LISTED).map((h) => `  - ${h.rule} \`${safePath(h.path)}\` ${h.count}`);
+  const more = hits.length - listed.length;
+  return ['- Fixture hits by path:', ...listed, ...(more > 0 ? [`  - and ${more} more`] : [])];
 }
 
 /** The v0.8 lines of the body: fixed text around codes and numbers. */
@@ -619,7 +633,7 @@ export function prBody(i: {
   /** Decision 75: the repo's review mark the service read; absent or `required`: no line. */
   reviews?: AppReviews;
   /** Issue 24: the tree scan's hits in the declared fixture paths; absent: none declared. */
-  fixtureHits?: readonly FixtureHit[];
+  fixtureHits?: readonly ScanFindingLike[];
 }): string {
   const r = i.report;
   const level: OnboardLevelV08 = i.v08 ? i.v08.assessment.level : r.level;
@@ -641,6 +655,7 @@ export function prBody(i: {
           '- Required reviews: off on this repository, so the Policy marks it `reviews: optional` (decision 75): low-risk auto-merge may merge there with no approval once switched on. Delete that line to keep reviews required.',
         ]
       : []),
+    ...fixturePathLines(i.fixtureHits ?? []),
     `- Files: ${[...i.paths]
       .sort()
       .map((p) => `\`${p}\``)

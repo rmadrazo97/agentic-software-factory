@@ -26,6 +26,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { OnboardGapCode, OnboardingRender, OnboardLevelV08, OnboardReport, SpecProblem } from '@asf/api';
 import {
   APP_REVIEWS,
+  FIXTURE_PATHS_IN_REPORT,
   findHiddenText,
   fixtureGlobProblem,
   LEVEL_TRIGGERS,
@@ -113,15 +114,24 @@ function fixtureLines(f: RenderSecretScan): string[] {
     '',
     "Declared for this repo in the control repo's policy (`onboarding.secretScan`). Findings in these",
     'paths were counted as fixtures and did not block. Private keys, live payment keys, files secret by',
-    'name, `.env*`, `secrets/**`, `*.pem` and `*.key` always block.',
+    'name, `.env*`, a `secrets` folder, `*.pem` and `*.key` always block.',
     '',
     `- Reason: ${codeSpan(f.reason)}`,
     `- Globs: ${f.fixtures.map(codeSpan).join(', ')}`,
     `- Fixture hits in the tree at the run's start commit: ${
       f.hits.length === 0 ? 'none' : f.hits.map((h) => `${h.count} ${h.rule}`).join(', ')
     }`,
+    ...pathLines(f.paths ?? []),
     '',
   ];
+}
+
+/** Issue 24: `rule path count` per fixture-hit path, the path as code, capped. */
+function pathLines(paths: NonNullable<RenderSecretScan['paths']>): string[] {
+  if (paths.length === 0) return [];
+  const listed = paths.slice(0, FIXTURE_PATHS_IN_REPORT).map((p) => `  - ${p.rule} ${codeSpan(p.path)} ${p.count}`);
+  const more = paths.length - listed.length;
+  return ['- By path:', ...listed, ...(more > 0 ? [`  - and ${more} more (the pull request body lists more)`] : [])];
 }
 
 function reportMarkdown(i: {
@@ -327,7 +337,9 @@ export function renderOnboarding(input: OnboardingRender): OnboardingResult {
     (fx.fixtures.length === 0 ||
       fx.fixtures.some((g) => fixtureGlobProblem(g) !== null) ||
       fx.reason.length === 0 ||
-      !fx.hits.every((h) => /^[a-z][a-z0-9-]{0,63}$/.test(h.rule) && Number.isSafeInteger(h.count) && h.count >= 0))
+      ![...fx.hits, ...(fx.paths ?? [])].every(
+        (h) => /^[a-z][a-z0-9-]{0,63}$/.test(h.rule) && Number.isSafeInteger(h.count) && h.count >= 0,
+      ))
   ) {
     return refuse(
       'onboard.input-invalid',

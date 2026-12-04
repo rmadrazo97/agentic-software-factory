@@ -131,7 +131,10 @@ export async function handleOnboard(
     });
   }
   if (history.fixtures.length > 0) {
-    deps.log.info('onboard.history_fixtures', { hits: history.fixtures.reduce((n, h) => n + h.count, 0) });
+    deps.log.info('onboard.history_fixtures', {
+      hits: history.fixtures.reduce((n, h) => n + h.count, 0),
+      paths: history.fixtures.length,
+    });
   }
   const brief = onboardBrief({ app: input.name, repo, counts, limits: onboardLimits(config), history });
   const now = deps.clock.now();

@@ -4,10 +4,12 @@
 // count, never the text) and does not block onboarding; a finding anywhere else still blocks.
 // Fail closed:
 // - some findings always block, fixture or not: private-key headers, live payment keys, files that
-//   are secrets by name, and anything under `ALWAYS_BLOCK_PATHS` (`.env*`, root `secrets/**`,
-//   `*.pem`, `*.key`), checked on the finding's own path at scan time;
-// - a glob is refused at validation when it is too broad (only wildcards) or when any of its
-//   segments could name one of those paths (`fixtureGlobProblem`).
+//   are secrets by name, and anything under `ALWAYS_BLOCK_PATHS` (`.env*`, a `secrets` folder at
+//   any depth, `*.pem`, `*.key`, compared case-insensitively), checked on the finding's own path at
+//   scan time;
+// - a glob is refused at validation unless it is narrow (`fixtureGlobProblem`): it names a test
+//   marker, or a literal file, or two literal folders and a literal extension; and none of its
+//   segments could name an always-blocking path.
 // Globs use `matchGlob`'s semantics (paths.ts, as `dataBoundaries.deny`) over a narrow character
 // set, so each compiles to one anchored extended regular expression (`fixtureGlobEre`) that the
 // pack's `secret-scan` script applies with bash's `=~`: one list, the same answer in the sandbox
@@ -27,11 +29,37 @@ export const ALWAYS_BLOCK_RULES: readonly string[] = [
   'key-store',
 ];
 
-/** Paths where every finding blocks, fixture or not (`matchGlob` semantics). */
-export const ALWAYS_BLOCK_PATHS: readonly string[] = ['.env*', 'secrets/**', '*.pem', '*.key'];
+/**
+ * Paths where every finding blocks, fixture or not (`matchGlob` semantics over the lower-cased
+ * path, so `.ENV` and `Secrets/` count too): any `.env*` name, a `secrets` folder at any depth,
+ * `*.pem` and `*.key`.
+ */
+export const ALWAYS_BLOCK_PATHS: readonly string[] = ['.env*', 'secrets', '*.pem', '*.key'];
 
-/** Names a fixture glob's segments may not match (each stands for one of `ALWAYS_BLOCK_PATHS`). */
+/** Names a fixture glob's segments may not match, case-insensitively (each stands for one of `ALWAYS_BLOCK_PATHS`). */
 const PROTECTED_NAMES: readonly string[] = ['.env', '.env.local', '.env.test', 'secrets', 'x.pem', 'x.key'];
+
+/**
+ * Words that mark test data (case-insensitive, a whole word of a segment split at anything but a
+ * letter or digit): a glob that holds one is narrow enough.
+ */
+export const TEST_MARKERS: readonly string[] = [
+  'test',
+  'tests',
+  'spec',
+  'fixture',
+  'fixtures',
+  'golden',
+  'mock',
+  'mocks',
+  'fake',
+  'fakes',
+  'example',
+  'examples',
+  'sample',
+  'samples',
+  'testdata',
+];
 
 /** One repo's declared fixtures, as the combined policy holds them. */
 export interface SecretScanFixtures {
@@ -59,13 +87,25 @@ function normalise(glob: string): string {
 }
 
 function segmentPattern(seg: string): RegExp {
-  return new RegExp(`^${seg.replace(/[.+]/g, '\\$&').replace(/\*/g, '[^/]*')}$`);
+  return new RegExp(`^${seg.replace(/[.+]/g, '\\$&').replace(/\*/g, '[^/]*')}$`, 'i');
 }
 
+const hasWildcard = (seg: string): boolean => seg.includes('*');
+const hasMarker = (seg: string): boolean =>
+  seg
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .some((w) => TEST_MARKERS.includes(w));
+
 /**
- * Why a fixture glob is refused, or null when it is allowed: outside the character set, absolute
- * or with a `.`, `..` or empty segment, only wildcards (`*`, `**`, `**\/*`), or a segment that could
- * name an always-blocking path (`.env*`, `secrets`, `*.pem`, `*.key`).
+ * Why a fixture glob is refused, or null when it is allowed. Allowed only when all of these hold:
+ * - the characters are `A-Za-z0-9 . _ - @ + / *`; relative; no empty, `.` or `..` segment;
+ * - not only wildcards;
+ * - narrow: a segment (folder or file name) holds a test marker (`TEST_MARKERS`), or the glob is a
+ *   literal file path (no wildcard, the last segment has an extension), or it has at least two
+ *   literal folder segments and a file name with a literal extension (`core/.build/review/*.md`);
+ * - the file name is not a wildcard around one or two literal characters (`*i*`, `*_*`, `*.c`);
+ * - no segment could name `.env*`, `secrets`, `*.pem` or `*.key`, case-insensitively.
  */
 export function fixtureGlobProblem(glob: string): string | null {
   if (glob.length === 0) return 'the glob is empty';
@@ -88,6 +128,18 @@ export function fixtureGlobProblem(glob: string): string | null {
     if (hit !== undefined) {
       return `the segment ${JSON.stringify(s)} could name ${JSON.stringify(hit)}: .env*, secrets, *.pem and *.key are never fixtures`;
     }
+  }
+  const name = segs[segs.length - 1] as string;
+  const literalLength = name.replace(/\*/g, '').length;
+  if (hasWildcard(name) && literalLength >= 1 && literalLength <= 2) {
+    return `the file name ${JSON.stringify(name)} is a wildcard around ${literalLength} character(s); it matches too much`;
+  }
+  const extension = /\.[A-Za-z0-9]+$/.test(name);
+  const literalFile = !segs.some(hasWildcard) && extension;
+  const literalDirs = segs.slice(0, -1).filter((d) => d !== '**' && !hasWildcard(d)).length;
+  const narrowFolder = literalDirs >= 2 && extension;
+  if (!segs.some(hasMarker) && !literalFile && !narrowFolder) {
+    return `the glob is too broad: name a test folder or file (one of ${TEST_MARKERS.join(', ')}), a literal file, or two literal folders and a literal extension`;
   }
   return null;
 }
@@ -122,9 +174,14 @@ export function secretFixturesKitText(globs: readonly string[]): string {
     .join('');
 }
 
-/** True when a finding of `rule` at `path` blocks whatever the fixtures say. */
+/** True when a finding of `rule` at `path` blocks whatever the fixtures say (paths case-insensitively). */
 export function alwaysBlocks(rule: string, path: string): boolean {
-  return ALWAYS_BLOCK_RULES.includes(rule) || matchAny(ALWAYS_BLOCK_PATHS, path);
+  return ALWAYS_BLOCK_RULES.includes(rule) || matchAny(ALWAYS_BLOCK_PATHS, path.toLowerCase());
+}
+
+/** True when a finding of `rule` at `path` is a fixture hit: in a declared path and not always blocking. */
+export function isFixtureHit(globs: readonly string[], rule: string, path: string): boolean {
+  return globs.length > 0 && !alwaysBlocks(rule, path) && inFixtures(globs, path);
 }
 
 /** True when `path` is in a declared fixture path (`matchGlob` semantics). */
@@ -143,10 +200,29 @@ export function splitFindings<T extends ScanFindingLike>(
   const blocking: T[] = [];
   const fixtures: T[] = [];
   for (const f of findings) {
-    if (globs.length > 0 && !alwaysBlocks(f.rule, f.path) && inFixtures(globs, f.path)) fixtures.push(f);
+    if (isFixtureHit(globs, f.rule, f.path)) fixtures.push(f);
     else blocking.push(f);
   }
   return { blocking, fixtures };
+}
+
+/**
+ * At most this many fixture-hit paths are listed in the control pull request's body, and
+ * `FIXTURE_PATHS_IN_REPORT` in the onboarding report (it shares onboarding's 400-line budget); the
+ * rest are counted.
+ */
+export const FIXTURE_PATHS_LISTED = 200;
+export const FIXTURE_PATHS_IN_REPORT = 50;
+
+/** Fixture hits summed per rule and path, in first-appearance order (paths are not secret; values never appear). */
+export function fixturePathHits(fixtures: readonly ScanFindingLike[]): ScanFindingLike[] {
+  const out = new Map<string, ScanFindingLike>();
+  for (const f of fixtures) {
+    const k = `${f.rule}\u0000${f.path}`;
+    const prev = out.get(k);
+    out.set(k, { rule: f.rule, path: f.path, count: (prev?.count ?? 0) + f.count });
+  }
+  return [...out.values()];
 }
 
 /** Fixture hits summed per rule, in first-appearance order. Counts only. */

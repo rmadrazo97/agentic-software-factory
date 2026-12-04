@@ -30,8 +30,8 @@
 // the base sets one, and then only narrows it (a pack can put reviews back, never take them off).
 // Issue 24: `onboarding.secretScan` (secret-scan fixtures per repo) is a grant a pack never makes:
 // under the floor a pack's entries are dropped whole. Two local policies naming the same repo are
-// refused by the guardrails layer; the table still intersects their globs and keeps the first
-// reason, so the result never widens either.
+// refused by the guardrails layer (`secretFixtureRepoProblems`, case-insensitive URLs); the table
+// still intersects their globs and keeps the first reason, so the result never widens either.
 
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
 import {

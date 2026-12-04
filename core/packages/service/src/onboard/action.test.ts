@@ -244,7 +244,9 @@ describe('onboard action', () => {
     await onboard();
     const c = created[0] as Created;
     expect(c.brief.intent).toContain('found none outside the declared fixtures');
-    expect(c.brief.intent).toContain('it counted 1 cloud-access-key; those need no acknowledgement');
+    expect(c.brief.intent).toContain(
+      'it counted 1 cloud-access-key (cloud-access-key test/keys.test.js 1); those need no acknowledgement',
+    );
     expect(c.brief.acceptance.at(-1)).toBe(`${HISTORY_ACK_PREFIX} no findings in 2 commits.`);
     expect(JSON.stringify(c.brief)).not.toContain(key);
     expect(BriefBodySchema.parse(c.brief)).toEqual(c.brief);

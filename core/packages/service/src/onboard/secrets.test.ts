@@ -98,8 +98,8 @@ describe('the service secret scan', () => {
         { rule: 'env-file', path: 'test/fixtures/.env.local', count: 1 },
       ]);
       expect(r.fixtures).toEqual([
-        { rule: 'forge-token', count: 2 },
-        { rule: 'cloud-access-key', count: 1 },
+        { rule: 'forge-token', path: 'src/mask.test.ts', count: 2 },
+        { rule: 'cloud-access-key', path: 'test/fixtures/keys.json', count: 1 },
       ]);
       // No list: every finding blocks, as before.
       const all = await scanCommit(gitDir, sha);

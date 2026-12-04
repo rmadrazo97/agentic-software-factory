@@ -31,10 +31,48 @@ const FACTORY_GLOBS = [
 
 describe('fixtureGlobProblem', () => {
   it("allows the issue's globs and this repo's own list", () => {
-    for (const g of [...FACTORY_GLOBS, '**/golden/**', 'test/fixtures/**', 'src/**/__fixtures__/*.json', './a/b/']) {
+    for (const g of [
+      ...FACTORY_GLOBS,
+      '**/golden/**',
+      'test/fixtures/**',
+      'src/**/__fixtures__/*.json',
+      './Tests/',
+      'pkg/testdata/**',
+      '**/*.spec.ts',
+      'sdk/mocks/*.json',
+      'docs/examples/config.yaml',
+      'src/payments/stripe_fake.go',
+      'src/a/b.ts',
+    ]) {
       expect(fixtureGlobProblem(g), g).toBeNull();
     }
   });
+
+  // Security review of #24 (finding 2): broad globs are refused. A glob must name a test marker,
+  // a literal file, or two literal folders and a literal extension.
+  it.each([
+    ['**/*.ts'],
+    ['*.ts'],
+    ['src'],
+    ['src/**'],
+    ['config/**'],
+    ['*.json'],
+    ['src/*.ts'],
+    ['src/**/*.ts'],
+    ['a/b/cfg*'],
+    ['a/q*/*.ts'],
+    ['latest/**'],
+    ['contest.ts/**'],
+  ])('refuses the broad glob %j', (glob) => {
+    expect(fixtureGlobProblem(glob)).toMatch(/too broad/);
+  });
+
+  it.each([['*i*'], ['*_*'], ['*-*'], ['*1*'], ['test/*.c'], ['fixtures/*ab']])(
+    'refuses a file name that is a wildcard around one or two characters: %j',
+    (glob) => {
+      expect(fixtureGlobProblem(glob)).toMatch(/wildcard around/);
+    },
+  );
 
   it.each([
     ['', /empty/],
@@ -58,7 +96,11 @@ describe('fixtureGlobProblem', () => {
     ['certs/*.key', /could name/],
     ['fixtures/*', /could name/],
     ['fixtures/.*', /could name/],
-    ['x.*', /could name/],
+    ['test/x.*', /could name/],
+    ['test/.ENV', /could name/],
+    ['test/Secrets/**', /could name/],
+    ['**/test/*.PEM', /could name/],
+    ['test/certs/*.Key', /could name/],
     ['a b/**', /only letters/],
     ['a?/**', /only letters/],
     ['[ab]/**', /only letters/],
@@ -125,7 +167,7 @@ describe('fixtureGlobEre', () => {
   it('compiles the always-blocking paths as the script holds them', () => {
     expect(ALWAYS_BLOCK_PATHS.map(fixtureGlobEre)).toEqual([
       '(^|/)\\.env[^/]*/',
-      '^secrets/([^/]+/)*',
+      '(^|/)secrets/',
       '(^|/)[^/]*\\.pem/',
       '(^|/)[^/]*\\.key/',
     ]);
@@ -160,19 +202,43 @@ describe('splitFindings', () => {
     }
   });
 
-  it('anything under .env*, root secrets/, *.pem or *.key blocks inside fixtures', () => {
+  it('anything under .env*, a secrets folder at any depth, *.pem or *.key blocks inside fixtures, in any case', () => {
     for (const path of [
       'test/fixtures/.env.test',
       'test/fixtures/.env/a.json',
       'test/fixtures/a.test.pem',
       'test/fixtures/k.key',
       'test/fixtures/x.key/a.json',
+      'test/fixtures/.ENV.test',
+      'test/fixtures/K.PEM',
+      'test/fixtures/x.Key',
+      'test/fixtures/secrets/a.json',
+      'test/fixtures/Secrets/a.json',
     ]) {
       expect(alwaysBlocks('forge-token', path), path).toBe(true);
       expect(splitFindings([f('forge-token', path)], ['test/fixtures/**']).blocking, path).toHaveLength(1);
     }
     expect(alwaysBlocks('forge-token', 'secrets/a.test.ts')).toBe(true);
     expect(splitFindings([f('forge-token', 'secrets/a.test.ts')], ['**/*.test.ts']).blocking).toHaveLength(1);
+  });
+
+  it('the always-blocking expressions answer as alwaysBlocks on the lower-cased path, in bash =~', () => {
+    const paths = ['a/.ENV.local', 'x/Secrets/y.ts', 'secrets', 'secretsx/a', 'K.PEM', 'a.keys', 'test/a.test.ts'];
+    const cases = paths.flatMap((p) =>
+      ALWAYS_BLOCK_PATHS.map((g) => [
+        fixtureGlobEre(g),
+        `${p.toLowerCase()}/`,
+        matchGlob(g, p.toLowerCase()) ? '1' : '0',
+      ]),
+    );
+    const script =
+      'export LC_ALL=C; while IFS=$\'\\t\' read -r re p want; do if [[ $p =~ $re ]]; then got=1; else got=0; fi; [[ $got == "$want" ]] || echo "$re $p"; done';
+    const r = spawnSync('bash', ['-c', script], {
+      input: `${cases.map((c) => c.join('\t')).join('\n')}\n`,
+      encoding: 'utf8',
+    });
+    expect(r.stdout).toBe('');
+    expect(paths.map((p) => alwaysBlocks('forge-token', p))).toEqual([true, true, true, false, true, false, false]);
   });
 
   it('a refused glob matches nothing, and no list blocks everything', () => {

@@ -429,6 +429,24 @@ describe('onboard scripts read the repo as data', () => {
       expect(JSON.stringify(report)).not.toContain(TOKEN);
     });
 
+    it('a secrets folder at any depth, and .env*, *.pem, *.key in any case, block inside fixtures', () => {
+      const repo = fixtureRepo({
+        'test/fixtures/Secrets/a.json': `"${TOKEN}"\n`,
+        'test/fixtures/K.PEM': `"${TOKEN}"\n`,
+        'test/fixtures/x.Key': `"${TOKEN}"\n`,
+        'test/fixtures/.ENV.json': `"${TOKEN}"\n`,
+        'test/fixtures/ok.json': `"${TOKEN}"\n`,
+      });
+      const out = ok(scan(scriptsWith(secretFixturesKitText(['test/fixtures/**'])), repo, temp('asf-onboard-state-')));
+      expect(lines(out, 'finding').map((l) => l[2])).toEqual([
+        'test/fixtures/.ENV.json',
+        'test/fixtures/K.PEM',
+        'test/fixtures/Secrets/a.json',
+        'test/fixtures/x.Key',
+      ]);
+      expect(lines(out, 'fixture')).toEqual([['fixture', 'forge-token', 'test/fixtures/ok.json', '1']]);
+    });
+
     it('without the file the output is as before: no fixture lines, no fixtures total', () => {
       const repo = fixtureRepo(REPO);
       const out = ok(scan(scriptsWith(null), repo, temp('asf-onboard-state-')));

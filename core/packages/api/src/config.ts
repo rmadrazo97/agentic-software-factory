@@ -7,7 +7,7 @@ import type { Repo } from './ids.js';
 import { AppNameSchema, RepoSchema, ShaSchema } from './ids.js';
 import type { FactoryLock, LockedPack, PackTreeEntry } from './pack.js';
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec } from './policy.js';
-import type { FixtureHit, SecretScanFixtures } from './secret-fixtures.js';
+import type { FixtureHit, ScanFindingLike, SecretScanFixtures } from './secret-fixtures.js';
 import type { AppReviews, AutoMergeMode, ModelPlan, ModelProvider, Tier } from './states.js';
 import {
   BUDGET_NOTICE_KINDS,
@@ -584,10 +584,11 @@ export interface OnboardingRender {
   reviews?: AppReviews;
   /**
    * Issue 24: the owner's declared secret-scan fixtures for this repo (`Policy.onboarding.secretScan`)
-   * and the hits the service's own tree scan counted in them, per rule (counts only). The report
-   * shows the globs and the reason as code, and the counts. Absent: none declared.
+   * and the hits the service's own tree scan counted in them, per rule (`hits`) and per rule and
+   * path (`paths`; counts only, never a value). The report shows the globs, the reason and the
+   * paths as code, and the counts. Absent: none declared.
    */
-  secretScan?: SecretScanFixtures & { hits: FixtureHit[] };
+  secretScan?: SecretScanFixtures & { hits: FixtureHit[]; paths?: ScanFindingLike[] };
 }
 
 /** One validation problem, printed as `file:line rule-id message fix`. */

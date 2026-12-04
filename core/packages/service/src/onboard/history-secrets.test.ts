@@ -61,7 +61,8 @@ describe('scanHistory', () => {
   it('stops at its bounds as `truncated`, which needs an acknowledgement too', async () => {
     const { head, gitDir } = await leakedAndRemoved();
     const scan = await scanHistory(gitDir, head, { maxBlobs: 1, maxBytes: 1 << 30 });
-    expect(scan).toMatchObject({ ok: true, truncated: true, findings: [] });
+    // Unread blobs yield no content finding, but the name rules still run on every path.
+    expect(scan).toMatchObject({ ok: true, truncated: true, findings: [{ rule: 'env-file', path: '.env' }] });
     if (scan.ok) expect(needsAck(scan)).toBe(true);
   });
 
@@ -88,8 +89,8 @@ describe('scanHistory', () => {
     expect(needsAck(all)).toBe(true);
     expect(fx.findings).toEqual([]);
     expect(fx.fixtures).toEqual([
-      { rule: 'cloud-access-key', count: 1 },
-      { rule: 'forge-token', count: 1 },
+      { rule: 'cloud-access-key', path: 'test/auth.test.ts', count: 1 },
+      { rule: 'forge-token', path: 'test/auth.test.ts', count: 1 },
     ]);
     expect(needsAck(fx)).toBe(false);
     expect(ackState(fx, null)).toBe('clean');
@@ -121,6 +122,61 @@ describe('scanHistory', () => {
     expect(scan.fixtures).toEqual([]);
     expect(needsAck(scan)).toBe(true);
   });
+
+  // Security review of #24 (finding 1): a blob is read once, but every path that held it counts.
+  // Content first committed in a fixture path and later copied out of it (then deleted) blocks.
+  const COPIES = ['.env.production', 'secrets/x', 'server.pem', 'src/config.txt'];
+  const copiedOut = (head: string, copies: string[]) =>
+    expect.arrayContaining([
+      { rule: 'env-file', commit: head, path: '.env.production', count: 1 },
+      ...copies.map((path) => ({ rule: 'forge-token', commit: head, path, count: 1 })),
+    ]);
+
+  it('fixture content copied out of the fixture path in a later commit, then deleted, blocks', async () => {
+    await forge.addRepo(shop, { 'README.md': '# shop\n' });
+    const body = `t = "${TOKEN}"\n`;
+    await commitAs(forge, shop, [{ author: ALICE, files: { 'test/fixtures/a.json': body }, message: 'fixture' }]);
+    const copy = await commitAs(forge, shop, [
+      { author: ALICE, files: Object.fromEntries(COPIES.map((p) => [p, body])), message: 'copy' },
+    ]);
+    const head = await commitAs(forge, shop, [{ author: BOB, deletes: COPIES, message: 'rm' }]);
+    const scan = await scanHistory((await forge.mirror(shop)).gitDir, head, HISTORY_SCAN_LIMITS, ['test/fixtures/**']);
+    if (!scan.ok) throw new Error('scan failed');
+    expect(scan.findings).toEqual(copiedOut(copy, COPIES));
+    expect(scan.findings).toHaveLength(COPIES.length + 1);
+    expect(scan.fixtures).toEqual([]);
+    expect(needsAck(scan)).toBe(true);
+  });
+
+  it('the same, with the fixture and the copies added in one commit (either path order)', async () => {
+    await forge.addRepo(shop, { 'README.md': '# shop\n' });
+    // Paths come in byte order within a commit: `-fixtures/` before the copies, `test/` after them.
+    for (const fixture of ['-fixtures/a.json', 'test/fixtures/a.json']) {
+      const body = `t = "${TOKEN}"\n# ${fixture}\n`;
+      const added = await commitAs(forge, shop, [
+        { author: ALICE, files: Object.fromEntries([fixture, ...COPIES].map((p) => [p, body])), message: 'all' },
+      ]);
+      const head = await commitAs(forge, shop, [{ author: BOB, deletes: [fixture, ...COPIES], message: 'rm' }]);
+      const globs = [fixture];
+      const scan = await scanHistory((await forge.mirror(shop)).gitDir, head, HISTORY_SCAN_LIMITS, globs);
+      if (!scan.ok) throw new Error('scan failed');
+      expect(scan.findings, fixture).toEqual(copiedOut(added, COPIES));
+      expect(scan.findings.some((f) => f.path === fixture)).toBe(false);
+      expect(scan.fixtures).toEqual([]);
+    }
+  });
+
+  it('content held only in fixture paths, even at two of them, is one fixture hit', async () => {
+    await forge.addRepo(shop, { 'README.md': '# shop\n' });
+    const body = `t = "${TOKEN}"\n`;
+    const head = await commitAs(forge, shop, [
+      { author: ALICE, files: { 'test/fixtures/a.json': body, 'test/fixtures/b.json': body }, message: 'f' },
+    ]);
+    const scan = await scanHistory((await forge.mirror(shop)).gitDir, head, HISTORY_SCAN_LIMITS, ['test/fixtures/**']);
+    if (!scan.ok) throw new Error('scan failed');
+    expect(scan.findings).toEqual([]);
+    expect(scan.fixtures).toEqual([{ rule: 'forge-token', path: 'test/fixtures/a.json', count: 1 }]);
+  });
 });
 
 describe('acknowledgement', () => {
@@ -129,7 +185,7 @@ describe('acknowledgement', () => {
     ({
       ok: true,
       findings,
-      fixtures: [] as { rule: string; count: number }[],
+      fixtures: [] as { rule: string; path: string; count: number }[],
       truncated,
       blobs: 3,
       commits: 2,

@@ -10,13 +10,13 @@
 // Issue 24: the owner's declared fixtures for the repo (`Policy.onboarding.secretScan`, read by the
 // caller from the applied config, never from the agent) split the findings: those in a fixture path
 // are counted per rule as `fixtures` and do not block; the rest, and any that always block
-// (`alwaysBlocks`: private keys, live payment keys, files secret by name, `.env*`, `secrets/**`,
+// (`alwaysBlocks`: private keys, live payment keys, files secret by name, `.env*`, a `secrets` folder,
 // `*.pem`, `*.key`), stay `findings`.
 import {
   type EffectiveConfig,
-  type FixtureHit,
-  fixtureHits,
+  fixturePathHits,
   type Repo,
+  type ScanFindingLike,
   type SecretScanFixtures,
   secretFixturesFor,
   splitFindings,
@@ -76,22 +76,28 @@ function countLines(text: string): Map<string, number> {
   return out;
 }
 
+/** The content rules' line counts in one blob's bytes (no name rule: that depends on the path). */
+export function scanBytes(content: Buffer): { rule: string; count: number }[] {
+  const counts = countLines(content.toString('latin1'));
+  if (content.includes(0)) {
+    const stripped = countLines(Buffer.from(content.filter((b) => b !== 0)).toString('latin1'));
+    for (const [rule, n] of stripped) if (n > (counts.get(rule) ?? 0)) counts.set(rule, n);
+  }
+  const out: { rule: string; count: number }[] = [];
+  for (const { rule } of COMPILED) {
+    const n = counts.get(rule) ?? 0;
+    if (n > 0) out.push({ rule, count: n });
+  }
+  return out;
+}
+
 /**
  * Findings in one file's bytes (and by its name). Bytes are read one to one as characters
  * (`latin1`), so no encoding or binary check can skip a file; with NUL bytes present, the text
  * without them is scanned as well and the higher count per rule wins.
  */
 export function scanContent(path: string, content: Buffer): SecretFinding[] {
-  const counts = countLines(content.toString('latin1'));
-  if (content.includes(0)) {
-    const stripped = countLines(Buffer.from(content.filter((b) => b !== 0)).toString('latin1'));
-    for (const [rule, n] of stripped) if (n > (counts.get(rule) ?? 0)) counts.set(rule, n);
-  }
-  const out: SecretFinding[] = [];
-  for (const { rule } of COMPILED) {
-    const n = counts.get(rule) ?? 0;
-    if (n > 0) out.push({ rule, path, count: n });
-  }
+  const out: SecretFinding[] = scanBytes(content).map((f) => ({ ...f, path }));
   const named = nameFinding(path);
   if (named) out.push({ rule: named, path, count: 1 });
   return out;
@@ -103,7 +109,7 @@ export type CommitScan =
       /** The findings that block: outside the declared fixtures, or always blocking. */
       findings: SecretFinding[];
       /** Issue 24: findings in declared fixture paths, summed per rule (counts only). */
-      fixtures: FixtureHit[];
+      fixtures: ScanFindingLike[];
       blobs: number;
     }
   | { ok: false };
@@ -141,7 +147,7 @@ export async function scanCommit(
     reader.close();
   }
   const split = splitFindings(findings, fixtures);
-  return { ok: true, findings: split.blocking, fixtures: fixtureHits(split.fixtures), blobs };
+  return { ok: true, findings: split.blocking, fixtures: fixturePathHits(split.fixtures), blobs };
 }
 
 /**

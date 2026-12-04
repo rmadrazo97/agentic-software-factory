@@ -55,6 +55,20 @@ describe('issue 24: secret-scan fixtures through the loader', () => {
     ['**/*.pem'],
     ['certs/*.key'],
     ['fixtures/*'],
+    // Security review of #24: broad globs, and always-blocking names in any case.
+    ['src/**'],
+    ['src'],
+    ['*.ts'],
+    ['**/*.ts'],
+    ['config/**'],
+    ['*.json'],
+    ['src/*.ts'],
+    ['*i*'],
+    ['*_*'],
+    ['*-*'],
+    ['*7*'],
+    ['test/.ENV'],
+    ['test/Secrets/**'],
   ])('refuses the glob %j at validation', (glob) => {
     const r = validateFactory(v01Files(withFixtures({ [URL]: { fixtures: ['test/**', glob], reason: 'x' } })), target);
     expect(r.config).toBeNull();
@@ -88,6 +102,32 @@ describe('issue 24: secret-scan fixtures through the loader', () => {
       target,
     );
     expect(twice.problems.map((p) => p.rule)).toEqual([SECRET_FIXTURE_RULE]);
+  });
+
+  it('refuses two local policies naming the same repo (case-insensitively)', () => {
+    const files = v01Files(
+      (d) => {
+        withFixtures({ [URL]: FACTORY })(d);
+        d.factory.spec.policies = ['local', 'extra'];
+      },
+      {
+        '.factory/policies/extra.yaml': stringify({
+          apiVersion: 'asf.dev/v1alpha1',
+          kind: 'Policy',
+          metadata: { name: 'extra' },
+          spec: {
+            onboarding: {
+              secretScan: { [URL.replace('rmadrazo97', 'RMADRAZO97')]: { fixtures: ['test/**'], reason: 'x' } },
+            },
+          },
+        }),
+      },
+    );
+    const r = validateFactory(files, target);
+    expect(r.config).toBeNull();
+    const dup = r.problems.filter((p) => p.rule === SECRET_FIXTURE_RULE);
+    expect(dup.map((p) => p.file)).toEqual(['.factory/policies/extra.yaml']);
+    expect(dup[0]?.message).toContain('.factory/policies/local.yaml');
   });
 
   it('a listed core pack policy cannot declare fixtures (the floor drops them)', () => {

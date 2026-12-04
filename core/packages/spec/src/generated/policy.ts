@@ -154,7 +154,7 @@ export interface DataBoundaries {
  */
 export interface Onboarding {
   /**
-   * Secret-scan fixtures per repo, keyed by its https://github.com/<owner>/<name> URL. A finding in a declared path is counted as a fixture, not a blocking finding; private keys, live payment keys, .env*, secrets/**, *.pem and *.key always block.
+   * Secret-scan fixtures per repo, keyed by its https://github.com/<owner>/<name> URL. A finding in a declared path is counted as a fixture, not a blocking finding; private keys, live payment keys, .env*, a secrets folder at any depth, *.pem and *.key (any case) always block.
    */
   secretScan?: {
     [k: string]: SecretFixtures;
@@ -162,7 +162,7 @@ export interface Onboarding {
 }
 export interface SecretFixtures {
   /**
-   * Globs relative to the repo root (as dataBoundaries.deny): letters, digits, . _ - @ + / and * only. Not only wildcards; no segment that could name .env*, secrets, *.pem or *.key.
+   * Globs relative to the repo root (as dataBoundaries.deny): letters, digits, . _ - @ + / and * only. Each must be narrow: a test marker word (test, spec, fixtures, golden, mock, fake, example, sample, testdata, ...) in a segment, a literal file, or two literal folders and a literal extension; not a wildcard around one or two characters; no segment that could name .env*, secrets, *.pem or *.key in any case. See docs/onboarding/README.md section 3.
    *
    * @minItems 1
    * @maxItems 50
