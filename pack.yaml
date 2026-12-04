@@ -1,0 +1,8 @@
+apiVersion: asf.dev/v1alpha1
+kind: Pack
+metadata:
+  name: core
+spec:
+  description: The core pack. The implementer agent; the triage, verify, interview, spec and onboard skills; the onboarding scripts; and the fixed kit text.
+  requires:
+    api: asf.dev/v1alpha1
