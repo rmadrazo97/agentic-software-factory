@@ -616,7 +616,7 @@ describe.skipIf(!hasDatabase)('route onboard', () => {
     expect(w.publisher.published).toHaveLength(0);
   });
 
-  it('issue 24: declared fixtures reach the step (input and kit file); a history secret in them needs no acknowledgement', async () => {
+  it('issue 24: declared fixtures reach the step as the kit file only; a history secret in them needs no acknowledgement', async () => {
     w = await makeWorld('onboard_fixtures');
     const steps = recordSteps(w);
     const files = recordHarnessFiles(w, KIT_DIR);
@@ -635,7 +635,7 @@ describe.skipIf(!hasDatabase)('route onboard', () => {
     script(w, item.key, onboardBehaviour(2));
     await w.run.worker.tick();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
-    expect(steps[0]?.input).toMatchObject({ kind: 'onboard', secretFixtures: declared.fixtures });
+    expect(steps[0]?.input).not.toHaveProperty('secretFixtures');
     const kit = files[0]?.find((e) => e.path === 'onboard-scripts/secret-fixtures');
     expect(kit?.type === 'file' && kit.content.toString()).toBe(secretFixturesKitText(declared.fixtures));
   });

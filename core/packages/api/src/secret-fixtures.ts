@@ -16,10 +16,17 @@
 // pack's `secret-scan` script applies with bash's `=~`: one list, the same answer in the sandbox
 // and in the service. Pure.
 import { matchAny, matchGlob } from './paths.js';
-import { SECRET_FIXTURE_GLOB_RE, SECRET_FIXTURE_LIMITS } from './policy.js';
 
-// In `policy.ts` (a leaf), so `steps.ts` can bound `OnboardInput.secretFixtures` without a cycle.
-export { SECRET_FIXTURE_GLOB_RE, SECRET_FIXTURE_LIMITS };
+/** At most this many fixture globs per repo, each at most `glob` characters; the reason at most `reason`. */
+export const SECRET_FIXTURE_LIMITS = { globs: 50, glob: 200, reason: 300 } as const;
+
+/**
+ * A fixture glob's characters: letters, digits, `.`, `_`, `-`, `@`, `+`, `/` and `*`. No
+ * `?`, `[`, space or backslash, so the glob compiles to the same regular expression in JavaScript
+ * and in POSIX ERE. No leading `/`, no `.` or `..` segment, no empty segment (checked in
+ * `fixtureGlobProblem`).
+ */
+export const SECRET_FIXTURE_GLOB_RE = /^[A-Za-z0-9._@+*/-]+$/;
 
 /** Rules that block inside a fixture path too: a key header, a live key, files secret by name. */
 export const ALWAYS_BLOCK_RULES: readonly string[] = [

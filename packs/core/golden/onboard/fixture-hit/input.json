@@ -6,6 +6,5 @@
     "name": "sdk"
   },
   "scriptsDir": "../harness/scripts",
-  "history": null,
-  "secretFixtures": ["**/*.test.ts", "test/fixtures/**"]
+  "history": null
 }

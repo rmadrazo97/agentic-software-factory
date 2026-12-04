@@ -374,6 +374,8 @@ exports[`inv-X-1: the default install serves what v0.8 serves > the core pack’
     "golden/build/spec-route/output.json": "41ea54e34b2650c861230555068f5e87962f1d7fe6a97edf7e5ab216028094bf",
     "golden/fix/red-checks/input.json": "82f811be142d5c6872f2712fb63374c7c11cba1755af2fad3125c0b89fe6da51",
     "golden/fix/red-checks/output.json": "b2916b9a9012c77dca1cc1730b6834aa19ce86dd91410211532b86d88b899c25",
+    "golden/onboard/fixture-hit/input.json": "e18ba4a8bd361ef783fc2c2e28f50fe2e24b14049242feb2f7e952c3827137d4",
+    "golden/onboard/fixture-hit/output.json": "8ba2959c0d5f7c32abee24449a8950d26c77cf590f2915657ed856ed1c98dbe1",
     "golden/onboard/level-2/input.json": "4d5ccd9d60d71d7527491ded927360563f8ebaa7736867731574b7c4a2137ea0",
     "golden/onboard/level-2/output.json": "6d875e1ae53bc569bd39cde8814a9954605bd78c3d4d3e65fc4f3e441d2038a8",
     "golden/onboard/secret-finding/input.json": "4d5ccd9d60d71d7527491ded927360563f8ebaa7736867731574b7c4a2137ea0",
@@ -414,7 +416,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > the core pack’
   "kitText": {
     "build": "db61766d368def651afa061e6560f6a9eb115ae0198aa746a6bd36edae612841",
     "fix": "b79ee1dde092d851af40fe4e473505c44c8d4204a8231ee8dc2ab9975ab9d500",
-    "onboard": "1a2334f4071647051eda6becb0aa2877e4a5c239c206d0ed87f6a5f8d0f58998",
+    "onboard": "2c219e3db93011ba33bb8be0309b419295c8fbaea570732362129f4b8f6dd70b",
     "spec": "5d409c310ffc88b434bc56be941b7d91e9d6f84d0d1584b01f56847fd78dcb50",
     "triage": "69b6f5500838a9219ecd42380682031de131fa0f63342f94934f94c985e2c615",
     "verify": "9be559220dbe309744a789da7df4e69965846d8028487ad94e91753486df2fd8",

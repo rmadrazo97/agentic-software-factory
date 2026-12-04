@@ -776,7 +776,8 @@ export class Worker {
       return;
     }
     // Issue 24: the owner's declared secret-scan fixtures for this repo, from the applied config
-    // (never the agent): named in the input, and compiled for `secret-scan` beside the scripts.
+    // (never the agent), compiled for `secret-scan` beside the scripts (`secret-fixtures`). The step
+    // input is unchanged: the decision is the service's own scan.
     const declared = secretFixturesFor(c.config.policy.onboarding?.secretScan, c.repo);
     const fixtureGlobs = (declared?.fixtures ?? []).filter((g) => fixtureGlobProblem(g) === null);
     const input: OnboardInput = {
@@ -785,7 +786,6 @@ export class Worker {
       repo: c.repo,
       scriptsDir: `${KIT_DIR_FROM_CWD}/${ONBOARD_KIT_DIR}`,
       history: facts.history,
-      ...(fixtureGlobs.length > 0 ? { secretFixtures: fixtureGlobs } : {}),
     };
     const res = await this.execStep(run, {
       kind: 'onboard',

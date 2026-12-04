@@ -5,7 +5,6 @@ import { z } from 'zod';
 import { AnswerOutputSchema } from './ask.js';
 import { CandidateSchema, ContextReviewInputSchema } from './context-review.js';
 import { AppNameSchema, RepoSchema, ShaSchema, WorkItemKeySchema } from './ids.js';
-import { SECRET_FIXTURE_GLOB_RE, SECRET_FIXTURE_LIMITS } from './policy.js';
 import { DedupeKeySchema } from './raise.js';
 import {
   CROSS_APP_PHASES,
@@ -717,17 +716,6 @@ export const OnboardInputSchema = z
      * has no history. Required: the worker always passes it (request V8-9 §5).
      */
     history: HistoryAggregatesSchema.nullable(),
-    /**
-     * Issue 24: the owner's declared secret-scan fixture globs for this repo
-     * (`Policy.onboarding.secretScan`), for the agent to know; `secret-scan` reads the same list,
-     * compiled, from `secret-fixtures` beside it. Findings there print as `fixture` lines and do not
-     * count. Absent: none declared.
-     */
-    secretFixtures: z
-      .array(z.string().min(1).max(SECRET_FIXTURE_LIMITS.glob).regex(SECRET_FIXTURE_GLOB_RE))
-      .min(1)
-      .max(SECRET_FIXTURE_LIMITS.globs)
-      .optional(),
   })
   .strict();
 export type OnboardInput = z.infer<typeof OnboardInputSchema>;
