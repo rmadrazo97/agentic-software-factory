@@ -836,7 +836,7 @@ local` (decision 80) runs the latest version instead (§1).
 
 | `service.yaml` | Sandbox | What runs |
 |---|---|---|
-| `deploy` with `mode: local` (decision 80; setup keeps it) | The Lima VM (`poc-vm`), open egress | Every step in the VM behind the open-local proxy, the seat route, the owner's own repos only |
+| `deploy` with `mode: local` (decision 80; setup keeps it) | The Lima VM (`poc-vm`), open egress | Every step in the VM behind the open-local proxy, the seat route, the owner's own repos only. The harness runs in the step's VM folder with Claude's built-in tools, as in v0.5 (draft decision 85), not in a seat box |
 | No `deploy` block (what setup writes), or one without `sandbox`, `proxy` and `seatBox` | None | The service refuses to start: `asf service: start refused (deploy): v0.6 needs deploy.sandbox, deploy.proxy and deploy.seatBox ...`. Setup says so too. Nothing is queued and failed: keep ring 0 on the v0.5 release until §8.8 has passed. No setting lets the PoC VM pass the isolation floor in v0.6 (decision 55 ends with V6-12) |
 | `deploy` with `sandbox`, `proxy` and `seatBox` | E2B microVM (`vm`), guarded by the seat box | Every step: proxy first, then the microVM, the harness in the seat box, then destroy and stop |
 

@@ -1,9 +1,16 @@
-// Decision 80: local mode's open-local proxy and its in-VM `seat-box` harness host.
+// Decision 80: local mode's open-local proxy and its in-VM `sandbox` harness host (draft decision 85).
 import { type EgressPlan, ProxyRefused, SandboxError, tarFromFiles } from '@asf/seams';
 import { FakeSandbox } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { RunnerChannel } from './channel.js';
-import { isOpenEgress, OPEN_EGRESS, OPEN_LOCAL_PROXY, OPEN_LOCAL_RULES, OpenLocalProxy, vmSeatHost } from './local.js';
+import {
+  isOpenEgress,
+  OPEN_EGRESS,
+  OPEN_LOCAL_PROXY,
+  OPEN_LOCAL_RULES,
+  OpenLocalProxy,
+  vmSandboxHost,
+} from './local.js';
 import { PocVmSandbox } from './poc-vm.js';
 
 const plan = (o: Partial<EgressPlan> = {}): EgressPlan => ({
@@ -35,7 +42,15 @@ describe('OpenLocalProxy (decision 80)', () => {
     expect(await p.list('r1')).toEqual([]);
   });
 
-  it('refuses what open egress must never carry: a model rule, a secret, an inject rule, the MCP rule', async () => {
+  it('draft decision 85: accepts the MCP door rule (reached through the ssh forward) and starts nothing for it', async () => {
+    const p = new OpenLocalProxy();
+    const h = await p.start(plan({ mcp: { port: 7462, path: '/mcp' } }), {});
+    expect(h).toMatchObject({ runId: 'r1', seat: null, sandbox: { url: '', caPem: '' } });
+    await p.stop(h);
+    expect(await p.list()).toEqual([]);
+  });
+
+  it('refuses what open egress must never carry: a model rule, a secret, an inject rule, a malformed MCP rule', async () => {
     const p = new OpenLocalProxy();
     const model = { host: 'api.anthropic.com', paths: ['/v1/messages'], secretRef: 'k', methods: ['POST'] };
     expect(await rulesOf(p.start(plan({ model } as Partial<EgressPlan>), {}))).toContain(OPEN_LOCAL_RULES.modelRule);
@@ -51,7 +66,8 @@ describe('OpenLocalProxy (decision 80)', () => {
         ),
       ),
     ).toEqual([OPEN_LOCAL_RULES.inject]);
-    expect(await rulesOf(p.start(plan({ mcp: { port: 1, path: '/mcp' } }), {}))).toEqual([OPEN_LOCAL_RULES.mcp]);
+    expect(await rulesOf(p.start(plan({ mcp: { port: 0, path: '/mcp' } }), {}))).toEqual([OPEN_LOCAL_RULES.mcp]);
+    expect(await rulesOf(p.start(plan({ mcp: { port: 1, path: 'mcp' } }), {}))).toEqual([OPEN_LOCAL_RULES.mcp]);
     expect(await rulesOf(p.start(plan({ runId: 'bad id' }), {}))).toEqual([OPEN_LOCAL_RULES.badRunId]);
     expect(await p.list()).toEqual([]);
   });
@@ -88,14 +104,15 @@ describe('PocVmSandbox and the open-local spec', () => {
   });
 });
 
-describe('vmSeatHost (decision 80)', () => {
+describe('vmSandboxHost (draft decision 85)', () => {
   let vm: FakeSandbox;
   afterEach(async () => vm?.cleanup());
 
   it('runs the harness in the step’s own VM folder, with its files in the harness folder', async () => {
     vm = new FakeSandbox({ delivers: { isolation: 'poc-vm', egress: 'open' } });
-    const host = vmSeatHost(vm);
-    expect(host.name).toBe('seat-box');
+    const host = vmSandboxHost(vm);
+    expect(host.name).toBe('sandbox');
+    expect(host.digest).toBeUndefined();
     expect(host.holdsLogin).toBe(true);
     const h = await vm.create('r1', 's1', {});
     await vm.putFiles(h, tarFromFiles({ 'a.txt': 'hi' }), 'worktree');
@@ -118,11 +135,11 @@ describe('vmSeatHost (decision 80)', () => {
 
   it('fails closed for a step with no VM folder', async () => {
     vm = new FakeSandbox();
-    const e = await vmSeatHost(vm)
+    const e = await vmSandboxHost(vm)
       .exec('r1', 'nope', { argv: ['/bin/true'], env: {}, stdin: '', files: [] }, 1000)
       .catch((err: unknown) => err);
     expect(e).toBeInstanceOf(SandboxError);
     expect((e as SandboxError).code).toBe('unknown-handle');
-    await vmSeatHost(vm).kill('r1', 'nope');
+    await vmSandboxHost(vm).kill('r1', 'nope');
   });
 });
