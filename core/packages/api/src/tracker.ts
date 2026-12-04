@@ -31,6 +31,20 @@ export interface ItemFacts {
   completedAt: Date | null;
   /** Every time it was reopened, oldest first. */
   reopenedAt: Date[];
+  /**
+   * The app names of the item's `app:<name>` labels (`APP_LABEL_PREFIX`), when it has any; absent
+   * when it has none. Names only, never text. The poll routes an item by them when several apps
+   * take requests (proposed decision 84); a malformed name is kept, so the item is not placed.
+   */
+  appLabels?: string[];
+}
+
+/** The label prefix that names the app a tracker item is for: `app:<name>` (proposed decision 84). */
+export const APP_LABEL_PREFIX = 'app:';
+
+/** The app names in `app:<name>` labels, in label order; empty when there are none. */
+export function appLabelsOf(labels: readonly string[]): string[] {
+  return labels.filter((l) => l.startsWith(APP_LABEL_PREFIX)).map((l) => l.slice(APP_LABEL_PREFIX.length));
 }
 
 /**

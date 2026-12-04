@@ -4,6 +4,7 @@
 
 import {
   type AuthorOf,
+  appLabelsOf,
   EVENT_KINDS,
   type EventFields,
   type ItemFacts,
@@ -173,6 +174,7 @@ export function statusOfIssue(i: GhIssue): ItemStatus {
 
 export function factsOf(key: string, i: GhIssue, events: GhEvent[]): ItemFacts {
   const status = statusOfIssue(i);
+  const appLabels = appLabelsOf(i.labels);
   return {
     key,
     trackerId: String(i.id),
@@ -182,6 +184,7 @@ export function factsOf(key: string, i: GhIssue, events: GhEvent[]): ItemFacts {
       .filter((e) => e.event === 'reopened')
       .map((e) => e.at)
       .sort((a, b) => a.getTime() - b.getTime()),
+    ...(appLabels.length > 0 ? { appLabels } : {}),
   };
 }
 
