@@ -18,12 +18,16 @@
 // Decision 75: `reviews: optional` (the service found no required review on the new repo) adds
 // `reviews: optional` to the app's policy entry and one fixed report line: the person merging the
 // pull request records the client's choice. Anything else writes nothing (reviews required).
+// Issue 24: `secretScan` (the owner's declared fixtures for the repo, from the applied policy, and
+// the hits the service's tree scan counted in them) adds a fixed section: the globs and the reason
+// as code spans, the hits as rule names and numbers. The policy file itself is not touched.
 
 import { isDeepStrictEqual } from 'node:util';
 import type { OnboardGapCode, OnboardingRender, OnboardLevelV08, OnboardReport, SpecProblem } from '@asf/api';
 import {
   APP_REVIEWS,
   findHiddenText,
+  fixtureGlobProblem,
   LEVEL_TRIGGERS,
   mask,
   ONBOARD_GAP_CODES,
@@ -100,6 +104,26 @@ function gapLines(r: OnboardReport, serviceGaps: readonly OnboardGapCode[] | nul
   ];
 }
 
+type RenderSecretScan = NonNullable<OnboardingRender['secretScan']>;
+
+/** Issue 24: the fixtures section (globs and reason as code, hits as rule names and numbers). */
+function fixtureLines(f: RenderSecretScan): string[] {
+  return [
+    '## Secret-scan fixtures',
+    '',
+    "Declared for this repo in the control repo's policy (`onboarding.secretScan`). Findings in these",
+    'paths were counted as fixtures and did not block. Private keys, live payment keys, files secret by',
+    'name, `.env*`, `secrets/**`, `*.pem` and `*.key` always block.',
+    '',
+    `- Reason: ${codeSpan(f.reason)}`,
+    `- Globs: ${f.fixtures.map(codeSpan).join(', ')}`,
+    `- Fixture hits in the tree at the run's start commit: ${
+      f.hits.length === 0 ? 'none' : f.hits.map((h) => `${h.count} ${h.rule}`).join(', ')
+    }`,
+    '',
+  ];
+}
+
 function reportMarkdown(i: {
   app: string;
   repoUrl: string;
@@ -108,6 +132,7 @@ function reportMarkdown(i: {
   report: OnboardReport;
   serviceGaps: readonly OnboardGapCode[] | null;
   reviewsOptional: boolean;
+  secretScan: RenderSecretScan | null;
 }): string {
   const r = i.report;
   const granted = LEVEL_TRIGGERS[i.level];
@@ -132,7 +157,11 @@ function reportMarkdown(i: {
         ]
       : []),
     `- Secret findings: ${r.secretFindings}`,
+    ...(i.secretScan
+      ? [`- Secret-scan fixture hits: ${i.secretScan.hits.reduce((n, h) => n + h.count, 0)} (see below)`]
+      : []),
     '',
+    ...(i.secretScan ? fixtureLines(i.secretScan) : []),
     '## Baseline',
     '',
     `- Build as found: ${r.baseline.build ? 'passed' : 'failed'}`,
@@ -291,6 +320,22 @@ export function renderOnboarding(input: OnboardingRender): OnboardingResult {
   }
   // Once each, in the codes' order.
   const serviceGaps = gaps === undefined ? null : ONBOARD_GAP_CODES.filter((c) => gaps.includes(c));
+  // Issue 24: the declared fixtures as the policy allows them, and hits as rule names and counts.
+  const fx = i.secretScan;
+  if (
+    fx !== undefined &&
+    (fx.fixtures.length === 0 ||
+      fx.fixtures.some((g) => fixtureGlobProblem(g) !== null) ||
+      fx.reason.length === 0 ||
+      !fx.hits.every((h) => /^[a-z][a-z0-9-]{0,63}$/.test(h.rule) && Number.isSafeInteger(h.count) && h.count >= 0))
+  ) {
+    return refuse(
+      'onboard.input-invalid',
+      reportFile,
+      'the secret-scan fixtures are malformed',
+      'Run onboarding again.',
+    );
+  }
 
   const decode = (b: Buffer) => {
     try {
@@ -337,6 +382,7 @@ export function renderOnboarding(input: OnboardingRender): OnboardingResult {
       report,
       serviceGaps,
       reviewsOptional,
+      secretScan: fx ?? null,
     });
   } catch (e) {
     if (!(e instanceof HiddenText)) throw e;

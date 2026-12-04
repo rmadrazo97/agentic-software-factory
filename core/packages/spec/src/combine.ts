@@ -2,7 +2,16 @@
 // (combine/table.ts), in the shape the guardrails layer and the effective configuration read. One
 // implementation of the table serves both this and `SpecApi.combine`, so validation and the
 // service cannot disagree.
-import type { AppReviews, AutoMergeMode, EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
+import type {
+  AppReviews,
+  AutoMergeMode,
+  EgressLevel,
+  HistoryLevel,
+  IsolationLevel,
+  PolicySpec,
+  SecretScanFixtures,
+  Tier,
+} from '@asf/api';
 import { BUILT_IN_POLICY, combine } from './combine/table.js';
 import { CORE_PACK_ALIAS } from './core-pack.js';
 import type { Factory } from './generated/factory.js';
@@ -70,6 +79,8 @@ export interface CombinedPolicy {
   deny: string[];
   /** v0.8: `dataBoundaries.history`; null only when nothing sets it (the built-in default does). */
   history: HistoryLevel | null;
+  /** Issue 24: `onboarding.secretScan`, the fixtures per repo URL; null: none declared. */
+  secretScan: Record<string, SecretScanFixtures> | null;
 }
 
 /** A parsed Policy document's spec as the api's `PolicySpec` (the same fields). */
@@ -122,6 +133,14 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
     },
     deny: spec.dataBoundaries?.deny ?? [],
     history: spec.dataBoundaries?.history ?? null,
+    secretScan: spec.onboarding?.secretScan
+      ? Object.fromEntries(
+          Object.entries(spec.onboarding.secretScan).map(([url, e]) => [
+            url,
+            { fixtures: [...e.fixtures], reason: e.reason },
+          ]),
+        )
+      : null,
   };
 }
 

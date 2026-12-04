@@ -44,6 +44,37 @@ function fakeRender(i: OnboardingRender): ReturnType<SpecApi['renderOnboarding']
   };
 }
 
+/** The real template's two files (V3-2), for the tests that render with `renderOnboarding`. */
+const REAL_FACTORY = [
+  'apiVersion: asf.dev/v1alpha1',
+  'kind: Factory',
+  'metadata: { name: owner }',
+  'spec:',
+  '  packs:',
+  '    core: { git: https://github.com/asf-packs/core, ref: v0.1.0 }',
+  '  policies: [local]',
+  '  runners:',
+  '    default:',
+  '      harness: { type: claude-code, version: 2.1.7 }',
+  '      model: tier/coding-mid',
+  '      limits: { maxTurns: 60, timeoutMinutes: 45 }',
+  '  lanes:',
+  '    development: { triggers: [request], agent: core:implementer, intake: core:triage, maxOpenPRs: 2 }',
+  '  apps:',
+  "    my-app: { repo: '.' }",
+  '',
+].join('\n');
+const REAL_POLICY = [
+  'apiVersion: asf.dev/v1alpha1',
+  'kind: Policy',
+  'metadata: { name: local }',
+  'spec:',
+  '  apps:',
+  '    my-app: { triggers: [request] }',
+  '  ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: [tier/coding-mid] }',
+  '',
+].join('\n');
+
 describe('ControlPublisher', () => {
   let forge: FakeForge;
   let control: Repo;
@@ -60,6 +91,8 @@ describe('ControlPublisher', () => {
   let publisher: ControlPublisher;
   let log: ReturnType<typeof recordingLog>;
   let base: string;
+  /** Issue 24: the applied policy's `onboarding.secretScan`; null: none declared. */
+  let secretScan: Record<string, { fixtures: string[]; reason: string }> | null;
 
   beforeEach(async () => {
     forge = new FakeForge({ owner: OWNER });
@@ -79,6 +112,7 @@ describe('ControlPublisher', () => {
     render = fakeRender;
     runReads = 0;
     killAfterReads = null;
+    secretScan = null;
     log = recordingLog();
     publisher = createControlPublisher({
       config: { controlRepo: control },
@@ -96,7 +130,12 @@ describe('ControlPublisher', () => {
         },
       },
       forge,
-      factory: { current: () => appliedConfig(control) },
+      factory: {
+        current: () => {
+          const c = appliedConfig(control);
+          return secretScan ? { ...c, policy: { ...c.policy, onboarding: { secretScan } } } : c;
+        },
+      },
       spec: {
         renderOnboarding: (i) => {
           renders.push(i);
@@ -410,6 +449,105 @@ describe('ControlPublisher', () => {
     // Decision 75: the standard rules (reviews required) record no mark.
     expect(policy).not.toContain('reviews');
     expect(forge.prText(real, pr.number).body).not.toContain('Required reviews');
+  });
+
+  // Issue 24: the owner's declared fixtures, read from the applied config (never the agent).
+  describe('secret-scan fixtures', () => {
+    const TOKEN = ['ghp', '_', 'f'.repeat(36)].join('');
+    const KEY = ['AKIA', 'Z7Q2EXAMPLE0FAKE'].join('');
+    const PEM = ['-----BEGIN', 'RSA PRIVATE KEY-----'].join(' ');
+    const DECLARED = { fixtures: ['test/**', '**/*.test.ts'], reason: 'fake tokens for the masking tests' };
+
+    async function onboardTree(files: Record<string, string>, name = 'fx'): Promise<Repo> {
+      const repo: Repo = { owner: 'owner', name };
+      const { sha } = await forge.addRepo(repo, files);
+      onboardRepo = repo;
+      current = run({ appCommit: sha });
+      secretScan = { [`https://github.com/owner/${name}`]: DECLARED };
+      return repo;
+    }
+
+    it('hits in declared fixture paths do not block; the render and the body get the counts only', async () => {
+      await onboardTree({
+        'package.json': '{}',
+        'test/auth.json': `{"t": "${TOKEN}"}\n`,
+        'src/mask.test.ts': `const a = "${TOKEN}";\nconst b = "${KEY}";\n`,
+      });
+      const { pr } = await publisher.publishOnboarding(RUN_ID, report({ secretFindings: 0 }));
+      expect(renders.at(-1)?.secretScan).toEqual({
+        ...DECLARED,
+        hits: [
+          { rule: 'cloud-access-key', count: 1 },
+          { rule: 'forge-token', count: 2 },
+        ],
+      });
+      const body = forge.prText(control, pr.number).body;
+      expect(body).toContain('found nothing outside the fixture paths your policy declares');
+      expect(body).toContain('1 cloud-access-key, 2 forge-token');
+      expect(log.lines.find((l) => l.event === 'onboard.secret_fixtures')?.fields).toEqual({ runId: RUN_ID, hits: 3 });
+      expect(JSON.stringify([body, renders, log.lines])).not.toContain(TOKEN);
+    });
+
+    it('a real-looking key outside the fixture paths blocks, whatever the agent reported', async () => {
+      await onboardTree({ 'test/auth.json': `{"t": "${TOKEN}"}\n`, 'src/config.py': `key = "${KEY}"\n` });
+      await refused(report({ secretFindings: 0 }), 'secret-finding');
+      expect(log.lines.find((l) => l.event === 'onboard.secret_findings')?.fields).toEqual({
+        runId: RUN_ID,
+        findings: 1,
+        files: 1,
+      });
+    });
+
+    it('a private key header, a .env file or a *.pem inside a fixture path still blocks', async () => {
+      for (const [path, text] of [
+        ['test/keys.json', `${PEM}\n`],
+        ['test/.env.test', 'A=1\n'],
+        ['test/cert.pem', `${TOKEN}\n`],
+      ] as const) {
+        await onboardTree({ 'package.json': '{}', [path]: text }, `fx-${path.replace(/[^a-z]/g, '')}`);
+        await refused(report({ secretFindings: 0 }), 'secret-finding');
+      }
+    });
+
+    it('fixtures declared for another repo change nothing', async () => {
+      await onboardTree({ 'test/auth.json': `{"t": "${TOKEN}"}\n` });
+      secretScan = { 'https://github.com/owner/other': DECLARED };
+      await refused(report({ secretFindings: 0 }), 'secret-finding');
+    });
+
+    it('with the real template: the report lists the globs and the reason as code, and the hits', async () => {
+      await onboardTree({ 'package.json': '{}', 'test/auth.json': `{"t": "${TOKEN}"}\n` });
+      const r = renderOnboarding({
+        factoryYaml: Buffer.from(REAL_FACTORY),
+        localPolicy: Buffer.from(REAL_POLICY),
+        app: 'shop',
+        repo: { owner: 'owner', name: 'fx' },
+        level: 1,
+        report: report({ level: 1 }),
+        key: item.key,
+        secretScan: { ...DECLARED, hits: [{ rule: 'forge-token', count: 1 }] },
+      });
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      const md = r.files[REPORT_PATH] ?? '';
+      expect(md).toContain('## Secret-scan fixtures');
+      expect(md).toContain('- Reason: `fake tokens for the masking tests`');
+      expect(md).toContain('- Globs: `test/**`, `**/*.test.ts`');
+      expect(md).toContain("- Fixture hits in the tree at the run's start commit: 1 forge-token");
+      expect(md).toContain('- Secret-scan fixture hits: 1 (see below)');
+      // A glob the policy would refuse never renders.
+      const bad = renderOnboarding({
+        factoryYaml: Buffer.from(REAL_FACTORY),
+        localPolicy: Buffer.from(REAL_POLICY),
+        app: 'shop',
+        repo: { owner: 'owner', name: 'fx' },
+        level: 1,
+        report: report({ level: 1 }),
+        key: item.key,
+        secretScan: { fixtures: ['**'], reason: 'x', hits: [] },
+      });
+      expect(bad.ok).toBe(false);
+    });
   });
 
   describe('decision 75: onboarding records the review mark', () => {

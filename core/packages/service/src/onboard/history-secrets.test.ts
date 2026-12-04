@@ -4,7 +4,7 @@
 import type { Repo } from '@asf/api';
 import { FakeForge } from '@asf/seams/fakes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { HISTORY_ACK_PREFIX } from './constants.js';
+import { HISTORY_ACK_PREFIX, HISTORY_SCAN_LIMITS } from './constants.js';
 import { ackLine, ackState, needsAck, parseRaw, scanFingerprint, scanHistory } from './history-secrets.js';
 import { scanCommit } from './secrets.js';
 import { OWNER } from './testing/fixtures.js';
@@ -69,12 +69,71 @@ describe('scanHistory', () => {
     const { gitDir } = await leakedAndRemoved();
     expect(await scanHistory(gitDir, 'c'.repeat(40))).toEqual({ ok: false });
   });
+
+  // Issue 24: history findings in the declared fixture paths are counted per rule, need no
+  // acknowledgement and are not in the fingerprint; the rest still need one.
+  it('counts findings in declared fixture paths apart; the others still need an acknowledgement', async () => {
+    await forge.addRepo(shop, { 'README.md': '# shop\n' });
+    const head = await commitAs(forge, shop, [
+      {
+        author: ALICE,
+        files: { 'test/auth.test.ts': `const t = "${TOKEN}";\nconst k = "${KEY}";\n`, 'src/app.ts': 'ok\n' },
+        message: 'tests',
+      },
+    ]);
+    const { gitDir } = await forge.mirror(shop);
+    const all = await scanHistory(gitDir, head);
+    const fx = await scanHistory(gitDir, head, HISTORY_SCAN_LIMITS, ['**/*.test.ts']);
+    if (!all.ok || !fx.ok) throw new Error('scan failed');
+    expect(needsAck(all)).toBe(true);
+    expect(fx.findings).toEqual([]);
+    expect(fx.fixtures).toEqual([
+      { rule: 'cloud-access-key', count: 1 },
+      { rule: 'forge-token', count: 1 },
+    ]);
+    expect(needsAck(fx)).toBe(false);
+    expect(ackState(fx, null)).toBe('clean');
+    expect(JSON.stringify(fx)).not.toContain(TOKEN);
+
+    // A real-looking key outside the fixture paths still needs one; the fixture hits stay apart.
+    const later = await commitAs(forge, shop, [{ author: BOB, files: { 'src/app.ts': `k = "${KEY}"\n` } }]);
+    const mixed = await scanHistory((await forge.mirror(shop)).gitDir, later, HISTORY_SCAN_LIMITS, ['**/*.test.ts']);
+    if (!mixed.ok) throw new Error('scan failed');
+    expect(mixed.findings).toEqual([{ rule: 'cloud-access-key', commit: later, path: 'src/app.ts', count: 1 }]);
+    expect(mixed.fixtures).toHaveLength(2);
+    expect(needsAck(mixed)).toBe(true);
+  });
+
+  it('a private key header or a .env file blocks inside the fixture paths too', async () => {
+    await forge.addRepo(shop, { 'README.md': '# shop\n' });
+    const pem = ['-----BEGIN', 'RSA PRIVATE KEY-----'].join(' ');
+    const head = await commitAs(forge, shop, [
+      { author: ALICE, files: { 'test/key.test.ts': `${pem}\n`, 'test/.env.test': `T=${TOKEN}\n` }, message: 'f' },
+    ]);
+    const { gitDir } = await forge.mirror(shop);
+    const scan = await scanHistory(gitDir, head, HISTORY_SCAN_LIMITS, ['test/**']);
+    if (!scan.ok) throw new Error('scan failed');
+    expect(scan.findings.map((f) => `${f.rule} ${f.path}`).sort()).toEqual([
+      'env-file test/.env.test',
+      'forge-token test/.env.test',
+      'private-key test/key.test.ts',
+    ]);
+    expect(scan.fixtures).toEqual([]);
+    expect(needsAck(scan)).toBe(true);
+  });
 });
 
 describe('acknowledgement', () => {
   const finding = (commit: string, path = 'a.py') => ({ rule: 'forge-token', commit, path, count: 1 });
   const scan = (findings = [finding('1'.repeat(40))], truncated = false) =>
-    ({ ok: true, findings, truncated, blobs: 3, commits: 2 }) as const;
+    ({
+      ok: true,
+      findings,
+      fixtures: [] as { rule: string; count: number }[],
+      truncated,
+      blobs: 3,
+      commits: 2,
+    }) as const;
 
   it('the fixed acceptance line holds counts and the fingerprint, never a value or path', () => {
     const s = scan();

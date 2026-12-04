@@ -7,6 +7,7 @@ import type { Repo } from './ids.js';
 import { AppNameSchema, RepoSchema, ShaSchema } from './ids.js';
 import type { FactoryLock, LockedPack, PackTreeEntry } from './pack.js';
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec } from './policy.js';
+import type { FixtureHit, SecretScanFixtures } from './secret-fixtures.js';
 import type { AppReviews, AutoMergeMode, ModelPlan, ModelProvider, Tier } from './states.js';
 import {
   BUDGET_NOTICE_KINDS,
@@ -459,6 +460,12 @@ export interface EffectivePolicy {
    * Absent: the built-in default.
    */
   packsAllow?: string[];
+  /**
+   * Issue 24: `onboarding.secretScan` after the combine (local policies only), keyed by the repo's
+   * `https://github.com/<owner>/<name>` URL: the declared fixture globs and their reason
+   * (`secret-fixtures.ts`). Absent: none declared, so every secret finding blocks onboarding.
+   */
+  onboarding?: { secretScan: Record<string, SecretScanFixtures> };
 }
 
 export interface EffectiveConfig {
@@ -575,6 +582,12 @@ export interface OnboardingRender {
    * nothing is written (reviews required).
    */
   reviews?: AppReviews;
+  /**
+   * Issue 24: the owner's declared secret-scan fixtures for this repo (`Policy.onboarding.secretScan`)
+   * and the hits the service's own tree scan counted in them, per rule (counts only). The report
+   * shows the globs and the reason as code, and the counts. Absent: none declared.
+   */
+  secretScan?: SecretScanFixtures & { hits: FixtureHit[] };
 }
 
 /** One validation problem, printed as `file:line rule-id message fix`. */

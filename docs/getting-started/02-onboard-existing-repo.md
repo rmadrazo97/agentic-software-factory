@@ -78,6 +78,19 @@ factory onboard https://github.com/<you>/<repo> --name <app>
 
 **Success:** it prints an item key, for example `ASF-12`. Refusals: `repo-not-installed` (step 2), `app-exists` (pick another `--name`).
 
+**Repos with fake tokens in their tests.** If the repo's tests hold token-shaped fixtures (SDK tests with fake GitHub, Slack or Stripe tokens, masking tests), the secret scan blocks onboarding. Declare those paths before you run `factory onboard`, in the control repo's `.factory/policies/local.yaml`, by an ordinary pull request you merge:
+
+```yaml
+spec:
+  onboarding:
+    secretScan:
+      https://github.com/<you>/<repo>:
+        fixtures: ["**/*.test.ts", "test/fixtures/**"]
+        reason: Fake tokens for the SDK's masking tests; no real secret.
+```
+
+Keyed by the repo URL, because the repo is not an app yet. Then `factory config --refresh` and ask for the estimate. The estimate, the step and the control pull request all read the list as applied then: changing it while an onboarding is open can make the history acknowledgement stale, and the run then stops `checks`. A hit in a declared path is counted (shown in the estimate, the onboarding report and `factory explain`), not blocking. Refused at validation: a glob of wildcards only (`**`, `*`), or one that could name `.env*`, `secrets`, `*.pem` or `*.key`. Private keys, live payment keys, `.env*` files and anything under `secrets/**`, `*.pem` or `*.key` block even inside a fixture path: remove those from the repo.
+
 ### 5. Accept it, in your own terminal
 
 ```sh
@@ -138,6 +151,7 @@ factory request --app <app> "<a small first change>"
 | What you see | Means | Do |
 |---|---|---|
 | No pull request; the run reports secret findings | The scan found likely secrets in the tree | Remove them from the repo (and rotate them), then `factory onboard` again |
+| Secret findings that are only test fixtures | Token-shaped test data counts as a finding until you declare it | Declare the paths in `onboarding.secretScan` (step 4), merge, `factory config --refresh`, then `factory onboard` again. A private key header or a `.env*` file blocks even there: build such test strings at run time, or remove them |
 | Run failed `forbidden-path` | The agent changed a file other than `AGENTS.md` | `factory retry <key>`; if it repeats, read the run's events with `factory status <key>` |
 | Level 1 with a failed build | The build did not pass as found | Fine. Merge at level 1, fix in a session, raise the trigger later |
 | `factory request --app` refused | One of the two pull requests is not merged | Merge both; check `factory config --refresh` |

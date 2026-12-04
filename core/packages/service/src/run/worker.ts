@@ -22,6 +22,7 @@ import {
   CI_WAIT_EXPIRY_DAYS,
   CURATOR_AGENT,
   canMoveItem,
+  fixtureGlobProblem,
   fromMicros,
   type ItemRoute,
   type OnboardInput,
@@ -31,6 +32,7 @@ import {
   ProgramSpecsSchema,
   type Run,
   type ScanInput,
+  SECRET_FIXTURES_KIT_FILE,
   type SpecEntry,
   type SpecInput,
   SpecOutputSchema,
@@ -39,6 +41,8 @@ import {
   type StepReport,
   StepReportSchema,
   StoreConflictError,
+  secretFixturesFor,
+  secretFixturesKitText,
   specDir,
   specPath,
   TERMINAL_RUN_STATES,
@@ -771,12 +775,17 @@ export class Worker {
       await failRun(ctx, run.id, 'checks');
       return;
     }
+    // Issue 24: the owner's declared secret-scan fixtures for this repo, from the applied config
+    // (never the agent): named in the input, and compiled for `secret-scan` beside the scripts.
+    const declared = secretFixturesFor(c.config.policy.onboarding?.secretScan, c.repo);
+    const fixtureGlobs = (declared?.fixtures ?? []).filter((g) => fixtureGlobProblem(g) === null);
     const input: OnboardInput = {
       kind: 'onboard',
       app: run.app,
       repo: c.repo,
       scriptsDir: `${KIT_DIR_FROM_CWD}/${ONBOARD_KIT_DIR}`,
       history: facts.history,
+      ...(fixtureGlobs.length > 0 ? { secretFixtures: fixtureGlobs } : {}),
     };
     const res = await this.execStep(run, {
       kind: 'onboard',
@@ -786,11 +795,24 @@ export class Worker {
       input,
       checkout: { repo: c.repo, commit },
       budgetMs: remainingBudgetMs(run, c.config),
-      kitFiles: c.pack.onboardScripts.map((f) => ({
-        pathRel: `${ONBOARD_KIT_DIR}/${f.pathRel}`,
-        content: f.content,
-        mode: 0o755,
-      })),
+      kitFiles: [
+        ...c.pack.onboardScripts
+          .filter((f) => f.pathRel !== SECRET_FIXTURES_KIT_FILE)
+          .map((f) => ({
+            pathRel: `${ONBOARD_KIT_DIR}/${f.pathRel}`,
+            content: f.content,
+            mode: 0o755,
+          })),
+        ...(fixtureGlobs.length > 0
+          ? [
+              {
+                pathRel: `${ONBOARD_KIT_DIR}/${SECRET_FIXTURES_KIT_FILE}`,
+                content: secretFixturesKitText(fixtureGlobs),
+                mode: 0o644,
+              },
+            ]
+          : []),
+      ],
       writeScope: scope,
     });
     if (res === 'ended') return;

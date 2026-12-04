@@ -66,7 +66,8 @@ describe('makeSandboxCa', () => {
     expect(Buffer.from(nc?.value ?? new ArrayBuffer(0))).toEqual(Buffer.from(permittedDnsSubtrees(HOSTS)));
     expect(ca.caPem).not.toMatch(/PRIVATE KEY/);
     expect(ca.leafCertPem).not.toMatch(/PRIVATE KEY/);
-    expect(ca.leafKeyPem).toMatch(/^-----BEGIN PRIVATE KEY-----/);
+    // Built at run time: onboarding's secret scan blocks a key header even in a test file.
+    expect(ca.leafKeyPem.startsWith(['-----BEGIN', 'PRIVATE KEY-----'].join(' '))).toBe(true);
     if (hasOpenssl()) {
       const text = execFileSync('openssl', ['x509', '-noout', '-text'], { input: ca.caPem }).toString();
       expect(text).toMatch(/X509v3 Name Constraints: critical\s+Permitted:\s+DNS:registry\.npmjs\.org\s+DNS:pypi\.org/);

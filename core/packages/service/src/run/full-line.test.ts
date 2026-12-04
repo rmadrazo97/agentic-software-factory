@@ -16,6 +16,7 @@ import {
   type RunLogEntry,
   type SpecInput,
   type Store,
+  secretFixturesKitText,
   TAKEOVER_CLOSED_RULE,
   TAKEOVER_MARKER_TTL_MS,
 } from '@asf/api';
@@ -613,6 +614,30 @@ describe.skipIf(!hasDatabase)('route onboard', () => {
     expect(await w.store.listSteps({ runId: run.id })).toEqual([]);
     expect(w.controlPublisher.calls).toHaveLength(0);
     expect(w.publisher.published).toHaveLength(0);
+  });
+
+  it('issue 24: declared fixtures reach the step (input and kit file); a history secret in them needs no acknowledgement', async () => {
+    w = await makeWorld('onboard_fixtures');
+    const steps = recordSteps(w);
+    const files = recordHarnessFiles(w, KIT_DIR);
+    const cfg = w.applied.config as EffectiveConfig;
+    const declared = { fixtures: ['config/**/*.test.py', 'test/**'], reason: 'fake keys for tests' };
+    w.applied.config = {
+      ...cfg,
+      policy: { ...cfg.policy, onboarding: { secretScan: { [`https://github.com/${OWNER.login}/shop`]: declared } } },
+    };
+    const key = ['AKIA', 'Z7Q2EXAMPLE0FAKE'].join('');
+    const { item, run } = await onboardRun(w, async (repo) => {
+      const forge = w?.forge as FakeForge;
+      await commitAs(forge, repo, [{ author: ALICE, files: { 'test/keys.json': `{"k": "${key}"}\n` } }]);
+      await commitAs(forge, repo, [{ author: ALICE, files: { 'test/keys.json': '{}\n' } }]);
+    });
+    script(w, item.key, onboardBehaviour(2));
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+    expect(steps[0]?.input).toMatchObject({ kind: 'onboard', secretFixtures: declared.fixtures });
+    const kit = files[0]?.find((e) => e.path === 'onboard-scripts/secret-fixtures');
+    expect(kit?.type === 'file' && kit.content.toString()).toBe(secretFixturesKitText(declared.fixtures));
   });
 
   it('a secret finding opens no pull request', async () => {

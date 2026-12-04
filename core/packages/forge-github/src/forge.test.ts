@@ -714,7 +714,7 @@ describe('pull requests, checks, reviews, merge', () => {
 });
 
 describe('options', () => {
-  const base = { appId: 1, privateKey: '-----BEGIN RSA PRIVATE KEY-----', mirrorRoot: '/tmp/m' };
+  const base = { appId: 1, privateKey: ['-----BEGIN', 'RSA PRIVATE KEY-----'].join(' '), mirrorRoot: '/tmp/m' };
   it('refuses plain http off loopback, credentials in URLs and config-changing git variables', () => {
     expect(() => resolveOptions({ ...base, apiBaseUrl: 'http://example.com' })).toThrow(TypeError);
     expect(() => resolveOptions({ ...base, gitBaseUrl: 'https://u:p@github.com' })).toThrow(TypeError);

@@ -5,7 +5,13 @@
 // returned. Past fixed bounds the scan is `truncated`, which needs the same acknowledgement as a
 // finding (nothing unscanned is called clean). The fingerprint binds an acknowledgement to
 // exactly this result.
+// Issue 24: with the repo's declared fixtures (`Policy.onboarding.secretScan`), a finding in a
+// fixture path that does not always block is counted in `fixtures` (per rule) instead: it needs no
+// acknowledgement and is not in the fingerprint. Every caller (the estimate, the step's gate, the
+// control publisher) passes the applied config's list, so a list changed between the estimate and
+// the publish changes the fingerprint and the acknowledgement no longer holds (fail closed).
 import { createHash } from 'node:crypto';
+import { type FixtureHit, fixtureHits, splitFindings } from '@asf/api';
 import { git } from '@asf/seams';
 import { BlobReader, decodePath, MODE_GITLINK } from '../publish/git-objects.js';
 import { HISTORY_ACK_PREFIX, HISTORY_SCAN_LIMITS, type HistoryFinding } from './constants.js';
@@ -19,7 +25,10 @@ export interface HistoryScanLimits {
 export type HistoryScan =
   | {
       ok: true;
+      /** The findings that need an acknowledgement: outside the declared fixtures, or always blocking. */
       findings: HistoryFinding[];
+      /** Issue 24: findings in declared fixture paths, summed per rule (counts only). */
+      fixtures: FixtureHit[];
       /** The bounds stopped the scan: blobs were left unread. Acknowledged like a finding. */
       truncated: boolean;
       blobs: number;
@@ -80,6 +89,7 @@ export async function scanHistory(
   gitDir: string,
   head: string,
   limits: HistoryScanLimits = HISTORY_SCAN_LIMITS,
+  fixtures: readonly string[] = [],
 ): Promise<HistoryScan> {
   let parsed: ReturnType<typeof parseRaw>;
   try {
@@ -131,7 +141,15 @@ export async function scanHistory(
   } finally {
     reader.close();
   }
-  return { ok: true, findings, truncated, blobs: seen.size, commits: parsed.commits };
+  const split = splitFindings(findings, fixtures);
+  return {
+    ok: true,
+    findings: split.blocking,
+    fixtures: fixtureHits(split.fixtures),
+    truncated,
+    blobs: seen.size,
+    commits: parsed.commits,
+  };
 }
 
 /** True when the scan needs an acknowledgement before any pull request opens. */

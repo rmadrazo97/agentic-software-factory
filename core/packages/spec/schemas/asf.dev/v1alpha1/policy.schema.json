@@ -190,6 +190,23 @@
             "history": { "type": "string", "enum": ["none", "aggregates", "full"] }
           }
         },
+        "onboarding": {
+          "title": "Onboarding",
+          "description": "How onboarding treats a repo before it is an app (issue 24). A local policy only.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "secretScan": {
+              "description": "Secret-scan fixtures per repo, keyed by its https://github.com/<owner>/<name> URL. A finding in a declared path is counted as a fixture, not a blocking finding; private keys, live payment keys, .env*, secrets/**, *.pem and *.key always block.",
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^https://github\\.com/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$"
+              },
+              "additionalProperties": { "$ref": "#/$defs/secretFixtures" }
+            }
+          }
+        },
         "packs": {
           "title": "PackTrust",
           "type": "object",
@@ -239,6 +256,34 @@
         "reviews": {
           "description": "Required reviews on this app's repo (decision 75). required (the default): the default branch needs one approval and a code owner's review. optional: the client relaxed them on this repo; the CI credential check still wants a pull request, required status checks, no force-push, no deletion and CODEOWNERS, and low-risk auto-merge may merge here. A pack policy cannot set optional.",
           "enum": ["required", "optional"]
+        }
+      }
+    },
+    "secretFixtures": {
+      "title": "SecretFixtures",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fixtures", "reason"],
+      "properties": {
+        "fixtures": {
+          "description": "Globs relative to the repo root (as dataBoundaries.deny): letters, digits, . _ - @ + / and * only. Not only wildcards; no segment that could name .env*, secrets, *.pem or *.key.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._@+*/-]+$"
+          }
+        },
+        "reason": {
+          "description": "Why these paths hold token-shaped text that is not a secret. One line, shown in the onboarding report.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
         }
       }
     },

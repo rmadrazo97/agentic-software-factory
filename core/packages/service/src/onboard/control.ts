@@ -22,6 +22,7 @@ import {
   controlBranch,
   type EffectiveConfig,
   type FACTORY_FILES,
+  type FixtureHit,
   type HistoryAggregates,
   LEVEL_TRIGGERS,
   type OnboardGapCode,
@@ -43,7 +44,13 @@ import { commitFiles, type Forge, ForgeError, git, type Pr } from '@asf/seams';
 import { parse } from 'yaml';
 import type { AppliedConfig, ControlPublisher, ServiceConfig, ServiceLogger } from '../context.js';
 import { denyFor } from '../mounts.js';
-import { CONTROL_PR_LINES_MAX, CONVENTIONS_SKILL_PATH, HANDOVER_PATH, verifySkillPath } from './constants.js';
+import {
+  CONTROL_PR_LINES_MAX,
+  CONVENTIONS_SKILL_PATH,
+  HANDOVER_PATH,
+  HISTORY_SCAN_LIMITS,
+  verifySkillPath,
+} from './constants.js';
 import { draftFiles } from './drafts.js';
 import { canonicalRepoUrl } from './estimate.js';
 import { onboardGateGaps } from './gaps.js';
@@ -52,7 +59,7 @@ import { ackState, type HistoryScan, scanHistory } from './history-secrets.js';
 import { type Assessment, assessLevel, triggersKept } from './levels.js';
 import { type RepoFactsDeps, readRepoFacts, readReviewsMark } from './repo-facts.js';
 import { checkReport, hasHiddenText } from './report.js';
-import { type CommitScan, scanCommit } from './secrets.js';
+import { type CommitScan, repoFixtures, scanCommit } from './secrets.js';
 
 const FACTORY_YAML: (typeof FACTORY_FILES)[number] = '.factory/factory.yaml';
 const LOCAL_POLICY: (typeof FACTORY_FILES)[number] = '.factory/policies/local.yaml';
@@ -170,11 +177,13 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
       if (item.route !== 'onboard' || item.app !== run.app) throw refuse('not-onboarding', runId);
       const repo = onboardRepo(item);
       if (!repo) throw refuse('unreadable', runId);
-      // M1: the service's own scan of the commit the run started from, whatever the agent
-      // reported. Any finding opens nothing; an unreadable tree is not known to be clean.
-      await scanRepo(deps, repo, run, refuse);
       const config = deps.factory.current();
       if (!config) throw refuse('unreadable', runId);
+      // M1: the service's own scan of the commit the run started from, whatever the agent
+      // reported. Any finding opens nothing; an unreadable tree is not known to be clean. Issue 24:
+      // findings in the fixture paths the applied config declares for the repo are counted apart.
+      const declared = repoFixtures(config, repo);
+      const treeHits = await scanRepo(deps, repo, run, declared?.fixtures ?? [], refuse);
       if (Object.hasOwn(config.apps, run.app)) throw refuse('app-exists', runId);
 
       // Decision 75: the repo's review mark as the service reads it (recorded in the pull request).
@@ -182,7 +191,12 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
       // v0.8: the history gate, the service's level and step 3's aggregates.
       let v08: V08Facts | null = null;
       if (deps.v08) {
-        v08 = await v08Facts(deps, deps.v08, { run, itemId: item.id, repo, report, config, reviews }, refuse);
+        v08 = await v08Facts(
+          deps,
+          deps.v08,
+          { run, itemId: item.id, repo, report, config, reviews, fixtures: declared?.fixtures ?? [] },
+          refuse,
+        );
       }
       const level: OnboardLevelV08 = v08 ? v08.assessment.level : report.level;
 
@@ -211,6 +225,7 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
         key: item.key,
         serviceGaps,
         ...(reviews === 'optional' ? { reviews } : {}),
+        ...(declared ? { secretScan: { ...declared, hits: treeHits } } : {}),
       });
       if (!rendered.ok) {
         deps.log?.warn('onboard.render_problems', { runId, problems: rendered.problems.length });
@@ -282,6 +297,7 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
             paths: Object.keys(files),
             serviceGaps,
             reviews,
+            ...(declared ? { fixtureHits: treeHits } : {}),
             ...(v08
               ? {
                   v08: {
@@ -324,7 +340,16 @@ interface V08Facts {
 async function v08Facts(
   deps: ControlPublisherDeps,
   v: OnboardV08Deps,
-  i: { run: Run; itemId: string; repo: Repo; report: OnboardReport; config: EffectiveConfig; reviews: AppReviews },
+  i: {
+    run: Run;
+    itemId: string;
+    repo: Repo;
+    report: OnboardReport;
+    config: EffectiveConfig;
+    reviews: AppReviews;
+    /** Issue 24: the repo's declared fixture globs, as the estimate's scan used them. */
+    fixtures: readonly string[];
+  },
   refuse: (c: OnboardRefusal, runId: string) => OnboardRefused,
 ): Promise<V08Facts> {
   const runId = i.run.id;
@@ -332,7 +357,7 @@ async function v08Facts(
   let scan: HistoryScan;
   try {
     gitDir = (await deps.forge.mirror(i.repo)).gitDir;
-    scan = await scanHistory(gitDir, i.run.appCommit);
+    scan = await scanHistory(gitDir, i.run.appCommit, HISTORY_SCAN_LIMITS, i.fixtures);
   } catch {
     throw refuse('unreadable', runId);
   }
@@ -462,17 +487,19 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 /**
  * The service's secret scan (`secrets.ts`) of the app repo at the run's start commit (its pushed
  * head on a requeued run, so `AGENTS.md` files already pushed are scanned too). Logs counts only.
+ * Issue 24: returns the hits in the declared fixture paths, per rule; any other finding refuses.
  */
 async function scanRepo(
   deps: ControlPublisherDeps,
   repo: Repo,
   run: Run,
+  fixtures: readonly string[],
   refuse: (c: OnboardRefusal, runId: string) => OnboardRefused,
-): Promise<void> {
+): Promise<FixtureHit[]> {
   let scan: CommitScan;
   try {
     const { gitDir } = await deps.forge.mirror(repo);
-    scan = await scanCommit(gitDir, run.headSha ?? run.appCommit);
+    scan = await scanCommit(gitDir, run.headSha ?? run.appCommit, fixtures);
   } catch {
     throw refuse('unreadable', run.id);
   }
@@ -485,6 +512,13 @@ async function scanRepo(
     });
     throw refuse('secret-finding', run.id);
   }
+  if (scan.fixtures.length > 0) {
+    deps.log?.info('onboard.secret_fixtures', {
+      runId: run.id,
+      hits: scan.fixtures.reduce((n, h) => n + h.count, 0),
+    });
+  }
+  return scan.fixtures;
 }
 
 async function ensureStillRunning(
@@ -531,6 +565,16 @@ function commitMessage(key: string, runId: string, app: string): string {
   ].join('\n');
 }
 
+/** Issue 24: fixture hits per rule as fixed text around rule names and numbers. */
+function hitsText(hits: readonly FixtureHit[]): string {
+  return hits.map((h) => `${h.count} ${h.rule}`).join(', ');
+}
+
+function historyFixtures(scan: Pick<V08Facts['scan'], 'fixtures'>): string {
+  const hits = scan.fixtures ?? [];
+  return hits.length === 0 ? '' : ` outside the declared fixtures (fixture hits: ${hitsText(hits)})`;
+}
+
 /** The v0.8 lines of the body: fixed text around codes and numbers. */
 function v08Lines(v: Pick<V08Facts, 'assessment' | 'history' | 'scan' | 'licenceCheck'>): string[] {
   const failed = v.assessment.failed;
@@ -547,8 +591,8 @@ function v08Lines(v: Pick<V08Facts, 'assessment' | 'history' | 'scan' | 'licence
       ? ['- Level 4: the app may be listed in `mergeTiers.autoMerge.apps`, by you, in your own pull request']
       : []),
     v.scan.state === 'clean'
-      ? `- History secret scan: ${v.scan.blobs} blobs in ${v.scan.commits} commits, no findings`
-      : `- History secret scan: ${v.scan.findings.length} finding(s)${v.scan.truncated ? ', stopped at its bounds' : ''}, acknowledged by the accepted estimate`,
+      ? `- History secret scan: ${v.scan.blobs} blobs in ${v.scan.commits} commits, no findings${historyFixtures(v.scan)}`
+      : `- History secret scan: ${v.scan.findings.length} finding(s)${v.scan.truncated ? ', stopped at its bounds' : ''}, acknowledged by the accepted estimate${historyFixtures(v.scan)}`,
     h === null
       ? '- History: not analysed (`dataBoundaries.history: none`)'
       : `- History: ${h.window.commits} commits by ${h.contributors} people; ${h.hotspots.length} hotspots, ${h.areas.filter((a) => a.fullReview).length} areas suggested for \`full-review\`; aggregates are not committed`,
@@ -574,6 +618,8 @@ export function prBody(i: {
   v08?: Pick<V08Facts, 'assessment' | 'history' | 'scan' | 'licenceCheck'>;
   /** Decision 75: the repo's review mark the service read; absent or `required`: no line. */
   reviews?: AppReviews;
+  /** Issue 24: the tree scan's hits in the declared fixture paths; absent: none declared. */
+  fixtureHits?: readonly FixtureHit[];
 }): string {
   const r = i.report;
   const level: OnboardLevelV08 = i.v08 ? i.v08.assessment.level : r.level;
@@ -600,7 +646,9 @@ export function prBody(i: {
       .map((p) => `\`${p}\``)
       .join(', ')}`,
     '',
-    'Secret scan: the service ran the fixed rules itself over every blob of the repo’s tree at the run’s start commit and found nothing.',
+    i.fixtureHits === undefined
+      ? 'Secret scan: the service ran the fixed rules itself over every blob of the repo’s tree at the run’s start commit and found nothing.'
+      : `Secret scan: the service ran the fixed rules itself over every blob of the repo’s tree at the run’s start commit and found nothing outside the fixture paths your policy declares for this repo (\`onboarding.secretScan\`); in them it counted ${i.fixtureHits.length === 0 ? 'no hits' : hitsText(i.fixtureHits)}. The onboarding report lists the globs and their reason.`,
     'Written by the service from the onboard step’s report. The level is the agent’s report of the fixed scripts’ output: a claim, checked by you when you merge.',
     'The service merges neither onboarding pull request. The app goes live when this one and the app repo’s `AGENTS.md` pull request are both merged.',
   ].join('\n');

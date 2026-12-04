@@ -7,6 +7,20 @@
 // read as text whatever bytes it holds, and a blob holding NUL bytes (UTF-16 text, or text behind
 // one NUL) is scanned again with the NUL bytes dropped. Findings are rule, path and count only;
 // a matched value is never kept, logged or returned.
+// Issue 24: the owner's declared fixtures for the repo (`Policy.onboarding.secretScan`, read by the
+// caller from the applied config, never from the agent) split the findings: those in a fixture path
+// are counted per rule as `fixtures` and do not block; the rest, and any that always block
+// (`alwaysBlocks`: private keys, live payment keys, files secret by name, `.env*`, `secrets/**`,
+// `*.pem`, `*.key`), stay `findings`.
+import {
+  type EffectiveConfig,
+  type FixtureHit,
+  fixtureHits,
+  type Repo,
+  type SecretScanFixtures,
+  secretFixturesFor,
+  splitFindings,
+} from '@asf/api';
 import { BlobReader, lsTree, MODE_GITLINK } from '../publish/git-objects.js';
 
 /**
@@ -83,14 +97,28 @@ export function scanContent(path: string, content: Buffer): SecretFinding[] {
   return out;
 }
 
-export type CommitScan = { ok: true; findings: SecretFinding[]; blobs: number } | { ok: false };
+export type CommitScan =
+  | {
+      ok: true;
+      /** The findings that block: outside the declared fixtures, or always blocking. */
+      findings: SecretFinding[];
+      /** Issue 24: findings in declared fixture paths, summed per rule (counts only). */
+      fixtures: FixtureHit[];
+      blobs: number;
+    }
+  | { ok: false };
 
 /**
  * Every blob of `commit`'s tree in `gitDir` (submodules are not this repo's content). Fails
  * closed (`ok: false`) when the tree or any blob cannot be read, or when a path is not UTF-8:
- * nothing is then known to be clean.
+ * nothing is then known to be clean. `fixtures`: the repo's declared fixture globs (none: every
+ * finding blocks).
  */
-export async function scanCommit(gitDir: string, commit: string): Promise<CommitScan> {
+export async function scanCommit(
+  gitDir: string,
+  commit: string,
+  fixtures: readonly string[] = [],
+): Promise<CommitScan> {
   let entries: Awaited<ReturnType<typeof lsTree>>;
   try {
     entries = await lsTree(gitDir, commit);
@@ -112,5 +140,14 @@ export async function scanCommit(gitDir: string, commit: string): Promise<Commit
   } finally {
     reader.close();
   }
-  return { ok: true, findings, blobs };
+  const split = splitFindings(findings, fixtures);
+  return { ok: true, findings: split.blocking, fixtures: fixtureHits(split.fixtures), blobs };
+}
+
+/**
+ * Issue 24: the fixtures the applied config declares for `repo` (`Policy.onboarding.secretScan`,
+ * the control repo's always-human path), or null. Every scan of an onboarding reads them here.
+ */
+export function repoFixtures(config: Pick<EffectiveConfig, 'policy'>, repo: Repo): SecretScanFixtures | null {
+  return secretFixturesFor(config.policy.onboarding?.secretScan, repo);
 }

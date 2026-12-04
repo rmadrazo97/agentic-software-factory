@@ -94,9 +94,20 @@ export function onboardBrief(i: {
 
 /** The estimate's sentences on the history scan: counts, then findings by rule, path and commit. */
 function historySentences(scan: Extract<HistoryScan, { ok: true }>): string[] {
+  // Issue 24: hits in the declared fixture paths, per rule (counts only); they need no acknowledgement.
+  const hits = scan.fixtures ?? [];
+  const fixtures =
+    hits.length === 0
+      ? []
+      : [
+          `In the fixture paths the control repo's policy declares for this repo it counted ${hits
+            .map((h) => `${h.count} ${h.rule}`)
+            .join(', ')}; those need no acknowledgement.`,
+        ];
   if (!needsAck(scan)) {
     return [
-      `The service scanned ${scan.blobs} blobs in ${scan.commits} commits of history for secrets and found none.`,
+      `The service scanned ${scan.blobs} blobs in ${scan.commits} commits of history for secrets and found none${hits.length > 0 ? ' outside the declared fixtures' : ''}.`,
+      ...fixtures,
     ];
   }
   const listed = scan.findings.slice(0, HISTORY_SCAN_LIMITS.listed).map((f) => {
@@ -110,5 +121,6 @@ function historySentences(scan: Extract<HistoryScan, { ok: true }>): string[] {
   return [
     `The service's history secret scan found ${scan.findings.length} finding(s)${cut}: ${listed.join('; ') || 'none listed'}${more > 0 ? `; and ${more} more` : ''}.`,
     'No pull request opens until they are acknowledged: accepting this estimate does that. Rotate them first.',
+    ...fixtures,
   ];
 }

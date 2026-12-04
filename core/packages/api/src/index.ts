@@ -31,6 +31,7 @@ export * from './raise.js';
 export * from './records.js';
 export * from './redactor.js';
 export * from './script-monitor.js';
+export * from './secret-fixtures.js';
 export * from './sre.js';
 export * from './states.js';
 export * from './steps.js';
