@@ -300,7 +300,7 @@ export function checkSubset(tree: Tree): SubsetFindings {
 
 /**
  * Decision 68: a pack's policy cannot turn the auto-merge switch on; decision 75: nor mark a repo
- * review-optional. The combine table's floor drops both anyway; refusing them here says so to the
+ * review-optional; issue 24: nor declare secret-scan fixtures. The combine table's floor drops both anyway; refusing them here says so to the
  * pack's author instead of ignoring them.
  */
 function packSwitchProblems(f: ManifestFile): SpecProblem[] {
@@ -329,6 +329,19 @@ function packSwitchProblems(f: ManifestFile): SpecProblem[] {
         f.parsed.locate(['spec', 'apps', app, 'reviews']),
         `apps.${app}.reviews optional is not supported in a pack policy: only the factory policy, merged by a person, relaxes required reviews`,
         'Remove reviews, or set it to required.',
+      ),
+    );
+  }
+  // Issue 24: only the factory's own policy declares secret-scan fixtures.
+  if (spec?.onboarding !== undefined) {
+    out.push(
+      problem(
+        'subset',
+        UNSUPPORTED_RULE,
+        f.path,
+        f.parsed.locate(['spec', 'onboarding']),
+        'onboarding is not supported in a pack policy: only the factory policy, merged by a person, declares secret-scan fixtures',
+        'Remove onboarding.',
       ),
     );
   }

@@ -229,4 +229,26 @@ describe('onboard action', () => {
     );
     expect(warned?.fields).toEqual({ findings: 1, commits: 1, truncated: false });
   });
+
+  it('issue 24: a history secret in a declared fixture path needs no acknowledgement; the estimate counts it', async () => {
+    const key = ['AKIA', 'Z7Q2EXAMPLE0FAKE'].join('');
+    await commitAs(forge, shop, [{ author: ALICE, files: { 'test/keys.test.js': `k = "${key}"\n` } }]);
+    const c0 = config as EffectiveConfig;
+    config = {
+      ...c0,
+      policy: {
+        ...c0.policy,
+        onboarding: { secretScan: { 'https://github.com/owner/shop': { fixtures: ['test/**'], reason: 'fake keys' } } },
+      },
+    };
+    await onboard();
+    const c = created[0] as Created;
+    expect(c.brief.intent).toContain('found none outside the declared fixtures');
+    expect(c.brief.intent).toContain(
+      'it counted 1 cloud-access-key (cloud-access-key test/keys.test.js 1); those need no acknowledgement',
+    );
+    expect(c.brief.acceptance.at(-1)).toBe(`${HISTORY_ACK_PREFIX} no findings in 2 commits.`);
+    expect(JSON.stringify(c.brief)).not.toContain(key);
+    expect(BriefBodySchema.parse(c.brief)).toEqual(c.brief);
+  });
 });

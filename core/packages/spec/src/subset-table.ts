@@ -70,6 +70,11 @@
 // `required` by default. A pack repo's policy cannot set `optional` (refused by `checkSubset`; the
 // combine table's floor drops it anyway).
 //
+// Issue 24: `onboarding.secretScan.<repo URL>.{fixtures, reason}` (new block), enforced: onboarding's
+// secret-scan fixtures, keyed by repo because a repo being onboarded is not an app yet (its name may
+// have no `apps` entry anywhere). Each glob passes `fixtureGlobProblem`; a pack repo's policy cannot
+// declare any (refused by `checkSubset`; the combine table's floor drops them anyway).
+//
 // v1.x CHT (decision 65): `factory:spec.chat.history` is enforced (default false): it reaches
 // `EffectiveConfig.chat` only when written, and the team chat door reads it.
 //
@@ -79,6 +84,7 @@ import {
   ADD_ON_PACKS,
   APP_TRIGGERS,
   AUTO_MERGE_MODE,
+  fixtureGlobProblem,
   HISTORY_MODES,
   MAP_SUBSET_ROWS,
   ONBOARD_TRIGGERS,
@@ -170,6 +176,8 @@ const AUTO_MERGE_SWITCH =
 const APP_REVIEWS_REASON =
   "required reviews on the app's repo (decision 75): required (the default), or optional, where the CI credential check accepts a default branch with no required review (still a pull request, required status checks, no force-push or deletion, CODEOWNERS) and low-risk auto-merge may merge; a pack policy cannot set optional";
 const RAISE_CAP = 'the raise admission caps, counted under the raise lock (built-in default 2 a day, 3 open)';
+const SECRET_FIXTURES =
+  "onboarding's secret scan (issue 24): a finding in a declared fixture path of the repo is counted as a fixture and does not block; private keys, live payment keys, files secret by name, .env*, a secrets folder at any depth, *.pem and *.key (any case) always block; a glob must name a test folder, a test file word before a literal extension, a literal file, or a fully literal folder chain with a literal extension; a pack policy cannot declare fixtures";
 // v1.x MAP (wave 2 wiring): `path` and `readers` are MAP's own rows; `environment` stays refused.
 const NO_ENVIRONMENT =
   "no sandbox adapter boots an app's devcontainer yet: environment stays refused until one does (MAP)";
@@ -440,6 +448,44 @@ export const allowHostsNarrow = (v: SubsetValue): Narrowing => {
   return null;
 };
 
+/** Issue 24: the rule a refused secret-scan fixture is reported under. */
+export const SECRET_FIXTURE_RULE = 'onboarding.secret-fixture';
+
+/** Issue 24: `onboarding.secretScan.*.fixtures`: each glob allowed by `fixtureGlobProblem`. */
+export const secretFixturesNarrow = (v: SubsetValue): Narrowing => {
+  const list = v.value as string[];
+  for (const [i, glob] of list.entries()) {
+    const why = fixtureGlobProblem(glob);
+    if (why) {
+      return {
+        refuse: `secret-scan fixture ${JSON.stringify(glob)} is refused: ${why}`,
+        fix: 'Name the folders or files that hold test fixtures, such as **/*.test.ts or test/fixtures/**.',
+        at: [i],
+        rule: SECRET_FIXTURE_RULE,
+      };
+    }
+  }
+  return null;
+};
+
+/** Issue 24: `onboarding.secretScan`: one entry per repo (GitHub names compare case-insensitively). */
+const secretScanNarrow = (v: SubsetValue): Narrowing => {
+  const seen = new Set<string>();
+  for (const url of Object.keys((v.value ?? {}) as Record<string, unknown>)) {
+    const k = url.toLowerCase();
+    if (seen.has(k)) {
+      return {
+        refuse: `secret-scan fixtures name the repo ${url} twice (GitHub names compare case-insensitively)`,
+        fix: 'Keep one entry per repo.',
+        at: [url],
+        rule: SECRET_FIXTURE_RULE,
+      };
+    }
+    seen.add(k);
+  }
+  return null;
+};
+
 // v0.8 agentic defence (VS-6): `security` (an `ADD_ON_PACKS` alias) is loaded too: its lock entry
 // pins it, and only `alert` runs read its agents and skills (`loadAddOnPack`: text, never a policy).
 // v1.x wave 1 fix (correctness review 5): an add-on the service does not load yet is refused.
@@ -677,6 +723,15 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
       'kept out of every checkout and refused in every change; the dependency watch sends nothing of a repo but public-registry package names and versions, to api.osv.dev only',
   },
   { path: 'policy:spec.dataBoundaries.history', class: 'enforced', reason: HISTORY, narrow: historyNarrow },
+  { path: 'policy:spec.onboarding', class: 'enforced', reason: SECRET_FIXTURES },
+  { path: 'policy:spec.onboarding.secretScan', class: 'enforced', reason: SECRET_FIXTURES, narrow: secretScanNarrow },
+  {
+    path: 'policy:spec.onboarding.secretScan.*.fixtures',
+    class: 'enforced',
+    reason: SECRET_FIXTURES,
+    narrow: secretFixturesNarrow,
+  },
+  { path: 'policy:spec.onboarding.secretScan.*.reason', class: 'enforced', reason: SECRET_FIXTURES },
   { path: 'policy:spec.packs', class: 'enforced', reason: PACK_TRUST },
   { path: 'policy:spec.packs.allow', class: 'enforced', reason: PACK_TRUST },
 

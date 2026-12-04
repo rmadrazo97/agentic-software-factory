@@ -28,6 +28,10 @@
 // Decision 75: `apps.<name>.reviews: optional` (the per-repo opt-out of required reviews) is a
 // grant too: min in `APP_REVIEWS` order (required < optional); a pack's `reviews` is dropped unless
 // the base sets one, and then only narrows it (a pack can put reviews back, never take them off).
+// Issue 24: `onboarding.secretScan` (secret-scan fixtures per repo) is a grant a pack never makes:
+// under the floor a pack's entries are dropped whole. Two local policies naming the same repo are
+// refused by the guardrails layer (`secretFixtureRepoProblems`, case-insensitive URLs); the table
+// still intersects their globs and keeps the first reason, so the result never widens either.
 
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
 import {
@@ -265,6 +269,32 @@ function ceilings(a: Ceilings | undefined, b: Ceilings | undefined, mode: Mode):
   });
 }
 
+type SecretScan = NonNullable<NonNullable<PolicySpec['onboarding']>['secretScan']>;
+
+function onboarding(
+  a: PolicySpec['onboarding'],
+  b: PolicySpec['onboarding'],
+  mode: Mode,
+): PolicySpec['onboarding'] | undefined {
+  // A pack policy never declares fixtures: the base's entries stand as they are.
+  const bs = mode === 'floor' ? undefined : b?.secretScan;
+  const as = a?.secretScan;
+  if (as === undefined && bs === undefined) return undefined;
+  const out: SecretScan = {};
+  for (const url of dedupe([...Object.keys(as ?? {}), ...Object.keys(bs ?? {})])) {
+    const x = as?.[url];
+    const y = bs?.[url];
+    if (x && y) {
+      const fixtures = dedupe(x.fixtures.filter((g) => y.fixtures.includes(g)));
+      if (fixtures.length > 0) out[url] = { fixtures, reason: x.reason };
+    } else {
+      const e = (x ?? y) as SecretScan[string];
+      out[url] = { fixtures: dedupe(e.fixtures), reason: e.reason };
+    }
+  }
+  return Object.keys(out).length === 0 ? undefined : { secretScan: out };
+}
+
 /** Two policies combined by the table. `floor`: `b` is a pack policy and `a` the base. */
 export function meet(a: PolicySpec, b: PolicySpec, mode: Mode = 'table'): PolicySpec {
   const mt = prune({
@@ -283,6 +313,7 @@ export function meet(a: PolicySpec, b: PolicySpec, mode: Mode = 'table'): Policy
         history: ordered(HISTORY_ORDER, a.dataBoundaries?.history, b.dataBoundaries?.history),
       }),
       packs: prune({ allow: intersect(a.packs?.allow, b.packs?.allow) }),
+      onboarding: onboarding(a.onboarding, b.onboarding, mode),
     }) ?? {}
   );
 }

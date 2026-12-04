@@ -150,4 +150,11 @@ export function addPolicyRows(rows: RowList, policy: AttributedPolicy, o: Policy
     eff ? eff.packsAllow : p.packs?.allow,
     at('packs', 'allow') ?? (eff ? 'built-in' : null),
   );
+
+  // Issue 24: onboarding's secret-scan fixtures, per repo, where a policy declares them.
+  for (const [url, entry] of Object.entries(p.onboarding?.secretScan ?? {})) {
+    const e = (rest: string) => path(`onboarding.secretScan.${url}.${rest}`);
+    rows.add(e('fixtures'), entry.fixtures, at('onboarding', 'secretScan', url, 'fixtures'));
+    rows.add(e('reason'), entry.reason, at('onboarding', 'secretScan', url, 'reason'));
+  }
 }

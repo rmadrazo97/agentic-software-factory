@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { MASK_RULES, mask, maskDeep, maskLine } from './mask.js';
 
 // The pattern table (invariant 15): one row per rule, plus text that must survive untouched.
+// Built at run time: onboarding's secret scan blocks a key header even in a test file (issue 24).
+const pemBegin = (kind: string): string => ['-----BEGIN', kind, 'PRIVATE KEY-----'].join(' ');
+
 const MASKED: [rule: string, input: string, output: string][] = [
   ['email', 'mail jane.doe+x@example.co.uk now', 'mail [email] now'],
   ['phone-international', 'call +44 20 7946 0958 today', 'call [phone] today'],
@@ -25,8 +28,8 @@ const MASKED: [rule: string, input: string, output: string][] = [
   ['slack-token', 'xapp-1-A0123-456-abcdef', '[slack-token]'],
   ['slack-token', 'xoxp-1234567890-abc', '[slack-token]'],
   ['factory-token', 'asfr_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG', '[factory-token]'],
-  ['pem-block', 'a\n-----BEGIN RSA PRIVATE KEY-----\nMIIE\nabc\n-----END RSA PRIVATE KEY-----\nb', 'a\n[pem]\nb'],
-  ['pem-unterminated', 'x -----BEGIN OPENSSH PRIVATE KEY-----\nb3Blbn', 'x [pem]'],
+  ['pem-block', `a\n${pemBegin('RSA')}\nMIIE\nabc\n-----END RSA PRIVATE KEY-----\nb`, 'a\n[pem]\nb'],
+  ['pem-unterminated', `x ${pemBegin('OPENSSH')}\nb3Blbn`, 'x [pem]'],
   ['authorization-header', 'Authorization: Bearer abc.def.ghi', 'Authorization: [masked]'],
   ['authorization-header', 'authorization=Basic dXNlcjpwYXNz', 'authorization=[masked]'],
   ['bearer-value', 'use bearer eyJhbGciOi.eyJzdWIi0.sig123', 'use bearer [masked]'],

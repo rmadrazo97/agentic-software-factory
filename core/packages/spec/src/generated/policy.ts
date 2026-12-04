@@ -51,6 +51,7 @@ export interface PolicySpec {
   mergeTiers?: MergeTiers;
   ceilings?: Ceilings;
   dataBoundaries?: DataBoundaries;
+  onboarding?: Onboarding;
   packs?: PackTrust;
 }
 /**
@@ -147,6 +148,30 @@ export interface Ceilings {
 export interface DataBoundaries {
   deny?: PathGlobs;
   history?: "none" | "aggregates" | "full";
+}
+/**
+ * How onboarding treats a repo before it is an app (issue 24). A local policy only.
+ */
+export interface Onboarding {
+  /**
+   * Secret-scan fixtures per repo, keyed by its https://github.com/<owner>/<name> URL. A finding in a declared path is counted as a fixture, not a blocking finding; private keys, live payment keys, .env*, a secrets folder at any depth, *.pem and *.key (any case) always block.
+   */
+  secretScan?: {
+    [k: string]: SecretFixtures;
+  };
+}
+export interface SecretFixtures {
+  /**
+   * Globs relative to the repo root (as dataBoundaries.deny): letters, digits, . _ - @ + / and * only. Each must be narrow: a whole test folder (test, tests, fixture(s), golden, mock(s), fake(s), testdata, __tests__), a whole test word before a literal extension in the file name (also spec: *.test.ts, *_spec.rb), a literal file, or a fully literal chain of two or more folders and a literal extension; not a wildcard around one or two characters; no segment that could name .env*, secrets, *.pem or *.key in any case. See docs/onboarding/README.md section 3.
+   *
+   * @minItems 1
+   * @maxItems 50
+   */
+  fixtures: [string, ...string[]];
+  /**
+   * Why these paths hold token-shaped text that is not a secret. One line, shown in the onboarding report.
+   */
+  reason: string;
 }
 export interface PackTrust {
   /**

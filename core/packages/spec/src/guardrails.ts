@@ -27,6 +27,7 @@ import type { ModelMap } from './generated/models.js';
 import type { Policy } from './generated/policy.js';
 import { problem, quote } from './problems.js';
 import { effectiveSandboxCeilings, egressWithin, hostsOutside, isolationWithin } from './sandbox.js';
+import { SECRET_FIXTURE_RULE } from './subset-table.js';
 import type { ManifestFile, Tree } from './tree.js';
 
 function policyNames(files: readonly ManifestFile[]): string {
@@ -311,7 +312,43 @@ export function checkGuardrails(tree: Tree, packs: readonly PolicySpec[] = []): 
     ...appProblems(f, factory, inForce),
     ...readersProblems(f, tree, combined, packs),
     ...modelProblems(f, factory, tree.models),
+    ...secretFixtureRepoProblems(inForce),
   ];
+}
+
+/**
+ * Issue 24: one local policy per repo's secret-scan fixtures. Two policies in force naming the same
+ * repo URL (GitHub names compare case-insensitively) are refused: which globs and reason hold would
+ * otherwise depend on the combine (it intersects and keeps the first reason). One file naming a
+ * repo twice is refused by the subset row.
+ */
+function secretFixtureRepoProblems(inForce: readonly ManifestFile[]): SpecProblem[] {
+  const out: SpecProblem[] = [];
+  const first = new Map<string, string>();
+  for (const p of inForce) {
+    const seenHere = new Set<string>();
+    for (const url of Object.keys((p.parsed.value as Policy).spec.onboarding?.secretScan ?? {})) {
+      const k = url.toLowerCase();
+      if (seenHere.has(k)) continue;
+      seenHere.add(k);
+      const other = first.get(k);
+      if (other === undefined) {
+        first.set(k, p.path);
+        continue;
+      }
+      out.push(
+        problem(
+          'guardrails',
+          SECRET_FIXTURE_RULE,
+          p.path,
+          p.parsed.locate(['spec', 'onboarding', 'secretScan', url]),
+          `secret-scan fixtures for ${quote(url)} are declared in ${other} too`,
+          'Declare a repo’s fixtures in one local policy.',
+        ),
+      );
+    }
+  }
+  return out;
 }
 
 /**

@@ -1,0 +1,10 @@
+{
+  "kind": "onboard",
+  "app": "sdk",
+  "repo": {
+    "owner": "owner",
+    "name": "sdk"
+  },
+  "scriptsDir": "../harness/scripts",
+  "history": null
+}

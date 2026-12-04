@@ -214,6 +214,8 @@ export function buildEffectiveConfig(
     },
     deny: combined.deny,
     packsAllow: [...packs.allow],
+    // Issue 24: set only when a local policy declares secret-scan fixtures (absent stays absent).
+    ...(combined.secretScan !== null ? { onboarding: { secretScan: combined.secretScan } } : {}),
   };
 
   return {

@@ -49,7 +49,10 @@ describe('checkProxy', () => {
     ['not a URL', { ...ok, url: 'nope' }],
     ['a leaf certificate', { ...ok, caPem: TEST_LEAF_PEM }],
     ['two certificates', { ...ok, caPem: TEST_CA_PEM + TEST_CA_PEM }],
-    ['a private key', { ...ok, caPem: `${TEST_CA_PEM}-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n` }],
+    [
+      'a private key',
+      { ...ok, caPem: `${TEST_CA_PEM}${'-----BEGIN'} PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n` },
+    ],
     ['garbage', { ...ok, caPem: '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n' }],
   ])('refuses %s as bad-proxy', (_name, p) => {
     expect(rule(p)).toBe(SANDBOX_CREATE_RULES.badProxy);

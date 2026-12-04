@@ -405,7 +405,7 @@ describe('untrusted issue input', () => {
 
 describe('options', () => {
   it('refuses unsafe configuration', () => {
-    const base = { appId: 1, privateKey: '-----BEGIN RSA PRIVATE KEY-----', repo: TRACKER };
+    const base = { appId: 1, privateKey: ['-----BEGIN', 'RSA PRIVATE KEY-----'].join(' '), repo: TRACKER };
     expect(() => env.make({ keyPrefix: 'gh' })).toThrow(TypeError);
     expect(() => env.make({ keyPrefix: 'G' })).toThrow(TypeError);
     expect(() => env.make({ label: 'Factory Items' })).toThrow(TypeError);

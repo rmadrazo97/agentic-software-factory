@@ -6,8 +6,10 @@
 import type { EffectiveConfig, HistoryAggregates, Repo, Run, StoreQueries } from '@asf/api';
 import type { Forge } from '@asf/seams';
 import { denyFor } from '../mounts.js';
+import { HISTORY_SCAN_LIMITS } from './constants.js';
 import { readHistory } from './history.js';
 import { ackState, scanHistory } from './history-secrets.js';
+import { repoFixtures } from './secrets.js';
 
 export interface StepFactsDeps {
   forge: Pick<Forge, 'mirror'>;
@@ -27,7 +29,9 @@ export async function onboardStepFacts(
 ): Promise<StepFacts> {
   try {
     const { gitDir } = await deps.forge.mirror(i.repo);
-    const scan = await scanHistory(gitDir, i.run.appCommit);
+    // Issue 24: the same fixture list as the estimate's scan, so the fingerprint can match.
+    const fixtures = repoFixtures(i.config, i.repo)?.fixtures ?? [];
+    const scan = await scanHistory(gitDir, i.run.appCommit, HISTORY_SCAN_LIMITS, fixtures);
     if (!scan.ok) return { ok: false, why: 'unreadable' };
     const accepted = await deps.store.getAcceptedBrief(i.run.workItemId);
     const gate = ackState(scan, accepted?.body.acceptance ?? null);

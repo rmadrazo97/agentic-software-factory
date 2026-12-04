@@ -36,4 +36,9 @@ export interface PolicySpec {
   };
   dataBoundaries?: { deny?: string[]; history?: HistoryLevel };
   packs?: { allow?: string[] };
+  /**
+   * Issue 24: onboarding's secret-scan fixtures, keyed by repo URL (`secret-fixtures.ts`). A local
+   * policy only: a pack policy cannot declare them (the combine floor drops them).
+   */
+  onboarding?: { secretScan?: Record<string, { fixtures: string[]; reason: string }> };
 }

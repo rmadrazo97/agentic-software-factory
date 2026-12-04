@@ -26,8 +26,10 @@ import {
 import { ForgeError } from '@asf/seams';
 import { inLinkedAccount } from '../account.js';
 import type { Caller, RunControl, ServiceContext } from '../context.js';
+import { HISTORY_SCAN_LIMITS } from './constants.js';
 import { canonicalRepoUrl, countRepo, onboardBrief, onboardLimits } from './estimate.js';
 import { type HistoryScan, scanHistory } from './history-secrets.js';
+import { repoFixtures } from './secrets.js';
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 /** Days the item's request text (the canonical repo URL) is kept: as a request's text. */
@@ -107,7 +109,8 @@ export async function handleOnboard(
     counts = await countRepo(gitDir, head.sha);
     // v0.8 (onboarding §3): the history secret scan, before any model call. Its result goes into
     // the estimate; accepting the estimate acknowledges its findings (`history-secrets.ts`).
-    history = await scanHistory(gitDir, head.sha);
+    // Issue 24: findings in the repo's declared fixture paths need no acknowledgement.
+    history = await scanHistory(gitDir, head.sha, HISTORY_SCAN_LIMITS, repoFixtures(config, repo)?.fixtures ?? []);
   } catch (err) {
     if (err instanceof ForgeError && err.code === 'not-found') {
       throw new ApiError('refused', 'the repository has no commits to onboard', 'repo-empty');
@@ -125,6 +128,12 @@ export async function handleOnboard(
       findings: history.findings.reduce((n, f) => n + f.count, 0),
       commits: new Set(history.findings.map((f) => f.commit)).size,
       truncated: history.truncated,
+    });
+  }
+  if (history.fixtures.length > 0) {
+    deps.log.info('onboard.history_fixtures', {
+      hits: history.fixtures.reduce((n, h) => n + h.count, 0),
+      paths: history.fixtures.length,
     });
   }
   const brief = onboardBrief({ app: input.name, repo, counts, limits: onboardLimits(config), history });

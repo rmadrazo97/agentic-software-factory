@@ -1,0 +1,25 @@
+{
+  "level": 2,
+  "commands": [
+    {
+      "kind": "install",
+      "command": "npm ci"
+    },
+    {
+      "kind": "build",
+      "command": "npm run build"
+    },
+    {
+      "kind": "test",
+      "command": "npm run test"
+    }
+  ],
+  "baseline": {
+    "build": true,
+    "failing": 0,
+    "flaky": 0
+  },
+  "secretFindings": 0,
+  "gaps": ["The secret scan printed 6 fixture hits in the owner's declared test fixture paths; they are not findings."],
+  "agentsMd": ["AGENTS.md"]
+}

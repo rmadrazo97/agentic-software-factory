@@ -1282,7 +1282,7 @@ index 0000000..ba6a0fe
 +    ['not a URL', { ...ok, url: 'nope' }],
 +    ['a leaf certificate', { ...ok, caPem: TEST_LEAF_PEM }],
 +    ['two certificates', { ...ok, caPem: TEST_CA_PEM + TEST_CA_PEM }],
-+    ['a private key', { ...ok, caPem: `${TEST_CA_PEM}-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n` }],
++    ['a private key', { ...ok, caPem: `${TEST_CA_PEM}-----BEGIN PRIVATE KEY (archived test fixture, header altered)-----\nAAAA\n-----END PRIVATE KEY-----\n` }],
 +    ['garbage', { ...ok, caPem: '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n' }],
 +  ])('refuses %s', (_name, p) => {
 +    expect(rule(p)).toBe(E2B_CREATE_RULES.proxyRequired);

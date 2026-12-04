@@ -2,10 +2,10 @@
 // in temp folders: a node app that reaches level 2, and a make app with a failing test, a flaky
 // test and a committed secret, which stays at level 1. Plus `shellcheck` over all four.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { OnboardReportSchema } from '@asf/api';
+import { OnboardReportSchema, SECRET_FIXTURES_KIT_FILE, secretFixturesKitText } from '@asf/api';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ONBOARD_SCRIPTS, ONBOARD_SCRIPTS_DIR } from './layout.js';
 import { PACK_ROOT } from './root.js';
@@ -359,6 +359,111 @@ describe('onboard scripts read the repo as data', () => {
     ]);
     expect(value(scan, 'findings')).toBe('4');
     expect(scan).not.toContain(FAKE_KEY);
+  });
+
+  // Issue 24: the owner's declared fixtures, written by the service beside the scripts.
+  describe('secret-scan with declared fixtures', () => {
+    const TOKEN = ['ghp', '_', 'c'.repeat(36)].join('');
+    const PEM = ['-----BEGIN', 'RSA PRIVATE KEY-----'].join(' ');
+
+    /** The scripts copied to a folder of their own, with `secret-fixtures` beside them. */
+    function scriptsWith(kitText: string | null): string {
+      const dir = join(temp('asf-onboard-kit-'), 'scripts');
+      cpSync(SCRIPTS, dir, { recursive: true });
+      if (kitText !== null) writeFileSync(join(dir, SECRET_FIXTURES_KIT_FILE), kitText);
+      return dir;
+    }
+    /** One script from `dir` (the copy beside the fixtures file). */
+    const scriptIn = (dir: string, name: string, repo: string, state: string): Run => {
+      const r = spawnSync('bash', [join(dir, name)], {
+        cwd: repo,
+        encoding: 'utf8',
+        env: { ...process.env, ASF_ONBOARD_STATE: state, GIT_CONFIG_GLOBAL: '/dev/null' },
+        timeout: 120_000,
+      });
+      return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+    };
+    const scan = (dir: string, repo: string, state: string): Run => scriptIn(dir, 'secret-scan', repo, state);
+    const REPO = {
+      'src/mask.test.ts': `const a = "${TOKEN}";\nconst b = "${TOKEN}";\n`,
+      'test/fixtures/keys.json': `{"k": "${FAKE_KEY}"}\n`,
+      'test/fixtures/rsa.json': `"${PEM}"\n`,
+      'test/fixtures/.env.test': `T=${TOKEN}\n`,
+      'src/config.py': `key = "${FAKE_KEY}"\n`,
+    };
+
+    it('prints fixture hits apart; findings elsewhere and those that always block still count', () => {
+      const repo = fixtureRepo(REPO);
+      const state = temp('asf-onboard-state-');
+      const out = ok(scan(scriptsWith(secretFixturesKitText(['**/*.test.ts', 'test/fixtures/**'])), repo, state));
+      expect(lines(out, 'finding')).toEqual([
+        ['finding', 'cloud-access-key', 'src/config.py', '1'],
+        ['finding', 'env-file', 'test/fixtures/.env.test', '1'],
+        ['finding', 'forge-token', 'test/fixtures/.env.test', '1'],
+        ['finding', 'private-key', 'test/fixtures/rsa.json', '1'],
+      ]);
+      expect(lines(out, 'fixture')).toEqual([
+        ['fixture', 'cloud-access-key', 'test/fixtures/keys.json', '1'],
+        ['fixture', 'forge-token', 'src/mask.test.ts', '2'],
+      ]);
+      expect(value(out, 'findings')).toBe('4');
+      expect(value(out, 'fixtures')).toBe('3');
+      expect(out).not.toContain(TOKEN);
+      expect(out).not.toContain(FAKE_KEY);
+      expect(readFileSync(join(state, 'secrets.txt'), 'utf8')).toBe(out);
+    });
+
+    it('level counts findings only: hits in the fixture paths change no level or gap', { timeout: 120_000 }, () => {
+      const repo = fixtureRepo({ ...NODE_APP, 'AGENTS.md': '# app\n', 'test/auth.test.js': `t = "${TOKEN}"\n` });
+      const state = join(temp('asf-onboard-state-'), 's');
+      const dir = scriptsWith(secretFixturesKitText(['**/*.test.js']));
+      const run = (name: string) => ok(scriptIn(dir, name, repo, state));
+      run('detect');
+      run('baseline');
+      const out = run('secret-scan');
+      expect(value(out, 'findings')).toBe('0');
+      expect(value(out, 'fixtures')).toBe('1');
+      const report = OnboardReportSchema.parse(JSON.parse(run('level')));
+      expect(report.secretFindings).toBe(0);
+      expect(report.level).toBe(2);
+      expect(JSON.stringify(report)).not.toContain(TOKEN);
+    });
+
+    it('a secrets folder at any depth, and .env*, *.pem, *.key in any case, block inside fixtures', () => {
+      const repo = fixtureRepo({
+        'test/fixtures/Secrets/a.json': `"${TOKEN}"\n`,
+        'test/fixtures/K.PEM': `"${TOKEN}"\n`,
+        'test/fixtures/x.Key': `"${TOKEN}"\n`,
+        'test/fixtures/.ENV.json': `"${TOKEN}"\n`,
+        'test/fixtures/ok.json': `"${TOKEN}"\n`,
+      });
+      const out = ok(scan(scriptsWith(secretFixturesKitText(['test/fixtures/**'])), repo, temp('asf-onboard-state-')));
+      expect(lines(out, 'finding').map((l) => l[2])).toEqual([
+        'test/fixtures/.ENV.json',
+        'test/fixtures/K.PEM',
+        'test/fixtures/Secrets/a.json',
+        'test/fixtures/x.Key',
+      ]);
+      expect(lines(out, 'fixture')).toEqual([['fixture', 'forge-token', 'test/fixtures/ok.json', '1']]);
+    });
+
+    it('without the file the output is as before: no fixture lines, no fixtures total', () => {
+      const repo = fixtureRepo(REPO);
+      const out = ok(scan(scriptsWith(null), repo, temp('asf-onboard-state-')));
+      expect(lines(out, 'fixture')).toEqual([]);
+      expect(value(out, 'fixtures')).toBeUndefined();
+      expect(value(out, 'findings')).toBe('7');
+    });
+
+    it('a file holding anything but compiled globs fails the scan', () => {
+      const repo = fixtureRepo(REPO);
+      for (const text of ['$(touch PWNED)\n', 'a b\n', '(unclosed\n']) {
+        const r = scan(scriptsWith(text), repo, temp('asf-onboard-state-'));
+        expect(r.status, text).toBe(2);
+        expect(r.stderr).toMatch(/secret-fixtures holds/);
+      }
+      expect(existsSync(join(repo, 'PWNED'))).toBe(false);
+    });
   });
 
   it('detect runs nothing, copies no manifest text into a command, and skips control-character paths', () => {

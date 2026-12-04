@@ -7,6 +7,7 @@ import {
   type BriefBody,
   BriefBodySchema,
   type EffectiveConfig,
+  fixtureHits,
   maskLine,
   type Repo,
   STEP_LIMITS,
@@ -92,23 +93,42 @@ export function onboardBrief(i: {
   return BriefBodySchema.parse(body);
 }
 
+/** A repo path as fixed text may show it: the safe character set, masked and capped; else a placeholder. */
+export function safePath(path: string): string {
+  return AggregatePathSchema.safeParse(path).success ? maskLine(path, 120) : '(a path with unusual characters)';
+}
+
 /** The estimate's sentences on the history scan: counts, then findings by rule, path and commit. */
 function historySentences(scan: Extract<HistoryScan, { ok: true }>): string[] {
+  // Issue 24: hits in the declared fixture paths, per rule, then the first paths (paths are not
+  // secret; values never appear); they need no acknowledgement.
+  const hits = scan.fixtures ?? [];
+  const listedHits = hits.slice(0, HISTORY_SCAN_LIMITS.listed).map((h) => `${h.rule} ${safePath(h.path)} ${h.count}`);
+  const moreHits = hits.length - listedHits.length;
+  const fixtures =
+    hits.length === 0
+      ? []
+      : [
+          `In the fixture paths the control repo's policy declares for this repo it counted ${fixtureHits(hits)
+            .map((h) => `${h.count} ${h.rule}`)
+            .join(
+              ', ',
+            )} (${listedHits.join('; ')}${moreHits > 0 ? `; and ${moreHits} more paths` : ''}); those need no acknowledgement.`,
+        ];
   if (!needsAck(scan)) {
     return [
-      `The service scanned ${scan.blobs} blobs in ${scan.commits} commits of history for secrets and found none.`,
+      `The service scanned ${scan.blobs} blobs in ${scan.commits} commits of history for secrets and found none${hits.length > 0 ? ' outside the declared fixtures' : ''}.`,
+      ...fixtures,
     ];
   }
-  const listed = scan.findings.slice(0, HISTORY_SCAN_LIMITS.listed).map((f) => {
-    const path = AggregatePathSchema.safeParse(f.path).success
-      ? maskLine(f.path, 120)
-      : '(a path with unusual characters)';
-    return `${f.rule} in ${path} at ${f.commit.slice(0, 12)}`;
-  });
+  const listed = scan.findings
+    .slice(0, HISTORY_SCAN_LIMITS.listed)
+    .map((f) => `${f.rule} in ${safePath(f.path)} at ${f.commit.slice(0, 12)}`);
   const more = scan.findings.length - listed.length;
   const cut = scan.truncated ? ' and stopped at its bounds' : '';
   return [
     `The service's history secret scan found ${scan.findings.length} finding(s)${cut}: ${listed.join('; ') || 'none listed'}${more > 0 ? `; and ${more} more` : ''}.`,
     'No pull request opens until they are acknowledged: accepting this estimate does that. Rotate them first.',
+    ...fixtures,
   ];
 }
