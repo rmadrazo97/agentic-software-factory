@@ -25,13 +25,12 @@ import { ClaudeHarness } from '@asf/harness-claude';
 import { EnvoyRunner, type GuardResult, probeHostFirewall } from '@asf/proxy';
 import { anthropicRoute, openRouterRoute } from '@asf/route-key';
 import { createE2bSandbox, STEP_ROOT } from '@asf/sandbox-e2b';
-import { OpenLocalProxy, PocVmSandbox, type RunnerChannel, sshChannel, vmSeatHost } from '@asf/sandbox-poc';
+import { OpenLocalProxy, PocVmSandbox, type RunnerChannel, sshChannel, vmSandboxHost } from '@asf/sandbox-poc';
 import {
   type AdvisorySource,
   type Clock,
   type DumpStore,
   type Environment,
-  hashRunToken,
   type KeyRoute,
   type ModelRoute,
   type ModelRoutes,
@@ -45,7 +44,7 @@ import {
   type Telemetry,
   type Tracker,
 } from '@asf/seams';
-import { createSeatBox, SandboxTools, type SeatBox, type SeatRunnerChannel, sshSeatChannel } from '@asf/seat-box';
+import { createSeatBox, type SeatBox, type SeatRunnerChannel, sshSeatChannel } from '@asf/seat-box';
 import { spec as specApi } from '@asf/spec';
 import type { PgStore } from '@asf/store';
 import { OtlpTelemetry, otlpConfigFromEnv } from '@asf/telemetry-otlp';
@@ -75,7 +74,6 @@ import {
   type Retention,
   type Reviewer,
   type RunControl,
-  type SeatTools,
   type ServiceAdapters,
   type ServiceConfig,
   type ServiceContext,
@@ -117,6 +115,19 @@ export const SEAT_ROUTE: SeatRoute = Object.freeze({
   name: 'seat',
   countsSpend: false,
   prepare: async () => ({ env: {}, passThroughHosts: [...SEAT_PASS_THROUGH_HOSTS], harnessHost: 'seat-box' as const }),
+});
+
+/**
+ * Draft decision 85: route `seat` in local mode (`deploy.mode: local`, decision 80). The same route,
+ * with the harness on the `sandbox` host: the Lima VM step folder, Claude's built-in tools
+ * (`STEP_TOOLS`), the task over MCP (`get_step_input`) through the runner's ssh forward. Local mode
+ * already shares one VM between the login and the agent (`LOCAL_MODE_PROTECTIONS_OFF`), so the
+ * seat-box split adds no protection there; cloud installs keep `SEAT_ROUTE`.
+ */
+export const LOCAL_SEAT_ROUTE: SeatRoute = Object.freeze({
+  name: 'seat',
+  countsSpend: false,
+  prepare: async () => ({ env: {}, passThroughHosts: [...SEAT_PASS_THROUGH_HOSTS], harnessHost: 'sandbox' as const }),
 });
 
 // ---- v0.7: the key routes and the budget (plan-v0.7 3.1 to 3.6) ----
@@ -171,7 +182,10 @@ export interface ModelRouteWiring {
  * step closed (`route-not-wired`), so a `seat` run never crosses the switch.
  */
 export function modelRoutesFor(deploy: DeployConfig | undefined, o: KeyRouteWiringOptions = {}): ModelRouteWiring {
-  if (!deploy?.modelKey) return { routes: { seat: SEAT_ROUTE }, off: [] };
+  // Draft decision 85: local mode's seat route runs the harness on the VM's `sandbox` host. (Local
+  // mode never starts with `deploy.modelKey`: `localModeStartProblems`.)
+  if (!deploy?.modelKey)
+    return { routes: { seat: deployModeOf(deploy) === 'local' ? LOCAL_SEAT_ROUTE : SEAT_ROUTE }, off: [] };
   const routes: { -readonly [K in keyof ModelRoutes]: ModelRoutes[K] } = {
     'anthropic-api': anthropicApiRoute(deploy, o),
   };
@@ -553,24 +567,18 @@ export function seatChannel(
 }
 
 /**
- * Decision 80 (`deploy.mode: local`): the sandbox, proxy, harness host and tools over one VM sandbox
- * (the Lima VM's `PocVmSandbox` in wiring; a fake in the e2e suite, so the scenarios run this code).
- * The open-local proxy starts nothing (egress is open, decision 66); the `seat-box` host runs the
- * harness in the step's own VM folder with candidate A's argv; the four tools exec in that same VM.
- * There is no seat guard: the login, the harness folder and the agent's commands share the VM
- * (what local mode sets aside, `LOCAL_MODE_PROTECTIONS_OFF`).
+ * Decision 80 (`deploy.mode: local`): the sandbox, proxy and harness host over one VM sandbox (the
+ * Lima VM's `PocVmSandbox` in wiring; a fake in the e2e suite, so the scenarios run this code). The
+ * open-local proxy starts nothing (egress is open, decision 66). Draft decision 85: the `sandbox`
+ * host runs the harness in the step's own VM folder with Claude's built-in tools, as v0.5 did; no
+ * seat tools are wired, so the MCP door lists none of the four. There is no seat guard: the login,
+ * the harness folder and the agent's commands share the VM (what local mode sets aside,
+ * `LOCAL_MODE_PROTECTIONS_OFF`).
  */
 export function localModeParts(o: {
   vm: Sandbox;
-}): Required<Pick<ServiceAdapters, 'sandbox' | 'proxy' | 'harnessHosts' | 'seatTools'>> {
-  const tools = new SandboxTools({ sandbox: o.vm });
-  const seatTools: SeatTools = {
-    tools,
-    startStep(i) {
-      return { end: tools.bind(hashRunToken(i.runToken), { handle: i.handle, kind: i.kind, env: i.env }) };
-    },
-  };
-  return { sandbox: o.vm, proxy: new OpenLocalProxy(), harnessHosts: { 'seat-box': vmSeatHost(o.vm) }, seatTools };
+}): Required<Pick<ServiceAdapters, 'sandbox' | 'proxy' | 'harnessHosts'>> {
+  return { sandbox: o.vm, proxy: new OpenLocalProxy(), harnessHosts: { sandbox: vmSandboxHost(o.vm) } };
 }
 
 /**
@@ -581,7 +589,7 @@ export function localModeParts(o: {
  */
 export function localSandboxAdapters(
   config: ServiceConfig,
-): Required<Pick<ServiceAdapters, 'sandbox' | 'proxy' | 'harnessHosts' | 'seatTools'>> {
+): Required<Pick<ServiceAdapters, 'sandbox' | 'proxy' | 'harnessHosts'>> {
   const problems = localModeStartProblems(config);
   if (problems.length > 0) throw new DeployWiringError(localModeRefusal(problems));
   // The harness in the VM reaches the MCP door through the channel's forward of `ports.mcp`.
@@ -941,12 +949,17 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
  * config (`vm.sshConfigPath`, written by setup), or no config file at all (`-F none`): the
  * owner's `~/.ssh/config` and its `Host *` options (mux masters, forwards, proxies) never apply.
  */
-export function vmChannel(config: Pick<ServiceConfig, 'vm' | 'ports'>): RunnerChannel {
+export function vmChannel(
+  config: Pick<ServiceConfig, 'vm' | 'ports'>,
+  o: { mcpForward?: boolean } = {},
+): RunnerChannel {
   return sshChannel({
     target: config.vm.sshTarget,
     identityFile: config.vm.sshKeyPath,
     configFile: config.vm.sshConfigPath ?? 'none',
-    mcpPort: config.ports.mcp,
+    // `exec` carries `-R <mcp>` with ExitOnForwardFailure. Only the harness's own exec needs it: a
+    // second exec while the harness holds the port (a tool call) would fail its forward and exit.
+    ...(o.mcpForward === false ? {} : { mcpPort: config.ports.mcp }),
   });
 }
 

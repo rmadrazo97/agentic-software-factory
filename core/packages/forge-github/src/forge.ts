@@ -728,6 +728,10 @@ export class GitHubForge implements Forge {
       if (s === 403 && !/rate limit/i.test(msg)) return 'refused';
       if (s === 422 && /rule|restrict|protect|cannot create/i.test(msg) && !/already exists/i.test(msg))
         return 'refused';
+      // GitHub's REST API answers a ruleset-blocked creation with a bare 422 "Reference update
+      // failed" (seen on the first real install, 2026-12-04). That text alone proves nothing, so it
+      // counts as refused only when GitHub's own rules for the probe branch include `creation`.
+      if (s === 422 && /reference update failed/i.test(msg) && (await this.creationRuled(r, ref))) return 'refused';
       throw toForgeError(e, 'POST ref (probe)');
     }
     try {
@@ -736,6 +740,22 @@ export class GitHubForge implements Forge {
       // The answer stands; a leftover probe ref is visible in the branch list.
     }
     return 'created';
+  }
+
+  /** True when an active ruleset's `creation` rule applies to `branch` (any read failure: false). */
+  private async creationRuled(r: Repo, branch: string): Promise<boolean> {
+    try {
+      const kit = this.kit(r);
+      const rules = await kit.paginate(kit.rest.repos.getBranchRules, {
+        owner: r.owner,
+        repo: r.name,
+        branch,
+        per_page: 100,
+      });
+      return rules.some((x) => x.type === 'creation');
+    } catch {
+      return false;
+    }
   }
 
   // ---- v0.8 (plan-v0.8 §5): the five reads. Each throws `ForgeError` on any failure, never a

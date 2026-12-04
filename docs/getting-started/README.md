@@ -35,7 +35,7 @@ What local mode wires: the Lima VM sandbox (decision 66: open egress), your Clau
 
 - No microVM: every run shares one Lima VM (isolation `poc-vm`, recorded on each run row).
 - Open egress: no run proxy (recorded as `open` on each run row).
-- Your `claude` login is in the same VM as the agent's commands.
+- Your `claude` login is in the same VM as the agent's commands. The agent runs in its step's folder in that VM with Claude's built-in tools (read, edit, shell), as in v0.5, not through a seat box (draft decision 85).
 
 The service, Postgres, the GitHub App key and the API tokens stay on your machine. The VM cannot connect to your machine.
 

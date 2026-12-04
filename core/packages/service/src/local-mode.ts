@@ -14,6 +14,7 @@ import {
   LOCAL_MODE_PROTECTIONS_OFF,
   type LocalModeView,
   localModeView,
+  MCP_PATH,
   routeOf,
 } from '@asf/api';
 import type { EgressPlan, Refusal } from '@asf/seams';
@@ -163,19 +164,24 @@ export function logLocalMode(log: ServiceLogger): void {
 /**
  * Decision 80: the run's egress plan in local mode. The Lima VM's egress is open (decision 66) and
  * no proxy enforces anything, so the plan says exactly that (`open: true`, nothing listed); it is
- * the run's record, handed to the open-local proxy. What open egress still never carries is
- * refused: a key route's model rule (seat route only, decision 69), the MCP door rule (the harness
- * runs on the `seat-box` host), and any app credential, or an unknown list (security 4's credential
- * half, inv-52). Nothing is ever injected.
+ * the run's record, handed to the open-local proxy. Draft decision 85: the harness runs on the
+ * `sandbox` host in the VM step folder (built-in tools), so a step with a run token carries the MCP
+ * door rule; it is kept on the plan as asked (the executor checks it), and the door is reached
+ * through the runner's ssh forward of `ports.mcp`, never through a proxy. What open egress still
+ * never carries is refused: a key route's model rule (seat route only, decision 69), any harness
+ * host but `sandbox` (local mode wires no `seat-box` host), a malformed MCP rule, and any app
+ * credential, or an unknown list (security 4's credential half, inv-52). Nothing is ever injected.
  */
 export function localEgressPlan(
   i: Pick<EgressPlanRequest, 'runId' | 'route' | 'appCredentials' | 'mcp'>,
 ): EgressPlan | Refusal[] {
   const out: Refusal[] = [];
   if (i.route?.model) out.push({ rule: R.modelRule, message: 'local mode runs the seat route only: no model rule' });
-  if (i.route?.harnessHost !== 'seat-box')
-    out.push({ rule: R.harnessHost, message: 'local mode runs the harness on the seat-box host in the Lima VM' });
-  if ((i.mcp ?? null) !== null) out.push({ rule: R.mcpRule, message: 'local mode needs no MCP door rule' });
+  if (i.route?.harnessHost !== 'sandbox')
+    out.push({ rule: R.harnessHost, message: 'local mode runs the harness on the sandbox host in the Lima VM' });
+  const mcp = i.mcp ?? null;
+  if (mcp !== null && !(Number.isSafeInteger(mcp.port) && mcp.port > 0 && mcp.path === MCP_PATH))
+    out.push({ rule: R.mcpRule, message: 'the MCP door rule is not the door’s port and path' });
   if (!Array.isArray(i.appCredentials))
     out.push({
       rule: R.appCredentialsUnknown,
@@ -184,7 +190,12 @@ export function localEgressPlan(
   else if (i.appCredentials.length > 0)
     out.push({ rule: R.appCredential, message: 'open egress is refused while the app lists a credential' });
   if (out.length > 0) return out;
-  return { runId: i.runId, sandbox: { mirrors: [], tunnels: [], open: true, inject: [] }, seat: null };
+  return {
+    runId: i.runId,
+    sandbox: { mirrors: [], tunnels: [], open: true, inject: [] },
+    seat: null,
+    ...(mcp !== null ? { mcp: { port: mcp.port, path: mcp.path } } : {}),
+  };
 }
 
 /** The egress module in local mode: `plan` is `localEgressPlan`; `collect` is the module's own. */

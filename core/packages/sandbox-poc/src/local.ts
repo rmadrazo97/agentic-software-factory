@@ -4,10 +4,15 @@
 //
 // - `OpenLocalProxy`: the run proxy seam with nothing behind it. Egress from the Lima VM is open
 //   (decision 66), so there is no listener, nothing to enforce and nothing denied. It still refuses
-//   what open egress must never carry: a key route's model rule, an injected secret, the MCP rule.
-// - `vmSeatHost`: the `seat-box` harness host in the same VM. The harness runs in the step's own
-//   folder of the Lima VM (as v0.5 ran it), with candidate A's argv (no built-in tools, the four
-//   MCP tools only); the owner's `claude` login is in that VM (`holdsLogin`), beside agent commands.
+//   what open egress must never carry: a key route's model rule, an injected secret. The MCP door
+//   rule is accepted and needs nothing here: the harness reaches the door through the runner's
+//   ssh forward of `ports.mcp` (draft decision 85).
+// - `vmSandboxHost`: the `sandbox` harness host in the same VM (draft decision 85). The harness runs
+//   in the step's own folder of the Lima VM with Claude's built-in tools, as v0.5 ran it; the
+//   owner's `claude` login is in that VM (`holdsLogin`), beside agent commands.
+//   It replaces decision 80's in-VM `seat-box` host (candidate A's argv, the four MCP tools only):
+//   the VM runner refuses those tools' commands (`binary outside the harness folder`), so every tool
+//   call failed (first real install, 2026-12-04).
 import {
   type EgressPlan,
   type ExecRes,
@@ -74,8 +79,12 @@ export class OpenLocalProxy implements ProxySeam {
       refusals.push({ rule: R.secret, message: 'open egress never carries a secret' });
     if ((plan?.sandbox?.inject ?? []).length > 0)
       refusals.push({ rule: R.inject, message: 'open egress never injects a credential' });
-    if ((plan?.mcp ?? null) !== null)
-      refusals.push({ rule: R.mcp, message: 'the MCP door is not reached through an open-local proxy' });
+    // Draft decision 85: the MCP door rule is accepted and needs nothing here (no listener); the
+    // harness reaches the door through the runner's ssh forward, never through this proxy. A rule
+    // that is not a port and an absolute path is still refused.
+    const mcp = plan?.mcp ?? null;
+    if (mcp !== null && !(Number.isSafeInteger(mcp.port) && mcp.port > 0 && /^\/[!-~]*$/.test(mcp.path ?? '')))
+      refusals.push({ rule: R.mcp, message: 'the MCP door rule is not a port and a path' });
     if (refusals.length > 0) throw new ProxyRefused(refusals);
     const h: ProxyHandle = {
       id: `open-local-${++this.seq}-${plan.runId}`.slice(0, 160),
@@ -106,20 +115,28 @@ export class OpenLocalProxy implements ProxySeam {
   }
 }
 
-/**
- * Local mode's `seat-box` harness host over the Lima VM sandbox: `exec` writes the plan's files into
- * the step's harness folder and runs the harness in its worktree folder (the seams' in-sandbox
- * bridge, on the step's own handle); `kill` destroys that step's sandbox. A step with no sandbox
- * fails closed (`unknown-handle`).
- */
-export function vmSeatHost(vm: Sandbox): HarnessHost {
-  const handleOf = async (runId: string, stepId: string) => {
+/** The Lima VM step folder of one step; none fails closed (`unknown-handle`). */
+function stepHandle(vm: Sandbox) {
+  return async (runId: string, stepId: string) => {
     const h = (await vm.list(runId)).find((x) => x.runId === runId && x.stepId === stepId);
     if (!h) throw new SandboxError('unknown-handle', 'no Lima VM step folder for that step');
     return h;
   };
+}
+
+/**
+ * Draft decision 85: local mode's `sandbox` harness host over the Lima VM sandbox. `exec` writes the
+ * plan's files into the step's harness folder and runs the harness in its worktree folder (the
+ * seams' in-sandbox bridge, on the step's own handle), with Claude's built-in tools; `kill` destroys
+ * that step's sandbox. The owner's login is in that VM (`holdsLogin`). No `digest`: the runner pins
+ * the binary to the step's harness folder and the step checks its version (invariant 4); the digest
+ * check (inv-66) is a key route's, and local mode runs the seat route only. A step with no sandbox
+ * fails closed (`unknown-handle`).
+ */
+export function vmSandboxHost(vm: Sandbox): HarnessHost {
+  const handleOf = stepHandle(vm);
   return {
-    name: 'seat-box',
+    name: 'sandbox',
     holdsLogin: true,
     async exec(runId: string, stepId: string, plan: LaunchPlan, timeoutMs: number): Promise<ExecRes> {
       const h = await handleOf(runId, stepId);
