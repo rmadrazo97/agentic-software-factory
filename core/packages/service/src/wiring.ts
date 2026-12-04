@@ -562,8 +562,14 @@ export function seatChannel(
  */
 export function localModeParts(o: {
   vm: Sandbox;
+  /**
+   * The same VM over a channel without the MCP forward, for the four tools. Their `exec` calls run
+   * while the harness's `exec` holds the forwarded port; with the forward they all fail (first
+   * real install, 2026-12-04: every `sh`/`read` answered `unavailable`). Defaults to `vm`.
+   */
+  toolsVm?: Sandbox;
 }): Required<Pick<ServiceAdapters, 'sandbox' | 'proxy' | 'harnessHosts' | 'seatTools'>> {
-  const tools = new SandboxTools({ sandbox: o.vm });
+  const tools = new SandboxTools({ sandbox: o.toolsVm ?? o.vm });
   const seatTools: SeatTools = {
     tools,
     startStep(i) {
@@ -587,7 +593,10 @@ export function localSandboxAdapters(
   // The harness in the VM reaches the MCP door through the channel's forward of `ports.mcp`.
   if (!(config.ports.mcp > 0))
     throw new DeployWiringError('local mode needs ports.mcp: the Lima VM reaches the MCP door through its ssh forward');
-  return localModeParts({ vm: new PocVmSandbox({ channel: vmChannel(config) }) });
+  return localModeParts({
+    vm: new PocVmSandbox({ channel: vmChannel(config) }),
+    toolsVm: new PocVmSandbox({ channel: vmChannel(config, { mcpForward: false }) }),
+  });
 }
 
 /**
@@ -941,12 +950,17 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
  * config (`vm.sshConfigPath`, written by setup), or no config file at all (`-F none`): the
  * owner's `~/.ssh/config` and its `Host *` options (mux masters, forwards, proxies) never apply.
  */
-export function vmChannel(config: Pick<ServiceConfig, 'vm' | 'ports'>): RunnerChannel {
+export function vmChannel(
+  config: Pick<ServiceConfig, 'vm' | 'ports'>,
+  o: { mcpForward?: boolean } = {},
+): RunnerChannel {
   return sshChannel({
     target: config.vm.sshTarget,
     identityFile: config.vm.sshKeyPath,
     configFile: config.vm.sshConfigPath ?? 'none',
-    mcpPort: config.ports.mcp,
+    // `exec` carries `-R <mcp>` with ExitOnForwardFailure. Only the harness's own exec needs it: a
+    // second exec while the harness holds the port (a tool call) would fail its forward and exit.
+    ...(o.mcpForward === false ? {} : { mcpPort: config.ports.mcp }),
   });
 }
 

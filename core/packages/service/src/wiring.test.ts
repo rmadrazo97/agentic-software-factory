@@ -118,6 +118,15 @@ describe('createAdapters', () => {
     expect(none.at(-1)).toBe('asf-ctl@lima-asf');
   });
 
+  it('local mode: only the harness exec forwards the MCP port; the tool channel never does', () => {
+    const cfg = config(keyPath);
+    const harness = vmChannel(cfg);
+    expect(harness.execPrefix?.join(' ')).toContain(`-R 127.0.0.1:${cfg.ports.mcp}:127.0.0.1:${cfg.ports.mcp}`);
+    const tools = vmChannel(cfg, { mcpForward: false });
+    expect(tools.execPrefix ?? tools.prefix).not.toContain('-R');
+    expect((tools.execPrefix ?? tools.prefix).join(' ')).not.toContain(String(cfg.ports.mcp));
+  });
+
   it('review M3: without the deploy block the service refuses to start; the PoC VM is never wired', async () => {
     // What setup writes (no `deploy`), and a deploy block with no sandbox: both refuse at start, so
     // no queued run or new item is failed at the isolation floor, and the floor is not relaxed.
