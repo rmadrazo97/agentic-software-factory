@@ -451,6 +451,17 @@ describe('branchRules and probeRefCreate against the shipped rulesets', () => {
     expect(await e.forge.probeRefCreate(e.repo, 'session/ASF-1')).toBe('refused');
   });
 
+  it("GitHub's bare 422 'Reference update failed' is refused only when a creation rule applies", async () => {
+    const bare = { method: 'POST', path: /\/git\/refs$/, status: 422, body: { message: 'Reference update failed' } };
+    const ruled = await setup();
+    ruled.emu.fail(bare);
+    expect(await ruled.forge.probeRefCreate(ruled.repo, `asf-probe-${randomUUID()}`)).toBe('refused');
+    // No ruleset covers the probe branch: the same answer proves nothing (fail closed).
+    const open = await setup({ rulesets: [] });
+    open.emu.fail(bare);
+    expect(await codeOf(open.forge.probeRefCreate(open.repo, `asf-probe-${randomUUID()}`))).toBe('unavailable');
+  });
+
   it('without ruleset 2 the probe reports created and deletes the ref', async () => {
     const e = await setup({ rulesets: loadShippedRulesets().filter((r) => r.id !== 2) });
     const ref = `asf-probe-${randomUUID()}`;
