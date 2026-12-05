@@ -407,7 +407,8 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
   } catch (err) {
     if (!(err instanceof StoreConflictError)) throw err;
   }
-  // Only for a tier that was recorded: a run that ended meanwhile gets no report.
+  // Only for a tier that was recorded: a run that ended meanwhile gets no report. T-L2: written after
+  // the move (a failed write must not undo it); the status sweep waits for it (`items/updates.ts`).
   if (handed) await storeAutoMergeReport(ctx, run.id, autoMerge, 'tier');
   return { posted, statusSet, verdict: posted ? review.verdict : null };
 }

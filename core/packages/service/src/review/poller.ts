@@ -123,7 +123,8 @@ async function pollRun(
   // AU-12: a pull request that conflicts with its base gets a conflict fix (its own budget), or
   // waits for a person; it is not checked, verified or merged meanwhile.
   // S-M5: only behind a switch (`conflictSteps`, `fixSteps` or the autopilot). Off: as before
-  // AU-12, it goes on below and waits for a person (the merge refuses it `not-mergeable`).
+  // AU-12, it goes on below and waits for a person (the merge refuses it `not-mergeable`; T-L3: the
+  // status comment then says it conflicts, `items/updates.ts`, as no conflict comment comes).
   if (pr.mergeable === false && conflictFixOn(config.policy)) {
     await conflictPhase(ctx, { config, run, item, pr, repo });
     return;

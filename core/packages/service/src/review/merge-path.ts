@@ -31,6 +31,8 @@ export const PERSON_WHYS = [
   'not-accepted',
   'agent-changes',
   'blocked',
+  // T-L3: a conflict with the base while conflict fixes are off.
+  'conflict',
 ] as const;
 export type PersonWhy = (typeof PERSON_WHYS)[number];
 
@@ -46,6 +48,7 @@ export const PERSON_WHY_LINES: Readonly<Record<PersonWhy, string>> = {
   'not-accepted': 'its plan was not approved by the owner or a standing rule',
   'agent-changes': 'the review agent asked for changes',
   blocked: "a merge check needs a person (see the pull request's review comment)",
+  conflict: 'the change conflicts with the main branch',
 };
 
 export type MergePath = { kind: 'auto' } | { kind: 'approve' } | { kind: 'person'; why: PersonWhy };
@@ -89,16 +92,25 @@ export async function reviewMergePath(
  * covers, a pause or kill a person made) or is `risk` alone (an `/approve`, `riskOnly`).
  * `agentChanges`: the review agent's latest row for the head asked for changes (an
  * `agent-review-missing` with no verdict yet, or a failed agent, is not a person's: Q-M6 says that).
+ * `conflict` (T-L3): the pull request conflicts with its base now (the forge says `mergeable:
+ * false`, not "still computing") and conflict fixes are off, so no conflict comment comes.
  */
-export function personWhyOfRefusals(refusals: readonly AutoMergeRefusal[], agentChanges: boolean): PersonWhy | null {
+export function personWhyOfRefusals(
+  refusals: readonly AutoMergeRefusal[],
+  agentChanges: boolean,
+  conflict = false,
+): PersonWhy | null {
   const has = (r: AutoMergeRefusal) => refusals.includes(r);
   if (has('protected-path')) return 'protected-path';
   if (has('check-weakening')) return 'check-weakening';
   if (has('reviews-required') || has('branch-rules')) return 'reviews-required';
   if (has('not-lowest-tier')) return 'not-lowest-tier';
-  if (has('not-accepted')) return 'not-accepted';
+  // T-L5: `not-accepted` beside `data-unavailable` may be an acceptor that could not be read
+  // (`AcceptorUnreadable`): transient, read again on the next tick.
+  if (has('not-accepted') && !has('data-unavailable')) return 'not-accepted';
   if (has('agent-review-missing') && agentChanges) return 'agent-changes';
   if (has('report-blocked')) return 'blocked';
+  if (has('not-mergeable') && conflict) return 'conflict';
   return null;
 }
 

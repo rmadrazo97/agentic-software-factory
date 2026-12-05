@@ -3,7 +3,6 @@
 import { CODE_HEALTH_STATUS, type EffectiveConfig, isCheckConfigPath, type LogEntryInput } from '@asf/api';
 import type { BranchRules } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
-import { acceptedByOwnerOrRule } from '../review/auto-merge.js';
 import { fixBudget, fixCountsOf, fixFits, MAX_FIX_STEPS_PER_BUDGET } from '../review/rules.js';
 import {
   type AgentReviewedFacts,
@@ -141,14 +140,6 @@ describe('AU-5: the agent-reviewed refusals (§4)', () => {
         facts({ run: { tier: 'full-review', wouldAutoMerge: false, autoMergeBlockers: [], headSha: HEAD } }),
       ),
     ).toContain('not-lowest-tier');
-  });
-
-  it('acceptance: the owner’s accepted brief only (an event item or another acceptor is not)', () => {
-    expect(acceptedByOwnerOrRule({ status: 'accepted', acceptedBy: 1001 }, 1001)).toBe(true);
-    expect(acceptedByOwnerOrRule({ status: 'accepted', acceptedBy: 4242 }, 1001)).toBe(false);
-    expect(acceptedByOwnerOrRule({ status: 'accepted', acceptedBy: null }, 1001)).toBe(false);
-    expect(acceptedByOwnerOrRule({ status: 'draft', acceptedBy: 1001 }, 1001)).toBe(false);
-    expect(acceptedByOwnerOrRule(null, 1001)).toBe(false);
   });
 });
 

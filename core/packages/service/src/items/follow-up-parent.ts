@@ -68,14 +68,19 @@ export async function followUpWaitsForPerson(
   }
 }
 
-/** The one fixed line the "picked up" comment shows for a wait (R-M3 (c)); never tracker text. */
-export function followUpWaitLine(w: FollowUpWait): string {
+/**
+ * The one fixed line the "picked up" comment shows for a wait (R-M3 (c)); never tracker text.
+ * T-L4: `how.tracker` false (`acceptFromTracker` off): `factory accept <key>` instead of `/accept`
+ * here. Absent: `/accept` (as before).
+ */
+export function followUpWaitLine(w: FollowUpWait, how?: { tracker: boolean; key: string }): string {
+  const act = how && !how.tracker ? `accept it with \`factory accept ${how.key}\`` : 'comment `/accept` here';
   switch (w.why) {
     case 'parent-unmerged':
-      return `This builds on pull request #${w.prNumber}, which is not merged yet, so a person starts it: comment \`/accept\` here.`;
+      return `This builds on pull request #${w.prNumber}, which is not merged yet, so a person starts it: ${act}.`;
     case 'change-request':
-      return 'This carries on a change request on an open pull request, so a person starts it: comment `/accept` here.';
+      return `This carries on a change request on an open pull request, so a person starts it: ${act}.`;
     case 'unreadable':
-      return 'The factory could not check where this starts, so a person starts it: comment `/accept` here.';
+      return `The factory could not check where this starts, so a person starts it: ${act}.`;
   }
 }

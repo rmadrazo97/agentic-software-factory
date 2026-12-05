@@ -40,6 +40,7 @@ import { prUrl } from '../intake/common.js';
 import { mayComment } from '../items/updates.js';
 import { trackerUpdatesOf } from '../items/updates-port.js';
 import { agentHoldsMerge, latestAgentRow } from './agent.js';
+import { conflictFixOn } from './conflict.js';
 import { readDiff } from './diff.js';
 import { reviewKitNoticeNow } from './kit-notice.js';
 import { hasMergeHook, neverMerged, storedTier, tryMerge } from './merge.js';
@@ -154,7 +155,9 @@ export async function tryAutoMerge(
     }
     await refuse(refusals.length > 0 ? refusals : ['data-unavailable']);
     // Q-M1: an `/approve` lifted the risk hold, but something only a person clears still holds it.
-    const why = gate.approval !== null ? personWhyOfRefusals(refusals, false) : null;
+    // T-L3: a conflict with conflict fixes off is a person's too (no conflict comment comes).
+    const conflict = facts.prNow?.mergeable === false && !conflictFixOn(config.policy);
+    const why = gate.approval !== null ? personWhyOfRefusals(refusals, false, conflict) : null;
     if (why !== null) await cannotAct(why);
     return 'refused';
   }
@@ -176,6 +179,21 @@ export async function tryAutoMerge(
 const APPROVE_LOOK_MS = 5 * 60_000;
 /** Per store: when each run and head was last looked at (`Infinity`: answered). */
 const approveLooks = new WeakMap<object, Map<string, number>>();
+/**
+ * T-L7: at most this many run and head entries per store *(ours)*; the oldest go first. Forgetting
+ * one only means a later look: the reply itself is claimed in `tracker_updates` (or `logOnce`).
+ */
+const APPROVE_LOOKS_MAX = 500;
+
+/** T-L7: notes a look (newest last), dropping the oldest entries past `APPROVE_LOOKS_MAX`. */
+function noteLook(looks: Map<string, number>, key: string, at: number): void {
+  looks.delete(key);
+  looks.set(key, at);
+  for (const k of looks.keys()) {
+    if (looks.size <= APPROVE_LOOKS_MAX) break;
+    looks.delete(k);
+  }
+}
 
 /**
  * Q-M1: while the risk limit is on (`autoMergeMaxRisk`, the `/approve` switch), an authorized
@@ -199,10 +217,10 @@ async function replyToApprove(
   const now = ctx.clock.now().getTime();
   const last = looks.get(key);
   if (last !== undefined && now - last < APPROVE_LOOK_MS) return;
-  looks.set(key, now);
+  noteLook(looks, key, now);
   const approval = await approvalOfHead(ctx, m).catch(() => null);
   if (approval === null) return;
-  looks.set(key, Number.POSITIVE_INFINITY);
+  noteLook(looks, key, Number.POSITIVE_INFINITY);
   const port = trackerUpdatesOf(ctx.store);
   const claim = { workItemId: item.id, kind: 'needs-you' as const, ref: `reply-approve:${pr.headSha.slice(0, 12)}` };
   if (port) {
@@ -322,17 +340,6 @@ async function readFacts(ctx: ServiceContext, m: AutoMergeRequest, mode: AutoMer
 }
 
 // ---- autonomy AU-5 ----
-/**
- * Whether the item was accepted by the owner (or, once standing accept rules land, by a rule).
- * An event item's brief (accepted by no person) and any other acceptor are not: fail closed.
- */
-export function acceptedByOwnerOrRule(
-  brief: { status: string; acceptedBy: number | null } | null,
-  ownerId: number,
-): boolean {
-  return brief !== null && brief.status === 'accepted' && brief.acceptedBy === ownerId;
-}
-
 /** `agent-reviewed`'s own facts, each null when it could not be read. */
 async function agentReviewedFacts(
   ctx: ServiceContext,

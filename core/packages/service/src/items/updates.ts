@@ -39,6 +39,19 @@
 // - Q-L (Mermaid): `detailed` puts the fixed-shape status diagram (`mermaidBlockFor`: fixed words
 //   only, no brief or agent text) in the details of "pull request opened"; "shipped" is today's
 //   Merged comment, which carries it in `detailed` too (`markMerged`). `brief`: no diagram.
+//
+// Second review fixes (agent T):
+// - T-Ma: the review wait's comment and a later `merge.auto` "needs you" are claimed per run and
+//   head (`review:<run>:<head12>`), as `stuck:` is: a new head (a fix, so an `/approve` of the old
+//   head is stale) gets its own comment; one head still gets at most one.
+// - T-L1: a `merge.auto` held by the review agent's change request past the fix budget is covered
+//   by the "stuck" comment of that head (`fix-budget`): no second comment.
+// - T-L2: a review wait whose tier report (`automerge.report`, at `tier`) is not written yet is
+//   read on a later sweep (verify writes it just after the move), unless `TIER_REPORT_GRACE_MS` passed.
+// - T-L3: with conflict fixes off, a `merge.auto` refused `not-mergeable` on a pull request the
+//   forge says conflicts is a person's ("the change conflicts with the main branch").
+// - T-L4: `/approve` and `/accept` are offered only where they work: otherwise "a person approves
+//   and merges the pull request", or `factory accept <key>`.
 // AU-16
 import type {
   AutoMergeRefusal,
@@ -55,12 +68,14 @@ import type {
 } from '@asf/api';
 import { effectiveRisk, mermaidBlockFor, REVIEW_FIX_ON_DEFAULT, riskLine, riskWithin } from '@asf/api';
 import type { ServiceContext } from '../context.js';
-import { autoMergeModeOf } from '../gates/auto-merge.js';
+import { autoMergeModeOf, reviewsOptional } from '../gates/auto-merge.js';
 // AU-16
 import { autoAcceptRuleFor } from '../intake/auto-accept.js';
 import { displayLine, prUrl } from '../intake/common.js';
 // Q-M6
 import { agentGaveUp } from '../review/agent-tries.js';
+// T-L3
+import { conflictFixOn } from '../review/conflict.js';
 // Q-M1, Q-M2
 import { PERSON_WHY_LINES, type PersonWhy, personWhyOfRefusals, reviewMergePath } from '../review/merge-path.js';
 import { trackerKeyOf } from '../review/tracker-merged.js';
@@ -83,6 +98,11 @@ const ROWS_PER_SWEEP = 2_000;
 const TITLE_MAX = 120;
 /** One open question in a comment, in code points *(ours)*. */
 const QUESTION_MAX = 300;
+/**
+ * T-L2: a review wait whose tier report is still missing this long after `tier.chosen` is read as it
+ * is *(ours)*: a report write that failed (logged only) never holds a comment back for good.
+ */
+export const TIER_REPORT_GRACE_MS = 10 * 60_000;
 
 const EVENTS = [
   'brief.drafted',
@@ -151,9 +171,11 @@ export type Update =
       again: boolean;
       detail: { intent: string; acceptance: readonly string[] } | null;
       /** AU-16: the effective risk line (fixed words), and whether the accept waits for a person. */
-      risk?: { line: string; waits: boolean; mergeWaits?: boolean } | null;
+      risk?: { line: string; waits: boolean; mergeWaits?: boolean; approveShips?: boolean } | null;
       /** R-M3 (c): a follow-up that waits for a person's `/accept`, in one fixed line. */
       followUpWait?: string;
+      /** T-L4: `/accept` on the issue works (`acceptFromTracker`). Absent: yes (as before). */
+      acceptHere?: boolean;
     }
   | { kind: 'accepted'; ref: string; key: string; title: string | null; by: Accepter }
   | {
@@ -275,18 +297,24 @@ export function renderUpdate(u: Update): string {
         lead.push('', u.followUpWait);
       } else if (u.risk && !u.risk.waits) {
         // AU-16: a standing rule takes it. R-L: medium starts on its own and waits once, at the merge.
+        // T-L4: `/approve` only where it can merge (auto-merge on, a review-optional repo).
         lead.push(
           '',
-          u.risk.mergeWaits
-            ? 'This starts on its own; the change waits for one `/approve` before it is merged.'
-            : 'This is low risk: the work starts on its own.',
+          !u.risk.mergeWaits
+            ? 'This is low risk: the work starts on its own.'
+            : u.risk.approveShips === false
+              ? 'This starts on its own; the change then waits for a person to approve and merge the pull request.'
+              : 'This starts on its own; the change waits for one `/approve` before it is merged.',
         );
       } else {
+        // T-L4: `/accept` on the issue only with `acceptFromTracker`.
         lead.push(
           '',
-          u.risk
-            ? 'This needs one approval before the work starts: comment `/accept` here, or accept it with `factory accept`.'
-            : 'Next, someone approves the plan; then the work starts.',
+          !u.risk
+            ? 'Next, someone approves the plan; then the work starts.'
+            : u.acceptHere === false
+              ? `This needs one approval before the work starts: accept it with \`factory accept ${u.key}\`.`
+              : 'This needs one approval before the work starts: comment `/accept` here, or accept it with `factory accept`.',
         );
       }
       tech.push(`- Route: ${u.route}`);
@@ -463,7 +491,9 @@ export async function updateOf(
         again: row.data.version !== 1,
         // AU-16: a classified draft's risk, and whether a standing rule may take it.
         risk: draftRisk(config, item, b, d.clock.now()),
-        ...(await followUpWaitOf(d, item)),
+        ...(await followUpWaitOf(d, item, config)),
+        // T-L4
+        acceptHere: config?.policy?.acceptFromTracker === true,
         detail:
           mode === 'detailed'
             ? {
@@ -491,14 +521,18 @@ export async function updateOf(
       if (row.data.to !== 'waiting' || why === null || !WAIT_LINES[why] || row.runId === null) return null;
       const run = await d.store.getRun(row.runId);
       const url = run?.prNumber ? repoUrl(config, item, run.prNumber) : null;
-      const ref = `${why}:${row.runId}`;
       if (why !== 'review' || run === null) {
+        const ref = `${why}:${row.runId}`;
         return { kind: 'needs-you', ref, key, title: titleOf(await briefs.latest(item)), why, url };
       }
       // Q-M1, Q-M2: who ships it. The service itself: no "needs you" now (a refusal only a person
       // clears posts it later, `merge.auto`); one `/approve`: the hint; else why, and GitHub. A run
       // no longer waiting for review (merged, or back on CI after a push) has nothing to say.
       if (run.state !== 'waiting' || run.waitKind !== 'review') return null;
+      // T-L2: the tier report is written just after this move: read the run on a later sweep.
+      if (await tierReportPending(d, run.id)) return null;
+      // T-Ma: per head (the head the run waits on now).
+      const ref = reviewRef(run.id, run.headSha);
       const path = await reviewMergePath(d, { config, item, run });
       if (path.kind === 'auto') return null;
       const title = titleOf(await briefs.latest(item));
@@ -506,22 +540,27 @@ export async function updateOf(
       return { kind: 'needs-you', ref, key, title, why, url, ...merge };
     }
     // Q-M2: an auto-merge refused for a reason only a person clears (or `risk` alone: `/approve`).
-    // Same ref as the review wait's, so a run gets at most one such comment.
+    // T-Ma: same ref as the review wait's for that head, so a head gets at most one such comment.
     case 'merge.auto': {
       if (row.data.merged || row.runId === null) return null;
       const refusals = row.data.refusals as readonly AutoMergeRefusal[];
-      const agentChanges =
-        refusals.includes('agent-review-missing') &&
-        (await agentRows(d, row.runId, row.data.headSha, row.id))?.at(-1)?.verdict === 'request-changes';
-      const person = personWhyOfRefusals(refusals, agentChanges);
-      if (person === null && !refusals.includes('risk')) return null;
+      const latestAgent = refusals.includes('agent-review-missing')
+        ? (await agentRows(d, row.runId, row.data.headSha, row.id))?.at(-1)
+        : undefined;
+      const agentChanges = latestAgent?.verdict === 'request-changes';
+      // T-L1: the agent's change request past the fix budget has its own "stuck" comment.
+      if (latestAgent && fixBudgetUsed(config, latestAgent)) return null;
       const run = await d.store.getRun(row.runId);
       // Only while the run still waits on that head.
       if (run?.state !== 'waiting' || run.headSha !== row.data.headSha) return null;
+      const conflict = await conflictNow(d, config, item, run, refusals);
+      const person = personWhyOfRefusals(refusals, agentChanges, conflict);
+      if (person === null && !refusals.includes('risk')) return null;
       const url = run.prNumber ? repoUrl(config, item, run.prNumber) : null;
       const title = titleOf(await briefs.latest(item));
       const merge = person !== null ? { person } : { approve: true };
-      return { kind: 'needs-you', ref: `review:${row.runId}`, key, title, why: 'review', url, ...merge };
+      const ref = reviewRef(row.runId, row.data.headSha);
+      return { kind: 'needs-you', ref, key, title, why: 'review', url, ...merge };
     }
     // Q-M6: the review agent gave up on a head, or asked for changes past the fix budget.
     case 'review.agent': {
@@ -531,6 +570,8 @@ export async function updateOf(
       const run = await d.store.getRun(row.runId);
       // Only while the run still waits on that head (a merge, a new head or an end since: nothing to say).
       if (run?.state !== 'waiting' || run.headSha !== row.data.headSha) return null;
+      // T-L2: the tier report not written yet: read on a later sweep.
+      if (await tierReportPending(d, run.id)) return null;
       // A run a person ships anyway was already told so (its review wait's comment).
       if ((await reviewMergePath(d, { config, item, run })).kind === 'person') return null;
       const url = run.prNumber ? repoUrl(config, item, run.prNumber) : null;
@@ -569,21 +610,38 @@ function draftRisk(
   item: WorkItem,
   b: Brief,
   now: Date,
-): { line: string; waits: boolean; mergeWaits?: boolean } | null {
+): { line: string; waits: boolean; mergeWaits?: boolean; approveShips?: boolean } | null {
   if (!config || b.body.risk === undefined) return null;
   const r = effectiveRisk(b.body, { areas: config.policy.areas, app: item.app });
   const rule = autoAcceptRuleFor({ brief: b, item, config, now });
   const limit = config.policy.autoMergeMaxRisk;
   // R-L: above the merge limit, the merge waits for one `/approve` even when a rule starts the work.
   const mergeWaits = limit !== undefined && !riskWithin(r.risk, limit);
-  return { line: riskLine(r), waits: !('rule' in rule), ...(mergeWaits ? { mergeWaits: true } : {}) };
+  // T-L4: an `/approve` ships it only with auto-merge on and a review-optional repo (never onboarding
+  // or a program): else a person approves and merges the pull request.
+  const approveShips =
+    autoMergeModeOf([config]) !== null &&
+    reviewsOptional([config], item.app) &&
+    item.route !== 'onboard' &&
+    item.route !== 'program';
+  return {
+    line: riskLine(r),
+    waits: !('rule' in rule),
+    ...(mergeWaits ? { mergeWaits: true, approveShips } : {}),
+  };
 }
 
 /** R-M3 (c): the fixed line for a follow-up that waits for a person's accept; nothing otherwise. */
-async function followUpWaitOf(d: UpdatesDeps, item: WorkItem): Promise<{ followUpWait?: string }> {
+async function followUpWaitOf(
+  d: UpdatesDeps,
+  item: WorkItem,
+  config: EffectiveConfig | null,
+): Promise<{ followUpWait?: string }> {
   if (!d.forge) return {};
   const w = await followUpWaitsForPerson({ store: d.store, forge: d.forge, factory: d.factory }, item.id);
-  return w ? { followUpWait: followUpWaitLine(w) } : {};
+  // T-L4: `/accept` on the issue only with `acceptFromTracker`; else `factory accept <key>`.
+  const how = { tracker: config?.policy?.acceptFromTracker === true, key: item.key };
+  return w ? { followUpWait: followUpWaitLine(w, how) } : {};
 }
 
 // ---- end AU-16 ----
@@ -626,12 +684,75 @@ async function stuckWhy(
     const rows = await agentRows(d, row.runId, v.headSha, row.id);
     return rows && agentGaveUp(rows) ? 'agent-failed' : null;
   }
-  if (v.verdict !== 'request-changes' || v.fix) return null;
+  return fixBudgetUsed(config, v) ? 'fix-budget' : null;
+}
+
+/** Q-M6, T-L1: the agent asked for changes in `fixOn` on this head and no fix started (budget used). */
+function fixBudgetUsed(config: EffectiveConfig | null, v: AgentRowData): boolean {
+  if (!config || v.verdict !== 'request-changes' || v.fix) return false;
   const set = config.policy.reviewAgent?.fixOn;
   const fixOn = set && set.length > 0 ? set : REVIEW_FIX_ON_DEFAULT;
-  return fixOn.some((s) => v[s] > 0) ? 'fix-budget' : null;
+  return fixOn.some((s) => v[s] > 0);
 }
 // ---- end Q-M6 ----
+
+// ---- T (second review) ----
+/** T-Ma: the review comment's claim ref, per run and head (`stuck:` and `conflict:` are per head too). */
+export function reviewRef(runId: string, headSha: string | null): string {
+  return `review:${runId}:${(headSha ?? 'none').slice(0, 12)}`;
+}
+
+/**
+ * T-L2: whether the run's latest `tier.chosen` has no `automerge.report` (at `tier`) after it yet,
+ * and was written less than `TIER_REPORT_GRACE_MS` ago. Verify moves the run to its review wait and
+ * then writes the report: a sweep in between would read the old report (not the lowest tier). An
+ * unreadable log: pending (the next sweep reads it again).
+ */
+async function tierReportPending(d: Pick<UpdatesDeps, 'store' | 'clock'>, runId: string): Promise<boolean> {
+  let chosen: RunLogEntry | null = null;
+  let reported = 0;
+  try {
+    let afterId: number | undefined;
+    for (;;) {
+      const page = await d.store.listLog({ runId, ...(afterId !== undefined ? { afterId } : {}), limit: 1_000 });
+      for (const r of page) {
+        if (r.event === 'tier.chosen') chosen = r;
+        else if (r.event === 'automerge.report' && r.data.at === 'tier') reported = r.id;
+      }
+      const last = page.at(-1)?.id;
+      if (page.length < 1_000 || last === undefined || last === afterId) break;
+      afterId = last;
+    }
+  } catch {
+    return true;
+  }
+  if (chosen === null || reported > chosen.id) return false;
+  return d.clock.now().getTime() - chosen.at.getTime() < TIER_REPORT_GRACE_MS;
+}
+
+/**
+ * T-L3: with conflict fixes off (so no conflict comment comes), whether a `not-mergeable` refusal is
+ * a conflict now: the forge says the open pull request is `mergeable: false` (null is "still
+ * computing": not yet). Anything unreadable: no (nothing is posted; the next sweep reads again).
+ */
+async function conflictNow(
+  d: UpdatesDeps,
+  config: EffectiveConfig | null,
+  item: WorkItem,
+  run: { prNumber: number | null },
+  refusals: readonly AutoMergeRefusal[],
+): Promise<boolean> {
+  if (!refusals.includes('not-mergeable') || !config || conflictFixOn(config.policy)) return false;
+  const repo = Object.hasOwn(config.apps, item.app) ? config.apps[item.app]?.repo : undefined;
+  if (!d.forge || !repo || run.prNumber === null) return false;
+  try {
+    const pr = await d.forge.getPR(repo, run.prNumber);
+    return pr.state === 'open' && pr.mergeable === false;
+  } catch {
+    return false;
+  }
+}
+// ---- end T ----
 
 export interface UpdatesReport {
   posted: number;

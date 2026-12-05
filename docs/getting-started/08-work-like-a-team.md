@@ -15,8 +15,11 @@ flowchart LR
   D -->|approved, low risk| E[Merged, 'Merged' on the issue]
   D -->|approved, medium or high| M{{You: /approve}}
   M --> E
-  E -->|comment starting /factory| F[Follow-up: its own PR,<br/>stacked on the parent's branch]
-  F --> C
+  D -->|comment starting /factory,<br/>parent PR still open| F[Follow-up: its own PR,<br/>stacked on the parent's branch]
+  F --> FA{{You: /accept}}
+  FA --> C
+  E -->|comment starting /factory| G[Follow-up from main]
+  G -->|a rule may take it| C
 ```
 
 | Who | Does | Sees |
@@ -94,7 +97,55 @@ git add .factory && git commit -m "Turn on autopilot" && git push    # open the 
 
 Only for apps marked `reviews: optional`. Nothing merges by itself without all three:
 
-1. **Add the `code-health` and `diff-coverage` jobs** ([core/README.md](../../core/README.md) §7.3) by a pull request you merge. The App cannot write `.github/`. Without `diff-coverage`, every change reads `would auto-merge: no (coverage-unknown)`.
+1. **Add the `code-health` and `diff-coverage` jobs** ([core/README.md](../../core/README.md) §7.3) by a pull request you merge. The App cannot write `.github/`. Without `diff-coverage`, every change reads `would auto-merge: no (coverage-unknown)`. The templates are set up for a JavaScript app; for a Rust app, use the variant below.
+
+   <details><summary>A Rust app (like getrusty)</summary>
+
+   The factory reads only two statuses on the PR's head: a check named `code-health` and the status `diff-coverage`, both `success`. It reads no coverage file itself; the `diff-coverage` job does.
+
+   **`code-health`**: put this in `.github/workflows/code-health.yml` (onboarding looks for that path) instead of the template's Biome and jscpd job:
+
+   ```yaml
+   name: code-health
+   on:
+     pull_request:
+   permissions:
+     contents: read
+   concurrency:
+     group: code-health-${{ github.event.pull_request.number }}
+     cancel-in-progress: true
+   jobs:
+     code-health:
+       name: code-health          # the status name the factory reads
+       runs-on: ubuntu-24.04
+       timeout-minutes: 30
+       steps:
+         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+           with:
+             ref: ${{ github.event.pull_request.head.sha }}
+             persist-credentials: false
+         - name: Install the toolchain (or let rust-toolchain.toml pick it)
+           run: rustup toolchain install 1.91.1 --profile minimal --component clippy,rustfmt && rustup default 1.91.1
+         - run: cargo fmt --all --check
+         - run: cargo clippy --all-targets --locked -- -D warnings
+   ```
+
+   **`diff-coverage`**: copy the template as §7.3 says (the `.rs` files are already in its `config.json`, and `coverage` stays `coverage/lcov.info`). Replace only the two app steps of its `tests` job:
+
+   ```yaml
+         - name: Install the app's dependencies
+           run: |
+             rustup component add llvm-tools-preview
+             cargo install cargo-llvm-cov --locked --version 0.6.15
+         - name: Run the tests with coverage
+           run: |
+             mkdir -p coverage
+             cargo llvm-cov --workspace --locked --lcov --output-path coverage/lcov.info
+   ```
+
+   Keep the template's other steps (its Node step reads the rule's config). The rule reads lcov or Cobertura XML from the path `config.json` names. A change to `.github/**` never merges by itself, so a PR cannot loosen these jobs on its own.
+   </details>
+
 2. **Edit the ruleset `asf-default-branch`** (GitHub → the repo → Settings → Rules), after step 2 is merged:
    - "Require status checks to pass": add `code-health` (at least one required check).
    - "Require a pull request": required approvals `0`, untick "Require review from Code Owners".
@@ -158,7 +209,7 @@ The factory answers on the issue:
 | Needs you | Why, in one line: `/approve` to ship, a conflict, or a question |
 | Shipped | The `Merged` label and "Merged in pull request …" |
 
-**Changing your mind:** start your comment with `/factory`, on the issue or the PR, for example `/factory make the button blue`. It becomes a follow-up item with its own pull request, stacked on the parent's branch. It does not take the parent's run slot, and if a rule names `follow-up`, it starts by itself. Other comments are just conversation.
+**Changing your mind:** start your comment with `/factory`, on the issue or the PR, for example `/factory make the button blue`. It becomes a follow-up item with its own pull request. It does not take the parent's run slot. While the parent's PR is open, a follow-up builds on unmerged code (it is stacked on the parent's branch), so no rule accepts it and it never merges by itself: you comment `/accept` on its issue (or run `factory accept <key>`). Once the parent is merged, it starts from the default branch and rules may accept it like any request. Other comments are just conversation.
 
 ## 4. What stays human
 
@@ -189,6 +240,10 @@ The factory answers on the issue:
 | No comment after 2 minutes | No `factory` label, the App lacks Issues on that repo, `updates` not set, or the service runs old code | `factory status` lists the item? Then check `updates` and restart. Not listed: the label and the App |
 | "This needs one approval before the work starts" | Triage or the service judged it high risk (a sensitive path or word) | Comment `/accept`, or try a smaller change |
 | "This is ready and needs one approval to ship" | Medium or high risk | Comment exactly `/approve` |
+| "This starts on its own; the change waits for one `/approve` before it is merged" | Medium risk: a standing rule started the work, the merge waits for you | Nothing now. When the PR is ready, comment `/approve` |
+| "This is ready and needs a person to approve and merge it" | Its "Why" line says: not the lowest-risk tier, protected files, the repo requires reviews, it builds on unmerged work, it conflicts with the main branch, … | Review and merge the PR on GitHub yourself. `/approve` cannot ship it |
+| "This is stuck and needs you" | The review agent could not review this version (tried twice), or asked for changes after all fix attempts were used | Read the agent's review on the PR, then fix, merge or close it there |
+| `would auto-merge: no (coverage-unknown)` on every PR | The `diff-coverage` job is missing, or its tests job wrote no coverage file (a Rust app on the JavaScript template) | Step 3: install the job; for Rust, the variant with `cargo llvm-cov` |
 | A PR, and nothing more | Something refused the auto-merge | `factory status <key> -v`: `would auto-merge: no (…)` and the `merge.auto` events name it (below) |
 | `Review agent can't run` in `factory status` | The core pack is too old | Step 1 and step 2 again with the new ref |
 
@@ -196,7 +251,7 @@ The factory answers on the issue:
 |---|---|
 | `reviews-required` | `reviews: optional` missing from the policy, or the ruleset still asks for a review (step 3) |
 | `branch-rules` | The ruleset has no required status check, or allows force-push or deletion (step 3) |
-| `coverage-unknown`, `code-health-not-green` | The CI jobs are missing or red (step 3) |
+| `coverage-unknown`, `code-health-not-green` | The CI jobs are missing or red (step 3; for a Rust app, its variant) |
 | `agent-review-missing` | The review agent has not approved this head: wait for it, or see `factory status` |
 | `risk` | Comment `/approve` |
 | `path-outside`, `too-many-lines`, `not-approve-merge`, `protected-path`, `check-weakening` | Working as meant: you merge this one |
