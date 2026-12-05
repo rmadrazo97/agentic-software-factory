@@ -93,7 +93,10 @@ export interface FixCounts {
 export function fixCountsOf(rows: readonly LogEntryInput[]): FixCounts {
   const started: ('checks' | 'review')[] = [];
   for (const r of rows) {
-    if (r.event === 'fix.started') started.push(r.data.cause);
+    // AU-12: a conflict fix has its own budget (`conflictSteps`) and counts against neither.
+    if (r.event === 'fix.started') {
+      if (r.data.cause !== 'conflict') started.push(r.data.cause);
+    }
     else if (r.event === 'fix.lost') started.pop();
   }
   return {

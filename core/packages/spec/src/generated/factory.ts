@@ -136,6 +136,10 @@ export interface App {
    */
   environment?: string;
   /**
+   * AU-12: at most this many runs of the app at once (running or waiting); another waits in the queue. Absent: no limit of the app's own.
+   */
+  maxParallelRuns?: number;
+  /**
    * Skill refs attached to this app: a bare name is .factory/skills/<name>/SKILL.md, core:<name> a skill of the pinned core pack. Their text reaches this app's spec, build, fix, verify and review steps only.
    */
   skills?: Ref[];

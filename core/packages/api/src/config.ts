@@ -527,6 +527,8 @@ export interface EffectiveConfig {
       path?: string | null;
       /** v1.x MAP: `apps.<n>.environment`, relative to the app root. Absent or null: none. */
       environment?: string | null;
+      /** AU-12: `apps.<n>.maxParallelRuns`, runs of the app at once (running or waiting). Absent: no app limit. */
+      maxParallelRuns?: number;
       // AU-8 (issue 14): `apps.<n>.skills`, resolved (local bodies read at the commit). Absent: none (X-1).
       skills?: EffectiveAppSkill[];
       /** AU-2: `apps.<n>.tracker`, the app's own tracker (`issues`). Absent: the control tracker only. */

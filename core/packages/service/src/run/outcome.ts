@@ -29,6 +29,8 @@ export function publishRefusalReason(
     case 'head-moved':
     case 'secret-finding':
     case 'lockfile-check':
+    // AU-12: a conflict fix that left conflict markers (a conflict fix never fails its run for it).
+    case 'conflict-unresolved':
       return 'checks';
   }
 }

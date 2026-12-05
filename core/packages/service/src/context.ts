@@ -554,6 +554,13 @@ export interface PublishExtras {
    * state before the push and before the pull request: an aborted publish throws `run-ended`.
    */
   signal?: AbortSignal;
+  /**
+   * AU-12: a conflict fix. The step's checkout was `commit`, the merge of `base` into the run's
+   * head (`publish/merge.ts`). The publisher makes that merge again itself (a different commit is
+   * refused), refuses conflict markers left in `conflicted` (`conflict-unresolved`), and pushes a
+   * commit whose parents are the run's head and `base`.
+   */
+  merge?: { commit: string; base: string; conflicted: readonly string[] };
 }
 
 /**

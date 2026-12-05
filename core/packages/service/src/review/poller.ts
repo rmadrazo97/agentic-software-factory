@@ -18,6 +18,7 @@ import type { Pr, Repo, Review } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
 import { reviewAgentPhase } from './agent.js';
 import { tryAutoMerge } from './auto-merge.js';
+import { conflictPhase } from './conflict.js'; // AU-12
 import { startFix } from './fix.js';
 import { finishMerged, neverMerged, reportAtMerge, tryMerge } from './merge.js';
 import { pollOnboarding } from './onboarding.js';
@@ -113,6 +114,12 @@ async function pollRun(
   }
   if (pr.headSha !== run.headSha) {
     await headMoved(ctx, run, pr);
+    return;
+  }
+  // AU-12: a pull request that conflicts with its base gets a conflict fix (its own budget), or
+  // waits for a person; it is not checked, verified or merged meanwhile.
+  if (pr.mergeable === false) {
+    await conflictPhase(ctx, { config, run, item, pr, repo });
     return;
   }
   const checks = ciChecks(await ctx.forge.checks(repo, pr.headSha));

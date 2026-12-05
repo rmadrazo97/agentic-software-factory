@@ -774,6 +774,27 @@ These are not modules, but each has a switch, and absent means today's install. 
 **Off.** It cannot be switched off: it stays as a safety net against a runaway loop. Delete the line to go back to the default; `0` stops new runs.
 <!-- AU-11 end -->
 
+<!-- AU-12 -->
+## AU-12: one app's runs at once, and conflict fixes
+
+**What it does.** `apps.<n>.maxParallelRuns` caps how many runs of one app are under way at once (running, or waiting on CI, review, an answer or an accept). A run over the cap stays queued and starts when one of the app's runs ends. Other apps' runs are not held up.
+
+**Why.** Two runs on one app at once often change the same files, and the second pull request then conflicts with the first.
+
+**Switch on.** `.factory/factory.yaml`, under `spec`:
+
+```yaml
+  apps:
+    web: { repo: ., maxParallelRuns: 1 }    # a whole number, 1 or more
+```
+
+**Check.** `factory validate .` passes (0, a fraction or text is refused, naming `factory.yaml`). With a run of the app under way, a second one stays `queued`. `factory status <key>` shows `run.start_refused` with `app-busy` (`app-parallel-runs`).
+
+**Off.** Remove `maxParallelRuns` by a pull request: runs start as before (only the lane's `maxOpenPRs` limits them).
+
+**Conflict fixes (always on, no switch).** When a factory pull request conflicts with its base, the service runs one fix step on it. The step's checkout is the base branch merged into the pull request's branch. The agent resolves the conflicts, keeping both sides' intent, and runs the app's checks. The service pushes a merge commit and the run goes back to waiting on CI. This budget (one step per run) is separate from the budget for red checks and requested changes. If the step fails, leaves conflict markers, or the pull request conflicts again, `factory needs-you` shows the pull request with **needs you: conflict**. Merge the base branch yourself and push: the run carries on from your push. A conflicting pull request is not checked, verified or merged while it waits.
+<!-- end AU-12 -->
+
 ---
 
 ## What is not built yet

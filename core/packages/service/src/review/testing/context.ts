@@ -31,6 +31,7 @@ import {
   notWiredFullLineParts,
   notWiredObservationParts,
   type Programs,
+  type PublishExtras,
   type Publisher,
   type PublishResult,
   type RunControl,
@@ -188,8 +189,10 @@ export class ScriptedSteps implements StepExecutor {
 
 /** Publishes by pushing one file to the run's branch, as WP-13 would; or refuses as scripted. */
 export class StubPublisher implements Publisher {
-  next: PublishResult['kind'] | 'refuse-forbidden' = 'published';
+  next: PublishResult['kind'] | 'refuse-forbidden' | 'refuse-conflict' = 'published'; // AU-12: refuse-conflict
   calls = 0;
+  /** AU-12: the extras of each publish, in order. */
+  readonly extras: PublishExtras[] = [];
   constructor(
     private readonly store: Store,
     private readonly forge: FakeForge,
@@ -198,12 +201,19 @@ export class StubPublisher implements Publisher {
   async checkout(): Promise<Readable> {
     return Readable.from([]);
   }
-  async publishStep(runId: string, _stepId: string, worktree: Readable): Promise<PublishResult> {
+  async publishStep(
+    runId: string,
+    _stepId: string,
+    worktree: Readable,
+    extras: PublishExtras = {},
+  ): Promise<PublishResult> {
     for await (const _ of worktree) {
       // drain
     }
     this.calls += 1;
+    this.extras.push(extras);
     if (this.next === 'refuse-forbidden') return { kind: 'refused', check: 'forbidden-path', paths: ['.github/x'] };
+    if (this.next === 'refuse-conflict') return { kind: 'refused', check: 'conflict-unresolved', paths: ['src/x'] };
     if (this.next === 'unchanged') return { kind: 'unchanged' };
     const run = (await this.store.getRun(runId)) as Run;
     const head = await this.forge.pushAs(this.repo, run.branch, {

@@ -303,6 +303,8 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       waitKind: z.enum(WAIT_KINDS).nullable(),
       /** v0.3: an onboarding run's control-repo pull request (opened first; both need the owner's merge). */
       controlPr: ControlPrSchema.optional(),
+      /** AU-12: the pull request conflicts with its base and the service handed it to a person. */
+      needs: z.literal('conflict').optional(),
     })
     .strict(),
   z

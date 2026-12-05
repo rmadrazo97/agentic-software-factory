@@ -263,6 +263,8 @@ export function buildEffectiveConfig(
           // v1.x MAP: the app root (no trailing `/`) and its devcontainer; absent stays absent (X1).
           ...(app.path !== undefined ? { path: app.path.replace(/\/+$/u, '') } : {}),
           ...(app.environment !== undefined ? { environment: app.environment } : {}),
+          // AU-12: the app's own limit on runs at once; absent stays absent (X1).
+          ...(app.maxParallelRuns !== undefined ? { maxParallelRuns: app.maxParallelRuns } : {}),
           // AU-8 (issue 14): only when the app lists skills; absent stays absent (X-1).
           ...(app.skills !== undefined && app.skills.length > 0 ? { skills: effectiveAppSkills(tree, name) } : {}),
           // AU-2: the app's own tracker; absent stays absent (X1).

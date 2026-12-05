@@ -227,6 +227,9 @@ export const autoAcceptExpiresNarrow = (v: SubsetValue): Narrowing => {
 // v1.x MAP (wave 2 wiring): `path` and `readers` are MAP's own rows; `environment` stays refused.
 const NO_ENVIRONMENT =
   "no sandbox adapter boots an app's devcontainer yet: environment stays refused until one does (MAP)";
+// AU-12
+const APP_PARALLEL_RUNS =
+  'the worker starts no run of the app while that many of its runs are running or waiting (the next waits in the queue)';
 // AU-2 (proposed decision 87).
 const APP_TRACKER =
   "the app's own tracker: issues polls the app repo's issues on the deployment's tracker label (keys <APP>-<n>) and files the app's requests there; needs DeployConfig.tracker and the App's issues permission on the app repo";
@@ -734,6 +737,8 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   // tier); the environment stays refused until a sandbox adapter boots it.
   mapRow('factory:spec.apps.*.path'),
   { path: 'factory:spec.apps.*.environment', class: 'refused', reason: NO_ENVIRONMENT },
+  // AU-12: two runs of one app do not start at once (`service/src/run/checks.ts`). Absent: today.
+  { path: 'factory:spec.apps.*.maxParallelRuns', class: 'enforced', reason: APP_PARALLEL_RUNS },
   // AU-8 (issue 14): skills attached to one app; resolved and checked by `app-skills.ts` (local
   // SKILL.md form and size, core pack only, at most APP_SKILLS_MAX). Absent: no skill text (X-1).
   {
