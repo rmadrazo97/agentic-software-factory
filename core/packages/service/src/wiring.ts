@@ -746,7 +746,7 @@ export async function adminAdapters(config: ServiceConfig): Promise<{
         appId: config.githubApp.appId,
         clientId: config.githubApp.clientId,
         privateKey,
-        mirrorRoot: join(homedir(), '.local', 'share', 'asf', 'mirrors'),
+        mirrorRoot: config.mirrorRoot ?? join(homedir(), '.local', 'share', 'asf', 'mirrors'), // AU-11
       });
       tracker = privateTracker(raw, { forge, trackerRepo: t.repo, appRepos: () => null });
     }
@@ -773,7 +773,7 @@ function adminDepWatch(
       appId: config.githubApp.appId,
       clientId: config.githubApp.clientId,
       privateKey,
-      mirrorRoot: join(homedir(), '.local', 'share', 'asf', 'mirrors'),
+      mirrorRoot: config.mirrorRoot ?? join(homedir(), '.local', 'share', 'asf', 'mirrors'), // AU-11
     });
     const raw = trackerFromDeploy(config, privateKey);
     const t = config.deploy?.tracker;
@@ -931,7 +931,7 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
     // Review M1: user sessions are proved with the identity-only client, never the factory App.
     ...(config.identityApp ? { identityClient: { ...config.identityApp } } : {}),
     privateKey,
-    mirrorRoot: opts.mirrorRoot ?? join(homedir(), '.local', 'share', 'asf', 'mirrors'),
+    mirrorRoot: opts.mirrorRoot ?? config.mirrorRoot ?? join(homedir(), '.local', 'share', 'asf', 'mirrors'), // AU-11
   });
   const places = await sandboxAdapters(config);
   // v0.7: the route map (3.1, inv-64); a key-route deployment wires no `seat`.

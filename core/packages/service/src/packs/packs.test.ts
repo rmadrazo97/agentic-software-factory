@@ -384,6 +384,70 @@ describe('reading a pack tree', () => {
     await expect(readPackTree(gitDir, tag)).rejects.toMatchObject({ check: 'fetch' });
   });
 
+  // AU-11 (#4): a pack pinned from a folder of its repo (the factory's packs/core).
+  it('reads only the subtree at path, with paths relative to it', async () => {
+    const { gitDir, commit } = await bareRepo([
+      { path: 'README.md', mode: '100644', content: 'the factory\n' },
+      { path: 'core/scripts/poc.sh', mode: '100755', content: '#!/bin/sh\n' },
+      ...base.map((e) => ({ ...e, path: `packs/core/${e.path}` })),
+    ]);
+    const t = await readPackTree(gitDir, commit, undefined, 'packs/core');
+    expect(t.entries.map((e) => e.path).sort()).toEqual(['kit/triage-stdin.txt', 'pack.yaml']);
+    expect([...t.files.keys()].sort()).toEqual(['kit/triage-stdin.txt', 'pack.yaml']);
+    const whole = await readPackTree(gitDir, commit);
+    expect(treeHash(t.entries)).not.toBe(treeHash(whole.entries));
+  });
+
+  it('refuses a path with `..` or a hidden segment, a link or file at path, and a missing path', async () => {
+    const { gitDir, commit } = await bareRepo([
+      ...base.map((e) => ({ ...e, path: `packs/core/${e.path}` })),
+      { path: 'linked', mode: '120000', content: 'packs/core' },
+      { path: '.hidden/pack.yaml', mode: '100644', content: 'name: core\n' },
+    ]);
+    for (const bad of ['..', 'packs/../packs/core', '.hidden', 'packs/./core', '/packs/core']) {
+      await expect(readPackTree(gitDir, commit, undefined, bad), bad).rejects.toMatchObject({ check: 'invalid' });
+    }
+    await expect(readPackTree(gitDir, commit, undefined, 'linked')).rejects.toMatchObject({ check: 'invalid' });
+    await expect(readPackTree(gitDir, commit, undefined, 'packs/core/pack.yaml')).rejects.toMatchObject({
+      check: 'invalid',
+    });
+    await expect(readPackTree(gitDir, commit, undefined, 'packs/none')).rejects.toMatchObject({ check: 'fetch' });
+  });
+
+  it('a lock with path loads that folder as the pack; the hash covers the folder only', async () => {
+    const forge = new FakeForge();
+    try {
+      const repo: Repo = { owner: 'asf-packs', name: 'factory' };
+      const files: Record<string, string> = { 'README.md': 'factory\n', 'core/x.ts': 'export {};\n' };
+      for (const [p, c] of Object.entries(packFiles())) files[`packs/core/${p}`] = c;
+      const { commit } = await forge.addPackRepo(repo, files, 'v0.9.0');
+      const { gitDir } = await forge.mirror(repo);
+      const sub = await readPackTree(gitDir, commit, undefined, 'packs/core');
+      const lock: LockedPack = {
+        alias: 'core',
+        git: `${OFFICIAL_PACK_PREFIX}factory`,
+        ref: 'v0.9.0',
+        commit,
+        contentHash: treeHash(sub.entries),
+        path: 'packs/core',
+      };
+      const seen = { files: [] as string[][] };
+      const src = createPackSource({ forge, treeHash, loadPack: recordingLoader(seen), packsAllow: () => undefined });
+      const pack = await src.load(lock);
+      expect(pack.source).toEqual({ commit, contentHash: lock.contentHash });
+      expect(pack.triageStdin('x')).toBe('Request:\nx\n');
+      expect(seen.files[0]).toContain('pack.yaml');
+      expect(seen.files[0]?.some((f) => f.startsWith('packs/') || f === 'README.md')).toBe(false);
+      // The same lock without path names the whole repo: its hash does not match, so it is refused.
+      // (A fresh source: the cache is content-addressed, so a verified hash is served from it.)
+      const { path: _p, ...root } = lock;
+      const fresh = createPackSource({ forge, treeHash, loadPack: recordingLoader(seen), packsAllow: () => undefined });
+      await expect(fresh.load(root)).rejects.toBeInstanceOf(PackRefused);
+    } finally {
+      await forge.cleanup();
+    }
+  });
+
   it('names the read paths', () => {
     // Request V3-2: `policies/` is read too (YAML data for the combine, never executed).
     expect(

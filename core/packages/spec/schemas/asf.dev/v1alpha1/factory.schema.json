@@ -130,6 +130,12 @@
           "description": "A tag vX.Y.Z or a full commit SHA. No branches.",
           "type": "string",
           "pattern": "^(v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)|[0-9a-f]{40})$"
+        },
+        "path": {
+          "description": "AU-11: the pack's folder inside the repository at ref (e.g. packs/core in the factory repo). Absent: the repository root. No '.' or '..' segment; the lock hashes that subtree only.",
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$"
         }
       }
     },

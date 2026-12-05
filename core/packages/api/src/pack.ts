@@ -162,6 +162,17 @@ export function isAddOnPack(alias: string): alias is AddOnPack {
   return (ADD_ON_PACKS as readonly string[]).includes(alias);
 }
 
+// ---- AU-11: a pack pinned from a folder of its repository ----
+/**
+ * A pack's `path` (factory.yaml `packs.<alias>.path`, the lock's `path`): relative segments of
+ * letters, digits, `.`, `_`, `-`, none starting with `.` (so no `.`, `..` or hidden folder).
+ */
+export const PACK_PATH_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]*(\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/;
+export function isPackPath(p: string): boolean {
+  return p.length <= 200 && PACK_PATH_RE.test(p);
+}
+// ---- end AU-11 ----
+
 /**
  * v1.x D5: one lock entry as `lock.schema.json`'s `lockedPack` (spec) has it, for readers that
  * check a pin without the spec layer (an add-on pack's own switch): an HTTPS git URL, a tag
@@ -173,6 +184,8 @@ export const LockedPackEntrySchema = z
     ref: z.string().regex(/^(v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)|[0-9a-f]{40})$/),
     commit: z.string().regex(/^[0-9a-f]{40}$/),
     contentHash: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+    // AU-11: the pack's folder inside the repository (absent: the root).
+    path: z.string().regex(PACK_PATH_RE).max(200).optional(),
   })
   .strict();
 
@@ -213,6 +226,11 @@ export interface LockedPack<A extends 'core' | AddOnPack = 'core'> {
   readonly ref: string;
   readonly commit: string;
   readonly contentHash: string;
+  /**
+   * AU-11: the pack's folder inside the repository at `commit` (e.g. `packs/core` in the factory
+   * repo); the content hash covers that subtree only. Absent: the repository root (as before).
+   */
+  readonly path?: string;
 }
 
 /**

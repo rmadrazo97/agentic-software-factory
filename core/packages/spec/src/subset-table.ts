@@ -631,6 +631,12 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     class: 'enforced',
     reason: 'the pack tag or commit: must equal the lock (resolve layer); apply fetches the locked commit',
   },
+  // AU-11: a pack pinned from a folder of its repository (the factory repo's packs/core).
+  {
+    path: 'factory:spec.packs.*.path',
+    class: 'enforced',
+    reason: "the pack's folder in its repo: must equal the lock (resolve layer); the lock hashes that subtree only",
+  },
   {
     path: 'factory:spec.policies',
     class: 'enforced',
@@ -805,7 +811,7 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   },
   { path: 'lock:', class: 'enforced', reason: LOCK },
   { path: 'lock:lockVersion', class: 'enforced', reason: ENVELOPE },
-  ...(['git', 'ref', 'commit', 'contentHash'] as const).map(
+  ...(['git', 'ref', 'commit', 'contentHash', 'path'] as const).map(
     (leaf): SubsetRow => ({ path: `lock:packs.*.${leaf}`, class: 'enforced', reason: LOCK }),
   ),
 
