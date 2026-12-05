@@ -9,8 +9,8 @@ import { type FollowUpLink, ShaSchema } from '@asf/api';
 import { type Handover, HandoverRefused, type HandoverStart, type ServiceContext } from '../context.js';
 import { denyFor } from '../mounts.js';
 import { commitInMirror, mergeBase, scanSessionDiff } from '../session/scan.js';
-import { prOf } from './follow-up.js';
-import { trackerUpdatesOf } from './updates.js';
+import { prOf } from './follow-up-parent.js';
+import { trackerUpdatesOf } from './updates-port.js';
 
 export type FollowUpStartDeps = Pick<ServiceContext, 'store' | 'forge' | 'factory'>;
 

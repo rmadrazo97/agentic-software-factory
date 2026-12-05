@@ -370,7 +370,8 @@ describe.skipIf(!hasDatabase)('AU-16 classification through triage, and the pres
     expect(rows.some((r) => r.event === 'brief.classified')).toBe(false);
   });
 
-  it('the preset accepts a low-risk brief by itself and leaves a high-risk one for a person', async () => {
+  // R-L (owner call): medium starts on its own too (its merge waits for `/approve`); high waits.
+  it('the preset accepts a low- and a medium-risk brief by itself and leaves a high-risk one for a person', async () => {
     const policy = expandAutopilot(
       { autopilot: true },
       { apps: ['my-app'], scheduleLanes: [], alertLanes: [], securityPack: false },
@@ -381,14 +382,20 @@ describe.skipIf(!hasDatabase)('AU-16 classification through triage, and the pres
       autoMergeMaxRisk: policy.autoMergeMaxRisk,
     });
     const lowRisk = await triaged({ ...BRIEF, kind: 'bugfix', risk: 'low' }, true);
+    // A feature is at least medium (the floor), whatever the model said.
+    const mediumRisk = await triaged({ ...BRIEF, kind: 'feature', risk: 'low' }, true);
     const highRisk = await triaged(
       { ...BRIEF, title: 'Change the billing page copy', kind: 'small-feature', risk: 'low' },
       true,
     );
     const out = await standingAccepts(t.ctx);
     expect(out.byRule).toContain(lowRisk.key);
+    expect(out.byRule).toContain(mediumRisk.key);
     expect(out.byRule).not.toContain(highRisk.key);
     expect(await db.store.listRuns({ workItemId: lowRisk.item.id })).toHaveLength(1);
+    expect(await db.store.listRuns({ workItemId: mediumRisk.item.id })).toHaveLength(1);
     expect(await db.store.listRuns({ workItemId: highRisk.item.id })).toHaveLength(0);
+    // The medium one's merge waits for one approval: above the preset's merge limit (low).
+    expect(policy.autoMergeMaxRisk).toBe('low');
   });
 });

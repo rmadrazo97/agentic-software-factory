@@ -14,13 +14,17 @@ export { type ExportReport, type ExportStore, exportOpenItems, type MapLegacyIte
 export {
   actsAsFollowUp,
   createFollowUp,
+  FOLLOW_UP_COMMAND,
   FOLLOW_UP_ORIGIN,
   type FollowUpDeps,
   type FollowUpInput,
   type FollowUpResult,
+  followUpRequestOf,
   followUpsOn,
+  plainCommentBy,
   pollFollowUps,
 } from './follow-up.js';
+export { type FollowUpWait, followUpWaitLine, followUpWaitsForPerson } from './follow-up-parent.js';
 export { followUpStart, withFollowUpStarts } from './follow-up-start.js';
 export { type GateVerdict, type ItemStage, itemBlockers, judgeAuthor, mayStart } from './gate.js';
 export { serialItems } from './lock.js';

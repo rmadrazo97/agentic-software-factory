@@ -19,6 +19,7 @@ import { systemClock } from '@asf/seams';
 import { FakeForge, FakeTracker } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { People, ServiceContext } from '../context.js';
+import { standingAccepts } from '../intake/auto-accept.js';
 import { intakeModule } from '../intake/index.js';
 import {
   caller,
@@ -36,6 +37,7 @@ import { StepDeferred } from '../run/places.js';
 import { pollTriageAnswers } from './answers.js';
 import { routedTracker } from './app-trackers.js';
 import { pollFollowUps } from './follow-up.js';
+import { followUpWaitsForPerson } from './follow-up-parent.js';
 import { withFollowUpStarts } from './follow-up-start.js';
 import { pollTrackerItems } from './poll.js';
 import { postTrackerUpdates, trackerUpdatesOf } from './updates.js';
@@ -175,6 +177,18 @@ async function openPr(w: World, runId: string): Promise<{ number: number; headSh
   return { number: pr.number, headSha: pr.headSha };
 }
 
+/** R-M3 (c): the applied config with one standing rule that takes the owner's follow-ups. */
+function withRule(config: EffectiveConfig | null): EffectiveConfig {
+  if (!config) throw new Error('no config');
+  return {
+    ...config,
+    policy: {
+      ...config.policy,
+      autoAccept: [{ app: 'my-app', routes: ['direct'], requesters: ['follow-up'], expires: '2099-01-01' }],
+    },
+  };
+}
+
 async function runCreated(w: World, runId: string): Promise<Record<string, unknown> | undefined> {
   const rows = await w.db.store.listLog({ runId, limit: 100 });
   return rows.find((r) => r.event === 'run.created')?.data as Record<string, unknown> | undefined;
@@ -232,7 +246,10 @@ describe.skipIf(!hasDatabase)('AU-2: an app tracker end to end (plan-autonomy §
     w.app.addComment(parentKey, { kind: 'app-on-behalf', forgeId: OWNER.id }, 'An App writes as the owner');
     w.app.addComment(parentKey, { kind: 'person', forgeId: OWNER.id }, '/accept');
     w.app.addComment(parentKey, { kind: 'person', forgeId: OWNER.id }, '   ');
-    w.app.addComment(parentKey, { kind: 'person', forgeId: OWNER.id }, 'Make it a darker blue please');
+    // R-M3 (b): an owner's plain comment ("thanks") is not a request; `/factory <request>` is.
+    w.app.addComment(parentKey, { kind: 'person', forgeId: OWNER.id }, 'Thanks, looks great');
+    w.app.addComment(parentKey, { kind: 'person', forgeId: MEMBER_ID }, '/factory A member asks for red');
+    w.app.addComment(parentKey, { kind: 'person', forgeId: OWNER.id }, '/factory Make it a darker blue please');
     const r = await pollFollowUps(w.ctx);
     expect(r).toMatchObject({ watched: 1, made: 1, unreadable: 0 });
     const child = await itemOf(w, 'MYAPP-2');
@@ -240,7 +257,8 @@ describe.skipIf(!hasDatabase)('AU-2: an app tracker end to end (plan-autonomy §
     const text = await w.app.rawText('MYAPP-2');
     expect(text.title).toBe('Follow-up to MYAPP-1: Make it a darker blue please');
     expect(text.body).toContain('Make it a darker blue please');
-    expect(text.body).not.toMatch(/red|green|App writes|early/);
+    expect(text.body).not.toContain('/factory');
+    expect(text.body).not.toMatch(/red|green|App writes|early|Thanks/);
     const port = trackerUpdatesOf(w.db.store);
     expect(await port?.followUpOf(child.id)).toMatchObject({
       source: 'issue',
@@ -255,7 +273,10 @@ describe.skipIf(!hasDatabase)('AU-2: an app tracker end to end (plan-autonomy §
 
   it("an owner comment on the pull request's conversation becomes a follow-up too; an App's never", async () => {
     w.forge.addPrComment(w.repo, pr.number, { kind: 'app' }, 'Factory status, ignore');
-    w.forge.addPrComment(w.repo, pr.number, { kind: 'person', forgeId: OWNER.id }, 'Also add a test for it');
+    // R-M3 (b): the same rule on the pull request's conversation.
+    w.forge.addPrComment(w.repo, pr.number, { kind: 'person', forgeId: OWNER.id }, 'Nice work');
+    w.forge.addPrComment(w.repo, pr.number, { kind: 'person', forgeId: OWNER.id }, '/approve');
+    w.forge.addPrComment(w.repo, pr.number, { kind: 'person', forgeId: OWNER.id }, '/Factory Also add a test for it');
     const r = await pollFollowUps(w.ctx);
     expect(r.made).toBe(1);
     expect((await w.app.rawText('MYAPP-3')).title).toBe('Follow-up to MYAPP-1: Also add a test for it');
@@ -271,7 +292,28 @@ describe.skipIf(!hasDatabase)('AU-2: an app tracker end to end (plan-autonomy §
     expect(w.t.handover.calls.map((c) => c.key)).toEqual([parentKey]);
   });
 
-  it('once the parent is merged, a follow-up starts from the default branch', async () => {
+  // R-M3 (c): a follow-up on an unmerged parent builds on its head, so a person accepts it; the
+  // "picked up" comment can say why (`followUpWaitsForPerson`).
+  it('while the parent is unmerged, a rule never takes a follow-up, and its wait names the pull request', async () => {
+    const plain = w.t.state.config;
+    w.t.state.config = withRule(plain);
+    try {
+      w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: FOLLOW_BRIEF } });
+      expect(await triageNext(w.ctx)).toBe('MYAPP-3');
+      const child = await itemOf(w, 'MYAPP-3');
+      const out = await standingAccepts(w.ctx);
+      expect(out.byRule).toEqual([]);
+      expect(await w.db.store.listRuns({ workItemId: child.id })).toEqual([]);
+      expect(w.t.log.lines.some((l) => l.includes('needs-person') && l.includes('MYAPP-3'))).toBe(true);
+      expect(await followUpWaitsForPerson(w.ctx, child.id)).toEqual({ why: 'parent-unmerged', prNumber: pr.number });
+      // Not a follow-up: nothing to say.
+      expect(await followUpWaitsForPerson(w.ctx, (await itemOf(w, parentKey)).id)).toBeNull();
+    } finally {
+      w.t.state.config = plain;
+    }
+  });
+
+  it('once the parent is merged, a follow-up starts from the default branch and a rule may take it', async () => {
     w.forge.setMergeable(w.repo, pr.number, true);
     // The owner merges by hand (no review rules in this world: the merge itself is not under test).
     w.forge.setBranchRules(w.repo, 'main', {
@@ -282,10 +324,25 @@ describe.skipIf(!hasDatabase)('AU-2: an app tracker end to end (plan-autonomy §
       requiredChecks: [],
     });
     await w.forge.mergeByOwner(w.repo, pr.number, pr.headSha, 'merge');
-    const runId = await triageAndAccept(w, 'MYAPP-3', FOLLOW_BRIEF);
-    const run = await w.db.store.getRun(runId);
-    expect(run?.appCommit).toBe((await w.forge.defaultBranch(w.repo)).sha);
-    expect(await runCreated(w, runId)).toMatchObject({ startFrom: 'base', sessionPr: null });
+    const child = await itemOf(w, 'MYAPP-3');
+    expect(await followUpWaitsForPerson(w.ctx, child.id)).toBeNull();
+    const plain = w.t.state.config;
+    w.t.state.config = withRule(plain);
+    try {
+      // R-M3 (c): the draft that waited is taken by the rule now, from the default branch.
+      expect((await standingAccepts(w.ctx)).byRule).toEqual(['MYAPP-3']);
+    } finally {
+      w.t.state.config = plain;
+    }
+    const [run] = await w.db.store.listRuns({ workItemId: child.id });
+    if (!run) throw new Error('no run');
+    expect(run.appCommit).toBe((await w.forge.defaultBranch(w.repo)).sha);
+    expect(await runCreated(w, run.id)).toMatchObject({ startFrom: 'base', sessionPr: null });
+    // A person's accept of a later follow-up starts from the default branch too.
+    w.app.addComment(parentKey, { kind: 'person', forgeId: OWNER.id }, '/factory Add a footer note');
+    expect((await pollFollowUps(w.ctx)).made).toBe(1);
+    const later = await triageAndAccept(w, 'MYAPP-4', FOLLOW_BRIEF);
+    expect(await runCreated(w, later)).toMatchObject({ startFrom: 'base', sessionPr: null });
   });
 
   it("a non-member's issue on the app repo is gated and gets no status comment (§4.6)", async () => {

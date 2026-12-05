@@ -340,7 +340,7 @@ describe('AU-16 preset expansion', () => {
                 "small-feature",
                 "feature",
               ],
-              "maxRisk": "low",
+              "maxRisk": "medium",
               "requesters": [
                 "owner",
                 "owner-agent",
@@ -393,7 +393,8 @@ describe('AU-16 preset expansion', () => {
     ]);
   });
 
-  it('the preset’s rule accepts low risk and leaves medium and high for a person (waits once at accept)', () => {
+  // R-L (owner call): medium starts on its own and waits once, at the merge; high waits at both ends.
+  it('the preset’s rule accepts low and medium risk and leaves high for a person (waits once at accept)', () => {
     const e = expandAutopilot({ autopilot: true }, facts);
     const input: AutoAcceptInput = {
       app: 'web',
@@ -409,12 +410,12 @@ describe('AU-16 preset expansion', () => {
       appTakesRequests: true,
     };
     const now = new Date('2026-12-05T12:00:00Z');
-    expect('rule' in matchAutoAcceptRule({ ...input, kind: 'bugfix', risk: 'low' }, e.spec.autoAccept, now)).toBe(true);
-    for (const risk of ['medium', 'high'] as const) {
-      expect(matchAutoAcceptRule({ ...input, kind: 'bugfix', risk }, e.spec.autoAccept, now)).toEqual({
-        refused: 'no-matching-rule',
-      });
+    for (const risk of ['low', 'medium'] as const) {
+      expect('rule' in matchAutoAcceptRule({ ...input, kind: 'bugfix', risk }, e.spec.autoAccept, now)).toBe(true);
     }
+    expect(matchAutoAcceptRule({ ...input, kind: 'bugfix', risk: 'high' }, e.spec.autoAccept, now)).toEqual({
+      refused: 'no-matching-rule',
+    });
     expect(
       matchAutoAcceptRule({ ...input, origin: 'other', kind: 'bugfix', risk: 'low' }, e.spec.autoAccept, now),
     ).toEqual({

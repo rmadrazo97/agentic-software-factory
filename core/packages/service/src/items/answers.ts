@@ -17,7 +17,7 @@ import { requestApp } from '../intake/common.js';
 import { isTrackerItem } from '../intake/raised.js';
 import { retriageWithAnswer } from '../intake/triage.js';
 import { trackerKeyOf } from '../review/tracker-merged.js';
-import { actsAsFollowUp } from './follow-up.js';
+import { plainCommentBy } from './follow-up.js';
 import { mayComment, trackerUpdatesOf } from './updates.js';
 
 /** At most this many triaged items are read per poll *(ours)*. */
@@ -47,8 +47,8 @@ export async function actsAsAnswer(
     const level = await d.people.levelOf(by).catch(() => null);
     if (level?.kind !== 'level') return false;
   }
-  // The rest of the predicate is the follow-up one, with the author already judged.
-  return actsAsFollowUp({ ...c, author: { forgeId: by, reason: 'user' } }, by);
+  // The rest: not empty, not a `/` command (R-M3: the follow-up predicate now asks for `/factory`).
+  return plainCommentBy({ ...c, author: { forgeId: by, reason: 'user' } }, by);
 }
 
 /** The requester's forge ID: the item's, or (a polled item before accept) the issue's author's. */

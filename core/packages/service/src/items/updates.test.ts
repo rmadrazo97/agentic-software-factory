@@ -311,7 +311,8 @@ describe('plainWords: nothing in the plain lead renders as markup, a mention or 
 
 describe('actsAsFollowUp (§4.5: only the owner acts)', () => {
   const OWNER_ID = 1001;
-  const c = (author: ItemComment['author'], body = 'Make it darker'): ItemComment => ({
+  // R-M3 (b): a follow-up comment starts with `/factory` (follow-up.test.ts has the word's own tests).
+  const c = (author: ItemComment['author'], body = '/factory Make it darker'): ItemComment => ({
     id: 1,
     author,
     createdAt: new Date(),

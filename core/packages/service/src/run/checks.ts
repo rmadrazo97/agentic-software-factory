@@ -28,6 +28,7 @@ import { inLinkedAccount } from '../account.js';
 import { isCuratorBranch } from '../context/branch.js';
 import { PackRefused, type ServiceContext } from '../context.js';
 import { sandboxStartGate } from '../gates/sandbox.js';
+import { trackerUpdatesOf } from '../items/updates-port.js';
 import { installGate } from '../ops/rules.js';
 import { packsAllowOf } from '../packs/allow.js';
 import { meterModeFor, routeChanged, runBudgetUsd } from './key-route.js';
@@ -182,7 +183,14 @@ export async function runStartChecks(
   const maxParallel = onboarding ? undefined : config.apps[run.app]?.maxParallelRuns;
   if (maxParallel !== undefined) {
     const live = await ctx.store.listRuns({ states: ['running', 'waiting'], app: run.app, limit: 1000 });
-    const busy = live.filter((r) => r.id !== run.id && countsAsParallel(r));
+    let busy = live.filter((r) => r.id !== run.id && countsAsParallel(r));
+    // R-M3 (a): a follow-up does not wait behind its own parent's run waiting on CI or review (with
+    // `maxParallelRuns: 1` it would queue until the parent merged). Only the direct parent's waiting
+    // run is left out; a running one, and every other run, still count. Unreadable: counted.
+    if (busy.length >= maxParallel) {
+      const parent = await followUpParentOf(ctx, item.id);
+      if (parent !== null) busy = busy.filter((r) => !(r.workItemId === parent && r.state === 'waiting'));
+    }
     if (busy.length >= maxParallel) return refuse('app-busy', ['app-parallel-runs']);
   }
 
@@ -258,6 +266,17 @@ async function keyRouteChecks(
 export function countsAsParallel(run: Pick<Run, 'state' | 'waitKind'>): boolean {
   if (run.state === 'running') return true;
   return run.state === 'waiting' && (run.waitKind === 'ci' || run.waitKind === 'review');
+}
+
+/** R-M3 (a): the parent item's ID when `workItemId` is an AU-2 follow-up; null otherwise or unreadable. */
+async function followUpParentOf(ctx: Pick<ServiceContext, 'store'>, workItemId: string): Promise<string | null> {
+  const port = trackerUpdatesOf(ctx.store);
+  if (!port) return null;
+  try {
+    return (await port.followUpOf(workItemId))?.parentWorkItemId ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /**

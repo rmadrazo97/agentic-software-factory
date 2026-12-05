@@ -211,8 +211,11 @@ export async function handleAccept(
     if (!a.ok) throw await refuse(ctx, caller, item.id, { ...R.notOwner, rule: a.rule, message: PEOPLE_LINES[a.rule] });
     // The accept is the person's act: their opaque ID is the actor of what it writes.
     caller = { ...caller, actor: personActor(a.person.opaqueId, caller.door), person: a.person };
-  } else if (user.id !== owner.id || user.login.toLowerCase() !== owner.login.toLowerCase()) {
+  } else if (user.id !== owner.id) {
     throw await refuse(ctx, caller, item.id, R.notOwner);
+  } else if (user.login.toLowerCase() !== owner.login.toLowerCase()) {
+    // R-L (owner rename): the forge ID is authoritative; the login is only checked for a warning.
+    ctx.log.warn('owner.login-mismatch', { key: item.key, fix: 'update-owner-login-in-service-yaml' });
   }
 
   // The repo must still be in the linked account (decision 47's scope; v0.8: a client organisation).

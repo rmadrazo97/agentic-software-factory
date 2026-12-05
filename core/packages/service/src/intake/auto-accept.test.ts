@@ -19,13 +19,14 @@ import {
 } from '@asf/api';
 import { FakeForge, FakeTracker, fakeRepo } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { People } from '../context.js';
+import type { Caller, People } from '../context.js';
 import { routedTracker } from '../items/app-trackers.js';
 import { createFollowUp } from '../items/follow-up.js';
 import { pollOrigin, pollTrackerItems } from '../items/poll.js';
 import { privateTracker } from '../items/privacy.js';
 import { renderReviewComment } from '../review/render.js';
 import {
+  acceptedForAutoMerge,
   announcedAtOf,
   autoAcceptRuleFor,
   requestOriginOf,
@@ -36,6 +37,7 @@ import {
   trackerAcceptFor,
 } from './auto-accept.js';
 import { intakeModule } from './index.js';
+import { requestOriginFor } from './request.js';
 import {
   caller,
   effectiveConfig,
@@ -196,20 +198,27 @@ describe('AU-1 trackerAcceptFor (pure)', () => {
       ok: false,
       refused: 'no-owner-signal',
     });
-    // The owner's ID in accepters does not skip the owner's login check.
+    // R-L: the owner's ID accepts with another login too, flagged for the warning.
     expect(
       trackerAcceptFor({ ...base(), signals: [sig({ actorLogin: 'someone' })], accepters: new Set([OWNER.id]) }),
-    ).toEqual({ ok: false, refused: 'no-owner-signal' });
+    ).toMatchObject({ ok: true, loginMismatch: true });
   });
   it('exclusion: a non-owner, a bot or the App never accepts; the login alone never acts', () => {
     for (const s of [
       sig({ actorId: 2002, actorLogin: 'mallory' }),
       sig({ actorId: null, actorLogin: null }),
       sig({ actorId: 2002, actorLogin: OWNER.login }),
-      sig({ actorId: OWNER.id, actorLogin: 'renamed-elsewhere' }),
     ]) {
       expect(decide({ signals: [s] })).toEqual({ ok: false, refused: 'no-owner-signal' });
     }
+  });
+  // R-L (owner rename): the forge ID is authoritative; a login that differs is only flagged.
+  it('the owner’s forge ID accepts under a renamed login, flagged loginMismatch; the same login is not flagged', () => {
+    const renamed = sig({ actorId: OWNER.id, actorLogin: 'renamed-elsewhere' });
+    expect(decide({ signals: [renamed] })).toEqual({ ok: true, signal: renamed, loginMismatch: true });
+    expect(decide({ signals: [sig({ actorLogin: null })] })).toMatchObject({ ok: true, loginMismatch: true });
+    expect(decide()).not.toHaveProperty('loginMismatch');
+    expect(decide({ signals: [sig({ actorLogin: 'OWNER' })] })).not.toHaveProperty('loginMismatch');
   });
   it('a signal before the draft was written does not accept it', () => {
     expect(decide({ signals: [sig({ at: new Date('2026-11-30T08:59:59Z') })] })).toEqual({
@@ -540,6 +549,23 @@ describe.skipIf(!hasDatabase)('AU-1 accept from the tracker on the store', () =>
     expect(await w.db.store.listRuns({ workItemId: item.id })).toEqual([]);
   });
 
+  // R-L (owner rename): the owner's /accept under a login service.yaml does not name still accepts,
+  // with a warning to update service.yaml.
+  it('the owner’s /accept under a renamed login accepts by forge ID and warns owner.login-mismatch', async () => {
+    w.t.state.config = withPolicy(w.base, { acceptFromTracker: true });
+    const { key, item } = await drafted(w);
+    w.t.tracker.signal(key, {
+      kind: 'comment',
+      actor: { kind: 'person', forgeId: OWNER.id },
+      login: 'owner-renamed',
+      at: later(),
+    });
+    expect((await tick()).byTracker).toContain(key);
+    expect(await w.db.store.listRuns({ workItemId: item.id })).toHaveLength(1);
+    expect(w.t.log.lines.some((l) => l.includes('owner.login-mismatch') && l.includes(key))).toBe(true);
+    expect(w.t.log.lines.join('\n')).not.toContain('owner-renamed');
+  });
+
   it('a tracker that cannot be read leaves the draft waiting; the issue is read at most once a minute', async () => {
     w.t.state.config = withPolicy(w.base, { acceptFromTracker: true });
     const { key, item } = await drafted(w);
@@ -761,6 +787,136 @@ describe.skipIf(!hasDatabase)('AU-1 a small team on the store (rules by level, a
     });
     await tick();
     expect(await runs(item.id)).toEqual([]);
+  });
+
+  // ---- R-M4: a door request's origin comes from the verified caller ----
+
+  /** The caller a door builds after its people check: the person at their level now. */
+  async function personCaller(door: Caller['door'], forgeId: number, more: Partial<Caller> = {}): Promise<Caller> {
+    const level = levels.get(forgeId);
+    if (!level) throw new Error('not a member');
+    return { ...caller(door), person: { opaqueId: (await w.db.store.personId(forgeId)).id, level }, ...more };
+  }
+  /** A door request, triaged: its item and draft. */
+  async function asked(c: Caller) {
+    const { key } = await w.http.call('request', { app: 'my-app', text: 'Fix the export totals' }, c);
+    w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: BRIEF } });
+    expect(await triageNext(w.t.ctx)).toBe(key);
+    const item = await w.db.store.getWorkItemByKey(key);
+    if (!item) throw new Error('no item');
+    return { key, item };
+  }
+
+  it('each door records who asked: the owner as owner (or owner-agent), a member at their level', async () => {
+    w.t.state.config = w.base;
+    // The owner's door token with no person (no applied configuration, the v0.7 path).
+    expect((await asked(caller('cli'))).item.requestOrigin).toBe('owner');
+    expect((await asked(caller('mcp'))).item.requestOrigin).toBe('owner-agent');
+    // The owner as the people check reads them (a person whose ID maps back to the owner's).
+    expect((await asked(await personCaller('cli', OWNER.id))).item.requestOrigin).toBe('owner');
+    expect((await asked(await personCaller('slack', OWNER.id))).item.requestOrigin).toBe('owner');
+    expect((await asked(await personCaller('cli', OWNER.id, { agentShell: true }))).item.requestOrigin).toBe(
+      'owner-agent',
+    );
+    expect((await asked(await personCaller('mcp', OWNER.id))).item.requestOrigin).toBe('owner-agent');
+    // Members on a user-token door (the CLI with their token, the team chat): their level, never owner.
+    expect((await asked(await personCaller('slack', SHIP_ID))).item.requestOrigin).toBe('level:ship');
+    expect((await asked(await personCaller('slack', BUILD_ID))).item.requestOrigin).toBe('level:build');
+    expect((await asked(await personCaller('slack', PROPOSE_ID))).item.requestOrigin).toBe('level:propose');
+    expect((await asked(await personCaller('cli', BUILD_ID))).item.requestOrigin).toBe('level:build');
+    expect((await asked(await personCaller('cli', BUILD_ID, { agentShell: true }))).item.requestOrigin).toBe(
+      'level:build',
+    );
+    expect((await asked(await personCaller('mcp', PROPOSE_ID))).item.requestOrigin).toBe('level:propose');
+    // A person the store cannot map back to a forge ID (forgotten), or a store that fails: other.
+    const unknown = { ...caller('slack'), person: { opaqueId: '00000000-0000-4000-8000-00000000dead', level: 'ship' } };
+    expect(await requestOriginFor(w.t.ctx, unknown as Caller)).toBe('other');
+    const failing = {
+      ...w.t.ctx,
+      store: {
+        forgeIdOf: async () => {
+          throw new Error('down');
+        },
+      },
+    };
+    const owner = await personCaller('slack', OWNER.id);
+    expect(await requestOriginFor(failing as never, owner)).toBe('other');
+  });
+
+  it('a rule naming owner never takes a Propose member’s chat request; level:build takes a Build member’s', async () => {
+    w.t.state.config = withPolicy(w.base, {
+      autoAccept: [{ ...RULE, requesters: ['owner', 'owner-agent', 'level:build'] }],
+    });
+    const propose = await asked(await personCaller('slack', PROPOSE_ID));
+    const build = await asked(await personCaller('slack', BUILD_ID));
+    const out = await standingAccepts(w.t.ctx);
+    expect(out.byRule).not.toContain(propose.key);
+    expect(await runs(propose.item.id)).toEqual([]);
+    // The door's issue is the App's: the member's level is read again from the recorded requester.
+    expect(out.byRule).toContain(build.key);
+    expect(await runs(build.item.id)).toHaveLength(1);
+  });
+
+  it('a Build member demoted after a chat request: the rule no longer takes it', async () => {
+    w.t.state.config = withPolicy(w.base, { autoAccept: [{ ...RULE, requesters: ['level:build'] }] });
+    const { key, item } = await asked(await personCaller('slack', BUILD_ID));
+    levels.set(BUILD_ID, 'propose');
+    try {
+      await standingAccepts(w.t.ctx);
+    } finally {
+      levels.set(BUILD_ID, 'build');
+    }
+    expect(await runs(item.id)).toEqual([]);
+    expect(w.t.log.lines.some((l) => l.includes('requester-level') && l.includes(key))).toBe(true);
+  });
+
+  // ---- R-L: a member's accept and auto-merge ----
+
+  async function acceptedBy(forgeId: number) {
+    w.t.state.config = withPolicy(w.base, { acceptFromTracker: true });
+    const { key, item } = await filed(PROPOSE_ID);
+    w.t.tracker.signal(key, { kind: 'comment', actor: { kind: 'person', forgeId }, login: 'm', at: later() });
+    expect((await tick()).byTracker).toContain(key);
+    const [run] = await runs(item.id);
+    if (!run) throw new Error('no run');
+    return run;
+  }
+
+  it('a Ship member’s /accept counts like the owner’s for auto-merge; a Build member’s only under a level:build rule', async () => {
+    const ship = await acceptedBy(SHIP_ID);
+    const build = await acceptedBy(BUILD_ID);
+    w.t.state.config = w.base;
+    expect(await acceptedForAutoMerge(w.t.ctx, ship)).toBe(true);
+    expect(await acceptedForAutoMerge(w.t.ctx, build)).toBe(false);
+    w.t.state.config = withPolicy(w.base, { autoAccept: [{ ...RULE, requesters: ['owner', 'level:ship'] }] });
+    expect(await acceptedForAutoMerge(w.t.ctx, build)).toBe(false);
+    w.t.state.config = withPolicy(w.base, { autoAccept: [{ ...RULE, requesters: ['level:build'] }] });
+    expect(await acceptedForAutoMerge(w.t.ctx, build)).toBe(true);
+    // The rule's own limits hold: an expired rule, or one for another app, does not.
+    w.t.state.config = withPolicy(w.base, {
+      autoAccept: [{ ...RULE, requesters: ['level:build'], expires: '2026-01-01' }],
+    });
+    expect(await acceptedForAutoMerge(w.t.ctx, build)).toBe(false);
+    // Levels are read now: a Ship member demoted to Build no longer counts (no rule).
+    w.t.state.config = w.base;
+    levels.set(SHIP_ID, 'build');
+    try {
+      expect(await acceptedForAutoMerge(w.t.ctx, ship)).toBe(false);
+    } finally {
+      levels.set(SHIP_ID, 'ship');
+    }
+  });
+
+  it('the owner’s and a rule’s accept count; no accepted brief does not', async () => {
+    w.t.state.config = withPolicy(w.base, { autoAccept: [TEAM_RULE] });
+    const { item } = await filed(BUILD_ID);
+    await standingAccepts(w.t.ctx);
+    const [run] = await runs(item.id);
+    if (!run) throw new Error('no run');
+    expect(await acceptedForAutoMerge(w.t.ctx, run)).toBe(true);
+    expect(await acceptedForAutoMerge(w.t.ctx, { ...run, briefId: '00000000-0000-4000-8000-0000000000bb' })).toBe(
+      false,
+    );
   });
 });
 
