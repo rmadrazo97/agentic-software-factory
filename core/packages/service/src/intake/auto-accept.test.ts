@@ -17,11 +17,13 @@ import {
   type TrackerAcceptSignal,
   type WorkItem,
 } from '@asf/api';
-import { FakeForge, fakeRepo } from '@asf/seams/fakes';
+import { FakeForge, FakeTracker, fakeRepo } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { People } from '../context.js';
+import { routedTracker } from '../items/app-trackers.js';
 import { createFollowUp } from '../items/follow-up.js';
 import { pollOrigin, pollTrackerItems } from '../items/poll.js';
+import { privateTracker } from '../items/privacy.js';
 import { renderReviewComment } from '../review/render.js';
 import {
   autoAcceptRuleFor,
@@ -513,6 +515,56 @@ describe.skipIf(!hasDatabase)('AU-1 accept from the tracker on the store', () =>
   });
 });
 
+// Autonomy review fixes (AU-1 x AU-2): the tracker `main.ts` wires is the control tracker inside the
+// privacy guard, inside the routing tracker. A wrapper that dropped `acceptSignals` turned the
+// switch off silently; through both, the owner's `/accept` still accepts.
+describe.skipIf(!hasDatabase)('AU-1 accept from the tracker through privateTracker and routedTracker', () => {
+  let w: World;
+  beforeAll(async () => {
+    const db = await freshDatabase('autrkw');
+    const forge = new FakeForge();
+    const repo = fakeRepo();
+    await forge.addRepo(repo, { 'README.md': '# app\n' });
+    const base = effectiveConfig({ 'my-app': repo });
+    const t = makeCtx({ store: db.store, forge, config: base, controlRepo: repo });
+    const guarded = privateTracker(t.tracker, {
+      forge: { installation: async () => ({ permissions: {}, ownerId: 1, private: true }) },
+      trackerRepo: { owner: 'owner', name: 'tracker' },
+      appRepos: () => [repo],
+    });
+    const routed = routedTracker({
+      base: guarded,
+      baseRepo: { owner: 'owner', name: 'tracker' },
+      config: () => t.state.config,
+      make: () => new FakeTracker({ keyPrefix: 'APP' }),
+      updatesOn: true,
+    });
+    Object.assign(t.ctx, { tracker: routed });
+    const http = new RecordingHttp();
+    intakeModule.register(t.ctx, http);
+    w = { db, forge, repo, t, http, base };
+  });
+  afterAll(async () => {
+    await w?.db.drop();
+    await w?.forge.cleanup();
+  });
+
+  it('the owner’s /accept comment on the issue accepts the draft (via tracker)', async () => {
+    w.t.state.config = withPolicy(w.base, { acceptFromTracker: true });
+    const { key, item } = await drafted(w);
+    w.t.tracker.signal(key, {
+      kind: 'comment',
+      actor: { kind: 'person', forgeId: OWNER.id },
+      login: OWNER.login,
+      at: new Date(Date.now() + 2000),
+    });
+    w.t.clock.advance(TRACKER_ACCEPT_POLL_MS);
+    expect((await standingAccepts(w.t.ctx)).byTracker).toEqual([key]);
+    expect(await w.db.store.listRuns({ workItemId: item.id })).toHaveLength(1);
+    expect((await acceptedRow(w, item.id))?.data).toMatchObject({ via: 'tracker' });
+  });
+});
+
 // ---- a small team: members by person level (the people registry, verified on the poll) ----
 
 const SHIP_ID = 5005;
@@ -717,6 +769,35 @@ describe.skipIf(!hasDatabase)('AU-1 with AU-2 follow-ups on the store', () => {
     expect(out.byRule).toContain(owner.key);
     expect(await runs(owner.item.id)).toHaveLength(1);
     expect((await acceptedRow(w, owner.item.id))?.data).toMatchObject({ via: 'rule', rule: { index: 0 } });
+  });
+
+  // Autonomy review fixes (S-M1): the owner's "request changes" handed over (source `review`), or a
+  // follow-up that builds on an unmerged parent's head, is accepted by a person, never by a rule.
+  it('exclusion: a follow-up of a change request (source review) is never accepted by a rule', async () => {
+    w.t.state.config = withPolicy(w.base, { autoAccept: [{ ...RULE, requesters: ['follow-up'] }] });
+    const parent = await drafted(w);
+    const made = await createFollowUp(w.t.ctx, {
+      parentWorkItemId: parent.item.id,
+      source: 'review',
+      sourceId: sourceId++,
+      text: 'Changes were requested on pull request #3. Make the button blue.',
+    });
+    if (!made.made) throw new Error(`no follow-up: ${made.why}`);
+    w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: BRIEF } });
+    expect(await triageNext(w.t.ctx)).toBe(made.key);
+    const out = await standingAccepts(w.t.ctx);
+    expect(out.byRule).not.toContain(made.key);
+    expect(await runs(made.workItemId)).toEqual([]);
+    expect(w.t.log.lines.some((l) => l.includes('needs-person'))).toBe(true);
+  });
+
+  it('exclusion: a comment follow-up that starts from the unmerged parent’s head is never accepted by a rule', async () => {
+    w.t.state.config = withPolicy(w.base, { autoAccept: [{ ...RULE, requesters: ['follow-up'] }] });
+    const { key, item } = await followUp();
+    w.t.handover.push({ startFrom: 'session-head', commit: SHA_C, sessionPr: 7 });
+    const out = await standingAccepts(w.t.ctx);
+    expect(out.byRule).not.toContain(key);
+    expect(await runs(item.id)).toEqual([]);
   });
 
   it('exclusion: a follow-up whose draft has open questions waits for the owner', async () => {

@@ -29,12 +29,15 @@ import {
   type BypassView,
   type CheckRunLike,
   type ClassicProtectionLike,
+  checkRunCounts,
   classicBlocks,
+  FACTORY_STATUS_PREFIX,
   mapBranchRules,
   mapPull,
   mapReview,
   mergeChecks,
   type StatusLike,
+  statusCounts,
   withClassicBlocks,
 } from './mapping.js';
 import { checkOrg, checkRepo, isFactoryBranch, isLogin, isSha, isTreePath, isValidBranchName } from './names.js';
@@ -449,31 +452,68 @@ export class GitHubForge implements Forge {
     if (!isSha(sha)) throw new ForgeError('not-found', 'not a commit SHA');
     const kit = this.kit(r);
     // Review M3: both conditional; an unchanged head costs no rate limit.
-    const runs = await this.conditional.list<{ id: number; name: string; status: string; conclusion: string | null }>(
+    const runs = await this.conditional.list<{
+      id: number;
+      name: string;
+      status: string;
+      conclusion: string | null;
+      app?: { id?: number | null } | null;
+    }>(
       kit,
       'GET check runs',
       'GET /repos/{owner}/{repo}/commits/{ref}/check-runs',
       { owner: r.owner, repo: r.name, ref: sha, filter: 'latest', per_page: 100 },
       { items: (d) => ((d as { check_runs?: unknown }).check_runs as never[]) ?? [] },
     );
-    const statuses = await this.conditional.list<{ id: number; context: string; state: string }>(
-      kit,
-      'GET statuses',
-      'GET /repos/{owner}/{repo}/commits/{ref}/statuses',
-      { owner: r.owner, repo: r.name, ref: sha, per_page: 100 },
-    );
+    const statuses = await this.conditional.list<{
+      id: number;
+      context: string;
+      state: string;
+      creator?: { login?: string | null } | null;
+    }>(kit, 'GET statuses', 'GET /repos/{owner}/{repo}/commits/{ref}/statuses', {
+      owner: r.owner,
+      repo: r.name,
+      ref: sha,
+      per_page: 100,
+    });
+    // Autonomy review fixes (S-L6): a `factory/*` status or check run counts only when this App
+    // wrote it; anyone else's is dropped before the latest per name is chosen.
+    const ours = statuses.some((s) => s.context.startsWith(FACTORY_STATUS_PREFIX));
+    const writer = { appId: this.o.appId, botLogin: ours ? await this.botLogin() : null };
     const latest = new Map<string, StatusLike>();
     for (const s of statuses) {
+      if (!statusCounts(s, writer)) continue;
       const cur = latest.get(s.context);
       if (!cur || (cur.id ?? 0) < s.id) latest.set(s.context, { id: s.id, context: s.context, state: s.state });
     }
-    const runRows: CheckRunLike[] = runs.map((c) => ({
-      id: c.id,
-      name: c.name,
-      status: c.status,
-      conclusion: c.conclusion,
-    }));
+    const runRows: CheckRunLike[] = runs
+      .filter((c) => checkRunCounts(c, writer))
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        status: c.status,
+        conclusion: c.conclusion,
+      }));
     return mergeChecks(runRows, [...latest.values()]);
+  }
+
+  /** S-L6: the App's bot login (`<slug>[bot]`, `GET /app` as the App), read once. Unreadable: throws. */
+  private botLoginRead: Promise<string> | null = null;
+  private async botLogin(): Promise<string> {
+    if (!this.botLoginRead) {
+      this.botLoginRead = call('GET app', () => this.auth.appKit.rest.apps.getAuthenticated()).then(({ data }) => {
+        const slug = (data as { slug?: unknown } | null)?.slug;
+        if (typeof slug !== 'string' || !/^[a-z0-9][a-z0-9-]{0,99}$/i.test(slug)) {
+          throw new ForgeError('unavailable', 'GitHub: the App has no readable slug');
+        }
+        return `${slug}[bot]`;
+      });
+      // A failed read is tried again on the next call (fail closed meanwhile: `checks` throws).
+      this.botLoginRead.catch(() => {
+        this.botLoginRead = null;
+      });
+    }
+    return this.botLoginRead;
   }
 
   async setStatus(

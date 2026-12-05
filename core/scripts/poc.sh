@@ -383,6 +383,20 @@ asf_pg_bin() {
   return 1
 }
 
+# Autonomy review fixes (C-L3): the conflict fix runs `git merge-tree --write-tree` (git >= 2.38).
+asf_git_version() { # → "2.43.0", or nothing
+  git --version 2>/dev/null | awk '{ print $3 }'
+}
+
+asf_git_merge_tree_ok() { # [version] → 0 when it is 2.38 or later
+  local v=${1:-$(asf_git_version)} major minor
+  major=${v%%.*}
+  minor=${v#*.}
+  minor=${minor%%.*}
+  case "$major$minor" in '' | *[!0-9]*) return 1 ;; esac
+  [ "$major" -gt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -ge 38 ]; }
+}
+
 asf_pg_version_ok() {
   local bin=$1 v
   v="$("$bin/postgres" --version 2>/dev/null || true)"
@@ -950,6 +964,14 @@ asf_cmd_status() {
   if asf_proc_alive service "$(asf_service_cmd)"; then asf_say "service   running"; else asf_say "service   not started by poc.sh"; fi
   if asf_proc_alive slack "$(asf_slack_cmd)"; then asf_say "slack     running"; else asf_say "slack     not started by poc.sh"; fi
   if asf_unit_installed; then asf_say "unit      installed ($(asf_unit_kind))"; fi
+  # Autonomy review fixes (C-L3): the conflict fix needs git >= 2.38 on this host.
+  local gv
+  gv="$(asf_git_version)"
+  if asf_git_merge_tree_ok "$gv"; then
+    asf_say "git       $gv"
+  else
+    asf_say "git       ${gv:-missing}: the conflict fix needs git >= 2.38 (merge-tree --write-tree); conflicting pull requests go to a person until it is upgraded"
+  fi
   case "$(asf_otlp_state)" in
     on) asf_say "export    on (read when the service starts; factory status shows the backlog)" ;;
     off) asf_say "export    off (no telemetry step: scripts/poc-setup.sh --redo telemetry)" ;;

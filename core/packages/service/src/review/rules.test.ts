@@ -3,7 +3,18 @@ import type { ReviewBrief } from '@asf/api';
 import type { Review } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
 import { checksAllowMerge, mergeTitle } from './merge.js';
-import { ciChecks, ciGreen, ciState, fixAllowed, MAX_FIX_STEPS, reviewAction, verifyStatus } from './rules.js';
+import {
+  ciChecks,
+  ciGreen,
+  ciState,
+  fixAllowed,
+  fixBudget,
+  fixCountsOf,
+  fixFits,
+  MAX_FIX_STEPS,
+  reviewAction,
+  verifyStatus,
+} from './rules.js';
 import { budgetLeftMs, publishReason } from './steps.js';
 
 const HEAD = 'b'.repeat(40);
@@ -63,6 +74,35 @@ describe('fix budget', () => {
   });
   it('the wall clock is timeoutMinutes summed over the run’s steps', () => {
     expect(budgetLeftMs({ wallMs: 10 * 60_000 } as never, 45)).toBe(35 * 60_000);
+  });
+  // Autonomy review fixes (AU-3 x AU-12): in split mode a lost conflict fix gives back no checks or
+  // review step (before the fix it popped the last review fix, so the review budget never ran out).
+  it('split mode: a lost conflict fix gives back no review or checks step', () => {
+    const at = new Date('2026-12-01T00:00:00Z');
+    const row = (event: 'fix.started' | 'fix.lost', data: Record<string, unknown>) =>
+      ({
+        event,
+        data,
+        workItemId: 'w',
+        runId: 'r',
+        stepId: null,
+        decision: 'info',
+        reason: null,
+        actor: 'service',
+        at,
+      }) as never;
+    const rows = [
+      row('fix.started', { cause: 'checks', fixSteps: 1 }),
+      row('fix.started', { cause: 'review', fixSteps: 2 }),
+      row('fix.started', { cause: 'conflict', fixSteps: 2, conflictSteps: 1 }),
+      row('fix.lost', { fixSteps: 2, cause: 'conflict' }),
+    ];
+    expect(fixCountsOf(rows)).toEqual({ checks: 1, review: 1 });
+    const split = fixBudget({ fixSteps: 1 });
+    expect(fixFits(split, 'review', 2, fixCountsOf(rows))).toBe(false);
+    expect(fixFits(split, 'checks', 2, fixCountsOf(rows))).toBe(false);
+    // A lost review fix is still given back.
+    expect(fixCountsOf([...rows, row('fix.lost', { fixSteps: 1 })])).toEqual({ checks: 1, review: 0 });
   });
   it('maps publish refusals to run reasons', () => {
     expect(publishReason('forbidden-path')).toBe('forbidden-path');

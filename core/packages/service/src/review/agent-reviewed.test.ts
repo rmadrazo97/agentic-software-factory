@@ -13,6 +13,7 @@ import {
 } from '@asf/api';
 import type { BranchRules } from '@asf/seams';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { trackerUpdatesOf } from '../items/updates.js';
 import { tryAutoMerge } from './auto-merge.js';
 import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
 import { APP, effectiveConfig, type Harness, makeHarness, reviewBrief, waitingRun } from './testing/context.js';
@@ -269,5 +270,108 @@ d('autonomy AU-5: agent-reviewed auto-merge', () => {
     await tick();
     expect(h.forge.merges).toEqual([]);
     expect(await lastRefusal(run.id)).toMatchObject({ mode: 'agent-reviewed', refusals: ['reviews-required'] });
+  });
+
+  // ---- autonomy review fixes (S-M1, C-M2) ----
+
+  /** Links the item as AU-3's hand-over does: a follow-up of the owner's change request (source `review`). */
+  async function asReviewFollowUp(itemId: string, reviewId: number) {
+    const port = trackerUpdatesOf(db.store);
+    if (!port) throw new Error('no tracker-update port');
+    const parent = await waitingRun(h);
+    await port.claimFollowUp({
+      source: 'review',
+      sourceId: reviewId,
+      parentWorkItemId: parent.item.id,
+      at: new Date(),
+    });
+    await port.setFollowUpItem({ source: 'review', sourceId: reviewId, workItemId: itemId });
+  }
+
+  /** The service log's warnings with their fields, from now on. */
+  function warnLines(): string[] {
+    const seen: string[] = [];
+    const log = h.ctx.log as { warn: (e: string, f?: Record<string, unknown>) => void };
+    const before = log.warn;
+    log.warn = (e, f) => {
+      seen.push(`${e} ${JSON.stringify(f ?? {})}`);
+      before(e, f);
+    };
+    return seen;
+  }
+
+  it.each(['agent-reviewed', 'low-risk'] as const)(
+    'S-M1 (%s): a follow-up of the owner’s change request is never auto-merged, even with the agent’s approval',
+    async (mode) => {
+      setPolicy({ ...AGENT, mode });
+      const warned = warnLines();
+      const { run, item } = await reviewed();
+      await asReviewFollowUp(item.id, mode === 'low-risk' ? 880_001 : 880_002);
+      h.steps.push({ result: { structured: APPROVE } });
+      for (let i = 0; i < 3; i += 1) await tick();
+      expect(h.forge.merges).toEqual([]);
+      expect(await lastRefusal(run.id)).toMatchObject({ mode, refusals: ['reviews-required'] });
+      expect(warned.some((l) => l.includes('automerge.needs_person') && l.includes('review-follow-up'))).toBe(true);
+    },
+  );
+
+  it.each(['agent-reviewed', 'low-risk'] as const)(
+    'S-M1 (%s): a run started from an unmerged parent’s head is never auto-merged',
+    async (mode) => {
+      setPolicy({ ...AGENT, mode });
+      const warned = warnLines();
+      const w = await waitingRun(h, { files: DOCS_CHANGE, startFrom: { sessionPr: 7 } });
+      for (const [name, status] of Object.entries(ALL_GREEN))
+        h.forge.setCheck(h.repo, w.run.headSha as string, name, status);
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      await tick();
+      h.steps.push({ result: { structured: APPROVE } });
+      for (let i = 0; i < 3; i += 1) await tick();
+      expect(h.forge.merges).toEqual([]);
+      expect(await lastRefusal(w.run.id)).toMatchObject({ mode, refusals: ['reviews-required'] });
+      expect(warned.some((l) => l.includes('automerge.needs_person') && l.includes('session-head'))).toBe(true);
+    },
+  );
+
+  it('S-M1: the owner’s approval of the head still merges such a follow-up', async () => {
+    const { run, item, pr } = await reviewed();
+    await asReviewFollowUp(item.id, 880_003);
+    h.steps.push({ result: { structured: APPROVE } });
+    await tick();
+    expect(h.forge.merges).toEqual([]);
+    h.forge.addReview(h.repo, pr.number, {
+      authorId: h.forge.owner.id,
+      state: 'approved',
+      commitSha: run.headSha as string,
+      body: '',
+    });
+    await tick();
+    expect(h.forge.merges).toHaveLength(1);
+  });
+
+  it('C-M2 (low-risk with the review agent on): the agent’s request for changes past the budget holds the merge', async () => {
+    setPolicy({ ...AGENT, mode: 'low-risk' }, { fixSteps: 0 });
+    const HIGH = {
+      verdict: 'request-changes',
+      summary: 'The guide gives the wrong flag.',
+      findings: [{ severity: 'high', file: 'docs/guide.md', line: 3, title: 'wrong flag', detail: '' }],
+    };
+    const warned = warnLines();
+    const { run } = await reviewed();
+    h.steps.push({ result: { structured: HIGH } });
+    for (let i = 0; i < 3; i += 1) await tick();
+    expect(h.forge.merges).toEqual([]);
+    expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'review' });
+    expect(await lastRefusal(run.id)).toMatchObject({ mode: 'low-risk', refusals: ['agent-review-missing'] });
+    expect(warned.some((l) => l.includes('review.agent_needs_owner') && l.includes('budget used'))).toBe(true);
+    expect(warned.some((l) => l.includes('automerge.agent_changes_requested'))).toBe(true);
+  });
+
+  it('C-M2 (low-risk): a low-only request (not in fixOn) does not hold the merge', async () => {
+    setPolicy({ ...AGENT, mode: 'low-risk' });
+    await reviewed();
+    h.steps.push({ result: { structured: LOW_ONLY } });
+    for (let i = 0; i < 3; i += 1) await tick();
+    expect(h.forge.merges).toHaveLength(1);
   });
 });

@@ -17,6 +17,36 @@ export interface StatusLike {
   state: string;
 }
 
+// ---- autonomy review fixes (S-L6) ----
+/**
+ * The factory's own status names (`factory/verify`, `factory/review-slot`): only the factory's App
+ * writes them. A status or check run under this prefix from anyone else (a workflow's token, another
+ * App, a person) is dropped before the latest one per name is chosen, so it can neither stand in
+ * for the factory's verdict nor replace it.
+ */
+export const FACTORY_STATUS_PREFIX = 'factory/';
+
+/** The App that wrote a row, as GitHub reports it: a status's `creator`, a check run's `app`. */
+export interface Writer {
+  /** The App's own numeric ID. */
+  appId: number;
+  /** The App's bot login (`<slug>[bot]`); null when it could not be read (then no status counts). */
+  botLogin: string | null;
+}
+
+/** A status counts if its name is not the factory's, or the factory's App created it. */
+export function statusCounts(s: { context: string; creator?: { login?: string | null } | null }, w: Writer): boolean {
+  if (!s.context.startsWith(FACTORY_STATUS_PREFIX)) return true;
+  const login = s.creator?.login;
+  return w.botLogin !== null && typeof login === 'string' && login.toLowerCase() === w.botLogin.toLowerCase();
+}
+
+/** A check run counts if its name is not the factory's, or the factory's App created it. */
+export function checkRunCounts(c: { name: string; app?: { id?: number | null } | null }, w: Writer): boolean {
+  return !c.name.startsWith(FACTORY_STATUS_PREFIX) || c.app?.id === w.appId;
+}
+// ---- end S-L6 ----
+
 /** A check run: anything not completed is pending; only `success` passes; skipped and neutral are neutral. */
 export function checkRunStatus(c: { status: string; conclusion: string | null }): ForgeCheckStatus {
   if (c.status !== 'completed') return 'pending';

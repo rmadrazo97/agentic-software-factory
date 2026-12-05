@@ -630,6 +630,38 @@ describe('pull requests, checks, reviews, merge', () => {
     expect(await codeOf(e.forge.checks(e.repo, 'main'))).toBe('not-found');
   });
 
+  // Autonomy review fixes (S-L6): a workflow (or anyone) with `statuses: write` could post
+  // `factory/verify: success` and pass for the factory's verdict, or replace a later failure.
+  it('factory/* statuses and check runs count only when the factory App wrote them', async () => {
+    const e = await setup();
+    const { c } = await openPr(e);
+    // Nobody but the App: a workflow's status and check run under factory/* are not seen at all.
+    e.emu.addStatus(e.repo, c, 'factory/verify', 'success');
+    e.emu.addCheckRun(e.repo, c, 'factory/review-slot', 'completed', 'success');
+    e.emu.addStatus(e.repo, c, 'ci/test', 'success');
+    expect(await e.forge.checks(e.repo, c)).toEqual([{ name: 'ci/test', status: 'success' }]);
+    // The App's failure stands, even under a later success by someone else.
+    await e.forge.setStatus(e.repo, c, 'factory/verify', 'failure', 'review brief: fail');
+    e.emu.addStatus(e.repo, c, 'factory/verify', 'success');
+    e.emu.addStatus(e.repo, c, 'factory/verify', 'success', { id: 7, login: 'mallory', type: 'User' });
+    e.emu.addStatus(e.repo, c, 'factory/verify', 'success', { id: 8, login: 'other-app[bot]', type: 'Bot' });
+    expect(await e.forge.checks(e.repo, c)).toContainEqual({ name: 'factory/verify', status: 'failure' });
+    // The App's own later status is read as before.
+    await e.forge.setStatus(e.repo, c, 'factory/verify', 'success', 'review brief: pass');
+    expect(await e.forge.checks(e.repo, c)).toContainEqual({ name: 'factory/verify', status: 'success' });
+    // A check run under factory/* counts only when it is the App's own.
+    e.emu.addCheckRun(e.repo, c, 'factory/verify', 'completed', 'failure', undefined, e.emu.appId);
+    expect(await e.forge.checks(e.repo, c)).toContainEqual({ name: 'factory/verify', status: 'failure' });
+  });
+
+  it('factory/* statuses read nothing when the App cannot be read (fail closed)', async () => {
+    const e = await setup();
+    const { c } = await openPr(e);
+    await e.forge.setStatus(e.repo, c, 'factory/verify', 'success', 'review brief: pass');
+    e.emu.fail({ method: 'GET', path: /^\/app$/, status: 500, times: 10 });
+    expect(await codeOf(e.forge.checks(e.repo, c))).toBe('unavailable');
+  });
+
   it('reviews: dismissed counts as commented, drafts are dropped', async () => {
     const e = await setup();
     const { c, n } = await openPr(e);

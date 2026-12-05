@@ -461,7 +461,12 @@ export interface Forge {
   getPR(r: Repo, n: number): Promise<Pr>;
   listOpenPRs(r: Repo): Promise<Pr[]>;
   listBranches(r: Repo): Promise<{ name: string; sha: string; authorId: number | null }[]>;
-  /** Check runs and commit statuses on `sha`, merged, the latest per name. */
+  /**
+   * Check runs and commit statuses on `sha`, merged, the latest per name. Autonomy review fixes
+   * (S-L6): a `factory/*` name (`factory/verify`, `factory/review-slot`) is read only from what the
+   * factory's own App wrote; anyone else's row under that prefix is dropped first (an App identity
+   * that cannot be read fails the call).
+   */
   checks(r: Repo, sha: string): Promise<{ name: string; status: ForgeCheckStatus }[]>;
   setStatus(
     r: Repo,

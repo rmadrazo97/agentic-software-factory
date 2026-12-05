@@ -26,9 +26,11 @@ import {
   reviewsOptional,
 } from '../gates/auto-merge.js';
 import { joinReports } from '../gates/automerge.js';
-import { latestAgentRow } from './agent.js';
+import { agentHoldsMerge, latestAgentRow } from './agent.js';
 import { readDiff } from './diff.js';
+import { reviewKitNoticeNow } from './kit-notice.js';
 import { hasMergeHook, neverMerged, storedTier, tryMerge } from './merge.js';
+import { needsPersonToMerge } from './needs-person.js';
 import { type Check, ciChecks } from './rules.js';
 import { errorName, runRow } from './steps.js';
 import { judgeHead, judgingConfigs, launchFacts, originOf } from './verify.js';
@@ -83,12 +85,42 @@ export async function tryAutoMerge(
     await logRefused(ctx, run, pr.headSha, ['reviews-required'], notBuiltAutoMergeReport(), logOnce, mode);
     return 'refused';
   }
+  // Autonomy review fixes (S-M1): a follow-up of a change request, or a run started from a parent's
+  // or session's head, is merged by a person only (the owner's approval of the head), in any mode.
+  const needsPerson = await needsPersonToMerge(ctx, run);
+  if (needsPerson !== null) {
+    if (logOnce(`${run.id}:${pr.headSha}:needs-person`)) {
+      ctx.log.warn('automerge.needs_person', { runId: run.id, why: needsPerson });
+    }
+    await logRefused(ctx, run, pr.headSha, ['reviews-required'], notBuiltAutoMergeReport(), logOnce, mode);
+    return 'refused';
+  }
+  // Autonomy review fixes (C-M2): with the review agent on, its request for changes on this head
+  // (a finding in `fixOn`) holds the merge in any mode, budget used or not: the owner decides.
+  const agentHold = await agentHoldsMerge(ctx, run.id, pr.headSha, configs);
+  if (agentHold !== null) {
+    if (logOnce(`${run.id}:${pr.headSha}:agent-hold`)) {
+      ctx.log.warn('automerge.agent_changes_requested', { runId: run.id, why: agentHold });
+    }
+    await logRefused(ctx, run, pr.headSha, ['agent-review-missing'], notBuiltAutoMergeReport(), logOnce, mode);
+    return 'refused';
+  }
 
   const facts = await readFacts(ctx, m, mode);
   const refusals = autoMergeRefusals(facts);
   const refuse = (why: readonly AutoMergeRefusal[]) =>
     logRefused(ctx, run, facts.checkedSha, why, facts.report, logOnce, mode);
   if (refusals.length > 0 || !facts.prNow || !facts.ci) {
+    // Autonomy review fixes (C-L5): `agent-reviewed` with no approval because the pack cannot run the
+    // review agent at all says so (once per run and head), so the owner sees why nothing merges.
+    if (
+      mode === 'agent-reviewed' &&
+      refusals.includes('agent-review-missing') &&
+      logOnce(`${run.id}:${facts.checkedSha}:kit-notice`)
+    ) {
+      const notice = await reviewKitNoticeNow(ctx, config);
+      if (notice) ctx.log.warn('automerge.review_agent_kit_missing', { runId: run.id, ...notice });
+    }
     await refuse(refusals.length > 0 ? refusals : ['data-unavailable']);
     return 'refused';
   }

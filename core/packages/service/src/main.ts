@@ -105,6 +105,7 @@ import { createOps, type DefencePageDeps, maliciousPageText, type OpsDeps, readO
 import { createPackSource } from './packs/index.js';
 import { newProductSkillFiles } from './packs/new-product.js';
 import { checkListen, createPeople } from './people/index.js';
+import { checkGitVersion } from './publish/git-version.js'; // autonomy review fixes (C-L3)
 import type { ReplayWiring } from './replay/index.js';
 import { type ClockTick, scheduleProblems, schedulesOn, tickSchedules } from './triggers/clock.js';
 import { purgeHookLedger } from './triggers/hooks.js';
@@ -810,6 +811,11 @@ export async function startService(
     if (missing.length > 0) throw new ServiceStartError('routes', `no handler for ${missing.join(', ')}`);
 
     if (config.extraUsageOffConfirmedAt === null) log.warn('startup.extra_usage_unconfirmed');
+    // Autonomy review fixes (C-L3): the conflict fix needs git 2.38 or later on this host.
+    const gitCheck = await checkGitVersion();
+    if (!gitCheck.ok) {
+      log.warn('startup.git_too_old', { rule: gitCheck.rule, found: gitCheck.version, message: gitCheck.message });
+    }
     try {
       const r = await factory.refresh();
       log.info('startup.config', { applied: r.applied, problems: r.problems.length });

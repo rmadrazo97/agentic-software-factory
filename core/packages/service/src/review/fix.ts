@@ -22,6 +22,7 @@ import {
 import { type Pr, type Review, readTar, type TarEntry } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
 import { createFollowUp } from '../items/follow-up.js';
+import { trackerUpdatesOf } from '../items/updates.js';
 import { levelGate } from '../run/level.js';
 import { deferRun } from '../run/proxy-lost.js';
 import { checkWriteScope } from '../run/scope.js';
@@ -57,7 +58,15 @@ export interface FixRequest {
    * Past the budget it starts nothing and fails nothing: the owner decides on the pull request.
    */
   agentText?: string;
+  /**
+   * Autonomy review fixes (C-M2): told why nothing started while the run keeps waiting (the review
+   * agent's request past the budget, a gone level, a killed app), so the caller can record it.
+   */
+  onNotStarted?: (why: FixNotStarted) => void;
 }
+
+/** C-M2: why `startFix` started nothing and changed nothing (the run keeps waiting). */
+export type FixNotStarted = 'budget' | 'level' | 'app-killed';
 
 /** Cut to `max` UTF-16 units without splitting a surrogate pair. */
 function cut(text: string, max: number): string {
@@ -77,7 +86,10 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   const budget = fixBudget(f.config.policy);
   if (!(await fitsBudget(ctx, run, budget, f.cause))) {
     // AU-4: the review agent's request past the budget starts nothing; the run waits for the owner.
-    if (f.agentText !== undefined) return;
+    if (f.agentText !== undefined) {
+      f.onNotStarted?.('budget');
+      return;
+    }
     if (budget.kind === 'shared' || f.cause === 'checks') return endWith('checks');
     if (budget.followUp) return handOver(ctx, f, seen);
     return endWith('review');
@@ -108,7 +120,10 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
 
   // v0.8 (3.5, identity 8; request V8-9 §6): no fix while the accountable person's level is gone;
   // the run keeps waiting (its CI or review wait) and the poller tries again on a later tick.
-  if (!(await levelGate(ctx, f.config, f.item)).go) return;
+  if (!(await levelGate(ctx, f.config, f.item)).go) {
+    f.onNotStarted?.('level');
+    return;
+  }
   // v0.8 (inv-83; security review 3): no fix for a killed app (its waiting runs were cancelled by
   // the kill; this covers one that raced it). An unreadable block starts nothing (fail closed).
   if (ctx.control.appKilled) {
@@ -118,7 +133,10 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
     } catch {
       blocked = true;
     }
-    if (blocked) return;
+    if (blocked) {
+      f.onNotStarted?.('app-killed');
+      return;
+    }
   }
 
   const fixSteps = run.fixSteps + 1;
@@ -286,7 +304,7 @@ async function handOver(ctx: ServiceContext, f: FixRequest, seen: readonly LogEn
   // AU-2's `createFollowUp` (one per review ID, source `review`): the fixed lead names the pull
   // request and its head; the owner's words follow as data (masked there). Its run starts from the
   // pull request's head while that is open (`items/follow-up-start.ts`).
-  const made =
+  const created =
     ctx.config.deploy?.tracker !== undefined && f.review !== undefined
       ? await createFollowUp(ctx, {
           parentWorkItemId: f.item.id,
@@ -298,6 +316,12 @@ async function handOver(ctx: ServiceContext, f: FixRequest, seen: readonly LogEn
           return null;
         })
       : null;
+  // Autonomy review fixes (C-L1): a review already claimed whose follow-up item exists (an earlier
+  // hand-over that stopped before the run moved) is the same hand-over: finish it, never fail.
+  const made =
+    created !== null && !created.made && created.why === 'claimed' && f.review !== undefined
+      ? await existingFollowUp(ctx, f.review.id)
+      : created;
   if (!made?.made) {
     for (const row of seen) await ctx.store.appendLog(row);
     await failRun(ctx, run.id, 'review');
@@ -331,6 +355,23 @@ async function handOver(ctx: ServiceContext, f: FixRequest, seen: readonly LogEn
   await ctx.forge
     .comment(f.repo, f.pr.number, body)
     .catch(() => ctx.log.warn('review.comment_failed', { runId: run.id }));
+}
+
+/** C-L1: the follow-up item already made for review `reviewId`, as `createFollowUp` answers one; else null. */
+async function existingFollowUp(
+  ctx: ServiceContext,
+  reviewId: number,
+): Promise<{ made: true; key: string; workItemId: string } | null> {
+  const port = trackerUpdatesOf(ctx.store);
+  if (!port) return null;
+  try {
+    const link = await port.followUpBySource('review', reviewId);
+    if (!link?.workItemId) return null;
+    const item = await ctx.store.getWorkItem(link.workItemId);
+    return item ? { made: true, key: item.key, workItemId: item.id } : null;
+  } catch {
+    return null;
+  }
 }
 // ---- end AU-3 ----
 

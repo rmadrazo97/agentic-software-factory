@@ -124,6 +124,20 @@ describe('routedTracker: app trackers', () => {
     ]);
   });
 
+  // Autonomy review fixes (AU-1 x AU-2): the routing tracker passes `acceptSignals` through, by key.
+  it("reads an item's /accept signals from its own tracker (app or control)", async () => {
+    const s = setup({ trackers: ['web'] });
+    const web = s.app('web');
+    const wk = web.fileAs({ kind: 'person', forgeId: 7 }, { title: 'w', body: 'b' });
+    const gk = s.base.fileAs({ kind: 'person', forgeId: 7 }, { title: 'g', body: 'b' });
+    const at = new Date('2026-12-01T10:00:00Z');
+    web.signal(wk, { kind: 'comment', actor: { kind: 'person', forgeId: 7 }, login: 'owner', at });
+    s.base.signal(gk, { kind: 'label', actor: { kind: 'person', forgeId: 7 }, login: 'owner', at });
+    expect(typeof s.routed.acceptSignals).toBe('function');
+    expect(await s.routed.acceptSignals?.(wk)).toEqual([{ kind: 'comment', actorId: 7, actorLogin: 'owner', at }]);
+    expect(await s.routed.acceptSignals?.(gk)).toEqual([{ kind: 'label', actorId: 7, actorLogin: 'owner', at }]);
+  });
+
   it('polls both trackers under one cursor; app items are placed by their repository', async () => {
     const s = setup({ trackers: ['web'] });
     const web = s.app('web');

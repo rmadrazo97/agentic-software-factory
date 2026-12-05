@@ -87,7 +87,16 @@ interface ERepo {
   prs: Map<number, EPr>;
   reviews: Map<number, EReview[]>;
   comments: Map<number, EComment[]>;
-  statuses: { id: number; sha: string; context: string; state: string; description: string }[];
+  /** S-L6: `creator` as GitHub reports it (the App's bot user for the App's own statuses). */
+  statuses: {
+    id: number;
+    sha: string;
+    context: string;
+    state: string;
+    description: string;
+    creator: { id: number; login: string; type: string };
+  }[];
+  /** S-L6: `appId` is the App that created the run (GitHub Actions' by default). */
   checkRuns: {
     id: number;
     sha: string;
@@ -95,6 +104,7 @@ interface ERepo {
     status: string;
     conclusion: string | null;
     completedAt: string | null;
+    appId: number;
   }[];
   activity: EActivity[];
   /** v0.8: pull request review comments (`/pulls/{n}/comments`). */
@@ -138,6 +148,8 @@ export interface EmulatorOptions {
   appId?: number;
   /** The App's bot user (author of the App's PRs and pushes). */
   botId?: number;
+  /** S-L6: the App's slug (`GET /app`); its bot user's login is `<slug>[bot]`. */
+  appSlug?: string;
   /** The factory App's client ID. */
   clientId?: string;
   /** The identity-only client the device flow runs against (user tokens name it by default). */
@@ -156,6 +168,9 @@ export interface Fault {
 }
 
 const ZERO = '0000000000000000000000000000000000000000';
+/** S-L6: GitHub Actions' App and bot user (who writes a workflow's statuses and check runs). */
+const GITHUB_ACTIONS_APP_ID = 15368;
+const ACTIONS_BOT = { id: 41898282, login: 'github-actions[bot]', type: 'Bot' } as const;
 
 const PRE_RECEIVE = `#!/bin/sh
 # Emulates the shipped rulesets for the App: it may write only refs/heads/factory/**.
@@ -170,6 +185,7 @@ done
 export class GitHubEmulator {
   readonly appId: number;
   readonly botId: number;
+  readonly appSlug: string;
   readonly clientId: string;
   readonly identityClientId: string;
   readonly privateKey: string;
@@ -211,6 +227,7 @@ export class GitHubEmulator {
   constructor(o: EmulatorOptions = {}) {
     this.appId = o.appId ?? 4242;
     this.botId = o.botId ?? 900_001;
+    this.appSlug = o.appSlug ?? 'asf-factory';
     this.clientId = o.clientId ?? 'Iv23liEMULATOR';
     this.identityClientId = o.identityClientId ?? 'Iv23liIDENTITY';
     this.pageSize = o.pageSize ?? 100;
@@ -360,7 +377,7 @@ export class GitHubEmulator {
     ]);
   }
 
-  /** `completedAt` defaults to now for a completed run. */
+  /** `completedAt` defaults to now for a completed run; `appId` to GitHub Actions' (S-L6). */
   addCheckRun(
     repo: Repo,
     sha: string,
@@ -368,9 +385,10 @@ export class GitHubEmulator {
     status: string,
     conclusion: string | null,
     completedAt?: string,
+    appId: number = GITHUB_ACTIONS_APP_ID,
   ): void {
     const at = status === 'completed' ? (completedAt ?? new Date().toISOString()) : null;
-    this.repoOf(repo).checkRuns.push({ id: this.nextId++, sha, name, status, conclusion, completedAt: at });
+    this.repoOf(repo).checkRuns.push({ id: this.nextId++, sha, name, status, conclusion, completedAt: at, appId });
   }
 
   // ---- v1.x scripting: read access (`Forge.canRead`) ----
@@ -469,8 +487,20 @@ export class GitHubEmulator {
     return new Date(this.clockMs).toISOString();
   }
 
-  addStatus(repo: Repo, sha: string, context: string, state: string): void {
-    this.repoOf(repo).statuses.push({ id: this.nextId++, sha, context, state, description: '' });
+  /** S-L6: by GitHub Actions' bot unless `creator` says who (the App's bot: `appBotLogin`). */
+  addStatus(
+    repo: Repo,
+    sha: string,
+    context: string,
+    state: string,
+    creator: { id: number; login: string; type: string } = ACTIONS_BOT,
+  ): void {
+    this.repoOf(repo).statuses.push({ id: this.nextId++, sha, context, state, description: '', creator });
+  }
+
+  /** S-L6: the App's bot login, as GitHub names it (`<slug>[bot]`). */
+  get appBotLogin(): string {
+    return `${this.appSlug}[bot]`;
   }
 
   setPermissions(repo: Repo, permissions: Record<string, string>): void {
@@ -690,6 +720,11 @@ export class GitHubEmulator {
       if (!auth || auth.kind === 'jwt') return [401, { message: 'Bad credentials' }];
       const u = this.usersById.get(Number(byId[1]));
       return u ? [200, { id: u.id, login: u.login, type: 'User' }] : [404, { message: 'Not Found' }];
+    }
+    // S-L6: the App itself (`GET /app`, as the App): its ID and slug.
+    if (method === 'GET' && path === '/app') {
+      if (auth?.kind !== 'jwt') return [401, { message: 'A JSON web token could not be decoded' }];
+      return [200, { id: this.appId, slug: this.appSlug, name: this.appSlug }];
     }
     let m = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(path);
     if (m && method === 'POST') {
@@ -958,6 +993,7 @@ export class GitHubEmulator {
           conclusion: c.conclusion,
           head_sha: c.sha,
           completed_at: c.completedAt,
+          app: { id: c.appId },
         }));
       const per = Math.min(Number(ctx.query.get('per_page') ?? '30'), this.pageSize);
       const page = Number(ctx.query.get('page') ?? '1');
@@ -969,7 +1005,13 @@ export class GitHubEmulator {
       const rows = e.statuses
         .filter((s) => s.sha === m?.[1])
         .reverse()
-        .map((s) => ({ id: s.id, context: s.context, state: s.state, description: s.description }));
+        .map((s) => ({
+          id: s.id,
+          context: s.context,
+          state: s.state,
+          description: s.description,
+          creator: { ...s.creator },
+        }));
       return this.page(ctx, rows);
     }
     m = /^\/statuses\/([0-9a-f]{40})$/.exec(rest);
@@ -978,7 +1020,19 @@ export class GitHubEmulator {
       if (!['pending', 'success', 'failure', 'error'].includes(st)) return [422, { message: 'Validation Failed' }];
       const description = String(ctx.body.description ?? '');
       if (description.length > 140) return [422, { message: 'description is too long' }];
-      const s = { id: this.nextId++, sha: m[1] as string, context: String(ctx.body.context), state: st, description };
+      // S-L6: the writer as GitHub records it: the App's bot user for an installation token.
+      const creator =
+        actor.kind === 'app'
+          ? { id: this.botId, login: this.appBotLogin, type: 'Bot' }
+          : { id: actorId, login: this.usersById.get(actorId)?.login ?? `user${actorId}`, type: 'User' };
+      const s = {
+        id: this.nextId++,
+        sha: m[1] as string,
+        context: String(ctx.body.context),
+        state: st,
+        description,
+        creator,
+      };
       e.statuses.push(s);
       return [201, s];
     }

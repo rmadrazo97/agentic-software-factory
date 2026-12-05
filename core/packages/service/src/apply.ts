@@ -44,6 +44,7 @@ import {
 import { unregisteredCredentialProblems } from './credentials/index.js';
 import { loadMap, mapConfigProblems, mapOn } from './mounts.js';
 import { packsAllowOf } from './packs/allow.js';
+import { reviewKitNotice } from './review/kit-notice.js'; // autonomy review fixes (C-L5)
 // AU-8: the listed local skills are read with the factory files.
 import { readFactoryFilesAt, withListedSkills } from './skills/read.js';
 
@@ -347,6 +348,10 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     currentPack = pack;
     const commit = pack?.source?.commit ?? null;
     if (commit !== null && commit !== before) await logPack('pack.applied', { commit });
+    // Autonomy review fixes (C-L5): the review agent on with a pack that cannot run it is named at
+    // every apply (start-up included), never left to show only as reviews that never come.
+    const notice = reviewKitNotice(config, pack);
+    if (notice) deps.log.warn('config.notice', { ...notice });
   }
 
   async function refuse(commit: string, problems: SpecProblem[], alreadyRecorded: boolean): Promise<RefreshResult> {

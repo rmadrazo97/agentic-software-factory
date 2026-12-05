@@ -7,11 +7,13 @@
 // - AU-6: a change that may weaken a check is full review with tier reason `check-weakening`, and
 //   the review brief lists the flags.
 import type { EffectiveConfig } from '@asf/api';
+import type { Review } from '@asf/seams';
 import { FakeTracker } from '@asf/seams/fakes';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createFollowUp } from '../items/follow-up.js';
 import { trackerUpdatesOf } from '../items/updates.js';
 import { agentFixText, parseReviewAgent, renderAgentReview } from './agent.js';
-import { startFix } from './fix.js';
+import { type FixNotStarted, startFix } from './fix.js';
 import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
 import { effectiveConfig, type Harness, makeHarness, reviewBrief, STEP_REPORT, waitingRun } from './testing/context.js';
 import { baseUrl, freshDatabase, type TestDb } from './testing/db.js';
@@ -97,7 +99,11 @@ d('autonomy AU-3, AU-4, AU-6', () => {
     return (await db.store.getRun(runId)) ?? run;
   }
 
-  async function fixRequest(runId: string, cause: 'checks' | 'review', extra: { agentText?: string } = {}) {
+  async function fixRequest(
+    runId: string,
+    cause: 'checks' | 'review',
+    extra: { agentText?: string; review?: Review; onNotStarted?: (why: FixNotStarted) => void } = {},
+  ) {
     const run = await db.store.getRun(runId);
     const item = run ? await db.store.getWorkItem(run.workItemId) : null;
     if (!run || !item || run.prNumber === null) throw new Error('no run');
@@ -110,7 +116,7 @@ d('autonomy AU-3, AU-4, AU-6', () => {
       config: config(),
       cause,
       failedChecks: cause === 'checks' ? [{ name: 'ci/test', status: 'failure' }] : [],
-      ...(cause === 'review' && extra.agentText === undefined
+      ...(cause === 'review' && extra.agentText === undefined && extra.review === undefined
         ? {
             review: h.forge.addReview(h.repo, pr.number, {
               authorId: h.forge.owner.id,
@@ -124,12 +130,12 @@ d('autonomy AU-3, AU-4, AU-6', () => {
     });
   }
 
-  function withTracker(): FakeTracker {
+  function withTracker(keyPrefix = 'FU', idBase?: number): FakeTracker {
     // Its own key prefix: the harness's door items already hold `GH-<n>` keys in this database.
-    const tracker = new FakeTracker({ keyPrefix: 'FU' });
+    const tracker = new FakeTracker({ keyPrefix, ...(idBase !== undefined ? { idBase } : {}) });
     (h.ctx as { tracker: unknown }).tracker = tracker;
     (h.ctx.config as { deploy?: unknown }).deploy = {
-      tracker: { adapter: 'github-issues', repo: h.repo, label: 'factory', keyPrefix: 'FU' },
+      tracker: { adapter: 'github-issues', repo: h.repo, label: 'factory', keyPrefix },
     };
     return tracker;
   }
@@ -203,6 +209,40 @@ d('autonomy AU-3, AU-4, AU-6', () => {
       expect(link).toMatchObject({ source: 'review', parentWorkItemId: item.id, workItemId: expect.any(String) });
     });
 
+    // Autonomy review fixes (C-L1): a hand-over that made the follow-up but stopped before the run
+    // moved (a crash, a store conflict) is finished on the next attempt, not failed `claimed`.
+    it('followUpOnExhausted: a review whose follow-up already exists is handed over, not failed', async () => {
+      setPolicy({ fixSteps: 1, followUpOnExhausted: true });
+      // Its own key prefix too: the first hand-over test's follow-up holds `FU-1` in this database.
+      withTracker('FV', 300_000);
+      const { run, item, pr } = await inReview();
+      await usedFixes(run.id, ['review']);
+      // An ID of its own: the fake's review IDs restart with each harness, the claims stay in the database.
+      const review = {
+        ...h.forge.addReview(h.repo, pr.number, {
+          authorId: h.forge.owner.id,
+          state: 'changes_requested',
+          commitSha: pr.headSha,
+          body: 'Make the button blue.',
+        }),
+        id: 770_001,
+      };
+      const first = await createFollowUp(h.ctx, {
+        parentWorkItemId: item.id,
+        source: 'review',
+        sourceId: review.id,
+        text: 'Make the button blue.',
+      });
+      if (!first.made) throw new Error(`no follow-up: ${first.why}`);
+      await fixRequest(run.id, 'review', { review });
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'cancelled', reason: 'review' });
+      const [row] = await named(run.id, 'followup.created');
+      expect(row?.data).toMatchObject({ key: first.key, prNumber: pr.number });
+      expect(
+        (await h.forge.ownComments(h.repo, pr.number)).some((c) => c.includes(`handed over to ${first.key}`)),
+      ).toBe(true);
+    });
+
     it('followUpOnExhausted with no tracker to file it in: fails the run `review`', async () => {
       setPolicy({ fixSteps: 1, followUpOnExhausted: true });
       const { run } = await inReview();
@@ -219,6 +259,31 @@ d('autonomy AU-3, AU-4, AU-6', () => {
       await usedFixes(run.id, ['checks']);
       await fixRequest(run.id, 'checks');
       expect(await db.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'checks' });
+    });
+
+    // Autonomy review fixes (C-M2): a fix that a start gate stops is named to the caller, never silent.
+    it('a fix stopped by a start gate (app killed, budget) tells the caller why; the run keeps waiting', async () => {
+      setPolicy({ fixSteps: 1 });
+      const { run } = await inReview();
+      const why: string[] = [];
+      h.control.killedApps.add(run.app);
+      await startFix(h.ctx, {
+        run,
+        item: (await db.store.getWorkItem(run.workItemId)) as never,
+        pr: await h.forge.getPR(h.repo, run.prNumber as number),
+        repo: h.repo,
+        config: config(),
+        cause: 'review',
+        failedChecks: [],
+        agentText: 'Review agent: fix it.',
+        onNotStarted: (w) => why.push(w),
+      });
+      h.control.killedApps.delete(run.app);
+      expect(why).toEqual(['app-killed']);
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'review', fixSteps: 0 });
+      await usedFixes(run.id, ['review']);
+      await fixRequest(run.id, 'review', { agentText: 'Review agent: fix it.', onNotStarted: (w) => why.push(w) });
+      expect(why).toEqual(['app-killed', 'budget']);
     });
 
     it('a review agent’s request past the budget starts and fails nothing: the owner decides', async () => {

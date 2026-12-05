@@ -415,6 +415,8 @@ export interface WaitingRunOptions {
   onboardRepo?: Repo;
   /** The files the build pushes (default: one change to `src/export.ts`). */
   files?: Record<string, string>;
+  /** Autonomy review fixes (S-M1): the run starts from a pull request's head (`session-head`). */
+  startFrom?: { sessionPr: number };
 }
 
 /** An item through accept, claim and build: run `waiting (ci)` with an open factory PR. */
@@ -477,6 +479,7 @@ export async function waitingRun(
       branch,
       startClass: 'person-accepted',
     },
+    ...(opts.startFrom ? { startFrom: 'session-head' as const, sessionPr: opts.startFrom.sessionPr } : {}),
   });
   await store.claimNextRun({ workerId: 'w1', now: new Date(), leaseMs: 60_000 });
   await store.moveRun(queued.id, {
