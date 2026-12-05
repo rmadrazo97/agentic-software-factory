@@ -6,6 +6,8 @@ import { z } from 'zod';
 import type { EffectiveAppSkill } from './app-skills.js';
 // AU-1: standing accept rules in the effective policy.
 import type { AutoAcceptRule } from './auto-accept.js';
+// AU-16
+import type { RiskLevel } from './autopilot.js';
 import type { DeployLaunchFields, DeployMode } from './deploy.js';
 import type { Repo } from './ids.js';
 import { AppNameSchema, RepoSchema, ShaSchema } from './ids.js';
@@ -479,6 +481,16 @@ export interface EffectivePolicy {
   /** `acceptFromTracker` (local policies only). Absent: the owner accepts on the CLI or the page only. */
   acceptFromTracker?: boolean;
   // ---- end AU-1 ----
+  // ---- AU-16 ----
+  /**
+   * Set only when the local policy says `autopilot: true`: which settings the preset expanded (spec
+   * paths) and what it found missing (fixed words). The expanded settings themselves are in their
+   * own fields above, as if written. Absent: the preset is off.
+   */
+  autopilot?: { expanded: string[]; missing: string[] };
+  /** `autoMergeMaxRisk` (local policies only). Absent: no risk limit on a merge (today's behaviour). */
+  autoMergeMaxRisk?: RiskLevel;
+  // ---- end AU-16 ----
 }
 
 export interface EffectiveConfig {

@@ -5,6 +5,8 @@ export * from './app-skills.js';
 export * from './ask.js';
 // AU-1: standing accept rules and accept from the tracker.
 export * from './auto-accept.js';
+// AU-16
+export * from './autopilot.js';
 export * from './canonical.js';
 export * from './chat.js';
 export * from './client.js';

@@ -4,6 +4,8 @@
 // is strict, so an unknown field is refused rather than stored.
 import { z } from 'zod';
 import { ASK_REFUSALS } from './ask.js';
+// AU-16
+import { APPROVAL_SOURCES, BRIEF_KINDS, RISK_LEVELS, SENSITIVE_CLASSES } from './autopilot.js';
 import { DOOR_KINDS, type DoorKind } from './door.js';
 import { NoOwnerSchema, ValueNoteDataSchema } from './heartbeat.js';
 import {
@@ -328,6 +330,38 @@ export const LOG_EVENTS = {
     .strict()
     // AU-1: a rule is named exactly on an accept by rule.
     .refine((d) => (d.via === 'rule') === (d.rule !== undefined), { message: 'rule is set exactly when via is rule' }),
+  // ---- AU-16: a draft's classification, and a one-tap merge approval. Codes only. ----
+  /**
+   * Triage's classification of a draft (written beside `brief.drafted` while classification is
+   * offered): the model's `kind` and `modelRisk`, the service's `floor` and the sensitive classes it
+   * hit, and the effective `risk` (never below either). Not exported.
+   */
+  'brief.classified': z
+    .object({
+      briefId: id,
+      version: z.number().int().positive(),
+      kind: z.enum(BRIEF_KINDS),
+      modelRisk: z.enum(RISK_LEVELS),
+      floor: z.enum(RISK_LEVELS),
+      risk: z.enum(RISK_LEVELS),
+      classes: z.array(z.enum(SENSITIVE_CLASSES)).max(SENSITIVE_CLASSES.length),
+    })
+    .strict(),
+  /**
+   * An `/approve` that lifted the merge's risk limit (`autoMergeMaxRisk`) for `headSha`: who (a forge
+   * ID, checked against the owner's or a Ship member's) and where (`pr` or `issue`), with the
+   * comment's forge ID. Logged once per run, head and comment (§4.7). Not exported.
+   */
+  'merge.approval': z
+    .object({
+      headSha: ShaSchema,
+      risk: z.enum(RISK_LEVELS).nullable(),
+      approverId: z.number().int().positive(),
+      source: z.enum(APPROVAL_SOURCES),
+      commentId: z.number().int().positive(),
+    })
+    .strict(),
+  // ---- end AU-16 ----
   'brief.refused': z
     .object({
       check: z.enum(BRIEF_REFUSAL_CHECKS),
