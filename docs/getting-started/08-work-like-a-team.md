@@ -1,6 +1,6 @@
 # 08. Work with your factory like a team
 
-> **In short.** Ask for work in plain words on the app's GitHub issues: from your phone, from Claude Code (`/factory`), or with `factory request`. The factory replies on the issue like a developer would. Routine work ships by itself under rules you write once. Risky work stops for one approval. To turn it on, merge one policy change ([§2](#2-turn-it-on)). Everything else on this page is detail.
+> **In short.** Ask for work in plain words on the app's GitHub issues: from your phone, from Claude Code (`/factory`), or with `factory request`. The factory replies on the issue like a developer would. Routine work ships by itself under rules you write once. Risky work stops for one approval. To turn it on, add one line, `autopilot: true` ([§2](#2-turn-it-on)). Everything else on this page is detail.
 
 ## 1. What a day looks like
 
@@ -27,41 +27,31 @@ flowchart LR
 
 ## 2. Turn it on
 
-All of these settings live in your control repo. That is an always-human path: you merge them, and no run can change them.
+Make three small changes, all in files you own and merge yourself (no run can change them):
 
-**`.factory/factory.yaml`**: each app gets its own issues, and optionally a skill or toolchain:
+**1. Autopilot**, in `.factory/policies/local.yaml`:
+
+```yaml
+spec:
+  autopilot: true
+```
+
+Each request then gets a kind (maintenance, bugfix, small feature, feature) and a risk. Low risk is accepted, built, reviewed by the review agent and merged with no one involved. Medium and high risk wait for one `/accept` at the start and one `/approve` before the merge. The service raises the risk for auth, payments, data, secrets and infra, and never lowers it. `factory explain policy.autopilot` shows every setting this turns on. Any setting you write yourself wins.
+
+**2. Each app answers on its own issues**, in `.factory/factory.yaml`:
 
 ```yaml
 spec:
   apps:
     getrusty:
       repo: rmadrazo97/getrusty
-      tracker: issues            # ask on the app's own issues (AU-2)
-      maxParallelRuns: 1         # one run at a time per app: no conflicting PRs (AU-12)
-      # skills: [rust-errors]    # .factory/skills/rust-errors/SKILL.md, only for this app (AU-8)
-      # toolchains: { rust: 1.91.1 }   # installed in the VM by `factory vm toolchain sync` (AU-7)
+      tracker: issues            # ask on the app's own issues
+      maxParallelRuns: 1         # one run at a time: no conflicting PRs
+      # skills: [rust-errors, visual:explain]   # per-app skills, the feature explainer
+      # toolchains: { rust: 1.91.1 }             # then: factory vm toolchain sync
 ```
 
-**`.factory/policies/local.yaml`**: who may start work, how much is fixed automatically, and what merges by itself:
-
-```yaml
-spec:
-  autoAccept:                    # standing rules (AU-1): matching requests start with no accept
-    - app: getrusty
-      routes: [direct, brief]    # small changes; spec/program still wait for you
-      requesters: [owner, owner-agent, follow-up, level:ship, level:build]
-      expires: 2027-03-31
-  acceptFromTracker: true        # '/accept' on the issue works (your GitHub login, verified)
-  reviewAgent: {}                # independent review agent on every PR (AU-4)
-  fixSteps: 3                    # red CI and change requests each get 3 fix steps (AU-3)
-  followUpOnExhausted: true      # past that: a follow-up run, not a failed run
-  learn: true                    # lessons and rule suggestions (AU-17)
-  mergeTiers:
-    autoMerge:
-      mode: agent-reviewed       # merges itself when the review agent approves and nothing is flagged (AU-5)
-```
-
-**`~/.config/asf/service.yaml`**: replies on the issue:
+**3. Replies on the issue**, in `~/.config/asf/service.yaml` (then restart):
 
 ```yaml
 deploy:
@@ -69,7 +59,28 @@ deploy:
     updates: brief               # or: detailed (also posts the plan's text)
 ```
 
-Then run `factory validate .` in the control repo, open a PR, merge it, and run `factory config --refresh`.
+Then run `factory validate .`, open a PR, merge it, and run `factory config --refresh`.
+
+<details><summary>Fine-tuning instead of autopilot</summary>
+
+```yaml
+spec:
+  autoAccept:                    # standing rules: matching requests start with no accept
+    - app: getrusty
+      routes: [direct, brief]
+      requesters: [owner, owner-agent, follow-up, level:ship, level:build]
+      maxRisk: low
+      expires: 2027-03-31
+  acceptFromTracker: true        # '/accept' on the issue (your GitHub login, verified)
+  reviewAgent: {}                # independent review agent on every PR
+  fixSteps: 3                    # red CI and change requests each get 3 fix steps
+  followUpOnExhausted: true      # past that: a follow-up run, not a failed run
+  learn: true                    # lessons and rule suggestions
+  mergeTiers:
+    autoMerge:
+      mode: agent-reviewed       # merges itself when the review agent approves and nothing is flagged
+```
+</details>
 
 ## 3. Asking
 

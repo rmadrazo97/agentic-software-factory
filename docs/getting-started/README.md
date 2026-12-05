@@ -30,6 +30,7 @@
 | 05 | [Daily use](05-daily-use.md) | The daily commands: status, needs-you, digest, kill and resume | Reference |
 | 06 | [Security](06-security.md) | What protects you locally; the fast lane, dependency watch and log watch, and how to switch each on (v0.8) | Reference |
 | 07 | [Optional modules](07-optional-modules.md) | How to switch on, check and switch off each v1.x module (accept page, schedules, ask, team chat, curator, multi-app, new-product pack, scheduled scan, shadowing, Presidio); each is off until you do | Reference |
+| 08 | [Work like a team](08-work-like-a-team.md) | Ask in plain words on the app's issues (phone, `/factory`, CLI). Routine work ships by itself under `autopilot: true`; risky work stops for one `/approve` | **Start here after setup** |
 | | [Troubleshooting](troubleshooting.md) | Common failures and their fixes | Reference |
 
 Do 01 first. Then 04 on your control repo is the quickest proof that it works. Do 02 or 03 when you add more repos.
