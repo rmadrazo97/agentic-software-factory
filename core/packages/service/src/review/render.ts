@@ -2,7 +2,14 @@
 // the service computed itself (checks, lines, paths hit, tier and why, coverage), stamped with
 // the key and run (or, v0.2, the session head it reviewed). Model text is data: it is masked, kept on one line per cell, and cannot
 // mention anyone, open an HTML comment or hide text.
-import { mask, type ReviewBrief, type TierReason, VERIFY_STATUS_CONTEXT } from '@asf/api';
+import {
+  acceptedViaLine,
+  type CheckWeakeningHit,
+  mask,
+  type ReviewBrief,
+  type TierReason,
+  VERIFY_STATUS_CONTEXT,
+} from '@asf/api';
 import type { TierDecision } from '../context.js';
 import type { CoverageFact } from '../gates/tier.js';
 import type { Check } from './rules.js';
@@ -23,6 +30,14 @@ export interface ReviewFacts {
   diffTruncated: boolean;
   /** What the service set on `factory/verify`; null when setting it failed. */
   verifyStatus: 'success' | 'failure' | null;
+  /**
+   * AU-1 (plan-autonomy §4.7): how the brief was accepted when the service accepted it on the
+   * owner's behalf (a standing rule and its commit, or the owner on the item's issue). Absent or
+   * null: a person accepted on the CLI or the page, and no line is added (today's comment).
+   */
+  accepted?: { via: 'rule'; rule: { index: number; commit: string } } | { via: 'tracker' } | null;
+  /** Autonomy AU-6: the check-weakening flags of the diff (shown only when there is one). */
+  weakening?: readonly CheckWeakeningHit[];
 }
 
 const TIER_REASON_TEXT: Record<TierReason, string> = {
@@ -39,6 +54,16 @@ const TIER_REASON_TEXT: Record<TierReason, string> = {
   // v0.3 (§3.2, §3.4): the route forces full review, whatever the Policy says.
   program: 'a Program run publishes specs only, and each becomes a work item on merge',
   onboarding: 'an onboarding pull request, which only a person merges',
+  // autonomy AU-6
+  'check-weakening': 'the change may weaken a check (see the flags below)',
+};
+
+/** Autonomy AU-6: what each check-weakening kind means, in the review brief. */
+const WEAKENING_TEXT: Record<CheckWeakeningHit['kind'], string> = {
+  'check-config': 'check configuration or a toolchain pin',
+  suppression: 'a new suppression',
+  'deleted-test': 'a deleted test',
+  'outside-app': "outside the app's root",
 };
 
 /** What the comment says about merging: who merges this pull request, if anyone. */
@@ -63,7 +88,7 @@ export function inline(text: string, max = 1000): string {
 }
 
 /** A path from the forge, shown as code. */
-function code(path: string): string {
+export function code(path: string): string {
   return `\`${inline(path, 300).replace(/`/g, "'")}\``;
 }
 
@@ -103,5 +128,20 @@ export function renderReviewComment(brief: ReviewBrief, f: ReviewFacts): string 
     `- Diff given to verify: ${f.diffTruncated ? 'truncated' : 'complete'}`,
     `- \`${VERIFY_STATUS_CONTEXT}\`: ${f.verifyStatus ?? 'not set'}`,
   );
+  // AU-1: the audit line of an accept the service made for the owner (fixed words, a hex commit).
+  if (f.accepted) {
+    lines.push(
+      `- Brief: ${f.accepted.via === 'rule' ? acceptedViaLine('rule', f.accepted.rule) : acceptedViaLine('tracker')}`,
+    );
+  }
+  // autonomy AU-6: the flags, when there is one (the service never merges such a change by itself).
+  if (f.weakening && f.weakening.length > 0) {
+    const shown = f.weakening.slice(0, 20);
+    lines.push(
+      `- Check-weakening flags (full review; never auto-merged): ${shown
+        .map((h) => `${code(h.path)} (${WEAKENING_TEXT[h.kind]}${h.detail ? `: ${inline(h.detail, 40)}` : ''})`)
+        .join(', ')}${f.weakening.length > shown.length ? `, and ${f.weakening.length - shown.length} more` : ''}`,
+    );
+  }
   return lines.join('\n');
 }

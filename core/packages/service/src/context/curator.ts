@@ -31,6 +31,8 @@ import {
 } from '@asf/curator';
 import { commitFiles, ForgeError } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
+// AU-17: the lessons proposal (`learn/propose.ts`), only while `policy.spec.learn: true`.
+import { proposeLessons } from '../learn/propose.js';
 import { appExclusion, appRootsOf, contextReviewScopeOf, denyFor, outsideAppPaths } from '../mounts.js';
 import { createScratch } from '../publish/git-objects.js';
 import { CURATOR_BRANCH_PREFIX, isCuratorBranch } from './branch.js';
@@ -94,7 +96,8 @@ export async function curateOnce(ctx: CuratorDeps, run: Run): Promise<CuratorOut
   // person closed (the IDs are keyed by content, so an unchanged file plans the same ID again).
   // It is never re-opened, and its branch is never reused (security review w23 finding 4).
   const openRefs = new Set(openPrs.map((p) => p.headRef));
-  const declined = (await ctx.forge.listBranches(repo))
+  const allBranches = await ctx.forge.listBranches(repo);
+  const declined = allBranches
     .filter((b) => isCuratorBranch(b.name) && !openRefs.has(b.name))
     .map((b) => b.name.slice(CURATOR_BRANCH_PREFIX.length));
   const plan: CuratorPlan = planCuration({
@@ -107,6 +110,25 @@ export async function curateOnce(ctx: CuratorDeps, run: Run): Promise<CuratorOut
     declined,
     writable,
   });
+  // ---- AU-17: when the curator's own plan has nothing to publish and no curator pull request is
+  // open, the run may propose the app's `context/lessons.md` from fixed-field lessons instead. Off
+  // (no `learn: true`): `proposeLessons` returns null at once and nothing below changes. ----
+  const ownIdle =
+    plan.decision === 'idle' ||
+    (plan.decision === 'propose' && (plan.selected === null || plan.selected.status !== 'ready'));
+  if (ownIdle && openPrs.length === 0) {
+    const lessons = await proposeLessons(ctx, {
+      run,
+      repo,
+      gitDir,
+      appRoot: app.path ?? '',
+      writable,
+      existing: (path) => snapshot.files.find((f) => f.path === path)?.content ?? null,
+      branches: new Set(allBranches.map((b) => b.name)),
+    });
+    if (lessons !== null) return lessons;
+  }
+  // ---- end AU-17 ----
   if (plan.decision !== 'propose') {
     return {
       decision: plan.decision === 'blocked' ? 'blocked' : plan.decision === 'off' ? 'off' : 'idle',

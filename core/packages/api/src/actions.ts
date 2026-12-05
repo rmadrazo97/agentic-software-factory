@@ -49,6 +49,8 @@ import {
   WorkItemKeySchema,
 } from './ids.js';
 import { OperatorSessionRowSchema, ReplayViewSchema, RunnerNameSchema } from './launch.js';
+// AU-17: the rule suggestions' optional action.
+import { LearnSuggestionsInputSchema, LearnSuggestionsOutputSchema } from './learn.js';
 import { PACK_REFUSALS } from './pack.js';
 import { EVIDENCE_STATES, PERSON_CLOSE_REASONS } from './raise.js';
 import {
@@ -303,6 +305,8 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       waitKind: z.enum(WAIT_KINDS).nullable(),
       /** v0.3: an onboarding run's control-repo pull request (opened first; both need the owner's merge). */
       controlPr: ControlPrSchema.optional(),
+      /** AU-12: the pull request conflicts with its base and the service handed it to a person. */
+      needs: z.literal('conflict').optional(),
     })
     .strict(),
   z
@@ -1504,6 +1508,20 @@ export const OPTIONAL_ACTIONS = {
     doors: ['mcp'],
     path: null,
     mcpTool: 'external_status',
+    mutates: false,
+  }),
+  // ---- AU-17: rule suggestions ("you accepted N <route> items on <app> in 30 days with no changes
+  // requested: add a standing rule?"). Served only while `policy.spec.learn: true` is applied; off,
+  // the route answers as an unbound one (`not-found`, "no such action"). Read-only; a suggestion is
+  // never applied by the service. ----
+  learnSuggestions: action({
+    name: 'learnSuggestions',
+    summary: 'Standing accept rules the owner might add, from the last 30 days of accepts',
+    input: LearnSuggestionsInputSchema,
+    output: LearnSuggestionsOutputSchema,
+    doors: ['cli', 'slack'],
+    path: '/v1/learn/suggestions',
+    mcpTool: null,
     mutates: false,
   }),
 } as const;

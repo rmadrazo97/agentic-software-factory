@@ -1,5 +1,5 @@
 // The CLI's connection to the loopback API: URL, the 0600 API token file, the typed client.
-import { type ApiClient, createApiClient } from '@asf/api';
+import { AGENT_ENV_MARKERS, type ApiClient, createApiClient } from '@asf/api';
 import type { CliDeps } from './deps.js';
 import { CliError } from './errors.js';
 import { LocalFileError, localPath, readPrivateFile } from './local-files.js';
@@ -25,6 +25,11 @@ export async function readApiToken(homeDir: string, instance?: string): Promise<
   return token;
 }
 
+/** AU-1: true when the CLI runs inside an agent session (`CLAUDECODE` or `CLAUDE_CODE_ENTRYPOINT` set). */
+export function agentSession(deps: Pick<CliDeps, 'env'>): boolean {
+  return AGENT_ENV_MARKERS.some((m) => (deps.env[m] ?? '') !== '');
+}
+
 export async function connect(deps: CliDeps): Promise<Connection> {
   const url = await apiUrl(deps.homeDir, deps.env, deps.instance);
   const apiToken = await readApiToken(deps.homeDir, deps.instance);
@@ -38,6 +43,9 @@ export async function connect(deps: CliDeps): Promise<Connection> {
       apiToken,
       door: { kind: 'cli' },
       ...(userToken ? { userToken } : {}),
+      // AU-1 (plan-autonomy §4.2): an agent session says so on every call; the service records a
+      // request it sends as `owner-agent`. An honesty signal, not a gate.
+      ...(agentSession(deps) ? { agentShell: true } : {}),
       ...(deps.fetch ? { fetch: deps.fetch } : {}),
     });
     return { url, client };

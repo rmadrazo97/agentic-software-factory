@@ -1,0 +1,283 @@
+// AU-12 (#22): `/v1/digest` took 5 to 10 s on a small local factory. The digest read the store
+// once per item and run (N+1) and the forge one call after another, twice for the same heads, and
+// fetched each app's mirror twice. This bounds what one build reads, on the real store with
+// realistic rows: the store queries do not grow with the items, each forge read is made once, and
+// a second build within the cache window reads the forge no more.
+import { randomBytes } from 'node:crypto';
+import {
+  briefSha256,
+  type DraftBrief,
+  isoWeekOf,
+  type LogEntryInput,
+  type NeedsYouRow,
+  type Store,
+  type WorkItem,
+} from '@asf/api';
+import { FakeClock } from '@asf/seams/fakes';
+import { migrate, openStore } from '@asf/store';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Caller } from '../context.js';
+import { APP, makeWorld, OWNER, type World } from '../value/testing/world.js';
+import { createDigests, type DigestContext } from './digest.js';
+import { DIGEST_FORGE_CONCURRENCY, DIGEST_FORGE_TTL_MS } from './digest-reads.js';
+
+const baseUrl = process.env.DATABASE_URL;
+if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
+const urlFor = (db: string) => {
+  const u = new URL(baseUrl ?? '');
+  if (u.password) process.env.PGPASSWORD = decodeURIComponent(u.password);
+  u.password = '';
+  u.pathname = `/${db}`;
+  return u.toString();
+};
+async function admin(url: string, sql: string, params: unknown[] = []): Promise<void> {
+  const c = new pg.Client({ connectionString: url });
+  await c.connect();
+  try {
+    await c.query(sql, params);
+  } finally {
+    await c.end();
+  }
+}
+
+const BRIEF: DraftBrief = {
+  route: 'direct',
+  title: 'A change',
+  intent: 'Do a thing.',
+  acceptance: ['it works'],
+  questions: [],
+};
+const STEP = {
+  state: 'ok',
+  exitCode: 0,
+  timedOut: false,
+  turns: 3,
+  reportedCostUsd: null,
+  permissionDenials: 0,
+  errorCode: null,
+  wallMs: 900,
+} as const;
+const sha = (n: number, c = 'a') => n.toString(16).padStart(40, c);
+const READER: Caller = { door: 'cli', actor: `owner:${OWNER.id}@cli` } as Caller;
+
+/** Counts every store and forge call by method. */
+function counting<T extends object>(target: T, calls: Map<string, number>): T {
+  return new Proxy(target, {
+    get(t, p, r) {
+      const v = Reflect.get(t, p, r);
+      if (typeof v !== 'function' || typeof p !== 'string') return v;
+      return (...args: unknown[]) => {
+        calls.set(p, (calls.get(p) ?? 0) + 1);
+        return v.apply(t, args);
+      };
+    },
+  });
+}
+const total = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0);
+
+let n = 0;
+/** One request through accept, build, publish, review report and (two in three) merge, as the service logs it. */
+async function seedChange(store: Store, k: number): Promise<{ item: WorkItem; prNumber: number }> {
+  n += 1;
+  const requester = (await store.personId(OWNER.id)).id;
+  const { ref } = await store.putItemRef({
+    key: `GH-${n}`,
+    trackerId: `issue-${n}`,
+    app: APP,
+    gated: false,
+    eventKind: null,
+    requester,
+    requesterId: OWNER.id,
+    actor: `owner:${OWNER.id}@cli`,
+  });
+  const item = (await store.getWorkItem(ref.workItemId)) as WorkItem;
+  const brief = await store.insertDraftBrief({
+    workItemId: item.id,
+    body: BRIEF,
+    sha256: briefSha256(BRIEF),
+    expiresAt: new Date(Date.now() + 14 * 86_400_000),
+    actor: 'service',
+  });
+  const { run } = await store.acceptBrief({
+    briefId: brief.id,
+    version: brief.version,
+    sha256: brief.sha256,
+    acceptedBy: OWNER.id,
+    at: new Date(),
+    run: {
+      workItemId: item.id,
+      app: APP,
+      lane: 'development',
+      agent: 'core:implementer',
+      route: 'seat',
+      spendNote: 'seat, uncounted',
+      isolationDelivered: 'poc-vm',
+      egressDelivered: 'open',
+      harnessType: 'claude-code',
+      harnessVersion: '2.1.3',
+      modelTier: 'tier/coding-mid',
+      modelId: 'claude-sonnet-4-5',
+      factoryCommit: sha(1),
+      appCommit: sha(2),
+      branch: `factory/${item.key}-r1`,
+      startClass: 'person-accepted',
+    },
+    actor: `owner:${OWNER.id}@cli`,
+  });
+  const prNumber = 100 + n;
+  await store.updateRun(run.id, { prNumber, headSha: sha(n, 'b') });
+  const cols = { workItemId: item.id, runId: run.id, stepId: null, reason: null, actor: 'service' } as const;
+  const row = (e: Pick<LogEntryInput, 'event' | 'data'>, decision = 'ok') =>
+    store.appendLog({ ...cols, ...e, decision } as LogEntryInput);
+  await row({ event: 'run.transition', data: { from: 'queued', to: 'running', waitKind: null } });
+  for (const kind of ['build', 'verify'] as const) {
+    await row({ event: 'step.started', data: { kind, seq: 1 } });
+    await row({ event: 'step.ended', data: { kind, ...STEP } });
+  }
+  await row({ event: 'publish.done', data: { commit: sha(n, 'c'), changedPaths: 3, prNumber } });
+  await row({ event: 'run.transition', data: { from: 'running', to: 'waiting', waitKind: 'ci' } });
+  await row({
+    event: 'automerge.report',
+    data: { would: k % 2 === 0, blockers: k % 2 === 0 ? [] : ['too-many-lines'], at: 'tier' },
+  });
+  const merged = k % 3 !== 0;
+  if (merged) {
+    await row({
+      event: 'merge.decision',
+      data: { tier: 'approve-merge', merged: true, check: 'merged', mergeSha: sha(n, 'd') },
+    });
+  }
+  await row({ event: 'run.transition', data: { from: 'waiting', to: merged ? 'done' : 'failed', waitKind: null } });
+  if (merged) await row({ event: 'item.transition', data: { from: 'in_review', to: 'merged' } });
+  return { item, prNumber };
+}
+
+describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
+  const dbName = `asf_au12_digest_${randomBytes(5).toString('hex')}`;
+  let store: Store;
+  let w: World;
+
+  beforeAll(async () => {
+    await admin(urlFor('postgres'), `CREATE DATABASE ${dbName}`);
+    await migrate({ databaseUrl: urlFor(dbName) });
+    store = await openStore({ databaseUrl: urlFor(dbName) });
+    w = await makeWorld({ now: new Date().toISOString() });
+    // The rest of a busy log: rows the digest never reads (a refusal flood is coalesced, review M1).
+    await admin(
+      urlFor(dbName),
+      `INSERT INTO run_log (event, decision, actor, data)
+         SELECT 'factory.resumed', 'ok', 'service', '{}'::jsonb FROM generate_series(1, 5000)`,
+    );
+  }, 120_000);
+  afterAll(async () => {
+    await store?.close();
+    await w?.cleanup();
+    if (baseUrl) await admin(urlFor('postgres'), `DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
+  });
+
+  /**
+   * A digest over the real store and a forge that answers like GitHub after `latencyMs` (the fake
+   * forge's git for the mirror; an empty answer for checks and review events). Counts every call
+   * and the most forge calls in flight at once.
+   */
+  function world(o: { latencyMs?: number } = {}) {
+    const storeCalls = new Map<string, number>();
+    const forgeCalls = new Map<string, number>();
+    const inFlight = { now: 0, max: 0 };
+    const forge = new Proxy(w.forge, {
+      get(t, p) {
+        const v = Reflect.get(t, p) as unknown;
+        if (typeof v !== 'function' || typeof p !== 'string') return v;
+        return async (...args: unknown[]) => {
+          forgeCalls.set(p, (forgeCalls.get(p) ?? 0) + 1);
+          inFlight.now += 1;
+          inFlight.max = Math.max(inFlight.max, inFlight.now);
+          try {
+            await new Promise((r) => setTimeout(r, o.latencyMs ?? 0));
+            return p === 'checks' || p === 'reviewEvents' ? [] : await v.apply(t, args);
+          } finally {
+            inFlight.now -= 1;
+          }
+        };
+      },
+    });
+    const clock = new FakeClock(new Date());
+    const ctx = {
+      ...w.ctx,
+      store: counting(store, storeCalls),
+      forge,
+      clock,
+      config: { ...w.ctx.config, telemetry: { enabled: false } },
+      invoker: {
+        call: async () => {
+          const items = await store.listWorkItems({ limit: 5 });
+          const rows = items.map((i) => ({ kind: 'run-pr', key: i.key, app: i.app }) as unknown as NeedsYouRow);
+          return { rows, briefsTotal: 0, openSessionPrs: 0, forgeUnavailable: false };
+        },
+      },
+    } as unknown as DigestContext;
+    const digests = createDigests(ctx);
+    return {
+      clock,
+      inFlight,
+      async build() {
+        storeCalls.clear();
+        forgeCalls.clear();
+        const t0 = performance.now();
+        const view = await digests.build(isoWeekOf(new Date()), READER);
+        return {
+          view,
+          ms: performance.now() - t0,
+          store: { total: total(storeCalls), by: Object.fromEntries(storeCalls) },
+          forge: { total: total(forgeCalls), by: Object.fromEntries(forgeCalls) },
+        };
+      },
+    };
+  }
+
+  it('the store queries do not grow with the items; each forge read is made once per build', async () => {
+    for (let k = 1; k <= 15; k += 1) await seedChange(store, k);
+    const small = await world().build();
+    for (let k = 16; k <= 45; k += 1) await seedChange(store, k);
+    const big = await world().build();
+    // Measured with 40 to 45 changes (2026-12-05, dev-pg on a 4-CPU box shared with other builds):
+    // 170 to 250 ms and 22 or 23 store queries; before AU-12, 350 ms and 238 queries, with a forge
+    // that answers at once (on GitHub, each of its 120 reads was a round trip, one after another).
+    expect(big.view.heartbeat.length).toBeGreaterThan(0);
+    expect(big.view.autoMerge?.total).toBeGreaterThan(0);
+    // No read by one run or item: they are batched, so the count is the same bound at 15 and 45
+    // (a read started in a later turn of the event loop is one more batch, never one per row).
+    for (const by of [small.store.by, big.store.by]) {
+      expect(by.getRun ?? 0).toBe(0);
+      expect(by.getWorkItem ?? 0).toBe(0);
+      expect(by.listLog ?? 0).toBe(0);
+    }
+    expect(small.store.total).toBeLessThanOrEqual(25);
+    expect(big.store.total).toBeLessThanOrEqual(25);
+    // Each head's checks once (number 8 and the heartbeat block read the same heads), each
+    // published pull request's review events once, each repo's mirror once.
+    expect(big.forge.by.checks).toBe(45);
+    expect(big.forge.by.reviewEvents).toBe(45);
+    expect(big.forge.by.mirror).toBe(1);
+    // The target is 300 ms on this database; the bound leaves room for a loaded CI host.
+    expect(big.ms).toBeLessThan(3000);
+  }, 120_000);
+
+  it('forge reads run at most six at once, and a second build in the cache window reads the forge no more', async () => {
+    const d = world({ latencyMs: 20 });
+    const first = await d.build();
+    expect(d.inFlight.max).toBeLessThanOrEqual(DIGEST_FORGE_CONCURRENCY);
+    expect(d.inFlight.max).toBeGreaterThan(1);
+    // 90 reads of 20 ms one after another took 1.8 s and more; six at a time, well under that.
+    expect(first.forge.total).toBeGreaterThanOrEqual(90);
+    const second = await d.build();
+    expect(second.forge.total).toBe(0);
+    expect(second.view).toEqual(first.view);
+    // Past the window, the forge is read again.
+    d.clock.advance(DIGEST_FORGE_TTL_MS);
+    const third = await d.build();
+    expect(third.forge.by.checks).toBe(45);
+    expect(third.forge.by.mirror).toBe(1);
+  }, 60_000);
+});

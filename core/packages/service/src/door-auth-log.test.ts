@@ -44,10 +44,12 @@ describe('door.auth coalescing (review M1)', () => {
     for (let i = 0; i < 1000; i += 1) d.record(i % 2 === 0 ? 'bad-origin' : 'no-token');
     d.record('ok'); // operator log only
     await settle();
-    // One row per outcome in this window, at once: the first stands for one refusal; the second,
-    // written while the first insert was in flight, for every refusal counted by then.
-    expect(f.rows.map((r) => r.outcome)).toEqual(['bad-origin', 'no-token']);
-    expect(f.rows[0]).toEqual({ outcome: 'bad-origin', count: 1 });
+    // One row per outcome in this window, at once, each standing for one refusal (AU-12 #15: the
+    // second too, although it was due while the first insert was in flight).
+    expect(f.rows).toEqual([
+      { outcome: 'bad-origin', count: 1 },
+      { outcome: 'no-token', count: 1 },
+    ]);
     const sum = (o: string) => f.rows.filter((r) => r.outcome === o).reduce((n, r) => n + r.count, 0);
     await d.flush();
     expect(f.rows.length).toBeLessThanOrEqual(4);
@@ -66,6 +68,37 @@ describe('door.auth coalescing (review M1)', () => {
     expect(f.rows[rowsSoFar + 1]).toEqual({ outcome: 'bad-token', count: 1 });
     await d.stop();
     expect(total(f.rows)).toBe(1002);
+  });
+
+  // AU-12 (#15): the race behind the flaky `main.test.ts` case. The first refusal of a second
+  // outcome arrived while the first outcome's insert was in flight; refusals of that outcome
+  // counted before the queue reached it were folded into its "first" row (count 2 or more).
+  it('the first refusal per outcome is a row of one even while another insert is in flight (#15)', async () => {
+    let release: () => void = () => undefined;
+    const hold = new Promise<void>((r) => {
+      release = r;
+    });
+    const f = fakeStore({ hold });
+    const d = createDoorAuthLog(f.store, quiet, { timer: false });
+    d.record('no-token'); // its insert is held
+    for (let i = 0; i < 3; i += 1) {
+      d.record('bad-origin');
+      d.record('no-token');
+    }
+    await settle();
+    expect(f.maxInFlight()).toBe(1);
+    release();
+    for (let i = 0; i < 5; i += 1) await settle();
+    expect(f.rows).toEqual([
+      { outcome: 'no-token', count: 1 },
+      { outcome: 'bad-origin', count: 1 },
+    ]);
+    await d.stop();
+    expect(f.rows.slice(2)).toEqual([
+      { outcome: 'no-token', count: 3 },
+      { outcome: 'bad-origin', count: 2 },
+    ]);
+    expect(f.maxInFlight()).toBe(1);
   });
 
   it('a failed write keeps its count for the next window', async () => {

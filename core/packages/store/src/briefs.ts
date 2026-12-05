@@ -94,10 +94,14 @@ export async function acceptBrief(
     at: Date;
     run: Omit<NewRun, 'briefId' | 'trigger'>;
     actor: Actor;
-    via?: 'page';
+    via?: 'page' | 'rule' | 'tracker';
+    // AU-1: the standing rule that accepted (`via: 'rule'` only).
+    rule?: { index: number; commit: string };
   } & RunStart,
 ): Promise<{ brief: Brief; run: Run }> {
   const start = runStartFields(i);
+  // AU-1: a rule is named exactly on an accept by rule (the log row's shape refuses anything else).
+  if ((i.via === 'rule') !== (i.rule !== undefined)) throw new StoreInputError('brief', 'a rule exactly with via rule');
   if (!isUuid(i.briefId)) throw new StoreConflictError('not-found', 'brief not found');
   return db.atomic(async (t) => {
     const found = await t.query(`SELECT ${BRIEF_COLUMNS} FROM briefs WHERE id = $1`, [i.briefId]);
@@ -150,7 +154,9 @@ export async function acceptBrief(
         version: brief.version,
         sha256: brief.sha256,
         acceptorId: await personRef(t, i.acceptedBy),
-        ...(i.via === 'page' ? { via: 'page' as const } : {}),
+        ...(i.via !== undefined ? { via: i.via } : {}),
+        // AU-1: the rule's index and the control commit it was read at.
+        ...(i.rule !== undefined ? { rule: { index: i.rule.index, commit: i.rule.commit } } : {}),
       },
     });
     await appendLog(t, { ...common, event: 'run.created', data: { trigger: 'request', briefId: brief.id, ...start } });

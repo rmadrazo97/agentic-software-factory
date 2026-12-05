@@ -12,6 +12,8 @@ import { pollTrackerItems } from '../items/poll.js';
 import { postTrackerUpdates } from '../items/updates.js'; // AU-2
 import { handleAccept } from './accept.js';
 import { handleAnswer } from './answer.js';
+// AU-1: standing accept rules and accept from the tracker.
+import { standingAccepts } from './auto-accept.js';
 import { expireDrafts } from './expiry.js';
 import { handleNeedsYou } from './needs-you.js';
 import { handleRequest } from './request.js';
@@ -26,6 +28,16 @@ export {
   handleAccept,
 } from './accept.js';
 export { handleAnswer } from './answer.js';
+// AU-1
+export {
+  acceptOnOwnersBehalf,
+  autoAcceptRuleFor,
+  requestOriginOf,
+  serviceAcceptOf,
+  serviceAcceptOfRow,
+  standingAccepts,
+  trackerAcceptFor,
+} from './auto-accept.js';
 export { expireDrafts } from './expiry.js';
 export { handleNeedsYou, MAX_BRIEF_ROWS } from './needs-you.js';
 export { maskCapped, type ParkedAnswers, parseParkedQuestions, resolveAnswers } from './parked.js';
@@ -62,6 +74,13 @@ export const intakeModule: Module = {
     await expireDrafts(ctx);
     await pollsDue(ctx);
     await triageNext(ctx);
+    // AU-1: a draft a standing rule (or the owner on its issue) accepts starts now. Off without
+    // `policy.autoAccept` and `policy.acceptFromTracker`: nothing is read. A failure waits for the next tick.
+    try {
+      await standingAccepts(ctx);
+    } catch (e) {
+      ctx.log.warn('intake.auto-accept.failed', { error: e instanceof Error ? e.name : 'unknown' });
+    }
   },
 };
 

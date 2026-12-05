@@ -1,5 +1,8 @@
 // One Policy document's guardrail fields (spec "Policy"; v0.3 §3.5), shared by `config.ts`
 // (`SpecApi.combine`, `EffectiveConfig`) and `pack.ts` (`CorePack.policies`). Types only.
+// AU-1: the standing accept rule's shape.
+import type { AutoAcceptRule } from './auto-accept.js';
+import type { ReviewSeverity } from './review-agent.js';
 import type { AppReviews, AutoMergeMode, Tier } from './states.js';
 
 export type EgressLevel = 'none' | 'package-mirrors' | 'open';
@@ -41,4 +44,28 @@ export interface PolicySpec {
    * policy only: a pack policy cannot declare them (the combine floor drops them).
    */
   onboarding?: { secretScan?: Record<string, { fixtures: string[]; reason: string }> };
+  // ---- AU-1 (issue #20; plan-autonomy §4.1) ----
+  /**
+   * Standing accept rules (`auto-accept.ts`). A local policy only: a pack policy cannot declare
+   * them (refused by `checkSubset`; the combine floor drops them). Absent: no brief is accepted
+   * without a person.
+   */
+  autoAccept?: AutoAcceptRule[];
+  /**
+   * The owner may accept a draft on the item's issue (`/accept` comment or `factory:accept` label,
+   * by the owner's forge account). A local policy only. Absent or false: only the CLI and the page accept.
+   */
+  acceptFromTracker?: boolean;
+  // ---- end AU-1 ----
+  // ---- autonomy AU-3, AU-4 (local policies only: a pack policy cannot set them) ----
+  /** AU-3: fix steps per budget (red checks, change requests), 0 to 5. Absent: one shared budget of 2. */
+  fixSteps?: number;
+  /** AU-3: a change request after the review budget is used starts a follow-up item instead of failing. */
+  followUpOnExhausted?: boolean;
+  /** AU-4: the independent review agent after verify; `fixOn`, the severities that start a fix step. */
+  reviewAgent?: { fixOn?: ReviewSeverity[] };
+  // ---- end AU-3, AU-4 ----
+  // ---- AU-17: `learn`, the learning switch (fixed-field lessons, the lessons proposal, rule
+  // suggestions). A local policy only (a pack policy cannot set it). Absent or false: off. ----
+  learn?: boolean;
 }

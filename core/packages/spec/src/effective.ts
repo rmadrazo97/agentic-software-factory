@@ -31,7 +31,13 @@ import type {
   Repo,
   Tier,
 } from '@asf/api';
-import { HISTORY_MODES, HOOK_ALERT_CAPS, LOG_WATCH_ALERT_FIELDS, RAISE_DEFAULTS } from '@asf/api';
+import {
+  HISTORY_MODES,
+  HOOK_ALERT_CAPS,
+  LOG_WATCH_ALERT_FIELDS,
+  RAISE_DEFAULTS,
+  REVIEW_FIX_ON_DEFAULT,
+} from '@asf/api';
 // AU-8: an app's attached skills.
 import { effectiveAppSkills } from './app-skills.js';
 import { DEFAULT_APP_TRIGGERS } from './combine/table.js';
@@ -220,6 +226,17 @@ export function buildEffectiveConfig(
     packsAllow: [...packs.allow],
     // Issue 24: set only when a local policy declares secret-scan fixtures (absent stays absent).
     ...(combined.secretScan !== null ? { onboarding: { secretScan: combined.secretScan } } : {}),
+    // AU-1: set only when a local policy declares them (absent stays absent: X-1).
+    ...(combined.autoAccept !== null ? { autoAccept: combined.autoAccept } : {}),
+    ...(combined.acceptFromTracker !== null ? { acceptFromTracker: combined.acceptFromTracker } : {}),
+    // autonomy AU-3, AU-4: each set only when a local policy sets it (absent stays absent).
+    ...(combined.fixSteps !== null ? { fixSteps: combined.fixSteps } : {}),
+    ...(combined.followUpOnExhausted === true ? { followUpOnExhausted: true as const } : {}),
+    ...(combined.reviewAgent !== null
+      ? { reviewAgent: { fixOn: combined.reviewAgent.fixOn ?? [...REVIEW_FIX_ON_DEFAULT] } }
+      : {}),
+    // AU-17: set only when the combined local policies say `learn: true` (absent stays absent: X-1).
+    ...(combined.learn === true ? { learn: true as const } : {}),
   };
 
   return {
@@ -248,6 +265,8 @@ export function buildEffectiveConfig(
           // v1.x MAP: the app root (no trailing `/`) and its devcontainer; absent stays absent (X1).
           ...(app.path !== undefined ? { path: app.path.replace(/\/+$/u, '') } : {}),
           ...(app.environment !== undefined ? { environment: app.environment } : {}),
+          // AU-12: the app's own limit on runs at once; absent stays absent (X1).
+          ...(app.maxParallelRuns !== undefined ? { maxParallelRuns: app.maxParallelRuns } : {}),
           // AU-8 (issue 14): only when the app lists skills; absent stays absent (X-1).
           ...(app.skills !== undefined && app.skills.length > 0 ? { skills: effectiveAppSkills(tree, name) } : {}),
           // AU-2: the app's own tracker; absent stays absent (X1).

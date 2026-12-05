@@ -13,6 +13,7 @@ import {
   PACKAGE_TOKEN_RE,
   type RawText,
   type SetMergedResult,
+  type TrackerAcceptSignal,
   WORK_ITEM_KEY_RE,
 } from '@asf/api';
 import { type Tracker, TrackerError } from '../tracker.js';
@@ -63,6 +64,9 @@ export class FakeTracker implements Tracker {
   /** Every write the factory made: `create`, `merged`, `comment`, with its text. */
   readonly written: { op: 'create' | 'merged' | 'comment'; key: string; text: string }[] = [];
   private authorFails = false;
+  // AU-1: the accept signals on each item (`acceptSignals`), scripted by `signal`.
+  private readonly signals = new Map<number, TrackerAcceptSignal[]>();
+  private signalsFail = false;
   /** AU-2: first tracker ID minus one (two fakes in one test must not share IDs). */
   private readonly idBase: number;
   /** AU-2: the labels `create` set on each created item, by key (`app:<name>` included). */
@@ -159,6 +163,31 @@ export class FakeTracker implements Tracker {
   /** The next `authorOf` calls see a forge error. */
   failAuthorOf(on = true): void {
     this.authorFails = on;
+  }
+
+  /**
+   * AU-1: an accept signal on the item (a `/accept` comment or the `factory:accept` label) by
+   * `actor` at the tracker's clock now (or `at`). A bot or App reads with no actor, as on GitHub.
+   */
+  signal(
+    key: string,
+    s: { kind: 'comment' | 'label'; actor: FakeAuthor | { kind: 'factory' }; login?: string; at?: Date },
+  ): void {
+    const n = this.num(key);
+    const person = s.actor.kind === 'person' ? s.actor.forgeId : null;
+    const list = this.signals.get(n) ?? [];
+    list.push({
+      kind: s.kind,
+      actorId: person,
+      actorLogin: person === null ? null : (s.login ?? null),
+      at: s.at ?? this.now(),
+    });
+    this.signals.set(n, list);
+  }
+
+  /** AU-1: the next `acceptSignals` calls see a forge error. */
+  failAcceptSignals(on = true): void {
+    this.signalsFail = on;
   }
 
   // ---- seam ----
@@ -281,6 +310,14 @@ export class FakeTracker implements Tracker {
     if (a.kind === 'app-on-behalf' || a.kind === 'factory') return { forgeId: null, reason: 'app' };
     if (a.kind === 'bot') return { forgeId: null, reason: 'bot' };
     return { forgeId: null, reason: 'missing' };
+  }
+
+  // AU-1
+  async acceptSignals(key: string): Promise<TrackerAcceptSignal[]> {
+    const n = this.num(key);
+    if (this.signalsFail) throw new TrackerError('unavailable', 'tracker: the forge is down');
+    if (!this.items.has(n)) throw new TrackerError('not-found', 'tracker: no such item');
+    return (this.signals.get(n) ?? []).map((s) => ({ ...s, at: new Date(s.at) }));
   }
 
   // ---- internals ----

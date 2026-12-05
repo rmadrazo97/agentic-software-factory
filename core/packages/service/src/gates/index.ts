@@ -1,7 +1,12 @@
 export {
+  type AgentReviewedFacts,
+  // autonomy AU-5
+  AUTO_MERGE_AGENT_REVIEWED,
   AUTO_MERGE_ON,
   AUTO_MERGE_PROTECTED_PATHS,
   type AutoMergeFacts,
+  type AutoMergeOnMode,
+  autoMergeModeOf,
   autoMergeRefusals,
   autoMergeSwitch,
   isLowestTier,

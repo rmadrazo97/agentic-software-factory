@@ -2,6 +2,8 @@
 // maps rows to these. Text columns hold masked text only; `run_text` bodies are fetched
 // separately so a record never carries free text by accident.
 
+// AU-1: the request origin an item is recorded with.
+import type { RequestOrigin } from './auto-accept.js';
 import type { HarnessErrorCode } from './events.js';
 import type { Repo } from './ids.js';
 import type { CloseReason, EvidenceState } from './raise.js';
@@ -85,6 +87,13 @@ export interface WorkItem {
   origin?: ItemOrigin;
   /** v0.5 §6: set exactly on an agent item (`origin` `agent`); absent or null on a person's. */
   raise?: WorkItemRaise | null;
+  /**
+   * AU-1 (`work_items.requester_kind`): who asked for the item, set at intake and never after.
+   * Absent or null: an item recorded before AU-1, or by a path that does not set it (a raised item
+   * reads as `raised` from `origin`, an event item as `other`: `requestOriginOf`). A rule never
+   * accepts an item whose origin is unknown.
+   */
+  requestOrigin?: RequestOrigin | null;
 }
 
 /**
@@ -131,6 +140,11 @@ export interface Brief {
    * Absent: a record built before v0.4 (read as null).
    */
   redactedAt?: Date | null;
+  /**
+   * AU-1: when the version was written (`briefs.created_at`). An accept signal on the item's issue
+   * counts only at or after it (the owner accepts what was drafted). Absent: unknown (no tracker accept).
+   */
+  createdAt?: Date;
 }
 
 export interface Run {

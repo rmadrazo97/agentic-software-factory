@@ -10,6 +10,7 @@ import type {
   ItemFacts,
   RawText,
   SetMergedResult,
+  TrackerAcceptSignal,
   TrackerErrorCode,
 } from '@asf/api';
 
@@ -36,6 +37,17 @@ export interface Tracker {
   authorOf(key: string): Promise<AuthorOf>;
   /** The item's web link for door rows. Pure: no call. Throws `bad-key` on a malformed key. */
   url(key: string): string;
+  // ---- AU-1 (plan-autonomy §4.2, §4.5) ----
+  /**
+   * The accept signals on the item's issue: each comment whose whole text (trimmed) is
+   * `TRACKER_ACCEPT_COMMENT`, and each time `TRACKER_ACCEPT_LABEL` was added, oldest first, with who
+   * did it as the forge records it (`actorId` null for a bot, an App, the factory's own App, a deleted
+   * or unreadable account). No comment text is returned: a comment is compared, never copied.
+   * Optional: a tracker without it accepts nothing from the tracker (fail closed). Throws
+   * `TrackerError` on a forge failure (the caller accepts nothing then).
+   */
+  acceptSignals?(key: string): Promise<TrackerAcceptSignal[]>;
+  // ---- end AU-1 ----
   // ---- AU-2 (proposed decision 87): optional, so every earlier tracker still types ----
   /**
    * Posts one status comment on the item's issue. The service builds `body` from fixed text, links

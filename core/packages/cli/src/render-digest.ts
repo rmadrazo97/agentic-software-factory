@@ -135,7 +135,8 @@ export function renderDigest(d: DigestOutput): string {
     const width = Math.max(...d.raised.map((r) => line(r.raisedBy).length));
     for (const r of d.raised) out.push(raisedLine(r, width));
   }
-  if (d.autoMerge) out.push('', ...autoMergeLines(d.autoMerge, d.mergeAuto?.switch.mode === 'low-risk'));
+  if (d.autoMerge)
+    out.push('', ...autoMergeLines(d.autoMerge, (d.mergeAuto?.switch.mode ?? 'report-only') !== 'report-only')); // autonomy AU-5
   // Decisions 68 and 75: the switch, the review-optional repos and every merge.auto row.
   if (d.mergeAuto) out.push('', ...renderMergeAutoDigest(d.mergeAuto));
   // v0.6: denied egress in the window, counts only (absent from an older service).

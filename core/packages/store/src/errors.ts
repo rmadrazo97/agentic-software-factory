@@ -35,7 +35,9 @@ export class StoreInputError extends Error {
       | 'tracker'
       | 'replay'
       | 'person'
-      | 'ops',
+      | 'ops'
+      // AU-17: a malformed lesson or lessons proposal.
+      | 'lessons',
     message: string,
     options?: { cause?: unknown },
   ) {

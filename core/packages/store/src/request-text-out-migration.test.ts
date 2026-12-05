@@ -58,6 +58,8 @@ const WORK_ITEM_COLUMNS = [
   'regression_of',
   'requester',
   'requester_id',
+  // AU-1 (`…09000000000_accept`): who asked, a code (`REQUEST_ORIGINS`); no text.
+  'requester_kind',
   'route',
   'state',
   'tracker_id',

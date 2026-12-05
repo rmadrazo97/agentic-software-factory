@@ -645,7 +645,10 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
       run: Omit<NewRun, 'briefId' | 'trigger'>;
       actor: Actor;
       /** v1.x ACC: `page` when the accept completed on the accept page (`brief.accepted.via`). */
-      via?: 'page';
+      /** AU-1: `rule` (a standing rule, with `rule`) or `tracker` (the owner on the item's issue). */
+      via?: 'page' | 'rule' | 'tracker';
+      /** AU-1: the standing rule that accepted (`via: 'rule'` only): its index and the control commit. */
+      rule?: { index: number; commit: string };
     } & RunStart,
   ): Promise<{ brief: Brief; run: Run }>;
   /**
@@ -1118,6 +1121,21 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
   appendLog(entry: LogEntryInput): Promise<number>;
   /** Ascending by id. `afterId` pages forward (for `status --watch` and door polling). */
   listLog(f: { workItemId?: string; runId?: string; afterId?: number; limit?: number }): Promise<RunLogEntry[]>;
+  // AU-12 (#22): batched reads for the digest, one query where it read once per item or run.
+  /** The runs with these IDs, in no order; unknown or malformed IDs are left out. At most 1000 IDs. */
+  getRuns(ids: readonly string[]): Promise<Run[]>;
+  /** The items with these IDs, in no order; unknown or malformed IDs are left out. At most 1000 IDs. */
+  getWorkItems(ids: readonly string[]): Promise<WorkItem[]>;
+  /**
+   * `listLog({ workItemId, limit })` (or `runId`) for each ID at once: each ID's first `limit`
+   * rows (at most 1000), ascending by id. Exactly one of the two lists; at most 1000 IDs.
+   */
+  listLogMany(f: {
+    workItemIds?: readonly string[];
+    runIds?: readonly string[];
+    limit?: number;
+  }): Promise<RunLogEntry[]>;
+  // end AU-12
 }
 
 export interface Store extends StoreQueries {

@@ -7,6 +7,7 @@
 // the run's bookkeeping (budget, failure reasons, the review wait) stays in `startVerify`.
 import {
   type AutoMergeReportPoint,
+  type CheckWeakeningHit,
   type DraftBrief,
   type EffectiveConfig,
   type ItemOrigin,
@@ -35,10 +36,13 @@ import {
   type TierDecision,
 } from '../context.js';
 import { joinReports, withCooldownException } from '../gates/automerge.js';
+import { headWeakening } from '../gates/check-weakening.js';
 import { addBlockers, itemBlockers, type LaunchItemFacts, withNoOwner } from '../gates/launch-blockers.js';
 import { readOwnerStatus } from '../gates/owner.js';
 import { areaCapHits, chooseTier, coverageFact, neverAutoMergeHits, stricterTier } from '../gates/tier.js';
 import { watchFixExempt, withoutDependencyManifest } from '../gates/watch-fix.js';
+// AU-1
+import { serviceAcceptOf } from '../intake/auto-accept.js';
 import { appRelativeFiles, appTier, outsideAppPaths } from '../mounts.js';
 import { postStampedComment } from '../publish/stamp.js';
 // AU-8: the listed local skills are read with the factory files.
@@ -114,10 +118,14 @@ export function originOf(item: Pick<WorkItem, 'origin' | 'raise' | 'requesterId'
   return 'person';
 }
 
-/** Reads the diff, builds the `VerifyInput` and runs the verify step. */
+/**
+ * Reads the diff, builds the `VerifyInput` and runs the verify step. Autonomy AU-4: with
+ * `reviewAgent`, the same input on the same head runs the review agent's step instead.
+ */
 export async function runVerifyStep(
   ctx: ServiceContext,
   h: HeadReview,
+  opts: { reviewAgent?: true } = {},
 ): Promise<{ outcome: StepOutcome; truncated: boolean }> {
   const { gitDir } = await ctx.forge.mirror(h.repo);
   const { diff, truncated } = await readDiff(gitDir, h.baseSha, h.pr.headSha);
@@ -135,6 +143,8 @@ export async function runVerifyStep(
   });
   const outcome = await runStep(ctx, {
     kind: 'verify',
+    // autonomy AU-4
+    ...(opts.reviewAgent === true ? { reviewAgent: true as const } : {}),
     workItemId: h.workItemId,
     ...(h.runId !== null ? { runId: h.runId } : {}),
     stdinText: ctx.pack.stdin.verify,
@@ -199,7 +209,7 @@ export async function postReview(
   }
 
   const tierChecks: Check[] = [...h.checks, ...(statusSet ? [{ name: VERIFY_STATUS_CONTEXT, status: statusSet }] : [])];
-  const { tier, autoMerge } = await judgeHead(
+  const { tier, autoMerge, weakening } = await judgeHead(
     ctx,
     {
       app: h.app,
@@ -231,6 +241,10 @@ export async function postReview(
     coverage: coverageFact(h.checks),
     diffTruncated: truncated,
     verifyStatus: statusSet,
+    // AU-1: an accept by a standing rule or from the tracker is shown on the pull request (§4.7).
+    ...(h.runId !== null ? { accepted: await serviceAcceptOf(ctx, h.workItemId) } : {}),
+    // autonomy AU-6
+    ...(weakening && weakening.length > 0 ? { weakening } : {}),
   });
   if (beforeComment && !(await beforeComment())) {
     ctx.log.info('review.session_head_gone', { prNumber: pr.number });
@@ -405,7 +419,35 @@ export async function decideTier(
 export interface HeadJudgement {
   tier: TierDecision;
   autoMerge: AutoMergeReport;
+  /**
+   * Autonomy AU-6: the head's check-weakening hits (each one adds tier reason `check-weakening`);
+   * null when the diff could not be read (tier reason `data-unavailable`: fail closed).
+   */
+  weakening: CheckWeakeningHit[] | null;
 }
+
+// ---- autonomy AU-6 ----
+/** The head's check-weakening hits, from the mirror's diff; null when it cannot be read. */
+async function readWeakening(
+  ctx: ServiceContext,
+  v: { app: string; repo: Repo; pr: Pr; config: EffectiveConfig },
+): Promise<CheckWeakeningHit[] | null> {
+  try {
+    const { gitDir } = await ctx.forge.mirror(v.repo);
+    const { diff } = await readDiff(gitDir, v.pr.baseSha, v.pr.headSha);
+    return headWeakening(v.config, { app: v.app, repo: v.repo, files: v.pr.files, diff });
+  } catch {
+    return null;
+  }
+}
+
+/** The tier with the guard's reason added: hits add `check-weakening`, an unread diff `data-unavailable`. */
+function withWeakening(tier: TierDecision, hits: CheckWeakeningHit[] | null): TierDecision {
+  if (hits !== null && hits.length === 0) return tier;
+  const reasons = hits === null ? (['data-unavailable'] as const) : (['check-weakening'] as const);
+  return stricterTier([tier, { tier: 'full-review', reasons: [...reasons] }]);
+}
+// ---- end AU-6 ----
 
 /**
  * `decideTier`, plus the report-only auto-merge evaluation under every Policy the tier read,
@@ -423,7 +465,9 @@ export async function judgeHead(
   floor?: TierDecision,
 ): Promise<HeadJudgement> {
   const configs = await judgingConfigs(ctx, v);
-  const computed = tierBy(configs, v, checks, diffTruncated);
+  // autonomy AU-6: the check-weakening guard only adds (full review), whatever the Policy says.
+  const weakening = await readWeakening(ctx, v);
+  const computed = withWeakening(tierBy(configs, v, checks, diffTruncated), weakening);
   const tier = floor ? stricterTier([computed, floor]) : computed;
   const reports = configs.map((config) => {
     try {
@@ -445,7 +489,7 @@ export async function judgeHead(
   const owner = await readOwnerStatus(ctx);
   const joined =
     v.isRun && v.runId ? await defenceJudged(ctx, v.runId, v.repo, v.pr, joinReports(reports)) : joinReports(reports);
-  return { tier, autoMerge: withNoOwner(addBlockers(joined, items), owner.status) };
+  return { tier, autoMerge: withNoOwner(addBlockers(joined, items), owner.status), weakening };
 }
 
 /**

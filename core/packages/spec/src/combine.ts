@@ -4,11 +4,14 @@
 // service cannot disagree.
 import type {
   AppReviews,
+  // AU-1
+  AutoAcceptRule,
   AutoMergeMode,
   EgressLevel,
   HistoryLevel,
   IsolationLevel,
   PolicySpec,
+  ReviewSeverity,
   SecretScanFixtures,
   Tier,
 } from '@asf/api';
@@ -81,6 +84,19 @@ export interface CombinedPolicy {
   history: HistoryLevel | null;
   /** Issue 24: `onboarding.secretScan`, the fixtures per repo URL; null: none declared. */
   secretScan: Record<string, SecretScanFixtures> | null;
+  // ---- AU-1 ----
+  /** `autoAccept` (local policies only), in order; null: none declared. */
+  autoAccept: AutoAcceptRule[] | null;
+  /** `acceptFromTracker` (local policies only); null: not set. */
+  acceptFromTracker: boolean | null;
+  // ---- end AU-1 ----
+  // ---- autonomy AU-3, AU-4: null when no local policy sets them (a pack's are dropped) ----
+  fixSteps: number | null;
+  followUpOnExhausted: boolean | null;
+  reviewAgent: { fixOn: ReviewSeverity[] | null } | null;
+  // ---- end AU-3, AU-4 ----
+  /** AU-17: `learn`; null when no policy sets it. */
+  learn: boolean | null;
 }
 
 /** A parsed Policy document's spec as the api's `PolicySpec` (the same fields). */
@@ -141,6 +157,22 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
           ]),
         )
       : null,
+    // AU-1: copied in order (the index a `brief.accepted` row names).
+    autoAccept: spec.autoAccept
+      ? spec.autoAccept.map((r) => ({
+          app: r.app,
+          routes: [...r.routes],
+          requesters: [...r.requesters],
+          expires: r.expires,
+        }))
+      : null,
+    acceptFromTracker: spec.acceptFromTracker ?? null,
+    // autonomy AU-3, AU-4
+    fixSteps: spec.fixSteps ?? null,
+    followUpOnExhausted: spec.followUpOnExhausted ?? null,
+    reviewAgent: spec.reviewAgent ? { fixOn: spec.reviewAgent.fixOn ? [...spec.reviewAgent.fixOn] : null } : null,
+    // AU-17
+    learn: spec.learn ?? null,
   };
 }
 

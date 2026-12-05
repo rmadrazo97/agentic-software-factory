@@ -27,9 +27,10 @@ describe('inv-43: report-only never merges', () => {
   it('TIERS holds two values and no auto-merge', () => {
     expect([...TIERS]).toEqual(['approve-merge', 'full-review']);
     expectTypeOf<Tier>().toEqualTypeOf<'approve-merge' | 'full-review'>();
-    // Decision 68: two modes; the default is off.
-    expectTypeOf<AutoMergeMode>().toEqualTypeOf<'report-only' | 'low-risk'>();
-    expect([...AUTO_MERGE_MODES]).toEqual(['report-only', 'low-risk']);
+    // Decision 68: two modes; the default is off. Autonomy AU-5 adds `agent-reviewed` (stricter
+    // than `low-risk`, so it sits between them in least-permissive-first order).
+    expectTypeOf<AutoMergeMode>().toEqualTypeOf<'report-only' | 'agent-reviewed' | 'low-risk'>();
+    expect([...AUTO_MERGE_MODES]).toEqual(['report-only', 'agent-reviewed', 'low-risk']);
     expect(AUTO_MERGE_MODE).toBe('report-only');
   });
 

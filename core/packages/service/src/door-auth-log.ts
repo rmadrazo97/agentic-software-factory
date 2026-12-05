@@ -8,6 +8,10 @@
 // written as one row with `count` when the next window opens. Nothing is lost: a failed write puts
 // its count back, and `stop` writes what is left. The rows are written one after another, so the
 // in-flight work is one insert at most and memory holds one number per outcome.
+//
+// AU-12 (#15): a row's count is fixed when it becomes due (queued), not when its insert starts.
+// Before, the first refusal of a second outcome waited behind the first outcome's insert, and
+// refusals counted meanwhile were folded into that "first" row, which then stood for two or more.
 import { DOOR_AUTH_WINDOW_MS, type DoorAuthOutcome, type Store } from '@asf/api';
 import type { ServiceLogger } from './context.js';
 
@@ -30,10 +34,16 @@ export interface DoorAuthLogOptions {
 }
 
 interface Slot {
-  /** Refusals counted and not yet written. */
+  /** Refusals counted and not yet due as a row. */
   pending: number;
-  /** A row for this outcome was written in the current window. */
+  /** A row for this outcome was due (queued or written) in the current window. */
   used: boolean;
+}
+
+/** One row due: an outcome and the refusals it stands for (at most one per outcome per window). */
+interface Due {
+  outcome: Refusal;
+  count: number;
 }
 
 export function createDoorAuthLog(
@@ -42,8 +52,8 @@ export function createDoorAuthLog(
   opts: DoorAuthLogOptions = {},
 ): DoorAuthLog {
   const slots = new Map<Refusal, Slot>();
+  const queue: Due[] = [];
   let writing: Promise<void> | null = null;
-  let again = false;
   let stopped = false;
   const windowMs = opts.windowMs ?? DOOR_AUTH_WINDOW_MS;
   const handle = opts.timer === false ? null : setInterval(() => void openWindow(), windowMs);
@@ -77,35 +87,44 @@ export function createDoorAuthLog(
     }
   }
 
-  /** Writes every outcome that has a count and no row in this window (all of them when `final`). */
-  async function drain(final: boolean): Promise<void> {
-    do {
-      again = false;
-      for (const [outcome, s] of slots) {
-        if (s.pending === 0 || (s.used && !final)) continue;
-        const n = s.pending;
-        s.pending = 0;
-        s.used = true;
-        // A failed write keeps its count for the next window: refusals are never dropped silently.
-        if (!(await write(outcome, n))) s.pending += n;
-      }
-    } while (again && !final);
+  /** Writes the due rows one after another, rows queued meanwhile included. */
+  async function drain(): Promise<void> {
+    for (let due = queue.shift(); due !== undefined; due = queue.shift()) {
+      // A failed write keeps its count for the next window: refusals are never dropped silently.
+      if (!(await write(due.outcome, due.count))) slot(due.outcome).pending += due.count;
+    }
   }
 
-  function kick(final = false): Promise<void> {
-    if (writing !== null) {
-      again = true;
-      return writing;
+  function kick(): Promise<void> {
+    if (writing === null) {
+      writing = drain().finally(() => {
+        writing = null;
+        // A row queued between the drain's last check and here is not left waiting.
+        if (queue.length > 0) void kick();
+      });
     }
-    writing = drain(final).finally(() => {
-      writing = null;
-    });
     return writing;
   }
 
-  function openWindow(): Promise<void> {
+  /** Until no insert is in flight and nothing is due. */
+  async function settled(): Promise<void> {
+    while (writing !== null || queue.length > 0) await kick();
+  }
+
+  /** Makes every held count due (`final`: also the outcomes that already had a row this window). */
+  function due(final: boolean): void {
+    for (const [outcome, s] of slots) {
+      if (s.pending === 0 || (s.used && !final)) continue;
+      queue.push({ outcome, count: s.pending });
+      s.pending = 0;
+      s.used = true;
+    }
+  }
+
+  async function openWindow(): Promise<void> {
     for (const s of slots.values()) s.used = false;
-    return kick();
+    due(false);
+    await settled();
   }
 
   return {
@@ -115,20 +134,26 @@ export function createDoorAuthLog(
         return;
       }
       const s = slot(outcome);
-      s.pending += 1;
-      if (!s.used && !stopped) void kick();
+      if (s.used || stopped) {
+        s.pending += 1;
+        return;
+      }
+      // The first refusal of the window: a row of one, due at once.
+      s.used = true;
+      queue.push({ outcome, count: 1 });
+      void kick();
     },
     async flush() {
-      await writing;
+      await settled();
       await openWindow();
-      await writing;
     },
     async stop() {
       if (handle !== null) clearInterval(handle);
       if (stopped) return;
       stopped = true;
-      while (writing !== null) await writing;
-      await kick(true);
+      await settled();
+      due(true);
+      await settled();
     },
   };
 }

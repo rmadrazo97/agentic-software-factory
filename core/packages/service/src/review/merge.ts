@@ -79,7 +79,13 @@ export function mergeTitle(title: string, key: string): string {
  */
 export type MergeBasis =
   | { by: 'owner' }
-  | { by: 'auto'; stillClear: () => Promise<boolean>; onKilled?: () => Promise<void> };
+  | {
+      by: 'auto';
+      stillClear: () => Promise<boolean>;
+      onKilled?: () => Promise<void>;
+      /** Autonomy AU-5: the switch's mode in force (absent: `low-risk`, as before). */
+      autoMode?: 'low-risk' | 'agent-reviewed';
+    };
 
 /** Returns the decision taken; `merged` only when the forge merged and the run is done. */
 export async function tryMerge(
@@ -141,7 +147,14 @@ export async function tryMerge(
       await q.appendLog({
         ...runRow(run),
         event: 'merge.auto',
-        data: { mode: 'low-risk', merged: true, headSha: pr.headSha, refusals: [], blockers: [], mergeSha: sha },
+        data: {
+          mode: basis.autoMode ?? 'low-risk',
+          merged: true,
+          headSha: pr.headSha,
+          refusals: [],
+          blockers: [],
+          mergeSha: sha,
+        },
         decision: 'ok',
       });
     }

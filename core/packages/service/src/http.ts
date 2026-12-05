@@ -18,6 +18,8 @@ import {
   type ActionName,
   type ActionOutput,
   type Actor,
+  // AU-1
+  AGENT_SHELL_HEADER,
   API_ERROR_STATUS,
   ApiError,
   type ApiErrorBody,
@@ -85,6 +87,8 @@ export interface OptionalActionHandlers {
   chatWhoami?: OptionalActionHandler<'chatWhoami'>;
   chatLinkCode?: OptionalActionHandler<'chatLinkCode'>;
   chatUnlink?: OptionalActionHandler<'chatUnlink'>;
+  // AU-17: the rule suggestions; bound with the store's lessons port, served only while `learnOn()`.
+  learnSuggestions?: OptionalActionHandler<'learnSuggestions'>;
 }
 
 /**
@@ -111,6 +115,12 @@ export interface HttpApiOptions {
   optional?: OptionalActionHandlers;
   /** v1.x CHT (wave 2): the team routes. Absent (the default): none is bound (X-1). */
   team?: TeamChatRouteOptions;
+  /**
+   * AU-17: whether `learnSuggestions` is served now (the applied policy says `learn: true`). False or
+   * absent: its route answers exactly as an unbound one (`not-found`, "no such action"), before any
+   * other check, so the served surface is the default install's (X-1).
+   */
+  learnOn?: () => boolean;
   /** The CLI door's token (`LOCAL_FILES.apiToken`). */
   apiToken: string;
   /** The Slack door's own token (`LOCAL_FILES.slackApiToken`); null or absent: the Slack door cannot call. */
@@ -451,7 +461,10 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       const userToken = req.headers[USER_TOKEN_HEADER];
       try {
         if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
-        const caller = await callerFor(door, name, await userOf(userToken, name));
+        const called = await callerFor(door, name, await userOf(userToken, name));
+        // AU-1: the CLI's agent-session marker, an honesty signal read on `request` only.
+        const caller =
+          name === 'request' && req.headers[AGENT_SHELL_HEADER] === '1' ? { ...called, agentShell: true } : called;
         const out = await handler(input.data as never, caller);
         const checked = def.output.safeParse(out);
         if (!checked.success) {
@@ -489,6 +502,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     chatLinkCode: 'status',
     chatUnlink: 'status',
     externalStatus: 'status',
+    // AU-17: read at the level `needsYou` needs.
+    learnSuggestions: 'needsYou',
   };
   // ---- v1.x CHT (wave 2): the team chat door's routes (`slack` only; bound only while on) ----
   /** One team call: `slack` door, linked person, that person's level now, then the action as them. */
@@ -629,6 +644,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   for (const name of optionalNames) {
     const def = OPTIONAL_ACTIONS[name];
     app.post(def.path as string, async (req: FastifyRequest, reply: FastifyReply) => {
+      // AU-17: off, the route answers as the not-found handler does (as if unbound: X-1).
+      if (name === 'learnSuggestions' && o.learnOn?.() !== true) return send(reply, 'not-found', 'no such action');
       const door = doorByRequest.get(req);
       if (door === undefined) return send(reply, 'forbidden', 'unknown door', 'door');
       const userToken = req.headers[USER_TOKEN_HEADER];

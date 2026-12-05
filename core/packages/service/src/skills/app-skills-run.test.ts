@@ -24,8 +24,19 @@ const LOCAL: EffectiveAppSkill = {
 describe.skipIf(!hasDatabase)('AU-8: the build step’s kit text carries the app’s skills', () => {
   async function buildLaunch(
     edit: (apps: Record<string, { skills?: EffectiveAppSkill[] }>) => void,
+    // Autonomy AU-4: the core pack now ships `core:review`; a locked pack without it is made here.
+    withoutReview = false,
   ): Promise<LaunchInput | undefined> {
     w = await makeWorld('appskills');
+    if (withoutReview) {
+      const source = w.packSource;
+      const load = source.load.bind(source);
+      vi.spyOn(source, 'load').mockImplementation(async (l) => {
+        const pack = await load(l);
+        const { review: _review, ...skills } = pack.skills;
+        return { ...pack, skills };
+      });
+    }
     const harness = w.harness;
     const launch = harness.launch.bind(harness);
     const launches: LaunchInput[] = [];
@@ -59,9 +70,9 @@ describe.skipIf(!hasDatabase)('AU-8: the build step’s kit text carries the app
   it('fail closed: a core skill the locked pack does not ship starts no build step', async () => {
     const build = await buildLaunch((apps) => {
       const app = apps['my-app'];
-      // `core:review` (AU-4) is not in this branch's core pack.
+      // `core:review` (AU-4) is not in this locked pack.
       if (app) app.skills = [{ ref: 'core:review', source: 'pack', alias: 'core', name: 'review' }];
-    });
+    }, true);
     expect(build).toBeUndefined();
   });
 

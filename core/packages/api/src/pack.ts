@@ -85,6 +85,11 @@ export interface CorePack {
      * v0.8 step's kit text (a lane attaches it with CMP's scans, wave 2).
      */
     readonly migrate?: PackSkill;
+    /**
+     * Autonomy AU-4: `core:review`, the review agent's skill (its kit is `autonomy.review`). Optional:
+     * listed here so an app can attach it (AU-8's `skillsFor`); a pack without it has none.
+     */
+    readonly review?: PackSkill;
   };
   /**
    * The fixed system-prompt text per step kind, passed as `kitText` to `Harness.launch` and
@@ -133,6 +138,17 @@ export interface CorePack {
    * is refused by the spec, never skipped.
    */
   readonly policies?: Readonly<Record<string, PolicySpec>>;
+  // ---- autonomy AU-4, AU-6 ----
+  /**
+   * Autonomy text a pinned pack may ship; absent parts switch nothing on. Kept out of `kitText` and
+   * `stdin` (keyed by step kind), so the v0.8 kinds' text is byte-for-byte as before.
+   * - `review` (AU-4): the review agent's kit text (`run` then `core:review`). It runs as a
+   *   read-only step of the verify kind, with verify's stdin sentence. Absent: no review agent
+   *   starts whatever the Policy says (the step is refused `no-kit-text`; the owner reviews).
+   * - `checksRule` (AU-6): `kit/checks.md`, appended to every build and fix step's kit text.
+   */
+  readonly autonomy?: { readonly review?: { readonly kitText: string }; readonly checksRule?: string };
+  // ---- end AU-4, AU-6 ----
 }
 
 /**

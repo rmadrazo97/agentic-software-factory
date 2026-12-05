@@ -98,6 +98,8 @@ async function requestInTracker(
       requester,
       // The configured owner's forge ID, as v0.1's items held it (every requester check reads it).
       requesterId: ctx.config.owner.id,
+      // AU-1: who asked. An agent session (the CLI's marker, or the MCP door) is `owner-agent`.
+      requestOrigin: caller.agentShell === true || caller.door === 'mcp' ? 'owner-agent' : 'owner',
       actor: caller.actor,
     });
     return put.ref;

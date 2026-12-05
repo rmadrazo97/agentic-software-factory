@@ -1,6 +1,6 @@
 // `factory status [key] [--watch]`: health and open items, or one item with its log events.
 // `--watch` pages forward with `sinceLogId` and stops when the item reaches an end state.
-import { type ActionOutput, type ApiClient, ApiError, type ItemState, isKeyRoute } from '@asf/api';
+import { type ActionOutput, type ApiClient, ApiError, acceptedViaLine, type ItemState, isKeyRoute } from '@asf/api';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { renderEvent, renderFactoryStatus, renderItemHeader } from '../render.js';
@@ -73,6 +73,20 @@ async function monthLine(client: ApiClient, s: ItemStatus): Promise<string | und
   }
 }
 
+/**
+ * AU-1: the line for the item's latest `brief.accepted` row when the service accepted on the owner's
+ * behalf (`via` `rule` or `tracker`); undefined for a person's accept or none in these events.
+ */
+export function acceptedLine(events: ItemStatus['events']): string | undefined {
+  const row = [...events].reverse().find((e) => e.event === 'brief.accepted');
+  const d = row?.data as { via?: unknown; rule?: { index?: unknown; commit?: unknown } } | undefined;
+  if (d?.via === 'tracker') return `accepted: ${acceptedViaLine('tracker')}`;
+  if (d?.via === 'rule' && typeof d.rule?.index === 'number' && typeof d.rule.commit === 'string') {
+    return `accepted: ${acceptedViaLine('rule', { index: d.rule.index, commit: d.rule.commit })}`;
+  }
+  return undefined;
+}
+
 export async function statusCommand(
   deps: CliDeps,
   client: ApiClient,
@@ -98,6 +112,9 @@ export async function statusCommand(
   }
   let month = await monthLine(client, s);
   deps.io.out(renderItemHeader(s, deps.now(), month));
+  // AU-1 (§4.7): an accept the service made for the owner is said in words, above the events.
+  const accepted = acceptedLine(s.events);
+  if (accepted) deps.io.out(accepted);
   if (s.events.length > 0) {
     deps.io.out('events');
     for (const e of s.events) deps.io.out(renderEvent(e));

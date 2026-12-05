@@ -10,6 +10,7 @@ import {
   RAISE_REFUSALS,
   RAISE_TOOL,
   RaiseInputSchema,
+  ReviewAgentOutputSchema,
   STEP_OUTPUT_SCHEMAS,
   type V08StepKind,
 } from '@asf/api';
@@ -64,7 +65,9 @@ export type SkillShape =
   | { readonly tool: typeof RAISE_TOOL }
   // v1.x SHD (wave 3): a skill that writes no step output or tool input: its output is a local
   // tool's input (`factory shadow bundle` checks the draft), so the lint checks its text only.
-  | { readonly local: 'shadow' };
+  | { readonly local: 'shadow' }
+  // Autonomy AU-4: the review agent's verdict (api `ReviewAgentOutputSchema`), not a step kind's output.
+  | { readonly schema: 'review-agent' };
 export const SKILL_OUTPUT: Readonly<Record<SkillName, SkillShape>> = {
   triage: { kind: 'triage' },
   verify: { kind: 'verify' },
@@ -77,6 +80,8 @@ export const SKILL_OUTPUT: Readonly<Record<SkillName, SkillShape>> = {
   shadow: { local: 'shadow' },
   // v1.x CUR (wave 2): the curator's one-file candidate (api `CandidateSchema`).
   'context-review': { kind: 'context-review' },
+  // Autonomy AU-4.
+  review: { schema: 'review-agent' },
 };
 
 export type StdinKind = (typeof STDIN_KINDS)[number];
@@ -333,8 +338,13 @@ function fieldNames(schema: z.ZodType): string[] {
 function checkSkillAgainstOutput(r: Reader, file: string, body: string, firstLine: number, output: SkillShape): void {
   if ('local' in output) return;
   const isTool = 'tool' in output;
-  const schema = isTool ? RaiseInputSchema : variant(STEP_OUTPUT_SCHEMAS[output.kind], output.status);
-  const kind = isTool ? `${output.tool} tool's input` : `${output.kind} output`;
+  const schema =
+    'schema' in output
+      ? ReviewAgentOutputSchema
+      : isTool
+        ? RaiseInputSchema
+        : variant(STEP_OUTPUT_SCHEMAS[output.kind], output.status);
+  const kind = 'schema' in output ? 'review verdict' : isTool ? `${output.tool} tool's input` : `${output.kind} output`;
   for (const field of new Set(fieldNames(schema))) {
     if (!body.includes(`\`${field}\``)) {
       r.add(file, 0, 'schema-fields', `does not name the field \`${field}\` of the ${kind} shape`);

@@ -251,6 +251,11 @@ export interface Caller {
    * door kind (`DOOR_KINDS` stays three, ADR-0003).
    */
   via?: AcceptVia;
+  /**
+   * AU-1 (plan-autonomy §4.2): the CLI sent `AGENT_SHELL_HEADER` (it runs in an agent session). Read on
+   * `request` only, where the item's origin becomes `owner-agent`. Self-reported: an honesty signal.
+   */
+  agentShell?: boolean;
 }
 
 /**
@@ -370,6 +375,13 @@ export interface RunStepRequest {
    * (`OnboardInput.scriptsDir`). `pathRel` must not collide with the harness's own files.
    */
   kitFiles?: readonly { pathRel: string; content: string; mode: number }[];
+  /**
+   * Autonomy AU-4: the review agent's step. Only with `kind: 'verify'` and a run: the step keeps
+   * verify's read-only tools, turns, input and stdin sentence, and takes the locked pack's review
+   * kit (`CorePack.autonomy.review`) and the review verdict's output schema instead. A locked pack
+   * without the review kit refuses it (`preflight: no-kit-text`).
+   */
+  reviewAgent?: true;
   /**
    * v0.3 §3.1 step 5, §3.4 step 3: the step's write scope (`STEP_WRITE_SCOPE[kind]`, possibly
    * narrowed, e.g. to the run's `specDir(key)`), passed on to publish: any changed path outside it
@@ -542,6 +554,13 @@ export interface PublishExtras {
    * state before the push and before the pull request: an aborted publish throws `run-ended`.
    */
   signal?: AbortSignal;
+  /**
+   * AU-12: a conflict fix. The step's checkout was `commit`, the merge of `base` into the run's
+   * head (`publish/merge.ts`). The publisher makes that merge again itself (a different commit is
+   * refused), refuses conflict markers left in `conflicted` (`conflict-unresolved`), and pushes a
+   * commit whose parents are the run's head and `base`.
+   */
+  merge?: { commit: string; base: string; conflicted: readonly string[] };
 }
 
 /**
