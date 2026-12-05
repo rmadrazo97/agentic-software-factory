@@ -118,5 +118,14 @@
   reads first, so they did not get the "Lead with the answer" line. AU-2's tracker status comments already
   lead with a plain line and fold the detail; nothing changed there.
 
-## Gate
-See the commit message for counts.
+## Gate (on the tree merged with claude/upbeat-clarke-9lexc9 at 5d1d665)
+- `pnpm run check`: pass (tsc, Biome, lint-sh, depcruise, licence gate).
+- Full vitest suite under dev-pg: 608 files passed, 1 failed, 6 skipped; 10846 tests passed, 1 failed,
+  41 skipped. The one failure is X-1 "each served action’s input and output schema" (API output hashes
+  moved by the merged AU-1/AU-12/AU-17 changes; this branch has no diff to the API, MCP or the service's
+  API against 5d1d665). Left for the orchestrator: the brief allows only pack text to move in X-1.
+- Seat e2e (`ASF_E2E_ROUTE=seat`): 72 of 76 files passed; 3 failed with EADDRINUSE on 127.0.0.1:20500
+  (another worktree's e2e holds the fixed ports) and passed on rerun (7 tests); the 4th is the same X-1
+  schema snapshot.
+- Earlier runs on a loaded machine (load average 30) showed 5 s timeouts and port clashes in many
+  packages; every one passed when rerun serially with longer timeouts. No test was skipped or loosened.
