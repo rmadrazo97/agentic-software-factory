@@ -32,7 +32,12 @@ const MIGRATION = '20261205000000000_sandbox';
 /** v0.1's two, v0.2's one, v0.3's one, v0.4's one and v0.5's one. */
 const V05_MIGRATIONS = 6;
 /** v0.7 key-route migrations (V7-0, fixes), v0.8 launch (V8-0) and v0.8 agentic defence (x3; v1.x: trg_schedule, ask, cht, map). */
-const LATER_MIGRATIONS = 13 + 2; // AU-2: tracker_updates, follow_ups
+// Autonomy (plan-autonomy, `20261209…`): counted from the folder, so parallel AU merges don't collide.
+const LATER_MIGRATIONS =
+  13 +
+  readdirSync(fileURLToPath(new URL('../migrations', import.meta.url))).filter(
+    (f) => f.endsWith('.sql') && f >= '20261209',
+  ).length;
 /** The reasons v0.7 added after this migration (its own CHECK names them, V7-0). */
 const LATER_REASONS: readonly string[] = ['budget', 'route-changed'];
 const SHA = 'a'.repeat(40);
