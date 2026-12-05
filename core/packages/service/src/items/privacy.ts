@@ -80,5 +80,15 @@ export function privateTracker(t: Tracker, d: TrackerPrivacyDeps): Tracker {
     },
     authorOf: t.authorOf.bind(t),
     url: t.url.bind(t),
+    // AU-2: a status comment is a write (guarded); reading comments publishes nothing (passed).
+    ...(t.comment
+      ? {
+          async comment(key: string, body: string) {
+            await guard();
+            return t.comment?.(key, body);
+          },
+        }
+      : {}),
+    ...(t.comments ? { comments: t.comments.bind(t) } : {}),
   };
 }

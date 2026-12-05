@@ -69,7 +69,7 @@ import { checkCredentialRegistry } from './credentials/index.js';
 import { createDoorAuthLog } from './door-auth-log.js';
 import { createHealth, createHealthz, type HealthProbe } from './health.js';
 import { createHttpApi, type DoorAuthorization, type HttpApi } from './http.js';
-import { privateTracker } from './items/index.js';
+import { privateTracker, routedTracker } from './items/index.js';
 import type { People } from './launch-context.js';
 import {
   isLocalMode,
@@ -484,7 +484,7 @@ export async function startService(
       warn: (event) => log.warn(event),
     });
     const trackerRepo = config.deploy?.tracker?.repo;
-    const tracker =
+    const controlTracker =
       adapters.tracker && trackerRepo
         ? privateTracker(adapters.tracker, {
             forge: adapters.forge,
@@ -496,6 +496,20 @@ export async function startService(
             warn: (event) => log.warn(event),
           })
         : adapters.tracker;
+    // AU-2 (plan-autonomy §3): app trackers route by key prefix and app; with none configured and
+    // `tracker.updates` absent, every call reaches the control tracker unchanged (X-1).
+    const appTracker = adapters.appTracker;
+    const tracker =
+      controlTracker && appTracker && trackerRepo
+        ? routedTracker({
+            base: controlTracker,
+            baseRepo: trackerRepo,
+            config: () => factory.current(),
+            make: appTracker,
+            updatesOn: config.deploy?.tracker?.updates !== undefined,
+            warn: (event, data) => log.warn(event, data),
+          })
+        : controlTracker;
     let parts: ServiceParts | null = null;
     const wired = <T>(pick: (p: ServiceParts) => T): T => {
       if (!parts) throw new Error('service parts are not wired yet');

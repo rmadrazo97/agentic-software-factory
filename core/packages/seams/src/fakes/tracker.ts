@@ -6,6 +6,7 @@ import {
   type AuthorOf,
   type CreateItem,
   EVENT_KINDS,
+  type ItemComment,
   type ItemFacts,
   type ItemStatus,
   KEY_PREFIX_RE,
@@ -38,6 +39,8 @@ interface FItem {
   labelled: boolean;
   /** App names of the item's `app:<name>` labels (proposed decision 84). */
   appLabels: string[];
+  /** AU-2: comments on the item's issue, oldest first (people's, and the factory's own). */
+  comments: { id: number; author: FakeAuthor | { kind: 'factory' }; createdAt: Date; body: string }[];
 }
 
 const EVENT_FIELDS = new Set([
@@ -64,11 +67,60 @@ export class FakeTracker implements Tracker {
   // AU-1: the accept signals on each item (`acceptSignals`), scripted by `signal`.
   private readonly signals = new Map<number, TrackerAcceptSignal[]>();
   private signalsFail = false;
+  /** AU-2: first tracker ID minus one (two fakes in one test must not share IDs). */
+  private readonly idBase: number;
+  /** AU-2: the labels `create` set on each created item, by key (`app:<name>` included). */
+  readonly createdLabels = new Map<string, string[]>();
+  /** AU-2: the next `comment`/`comments` calls fail (`unavailable`). */
+  commentsFail = false;
+  private nextCommentId: number;
 
-  constructor(o: { keyPrefix?: string; webBaseUrl?: string } = {}) {
+  constructor(o: { keyPrefix?: string; webBaseUrl?: string; idBase?: number } = {}) {
     this.keyPrefix = o.keyPrefix ?? 'GH';
     if (!KEY_PREFIX_RE.test(this.keyPrefix)) throw new TypeError('keyPrefix');
     this.webBaseUrl = o.webBaseUrl ?? 'https://github.com';
+    this.idBase = o.idBase ?? 100_000;
+    this.nextCommentId = this.idBase * 10 + 1;
+  }
+
+  // ---- AU-2: comments ----
+
+  /** A comment on the item's issue by `author` (a person, a bot, an App), at the fake's clock. */
+  addComment(key: string, author: FakeAuthor, body: string): number {
+    const i = this.get(key);
+    const id = this.nextCommentId++;
+    i.comments.push({ id, author, createdAt: this.now(), body });
+    i.updatedAt = this.nowMs;
+    return id;
+  }
+
+  /** Every comment body on the item, the factory's included, oldest first (tests). */
+  commentsOn(key: string): string[] {
+    return this.get(key).comments.map((c) => c.body);
+  }
+
+  async comment(key: string, body: string): Promise<void> {
+    if (this.commentsFail) throw new TrackerError('unavailable', 'tracker: comment');
+    if (typeof body !== 'string' || body.trim() === '' || body.length > 65536) throw this.bad('comment');
+    const i = this.items.get(this.num(key));
+    if (!i) throw new TrackerError('not-found', 'tracker: no such item');
+    i.comments.push({ id: this.nextCommentId++, author: { kind: 'factory' }, createdAt: this.now(), body });
+    this.written.push({ op: 'comment', key, text: body });
+  }
+
+  async comments(key: string, since: Date): Promise<ItemComment[]> {
+    if (this.commentsFail) throw new TrackerError('unavailable', 'tracker: comments');
+    const i = this.items.get(this.num(key));
+    if (!i) throw new TrackerError('not-found', 'tracker: no such item');
+    return i.comments
+      .filter((c) => c.createdAt.getTime() >= since.getTime())
+      .map((c) => ({
+        id: c.id,
+        author: this.authorJudged(c.author),
+        createdAt: new Date(c.createdAt),
+        body: c.body,
+        truncated: false,
+      }));
   }
 
   // ---- scripting ----
@@ -181,6 +233,13 @@ export class FakeTracker implements Tracker {
       throw this.bad('kind');
     }
     const key = this.add({ kind: 'factory' }, title, body, true);
+    // AU-2: `appLabel` adds the `app:<name>` label (the poll reads it back as `appLabels`).
+    const labels = ['factory'];
+    if (i.kind === 'request' && i.appLabel === true) {
+      this.get(key).appLabels = [i.app];
+      labels.push(`app:${i.app}`);
+    }
+    this.createdLabels.set(key, labels);
     this.written.push({ op: 'create', key, text: `${title}\n${body}` });
     return this.factsOf(key, this.get(key));
   }
@@ -243,7 +302,10 @@ export class FakeTracker implements Tracker {
     if (this.authorFails) return { forgeId: null, reason: 'unavailable' };
     const i = this.items.get(n);
     if (!i) return { forgeId: null, reason: 'not-found' };
-    const a = i.author;
+    return this.authorJudged(i.author);
+  }
+
+  private authorJudged(a: FItem['author']): AuthorOf {
     if (a.kind === 'person') return { forgeId: a.forgeId, reason: 'user' };
     if (a.kind === 'app-on-behalf' || a.kind === 'factory') return { forgeId: null, reason: 'app' };
     if (a.kind === 'bot') return { forgeId: null, reason: 'bot' };
@@ -281,7 +343,7 @@ export class FakeTracker implements Tracker {
     const n = this.next++;
     this.items.set(n, {
       n,
-      trackerId: String(100_000 + n),
+      trackerId: String(this.idBase + n),
       title,
       body,
       author,
@@ -292,6 +354,7 @@ export class FakeTracker implements Tracker {
       updatedAt: this.nowMs,
       labelled,
       appLabels: [],
+      comments: [],
     });
     return `${this.keyPrefix}-${n}`;
   }

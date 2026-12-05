@@ -157,6 +157,9 @@ describe('launch migration file', () => {
       '20261208000000007_map.sql',
       // AU-1 (plan-autonomy): the request origin, NULL on every earlier item.
       '20261209000000000_accept.sql',
+      // AU-2 (plan-autonomy §3), every table empty while its switch is off.
+      '20261209000000002_tracker_updates.sql',
+      '20261209000000003_follow_ups.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {

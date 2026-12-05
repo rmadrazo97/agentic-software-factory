@@ -98,7 +98,7 @@ describe('v1.x wave 2 migration files', () => {
     const files = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort((a, b) => a.localeCompare(b));
-    // AU-1: the autonomy migrations (20261209…) follow v1.x; among v1.x's, MAP is still last.
+    // Autonomy (plan-autonomy, `20261209…`) files follow v1.x's; MAP stays the last of v1.x.
     expect(files.filter((f) => f < '20261209').slice(-4)).toEqual([...WAVE1, ...WAVE2]);
   });
 });

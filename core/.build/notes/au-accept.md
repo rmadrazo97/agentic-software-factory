@@ -85,6 +85,14 @@ How the switches are policed:
   - Propose members, non-members, unreadable levels, bots and the App are ignored. They are counted in `intake.tracker-accept.ignored`.
 - **Status line.** The tracker accept line now says "accepted on the tracker by a forge-verified person allowed to accept"; `acceptorId` in the event says who.
 
+## AU-2 integration (merged 44b2683 into this branch)
+
+- **Follow-up origin.** `createFollowUp` (`items/follow-up.ts`) records `requestOrigin: 'follow-up'` on the item it makes from the owner's comment, in an AU-1-fenced line. A rule naming `follow-up` accepts it, and an owner-only rule does not. This is tested on the store.
+- **Run start.** The rule accept calls `intake/accept.ts` `resolveStart`, which goes through `ctx.handover`. `wiring.ts` wraps that in `withFollowUpStarts`, so a rule-accepted follow-up starts from the parent's PR head without a direct `followUpStart` call.
+- **`/accept` comments.** AU-2 never makes these into follow-ups, because they start with `/`. AU-1 reads them through `Tracker.acceptSignals`.
+- **Status comment.** AU-2's "accepted" status comment reads `brief.accepted` `via`/`rule`, and `acceptorId` for the tracker accept.
+- **Merge conflicts.** Resolved additively: the seams and tracker adapter now carry both `acceptSignals` and `comment`/`comments`. Each migration-count test now names all three autonomy migrations (`+ 3`).
+
 ## Tests
 
 One test per §4.3 exclusion, at two levels:

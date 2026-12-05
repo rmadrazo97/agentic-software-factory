@@ -5,10 +5,14 @@
 // Writes are exactly three, all from fixed fields: create an issue (a member's request, or an
 // event rendered from `EventFields`), add the "Merged" label, and one comment linking the merged
 // pull request. There is no code path that closes, reopens, edits or deletes an issue (inv-73).
+// AU-2 (proposed decision 87) adds one more write, a status comment built by the service from fixed
+// text, links and the brief's title (`comment`), and one read, the issue's comments (`comments`),
+// whose bodies only the follow-up path takes, as request text, after an owner check.
 
 import type {
   AuthorOf,
   CreateItem,
+  ItemComment,
   ItemFacts,
   RawText,
   SetMergedResult,
@@ -19,8 +23,10 @@ import { TrackerError } from '@asf/seams';
 import { TrackerAuth } from './auth.js';
 import { call, malformed, toTrackerError } from './errors.js';
 import {
+  appLabelFor,
   canonicalPrUrl,
   checkApp,
+  checkCommentText,
   checkRequestText,
   factsOf,
   formatKey,
@@ -32,6 +38,7 @@ import {
   MERGED_LABEL,
   mergedComment,
   parseAcceptSignals,
+  parseComments,
   parseEvents,
   parseIssue,
   renderEvent,
@@ -101,6 +108,8 @@ export class GitHubTracker implements Tracker {
       checkApp(i.app);
       ({ title, body } = checkRequestText(i.title, i.body));
       labels = [this.o.label];
+      // AU-2 (proposed decision 87): the app label, when the service asks for it.
+      if (i.appLabel === true) labels.push(appLabelFor(i.app));
     } else if (i?.kind === 'event') {
       ({ title, body, labels } = renderEvent(i.app, i.event, this.o.label));
     } else {
@@ -188,6 +197,35 @@ export class GitHubTracker implements Tracker {
     return parseAcceptSignals(comments, events);
   }
   // ---- end AU-1 ----
+
+  // ---- AU-2 (proposed decision 87): status comments and the owner's comments ----
+
+  /** One status comment on the item's issue (the service's fixed text). Nothing else is written. */
+  async comment(key: string, body: string): Promise<void> {
+    const text = checkCommentText(body);
+    const n = issueNumberOf(key, this.o);
+    const issue = await this.issue(n);
+    if (!issue) throw new TrackerError('not-found', 'tracker: no such item');
+    const kit = this.writeKit();
+    await call('POST comment', () => kit.rest.issues.createComment({ ...this.repoArgs, issue_number: n, body: text }));
+  }
+
+  /** Comments on the item's issue created at or after `since`, oldest first, bodies capped. */
+  async comments(key: string, since: Date): Promise<ItemComment[]> {
+    const n = issueNumberOf(key, this.o);
+    if (!(since instanceof Date) || Number.isNaN(since.getTime()))
+      throw new TrackerError('bad-input', 'tracker: since');
+    const kit = this.auth.kit('read');
+    const data = await call('GET issue comments', () =>
+      kit.paginate(kit.rest.issues.listComments, {
+        ...this.repoArgs,
+        issue_number: n,
+        since: since.toISOString(),
+        per_page: 100,
+      }),
+    );
+    return parseComments(data, since, this.o.rawTextLimits.body);
+  }
 
   async authorOf(key: string): Promise<AuthorOf> {
     let n: number;

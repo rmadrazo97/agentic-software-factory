@@ -20,6 +20,7 @@ import {
 import { FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { People } from '../context.js';
+import { createFollowUp } from '../items/follow-up.js';
 import { pollOrigin, pollTrackerItems } from '../items/poll.js';
 import { renderReviewComment } from '../review/render.js';
 import {
@@ -663,6 +664,65 @@ describe.skipIf(!hasDatabase)('AU-1 a small team on the store (rules by level, a
       at: later(),
     });
     await tick();
+    expect(await runs(item.id)).toEqual([]);
+  });
+});
+
+// ---- AU-2 integration: a follow-up from the owner's comment (requesters: [follow-up]) ----
+
+describe.skipIf(!hasDatabase)('AU-1 with AU-2 follow-ups on the store', () => {
+  let w: World;
+  beforeAll(async () => {
+    w = await world('aufup');
+  });
+  afterAll(async () => {
+    await w?.db.drop();
+    await w?.forge.cleanup();
+  });
+
+  let sourceId = 100;
+  /** The owner's comment on a parent's issue made into a follow-up item, then triaged. */
+  async function followUp(body: DraftBrief = BRIEF) {
+    const parent = await drafted(w);
+    const made = await createFollowUp(w.t.ctx, {
+      parentWorkItemId: parent.item.id,
+      source: 'issue',
+      sourceId: sourceId++,
+      text: 'Also export the totals row.',
+    });
+    if (!made.made) throw new Error(`no follow-up: ${made.why}`);
+    w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: body } });
+    expect(await triageNext(w.t.ctx)).toBe(made.key);
+    const item = await w.db.store.getWorkItemByKey(made.key);
+    if (!item) throw new Error('no item');
+    return { key: made.key, item, parent };
+  }
+  const runs = async (id: string) => w.db.store.listRuns({ workItemId: id });
+
+  it('a follow-up item records origin follow-up', async () => {
+    w.t.state.config = w.base;
+    const { item } = await followUp();
+    expect(item.requestOrigin).toBe('follow-up');
+    expect(requestOriginOf(item)).toBe('follow-up');
+  });
+
+  it('a rule naming follow-up accepts it; an owner-only rule does not', async () => {
+    w.t.state.config = withPolicy(w.base, { autoAccept: [RULE] });
+    const owner = await followUp();
+    await standingAccepts(w.t.ctx);
+    expect(await runs(owner.item.id)).toEqual([]);
+
+    w.t.state.config = withPolicy(w.base, { autoAccept: [{ ...RULE, requesters: ['follow-up'] }] });
+    const out = await standingAccepts(w.t.ctx);
+    expect(out.byRule).toContain(owner.key);
+    expect(await runs(owner.item.id)).toHaveLength(1);
+    expect((await acceptedRow(w, owner.item.id))?.data).toMatchObject({ via: 'rule', rule: { index: 0 } });
+  });
+
+  it('exclusion: a follow-up whose draft has open questions waits for the owner', async () => {
+    w.t.state.config = withPolicy(w.base, { autoAccept: [{ ...RULE, requesters: ['follow-up'] }] });
+    const { item } = await followUp({ ...BRIEF, questions: ['Which totals?'] });
+    await standingAccepts(w.t.ctx);
     expect(await runs(item.id)).toEqual([]);
   });
 });

@@ -92,6 +92,7 @@ export {
   type InjectionMode,
   ISOLATION_ORDER,
   ITEM_STATUSES,
+  type ItemComment, // AU-2
   type ItemFacts,
   type ItemStatus,
   isDumpName,

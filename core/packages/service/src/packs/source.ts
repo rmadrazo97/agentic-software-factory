@@ -181,7 +181,7 @@ export class LockedPackSource implements PackSource {
     } catch {
       throw new PackRefused('fetch');
     }
-    const tree = await readPackTree(gitDir, l.commit, this.limits);
+    const tree = await readPackTree(gitDir, l.commit, this.limits, l.path); // AU-11: `path` pins a subtree
     let hash: string;
     try {
       hash = this.o.treeHash(tree.entries);

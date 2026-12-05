@@ -1,6 +1,8 @@
 // @asf/spec (C6): the `.factory/` loader and its five validation layers (plan §9), and (v0.3) the
 // lock, `packs.allow`, the pack tree hash and loader, the policy combine table and the onboarding
 // templates (plan-v0.3 §3.4, §3.5); (v0.4 §3.3) `explain`, its full-spec report and its diff.
+// AU-8 (issues 14, 29): skills in tiers.
+export { APP_SKILL_RULES, appSkillRowsOf, localSkillPaths, readLocalSkill } from './app-skills.js';
 export { BUILT_IN_POLICY, combine, DEFAULT_APP_TRIGGERS } from './combine/table.js';
 export { BUILT_IN_CORE_PACK, CORE_PACK_ALIAS } from './core-pack.js';
 export type { SpecEffectiveConfig } from './effective.js';

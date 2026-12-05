@@ -40,6 +40,11 @@ export interface PackResolution {
   allow: string[];
 }
 
+/** AU-11: two `path`s name the same folder (both absent: the repo root). */
+function samePackPath(a: string | undefined, b: string | undefined): boolean {
+  return (a ?? null) === (b ?? null);
+}
+
 const FIX_LOCK = 'Run `factory install --update` and merge the lock change.';
 const FIX_ALLOW = 'Point packs.core.git at an allowed source, or allow it with a packs.allow line in a local policy.';
 
@@ -139,6 +144,20 @@ export function resolvePacks(tree: Tree, packPolicies: readonly PolicySpec[] = [
       );
     }
   }
+  // AU-11: a pack pinned from a folder of its repo (`path`): the lock and factory.yaml name the same
+  // folder, or both name none (the repo root, as before).
+  if (!samePackPath(locked.path, declared.path)) {
+    out.problems.push(
+      problem(
+        'resolve',
+        'resolve.lock-mismatch',
+        lockFile.path,
+        lockFile.parsed.locate(['packs', CORE_PACK_ALIAS, ...(locked.path === undefined ? [] : ['path'])]),
+        `the lock's path ${quote(locked.path ?? '(the repo root)')} differs from factory.yaml's packs.core.path ${quote(declared.path ?? '(the repo root)')}`,
+        FIX_LOCK,
+      ),
+    );
+  }
   // A URL outside packs.allow (checked above) or a disagreeing lock leaves no pack.
   if (out.problems.length === 0) out.pack = locked;
   const sec = read.lock.packs[SECURITY_PACK_ALIAS];
@@ -149,6 +168,7 @@ export function resolvePacks(tree: Tree, packPolicies: readonly PolicySpec[] = [
     secDeclared &&
     sec.git === secDeclared.git &&
     sec.ref === secDeclared.ref &&
+    samePackPath(sec.path, secDeclared.path) && // AU-11
     packUrlAllowed(sec.git, out.allow)
   )
     out.security = sec;
@@ -197,6 +217,19 @@ export function resolvePacks(tree: Tree, packPolicies: readonly PolicySpec[] = [
           ),
         );
       }
+    }
+    // AU-11: the same folder, or none on both sides.
+    if (!samePackPath(np.path, npDeclared.path)) {
+      out.problems.push(
+        problem(
+          'resolve',
+          'resolve.lock-mismatch',
+          lockFile.path,
+          npLock(),
+          `the lock's path for pack ${quote(NEW_PRODUCT_ALIAS)} differs from factory.yaml's packs.${NEW_PRODUCT_ALIAS}.path`,
+          FIX_LOCK,
+        ),
+      );
     }
     if (!packUrlAllowed(npDeclared.git, out.allow)) {
       out.problems.push(

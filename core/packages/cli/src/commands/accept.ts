@@ -90,7 +90,7 @@ export async function acceptFlow(
     return EXIT.ok;
   } catch (e) {
     if (e instanceof ApiError && isUserTokenRefusal(e)) {
-      await dropUserToken(deps.homeDir);
+      await dropUserToken(deps.homeDir, deps.instance);
       deps.io.err('The cached GitHub token was dropped; the next accept signs in again.');
     }
     throw e;

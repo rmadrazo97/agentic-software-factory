@@ -2,6 +2,8 @@
 // files at the control repo's protected head, and what the service enforces. Only the
 // `enforced` leaves of the subset table appear here; a refused leaf never loads.
 import { z } from 'zod';
+// AU-8 (issue 14): an app's attached skills.
+import type { EffectiveAppSkill } from './app-skills.js';
 // AU-1: standing accept rules in the effective policy.
 import type { AutoAcceptRule } from './auto-accept.js';
 import type { DeployLaunchFields, DeployMode } from './deploy.js';
@@ -512,6 +514,10 @@ export interface EffectiveConfig {
       path?: string | null;
       /** v1.x MAP: `apps.<n>.environment`, relative to the app root. Absent or null: none. */
       environment?: string | null;
+      // AU-8 (issue 14): `apps.<n>.skills`, resolved (local bodies read at the commit). Absent: none (X-1).
+      skills?: EffectiveAppSkill[];
+      /** AU-2: `apps.<n>.tracker`, the app's own tracker (`issues`). Absent: the control tracker only. */
+      tracker?: 'issues';
     }
   >;
   policy: EffectivePolicy;

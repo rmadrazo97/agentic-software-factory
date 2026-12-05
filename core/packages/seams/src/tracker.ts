@@ -6,6 +6,7 @@
 import type {
   AuthorOf,
   CreateItem,
+  ItemComment,
   ItemFacts,
   RawText,
   SetMergedResult,
@@ -47,6 +48,17 @@ export interface Tracker {
    */
   acceptSignals?(key: string): Promise<TrackerAcceptSignal[]>;
   // ---- end AU-1 ----
+  // ---- AU-2 (proposed decision 87): optional, so every earlier tracker still types ----
+  /**
+   * Posts one status comment on the item's issue. The service builds `body` from fixed text, links
+   * and the brief's title only (plan-autonomy §4.6). Never closes, edits or deletes anything.
+   */
+  comment?(key: string, body: string): Promise<void>;
+  /**
+   * Comments on the item's issue created at or after `since`, oldest first, each with the forge's
+   * record of its author (`ItemComment`). Bodies are untrusted text, capped.
+   */
+  comments?(key: string, since: Date): Promise<ItemComment[]>;
 }
 
 /** A tracker refusal or failure. `message` is fixed text: never a token, a title or a body. */

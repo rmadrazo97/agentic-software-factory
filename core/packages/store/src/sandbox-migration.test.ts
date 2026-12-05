@@ -32,7 +32,7 @@ const MIGRATION = '20261205000000000_sandbox';
 /** v0.1's two, v0.2's one, v0.3's one, v0.4's one and v0.5's one. */
 const V05_MIGRATIONS = 6;
 /** v0.7 key-route migrations (V7-0, fixes), v0.8 launch (V8-0) and v0.8 agentic defence (x3; v1.x: trg_schedule, ask, cht, map). */
-const LATER_MIGRATIONS = 13 + 1; // AU-1: accept
+const LATER_MIGRATIONS = 13 + 3; // AU-1: accept; AU-2: tracker_updates, follow_ups
 /** The reasons v0.7 added after this migration (its own CHECK names them, V7-0). */
 const LATER_REASONS: readonly string[] = ['budget', 'route-changed'];
 const SHA = 'a'.repeat(40);

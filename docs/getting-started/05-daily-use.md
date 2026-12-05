@@ -93,7 +93,7 @@ Every change to `.factory/` is a pull request you merge. There is no command tha
 | When | Do |
 |---|---|
 | A new Claude Code version | `./scripts/poc-setup.sh --claude-version <x.y.z>`, then change `runners.default.harness.version` in `.factory/factory.yaml` by a pull request you merge. Runs refuse until the two match |
-| A new core pack version | Publish a new tag (guide 01, step 4), change `packs.core.ref`, `factory install --update`, `factory validate .`, merge |
+| A new core pack version | Pull the factory (`git pull` in your checkout, rebuild), change `packs.core.ref` to the new tag or commit (guide 01, step 4), `factory install --update`, `factory validate .`, merge |
 | More or fewer review slots | Change `lanes.attended.maxOpenPRs` in `.factory/factory.yaml` (at most `ceilings.maxOpenPRs`) by a pull request |
 | Rotate Slack tokens | New tokens in Slack, then `./scripts/poc-setup.sh --redo slack` |
 | Rotate the Langfuse key (yearly, and after `kill --all`) | New keys in Langfuse, `--redo telemetry`, `scripts/poc.sh restart`, delete the old key |

@@ -1,5 +1,7 @@
 export * from './accept.js';
 export * from './actions.js';
+// AU-8 (issues 14, 29): skills in tiers.
+export * from './app-skills.js';
 export * from './ask.js';
 // AU-1: standing accept rules and accept from the tracker.
 export * from './auto-accept.js';
