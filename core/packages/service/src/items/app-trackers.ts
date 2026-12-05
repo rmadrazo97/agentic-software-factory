@@ -203,5 +203,11 @@ export function routedTracker(d: RoutedTrackerDeps): Tracker & { forApp(app: str
       if (!t.comments) throw new TrackerError('unavailable', 'tracker: comments are not supported');
       return t.comments(key, since);
     },
+    // AU-1: `/accept` and the accept label are read from the item's own tracker.
+    async acceptSignals(key) {
+      const t = route(key);
+      if (!t.acceptSignals) throw new TrackerError('unavailable', 'tracker: accept signals are not supported');
+      return t.acceptSignals(key);
+    },
   };
 }
