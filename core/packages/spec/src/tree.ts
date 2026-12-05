@@ -26,6 +26,8 @@ export interface ManifestFile {
 export interface SkillFolder {
   readonly path: string;
   readonly name: string;
+  /** AU-8: the `SKILL.md` bytes, read by `app-skills.ts` when an app lists the skill. */
+  readonly bytes: Buffer;
 }
 
 export interface Tree {
@@ -121,7 +123,7 @@ export function readTree(input: ReadonlyMap<string, Buffer | null>): TreeRead {
       continue;
     }
     if (slot.kind === 'skill') {
-      skills.set(slot.name, { path, name: slot.name });
+      skills.set(slot.name, { path, name: slot.name, bytes });
       continue;
     }
     const decoded = decode(path, bytes);

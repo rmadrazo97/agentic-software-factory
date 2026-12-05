@@ -1,4 +1,4 @@
-import { mkdir, readdirSync, symlink, writeFile } from 'node:fs';
+import { mkdir, readdirSync, readFileSync, symlink, writeFile } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -147,6 +147,48 @@ describe('factory validate with @asf/spec on the spec examples', () => {
       else expect(t.stdout()).toMatch(/^\S+:\d+ \S+ /m);
     });
   }
+
+  // AU-8 (issue 29): onboarding's skill drafts no longer refuse `factory validate .`; it says
+  // whether each is loaded. A listed skill loads; a listed one with no file is refused, named.
+  it('a control repo with onboarding’s skill drafts is valid and says they are not loaded', async () => {
+    const fixture = fileURLToPath(new URL('../../spec/src/testing/fixtures/v0.1/.factory/', import.meta.url));
+    const dir = join(t.home, 'control');
+    await mkdirP(join(dir, '.factory/policies'), { recursive: true });
+    for (const f of ['factory.yaml', 'models.yaml', 'policies/local.yaml']) {
+      await write(join(dir, '.factory', f), readFileSync(join(fixture, f)));
+    }
+    for (const name of ['conventions', 'verify-my-app']) {
+      await mkdirP(join(dir, `.factory/skills/${name}`), { recursive: true });
+      await write(
+        join(dir, `.factory/skills/${name}/SKILL.md`),
+        `---\nname: ${name}\ndescription: Proposed by onboarding; certified when a person merges it.\n---\n# ${name}\n\nText.\n`,
+      );
+    }
+    const code = await t.run('validate', dir);
+    expect(code, t.stderr()).toBe(0);
+    expect(t.stdout()).toContain('.factory/skills/conventions/SKILL.md:1 skill-not-loaded local skill conventions');
+    expect(t.stdout()).toContain('.factory/skills/verify-my-app/SKILL.md:1 skill-not-loaded');
+    expect(t.stdout()).toContain(': valid (1 app: my-app;');
+
+    const factory = readFileSync(join(fixture, 'factory.yaml'), 'utf8');
+    await write(
+      join(dir, '.factory/factory.yaml'),
+      factory.replace('{ repo: . }', '{ repo: ., skills: [verify-my-app] }'),
+    );
+    // stdout accumulates across runs in one env; each check names its own line.
+    expect(await t.run('validate', dir)).toBe(0);
+    expect(t.stdout()).toContain(
+      '.factory/skills/verify-my-app/SKILL.md:1 skill-loaded local skill verify-my-app is loaded for app my-app',
+    );
+
+    await write(
+      join(dir, '.factory/factory.yaml'),
+      factory.replace('{ repo: . }', '{ repo: ., skills: [rust-errors] }'),
+    );
+    // stdout accumulates across runs in one env; each check names its own line.
+    expect(await t.run('validate', dir)).toBe(1);
+    expect(t.stdout()).toContain('app-skill.missing');
+  });
 
   it('an empty folder is refused: factory.yaml is missing', async () => {
     const dir = join(t.home, 'empty');
