@@ -164,6 +164,7 @@ describe('TRG', () => {
 
 describe('ASK', () => {
   it('ask is an optional action: in the static catalogue, never in the served one (inv-X-1)', () => {
+    // AU-7 adds `vmToolchains` (the list stays exact).
     expect(OPTIONAL_ACTION_NAMES).toEqual([
       'ask',
       'chatWhoami',
@@ -172,6 +173,7 @@ describe('ASK', () => {
       'externalStatus',
       // AU-17
       'learnSuggestions',
+      'vmToolchains',
     ]);
     expect(ACTION_NAMES).not.toContain('ask');
     expect(Object.values(ACTIONS).map((a) => a.path)).not.toContain('/v1/ask');

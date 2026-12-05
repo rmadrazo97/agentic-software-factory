@@ -143,6 +143,12 @@ unprivileged_cases() {
 
   check 'user mode: list' test "$(user_runner list)" = 'r1 s1'
   check 'user mode: list of another run is empty' test -z "$(user_runner list r2)"
+  # AU-7: the toolchain manifest read takes no argument and prints only validated lines.
+  user_runner toolchains extra >/dev/null 2>&1
+  check 'AU-7: toolchains takes no argument' test $? = 2
+  out=$(user_runner toolchains 2>&1)
+  check 'AU-7: toolchains exits 0 and prints only node/rust version lines' \
+    test "$?" = 0 -a -z "$(printf '%s\n' "$out" | grep -Ev '^((node|rust) [0-9]+\.[0-9]+\.[0-9]+)?$')"
   user_runner destroy r1 s1 && user_runner destroy r1 s1
   check 'user mode: destroy is idempotent' test $? = 0
   check 'user mode: destroy removes the folder' test ! -e "$TMP/user-runs/r1/s1"

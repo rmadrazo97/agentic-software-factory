@@ -46,6 +46,8 @@ export * from './steps.js';
 export * from './store.js';
 export * from './terminal-text.js';
 export * from './tokens.js';
+// AU-7: the VM's toolchains.
+export * from './toolchains.js';
 export * from './tracker.js';
 export * from './triggers.js';
 export * from './visuals.js';

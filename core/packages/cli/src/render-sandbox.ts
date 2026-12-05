@@ -5,8 +5,10 @@ import {
   type ActionOutput,
   type ConfigView,
   type Containment,
+  DEFAULT_INSTANCE,
   type DeliveredIsolation,
   type EGRESS_ORDER,
+  type LocalModeView,
   terminalLine as line,
   type RunReason,
 } from '@asf/api';
@@ -53,8 +55,29 @@ export const SANDBOX_REASON_NOTES: Partial<Record<RunReason, string>> = {
   'proxy-lost': "the run's egress proxy stopped and the requeue attempts ran out",
 };
 
+/**
+ * AU-9 (issue #7): local mode's sandbox line. Runs go to the Lima VM `asf` that setup made (the
+ * PoC VM adapter, decision 80), with open egress; the cloud `sandbox` block does not apply.
+ */
+export const LOCAL_MODE_SANDBOX_LINE = "sandbox        Lima VM 'asf' (poc-vm), open egress — local mode";
+
+/**
+ * AU-9 with AU-11 (#18): the line for an instance; `default`'s VM is `asf`, any other's is
+ * `asf-<name>` (as `poc.sh` names it).
+ */
+export function localModeSandboxLine(instance?: string): string {
+  if (instance === undefined || instance === DEFAULT_INSTANCE) return LOCAL_MODE_SANDBOX_LINE;
+  return LOCAL_MODE_SANDBOX_LINE.replace("'asf'", `'asf-${line(instance)}'`);
+}
+
 /** The `config` view's sandbox lines; [] from a service before v0.6 (absent). */
-export function renderSandboxConfig(s: ConfigView['sandbox']): string[] {
+export function renderSandboxConfig(
+  s: ConfigView['sandbox'],
+  localMode?: LocalModeView | null,
+  instance?: string,
+): string[] {
+  // AU-9 (issue #7): in local mode the cloud block's absence is not "no run starts".
+  if (localMode && !s) return [localModeSandboxLine(instance)];
   if (s === undefined) return [];
   if (s === null) return ['sandbox        none configured: no run starts (isolation-unavailable)'];
   const out = [

@@ -198,6 +198,32 @@ describe('factory brief', () => {
     expect(await t.run('brief', 'ASF-4')).toBe(1);
     expect(t.stderr()).toContain('refused (not-found): no accepted brief');
   });
+
+  // AU-9 (issue #7): guide 02 step 5 reads the onboarding estimate with `factory brief`.
+  it('AU-9: a draft brief is shown read-only, marked draft, with the accept command; nothing is accepted', async () => {
+    t.server.on('getStepInput', () => {
+      throw new ApiError('not-found', 'no accepted brief for that item', 'no-accepted-brief');
+    });
+    t.server.on('status', () => itemStatus({ key: 'ASF-4', state: 'triaged', brief: briefView() }));
+    expect(await t.run('brief', 'ASF-4')).toBe(0);
+    const out = t.stdout();
+    expect(out).toContain('DRAFT, not accepted: read only. Accept it in your own terminal: factory accept ASF-4');
+    expect(out).toContain('status: draft');
+    expect(out).toContain('Add a --json flag to the export command');
+    expect(t.server.callsOf('accept')).toHaveLength(0);
+    expect(t.prompts).toHaveLength(0);
+    expect(await t.run('brief', 'ASF-4', '--json')).toBe(0);
+    expect(t.stdout()).toContain('"kind": "draft"');
+  });
+
+  it('AU-9: an accepted or absent brief behind the not-found keeps the refusal', async () => {
+    t.server.on('getStepInput', () => {
+      throw new ApiError('not-found', 'no accepted brief');
+    });
+    t.server.on('status', () => itemStatus({ key: 'ASF-4', state: 'cancelled', brief: null }));
+    expect(await t.run('brief', 'ASF-4')).toBe(1);
+    expect(t.stderr()).toContain('refused (not-found): no accepted brief');
+  });
 });
 
 describe('needs-you, status and config (v0.3 fields)', () => {
@@ -395,7 +421,20 @@ describe('one catalogue (inv-28)', () => {
     // v0.7 3.1: `credential check` reads the key file on this host; no service action.
     // v1.x SHD (wave 3): `shadow`, the local prep of `core:shadow` (hidden; no service action).
     // AU-11 (#18): `instances` lists this machine's factories from their files (no service action).
-    const local = ['validate', 'install', 'explain', 'up', 'login', 'logout', 'credential', 'shadow', 'instances'];
+    // AU-7: `vm toolchain sync` runs the start-up script (poc.sh toolchain-sync); it reads the
+    // optional `vmToolchains` action.
+    const local = [
+      'validate',
+      'install',
+      'explain',
+      'up',
+      'login',
+      'logout',
+      'credential',
+      'shadow',
+      'instances',
+      'vm',
+    ];
     // v1.x ASK (wave 1): `ask`, an optional action (`OPTIONAL_ACTIONS`), hidden from the help: the
     // service serves it only while `DeployConfig.ask` is set.
     const optional = ['ask'];

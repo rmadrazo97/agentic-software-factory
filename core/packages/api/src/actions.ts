@@ -80,6 +80,8 @@ import {
   WAIT_KINDS,
 } from './states.js';
 import { BriefBodySchema, STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
+// AU-7: the optional `vmToolchains` action (the PoC VM's toolchains, wanted against found).
+import { VmToolchainsViewSchema } from './toolchains.js';
 import { AlertWeekCountsSchema } from './triggers.js';
 import { IsoWeekSchema } from './week.js';
 
@@ -1521,6 +1523,22 @@ export const OPTIONAL_ACTIONS = {
     output: LearnSuggestionsOutputSchema,
     doors: ['cli', 'slack'],
     path: '/v1/learn/suggestions',
+    mcpTool: null,
+    mutates: false,
+  }),
+  /**
+   * AU-7 (plan-autonomy §3; issue #5): the PoC VM's toolchains, the applied apps' declarations and
+   * the VM's manifest as last probed. `cli` door only, served only on the PoC VM adapter; read only
+   * (the install is `factory vm toolchain sync`, on the host). Its own action: `status` and
+   * `config` do not grow (inv-X-1).
+   */
+  vmToolchains: action({
+    name: 'vmToolchains',
+    summary: "The PoC VM's toolchains: what the apps declare and what the VM holds",
+    input: z.object({}).strict(),
+    output: VmToolchainsViewSchema,
+    doors: ['cli'],
+    path: '/v1/vm/toolchains',
     mcpTool: null,
     mutates: false,
   }),

@@ -230,6 +230,31 @@ const NO_ENVIRONMENT =
 // AU-12
 const APP_PARALLEL_RUNS =
   'the worker starts no run of the app while that many of its runs are running or waiting (the next waits in the queue)';
+// AU-7 (plan-autonomy §3): the app's VM toolchains.
+const TOOLCHAINS =
+  "the local VM's toolchains, installed by `factory vm toolchain sync` with every download checked against vm/toolchains.lock and shown in `factory status`; one VM holds one Node major and one Rust version, so apps must agree; absent: Node 24 LTS with corepack";
+/** AU-7: the toolchain block of another app that declares a different `key` (one VM holds one). */
+function toolchainConflict(v: SubsetValue, key: 'node' | 'rust'): Narrowing {
+  const self = v.keys[0];
+  for (const [name, app] of Object.entries(v.factory?.spec.apps ?? {})) {
+    const other = app.toolchains?.[key];
+    if (name !== self && other !== undefined && other !== v.value) {
+      return {
+        refuse: `apps ${self} and ${name} want ${key} ${String(v.value)} and ${String(other)}: one VM holds one`,
+        fix: `Declare the same ${key} in both apps, or drop it from one.`,
+        rule: 'toolchain-conflict',
+      };
+    }
+  }
+  return null;
+}
+const rustComponentsNarrow = (v: SubsetValue): Narrowing => {
+  const app = v.keys[0];
+  const rust = app === undefined ? undefined : v.factory?.spec.apps?.[app]?.toolchains?.rust;
+  return rust === undefined && (v.value as unknown[]).length > 0
+    ? { refuse: 'rustComponents needs rust in the same block', fix: 'Add rust: <x.y.z>, or drop rustComponents.' }
+    : null;
+};
 // AU-2 (proposed decision 87).
 const APP_TRACKER =
   "the app's own tracker: issues polls the app repo's issues on the deployment's tracker label (keys <APP>-<n>) and files the app's requests there; needs DeployConfig.tracker and the App's issues permission on the app repo";
@@ -739,6 +764,29 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   { path: 'factory:spec.apps.*.environment', class: 'refused', reason: NO_ENVIRONMENT },
   // AU-12: two runs of one app do not start at once (`service/src/run/checks.ts`). Absent: today.
   { path: 'factory:spec.apps.*.maxParallelRuns', class: 'enforced', reason: APP_PARALLEL_RUNS },
+  // AU-7 (plan-autonomy §3): the app's VM toolchains. Read by `factory vm toolchain sync` and the
+  // status probe; a run never changes them (factory.yaml is an always-human path). Absent: the VM's
+  // default, Node 24 LTS.
+  { path: 'factory:spec.apps.*.toolchains', class: 'enforced', reason: TOOLCHAINS },
+  {
+    path: 'factory:spec.apps.*.toolchains.node',
+    class: 'enforced',
+    reason: `${TOOLCHAINS}: the Node major`,
+    narrow: (v) => toolchainConflict(v, 'node'),
+  },
+  {
+    path: 'factory:spec.apps.*.toolchains.rust',
+    class: 'enforced',
+    reason: `${TOOLCHAINS}: the Rust release`,
+    narrow: (v) => toolchainConflict(v, 'rust'),
+  },
+  {
+    path: 'factory:spec.apps.*.toolchains.rustComponents',
+    class: 'enforced',
+    reason: `${TOOLCHAINS}: rustup components`,
+    narrow: rustComponentsNarrow,
+  },
+  { path: 'factory:spec.apps.*.toolchains.packages', class: 'enforced', reason: `${TOOLCHAINS}: apt packages` },
   // AU-8 (issue 14): skills attached to one app; resolved and checked by `app-skills.ts` (local
   // SKILL.md form and size, core pack only, at most APP_SKILLS_MAX). Absent: no skill text (X-1).
   {

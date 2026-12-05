@@ -68,6 +68,8 @@ describe.skipIf(!hasDatabase)('(af), (ag) onboarding a second repo', () => {
       'onboard-scripts/detect',
       'onboard-scripts/level',
       'onboard-scripts/secret-scan',
+      // AU-9 (plan-autonomy §1): the service-written app commit for `AGENTS.md`'s source line.
+      'onboard-scripts/source-commit',
     ]);
     expect(steps[0]?.input).toMatchObject({ kind: 'onboard', app: 'shop', repo: SHOP });
 

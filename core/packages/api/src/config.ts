@@ -26,6 +26,8 @@ import {
   TIERS,
 } from './states.js';
 import type { OnboardGapCode, OnboardLevelV08, OnboardReport } from './steps.js';
+// AU-7: `apps.<n>.toolchains` (internal only: no served schema carries it, inv-X-1).
+import type { AppToolchains } from './toolchains.js';
 
 export interface EffectiveRunner {
   harness: { type: 'claude-code'; version: string };
@@ -534,6 +536,8 @@ export interface EffectiveConfig {
       environment?: string | null;
       /** AU-12: `apps.<n>.maxParallelRuns`, runs of the app at once (running or waiting). Absent: no app limit. */
       maxParallelRuns?: number;
+      /** AU-7: `apps.<n>.toolchains` (factory.yaml) for `factory vm toolchain sync`. Absent: the VM default. */
+      toolchains?: AppToolchains;
       // AU-8 (issue 14): `apps.<n>.skills`, resolved (local bodies read at the commit). Absent: none (X-1).
       skills?: EffectiveAppSkill[];
       /** AU-2: `apps.<n>.tracker`, the app's own tracker (`issues`). Absent: the control tracker only. */

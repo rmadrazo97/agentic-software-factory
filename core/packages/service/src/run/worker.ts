@@ -33,6 +33,7 @@ import {
   type Run,
   type ScanInput,
   SECRET_FIXTURES_KIT_FILE,
+  SOURCE_COMMIT_KIT_FILE,
   type SpecEntry,
   type SpecInput,
   SpecOutputSchema,
@@ -766,6 +767,28 @@ export class Worker {
   }
 
   /**
+   * AU-9 (issue #12): logs which check failed an onboarding run, beside its `run.transition` to
+   * `failed`, as fixed fields only (`run.onboard_check_failed`: the check, and for `report-parse`
+   * the zod issue paths and codes, never a value), so the owner tells a model slip from a schema
+   * mismatch from a harness fault. In the service log, not the run log: a new run-log event name
+   * would grow `status`'s served schema (inv-X-1).
+   */
+  private onboardFailed(
+    run: Run,
+    stepId: string | null,
+    check: OnboardFailedCheck,
+    issues: { path: string; code: string }[] = [],
+  ): void {
+    this.ctx().log.warn('run.onboard_check_failed', {
+      runId: run.id,
+      stepId,
+      check,
+      issues: issues.length,
+      paths: issues.map((i) => `${i.path}:${i.code}`).join(' '),
+    });
+  }
+
+  /**
    * The `onboard` step (§3.4 steps 3 and 4): the pack's fixed scripts beside a checkout of the
    * new repo; the agent may write `AGENTS.md` files only. A secret finding opens nothing. The
    * service's control-repo pull request is opened first, then the app-repo one; neither is merged.
@@ -785,6 +808,7 @@ export class Worker {
     );
     if (!facts.ok) {
       ctx.log.warn('run.onboard_history_refused', { runId: run.id, why: facts.why });
+      this.onboardFailed(run, null, 'history');
       await failRun(ctx, run.id, 'checks');
       return;
     }
@@ -810,7 +834,8 @@ export class Worker {
       budgetMs: remainingBudgetMs(run, c.config),
       kitFiles: [
         ...c.pack.onboardScripts
-          .filter((f) => f.pathRel !== SECRET_FIXTURES_KIT_FILE)
+          // AU-9: the service-written `source-commit` is never a pack file either.
+          .filter((f) => f.pathRel !== SECRET_FIXTURES_KIT_FILE && f.pathRel !== SOURCE_COMMIT_KIT_FILE)
           .map((f) => ({
             pathRel: `${ONBOARD_KIT_DIR}/${f.pathRel}`,
             content: f.content,
@@ -825,6 +850,9 @@ export class Worker {
               },
             ]
           : []),
+        // AU-9 (plan-autonomy §1): the app's real commit for `AGENTS.md`'s source line (the sandbox's
+        // own git commit is not it). A file beside the scripts: the step input is unchanged (inv-X-1).
+        { pathRel: `${ONBOARD_KIT_DIR}/${SOURCE_COMMIT_KIT_FILE}`, content: `${run.appCommit}\n`, mode: 0o644 },
       ],
       writeScope: scope,
     });
@@ -835,15 +863,24 @@ export class Worker {
     }
     const fresh = res.result.ok ? OnboardReportSchema.safeParse(res.result.structured) : null;
     if (!fresh?.success) {
+      // AU-9 (issue #12): which check failed, as fixed fields (the zod paths and codes only).
+      this.onboardFailed(
+        run,
+        res.stepId,
+        fresh ? 'report-parse' : 'no-report',
+        fresh ? onboardIssues(fresh.error.issues) : [],
+      );
       await failRun(ctx, run.id, 'harness');
       return;
     }
     // §3.4 step 4: a secret finding opens no pull request.
     if (fresh.data.secretFindings > 0) {
+      this.onboardFailed(run, res.stepId, 'secret-findings');
       await failRun(ctx, run.id, 'checks');
       return;
     }
     if (!res.worktree) {
+      this.onboardFailed(run, res.stepId, 'no-worktree');
       await failRun(ctx, run.id, 'sandbox');
       return;
     }
@@ -852,6 +889,7 @@ export class Worker {
     // Lifecycle review L4: nothing changed and nothing pushed before: there is nothing to review,
     // so no control pull request either.
     if (checked.changed === 0 && run.headSha === null) {
+      this.onboardFailed(run, res.stepId, 'no-change');
       await failRun(ctx, run.id, 'harness');
       return;
     }
@@ -879,6 +917,7 @@ export class Worker {
     );
     if (control === 'ended') return;
     if (!control) {
+      this.onboardFailed(run, res.stepId, 'control-publish');
       await failRun(ctx, run.id, 'checks');
       return;
     }
@@ -1139,6 +1178,47 @@ export class Worker {
       }
     });
   }
+}
+
+/**
+ * AU-9 (issue #12): the checks that fail an onboarding run after its step: `history` the history
+ * secret scan, `no-report` the harness gave no result, `report-parse` the report did not match
+ * `OnboardReportSchema`, `secret-findings` the scan found secrets, `no-worktree` no files came
+ * back, `no-change` nothing changed, `control-publish` the control pull request was not opened.
+ */
+export const ONBOARD_FAILED_CHECKS = [
+  'history',
+  'no-report',
+  'report-parse',
+  'secret-findings',
+  'no-worktree',
+  'no-change',
+  'control-publish',
+] as const;
+export type OnboardFailedCheck = (typeof ONBOARD_FAILED_CHECKS)[number];
+const ONBOARD_FAILED_ISSUES_MAX = 20;
+
+/**
+ * AU-9 (issue #12): a failed report parse as fixed fields: each issue's path (schema keys and
+ * indexes joined by `.`, any other character as `?`) and its code. Never a value or a message.
+ */
+export function onboardIssues(issues: readonly { path: readonly PropertyKey[]; code: string }[]): {
+  path: string;
+  code: string;
+}[] {
+  return issues.slice(0, ONBOARD_FAILED_ISSUES_MAX).map((i) => ({
+    path: i.path
+      .map((k) =>
+        typeof k === 'number'
+          ? String(k)
+          : String(k)
+              .replace(/[^A-Za-z0-9_-]/g, '?')
+              .slice(0, 40),
+      )
+      .join('.')
+      .slice(0, 120),
+    code: /^[a-z_]{1,40}$/.test(i.code) ? i.code : 'custom',
+  }));
 }
 
 /** The commit a run's next step checks out: its pushed head, else `app_commit` (§3.1 step 4, §3.3). */

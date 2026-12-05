@@ -1,6 +1,14 @@
 // `factory status [key] [--watch]`: health and open items, or one item with its log events.
 // `--watch` pages forward with `sinceLogId` and stops when the item reaches an end state.
-import { type ActionOutput, type ApiClient, ApiError, acceptedViaLine, type ItemState, isKeyRoute } from '@asf/api';
+import {
+  type ActionOutput,
+  type ApiClient,
+  ApiError,
+  acceptedViaLine,
+  type ItemState,
+  isKeyRoute,
+  type VmToolchainsView,
+} from '@asf/api';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { renderEvent, renderFactoryStatus, renderItemHeader } from '../render.js';
@@ -87,6 +95,18 @@ export function acceptedLine(events: ItemStatus['events']): string | undefined {
   return undefined;
 }
 
+/**
+ * AU-7: the optional `vmToolchains` action's answer, or null when it is not served (not the PoC VM:
+ * `not-found`) or cannot be read. Never fails the command it serves.
+ */
+export async function vmToolchainsOf(client: ApiClient): Promise<VmToolchainsView | null> {
+  try {
+    return (await client.vmToolchains?.({})) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function statusCommand(
   deps: CliDeps,
   client: ApiClient,
@@ -100,7 +120,9 @@ export async function statusCommand(
     // AU-11 (#18): with more than one instance, the first line names this one and its ports.
     const first = o.json ? null : await instanceStatusLine(deps);
     if (first) deps.io.out(first);
-    deps.io.out(o.json ? JSON.stringify(s, null, 2) : renderFactoryStatus(s));
+    // AU-7: the toolchain line, from the optional `vmToolchains` action (served only on the PoC VM;
+    // the `--json` answer stays `status`'s own).
+    deps.io.out(o.json ? JSON.stringify(s, null, 2) : renderFactoryStatus(s, (await vmToolchainsOf(client))?.check));
     // Exit 0 even when a check is not ok: the checks are shown, and setup runs this as its last step.
     return EXIT.ok;
   }

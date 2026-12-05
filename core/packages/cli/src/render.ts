@@ -3,6 +3,7 @@
 // terminal control and invisible characters before it reaches the terminal.
 import {
   type ActionOutput,
+  type AppToolchains,
   type AutoMergeBlocker,
   acceptCommand,
   type BriefView,
@@ -10,6 +11,7 @@ import {
   type EvidenceState,
   type ExportHealth,
   type ItemOrigin,
+  type LocalModeView,
   localModeLine,
   MAX_ATTEMPTS,
   NEEDS_YOU_RAISED_MAX,
@@ -20,6 +22,7 @@ import {
   type SessionInput,
   type SessionLaneCount,
   type SessionRowState,
+  type ToolchainsCheck,
   terminalClean,
   terminalLine,
 } from '@asf/api';
@@ -150,7 +153,8 @@ function check(name: string, c: { status: string; rule?: string | undefined }, e
   return `${name.padEnd(12)} ${c.status}${c.rule ? ` (${c.rule})` : ''}${extra}`;
 }
 
-export function renderFactoryStatus(s: FactoryStatus): string {
+// AU-7: `toolchains`, the optional `vmToolchains` action's check (served only on the PoC VM).
+export function renderFactoryStatus(s: FactoryStatus, toolchains?: ToolchainsCheck | null): string {
   const h = s.health;
   const out: string[] = [];
   // Decision 80: local mode first (absent in cloud mode and from an older service).
@@ -160,6 +164,8 @@ export function renderFactoryStatus(s: FactoryStatus): string {
   out.push(
     check('harness pin', h.harnessPin, `  pinned ${h.harnessPin.pinned ?? '-'}, found ${h.harnessPin.found ?? '-'}`),
   );
+  // AU-7: only while some app declares toolchains on the PoC VM (absent: unchanged).
+  if (toolchains) out.push(renderToolchainsCheck(toolchains));
   out.push(
     check(
       'config',
@@ -408,7 +414,18 @@ export function renderNeedsYou(n: ActionOutput<'needsYou'>): string {
   return out.join('\n').trimEnd();
 }
 
-export function renderConfig(c: ConfigView, now: Date = new Date()): string {
+/**
+ * AU-7, AU-9 (issue #7): `local`, what the CLI read beside the config view (never a field of it,
+ * inv-X-1): `status`'s local-mode view and the optional `vmToolchains` action's declared apps.
+ */
+export interface ConfigExtras {
+  localMode?: LocalModeView | null;
+  /** AU-11: the instance the CLI talks to (its VM is named after it). */
+  instance?: string;
+  toolchainApps?: readonly { name: string; toolchains: AppToolchains }[];
+}
+
+export function renderConfig(c: ConfigView, now: Date = new Date(), local: ConfigExtras = {}): string {
   const out: string[] = [];
   out.push(`control repo   ${c.controlRepo.owner}/${c.controlRepo.name}`);
   out.push(`owner          ${line(c.owner.login)} (${c.owner.id})`);
@@ -435,7 +452,7 @@ export function renderConfig(c: ConfigView, now: Date = new Date()): string {
     );
   }
   // v0.6 §5: the sandbox block (absent from an older service).
-  out.push(...renderSandboxConfig(c.sandbox));
+  out.push(...renderSandboxConfig(c.sandbox, local.localMode, local.instance));
   // v0.7 §5: the route, the month, the provider limit and tier, the price rows (absent before v0.7).
   out.push(...renderBudgetConfig(c.budget, now));
   out.push('apps');
@@ -443,6 +460,30 @@ export function renderConfig(c: ConfigView, now: Date = new Date()): string {
   for (const a of c.apps) {
     const triggers = a.triggers ? `  triggers: ${a.triggers.map(line).join(', ') || 'none'}` : '';
     out.push(`  ${line(a.name).padEnd(16)} ${a.repo.owner}/${a.repo.name}  ${line(a.url)}${triggers}`);
+    // AU-7: the app's declared VM toolchains (absent: none declared, or not the PoC VM).
+    const t = local.toolchainApps?.find((x) => x.name === a.name)?.toolchains;
+    if (t) out.push(`  ${''.padEnd(16)} toolchains: ${renderToolchains(t)}`);
   }
   return out.join('\n');
+}
+
+/** AU-7: an app's declared toolchains on one line (values the schema already bounds). */
+export function renderToolchains(t: AppToolchains): string {
+  const parts: string[] = [];
+  if (t.node !== undefined) parts.push(`node ${t.node}`);
+  if (t.rust !== undefined) {
+    parts.push(`rust ${line(t.rust)}${t.rustComponents?.length ? ` (${t.rustComponents.join(', ')})` : ''}`);
+  }
+  if (t.packages?.length) parts.push(`packages ${t.packages.map(line).join(' ')}`);
+  return parts.join(', ') || 'none';
+}
+
+/** AU-7: `factory status`'s toolchain line, wanted against found in the VM. */
+export function renderToolchainsCheck(c: ToolchainsCheck): string {
+  const wanted = `node ${c.wanted.node}${c.wanted.rust ? `, rust ${line(c.wanted.rust)}` : ''}`;
+  const found = c.found
+    ? `node ${line(c.found.node ?? '-')}${c.wanted.rust || c.found.rust ? `, rust ${line(c.found.rust ?? '-')}` : ''}`
+    : '-';
+  const fix = c.status === 'fail' && c.rule === 'toolchain-missing' ? '  run: factory vm toolchain sync' : '';
+  return check('toolchains', c, `  wanted ${wanted}; found ${found}${fix}`);
 }
