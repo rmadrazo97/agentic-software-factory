@@ -1,6 +1,11 @@
 # AU-7 and AU-9 (agent D1, tag `vm`)
 
-Branch `worktree-agent-ad7e17703ed20077b`, on plan commit f264075. No migration was used, so `…06_vm` is still unclaimed.
+Branch `worktree-agent-ad7e17703ed20077b`. It started from plan commit f264075, and I merged `claude/upbeat-clarke-9lexc9` at 939305e (AU-2, AU-8, AU-11, AU-19). No migration was used, so `…06_vm` is still unclaimed.
+
+**Follow-ups from AU-11 (named instances):**
+- `factory vm toolchain sync` passes `--instance <name>` to poc.sh for a named instance.
+- The #7 local-mode sandbox line names that instance's VM (`asf`, or `asf-<name>`).
+- The #3 token check (`asf_token_ok`) still guards poc-setup.sh after AU-11's setup changes.
 
 **inv-X-1 holds.** No served schema changed, and the snapshot file is untouched.
 
@@ -95,4 +100,14 @@ What is built:
 
 ## Gate
 
-GATE_COUNTS
+All runs are after the merge with 939305e. The machine has 4 CPUs, and five other worktrees were running vitest at the same time (load average 15 to 26) on the same fixed e2e ports.
+
+- **`pnpm run check`:** passes. Build, Biome clean, lint-sh ok (26 files), depcruise found no violations (1535 modules), licence-gate ok.
+- **Full suite under dev-pg** (`--maxWorkers=2`): 10500 passed, 50 failed, 41 skipped, out of 10591.
+  - Every failure was a 5 s timeout, `EADDRINUSE` on a 2050x e2e port, or a seat-box race with another worktree's run. None is in a file this work changed.
+  - All 26 failing files pass when run one worker at a time (`--testTimeout=120000`). The two that still clashed on a port pass when run alone.
+- **Seat e2e** (`ASF_E2E_ROUTE=seat`, `--project @asf/e2e`): 194 passed, 12 failed, 2 skipped, out of 208 (76 files).
+  - The 12 failures were `EADDRINUSE` or a timeout.
+  - All 10 failing files pass serially. `cw-accept-page` passes alone.
+- **inv-X-1 (`x1-default-install.test.ts`):** passes, and the snapshot file is untouched.
+- **Targeted suites:** api, cli and spec give 1752 tests and 75 files, all passing. Service health, http, workflows and X-1 give 63, all passing.
