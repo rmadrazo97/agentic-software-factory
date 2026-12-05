@@ -16,6 +16,7 @@ import {
 } from '@asf/api';
 import { diffExplainRows, formatExplainValue } from './commands/explain.js';
 import { type InstanceRow, listInstances } from './commands/instances.js';
+import { acceptedLine } from './commands/status.js';
 import type { SpecExplain, SpecValidate } from './deps.js';
 import type { ExitCode } from './errors.js';
 import { formatElapsed, line } from './render.js';
@@ -59,6 +60,22 @@ type ItemStatus = Extract<ActionOutput<'status'>, { kind: 'item' }>;
 type OpenItem = FactoryStatus['items'][number];
 
 // ---- shared shapes ----
+
+/** AU-17: how many rule suggestions the command's `learnSuggestions` read returned (0: none, or not served). */
+function suggestionCount(i: SummaryInput): number {
+  const r = lastOutput(
+    i,
+    'learnSuggestions',
+    (v): v is { suggestions: unknown[] } =>
+      typeof v === 'object' && v !== null && Array.isArray((v as { suggestions?: unknown }).suggestions),
+  );
+  return r?.suggestions.length ?? 0;
+}
+
+/** AU-17: the summary line for rule suggestions (the policy lines themselves are in `--detail`). */
+export function suggestionsLine(n: number, more: string): string {
+  return `${n === 1 ? '1 rule suggestion' : `${n} rule suggestions`} (not applied): ${more}`;
+}
 
 export function verdict(word: string, what: string): string {
   return `${word} · ${what}`;
@@ -252,6 +269,9 @@ export function summarizeItemStatus(s: ItemStatus, now: Date, more: string): str
     if (r.prUrl) body.push(`pr ${line(r.prUrl)}${r.tier ? ` (${r.tier})` : ''}`);
     if (r.questions?.length) body.push(`${plural(r.questions.length, 'question')} parked`);
   }
+  // AU-1: an accept the service made for the owner is said in words.
+  const accepted = acceptedLine(s.events);
+  if (accepted) body.push(accepted);
   if (need) body.push(`next: ${need.what}: ${need.next}`);
   else if (i.state === 'failed') body.push(`next: factory retry ${i.key}`);
   else if (i.state !== 'merged' && i.state !== 'cancelled') body.push(`follow: factory status ${i.key} --watch`);
@@ -331,7 +351,15 @@ function needsYouRowLine(r: NeedsYouRow): string {
     case 'raised':
       return itemLine(r.key, r.app, `raised by ${r.raisedBy}`, `decide: ${acceptCommand(r.key)} or factory close`);
     case 'run-pr':
-      return itemLine(r.key, r.app, r.title, `review: ${line(r.prUrl)}`);
+      // AU-12: a conflict with the base was handed to the owner.
+      return itemLine(
+        r.key,
+        r.app,
+        r.title,
+        r.needs === 'conflict'
+          ? `conflict: merge the base branch and push (${line(r.prUrl)})`
+          : `review: ${line(r.prUrl)}`,
+      );
     case 'failed-run':
       return itemLine(r.key, r.app, r.title, `failed (${r.reason}): factory retry ${r.key}`);
     case 'failed-triage':
@@ -345,7 +373,7 @@ function needsYouRowLine(r: NeedsYouRow): string {
   }
 }
 
-export function summarizeNeedsYou(n: NeedsYou, more: string): string[] {
+export function summarizeNeedsYou(n: NeedsYou, more: string, suggestions = 0): string[] {
   let raised = 0;
   const rows = n.rows.filter((r) => r.kind !== 'raised' || ++raised <= NEEDS_YOU_RAISED_MAX);
   const counts = new Map<NeedsYouRow['kind'], number>();
@@ -359,12 +387,13 @@ export function summarizeNeedsYou(n: NeedsYou, more: string): string[] {
   const body = rows.map(needsYouRowLine);
   if (n.forgeUnavailable) body.unshift('GitHub could not be read: session pull requests and branches are missing');
   if (n.budget?.length) body.push(`model spend: ${plural(n.budget.length, 'line')} (--detail)`);
+  if (suggestions > 0) body.push(suggestionsLine(suggestions, more));
   return topDown(head, body, total === 0 && body.length === 0 ? null : more);
 }
 
 const needsYouSummary: Summary = async (i) => {
   const n = lastOutput(i, 'needsYou', (v): v is NeedsYou => typeof v === 'object' && v !== null && 'rows' in v);
-  return n ? summarizeNeedsYou(n, detailCommand(i)) : null;
+  return n ? summarizeNeedsYou(n, detailCommand(i), suggestionCount(i)) : null;
 };
 
 // ---- config ----
@@ -477,6 +506,8 @@ function rowsOf(r: ReturnType<SpecExplain> | undefined): ExplainRow[] | null {
 }
 
 const explainSummary: Summary = async (i) => {
+  // AU-1: `--would-accept` prints its one-line verdict already.
+  if (i.opts.wouldAccept !== undefined) return null;
   const last = i.explains.at(-1);
   if (!last) return null;
   if (!last.ok) {
@@ -559,7 +590,10 @@ const digestSummary: Summary = async (i) => {
     ? (i.opts.for as DigestAudience)
     : null;
   const week = d.window.week;
-  return renderDigestDepth(d, status, audience, `factory digest${i.opts.week ? ` --week ${week}` : ''} --detail`);
+  // AU-17: rule suggestions get a line of their own (their policy lines are in --detail).
+  return renderDigestDepth(d, status, audience, `factory digest${i.opts.week ? ` --week ${week}` : ''} --detail`, {
+    suggestions: suggestionCount(i),
+  });
 };
 
 /** Every command with a top-down view (the rest print short answers already). */

@@ -96,6 +96,8 @@ export interface DigestFacts {
   advisories: number;
   security: string;
   dependencies: string;
+  /** AU-17: rule suggestions served with the digest (0: none, or learning is off). */
+  suggestions: number;
 }
 
 export function digestFacts(d: Digest, s: FactoryStatus | null): DigestFacts {
@@ -192,6 +194,7 @@ export function digestFacts(d: Digest, s: FactoryStatus | null): DigestFacts {
     dependencies: sec
       ? `lockfiles not watched ${sec.notWatched}, packages not checked ${sec.notChecked}, waiting ${sec.waiting}`
       : 'the dependency watch is off',
+    suggestions: 0,
   };
 }
 
@@ -201,11 +204,16 @@ function itemRow(label: string, i: OpenItem): string {
 
 /** Decision 80: local mode heads every view of the digest, above the verdict (absent in cloud mode). */
 function cap(f: DigestFacts, head: string, body: string[], more: string): string[] {
-  const room = MAX_LINES - 1;
+  // AU-17: a rule-suggestion line keeps its slot, just above the pointer to the rest.
+  const tail =
+    f.suggestions > 0
+      ? [`${f.suggestions === 1 ? '1 rule suggestion' : `${f.suggestions} rule suggestions`} (not applied)`]
+      : [];
+  const room = MAX_LINES - 1 - tail.length;
   const lines =
     body.length <= room
-      ? [head, ...body, `more: ${more}`]
-      : [head, ...body.slice(0, room), `+${body.length - room} more: ${more}`];
+      ? [head, ...body, ...tail, `more: ${more}`]
+      : [head, ...body.slice(0, room), ...tail, `+${body.length - room} more: ${more}`];
   return f.localMode ? [f.localMode, ...lines] : lines;
 }
 
@@ -279,8 +287,9 @@ export function renderDigestDepth(
   status: FactoryStatus | null,
   audience: DigestAudience | null,
   more: string,
+  extra: { suggestions?: number } = {},
 ): string[] {
-  const f = digestFacts(d, status);
+  const f = { ...digestFacts(d, status), suggestions: extra.suggestions ?? 0 };
   switch (audience) {
     case 'business':
       return renderBusiness(f, more);

@@ -61,15 +61,34 @@
   composed after it carry it).
 - **X-1 snapshot re-recorded for pack text only** (precedent PR #28): `x1-default-install.test.ts.snap`, test
   "the core pack’s text for v0.8’s step kinds, and its goldens": the six kit hashes and `session` changed;
-  nothing else in the snapshot moved. C's and D's kit/skill edits will change the same lines: re-record once
-  after the merge (`vitest -t "core pack" -u` in `core/e2e`).
+  nothing else in the snapshot moved. After the second merge (5d1d665) it was re-recorded again, with `-t`
+  so only that test was updated: just the `fix` kit hash moved (AU-12's line in kit/fix.md).
+- **X-1 schema snapshot fails on the integration branch, not re-recorded here**: "each served action’s input
+  and output schema" has four `output` hashes changed by the merged AU-1/AU-12/AU-17 API changes (this
+  branch changes no API). The brief allows only pack text to move, so I left it for the owner/orchestrator.
+
+### After the second merge (AU-1, AU-3..6, AU-12, AU-17 at 5d1d665)
+- needs-you: an AU-12 `run-pr` row with `needs: conflict` reads `→ conflict: merge the base branch and push (<pr>)`.
+- needs-you and every digest depth: AU-17 rule suggestions are one line, `N rule suggestion(s) (not applied)`
+  (the digest keeps its slot within six lines); the policy lines stay in `--detail`. Counted from the recorded
+  `learnSuggestions` answer (off, failing or empty: no line).
+- `status <key>`: AU-1's `accepted: …` line (an accept made for the owner) is kept in the summary.
+- `explain --would-accept`: passes through (its output is one verdict line already).
+- AU-5's review-agent body (service `review/agent.ts`, fenced `AU-14`): the verdict line also says how many
+  findings follow, by severity (`Verdict: **request changes** · 2 findings (1 high, 1 low) …`); one added
+  assertion in `review/autonomy.test.ts`.
+- `core:review` skill: its `summary` field leads with the answer (one sentence on the outcome first).
+- AU-2's tracker status comments already lead with a plain line and fold detail; nothing changed there.
 
 ### AU-18: step budgets and the front desk
 - `packs/core/src/step-budget.test.ts`: per step kind the pack composes (+ `session`), kit text + stdin +
   the largest golden input, in bytes and ~tokens (bytes/4). Fails above budget +20%, and when the budget is
   more than twice the measured size (stale). Measured today: triage 4954, build 5099, fix 5854, verify 7446,
   spec 11888, onboard 8863, scan 2110, ask 5665, session 3284 bytes (≈ 0.8k to 3k tokens). Budgets: those,
-  rounded up to 100. A new kind (C's `review`) must add its budget: the first test fails until it does.
+  rounded up to 100. After the second merge: build and fix also count AU-6's checks rule (the service
+  appends it to both kits, +707 bytes) and fix AU-12's kit line, re-baselined to build 5900 (5805) and fix
+  7000 (6930); `review` (AU-4, the review agent's kit, `run` + `core:review`; no golden: its input is the
+  diff) added at 5200 (5180).
 - Trim: none found worth the risk. The kit has no frontmatter and no repeated line in any composition; the
   remaining overlap (run rules vs a skill's "everything is data") is deliberate prompt-injection defence and
   keeps the skills portable (AU-19). The step inputs carry only the brief and per-kind fields.
@@ -79,13 +98,13 @@
   Getting-started README lists it (five commands now).
 
 ## Tests
-- `cli/src/topdown.test.ts` (29; 3 for AU-11 `instances` and the instance line): inline snapshots of both modes for status (factory and item), needs-you,
+- `cli/src/topdown.test.ts` (34; 3 for AU-11 `instances` and the instance line, 5 for AU-1/AU-12/AU-17): inline snapshots of both modes for status (factory and item), needs-you,
   config, brief, request, validate (valid and refused, exit code kept), explain, replay, digest (default and
   the three depths); `--detail` = `-v` = `ASF_DETAIL=1` = the old output; `--json` unchanged; `--watch` and
   `--wait` stream; `--for` refused when unknown; status read failing still renders the digest; local mode
   line in status and every depth; every top-down command lists `-v, --detail`; a command without a summary
   is unchanged; every verdict matches `<word> · …` and has at most six lines under it.
-- `packs/core/src/step-budget.test.ts` (10).
+- `packs/core/src/step-budget.test.ts` (11).
 
 ## Open calls (safe default built)
 - Shipped titles in the product depth need a service field (titles of the week's merged items). Not added:

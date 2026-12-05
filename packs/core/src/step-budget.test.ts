@@ -17,23 +17,26 @@ import { describe, expect, it } from 'vitest';
 import { corePack, PACK_ROOT } from './index.js';
 import { GOLDEN_DIR } from './layout.js';
 
-type Measured = PackKitStepKind | 'session';
+type Measured = PackKitStepKind | 'session' | 'review';
 
 /**
  * Bytes each kind starts with, recorded 2026-12-05 and rounded up to 100 (about 800 to 3,000
  * tokens; spec is the largest: its kit carries both `core:interview` and `core:spec`). Raise one
- * only with the reason in the pull request.
+ * only with the reason in the pull request. Re-recorded after the autonomy merge: build and fix
+ * now count AU-6's checks rule (the service appends it to both kits; +707 bytes) and fix's AU-12
+ * kit line; review (AU-4) is the review agent's kit, whose input is the change's diff.
  */
 const STEP_INPUT_BUDGET_BYTES: Readonly<Record<Measured, number>> = {
   triage: 5_000,
-  build: 5_100,
-  fix: 5_900,
+  build: 5_900,
+  fix: 7_000,
   verify: 7_500,
   spec: 11_900,
   onboard: 8_900,
   scan: 2_200,
   ask: 5_700,
   session: 3_300,
+  review: 5_200,
 };
 
 /** The growth over budget that fails. */
@@ -69,13 +72,22 @@ function largestInput(kind: Measured): number {
 }
 
 function measure(kind: Measured): { kit: number; stdin: number; input: number; total: number } {
-  const kit = bytes(kind === 'session' ? corePack.sessionKitText : (corePack.kitText[kind] ?? ''));
-  const stdin = kind === 'session' || kind === 'triage' ? 0 : bytes(corePack.stdin[kind] ?? '');
+  // Autonomy AU-4: the review agent's kit (`run`, then `core:review`); its input is the change's diff,
+  // which has no golden case. AU-6: the service appends the checks rule to every build and fix kit.
+  const base =
+    kind === 'session'
+      ? corePack.sessionKitText
+      : kind === 'review'
+        ? (corePack.autonomy?.review?.kitText ?? '')
+        : (corePack.kitText[kind] ?? '');
+  const checks = kind === 'build' || kind === 'fix' ? (corePack.autonomy?.checksRule ?? '') : '';
+  const kit = bytes(base) + bytes(checks);
+  const stdin = kind === 'session' || kind === 'triage' || kind === 'review' ? 0 : bytes(corePack.stdin[kind] ?? '');
   const input = largestInput(kind);
   return { kit, stdin, input, total: kit + stdin + input };
 }
 
-const KINDS = [...Object.keys(corePack.kitText), 'session'] as Measured[];
+const KINDS = [...Object.keys(corePack.kitText), 'session', 'review'] as Measured[];
 
 describe('AU-18: each step kind starts within its size budget', () => {
   it('every kind the pack composes has a budget, and every budget names such a kind', () => {

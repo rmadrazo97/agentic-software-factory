@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { type ActionOutput, type ExplainRow, localModeView, type NeedsYouRow } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SpecExplain, SpecValidate } from './deps.js';
-import { SUMMARY_MAX_LINES } from './render-topdown.js';
+import { renderDigestDepth } from './render-digest-depths.js';
+import { SUMMARY_MAX_LINES, summarizeNeedsYou } from './render-topdown.js';
 import { makeTestEnv, type TestEnv, type TestEnvOptions } from './testing/env.js';
 import { briefView, configView, factoryStatus, itemStatus, RUN_ID, run, T0 } from './testing/fixtures.js';
 import { TOP_DOWN_COMMANDS } from './topdown.js';
@@ -648,6 +649,67 @@ describe('AU-11 instances, top-down', () => {
     const lines = await out('status');
     expect(lines[0]).toBe(`instance default (api ${port}, mcp 1, pg -; ~/.config/asf)`);
     isTopDown(lines.slice(1));
+  });
+});
+
+describe('top-down for AU-1, AU-12 and AU-17 output', () => {
+  it('needs-you: a conflict row says so (AU-12)', async () => {
+    const pr = NEEDS.rows.find((r) => r.kind === 'run-pr') as NeedsYouRow;
+    t.server.on('needsYou', () => ({ ...NEEDS, rows: [{ ...pr, needs: 'conflict' } as NeedsYouRow] }));
+    const lines = await out('needs-you');
+    isTopDown(lines);
+    expect(lines).toContain(
+      '  GH-24     getrusty  Dark mode toggle  → conflict: merge the base branch and push (https://github.com/o/getrusty/pull/31)',
+    );
+  });
+
+  it('needs-you: rule suggestions get one line (their policy lines are in --detail) (AU-17)', () => {
+    const lines = summarizeNeedsYou(NEEDS, 'factory needs-you --detail', 1);
+    isTopDown(lines);
+    expect(lines).toContain('1 rule suggestion (not applied): factory needs-you --detail');
+    expect(summarizeNeedsYou(NEEDS, 'x', 0).join('\n')).not.toContain('rule suggestion');
+  });
+
+  it('digest: rule suggestions keep a line at every depth, within six (AU-17)', () => {
+    for (const audience of [null, 'business', 'product', 'engineering'] as const) {
+      const lines = renderDigestDepth(DIGEST, OPEN, audience, 'factory digest --detail', { suggestions: 2 });
+      isTopDown(lines);
+      expect(lines, String(audience)).toContain('2 rule suggestions (not applied)');
+      expect(renderDigestDepth(DIGEST, OPEN, audience, 'm').join('\n')).not.toContain('rule suggestion');
+    }
+  });
+
+  it('status <key>: an accept made for the owner is said', async () => {
+    t.server.on('status', () =>
+      itemStatus({
+        key: 'GH-26',
+        state: 'queued',
+        events: [
+          {
+            id: 1,
+            at: T0,
+            event: 'brief.accepted',
+            decision: 'info',
+            reason: null,
+            actor: 'service',
+            runId: null,
+            stepId: null,
+            data: { via: 'tracker' },
+          },
+        ] as never,
+      }),
+    );
+    const lines = await out('status', 'GH-26');
+    isTopDown(lines);
+    expect(lines.some((l) => l.startsWith('accepted: '))).toBe(true);
+  });
+
+  it('explain --would-accept prints its own one line', async () => {
+    t.deps.loadSpecExplain = async () => (() => ({ ok: true, rows: [] })) as unknown as SpecExplain;
+    await mkdir(join(t.home, 'repo/.factory'), { recursive: true });
+    const lines = await out('explain', '--path', join(t.home, 'repo'), '--would-accept', 'my-app:direct:owner');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toMatch(/effective value/);
   });
 });
 
