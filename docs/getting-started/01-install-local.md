@@ -1,6 +1,12 @@
 # 01. Install the factory on your machine
 
-You end with `factory status` showing `mode  LOCAL MODE …` first and `ok` on every other line, and a control repo whose `.factory/` the service has applied. You run `main` in local mode (`deploy.mode: local`, decision 80). Reference: [core/README.md](../../core/README.md) §1, §2, §5.6 and §10. Agent help: `/factory-setup`.
+> **In short**
+> - **You get:** the factory running on your machine in local mode, and a control repo whose `.factory/` the service has applied.
+> - **The one command:** `./scripts/poc-setup.sh` in `~/asf/core` (or `/factory-setup` in Claude Code to be walked through it).
+> - **Done when:** `factory status` answers `mode LOCAL MODE …` then `ok · …`, and `factory status --detail` shows `ok` on every check.
+> - **Next:** [04. Your first request](04-first-request.md).
+
+You run `main` in local mode (`deploy.mode: local`, decision 80). Reference: [core/README.md](../../core/README.md) §1, §2, §5.6 and §10.
 
 **What runs where.** Your machine runs the service, Postgres, the GitHub App key and the API tokens. One Lima VM named `asf` runs every agent step. The VM holds only your `claude` login and the run folders, and it cannot connect to your machine. Local mode sets aside three protections a cloud install has: no microVM per run, open egress (no run proxy), and your login in the same VM as the agent's commands (decision 66). Every door says so.
 
@@ -230,7 +236,16 @@ factory up          # Postgres, the VM, the service on 127.0.0.1, the Slack door
 factory status
 ```
 
-**Success** looks like this (values differ):
+**Success** looks like this (values differ). `factory status` answers top-down:
+
+```
+mode LOCAL MODE (seat route; owner's own repos only; off: …)
+ok · no open items
+runs today 0/10 · no live step
+more: factory status --detail
+```
+
+`factory status --detail` (or `-v`) shows every check:
 
 ```
 mode         LOCAL MODE (seat route; owner's own repos only; off: no microVM: every run shares one Lima VM (poc-vm); open egress: no run proxy; the claude login is in the same VM as agent commands)

@@ -80,6 +80,7 @@ export function factory(
         LANG: 'C.UTF-8',
         [API_URL_ENV]: w.svc.apiUrl,
         NO_COLOR: '1',
+        ASF_DETAIL: '1', // AU-14: the full output these tests read; top-down summaries are tested in packages/cli
         ...place.env,
       },
       stdio: ['pipe', 'pipe', 'pipe'],

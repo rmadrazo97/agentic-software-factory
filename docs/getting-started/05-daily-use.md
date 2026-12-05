@@ -1,15 +1,20 @@
 # 05. Daily use
 
-The commands you use every day, on the local v0.5 release. Reference: [core/README.md](../../core/README.md) §3, §5.7, §6 and §11.
+> **In short**
+> - **You get:** the few commands of a normal day. Each answers top-down: a one-line verdict, at most six lines, and `--detail` (or `-v`) for everything; `--json` for scripts; `ASF_DETAIL=1` to always get the full output.
+> - **The one command:** `factory status`, then `factory needs-you` (in Claude Code: `/factory`).
+> - **Next:** [06. Security](06-security.md), or [troubleshooting](troubleshooting.md) when something is off.
+
+Reference: [core/README.md](../../core/README.md) §3, §5.7, §6 and §11.
 
 ## Start and check
 
 ```sh
 factory up          # Postgres, the VM, the service on 127.0.0.1, the Slack door if set up
-factory status      # health, open items, daily runs, the live step
+factory status      # the verdict, then what needs you and what is running
 ```
 
-**Healthy:** `postgres`, `vm`, `harness pin`, `config` and `ci check` say `ok`; `extra usage  off, confirmed <date>`; `factory  running`.
+**Healthy:** the first line starts with `ok ·` (`attention ·` names the check to fix). In `factory status --detail`: `postgres`, `vm`, `harness pin`, `config` and `ci check` say `ok`; `extra usage  off, confirmed <date>`; `factory  running`.
 
 With the user service installed, the factory starts when you log in; `factory up` then uses it.
 
@@ -51,8 +56,12 @@ Work it top to bottom: accept or let expire, answer, review, retry or kill.
 ## The week
 
 ```sh
-factory digest                  # this ISO week: heartbeat, needs you, failed-at-a-limit runs, refusals
-factory digest --week 2026-W50  # any week, recomputed from the run log
+factory digest                     # this ISO week: one line each for business, product and engineering
+factory digest --for business      # shipped, in progress, needs you, risks, cost
+factory digest --for product       # what users will see: ready soon, being built, asked for (brief titles)
+factory digest --for engineering   # pull requests, checks, security, dependencies
+factory digest --detail            # the full digest: heartbeat, needs you, failed-at-a-limit runs, refusals
+factory digest --week 2026-W50     # any week, recomputed from the run log
 ```
 
 With Slack set up, the door also posts last week's digest to your DM on Monday from 08:00.

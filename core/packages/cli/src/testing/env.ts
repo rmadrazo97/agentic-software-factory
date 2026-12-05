@@ -55,6 +55,11 @@ export interface TestEnvOptions {
   env?: Record<string, string>;
   /** Extra environment for the real git `install` runs (e.g. an `insteadOf` rewrite). */
   gitEnv?: Record<string, string>;
+  /**
+   * AU-14: true prints the top-down verdict and summary, as a person's terminal does. Default
+   * false: `ASF_DETAIL=1`, the full output every test before AU-14 reads (unchanged by AU-14).
+   */
+  topDown?: boolean;
 }
 
 export async function makeTestEnv(o: TestEnvOptions = {}): Promise<TestEnv> {
@@ -106,7 +111,7 @@ export async function makeTestEnv(o: TestEnvOptions = {}): Promise<TestEnv> {
       },
       isInteractive: () => o.interactive !== false,
     },
-    env: o.env ?? {},
+    env: { ...(o.topDown ? {} : { ASF_DETAIL: '1' }), ...o.env }, // AU-14
     homeDir: home,
     cwd: home,
     now: () => clock.now,

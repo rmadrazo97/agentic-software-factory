@@ -432,6 +432,7 @@ describe('AU-4: the review agent’s output and text', () => {
       { key: 'ASF-1', runId: 'r', fix: true },
     );
     expect(body.indexOf('high one')).toBeLessThan(body.indexOf('low one'));
+    expect(body.split('\n')[1]).toMatch(/^Verdict: \*\*request changes\*\* · 2 findings \(1 high, 1 low\)/); // AU-14
     expect(body).not.toContain('@someone');
     expect(body).not.toContain('<b>');
     expect(body).toContain('`b.ts` line 3');

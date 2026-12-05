@@ -1,6 +1,9 @@
 # Factory Core PoC: runbook (v0.1 to v0.7)
 
-> New here? Start with [getting started](../docs/getting-started/README.md): the local path step by step, with agent-assisted setup.
+> **In short**
+> - **You get:** the factory on your own machine: a service that takes requests for your own repositories, runs each step as an agent inside one VM, and merges only after your approval.
+> - **The one command:** `./scripts/poc-setup.sh` once; then every day `factory up` and `factory status` (each command answers with a one-line verdict first; `--detail` for everything).
+> - **Next:** new here? Start with [getting started](../docs/getting-started/README.md), the local path step by step with agent-assisted setup. This page is the full reference.
 
 How to set up and run the factory on your own machine (macOS or Linux), following
 [the PoC plan](../docs/poc/plan.md) §1, [the v0.2 attended plan](../docs/poc/plan-v0.2.md),
@@ -181,7 +184,13 @@ factory digest                                         # this week: heartbeat, n
 factory explain · factory explain --diff origin/main   # in the control repo: values and origins (§6.3)
 ```
 
-`factory status` also shows the trace export: `export: on, backlog 0 rows`, `off`, or, from a
+**Top-down output (AU-14).** Every command above prints a one-line verdict first (`ok · 2 running,
+1 needs you (GH-26 accept)`), then at most six summary lines. `--detail` (or `-v`) prints the full
+output this page describes; `ASF_DETAIL=1` makes that the default; `--json` is unchanged. Where
+this page quotes a line of `factory status`, `config`, `needs-you`, `digest` or `explain`, it is
+in the `--detail` output.
+
+`factory status --detail` also shows the trace export: `export: on, backlog 0 rows`, `off`, or, from a
 service older than v0.4, `unknown` (§6.1).
 
 Every action but `accept` also answers on the MCP door (§5.3) and in Slack (§5.4). `accept`
@@ -598,10 +607,17 @@ want them gone.
 ### 6.2 The weekly digest
 
 ```sh
-factory digest                   # this ISO week (Monday to Sunday, UTC)
+factory digest                   # this ISO week (Monday to Sunday, UTC): a line each for business, product, engineering
+factory digest --for business    # or product, or engineering: one depth (AU-15)
+factory digest --detail          # the full digest this section describes
 factory digest --week 2026-W50   # any week, recomputed from the run log; nothing is stored
 factory digest --json
 ```
+
+The three depths are the same data at different depth, for a team of one engineer, one designer
+and one business person. **business**: shipped, in progress, needs you, risks, cost. **product**:
+what users will see, from the open items' brief titles (read from `status` on the CLI only: the
+digest itself holds no title). **engineering**: pull requests, checks, security, dependencies.
 
 The MCP door has the same `digest` tool, and Slack the `digest [YYYY-Www]` command. The Slack door
 also posts the week that just ended to your DM, once, from Monday 08:00 local time; a restart of

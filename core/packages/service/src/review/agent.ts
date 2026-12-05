@@ -71,9 +71,16 @@ function where(f: ReviewFinding): string {
 export function renderAgentReview(out: ReviewAgentOutput, i: { key: string; runId: string; fix: boolean }): string {
   const findings = [...out.findings].sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
   const verdict = out.verdict === 'approve' ? 'approve' : 'request changes';
+  // AU-14 (top-down): the verdict line also says how many findings follow, by severity.
+  const bySeverity = new Map<string, number>();
+  for (const f of findings) bySeverity.set(f.severity, (bySeverity.get(f.severity) ?? 0) + 1);
+  const counted =
+    findings.length === 0
+      ? ' · no findings'
+      : ` · ${findings.length} finding${findings.length === 1 ? '' : 's'} (${[...bySeverity].map(([k, n]) => `${n} ${k}`).join(', ')})`;
   return [
     `### Review agent · ${i.key} · run ${i.runId}`,
-    `Verdict: **${verdict}** (an agent's review: it approves nothing and requests nothing on the forge).`,
+    `Verdict: **${verdict}**${counted} (an agent's review: it approves nothing and requests nothing on the forge).`,
     '',
     `> ${inline(out.summary, 1500)}`,
     ...(findings.length > 0

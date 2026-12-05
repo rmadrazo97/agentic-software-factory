@@ -1,5 +1,10 @@
 # 07. Optional modules (v1.x)
 
+> **In short**
+> - **You get:** how to switch on, check and switch off each optional module; each is off until you do.
+> - **The one command:** per module, a key in `~/.config/asf/service.yaml` (then `scripts/poc.sh restart`) or in `.factory/` (by a pull request you merge).
+> - **Next:** nothing here is needed for daily use; do guides 01 to 05 first.
+
 > 2026-12-02. The v1.x modules are built on `main` and tested on fakes. Each is **off** until you switch it on. This page says how to switch on each one on your local install (`deploy.mode: local`, decision 80), how to check it, and how to switch it off. Sources: the [v1.x plan](../poc/plan-v1.x.md) and the build notes in `core/.build/notes/` (`v1x-closeout.md`, `v1x-wave1.md`, `v1x-cht-cur.md`, `v1x-map-npr.md`, `v1x-shd-prs.md`, `v1x-fix-*.md`). Every key below was checked against the code on `main`.
 
 None of this is needed for daily use. Do guides 01 to 05 first.
