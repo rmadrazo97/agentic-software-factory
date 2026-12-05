@@ -14,6 +14,7 @@
 //   `EXPORT_LOCK`, so `exportBatch` never hands out a bound below a row still to commit.
 // - Every `data` is validated with `parseLogEntry` before insert.
 // - No method takes or returns a secret (tokens are hashed by the caller).
+
 import type { Actor, LogEntryInput, LogEventName, RunLogEntry } from './events.js';
 import type { Repo } from './ids.js';
 import type { LaunchStore } from './launch-store.js';
@@ -45,6 +46,8 @@ import type {
   TakeoverMarker,
   WorkItem,
 } from './records.js';
+// AU-16
+import type { RiskLevel, SensitiveClass } from './risk.js';
 import type { AdvisoryEcosystem } from './sre.js';
 import type {
   AutoMergeBlocker,
@@ -66,7 +69,7 @@ import type {
   Tier,
   WaitKind,
 } from './states.js';
-import type { BriefBody, DraftBrief, StepKind } from './steps.js';
+import type { BriefBody, ClassifiedDraft, DraftBrief, StepKind } from './steps.js';
 import type { AlertFieldValue } from './triggers.js';
 import type { IsoWeek } from './week.js';
 
@@ -617,10 +620,13 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
    */
   insertDraftBrief(i: {
     workItemId: string;
-    body: DraftBrief;
+    /** AU-16: with `kind` and `risk` while classification is offered (`ClassifiedDraft`). */
+    body: DraftBrief | ClassifiedDraft;
     sha256: string;
     expiresAt: Date;
     actor: Actor;
+    /** AU-16: the service's floor and effective risk, logged as `brief.classified` (classified bodies only). */
+    classified?: { floor: RiskLevel; risk: RiskLevel; classes: SensitiveClass[] };
   }): Promise<Brief>;
   getBrief(id: string): Promise<Brief | null>;
   /** Highest version, any status. */

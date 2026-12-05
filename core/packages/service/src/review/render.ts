@@ -36,6 +36,11 @@ export interface ReviewFacts {
    * null: a person accepted on the CLI or the page, and no line is added (today's comment).
    */
   accepted?: { via: 'rule'; rule: { index: number; commit: string } } | { via: 'tracker' } | null;
+  /**
+   * AU-16: the change's effective risk line (`riskLine`, fixed words) and whether a merge needs one
+   * approval (above `autoMergeMaxRisk`). Absent or null: the brief is unclassified, no line.
+   */
+  risk?: { line: string; needsApproval: boolean } | null;
   /** Autonomy AU-6: the check-weakening flags of the diff (shown only when there is one). */
   weakening?: readonly CheckWeakeningHit[];
 }
@@ -139,6 +144,12 @@ export function renderReviewComment(brief: ReviewBrief, f: ReviewFacts): string 
   if (f.accepted) {
     lines.push(
       `- Brief: ${f.accepted.via === 'rule' ? acceptedViaLine('rule', f.accepted.rule) : acceptedViaLine('tracker')}`,
+    );
+  }
+  // AU-16: the risk, and the one-tap approval when the merge waits for one (fixed words).
+  if (f.risk) {
+    lines.push(
+      `- Risk: ${f.risk.line}${f.risk.needsApproval ? ' — above the auto-merge risk limit: an authorized person comments `/approve` here or on the issue to ship this head' : ''}`,
     );
   }
   // autonomy AU-6: the flags, when there is one (the service never merges such a change by itself).

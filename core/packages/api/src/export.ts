@@ -430,6 +430,9 @@ export const EXPORT_MAP = {
     decision: 'column',
     extras: { acceptor: { person: 'acceptorId' } },
   },
+  // AU-16
+  'brief.classified': null,
+  'merge.approval': null,
   'brief.refused': gate(),
   'brief.expired': null,
   'run.created': { span: 'root' },

@@ -76,6 +76,14 @@ export interface PolicySpec {
    * AU-17: the learning switch. true records fixed-field lessons per app (owner change requests, declined factory pull requests, review-agent findings, comment follow-ups; never text), lets the context-review curator propose context/lessons.md as a pull request a person merges, and shows standing-rule suggestions in the digest and needs-you. Absent or false: off. A local policy only.
    */
   learn?: boolean;
+  /**
+   * AU-16: the autopilot preset. true expands, where this policy does not set them itself, into standing accept rules for low risk (every app that takes requests), acceptFromTracker, the review agent, agent-reviewed auto-merge on an existing auto-merge tier, autoMergeMaxRisk low (medium and high wait for one approval at the start and one at the merge), and the dependency watch, security scan and log watch triggers where factory.yaml has them. factory explain shows the expansion. Absent or false: off. A local policy only.
+   */
+  autopilot?: boolean;
+  /**
+   * AU-16: the highest effective risk (triage's risk raised by the service's floor for sensitive areas) the service may merge with no approval. Above it, a merge needs one approval: /approve on the pull request or the item's issue by the owner or a Ship member, for the current head. Absent: no risk limit. A local policy only.
+   */
+  autoMergeMaxRisk?: "low" | "medium" | "high";
 }
 /**
  * Permission levels (F-005).
@@ -217,6 +225,19 @@ export interface AutoAcceptRule {
    * YYYY-MM-DD (UTC): from 00:00 that day the rule no longer applies.
    */
   expires: string;
+  /**
+   * AU-16: the brief kinds the rule accepts (triage's classification). Absent: any brief, classified or not.
+   *
+   * @minItems 1
+   */
+  kinds?: [
+    "maintenance" | "bugfix" | "small-feature" | "feature",
+    ...("maintenance" | "bugfix" | "small-feature" | "feature")[]
+  ];
+  /**
+   * AU-16: the highest effective risk the rule accepts (triage's risk raised by the service's floor, never lowered). Absent: any risk.
+   */
+  maxRisk?: "low" | "medium" | "high";
 }
 /**
  * Autonomy AU-4: an independent, read-only review agent after verify (core:review), posted as a comment review. Present switches it on. A local policy only.

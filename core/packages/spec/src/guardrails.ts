@@ -356,7 +356,12 @@ export const AGENT_REVIEWED_RULE = 'guardrail.automerge-agent-reviewed';
  * no `reviewAgent` in any local policy in force would never merge anything: refused, naming it.
  */
 function agentReviewedProblems(inForce: readonly ManifestFile[]): SpecProblem[] {
-  const reviewAgent = inForce.some((p) => (p.parsed.value as Policy).spec.reviewAgent !== undefined);
+  const reviewAgent = inForce.some(
+    (p) =>
+      (p.parsed.value as Policy).spec.reviewAgent !== undefined ||
+      // AU-16: the autopilot preset switches the review agent on where no policy sets it.
+      (p.parsed.value as Policy).spec.autopilot === true,
+  );
   if (reviewAgent) return [];
   return inForce
     .filter((p) => (p.parsed.value as Policy).spec.mergeTiers?.autoMerge?.mode === 'agent-reviewed')

@@ -12,6 +12,8 @@ import { AppNameSchema, RepoSchema, ShaSchema } from './ids.js';
 import type { FactoryLock, LockedPack, PackTreeEntry } from './pack.js';
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec } from './policy.js';
 import type { ReviewSeverity } from './review-agent.js';
+// AU-16
+import type { RiskLevel } from './risk.js';
 import type { FixtureHit, ScanFindingLike, SecretScanFixtures } from './secret-fixtures.js';
 import type { AppReviews, AutoMergeMode, ModelPlan, ModelProvider, Tier } from './states.js';
 import {
@@ -482,6 +484,16 @@ export interface EffectivePolicy {
   /** `acceptFromTracker` (local policies only). Absent: the owner accepts on the CLI or the page only. */
   acceptFromTracker?: boolean;
   // ---- end AU-1 ----
+  // ---- AU-16 ----
+  /**
+   * Set only when the local policy says `autopilot: true`: which settings the preset expanded (spec
+   * paths) and what it found missing (fixed words). The expanded settings themselves are in their
+   * own fields above, as if written. Absent: the preset is off.
+   */
+  autopilot?: { expanded: string[]; missing: string[] };
+  /** `autoMergeMaxRisk` (local policies only). Absent: no risk limit on a merge (today's behaviour). */
+  autoMergeMaxRisk?: RiskLevel;
+  // ---- end AU-16 ----
   // ---- autonomy AU-3, AU-4 ----
   /**
    * AU-3: `Policy.fixSteps` after the combine (local policies only), 0 to 5: each run gets that many

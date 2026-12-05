@@ -27,6 +27,8 @@ import {
   type WorkItem,
 } from '@asf/api';
 import type { Pr } from '@asf/seams';
+// AU-16
+import { reviewRiskOf } from '../autopilot/risk.js';
 import {
   type AutoMergeReport,
   notBuiltAutoMergeReport,
@@ -243,6 +245,8 @@ export async function postReview(
     verifyStatus: statusSet,
     // AU-1: an accept by a standing rule or from the tracker is shown on the pull request (§4.7).
     ...(h.runId !== null ? { accepted: await serviceAcceptOf(ctx, h.workItemId) } : {}),
+    // AU-16: the change's effective risk (the brief's, raised by the changed paths).
+    ...(h.runId !== null ? { risk: await reviewRiskOf(ctx, h.runId, pr.files, h.config) } : {}),
     // autonomy AU-6
     ...(weakening && weakening.length > 0 ? { weakening } : {}),
   });

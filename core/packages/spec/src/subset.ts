@@ -384,5 +384,20 @@ function packSwitchProblems(f: ManifestFile): SpecProblem[] {
       ),
     );
   }
+  // ---- AU-16: only the factory's own policy turns the autopilot on or sets the merge risk limit ----
+  for (const field of ['autopilot', 'autoMergeMaxRisk'] as const) {
+    if (spec?.[field] === undefined) continue;
+    out.push(
+      problem(
+        'subset',
+        UNSUPPORTED_RULE,
+        f.path,
+        f.parsed.locate(['spec', field]),
+        `${field} is not supported in a pack policy: only the factory policy, merged by a person, sets it`,
+        `Remove ${field}.`,
+      ),
+    );
+  }
+  // ---- end AU-16 ----
   return out;
 }

@@ -459,6 +459,11 @@ export interface RunStepResult {
    * usual validation (`splitVisuals`). Absent: not offered, and the output is validated as before.
    */
   visualsOffered?: true;
+  /**
+   * AU-16: true when this `triage` step was asked for `kind` and `risk` (`withClassification`); the
+   * caller splits them off before the draft's strict validation (`splitClassification`).
+   */
+  classificationOffered?: true;
 }
 
 /**

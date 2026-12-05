@@ -22,6 +22,7 @@
 // AU fixes C-L2: a conflict handed to a person (`conflict.needs_you`) and a change request handed
 // over to a follow-up (`followup.created`, the run cancelled) are posted too. Their claims reuse the
 // store's kinds (`needs-you`, `failed`) with refs of their own (`conflict:…`, `handover-…`).
+// AU-16
 import type {
   Brief,
   EffectiveConfig,
@@ -36,7 +37,10 @@ import type {
   WaitKind,
   WorkItem,
 } from '@asf/api';
+import { effectiveRisk, riskLine, riskWithin } from '@asf/api';
 import type { ServiceContext } from '../context.js';
+// AU-16
+import { autoAcceptRuleFor } from '../intake/auto-accept.js';
 import { displayLine, prUrl } from '../intake/common.js';
 import { trackerKeyOf } from '../review/tracker-merged.js';
 import { appTrackerRefs } from './app-trackers.js';
@@ -118,10 +122,21 @@ export type Update =
       /** A re-triage after the requester's answer (brief version 2 and up). */
       again: boolean;
       detail: { intent: string; acceptance: readonly string[] } | null;
+      /** AU-16: the effective risk line (fixed words), and whether the accept waits for a person. */
+      risk?: { line: string; waits: boolean } | null;
     }
   | { kind: 'accepted'; ref: string; key: string; title: string | null; by: Accepter }
   | { kind: 'pr-opened'; ref: string; key: string; title: string | null; url: string }
-  | { kind: 'needs-you'; ref: string; key: string; title: string | null; why: WaitKind; url: string | null }
+  | {
+      kind: 'needs-you';
+      ref: string;
+      key: string;
+      title: string | null;
+      why: WaitKind;
+      url: string | null;
+      /** AU-16: the merge waits for one approval (the brief's risk is above `autoMergeMaxRisk`). */
+      approve?: boolean;
+    }
   | { kind: 'failed'; ref: string; key: string; title: string | null; reason: RunReason | null }
   // AU fixes C-L2
   | { kind: 'conflict'; ref: string; key: string; title: string | null; url: string | null }
@@ -190,10 +205,20 @@ export function renderUpdate(u: Update): string {
           '',
           `Before we start, we have ${n} question${n === 1 ? '' : 's'}: see \`factory status ${u.key}\` or the console.`,
         );
+      } else if (u.risk && !u.risk.waits) {
+        // AU-16: a standing rule takes it (low risk under the autopilot).
+        lead.push('', 'This is low risk: the work starts on its own.');
       } else {
-        lead.push('', 'Next, someone approves the plan; then the work starts.');
+        lead.push(
+          '',
+          u.risk
+            ? 'This needs one approval before the work starts: comment `/accept` here, or accept it with `factory accept`.'
+            : 'Next, someone approves the plan; then the work starts.',
+        );
       }
       tech.push(`- Route: ${u.route}`);
+      // AU-16
+      if (u.risk) tech.push(`- Kind and risk: ${u.risk.line}`);
       if (u.detail) {
         tech.push('', '```text', `Intent: ${u.detail.intent}`, 'Acceptance:');
         for (const a of u.detail.acceptance) tech.push(`- ${a}`);
@@ -217,6 +242,10 @@ export function renderUpdate(u: Update): string {
     case 'needs-you':
       tech.push(`- Waiting on: ${WAIT_LINES[u.why] ?? 'a person'}`);
       if (u.url) tech.push(`- Pull request: ${u.url}`);
+      // AU-16: the one-tap approval of a risky change's merge.
+      if (u.approve) {
+        return `This is ready and needs one approval to ship: ${what}. Comment \`/approve\` here or on the pull request.\n\n${details(tech)}`;
+      }
       return `This needs someone before it can go on: ${what}.\n\n${details(tech)}`;
     case 'failed':
       tech.push(`- Reason: ${u.reason ? FAILED_LINES[u.reason] : 'the work failed'}`);
@@ -344,6 +373,8 @@ export async function updateOf(
         questions: post ? b.body.questions.map((q) => plainWords(q, QUESTION_MAX)) : [],
         ...(asked > 0 && !post ? { unposted: asked } : {}),
         again: row.data.version !== 1,
+        // AU-16: a classified draft's risk, and whether a standing rule may take it.
+        risk: draftRisk(config, item, b, d.clock.now()),
         detail:
           mode === 'detailed'
             ? {
@@ -371,7 +402,9 @@ export async function updateOf(
       const run = await d.store.getRun(row.runId);
       const url = run?.prNumber ? repoUrl(config, item, run.prNumber) : null;
       const title = titleOf(await briefs.latest(item));
-      return { kind: 'needs-you', ref: `${why}:${row.runId}`, key, title, why, url };
+      // AU-16: a review wait on a change above the merge risk limit asks for `/approve`.
+      const approve = why === 'review' && run !== null && (await mergeNeedsApproval(d, config, run.briefId));
+      return { kind: 'needs-you', ref: `${why}:${row.runId}`, key, title, why, url, ...(approve ? { approve } : {}) };
     }
     case 'item.transition': {
       if (row.data.to !== 'failed') return null;
@@ -397,6 +430,30 @@ export async function updateOf(
       return null;
   }
 }
+
+// ---- AU-16 ----
+/** A classified draft's risk line, and whether it waits for a person's accept (no rule takes it). */
+function draftRisk(
+  config: EffectiveConfig | null,
+  item: WorkItem,
+  b: Brief,
+  now: Date,
+): { line: string; waits: boolean } | null {
+  if (!config || b.body.risk === undefined) return null;
+  const r = effectiveRisk(b.body, { areas: config.policy.areas, app: item.app });
+  const rule = autoAcceptRuleFor({ brief: b, item, config, now });
+  return { line: riskLine(r), waits: !('rule' in rule) };
+}
+
+/** Whether a run's merge waits for one approval: its brief's risk above `autoMergeMaxRisk`. */
+async function mergeNeedsApproval(d: UpdatesDeps, config: EffectiveConfig | null, briefId: string): Promise<boolean> {
+  const limit = config?.policy.autoMergeMaxRisk;
+  if (!config || limit === undefined) return false;
+  const b = await d.store.getBrief(briefId).catch(() => null);
+  if (!b) return false;
+  return !riskWithin(effectiveRisk(b.body, { areas: config.policy.areas }).risk, limit);
+}
+// ---- end AU-16 ----
 
 export interface UpdatesReport {
   posted: number;

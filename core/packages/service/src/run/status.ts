@@ -299,8 +299,10 @@ export function prUrl(repo: Repo, n: number): string {
 }
 
 function briefView(b: Brief): BriefView {
+  // AU-16: the stored classification (`kind`, `risk`) is not part of the served view (X-1).
+  const { kind: _kind, risk: _risk, ...body } = b.body;
   return {
-    ...b.body,
+    ...body,
     version: b.version,
     status: b.status,
     sha256: b.sha256,

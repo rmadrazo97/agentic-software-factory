@@ -8,7 +8,10 @@
 // (the CLI, which never reads the service) evaluate a brief with the same function, so what explain
 // says a rule would accept is what the service accepts. Off when the policy has no rule (absent =
 // today's behaviour: every brief waits for `factory accept`).
+// AU-16: a rule's `kinds` and `maxRisk` filters.
+
 import type { PersonLevel } from './launch.js';
+import { type BriefKind, type RiskLevel, riskWithin } from './risk.js';
 import type { ItemRoute } from './states.js';
 
 /**
@@ -87,6 +90,12 @@ export interface AutoAcceptRule {
   requesters: AutoAcceptRequester[];
   /** `YYYY-MM-DD` (UTC): from 00:00 that day the rule no longer applies. */
   expires: string;
+  // ---- AU-16: optional filters (absent: the rule matches as AU-1 built it) ----
+  /** The brief kinds the rule accepts. An unclassified brief never matches a rule that names kinds. */
+  kinds?: BriefKind[];
+  /** The highest effective risk the rule accepts. An unclassified brief never matches it. */
+  maxRisk?: RiskLevel;
+  // ---- end AU-16 ----
 }
 
 /** The rule that accepted a brief: its index in the effective list and the control-repo commit. */
@@ -142,6 +151,12 @@ export interface AutoAcceptInput {
   programChild: boolean;
   /** The app takes requests (its Policy lists the `request` trigger: onboarding level 2 or more). */
   appTakesRequests: boolean;
+  // ---- AU-16: the brief's classification (absent or null: unclassified) ----
+  /** The brief's kind, as triage gave it. */
+  kind?: BriefKind | null;
+  /** The brief's effective risk (`effectiveRisk`: the model's risk, raised by the service's floor). */
+  risk?: RiskLevel | null;
+  // ---- end AU-16 ----
 }
 
 export type AutoAcceptDecision = { rule: AutoAcceptRule; index: number } | { refused: AutoAcceptRefusal };
@@ -191,6 +206,9 @@ export function matchAutoAcceptRule(
     if (!(rule.routes as readonly string[]).includes(input.route)) continue;
     if (!(rule.requesters as readonly string[]).includes(input.origin)) continue;
     if (ruleExpired(rule, now)) continue;
+    // AU-16: the filters, each only when the rule names it (unclassified: no match, fail closed).
+    if (rule.kinds !== undefined && (input.kind == null || !rule.kinds.includes(input.kind))) continue;
+    if (rule.maxRisk !== undefined && !riskWithin(input.risk, rule.maxRisk)) continue;
     return { rule, index };
   }
   return { refused: 'no-matching-rule' };

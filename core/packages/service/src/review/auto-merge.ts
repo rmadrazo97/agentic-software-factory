@@ -13,8 +13,17 @@
 // Decision 75: the switch acts only on a repo every judging Policy marks `apps.<name>.reviews:
 // optional`. On any other repo a candidate stays report-only: one `merge.auto` refusal,
 // `reviews-required` alone (expected, not an error), and no fact is read.
-import { type AutoMergeRefusal, type EffectiveConfig, type Run, VERIFY_STATUS_CONTEXT, type WorkItem } from '@asf/api';
+import {
+  AUTO_MERGE_REFUSALS,
+  type AutoMergeRefusal,
+  type EffectiveConfig,
+  type Run,
+  VERIFY_STATUS_CONTEXT,
+  type WorkItem,
+} from '@asf/api';
 import type { BranchRules, Pr, Repo, Review } from '@asf/seams';
+// AU-16
+import { riskGate } from '../autopilot/merge-gate.js';
 import { type AutoMergeReport, notBuiltAutoMergeReport, type ServiceContext } from '../context.js';
 import {
   type AgentReviewedFacts,
@@ -107,7 +116,9 @@ export async function tryAutoMerge(
   }
 
   const facts = await readFacts(ctx, m, mode);
-  const refusals = autoMergeRefusals(facts);
+  // AU-16: the risk limit (`autoMergeMaxRisk`) adds `risk` until a person approves this head.
+  const gate = await riskGate(ctx, { run, item, pr, repo, config });
+  const refusals = withRiskRefusal(autoMergeRefusals(facts), gate.hold);
   const refuse = (why: readonly AutoMergeRefusal[]) =>
     logRefused(ctx, run, facts.checkedSha, why, facts.report, logOnce, mode);
   if (refusals.length > 0 || !facts.prNow || !facts.ci) {
@@ -136,6 +147,14 @@ export async function tryAutoMerge(
   await refuse([REFUSAL_OF[merged]]);
   return 'refused';
 }
+
+// ---- AU-16 ----
+/** The refusals with `risk` added in its place when the risk gate holds. */
+export function withRiskRefusal(refusals: readonly AutoMergeRefusal[], hold: boolean): AutoMergeRefusal[] {
+  if (!hold) return [...refusals];
+  return AUTO_MERGE_REFUSALS.filter((r) => r === 'risk' || refusals.includes(r));
+}
+// ---- end AU-16 ----
 
 /** `tryMerge`'s own refusals, as the switch names them. */
 const REFUSAL_OF = {

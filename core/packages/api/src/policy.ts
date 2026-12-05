@@ -3,6 +3,8 @@
 // AU-1: the standing accept rule's shape.
 import type { AutoAcceptRule } from './auto-accept.js';
 import type { ReviewSeverity } from './review-agent.js';
+// AU-16: the risk a merge may carry without an approval.
+import type { RiskLevel } from './risk.js';
 import type { AppReviews, AutoMergeMode, Tier } from './states.js';
 
 export type EgressLevel = 'none' | 'package-mirrors' | 'open';
@@ -57,6 +59,19 @@ export interface PolicySpec {
    */
   acceptFromTracker?: boolean;
   // ---- end AU-1 ----
+  // ---- AU-16 (plan-autonomy §3; local policies only: a pack policy cannot set them) ----
+  /**
+   * The autopilot preset (`autopilot.ts` `expandAutopilot`): expanded at config time into explicit
+   * settings, each only where this policy does not set it. Absent or false: nothing expands.
+   */
+  autopilot?: boolean;
+  /**
+   * The highest effective risk the service may merge with no approval (`autoMerge` modes): above
+   * it, a merge needs one approval (`/approve` on the pull request or the item's issue by the owner
+   * or a Ship member, for the current head; or GitHub's own approval). Absent: no risk limit.
+   */
+  autoMergeMaxRisk?: RiskLevel;
+  // ---- end AU-16 ----
   // ---- autonomy AU-3, AU-4 (local policies only: a pack policy cannot set them) ----
   /** AU-3: fix steps per budget (red checks, change requests), 0 to 5. Absent: one shared budget of 2. */
   fixSteps?: number;

@@ -130,6 +130,8 @@ export function addPolicyRows(rows: RowList, policy: AttributedPolicy, o: Policy
     rows.add(path('autoMerge.paths'), auto.paths, am('paths'));
     rows.add(path('autoMerge.maxLines'), auto.maxLines, am('maxLines'));
     rows.add(path('autoMerge.require'), auto.require ?? (eff ? [] : undefined), am('require') ?? tier);
+    // AU-16: the switch's mode (the autopilot preset may set it), where a policy sets it.
+    rows.add(path('autoMerge.mode'), auto.mode, am('mode'));
   } else if (eff) {
     // No auto-merge tier (the built-in default): every report holds `no-auto-merge-tier`.
     rows.add(path('autoMerge'), null, 'built-in');
@@ -179,7 +181,13 @@ export function addPolicyRows(rows: RowList, policy: AttributedPolicy, o: Policy
     rows.add(r('routes'), rule.routes, origin);
     rows.add(r('requesters'), rule.requesters, origin);
     rows.add(r('expires'), rule.expires, origin);
+    // AU-16: the rule's filters, when it names them.
+    rows.add(r('kinds'), rule.kinds, origin);
+    rows.add(r('maxRisk'), rule.maxRisk, origin);
   });
   rows.add(path('acceptFromTracker'), p.acceptFromTracker, at('acceptFromTracker'));
+  // AU-16: the preset switch and the merge risk limit, where a policy sets them (or the preset does).
+  rows.add(path('autopilot'), p.autopilot, at('autopilot'));
+  rows.add(path('autoMergeMaxRisk'), p.autoMergeMaxRisk, at('autoMergeMaxRisk'));
   // ---- end AU-1 ----
 }

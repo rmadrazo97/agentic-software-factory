@@ -42,13 +42,13 @@ import {
 import { effectiveAppSkills } from './app-skills.js';
 import { DEFAULT_APP_TRIGGERS } from './combine/table.js';
 import type { CombinedPolicy } from './combine.js';
-import { policiesInForce, toCombined, treePolicy } from './combine.js';
+import { autopilotOf, policiesInForce, toCombined, treePolicy } from './combine.js';
 import type { Factory, Lane, Runner } from './generated/factory.js';
 import { toEffectiveModelMap } from './model-map.js';
 import type { ModelMapV07 } from './model-route.js';
 import { effectiveSandbox, effectiveSandboxCeilings } from './sandbox.js';
 import { laneKind, parseGitHubUrl, V01_POLICY, V01_REQUEST_LANE, V05_TOOLS, V08_NEXT_RUNNER } from './subset-table.js';
-import type { Tree } from './tree.js';
+import type { ManifestFile, Tree } from './tree.js';
 
 /** Thrown when the tree lacks what the subset layer guarantees: a bug, never user input. */
 export class EffectiveConfigError extends Error {}
@@ -237,6 +237,12 @@ export function buildEffectiveConfig(
       : {}),
     // AU-17: set only when the combined local policies say `learn: true` (absent stays absent: X-1).
     ...(combined.learn === true ? { learn: true as const } : {}),
+    // AU-16: the preset's notes (its settings are already in the fields above), and the merge risk
+    // limit; each set only when the local policy sets it (absent stays absent: X-1).
+    ...(combined.autopilot === true
+      ? { autopilot: autopilotNotes(autopilotOf(tree, inForce[0] as ManifestFile)) }
+      : {}),
+    ...(combined.autoMergeMaxRisk !== null ? { autoMergeMaxRisk: combined.autoMergeMaxRisk } : {}),
   };
 
   return {
@@ -352,3 +358,10 @@ export function effectiveAlertSources(
   }
   return out;
 }
+
+// ---- AU-16 ----
+/** The preset's notes as the effective configuration keeps them. */
+function autopilotNotes(x: { expanded: string[]; missing: string[] }): { expanded: string[]; missing: string[] } {
+  return { expanded: [...x.expanded], missing: [...x.missing] };
+}
+// ---- end AU-16 ----

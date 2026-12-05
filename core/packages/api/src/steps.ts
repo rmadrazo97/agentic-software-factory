@@ -6,6 +6,8 @@ import { AnswerOutputSchema } from './ask.js';
 import { CandidateSchema, ContextReviewInputSchema } from './context-review.js';
 import { AppNameSchema, RepoSchema, ShaSchema, WorkItemKeySchema } from './ids.js';
 import { DedupeKeySchema } from './raise.js';
+// AU-16: the brief's classification.
+import { BRIEF_KINDS, RISK_LEVELS } from './risk.js';
 import {
   CROSS_APP_PHASES,
   EVENT_KINDS,
@@ -172,6 +174,18 @@ export const DraftBriefSchema = z
   .strict();
 export type DraftBrief = z.infer<typeof DraftBriefSchema>;
 
+/**
+ * AU-16: a draft as the store takes it: triage's draft, plus its classification while it is offered
+ * (`withClassification`). Not triage's output schema (that stays `DraftBriefSchema`).
+ */
+export const ClassifiedDraftSchema = DraftBriefSchema.extend({
+  kind: z.enum(BRIEF_KINDS).optional(),
+  risk: z.enum(RISK_LEVELS).optional(),
+})
+  .strict()
+  .refine((d) => (d.kind === undefined) === (d.risk === undefined), { message: 'kind and risk come together' });
+export type ClassifiedDraft = z.infer<typeof ClassifiedDraftSchema>;
+
 /** Build and fix output. Shown in the PR body under "Agent's claim (not verified)". */
 export const StepReportSchema = z
   .object({
@@ -224,7 +238,17 @@ export const BriefBodySchema = DraftBriefSchema.extend({
   route: z.enum(ITEM_ROUTES),
   crossApp: CrossAppPlanSchema.optional(),
 }).strict();
-export type BriefBody = z.infer<typeof BriefBodySchema>;
+/**
+ * AU-16: a brief body as the store keeps it: the served body (`BriefBodySchema`, unchanged, X-1),
+ * plus triage's classification while it is offered (`classificationOn`), so the brief's hash covers
+ * it. Absent: unclassified, as every brief before AU-16. Never served: `status` leaves both out of
+ * the brief view (the classification is shown from the `brief.classified` row instead).
+ */
+export const StoredBriefBodySchema = BriefBodySchema.extend({
+  kind: z.enum(BRIEF_KINDS).optional(),
+  risk: z.enum(RISK_LEVELS).optional(),
+}).strict();
+export type BriefBody = z.infer<typeof StoredBriefBodySchema>;
 
 const criteria = z.array(text(STEP_LIMITS.criterion)).min(STEP_LIMITS.acceptanceMin).max(STEP_LIMITS.acceptanceMax);
 /** A repo-relative path with `/` separators: no empty, `.` or `..` segment, no backslash or NUL. */

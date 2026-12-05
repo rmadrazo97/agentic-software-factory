@@ -37,7 +37,7 @@
 // guardrails layer (`autoAcceptPolicyProblems`); the table keeps only the rules both hold (equal
 // rules, first policy's order) and `acceptFromTracker` only when both say true, so it never widens.
 
-import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, ReviewSeverity, Tier } from '@asf/api';
+import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, ReviewSeverity, RiskLevel, Tier } from '@asf/api';
 import {
   EGRESS_ORDER as API_EGRESS_ORDER,
   ISOLATION_ORDER as API_ISOLATION_ORDER,
@@ -45,6 +45,8 @@ import {
   AUTO_MERGE_MODES,
   intersectReaders,
   OFFICIAL_PACK_PREFIX,
+  // AU-16
+  riskRank,
 } from '@asf/api';
 
 type Ceilings = NonNullable<PolicySpec['ceilings']>;
@@ -308,7 +310,15 @@ function autoAccept(a: AutoAccept | undefined, b: AutoAccept | undefined, mode: 
   if (a === undefined) return bs === undefined ? undefined : bs.map((r) => structuredClone(r));
   if (bs === undefined) return a.map((r) => structuredClone(r));
   const key = (r: AutoAccept[number]) =>
-    JSON.stringify([r.app, [...r.routes].sort(), [...r.requesters].sort(), r.expires]);
+    JSON.stringify([
+      r.app,
+      [...r.routes].sort(),
+      [...r.requesters].sort(),
+      r.expires,
+      // AU-16: a rule's filters are part of what it grants.
+      r.kinds === undefined ? null : [...r.kinds].sort(),
+      r.maxRisk ?? null,
+    ]);
   const theirs = new Set(bs.map(key));
   return a.filter((r) => theirs.has(key(r))).map((r) => structuredClone(r));
 }
@@ -359,6 +369,23 @@ function learn(a: boolean | undefined, b: boolean | undefined, mode: Mode): bool
   return a && bv;
 }
 // ---- end AU-17 ----
+// ---- AU-16: `autopilot` (true only when both local policies say so) and `autoMergeMaxRisk` (the
+// lower risk wins: fewer merges without an approval). A pack policy sets neither (refused by
+// `checkSubset`; the floor drops both). ----
+function autopilot(a: boolean | undefined, b: boolean | undefined, mode: Mode): boolean | undefined {
+  const bv = mode === 'floor' ? undefined : b;
+  if (a === undefined) return bv;
+  if (bv === undefined) return a;
+  return a && bv;
+}
+
+function autoMergeMaxRisk(a: RiskLevel | undefined, b: RiskLevel | undefined, mode: Mode): RiskLevel | undefined {
+  const bv = mode === 'floor' ? undefined : b;
+  if (a === undefined) return bv;
+  if (bv === undefined) return a;
+  return riskRank(a) <= riskRank(bv) ? a : bv;
+}
+// ---- end AU-16 ----
 
 /** Two policies combined by the table. `floor`: `b` is a pack policy and `a` the base. */
 export function meet(a: PolicySpec, b: PolicySpec, mode: Mode = 'table'): PolicySpec {
@@ -386,6 +413,9 @@ export function meet(a: PolicySpec, b: PolicySpec, mode: Mode = 'table'): Policy
       ...autonomy(a, b, mode),
       // AU-17
       learn: learn(a.learn, b.learn, mode),
+      // AU-16
+      autopilot: autopilot(a.autopilot, b.autopilot, mode),
+      autoMergeMaxRisk: autoMergeMaxRisk(a.autoMergeMaxRisk, b.autoMergeMaxRisk, mode),
     }) ?? {}
   );
 }
