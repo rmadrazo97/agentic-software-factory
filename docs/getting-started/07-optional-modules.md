@@ -453,6 +453,48 @@ This sets aside one rule of the design (the Analyzer "publishes no port"), which
 
 **Off.** Remove `redactor` and restart: triage uses the built-in mask only. Stop the container.
 
+<!-- AU-7 (autonomy wave, agent D1): VM toolchains -->
+## AU-7: VM toolchains
+
+**What it does.** Installs what an app needs to build and test inside the local VM: a Node major, an exact Rust release with its components, and Ubuntu packages (the GUI `-dev` libraries an eframe/egui app links against, for example). Every download is checked against the pinned table `core/vm/toolchains.lock` before it is unpacked or run; a version the table does not pin is refused, never fetched unchecked.
+
+**Without it.** Every VM has Node 24 LTS with corepack (pnpm and yarn as `packageManager` pins them), from the official tarball by checksum. Ubuntu's Node 18 is no longer installed. A VM provisioned before this change gets Node 24 with the first `factory vm toolchain sync` (or `scripts/poc-setup.sh --redo vm`).
+
+**Switch on.** `.factory/factory.yaml`, under `spec.apps.<app>`:
+
+```yaml
+  apps:
+    getrusty:
+      repo: https://github.com/<you>/getrusty
+      toolchains:
+        rust: 1.91.1                      # an exact release: no "stable", no range
+        rustComponents: [clippy, rustfmt]
+        packages: [libxkbcommon-dev, libgtk-3-dev, libxcb-render0-dev, libxcb-shape0-dev, libxcb-xfixes0-dev, libssl-dev]
+    web:
+      repo: https://github.com/<you>/web
+      toolchains: { node: 24 }            # 22 or 24, the majors the table pins
+```
+
+Merge it, then on your machine:
+
+```sh
+factory vm toolchain sync --dry-run   # the plan: one Node major, one Rust, the union of packages
+factory vm toolchain sync             # installs it in the VM (log: ~/.local/share/asf/run/toolchain-sync.log)
+```
+
+**What changes.**
+- One VM serves every app, so it holds one Node major and one Rust version. Two apps that want different ones are refused by `factory validate` and by the sync (`toolchain-conflict`), naming both apps.
+- Rust also brings `build-essential` and `pkg-config` (rustc links with the system `cc`).
+- Cargo runs straight from the pinned toolchain, not through a rustup proxy, so a `rust-toolchain.toml` in the repo cannot switch the VM's Rust.
+- A sync never uninstalls. It runs as root in the VM over `limactl shell`, from your terminal only: no run can start it, and `factory.yaml` is an always-human path.
+
+**Check.** `factory status` shows `toolchains  ok  wanted node 24, rust 1.91.1; found node 24.23.0, rust 1.91.1`. `fail (toolchain-missing)` means the VM lacks a wanted one: run the sync. `factory config` lists each app's declaration. Both lines come from the service's `vmToolchains` action (`POST /v1/vm/toolchains`, `cli` door, read only), which is served only on the PoC VM adapter. `status` and `config` answers themselves do not change, and `factory status --json` has no toolchain field.
+
+**Off.** Remove `toolchains` by a pull request. What was installed stays in the VM (Node 24 stays the default); the status line goes away.
+
+**Move a pin.** Edit `core/vm/toolchains.lock` from the published checksum files (`SHASUMS256.txt` for Node, `rustup-init.sha256` for rustup), keep `VM_NODE_MAJORS` in `@asf/api` equal to the majors listed (a test holds them equal), then sync.
+<!-- /AU-7 -->
+
 ---
 
 ## What is not built yet

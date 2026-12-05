@@ -21,6 +21,8 @@ import {
   TIERS,
 } from './states.js';
 import type { OnboardGapCode, OnboardLevelV08, OnboardReport } from './steps.js';
+// AU-7: `apps.<n>.toolchains` (internal only: no served schema carries it, inv-X-1).
+import type { AppToolchains } from './toolchains.js';
 
 export interface EffectiveRunner {
   harness: { type: 'claude-code'; version: string };
@@ -501,6 +503,8 @@ export interface EffectiveConfig {
       path?: string | null;
       /** v1.x MAP: `apps.<n>.environment`, relative to the app root. Absent or null: none. */
       environment?: string | null;
+      /** AU-7: `apps.<n>.toolchains` (factory.yaml) for `factory vm toolchain sync`. Absent: the VM default. */
+      toolchains?: AppToolchains;
     }
   >;
   policy: EffectivePolicy;

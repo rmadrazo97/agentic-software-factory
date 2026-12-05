@@ -1,9 +1,10 @@
 // Run-, app- (v0.8) and factory-level controls (plan §10, invariant 16), `retry`, `close`, `needs-you`, `config`.
-import { type ApiClient, KEY_BLOCK_DAYS, type PersonCloseReason } from '@asf/api';
+import { type ApiClient, KEY_BLOCK_DAYS, type LocalModeView, type PersonCloseReason } from '@asf/api';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { line, renderConfig, renderNeedsYou } from '../render.js';
 import { renderReplay } from '../render-launch.js';
+import { vmToolchainsOf } from './status.js';
 
 /**
  * `kill <key>`, `kill --app <name>` (v0.8 3.1, inv-83) or `kill --all`: exactly one target. An app
@@ -104,6 +105,23 @@ export async function configCommand(
   o: { refresh?: boolean; json?: boolean },
 ): Promise<ExitCode> {
   const r = await client.config(o.refresh ? { refresh: true } : {});
-  deps.io.out(o.json ? JSON.stringify(r, null, 2) : renderConfig(r, deps.now()));
+  if (o.json) {
+    deps.io.out(JSON.stringify(r, null, 2));
+    return EXIT.ok;
+  }
+  // AU-9 (issue #7): local mode's sandbox line, from `status`'s local-mode view; AU-7: each app's
+  // declared toolchains, from the optional `vmToolchains` action. Neither is a config view field.
+  const [localMode, toolchains] = await Promise.all([localModeOf(client), vmToolchainsOf(client)]);
+  deps.io.out(renderConfig(r, deps.now(), { localMode, toolchainApps: toolchains?.apps ?? [] }));
   return EXIT.ok;
+}
+
+/** AU-9 (issue #7): `status`'s local-mode view (decision 80), or null in cloud mode or unread. */
+async function localModeOf(client: ApiClient): Promise<LocalModeView | null> {
+  try {
+    const s = await client.status({});
+    return s.kind === 'factory' ? (s.health.localMode ?? null) : null;
+  } catch {
+    return null;
+  }
 }

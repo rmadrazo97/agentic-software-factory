@@ -131,6 +131,30 @@ export interface App {
    * Path to the app's devcontainer.json, relative to the app root.
    */
   environment?: string;
+  toolchains?: Toolchains;
+}
+/**
+ * What the app needs in the local VM. Omitted: the VM's default (Node 24 LTS with corepack). `factory vm toolchain sync` installs it, every download checked against vm/toolchains.lock.
+ */
+export interface Toolchains {
+  /**
+   * The Node major (22 or 24): the pinned release of that major.
+   */
+  node?: 22 | 24;
+  /**
+   * An exact Rust release, e.g. 1.91.1: installed with rustup --profile minimal.
+   */
+  rust?: string;
+  /**
+   * Extra rustup components. Needs rust.
+   */
+  rustComponents?: ("clippy" | "rustfmt" | "rust-src")[];
+  /**
+   * Ubuntu packages (apt), by plain name: e.g. libgtk-3-dev, libxkbcommon-dev.
+   *
+   * @maxItems 64
+   */
+  packages?: string[];
 }
 /**
  * The team chat door's settings the factory chooses (read only while the deployment turns the door on). Omitted: history false.

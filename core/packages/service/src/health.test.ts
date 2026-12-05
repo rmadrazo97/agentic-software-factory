@@ -211,6 +211,57 @@ describe('createHealth', () => {
   });
 });
 
+// AU-7 (plan-autonomy §3): the toolchain line, wanted (the applied apps) against found (the VM's
+// manifest through the runner's read-only `toolchains` verb). It is the optional `vmToolchains`
+// action's answer; `status`'s report never carries it (inv-X-1).
+describe('AU-7: the toolchain line', () => {
+  const withApps = (apps: Record<string, unknown>) => ({
+    current: () => ({ commit: COMMIT, runner: { harness: { version: '2.1.7' } }, apps }),
+    lastProblems: () => [],
+  });
+  const rusty = { getrusty: { toolchains: { rust: '1.91.1', packages: ['libgtk-3-dev'] } } };
+
+  it('absent when no app declares toolchains, or the sandbox is not the PoC VM (the default is unchanged)', async () => {
+    const none = createHealth(deps({ vmToolchains: async () => 'node 24.23.0\n' }));
+    await none.probe();
+    expect(none.vmToolchains()).toEqual({ appliedCommit: COMMIT, apps: [], check: null });
+    expect(await none.report()).not.toHaveProperty('toolchains');
+    const notVm = createHealth(deps({ factory: withApps(rusty) }));
+    await notVm.probe();
+    expect(notVm.vmToolchains()).toBeNull();
+    expect(await notVm.report()).not.toHaveProperty('toolchains');
+  });
+
+  it('ok when the VM holds what the apps want; toolchain-missing names a sync otherwise', async () => {
+    let manifest = 'node 24.23.0\nrust 1.91.1\n';
+    const h = createHealth(deps({ factory: withApps(rusty), vmToolchains: async () => manifest }));
+    expect(h.vmToolchains()?.check).toMatchObject({ status: 'unknown', rule: 'not-probed' });
+    await h.probe();
+    expect(h.vmToolchains()).toEqual({
+      appliedCommit: COMMIT,
+      apps: [{ name: 'getrusty', toolchains: rusty.getrusty.toolchains }],
+      check: { status: 'ok', wanted: { node: 24, rust: '1.91.1' }, found: { node: '24.23.0', rust: '1.91.1' } },
+    });
+    expect(await h.report()).not.toHaveProperty('toolchains');
+    manifest = 'node 24.23.0\n';
+    await h.probe();
+    expect(h.vmToolchains()?.check).toMatchObject({ status: 'fail', rule: 'toolchain-missing' });
+  });
+
+  it('an unreadable VM is unknown, never ok', async () => {
+    const h = createHealth(
+      deps({
+        factory: withApps(rusty),
+        vmToolchains: async () => {
+          throw new Error('ssh failed');
+        },
+      }),
+    );
+    await h.probe();
+    expect(h.vmToolchains()?.check).toMatchObject({ status: 'unknown', rule: 'vm-unavailable', found: null });
+  });
+});
+
 describe('v0.6: the probe behind its own run proxy, the pin on the seat box (3.5)', () => {
   function seatHost(calls: string[], version = '2.1.7'): HarnessHost {
     return {

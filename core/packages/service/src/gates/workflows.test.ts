@@ -89,6 +89,49 @@ jobs:
     expect(rules(GOOD.replace('    runs-on: ubuntu-latest\n', ''))).toEqual([]);
   });
 
+  // AU-9 (plan-autonomy §1): a literal OS matrix is a hosted runner; anything else still fails closed.
+  describe('AU-9: runs-on from a literal matrix', () => {
+    const withMatrix = (matrix: string, runsOn = `\${{ matrix.os }}`) =>
+      GOOD.replace('    runs-on: ubuntu-latest\n', `    strategy:\n      matrix:\n${matrix}    runs-on: ${runsOn}\n`);
+
+    it('passes when every matrix value is a literal hosted label', () => {
+      expect(rules(withMatrix('        os: [ubuntu-latest, macos-14, windows-latest]\n'))).toEqual([]);
+      expect(rules(withMatrix('        os: [ubuntu-24.04]\n', `\${{matrix.os}}`))).toEqual([]);
+      expect(
+        rules(
+          withMatrix(
+            '        os: [ubuntu-latest]\n        include:\n          - os: macos-latest\n            extra: 1\n',
+          ),
+        ),
+      ).toEqual([]);
+      expect(rules(withMatrix('        include:\n          - os: macos-latest\n'))).toEqual([]);
+    });
+
+    it('fails a self-hosted value, an expression value or an expression matrix', () => {
+      expect(rules(withMatrix('        os: [ubuntu-latest, self-hosted]\n'))).toEqual(['12:workflow-self-hosted']);
+      expect(rules(withMatrix(`        os: [ubuntu-latest, "\${{ inputs.os }}"]\n`))).toEqual([
+        '12:workflow-self-hosted',
+      ]);
+      expect(rules(withMatrix(`        os: \${{ fromJSON(vars.OSES) }}\n`))).toEqual(['12:workflow-self-hosted']);
+      expect(rules(withMatrix('        os: [ubuntu-latest]\n        include:\n          - os: self-hosted\n'))).toEqual(
+        ['14:workflow-self-hosted'],
+      );
+      expect(rules(withMatrix(`        include: \${{ fromJSON(vars.M) }}\n        os: [ubuntu-latest]\n`))).toEqual([
+        '13:workflow-self-hosted',
+      ]);
+    });
+
+    it('fails a key the matrix does not set, or an expression that is not a whole matrix key', () => {
+      expect(rules(withMatrix('        node: [20, 22]\n'))).toEqual(['12:workflow-self-hosted']);
+      expect(rules(withMatrix('        os: [ubuntu-latest]\n', `\${{ matrix.os }}-arm`))).toEqual([
+        '12:workflow-self-hosted',
+      ]);
+      expect(rules(withMatrix('        os: [ubuntu-latest]\n', `\${{ github.event.inputs.os }}`))).toEqual([
+        '12:workflow-self-hosted',
+      ]);
+    });
+  });
+
   it('workflow-environment', () => {
     expect(
       rules(GOOD.replace('    runs-on: ubuntu-latest\n', '    runs-on: ubuntu-latest\n    environment: prod\n')),

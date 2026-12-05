@@ -720,6 +720,12 @@ export const OnboardInputSchema = z
   .strict();
 export type OnboardInput = z.infer<typeof OnboardInputSchema>;
 
+// AU-9 (plan-autonomy §1): the app's real commit (`run.appCommit`) for `AGENTS.md`'s source line.
+// The sandbox re-inits git, so `git rev-parse HEAD` in the checkout names a VM-only commit. The
+// service writes this file beside the onboard scripts (`<sha>\n`); the step input is unchanged
+// (inv-X-1: a served schema does not grow), as with issue 24's `secret-fixtures`.
+export const SOURCE_COMMIT_KIT_FILE = 'source-commit';
+
 // ---- v1.x (V1x contracts design D3): `ask` and `scan` ----
 
 /** A pack agent reference, `<pack>:<name>` (e.g. `security:log-triage`, `core:answer`). */

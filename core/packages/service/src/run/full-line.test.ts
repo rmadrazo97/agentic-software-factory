@@ -573,6 +573,7 @@ describe.skipIf(!hasDatabase)('route onboard', () => {
   it('v0.8 (onboarding §3, request ahead-v08-onboard §5): the step gets the history aggregates, never history', async () => {
     w = await makeWorld('onboard_history');
     const steps = recordSteps(w);
+    const files = recordHarnessFiles(w, KIT_DIR);
     const cfg = w.applied.config as EffectiveConfig;
     w.applied.config = { ...cfg, policy: { ...cfg.policy, history: 'aggregates' } };
     const { item, run } = await onboardRun(w, (repo) =>
@@ -587,6 +588,11 @@ describe.skipIf(!hasDatabase)('route onboard', () => {
       window: { commits: expect.any(Number) },
     });
     expect(JSON.stringify(input)).not.toContain('Alice');
+    // AU-9: the app's real commit reaches the step as a kit file beside the scripts (the sandbox's
+    // git re-init is not it); the step input is unchanged (inv-X-1).
+    expect(input).not.toHaveProperty('appCommit');
+    const kit = files[0]?.find((e) => e.path === 'onboard-scripts/source-commit');
+    expect(kit?.type === 'file' && kit.content.toString()).toBe(`${run.appCommit}\n`);
   });
 
   it('v0.8: with `history: none` the step gets `history: null`', async () => {
@@ -659,6 +665,65 @@ describe.skipIf(!hasDatabase)('route onboard', () => {
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'checks' });
     expect(w.controlPublisher.calls).toHaveLength(0);
     expect(w.publisher.published).toHaveLength(0);
+    // AU-9 (issue #12): the check that failed it, as fixed fields in the service log.
+    expect(w.log.lines.find((l) => l.event === 'run.onboard_check_failed')?.fields).toMatchObject({
+      runId: run.id,
+      check: 'secret-findings',
+      issues: 0,
+      paths: '',
+    });
+  });
+
+  it('AU-9 (issue #12): a report that does not parse fails `harness` and logs the zod paths and codes, never values', async () => {
+    w = await makeWorld('onboard_badreport');
+    const { item, run } = await onboardRun(w);
+    script(w, item.key, onboardBehaviour(2), {
+      outputs: {
+        onboard: {
+          level: 3,
+          commands: [{ kind: 'install', command: 'pnpm i', extra: 'Alice' }],
+          baseline: { build: true, failing: 0, flaky: 0 },
+          secretFindings: 0,
+          gaps: [],
+          agentsMd: ['AGENTS.md'],
+        },
+      },
+    });
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'harness' });
+    const logged = w.log.lines.find((l) => l.event === 'run.onboard_check_failed');
+    expect(logged?.level).toBe('warn');
+    const data = logged?.fields as { check: string; issues: number; paths: string };
+    expect(data.check).toBe('report-parse');
+    expect(data.issues).toBeGreaterThan(0);
+    expect(data.paths.split(' ').map((x) => x.split(':')[0])).toContain('level');
+    expect(data.paths).toMatch(/^[A-Za-z0-9_.?:\s-]*$/);
+    expect(JSON.stringify(data)).not.toContain('Alice');
+    expect(JSON.stringify(data)).not.toContain('pnpm');
+    // inv-X-1: no new run-log event name (`status`'s served schema does not grow).
+    expect((await events(w.store, run.id)).map((e) => e.event)).not.toContain('onboard.check_failed');
+  });
+
+  it('AU-9 (issue #12): a failed onboarding item retries from its accepted estimate, from the repo head; a taken name refuses', async () => {
+    w = await makeWorld('onboard_retry');
+    const { item, run } = await onboardRun(w);
+    script(w, item.key, onboardBehaviour(2), { outputs: { onboard: { level: 9 } } });
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'harness' });
+    const head = await w.forge.defaultBranch({ owner: OWNER.login, name: 'shop' });
+    const r = await w.http.call('retry', { key: item.key });
+    expect(r).toMatchObject({ key: item.key, state: 'queued' });
+    const again = await w.store.getRun(r.runId);
+    expect(again).toMatchObject({ app: 'shop', appCommit: head.sha, state: 'queued' });
+    expect(again?.id).not.toBe(run.id);
+    // The run ran once more with the same estimate (no new accept): it fails the same way here.
+    await w.run.worker.tick();
+    expect(await w.store.getRun(r.runId)).toMatchObject({ state: 'failed', reason: 'harness' });
+    // Once the name is configured (another onboarding merged meanwhile) a retry refuses.
+    const cfg = w.applied.config;
+    if (!cfg) throw new Error('no config');
+    w.applied.config = { ...cfg, apps: { ...cfg.apps, shop: { repo: { owner: OWNER.login, name: 'shop' } } } };
+    await expect(w.http.call('retry', { key: item.key })).rejects.toMatchObject({ rule: 'app-exists' });
   });
 
   it('(ag) an onboard step that edits another file opens no pull request (`forbidden-path`)', async () => {

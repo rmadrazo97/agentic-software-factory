@@ -510,7 +510,8 @@ step_tools() {
   # The loopback API's bearer tokens, one per door (review m2): random, never printed.
   local tok
   for tok in "$ASF_API_TOKEN" "$ASF_SLACK_API_TOKEN"; do
-    if [ ! -s "$tok" ] || ! grep -Eq '^[A-Za-z0-9._~+/=-]{32,256}$' "$tok"; then
+    # AU-9 (issue #3): asf_token_ok (poc.sh) works on BSD and GNU alike.
+    if ! asf_token_ok "$tok"; then
       od -An -tx1 -N32 /dev/urandom | tr -d ' \n' | asf_write_private "$tok"
       asf_ok "API token created ($tok)"
     else
@@ -582,6 +583,8 @@ step_vm() {
     rm -rf "$stage"
     mkdir -p "$stage"
     cp "$ASF_CORE_DIR/vm/provision.sh" "$ASF_CORE_DIR/vm/asf-runner" "$ASF_CORE_DIR/vm/nftables.conf" "$stage/"
+    # AU-7: the VM's Node 24 LTS, checked against the pinned table.
+    cp "$ASF_CORE_DIR/vm/toolchain.sh" "$ASF_CORE_DIR/vm/toolchains.lock" "$stage/"
     cp -R "$ASF_CORE_DIR/vm/skel" "$stage/skel"
     cp "$ASF_VM_KEY.pub" "$stage/asf-ctl.pub"
     printf 'claude_version=%s\napi_port=%s\nmcp_port=%s\n' "$ver" "$(asf_api_port)" "$(asf_mcp_port)" >"$stage/provision.env"

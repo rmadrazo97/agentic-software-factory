@@ -8,8 +8,10 @@ import {
   type HandoverCheck,
   type NewRun,
   NO_ACCEPTED_BRIEF_RULE,
+  type Repo,
   SESSION_HEAD_REFUSAL_RULES,
   StoreConflictError,
+  V03_ACTION_ERRORS,
   type WorkItem,
 } from '@asf/api';
 import { startClassOf } from '../budget/start-class.js';
@@ -97,13 +99,29 @@ export async function retry(
   if (brief.redactedAt) throw textExpired();
   const config = ctx.factory.current();
   if (!config) throw new ApiError('unavailable', 'no applied configuration', 'config-invalid');
-  const repo = config.apps[item.app]?.repo;
-  if (!repo) throw new ApiError('refused', 'the app is not configured', 'unknown-app');
+  // AU-9 (issue #12): a failed onboarding item retries from its accepted estimate. Its app is not
+  // configured until onboarding succeeds, so its repo is the item's own (as at accept), the name
+  // must still be free (`app-exists`), and it starts from the repo's protected head, never a
+  // session pull request.
+  const onboarding = brief.body.route === 'onboard';
+  if (onboarding) {
+    if (Object.hasOwn(config.apps, item.app)) {
+      throw new ApiError(V03_ACTION_ERRORS['app-exists'], 'an app of that name is already configured', 'app-exists');
+    }
+    if (!item.onboardRepo)
+      throw new ApiError('unavailable', 'the onboarding repo could not be read; nothing was started');
+  } else {
+    const repo = config.apps[item.app]?.repo;
+    if (!repo) throw new ApiError('refused', 'the app is not configured', 'unknown-app');
+  }
   const modelId = runnerModelId(config);
   if (!modelId) throw new ApiError('refused', 'the runner model is not allowed', 'model-not-allowed');
   // v0.7 (3.1, 3.6): a retry is a new run, on the route the applied model map selects now.
   const { route, spendNote } = newRunRoute(ctx, config);
-  const start = await resolveStart(ctx, item, caller);
+  const start =
+    onboarding && item.onboardRepo
+      ? await onboardRepoHead(ctx, item.onboardRepo)
+      : await resolveStart(ctx, item, caller);
   const delivered = ctx.sandbox.delivers();
   const fields: Omit<NewRun, 'briefId' | 'trigger'> = {
     workItemId: item.id,
@@ -140,6 +158,15 @@ export async function retry(
   } catch (err) {
     if (err instanceof StoreConflictError) throw new ApiError('conflict', 'the item moved; try again', err.code);
     throw err;
+  }
+}
+
+/** AU-9 (issue #12): an onboarding retry's base, the repo's protected head (as at accept). */
+async function onboardRepoHead(ctx: ServiceContext, repo: Repo): Promise<HandoverStart> {
+  try {
+    return { startFrom: 'base', commit: (await ctx.forge.defaultBranch(repo)).sha, sessionPr: null };
+  } catch {
+    throw new ApiError('unavailable', 'the forge could not be read; nothing was started');
   }
 }
 

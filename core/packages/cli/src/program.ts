@@ -42,6 +42,8 @@ import { loginCommand, logoutCommand, startCommand, upCommand } from './commands
 import { shadowBundleCommand, shadowCheckCommand, shadowCleanCommand, shadowPrepCommand } from './commands/shadow.js';
 import { statusCommand } from './commands/status.js';
 import { validateCommand } from './commands/validate.js';
+// AU-7: `factory vm toolchain sync`.
+import { vmToolchainSyncCommand } from './commands/vm.js';
 import { type Connection, connect } from './connect.js';
 import type { CliDeps } from './deps.js';
 import { CliError, EXIT, type ExitCode } from './errors.js';
@@ -443,6 +445,17 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .description('Start the VM, Postgres, the service and the Slack door if set up')
     .argument('[args...]', 'passed to the start-up script')
     .action(run(async (args: string[]) => upCommand(deps, args)));
+
+  // ---- AU-7 (plan-autonomy §3): the local VM's toolchains, as the apps declare them. ----
+  const vm = program.command('vm').description('The local VM (local mode)');
+  vm.command('toolchain')
+    .description('The VM’s toolchains (apps.<app>.toolchains in factory.yaml)')
+    .command('sync')
+    .description(
+      'Install the toolchains the apps declare in the VM: Node, Rust and apt packages, each download checked against vm/toolchains.lock',
+    )
+    .option('--dry-run', 'print the plan only')
+    .action(run(async (o: { dryRun?: boolean }) => vmToolchainSyncCommand(deps, (await api()).client, o)));
 
   // ---- v1.x SHD (wave 3): `core:shadow`'s local prep (its `scripts/prep.sh` calls these). Hidden
   // and local: no service action; off until the sheet's shadowing block and a written consent are

@@ -237,6 +237,39 @@
         "environment": {
           "description": "Path to the app's devcontainer.json, relative to the app root.",
           "$ref": "#/$defs/relPath"
+        },
+        "toolchains": { "$ref": "#/$defs/toolchains" }
+      }
+    },
+    "toolchains": {
+      "$comment": "AU-7 (plan-autonomy): the app's VM toolchains, installed by `factory vm toolchain sync`.",
+      "title": "Toolchains",
+      "description": "What the app needs in the local VM. Omitted: the VM's default (Node 24 LTS with corepack). `factory vm toolchain sync` installs it, every download checked against vm/toolchains.lock.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "node": {
+          "description": "The Node major (22 or 24): the pinned release of that major.",
+          "type": "integer",
+          "enum": [22, 24]
+        },
+        "rust": {
+          "description": "An exact Rust release, e.g. 1.91.1: installed with rustup --profile minimal.",
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,3})\\.(0|[1-9][0-9]{0,3})\\.(0|[1-9][0-9]{0,3})$"
+        },
+        "rustComponents": {
+          "description": "Extra rustup components. Needs rust.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["clippy", "rustfmt", "rust-src"] }
+        },
+        "packages": {
+          "description": "Ubuntu packages (apt), by plain name: e.g. libgtk-3-dev, libxkbcommon-dev.",
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 64,
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9+.-]{1,62}$" }
         }
       }
     }

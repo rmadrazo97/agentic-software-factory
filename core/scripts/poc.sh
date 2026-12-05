@@ -13,6 +13,11 @@
 #   poc.sh uninstall-service   so the factory starts at login; removes it again.
 #   poc.sh run-service         Foreground entries the user-service units call (run-service
 #   poc.sh run-slack           starts Postgres and the VM first).
+#   poc.sh toolchain-sync <key=value>...
+#                              AU-7: installs the VM's toolchains (`factory vm toolchain sync`
+#                              passes node=, rust=, rust_components=, packages=): streams
+#                              vm/toolchain.sh and the pinned checksum table vm/toolchains.lock
+#                              into the VM and runs it as root there. Nothing is fetched here.
 #
 # Every path derives from $HOME: config in ~/.config/asf (0700, files 0600), data, logs and
 # Postgres in ~/.local/share/asf. Nothing here prints a secret. poc-setup.sh sources this file
@@ -108,6 +113,20 @@ asf_write_private() {
     return 1
   fi
   mv -f "$tmp" "$dest"
+}
+
+# AU-9 (issue #3): an API token file holds one line of 32 to 256 characters of
+# [A-Za-z0-9._~+/=-]. Bash builtins only: BSD grep caps a repetition bound at 255 (RE_DUP_MAX), so
+# `{32,256}` errored on macOS and every setup run replaced a valid token.
+asf_token_ok() {
+  local t='' n
+  [ -s "$1" ] || return 1
+  n="$(wc -l <"$1" | tr -d ' ')"
+  [ "$n" -le 1 ] || return 1
+  IFS= read -r t <"$1" || [ -n "$t" ] || return 1
+  [ "${#t}" -ge 32 ] && [ "${#t}" -le 256 ] || return 1
+  case $t in *[!A-Za-z0-9._~+/=-]*) return 1 ;; esac
+  return 0
 }
 
 asf_state_get() {
@@ -724,6 +743,67 @@ asf_cmd_status() {
   esac
 }
 
+# ---- AU-7: the VM's toolchains ----
+
+asf_cmd_toolchain_sync() { # key=value words, each checked here and again in the VM
+  local kv stage log line seen=' ' key
+  asf_have_lima || asf_die "Lima (limactl) not found: the VM is not set up"
+  [ "$(asf_vm_status)" = Running ] || asf_die "the VM '$ASF_VM_NAME' is not running: factory up"
+  if [ ! -f "$ASF_CORE_DIR/vm/toolchain.sh" ] || [ ! -f "$ASF_CORE_DIR/vm/toolchains.lock" ]; then
+    asf_die "vm/toolchain.sh or vm/toolchains.lock is missing from $ASF_CORE_DIR"
+  fi
+  mkdir -p "$ASF_RUN_DIR"
+  stage="$(mktemp -d "$ASF_RUN_DIR/toolchain.XXXXXX")"
+  cp "$ASF_CORE_DIR/vm/toolchain.sh" "$ASF_CORE_DIR/vm/toolchains.lock" "$stage/"
+  : >"$stage/toolchains.env"
+  for kv in "$@"; do
+    key=${kv%%=*}
+    case $key in
+      node | rust | rust_components | packages) ;;
+      *)
+        rm -rf "$stage"
+        asf_die "toolchain-sync takes node=, rust=, rust_components= and packages= only"
+        ;;
+    esac
+    case "$kv" in
+      *=*) ;;
+      *)
+        rm -rf "$stage"
+        asf_die "toolchain-sync: $key needs a value (key=value)"
+        ;;
+    esac
+    case "${kv#*=}" in
+      *[!A-Za-z0-9.,+-]*)
+        rm -rf "$stage"
+        asf_die "toolchain-sync: bad characters in $key"
+        ;;
+    esac
+    case $seen in
+      *" $key "*)
+        rm -rf "$stage"
+        asf_die "toolchain-sync: $key given twice"
+        ;;
+    esac
+    seen="$seen$key "
+    printf '%s\n' "$kv" >>"$stage/toolchains.env"
+  done
+  log="$ASF_RUN_DIR/toolchain-sync.log"
+  asf_say "syncing the VM's toolchains; log: $log"
+  # No host folder is mounted: the files travel as a tar on stdin, as provisioning's do.
+  # shellcheck disable=SC2016 # the script runs in the VM
+  if ! tar -C "$stage" -cf - . | limactl shell --workdir / "$ASF_VM_NAME" sudo bash -c \
+    'set -e; d=/var/lib/asf-toolchain-src; rm -rf "$d"; install -d -m 0700 "$d"; tar -x -f - -C "$d" --no-same-owner; exec bash "$d/toolchain.sh" apply --src "$d"' \
+    >"$log" 2>&1; then
+    rm -rf "$stage"
+    tail -n 20 "$log" >&2
+    asf_die "toolchain sync failed (log: $log)"
+  fi
+  rm -rf "$stage"
+  line="$(grep '^ASF-TOOLCHAIN-OK ' "$log" | tail -n 1)"
+  [ -n "$line" ] || asf_die "toolchain sync did not finish (log: $log)"
+  asf_ok "${line#ASF-TOOLCHAIN-OK }"
+}
+
 asf_poc_main() {
   set -euo pipefail
   local cmd=${1:-}
@@ -733,6 +813,7 @@ asf_poc_main() {
     down) asf_cmd_down "${1:-}" ;;
     restart) asf_cmd_restart "${1:-}" ;;
     status) asf_cmd_status ;;
+    toolchain-sync) asf_cmd_toolchain_sync "$@" ;;
     install-service) asf_install_service ;;
     uninstall-service) asf_uninstall_service ;;
     run-service)

@@ -181,6 +181,31 @@ const SECRET_FIXTURES =
 // v1.x MAP (wave 2 wiring): `path` and `readers` are MAP's own rows; `environment` stays refused.
 const NO_ENVIRONMENT =
   "no sandbox adapter boots an app's devcontainer yet: environment stays refused until one does (MAP)";
+// AU-7 (plan-autonomy §3): the app's VM toolchains.
+const TOOLCHAINS =
+  "the local VM's toolchains, installed by `factory vm toolchain sync` with every download checked against vm/toolchains.lock and shown in `factory status`; one VM holds one Node major and one Rust version, so apps must agree; absent: Node 24 LTS with corepack";
+/** AU-7: the toolchain block of another app that declares a different `key` (one VM holds one). */
+function toolchainConflict(v: SubsetValue, key: 'node' | 'rust'): Narrowing {
+  const self = v.keys[0];
+  for (const [name, app] of Object.entries(v.factory?.spec.apps ?? {})) {
+    const other = app.toolchains?.[key];
+    if (name !== self && other !== undefined && other !== v.value) {
+      return {
+        refuse: `apps ${self} and ${name} want ${key} ${String(v.value)} and ${String(other)}: one VM holds one`,
+        fix: `Declare the same ${key} in both apps, or drop it from one.`,
+        rule: 'toolchain-conflict',
+      };
+    }
+  }
+  return null;
+}
+const rustComponentsNarrow = (v: SubsetValue): Narrowing => {
+  const app = v.keys[0];
+  const rust = app === undefined ? undefined : v.factory?.spec.apps?.[app]?.toolchains?.rust;
+  return rust === undefined && (v.value as unknown[]).length > 0
+    ? { refuse: 'rustComponents needs rust in the same block', fix: 'Add rust: <x.y.z>, or drop rustComponents.' }
+    : null;
+};
 const mapRow = (path: string): SubsetRow => {
   const row = MAP_SUBSET_ROWS.find((r) => r.path === path);
   if (!row) throw new Error(`MAP row ${path} missing`);
@@ -656,6 +681,29 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   // tier); the environment stays refused until a sandbox adapter boots it.
   mapRow('factory:spec.apps.*.path'),
   { path: 'factory:spec.apps.*.environment', class: 'refused', reason: NO_ENVIRONMENT },
+  // AU-7 (plan-autonomy §3): the app's VM toolchains. Read by `factory vm toolchain sync` and the
+  // status probe; a run never changes them (factory.yaml is an always-human path). Absent: the VM's
+  // default, Node 24 LTS.
+  { path: 'factory:spec.apps.*.toolchains', class: 'enforced', reason: TOOLCHAINS },
+  {
+    path: 'factory:spec.apps.*.toolchains.node',
+    class: 'enforced',
+    reason: `${TOOLCHAINS}: the Node major`,
+    narrow: (v) => toolchainConflict(v, 'node'),
+  },
+  {
+    path: 'factory:spec.apps.*.toolchains.rust',
+    class: 'enforced',
+    reason: `${TOOLCHAINS}: the Rust release`,
+    narrow: (v) => toolchainConflict(v, 'rust'),
+  },
+  {
+    path: 'factory:spec.apps.*.toolchains.rustComponents',
+    class: 'enforced',
+    reason: `${TOOLCHAINS}: rustup components`,
+    narrow: rustComponentsNarrow,
+  },
+  { path: 'factory:spec.apps.*.toolchains.packages', class: 'enforced', reason: `${TOOLCHAINS}: apt packages` },
   // v1.x CHT (decision 65): the factory's code chooses whether the team chat door reads channels.
   // Absent: history off (X1: `EffectiveConfig.chat` stays absent, and nothing reads it while
   // `DeployConfig.chat` is unset).

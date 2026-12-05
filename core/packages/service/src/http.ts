@@ -80,6 +80,8 @@ export interface OptionalActionHandlers {
   chatWhoami?: OptionalActionHandler<'chatWhoami'>;
   chatLinkCode?: OptionalActionHandler<'chatLinkCode'>;
   chatUnlink?: OptionalActionHandler<'chatUnlink'>;
+  /** AU-7: the PoC VM's toolchains, only on the `poc-vm` sandbox adapter. A read, as `status`. */
+  vmToolchains?: OptionalActionHandler<'vmToolchains'>;
 }
 
 /**
@@ -425,6 +427,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     chatLinkCode: 'status',
     chatUnlink: 'status',
     externalStatus: 'status',
+    // AU-7: a read of the VM's toolchains.
+    vmToolchains: 'status',
   };
   // ---- v1.x CHT (wave 2): the team chat door's routes (`slack` only; bound only while on) ----
   /** One team call: `slack` door, linked person, that person's level now, then the action as them. */

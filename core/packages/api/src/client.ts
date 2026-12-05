@@ -42,6 +42,11 @@ export type ApiClient = {
    * `DeployConfig.ask` is set; otherwise the call answers `not-found` (no such route).
    */
   ask(input: OptionalActionInput<'ask'>): Promise<OptionalActionOutput<'ask'>>;
+  /**
+   * AU-7: `vmToolchains`, an optional action served only on the PoC VM; elsewhere the call answers
+   * `not-found` (no such route). Optional here so a hand-made client need not carry it.
+   */
+  vmToolchains?(input: OptionalActionInput<'vmToolchains'>): Promise<OptionalActionOutput<'vmToolchains'>>;
 };
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -99,6 +104,9 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
     call,
     ask: (input: OptionalActionInput<'ask'>) =>
       post(OPTIONAL_ACTIONS.ask as unknown as Def, input) as Promise<OptionalActionOutput<'ask'>>,
+    // AU-7: the PoC VM's toolchains (served only on that adapter).
+    vmToolchains: (input: OptionalActionInput<'vmToolchains'>) =>
+      post(OPTIONAL_ACTIONS.vmToolchains as unknown as Def, input) as Promise<OptionalActionOutput<'vmToolchains'>>,
   } as Record<string, unknown>;
   for (const n of HTTP_ACTION_NAMES) client[n] = (input: never) => call(n, input);
   return client as ApiClient;

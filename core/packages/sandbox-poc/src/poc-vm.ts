@@ -166,6 +166,17 @@ export class PocVmSandbox implements Sandbox {
     return parseList(r.stdout.toString('utf8')).filter((h) => runId === undefined || h.runId === runId);
   }
 
+  /**
+   * AU-7: the VM's toolchain manifest as the runner's read-only `toolchains` verb prints it
+   * (`node <x.y.z>` and `rust <x.y.z>` lines only). Not part of the `Sandbox` seam: `factory status`
+   * reads it for the PoC VM only.
+   */
+  async toolchains(): Promise<string> {
+    const r = await this.call('toolchains', [], { stdoutKeep: 4096 });
+    if (r.code !== RUNNER_EXIT.ok) this.fail('toolchains', r);
+    return r.stdout.toString('utf8');
+  }
+
   private async call(
     verb: string,
     args: string[],

@@ -13,7 +13,21 @@
 // v0.4 §1: the export line (on or off, backlog rows, oldest unsent age), read live from the cursor.
 // v0.8 (3.1): `createHealthz`, the fixed fields of `GET /healthz` and `factory-admin health`.
 import { stat } from 'node:fs/promises';
-import { type ExportHealth, type LocalModeView, LocalModeViewSchema, type Store } from '@asf/api';
+import {
+  type AppToolchains,
+  anyToolchains,
+  type ExportHealth,
+  type LocalModeView,
+  LocalModeViewSchema,
+  parseToolchainProbe,
+  planVmToolchains,
+  type Store,
+  type ToolchainsCheck,
+  type ToolchainsFound,
+  toolchainsCheck,
+  VM_DEFAULT_NODE_MAJOR,
+  type VmToolchainsView,
+} from '@asf/api';
 import {
   type EgressPlan,
   type Harness,
@@ -43,6 +57,11 @@ export interface HealthProbe extends HealthReporter {
    * slot is busy (a step is running), keeping the last result.
    */
   probe(): Promise<void>;
+  /**
+   * AU-7: the optional `vmToolchains` action's answer: the apps' declared toolchains and wanted
+   * against found (the manifest as last probed). Null: not the PoC VM (the action is not served).
+   */
+  vmToolchains(): VmToolchainsView | null;
 }
 
 export interface HealthDeps {
@@ -66,6 +85,19 @@ export interface HealthDeps {
   now: () => Date;
   /** Decision 80: local mode's view (what it sets aside); null or absent in cloud mode. */
   localMode?: LocalModeView | null;
+  /**
+   * AU-7: the PoC VM's toolchain manifest (the runner's read-only `toolchains` verb). Absent: not
+   * the PoC VM, and status shows no toolchain line.
+   */
+  vmToolchains?: () => Promise<string>;
+}
+
+/** AU-7: each applied app's declared toolchains. */
+function appToolchains(apps: Record<string, unknown>): { name: string; toolchains?: AppToolchains }[] {
+  return Object.entries(apps).map(([name, a]) => {
+    const t = (a as { toolchains?: AppToolchains } | null)?.toolchains;
+    return t ? { name, toolchains: t } : { name };
+  });
 }
 
 const RULE_RE = /^[a-z0-9-]{1,64}$/;
@@ -103,6 +135,9 @@ export function createHealth(deps: HealthDeps): HealthProbe {
   let pinRule: string | undefined = 'not-probed';
   let ci: CiCheckView[] = [];
   let probing: Promise<void> | null = null;
+  // AU-7: the VM's toolchains as last read, and why not when they could not be.
+  let tcFound: ToolchainsFound | null = null;
+  let tcRule: string | undefined = 'not-probed';
 
   async function probeVm(): Promise<void> {
     const stepId = `probe-${deps.now().getTime()}-${++probeSeq}`;
@@ -193,10 +228,42 @@ export function createHealth(deps: HealthDeps): HealthProbe {
     ci = out;
   }
 
+  /** AU-7: reads the VM's manifest when some app declares toolchains (no sandbox slot: read only). */
+  async function probeToolchains(): Promise<void> {
+    const cfg = deps.factory.current();
+    if (!deps.vmToolchains || !cfg || !anyToolchains(appToolchains(cfg.apps))) return;
+    try {
+      tcFound = parseToolchainProbe(await deps.vmToolchains());
+      tcRule = undefined;
+    } catch {
+      tcFound = null;
+      tcRule = 'vm-unavailable';
+      deps.log.warn('health.toolchains_unreadable');
+    }
+  }
+
+  /** AU-7: wanted against found; null (no line) when no app declares toolchains or not the PoC VM. */
+  function toolchainsLine(cfg: ReturnType<HealthDeps['factory']['current']>): ToolchainsCheck | null {
+    if (!deps.vmToolchains || !cfg) return null;
+    const apps = appToolchains(cfg.apps);
+    if (!anyToolchains(apps)) return null;
+    const p = planVmToolchains(apps);
+    if (!p.ok) {
+      return {
+        status: 'fail',
+        rule: 'toolchain-conflict',
+        wanted: { node: VM_DEFAULT_NODE_MAJOR, rust: null },
+        found: tcFound,
+      };
+    }
+    return toolchainsCheck(p.plan, tcFound, tcRule);
+  }
+
   async function doProbe(): Promise<void> {
     const slot = await deps.store.withSandboxSlot(probeVm, { wait: false });
     if (!slot.acquired) deps.log.info('health.vm_skipped', { rule: 'slot-busy' });
     await probeCi();
+    await probeToolchains();
   }
 
   /**
@@ -275,6 +342,17 @@ export function createHealth(deps: HealthDeps): HealthProbe {
         // Decision 80: local mode, first in every door (absent in cloud mode).
         ...(deps.localMode ? { localMode: deps.localMode } : {}),
       };
+    },
+
+    vmToolchains() {
+      if (!deps.vmToolchains) return null;
+      const cfg = deps.factory.current();
+      const apps = cfg
+        ? appToolchains(cfg.apps)
+            .flatMap((a) => (a.toolchains ? [{ name: a.name, toolchains: structuredClone(a.toolchains) }] : []))
+            .sort((a, b) => a.name.localeCompare(b.name))
+        : [];
+      return { appliedCommit: cfg?.commit ?? null, apps, check: toolchainsLine(cfg) };
     },
   };
 }

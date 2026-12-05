@@ -68,7 +68,7 @@ import {
 import { checkCredentialRegistry } from './credentials/index.js';
 import { createDoorAuthLog } from './door-auth-log.js';
 import { createHealth, createHealthz, type HealthProbe } from './health.js';
-import { createHttpApi, type DoorAuthorization, type HttpApi } from './http.js';
+import { createHttpApi, type DoorAuthorization, type HttpApi, type OptionalActionHandlers } from './http.js';
 import { privateTracker } from './items/index.js';
 import type { People } from './launch-context.js';
 import {
@@ -524,6 +524,8 @@ export async function startService(
       log,
       now: () => clock.now(),
       localMode: localModeViewOf(config),
+      // AU-7: the PoC VM's toolchain manifest for `vmToolchains` (absent on any other adapter).
+      ...vmToolchainsOf(adapters.sandbox),
     });
 
     // The configured port until the MCP door listens; then the door's bound address.
@@ -714,13 +716,16 @@ export async function startService(
 
     // v0.8 (3.1): `GET /healthz`, the fixed health fields, under the same token and Host rules.
     const healthz = createHealthz({ health, store, now: () => clock.now() });
+    // AU-7: `vmToolchains` is served only on the PoC VM adapter (elsewhere no route, as before).
+    const vmToolchainsServed = health.vmToolchains() !== null;
     const api: HttpApi = createHttpApi({
-      ...(askServing || chatServing
+      ...(askServing || chatServing || vmToolchainsServed
         ? {
             optional: {
               ...(askServing ? { ask: (input, caller, user) => askServing.ask(input, caller, user) } : {}),
               // v1.x CHT (wave 2): the `slack` door's link actions.
               ...(chatServing ? chatServing.optional : {}),
+              ...(vmToolchainsServed ? { vmToolchains: vmToolchainsHandler(health) } : {}),
             },
           }
         : {}),
@@ -1066,4 +1071,15 @@ if (isEntryPoint()) {
     process.stderr.write(`asf service: start refused (${code}): ${e instanceof Error ? e.message : ''}\n`);
     process.exit(1);
   });
+}
+
+/** AU-7: the `vmToolchains` handler, from the health probe's last read of the VM's manifest. */
+function vmToolchainsHandler(health: HealthProbe): NonNullable<OptionalActionHandlers['vmToolchains']> {
+  return async () => health.vmToolchains() ?? { appliedCommit: null, apps: [], check: null };
+}
+
+/** AU-7: the PoC VM sandbox's read-only `toolchains` verb, or nothing for any other adapter. */
+function vmToolchainsOf(sandbox: { adapter: string }): { vmToolchains?: () => Promise<string> } {
+  const read = (sandbox as { toolchains?: () => Promise<string> }).toolchains;
+  return sandbox.adapter === 'poc-vm' && typeof read === 'function' ? { vmToolchains: () => read.call(sandbox) } : {};
 }

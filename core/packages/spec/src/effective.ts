@@ -244,6 +244,8 @@ export function buildEffectiveConfig(
           // v1.x MAP: the app root (no trailing `/`) and its devcontainer; absent stays absent (X1).
           ...(app.path !== undefined ? { path: app.path.replace(/\/+$/u, '') } : {}),
           ...(app.environment !== undefined ? { environment: app.environment } : {}),
+          // AU-7: the app's VM toolchains; absent stays absent (X1).
+          ...(app.toolchains !== undefined ? { toolchains: structuredClone(app.toolchains) } : {}),
         },
       ]),
     ),

@@ -15,6 +15,9 @@
 #   destroy <run> <step>             kill every run-user process, remove the folder, reset the home
 #                                    (idempotent)
 #   list    [<run>]                  "<run> <step>" per live step folder
+#   toolchains                       AU-7: "node <x.y.z>" and "rust <x.y.z>" from the root-owned
+#                                    manifest vm/toolchain.sh writes (/etc/asf/toolchains); read
+#                                    only, no lock, nothing else of the file is printed
 #
 # exec reads a header from stdin before the child's stdin, NUL-terminated fields:
 #   ASF-EXEC-1, cwd (relative to the step folder), argc, argv..., envc, NAME=VALUE...
@@ -803,6 +806,19 @@ cmd_list() {
   done
 }
 
+# AU-7: the VM's toolchains as vm/toolchain.sh recorded them. Only a root-owned regular file is
+# read, and only its `node` and `rust` lines with an x.y.z version are printed (nothing when absent).
+readonly TOOLCHAIN_MANIFEST=/etc/asf/toolchains
+cmd_toolchains() {
+  local line
+  [ -f "$TOOLCHAIN_MANIFEST" ] && [ ! -L "$TOOLCHAIN_MANIFEST" ] || return 0
+  [ "$(owner_of "$TOOLCHAIN_MANIFEST")" = 0 ] || return 0
+  head -c 4096 "$TOOLCHAIN_MANIFEST" | while IFS= read -r line || [ -n "$line" ]; do
+    [[ $line =~ ^(node|rust)\ [0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$ ]] && printf '%s\n' "$line"
+  done
+  return 0
+}
+
 # ---- entry ----
 
 main() {
@@ -847,6 +863,12 @@ main() {
     [ "$n" -le 2 ] || die "$E_USAGE" "usage: list [<run>]"
     if [ "$n" = 2 ]; then [[ ${w[1]} =~ $ID_RE ]] || die "$E_USAGE" "bad id"; fi
     cmd_list "${w[1]:-}"
+    exit 0
+    ;;
+  toolchains)
+    # AU-7: what `factory status` shows as found. Read-only; validated lines only.
+    [ "$n" = 1 ] || die "$E_USAGE" "usage: toolchains"
+    cmd_toolchains
     exit 0
     ;;
   *) die "$E_USAGE" "unknown verb" ;;
