@@ -208,3 +208,54 @@ describe('explain shows the switches where a policy sets them', () => {
     expect(rows.filter((r) => /fixSteps|followUpOnExhausted|reviewAgent/.test(r.path))).toEqual([]);
   });
 });
+
+// S-M5 (whole-release review): `conflictSteps`, the switch and budget of AU-12's conflict fix.
+describe('S-M5: conflictSteps', () => {
+  it('absent stays absent', () => {
+    const policy = validateFactory(v01Files(), target).config?.policy as unknown as Record<string, unknown>;
+    expect(Object.hasOwn(policy, 'conflictSteps')).toBe(false);
+  });
+
+  it.each([0, 1, 5])('conflictSteps %i is accepted and carried', (n) => {
+    const r = validateFactory(v01Files(withSpec({ conflictSteps: n })), target);
+    expect(r.problems).toEqual([]);
+    expect(r.config?.policy.conflictSteps).toBe(n);
+  });
+
+  it.each([6, -1, 1.5, '1'])('conflictSteps %p is refused by the schema', (n) => {
+    const r = validateFactory(v01Files(withSpec({ conflictSteps: n })), target);
+    expect(r.problems.length).toBeGreaterThan(0);
+    expect(r.config).toBeNull();
+  });
+
+  it('a pack repo policy that sets it is refused; a listed pack policy’s value is dropped', () => {
+    const r = validateFactory(packTree({ conflictSteps: 1 }), target);
+    expect(r.problems.map((p) => `${p.file} ${p.rule}`)).toEqual(['policies/baseline.yaml unsupported-in-v0.1']);
+    const loaded = loadWithPack({
+      files: v01Files((d) => {
+        d.factory.spec.policies = ['local', 'core:baseline'];
+      }),
+      ...target,
+      packPolicies: new Map([['baseline', { conflictSteps: 5 }]]),
+    });
+    expect(loaded.ok).toBe(true);
+    if (loaded.ok) expect(Object.hasOwn(loaded.config.policy, 'conflictSteps')).toBe(false);
+    expect(subsetRow('policy:spec.conflictSteps')?.class).toBe('enforced');
+  });
+
+  it('combine: the lower budget wins between local policies; a pack changes nothing', () => {
+    const c = (local: PolicySpec[], packs: PolicySpec[] = []) =>
+      combine({ builtIn: BUILT_IN_POLICY, local, packs }).conflictSteps;
+    expect(c([{ conflictSteps: 2 }, { conflictSteps: 0 }])).toBe(0);
+    expect(c([{ conflictSteps: 2 }, {}])).toBe(2);
+    expect(c([{ conflictSteps: 1 }], [{ conflictSteps: 5 }])).toBe(1);
+    expect(c([{}], [{ conflictSteps: 5 }])).toBeUndefined();
+  });
+
+  it('explain shows it where a policy sets it', () => {
+    const rows = explainTree(v01Files(withSpec({ conflictSteps: 2 })), { controlRepo: target.controlRepo }).rows;
+    expect(rows.find((r) => r.path.endsWith('.conflictSteps'))?.value).toBe(2);
+    const none = explainTree(v01Files(), { controlRepo: target.controlRepo }).rows;
+    expect(none.filter((r) => r.path.includes('conflictSteps'))).toEqual([]);
+  });
+});

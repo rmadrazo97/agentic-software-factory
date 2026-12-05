@@ -8,6 +8,12 @@
 // made, the pull request is handed to a person: one `conflict.needs_you` row per head, and the
 // item shows "needs you: conflict". The run keeps waiting (never failed for it); a push to the
 // branch (the person's resolution) moves the head, and the poller carries on from there.
+//
+// S-M5 (whole-release review): an unattended step that pushes a merge commit needs a switch. It
+// runs only while `policy.conflictSteps` is set (its budget), or `fixSteps` is set, or the autopilot
+// is on (`conflictFixOn`). With none, the poller never calls `conflictPhase`: a conflicting pull
+// request goes on as before AU-12 (checked, verified, and refused `not-mergeable` at merge) and
+// waits for a person.
 import {
   type EffectiveConfig,
   type FixInput,
@@ -42,6 +48,21 @@ import {
 
 /** Conflict fix steps a run may take (its own budget, apart from the checks and review fixes). */
 export const CONFLICT_STEPS_DEFAULT = 1;
+
+/**
+ * S-M5: whether conflict fixes are on: `conflictSteps` or `fixSteps` set, or the autopilot on (the
+ * effective policy carries `autopilot` only then). Off: the poller treats a conflict as before AU-12.
+ */
+export function conflictFixOn(
+  policy: Pick<EffectiveConfig['policy'], 'conflictSteps' | 'fixSteps' | 'autopilot'>,
+): boolean {
+  return policy.conflictSteps !== undefined || policy.fixSteps !== undefined || policy.autopilot !== undefined;
+}
+
+/** S-M5: the run's conflict budget: `conflictSteps` when set (0 hands over at once), else the default. */
+export function conflictBudget(policy: Pick<EffectiveConfig['policy'], 'conflictSteps'>): number {
+  return policy.conflictSteps ?? CONFLICT_STEPS_DEFAULT;
+}
 
 export interface ConflictFacts {
   config: EffectiveConfig;
@@ -80,7 +101,7 @@ export async function conflictPhase(ctx: ServiceContext, f: ConflictFacts): Prom
   const state = await conflictState(ctx, run.id);
   if (state.handedHead === headSha) return; // already with a person: wait for their push
   if (await ctx.control.paused()) return;
-  if (state.used >= CONFLICT_STEPS_DEFAULT) {
+  if (state.used >= conflictBudget(f.config.policy)) {
     await handOver(ctx, run, headSha, 'budget', { baseSha: null, used: state.used });
     return;
   }

@@ -97,6 +97,8 @@ export interface CombinedPolicy {
   // ---- end AU-1 ----
   // ---- autonomy AU-3, AU-4: null when no local policy sets them (a pack's are dropped) ----
   fixSteps: number | null;
+  /** AU-12 (review S-M5): `conflictSteps`; null when no local policy sets it. */
+  conflictSteps: number | null;
   followUpOnExhausted: boolean | null;
   reviewAgent: { fixOn: ReviewSeverity[] | null } | null;
   // ---- end AU-3, AU-4 ----
@@ -183,6 +185,7 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
     acceptFromTracker: spec.acceptFromTracker ?? null,
     // autonomy AU-3, AU-4
     fixSteps: spec.fixSteps ?? null,
+    conflictSteps: spec.conflictSteps ?? null, // S-M5
     followUpOnExhausted: spec.followUpOnExhausted ?? null,
     reviewAgent: spec.reviewAgent ? { fixOn: spec.reviewAgent.fixOn ? [...spec.reviewAgent.fixOn] : null } : null,
     // AU-17

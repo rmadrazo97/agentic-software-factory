@@ -184,6 +184,9 @@ const AUTO_MERGE_SWITCH =
 // ---- autonomy AU-3, AU-4, AU-5 ----
 const FIX_STEPS_REASON =
   'autonomy AU-3: fix steps per run for red checks, and as many again for change requests (0 to 5); absent, one shared budget of 2 that fails checks; a pack policy cannot set it';
+// S-M5
+const CONFLICT_STEPS_REASON =
+  'autonomy AU-12: conflict fix steps per run (0 to 5); conflict fixes run only when this, fixSteps or autopilot is set; a pack policy cannot set it';
 const FOLLOW_UP_REASON =
   'autonomy AU-3: a change request past the review budget hands over to a follow-up item from the pull request head, the run cancelled with reason review; a pack policy cannot set it';
 const REVIEW_AGENT_REASON =
@@ -880,6 +883,7 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   { path: 'policy:spec.onboarding.secretScan.*.reason', class: 'enforced', reason: SECRET_FIXTURES },
   // autonomy AU-3, AU-4
   { path: 'policy:spec.fixSteps', class: 'enforced', reason: FIX_STEPS_REASON },
+  { path: 'policy:spec.conflictSteps', class: 'enforced', reason: CONFLICT_STEPS_REASON }, // S-M5
   { path: 'policy:spec.followUpOnExhausted', class: 'enforced', reason: FOLLOW_UP_REASON },
   { path: 'policy:spec.reviewAgent', class: 'enforced', reason: REVIEW_AGENT_REASON },
   { path: 'policy:spec.reviewAgent.fixOn', class: 'enforced', reason: REVIEW_AGENT_REASON },

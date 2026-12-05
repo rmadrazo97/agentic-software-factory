@@ -618,6 +618,7 @@ After a merge, an accepted item's `factory status <key>` says `accepted: accepte
 
 **What changes.**
 - Each cause counts its own fix steps. Red CI past its budget still fails `checks`.
+- <!-- S-M5 --> Setting `fixSteps` also turns on conflict fixes (AU-12, below): one step per run, or `conflictSteps` if you set it.
 - With `followUpOnExhausted`, a change request past the budget files a follow-up item in the tracker. It is made the same way as AU-2's comment follow-ups (one per review): its body is a fixed line naming the pull request and its head, then your masked review text, and it is linked to the parent. The run is cancelled with reason `review`, the old pull request stays open, and the PR gets a "Handed over" comment. The follow-up goes through triage and accept like any request. Its run starts from the pull request's head while that is open, else from the default branch.
 
 **Needs.** `followUpOnExhausted` needs the tracker (`deploy.tracker`). Without it, the run fails `review` instead.
@@ -699,6 +700,9 @@ A flag makes the tier full review (reason `check-weakening`) and is listed in th
 **Check.** A PR that pins a toolchain shows "Check-weakening flags" in its review brief, and `tier.chosen` lists `check-weakening`.
 
 **Off.** It cannot be switched off. It only adds a flag; you can still merge the change yourself.
+
+<!-- S-M5 -->
+**Always on, by decision.** This is the one autonomy change a default install (no switch set) sees in how a pull request is judged. It only makes things stricter: a flagged pull request is full review instead of a lighter tier, and `agent-reviewed` auto-merge refuses it. Your own merge is not affected: the service merges on your approval of the head whatever the tier, and a diff it cannot read only makes the tier full review (`data-unavailable`), it never holds the merge.
 <!-- end autonomy AU-3 to AU-6 -->
 
 <!-- AU-7 (autonomy wave, agent D1): VM toolchains -->
@@ -851,6 +855,8 @@ A false hit only asks you for one approval. Nothing ever lowers a risk.
 | `autoMergeMaxRisk` | `low`: above it, a merge waits for one `/approve` |
 | `apps.<app>.triggers` | adds `security-update` (dependency watch), `schedule` (with a `security:` schedule lane and the security pack) and `alert` (with an alert lane), unless the app lists its triggers itself |
 
+<!-- S-M5 --> Autopilot also turns on conflict fixes (AU-12): one step per run, or `conflictSteps` if you set it.
+
 You still choose which paths may merge by themselves (`mergeTiers.autoMerge`, see AU-5), and each repo still needs `reviews: optional`. `factory explain policy.autopilot` lists what is missing, including the `service.yaml` half of each scheduled module. The service never refuses to start over it.
 
 **One-tap approval.** Comment exactly `/approve` on the pull request or the item's issue. Only the owner's forge account, or a person the people registry places at Ship, counts. The forge records who wrote it: the comment's text never acts, and the App's own comments, bots and other Apps never count. An approval holds only for the head it was given on: a new push needs a new `/approve`. Slack has no approve button yet.
@@ -919,7 +925,24 @@ These are not modules, but each has a switch, and absent means today's install. 
 
 **Off.** Remove `maxParallelRuns` by a pull request: runs start as before (only the lane's `maxOpenPRs` limits them).
 
-**Conflict fixes (always on, no switch).** When a factory pull request conflicts with its base, the service runs one fix step on it. The step's checkout is the base branch merged into the pull request's branch. The agent resolves the conflicts, keeping both sides' intent, and runs the app's checks. The service pushes a merge commit and the run goes back to waiting on CI. This budget (one step per run) is separate from the budget for red checks and requested changes. If the step fails, leaves conflict markers, or the pull request conflicts again, `factory needs-you` shows the pull request with **needs you: conflict**. Merge the base branch yourself and push: the run carries on from your push. A conflicting pull request is not checked, verified or merged while it waits.
+<!-- S-M5: conflict fixes are behind a switch -->
+### Conflict fixes (`policy.spec.conflictSteps`)
+
+**What it does.** When a factory pull request conflicts with its base, the service runs a fix step on it. The step's checkout is the base branch merged into the pull request's branch. The agent resolves the conflicts, keeping both sides' intent, and runs the app's checks. The service pushes a merge commit and the run goes back to waiting on CI. This budget is separate from the budget for red checks and requested changes. If the step fails, leaves conflict markers, or the budget is used, `factory needs-you` shows the pull request with **needs you: conflict**. Merge the base branch yourself and push: the run carries on from your push. A conflicting pull request is not checked, verified or merged while it waits.
+
+**Switch on.** It runs unattended and pushes a merge commit, so it needs a switch. Any one of these in the factory's own policy turns it on (a pack policy cannot set `conflictSteps`):
+
+```yaml
+# .factory/policies/local.yaml
+spec:
+  conflictSteps: 1     # conflict fix steps per run, 0 to 5; 0 = no step, straight to needs you: conflict
+```
+
+`fixSteps` (AU-3) or `autopilot: true` (AU-16) also turn it on, with one step per run unless `conflictSteps` says otherwise. Two local policies that both set it: the lower number wins.
+
+**Check.** `factory explain policy.conflictSteps` shows the value and its line. On a conflict, `factory status <key>` shows `fix.started` with cause `conflict`, or `conflict.needs_you`.
+
+**Off.** With none of the three set (the default), there is no conflict fix: a conflicting pull request goes on as before. It is checked and verified as usual, your approval is refused at merge with `not-mergeable`, and it waits for you to merge the base branch and push.
 <!-- end AU-12 -->
 
 <!-- AU-17 begin: the factory learns (plan-autonomy §3) -->

@@ -501,6 +501,12 @@ export interface EffectivePolicy {
    * `followUpOnExhausted` absent): v0.1's one shared budget of `MAX_FIX_STEPS`, ending `checks`.
    */
   fixSteps?: number;
+  /**
+   * AU-12 (review S-M5): `Policy.conflictSteps` after the combine (the lowest; local policies only),
+   * 0 to 5. Set, or with `fixSteps` or `autopilot` set: a conflicting pull request gets conflict fix
+   * steps (this many, else 1). None of the three: no conflict fix (a conflict waits for a person).
+   */
+  conflictSteps?: number;
   /** AU-3: set (true) only when a local policy sets it: a change request past the budget hands over. */
   followUpOnExhausted?: true;
   /** AU-4: set only when a local policy turns the review agent on; `fixOn` filled (default high, medium). */

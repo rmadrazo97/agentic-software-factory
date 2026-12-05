@@ -67,6 +67,10 @@ export interface PolicySpec {
    */
   fixSteps?: number;
   /**
+   * Autonomy AU-12 (review S-M5): conflict fix steps per run. A factory pull request that conflicts with its base gets this many unattended steps that merge the base into its branch, resolve the conflicts and push a merge commit; then it waits for a person (needs you: conflict). 0: no step, straight to a person. Conflict fixes run only when this is set, fixSteps is set or autopilot is on (absent here: 1 step). With none of the three: no conflict fix, and a conflicting pull request waits for a person as before. A local policy only.
+   */
+  conflictSteps?: number;
+  /**
    * Autonomy AU-3: a change request after the review budget is used hands the request over to a follow-up item that starts from the pull request's head; the run is cancelled with reason review instead of failing. A local policy only.
    */
   followUpOnExhausted?: boolean;

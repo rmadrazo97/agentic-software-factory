@@ -357,7 +357,8 @@ function packSwitchProblems(f: ManifestFile): SpecProblem[] {
   }
   // ---- end AU-1 ----
   // ---- autonomy AU-3, AU-4: rules a person merges; a pack policy sets none of them ----
-  for (const key of ['fixSteps', 'followUpOnExhausted', 'reviewAgent'] as const) {
+  // S-M5: `conflictSteps` too (a pack never turns on unattended conflict merges).
+  for (const key of ['fixSteps', 'conflictSteps', 'followUpOnExhausted', 'reviewAgent'] as const) {
     if (spec?.[key] === undefined) continue;
     out.push(
       problem(

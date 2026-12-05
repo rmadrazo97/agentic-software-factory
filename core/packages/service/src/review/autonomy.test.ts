@@ -5,7 +5,7 @@
 // - AU-4: with `reviewAgent` the review agent reviews each head once, posts a COMMENT review as the
 //   App, and starts a fix for a request with a finding of a `fixOn` severity, within the budget.
 // - AU-6: a change that may weaken a check is full review with tier reason `check-weakening`, and
-//   the review brief lists the flags.
+//   the review brief lists the flags. Always on; the owner's approval still merges it (S-M5).
 import type { EffectiveConfig } from '@asf/api';
 import type { Review } from '@asf/seams';
 import { FakeTracker } from '@asf/seams/fakes';
@@ -450,6 +450,22 @@ d('autonomy AU-3, AU-4, AU-6', () => {
       const [tier] = await named(run.id, 'tier.chosen');
       expect(((tier?.data ?? { reasons: [] }) as { reasons: string[] }).reasons).not.toContain('check-weakening');
       expect((await h.forge.ownComments(h.repo, pr.number)).join('\n')).not.toContain('Check-weakening flags');
+    });
+
+    // S-M5: always on, and only the tier and auto-merge read it. On a default install (no switch)
+    // a flagged head still merges on the owner's approval, exactly as before AU-6.
+    it('a flagged head still merges on the owner’s approval (no switch set)', async () => {
+      const { run, item } = await inReview({ 'rust-toolchain.toml': '[toolchain]\nchannel = "1.70.0"\n' });
+      expect(await db.store.getRun(run.id)).toMatchObject({ tier: 'full-review' });
+      h.forge.addReview(h.repo, run.prNumber as number, {
+        authorId: h.forge.owner.id,
+        state: 'approved',
+        commitSha: run.headSha as string,
+      });
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+      expect((await db.store.getWorkItem(item.id))?.state).toBe('merged');
+      expect((await named(run.id, 'merge.decision'))[0]?.data).toMatchObject({ merged: true, tier: 'full-review' });
     });
   });
 });
