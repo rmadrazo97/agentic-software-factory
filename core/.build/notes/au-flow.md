@@ -108,6 +108,22 @@ Branch `worktree-agent-a9cc87c915fbc25e3`, on `claude/upbeat-clarke-9lexc9`. No 
 5. **Console (#21)** is in `asf-gui`, out of scope here.
 6. A conflicting pull request is not verified while it waits, so no CI runs on it; GitHub does not run `pull_request` workflows on a conflicting pull request anyway.
 
-## Gate
+7. **X-1 snapshot (owner call, red).** `e2e/src/x1-default-install.test.ts` fails on two hashes, both from the always-on conflict cause and not from the switch:
+   - **Served schemas.** The outputs of `digest`, `getStepInput`, `needsYou` and `status` changed: new log event `conflict.needs_you`, `fix.started` cause `conflict`, check codes `conflict-unresolved` and `app-busy`, `FixInput.conflict`, and the `run-pr` field `needs`.
+   - **Kit text.** `kitText.fix` changed: one new line in `kit/fix.md`.
+   - **What I did.** My attempt to re-record the snapshot was refused by the permission classifier, so I left it as it is.
+   - **What the owner can do.** Re-record it once for the wave (as v1.x wave 1 did for enum growth). Or decide that the conflict cause must not touch served schemas; that means dropping the `needs: conflict` row field and the new events, which the task asked for.
 
-GATE_COUNTS
+## Gate (after merging `claude/upbeat-clarke-9lexc9` at 939305e)
+
+- `pnpm run check`: passes (build, Biome, lint-sh, depcruise with no violations, licence gate).
+- Full vitest under dev-pg: 10,455 passed, 67 failed, 41 skipped (595 files). The failures were:
+  - two X-1 snapshot hashes (open call 7);
+  - 5 s timeouts and `EADDRINUSE` on fixed e2e ports, because five agents share 4 CPUs (load average 15 to 35).
+- Every other failed file, rerun one at a time with a longer timeout, passes:
+  - service and e2e: 31 files;
+  - seat-box, ask, proxy, pack-core and launcher: 971 tests;
+  - the Presidio e2e file also failed on a port clash the first time, and passed when rerun.
+- Seat e2e: 179 passed, 27 failed, 2 skipped (76 files). The failures were the two X-1 hashes, plus timeouts and port clashes. Rerun one at a time, the other 18 files pass (43 tests, then the last 2 files on a second try).
+- Kit tests (`node --test ../packs/kit/test/*.test.mjs`): 118 passed, 2 skipped.
+- Fixed during the gate: the digest's per-build context was a `Proxy`, which breaks on the frozen `ServiceContext` that `main.ts` builds. It is now a copy of the context's property descriptors.
