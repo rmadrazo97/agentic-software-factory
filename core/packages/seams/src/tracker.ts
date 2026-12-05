@@ -3,7 +3,15 @@
 // by this package's index. Request ahead-v08-tracker 1 moved `Tracker` and `TrackerError` in from
 // `tracker-github/src/proposed-contract.ts` unchanged; the differences from plan §5 are in that
 // request (a `CreateItem` union, `authorOf` that never throws, `setMerged`'s result, `url`).
-import type { AuthorOf, CreateItem, ItemFacts, RawText, SetMergedResult, TrackerErrorCode } from '@asf/api';
+import type {
+  AuthorOf,
+  CreateItem,
+  ItemComment,
+  ItemFacts,
+  RawText,
+  SetMergedResult,
+  TrackerErrorCode,
+} from '@asf/api';
 
 export interface Tracker {
   /** `<prefix>` of the keys this tracker mints. */
@@ -28,6 +36,17 @@ export interface Tracker {
   authorOf(key: string): Promise<AuthorOf>;
   /** The item's web link for door rows. Pure: no call. Throws `bad-key` on a malformed key. */
   url(key: string): string;
+  // ---- AU-2 (proposed decision 87): optional, so every earlier tracker still types ----
+  /**
+   * Posts one status comment on the item's issue. The service builds `body` from fixed text, links
+   * and the brief's title only (plan-autonomy §4.6). Never closes, edits or deletes anything.
+   */
+  comment?(key: string, body: string): Promise<void>;
+  /**
+   * Comments on the item's issue created at or after `since`, oldest first, each with the forge's
+   * record of its author (`ItemComment`). Bodies are untrusted text, capped.
+   */
+  comments?(key: string, since: Date): Promise<ItemComment[]>;
 }
 
 /** A tracker refusal or failure. `message` is fixed text: never a token, a title or a body. */

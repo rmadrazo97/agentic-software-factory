@@ -3,10 +3,12 @@
 // authorship, and the fixed-field texts this adapter writes.
 
 import {
+  APP_LABEL_PREFIX,
   type AuthorOf,
   appLabelsOf,
   EVENT_KINDS,
   type EventFields,
+  type ItemComment,
   type ItemFacts,
   type ItemStatus,
   PACKAGE_TOKEN_RE,
@@ -196,7 +198,7 @@ export function factsOf(key: string, i: GhIssue, events: GhEvent[]): ItemFacts {
  * through any App (a support tool filing on a person's behalf, or our own App), a deleted or
  * non-person account, or an unreadable record gives no person.
  */
-export function judgeAuthor(i: GhIssue): AuthorOf {
+export function judgeAuthor(i: Pick<GhIssue, 'viaAppId' | 'user'>): AuthorOf {
   if (i.viaAppId !== null) return { forgeId: null, reason: 'app' };
   const u = i.user;
   if (!u) return { forgeId: null, reason: 'missing' };
@@ -327,6 +329,59 @@ export function canonicalPrUrl(url: unknown, webBaseUrl: string): string {
 /** The comment `setMerged` writes: fixed words and the canonical URL. Never `#n`, never a closing keyword. */
 export function mergedComment(prUrl: string): string {
   return `Merged in pull request ${prUrl}. The factory never completes this item; the release step does.`;
+}
+
+// ---- AU-2 (proposed decision 87): the app label, status comments, the owner's comments ----
+
+/** The `app:<name>` label `create` adds when asked (decision 84's routing label). */
+export function appLabelFor(app: string): string {
+  const label = `${APP_LABEL_PREFIX}${checkApp(app)}`;
+  if (!LABEL_RE.test(label)) throw badInput('app label');
+  return label;
+}
+
+/** A status comment: non-empty text within GitHub's body limit. Refused, never cut. */
+export function checkCommentText(body: unknown): string {
+  if (typeof body !== 'string' || body.trim().length === 0) throw badInput('comment is empty');
+  if (body.length > ISSUE_LIMITS.body) throw badInput('comment is too long');
+  return body;
+}
+
+/**
+ * Issue comments from the REST API, created at or after `since` (GitHub's `since` filters on the
+ * update time), oldest first. The author is judged as an issue's is (`judgeAuthor`): a comment made
+ * through any App, ours included, has no person. Bodies are cut to `bodyCap`. Off-shape: malformed.
+ */
+export function parseComments(data: unknown, since: Date, bodyCap: number): ItemComment[] {
+  if (!Array.isArray(data)) throw malformed('issue comments');
+  const out: ItemComment[] = [];
+  for (const raw of data) {
+    const d = obj(raw);
+    const id = d ? posInt(d.id) : null;
+    const createdAt = d ? parseTime(d.created_at) : null;
+    if (!d || id === null || !createdAt) throw malformed('issue comments');
+    if (createdAt.getTime() < since.getTime()) continue;
+    let user: GhIssue['user'] = null;
+    const u = obj(d.user);
+    if (u) {
+      const uid = posInt(u.id);
+      if (uid !== null && typeof u.type === 'string' && typeof u.login === 'string') {
+        user = { id: uid, type: u.type, login: u.login };
+      }
+    }
+    const via = obj(d.performed_via_github_app);
+    const viaAppId = via ? (posInt(via.id) ?? -1) : null;
+    const body = typeof d.body === 'string' ? d.body : '';
+    const cut = body.length > bodyCap;
+    out.push({
+      id,
+      author: judgeAuthor({ viaAppId, user }),
+      createdAt,
+      body: cut ? body.slice(0, bodyCap) : body,
+      truncated: cut,
+    });
+  }
+  return out.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id - b.id);
 }
 
 // ---- poll cursor ----

@@ -54,6 +54,23 @@ describe('the tracker privacy guard', () => {
     expect(g.keyPrefix).toBe('GH');
   });
 
+  // AU-2: a status comment is a write, refused as the others; reading comments publishes nothing.
+  it('a public tracker beside a private app: a status comment is refused before the adapter', async () => {
+    const t = new FakeTracker({ keyPrefix: 'GH' });
+    const key = t.fileAs({ kind: 'person', forgeId: 7 }, { title: 't', body: 'b' });
+    const g = privateTracker(t, {
+      forge: forge({ tracker: false, shop: true }),
+      trackerRepo: TRACKER,
+      appRepos: () => [APP],
+    });
+    await expect(g.comment?.(key, 'On it')).rejects.toMatchObject({
+      code: 'unavailable',
+      message: TRACKER_PUBLIC_MESSAGE,
+    });
+    expect(t.commentsOn(key)).toEqual([]);
+    expect(await g.comments?.(key, new Date(0))).toEqual([]);
+  });
+
   it('a private tracker: every call reaches the adapter', async () => {
     const t = new FakeTracker({ keyPrefix: 'GH' });
     const g = privateTracker(t, { forge: forge({ tracker: true }), trackerRepo: TRACKER, appRepos: () => [APP] });

@@ -93,6 +93,7 @@ import {
   type Store,
   type TierReason,
   type TriggerStore,
+  type VisualStore,
 } from '@asf/api';
 import type {
   AdvisorySource,
@@ -148,7 +149,7 @@ export interface ServiceConfig {
   vm: { sshTarget: string; sshKeyPath: string; sshConfigPath?: string };
   /** Loopback ports (listeners bind 127.0.0.1 only: invariant 1). */
   ports: { api: number; mcp: number };
-  /** Runs started per UTC day (default 10). */
+  /** Runs started per UTC day (default 10; AU-11: 1000 in local mode). */
   dailyRunCap: number;
   /** The root-owned pinned harness binary inside the VM, e.g. `/opt/asf/harness/<version>/claude`. */
   harnessBinaryPath: string;
@@ -182,6 +183,8 @@ export interface ServiceConfig {
    * Default `~/.cache/asf/packs`. Holds no secret.
    */
   packCacheDir?: string;
+  /** AU-11 (#18): the forge's bare mirrors; absent: ~/.local/share/asf/mirrors (instance `default`). */
+  mirrorRoot?: string;
   /**
    * Spike S3 (plan-v0.3 §12) has not been run; each answer is configurable here and defaults to
    * the safer outcome. `settingsMayLoadMidRun` (S3-1, default `S3_SETTINGS_MAY_LOAD_MID_RUN`,
@@ -438,6 +441,12 @@ export interface RunStepResult {
    * Fully buffered: the sandbox is already destroyed. Hostile data: only `Publisher` reads it.
    */
   worktree?: Readable;
+  /**
+   * AU-19: true when this `triage` or `spec` step was offered the `visual` pack's skills and the
+   * `visuals` output field (`visualOutputJsonSchema`); the caller splits the field off before its
+   * usual validation (`splitVisuals`). Absent: not offered, and the output is validated as before.
+   */
+  visualsOffered?: true;
 }
 
 /**
@@ -887,6 +896,11 @@ export interface PackSource {
    * Absent: the pack cannot load (a pinned version is refused at apply).
    */
   loadNewProduct?(l: LockedPack<'new-product'>, allow?: readonly string[]): Promise<NewProductContents>;
+  /**
+   * AU-19: the pinned `visual` pack by the same checks (allow, commit, tree hash), its skills read
+   * by `loadAddOnPack` (text only). Absent: the pack cannot load (a pinned version is refused at apply).
+   */
+  loadVisual?(l: LockedPack<'visual'>, allow?: readonly string[]): Promise<AddOnPackContents>;
 }
 
 /** v1.x NPR (wave 3 wiring): the pinned new-product pack as a `spec` step reads it (`packs/new-product.ts`). */
@@ -1350,6 +1364,11 @@ export interface ServiceContext {
    */
   readonly redactor?: Redactor;
   // ---- end v1.x PRS ----
+  /**
+   * AU-19: the item visuals a `triage` or `spec` step returned while the `visual` pack was attached
+   * (`item_visuals`). Absent: visuals are dropped (logged), never stored.
+   */
+  readonly visuals?: VisualStore;
   /**
    * The URL the agent's MCP client is given for `get_step_input`: the MCP door's bound address
    * once it listens (so a test can bind port 0), the configured port before that.

@@ -3,7 +3,7 @@
 // placeholders. `install.test.ts` runs the same cases against the real `spec` once it is built,
 // so the two cannot drift unseen. Test code only.
 import { createHash } from 'node:crypto';
-import type { FactoryLock, PackTreeEntry, SpecProblem } from '@asf/api';
+import { type FactoryLock, isPackPath, type PackTreeEntry, type SpecProblem } from '@asf/api';
 import { parse } from 'yaml';
 import type { SpecLock } from '../deps.js';
 
@@ -35,13 +35,27 @@ export const testSpecLock: SpecLock = {
     if (!isRecord(doc) || doc.lockVersion !== 1 || !isRecord(doc.packs)) return bad('not a lock');
     if (Object.keys(doc).length !== 2 || Object.keys(doc.packs).join() !== 'core') return bad('unknown keys');
     const c = doc.packs.core;
-    if (!isRecord(c) || Object.keys(c).sort().join() !== 'commit,contentHash,git,ref') return bad('bad core');
-    const { git, ref, commit, contentHash } = c;
+    // AU-11 (#4): `path` (a folder of the pack's repo) is optional.
+    const keys = Object.keys(isRecord(c) ? c : {})
+      .filter((k) => k !== 'path')
+      .sort()
+      .join();
+    if (!isRecord(c) || keys !== 'commit,contentHash,git,ref') return bad('bad core');
+    const { git, ref, commit, contentHash, path } = c;
+    if (path !== undefined && (typeof path !== 'string' || !isPackPath(path))) return bad('path');
     if (typeof git !== 'string' || !GIT.test(git)) return bad('git');
     if (typeof ref !== 'string' || !REF.test(ref)) return bad('ref');
     if (typeof commit !== 'string' || !COMMIT.test(commit)) return bad('commit');
     if (typeof contentHash !== 'string' || !HASH.test(contentHash)) return bad('contentHash');
-    const lock: FactoryLock = { lockVersion: 1, packs: { core: { alias: 'core', git, ref, commit, contentHash } } };
+    const core = {
+      alias: 'core' as const,
+      git,
+      ref,
+      commit,
+      contentHash,
+      ...(typeof path === 'string' ? { path } : {}),
+    };
+    const lock: FactoryLock = { lockVersion: 1, packs: { core } };
     return { ok: true, lock };
   },
   treeHash(entries: readonly PackTreeEntry[]) {

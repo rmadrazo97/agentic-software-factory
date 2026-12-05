@@ -2,6 +2,8 @@
 // files at the control repo's protected head, and what the service enforces. Only the
 // `enforced` leaves of the subset table appear here; a refused leaf never loads.
 import { z } from 'zod';
+// AU-8 (issue 14): an app's attached skills.
+import type { EffectiveAppSkill } from './app-skills.js';
 import type { DeployLaunchFields, DeployMode } from './deploy.js';
 import type { Repo } from './ids.js';
 import { AppNameSchema, RepoSchema, ShaSchema } from './ids.js';
@@ -503,6 +505,10 @@ export interface EffectiveConfig {
       environment?: string | null;
       /** AU-12: `apps.<n>.maxParallelRuns`, runs of the app at once (running or waiting). Absent: no app limit. */
       maxParallelRuns?: number;
+      // AU-8 (issue 14): `apps.<n>.skills`, resolved (local bodies read at the commit). Absent: none (X-1).
+      skills?: EffectiveAppSkill[];
+      /** AU-2: `apps.<n>.tracker`, the app's own tracker (`issues`). Absent: the control tracker only. */
+      tracker?: 'issues';
     }
   >;
   policy: EffectivePolicy;
@@ -521,6 +527,8 @@ export interface EffectiveConfig {
     security?: LockedPack<'security'>;
     /** v1.x NPR (wave 3 wiring): the `new-product` pack; its skill joins `spec` steps while pinned. */
     'new-product'?: LockedPack<'new-product'>;
+    /** AU-19: the `visual` pack; its skills join `triage` and `spec` steps of the apps it is attached to. */
+    visual?: LockedPack<'visual'>;
   };
   /**
    * v1.x TRG (wave 1 wiring; correctness review 6): `factory.yaml`'s scan lanes, by name: a lane with

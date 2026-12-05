@@ -84,6 +84,7 @@ import {
   ADD_ON_PACKS,
   APP_TRIGGERS,
   AUTO_MERGE_MODE,
+  appTrackerKeyPrefix,
   fixtureGlobProblem,
   HISTORY_MODES,
   MAP_SUBSET_ROWS,
@@ -184,6 +185,32 @@ const NO_ENVIRONMENT =
 // AU-12
 const APP_PARALLEL_RUNS =
   'the worker starts no run of the app while that many of its runs are running or waiting (the next waits in the queue)';
+// AU-2 (proposed decision 87).
+const APP_TRACKER =
+  "the app's own tracker: issues polls the app repo's issues on the deployment's tracker label (keys <APP>-<n>) and files the app's requests there; needs DeployConfig.tracker and the App's issues permission on the app repo";
+/** AU-2: the app's derived key prefix must exist and be unique among the apps with a tracker. */
+function appTrackerNarrow(v: SubsetValue): Narrowing {
+  const app = v.keys[0] ?? '';
+  const prefix = appTrackerKeyPrefix(app);
+  if (prefix === null) {
+    return {
+      refuse: `app ${app} gives no usable tracker key prefix`,
+      fix: 'Rename the app, or remove apps.<name>.tracker.',
+      rule: 'tracker-key-prefix',
+    };
+  }
+  const others = Object.entries(v.factory?.spec.apps ?? {}).filter(
+    ([name, a]) => name !== app && a.tracker !== undefined && appTrackerKeyPrefix(name) === prefix,
+  );
+  if (others.length > 0) {
+    return {
+      refuse: `apps ${[app, ...others.map(([n]) => n)].sort().join(' and ')} share the tracker key prefix ${prefix}`,
+      fix: 'Keep apps.<name>.tracker on one of them.',
+      rule: 'tracker-key-prefix',
+    };
+  }
+  return null;
+}
 const mapRow = (path: string): SubsetRow => {
   const row = MAP_SUBSET_ROWS.find((r) => r.path === path);
   if (!row) throw new Error(`MAP row ${path} missing`);
@@ -607,6 +634,12 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     class: 'enforced',
     reason: 'the pack tag or commit: must equal the lock (resolve layer); apply fetches the locked commit',
   },
+  // AU-11: a pack pinned from a folder of its repository (the factory repo's packs/core).
+  {
+    path: 'factory:spec.packs.*.path',
+    class: 'enforced',
+    reason: "the pack's folder in its repo: must equal the lock (resolve layer); the lock hashes that subtree only",
+  },
   {
     path: 'factory:spec.policies',
     class: 'enforced',
@@ -661,6 +694,15 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   { path: 'factory:spec.apps.*.environment', class: 'refused', reason: NO_ENVIRONMENT },
   // AU-12: two runs of one app do not start at once (`service/src/run/checks.ts`). Absent: today.
   { path: 'factory:spec.apps.*.maxParallelRuns', class: 'enforced', reason: APP_PARALLEL_RUNS },
+  // AU-8 (issue 14): skills attached to one app; resolved and checked by `app-skills.ts` (local
+  // SKILL.md form and size, core pack only, at most APP_SKILLS_MAX). Absent: no skill text (X-1).
+  {
+    path: 'factory:spec.apps.*.skills',
+    class: 'enforced',
+    reason: "the app's skills: their text joins its spec, build, fix, verify and review steps (text only)",
+  },
+  // AU-2 (proposed decision 87): the app's own tracker; its key prefix must be usable and unique.
+  { path: 'factory:spec.apps.*.tracker', class: 'enforced', reason: APP_TRACKER, narrow: appTrackerNarrow },
   // v1.x CHT (decision 65): the factory's code chooses whether the team chat door reads channels.
   // Absent: history off (X1: `EffectiveConfig.chat` stays absent, and nothing reads it while
   // `DeployConfig.chat` is unset).
@@ -774,7 +816,7 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   },
   { path: 'lock:', class: 'enforced', reason: LOCK },
   { path: 'lock:lockVersion', class: 'enforced', reason: ENVELOPE },
-  ...(['git', 'ref', 'commit', 'contentHash'] as const).map(
+  ...(['git', 'ref', 'commit', 'contentHash', 'path'] as const).map(
     (leaf): SubsetRow => ({ path: `lock:packs.*.${leaf}`, class: 'enforced', reason: LOCK }),
   ),
 

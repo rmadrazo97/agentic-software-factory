@@ -90,6 +90,52 @@ describe('the resolve layer: lock and packs.allow (invariant 24)', () => {
     expect(report.config).toBeNull();
   });
 
+  // AU-11 (#4): the core pack pinned from a folder of its repo.
+  describe('packs.core.path', () => {
+    const PATHED = { ...CORE, path: 'packs/core' };
+    const withPath = (lock: string, path: string | undefined) =>
+      withLock(lock, (d) => {
+        d.factory.spec.packs = { core: { git: CORE.git, ref: CORE.ref, ...(path ? { path } : {}) } };
+      });
+
+    it('reads a lock with path, and formatLock writes it back', () => {
+      const r = spec.readLock(Buffer.from(lockText({ core: PATHED })));
+      expect(r).toEqual({ ok: true, lock: { lockVersion: 1, packs: { core: { alias: 'core', ...PATHED } } } });
+      if (r.ok) expect(readLock(Buffer.from(formatLock(r.lock)))).toEqual(r);
+    });
+
+    it.each(['..', 'packs/../x', '.hidden', 'packs//core', '/abs', 'a\\b', 'x'.repeat(201)])(
+      'a lock path %s is refused by the schema',
+      (bad) => {
+        const r = readLock(Buffer.from(lockText({ core: { ...CORE, path: bad } })));
+        expect(r.ok).toBe(false);
+      },
+    );
+
+    it('factory.yaml and the lock agree on path: the effective pack carries it', () => {
+      const report = validateFactory(withPath(lockText({ core: PATHED }), 'packs/core'), target);
+      expect(report.problems).toEqual([]);
+      expect(report.config?.pack).toEqual({ alias: 'core', ...PATHED });
+    });
+
+    it('a path in one but not the other, or a different path, is a lock mismatch', () => {
+      for (const [lock, yamlPath] of [
+        [lockText({ core: PATHED }), undefined],
+        [lockText(), 'packs/core'],
+        [lockText({ core: PATHED }), 'packs/other'],
+      ] as const) {
+        const rules = validateFactory(withPath(lock, yamlPath), target).problems.map((p) => p.rule);
+        expect(rules, `${yamlPath}`).toContain('resolve.lock-mismatch');
+      }
+    });
+
+    it('factory.yaml refuses a path with `..`', () => {
+      const report = validateFactory(withPath(lockText({ core: PATHED }), '../core'), target);
+      expect(report.problems.length).toBeGreaterThan(0);
+      expect(report.config).toBeNull();
+    });
+  });
+
   it('a lock git URL that disagrees is refused', () => {
     const files = withLock(lockText({ core: { ...CORE, git: 'https://github.com/asf-packs/core-fork' } }));
     expect(lines(files)).toEqual(['.factory/factory.lock:4 resolve.lock-mismatch']);

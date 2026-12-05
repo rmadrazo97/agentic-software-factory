@@ -13,7 +13,8 @@ export const CORE_PACK_ALIAS = 'core';
  * module's wiring loads it. v1.x NPR (wave 3 wiring): `new-product` loads (apply checks its pin as
  * the core pack's; its skill joins the `spec` step's kit while pinned).
  */
-export const LOADED_ADD_ON_PACKS: readonly string[] = ['security', 'new-product'];
+// AU-19: `visual` loads too (apply checks its pin as the core pack's; its skills join `triage` and `spec`).
+export const LOADED_ADD_ON_PACKS: readonly string[] = ['security', 'new-product', 'visual'];
 
 export const BUILT_IN_CORE_PACK = {
   // v0.8 (3.6): `sre`, the maintenance lane's card (optional in a pack: `CorePack.agents.sre`).
