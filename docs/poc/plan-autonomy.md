@@ -20,7 +20,7 @@
 
 A small company of one engineer, one designer and one business person ships like a big team. The factory is a 24/7 team of agents covering development, maintenance and security, waiting for anyone in the company to ask. It is simple to configure and operate. Routine work ships on its own, and risky work stops only for one approval. It defends the code it builds as actively as attackers now use AI against it. It learns from how the team works. Doors: CLI and Claude Code now, Slack next, Teams and others later through the same intake seam.
 
-**What 24/7 needs.** In local mode the factory runs while the owner's machine is awake. For a real always-on team it should run on an always-on machine (a mini PC or a small server), and later in the cloud install.
+**Where it runs (owner, 2026-12-05).** For the PoC: local mode on the owner's laptop, which stays on. Servers and always-on machines are the next stage, after this release.
 
 ## 2. The target flow
 
