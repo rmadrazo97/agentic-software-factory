@@ -77,7 +77,7 @@ class TinyGitHub {
   readonly pulls: FakePull[] = [];
   readonly branches = new Map<string, string>();
   readonly checks = new Map<string, { id: number; name: string; status: string; conclusion: string | null }[]>();
-  readonly statuses = new Map<string, { id: number; context: string; state: string }[]>();
+  readonly statuses = new Map<string, { id: number; context: string; state: string; creator: { login: string } }[]>();
   private nextId = 1;
   main = this.sha();
 
@@ -138,6 +138,8 @@ class TinyGitHub {
         },
       ];
     }
+    // S-L6: the App's slug, read once, so its own `factory/*` statuses are told from anyone else's.
+    if (method === 'GET' && path === '/app') return [200, { id: 1, slug: 'asf-factory' }];
     if (method === 'POST' && path === '/app/installations/7/access_tokens') {
       return [
         201,
@@ -192,7 +194,12 @@ class TinyGitHub {
     m = /^\/statuses\/([0-9a-f]{40})$/.exec(rest);
     if (method === 'POST' && m) {
       const list = this.statuses.get(m[1] as string) ?? [];
-      list.push({ id: this.nextId++, context: 'factory/review-slot', state: 'success' });
+      list.push({
+        id: this.nextId++,
+        context: 'factory/review-slot',
+        state: 'success',
+        creator: { login: 'asf-factory[bot]' },
+      });
       this.statuses.set(m[1] as string, list);
       return [201, {}];
     }

@@ -2,6 +2,7 @@
 // waits in the queue (`app-busy`, never failed) until one of the app's runs ends. Absent: today.
 import type { Store } from '@asf/api';
 import { afterEach, describe, expect, it } from 'vitest';
+import { countsAsParallel } from './checks.js';
 import { hasDatabase, makeWorld, queuedRun, type World } from './testing/env.js';
 
 let w: World | undefined;
@@ -58,5 +59,37 @@ describe.skipIf(!hasDatabase)('one app, runs at once (AU-12)', () => {
     });
     await w.run.worker.tick();
     expect(await w.store.getRun(b.run.id)).toMatchObject({ state: 'waiting' });
+  });
+
+  // Autonomy review fixes (C-L4): a run parked on an answer holds no work in flight.
+  it('1: a run waiting on an answer does not keep the next run queued', async () => {
+    w = await makeWorld('mprans');
+    withLimit(w, 1);
+    const a = await queuedRun(w);
+    const b = await queuedRun(w);
+    await w.run.worker.tick();
+    expect(await w.store.getRun(a.run.id)).toMatchObject({ state: 'waiting' });
+    await w.store.moveRun(a.run.id, {
+      from: 'waiting',
+      to: 'waiting',
+      waitKind: 'answer',
+      expiresAt: new Date(Date.now() + 86_400_000),
+      actor: 'service',
+    });
+    await w.run.worker.tick();
+    expect(await w.store.getRun(b.run.id)).toMatchObject({ state: 'waiting' });
+    expect(await refusals(w.store, b.item.id)).toEqual([]);
+  });
+});
+
+describe('countsAsParallel (C-L4)', () => {
+  it('running, and waiting on CI or review, count; answer, accept and level waits do not', () => {
+    expect(countsAsParallel({ state: 'running', waitKind: null })).toBe(true);
+    expect(countsAsParallel({ state: 'waiting', waitKind: 'ci' })).toBe(true);
+    expect(countsAsParallel({ state: 'waiting', waitKind: 'review' })).toBe(true);
+    for (const k of ['answer', 'accept', 'level'] as const) {
+      expect(countsAsParallel({ state: 'waiting', waitKind: k }), k).toBe(false);
+    }
+    expect(countsAsParallel({ state: 'queued', waitKind: null })).toBe(false);
   });
 });

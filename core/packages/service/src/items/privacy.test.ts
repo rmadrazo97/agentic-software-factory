@@ -77,4 +77,15 @@ describe('the tracker privacy guard', () => {
     const facts = await g.create({ kind: 'request', app: 'shop', title: 'A title', body: 'A body' });
     expect((await g.changedSince(null)).items.map((i) => i.key)).toEqual([facts.key]);
   });
+
+  // Autonomy review fixes (AU-1): reading the accept signals publishes nothing, so it passes through.
+  it('passes acceptSignals through (a /accept on the issue still reaches AU-1)', async () => {
+    const t = new FakeTracker({ keyPrefix: 'GH' });
+    const g = privateTracker(t, { forge: forge({ tracker: true }), trackerRepo: TRACKER, appRepos: () => [APP] });
+    const key = t.fileAs({ kind: 'person', forgeId: 7 }, { title: 't', body: 'b' });
+    const at = new Date('2026-12-01T10:00:00Z');
+    t.signal(key, { kind: 'comment', actor: { kind: 'person', forgeId: 7 }, login: 'owner', at });
+    expect(typeof g.acceptSignals).toBe('function');
+    expect(await g.acceptSignals?.(key)).toEqual([{ kind: 'comment', actorId: 7, actorLogin: 'owner', at }]);
+  });
 });

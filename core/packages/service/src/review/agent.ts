@@ -21,7 +21,8 @@ import {
 } from '@asf/api';
 import type { RunStepResult, ServiceContext } from '../context.js';
 import { recordReviewFindings } from '../learn/record.js';
-import { fitsBudget, startFix } from './fix.js';
+import { type FixNotStarted, fitsBudget, startFix } from './fix.js';
+import { reviewKitNoticeNow } from './kit-notice.js';
 import { code, inline } from './render.js';
 import { fixBudget } from './rules.js';
 import { budgetLeftMs, errorName, runIs, runRow } from './steps.js';
@@ -60,6 +61,51 @@ export async function latestAgentRow(
     afterId = page[page.length - 1]?.id;
   }
 }
+
+// ---- autonomy review fixes (C-M2) ----
+/** Why the review agent holds a merge: it asked for changes on the head, or its row cannot be read. */
+export type AgentHold = 'changes-requested' | 'unreadable';
+
+/**
+ * Whether the review agent holds the merge of `headSha`: with `policy.reviewAgent` on in any judging
+ * config, its latest `review.agent` row for the head says `request-changes` with a finding of a
+ * `fixOn` severity, whether or not a fix step could start (budget used, a level gate, a kill). The
+ * owner decides then. Off, or no row for the head (the agent has not run or approved): null.
+ */
+export async function agentHoldsMerge(
+  ctx: ServiceContext,
+  runId: string,
+  headSha: string,
+  configs: readonly ({ policy: { reviewAgent?: { fixOn: readonly string[] } } } | null)[],
+): Promise<AgentHold | null> {
+  const settings = configs.map((c) => c?.policy.reviewAgent).filter((s) => s !== undefined);
+  if (settings.length === 0) return null;
+  // Any judging config's `fixOn` counts (the widest hold).
+  const fixOn = new Set(settings.flatMap((s) => (s.fixOn.length > 0 ? s.fixOn : REVIEW_FIX_ON_DEFAULT)));
+  const row = await latestAgentRow(ctx, runId, headSha).catch(() => 'unreadable' as const);
+  if (row === 'unreadable') return 'unreadable';
+  if (row?.verdict !== 'request-changes') return null;
+  const hit = (['high', 'medium', 'low'] as const).some((s) => fixOn.has(s) && row[s] > 0);
+  return hit ? 'changes-requested' : null;
+}
+
+/**
+ * The review agent asked for changes on `headSha` and no fix step started for it (`budget`: the
+ * review budget is used; `level`, `app-killed`: a start gate). The run keeps waiting; the merge is
+ * held (`agentHoldsMerge`) and the owner decides on the pull request.
+ */
+function needsOwner(ctx: ServiceContext, runId: string, headSha: string, why: FixNotStarted): void {
+  ctx.log.warn('review.agent_needs_owner', {
+    runId,
+    headSha,
+    why,
+    message:
+      why === 'budget'
+        ? 'review agent asked for changes; budget used'
+        : 'review agent asked for changes; the fix step could not start',
+  });
+}
+// ---- end C-M2 ----
 
 const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
 
@@ -168,6 +214,9 @@ export async function reviewAgentPhase(ctx: ServiceContext, f: VerifyRequest): P
   const { outcome } = ran;
   if (outcome.kind === 'paused' || outcome.kind === 'deferred') return 'wait';
   if (outcome.kind === 'refused') {
+    // Autonomy review fixes (C-L5): a locked pack without the review kit is named, not just refused.
+    const notice = await reviewKitNoticeNow(ctx, f.config);
+    if (notice) ctx.log.warn('review.agent_refused', { runId: run.id, ...notice });
     await logAgent(ctx, run, null, none);
     return 'merge-check';
   }
@@ -179,7 +228,8 @@ export async function reviewAgentPhase(ctx: ServiceContext, f: VerifyRequest): P
     return 'merge-check';
   }
   const fixOn = settings.fixOn.length > 0 ? settings.fixOn : REVIEW_FIX_ON_DEFAULT;
-  const fix = reviewWantsFix(out, fixOn) && (await fitsBudget(ctx, run, fixBudget(f.config.policy), 'review'));
+  const wants = reviewWantsFix(out, fixOn);
+  const fix = wants && (await fitsBudget(ctx, run, fixBudget(f.config.policy), 'review'));
   const body = renderAgentReview(out, { key: item.key, runId: run.id, fix });
   let posted = false;
   try {
@@ -193,7 +243,16 @@ export async function reviewAgentPhase(ctx: ServiceContext, f: VerifyRequest): P
   // AU-17: the findings become fixed-field lessons (only while `learn` is on; never text).
   // AU fixes S-L7 (agent Y): the pull request's changed paths bound the lesson's area.
   await recordReviewFindings(ctx, { ...run, headSha: pr.headSha }, out.findings, pr.files);
+  // Autonomy review fixes (C-M2): a request the budget cannot take holds the merge (`agentHoldsMerge`)
+  // and is named, so the owner decides; never a silent merge-check.
+  if (wants && !fix) needsOwner(ctx, run.id, pr.headSha, 'budget');
   if (!fix) return 'merge-check';
-  await startFix(ctx, { ...f, cause: 'review', failedChecks: [], agentText: agentFixText(out, fixOn) });
+  await startFix(ctx, {
+    ...f,
+    cause: 'review',
+    failedChecks: [],
+    agentText: agentFixText(out, fixOn),
+    onNotStarted: (why) => needsOwner(ctx, run.id, pr.headSha, why),
+  });
   return 'wait';
 }

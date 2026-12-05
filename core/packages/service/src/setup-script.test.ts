@@ -480,6 +480,27 @@ describe('AU-11 #18: named instances', () => {
     expect(list.out).toMatch(/^acme +api 7471 +mcp 7472 +postgres 7474 +vm asf-acme +service stopped$/m);
   });
 
+  // Autonomy review fixes (C-L3): the conflict fix needs git >= 2.38 (merge-tree --write-tree).
+  it('poc.sh status names the host git, and says when it is too old for the conflict fix', async () => {
+    const ok = await sh('for v in 2.38.0 2.43.1 3.0; do asf_git_merge_tree_ok "$v" && echo "ok $v"; done', {
+      file: POC,
+    });
+    expect(ok.out.trim().split('\n')).toEqual(['ok 2.38.0', 'ok 2.43.1', 'ok 3.0']);
+    const old = await sh('for v in 2.37.9 1.99 junk; do asf_git_merge_tree_ok "$v" || echo "old [$v]"; done', {
+      file: POC,
+    });
+    expect(old.out.trim().split('\n')).toEqual(['old [2.37.9]', 'old [1.99]', 'old [junk]']);
+    await writeFile(join(bin, 'git'), '#!/bin/sh\necho "git version 2.34.1"\n', { mode: 0o755 });
+    try {
+      const st = await sh('asf_poc_main status', { file: POC });
+      expect(st.out).toContain('git       2.34.1: the conflict fix needs git >= 2.38 (merge-tree --write-tree)');
+    } finally {
+      await rm(join(bin, 'git'), { force: true });
+    }
+    const now = await sh('asf_poc_main status', { file: POC });
+    expect(now.out).toMatch(/^git {7}\d+\.\d+/m);
+  });
+
   it('setup links factory-<name> for a named instance and leaves `factory` alone', async () => {
     await mkdir(join(home, '.local/bin'), { recursive: true });
     await writeFile(join(home, '.local/bin/factory'), '#!/bin/sh\n# the first install\n', { mode: 0o755 });

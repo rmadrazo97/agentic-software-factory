@@ -575,6 +575,13 @@ step_tools() {
     fi
   done
   [ "$missing" = 0 ] || asf_die "install the missing tools and run setup again"
+  # Autonomy review fixes (C-L3): the conflict fix needs git >= 2.38 (merge-tree --write-tree).
+  v="$(asf_git_version)"
+  if asf_git_merge_tree_ok "$v"; then
+    asf_ok "git $v"
+  else
+    asf_warn "git ${v:-unknown} is older than 2.38: the conflict fix (merge-tree --write-tree) cannot run, so conflicting pull requests go to a person; upgrade git (macOS: brew install git)"
+  fi
   local pg
   pg="$(asf_pg_bin)" || asf_die "PostgreSQL 16 binaries not found: install them (macOS: brew install postgresql@16; Linux: postgresql-16) or set PG_BIN"
   asf_pg_version_ok "$pg" || asf_die "PostgreSQL 16 is required: $pg holds $("$pg/postgres" --version)"

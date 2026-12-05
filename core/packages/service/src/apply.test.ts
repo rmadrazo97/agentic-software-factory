@@ -358,6 +358,44 @@ describe('v0.3: the locked pack (invariants 24, 25)', () => {
     expect(applied.current()?.commit).toBe(good);
   });
 
+  // Autonomy review fixes (C-L5): reviewAgent on, the locked pack without the review kit: named.
+  it('reviewAgent with a locked pack that has no review kit: a review-agent-kit-missing notice at apply', async () => {
+    const warned: { event: string; data: Record<string, unknown> | undefined }[] = [];
+    const policy = read('policies/local.yaml').replace(
+      'mergeTiers: { approveMerge: { maxLines: 200, require: [factory/verify] } }',
+      'mergeTiers: { approveMerge: { maxLines: 200, require: [factory/verify] } }\n  reviewAgent: { fixOn: [high] }',
+    );
+    await push({ '.factory/factory.lock': lockFile(), '.factory/policies/local.yaml': policy });
+    const applied = createAppliedConfig({
+      controlRepo: REPO,
+      forge,
+      spec,
+      store,
+      log: { ...quiet, warn: (event, data) => void warned.push({ event, data }) },
+      packSource,
+      packPolicies,
+    });
+    expect((await applied.refresh()).applied).toBe(true);
+    expect(applied.current()?.policy.reviewAgent).toBeDefined();
+    expect(warned).toEqual([
+      { event: 'config.notice', data: expect.objectContaining({ rule: 'review-agent-kit-missing', mode: 'off' }) },
+    ]);
+    // A pack with the kit: no notice.
+    warned.length = 0;
+    next = async (l) => ({ ...packOf(l), autonomy: { review: { kitText: 'review kit\n' } } }) as unknown as CorePack;
+    const withKit = createAppliedConfig({
+      controlRepo: REPO,
+      forge,
+      spec,
+      store,
+      log: { ...quiet, warn: (event, data) => void warned.push({ event, data }) },
+      packSource,
+      packPolicies,
+    });
+    expect((await withKit.refresh()).applied).toBe(true);
+    expect(warned).toEqual([]);
+  });
+
   it('no lock: the version applies with no pack (every run then fails start check lock)', async () => {
     const applied = makeWithPack();
     expect((await applied.refresh()).applied).toBe(true);

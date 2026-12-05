@@ -37,6 +37,7 @@ import {
 import { inLinkedAccount } from '../account.js';
 import type { ServiceContext } from '../context.js';
 import { trackerUpdatesOf } from '../items/updates.js';
+import { isReviewFollowUp, startsFromHead } from '../review/needs-person.js';
 import { newRunFields, resolveStart } from './accept.js';
 import { requestApp } from './common.js';
 import { isAgentItem, isEventItem, isTrackerItem, isUnacceptedAgentItem, isUnacceptedGatedItem } from './raised.js';
@@ -172,7 +173,9 @@ export type ServiceAcceptSkip =
   | 'forge-unavailable'
   | 'handover'
   | 'run-fields'
-  | 'conflict';
+  | 'conflict'
+  // Autonomy review fixes (S-M1): a change request's follow-up, or a start from an unmerged head.
+  | 'needs-person';
 
 /**
  * Whether a team member's item still comes from a person at its recorded level: the forge's record
@@ -219,6 +222,9 @@ export async function acceptOnOwnersBehalf(
   }
   // AU-1: a rule that names a level accepts only while the item's author still holds it.
   if (how.via === 'rule' && !(await requesterStillAtLevel(ctx, item))) return { ok: false, skip: 'requester-level' };
+  // Autonomy review fixes (S-M1): a follow-up of the owner's change request is accepted by a person.
+  if (how.via === 'rule' && (await isReviewFollowUp(ctx, item.id)) !== false)
+    return { ok: false, skip: 'needs-person' };
   let repoOwnerId: number;
   try {
     repoOwnerId = (await ctx.forge.installation(target.repo)).ownerId;
@@ -232,6 +238,8 @@ export async function acceptOnOwnersBehalf(
   } catch {
     return { ok: false, skip: 'handover' };
   }
+  // S-M1: work that builds on an unmerged parent's (or a session's) head is accepted by a person.
+  if (how.via === 'rule' && startsFromHead(start)) return { ok: false, skip: 'needs-person' };
   let run: ReturnType<typeof newRunFields>;
   try {
     run = newRunFields(

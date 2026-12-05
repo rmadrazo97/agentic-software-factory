@@ -177,10 +177,13 @@ export async function runStartChecks(
   if (open >= laneOpenPrLimit(config)) return refuse('lane-full', ['lane-full']);
   // AU-12: `apps.<n>.maxParallelRuns` (absent: no check). Two runs of one app do not start at once:
   // this run waits in the queue while that many of the app's runs are running or waiting.
+  // Autonomy review fixes (C-L4): only work in flight counts: a run that is running, or waits on its
+  // CI or review (a fix runs as `running`). A run parked on an answer, an accept or a level does not.
   const maxParallel = onboarding ? undefined : config.apps[run.app]?.maxParallelRuns;
   if (maxParallel !== undefined) {
     const live = await ctx.store.listRuns({ states: ['running', 'waiting'], app: run.app, limit: 1000 });
-    if (live.filter((r) => r.id !== run.id).length >= maxParallel) return refuse('app-busy', ['app-parallel-runs']);
+    const busy = live.filter((r) => r.id !== run.id && countsAsParallel(r));
+    if (busy.length >= maxParallel) return refuse('app-busy', ['app-parallel-runs']);
   }
 
   // §3.4 step 6: an app is live only once `AGENTS.md` is at its protected head.
@@ -245,6 +248,16 @@ async function keyRouteChecks(
     return refuse('preflight', [err instanceof LeaseRefused ? err.rule : 'key-unreadable']);
   }
   return null;
+}
+
+/**
+ * Autonomy review fixes (C-L4): whether a run counts against `apps.<n>.maxParallelRuns`: running
+ * (a step, a fix included), or waiting on its CI or review. A run parked on an answer, an accept or
+ * a level holds no work in flight, so it does not keep the app's next run in the queue.
+ */
+export function countsAsParallel(run: Pick<Run, 'state' | 'waitKind'>): boolean {
+  if (run.state === 'running') return true;
+  return run.state === 'waiting' && (run.waitKind === 'ci' || run.waitKind === 'review');
 }
 
 /**
