@@ -180,7 +180,15 @@ const LEVELS =
 const AREA_LEVELS = 'v0.8 reads levels per factory: an area cannot replace the teams of a level';
 const AUTO_MERGE = `read for the would-auto-merge report; with mode ${AUTO_MERGE_MODE} (the default) nothing merges without the owner's approval`;
 const AUTO_MERGE_SWITCH =
-  'the auto-merge switch (decision 68): report-only (the default), or low-risk, where the service merges a run whose change is in this tier once every check and blocker passes again right before the merge; every other tier stays report-only; a pack policy cannot turn it on';
+  'the auto-merge switch (decision 68): report-only (the default), or low-risk, where the service merges a run whose change is in this tier once every check and blocker passes again right before the merge; every other tier stays report-only; a pack policy cannot turn it on; autonomy AU-5: agent-reviewed, as low-risk and also the review agent approved the head, no check-weakening flag, accepted by the owner or a rule';
+// ---- autonomy AU-3, AU-4, AU-5 ----
+const FIX_STEPS_REASON =
+  'autonomy AU-3: fix steps per run for red checks, and as many again for change requests (0 to 5); absent, one shared budget of 2 that fails checks; a pack policy cannot set it';
+const FOLLOW_UP_REASON =
+  'autonomy AU-3: a change request past the review budget hands over to a follow-up item from the pull request head, the run cancelled with reason review; a pack policy cannot set it';
+const REVIEW_AGENT_REASON =
+  'autonomy AU-4: an independent read-only review agent after verify, posted as a comment review; a request for changes with a finding in fixOn (default high, medium) starts a fix step within the review budget; a pack policy cannot set it';
+// ---- end AU-3, AU-4, AU-5 ----
 const APP_REVIEWS_REASON =
   "required reviews on the app's repo (decision 75): required (the default), or optional, where the CI credential check accepts a default branch with no required review (still a pull request, required status checks, no force-push or deletion, CODEOWNERS) and low-risk auto-merge may merge; a pack policy cannot set optional";
 const RAISE_CAP = 'the raise admission caps, counted under the raise lock (built-in default 2 a day, 3 open)';
@@ -219,6 +227,9 @@ export const autoAcceptExpiresNarrow = (v: SubsetValue): Narrowing => {
 // v1.x MAP (wave 2 wiring): `path` and `readers` are MAP's own rows; `environment` stays refused.
 const NO_ENVIRONMENT =
   "no sandbox adapter boots an app's devcontainer yet: environment stays refused until one does (MAP)";
+// AU-12
+const APP_PARALLEL_RUNS =
+  'the worker starts no run of the app while that many of its runs are running or waiting (the next waits in the queue)';
 // AU-2 (proposed decision 87).
 const APP_TRACKER =
   "the app's own tracker: issues polls the app repo's issues on the deployment's tracker label (keys <APP>-<n>) and files the app's requests there; needs DeployConfig.tracker and the App's issues permission on the app repo";
@@ -726,6 +737,8 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   // tier); the environment stays refused until a sandbox adapter boots it.
   mapRow('factory:spec.apps.*.path'),
   { path: 'factory:spec.apps.*.environment', class: 'refused', reason: NO_ENVIRONMENT },
+  // AU-12: two runs of one app do not start at once (`service/src/run/checks.ts`). Absent: today.
+  { path: 'factory:spec.apps.*.maxParallelRuns', class: 'enforced', reason: APP_PARALLEL_RUNS },
   // AU-8 (issue 14): skills attached to one app; resolved and checked by `app-skills.ts` (local
   // SKILL.md form and size, core pack only, at most APP_SKILLS_MAX). Absent: no skill text (X-1).
   {
@@ -811,6 +824,18 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     narrow: secretFixturesNarrow,
   },
   { path: 'policy:spec.onboarding.secretScan.*.reason', class: 'enforced', reason: SECRET_FIXTURES },
+  // autonomy AU-3, AU-4
+  { path: 'policy:spec.fixSteps', class: 'enforced', reason: FIX_STEPS_REASON },
+  { path: 'policy:spec.followUpOnExhausted', class: 'enforced', reason: FOLLOW_UP_REASON },
+  { path: 'policy:spec.reviewAgent', class: 'enforced', reason: REVIEW_AGENT_REASON },
+  { path: 'policy:spec.reviewAgent.fixOn', class: 'enforced', reason: REVIEW_AGENT_REASON },
+  // AU-17: the learning switch (a local policy only; `checkSubset` refuses it in a pack policy).
+  {
+    path: 'policy:spec.learn',
+    class: 'enforced',
+    reason:
+      'AU-17: true records fixed-field lessons per app, lets the curator propose context/lessons.md for a person to merge, and shows rule suggestions; absent or false: off',
+  },
   { path: 'policy:spec.packs', class: 'enforced', reason: PACK_TRUST },
   { path: 'policy:spec.packs.allow', class: 'enforced', reason: PACK_TRUST },
   // AU-1

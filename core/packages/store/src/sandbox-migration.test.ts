@@ -39,7 +39,7 @@ const LATER_MIGRATIONS =
     (f) => f.endsWith('.sql') && f >= '20261209',
   ).length;
 /** The reasons v0.7 added after this migration (its own CHECK names them, V7-0). */
-const LATER_REASONS: readonly string[] = ['budget', 'route-changed'];
+const LATER_REASONS: readonly string[] = ['budget', 'route-changed', 'review'];
 const SHA = 'a'.repeat(40);
 const created: string[] = [];
 

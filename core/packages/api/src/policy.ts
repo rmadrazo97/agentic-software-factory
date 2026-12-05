@@ -4,6 +4,7 @@
 import type { AutoAcceptRule } from './auto-accept.js';
 // AU-16: the risk a merge may carry without an approval.
 import type { RiskLevel } from './autopilot.js';
+import type { ReviewSeverity } from './review-agent.js';
 import type { AppReviews, AutoMergeMode, Tier } from './states.js';
 
 export type EgressLevel = 'none' | 'package-mirrors' | 'open';
@@ -71,4 +72,15 @@ export interface PolicySpec {
    */
   autoMergeMaxRisk?: RiskLevel;
   // ---- end AU-16 ----
+  // ---- autonomy AU-3, AU-4 (local policies only: a pack policy cannot set them) ----
+  /** AU-3: fix steps per budget (red checks, change requests), 0 to 5. Absent: one shared budget of 2. */
+  fixSteps?: number;
+  /** AU-3: a change request after the review budget is used starts a follow-up item instead of failing. */
+  followUpOnExhausted?: boolean;
+  /** AU-4: the independent review agent after verify; `fixOn`, the severities that start a fix step. */
+  reviewAgent?: { fixOn?: ReviewSeverity[] };
+  // ---- end AU-3, AU-4 ----
+  // ---- AU-17: `learn`, the learning switch (fixed-field lessons, the lessons proposal, rule
+  // suggestions). A local policy only (a pack policy cannot set it). Absent or false: off. ----
+  learn?: boolean;
 }

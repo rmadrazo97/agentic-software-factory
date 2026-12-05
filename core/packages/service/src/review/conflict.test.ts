@@ -1,0 +1,184 @@
+// AU-12: a factory pull request that conflicts with its base gets a conflict fix (merge the base
+// into the branch and resolve, keeping both sides' intent; run the app's checks), on its own
+// budget (one by default), apart from the checks and review fix budget. When it is spent or the
+// step fails, the item says "needs you: conflict", and the run waits for the person's push.
+// On the real store (dev-pg) and FakeForge (a real git conflict), with WP-12/13 stubbed.
+import type { RunLogEntry } from '@asf/api';
+import { git } from '@asf/seams';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { handleNeedsYou } from '../intake/needs-you.js';
+import { CONFLICT_STEPS_DEFAULT } from './conflict.js';
+import { conflictState } from './conflict-state.js';
+import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
+import { type Harness, makeHarness, STEP_REPORT, waitingRun } from './testing/context.js';
+import { baseUrl, freshDatabase, type TestDb } from './testing/db.js';
+
+const d = baseUrl ? describe : describe.skip;
+
+d('conflict fix (AU-12)', () => {
+  let db: TestDb;
+  let h: Harness;
+  let mem: PollerMemory;
+  const tick = () => pollReviews(h.ctx, mem, { noChecksGraceMs: 60_000 });
+  const named = async (runId: string, event: string): Promise<RunLogEntry[]> =>
+    (await h.ctx.store.listLog({ runId })).filter((e) => e.event === event);
+
+  beforeAll(async () => {
+    db = await freshDatabase('conflict');
+  });
+  afterAll(async () => {
+    await db?.drop();
+  });
+  beforeEach(async () => {
+    h = await makeHarness(db.store);
+    mem = newPollerMemory();
+  });
+  afterEach(async () => {
+    for (const r of await db.store.listRuns({ states: ['waiting', 'running', 'queued'] })) {
+      await h.control.kill(r.id, 'killed', 'service');
+    }
+    await h.forge.cleanup();
+  });
+
+  let bases = 2;
+  /** A waiting run whose pull request conflicts with its base: the base changed the same line. */
+  async function conflicting() {
+    bases += 1;
+    const w = await waitingRun(h);
+    const main = await h.forge.defaultBranch(h.repo);
+    await h.forge.pushAs(h.repo, main.name, {
+      authorId: h.forge.owner.id,
+      files: { 'src/export.ts': `export const x = ${bases};\n` },
+    });
+    const base = (await h.forge.defaultBranch(h.repo)).sha;
+    expect((await h.forge.getPR(h.repo, w.pr.number)).mergeable).toBe(false);
+    return { ...w, base };
+  }
+
+  it('starts one fix step on the merge of the base into the head, then CI again; fixSteps is untouched', async () => {
+    const { run, base } = await conflicting();
+    h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+    await tick();
+    expect(h.steps.calls).toHaveLength(1);
+    const call = h.steps.calls[0];
+    expect(call?.kind).toBe('fix');
+    expect(call?.input).toMatchObject({
+      kind: 'fix',
+      failedChecks: [],
+      conflict: { baseSha: base, paths: ['src/export.ts'] },
+    });
+    expect(call?.input).not.toHaveProperty('reviewText');
+    // The checkout is the merge commit: parents the run's head, then the base; markers in the file.
+    const merge = call?.checkout?.commit as string;
+    const { gitDir } = await h.forge.mirror(h.repo);
+    const parents = (await git(['rev-list', '--parents', '-n', '1', merge], { gitDir })).stdout.trim().split(' ');
+    expect(parents.slice(1)).toEqual([run.headSha, base]);
+    const file = (await git(['cat-file', 'blob', `${merge}:src/export.ts`], { gitDir })).stdout;
+    expect(file).toMatch(/^<{7} /mu);
+    // The publisher is told the merge, so it makes it again and pushes a merge commit.
+    expect(h.publisher.extras.at(-1)?.merge).toEqual({ commit: merge, base, conflicted: ['src/export.ts'] });
+    const after = await db.store.getRun(run.id);
+    expect(after).toMatchObject({ state: 'waiting', waitKind: 'ci', fixSteps: 0, tier: null });
+    expect((await named(run.id, 'fix.started'))[0]?.data).toEqual({ cause: 'conflict', fixSteps: 0, conflictSteps: 1 });
+    expect(h.forge.comments(h.repo, run.prNumber as number).at(-1)).toContain('Conflict fix 1');
+    expect(await named(run.id, 'conflict.needs_you')).toHaveLength(0);
+  });
+
+  it('the budget is one by default: a conflict again is handed to a person, once per head', async () => {
+    expect(CONFLICT_STEPS_DEFAULT).toBe(1);
+    const { run, item } = await conflicting();
+    h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+    await tick(); // the stub publish leaves the conflict in place
+    await tick();
+    await tick();
+    expect(h.steps.calls).toHaveLength(1);
+    const now = await db.store.getRun(run.id);
+    const rows = await named(run.id, 'conflict.needs_you');
+    expect(rows.map((r) => r.data)).toEqual([
+      { headSha: now?.headSha, baseSha: null, why: 'budget', conflictSteps: 1 },
+    ]);
+    expect(now).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+    // The item says so plainly.
+    const out = await handleNeedsYou(h.ctx, {});
+    const row = out.rows.find((r) => r.kind === 'run-pr' && r.key === item.key);
+    expect(row).toMatchObject({ kind: 'run-pr', needs: 'conflict', tier: 'full-review', runId: run.id });
+    // The person's push moves the head: the hand-over is for the old head; the run carries on.
+    await h.forge.pushAs(h.repo, run.branch, {
+      authorId: h.forge.owner.id,
+      files: { 'src/export.ts': `export const x = ${bases};\nexport const json = true;\n` },
+    });
+    await tick();
+    expect((await db.store.getRun(run.id))?.headSha).not.toBe(now?.headSha);
+    const later = await handleNeedsYou(h.ctx, {});
+    expect(later.rows.find((r) => r.kind === 'run-pr' && r.key === item.key)).toBeUndefined();
+  });
+
+  it('a step that fails, or leaves conflict markers, hands the pull request to a person; the run waits', async () => {
+    const a = await conflicting();
+    h.steps.push({ edit: true, result: { ok: false } });
+    await tick();
+    expect((await named(a.run.id, 'conflict.needs_you')).map((r) => (r.data as { why: string }).why)).toEqual([
+      'step-failed',
+    ]);
+    expect(await db.store.getRun(a.run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+    await h.control.kill(a.run.id, 'killed', 'service');
+
+    const b = await conflicting();
+    h.publisher.next = 'refuse-conflict';
+    h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+    await tick();
+    expect(
+      (await named(b.run.id, 'conflict.needs_you')).map((r) => [
+        (r.data as { why: string }).why,
+        (r.data as { baseSha: string | null }).baseSha,
+      ]),
+    ).toEqual([['unresolved', b.base]]);
+    expect(await db.store.getRun(b.run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci', fixSteps: 0 });
+  });
+
+  it('its budget is apart from the checks budget: red checks after a conflict fix still get a fix', async () => {
+    const { run } = await conflicting();
+    h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+    await tick();
+    const head = (await db.store.getRun(run.id))?.headSha as string;
+    h.forge.setMergeable(h.repo, run.prNumber as number, true);
+    h.forge.setCheck(h.repo, head, 'ci/test', 'failure');
+    h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+    await tick();
+    expect(h.steps.calls.map((c) => (c.input as { conflict?: unknown }).conflict !== undefined)).toEqual([true, false]);
+    expect((await named(run.id, 'fix.started')).map((r) => r.data)).toEqual([
+      { cause: 'conflict', fixSteps: 0, conflictSteps: 1 },
+      { cause: 'checks', fixSteps: 1 },
+    ]);
+  });
+
+  it('starts nothing while paused or the app is killed; GitHub still computing (null) is not a conflict', async () => {
+    const { run } = await conflicting();
+    h.control.isPaused = true;
+    await tick();
+    h.control.isPaused = false;
+    h.control.killedApps.add(run.app);
+    await tick();
+    expect(h.steps.calls).toHaveLength(0);
+    expect(await named(run.id, 'conflict.needs_you')).toHaveLength(0);
+    h.control.killedApps.clear();
+    h.forge.setMergeable(h.repo, run.prNumber as number, null);
+    h.forge.setCheck(h.repo, run.headSha as string, 'ci/test', 'pending');
+    await tick();
+    expect(h.steps.calls).toHaveLength(0);
+  });
+
+  it('a lost conflict fix is uncounted from its own budget', async () => {
+    const { run } = await conflicting();
+    const row = { workItemId: run.workItemId, runId: run.id, stepId: null, reason: null, actor: 'service' } as const;
+    await db.store.appendLog({
+      ...row,
+      event: 'fix.started',
+      data: { cause: 'conflict', fixSteps: 0, conflictSteps: 1 },
+      decision: 'ok',
+    });
+    expect((await conflictState(h.ctx, run.id)).used).toBe(1);
+    await db.store.appendLog({ ...row, event: 'fix.lost', data: { fixSteps: 0, cause: 'conflict' }, decision: 'info' });
+    expect(await conflictState(h.ctx, run.id)).toEqual({ used: 0, handedHead: null });
+  });
+});

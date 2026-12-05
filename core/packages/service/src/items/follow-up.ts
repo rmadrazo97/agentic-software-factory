@@ -17,6 +17,7 @@ import type { FollowUpSource, ItemComment, Repo, Run, TrackerUpdateStore, WorkIt
 import type { ServiceContext } from '../context.js';
 import { requestApp } from '../intake/common.js';
 import { requestTitle } from '../intake/request.js';
+import { recordFollowUp } from '../learn/record.js';
 import { trackerKeyOf } from '../review/tracker-merged.js';
 import { serialItems } from './lock.js';
 import { mayComment, trackerUpdatesOf } from './updates.js';
@@ -125,6 +126,8 @@ export async function createFollowUp(d: FollowUpDeps, i: FollowUpInput): Promise
     // as the default install's (X-1 snapshot); `item.created` logs the item itself.
     await port.setFollowUpItem({ source: i.source, sourceId: i.sourceId, workItemId: put.ref.workItemId });
     d.log.info('items.follow_up.created', { key: put.ref.key, parent: parent.key, source: i.source });
+    // AU-17: one lesson per follow-up (the parent's app, route and key; never the comment). Off: nothing.
+    await recordFollowUp(d, { parent, source: i.source, sourceId: i.sourceId });
     return { made: true, key: put.ref.key, workItemId: put.ref.workItemId };
   });
 }

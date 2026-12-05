@@ -22,6 +22,16 @@ export async function mergeAutoDigest(
   if (rows.length >= LIMIT) throw new Error('digest: too many merge.auto rows');
   const ordered = [...rows].sort((a, b) => a.at.getTime() - b.at.getTime() || a.id - b.id);
   const items = new Map<string, { key: string; app: string } | null>();
+  const itemOf = async (id: string) => {
+    const item = await ctx.store.getWorkItem(id);
+    items.set(id, item ? { key: item.key, app: item.app } : null);
+  };
+  // AU-12 (#22): the first rows' items are read at once (the digest's store batches them); the
+  // walk reads any further one it needs (a row whose item is gone is skipped) as before.
+  const first = [
+    ...new Set(ordered.flatMap((r) => (r.event === 'merge.auto' && r.workItemId !== null ? [r.workItemId] : []))),
+  ].slice(0, DIGEST_MERGE_AUTO_MAX);
+  await Promise.all(first.map(itemOf));
   const out: MergeAutoRow[] = [];
   let more = 0;
   for (const r of ordered) {
@@ -30,10 +40,7 @@ export async function mergeAutoDigest(
       more += 1;
       continue;
     }
-    if (!items.has(r.workItemId)) {
-      const item = await ctx.store.getWorkItem(r.workItemId);
-      items.set(r.workItemId, item ? { key: item.key, app: item.app } : null);
-    }
+    if (!items.has(r.workItemId)) await itemOf(r.workItemId);
     const item = items.get(r.workItemId);
     if (!item) continue;
     out.push({ ...item, at: r.at.toISOString(), merged: r.data.merged, refusals: [...r.data.refusals] });

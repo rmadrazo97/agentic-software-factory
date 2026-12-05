@@ -575,6 +575,107 @@ After a merge, an accepted item's `factory status <key>` says `accepted: accepte
 
 **Off.** Remove `autoAccept` and `acceptFromTracker` and merge. Drafts wait for `factory accept` again. A rule also stops on its `expires` date by itself.
 <!-- end AU-1 -->
+<!-- autonomy AU-3 to AU-6 (agent C): docs/poc/plan-autonomy.md §3, §4 -->
+## Autonomy: fix budget, review agent, agent-reviewed merge (AU-3 to AU-6)
+
+> 2026-12-05. Built on fakes from the [autonomy plan](../poc/plan-autonomy.md); notes in `core/.build/notes/au-review.md`. Every key below is in `.factory/policies/local.yaml` under `spec`, so it takes effect once you merge it in the control repo. A pack policy can set none of them (`unsupported-in-v0.1`).
+
+<!-- AU-3 -->
+### AU-3: fix budget and hand-over
+
+**What it does.** Red CI and "request changes" each get their own fix budget. A change request after its budget is used either fails the run with reason `review` (not `checks`), or, with `followUpOnExhausted`, hands the change over to a new follow-up item.
+
+**Switch on.**
+
+```yaml
+  fixSteps: 3               # per cause, 0 to 5; absent: one shared budget of 2, as before
+  followUpOnExhausted: true # optional: a change request past the budget files a follow-up item
+```
+
+**What changes.**
+- Each cause counts its own fix steps. Red CI past its budget still fails `checks`.
+- With `followUpOnExhausted`, a change request past the budget files a follow-up item in the tracker. It is made the same way as AU-2's comment follow-ups (one per review): its body is a fixed line naming the pull request and its head, then your masked review text, and it is linked to the parent. The run is cancelled with reason `review`, the old pull request stays open, and the PR gets a "Handed over" comment. The follow-up goes through triage and accept like any request. Its run starts from the pull request's head while that is open, else from the default branch.
+
+**Needs.** `followUpOnExhausted` needs the tracker (`deploy.tracker`). Without it, the run fails `review` instead.
+
+**Check.** `factory explain` shows `policy.fixSteps` and `policy.followUpOnExhausted`. `factory status <key>` shows the run's `fix.started` rows with their cause, and `followup.created` with the new key.
+
+**Off.** Remove both keys by a pull request. You are back to one shared budget of 2 and the failure reason `checks`.
+
+<!-- AU-4 -->
+### AU-4: independent review agent
+
+**What it does.** Once a run waits for your review and you have not acted on its head, a read-only review step runs in its own session with the `core:review` skill. It posts a comment review on the pull request (verdict, summary, findings by severity, file and line). A `request-changes` with a finding of a `fixOn` severity starts a fix step, within the review fix budget.
+
+**Switch on.**
+
+```yaml
+  reviewAgent: {}                     # fixOn defaults to [high, medium]
+  # reviewAgent: { fixOn: [high] }    # or name the severities that start a fix
+```
+
+**What changes.**
+- One review per head. A new head (after a fix) gets a new review.
+- The review is a COMMENT. It never approves or requests changes on the forge, so it counts for no branch rule. Your approval still merges, and it skips the agent.
+- Past the fix budget, the agent's request starts nothing and fails nothing. The run waits for you.
+- An output that cannot be read is logged with no verdict, and nothing is approved.
+- Skills an app attaches for `review` (`apps.<app>.skills`, AU-8) follow the review kit.
+
+**Needs.** The locked core pack must ship the review kit (`skills/review/SKILL.md`). An older pack refuses the step (`preflight: no-kit-text`).
+
+**Check.** The PR shows a review headed "Review agent". `factory status <key>` shows a `review.agent` row per head, with the verdict, the counts per severity, whether it was posted, and whether it started a fix.
+
+**Off.** Remove `reviewAgent` by a pull request.
+
+<!-- AU-5 -->
+### AU-5: agent-reviewed auto-merge
+
+**What it does.** `mergeTiers.autoMerge.mode: agent-reviewed` merges by itself only what `low-risk` would, and only when all of these hold: the review agent approved the checked head, `factory/verify` passed, the diff has no check-weakening flag, and the item was accepted by you. Use it on your own repos only (decision 89).
+
+**Switch on.** The same block as `low-risk` (guide 05), with the review agent on:
+
+```yaml
+  reviewAgent: {}
+  mergeTiers:
+    autoMerge:
+      paths: ["docs/**", "src/**"]
+      maxLines: 200
+      require: [ci/test]
+      mode: agent-reviewed
+  apps:
+    my-app: { triggers: [request], reviews: optional }
+```
+
+**What changes.**
+- Never auto-merged: always-human and never-auto-merge paths, check-weakening flags, onboarding and Program runs, PRs over `maxLines`, and PRs the agent did not approve at the head. Each refusal is a `merge.auto` row naming the mode and the reason (`agent-review-missing`, `check-weakening`, `not-accepted`, or a `low-risk` one).
+- Where several policies judge a head, the stricter mode wins: `agent-reviewed` over `low-risk`.
+
+**Needs.** `reviewAgent` in a local policy in force. Without it, validate refuses the mode (`guardrail.automerge-agent-reviewed`). The repo must be marked `reviews: optional`, as for `low-risk`.
+
+**Check.** `factory status` shows `Auto-merge: agent-reviewed (...)`. The digest lists each `merge.auto` row.
+
+**Off.** Set `mode: report-only`, or remove it, by a pull request.
+
+**Not built.** A brief accepted by a standing rule (AU-1) does not count as accepted yet. Only your own accept does, so rule-accepted items are refused `not-accepted` until the two are joined.
+
+<!-- AU-6 -->
+### AU-6: check-weakening guard
+
+**What it does.** Always on. Every head's diff is scanned for changes that could weaken a check:
+- toolchain pins (`rust-toolchain.toml`, `.nvmrc`, ...)
+- CI, lint, format, type-check and test-runner config (`clippy.toml`, `biome.json`, `tsconfig*.json`, `scripts/ci*`, ...)
+- new suppressions on added lines (`#[allow`, `#[ignore]`, `eslint-disable`, `@ts-ignore`, `biome-ignore`, `.skip(`, `pytest.mark.skip`, ...)
+- deleted test files
+- files outside the app's root
+
+A flag makes the tier full review (reason `check-weakening`) and is listed in the review brief. It refuses `agent-reviewed` auto-merge. It never refuses a step or a publish. Every build and fix step's instructions also say never to weaken a check (`kit/checks.md`).
+
+**Switch on.** Nothing to set.
+
+**Check.** A PR that pins a toolchain shows "Check-weakening flags" in its review brief, and `tier.chosen` lists `check-weakening`.
+
+**Off.** It cannot be switched off. It only adds a flag; you can still merge the change yourself.
+<!-- end autonomy AU-3 to AU-6 -->
 
 <!-- AU-2 (plan-autonomy §3; proposed decision 87) -->
 ## AU-2: app trackers, status comments, comment follow-ups
@@ -672,6 +773,53 @@ These are not modules, but each has a switch, and absent means today's install. 
 
 **Off.** It cannot be switched off: it stays as a safety net against a runaway loop. Delete the line to go back to the default; `0` stops new runs.
 <!-- AU-11 end -->
+
+<!-- AU-12 -->
+## AU-12: one app's runs at once, and conflict fixes
+
+**What it does.** `apps.<n>.maxParallelRuns` caps how many runs of one app are under way at once (running, or waiting on CI, review, an answer or an accept). A run over the cap stays queued and starts when one of the app's runs ends. Other apps' runs are not held up.
+
+**Why.** Two runs on one app at once often change the same files, and the second pull request then conflicts with the first.
+
+**Switch on.** `.factory/factory.yaml`, under `spec`:
+
+```yaml
+  apps:
+    web: { repo: ., maxParallelRuns: 1 }    # a whole number, 1 or more
+```
+
+**Check.** `factory validate .` passes (0, a fraction or text is refused, naming `factory.yaml`). With a run of the app under way, a second one stays `queued`. `factory status <key>` shows `run.start_refused` with `app-busy` (`app-parallel-runs`).
+
+**Off.** Remove `maxParallelRuns` by a pull request: runs start as before (only the lane's `maxOpenPRs` limits them).
+
+**Conflict fixes (always on, no switch).** When a factory pull request conflicts with its base, the service runs one fix step on it. The step's checkout is the base branch merged into the pull request's branch. The agent resolves the conflicts, keeping both sides' intent, and runs the app's checks. The service pushes a merge commit and the run goes back to waiting on CI. This budget (one step per run) is separate from the budget for red checks and requested changes. If the step fails, leaves conflict markers, or the pull request conflicts again, `factory needs-you` shows the pull request with **needs you: conflict**. Merge the base branch yourself and push: the run carries on from your push. A conflicting pull request is not checked, verified or merged while it waits.
+<!-- end AU-12 -->
+
+<!-- AU-17 begin: the factory learns (plan-autonomy §3) -->
+## AU-17: learning (`policy.spec.learn`)
+
+**In short.** One switch in your own policy. The factory keeps fixed-field lessons per app, the weekly curator run may propose a short `context/lessons.md` for you to merge, and `factory digest` and `factory needs-you` suggest standing accept rules. Nothing is applied without you.
+
+**What it keeps.** One lesson per event, as codes and numbers only: your change-request reviews on factory pull requests, factory pull requests closed without merging, the review agent's findings (once AU-4's review step is on), and your comments that became follow-ups. Each lesson holds a category, a coarse area (a path class such as `dependency-manifest`, or the top folder name), a severity, the item's route and key, a count and a date. Never a review, comment, finding or title text. Lessons expire after 90 days. A private item leaves none.
+
+**Switch on.** In the factory's own policy (a pack policy cannot set it), merged by you:
+
+```yaml
+# .factory/policies/local.yaml
+spec:
+  learn: true
+```
+
+For the lessons file you also need the CUR curator lane (above); the lessons proposal rides on its weekly run.
+
+**How it behaves.**
+- **Lessons file.** When the curator's own plan has nothing to propose and no curator pull request is open, its run may open one pull request from `factory/context-review/les-…` that writes `context/lessons.md` (the app root's, with MAP): at most 40 lines, the five most frequent lessons first. It never auto-merges. At most one a week per app. Closing it declines that content for good, even if you delete the branch; new lessons make a new proposal.
+- **Rule suggestions.** When you accepted at least 5 items of one app and route in 30 days, all merged with no changes requested, and no `autoAccept` rule covers them, `factory digest` and `factory needs-you` print "You accepted N <route> items on <app> in 30 days with no changes requested — add a standing rule?" with the exact `spec.autoAccept` lines (AU-1). The factory never writes or applies the rule: you add the lines and merge.
+
+**Check.** `factory explain policy.learn` shows `true` with its line. After a change request or a closed factory pull request, the curator's next run (with lessons) logs `curator.proposed`. `factory needs-you` prints suggestions once there are enough clean accepts.
+
+**Off.** Remove `learn` (or set `false`) and merge. Nothing new is recorded, proposed or suggested; kept lessons expire on their own. Close any open lessons pull request.
+<!-- AU-17 end -->
 
 ---
 

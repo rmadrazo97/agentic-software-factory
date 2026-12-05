@@ -629,6 +629,23 @@ export class FakeForge implements Forge {
     s.comments.set(n, [...(s.comments.get(n) ?? []), body]);
   }
 
+  /** Autonomy AU-4: the App's COMMENT reviews (`postReview`), in order; also listed by `reviews`. */
+  readonly appReviews: { repo: Repo; n: number; commitSha: string; body: string }[] = [];
+
+  async postReview(r: Repo, n: number, i: { commitSha: string; body: string }): Promise<void> {
+    this.pr(r, n);
+    const s = this.state(r);
+    this.appReviews.push({ repo: r, n, commitSha: i.commitSha, body: i.body });
+    const review: Review = {
+      id: this.nextReviewId++,
+      authorId: this.appId,
+      state: 'commented',
+      commitSha: i.commitSha,
+      body: i.body,
+    };
+    s.reviews.set(n, [...(s.reviews.get(n) ?? []), review]);
+  }
+
   async ownComments(r: Repo, n: number): Promise<string[]> {
     this.pr(r, n);
     return this.comments(r, n);

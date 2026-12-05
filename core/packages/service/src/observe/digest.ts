@@ -34,6 +34,7 @@ import {
 import { defenceDigest } from './digest-defence.js';
 import { readHealth } from './digest-health.js';
 import { launchDigest } from './digest-launch.js';
+import { batchingStore, createForgeCache, type ForgeCache } from './digest-reads.js';
 import { type RevertCommit, readReverts } from './digest-reverts.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -56,24 +57,50 @@ export type DigestContext = Pick<
 export interface DigestOptions {
   /** v0.8's fields and the month line (`digest-launch.ts`); default on. Off: the v0.4 to v0.7 view only. */
   launch?: boolean;
+  /** AU-12: the forge cache's window and concurrency (defaults in `digest-reads.ts`). */
+  forge?: { ttlMs?: number; concurrency?: number };
 }
 
 export function createDigests(ctx: DigestContext, o: DigestOptions = {}): Digests {
+  // AU-12 (#22): forge reads remembered across builds (`digest-reads.ts`).
+  const forgeCache = createForgeCache(o.forge);
   return {
     async build(week, reader) {
+      // AU-12 (#22): this build's reads, batched and remembered; the three parts read at once.
+      const c = readsFor(ctx, forgeCache);
       // Decision 80: local mode heads the digest (absent in cloud mode).
-      const local = localModeViewOf(ctx.config);
-      const view = { ...(await buildFor(ctx, week, reader)), ...(local ? { localMode: local } : {}) };
-      if (o.launch === false) return view;
+      const local = localModeViewOf(c.config);
+      if (o.launch === false) {
+        return { ...(await buildFor(c, week, reader)), ...(local ? { localMode: local } : {}) };
+      }
       const { start, end } = weekBounds(week);
-      // v0.8 agentic defence (VS-6): the watch's and the alerts' lines, each absent while off.
-      return DigestViewSchema.parse({
-        ...view,
-        ...(await launchDigest(ctx, week, start, end)),
-        ...(await defenceDigest(ctx, start, end)),
-      });
+      const [base, launch, defence] = await Promise.all([
+        buildFor(c, week, reader),
+        launchDigest(c, week, start, end),
+        // v0.8 agentic defence (VS-6): the watch's and the alerts' lines, each absent while off.
+        defenceDigest(c, start, end),
+      ]);
+      return DigestViewSchema.parse({ ...base, ...(local ? { localMode: local } : {}), ...launch, ...defence });
     },
   };
+}
+
+/**
+ * AU-12 (#22): the context one build reads through: the store batched and remembered for this
+ * build, the forge through the cache. A copy of the context's own properties (getters copied as
+ * getters, so they stay lazy), never a proxy: a context may hold `store` as a fixed property.
+ */
+function readsFor(ctx: DigestContext, forgeCache: ForgeCache): DigestContext {
+  const descriptors = Object.getOwnPropertyDescriptors(ctx) as PropertyDescriptorMap;
+  const fixed = (value: unknown): PropertyDescriptor => ({
+    value,
+    writable: false,
+    enumerable: true,
+    configurable: true,
+  });
+  descriptors.store = fixed(batchingStore(ctx.store));
+  descriptors.forge = fixed(forgeCache.forBuild(ctx.forge, ctx.clock.now()));
+  return Object.create(Object.getPrototypeOf(ctx), descriptors) as DigestContext;
 }
 
 async function rowsBetween(
@@ -91,27 +118,17 @@ async function buildFor(ctx: DigestContext, week: IsoWeek, reader: Caller): Prom
   const { start, end } = weekBounds(week);
   const now = ctx.clock.now();
   const from4 = new Date(end.getTime() - 4 * WEEK_MS);
-  const rows = await rowsBetween(ctx, from4, new Date(end.getTime() + MERGE_RATE_DAYS * DAY_MS), DIGEST_EVENTS);
-  const window = heartbeatWindow(week, rows, await isEarly(ctx, start));
+  // AU-12 (#22): every read below that does not need another's answer is made at once.
+  const [rows, early] = await Promise.all([
+    rowsBetween(ctx, from4, new Date(end.getTime() + MERGE_RATE_DAYS * DAY_MS), DIGEST_EVENTS),
+    isEarly(ctx, start),
+  ]);
+  const window = heartbeatWindow(week, rows, early);
   const hbFrom = window.from;
   const merged = mergedItems(rows, hbFrom, end);
-
-  // Number 2's start per merged item, and number 5's opening per run published in the window.
-  const leadStart = new Map<string, Date>();
-  for (const itemId of merged.keys()) {
-    const log = await ctx.store.listLog({ workItemId: itemId, limit: HISTORY_PAGE });
-    const s =
-      log.find((r) => r.event === 'brief.accepted')?.at ?? log.find((r) => r.event === 'run.created')?.at ?? null;
-    if (s !== null) leadStart.set(itemId, s);
-  }
-  const firstPublished = new Map<string, Date>();
   const published = new Set<string>();
   for (const r of rows) {
     if (r.event === 'publish.done' && r.runId !== null && r.at >= hbFrom && r.at < end) published.add(r.runId);
-  }
-  for (const runId of published) {
-    const first = (await ctx.store.listLog({ runId, limit: HISTORY_PAGE })).find((r) => r.event === 'publish.done');
-    if (first) firstPublished.set(runId, first.at);
   }
 
   // Number 3: only when it is shown and has a denominator; the auto-merge block: only when a
@@ -121,27 +138,38 @@ async function buildFor(ctx: DigestContext, week: IsoWeek, reader: Caller): Prom
   const horizon = new Date(end.getTime() + MERGE_RATE_DAYS * DAY_MS);
   const amRuns = autoMergeRuns(rows, hbFrom, end);
   const number3 = !window.countsOnly && merged.size > 0;
-  let factoryMerges = new Set<string>();
-  let reverts: RevertCommit[] | null = null;
-  if (number3) {
-    factoryMerges = new Set(
-      (await rowsBetween(ctx, new Date(0), end, ['merge.decision'])).flatMap((r) =>
-        r.event === 'merge.decision' && r.data.merged && r.data.mergeSha !== null
-          ? [r.data.mergeSha.toLowerCase()]
-          : [],
-      ),
-    );
-  }
-  if (number3 || amRuns.some((r) => r.would && r.mergeSha !== null)) {
-    reverts = await revertsOrNull(
-      ctx,
-      config === null ? null : Object.values(config.apps).map((a) => a.repo),
-      hbFrom,
-      horizon,
-    );
-  }
+  const revertsRead: Promise<RevertCommit[] | null> =
+    number3 || amRuns.some((r) => r.would && r.mergeSha !== null)
+      ? revertsOrNull(ctx, config === null ? null : Object.values(config.apps).map((a) => a.repo), hbFrom, horizon)
+      : Promise.resolve(null);
 
-  const backlog = await ctx.store.exportBacklog();
+  const [
+    leadStart,
+    firstPublished,
+    factoryMerges,
+    reverts,
+    autoMergeChanged,
+    backlog,
+    needs,
+    limits,
+    refusals,
+    health,
+    raisedItems,
+  ] = await Promise.all([
+    // Number 2's start per merged item, and number 5's opening per run published in the window.
+    leadStarts(ctx, [...merged.keys()]),
+    firstPublishes(ctx, [...published]),
+    number3 ? factoryMergeShas(ctx, end) : Promise.resolve(new Set<string>()),
+    revertsRead,
+    revertsRead.then((rv) => laterChanged(ctx, amRuns, rv, horizon)),
+    ctx.store.exportBacklog(),
+    needsYou(ctx, reader, now),
+    limitFailures(ctx, limitFailedRuns(rows, start, end)),
+    ctx.store.digestRefusals({ from: start, to: end }),
+    readHealth(ctx, config, rows, hbFrom, end),
+    // A store that cannot list agent items fails the digest: `unverified` is never guessed as 0.
+    ctx.store.raisedItems(),
+  ]);
   return buildDigest({
     week,
     window,
@@ -152,9 +180,9 @@ async function buildFor(ctx: DigestContext, week: IsoWeek, reader: Caller): Prom
     reverts,
     // `seat` is the only route (decision 47); with no applied config the label stays on (safer).
     seat: (config?.models.plan ?? 'seat') === 'seat',
-    needsYou: await needsYou(ctx, reader, now),
-    limitFailures: await limitFailures(ctx, limitFailedRuns(rows, start, end)),
-    refusals: await ctx.store.digestRefusals({ from: start, to: end }),
+    needsYou: needs,
+    limitFailures: limits,
+    refusals,
     export: {
       on: ctx.config.telemetry?.enabled === true,
       backlog: backlog.rows,
@@ -163,11 +191,43 @@ async function buildFor(ctx: DigestContext, week: IsoWeek, reader: Caller): Prom
           ? null
           : Math.max(0, Math.floor((now.getTime() - backlog.oldestAt.getTime()) / 1000)),
     },
-    health: await readHealth(ctx, config, rows, hbFrom, end),
-    // A store that cannot list agent items fails the digest: `unverified` is never guessed as 0.
-    raisedItems: await ctx.store.raisedItems(),
-    autoMerge: autoMergeBlock(amRuns, await laterChanged(ctx, amRuns, reverts, horizon)),
+    health,
+    raisedItems,
+    autoMerge: autoMergeBlock(amRuns, autoMergeChanged),
   });
+}
+
+/** Number 2's start per item: its first `brief.accepted`, else its first `run.created`. */
+async function leadStarts(ctx: DigestContext, itemIds: readonly string[]): Promise<Map<string, Date>> {
+  const logs = await Promise.all(itemIds.map((id) => ctx.store.listLog({ workItemId: id, limit: HISTORY_PAGE })));
+  const out = new Map<string, Date>();
+  itemIds.forEach((itemId, i) => {
+    const log = logs[i] ?? [];
+    const s =
+      log.find((r) => r.event === 'brief.accepted')?.at ?? log.find((r) => r.event === 'run.created')?.at ?? null;
+    if (s !== null) out.set(itemId, s);
+  });
+  return out;
+}
+
+/** Number 5's opening per run: its first `publish.done`. */
+async function firstPublishes(ctx: DigestContext, runIds: readonly string[]): Promise<Map<string, Date>> {
+  const logs = await Promise.all(runIds.map((runId) => ctx.store.listLog({ runId, limit: HISTORY_PAGE })));
+  const out = new Map<string, Date>();
+  runIds.forEach((runId, i) => {
+    const first = (logs[i] ?? []).find((r) => r.event === 'publish.done');
+    if (first) out.set(runId, first.at);
+  });
+  return out;
+}
+
+/** Every factory merge SHA up to `end`, lower case. */
+async function factoryMergeShas(ctx: DigestContext, end: Date): Promise<Set<string>> {
+  return new Set(
+    (await rowsBetween(ctx, new Date(0), end, ['merge.decision'])).flatMap((r) =>
+      r.event === 'merge.decision' && r.data.merged && r.data.mergeSha !== null ? [r.data.mergeSha.toLowerCase()] : [],
+    ),
+  );
 }
 
 /**
@@ -183,27 +243,27 @@ async function laterChanged(
   reverts: readonly RevertCommit[] | null,
   horizon: Date,
 ): Promise<Set<string>> {
-  const out = new Set<string>();
-  for (const run of runs) {
-    if (!run.would || run.firstWould === null) continue;
-    if (revertedAfter(run, reverts, horizon)) {
-      out.add(run.runId);
-      continue;
-    }
-    let afterId = run.firstWould.id;
-    for (;;) {
-      const page = await ctx.store.listLog({ runId: run.runId, afterId, limit: HISTORY_PAGE });
-      const inRange = page.filter((r) => r.at < horizon);
-      if (inRange.some(isLaterChange)) {
-        out.add(run.runId);
-        break;
+  // AU-12: the runs are read at once. Each run's first page is read from its start (one batched
+  // query for all of them) and cut after the report; a run with more rows pages on as before.
+  const changed = await Promise.all(
+    runs.map(async (run): Promise<boolean> => {
+      if (!run.would || run.firstWould === null) return false;
+      if (revertedAfter(run, reverts, horizon)) return true;
+      const after = run.firstWould.id;
+      const head = await ctx.store.listLog({ runId: run.runId, limit: HISTORY_PAGE });
+      let page = head.filter((r) => r.id > after);
+      let full = head.length >= HISTORY_PAGE;
+      for (;;) {
+        const inRange = page.filter((r) => r.at < horizon);
+        if (inRange.some(isLaterChange)) return true;
+        const last = (page.length > 0 ? page : head).at(-1);
+        if (!full || last === undefined || inRange.length < page.length) return false;
+        page = await ctx.store.listLog({ runId: run.runId, afterId: Math.max(last.id, after), limit: HISTORY_PAGE });
+        full = page.length >= HISTORY_PAGE;
       }
-      const last = page.at(-1);
-      if (page.length < HISTORY_PAGE || last === undefined || inRange.length < page.length) break;
-      afterId = last.id;
-    }
-  }
-  return out;
+    }),
+  );
+  return new Set(runs.filter((_, i) => changed[i]).map((r) => r.runId));
 }
 
 /**
@@ -251,10 +311,11 @@ async function needsYou(
   // v0.5: checked raised items beyond the action's own rows count too (never unverified, pending or private).
   const total =
     out.rows.length + Math.max(0, out.briefsTotal - briefRows) + Math.max(0, (out.raisedTotal ?? 0) - raisedRows);
-  const rows: DigestView['needsYou'] = [];
-  for (const r of out.rows.slice(0, DIGEST_NEEDS_YOU_MAX)) {
-    rows.push({ key: keyOf(r), app: r.app, kind: r.kind, ageDays: await ageDays(ctx, keyOf(r), now) });
-  }
+  const rows: DigestView['needsYou'] = await Promise.all(
+    out.rows
+      .slice(0, DIGEST_NEEDS_YOU_MAX)
+      .map(async (r) => ({ key: keyOf(r), app: r.app, kind: r.kind, ageDays: await ageDays(ctx, keyOf(r), now) })),
+  );
   return { rows, total };
 }
 
@@ -271,14 +332,19 @@ async function ageDays(ctx: DigestContext, key: string | null, now: Date): Promi
 
 /** Each limit-failed run as key, app and branch (null when the stored branch is not a valid name). */
 async function limitFailures(ctx: DigestContext, runIds: readonly string[]): Promise<DigestView['limitFailures']> {
+  // AU-12: read at once (batched), kept in the runs' order.
+  const found = await Promise.all(
+    runIds.slice(0, LIMIT_FAILURES_MAX).map(async (runId) => {
+      const run = await ctx.store.getRun(runId);
+      const item = run === null ? null : await ctx.store.getWorkItem(run.workItemId);
+      return run === null || item === null ? null : { run, item };
+    }),
+  );
   const out: DigestView['limitFailures'] = [];
-  for (const runId of runIds.slice(0, LIMIT_FAILURES_MAX)) {
-    const run = await ctx.store.getRun(runId);
-    if (run === null) continue;
-    const item = await ctx.store.getWorkItem(run.workItemId);
-    if (item === null) continue;
-    const branch = BranchNameSchema.safeParse(run.branch);
-    out.push({ key: item.key, app: run.app, branch: branch.success ? branch.data : null });
+  for (const f of found) {
+    if (f === null) continue;
+    const branch = BranchNameSchema.safeParse(f.run.branch);
+    out.push({ key: f.item.key, app: f.run.app, branch: branch.success ? branch.data : null });
   }
   return out;
 }

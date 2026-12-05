@@ -5,6 +5,7 @@ import { type ApiClient, isoWeekRange } from '@asf/api';
 import { InvalidArgumentError } from 'commander';
 import type { CliDeps } from '../deps.js';
 import { EXIT, type ExitCode } from '../errors.js';
+import { suggestionsBlock } from '../learn.js';
 import { renderDigest } from '../render-digest.js';
 
 /** `--week`: an ISO week that exists (`2026-W50`; W53 only in a 53-week year). */
@@ -20,6 +21,7 @@ export async function digestCommand(
   o: { week?: string; json?: boolean },
 ): Promise<ExitCode> {
   const d = await client.digest(o.week ? { week: o.week } : {});
-  deps.io.out(o.json ? JSON.stringify(d, null, 2) : renderDigest(d));
+  // AU-17: rule suggestions after the digest, only while the service serves them (JSON unchanged).
+  deps.io.out(o.json ? JSON.stringify(d, null, 2) : renderDigest(d) + (await suggestionsBlock(client)));
   return EXIT.ok;
 }

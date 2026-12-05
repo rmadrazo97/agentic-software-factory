@@ -244,6 +244,11 @@
           "description": "Path to the app's devcontainer.json, relative to the app root.",
           "$ref": "#/$defs/relPath"
         },
+        "maxParallelRuns": {
+          "description": "AU-12: at most this many runs of the app at once (running or waiting); another waits in the queue. Absent: no limit of the app's own.",
+          "type": "integer",
+          "minimum": 1
+        },
         "skills": {
           "$comment": "AU-8 (issue 14): skills in tiers.",
           "description": "Skill refs attached to this app: a bare name is .factory/skills/<name>/SKILL.md, core:<name> a skill of the pinned core pack. Their text reaches this app's spec, build, fix, verify and review steps only.",

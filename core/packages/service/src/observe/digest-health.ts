@@ -112,23 +112,33 @@ export async function readHealth(
     return null;
   }
   const repoOf = (app: string): Repo | null => config.apps[app]?.repo ?? null;
-  const targets: { repo: Repo; head: string; merged: boolean }[] = [];
-  for (const { runId, merged } of c.runs) {
-    const run: Run | null = await ctx.store.getRun(runId);
-    if (run === null || !run.prNumber || !run.headSha) continue;
-    const repo = repoOf(run.app);
-    if (repo !== null) targets.push({ repo, head: run.headSha, merged });
-  }
-  for (const s of c.sessions) {
-    const item = await ctx.store.getWorkItem(s.workItemId);
-    const repo = item === null ? null : repoOf(item.app);
-    if (repo !== null) targets.push({ repo, head: s.headSha, merged: false });
-  }
-  const prs: HealthPr[] = [];
+  // AU-12 (#22): the runs, items and checks are read at once (the store batches them, the digest's
+  // forge limits and remembers them), kept in the candidates' order.
+  type Target = { repo: Repo; head: string; merged: boolean };
+  const fromRuns = await Promise.all(
+    c.runs.map(async ({ runId, merged }): Promise<Target | null> => {
+      const run: Run | null = await ctx.store.getRun(runId);
+      if (run === null || !run.prNumber || !run.headSha) return null;
+      const repo = repoOf(run.app);
+      return repo === null ? null : { repo, head: run.headSha, merged };
+    }),
+  );
+  const fromSessions = await Promise.all(
+    c.sessions.map(async (s): Promise<Target | null> => {
+      const item = await ctx.store.getWorkItem(s.workItemId);
+      const repo = item === null ? null : repoOf(item.app);
+      return repo === null ? null : { repo, head: s.headSha, merged: false };
+    }),
+  );
+  const targets = [...fromRuns, ...fromSessions].filter((t): t is Target => t !== null);
+  let prs: HealthPr[];
   try {
-    for (const t of targets) {
-      prs.push({ merged: t.merged, codeHealth: codeHealthOf(await ctx.forge.checks(t.repo, t.head)) });
-    }
+    prs = await Promise.all(
+      targets.map(async (t) => ({
+        merged: t.merged,
+        codeHealth: codeHealthOf(await ctx.forge.checks(t.repo, t.head)),
+      })),
+    );
   } catch {
     ctx.log.warn('observe.digest.checks-unavailable', { prs: targets.length });
     return null;

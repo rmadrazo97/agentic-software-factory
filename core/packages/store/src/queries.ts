@@ -1,4 +1,5 @@
 import type { StoreQueries } from '@asf/api';
+import * as batch from './batch.js'; // AU-12
 import * as briefs from './briefs.js';
 import type { Db } from './db.js';
 import * as fullLine from './full-line.js';
@@ -118,6 +119,10 @@ export function bindQueries(db: Db): StoreQueries {
 
     appendLog: (entry) => log.appendLog(db, entry),
     listLog: (f) => log.listLog(db, f),
+    // AU-12 (#22): the digest's batched reads.
+    getRuns: (ids) => batch.getRuns(db, ids),
+    getWorkItems: (ids) => batch.getWorkItems(db, ids),
+    listLogMany: (f) => batch.listLogMany(db, f),
 
     // v0.8 (V8-0): placeholders until V8-1 (`launch.ts`).
     ...launchQueries(db),

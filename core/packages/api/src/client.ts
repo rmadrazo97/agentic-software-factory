@@ -44,6 +44,11 @@ export type ApiClient = {
    * `DeployConfig.ask` is set; otherwise the call answers `not-found` (no such route).
    */
   ask(input: OptionalActionInput<'ask'>): Promise<OptionalActionOutput<'ask'>>;
+  /**
+   * AU-17: `learnSuggestions`, an optional action. Served only while `policy.spec.learn: true` is
+   * applied; otherwise the call answers `not-found` (no such action).
+   */
+  learnSuggestions(input: OptionalActionInput<'learnSuggestions'>): Promise<OptionalActionOutput<'learnSuggestions'>>;
 };
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -103,6 +108,11 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
     call,
     ask: (input: OptionalActionInput<'ask'>) =>
       post(OPTIONAL_ACTIONS.ask as unknown as Def, input) as Promise<OptionalActionOutput<'ask'>>,
+    // AU-17
+    learnSuggestions: (input: OptionalActionInput<'learnSuggestions'>) =>
+      post(OPTIONAL_ACTIONS.learnSuggestions as unknown as Def, input) as Promise<
+        OptionalActionOutput<'learnSuggestions'>
+      >,
   } as Record<string, unknown>;
   for (const n of HTTP_ACTION_NAMES) client[n] = (input: never) => call(n, input);
   return client as ApiClient;

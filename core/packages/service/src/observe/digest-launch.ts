@@ -75,17 +75,20 @@ export async function launchDigest(
 ): Promise<LaunchDigestFields> {
   const now = ctx.clock.now();
   const out: LaunchDigestFields = {};
-  const heartbeats = await part(ctx, 'heartbeats', () => heartbeatBlocks(ctx, week, end, now));
+  // AU-12 (#22): the parts are read at once; each still fails on its own.
+  const [heartbeats, owner, note, sessions, budget, mergeAuto] = await Promise.all([
+    part(ctx, 'heartbeats', () => heartbeatBlocks(ctx, week, end, now)),
+    readOwnerStatus(ctx),
+    part(ctx, 'valueNote', () => newestValueNote(ctx, end)),
+    part(ctx, 'operatorSessions', () => operatorSessions(ctx, start, end)),
+    part(ctx, 'budget', () => budgetLine(ctx, start, end, now)),
+    part(ctx, 'mergeAuto', () => mergeAutoDigest(ctx, start, end)),
+  ]);
   if (heartbeats !== undefined) out.heartbeats = heartbeats;
-  const owner = await readOwnerStatus(ctx);
   if (owner.status.noOwner && owner.status.reason !== null) out.noOwner = { reason: owner.status.reason };
-  const note = await part(ctx, 'valueNote', () => newestValueNote(ctx, end));
   if (note) out.valueNote = note;
-  const sessions = await part(ctx, 'operatorSessions', () => operatorSessions(ctx, start, end));
   if (sessions !== undefined) out.operatorSessions = sessions;
-  const budget = await part(ctx, 'budget', () => budgetLine(ctx, start, end, now));
   if (budget !== undefined) out.budget = budget;
-  const mergeAuto = await part(ctx, 'mergeAuto', () => mergeAutoDigest(ctx, start, end));
   if (mergeAuto !== undefined) out.mergeAuto = mergeAuto;
   return out;
 }
@@ -102,19 +105,23 @@ export async function heartbeatBlocks(
   const apps = Object.entries(config.apps).map(([app, a]) => ({ app, repo: a.repo }));
   if (apps.length === 0) return [];
   const asOf = end.getTime() < now.getTime() ? end : now;
-  const { input } = await gatherFacts(ctx, {
-    config,
-    apps,
-    from: new Date(end.getTime() - HEARTBEAT_FACT_WEEKS * 7 * DAY_MS),
-    asOf,
-    phase: 'install',
-  });
-  let baseline: Awaited<ReturnType<typeof committedBaseline>>['rows'] = null;
-  try {
-    baseline = (await committedBaseline(ctx.forge, ctx.config.controlRepo)).rows;
-  } catch {
-    ctx.log.warn('observe.digest.baseline_unreadable', {});
-  }
+  // AU-12 (#22): the facts and the committed baseline are read at once.
+  const [{ input }, baseline] = await Promise.all([
+    gatherFacts(ctx, {
+      config,
+      apps,
+      from: new Date(end.getTime() - HEARTBEAT_FACT_WEEKS * 7 * DAY_MS),
+      asOf,
+      phase: 'install',
+    }),
+    committedBaseline(ctx.forge, ctx.config.controlRepo).then(
+      (b): Awaited<ReturnType<typeof committedBaseline>>['rows'] => b.rows,
+      () => {
+        ctx.log.warn('observe.digest.baseline_unreadable', {});
+        return null;
+      },
+    ),
+  ]);
   const blocks = weekHeartbeat(input, {
     week,
     asOf,

@@ -333,11 +333,23 @@ describe.skipIf(!baseUrl)('startService', () => {
       },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }),
     });
+  // AU-12 (#15): read every row after `from`, page by page (one page of 1000 from the start of the
+  // shared database stopped seeing new rows once earlier cases had written that many).
+  const logAfter = async (from: number) => {
+    const out: Awaited<ReturnType<Store['listLog']>> = [];
+    for (let afterId = from; ; ) {
+      const page = await store.listLog({ afterId, limit: 1000 });
+      out.push(...page);
+      const last = page.at(-1);
+      if (page.length < 1000 || last === undefined) return out;
+      afterId = last.id;
+    }
+  };
   const doorAuthRows = async (from: number) =>
-    (await store.listLog({ limit: 1000 }))
-      .filter((e) => e.event === 'door.auth' && e.id > from)
+    (await logAfter(from))
+      .filter((e) => e.event === 'door.auth')
       .map((e) => e.data as { outcome: string; count?: number });
-  const lastLogId = async () => Math.max(0, ...(await store.listLog({ limit: 1000 })).map((e) => e.id));
+  const lastLogId = async () => Math.max(0, ...(await logAfter(0)).map((e) => e.id));
   const until = async (ok: () => Promise<boolean>) => {
     for (let i = 0; i < 200 && !(await ok()); i += 1) await new Promise((r) => setTimeout(r, 20));
   };

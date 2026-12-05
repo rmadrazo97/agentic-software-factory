@@ -475,6 +475,8 @@ export const EXPORT_MAP = {
   },
   'fix.started': null,
   'fix.lost': null,
+  // AU-12: a conflict the service hands to a person (the run keeps waiting; nothing to export).
+  'conflict.needs_you': null,
   kill_switch: {
     span: 'event',
     event: 'kill_switch',
@@ -602,6 +604,9 @@ export const EXPORT_MAP = {
   'crossapp.planned': null,
   'crossapp.leg': null,
   'crossapp.flagged': null,
+  // autonomy AU-3, AU-4: not exported (codes on the run's own log; the PR holds the text).
+  'review.agent': null,
+  'followup.created': null,
 } as const satisfies Record<LogEventName, ExportEntry>;
 
 function matches(

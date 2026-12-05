@@ -132,16 +132,37 @@ export async function gatherFacts(ctx: FactsContext, req: FactsRequest): Promise
           'run.transition',
           'step.ended',
         ]);
+  // AU-12 (#22): each run and item is read once, and the reads a loop needs are started together
+  // before it walks (`preload`), so a store that batches answers them in one query.
   const runs = new Map<string, Run | null>();
-  const runOf = async (id: string): Promise<Run | null> => {
-    if (!runs.has(id)) runs.set(id, await ctx.store.getRun(id));
-    return runs.get(id) ?? null;
+  const runReads = new Map<string, Promise<Run | null>>();
+  const runOf = (id: string): Promise<Run | null> => {
+    let p = runReads.get(id);
+    if (p === undefined) {
+      p = ctx.store.getRun(id).then((r) => {
+        runs.set(id, r);
+        return r;
+      });
+      runReads.set(id, p);
+    }
+    return p;
   };
-  const itemsById = new Map<string, WorkItem | null>();
-  const itemOf = async (id: string): Promise<WorkItem | null> => {
-    if (!itemsById.has(id)) itemsById.set(id, await ctx.store.getWorkItem(id));
-    return itemsById.get(id) ?? null;
+  const itemReads = new Map<string, Promise<WorkItem | null>>();
+  const itemOf = (id: string): Promise<WorkItem | null> => {
+    let p = itemReads.get(id);
+    if (p === undefined) {
+      p = ctx.store.getWorkItem(id);
+      itemReads.set(id, p);
+    }
+    return p;
   };
+  const preload = (runIds: readonly (string | null)[]) =>
+    Promise.all(
+      runIds.map(async (id) => {
+        const run = id === null ? null : await runOf(id);
+        if (run && known.has(run.app)) await itemOf(run.workItemId);
+      }),
+    );
 
   // Runs and their dollars.
   const stepUsd = new Map<string, number>();
@@ -151,6 +172,7 @@ export async function gatherFacts(ctx: FactsContext, req: FactsRequest): Promise
     }
   }
   const runFacts: RunFact[] = [];
+  await preload(rows.filter((r) => r.event === 'run.created' && r.at >= req.from).map((r) => r.runId));
   for (const r of rows) {
     if (r.event !== 'run.created' || r.runId === null || r.at < req.from) continue;
     const run = await runOf(r.runId);
@@ -175,6 +197,7 @@ export async function gatherFacts(ctx: FactsContext, req: FactsRequest): Promise
   const keyOfSha = new Map<string, string>();
   const mergedRun = new Map<string, Date>();
   const mergedItems = new Map<string, WorkItem>();
+  await preload(mergeRows.filter((r) => r.event === 'merge.decision' && r.data.merged).map((r) => r.runId));
   for (const r of mergeRows) {
     if (r.event !== 'merge.decision' || !r.data.merged || r.runId === null) continue;
     const run = await runOf(r.runId);
@@ -203,15 +226,19 @@ export async function gatherFacts(ctx: FactsContext, req: FactsRequest): Promise
   }
   if (!trackerReadable) items.length = 0;
   const accepts: BriefAcceptFact[] = [];
-  for (const it of items) {
-    if (it.status !== 'completed') continue;
-    const item = mergedItems.get(it.key);
-    if (!item) continue;
-    const first = (await ctx.store.listLog({ workItemId: item.id, limit: HISTORY_PAGE })).find(
-      (r) => r.event === 'brief.accepted',
-    );
+  const firstAccepts = await Promise.all(
+    items.map(async (it) => {
+      const item = it.status === 'completed' ? mergedItems.get(it.key) : undefined;
+      if (!item) return undefined;
+      return (await ctx.store.listLog({ workItemId: item.id, limit: HISTORY_PAGE })).find(
+        (r) => r.event === 'brief.accepted',
+      );
+    }),
+  );
+  items.forEach((it, i) => {
+    const first = firstAccepts[i];
     if (first) accepts.push({ key: it.key, at: first.at });
-  }
+  });
 
   // Changes on each app's default branch (both phases: the same rule before and after install).
   const changes: ChangeFact[] = [];
@@ -249,32 +276,49 @@ export async function gatherFacts(ctx: FactsContext, req: FactsRequest): Promise
     if (r.event !== 'publish.done' || r.runId === null || opened.has(r.runId)) continue;
     opened.set(r.runId, r.at);
   }
-  for (const [runId, firstSeen] of opened) {
-    const run = await runOf(runId);
-    if (!run || !known.has(run.app) || run.prNumber === null) continue;
-    const repo = req.apps.find((a) => a.app === run.app)?.repo;
-    if (!repo) continue;
+  // AU-12 (#22): each pull request's first publish and review events are read at once, then walked
+  // in order. Any unreadable review events hide them all, as before (one warning, the first).
+  const openedReads = await Promise.all(
+    [...opened].map(async ([runId, firstSeen]) => {
+      const run = await runOf(runId);
+      if (!run || !known.has(run.app) || run.prNumber === null) return null;
+      const prNumber = run.prNumber;
+      const repo = req.apps.find((a) => a.app === run.app)?.repo;
+      if (!repo) return null;
+      const [log, events] = await Promise.all([
+        ctx.store.listLog({ runId, limit: HISTORY_PAGE }),
+        ctx.forge.reviewEvents(repo, prNumber).then(
+          (ev) => ({ ok: true as const, ev }),
+          () => ({ ok: false as const }),
+        ),
+      ]);
+      return { runId, firstSeen, run, prNumber, log, events };
+    }),
+  );
+  for (const o of openedReads) {
+    if (o === null) continue;
+    const { runId, firstSeen, run, prNumber } = o;
     // The first publish may be older than the rows read: the earliest the run's own log holds.
-    const first = (await ctx.store.listLog({ runId, limit: HISTORY_PAGE })).find((r) => r.event === 'publish.done');
+    const first = o.log.find((r) => r.event === 'publish.done');
     const openedAt = first?.at ?? firstSeen;
     const mergedAt = mergedRun.get(runId) ?? null;
     const end = ended.get(runId);
     let firstReview: { at: Date; by: string } | null = null;
     if (reviewsReadable) {
-      try {
-        for (const e of await ctx.forge.reviewEvents(repo, run.prNumber)) {
+      if (o.events.ok) {
+        for (const e of o.events.ev) {
           const by = reviewer(e.userId);
-          reviews.push({ app: run.app, prNumber: run.prNumber, reviewer: by, at: e.at });
+          reviews.push({ app: run.app, prNumber, reviewer: by, at: e.at });
           if (e.kind === 'review' && (firstReview === null || e.at < firstReview.at)) firstReview = { at: e.at, by };
         }
-      } catch {
+      } else {
         ctx.log.warn('heartbeat.review_events_unreadable', { runId });
         reviewsReadable = false;
       }
     }
     pulls.push({
       app: run.app,
-      prNumber: run.prNumber,
+      prNumber,
       factory: true,
       openedAt,
       readyAt: openedAt,
@@ -295,20 +339,29 @@ export async function gatherFacts(ctx: FactsContext, req: FactsRequest): Promise
 
   const health: HealthCheckFact[] = [];
   const healthApps = new Set<string>();
-  for (const [runId, end] of ended) {
-    if (end.at < req.from) continue;
-    const run = await runOf(runId);
-    if (!run || !known.has(run.app) || run.prNumber === null || run.headSha === null) continue;
-    const repo = req.apps.find((a) => a.app === run.app)?.repo;
-    if (!repo) continue;
-    try {
-      const status = codeHealthOf(await ctx.forge.checks(repo, run.headSha));
-      if (status === null) continue;
-      healthApps.add(run.app);
-      health.push({ app: run.app, at: end.at, passed: status !== 'failure' });
-    } catch {
-      ctx.log.warn('heartbeat.checks_unreadable', { runId });
+  // AU-12 (#22): read at once, walked in order.
+  const healthReads = await Promise.all(
+    [...ended].map(async ([runId, end]) => {
+      if (end.at < req.from) return null;
+      const run = await runOf(runId);
+      if (!run || !known.has(run.app) || run.prNumber === null || run.headSha === null) return null;
+      const repo = req.apps.find((a) => a.app === run.app)?.repo;
+      if (!repo) return null;
+      return ctx.forge.checks(repo, run.headSha).then(
+        (checks) => ({ runId, run, end, ok: true as const, status: codeHealthOf(checks) }),
+        () => ({ runId, run, end, ok: false as const, status: null }),
+      );
+    }),
+  );
+  for (const h of healthReads) {
+    if (h === null) continue;
+    if (!h.ok) {
+      ctx.log.warn('heartbeat.checks_unreadable', { runId: h.runId });
+      continue;
     }
+    if (h.status === null) continue;
+    healthApps.add(h.run.app);
+    health.push({ app: h.run.app, at: h.end.at, passed: h.status !== 'failure' });
   }
 
   const route = req.config.models.plan === 'seat' ? 'seat' : 'key';

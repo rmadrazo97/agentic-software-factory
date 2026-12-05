@@ -301,14 +301,15 @@ export function checkSubset(tree: Tree): SubsetFindings {
 function packSwitchProblems(f: ManifestFile): SpecProblem[] {
   const spec = (f.parsed.value as Policy | undefined)?.spec;
   const out: SpecProblem[] = [];
-  if (spec?.mergeTiers?.autoMerge?.mode === 'low-risk') {
+  // autonomy AU-5: `agent-reviewed` turns the switch on too.
+  if (spec?.mergeTiers?.autoMerge?.mode === 'low-risk' || spec?.mergeTiers?.autoMerge?.mode === 'agent-reviewed') {
     out.push(
       problem(
         'subset',
         UNSUPPORTED_RULE,
         f.path,
         f.parsed.locate(['spec', 'mergeTiers', 'autoMerge', 'mode']),
-        'mergeTiers.autoMerge.mode low-risk is not supported in a pack policy: only the factory policy, merged by a person, turns auto-merge on',
+        `mergeTiers.autoMerge.mode ${spec.mergeTiers.autoMerge.mode} is not supported in a pack policy: only the factory policy, merged by a person, turns auto-merge on`,
         'Remove mode, or set it to report-only.',
       ),
     );
@@ -355,5 +356,33 @@ function packSwitchProblems(f: ManifestFile): SpecProblem[] {
     );
   }
   // ---- end AU-1 ----
+  // ---- autonomy AU-3, AU-4: rules a person merges; a pack policy sets none of them ----
+  for (const key of ['fixSteps', 'followUpOnExhausted', 'reviewAgent'] as const) {
+    if (spec?.[key] === undefined) continue;
+    out.push(
+      problem(
+        'subset',
+        UNSUPPORTED_RULE,
+        f.path,
+        f.parsed.locate(['spec', key]),
+        `${key} is not supported in a pack policy: only the factory policy, merged by a person, sets it`,
+        `Remove ${key}.`,
+      ),
+    );
+  }
+  // ---- end AU-3, AU-4 ----
+  // AU-17: only the factory's own policy switches learning on or off.
+  if (spec?.learn !== undefined) {
+    out.push(
+      problem(
+        'subset',
+        UNSUPPORTED_RULE,
+        f.path,
+        f.parsed.locate(['spec', 'learn']),
+        'learn is not supported in a pack policy: only the factory policy, merged by a person, switches learning on',
+        'Remove learn.',
+      ),
+    );
+  }
   return out;
 }

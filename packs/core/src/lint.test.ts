@@ -71,6 +71,8 @@ describe('pack lint on the real pack', () => {
       'migrate',
       'onboard',
       'raise',
+      // Autonomy AU-4: the independent review agent's skill (`autonomy.review` kit).
+      'review',
       // v1.x SHD (wave 3): shadowing's drafting skill and its one fixed prep script.
       'shadow',
       'spec',

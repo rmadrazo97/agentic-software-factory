@@ -16,7 +16,11 @@ import {
 } from '@asf/api';
 import type { Pr, Repo, Review } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
+// AU-17: lessons from the owner's change requests and declined pull requests.
+import { recordChangeRequests, recordDeclined } from '../learn/record.js';
+import { reviewAgentPhase } from './agent.js';
 import { tryAutoMerge } from './auto-merge.js';
+import { conflictPhase } from './conflict.js'; // AU-12
 import { startFix } from './fix.js';
 import { finishMerged, neverMerged, reportAtMerge, tryMerge } from './merge.js';
 import { pollOnboarding } from './onboarding.js';
@@ -107,11 +111,19 @@ async function pollRun(
     return;
   }
   if (pr.state === 'closed') {
+    // AU-17: a factory pull request closed unmerged is a lesson (fixed fields; off: nothing).
+    await recordDeclined(ctx, { run, item, pr });
     await ctx.control.kill(run.id, 'closed', SERVICE);
     return;
   }
   if (pr.headSha !== run.headSha) {
     await headMoved(ctx, run, pr);
+    return;
+  }
+  // AU-12: a pull request that conflicts with its base gets a conflict fix (its own budget), or
+  // waits for a person; it is not checked, verified or merged meanwhile.
+  if (pr.mergeable === false) {
+    await conflictPhase(ctx, { config, run, item, pr, repo });
     return;
   }
   const checks = ciChecks(await ctx.forge.checks(repo, pr.headSha));
@@ -190,6 +202,14 @@ async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Pr
   const fresh: LogEntryInput[] = [];
   for (const r of reviews) if (!handled.has(r.id)) fresh.push(await receivedRow(ctx, f.run, r, f.pr.headSha));
   const action = reviewAction({ reviews, ownerId, headSha: f.pr.headSha, handled });
+  // AU-17: the owner's new change-request reviews are lessons (codes only, never the body; off: nothing).
+  await recordChangeRequests(ctx, {
+    run: f.run,
+    item: f.item,
+    pr: f.pr,
+    reviews: reviews.filter((r) => !handled.has(r.id)),
+    ownerId,
+  });
 
   if (action.kind === 'fix') {
     if (await ctx.control.paused()) return;
@@ -198,6 +218,9 @@ async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Pr
   }
   for (const row of fresh) await ctx.store.appendLog(row);
   if (action.kind !== 'merge') {
+    // autonomy AU-4: with `policy.reviewAgent`, the review agent reviews the head once first (its
+    // request for changes may start a fix); off, this goes straight on (as before).
+    if ((await reviewAgentPhase(ctx, f)) === 'wait') return;
     // Decision 68: no owner approval of the head. With the switch on, a low-risk run may still be
     // merged by the service (`auto-merge.ts`); off, nothing happens here (report-only, inv-43).
     await tryAutoMerge(ctx, f, (key) => {

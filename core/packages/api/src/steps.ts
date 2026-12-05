@@ -501,6 +501,15 @@ export const FixInputSchema = z
       .max(STEP_LIMITS.failedChecksMax),
     /** The owner's "request changes" review, masked. Absent when the fix is for red checks only. */
     reviewText: z.string().max(STEP_LIMITS.reviewText).optional(),
+    // AU-12: a conflict fix. The checkout is the merge of `baseSha` (the base branch head) into
+    // the pull request's head, with git's conflict markers in `paths`; the step resolves them.
+    conflict: z
+      .object({
+        baseSha: ShaSchema,
+        paths: z.array(text(STEP_LIMITS.reportedPath)).max(STEP_LIMITS.failedChecksMax),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type FixInput = z.infer<typeof FixInputSchema>;

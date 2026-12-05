@@ -315,6 +315,8 @@ export function checkGuardrails(tree: Tree, packs: readonly PolicySpec[] = []): 
     ...secretFixtureRepoProblems(inForce),
     // AU-1
     ...autoAcceptPolicyProblems(inForce),
+    // autonomy AU-5
+    ...agentReviewedProblems(inForce),
   ];
 }
 
@@ -344,6 +346,32 @@ function autoAcceptPolicyProblems(inForce: readonly ManifestFile[]): SpecProblem
   return out;
 }
 // ---- end AU-1 ----
+
+// ---- autonomy AU-5 ----
+/** AU-5: the rule `mergeTiers.autoMerge.mode: agent-reviewed` names when no review agent is on. */
+export const AGENT_REVIEWED_RULE = 'guardrail.automerge-agent-reviewed';
+
+/**
+ * AU-5: `agent-reviewed` merges only what the review agent approved, so a policy that sets it with
+ * no `reviewAgent` in any local policy in force would never merge anything: refused, naming it.
+ */
+function agentReviewedProblems(inForce: readonly ManifestFile[]): SpecProblem[] {
+  const reviewAgent = inForce.some((p) => (p.parsed.value as Policy).spec.reviewAgent !== undefined);
+  if (reviewAgent) return [];
+  return inForce
+    .filter((p) => (p.parsed.value as Policy).spec.mergeTiers?.autoMerge?.mode === 'agent-reviewed')
+    .map((p) =>
+      problem(
+        'guardrails',
+        AGENT_REVIEWED_RULE,
+        p.path,
+        p.parsed.locate(['spec', 'mergeTiers', 'autoMerge', 'mode']),
+        'mergeTiers.autoMerge.mode agent-reviewed needs the review agent: no policy in force sets reviewAgent',
+        'Add reviewAgent: {} to the policy, or set mode to low-risk or report-only.',
+      ),
+    );
+}
+// ---- end AU-5 ----
 
 /**
  * Issue 24: one local policy per repo's secret-scan fixtures. Two policies in force naming the same

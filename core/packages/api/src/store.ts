@@ -1121,6 +1121,21 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
   appendLog(entry: LogEntryInput): Promise<number>;
   /** Ascending by id. `afterId` pages forward (for `status --watch` and door polling). */
   listLog(f: { workItemId?: string; runId?: string; afterId?: number; limit?: number }): Promise<RunLogEntry[]>;
+  // AU-12 (#22): batched reads for the digest, one query where it read once per item or run.
+  /** The runs with these IDs, in no order; unknown or malformed IDs are left out. At most 1000 IDs. */
+  getRuns(ids: readonly string[]): Promise<Run[]>;
+  /** The items with these IDs, in no order; unknown or malformed IDs are left out. At most 1000 IDs. */
+  getWorkItems(ids: readonly string[]): Promise<WorkItem[]>;
+  /**
+   * `listLog({ workItemId, limit })` (or `runId`) for each ID at once: each ID's first `limit`
+   * rows (at most 1000), ascending by id. Exactly one of the two lists; at most 1000 IDs.
+   */
+  listLogMany(f: {
+    workItemIds?: readonly string[];
+    runIds?: readonly string[];
+    limit?: number;
+  }): Promise<RunLogEntry[]>;
+  // end AU-12
 }
 
 export interface Store extends StoreQueries {
