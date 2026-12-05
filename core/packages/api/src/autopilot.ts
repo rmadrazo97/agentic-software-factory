@@ -23,6 +23,7 @@
 import type { AutoAcceptRequester, AutoAcceptRoute, AutoAcceptRule } from './auto-accept.js';
 import { matchAny } from './paths.js';
 import type { PolicySpec } from './policy.js';
+import type { AutoMergeMode } from './states.js';
 
 // ---- 1. classification ----
 
@@ -431,12 +432,8 @@ export const AUTOPILOT_RULE_EXPIRES = '9999-12-31';
 /** Low risk is accepted and merged with no person; medium and high wait for one approval each. */
 export const AUTOPILOT_ACCEPT_MAX_RISK: RiskLevel = 'low';
 export const AUTOPILOT_MERGE_MAX_RISK: RiskLevel = 'low';
-/**
- * AU-5's mode name (agent C, `mergeTiers.autoMerge.mode: agent-reviewed`). Adapter: kept here as
- * text until AU-5's `AUTO_MERGE_MODES` is merged; until then the gate reads it as not `low-risk`,
- * which is off (report-only), fail closed.
- */
-export const AGENT_REVIEWED_MODE = 'agent-reviewed';
+/** AU-5's mode (`mergeTiers.autoMerge.mode: agent-reviewed`): CI, verify and the review agent's approval. */
+export const AGENT_REVIEWED_MODE = 'agent-reviewed' as const satisfies AutoMergeMode;
 
 /** The modules the preset schedules, by the trigger it adds to each request app's gate. */
 export const AUTOPILOT_MODULES = [
@@ -527,10 +524,9 @@ export function expandAutopilot(spec: PolicySpec, f: AutopilotFactoryFacts): Aut
     expanded.push('acceptFromTracker');
   } else explicit.push('acceptFromTracker');
 
-  // AU-4 (agent C): `reviewAgent` present switches the review agent on.
-  const withReview = out as PolicySpec & { reviewAgent?: Record<string, unknown> };
-  if ((spec as PolicySpec & { reviewAgent?: unknown }).reviewAgent === undefined) {
-    withReview.reviewAgent = {};
+  // AU-4: `reviewAgent` present switches the review agent on (default severities).
+  if (spec.reviewAgent === undefined) {
+    out.reviewAgent = {};
     expanded.push('reviewAgent');
   } else explicit.push('reviewAgent');
 
@@ -538,7 +534,7 @@ export function expandAutopilot(spec: PolicySpec, f: AutopilotFactoryFacts): Aut
   if (tier === undefined) {
     missing.push('mergeTiers.autoMerge (paths, maxLines): without it every pull request waits for a person');
   } else if (tier.mode === undefined) {
-    (tier as { mode?: string }).mode = AGENT_REVIEWED_MODE;
+    tier.mode = AGENT_REVIEWED_MODE;
     expanded.push('mergeTiers.autoMerge.mode');
   } else explicit.push('mergeTiers.autoMerge.mode');
   if (out.mergeTiers?.approveMerge === undefined) {

@@ -2,6 +2,8 @@
 // (combine/table.ts), in the shape the guardrails layer and the effective configuration read. One
 // implementation of the table serves both this and `SpecApi.combine`, so validation and the
 // service cannot disagree.
+// AU-16: the autopilot preset, expanded before the combine.
+import { type AutopilotExpansion, type AutopilotFactoryFacts, expandAutopilot } from '@asf/api';
 import type {
   AppReviews,
   // AU-1
@@ -12,6 +14,8 @@ import type {
   IsolationLevel,
   PolicySpec,
   ReviewSeverity,
+  // AU-16
+  RiskLevel,
   SecretScanFixtures,
   Tier,
 } from '@asf/api';
@@ -97,6 +101,12 @@ export interface CombinedPolicy {
   // ---- end AU-3, AU-4 ----
   /** AU-17: `learn`; null when no policy sets it. */
   learn: boolean | null;
+  // ---- AU-16 ----
+  /** `autopilot` (local policies only); null: not set. */
+  autopilot: boolean | null;
+  /** `autoMergeMaxRisk` (local policies only); null: not set (no risk limit). */
+  autoMergeMaxRisk: RiskLevel | null;
+  // ---- end AU-16 ----
 }
 
 /** A parsed Policy document's spec as the api's `PolicySpec` (the same fields). */
@@ -164,6 +174,9 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
           routes: [...r.routes],
           requesters: [...r.requesters],
           expires: r.expires,
+          // AU-16: the filters, only when the rule names them.
+          ...(r.kinds !== undefined ? { kinds: [...r.kinds] } : {}),
+          ...(r.maxRisk !== undefined ? { maxRisk: r.maxRisk } : {}),
         }))
       : null,
     acceptFromTracker: spec.acceptFromTracker ?? null,
@@ -173,6 +186,9 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
     reviewAgent: spec.reviewAgent ? { fixOn: spec.reviewAgent.fixOn ? [...spec.reviewAgent.fixOn] : null } : null,
     // AU-17
     learn: spec.learn ?? null,
+    // AU-16
+    autopilot: spec.autopilot ?? null,
+    autoMergeMaxRisk: spec.autoMergeMaxRisk ?? null,
   };
 }
 
@@ -199,6 +215,28 @@ export function packPolicyRefs(tree: Tree): { name: string; line: number }[] {
  * policies over it, then the listed pack policies (`packs`, already looked up), which only tighten.
  */
 export function treePolicy(tree: Tree, packs: readonly PolicySpec[] = []): PolicySpec {
-  const local = policiesInForce(tree).map((p) => policySpecOf(p.parsed.value as Policy));
+  // AU-16: each local policy with `autopilot: true` as the explicit settings it stands for.
+  const local = policiesInForce(tree).map((p) => autopilotOf(tree, p).spec);
   return combine({ builtIn: BUILT_IN_POLICY, local, packs });
 }
+
+// ---- AU-16 ----
+/** What the autopilot preset reads from `factory.yaml` (apps, scan lanes, the security pack). */
+export function autopilotFactoryFacts(tree: Tree): AutopilotFactoryFacts {
+  const spec = (tree.factory?.parsed.value as Factory | undefined)?.spec;
+  const lanes = Object.entries(spec?.lanes ?? {});
+  return {
+    apps: Object.keys(spec?.apps ?? {}),
+    scheduleLanes: lanes
+      .filter(([, l]) => l.triggers.includes('schedule') && typeof l.agent === 'string')
+      .map(([lane, l]) => ({ lane, agent: l.agent as string })),
+    alertLanes: lanes.filter(([, l]) => l.triggers.includes('alert')).map(([lane]) => lane),
+    securityPack: spec?.packs !== undefined && Object.hasOwn(spec.packs, 'security'),
+  };
+}
+
+/** One local policy file's spec with the autopilot preset expanded (unchanged when it is off). */
+export function autopilotOf(tree: Tree, f: ManifestFile): AutopilotExpansion {
+  return expandAutopilot(policySpecOf(f.parsed.value as Policy), autopilotFactoryFacts(tree));
+}
+// ---- end AU-16 ----

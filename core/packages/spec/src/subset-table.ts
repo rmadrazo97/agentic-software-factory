@@ -223,6 +223,12 @@ export const autoAcceptExpiresNarrow = (v: SubsetValue): Narrowing => {
   };
 };
 // ---- end AU-1 ----
+// ---- AU-16 ----
+const AUTOPILOT_REASON =
+  'AU-16: true expands, where the policy does not set them, into low-risk standing accept rules, acceptFromTracker, the review agent, agent-reviewed auto-merge on an existing tier, autoMergeMaxRisk low and the watch and scan triggers factory.yaml has; factory explain shows the expansion; a pack policy cannot set it';
+const AUTO_MERGE_MAX_RISK_REASON =
+  "AU-16: above this effective risk a merge needs one approval (/approve on the pull request or the item's issue by the owner or a Ship member, for the current head, or GitHub's own); a pack policy cannot set it";
+// ---- end AU-16 ----
 
 // v1.x MAP (wave 2 wiring): `path` and `readers` are MAP's own rows; `environment` stays refused.
 const NO_ENVIRONMENT =
@@ -845,6 +851,11 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   { path: 'policy:spec.autoAccept[].requesters', class: 'enforced', reason: AUTO_ACCEPT },
   { path: 'policy:spec.autoAccept[].expires', class: 'enforced', reason: AUTO_ACCEPT, narrow: autoAcceptExpiresNarrow },
   { path: 'policy:spec.acceptFromTracker', class: 'enforced', reason: ACCEPT_FROM_TRACKER },
+  // AU-16: the autopilot preset, the merge risk limit and a rule's classification filters.
+  { path: 'policy:spec.autopilot', class: 'enforced', reason: AUTOPILOT_REASON },
+  { path: 'policy:spec.autoMergeMaxRisk', class: 'enforced', reason: AUTO_MERGE_MAX_RISK_REASON },
+  { path: 'policy:spec.autoAccept[].kinds', class: 'enforced', reason: AUTO_ACCEPT },
+  { path: 'policy:spec.autoAccept[].maxRisk', class: 'enforced', reason: AUTO_ACCEPT },
 
   // ---- agents/<name>.md, a pack's pack.yaml, factory.lock ----
   // A pack's agents and skills are read by loadPack (pack/load.ts), not by these rows: local
