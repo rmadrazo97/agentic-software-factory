@@ -35,6 +35,16 @@ export const APP_SKILL_DESCRIPTION_MAX = 1024;
  */
 export const ATTACHABLE_CORE_SKILLS = ['verify', 'interview', 'spec', 'migrate', 'review'] as const;
 
+// ---- AU-19 ----
+/** The add-on pack whose skills an app may attach too, while it is pinned (`spec.packs.visual`). */
+export const VISUAL_SKILLS_ALIAS = 'visual';
+/**
+ * The `visual` pack skills an app may attach (`visual:<name>`). They join the app's `triage` and
+ * `spec` steps through the visual path (service `packs/visual.ts`), never the steps above.
+ */
+export const ATTACHABLE_VISUAL_SKILLS = ['flow', 'mock', 'status'] as const;
+// ---- end AU-19 ----
+
 /** The core skills a step's own kit text already carries: attaching them again adds nothing. */
 const KIT_CARRIES: Readonly<Partial<Record<AppSkillStepKind, readonly string[]>>> = {
   verify: ['core:verify'],
@@ -55,5 +65,6 @@ export function localSkillPath(name: string): string {
 export function appSkillRefsFor(refs: readonly string[], stepKind: string): string[] {
   if (!isAppSkillStepKind(stepKind)) return [];
   const carried = KIT_CARRIES[stepKind] ?? [];
-  return refs.filter((r) => !carried.includes(r));
+  // AU-19: `visual:<name>` refs reach `triage` and `spec` through the visual path only.
+  return refs.filter((r) => !carried.includes(r) && !r.startsWith(`${VISUAL_SKILLS_ALIAS}:`));
 }

@@ -13,11 +13,13 @@ import {
   APP_SKILLS_MAX,
   APP_SKILLS_TOTAL_MAX_BYTES,
   ATTACHABLE_CORE_SKILLS,
+  ATTACHABLE_VISUAL_SKILLS,
   appSkillRefsFor,
   type EffectiveAppSkill,
   findHiddenText,
   localSkillPath,
   type SpecProblem,
+  VISUAL_SKILLS_ALIAS,
 } from '@asf/api';
 import { parse as parseYamlValue } from 'yaml';
 import { CORE_PACK_ALIAS, splitRef } from './core-pack.js';
@@ -164,6 +166,35 @@ export function checkAppSkills(tree: Tree): AppSkillFindings {
         bytes += folder.bytes.length;
         return;
       }
+      // ---- AU-19: `visual:<name>`, a skill of the pinned visual pack (declared in spec.packs, so
+      // locked and under packs.allow). It joins the app's triage and spec steps. ----
+      if (alias === VISUAL_SKILLS_ALIAS) {
+        if (!Object.hasOwn(packs, VISUAL_SKILLS_ALIAS)) {
+          out.problems.push(
+            problem(
+              'resolve',
+              APP_SKILL_RULES.pack,
+              file,
+              lineOf(i),
+              `apps.${app}.skills: ${quote(ref)} needs the visual pack pinned in spec.packs (locked, under packs.allow)`,
+              'Pin packs.visual (factory install), or remove the ref.',
+            ),
+          );
+        } else if (!(ATTACHABLE_VISUAL_SKILLS as readonly string[]).includes(name)) {
+          out.problems.push(
+            problem(
+              'resolve',
+              APP_SKILL_RULES.pack,
+              file,
+              lineOf(i),
+              `apps.${app}.skills: the visual pack has no skill named ${quote(name)}`,
+              `Use one of: ${ATTACHABLE_VISUAL_SKILLS.map((s) => `visual:${s}`).join(', ')}.`,
+            ),
+          );
+        }
+        return;
+      }
+      // ---- end AU-19 ----
       if (alias !== CORE_PACK_ALIAS) {
         out.problems.push(
           problem(

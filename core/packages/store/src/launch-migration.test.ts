@@ -160,6 +160,8 @@ describe('launch migration file', () => {
       '20261209000000003_follow_ups.sql',
       // Autonomy AU-3: the reason `review`.
       '20261209000000004_review.sql',
+      // AU-19: autonomy, the visual pack's item_visuals.
+      '20261209000000010_visual.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {
