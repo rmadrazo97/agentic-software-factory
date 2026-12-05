@@ -239,7 +239,9 @@ export function buildEffectiveConfig(
     ...(combined.learn === true ? { learn: true as const } : {}),
     // AU-16: the preset's notes (its settings are already in the fields above), and the merge risk
     // limit; each set only when the local policy sets it (absent stays absent: X-1).
-    ...(combined.autopilot === true ? { autopilot: autopilotNotes(autopilotOf(tree, inForce[0] as ManifestFile)) } : {}),
+    ...(combined.autopilot === true
+      ? { autopilot: autopilotNotes(autopilotOf(tree, inForce[0] as ManifestFile)) }
+      : {}),
     ...(combined.autoMergeMaxRisk !== null ? { autoMergeMaxRisk: combined.autoMergeMaxRisk } : {}),
   };
 

@@ -3,7 +3,7 @@
 // implementation of the table serves both this and `SpecApi.combine`, so validation and the
 // service cannot disagree.
 // AU-16: the autopilot preset, expanded before the combine.
-import { type AutopilotExpansion, type AutopilotFactoryFacts, expandAutopilot } from '@asf/api';
+
 import type {
   AppReviews,
   // AU-1
@@ -19,6 +19,7 @@ import type {
   SecretScanFixtures,
   Tier,
 } from '@asf/api';
+import { type AutopilotExpansion, type AutopilotFactoryFacts, expandAutopilot } from '@asf/api';
 import { BUILT_IN_POLICY, combine } from './combine/table.js';
 import { CORE_PACK_ALIAS } from './core-pack.js';
 import type { Factory } from './generated/factory.js';

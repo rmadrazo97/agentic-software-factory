@@ -7,6 +7,8 @@
 import { resolve } from 'node:path';
 import {
   type AutoAcceptRule,
+  // AU-16
+  type BriefKind,
   type ExplainRow,
   FACTORY_FILES,
   formatSpecProblem,
@@ -17,6 +19,7 @@ import {
   REQUEST_ORIGINS,
   type Repo,
   type RequestOrigin,
+  type RiskLevel,
   SpecNotBuilt,
   type SpecProblem,
 } from '@asf/api';
@@ -48,11 +51,17 @@ export interface WouldAccept {
   app: string;
   route: ItemRoute;
   requester: RequestOrigin;
+  // AU-16: optional `:<kind>:<risk>` (the brief's kind and effective risk); absent: unclassified.
+  kind?: BriefKind;
+  risk?: RiskLevel;
 }
 
 /** `--would-accept <app>:<route>:<requester>`, e.g. `my-app:direct:owner`. */
 export function parseWouldAccept(v: string): WouldAccept {
-  const m = /^([a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?):([a-z]+):([a-z:-]+)$/.exec(v);
+  // AU-16: an optional `:<kind>:<risk>` tail, split off first (a requester may hold one colon).
+  const tail = /^(.*):(maintenance|bugfix|small-feature|feature):(low|medium|high)$/.exec(v);
+  const head = tail ? (tail[1] as string) : v;
+  const m = /^([a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?):([a-z]+):([a-z:-]+)$/.exec(head);
   const route = m?.[2] as ItemRoute | undefined;
   const requester = m?.[3] as WouldAccept['requester'] | undefined;
   if (
@@ -63,10 +72,15 @@ export function parseWouldAccept(v: string): WouldAccept {
     !(REQUEST_ORIGINS as readonly string[]).includes(requester)
   ) {
     throw new InvalidArgumentError(
-      `<app>:<route>:<requester>, route one of ${ITEM_ROUTES.join('|')}, requester one of ${REQUEST_ORIGINS.join('|')}`,
+      `<app>:<route>:<requester>[:<kind>:<risk>], route one of ${ITEM_ROUTES.join('|')}, requester one of ${REQUEST_ORIGINS.join('|')}`,
     );
   }
-  return { app: m[1], route, requester };
+  return {
+    app: m[1],
+    route,
+    requester,
+    ...(tail ? { kind: tail[2] as BriefKind, risk: tail[3] as RiskLevel } : {}),
+  };
 }
 
 /** The effective standing rules, read back from the rows (`policy.autoAccept[i].*`), in order. */
@@ -83,6 +97,9 @@ export function rulesFromRows(rows: readonly ExplainRow[]): { rule: AutoAcceptRu
         routes: list(get('routes')) as AutoAcceptRule['routes'],
         requesters: list(get('requesters')) as AutoAcceptRule['requesters'],
         expires: String(get('expires')?.value ?? ''),
+        // AU-16: the rule's filters, when it names them.
+        ...(get('kinds') ? { kinds: list(get('kinds')) as BriefKind[] } : {}),
+        ...(get('maxRisk') ? { maxRisk: String(get('maxRisk')?.value) as RiskLevel } : {}),
       },
       row: app,
     });
@@ -114,11 +131,14 @@ export function wouldAcceptLine(rows: readonly ExplainRow[], w: WouldAccept, now
       evidence: w.requester === 'raised' ? 'checked' : null,
       programChild: false,
       appTakesRequests: laneTakesRequests && triggers(`policy.apps.${w.app}.triggers`).includes('request'),
+      // AU-16
+      kind: w.kind ?? null,
+      risk: w.risk ?? null,
     },
     rules.map((r) => r.rule),
     now,
   );
-  const what = `${w.app} ${w.route} brief from ${w.requester}`;
+  const what = `${w.app} ${w.route} brief from ${w.requester}${w.kind ? ` (${w.kind}, risk ${w.risk})` : ''}`;
   if ('rule' in d) {
     const row = rules[d.index]?.row;
     return {

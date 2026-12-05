@@ -421,7 +421,8 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     // AU-1: which standing accept rule (policy.autoAccept) would accept such a brief.
     .option(
       '--would-accept <app:route:requester>',
-      'which standing accept rule would accept a brief, e.g. my-app:direct:owner (exit 1 when none)',
+      // AU-16: an optional `:<kind>:<risk>` tail (e.g. my-app:direct:owner:bugfix:low).
+      'which standing accept rule would accept a brief, e.g. my-app:direct:owner or my-app:direct:owner:bugfix:low (exit 1 when none)',
       parseWouldAccept,
     )
     .action(

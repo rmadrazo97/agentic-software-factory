@@ -3,18 +3,26 @@
 // Zod shape, masked, and validated again. Anything else fails the item: a bad output is never
 // repaired, truncated or guessed.
 import {
+  // AU-16
+  type BriefClassification,
   briefSha256,
+  type ClassifiedDraft,
   DRAFT_BRIEF_EXPIRY_DAYS,
   type DraftBrief,
   DraftBriefSchema,
+  type EffectiveConfig,
+  effectiveRisk,
   isUnsafeForTerminal,
   type Mask,
   REDACT_FAILURES,
   type RedactFailure,
   type RedactField,
   type Redactor,
+  type RiskLevel,
   type RunReason,
+  type SensitiveClass,
   StoreConflictError,
+  splitClassification,
   splitVisuals,
   type WorkItem,
 } from '@asf/api';
@@ -228,8 +236,13 @@ async function runTriage(
   }
   // AU-19: offered visuals are split off before the brief's strict validation (not offered: as before).
   const split = splitVisuals(result.result.structured, result.visualsOffered === true);
+  // AU-16: so is an offered classification (`kind`, `risk`); not offered: nothing is split.
+  const classified = splitClassification(split.rest, result.classificationOffered === true);
+  const structured = result.classificationOffered ? classified.rest : split.rest;
   const outcome = triageOutcome(
-    result.visualsOffered ? { ...result, result: { ...result.result, structured: split.rest } } : result,
+    result.visualsOffered || result.classificationOffered
+      ? { ...result, result: { ...result.result, structured } }
+      : result,
     ctx.mask,
   );
   if (outcome.kind === 'failed') {
@@ -244,13 +257,19 @@ async function runTriage(
     return 'ran';
   }
   const now = ctx.clock.now();
+  // AU-16: the classification rides on the body (the hash covers it); the service's floor beside it.
+  const draft = classifiedDraft(outcome.body, classified.classification, ctx.factory.current(), item.app);
+  if (result.classificationOffered && classified.classification === null) {
+    ctx.log.warn('intake.triage.unclassified', { key: item.key });
+  }
   await moved(ctx, item, () =>
     ctx.store.insertDraftBrief({
       workItemId: item.id,
-      body: outcome.body,
-      sha256: outcome.sha256,
+      body: draft.body,
+      sha256: draft.body === outcome.body ? outcome.sha256 : briefSha256(draft.body),
       expiresAt: new Date(now.getTime() + DRAFT_BRIEF_EXPIRY_DAYS * DAY_MS),
       actor: 'service',
+      ...(draft.classified ? { classified: draft.classified } : {}),
     }),
   );
   ctx.log.info('intake.triage.drafted', { key: item.key, route: outcome.body.route });
@@ -260,6 +279,28 @@ async function runTriage(
   }
   return 'ran';
 }
+
+// ---- AU-16 ----
+/**
+ * The draft with its classification (unchanged when there is none), and the service's floor and
+ * effective risk for `brief.classified`. Pure. The floor reads the masked brief text and the
+ * policy's areas capped at full review; it only raises (`effectiveRisk`).
+ */
+export function classifiedDraft(
+  body: DraftBrief,
+  c: BriefClassification | null,
+  config: Pick<EffectiveConfig, 'policy'> | null,
+  app: string,
+): {
+  body: DraftBrief | ClassifiedDraft;
+  classified: { floor: RiskLevel; risk: RiskLevel; classes: SensitiveClass[] } | null;
+} {
+  if (c === null) return { body, classified: null };
+  const withC: ClassifiedDraft = { ...body, kind: c.kind, risk: c.risk };
+  const r = effectiveRisk(withC, { areas: config?.policy.areas ?? [], app });
+  return { body: withC, classified: { floor: r.floor, risk: r.risk ?? c.risk, classes: r.classes } };
+}
+// ---- end AU-16 ----
 
 async function fail(ctx: ServiceContext, item: WorkItem, reason: RunReason): Promise<void> {
   await moved(ctx, item, () =>

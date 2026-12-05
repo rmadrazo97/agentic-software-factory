@@ -575,6 +575,13 @@ export const AUTO_MERGE_REFUSALS = [
   /** AU-5: the item's brief was not accepted by the owner or a standing accept rule. */
   'not-accepted',
   // ---- end AU-5, AU-6 ----
+  // ---- AU-16 ----
+  /**
+   * AU-16: the change's effective risk is above `autoMergeMaxRisk` (or unknown), and no authorized
+   * person's `/approve` covers the head (`service/src/autopilot/merge-gate.ts`).
+   */
+  'risk',
+  // ---- end AU-16 ----
 ] as const;
 export type AutoMergeRefusal = (typeof AUTO_MERGE_REFUSALS)[number];
 

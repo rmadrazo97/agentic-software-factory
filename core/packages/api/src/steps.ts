@@ -174,6 +174,18 @@ export const DraftBriefSchema = z
   .strict();
 export type DraftBrief = z.infer<typeof DraftBriefSchema>;
 
+/**
+ * AU-16: a draft as the store takes it: triage's draft, plus its classification while it is offered
+ * (`withClassification`). Not triage's output schema (that stays `DraftBriefSchema`).
+ */
+export const ClassifiedDraftSchema = DraftBriefSchema.extend({
+  kind: z.enum(BRIEF_KINDS).optional(),
+  risk: z.enum(RISK_LEVELS).optional(),
+})
+  .strict()
+  .refine((d) => (d.kind === undefined) === (d.risk === undefined), { message: 'kind and risk come together' });
+export type ClassifiedDraft = z.infer<typeof ClassifiedDraftSchema>;
+
 /** Build and fix output. Shown in the PR body under "Agent's claim (not verified)". */
 export const StepReportSchema = z
   .object({

@@ -245,10 +245,12 @@ export function riskFloor(i: FloorInput): RiskFloor {
     const lower = words.toLowerCase();
     for (const a of capped) {
       if (paths.some((p) => matchAny(a.paths, p))) hit.add('area');
-      if (a.paths.some((g) => {
-        const w = areaWord(g);
-        return w !== null && lower.includes(w);
-      }))
+      if (
+        a.paths.some((g) => {
+          const w = areaWord(g);
+          return w !== null && lower.includes(w);
+        })
+      )
         hit.add('area');
     }
   }
@@ -559,7 +561,8 @@ export function expandAutopilot(spec: PolicySpec, f: AutopilotFactoryFacts): Aut
   const add: string[] = ['security-update'];
   if (securityScanLanes.length > 0 && f.securityPack) add.push('schedule');
   if (f.alertLanes.length > 0) add.push('alert');
-  if (securityScanLanes.length === 0) missing.push('security-scan: no schedule lane with a security: agent in factory.yaml');
+  if (securityScanLanes.length === 0)
+    missing.push('security-scan: no schedule lane with a security: agent in factory.yaml');
   else if (!f.securityPack) missing.push('security-scan: the security pack is not pinned in factory.yaml');
   if (f.alertLanes.length === 0) missing.push('log-watch: no alert lane in factory.yaml');
   missing.push(

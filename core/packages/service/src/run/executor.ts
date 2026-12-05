@@ -23,6 +23,8 @@ import { Readable } from 'node:stream';
 import {
   type AnswerStepInput,
   type CorePack,
+  // AU-16
+  classificationOn,
   DEFAULT_EFFECTIVE_SANDBOX,
   type DeployConfig,
   type EffectiveConfig,
@@ -43,6 +45,7 @@ import {
   type StepEnd,
   StoreConflictError,
   stepOutputJsonSchema,
+  withClassification,
 } from '@asf/api';
 import { raiseToolAllowed } from '@asf/raise';
 import {
@@ -402,6 +405,14 @@ export class Executor implements StepExecutor {
       }
     }
     // ---- end AU-19 ----
+    // ---- AU-16: while classification is on (`classificationOn`), triage also returns `kind` and
+    // `risk` (the core triage skill says how). Replays never get them. ----
+    let classificationOffered = false;
+    if (replay === null && i.kind === 'triage' && classificationOn(config.policy)) {
+      outputSchema = withClassification(outputSchema);
+      classificationOffered = true;
+    }
+    // ---- end AU-16 ----
 
     // Invariant 16 (M1): a pause that landed after the caller's own check stops a run's step
     // here. The entry was registered before this read and `pauseAll` sets the flag before it
@@ -887,6 +898,7 @@ export class Executor implements StepExecutor {
       wallMs: Math.max(0, Math.round(this.mono() - t0)),
       ...(outcome === 'done' && worktree ? { worktree } : {}),
       ...(visualsOffered ? { visualsOffered: true as const } : {}), // AU-19
+      ...(classificationOffered ? { classificationOffered: true as const } : {}), // AU-16
     };
   }
 

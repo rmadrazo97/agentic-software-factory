@@ -22,13 +22,17 @@ import {
   type AcceptRuleRef,
   type AutoAcceptDecision,
   type Brief,
+  // AU-16
+  type BriefKind,
   type EffectiveConfig,
+  effectiveRisk,
   factoryBranch,
   isAcceptableRoute,
   levelAtLeast,
   matchAutoAcceptRule,
   originLevel,
   type RequestOrigin,
+  type RiskLevel,
   type RunLogEntry,
   StoreConflictError,
   type TrackerAcceptSignal,
@@ -84,11 +88,25 @@ export function autoAcceptRuleFor(i: AutoAcceptRuleInput): AutoAcceptDecision {
       evidence: item.raise?.evidence ?? null,
       programChild: item.parentId !== null && origin !== 'follow-up',
       appTakesRequests: gate?.triggers.includes('request') === true && config.lane.triggers.includes('request'),
+      // AU-16: the brief's kind and effective risk (the model's, raised by the service's floor).
+      ...briefRiskFacts(brief.body, config.policy, item.app),
     },
     config.policy.autoAccept,
     i.now,
   );
 }
+
+// ---- AU-16 ----
+/** A brief's kind and effective risk for a rule's `kinds` and `maxRisk` (null: unclassified). */
+export function briefRiskFacts(
+  body: Brief['body'],
+  policy: Pick<EffectiveConfig['policy'], 'areas'>,
+  app: string,
+): { kind: BriefKind | null; risk: RiskLevel | null } {
+  const r = effectiveRisk(body, { areas: policy.areas, app });
+  return { kind: r.kind, risk: r.risk };
+}
+// ---- end AU-16 ----
 
 /** Why a tracker signal does not accept (fixed codes, logged; never the signal's text). */
 export type TrackerAcceptRefusal =

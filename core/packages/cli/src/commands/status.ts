@@ -1,6 +1,15 @@
 // `factory status [key] [--watch]`: health and open items, or one item with its log events.
 // `--watch` pages forward with `sinceLogId` and stops when the item reaches an end state.
-import { type ActionOutput, type ApiClient, ApiError, acceptedViaLine, type ItemState, isKeyRoute } from '@asf/api';
+import {
+  type ActionOutput,
+  type ApiClient,
+  ApiError,
+  acceptedViaLine,
+  type ItemState,
+  isBriefKind,
+  isKeyRoute,
+  isRiskLevel,
+} from '@asf/api';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { renderEvent, renderFactoryStatus, renderItemHeader } from '../render.js';
@@ -87,6 +96,35 @@ export function acceptedLine(events: ItemStatus['events']): string | undefined {
   return undefined;
 }
 
+// ---- AU-16 ----
+/**
+ * The item's latest `brief.classified` row as one line (kind, effective risk, the service's floor and
+ * the sensitive classes), and the latest `merge.approval`; undefined when the brief is unclassified.
+ */
+export function riskLines(events: ItemStatus['events']): string[] {
+  const out: string[] = [];
+  const row = [...events].reverse().find((e) => e.event === 'brief.classified');
+  const d = row?.data as
+    | { kind?: unknown; modelRisk?: unknown; floor?: unknown; risk?: unknown; classes?: unknown }
+    | undefined;
+  if (d && isBriefKind(d.kind) && isRiskLevel(d.risk) && isRiskLevel(d.modelRisk) && isRiskLevel(d.floor)) {
+    const classes = Array.isArray(d.classes) ? d.classes.filter((c): c is string => typeof c === 'string') : [];
+    const why: string[] = [];
+    if (d.modelRisk !== d.risk) why.push(`triage said ${d.modelRisk}`);
+    if (classes.length > 0) why.push(`sensitive: ${classes.join(', ')}`);
+    out.push(`risk: ${d.kind}, ${d.risk}${why.length > 0 ? ` (${why.join('; ')})` : ''}`);
+  }
+  const approval = [...events].reverse().find((e) => e.event === 'merge.approval');
+  const a = approval?.data as { source?: unknown; headSha?: unknown } | undefined;
+  if (a && (a.source === 'pr' || a.source === 'issue') && typeof a.headSha === 'string') {
+    out.push(
+      `merge approved: /approve on the ${a.source === 'pr' ? 'pull request' : 'issue'} for head ${a.headSha.slice(0, 12)}`,
+    );
+  }
+  return out;
+}
+// ---- end AU-16 ----
+
 export async function statusCommand(
   deps: CliDeps,
   client: ApiClient,
@@ -115,6 +153,8 @@ export async function statusCommand(
   // AU-1 (§4.7): an accept the service made for the owner is said in words, above the events.
   const accepted = acceptedLine(s.events);
   if (accepted) deps.io.out(accepted);
+  // AU-16: the classification and a one-tap merge approval, in fixed words.
+  for (const l of riskLines(s.events)) deps.io.out(l);
   if (s.events.length > 0) {
     deps.io.out('events');
     for (const e of s.events) deps.io.out(renderEvent(e));
