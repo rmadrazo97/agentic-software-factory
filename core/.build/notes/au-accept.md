@@ -156,4 +156,27 @@ One test per §4.3 exclusion, at two levels:
 
 ## Gate
 
-See the commit message for the final counts.
+Run on the merged tree (939305e plus AU-1), on a shared machine where other agents were running their suites at the same time (load average 25 to 38).
+
+- **`pnpm run check`.** Passes: build, Biome, dependency-cruiser and the licence gate.
+- **Full vitest under dev-pg.** 10514 passed, 67 failed, 41 skipped. Every failure was one of:
+  - a 5 s test timeout (41);
+  - `EADDRINUSE` on the fixed e2e ports, held by other worktrees' runs (20);
+  - a timing assertion in seat-box (1).
+
+  None was in AU-1 code. The 12 failed non-e2e files were rerun one at a time with `--testTimeout=120000`: 193 passed, 0 failed.
+- **Seat e2e** (`ASF_E2E_ROUTE=seat`). 182 passed, 24 failed: 18 timeouts and 6 `EADDRINUSE`. The 15 failed files were rerun serially with a longer timeout, then retried:
+  - every test passed except `EADDRINUSE` on ports other agents held;
+  - each `cw-accept-page` test passed in at least one of three retries.
+
+The AU-1 suites pass at the default timeout:
+
+| Suite | Tests |
+|---|---|
+| api `auto-accept` | 22 |
+| spec `auto-accept` | 11 |
+| cli `auto-accept` | 6 |
+| service `intake/auto-accept` | 43, on dev-pg |
+| tracker-github `accept-signals` | 7 |
+| service `src/intake` + `src/items` | 271 |
+| store | 536 |
