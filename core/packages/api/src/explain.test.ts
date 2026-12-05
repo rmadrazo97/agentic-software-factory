@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { createApiClient } from './client.js';
 import {
   EXPLAIN_LIMITS,
+  EXPLAIN_OUTPUT_PROPERTY,
   EXPLAIN_RULES,
   type ExplainDoc,
   type ExplainNode,
@@ -206,7 +207,10 @@ describe('the output field', () => {
       expect(s.required).toEqual(base.required);
     }
     expect(JSON.stringify(explainJsonSchema())).not.toContain('$ref');
-    expect(withExplainOutput({ type: 'object' }).properties).toEqual({ explain: explainJsonSchema() });
+    // AU-20 review L4: the harness gets `explain` loosely typed (any value), never the strict schema:
+    // an explainer that breaks a cap must not fail the step at the harness; the service checks it.
+    expect(withExplainOutput({ type: 'object' }).properties).toEqual({ explain: { ...EXPLAIN_OUTPUT_PROPERTY } });
+    expect(Object.keys(EXPLAIN_OUTPUT_PROPERTY)).toEqual(['description']);
   });
 
   it('the pack ships the same schema as a file', () => {

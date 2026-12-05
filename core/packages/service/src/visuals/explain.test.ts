@@ -23,11 +23,12 @@ import {
 } from '@asf/api';
 import { FakeForge, fakeRepo } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { StartRefused } from '../context.js';
 import { visualKitFor } from '../packs/visual.js';
 import { effectiveConfig as reviewConfig } from '../review/testing/context.js';
+import { readPathsAt } from '../skills/read.js';
 import {
   checkExplain,
+  EXPLAIN_FILE_MAX_BYTES,
   EXPLAIN_VIEWER_FILE,
   EXPLAIN_WHERE,
   explainCode,
@@ -142,12 +143,49 @@ describe('explainKitFor: the offer', () => {
     expect(await visualKitFor({ packSource: source({ n: 0 }) }, c, APP, 'triage', 'k')).toBeNull();
   });
 
-  it('a pinned pack without the skill refuses the start (visual-pack), fail closed', async () => {
+  // AU-20 review L4: the explainer is an extra; a broken pack never refuses a step (a verify above all).
+  it('a pinned pack that does not load, or lacks the skill: no offer, logged, never a refused start', async () => {
     const c = config({ pinned: true, refs: ['visual:explain'] });
     const { explain: _, ...skills } = PACK.skills;
-    const r = explainKitFor({ packSource: source({ n: 0 }, { ...PACK, skills }) }, c, APP, 'spec', 'k', {});
-    await expect(r).rejects.toThrow(StartRefused);
-    await expect(explainKitFor({}, c, APP, 'spec', 'k', {})).rejects.toMatchObject({ rules: ['visual-pack'] });
+    const broken = {
+      loadVisual: async (): Promise<AddOnPackContents> => {
+        throw new Error('pack does not load');
+      },
+    };
+    for (const kind of ['triage', 'spec', 'verify'] as const) {
+      for (const packSource of [source({ n: 0 }, { ...PACK, skills }), broken, undefined]) {
+        const { lines, log } = quietLog();
+        const r = await explainKitFor({ ...(packSource ? { packSource } : {}), log }, c, APP, kind, 'k', {});
+        expect(r).toBeNull();
+        expect(lines.join('\n')).toContain('warn explain.unoffered');
+        expect(lines.join('\n')).toContain('"rule":"visual-pack"');
+      }
+    }
+    // A step with no logger still gets no offer, and no throw.
+    await expect(explainKitFor({}, c, APP, 'verify', 'k', {})).resolves.toBeNull();
+  });
+
+  // AU-20 review L4: the harness enforces its `--json-schema` (Claude Code asks again, then ends the
+  // step `error_max_structured_output_retries`), so `explain` reaches it loosely typed: any value.
+  // The service checks it strictly after the step, and drops a bad one.
+  it('the harness gets `explain` loosely typed (any value); the strict check is the service’s', async () => {
+    const c = config({ pinned: true, refs: ['visual:explain'] });
+    const r = await explainKitFor(
+      { packSource: source({ n: 0 }) },
+      c,
+      APP,
+      'verify',
+      'k',
+      stepOutputJsonSchema('verify'),
+    );
+    const prop = ((r?.outputSchema.properties ?? {}) as Record<string, Record<string, unknown>>).explain;
+    expect(Object.keys(prop ?? {})).toEqual(['description']);
+    expect(r?.outputSchema.required).not.toContain('explain');
+    // What breaks only the explainer's caps is dropped by the service, not by the harness.
+    const long = DOC();
+    long.root.explain = 'x'.repeat(EXPLAIN_LIMITS.explain + 1);
+    expect(checkExplain(long, null, mask)).toMatchObject({ problem: { rule: 'too-long' } });
+    expect(checkExplain('not an object', null, mask)).toHaveProperty('problem');
   });
 });
 
@@ -230,6 +268,46 @@ describe('checkExplain and explainCode (pure)', () => {
     expect(code.at(-1)?.text).toBeNull(); // over the cap
     expect(code.reduce((a, c) => a + Buffer.byteLength(c.text ?? ''), 0)).toBeLessThanOrEqual(EXPLAIN_LIMITS.codeBytes);
   });
+
+  // AU-20 review M2: masking only the excerpt missed a range that starts inside a PEM block (after its
+  // header): the key's base64 lines showed. A file with a PEM header anywhere now shows no code.
+  it('a range that starts inside a PEM block shows no code; nor does any range of that file', async () => {
+    const header = `${'-'.repeat(5)}BEGIN RSA PRIVATE KEY${'-'.repeat(5)}`; // built at run time (secret scan)
+    const footer = `${'-'.repeat(5)}END RSA PRIVATE KEY${'-'.repeat(5)}`;
+    const body = Array.from(
+      { length: 12 },
+      (_, i) => `MIIEowIBAAKCAQEA${String(i).padStart(2, '0')}${'Qk'.repeat(24)}`,
+    );
+    const pemFile = ['export const a = 1;', 'const key = `', header, ...body, footer, '`;', 'export const b = 2;'];
+    const files: Record<string, string> = { 'src/key.ts': pemFile.join('\n'), 'src/ok.ts': 'export const ok = 1;\n' };
+    const read = async (f: string) => (f in files ? Buffer.from(files[f] as string) : null);
+    const refs = [
+      { file: 'src/key.ts', start: 8, end: 12 }, // mid-block: neither header nor footer in the window
+      { file: 'src/key.ts', start: 1, end: 1 }, // the same file, far from the block
+      { file: 'src/ok.ts', start: 1, end: 1 },
+    ];
+    // The excerpt alone holds no header: masking the window could not have caught it.
+    const window = pemFile.slice(8 - 1 - 3, 12 + 3).join('\n');
+    expect(window).not.toContain('BEGIN');
+    expect(mask(window)).toContain('MIIEowIBAAKCAQEA');
+    const code = await explainCode(refs, read, mask);
+    expect(code.map((c) => c.text)).toEqual([null, null, 'export const ok = 1;\n']);
+    expect(JSON.stringify(code)).not.toContain('MIIEowIBAAKCAQEA');
+  });
+
+  // AU-20 review L5: a file over the size limit is never shown (and `readPathsAt` never reads it).
+  it('a file over EXPLAIN_FILE_MAX_BYTES shows no code', async () => {
+    const big = Buffer.alloc(EXPLAIN_FILE_MAX_BYTES + 1, 'a');
+    const code = await explainCode(
+      [
+        { file: 'big.ts', start: 1, end: 1 },
+        { file: 'small.ts', start: 1, end: 1 },
+      ],
+      async (f) => (f === 'big.ts' ? big : Buffer.from('small\n')),
+      mask,
+    );
+    expect(code.map((c) => c.text)).toEqual([null, 'small\n']);
+  });
 });
 
 /** An in-memory `VisualStore`, as the Postgres one behaves for one item. */
@@ -301,6 +379,44 @@ describe('recordExplain: the code comes from the forge at the head, never from t
     expect(rec.code[0].text).not.toContain('changed after the head');
     expect(rec.code[0].text).not.toContain(SECRET);
     expect(lines.join('\n')).toContain('explain.stored');
+  });
+
+  // AU-20 review L5: the blob's size is asked first; a file over the limit is never read.
+  it('a referenced file over the size limit is not read: its range is stored without code', async () => {
+    const huge = `${'// padding line for the size limit\n'.repeat(Math.ceil(EXPLAIN_FILE_MAX_BYTES / 35) + 10)}`;
+    expect(Buffer.byteLength(huge)).toBeGreaterThan(EXPLAIN_FILE_MAX_BYTES);
+    const head = await forge.pushAs(repo, 'factory/ASF-5', {
+      authorId: 1,
+      files: { 'src/huge.ts': huge, 'src/small.ts': 'export const s = 1;\n' },
+    });
+    const read = await readPathsAt(forge, repo, head, ['src/huge.ts', 'src/small.ts', 'src/gone.ts'], {
+      maxBytes: EXPLAIN_FILE_MAX_BYTES,
+    });
+    expect([...read.entries()].map(([f, b]) => [f, b === null ? null : b.toString('utf8')])).toEqual([
+      ['src/huge.ts', null],
+      ['src/small.ts', 'export const s = 1;\n'],
+      ['src/gone.ts', null],
+    ]);
+    // Without the option (AU-8's reads), unchanged: the whole blob.
+    expect((await readPathsAt(forge, repo, head, ['src/huge.ts'])).get('src/huge.ts')?.length).toBe(
+      Buffer.byteLength(huge),
+    );
+    const visuals = memoryVisuals();
+    const { log } = quietLog();
+    const ctx = { visuals, mask, clock: { now: () => new Date() }, log, forge } as never;
+    const stored = await recordExplain(ctx, {
+      item: { id: '00000000-0000-4000-8000-000000000005', key: 'ASF-5' },
+      stepId: null,
+      stepKind: 'verify',
+      raw: DOC([
+        { file: 'src/huge.ts', start: 1, end: 2 },
+        { file: 'src/small.ts', start: 1, end: 1 },
+      ]),
+      pr: { repo, headSha: head, files: ['src/huge.ts', 'src/small.ts'] },
+    });
+    expect(stored).toBe(true);
+    const rec = JSON.parse(visuals.rows[0]?.body ?? '{}');
+    expect(rec.code.map((c: { text: string | null }) => c.text)).toEqual([null, 'export const s = 1;\n']);
   });
 
   it('a ref outside the pull request’s files drops the explainer, logged with its rule; nothing is read', async () => {
@@ -602,4 +718,77 @@ describe.skipIf(!hasDatabase)('triage with an explainer, on the store', () => {
       }),
     ).rejects.toThrow();
   });
+});
+
+// ---- AU-20 review L4: in the executor, a run's own verify step with the pack pinned but broken ----
+
+import { VerifyInputSchema } from '@asf/api';
+import type { LaunchInput } from '@asf/seams';
+import { vi } from 'vitest';
+import { briefInput } from '../review/steps.js';
+import {
+  hasDatabase as hasRunDatabase,
+  makeWorld,
+  queuedRun,
+  BRIEF as RUN_BRIEF,
+  type World,
+} from '../run/testing/env.js';
+
+describe.skipIf(!hasRunDatabase)('a run’s verify step: a pinned visual pack that does not load', () => {
+  let w: World | undefined;
+  afterAll(async () => {
+    await w?.close();
+  });
+
+  it('launches the verify step as before (no explain offered), logged; never a refused start', async () => {
+    w = await makeWorld('au_explain_l4');
+    const world = w;
+    const launches: LaunchInput[] = [];
+    const launch = world.harness.launch.bind(world.harness);
+    vi.spyOn(world.harness, 'launch').mockImplementation((i) => {
+      launches.push(i);
+      return launch(i);
+    });
+    const cfg = world.applied.config;
+    if (!cfg) throw new Error('no config');
+    // Pinned and attached, but the pack source cannot load it (the stub has no `loadVisual`).
+    cfg.addOnPacks = { ...(cfg.addOnPacks ?? {}), visual: LOCK };
+    const app = cfg.apps['my-app'];
+    if (app) app.skills = [{ ref: 'visual:explain', source: 'pack', alias: 'visual', name: 'explain' }];
+    const { item, run } = await queuedRun(world);
+    await world.run.worker.tick();
+    const after = (await world.store.getRun(run.id)) ?? run;
+    const head = after.headSha as string;
+    const before = launches.length;
+    const err = await world.ctx.steps
+      .runStep({
+        kind: 'verify',
+        runId: run.id,
+        workItemId: item.id,
+        stdinText: 'x',
+        input: VerifyInputSchema.parse({
+          kind: 'verify',
+          key: item.key,
+          brief: briefInput(RUN_BRIEF),
+          baseSha: after.appCommit,
+          headSha: head,
+          diff: '',
+          diffTruncated: false,
+          checks: [],
+        }),
+        checkout: { repo: world.repo, commit: head },
+        budgetMs: 600_000,
+      })
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
+    expect((err as { constructor?: { name?: string } } | null)?.constructor?.name).not.toBe('StartRefused');
+    expect(launches.length).toBe(before + 1);
+    const verify = launches.at(-1);
+    expect(verify?.kind).toBe('verify');
+    expect(verify?.kitText).not.toContain('# Explain');
+    expect(verify?.outputSchema).toEqual(stepOutputJsonSchema('verify'));
+    expect(world.log.lines.some((l) => l.level === 'warn' && l.event === 'explain.unoffered')).toBe(true);
+  }, 120_000);
 });

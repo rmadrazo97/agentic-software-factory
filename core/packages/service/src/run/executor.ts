@@ -417,7 +417,8 @@ export class Executor implements StepExecutor {
     // ---- end AU-16 ----
     // ---- AU-20: while `visual:explain` is attached to the app, a `triage` or `spec` step, or a run's
     // own `verify` step (not the review agent's, not a session review), is offered the explain
-    // skill and an optional `explain` field. Replays never are. ----
+    // skill and an optional `explain` field. Replays never are. A pinned pack that does not load
+    // means no offer, never a refused start (review L4). ----
     let explainOffered = false;
     if (
       replay === null &&

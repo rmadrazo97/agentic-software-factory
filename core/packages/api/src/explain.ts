@@ -404,13 +404,26 @@ export function explainSchemaDocument(): Record<string, unknown> {
 }
 
 /**
- * A step's `--json-schema` with one more optional property, `explain`: `base` is the step's
- * schema as it would be launched (its usual one, or AU-19's with `visuals`).
+ * AU-20 review L4: the `explain` property as the harness gets it, any value with a description. A
+ * harness may enforce its `--json-schema` (Claude Code asks again, then ends the step
+ * `error_max_structured_output_retries`, a failed step), so the optional extra must never be what
+ * fails a step: its shape and caps are checked strictly by the service afterwards (`splitExplain`,
+ * then `explainProblem`), and a bad one is dropped. The skill text and `explain.schema.json` give the
+ * agent the shape.
+ */
+export const EXPLAIN_OUTPUT_PROPERTY: Readonly<Record<string, unknown>> = Object.freeze({
+  description:
+    'Optional. The explainer: one explain.json object (version 1) exactly as the explain skill says. Checked after the step; one that breaks its rules is dropped.',
+});
+
+/**
+ * A step's `--json-schema` with one more optional property, `explain` (loosely typed, review L4):
+ * `base` is the step's schema as it would be launched (its usual one, or AU-19's with `visuals`).
  */
 export function withExplainOutput(base: Record<string, unknown>): Record<string, unknown> {
   const properties = {
     ...((base.properties as Record<string, unknown> | undefined) ?? {}),
-    [EXPLAIN_FIELD]: explainJsonSchema(),
+    [EXPLAIN_FIELD]: { ...EXPLAIN_OUTPUT_PROPERTY },
   };
   return { ...base, properties };
 }

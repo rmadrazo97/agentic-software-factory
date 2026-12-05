@@ -45,14 +45,25 @@ import {
   withExplainOutput,
 } from '@asf/api';
 import type { PackSource, ServiceContext } from '../context.js';
-import { StartRefused } from '../context.js';
+import type { ActingPerson } from '../launch-context.js';
 import { VISUAL_ALIAS, VISUAL_PACK_RULE, visualPackOf, visualSkillsFor } from '../packs/visual.js';
+import { atLeast, requiredLevel } from '../people/levels.js';
 import { readPathsAt } from '../skills/read.js';
-import { itemVisuals } from './index.js';
+import { storedItemVisuals } from './index.js';
 
 const DAY_MS = 24 * 3_600_000;
 /** Lines of context shown above and below a referenced range. */
 export const EXPLAIN_CONTEXT_LINES = 3;
+/**
+ * AU-20 review L5: a referenced file larger than this is never read (its size is asked first,
+ * `git cat-file -s`); its ranges go without code.
+ */
+export const EXPLAIN_FILE_MAX_BYTES = 1024 * 1024;
+/**
+ * AU-20 review M2: a file with a PEM header anywhere (`-----BEGIN `) shows no code at all: a range
+ * inside the block, after its header, would otherwise show the key's base64 lines unmasked.
+ */
+const PEM_HEADER_RE = /-----BEGIN /;
 const SKILL = 'explain' as const;
 
 // ---- offer ----
@@ -71,11 +82,12 @@ const EXPLAIN_WHERE_VERIFY =
 /**
  * For one `triage`, `spec` or run `verify` step of `app`: the kit text with the explain skill after
  * it and `outputSchema` with an optional `explain`, or null (not pinned or not attached: the step
- * runs as before). A pinned pack that does not load, or lacks the skill, refuses the start
- * (`preflight`, rule `visual-pack`), like AU-19's visuals.
+ * runs as before). AU-20 review L4: a pinned pack that does not load, or lacks the skill, means no
+ * offer (logged `explain.unoffered`), never a refused start: the explainer is an extra and must not
+ * fail a step (a `verify` above all). AU-19's own visuals still refuse (`visualKitFor`).
  */
 export async function explainKitFor(
-  ctx: { packSource?: Pick<PackSource, 'loadVisual'> },
+  ctx: { packSource?: Pick<PackSource, 'loadVisual'>; log?: Pick<ServiceContext['log'], 'warn'> },
   config: EffectiveConfig,
   app: string | null,
   kind: ExplainStepKind,
@@ -84,9 +96,12 @@ export async function explainKitFor(
 ): Promise<{ kitText: string; outputSchema: Record<string, unknown> } | null> {
   if (!config.addOnPacks?.visual || !explainAttached(config, app)) return null;
   const loaded = await visualPackOf(ctx, config);
-  if (!loaded || 'rules' in loaded) throw new StartRefused('preflight', [VISUAL_PACK_RULE]);
-  const skill = Object.hasOwn(loaded.pack.skills, SKILL) ? loaded.pack.skills[SKILL] : undefined;
-  if (!skill || skill.name !== `${VISUAL_ALIAS}:${SKILL}`) throw new StartRefused('preflight', [VISUAL_PACK_RULE]);
+  const skill =
+    loaded && !('rules' in loaded) && Object.hasOwn(loaded.pack.skills, SKILL) ? loaded.pack.skills[SKILL] : undefined;
+  if (!skill || skill.name !== `${VISUAL_ALIAS}:${SKILL}`) {
+    ctx.log?.warn('explain.unoffered', { step: kind, rule: VISUAL_PACK_RULE });
+    return null;
+  }
   const block = (t: string) => t.replace(/\n+$/u, '');
   const parts = [kitText, skill.body, EXPLAIN_WHERE, ...(kind === 'verify' ? [EXPLAIN_WHERE_VERIFY] : [])];
   return { kitText: `${parts.map(block).join('\n\n')}\n`, outputSchema: withExplainOutput(outputSchema) };
@@ -125,29 +140,28 @@ function maskStrings<T>(v: T, mask: (s: string) => string): T {
  * and made safe to show: each range plus `EXPLAIN_CONTEXT_LINES` lines around it, `end` as the
  * ref gave it (the text stops at the file's last line), unsafe characters shown as `\u{…}`. Once
  * `EXPLAIN_LIMITS.codeBytes` is reached, later ranges go without text. Pure apart from `read`.
+ * AU-20 review M2, L5: a file over `EXPLAIN_FILE_MAX_BYTES`, with a PEM header anywhere, or whose
+ * whole-file mask changes its line count shows no code (fail closed).
  */
 export async function explainCode(
   refs: readonly ExplainRef[],
   read: (file: string) => Promise<Buffer | null>,
   mask: (s: string) => string,
 ): Promise<ExplainCode[]> {
-  const files = new Map<string, string[] | null>();
+  const files = new Map<string, { raw: string[]; masked: string[] } | null>();
   const out: ExplainCode[] = [];
   let bytes = 0;
   for (const r of refs.slice(0, EXPLAIN_LIMITS.refs)) {
-    if (!files.has(r.file)) {
-      const buf = await read(r.file);
-      files.set(r.file, buf === null ? null : buf.toString('utf8').replace(/\r\n?/g, '\n').split('\n'));
-    }
+    if (!files.has(r.file)) files.set(r.file, fileLines(await read(r.file), mask));
     const lines = files.get(r.file) ?? null;
     const base = { file: r.file, start: r.start, end: r.end };
-    if (lines === null || r.start > lines.length) {
+    if (lines === null || r.start > lines.raw.length) {
       out.push({ ...base, firstLine: r.start, text: null });
       continue;
     }
     const firstLine = Math.max(1, r.start - EXPLAIN_CONTEXT_LINES);
-    const last = Math.min(lines.length, r.end + EXPLAIN_CONTEXT_LINES);
-    const text = showCode(lines.slice(firstLine - 1, last), mask);
+    const last = Math.min(lines.raw.length, r.end + EXPLAIN_CONTEXT_LINES);
+    const text = showCode(lines.raw.slice(firstLine - 1, last), lines.masked.slice(firstLine - 1, last), mask);
     const size = text === null ? 0 : Buffer.byteLength(text, 'utf8');
     if (text === null || bytes + size > EXPLAIN_LIMITS.codeBytes) {
       out.push({ ...base, firstLine, text: null });
@@ -170,13 +184,28 @@ export function hiddenCharsOf(line: string): string[] {
 }
 
 /**
- * The excerpt as shown: masked as a whole (a secret over several lines is caught), and each line
- * that held a hidden character (which the mask folds away) marked with them, so a reviewer sees a
- * bidi or invisible trick instead of losing it. Null when masking changed the line count (the line
- * numbers would lie): the range is then shown without code (fail closed).
+ * AU-20 review M2, L5: a file's lines, raw and masked as a whole file (so a secret that starts above
+ * an excerpt is caught), or null when the file shows no code: absent, over
+ * `EXPLAIN_FILE_MAX_BYTES`, holding a PEM header anywhere, or its mask changed the line count.
  */
-function showCode(lines: readonly string[], mask: (s: string) => string): string | null {
-  const masked = mask(lines.join('\n')).split('\n');
+function fileLines(buf: Buffer | null, mask: (s: string) => string): { raw: string[]; masked: string[] } | null {
+  if (buf === null || buf.length > EXPLAIN_FILE_MAX_BYTES) return null;
+  const text = buf.toString('utf8').replace(/\r\n?/g, '\n');
+  if (PEM_HEADER_RE.test(text)) return null;
+  const raw = text.split('\n');
+  const masked = mask(text).split('\n');
+  return masked.length === raw.length ? { raw, masked } : null;
+}
+
+/**
+ * The excerpt as shown: masked as a whole (a secret over several lines is caught; `masked` is the
+ * window of the whole file's mask, masked again), and each line that held a hidden character (which
+ * the mask folds away) marked with them, so a reviewer sees a bidi or invisible trick instead of
+ * losing it. Null when masking changed the line count (the line numbers would lie): the range is
+ * then shown without code (fail closed).
+ */
+function showCode(lines: readonly string[], window: readonly string[], mask: (s: string) => string): string | null {
+  const masked = mask(window.join('\n')).split('\n');
   if (masked.length !== lines.length) return null;
   return masked
     .map((m, i) => {
@@ -221,7 +250,9 @@ export async function recordExplain(
     const code = pr
       ? await (async () => {
           const refs = explainRefs(checked.doc);
-          const read = await readPathsAt(ctx.forge, pr.repo, pr.headSha, [...new Set(refs.map((r) => r.file))]);
+          const read = await readPathsAt(ctx.forge, pr.repo, pr.headSha, [...new Set(refs.map((r) => r.file))], {
+            maxBytes: EXPLAIN_FILE_MAX_BYTES, // AU-20 review L5
+          });
           return explainCode(refs, async (f) => read.get(f) ?? null, ctx.mask);
         })()
       : [];
@@ -264,7 +295,7 @@ export async function itemExplain(
   key: string,
   door: 'cli' | 'slack' | 'mcp',
 ): Promise<ExplainView> {
-  const view = await itemVisuals(ctx, key, door);
+  const view = await storedItemVisuals(ctx, key, door);
   const v = view.visuals.find((x) => x.name === EXPLAIN_VISUAL_NAME && x.kind === 'explain');
   if (!v) throw new ApiError('not-found', 'no explainer for this item', 'unknown-visual');
   let parsed: ReturnType<typeof StoredExplainSchema.safeParse>;
@@ -280,6 +311,23 @@ export async function itemExplain(
   }
   const r = parsed.data;
   return { key: view.key, stepKind: r.stepKind, head: r.head, createdAt: v.createdAt, doc: r.doc, code: r.code };
+}
+
+/**
+ * AU-20 review M1: the level that reads the code excerpts, the level that accepts work (Build). The
+ * routes are authorized as `status` (any member); below this level the explainer is served
+ * without code (`withoutCode`): the tree, its text and the refs' file and lines only.
+ */
+export const EXPLAIN_CODE_LEVEL = requiredLevel('accept');
+
+/** May the call's acting person read code excerpts? No person: the configured owner (Ship). */
+export function mayReadExplainCode(person: ActingPerson | undefined): boolean {
+  return person === undefined || atLeast(person.level, EXPLAIN_CODE_LEVEL);
+}
+
+/** The view without code: every excerpt's `text` null (the viewer shows the ref, no lines). */
+export function withoutCode(view: ExplainView): ExplainView {
+  return { ...view, code: view.code.map((c) => ({ ...c, text: null })) };
 }
 
 /** The shipped viewer: one self-contained page (vanilla script and style, no external URL). */

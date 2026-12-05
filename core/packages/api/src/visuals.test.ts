@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { STEP_OUTPUT_SCHEMAS, stepOutputJsonSchema } from './steps.js';
 import {
   mermaidBlockFor,
+  RESERVED_VISUAL_NAMES,
   splitVisuals,
   VISUAL_HTML_CSP,
   VISUAL_LIMITS,
@@ -134,6 +135,16 @@ describe('visualProblem: HTML', () => {
     expect(visualProblem(html('<p>pay‮yap</p>'))).toBe('unsafe-char');
     expect(visualProblem(html('<p>pay​now</p>'))).toBe('unsafe-char');
     expect(visualProblem(html('<p>pay\rnow</p>'))).toBe('unsafe-char');
+  });
+});
+
+// AU-20 review L3: `explain` is the explainer's name in the item's visuals.
+describe('visualProblem: reserved names', () => {
+  it('`explain` is refused for an agent’s visual of either kind', () => {
+    expect(RESERVED_VISUAL_NAMES).toEqual(['explain']);
+    expect(visualProblem({ ...mermaid(FLOW), name: 'explain' })).toBe('reserved-name');
+    expect(visualProblem({ ...html(PAGE), name: 'explain' })).toBe('reserved-name');
+    expect(visualProblem({ ...mermaid(FLOW), name: 'explainer' })).toBeNull();
   });
 });
 

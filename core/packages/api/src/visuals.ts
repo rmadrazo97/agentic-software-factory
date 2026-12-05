@@ -10,6 +10,7 @@
 // `visualOutputJsonSchema` (its usual schema plus an optional `visuals` list), and the service splits
 // the list off before the usual strict validation (`splitVisuals`).
 import { z } from 'zod';
+import { EXPLAIN_VISUAL_NAME } from './explain.js'; // AU-20
 import type { ItemState, RunReason } from './states.js';
 import { type StepKind, stepOutputJsonSchema } from './steps.js';
 import { isUnsafeForTerminal } from './terminal-text.js';
@@ -40,6 +41,12 @@ export const VISUAL_LIMITS = {
 
 /** A visual's name: lower-case words joined by `-`, at most 40 characters (`flow`, `mock`, `status`). */
 export const VISUAL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/**
+ * AU-20 review L3: names an agent's visual may not take (`visualProblem`, rule `reserved-name`):
+ * `explain` is the `visual:explain` record's, which a visual of that name would replace (and the
+ * reverse). The store keeps that name for the record's kind alone.
+ */
+export const RESERVED_VISUAL_NAMES: readonly string[] = [EXPLAIN_VISUAL_NAME];
 
 /** One visual as a step returns it. Shape only: `visualProblem` checks the body. */
 export const VisualSchema = z
@@ -112,6 +119,8 @@ export const VISUAL_RULES = [
   'html-entity',
   'html-tag',
   'html-attribute',
+  // AU-20 review L3
+  'reserved-name',
 ] as const;
 export type VisualRule = (typeof VISUAL_RULES)[number];
 
@@ -616,6 +625,7 @@ function htmlProblem(body: string): VisualRule | null {
  * `VISUAL_HTML_CSP` (as `VISUAL_RAW_HEADERS`) and show it only in `<iframe sandbox="">`.
  */
 export function visualProblem(v: Visual): VisualRule | null {
+  if (RESERVED_VISUAL_NAMES.includes(v.name)) return 'reserved-name'; // AU-20 review L3
   if (unsafeChar(v.body)) return 'unsafe-char';
   return v.kind === 'mermaid' ? mermaidProblem(v.body) : htmlProblem(v.body);
 }

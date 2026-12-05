@@ -5,11 +5,19 @@
 import { createServer, type Server } from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
-import { ApiError, type ExplainView, HTTP_ACTION_NAMES, type HttpActionName } from '@asf/api';
+import {
+  ApiError,
+  type ExplainView,
+  HTTP_ACTION_NAMES,
+  type HttpActionName,
+  type PersonLevel,
+  USER_TOKEN_HEADER,
+  type VerifiedUser,
+} from '@asf/api';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ACTION_OWNERS, type ActionHandler, type ServiceLogger } from '../context.js';
 import { createHttpApi, type HttpApi } from '../http.js';
-import { explainViewer, renderExplainPage } from './explain.js';
+import { explainViewer, renderExplainPage, withoutCode } from './explain.js';
 
 const TOKEN = 'T'.repeat(48);
 const quiet: ServiceLogger = { info() {}, warn() {}, error() {} };
@@ -131,6 +139,80 @@ describe('GET /v1/items/<key>/explain[.json]', () => {
     const url = await serve();
     expect((await get(`${url}/v1/items/ASF-3/explain`)).status).toBe(404);
     expect((await get(`${url}/v1/items/ASF-3/explain.json`)).status).toBe(404);
+  });
+});
+
+// AU-20 review M1: the routes are read at `status` (Propose, perhaps any member), so the code
+// excerpts of a private repository are served at Build or above only; below, the tree and text.
+describe('GET /v1/items/<key>/explain[.json]: code excerpts at Build or above only', () => {
+  const PEOPLE: Record<string, VerifiedUser> = {
+    ghu_propose: { login: 'pat', id: 7 },
+    ghu_build: { login: 'bea', id: 8 },
+    ghu_stranger: { login: 'sam', id: 9 },
+  };
+  const LEVEL: Record<number, PersonLevel> = { 4242: 'ship', 7: 'propose', 8: 'build' };
+  const asked: string[] = [];
+  async function servePeople(): Promise<string> {
+    asked.length = 0;
+    api = createHttpApi({
+      apiToken: TOKEN,
+      owner: { login: 'octo', id: 4242 },
+      log: quiet,
+      explain: async () => VIEW,
+      verifyUser: async (t) => {
+        const u = PEOPLE[t];
+        if (!u) throw Object.assign(new Error('bad'), { code: 'bad-token' });
+        return u;
+      },
+      authorizeCall: async (who, action) => {
+        asked.push(action);
+        const level = LEVEL[who.forgeId];
+        if (!level) return { ok: false, rule: 'not-a-member' };
+        return {
+          ok: true,
+          person: { opaqueId: `00000000-0000-4000-8000-${String(who.forgeId).padStart(12, '0')}`, level },
+        };
+      },
+    });
+    for (const name of HTTP_ACTION_NAMES) {
+      const h: ActionHandler<HttpActionName> = async () => ({}) as never;
+      api.forModule(ACTION_OWNERS[name]).handle(name, h);
+    }
+    return api.listen(0);
+  }
+  const as = (token?: string) => ({
+    authorization: `Bearer ${TOKEN}`,
+    ...(token ? { [USER_TOKEN_HEADER]: token } : {}),
+  });
+
+  it('a Propose holder gets the tree and text, every excerpt without code; on the page as well', async () => {
+    const url = await servePeople();
+    const json = await get(`${url}/v1/items/ASF-3/explain.json`, as('ghu_propose'));
+    expect(json.status).toBe(200);
+    const body = (await json.json()) as ExplainView;
+    expect(body).toEqual(withoutCode(VIEW));
+    expect(body.doc).toEqual(VIEW.doc);
+    expect(body.code.map((c) => c.text)).toEqual([null]);
+    const page = await get(`${url}/v1/items/ASF-3/explain`, as('ghu_propose'));
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toBe(renderExplainPage(withoutCode(VIEW)));
+    expect(html).not.toContain('line 2');
+    expect(asked).toEqual(['status', 'status']);
+  });
+
+  it('a Build holder and the owner’s door token get the code', async () => {
+    const url = await servePeople();
+    expect(await (await get(`${url}/v1/items/ASF-3/explain.json`, as('ghu_build'))).json()).toEqual(VIEW);
+    expect(await (await get(`${url}/v1/items/ASF-3/explain.json`, as())).json()).toEqual(VIEW);
+    expect(await (await get(`${url}/v1/items/ASF-3/explain`, as('ghu_build'))).text()).toBe(renderExplainPage(VIEW));
+  });
+
+  it('a non-member is refused, nothing served', async () => {
+    const url = await servePeople();
+    const res = await get(`${url}/v1/items/ASF-3/explain.json`, as('ghu_stranger'));
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(await res.text()).not.toContain('Pay now');
   });
 });
 

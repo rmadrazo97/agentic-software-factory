@@ -131,6 +131,45 @@ describe('itemVisuals: hidden like the brief', () => {
   it('a private agent item: never on the Slack door', async () => {
     expect((await view({ pinned: true, origin: 'agent', private: true })).visuals).toEqual([]);
   });
+
+  // AU-20 review M1: the explain record is served by AU-20's routes alone (code at Build only), so
+  // the visuals list, and the raw route that reads it, never hold it.
+  it('never the explain record', async () => {
+    const v = await itemVisuals(
+      {
+        factory: { current: () => ({ addOnPacks: { visual: PIN } }) },
+        store: {
+          getWorkItemByKey: async () => ({ id: 'i', key: 'ASF-7', origin: 'person', requesterId: 1, raise: null }),
+        },
+        visuals: {
+          put: async () => undefined,
+          list: async () => [
+            { name: 'explain', kind: 'explain', stepKind: 'verify', bytes: 2, createdAt: 'x', body: '{}' },
+            { name: 'explain', kind: 'mermaid', stepKind: 'triage', bytes: 10, createdAt: 'x', body: FLOW },
+            { name: 'flow', kind: 'mermaid', stepKind: 'triage', bytes: 10, createdAt: 'x', body: FLOW },
+          ],
+        },
+      } as unknown as Parameters<typeof itemVisuals>[0],
+      'ASF-7',
+      'cli',
+    );
+    expect(v.visuals.map((x) => x.name)).toEqual(['flow']);
+  });
+});
+
+// AU-20 review L3: `explain` is the explainer's name; an agent's visual of that name would replace it.
+describe('checkVisuals: the reserved name', () => {
+  it('a visual named `explain` is dropped (reserved-name), whatever its kind', () => {
+    const r = checkVisuals(
+      [
+        { kind: 'mermaid', name: 'explain', body: FLOW },
+        { kind: 'html', name: 'flow', body: MOCK },
+      ],
+      identity,
+    );
+    expect(r.kept.map((v) => v.name)).toEqual(['flow']);
+    expect(r.dropped).toEqual([{ name: 'explain', rule: 'reserved-name' }]);
+  });
 });
 
 describe.skipIf(!hasDatabase)('triage with visuals, on the store', () => {
@@ -223,6 +262,55 @@ describe.skipIf(!hasDatabase)('triage with visuals, on the store', () => {
     expect(await triageNext(t.ctx)).toBe(key);
     const item = await db.store.getWorkItemByKey(key);
     expect([item?.state, item?.reason]).toEqual(['failed', 'harness']);
+  });
+
+  // AU-20 review L3: the store keeps the name `explain` for the explainer, both ways, and the
+  // explainer is outside the per-item cap (it neither counts against it nor is evicted by it).
+  it('the name `explain` is the explainer’s alone; the explainer is outside the per-item cap', async () => {
+    const { key } = await request();
+    const id = (await db.store.getWorkItemByKey(key))?.id ?? '';
+    const visuals = (db.store as unknown as { visuals: VisualStore }).visuals;
+    const expiresAt = new Date(Date.now() + 24 * 3_600_000);
+    const EXPLAIN_BODY = '{"version":1}';
+    const put = (name: string, kind: 'mermaid' | 'explain') =>
+      visuals.put({
+        workItemId: id,
+        stepId: null,
+        stepKind: 'triage',
+        visual: { kind, name, body: kind === 'explain' ? EXPLAIN_BODY : FLOW },
+        expiresAt,
+      });
+    await expect(put('explain', 'mermaid')).rejects.toThrow(/reserved/);
+    await expect(put('design', 'explain')).rejects.toThrow(/reserved/);
+    await put('explain', 'explain');
+    for (const n of ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7']) await put(n, 'mermaid');
+    const names = async () => (await visuals.list(id)).map((v) => `${v.name}:${v.kind}`);
+    expect(await names()).toEqual([
+      'explain:explain',
+      'v2:mermaid',
+      'v3:mermaid',
+      'v4:mermaid',
+      'v5:mermaid',
+      'v6:mermaid',
+      'v7:mermaid',
+    ]);
+    // Replacing the explainer evicts no visual; the six visuals stay, the explainer is unchanged by them.
+    await put('explain', 'explain');
+    expect(await names()).toHaveLength(7);
+    expect((await visuals.list(id)).find((v) => v.name === 'explain')?.body).toBe(EXPLAIN_BODY);
+    // AU-19's list never holds it (AU-20's routes serve it).
+    t.state.config = { ...config, addOnPacks: { visual: PIN } };
+    expect((await itemVisuals(t.ctx, key, 'cli')).visuals.map((v) => v.name)).toEqual([
+      'v2',
+      'v3',
+      'v4',
+      'v5',
+      'v6',
+      'v7',
+    ]);
+    t.state.config = config;
+    // Out of the triage queue, so the next case triages its own item.
+    await db.store.moveItem(id, { from: 'created', to: 'cancelled', reason: 'killed', actor: 'service' });
   });
 
   it('offered, a bad visual never fails the brief', async () => {

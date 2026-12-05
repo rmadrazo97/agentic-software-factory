@@ -12,7 +12,9 @@
 // or private agent item's visuals reach the CLI door only.
 import {
   ApiError,
+  EXPLAIN_VISUAL_NAME, // AU-20
   type ItemVisualsView,
+  type StoredVisual, // AU-20
   TEXT_TTL_DAYS,
   type Visual,
   type VisualStepKind,
@@ -93,12 +95,23 @@ export async function recordVisuals(
 /**
  * `GET /v1/items/<key>/visuals`: the item's stored visuals. Not found while the applied
  * configuration does not pin the visual pack (the default install serves nothing new).
+ * AU-20 review M1: never the `explain` record (AU-20's routes serve it, code at Build only).
  */
 export async function itemVisuals(
   ctx: Pick<ServiceContext, 'visuals' | 'store' | 'factory'>,
   key: string,
   door: 'cli' | 'slack' | 'mcp',
 ): Promise<ItemVisualsView> {
+  const all = await storedItemVisuals(ctx, key, door);
+  return { key: all.key, visuals: all.visuals.filter((v) => v.kind !== 'explain' && v.name !== EXPLAIN_VISUAL_NAME) };
+}
+
+/** AU-20: every stored row of the item (the `explain` record too), under the visuals' guards. */
+export async function storedItemVisuals(
+  ctx: Pick<ServiceContext, 'visuals' | 'store' | 'factory'>,
+  key: string,
+  door: 'cli' | 'slack' | 'mcp',
+): Promise<{ key: string; visuals: StoredVisual[] }> {
   if (!ctx.factory.current()?.addOnPacks?.visual) throw new ApiError('not-found', 'no such action');
   const item = await ctx.store.getWorkItemByKey(key);
   if (!item) throw new ApiError('not-found', 'no such item', 'unknown-key');

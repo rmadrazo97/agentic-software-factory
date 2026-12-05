@@ -6,16 +6,28 @@ import { FACTORY_FILES, type Repo } from '@asf/api';
 import { type Forge, git } from '@asf/seams';
 import { localSkillPaths } from '@asf/spec';
 
-/** Reads `paths` at `commit` from the forge's mirror; a missing file is null. */
+/**
+ * Reads `paths` at `commit` from the forge's mirror; a missing file is null. AU-20 review L5: with
+ * `maxBytes`, each blob's size is asked first (`git cat-file -s`) and a larger one is null, unread.
+ */
 export async function readPathsAt(
   forge: Pick<Forge, 'mirror'>,
   repo: Repo,
   commit: string,
   paths: readonly string[],
+  opts: { maxBytes?: number } = {},
 ): Promise<Map<string, Buffer | null>> {
   const { gitDir } = await forge.mirror(repo);
   const files = new Map<string, Buffer | null>();
   for (const path of paths) {
+    if (opts.maxBytes !== undefined) {
+      const size = await git(['cat-file', '-s', `${commit}:${path}`], { gitDir, check: false });
+      const n = size.code === 0 ? Number(size.stdout.trim()) : Number.NaN;
+      if (!Number.isSafeInteger(n) || n > opts.maxBytes) {
+        files.set(path, null);
+        continue;
+      }
+    }
     const r = await git(['cat-file', 'blob', `${commit}:${path}`], { gitDir, check: false });
     files.set(path, r.code === 0 ? r.stdoutBuffer : null);
   }

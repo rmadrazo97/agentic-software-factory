@@ -4,6 +4,7 @@
 // names per item (a step adds at most `perStep`).
 import {
   EXPLAIN_LIMITS, // AU-20
+  EXPLAIN_VISUAL_NAME, // AU-20 review L3
   STORED_VISUAL_KINDS, // AU-20
   STORED_VISUAL_STEP_KINDS, // AU-20
   type StoredVisual,
@@ -33,6 +34,10 @@ export function visualStore(db: Db): VisualStore {
       if (stepKind === 'verify' && visual.kind !== 'explain') {
         throw new StoreInputError('run', 'visual: a verify step stores an explainer only');
       }
+      // AU-20 review L3: the name `explain` is the explain record's alone, and the record has no other.
+      if ((visual.name === EXPLAIN_VISUAL_NAME) !== (visual.kind === 'explain')) {
+        throw new StoreInputError('run', 'visual: the name explain is reserved for the explainer');
+      }
       const bytes = Buffer.byteLength(visual.body, 'utf8');
       const cap =
         visual.kind === 'explain'
@@ -54,10 +59,12 @@ export function visualStore(db: Db): VisualStore {
                  text_id = EXCLUDED.text_id, bytes = EXCLUDED.bytes, created_at = now()`,
           [workItemId, visual.name, visual.kind, stepKind, stepId, text[0]?.id, bytes],
         );
-        // The oldest names beyond the per-item cap go (their text expires on its own).
+        // The oldest names beyond the per-item cap go (their text expires on its own). AU-20 review
+        // L3: the explain record is outside the cap; it neither counts nor goes.
         await t.query(
           `DELETE FROM item_visuals WHERE work_item_id = $1 AND name IN (
-             SELECT name FROM item_visuals WHERE work_item_id = $1 ORDER BY created_at DESC, name OFFSET $2)`,
+             SELECT name FROM item_visuals WHERE work_item_id = $1 AND kind <> 'explain'
+              ORDER BY created_at DESC, name OFFSET $2)`,
           [workItemId, VISUAL_LIMITS.perItem],
         );
       });

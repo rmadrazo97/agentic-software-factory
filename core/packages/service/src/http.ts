@@ -65,7 +65,7 @@ import {
 } from './context.js';
 import { HEALTHZ_PATH } from './health.js';
 import type { ActingPerson } from './launch-context.js';
-import { explainPageHeaders, renderExplainPage } from './visuals/explain.js'; // AU-20
+import { explainPageHeaders, mayReadExplainCode, renderExplainPage, withoutCode } from './visuals/explain.js'; // AU-20
 
 /** Largest request body: the biggest input is a request text (≤ 8000 chars) in JSON. */
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -159,7 +159,8 @@ export interface HttpApiOptions {
    * AU-20: `GET /v1/items/<key>/explain.json` (the explainer view) and `GET /v1/items/<key>/explain`
    * (the one trusted viewer page with the view embedded, under a hash-pinned CSP). Same rules as
    * the visuals routes. Absent: not found. The reader throws `ApiError` `not-found` while the
-   * visual pack is not pinned or the item has no explainer.
+   * visual pack is not pinned or the item has no explainer. AU-20 review M1: a person below Build
+   * gets the view without code (`withoutCode`).
    */
   explain?: (key: string, door: HttpDoor) => Promise<ExplainView>;
   /**
@@ -448,7 +449,9 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   }
   // ---- end AU-19 ----
 
-  // ---- AU-20: the item's explainer, read like `status` ----
+  // ---- AU-20: the item's explainer, read like `status`; its code excerpts at Build or above only
+  // (review M1: `EXPLAIN_CODE_LEVEL`; below it the tree and text are served, every excerpt's text
+  // null). AU-19's visuals routes never serve the `explain` record (`itemVisuals`). ----
   if (o.explain) {
     const readExplain = o.explain;
     const explainOf = async (req: FastifyRequest, reply: FastifyReply): Promise<ExplainView | FastifyReply> => {
@@ -460,13 +463,13 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       const userToken = req.headers[USER_TOKEN_HEADER];
       try {
         if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
-        await callerFor(door, 'status', await userOf(userToken, 'status'));
+        const caller = await callerFor(door, 'status', await userOf(userToken, 'status'));
         const view = ExplainViewSchema.safeParse(await readExplain(key as string, door));
         if (!view.success) {
           o.log.error('http.bad_output', { action: 'explain' });
           return send(reply, 'internal', 'internal error', 'bad-output');
         }
-        return view.data;
+        return mayReadExplainCode(caller.person) ? view.data : withoutCode(view.data);
       } catch (e) {
         if (e instanceof ApiError) return send(reply, e.code, e.message, e.rule);
         o.log.error('http.handler_failed', { action: 'explain', door, error: e instanceof Error ? e.name : 'unknown' });

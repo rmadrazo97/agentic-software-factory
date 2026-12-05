@@ -89,3 +89,43 @@ schema or kit change, routes not found, X-1 snapshot unchanged.
   changes no X-1 hash. The snapshot was not updated (that is the coordinator's call).
 - Screenshots (Chromium, deviceScaleFactor 1): `shot-3-fix.png` (main), `shot-4-accept.png`,
   `shot-5-phone.png`, `shot-6-dark.png` in the session scratchpad; no console errors.
+
+## Review fixes (independent review of bf1e646)
+
+- **M1, code at `status` level.** The explain routes are still authorized as `status` (the existing
+  `callerFor(door, 'status', …)`: a non-member is refused as before), and the code excerpts now need
+  `EXPLAIN_CODE_LEVEL = requiredLevel('accept')` (Build), read from the call's `Caller.person` with
+  the people module's `atLeast` (no person: the configured owner, full view). Below Build the view is
+  served without code (`withoutCode`: every `code[].text` null; the tree, its text and the refs' file
+  and line numbers stay), on both `explain.json` and the page. Chosen over refusing: the planned
+  design is meant for product people (often Propose), and the viewer already shows a ref with no
+  lines. AU-19's `itemVisuals` (the `/visuals` list and the raw `/visuals/<name>` route, which reads
+  that list) never returns the record (kind `explain`, or the name `explain`); `itemExplain` reads
+  through the new `storedItemVisuals` (same guards: pin, key, `mayShowBrief`).
+- **M2, mid-block secrets.** `explainCode` now reads each file once into raw and whole-file-masked
+  lines (`fileLines`): a file with a PEM header (`-----BEGIN `) anywhere shows no code at all, and a
+  file whose whole-file mask changes its line count shows none either; the window is cut from the
+  whole-file mask and masked again (`showCode`). Test: a range starting inside the block (the window
+  alone holds no header and the window mask leaves the base64), no excerpt from that file.
+- **L3, the name `explain`.** `RESERVED_VISUAL_NAMES = ['explain']`; `visualProblem` refuses it
+  (rule `reserved-name`, added to `VISUAL_RULES`), so `checkVisuals` drops such a visual.
+  `VISUAL_NAME_RE` is unchanged (it is in the offered `--json-schema` and the stored-row schema). The
+  store refuses the name `explain` with any other kind, and kind `explain` under any other name, and
+  the per-item cap's delete skips kind `explain` (the explainer neither counts nor is evicted). No
+  migration (an app-level check; a DB check would mean a new migration and its ordering lists).
+- **L4, explain can fail a step.** `explainKitFor` no longer throws: a pinned pack that does not
+  load, or lacks the skill, is no offer, logged `explain.unoffered` (rule `visual-pack`). AU-19's
+  `visualKitFor` still refuses its own steps. The harness does enforce `--json-schema` (Claude Code
+  asks again, then ends `error_max_structured_output_retries`, parsed as `bad-output`: a failed step),
+  so `withExplainOutput` now gives the harness `explain` as `EXPLAIN_OUTPUT_PROPERTY` (a description
+  only: any value); the strict check stays the service's (`splitExplain`, then `explainProblem`). The
+  shipped `explain.schema.json` is unchanged. Tests: the offer (three kinds, three broken sources),
+  the loose property, and the executor launching a run's own verify step with the pack pinned and
+  unloadable (before: `StartRefused`).
+- **L5, whole files read.** `readPathsAt` takes `{maxBytes}`: the blob size first (`git cat-file
+  -s`), a larger or unsized blob is null, unread. Without the option (AU-8's reads) it is unchanged.
+  `recordExplain` passes `EXPLAIN_FILE_MAX_BYTES` (1 MiB); `explainCode` also drops a larger buffer.
+- **Default install.** Every change is behind the pin and `visual:explain` (or in AU-19/AU-20 code
+  that a default install does not reach); no schema, kit text or route changes there (X-1).
+- Guide 07 (EXP) updated: code at Build, `explain.unoffered`, loosely typed field, file limits,
+  reserved name.
