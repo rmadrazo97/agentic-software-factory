@@ -5,9 +5,11 @@ import { randomBytes } from 'node:crypto';
 import { chmod, lstat, mkdir, open, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
+  instanceConfigDir,
+  instanceLocalFile,
   LOCAL_DIR_MODE,
   LOCAL_FILE_MODE,
-  LOCAL_FILES,
+  type LOCAL_FILES,
   PrivateFileError,
   type PrivateFileProblem,
   readPrivateFileChecked,
@@ -25,8 +27,10 @@ export class LocalFileError extends Error {
 
 export type LocalFileName = Exclude<keyof typeof LOCAL_FILES, 'dir'>;
 
-export function localPath(homeDir: string, name: LocalFileName | 'dir'): string {
-  return join(homeDir, LOCAL_FILES[name]);
+/** AU-11: `instance` (absent: `default`, today's folder) picks the instance's own folder. */
+export function localPath(homeDir: string, name: LocalFileName | 'dir', instance?: string): string {
+  if (name === 'dir') return join(homeDir, instanceConfigDir(instance));
+  return join(homeDir, instanceLocalFile(name, instance));
 }
 
 const RULE_OF: Readonly<Record<Exclude<PrivateFileProblem, 'missing'>, LocalFileError['rule']>> = {

@@ -3,11 +3,17 @@
 # plan-v0.3 §4: --init-repo <url>, the OAuth step, --no-oauth; plan-v0.4 §4: the telemetry step,
 # --no-telemetry).
 #
-#   scripts/poc-setup.sh [--no-github] [--no-slack] [--no-oauth] [--no-telemetry] [--redo <step>]
-#                        [--claude-version <v>]
+#   scripts/poc-setup.sh [--instance <name>] [--no-github] [--no-slack] [--no-oauth] [--no-telemetry]
+#                        [--redo <step>] [--claude-version <v>]
 #   scripts/poc-setup.sh --init-repo <path | https://github.com/<you>/<repo>> [--no-github] [--yes] [--push]
 #                        [--repo <owner/name>] [--model-id <id>] [--lane-number <n>] [--claude-version <v>]
-#                        [--pack-url <https URL>] [--pack-ref <vX.Y.Z>]
+#                        [--pack-url <https URL>] [--pack-ref <vX.Y.Z | commit>] [--pack-path <folder>]
+#
+# AU-11 (#18) --instance <name> (or ASF_INSTANCE) sets up another factory on this machine, beside
+# the first: its own folders (~/.config/asf/instances/<name>, ~/.local/share/asf/instances/<name>),
+# VM asf-<name>, user services, Postgres and the first free port block (7471-7474, 7481-7484, …:
+# API, MCP, accept page, then the Postgres socket number). Without it: instance `default`, today's
+# install. A port another instance claims is refused with that instance named.
 #
 # Setup prints each step and can be run again: a step that is done says so and is skipped.
 #   1 tools, and `factory` linked into ~/.local/bin     7 "extra usage is off", with the date
@@ -30,9 +36,13 @@
 # On the control repo it asks the session lane number (default 2): how many of your ready session
 # pull requests get a review brief at a time (lanes.attended.maxOpenPRs, v0.2 §3.2). It must be 0 to
 # the policy's ceiling (3); 0 means no session pull request gets a review brief. --lane-number sets
-# it without asking. It pins the core pack (packs.core, default https://github.com/<you>/asf-pack-core
-# at v0.5.0; --pack-url, --pack-ref) and allows that URL in the local policy (packs.allow), then
+# it without asking. It pins the core pack and allows that URL in the local policy (packs.allow), then
 # writes .factory/factory.lock with `factory install --update` (your own git; not with --no-github).
+# AU-11 (#4): by default the core pack is the factory's own packs/core, at the commit this checkout
+# runs (its vX.Y.Z tag when HEAD has one), from this checkout's GitHub origin: no pack repo, branch
+# or tag of yours. --pack-url, --pack-ref and --pack-path (ASF_PACK_URL, ASF_PACK_REF,
+# ASF_PACK_PATH) pin another; without an origin the old default (https://github.com/<you>/asf-pack-core
+# at v0.5.0, its root) applies.
 # A .factory/ that already exists is left as it is: change it by a pull request.
 #
 # --no-github touches no GitHub at all (CI and offline runs): no `gh`, no App page, no rulesets,
@@ -40,8 +50,13 @@
 # environment instead: ASF_OWNER_LOGIN, ASF_OWNER_ID, ASF_GITHUB_APP_ID, ASF_GITHUB_CLIENT_ID,
 # ASF_GITHUB_APP_KEY (a key file path), ASF_IDENTITY_CLIENT_ID (the sign-in App;
 # ASF_IDENTITY_CLIENT_KIND is github-app or oauth-app), ASF_CLAUDE_VERSION, ASF_MODEL_ID,
-# ASF_LANE_NUMBER, ASF_PACK_URL, ASF_PACK_REF. Without a terminal every question is skipped and
-# listed at the end as still to do.
+# ASF_LANE_NUMBER, ASF_PACK_URL, ASF_PACK_REF, ASF_PACK_PATH, ASF_DAILY_RUN_CAP. Without a terminal
+# every question is skipped and listed at the end as still to do.
+#
+# AU-11: the daily run cap has one home, service.yaml's dailyRunCap. Setup writes it only when you
+# chose one (ASF_DAILY_RUN_CAP, or a dailyRunCap line already in service.yaml, which every rerun
+# keeps); without one the service's default applies: 1000 in local mode (a safety net on your own
+# seat), 10 in a cloud install.
 #
 # The OAuth step writes service.yaml `oauth` (issuer, client ID, mode). Defaults: GitHub
 # (https://github.com/login/oauth) with the identity App's client ID, mode `direct` (spike S3-2 has
@@ -86,8 +101,17 @@ readonly CEILING_MAX_OPEN_PRS=3
 # The core pack (plan-v0.3 §3.5, §13 call 5): a private repo of the owner's until asf-packs exists.
 # The same patterns as the spec's packSource and `factory install` (a vX.Y.Z tag).
 readonly PACK_URL_RE='^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~-]+)+$'
-readonly PACK_REF_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+readonly PACK_REF_RE='^(v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)|[0-9a-f]{40})$'
+readonly PACK_TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 readonly DEFAULT_PACK_REF=v0.5.0
+# AU-11 (#4): a folder of the pack's repo (PACK_PATH_RE in @asf/api): no `.`/`..`/hidden segment.
+readonly PACK_PATH_RE='^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$'
+readonly FACTORY_PACK_PATH=packs/core
+# AU-11: the daily run cap's bounds (service config MAX_DAILY_RUN_CAP).
+readonly DAILY_RUN_CAP_RE='^(0|[1-9][0-9]{0,3})$'
+readonly MAX_DAILY_RUN_CAP=1000
+# AU-11 (#2): how many times setup asks again for a value it cannot use.
+readonly ASK_TRIES=3
 readonly OFFICIAL_PACK_PREFIX='https://github.com/asf-packs/'
 # The MCP door's authorization server (plan-v0.3 §3.6): GitHub on ring 0. A test issuer may be a
 # loopback http URL (the seams FakeIdp listens on 127.0.0.1).
@@ -118,6 +142,7 @@ lane_number_arg="${ASF_LANE_NUMBER:-}"
 lane_number_flag=0
 pack_url_arg="${ASF_PACK_URL:-}"
 pack_ref_arg="${ASF_PACK_REF:-}"
+pack_path_arg="${ASF_PACK_PATH:-}"
 pack_flag=0
 pending=()
 step_no=0
@@ -179,6 +204,19 @@ while [ "$#" -gt 0 ]; do
       pack_flag=1
       shift
       ;;
+    --pack-path)
+      [ "$#" -ge 2 ] || usage
+      pack_path_arg=$2
+      pack_flag=1
+      shift
+      ;;
+    --instance)
+      # AU-11 (#18): another factory on this machine (its folders, VM, services and ports).
+      [ "$#" -ge 2 ] || usage
+      ASF_INSTANCE=$2
+      asf_instance_paths
+      shift
+      ;;
     -h | --help) usage ;;
     *) usage ;;
   esac
@@ -192,6 +230,10 @@ if [ -n "$model_id_arg" ] && ! [[ $model_id_arg =~ $MODEL_RE ]]; then
   asf_die "--model-id is not a model ID"
 fi
 
+daily_run_cap_ok() { # n → success when n is a daily run cap the service accepts (AU-11)
+  [[ $1 =~ $DAILY_RUN_CAP_RE ]] && [ "$1" -le "$MAX_DAILY_RUN_CAP" ]
+}
+
 lane_number_ok() { # n → success when n is a lane number within the ceiling
   [[ $1 =~ $LANE_NUMBER_RE ]] && [ "$1" -le "$CEILING_MAX_OPEN_PRS" ]
 }
@@ -203,17 +245,27 @@ if [ -n "$init_path" ] && [ -n "$lane_number_arg" ] && ! lane_number_ok "$lane_n
   asf_die "--lane-number (or ASF_LANE_NUMBER) must be a whole number from 0 to $CEILING_MAX_OPEN_PRS (the policy's ceilings.maxOpenPRs)"
 fi
 if [ "$pack_flag" = 1 ] && [ -z "$init_path" ]; then
-  asf_die "--pack-url and --pack-ref apply only with --init-repo"
+  asf_die "--pack-url, --pack-ref and --pack-path apply only with --init-repo"
+fi
+if [ -n "$pack_path_arg" ] && ! [[ $pack_path_arg =~ $PACK_PATH_RE ]]; then
+  asf_die "--pack-path (or ASF_PACK_PATH) must be a folder of the pack's repo such as $FACTORY_PACK_PATH (no '.' or '..')"
 fi
 if [ -n "$pack_url_arg" ] && ! [[ $pack_url_arg =~ $PACK_URL_RE ]]; then
   asf_die "--pack-url (or ASF_PACK_URL) must be a plain https URL such as https://github.com/<you>/asf-pack-core"
 fi
 if [ -n "$pack_ref_arg" ] && ! [[ $pack_ref_arg =~ $PACK_REF_RE ]]; then
-  asf_die "--pack-ref (or ASF_PACK_REF) must be a release tag such as $DEFAULT_PACK_REF"
+  asf_die "--pack-ref (or ASF_PACK_REF) must be a release tag such as $DEFAULT_PACK_REF or a full commit SHA"
+fi
+if [ -n "${ASF_DAILY_RUN_CAP:-}" ] && ! daily_run_cap_ok "$ASF_DAILY_RUN_CAP"; then
+  asf_die "ASF_DAILY_RUN_CAP must be a whole number from 0 to $MAX_DAILY_RUN_CAP"
 fi
 
 interactive=0
 if [ -t 0 ] && [ -t 1 ] && [ -z "${ASF_NONINTERACTIVE:-}" ]; then interactive=1; fi
+# Answers are read from the terminal on fd 3, opened once. AU-11 (#2): ASF_SETUP_TTY names another
+# file to read them from (the setup tests drive the questions with it) and counts as a terminal.
+if [ -n "${ASF_SETUP_TTY:-}" ] && [ -z "${ASF_NONINTERACTIVE:-}" ]; then interactive=1; fi
+if [ "$interactive" = 1 ]; then exec 3<"${ASF_SETUP_TTY:-/dev/tty}"; fi
 
 # ---- helpers ----
 
@@ -231,15 +283,46 @@ redoing() { case "$redo" in *" $1 "*) return 0 ;; *) return 1 ;; esac }
 
 ask() { # prompt, default → answer on stdout (prompt on stderr)
   local a
-  read -r -p "   $1${2:+ [$2]}: " a </dev/tty || a=''
+  read -r -p "   $1${2:+ [$2]}: " a <&3 || a=''
   printf '%s\n' "${a:-${2:-}}"
+}
+
+# AU-11 (#2): asks until the answer matches `re` (at most ASK_TRIES times); prints it, or fails
+# after the last wrong answer. A default is offered and kept on Enter.
+ask_valid() { # prompt, default, regex, what it must be
+  local a tries=0
+  while :; do
+    a="$(ask "$1" "$2")"
+    if [[ $a =~ $3 ]]; then
+      printf '%s\n' "$a"
+      return 0
+    fi
+    tries=$((tries + 1))
+    [ "$tries" -lt "$ASK_TRIES" ] || return 1
+    asf_warn "${a:-(nothing)} is not $4; try again ($((ASK_TRIES - tries)) left)"
+  done
+}
+
+# A path as typed or dropped onto the terminal: surrounding blanks, one pair of quotes, `\ ` escapes
+# and a leading ~ are undone.
+clean_path() {
+  local p=$1
+  p="${p#"${p%%[![:space:]]*}"}"
+  p="${p%"${p##*[![:space:]]}"}"
+  case "$p" in
+    \'*\') p="${p#\'}" && p="${p%\'}" ;;
+    \"*\") p="${p#\"}" && p="${p%\"}" ;;
+  esac
+  p="${p//\\ / }"
+  p="${p/#\~/$HOME}"
+  printf '%s\n' "$p"
 }
 
 confirm() { # prompt → 0 on y/yes
   local a
   if [ "$assume_yes" = 1 ]; then return 0; fi
   [ "$interactive" = 1 ] || return 1
-  read -r -p "   $1 [y/N]: " a </dev/tty || a=''
+  read -r -p "   $1 [y/N]: " a <&3 || a=''
   case "$a" in y | Y | yes | YES | Yes) return 0 ;; *) return 1 ;; esac
 }
 
@@ -452,8 +535,34 @@ JS
 
 # ---- 1. tools ----
 
+# Links `factory` into ~/.local/bin. AU-11 (#18): a named instance gets `factory-<name>` instead
+# (always that instance, from this checkout); `factory` stays the first install's.
+link_factory_cmd() {
+  local wrapper
+  mkdir -p "$HOME/.local/bin"
+  wrapper="$(printf '#!/bin/sh\n# Written by core/scripts/poc-setup.sh.\nexec node "%s" "$@"\n' "$ASF_CORE_DIR/packages/cli/dist/bin.js")"
+  if [ "$ASF_INSTANCE" = default ] || [ ! -f "$HOME/.local/bin/factory" ]; then
+    if [ ! -f "$HOME/.local/bin/factory" ] || [ "$(cat "$HOME/.local/bin/factory")" != "$wrapper" ]; then
+      printf '%s\n' "$wrapper" >"$HOME/.local/bin/factory"
+      chmod 0755 "$HOME/.local/bin/factory"
+    fi
+    asf_ok "factory → $HOME/.local/bin/factory"
+  fi
+  if [ "$ASF_INSTANCE" != default ]; then
+    # AU-11 (#18): `factory-<name>` always talks to this instance, from this checkout; `factory` stays
+    # the first install's (use `factory --instance <name>` with it).
+    wrapper="$(printf '#!/bin/sh\n# Written by core/scripts/poc-setup.sh --instance %s.\nASF_INSTANCE=%s exec node "%s" "$@"\n' \
+      "$ASF_INSTANCE" "$ASF_INSTANCE" "$ASF_CORE_DIR/packages/cli/dist/bin.js")"
+    if [ ! -f "$HOME/.local/bin/factory-$ASF_INSTANCE" ] || [ "$(cat "$HOME/.local/bin/factory-$ASF_INSTANCE")" != "$wrapper" ]; then
+      printf '%s\n' "$wrapper" >"$HOME/.local/bin/factory-$ASF_INSTANCE"
+      chmod 0755 "$HOME/.local/bin/factory-$ASF_INSTANCE"
+    fi
+    asf_ok "factory-$ASF_INSTANCE → $HOME/.local/bin/factory-$ASF_INSTANCE (or factory --instance $ASF_INSTANCE)"
+  fi
+}
+
 step_tools() {
-  local v missing=0 wrapper
+  local v missing=0
   step "Tools; link factory into ~/.local/bin"
   command -v node >/dev/null 2>&1 || asf_die "Node.js >= $MIN_NODE is required"
   v="$(node -p 'process.versions.node')"
@@ -495,13 +604,7 @@ step_tools() {
   asf_private_dir "$ASF_LOG_DIR"
   asf_private_dir "$ASF_RUN_DIR"
 
-  mkdir -p "$HOME/.local/bin"
-  wrapper="$(printf '#!/bin/sh\n# Written by core/scripts/poc-setup.sh.\nexec node "%s" "$@"\n' "$ASF_CORE_DIR/packages/cli/dist/bin.js")"
-  if [ ! -f "$HOME/.local/bin/factory" ] || [ "$(cat "$HOME/.local/bin/factory")" != "$wrapper" ]; then
-    printf '%s\n' "$wrapper" >"$HOME/.local/bin/factory"
-    chmod 0755 "$HOME/.local/bin/factory"
-  fi
-  asf_ok "factory → $HOME/.local/bin/factory"
+  link_factory_cmd
   case ":$PATH:" in
     *":$HOME/.local/bin:"*) ;;
     *) todo "add ~/.local/bin to your PATH (e.g. in ~/.zshrc or ~/.bashrc)" ;;
@@ -528,9 +631,41 @@ step_tools() {
   fi
   chmod 0600 "$ASF_VM_KEY"
 
-  [ -z "${ASF_API_PORT:-}" ] || asf_state_set api-port "$ASF_API_PORT"
-  [ -z "${ASF_MCP_PORT:-}" ] || asf_state_set mcp-port "$ASF_MCP_PORT"
-  [ -z "${ASF_DAILY_RUN_CAP:-}" ] || asf_state_set daily-run-cap "$ASF_DAILY_RUN_CAP"
+  step_ports
+}
+
+# AU-11 (#18): the ports. `default` keeps 7461/7462 (or ASF_API_PORT/ASF_MCP_PORT, as before);
+# another instance gets the first port block no instance claims and nothing holds now, kept in its
+# setup state (`port-base`) so every rerun keeps it. A port another instance claims is refused.
+# (The daily run cap is no longer kept here: it lives in service.yaml alone, see render_service_yaml.)
+step_ports() {
+  local base other p what
+  for what in api mcp; do
+    if [ "$what" = api ]; then p="${ASF_API_PORT:-}"; else p="${ASF_MCP_PORT:-}"; fi
+    [ -n "$p" ] || continue
+    if ! [[ $p =~ ^[1-9][0-9]{0,4}$ ]] || [ "$p" -gt 65535 ]; then
+      asf_die "ASF_$(printf '%s' "$what" | tr '[:lower:]' '[:upper:]')_PORT must be a port number"
+    fi
+    if other="$(asf_port_claimed_by_other "$p")"; then
+      asf_die "port $p ($what) is instance '${other% *}''s ($(asf_instance_config_dir "${other% *}")): pick another, or leave it unset for a free block"
+    fi
+    asf_state_set "$what-port" "$p"
+  done
+  if [ "$ASF_INSTANCE" != default ]; then
+    base="$(asf_state_get port-base)"
+    if [ -z "$base" ]; then
+      base="$(asf_pick_port_block)" || asf_die "no free port block from $ASF_PORT_BLOCK_BASE (every block is claimed or in use)"
+      asf_state_set port-base "$base"
+      asf_instance_ports
+    fi
+  fi
+  for what in api mcp; do
+    if [ "$what" = api ]; then p="$(asf_api_port)"; else p="$(asf_mcp_port)"; fi
+    if other="$(asf_port_claimed_by_other "$p")"; then
+      asf_die "port $p ($what) is also instance '${other% *}''s ($(asf_instance_config_dir "${other% *}")/service.yaml): run setup --instance $ASF_INSTANCE with ASF_API_PORT and ASF_MCP_PORT unset, or move one of them"
+    fi
+  done
+  asf_ok "instance $ASF_INSTANCE: API $(asf_api_port), MCP $(asf_mcp_port), Postgres socket $ASF_PG_PORT"
 }
 
 # ---- 2. the VM ----
@@ -636,15 +771,26 @@ step_postgres() {
 
 # ---- 4. GitHub App ----
 
-store_app_key() { # source path
-  local src=$1
-  src="${src/#\~/$HOME}"
-  [ -f "$src" ] || asf_die "no file at $src"
-  # Checked without printing: a PEM private key.
-  grep -Eq '^-----BEGIN (RSA )?PRIVATE KEY-----$' "$src" || asf_die "$src is not a PEM private key"
+# AU-11 (#2): checks and copies the key; on a bad path it warns and fails (the caller asks again or
+# stops) instead of ending setup. The key is checked without printing it.
+try_app_key() { # source path → 0 when copied
+  local src
+  src="$(clean_path "$1")"
+  if [ -z "$src" ] || [ ! -f "$src" ]; then
+    asf_warn "no file at ${src:-(nothing)}"
+    return 1
+  fi
+  if ! grep -Eq '^-----BEGIN (RSA )?PRIVATE KEY-----$' "$src"; then
+    asf_warn "$src is not a PEM private key"
+    return 1
+  fi
   asf_write_private "$ASF_APP_KEY" <"$src"
   asf_state_set app-key-path "$ASF_APP_KEY"
   asf_ok "App key copied to $ASF_APP_KEY (0600)"
+}
+
+store_app_key() { # source path (from the environment: a bad one ends setup, as before)
+  try_app_key "$1" || asf_die "ASF_GITHUB_APP_KEY: no PEM private key at $(clean_path "$1")"
 }
 
 step_github() {
@@ -688,10 +834,14 @@ step_github() {
     todo "record the owner: run setup without --no-github (or with ASF_OWNER_LOGIN and ASF_OWNER_ID)"
   fi
 
+  if redoing github; then
+    # --redo github starts over: the saved values are offered as defaults, the page opens again.
+    rm -f "$ASF_STATE_DIR/app-page-opened" "$ASF_STATE_DIR/identity-page-opened"
+  fi
   app="$(asf_state_get app-id)"
   client="$(asf_state_get client-id)"
   key="$(asf_state_get app-key-path)"
-  if [ -n "$app" ] && [ -n "$client" ] && [ -f "$key" ] && ! redoing github; then
+  if [ -n "$app" ] && [ -n "$client" ] && [ -n "$key" ] && [ -f "$key" ] && ! redoing github; then
     asf_ok "App $app (client ID $client), key $key"
     step_identity_app
     return 0
@@ -710,7 +860,17 @@ step_github() {
   fi
   local url
   url="$(head -n 1 "$ASF_CORE_DIR/github/app-url.txt")"
-  cat <<EOF
+  # AU-11 (#2): once an App ID is saved (or the page was opened), the App exists: never invite a
+  # second one. Only what is still missing is asked.
+  if { [ -n "$app" ] || [ -n "$(asf_state_get app-page-opened)" ]; } && ! redoing github; then
+    if [ -n "$app" ]; then
+      asf_say "   Using App $app; setup --redo github starts over. Still needed: $(app_missing "$client" "$key")."
+    else
+      asf_say "   The new-App page was opened on $(asf_state_get app-page-opened); if you created the App, its"
+      asf_say "   settings page shows the App ID and Client ID (setup --redo github opens the page again)."
+    fi
+  else
+    cat <<EOF
    Create the factory's GitHub App. The page opens with these permissions filled in:
      Contents, Pull requests, Commit statuses: read and write. Checks, Metadata: read.
      Administration, Workflows, Secrets, Actions: none. Webhook: inactive.
@@ -723,18 +883,42 @@ step_github() {
      5. "Install App" → only select repositories → the repos the factory will work on.
    URL: $url
 EOF
-  open_url "$url"
-  app="$(ask "App ID" "$app")"
-  [[ $app =~ ^[1-9][0-9]{0,11}$ ]] || asf_die "an App ID is a number"
-  client="$(ask "Client ID" "$client")"
-  [[ $client =~ ^[A-Za-z0-9._-]{1,64}$ ]] || asf_die "that is not a client ID"
-  key="$(ask "Path of the downloaded .pem key" "")"
-  store_app_key "$key"
-  asf_state_set app-id "$app"
-  asf_state_set client-id "$client"
+    open_url "$url"
+    asf_state_set app-page-opened "$(date -u +%Y-%m-%d)"
+  fi
+  # AU-11 (#2): each value is kept as soon as it is valid, so a rerun asks only for what is missing.
+  if [ -z "$app" ] || redoing github; then
+    app="$(ask_valid "App ID" "$app" '^[1-9][0-9]{0,11}$' 'an App ID (a number)')" || asf_die "an App ID is a number"
+    asf_state_set app-id "$app"
+  fi
+  if [ -z "$client" ] || redoing github; then
+    client="$(ask_valid "Client ID" "$client" '^[A-Za-z0-9._-]{1,64}$' 'a client ID')" || asf_die "that is not a client ID"
+    asf_state_set client-id "$client"
+  fi
+  if [ -z "$key" ] || [ ! -f "$key" ] || redoing github; then
+    local tries=0 typed
+    while :; do
+      typed="$(ask "Path of the downloaded .pem key (drag the file here)" "")"
+      if try_app_key "$typed"; then break; fi
+      tries=$((tries + 1))
+      if [ "$tries" -ge "$ASK_TRIES" ]; then
+        todo "copy in the App's private key: run setup again (App $app and client ID $client are kept)"
+        step_identity_app
+        return 0
+      fi
+      asf_say "   Try again ($((ASK_TRIES - tries)) left): the .pem file GitHub downloaded (\"Generate a private key\")."
+    done
+    todo "delete the downloaded key file ($(clean_path "$typed")); the factory uses its own copy"
+  fi
   asf_ok "App $app (client ID $client)"
-  todo "delete the downloaded key file ($key); the factory uses its own copy"
   step_identity_app
+}
+
+app_missing() { # client, key → what of the factory App setup still lacks
+  local m=()
+  [ -n "$1" ] || m+=("the Client ID")
+  if [ -z "$2" ] || [ ! -f "$2" ]; then m+=("the .pem key"); fi
+  printf '%s' "${m[*]:-nothing}" | sed 's/ the / and the /g'
 }
 
 # The identity-only App (review M1): `factory accept` signs in with it to prove who you are. It
@@ -755,7 +939,12 @@ step_identity_app() {
     return 0
   fi
   url="$(head -n 1 "$ASF_CORE_DIR/github/identity-app-url.txt")$(callback_url_params)"
-  cat <<EOF
+  if [ -n "$(asf_state_get identity-page-opened)" ] && ! redoing github; then
+    # AU-11 (#2): the page was opened before: never invite a second sign-in App.
+    asf_say "   The sign-in App page was opened on $(asf_state_get identity-page-opened); enter that App's Client ID"
+    asf_say "   (its settings page shows it; setup --redo github opens the page again)."
+  else
+    cat <<EOF
    Create a second GitHub App, for sign-in only. The page opens with NO permissions; keep it so.
      1. Type a name (e.g. "asf-signin-$(asf_state_get owner-login)").
      2. Tick "Enable Device Flow" and keep "Expire user authorization tokens" ticked.
@@ -765,10 +954,23 @@ step_identity_app() {
      5. Create it and note its Client ID. Do not install it anywhere; it needs no private key.
    URL: $url
 EOF
-  open_url "$url"
-  ident="$(ask "Identity App Client ID" "")"
-  [[ $ident =~ ^[A-Za-z0-9._-]{1,64}$ ]] || asf_die "that is not a client ID"
-  [ "$ident" != "$factory_client" ] || asf_die "that is the factory App's client ID; the identity App is a second App"
+    open_url "$url"
+    asf_state_set identity-page-opened "$(date -u +%Y-%m-%d)"
+  fi
+  local tries=0
+  while :; do
+    ident="$(ask_valid "Identity App Client ID" "" '^[A-Za-z0-9._-]{1,64}$' 'a client ID')" || {
+      todo "enter the sign-in App's Client ID: run setup again"
+      return 0
+    }
+    [ "$ident" = "$factory_client" ] || break
+    tries=$((tries + 1))
+    asf_warn "that is the factory App's client ID; the identity App is a second App"
+    if [ "$tries" -ge "$ASK_TRIES" ]; then
+      todo "enter the sign-in App's Client ID (not the factory App's): run setup again"
+      return 0
+    fi
+  done
   asf_state_set identity-client-id "$ident"
   asf_state_set identity-client-kind github-app
   # The page above carried the callback URLs, so the OAuth step need not ask for them.
@@ -970,10 +1172,10 @@ $(cat "$ASF_CORE_DIR/slack/manifest.yaml")
    3. Basic Information → App-Level Tokens → generate one with the scope connections:write (xapp-…).
    4. Your member ID: your Slack profile → ⋮ → "Copy member ID" (U…).
 EOF
-  read -r -s -p "   Bot token (xoxb-…, not shown): " bot </dev/tty
+  read -r -s -p "   Bot token (xoxb-…, not shown): " bot <&3
   echo
   [[ $bot =~ ^xoxb-[A-Za-z0-9-]{10,250}$ ]] || asf_die "that is not a bot token"
-  read -r -s -p "   App-level token (xapp-…, not shown): " app </dev/tty
+  read -r -s -p "   App-level token (xapp-…, not shown): " app <&3
   echo
   [[ $app =~ ^xapp-[A-Za-z0-9-]{10,250}$ ]] || asf_die "that is not an app-level token"
   user="$(ask "Your member ID" "")"
@@ -1083,12 +1285,12 @@ step_telemetry() {
     asf_say "   In Langfuse (Cloud Hobby, EU region): your organisation → a project for the factory →"
     asf_say "   Settings → API Keys → \"Create new API keys\". Keep the page open for the two keys."
     asf_say "   Langfuse keeps traces until you delete them: Hobby has no retention setting (README §6.1)."
-    read -r -s -p "   Langfuse host [$host] (not shown): " a </dev/tty || a=''
+    read -r -s -p "   Langfuse host [$host] (not shown): " a <&3 || a=''
     echo
     host="${a:-$host}"
-    read -r -s -p "   Public key (pk-lf-…, not shown): " pk </dev/tty || pk=''
+    read -r -s -p "   Public key (pk-lf-…, not shown): " pk <&3 || pk=''
     echo
-    read -r -s -p "   Secret key (sk-lf-…, not shown): " sk </dev/tty || sk=''
+    read -r -s -p "   Secret key (sk-lf-…, not shown): " sk <&3 || sk=''
     echo
   else
     asf_skip "needs a terminal or ASF_LANGFUSE_KEY_FILE (optional): export stays $state"
@@ -1135,10 +1337,38 @@ oauth:
 EOF
 }
 
+# AU-11: the daily run cap's one home is service.yaml. Prints the cap to write, or nothing (the
+# service's default for its mode: 1000 local, 10 cloud). In order: ASF_DAILY_RUN_CAP; the line in
+# service.yaml (yours: every rerun keeps it); the number an older setup kept in its state file
+# (moved into service.yaml, then the file is deleted). An unmarked `dailyRunCap: 10` with no state
+# file is the old setup's own default, not a choice: it is dropped, so local mode gets its default.
+daily_run_cap_value() {
+  local v='' line legacy
+  legacy="$(asf_state_get daily-run-cap)"
+  if [ -n "${ASF_DAILY_RUN_CAP:-}" ]; then
+    v=$ASF_DAILY_RUN_CAP
+  elif [ -f "$ASF_SERVICE_YAML" ] && line="$(grep -E '^dailyRunCap:' "$ASF_SERVICE_YAML" | head -n 1)" && [ -n "$line" ]; then
+    v="$(printf '%s\n' "$line" | sed -E 's/^dailyRunCap:[[:space:]]*([0-9]+).*$/\1/')"
+    case "$line" in
+      *"# yours"*) ;;
+      *) if [ -n "$legacy" ]; then v=$legacy; elif [ "$v" = 10 ]; then v=''; fi ;;
+    esac
+  elif [ -n "$legacy" ]; then
+    v=$legacy
+  fi
+  if [ -n "$v" ] && ! daily_run_cap_ok "$v"; then
+    asf_die "the daily run cap ($v, in $ASF_SERVICE_YAML or setup's state) must be a whole number from 0 to $MAX_DAILY_RUN_CAP"
+  fi
+  printf '%s' "$v"
+}
+
 render_service_yaml() { # prints service.yaml; call service_yaml_missing first
-  local extra cap
+  local extra cap cap_line=''
   extra="$(asf_state_get extra-usage-off)"
-  cap="$(asf_state_get daily-run-cap)"
+  cap="$(daily_run_cap_value)"
+  if [ -n "$cap" ]; then
+    cap_line="dailyRunCap: $cap # yours: setup keeps this line; delete it for the default (1000 local, 10 cloud)"$'\n'
+  fi
   cat <<EOF
 # Written by core/scripts/poc-setup.sh; run setup again to change it. It names files that hold
 # secrets and never holds a secret itself (plan §3). Read only by the service.
@@ -1162,12 +1392,19 @@ vm:
 ports:
   api: $(asf_api_port)
   mcp: $(asf_mcp_port)
-dailyRunCap: ${cap:-10}
-harnessBinaryPath: "/opt/asf/harness/$(asf_state_get claude-version)/bin/claude"
+${cap_line}harnessBinaryPath: "/opt/asf/harness/$(asf_state_get claude-version)/bin/claude"
 extraUsageOffConfirmedAt: $(if [ -n "$extra" ]; then printf '"%s"' "$extra"; else printf 'null'; fi)
 apiTokenPath: "$ASF_API_TOKEN"
 slackApiTokenPath: "$ASF_SLACK_API_TOKEN"
 EOF
+  if [ "$ASF_INSTANCE" != default ]; then
+    # AU-11 (#18): every file and folder of a named instance is its own (default: the built-in paths).
+    cat <<EOF
+slackTeamApiTokenPath: "$ASF_SLACK_TEAM_API_TOKEN"
+mirrorRoot: "$ASF_MIRROR_DIR"
+packCacheDir: "$ASF_DATA_DIR/packs"
+EOF
+  fi
   oauth_yaml
 }
 
@@ -1192,6 +1429,16 @@ step_service_config() {
   else
     printf '%s\n' "$text" | asf_write_private "$ASF_SERVICE_YAML"
     asf_ok "written (0600)"
+  fi
+  # AU-11: the cap now lives in service.yaml alone; an older setup's copy goes.
+  if [ -f "$ASF_STATE_DIR/daily-run-cap" ]; then
+    rm -f "$ASF_STATE_DIR/daily-run-cap"
+    asf_ok "the daily run cap now lives in service.yaml only (dailyRunCap); the old copy in setup's state is gone"
+  fi
+  if grep -Eq '^dailyRunCap:' "$ASF_SERVICE_YAML"; then
+    asf_ok "daily run cap: $(daily_run_cap_value) (yours, in service.yaml)"
+  else
+    asf_ok "daily run cap: the service's default (1000 in local mode, 10 in a cloud install); set dailyRunCap in service.yaml to change it"
   fi
   if out="$(asf_js service-config "$ASF_SERVICE_YAML")"; then
     asf_ok "the service accepts it"
@@ -1223,17 +1470,21 @@ step_user_service() {
 step_status() {
   local code=0
   step "factory status"
-  node "$ASF_CORE_DIR/packages/cli/dist/bin.js" status || code=$?
+  node "$ASF_CORE_DIR/packages/cli/dist/bin.js" --instance "$ASF_INSTANCE" status || code=$?
   if [ "$code" != 0 ]; then
-    asf_say "   (the service is not running; start it with: factory up)"
+    asf_say "   (the service is not running; start it with: $(factory_cmd) up)"
   fi
+}
+
+factory_cmd() { # how this instance's owner types `factory` (AU-11)
+  if [ "$ASF_INSTANCE" = default ]; then printf 'factory\n'; else printf 'factory --instance %s\n' "$ASF_INSTANCE"; fi
 }
 
 summary() {
   local p
   printf '\n'
   if [ "${#pending[@]}" -eq 0 ]; then
-    asf_say "Setup complete. Every day: factory up; factory status."
+    asf_say "Setup complete. Every day: $(factory_cmd) up; $(factory_cmd) status."
   else
     asf_say "Still to do:"
     for p in "${pending[@]}"; do printf '  - %s\n' "$p"; done
@@ -1276,7 +1527,10 @@ stage_file() { # path, source file
   changed+=("$1")
 }
 
-factory_yaml() { # app name, owner login, harness version, session lane number, pack URL, pack tag
+factory_yaml() { # app name, owner login, harness version, session lane number, pack URL, pack ref[, pack folder]
+  local pack_path_yaml=''
+  # AU-11 (#4): a pack pinned from a folder of its repo (the factory's own packs/core).
+  if [ -n "${7:-}" ]; then pack_path_yaml=", path: $7"; fi
   cat <<EOF
 # The factory's configuration (plan §9). Written by core/scripts/poc-setup.sh --init-repo.
 # Changes merge only by a human-reviewed pull request; the service reads them at the protected head.
@@ -1284,7 +1538,7 @@ apiVersion: asf.dev/v1alpha1
 kind: Factory
 metadata: { name: $(app_name_for "$2") }
 spec:
-  packs: { core: { git: "$5", ref: $6 } }
+  packs: { core: { git: "$5", ref: $6$pack_path_yaml } }
   policies: [local]
   runners:
     default:
@@ -1319,11 +1573,48 @@ EOF
   esac
 }
 
-pick_pack() { # → "url tag" of the core pack on stdout (questions on stderr)
-  local url ref login
+# AU-11 (#4): the factory checkout setup runs from, as the core pack's source: its GitHub origin
+# (https form), its packs/core folder, and the commit it runs: HEAD's vX.Y.Z tag when it has one,
+# else HEAD when origin has it, else the newest commit of HEAD that origin has (the lock is made
+# from what GitHub serves). Prints "url ref"; nothing when the checkout has no GitHub origin or no
+# packs/core.
+factory_checkout_pack() {
+  local top slug ref tag base
+  top="$(git -C "$ASF_CORE_DIR/.." -c core.fsmonitor=false rev-parse --show-toplevel 2>/dev/null)" || return 0
+  [ -f "$top/$FACTORY_PACK_PATH/pack.yaml" ] || return 0
+  slug="$(repo_slug_from_origin "$top")"
+  [[ $slug =~ $REPO_RE ]] || return 0
+  tag="$(git -C "$top" -c core.fsmonitor=false tag --points-at HEAD 2>/dev/null | grep -E "$PACK_TAG_RE" | head -n 1 || true)"
+  if [ -n "$tag" ]; then
+    printf 'https://github.com/%s %s\n' "$slug" "$tag"
+    return 0
+  fi
+  ref="$(git -C "$top" -c core.fsmonitor=false rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null)" || return 0
+  if [ -z "$(git -C "$top" -c core.fsmonitor=false branch -r --contains "$ref" 2>/dev/null | head -n 1)" ]; then
+    for base in refs/remotes/origin/HEAD '@{upstream}' refs/remotes/origin/main; do
+      if base="$(git -C "$top" -c core.fsmonitor=false merge-base "$ref" "$base" 2>/dev/null)" && [ -n "$base" ]; then
+        asf_warn "this checkout's HEAD is not on GitHub yet: the core pack is pinned at ${base:0:12}, the newest commit origin has" >&2
+        ref=$base
+        break
+      fi
+    done
+  fi
+  printf 'https://github.com/%s %s\n' "$slug" "$ref"
+}
+
+pick_pack() { # → "url ref folder" of the core pack on stdout, folder `-` for the repo root (questions on stderr)
+  local url ref login path from_factory
   login="$(asf_state_get owner-login)"
   url="${pack_url_arg:-$(asf_state_get pack-url)}"
   ref="${pack_ref_arg:-$(asf_state_get pack-ref)}"
+  path="${pack_path_arg:-$(asf_state_get pack-path)}"
+  if [ -z "$url" ] && [ -z "$ref" ] && [ -z "$path" ] && from_factory="$(factory_checkout_pack)" && [ -n "$from_factory" ]; then
+    # AU-11 (#4): the default: the factory's own packs/core at the commit this checkout runs.
+    url="${from_factory% *}"
+    ref="${from_factory#* }"
+    path=$FACTORY_PACK_PATH
+    asf_say "   The core pack: $FACTORY_PACK_PATH of $url at $ref, the factory you run (no pack repo of yours)." >&2
+  fi
   if [ -z "$url" ]; then
     url="https://github.com/${login:-${slug%%/*}}/asf-pack-core"
     if [ "$interactive" = 1 ]; then
@@ -1336,8 +1627,9 @@ pick_pack() { # → "url tag" of the core pack on stdout (questions on stderr)
     if [ "$interactive" = 1 ]; then ref="$(ask "Core pack tag" "$ref")"; fi
   fi
   [[ $url =~ $PACK_URL_RE ]] || asf_die "the core pack repository must be a plain https URL"
-  [[ $ref =~ $PACK_REF_RE ]] || asf_die "the core pack tag must look like $DEFAULT_PACK_REF"
-  printf '%s %s\n' "$url" "$ref"
+  [[ $ref =~ $PACK_REF_RE ]] || asf_die "the core pack ref must be a tag such as $DEFAULT_PACK_REF or a full commit SHA"
+  if [ -n "$path" ] && ! [[ $path =~ $PACK_PATH_RE ]]; then asf_die "the core pack folder must look like $FACTORY_PACK_PATH"; fi
+  printf '%s %s %s\n' "$url" "$ref" "${path:--}"
 }
 
 models_yaml() { # model id
@@ -1445,6 +1737,26 @@ show_and_apply_rulesets() {
   done
 }
 
+# AU-11: rulesets on a private repository of a personal account need a paid plan (GitHub Pro).
+# Checked before anything is shown or applied, so the owner learns it here, plainly, and not from a
+# refusal later. An unknown plan (the field is missing) goes on as before.
+rulesets_plan_ok() {
+  local plan
+  [ "$repo_private" = true ] || return 0
+  # Only a repository of your personal account depends on your plan; an organisation's has its own.
+  [ "$(lower "${slug%%/*}")" = "$(lower "$(asf_state_get owner-login)")" ] || return 0
+  plan="$(gh api user --jq '.plan.name // ""' 2>/dev/null || true)"
+  case "$(lower "$plan")" in
+    free)
+      asf_warn "$slug is private and your GitHub plan is Free: rulesets on a private repository need GitHub Pro (or make the repository public)"
+      asf_skip "rulesets not applied; everything else goes on"
+      todo "upgrade to GitHub Pro or make $slug public, then run --init-repo $init_path again to apply the rulesets"
+      return 1
+      ;;
+  esac
+  return 0
+}
+
 rules_error() {
   asf_warn "GitHub refused ruleset $1: $2"
   if [ "$repo_private" = true ]; then
@@ -1497,7 +1809,7 @@ init_repo() {
     default_branch="$(printf '%s' "$out" | awk '{ print $2 }')"
     [ "$(printf '%s' "$out" | awk '{ print $3 }')" = true ] || asf_die "you are not an admin of $slug"
     step "Rulesets (plan §11)"
-    show_and_apply_rulesets
+    if rulesets_plan_ok; then show_and_apply_rulesets; fi
     if [ "$url_mode" = 1 ]; then
       repo_dir="$work_dir/clone.git"
       rm -rf "$repo_dir"
@@ -1537,7 +1849,7 @@ init_repo() {
 
   # .factory/: only on the control repo, and only where its default branch has none; an existing
   # one is yours. Another repo is listed in the control repo by onboarding (plan-v0.3 §3.4).
-  local control lane pack pack_url pack_ref
+  local control lane pack pack_url pack_ref pack_path
   control="$(asf_state_get control-repo)"
   is_control=1
   if [ -n "$control" ] && [ "$(lower "$control")" != "$(lower "$slug")" ]; then
@@ -1554,13 +1866,16 @@ init_repo() {
     lane="$(pick_lane_number)"
     lane_number_ok "$lane" || asf_die "the session lane number is not a whole number from 0 to $CEILING_MAX_OPEN_PRS"
     pack="$(pick_pack)"
-    pack_url="${pack% *}"
+    pack_url="${pack%% *}"
     pack_ref="${pack#* }"
+    pack_ref="${pack_ref%% *}"
+    pack_path="${pack##* }"
+    [ "$pack_path" != - ] || pack_path=
     mkdir -p "$tmp/check/.factory/policies"
-    factory_yaml "$app" "$login" "$ver" "$lane" "$pack_url" "$pack_ref" >"$tmp/check/.factory/factory.yaml"
+    factory_yaml "$app" "$login" "$ver" "$lane" "$pack_url" "$pack_ref" "$pack_path" >"$tmp/check/.factory/factory.yaml"
     policy_yaml "$app" "$pack_url" >"$tmp/check/.factory/policies/local.yaml"
     models_yaml "$model" >"$tmp/check/.factory/models.yaml"
-    write_lock "$tmp/check" "$pack_url" "$pack_ref"
+    write_lock "$tmp/check" "$pack_url" "$pack_ref" "$pack_path"
     # The same validation the service runs (factory validate), before anything is written.
     if ! out="$(cd "$tmp/check" && node "$ASF_CORE_DIR/packages/cli/dist/bin.js" validate . 2>&1)"; then
       printf '%s\n' "$out" >&2
@@ -1576,6 +1891,10 @@ init_repo() {
     asf_state_set model-id "$model"
     asf_state_set pack-url "$pack_url"
     asf_state_set pack-ref "$pack_ref"
+    if [ -n "$pack_path" ]; then asf_state_set pack-path "$pack_path"; else rm -f "$ASF_STATE_DIR/pack-path"; fi
+    if [ -n "$pack_path" ] && [ "$(lower "${pack_url#https://github.com/}")" != "$(lower "$slug")" ]; then
+      todo "install the factory App on ${pack_url#https://github.com/} too (only that repository is read): the service fetches the core pack from it"
+    fi
     asf_ok ".factory/ (app '$app', claude $ver, tier/coding-mid → $model, session lane number $lane, core pack $pack_ref) validates"
     if [ "$lane" = 0 ]; then
       asf_warn "session lane number 0: no session pull request gets a review brief until you raise it"
@@ -1720,20 +2039,25 @@ init_repo() {
 # git (the pack is fetched into a temporary bare repo and hashed; nothing from it runs). Without
 # GitHub, or when the pack is not published yet, no lock is written: the .factory/ still validates,
 # and every run fails start check lock until a lock pull request is merged.
-write_lock() { # check dir, pack URL, pack tag
-  local out
+write_lock() { # check dir, pack URL, pack ref[, pack folder]
+  local out where="$2 $3"
+  if [ -n "${4:-}" ]; then where="$4 of $2 at $3"; fi
   if [ "$no_github" = 1 ]; then
     asf_skip "factory.lock (--no-github fetches no pack)"
-    todo "pin the core pack: publish it at $2 $3, run factory install --update in the control repo and merge the lock (README §5.6)"
+    todo "pin the core pack ($where): run factory install --update in the control repo and merge the lock (README §5.6)"
     return 0
   fi
   if out="$(cd "$1" && node "$ASF_CORE_DIR/packages/cli/dist/bin.js" install --update . 2>&1)"; then
-    asf_ok "factory.lock: core $3 locked (commit and content hash)"
+    asf_ok "factory.lock: core $3 locked (commit and content hash${4:+ of $4 only})"
   else
     rm -f "$1/.factory/factory.lock"
     printf '%s\n' "$out" | sed 's/^/   /' >&2
-    asf_warn "the core pack at $2 $3 could not be locked: asf-init goes without factory.lock"
-    todo "publish the core pack at $2 $3 (README §5.6), then factory install --update in the control repo and merge the lock"
+    asf_warn "the core pack ($where) could not be locked: asf-init goes without factory.lock"
+    if [ -n "${4:-}" ]; then
+      todo "push $3 to $2 (the lock is made from what GitHub has), then factory install --update in the control repo and merge the lock"
+    else
+      todo "publish the core pack at $2 $3 (README §5.6), then factory install --update in the control repo and merge the lock"
+    fi
   fi
 }
 
@@ -1770,4 +2094,7 @@ main() {
   summary
 }
 
-main
+# AU-11: sourcing (the setup tests) defines the steps and runs none of them.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main
+fi

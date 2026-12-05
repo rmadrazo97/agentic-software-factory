@@ -5,6 +5,7 @@ import {
   type ActionOutput,
   type ConfigView,
   type Containment,
+  DEFAULT_INSTANCE,
   type DeliveredIsolation,
   type EGRESS_ORDER,
   type LocalModeView,
@@ -60,10 +61,23 @@ export const SANDBOX_REASON_NOTES: Partial<Record<RunReason, string>> = {
  */
 export const LOCAL_MODE_SANDBOX_LINE = "sandbox        Lima VM 'asf' (poc-vm), open egress — local mode";
 
+/**
+ * AU-9 with AU-11 (#18): the line for an instance; `default`'s VM is `asf`, any other's is
+ * `asf-<name>` (as `poc.sh` names it).
+ */
+export function localModeSandboxLine(instance?: string): string {
+  if (instance === undefined || instance === DEFAULT_INSTANCE) return LOCAL_MODE_SANDBOX_LINE;
+  return LOCAL_MODE_SANDBOX_LINE.replace("'asf'", `'asf-${line(instance)}'`);
+}
+
 /** The `config` view's sandbox lines; [] from a service before v0.6 (absent). */
-export function renderSandboxConfig(s: ConfigView['sandbox'], localMode?: LocalModeView | null): string[] {
+export function renderSandboxConfig(
+  s: ConfigView['sandbox'],
+  localMode?: LocalModeView | null,
+  instance?: string,
+): string[] {
   // AU-9 (issue #7): in local mode the cloud block's absence is not "no run starts".
-  if (localMode && !s) return [LOCAL_MODE_SANDBOX_LINE];
+  if (localMode && !s) return [localModeSandboxLine(instance)];
   if (s === undefined) return [];
   if (s === null) return ['sandbox        none configured: no run starts (isolation-unavailable)'];
   const out = [

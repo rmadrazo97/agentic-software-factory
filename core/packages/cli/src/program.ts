@@ -37,6 +37,7 @@ import { credentialCheckCommand } from './commands/credential.js';
 import { digestCommand, parseWeek } from './commands/digest.js';
 import { explainCommand, parseRef, parseTarget } from './commands/explain.js';
 import { installCommand } from './commands/install.js';
+import { instancesCommand, pickInstance } from './commands/instances.js';
 import { briefCommand, onboardCommand } from './commands/items.js';
 import { loginCommand, logoutCommand, startCommand, upCommand } from './commands/local.js';
 import { shadowBundleCommand, shadowCheckCommand, shadowCleanCommand, shadowPrepCommand } from './commands/shadow.js';
@@ -222,7 +223,9 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .configureOutput({
       writeOut: (s) => deps.io.out(s.replace(/\n$/, '')),
       writeErr: (s) => deps.io.err(s.replace(/\n$/, '')),
-    });
+    })
+    // AU-11: read by `main` before parsing (it picks the files every command reads); listed for help.
+    .option('--instance <name>', 'the factory instance (default: $ASF_INSTANCE, else "default")');
 
   program
     .command('request')
@@ -289,6 +292,13 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
         statusCommand(deps, (await api()).client, key, o),
       ),
     );
+
+  // AU-11 (#18): every factory instance on this machine. Local: no service call.
+  program
+    .command('instances')
+    .description('List the factory instances on this machine: ports, and whether each runs')
+    .option('--json', 'print the answer as JSON')
+    .action(run(async (o: { json?: boolean }) => instancesCommand(deps, o)));
 
   // v1.x ASK (wave 1): hidden while no door lists `ask` (the service serves it only with `DeployConfig.ask`).
   program
@@ -527,13 +537,46 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
   return program;
 }
 
-export async function main(argv: readonly string[], deps: CliDeps): Promise<ExitCode> {
+/**
+ * AU-11: `--instance <name>` (or `--instance=<name>`) before the command, taken out of `argv`. Only
+ * leading options are read, so a request's text that says `--instance` stays text.
+ */
+export function splitInstanceFlag(argv: readonly string[]): { flag: string | undefined; rest: string[] } {
+  const rest = [...argv];
+  let flag: string | undefined;
+  for (let i = 0; i < rest.length; ) {
+    const a = rest[i] as string;
+    if (!a.startsWith('-')) break;
+    if (a === '--instance') {
+      flag = rest[i + 1] ?? '';
+      rest.splice(i, 2);
+    } else if (a.startsWith('--instance=')) {
+      flag = a.slice('--instance='.length);
+      rest.splice(i, 1);
+    } else {
+      i += 1;
+    }
+  }
+  return { flag, rest };
+}
+
+export async function main(argv: readonly string[], rawDeps: CliDeps): Promise<ExitCode> {
   let result: ExitCode = EXIT.ok;
+  // AU-11 (#18): the instance every command talks to.
+  const split = splitInstanceFlag(argv);
+  let deps = rawDeps;
+  try {
+    const instance = pickInstance(split.flag ?? rawDeps.instance, rawDeps.env);
+    deps = { ...rawDeps, instance };
+  } catch (e) {
+    return report(rawDeps, e, null);
+  }
+
   const program = buildProgram(deps, (c) => {
     result = c;
   });
   try {
-    await program.parseAsync([...argv], { from: 'user' });
+    await program.parseAsync(split.rest, { from: 'user' });
   } catch (e) {
     if (e instanceof CommanderError) {
       // Help and version end here with exit 0; usage errors were already printed by commander.

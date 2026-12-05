@@ -28,6 +28,8 @@ import {
   HTTP_ACTION_NAMES,
   type HttpActionName,
   type InvokeCaller,
+  type ItemVisualsView,
+  ItemVisualsViewSchema,
   LOOPBACK_HOST,
   mask,
   OPTIONAL_ACTIONS,
@@ -44,6 +46,9 @@ import {
   type TeamChatOutput,
   USER_TOKEN_HEADER,
   type VerifiedUser,
+  VISUAL_NAME_RE,
+  VISUAL_RAW_HEADERS,
+  WorkItemKeySchema,
 } from '@asf/api';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import {
@@ -130,6 +135,13 @@ export interface HttpApiOptions {
    * key). Same rules as every route: loopback, the `Host` check, a door's token. Absent: not found.
    */
   healthz?: () => Promise<unknown>;
+  /**
+   * AU-19: `GET /v1/items/<key>/visuals` (JSON) and `GET /v1/items/<key>/visuals/<name>` (the raw
+   * body, with `VISUAL_RAW_HEADERS` for a sandboxed iframe). Same rules as every route (loopback,
+   * `Host`, no `Origin`, a door's token), at the level of `status`. Absent: not found. The reader
+   * throws `ApiError` `not-found` while the visual pack is not pinned.
+   */
+  visuals?: (key: string, door: HttpDoor) => Promise<ItemVisualsView>;
   /**
    * v0.8 (3.5, call 4: opaque IDs everywhere): the stored actor of a call through `door`. `main`
    * passes the owner's opaque form (`person:<uuid>@door`); absent: v0.7's `owner:<id>@door`.
@@ -363,6 +375,58 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       }
     });
   }
+
+  // ---- AU-19: the item visuals, read like `status` (the acting person at that level now) ----
+  if (o.visuals) {
+    const readVisuals = o.visuals;
+    const visualsOf = async (req: FastifyRequest, reply: FastifyReply): Promise<ItemVisualsView | FastifyReply> => {
+      const door = doorByRequest.get(req);
+      if (door === undefined || teamCalls.has(req)) return send(reply, 'forbidden', 'unknown door', 'door');
+      const key = (req.params as { key?: unknown }).key;
+      if (!WorkItemKeySchema.safeParse(key).success)
+        return send(reply, 'invalid-input', 'invalid input: key', 'schema');
+      const userToken = req.headers[USER_TOKEN_HEADER];
+      try {
+        if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
+        await callerFor(door, 'status', await userOf(userToken, 'status'));
+        const view = ItemVisualsViewSchema.safeParse(await readVisuals(key as string, door));
+        if (!view.success) {
+          o.log.error('http.bad_output', { action: 'visuals' });
+          return send(reply, 'internal', 'internal error', 'bad-output');
+        }
+        return view.data;
+      } catch (e) {
+        if (e instanceof ApiError) return send(reply, e.code, e.message, e.rule);
+        o.log.error('http.handler_failed', { action: 'visuals', door, error: e instanceof Error ? e.name : 'unknown' });
+        return send(reply, 'internal', 'internal error');
+      }
+    };
+    app.get('/v1/items/:key/visuals', async (req: FastifyRequest, reply: FastifyReply) => {
+      const view = await visualsOf(req, reply);
+      if (!('visuals' in view)) return view;
+      return reply
+        .code(200)
+        .headers({ 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' })
+        .type('application/json')
+        .send(view);
+    });
+    app.get('/v1/items/:key/visuals/:name', async (req: FastifyRequest, reply: FastifyReply) => {
+      const name = (req.params as { name?: unknown }).name;
+      if (typeof name !== 'string' || !VISUAL_NAME_RE.test(name)) {
+        return send(reply, 'invalid-input', 'invalid input: name', 'schema');
+      }
+      const view = await visualsOf(req, reply);
+      if (!('visuals' in view)) return view;
+      const v = view.visuals.find((x) => x.name === name);
+      if (!v) return send(reply, 'not-found', 'no such visual', 'unknown-visual');
+      return reply
+        .code(200)
+        .headers({ ...VISUAL_RAW_HEADERS })
+        .type(v.kind === 'html' ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8')
+        .send(v.body);
+    });
+  }
+  // ---- end AU-19 ----
 
   for (const name of HTTP_ACTION_NAMES) {
     const def = ACTIONS[name];

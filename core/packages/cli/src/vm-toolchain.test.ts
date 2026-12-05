@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { localModeView, type VmToolchainsView } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { LOCAL_MODE_SANDBOX_LINE } from './render-sandbox.js';
+import { LOCAL_MODE_SANDBOX_LINE, localModeSandboxLine } from './render-sandbox.js';
 import { makeTestEnv, type TestEnv } from './testing/env.js';
 import { configView, factoryStatus } from './testing/fixtures.js';
 
@@ -147,6 +147,12 @@ describe('AU-9 (issue #7): the sandbox line of factory config', () => {
     expect(await t.run('config')).toBe(0);
     expect(t.stdout()).toContain(LOCAL_MODE_SANDBOX_LINE);
     expect(t.stdout()).not.toContain('no run starts');
+  });
+
+  it('names the instance’s own VM (AU-11): asf for default, asf-<name> otherwise', () => {
+    expect(localModeSandboxLine()).toBe(LOCAL_MODE_SANDBOX_LINE);
+    expect(localModeSandboxLine('default')).toBe(LOCAL_MODE_SANDBOX_LINE);
+    expect(localModeSandboxLine('work')).toBe("sandbox        Lima VM 'asf-work' (poc-vm), open egress — local mode");
   });
 
   it('cloud mode with no sandbox block keeps the refusal line', async () => {

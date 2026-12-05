@@ -43,6 +43,12 @@
           "description": "Hash of the pack's file tree.",
           "type": "string",
           "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "path": {
+          "description": "AU-11: the pack's folder inside the repository, as in factory.yaml; the content hash covers that subtree only. Absent: the repository root.",
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$"
         }
       }
     }

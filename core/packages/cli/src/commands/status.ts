@@ -13,6 +13,7 @@ import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { renderEvent, renderFactoryStatus, renderItemHeader } from '../render.js';
 import { renderMonth } from '../render-budget.js';
 import { itemStatus } from './accept.js';
+import { instanceStatusLine } from './instances.js';
 
 type ItemStatus = Extract<ActionOutput<'status'>, { kind: 'item' }>;
 
@@ -101,6 +102,9 @@ export async function statusCommand(
     if (o.watch) throw new CliError('--watch needs a key: factory status <key> --watch');
     const s = await client.status({});
     if (s.kind !== 'factory') throw new CliError('the service answered status without health');
+    // AU-11 (#18): with more than one instance, the first line names this one and its ports.
+    const first = o.json ? null : await instanceStatusLine(deps);
+    if (first) deps.io.out(first);
     // AU-7: the toolchain line, from the optional `vmToolchains` action (served only on the PoC VM;
     // the `--json` answer stays `status`'s own).
     deps.io.out(o.json ? JSON.stringify(s, null, 2) : renderFactoryStatus(s, (await vmToolchainsOf(client))?.check));

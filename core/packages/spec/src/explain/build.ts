@@ -4,6 +4,8 @@
 // sets them. The tree has passed parse and schema; later layers may still refuse it (validate.ts),
 // and this reads it anyway, so the four spec examples explain under the full spec.
 import type { PolicySpec, Repo } from '@asf/api';
+// AU-8: skills per app and step.
+import { appSkillRowsOf } from '../app-skills.js';
 import { BUILT_IN_POLICY } from '../combine/table.js';
 import { policiesInForce, policySpecOf, toCombined } from '../combine.js';
 import { CORE_PACK_ALIAS } from '../core-pack.js';
@@ -221,6 +223,10 @@ function addFactoryRows(
     }
     rows.add(`apps.${name}.path`, app.path, at('apps', name, 'path'));
     rows.add(`apps.${name}.environment`, app.environment, at('apps', name, 'environment'));
+    // AU-8 (issue 14): the effective skills of each step kind (`appSkillRefsFor`).
+    for (const [step, refs] of appSkillRowsOf(app.skills ?? [])) {
+      rows.add(`apps.${name}.skills.${step}`, refs, at('apps', name, 'skills'));
+    }
   }
 
   rows.add('policies', spec.policies, at('policies'));

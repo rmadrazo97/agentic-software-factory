@@ -26,4 +26,8 @@ export interface LockedPack {
    * Hash of the pack's file tree.
    */
   contentHash: string;
+  /**
+   * AU-11: the pack's folder inside the repository, as in factory.yaml; the content hash covers that subtree only. Absent: the repository root.
+   */
+  path?: string;
 }

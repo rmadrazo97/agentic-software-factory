@@ -419,6 +419,8 @@ export function renderNeedsYou(n: ActionOutput<'needsYou'>): string {
  */
 export interface ConfigExtras {
   localMode?: LocalModeView | null;
+  /** AU-11: the instance the CLI talks to (its VM is named after it). */
+  instance?: string;
   toolchainApps?: readonly { name: string; toolchains: AppToolchains }[];
 }
 
@@ -449,7 +451,7 @@ export function renderConfig(c: ConfigView, now: Date = new Date(), local: Confi
     );
   }
   // v0.6 §5: the sandbox block (absent from an older service).
-  out.push(...renderSandboxConfig(c.sandbox, local.localMode));
+  out.push(...renderSandboxConfig(c.sandbox, local.localMode, local.instance));
   // v0.7 §5: the route, the month, the provider limit and tier, the price rows (absent before v0.7).
   out.push(...renderBudgetConfig(c.budget, now));
   out.push('apps');

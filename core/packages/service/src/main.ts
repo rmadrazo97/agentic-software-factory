@@ -31,6 +31,7 @@ import {
   S3_DEFAULT_MCP_AUTH_MODE,
   type SpecApi,
   type Store,
+  type VisualStore,
 } from '@asf/api';
 import * as heartbeatScript from '@asf/heartbeat';
 import { startMcpDoor } from '@asf/mcp';
@@ -69,7 +70,7 @@ import { checkCredentialRegistry } from './credentials/index.js';
 import { createDoorAuthLog } from './door-auth-log.js';
 import { createHealth, createHealthz, type HealthProbe } from './health.js';
 import { createHttpApi, type DoorAuthorization, type HttpApi, type OptionalActionHandlers } from './http.js';
-import { privateTracker } from './items/index.js';
+import { privateTracker, routedTracker } from './items/index.js';
 import type { People } from './launch-context.js';
 import {
   isLocalMode,
@@ -106,6 +107,7 @@ import { type ClockTick, scheduleProblems, schedulesOn, tickSchedules } from './
 import { purgeHookLedger } from './triggers/hooks.js';
 import { type HooksListener, startHooks } from './triggers/listen.js';
 import { ruleDashboard } from './triggers/verify.js';
+import { itemVisuals } from './visuals/index.js'; // AU-19
 import { type DepWatchAppReport, depWatchOn, runDepWatch, tickDepWatch } from './watch/index.js';
 import {
   type AcceptPage,
@@ -446,6 +448,8 @@ export async function startService(
           pack: loadAddOnPack('new-product', { files: i.files, lock: i.lock }),
           files: newProductSkillFiles(i.files),
         }),
+        // AU-19: the pinned visual pack of `triage` and `spec` steps (text only).
+        loadVisualPack: (i) => loadAddOnPack('visual', { files: i.files, lock: i.lock }),
         ...(config.packCacheDir ? { cacheDir: config.packCacheDir } : {}),
       });
     const packPolicies: PackPolicyLoads = {
@@ -484,7 +488,7 @@ export async function startService(
       warn: (event) => log.warn(event),
     });
     const trackerRepo = config.deploy?.tracker?.repo;
-    const tracker =
+    const controlTracker =
       adapters.tracker && trackerRepo
         ? privateTracker(adapters.tracker, {
             forge: adapters.forge,
@@ -496,6 +500,20 @@ export async function startService(
             warn: (event) => log.warn(event),
           })
         : adapters.tracker;
+    // AU-2 (plan-autonomy §3): app trackers route by key prefix and app; with none configured and
+    // `tracker.updates` absent, every call reaches the control tracker unchanged (X-1).
+    const appTracker = adapters.appTracker;
+    const tracker =
+      controlTracker && appTracker && trackerRepo
+        ? routedTracker({
+            base: controlTracker,
+            baseRepo: trackerRepo,
+            config: () => factory.current(),
+            make: appTracker,
+            updatesOn: config.deploy?.tracker?.updates !== undefined,
+            warn: (event, data) => log.warn(event, data),
+          })
+        : controlTracker;
     let parts: ServiceParts | null = null;
     const wired = <T>(pick: (p: ServiceParts) => T): T => {
       if (!parts) throw new Error('service parts are not wired yet');
@@ -547,6 +565,10 @@ export async function startService(
       config,
       store,
       ...(redactor ? { redactor } : {}),
+      // AU-19: the item visuals table (read and written only while the visual pack is pinned).
+      ...((store as Store & { visuals?: VisualStore }).visuals
+        ? { visuals: (store as Store & { visuals: VisualStore }).visuals }
+        : {}),
       forge: adapters.forge,
       sandbox: adapters.sandbox,
       harness: adapters.harness,
@@ -737,6 +759,8 @@ export async function startService(
       owner: config.owner,
       log,
       healthz: () => healthz.read(),
+      // AU-19: `GET /v1/items/<key>/visuals[/<name>]`; not found unless the visual pack is pinned.
+      visuals: (key, door) => itemVisuals(ctx, key, door),
       actorOf,
       // v0.8 (3.5, inv-78; v0.8 reviews: security 1, correctness 2): a person's user token binds the
       // call to that person; every action is authorized at the acting person's level, read now.

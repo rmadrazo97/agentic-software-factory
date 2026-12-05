@@ -420,8 +420,21 @@ describe('one catalogue (inv-28)', () => {
     // v0.4 §3.3: `explain` is a local spec verb, like `validate` and `install`.
     // v0.7 3.1: `credential check` reads the key file on this host; no service action.
     // v1.x SHD (wave 3): `shadow`, the local prep of `core:shadow` (hidden; no service action).
-    // AU-7: `vm toolchain sync` runs the start-up script (poc.sh toolchain-sync); it reads `config`.
-    const local = ['validate', 'install', 'explain', 'up', 'login', 'logout', 'credential', 'shadow', 'vm'];
+    // AU-11 (#18): `instances` lists this machine's factories from their files (no service action).
+    // AU-7: `vm toolchain sync` runs the start-up script (poc.sh toolchain-sync); it reads the
+    // optional `vmToolchains` action.
+    const local = [
+      'validate',
+      'install',
+      'explain',
+      'up',
+      'login',
+      'logout',
+      'credential',
+      'shadow',
+      'instances',
+      'vm',
+    ];
     // v1.x ASK (wave 1): `ask`, an optional action (`OPTIONAL_ACTIONS`), hidden from the help: the
     // service serves it only while `DeployConfig.ask` is set.
     const optional = ['ask'];

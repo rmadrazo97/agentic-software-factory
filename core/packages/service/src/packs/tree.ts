@@ -2,7 +2,7 @@
 // listing every entry is hashed from, and the bytes of the files `loadPack` may read. Nothing in
 // the tree is checked out, imported, built or executed; blobs are read by object id, so a symlink
 // or a path is never followed on disk.
-import { PACK_READ_PATHS, type PackTreeEntry } from '@asf/api';
+import { isPackPath, PACK_READ_PATHS, type PackTreeEntry } from '@asf/api';
 import { git, revParse } from '@asf/seams';
 import { PackRefused } from '../context.js';
 
@@ -68,8 +68,15 @@ export async function readPackTree(
   gitDir: string,
   commit: string,
   limits: PackTreeLimits = DEFAULT_PACK_TREE_LIMITS,
+  /**
+   * AU-11: the pack's folder inside the repo (the lock's `path`); absent: the repo root. Its tree
+   * is listed by object, so a link along the path is never followed: git resolves `commit:path`
+   * through tree objects only, and a path that is not a folder is refused.
+   */
+  path?: string,
 ): Promise<PackTree> {
   if (!OBJECT_ID.test(commit)) throw new PackRefused('fetch');
+  if (path !== undefined && !isPackPath(path)) throw new PackRefused('invalid');
   let found: string | null;
   try {
     found = await revParse(gitDir, commit);
@@ -78,7 +85,17 @@ export async function readPackTree(
   }
   if (found !== commit) throw new PackRefused('fetch');
 
-  const listed = await git(['ls-tree', '-r', '-l', '-z', '--full-tree', commit], { gitDir, check: false });
+  let treeish = commit;
+  if (path !== undefined) {
+    // AU-11: the subtree's own object id; anything but a tree (a file, a link, nothing) refuses.
+    const kind = await git(['cat-file', '-t', `${commit}:${path}`], { gitDir, check: false });
+    if (kind.code !== 0) throw new PackRefused('fetch');
+    if (kind.stdoutBuffer.toString('utf8').trim() !== 'tree') throw new PackRefused('invalid');
+    const id = await git(['rev-parse', '--verify', '--quiet', `${commit}:${path}`], { gitDir, check: false });
+    treeish = id.stdoutBuffer.toString('utf8').trim();
+    if (id.code !== 0 || !OBJECT_ID.test(treeish)) throw new PackRefused('fetch');
+  }
+  const listed = await git(['ls-tree', '-r', '-l', '-z', '--full-tree', treeish], { gitDir, check: false });
   if (listed.code !== 0) throw new PackRefused('fetch');
   const entries = parseListing(listed.stdoutBuffer);
   if (entries.length > limits.maxEntries) throw new PackRefused('invalid');

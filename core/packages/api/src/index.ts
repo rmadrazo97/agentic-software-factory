@@ -1,5 +1,7 @@
 export * from './accept.js';
 export * from './actions.js';
+// AU-8 (issues 14, 29): skills in tiers.
+export * from './app-skills.js';
 export * from './ask.js';
 export * from './canonical.js';
 export * from './chat.js';
@@ -42,4 +44,5 @@ export * from './tokens.js';
 export * from './toolchains.js';
 export * from './tracker.js';
 export * from './triggers.js';
+export * from './visuals.js';
 export * from './week.js';

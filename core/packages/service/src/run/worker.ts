@@ -46,6 +46,7 @@ import {
   secretFixturesKitText,
   specDir,
   specPath,
+  splitVisuals,
   TERMINAL_RUN_STATES,
   TEXT_TTL_DAYS,
   type WorkItem,
@@ -63,6 +64,7 @@ import {
 import { onboardStepFacts } from '../onboard/gate.js';
 import { checkReport } from '../onboard/report.js';
 import { scheduleScanInput } from '../triggers/clock.js';
+import { recordVisuals } from '../visuals/index.js'; // AU-19
 import { alertScanInput, alertStepPlace, endAlertRun, recordTriage, triageOf } from './alert-run.js';
 import { runStartChecks, type StartCheckResult } from './checks.js';
 import { parkForAccept, sameCriteria } from './criteria.js';
@@ -661,12 +663,17 @@ export class Worker {
       await failRun(ctx, run.id, 'limit');
       return 'ended';
     }
-    const parsed = res.result.ok ? SpecOutputSchema.safeParse(res.result.structured) : null;
+    // AU-19: offered visuals are split off before the strict validation (not offered: as before).
+    const split = splitVisuals(res.result.structured, res.visualsOffered === true);
+    const parsed = res.result.ok ? SpecOutputSchema.safeParse(split.rest) : null;
     if (!parsed?.success) {
       await failRun(ctx, run.id, 'harness');
       return 'ended';
     }
     const out = parsed.data;
+    if (res.visualsOffered && split.visuals !== null) {
+      await recordVisuals(ctx, { item, stepId: res.stepId, stepKind: 'spec', raw: split.visuals });
+    }
     if (out.status === 'questions') {
       // §3.1 step 4: one round only; more questions fail the run.
       if (await wasParked(ctx, run)) {

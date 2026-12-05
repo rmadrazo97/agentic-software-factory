@@ -4,7 +4,7 @@
 // apt packages; a disagreement is refused by name) and hands the plan to the start-up script
 // (`poc.sh toolchain-sync`), which streams vm/toolchain.sh and the pinned checksum table into the
 // VM. Nothing is downloaded on the host. `factory status` then shows wanted against found.
-import { type ApiClient, ApiError, planVmToolchains, toolchainSyncArgs } from '@asf/api';
+import { type ApiClient, ApiError, DEFAULT_INSTANCE, planVmToolchains, toolchainSyncArgs } from '@asf/api';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { renderToolchains } from '../render.js';
@@ -36,7 +36,13 @@ export async function vmToolchainSyncCommand(
   }
   const script = await deps.upScriptPath();
   if (!script) throw new CliError('the start-up script (scripts/poc.sh) was not found: run scripts/poc-setup.sh');
-  const code = await deps.runScript(script, ['toolchain-sync', ...toolchainSyncArgs(plan)]);
+  // AU-11: a named instance is passed to the script, which then syncs that instance's VM.
+  const named = deps.instance !== undefined && deps.instance !== DEFAULT_INSTANCE;
+  const code = await deps.runScript(script, [
+    ...(named ? ['--instance', deps.instance as string] : []),
+    'toolchain-sync',
+    ...toolchainSyncArgs(plan),
+  ]);
   if (code !== 0) throw new CliError(`toolchain sync failed (exit ${code}): nothing past the failing step changed`);
   deps.io.out('Synced. `factory status` shows the toolchains the VM holds.');
   return EXIT.ok;

@@ -112,7 +112,13 @@ export async function configCommand(
   // AU-9 (issue #7): local mode's sandbox line, from `status`'s local-mode view; AU-7: each app's
   // declared toolchains, from the optional `vmToolchains` action. Neither is a config view field.
   const [localMode, toolchains] = await Promise.all([localModeOf(client), vmToolchainsOf(client)]);
-  deps.io.out(renderConfig(r, deps.now(), { localMode, toolchainApps: toolchains?.apps ?? [] }));
+  deps.io.out(
+    renderConfig(r, deps.now(), {
+      localMode,
+      toolchainApps: toolchains?.apps ?? [],
+      ...(deps.instance !== undefined ? { instance: deps.instance } : {}),
+    }),
+  );
   return EXIT.ok;
 }
 

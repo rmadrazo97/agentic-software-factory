@@ -71,6 +71,13 @@ export interface CliDeps {
   io: Io;
   env: Readonly<Record<string, string | undefined>>;
   homeDir: string;
+  /**
+   * AU-11 (#18): the factory instance this CLI talks to (`--instance <name>` or `ASF_INSTANCE`);
+   * absent: `default`, today's single install.
+   */
+  instance?: string;
+  /** AU-11: whether something listens on 127.0.0.1:`port` (`factory instances`); absent: unknown. */
+  probePort?(port: number): Promise<boolean>;
   cwd: string;
   now(): Date;
   sleep(ms: number): Promise<void>;

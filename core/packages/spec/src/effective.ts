@@ -32,6 +32,8 @@ import type {
   Tier,
 } from '@asf/api';
 import { HISTORY_MODES, HOOK_ALERT_CAPS, LOG_WATCH_ALERT_FIELDS, RAISE_DEFAULTS } from '@asf/api';
+// AU-8: an app's attached skills.
+import { effectiveAppSkills } from './app-skills.js';
 import { DEFAULT_APP_TRIGGERS } from './combine/table.js';
 import type { CombinedPolicy } from './combine.js';
 import { policiesInForce, toCombined, treePolicy } from './combine.js';
@@ -93,6 +95,8 @@ export interface EffectivePacks {
   security?: LockedPack<'security'>;
   /** v1.x NPR: the locked `new-product` add-on entry (`resolvePacks`); absent: off. */
   newProduct?: LockedPack<'new-product'>;
+  /** AU-19: the locked `visual` add-on entry (`resolvePacks`); absent: off. */
+  visual?: LockedPack<'visual'>;
   /** The effective `packs.allow`. */
   allow: string[];
   /** The listed core pack policies, looked up in the loaded pack (none before it loads). */
@@ -246,6 +250,10 @@ export function buildEffectiveConfig(
           ...(app.environment !== undefined ? { environment: app.environment } : {}),
           // AU-7: the app's VM toolchains; absent stays absent (X1).
           ...(app.toolchains !== undefined ? { toolchains: structuredClone(app.toolchains) } : {}),
+          // AU-8 (issue 14): only when the app lists skills; absent stays absent (X-1).
+          ...(app.skills !== undefined && app.skills.length > 0 ? { skills: effectiveAppSkills(tree, name) } : {}),
+          // AU-2: the app's own tracker; absent stays absent (X1).
+          ...(app.tracker !== undefined ? { tracker: app.tracker } : {}),
         },
       ]),
     ),
@@ -253,12 +261,14 @@ export function buildEffectiveConfig(
     models: toEffectiveModelMap(need(tree.models, 'models.yaml').parsed.value as ModelMapV07),
     pack: packs.pack === null ? null : { ...packs.pack },
     // v0.8 agentic defence (VS-6): present only with a pinned security pack (X-1: absent by default).
-    ...(packs.security || packs.newProduct
+    ...(packs.security || packs.newProduct || packs.visual
       ? {
           addOnPacks: {
             ...(packs.security ? { security: { ...packs.security } } : {}),
             // v1.x NPR (wave 3 wiring): present only with a pinned new-product pack (X-1).
             ...(packs.newProduct ? { 'new-product': { ...packs.newProduct } } : {}),
+            // AU-19: present only with a pinned visual pack (X-1).
+            ...(packs.visual ? { visual: { ...packs.visual } } : {}),
           },
         }
       : {}),
