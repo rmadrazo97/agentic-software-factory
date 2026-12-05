@@ -48,6 +48,12 @@
 //     The static catalogue grew `learnSuggestions` and `vmToolchains` (optional; not served here).
 //     None of these can be hidden per install cheaply: a served schema is one per build, not per
 //     config.
+//     Whole-release review fixes, recorded with the rest: `status` + optional `reviewAgent {kit}`
+//     (P-H1: a missing review kit is named); `needsYou`/`digest`/`getStepInput` follow Q's and R's
+//     enum additions. (4) Elsewhere, always on: local mode's daily run cap defaults to 1000 when
+//     `service.yaml` sets none (AU-11, the owner's "no limits locally"); a workflow matrix `runs-on`
+//     of literal hosted labels validates (AU-9); onboarding's local skill drafts validate (AU-8).
+//     Re-recorded at the autonomy release on the owner's go-ahead (2026-12-05).
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
