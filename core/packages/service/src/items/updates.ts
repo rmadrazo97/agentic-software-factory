@@ -65,6 +65,8 @@ export const FAILED_LINES: Readonly<Record<RunReason, string>> = {
   'proxy-lost': "the run's proxy was lost",
   budget: 'it waited too long for budget',
   'route-changed': 'the model route changed',
+  // autonomy AU-3
+  review: 'the requested changes went past the fix budget',
 };
 
 /** Fixed text per wait kind that needs a person (`ci` needs nobody). */

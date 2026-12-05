@@ -56,6 +56,11 @@ export const SKILL_FILES = {
    * deterministic proposals itself. Text only: shipping it switches nothing on (X-3).
    */
   'context-review': 'skills/context-review/SKILL.md',
+  /**
+   * Autonomy AU-4: the independent review agent's skill. Carried in no v0.8 kit text: it composes
+   * `CorePack.autonomy.review` (`run`, then this), used only while `Policy.reviewAgent` is set.
+   */
+  review: 'skills/review/SKILL.md',
 } as const;
 export type SkillName = keyof typeof SKILL_FILES;
 
@@ -110,6 +115,11 @@ export const KIT_FILES = {
   scan: 'kit/scan.md',
   /** v1.x ASK (wave 1): the read-only rules of an `ask` step. */
   ask: 'kit/ask.md',
+  /**
+   * Autonomy AU-6: never weaken a check. In no fixed kit composition: the service appends it to
+   * every build and fix step's kit text (`CorePack.autonomy.checksRule`).
+   */
+  checks: 'kit/checks.md',
 } as const;
 export type KitPart = keyof typeof KIT_FILES;
 export const STDIN_FILE = 'kit/stdin.yaml';

@@ -2,6 +2,7 @@
 // (`SpecApi.combine`, `EffectiveConfig`) and `pack.ts` (`CorePack.policies`). Types only.
 // AU-1: the standing accept rule's shape.
 import type { AutoAcceptRule } from './auto-accept.js';
+import type { ReviewSeverity } from './review-agent.js';
 import type { AppReviews, AutoMergeMode, Tier } from './states.js';
 
 export type EgressLevel = 'none' | 'package-mirrors' | 'open';
@@ -56,4 +57,12 @@ export interface PolicySpec {
    */
   acceptFromTracker?: boolean;
   // ---- end AU-1 ----
+  // ---- autonomy AU-3, AU-4 (local policies only: a pack policy cannot set them) ----
+  /** AU-3: fix steps per budget (red checks, change requests), 0 to 5. Absent: one shared budget of 2. */
+  fixSteps?: number;
+  /** AU-3: a change request after the review budget is used starts a follow-up item instead of failing. */
+  followUpOnExhausted?: boolean;
+  /** AU-4: the independent review agent after verify; `fixOn`, the severities that start a fix step. */
+  reviewAgent?: { fixOn?: ReviewSeverity[] };
+  // ---- end AU-3, AU-4 ----
 }

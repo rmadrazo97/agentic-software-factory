@@ -6,9 +6,13 @@ import { type AutoMergeSwitchView, type DigestView, terminalLine as line, type M
 export function renderAutoMergeSwitch(v: AutoMergeSwitchView): string {
   const optional = v.apps.filter((a) => a.reviews === 'optional').map((a) => line(a.app));
   const repos = `review-optional repos: ${optional.length === 0 ? 'none' : optional.join(', ')}`;
-  return v.mode === 'low-risk'
-    ? `low-risk (merges the lowest tier with no click, on review-optional repos only); ${repos}`
-    : `report-only (nothing merges without your approval); ${repos}`;
+  if (v.mode === 'low-risk')
+    return `low-risk (merges the lowest tier with no click, on review-optional repos only); ${repos}`;
+  // autonomy AU-5
+  if (v.mode === 'agent-reviewed') {
+    return `agent-reviewed (merges the lowest tier once the review agent approved the head and nothing is flagged, on review-optional repos only); ${repos}`;
+  }
+  return `report-only (nothing merges without your approval); ${repos}`;
 }
 
 function rowLine(r: MergeAutoRow): string {

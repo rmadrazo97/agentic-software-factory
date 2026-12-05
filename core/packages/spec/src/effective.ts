@@ -31,7 +31,13 @@ import type {
   Repo,
   Tier,
 } from '@asf/api';
-import { HISTORY_MODES, HOOK_ALERT_CAPS, LOG_WATCH_ALERT_FIELDS, RAISE_DEFAULTS } from '@asf/api';
+import {
+  HISTORY_MODES,
+  HOOK_ALERT_CAPS,
+  LOG_WATCH_ALERT_FIELDS,
+  RAISE_DEFAULTS,
+  REVIEW_FIX_ON_DEFAULT,
+} from '@asf/api';
 // AU-8: an app's attached skills.
 import { effectiveAppSkills } from './app-skills.js';
 import { DEFAULT_APP_TRIGGERS } from './combine/table.js';
@@ -223,6 +229,12 @@ export function buildEffectiveConfig(
     // AU-1: set only when a local policy declares them (absent stays absent: X-1).
     ...(combined.autoAccept !== null ? { autoAccept: combined.autoAccept } : {}),
     ...(combined.acceptFromTracker !== null ? { acceptFromTracker: combined.acceptFromTracker } : {}),
+    // autonomy AU-3, AU-4: each set only when a local policy sets it (absent stays absent).
+    ...(combined.fixSteps !== null ? { fixSteps: combined.fixSteps } : {}),
+    ...(combined.followUpOnExhausted === true ? { followUpOnExhausted: true as const } : {}),
+    ...(combined.reviewAgent !== null
+      ? { reviewAgent: { fixOn: combined.reviewAgent.fixOn ?? [...REVIEW_FIX_ON_DEFAULT] } }
+      : {}),
   };
 
   return {

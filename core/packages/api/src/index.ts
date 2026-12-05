@@ -34,6 +34,8 @@ export * from './private-file.js';
 export * from './raise.js';
 export * from './records.js';
 export * from './redactor.js';
+// autonomy AU-4, AU-6
+export * from './review-agent.js';
 export * from './script-monitor.js';
 export * from './secret-fixtures.js';
 export * from './sre.js';

@@ -25,6 +25,8 @@ export const PACK_OPTIONAL_SKILLS = [
   'migrate',
   // v1.x CUR (wave 2): the curator's skill (read, carried in no kit text).
   'context-review',
+  // autonomy AU-4: the review agent's skill (`CorePack.autonomy.review`, with `kit/run.md`).
+  'review',
 ] as const;
 export type PackSkillName = (typeof PACK_SKILLS)[number];
 export type PackOptionalSkillName = (typeof PACK_OPTIONAL_SKILLS)[number];
@@ -50,6 +52,10 @@ export const PACK_OPTIONAL_KIT_FILES = { scan: 'kit/scan.md', ask: 'kit/ask.md' 
   string
 >;
 export type PackOptionalKitPart = keyof typeof PACK_OPTIONAL_KIT_FILES;
+// ---- autonomy AU-6 ----
+/** AU-6: the never-weaken-a-check rule (`CorePack.autonomy.checksRule`), read when shipped. */
+export const PACK_CHECKS_RULE_FILE = 'kit/checks.md';
+// ---- end AU-6 ----
 export const PACK_STDIN_FILE = 'kit/stdin.yaml';
 /** The step kinds with a fixed stdin sentence; triage's stdin is the template file. */
 export const PACK_STDIN_KINDS = ['build', 'fix', 'verify', 'spec', 'onboard'] as const satisfies readonly V08StepKind[];

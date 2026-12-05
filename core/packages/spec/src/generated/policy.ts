@@ -62,6 +62,15 @@ export interface PolicySpec {
    * AU-1: the owner may accept a draft brief on the item's issue, with a /accept comment or the factory:accept label, by the owner's own forge account. A local policy only.
    */
   acceptFromTracker?: boolean;
+  /**
+   * Autonomy AU-3: fix steps per run for red checks, and as many again for change requests (separate budgets). Absent (with followUpOnExhausted absent): one shared budget of 2, and a run past it fails with reason checks. A local policy only.
+   */
+  fixSteps?: number;
+  /**
+   * Autonomy AU-3: a change request after the review budget is used hands the request over to a follow-up item that starts from the pull request's head; the run is cancelled with reason review instead of failing. A local policy only.
+   */
+  followUpOnExhausted?: boolean;
+  reviewAgent?: ReviewAgent;
   packs?: PackTrust;
 }
 /**
@@ -116,9 +125,9 @@ export interface AutoMergeTier {
   maxLines?: number;
   require?: StatusChecks;
   /**
-   * The auto-merge switch (decision 68). report-only (the default): nothing merges without a person. low-risk: the service merges a change in this tier once every check and blocker passes again at merge. A pack policy cannot turn it on.
+   * The auto-merge switch (decision 68). report-only (the default): nothing merges without a person. low-risk: the service merges a change in this tier once every check and blocker passes again at merge. agent-reviewed (autonomy AU-5): as low-risk, and also only when the review agent (reviewAgent) approved the head, no check-weakening flag is raised and the item was accepted by the owner or a standing rule. A pack policy cannot turn it on.
    */
-  mode?: "report-only" | "low-risk";
+  mode?: "report-only" | "agent-reviewed" | "low-risk";
 }
 /**
  * What may merge with one click.
@@ -204,6 +213,17 @@ export interface AutoAcceptRule {
    * YYYY-MM-DD (UTC): from 00:00 that day the rule no longer applies.
    */
   expires: string;
+}
+/**
+ * Autonomy AU-4: an independent, read-only review agent after verify (core:review), posted as a comment review. Present switches it on. A local policy only.
+ */
+export interface ReviewAgent {
+  /**
+   * Finding severities that start a fix step when the verdict is request-changes. Default: high and medium.
+   *
+   * @minItems 1
+   */
+  fixOn?: ["high" | "medium" | "low", ...("high" | "medium" | "low")[]];
 }
 export interface PackTrust {
   /**

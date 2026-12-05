@@ -48,6 +48,8 @@ export const FAILED_REASON_OF: Readonly<Record<RunReason, FailedReason>> = Objec
   interrupted: 'could not finish',
   'proxy-lost': 'could not finish',
   'forbidden-path': 'needs a person',
+  // autonomy AU-3: a change request past the review fix budget (handed over, or failed).
+  review: 'needs a person',
   'hidden-text': 'needs a person',
   expired: 'needs a person',
   killed: 'needs a person',
