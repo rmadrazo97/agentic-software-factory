@@ -368,6 +368,13 @@ export interface RunStepRequest {
    */
   kitFiles?: readonly { pathRel: string; content: string; mode: number }[];
   /**
+   * Autonomy AU-4: the review agent's step. Only with `kind: 'verify'` and a run: the step keeps
+   * verify's read-only tools, turns, input and stdin sentence, and takes the locked pack's review
+   * kit (`CorePack.autonomy.review`) and the review verdict's output schema instead. A locked pack
+   * without the review kit refuses it (`preflight: no-kit-text`).
+   */
+  reviewAgent?: true;
+  /**
    * v0.3 §3.1 step 5, §3.4 step 3: the step's write scope (`STEP_WRITE_SCOPE[kind]`, possibly
    * narrowed, e.g. to the run's `specDir(key)`), passed on to publish: any changed path outside it
    * refuses `forbidden-path`. Absent: no scope beyond the forbidden paths (build, fix).

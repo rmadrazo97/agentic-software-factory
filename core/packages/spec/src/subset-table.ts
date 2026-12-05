@@ -172,7 +172,15 @@ const LEVELS =
 const AREA_LEVELS = 'v0.8 reads levels per factory: an area cannot replace the teams of a level';
 const AUTO_MERGE = `read for the would-auto-merge report; with mode ${AUTO_MERGE_MODE} (the default) nothing merges without the owner's approval`;
 const AUTO_MERGE_SWITCH =
-  'the auto-merge switch (decision 68): report-only (the default), or low-risk, where the service merges a run whose change is in this tier once every check and blocker passes again right before the merge; every other tier stays report-only; a pack policy cannot turn it on';
+  'the auto-merge switch (decision 68): report-only (the default), or low-risk, where the service merges a run whose change is in this tier once every check and blocker passes again right before the merge; every other tier stays report-only; a pack policy cannot turn it on; autonomy AU-5: agent-reviewed, as low-risk and also the review agent approved the head, no check-weakening flag, accepted by the owner or a rule';
+// ---- autonomy AU-3, AU-4, AU-5 ----
+const FIX_STEPS_REASON =
+  'autonomy AU-3: fix steps per run for red checks, and as many again for change requests (0 to 5); absent, one shared budget of 2 that fails checks; a pack policy cannot set it';
+const FOLLOW_UP_REASON =
+  'autonomy AU-3: a change request past the review budget hands over to a follow-up item from the pull request head, the run cancelled with reason review; a pack policy cannot set it';
+const REVIEW_AGENT_REASON =
+  'autonomy AU-4: an independent read-only review agent after verify, posted as a comment review; a request for changes with a finding in fixOn (default high, medium) starts a fix step within the review budget; a pack policy cannot set it';
+// ---- end AU-3, AU-4, AU-5 ----
 const APP_REVIEWS_REASON =
   "required reviews on the app's repo (decision 75): required (the default), or optional, where the CI credential check accepts a default branch with no required review (still a pull request, required status checks, no force-push or deletion, CODEOWNERS) and low-risk auto-merge may merge; a pack policy cannot set optional";
 const RAISE_CAP = 'the raise admission caps, counted under the raise lock (built-in default 2 a day, 3 open)';
@@ -732,6 +740,11 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     narrow: secretFixturesNarrow,
   },
   { path: 'policy:spec.onboarding.secretScan.*.reason', class: 'enforced', reason: SECRET_FIXTURES },
+  // autonomy AU-3, AU-4
+  { path: 'policy:spec.fixSteps', class: 'enforced', reason: FIX_STEPS_REASON },
+  { path: 'policy:spec.followUpOnExhausted', class: 'enforced', reason: FOLLOW_UP_REASON },
+  { path: 'policy:spec.reviewAgent', class: 'enforced', reason: REVIEW_AGENT_REASON },
+  { path: 'policy:spec.reviewAgent.fixOn', class: 'enforced', reason: REVIEW_AGENT_REASON },
   { path: 'policy:spec.packs', class: 'enforced', reason: PACK_TRUST },
   { path: 'policy:spec.packs.allow', class: 'enforced', reason: PACK_TRUST },
 

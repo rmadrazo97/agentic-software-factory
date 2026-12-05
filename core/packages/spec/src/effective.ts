@@ -31,7 +31,13 @@ import type {
   Repo,
   Tier,
 } from '@asf/api';
-import { HISTORY_MODES, HOOK_ALERT_CAPS, LOG_WATCH_ALERT_FIELDS, RAISE_DEFAULTS } from '@asf/api';
+import {
+  HISTORY_MODES,
+  HOOK_ALERT_CAPS,
+  LOG_WATCH_ALERT_FIELDS,
+  RAISE_DEFAULTS,
+  REVIEW_FIX_ON_DEFAULT,
+} from '@asf/api';
 import { DEFAULT_APP_TRIGGERS } from './combine/table.js';
 import type { CombinedPolicy } from './combine.js';
 import { policiesInForce, toCombined, treePolicy } from './combine.js';
@@ -216,6 +222,12 @@ export function buildEffectiveConfig(
     packsAllow: [...packs.allow],
     // Issue 24: set only when a local policy declares secret-scan fixtures (absent stays absent).
     ...(combined.secretScan !== null ? { onboarding: { secretScan: combined.secretScan } } : {}),
+    // autonomy AU-3, AU-4: each set only when a local policy sets it (absent stays absent).
+    ...(combined.fixSteps !== null ? { fixSteps: combined.fixSteps } : {}),
+    ...(combined.followUpOnExhausted === true ? { followUpOnExhausted: true as const } : {}),
+    ...(combined.reviewAgent !== null
+      ? { reviewAgent: { fixOn: combined.reviewAgent.fixOn ?? [...REVIEW_FIX_ON_DEFAULT] } }
+      : {}),
   };
 
   return {

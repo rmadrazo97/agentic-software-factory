@@ -36,6 +36,7 @@ import {
   matchAny,
   type ReplayRun,
   type Run,
+  reviewAgentOutputJsonSchema,
   type ScanInput,
   STEP_LIMITS,
   type StepEnd,
@@ -122,7 +123,7 @@ import {
 } from './places.js';
 import { PM_DIR, runException, stepPackageConfig } from './pm-files.js';
 import { afterProxyLoss } from './proxy-lost.js';
-import { launchRaise, withRaiseSkill } from './raise-launch.js';
+import { launchRaise, withChecksRule, withRaiseSkill } from './raise-launch.js';
 import { runStartFrom } from './status.js';
 import type { StepInputs } from './step-inputs.js';
 
@@ -346,6 +347,12 @@ export class Executor implements StepExecutor {
         if (!text || !stdin || !locked.pack.agents.answer) throw new StartRefused('preflight', ['no-kit-text']);
         kitText = text;
         stdinText = stdin;
+      } else if (i.reviewAgent === true) {
+        // autonomy AU-4: the review agent, a read-only step of the verify kind with its own kit.
+        const text = locked.pack.autonomy?.review?.kitText;
+        if (i.kind !== 'verify' || !text) throw new StartRefused('preflight', ['no-kit-text']);
+        kitText = text;
+        stdinText = locked.pack.stdin.verify;
       } else {
         kitText = locked.pack.kitText[i.kind];
         // v0.8 (3.6): an event item's run is `sre`'s: its card in place of the implementer's. A locked
@@ -402,6 +409,8 @@ export class Executor implements StepExecutor {
             })
           : launchRaise(i.kind, config));
     if (raise && runPack && i.kind !== 'scan') kitText = withRaiseSkill(kitText, runPack);
+    // autonomy AU-6: never weaken a check, in every build and fix step's kit (when the pack ships it).
+    if (runPack && (i.kind === 'build' || i.kind === 'fix')) kitText = withChecksRule(kitText, runPack);
     const step = await ctx.store.startStep({
       runId: i.runId ?? null,
       workItemId: i.workItemId,
@@ -716,7 +725,8 @@ export class Executor implements StepExecutor {
               : stepMaxTurns(config),
         // The door's bound address, not the configured port (a test binds port 0).
         ...(token ? { mcp: { url: ctx.mcpUrl(), token } } : {}),
-        outputSchema: stepOutputJsonSchema(i.kind),
+        // autonomy AU-4: the review agent's verdict shape (the step is of the verify kind).
+        outputSchema: i.reviewAgent === true ? reviewAgentOutputJsonSchema() : stepOutputJsonSchema(i.kind),
         kitText,
         stdinText,
         ...(raise ? { raise: true } : {}),

@@ -9,6 +9,7 @@ import type {
   HistoryLevel,
   IsolationLevel,
   PolicySpec,
+  ReviewSeverity,
   SecretScanFixtures,
   Tier,
 } from '@asf/api';
@@ -81,6 +82,11 @@ export interface CombinedPolicy {
   history: HistoryLevel | null;
   /** Issue 24: `onboarding.secretScan`, the fixtures per repo URL; null: none declared. */
   secretScan: Record<string, SecretScanFixtures> | null;
+  // ---- autonomy AU-3, AU-4: null when no local policy sets them (a pack's are dropped) ----
+  fixSteps: number | null;
+  followUpOnExhausted: boolean | null;
+  reviewAgent: { fixOn: ReviewSeverity[] | null } | null;
+  // ---- end AU-3, AU-4 ----
 }
 
 /** A parsed Policy document's spec as the api's `PolicySpec` (the same fields). */
@@ -141,6 +147,10 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
           ]),
         )
       : null,
+    // autonomy AU-3, AU-4
+    fixSteps: spec.fixSteps ?? null,
+    followUpOnExhausted: spec.followUpOnExhausted ?? null,
+    reviewAgent: spec.reviewAgent ? { fixOn: spec.reviewAgent.fixOn ? [...spec.reviewAgent.fixOn] : null } : null,
   };
 }
 

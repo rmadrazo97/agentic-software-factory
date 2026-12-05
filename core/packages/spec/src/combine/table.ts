@@ -33,7 +33,7 @@
 // refused by the guardrails layer (`secretFixtureRepoProblems`, case-insensitive URLs); the table
 // still intersects their globs and keeps the first reason, so the result never widens either.
 
-import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
+import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, ReviewSeverity, Tier } from '@asf/api';
 import {
   EGRESS_ORDER as API_EGRESS_ORDER,
   ISOLATION_ORDER as API_ISOLATION_ORDER,
@@ -295,6 +295,36 @@ function onboarding(
   return Object.keys(out).length === 0 ? undefined : { secretScan: out };
 }
 
+// ---- autonomy AU-3, AU-4 ----
+// `fixSteps` (min), `followUpOnExhausted` (false wins) and `reviewAgent` (local policies only) are
+// rules a person merges: a pack policy never sets them (refused by `checkSubset`; under the floor a
+// pack's values are dropped whole), so only the base's stand.
+function autonomy(
+  a: PolicySpec,
+  b: PolicySpec,
+  mode: Mode,
+): Pick<PolicySpec, 'fixSteps' | 'followUpOnExhausted' | 'reviewAgent'> {
+  if (mode === 'floor') {
+    return (
+      prune({ fixSteps: a.fixSteps, followUpOnExhausted: a.followUpOnExhausted, reviewAgent: a.reviewAgent }) ?? {}
+    );
+  }
+  const follow =
+    a.followUpOnExhausted === undefined
+      ? b.followUpOnExhausted
+      : b.followUpOnExhausted === undefined
+        ? a.followUpOnExhausted
+        : a.followUpOnExhausted && b.followUpOnExhausted;
+  const ra = a.reviewAgent;
+  const rb = b.reviewAgent;
+  const reviewAgent =
+    ra === undefined && rb === undefined
+      ? undefined
+      : (prune({ fixOn: intersect(ra?.fixOn, rb?.fixOn) as ReviewSeverity[] | undefined }) ?? {});
+  return prune({ fixSteps: min(a.fixSteps, b.fixSteps), followUpOnExhausted: follow, reviewAgent }) ?? {};
+}
+// ---- end AU-3, AU-4 ----
+
 /** Two policies combined by the table. `floor`: `b` is a pack policy and `a` the base. */
 export function meet(a: PolicySpec, b: PolicySpec, mode: Mode = 'table'): PolicySpec {
   const mt = prune({
@@ -314,6 +344,8 @@ export function meet(a: PolicySpec, b: PolicySpec, mode: Mode = 'table'): Policy
       }),
       packs: prune({ allow: intersect(a.packs?.allow, b.packs?.allow) }),
       onboarding: onboarding(a.onboarding, b.onboarding, mode),
+      // autonomy AU-3, AU-4
+      ...autonomy(a, b, mode),
     }) ?? {}
   );
 }

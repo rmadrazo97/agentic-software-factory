@@ -474,6 +474,12 @@ export interface Forge {
   merge(r: Repo, n: number, expectHeadSha: string, title: string): Promise<{ sha: string }>;
   comment(r: Repo, n: number, body: string): Promise<void>;
   /**
+   * Autonomy AU-4: posts a review of kind COMMENT on PR `n` at `commitSha` as the App: never an
+   * approval or a request for changes (the App's review counts for no branch rule and no owner
+   * decision). Optional: a forge without it gets a plain `comment` instead.
+   */
+  postReview?(r: Repo, n: number, i: { commitSha: string; body: string }): Promise<void>;
+  /**
    * v0.3 §3.3 (request V3-11): the bodies of the comments the App itself wrote on PR `n`, oldest
    * first; never another author's (a person or another App), so a pasted stamp cannot stand for
    * the factory's own comment. Used to find stamped comments before posting one again.

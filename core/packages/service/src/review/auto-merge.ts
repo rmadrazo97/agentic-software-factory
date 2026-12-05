@@ -13,17 +13,20 @@
 // Decision 75: the switch acts only on a repo every judging Policy marks `apps.<name>.reviews:
 // optional`. On any other repo a candidate stays report-only: one `merge.auto` refusal,
 // `reviews-required` alone (expected, not an error), and no fact is read.
-import type { AutoMergeRefusal, EffectiveConfig, Run, WorkItem } from '@asf/api';
+import { type AutoMergeRefusal, type EffectiveConfig, type Run, VERIFY_STATUS_CONTEXT, type WorkItem } from '@asf/api';
 import type { BranchRules, Pr, Repo, Review } from '@asf/seams';
 import { type AutoMergeReport, notBuiltAutoMergeReport, type ServiceContext } from '../context.js';
 import {
+  type AgentReviewedFacts,
   type AutoMergeFacts,
+  type AutoMergeOnMode,
+  autoMergeModeOf,
   autoMergeRefusals,
-  autoMergeSwitch,
   isLowestTier,
   reviewsOptional,
 } from '../gates/auto-merge.js';
 import { joinReports } from '../gates/automerge.js';
+import { latestAgentRow } from './agent.js';
 import { readDiff } from './diff.js';
 import { hasMergeHook, neverMerged, storedTier, tryMerge } from './merge.js';
 import { type Check, ciChecks } from './rules.js';
@@ -72,23 +75,27 @@ export async function tryAutoMerge(
   } catch {
     return 'off';
   }
-  if (!autoMergeSwitch(configs)) return 'off';
+  // autonomy AU-5: `low-risk` or the stricter `agent-reviewed`; anything else is off.
+  const mode = autoMergeModeOf(configs);
+  if (mode === null) return 'off';
   if (!isLowestTier(run)) return 'not-candidate';
   if (!reviewsOptional(configs, run.app)) {
-    await logRefused(ctx, run, pr.headSha, ['reviews-required'], notBuiltAutoMergeReport(), logOnce);
+    await logRefused(ctx, run, pr.headSha, ['reviews-required'], notBuiltAutoMergeReport(), logOnce, mode);
     return 'refused';
   }
 
-  const facts = await readFacts(ctx, m);
+  const facts = await readFacts(ctx, m, mode);
   const refusals = autoMergeRefusals(facts);
   const refuse = (why: readonly AutoMergeRefusal[]) =>
-    logRefused(ctx, run, facts.checkedSha, why, facts.report, logOnce);
+    logRefused(ctx, run, facts.checkedSha, why, facts.report, logOnce, mode);
   if (refusals.length > 0 || !facts.prNow || !facts.ci) {
     await refuse(refusals.length > 0 ? refusals : ['data-unavailable']);
     return 'refused';
   }
   const merged = await tryMerge(ctx, { run, item, pr: facts.prNow, repo, checks: facts.ci, config }, () => true, {
     by: 'auto',
+    // autonomy AU-5
+    autoMode: mode,
     stillClear: () => stillClear(ctx, run.app),
     onKilled: () => refuse(['killed']),
   });
@@ -110,10 +117,12 @@ const REFUSAL_OF = {
 type ReadFacts = AutoMergeFacts & { prNow: Pr | null; ci: Check[] | null };
 
 /** Every fact of the decision, read now, the head and mergeable flag last. */
-async function readFacts(ctx: ServiceContext, m: AutoMergeRequest): Promise<ReadFacts> {
+async function readFacts(ctx: ServiceContext, m: AutoMergeRequest, mode: AutoMergeOnMode): Promise<ReadFacts> {
   const { run, item, pr, repo, config } = m;
   const checkedSha = pr.headSha;
   const all = await ctx.forge.checks(repo, checkedSha).catch(() => null);
+  // autonomy AU-5: the check-weakening flags of the judged head (null: the diff was not read).
+  let weakened: boolean | null = null;
   let truncated = true;
   try {
     const { gitDir } = await ctx.forge.mirror(repo);
@@ -141,6 +150,7 @@ async function readFacts(ctx: ServiceContext, m: AutoMergeRequest): Promise<Read
       storedTier(run),
     );
     report = all ? judged.autoMerge : joinReports([judged.autoMerge, notBuiltAutoMergeReport()]);
+    weakened = judged.weakening === null ? null : judged.weakening.length > 0;
   } catch (err) {
     ctx.log.warn('automerge.auto_facts_failed', { runId: run.id, error: errorName(err) });
     report = notBuiltAutoMergeReport();
@@ -154,6 +164,9 @@ async function readFacts(ctx: ServiceContext, m: AutoMergeRequest): Promise<Read
   }
   const reviews: Review[] | null = await ctx.forge.reviews(repo, pr.number).catch(() => null);
   const killed = !(await stillClear(ctx, run.app));
+  // autonomy AU-5: read before the head, so a push meanwhile is still seen as `head-moved`.
+  const agentReviewed =
+    mode === 'agent-reviewed' ? await agentReviewedFacts(ctx, run, checkedSha, all, weakened) : undefined;
   // v0.8 agentic defence (inv-86): the excepted version read again right before the merge
   // (unreadable: read as one, so the merge is refused).
   const cooldownVersion = await ctx.store.cooldownVersion(run.id).catch(() => 'unreadable');
@@ -177,8 +190,47 @@ async function readFacts(ctx: ServiceContext, m: AutoMergeRequest): Promise<Read
     killed,
     prNow,
     cooldownVersion,
+    ...(agentReviewed ? { agentReviewed } : {}),
   };
 }
+
+// ---- autonomy AU-5 ----
+/**
+ * Whether the item was accepted by the owner (or, once standing accept rules land, by a rule).
+ * An event item's brief (accepted by no person) and any other acceptor are not: fail closed.
+ */
+export function acceptedByOwnerOrRule(
+  brief: { status: string; acceptedBy: number | null } | null,
+  ownerId: number,
+): boolean {
+  return brief !== null && brief.status === 'accepted' && brief.acceptedBy === ownerId;
+}
+
+/** `agent-reviewed`'s own facts, each null when it could not be read. */
+async function agentReviewedFacts(
+  ctx: ServiceContext,
+  run: Run,
+  checkedSha: string,
+  all: readonly { name: string; status: string }[] | null,
+  weakened: boolean | null,
+): Promise<AgentReviewedFacts> {
+  let approvedHead: boolean | null;
+  try {
+    approvedHead = (await latestAgentRow(ctx, run.id, checkedSha))?.verdict === 'approve';
+  } catch {
+    approvedHead = null;
+  }
+  let accepted: boolean | null;
+  try {
+    accepted = acceptedByOwnerOrRule(await ctx.store.getBrief(run.briefId), ctx.config.owner.id);
+  } catch {
+    accepted = null;
+  }
+  const verify = all?.filter((c) => c.name === VERIFY_STATUS_CONTEXT) ?? null;
+  const verifyPassed = verify === null ? null : verify.length > 0 && verify.every((c) => c.status === 'success');
+  return { approvedHead, weakened, verifyPassed, accepted };
+}
+// ---- end AU-5 ----
 
 /** The `merge.auto` refusal row, once per run, head and reasons. A store failure is logged only. */
 async function logRefused(
@@ -188,6 +240,8 @@ async function logRefused(
   refusals: readonly AutoMergeRefusal[],
   report: AutoMergeReport,
   logOnce: (key: string) => boolean,
+  // autonomy AU-5: the mode in force (`low-risk` before AU-5).
+  mode: AutoMergeOnMode = 'low-risk',
 ): Promise<void> {
   const blocked = refusals.includes('report-blocked');
   // A report that said "no" with no reason reads as unreadable (as `joinReports` reads it).
@@ -197,7 +251,7 @@ async function logRefused(
     await ctx.store.appendLog({
       ...runRow(run),
       event: 'merge.auto',
-      data: { mode: 'low-risk', merged: false, headSha, refusals: [...refusals], blockers, mergeSha: null },
+      data: { mode, merged: false, headSha, refusals: [...refusals], blockers, mergeSha: null },
       decision: 'refused',
     });
   } catch (err) {

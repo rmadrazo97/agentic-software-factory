@@ -599,6 +599,9 @@ export const EXPORT_MAP = {
   'crossapp.planned': null,
   'crossapp.leg': null,
   'crossapp.flagged': null,
+  // autonomy AU-3, AU-4: not exported (codes on the run's own log; the PR holds the text).
+  'review.agent': null,
+  'followup.created': null,
 } as const satisfies Record<LogEventName, ExportEntry>;
 
 function matches(

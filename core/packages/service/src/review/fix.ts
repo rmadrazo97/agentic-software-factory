@@ -4,6 +4,7 @@
 
 import type { Readable } from 'node:stream';
 import {
+  canMoveItem,
   type EffectiveConfig,
   type FixInput,
   FixInputSchema,
@@ -23,8 +24,9 @@ import type { ServiceContext } from '../context.js';
 import { levelGate } from '../run/level.js';
 import { deferRun } from '../run/proxy-lost.js';
 import { checkWriteScope } from '../run/scope.js';
+import { createFollowUp } from './follow-up.js';
 import { inline } from './render.js';
-import { type Check, fixAllowed } from './rules.js';
+import { type Check, type FixBudget, fixAllowed, fixBudget, fixCountsOf, fixFits } from './rules.js';
 import {
   briefInput,
   budgetLeftMs,
@@ -50,6 +52,11 @@ export interface FixRequest {
   review?: Review;
   /** Log rows to write in the same transaction as the fix start (newly seen reviews). */
   extraLog?: readonly LogEntryInput[];
+  /**
+   * Autonomy AU-4: the review agent's request for changes (its findings as text), cause `review`.
+   * Past the budget it starts nothing and fails nothing: the owner decides on the pull request.
+   */
+  agentText?: string;
 }
 
 /** Cut to `max` UTF-16 units without splitting a surrogate pair. */
@@ -62,18 +69,32 @@ function cut(text: string, max: number): string {
 export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void> {
   const { run } = f;
   const seen = f.extraLog ?? [];
-  const endWith = async (reason: 'checks' | 'limit' | 'harness') => {
+  const endWith = async (reason: 'checks' | 'limit' | 'harness' | 'review') => {
     for (const row of seen) await ctx.store.appendLog(row);
     await failRun(ctx, run.id, reason);
   };
-  if (!fixAllowed(run.fixSteps)) return endWith('checks');
+  // ---- autonomy AU-3: the budget, shared (v0.1) or split per cause with the hand-over ----
+  const budget = fixBudget(f.config.policy);
+  if (!(await fitsBudget(ctx, run, budget, f.cause))) {
+    // AU-4: the review agent's request past the budget starts nothing; the run waits for the owner.
+    if (f.agentText !== undefined) return;
+    if (budget.kind === 'shared' || f.cause === 'checks') return endWith('checks');
+    if (budget.followUp) return handOver(ctx, f, seen);
+    return endWith('review');
+  }
+  // ---- end AU-3 ----
   const budgetMs = budgetLeftMs(run, f.config.runner.timeoutMinutes);
   if (budgetMs <= 0) return endWith('limit');
   const brief = await ctx.store.getBrief(run.briefId);
   if (!brief || !run.headSha) return endWith('harness');
 
   // The masked review text reaches the agent only through `get_step_input` (held in memory).
-  const reviewText = f.review ? cut(mask(f.review.body), STEP_LIMITS.reviewText) : undefined;
+  // Autonomy AU-4: or the review agent's findings, the same way (data, masked, cut).
+  const reviewText = f.review
+    ? cut(mask(f.review.body), STEP_LIMITS.reviewText)
+    : f.agentText !== undefined
+      ? cut(mask(f.agentText), STEP_LIMITS.reviewText)
+      : undefined;
   const input: FixInput = FixInputSchema.parse({
     kind: 'fix',
     key: f.item.key,
@@ -120,7 +141,13 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
         ...runRow(run),
         event: 'fix.started',
         // The review is named, so a fix lost to a crash reopens it (`fix.lost`, lifecycle review H1).
-        data: { cause: f.cause, fixSteps, ...(f.review ? { reviewId: f.review.id } : {}) },
+        data: {
+          cause: f.cause,
+          fixSteps,
+          ...(f.review ? { reviewId: f.review.id } : {}),
+          // autonomy AU-4
+          ...(f.agentText !== undefined ? { by: 'agent' as const } : {}),
+        },
         decision: 'ok',
       });
     });
@@ -193,7 +220,7 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   );
   const body = [
     `### Fix step ${fixSteps} · ${f.item.key} · run ${run.id}`,
-    `Cause: ${f.cause === 'checks' ? 'red checks' : 'changes requested'}.`,
+    `Cause: ${f.cause === 'checks' ? 'red checks' : f.agentText !== undefined ? 'changes requested by the review agent' : 'changes requested'}.`,
     '',
     "**Agent's claim (not verified)**",
     '',
@@ -216,6 +243,79 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
     if (!(err instanceof StoreConflictError)) throw err;
   }
 }
+
+// ---- autonomy AU-3 ----
+
+/** Whether one more fix step for `cause` fits the run's budget (the shared one reads no log, as v0.1). */
+export async function fitsBudget(
+  ctx: ServiceContext,
+  run: Run,
+  budget: FixBudget,
+  cause: 'checks' | 'review',
+): Promise<boolean> {
+  if (budget.kind === 'shared') return fixAllowed(run.fixSteps);
+  const rows: LogEntryInput[] = [];
+  let afterId: number | undefined;
+  for (;;) {
+    const page = await ctx.store.listLog({ runId: run.id, ...(afterId !== undefined ? { afterId } : {}), limit: 1000 });
+    rows.push(...page);
+    if (page.length < 1000) break;
+    afterId = page[page.length - 1]?.id;
+  }
+  return fixFits(budget, cause, run.fixSteps, fixCountsOf(rows));
+}
+
+/**
+ * AU-3: a change request past the review budget, with `followUpOnExhausted`: a follow-up item takes
+ * the request over (from the pull request's head) and the run is cancelled with reason `review`.
+ * No follow-up could be made (no tracker, a write failed): the run fails `review`, as without the
+ * switch. The review rows are written with the hand-over, so the request is acted on once.
+ */
+async function handOver(ctx: ServiceContext, f: FixRequest, seen: readonly LogEntryInput[]): Promise<void> {
+  const { run } = f;
+  const made = await createFollowUp(ctx, {
+    app: run.app,
+    parentKey: f.item.key,
+    repo: f.repo,
+    prNumber: f.pr.number,
+    headSha: f.pr.headSha,
+    text: f.review?.body ?? '',
+  });
+  if (!made) {
+    for (const row of seen) await ctx.store.appendLog(row);
+    await failRun(ctx, run.id, 'review');
+    return;
+  }
+  try {
+    await ctx.store.tx(async (q) => {
+      for (const row of seen) await q.appendLog(row);
+      await q.appendLog({
+        ...runRow(run),
+        event: 'followup.created',
+        data: { key: made.key, prNumber: f.pr.number, headSha: f.pr.headSha },
+        decision: 'ok',
+      });
+      await q.moveRun(run.id, {
+        from: 'waiting',
+        to: 'cancelled',
+        reason: 'review',
+        actor: SERVICE,
+        ...(canMoveItem(f.item.state, 'cancelled') ? { item: { from: f.item.state, to: 'cancelled' as const } } : {}),
+      });
+    });
+  } catch (err) {
+    if (err instanceof StoreConflictError) return; // killed or moved meanwhile; the follow-up stands
+    throw err;
+  }
+  const body = [
+    `### Handed over · ${f.item.key} · run ${run.id}`,
+    `The fix budget for change requests is used. The request is handed over to ${made.key}, which starts from this pull request's head (${f.pr.headSha}).`,
+  ].join('\n');
+  await ctx.forge
+    .comment(f.repo, f.pr.number, body)
+    .catch(() => ctx.log.warn('review.comment_failed', { runId: run.id }));
+}
+// ---- end AU-3 ----
 
 /**
  * The write-scope pre-check of a fix on a Program pull request (lifecycle review L3): the pull

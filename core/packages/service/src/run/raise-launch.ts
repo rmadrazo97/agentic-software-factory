@@ -21,6 +21,16 @@ export function launchRaise(kind: StepKind, config: Pick<EffectiveConfig, 'lane'
  * pack's `raise` skill (V5-10 choice 1: never in a fixed kit text, so a run without the tool is
  * never told to call it). A pack that ships no skill adds nothing; the caps hold without it (inv-39).
  */
+/**
+ * Autonomy AU-6: a build or fix step's kit text, then the pack's never-weaken-a-check rule
+ * (`CorePack.autonomy.checksRule`). A pack that ships none adds nothing.
+ */
+export function withChecksRule(kitText: string, pack: Pick<CorePack, 'autonomy'>): string {
+  const rule = pack.autonomy?.checksRule;
+  if (!rule) return kitText;
+  return `${kitText.endsWith('\n') ? kitText : `${kitText}\n`}\n${rule}`;
+}
+
 export function withRaiseSkill(kitText: string, pack: Pick<CorePack, 'skills'>): string {
   const skill = pack.skills.raise;
   if (!skill) return kitText;

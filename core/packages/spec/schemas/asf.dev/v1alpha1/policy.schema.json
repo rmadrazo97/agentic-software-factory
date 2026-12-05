@@ -120,8 +120,8 @@
                 "maxLines": { "type": "integer", "minimum": 0 },
                 "require": { "$ref": "#/$defs/statusChecks" },
                 "mode": {
-                  "description": "The auto-merge switch (decision 68). report-only (the default): nothing merges without a person. low-risk: the service merges a change in this tier once every check and blocker passes again at merge. A pack policy cannot turn it on.",
-                  "enum": ["report-only", "low-risk"]
+                  "description": "The auto-merge switch (decision 68). report-only (the default): nothing merges without a person. low-risk: the service merges a change in this tier once every check and blocker passes again at merge. agent-reviewed (autonomy AU-5): as low-risk, and also only when the review agent (reviewAgent) approved the head, no check-weakening flag is raised and the item was accepted by the owner or a standing rule. A pack policy cannot turn it on.",
+                  "enum": ["report-only", "agent-reviewed", "low-risk"]
                 }
               }
             },
@@ -204,6 +204,31 @@
                 "pattern": "^https://github\\.com/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$"
               },
               "additionalProperties": { "$ref": "#/$defs/secretFixtures" }
+            }
+          }
+        },
+        "fixSteps": {
+          "description": "Autonomy AU-3: fix steps per run for red checks, and as many again for change requests (separate budgets). Absent (with followUpOnExhausted absent): one shared budget of 2, and a run past it fails with reason checks. A local policy only.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "followUpOnExhausted": {
+          "description": "Autonomy AU-3: a change request after the review budget is used hands the request over to a follow-up item that starts from the pull request's head; the run is cancelled with reason review instead of failing. A local policy only.",
+          "type": "boolean"
+        },
+        "reviewAgent": {
+          "title": "ReviewAgent",
+          "description": "Autonomy AU-4: an independent, read-only review agent after verify (core:review), posted as a comment review. Present switches it on. A local policy only.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "fixOn": {
+              "description": "Finding severities that start a fix step when the verdict is request-changes. Default: high and medium.",
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "enum": ["high", "medium", "low"] }
             }
           }
         },

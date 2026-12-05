@@ -16,6 +16,7 @@ import {
 } from '@asf/api';
 import type { Pr, Repo, Review } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
+import { reviewAgentPhase } from './agent.js';
 import { tryAutoMerge } from './auto-merge.js';
 import { startFix } from './fix.js';
 import { finishMerged, neverMerged, reportAtMerge, tryMerge } from './merge.js';
@@ -198,6 +199,9 @@ async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Pr
   }
   for (const row of fresh) await ctx.store.appendLog(row);
   if (action.kind !== 'merge') {
+    // autonomy AU-4: with `policy.reviewAgent`, the review agent reviews the head once first (its
+    // request for changes may start a fix); off, this goes straight on (as before).
+    if ((await reviewAgentPhase(ctx, f)) === 'wait') return;
     // Decision 68: no owner approval of the head. With the switch on, a low-risk run may still be
     // merged by the service (`auto-merge.ts`); off, nothing happens here (report-only, inv-43).
     await tryAutoMerge(ctx, f, (key) => {

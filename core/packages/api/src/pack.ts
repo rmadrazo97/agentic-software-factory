@@ -133,6 +133,17 @@ export interface CorePack {
    * is refused by the spec, never skipped.
    */
   readonly policies?: Readonly<Record<string, PolicySpec>>;
+  // ---- autonomy AU-4, AU-6 ----
+  /**
+   * Autonomy text a pinned pack may ship; absent parts switch nothing on. Kept out of `kitText` and
+   * `stdin` (keyed by step kind), so the v0.8 kinds' text is byte-for-byte as before.
+   * - `review` (AU-4): the review agent's kit text (`run` then `core:review`). It runs as a
+   *   read-only step of the verify kind, with verify's stdin sentence. Absent: no review agent
+   *   starts whatever the Policy says (the step is refused `no-kit-text`; the owner reviews).
+   * - `checksRule` (AU-6): `kit/checks.md`, appended to every build and fix step's kit text.
+   */
+  readonly autonomy?: { readonly review?: { readonly kitText: string }; readonly checksRule?: string };
+  // ---- end AU-4, AU-6 ----
 }
 
 /**

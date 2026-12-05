@@ -57,6 +57,11 @@ export function composeCorePack(sources: PackSources): CorePack {
     onboardScripts: Object.freeze(sources.onboardScripts.map((f) => Object.freeze({ ...f }))),
     // A pack read from a local folder has no lock: the service runs no step with it (§3.5).
     source: null,
+    // Autonomy AU-4, AU-6 (as `loadPack`'s `autonomyOf`): the review kit and the checks rule.
+    autonomy: Object.freeze({
+      review: Object.freeze({ kitText: compose(sources, ['run', 'skill:review']) }),
+      checksRule: `${sources.kit.checks}\n`,
+    }),
   };
   return Object.freeze(pack);
 }

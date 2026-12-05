@@ -151,6 +151,17 @@ export function addPolicyRows(rows: RowList, policy: AttributedPolicy, o: Policy
     at('packs', 'allow') ?? (eff ? 'built-in' : null),
   );
 
+  // autonomy AU-3, AU-4: the fix budget, the hand-over and the review agent, where a policy sets them.
+  rows.add(path('fixSteps'), p.fixSteps, at('fixSteps'));
+  rows.add(path('followUpOnExhausted'), p.followUpOnExhausted, at('followUpOnExhausted'));
+  if (p.reviewAgent) {
+    rows.add(
+      path('reviewAgent.fixOn'),
+      p.reviewAgent.fixOn ?? (eff ? ['high', 'medium'] : undefined),
+      at('reviewAgent', 'fixOn') ?? at('reviewAgent'),
+    );
+  }
+
   // Issue 24: onboarding's secret-scan fixtures, per repo, where a policy declares them.
   for (const [url, entry] of Object.entries(p.onboarding?.secretScan ?? {})) {
     const e = (rest: string) => path(`onboarding.secretScan.${url}.${rest}`);

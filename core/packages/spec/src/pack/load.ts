@@ -39,6 +39,7 @@ import { readTree } from '../tree.js';
 import {
   PACK_AGENT_FILE,
   PACK_ANSWER_AGENT_FILE,
+  PACK_CHECKS_RULE_FILE,
   PACK_KIT_COMPOSITION,
   PACK_KIT_FILES,
   PACK_MANIFEST_FILE,
@@ -399,6 +400,8 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
   }
   const triagePrefix = readTriageStdin(r);
   const scripts = readScripts(r, [...present.keys()]);
+  // autonomy AU-6: the checks rule, read when shipped (an older tag has none: nothing is appended).
+  const checksRule = present.has(PACK_CHECKS_RULE_FILE) ? readChecksRule(r) : undefined;
 
   if (
     r.problems.length > 0 ||
@@ -413,7 +416,8 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
     triagePrefix === null ||
     scripts === null ||
     PACK_SKILLS.some((n) => skills[n] === null) ||
-    [...optional.values()].some((b) => b === null)
+    [...optional.values()].some((b) => b === null) ||
+    checksRule === null
   ) {
     if (r.problems.length === 0) {
       const empty = card === '' || card === null ? PACK_AGENT_FILE : PACK_SRE_AGENT_FILE;
@@ -500,9 +504,40 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
     // `CorePack.policies` (request V3-2): set only when the pack ships one, so a pack without
     // policies (core) is the same value as before.
     ...(policies.size > 0 ? { policies: Object.freeze(Object.fromEntries(policies)) } : {}),
+    // autonomy AU-4, AU-6: set only when the pack ships the review skill or the checks rule, so an
+    // older pack is the same value as before.
+    ...autonomyOf(kit.run, optional.get('review') ?? undefined, checksRule),
   };
   return { ok: true, pack: Object.freeze(pack), policies };
 }
+
+// ---- autonomy AU-4, AU-6 ----
+function readChecksRule(r: Reader): string | null {
+  const text = r.text(PACK_CHECKS_RULE_FILE, PACK_TEXT_MAX_BYTES);
+  if (text === null) return null;
+  const body = trimBlankLines(text);
+  if (body === '') {
+    r.add('pack.empty', PACK_CHECKS_RULE_FILE, null, 'the checks rule is empty', 'Write it.');
+    return null;
+  }
+  return body;
+}
+
+/** `CorePack.autonomy`: the review kit (`run`, then `core:review`) and the checks rule, each when shipped. */
+export function autonomyOf(
+  run: string,
+  review: string | undefined,
+  checksRule: string | undefined,
+): Pick<CorePack, 'autonomy'> {
+  if (review === undefined && checksRule === undefined) return {};
+  return {
+    autonomy: Object.freeze({
+      ...(review !== undefined ? { review: Object.freeze({ kitText: `${run}\n\n${review}\n` }) } : {}),
+      ...(checksRule !== undefined ? { checksRule: `${checksRule}\n` } : {}),
+    }),
+  };
+}
+// ---- end AU-4, AU-6 ----
 
 /** `loadPack` refused the files (the caller's `PackRefused('invalid')`). */
 export class PackLoadError extends Error {

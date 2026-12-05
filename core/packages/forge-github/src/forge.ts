@@ -568,6 +568,21 @@ export class GitHubForge implements Forge {
     );
   }
 
+  /** Autonomy AU-4: a COMMENT review at `commitSha` (never APPROVE or REQUEST_CHANGES). */
+  async postReview(r: Repo, n: number, i: { commitSha: string; body: string }): Promise<void> {
+    const kit = this.kit(r, 'pr');
+    await call('POST review', () =>
+      kit.rest.pulls.createReview({
+        owner: r.owner,
+        repo: r.name,
+        pull_number: n,
+        commit_id: i.commitSha,
+        body: cut(i.body, TEXT_LIMITS.body),
+        event: 'COMMENT',
+      }),
+    );
+  }
+
   /**
    * v0.3 §3.3 (request V3-11): the App's own comments on PR `n`, oldest first. GitHub marks a
    * comment written with an installation token with `performed_via_github_app`; only those of this

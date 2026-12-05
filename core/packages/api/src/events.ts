@@ -33,6 +33,8 @@ import {
   RAISE_CAPS,
   RAISE_REFUSALS,
 } from './raise.js';
+// autonomy AU-4
+import { REVIEW_AGENT_VERDICTS } from './review-agent.js';
 import { SreWakeupSchema } from './sre.js';
 import {
   AUTO_MERGE_BLOCKERS,
@@ -451,6 +453,8 @@ export const LOG_EVENTS = {
       cause: z.enum(['checks', 'review']),
       fixSteps: count,
       reviewId: z.number().int().positive().optional(),
+      /** Autonomy AU-4: `agent` when the review agent's request for changes started it. */
+      by: z.literal('agent').optional(),
     })
     .strict(),
   /**
@@ -627,7 +631,8 @@ export const LOG_EVENTS = {
    */
   'merge.auto': z
     .object({
-      mode: z.literal('low-risk' satisfies AutoMergeMode),
+      // autonomy AU-5: `agent-reviewed` too.
+      mode: z.enum(['low-risk', 'agent-reviewed'] as const satisfies readonly AutoMergeMode[]),
       merged: z.boolean(),
       headSha: ShaSchema,
       refusals: z.array(z.enum(AUTO_MERGE_REFUSALS)).max(AUTO_MERGE_REFUSALS.length),
@@ -795,6 +800,35 @@ export const LOG_EVENTS = {
     .strict(),
   /** MAP: the item went on the needs-you list for a cross-app reason. */
   'crossapp.flagged': z.object({ flag: z.enum(CROSS_APP_FLAGS) }).strict(),
+
+  // ---- autonomy AU-3, AU-4 (docs/poc/plan-autonomy.md) ----
+
+  /**
+   * AU-4: the review agent reviewed one head (or could not). `verdict` null: no usable verdict (a
+   * bad output, a refused or timed-out step, no budget left), which approves nothing. Counts per
+   * severity only, never the text (that is on the pull request). `posted`: the COMMENT review (or,
+   * on a forge without reviews, the comment) went up. `fix`: the verdict starts a fix step.
+   */
+  'review.agent': z
+    .object({
+      headSha: ShaSchema,
+      verdict: z.enum(REVIEW_AGENT_VERDICTS).nullable(),
+      high: count,
+      medium: count,
+      low: count,
+      posted: z.boolean(),
+      fix: z.boolean(),
+    })
+    .strict(),
+  /**
+   * AU-3: a change request after the review fix budget was used, handed over to a follow-up item
+   * (`key`) that starts from the pull request's head; the run is then cancelled with reason
+   * `review`. `prNumber` and `headSha` name where the follow-up starts.
+   */
+  'followup.created': z
+    .object({ key: WorkItemKeySchema, prNumber: z.number().int().positive(), headSha: ShaSchema })
+    .strict(),
+  // ---- end AU-3, AU-4 ----
 } as const satisfies Record<string, z.ZodType>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;

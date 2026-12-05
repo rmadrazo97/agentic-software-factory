@@ -1,5 +1,6 @@
 // One Policy document's guardrail fields (spec "Policy"; v0.3 §3.5), shared by `config.ts`
 // (`SpecApi.combine`, `EffectiveConfig`) and `pack.ts` (`CorePack.policies`). Types only.
+import type { ReviewSeverity } from './review-agent.js';
 import type { AppReviews, AutoMergeMode, Tier } from './states.js';
 
 export type EgressLevel = 'none' | 'package-mirrors' | 'open';
@@ -41,4 +42,12 @@ export interface PolicySpec {
    * policy only: a pack policy cannot declare them (the combine floor drops them).
    */
   onboarding?: { secretScan?: Record<string, { fixtures: string[]; reason: string }> };
+  // ---- autonomy AU-3, AU-4 (local policies only: a pack policy cannot set them) ----
+  /** AU-3: fix steps per budget (red checks, change requests), 0 to 5. Absent: one shared budget of 2. */
+  fixSteps?: number;
+  /** AU-3: a change request after the review budget is used starts a follow-up item instead of failing. */
+  followUpOnExhausted?: boolean;
+  /** AU-4: the independent review agent after verify; `fixOn`, the severities that start a fix step. */
+  reviewAgent?: { fixOn?: ReviewSeverity[] };
+  // ---- end AU-3, AU-4 ----
 }
