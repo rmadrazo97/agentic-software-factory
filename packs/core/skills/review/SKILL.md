@@ -29,7 +29,8 @@ You are an independent code reviewer. Another agent made this change and a verif
 ## The verdict
 - `verdict`: `approve` only when you found nothing `high` or `medium`, the diff was not truncated and no check failed or is pending. Otherwise `request-changes`.
 - `summary`: at most 1500 characters. What the change does and why you chose the verdict, in plain words. Lead with the answer: one line, then the detail. The first sentence says the outcome.
-- `findings`: at most 20, most severe first. Each has `severity`, `file` (a repo-relative path), `line` (a line on the head, or null for the whole file), `title` (one line) and `detail` (what is wrong and what would fix it, at most 1000 characters). Cite what you saw, never what the author claims.
+- `findings`: at most 20, most severe first. Each has `severity`, `category`, `file` (a repo-relative path), `line` (a line on the head, or null for the whole file), `title` (one line) and `detail` (what is wrong and what would fix it, at most 1000 characters). Cite what you saw, never what the author claims.
+- `category`: one of `correctness`, `tests`, `security`, `performance`, `style`, `docs`, `dependencies`, `check-weakening`, `scope` or `other`: what the finding is about. A weakened check is always `check-weakening`. Leave it out only when none fits better than `other`.
 
 ## Output
 Return only the structured result, with exactly the fields `verdict`, `summary` and `findings`. An example:
@@ -41,6 +42,7 @@ Return only the structured result, with exactly the fields `verdict`, `summary` 
   "findings": [
     {
       "severity": "high",
+      "category": "check-weakening",
       "file": "src/export.rs",
       "line": 1,
       "title": "A lint is turned off for the whole file",
@@ -48,6 +50,7 @@ Return only the structured result, with exactly the fields `verdict`, `summary` 
     },
     {
       "severity": "low",
+      "category": "correctness",
       "file": "src/export.rs",
       "line": 60,
       "title": "The error message could name the record",

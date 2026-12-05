@@ -64,6 +64,8 @@ const WEAKENING_TEXT: Record<CheckWeakeningHit['kind'], string> = {
   suppression: 'a new suppression',
   'deleted-test': 'a deleted test',
   'outside-app': "outside the app's root",
+  // AU fixes S-M2
+  'weakened-test': 'a test edit that removes an assertion or a test, or shortens the file',
 };
 
 /** What the comment says about merging: who merges this pull request, if anyone. */
@@ -75,10 +77,15 @@ function mergeLine(f: ReviewFacts): string {
   return 'nothing merges without your approval on this head';
 }
 
-/** One line of untrusted text: masked, no line breaks, no HTML, no mentions, no table breaks. */
+/**
+ * One line of untrusted text: masked, no line breaks, no HTML, no mentions, no table breaks.
+ * AU fixes S-L1: `&` is escaped first, so a spelled entity (`&#64;x`, `&#35;1`, `http&#58;//`)
+ * shows as typed and never renders as a mention, a reference or a link.
+ */
 export function inline(text: string, max = 1000): string {
   const one = mask(text)
     .replace(/\s+/g, ' ')
+    .replace(/&/g, '&amp;')
     .replace(/[<>]/g, (c) => (c === '<' ? '&lt;' : '&gt;'))
     .replace(/@/g, '＠')
     .replace(/\|/g, '\\|')

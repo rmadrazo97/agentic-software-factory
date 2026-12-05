@@ -9,7 +9,15 @@
 // token or a number; the store's CHECKs refuse anything else.
 import { z } from 'zod';
 import { AppNameSchema, WORK_ITEM_KEY_RE } from './ids.js';
-import { ALWAYS_HUMAN_PATHS, forbiddenClass, matchAny, neverAutoMergeClass } from './paths.js';
+import {
+  ALWAYS_HUMAN_PATHS,
+  forbiddenClass,
+  isCheckConfigPath,
+  matchAny,
+  neverAutoMergeClass,
+  pathSegments,
+} from './paths.js';
+import { isTestPath } from './review-agent.js';
 import { ITEM_ROUTES, type ItemRoute } from './states.js';
 
 /** Where a lesson came from. */
@@ -36,7 +44,8 @@ export const LESSON_CATEGORIES = [
   'follow-up',
 ] as const;
 export type LessonCategory = (typeof LESSON_CATEGORIES)[number];
-const FINDING_CATEGORIES: readonly LessonCategory[] = LESSON_CATEGORIES.slice(0, 10);
+/** The finding categories: the review agent's (`REVIEW_FINDING_CATEGORIES`; a test holds them equal). */
+export const FINDING_CATEGORIES: readonly LessonCategory[] = LESSON_CATEGORIES.slice(0, 10);
 
 export const LESSON_SEVERITIES = ['high', 'medium', 'low', 'info'] as const;
 export type LessonSeverity = (typeof LESSON_SEVERITIES)[number];
@@ -147,11 +156,18 @@ export function lessonItemKey(v: unknown): string | null {
  * always-human class, its never-auto-merge class (`instruction`, `dependency-manifest`, …), else
  * its app-relative top folder when that is a plain lower-case name, else `root` for a top-level
  * file, else `other`. `appRoot` (MAP) is stripped first.
+ *
+ * AU fixes S-L7: with `changed` (the pull request's changed paths, from the forge), a top folder is
+ * kept only when a changed path has the same top folder (app-relative); else `other`. A path a model
+ * wrote (a review finding's `file`) cannot carry a word of its own into a lesson as a folder name.
  */
-export function lessonArea(path: unknown, appRoot = ''): string {
+export function lessonArea(path: unknown, appRoot = '', changed?: readonly string[]): string {
   if (typeof path !== 'string' || path === '' || path.length > 1024) return 'other';
-  let p = path.replace(/^\.?\/+/, '');
-  if (appRoot !== '' && p.startsWith(`${appRoot}/`)) p = p.slice(appRoot.length + 1);
+  const rel = (q: string): string => {
+    const s = q.replace(/^\.?\/+/, '');
+    return appRoot !== '' && s.startsWith(`${appRoot}/`) ? s.slice(appRoot.length + 1) : s;
+  };
+  const p = rel(path);
   if (forbiddenClass(p, []) !== null) return 'forbidden';
   if (matchAny(ALWAYS_HUMAN_PATHS, p)) return 'always-human';
   const cls = neverAutoMergeClass(p);
@@ -159,7 +175,34 @@ export function lessonArea(path: unknown, appRoot = ''): string {
   const parts = p.split('/');
   if (parts.length === 1) return 'root';
   const top = (parts[0] ?? '').toLowerCase();
-  return LESSON_AREA_RE.test(top) ? top : 'other';
+  if (!LESSON_AREA_RE.test(top)) return 'other';
+  if (changed !== undefined) {
+    const seen = changed.some((c) => {
+      if (typeof c !== 'string') return false;
+      const segs = rel(c).split('/');
+      return segs.length > 1 && (segs[0] ?? '').toLowerCase() === top;
+    });
+    if (!seen) return 'other';
+  }
+  return top;
+}
+
+/**
+ * AU fixes C-M3: a review finding's category: the one it names when that is a finding category,
+ * else one derived from its file's path class (AU-6): `check-config` is `check-weakening`, a test
+ * path `tests`, a dependency manifest `dependencies`, a Markdown or text document `docs`; else `other`.
+ */
+export function findingCategoryOf(f: { readonly category?: unknown; readonly file?: unknown }): LessonCategory {
+  if (typeof f.category === 'string' && (FINDING_CATEGORIES as readonly string[]).includes(f.category)) {
+    return f.category as LessonCategory;
+  }
+  const file = typeof f.file === 'string' && f.file.length <= 1024 ? f.file.replace(/^\.?\/+/, '') : '';
+  if (file === '' || pathSegments(file) === null) return 'other';
+  if (isCheckConfigPath(file)) return 'check-weakening';
+  if (isTestPath(file)) return 'tests';
+  if (neverAutoMergeClass(file) === 'dependency-manifest') return 'dependencies';
+  if (/\.(?:md|mdx|markdown|rst|adoc|txt)$/i.test(file) || /^docs?\//i.test(file)) return 'docs';
+  return 'other';
 }
 
 /** The most common area of a set of paths (ties: the first in order), `any` for none. */

@@ -24,6 +24,7 @@ import { createFollowUp } from '../items/follow-up.js';
 import { pollOrigin, pollTrackerItems } from '../items/poll.js';
 import { renderReviewComment } from '../review/render.js';
 import {
+  announcedAtOf,
   autoAcceptRuleFor,
   requestOriginOf,
   serviceAcceptOf,
@@ -213,6 +214,49 @@ describe('AU-1 trackerAcceptFor (pure)', () => {
       ok: false,
       refused: 'no-owner-signal',
     });
+  });
+  // AU fixes S-L3: with status comments on, the signal must postdate this version's announcement.
+  it('status comments on: a signal before this version was announced on the issue does not accept it', () => {
+    const announcedAt = new Date('2026-11-30T09:05:00.300Z');
+    // Meant for the version the issue showed before (the draft was re-written meanwhile).
+    const early = sig({ at: new Date('2026-11-30T09:03:00Z') });
+    expect(trackerAcceptFor({ ...base(), signals: [early], announcedAt })).toEqual({
+      ok: false,
+      refused: 'no-owner-signal',
+    });
+    const after = sig({ at: new Date('2026-11-30T09:05:00Z') });
+    expect(trackerAcceptFor({ ...base(), signals: [early, after], announcedAt })).toMatchObject({
+      ok: true,
+      signal: after,
+    });
+  });
+  it('status comments on but this version not announced yet: refused, whatever the signals', () => {
+    expect(trackerAcceptFor({ ...base(), signals: [sig()], announcedAt: null })).toEqual({
+      ok: false,
+      refused: 'not-announced',
+    });
+  });
+  it('status comments off (no announcement known): the draft time binds, as before', () => {
+    expect(trackerAcceptFor({ ...base(), signals: [sig()] })).toMatchObject({ ok: true });
+  });
+  it("announcedAtOf reads the version's `picked-up` claim only while status comments are on", async () => {
+    const at = new Date('2026-11-30T09:05:00Z');
+    const asked: unknown[] = [];
+    const port = {
+      updateClaimedAt: async (i: unknown) => {
+        asked.push(i);
+        return at;
+      },
+    };
+    const on = { deploy: { tracker: { updates: 'brief' } } };
+    const ctx = (config: object, store: object) =>
+      ({ config, store }) as unknown as Parameters<typeof announcedAtOf>[0];
+    expect(await announcedAtOf(ctx({}, { trackerUpdates: port }), 'w', 2)).toBeUndefined();
+    expect(await announcedAtOf(ctx(on, {}), 'w', 2)).toBeUndefined();
+    expect(await announcedAtOf(ctx(on, { trackerUpdates: port }), 'w', 2)).toBe(at);
+    expect(asked).toEqual([{ workItemId: 'w', kind: 'picked-up', ref: 'v2' }]);
+    const broken = { updateClaimedAt: async () => Promise.reject(new Error('down')) };
+    expect(await announcedAtOf(ctx(on, { trackerUpdates: broken }), 'w', 2)).toBeNull();
   });
   it('exclusions: onboarding, program, cross-app, open questions, private, gated, unaccepted raise, event', () => {
     expect(decide({ body: { route: 'onboard' } })).toEqual({ ok: false, refused: 'onboarding' });

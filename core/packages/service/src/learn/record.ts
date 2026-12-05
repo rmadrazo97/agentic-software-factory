@@ -13,7 +13,7 @@
 // with codes only, and the run goes on exactly as without AU-17.
 import {
   dominantArea,
-  findingCategory,
+  findingCategoryOf,
   type LessonInput,
   type LessonStore,
   lessonArea,
@@ -116,7 +116,8 @@ export async function recordDeclined(d: LearnDeps, i: { run: Run; item: WorkItem
 /**
  * A review-agent finding as AU-4's `review` step yields it. Only these four fields are read, and
  * only as codes: `file` becomes a coarse area (`lessonArea`), `category` one of the fixed finding
- * categories (else `other`), `severity` one of `high|medium|low|info` (else none); `line` is not
+ * categories (AU fixes C-M3: absent or unknown, derived from the file's path class:
+ * `findingCategoryOf`), `severity` one of `high|medium|low|info` (else none); `line` is not
  * kept. Any other field (a message, a suggestion) is ignored.
  */
 export interface ReviewFindingLike {
@@ -131,11 +132,15 @@ export interface ReviewFindingLike {
  * after the verdict is checked). Findings are grouped by category, area and severity; one lesson
  * per group and head, so a retried step records nothing twice. Off (no `learn: true`): nothing.
  * Returns the number of lessons written. Never throws.
+ *
+ * AU fixes S-L7: `changed` is the pull request's changed paths (the forge's list): a finding's top
+ * folder is kept as its area only when a changed path has it (else `other`). Absent: none is kept.
  */
 export async function recordReviewFindings(
   d: LearnDeps,
   run: Pick<Run, 'id' | 'app' | 'workItemId' | 'headSha'>,
   findings: readonly ReviewFindingLike[],
+  changed: readonly string[] = [],
 ): Promise<number> {
   const port = portOf(d);
   if (!port || !Array.isArray(findings) || findings.length === 0) return 0;
@@ -151,8 +156,8 @@ export async function recordReviewFindings(
   const root = appRootOf(d, run.app);
   const groups = new Map<string, Omit<LessonInput, 'dedupe' | 'at' | 'app' | 'itemKey' | 'route'>>();
   for (const f of findings.slice(0, 1000)) {
-    const category = findingCategory(f?.category);
-    const area = lessonArea(f?.file, root);
+    const category = findingCategoryOf(f ?? {});
+    const area = lessonArea(f?.file, root, Array.isArray(changed) ? changed : []);
     const severity = lessonSeverity(f?.severity);
     const k = `${category}:${area}:${severity ?? 'none'}`;
     const g = groups.get(k);

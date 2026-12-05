@@ -107,6 +107,11 @@ export const VISUAL_RULES = [
   'html-import',
   'html-css-url',
   'html-css-expression',
+  // AU fixes S-L4
+  'html-image-set',
+  'html-entity',
+  'html-tag',
+  'html-attribute',
 ] as const;
 export type VisualRule = (typeof VISUAL_RULES)[number];
 
@@ -173,30 +178,395 @@ function mermaidProblem(body: string): VisualRule | null {
   return null;
 }
 
-/** Numeric and the few named entities that spell a scheme, decoded; whitespace and controls removed. */
+// ---- AU fixes S-L4: decoding before the scan, and the allowlists ----
+
+/**
+ * The named character references a mock may hold, decoded before the scan (with `;`; the names that
+ * spell URL punctuation are here so a spelled scheme is caught). Any other `&name;` is refused
+ * (`html-entity`): the scan cannot see through a reference it does not decode.
+ */
+const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  copy: '©',
+  reg: '®',
+  trade: '™',
+  middot: '·',
+  bull: '•',
+  hellip: '…',
+  ndash: '–',
+  mdash: '—',
+  lsquo: '‘',
+  rsquo: '’',
+  ldquo: '“',
+  rdquo: '”',
+  laquo: '«',
+  raquo: '»',
+  larr: '←',
+  rarr: '→',
+  uarr: '↑',
+  darr: '↓',
+  harr: '↔',
+  times: '×',
+  divide: '÷',
+  deg: '°',
+  plusmn: '±',
+  euro: '€',
+  pound: '£',
+  yen: '¥',
+  cent: '¢',
+  sect: '§',
+  para: '¶',
+  check: '✓',
+  cross: '✗',
+  colon: ':',
+  sol: '/',
+  bsol: '\\',
+  lpar: '(',
+  rpar: ')',
+  period: '.',
+  comma: ',',
+  semi: ';',
+  excl: '!',
+  quest: '?',
+  num: '#',
+  percnt: '%',
+  equals: '=',
+  plus: '+',
+  commat: '@',
+  lowbar: '_',
+  dollar: '$',
+  tab: '\t',
+  newline: '\n',
+};
+
+function codePoint(n: number): string {
+  return Number.isFinite(n) ? String.fromCodePoint(n % 0x110000) : '�';
+}
+
+/** Numeric and known named references decoded; an unknown named one is kept as written. */
+function decodeEntities(s: string): string {
+  return s
+    .replace(/&#x([0-9a-f]{1,8});?/gi, (_m, h: string) => codePoint(Number.parseInt(h, 16)))
+    .replace(/&#([0-9]{1,10});?/g, (_m, d: string) => codePoint(Number.parseInt(d, 10)))
+    .replace(/&([a-z][a-z0-9]*);/gi, (m, n: string) => NAMED_ENTITIES[n.toLowerCase()] ?? m);
+}
+
+/** An `&name;` the decoder does not know (refused). */
+function unknownEntity(body: string): boolean {
+  for (const m of body.matchAll(/&([a-z][a-z0-9]*);/gi)) {
+    if (!Object.hasOwn(NAMED_ENTITIES, (m[1] ?? '').toLowerCase())) return true;
+  }
+  return false;
+}
+
+/** CSS escapes decoded (`\75 rl(` is `url(`; `\:` is `:`); an escaped line break is dropped. */
+function decodeCssEscapes(s: string): string {
+  return s
+    .replace(/\\([0-9a-f]{1,6})[ \t\n\f]?/gi, (_m, h: string) => codePoint(Number.parseInt(h, 16)))
+    .replace(/\\\n/g, '')
+    .replace(/\\([^\n])/g, '$1');
+}
+
+/**
+ * The body as a browser could read a scheme or a CSS function in it: references and CSS escapes
+ * decoded (twice: an escape may spell a reference, and the other way round), whitespace and
+ * controls removed, lower-cased.
+ */
 function normalisedForSchemes(body: string): string {
   return (
-    body
-      .replace(/&#x([0-9a-f]+);?/gi, (_m, h: string) => String.fromCodePoint(Number.parseInt(h, 16) % 0x110000))
-      .replace(/&#([0-9]+);?/g, (_m, d: string) => String.fromCodePoint(Number.parseInt(d, 10) % 0x110000))
-      .replace(/&colon;/gi, ':')
-      .replace(/&tab;|&newline;/gi, '')
+    decodeCssEscapes(decodeEntities(decodeCssEscapes(decodeEntities(body))))
       // biome-ignore lint/suspicious/noControlCharactersInRegex: controls split a scheme in a browser's eyes only.
       .replace(/[\s\u0000-\u001f]+/g, '')
       .toLowerCase()
   );
 }
 
-/** Attributes that load or navigate to a URL, and their value (quoted or bare). */
-const URL_ATTR =
-  /(?:^|[\s"'/<`])(src|href|srcset|action|formaction|poster|background|data|xlink:href|ping|cite|longdesc|manifest|codebase)\s*=\s*("[^"]*"|'[^']*'|`[^`]*`|[^\s>]*)/gi;
+/** The elements a mock may use: static HTML and inline SVG shapes. Anything else is `html-tag`. */
+const ALLOWED_TAGS: ReadonlySet<string> = new Set([
+  'html',
+  'head',
+  'body',
+  'title',
+  'style',
+  'main',
+  'header',
+  'footer',
+  'nav',
+  'section',
+  'article',
+  'aside',
+  'div',
+  'span',
+  'p',
+  'br',
+  'hr',
+  'wbr',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'ul',
+  'ol',
+  'li',
+  'dl',
+  'dt',
+  'dd',
+  'table',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'th',
+  'td',
+  'caption',
+  'colgroup',
+  'col',
+  'strong',
+  'em',
+  'b',
+  'i',
+  'u',
+  's',
+  'small',
+  'mark',
+  'code',
+  'pre',
+  'kbd',
+  'samp',
+  'var',
+  'blockquote',
+  'q',
+  'abbr',
+  'cite',
+  'dfn',
+  'time',
+  'sup',
+  'sub',
+  'del',
+  'ins',
+  'figure',
+  'figcaption',
+  'address',
+  'label',
+  'input',
+  'button',
+  'select',
+  'option',
+  'optgroup',
+  'textarea',
+  'fieldset',
+  'legend',
+  'details',
+  'summary',
+  'progress',
+  'meter',
+  'output',
+  'a',
+  'img',
+  // inline SVG: shapes, text and gradients (no `use`, `image`, `foreignObject`, `animate`, `set`)
+  'svg',
+  'g',
+  'path',
+  'rect',
+  'circle',
+  'ellipse',
+  'line',
+  'polyline',
+  'polygon',
+  'text',
+  'tspan',
+  'desc',
+  'defs',
+  'lineargradient',
+  'radialgradient',
+  'stop',
+]);
 
-/** A relative URL, a fragment or an inline `data:image/` is kept; a scheme, `//` or `\\` is external. */
-function externalUrl(value: string): boolean {
-  const v = normalisedForSchemes(value.replace(/^["'`]|["'`]$/g, ''));
-  if (/^[/\\]{2}/.test(v) || /^[/\\][/\\]/.test(v)) return true;
-  return /^[a-z][a-z0-9+.-]*:/.test(v) && !v.startsWith('data:image/');
+/** The attributes a mock may use (plus `aria-*` and `data-*`). No URL attribute is among them. */
+const ALLOWED_ATTRS: ReadonlySet<string> = new Set([
+  'class',
+  'id',
+  'style',
+  'title',
+  'lang',
+  'dir',
+  'role',
+  'hidden',
+  'tabindex',
+  'translate',
+  'colspan',
+  'rowspan',
+  'scope',
+  'headers',
+  'span',
+  'type',
+  'name',
+  'value',
+  'placeholder',
+  'checked',
+  'disabled',
+  'selected',
+  'readonly',
+  'for',
+  'alt',
+  'open',
+  'min',
+  'max',
+  'step',
+  'low',
+  'high',
+  'optimum',
+  'rows',
+  'cols',
+  'size',
+  'maxlength',
+  'minlength',
+  'multiple',
+  'required',
+  'label',
+  'datetime',
+  'start',
+  'reversed',
+  'width',
+  'height',
+  'align',
+  'valign',
+  // SVG presentation and geometry
+  'viewbox',
+  'xmlns',
+  'd',
+  'fill',
+  'stroke',
+  'stroke-width',
+  'stroke-linecap',
+  'stroke-linejoin',
+  'stroke-dasharray',
+  'stroke-dashoffset',
+  'stroke-miterlimit',
+  'stroke-opacity',
+  'fill-opacity',
+  'fill-rule',
+  'clip-rule',
+  'opacity',
+  'color',
+  'cx',
+  'cy',
+  'r',
+  'rx',
+  'ry',
+  'x',
+  'y',
+  'x1',
+  'y1',
+  'x2',
+  'y2',
+  'dx',
+  'dy',
+  'points',
+  'transform',
+  'font-size',
+  'font-family',
+  'font-weight',
+  'font-style',
+  'text-anchor',
+  'dominant-baseline',
+  'letter-spacing',
+  'offset',
+  'stop-color',
+  'stop-opacity',
+  'gradientunits',
+  'gradienttransform',
+  'preserveaspectratio',
+  'vector-effect',
+  'shape-rendering',
+]);
+
+/** The one `xmlns` value an inline SVG may carry. */
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/**
+ * Every tag and attribute of the body, against the allowlists. A `<` that opens no tag (`a < b`)
+ * is text; `<!doctype html>` and a comment opener are the only declarations; `<?` and any other
+ * `<!` are refused. Tags inside a comment, `<style>` or `<title>` are checked too (fail closed).
+ */
+function markupProblem(body: string): VisualRule | null {
+  const n = body.length;
+  let i = 0;
+  while (i < n) {
+    const lt = body.indexOf('<', i);
+    if (lt < 0) return null;
+    i = lt + 1;
+    const next = body[i] ?? '';
+    if (next === '!') {
+      if (body.startsWith('<!--', lt)) {
+        i = lt + 4;
+        continue;
+      }
+      if (/^<!doctype\s+html\s*>/i.test(body.slice(lt, lt + 40))) {
+        i = body.indexOf('>', lt) + 1;
+        continue;
+      }
+      return 'html-tag';
+    }
+    if (next === '?') return 'html-tag';
+    const closing = next === '/';
+    if (closing) i += 1;
+    const m = /^[A-Za-z][A-Za-z0-9:-]*/.exec(body.slice(i, i + 64));
+    if (!m) continue; // text: `a < b`, `</ x`
+    const tag = m[0].toLowerCase();
+    if (!ALLOWED_TAGS.has(tag)) return 'html-tag';
+    i += m[0].length;
+    // Attributes, as a browser reads them, up to the tag's `>`.
+    for (;;) {
+      while (i < n && /[\s/]/.test(body[i] as string)) i += 1;
+      if (i >= n || body[i] === '>') break;
+      const start = i;
+      i += 1; // a name may start with `=` (a browser keeps it in the name)
+      while (i < n && !/[\s/>=]/.test(body[i] as string)) i += 1;
+      const attr = body.slice(start, i).toLowerCase();
+      while (i < n && /\s/.test(body[i] as string)) i += 1;
+      let value = '';
+      if (body[i] === '=') {
+        i += 1;
+        while (i < n && /\s/.test(body[i] as string)) i += 1;
+        const q = body[i];
+        if (q === '"' || q === "'") {
+          const end = body.indexOf(q, i + 1);
+          value = body.slice(i + 1, end < 0 ? n : end);
+          i = end < 0 ? n : end + 1;
+        } else {
+          const s = i;
+          while (i < n && !/[\s>]/.test(body[i] as string)) i += 1;
+          value = body.slice(s, i);
+        }
+      }
+      if (closing) continue;
+      if (attr === 'xmlns') {
+        if (tag !== 'svg' || decodeEntities(value).trim() !== SVG_NS) return 'html-attribute';
+        continue;
+      }
+      if (attr.startsWith('aria-') || attr.startsWith('data-')) {
+        if (!/^(?:aria|data)-[a-z0-9-]+$/.test(attr)) return 'html-attribute';
+        continue;
+      }
+      if (!ALLOWED_ATTRS.has(attr)) return 'html-attribute';
+    }
+    i += 1;
+  }
+  return null;
 }
+// ---- end AU fixes S-L4 ----
+
+/** Attributes that load or navigate to a URL (AU fixes S-L4: any of them is refused, whatever its value). */
+const URL_ATTR =
+  /(?:^|[\s"'/<`])(?:src|href|srcset|imagesrcset|lowsrc|dynsrc|action|formaction|poster|background|data|xlink:href|ping|cite|longdesc|manifest|codebase|usemap)\s*=/i;
 
 function htmlProblem(body: string): VisualRule | null {
   if (utf8Bytes(body) > VISUAL_LIMITS.htmlBytes) return 'too-large';
@@ -217,21 +587,33 @@ function htmlProblem(body: string): VisualRule | null {
   if (flat.includes('expression(') || flat.includes('-moz-binding') || flat.includes('behavior:')) {
     return 'html-css-expression';
   }
+  // AU fixes S-L4: `image-set(` (and `-webkit-image-set(`) picks a URL as `url(` does, quoted or not.
+  if (flat.includes('image-set(')) return 'html-image-set';
   // `url(` only to an inline `data:` image; anything else would fetch.
   for (const m of flat.matchAll(/url\(([^)]*)/g)) {
     if (!/^["']?data:image\//.test(m[1] ?? '')) return 'html-css-url';
   }
-  // Every URL attribute is relative, a fragment or an inline `data:image/`.
-  for (const m of body.matchAll(URL_ATTR)) if (externalUrl(m[2] ?? '')) return 'html-external-url';
-  return null;
+  // AU fixes S-L4: no URL attribute at all (`src`, `href`, `srcset`, `xlink:href`, `action`,
+  // `formaction`, `poster`, `background`, …), whatever its value: a mock loads and links nothing.
+  if (URL_ATTR.test(body)) return 'html-external-url';
+  // AU fixes S-L4: a reference the scan cannot decode, then the tag and attribute allowlists.
+  if (unknownEntity(body)) return 'html-entity';
+  return markupProblem(body);
 }
 
 /**
  * The first rule a visual breaks, or null when it may be kept. Pure. Mermaid must be one diagram of
  * `MERMAID_TYPES`, plain text (no HTML, directive, `click`, link or fence). HTML must hold no
- * `<script`, `on*=` handler, `javascript:` URL, external `src`/`href` (http, https or `//`),
- * `<iframe`, `<object`, `<embed`, `<link`, `<meta`, `<base`, `<form`, `@import`, or `url(` to
- * anything but `data:`. Both refuse a control, bidi or invisible character and an oversized body.
+ * `<script`, `on*=` handler, `javascript:` URL, URL attribute (`src`, `href`, `srcset`,
+ * `xlink:href`, `action`, `formaction`, `poster`, `background`, …, whatever the value),
+ * `<iframe`, `<object`, `<embed`, `<link`, `<meta`, `<base`, `<form`, `@import`, `image-set(`, or
+ * `url(` to anything but `data:image/`, read after references and CSS escapes are decoded; and
+ * (AU fixes S-L4) only the tags and attributes of the allowlists (`ALLOWED_TAGS`, `ALLOWED_ATTRS`,
+ * `aria-*`, `data-*`) and known named references. Both kinds refuse a control, bidi or invisible
+ * character and an oversized body.
+ *
+ * The check is one layer: every surface that renders a stored mock must also send
+ * `VISUAL_HTML_CSP` (as `VISUAL_RAW_HEADERS`) and show it only in `<iframe sandbox="">`.
  */
 export function visualProblem(v: Visual): VisualRule | null {
   if (unsafeChar(v.body)) return 'unsafe-char';

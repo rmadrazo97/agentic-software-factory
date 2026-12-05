@@ -58,6 +58,15 @@ export function trackerUpdateStore(db: Db): TrackerUpdateStore {
         i.ref,
       ]);
     },
+    // AU fixes S-L3
+    async updateClaimedAt(i) {
+      checkUpdate(i);
+      const rows = await db.query<{ posted_at: Date }>(
+        'SELECT posted_at FROM tracker_updates WHERE work_item_id = $1 AND kind = $2 AND ref = $3',
+        [i.workItemId, i.kind, i.ref],
+      );
+      return rows[0] ? new Date(rows[0].posted_at) : null;
+    },
     async claimFollowUp(i) {
       checkSource(i.source, i.sourceId);
       if (!isUuid(i.parentWorkItemId)) throw new StoreInputError('tracker', 'not an item ID');

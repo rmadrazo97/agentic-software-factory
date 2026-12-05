@@ -25,8 +25,15 @@ person will read. It never runs code and never loads anything.
   `@media (prefers-color-scheme: dark)`. Give `body` an explicit background and text colour.
 - Readable on a phone: a fluid layout (`max-width` plus percentages or flex/grid), no horizontal
   scroll at 360px wide, system fonts (`font-family: system-ui, sans-serif`).
-- Icons and pictures as inline `<svg>` or `data:image/...` URLs only.
-- Links point nowhere (`href="#"`) or to an anchor on the same page.
+- Icons and pictures as inline `<svg>` shapes (`path`, `rect`, `circle`, `text`, gradients), or a
+  CSS `background-image: url(data:image/...)`. No `<img src>`, not even a `data:` one.
+- Links are plain text styled as links: an `<a>` with a class and no `href` at all.
+- Plain elements only: text, headings, lists, tables, sections, `button`, `input`, `select`,
+  `textarea`, `details`, `progress`, `svg`. Attributes: `class`, `id`, `style`, `role`, `aria-*`,
+  `data-*`, `title`, `lang` and the form and SVG attributes that describe how a thing looks
+  (`type`, `value`, `placeholder`, `checked`, `disabled`, `width`, `height`, `viewBox`, `fill`, ...).
+- Character references: numeric (`&#8594;`) or the common named ones (`&amp;`, `&lt;`, `&gt;`,
+  `&quot;`, `&nbsp;`, `&copy;`, `&mdash;`, `&hellip;`, `&rarr;`, ...). Or just type the character.
 
 ## Output contract
 - Kind `html`, name `mock`. When your output has a `visuals` list, add
@@ -36,9 +43,14 @@ person will read. It never runs code and never loads anything.
 - Refused, and the whole page is dropped, if it contains any of:
   - `<script`, or any `on...=` event handler attribute (`onclick=`, `onload=`, ...);
   - a `javascript:` URL, however it is spelled;
-  - a `src`, `href` or other URL attribute that starts with `http:`, `https:` or `//`;
-  - `<iframe`, `<frame`, `<object`, `<embed`, `<link`, `<meta`, `<base` or `<form`;
-  - `@import`, or `url(...)` to anything but a `data:image/` URL.
+  - any `src`, `href`, `srcset`, `xlink:href`, `action`, `formaction`, `poster` or `background`
+    attribute, or another URL attribute, whatever its value (`https:`, `//`, `#` and `data:` alike);
+  - `<iframe`, `<frame`, `<object`, `<embed`, `<link`, `<meta`, `<base`, `<form`, `<video`,
+    `<audio`, `<canvas`, `<use`, `<image`, `<foreignObject` or any other element that is not plain
+    content, and any attribute not listed above (no `target`, no `xmlns:xlink`);
+  - `@import`, `image-set(`, or `url(...)` to anything but a `data:image/` URL;
+  - a named character reference other than the common ones (spell the character instead).
+  These are read after character references and CSS escapes are decoded.
 - The page is shown in a sandboxed frame that blocks scripts and every network request, so
   anything that needs either would not work anyway.
 

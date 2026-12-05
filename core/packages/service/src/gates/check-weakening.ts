@@ -6,14 +6,23 @@
 // Always on, and it only adds: a flag puts tier reason `check-weakening` (full review), shows in the
 // review brief, and refuses `agent-reviewed` auto-merge. It never refuses a step or a publish.
 // Pure: the diff text and the file lists in, the hits out.
+//
+// AU fixes S-M2: also a test file whose edit removes an assertion or a test declaration, or leaves
+// it shorter (`weakened-test`), and a `pyproject.toml` change inside one of its check tables
+// (`[tool.pytest|coverage|ruff|mypy]`; a change whose table the diff does not show is flagged too,
+// fail closed: the file is a dependency manifest, full review anyway).
 import {
   type CheckWeakeningHit,
   type EffectiveConfig,
   isCheckConfigPath,
   isTestPath,
+  PYPROJECT_CHECK_TABLE_RE,
+  PYPROJECT_PATH,
   type Repo,
+  removesAssertion,
   suppressionIn,
   type TierReason,
+  TOML_TABLE_RE,
 } from '@asf/api';
 import { appRelativeFiles, outsideAppPaths } from '../mounts.js';
 
@@ -62,35 +71,82 @@ export function checkWeakeningHits(i: {
 
   let current: string | null = null;
   let deleted = false;
+  // AU fixes S-M2: per file, inside its hunks: lines added and removed, a removed assertion, and
+  // (pyproject.toml) the TOML table each changed line sits in (null: not shown by the diff).
+  let inHunk = false;
+  let added = 0;
+  let removed = 0;
+  let assertionRemoved = false;
+  let table: string | null = null;
+  let pyTableHit: string | null = null;
+  const isPyproject = (p: string | null): boolean =>
+    p !== null && (p === PYPROJECT_PATH || p.endsWith(`/${PYPROJECT_PATH}`));
+  const startFile = (p: string | null) => {
+    current = p;
+    deleted = false;
+    inHunk = false;
+    added = 0;
+    removed = 0;
+    assertionRemoved = false;
+    table = null;
+    pyTableHit = null;
+  };
   const endFile = () => {
-    if (current !== null && deleted && isTestPath(current)) add({ kind: 'deleted-test', path: current });
+    if (current === null) return;
+    if (deleted && isTestPath(current)) add({ kind: 'deleted-test', path: current });
+    if (!deleted && isTestPath(current) && (assertionRemoved || removed > added)) {
+      add({ kind: 'weakened-test', path: current, detail: assertionRemoved ? 'assertion-removed' : 'fewer-lines' });
+    }
+    if (isPyproject(current) && pyTableHit !== null) add({ kind: 'check-config', path: current, detail: pyTableHit });
   };
   for (const line of i.diff.split('\n')) {
     if (line.startsWith('diff --git ')) {
       endFile();
       // `diff --git a/x b/x`: the `b/` side names the file (renames are off in `readDiff`).
       const m = / b\/(.*)$/.exec(line) ?? / "b\/(.*)"$/.exec(line);
-      current = m ? diffPath(`b/${m[1]}`) : null;
-      deleted = false;
+      startFile(m ? diffPath(`b/${m[1]}`) : null);
       continue;
     }
-    if (line.startsWith('deleted file mode')) {
-      deleted = true;
+    if (line.startsWith('@@')) {
+      inHunk = true;
+      // A hunk header's trailing context may name the table (a `diff=toml` driver); else unknown.
+      const ctx = /^@@[^@]*@@ ?(.*)$/.exec(line)?.[1] ?? '';
+      table = TOML_TABLE_RE.test(ctx) ? ctx.trim() : null;
       continue;
     }
-    if (line.startsWith('--- ')) {
-      // A deleted file's name is on the `---` side (`+++ /dev/null`).
-      const p = diffPath(line.slice(4));
-      if (p !== null && current === null) current = p;
+    // Header lines come before a file's first hunk only: inside a hunk, a removed `-- x` line is
+    // `--- x`, not a file name.
+    if (!inHunk) {
+      if (line.startsWith('deleted file mode')) deleted = true;
+      else if (line.startsWith('--- ')) {
+        // A deleted file's name is on the `---` side (`+++ /dev/null`).
+        const p = diffPath(line.slice(4));
+        if (p !== null && current === null) current = p;
+      } else if (line.startsWith('+++ ')) {
+        const p = diffPath(line.slice(4));
+        if (p !== null) current = p;
+      }
       continue;
     }
-    if (line.startsWith('+++ ')) {
-      const p = diffPath(line.slice(4));
-      if (p !== null) current = p;
+    if (current === null) continue;
+    const sign = line[0];
+    if (sign !== '+' && sign !== '-' && sign !== ' ') continue;
+    const body = line.slice(1);
+    if (isPyproject(current)) {
+      if (TOML_TABLE_RE.test(body)) table = body.trim();
+      if (sign !== ' ' && pyTableHit === null) {
+        if (table === null) pyTableHit = 'unknown-table';
+        else if (PYPROJECT_CHECK_TABLE_RE.test(table)) pyTableHit = table.slice(0, 40);
+      }
+    }
+    if (sign === '-') {
+      removed += 1;
+      if (removesAssertion(body)) assertionRemoved = true;
       continue;
     }
-    if (current === null || !line.startsWith('+')) continue;
-    const name = suppressionIn(line.slice(1));
+    if (sign !== '+') continue;
+    added += 1;
+    const name = suppressionIn(body);
     if (name !== null) add({ kind: 'suppression', path: current, detail: name });
   }
   endFile();
