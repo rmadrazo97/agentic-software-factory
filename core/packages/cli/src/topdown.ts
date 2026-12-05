@@ -7,7 +7,7 @@
 // command's summary (`render-topdown.ts`). A command without a summary, a summary that does not
 // recognise its records, `--json`, `--watch`, `--wait` (a prompt follows), `--detail` or
 // `ASF_DETAIL=1` all print exactly what the command printed.
-import type { ApiClient } from '@asf/api';
+import { type ApiClient, DEFAULT_INSTANCE } from '@asf/api';
 import { Command, InvalidArgumentError } from 'commander';
 import type { Connection } from './connect.js';
 import type { CliDeps, SpecExplain, SpecValidate } from './deps.js';
@@ -62,6 +62,7 @@ export function createTopDown(base: CliDeps): TopDown {
   let reports: ReturnType<SpecValidate>[] = [];
   let explains: ReturnType<SpecExplain>[] = [];
   let raw: ApiClient | null = null;
+  const probes = new Map<number, boolean>();
 
   const deps: CliDeps = {
     ...base,
@@ -82,6 +83,16 @@ export function createTopDown(base: CliDeps): TopDown {
         return r;
       }) as SpecValidate;
     },
+    // AU-11: `factory instances` probes each API port; the summary reads the answers.
+    ...(base.probePort
+      ? {
+          probePort: async (port: number) => {
+            const up = await (base.probePort as (p: number) => Promise<boolean>)(port);
+            probes.set(port, up);
+            return up;
+          },
+        }
+      : {}),
     loadSpecExplain: async () => {
       const e = await base.loadSpecExplain();
       return ((...a: Parameters<SpecExplain>) => {
@@ -121,6 +132,7 @@ export function createTopDown(base: CliDeps): TopDown {
       calls = [];
       reports = [];
       explains = [];
+      probes.clear();
       buffer = [];
       let code: ExitCode;
       try {
@@ -143,6 +155,9 @@ export function createTopDown(base: CliDeps): TopDown {
         lines,
         client: raw,
         now: base.now(),
+        homeDir: base.homeDir,
+        instance: base.instance ?? DEFAULT_INSTANCE,
+        probes,
       };
       let out: string[] | null;
       try {

@@ -15,6 +15,7 @@ import {
   type SessionInput,
 } from '@asf/api';
 import { diffExplainRows, formatExplainValue } from './commands/explain.js';
+import { type InstanceRow, listInstances } from './commands/instances.js';
 import type { SpecExplain, SpecValidate } from './deps.js';
 import type { ExitCode } from './errors.js';
 import { formatElapsed, line } from './render.js';
@@ -44,6 +45,10 @@ export interface SummaryInput {
   /** The unrecorded client, for a summary that reads one more view (the digest's depths). */
   client: ApiClient | null;
   now: Date;
+  /** AU-11: the home folder, the instance this CLI talks to, and what each port probe answered. */
+  homeDir: string;
+  instance: string;
+  probes: ReadonlyMap<number, boolean>;
 }
 
 /** The verdict and summary lines, or null: print the command's full output instead. */
@@ -262,7 +267,43 @@ const statusSummary: Summary = async (i) => {
     return s && s.item.key === key ? summarizeItemStatus(s, i.now, detailCommand(i)) : null;
   }
   const s = lastOutput(i, 'status', isKind('factory')) as FactoryStatus | null;
-  return s ? summarizeFactoryStatus(s, detailCommand(i)) : null;
+  if (!s) return null;
+  // AU-11: with more than one instance, `status` names this one on its first line; it stays first.
+  const first = i.lines[0];
+  const instance = first?.startsWith('instance ') ? [first.replace(/^instance +/, 'instance ')] : [];
+  return [...instance, ...summarizeFactoryStatus(s, detailCommand(i))];
+};
+
+// ---- instances (AU-11) ----
+
+function instanceState(r: InstanceRow, probes: ReadonlyMap<number, boolean>): string {
+  if (r.problem) return 'broken';
+  if (r.api === null) return 'no config';
+  const up = probes.get(r.api);
+  return up === undefined ? 'unknown' : up ? 'running' : 'stopped';
+}
+
+const instancesSummary: Summary = async (i) => {
+  const rows = await listInstances(i.homeDir);
+  if (rows.length === 0) {
+    return [
+      verdict('none', 'no factory instance on this machine'),
+      'set up: scripts/poc-setup.sh (add --instance <name> for another)',
+    ];
+  }
+  const states = rows.map((r) => ({ r, state: instanceState(r, i.probes) }));
+  const running = states.filter((x) => x.state === 'running').length;
+  const broken = states.filter((x) => x.state === 'broken').length;
+  const head = verdict(
+    broken > 0 ? 'attention' : 'ok',
+    `${rows.length} instance${rows.length === 1 ? '' : 's'}, ${running} running${broken > 0 ? `, ${broken} broken` : ''} · this one: ${i.instance}`,
+  );
+  const width = Math.max(...rows.map((r) => r.name.length));
+  const body = states.map(
+    ({ r, state }) =>
+      `${r.name === i.instance ? '*' : ' '} ${r.name.padEnd(width)}  ${state}${r.api === null ? '' : `  api ${r.api}`}${r.problem ? ` (${short(r.problem, 40)})` : ''}`,
+  );
+  return topDown(head, body, detailCommand(i));
 };
 
 // ---- needs-you ----
@@ -532,4 +573,5 @@ export const SUMMARIES: Readonly<Record<string, Summary>> = {
   explain: explainSummary,
   replay: replaySummary,
   digest: digestSummary,
+  instances: instancesSummary, // AU-11
 };

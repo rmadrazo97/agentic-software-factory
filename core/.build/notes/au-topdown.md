@@ -11,7 +11,10 @@
   `--detail` / `-v` print the full output exactly as before; `--json` is unchanged; `ASF_DETAIL=1` makes the
   full output the default (scripts, and every CLI test written before AU-14).
 - Commands: `status`, `status <key>`, `needs-you`, `config`, `brief`, `request`, `validate`, `explain`
-  (and `--diff`), `replay`, `digest`. The rest (`pause`, `kill`, `retry`, …) already print one or two lines.
+  (and `--diff`), `replay`, `digest`, and AU-11's `instances` (after merging claude/upbeat-clarke-9lexc9 at
+  939305e: `ok · 2 instances, 1 running · this one: acme`, then one line per instance; built from
+  `listInstances` and the recorded `probePort` answers). AU-11's `instance …` line, printed first by `status`
+  when there are several instances, stays first in the summary. The rest (`pause`, `kill`, `retry`, …) already print one or two lines.
   `--watch` and `request --wait` stream as before (a prompt follows); `accept` and `answer` are untouched.
 - Decision 80 kept: when the service reports local mode, the `mode LOCAL MODE …` line is the first line
   of `status` and of every digest depth, above the verdict (the e2e (cu) contract: "status says local
@@ -26,6 +29,8 @@
   file changed, so the other agents' edits to `commands/*.ts` (issue #7 brief on drafts, toolchains in status,
   `via` in status) merge without conflict and show in `--detail`. `brief`'s summary also handles a draft brief
   read through `status`, if #7's change reads it that way.
+- `e2e/src/support/cli.ts`: the spawned CLI gets `ASF_DETAIL=1` (one fenced line), so every e2e test reads the
+  full output it asserted before AU-14; the top-down output is tested in `cli/src/topdown.test.ts`.
 - `testing/env.ts`: option `topDown` (default false sets `ASF_DETAIL=1`), so every existing CLI test reads the
   full output, unchanged. No existing assertion was changed.
 
@@ -74,7 +79,7 @@
   Getting-started README lists it (five commands now).
 
 ## Tests
-- `cli/src/topdown.test.ts` (26): inline snapshots of both modes for status (factory and item), needs-you,
+- `cli/src/topdown.test.ts` (29; 3 for AU-11 `instances` and the instance line): inline snapshots of both modes for status (factory and item), needs-you,
   config, brief, request, validate (valid and refused, exit code kept), explain, replay, digest (default and
   the three depths); `--detail` = `-v` = `ASF_DETAIL=1` = the old output; `--json` unchanged; `--watch` and
   `--wait` stream; `--for` refused when unknown; status read failing still renders the digest; local mode
@@ -90,6 +95,9 @@
   the service-written PR body and review brief comment (the service's templates; the agent text now leads
   with the answer). C's new `core:review` skill should carry the same "Lead with the answer" line.
 - `-v` means `--detail` (no `--version` exists on the CLI).
+- The visual pack's skills (AU-19: flow, mock, status) output diagrams and a mock page, not prose a person
+  reads first, so they did not get the "Lead with the answer" line. AU-2's tracker status comments already
+  lead with a plain line and fold the detail; nothing changed there.
 
 ## Gate
 See the commit message for counts.

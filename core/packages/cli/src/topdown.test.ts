@@ -2,6 +2,9 @@
 // verdict and at most six lines; `--detail` (and `-v`, and `ASF_DETAIL=1`) prints the full output
 // exactly as before; `--json` is unchanged. AU-15: the digest at three depths. Snapshots pin both
 // modes, so a change to either is a reviewed change.
+
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { type ActionOutput, type ExplainRow, localModeView, type NeedsYouRow } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SpecExplain, SpecValidate } from './deps.js';
@@ -607,6 +610,44 @@ describe('decision 80: local mode stays in the top-down views', () => {
       expect(lines[0], depth.join(' ')).toMatch(/^LOCAL MODE \(seat route/);
       isTopDown(lines.slice(1));
     }
+  });
+});
+
+describe('AU-11 instances, top-down', () => {
+  /** Adds instance `acme` (ports 9 and 10) next to the test home's default install. */
+  async function addAcme(): Promise<string> {
+    const acme = join(t.home, '.config/asf/instances/acme');
+    await mkdir(acme, { recursive: true, mode: 0o700 });
+    await writeFile(join(acme, 'service.yaml'), 'ports:\n  api: 9\n  mcp: 10\n', { mode: 0o600 });
+    return new URL(t.server.url).port;
+  }
+
+  it('instances: a verdict, then one line per instance (this one marked); --detail is the table', async () => {
+    const port = await addAcme();
+    t.deps.probePort = async (p) => String(p) === port;
+    expect(await out('instances')).toEqual([
+      'ok · 2 instances, 1 running · this one: default',
+      `* default  running  api ${port}`,
+      '  acme     stopped  api 9',
+      'more: factory instances --detail',
+    ]);
+    expect((await out('instances', '--detail'))[0]).toMatch(/^ {2}instance +api +mcp +pg +state +config$/);
+  });
+
+  it('instances: none on this machine says how to set one up', async () => {
+    await env({ writeServiceConfig: false });
+    expect(await out('instances')).toEqual([
+      'none · no factory instance on this machine',
+      'set up: scripts/poc-setup.sh (add --instance <name> for another)',
+    ]);
+  });
+
+  it('status keeps the instance line first when there are several instances', async () => {
+    const port = await addAcme();
+    t.server.on('status', () => factoryStatus());
+    const lines = await out('status');
+    expect(lines[0]).toBe(`instance default (api ${port}, mcp 1, pg -; ~/.config/asf)`);
+    isTopDown(lines.slice(1));
   });
 });
 
