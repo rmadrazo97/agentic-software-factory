@@ -12,6 +12,7 @@ import {
   FACTORY_LOCK_FILE,
   type FactoryLock,
   formatSpecProblem,
+  isPackPath,
   type LockedPack,
   mask,
   type PackTreeEntry,
@@ -56,6 +57,8 @@ export interface InstallOptions {
 interface DeclaredPack {
   git: string;
   ref: string;
+  /** AU-11: the pack's folder inside the repo (e.g. `packs/core` of the factory repo); absent: the root. */
+  path?: string;
   line: number | null;
 }
 
@@ -147,7 +150,21 @@ export function declaredCorePack(bytes: Buffer): DeclaredPack {
       ),
     ]);
   }
-  return { git, ref, line: coreLine };
+  // AU-11: an optional folder of the repo (the factory repo's own packs/core): relative segments,
+  // none starting with a dot, so `..`, `.` and hidden folders are refused before any fetch.
+  const path = isMap(core) ? core.get('path') : undefined;
+  if (path !== undefined && (typeof path !== 'string' || !isPackPath(path))) {
+    throw new Refused([
+      problem(
+        INSTALL_RULES.packs,
+        FACTORY_YAML,
+        lineOf(isMap(core) ? core.get('path', true) : null) ?? coreLine,
+        'packs.core.path is not a folder of the repo (relative segments, no "." or ".." and no leading dot)',
+        'set packs.core.path to a folder such as packs/core, or remove it for the repo root',
+      ),
+    ]);
+  }
+  return { git, ref, ...(typeof path === 'string' ? { path } : {}), line: coreLine };
 }
 
 async function gitOk(git: GitRunner, cwd: string, args: readonly string[]): Promise<string | null> {
@@ -211,7 +228,29 @@ async function fetchPack(deps: CliDeps, pack: DeclaredPack): Promise<Fetched> {
       await gitOk(deps.git, dir, ['--git-dir', dir, 'rev-parse', '--verify', '--end-of-options', name])
     )?.trim();
     if (!commit || !FULL_SHA.test(commit)) throw new CliError(`${pack.ref} does not name a commit in ${pack.git}`);
-    const tree = await gitOk(deps.git, dir, ['--git-dir', dir, 'ls-tree', '-r', '-z', '--full-tree', commit]);
+    let treeish = commit;
+    if (pack.path !== undefined) {
+      // AU-11: the subtree at `path`, resolved through tree objects only (a link is never
+      // followed); anything but a folder there refuses, so the lock hashes exactly that subtree.
+      const kind = (await gitOk(deps.git, dir, ['--git-dir', dir, 'cat-file', '-t', `${commit}:${pack.path}`]))?.trim();
+      if (kind !== 'tree') {
+        throw new Refused([
+          problem(
+            INSTALL_RULES.tree,
+            FACTORY_YAML,
+            pack.line,
+            `${pack.path} is not a folder at ${pack.ref} (${commit})${kind ? `: it is a ${kind}` : ''}`,
+            'point packs.core.path at the folder holding pack.yaml',
+          ),
+        ]);
+      }
+      const id = (
+        await gitOk(deps.git, dir, ['--git-dir', dir, 'rev-parse', '--verify', '--quiet', `${commit}:${pack.path}`])
+      )?.trim();
+      if (!id || !/^[0-9a-f]{40,64}$/.test(id)) throw new CliError(`cannot read ${pack.path} at ${commit}`);
+      treeish = id;
+    }
+    const tree = await gitOk(deps.git, dir, ['--git-dir', dir, 'ls-tree', '-r', '-z', '--full-tree', treeish]);
     if (tree === null) throw new CliError(`cannot read the tree of ${commit}`);
     return { commit, entries: parseTree(tree) };
   } finally {
@@ -243,6 +282,7 @@ function lockOf(pack: DeclaredPack, fetched: Fetched, s: SpecLock): FactoryLock 
     ref: pack.ref,
     commit: fetched.commit,
     contentHash: hashOf(s, pack, fetched),
+    ...(pack.path === undefined ? {} : { path: pack.path }), // AU-11
   };
   return { lockVersion: 1, packs: { core } };
 }
@@ -259,6 +299,8 @@ export function serializeLock(l: FactoryLock): string {
     `    ref: ${JSON.stringify(c.ref)}`,
     `    commit: ${JSON.stringify(c.commit)}`,
     `    contentHash: ${JSON.stringify(c.contentHash)}`,
+    // AU-11: only a pack pinned from a folder carries `path`; a root pin's lock is as before.
+    ...(c.path === undefined ? [] : [`    path: ${JSON.stringify(c.path)}`]),
     '',
   ].join('\n');
 }
@@ -293,6 +335,10 @@ async function frozen(deps: CliDeps, s: SpecLock, root: string, pack: DeclaredPa
   const stale: string[] = [];
   if (locked.git !== pack.git) stale.push(`git ${locked.git} (factory.yaml: ${pack.git})`);
   if (locked.ref !== pack.ref) stale.push(`ref ${locked.ref} (factory.yaml: ${pack.ref})`);
+  // AU-11
+  if ((locked.path ?? null) !== (pack.path ?? null)) {
+    stale.push(`path ${locked.path ?? '(root)'} (factory.yaml: ${pack.path ?? '(root)'})`);
+  }
   if (stale.length > 0) {
     throw new Refused([
       problem(

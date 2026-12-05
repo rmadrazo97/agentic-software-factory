@@ -18,7 +18,7 @@ import {
   type WorkItem,
 } from '@asf/api';
 import { type RunStepResult, type ServiceContext, StartRefused } from '../context.js';
-import { triageTextOf } from '../items/text.js';
+import { TRIAGE_TEXT_MAX, triageTextOf } from '../items/text.js';
 import { StepDeferred } from '../run/places.js';
 import { DAY_MS, requestApp } from './common.js';
 import { isAgentItem, isTrackerItem, mayTriage } from './raised.js';
@@ -265,3 +265,34 @@ async function moved(ctx: ServiceContext, item: WorkItem, write: () => Promise<u
     ctx.log.warn('intake.triage.item-moved', { key: item.key, code: e.code });
   }
 }
+
+// ---- AU-2 (plan-autonomy §3, §4.5; the owner's call for non-engineers, 2026-12-05): re-triage a
+// `triaged` item with the requester's answer to the brief's open questions, appended to the
+// tracker's text as data (the pack frames all of it as data, as any request). The draft becomes the
+// item's next version (`insertDraftBrief` takes a `triaged` item). A redactor that cannot redact, or
+// a month or limit that defers, starts nothing ('deferred'); an unreadable tracker 'unavailable'.
+// A triage that fails leaves the item `triaged` with its earlier draft (the store refuses the
+// `created → failed` move; logged as `item-moved`). ----
+/** The heading of the answer appended to the request text (fixed). */
+export const ANSWER_HEADING = "The requester's answer to the brief's open questions:";
+
+export async function retriageWithAnswer(
+  ctx: ServiceContext,
+  item: WorkItem,
+  maskedAnswer: string,
+): Promise<'ran' | 'deferred' | 'unavailable'> {
+  const config = ctx.factory.current();
+  if (!config || item.state !== 'triaged' || !isTrackerItem(item)) return 'unavailable';
+  const read = await triageTextOf(ctx, item.key);
+  if (!read.ok) return 'unavailable';
+  const tail = `\n\n---\n${ANSWER_HEADING}\n${maskedAnswer}`;
+  const room = Math.max(0, TRIAGE_TEXT_MAX - tail.length);
+  let text = `${read.text.length > room ? read.text.slice(0, room) : read.text}${tail}`.slice(0, TRIAGE_TEXT_MAX);
+  if (ctx.redactor) {
+    const r = await redactTriageText(ctx.redactor, text);
+    if (!r.ok) return 'deferred';
+    text = ctx.mask(r.text);
+  }
+  return runTriage(ctx, item, text, Math.min(TRIAGE_BUDGET_MS, config.runner.timeoutMinutes * 60_000));
+}
+// ---- end AU-2 ----

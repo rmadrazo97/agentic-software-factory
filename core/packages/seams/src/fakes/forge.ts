@@ -16,6 +16,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { AuthorOf, ItemComment } from '@asf/api';
 import { isFactoryBranch, LOCKFILE_MAX_DEPTH, LOCKFILE_TABLE, type LockfileName } from '@asf/api';
 import type { LockfileRef } from '../advisory.js';
 import { ForgeError } from '../errors.js';
@@ -648,6 +649,42 @@ export class FakeForge implements Forge {
   async ownComments(r: Repo, n: number): Promise<string[]> {
     this.pr(r, n);
     return this.comments(r, n);
+  }
+
+  // ---- AU-2: the pull request conversation as `prComments` reads it ----
+  private readonly prTalk = new Map<string, { id: number; author: AuthorOf; createdAt: Date; body: string }[]>();
+  private nextTalkId = 9_000_001;
+  /** AU-2: the next `prComments` calls throw `ForgeError('unavailable')`. */
+  prCommentsFail = false;
+
+  /**
+   * AU-2: a comment on PR `n`'s conversation, at the fake's clock: by a person (`forgeId`), a bot,
+   * or through an App (`app`: ours or another's; never a person). Returns its ID.
+   */
+  addPrComment(
+    r: Repo,
+    n: number,
+    author: { kind: 'person'; forgeId: number } | { kind: 'bot' } | { kind: 'app' },
+    body: string,
+  ): number {
+    this.pr(r, n);
+    const id = this.nextTalkId++;
+    const judged: AuthorOf =
+      author.kind === 'person'
+        ? { forgeId: author.forgeId, reason: 'user' }
+        : { forgeId: null, reason: author.kind === 'bot' ? 'bot' : 'app' };
+    const k = `${r.owner}/${r.name}#${n}`.toLowerCase();
+    this.prTalk.set(k, [...(this.prTalk.get(k) ?? []), { id, author: judged, createdAt: this.now(), body }]);
+    return id;
+  }
+
+  async prComments(r: Repo, n: number, since: Date): Promise<ItemComment[]> {
+    if (this.prCommentsFail) throw new ForgeError('unavailable', 'forge unavailable');
+    this.pr(r, n);
+    const rows = this.prTalk.get(`${r.owner}/${r.name}#${n}`.toLowerCase()) ?? [];
+    return rows
+      .filter((c) => c.createdAt.getTime() >= since.getTime())
+      .map((c) => ({ ...c, createdAt: new Date(c.createdAt), truncated: false }));
   }
 
   async verifyUserSession(userToken: string): Promise<{ login: string; id: number }> {

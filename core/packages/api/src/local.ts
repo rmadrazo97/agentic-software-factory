@@ -55,3 +55,57 @@ export const LOOPBACK_HOST = '127.0.0.1';
 export const DEFAULT_PORTS = { api: 7461, mcp: 7462, accept: 7463 } as const;
 /** Environment variable a door may set to reach a non-default API URL (loopback only). */
 export const API_URL_ENV = 'ASF_API_URL';
+
+// ---- AU-11: named instances (#18) ----
+// Several factories on one machine. Instance `default` is today's install, unchanged: the folders
+// above, VM `asf`, ports 7461-7463. Any other instance keeps every file of the same name in its
+// own folders (`instanceConfigDir`, `instanceDataDir`), its own VM `asf-<name>`, user services and
+// a port block chosen by setup (`instancePortBlock`).
+
+/** The instance today's single install is. */
+export const DEFAULT_INSTANCE = 'default';
+/** Names the instance for the CLI, `poc.sh` and setup (`--instance <name>` wins over it). */
+export const INSTANCE_ENV = 'ASF_INSTANCE';
+/**
+ * An instance name: lower-case letters, digits and inner hyphens, at most 16 characters (it becomes
+ * part of a VM name, user-service names and a unix-socket path, which macOS caps at 104 bytes).
+ */
+export const INSTANCE_NAME_RE = /^[a-z](?:[a-z0-9-]{0,14}[a-z0-9])?$/;
+export function isInstanceName(name: string): boolean {
+  return INSTANCE_NAME_RE.test(name);
+}
+/** The folder (under `~/.config/asf`) holding every instance but `default`. */
+export const INSTANCES_DIR = '.config/asf/instances';
+
+/** The config folder of an instance, relative to the home folder (`LOCAL_FILES.dir` for `default`). */
+export function instanceConfigDir(instance: string = DEFAULT_INSTANCE): string {
+  return instance === DEFAULT_INSTANCE ? LOCAL_FILES.dir : `${INSTANCES_DIR}/${instance}`;
+}
+
+/** The data folder (mirrors, logs, run files, Postgres) of an instance, relative to home. */
+export function instanceDataDir(instance: string = DEFAULT_INSTANCE): string {
+  return instance === DEFAULT_INSTANCE ? '.local/share/asf' : `.local/share/asf/instances/${instance}`;
+}
+
+/** A `LOCAL_FILES` entry of an instance, relative to home (the entry itself for `default`). */
+export function instanceLocalFile(name: Exclude<keyof typeof LOCAL_FILES, 'dir'>, instance?: string): string {
+  const file = LOCAL_FILES[name];
+  if (instance === undefined || instance === DEFAULT_INSTANCE) return file;
+  return `${instanceConfigDir(instance)}/${file.slice(LOCAL_FILES.dir.length + 1)}`;
+}
+
+/** Port blocks start at the default API port and step by 10: block 0 is instance `default`'s. */
+export const PORT_BLOCK_BASE = DEFAULT_PORTS.api;
+export const PORT_BLOCK_STEP = 10;
+/** How many blocks setup tries before it gives up (7461 to 8451). */
+export const PORT_BLOCK_COUNT = 100;
+/**
+ * The ports of block `n`: three TCP listeners (API, MCP, accept page) and the number naming the
+ * Postgres unix socket, which is never a TCP port of any block. Block 0's `pg` is 7463, today's
+ * socket number, kept so the default install is unchanged.
+ */
+export function instancePortBlock(n: number): { api: number; mcp: number; accept: number; pg: number } {
+  const api = PORT_BLOCK_BASE + PORT_BLOCK_STEP * n;
+  return { api, mcp: api + 1, accept: api + 2, pg: n === 0 ? DEFAULT_PORTS.accept : api + 3 };
+}
+// ---- end AU-11 ----

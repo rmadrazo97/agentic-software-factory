@@ -67,6 +67,10 @@ export interface PackSource {
    * A tag vX.Y.Z or a full commit SHA. No branches.
    */
   ref: string;
+  /**
+   * AU-11: the pack's folder inside the repository at ref (e.g. packs/core in the factory repo). Absent: the repository root. No '.' or '..' segment; the lock hashes that subtree only.
+   */
+  path?: string;
 }
 export interface Runner {
   harness: Harness;
@@ -135,6 +139,10 @@ export interface App {
    * Skill refs attached to this app: a bare name is .factory/skills/<name>/SKILL.md, core:<name> a skill of the pinned core pack. Their text reaches this app's spec, build, fix, verify and review steps only.
    */
   skills?: Ref[];
+  /**
+   * AU-2: the app's own tracker. issues: the app repo's GitHub issues with the deployment's tracker label are polled, and requests for the app are filed there. Omitted: the control tracker only.
+   */
+  tracker?: "issues";
 }
 /**
  * The team chat door's settings the factory chooses (read only while the deployment turns the door on). Omitted: history false.

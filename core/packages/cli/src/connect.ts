@@ -11,8 +11,8 @@ export interface Connection {
   client: ApiClient;
 }
 
-export async function readApiToken(homeDir: string): Promise<string> {
-  const path = localPath(homeDir, 'apiToken');
+export async function readApiToken(homeDir: string, instance?: string): Promise<string> {
+  const path = localPath(homeDir, 'apiToken', instance);
   let text: string | null;
   try {
     text = await readPrivateFile(path);
@@ -26,12 +26,12 @@ export async function readApiToken(homeDir: string): Promise<string> {
 }
 
 export async function connect(deps: CliDeps): Promise<Connection> {
-  const url = await apiUrl(deps.homeDir, deps.env);
-  const apiToken = await readApiToken(deps.homeDir);
+  const url = await apiUrl(deps.homeDir, deps.env, deps.instance);
+  const apiToken = await readApiToken(deps.homeDir, deps.instance);
   // v0.8 (3.5): after `factory login` the person's forge token rides every call, so the service acts
   // as that person at their level; otherwise the API token is the owner's (the token goes in accept's
   // body only, as before).
-  const userToken = await personToken(deps.homeDir, deps.now());
+  const userToken = await personToken(deps.homeDir, deps.now(), deps.instance);
   try {
     const client = createApiClient({
       baseUrl: url,

@@ -57,7 +57,7 @@ A name that looks like a token (`xoxb-…`, `xapp-…`, `sk-ant-…`) is refused
 
 ### Publish an add-on pack (NPR, SEC)
 
-Same as the core pack ([01](01-install-local.md) step 4), one repo per pack. For the security pack:
+One repo per pack, tagged (the core pack needs none: [01](01-install-local.md) step 4). For the security pack:
 
 ```sh
 cd ~/asf
@@ -75,7 +75,7 @@ For the new-product pack: `packs/new-product`, archive `pack.yaml skills`, repo 
 2. Add its URL to `packs.allow` in `.factory/policies/local.yaml`. Setup wrote that list with the core pack's URL only:
    ```yaml
    spec:
-     packs: { allow: ["https://github.com/<you>/asf-pack-core", "https://github.com/<you>/asf-pack-security"] }
+     packs: { allow: ["https://github.com/<you>/<factory repo>", "https://github.com/<you>/asf-pack-security"] }
    ```
 3. Pin it in `.factory/factory.yaml` (`packs.<alias>: { git, ref }`, below), run `factory install --update`, `factory validate .`, and merge the pull request.
 
@@ -176,7 +176,7 @@ A scan reports by raising a request, so the policy must allow the `raise` tool: 
   ask: {}            # present means on; any key inside refuses the start, naming ask
 ```
 
-And the **locked core pack** must hold the `core:answer` agent (`agents/answer.md`, `skills/answer/`, `kit/ask.md`). `main`'s `packs/core` has them; a core pack tag published before v1.x does not. Publish a new tag ([01](01-install-local.md) step 4, for example `v0.9.0`), change `packs.core.ref` in `.factory/factory.yaml`, `factory install --update`, merge.
+And the **locked core pack** must hold the `core:answer` agent (`agents/answer.md`, `skills/answer/`, `kit/ask.md`). `main`'s `packs/core` has them; a core pack tag published before v1.x does not. Pin a newer commit of the factory's `packs/core` ([01](01-install-local.md) step 4), change `packs.core.ref` in `.factory/factory.yaml`, `factory install --update`, merge.
 
 **Needs.** No secret. Built-in caps: 20 questions per person per day, a question of at most 1000 characters; the masked question and cited paths are kept 30 days. If the answering agent raises a request, it is always private.
 
@@ -326,7 +326,7 @@ Optional, in `.factory/factory.yaml` under `spec` (decision 65):
 ```yaml
 spec:
   packs:
-    core: { git: https://github.com/<you>/asf-pack-core, ref: v0.9.0 }
+    core: { git: https://github.com/<you>/<factory repo>, ref: v0.9.0, path: packs/core }   # as setup wrote it
     new-product: { git: https://github.com/<you>/asf-pack-new-product, ref: v0.1.0 }
 ```
 
@@ -349,7 +349,7 @@ spec:
 ```yaml
 # .factory/factory.yaml, spec
   packs:
-    core: { git: https://github.com/<you>/asf-pack-core, ref: v0.9.0 }
+    core: { git: https://github.com/<you>/<factory repo>, ref: v0.9.0, path: packs/core }   # as setup wrote it
     security: { git: https://github.com/<you>/asf-pack-security, ref: v0.1.0 }
   lanes:
     nightly: { triggers: [schedule], agent: security:scanner, maxOpenPRs: 1 }
@@ -594,6 +594,103 @@ A flag makes the tier full review (reason `check-weakening`) and is listed in th
 
 **Off.** It cannot be switched off. It only adds a flag; you can still merge the change yourself.
 <!-- end autonomy AU-3 to AU-6 -->
+
+<!-- AU-2 (plan-autonomy §3; proposed decision 87) -->
+## AU-2: app trackers, status comments, comment follow-ups
+
+**What it does.** Three switches, each off when its key is absent:
+- `apps.<app>.tracker: issues` gives an app its own tracker: its repo's GitHub issues with your tracker label.
+- `deploy.tracker.updates` makes the factory comment on each item's issue as the work moves. It also lists triage's open questions, and re-triages the item when the requester answers them in a comment.
+- With either switch on, once an item has a pull request, an owner comment on the issue or the PR conversation becomes a follow-up item.
+
+**Why.** You and non-engineers can file and follow work where the code lives, in plain words, without the CLI.
+
+### App trackers (`apps.<app>.tracker`)
+
+**Switch on.** In `.factory/factory.yaml`, under `spec`:
+
+```yaml
+  apps:
+    web: { repo: https://github.com/<you>/web, tracker: issues }
+```
+
+**What changes.**
+- An issue on `<you>/web` that carries your tracker label (`factory`) is polled like a control-repo item. Its key is `WEB-<n>`: the app name in capitals, letters and digits only.
+- Who wrote the issue still decides everything: a non-member's issue is gated.
+- `factory request --app web` files in that repo.
+- An event item (an advisory) always stays in the control repo.
+- A request for an app without its own tracker gets the `app:<name>` label in the control repo while AU-2 is on.
+
+**Needs.**
+- Your factory App must be installed on the app repo with the **Issues** permission (read and write).
+- The app must take requests (`triggers: [request]`).
+
+**Check.**
+- `factory validate .` passes. Two apps whose key prefixes collide are refused (`tracker-key-prefix`), and so is an app named `asf`.
+- After a merge, file an issue with the label on the app repo. Within a minute `factory status WEB-1` shows it.
+
+**Off.** Remove `tracker` by a pull request. Items already filed keep their keys. Their issues are no longer polled.
+
+### Status comments (`deploy.tracker.updates`)
+
+**Switch on.** In `~/.config/asf/service.yaml`, inside `deploy.tracker`, add `updates: brief` (or `detailed`), then restart the service.
+
+**What changes.**
+- Each item's issue gets one comment when it is picked up, accepted, gets a pull request, needs you, or fails. "Shipped" is still the Merged label and comment.
+- Each comment starts with what changes for users, in plain words: the brief's title. The technical detail (key, route, PR, reason, `factory status <key>`) sits in a collapsed **Details** block.
+- `brief` never posts the brief's body.
+- `detailed` adds the intent and the acceptance criteria inside the Details block.
+- If triage has open questions, the "picked up" comment lists them and asks for an answer in a comment. An answer from the requester (a registered member) or from you re-triages the item once, with the answer added to the request as data. Anyone else's comment, a bot's, an App's and a `/` command are ignored.
+- There is never a comment on a gated, event or private item.
+
+**Check.** File a request, wait about a minute after triage, and read the issue. In `service.log`, look for `intake.tracker.updates` and `intake.tracker.answers`.
+
+**Off.** Remove `updates` and restart. Nothing more is posted, and no answer is read.
+
+### Follow-ups from comments
+
+**Switch on.** Nothing more: either switch above turns this on for the apps it covers.
+
+**What changes.**
+- Once an item has a pull request, a comment of yours (your forge ID, nobody else's) on its issue or on the PR conversation becomes one new item, `Follow-up to <KEY>: …`, filed by the factory.
+- Its run starts from the parent's PR head while that PR is open, and from the default branch once the parent is merged.
+- A merged parent is watched for 14 days.
+- One follow-up per comment. Comments starting with `/` are commands, never follow-ups.
+
+**Check.** The new issue's title names the parent (`Follow-up to <KEY>: …`), and its body links to it. `factory status <new key>` shows the item.
+
+**Off.** Turn both switches off. Follow-ups already made stay as items.
+<!-- end AU-2 -->
+
+<!-- AU-11 begin: setup, the core pack from the factory, the run cap, named instances -->
+## AU-11: install switches
+
+These are not modules, but each has a switch, and absent means today's install. Guide [01](01-install-local.md) has the full steps.
+
+### Named instances (several factories on one machine)
+
+**Switch on.** `./scripts/poc-setup.sh --instance <name>` (lower case, at most 16 characters), then `--init-repo … --instance <name>`, then `factory --instance <name> up` (or `ASF_INSTANCE=<name>`, or the `factory-<name>` link). The instance gets its own folders under `~/.config/asf/instances/<name>` and `~/.local/share/asf/instances/<name>`, the VM `asf-<name>`, its own services, and the next free block of ten ports.
+
+**Check.** `factory instances` lists every instance with its API, MCP and Postgres socket numbers and `running` or `stopped`. `factory --instance <name> status` names the instance on its first line. A port another instance claims is refused at setup and at `up`, naming that instance.
+
+**Off.** `scripts/poc.sh --instance <name> down` (and `uninstall-service` if you installed it), then delete the instance's folders and its VM (`limactl delete asf-<name>`). Without `--instance`, everything is the instance `default`: your first install, as before.
+
+### The core pack from the factory (`packs.core.path`)
+
+**Switch on.** It is the default of `--init-repo` on a checkout with a GitHub `origin`: `factory.yaml` gets `packs.core: { git: <factory repo>, ref: <tag or commit>, path: packs/core }`, and `factory install --update` locks that folder only (its tree hash; `path` is written into the lock). By hand: add `path: <folder>` under `packs.core` and run `factory install --update`. A path with `..`, a hidden folder, or a link or file in place of a folder is refused.
+
+**Check.** `factory install --frozen` says `matches`; the lock has a `path:` line; a path that differs between `factory.yaml` and the lock is `install.lock-stale` and refuses apply (`resolve.lock-mismatch`).
+
+**Off.** Remove `path` and pin a pack repository at its root (`--pack-url`, `--pack-ref`), `factory install --update`, merge.
+
+### The daily run cap (`dailyRunCap`)
+
+**Switch on.** Nothing: absent, local mode allows 1000 runs a day and a cloud install 10 (`defaultDailyRunCap`, the one source). To choose another, add `dailyRunCap: <0 to 1000>` to `~/.config/asf/service.yaml` (or run setup with `ASF_DAILY_RUN_CAP=<n>`), then restart. Setup keeps the line on every rerun.
+
+**Check.** `factory status` shows `daily runs <used>/<cap>`. A value over 1000, negative or not a whole number refuses the start, naming `dailyRunCap`.
+
+**Off.** It cannot be switched off: it stays as a safety net against a runaway loop. Delete the line to go back to the default; `0` stops new runs.
+<!-- AU-11 end -->
 
 ---
 

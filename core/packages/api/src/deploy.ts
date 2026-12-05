@@ -10,6 +10,7 @@ import { SlackTeamChannelIdSchema, SlackWorkspaceIdSchema } from './door.js';
 import { AGE_IDENTITY_MARK, AGE_RECIPIENT_RE } from './dump.js';
 import { KEY_PREFIX_RE, RepoSchema } from './ids.js';
 import type { RedactorConfig } from './redactor.js';
+import { TRACKER_UPDATE_MODES } from './tracker.js'; // AU-2
 import type { DeploySchedules, HooksConfig } from './triggers.js';
 
 /**
@@ -180,6 +181,8 @@ export const DeployTrackerSchema = z
     repo: RepoSchema,
     label: z.string().regex(/^[a-z][a-z0-9-]{0,49}$/),
     keyPrefix: z.string().regex(KEY_PREFIX_RE),
+    // AU-2 (proposed decision 87): status comments on an item's issue. Absent: none (today).
+    updates: z.enum(TRACKER_UPDATE_MODES).optional(),
   })
   .strict();
 export type DeployTracker = z.infer<typeof DeployTrackerSchema>;

@@ -7,6 +7,7 @@ import type {
   ForgeAdvisory,
   ForgeEvent,
   ForgeReviewEvent,
+  ItemComment,
   KeyRouteName,
   MeterMode,
   ModelRefusal,
@@ -537,6 +538,13 @@ export interface Forge {
    * GitHub: `GET /repos/{o}/{r}/collaborators/{login}/permission`.
    */
   canRead(r: Repo, user: { login: string; id: number }): Promise<boolean>;
+  /**
+   * AU-2 (proposed decision 87): comments on pull request `n`'s conversation created at or after
+   * `since`, oldest first, with the forge's record of each author (a comment through any App, ours
+   * included, or by a bot is no person). Bodies are untrusted text, capped. Optional: a forge without
+   * it gives no pull request follow-ups. Throws `ForgeError` on failure.
+   */
+  prComments?(r: Repo, n: number, since: Date): Promise<ItemComment[]>;
 }
 
 // ---- model route (C10) ----

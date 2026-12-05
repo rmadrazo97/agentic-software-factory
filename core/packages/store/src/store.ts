@@ -1,5 +1,14 @@
 // `openStore`: the Postgres implementation of the store port (@asf/api `Store`).
-import type { AskStore, DepWatchStore, LinkStore, PagedKeys, Store, StoreQueries, TriggerStore } from '@asf/api';
+import type {
+  AskStore,
+  DepWatchStore,
+  LinkStore,
+  PagedKeys,
+  Store,
+  StoreQueries,
+  TrackerUpdateStore,
+  TriggerStore,
+} from '@asf/api';
 import pg from 'pg';
 import { askStore } from './ask.js';
 import { chatLinkStore } from './chat-links.js';
@@ -9,6 +18,7 @@ import { depWatchStore, type MaliciousDepStore } from './depwatch.js';
 import { pagedKeys } from './pages.js';
 import { bindQueries } from './queries.js';
 import { withSandboxSlot } from './slot.js';
+import { trackerUpdateStore } from './tracker-updates.js';
 import { type HookLedgerRelease, triggerStore } from './triggers.js';
 
 export interface StoreOptions {
@@ -35,6 +45,8 @@ export type PgStore = Store & {
   readonly asks: AskStore;
   /** v1.x CHT (wave 2 wiring): `chat_links`; written only while `DeployConfig.chat` is set. */
   readonly chatLinks: LinkStore;
+  /** AU-2: `tracker_updates` and `item_follow_ups`; written only while AU-2 is on. */
+  readonly trackerUpdates: TrackerUpdateStore;
 };
 
 export class StoreRoleError extends Error {
@@ -74,5 +86,7 @@ export async function openStore(o: StoreOptions): Promise<PgStore> {
     asks: askStore(db),
     // v1.x CHT (wave 2)
     chatLinks: chatLinkStore(db),
+    // AU-2
+    trackerUpdates: trackerUpdateStore(db),
   };
 }

@@ -33,8 +33,7 @@ const MIGRATION = '20261206000000000_key_route';
 /** v0.1's two, v0.2's one, v0.3's one, v0.4's one, v0.5's one and v0.6's one. */
 const V06_MIGRATIONS = 7;
 /** The v0.7 review fixes' migration (`20261206000000001_key_route_fixes`), v0.8's launch and agentic defence (x3) and v1.x (trg_schedule, ask, cht, map), after this one. */
-// + 1: autonomy AU-3 (`20261209000000004_review`).
-const LATER_MIGRATIONS = 13;
+const LATER_MIGRATIONS = 12 + 2 + 1; // AU-2: tracker_updates, follow_ups; AU-3: review
 const SHA = 'a'.repeat(40);
 const created: string[] = [];
 
