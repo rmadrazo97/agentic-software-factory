@@ -7,7 +7,7 @@
     "label": "Issue to shipped",
     "kind": "block",
     "explain": "The factory now works like a small team: the owner asks on the issue tracker, and the work moves on by itself until it is shipped. A person is asked only where a rule says so: a rule the owner wrote and merged, never one a run can change.",
-    "detail": "Every switch is off by default (absent means today's behaviour). The rules live in the control repo's .factory/policy.yaml, an always-human path: autoAccept, reviewAgent, autoMerge.mode agent-reviewed, fixSteps, and apps.NAME.tracker for per-app issues. Safety lines in docs/poc/plan-autonomy.md section 4.",
+    "detail": "Every switch is off by default (absent means today's behaviour). The rules live in the control repo's .factory/policies/local.yaml, an always-human path: autoAccept, reviewAgent, autoMerge.mode agent-reviewed, fixSteps, and apps.NAME.tracker for per-app issues. Safety lines in docs/poc/plan-autonomy.md section 4.",
     "children": [
       {
         "id": "issue",
