@@ -589,13 +589,19 @@ export class Worker {
     if (!run) return;
     const started = (await ctx.store.listLog({ runId, limit: 1000 })).filter((e) => e.event === 'fix.started').at(-1);
     const reviewId = started?.event === 'fix.started' ? started.data.reviewId : undefined;
-    const fixSteps = Math.max(0, run.fixSteps - 1);
+    // AU-12: a lost conflict fix is uncounted from its own budget (`fix.lost { cause }`), not `fixSteps`.
+    const conflict = started?.event === 'fix.started' && started.data.cause === 'conflict';
+    const fixSteps = conflict ? run.fixSteps : Math.max(0, run.fixSteps - 1);
     try {
       await ctx.store.tx(async (q) => {
         await q.updateRun(runId, { fixSteps });
         await q.appendLog({
           event: 'fix.lost',
-          data: { fixSteps, ...(reviewId !== undefined ? { reviewId } : {}) },
+          data: {
+            fixSteps,
+            ...(reviewId !== undefined ? { reviewId } : {}),
+            ...(conflict ? { cause: 'conflict' as const } : {}),
+          },
           workItemId: run.workItemId,
           runId,
           stepId: null,

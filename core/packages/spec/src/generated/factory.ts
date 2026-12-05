@@ -131,6 +131,10 @@ export interface App {
    * Path to the app's devcontainer.json, relative to the app root.
    */
   environment?: string;
+  /**
+   * AU-12: at most this many runs of the app at once (running or waiting); another waits in the queue. Absent: no limit of the app's own.
+   */
+  maxParallelRuns?: number;
 }
 /**
  * The team chat door's settings the factory chooses (read only while the deployment turns the door on). Omitted: history false.

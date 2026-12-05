@@ -501,6 +501,8 @@ export interface EffectiveConfig {
       path?: string | null;
       /** v1.x MAP: `apps.<n>.environment`, relative to the app root. Absent or null: none. */
       environment?: string | null;
+      /** AU-12: `apps.<n>.maxParallelRuns`, runs of the app at once (running or waiting). Absent: no app limit. */
+      maxParallelRuns?: number;
     }
   >;
   policy: EffectivePolicy;

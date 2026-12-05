@@ -144,6 +144,9 @@ export const START_CHECKS = [
    * `session` starts (`factory_state.restore_checked_at` is null).
    */
   'install-incomplete',
+  // AU-12 (written only while `apps.<n>.maxParallelRuns` is set): the app has that many runs
+  // running or waiting; this run stays queued (never failed), and other apps' runs go on.
+  'app-busy',
   // ---- v1.x MAP (written only while a MAP field is set) ----
   /** A reader app's protected head could not be read, or more than 8 reader mounts. */
   'reader-unavailable',
@@ -167,6 +170,8 @@ export const PUBLISH_CHECKS = [
   'secret-finding',
   // v0.8 agentic defence (inv-86, inv-88): a changed lockfile failed the post-install check.
   'lockfile-check',
+  /** AU-12: a conflict fix left git conflict markers in a file the merge conflicted on. */
+  'conflict-unresolved',
   /** v1.x MAP: a changed path outside every one of the run's app roots (onboarding §6 "Write"). */
   'outside-app',
 ] as const;
@@ -448,9 +453,12 @@ export const LOG_EVENTS = {
   /** `reviewId` (cause `review`): the owner's review this fix acts on (lifecycle review H1). */
   'fix.started': z
     .object({
-      cause: z.enum(['checks', 'review']),
+      // AU-12: `conflict`, a fix step that merges the base branch into the run's branch (its own
+      // budget, `conflictSteps`; `fixSteps` is then the run's checks/review count, unchanged).
+      cause: z.enum(['checks', 'review', 'conflict']),
       fixSteps: count,
       reviewId: z.number().int().positive().optional(),
+      conflictSteps: count.optional(), // AU-12
     })
     .strict(),
   /**
@@ -458,7 +466,29 @@ export const LOG_EVENTS = {
    * to waiting on CI, so the poller starts the fix again from forge facts; the lost fix is not
    * counted (`fixSteps` is the count after), and the review it acted on (`reviewId`) is open again.
    */
-  'fix.lost': z.object({ fixSteps: count, reviewId: z.number().int().positive().optional() }).strict(),
+  'fix.lost': z
+    .object({
+      fixSteps: count,
+      reviewId: z.number().int().positive().optional(),
+      // AU-12: the lost step was a conflict fix (it is uncounted from the conflict budget, not `fixSteps`).
+      cause: z.literal('conflict').optional(),
+    })
+    .strict(),
+  /**
+   * AU-12: the run's pull request conflicts with its base and the service hands it to a person: the
+   * conflict budget is spent (`budget`), the step left conflict markers or changed nothing
+   * (`unresolved`), the step failed or its publish was refused (`step-failed`), or the merge could
+   * not be prepared (`unreadable`). The run keeps waiting; a push to the branch (the person's
+   * resolution) moves the head, and the run goes on from there. One row per head.
+   */
+  'conflict.needs_you': z
+    .object({
+      headSha: ShaSchema,
+      baseSha: ShaSchema.nullable(),
+      why: z.enum(['budget', 'unresolved', 'step-failed', 'unreadable']),
+      conflictSteps: count,
+    })
+    .strict(),
   /** v0.8 (3.1, inv-83): scope `app` (`kill --app`) names the app; `run` and `factory` never do. */
   kill_switch: z
     .object({ scope: z.enum(KILL_SCOPES), killLive: z.boolean(), app: AppNameSchema.optional() })

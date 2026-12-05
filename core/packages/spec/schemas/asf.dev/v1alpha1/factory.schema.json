@@ -237,6 +237,11 @@
         "environment": {
           "description": "Path to the app's devcontainer.json, relative to the app root.",
           "$ref": "#/$defs/relPath"
+        },
+        "maxParallelRuns": {
+          "description": "AU-12: at most this many runs of the app at once (running or waiting); another waits in the queue. Absent: no limit of the app's own.",
+          "type": "integer",
+          "minimum": 1
         }
       }
     }

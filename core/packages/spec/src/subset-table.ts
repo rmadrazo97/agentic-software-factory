@@ -181,6 +181,9 @@ const SECRET_FIXTURES =
 // v1.x MAP (wave 2 wiring): `path` and `readers` are MAP's own rows; `environment` stays refused.
 const NO_ENVIRONMENT =
   "no sandbox adapter boots an app's devcontainer yet: environment stays refused until one does (MAP)";
+// AU-12
+const APP_PARALLEL_RUNS =
+  'the worker starts no run of the app while that many of its runs are running or waiting (the next waits in the queue)';
 const mapRow = (path: string): SubsetRow => {
   const row = MAP_SUBSET_ROWS.find((r) => r.path === path);
   if (!row) throw new Error(`MAP row ${path} missing`);
@@ -656,6 +659,8 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   // tier); the environment stays refused until a sandbox adapter boots it.
   mapRow('factory:spec.apps.*.path'),
   { path: 'factory:spec.apps.*.environment', class: 'refused', reason: NO_ENVIRONMENT },
+  // AU-12: two runs of one app do not start at once (`service/src/run/checks.ts`). Absent: today.
+  { path: 'factory:spec.apps.*.maxParallelRuns', class: 'enforced', reason: APP_PARALLEL_RUNS },
   // v1.x CHT (decision 65): the factory's code chooses whether the team chat door reads channels.
   // Absent: history off (X1: `EffectiveConfig.chat` stays absent, and nothing reads it while
   // `DeployConfig.chat` is unset).

@@ -175,6 +175,13 @@ export async function runStartChecks(
   const open = await openLanePrs(ctx, config, run.lane, run.prNumber === null ? null : { repo, number: run.prNumber });
   if (open === null) return refuse('lane-full', ['lane-unreadable']);
   if (open >= laneOpenPrLimit(config)) return refuse('lane-full', ['lane-full']);
+  // AU-12: `apps.<n>.maxParallelRuns` (absent: no check). Two runs of one app do not start at once:
+  // this run waits in the queue while that many of the app's runs are running or waiting.
+  const maxParallel = onboarding ? undefined : config.apps[run.app]?.maxParallelRuns;
+  if (maxParallel !== undefined) {
+    const live = await ctx.store.listRuns({ states: ['running', 'waiting'], app: run.app, limit: 1000 });
+    if (live.filter((r) => r.id !== run.id).length >= maxParallel) return refuse('app-busy', ['app-parallel-runs']);
+  }
 
   // §3.4 step 6: an app is live only once `AGENTS.md` is at its protected head.
   if (!onboarding) {
