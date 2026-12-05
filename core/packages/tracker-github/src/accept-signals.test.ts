@@ -76,6 +76,28 @@ describe('acceptSignals', () => {
     }
   });
 
+  // AU fixes S-L3
+  it('a label removed after it was added is no signal; added again, the new one is', async () => {
+    const { n, key } = issue();
+    env.gh.advance(10);
+    env.gh.label(TRACKER, n, TRACKER_ACCEPT_LABEL, OWNER.id);
+    env.gh.advance(10);
+    env.gh.unlabel(TRACKER, n, TRACKER_ACCEPT_LABEL, OWNER.id);
+    expect(await env.tracker.acceptSignals(key)).toEqual([]);
+    env.gh.advance(10);
+    env.gh.label(TRACKER, n, TRACKER_ACCEPT_LABEL, OWNER.id);
+    const again = await env.tracker.acceptSignals(key);
+    expect(again.map((s) => [s.kind, s.actorId])).toEqual([['label', OWNER.id]]);
+  });
+
+  it('a label removed by someone else is withdrawn too (the label is gone)', async () => {
+    const { n, key } = issue();
+    env.gh.label(TRACKER, n, TRACKER_ACCEPT_LABEL, OWNER.id);
+    env.gh.advance(5);
+    env.gh.unlabel(TRACKER, n, TRACKER_ACCEPT_LABEL, MEMBER.id);
+    expect(await env.tracker.acceptSignals(key)).toEqual([]);
+  });
+
   it('a gone issue is not-found; a forge failure throws (nothing is accepted)', async () => {
     const err = await env.tracker.acceptSignals('GH-999').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(TrackerError);
@@ -102,6 +124,24 @@ describe('parseAcceptSignals (untrusted input)', () => {
       [{ event: 'labeled', label: { name: TRACKER_ACCEPT_LABEL }, created_at: at, actor: null }],
     );
     expect(signals.map((s) => s.actorId)).toEqual([null, null, null, null]);
+  });
+
+  // AU fixes S-L3
+  it('unlabeled withdraws an earlier labeled (same second: by list order); an unreadable time withdraws all', () => {
+    const who = { id: 1001, login: 'owner', type: 'User' };
+    const ev = (event: string, created_at: string) => ({
+      event,
+      label: { name: TRACKER_ACCEPT_LABEL },
+      created_at,
+      actor: who,
+    });
+    expect(parseAcceptSignals([], [ev('labeled', at), ev('unlabeled', at)])).toEqual([]);
+    expect(parseAcceptSignals([], [ev('unlabeled', at), ev('labeled', at)])).toHaveLength(1);
+    expect(parseAcceptSignals([], [ev('labeled', '2026-12-05T11:00:00Z'), ev('unlabeled', at)])).toHaveLength(1);
+    expect(parseAcceptSignals([], [ev('labeled', at), ev('unlabeled', 'later')])).toEqual([]);
+    // Another label's removal changes nothing.
+    const other = { ...ev('unlabeled', '2026-12-05T12:00:00Z'), label: { name: 'factory' } };
+    expect(parseAcceptSignals([], [ev('labeled', at), other])).toHaveLength(1);
   });
 
   it('a list that is not a list is malformed', () => {

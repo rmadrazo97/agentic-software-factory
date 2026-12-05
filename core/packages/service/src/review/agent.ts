@@ -184,7 +184,8 @@ export async function reviewAgentPhase(ctx: ServiceContext, f: VerifyRequest): P
   }
   await logAgent(ctx, run, result.stepId, { headSha: pr.headSha, verdict: out.verdict, ...counts(out), posted, fix });
   // AU-17: the findings become fixed-field lessons (only while `learn` is on; never text).
-  await recordReviewFindings(ctx, { ...run, headSha: pr.headSha }, out.findings);
+  // AU fixes S-L7 (agent Y): the pull request's changed paths bound the lesson's area.
+  await recordReviewFindings(ctx, { ...run, headSha: pr.headSha }, out.findings, pr.files);
   if (!fix) return 'merge-check';
   await startFix(ctx, { ...f, cause: 'review', failedChecks: [], agentText: agentFixText(out, fixOn) });
   return 'wait';

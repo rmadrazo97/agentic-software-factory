@@ -310,7 +310,28 @@ export const CHECK_CONFIG_PATHS: readonly string[] = [
   'justfile',
   'Justfile',
   'Taskfile.yml',
+  // AU fixes S-M2: more runner, snapshot, scanner and monorepo-task config, and the test and verify
+  // scripts (anchored, as `scripts/ci*`: matched at the repo root and at the app root).
+  'vite.config.*',
+  '__snapshots__',
+  '*.snap',
+  '.shellcheckrc',
+  '.trivyignore',
+  '.gitleaks*',
+  '.semgrep*',
+  '.prettierignore',
+  'turbo.json',
+  'nx.json',
+  'scripts/*test*',
+  'scripts/*verify*',
+  'bin/test',
 ] as const;
+
+/**
+ * AU fixes S-M2: `pyproject.toml` is `check-config` only where a change falls in one of its check
+ * tables (`PYPROJECT_CHECK_TABLE_RE`); the scan reads the diff for that (`gates/check-weakening.ts`).
+ */
+export const PYPROJECT_PATH = 'pyproject.toml';
 
 /** AU-6: whether a changed path is in the `check-config` class (`CHECK_CONFIG_PATHS`). */
 export function isCheckConfigPath(path: string): boolean {

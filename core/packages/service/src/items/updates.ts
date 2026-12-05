@@ -14,10 +14,19 @@
 // the details). Never a comment on a gated item (a non-member's issue),
 // an event item, or a private item. Each comment is claimed in `tracker_updates` before the post
 // (at most once); a failed post gives the claim back, so the next sweep tries again.
+//
+// AU fixes S-L2: triage's questions are posted in `brief` mode only where the issue's own words
+// already are: a private issue repository, or an issue its requester wrote (they asked it there);
+// otherwise the comment says how many questions there are and where to read them. `detailed` posts
+// them as before. A rule's control-repo commit is not posted (status and the review brief keep it).
+// AU fixes C-L2: a conflict handed to a person (`conflict.needs_you`) and a change request handed
+// over to a follow-up (`followup.created`, the run cancelled) are posted too. Their claims reuse the
+// store's kinds (`needs-you`, `failed`) with refs of their own (`conflict:…`, `handover-…`).
 import type {
   Brief,
   EffectiveConfig,
   ItemRoute,
+  Repo,
   RunLogEntry,
   RunReason,
   Store,
@@ -30,6 +39,7 @@ import type {
 import type { ServiceContext } from '../context.js';
 import { displayLine, prUrl } from '../intake/common.js';
 import { trackerKeyOf } from '../review/tracker-merged.js';
+import { appTrackerRefs } from './app-trackers.js';
 
 /** How far back each sweep reads the log *(ours)*: a restart within a day loses no comment. */
 export const UPDATE_WINDOW_MS = 24 * 3_600_000;
@@ -40,7 +50,16 @@ const TITLE_MAX = 120;
 /** One open question in a comment, in code points *(ours)*. */
 const QUESTION_MAX = 300;
 
-const EVENTS = ['brief.drafted', 'brief.accepted', 'publish.done', 'run.transition', 'item.transition'] as const;
+const EVENTS = [
+  'brief.drafted',
+  'brief.accepted',
+  'publish.done',
+  'run.transition',
+  'item.transition',
+  // AU fixes C-L2
+  'conflict.needs_you',
+  'followup.created',
+] as const;
 
 /** The AU-2 store port of a store that has one (`PgStore.trackerUpdates`); null otherwise. */
 export function trackerUpdatesOf(store: Store): TrackerUpdateStore | null {
@@ -91,6 +110,11 @@ export type Update =
       route: ItemRoute;
       /** Triage's open questions, plain words: posted for the requester to answer in a comment. */
       questions: readonly string[];
+      /**
+       * AU fixes S-L2: open questions not posted here (`brief` mode on a public repository, an issue
+       * its requester did not write): only their number is. Absent: 0.
+       */
+      unposted?: number;
       /** A re-triage after the requester's answer (brief version 2 and up). */
       again: boolean;
       detail: { intent: string; acceptance: readonly string[] } | null;
@@ -98,9 +122,23 @@ export type Update =
   | { kind: 'accepted'; ref: string; key: string; title: string | null; by: Accepter }
   | { kind: 'pr-opened'; ref: string; key: string; title: string | null; url: string }
   | { kind: 'needs-you'; ref: string; key: string; title: string | null; why: WaitKind; url: string | null }
-  | { kind: 'failed'; ref: string; key: string; title: string | null; reason: RunReason | null };
+  | { kind: 'failed'; ref: string; key: string; title: string | null; reason: RunReason | null }
+  // AU fixes C-L2
+  | { kind: 'conflict'; ref: string; key: string; title: string | null; url: string | null }
+  | { kind: 'handed-over'; ref: string; key: string; title: string | null; followUp: string; url: string | null };
 
-export type Accepter = { by: 'owner' } | { by: 'member' } | { by: 'rule'; index: number; commit: string | null };
+/** AU fixes S-L2: a rule is named by its index only (its control-repo commit stays off the issue). */
+export type Accepter = { by: 'owner' } | { by: 'member' } | { by: 'rule'; index: number };
+
+/**
+ * AU fixes C-L2: the `tracker_updates` kind an update is claimed under. The store's kinds are claim
+ * namespaces; the two later updates reuse one each with refs no other update makes.
+ */
+export function claimKindOf(u: Update): TrackerUpdateKind {
+  if (u.kind === 'conflict') return 'needs-you';
+  if (u.kind === 'handed-over') return 'failed';
+  return u.kind;
+}
 
 /** One masked line, no backtick (it sits in a code span or block). */
 function plain(text: string, max: number): string {
@@ -113,11 +151,15 @@ function plain(text: string, max: number): string {
  * (`@name`) and an issue reference (`#1`) are broken, and a link is replaced by "(link)".
  */
 export function plainWords(text: string, max: number): string {
-  return displayLine(text, max)
-    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S*/gi, '(link)')
-    .replace(/\bwww\.\S*/gi, '(link)')
-    .replace(/[\\`*_[\]<>#|~!{}]/g, (c) => `\\${c}`)
-    .replace(/@/g, '＠');
+  return (
+    displayLine(text, max)
+      // AU fixes S-L1: `&` first, so a spelled entity (`&#64;x`, `&#35;1`, `http&#58;//`) stays text.
+      .replace(/&/g, '&amp;')
+      .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S*/gi, '(link)')
+      .replace(/\bwww\.\S*/gi, '(link)')
+      .replace(/[\\`*_[\]<>#|~!{}]/g, (c) => `\\${c}`)
+      .replace(/@/g, '＠')
+  );
 }
 
 function details(lines: readonly string[]): string {
@@ -141,6 +183,13 @@ export function renderUpdate(u: Update): string {
           lead.push(`${n + 1}. ${q}`);
         });
         lead.push('', 'Reply in a comment here, in your own words; the plan is updated from your answer.');
+      } else if ((u.unposted ?? 0) > 0) {
+        // AU fixes S-L2: the questions stay off a public issue its requester did not write.
+        const n = u.unposted ?? 0;
+        lead.push(
+          '',
+          `Before we start, we have ${n} question${n === 1 ? '' : 's'}: see \`factory status ${u.key}\` or the console.`,
+        );
       } else {
         lead.push('', 'Next, someone approves the plan; then the work starts.');
       }
@@ -158,7 +207,7 @@ export function renderUpdate(u: Update): string {
           ? 'the owner'
           : u.by.by === 'member'
             ? 'a member of the factory'
-            : `standing rule ${u.by.index}${u.by.commit ? ` (control repo commit ${u.by.commit.slice(0, 12)})` : ''}`;
+            : `standing rule ${u.by.index}`;
       tech.push(`- Accepted by ${who}`);
       return `Approved, the work is starting: ${what}.\n\n${details(tech)}`;
     }
@@ -172,6 +221,15 @@ export function renderUpdate(u: Update): string {
     case 'failed':
       tech.push(`- Reason: ${u.reason ? FAILED_LINES[u.reason] : 'the work failed'}`);
       return `This stopped and nothing more happens on its own: ${what}.\n\n${details(tech)}`;
+    // AU fixes C-L2
+    case 'conflict':
+      tech.push('- Waiting on: a person to resolve the merge conflict; a push to the branch lets it go on');
+      if (u.url) tech.push(`- Pull request: ${u.url}`);
+      return `This change clashes with newer work and needs someone to sort it out: ${what}.\n\n${details(tech)}`;
+    case 'handed-over':
+      tech.push(`- Continued in: \`${u.followUp}\` (\`factory status ${u.followUp}\`)`);
+      if (u.url) tech.push(`- Pull request: ${u.url}`);
+      return `The changes you asked for go on in a new request, ${u.followUp}: ${what}.\n\n${details(tech)}`;
   }
 }
 
@@ -184,14 +242,16 @@ export function mayComment(item: WorkItem): boolean {
   return true;
 }
 
-export type UpdatesDeps = Pick<ServiceContext, 'tracker' | 'store' | 'clock' | 'log' | 'factory' | 'config'>;
+export type UpdatesDeps = Pick<ServiceContext, 'tracker' | 'store' | 'clock' | 'log' | 'factory' | 'config'> &
+  // AU fixes S-L2: the issue repository's visibility (absent: read as public).
+  Partial<Pick<ServiceContext, 'forge'>>;
 
 /** The accepter of a `brief.accepted` row: a rule (AU-1's `via`), the owner, or another member. */
 async function accepterOf(d: UpdatesDeps, data: Record<string, unknown>): Promise<Accepter | null> {
   // AU-1 adds `via: 'rule' | 'tracker'` and `rule: { index, commit }`; read without assuming them.
   const rule = data.rule as { index?: unknown; commit?: unknown } | undefined;
   if (data.via === 'rule' && rule && typeof rule.index === 'number') {
-    return { by: 'rule', index: rule.index, commit: typeof rule.commit === 'string' ? rule.commit : null };
+    return { by: 'rule', index: rule.index };
   }
   const acceptor = data.acceptorId;
   if (acceptor === null || acceptor === undefined) return null;
@@ -217,6 +277,45 @@ function titleOf(b: Brief | null): string | null {
   return b && !b.redactedAt ? plainWords(b.body.title, TITLE_MAX) : null;
 }
 
+/**
+ * AU fixes S-L2: the repository that holds the item's issue: its app's, when the app has its own
+ * tracker and the key is that tracker's; else the control tracker's (`DeployConfig.tracker.repo`).
+ */
+export function issueRepoOf(d: Pick<UpdatesDeps, 'tracker' | 'config' | 'factory'>, trackerKey: string): Repo | null {
+  const base = d.config.deploy?.tracker?.repo;
+  const prefix = trackerKey.includes('-') ? trackerKey.slice(0, trackerKey.lastIndexOf('-')) : '';
+  const ref = appTrackerRefs(d.factory.current(), d.tracker.keyPrefix, base).find((r) => r.keyPrefix === prefix);
+  return ref?.repo ?? base ?? null;
+}
+
+/**
+ * AU fixes S-L2: whether triage's questions may be posted on the item's issue. `detailed`: yes (as
+ * the brief's intent and criteria are). `brief`: only where the issue's words already are, so the
+ * questions add nothing a stranger could not read there: the issue's repository is private (the
+ * forge says so; unreadable is public), or the forge records the item's requester as the issue's
+ * author (they asked it themselves, on that issue). Never throws: any failure is "no".
+ */
+export async function mayPostQuestions(d: UpdatesDeps, item: WorkItem, mode: TrackerUpdateMode): Promise<boolean> {
+  if (mode === 'detailed') return true;
+  const trackerKey = await trackerKeyOf(d.store, item);
+  try {
+    const repo = issueRepoOf(d, trackerKey);
+    if (repo && d.forge && (await d.forge.installation(repo)).private === true) return true;
+  } catch {
+    // Unreadable visibility: read as public.
+  }
+  try {
+    const author = await d.tracker.authorOf(trackerKey);
+    if (author.reason !== 'user' || author.forgeId === null) return false;
+    const requester =
+      item.requesterId ??
+      (typeof item.requester === 'string' ? await d.store.forgeIdOf(item.requester).catch(() => null) : null);
+    return requester !== null && requester === author.forgeId;
+  } catch {
+    return false;
+  }
+}
+
 /** The update a log row asks for, or null. */
 export async function updateOf(
   d: UpdatesDeps,
@@ -233,13 +332,17 @@ export async function updateOf(
       if (row.data.version !== 1 && row.runId !== null) return null;
       const b = await briefs.byId(row.data.briefId);
       if (!b || b.redactedAt) return null;
+      // AU fixes S-L2: the questions only where they may be posted; else their number.
+      const asked = b.body.questions.length;
+      const post = asked > 0 && (await mayPostQuestions(d, item, mode));
       return {
         kind: 'picked-up',
         ref: `v${row.data.version}`,
         key,
         title: titleOf(b),
         route: row.data.route,
-        questions: b.body.questions.map((q) => plainWords(q, QUESTION_MAX)),
+        questions: post ? b.body.questions.map((q) => plainWords(q, QUESTION_MAX)) : [],
+        ...(asked > 0 && !post ? { unposted: asked } : {}),
         again: row.data.version !== 1,
         detail:
           mode === 'detailed'
@@ -274,6 +377,21 @@ export async function updateOf(
       if (row.data.to !== 'failed') return null;
       const title = titleOf(await briefs.latest(item));
       return { kind: 'failed', ref: `failed-${row.id}`, key, title, reason: row.reason };
+    }
+    // AU fixes C-L2: a conflict handed to a person (one row per head), and a change request handed
+    // over to a follow-up item (the run is cancelled; one row per run).
+    case 'conflict.needs_you': {
+      if (row.runId === null) return null;
+      const run = await d.store.getRun(row.runId);
+      const url = run?.prNumber ? repoUrl(config, item, run.prNumber) : null;
+      const title = titleOf(await briefs.latest(item));
+      return { kind: 'conflict', ref: `conflict:${row.data.headSha.slice(0, 12)}`, key, title, url };
+    }
+    case 'followup.created': {
+      const url = repoUrl(config, item, row.data.prNumber);
+      const title = titleOf(await briefs.latest(item));
+      const ref = `handover-${row.data.prNumber}-${row.data.headSha.slice(0, 12)}`;
+      return { kind: 'handed-over', ref, key, title, followUp: row.data.key, url };
     }
     default:
       return null;
@@ -321,7 +439,7 @@ export async function postTrackerUpdates(d: UpdatesDeps): Promise<UpdatesReport>
     if (!item || !mayComment(item)) continue;
     const u = await updateOf(d, row, item, mode, reader);
     if (!u) continue;
-    const claim = { workItemId: item.id, kind: u.kind as TrackerUpdateKind, ref: u.ref };
+    const claim = { workItemId: item.id, kind: claimKindOf(u), ref: u.ref };
     if (!(await port.claimUpdate({ ...claim, at: now }))) continue;
     try {
       await d.tracker.comment(await trackerKeyOf(d.store, item), renderUpdate(u));

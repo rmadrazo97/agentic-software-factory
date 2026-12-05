@@ -2,10 +2,21 @@
 // exclusion is one test: no comment on an item with no tracker issue, a gated item, an event item or
 // a private item; brief mode posts the title only; a comment acts only when the owner's forge ID wrote
 // it (never a member, a bot, an App, an App on the owner's behalf), and never as a `/` command.
-import type { ItemComment, WorkItem } from '@asf/api';
+import type { AuthorOf, Brief, ItemComment, RunLogEntry, WorkItem } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { actsAsFollowUp } from './follow-up.js';
-import { FAILED_LINES, mayComment, plainWords, renderUpdate } from './updates.js';
+import {
+  type BriefReader,
+  claimKindOf,
+  FAILED_LINES,
+  issueRepoOf,
+  mayComment,
+  plainWords,
+  renderUpdate,
+  type Update,
+  type UpdatesDeps,
+  updateOf,
+} from './updates.js';
 
 const ITEM = {
   id: '00000000-0000-4000-8000-000000000001',
@@ -100,21 +111,177 @@ describe('renderUpdate (§4.6; plain words first, technical detail in <details>)
     expect(failed).toContain(`- Reason: ${FAILED_LINES.budget}`);
   });
 
-  it('accepted names the owner, a member, or the rule and its commit (in the details)', () => {
+  it('accepted names the owner, a member, or the rule (in the details), never its control-repo commit', () => {
     const by = (b: Parameters<typeof renderUpdate>[0] & { kind: 'accepted' }): string => renderUpdate(b);
     expect(by({ kind: 'accepted', ref: 'v1', key: 'K-1', title: null, by: { by: 'owner' } })).toContain(
       '- Accepted by the owner',
     );
     expect(by({ kind: 'accepted', ref: 'v1', key: 'K-1', title: null, by: { by: 'member' } })).toContain('a member');
+    const rule = by({ kind: 'accepted', ref: 'v1', key: 'K-1', title: null, by: { by: 'rule', index: 2 } });
+    expect(rule).toMatch(/- Accepted by standing rule 2$/m);
+    // AU fixes S-L2: the commit stays in status and the review brief.
+    expect(rule).not.toMatch(/commit|[0-9a-f]{12}/);
+  });
+
+  // AU fixes S-L2
+  it('questions not posted here: only their number and where to read them', () => {
+    const s = renderUpdate({ ...picked, unposted: 2 });
+    expect(s).toContain('Before we start, we have 2 questions: see `factory status WEB-1` or the console.');
+    expect(s).not.toContain('Reply in a comment here');
+    expect(renderUpdate({ ...picked, unposted: 1 })).toContain('we have 1 question:');
+  });
+
+  // AU fixes C-L2
+  it('a conflict handed to a person and a hand-over to a follow-up, in plain words', () => {
+    const url = 'https://github.com/o/r/pull/3';
+    const c = renderUpdate({ kind: 'conflict', ref: 'conflict:aaaaaaaaaaaa', key: 'K-1', title: 'A title', url });
+    expect(lead(c)).toBe('This change clashes with newer work and needs someone to sort it out: A title.');
+    expect(c).toContain(`- Pull request: ${url}`);
+    const h = renderUpdate({
+      kind: 'handed-over',
+      ref: 'handover-3-aaaaaaaaaaaa',
+      key: 'K-1',
+      title: 'A title',
+      followUp: 'K-2',
+      url,
+    });
+    expect(lead(h)).toBe('The changes you asked for go on in a new request, K-2: A title.');
+    expect(h).toContain('- Continued in: `K-2` (`factory status K-2`)');
+  });
+
+  it('claims: the two later updates reuse a stored kind with refs of their own', () => {
+    expect(claimKindOf({ kind: 'conflict', ref: 'conflict:a', key: 'K-1', title: null, url: null })).toBe('needs-you');
     expect(
-      by({
-        kind: 'accepted',
-        ref: 'v1',
-        key: 'K-1',
-        title: null,
-        by: { by: 'rule', index: 2, commit: 'a'.repeat(40) },
-      }),
-    ).toMatch(/- Accepted by standing rule 2 \(control repo commit a{12}\)/);
+      claimKindOf({ kind: 'handed-over', ref: 'handover-1-a', key: 'K-1', title: null, followUp: 'K-2', url: null }),
+    ).toBe('failed');
+    expect(claimKindOf({ ...picked })).toBe('picked-up');
+  });
+});
+
+// AU fixes S-L2: where triage's questions may be posted, and what `updateOf` makes of a draft.
+describe('triage questions on the issue (brief: private repository or the requester wrote the issue)', () => {
+  const REPO = { owner: 'o', name: 'tracker' };
+  const draftRow = {
+    id: 1,
+    event: 'brief.drafted',
+    data: { version: 1, briefId: 'b1', route: 'direct' },
+    workItemId: ITEM.id,
+    runId: null,
+  } as unknown as RunLogEntry;
+  const brief = {
+    id: 'b1',
+    body: { title: 'Brighter page', intent: 'Why', acceptance: ['One'], questions: ['Which pages?', 'Colour?'] },
+  } as unknown as Brief;
+  const reader: BriefReader = { byId: async () => brief, latest: async () => brief };
+  function deps(o: { private?: boolean | 'throws'; author?: AuthorOf; requesterForge?: number | null }) {
+    return {
+      tracker: { keyPrefix: 'GH', authorOf: async () => o.author ?? { forgeId: null, reason: 'app' } },
+      store: {
+        itemRef: async () => ({ trackerKey: 'GH-7' }),
+        forgeIdOf: async () => o.requesterForge ?? null,
+        getRun: async () => null,
+      },
+      forge: {
+        installation: async () => {
+          if (o.private === 'throws') throw new Error('down');
+          return { private: o.private === true };
+        },
+      },
+      factory: { current: () => ({ apps: { web: { repo: { owner: 'o', name: 'web' } } } }) },
+      config: { owner: { id: 1001, login: 'owner' }, deploy: { tracker: { repo: REPO, keyPrefix: 'GH' } } },
+      clock: { now: () => new Date() },
+      log: { info() {}, warn() {} },
+    } as unknown as UpdatesDeps;
+  }
+  const item = { ...ITEM, requesterId: null, requester: 'opaque-1' } as unknown as WorkItem;
+
+  it('brief mode, public repository, an issue the factory filed for the requester: the number only', async () => {
+    const u = await updateOf(deps({ private: false }), draftRow, item, 'brief', reader);
+    expect(u).toMatchObject({ kind: 'picked-up', questions: [], unposted: 2 });
+    expect(renderUpdate(u as Update)).not.toContain('Which pages?');
+  });
+
+  it('brief mode, a visibility that cannot be read is public', async () => {
+    const u = await updateOf(deps({ private: 'throws' }), draftRow, item, 'brief', reader);
+    expect(u).toMatchObject({ questions: [], unposted: 2 });
+  });
+
+  it('brief mode, another person wrote the issue: the number only', async () => {
+    const u = await updateOf(
+      deps({ author: { forgeId: 4242, reason: 'user' }, requesterForge: 1234 }),
+      draftRow,
+      item,
+      'brief',
+      reader,
+    );
+    expect(u).toMatchObject({ questions: [], unposted: 2 });
+  });
+
+  it('brief mode, a private repository: the questions are posted', async () => {
+    const u = await updateOf(deps({ private: true }), draftRow, item, 'brief', reader);
+    expect(u).toMatchObject({ questions: ['Which pages?', 'Colour?'] });
+    expect(u).not.toHaveProperty('unposted');
+  });
+
+  it('brief mode, the requester wrote the issue themselves: the questions are posted', async () => {
+    const u = await updateOf(
+      deps({ author: { forgeId: 1234, reason: 'user' }, requesterForge: 1234 }),
+      draftRow,
+      item,
+      'brief',
+      reader,
+    );
+    expect(u).toMatchObject({ questions: ['Which pages?', 'Colour?'] });
+  });
+
+  it('detailed mode posts them, as it posts the intent and criteria', async () => {
+    const u = await updateOf(deps({ private: false }), draftRow, item, 'detailed', reader);
+    expect(u).toMatchObject({ questions: ['Which pages?', 'Colour?'] });
+  });
+
+  // AU fixes C-L2
+  it('a conflict handed to a person and a hand-over to a follow-up become updates (once per head / run)', async () => {
+    const head = 'c'.repeat(40);
+    const conflict = {
+      id: 5,
+      event: 'conflict.needs_you',
+      data: { headSha: head, baseSha: null, why: 'budget', conflictSteps: 1 },
+      workItemId: ITEM.id,
+      runId: 'run-1',
+    } as unknown as RunLogEntry;
+    expect(await updateOf(deps({}), conflict, item, 'brief', reader)).toEqual({
+      kind: 'conflict',
+      ref: `conflict:${head.slice(0, 12)}`,
+      key: 'WEB-1',
+      title: 'Brighter page',
+      url: null,
+    });
+    const handover = {
+      id: 6,
+      event: 'followup.created',
+      data: { key: 'WEB-2', prNumber: 7, headSha: head },
+      workItemId: ITEM.id,
+      runId: 'run-1',
+    } as unknown as RunLogEntry;
+    expect(await updateOf(deps({}), handover, item, 'brief', reader)).toEqual({
+      kind: 'handed-over',
+      ref: `handover-7-${head.slice(0, 12)}`,
+      key: 'WEB-1',
+      title: 'Brighter page',
+      followUp: 'WEB-2',
+      url: 'https://github.com/o/web/pull/7',
+    });
+  });
+
+  it("the issue's repository: the app's own tracker by key prefix, else the control tracker's", () => {
+    const d = deps({});
+    expect(issueRepoOf(d, 'GH-7')).toEqual(REPO);
+    const withApp = {
+      ...d,
+      factory: { current: () => ({ apps: { web: { repo: { owner: 'o', name: 'web' }, tracker: 'issues' } } }) },
+    } as unknown as UpdatesDeps;
+    expect(issueRepoOf(withApp, 'WEB-3')).toEqual({ owner: 'o', name: 'web' });
+    expect(issueRepoOf(withApp, 'GH-7')).toEqual(REPO);
   });
 });
 
@@ -128,6 +295,17 @@ describe('plainWords: nothing in the plain lead renders as markup, a mention or 
     expect(s).toContain('(link)');
     expect(s).toContain('\\*\\*bold\\*\\*');
     expect(s).toContain('\\<b\\>');
+  });
+
+  // AU fixes S-L1
+  it('escapes `&` first, so an entity-spelled mention, reference or link stays text', () => {
+    const s = plainWords('Ping &#64;alice re &#35;12 at http&#58;//evil.example and &amp;', 200);
+    expect(s).toContain('&amp;\\#64;alice');
+    expect(s).toContain('&amp;\\#35;12');
+    expect(s).toContain('http&amp;\\#58;//evil.example');
+    expect(s).toContain('&amp;amp;');
+    // No bare `&` remains that a renderer could read as the start of an entity.
+    expect(s.replace(/&amp;/g, '')).not.toContain('&');
   });
 });
 

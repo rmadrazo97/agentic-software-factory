@@ -25,7 +25,8 @@ export type RustComponent = (typeof RUST_COMPONENTS)[number];
 /** An exact Rust release (`1.91.1`): no channel name, no date, no range. */
 export const RUST_VERSION_RE = /^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$/;
 /** A Debian package name (policy §5.6.1), at most 63 characters: never an option or a path. */
-export const APT_PACKAGE_RE = /^[a-z0-9][a-z0-9+.-]{1,62}$/;
+// AU fixes S-L5: the name ends in a letter or digit (a trailing `-`, `+` or `.` is no package name).
+export const APT_PACKAGE_RE = /^[a-z0-9][a-z0-9+.-]{0,61}[a-z0-9]$/;
 export const APT_PACKAGES_MAX = 64;
 /**
  * Installed with any Rust toolchain: rustc links with the system `cc`, and most crates with native

@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { ACTION_NAMES, ACTIONS, OPTIONAL_ACTIONS } from './actions.js';
 import { OnboardInputSchema } from './steps.js';
 import {
+  APT_PACKAGE_RE,
   parseToolchainLock,
   parseToolchainProbe,
   planVmToolchains,
@@ -44,6 +45,18 @@ describe('AU-7: vm/toolchains.lock, the pinned checksum table', () => {
     for (const arch of TOOLCHAIN_LOCK_ARCHES) {
       expect(entries.filter((e) => e.kind === 'rustup' && e.arch === arch)).toHaveLength(1);
     }
+  });
+
+  // AU fixes S-L5: a package name ends in a letter or digit, in the schema, the API and the VM script.
+  it('an apt package name must end in a letter or digit (API, factory schema and toolchain.sh agree)', () => {
+    for (const ok of ['libgtk-3-dev', 'pkg-config', 'python3.12', 'xz-utils', 'ab', 'x'.repeat(63)])
+      expect(APT_PACKAGE_RE.test(ok), ok).toBe(true);
+    // A trailing `-` asks apt to remove the package, a trailing `+` to install another one; `g++`
+    // is refused with them (`build-essential` brings it).
+    for (const bad of ['libfoo-', 'gcc+', 'g++', 'lib.', 'a', '-o', 'x'.repeat(64), 'Foo', 'a b'])
+      expect(APT_PACKAGE_RE.test(bad), bad).toBe(false);
+    const sh = readFileSync(join(VM_DIR, 'toolchain.sh'), 'utf8');
+    expect(sh).toContain(`readonly PACKAGE_RE='${APT_PACKAGE_RE.source}'`);
   });
 
   it('toolchain.sh defaults to VM_DEFAULT_NODE_MAJOR', () => {

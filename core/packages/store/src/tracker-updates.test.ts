@@ -64,6 +64,19 @@ describe.skipIf(!baseUrl)('tracker update store: postgres only', () => {
     expect(await t.claimUpdate(u)).toBe(true);
   });
 
+  // AU fixes S-L3: a tracker accept binds to the time its draft's "picked up" comment was claimed.
+  it('reads when a status comment was claimed; null when it was not (or was given back)', async () => {
+    const w = await item(1);
+    const u = { workItemId: w, kind: 'picked-up' as const, ref: 'v2' };
+    expect(await t.updateClaimedAt(u)).toBeNull();
+    expect(await t.claimUpdate({ ...u, at: AT })).toBe(true);
+    expect((await t.updateClaimedAt(u))?.getTime()).toBe(AT.getTime());
+    expect(await t.updateClaimedAt({ ...u, ref: 'v1' })).toBeNull();
+    await t.releaseUpdate(u);
+    expect(await t.updateClaimedAt(u)).toBeNull();
+    await expect(t.updateClaimedAt({ ...u, ref: 'Has Space' })).rejects.toThrow();
+  });
+
   it('refuses a malformed ref, kind or item ID before any write', async () => {
     const w = await item(1);
     await expect(t.claimUpdate({ workItemId: w, kind: 'accepted', ref: 'Has Space', at: AT })).rejects.toThrow();

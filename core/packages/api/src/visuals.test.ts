@@ -27,10 +27,11 @@ const PAGE = `<!doctype html>
   body { background: var(--bg); color: var(--fg); font-family: system-ui, sans-serif; }
   .logo { background-image: url("data:image/png;base64,iVBORw0KGgo="); }
 </style></head>
-<body><p>Mock: not the real product</p><a href="#paid">Paid</a>
-<img src="data:image/svg+xml;base64,PHN2Zy8+" alt="">
-<svg width="10" height="10"><rect width="10" height="10"/></svg>
-<section id="paid"><button>Pay now</button></section></body></html>`;
+<body><p>Mock: not the real product</p><a class="link">Paid</a>
+<div class="logo" role="img" aria-label="Logo"></div>
+<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10"><rect width="10" height="10" fill="#2563eb"/></svg>
+<!-- the paid state -->
+<section id="paid" data-state="paid"><h2>Paid &mdash; thanks</h2><button type="button">Pay now</button></section></body></html>`;
 
 const FLOW = `flowchart LR
   A["Opens the invoice"] --> B{"Paid already?"}
@@ -71,8 +72,54 @@ describe('visualProblem: HTML', () => {
     ['url( to a relative path', '<div style="background:url(/x.png)"></div>', 'html-css-url'],
     ['url( split by whitespace', '<style>a { background: url ( "//evil.example/x" ) }</style>', 'html-css-url'],
     ['a CSS expression', '<div style="width: expression(alert(1))"></div>', 'html-css-expression'],
+    // AU fixes S-L4: decoded before the scan; no URL attribute whatever its value; allowlists.
+    ['a fragment href (no URL attribute at all)', '<a href="#paid">Paid</a>', 'html-external-url'],
+    ['an inline data: image src', '<img src="data:image/svg+xml;base64,PHN2Zy8+" alt="">', 'html-external-url'],
+    ['a relative src', '<img src="x.png">', 'html-external-url'],
+    ['a poster', '<div poster="x.png"></div>', 'html-external-url'],
+    ['a background attribute', '<table background="x.png"></table>', 'html-external-url'],
+    ['a formaction', '<button formaction="/x">Go</button>', 'html-external-url'],
+    ['an svg use href', '<svg><use href="#a"/></svg>', 'html-external-url'],
+    ['image-set(', '<div style="background-image: image-set(\'x.png\' 1x)"></div>', 'html-image-set'],
+    ['-webkit-image-set(', '<style>a { background: -webkit-image-set("//e.example/x" 1x) }</style>', 'html-image-set'],
+    ['a CSS-escaped url(', '<style>a { background: \\75 rl(//evil.example/x) }</style>', 'html-css-url'],
+    ['a CSS-escaped image-set(', '<style>a { background: image\\-set("x" 1x) }</style>', 'html-image-set'],
+    [
+      'an entity-spelled url( in a style attribute',
+      '<div style="background: url&lpar;//e.example&rpar;"></div>',
+      'html-css-url',
+    ],
+    ['an entity-spelled @import', '<style>&commat;import "x.css";</style>', 'html-import'],
+    ['a CSS-escaped javascript:', '<div style="background: \\6a avascript:x"></div>', 'html-script-url'],
+    ['a named reference the scan does not decode', '<p>a&NewLine;b&Tab;c&nbsp;&star;</p>', 'html-entity'],
+    ['<meta http-equiv', '<meta http-equiv="refresh" content="0">', 'html-meta'],
+    ['<base', '<BASE target="_top">', 'html-base'],
+    ['an element off the allowlist', '<video autoplay></video>', 'html-tag'],
+    ['svg foreignObject', '<svg><foreignObject width="9"></foreignObject></svg>', 'html-tag'],
+    ['svg image', '<svg><image width="9"/></svg>', 'html-tag'],
+    ['svg animate', '<svg><animate attributeName="x"/></svg>', 'html-tag'],
+    ['a processing instruction', '<?xml-stylesheet type="text/css"?><p>x</p>', 'html-tag'],
+    ['a CDATA section', '<svg><![CDATA[x]]></svg>', 'html-tag'],
+    ['an attribute off the allowlist', '<a target="_blank">x</a>', 'html-attribute'],
+    ['an svg xmlns:xlink', '<svg xmlns:xlink="http://www.w3.org/1999/xlink"></svg>', 'html-attribute'],
+    ['another xmlns', '<svg xmlns="http://evil.example/ns"></svg>', 'html-attribute'],
+    ['an xmlns off svg', '<div xmlns="http://www.w3.org/2000/svg"></div>', 'html-attribute'],
+    ['an attribute after a quoted `>`', '<p title="a > b" target="x">x</p>', 'html-attribute'],
   ])('refuses %s', (_name, body, rule) => {
     expect(visualProblem(html(body))).toBe(rule);
+  });
+
+  // AU fixes S-L4
+  it('keeps a page with only allowed tags, attributes, references, comments and text with `<`', () => {
+    expect(visualProblem(html('<p>1 < 2 &amp; 3 &gt; 2 &#8594; &copy; &check;</p><!-- note -->'))).toBeNull();
+    expect(visualProblem(html('<ul><li aria-current="page" data-x="1">One</li></ul>'))).toBeNull();
+    expect(
+      visualProblem(html('<details open><summary>More</summary><progress value="3" max="9"></progress></details>')),
+    ).toBeNull();
+  });
+
+  it('a huge numeric reference does not throw', () => {
+    expect(() => visualProblem(html(`<p>&#x${'f'.repeat(400)};</p>`))).not.toThrow();
   });
 
   it('refuses a page over 60 KB, and keeps one at the cap', () => {

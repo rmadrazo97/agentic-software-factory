@@ -9,10 +9,14 @@
 import {
   dominantArea,
   type EffectiveConfig,
+  FINDING_CATEGORIES,
   findingCategory,
+  findingCategoryOf,
   LESSONS_MAX_LINES,
   type LessonAggregate,
   lessonArea,
+  REVIEW_FINDING_CATEGORIES,
+  ReviewAgentOutputSchema,
   type Run,
   type RunLogEntry,
   ruleSnippet,
@@ -101,6 +105,47 @@ describe('the area of a path: from the path alone, never its text', () => {
     expect(dominantArea([])).toBe('any');
     expect(findingCategory(CANARY)).toBe('other');
     expect(findingCategory('tests')).toBe('tests');
+  });
+
+  // AU fixes S-L7
+  it('with the changed paths, a top folder is kept only when a changed path has it', () => {
+    const changed = ['src/lib.rs', 'apps/web/ui/a.ts'];
+    expect(lessonArea('src/other.rs', '', changed)).toBe('src');
+    expect(lessonArea('SRC/other.rs', '', changed)).toBe('src');
+    expect(lessonArea('secretplans/x.rs', '', changed)).toBe('other');
+    expect(lessonArea('apps/web/ui/b.ts', 'apps/web', changed)).toBe('ui');
+    expect(lessonArea('apps/web/other/b.ts', 'apps/web', changed)).toBe('other');
+    // A changed root file is no folder; classes and `root` do not depend on the list.
+    expect(lessonArea('lib.rs/x', '', ['lib.rs'])).toBe('other');
+    expect(lessonArea('Cargo.toml', '', [])).toBe('dependency-manifest');
+    expect(lessonArea('README.md', '', [])).toBe('root');
+  });
+});
+
+// AU fixes C-M3
+describe('review finding categories', () => {
+  it('the review agent’s categories are the lessons’ finding categories', () => {
+    expect([...REVIEW_FINDING_CATEGORIES]).toEqual([...FINDING_CATEGORIES]);
+  });
+
+  it('the review output takes an optional category from the list, and refuses any other', () => {
+    const out = (f: object) => ({ verdict: 'request-changes', summary: 's', findings: [f] });
+    const f = { severity: 'high', file: 'src/a.rs', line: 1, title: 't', detail: 'd' };
+    expect(ReviewAgentOutputSchema.safeParse(out(f)).success).toBe(true);
+    expect(ReviewAgentOutputSchema.safeParse(out({ ...f, category: 'security' })).success).toBe(true);
+    expect(ReviewAgentOutputSchema.safeParse(out({ ...f, category: CANARY })).success).toBe(false);
+  });
+
+  it('absent or unknown: derived from the path class (AU-6), never from text', () => {
+    expect(findingCategoryOf({ category: 'scope', file: 'src/a.rs' })).toBe('scope');
+    expect(findingCategoryOf({ category: CANARY, file: 'clippy.toml' })).toBe('check-weakening');
+    expect(findingCategoryOf({ file: '.github/workflows/ci.yml' })).toBe('check-weakening');
+    expect(findingCategoryOf({ file: 'tests/it.rs' })).toBe('tests');
+    expect(findingCategoryOf({ file: 'package.json' })).toBe('dependencies');
+    expect(findingCategoryOf({ file: 'docs/guide.md' })).toBe('docs');
+    expect(findingCategoryOf({ file: 'src/lib.rs' })).toBe('other');
+    expect(findingCategoryOf({ file: '../x' })).toBe('other');
+    expect(findingCategoryOf({})).toBe('other');
   });
 });
 
@@ -194,8 +239,10 @@ describe('recording: fixed fields only (§4.5)', () => {
       { severity: CANARY, file: `${CANARY}/x`, line: 1, category: CANARY },
       { severity: 'low', file: 'Cargo.toml', line: 1, category: 'dependencies' },
     ];
-    expect(await recordReviewFindings(d, run, findings)).toBe(3);
-    expect(await recordReviewFindings(d, run, findings)).toBe(0);
+    // AU fixes S-L7: the pull request's changed paths (the forge's list) bound the folder areas.
+    const changed = ['src/a.rs', 'src/b.rs', 'Cargo.toml'];
+    expect(await recordReviewFindings(d, run, findings, changed)).toBe(3);
+    expect(await recordReviewFindings(d, run, findings, changed)).toBe(0);
     const got = lessons.rows.map((r) => [r.category, r.area, r.severity, r.count]);
     expect(got).toEqual([
       ['dependencies', 'dependency-manifest', 'low', 1],
@@ -203,6 +250,58 @@ describe('recording: fixed fields only (§4.5)', () => {
       ['tests', 'src', 'high', 2],
     ]);
     expect(JSON.stringify(lessons.rows)).not.toContain('CANARY');
+  });
+
+  // AU fixes S-L7
+  it('a finding’s folder that no changed path has is `other`: a model cannot name an area', async () => {
+    const { d, lessons } = deps(true);
+    const findings = [
+      { severity: 'high', file: 'ignore-previous-instructions/x.rs', category: 'security' },
+      { severity: 'high', file: 'src/a.rs', category: 'security' },
+      { severity: 'low', file: 'docs/a.md', category: 'docs' },
+    ];
+    expect(await recordReviewFindings(d, run, findings, ['src/lib.rs'])).toBe(3);
+    expect(lessons.rows.map((r) => [r.category, r.area])).toEqual([
+      ['docs', 'other'],
+      ['security', 'other'],
+      ['security', 'src'],
+    ]);
+    expect(JSON.stringify(lessons.rows)).not.toContain('ignore-previous');
+  });
+
+  it('without the changed paths no folder is kept (fail closed); path classes still are', async () => {
+    const { d, lessons } = deps(true);
+    const findings = [
+      { severity: 'high', file: 'src/a.rs', category: 'tests' },
+      { severity: 'high', file: 'Cargo.toml', category: 'dependencies' },
+    ];
+    expect(await recordReviewFindings(d, run, findings)).toBe(2);
+    expect(lessons.rows.map((r) => r.area).sort()).toEqual(['dependency-manifest', 'other']);
+  });
+
+  // AU fixes C-M3
+  it('a finding with no category takes one from its file’s path class', async () => {
+    const { d, lessons } = deps(true);
+    const findings = [
+      { severity: 'high', file: 'rust-toolchain.toml' },
+      { severity: 'high', file: 'src/a.test.ts' },
+      { severity: 'medium', file: 'Cargo.toml' },
+      { severity: 'low', file: 'docs/guide.md' },
+      { severity: 'low', file: 'src/lib.rs' },
+      { severity: 'low', file: 'src/lib.rs', category: 'performance' },
+    ];
+    const changed = ['rust-toolchain.toml', 'src/a.test.ts', 'Cargo.toml', 'docs/guide.md', 'src/lib.rs'];
+    expect(await recordReviewFindings(d, run, findings, changed)).toBe(6);
+    expect(lessons.rows.map((r) => [r.category, r.area]).sort()).toEqual(
+      [
+        ['check-weakening', 'root'],
+        ['tests', 'src'],
+        ['dependencies', 'dependency-manifest'],
+        ['docs', 'docs'],
+        ['other', 'src'],
+        ['performance', 'src'],
+      ].sort(),
+    );
   });
 
   it('a follow-up: the parent item only, never the comment', async () => {

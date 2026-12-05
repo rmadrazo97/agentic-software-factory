@@ -36,6 +36,7 @@ import {
 } from '@asf/api';
 import { inLinkedAccount } from '../account.js';
 import type { ServiceContext } from '../context.js';
+import { trackerUpdatesOf } from '../items/updates.js';
 import { newRunFields, resolveStart } from './accept.js';
 import { requestApp } from './common.js';
 import { isAgentItem, isEventItem, isTrackerItem, isUnacceptedAgentItem, isUnacceptedGatedItem } from './raised.js';
@@ -102,6 +103,8 @@ export type TrackerAcceptRefusal =
   | 'cross-app'
   | 'questions'
   | 'private'
+  // AU fixes S-L3: status comments are on and this draft version was not announced on the issue yet.
+  | 'not-announced'
   | 'no-owner-signal';
 
 /**
@@ -119,6 +122,14 @@ export function trackerAcceptFor(i: {
   signals: readonly TrackerAcceptSignal[];
   /** Team members allowed to accept (Build or Ship), by forge ID. Absent: the owner only. */
   accepters?: ReadonlySet<number>;
+  /**
+   * AU fixes S-L3: when this draft version's "picked up" status comment was posted on the issue
+   * (`tracker.updates` on): only a signal at or after it accepts, so a signal meant for an earlier
+   * version (announced before a re-triage) never accepts a newer one. Null: status comments are on
+   * and this version was not announced yet (refused, `not-announced`). Absent: status comments are
+   * off (the draft's own time binds, as before).
+   */
+  announcedAt?: Date | null;
 }): { ok: true; signal: TrackerAcceptSignal } | { ok: false; refused: TrackerAcceptRefusal } {
   const { brief, item } = i;
   if (i.config?.policy.acceptFromTracker !== true) return { ok: false, refused: 'off' };
@@ -131,7 +142,11 @@ export function trackerAcceptFor(i: {
   if (brief.body.route === 'program') return { ok: false, refused: 'program' };
   if (brief.body.crossApp !== undefined) return { ok: false, refused: 'cross-app' };
   if (brief.body.questions.length > 0) return { ok: false, refused: 'questions' };
-  const since = brief.createdAt ? Math.floor(brief.createdAt.getTime() / 1000) * 1000 : null;
+  if (i.announcedAt === null) return { ok: false, refused: 'not-announced' };
+  const drafted = brief.createdAt ? brief.createdAt.getTime() : null;
+  // AU fixes S-L3: the later of the draft and its announcement on the issue.
+  const bound = drafted !== null && i.announcedAt ? Math.max(drafted, i.announcedAt.getTime()) : drafted;
+  const since = bound !== null ? Math.floor(bound / 1000) * 1000 : null;
   const login = i.owner.login.toLowerCase();
   const signal = i.signals.find(
     (s) =>
@@ -293,6 +308,25 @@ async function trackerAccepters(ctx: ServiceContext, signals: readonly TrackerAc
   return out;
 }
 
+/**
+ * AU fixes S-L3: when the item's issue was told about this draft version (its "picked up" status
+ * comment's claim), for `trackerAcceptFor`'s `announcedAt`. Undefined while status comments are off
+ * (`tracker.updates` absent, or no store port); null when on but not announced, or unreadable.
+ */
+export async function announcedAtOf(
+  ctx: Pick<ServiceContext, 'config' | 'store'>,
+  workItemId: string,
+  version: number,
+): Promise<Date | null | undefined> {
+  const port = ctx.config.deploy?.tracker?.updates ? trackerUpdatesOf(ctx.store) : null;
+  if (!port) return undefined;
+  try {
+    return await port.updateClaimedAt({ workItemId, kind: 'picked-up', ref: `v${version}` });
+  } catch {
+    return null;
+  }
+}
+
 export interface StandingAcceptReport {
   byRule: string[];
   byTracker: string[];
@@ -354,7 +388,8 @@ export async function standingAccepts(ctx: ServiceContext): Promise<StandingAcce
     }
 
     if (readTracker && isTrackerItem(item)) {
-      const pre = trackerAcceptFor({ brief, item, config, owner: ctx.config.owner, signals: [] });
+      const announcedAt = await announcedAtOf(ctx, item.id, brief.version);
+      const pre = trackerAcceptFor({ brief, item, config, owner: ctx.config.owner, signals: [], announcedAt });
       // Read the issue only when nothing but a signal is missing.
       if (!pre.ok && pre.refused !== 'no-owner-signal') continue;
       let signals: TrackerAcceptSignal[];
@@ -368,7 +403,7 @@ export async function standingAccepts(ctx: ServiceContext): Promise<StandingAcce
         continue;
       }
       const accepters = await trackerAccepters(ctx, signals);
-      const t = trackerAcceptFor({ brief, item, config, owner: ctx.config.owner, signals, accepters });
+      const t = trackerAcceptFor({ brief, item, config, owner: ctx.config.owner, signals, accepters, announcedAt });
       if (!t.ok || t.signal.actorId === null) {
         // Signals by anyone else are counted, never acted on (§4.2, §4.5).
         const others = signals.filter(

@@ -232,6 +232,10 @@ function personActor(user: unknown, via: unknown): { id: number; login: string }
  * The accept signals among an issue's comments and events, oldest first: a comment whose whole
  * text, trimmed, is `TRACKER_ACCEPT_COMMENT`, and each `labeled` event adding `TRACKER_ACCEPT_LABEL`.
  * A comment's text is compared, never kept. An off-shape entry is skipped (it accepts nothing).
+ *
+ * AU fixes S-L3: a `labeled` event counts only while the label stays: an `unlabeled` event for the
+ * same label after it (later, or the same second and later in the forge's list) withdraws it,
+ * whoever removed the label; an `unlabeled` event whose time cannot be read withdraws every one.
  */
 export function parseAcceptSignals(comments: unknown, events: unknown): TrackerAcceptSignal[] {
   if (!Array.isArray(comments)) throw malformed('issue comments');
@@ -245,13 +249,23 @@ export function parseAcceptSignals(comments: unknown, events: unknown): TrackerA
     const who = personActor(c.user, c.performed_via_github_app);
     out.push({ kind: 'comment', actorId: who?.id ?? null, actorLogin: who?.login ?? null, at });
   }
-  for (const raw of events) {
+  const labels: { signal: TrackerAcceptSignal; index: number }[] = [];
+  const removals: { at: number; index: number }[] = [];
+  events.forEach((raw, index) => {
     const e = obj(raw);
-    if (e?.event !== 'labeled' || obj(e.label)?.name !== TRACKER_ACCEPT_LABEL) continue;
+    if ((e?.event !== 'labeled' && e?.event !== 'unlabeled') || obj(e.label)?.name !== TRACKER_ACCEPT_LABEL) return;
     const at = parseTime(e.created_at);
-    if (!at) continue;
+    if (e.event === 'unlabeled') {
+      removals.push({ at: at ? at.getTime() : Number.POSITIVE_INFINITY, index });
+      return;
+    }
+    if (!at) return;
     const who = personActor(e.actor, e.performed_via_github_app);
-    out.push({ kind: 'label', actorId: who?.id ?? null, actorLogin: who?.login ?? null, at });
+    labels.push({ signal: { kind: 'label', actorId: who?.id ?? null, actorLogin: who?.login ?? null, at }, index });
+  });
+  for (const l of labels) {
+    const t = l.signal.at.getTime();
+    if (!removals.some((r) => r.at > t || (r.at === t && r.index > l.index))) out.push(l.signal);
   }
   return out.sort((a, b) => a.at.getTime() - b.at.getTime());
 }

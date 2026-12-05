@@ -317,6 +317,11 @@ export interface TrackerUpdateStore {
   claimUpdate(i: { workItemId: string; kind: TrackerUpdateKind; ref: string; at: Date }): Promise<boolean>;
   /** Gives a claim back after a failed post, so the next sweep tries again. */
   releaseUpdate(i: { workItemId: string; kind: TrackerUpdateKind; ref: string }): Promise<void>;
+  /**
+   * AU fixes S-L3: when one status comment was claimed (just before its post); null when it was not.
+   * A tracker accept binds to the draft version the latest "picked up" comment announced.
+   */
+  updateClaimedAt(i: { workItemId: string; kind: TrackerUpdateKind; ref: string }): Promise<Date | null>;
   /** Claims a follow-up for one comment or review once; false when it was claimed before. */
   claimFollowUp(i: { source: FollowUpSource; sourceId: number; parentWorkItemId: string; at: Date }): Promise<boolean>;
   /** Records the follow-up item made for a claim (once). */

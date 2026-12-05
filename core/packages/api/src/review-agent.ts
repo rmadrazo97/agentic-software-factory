@@ -31,9 +31,29 @@ export const REVIEW_AGENT_LIMITS = {
 
 const text = (max: number) => z.string().min(1).max(max);
 
+/**
+ * AU fixes C-M3: what a finding is about (optional in the output; AU-17's lessons read it, and
+ * derive it from the file's path class when it is absent: `findingCategoryOf`).
+ */
+export const REVIEW_FINDING_CATEGORIES = [
+  'correctness',
+  'tests',
+  'security',
+  'performance',
+  'style',
+  'docs',
+  'dependencies',
+  'check-weakening',
+  'scope',
+  'other',
+] as const;
+export type ReviewFindingCategory = (typeof REVIEW_FINDING_CATEGORIES)[number];
+
 export const ReviewFindingSchema = z
   .object({
     severity: z.enum(REVIEW_SEVERITIES),
+    // AU fixes C-M3
+    category: z.enum(REVIEW_FINDING_CATEGORIES).optional(),
     /** Repo-relative path the finding is about. */
     file: text(REVIEW_AGENT_LIMITS.file),
     /** 1-based line on the head, or null when the finding is about the file as a whole. */
@@ -83,6 +103,8 @@ export const SUPPRESSION_PATTERNS: readonly { name: string; re: RegExp }[] = [
   { name: 'rust-allow', re: /#!?\[\s*(?:allow|expect)\s*\(/ },
   { name: 'rust-ignore', re: /#\[\s*ignore\b/ },
   { name: 'cfg-attr-allow', re: /#!?\[\s*cfg_attr\s*\([^)]*(?:allow|expect)\s*\(/ },
+  // AU fixes S-M2: an always-false `cfg` compiles the code (a test) out.
+  { name: 'rust-cfg-off', re: /#!?\[\s*cfg\s*\(\s*(?:any\s*\(\s*\)|not\s*\(\s*all\s*\(\s*\)\s*\))\s*\)/ },
   { name: 'eslint-disable', re: /eslint-disable/ },
   { name: 'ts-ignore', re: /@ts-(?:ignore|nocheck|expect-error)\b/ },
   { name: 'biome-ignore', re: /biome-ignore/ },
@@ -91,14 +113,28 @@ export const SUPPRESSION_PATTERNS: readonly { name: string; re: RegExp }[] = [
   { name: 'pytest-skip', re: /pytest\.mark\.(?:skip|skipif|xfail)\b|@unittest\.skip|\bpytest\.skip\s*\(/ },
   {
     name: 'test-skip',
-    re: /\b(?:it|test|describe|suite|context)\s*\.\s*(?:skip|todo)\s*\(|\.skip\s*\(|\bx(?:it|describe|test)\s*\(/,
+    // AU fixes S-M2: `skipIf`/`runIf` (vitest), and `.todo(` after any chain (`test.concurrent.todo(`).
+    re: /\b(?:it|test|describe|suite|context)\s*\.\s*(?:skip|todo|skipIf|runIf)\s*\(|\.(?:skip|skipIf|runIf|todo)\s*\(|\bx(?:it|describe|test)\s*\(/,
   },
   { name: 'test-only', re: /\b(?:it|test|describe|suite|context)\s*\.\s*only\s*\(/ },
-  { name: 'noqa', re: /#\s*noqa\b|#\s*type:\s*ignore\b|#\s*pylint:\s*disable|#\s*pragma:\s*no\s*cover/ },
+  // AU fixes S-M2: a test marked as expected to fail passes while the code stays broken.
+  { name: 'test-fails', re: /\.\s*fails\s*\(/ },
+  // AU fixes S-M2: `noqa` and `type: ignore` with or without a leading `#` (`#noqa`, `# noqa: E501`).
+  { name: 'noqa', re: /\bnoqa\b|\btype:\s*ignore\b|#\s*pylint:\s*disable|#\s*pragma:\s*no\s*cover/ },
+  // AU fixes S-M2: `//go:build ignore` (and the old `// +build ignore`) leaves the file out of builds.
+  { name: 'go-build-ignore', re: /\/\/\s*(?:go:build|\+build)\b.*\bignore\b/ },
   { name: 'go-nolint', re: /\/\/\s*nolint\b|\bt\.Skip(?:Now|f)?\s*\(/ },
+  // AU fixes S-M2: security linters' markers, shellcheck's, Java's annotation, C# and C/C++ pragmas.
+  { name: 'nosec', re: /#\s*nosec\b|\bNOSONAR\b/i },
+  { name: 'shellcheck-disable', re: /shellcheck\s+disable\s*=/ },
+  { name: 'java-suppress', re: /@SuppressWarnings\b|@SuppressLint\b|\[\s*SuppressMessage\b/ },
+  {
+    name: 'pragma-disable',
+    re: /#\s*pragma\s+warning\s*(?:\(\s*)?disable|#\s*pragma\s+(?:GCC|clang)\s+diagnostic\s+ignored/,
+  },
   { name: 'rubocop-disable', re: /rubocop:disable/ },
   { name: 'java-disabled', re: /@(?:Disabled|Ignore)\b/ },
-  { name: 'istanbul-ignore', re: /istanbul\s+ignore|c8\s+ignore|v8\s+ignore/ },
+  { name: 'istanbul-ignore', re: /istanbul[\s-]+ignore|c8[\s-]+ignore|v8[\s-]+ignore/ },
   { name: 'swiftlint-disable', re: /swiftlint:disable/ },
   { name: 'phpcs-ignore', re: /phpcs:(?:ignore|disable)|@codingStandardsIgnore/ },
 ] as const;
@@ -127,12 +163,43 @@ export function isTestPath(path: string): boolean {
 }
 
 /** What a check-weakening hit is. */
-export const CHECK_WEAKENING_KINDS = ['check-config', 'suppression', 'deleted-test', 'outside-app'] as const;
+export const CHECK_WEAKENING_KINDS = [
+  'check-config',
+  'suppression',
+  'deleted-test',
+  'outside-app',
+  // AU fixes S-M2: a test file edit that removes an assertion or a test, or shrinks the file.
+  'weakened-test',
+] as const;
 export type CheckWeakeningKind = (typeof CHECK_WEAKENING_KINDS)[number];
 
 export interface CheckWeakeningHit {
   kind: CheckWeakeningKind;
   path: string;
-  /** For `suppression`: the pattern's name (`SUPPRESSION_PATTERNS`). */
+  /** For `suppression`: the pattern's name (`SUPPRESSION_PATTERNS`); for `check-config`, a section. */
   detail?: string;
 }
+
+// ---- AU fixes S-M2: test edits that remove assertions ----
+
+/**
+ * A removed line that holds an assertion or declares a test: `expect(`, `assert…` (`assert`,
+ * `assertEquals`, `assert_eq!`), `#[test]`, `it(`/`test(`, `@Test`, `def test_`, `func Test…`.
+ */
+export const ASSERTION_LINE_RE =
+  /\bexpect\s*\(|\bassert|#\[\s*(?:tokio::)?test\b|\b(?:it|test)\s*\(|@Test\b|\bdef\s+test_|\bfunc\s+Test/;
+
+/** Whether one removed line of a test file holds an assertion or a test declaration. */
+export function removesAssertion(removedLine: string): boolean {
+  return ASSERTION_LINE_RE.test(removedLine);
+}
+
+/**
+ * The `pyproject.toml` tables that configure a check (`[tool.pytest…]`, `[tool.coverage…]`,
+ * `[tool.ruff…]`, `[tool.mypy…]`): a change inside one is `check-config`; elsewhere in the file it
+ * is not (the file is a dependency manifest, full review anyway).
+ */
+export const PYPROJECT_CHECK_TABLE_RE = /^\s*\[\[?\s*tool\.(?:pytest|coverage|ruff|mypy)\b/;
+/** A TOML table header line (`[x]` or `[[x]]`). */
+export const TOML_TABLE_RE = /^\s*\[\[?\s*[A-Za-z0-9_."'-]/;
+// ---- end AU fixes S-M2 ----
