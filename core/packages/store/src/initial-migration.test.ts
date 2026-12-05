@@ -179,6 +179,13 @@ describe.skipIf(!baseUrl)('initial migration', () => {
         'egress_denials',
         'factory_state',
         'hook_deliveries',
+        // AU-2 (plan-autonomy §3): owner comments made follow-ups; empty while AU-2 is off.
+        'item_follow_ups',
+        // AU-19: the visual pack's item visuals (empty unless the pack is pinned).
+        'item_visuals',
+        // AU-17 (plan-autonomy §3): lessons and lessons proposals; empty while `learn` is off.
+        'lesson_proposals',
+        'lessons',
         'model_calls',
         // v0.4 (plan-v0.4 §6) and v0.5 (plan-v0.5 §6): the two tables added since v0.1.
         'person_ids',
@@ -194,6 +201,8 @@ describe.skipIf(!baseUrl)('initial migration', () => {
         'schedules',
         // v0.8: the tracker poll's cursor.
         'tracker_cursor',
+        // AU-2: status comments claimed (no text); empty while `tracker.updates` is absent.
+        'tracker_updates',
         'work_items',
       ]);
       const state = await c.query('SELECT id, paused FROM factory_state');

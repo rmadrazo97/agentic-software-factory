@@ -6,6 +6,8 @@
 // - `gated` is one-way in the database (inv-71): `putItemRef` never clears it.
 // - Every stored actor is opaque from v0.8 on: `opaqueIdFor` creates the link row; `forgetPerson`
 //   deletes it and leaves the text-free log rows (C7, 12 months).
+// AU-1: the request origin `putItemRef` records.
+import type { RequestOrigin } from './auto-accept.js';
 import type { Actor } from './events.js';
 import type { OwnerActivity } from './heartbeat.js';
 import type { ReplayEndReason, ReplayOutcome } from './launch.js';
@@ -46,6 +48,11 @@ export interface PutItemRef {
    * item, an event item. Only a new row takes it; a gated item never has one.
    */
   requesterId?: number | null;
+  /**
+   * AU-1: who asked (`work_items.requester_kind`), set on a new row only. Absent or null: not
+   * recorded (a rule never accepts such an item).
+   */
+  requestOrigin?: RequestOrigin | null;
   actor: Actor;
 }
 

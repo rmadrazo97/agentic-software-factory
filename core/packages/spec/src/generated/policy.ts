@@ -52,7 +52,42 @@ export interface PolicySpec {
   ceilings?: Ceilings;
   dataBoundaries?: DataBoundaries;
   onboarding?: Onboarding;
+  /**
+   * Standing accept rules (AU-1, issue 20): a draft brief that matches one is accepted by the service on the owner's behalf and recorded with the rule's index and commit. A local policy only. Never for onboarding, program, private items, briefs with open questions, apps below level 2, cross-app items, expired rules or a non-owner author.
+   *
+   * @maxItems 50
+   */
+  autoAccept?: AutoAcceptRule[];
+  /**
+   * AU-1: the owner may accept a draft brief on the item's issue, with a /accept comment or the factory:accept label, by the owner's own forge account. A local policy only.
+   */
+  acceptFromTracker?: boolean;
+  /**
+   * Autonomy AU-3: fix steps per run for red checks, and as many again for change requests (separate budgets). Absent (with followUpOnExhausted absent): one shared budget of 2, and a run past it fails with reason checks. A local policy only.
+   */
+  fixSteps?: number;
+  /**
+   * Autonomy AU-12 (review S-M5): conflict fix steps per run. A factory pull request that conflicts with its base gets this many unattended steps that merge the base into its branch, resolve the conflicts and push a merge commit; then it waits for a person (needs you: conflict). 0: no step, straight to a person. Conflict fixes run only when this is set, fixSteps is set or autopilot is on (absent here: 1 step). With none of the three: no conflict fix, and a conflicting pull request waits for a person as before. A local policy only.
+   */
+  conflictSteps?: number;
+  /**
+   * Autonomy AU-3: a change request after the review budget is used hands the request over to a follow-up item that starts from the pull request's head; the run is cancelled with reason review instead of failing. A local policy only.
+   */
+  followUpOnExhausted?: boolean;
+  reviewAgent?: ReviewAgent;
   packs?: PackTrust;
+  /**
+   * AU-17: the learning switch. true records fixed-field lessons per app (owner change requests, declined factory pull requests, review-agent findings, comment follow-ups; never text), lets the context-review curator propose context/lessons.md as a pull request a person merges, and shows standing-rule suggestions in the digest and needs-you. Absent or false: off. A local policy only.
+   */
+  learn?: boolean;
+  /**
+   * AU-16: the autopilot preset. true expands, where this policy does not set them itself, into standing accept rules up to medium risk (every app that takes requests), acceptFromTracker, the review agent, agent-reviewed auto-merge (on the policy's auto-merge tier; with an approve-merge tier and no auto-merge tier, a tier of every path up to 100 changed lines, inside the approve-merge tier), autoMergeMaxRisk low (low risk is accepted and merged with no person; medium starts on its own and waits for one /approve before the merge; high waits for /accept before the work and /approve before the merge), conflict fix steps, and the dependency watch, security scan and log watch triggers where factory.yaml has them. factory explain shows the expansion. Absent or false: off. A local policy only.
+   */
+  autopilot?: boolean;
+  /**
+   * AU-16: the highest effective risk (triage's risk raised by the service's floor for sensitive areas) the service may merge with no approval. Above it, a merge needs one approval: /approve on the pull request or the item's issue by the owner or a Ship member, for the current head. Absent: no risk limit. A local policy only.
+   */
+  autoMergeMaxRisk?: "low" | "medium" | "high";
 }
 /**
  * Permission levels (F-005).
@@ -106,9 +141,9 @@ export interface AutoMergeTier {
   maxLines?: number;
   require?: StatusChecks;
   /**
-   * The auto-merge switch (decision 68). report-only (the default): nothing merges without a person. low-risk: the service merges a change in this tier once every check and blocker passes again at merge. A pack policy cannot turn it on.
+   * The auto-merge switch (decision 68). report-only (the default): nothing merges without a person. low-risk: the service merges a change in this tier once every check and blocker passes again at merge. agent-reviewed (autonomy AU-5): as low-risk, and also only when the review agent (reviewAgent) approved the head, no check-weakening flag is raised and the item was accepted by the owner or a standing rule. A pack policy cannot turn it on.
    */
-  mode?: "report-only" | "low-risk";
+  mode?: "report-only" | "agent-reviewed" | "low-risk";
 }
 /**
  * What may merge with one click.
@@ -172,6 +207,52 @@ export interface SecretFixtures {
    * Why these paths hold token-shaped text that is not a secret. One line, shown in the onboarding report.
    */
   reason: string;
+}
+export interface AutoAcceptRule {
+  app: DnsLabel;
+  /**
+   * Triage routes the rule accepts. program and onboard are never accepted by a rule.
+   *
+   * @minItems 1
+   */
+  routes: ["direct" | "brief" | "spec", ...("direct" | "brief" | "spec")[]];
+  /**
+   * Who asked: owner (the owner's own request or issue), owner-agent (the owner's request from an agent session, self-reported), raised (an agent-raised item with checked evidence), follow-up (the owner's comment on an item's issue or pull request), level:ship and level:build (a team member's tracker issue whose author the people registry places at that level, checked on the poll and again before the accept). level:propose is never auto-accepted.
+   *
+   * @minItems 1
+   */
+  requesters: [
+    "owner" | "owner-agent" | "raised" | "follow-up" | "level:ship" | "level:build",
+    ...("owner" | "owner-agent" | "raised" | "follow-up" | "level:ship" | "level:build")[]
+  ];
+  /**
+   * YYYY-MM-DD (UTC): from 00:00 that day the rule no longer applies.
+   */
+  expires: string;
+  /**
+   * AU-16: the brief kinds the rule accepts (triage's classification). Absent: any brief, classified or not.
+   *
+   * @minItems 1
+   */
+  kinds?: [
+    "maintenance" | "bugfix" | "small-feature" | "feature",
+    ...("maintenance" | "bugfix" | "small-feature" | "feature")[]
+  ];
+  /**
+   * AU-16: the highest effective risk the rule accepts (triage's risk raised by the service's floor, never lowered). Absent: any risk.
+   */
+  maxRisk?: "low" | "medium" | "high";
+}
+/**
+ * Autonomy AU-4: an independent, read-only review agent after verify (core:review), posted as a comment review. Present switches it on. A local policy only.
+ */
+export interface ReviewAgent {
+  /**
+   * Finding severities that start a fix step when the verdict is request-changes. Default: high and medium.
+   *
+   * @minItems 1
+   */
+  fixOn?: ["high" | "medium" | "low", ...("high" | "medium" | "low")[]];
 }
 export interface PackTrust {
   /**

@@ -85,6 +85,11 @@ export interface CorePack {
      * v0.8 step's kit text (a lane attaches it with CMP's scans, wave 2).
      */
     readonly migrate?: PackSkill;
+    /**
+     * Autonomy AU-4: `core:review`, the review agent's skill (its kit is `autonomy.review`). Optional:
+     * listed here so an app can attach it (AU-8's `skillsFor`); a pack without it has none.
+     */
+    readonly review?: PackSkill;
   };
   /**
    * The fixed system-prompt text per step kind, passed as `kitText` to `Harness.launch` and
@@ -133,6 +138,17 @@ export interface CorePack {
    * is refused by the spec, never skipped.
    */
   readonly policies?: Readonly<Record<string, PolicySpec>>;
+  // ---- autonomy AU-4, AU-6 ----
+  /**
+   * Autonomy text a pinned pack may ship; absent parts switch nothing on. Kept out of `kitText` and
+   * `stdin` (keyed by step kind), so the v0.8 kinds' text is byte-for-byte as before.
+   * - `review` (AU-4): the review agent's kit text (`run` then `core:review`). It runs as a
+   *   read-only step of the verify kind, with verify's stdin sentence. Absent: no review agent
+   *   starts whatever the Policy says (the step is refused `no-kit-text`; the owner reviews).
+   * - `checksRule` (AU-6): `kit/checks.md`, appended to every build and fix step's kit text.
+   */
+  readonly autonomy?: { readonly review?: { readonly kitText: string }; readonly checksRule?: string };
+  // ---- end AU-4, AU-6 ----
 }
 
 /**
@@ -154,13 +170,29 @@ export const PACK_ONBOARD_SCRIPTS_DIR = 'skills/onboard/scripts/';
  * v1.x (V1x contracts design D5) adds `new-product`; NPR placement is an owner call: folding it into
  * `core` deletes its entry.
  */
-export const ADD_ON_PACKS = ['security', 'new-product'] as const;
+export const ADD_ON_PACKS = [
+  'security',
+  'new-product',
+  // AU-19: the `visual` pack (Mermaid and HTML visuals of `triage` and `spec` steps), off unless pinned.
+  'visual',
+] as const;
 /** v0.8 agentic defence: the security add-on's alias (log and script triage, VS-2). */
 export const SECURITY_PACK_ALIAS = 'security' as const satisfies (typeof ADD_ON_PACKS)[number];
 export type AddOnPack = (typeof ADD_ON_PACKS)[number];
 export function isAddOnPack(alias: string): alias is AddOnPack {
   return (ADD_ON_PACKS as readonly string[]).includes(alias);
 }
+
+// ---- AU-11: a pack pinned from a folder of its repository ----
+/**
+ * A pack's `path` (factory.yaml `packs.<alias>.path`, the lock's `path`): relative segments of
+ * letters, digits, `.`, `_`, `-`, none starting with `.` (so no `.`, `..` or hidden folder).
+ */
+export const PACK_PATH_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]*(\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/;
+export function isPackPath(p: string): boolean {
+  return p.length <= 200 && PACK_PATH_RE.test(p);
+}
+// ---- end AU-11 ----
 
 /**
  * v1.x D5: one lock entry as `lock.schema.json`'s `lockedPack` (spec) has it, for readers that
@@ -173,6 +205,8 @@ export const LockedPackEntrySchema = z
     ref: z.string().regex(/^(v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)|[0-9a-f]{40})$/),
     commit: z.string().regex(/^[0-9a-f]{40}$/),
     contentHash: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+    // AU-11: the pack's folder inside the repository (absent: the root).
+    path: z.string().regex(PACK_PATH_RE).max(200).optional(),
   })
   .strict();
 
@@ -213,6 +247,11 @@ export interface LockedPack<A extends 'core' | AddOnPack = 'core'> {
   readonly ref: string;
   readonly commit: string;
   readonly contentHash: string;
+  /**
+   * AU-11: the pack's folder inside the repository at `commit` (e.g. `packs/core` in the factory
+   * repo); the content hash covers that subtree only. Absent: the repository root (as before).
+   */
+  readonly path?: string;
 }
 
 /**

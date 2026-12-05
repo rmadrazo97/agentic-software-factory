@@ -7,6 +7,7 @@ import type {
   ForgeAdvisory,
   ForgeEvent,
   ForgeReviewEvent,
+  ItemComment,
   KeyRouteName,
   MeterMode,
   ModelRefusal,
@@ -460,7 +461,12 @@ export interface Forge {
   getPR(r: Repo, n: number): Promise<Pr>;
   listOpenPRs(r: Repo): Promise<Pr[]>;
   listBranches(r: Repo): Promise<{ name: string; sha: string; authorId: number | null }[]>;
-  /** Check runs and commit statuses on `sha`, merged, the latest per name. */
+  /**
+   * Check runs and commit statuses on `sha`, merged, the latest per name. Autonomy review fixes
+   * (S-L6): a `factory/*` name (`factory/verify`, `factory/review-slot`) is read only from what the
+   * factory's own App wrote; anyone else's row under that prefix is dropped first (an App identity
+   * that cannot be read fails the call).
+   */
   checks(r: Repo, sha: string): Promise<{ name: string; status: ForgeCheckStatus }[]>;
   setStatus(
     r: Repo,
@@ -473,6 +479,12 @@ export interface Forge {
   /** Squash-merges only if the head is `expectHeadSha` (`head-mismatch` otherwise). */
   merge(r: Repo, n: number, expectHeadSha: string, title: string): Promise<{ sha: string }>;
   comment(r: Repo, n: number, body: string): Promise<void>;
+  /**
+   * Autonomy AU-4: posts a review of kind COMMENT on PR `n` at `commitSha` as the App: never an
+   * approval or a request for changes (the App's review counts for no branch rule and no owner
+   * decision). Optional: a forge without it gets a plain `comment` instead.
+   */
+  postReview?(r: Repo, n: number, i: { commitSha: string; body: string }): Promise<void>;
   /**
    * v0.3 §3.3 (request V3-11): the bodies of the comments the App itself wrote on PR `n`, oldest
    * first; never another author's (a person or another App), so a pasted stamp cannot stand for
@@ -531,6 +543,13 @@ export interface Forge {
    * GitHub: `GET /repos/{o}/{r}/collaborators/{login}/permission`.
    */
   canRead(r: Repo, user: { login: string; id: number }): Promise<boolean>;
+  /**
+   * AU-2 (proposed decision 87): comments on pull request `n`'s conversation created at or after
+   * `since`, oldest first, with the forge's record of each author (a comment through any App, ours
+   * included, or by a bot is no person). Bodies are untrusted text, capped. Optional: a forge without
+   * it gives no pull request follow-ups. Throws `ForgeError` on failure.
+   */
+  prComments?(r: Repo, n: number, since: Date): Promise<ItemComment[]>;
 }
 
 // ---- model route (C10) ----

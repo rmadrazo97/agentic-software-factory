@@ -34,6 +34,7 @@ import { checkoutTar } from './checkout.js';
 import { exportTree } from './export.js';
 import { BlobReader, commitExists, commitTree, createScratch, MODE_GITLINK, type TreeChange } from './git-objects.js';
 import { type ChangedLockfile, cooldownNote, lockfileRefusals } from './lockfile-check.js';
+import { blobAt, commitWithParents, hasConflictMarkers, prepareMerge } from './merge.js'; // AU-12
 import { commitMessage, prBody, prTitle } from './message.js';
 import { classifyParent, type PathExclusion } from './parent.js';
 import { writeScopeFor } from './scope.js';
@@ -269,7 +270,10 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
       const repo = await repoOf(deps.store, config, run, item);
       if (!isFactoryBranch(run.branch)) throw new PublishError('bad-branch');
       const ids = { runId, stepId, workItemId: run.workItemId };
-      const parentCommit = run.headSha ?? run.appCommit;
+      // AU-12: a conflict fix's worktree is read against the merge it was checked out from.
+      const merge = extras.merge && run.headSha ? { ...extras.merge, head: run.headSha } : null;
+      if (extras.merge && !merge) throw new PublishError('parent-missing');
+      const parentCommit = merge?.commit ?? run.headSha ?? run.appCommit;
       const deny = [...new Set([...denyFor(config, repo), ...(denyUsed.get(denyKey(repo, parentCommit)) ?? [])])];
 
       // §7 step 2: the tar is data, read before anything else touches it.
@@ -280,6 +284,11 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
       const scratch = await createScratch(mirror, deps.scratchRoot);
       const reader = new BlobReader(scratch.gitDir);
       try {
+        if (merge) {
+          // AU-12: the merge is made again here from the head and the base; any other is refused.
+          const again = await prepareMerge(scratch.gitDir, merge.head, merge.base);
+          if (again?.commit !== merge.commit) throw new PublishError('parent-missing');
+        }
         if (!(await commitExists(scratch.gitDir, parentCommit))) throw new PublishError('parent-missing');
         const parent = await classifyParent(
           scratch.gitDir,
@@ -358,7 +367,16 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
             }) + cooldown,
           commit,
         });
-        if (exp.changes.length === 0) {
+        if (merge) {
+          // AU-12: no conflict marker is left in a file the merge conflicted on (kept or written).
+          const left: string[] = [];
+          for (const path of merge.conflicted) {
+            const id = await blobAt(scratch.gitDir, exp.tree, path);
+            if (id !== null && hasConflictMarkers(await reader.read(id))) left.push(path);
+          }
+          if (left.length > 0) return refuse(ids, 'conflict-unresolved', left);
+        }
+        if (exp.changes.length === 0 && !merge) {
           // A crash (or a forge failure) after the push and before the pull request leaves a
           // pushed head with no pull request: a redone step that adds nothing opens it now,
           // pushing nothing, so the pushed work is not lost (§3.3).
@@ -378,7 +396,10 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           changed,
           mask: deps.mask,
         });
-        const commit = await commitTree(scratch.gitDir, exp.tree, parentCommit, message);
+        // AU-12: a conflict fix's commit is a merge (the head, then the base): a fast-forward of the head.
+        const commit = merge
+          ? await commitWithParents(scratch.gitDir, exp.tree, [merge.head, merge.base], message, { fixedDate: false })
+          : await commitTree(scratch.gitDir, exp.tree, parentCommit, message);
 
         // §7 step 7: push with the expected head; a moved branch fails closed.
         await stillRunning(runId, null, extras.signal);

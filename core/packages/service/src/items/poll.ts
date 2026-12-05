@@ -7,10 +7,18 @@
 // The cursor moves in the same call as the rows, after them: a crash between the two re-reads a
 // page, and `putItemRef` answers an item already recorded unchanged (gated kept). A page with an
 // item that has no app to run on leaves the cursor where it was, so that item is read again.
-import type { EffectiveConfig, ItemFacts, ItemGateReason, Store } from '@asf/api';
+import {
+  type AuthorOf,
+  type EffectiveConfig,
+  type ItemFacts,
+  type ItemGateReason,
+  levelOrigin,
+  type RequestOrigin,
+  type Store,
+} from '@asf/api';
 import type { People, ServiceContext } from '../context.js';
 import { requestApp } from '../intake/common.js';
-import { judgeAuthor } from './gate.js';
+import { type GateVerdict, judgeAuthor } from './gate.js';
 import { serialItems } from './lock.js';
 
 export type PollStore = Pick<
@@ -19,7 +27,8 @@ export type PollStore = Pick<
 >;
 
 export type PollCtx = Pick<ServiceContext, 'tracker' | 'factory' | 'log'> &
-  Partial<Pick<ServiceContext, 'control'>> & {
+  // AU-1: `config.owner`, to record an issue the owner filed as `owner` (absent: origin unknown).
+  Partial<Pick<ServiceContext, 'control' | 'config'>> & {
     store: PollStore;
     people: Pick<People, 'authorize'>;
   };
@@ -48,6 +57,19 @@ export function pollApp(config: EffectiveConfig | null, appLabels: readonly stri
     return appLabels.length === 1 && apps.includes(named) ? named : null;
   }
   return apps.length === 1 ? (apps[0] as string) : null;
+}
+
+/**
+ * AU-1: a polled item's request origin. `owner` when the forge's record of the author is the
+ * configured owner's ID (never the text or the association field) and the item is not gated;
+ * `level:<x>` for a team member the people registry placed at level x on this poll (the gate's
+ * `authorize`, from the forge's ID, never a name in the text); `other` for anyone else (a non-member,
+ * a bot, an App, an unreadable author or level).
+ */
+export function pollOrigin(author: AuthorOf, verdict: GateVerdict, ownerId: number): RequestOrigin {
+  if (verdict.gated || author.reason !== 'user' || author.forgeId === null) return 'other';
+  if (author.forgeId === ownerId) return 'owner';
+  return verdict.level ? levelOrigin(verdict.level) : 'other';
 }
 
 /** One poll of the tracker label. Throws only what the tracker or the store throws. */
@@ -80,7 +102,8 @@ async function recordOne(ctx: PollCtx, facts: ItemFacts, report: PollReport): Pr
     ctx.log.warn('items.poll.unplaced', { key: facts.key });
     return;
   }
-  const verdict = await judgeAuthor(await ctx.tracker.authorOf(facts.key), ctx.people);
+  const author = await ctx.tracker.authorOf(facts.key);
+  const verdict = await judgeAuthor(author, ctx.people);
   const { ref, created } = await ctx.store.putItemRef({
     key: facts.key,
     trackerId: facts.trackerId,
@@ -88,6 +111,9 @@ async function recordOne(ctx: PollCtx, facts: ItemFacts, report: PollReport): Pr
     gated: verdict.gated,
     eventKind: null,
     requester: verdict.gated ? null : verdict.requester,
+    // AU-1: `owner` only when the forge records the configured owner's account as the author; a
+    // team member's level as `authorize` read it just now.
+    ...(ctx.config ? { requestOrigin: pollOrigin(author, verdict, ctx.config.owner.id) } : {}),
     actor: 'service',
   });
   if (!created) return;

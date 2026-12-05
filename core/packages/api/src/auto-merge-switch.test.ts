@@ -22,7 +22,8 @@ const entry = (data: unknown) =>
 
 describe('decision 68: the switch', () => {
   it('two modes, off by default; still two tiers', () => {
-    expect([...AUTO_MERGE_MODES]).toEqual(['report-only', 'low-risk']);
+    // Autonomy AU-5 adds `agent-reviewed` between them (least permissive first); still off by default.
+    expect([...AUTO_MERGE_MODES]).toEqual(['report-only', 'agent-reviewed', 'low-risk']);
     expect(AUTO_MERGE_MODE).toBe('report-only');
     expect([...TIERS]).toEqual(['approve-merge', 'full-review']);
     expect(AUTO_MERGE_REFUSALS).toContain('reviews-required');

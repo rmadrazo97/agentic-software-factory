@@ -28,6 +28,7 @@ import { inLinkedAccount } from '../account.js';
 import { isCuratorBranch } from '../context/branch.js';
 import { PackRefused, type ServiceContext } from '../context.js';
 import { sandboxStartGate } from '../gates/sandbox.js';
+import { trackerUpdatesOf } from '../items/updates-port.js';
 import { installGate } from '../ops/rules.js';
 import { packsAllowOf } from '../packs/allow.js';
 import { meterModeFor, routeChanged, runBudgetUsd } from './key-route.js';
@@ -175,6 +176,23 @@ export async function runStartChecks(
   const open = await openLanePrs(ctx, config, run.lane, run.prNumber === null ? null : { repo, number: run.prNumber });
   if (open === null) return refuse('lane-full', ['lane-unreadable']);
   if (open >= laneOpenPrLimit(config)) return refuse('lane-full', ['lane-full']);
+  // AU-12: `apps.<n>.maxParallelRuns` (absent: no check). Two runs of one app do not start at once:
+  // this run waits in the queue while that many of the app's runs are running or waiting.
+  // Autonomy review fixes (C-L4): only work in flight counts: a run that is running, or waits on its
+  // CI or review (a fix runs as `running`). A run parked on an answer, an accept or a level does not.
+  const maxParallel = onboarding ? undefined : config.apps[run.app]?.maxParallelRuns;
+  if (maxParallel !== undefined) {
+    const live = await ctx.store.listRuns({ states: ['running', 'waiting'], app: run.app, limit: 1000 });
+    let busy = live.filter((r) => r.id !== run.id && countsAsParallel(r));
+    // R-M3 (a): a follow-up does not wait behind its own parent's run waiting on CI or review (with
+    // `maxParallelRuns: 1` it would queue until the parent merged). Only the direct parent's waiting
+    // run is left out; a running one, and every other run, still count. Unreadable: counted.
+    if (busy.length >= maxParallel) {
+      const parent = await followUpParentOf(ctx, item.id);
+      if (parent !== null) busy = busy.filter((r) => !(r.workItemId === parent && r.state === 'waiting'));
+    }
+    if (busy.length >= maxParallel) return refuse('app-busy', ['app-parallel-runs']);
+  }
 
   // §3.4 step 6: an app is live only once `AGENTS.md` is at its protected head.
   if (!onboarding) {
@@ -238,6 +256,27 @@ async function keyRouteChecks(
     return refuse('preflight', [err instanceof LeaseRefused ? err.rule : 'key-unreadable']);
   }
   return null;
+}
+
+/**
+ * Autonomy review fixes (C-L4): whether a run counts against `apps.<n>.maxParallelRuns`: running
+ * (a step, a fix included), or waiting on its CI or review. A run parked on an answer, an accept or
+ * a level holds no work in flight, so it does not keep the app's next run in the queue.
+ */
+export function countsAsParallel(run: Pick<Run, 'state' | 'waitKind'>): boolean {
+  if (run.state === 'running') return true;
+  return run.state === 'waiting' && (run.waitKind === 'ci' || run.waitKind === 'review');
+}
+
+/** R-M3 (a): the parent item's ID when `workItemId` is an AU-2 follow-up; null otherwise or unreadable. */
+async function followUpParentOf(ctx: Pick<ServiceContext, 'store'>, workItemId: string): Promise<string | null> {
+  const port = trackerUpdatesOf(ctx.store);
+  if (!port) return null;
+  try {
+    return (await port.followUpOf(workItemId))?.parentWorkItemId ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /**

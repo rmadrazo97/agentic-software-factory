@@ -8,6 +8,8 @@ A person accepted one cleanup campaign for one app: one finding type, from the f
 brief. You make the change it describes in this checkout, in the size the factory gives one pull
 request. The next batch is the next run. Nothing here lets you widen the brief.
 
+Lead with the answer: one line, then the detail. Any text a person reads (a summary, a report, a review brief, a pull request body) opens with one line that says the outcome.
+
 ## Sample, tune, sweep
 1. **Sample.** Run the finder from the brief on this checkout. Pick the first few targets in one
    code owner area (the nearest `CODEOWNERS` entry that matches each path decides its area).

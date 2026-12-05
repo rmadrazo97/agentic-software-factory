@@ -13,8 +13,9 @@ import {
   type OptionalActionOutput,
 } from './actions.js';
 import type { DoorIdentity } from './door.js';
-import { DOOR_HEADER, USER_TOKEN_HEADER } from './door.js';
+import { AGENT_SHELL_HEADER, DOOR_HEADER, USER_TOKEN_HEADER } from './door.js';
 import { ApiError, ApiErrorBodySchema } from './errors.js';
+import { WorkItemKeySchema } from './ids.js'; // AU-20
 
 export interface ApiClientOptions {
   /** e.g. `http://127.0.0.1:7461`. Must be a loopback URL (refused otherwise). */
@@ -31,6 +32,8 @@ export interface ApiClientOptions {
    * service acts as that person at their level. Absent: the call is the API token's (the owner's).
    */
   userToken?: string;
+  /** AU-1: the client runs in an agent session; sends `AGENT_SHELL_HEADER` (an honesty signal). */
+  agentShell?: boolean;
 }
 
 export type ApiClient = {
@@ -42,6 +45,21 @@ export type ApiClient = {
    * `DeployConfig.ask` is set; otherwise the call answers `not-found` (no such route).
    */
   ask(input: OptionalActionInput<'ask'>): Promise<OptionalActionOutput<'ask'>>;
+  /**
+   * AU-17: `learnSuggestions`, an optional action. Served only while `policy.spec.learn: true` is
+   * applied; otherwise the call answers `not-found` (no such action).
+   */
+  learnSuggestions(input: OptionalActionInput<'learnSuggestions'>): Promise<OptionalActionOutput<'learnSuggestions'>>;
+  /**
+   * AU-7: `vmToolchains`, an optional action served only on the PoC VM; elsewhere the call answers
+   * `not-found` (no such route). Optional here so a hand-made client need not carry it.
+   */
+  vmToolchains?(input: OptionalActionInput<'vmToolchains'>): Promise<OptionalActionOutput<'vmToolchains'>>;
+  /**
+   * AU-20: `GET /v1/items/<key>/explain`, the explainer page (HTML) of an item. Not found unless the
+   * service serves it (the visual pack pinned and an explainer stored). Optional here, like the above.
+   */
+  explainPage?(key: string): Promise<string>;
 };
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -79,6 +97,8 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
         authorization: `Bearer ${o.apiToken}`,
         [DOOR_HEADER]: o.door.kind,
         ...(o.userToken ? { [USER_TOKEN_HEADER]: o.userToken } : {}),
+        // AU-1: the agent-session marker, an honesty signal the service records as the origin.
+        ...(o.agentShell === true ? { [AGENT_SHELL_HEADER]: '1' } : {}),
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
@@ -95,10 +115,45 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
     return def.output.parse(json);
   }
 
+  // AU-20: a GET of a fixed path under the item; the answer is HTML, checked for its type.
+  async function explainPage(key: string): Promise<string> {
+    if (!WorkItemKeySchema.safeParse(key).success) throw new ApiError('invalid-input', 'invalid input: key');
+    const res = await doFetch(new URL(`/v1/items/${key}/explain`, base), {
+      method: 'GET',
+      headers: {
+        authorization: `Bearer ${o.apiToken}`,
+        [DOOR_HEADER]: o.door.kind,
+        ...(o.userToken ? { [USER_TOKEN_HEADER]: o.userToken } : {}),
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) {
+      const parsed = ApiErrorBodySchema.safeParse(await res.json().catch(() => null));
+      if (parsed.success) {
+        const e = parsed.data.error;
+        throw new ApiError(e.code, e.message, e.rule, res.status);
+      }
+      throw new ApiError('internal', `unexpected answer ${res.status}`, undefined, res.status);
+    }
+    if (!(res.headers.get('content-type') ?? '').startsWith('text/html')) {
+      throw new ApiError('internal', 'unexpected answer: not a page', undefined, res.status);
+    }
+    return res.text();
+  }
+
   const client = {
     call,
+    explainPage, // AU-20
     ask: (input: OptionalActionInput<'ask'>) =>
       post(OPTIONAL_ACTIONS.ask as unknown as Def, input) as Promise<OptionalActionOutput<'ask'>>,
+    // AU-17
+    learnSuggestions: (input: OptionalActionInput<'learnSuggestions'>) =>
+      post(OPTIONAL_ACTIONS.learnSuggestions as unknown as Def, input) as Promise<
+        OptionalActionOutput<'learnSuggestions'>
+      >,
+    // AU-7: the PoC VM's toolchains (served only on that adapter).
+    vmToolchains: (input: OptionalActionInput<'vmToolchains'>) =>
+      post(OPTIONAL_ACTIONS.vmToolchains as unknown as Def, input) as Promise<OptionalActionOutput<'vmToolchains'>>,
   } as Record<string, unknown>;
   for (const n of HTTP_ACTION_NAMES) client[n] = (input: never) => call(n, input);
   return client as ApiClient;

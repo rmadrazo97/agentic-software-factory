@@ -31,16 +31,24 @@ import type {
   Repo,
   Tier,
 } from '@asf/api';
-import { HISTORY_MODES, HOOK_ALERT_CAPS, LOG_WATCH_ALERT_FIELDS, RAISE_DEFAULTS } from '@asf/api';
+import {
+  HISTORY_MODES,
+  HOOK_ALERT_CAPS,
+  LOG_WATCH_ALERT_FIELDS,
+  RAISE_DEFAULTS,
+  REVIEW_FIX_ON_DEFAULT,
+} from '@asf/api';
+// AU-8: an app's attached skills.
+import { effectiveAppSkills } from './app-skills.js';
 import { DEFAULT_APP_TRIGGERS } from './combine/table.js';
 import type { CombinedPolicy } from './combine.js';
-import { policiesInForce, toCombined, treePolicy } from './combine.js';
+import { autopilotOf, policiesInForce, toCombined, treePolicy } from './combine.js';
 import type { Factory, Lane, Runner } from './generated/factory.js';
 import { toEffectiveModelMap } from './model-map.js';
 import type { ModelMapV07 } from './model-route.js';
 import { effectiveSandbox, effectiveSandboxCeilings } from './sandbox.js';
 import { laneKind, parseGitHubUrl, V01_POLICY, V01_REQUEST_LANE, V05_TOOLS, V08_NEXT_RUNNER } from './subset-table.js';
-import type { Tree } from './tree.js';
+import type { ManifestFile, Tree } from './tree.js';
 
 /** Thrown when the tree lacks what the subset layer guarantees: a bug, never user input. */
 export class EffectiveConfigError extends Error {}
@@ -93,6 +101,8 @@ export interface EffectivePacks {
   security?: LockedPack<'security'>;
   /** v1.x NPR: the locked `new-product` add-on entry (`resolvePacks`); absent: off. */
   newProduct?: LockedPack<'new-product'>;
+  /** AU-19: the locked `visual` add-on entry (`resolvePacks`); absent: off. */
+  visual?: LockedPack<'visual'>;
   /** The effective `packs.allow`. */
   allow: string[];
   /** The listed core pack policies, looked up in the loaded pack (none before it loads). */
@@ -216,6 +226,25 @@ export function buildEffectiveConfig(
     packsAllow: [...packs.allow],
     // Issue 24: set only when a local policy declares secret-scan fixtures (absent stays absent).
     ...(combined.secretScan !== null ? { onboarding: { secretScan: combined.secretScan } } : {}),
+    // AU-1: set only when a local policy declares them (absent stays absent: X-1).
+    ...(combined.autoAccept !== null ? { autoAccept: combined.autoAccept } : {}),
+    ...(combined.acceptFromTracker !== null ? { acceptFromTracker: combined.acceptFromTracker } : {}),
+    // autonomy AU-3, AU-4: each set only when a local policy sets it (absent stays absent).
+    ...(combined.fixSteps !== null ? { fixSteps: combined.fixSteps } : {}),
+    // S-M5: the conflict fix budget, set only when a local policy sets it (absent stays absent: X-1).
+    ...(combined.conflictSteps !== null ? { conflictSteps: combined.conflictSteps } : {}),
+    ...(combined.followUpOnExhausted === true ? { followUpOnExhausted: true as const } : {}),
+    ...(combined.reviewAgent !== null
+      ? { reviewAgent: { fixOn: combined.reviewAgent.fixOn ?? [...REVIEW_FIX_ON_DEFAULT] } }
+      : {}),
+    // AU-17: set only when the combined local policies say `learn: true` (absent stays absent: X-1).
+    ...(combined.learn === true ? { learn: true as const } : {}),
+    // AU-16: the preset's notes (its settings are already in the fields above), and the merge risk
+    // limit; each set only when the local policy sets it (absent stays absent: X-1).
+    ...(combined.autopilot === true
+      ? { autopilot: autopilotNotes(autopilotOf(tree, inForce[0] as ManifestFile)) }
+      : {}),
+    ...(combined.autoMergeMaxRisk !== null ? { autoMergeMaxRisk: combined.autoMergeMaxRisk } : {}),
   };
 
   return {
@@ -244,6 +273,14 @@ export function buildEffectiveConfig(
           // v1.x MAP: the app root (no trailing `/`) and its devcontainer; absent stays absent (X1).
           ...(app.path !== undefined ? { path: app.path.replace(/\/+$/u, '') } : {}),
           ...(app.environment !== undefined ? { environment: app.environment } : {}),
+          // AU-12: the app's own limit on runs at once; absent stays absent (X1).
+          ...(app.maxParallelRuns !== undefined ? { maxParallelRuns: app.maxParallelRuns } : {}),
+          // AU-7: the app's VM toolchains; absent stays absent (X1).
+          ...(app.toolchains !== undefined ? { toolchains: structuredClone(app.toolchains) } : {}),
+          // AU-8 (issue 14): only when the app lists skills; absent stays absent (X-1).
+          ...(app.skills !== undefined && app.skills.length > 0 ? { skills: effectiveAppSkills(tree, name) } : {}),
+          // AU-2: the app's own tracker; absent stays absent (X1).
+          ...(app.tracker !== undefined ? { tracker: app.tracker } : {}),
         },
       ]),
     ),
@@ -251,12 +288,14 @@ export function buildEffectiveConfig(
     models: toEffectiveModelMap(need(tree.models, 'models.yaml').parsed.value as ModelMapV07),
     pack: packs.pack === null ? null : { ...packs.pack },
     // v0.8 agentic defence (VS-6): present only with a pinned security pack (X-1: absent by default).
-    ...(packs.security || packs.newProduct
+    ...(packs.security || packs.newProduct || packs.visual
       ? {
           addOnPacks: {
             ...(packs.security ? { security: { ...packs.security } } : {}),
             // v1.x NPR (wave 3 wiring): present only with a pinned new-product pack (X-1).
             ...(packs.newProduct ? { 'new-product': { ...packs.newProduct } } : {}),
+            // AU-19: present only with a pinned visual pack (X-1).
+            ...(packs.visual ? { visual: { ...packs.visual } } : {}),
           },
         }
       : {}),
@@ -321,3 +360,10 @@ export function effectiveAlertSources(
   }
   return out;
 }
+
+// ---- AU-16 ----
+/** The preset's notes as the effective configuration keeps them. */
+function autopilotNotes(x: { expanded: string[]; missing: string[] }): { expanded: string[]; missing: string[] } {
+  return { expanded: [...x.expanded], missing: [...x.missing] };
+}
+// ---- end AU-16 ----

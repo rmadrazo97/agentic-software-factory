@@ -32,7 +32,7 @@ import {
   type Store,
   StoreConflictError,
 } from '@asf/api';
-import { type Forge, git } from '@asf/seams';
+import type { Forge } from '@asf/seams';
 import { withPackAgentTools } from '@asf/spec';
 import {
   type AppliedConfig,
@@ -44,12 +44,17 @@ import {
 import { unregisteredCredentialProblems } from './credentials/index.js';
 import { loadMap, mapConfigProblems, mapOn } from './mounts.js';
 import { packsAllowOf } from './packs/allow.js';
+import { reviewKitNotice } from './review/kit-notice.js'; // autonomy review fixes (C-L5)
+// AU-8: the listed local skills are read with the factory files.
+import { readFactoryFilesAt, withListedSkills } from './skills/read.js';
 
 /** The pack source apply uses: `LockedPackSource.load` with the `packs.allow` of the version being applied. */
 export interface ApplyPackSource {
   load(l: LockedPack, allow?: readonly string[]): Promise<CorePack>;
   /** v1.x NPR (wave 3 wiring): the pinned new-product pack; absent, a version that pins it is refused. */
   loadNewProduct?: PackSource['loadNewProduct'];
+  /** AU-19: the pinned visual pack; absent, a version that pins it is refused. */
+  loadVisual?: PackSource['loadVisual'];
 }
 
 /** The spec loads apply needs for a listed `core:<policy>` (V3-2: `validateFactory`, `loadWithPack`). */
@@ -143,13 +148,8 @@ async function readAtCommit(
   repo: Repo,
   commit: string,
 ): Promise<Map<string, Buffer | null>> {
-  const { gitDir } = await forge.mirror(repo);
-  const files = new Map<string, Buffer | null>();
-  for (const path of FACTORY_FILES) {
-    const r = await git(['cat-file', 'blob', `${commit}:${path}`], { gitDir, check: false });
-    files.set(path, r.code === 0 ? r.stdoutBuffer : null);
-  }
-  return files;
+  // AU-8 (issues 14, 29): the FACTORY_FILES and the local skills factory.yaml lists, at `commit`.
+  return readFactoryFilesAt(forge, repo, commit);
 }
 
 export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
@@ -309,6 +309,35 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
         };
       }
     }
+    // ---- AU-19 (inv-X-4): a pinned visual pack loads now, or the version is refused naming it. ----
+    const vp = loaded.config.addOnPacks?.visual;
+    if (vp && deps.packSource) {
+      let check: PackRefusal | 'unavailable' | null = null;
+      if (!deps.packSource.loadVisual) check = 'unavailable';
+      else {
+        try {
+          await deps.packSource.loadVisual(vp, packsAllowOf(loaded.config));
+        } catch (err) {
+          check = err instanceof PackRefused ? err.check : 'unavailable';
+        }
+      }
+      if (check !== null) {
+        return {
+          ok: false,
+          problems: [
+            {
+              file: FACTORY_LOCK_FILE,
+              line: null,
+              rule: `pack.visual-${check}`,
+              layer: 'resolve',
+              message: `the pinned visual pack did not load (${check})`,
+              fix: 'Check the visual pin (source, commit, content hash), or remove it from factory.yaml and the lock.',
+            },
+          ],
+        };
+      }
+    }
+    // ---- end AU-19 ----
     return loaded;
   }
 
@@ -319,6 +348,10 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     currentPack = pack;
     const commit = pack?.source?.commit ?? null;
     if (commit !== null && commit !== before) await logPack('pack.applied', { commit });
+    // Autonomy review fixes (C-L5): the review agent on with a pack that cannot run it is named at
+    // every apply (start-up included), never left to show only as reviews that never come.
+    const notice = reviewKitNotice(config, pack);
+    if (notice) deps.log.warn('config.notice', { ...notice });
   }
 
   async function refuse(commit: string, problems: SpecProblem[], alreadyRecorded: boolean): Promise<RefreshResult> {
@@ -358,7 +391,8 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
   }
 
   async function doRefresh(): Promise<RefreshResult> {
-    const { commit, files } = await deps.forge.readProtected(deps.controlRepo, [...FACTORY_FILES]);
+    const read = await deps.forge.readProtected(deps.controlRepo, [...FACTORY_FILES]);
+    const commit = read.commit;
     head = commit;
     const state = await deps.store.getFactoryState();
     // Nothing new: the current version is this commit, or this commit was already refused.
@@ -366,6 +400,8 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     if (current !== null && state.lastFailedCommit === commit && lastProblems.length > 0) {
       return { applied: false, commit, problems: lastProblems };
     }
+    // AU-8 (issues 14, 29): plus the local skills factory.yaml lists, at the same commit (none: unchanged).
+    const files = await withListedSkills(deps.forge, deps.controlRepo, commit, read.files);
 
     const v = await validate(files, commit, state.modelMap);
     if (!v.ok) {

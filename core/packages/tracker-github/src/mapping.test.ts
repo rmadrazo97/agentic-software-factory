@@ -3,13 +3,16 @@
 import { TrackerError, WORK_ITEM_KEY_RE } from '@asf/seams';
 import { describe, expect, it } from 'vitest';
 import {
+  appLabelFor, // AU-2
   canonicalPrUrl,
+  checkCommentText, // AU-2
   decodeCursor,
   encodeCursor,
   factsOf,
   issueNumberOf,
   judgeAuthor,
   mergedComment,
+  parseComments, // AU-2
   parseEvents,
   parseIssue,
   renderEvent,
@@ -173,6 +176,13 @@ describe('fixed-field texts', () => {
     expect(() => canonicalPrUrl('https://github.com/acme/app/pull/12/', web)).toThrow(TrackerError);
     expect(() => canonicalPrUrl('https://github.com/acme/app/pull/1e3', web)).toThrow(TrackerError);
     expect(mergedComment('https://github.com/acme/app/pull/12')).not.toMatch(/#|\b(close|fix|resolve)/i);
+    // Whole-release review Q-L: `detailed` folds the fixed-shape status diagram below the same line.
+    const folded = mergedComment('https://github.com/acme/app/pull/12', true);
+    expect(folded.split('\n')[0]).toBe(mergedComment('https://github.com/acme/app/pull/12'));
+    expect(folded).toContain('<details><summary>Details</summary>\n\n```mermaid\nflowchart LR\n');
+    expect(folded).toContain('s5["Shipped"]:::now');
+    expect(folded.endsWith('</details>')).toBe(true);
+    expect(folded).not.toMatch(/\b(close|fix|resolve)/i);
   });
 
   it('cursors round-trip and foreign ones are refused', () => {
@@ -181,3 +191,51 @@ describe('fixed-field texts', () => {
     expect(() => decodeCursor('gh1:2026-11-02')).toThrow(TrackerError);
   });
 });
+
+// ---- AU-2 (plan-autonomy §4.5): issue comments are judged as issues are; our own App is no person. ----
+describe('issue comments (AU-2)', () => {
+  const since = new Date('2026-11-02T09:00:00Z');
+  const comment = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: 501,
+    body: 'Make it darker',
+    created_at: '2026-11-02T10:00:00Z',
+    user: { id: 7001, login: 'alice', type: 'User' },
+    performed_via_github_app: null,
+    ...over,
+  });
+
+  it("a person's comment carries their forge ID; a bot's and any App's carry none", () => {
+    const got = parseComments(
+      [
+        comment(),
+        comment({ id: 502, user: { id: 9, login: 'ci[bot]', type: 'Bot' } }),
+        comment({ id: 503, performed_via_github_app: { id: 42 } }),
+      ],
+      since,
+      100,
+    );
+    expect(got.map((c) => [c.id, c.author])).toEqual([
+      [501, { forgeId: 7001, reason: 'user' }],
+      [502, { forgeId: null, reason: 'bot' }],
+      [503, { forgeId: null, reason: 'app' }],
+    ]);
+  });
+
+  it('drops comments before `since`, caps the body, refuses a malformed list', () => {
+    const got = parseComments(
+      [comment({ created_at: '2026-11-02T08:00:00Z' }), comment({ id: 504, body: 'x'.repeat(20) })],
+      since,
+      5,
+    );
+    expect(got.map((c) => [c.id, c.body, c.truncated])).toEqual([[504, 'xxxxx', true]]);
+    expect(() => parseComments({}, since, 5)).toThrow(TrackerError);
+    expect(() => parseComments([{ id: 'x' }], since, 5)).toThrow(TrackerError);
+  });
+
+  it('a comment we post is not empty; the app label is app:<name>', () => {
+    expect(() => checkCommentText('  ')).toThrow(TrackerError);
+    expect(checkCommentText('On it')).toBe('On it');
+    expect(appLabelFor('my-app')).toBe('app:my-app');
+  });
+});
+// ---- end AU-2 ----

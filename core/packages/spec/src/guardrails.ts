@@ -27,7 +27,7 @@ import type { ModelMap } from './generated/models.js';
 import type { Policy } from './generated/policy.js';
 import { problem, quote } from './problems.js';
 import { effectiveSandboxCeilings, egressWithin, hostsOutside, isolationWithin } from './sandbox.js';
-import { SECRET_FIXTURE_RULE } from './subset-table.js';
+import { AUTO_ACCEPT_RULE, SECRET_FIXTURE_RULE } from './subset-table.js';
 import type { ManifestFile, Tree } from './tree.js';
 
 function policyNames(files: readonly ManifestFile[]): string {
@@ -313,8 +313,70 @@ export function checkGuardrails(tree: Tree, packs: readonly PolicySpec[] = []): 
     ...readersProblems(f, tree, combined, packs),
     ...modelProblems(f, factory, tree.models),
     ...secretFixtureRepoProblems(inForce),
+    // AU-1
+    ...autoAcceptPolicyProblems(inForce),
+    // autonomy AU-5
+    ...agentReviewedProblems(inForce),
   ];
 }
+
+// ---- AU-1 ----
+/**
+ * One local policy holds the standing accept rules (and `acceptFromTracker`): a rule's index is its
+ * place in that one file, so a `brief.accepted` row names it without doubt. Two policies in force
+ * that both set one are refused (the combine would keep only what both say).
+ */
+function autoAcceptPolicyProblems(inForce: readonly ManifestFile[]): SpecProblem[] {
+  const out: SpecProblem[] = [];
+  for (const field of ['autoAccept', 'acceptFromTracker'] as const) {
+    const setting = inForce.filter((p) => (p.parsed.value as Policy).spec[field] !== undefined);
+    for (const p of setting.slice(1)) {
+      out.push(
+        problem(
+          'guardrails',
+          AUTO_ACCEPT_RULE,
+          p.path,
+          p.parsed.locate(['spec', field]),
+          `${field} is set in ${(setting[0] as ManifestFile).path} too`,
+          `Keep ${field} in one local policy.`,
+        ),
+      );
+    }
+  }
+  return out;
+}
+// ---- end AU-1 ----
+
+// ---- autonomy AU-5 ----
+/** AU-5: the rule `mergeTiers.autoMerge.mode: agent-reviewed` names when no review agent is on. */
+export const AGENT_REVIEWED_RULE = 'guardrail.automerge-agent-reviewed';
+
+/**
+ * AU-5: `agent-reviewed` merges only what the review agent approved, so a policy that sets it with
+ * no `reviewAgent` in any local policy in force would never merge anything: refused, naming it.
+ */
+function agentReviewedProblems(inForce: readonly ManifestFile[]): SpecProblem[] {
+  const reviewAgent = inForce.some(
+    (p) =>
+      (p.parsed.value as Policy).spec.reviewAgent !== undefined ||
+      // AU-16: the autopilot preset switches the review agent on where no policy sets it.
+      (p.parsed.value as Policy).spec.autopilot === true,
+  );
+  if (reviewAgent) return [];
+  return inForce
+    .filter((p) => (p.parsed.value as Policy).spec.mergeTiers?.autoMerge?.mode === 'agent-reviewed')
+    .map((p) =>
+      problem(
+        'guardrails',
+        AGENT_REVIEWED_RULE,
+        p.path,
+        p.parsed.locate(['spec', 'mergeTiers', 'autoMerge', 'mode']),
+        'mergeTiers.autoMerge.mode agent-reviewed needs the review agent: no policy in force sets reviewAgent',
+        'Add reviewAgent: {} to the policy, or set mode to low-risk or report-only.',
+      ),
+    );
+}
+// ---- end AU-5 ----
 
 /**
  * Issue 24: one local policy per repo's secret-scan fixtures. Two policies in force naming the same

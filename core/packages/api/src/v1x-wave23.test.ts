@@ -260,7 +260,8 @@ describe('SEC: alert evidence, the fields, the fifth page', () => {
 
 describe('D5: add-on packs', () => {
   it('security and new-product; a pin parses as a lock entry', () => {
-    expect(ADD_ON_PACKS).toEqual(['security', 'new-product']);
+    // AU-19 appends `visual` (never reordered: the lock writes entries in this order).
+    expect(ADD_ON_PACKS).toEqual(['security', 'new-product', 'visual']);
     expect(isAddOnPack('core')).toBe(false);
     const pin = {
       git: 'https://github.com/asf-packs/security',

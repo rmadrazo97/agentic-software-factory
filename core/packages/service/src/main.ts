@@ -31,6 +31,7 @@ import {
   S3_DEFAULT_MCP_AUTH_MODE,
   type SpecApi,
   type Store,
+  type VisualStore,
 } from '@asf/api';
 import * as heartbeatScript from '@asf/heartbeat';
 import { startMcpDoor } from '@asf/mcp';
@@ -68,9 +69,12 @@ import {
 import { checkCredentialRegistry } from './credentials/index.js';
 import { createDoorAuthLog } from './door-auth-log.js';
 import { createHealth, createHealthz, type HealthProbe } from './health.js';
-import { createHttpApi, type DoorAuthorization, type HttpApi } from './http.js';
-import { privateTracker } from './items/index.js';
+import { createHttpApi, type DoorAuthorization, type HttpApi, type OptionalActionHandlers } from './http.js';
+import { privateTracker, routedTracker } from './items/index.js';
 import type { People } from './launch-context.js';
+// AU-17: the rule suggestions (optional action `learnSuggestions`).
+import { learnOn, lessonsOf } from './learn/record.js';
+import { ruleSuggestions } from './learn/suggest.js';
 import {
   isLocalMode,
   localModeAppProblems,
@@ -101,11 +105,14 @@ import { createOps, type DefencePageDeps, maliciousPageText, type OpsDeps, readO
 import { createPackSource } from './packs/index.js';
 import { newProductSkillFiles } from './packs/new-product.js';
 import { checkListen, createPeople } from './people/index.js';
+import { checkGitVersion } from './publish/git-version.js'; // autonomy review fixes (C-L3)
 import type { ReplayWiring } from './replay/index.js';
 import { type ClockTick, scheduleProblems, schedulesOn, tickSchedules } from './triggers/clock.js';
 import { purgeHookLedger } from './triggers/hooks.js';
 import { type HooksListener, startHooks } from './triggers/listen.js';
 import { ruleDashboard } from './triggers/verify.js';
+import { itemExplain } from './visuals/explain.js'; // AU-20
+import { itemVisuals } from './visuals/index.js'; // AU-19
 import { type DepWatchAppReport, depWatchOn, runDepWatch, tickDepWatch } from './watch/index.js';
 import {
   type AcceptPage,
@@ -446,6 +453,8 @@ export async function startService(
           pack: loadAddOnPack('new-product', { files: i.files, lock: i.lock }),
           files: newProductSkillFiles(i.files),
         }),
+        // AU-19: the pinned visual pack of `triage` and `spec` steps (text only).
+        loadVisualPack: (i) => loadAddOnPack('visual', { files: i.files, lock: i.lock }),
         ...(config.packCacheDir ? { cacheDir: config.packCacheDir } : {}),
       });
     const packPolicies: PackPolicyLoads = {
@@ -484,7 +493,7 @@ export async function startService(
       warn: (event) => log.warn(event),
     });
     const trackerRepo = config.deploy?.tracker?.repo;
-    const tracker =
+    const controlTracker =
       adapters.tracker && trackerRepo
         ? privateTracker(adapters.tracker, {
             forge: adapters.forge,
@@ -496,6 +505,20 @@ export async function startService(
             warn: (event) => log.warn(event),
           })
         : adapters.tracker;
+    // AU-2 (plan-autonomy §3): app trackers route by key prefix and app; with none configured and
+    // `tracker.updates` absent, every call reaches the control tracker unchanged (X-1).
+    const appTracker = adapters.appTracker;
+    const tracker =
+      controlTracker && appTracker && trackerRepo
+        ? routedTracker({
+            base: controlTracker,
+            baseRepo: trackerRepo,
+            config: () => factory.current(),
+            make: appTracker,
+            updatesOn: config.deploy?.tracker?.updates !== undefined,
+            warn: (event, data) => log.warn(event, data),
+          })
+        : controlTracker;
     let parts: ServiceParts | null = null;
     const wired = <T>(pick: (p: ServiceParts) => T): T => {
       if (!parts) throw new Error('service parts are not wired yet');
@@ -524,6 +547,8 @@ export async function startService(
       log,
       now: () => clock.now(),
       localMode: localModeViewOf(config),
+      // AU-7: the PoC VM's toolchain manifest for `vmToolchains` (absent on any other adapter).
+      ...vmToolchainsOf(adapters.sandbox),
     });
 
     // The configured port until the MCP door listens; then the door's bound address.
@@ -545,6 +570,10 @@ export async function startService(
       config,
       store,
       ...(redactor ? { redactor } : {}),
+      // AU-19: the item visuals table (read and written only while the visual pack is pinned).
+      ...((store as Store & { visuals?: VisualStore }).visuals
+        ? { visuals: (store as Store & { visuals: VisualStore }).visuals }
+        : {}),
       forge: adapters.forge,
       sandbox: adapters.sandbox,
       harness: adapters.harness,
@@ -714,16 +743,27 @@ export async function startService(
 
     // v0.8 (3.1): `GET /healthz`, the fixed health fields, under the same token and Host rules.
     const healthz = createHealthz({ health, store, now: () => clock.now() });
+    // AU-17: the rule suggestions, bound with the store's lessons port and served only while the
+    // applied policy says `learn: true` (off: the route answers as an unbound one; X-1).
+    const learnServing = lessonsOf(store) !== null;
+    // AU-7: `vmToolchains` is served only on the PoC VM adapter (elsewhere no route, as before).
+    const vmToolchainsServed = health.vmToolchains() !== null;
     const api: HttpApi = createHttpApi({
-      ...(askServing || chatServing
+      ...(askServing || chatServing || learnServing || vmToolchainsServed
         ? {
             optional: {
               ...(askServing ? { ask: (input, caller, user) => askServing.ask(input, caller, user) } : {}),
               // v1.x CHT (wave 2): the `slack` door's link actions.
               ...(chatServing ? chatServing.optional : {}),
+              // AU-17
+              ...(learnServing
+                ? { learnSuggestions: async (input) => ({ suggestions: await ruleSuggestions(ctx, input.app) }) }
+                : {}),
+              ...(vmToolchainsServed ? { vmToolchains: vmToolchainsHandler(health) } : {}),
             },
           }
         : {}),
+      ...(learnServing ? { learnOn: () => learnOn(ctx) } : {}),
       // v1.x CHT (wave 2): the team routes (`slack` door only), only while the chat door is on.
       ...(chatServing ? { team: chatServing.team } : {}),
       apiToken,
@@ -732,6 +772,10 @@ export async function startService(
       owner: config.owner,
       log,
       healthz: () => healthz.read(),
+      // AU-19: `GET /v1/items/<key>/visuals[/<name>]`; not found unless the visual pack is pinned.
+      visuals: (key, door) => itemVisuals(ctx, key, door),
+      // AU-20: `GET /v1/items/<key>/explain[.json]`; not found unless pinned and stored.
+      explain: (key, door) => itemExplain(ctx, key, door),
       actorOf,
       // v0.8 (3.5, inv-78; v0.8 reviews: security 1, correctness 2): a person's user token binds the
       // call to that person; every action is authorized at the acting person's level, read now.
@@ -770,6 +814,11 @@ export async function startService(
     if (missing.length > 0) throw new ServiceStartError('routes', `no handler for ${missing.join(', ')}`);
 
     if (config.extraUsageOffConfirmedAt === null) log.warn('startup.extra_usage_unconfirmed');
+    // Autonomy review fixes (C-L3): the conflict fix needs git 2.38 or later on this host.
+    const gitCheck = await checkGitVersion();
+    if (!gitCheck.ok) {
+      log.warn('startup.git_too_old', { rule: gitCheck.rule, found: gitCheck.version, message: gitCheck.message });
+    }
     try {
       const r = await factory.refresh();
       log.info('startup.config', { applied: r.applied, problems: r.problems.length });
@@ -1066,4 +1115,15 @@ if (isEntryPoint()) {
     process.stderr.write(`asf service: start refused (${code}): ${e instanceof Error ? e.message : ''}\n`);
     process.exit(1);
   });
+}
+
+/** AU-7: the `vmToolchains` handler, from the health probe's last read of the VM's manifest. */
+function vmToolchainsHandler(health: HealthProbe): NonNullable<OptionalActionHandlers['vmToolchains']> {
+  return async () => health.vmToolchains() ?? { appliedCommit: null, apps: [], check: null };
+}
+
+/** AU-7: the PoC VM sandbox's read-only `toolchains` verb, or nothing for any other adapter. */
+function vmToolchainsOf(sandbox: { adapter: string }): { vmToolchains?: () => Promise<string> } {
+  const read = (sandbox as { toolchains?: () => Promise<string> }).toolchains;
+  return sandbox.adapter === 'poc-vm' && typeof read === 'function' ? { vmToolchains: () => read.call(sandbox) } : {};
 }

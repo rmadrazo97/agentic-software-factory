@@ -18,6 +18,8 @@ import {
   type ActionName,
   type ActionOutput,
   type Actor,
+  // AU-1
+  AGENT_SHELL_HEADER,
   API_ERROR_STATUS,
   ApiError,
   type ApiErrorBody,
@@ -25,9 +27,13 @@ import {
   assertDoorHolds,
   type DoorKind,
   doorHolds,
+  type ExplainView, // AU-20
+  ExplainViewSchema, // AU-20
   HTTP_ACTION_NAMES,
   type HttpActionName,
   type InvokeCaller,
+  type ItemVisualsView,
+  ItemVisualsViewSchema,
   LOOPBACK_HOST,
   mask,
   OPTIONAL_ACTIONS,
@@ -44,6 +50,9 @@ import {
   type TeamChatOutput,
   USER_TOKEN_HEADER,
   type VerifiedUser,
+  VISUAL_NAME_RE,
+  VISUAL_RAW_HEADERS,
+  WorkItemKeySchema,
 } from '@asf/api';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import {
@@ -56,6 +65,7 @@ import {
 } from './context.js';
 import { HEALTHZ_PATH } from './health.js';
 import type { ActingPerson } from './launch-context.js';
+import { explainPageHeaders, mayReadExplainCode, renderExplainPage, withoutCode } from './visuals/explain.js'; // AU-20
 
 /** Largest request body: the biggest input is a request text (≤ 8000 chars) in JSON. */
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -80,6 +90,10 @@ export interface OptionalActionHandlers {
   chatWhoami?: OptionalActionHandler<'chatWhoami'>;
   chatLinkCode?: OptionalActionHandler<'chatLinkCode'>;
   chatUnlink?: OptionalActionHandler<'chatUnlink'>;
+  // AU-17: the rule suggestions; bound with the store's lessons port, served only while `learnOn()`.
+  learnSuggestions?: OptionalActionHandler<'learnSuggestions'>;
+  /** AU-7: the PoC VM's toolchains, only on the `poc-vm` sandbox adapter. A read, as `status`. */
+  vmToolchains?: OptionalActionHandler<'vmToolchains'>;
 }
 
 /**
@@ -106,6 +120,12 @@ export interface HttpApiOptions {
   optional?: OptionalActionHandlers;
   /** v1.x CHT (wave 2): the team routes. Absent (the default): none is bound (X-1). */
   team?: TeamChatRouteOptions;
+  /**
+   * AU-17: whether `learnSuggestions` is served now (the applied policy says `learn: true`). False or
+   * absent: its route answers exactly as an unbound one (`not-found`, "no such action"), before any
+   * other check, so the served surface is the default install's (X-1).
+   */
+  learnOn?: () => boolean;
   /** The CLI door's token (`LOCAL_FILES.apiToken`). */
   apiToken: string;
   /** The Slack door's own token (`LOCAL_FILES.slackApiToken`); null or absent: the Slack door cannot call. */
@@ -128,6 +148,21 @@ export interface HttpApiOptions {
    * key). Same rules as every route: loopback, the `Host` check, a door's token. Absent: not found.
    */
   healthz?: () => Promise<unknown>;
+  /**
+   * AU-19: `GET /v1/items/<key>/visuals` (JSON) and `GET /v1/items/<key>/visuals/<name>` (the raw
+   * body, with `VISUAL_RAW_HEADERS` for a sandboxed iframe). Same rules as every route (loopback,
+   * `Host`, no `Origin`, a door's token), at the level of `status`. Absent: not found. The reader
+   * throws `ApiError` `not-found` while the visual pack is not pinned.
+   */
+  visuals?: (key: string, door: HttpDoor) => Promise<ItemVisualsView>;
+  /**
+   * AU-20: `GET /v1/items/<key>/explain.json` (the explainer view) and `GET /v1/items/<key>/explain`
+   * (the one trusted viewer page with the view embedded, under a hash-pinned CSP). Same rules as
+   * the visuals routes. Absent: not found. The reader throws `ApiError` `not-found` while the
+   * visual pack is not pinned or the item has no explainer. AU-20 review M1: a person below Build
+   * gets the view without code (`withoutCode`).
+   */
+  explain?: (key: string, door: HttpDoor) => Promise<ExplainView>;
   /**
    * v0.8 (3.5, call 4: opaque IDs everywhere): the stored actor of a call through `door`. `main`
    * passes the owner's opaque form (`person:<uuid>@door`); absent: v0.7's `owner:<id>@door`.
@@ -362,6 +397,106 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     });
   }
 
+  // ---- AU-19: the item visuals, read like `status` (the acting person at that level now) ----
+  if (o.visuals) {
+    const readVisuals = o.visuals;
+    const visualsOf = async (req: FastifyRequest, reply: FastifyReply): Promise<ItemVisualsView | FastifyReply> => {
+      const door = doorByRequest.get(req);
+      if (door === undefined || teamCalls.has(req)) return send(reply, 'forbidden', 'unknown door', 'door');
+      const key = (req.params as { key?: unknown }).key;
+      if (!WorkItemKeySchema.safeParse(key).success)
+        return send(reply, 'invalid-input', 'invalid input: key', 'schema');
+      const userToken = req.headers[USER_TOKEN_HEADER];
+      try {
+        if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
+        await callerFor(door, 'status', await userOf(userToken, 'status'));
+        const view = ItemVisualsViewSchema.safeParse(await readVisuals(key as string, door));
+        if (!view.success) {
+          o.log.error('http.bad_output', { action: 'visuals' });
+          return send(reply, 'internal', 'internal error', 'bad-output');
+        }
+        return view.data;
+      } catch (e) {
+        if (e instanceof ApiError) return send(reply, e.code, e.message, e.rule);
+        o.log.error('http.handler_failed', { action: 'visuals', door, error: e instanceof Error ? e.name : 'unknown' });
+        return send(reply, 'internal', 'internal error');
+      }
+    };
+    app.get('/v1/items/:key/visuals', async (req: FastifyRequest, reply: FastifyReply) => {
+      const view = await visualsOf(req, reply);
+      if (!('visuals' in view)) return view;
+      return reply
+        .code(200)
+        .headers({ 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' })
+        .type('application/json')
+        .send(view);
+    });
+    app.get('/v1/items/:key/visuals/:name', async (req: FastifyRequest, reply: FastifyReply) => {
+      const name = (req.params as { name?: unknown }).name;
+      if (typeof name !== 'string' || !VISUAL_NAME_RE.test(name)) {
+        return send(reply, 'invalid-input', 'invalid input: name', 'schema');
+      }
+      const view = await visualsOf(req, reply);
+      if (!('visuals' in view)) return view;
+      const v = view.visuals.find((x) => x.name === name);
+      if (!v) return send(reply, 'not-found', 'no such visual', 'unknown-visual');
+      return reply
+        .code(200)
+        .headers({ ...VISUAL_RAW_HEADERS })
+        .type(v.kind === 'html' ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8')
+        .send(v.body);
+    });
+  }
+  // ---- end AU-19 ----
+
+  // ---- AU-20: the item's explainer, read like `status`; its code excerpts at Build or above only
+  // (review M1: `EXPLAIN_CODE_LEVEL`; below it the tree and text are served, every excerpt's text
+  // null). AU-19's visuals routes never serve the `explain` record (`itemVisuals`). ----
+  if (o.explain) {
+    const readExplain = o.explain;
+    const explainOf = async (req: FastifyRequest, reply: FastifyReply): Promise<ExplainView | FastifyReply> => {
+      const door = doorByRequest.get(req);
+      if (door === undefined || teamCalls.has(req)) return send(reply, 'forbidden', 'unknown door', 'door');
+      const key = (req.params as { key?: unknown }).key;
+      if (!WorkItemKeySchema.safeParse(key).success)
+        return send(reply, 'invalid-input', 'invalid input: key', 'schema');
+      const userToken = req.headers[USER_TOKEN_HEADER];
+      try {
+        if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
+        const caller = await callerFor(door, 'status', await userOf(userToken, 'status'));
+        const view = ExplainViewSchema.safeParse(await readExplain(key as string, door));
+        if (!view.success) {
+          o.log.error('http.bad_output', { action: 'explain' });
+          return send(reply, 'internal', 'internal error', 'bad-output');
+        }
+        return mayReadExplainCode(caller.person) ? view.data : withoutCode(view.data);
+      } catch (e) {
+        if (e instanceof ApiError) return send(reply, e.code, e.message, e.rule);
+        o.log.error('http.handler_failed', { action: 'explain', door, error: e instanceof Error ? e.name : 'unknown' });
+        return send(reply, 'internal', 'internal error');
+      }
+    };
+    app.get('/v1/items/:key/explain.json', async (req: FastifyRequest, reply: FastifyReply) => {
+      const view = await explainOf(req, reply);
+      if (!('doc' in view)) return view;
+      return reply
+        .code(200)
+        .headers({ 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' })
+        .type('application/json')
+        .send(view);
+    });
+    app.get('/v1/items/:key/explain', async (req: FastifyRequest, reply: FastifyReply) => {
+      const view = await explainOf(req, reply);
+      if (!('doc' in view)) return view;
+      return reply
+        .code(200)
+        .headers(explainPageHeaders())
+        .type('text/html; charset=utf-8')
+        .send(renderExplainPage(view));
+    });
+  }
+  // ---- end AU-20 ----
+
   for (const name of HTTP_ACTION_NAMES) {
     const def = ACTIONS[name];
     app.post(def.path as string, async (req: FastifyRequest, reply: FastifyReply) => {
@@ -387,7 +522,10 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       const userToken = req.headers[USER_TOKEN_HEADER];
       try {
         if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
-        const caller = await callerFor(door, name, await userOf(userToken, name));
+        const called = await callerFor(door, name, await userOf(userToken, name));
+        // AU-1: the CLI's agent-session marker, an honesty signal read on `request` only.
+        const caller =
+          name === 'request' && req.headers[AGENT_SHELL_HEADER] === '1' ? { ...called, agentShell: true } : called;
         const out = await handler(input.data as never, caller);
         const checked = def.output.safeParse(out);
         if (!checked.success) {
@@ -425,6 +563,10 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     chatLinkCode: 'status',
     chatUnlink: 'status',
     externalStatus: 'status',
+    // AU-17: read at the level `needsYou` needs.
+    learnSuggestions: 'needsYou',
+    // AU-7: a read of the VM's toolchains.
+    vmToolchains: 'status',
   };
   // ---- v1.x CHT (wave 2): the team chat door's routes (`slack` only; bound only while on) ----
   /** One team call: `slack` door, linked person, that person's level now, then the action as them. */
@@ -565,6 +707,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   for (const name of optionalNames) {
     const def = OPTIONAL_ACTIONS[name];
     app.post(def.path as string, async (req: FastifyRequest, reply: FastifyReply) => {
+      // AU-17: off, the route answers as the not-found handler does (as if unbound: X-1).
+      if (name === 'learnSuggestions' && o.learnOn?.() !== true) return send(reply, 'not-found', 'no such action');
       const door = doorByRequest.get(req);
       if (door === undefined) return send(reply, 'forbidden', 'unknown door', 'door');
       const userToken = req.headers[USER_TOKEN_HEADER];

@@ -23,6 +23,8 @@ import { Readable } from 'node:stream';
 import {
   type AnswerStepInput,
   type CorePack,
+  // AU-16
+  classificationOn,
   DEFAULT_EFFECTIVE_SANDBOX,
   type DeployConfig,
   type EffectiveConfig,
@@ -30,17 +32,21 @@ import {
   generateRunToken,
   hashRunToken,
   INJECTION_MODE,
+  isExplainStepKind, // AU-20
   isV08StepKind,
+  isVisualStepKind,
   type ModelRefusal,
   type ModelRouteName,
   matchAny,
   type ReplayRun,
   type Run,
+  reviewAgentOutputJsonSchema,
   type ScanInput,
   STEP_LIMITS,
   type StepEnd,
   StoreConflictError,
   stepOutputJsonSchema,
+  withClassification,
 } from '@asf/api';
 import { raiseToolAllowed } from '@asf/raise';
 import {
@@ -87,7 +93,11 @@ import { sandboxStartGate } from '../gates/sandbox.js';
 import { isLocalMode } from '../local-mode.js';
 import { READER_MOUNT_CAPS, type ReaderMount, readerEntry, readerMountsOf } from '../mounts.js';
 import { newProductKitFiles, newProductPackOf, withNewProductSkill } from '../packs/new-product.js';
+import { visualKitFor } from '../packs/visual.js'; // AU-19
+// AU-8: an app's attached skills join its steps' kit text.
+import { APP_SKILL_START_RULE, skillsFor, withAppSkills } from '../skills/app-skills.js';
 import { securityAgentTools, securityPackOf } from '../triggers/addon.js';
+import { explainKitFor } from '../visuals/explain.js'; // AU-20
 import { maliciousRunGuard } from '../watch/watch.js';
 import { withheldFromAlertRun } from './alert-run.js';
 import { lockedPack } from './checks.js';
@@ -122,7 +132,7 @@ import {
 } from './places.js';
 import { PM_DIR, runException, stepPackageConfig } from './pm-files.js';
 import { afterProxyLoss } from './proxy-lost.js';
-import { launchRaise, withRaiseSkill } from './raise-launch.js';
+import { launchRaise, withChecksRule, withRaiseSkill } from './raise-launch.js';
 import { runStartFrom } from './status.js';
 import type { StepInputs } from './step-inputs.js';
 
@@ -346,6 +356,15 @@ export class Executor implements StepExecutor {
         if (!text || !stdin || !locked.pack.agents.answer) throw new StartRefused('preflight', ['no-kit-text']);
         kitText = text;
         stdinText = stdin;
+      } else if (i.reviewAgent === true) {
+        // autonomy AU-4: the review agent, a read-only step of the verify kind with its own kit.
+        const text = locked.pack.autonomy?.review?.kitText;
+        if (i.kind !== 'verify' || !text) throw new StartRefused('preflight', ['no-kit-text']);
+        stdinText = locked.pack.stdin.verify;
+        // AU-8: the app's skills attached for `review` (not for `verify`: this is AU-4's step).
+        const appSkills = skillsFor(config, run.app, 'review', locked.pack);
+        if (!appSkills.ok) throw new StartRefused('preflight', [APP_SKILL_START_RULE]);
+        kitText = withAppSkills(text, run.app, appSkills.skills);
       } else {
         kitText = locked.pack.kitText[i.kind];
         // v0.8 (3.6): an event item's run is `sre`'s: its card in place of the implementer's. A locked
@@ -365,9 +384,58 @@ export class Executor implements StepExecutor {
             npKitFiles = newProductKitFiles(np.pack);
           }
         }
+        // AU-8 (issue 14): the app's attached skills after the step's kit (spec, build, fix, verify;
+        // AU-4's review too), for this run's app only. A core skill the locked pack lacks refuses.
+        const appSkills = skillsFor(config, run.app, i.kind, locked.pack);
+        if (!appSkills.ok) throw new StartRefused('preflight', [APP_SKILL_START_RULE]);
+        kitText = withAppSkills(kitText, run.app, appSkills.skills);
       }
       packUsed = locked.pack.source?.commit ?? 'builtin';
     }
+    // ---- AU-19: while the visual pack is pinned and attached to the item's app, a `triage` or
+    // `spec` step's kit carries the attached visual skills and its output may hold `visuals`. A
+    // pinned pack that does not load starts no such step (fail closed). Replays never get them. ----
+    let outputSchema = stepOutputJsonSchema(i.kind);
+    let visualsOffered = false;
+    if (replay === null && isVisualStepKind(i.kind) && config.addOnPacks?.visual) {
+      const app = run ? run.app : i.workItemId ? ((await ctx.store.getWorkItem(i.workItemId))?.app ?? null) : null;
+      const visual = await visualKitFor(ctx, config, app, i.kind, kitText);
+      if (visual) {
+        kitText = visual.kitText;
+        outputSchema = visual.outputSchema;
+        visualsOffered = true;
+      }
+    }
+    // ---- end AU-19 ----
+    // ---- AU-16: while classification is on (`classificationOn`), triage also returns `kind` and
+    // `risk` (the core triage skill says how). Replays never get them. ----
+    let classificationOffered = false;
+    if (replay === null && i.kind === 'triage' && classificationOn(config.policy)) {
+      outputSchema = withClassification(outputSchema);
+      classificationOffered = true;
+    }
+    // ---- end AU-16 ----
+    // ---- AU-20: while `visual:explain` is attached to the app, a `triage` or `spec` step, or a run's
+    // own `verify` step (not the review agent's, not a session review), is offered the explain
+    // skill and an optional `explain` field. Replays never are. A pinned pack that does not load
+    // means no offer, never a refused start (review L4). ----
+    let explainOffered = false;
+    if (
+      replay === null &&
+      config.addOnPacks?.visual &&
+      isExplainStepKind(i.kind) &&
+      i.reviewAgent !== true &&
+      (i.kind !== 'verify' || run !== null)
+    ) {
+      const app = run ? run.app : i.workItemId ? ((await ctx.store.getWorkItem(i.workItemId))?.app ?? null) : null;
+      const ex = await explainKitFor(ctx, config, app, i.kind, kitText, outputSchema);
+      if (ex) {
+        kitText = ex.kitText;
+        outputSchema = ex.outputSchema;
+        explainOffered = true;
+      }
+    }
+    // ---- end AU-20 ----
 
     // Invariant 16 (M1): a pause that landed after the caller's own check stops a run's step
     // here. The entry was registered before this read and `pauseAll` sets the flag before it
@@ -402,6 +470,8 @@ export class Executor implements StepExecutor {
             })
           : launchRaise(i.kind, config));
     if (raise && runPack && i.kind !== 'scan') kitText = withRaiseSkill(kitText, runPack);
+    // autonomy AU-6: never weaken a check, in every build and fix step's kit (when the pack ships it).
+    if (runPack && (i.kind === 'build' || i.kind === 'fix')) kitText = withChecksRule(kitText, runPack);
     const step = await ctx.store.startStep({
       runId: i.runId ?? null,
       workItemId: i.workItemId,
@@ -716,7 +786,9 @@ export class Executor implements StepExecutor {
               : stepMaxTurns(config),
         // The door's bound address, not the configured port (a test binds port 0).
         ...(token ? { mcp: { url: ctx.mcpUrl(), token } } : {}),
-        outputSchema: stepOutputJsonSchema(i.kind),
+        // AU-19: `stepOutputJsonSchema(i.kind)`, or with `visuals` when offered. Autonomy AU-4: the
+        // review agent's verdict shape (the step is of the verify kind, never offered visuals).
+        outputSchema: i.reviewAgent === true ? reviewAgentOutputJsonSchema() : outputSchema,
         kitText,
         stdinText,
         ...(raise ? { raise: true } : {}),
@@ -848,6 +920,9 @@ export class Executor implements StepExecutor {
       killed,
       wallMs: Math.max(0, Math.round(this.mono() - t0)),
       ...(outcome === 'done' && worktree ? { worktree } : {}),
+      ...(visualsOffered ? { visualsOffered: true as const } : {}), // AU-19
+      ...(classificationOffered ? { classificationOffered: true as const } : {}), // AU-16
+      ...(explainOffered ? { explainOffered: true as const } : {}), // AU-20
     };
   }
 

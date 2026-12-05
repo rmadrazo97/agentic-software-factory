@@ -2,11 +2,18 @@
 // files at the control repo's protected head, and what the service enforces. Only the
 // `enforced` leaves of the subset table appear here; a refused leaf never loads.
 import { z } from 'zod';
+// AU-8 (issue 14): an app's attached skills.
+import type { EffectiveAppSkill } from './app-skills.js';
+// AU-1: standing accept rules in the effective policy.
+import type { AutoAcceptRule } from './auto-accept.js';
 import type { DeployLaunchFields, DeployMode } from './deploy.js';
 import type { Repo } from './ids.js';
 import { AppNameSchema, RepoSchema, ShaSchema } from './ids.js';
 import type { FactoryLock, LockedPack, PackTreeEntry } from './pack.js';
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec } from './policy.js';
+import type { ReviewSeverity } from './review-agent.js';
+// AU-16
+import type { RiskLevel } from './risk.js';
 import type { FixtureHit, ScanFindingLike, SecretScanFixtures } from './secret-fixtures.js';
 import type { AppReviews, AutoMergeMode, ModelPlan, ModelProvider, Tier } from './states.js';
 import {
@@ -21,6 +28,8 @@ import {
   TIERS,
 } from './states.js';
 import type { OnboardGapCode, OnboardLevelV08, OnboardReport } from './steps.js';
+// AU-7: `apps.<n>.toolchains` (internal only: no served schema carries it, inv-X-1).
+import type { AppToolchains } from './toolchains.js';
 
 export interface EffectiveRunner {
   harness: { type: 'claude-code'; version: string };
@@ -466,6 +475,48 @@ export interface EffectivePolicy {
    * (`secret-fixtures.ts`). Absent: none declared, so every secret finding blocks onboarding.
    */
   onboarding?: { secretScan: Record<string, SecretScanFixtures> };
+  // ---- AU-1 (issue #20) ----
+  /**
+   * `autoAccept` after the combine (local policies only), in file order: the index a
+   * `brief.accepted` row names. Absent: no rule, so every brief waits for a person.
+   */
+  autoAccept?: AutoAcceptRule[];
+  /** `acceptFromTracker` (local policies only). Absent: the owner accepts on the CLI or the page only. */
+  acceptFromTracker?: boolean;
+  // ---- end AU-1 ----
+  // ---- AU-16 ----
+  /**
+   * Set only when the local policy says `autopilot: true`: which settings the preset expanded (spec
+   * paths) and what it found missing (fixed words). The expanded settings themselves are in their
+   * own fields above, as if written. Absent: the preset is off.
+   */
+  autopilot?: { expanded: string[]; missing: string[] };
+  /** `autoMergeMaxRisk` (local policies only). Absent: no risk limit on a merge (today's behaviour). */
+  autoMergeMaxRisk?: RiskLevel;
+  // ---- end AU-16 ----
+  // ---- autonomy AU-3, AU-4 ----
+  /**
+   * AU-3: `Policy.fixSteps` after the combine (local policies only), 0 to 5: each run gets that many
+   * fix steps for red checks and as many again for change requests. Absent (and
+   * `followUpOnExhausted` absent): v0.1's one shared budget of `MAX_FIX_STEPS`, ending `checks`.
+   */
+  fixSteps?: number;
+  /**
+   * AU-12 (review S-M5): `Policy.conflictSteps` after the combine (the lowest; local policies only),
+   * 0 to 5. Set, or with `fixSteps` or `autopilot` set: a conflicting pull request gets conflict fix
+   * steps (this many, else 1). None of the three: no conflict fix (a conflict waits for a person).
+   */
+  conflictSteps?: number;
+  /** AU-3: set (true) only when a local policy sets it: a change request past the budget hands over. */
+  followUpOnExhausted?: true;
+  /** AU-4: set only when a local policy turns the review agent on; `fixOn` filled (default high, medium). */
+  reviewAgent?: { fixOn: ReviewSeverity[] };
+  // ---- end AU-3, AU-4 ----
+  /**
+   * AU-17: `learn: true` in a local policy (no local policy sets false). Absent: off, so no lesson
+   * is recorded, no lessons proposal made and no rule suggested (X-1).
+   */
+  learn?: true;
 }
 
 export interface EffectiveConfig {
@@ -501,6 +552,14 @@ export interface EffectiveConfig {
       path?: string | null;
       /** v1.x MAP: `apps.<n>.environment`, relative to the app root. Absent or null: none. */
       environment?: string | null;
+      /** AU-12: `apps.<n>.maxParallelRuns`, runs of the app at once (running or waiting). Absent: no app limit. */
+      maxParallelRuns?: number;
+      /** AU-7: `apps.<n>.toolchains` (factory.yaml) for `factory vm toolchain sync`. Absent: the VM default. */
+      toolchains?: AppToolchains;
+      // AU-8 (issue 14): `apps.<n>.skills`, resolved (local bodies read at the commit). Absent: none (X-1).
+      skills?: EffectiveAppSkill[];
+      /** AU-2: `apps.<n>.tracker`, the app's own tracker (`issues`). Absent: the control tracker only. */
+      tracker?: 'issues';
     }
   >;
   policy: EffectivePolicy;
@@ -519,6 +578,8 @@ export interface EffectiveConfig {
     security?: LockedPack<'security'>;
     /** v1.x NPR (wave 3 wiring): the `new-product` pack; its skill joins `spec` steps while pinned. */
     'new-product'?: LockedPack<'new-product'>;
+    /** AU-19: the `visual` pack; its skills join `triage` and `spec` steps of the apps it is attached to. */
+    visual?: LockedPack<'visual'>;
   };
   /**
    * v1.x TRG (wave 1 wiring; correctness review 6): `factory.yaml`'s scan lanes, by name: a lane with

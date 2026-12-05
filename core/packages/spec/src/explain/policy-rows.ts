@@ -130,6 +130,8 @@ export function addPolicyRows(rows: RowList, policy: AttributedPolicy, o: Policy
     rows.add(path('autoMerge.paths'), auto.paths, am('paths'));
     rows.add(path('autoMerge.maxLines'), auto.maxLines, am('maxLines'));
     rows.add(path('autoMerge.require'), auto.require ?? (eff ? [] : undefined), am('require') ?? tier);
+    // AU-16: the switch's mode (the autopilot preset may set it), where a policy sets it.
+    rows.add(path('autoMerge.mode'), auto.mode, am('mode'));
   } else if (eff) {
     // No auto-merge tier (the built-in default): every report holds `no-auto-merge-tier`.
     rows.add(path('autoMerge'), null, 'built-in');
@@ -151,10 +153,42 @@ export function addPolicyRows(rows: RowList, policy: AttributedPolicy, o: Policy
     at('packs', 'allow') ?? (eff ? 'built-in' : null),
   );
 
+  // autonomy AU-3, AU-4: the fix budget, the hand-over and the review agent, where a policy sets them.
+  rows.add(path('fixSteps'), p.fixSteps, at('fixSteps'));
+  rows.add(path('conflictSteps'), p.conflictSteps, at('conflictSteps')); // S-M5
+  rows.add(path('followUpOnExhausted'), p.followUpOnExhausted, at('followUpOnExhausted'));
+  if (p.reviewAgent) {
+    rows.add(
+      path('reviewAgent.fixOn'),
+      p.reviewAgent.fixOn ?? (eff ? ['high', 'medium'] : undefined),
+      at('reviewAgent', 'fixOn') ?? at('reviewAgent'),
+    );
+  }
+  // AU-17: the learning switch, shown only where a policy sets it (unset is off).
+  rows.add(path('learn'), p.learn, at('learn'));
+
   // Issue 24: onboarding's secret-scan fixtures, per repo, where a policy declares them.
   for (const [url, entry] of Object.entries(p.onboarding?.secretScan ?? {})) {
     const e = (rest: string) => path(`onboarding.secretScan.${url}.${rest}`);
     rows.add(e('fixtures'), entry.fixtures, at('onboarding', 'secretScan', url, 'fixtures'));
     rows.add(e('reason'), entry.reason, at('onboarding', 'secretScan', url, 'reason'));
   }
+
+  // ---- AU-1: standing accept rules, in order (the index a `brief.accepted` row names) ----
+  (p.autoAccept ?? []).forEach((rule, i) => {
+    const r = (rest: string) => path(`autoAccept[${i}].${rest}`);
+    const origin = at('autoAccept');
+    rows.add(r('app'), rule.app, origin);
+    rows.add(r('routes'), rule.routes, origin);
+    rows.add(r('requesters'), rule.requesters, origin);
+    rows.add(r('expires'), rule.expires, origin);
+    // AU-16: the rule's filters, when it names them.
+    rows.add(r('kinds'), rule.kinds, origin);
+    rows.add(r('maxRisk'), rule.maxRisk, origin);
+  });
+  rows.add(path('acceptFromTracker'), p.acceptFromTracker, at('acceptFromTracker'));
+  // AU-16: the preset switch and the merge risk limit, where a policy sets them (or the preset does).
+  rows.add(path('autopilot'), p.autopilot, at('autopilot'));
+  rows.add(path('autoMergeMaxRisk'), p.autoMergeMaxRisk, at('autoMergeMaxRisk'));
+  // ---- end AU-1 ----
 }

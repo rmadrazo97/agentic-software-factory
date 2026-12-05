@@ -29,3 +29,11 @@ export type AcceptBriefView = z.infer<typeof AcceptBriefViewSchema>;
 /** `brief.accepted.via` (ACC): set when the accept completed on the page; absent for every other door. */
 export const ACCEPT_VIAS = ['page'] as const;
 export type AcceptVia = (typeof ACCEPT_VIAS)[number];
+
+/**
+ * AU-1: `brief.accepted.via` when the service accepted on the owner's behalf: `rule` (a standing
+ * rule, `policy.autoAccept`) or `tracker` (the owner's `/accept` or `factory:accept` on the item's
+ * issue). Never a door's: no caller sets them.
+ */
+export const SERVICE_ACCEPT_VIAS = ['rule', 'tracker'] as const;
+export type ServiceAcceptVia = (typeof SERVICE_ACCEPT_VIAS)[number];

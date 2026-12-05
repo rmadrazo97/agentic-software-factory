@@ -13,9 +13,19 @@
 #   poc.sh uninstall-service   so the factory starts at login; removes it again.
 #   poc.sh run-service         Foreground entries the user-service units call (run-service
 #   poc.sh run-slack           starts Postgres and the VM first).
+#   poc.sh toolchain-sync <key=value>...
+#                              AU-7: installs the VM's toolchains (`factory vm toolchain sync`
+#                              passes node=, rust=, rust_components=, packages=): streams
+#                              vm/toolchain.sh and the pinned checksum table vm/toolchains.lock
+#                              into the VM and runs it as root there. Nothing is fetched here.
+#
+#   poc.sh --instance <name> <command>   AU-11 (#18): the same, for a named instance (or set
+#                              ASF_INSTANCE). Without it: instance `default`, today's install.
+#   poc.sh instances           Every instance on this machine, its ports and processes.
 #
 # Every path derives from $HOME: config in ~/.config/asf (0700, files 0600), data, logs and
-# Postgres in ~/.local/share/asf. Nothing here prints a secret. poc-setup.sh sources this file
+# Postgres in ~/.local/share/asf; a named instance uses ~/.config/asf/instances/<name> and
+# ~/.local/share/asf/instances/<name>, its own VM, user services and port block. Nothing here prints a secret. poc-setup.sh sources this file
 # for the shared functions; sourcing runs nothing.
 #
 # Trace export (plan-v0.4 3.1 step 9): when setup's telemetry step saved ~/.config/asf/otlp-endpoint
@@ -34,48 +44,232 @@
 if [ -z "${ASF_CORE_DIR:-}" ]; then
   ASF_CORE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 fi
-ASF_CONFIG_DIR="$HOME/.config/asf"
-ASF_STATE_DIR="$ASF_CONFIG_DIR/setup"
-ASF_DATA_DIR="$HOME/.local/share/asf"
-ASF_LOG_DIR="$ASF_DATA_DIR/logs"
-ASF_RUN_DIR="$ASF_DATA_DIR/run"
-ASF_SERVICE_YAML="$ASF_CONFIG_DIR/service.yaml"
-ASF_SLACK_YAML="$ASF_CONFIG_DIR/slack.yaml"
-ASF_API_TOKEN="$ASF_CONFIG_DIR/api-token"
-# The Slack door's own API token: the service knows a door by its token (review m2).
-ASF_SLACK_API_TOKEN="$ASF_CONFIG_DIR/api-token-slack"
-# The owner's Langfuse project (plan-v0.4 3.1 step 9): the OTLP base endpoint, and the headers in
-# OTEL_EXPORTER_OTLP_HEADERS form (the ingest key and x-langfuse-ingestion-version). Host only.
-ASF_OTLP_ENDPOINT="$ASF_CONFIG_DIR/otlp-endpoint"
-ASF_OTLP_HEADERS="$ASF_CONFIG_DIR/otlp-headers"
-ASF_APP_KEY="$ASF_CONFIG_DIR/github-app.pem"
-ASF_VM_KEY="$ASF_CONFIG_DIR/vm_ed25519"
-ASF_VM_KNOWN_HOSTS="$ASF_CONFIG_DIR/vm_known_hosts"
-ASF_SSH_CONFIG="$ASF_CONFIG_DIR/ssh_config"
-ASF_VM_NAME="asf"
-ASF_VM_ALIAS="asf-vm"
-ASF_VM_TARGET="asf-ctl@$ASF_VM_ALIAS"
-# Postgres listens on a unix socket only; the port number only names the socket file.
-ASF_PG_PORT="${ASF_PG_PORT:-7463}"
+# AU-11 (#18): values the environment gave before any instance was picked (an override applies to
+# whichever instance runs).
+ASF_PG_PORT_ENV="${ASF_PG_PORT:-}"
+ASF_PG_DIR_ENV="${ASF_PG_DIR:-}"
 ASF_PG_ADMIN="asf_owner"
 ASF_PG_SERVICE_ROLE="asf_svc"
 ASF_PG_DB="asf"
 if [ "$(id -u)" -eq 0 ]; then
-  # initdb refuses root (CI, test containers): the cluster belongs to the `postgres` OS user, in
-  # a folder that user can reach (root's home usually is not).
-  ASF_PG_DIR="${ASF_PG_DIR:-/var/lib/asf/pg}"
   ASF_PG_OS_USER="${ASF_PG_OS_USER:-postgres}"
 else
-  ASF_PG_DIR="${ASF_PG_DIR:-$ASF_DATA_DIR/pg}"
   ASF_PG_OS_USER=""
 fi
-ASF_PG_SOCKET_DIR="$ASF_PG_DIR/run"
 ASF_DEFAULT_API_PORT=7461 # DEFAULT_PORTS in @asf/api
 ASF_DEFAULT_MCP_PORT=7462
-ASF_UNIT_SERVICE="asf-service"
-ASF_UNIT_SLACK="asf-slack"
-ASF_LAUNCHD_SERVICE="dev.asf.service"
-ASF_LAUNCHD_SLACK="dev.asf.slack"
+# AU-11: port blocks (instancePortBlock in @asf/api): block n holds API, MCP and the accept page at
+# 7461+10n, +1, +2, and names the Postgres socket +3 (never a TCP port). Block 0 is `default`'s,
+# whose socket keeps today's number 7463.
+ASF_PORT_BLOCK_BASE=7461
+ASF_PORT_BLOCK_STEP=10
+ASF_PORT_BLOCK_COUNT=100
+ASF_DEFAULT_PG_PORT=7463
+# An instance name (isInstanceName in @asf/api): a-z, 0-9 and inner hyphens, at most 16.
+ASF_INSTANCE_RE='^[a-z]([a-z0-9-]{0,14}[a-z0-9])?$'
+}
+
+# ---- instances (AU-11, #18) ----
+
+# Sets every per-instance name from $ASF_INSTANCE (default: `default`, today's install, whose
+# folders, VM, services and ports are exactly as before). Any other instance lives in
+# ~/.config/asf/instances/<name> and ~/.local/share/asf/instances/<name>, with VM asf-<name>,
+# services asf-<name>-service / dev.asf.<name>.service and the port block setup chose for it.
+# shellcheck disable=SC2034
+asf_instance_paths() {
+  local n="${ASF_INSTANCE:-default}"
+  if ! [[ $n =~ $ASF_INSTANCE_RE ]]; then
+    printf 'error: %s\n' "the instance name must be a-z, 0-9 and inner hyphens, at most 16 characters" >&2
+    exit 2
+  fi
+  ASF_INSTANCE=$n
+  if [ "$n" = default ]; then
+    ASF_CONFIG_DIR="$HOME/.config/asf"
+    ASF_DATA_DIR="$HOME/.local/share/asf"
+    ASF_VM_NAME="asf"
+    ASF_VM_ALIAS="asf-vm"
+    ASF_UNIT_SERVICE="asf-service"
+    ASF_UNIT_SLACK="asf-slack"
+    ASF_LAUNCHD_SERVICE="dev.asf.service"
+    ASF_LAUNCHD_SLACK="dev.asf.slack"
+  else
+    ASF_CONFIG_DIR="$HOME/.config/asf/instances/$n"
+    ASF_DATA_DIR="$HOME/.local/share/asf/instances/$n"
+    ASF_VM_NAME="asf-$n"
+    ASF_VM_ALIAS="asf-$n-vm"
+    ASF_UNIT_SERVICE="asf-$n-service"
+    ASF_UNIT_SLACK="asf-$n-slack"
+    ASF_LAUNCHD_SERVICE="dev.asf.$n.service"
+    ASF_LAUNCHD_SLACK="dev.asf.$n.slack"
+  fi
+  ASF_STATE_DIR="$ASF_CONFIG_DIR/setup"
+  ASF_LOG_DIR="$ASF_DATA_DIR/logs"
+  ASF_RUN_DIR="$ASF_DATA_DIR/run"
+  ASF_MIRROR_DIR="$ASF_DATA_DIR/mirrors"
+  ASF_SERVICE_YAML="$ASF_CONFIG_DIR/service.yaml"
+  ASF_SLACK_YAML="$ASF_CONFIG_DIR/slack.yaml"
+  ASF_API_TOKEN="$ASF_CONFIG_DIR/api-token"
+  # The Slack door's own API token: the service knows a door by its token (review m2).
+  ASF_SLACK_API_TOKEN="$ASF_CONFIG_DIR/api-token-slack"
+  ASF_SLACK_TEAM_API_TOKEN="$ASF_CONFIG_DIR/api-token-slack-team"
+  # The owner's Langfuse project (plan-v0.4 3.1 step 9): the OTLP base endpoint, and the headers in
+  # OTEL_EXPORTER_OTLP_HEADERS form (the ingest key and x-langfuse-ingestion-version). Host only.
+  ASF_OTLP_ENDPOINT="$ASF_CONFIG_DIR/otlp-endpoint"
+  ASF_OTLP_HEADERS="$ASF_CONFIG_DIR/otlp-headers"
+  ASF_APP_KEY="$ASF_CONFIG_DIR/github-app.pem"
+  ASF_VM_KEY="$ASF_CONFIG_DIR/vm_ed25519"
+  ASF_VM_KNOWN_HOSTS="$ASF_CONFIG_DIR/vm_known_hosts"
+  ASF_SSH_CONFIG="$ASF_CONFIG_DIR/ssh_config"
+  ASF_VM_TARGET="asf-ctl@$ASF_VM_ALIAS"
+  if [ -n "$ASF_PG_DIR_ENV" ]; then
+    ASF_PG_DIR="$ASF_PG_DIR_ENV"
+  elif [ "$(id -u)" -eq 0 ]; then
+    # initdb refuses root (CI, test containers): the cluster belongs to the `postgres` OS user, in
+    # a folder that user can reach (root's home usually is not).
+    if [ "$n" = default ]; then ASF_PG_DIR=/var/lib/asf/pg; else ASF_PG_DIR="/var/lib/asf/instances/$n/pg"; fi
+  else
+    ASF_PG_DIR="$ASF_DATA_DIR/pg"
+  fi
+  ASF_PG_SOCKET_DIR="$ASF_PG_DIR/run"
+  asf_instance_ports
+}
+
+# The Postgres socket number: the environment's, else the port block's (`default`: 7463).
+asf_instance_ports() {
+  local base
+  if [ -n "$ASF_PG_PORT_ENV" ]; then
+    ASF_PG_PORT="$ASF_PG_PORT_ENV"
+    return 0
+  fi
+  base="$(asf_state_get port-base)"
+  if [ "$ASF_INSTANCE" != default ] && [ -n "$base" ]; then
+    ASF_PG_PORT=$((base + 3))
+  else
+    ASF_PG_PORT=$ASF_DEFAULT_PG_PORT
+  fi
+}
+
+# Every instance on this machine, one name per line: `default` when it has a setup, then the
+# named ones under ~/.config/asf/instances.
+asf_instance_names() {
+  local d n
+  if [ -d "$HOME/.config/asf/setup" ] || [ -f "$HOME/.config/asf/service.yaml" ]; then printf 'default\n'; fi
+  for d in "$HOME/.config/asf/instances"/*; do
+    [ -d "$d" ] || continue
+    n="$(basename "$d")"
+    if [ "$n" != default ] && [[ $n =~ $ASF_INSTANCE_RE ]]; then printf '%s\n' "$n"; fi
+  done
+}
+
+asf_instance_config_dir() { # name → its config folder
+  if [ "$1" = default ]; then printf '%s\n' "$HOME/.config/asf"; else printf '%s\n' "$HOME/.config/asf/instances/$1"; fi
+}
+
+# The ports an instance claims, one `<port> <what>` per line: from its service.yaml (ports.api,
+# ports.mcp, the Postgres URL's socket number, deploy.accept.listen.port) and its setup state.
+asf_instance_claims() { # name
+  local dir yaml base
+  dir="$(asf_instance_config_dir "$1")"
+  yaml="$dir/service.yaml"
+  if [ -f "$yaml" ] && [ -r "$yaml" ]; then
+    awk '
+      /^[^[:space:]#]/ { top = $1 }
+      top == "ports:" && $1 == "api:" { print $2, "api" }
+      top == "ports:" && $1 == "mcp:" { print $2, "mcp" }
+      top == "postgres:" && $1 == "url:" { if (match($0, /localhost:[0-9]+/)) print substr($0, RSTART + 10, RLENGTH - 10), "postgres" }
+      /^[^[:space:]#]/ { sub2 = "" }
+      top == "deploy:" && /^  [A-Za-z]/ { sub2 = $1 }
+      top == "deploy:" && sub2 == "accept:" && match($0, /port: *[0-9]+/) { s = substr($0, RSTART, RLENGTH); sub(/port: */, "", s); print s, "accept" }
+    ' "$yaml"
+  fi
+  base="$(head -n 1 "$dir/setup/port-base" 2>/dev/null || true)"
+  case "$base" in
+    '' | *[!0-9]*) ;;
+    *) printf '%s block\n%s block\n%s block\n%s block\n' "$base" $((base + 1)) $((base + 2)) $((base + 3)) ;;
+  esac
+  if [ "$1" = default ]; then
+    # `default` without a port block holds block 0 (its ports are the defaults unless set).
+    if [ -z "$base" ]; then printf '7461 block\n7462 block\n7463 block\n'; fi
+  fi
+}
+
+# Prints `<instance> <what>` when another instance claims `port`; fails when none does.
+asf_port_claimed_by_other() { # port
+  local n p what
+  while IFS= read -r n; do
+    [ "$n" != "$ASF_INSTANCE" ] || continue
+    while read -r p what; do
+      if [ "$p" = "$1" ]; then
+        printf '%s %s\n' "$n" "$what"
+        return 0
+      fi
+    done < <(asf_instance_claims "$n")
+  done < <(asf_instance_names)
+  return 1
+}
+
+# Succeeds when nothing listens on 127.0.0.1:port (a bind test with node, which setup requires).
+asf_port_free() { # port
+  local node
+  node="$(asf_node)"
+  [ -x "$node" ] || return 0
+  "$node" -e '
+    const s = require("net").createServer();
+    s.once("error", () => process.exit(1));
+    s.listen({ host: "127.0.0.1", port: Number(process.argv[1]), exclusive: true }, () => s.close(() => process.exit(0)));
+  ' "$1" >/dev/null 2>&1
+}
+
+# The first port block (n >= 1) no other instance claims and whose three TCP ports are free now.
+asf_pick_port_block() {
+  local n base p ok
+  n=1
+  while [ "$n" -lt "$ASF_PORT_BLOCK_COUNT" ]; do
+    base=$((ASF_PORT_BLOCK_BASE + ASF_PORT_BLOCK_STEP * n))
+    ok=1
+    for p in "$base" $((base + 1)) $((base + 2)) $((base + 3)); do
+      if asf_port_claimed_by_other "$p" >/dev/null; then
+        ok=0
+        break
+      fi
+    done
+    if [ "$ok" = 1 ]; then
+      for p in "$base" $((base + 1)) $((base + 2)); do
+        if ! asf_port_free "$p"; then
+          ok=0
+          break
+        fi
+      done
+    fi
+    if [ "$ok" = 1 ]; then
+      printf '%s\n' "$base"
+      return 0
+    fi
+    n=$((n + 1))
+  done
+  return 1
+}
+
+# Before `up`: this instance's API and MCP ports must not be another instance's (named in the
+# error), and, when the service is not running yet, nothing may hold them.
+asf_check_ports() {
+  local p what other
+  for what in api mcp; do
+    if [ "$what" = api ]; then p="$(asf_api_port)"; else p="$(asf_mcp_port)"; fi
+    if other="$(asf_port_claimed_by_other "$p")"; then
+      asf_die "port $p ($what) is also instance '${other% *}''s (${other#* }, $(asf_instance_config_dir "${other% *}")/service.yaml): give one of them another port block (setup --instance <name>)"
+    fi
+  done
+}
+
+asf_check_ports_free() {
+  local p what
+  for what in api mcp; do
+    if [ "$what" = api ]; then p="$(asf_api_port)"; else p="$(asf_mcp_port)"; fi
+    if ! asf_port_free "$p"; then
+      asf_die "port $p ($what) of instance '$ASF_INSTANCE' is in use by another program (factory instances lists the factories here)"
+    fi
+  done
 }
 
 # ---- output ----
@@ -110,6 +304,20 @@ asf_write_private() {
   mv -f "$tmp" "$dest"
 }
 
+# AU-9 (issue #3): an API token file holds one line of 32 to 256 characters of
+# [A-Za-z0-9._~+/=-]. Bash builtins only: BSD grep caps a repetition bound at 255 (RE_DUP_MAX), so
+# `{32,256}` errored on macOS and every setup run replaced a valid token.
+asf_token_ok() {
+  local t='' n
+  [ -s "$1" ] || return 1
+  n="$(wc -l <"$1" | tr -d ' ')"
+  [ "$n" -le 1 ] || return 1
+  IFS= read -r t <"$1" || [ -n "$t" ] || return 1
+  [ "${#t}" -ge 32 ] && [ "${#t}" -le 256 ] || return 1
+  case $t in *[!A-Za-z0-9._~+/=-]*) return 1 ;; esac
+  return 0
+}
+
 asf_state_get() {
   local f="$ASF_STATE_DIR/$1"
   [ -f "$f" ] || return 0
@@ -120,16 +328,27 @@ asf_state_set() {
   printf '%s\n' "$2" | asf_write_private "$ASF_STATE_DIR/$1"
 }
 
+# AU-11: a named instance's ports come from its port block (setup state `port-base`); `default`
+# has none, so its ports are as before.
 asf_api_port() {
-  local p
+  local p b
   p="$(asf_state_get api-port)"
+  b="$(asf_state_get port-base)"
+  if [ -z "$p" ] && [ -n "$b" ]; then p=$b; fi
   printf '%s\n' "${p:-$ASF_DEFAULT_API_PORT}"
 }
 
 asf_mcp_port() {
-  local p
+  local p b
   p="$(asf_state_get mcp-port)"
+  b="$(asf_state_get port-base)"
+  if [ -z "$p" ] && [ -n "$b" ]; then p=$((b + 1)); fi
   printf '%s\n' "${p:-$ASF_DEFAULT_MCP_PORT}"
+}
+
+# AU-11: the `--instance <name>` arguments that bring a child back to this instance (none for `default`).
+asf_instance_args() {
+  if [ "$ASF_INSTANCE" != default ]; then printf '%s\n' --instance "$ASF_INSTANCE"; fi
 }
 
 asf_node() { printf '%s\n' "${ASF_NODE:-$(command -v node || true)}"; }
@@ -162,6 +381,20 @@ asf_pg_bin() {
     return 0
   fi
   return 1
+}
+
+# Autonomy review fixes (C-L3): the conflict fix runs `git merge-tree --write-tree` (git >= 2.38).
+asf_git_version() { # → "2.43.0", or nothing
+  git --version 2>/dev/null | awk '{ print $3 }'
+}
+
+asf_git_merge_tree_ok() { # [version] → 0 when it is 2.38 or later
+  local v=${1:-$(asf_git_version)} major minor
+  major=${v%%.*}
+  minor=${v#*.}
+  minor=${minor%%.*}
+  case "$major$minor" in '' | *[!0-9]*) return 1 ;; esac
+  [ "$major" -gt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -ge 38 ]; }
 }
 
 asf_pg_version_ok() {
@@ -434,6 +667,8 @@ asf_exec_slack() {
   [ -x "$node" ] || asf_die "node not found"
   while IFS= read -r l; do env_lines+=("$l"); done < <(asf_clean_env)
   umask 077
+  # AU-11: a named instance's door reads that instance's slack.yaml and token (ASF_INSTANCE).
+  if [ "$ASF_INSTANCE" != default ]; then env_lines+=("ASF_INSTANCE=$ASF_INSTANCE"); fi
   exec env -i "${env_lines[@]}" "ASF_API_URL=http://127.0.0.1:$(asf_api_port)" "$node" "$(asf_slack_cmd)"
 }
 
@@ -445,7 +680,9 @@ asf_bg_start() { # name, fragment, log, poc.sh verb
   fi
   asf_private_dir "$ASF_LOG_DIR"
   (umask 077 && : >>"$log")
-  nohup bash "$ASF_CORE_DIR/scripts/poc.sh" "$verb" >>"$log" 2>&1 </dev/null &
+  local inst=()
+  while IFS= read -r l; do inst+=("$l"); done < <(asf_instance_args)
+  nohup bash "$ASF_CORE_DIR/scripts/poc.sh" "${inst[@]+"${inst[@]}"}" "$verb" >>"$log" 2>&1 </dev/null &
   pid=$!
   printf '%s\n' "$pid" | asf_write_private "$(asf_pid_file "$name")"
   sleep 2
@@ -480,7 +717,10 @@ asf_launchd_plist() { # label, verb, log
   <key>ProgramArguments</key>
   <array>
     <string>/bin/bash</string>
-    <string>$(asf_xml_escape "$ASF_CORE_DIR/scripts/poc.sh")</string>
+    <string>$(asf_xml_escape "$ASF_CORE_DIR/scripts/poc.sh")</string>$(
+    # AU-11: a named instance's agents start that instance (nothing added for `default`).
+    if [ "$ASF_INSTANCE" != default ]; then printf '\n    <string>--instance</string>\n    <string>%s</string>' "$ASF_INSTANCE"; fi
+  )
     <string>$verb</string>
   </array>
   <key>EnvironmentVariables</key>
@@ -510,7 +750,7 @@ $after
 Type=simple
 Environment="PATH=$PATH"
 Environment="ASF_NODE=$(asf_node)"
-ExecStart=/bin/bash "$ASF_CORE_DIR/scripts/poc.sh" $verb
+ExecStart=/bin/bash "$ASF_CORE_DIR/scripts/poc.sh"$(if [ "$ASF_INSTANCE" != default ]; then printf ' --instance %s' "$ASF_INSTANCE"; fi) $verb
 Restart=on-failure
 RestartSec=30
 UMask=0077
@@ -653,8 +893,11 @@ asf_prepare() {
 }
 
 asf_cmd_up() {
-  [ -f "$ASF_SERVICE_YAML" ] || asf_die "$ASF_SERVICE_YAML is missing: finish scripts/poc-setup.sh (it lists what is missing)"
+  [ -f "$ASF_SERVICE_YAML" ] || asf_die "$ASF_SERVICE_YAML is missing: finish scripts/poc-setup.sh$(if [ "$ASF_INSTANCE" != default ]; then printf ' --instance %s' "$ASF_INSTANCE"; fi) (it lists what is missing)"
   [ -f "$(asf_service_cmd)" ] || asf_die "the service is not built: run pnpm build in core/"
+  # AU-11 (#18): another instance's port is refused by name, before anything starts.
+  asf_check_ports
+  if ! asf_unit_installed && ! asf_proc_alive service "$(asf_service_cmd)"; then asf_check_ports_free; fi
   asf_prepare
   if asf_unit_installed; then
     asf_unit_start
@@ -711,12 +954,24 @@ asf_cmd_restart() {
 
 asf_cmd_status() {
   local st
+  # AU-11: named only when another instance exists (a single install prints what it did before).
+  if [ "$ASF_INSTANCE" != default ] || [ -d "$HOME/.config/asf/instances" ]; then
+    asf_say "instance  $ASF_INSTANCE (api $(asf_api_port), mcp $(asf_mcp_port), postgres socket $ASF_PG_PORT)"
+  fi
   if asf_pg_running; then asf_say "postgres  running ($ASF_PG_SOCKET_DIR)"; else asf_say "postgres  stopped"; fi
   st="$(asf_vm_status)"
   asf_say "vm        ${st:-absent}"
   if asf_proc_alive service "$(asf_service_cmd)"; then asf_say "service   running"; else asf_say "service   not started by poc.sh"; fi
   if asf_proc_alive slack "$(asf_slack_cmd)"; then asf_say "slack     running"; else asf_say "slack     not started by poc.sh"; fi
   if asf_unit_installed; then asf_say "unit      installed ($(asf_unit_kind))"; fi
+  # Autonomy review fixes (C-L3): the conflict fix needs git >= 2.38 on this host.
+  local gv
+  gv="$(asf_git_version)"
+  if asf_git_merge_tree_ok "$gv"; then
+    asf_say "git       $gv"
+  else
+    asf_say "git       ${gv:-missing}: the conflict fix needs git >= 2.38 (merge-tree --write-tree); conflicting pull requests go to a person until it is upgraded"
+  fi
   case "$(asf_otlp_state)" in
     on) asf_say "export    on (read when the service starts; factory status shows the backlog)" ;;
     off) asf_say "export    off (no telemetry step: scripts/poc-setup.sh --redo telemetry)" ;;
@@ -724,15 +979,113 @@ asf_cmd_status() {
   esac
 }
 
+# ---- AU-7: the VM's toolchains ----
+
+asf_cmd_toolchain_sync() { # key=value words, each checked here and again in the VM
+  local kv stage log line seen=' ' key
+  asf_have_lima || asf_die "Lima (limactl) not found: the VM is not set up"
+  [ "$(asf_vm_status)" = Running ] || asf_die "the VM '$ASF_VM_NAME' is not running: factory up"
+  if [ ! -f "$ASF_CORE_DIR/vm/toolchain.sh" ] || [ ! -f "$ASF_CORE_DIR/vm/toolchains.lock" ]; then
+    asf_die "vm/toolchain.sh or vm/toolchains.lock is missing from $ASF_CORE_DIR"
+  fi
+  mkdir -p "$ASF_RUN_DIR"
+  stage="$(mktemp -d "$ASF_RUN_DIR/toolchain.XXXXXX")"
+  cp "$ASF_CORE_DIR/vm/toolchain.sh" "$ASF_CORE_DIR/vm/toolchains.lock" "$stage/"
+  : >"$stage/toolchains.env"
+  for kv in "$@"; do
+    key=${kv%%=*}
+    case $key in
+      node | rust | rust_components | packages) ;;
+      *)
+        rm -rf "$stage"
+        asf_die "toolchain-sync takes node=, rust=, rust_components= and packages= only"
+        ;;
+    esac
+    case "$kv" in
+      *=*) ;;
+      *)
+        rm -rf "$stage"
+        asf_die "toolchain-sync: $key needs a value (key=value)"
+        ;;
+    esac
+    case "${kv#*=}" in
+      *[!A-Za-z0-9.,+-]*)
+        rm -rf "$stage"
+        asf_die "toolchain-sync: bad characters in $key"
+        ;;
+    esac
+    case $seen in
+      *" $key "*)
+        rm -rf "$stage"
+        asf_die "toolchain-sync: $key given twice"
+        ;;
+    esac
+    seen="$seen$key "
+    printf '%s\n' "$kv" >>"$stage/toolchains.env"
+  done
+  log="$ASF_RUN_DIR/toolchain-sync.log"
+  asf_say "syncing the VM's toolchains; log: $log"
+  # No host folder is mounted: the files travel as a tar on stdin, as provisioning's do.
+  # shellcheck disable=SC2016 # the script runs in the VM
+  if ! tar -C "$stage" -cf - . | limactl shell --workdir / "$ASF_VM_NAME" sudo bash -c \
+    'set -e; d=/var/lib/asf-toolchain-src; rm -rf "$d"; install -d -m 0700 "$d"; tar -x -f - -C "$d" --no-same-owner; exec bash "$d/toolchain.sh" apply --src "$d"' \
+    >"$log" 2>&1; then
+    rm -rf "$stage"
+    tail -n 20 "$log" >&2
+    asf_die "toolchain sync failed (log: $log)"
+  fi
+  rm -rf "$stage"
+  line="$(grep '^ASF-TOOLCHAIN-OK ' "$log" | tail -n 1)"
+  [ -n "$line" ] || asf_die "toolchain sync did not finish (log: $log)"
+  asf_ok "${line#ASF-TOOLCHAIN-OK }"
+}
+
+# AU-11: every instance, its ports and its processes (each instance's own `status` in brief).
+asf_cmd_instances() {
+  local n
+  while IFS= read -r n; do
+    (
+      ASF_INSTANCE=$n
+      asf_instance_paths
+      if asf_proc_alive service "$(asf_service_cmd)" || { asf_unit_installed && [ -n "$(asf_unit_active)" ]; }; then
+        st=running
+      else
+        st=stopped
+      fi
+      printf '%-16s api %-5s mcp %-5s postgres %-5s vm %-12s service %s\n' "$n" "$(asf_api_port)" "$(asf_mcp_port)" \
+        "$ASF_PG_PORT" "$ASF_VM_NAME" "$st"
+    )
+  done < <(asf_instance_names)
+}
+
+asf_unit_active() { # prints something when the user service runs
+  if [ "$(asf_unit_kind)" = launchd ]; then
+    launchctl print "gui/$(id -u)/$ASF_LAUNCHD_SERVICE" 2>/dev/null | grep -q 'state = running' && echo running
+  else
+    systemctl --user is-active --quiet "$ASF_UNIT_SERVICE.service" 2>/dev/null && echo running
+  fi
+  return 0
+}
+
 asf_poc_main() {
   set -euo pipefail
+  # AU-11 (#18): `--instance <name>` first picks the instance (else ASF_INSTANCE, else default).
+  if [ "${1:-}" = --instance ]; then
+    [ "$#" -ge 2 ] || asf_die "--instance needs a name"
+    ASF_INSTANCE=$2
+    shift 2
+    asf_instance_paths
+  fi
+  export ASF_INSTANCE
   local cmd=${1:-}
   [ "$#" -gt 0 ] && shift
   case "$cmd" in
+    instances) asf_cmd_instances ;;
     up) asf_cmd_up ;;
     down) asf_cmd_down "${1:-}" ;;
     restart) asf_cmd_restart "${1:-}" ;;
     status) asf_cmd_status ;;
+    toolchain-sync) asf_cmd_toolchain_sync "$@" ;;
     install-service) asf_install_service ;;
     uninstall-service) asf_uninstall_service ;;
     run-service)
@@ -750,6 +1103,9 @@ asf_poc_main() {
       ;;
   esac
 }
+
+# AU-11: the instance named by ASF_INSTANCE (default: `default`), for whoever sources this file.
+asf_instance_paths
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   asf_poc_main "$@"

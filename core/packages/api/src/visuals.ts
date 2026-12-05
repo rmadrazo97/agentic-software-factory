@@ -1,0 +1,736 @@
+// AU-19 (plan-autonomy §3, "Visual by default, through portable skills"): the visuals a `triage` or
+// `spec` step may return while the `visual` add-on pack is attached. A visual is model-written text,
+// so it is untrusted: Mermaid is kept as plain diagram text (the console and the forge render it,
+// never the page), and an HTML mock is kept only when it is a static, self-contained page with no
+// script, no event handler, no script URL and nothing fetched from anywhere (`visualProblem`). The
+// API serves an HTML mock with `VISUAL_HTML_CSP` for a sandboxed iframe (`sandbox=""`).
+//
+// Nothing here changes a default install: the step output schemas the harness gets and the service
+// validates (`STEP_OUTPUT_SCHEMAS`) are unchanged. Only while the pack is attached does a step get
+// `visualOutputJsonSchema` (its usual schema plus an optional `visuals` list), and the service splits
+// the list off before the usual strict validation (`splitVisuals`).
+import { z } from 'zod';
+import { EXPLAIN_VISUAL_NAME } from './explain.js'; // AU-20
+import type { ItemState, RunReason } from './states.js';
+import { type StepKind, stepOutputJsonSchema } from './steps.js';
+import { isUnsafeForTerminal } from './terminal-text.js';
+
+export const VISUAL_KINDS = ['mermaid', 'html'] as const;
+export type VisualKind = (typeof VISUAL_KINDS)[number];
+
+/** The step kinds that may return visuals while the pack is attached. */
+export const VISUAL_STEP_KINDS = ['triage', 'spec'] as const satisfies readonly StepKind[];
+export type VisualStepKind = (typeof VISUAL_STEP_KINDS)[number];
+export function isVisualStepKind(k: string): k is VisualStepKind {
+  return (VISUAL_STEP_KINDS as readonly string[]).includes(k);
+}
+
+/** Fixed caps *(ours, AU-19)*. Bytes are UTF-8 bytes of the body. */
+export const VISUAL_LIMITS = {
+  /** Visuals one step may return. */
+  perStep: 3,
+  /** Visuals kept per item (by name; a later step replaces a name). */
+  perItem: 6,
+  /** A Mermaid diagram (a 25-node flowchart is about 2 KB). */
+  mermaidBytes: 16 * 1024,
+  /** An HTML mock (the `visual:mock` skill's contract: at most 60 KB). */
+  htmlBytes: 60 * 1024,
+  /** Lines of one Mermaid diagram. */
+  mermaidLines: 200,
+} as const;
+
+/** A visual's name: lower-case words joined by `-`, at most 40 characters (`flow`, `mock`, `status`). */
+export const VISUAL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/**
+ * AU-20 review L3: names an agent's visual may not take (`visualProblem`, rule `reserved-name`):
+ * `explain` is the `visual:explain` record's, which a visual of that name would replace (and the
+ * reverse). The store keeps that name for the record's kind alone.
+ */
+export const RESERVED_VISUAL_NAMES: readonly string[] = [EXPLAIN_VISUAL_NAME];
+
+/** One visual as a step returns it. Shape only: `visualProblem` checks the body. */
+export const VisualSchema = z
+  .object({
+    kind: z.enum(VISUAL_KINDS),
+    name: z.string().regex(VISUAL_NAME_RE),
+    body: z.string().min(1).max(VISUAL_LIMITS.htmlBytes),
+  })
+  .strict();
+export type Visual = z.infer<typeof VisualSchema>;
+export const VisualsSchema = z.array(VisualSchema).max(VISUAL_LIMITS.perStep);
+
+/** The output field that carries visuals. */
+export const VISUALS_FIELD = 'visuals';
+
+/**
+ * The `--json-schema` of a `triage` or `spec` step while the pack is attached: the kind's usual wire
+ * schema with one more optional property, `visuals`. Derived, so it cannot drift from either.
+ */
+export function visualOutputJsonSchema(kind: VisualStepKind): Record<string, unknown> {
+  const base = stepOutputJsonSchema(kind);
+  const list = z.toJSONSchema(VisualsSchema) as Record<string, unknown>;
+  delete list.$schema;
+  const properties = { ...((base.properties as Record<string, unknown> | undefined) ?? {}), [VISUALS_FIELD]: list };
+  return { ...base, properties };
+}
+
+/**
+ * Splits `visuals` off a step's structured output. With `offered` false (the pack is not attached),
+ * the output is returned untouched, so a `visuals` field fails the usual strict validation as it does
+ * today. With `offered` true, `rest` is the output without the field and `visuals` is its raw value
+ * (null when absent), still unchecked.
+ */
+export function splitVisuals(structured: unknown, offered: boolean): { rest: unknown; visuals: unknown } {
+  if (!offered || typeof structured !== 'object' || structured === null || Array.isArray(structured)) {
+    return { rest: structured, visuals: null };
+  }
+  if (!Object.hasOwn(structured, VISUALS_FIELD)) return { rest: structured, visuals: null };
+  const { [VISUALS_FIELD]: visuals, ...rest } = structured as Record<string, unknown>;
+  return { rest, visuals: visuals ?? null };
+}
+
+/** Why a visual was refused: a code, never text. */
+export const VISUAL_RULES = [
+  'too-large',
+  'unsafe-char',
+  'mermaid-type',
+  'mermaid-too-long',
+  'mermaid-directive',
+  'mermaid-html',
+  'mermaid-click',
+  'mermaid-link',
+  'mermaid-fence',
+  'html-script',
+  'html-handler',
+  'html-script-url',
+  'html-external-url',
+  'html-iframe',
+  'html-object',
+  'html-embed',
+  'html-link',
+  'html-meta',
+  'html-base',
+  'html-form',
+  'html-import',
+  'html-css-url',
+  'html-css-expression',
+  // AU fixes S-L4
+  'html-image-set',
+  'html-entity',
+  'html-tag',
+  'html-attribute',
+  // AU-20 review L3
+  'reserved-name',
+] as const;
+export type VisualRule = (typeof VISUAL_RULES)[number];
+
+/** The diagram types a Mermaid visual may start with. */
+export const MERMAID_TYPES = [
+  'flowchart',
+  'graph',
+  'sequenceDiagram',
+  'journey',
+  'stateDiagram',
+  'stateDiagram-v2',
+  'classDiagram',
+  'erDiagram',
+  'timeline',
+] as const;
+
+const utf8Bytes = (s: string): number => Buffer.byteLength(s, 'utf8');
+
+function unsafeChar(body: string): boolean {
+  for (const ch of body) {
+    const cp = ch.codePointAt(0) ?? 0;
+    // Tabs and newlines are kept; a carriage return is refused like every other control.
+    if (isUnsafeForTerminal(cp)) return true;
+  }
+  return false;
+}
+
+/** The body's first line that is neither blank nor a `%%` comment. */
+function firstDiagramLine(body: string): string | null {
+  for (const line of body.split('\n')) {
+    const t = line.trim();
+    if (t === '' || (t.startsWith('%%') && !t.startsWith('%%{'))) continue;
+    return t;
+  }
+  return null;
+}
+
+function mermaidProblem(body: string): VisualRule | null {
+  if (utf8Bytes(body) > VISUAL_LIMITS.mermaidBytes) return 'too-large';
+  if (body.split('\n').length > VISUAL_LIMITS.mermaidLines) return 'mermaid-too-long';
+  // Frontmatter and `%%{init}%%` directives can set the renderer's security level or theme script.
+  if (/%%\s*\{/.test(body) || /^\s*---\s*$/m.test(body)) return 'mermaid-directive';
+  const first = firstDiagramLine(body);
+  const type = first?.split(/\s+/)[0] ?? '';
+  if (!(MERMAID_TYPES as readonly string[]).includes(type)) return 'mermaid-type';
+  // A fence would end the block a forge comment wraps the diagram in.
+  if (body.includes('```') || body.includes('~~~')) return 'mermaid-fence';
+  // HTML labels: a `<` that opens a tag, a comment or a declaration (arrows such as `<--` and
+  // `<|--` stay allowed).
+  if (/<\s*[A-Za-z/!?]/.test(body) || /&#|&[a-z]+;/i.test(body)) return 'mermaid-html';
+  // `click` (and its `callback` / `call` forms) runs a function or opens a link on the viewer's page.
+  if (/^\s*click\s/im.test(body) || /\bcallback\b/i.test(body) || /\bcall\s+[A-Za-z_$][\w$]*\s*\(/.test(body)) {
+    return 'mermaid-click';
+  }
+  // Sequence-diagram menus (`link`, `links`) and any URL: a diagram is text, not a way out.
+  if (
+    /^\s*links?\s/im.test(body) ||
+    /\b[a-z][a-z0-9+.-]*:\/\//i.test(body) ||
+    /javascript\s*:/i.test(body) ||
+    /url\s*\(/i.test(body)
+  ) {
+    return 'mermaid-link';
+  }
+  return null;
+}
+
+// ---- AU fixes S-L4: decoding before the scan, and the allowlists ----
+
+/**
+ * The named character references a mock may hold, decoded before the scan (with `;`; the names that
+ * spell URL punctuation are here so a spelled scheme is caught). Any other `&name;` is refused
+ * (`html-entity`): the scan cannot see through a reference it does not decode.
+ */
+const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  copy: '©',
+  reg: '®',
+  trade: '™',
+  middot: '·',
+  bull: '•',
+  hellip: '…',
+  ndash: '–',
+  mdash: '—',
+  lsquo: '‘',
+  rsquo: '’',
+  ldquo: '“',
+  rdquo: '”',
+  laquo: '«',
+  raquo: '»',
+  larr: '←',
+  rarr: '→',
+  uarr: '↑',
+  darr: '↓',
+  harr: '↔',
+  times: '×',
+  divide: '÷',
+  deg: '°',
+  plusmn: '±',
+  euro: '€',
+  pound: '£',
+  yen: '¥',
+  cent: '¢',
+  sect: '§',
+  para: '¶',
+  check: '✓',
+  cross: '✗',
+  colon: ':',
+  sol: '/',
+  bsol: '\\',
+  lpar: '(',
+  rpar: ')',
+  period: '.',
+  comma: ',',
+  semi: ';',
+  excl: '!',
+  quest: '?',
+  num: '#',
+  percnt: '%',
+  equals: '=',
+  plus: '+',
+  commat: '@',
+  lowbar: '_',
+  dollar: '$',
+  tab: '\t',
+  newline: '\n',
+};
+
+function codePoint(n: number): string {
+  return Number.isFinite(n) ? String.fromCodePoint(n % 0x110000) : '�';
+}
+
+/** Numeric and known named references decoded; an unknown named one is kept as written. */
+function decodeEntities(s: string): string {
+  return s
+    .replace(/&#x([0-9a-f]{1,8});?/gi, (_m, h: string) => codePoint(Number.parseInt(h, 16)))
+    .replace(/&#([0-9]{1,10});?/g, (_m, d: string) => codePoint(Number.parseInt(d, 10)))
+    .replace(/&([a-z][a-z0-9]*);/gi, (m, n: string) => NAMED_ENTITIES[n.toLowerCase()] ?? m);
+}
+
+/** An `&name;` the decoder does not know (refused). */
+function unknownEntity(body: string): boolean {
+  for (const m of body.matchAll(/&([a-z][a-z0-9]*);/gi)) {
+    if (!Object.hasOwn(NAMED_ENTITIES, (m[1] ?? '').toLowerCase())) return true;
+  }
+  return false;
+}
+
+/** CSS escapes decoded (`\75 rl(` is `url(`; `\:` is `:`); an escaped line break is dropped. */
+function decodeCssEscapes(s: string): string {
+  return s
+    .replace(/\\([0-9a-f]{1,6})[ \t\n\f]?/gi, (_m, h: string) => codePoint(Number.parseInt(h, 16)))
+    .replace(/\\\n/g, '')
+    .replace(/\\([^\n])/g, '$1');
+}
+
+/**
+ * The body as a browser could read a scheme or a CSS function in it: references and CSS escapes
+ * decoded (twice: an escape may spell a reference, and the other way round), whitespace and
+ * controls removed, lower-cased.
+ */
+function normalisedForSchemes(body: string): string {
+  return (
+    decodeCssEscapes(decodeEntities(decodeCssEscapes(decodeEntities(body))))
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: controls split a scheme in a browser's eyes only.
+      .replace(/[\s\u0000-\u001f]+/g, '')
+      .toLowerCase()
+  );
+}
+
+/** The elements a mock may use: static HTML and inline SVG shapes. Anything else is `html-tag`. */
+const ALLOWED_TAGS: ReadonlySet<string> = new Set([
+  'html',
+  'head',
+  'body',
+  'title',
+  'style',
+  'main',
+  'header',
+  'footer',
+  'nav',
+  'section',
+  'article',
+  'aside',
+  'div',
+  'span',
+  'p',
+  'br',
+  'hr',
+  'wbr',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'ul',
+  'ol',
+  'li',
+  'dl',
+  'dt',
+  'dd',
+  'table',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'th',
+  'td',
+  'caption',
+  'colgroup',
+  'col',
+  'strong',
+  'em',
+  'b',
+  'i',
+  'u',
+  's',
+  'small',
+  'mark',
+  'code',
+  'pre',
+  'kbd',
+  'samp',
+  'var',
+  'blockquote',
+  'q',
+  'abbr',
+  'cite',
+  'dfn',
+  'time',
+  'sup',
+  'sub',
+  'del',
+  'ins',
+  'figure',
+  'figcaption',
+  'address',
+  'label',
+  'input',
+  'button',
+  'select',
+  'option',
+  'optgroup',
+  'textarea',
+  'fieldset',
+  'legend',
+  'details',
+  'summary',
+  'progress',
+  'meter',
+  'output',
+  'a',
+  'img',
+  // inline SVG: shapes, text and gradients (no `use`, `image`, `foreignObject`, `animate`, `set`)
+  'svg',
+  'g',
+  'path',
+  'rect',
+  'circle',
+  'ellipse',
+  'line',
+  'polyline',
+  'polygon',
+  'text',
+  'tspan',
+  'desc',
+  'defs',
+  'lineargradient',
+  'radialgradient',
+  'stop',
+]);
+
+/** The attributes a mock may use (plus `aria-*` and `data-*`). No URL attribute is among them. */
+const ALLOWED_ATTRS: ReadonlySet<string> = new Set([
+  'class',
+  'id',
+  'style',
+  'title',
+  'lang',
+  'dir',
+  'role',
+  'hidden',
+  'tabindex',
+  'translate',
+  'colspan',
+  'rowspan',
+  'scope',
+  'headers',
+  'span',
+  'type',
+  'name',
+  'value',
+  'placeholder',
+  'checked',
+  'disabled',
+  'selected',
+  'readonly',
+  'for',
+  'alt',
+  'open',
+  'min',
+  'max',
+  'step',
+  'low',
+  'high',
+  'optimum',
+  'rows',
+  'cols',
+  'size',
+  'maxlength',
+  'minlength',
+  'multiple',
+  'required',
+  'label',
+  'datetime',
+  'start',
+  'reversed',
+  'width',
+  'height',
+  'align',
+  'valign',
+  // SVG presentation and geometry
+  'viewbox',
+  'xmlns',
+  'd',
+  'fill',
+  'stroke',
+  'stroke-width',
+  'stroke-linecap',
+  'stroke-linejoin',
+  'stroke-dasharray',
+  'stroke-dashoffset',
+  'stroke-miterlimit',
+  'stroke-opacity',
+  'fill-opacity',
+  'fill-rule',
+  'clip-rule',
+  'opacity',
+  'color',
+  'cx',
+  'cy',
+  'r',
+  'rx',
+  'ry',
+  'x',
+  'y',
+  'x1',
+  'y1',
+  'x2',
+  'y2',
+  'dx',
+  'dy',
+  'points',
+  'transform',
+  'font-size',
+  'font-family',
+  'font-weight',
+  'font-style',
+  'text-anchor',
+  'dominant-baseline',
+  'letter-spacing',
+  'offset',
+  'stop-color',
+  'stop-opacity',
+  'gradientunits',
+  'gradienttransform',
+  'preserveaspectratio',
+  'vector-effect',
+  'shape-rendering',
+]);
+
+/** The one `xmlns` value an inline SVG may carry. */
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/**
+ * Every tag and attribute of the body, against the allowlists. A `<` that opens no tag (`a < b`)
+ * is text; `<!doctype html>` and a comment opener are the only declarations; `<?` and any other
+ * `<!` are refused. Tags inside a comment, `<style>` or `<title>` are checked too (fail closed).
+ */
+function markupProblem(body: string): VisualRule | null {
+  const n = body.length;
+  let i = 0;
+  while (i < n) {
+    const lt = body.indexOf('<', i);
+    if (lt < 0) return null;
+    i = lt + 1;
+    const next = body[i] ?? '';
+    if (next === '!') {
+      if (body.startsWith('<!--', lt)) {
+        i = lt + 4;
+        continue;
+      }
+      if (/^<!doctype\s+html\s*>/i.test(body.slice(lt, lt + 40))) {
+        i = body.indexOf('>', lt) + 1;
+        continue;
+      }
+      return 'html-tag';
+    }
+    if (next === '?') return 'html-tag';
+    const closing = next === '/';
+    if (closing) i += 1;
+    const m = /^[A-Za-z][A-Za-z0-9:-]*/.exec(body.slice(i, i + 64));
+    if (!m) continue; // text: `a < b`, `</ x`
+    const tag = m[0].toLowerCase();
+    if (!ALLOWED_TAGS.has(tag)) return 'html-tag';
+    i += m[0].length;
+    // Attributes, as a browser reads them, up to the tag's `>`.
+    for (;;) {
+      while (i < n && /[\s/]/.test(body[i] as string)) i += 1;
+      if (i >= n || body[i] === '>') break;
+      const start = i;
+      i += 1; // a name may start with `=` (a browser keeps it in the name)
+      while (i < n && !/[\s/>=]/.test(body[i] as string)) i += 1;
+      const attr = body.slice(start, i).toLowerCase();
+      while (i < n && /\s/.test(body[i] as string)) i += 1;
+      let value = '';
+      if (body[i] === '=') {
+        i += 1;
+        while (i < n && /\s/.test(body[i] as string)) i += 1;
+        const q = body[i];
+        if (q === '"' || q === "'") {
+          const end = body.indexOf(q, i + 1);
+          value = body.slice(i + 1, end < 0 ? n : end);
+          i = end < 0 ? n : end + 1;
+        } else {
+          const s = i;
+          while (i < n && !/[\s>]/.test(body[i] as string)) i += 1;
+          value = body.slice(s, i);
+        }
+      }
+      if (closing) continue;
+      if (attr === 'xmlns') {
+        if (tag !== 'svg' || decodeEntities(value).trim() !== SVG_NS) return 'html-attribute';
+        continue;
+      }
+      if (attr.startsWith('aria-') || attr.startsWith('data-')) {
+        if (!/^(?:aria|data)-[a-z0-9-]+$/.test(attr)) return 'html-attribute';
+        continue;
+      }
+      if (!ALLOWED_ATTRS.has(attr)) return 'html-attribute';
+    }
+    i += 1;
+  }
+  return null;
+}
+// ---- end AU fixes S-L4 ----
+
+/** Attributes that load or navigate to a URL (AU fixes S-L4: any of them is refused, whatever its value). */
+const URL_ATTR =
+  /(?:^|[\s"'/<`])(?:src|href|srcset|imagesrcset|lowsrc|dynsrc|action|formaction|poster|background|data|xlink:href|ping|cite|longdesc|manifest|codebase|usemap)\s*=/i;
+
+function htmlProblem(body: string): VisualRule | null {
+  if (utf8Bytes(body) > VISUAL_LIMITS.htmlBytes) return 'too-large';
+  // Scanned over the whole body, not tag by tag: a `>` inside a quoted value cannot hide anything
+  // (a match in plain text refuses the mock too: fail closed).
+  if (/<\s*script/i.test(body)) return 'html-script';
+  if (/<\s*i?frame/i.test(body) || /<\s*portal/i.test(body)) return 'html-iframe';
+  if (/<\s*object/i.test(body) || /<\s*applet/i.test(body)) return 'html-object';
+  if (/<\s*embed/i.test(body)) return 'html-embed';
+  if (/<\s*link/i.test(body)) return 'html-link';
+  if (/<\s*meta/i.test(body)) return 'html-meta';
+  if (/<\s*base/i.test(body)) return 'html-base';
+  if (/<\s*form/i.test(body)) return 'html-form';
+  if (/[\s"'/`]on[a-z]+\s*=/i.test(body)) return 'html-handler';
+  const flat = normalisedForSchemes(body);
+  if (flat.includes('javascript:') || flat.includes('vbscript:')) return 'html-script-url';
+  if (flat.includes('@import')) return 'html-import';
+  if (flat.includes('expression(') || flat.includes('-moz-binding') || flat.includes('behavior:')) {
+    return 'html-css-expression';
+  }
+  // AU fixes S-L4: `image-set(` (and `-webkit-image-set(`) picks a URL as `url(` does, quoted or not.
+  if (flat.includes('image-set(')) return 'html-image-set';
+  // `url(` only to an inline `data:` image; anything else would fetch.
+  for (const m of flat.matchAll(/url\(([^)]*)/g)) {
+    if (!/^["']?data:image\//.test(m[1] ?? '')) return 'html-css-url';
+  }
+  // AU fixes S-L4: no URL attribute at all (`src`, `href`, `srcset`, `xlink:href`, `action`,
+  // `formaction`, `poster`, `background`, …), whatever its value: a mock loads and links nothing.
+  if (URL_ATTR.test(body)) return 'html-external-url';
+  // AU fixes S-L4: a reference the scan cannot decode, then the tag and attribute allowlists.
+  if (unknownEntity(body)) return 'html-entity';
+  return markupProblem(body);
+}
+
+/**
+ * The first rule a visual breaks, or null when it may be kept. Pure. Mermaid must be one diagram of
+ * `MERMAID_TYPES`, plain text (no HTML, directive, `click`, link or fence). HTML must hold no
+ * `<script`, `on*=` handler, `javascript:` URL, URL attribute (`src`, `href`, `srcset`,
+ * `xlink:href`, `action`, `formaction`, `poster`, `background`, …, whatever the value),
+ * `<iframe`, `<object`, `<embed`, `<link`, `<meta`, `<base`, `<form`, `@import`, `image-set(`, or
+ * `url(` to anything but `data:image/`, read after references and CSS escapes are decoded; and
+ * (AU fixes S-L4) only the tags and attributes of the allowlists (`ALLOWED_TAGS`, `ALLOWED_ATTRS`,
+ * `aria-*`, `data-*`) and known named references. Both kinds refuse a control, bidi or invisible
+ * character and an oversized body.
+ *
+ * The check is one layer: every surface that renders a stored mock must also send
+ * `VISUAL_HTML_CSP` (as `VISUAL_RAW_HEADERS`) and show it only in `<iframe sandbox="">`.
+ */
+export function visualProblem(v: Visual): VisualRule | null {
+  if (RESERVED_VISUAL_NAMES.includes(v.name)) return 'reserved-name'; // AU-20 review L3
+  if (unsafeChar(v.body)) return 'unsafe-char';
+  return v.kind === 'mermaid' ? mermaidProblem(v.body) : htmlProblem(v.body);
+}
+
+/**
+ * The headers the API sends with a visual's raw body (`GET /v1/items/<key>/visuals/<name>`): no
+ * script, no fetch, no form, no base and a sandbox even when it is opened on its own. The console
+ * still shows it only in `<iframe sandbox="">`.
+ */
+export const VISUAL_HTML_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; sandbox";
+export const VISUAL_RAW_HEADERS: Readonly<Record<string, string>> = Object.freeze({
+  'content-security-policy': VISUAL_HTML_CSP,
+  'x-content-type-options': 'nosniff',
+  'cache-control': 'no-store',
+  'referrer-policy': 'no-referrer',
+  'cross-origin-resource-policy': 'same-origin',
+});
+
+// ---- AU-20: the stored kinds add `explain` (the `visual:explain` record, JSON built by the service
+// around the agent's checked doc), stored by a `triage`, `spec` or `verify` step. An agent's
+// `visuals` list still takes `VISUAL_KINDS` only. ----
+export const STORED_VISUAL_KINDS = [...VISUAL_KINDS, 'explain'] as const;
+export type StoredVisualKind = (typeof STORED_VISUAL_KINDS)[number];
+export const STORED_VISUAL_STEP_KINDS = [...VISUAL_STEP_KINDS, 'verify'] as const;
+export type StoredVisualStepKind = (typeof STORED_VISUAL_STEP_KINDS)[number];
+/** What `VisualStore.put` takes: an agent's checked visual, or the service's explain record. */
+export type StorableVisual = Visual | { kind: 'explain'; name: string; body: string };
+// ---- end AU-20 ----
+
+/** One stored visual, as the API serves it (`GET /v1/items/<key>/visuals`). */
+export const StoredVisualSchema = z
+  .object({
+    name: z.string().regex(VISUAL_NAME_RE),
+    kind: z.enum(STORED_VISUAL_KINDS), // AU-20
+    stepKind: z.enum(STORED_VISUAL_STEP_KINDS), // AU-20
+    bytes: z.number().int().positive(),
+    createdAt: z.string(),
+    body: z.string(),
+  })
+  .strict();
+export type StoredVisual = z.infer<typeof StoredVisualSchema>;
+
+export const ItemVisualsViewSchema = z
+  .object({ key: z.string(), visuals: z.array(StoredVisualSchema).max(VISUAL_LIMITS.perItem) })
+  .strict();
+export type ItemVisualsView = z.infer<typeof ItemVisualsViewSchema>;
+
+/**
+ * AU-19: the store port of the visuals table (`item_visuals`, migration `…09000000010_visual`). The
+ * body is masked text in `run_text` (kind `report`), so it expires with the other run text and goes
+ * with it (`TEXT_TTL_DAYS`). `put` replaces a visual of the same name on the item.
+ */
+export interface VisualStore {
+  put(i: {
+    workItemId: string;
+    stepId: string | null;
+    stepKind: StoredVisualStepKind; // AU-20
+    visual: StorableVisual; // AU-20
+    expiresAt: Date;
+  }): Promise<void>;
+  /** The item's visuals whose text has not expired, by name. */
+  list(workItemId: string): Promise<StoredVisual[]>;
+}
+
+// ---- the status diagram for a tracker comment (AU-2's status comments embed it) ----
+
+/** The happy path, in plain words (AU-15: status reads for every role). */
+const PATH: readonly { state: ItemState; label: string }[] = [
+  { state: 'created', label: 'Asked' },
+  { state: 'triaged', label: 'Brief ready' },
+  { state: 'queued', label: 'Accepted' },
+  { state: 'running', label: 'Building' },
+  { state: 'in_review', label: 'In review' },
+  { state: 'merged', label: 'Shipped' },
+];
+
+/**
+ * A fenced Mermaid block of the item's statuses for an issue comment: the path from asked to
+ * shipped, the current status highlighted; a failed or cancelled item ends in a highlighted stop
+ * node naming the reason code. Pure, and fixed text only (no brief or model text), so it is safe on
+ * a public repo (plan-autonomy §4 line 6). The forge renders it, on the phone too.
+ */
+export function mermaidBlockFor(item: { readonly state: ItemState; readonly reason?: RunReason | null }): string {
+  const lines = ['flowchart LR'];
+  PATH.forEach((p, i) => {
+    const now = p.state === item.state ? ':::now' : '';
+    lines.push(`  s${i}["${p.label}"]${now}`);
+  });
+  for (let i = 1; i < PATH.length; i++) lines.push(`  s${i - 1} --> s${i}`);
+  if (item.state === 'failed' || item.state === 'cancelled') {
+    const word = item.state === 'failed' ? 'Failed' : 'Cancelled';
+    const reason = item.reason && /^[a-z0-9-]{1,40}$/.test(item.reason) ? `: ${item.reason}` : '';
+    lines.push(`  stop["${word}${reason}"]:::now`, '  s3 -.-> stop');
+  }
+  lines.push('  classDef now fill:#fde68a,stroke:#b45309,stroke-width:2px,color:#111');
+  return `\`\`\`mermaid\n${lines.join('\n')}\n\`\`\``;
+}
+
+/**
+ * A stored Mermaid visual as a fenced block, or null (an HTML mock, or a body that breaks a rule).
+ * Model-written: AU-2 embeds it only where the brief's body may go (`tracker.updates: detailed`,
+ * never on a private item).
+ */
+export function visualMermaidBlock(v: Pick<Visual, 'kind' | 'name' | 'body'>): string | null {
+  if (v.kind !== 'mermaid' || visualProblem({ kind: v.kind, name: v.name, body: v.body }) !== null) return null;
+  return `\`\`\`mermaid\n${v.body.replace(/\n+$/, '')}\n\`\`\``;
+}

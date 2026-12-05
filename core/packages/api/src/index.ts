@@ -1,6 +1,12 @@
 export * from './accept.js';
 export * from './actions.js';
+// AU-8 (issues 14, 29): skills in tiers.
+export * from './app-skills.js';
 export * from './ask.js';
+// AU-1: standing accept rules and accept from the tracker.
+export * from './auto-accept.js';
+// AU-16
+export * from './autopilot.js';
 export * from './canonical.js';
 export * from './chat.js';
 export * from './client.js';
@@ -11,6 +17,8 @@ export * from './door.js';
 export * from './dump.js';
 export * from './errors.js';
 export * from './events.js';
+// AU-20: the `visual:explain` data.
+export * from './explain.js';
 export * from './export.js';
 export * from './harness.js';
 export * from './heartbeat.js';
@@ -19,6 +27,8 @@ export * from './ids.js';
 export * from './key-form.js';
 export * from './launch.js';
 export * from './launch-store.js';
+// AU-17: lessons, the lessons proposal and rule suggestions.
+export * from './learn.js';
 export * from './local.js';
 export * from './map-rules.js';
 export * from './mask.js';
@@ -30,6 +40,8 @@ export * from './private-file.js';
 export * from './raise.js';
 export * from './records.js';
 export * from './redactor.js';
+// autonomy AU-4, AU-6
+export * from './review-agent.js';
 export * from './script-monitor.js';
 export * from './secret-fixtures.js';
 export * from './sre.js';
@@ -38,6 +50,9 @@ export * from './steps.js';
 export * from './store.js';
 export * from './terminal-text.js';
 export * from './tokens.js';
+// AU-7: the VM's toolchains.
+export * from './toolchains.js';
 export * from './tracker.js';
 export * from './triggers.js';
+export * from './visuals.js';
 export * from './week.js';

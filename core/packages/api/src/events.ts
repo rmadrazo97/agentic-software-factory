@@ -33,6 +33,10 @@ import {
   RAISE_CAPS,
   RAISE_REFUSALS,
 } from './raise.js';
+// autonomy AU-4
+import { REVIEW_AGENT_VERDICTS } from './review-agent.js';
+// AU-16
+import { APPROVAL_SOURCES, BRIEF_KINDS, RISK_LEVELS, SENSITIVE_CLASSES } from './risk.js';
 import { SreWakeupSchema } from './sre.js';
 import {
   AUTO_MERGE_BLOCKERS,
@@ -144,6 +148,9 @@ export const START_CHECKS = [
    * `session` starts (`factory_state.restore_checked_at` is null).
    */
   'install-incomplete',
+  // AU-12 (written only while `apps.<n>.maxParallelRuns` is set): the app has that many runs
+  // running or waiting; this run stays queued (never failed), and other apps' runs go on.
+  'app-busy',
   // ---- v1.x MAP (written only while a MAP field is set) ----
   /** A reader app's protected head could not be read, or more than 8 reader mounts. */
   'reader-unavailable',
@@ -167,6 +174,8 @@ export const PUBLISH_CHECKS = [
   'secret-finding',
   // v0.8 agentic defence (inv-86, inv-88): a changed lockfile failed the post-install check.
   'lockfile-check',
+  /** AU-12: a conflict fix left git conflict markers in a file the merge conflicted on. */
+  'conflict-unresolved',
   /** v1.x MAP: a changed path outside every one of the run's app roots (onboarding §6 "Write"). */
   'outside-app',
 ] as const;
@@ -317,9 +326,49 @@ export const LOG_EVENTS = {
       /** Null only for an event item's service-built brief (3.6: nobody accepts it). */
       acceptorId: PersonRefSchema.nullable(),
       /** v1.x ACC: `page` when the accept completed on the accept page; absent for every other door. */
-      via: z.enum(['page']).optional(),
+      /**
+       * AU-1: `rule` when a standing rule accepted on the owner's behalf (with `rule`), `tracker`
+       * when the owner accepted on the item's issue. The acceptor is then the configured owner.
+       */
+      via: z.enum(['page', 'rule', 'tracker']).optional(),
+      /** AU-1: the rule's index in the effective `policy.autoAccept` and the control-repo commit. */
+      rule: z.object({ index: z.number().int().nonnegative(), commit: ShaSchema }).strict().optional(),
+    })
+    .strict()
+    // AU-1: a rule is named exactly on an accept by rule.
+    .refine((d) => (d.via === 'rule') === (d.rule !== undefined), { message: 'rule is set exactly when via is rule' }),
+  // ---- AU-16: a draft's classification, and a one-tap merge approval. Codes only. ----
+  /**
+   * Triage's classification of a draft (written beside `brief.drafted` while classification is
+   * offered): the model's `kind` and `modelRisk`, the service's `floor` and the sensitive classes it
+   * hit, and the effective `risk` (never below either). Not exported.
+   */
+  'brief.classified': z
+    .object({
+      briefId: id,
+      version: z.number().int().positive(),
+      kind: z.enum(BRIEF_KINDS),
+      modelRisk: z.enum(RISK_LEVELS),
+      floor: z.enum(RISK_LEVELS),
+      risk: z.enum(RISK_LEVELS),
+      classes: z.array(z.enum(SENSITIVE_CLASSES)).max(SENSITIVE_CLASSES.length),
     })
     .strict(),
+  /**
+   * An `/approve` that lifted the merge's risk limit (`autoMergeMaxRisk`) for `headSha`: who (a forge
+   * ID, checked against the owner's or a Ship member's) and where (`pr` or `issue`), with the
+   * comment's forge ID. Logged once per run, head and comment (§4.7). Not exported.
+   */
+  'merge.approval': z
+    .object({
+      headSha: ShaSchema,
+      risk: z.enum(RISK_LEVELS).nullable(),
+      approverId: z.number().int().positive(),
+      source: z.enum(APPROVAL_SOURCES),
+      commentId: z.number().int().positive(),
+    })
+    .strict(),
+  // ---- end AU-16 ----
   'brief.refused': z
     .object({
       check: z.enum(BRIEF_REFUSAL_CHECKS),
@@ -448,9 +497,14 @@ export const LOG_EVENTS = {
   /** `reviewId` (cause `review`): the owner's review this fix acts on (lifecycle review H1). */
   'fix.started': z
     .object({
-      cause: z.enum(['checks', 'review']),
+      // AU-12: `conflict`, a fix step that merges the base branch into the run's branch (its own
+      // budget, `conflictSteps`; `fixSteps` is then the run's checks/review count, unchanged).
+      cause: z.enum(['checks', 'review', 'conflict']),
       fixSteps: count,
       reviewId: z.number().int().positive().optional(),
+      /** Autonomy AU-4: `agent` when the review agent's request for changes started it. */
+      by: z.literal('agent').optional(),
+      conflictSteps: count.optional(), // AU-12
     })
     .strict(),
   /**
@@ -458,7 +512,29 @@ export const LOG_EVENTS = {
    * to waiting on CI, so the poller starts the fix again from forge facts; the lost fix is not
    * counted (`fixSteps` is the count after), and the review it acted on (`reviewId`) is open again.
    */
-  'fix.lost': z.object({ fixSteps: count, reviewId: z.number().int().positive().optional() }).strict(),
+  'fix.lost': z
+    .object({
+      fixSteps: count,
+      reviewId: z.number().int().positive().optional(),
+      // AU-12: the lost step was a conflict fix (it is uncounted from the conflict budget, not `fixSteps`).
+      cause: z.literal('conflict').optional(),
+    })
+    .strict(),
+  /**
+   * AU-12: the run's pull request conflicts with its base and the service hands it to a person: the
+   * conflict budget is spent (`budget`), the step left conflict markers or changed nothing
+   * (`unresolved`), the step failed or its publish was refused (`step-failed`), or the merge could
+   * not be prepared (`unreadable`). The run keeps waiting; a push to the branch (the person's
+   * resolution) moves the head, and the run goes on from there. One row per head.
+   */
+  'conflict.needs_you': z
+    .object({
+      headSha: ShaSchema,
+      baseSha: ShaSchema.nullable(),
+      why: z.enum(['budget', 'unresolved', 'step-failed', 'unreadable']),
+      conflictSteps: count,
+    })
+    .strict(),
   /** v0.8 (3.1, inv-83): scope `app` (`kill --app`) names the app; `run` and `factory` never do. */
   kill_switch: z
     .object({ scope: z.enum(KILL_SCOPES), killLive: z.boolean(), app: AppNameSchema.optional() })
@@ -627,7 +703,8 @@ export const LOG_EVENTS = {
    */
   'merge.auto': z
     .object({
-      mode: z.literal('low-risk' satisfies AutoMergeMode),
+      // autonomy AU-5: `agent-reviewed` too.
+      mode: z.enum(['low-risk', 'agent-reviewed'] as const satisfies readonly AutoMergeMode[]),
       merged: z.boolean(),
       headSha: ShaSchema,
       refusals: z.array(z.enum(AUTO_MERGE_REFUSALS)).max(AUTO_MERGE_REFUSALS.length),
@@ -795,6 +872,35 @@ export const LOG_EVENTS = {
     .strict(),
   /** MAP: the item went on the needs-you list for a cross-app reason. */
   'crossapp.flagged': z.object({ flag: z.enum(CROSS_APP_FLAGS) }).strict(),
+
+  // ---- autonomy AU-3, AU-4 (docs/poc/plan-autonomy.md) ----
+
+  /**
+   * AU-4: the review agent reviewed one head (or could not). `verdict` null: no usable verdict (a
+   * bad output, a refused or timed-out step, no budget left), which approves nothing. Counts per
+   * severity only, never the text (that is on the pull request). `posted`: the COMMENT review (or,
+   * on a forge without reviews, the comment) went up. `fix`: the verdict starts a fix step.
+   */
+  'review.agent': z
+    .object({
+      headSha: ShaSchema,
+      verdict: z.enum(REVIEW_AGENT_VERDICTS).nullable(),
+      high: count,
+      medium: count,
+      low: count,
+      posted: z.boolean(),
+      fix: z.boolean(),
+    })
+    .strict(),
+  /**
+   * AU-3: a change request after the review fix budget was used, handed over to a follow-up item
+   * (`key`) that starts from the pull request's head; the run is then cancelled with reason
+   * `review`. `prNumber` and `headSha` name where the follow-up starts.
+   */
+  'followup.created': z
+    .object({ key: WorkItemKeySchema, prNumber: z.number().int().positive(), headSha: ShaSchema })
+    .strict(),
+  // ---- end AU-3, AU-4 ----
 } as const satisfies Record<string, z.ZodType>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;

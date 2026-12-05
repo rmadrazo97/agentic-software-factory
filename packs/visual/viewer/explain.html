@@ -1,0 +1,619 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Feature explainer</title>
+<style>
+:root{--bg:#f6f6f4;--panel:#fff;--ink:#1c1c1f;--muted:#5f6068;--line:#d4d4d8;--accent:#2557d6;--accent-soft:#e3eafc;--hl:#fff1c2;--hl-edge:#d99a00;--code-bg:#fafafa;--edge:#6b7280;
+--block-f:#eef1fd;--block-s:#5b6bd6;--step-f:#fff;--step-s:#8c95a6;--io-f:#e9f8f1;--io-s:#1f9d6b;--store-f:#fff5e6;--store-s:#d48a12;--ext-f:#f4f5f7;--ext-s:#6b7280;--join-f:#fdecec;--join-s:#d14343;--open-f:#f9faff}
+@media (prefers-color-scheme:dark){:root{--bg:#141518;--panel:#1d1e22;--ink:#ececef;--muted:#a3a5ad;--line:#3a3b42;--accent:#7aa2ff;--accent-soft:#25304d;--hl:#3d3418;--hl-edge:#e0b030;--code-bg:#17181b;--edge:#9aa0ab;
+--block-f:#232842;--block-s:#8b98f0;--step-f:#24252b;--step-s:#8b92a1;--io-f:#16302a;--io-s:#3fc493;--store-f:#33281a;--store-s:#e7a640;--ext-f:#23252a;--ext-s:#9aa0ab;--join-f:#3a2124;--join-s:#f07575;--open-f:#1a1c26}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg);display:flex;flex-direction:column}
+header.top{padding:12px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+header.top h1{font-size:17px;margin:0 0 2px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+header.top p{margin:0;color:var(--muted);font-size:14px;max-width:70rem}
+.badge{font-size:11px;font-weight:600;letter-spacing:.02em;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);white-space:nowrap}
+main{flex:1;display:grid;grid-template-columns:minmax(0,3fr) minmax(320px,2fr);min-height:0}
+.diagram{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
+.toolbar{display:flex;gap:6px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+.toolbar button{font:inherit;font-size:13px;min-width:34px;padding:3px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);cursor:pointer}
+.toolbar .sp{flex:1}
+.toolbar .hint{font-size:12px;color:var(--muted)}
+.canvas{flex:1;overflow:auto;min-height:0;position:relative}
+svg{display:block;margin:0 auto}
+svg g.node{cursor:pointer;outline:none}
+svg .box{stroke-width:1.4}
+svg .k-block>.box{fill:var(--block-f);stroke:var(--block-s)}
+svg .k-step>.box{fill:var(--step-f);stroke:var(--step-s)}
+svg .k-io>.box{fill:var(--io-f);stroke:var(--io-s)}
+svg .k-store>.box{fill:var(--store-f);stroke:var(--store-s)}
+svg .k-external>.box{fill:var(--ext-f);stroke:var(--ext-s);stroke-dasharray:5 3}
+svg .k-join>.box{fill:var(--join-f);stroke:var(--join-s)}
+svg .open>.box{fill:var(--open-f)}
+svg .shadow{fill:var(--panel);stroke:var(--line);stroke-width:1.2}
+svg .hdr{fill:transparent}
+svg .rule{stroke:var(--line);stroke-width:1}
+svg text{fill:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;pointer-events:none}
+svg .lbl{font-size:13px;font-weight:600}
+svg .sub{font-size:11px;fill:var(--muted)}
+svg .tag{font-size:9.5px;font-weight:700;letter-spacing:.06em;fill:var(--muted)}
+svg .glyph{font-size:15px;font-weight:700;fill:var(--muted)}
+svg .codemark{font-size:10px;font-weight:700;fill:var(--accent)}
+svg g.node:hover>.box{stroke-width:2.2}
+svg g.node:focus-visible>.box{stroke:var(--accent);stroke-width:2.6}
+svg g.node.sel>.box{stroke:var(--accent);stroke-width:3}
+svg .edge{fill:none;stroke:var(--edge);stroke-width:1.5}
+svg .edge.back{stroke-dasharray:4 3}
+svg .ah{fill:var(--edge)}
+svg .elbl{font-size:11px;fill:var(--muted)}
+svg .elbg{fill:var(--open-f)}
+.legend{display:flex;gap:12px;flex-wrap:wrap;padding:6px 12px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);background:var(--panel)}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.legend i{display:inline-block;width:14px;height:10px;border-radius:3px;border:1.4px solid}
+.legend i.lg-block{background:var(--block-f);border-color:var(--block-s)}
+.legend i.lg-step{background:var(--step-f);border-color:var(--step-s)}
+.legend i.lg-io{background:var(--io-f);border-color:var(--io-s)}
+.legend i.lg-store{background:var(--store-f);border-color:var(--store-s)}
+.legend i.lg-external{background:var(--ext-f);border-color:var(--ext-s);border-style:dashed}
+.legend i.lg-join{background:var(--join-f);border-color:var(--join-s);border-radius:50%;width:11px;height:11px}
+aside.panel{overflow:auto;min-height:0;background:var(--panel);padding:12px 18px 24px}
+.parts{margin:4px 0 14px;padding-left:18px}
+.parts button{font:inherit;border:0;background:none;color:var(--accent);padding:0;cursor:pointer;text-align:left}
+nav.crumbs{display:flex;flex-wrap:wrap;gap:2px 4px;align-items:center;font-size:13px;color:var(--muted);margin-bottom:6px}
+nav.crumbs button{font:inherit;border:0;background:none;color:var(--accent);padding:1px 2px;cursor:pointer;border-radius:4px}
+nav.crumbs button[aria-current]{color:var(--ink);font-weight:600;cursor:default}
+nav.crumbs .sep{color:var(--muted)}
+.kd-block{border-color:var(--block-s)}.kd-step{border-color:var(--step-s)}.kd-io{border-color:var(--io-s)}.kd-store{border-color:var(--store-s)}.kd-external{border-color:var(--ext-s);border-style:dashed}.kd-join{border-color:var(--join-s)}
+.panel h2{font-size:18px;margin:4px 0 2px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.kind{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:1px 7px;border-radius:4px;border:1.4px solid;color:var(--muted)}
+.panel .explain{white-space:pre-wrap;margin:8px 0 12px;overflow-wrap:anywhere}
+.panel .muted{color:var(--muted);font-size:13px}
+details{border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:8px 0 14px}
+summary{cursor:pointer;font-weight:600;font-size:14px}
+details .detail{white-space:pre-wrap;margin:6px 0 2px;font-size:14px;overflow-wrap:anywhere}
+h3{font-size:14px;margin:16px 0 6px}
+.ref{border:1px solid var(--line);border-radius:8px;margin:0 0 12px;overflow:hidden}
+.ref .path{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:6px 10px;background:var(--accent-soft);color:var(--ink);overflow-wrap:anywhere}
+.code{font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--code-bg);max-height:60vh;overflow:auto;padding:4px 0}
+.code .ln{display:flex;min-width:max-content}
+.code .n{flex:0 0 auto;width:3.6em;padding-right:10px;text-align:right;color:var(--muted);user-select:none;border-right:1px solid var(--line)}
+.code .s{white-space:pre;padding:0 10px}
+.code .hl{background:var(--hl)}
+.code .hl .n{color:var(--ink);font-weight:600;border-right:3px solid var(--hl-edge)}
+#tip{position:fixed;z-index:9;pointer-events:none;font-size:12px;padding:3px 8px;border-radius:6px;background:var(--ink);color:var(--bg);opacity:0;transition:opacity .1s;white-space:nowrap}
+#tip.on{opacity:.92}
+.empty{padding:24px;color:var(--muted)}
+.ref .pad{margin:0;padding:8px 10px}
+@media (max-width:820px){main{display:block;overflow:auto}.diagram{border-right:0;border-bottom:1px solid var(--line);height:62vh}aside.panel{overflow:visible}.toolbar .hint{display:none}}
+.toolbar button:hover{border-color:var(--accent)}
+:root body button:focus-visible,:root body summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<header class="top"><h1><span id="title">Feature explainer</span><span class="badge" id="stage"></span></h1><p id="summary"></p></header>
+<main>
+<section class="diagram" aria-label="Design diagram">
+<div class="toolbar" role="toolbar" aria-label="Zoom">
+<button type="button" id="zout" aria-label="Zoom out">−</button>
+<button type="button" id="zreset" aria-label="Zoom to 100%">100%</button>
+<button type="button" id="zin" aria-label="Zoom in">+</button>
+<button type="button" id="zfit">Fit</button>
+<span class="sp"></span>
+<span class="hint">Click or Enter opens a box · Esc goes up · arrows move</span>
+</div>
+<div class="canvas" id="canvas"></div>
+<div class="legend" id="legend" aria-hidden="true"></div>
+</section>
+<aside class="panel" aria-live="polite" id="panel"></aside>
+</main>
+<div id="tip" role="tooltip"></div>
+<script type="application/json" id="explain-data">null</script>
+<script>
+(() => {
+  'use strict';
+  const SVG = 'http://www.w3.org/2000/svg';
+  const KINDS = ['block', 'step', 'io', 'store', 'external', 'join'];
+  const KIND_WORD = { block: 'Block', step: 'Step', io: 'In / out', store: 'Store', external: 'Outside', join: 'Join' };
+  const PAD = 14;
+  const HDR = 34;
+  const GAPX = 18;
+  const GAPY = 38;
+  const LEAF_H = 44;
+  const MARGIN = 16;
+  const $ = (id) => document.getElementById(id);
+  const h = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  };
+  const s = (tag, attrs, parent) => {
+    const e = document.createElementNS(SVG, tag);
+    for (const k of Object.keys(attrs)) e.setAttribute(k, String(attrs[k]));
+    if (parent) parent.appendChild(e);
+    return e;
+  };
+  let data = null;
+  try {
+    data = JSON.parse($('explain-data').textContent || 'null');
+  } catch {
+    data = null;
+  }
+  const doc = data?.doc;
+  if (!doc?.root || typeof doc.root.id !== 'string') {
+    $('canvas').appendChild(h('p', 'empty', 'No explainer to show.'));
+    return;
+  }
+
+  // ---- the tree ----
+  const byId = new Map();
+  const parentOf = new Map();
+  const index = (n, p) => {
+    byId.set(n.id, n);
+    parentOf.set(n.id, p);
+    for (const c of n.children || []) index(c, n.id);
+  };
+  index(doc.root, null);
+  const kidsOf = (n) => (Array.isArray(n.children) ? n.children : []);
+  const code = Array.isArray(data.code) ? data.code : [];
+  const codeFor = (r) => code.find((c) => c.file === r.file && c.start === r.start && c.end === r.end) || null;
+  const pathTo = (id) => {
+    const out = [];
+    for (let x = id; x !== null && x !== undefined; x = parentOf.get(x)) out.unshift(x);
+    return out;
+  };
+
+  const open = new Set([doc.root.id]);
+  let selected = doc.root.id;
+  let focusId = null;
+  let zoom = 1;
+  let autoZoom = true;
+
+  // ---- header ----
+  document.title = `${doc.title} · explainer`;
+  $('title').textContent = doc.title;
+  $('summary').textContent = doc.summary;
+  const built = data.stepKind === 'verify';
+  const at = typeof data.head === 'string' ? `code at ${data.head.slice(0, 7)}` : 'code from the working tree';
+  $('stage').textContent = built ? `Built design · ${at}` : 'Planned design · no code yet';
+  for (const k of KINDS) {
+    const sp = h('span');
+    sp.appendChild(h('i', `lg-${k}`));
+    sp.appendChild(document.createTextNode(KIND_WORD[k]));
+    $('legend').appendChild(sp);
+  }
+
+  // ---- measuring ----
+  const ctx2 = document.createElement('canvas').getContext('2d');
+  const LBL_FONT = '600 13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
+  const SUB_FONT = '11px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
+  const textW = (t, font) => {
+    if (!ctx2) return t.length * 7.6;
+    ctx2.font = font;
+    return ctx2.measureText(t).width;
+  };
+  const rowOf = (L, id) => L.rows.findIndex((r) => r.includes(L.pos[id]));
+
+  /** Layers of a node's children: longest path over forward flow edges; unlinked parts stack. */
+  const layering = (n) => {
+    const kids = kidsOf(n);
+    const pos = Object.create(null);
+    kids.forEach((c, i) => {
+      pos[c.id] = i;
+    });
+    const flow = (Array.isArray(n.flow) ? n.flow : []).filter(
+      (f) => f && pos[f.from] !== undefined && pos[f.to] !== undefined && f.from !== f.to,
+    );
+    const linked = new Set();
+    for (const f of flow) {
+      linked.add(f.from);
+      linked.add(f.to);
+    }
+    const layer = [];
+    let maxL = -1;
+    kids.forEach((c, i) => {
+      const preds = flow.filter((f) => f.to === c.id && pos[f.from] < i);
+      let l;
+      if (preds.length) l = Math.max(...preds.map((f) => layer[pos[f.from]])) + 1;
+      else if (linked.has(c.id)) l = 0;
+      else l = maxL + 1;
+      layer[i] = l;
+      if (l > maxL) maxL = l;
+    });
+    const rows = [];
+    kids.forEach((_c, i) => {
+      rows[layer[i]] = rows[layer[i]] || [];
+      rows[layer[i]].push(i);
+    });
+    return { rows: rows.filter(Boolean), flow, pos };
+  };
+
+  const measure = (n) => {
+    const kids = kidsOf(n);
+    const isOpen = kids.length > 0 && open.has(n.id);
+    const lw = textW(n.label, LBL_FONT);
+    const m = { n, open: isOpen, kids: [], x: 0, y: 0 };
+    if (n.kind === 'join' && !isOpen) {
+      m.w = Math.ceil(30 + 8 + lw);
+      m.h = 30;
+      return m;
+    }
+    if (!isOpen) {
+      const extra = kids.length ? Math.max(0, textW(`${kids.length} parts  +`, SUB_FONT) - lw) : 0;
+      m.w = Math.ceil(Math.min(340, Math.max(124, lw + 44 + extra)));
+      m.h = kids.length ? LEAF_H + 12 : LEAF_H;
+      return m;
+    }
+    m.kids = kids.map(measure);
+    const L = layering(n);
+    m.layout = L;
+    const rowsW = L.rows.map((r) => r.reduce((a, i) => a + m.kids[i].w, 0) + GAPX * (r.length - 1));
+    const backs = L.flow.filter((f) => rowOf(L, f.to) <= rowOf(L, f.from));
+    const inner = Math.max(0, ...rowsW);
+    m.lanes = Math.min(backs.length, 6);
+    const backLbl = Math.max(0, ...backs.map((f) => (f.label ? textW(f.label, SUB_FONT) + 8 : 0)));
+    m.backW = backs.length ? 14 + 12 * m.lanes + backLbl : 0;
+    m.w = Math.ceil(Math.max(inner + 2 * PAD + m.backW, lw + 96));
+    let y = HDR + 8;
+    L.rows.forEach((r, ri) => {
+      const rh = Math.max(...r.map((i) => m.kids[i].h));
+      let x = PAD + (m.w - 2 * PAD - m.backW - rowsW[ri]) / 2;
+      for (const i of r) {
+        const k = m.kids[i];
+        k.x = x;
+        k.y = y + (rh - k.h) / 2;
+        x += k.w + GAPX;
+      }
+      y += rh + (ri < L.rows.length - 1 ? GAPY : 0);
+    });
+    m.h = Math.ceil(y + PAD);
+    return m;
+  };
+
+  // ---- drawing ----
+  const canvas = $('canvas');
+  const svg = s('svg', { role: 'tree', 'aria-label': `Design of ${doc.title}` });
+  canvas.appendChild(svg);
+  const content = { w: 0, h: 0 };
+  let nodeEls = new Map();
+
+  const defs = () => {
+    const d = s('defs', {}, svg);
+    const mk = s(
+      'marker',
+      { id: 'ah', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
+      d,
+    );
+    s('path', { d: 'M0,0 L10,5 L0,10 z', class: 'ah' }, mk);
+  };
+
+  const label = (el, text) => {
+    el.textContent = text;
+    return el;
+  };
+
+  const drawEdges = (m, g, ox, oy) => {
+    const L = m.layout;
+    const eg = s('g', { class: 'edges', 'aria-hidden': 'true' }, g);
+    let backN = 0;
+    for (const f of L.flow) {
+      const a = m.kids[L.pos[f.from]];
+      const b = m.kids[L.pos[f.to]];
+      if (rowOf(L, f.to) > rowOf(L, f.from)) {
+        const ax = ox + a.x + a.w / 2;
+        const ay = oy + a.y + a.h;
+        const bx = ox + b.x + b.w / 2;
+        const by = oy + b.y;
+        const dy = Math.max(16, (by - ay) / 2);
+        const p = `M${ax},${ay} C${ax},${ay + dy} ${bx},${by - dy} ${bx},${by - 1}`;
+        s('path', { class: 'edge', d: p, 'marker-end': 'url(#ah)' }, eg);
+        if (f.label) {
+          const lx = (ax + bx) / 2;
+          const ly = (ay + by) / 2 + 4;
+          const w = textW(f.label, SUB_FONT) + 8;
+          s('rect', { class: 'elbg', x: lx - w / 2, y: ly - 11, width: w, height: 15, rx: 3 }, eg);
+          label(s('text', { class: 'elbl', x: lx, y: ly, 'text-anchor': 'middle' }, eg), f.label);
+        }
+        continue;
+      }
+      // Back to an earlier row (a retry, a loop): a lane on the right, its label right of the lanes.
+      const laneBase = ox + m.w - PAD - m.backW + 14;
+      const lane = laneBase + 12 * Math.min(backN++, 5);
+      const sy = oy + a.y + a.h / 2;
+      const ty = oy + b.y + b.h / 2;
+      const sx = ox + a.x + a.w;
+      const tx = ox + b.x + b.w;
+      s('path', { class: 'edge back', d: `M${sx},${sy} H${lane} V${ty} H${tx + 2}`, 'marker-end': 'url(#ah)' }, eg);
+      if (f.label) label(s('text', { class: 'elbl', x: laneBase + 12 * (m.lanes - 1) + 7, y: ty + 4 }, eg), f.label);
+    }
+  };
+
+  const drawNode = (m, parent, ox, oy, depth) => {
+    const n = m.n;
+    const kids = kidsOf(n);
+    const x = ox + m.x;
+    const y = oy + m.y;
+    const kind = KIND_WORD[n.kind] ? n.kind : 'step';
+    const g = s(
+      'g',
+      {
+        class: `node k-${kind}${m.open ? ' open' : ''}${n.id === selected ? ' sel' : ''}`,
+        tabindex: 0,
+        role: 'treeitem',
+        'aria-level': depth,
+        'aria-selected': n.id === selected ? 'true' : 'false',
+      },
+      parent,
+    );
+    g.setAttribute('aria-label', `${n.label}, ${KIND_WORD[kind]}${kids.length ? `, ${kids.length} parts` : ''}`);
+    if (kids.length) g.setAttribute('aria-expanded', m.open ? 'true' : 'false');
+    g.dataset.id = n.id;
+    nodeEls.set(n.id, g);
+    label(s('title', {}, g), n.label);
+    if (n.kind === 'join' && !m.open) {
+      s('circle', { class: 'box', cx: x + 15, cy: y + 15, r: 14 }, g);
+      label(s('text', { class: 'glyph', x: x + 15, y: y + 20.5, 'text-anchor': 'middle' }, g), '+');
+      label(s('text', { class: 'lbl', x: x + 36, y: y + 19.5 }, g), n.label);
+      return;
+    }
+    if (!m.open && kids.length) s('rect', { class: 'shadow', x: x + 4, y: y + 4, width: m.w, height: m.h, rx: 9 }, g);
+    let shape = n.kind === 'io' ? m.h / 2 : n.kind === 'store' ? 4 : 9;
+    if (m.open) shape = 11;
+    s('rect', { class: 'box', x, y, width: m.w, height: m.h, rx: Math.min(shape, 22) }, g);
+    if (n.kind === 'store' && !m.open) s('line', { class: 'rule', x1: x, y1: y + 7, x2: x + m.w, y2: y + 7 }, g);
+    const hasCode = Array.isArray(n.refs) && n.refs.length > 0;
+    if (m.open) {
+      s('rect', { class: 'hdr', x, y, width: m.w, height: HDR }, g);
+      label(s('text', { class: 'lbl', x: x + 12, y: y + 21 }, g), n.label);
+      const tagX = x + 12 + textW(n.label, LBL_FONT) + 10;
+      label(s('text', { class: 'tag', x: tagX, y: y + 20.5 }, g), KIND_WORD[kind].toUpperCase());
+      label(s('text', { class: 'glyph', x: x + m.w - 14, y: y + 22, 'text-anchor': 'middle' }, g), '−');
+      if (hasCode) label(s('text', { class: 'codemark', x: x + m.w - 32, y: y + 21, 'text-anchor': 'end' }, g), '{ }');
+      s('line', { class: 'rule', x1: x + 1, y1: y + HDR, x2: x + m.w - 1, y2: y + HDR }, g);
+      for (const k of m.kids) drawNode(k, g, x, y, depth + 1);
+      drawEdges(m, g, x, y);
+      return;
+    }
+    const cy = kids.length ? y + m.h / 2 - 5 : y + m.h / 2 + 4.5;
+    label(s('text', { class: 'lbl', x: x + m.w / 2, y: cy, 'text-anchor': 'middle' }, g), n.label);
+    if (kids.length) {
+      label(s('text', { class: 'sub', x: x + m.w / 2, y: cy + 17, 'text-anchor': 'middle' }, g), `${kids.length} parts  +`);
+    }
+    if (hasCode) {
+      const cx = x + m.w - (n.kind === 'io' ? 16 : 7);
+      label(s('text', { class: 'codemark', x: cx, y: y + 13, 'text-anchor': 'end' }, g), '{ }');
+    }
+  };
+
+  // ---- zoom ----
+  /** Automatic: the width, but never below a readable size (it scrolls) nor above 100%. */
+  const autoScale = () => {
+    const avail = canvas.clientWidth - 8;
+    return avail > 0 ? Math.max(0.75, Math.min(1, avail / content.w)) : 1;
+  };
+  const fitScale = () => {
+    const w = canvas.clientWidth - 8;
+    const hh = canvas.clientHeight - 8;
+    if (w <= 0 || hh <= 0) return 1;
+    return Math.max(0.3, Math.min(1.25, w / content.w, hh / content.h));
+  };
+  const applyZoom = () => {
+    if (autoZoom) zoom = autoScale();
+    svg.setAttribute('viewBox', `0 0 ${content.w} ${content.h}`);
+    svg.setAttribute('width', String(Math.round(content.w * zoom)));
+    svg.setAttribute('height', String(Math.round(content.h * zoom)));
+    $('zreset').textContent = `${Math.round(zoom * 100)}%`;
+  };
+  const setZoom = (z) => {
+    autoZoom = false;
+    zoom = Math.max(0.3, Math.min(3, Math.round(z * 100) / 100));
+    applyZoom();
+  };
+  $('zin').addEventListener('click', () => setZoom(zoom * 1.2));
+  $('zout').addEventListener('click', () => setZoom(zoom / 1.2));
+  $('zreset').addEventListener('click', () => setZoom(1));
+  $('zfit').addEventListener('click', () => setZoom(fitScale()));
+  window.addEventListener('resize', () => {
+    if (autoZoom) applyZoom();
+  });
+
+  const render = () => {
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    nodeEls = new Map();
+    defs();
+    const m = measure(doc.root);
+    content.w = m.w + 2 * MARGIN + 4;
+    content.h = m.h + 2 * MARGIN + 4;
+    drawNode(m, svg, MARGIN, MARGIN, 1);
+    applyZoom();
+    if (focusId && nodeEls.has(focusId)) nodeEls.get(focusId).focus({ preventScroll: true });
+  };
+
+  // ---- the panel ----
+  const panel = $('panel');
+  const crumbs = (id) => {
+    const nav = h('nav', 'crumbs');
+    nav.setAttribute('aria-label', 'Where you are');
+    pathTo(id).forEach((pid, i) => {
+      if (i > 0) nav.appendChild(h('span', 'sep', '›'));
+      const b = h('button', 'crumb', byId.get(pid).label);
+      b.type = 'button';
+      if (pid === id) b.setAttribute('aria-current', 'location');
+      else b.addEventListener('click', () => select(pid, false));
+      nav.appendChild(b);
+    });
+    return nav;
+  };
+  const codeBlock = (r) => {
+    const box = h('div', 'ref');
+    box.appendChild(h('div', 'path', `${r.file} · lines ${r.start}${r.end !== r.start ? `–${r.end}` : ''}`));
+    const c = codeFor(r);
+    if (!c || typeof c.text !== 'string') {
+      box.appendChild(h('p', 'muted pad', 'The code for this range is not included (gone at this head, or over the size cap).'));
+      return box;
+    }
+    const pre = h('div', 'code');
+    pre.setAttribute('role', 'region');
+    pre.setAttribute('aria-label', `${r.file} lines ${r.start} to ${r.end}`);
+    pre.tabIndex = 0;
+    let first = null;
+    c.text.split('\n').forEach((line, i) => {
+      const no = c.firstLine + i;
+      const hl = no >= r.start && no <= r.end;
+      const row = h('div', hl ? 'ln hl' : 'ln');
+      row.appendChild(h('span', 'n', no));
+      row.appendChild(h('span', 's', line.length ? line : ' '));
+      if (!first && hl) first = row;
+      pre.appendChild(row);
+    });
+    box.appendChild(pre);
+    if (first) {
+      requestAnimationFrame(() => {
+        if (pre.scrollHeight > pre.clientHeight) pre.scrollTop = Math.max(0, first.offsetTop - pre.offsetTop - 40);
+      });
+    }
+    return box;
+  };
+  const showPanel = (id) => {
+    const n = byId.get(id);
+    while (panel.firstChild) panel.removeChild(panel.firstChild);
+    panel.appendChild(crumbs(id));
+    const h2 = h('h2');
+    h2.appendChild(h('span', `kind kd-${n.kind}`, KIND_WORD[n.kind] || ''));
+    h2.appendChild(document.createTextNode(n.label));
+    panel.appendChild(h2);
+    panel.appendChild(h('p', 'explain', n.explain));
+    if (n.detail) {
+      const det = h('details');
+      det.appendChild(h('summary', null, 'Details for engineers'));
+      det.appendChild(h('p', 'detail', n.detail));
+      panel.appendChild(det);
+    }
+    const kids = kidsOf(n);
+    if (kids.length) {
+      panel.appendChild(h('h3', null, `Inside (${kids.length})`));
+      const ul = h('ul', 'parts');
+      for (const c of kids) {
+        const li = h('li');
+        const b = h('button', 'part', c.label);
+        b.type = 'button';
+        b.addEventListener('click', () => select(c.id, false));
+        li.appendChild(b);
+        ul.appendChild(li);
+      }
+      panel.appendChild(ul);
+    }
+    const refs = Array.isArray(n.refs) ? n.refs : [];
+    panel.appendChild(h('h3', null, 'Code'));
+    if (refs.length) for (const r of refs) panel.appendChild(codeBlock(r));
+    else {
+      const none = built
+        ? 'No code for this box itself; open its parts to see theirs.'
+        : 'Planned design: the code comes after the build.';
+      panel.appendChild(h('p', 'muted', none));
+    }
+  };
+
+  // ---- interaction ----
+  const select = (id, toggle) => {
+    const n = byId.get(id);
+    if (!n) return;
+    for (const p of pathTo(id).slice(0, -1)) open.add(p);
+    if (toggle && kidsOf(n).length) {
+      if (open.has(id) && id !== doc.root.id) open.delete(id);
+      else open.add(id);
+    }
+    selected = id;
+    focusId = id;
+    render();
+    showPanel(id);
+    nodeEls.get(id)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  };
+  const nodeOf = (t) => t?.closest?.('g.node')?.dataset?.id ?? null;
+  svg.addEventListener('click', (e) => {
+    const id = nodeOf(e.target);
+    if (!id) return;
+    // An open box closes from its header row only; a click in its body just selects it.
+    const cls = e.target.classList;
+    const inHeader = open.has(id) && kidsOf(byId.get(id)).length ? cls?.contains('hdr') || cls?.contains('glyph') : true;
+    select(id, inHeader);
+  });
+  svg.addEventListener('keydown', (e) => {
+    const id = nodeOf(e.target);
+    if (!id) return;
+    const n = byId.get(id);
+    const p = parentOf.get(id);
+    const sib = p ? kidsOf(byId.get(p)) : [n];
+    const i = sib.indexOf(n);
+    const go = (to) => {
+      if (!to) return;
+      e.preventDefault();
+      focusId = to.id;
+      nodeEls.get(to.id)?.focus();
+    };
+    const leaf = kidsOf(n).length === 0;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      select(id, true);
+    } else if (e.key === 'Escape' && p) {
+      e.preventDefault();
+      if (p !== doc.root.id) open.delete(p);
+      select(p, false);
+    } else if (e.key === 'ArrowDown' || (e.key === 'ArrowRight' && leaf)) go(sib[i + 1]);
+    else if (e.key === 'ArrowUp') go(sib[i - 1]);
+    else if (e.key === 'ArrowLeft' && p) go(byId.get(p));
+    else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      if (!open.has(id)) {
+        open.add(id);
+        focusId = id;
+        render();
+      }
+      go(kidsOf(n)[0]);
+    } else if (e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      setZoom(zoom * 1.2);
+    } else if (e.key === '-') {
+      e.preventDefault();
+      setZoom(zoom / 1.2);
+    } else if (e.key === '0') {
+      e.preventDefault();
+      setZoom(1);
+    }
+  });
+  const tipEl = $('tip');
+  const showTip = (g) => {
+    const id = g.dataset.id;
+    const word = open.has(id) ? 'close' : 'open';
+    tipEl.textContent = kidsOf(byId.get(id)).length ? `↵ Enter to ${word}` : '↵ Enter to read';
+    const r = g.getBoundingClientRect();
+    tipEl.style.left = `${Math.max(4, Math.min(window.innerWidth - 120, r.left + 6))}px`;
+    tipEl.style.top = `${r.top - 26 < 0 ? r.bottom + 4 : r.top - 26}px`;
+    tipEl.classList.add('on');
+  };
+  const hideTip = () => tipEl.classList.remove('on');
+  svg.addEventListener('pointerover', (e) => {
+    const g = e.target.closest?.('g.node');
+    if (g?.dataset.id) showTip(g);
+    else hideTip();
+  });
+  svg.addEventListener('pointerleave', hideTip);
+  svg.addEventListener('pointerdown', hideTip);
+  svg.addEventListener('focusin', (e) => {
+    const t = e.target;
+    if (t.dataset?.id && t.matches?.(':focus-visible')) showTip(t);
+  });
+  svg.addEventListener('focusout', hideTip);
+  canvas.addEventListener('scroll', hideTip);
+
+  render();
+  showPanel(selected);
+})();
+</script>
+</body>
+</html>

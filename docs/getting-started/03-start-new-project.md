@@ -1,6 +1,11 @@
 # 03. Start a new project
 
-You end with a new, empty-ish repository scaffolded by you, onboarded, and ready for its first spec. Design: [new product](../new-product/README.md). Agent help: `/factory-new-project`.
+> **In short**
+> - **You get:** a new, empty-ish repository scaffolded by you, onboarded, and ready for its first spec.
+> - **The one command:** `/factory-new-project` in Claude Code (pitch, scaffold, onboard), or the same steps by hand from `packs/new-product/skills/new-product/`.
+> - **Next:** [02](02-onboard-existing-repo.md) to onboard it, then [04](04-first-request.md) with the skeleton as the first request.
+
+Design: [new product](../new-product/README.md).
 
 ## What exists today
 

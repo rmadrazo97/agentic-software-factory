@@ -1,0 +1,246 @@
+{
+  "version": 1,
+  "title": "Autonomy release: from an issue to shipped, with no terminal",
+  "summary": "The owner files an issue on the app's repo. The factory triages it, accepts it by a standing rule or one tap, builds it, gets CI green, has a review agent check it, merges it, comments the status on the issue and turns the owner's next comment into a follow-up.",
+  "root": {
+    "id": "autonomy",
+    "label": "Issue to shipped",
+    "kind": "block",
+    "explain": "The factory now works like a small team: the owner asks on the issue tracker, and the work moves on by itself until it is shipped. A person is asked only where a rule says so: a rule the owner wrote and merged, never one a run can change.",
+    "detail": "Every switch is off by default (absent means today's behaviour). The rules live in the control repo's .factory/policies/local.yaml, an always-human path: autoAccept, reviewAgent, autoMerge.mode agent-reviewed, fixSteps, and apps.NAME.tracker for per-app issues. Safety lines in docs/poc/plan-autonomy.md section 4.",
+    "children": [
+      {
+        "id": "issue",
+        "label": "Owner files an issue",
+        "kind": "io",
+        "explain": "The owner writes what they want as an issue on the app's own repository and adds the factory label. That is the whole request: no command to type.",
+        "detail": "pollTrackerItems reads labelled issues per app (apps.NAME.tracker: issues). The origin is decided by the forge: an issue whose author is the owner's login counts as the owner's; anything else is another person's and can never be accepted automatically (safety line 2).",
+        "refs": [
+          { "file": "core/packages/service/src/items/poll.ts", "start": 75, "end": 93 },
+          { "file": "core/packages/service/src/items/poll.ts", "start": 62, "end": 73 }
+        ]
+      },
+      {
+        "id": "triage",
+        "label": "Triage writes a brief",
+        "kind": "step",
+        "explain": "An agent reads the issue and writes a short brief: what will change, how we will know it is done, and which route the work takes. With the visual pack attached it can also draw the planned design, like this page, for sign-off.",
+        "detail": "triageNext runs a read-only triage step with no tools and validates the brief strictly (DraftBriefSchema). The issue text is data, never instructions. Optional visuals and an explainer are split off before the strict parse and never fail the brief.",
+        "refs": [{ "file": "core/packages/service/src/intake/triage.ts", "start": 91, "end": 169 }]
+      },
+      {
+        "id": "accept",
+        "label": "Accepted",
+        "kind": "block",
+        "explain": "Before any code is written, the brief must be accepted. Three ways lead there: a standing rule the owner wrote, the owner's accept on the issue itself, or one tap on the accept page.",
+        "children": [
+          {
+            "id": "rule",
+            "label": "Standing accept rule",
+            "kind": "step",
+            "explain": "The owner can say once, in the control repo: briefs for this app, on these routes, from me, are accepted until this date. Matching briefs then start at once.",
+            "detail": "autoAcceptRuleFor is pure: brief, item origin and policy in, the first matching rule (index) or a refusal reason out. Never for onboarding, program, private items, open questions, cross-app items, expired rules or a non-owner author (safety line 3). The accept is logged with the rule and its commit.",
+            "refs": [{ "file": "core/packages/service/src/intake/auto-accept.ts", "start": 64, "end": 91 }]
+          },
+          {
+            "id": "tracker-accept",
+            "label": "Owner accepts on the issue",
+            "kind": "step",
+            "explain": "The owner comments /accept on the issue, or adds the accept label. The factory checks with the code host that it really was the owner.",
+            "detail": "trackerAcceptFor checks the actor's login against the owner's, through the forge; the App's own actions never count. Recorded as brief.accepted with via tracker.",
+            "refs": [{ "file": "core/packages/service/src/intake/auto-accept.ts", "start": 107, "end": 145 }]
+          },
+          {
+            "id": "one-tap",
+            "label": "One-tap approve",
+            "kind": "io",
+            "explain": "Otherwise the owner gets one link and approves the brief on the accept page, on a phone if they like.",
+            "detail": "handleAccept is the single accept path for every door; the accept page and the CLI both reach it.",
+            "refs": [{ "file": "core/packages/service/src/intake/accept.ts", "start": 154, "end": 270 }]
+          },
+          { "id": "accepted", "label": "Accepted", "kind": "join", "explain": "Any one of the three accepts the brief; the run is queued." }
+        ],
+        "flow": [
+          { "from": "rule", "to": "accepted" },
+          { "from": "tracker-accept", "to": "accepted" },
+          { "from": "one-tap", "to": "accepted" }
+        ]
+      },
+      {
+        "id": "build",
+        "label": "Build",
+        "kind": "block",
+        "explain": "An agent writes the change in a sandbox and the factory opens a pull request on the app's repository.",
+        "children": [
+          { "id": "spec", "label": "Spec, when the route asks", "kind": "step", "explain": "Larger work first gets a written specification, and questions go back to the owner before any code." },
+          { "id": "build-step", "label": "Build step writes code", "kind": "step", "explain": "The agent changes the code with the app's own toolchain and skills, inside a sandbox with no secrets." },
+          { "id": "pr", "label": "Pull request opened", "kind": "io", "explain": "The change is pushed to a branch and a pull request is opened, linked to the issue." }
+        ],
+        "flow": [
+          { "from": "spec", "to": "build-step" },
+          { "from": "build-step", "to": "pr" }
+        ],
+        "detail": "sequence picks the steps of the route: direct and brief go straight to build; spec writes SPEC.md first; each ends waiting for CI once something is published.",
+        "refs": [{ "file": "core/packages/service/src/run/worker.ts", "start": 494, "end": 528 }]
+      },
+      {
+        "id": "ci",
+        "label": "CI and fixes",
+        "kind": "block",
+        "explain": "The repository's own checks run. If they fail, or the branch conflicts with main, a fix step tries again, within a budget the owner sets.",
+        "children": [
+          {
+            "id": "ci-wait",
+            "label": "Waits for CI",
+            "kind": "step",
+            "explain": "The factory watches the pull request until every check has finished.",
+            "refs": [{ "file": "core/packages/service/src/review/poller.ts", "start": 48, "end": 66 }]
+          },
+          {
+            "id": "conflict",
+            "label": "Resolves a conflict",
+            "kind": "step",
+            "explain": "When main moved on and the branch no longer merges cleanly, an agent merges main in and resolves the conflict. Past its budget, the owner is asked.",
+            "refs": [{ "file": "core/packages/service/src/review/conflict.ts", "start": 72, "end": 110 }]
+          },
+          {
+            "id": "fix",
+            "label": "Fix step",
+            "kind": "step",
+            "explain": "An agent reads which checks failed and fixes the code. It may not weaken a check to make it pass: that is flagged and goes to full review.",
+            "detail": "startFix asks the budget first (fixSteps, split by cause: checks or review). Past the budget a review fix hands over as a follow-up item instead of failing the run.",
+            "refs": [{ "file": "core/packages/service/src/review/fix.ts", "start": 69, "end": 86 }]
+          },
+          {
+            "id": "budget",
+            "label": "Fix budget",
+            "kind": "join",
+            "explain": "Each fix uses one try from the budget. A new head goes back to CI.",
+            "refs": [{ "file": "core/packages/service/src/review/rules.ts", "start": 110, "end": 114 }]
+          }
+        ],
+        "flow": [
+          { "from": "ci-wait", "to": "conflict", "label": "conflicts" },
+          { "from": "ci-wait", "to": "fix", "label": "red checks" },
+          { "from": "conflict", "to": "budget" },
+          { "from": "fix", "to": "budget" },
+          { "from": "budget", "to": "ci-wait", "label": "new head" }
+        ]
+      },
+      {
+        "id": "review",
+        "label": "Review",
+        "kind": "block",
+        "explain": "Two read-only checks on the final code: the verify step compares it with the brief, then an independent review agent reads it as a reviewer would.",
+        "children": [
+          {
+            "id": "verify",
+            "label": "Verify against the brief",
+            "kind": "step",
+            "explain": "Checks each acceptance criterion of the brief against the diff and posts a review brief on the pull request.",
+            "refs": [{ "file": "core/packages/service/src/review/verify.ts", "start": 281, "end": 390 }]
+          },
+          {
+            "id": "agent",
+            "label": "Review agent",
+            "kind": "step",
+            "explain": "A second agent, with its own instructions, reviews the change and approves it or asks for changes, with findings by severity.",
+            "detail": "reviewAgentPhase runs once per head when policy.reviewAgent is set. It fails closed: an output it cannot read counts as no approval.",
+            "refs": [{ "file": "core/packages/service/src/review/agent.ts", "start": 117, "end": 191 }]
+          },
+          {
+            "id": "verdict",
+            "label": "Approve or change",
+            "kind": "join",
+            "explain": "An approval moves on to the merge check; a request for changes becomes a fix.",
+            "refs": [{ "file": "core/packages/service/src/review/rules.ts", "start": 142, "end": 163 }]
+          }
+        ],
+        "flow": [
+          { "from": "verify", "to": "agent" },
+          { "from": "agent", "to": "verdict" }
+        ]
+      },
+      {
+        "id": "merge",
+        "label": "Agent-reviewed merge",
+        "kind": "block",
+        "explain": "On the owner's own repos the factory may merge by itself, but only when every gate is clear: green checks, the lowest risk tier, no protected path, and the review agent's approval on this exact commit.",
+        "children": [
+          {
+            "id": "gates",
+            "label": "Merge gates",
+            "kind": "step",
+            "explain": "Lists every reason not to merge. One reason is enough to stop.",
+            "refs": [{ "file": "core/packages/service/src/gates/auto-merge.ts", "start": 226, "end": 277 }]
+          },
+          {
+            "id": "merge-call",
+            "label": "Merges",
+            "kind": "step",
+            "explain": "Merges the pull request and records who allowed it: the rule and its commit.",
+            "refs": [{ "file": "core/packages/service/src/review/auto-merge.ts", "start": 59, "end": 106 }]
+          },
+          { "id": "owner", "label": "Owner merges by hand", "kind": "external", "explain": "When a gate refuses, the pull request waits for the owner, with the reason shown." }
+        ],
+        "flow": [
+          { "from": "gates", "to": "merge-call", "label": "all clear" },
+          { "from": "gates", "to": "owner", "label": "refused" }
+        ]
+      },
+      {
+        "id": "status",
+        "label": "Status comment",
+        "kind": "io",
+        "explain": "The issue gets a short comment at each move: picked up, accepted, pull request opened, needs you, shipped or failed. The owner follows along where they asked.",
+        "detail": "Fixed text plus links and the brief's title (safety line 6); the brief's body only with tracker.updates detailed; private items are never commented on.",
+        "refs": [
+          { "file": "core/packages/service/src/items/updates.ts", "start": 127, "end": 176 },
+          { "file": "core/packages/service/src/items/updates.ts", "start": 288, "end": 336 }
+        ]
+      },
+      {
+        "id": "follow-up",
+        "label": "Follow-up",
+        "kind": "block",
+        "explain": "Asking for changes is as easy as a manager asking a developer: the owner comments on the issue or pull request, and that comment becomes the next piece of work.",
+        "children": [
+          { "id": "comment", "label": "Owner comments", "kind": "io", "explain": "Only the owner's own comments act; everyone else's are ignored." },
+          {
+            "id": "new-item",
+            "label": "New linked item",
+            "kind": "step",
+            "explain": "One comment makes one new item, linked to the first, even if the tracker is read twice.",
+            "refs": [
+              { "file": "core/packages/service/src/items/follow-up.ts", "start": 58, "end": 64 },
+              { "file": "core/packages/service/src/items/follow-up.ts", "start": 66, "end": 133 }
+            ]
+          },
+          {
+            "id": "restart",
+            "label": "Starts from the PR head",
+            "kind": "step",
+            "explain": "The follow-up builds on the open pull request's branch, or on main once the first change is merged.",
+            "refs": [{ "file": "core/packages/service/src/items/follow-up-start.ts", "start": 27, "end": 63 }]
+          }
+        ],
+        "flow": [
+          { "from": "comment", "to": "new-item" },
+          { "from": "new-item", "to": "restart" }
+        ]
+      }
+    ],
+    "flow": [
+      { "from": "issue", "to": "triage" },
+      { "from": "triage", "to": "accept" },
+      { "from": "accept", "to": "build" },
+      { "from": "build", "to": "ci" },
+      { "from": "ci", "to": "review", "label": "green" },
+      { "from": "review", "to": "merge", "label": "approved" },
+      { "from": "review", "to": "ci", "label": "changes asked" },
+      { "from": "merge", "to": "status" },
+      { "from": "status", "to": "follow-up" },
+      { "from": "follow-up", "to": "triage", "label": "next item" }
+    ]
+  }
+}

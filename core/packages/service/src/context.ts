@@ -93,6 +93,7 @@ import {
   type Store,
   type TierReason,
   type TriggerStore,
+  type VisualStore,
 } from '@asf/api';
 import type {
   AdvisorySource,
@@ -148,7 +149,7 @@ export interface ServiceConfig {
   vm: { sshTarget: string; sshKeyPath: string; sshConfigPath?: string };
   /** Loopback ports (listeners bind 127.0.0.1 only: invariant 1). */
   ports: { api: number; mcp: number };
-  /** Runs started per UTC day (default 10). */
+  /** Runs started per UTC day (default 10; AU-11: 1000 in local mode). */
   dailyRunCap: number;
   /** The root-owned pinned harness binary inside the VM, e.g. `/opt/asf/harness/<version>/claude`. */
   harnessBinaryPath: string;
@@ -182,6 +183,8 @@ export interface ServiceConfig {
    * Default `~/.cache/asf/packs`. Holds no secret.
    */
   packCacheDir?: string;
+  /** AU-11 (#18): the forge's bare mirrors; absent: ~/.local/share/asf/mirrors (instance `default`). */
+  mirrorRoot?: string;
   /**
    * Spike S3 (plan-v0.3 §12) has not been run; each answer is configurable here and defaults to
    * the safer outcome. `settingsMayLoadMidRun` (S3-1, default `S3_SETTINGS_MAY_LOAD_MID_RUN`,
@@ -248,6 +251,11 @@ export interface Caller {
    * door kind (`DOOR_KINDS` stays three, ADR-0003).
    */
   via?: AcceptVia;
+  /**
+   * AU-1 (plan-autonomy §4.2): the CLI sent `AGENT_SHELL_HEADER` (it runs in an agent session). Read on
+   * `request` only, where the item's origin becomes `owner-agent`. Self-reported: an honesty signal.
+   */
+  agentShell?: boolean;
 }
 
 /**
@@ -368,6 +376,13 @@ export interface RunStepRequest {
    */
   kitFiles?: readonly { pathRel: string; content: string; mode: number }[];
   /**
+   * Autonomy AU-4: the review agent's step. Only with `kind: 'verify'` and a run: the step keeps
+   * verify's read-only tools, turns, input and stdin sentence, and takes the locked pack's review
+   * kit (`CorePack.autonomy.review`) and the review verdict's output schema instead. A locked pack
+   * without the review kit refuses it (`preflight: no-kit-text`).
+   */
+  reviewAgent?: true;
+  /**
    * v0.3 §3.1 step 5, §3.4 step 3: the step's write scope (`STEP_WRITE_SCOPE[kind]`, possibly
    * narrowed, e.g. to the run's `specDir(key)`), passed on to publish: any changed path outside it
    * refuses `forbidden-path`. Absent: no scope beyond the forbidden paths (build, fix).
@@ -438,6 +453,23 @@ export interface RunStepResult {
    * Fully buffered: the sandbox is already destroyed. Hostile data: only `Publisher` reads it.
    */
   worktree?: Readable;
+  /**
+   * AU-19: true when this `triage` or `spec` step was offered the `visual` pack's skills and the
+   * `visuals` output field (`visualOutputJsonSchema`); the caller splits the field off before its
+   * usual validation (`splitVisuals`). Absent: not offered, and the output is validated as before.
+   */
+  visualsOffered?: true;
+  /**
+   * AU-16: true when this `triage` step was asked for `kind` and `risk` (`withClassification`); the
+   * caller splits them off before the draft's strict validation (`splitClassification`).
+   */
+  classificationOffered?: true;
+  /**
+   * AU-20: true when this `triage`, `spec` or `verify` step was offered the `visual:explain` skill
+   * and the `explain` output field; the caller splits it off before its usual validation
+   * (`splitExplain`). Absent: not offered, and the output is validated as before.
+   */
+  explainOffered?: true;
 }
 
 /**
@@ -533,6 +565,13 @@ export interface PublishExtras {
    * state before the push and before the pull request: an aborted publish throws `run-ended`.
    */
   signal?: AbortSignal;
+  /**
+   * AU-12: a conflict fix. The step's checkout was `commit`, the merge of `base` into the run's
+   * head (`publish/merge.ts`). The publisher makes that merge again itself (a different commit is
+   * refused), refuses conflict markers left in `conflicted` (`conflict-unresolved`), and pushes a
+   * commit whose parents are the run's head and `base`.
+   */
+  merge?: { commit: string; base: string; conflicted: readonly string[] };
 }
 
 /**
@@ -880,6 +919,11 @@ export interface PackSource {
    * Absent: the pack cannot load (a pinned version is refused at apply).
    */
   loadNewProduct?(l: LockedPack<'new-product'>, allow?: readonly string[]): Promise<NewProductContents>;
+  /**
+   * AU-19: the pinned `visual` pack by the same checks (allow, commit, tree hash), its skills read
+   * by `loadAddOnPack` (text only). Absent: the pack cannot load (a pinned version is refused at apply).
+   */
+  loadVisual?(l: LockedPack<'visual'>, allow?: readonly string[]): Promise<AddOnPackContents>;
 }
 
 /** v1.x NPR (wave 3 wiring): the pinned new-product pack as a `spec` step reads it (`packs/new-product.ts`). */
@@ -1343,6 +1387,11 @@ export interface ServiceContext {
    */
   readonly redactor?: Redactor;
   // ---- end v1.x PRS ----
+  /**
+   * AU-19: the item visuals a `triage` or `spec` step returned while the `visual` pack was attached
+   * (`item_visuals`). Absent: visuals are dropped (logged), never stored.
+   */
+  readonly visuals?: VisualStore;
   /**
    * The URL the agent's MCP client is given for `get_step_input`: the MCP door's bound address
    * once it listens (so a test can bind port 0), the configured port before that.

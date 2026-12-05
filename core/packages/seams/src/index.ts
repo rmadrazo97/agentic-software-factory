@@ -92,6 +92,7 @@ export {
   type InjectionMode,
   ISOLATION_ORDER,
   ITEM_STATUSES,
+  type ItemComment, // AU-2
   type ItemFacts,
   type ItemStatus,
   isDumpName,
@@ -128,6 +129,8 @@ export {
   maskLine,
   maskRedactor,
   mcpConfigFor,
+  // Whole-release review Q-L: the Merged comment's status diagram (fixed words only).
+  mermaidBlockFor,
   NO_AUTHOR_REASONS,
   type NoAuthorReason,
   OBSERVATION_TYPES,
@@ -199,7 +202,11 @@ export {
   type TelemetryEventName,
   TOOL_PATH_MAX_BYTES,
   type ToolResult,
+  // AU-1: accept from the tracker.
+  TRACKER_ACCEPT_COMMENT,
+  TRACKER_ACCEPT_LABEL,
   TRACKER_ERROR_CODES,
+  type TrackerAcceptSignal,
   type TrackerErrorCode,
   tierPriced,
   toMicros,

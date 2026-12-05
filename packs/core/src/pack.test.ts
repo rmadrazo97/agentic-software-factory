@@ -10,7 +10,8 @@ import { ONBOARD_SCRIPTS, ROLE_CARD_MAX_LINES, STDIN_KINDS, TRIAGE_REQUEST_MARKE
 // `context-review` have none until their module's pack text lands.
 const STEP_KINDS: readonly PackKitStepKind[] = [...V08_STEP_KINDS, 'scan', 'ask'];
 
-const SKILLS = ['triage', 'verify', 'interview', 'spec', 'onboard', 'raise', 'answer', 'migrate'] as const;
+// Autonomy AU-4: `review` (the review agent's skill) joins, so its text is checked like the others.
+const SKILLS = ['triage', 'verify', 'interview', 'spec', 'onboard', 'raise', 'answer', 'migrate', 'review'] as const;
 
 const allText = (): [string, string][] => [
   ['card', corePack.agents.implementer.card],

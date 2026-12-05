@@ -74,11 +74,23 @@ export function privateTracker(t: Tracker, d: TrackerPrivacyDeps): Tracker {
     },
     // Passed through unchanged (inv-72: only `items/text.ts` calls it).
     rawText: t.rawText.bind(t),
-    async setMerged(key, prUrl) {
+    async setMerged(key, prUrl, opts) {
       await guard();
-      return t.setMerged(key, prUrl);
+      return opts ? t.setMerged(key, prUrl, opts) : t.setMerged(key, prUrl);
     },
     authorOf: t.authorOf.bind(t),
     url: t.url.bind(t),
+    // AU-2: a status comment is a write (guarded); reading comments publishes nothing (passed).
+    ...(t.comment
+      ? {
+          async comment(key: string, body: string) {
+            await guard();
+            return t.comment?.(key, body);
+          },
+        }
+      : {}),
+    ...(t.comments ? { comments: t.comments.bind(t) } : {}),
+    // AU-1: reading the accept signals publishes nothing (passed through).
+    ...(t.acceptSignals ? { acceptSignals: t.acceptSignals.bind(t) } : {}),
   };
 }

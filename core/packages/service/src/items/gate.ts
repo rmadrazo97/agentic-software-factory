@@ -9,11 +9,16 @@
 //   until a member accepts the brief; the accepter then becomes the requester (store's accept).
 // - Its fix carries the `non-member` auto-merge blocker in every report (`itemBlockers`), for good.
 // - The database refuses `gated` going back to false (`work_items_launch_one_way`).
-import type { AuthorOf, AutoMergeBlocker, ItemGateReason, RunTrigger, WorkItem } from '@asf/api';
+import type { AuthorOf, AutoMergeBlocker, ItemGateReason, PersonLevel, RunTrigger, WorkItem } from '@asf/api';
 import type { People } from '../context.js';
 
-/** The gate's answer for one item. `member` carries the requester's opaque ID. */
-export type GateVerdict = { gated: false; requester: string } | { gated: true; reason: ItemGateReason };
+/**
+ * The gate's answer for one item. `member` carries the requester's opaque ID (and, AU-1, the level
+ * `authorize` read just now: a polled item's `level:<x>` request origin).
+ */
+export type GateVerdict =
+  | { gated: false; requester: string; level?: PersonLevel }
+  | { gated: true; reason: ItemGateReason };
 
 /**
  * Judges an item's author. Pure over its two reads; any doubt gates. The caller passes the answer
@@ -30,7 +35,7 @@ export async function judgeAuthor(author: AuthorOf, people: Pick<People, 'author
   } catch {
     return { gated: true, reason: 'unavailable' };
   }
-  if (answer.ok) return { gated: false, requester: answer.person.opaqueId };
+  if (answer.ok) return { gated: false, requester: answer.person.opaqueId, level: answer.person.level };
   return { gated: true, reason: answer.rule === 'level-unreadable' ? 'unavailable' : 'no-level' };
 }
 

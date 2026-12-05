@@ -4,8 +4,10 @@
 // sets them. The tree has passed parse and schema; later layers may still refuse it (validate.ts),
 // and this reads it anyway, so the four spec examples explain under the full spec.
 import type { PolicySpec, Repo } from '@asf/api';
+// AU-8: skills per app and step.
+import { appSkillRowsOf } from '../app-skills.js';
 import { BUILT_IN_POLICY } from '../combine/table.js';
-import { policiesInForce, policySpecOf, toCombined } from '../combine.js';
+import { autopilotOf, policiesInForce, policySpecOf, toCombined } from '../combine.js';
 import { CORE_PACK_ALIAS } from '../core-pack.js';
 import type { Agent } from '../generated/agent.js';
 import type { Factory, Lane, Runner } from '../generated/factory.js';
@@ -35,6 +37,36 @@ export interface BuildOptions {
 function localSource(f: ManifestFile): PolicySource {
   return { spec: policySpecOf(f.parsed.value as Policy), origin: (docPath) => fileOrigin(f, docPath) };
 }
+
+// ---- AU-16 ----
+/**
+ * A local policy in force with its autopilot preset expanded: a value the preset set has the
+ * `autopilot` line as its origin, so explain shows the expansion; everything else is as written.
+ */
+function autopilotSource(tree: Tree, f: ManifestFile): PolicySource {
+  const x = autopilotOf(tree, f);
+  if (x.expanded.length === 0) return localSource(f);
+  const set = x.expanded.map((p) => p.split('.'));
+  const byPreset = (docPath: readonly (string | number)[]): boolean =>
+    set.some((segs) => segs.every((seg, i) => docPath[i + 1] === seg));
+  return {
+    spec: x.spec,
+    origin: (docPath) => fileOrigin(f, byPreset(docPath) ? ['spec', 'autopilot'] : docPath),
+  };
+}
+
+/** `policy.autopilot.expanded` and `.missing`: what the preset set and what it still needs. */
+function addAutopilotRows(rows: RowList, tree: Tree, inForce: readonly ManifestFile[]): void {
+  for (const f of inForce) {
+    const x = autopilotOf(tree, f);
+    if ((f.parsed.value as Policy).spec.autopilot !== true) continue;
+    const at = fileOrigin(f, ['spec', 'autopilot']);
+    rows.add('policy.autopilot.expanded', x.expanded, at);
+    rows.add('policy.autopilot.explicit', x.explicit, at);
+    rows.add('policy.autopilot.missing', x.missing, at);
+  }
+}
+// ---- end AU-16 ----
 
 /** An app's repo as one value: `owner/name`, `.` while the control repo is unknown, or the URL. */
 export function repoText(value: string, controlRepo?: Repo): string {
@@ -221,6 +253,10 @@ function addFactoryRows(
     }
     rows.add(`apps.${name}.path`, app.path, at('apps', name, 'path'));
     rows.add(`apps.${name}.environment`, app.environment, at('apps', name, 'environment'));
+    // AU-8 (issue 14): the effective skills of each step kind (`appSkillRefsFor`).
+    for (const [step, refs] of appSkillRowsOf(app.skills ?? [])) {
+      rows.add(`apps.${name}.skills.${step}`, refs, at('apps', name, 'skills'));
+    }
   }
 
   rows.add('policies', spec.policies, at('policies'));
@@ -269,7 +305,12 @@ function addModelRows(rows: RowList, m: ManifestFile): void {
 function factoryTreeRows(tree: Tree, o: BuildOptions): RowList {
   const rows = new RowList();
   const inForce = policiesInForce(tree);
-  const attributed = attributePolicy(BUILT_IN_POLICY, inForce.map(localSource), o.packPolicies);
+  // AU-16: the autopilot preset expanded, with its own origin.
+  const attributed = attributePolicy(
+    BUILT_IN_POLICY,
+    inForce.map((f) => autopilotSource(tree, f)),
+    o.packPolicies,
+  );
   const f = tree.factory;
   const resolved = resolvePacks(tree, o.packPolicies);
   const one = inForce.length === 1 ? (inForce[0] as ManifestFile) : null;
@@ -286,6 +327,8 @@ function factoryTreeRows(tree: Tree, o: BuildOptions): RowList {
       packsAllow: resolved.allow,
     },
   });
+  // AU-16
+  addAutopilotRows(rows, tree, inForce);
   if (tree.models) addModelRows(rows, tree.models);
   for (const a of tree.agents.values()) addAgentRows(rows, a, attributed.spec);
   return rows;

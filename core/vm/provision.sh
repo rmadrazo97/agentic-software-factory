@@ -6,7 +6,9 @@
 #   bash provision.sh --src <folder>
 #
 # <folder> holds: provision.sh, asf-runner, nftables.conf, skel/, asf-ctl.pub (the service's
-# runner key) and provision.env (key=value lines: claude_version, api_port, mcp_port).
+# runner key) and provision.env (key=value lines: claude_version, api_port, mcp_port). AU-7: also
+# toolchain.sh and toolchains.lock (Node 24 LTS and corepack from the official tarball, checked
+# against the pinned table; Ubuntu's Node 18 is no longer installed: issue #5).
 # Safe to run again: every step converges to the same state. Prints
 # `ASF-PROVISION-OK <claude version> <harness binary path>` as its last line on success.
 #
@@ -60,14 +62,17 @@ while IFS= read -r line || [ -n "$line" ]; do
 done <"$SRC/provision.env"
 [[ $api_port =~ ^[1-9][0-9]{0,4}$ && $mcp_port =~ ^[1-9][0-9]{0,4}$ && $api_port != "$mcp_port" ]] || die "bad ports"
 [[ -z $claude_version || $claude_version =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.]+)?$ ]] || die "bad claude_version"
-for f in asf-runner nftables.conf asf-ctl.pub; do [ -f "$SRC/$f" ] || die "missing $f"; done
+# AU-7: toolchain.sh and toolchains.lock (the VM's Node, checked against the pinned table).
+for f in asf-runner nftables.conf asf-ctl.pub toolchain.sh toolchains.lock; do [ -f "$SRC/$f" ] || die "missing $f"; done
 [ -d "$SRC/skel" ] || die "missing skel/"
 pubkey=$(head -n 1 "$SRC/asf-ctl.pub")
 [[ $pubkey =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+(\ [^\"]*)?$ ]] || die "asf-ctl.pub is not one ed25519 public key"
 
 # ---- packages ----
 need=()
-for p in nftables git sudo openssh-server tar util-linux nodejs npm jq; do
+# AU-7: Node comes from toolchain.sh (the official Node 24 tarball, by checksum), not Ubuntu's
+# nodejs/npm (Node 18, end-of-life); curl and xz-utils fetch and unpack it.
+for p in nftables git sudo openssh-server tar util-linux jq curl ca-certificates xz-utils; do
   dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || need+=("$p")
 done
 if [ "${#need[@]}" -gt 0 ]; then
@@ -244,9 +249,18 @@ systemctl enable asf-nftables.service >/dev/null 2>&1
 systemctl restart asf-nftables.service
 nft list table inet asf >/dev/null || die "the nftables rule is not loaded"
 
+# ---- toolchains (AU-7): Node LTS and corepack for every step, checked against the pinned table ----
+# node=default keeps the major a `factory vm toolchain sync` recorded, else Node 24. Nothing else
+# (Rust, packages) is touched here.
+printf 'node=default\n' >"$SRC/toolchains.env"
+bash "$SRC/toolchain.sh" apply --src "$SRC" || die "toolchain.sh failed"
+[ -x /usr/local/bin/npm ] || die "no npm at /usr/local/bin/npm"
+# npm and claude are Node scripts: the pinned Node first on PATH (the step's PATH reads it first too).
+readonly NODE_PATH_BIN=/usr/local/bin:/usr/bin:/bin
+
 # ---- harness: the pinned, unmodified claude, root-owned outside any home ----
 if [ -z "$claude_version" ]; then
-  claude_version=$(npm view "$CLAUDE_PKG" version 2>/dev/null) || die "cannot read the latest $CLAUDE_PKG version"
+  claude_version=$(PATH=$NODE_PATH_BIN npm view "$CLAUDE_PKG" version 2>/dev/null) || die "cannot read the latest $CLAUDE_PKG version"
   [[ $claude_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected version from npm"
 fi
 hdir=$HARNESS_ROOT/$claude_version
@@ -255,7 +269,7 @@ if [ ! -x "$bin" ]; then
   say "installing $CLAUDE_PKG@$claude_version into $hdir"
   rm -rf "$hdir.partial"
   install -d -m 0755 -o root -g root "$HARNESS_ROOT" "$hdir.partial"
-  npm install --global --prefix "$hdir.partial" --no-fund --no-audit --loglevel=error \
+  PATH=$NODE_PATH_BIN npm install --global --prefix "$hdir.partial" --no-fund --no-audit --loglevel=error \
     "$CLAUDE_PKG@$claude_version" >/dev/null || die "npm install failed"
   rm -rf "$hdir"
   # npm's bin links are relative, so the folder can move.
@@ -264,7 +278,7 @@ fi
 chown -R root:root "$HARNESS_ROOT"
 chmod -R go-w "$HARNESS_ROOT"
 [ -x "$bin" ] || die "no claude binary at $bin"
-got=$(env -i PATH=/usr/bin:/bin HOME=/nonexistent DISABLE_AUTOUPDATER=1 "$bin" --version 2>/dev/null | head -n 1) || true
+got=$(env -i PATH=$NODE_PATH_BIN HOME=/nonexistent DISABLE_AUTOUPDATER=1 "$bin" --version 2>/dev/null | head -n 1) || true
 case $got in
   "$claude_version"*) ;;
   *) die "claude --version printed '$got', expected $claude_version" ;;

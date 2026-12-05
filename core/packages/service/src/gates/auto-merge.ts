@@ -41,6 +41,54 @@ export { relaxedRulesHold } from './ci-check.js';
 /** The one value that turns the switch on (decision 68). */
 export const AUTO_MERGE_ON = 'low-risk' as const;
 
+// ---- autonomy AU-5 ----
+/**
+ * Autonomy AU-5 (decision 89): `agent-reviewed` turns the switch on too, stricter than `low-risk`:
+ * every `low-risk` refusal still holds, and the review agent must have approved the checked head,
+ * the diff must have no check-weakening flag, `factory/verify` must have passed, and the item must
+ * have been accepted by the owner or a standing rule.
+ */
+export const AUTO_MERGE_AGENT_REVIEWED = 'agent-reviewed' as const;
+export type AutoMergeOnMode = typeof AUTO_MERGE_ON | typeof AUTO_MERGE_AGENT_REVIEWED;
+
+/**
+ * The switch's mode across the judging Policies: off (null) unless every one is readable and on;
+ * `agent-reviewed` when any of them says so (the stricter mode wins).
+ */
+export function autoMergeModeOf(configs: readonly (EffectiveConfig | null)[]): AutoMergeOnMode | null {
+  if (configs.length === 0) return null;
+  let mode: AutoMergeOnMode = AUTO_MERGE_ON;
+  for (const c of configs) {
+    const m = c?.policy.autoMerge?.mode;
+    if (m === AUTO_MERGE_AGENT_REVIEWED) mode = AUTO_MERGE_AGENT_REVIEWED;
+    else if (m !== AUTO_MERGE_ON) return null;
+  }
+  return mode;
+}
+
+/** The facts only `agent-reviewed` reads; null where a read failed (refused, fail closed). */
+export interface AgentReviewedFacts {
+  /** The latest `review.agent` row for the checked head says `approve`. */
+  approvedHead: boolean | null;
+  /** The head's diff has a check-weakening flag (AU-6). */
+  weakened: boolean | null;
+  /** `factory/verify` is `success` on the checked head. */
+  verifyPassed: boolean | null;
+  /** The item's brief was accepted by the owner or a standing rule. */
+  accepted: boolean | null;
+}
+
+function agentReviewedRefusals(a: AgentReviewedFacts, r: Set<AutoMergeRefusal>): void {
+  if (a.approvedHead === null || a.weakened === null || a.verifyPassed === null || a.accepted === null) {
+    r.add('data-unavailable');
+  }
+  if (a.approvedHead !== true) r.add('agent-review-missing');
+  if (a.weakened !== false) r.add('check-weakening');
+  if (a.verifyPassed !== true) r.add('checks-not-green');
+  if (a.accepted !== true) r.add('not-accepted');
+}
+// ---- end AU-5 ----
+
 /**
  * Paths only a person merges, whatever the switch and the Policy's `autoMerge.paths` say: the
  * always-human paths (the factory's own definition, the switch among it; the CI and its checks;
@@ -49,9 +97,12 @@ export const AUTO_MERGE_ON = 'low-risk' as const;
  */
 export const AUTO_MERGE_PROTECTED_PATHS: readonly string[] = [...ALWAYS_HUMAN_PATHS, 'docs/CODEOWNERS'];
 
-/** Whether the switch is on: every judging Policy readable and set to `low-risk`. */
+/**
+ * Whether the switch is on: every judging Policy readable and set to `low-risk` (or, autonomy AU-5,
+ * `agent-reviewed`: `autoMergeModeOf` says which).
+ */
 export function autoMergeSwitch(configs: readonly (EffectiveConfig | null)[]): boolean {
-  return configs.length > 0 && configs.every((c) => c !== null && c.policy.autoMerge?.mode === AUTO_MERGE_ON);
+  return autoMergeModeOf(configs) !== null;
 }
 
 /**
@@ -71,7 +122,8 @@ export function reviewsOptional(configs: readonly (EffectiveConfig | null)[], ap
  */
 export function autoMergeSwitchView(config: EffectiveConfig): AutoMergeSwitchView {
   return {
-    mode: autoMergeSwitch([config]) ? AUTO_MERGE_ON : AUTO_MERGE_MODE,
+    // autonomy AU-5: the mode in force (`agent-reviewed` or `low-risk`), or report-only.
+    mode: autoMergeModeOf([config]) ?? AUTO_MERGE_MODE,
     apps: Object.keys(config.apps)
       .sort()
       .map((app) => ({ app, reviews: reviewsOptional([config], app) ? 'optional' : APP_REVIEWS_DEFAULT })),
@@ -164,6 +216,8 @@ export interface AutoMergeFacts {
    * caller from before VS-3, whose stored report at the tier already holds the blocker.
    */
   cooldownVersion?: string | null;
+  /** Autonomy AU-5: present in `agent-reviewed` mode only (absent: `low-risk`, as before). */
+  agentReviewed?: AgentReviewedFacts;
 }
 
 const green = (checks: readonly { name: string; status: string }[]) =>
@@ -217,5 +271,7 @@ export function autoMergeRefusals(f: AutoMergeFacts): AutoMergeRefusal[] {
     if (f.now.state !== 'open' || f.now.mergeable !== true) r.add('not-mergeable');
   }
   if (f.killed !== false) r.add('killed');
+  // autonomy AU-5
+  if (f.agentReviewed !== undefined) agentReviewedRefusals(f.agentReviewed, r);
   return AUTO_MERGE_REFUSALS.filter((x) => r.has(x));
 }

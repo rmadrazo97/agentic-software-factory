@@ -25,6 +25,7 @@ import {
 } from '@asf/api';
 import type { RaisedNeedsYou } from '@asf/raise';
 import type { LaneReads, ServiceContext } from '../context.js';
+import { conflictNeedsYou } from '../review/conflict-state.js'; // AU-12
 import { laneReads } from '../session/lane.js';
 import { branchUrl, displayLine, prUrl, repoOf } from './common.js';
 import { briefCandidates, type LaneRows, laneRows, postedBriefs } from './lane-rows.js';
@@ -262,7 +263,12 @@ async function runPrRows(
   const rows: Row<'run-pr'>[] = [];
   let missing = false;
   for (const run of runs) {
-    if (run.prNumber === null || run.tier === null) continue;
+    if (run.prNumber === null) continue;
+    // AU-12: a pull request handed to a person for a conflict is a row whatever its tier (a
+    // conflict fix clears it); with no tier yet it is listed for full review.
+    const conflict = await conflictNeedsYou(ctx, run);
+    if (run.tier === null && !conflict) continue;
+    const tier = run.tier ?? 'full-review';
     const facts = await runFacts(ctx, run);
     const repo = facts?.repo;
     if (!repo || !facts) {
@@ -271,18 +277,19 @@ async function runPrRows(
     }
     rows.push({
       kind: 'run-pr',
-      id: `run-pr:${run.id}:${run.tier}`,
+      id: `run-pr:${run.id}:${tier}`,
       key: facts.key,
       app: run.app,
       runId: run.id,
       title: facts.title,
       prNumber: run.prNumber,
       prUrl: prUrl(repo, run.prNumber),
-      tier: run.tier,
+      tier,
       tierReasons: await tierReasons(ctx, run.id),
       state: run.state,
       waitKind: run.waitKind,
       ...controlPr(ctx, run),
+      ...(conflict ? { needs: 'conflict' as const } : {}), // AU-12
     });
   }
   rows.sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || a.key.localeCompare(b.key));

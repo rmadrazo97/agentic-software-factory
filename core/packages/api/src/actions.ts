@@ -49,6 +49,8 @@ import {
   WorkItemKeySchema,
 } from './ids.js';
 import { OperatorSessionRowSchema, ReplayViewSchema, RunnerNameSchema } from './launch.js';
+// AU-17: the rule suggestions' optional action.
+import { LearnSuggestionsInputSchema, LearnSuggestionsOutputSchema } from './learn.js';
 import { PACK_REFUSALS } from './pack.js';
 import { EVIDENCE_STATES, PERSON_CLOSE_REASONS } from './raise.js';
 import {
@@ -78,6 +80,8 @@ import {
   WAIT_KINDS,
 } from './states.js';
 import { BriefBodySchema, STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
+// AU-7: the optional `vmToolchains` action (the PoC VM's toolchains, wanted against found).
+import { VmToolchainsViewSchema } from './toolchains.js';
 import { AlertWeekCountsSchema } from './triggers.js';
 import { IsoWeekSchema } from './week.js';
 
@@ -303,6 +307,8 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       waitKind: z.enum(WAIT_KINDS).nullable(),
       /** v0.3: an onboarding run's control-repo pull request (opened first; both need the owner's merge). */
       controlPr: ControlPrSchema.optional(),
+      /** AU-12: the pull request conflicts with its base and the service handed it to a person. */
+      needs: z.literal('conflict').optional(),
     })
     .strict(),
   z
@@ -615,6 +621,10 @@ export const DIGEST_MERGE_AUTO_MAX = 200;
  * whether its repo is marked review-optional (`apps.<name>.reviews`). Codes and names only. The
  * factory `status` and the digest show it.
  */
+/** P-H1: the review agent's kit in the locked core pack, as factory `status` reports it. */
+export const REVIEW_KIT_STATES = ['ok', 'missing'] as const;
+export type ReviewKitState = (typeof REVIEW_KIT_STATES)[number];
+
 export const AutoMergeSwitchViewSchema = z
   .object({
     mode: z.enum(AUTO_MERGE_MODES),
@@ -1032,6 +1042,17 @@ export const ACTIONS = {
            * applied config, or an older service's answer.
            */
           autoMerge: AutoMergeSwitchViewSchema.optional(),
+          /**
+           * P-H1: whether the review agent can run, present only while the applied Policy turns it
+           * on (`reviewAgent`, or the autopilot preset). `missing`: the locked core pack has no
+           * `core:review` kit (pinned before AU-4), so every agent review is refused and
+           * agent-reviewed auto-merge merges nothing. Absent: the agent is off, the pack could not
+           * be loaded (its own refusal says so), or an older service.
+           */
+          reviewAgent: z
+            .object({ kit: z.enum(REVIEW_KIT_STATES) })
+            .strict()
+            .optional(),
         })
         .strict(),
       z
@@ -1504,6 +1525,36 @@ export const OPTIONAL_ACTIONS = {
     doors: ['mcp'],
     path: null,
     mcpTool: 'external_status',
+    mutates: false,
+  }),
+  // ---- AU-17: rule suggestions ("you accepted N <route> items on <app> in 30 days with no changes
+  // requested: add a standing rule?"). Served only while `policy.spec.learn: true` is applied; off,
+  // the route answers as an unbound one (`not-found`, "no such action"). Read-only; a suggestion is
+  // never applied by the service. ----
+  learnSuggestions: action({
+    name: 'learnSuggestions',
+    summary: 'Standing accept rules the owner might add, from the last 30 days of accepts',
+    input: LearnSuggestionsInputSchema,
+    output: LearnSuggestionsOutputSchema,
+    doors: ['cli', 'slack'],
+    path: '/v1/learn/suggestions',
+    mcpTool: null,
+    mutates: false,
+  }),
+  /**
+   * AU-7 (plan-autonomy §3; issue #5): the PoC VM's toolchains, the applied apps' declarations and
+   * the VM's manifest as last probed. `cli` door only, served only on the PoC VM adapter; read only
+   * (the install is `factory vm toolchain sync`, on the host). Its own action: `status` and
+   * `config` do not grow (inv-X-1).
+   */
+  vmToolchains: action({
+    name: 'vmToolchains',
+    summary: "The PoC VM's toolchains: what the apps declare and what the VM holds",
+    input: z.object({}).strict(),
+    output: VmToolchainsViewSchema,
+    doors: ['cli'],
+    path: '/v1/vm/toolchains',
+    mcpTool: null,
     mutates: false,
   }),
 } as const;

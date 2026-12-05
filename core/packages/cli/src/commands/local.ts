@@ -1,5 +1,6 @@
 // Local commands (plan §10): `start` (the launcher), `up` (start-up script), `logout` (drop the
 // cached user token). `validate` is in validate.ts.
+import { DEFAULT_INSTANCE } from '@asf/api';
 import { connect } from '../connect.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
@@ -71,7 +72,13 @@ export const UP_WAIT_MS = 60_000;
 export async function upCommand(deps: CliDeps, extra: readonly string[]): Promise<ExitCode> {
   const script = await deps.upScriptPath();
   if (!script) throw new CliError('the start-up script (scripts/poc.sh) was not found: run scripts/poc-setup.sh');
-  const code = await deps.runScript(script, ['up', ...extra]);
+  // AU-11: a named instance is passed to the script, which picks that instance's folders and ports.
+  const named = deps.instance !== undefined && deps.instance !== DEFAULT_INSTANCE;
+  const code = await deps.runScript(script, [
+    ...(named ? ['--instance', deps.instance as string] : []),
+    'up',
+    ...extra,
+  ]);
   if (code !== 0) throw new CliError(`start-up failed (exit ${code})`);
 
   const { client, url } = await connect(deps);
@@ -98,13 +105,13 @@ export async function upCommand(deps: CliDeps, extra: readonly string[]): Promis
  */
 export async function loginCommand(deps: CliDeps): Promise<ExitCode> {
   await getUserToken(deps);
-  await markActAsPerson(deps.homeDir);
+  await markActAsPerson(deps.homeDir, deps.instance);
   deps.io.out('Signed in: this CLI now acts as you, at your level, until the token expires or `factory logout`.');
   return EXIT.ok;
 }
 
 export async function logoutCommand(deps: CliDeps): Promise<ExitCode> {
-  const dropped = await dropUserToken(deps.homeDir);
+  const dropped = await dropUserToken(deps.homeDir, deps.instance);
   deps.io.out(dropped ? 'Dropped the cached GitHub token.' : 'No cached GitHub token.');
   return EXIT.ok;
 }

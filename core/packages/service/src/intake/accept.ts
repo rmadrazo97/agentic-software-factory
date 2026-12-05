@@ -211,8 +211,11 @@ export async function handleAccept(
     if (!a.ok) throw await refuse(ctx, caller, item.id, { ...R.notOwner, rule: a.rule, message: PEOPLE_LINES[a.rule] });
     // The accept is the person's act: their opaque ID is the actor of what it writes.
     caller = { ...caller, actor: personActor(a.person.opaqueId, caller.door), person: a.person };
-  } else if (user.id !== owner.id || user.login.toLowerCase() !== owner.login.toLowerCase()) {
+  } else if (user.id !== owner.id) {
     throw await refuse(ctx, caller, item.id, R.notOwner);
+  } else if (user.login.toLowerCase() !== owner.login.toLowerCase()) {
+    // R-L (owner rename): the forge ID is authoritative; the login is only checked for a warning.
+    ctx.log.warn('owner.login-mismatch', { key: item.key, fix: 'update-owner-login-in-service-yaml' });
   }
 
   // The repo must still be in the linked account (decision 47's scope; v0.8: a client organisation).
@@ -360,9 +363,10 @@ const HANDOVER_MESSAGES = {
  * `Handover.resolveStart`, failing closed: a refused scan, an unwired part or any other failure
  * logs `handover.refused` and refuses the accept with rule `session-head-*`; nothing is created.
  */
-async function resolveStart(
+// AU-1: exported for the service's accept on the owner's behalf (`auto-accept.ts`), which logs as `service`.
+export async function resolveStart(
   ctx: ServiceContext,
-  caller: Caller,
+  caller: Pick<Caller, 'actor'>,
   item: { id: string; key: string; app: string },
   requesterId: number,
 ): Promise<HandoverStart> {
@@ -393,10 +397,15 @@ async function refuse(ctx: ServiceContext, caller: Caller, workItemId: string | 
   return refuseAccept(ctx, caller.actor, workItemId, r.check, { code: r.code, rule: r.rule, message: r.message });
 }
 
-/** The run's fixed fields, from the applied config and the adapters. Missing data refuses. */
-function newRunFields(
+/**
+ * The run's fixed fields, from the applied config and the adapters. Missing data refuses. AU-1:
+ * exported for `auto-accept.ts`; `personAccepted` false (a raised item a rule accepted) starts the
+ * run in the background class. Default true: a person's accept, as before.
+ */
+export function newRunFields(
   ctx: ServiceContext,
   i: { workItemId: string; app: string; appCommit: string; config: EffectiveConfig },
+  personAccepted = true,
 ): Omit<NewRun, 'briefId' | 'trigger'> {
   const { config } = i;
   const modelId = Object.hasOwn(config.models.tiers, config.runner.model)
@@ -423,6 +432,6 @@ function newRunFields(
     appCommit: i.appCommit,
     branch: '',
     // v0.8 agentic defence (§4): written at insert. A person's accept; VS-3 adds the security class.
-    startClass: startClassOf({ kind: 'run', trigger: 'request', acceptedByLevelHolder: true }),
+    startClass: startClassOf({ kind: 'run', trigger: 'request', acceptedByLevelHolder: personAccepted }),
   };
 }

@@ -6,6 +6,8 @@ description: Reports one finding outside the brief with the factory's `raise` to
 
 While you build or fix, you may find a problem the brief does not cover: a bug elsewhere, a test that fails without your change, a security weakness. Do not fix it and do not widen your change. When the factory gave you the tool `raise`, you may report it once. A person reads it later and decides whether it becomes work; nothing starts until then.
 
+Lead with the answer: one line, then the detail. Any text a person reads (a summary, a report, a review brief, a pull request body) opens with one line that says the outcome.
+
 ## When to raise
 Raise only when every point holds:
 - **Outside the brief.** A problem inside the brief is yours to fix in this change. A problem on the pull request you are fixing belongs in your `summary`, not in a raise.

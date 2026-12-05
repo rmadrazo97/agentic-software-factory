@@ -5,7 +5,11 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   checkPostgresUrl,
+  DEFAULT_DAILY_RUN_CAP,
+  defaultDailyRunCap,
+  LOCAL_DAILY_RUN_CAP,
   loadServiceConfig,
+  MAX_DAILY_RUN_CAP,
   parseServiceConfig,
   readApiToken,
   readPrivateFile,
@@ -374,5 +378,37 @@ describe('v0.6: deploy (the sandbox adapter, the run proxy, the seat box)', () =
         }
       })(),
     ).toEqual(['deploy.proxy.seatPort']);
+  });
+});
+
+// AU-11: the daily run cap has one source of truth (this parser); named instances keep their own mirrors.
+describe('AU-11: dailyRunCap by mode, mirrorRoot', () => {
+  const local = { ...VALID, deploy: { mode: 'local' } };
+  it('absent: 1000 in local mode, 10 otherwise (as before); a number always wins', () => {
+    expect(parseServiceConfig(local).dailyRunCap).toBe(LOCAL_DAILY_RUN_CAP);
+    expect(LOCAL_DAILY_RUN_CAP).toBe(1000);
+    expect(parseServiceConfig(VALID).dailyRunCap).toBe(DEFAULT_DAILY_RUN_CAP);
+    expect(defaultDailyRunCap(undefined)).toBe(10);
+    expect(defaultDailyRunCap('local')).toBe(1000);
+    expect(parseServiceConfig({ ...local, dailyRunCap: 10 }).dailyRunCap).toBe(10);
+    expect(parseServiceConfig({ ...local, dailyRunCap: 0 }).dailyRunCap).toBe(0);
+    expect(parseServiceConfig({ ...VALID, dailyRunCap: 1000 }).dailyRunCap).toBe(1000);
+  });
+
+  it('a cap over 1000, negative or fractional is refused, never clamped', () => {
+    expect(MAX_DAILY_RUN_CAP).toBe(1000);
+    for (const bad of [1001, -1, 2.5, '50']) {
+      expect(
+        codeOf(() => parseServiceConfig({ ...local, dailyRunCap: bad })),
+        String(bad),
+      ).toBe('invalid');
+    }
+  });
+
+  it('mirrorRoot: absent as before; an absolute folder is taken; a relative one is refused', () => {
+    expect(parseServiceConfig(VALID).mirrorRoot).toBeUndefined();
+    const root = '/home/octo/.local/share/asf/instances/acme/mirrors';
+    expect(parseServiceConfig({ ...VALID, mirrorRoot: root }).mirrorRoot).toBe(root);
+    expect(codeOf(() => parseServiceConfig({ ...VALID, mirrorRoot: 'mirrors' }))).toBe('invalid');
   });
 });

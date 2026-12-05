@@ -51,6 +51,15 @@ export const RUN_REASONS = [
    * model map no longer selects (from V7-11: `seat`) is cancelled with this reason, never started.
    */
   'route-changed',
+  // ---- autonomy AU-3 (fix budget split) ----
+  /**
+   * AU-3: a change request arrived after the run's review fix budget (`Policy.fixSteps`) was used.
+   * The run fails with it (`followUpOnExhausted` off), or is cancelled with it once a follow-up
+   * item took the request over (`followUpOnExhausted: true`). Only when `fixSteps` or
+   * `followUpOnExhausted` is set: with neither, the shared budget of two fails `checks` (v0.1).
+   */
+  'review',
+  // ---- end AU-3 ----
 ] as const;
 export type RunReason = (typeof RUN_REASONS)[number];
 
@@ -140,6 +149,13 @@ export const TIER_REASONS = [
   'area-cap',
   'diff-truncated',
   'data-unavailable',
+  // ---- autonomy AU-6 (check-weakening guard) ----
+  /**
+   * AU-6: the diff weakens a check (a toolchain pin, CI or lint config, a new suppression, a
+   * deleted test, a change outside the app root). Always on: it only adds full review.
+   */
+  'check-weakening',
+  // ---- end AU-6 ----
   /** v0.3 §3.2: a Program run's pull request (specs only) always gets full review. */
   'program',
   /** v0.3 §3.4: both onboarding pull requests always get full review; the service merges neither. */
@@ -494,7 +510,10 @@ export const DIFF_COVERAGE_STATUS = 'diff-coverage' as const;
  *   when every check and blocker passes. Every other tier stays report-only.
  * Packs cannot turn it on: under the floor rule a pack policy's `mode` only narrows the base's.
  */
-export const AUTO_MERGE_MODES = ['report-only', 'low-risk'] as const;
+// autonomy AU-5: `agent-reviewed` (least permissive first, so it sits between): every `low-risk`
+// condition, and also the review agent's approval of the head, no check-weakening flag, and an item
+// accepted by the owner or a standing rule (`gates/auto-merge.ts`).
+export const AUTO_MERGE_MODES = ['report-only', 'agent-reviewed', 'low-risk'] as const;
 export type AutoMergeMode = (typeof AUTO_MERGE_MODES)[number];
 /** The default: the switch is off (decision 68). */
 export const AUTO_MERGE_MODE = 'report-only' as const satisfies AutoMergeMode;
@@ -548,6 +567,21 @@ export const AUTO_MERGE_REFUSALS = [
   'killed',
   'not-mergeable',
   'data-unavailable',
+  // ---- autonomy AU-5, AU-6 (mode `agent-reviewed`) ----
+  /** AU-5: the review agent did not approve the head (no review, a request for changes, an error). */
+  'agent-review-missing',
+  /** AU-6: the diff weakens a check (`checkWeakeningHits`); only a person merges it. */
+  'check-weakening',
+  /** AU-5: the item's brief was not accepted by the owner or a standing accept rule. */
+  'not-accepted',
+  // ---- end AU-5, AU-6 ----
+  // ---- AU-16 ----
+  /**
+   * AU-16: the change's effective risk is above `autoMergeMaxRisk` (or unknown), and no authorized
+   * person's `/approve` covers the head (`service/src/autopilot/merge-gate.ts`).
+   */
+  'risk',
+  // ---- end AU-16 ----
 ] as const;
 export type AutoMergeRefusal = (typeof AUTO_MERGE_REFUSALS)[number];
 

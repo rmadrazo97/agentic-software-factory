@@ -130,6 +130,12 @@
           "description": "A tag vX.Y.Z or a full commit SHA. No branches.",
           "type": "string",
           "pattern": "^(v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)|[0-9a-f]{40})$"
+        },
+        "path": {
+          "description": "AU-11: the pack's folder inside the repository at ref (e.g. packs/core in the factory repo). Absent: the repository root. No '.' or '..' segment; the lock hashes that subtree only.",
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$"
         }
       }
     },
@@ -237,6 +243,56 @@
         "environment": {
           "description": "Path to the app's devcontainer.json, relative to the app root.",
           "$ref": "#/$defs/relPath"
+        },
+        "maxParallelRuns": {
+          "description": "AU-12: at most this many runs of the app at once (running or waiting); another waits in the queue. Absent: no limit of the app's own.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "skills": {
+          "$comment": "AU-8 (issue 14): skills in tiers.",
+          "description": "Skill refs attached to this app: a bare name is .factory/skills/<name>/SKILL.md, core:<name> a skill of the pinned core pack. Their text reaches this app's spec, build, fix, verify and review steps only.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/ref" }
+        },
+        "tracker": {
+          "description": "AU-2: the app's own tracker. issues: the app repo's GitHub issues with the deployment's tracker label are polled, and requests for the app are filed there. Omitted: the control tracker only.",
+          "type": "string",
+          "enum": ["issues"]
+        },
+        "toolchains": { "$ref": "#/$defs/toolchains" }
+      }
+    },
+    "toolchains": {
+      "$comment": "AU-7 (plan-autonomy): the app's VM toolchains, installed by `factory vm toolchain sync`.",
+      "title": "Toolchains",
+      "description": "What the app needs in the local VM. Omitted: the VM's default (Node 24 LTS with corepack). `factory vm toolchain sync` installs it, every download checked against vm/toolchains.lock.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "node": {
+          "description": "The Node major (22 or 24): the pinned release of that major.",
+          "type": "integer",
+          "enum": [22, 24]
+        },
+        "rust": {
+          "description": "An exact Rust release, e.g. 1.91.1: installed with rustup --profile minimal.",
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,3})\\.(0|[1-9][0-9]{0,3})\\.(0|[1-9][0-9]{0,3})$"
+        },
+        "rustComponents": {
+          "description": "Extra rustup components. Needs rust.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["clippy", "rustfmt", "rust-src"] }
+        },
+        "packages": {
+          "description": "Ubuntu packages (apt), by plain name: e.g. libgtk-3-dev, libxkbcommon-dev.",
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 64,
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9+.-]{0,61}[a-z0-9]$" }
         }
       }
     }

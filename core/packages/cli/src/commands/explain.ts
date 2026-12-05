@@ -5,7 +5,24 @@
 // `--diff <ref>` reads `.factory/` at two commits with the person's own git (no checkout, so no
 // hook or filter runs) and prints only the rows whose effective value, bound or origin file changed.
 import { resolve } from 'node:path';
-import { type ExplainRow, FACTORY_FILES, formatSpecProblem, type Repo, SpecNotBuilt, type SpecProblem } from '@asf/api';
+import {
+  type AutoAcceptRule,
+  // AU-16
+  type BriefKind,
+  type ExplainRow,
+  FACTORY_FILES,
+  formatSpecProblem,
+  ITEM_ROUTES,
+  type ItemRoute,
+  matchAutoAcceptRule,
+  // AU-1
+  REQUEST_ORIGINS,
+  type Repo,
+  type RequestOrigin,
+  type RiskLevel,
+  SpecNotBuilt,
+  type SpecProblem,
+} from '@asf/api';
 import { InvalidArgumentError } from 'commander';
 import { repoFromRemote } from '../app.js';
 import type { CliDeps, SpecExplain } from '../deps.js';
@@ -24,7 +41,114 @@ export interface ExplainOptions {
   diff?: string;
   path?: string;
   json?: boolean;
+  /** AU-1: `<app>:<route>:<requester>`: which standing rule would accept such a brief. */
+  wouldAccept?: WouldAccept;
 }
+
+// ---- AU-1: which standing rule would accept a brief ----
+
+export interface WouldAccept {
+  app: string;
+  route: ItemRoute;
+  requester: RequestOrigin;
+  // AU-16: optional `:<kind>:<risk>` (the brief's kind and effective risk); absent: unclassified.
+  kind?: BriefKind;
+  risk?: RiskLevel;
+}
+
+/** `--would-accept <app>:<route>:<requester>`, e.g. `my-app:direct:owner`. */
+export function parseWouldAccept(v: string): WouldAccept {
+  // AU-16: an optional `:<kind>:<risk>` tail, split off first (a requester may hold one colon).
+  const tail = /^(.*):(maintenance|bugfix|small-feature|feature):(low|medium|high)$/.exec(v);
+  const head = tail ? (tail[1] as string) : v;
+  const m = /^([a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?):([a-z]+):([a-z:-]+)$/.exec(head);
+  const route = m?.[2] as ItemRoute | undefined;
+  const requester = m?.[3] as WouldAccept['requester'] | undefined;
+  if (
+    !m?.[1] ||
+    !route ||
+    !requester ||
+    !(ITEM_ROUTES as readonly string[]).includes(route) ||
+    !(REQUEST_ORIGINS as readonly string[]).includes(requester)
+  ) {
+    throw new InvalidArgumentError(
+      `<app>:<route>:<requester>[:<kind>:<risk>], route one of ${ITEM_ROUTES.join('|')}, requester one of ${REQUEST_ORIGINS.join('|')}`,
+    );
+  }
+  return {
+    app: m[1],
+    route,
+    requester,
+    ...(tail ? { kind: tail[2] as BriefKind, risk: tail[3] as RiskLevel } : {}),
+  };
+}
+
+/** The effective standing rules, read back from the rows (`policy.autoAccept[i].*`), in order. */
+export function rulesFromRows(rows: readonly ExplainRow[]): { rule: AutoAcceptRule; row: ExplainRow }[] {
+  const out: { rule: AutoAcceptRule; row: ExplainRow }[] = [];
+  for (let i = 0; ; i++) {
+    const get = (k: string) => rows.find((r) => r.path === `policy.autoAccept[${i}].${k}`);
+    const app = get('app');
+    if (!app) return out;
+    const list = (r: ExplainRow | undefined) => (Array.isArray(r?.value) ? r.value.map(String) : []);
+    out.push({
+      rule: {
+        app: String(app.value),
+        routes: list(get('routes')) as AutoAcceptRule['routes'],
+        requesters: list(get('requesters')) as AutoAcceptRule['requesters'],
+        expires: String(get('expires')?.value ?? ''),
+        // AU-16: the rule's filters, when it names them.
+        ...(get('kinds') ? { kinds: list(get('kinds')) as BriefKind[] } : {}),
+        ...(get('maxRisk') ? { maxRisk: String(get('maxRisk')?.value) as RiskLevel } : {}),
+      },
+      row: app,
+    });
+  }
+}
+
+/**
+ * The verdict line for a brief of `w` (no open questions, not cross-app, not private; a raised item
+ * with checked evidence), from the same function the service decides with (`matchAutoAcceptRule`).
+ */
+export function wouldAcceptLine(rows: readonly ExplainRow[], w: WouldAccept, now: Date): { ok: boolean; text: string } {
+  const rules = rulesFromRows(rows);
+  const triggers = (path: string) => {
+    const v = rows.find((r) => r.path === path)?.value;
+    return Array.isArray(v) ? v.map(String) : [];
+  };
+  // The request lane's triggers (`lane.triggers`), as the service reads `config.lane.triggers`.
+  const laneTakesRequests = triggers('lane.triggers').includes('request');
+  const d = matchAutoAcceptRule(
+    {
+      app: w.app,
+      route: w.route,
+      questions: 0,
+      crossApp: false,
+      origin: w.requester,
+      private: false,
+      gated: false,
+      event: false,
+      evidence: w.requester === 'raised' ? 'checked' : null,
+      programChild: false,
+      appTakesRequests: laneTakesRequests && triggers(`policy.apps.${w.app}.triggers`).includes('request'),
+      // AU-16
+      kind: w.kind ?? null,
+      risk: w.risk ?? null,
+    },
+    rules.map((r) => r.rule),
+    now,
+  );
+  const what = `${w.app} ${w.route} brief from ${w.requester}${w.kind ? ` (${w.kind}, risk ${w.risk})` : ''}`;
+  if ('rule' in d) {
+    const row = rules[d.index]?.row;
+    return {
+      ok: true,
+      text: `would accept: policy.autoAccept[${d.index}] accepts a ${what} (${row ? formatOrigin(row.origin) : 'policy'}, expires ${d.rule.expires})`,
+    };
+  }
+  return { ok: false, text: `would not accept: no standing rule accepts a ${what} (${d.refused})` };
+}
+// ---- end AU-1 ----
 
 /** `[target]`: a row path or its prefix, in `ExplainRowSchema`'s alphabet (`agent/build`, `lanes.development`). */
 export function parseTarget(v: string): string {
@@ -240,6 +364,15 @@ async function explainHere(
   const { mode, files } = await readFactoryTree(root);
   if (mode === 'pack') throw new CliError(`${root} is a pack; explain reads a .factory/ folder`, EXIT.refused);
   const rows = explainOrRefuse(run, files, target, await controlRepoOf(deps, root), root);
+  // AU-1: `--would-accept`: the verdict alone (every row read, whatever the target).
+  if (o.wouldAccept) {
+    const all =
+      target === undefined ? rows : explainOrRefuse(run, files, undefined, await controlRepoOf(deps, root), root);
+    const v = wouldAcceptLine(all, o.wouldAccept, deps.now());
+    if (o.json) deps.io.out(JSON.stringify({ wouldAccept: v.ok, line: v.text }, null, 2));
+    else deps.io.out(v.text);
+    return v.ok ? EXIT.ok : EXIT.refused;
+  }
   if (o.json) {
     deps.io.out(JSON.stringify({ rows }, null, 2));
   } else if (rows.length > 0) {
@@ -297,6 +430,7 @@ async function explainDiff(
 
 export async function explainCommand(deps: CliDeps, target: string | undefined, o: ExplainOptions): Promise<ExitCode> {
   const root = rootOf(deps, o.path);
+  if (o.wouldAccept && o.diff !== undefined) throw new CliError('--would-accept reads HEAD only; drop --diff');
   const run = await deps.loadSpecExplain();
   try {
     return o.diff === undefined

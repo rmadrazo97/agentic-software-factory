@@ -10,6 +10,7 @@
 // ends; a queued run's is not skipped (review m3), and its start check refuses `text-expired`.
 import { TEXT_TTL_DAYS } from '@asf/api';
 import type { Retention, ServiceContext } from '../context.js';
+import { lessonsOf } from '../learn/record.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -78,6 +79,15 @@ export function createRetention(
         return 1;
       });
       c.log.info('observe.text_expired', { texts, briefs });
+    }
+    // AU-17: expired lessons are deleted whether or not learning is still on (empty table: nothing).
+    const lessons = lessonsOf(c.store);
+    if (lessons) {
+      await part(c, 'lessons', async () => {
+        const n = await lessons.deleteExpired(now);
+        if (n > 0) c.log.info('observe.lessons_expired', { lessons: n });
+        return n;
+      });
     }
     let logRows = 0;
     if (lastPruneMs === null || now.getTime() - lastPruneMs >= pruneEveryMs) {

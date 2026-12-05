@@ -31,6 +31,7 @@ import {
   notWiredFullLineParts,
   notWiredObservationParts,
   type Programs,
+  type PublishExtras,
   type Publisher,
   type PublishResult,
   type RunControl,
@@ -188,8 +189,10 @@ export class ScriptedSteps implements StepExecutor {
 
 /** Publishes by pushing one file to the run's branch, as WP-13 would; or refuses as scripted. */
 export class StubPublisher implements Publisher {
-  next: PublishResult['kind'] | 'refuse-forbidden' = 'published';
+  next: PublishResult['kind'] | 'refuse-forbidden' | 'refuse-conflict' = 'published'; // AU-12: refuse-conflict
   calls = 0;
+  /** AU-12: the extras of each publish, in order. */
+  readonly extras: PublishExtras[] = [];
   constructor(
     private readonly store: Store,
     private readonly forge: FakeForge,
@@ -198,12 +201,19 @@ export class StubPublisher implements Publisher {
   async checkout(): Promise<Readable> {
     return Readable.from([]);
   }
-  async publishStep(runId: string, _stepId: string, worktree: Readable): Promise<PublishResult> {
+  async publishStep(
+    runId: string,
+    _stepId: string,
+    worktree: Readable,
+    extras: PublishExtras = {},
+  ): Promise<PublishResult> {
     for await (const _ of worktree) {
       // drain
     }
     this.calls += 1;
+    this.extras.push(extras);
     if (this.next === 'refuse-forbidden') return { kind: 'refused', check: 'forbidden-path', paths: ['.github/x'] };
+    if (this.next === 'refuse-conflict') return { kind: 'refused', check: 'conflict-unresolved', paths: ['src/x'] };
     if (this.next === 'unchanged') return { kind: 'unchanged' };
     const run = (await this.store.getRun(runId)) as Run;
     const head = await this.forge.pushAs(this.repo, run.branch, {
@@ -405,6 +415,8 @@ export interface WaitingRunOptions {
   onboardRepo?: Repo;
   /** The files the build pushes (default: one change to `src/export.ts`). */
   files?: Record<string, string>;
+  /** Autonomy review fixes (S-M1): the run starts from a pull request's head (`session-head`). */
+  startFrom?: { sessionPr: number };
 }
 
 /** An item through accept, claim and build: run `waiting (ci)` with an open factory PR. */
@@ -467,6 +479,7 @@ export async function waitingRun(
       branch,
       startClass: 'person-accepted',
     },
+    ...(opts.startFrom ? { startFrom: 'session-head' as const, sessionPr: opts.startFrom.sessionPr } : {}),
   });
   await store.claimNextRun({ workerId: 'w1', now: new Date(), leaseMs: 60_000 });
   await store.moveRun(queued.id, {

@@ -94,7 +94,7 @@ export function checkWorkflow(file: string, text: string): CheckFailure[] {
       const k = scalarString(p.key as Node);
       const v = p.value as Node | null;
       const line = lineOf(p.key as Node);
-      if (k === 'runs-on' && !isHostedRunner(v)) out.push(fail('workflow-self-hosted', line));
+      if (k === 'runs-on' && !isHostedRunner(v, job)) out.push(fail('workflow-self-hosted', line));
       if (k === 'environment') out.push(fail('workflow-environment', line));
       if (k === 'uses' && !(isScalar(v) && typeof v.value === 'string' && v.value.startsWith('./'))) {
         out.push(fail('workflow-external-reusable', line));
@@ -202,11 +202,64 @@ function isReadOnly(n: Node | null): boolean {
   });
 }
 
-/** A GitHub-hosted runner: literal labels only, none `self-hosted`. Groups and expressions fail closed. */
-function isHostedRunner(n: Node | null): boolean {
+// AU-9: the one expression a runner label may be, a matrix key read whole.
+const MATRIX_LABEL = /^\$\{\{\s*matrix\.([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}$/;
+
+/**
+ * A GitHub-hosted runner: literal labels only, none `self-hosted`. Groups and expressions fail
+ * closed, except (AU-9) a label that is exactly `${{ matrix.<name> }}` where every value the job's
+ * matrix gives `<name>` is itself such a literal label (`matrix.<name>` a literal list, and any
+ * `include` entry that sets it a literal too).
+ */
+function isHostedRunner(n: Node | null, job?: YAMLMap): boolean {
   const labels = literalList(n);
   if (!labels || labels.length === 0) return false;
-  return labels.every((l) => !/self-hosted/i.test(l) && !l.includes('${{'));
+  return labels.every((l) => {
+    const m = MATRIX_LABEL.exec(l);
+    if (m?.[1] && job) {
+      const values = matrixValues(job, m[1]);
+      return values !== null && values.length > 0 && values.every(isHostedLabel);
+    }
+    return isHostedLabel(l);
+  });
+}
+
+function isHostedLabel(l: string): boolean {
+  return l.trim() !== '' && !/self-hosted/i.test(l) && !l.includes('${{');
+}
+
+/**
+ * AU-9: every value `strategy.matrix.<key>` can take, or null when one is not a literal string
+ * (an expression matrix, a non-string item, an `include` entry that is not a map). `exclude` only
+ * removes combinations, so it is not read.
+ */
+function matrixValues(job: YAMLMap, key: string): string[] | null {
+  const strategy = pairOf(job, 'strategy')?.value as Node | null | undefined;
+  if (!isMap(strategy)) return null;
+  const matrix = pairOf(strategy, 'matrix')?.value as Node | null | undefined;
+  if (!isMap(matrix)) return null;
+  const out: string[] = [];
+  const own = pairOf(matrix, key);
+  if (own) {
+    const list = own.value as Node | null;
+    if (!isSeq(list)) return null;
+    const values = literalList(list);
+    if (values === null) return null;
+    out.push(...values);
+  }
+  const include = pairOf(matrix, 'include')?.value as Node | null | undefined;
+  if (include !== undefined && include !== null) {
+    if (!isSeq(include)) return null;
+    for (const entry of include.items) {
+      if (!isMap(entry)) return null;
+      const set = pairOf(entry, key);
+      if (!set) continue;
+      const v = set.value as Node | null;
+      if (!isScalar(v) || typeof v.value !== 'string') return null;
+      out.push(v.value);
+    }
+  }
+  return out;
 }
 
 const SECRET_WORD = /\bsecrets\b/gi;

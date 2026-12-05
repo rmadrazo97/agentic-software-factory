@@ -209,6 +209,136 @@ export const NEVER_AUTO_MERGE_PATHS = {
 } as const satisfies Record<string, readonly string[]>;
 export type NeverAutoMergeClass = keyof typeof NEVER_AUTO_MERGE_PATHS;
 
+// ---- autonomy AU-6: the path class `check-config` ----
+
+/**
+ * AU-6: files that configure a check rather than the product: toolchain pins, CI scripts and
+ * pipelines, lint, format, type-check and test-runner config. A change to one is a flag (full
+ * review; never auto-merged), not a refusal: a fix may need one, but only a person accepts it.
+ * Matched with `matchAny` (gitignore semantics; a pattern with no `/` matches at any depth).
+ * Not part of `NEVER_AUTO_MERGE_PATHS`: the launcher's takeover check does not read this list.
+ */
+export const CHECK_CONFIG_PATHS: readonly string[] = [
+  // toolchain pins
+  'rust-toolchain',
+  'rust-toolchain.toml',
+  '.tool-versions',
+  '.nvmrc',
+  '.node-version',
+  '.python-version',
+  '.ruby-version',
+  '.go-version',
+  '.java-version',
+  '.sdkmanrc',
+  'global.json',
+  // CI pipelines and the scripts they call
+  '.github',
+  '.gitlab-ci.yml',
+  '.circleci',
+  '.buildkite',
+  'azure-pipelines.yml',
+  'Jenkinsfile',
+  '.travis.yml',
+  'bitbucket-pipelines.yml',
+  '.woodpecker.yml',
+  '.drone.yml',
+  'ci',
+  '.ci',
+  'scripts/ci*',
+  'scripts/check*',
+  'scripts/lint*',
+  'scripts/test*',
+  '.pre-commit-config.yaml',
+  '.husky',
+  'lefthook.yml',
+  // lint, format and type-check config
+  'clippy.toml',
+  '.clippy.toml',
+  'rustfmt.toml',
+  '.rustfmt.toml',
+  'deny.toml',
+  '.cargo',
+  'biome.json',
+  'biome.jsonc',
+  '.eslintrc',
+  '.eslintrc.*',
+  'eslint.config.*',
+  '.eslintignore',
+  '.prettierrc',
+  '.prettierrc.*',
+  'prettier.config.*',
+  '.stylelintrc*',
+  'tsconfig*.json',
+  'jsconfig*.json',
+  '.flake8',
+  'ruff.toml',
+  '.ruff.toml',
+  'mypy.ini',
+  '.mypy.ini',
+  'pyrightconfig.json',
+  '.pylintrc',
+  'pylintrc',
+  'setup.cfg',
+  'tox.ini',
+  'pytest.ini',
+  'conftest.py',
+  '.golangci.yml',
+  '.golangci.yaml',
+  '.golangci.toml',
+  '.rubocop.yml',
+  '.swiftlint.yml',
+  'detekt.yml',
+  'checkstyle.xml',
+  '.editorconfig',
+  '.dependency-cruiser.*',
+  '.depcruise*',
+  // test runners and coverage gates
+  'jest.config.*',
+  'vitest.config.*',
+  'vitest.workspace.*',
+  'karma.conf.*',
+  'playwright.config.*',
+  'cypress.config.*',
+  '.mocharc*',
+  'phpunit.xml',
+  'phpunit.xml.dist',
+  '.coveragerc',
+  'codecov.yml',
+  '.codecov.yml',
+  'nextest.toml',
+  'Makefile',
+  'justfile',
+  'Justfile',
+  'Taskfile.yml',
+  // AU fixes S-M2: more runner, snapshot, scanner and monorepo-task config, and the test and verify
+  // scripts (anchored, as `scripts/ci*`: matched at the repo root and at the app root).
+  'vite.config.*',
+  '__snapshots__',
+  '*.snap',
+  '.shellcheckrc',
+  '.trivyignore',
+  '.gitleaks*',
+  '.semgrep*',
+  '.prettierignore',
+  'turbo.json',
+  'nx.json',
+  'scripts/*test*',
+  'scripts/*verify*',
+  'bin/test',
+] as const;
+
+/**
+ * AU fixes S-M2: `pyproject.toml` is `check-config` only where a change falls in one of its check
+ * tables (`PYPROJECT_CHECK_TABLE_RE`); the scan reads the diff for that (`gates/check-weakening.ts`).
+ */
+export const PYPROJECT_PATH = 'pyproject.toml';
+
+/** AU-6: whether a changed path is in the `check-config` class (`CHECK_CONFIG_PATHS`). */
+export function isCheckConfigPath(path: string): boolean {
+  return matchAny(CHECK_CONFIG_PATHS, path);
+}
+// ---- end AU-6 ----
+
 /**
  * v0.5 §3.6: dependency manifests and lockfiles, which the auto-merge report always blocks
  * (`dependency-manifest`): security lets them auto-merge only on the `dependency-update` and

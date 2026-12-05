@@ -13,7 +13,7 @@
 //   "Merged", from fixed fields.
 // - An event item is rendered from fixed fields only (decision 50): no free text from a check
 //   name, branch, package or advisory title reaches the tracker.
-import type { Repo } from './ids.js';
+import { KEY_PREFIX_RE, type Repo } from './ids.js';
 import type { EventKind } from './states.js';
 
 /** `open` and `merged` are open in the tracker; `completed` and `cancelled` are closed. */
@@ -85,7 +85,17 @@ export interface EventFields {
  * it). `event`: the adapter renders title and body from `EventFields` alone.
  */
 export type CreateItem =
-  | { kind: 'request'; app: string; title: string; body: string }
+  | {
+      kind: 'request';
+      app: string;
+      title: string;
+      body: string;
+      /**
+       * AU-2 (proposed decision 87): also label the item `app:<app>` (decision 84's routing label),
+       * so a reader of a shared tracker sees the app. Absent or false: today's labels only.
+       */
+      appLabel?: boolean;
+    }
   | { kind: 'event'; app: string; event: EventFields };
 
 /** Why `authorOf` gave no person. Every one of these is a non-member to the service. */
@@ -226,3 +236,107 @@ export interface ForgeReviewEvent {
   readonly kind: 'review' | 'comment';
   readonly at: Date;
 }
+
+// ---- AU-2 (plan-autonomy §3, proposed decision 87): app trackers, status comments, follow-ups ----
+
+/**
+ * `factory.yaml` `apps.<app>.tracker`: where the app's work items live besides the control tracker.
+ * `issues`: the app's own repository's GitHub issues, polled on the deployment's tracker label.
+ */
+export const APP_TRACKER_KINDS = ['issues'] as const;
+export type AppTrackerKind = (typeof APP_TRACKER_KINDS)[number];
+
+/** Key prefixes an app tracker may never take: Ring 0's legacy `ASF-n` keys. */
+export const RESERVED_KEY_PREFIXES: readonly string[] = ['ASF'];
+
+/**
+ * The key prefix of an app's own tracker, derived from the app name: upper case, letters and
+ * digits only, an `A` before a leading digit, padded with `X` to two and cut to ten characters
+ * (`KEY_PREFIX_RE`). `getrusty` → `GETRUSTY`, `asf-gui` → `ASFGUI`. Null when nothing is left or the
+ * result is reserved. Two apps that derive the same prefix are refused by validate.
+ */
+export function appTrackerKeyPrefix(app: string): string | null {
+  let p = app.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (p === '') return null;
+  if (/^[0-9]/.test(p)) p = `A${p}`;
+  p = p.padEnd(2, 'X').slice(0, 10);
+  if (!KEY_PREFIX_RE.test(p) || RESERVED_KEY_PREFIXES.includes(p)) return null;
+  return p;
+}
+
+/**
+ * `DeployConfig.tracker.updates`: status comments on an item's issue. `brief`: fixed text, links and
+ * the brief's title; `detailed`: also the brief's intent and acceptance criteria. Absent: none
+ * (only today's "Merged" label and comment).
+ */
+export const TRACKER_UPDATE_MODES = ['brief', 'detailed'] as const;
+export type TrackerUpdateMode = (typeof TRACKER_UPDATE_MODES)[number];
+
+/**
+ * The status comments the service posts (one per item, kind and ref; Shipped is today's "Merged"),
+ * and `answer`: a requester's answer comment taken into a re-triage (once per comment).
+ */
+export const TRACKER_UPDATE_KINDS = ['picked-up', 'accepted', 'pr-opened', 'needs-you', 'failed', 'answer'] as const;
+export type TrackerUpdateKind = (typeof TRACKER_UPDATE_KINDS)[number];
+
+/**
+ * One comment on an item's issue or on a pull request's conversation, as the forge records it.
+ * `author` is the forge's record of who wrote it (`AuthorOf` rules: a comment made through any App,
+ * our own included, or by a bot is no person). `body` is untrusted text, capped: it reaches a run
+ * only as a follow-up item's request text, after triage (plan-autonomy §4.5).
+ */
+export interface ItemComment {
+  /** The forge's comment ID (GitHub: globally unique, increasing). */
+  id: number;
+  author: AuthorOf;
+  createdAt: Date;
+  body: string;
+  truncated: boolean;
+}
+
+/** Where a follow-up came from: an item's issue comment, a pull request comment, or a review (AU-3). */
+export const FOLLOW_UP_SOURCES = ['issue', 'pr', 'review'] as const;
+export type FollowUpSource = (typeof FOLLOW_UP_SOURCES)[number];
+
+/** A follow-up item's link to its parent (`item_follow_ups`). No text. */
+export interface FollowUpLink {
+  source: FollowUpSource;
+  /** The comment or review ID the follow-up was made from. */
+  sourceId: number;
+  parentWorkItemId: string;
+  /** Null between the claim and the item's creation (or when that failed). */
+  workItemId: string | null;
+}
+
+/**
+ * AU-2's store port (`PgStore.trackerUpdates`; migrations `20261209000000002`, `…03`). Empty until
+ * `DeployConfig.tracker.updates` is set or an owner comment is turned into a follow-up.
+ */
+export interface TrackerUpdateStore {
+  /** Claims one status comment (item, kind, ref) once; false when it was claimed before. */
+  claimUpdate(i: { workItemId: string; kind: TrackerUpdateKind; ref: string; at: Date }): Promise<boolean>;
+  /** Gives a claim back after a failed post, so the next sweep tries again. */
+  releaseUpdate(i: { workItemId: string; kind: TrackerUpdateKind; ref: string }): Promise<void>;
+  /**
+   * AU fixes S-L3: when one status comment was claimed (just before its post); null when it was not.
+   * A tracker accept binds to the draft version the latest "picked up" comment announced.
+   */
+  updateClaimedAt(i: { workItemId: string; kind: TrackerUpdateKind; ref: string }): Promise<Date | null>;
+  /**
+   * Whole-release review Q-L: when the first status comment was claimed (the earliest claim, not
+   * counting `answer` claims or replies, refs `reply-…`); null when none. The status sweep posts
+   * nothing older (switching updates on posts no backlog). Absent: the sweep keeps its own mark.
+   */
+  firstUpdateAt?(): Promise<Date | null>;
+  /** Claims a follow-up for one comment or review once; false when it was claimed before. */
+  claimFollowUp(i: { source: FollowUpSource; sourceId: number; parentWorkItemId: string; at: Date }): Promise<boolean>;
+  /** Records the follow-up item made for a claim (once). */
+  setFollowUpItem(i: { source: FollowUpSource; sourceId: number; workItemId: string }): Promise<void>;
+  /** Gives a claim back when the item could not be made (only while no item is recorded). */
+  releaseFollowUp(i: { source: FollowUpSource; sourceId: number }): Promise<void>;
+  /** The link of a follow-up item; null for any other item. */
+  followUpOf(workItemId: string): Promise<FollowUpLink | null>;
+  /** The claim for one comment or review; null when none. */
+  followUpBySource(source: FollowUpSource, sourceId: number): Promise<FollowUpLink | null>;
+}
+// ---- end AU-2 ----

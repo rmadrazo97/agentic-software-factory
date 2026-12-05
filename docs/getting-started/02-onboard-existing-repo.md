@@ -1,6 +1,11 @@
 # 02. Onboard an existing repo
 
-You end with a second repository live as an app: the factory takes `factory request --app <name>` on it. Reference: [core/README.md](../../core/README.md) §5.5, the [onboarding design](../onboarding/README.md). Agent help: `/factory-onboard-repo <repo URL or path>`.
+> **In short**
+> - **You get:** a second repository live as an app: the factory takes `factory request --app <name>` on it.
+> - **The one command:** `factory onboard https://github.com/<you>/<repo> --name <app>`, then `factory accept <key>` in your own terminal, then you merge two pull requests (or `/factory-onboard-repo <repo URL or path>` walks you through it).
+> - **Next:** [04. Your first request](04-first-request.md) on the new app.
+
+Reference: [core/README.md](../../core/README.md) §5.5, the [onboarding design](../onboarding/README.md).
 
 Do [01](01-install-local.md) first. Your **first** repo is already the control repo and an app: it skips this guide. Fill its `AGENTS.md` stub by hand (or with `/factory-onboard-repo`, which can draft it with you).
 

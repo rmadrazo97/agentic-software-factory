@@ -6,6 +6,8 @@ import { AnswerOutputSchema } from './ask.js';
 import { CandidateSchema, ContextReviewInputSchema } from './context-review.js';
 import { AppNameSchema, RepoSchema, ShaSchema, WorkItemKeySchema } from './ids.js';
 import { DedupeKeySchema } from './raise.js';
+// AU-16: the brief's classification.
+import { BRIEF_KINDS, RISK_LEVELS } from './risk.js';
 import {
   CROSS_APP_PHASES,
   EVENT_KINDS,
@@ -172,6 +174,18 @@ export const DraftBriefSchema = z
   .strict();
 export type DraftBrief = z.infer<typeof DraftBriefSchema>;
 
+/**
+ * AU-16: a draft as the store takes it: triage's draft, plus its classification while it is offered
+ * (`withClassification`). Not triage's output schema (that stays `DraftBriefSchema`).
+ */
+export const ClassifiedDraftSchema = DraftBriefSchema.extend({
+  kind: z.enum(BRIEF_KINDS).optional(),
+  risk: z.enum(RISK_LEVELS).optional(),
+})
+  .strict()
+  .refine((d) => (d.kind === undefined) === (d.risk === undefined), { message: 'kind and risk come together' });
+export type ClassifiedDraft = z.infer<typeof ClassifiedDraftSchema>;
+
 /** Build and fix output. Shown in the PR body under "Agent's claim (not verified)". */
 export const StepReportSchema = z
   .object({
@@ -224,7 +238,17 @@ export const BriefBodySchema = DraftBriefSchema.extend({
   route: z.enum(ITEM_ROUTES),
   crossApp: CrossAppPlanSchema.optional(),
 }).strict();
-export type BriefBody = z.infer<typeof BriefBodySchema>;
+/**
+ * AU-16: a brief body as the store keeps it: the served body (`BriefBodySchema`, unchanged, X-1),
+ * plus triage's classification while it is offered (`classificationOn`), so the brief's hash covers
+ * it. Absent: unclassified, as every brief before AU-16. Never served: `status` leaves both out of
+ * the brief view (the classification is shown from the `brief.classified` row instead).
+ */
+export const StoredBriefBodySchema = BriefBodySchema.extend({
+  kind: z.enum(BRIEF_KINDS).optional(),
+  risk: z.enum(RISK_LEVELS).optional(),
+}).strict();
+export type BriefBody = z.infer<typeof StoredBriefBodySchema>;
 
 const criteria = z.array(text(STEP_LIMITS.criterion)).min(STEP_LIMITS.acceptanceMin).max(STEP_LIMITS.acceptanceMax);
 /** A repo-relative path with `/` separators: no empty, `.` or `..` segment, no backslash or NUL. */
@@ -494,6 +518,15 @@ export const FixInputSchema = z
       .max(STEP_LIMITS.failedChecksMax),
     /** The owner's "request changes" review, masked. Absent when the fix is for red checks only. */
     reviewText: z.string().max(STEP_LIMITS.reviewText).optional(),
+    // AU-12: a conflict fix. The checkout is the merge of `baseSha` (the base branch head) into
+    // the pull request's head, with git's conflict markers in `paths`; the step resolves them.
+    conflict: z
+      .object({
+        baseSha: ShaSchema,
+        paths: z.array(text(STEP_LIMITS.reportedPath)).max(STEP_LIMITS.failedChecksMax),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type FixInput = z.infer<typeof FixInputSchema>;
@@ -719,6 +752,12 @@ export const OnboardInputSchema = z
   })
   .strict();
 export type OnboardInput = z.infer<typeof OnboardInputSchema>;
+
+// AU-9 (plan-autonomy §1): the app's real commit (`run.appCommit`) for `AGENTS.md`'s source line.
+// The sandbox re-inits git, so `git rev-parse HEAD` in the checkout names a VM-only commit. The
+// service writes this file beside the onboard scripts (`<sha>\n`); the step input is unchanged
+// (inv-X-1: a served schema does not grow), as with issue 24's `secret-fixtures`.
+export const SOURCE_COMMIT_KIT_FILE = 'source-commit';
 
 // ---- v1.x (V1x contracts design D3): `ask` and `scan` ----
 

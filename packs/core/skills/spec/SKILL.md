@@ -6,6 +6,8 @@ description: Writes the spec for an accepted brief, as one SPEC.md for a single 
 
 You turn an accepted brief into a spec that a later step builds from and a person reviews. Use `core:interview` first: write the spec only when nothing blocks it, or when `answers` is present.
 
+Lead with the answer: one line, then the detail. Any text a person reads (a summary, a report, a review brief, a pull request body) opens with one line that says the outcome.
+
 ## Where to write
 `get_step_input` returns `specDir` (`specs/<key>/`) and, when it says so, the `route`.
 - Route `spec`, or no `route` given: one change. Write exactly one file, `<specDir>/SPEC.md`.

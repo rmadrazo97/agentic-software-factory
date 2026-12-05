@@ -3,23 +3,35 @@
 // Zod shape, masked, and validated again. Anything else fails the item: a bad output is never
 // repaired, truncated or guessed.
 import {
+  // AU-16
+  type BriefClassification,
   briefSha256,
+  type ClassifiedDraft,
   DRAFT_BRIEF_EXPIRY_DAYS,
   type DraftBrief,
   DraftBriefSchema,
+  type EffectiveConfig,
+  effectiveRisk,
   isUnsafeForTerminal,
   type Mask,
   REDACT_FAILURES,
   type RedactFailure,
   type RedactField,
   type Redactor,
+  type RiskLevel,
   type RunReason,
+  type SensitiveClass,
   StoreConflictError,
+  splitClassification,
+  splitExplain, // AU-20
+  splitVisuals,
   type WorkItem,
 } from '@asf/api';
 import { type RunStepResult, type ServiceContext, StartRefused } from '../context.js';
-import { triageTextOf } from '../items/text.js';
+import { TRIAGE_TEXT_MAX, triageTextOf } from '../items/text.js';
 import { StepDeferred } from '../run/places.js';
+import { recordExplain } from '../visuals/explain.js'; // AU-20
+import { recordVisuals } from '../visuals/index.js';
 import { DAY_MS, requestApp } from './common.js';
 import { isAgentItem, isTrackerItem, mayTriage } from './raised.js';
 
@@ -224,7 +236,19 @@ async function runTriage(
     }
     return 'ran';
   }
-  const outcome = triageOutcome(result, ctx.mask);
+  // AU-19: offered visuals are split off before the brief's strict validation (not offered: as before).
+  const split = splitVisuals(result.result.structured, result.visualsOffered === true);
+  // AU-16: so is an offered classification (`kind`, `risk`); not offered: nothing is split.
+  const classified = splitClassification(split.rest, result.classificationOffered === true);
+  // AU-20: an offered `explain` is split off the same way (not offered: as before).
+  const ex = splitExplain(result.classificationOffered ? classified.rest : split.rest, result.explainOffered === true);
+  const structured = result.explainOffered ? ex.rest : result.classificationOffered ? classified.rest : split.rest;
+  const outcome = triageOutcome(
+    result.visualsOffered || result.classificationOffered || result.explainOffered
+      ? { ...result, result: { ...result.result, structured } }
+      : result,
+    ctx.mask,
+  );
   if (outcome.kind === 'failed') {
     ctx.log.warn('intake.triage.failed', { key: item.key, reason: outcome.reason });
     await fail(ctx, item, outcome.reason);
@@ -237,18 +261,54 @@ async function runTriage(
     return 'ran';
   }
   const now = ctx.clock.now();
+  // AU-16: the classification rides on the body (the hash covers it); the service's floor beside it.
+  const draft = classifiedDraft(outcome.body, classified.classification, ctx.factory.current(), item.app);
+  if (result.classificationOffered && classified.classification === null) {
+    ctx.log.warn('intake.triage.unclassified', { key: item.key });
+  }
   await moved(ctx, item, () =>
     ctx.store.insertDraftBrief({
       workItemId: item.id,
-      body: outcome.body,
-      sha256: outcome.sha256,
+      body: draft.body,
+      sha256: draft.body === outcome.body ? outcome.sha256 : briefSha256(draft.body),
       expiresAt: new Date(now.getTime() + DRAFT_BRIEF_EXPIRY_DAYS * DAY_MS),
       actor: 'service',
+      ...(draft.classified ? { classified: draft.classified } : {}),
     }),
   );
   ctx.log.info('intake.triage.drafted', { key: item.key, route: outcome.body.route });
+  // AU-19: the brief is drafted; its visuals are an extra (checked, masked, stored; never fail it).
+  if (result.visualsOffered && split.visuals !== null) {
+    await recordVisuals(ctx, { item, stepId: result.stepId, stepKind: 'triage', raw: split.visuals });
+  }
+  // AU-20: the planned design's explainer (no refs before a pull request); never fails the brief.
+  if (result.explainOffered && ex.explain !== null) {
+    await recordExplain(ctx, { item, stepId: result.stepId, stepKind: 'triage', raw: ex.explain, pr: null });
+  }
   return 'ran';
 }
+
+// ---- AU-16 ----
+/**
+ * The draft with its classification (unchanged when there is none), and the service's floor and
+ * effective risk for `brief.classified`. Pure. The floor reads the masked brief text and the
+ * policy's areas capped at full review; it only raises (`effectiveRisk`).
+ */
+export function classifiedDraft(
+  body: DraftBrief,
+  c: BriefClassification | null,
+  config: Pick<EffectiveConfig, 'policy'> | null,
+  app: string,
+): {
+  body: DraftBrief | ClassifiedDraft;
+  classified: { floor: RiskLevel; risk: RiskLevel; classes: SensitiveClass[] } | null;
+} {
+  if (c === null) return { body, classified: null };
+  const withC: ClassifiedDraft = { ...body, kind: c.kind, risk: c.risk };
+  const r = effectiveRisk(withC, { areas: config?.policy.areas ?? [], app });
+  return { body: withC, classified: { floor: r.floor, risk: r.risk ?? c.risk, classes: r.classes } };
+}
+// ---- end AU-16 ----
 
 async function fail(ctx: ServiceContext, item: WorkItem, reason: RunReason): Promise<void> {
   await moved(ctx, item, () =>
@@ -265,3 +325,34 @@ async function moved(ctx: ServiceContext, item: WorkItem, write: () => Promise<u
     ctx.log.warn('intake.triage.item-moved', { key: item.key, code: e.code });
   }
 }
+
+// ---- AU-2 (plan-autonomy §3, §4.5; the owner's call for non-engineers, 2026-12-05): re-triage a
+// `triaged` item with the requester's answer to the brief's open questions, appended to the
+// tracker's text as data (the pack frames all of it as data, as any request). The draft becomes the
+// item's next version (`insertDraftBrief` takes a `triaged` item). A redactor that cannot redact, or
+// a month or limit that defers, starts nothing ('deferred'); an unreadable tracker 'unavailable'.
+// A triage that fails leaves the item `triaged` with its earlier draft (the store refuses the
+// `created → failed` move; logged as `item-moved`). ----
+/** The heading of the answer appended to the request text (fixed). */
+export const ANSWER_HEADING = "The requester's answer to the brief's open questions:";
+
+export async function retriageWithAnswer(
+  ctx: ServiceContext,
+  item: WorkItem,
+  maskedAnswer: string,
+): Promise<'ran' | 'deferred' | 'unavailable'> {
+  const config = ctx.factory.current();
+  if (!config || item.state !== 'triaged' || !isTrackerItem(item)) return 'unavailable';
+  const read = await triageTextOf(ctx, item.key);
+  if (!read.ok) return 'unavailable';
+  const tail = `\n\n---\n${ANSWER_HEADING}\n${maskedAnswer}`;
+  const room = Math.max(0, TRIAGE_TEXT_MAX - tail.length);
+  let text = `${read.text.length > room ? read.text.slice(0, room) : read.text}${tail}`.slice(0, TRIAGE_TEXT_MAX);
+  if (ctx.redactor) {
+    const r = await redactTriageText(ctx.redactor, text);
+    if (!r.ok) return 'deferred';
+    text = ctx.mask(r.text);
+  }
+  return runTriage(ctx, item, text, Math.min(TRIAGE_BUDGET_MS, config.runner.timeoutMinutes * 60_000));
+}
+// ---- end AU-2 ----

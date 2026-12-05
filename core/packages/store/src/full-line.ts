@@ -6,7 +6,6 @@ import {
   AppNameSchema,
   type Brief,
   type BriefBody,
-  BriefBodySchema,
   briefSha256,
   type DraftBrief,
   DraftBriefSchema,
@@ -18,6 +17,8 @@ import {
   type RunStep,
   ShaSchema,
   StoreConflictError,
+  // AU-16: the stored body (the served one plus an optional classification).
+  StoredBriefBodySchema,
   TERMINAL_ITEM_STATES,
   type WorkItem,
 } from '@asf/api';
@@ -125,7 +126,7 @@ export async function parkRun(
     checkCount(w.count, 'question');
     checkJson(w.maskedQuestionsJson, 'questions');
   } else {
-    draft = parseBody(BriefBodySchema, w.draft, w.sha256);
+    draft = parseBody(StoredBriefBodySchema, w.draft, w.sha256);
   }
   return db.atomic(async (t) => {
     const run = await lockRunRecord(t, i.runId);
@@ -417,7 +418,7 @@ export async function createOnboardItem(
   ) {
     throw new StoreInputError('run', 'repo must be a GitHub owner and name');
   }
-  const body = parseBody(BriefBodySchema, i.brief, i.sha256);
+  const body = parseBody(StoredBriefBodySchema, i.brief, i.sha256);
   if (body.route !== 'onboard') throw new StoreInputError('brief', 'an onboarding brief has route onboard');
   return db.atomic(async (t) => {
     // One open onboarding per app name, even for two concurrent requests.

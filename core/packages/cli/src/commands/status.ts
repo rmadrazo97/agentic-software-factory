@@ -1,11 +1,22 @@
 // `factory status [key] [--watch]`: health and open items, or one item with its log events.
 // `--watch` pages forward with `sinceLogId` and stops when the item reaches an end state.
-import { type ActionOutput, type ApiClient, ApiError, type ItemState, isKeyRoute } from '@asf/api';
+import {
+  type ActionOutput,
+  type ApiClient,
+  ApiError,
+  acceptedViaLine,
+  type ItemState,
+  isBriefKind,
+  isKeyRoute,
+  isRiskLevel,
+  type VmToolchainsView,
+} from '@asf/api';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { renderEvent, renderFactoryStatus, renderItemHeader } from '../render.js';
 import { renderMonth } from '../render-budget.js';
 import { itemStatus } from './accept.js';
+import { instanceStatusLine } from './instances.js';
 
 type ItemStatus = Extract<ActionOutput<'status'>, { kind: 'item' }>;
 
@@ -72,6 +83,61 @@ async function monthLine(client: ApiClient, s: ItemStatus): Promise<string | und
   }
 }
 
+/**
+ * AU-1: the line for the item's latest `brief.accepted` row when the service accepted on the owner's
+ * behalf (`via` `rule` or `tracker`); undefined for a person's accept or none in these events.
+ */
+export function acceptedLine(events: ItemStatus['events']): string | undefined {
+  const row = [...events].reverse().find((e) => e.event === 'brief.accepted');
+  const d = row?.data as { via?: unknown; rule?: { index?: unknown; commit?: unknown } } | undefined;
+  if (d?.via === 'tracker') return `accepted: ${acceptedViaLine('tracker')}`;
+  if (d?.via === 'rule' && typeof d.rule?.index === 'number' && typeof d.rule.commit === 'string') {
+    return `accepted: ${acceptedViaLine('rule', { index: d.rule.index, commit: d.rule.commit })}`;
+  }
+  return undefined;
+}
+
+/**
+ * AU-7: the optional `vmToolchains` action's answer, or null when it is not served (not the PoC VM:
+ * `not-found`) or cannot be read. Never fails the command it serves.
+ */
+export async function vmToolchainsOf(client: ApiClient): Promise<VmToolchainsView | null> {
+  try {
+    return (await client.vmToolchains?.({})) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// ---- AU-16 ----
+/**
+ * The item's latest `brief.classified` row as one line (kind, effective risk, the service's floor and
+ * the sensitive classes), and the latest `merge.approval`; undefined when the brief is unclassified.
+ */
+export function riskLines(events: ItemStatus['events']): string[] {
+  const out: string[] = [];
+  const row = [...events].reverse().find((e) => e.event === 'brief.classified');
+  const d = row?.data as
+    | { kind?: unknown; modelRisk?: unknown; floor?: unknown; risk?: unknown; classes?: unknown }
+    | undefined;
+  if (d && isBriefKind(d.kind) && isRiskLevel(d.risk) && isRiskLevel(d.modelRisk) && isRiskLevel(d.floor)) {
+    const classes = Array.isArray(d.classes) ? d.classes.filter((c): c is string => typeof c === 'string') : [];
+    const why: string[] = [];
+    if (d.modelRisk !== d.risk) why.push(`triage said ${d.modelRisk}`);
+    if (classes.length > 0) why.push(`sensitive: ${classes.join(', ')}`);
+    out.push(`risk: ${d.kind}, ${d.risk}${why.length > 0 ? ` (${why.join('; ')})` : ''}`);
+  }
+  const approval = [...events].reverse().find((e) => e.event === 'merge.approval');
+  const a = approval?.data as { source?: unknown; headSha?: unknown } | undefined;
+  if (a && (a.source === 'pr' || a.source === 'issue') && typeof a.headSha === 'string') {
+    out.push(
+      `merge approved: /approve on the ${a.source === 'pr' ? 'pull request' : 'issue'} for head ${a.headSha.slice(0, 12)}`,
+    );
+  }
+  return out;
+}
+// ---- end AU-16 ----
+
 export async function statusCommand(
   deps: CliDeps,
   client: ApiClient,
@@ -82,7 +148,12 @@ export async function statusCommand(
     if (o.watch) throw new CliError('--watch needs a key: factory status <key> --watch');
     const s = await client.status({});
     if (s.kind !== 'factory') throw new CliError('the service answered status without health');
-    deps.io.out(o.json ? JSON.stringify(s, null, 2) : renderFactoryStatus(s));
+    // AU-11 (#18): with more than one instance, the first line names this one and its ports.
+    const first = o.json ? null : await instanceStatusLine(deps);
+    if (first) deps.io.out(first);
+    // AU-7: the toolchain line, from the optional `vmToolchains` action (served only on the PoC VM;
+    // the `--json` answer stays `status`'s own).
+    deps.io.out(o.json ? JSON.stringify(s, null, 2) : renderFactoryStatus(s, (await vmToolchainsOf(client))?.check));
     // Exit 0 even when a check is not ok: the checks are shown, and setup runs this as its last step.
     return EXIT.ok;
   }
@@ -94,6 +165,11 @@ export async function statusCommand(
   }
   let month = await monthLine(client, s);
   deps.io.out(renderItemHeader(s, deps.now(), month));
+  // AU-1 (§4.7): an accept the service made for the owner is said in words, above the events.
+  const accepted = acceptedLine(s.events);
+  if (accepted) deps.io.out(accepted);
+  // AU-16: the classification and a one-tap merge approval, in fixed words.
+  for (const l of riskLines(s.events)) deps.io.out(l);
   if (s.events.length > 0) {
     deps.io.out('events');
     for (const e of s.events) deps.io.out(renderEvent(e));

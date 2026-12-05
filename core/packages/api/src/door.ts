@@ -24,6 +24,18 @@ export const DOOR_HEADER = 'x-asf-door';
  */
 export const USER_TOKEN_HEADER = 'x-asf-user-token';
 
+// ---- AU-1 (plan-autonomy §4.2) ----
+/**
+ * The HTTP header a CLI sends (value `1`) when it runs inside an agent session (`CLAUDECODE` or
+ * `CLAUDE_CODE_ENTRYPOINT` set). Self-reported, an honesty signal, not a gate: the service records
+ * the request's origin as `owner-agent`, which a standing accept rule matches only when it names
+ * `owner-agent`. Read on `request` only; absent means the person typed it.
+ */
+export const AGENT_SHELL_HEADER = 'x-asf-agent-shell';
+/** The environment variables that mark an agent session (Claude Code's Bash tool sets them). */
+export const AGENT_ENV_MARKERS = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT'] as const;
+// ---- end AU-1 ----
+
 /** Slack IDs: workspace (team) `T…`, user `U…`/`W…`, DM channel `D…`. */
 export const SlackWorkspaceIdSchema = z.string().regex(/^T[A-Z0-9]{2,20}$/);
 export const SlackUserIdSchema = z.string().regex(/^[UW][A-Z0-9]{2,20}$/);

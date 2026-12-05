@@ -21,7 +21,11 @@ const DAY_MS = 86_400_000;
 
 export type MarkMergedResult = 'set' | 'already' | 'closed' | 'not-tracked' | 'failed';
 
-export type MergedDeps = Pick<ServiceContext, 'tracker' | 'log'> & { store?: Pick<ServiceContext['store'], 'itemRef'> };
+export type MergedDeps = Pick<ServiceContext, 'tracker' | 'log'> & {
+  store?: Pick<ServiceContext['store'], 'itemRef'>;
+  /** Whole-release review Q-L: `deploy.tracker.updates: detailed` adds the status diagram. */
+  config?: Pick<ServiceContext['config'], 'deploy'>;
+};
 
 /**
  * The key the tracker knows the item by (correctness review 7): a mapped Ring 0 item keeps `ASF-n`
@@ -46,7 +50,11 @@ export async function markMerged(
   if (item.trackerId === undefined || item.trackerId === null) return 'not-tracked';
   try {
     const key = await trackerKeyOf(ctx.store, item);
-    const r = await ctx.tracker.setMerged(key, prUrl(repo, prNumber));
+    // Q-L: the fixed-shape status diagram, folded, in `detailed` only (the call is as before otherwise).
+    const r =
+      ctx.config?.deploy?.tracker?.updates === 'detailed'
+        ? await ctx.tracker.setMerged(key, prUrl(repo, prNumber), { diagram: true })
+        : await ctx.tracker.setMerged(key, prUrl(repo, prNumber));
     if (r === 'closed') ctx.log.info('tracker.merged_item_closed', { key: item.key });
     return r;
   } catch (err) {

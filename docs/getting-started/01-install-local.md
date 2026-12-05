@@ -1,6 +1,12 @@
 # 01. Install the factory on your machine
 
-You end with `factory status` showing `mode  LOCAL MODE …` first and `ok` on every other line, and a control repo whose `.factory/` the service has applied. You run `main` in local mode (`deploy.mode: local`, decision 80). Reference: [core/README.md](../../core/README.md) §1, §2, §5.6 and §10. Agent help: `/factory-setup`.
+> **In short**
+> - **You get:** the factory running on your machine in local mode, and a control repo whose `.factory/` the service has applied.
+> - **The one command:** `./scripts/poc-setup.sh` in `~/asf/core` (or `/factory-setup` in Claude Code to be walked through it).
+> - **Done when:** `factory status` answers `mode LOCAL MODE …` then `ok · …`, and `factory status --detail` shows `ok` on every check.
+> - **Next:** [04. Your first request](04-first-request.md).
+
+You run `main` in local mode (`deploy.mode: local`, decision 80). Reference: [core/README.md](../../core/README.md) §1, §2, §5.6 and §10.
 
 **What runs where.** Your machine runs the service, Postgres, the GitHub App key and the API tokens. One Lima VM named `asf` runs every agent step. The VM holds only your `claude` login and the run folders, and it cannot connect to your machine. Local mode sets aside three protections a cloud install has: no microVM per run, open egress (no run proxy), and your login in the same VM as the agent's commands (decision 66). Every door says so.
 
@@ -68,11 +74,13 @@ Run it **in your own terminal**, not through an agent: it asks questions and rea
 
 You can run it again at any time. A finished step says `ok` and is skipped. The end lists what is still to do. The first run always lists the control repo (step 5 below).
 
+Setup keeps each value as soon as it is valid. If you stop it, or a value is wrong, run it again: it asks only for what is still missing, never for a value it already holds. A wrong answer is asked again (three tries) instead of ending setup.
+
 Setup does not write the `deploy` block: until you add it, setup warns `no deploy block` and lists adding it as still to do; step 6 adds the local block by hand. Setup rewrites `service.yaml` on every run but **keeps your `deploy` block** as you wrote it, and then says `local mode` instead of the warning.
 
 | Setup step | What you do | Success |
 |---|---|---|
-| 1 Tools | Nothing. It links `factory` into `~/.local/bin` | `ok` lines. If it says so, add `~/.local/bin` to your `PATH` |
+| 1 Tools | Nothing. It links `factory` into `~/.local/bin` and picks the instance's ports | `ok` lines. If it says so, add `~/.local/bin` to your `PATH` |
 | 2 VM | Wait. It creates the VM `asf` and pins the latest Claude Code (`--claude-version <x.y.z>` to choose) | `provisioned; claude <version> pinned` |
 | 3 Postgres | Nothing. Private Postgres on a unix socket, no TCP port | `database 'asf' migrated` |
 | 4 GitHub Apps | Create two Apps in your browser (below) and paste IDs | `App <id>`, `identity App` |
@@ -107,9 +115,11 @@ On the page:
 2. Leave **Enable Device Flow** unticked. Nobody signs in with this App: its user token could approve and merge as you.
 3. Choose "Only on this account". Create the App.
 4. Note the App ID and the Client ID. Click "Generate a private key": a `.pem` file downloads.
-5. "Install App" → only select repositories → the repositories the factory will work on. Add the pack repository later (step 4 below).
+5. "Install App" → only select repositories → the repositories the factory will work on, **and the factory repository you cloned in step 1** (your fork): the service reads the core pack from it (step 4).
 
 Paste the App ID, the Client ID and the **path** of the `.pem` file into setup's prompts. Setup copies the key to `~/.config/asf/github-app.pem` (0600). Then delete the download.
+
+Setup saves the App ID and the Client ID as soon as you type them. The key path may start with `~`, carry quotes, or be dragged in from Finder. A path with no private key in it is asked again (three tries). If you stop there, the next run says `Using App <id>` and asks only for the key; it does not open the "new App" page again. `--redo github` starts over with a new App. The identity App below works the same way.
 
 The CI credential check refuses an App that holds Administration, Workflows, Secrets or Actions. The App can never write under `.github/`.
 
@@ -148,25 +158,20 @@ Setup writes `~/.config/asf/slack.yaml` (0600) and sends a test message to your 
 
 For a client team later (decision 71), the client's own Slack admin creates their own app from the same manifest and installs it; their tokens never reach us. For your local PoC, it is your own workspace and your own DM.
 
-## 4. Publish the core pack
+## 4. The core pack (nothing to publish)
 
-**Why.** The factory's agents, skills, kit text and onboarding scripts come from the core pack, pinned by tag and locked by hash. With no valid lock, every run fails start check `lock`.
+<!-- AU-11 (#4): the core pack comes from the factory checkout itself; no pack repo, no tag. -->
 
-From your `main` checkout, so the pack matches the service:
+**Why.** The factory's agents, skills, kit text and onboarding scripts come from the core pack, locked by commit and hash. With no valid lock, every run fails start check `lock`.
 
-```sh
-cd ~/asf
-gh repo create <you>/asf-pack-core --private
-pack="$(mktemp -d)"
-git archive HEAD:packs/core pack.yaml agents skills kit | tar -x -C "$pack"
-factory validate "$pack"                      # prints "<folder>: valid (pack)"
-cd "$pack" && git init -q -b main && git add -A && git commit -qm "core pack v0.8.0"
-git tag v0.8.0 && git push https://github.com/<you>/asf-pack-core main v0.8.0
-```
+Nothing to do here. Step 5 pins the core pack from the factory repository you cloned: its `packs/core` folder, at the commit your checkout runs (its `vX.Y.Z` tag when it has one), from its GitHub `origin`. The lock hashes that folder only. Two conditions:
 
-Then install the factory App on `asf-pack-core` too (GitHub → Settings → Applications → Installed GitHub Apps → your App → Configure). Never move a tag you have locked; publish a new one instead.
+- The factory App is installed on that repository (step 3). With an upstream `origin` you cannot install it on, work from your own fork.
+- That commit is on GitHub. If your checkout is ahead of `origin`, setup pins the newest commit `origin` has and says so.
 
-**Success:** `factory validate` printed `valid (pack)`, and the tag `v0.8.0` is on GitHub. (Any new tag name works; publish a new one whenever `main`'s pack changes.)
+To pin a pack repository of your own instead (as before), pass `--pack-url <https URL> --pack-ref <vX.Y.Z or commit>` to `--init-repo`, and `--pack-path <folder>` if the pack is not at its root.
+
+**Success:** step 5 prints `The core pack: packs/core of https://github.com/<you>/<factory repo> at <ref>` and `factory.lock: core <ref> locked (commit and content hash of packs/core only)`.
 
 ## 5. Prepare the control repo
 
@@ -185,8 +190,8 @@ cd ~/asf/core
 It asks for:
 - **The session lane number** (default 2): how many of your ready session pull requests get a review brief at a time. 0 to 3.
 - **The model ID** for `tier/coding-mid` (default `claude-opus-5-5`). Write-once.
-- **The core pack** URL and tag (default URL `https://github.com/<you>/asf-pack-core`; type the tag you published, `v0.8.0`).
-- **Confirmation** before it applies the three rulesets (`core/github/rulesets/`) through your own `gh`.
+- Nothing for **the core pack**: the factory's own `packs/core` (step 4).
+- **Confirmation** before it applies the three rulesets (`core/github/rulesets/`) through your own `gh`. First it checks your GitHub plan: on a private repository of a free personal account, rulesets need GitHub Pro (or a public repository), so setup says so, skips them and lists them as still to do, instead of failing later.
 - **Confirmation** before it pushes the branch `asf-init`.
 
 `asf-init` holds `.factory/` (`factory.yaml`, `policies/local.yaml`, `models.yaml` with `plan: seat`, `factory.lock`), `CODEOWNERS` (`* @you`), an `AGENTS.md` stub, and a read-only `permissions` block on each workflow that has none. Your working tree and current branch are not touched.
@@ -231,7 +236,16 @@ factory up          # Postgres, the VM, the service on 127.0.0.1, the Slack door
 factory status
 ```
 
-**Success** looks like this (values differ):
+**Success** looks like this (values differ). `factory status` answers top-down:
+
+```
+mode LOCAL MODE (seat route; owner's own repos only; off: …)
+ok · no open items
+runs today 0/10 · no live step
+more: factory status --detail
+```
+
+`factory status --detail` (or `-v`) shows every check:
 
 ```
 mode         LOCAL MODE (seat route; owner's own repos only; off: no microVM: every run shares one Lima VM (poc-vm); open egress: no run proxy; the claude login is in the same VM as agent commands)
@@ -243,11 +257,13 @@ ci check     ok  my-app
 extra usage  off, confirmed 2026-12-01
 export       off
 factory      running
-daily runs   0/10
+daily runs   0/1000
 live step    none
 ```
 
 If it refuses with `start refused (config): local mode: …`, the text names each field to fix ([troubleshooting](troubleshooting.md)).
+
+**The daily run cap.** Local mode starts at most 1000 runs a day: a safety net against a runaway loop on your own seat, not a budget. A cloud install keeps 10. The one place to change it is `dailyRunCap` in `~/.config/asf/service.yaml` (0 to 1000; 0 stops new runs): add the line, and setup keeps it on every rerun; delete it to go back to the default. `ASF_DAILY_RUN_CAP=<n> ./scripts/poc-setup.sh` writes the line for you.
 
 `scripts/poc.sh status` shows which local processes run. Logs: `~/.local/share/asf/logs/service.log` and `slack.log`.
 
@@ -261,6 +277,22 @@ claude              # then /mcp → factory → Authenticate (GitHub asks you to
 ```
 
 Whether this sign-in works is spike S3-2 (not yet run). If it fails, it fails closed; the CLI and Slack still work.
+
+## 9. Optional: several factories on one machine
+
+<!-- AU-11 (#18): named instances. -->
+
+**Why.** One factory per client or per experiment, side by side, each with its own configuration, data, VM and service.
+
+```sh
+./scripts/poc-setup.sh --instance acme          # then --init-repo as in step 5, also with --instance acme
+factory --instance acme up                      # or: ASF_INSTANCE=acme factory up; or factory-acme up
+factory instances                               # every instance, its ports and whether it runs
+```
+
+Your first install is the instance `default`: nothing about it changes. A named instance (lower case, at most 16 characters) gets its own folders (`~/.config/asf/instances/<name>`, `~/.local/share/asf/instances/<name>`), its own VM `asf-<name>`, its own services, and the next free block of ten ports (API, MCP, accept page, then the Postgres socket number), for example 7471, 7472, 7473 and 7474. A port another instance claims is refused with that instance named. Setup links `factory-<name>` into `~/.local/bin`. Each instance needs its own `deploy` block (step 6), and its own tracker repo. If you turn on the accept page ([07](07-optional-modules.md)), set its `deploy.accept.listen.port` to the block's third port. `factory status` names the instance on its first line when there is more than one.
+
+**Success:** `factory instances` lists both, each `running` after its `up`.
 
 ## Before the first real run
 

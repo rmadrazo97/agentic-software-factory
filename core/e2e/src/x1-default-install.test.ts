@@ -17,6 +17,43 @@
 // dependencies also read `packs/security` and `packs/new-product` (the image copies them; review 8);
 // unchanged. (3) The core pack's stdin is snapshotted for the kinds v0.8 served (its six and
 // `scan`): the `ask` sentence a v1.x module adds is loaded by no v0.8 step (X-3).
+//
+// Autonomy release (docs/poc/plan-autonomy.md §4 line 8; review S-M5): what a default install (no
+// autonomy switch set) sees change. Checked against 2fad332 by diffing every served schema.
+// (1) Behaviour, always on by decision: AU-6's check-weakening guard. A flagged head (or an
+//     unreadable diff, `data-unavailable`) is tier full review and refuses `agent-reviewed`
+//     auto-merge. It never refuses a step, a publish or the owner's merge (`tryMerge` on the
+//     owner's approval does not read the tier). Nothing else runs, accepts or merges without a
+//     switch: AU-12's conflict fix needs `conflictSteps`, `fixSteps` or `autopilot` (S-M5).
+// (2) Text, always on: the core pack's kit and skill text (kitText and `session` hashes here):
+//     AU-14/18's "Lead with the answer" lines; AU-12's `conflict` line in `kit/fix.md` (acted on
+//     only when the step input has `conflict`). AU-6's `kit/checks.md` is added to every build and
+//     fix step's kit at run time (not in these hashes). AU-14's top-down CLI output (`--detail`,
+//     `-v` or `ASF_DETAIL=1` print the full output; `--json` is unchanged). stdin and goldens: same.
+// (3) Served schemas: every input and every MCP tool's listed schema is unchanged; four outputs
+//     grew, by optional fields and enum values only:
+//     - `needsYou`: `tierReasons` + `check-weakening` (AU-6: the one value a default install
+//       produces); run-pr row `needs: 'conflict'` (AU-12); `reason` + `review` (AU-3).
+//     - `status`: `reason` + `review` (AU-3); `autoMerge.mode` + `agent-reviewed` (AU-5); `event`
+//       + `brief.classified`, `merge.approval` (AU-16), `conflict.needs_you` (AU-12),
+//       `review.agent` (AU-4), `followup.created` (AU-3).
+//     - `getStepInput`: fix input `conflict {baseSha, paths}` (AU-12).
+//     - `digest`: refusal `check` + `app-busy` (AU-12 `maxParallelRuns`), `conflict-unresolved`
+//       (AU-12); `mergeAuto.switch.mode` + `agent-reviewed`; `mergeAuto.rows[].refusals` +
+//       `agent-review-missing`, `check-weakening`, `not-accepted` (AU-5), `risk` (AU-16); the two
+//       `maxItems` follow the enum lengths.
+//     Log event data a default install never writes: `fix.started` cause `conflict`,
+//     `conflictSteps`, `by: 'agent'`; `fix.lost` `cause: 'conflict'`; `brief.accepted` `via`
+//     `rule`/`tracker` with `rule`; `merge.auto` mode `agent-reviewed`.
+//     The static catalogue grew `learnSuggestions` and `vmToolchains` (optional; not served here).
+//     None of these can be hidden per install cheaply: a served schema is one per build, not per
+//     config.
+//     Whole-release review fixes, recorded with the rest: `status` + optional `reviewAgent {kit}`
+//     (P-H1: a missing review kit is named); `needsYou`/`digest`/`getStepInput` follow Q's and R's
+//     enum additions. (4) Elsewhere, always on: local mode's daily run cap defaults to 1000 when
+//     `service.yaml` sets none (AU-11, the owner's "no limits locally"); a workflow matrix `runs-on`
+//     of literal hosted labels validates (AU-9); onboarding's local skill drafts validate (AU-8).
+//     Re-recorded at the autonomy release on the owner's go-ahead (2026-12-05).
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

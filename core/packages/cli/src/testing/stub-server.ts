@@ -11,6 +11,9 @@ import {
   DOOR_HEADER,
   HTTP_ACTION_NAMES,
   type HttpActionName,
+  OPTIONAL_ACTIONS,
+  type OptionalActionName,
+  type OptionalActionOutput,
   USER_TOKEN_HEADER,
 } from '@asf/api';
 
@@ -32,6 +35,11 @@ export interface StubServer {
   calls: StubCall[];
   on<N extends HttpActionName>(name: N, h: StubHandler<N>): void;
   callsOf(name: HttpActionName): StubCall[];
+  /**
+   * AU-7: serves an optional action (`OPTIONAL_ACTIONS`), as a start whose module is on; without
+   * one its route answers 404, as the real service's does. Its calls are not in `calls`.
+   */
+  onOptional<N extends OptionalActionName>(name: N, h: () => OptionalActionOutput<N>): void;
   close(): Promise<void>;
 }
 
@@ -46,12 +54,26 @@ export async function startStubServer(apiToken: string): Promise<StubServer> {
   const counts = new Map<HttpActionName, number>();
   const calls: StubCall[] = [];
   const byPath = new Map<string, HttpActionName>(HTTP_ACTION_NAMES.map((n) => [ACTIONS[n].path as string, n]));
+  const optional = new Map<string, { name: OptionalActionName; h: () => unknown }>();
 
   const server: Server = createServer(async (req, res) => {
     const send = (status: number, body: unknown) => {
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(body));
     };
+    const opt = req.method === 'POST' ? optional.get(req.url ?? '') : undefined;
+    if (opt) {
+      if (req.headers.authorization !== `Bearer ${apiToken}`) {
+        return send(401, new ApiError('unauthorized', 'bad API token').toBody());
+      }
+      const def = OPTIONAL_ACTIONS[opt.name];
+      const okDoor = (def.doors as readonly string[]).includes(String(req.headers[DOOR_HEADER]));
+      if (!okDoor) return send(403, new ApiError('forbidden', 'door does not hold the action', 'door').toBody());
+      if (!def.input.safeParse(JSON.parse((await readBody(req)) || 'null')).success) {
+        return send(400, new ApiError('invalid-input', 'bad input').toBody());
+      }
+      return send(200, def.output.parse(opt.h()));
+    }
     const name = byPath.get(req.url ?? '');
     if (req.method !== 'POST' || !name) return send(404, new ApiError('not-found', 'no such action').toBody());
     if (req.headers.authorization !== `Bearer ${apiToken}`) {
@@ -100,6 +122,9 @@ export async function startStubServer(apiToken: string): Promise<StubServer> {
       handlers.set(name, h as unknown as StubHandler<HttpActionName>);
     },
     callsOf: (name) => calls.filter((c) => c.name === name),
+    onOptional(name, h) {
+      optional.set(OPTIONAL_ACTIONS[name].path as string, { name, h });
+    },
     close: () => new Promise<void>((r) => server.close(() => r())),
   };
 }

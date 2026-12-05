@@ -2,11 +2,16 @@ import {
   type Actor,
   type Brief,
   briefSha256,
+  // AU-16
+  type ClassifiedDraft,
+  ClassifiedDraftSchema,
   type DraftBrief,
-  DraftBriefSchema,
   type NewRun,
+  type RiskLevel,
   type Run,
   type RunStart,
+  riskRank,
+  type SensitiveClass,
   StoreConflictError,
 } from '@asf/api';
 import type { Db } from './db.js';
@@ -18,9 +23,18 @@ import { insertRun, runStartFields } from './runs.js';
 
 export async function insertDraftBrief(
   db: Db,
-  i: { workItemId: string; body: DraftBrief; sha256: string; expiresAt: Date; actor: Actor },
+  i: {
+    workItemId: string;
+    body: DraftBrief | ClassifiedDraft;
+    sha256: string;
+    expiresAt: Date;
+    actor: Actor;
+    // AU-16: the service's floor and effective risk of a classified draft.
+    classified?: { floor: RiskLevel; risk: RiskLevel; classes: SensitiveClass[] };
+  },
 ): Promise<Brief> {
-  const parsed = DraftBriefSchema.safeParse(i.body);
+  // AU-16: a classified draft carries `kind` and `risk` (both or neither); otherwise exactly v0.8's shape.
+  const parsed = ClassifiedDraftSchema.safeParse(i.body);
   if (!parsed.success)
     throw new StoreInputError('brief', 'draft brief does not match its shape', { cause: parsed.error });
   const body = parsed.data;
@@ -56,6 +70,30 @@ export async function insertDraftBrief(
       reason: null,
       actor: i.actor,
     });
+    // ---- AU-16: the classification beside the draft (§4.7: shown in status) ----
+    if (body.kind !== undefined && body.risk !== undefined) {
+      const c = i.classified ?? { floor: 'low' as const, risk: body.risk, classes: [] };
+      await appendLog(t, {
+        event: 'brief.classified',
+        data: {
+          briefId: brief.id,
+          version: brief.version,
+          kind: body.kind,
+          modelRisk: body.risk,
+          floor: c.floor,
+          // Never below the model's own risk.
+          risk: riskRank(c.risk) >= riskRank(body.risk) ? c.risk : body.risk,
+          classes: [...c.classes],
+        },
+        workItemId: item.id,
+        runId: null,
+        stepId: null,
+        decision: 'info',
+        reason: null,
+        actor: i.actor,
+      });
+    }
+    // ---- end AU-16 ----
     if (item.state === 'created') await moveItemIn(t, item.id, { from: 'created', to: 'triaged', actor: i.actor });
     return brief;
   });
@@ -94,10 +132,14 @@ export async function acceptBrief(
     at: Date;
     run: Omit<NewRun, 'briefId' | 'trigger'>;
     actor: Actor;
-    via?: 'page';
+    via?: 'page' | 'rule' | 'tracker';
+    // AU-1: the standing rule that accepted (`via: 'rule'` only).
+    rule?: { index: number; commit: string };
   } & RunStart,
 ): Promise<{ brief: Brief; run: Run }> {
   const start = runStartFields(i);
+  // AU-1: a rule is named exactly on an accept by rule (the log row's shape refuses anything else).
+  if ((i.via === 'rule') !== (i.rule !== undefined)) throw new StoreInputError('brief', 'a rule exactly with via rule');
   if (!isUuid(i.briefId)) throw new StoreConflictError('not-found', 'brief not found');
   return db.atomic(async (t) => {
     const found = await t.query(`SELECT ${BRIEF_COLUMNS} FROM briefs WHERE id = $1`, [i.briefId]);
@@ -150,7 +192,9 @@ export async function acceptBrief(
         version: brief.version,
         sha256: brief.sha256,
         acceptorId: await personRef(t, i.acceptedBy),
-        ...(i.via === 'page' ? { via: 'page' as const } : {}),
+        ...(i.via !== undefined ? { via: i.via } : {}),
+        // AU-1: the rule's index and the control commit it was read at.
+        ...(i.rule !== undefined ? { rule: { index: i.rule.index, commit: i.rule.commit } } : {}),
       },
     });
     await appendLog(t, { ...common, event: 'run.created', data: { trigger: 'request', briefId: brief.id, ...start } });

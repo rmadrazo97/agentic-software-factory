@@ -1,8 +1,11 @@
 # Troubleshooting the local install
 
-Common failures and their fixes. The full table is [core/README.md](../../core/README.md) §12. Agent help: `/factory-doctor` diagnoses read-only first.
+> **In short**
+> - **You get:** common failures and their fixes, by symptom.
+> - **The one command:** `factory status --detail`, then the last lines of `~/.local/share/asf/logs/service.log` (or `/factory-doctor`, read-only first).
+> - **Next:** the full table in [core/README.md](../../core/README.md) §12.
 
-**First, always:** `factory status`, then the last lines of `~/.local/share/asf/logs/service.log`.
+**First, always:** `factory status --detail`, then the last lines of `~/.local/share/asf/logs/service.log`.
 
 ## Install and setup
 
@@ -19,6 +22,7 @@ Common failures and their fixes. The full table is [core/README.md](../../core/R
 | `start refused (config): local mode: the model map selects route anthropic-api …` | `.factory/models.yaml` says `plan: api` | `plan: seat` by a pull request |
 | `start refused (deploy): local mode needs ports.mcp` | `ports.mcp` is 0 | Setup writes a fixed port; run it again (it keeps the local block) |
 | `Node.js >= … is required` | Node too old | Install Node 24 and put it on your `PATH` (`node -v`) |
+| `startup.git_too_old` in `service.log`, or `poc.sh status` says `the conflict fix needs git >= 2.38` | The host git is older than 2.38, so the conflict fix (`git merge-tree --write-tree`) cannot run and conflicting pull requests go to you | Upgrade git (macOS: `brew install git`; check `git --version`), then `factory up` |
 | `pnpm: command not found` | corepack not enabled | `corepack enable`, then `pnpm install --frozen-lockfile` |
 | `core is not built` | Build missing or stale | `pnpm install --frozen-lockfile && pnpm build` in `core/` |
 | `factory: command not found` | `~/.local/bin` not on `PATH` | Add it in `~/.zshrc` (or `~/.bashrc`), open a new terminal |
@@ -37,10 +41,12 @@ Common failures and their fixes. The full table is [core/README.md](../../core/R
 |---|---|
 | `cannot reach the factory service` | `factory up`, then read `service.log` |
 | `vm` not `ok`; probe `host-reachable` | The VM's firewall rule is not loaded: `limactl shell asf sudo systemctl status asf-nftables`. No run starts until the probe passes |
+| `Review agent can't run: update the core pack …` (or `review agent can't run` with `-v`) | The locked core pack predates the review agent (no `core:review`): every agent review is refused and nothing auto-merges. Pull and build the factory, set `packs.core.ref` to the new commit or tag, `factory install --update`, merge ([08](08-work-like-a-team.md) §2) |
 | `harness pin` mismatch | The VM's `claude` and `.factory/factory.yaml` disagree. Change `runners.default.harness.version` by a pull request (or re-pin with `--claude-version`) |
 | `extra usage  NOT confirmed off` | `./scripts/poc-setup.sh --redo extra-usage`, type `off`. No run starts until then |
 | `ci check` failures (`file:line rule fix`) | Before `asf-init` is merged, CODEOWNERS and workflow failures are expected. After: follow each fix; `branch-app-bypass` or `probe-ref-created` → run `--init-repo` again |
-| `config` failed, or every run fails start check `lock` | No valid core pack lock. Publish the pack, `factory install --update` in the control repo, merge the lock ([01](01-install-local.md) step 4). `factory config` shows the applied pack; `service.log` has a `pack.refused` line |
+| `config` failed, or every run fails start check `lock` | No valid core pack lock. Make sure the pinned commit is on GitHub and the factory App is installed on the pack's repository, then `factory install --update` in the control repo and merge the lock ([01](01-install-local.md) step 4). `factory config` shows the applied pack; `service.log` has a `pack.refused` line |
+| `service.log`: `config.notice` (`review-agent-kit-missing`), `review.agent_refused` or `automerge.review_agent_kit_missing` | A `reviewAgent` policy is set but the locked core pack has no review agent kit, so the review agent never runs (and `agent-reviewed` auto-merge merges nothing). `factory install --update` in the control repo and merge the lock, or remove `reviewAgent` |
 | `ssh -F ~/.config/asf/ssh_config asf-ctl@asf-vm list` fails | Check that `~/.config/asf/ssh_config` exists (`factory up` rewrites it); add `-v` to see the failing step |
 | No `mode  LOCAL MODE` line first | The service runs as a cloud install or is an older checkout: check the `deploy` block and `factory`'s checkout (`cat "$(command -v factory)"`) |
 | Every run fails its start check `isolation-floor` (`local-sandbox-mismatch` or `delivered-below-runner`) | `local-sandbox-mismatch`: the sandbox is not the Lima VM. `delivered-below-runner` with `mode: local`: this checkout's sandbox gate predates local mode (request `core/.build/requests/local-mode.md`) |

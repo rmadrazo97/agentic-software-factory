@@ -57,6 +57,21 @@ export class ServiceConfigError extends Error {
   }
 }
 
+// ---- AU-11: the daily run cap, one source of truth ----
+/** The cloud default (and every install's before AU-11). */
+export const DEFAULT_DAILY_RUN_CAP = 10;
+/**
+ * Local mode's default (decision 80: the owner's own seat, extra usage off): a safety net against a
+ * runaway loop, not a budget. `dailyRunCap` in `service.yaml` overrides it.
+ */
+export const LOCAL_DAILY_RUN_CAP = 1000;
+export const MAX_DAILY_RUN_CAP = 1000;
+/** The cap when `service.yaml` sets none: `LOCAL_DAILY_RUN_CAP` in local mode, else 10. */
+export function defaultDailyRunCap(mode: string | undefined): number {
+  return mode === 'local' ? LOCAL_DAILY_RUN_CAP : DEFAULT_DAILY_RUN_CAP;
+}
+// ---- end AU-11 ----
+
 /** Largest config or secret file the service reads. */
 const MAX_FILE_BYTES = 64 * 1024;
 /** The API token: random, long, printable (written by setup). */
@@ -355,7 +370,9 @@ export const ServiceConfigSchema = z
       })
       .strict(),
     ports: z.object({ api: port, mcp: port }).strict().default({ api: DEFAULT_PORTS.api, mcp: DEFAULT_PORTS.mcp }),
-    dailyRunCap: z.number().int().min(0).max(1000).default(10),
+    // AU-11: absent, the cap follows the mode (`defaultDailyRunCap`): a local install on the owner's
+    // own seat gets a generous safety net, a cloud install keeps 10. A number here always wins.
+    dailyRunCap: z.number().int().min(0).max(MAX_DAILY_RUN_CAP).optional(),
     harnessBinaryPath: absPath,
     extraUsageOffConfirmedAt: z.iso.date().nullable().default(null),
     apiTokenPath: absPath,
@@ -390,6 +407,9 @@ export const ServiceConfigSchema = z
       .optional(),
     // v0.3 §3.5: the pack cache (files keyed by content hash; rebuilt from the forge).
     packCacheDir: absPath.optional(),
+    // AU-11 (named instances, #18): the forge's bare mirrors. Absent: ~/.local/share/asf/mirrors
+    // (instance `default`, as before); setup writes a per-instance folder for any other instance.
+    mirrorRoot: absPath.optional(),
     // v0.4 §3.1 step 9: whether trace export is on and the environment it names. Set by `main`
     // from the standard `OTEL_*` variables (`wiring.ts`), never from `service.yaml`
     // (`loadServiceConfig` refuses the key): no endpoint, header or key is ever held here.
@@ -475,7 +495,8 @@ export function parseServiceConfig(raw: unknown): ServiceConfig {
     if (pg) throw new ServiceConfigError('postgres-url', 'postgres must be local, with no password in the URL', fields);
     throw new ServiceConfigError('invalid', `service config invalid: ${fields.join(', ')}`, fields);
   }
-  return r.data;
+  // AU-11: the mode's default when the file sets no cap.
+  return { ...r.data, dailyRunCap: r.data.dailyRunCap ?? defaultDailyRunCap(r.data.deploy?.mode) };
 }
 
 /**

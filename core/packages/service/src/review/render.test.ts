@@ -26,6 +26,12 @@ describe('inline', () => {
   it('caps the length', () => {
     expect([...inline('x'.repeat(50), 10)]).toHaveLength(10);
   });
+  // AU fixes S-L1
+  it('escapes `&` before anything else: a spelled mention, reference or link stays text', () => {
+    const out = inline('&#64;octo fixes &#35;1, see http&#58;//evil.example &lt;b&gt;');
+    expect(out).toBe('&amp;#64;octo fixes &amp;#35;1, see http&amp;#58;//evil.example &amp;lt;b&amp;gt;');
+    expect(out.replace(/&(?:amp|lt|gt);/g, '')).not.toContain('&');
+  });
 });
 
 describe('renderReviewComment', () => {

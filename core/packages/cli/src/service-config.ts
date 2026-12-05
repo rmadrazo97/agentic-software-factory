@@ -25,8 +25,8 @@ const Picked = z.object({
 type Picked = z.infer<typeof Picked>;
 
 /** The service config, parsed; null when there is none. */
-async function readServiceYaml(homeDir: string): Promise<{ path: string; doc: unknown } | null> {
-  const path = localPath(homeDir, 'serviceConfig');
+async function readServiceYaml(homeDir: string, instance?: string): Promise<{ path: string; doc: unknown } | null> {
+  const path = localPath(homeDir, 'serviceConfig', instance);
   let text: string | null;
   try {
     text = await readPrivateFile(path);
@@ -42,8 +42,8 @@ async function readServiceYaml(homeDir: string): Promise<{ path: string; doc: un
   }
 }
 
-async function readPicked(homeDir: string): Promise<Picked> {
-  const read = await readServiceYaml(homeDir);
+async function readPicked(homeDir: string, instance?: string): Promise<Picked> {
+  const read = await readServiceYaml(homeDir, instance);
   if (read === null) return {};
   const r = Picked.safeParse(read.doc ?? {});
   if (!r.success) throw new CliError(`${read.path}: identityApp or ports.api is malformed`);
@@ -53,8 +53,8 @@ async function readPicked(homeDir: string): Promise<Picked> {
 const PickedModelKey = z.object({ deploy: z.object({ modelKey: DeployModelKeySchema }) });
 
 /** v0.7 (plan-v0.7 3.1): `deploy.modelKey.file` from `service.yaml`; null when not set. */
-export async function modelKeyFile(homeDir: string): Promise<string | null> {
-  const read = await readServiceYaml(homeDir);
+export async function modelKeyFile(homeDir: string, instance?: string): Promise<string | null> {
+  const read = await readServiceYaml(homeDir, instance);
   if (read === null) return null;
   const doc = read.doc as { deploy?: { modelKey?: unknown } } | null;
   if (doc?.deploy?.modelKey === undefined) return null;
@@ -64,10 +64,14 @@ export async function modelKeyFile(homeDir: string): Promise<string | null> {
 }
 
 /** `ASF_API_URL`, else the port in `service.yaml`, else the default port; always loopback. */
-export async function apiUrl(homeDir: string, env: Readonly<Record<string, string | undefined>>): Promise<string> {
+export async function apiUrl(
+  homeDir: string,
+  env: Readonly<Record<string, string | undefined>>,
+  instance?: string,
+): Promise<string> {
   const fromEnv = env[API_URL_ENV];
   if (fromEnv) return fromEnv;
-  const picked = await readPicked(homeDir);
+  const picked = await readPicked(homeDir, instance);
   return `http://${LOOPBACK_HOST}:${picked.ports?.api ?? DEFAULT_PORTS.api}`;
 }
 
@@ -83,9 +87,10 @@ export interface IdentityClient {
 export async function identityClient(
   homeDir: string,
   env: Readonly<Record<string, string | undefined>>,
+  instance?: string,
 ): Promise<IdentityClient> {
   const fromEnv = env[CLIENT_ID_ENV];
-  const picked = await readPicked(homeDir);
+  const picked = await readPicked(homeDir, instance);
   let client: IdentityClient;
   if (fromEnv) {
     const id = ClientIdSchema.safeParse(fromEnv);

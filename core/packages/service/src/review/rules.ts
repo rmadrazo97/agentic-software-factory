@@ -1,6 +1,12 @@
 // The review module's decisions (plan §6 verify, §12 lifecycle, D16). Pure: facts in, a
 // decision out. The poller reads the facts, applies the decision and logs it.
-import { type CheckStatus, isFactoryStatusContext, type ReviewBrief } from '@asf/api';
+import {
+  type CheckStatus,
+  type EffectiveConfig,
+  isFactoryStatusContext,
+  type LogEntryInput,
+  type ReviewBrief,
+} from '@asf/api';
 import type { Review } from '@asf/seams';
 
 /** At most two fix steps per run, for red checks and changes-requested reviews together (§12). */
@@ -50,6 +56,63 @@ export function ciGreen(checks: readonly Check[]): boolean {
 export function fixAllowed(fixSteps: number): boolean {
   return fixSteps < MAX_FIX_STEPS;
 }
+
+// ---- autonomy AU-3: the fix budget split ----
+
+/** Fix steps a Policy may grant per budget (`Policy.fixSteps`, the schema's maximum). */
+export const MAX_FIX_STEPS_PER_BUDGET = 5;
+
+/**
+ * A run's fix budget. `shared`: v0.1's one budget of `MAX_FIX_STEPS` for red checks and change
+ * requests together, ending `checks` (both switches absent). `split`: `fixSteps` each for red
+ * checks and for change requests, and, with `followUp`, a change request past its budget hands over.
+ */
+export type FixBudget =
+  | { kind: 'shared'; max: number }
+  | { kind: 'split'; checks: number; review: number; followUp: boolean };
+
+export function fixBudget(policy: Pick<EffectiveConfig['policy'], 'fixSteps' | 'followUpOnExhausted'>): FixBudget {
+  if (policy.fixSteps === undefined && policy.followUpOnExhausted !== true)
+    return { kind: 'shared', max: MAX_FIX_STEPS };
+  const raw = policy.fixSteps ?? MAX_FIX_STEPS;
+  // A value the schema should have refused reads as no fix step at all (fail closed).
+  const n = Number.isSafeInteger(raw) && raw >= 0 && raw <= MAX_FIX_STEPS_PER_BUDGET ? raw : 0;
+  return { kind: 'split', checks: n, review: n, followUp: policy.followUpOnExhausted === true };
+}
+
+/** The fix steps a run has started, per cause (a lost fix is not counted). */
+export interface FixCounts {
+  checks: number;
+  review: number;
+}
+
+/**
+ * Counts from the run's log: each `fix.started` counts for its cause; a `fix.lost` row takes back
+ * the latest fix it follows (lifecycle review H1: the lost fix is started again).
+ */
+export function fixCountsOf(rows: readonly LogEntryInput[]): FixCounts {
+  const started: ('checks' | 'review')[] = [];
+  for (const r of rows) {
+    // AU-12: a conflict fix has its own budget (`conflictSteps`) and counts against neither.
+    if (r.event === 'fix.started') {
+      if (r.data.cause !== 'conflict') started.push(r.data.cause);
+    } else if (r.event === 'fix.lost' && r.data.cause !== 'conflict') {
+      // AU-12: a lost conflict fix gives back no checks or review step.
+      started.pop();
+    }
+  }
+  return {
+    checks: started.filter((c) => c === 'checks').length,
+    review: started.filter((c) => c === 'review').length,
+  };
+}
+
+/** Whether one more fix step for `cause` fits the budget (`fixSteps`: the run's total so far). */
+export function fixFits(budget: FixBudget, cause: 'checks' | 'review', fixSteps: number, counts: FixCounts): boolean {
+  if (budget.kind === 'shared') return fixSteps < budget.max;
+  return cause === 'checks' ? counts.checks < budget.checks : counts.review < budget.review;
+}
+// ---- end AU-3 ----
 
 /**
  * `factory/verify` is success only if the verdict is `pass`, every criterion of the brief is

@@ -35,17 +35,23 @@ import {
 } from './commands/control.js';
 import { credentialCheckCommand } from './commands/credential.js';
 import { digestCommand, parseWeek } from './commands/digest.js';
-import { explainCommand, parseRef, parseTarget } from './commands/explain.js';
+import { explainCommand, parseRef, parseTarget, parseWouldAccept, type WouldAccept } from './commands/explain.js';
+// AU-20: `factory explain-feature <key> [--open]`.
+import { explainFeatureCommand } from './commands/explain-feature.js';
 import { installCommand } from './commands/install.js';
+import { instancesCommand, pickInstance } from './commands/instances.js';
 import { briefCommand, onboardCommand } from './commands/items.js';
 import { loginCommand, logoutCommand, startCommand, upCommand } from './commands/local.js';
 import { shadowBundleCommand, shadowCheckCommand, shadowCleanCommand, shadowPrepCommand } from './commands/shadow.js';
 import { statusCommand } from './commands/status.js';
 import { validateCommand } from './commands/validate.js';
+// AU-7: `factory vm toolchain sync`.
+import { vmToolchainSyncCommand } from './commands/vm.js';
 import { type Connection, connect } from './connect.js';
 import type { CliDeps } from './deps.js';
 import { CliError, EXIT, type ExitCode } from './errors.js';
 import { line } from './render.js';
+import { createTopDown } from './topdown.js';
 
 /**
  * The CLI command of each catalogue action (v0.3 invariant 28: one catalogue, a handler per action
@@ -197,17 +203,22 @@ function report(deps: CliDeps, e: unknown, url: string | null): ExitCode {
   return EXIT.error;
 }
 
-export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void): Command {
+export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => void): Command {
+  // AU-14: top-down output. Commands print through `td.deps`; `td.around` turns a command's output
+  // into a verdict and a short summary unless --detail, --json or ASF_DETAIL=1 asks for all of it.
+  const td = createTopDown(baseDeps);
+  const deps = td.deps;
+  // end AU-14
   let conn: Connection | null = null;
   const api = async (): Promise<Connection> => {
-    conn ??= await connect(deps);
+    conn ??= td.connection(await connect(deps)); // AU-14: a recording client
     return conn;
   };
   const run =
     <A extends unknown[]>(fn: (...args: A) => Promise<ExitCode>) =>
     async (...args: A): Promise<void> => {
       try {
-        setResult(await fn(...args));
+        setResult(await td.around(args, () => fn(...args))); // AU-14
       } catch (e) {
         setResult(report(deps, e, conn?.url ?? null));
       }
@@ -220,7 +231,9 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .configureOutput({
       writeOut: (s) => deps.io.out(s.replace(/\n$/, '')),
       writeErr: (s) => deps.io.err(s.replace(/\n$/, '')),
-    });
+    })
+    // AU-11: read by `main` before parsing (it picks the files every command reads); listed for help.
+    .option('--instance <name>', 'the factory instance (default: $ASF_INSTANCE, else "default")');
 
   program
     .command('request')
@@ -287,6 +300,13 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
         statusCommand(deps, (await api()).client, key, o),
       ),
     );
+
+  // AU-11 (#18): every factory instance on this machine. Local: no service call.
+  program
+    .command('instances')
+    .description('List the factory instances on this machine: ports, and whether each runs')
+    .option('--json', 'print the answer as JSON')
+    .action(run(async (o: { json?: boolean }) => instancesCommand(deps, o)));
 
   // v1.x ASK (wave 1): hidden while no door lists `ask` (the service serves it only with `DeployConfig.ask`).
   program
@@ -364,7 +384,7 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
   program
     .command('digest')
     .description(
-      'The weekly digest: heartbeat per app, needs-you, failed-at-a-limit runs, refusals, no-owner, value note, host sessions, unverified count, export backlog (recomputed from the run log)',
+      'The weekly digest at three depths (--for business|product|engineering; default a line of each); --detail: heartbeat per app, needs-you, failed-at-a-limit runs, refusals, no-owner, value note, host sessions, unverified count, export backlog (recomputed from the run log)',
     )
     .option('--week <week>', 'an ISO week, e.g. 2026-W50 (default: this week)', parseWeek)
     .option('--json', 'print the answer as JSON')
@@ -408,9 +428,33 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .option('--diff <ref>', 'compare HEAD with <ref> from their merge base, as a pull request shows it', parseRef)
     .option('--path <dir>', 'a repo root holding .factory/, or the .factory folder', '.')
     .option('--json', 'print the rows as JSON')
+    // AU-1: which standing accept rule (policy.autoAccept) would accept such a brief.
+    .option(
+      '--would-accept <app:route:requester>',
+      // AU-16: an optional `:<kind>:<risk>` tail (e.g. my-app:direct:owner:bugfix:low).
+      'which standing accept rule would accept a brief, e.g. my-app:direct:owner or my-app:direct:owner:bugfix:low (exit 1 when none)',
+      parseWouldAccept,
+    )
     .action(
-      run(async (target: string | undefined, o: { diff?: string; path: string; json?: boolean }) =>
-        explainCommand(deps, target, o),
+      run(
+        async (
+          target: string | undefined,
+          o: { diff?: string; path: string; json?: boolean; wouldAccept?: WouldAccept },
+        ) => explainCommand(deps, target, o),
+      ),
+    );
+
+  // AU-20: the item's explainer page (the visual pack's `visual:explain`), as a local file.
+  program
+    .command('explain-feature')
+    .description(
+      'Write the item’s interactive explainer (design diagram, plain-words explanation, the code at the pull request’s head) to a temp HTML file and print its path',
+    )
+    .argument('<key>', 'the work item, e.g. ASF-12', parseKey)
+    .option('--open', 'also open it in the browser')
+    .action(
+      run(async (key: string, o: { open?: boolean }) =>
+        explainFeatureCommand(deps, (await api()).client, key, o.open === true ? { open: true } : {}),
       ),
     );
 
@@ -443,6 +487,17 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .description('Start the VM, Postgres, the service and the Slack door if set up')
     .argument('[args...]', 'passed to the start-up script')
     .action(run(async (args: string[]) => upCommand(deps, args)));
+
+  // ---- AU-7 (plan-autonomy §3): the local VM's toolchains, as the apps declare them. ----
+  const vm = program.command('vm').description('The local VM (local mode)');
+  vm.command('toolchain')
+    .description('The VM’s toolchains (apps.<app>.toolchains in factory.yaml)')
+    .command('sync')
+    .description(
+      'Install the toolchains the apps declare in the VM: Node, Rust and apt packages, each download checked against vm/toolchains.lock',
+    )
+    .option('--dry-run', 'print the plan only')
+    .action(run(async (o: { dryRun?: boolean }) => vmToolchainSyncCommand(deps, (await api()).client, o)));
 
   // ---- v1.x SHD (wave 3): `core:shadow`'s local prep (its `scripts/prep.sh` calls these). Hidden
   // and local: no service action; off until the sheet's shadowing block and a written consent are
@@ -511,16 +566,53 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .description('Drop the cached GitHub user token')
     .action(run(async () => logoutCommand(deps)));
 
+  // AU-14: --detail/-v on the top-down commands, --for on digest.
+  td.addOptions(program);
+  // end AU-14
+
   return program;
 }
 
-export async function main(argv: readonly string[], deps: CliDeps): Promise<ExitCode> {
+/**
+ * AU-11: `--instance <name>` (or `--instance=<name>`) before the command, taken out of `argv`. Only
+ * leading options are read, so a request's text that says `--instance` stays text.
+ */
+export function splitInstanceFlag(argv: readonly string[]): { flag: string | undefined; rest: string[] } {
+  const rest = [...argv];
+  let flag: string | undefined;
+  for (let i = 0; i < rest.length; ) {
+    const a = rest[i] as string;
+    if (!a.startsWith('-')) break;
+    if (a === '--instance') {
+      flag = rest[i + 1] ?? '';
+      rest.splice(i, 2);
+    } else if (a.startsWith('--instance=')) {
+      flag = a.slice('--instance='.length);
+      rest.splice(i, 1);
+    } else {
+      i += 1;
+    }
+  }
+  return { flag, rest };
+}
+
+export async function main(argv: readonly string[], rawDeps: CliDeps): Promise<ExitCode> {
   let result: ExitCode = EXIT.ok;
+  // AU-11 (#18): the instance every command talks to.
+  const split = splitInstanceFlag(argv);
+  let deps = rawDeps;
+  try {
+    const instance = pickInstance(split.flag ?? rawDeps.instance, rawDeps.env);
+    deps = { ...rawDeps, instance };
+  } catch (e) {
+    return report(rawDeps, e, null);
+  }
+
   const program = buildProgram(deps, (c) => {
     result = c;
   });
   try {
-    await program.parseAsync([...argv], { from: 'user' });
+    await program.parseAsync(split.rest, { from: 'user' });
   } catch (e) {
     if (e instanceof CommanderError) {
       // Help and version end here with exit 0; usage errors were already printed by commander.
