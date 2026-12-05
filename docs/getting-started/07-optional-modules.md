@@ -56,7 +56,7 @@ A name that looks like a token (`xoxb-…`, `xapp-…`, `sk-ant-…`) is refused
 
 ### Publish an add-on pack (NPR, SEC)
 
-Same as the core pack ([01](01-install-local.md) step 4), one repo per pack. For the security pack:
+One repo per pack, tagged (the core pack needs none: [01](01-install-local.md) step 4). For the security pack:
 
 ```sh
 cd ~/asf
@@ -74,7 +74,7 @@ For the new-product pack: `packs/new-product`, archive `pack.yaml skills`, repo 
 2. Add its URL to `packs.allow` in `.factory/policies/local.yaml`. Setup wrote that list with the core pack's URL only:
    ```yaml
    spec:
-     packs: { allow: ["https://github.com/<you>/asf-pack-core", "https://github.com/<you>/asf-pack-security"] }
+     packs: { allow: ["https://github.com/<you>/<factory repo>", "https://github.com/<you>/asf-pack-security"] }
    ```
 3. Pin it in `.factory/factory.yaml` (`packs.<alias>: { git, ref }`, below), run `factory install --update`, `factory validate .`, and merge the pull request.
 
@@ -175,7 +175,7 @@ A scan reports by raising a request, so the policy must allow the `raise` tool: 
   ask: {}            # present means on; any key inside refuses the start, naming ask
 ```
 
-And the **locked core pack** must hold the `core:answer` agent (`agents/answer.md`, `skills/answer/`, `kit/ask.md`). `main`'s `packs/core` has them; a core pack tag published before v1.x does not. Publish a new tag ([01](01-install-local.md) step 4, for example `v0.9.0`), change `packs.core.ref` in `.factory/factory.yaml`, `factory install --update`, merge.
+And the **locked core pack** must hold the `core:answer` agent (`agents/answer.md`, `skills/answer/`, `kit/ask.md`). `main`'s `packs/core` has them; a core pack tag published before v1.x does not. Pin a newer commit of the factory's `packs/core` ([01](01-install-local.md) step 4), change `packs.core.ref` in `.factory/factory.yaml`, `factory install --update`, merge.
 
 **Needs.** No secret. Built-in caps: 20 questions per person per day, a question of at most 1000 characters; the masked question and cited paths are kept 30 days. If the answering agent raises a request, it is always private.
 
@@ -325,7 +325,7 @@ Optional, in `.factory/factory.yaml` under `spec` (decision 65):
 ```yaml
 spec:
   packs:
-    core: { git: https://github.com/<you>/asf-pack-core, ref: v0.9.0 }
+    core: { git: https://github.com/<you>/<factory repo>, ref: v0.9.0, path: packs/core }   # as setup wrote it
     new-product: { git: https://github.com/<you>/asf-pack-new-product, ref: v0.1.0 }
 ```
 
@@ -348,7 +348,7 @@ spec:
 ```yaml
 # .factory/factory.yaml, spec
   packs:
-    core: { git: https://github.com/<you>/asf-pack-core, ref: v0.9.0 }
+    core: { git: https://github.com/<you>/<factory repo>, ref: v0.9.0, path: packs/core }   # as setup wrote it
     security: { git: https://github.com/<you>/asf-pack-security, ref: v0.1.0 }
   lanes:
     nightly: { triggers: [schedule], agent: security:scanner, maxOpenPRs: 1 }
@@ -452,6 +452,36 @@ This sets aside one rule of the design (the Analyzer "publishes no port"), which
 **Check.** At start the service checks the Analyzer's `/health` and the entities; a failure refuses the start, naming `redactor presidio`. `service.log` has `startup.redactor`, then one `redactor.call` line per triage (field, `ok`, span count, time; never text). If the Analyzer goes down later, items stay `created` (`intake.triage.redactor-unavailable`) and triage goes on when it is back.
 
 **Off.** Remove `redactor` and restart: triage uses the built-in mask only. Stop the container.
+
+<!-- AU-11 begin: setup, the core pack from the factory, the run cap, named instances -->
+## AU-11: install switches
+
+These are not modules, but each has a switch, and absent means today's install. Guide [01](01-install-local.md) has the full steps.
+
+### Named instances (several factories on one machine)
+
+**Switch on.** `./scripts/poc-setup.sh --instance <name>` (lower case, at most 16 characters), then `--init-repo … --instance <name>`, then `factory --instance <name> up` (or `ASF_INSTANCE=<name>`, or the `factory-<name>` link). The instance gets its own folders under `~/.config/asf/instances/<name>` and `~/.local/share/asf/instances/<name>`, the VM `asf-<name>`, its own services, and the next free block of ten ports.
+
+**Check.** `factory instances` lists every instance with its API, MCP and Postgres socket numbers and `running` or `stopped`. `factory --instance <name> status` names the instance on its first line. A port another instance claims is refused at setup and at `up`, naming that instance.
+
+**Off.** `scripts/poc.sh --instance <name> down` (and `uninstall-service` if you installed it), then delete the instance's folders and its VM (`limactl delete asf-<name>`). Without `--instance`, everything is the instance `default`: your first install, as before.
+
+### The core pack from the factory (`packs.core.path`)
+
+**Switch on.** It is the default of `--init-repo` on a checkout with a GitHub `origin`: `factory.yaml` gets `packs.core: { git: <factory repo>, ref: <tag or commit>, path: packs/core }`, and `factory install --update` locks that folder only (its tree hash; `path` is written into the lock). By hand: add `path: <folder>` under `packs.core` and run `factory install --update`. A path with `..`, a hidden folder, or a link or file in place of a folder is refused.
+
+**Check.** `factory install --frozen` says `matches`; the lock has a `path:` line; a path that differs between `factory.yaml` and the lock is `install.lock-stale` and refuses apply (`resolve.lock-mismatch`).
+
+**Off.** Remove `path` and pin a pack repository at its root (`--pack-url`, `--pack-ref`), `factory install --update`, merge.
+
+### The daily run cap (`dailyRunCap`)
+
+**Switch on.** Nothing: absent, local mode allows 1000 runs a day and a cloud install 10 (`defaultDailyRunCap`, the one source). To choose another, add `dailyRunCap: <0 to 1000>` to `~/.config/asf/service.yaml` (or run setup with `ASF_DAILY_RUN_CAP=<n>`), then restart. Setup keeps the line on every rerun.
+
+**Check.** `factory status` shows `daily runs <used>/<cap>`. A value over 1000, negative or not a whole number refuses the start, naming `dailyRunCap`.
+
+**Off.** It cannot be switched off: it stays as a safety net against a runaway loop. Delete the line to go back to the default; `0` stops new runs.
+<!-- AU-11 end -->
 
 ---
 

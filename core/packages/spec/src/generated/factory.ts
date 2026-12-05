@@ -67,6 +67,10 @@ export interface PackSource {
    * A tag vX.Y.Z or a full commit SHA. No branches.
    */
   ref: string;
+  /**
+   * AU-11: the pack's folder inside the repository at ref (e.g. packs/core in the factory repo). Absent: the repository root. No '.' or '..' segment; the lock hashes that subtree only.
+   */
+  path?: string;
 }
 export interface Runner {
   harness: Harness;

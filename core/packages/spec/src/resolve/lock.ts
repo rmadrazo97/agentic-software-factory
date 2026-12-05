@@ -55,6 +55,7 @@ export function lockOf(m: ManifestFile): LockResult {
     ref: core.ref,
     commit: core.commit,
     contentHash: core.contentHash,
+    ...(core.path === undefined ? {} : { path: core.path }), // AU-11
   };
   const addOns: { [K in AddOnPack]?: LockedPack<K> } = {};
   for (const alias of ADD_ON_PACKS) {
@@ -66,6 +67,7 @@ export function lockOf(m: ManifestFile): LockResult {
         ref: e.ref,
         commit: e.commit,
         contentHash: e.contentHash,
+        ...(e.path === undefined ? {} : { path: e.path }), // AU-11
       };
     }
   }

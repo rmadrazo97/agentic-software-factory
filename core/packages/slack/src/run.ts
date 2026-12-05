@@ -1,7 +1,7 @@
 // The door's process (plan §10): read the two 0600 files, connect to Slack, poll the service.
 // `factory up` starts it with `node packages/slack/dist/main.js` when `slack.yaml` exists.
 import { homedir } from 'node:os';
-import { createApiClient } from '@asf/api';
+import { createApiClient, INSTANCE_ENV } from '@asf/api';
 import { createBoltSlackPort } from './bolt.js';
 import { apiBaseUrl, doorPaths, loadApiToken, loadSlackConfig } from './config.js';
 import { type Door, type SlackApi, startDoor } from './door.js';
@@ -32,7 +32,7 @@ export interface RunningDoor {
 }
 
 export async function runSlackDoor(d: RunDeps): Promise<RunningDoor> {
-  const paths = doorPaths(d.homeDir ?? homedir());
+  const paths = doorPaths(d.homeDir ?? homedir(), (d.env ?? process.env)[INSTANCE_ENV] || undefined); // AU-11
   const config = await loadSlackConfig(paths.slackConfig);
   const apiToken = await loadApiToken(paths.apiToken);
   const pin = { workspaceId: config.workspaceId, userId: config.userId };

@@ -23,13 +23,13 @@ const CachedSchema = z
   })
   .strict();
 
-function cachePath(homeDir: string): string {
-  return localPath(homeDir, 'userToken');
+function cachePath(homeDir: string, instance?: string): string {
+  return localPath(homeDir, 'userToken', instance);
 }
 
 /** The cached token if it is still good at `now`; drops an expired or unreadable cache. */
-export async function readCachedUserToken(homeDir: string, now: Date): Promise<string | null> {
-  const path = cachePath(homeDir);
+export async function readCachedUserToken(homeDir: string, now: Date, instance?: string): Promise<string | null> {
+  const path = cachePath(homeDir, instance);
   let text: string | null;
   try {
     text = await readPrivateFile(path);
@@ -60,33 +60,37 @@ export async function writeCachedUserToken(
   token: string,
   expiresAt: Date | null,
   now: Date,
+  instance?: string,
 ): Promise<Date> {
   const cap = now.getTime() + USER_TOKEN_MAX_AGE_MS;
   const githubExpiry = expiresAt && Number.isFinite(expiresAt.getTime()) ? expiresAt.getTime() : cap;
   const until = new Date(Math.min(cap, githubExpiry));
   const body = { v: 1, token, obtainedAt: now.toISOString(), expiresAt: until.toISOString() };
-  await writePrivateFile(cachePath(homeDir), `${JSON.stringify(body)}\n`);
+  await writePrivateFile(cachePath(homeDir, instance), `${JSON.stringify(body)}\n`);
   return until;
 }
 
-export async function dropUserToken(homeDir: string): Promise<boolean> {
-  const marker = await removePrivateFile(localPath(homeDir, 'actAsPerson'));
-  return (await removePrivateFile(cachePath(homeDir))) || marker;
+export async function dropUserToken(homeDir: string, instance?: string): Promise<boolean> {
+  const marker = await removePrivateFile(localPath(homeDir, 'actAsPerson', instance));
+  return (await removePrivateFile(cachePath(homeDir, instance))) || marker;
 }
 
 /** v0.8 (3.5): `factory login` marks this CLI as the signed-in person's (`LOCAL_FILES.actAsPerson`). */
-export function markActAsPerson(homeDir: string): Promise<void> {
-  return writePrivateFile(localPath(homeDir, 'actAsPerson'), "v0.8: calls carry the signed-in person's token\n");
+export function markActAsPerson(homeDir: string, instance?: string): Promise<void> {
+  return writePrivateFile(
+    localPath(homeDir, 'actAsPerson', instance),
+    "v0.8: calls carry the signed-in person's token\n",
+  );
 }
 
 /**
  * The token every call carries, or null: only after `factory login` (the marker) and while the cached
  * token is good. The owner's CLI (no marker) sends it in `accept`'s body only. Never throws.
  */
-export async function personToken(homeDir: string, now: Date): Promise<string | null> {
+export async function personToken(homeDir: string, now: Date, instance?: string): Promise<string | null> {
   try {
-    if ((await readPrivateFile(localPath(homeDir, 'actAsPerson'))) === null) return null;
-    return await readCachedUserToken(homeDir, now);
+    if ((await readPrivateFile(localPath(homeDir, 'actAsPerson', instance))) === null) return null;
+    return await readCachedUserToken(homeDir, now, instance);
   } catch {
     return null;
   }
@@ -94,9 +98,9 @@ export async function personToken(homeDir: string, now: Date): Promise<string | 
 
 /** The cached user token, or a new one from the GitHub device flow (which the person completes in a browser). */
 export async function getUserToken(deps: CliDeps): Promise<string> {
-  const cached = await readCachedUserToken(deps.homeDir, deps.now());
+  const cached = await readCachedUserToken(deps.homeDir, deps.now(), deps.instance);
   if (cached) return cached;
-  const client = await identityClient(deps.homeDir, deps.env);
+  const client = await identityClient(deps.homeDir, deps.env, deps.instance);
   let result: Awaited<ReturnType<CliDeps['deviceFlow']>>;
   try {
     result = await deps.deviceFlow({
@@ -112,7 +116,7 @@ export async function getUserToken(deps: CliDeps): Promise<string> {
     const code = deviceErrorCode(e);
     throw new CliError(`GitHub device sign-in failed${code ? ` (${code})` : ''}`, 1);
   }
-  const until = await writeCachedUserToken(deps.homeDir, result.token, result.expiresAt, deps.now());
+  const until = await writeCachedUserToken(deps.homeDir, result.token, result.expiresAt, deps.now(), deps.instance);
   deps.io.err(`Signed in to GitHub; the token is cached until ${until.toISOString()}.`);
   return result.token;
 }

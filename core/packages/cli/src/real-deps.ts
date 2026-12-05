@@ -2,6 +2,7 @@
 // `@asf/launcher` and the start-up script.
 import { execFile, spawn } from 'node:child_process';
 import { access } from 'node:fs/promises';
+import { connect as netConnect } from 'node:net';
 import { homedir } from 'node:os';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +24,20 @@ function gitOut(cwd: string, args: readonly string[]): Promise<string | null> {
       { cwd, timeout: 10_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat' } },
       (err, stdout) => resolveOut(err ? null : stdout.trim() || null),
     );
+  });
+}
+
+/** AU-11: whether something accepts a TCP connection on 127.0.0.1:`port` within a second. */
+export function probeLoopbackPort(port: number, timeoutMs = 1000): Promise<boolean> {
+  return new Promise((res) => {
+    const s = netConnect({ host: '127.0.0.1', port });
+    const done = (ok: boolean) => {
+      s.destroy();
+      res(ok);
+    };
+    s.setTimeout(timeoutMs, () => done(false));
+    s.once('connect', () => done(true));
+    s.once('error', () => done(false));
   });
 }
 
@@ -79,6 +94,7 @@ export function realDeps(): CliDeps {
     },
     env,
     homeDir: homedir(),
+    probePort: (port) => probeLoopbackPort(port), // AU-11
     cwd: process.cwd(),
     now: () => new Date(),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),

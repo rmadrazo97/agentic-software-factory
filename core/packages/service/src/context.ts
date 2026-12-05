@@ -148,7 +148,7 @@ export interface ServiceConfig {
   vm: { sshTarget: string; sshKeyPath: string; sshConfigPath?: string };
   /** Loopback ports (listeners bind 127.0.0.1 only: invariant 1). */
   ports: { api: number; mcp: number };
-  /** Runs started per UTC day (default 10). */
+  /** Runs started per UTC day (default 10; AU-11: 1000 in local mode). */
   dailyRunCap: number;
   /** The root-owned pinned harness binary inside the VM, e.g. `/opt/asf/harness/<version>/claude`. */
   harnessBinaryPath: string;
@@ -182,6 +182,8 @@ export interface ServiceConfig {
    * Default `~/.cache/asf/packs`. Holds no secret.
    */
   packCacheDir?: string;
+  /** AU-11 (#18): the forge's bare mirrors; absent: ~/.local/share/asf/mirrors (instance `default`). */
+  mirrorRoot?: string;
   /**
    * Spike S3 (plan-v0.3 §12) has not been run; each answer is configurable here and defaults to
    * the safer outcome. `settingsMayLoadMidRun` (S3-1, default `S3_SETTINGS_MAY_LOAD_MID_RUN`,
