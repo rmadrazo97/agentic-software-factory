@@ -37,7 +37,7 @@ function packFiles(): Map<string, Buffer | null> {
 describe('the shipped visual pack', () => {
   const pack = loadAddOnPack('visual', { files: packFiles(), lock: { alias: 'visual', ...PIN } });
 
-  it('loads as an add-on pack: three skills, no agent, text only', () => {
+  it('loads as an add-on pack: its skills, no agent, text only', () => {
     expect(pack.alias).toBe('visual');
     expect(pack.version).toBe('0.1.0');
     expect(Object.keys(pack.agents)).toEqual([]);
@@ -45,12 +45,19 @@ describe('the shipped visual pack', () => {
     for (const n of ATTACHABLE_VISUAL_SKILLS) expect(pack.skills[n]?.name).toBe(`visual:${n}`);
   });
 
-  it('ships only pack.yaml and the three SKILL.md files', () => {
+  it('ships only pack.yaml, the SKILL.md files and the explain viewer (AU-20)', () => {
     expect([...packFiles().keys()].sort()).toEqual([
+      // AU-20: the explain skill, its example, the trusted viewer and its standalone renderer.
+      'examples/autonomy.explain.html',
+      'examples/autonomy.explain.json',
       'pack.yaml',
+      'skills/explain/SKILL.md',
       'skills/flow/SKILL.md',
       'skills/mock/SKILL.md',
       'skills/status/SKILL.md',
+      'viewer/explain.html',
+      'viewer/explain.schema.json',
+      'viewer/render.mjs',
     ]);
   });
 

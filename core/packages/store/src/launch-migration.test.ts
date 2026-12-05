@@ -166,6 +166,8 @@ describe('launch migration file', () => {
       '20261209000000010_visual.sql',
       // AU-17 (plan-autonomy §3): lessons and lessons proposals, empty while `learn` is off.
       '20261209000000011_learn.sql',
+      // AU-20: the explain visual kind and the verify step kind on item_visuals.
+      '20261209000000014_explain.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {

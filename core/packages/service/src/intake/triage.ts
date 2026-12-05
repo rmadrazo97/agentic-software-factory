@@ -23,12 +23,14 @@ import {
   type SensitiveClass,
   StoreConflictError,
   splitClassification,
+  splitExplain, // AU-20
   splitVisuals,
   type WorkItem,
 } from '@asf/api';
 import { type RunStepResult, type ServiceContext, StartRefused } from '../context.js';
 import { TRIAGE_TEXT_MAX, triageTextOf } from '../items/text.js';
 import { StepDeferred } from '../run/places.js';
+import { recordExplain } from '../visuals/explain.js'; // AU-20
 import { recordVisuals } from '../visuals/index.js';
 import { DAY_MS, requestApp } from './common.js';
 import { isAgentItem, isTrackerItem, mayTriage } from './raised.js';
@@ -238,9 +240,11 @@ async function runTriage(
   const split = splitVisuals(result.result.structured, result.visualsOffered === true);
   // AU-16: so is an offered classification (`kind`, `risk`); not offered: nothing is split.
   const classified = splitClassification(split.rest, result.classificationOffered === true);
-  const structured = result.classificationOffered ? classified.rest : split.rest;
+  // AU-20: an offered `explain` is split off the same way (not offered: as before).
+  const ex = splitExplain(result.classificationOffered ? classified.rest : split.rest, result.explainOffered === true);
+  const structured = result.explainOffered ? ex.rest : result.classificationOffered ? classified.rest : split.rest;
   const outcome = triageOutcome(
-    result.visualsOffered || result.classificationOffered
+    result.visualsOffered || result.classificationOffered || result.explainOffered
       ? { ...result, result: { ...result.result, structured } }
       : result,
     ctx.mask,
@@ -276,6 +280,10 @@ async function runTriage(
   // AU-19: the brief is drafted; its visuals are an extra (checked, masked, stored; never fail it).
   if (result.visualsOffered && split.visuals !== null) {
     await recordVisuals(ctx, { item, stepId: result.stepId, stepKind: 'triage', raw: split.visuals });
+  }
+  // AU-20: the planned design's explainer (no refs before a pull request); never fails the brief.
+  if (result.explainOffered && ex.explain !== null) {
+    await recordExplain(ctx, { item, stepId: result.stepId, stepKind: 'triage', raw: ex.explain, pr: null });
   }
   return 'ran';
 }

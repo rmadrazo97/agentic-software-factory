@@ -3,6 +3,6 @@ kind: Pack
 metadata:
   name: visual
 spec:
-  description: The visual add-on pack. Three portable skills that show what a change does - flow (a Mermaid flow or sequence diagram), mock (one self-contained static HTML page) and status (a Mermaid journey of the work's statuses). Text only. Off unless the lock pins it; it ships no policy, trigger or route.
+  description: The visual add-on pack. Portable skills that show what a change does - flow (a Mermaid flow or sequence diagram), mock (one self-contained static HTML page), status (a Mermaid journey of the work's statuses) and explain (an explain.json that one trusted viewer renders as an interactive design diagram with the code). Text only. Off unless the lock pins it; it ships no policy, trigger or route.
   requires:
     api: asf.dev/v1alpha1

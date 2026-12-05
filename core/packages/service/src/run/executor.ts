@@ -32,6 +32,7 @@ import {
   generateRunToken,
   hashRunToken,
   INJECTION_MODE,
+  isExplainStepKind, // AU-20
   isV08StepKind,
   isVisualStepKind,
   type ModelRefusal,
@@ -96,6 +97,7 @@ import { visualKitFor } from '../packs/visual.js'; // AU-19
 // AU-8: an app's attached skills join its steps' kit text.
 import { APP_SKILL_START_RULE, skillsFor, withAppSkills } from '../skills/app-skills.js';
 import { securityAgentTools, securityPackOf } from '../triggers/addon.js';
+import { explainKitFor } from '../visuals/explain.js'; // AU-20
 import { maliciousRunGuard } from '../watch/watch.js';
 import { withheldFromAlertRun } from './alert-run.js';
 import { lockedPack } from './checks.js';
@@ -413,6 +415,26 @@ export class Executor implements StepExecutor {
       classificationOffered = true;
     }
     // ---- end AU-16 ----
+    // ---- AU-20: while `visual:explain` is attached to the app, a `triage` or `spec` step, or a run's
+    // own `verify` step (not the review agent's, not a session review), is offered the explain
+    // skill and an optional `explain` field. Replays never are. ----
+    let explainOffered = false;
+    if (
+      replay === null &&
+      config.addOnPacks?.visual &&
+      isExplainStepKind(i.kind) &&
+      i.reviewAgent !== true &&
+      (i.kind !== 'verify' || run !== null)
+    ) {
+      const app = run ? run.app : i.workItemId ? ((await ctx.store.getWorkItem(i.workItemId))?.app ?? null) : null;
+      const ex = await explainKitFor(ctx, config, app, i.kind, kitText, outputSchema);
+      if (ex) {
+        kitText = ex.kitText;
+        outputSchema = ex.outputSchema;
+        explainOffered = true;
+      }
+    }
+    // ---- end AU-20 ----
 
     // Invariant 16 (M1): a pause that landed after the caller's own check stops a run's step
     // here. The entry was registered before this read and `pauseAll` sets the flag before it
@@ -899,6 +921,7 @@ export class Executor implements StepExecutor {
       ...(outcome === 'done' && worktree ? { worktree } : {}),
       ...(visualsOffered ? { visualsOffered: true as const } : {}), // AU-19
       ...(classificationOffered ? { classificationOffered: true as const } : {}), // AU-16
+      ...(explainOffered ? { explainOffered: true as const } : {}), // AU-20
     };
   }
 

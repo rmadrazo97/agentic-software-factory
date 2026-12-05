@@ -635,12 +635,23 @@ export const VISUAL_RAW_HEADERS: Readonly<Record<string, string>> = Object.freez
   'cross-origin-resource-policy': 'same-origin',
 });
 
+// ---- AU-20: the stored kinds add `explain` (the `visual:explain` record, JSON built by the service
+// around the agent's checked doc), stored by a `triage`, `spec` or `verify` step. An agent's
+// `visuals` list still takes `VISUAL_KINDS` only. ----
+export const STORED_VISUAL_KINDS = [...VISUAL_KINDS, 'explain'] as const;
+export type StoredVisualKind = (typeof STORED_VISUAL_KINDS)[number];
+export const STORED_VISUAL_STEP_KINDS = [...VISUAL_STEP_KINDS, 'verify'] as const;
+export type StoredVisualStepKind = (typeof STORED_VISUAL_STEP_KINDS)[number];
+/** What `VisualStore.put` takes: an agent's checked visual, or the service's explain record. */
+export type StorableVisual = Visual | { kind: 'explain'; name: string; body: string };
+// ---- end AU-20 ----
+
 /** One stored visual, as the API serves it (`GET /v1/items/<key>/visuals`). */
 export const StoredVisualSchema = z
   .object({
     name: z.string().regex(VISUAL_NAME_RE),
-    kind: z.enum(VISUAL_KINDS),
-    stepKind: z.enum(VISUAL_STEP_KINDS),
+    kind: z.enum(STORED_VISUAL_KINDS), // AU-20
+    stepKind: z.enum(STORED_VISUAL_STEP_KINDS), // AU-20
     bytes: z.number().int().positive(),
     createdAt: z.string(),
     body: z.string(),
@@ -662,8 +673,8 @@ export interface VisualStore {
   put(i: {
     workItemId: string;
     stepId: string | null;
-    stepKind: VisualStepKind;
-    visual: Visual;
+    stepKind: StoredVisualStepKind; // AU-20
+    visual: StorableVisual; // AU-20
     expiresAt: Date;
   }): Promise<void>;
   /** The item's visuals whose text has not expired, by name. */

@@ -37,6 +37,7 @@ grep -E '"startup\.(accept|schedules|ask|chat|redactor)"' ~/.local/share/asf/log
 | [SHD](#shd-shadowing) | Draft a skill from one recorded task, text only | the sheet's shadowing block + written consent, on your machine | Yes: no service involved |
 | [SKL](#skl-skills-per-app) | Give one app's runs your own skills (for example Rust conventions) | `apps.<n>.skills` in `factory.yaml` | Yes (tested on fakes and the real store) |
 | [VIS](#vis-visuals-mermaid-and-html) | Mermaid diagrams and an HTML mock of each feature at triage and spec (AU-19) | `packs.visual` pinned + `visual:<name>` in `apps.<n>.skills` | Yes (tested on fakes and the real store) |
+| [EXP](#exp-feature-explainer) | A clickable block diagram of a feature, with the code behind each box once it is built (AU-20) | `packs.visual` pinned + `visual:explain` in `apps.<n>.skills` | Yes (tested on fakes, the real store and in Chromium) |
 | [PRS](#prs-presidio) | Redact names and the like before triage reads a request | `deploy.redactor` | The code yes (tested in local mode with a fake Analyzer); the shipped Compose overlay is not for a Mac |
 
 A good order: ACC, then ASK, then TRG with CUR or SEC. MAP and NPR when a project needs them. CHT, SHD and PRS only when you have the need.
@@ -499,6 +500,24 @@ spec:
 
 **Console (follow-up, filed on `asf-gui`).** A board by status with a visual per card: Mermaid rendered by the console itself (`securityLevel: 'strict'`), HTML only in `<iframe sandbox="" srcdoc="…">` (no `allow-scripts`, no `allow-same-origin`) fed from `GET /v1/items/<key>/visuals`.
 <!-- /AU-19 -->
+<!-- AU-20: feature explainer. -->
+## EXP: feature explainer
+
+**What it does.** A page in the style of "AI by Hand": on the left a block diagram of the feature, boxes inside boxes with arrows between them (click a box, or focus it and press Enter, to open it in place; zoom −, 100%, + and Fit); on the right what the selected box does in plain words, a "Details for engineers" disclosure, and the code behind it with line numbers and the lines highlighted. The agent writes only data, `explain.json` (`{version: 1, title, summary, root}`; at most 80 boxes, 5 levels), from the `visual` pack's `explain` skill. At `triage` and `spec` it is the planned design, with no code. After a pull request, `verify` writes the built design with `refs` (file and line range) into the pull request's changed files; the service then reads those lines itself from the forge at the pull request's head (masked, at most 64 KB), never from the agent's text. The same skill folder works in a plain Claude Code session, and `node packs/visual/viewer/render.mjs explain.json --code-root . > out.html` renders the page from a checkout. `packs/visual/examples/autonomy.explain.html` is a rendered example of the factory's own autonomy flow.
+
+**Why verify, not the review agent.** `verify` already reads the diff at the head, runs once per head and writes nothing to the repository. The AU-4 review agent is kept independent of what it reviews, so it never writes an explainer.
+
+**Switch on.** As [VIS](#vis-visuals-mermaid-and-html): the `visual` pack pinned, then add `visual:explain` to each app's `skills`, for example `skills: [visual:flow, visual:explain]`. `factory install --update`, merge. Nothing else: without `visual:explain` on the app no step is offered it.
+
+**Check.**
+- `factory explain-feature GH-12 --open` writes the page to a new private temp file, prints its path and opens it in your browser (without `--open` it only prints the path).
+- The API, with the CLI door token: `…/v1/items/GH-12/explain.json` (the stored data and code, JSON) and `…/v1/items/GH-12/explain` (the page, with `Content-Security-Policy: default-src 'none'; script-src 'sha256-…'; style-src 'sha256-…'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts` and `X-Content-Type-Options: nosniff`). Without one stored, or without the pin, both read as not found.
+- `service.log`: `explain.stored` (with the number of code ranges), `explain.dropped` (rule code: `unknown-field`, `html`, `markdown-link`, `mention`, `unsafe-char`, `flow-endpoint`, `ref-not-in-pr`, `ref-range`, …). A dropped explainer never fails the brief, the spec or the verify step. A pack without the skill refuses the step (`preflight: visual-pack`), like VIS.
+
+**Safety.** The explainer is untrusted model text held to a strict schema: unknown fields, HTML, Markdown links, URLs, @-mentions and control or hidden characters are refused; ids are unique and arrows join siblings only; refs must name changed files of the pull request with sane ranges. The viewer is one fixed file shipped with the service (`core/packages/service/static/explain.html`, the same bytes as the pack's copy): vanilla script, no external URLs, the data embedded as JSON with `<`, `>`, `&` and U+2028/9 escaped and every string set as text. Its CSP pins the script and style by hash. Stored with other run text (30 days); private and unaccepted items reach the CLI door only, as for VIS.
+
+**Off.** Remove `visual:explain` from the apps; explainers stop at once. Stored ones expire on their own.
+<!-- /AU-20 -->
 ## PRS: Presidio
 
 **What it does.** A Presidio Analyzer on your own machine finds names, emails and the like in a request's text, and triage reads the redacted text.
