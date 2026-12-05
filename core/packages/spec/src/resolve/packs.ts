@@ -36,8 +36,15 @@ export interface PackResolution {
    * passes `packs.allow`). Absent otherwise.
    */
   newProduct?: LockedPack<'new-product'>;
+  /** AU-19: the locked `visual` add-on entry, on the same terms as `newProduct`. Absent otherwise. */
+  visual?: LockedPack<'visual'>;
   /** The effective `packs.allow`. */
   allow: string[];
+}
+
+/** AU-11: two `path`s name the same folder (both absent: the repo root). */
+function samePackPath(a: string | undefined, b: string | undefined): boolean {
+  return (a ?? null) === (b ?? null);
 }
 
 const FIX_LOCK = 'Run `factory install --update` and merge the lock change.';
@@ -139,6 +146,20 @@ export function resolvePacks(tree: Tree, packPolicies: readonly PolicySpec[] = [
       );
     }
   }
+  // AU-11: a pack pinned from a folder of its repo (`path`): the lock and factory.yaml name the same
+  // folder, or both name none (the repo root, as before).
+  if (!samePackPath(locked.path, declared.path)) {
+    out.problems.push(
+      problem(
+        'resolve',
+        'resolve.lock-mismatch',
+        lockFile.path,
+        lockFile.parsed.locate(['packs', CORE_PACK_ALIAS, ...(locked.path === undefined ? [] : ['path'])]),
+        `the lock's path ${quote(locked.path ?? '(the repo root)')} differs from factory.yaml's packs.core.path ${quote(declared.path ?? '(the repo root)')}`,
+        FIX_LOCK,
+      ),
+    );
+  }
   // A URL outside packs.allow (checked above) or a disagreeing lock leaves no pack.
   if (out.problems.length === 0) out.pack = locked;
   const sec = read.lock.packs[SECURITY_PACK_ALIAS];
@@ -149,6 +170,7 @@ export function resolvePacks(tree: Tree, packPolicies: readonly PolicySpec[] = [
     secDeclared &&
     sec.git === secDeclared.git &&
     sec.ref === secDeclared.ref &&
+    samePackPath(sec.path, secDeclared.path) && // AU-11
     packUrlAllowed(sec.git, out.allow)
   )
     out.security = sec;
@@ -198,6 +220,19 @@ export function resolvePacks(tree: Tree, packPolicies: readonly PolicySpec[] = [
         );
       }
     }
+    // AU-11: the same folder, or none on both sides.
+    if (!samePackPath(np.path, npDeclared.path)) {
+      out.problems.push(
+        problem(
+          'resolve',
+          'resolve.lock-mismatch',
+          lockFile.path,
+          npLock(),
+          `the lock's path for pack ${quote(NEW_PRODUCT_ALIAS)} differs from factory.yaml's packs.${NEW_PRODUCT_ALIAS}.path`,
+          FIX_LOCK,
+        ),
+      );
+    }
     if (!packUrlAllowed(npDeclared.git, out.allow)) {
       out.problems.push(
         problem(
@@ -213,5 +248,83 @@ export function resolvePacks(tree: Tree, packPolicies: readonly PolicySpec[] = [
   }
   if (out.problems.length > before) out.pack = null;
   else if (out.pack !== null && np && npDeclared) out.newProduct = np;
+  // ---- AU-19: the visual pin, checked exactly as the new-product pin (both or neither, same
+  // source and ref, an allowed URL); any disagreement refuses the version. ----
+  const visual = pinnedAddOn(VISUAL_ALIAS, tree, read.lock.packs[VISUAL_ALIAS], out.allow);
+  if (visual.problems.length > 0) {
+    out.problems.push(...visual.problems);
+    out.pack = null;
+  } else if (out.pack !== null && visual.entry) out.visual = visual.entry;
+  // ---- end AU-19 ----
   return out;
 }
+
+// ---- AU-19 ----
+const VISUAL_ALIAS = 'visual' as const;
+
+/** One add-on pin against `factory.yaml` and `packs.allow` (the new-product rules, for `visual`). */
+function pinnedAddOn<A extends typeof VISUAL_ALIAS>(
+  alias: A,
+  tree: Tree,
+  locked: LockedPack<A> | undefined,
+  allow: readonly string[],
+): { problems: SpecProblem[]; entry?: LockedPack<A> } {
+  const f = tree.factory;
+  const lockFile = tree.lock;
+  if (!f || !lockFile) return { problems: [] };
+  const declared = (f.parsed.value as Factory).spec.packs?.[alias];
+  const at = (k?: 'git' | 'ref') => lockFile.parsed.locate(['packs', alias, ...(k ? [k] : [])]);
+  const problems: SpecProblem[] = [];
+  if (locked && !declared) {
+    problems.push(
+      problem(
+        'resolve',
+        'resolve.lock-mismatch',
+        lockFile.path,
+        at(),
+        `the lock pins pack ${quote(alias)}, which factory.yaml spec.packs does not declare`,
+        FIX_LOCK,
+      ),
+    );
+  } else if (!locked && declared) {
+    problems.push(
+      problem(
+        'resolve',
+        'resolve.lock-mismatch',
+        f.path,
+        f.parsed.locate(['spec', 'packs', alias]),
+        `factory.yaml declares pack ${quote(alias)}, which the lock does not pin`,
+        FIX_LOCK,
+      ),
+    );
+  } else if (locked && declared) {
+    for (const k of ['git', 'ref'] as const) {
+      if (locked[k] !== declared[k]) {
+        problems.push(
+          problem(
+            'resolve',
+            'resolve.lock-mismatch',
+            lockFile.path,
+            at(k),
+            `the lock's ${k} ${quote(locked[k])} differs from factory.yaml's packs.${alias}.${k} ${quote(declared[k])}`,
+            FIX_LOCK,
+          ),
+        );
+      }
+    }
+    if (!packUrlAllowed(declared.git, allow)) {
+      problems.push(
+        problem(
+          'resolve',
+          'resolve.pack-not-allowed',
+          f.path,
+          f.parsed.locate(['spec', 'packs', alias, 'git']),
+          `pack ${alias}'s git URL ${quote(declared.git)} does not pass packs.allow`,
+          FIX_ALLOW,
+        ),
+      );
+    }
+  }
+  return problems.length > 0 || !locked || !declared ? { problems } : { problems, entry: locked };
+}
+// ---- end AU-19 ----

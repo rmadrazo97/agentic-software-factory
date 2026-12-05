@@ -7,6 +7,9 @@ import { join } from 'node:path';
 import {
   API_URL_ENV,
   DEFAULT_PORTS,
+  INSTANCE_ENV,
+  instanceLocalFile,
+  isInstanceName,
   LOCAL_FILES,
   LOOPBACK_HOST,
   PrivateFileError,
@@ -106,8 +109,18 @@ export interface DoorPaths {
   apiToken: string;
 }
 
-export function doorPaths(homeDir: string): DoorPaths {
-  return { slackConfig: join(homeDir, LOCAL_FILES.slack), apiToken: join(homeDir, LOCAL_FILES.slackApiToken) };
+/**
+ * AU-11 (#18): `instance` (from `ASF_INSTANCE`, which `poc.sh` sets for a named instance) picks that
+ * instance's folder; absent or `default`: ~/.config/asf, as before.
+ */
+export function doorPaths(homeDir: string, instance?: string): DoorPaths {
+  if (instance !== undefined && !isInstanceName(instance)) {
+    throw new SlackConfigError('invalid', `${INSTANCE_ENV} is not an instance name`);
+  }
+  return {
+    slackConfig: join(homeDir, instanceLocalFile('slack', instance)),
+    apiToken: join(homeDir, instanceLocalFile('slackApiToken', instance)),
+  };
 }
 
 /** The loopback API URL: `ASF_API_URL` when set (`factory up` sets it for a non-default port), else the default. */

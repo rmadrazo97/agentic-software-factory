@@ -46,6 +46,8 @@ export interface PackSourceOptions {
     files: ReadonlyMap<string, Buffer>;
     lock: LockedPack<'new-product'>;
   }) => NewProductContents;
+  /** AU-19: `loadAddOnPack` (spec) for the `visual` alias. Absent: `loadVisual` refuses `invalid`. */
+  loadVisualPack?: (i: { files: ReadonlyMap<string, Buffer>; lock: LockedPack<'visual'> }) => AddOnPackContents;
   /**
    * `packs.allow` of the configuration the lock was read with (`EffectivePolicy.packsAllow`), when
    * `load` is not given one. Absent or undefined: the built-in default `[OFFICIAL_PACK_PREFIX]`.
@@ -153,6 +155,36 @@ export class LockedPackSource implements PackSource {
     return pack;
   }
 
+  // ---- AU-19 ----
+  private readonly visuals = new Map<string, AddOnPackContents>();
+
+  /** AU-19: the pinned visual pack, checked as the core pack is (allow, commit, tree hash, its text). */
+  async loadVisual(l: LockedPack<'visual'>, allow?: readonly string[]): Promise<AddOnPackContents> {
+    const prefixes = allow ?? this.o.packsAllow?.() ?? [OFFICIAL_PACK_PREFIX];
+    if (!packAllowed(l.git, prefixes)) throw new PackRefused('not-allowed');
+    if (!OBJECT_ID.test(l.commit)) throw new PackRefused('fetch');
+    if (!CONTENT_HASH.test(l.contentHash)) throw new PackRefused('hash');
+    const key = `${l.git}\n${l.commit}\n${l.contentHash}`;
+    const hit = this.visuals.get(key);
+    if (hit) return hit;
+    const tree = await this.fetchTree(l as unknown as LockedPack);
+    if (!this.o.loadVisualPack) throw new PackRefused('invalid');
+    let pack: AddOnPackContents;
+    try {
+      pack = this.o.loadVisualPack({ files: tree.files, lock: l });
+    } catch {
+      throw new PackRefused('invalid');
+    }
+    this.visuals.set(key, pack);
+    while (this.visuals.size > this.memoryEntries) {
+      const oldest = this.visuals.keys().next().value;
+      if (oldest === undefined) break;
+      this.visuals.delete(oldest);
+    }
+    return pack;
+  }
+  // ---- end AU-19 ----
+
   private remember(key: string, pack: CorePack): void {
     this.memory.delete(key);
     this.memory.set(key, pack);
@@ -181,7 +213,7 @@ export class LockedPackSource implements PackSource {
     } catch {
       throw new PackRefused('fetch');
     }
-    const tree = await readPackTree(gitDir, l.commit, this.limits);
+    const tree = await readPackTree(gitDir, l.commit, this.limits, l.path); // AU-11: `path` pins a subtree
     let hash: string;
     try {
       hash = this.o.treeHash(tree.entries);

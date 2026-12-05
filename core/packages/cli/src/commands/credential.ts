@@ -34,7 +34,7 @@ function keyOf(bytes: Buffer): string {
 
 export async function credentialCheckCommand(deps: CliDeps, o: CredentialCheckOptions): Promise<ExitCode> {
   const route = o.route ?? 'anthropic-api';
-  const file = o.file ?? (await modelKeyFile(deps.homeDir));
+  const file = o.file ?? (await modelKeyFile(deps.homeDir, deps.instance));
   if (file === null) {
     throw new CliError('no key file named: set deploy.modelKey.file in service.yaml, or pass --file <path>');
   }

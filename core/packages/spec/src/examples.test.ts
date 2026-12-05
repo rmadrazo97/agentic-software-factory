@@ -149,7 +149,7 @@ const EXPECTED: Record<string, string[]> = {
     '.factory/policies/acme.yaml:25 unsupported-in-v0.1', // ceilings.tools: github is not raise
     // v0.6: ceilings.egress and ceilings.allowHosts (lines 26, 27) are enforced.
     // v0.7: ceilings.maxBudgetUsd (line 29) is enforced, no longer refused.
-    '.factory/skills/checkout-flow/SKILL.md:1 unsupported-in-v0.1', // local skills
+    // AU-8 (issue 29): the local skill checkout-flow is accepted and noted as not loaded (no app lists it).
   ],
 };
 
@@ -169,6 +169,7 @@ describe('docs/factory-as-code/examples', () => {
     expect(report.notices.map((n) => `${n.file}:${n.line} ${n.rule}`)).toEqual([
       '.factory/factory.yaml:14 pack-policy-unchecked',
       '.factory/policies/acme.yaml:17 report-only', // v0.5: mergeTiers.autoMerge
+      '.factory/skills/checkout-flow/SKILL.md:1 skill-not-loaded', // AU-8 (issue 29)
     ]);
   });
 
