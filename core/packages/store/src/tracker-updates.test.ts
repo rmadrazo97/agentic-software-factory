@@ -54,6 +54,22 @@ describe.skipIf(!baseUrl)('tracker update store: postgres only', () => {
     });
   });
 
+  // Whole-release review Q-L: the status sweep's start mark.
+  it('firstUpdateAt: the earliest status claim; answers and replies do not count; none: null', async () => {
+    const t1 = t.firstUpdateAt?.bind(t);
+    expect(t1).toBeDefined();
+    if (!t1) return;
+    expect(await t1()).toBeNull();
+    const w = await item(9);
+    const early = new Date(AT.getTime() - 3_600_000);
+    await t.claimUpdate({ workItemId: w, kind: 'answer', ref: 'c-1', at: new Date(AT.getTime() - 7_200_000) });
+    await t.claimUpdate({ workItemId: w, kind: 'needs-you', ref: 'reply-approve:aaaaaaaaaaaa', at: early });
+    expect(await t1()).toBeNull();
+    await t.claimUpdate({ workItemId: w, kind: 'pr-opened', ref: 'pr-1', at: AT });
+    await t.claimUpdate({ workItemId: w, kind: 'picked-up', ref: 'v1', at: new Date(AT.getTime() + 60_000) });
+    expect(await t1()).toEqual(AT);
+  });
+
   it('a status comment is claimed once; a released claim can be claimed again', async () => {
     const w = await item(1);
     const u = { workItemId: w, kind: 'pr-opened' as const, ref: 'pr-7', at: AT };

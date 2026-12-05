@@ -375,17 +375,34 @@ d('autonomy AU-3, AU-4, AU-6', () => {
       expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'review' });
     });
 
-    it('a bad output is logged with verdict null (never an approval) and starts nothing', async () => {
+    // Q-M6 (whole-release review): was "once per head"; a try with no verdict is now made once more.
+    it('a bad output is logged with verdict null (never an approval) and starts nothing; tried once more, then it gives up', async () => {
       setPolicy({ reviewAgent: { fixOn: ['high', 'medium'] } });
       const { run } = await inReview();
-      h.steps.push({ result: { structured: { verdict: 'lgtm', summary: 'x', findings: [] } } });
-      await tick();
-      await tick();
-      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify', 'verify']);
-      expect((await named(run.id, 'review.agent')).map((e) => e.data)).toEqual([
-        { headSha: run.headSha, verdict: null, high: 0, medium: 0, low: 0, posted: false, fix: false },
-      ]);
+      const bad = { result: { structured: { verdict: 'lgtm', summary: 'x', findings: [] } } };
+      h.steps.push(bad, bad);
+      for (let i = 0; i < 4; i += 1) await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify', 'verify', 'verify']);
+      const none = { headSha: run.headSha, verdict: null, high: 0, medium: 0, low: 0, posted: false, fix: false };
+      expect((await named(run.id, 'review.agent')).map((e) => e.data)).toEqual([none, none]);
       expect(h.forge.appReviews).toEqual([]);
+      expect(h.warnings).toContain('review.agent_gave_up');
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'review' });
+    });
+
+    it('Q-M6: a timed-out try is retried once on the same head; a verdict then counts', async () => {
+      setPolicy({ reviewAgent: { fixOn: ['high', 'medium'] } });
+      const { run } = await inReview();
+      h.steps.push({ timedOut: true, result: { ok: false } }, { result: { structured: APPROVE } });
+      await tick();
+      expect(h.warnings).not.toContain('review.agent_gave_up');
+      await tick();
+      await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify', 'verify', 'verify']);
+      expect((await named(run.id, 'review.agent')).map((e) => (e.data as { verdict: string | null }).verdict)).toEqual([
+        null,
+        'approve',
+      ]);
     });
 
     it('paused: no agent step until resumed', async () => {

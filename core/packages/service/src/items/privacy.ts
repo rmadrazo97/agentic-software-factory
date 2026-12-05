@@ -74,9 +74,9 @@ export function privateTracker(t: Tracker, d: TrackerPrivacyDeps): Tracker {
     },
     // Passed through unchanged (inv-72: only `items/text.ts` calls it).
     rawText: t.rawText.bind(t),
-    async setMerged(key, prUrl) {
+    async setMerged(key, prUrl, opts) {
       await guard();
-      return t.setMerged(key, prUrl);
+      return opts ? t.setMerged(key, prUrl, opts) : t.setMerged(key, prUrl);
     },
     authorOf: t.authorOf.bind(t),
     url: t.url.bind(t),

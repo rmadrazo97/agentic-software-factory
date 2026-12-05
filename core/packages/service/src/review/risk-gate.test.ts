@@ -13,6 +13,7 @@ import {
 } from '@asf/api';
 import type { BranchRules } from '@asf/seams';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { trackerUpdatesOf } from '../items/updates-port.js';
 import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
 import { APP, effectiveConfig, type Harness, makeHarness, reviewBrief, waitingRun } from './testing/context.js';
 import { baseUrl, freshDatabase, type TestDb } from './testing/db.js';
@@ -196,6 +197,51 @@ d('autonomy AU-16: the merge risk limit and /approve', () => {
     for (let i = 0; i < 2; i += 1) await tick();
     expect(h.forge.merges).toEqual([]);
     expect((await lastRefusal(run.id)).refusals).toEqual(['risk']);
+  });
+
+  // Q-M1 (whole-release review): an `/approve` the service cannot act on is answered once per head.
+  it('Q-M1: an /approve on a repo that requires reviews gets one reply saying why, never a merge', async () => {
+    setPolicy({ autoMergeMaxRisk: 'low', apps: { [APP]: { triggers: ['request'], reviews: 'required' } } });
+    const { run, pr } = await reviewed({ kind: 'feature', risk: 'high' });
+    expect((await lastRefusal(run.id)).refusals).toEqual(['reviews-required']);
+    await published(run);
+    h.forge.addPrComment(h.repo, pr.number, { kind: 'person', forgeId: h.forge.owner.id }, '/approve');
+    h.clock.advance(6 * 60_000);
+    await tick();
+    h.clock.advance(6 * 60_000);
+    await tick();
+    expect(h.forge.merges).toEqual([]);
+    const replies = (await h.forge.ownComments(h.repo, pr.number)).filter((c) => c.startsWith('`/approve`'));
+    expect(replies).toEqual([
+      `\`/approve\` cannot ship this change: this repository requires a person's review. A person approves and merges the pull request on GitHub: https://github.com/${h.repo.owner}/${h.repo.name}/pull/${pr.number}`,
+    ]);
+    // Once per head across restarts: the claim is stored.
+    const port = trackerUpdatesOf(db.store);
+    expect(
+      await port?.updateClaimedAt({
+        workItemId: run.workItemId,
+        kind: 'needs-you',
+        ref: `reply-approve:${(run.headSha as string).slice(0, 12)}`,
+      }),
+    ).toBeInstanceOf(Date);
+  });
+
+  it('Q-M1: no reply where /approve is not on (no risk limit), or where it ships the change', async () => {
+    setPolicy({ apps: { [APP]: { triggers: ['request'], reviews: 'required' } } });
+    const { run, pr } = await reviewed({ kind: 'feature', risk: 'high' });
+    await published(run);
+    h.forge.addPrComment(h.repo, pr.number, { kind: 'person', forgeId: h.forge.owner.id }, '/approve');
+    h.clock.advance(6 * 60_000);
+    await tick();
+    expect((await h.forge.ownComments(h.repo, pr.number)).filter((c) => c.startsWith('`/approve`'))).toEqual([]);
+    setPolicy({ autoMergeMaxRisk: 'low' });
+    const other = await reviewed({ kind: 'feature', risk: 'high' });
+    await published(other.run);
+    h.forge.addPrComment(h.repo, other.pr.number, { kind: 'person', forgeId: h.forge.owner.id }, '/approve');
+    h.clock.advance(6 * 60_000);
+    await tick();
+    expect((await db.store.getRun(other.run.id))?.state).toBe('done');
+    expect((await h.forge.ownComments(h.repo, other.pr.number)).filter((c) => c.startsWith('`/approve`'))).toEqual([]);
   });
 
   it('switch absent: a high-risk change merges as before (X-1 for AU-5)', async () => {

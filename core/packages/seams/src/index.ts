@@ -129,6 +129,8 @@ export {
   maskLine,
   maskRedactor,
   mcpConfigFor,
+  // Whole-release review Q-L: the Merged comment's status diagram (fixed words only).
+  mermaidBlockFor,
   NO_AUTHOR_REASONS,
   type NoAuthorReason,
   OBSERVATION_TYPES,

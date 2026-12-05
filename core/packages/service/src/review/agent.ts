@@ -21,6 +21,8 @@ import {
 } from '@asf/api';
 import type { RunStepResult, ServiceContext } from '../context.js';
 import { recordReviewFindings } from '../learn/record.js';
+// Q-M6
+import { agentDone, agentGaveUp } from './agent-tries.js';
 import { type FixNotStarted, fitsBudget, startFix } from './fix.js';
 import { reviewKitNoticeNow } from './kit-notice.js';
 import { code, inline } from './render.js';
@@ -41,25 +43,45 @@ export function parseReviewAgent(result: RunStepResult): ReviewAgentOutput | nul
   return parsed?.success ? maskDeep(parsed.data) : null;
 }
 
-/** Whether `run` already has a `review.agent` row for `headSha` (the agent runs once per head). */
-export async function reviewedByAgent(ctx: ServiceContext, runId: string, headSha: string): Promise<boolean> {
-  return (await latestAgentRow(ctx, runId, headSha)) !== null;
+type AgentRow = Extract<LogEntryInput, { event: 'review.agent' }>['data'];
+
+export { agentDone, agentGaveUp, REVIEW_AGENT_TRIES } from './agent-tries.js';
+
+/**
+ * Whether the review agent is done with `headSha` on `run`: it gave a verdict, or (Q-M6) it was
+ * tried `REVIEW_AGENT_TRIES` times with none. Before Q-M6 any row counted (one try per head).
+ */
+export async function reviewedByAgent(
+  ctx: Pick<ServiceContext, 'store'>,
+  runId: string,
+  headSha: string,
+): Promise<boolean> {
+  return agentDone(await agentRowsOf(ctx, runId, headSha));
+}
+
+/** Q-M6: every `review.agent` row of `run` for `headSha`, in log order. */
+export async function agentRowsOf(
+  ctx: Pick<ServiceContext, 'store'>,
+  runId: string,
+  headSha: string,
+): Promise<AgentRow[]> {
+  const found: AgentRow[] = [];
+  let afterId: number | undefined;
+  for (;;) {
+    const page = await ctx.store.listLog({ runId, ...(afterId !== undefined ? { afterId } : {}), limit: 1000 });
+    for (const e of page) if (e.event === 'review.agent' && e.data.headSha === headSha) found.push(e.data);
+    if (page.length < 1000) return found;
+    afterId = page[page.length - 1]?.id;
+  }
 }
 
 /** The latest `review.agent` row of `run` for `headSha`, or null. */
 export async function latestAgentRow(
-  ctx: ServiceContext,
+  ctx: Pick<ServiceContext, 'store'>,
   runId: string,
   headSha: string,
-): Promise<Extract<LogEntryInput, { event: 'review.agent' }>['data'] | null> {
-  let found: Extract<LogEntryInput, { event: 'review.agent' }>['data'] | null = null;
-  let afterId: number | undefined;
-  for (;;) {
-    const page = await ctx.store.listLog({ runId, ...(afterId !== undefined ? { afterId } : {}), limit: 1000 });
-    for (const e of page) if (e.event === 'review.agent' && e.data.headSha === headSha) found = e.data;
-    if (page.length < 1000) return found;
-    afterId = page[page.length - 1]?.id;
-  }
+): Promise<AgentRow | null> {
+  return (await agentRowsOf(ctx, runId, headSha)).at(-1) ?? null;
 }
 
 // ---- autonomy review fixes (C-M2) ----
@@ -73,7 +95,7 @@ export type AgentHold = 'changes-requested' | 'unreadable';
  * owner decides then. Off, or no row for the head (the agent has not run or approved): null.
  */
 export async function agentHoldsMerge(
-  ctx: ServiceContext,
+  ctx: Pick<ServiceContext, 'store'>,
   runId: string,
   headSha: string,
   configs: readonly ({ policy: { reviewAgent?: { fixOn: readonly string[] } } } | null)[],
@@ -158,19 +180,26 @@ function counts(out: ReviewAgentOutput | null) {
   return { high: n('high'), medium: n('medium'), low: n('low') };
 }
 
-async function logAgent(
-  ctx: ServiceContext,
-  run: Run,
-  stepId: string | null,
-  data: Extract<LogEntryInput, { event: 'review.agent' }>['data'],
-): Promise<void> {
+async function logAgent(ctx: ServiceContext, run: Run, stepId: string | null, data: AgentRow): Promise<void> {
   await ctx.store.appendLog({ ...runRow(run, stepId), event: 'review.agent', data, decision: 'info' });
 }
 
 /**
- * Runs the review agent on the run's head when the switch is on and it has not run on this head.
+ * Q-M6: logs a try that gave no verdict. When it was the last try, the agent gives up on the head:
+ * the run waits for a person, and the status sweep (`items/updates.ts`) posts "stuck, needs you".
+ */
+async function logNoVerdict(ctx: ServiceContext, run: Run, stepId: string | null, headSha: string): Promise<void> {
+  const none: AgentRow = { headSha, verdict: null, high: 0, medium: 0, low: 0, posted: false, fix: false };
+  await logAgent(ctx, run, stepId, none);
+  const rows = await agentRowsOf(ctx, run.id, headSha).catch(() => null);
+  if (rows && agentGaveUp(rows)) ctx.log.warn('review.agent_gave_up', { runId: run.id, headSha, tries: rows.length });
+}
+
+/**
+ * Runs the review agent on the run's head when the switch is on and it is not done with this head.
  * Fails closed: a step it cannot run or an output it cannot read is logged with verdict null
- * (which `agent-reviewed` auto-merge never takes for an approval) and the run waits for the owner.
+ * (which `agent-reviewed` auto-merge never takes for an approval). Q-M6: such a try is made once
+ * more on the next poll (`REVIEW_AGENT_TRIES`); after that the run waits for the owner.
  */
 export async function reviewAgentPhase(ctx: ServiceContext, f: VerifyRequest): Promise<ReviewAgentNext> {
   const settings = f.config.policy.reviewAgent;
@@ -180,11 +209,10 @@ export async function reviewAgentPhase(ctx: ServiceContext, f: VerifyRequest): P
   if (item.route === 'onboard' || item.route === 'program') return 'merge-check';
   if (await reviewedByAgent(ctx, run.id, pr.headSha)) return 'merge-check';
   if (await ctx.control.paused()) return 'wait';
-  const none = { headSha: pr.headSha, verdict: null, high: 0, medium: 0, low: 0, posted: false, fix: false };
   const budgetMs = budgetLeftMs(run, f.config.runner.timeoutMinutes);
   const brief = await ctx.store.getBrief(run.briefId);
   if (budgetMs <= 0 || !brief) {
-    await logAgent(ctx, run, null, none);
+    await logNoVerdict(ctx, run, null, pr.headSha);
     return 'merge-check';
   }
   const head: HeadReview = {
@@ -217,14 +245,14 @@ export async function reviewAgentPhase(ctx: ServiceContext, f: VerifyRequest): P
     // Autonomy review fixes (C-L5): a locked pack without the review kit is named, not just refused.
     const notice = await reviewKitNoticeNow(ctx, f.config);
     if (notice) ctx.log.warn('review.agent_refused', { runId: run.id, ...notice });
-    await logAgent(ctx, run, null, none);
+    await logNoVerdict(ctx, run, null, pr.headSha);
     return 'merge-check';
   }
   const { result } = outcome;
   if (result.killed || !(await runIs(ctx, run.id, 'waiting'))) return 'wait';
   const out = result.timedOut ? null : parseReviewAgent(result);
   if (!out) {
-    await logAgent(ctx, run, result.stepId, none);
+    await logNoVerdict(ctx, run, result.stepId, pr.headSha);
     return 'merge-check';
   }
   const fixOn = settings.fixOn.length > 0 ? settings.fixOn : REVIEW_FIX_ON_DEFAULT;

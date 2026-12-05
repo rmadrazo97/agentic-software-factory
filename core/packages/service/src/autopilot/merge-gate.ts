@@ -89,8 +89,11 @@ export async function riskGate(
   return { hold: false, risk, approval };
 }
 
-/** The first authorized `/approve` of the current head on the pull request or the item's issue. */
-async function approvalOfHead(
+/**
+ * The first authorized `/approve` of the current head on the pull request or the item's issue.
+ * Q-M1: also read by `tryAutoMerge` to answer an `/approve` it cannot act on.
+ */
+export async function approvalOfHead(
   d: RiskGateDeps,
   m: { run: Run; item: WorkItem; pr: Pick<Pr, 'number' | 'headSha'>; repo: Repo },
 ): Promise<MergeApproval | null> {

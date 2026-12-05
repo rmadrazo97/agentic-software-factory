@@ -190,7 +190,7 @@ export function routedTracker(d: RoutedTrackerDeps): Tracker & { forApp(app: str
       const t = route(key);
       return t.rawText.call(t, key);
     },
-    setMerged: (key, prUrl) => route(key).setMerged(key, prUrl),
+    setMerged: (key, prUrl, opts) => (opts ? route(key).setMerged(key, prUrl, opts) : route(key).setMerged(key, prUrl)),
     authorOf: (key) => route(key).authorOf(key),
     url: (key) => route(key).url(key),
     async comment(key, body) {

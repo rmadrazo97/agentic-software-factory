@@ -10,6 +10,7 @@ import {
   type ItemFacts,
   type ItemStatus,
   KEY_PREFIX_RE,
+  mermaidBlockFor,
   PACKAGE_TOKEN_RE,
   type RawText,
   type SetMergedResult,
@@ -275,7 +276,7 @@ export class FakeTracker implements Tracker {
     return { title: i.title, body: i.body, truncated: false };
   }
 
-  async setMerged(key: string, prUrl: string): Promise<SetMergedResult> {
+  async setMerged(key: string, prUrl: string, opts?: { diagram?: boolean }): Promise<SetMergedResult> {
     const esc = this.webBaseUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (!new RegExp(`^${esc}/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}/pull/[1-9][0-9]{0,9}$`).test(prUrl)) {
       throw this.bad('not a pull request URL');
@@ -288,7 +289,11 @@ export class FakeTracker implements Tracker {
     i.merged = true;
     i.updatedAt = this.nowMs;
     this.written.push({ op: 'merged', key, text: 'factory:merged' });
-    this.written.push({ op: 'comment', key, text: `Merged in pull request ${prUrl}.` });
+    // Whole-release review Q-L: the folded status diagram, as the GitHub adapter adds it.
+    const diagram = opts?.diagram
+      ? `\n\n<details><summary>Details</summary>\n\n${mermaidBlockFor({ state: 'merged' })}\n\n</details>`
+      : '';
+    this.written.push({ op: 'comment', key, text: `Merged in pull request ${prUrl}.${diagram}` });
     return 'set';
   }
 

@@ -31,8 +31,12 @@ export interface Tracker {
   changedSince(cursor: string | null): Promise<{ items: ItemFacts[]; cursor: string }>;
   /** Title and body, capped. Triage only (signals 2, inv-72); comments and attachments are never read. */
   rawText(key: string): Promise<RawText>;
-  /** Marks the item "Merged" and links the pull request. Never completes, closes or reopens (inv-73). */
-  setMerged(key: string, prUrl: string): Promise<SetMergedResult>;
+  /**
+   * Marks the item "Merged" and links the pull request. Never completes, closes or reopens (inv-73).
+   * Whole-release review Q-L: `diagram` adds the fixed-shape status diagram (`mermaidBlockFor`,
+   * fixed words only) in a folded details block of the comment (`tracker.updates: detailed`).
+   */
+  setMerged(key: string, prUrl: string, opts?: { diagram?: boolean }): Promise<SetMergedResult>;
   /** Who created the item, judged by the forge's record only (see `AuthorOf`). Never throws. */
   authorOf(key: string): Promise<AuthorOf>;
   /** The item's web link for door rows. Pure: no call. Throws `bad-key` on a malformed key. */

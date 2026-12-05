@@ -26,6 +26,27 @@ describe('markMerged', () => {
     expect(await markMerged({ tracker: t, log }, { key, trackerId: '1' }, REPO, 12)).toBe('already');
   });
 
+  // Whole-release review Q-L: the shipped comment carries the status diagram in `detailed` only.
+  it('tracker.updates detailed: the folded status diagram (fixed words); brief or off: as before', async () => {
+    const config = (updates?: 'brief' | 'detailed') =>
+      ({ deploy: { tracker: updates ? { updates } : {} } }) as unknown as ServiceContext['config'];
+    for (const mode of [undefined, 'brief'] as const) {
+      const t = new FakeTracker();
+      const key = filed(t);
+      await markMerged({ tracker: t, log, config: config(mode) }, { key, trackerId: '1' }, REPO, 12);
+      expect(t.written.filter((w) => w.op === 'comment').map((w) => w.text)).toEqual([
+        'Merged in pull request https://github.com/acme/shop/pull/12.',
+      ]);
+    }
+    const t = new FakeTracker();
+    const key = filed(t);
+    await markMerged({ tracker: t, log, config: config('detailed') }, { key, trackerId: '1' }, REPO, 12);
+    const [text] = t.written.filter((w) => w.op === 'comment').map((w) => w.text);
+    expect(text?.split('\n')[0]).toBe('Merged in pull request https://github.com/acme/shop/pull/12.');
+    expect(text).toContain('<details><summary>Details</summary>\n\n```mermaid\nflowchart LR\n');
+    expect(text).toContain('s5["Shipped"]:::now');
+  });
+
   it('never completes or reopens: a completed item stays completed ("closed")', async () => {
     const t = new FakeTracker();
     const key = filed(t);

@@ -38,6 +38,7 @@ import {
   type ServiceContext,
   type TierDecision,
 } from '../context.js';
+import { autoMergeModeOf, reviewsOptional } from '../gates/auto-merge.js';
 import { joinReports, withCooldownException } from '../gates/automerge.js';
 import { headWeakening } from '../gates/check-weakening.js';
 import { addBlockers, itemBlockers, type LaunchItemFacts, withNoOwner } from '../gates/launch-blockers.js';
@@ -86,6 +87,21 @@ export const NOT_REVIEWED: ReviewHeadResult = { posted: false, statusSet: null, 
  * One review of one head, the same for a run pull request and a session one (plan-v0.2 §3.3:
  * the v0.1 verify step, same argv, tools, input and output shapes).
  */
+/**
+ * Q-M1: whether the service may merge this head by itself as the review brief is written (the
+ * lowest tier and "would auto-merge", the switch on, a review-optional repo, not onboarding or a
+ * Program). Read from the applied Policy; `tryAutoMerge` reads every fact again before it acts.
+ */
+function autoMergeCandidate(h: HeadReview, tier: TierDecision, report: AutoMergeReport): boolean {
+  if (h.route === 'onboard' || h.route === 'program') return false;
+  return (
+    tier.tier === 'approve-merge' &&
+    report.would &&
+    autoMergeModeOf([h.config]) !== null &&
+    reviewsOptional([h.config], h.app)
+  );
+}
+
 export interface HeadReview {
   key: string;
   workItemId: string;
@@ -250,7 +266,10 @@ export async function postReview(
     // AU-1: an accept by a standing rule or from the tracker is shown on the pull request (§4.7).
     ...(h.runId !== null ? { accepted: await serviceAcceptOf(ctx, h.workItemId) } : {}),
     // AU-16: the change's effective risk (the brief's, raised by the changed paths).
-    ...(h.runId !== null ? { risk: await reviewRiskOf(ctx, h.runId, pr.files, h.config) } : {}),
+    // Q-M1: the `/approve` hint only where an `/approve` can ship it (an auto-merge candidate).
+    ...(h.runId !== null
+      ? { risk: await reviewRiskOf(ctx, h.runId, pr.files, h.config, autoMergeCandidate(h, tier, autoMerge)) }
+      : {}),
     // autonomy AU-6
     ...(weakening && weakening.length > 0 ? { weakening } : {}),
   });

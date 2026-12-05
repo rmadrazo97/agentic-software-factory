@@ -23,7 +23,7 @@ import {
 } from '@asf/api';
 import type { BranchRules, Pr, Repo, Review } from '@asf/seams';
 // AU-16
-import { riskGate } from '../autopilot/merge-gate.js';
+import { approvalOfHead, riskGate } from '../autopilot/merge-gate.js';
 import { type AutoMergeReport, notBuiltAutoMergeReport, type ServiceContext } from '../context.js';
 import {
   type AgentReviewedFacts,
@@ -35,13 +35,18 @@ import {
   reviewsOptional,
 } from '../gates/auto-merge.js';
 import { joinReports } from '../gates/automerge.js';
+import { prUrl } from '../intake/common.js';
+import { mayComment } from '../items/updates.js';
+import { trackerUpdatesOf } from '../items/updates-port.js';
 import { agentHoldsMerge, latestAgentRow } from './agent.js';
 import { readDiff } from './diff.js';
 import { reviewKitNoticeNow } from './kit-notice.js';
 import { hasMergeHook, neverMerged, storedTier, tryMerge } from './merge.js';
+import { approveReplyText, type PersonWhy, personWhyOfRefusals } from './merge-path.js';
 import { needsPersonToMerge } from './needs-person.js';
 import { type Check, ciChecks } from './rules.js';
 import { errorName, runRow } from './steps.js';
+import { trackerKeyOf } from './tracker-merged.js';
 import { judgeHead, judgingConfigs, launchFacts, originOf } from './verify.js';
 
 export interface AutoMergeRequest {
@@ -78,8 +83,13 @@ export async function tryAutoMerge(
   logOnce: (key: string) => boolean,
 ): Promise<AutoMergeOutcome> {
   const { run, item, pr, repo, config } = m;
+  // Q-M1: an authorized `/approve` that cannot ship the change gets one reply saying why.
+  const cannotAct = (why: PersonWhy) => replyToApprove(ctx, m, why, logOnce);
   // Onboarding and Program runs are merged by a person only (their tier is full review anyway).
-  if (neverMerged(item) || hasMergeHook(item)) return 'not-candidate';
+  if (neverMerged(item) || hasMergeHook(item)) {
+    await cannotAct('never-auto');
+    return 'not-candidate';
+  }
   let configs: (EffectiveConfig | null)[];
   try {
     configs = await judgingConfigs(ctx, { app: run.app, pr, repo, config, route: item.route });
@@ -88,10 +98,17 @@ export async function tryAutoMerge(
   }
   // autonomy AU-5: `low-risk` or the stricter `agent-reviewed`; anything else is off.
   const mode = autoMergeModeOf(configs);
-  if (mode === null) return 'off';
-  if (!isLowestTier(run)) return 'not-candidate';
+  if (mode === null) {
+    await cannotAct('manual');
+    return 'off';
+  }
+  if (!isLowestTier(run)) {
+    await cannotAct('not-lowest-tier');
+    return 'not-candidate';
+  }
   if (!reviewsOptional(configs, run.app)) {
     await logRefused(ctx, run, pr.headSha, ['reviews-required'], notBuiltAutoMergeReport(), logOnce, mode);
+    await cannotAct('reviews-required');
     return 'refused';
   }
   // Autonomy review fixes (S-M1): a follow-up of a change request, or a run started from a parent's
@@ -102,6 +119,7 @@ export async function tryAutoMerge(
       ctx.log.warn('automerge.needs_person', { runId: run.id, why: needsPerson });
     }
     await logRefused(ctx, run, pr.headSha, ['reviews-required'], notBuiltAutoMergeReport(), logOnce, mode);
+    await cannotAct('builds-on-other-work');
     return 'refused';
   }
   // Autonomy review fixes (C-M2): with the review agent on, its request for changes on this head
@@ -112,6 +130,7 @@ export async function tryAutoMerge(
       ctx.log.warn('automerge.agent_changes_requested', { runId: run.id, why: agentHold });
     }
     await logRefused(ctx, run, pr.headSha, ['agent-review-missing'], notBuiltAutoMergeReport(), logOnce, mode);
+    if (agentHold === 'changes-requested') await cannotAct('agent-changes');
     return 'refused';
   }
 
@@ -133,6 +152,9 @@ export async function tryAutoMerge(
       if (notice) ctx.log.warn('automerge.review_agent_kit_missing', { runId: run.id, ...notice });
     }
     await refuse(refusals.length > 0 ? refusals : ['data-unavailable']);
+    // Q-M1: an `/approve` lifted the risk hold, but something only a person clears still holds it.
+    const why = gate.approval !== null ? personWhyOfRefusals(refusals, false) : null;
+    if (why !== null) await cannotAct(why);
     return 'refused';
   }
   const merged = await tryMerge(ctx, { run, item, pr: facts.prNow, repo, checks: facts.ci, config }, () => true, {
@@ -147,6 +169,59 @@ export async function tryAutoMerge(
   await refuse([REFUSAL_OF[merged]]);
   return 'refused';
 }
+
+// ---- Q-M1 (whole-release review) ----
+/** How often an `/approve` that cannot act is looked for on one run and head *(ours)*. */
+const APPROVE_LOOK_MS = 5 * 60_000;
+/** Per store: when each run and head was last looked at (`Infinity`: answered). */
+const approveLooks = new WeakMap<object, Map<string, number>>();
+
+/**
+ * Q-M1: while the risk limit is on (`autoMergeMaxRisk`, the `/approve` switch), an authorized
+ * person's `/approve` of the head (the risk gate's own reading) that the service cannot act on
+ * gets one short reply where it was written: why, in fixed words, and that a person approves and
+ * merges the pull request on GitHub (its link). Once per head: claimed in `tracker_updates` (ref
+ * `reply-approve:<head>`) when the store has the port, else once per process. Looked for at most
+ * every `APPROVE_LOOK_MS`. Never throws; a failed post gives the claim back.
+ */
+async function replyToApprove(
+  ctx: ServiceContext,
+  m: AutoMergeRequest,
+  why: PersonWhy,
+  logOnce: (key: string) => boolean,
+): Promise<void> {
+  const { run, item, pr, repo, config } = m;
+  if (config.policy.autoMergeMaxRisk === undefined) return;
+  const key = `${run.id}:${pr.headSha}:approve-reply`;
+  const looks = approveLooks.get(ctx.store) ?? new Map<string, number>();
+  approveLooks.set(ctx.store, looks);
+  const now = ctx.clock.now().getTime();
+  const last = looks.get(key);
+  if (last !== undefined && now - last < APPROVE_LOOK_MS) return;
+  looks.set(key, now);
+  const approval = await approvalOfHead(ctx, m).catch(() => null);
+  if (approval === null) return;
+  looks.set(key, Number.POSITIVE_INFINITY);
+  const port = trackerUpdatesOf(ctx.store);
+  const claim = { workItemId: item.id, kind: 'needs-you' as const, ref: `reply-approve:${pr.headSha.slice(0, 12)}` };
+  if (port) {
+    if (!(await port.claimUpdate({ ...claim, at: ctx.clock.now() }).catch(() => false))) return;
+  } else if (!logOnce(key)) return;
+  const text = approveReplyText(why, prUrl(repo, pr.number));
+  try {
+    if (approval.source === 'issue' && ctx.tracker.comment && mayComment(item)) {
+      await ctx.tracker.comment(await trackerKeyOf(ctx.store, item), text);
+    } else {
+      await ctx.forge.comment(repo, pr.number, text);
+    }
+    ctx.log.info('automerge.approve_cannot_act', { runId: run.id, why });
+  } catch (err) {
+    ctx.log.warn('automerge.approve_reply_failed', { runId: run.id, error: errorName(err) });
+    looks.delete(key);
+    if (port) await port.releaseUpdate(claim).catch(() => undefined);
+  }
+}
+// ---- end Q-M1 ----
 
 // ---- AU-16 ----
 /** The refusals with `risk` added in its place when the risk gate holds. */

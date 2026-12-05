@@ -322,6 +322,12 @@ export interface TrackerUpdateStore {
    * A tracker accept binds to the draft version the latest "picked up" comment announced.
    */
   updateClaimedAt(i: { workItemId: string; kind: TrackerUpdateKind; ref: string }): Promise<Date | null>;
+  /**
+   * Whole-release review Q-L: when the first status comment was claimed (the earliest claim, not
+   * counting `answer` claims or replies, refs `reply-…`); null when none. The status sweep posts
+   * nothing older (switching updates on posts no backlog). Absent: the sweep keeps its own mark.
+   */
+  firstUpdateAt?(): Promise<Date | null>;
   /** Claims a follow-up for one comment or review once; false when it was claimed before. */
   claimFollowUp(i: { source: FollowUpSource; sourceId: number; parentWorkItemId: string; at: Date }): Promise<boolean>;
   /** Records the follow-up item made for a claim (once). */

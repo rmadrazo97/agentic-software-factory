@@ -11,6 +11,7 @@ import {
   type ItemComment,
   type ItemFacts,
   type ItemStatus,
+  mermaidBlockFor,
   PACKAGE_TOKEN_RE,
   // AU-1
   TRACKER_ACCEPT_COMMENT,
@@ -390,9 +391,22 @@ export function canonicalPrUrl(url: unknown, webBaseUrl: string): string {
   return `${webBaseUrl}/${owner}/${name}/pull/${Number(num)}`;
 }
 
-/** The comment `setMerged` writes: fixed words and the canonical URL. Never `#n`, never a closing keyword. */
-export function mergedComment(prUrl: string): string {
-  return `Merged in pull request ${prUrl}. The factory never completes this item; the release step does.`;
+/**
+ * The comment `setMerged` writes: fixed words and the canonical URL. Never `#n`, never a closing
+ * keyword. Whole-release review Q-L: `diagram` folds the status diagram below (fixed words only).
+ */
+export function mergedComment(prUrl: string, diagram = false): string {
+  const line = `Merged in pull request ${prUrl}. The factory never completes this item; the release step does.`;
+  if (!diagram) return line;
+  return [
+    line,
+    '',
+    '<details><summary>Details</summary>',
+    '',
+    mermaidBlockFor({ state: 'merged' }),
+    '',
+    '</details>',
+  ].join('\n');
 }
 
 // ---- AU-2 (proposed decision 87): the app label, status comments, the owner's comments ----

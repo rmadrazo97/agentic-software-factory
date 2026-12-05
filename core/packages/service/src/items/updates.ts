@@ -22,8 +22,26 @@
 // AU fixes C-L2: a conflict handed to a person (`conflict.needs_you`) and a change request handed
 // over to a follow-up (`followup.created`, the run cancelled) are posted too. Their claims reuse the
 // store's kinds (`needs-you`, `failed`) with refs of their own (`conflict:…`, `handover-…`).
+//
+// Whole-release review fixes (agent Q):
+// - Q-M1, Q-M2: a review wait says who ships the change (`review/merge-path.ts`). One the service
+//   merges by itself (an auto-merge candidate within the risk limit) gets no "needs you" at the
+//   wait; one a `merge.auto` refusal later hands to a person gets it then (same ref, so at most one
+//   per run). `/approve` is offered only where it can ship the change; otherwise one plain line
+//   says why a person must, and that they approve and merge it on GitHub (the link).
+// - Q-M6: "stuck, needs you" (claim kind `needs-you`, ref `stuck:<run>:<head>`): the review agent
+//   gave up on a head (`REVIEW_AGENT_TRIES` tries with no verdict) while its approval is what the
+//   merge waits for, or it asked for changes past the fix budget. Fixed text: why, the link, the
+//   one thing to do.
+// - Q-L (first switch-on): the sweep posts only for rows at or after the start mark: the first
+//   status claim ever made (`TrackerUpdateStore.firstUpdateAt`), or this process's first sweep when
+//   there is none, less `START_GRACE_MS`. Switching updates on no longer posts a day of old events.
+// - Q-L (Mermaid): `detailed` puts the fixed-shape status diagram (`mermaidBlockFor`: fixed words
+//   only, no brief or agent text) in the details of "pull request opened"; "shipped" is today's
+//   Merged comment, which carries it in `detailed` too (`markMerged`). `brief`: no diagram.
 // AU-16
 import type {
+  AutoMergeRefusal,
   Brief,
   EffectiveConfig,
   ItemRoute,
@@ -35,11 +53,16 @@ import type {
   WaitKind,
   WorkItem,
 } from '@asf/api';
-import { effectiveRisk, riskLine, riskWithin } from '@asf/api';
+import { effectiveRisk, mermaidBlockFor, REVIEW_FIX_ON_DEFAULT, riskLine } from '@asf/api';
 import type { ServiceContext } from '../context.js';
+import { autoMergeModeOf } from '../gates/auto-merge.js';
 // AU-16
 import { autoAcceptRuleFor } from '../intake/auto-accept.js';
 import { displayLine, prUrl } from '../intake/common.js';
+// Q-M6
+import { agentGaveUp } from '../review/agent-tries.js';
+// Q-M1, Q-M2
+import { PERSON_WHY_LINES, type PersonWhy, personWhyOfRefusals, reviewMergePath } from '../review/merge-path.js';
 import { trackerKeyOf } from '../review/tracker-merged.js';
 import { appTrackerRefs } from './app-trackers.js';
 import { trackerUpdatesOf } from './updates-port.js';
@@ -48,6 +71,11 @@ export { trackerUpdatesOf };
 
 /** How far back each sweep reads the log *(ours)*: a restart within a day loses no comment. */
 export const UPDATE_WINDOW_MS = 24 * 3_600_000;
+/**
+ * Q-L: rows this long before the start mark are still posted *(ours)*: events written just before
+ * the switch was first seen, or a post that failed before the first claim was made.
+ */
+export const START_GRACE_MS = 15 * 60_000;
 /** At most this many log rows per sweep *(ours)*. */
 const ROWS_PER_SWEEP = 2_000;
 /** The brief's title in a comment, in code points *(ours)*. */
@@ -64,6 +92,9 @@ const EVENTS = [
   // AU fixes C-L2
   'conflict.needs_you',
   'followup.created',
+  // Q-M2: an auto-merge refused for a reason only a person clears; Q-M6: the review agent stuck.
+  'merge.auto',
+  'review.agent',
 ] as const;
 
 /** Fixed text per failure reason (`RUN_REASONS`): never a log line, a path or a title. */
@@ -122,7 +153,15 @@ export type Update =
       risk?: { line: string; waits: boolean } | null;
     }
   | { kind: 'accepted'; ref: string; key: string; title: string | null; by: Accepter }
-  | { kind: 'pr-opened'; ref: string; key: string; title: string | null; url: string }
+  | {
+      kind: 'pr-opened';
+      ref: string;
+      key: string;
+      title: string | null;
+      url: string;
+      /** Q-L: `detailed` adds the fixed-shape status diagram to the details. */
+      diagram?: boolean;
+    }
   | {
       kind: 'needs-you';
       ref: string;
@@ -130,13 +169,35 @@ export type Update =
       title: string | null;
       why: WaitKind;
       url: string | null;
-      /** AU-16: the merge waits for one approval (the brief's risk is above `autoMergeMaxRisk`). */
+      /**
+       * AU-16: the merge waits for one approval (the brief's risk is above `autoMergeMaxRisk`).
+       * Q-M1: set only where an `/approve` can ship it (an auto-merge candidate).
+       */
       approve?: boolean;
+      /** Q-M1: a review wait only a person can end (approve and merge on GitHub), and why. */
+      person?: PersonWhy;
     }
+  // Q-M6: the run is stuck on the review agent and waits for a person.
+  | { kind: 'stuck'; ref: string; key: string; title: string | null; why: StuckWhy; url: string | null }
   | { kind: 'failed'; ref: string; key: string; title: string | null; reason: RunReason | null }
   // AU fixes C-L2
   | { kind: 'conflict'; ref: string; key: string; title: string | null; url: string | null }
   | { kind: 'handed-over'; ref: string; key: string; title: string | null; followUp: string; url: string | null };
+
+/** Q-M6: why a run is stuck: the review agent gave up on the head, or its fixes went past the budget. */
+export type StuckWhy = 'agent-failed' | 'fix-budget';
+
+/** Q-M6: one plain line per stuck reason, and the one thing to do (fixed words). */
+const STUCK_LINES: Readonly<Record<StuckWhy, { why: string; todo: string }>> = {
+  'agent-failed': {
+    why: 'the review agent could not review this version of the change (it was tried twice)',
+    todo: 'Review the pull request yourself and merge it on GitHub',
+  },
+  'fix-budget': {
+    why: 'the review agent asked for changes and the factory used all its fix attempts',
+    todo: "Read the agent's review on the pull request and decide there: fix, merge or close it",
+  },
+};
 
 /** AU fixes S-L2: a rule is named by its index only (its control-repo commit stays off the issue). */
 export type Accepter = { by: 'owner' } | { by: 'member' } | { by: 'rule'; index: number };
@@ -146,7 +207,7 @@ export type Accepter = { by: 'owner' } | { by: 'member' } | { by: 'rule'; index:
  * namespaces; the two later updates reuse one each with refs no other update makes.
  */
 export function claimKindOf(u: Update): TrackerUpdateKind {
-  if (u.kind === 'conflict') return 'needs-you';
+  if (u.kind === 'conflict' || u.kind === 'stuck') return 'needs-you';
   if (u.kind === 'handed-over') return 'failed';
   return u.kind;
 }
@@ -175,6 +236,11 @@ export function plainWords(text: string, max: number): string {
 
 function details(lines: readonly string[]): string {
   return ['<details><summary>Details</summary>', '', ...lines, '', '</details>'].join('\n');
+}
+
+/** Q-M1: where a person approves and merges: the pull request's link, or GitHub. */
+function onGitHub(url: string | null): string {
+  return url ? `on GitHub: ${url}` : 'on GitHub.';
 }
 
 /**
@@ -234,8 +300,16 @@ export function renderUpdate(u: Update): string {
     }
     case 'pr-opened':
       tech.push(`- Pull request: ${u.url}`);
+      // Q-L: fixed words only (`mermaidBlockFor` takes no text), inside the folded details.
+      if (u.diagram) tech.push('', mermaidBlockFor({ state: 'in_review' }));
       return `A change is ready for review: ${what}.\n\n${details(tech)}`;
     case 'needs-you':
+      // Q-M1: a review wait a person ends on GitHub says why, and where.
+      if (u.person) {
+        tech.push('- Waiting on: a person to approve and merge the pull request');
+        if (u.url) tech.push(`- Pull request: ${u.url}`);
+        return `This is ready and needs a person to approve and merge it: ${what}.\n\nWhy: ${PERSON_WHY_LINES[u.person]}. Approve and merge the pull request ${onGitHub(u.url)}\n\n${details(tech)}`;
+      }
       tech.push(`- Waiting on: ${WAIT_LINES[u.why] ?? 'a person'}`);
       if (u.url) tech.push(`- Pull request: ${u.url}`);
       // AU-16: the one-tap approval of a risky change's merge.
@@ -243,6 +317,13 @@ export function renderUpdate(u: Update): string {
         return `This is ready and needs one approval to ship: ${what}. Comment \`/approve\` here or on the pull request.\n\n${details(tech)}`;
       }
       return `This needs someone before it can go on: ${what}.\n\n${details(tech)}`;
+    // Q-M6
+    case 'stuck': {
+      const line = STUCK_LINES[u.why];
+      tech.push('- Waiting on: a person (the factory does not try again on this version)');
+      if (u.url) tech.push(`- Pull request: ${u.url}`);
+      return `This is stuck and needs you: ${what}.\n\nWhy: ${line.why}. ${line.todo}${u.url ? `: ${u.url}` : '.'}\n\n${details(tech)}`;
+    }
     case 'failed':
       tech.push(`- Reason: ${u.reason ? FAILED_LINES[u.reason] : 'the work failed'}`);
       return `This stopped and nothing more happens on its own: ${what}.\n\n${details(tech)}`;
@@ -388,19 +469,61 @@ export async function updateOf(
     }
     case 'publish.done': {
       const url = repoUrl(config, item, row.data.prNumber);
-      return url
-        ? { kind: 'pr-opened', ref: `pr-${row.data.prNumber}`, key, title: titleOf(await briefs.latest(item)), url }
-        : null;
+      if (!url) return null;
+      const title = titleOf(await briefs.latest(item));
+      // Q-L: the status diagram in `detailed` only.
+      return { kind: 'pr-opened', ref: `pr-${row.data.prNumber}`, key, title, url, diagram: mode === 'detailed' };
     }
     case 'run.transition': {
       const why = row.data.waitKind;
       if (row.data.to !== 'waiting' || why === null || !WAIT_LINES[why] || row.runId === null) return null;
       const run = await d.store.getRun(row.runId);
       const url = run?.prNumber ? repoUrl(config, item, run.prNumber) : null;
+      const ref = `${why}:${row.runId}`;
+      if (why !== 'review' || run === null) {
+        return { kind: 'needs-you', ref, key, title: titleOf(await briefs.latest(item)), why, url };
+      }
+      // Q-M1, Q-M2: who ships it. The service itself: no "needs you" now (a refusal only a person
+      // clears posts it later, `merge.auto`); one `/approve`: the hint; else why, and GitHub. A run
+      // no longer waiting for review (merged, or back on CI after a push) has nothing to say.
+      if (run.state !== 'waiting' || run.waitKind !== 'review') return null;
+      const path = await reviewMergePath(d, { config, item, run });
+      if (path.kind === 'auto') return null;
       const title = titleOf(await briefs.latest(item));
-      // AU-16: a review wait on a change above the merge risk limit asks for `/approve`.
-      const approve = why === 'review' && run !== null && (await mergeNeedsApproval(d, config, run.briefId));
-      return { kind: 'needs-you', ref: `${why}:${row.runId}`, key, title, why, url, ...(approve ? { approve } : {}) };
+      const merge = path.kind === 'approve' ? { approve: true } : { person: path.why };
+      return { kind: 'needs-you', ref, key, title, why, url, ...merge };
+    }
+    // Q-M2: an auto-merge refused for a reason only a person clears (or `risk` alone: `/approve`).
+    // Same ref as the review wait's, so a run gets at most one such comment.
+    case 'merge.auto': {
+      if (row.data.merged || row.runId === null) return null;
+      const refusals = row.data.refusals as readonly AutoMergeRefusal[];
+      const agentChanges =
+        refusals.includes('agent-review-missing') &&
+        (await agentRows(d, row.runId, row.data.headSha, row.id))?.at(-1)?.verdict === 'request-changes';
+      const person = personWhyOfRefusals(refusals, agentChanges);
+      if (person === null && !refusals.includes('risk')) return null;
+      const run = await d.store.getRun(row.runId);
+      // Only while the run still waits on that head.
+      if (run?.state !== 'waiting' || run.headSha !== row.data.headSha) return null;
+      const url = run.prNumber ? repoUrl(config, item, run.prNumber) : null;
+      const title = titleOf(await briefs.latest(item));
+      const merge = person !== null ? { person } : { approve: true };
+      return { kind: 'needs-you', ref: `review:${row.runId}`, key, title, why: 'review', url, ...merge };
+    }
+    // Q-M6: the review agent gave up on a head, or asked for changes past the fix budget.
+    case 'review.agent': {
+      if (row.runId === null) return null;
+      const why = await stuckWhy(d, config, row);
+      if (why === null) return null;
+      const run = await d.store.getRun(row.runId);
+      // Only while the run still waits on that head (a merge, a new head or an end since: nothing to say).
+      if (run?.state !== 'waiting' || run.headSha !== row.data.headSha) return null;
+      // A run a person ships anyway was already told so (its review wait's comment).
+      if ((await reviewMergePath(d, { config, item, run })).kind === 'person') return null;
+      const url = run.prNumber ? repoUrl(config, item, run.prNumber) : null;
+      const title = titleOf(await briefs.latest(item));
+      return { kind: 'stuck', ref: `stuck:${row.runId}:${row.data.headSha.slice(0, 12)}`, key, title, why, url };
     }
     case 'item.transition': {
       if (row.data.to !== 'failed') return null;
@@ -441,20 +564,76 @@ function draftRisk(
   return { line: riskLine(r), waits: !('rule' in rule) };
 }
 
-/** Whether a run's merge waits for one approval: its brief's risk above `autoMergeMaxRisk`. */
-async function mergeNeedsApproval(d: UpdatesDeps, config: EffectiveConfig | null, briefId: string): Promise<boolean> {
-  const limit = config?.policy.autoMergeMaxRisk;
-  if (!config || limit === undefined) return false;
-  const b = await d.store.getBrief(briefId).catch(() => null);
-  if (!b) return false;
-  return !riskWithin(effectiveRisk(b.body, { areas: config.policy.areas }).risk, limit);
-}
 // ---- end AU-16 ----
+
+// ---- Q-M6 ----
+type AgentRowData = Extract<RunLogEntry, { event: 'review.agent' }>['data'];
+
+/** The `review.agent` rows of a run for one head, up to and including row `uptoId`; null: unreadable. */
+async function agentRows(
+  d: Pick<UpdatesDeps, 'store'>,
+  runId: string,
+  headSha: string,
+  uptoId: number,
+): Promise<AgentRowData[] | null> {
+  try {
+    const rows = await d.store.listLog({ runId, limit: 5000 });
+    return rows
+      .filter((r) => r.id <= uptoId)
+      .flatMap((r) => (r.event === 'review.agent' && r.data.headSha === headSha ? [r.data] : []));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Why a `review.agent` row leaves the run stuck, or null. `agent-failed`: this row is the last try
+ * with no verdict, and the merge waits for the agent's approval (`agent-reviewed`; under `low-risk`
+ * a missing verdict holds nothing). `fix-budget`: it asked for changes in `fixOn` and no fix started
+ * (the budget was used; `agentHoldsMerge` holds the merge in any mode).
+ */
+async function stuckWhy(
+  d: Pick<UpdatesDeps, 'store'>,
+  config: EffectiveConfig | null,
+  row: Extract<RunLogEntry, { event: 'review.agent' }>,
+): Promise<StuckWhy | null> {
+  if (!config || row.runId === null) return null;
+  const v = row.data;
+  if (v.verdict === null) {
+    if (autoMergeModeOf([config]) !== 'agent-reviewed') return null;
+    const rows = await agentRows(d, row.runId, v.headSha, row.id);
+    return rows && agentGaveUp(rows) ? 'agent-failed' : null;
+  }
+  if (v.verdict !== 'request-changes' || v.fix) return null;
+  const set = config.policy.reviewAgent?.fixOn;
+  const fixOn = set && set.length > 0 ? set : REVIEW_FIX_ON_DEFAULT;
+  return fixOn.some((s) => v[s] > 0) ? 'fix-budget' : null;
+}
+// ---- end Q-M6 ----
 
 export interface UpdatesReport {
   posted: number;
   failed: number;
 }
+
+// ---- Q-L (first switch-on) ----
+/** Per store: when this process first swept with updates on (the mark while no claim exists). */
+const firstSweeps = new WeakMap<object, Date>();
+
+/**
+ * Q-L: the earliest log time a sweep posts for: the first status claim ever made (so a restart
+ * loses nothing), else this process's first sweep (the switch just went on), less
+ * `START_GRACE_MS`. Unreadable: this process's mark (a missed old event, never a burst of them).
+ */
+export async function startMarkOf(d: Pick<UpdatesDeps, 'store'>, now: Date): Promise<Date> {
+  const first = firstSweeps.get(d.store) ?? now;
+  firstSweeps.set(d.store, first);
+  const port = trackerUpdatesOf(d.store);
+  const claimed = port?.firstUpdateAt ? await port.firstUpdateAt().catch(() => null) : null;
+  const mark = claimed !== null && claimed.getTime() < first.getTime() ? claimed : first;
+  return new Date(mark.getTime() - START_GRACE_MS);
+}
+// ---- end Q-L ----
 
 /**
  * One sweep (see the header). Off (`tracker.updates` absent, no tracker comments, no store port):
@@ -466,8 +645,10 @@ export async function postTrackerUpdates(d: UpdatesDeps): Promise<UpdatesReport>
   const port = trackerUpdatesOf(d.store);
   if (!mode || !port || !d.tracker.comment) return report;
   const now = d.clock.now();
+  // Q-L: never before the start mark (switching updates on posts no backlog).
+  const mark = await startMarkOf(d, now);
   const rows = await d.store.digestRows({
-    from: new Date(now.getTime() - UPDATE_WINDOW_MS),
+    from: new Date(Math.max(now.getTime() - UPDATE_WINDOW_MS, mark.getTime())),
     to: new Date(now.getTime() + 1),
     events: EVENTS,
     limit: ROWS_PER_SWEEP,

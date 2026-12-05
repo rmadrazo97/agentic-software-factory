@@ -67,6 +67,14 @@ export function trackerUpdateStore(db: Db): TrackerUpdateStore {
       );
       return rows[0] ? new Date(rows[0].posted_at) : null;
     },
+    // Whole-release review Q-L
+    async firstUpdateAt() {
+      const rows = await db.query<{ at: Date | null }>(
+        `SELECT min(posted_at) AS at FROM tracker_updates WHERE kind <> 'answer' AND ref NOT LIKE 'reply-%'`,
+      );
+      const at = rows[0]?.at;
+      return at ? new Date(at) : null;
+    },
     async claimFollowUp(i) {
       checkSource(i.source, i.sourceId);
       if (!isUuid(i.parentWorkItemId)) throw new StoreInputError('tracker', 'not an item ID');
