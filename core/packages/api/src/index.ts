@@ -15,6 +15,8 @@ export * from './door.js';
 export * from './dump.js';
 export * from './errors.js';
 export * from './events.js';
+// AU-20: the `visual:explain` data.
+export * from './explain.js';
 export * from './export.js';
 export * from './harness.js';
 export * from './heartbeat.js';

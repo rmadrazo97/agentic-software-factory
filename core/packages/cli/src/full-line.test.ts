@@ -434,6 +434,8 @@ describe('one catalogue (inv-28)', () => {
       'shadow',
       'instances',
       'vm',
+      // AU-20: `explain-feature` reads the GET route `/v1/items/<key>/explain` (no service action).
+      'explain-feature',
     ];
     // v1.x ASK (wave 1): `ask`, an optional action (`OPTIONAL_ACTIONS`), hidden from the help: the
     // service serves it only while `DeployConfig.ask` is set.

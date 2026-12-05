@@ -110,6 +110,7 @@ import { type ClockTick, scheduleProblems, schedulesOn, tickSchedules } from './
 import { purgeHookLedger } from './triggers/hooks.js';
 import { type HooksListener, startHooks } from './triggers/listen.js';
 import { ruleDashboard } from './triggers/verify.js';
+import { itemExplain } from './visuals/explain.js'; // AU-20
 import { itemVisuals } from './visuals/index.js'; // AU-19
 import { type DepWatchAppReport, depWatchOn, runDepWatch, tickDepWatch } from './watch/index.js';
 import {
@@ -772,6 +773,8 @@ export async function startService(
       healthz: () => healthz.read(),
       // AU-19: `GET /v1/items/<key>/visuals[/<name>]`; not found unless the visual pack is pinned.
       visuals: (key, door) => itemVisuals(ctx, key, door),
+      // AU-20: `GET /v1/items/<key>/explain[.json]`; not found unless pinned and stored.
+      explain: (key, door) => itemExplain(ctx, key, door),
       actorOf,
       // v0.8 (3.5, inv-78; v0.8 reviews: security 1, correctness 2): a person's user token binds the
       // call to that person; every action is authorized at the acting person's level, read now.

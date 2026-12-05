@@ -46,6 +46,7 @@ import {
   secretFixturesKitText,
   specDir,
   specPath,
+  splitExplain, // AU-20
   splitVisuals,
   TERMINAL_RUN_STATES,
   TEXT_TTL_DAYS,
@@ -64,6 +65,7 @@ import {
 import { onboardStepFacts } from '../onboard/gate.js';
 import { checkReport } from '../onboard/report.js';
 import { scheduleScanInput } from '../triggers/clock.js';
+import { recordExplain } from '../visuals/explain.js'; // AU-20
 import { recordVisuals } from '../visuals/index.js'; // AU-19
 import { alertScanInput, alertStepPlace, endAlertRun, recordTriage, triageOf } from './alert-run.js';
 import { runStartChecks, type StartCheckResult } from './checks.js';
@@ -671,7 +673,8 @@ export class Worker {
     }
     // AU-19: offered visuals are split off before the strict validation (not offered: as before).
     const split = splitVisuals(res.result.structured, res.visualsOffered === true);
-    const parsed = res.result.ok ? SpecOutputSchema.safeParse(split.rest) : null;
+    const ex = splitExplain(split.rest, res.explainOffered === true); // AU-20
+    const parsed = res.result.ok ? SpecOutputSchema.safeParse(ex.rest) : null;
     if (!parsed?.success) {
       await failRun(ctx, run.id, 'harness');
       return 'ended';
@@ -679,6 +682,10 @@ export class Worker {
     const out = parsed.data;
     if (res.visualsOffered && split.visuals !== null) {
       await recordVisuals(ctx, { item, stepId: res.stepId, stepKind: 'spec', raw: split.visuals });
+    }
+    // AU-20: the planned design's explainer, as the spec draws it (no refs yet).
+    if (res.explainOffered && ex.explain !== null) {
+      await recordExplain(ctx, { item, stepId: res.stepId, stepKind: 'spec', raw: ex.explain, pr: null });
     }
     if (out.status === 'questions') {
       // §3.1 step 4: one round only; more questions fail the run.

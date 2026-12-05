@@ -21,6 +21,7 @@ import {
   STEP_LIMITS,
   StoreConflictError,
   specPath,
+  splitExplain, // AU-20
   VERIFY_STATUS_CONTEXT,
   type VerifyInput,
   VerifyInputSchema,
@@ -47,6 +48,7 @@ import { appRelativeFiles, appTier, outsideAppPaths } from '../mounts.js';
 import { postStampedComment } from '../publish/stamp.js';
 // AU-8: the listed local skills are read with the factory files.
 import { readFactoryFilesAt } from '../skills/read.js';
+import { recordExplain } from '../visuals/explain.js'; // AU-20
 import { NO_REGISTRY_META } from '../watch/registry.js';
 import { maliciousRunGuard } from '../watch/watch.js';
 import { readDiff } from './diff.js';
@@ -161,7 +163,9 @@ export async function runVerifyStep(
 
 /** The step's review brief, validated and masked; null for a bad or missing output. */
 export function parseReview(result: RunStepResult): ReviewBrief | null {
-  const parsed = result.result.ok ? ReviewBriefSchema.safeParse(result.result.structured) : null;
+  // AU-20: an offered `explain` is split off before the strict parse (not offered: as before).
+  const structured = splitExplain(result.result.structured, result.explainOffered === true).rest;
+  const parsed = result.result.ok ? ReviewBriefSchema.safeParse(structured) : null;
   return parsed?.success ? maskDeep(parsed.data) : null;
 }
 
@@ -329,6 +333,19 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
   if (!review) {
     await failRun(ctx, run.id, 'harness');
     return NOT_REVIEWED;
+  }
+  // AU-20: the built design's explainer, its code read here at the head (never fails the review).
+  if (result.explainOffered) {
+    const raw = splitExplain(result.result.structured, true).explain;
+    if (raw !== null) {
+      await recordExplain(ctx, {
+        item: v.item,
+        stepId: result.stepId,
+        stepKind: 'verify',
+        raw,
+        pr: { repo: v.repo, headSha: pr.headSha, files: pr.files },
+      });
+    }
   }
 
   const { statusSet, tier, autoMerge, posted } = await postReview(ctx, head, review, truncated);

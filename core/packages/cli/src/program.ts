@@ -36,6 +36,8 @@ import {
 import { credentialCheckCommand } from './commands/credential.js';
 import { digestCommand, parseWeek } from './commands/digest.js';
 import { explainCommand, parseRef, parseTarget, parseWouldAccept, type WouldAccept } from './commands/explain.js';
+// AU-20: `factory explain-feature <key> [--open]`.
+import { explainFeatureCommand } from './commands/explain-feature.js';
 import { installCommand } from './commands/install.js';
 import { instancesCommand, pickInstance } from './commands/instances.js';
 import { briefCommand, onboardCommand } from './commands/items.js';
@@ -432,6 +434,20 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
           target: string | undefined,
           o: { diff?: string; path: string; json?: boolean; wouldAccept?: WouldAccept },
         ) => explainCommand(deps, target, o),
+      ),
+    );
+
+  // AU-20: the item's explainer page (the visual pack's `visual:explain`), as a local file.
+  program
+    .command('explain-feature')
+    .description(
+      'Write the item’s interactive explainer (design diagram, plain-words explanation, the code at the pull request’s head) to a temp HTML file and print its path',
+    )
+    .argument('<key>', 'the work item, e.g. ASF-12', parseKey)
+    .option('--open', 'also open it in the browser')
+    .action(
+      run(async (key: string, o: { open?: boolean }) =>
+        explainFeatureCommand(deps, (await api()).client, key, o.open === true ? { open: true } : {}),
       ),
     );
 

@@ -3,13 +3,14 @@
 // `put` replaces a name on the item in one transaction and keeps at most `VISUAL_LIMITS.perItem`
 // names per item (a step adds at most `perStep`).
 import {
+  EXPLAIN_LIMITS, // AU-20
+  STORED_VISUAL_KINDS, // AU-20
+  STORED_VISUAL_STEP_KINDS, // AU-20
   type StoredVisual,
-  VISUAL_KINDS,
+  type StoredVisualKind,
+  type StoredVisualStepKind,
   VISUAL_LIMITS,
   VISUAL_NAME_RE,
-  VISUAL_STEP_KINDS,
-  type VisualKind,
-  type VisualStepKind,
   type VisualStore,
 } from '@asf/api';
 import type { Db } from './db.js';
@@ -22,14 +23,23 @@ export function visualStore(db: Db): VisualStore {
       if (!isUuid(workItemId) || (stepId !== null && !isUuid(stepId))) {
         throw new StoreInputError('run', 'visual: the item and step are UUIDs');
       }
-      if (!VISUAL_NAME_RE.test(visual.name) || !(VISUAL_KINDS as readonly string[]).includes(visual.kind)) {
+      // AU-20: `explain` (the service's record) is a stored kind too, from a `verify` step as well.
+      if (!VISUAL_NAME_RE.test(visual.name) || !(STORED_VISUAL_KINDS as readonly string[]).includes(visual.kind)) {
         throw new StoreInputError('run', 'visual: a known kind and a plain name');
       }
-      if (!(VISUAL_STEP_KINDS as readonly string[]).includes(stepKind)) {
-        throw new StoreInputError('run', 'visual: a triage or spec step');
+      if (!(STORED_VISUAL_STEP_KINDS as readonly string[]).includes(stepKind)) {
+        throw new StoreInputError('run', 'visual: a triage, spec or verify step');
+      }
+      if (stepKind === 'verify' && visual.kind !== 'explain') {
+        throw new StoreInputError('run', 'visual: a verify step stores an explainer only');
       }
       const bytes = Buffer.byteLength(visual.body, 'utf8');
-      const cap = visual.kind === 'html' ? VISUAL_LIMITS.htmlBytes : VISUAL_LIMITS.mermaidBytes;
+      const cap =
+        visual.kind === 'explain'
+          ? EXPLAIN_LIMITS.storedBytes
+          : visual.kind === 'html'
+            ? VISUAL_LIMITS.htmlBytes
+            : VISUAL_LIMITS.mermaidBytes;
       if (bytes === 0 || bytes > cap) throw new StoreInputError('run', 'visual: over its size cap');
       await db.atomic(async (t) => {
         const text = await t.query<{ id: string }>(
@@ -57,8 +67,8 @@ export function visualStore(db: Db): VisualStore {
       if (!isUuid(workItemId)) return [];
       const rows = await db.query<{
         name: string;
-        kind: VisualKind;
-        step_kind: VisualStepKind;
+        kind: StoredVisualKind; // AU-20
+        step_kind: StoredVisualStepKind; // AU-20
         bytes: number;
         created_at: Date;
         body: string;

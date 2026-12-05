@@ -1,0 +1,619 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-yQW1xC/+uU0YuQ3UAqoqt11fq45ytNVYkIgSymhVKaE='; style-src 'sha256-6EUoW7Mx3t4X9fiCkefiTqJPdgAKAD5goR7uIA5ZGD0='; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Feature explainer</title>
+<style>
+:root{--bg:#f6f6f4;--panel:#fff;--ink:#1c1c1f;--muted:#5f6068;--line:#d4d4d8;--accent:#2557d6;--accent-soft:#e3eafc;--hl:#fff1c2;--hl-edge:#d99a00;--code-bg:#fafafa;--edge:#6b7280;
+--block-f:#eef1fd;--block-s:#5b6bd6;--step-f:#fff;--step-s:#8c95a6;--io-f:#e9f8f1;--io-s:#1f9d6b;--store-f:#fff5e6;--store-s:#d48a12;--ext-f:#f4f5f7;--ext-s:#6b7280;--join-f:#fdecec;--join-s:#d14343;--open-f:#f9faff}
+@media (prefers-color-scheme:dark){:root{--bg:#141518;--panel:#1d1e22;--ink:#ececef;--muted:#a3a5ad;--line:#3a3b42;--accent:#7aa2ff;--accent-soft:#25304d;--hl:#3d3418;--hl-edge:#e0b030;--code-bg:#17181b;--edge:#9aa0ab;
+--block-f:#232842;--block-s:#8b98f0;--step-f:#24252b;--step-s:#8b92a1;--io-f:#16302a;--io-s:#3fc493;--store-f:#33281a;--store-s:#e7a640;--ext-f:#23252a;--ext-s:#9aa0ab;--join-f:#3a2124;--join-s:#f07575;--open-f:#1a1c26}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg);display:flex;flex-direction:column}
+header.top{padding:12px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+header.top h1{font-size:17px;margin:0 0 2px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+header.top p{margin:0;color:var(--muted);font-size:14px;max-width:70rem}
+.badge{font-size:11px;font-weight:600;letter-spacing:.02em;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);white-space:nowrap}
+main{flex:1;display:grid;grid-template-columns:minmax(0,3fr) minmax(320px,2fr);min-height:0}
+.diagram{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
+.toolbar{display:flex;gap:6px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+.toolbar button{font:inherit;font-size:13px;min-width:34px;padding:3px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);cursor:pointer}
+.toolbar .sp{flex:1}
+.toolbar .hint{font-size:12px;color:var(--muted)}
+.canvas{flex:1;overflow:auto;min-height:0;position:relative}
+svg{display:block;margin:0 auto}
+svg g.node{cursor:pointer;outline:none}
+svg .box{stroke-width:1.4}
+svg .k-block>.box{fill:var(--block-f);stroke:var(--block-s)}
+svg .k-step>.box{fill:var(--step-f);stroke:var(--step-s)}
+svg .k-io>.box{fill:var(--io-f);stroke:var(--io-s)}
+svg .k-store>.box{fill:var(--store-f);stroke:var(--store-s)}
+svg .k-external>.box{fill:var(--ext-f);stroke:var(--ext-s);stroke-dasharray:5 3}
+svg .k-join>.box{fill:var(--join-f);stroke:var(--join-s)}
+svg .open>.box{fill:var(--open-f)}
+svg .shadow{fill:var(--panel);stroke:var(--line);stroke-width:1.2}
+svg .hdr{fill:transparent}
+svg .rule{stroke:var(--line);stroke-width:1}
+svg text{fill:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;pointer-events:none}
+svg .lbl{font-size:13px;font-weight:600}
+svg .sub{font-size:11px;fill:var(--muted)}
+svg .tag{font-size:9.5px;font-weight:700;letter-spacing:.06em;fill:var(--muted)}
+svg .glyph{font-size:15px;font-weight:700;fill:var(--muted)}
+svg .codemark{font-size:10px;font-weight:700;fill:var(--accent)}
+svg g.node:hover>.box{stroke-width:2.2}
+svg g.node:focus-visible>.box{stroke:var(--accent);stroke-width:2.6}
+svg g.node.sel>.box{stroke:var(--accent);stroke-width:3}
+svg .edge{fill:none;stroke:var(--edge);stroke-width:1.5}
+svg .edge.back{stroke-dasharray:4 3}
+svg .ah{fill:var(--edge)}
+svg .elbl{font-size:11px;fill:var(--muted)}
+svg .elbg{fill:var(--open-f)}
+.legend{display:flex;gap:12px;flex-wrap:wrap;padding:6px 12px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);background:var(--panel)}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.legend i{display:inline-block;width:14px;height:10px;border-radius:3px;border:1.4px solid}
+.legend i.lg-block{background:var(--block-f);border-color:var(--block-s)}
+.legend i.lg-step{background:var(--step-f);border-color:var(--step-s)}
+.legend i.lg-io{background:var(--io-f);border-color:var(--io-s)}
+.legend i.lg-store{background:var(--store-f);border-color:var(--store-s)}
+.legend i.lg-external{background:var(--ext-f);border-color:var(--ext-s);border-style:dashed}
+.legend i.lg-join{background:var(--join-f);border-color:var(--join-s);border-radius:50%;width:11px;height:11px}
+aside.panel{overflow:auto;min-height:0;background:var(--panel);padding:12px 18px 24px}
+.parts{margin:4px 0 14px;padding-left:18px}
+.parts button{font:inherit;border:0;background:none;color:var(--accent);padding:0;cursor:pointer;text-align:left}
+nav.crumbs{display:flex;flex-wrap:wrap;gap:2px 4px;align-items:center;font-size:13px;color:var(--muted);margin-bottom:6px}
+nav.crumbs button{font:inherit;border:0;background:none;color:var(--accent);padding:1px 2px;cursor:pointer;border-radius:4px}
+nav.crumbs button[aria-current]{color:var(--ink);font-weight:600;cursor:default}
+nav.crumbs .sep{color:var(--muted)}
+.kd-block{border-color:var(--block-s)}.kd-step{border-color:var(--step-s)}.kd-io{border-color:var(--io-s)}.kd-store{border-color:var(--store-s)}.kd-external{border-color:var(--ext-s);border-style:dashed}.kd-join{border-color:var(--join-s)}
+.panel h2{font-size:18px;margin:4px 0 2px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.kind{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:1px 7px;border-radius:4px;border:1.4px solid;color:var(--muted)}
+.panel .explain{white-space:pre-wrap;margin:8px 0 12px;overflow-wrap:anywhere}
+.panel .muted{color:var(--muted);font-size:13px}
+details{border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:8px 0 14px}
+summary{cursor:pointer;font-weight:600;font-size:14px}
+details .detail{white-space:pre-wrap;margin:6px 0 2px;font-size:14px;overflow-wrap:anywhere}
+h3{font-size:14px;margin:16px 0 6px}
+.ref{border:1px solid var(--line);border-radius:8px;margin:0 0 12px;overflow:hidden}
+.ref .path{font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:6px 10px;background:var(--accent-soft);color:var(--ink);overflow-wrap:anywhere}
+.code{font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--code-bg);max-height:60vh;overflow:auto;padding:4px 0}
+.code .ln{display:flex;min-width:max-content}
+.code .n{flex:0 0 auto;width:3.6em;padding-right:10px;text-align:right;color:var(--muted);user-select:none;border-right:1px solid var(--line)}
+.code .s{white-space:pre;padding:0 10px}
+.code .hl{background:var(--hl)}
+.code .hl .n{color:var(--ink);font-weight:600;border-right:3px solid var(--hl-edge)}
+#tip{position:fixed;z-index:9;pointer-events:none;font-size:12px;padding:3px 8px;border-radius:6px;background:var(--ink);color:var(--bg);opacity:0;transition:opacity .1s;white-space:nowrap}
+#tip.on{opacity:.92}
+.empty{padding:24px;color:var(--muted)}
+.ref .pad{margin:0;padding:8px 10px}
+@media (max-width:820px){main{display:block;overflow:auto}.diagram{border-right:0;border-bottom:1px solid var(--line);height:62vh}aside.panel{overflow:visible}.toolbar .hint{display:none}}
+.toolbar button:hover{border-color:var(--accent)}
+:root body button:focus-visible,:root body summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<header class="top"><h1><span id="title">Feature explainer</span><span class="badge" id="stage"></span></h1><p id="summary"></p></header>
+<main>
+<section class="diagram" aria-label="Design diagram">
+<div class="toolbar" role="toolbar" aria-label="Zoom">
+<button type="button" id="zout" aria-label="Zoom out">−</button>
+<button type="button" id="zreset" aria-label="Zoom to 100%">100%</button>
+<button type="button" id="zin" aria-label="Zoom in">+</button>
+<button type="button" id="zfit">Fit</button>
+<span class="sp"></span>
+<span class="hint">Click or Enter opens a box · Esc goes up · arrows move</span>
+</div>
+<div class="canvas" id="canvas"></div>
+<div class="legend" id="legend" aria-hidden="true"></div>
+</section>
+<aside class="panel" aria-live="polite" id="panel"></aside>
+</main>
+<div id="tip" role="tooltip"></div>
+<script type="application/json" id="explain-data">{"key":"autonomy","stepKind":"verify","head":null,"createdAt":"1970-01-01T00:00:00.000Z","doc":{"version":1,"title":"Autonomy release: from an issue to shipped, with no terminal","summary":"The owner files an issue on the app's repo. The factory triages it, accepts it by a standing rule or one tap, builds it, gets CI green, has a review agent check it, merges it, comments the status on the issue and turns the owner's next comment into a follow-up.","root":{"id":"autonomy","label":"Issue to shipped","kind":"block","explain":"The factory now works like a small team: the owner asks on the issue tracker, and the work moves on by itself until it is shipped. A person is asked only where a rule says so: a rule the owner wrote and merged, never one a run can change.","detail":"Every switch is off by default (absent means today's behaviour). The rules live in the control repo's .factory/policy.yaml, an always-human path: autoAccept, reviewAgent, autoMerge.mode agent-reviewed, fixSteps, and apps.NAME.tracker for per-app issues. Safety lines in docs/poc/plan-autonomy.md section 4.","children":[{"id":"issue","label":"Owner files an issue","kind":"io","explain":"The owner writes what they want as an issue on the app's own repository and adds the factory label. That is the whole request: no command to type.","detail":"pollTrackerItems reads labelled issues per app (apps.NAME.tracker: issues). The origin is decided by the forge: an issue whose author is the owner's login counts as the owner's; anything else is another person's and can never be accepted automatically (safety line 2).","refs":[{"file":"core/packages/service/src/items/poll.ts","start":75,"end":93},{"file":"core/packages/service/src/items/poll.ts","start":62,"end":73}]},{"id":"triage","label":"Triage writes a brief","kind":"step","explain":"An agent reads the issue and writes a short brief: what will change, how we will know it is done, and which route the work takes. With the visual pack attached it can also draw the planned design, like this page, for sign-off.","detail":"triageNext runs a read-only triage step with no tools and validates the brief strictly (DraftBriefSchema). The issue text is data, never instructions. Optional visuals and an explainer are split off before the strict parse and never fail the brief.","refs":[{"file":"core/packages/service/src/intake/triage.ts","start":91,"end":169}]},{"id":"accept","label":"Accepted","kind":"block","explain":"Before any code is written, the brief must be accepted. Three ways lead there: a standing rule the owner wrote, the owner's accept on the issue itself, or one tap on the accept page.","children":[{"id":"rule","label":"Standing accept rule","kind":"step","explain":"The owner can say once, in the control repo: briefs for this app, on these routes, from me, are accepted until this date. Matching briefs then start at once.","detail":"autoAcceptRuleFor is pure: brief, item origin and policy in, the first matching rule (index) or a refusal reason out. Never for onboarding, program, private items, open questions, cross-app items, expired rules or a non-owner author (safety line 3). The accept is logged with the rule and its commit.","refs":[{"file":"core/packages/service/src/intake/auto-accept.ts","start":64,"end":91}]},{"id":"tracker-accept","label":"Owner accepts on the issue","kind":"step","explain":"The owner comments /accept on the issue, or adds the accept label. The factory checks with the code host that it really was the owner.","detail":"trackerAcceptFor checks the actor's login against the owner's, through the forge; the App's own actions never count. Recorded as brief.accepted with via tracker.","refs":[{"file":"core/packages/service/src/intake/auto-accept.ts","start":107,"end":145}]},{"id":"one-tap","label":"One-tap approve","kind":"io","explain":"Otherwise the owner gets one link and approves the brief on the accept page, on a phone if they like.","detail":"handleAccept is the single accept path for every door; the accept page and the CLI both reach it.","refs":[{"file":"core/packages/service/src/intake/accept.ts","start":154,"end":270}]},{"id":"accepted","label":"Accepted","kind":"join","explain":"Any one of the three accepts the brief; the run is queued."}],"flow":[{"from":"rule","to":"accepted"},{"from":"tracker-accept","to":"accepted"},{"from":"one-tap","to":"accepted"}]},{"id":"build","label":"Build","kind":"block","explain":"An agent writes the change in a sandbox and the factory opens a pull request on the app's repository.","children":[{"id":"spec","label":"Spec, when the route asks","kind":"step","explain":"Larger work first gets a written specification, and questions go back to the owner before any code."},{"id":"build-step","label":"Build step writes code","kind":"step","explain":"The agent changes the code with the app's own toolchain and skills, inside a sandbox with no secrets."},{"id":"pr","label":"Pull request opened","kind":"io","explain":"The change is pushed to a branch and a pull request is opened, linked to the issue."}],"flow":[{"from":"spec","to":"build-step"},{"from":"build-step","to":"pr"}],"detail":"sequence picks the steps of the route: direct and brief go straight to build; spec writes SPEC.md first; each ends waiting for CI once something is published.","refs":[{"file":"core/packages/service/src/run/worker.ts","start":494,"end":528}]},{"id":"ci","label":"CI and fixes","kind":"block","explain":"The repository's own checks run. If they fail, or the branch conflicts with main, a fix step tries again, within a budget the owner sets.","children":[{"id":"ci-wait","label":"Waits for CI","kind":"step","explain":"The factory watches the pull request until every check has finished.","refs":[{"file":"core/packages/service/src/review/poller.ts","start":48,"end":66}]},{"id":"conflict","label":"Resolves a conflict","kind":"step","explain":"When main moved on and the branch no longer merges cleanly, an agent merges main in and resolves the conflict. Past its budget, the owner is asked.","refs":[{"file":"core/packages/service/src/review/conflict.ts","start":72,"end":110}]},{"id":"fix","label":"Fix step","kind":"step","explain":"An agent reads which checks failed and fixes the code. It may not weaken a check to make it pass: that is flagged and goes to full review.","detail":"startFix asks the budget first (fixSteps, split by cause: checks or review). Past the budget a review fix hands over as a follow-up item instead of failing the run.","refs":[{"file":"core/packages/service/src/review/fix.ts","start":69,"end":86}]},{"id":"budget","label":"Fix budget","kind":"join","explain":"Each fix uses one try from the budget. A new head goes back to CI.","refs":[{"file":"core/packages/service/src/review/rules.ts","start":110,"end":114}]}],"flow":[{"from":"ci-wait","to":"conflict","label":"conflicts"},{"from":"ci-wait","to":"fix","label":"red checks"},{"from":"conflict","to":"budget"},{"from":"fix","to":"budget"},{"from":"budget","to":"ci-wait","label":"new head"}]},{"id":"review","label":"Review","kind":"block","explain":"Two read-only checks on the final code: the verify step compares it with the brief, then an independent review agent reads it as a reviewer would.","children":[{"id":"verify","label":"Verify against the brief","kind":"step","explain":"Checks each acceptance criterion of the brief against the diff and posts a review brief on the pull request.","refs":[{"file":"core/packages/service/src/review/verify.ts","start":281,"end":390}]},{"id":"agent","label":"Review agent","kind":"step","explain":"A second agent, with its own instructions, reviews the change and approves it or asks for changes, with findings by severity.","detail":"reviewAgentPhase runs once per head when policy.reviewAgent is set. It fails closed: an output it cannot read counts as no approval.","refs":[{"file":"core/packages/service/src/review/agent.ts","start":117,"end":191}]},{"id":"verdict","label":"Approve or change","kind":"join","explain":"An approval moves on to the merge check; a request for changes becomes a fix.","refs":[{"file":"core/packages/service/src/review/rules.ts","start":142,"end":163}]}],"flow":[{"from":"verify","to":"agent"},{"from":"agent","to":"verdict"}]},{"id":"merge","label":"Agent-reviewed merge","kind":"block","explain":"On the owner's own repos the factory may merge by itself, but only when every gate is clear: green checks, the lowest risk tier, no protected path, and the review agent's approval on this exact commit.","children":[{"id":"gates","label":"Merge gates","kind":"step","explain":"Lists every reason not to merge. One reason is enough to stop.","refs":[{"file":"core/packages/service/src/gates/auto-merge.ts","start":226,"end":277}]},{"id":"merge-call","label":"Merges","kind":"step","explain":"Merges the pull request and records who allowed it: the rule and its commit.","refs":[{"file":"core/packages/service/src/review/auto-merge.ts","start":59,"end":106}]},{"id":"owner","label":"Owner merges by hand","kind":"external","explain":"When a gate refuses, the pull request waits for the owner, with the reason shown."}],"flow":[{"from":"gates","to":"merge-call","label":"all clear"},{"from":"gates","to":"owner","label":"refused"}]},{"id":"status","label":"Status comment","kind":"io","explain":"The issue gets a short comment at each move: picked up, accepted, pull request opened, needs you, shipped or failed. The owner follows along where they asked.","detail":"Fixed text plus links and the brief's title (safety line 6); the brief's body only with tracker.updates detailed; private items are never commented on.","refs":[{"file":"core/packages/service/src/items/updates.ts","start":127,"end":176},{"file":"core/packages/service/src/items/updates.ts","start":288,"end":336}]},{"id":"follow-up","label":"Follow-up","kind":"block","explain":"Asking for changes is as easy as a manager asking a developer: the owner comments on the issue or pull request, and that comment becomes the next piece of work.","children":[{"id":"comment","label":"Owner comments","kind":"io","explain":"Only the owner's own comments act; everyone else's are ignored."},{"id":"new-item","label":"New linked item","kind":"step","explain":"One comment makes one new item, linked to the first, even if the tracker is read twice.","refs":[{"file":"core/packages/service/src/items/follow-up.ts","start":58,"end":64},{"file":"core/packages/service/src/items/follow-up.ts","start":66,"end":133}]},{"id":"restart","label":"Starts from the PR head","kind":"step","explain":"The follow-up builds on the open pull request's branch, or on main once the first change is merged.","refs":[{"file":"core/packages/service/src/items/follow-up-start.ts","start":27,"end":63}]}],"flow":[{"from":"comment","to":"new-item"},{"from":"new-item","to":"restart"}]}],"flow":[{"from":"issue","to":"triage"},{"from":"triage","to":"accept"},{"from":"accept","to":"build"},{"from":"build","to":"ci"},{"from":"ci","to":"review","label":"green"},{"from":"review","to":"merge","label":"approved"},{"from":"review","to":"ci","label":"changes asked"},{"from":"merge","to":"status"},{"from":"status","to":"follow-up"},{"from":"follow-up","to":"triage","label":"next item"}]}},"code":[{"file":"core/packages/service/src/items/poll.ts","start":75,"end":93,"firstLine":72,"text":"  return verdict.level ? levelOrigin(verdict.level) : 'other';\n}\n\n/** One poll of the tracker label. Throws only what the tracker or the store throws. */\nexport async function pollTrackerItems(ctx: PollCtx): Promise\u003cPollReport\u003e {\n  const report: PollReport = { seen: 0, recorded: 0, gated: 0, unplaced: 0 };\n  // Correctness review 8: no poll while paused (`tracker export` runs then, and maps each issue it\n  // creates before a poll can record it as a new item). The cursor stays: nothing is lost.\n  if (ctx.control \u0026\u0026 (await ctx.control.paused())) return report;\n  const cursor = await ctx.store.trackerCursor();\n  const { items, cursor: next } = await ctx.tracker.changedSince(cursor);\n  for (const facts of items) {\n    report.seen += 1;\n    await serialItems(ctx.tracker, () =\u003e recordOne(ctx, facts, report));\n  }\n  // Correctness review 9: an item with no app to run on is not lost. The cursor stays where it was,\n  // so the next poll reads it again (and it is recorded once the config names one app); what this\n  // poll recorded is read again and left as it is (`itemRefByTrackerId`).\n  if (report.unplaced \u003e 0) return report;\n  if (next !== cursor) await ctx.store.setTrackerCursor(next);\n  return report;\n}\n\nasync function recordOne(ctx: PollCtx, facts: ItemFacts, report: PollReport): Promise\u003cvoid\u003e {\n  if (await ctx.store.itemRefByTrackerId(facts.trackerId)) return;"},{"file":"core/packages/service/src/items/poll.ts","start":62,"end":73,"firstLine":59,"text":"  return apps.length === 1 ? (apps[0] as string) : null;\n}\n\n/**\n * AU-1: a polled item's request origin. `owner` when the forge's record of the author is the\n * configured owner's ID (never the text or the association field) and the item is not gated;\n * `level:\u003cx\u003e` for a team member the people registry placed at level x on this poll (the gate's\n * `authorize`, from the forge's ID, never a name in the text); `other` for anyone else (a non-member,\n * a bot, an App, an unreadable author or level).\n */\nexport function pollOrigin(author: AuthorOf, verdict: GateVerdict, ownerId: number): RequestOrigin {\n  if (verdict.gated || author.reason !== 'user' || author.forgeId === null) return 'other';\n  if (author.forgeId === ownerId) return 'owner';\n  return verdict.level ? levelOrigin(verdict.level) : 'other';\n}\n\n/** One poll of the tracker label. Throws only what the tracker or the store throws. */\nexport async function pollTrackerItems(ctx: PollCtx): Promise\u003cPollReport\u003e {"},{"file":"core/packages/service/src/intake/triage.ts","start":91,"end":169,"firstLine":88,"text":"  'reader-unavailable': 'preflight',\n};\n\n/**\n * Triages the oldest `created` item, if one may start now. At most one step per call (the loop\n * calls `tick` one at a time; the executor holds the sandbox slot). Returns the item's key, or\n * null when nothing ran.\n */\nexport async function triageNext(ctx: ServiceContext): Promise\u003cstring | null\u003e {\n  const config = ctx.factory.current();\n  if (!config) return null; // fail closed: no applied configuration, nothing starts\n  if (await ctx.control.paused()) return null;\n  const created = await ctx.store.listWorkItems({ states: ['created'], limit: 1000 });\n  for (const item of created.reverse()) {\n    // Invariant 1: only the owner's items start anything, triage included. Such an item cannot\n    // be created today (request refuses); if the owner in service.yaml changed, it waits, unstarted.\n    // v0.5 3.1 step 5: an agent item (no requester before accept) waits for its evidence label.\n    if (!mayTriage(item, ctx.config.owner.id)) continue;\n    if (!requestApp(config, item.app).ok) continue;\n    // v0.8 (inv-83): a killed app's items wait, untriaged, until `resume` (an unreadable block too).\n    if (ctx.control.appKilled) {\n      let blocked: boolean;\n      try {\n        blocked = await ctx.control.appKilled(item.app);\n      } catch {\n        blocked = true;\n      }\n      if (blocked) continue;\n    }\n    const steps = await ctx.store.listSteps({ workItemId: item.id });\n    if (steps.some((s) =\u003e s.state === 'running')) continue;\n    if (steps.length \u003e 0) {\n      // An earlier triage ended without a draft (restart: `failInterrupted`). No requeue in v0.1.\n      await fail(ctx, item, 'interrupted');\n      return item.key;\n    }\n    let text: string | null;\n    if (isTrackerItem(item)) {\n      // v0.8 (3.2, inv-72): the text is read from the tracker for this step only, never stored.\n      const read = await triageTextOf(ctx, item.key);\n      if (!read.ok \u0026\u0026 read.why === 'unavailable') {\n        ctx.log.warn('intake.triage.tracker-unavailable', { key: item.key });\n        continue;\n      }\n      if (!read.ok) {\n        await fail(ctx, item, read.why === 'hidden-text' ? 'hidden-text' : 'expired');\n        return item.key;\n      }\n      text = read.text;\n    } else {\n      // v0.8 (inv-70): an agent item's words are its `raised` row (they expire as before); the\n      // service holds no other item text, so any other untracked item has none to triage.\n      text = isAgentItem(item) ? await ctx.store.raisedTriageText(item.id) : null;\n    }\n    if (text === null) {\n      await fail(ctx, item, 'expired');\n      return item.key;\n    }\n    // ---- v1.x PRS (wave 3): the redactor in front of triage, only while `DeployConfig.redactor`\n    // is set. PRS-1: the mask ran on the text already, the redactor masks before and after, and the\n    // mask runs once more here. PRS-2: a redactor that cannot redact (down, slow, a bad answer)\n    // leaves the item `created`, untouched and queued; no step starts and nothing is stored, so the\n    // raw (mask-only) text never goes on. A later tick asks again; a redactor that is down stops\n    // this tick (the next item would wait on it too), a text too long for it skips that item only. ----\n    if (ctx.redactor) {\n      const r = await redactTriageText(ctx.redactor, text);\n      if (!r.ok) {\n        ctx.log.warn('intake.triage.redactor-unavailable', { key: item.key, reason: r.reason });\n        if (r.reason === 'too-long') continue;\n        return null;\n      }\n      text = ctx.mask(r.text);\n    }\n    // ---- end v1.x PRS ----\n    const ran = await runTriage(ctx, item, text, Math.min(TRIAGE_BUDGET_MS, config.runner.timeoutMinutes * 60_000));\n    // A deferred triage started nothing: the next item may still start (at 80% the owner's own\n    // request goes ahead of an agent-raised item that waits).\n    if (ran === 'deferred') continue;\n    return item.key;\n  }\n  return null;\n}\n\n// ---- v1.x PRS (wave 3) ----\n/** The field every triage text is redacted as (api `REDACT_FIELDS`); `wiring.redactorFor` requires it. */"},{"file":"core/packages/service/src/intake/auto-accept.ts","start":64,"end":91,"firstLine":61,"text":"  now: Date;\n}\n\n/**\n * The standing rule that accepts this draft, with its index in `policy.autoAccept`, or why none\n * does. Pure: the same answer `factory explain` gives for the same facts (`matchAutoAcceptRule`).\n * The interface agents B and C call (plan-autonomy AU-2, AU-5).\n */\nexport function autoAcceptRuleFor(i: AutoAcceptRuleInput): AutoAcceptDecision {\n  const { brief, item, config } = i;\n  if (!config) return { refused: 'no-rules' };\n  const origin = requestOriginOf(item);\n  const gate = Object.hasOwn(config.policy.apps, item.app) ? config.policy.apps[item.app] : undefined;\n  return matchAutoAcceptRule(\n    {\n      app: item.app,\n      route: brief.body.route,\n      questions: brief.body.questions.length,\n      crossApp: brief.body.crossApp !== undefined,\n      origin,\n      private: item.raise?.private === true,\n      gated: item.gated === true,\n      event: item.eventKind != null,\n      evidence: item.raise?.evidence ?? null,\n      programChild: item.parentId !== null \u0026\u0026 origin !== 'follow-up',\n      appTakesRequests: gate?.triggers.includes('request') === true \u0026\u0026 config.lane.triggers.includes('request'),\n    },\n    config.policy.autoAccept,\n    i.now,\n  );\n}\n\n/** Why a tracker signal does not accept (fixed codes, logged; never the signal's text). */\nexport type TrackerAcceptRefusal ="},{"file":"core/packages/service/src/intake/auto-accept.ts","start":107,"end":145,"firstLine":104,"text":"  | 'private'\n  | 'no-owner-signal';\n\n/**\n * Whether a signal on the issue accepts this draft. Pure. A person reads the brief on the issue\n * (AU-2's status comment) or the CLI and answers there; an item whose brief only the CLI shows (an\n * unaccepted raised or gated item, inv-41, inv-71) is accepted on the CLI only. Only a signal at or\n * after the draft (the forge's whole seconds) acts, by the configured owner's ID and login, or by a\n * forge ID in `accepters` (the caller's `people.authorize(id, 'accept')` said yes just now).\n */\nexport function trackerAcceptFor(i: {\n  brief: Pick\u003cBrief, 'body' | 'createdAt'\u003e;\n  item: Pick\u003cWorkItem, 'trackerId' | 'gated' | 'requesterId' | 'origin' | 'eventKind' | 'raise'\u003e;\n  config: Pick\u003cEffectiveConfig, 'policy'\u003e | null;\n  owner: { id: number; login: string };\n  signals: readonly TrackerAcceptSignal[];\n  /** Team members allowed to accept (Build or Ship), by forge ID. Absent: the owner only. */\n  accepters?: ReadonlySet\u003cnumber\u003e;\n}): { ok: true; signal: TrackerAcceptSignal } | { ok: false; refused: TrackerAcceptRefusal } {\n  const { brief, item } = i;\n  if (i.config?.policy.acceptFromTracker !== true) return { ok: false, refused: 'off' };\n  if (!isTrackerItem(item)) return { ok: false, refused: 'not-tracker-item' };\n  if (isEventItem(item)) return { ok: false, refused: 'event' };\n  if (isUnacceptedGatedItem(item)) return { ok: false, refused: 'unaccepted-gated' };\n  if (isUnacceptedAgentItem(item)) return { ok: false, refused: 'unaccepted-agent' };\n  if (item.raise?.private === true) return { ok: false, refused: 'private' };\n  if (brief.body.route === 'onboard') return { ok: false, refused: 'onboarding' };\n  if (brief.body.route === 'program') return { ok: false, refused: 'program' };\n  if (brief.body.crossApp !== undefined) return { ok: false, refused: 'cross-app' };\n  if (brief.body.questions.length \u003e 0) return { ok: false, refused: 'questions' };\n  const since = brief.createdAt ? Math.floor(brief.createdAt.getTime() / 1000) * 1000 : null;\n  const login = i.owner.login.toLowerCase();\n  const signal = i.signals.find(\n    (s) =\u003e\n      since !== null \u0026\u0026\n      s.at.getTime() \u003e= since \u0026\u0026\n      s.actorId !== null \u0026\u0026\n      ((s.actorId === i.owner.id \u0026\u0026 typeof s.actorLogin === 'string' \u0026\u0026 s.actorLogin.toLowerCase() === login) ||\n        (s.actorId !== i.owner.id \u0026\u0026 i.accepters?.has(s.actorId) === true)),\n  );\n  return signal ? { ok: true, signal } : { ok: false, refused: 'no-owner-signal' };\n}\n\nexport type ServiceAccept = { via: 'rule'; rule: AcceptRuleRef } | { via: 'tracker' };\n/** How the service accepts: by a rule (for the owner), or on the tracker by `by` (a forge ID). */"},{"file":"core/packages/service/src/intake/accept.ts","start":154,"end":270,"firstLine":151,"text":"  },\n} as const satisfies Record\u003cstring, Refusal | ((key: string) =\u003e Refusal)\u003e;\n\nexport async function handleAccept(\n  ctx: ServiceContext,\n  input: ActionInput\u003c'accept'\u003e,\n  callerIn: Caller,\n): Promise\u003cActionOutput\u003c'accept'\u003e\u003e {\n  let caller = callerIn;\n  // The door is checked first: from any other door no token is looked at and nothing is read\n  // but the item's ID for the refusal row (§3.8: MCP and Slack answer the hand-over instead).\n  if (acceptDoorCheck(caller.door, input.key)) {\n    const item = await ctx.store.getWorkItemByKey(input.key);\n    throw await refuse(ctx, caller, item?.id ?? null, R.door(input.key));\n  }\n  if (input.confirmKey !== input.key) throw await refuse(ctx, caller, null, R.keyMismatch);\n  const owner = ctx.config.owner;\n  const item = await ctx.store.getWorkItemByKey(input.key);\n  if (!item) throw new ApiError('not-found', 'no such item');\n  // v0.5 3.1 step 5: an agent item has no requester until this accept; the owner may accept it,\n  // and becomes its requester (once: the store keeps a requester that is set).\n  if (caller.owner.id !== owner.id || !mayAccept(item, owner.id)) {\n    throw await refuse(ctx, caller, item.id, R.notOwner);\n  }\n\n  // The snapshot: the latest brief must be the draft the person saw (version and hash), on an\n  // item waiting for a first accept or on a run waiting `(accept)` for a changed version.\n  const brief = await ctx.store.getLatestBrief(item.id);\n  if (brief?.status !== 'draft' || brief.version !== input.version) throw await refuse(ctx, caller, item.id, R.stale);\n  const mode = await acceptMode(ctx, item);\n  if (!mode) throw await refuse(ctx, caller, item.id, R.stale);\n  if (brief.sha256 !== input.sha256) throw await refuse(ctx, caller, item.id, R.sha);\n  const now = ctx.clock.now();\n  if (brief.expiresAt.getTime() \u003c= now.getTime()) throw await refuse(ctx, caller, item.id, R.expired);\n  const onboarding = brief.body.route === 'onboard';\n  // A changed version keeps its run's route; an onboarding estimate is only ever a first accept.\n  if (!isAcceptableRoute(brief.body.route) || (onboarding \u0026\u0026 mode.kind !== 'new')) {\n    throw await refuse(ctx, caller, item.id, R.route);\n  }\n  if (brief.body.crossApp !== undefined) throw await refuse(ctx, caller, item.id, R.crossApp);\n\n  const config = ctx.factory.current();\n  const target = onboarding\n    ? await onboardTarget(ctx, caller, item, config)\n    : await appTarget(ctx, caller, item, config);\n\n  // The forge session: one `GET /user`. The token goes nowhere else.\n  let user: { login: string; id: number };\n  try {\n    user = await ctx.forge.verifyUserSession(input.userToken);\n  } catch (e) {\n    if (e instanceof ForgeError \u0026\u0026 e.code !== 'bad-token') ctx.log.warn('intake.accept.forge-error', { code: e.code });\n    throw await refuse(ctx, caller, item.id, R.badToken);\n  }\n  if (config) {\n    // v0.8 (3.5, inv-78): any level-holder may accept, at the level read just now from the forge\n    // (host teams with `levels`; without them decision 60's default: the configured owner Ship, the\n    // control repository's writers Build); a non-member, a level too low or an unreadable read\n    // refuses (nothing created).\n    const a = await ctx.people.authorize(user.id, 'accept');\n    if (!a.ok) throw await refuse(ctx, caller, item.id, { ...R.notOwner, rule: a.rule, message: PEOPLE_LINES[a.rule] });\n    // The accept is the person's act: their opaque ID is the actor of what it writes.\n    caller = { ...caller, actor: personActor(a.person.opaqueId, caller.door), person: a.person };\n  } else if (user.id !== owner.id || user.login.toLowerCase() !== owner.login.toLowerCase()) {\n    throw await refuse(ctx, caller, item.id, R.notOwner);\n  }\n\n  // The repo must still be in the linked account (decision 47's scope; v0.8: a client organisation).\n  let repoOwnerId: number;\n  try {\n    repoOwnerId = (await ctx.forge.installation(target.repo)).ownerId;\n  } catch {\n    throw new ApiError('unavailable', 'the forge could not be read; nothing was accepted');\n  }\n  if (!inLinkedAccount(ctx.config, target.repo, repoOwnerId)) throw await refuse(ctx, caller, item.id, R.repoNotOwned);\n\n  const accept = { briefId: brief.id, version: input.version, sha256: input.sha256, acceptedBy: user.id, at: now };\n  try {\n    if (mode.kind === 'resume') {\n      // §3.1 step 6: the stored draft supersedes the accepted version and the same run is queued,\n      // on its own branch from its own head: no hand-over, no new run.\n      const r = await ctx.store.resumeWithBrief({ ...accept, runId: mode.runId, actor: caller.actor });\n      ctx.log.info('intake.accept.resumed', { key: item.key, version: brief.version });\n      return { key: item.key, runId: r.run.id, state: 'queued' };\n    }\n    // Where the run starts. A first accept: v0.2 §3.5's hand-over (read once, scanned). An\n    // onboarding run (§3.4 step 2): the new repo's protected head, never a session pull request.\n    const start = onboarding\n      ? await repoHead(ctx, target.repo)\n      : await resolveStart(ctx, caller, { id: item.id, key: item.key, app: item.app }, owner.id);\n    const run = newRunFields(ctx, {\n      workItemId: item.id,\n      app: item.app,\n      appCommit: start.commit,\n      config: target.config,\n    });\n    const accepted = await ctx.store.tx(async (q) =\u003e {\n      const r = await q.acceptBrief({\n        // An agent item's requester is the forge-verified accepter (`accept.acceptedBy`; inv-38: only\n        // this CLI accept starts it). V8-14: no login is stored.\n        ...accept,\n        run: { ...run, branch: `factory/${item.key}-pending` },\n        actor: caller.actor,\n        // v1.x ACC: the accept page's in-process call (ACC-1: in a forge session, checked above).\n        ...(caller.via === 'page' ? { via: 'page' as const } : {}),\n        startFrom: start.startFrom,\n        sessionPr: start.sessionPr,\n      });\n      // The branch is named from the run (signals: never from the item title); its ID exists only now.\n      return q.updateRun(r.run.id, { branch: factoryBranch(item.key, r.run.id) });\n    });\n    ctx.log.info('intake.accept.accepted', { key: item.key, version: brief.version, startFrom: start.startFrom });\n    return { key: item.key, runId: accepted.id, state: 'queued' };\n  } catch (e) {\n    if (!(e instanceof StoreConflictError)) throw e;\n    if (e.code === 'sha') throw await refuse(ctx, caller, item.id, R.sha);\n    if (e.code === 'version' || e.code === 'state') throw await refuse(ctx, caller, item.id, R.stale);\n    throw new ApiError('conflict', 'the item changed; show it again');\n  }\n}\n\ntype AcceptMode = { kind: 'new' } | { kind: 'resume'; runId: string };\n"},{"file":"core/packages/service/src/run/worker.ts","start":494,"end":528,"firstLine":491,"text":"    }\n  }\n\n  /**\n   * The step sequence of the run's route (plan-v0.3 §3.1, §3.2, §3.4). `direct`, `brief`:\n   * `build`. `spec`: `spec` (questions park the run; changed criteria wait for an accept), then\n   * `build` with `specPath`. `program`: `spec` with 1 to 5 specs, no `build`. `onboard`: one\n   * `onboard` step, the control-repo pull request, then the app-repo pull request. Each ends in\n   * `waiting (ci)` once something is published. A run queued again (an answer, an accept, a crash\n   * requeue) continues from where its steps say, on its branch head (`resumePoint`): a lost `fix`\n   * goes back to the poller, a published final step goes straight to CI.\n   */\n  private async sequence(run: Run, item: WorkItem, c: StartReady): Promise\u003cvoid\u003e {\n    const resume = await resumePoint(this.ctx(), run, c.route);\n    if (resume === 'ci') {\n      await this.toCi(run.id);\n      return;\n    }\n    if (resume === 'lost-fix') {\n      await this.fixLost(run.id);\n      return;\n    }\n    if (c.route === 'onboard') {\n      await this.onboardStep(run, item, c);\n      return;\n    }\n    if (c.route === 'spec' || c.route === 'program') {\n      if (!(await specDecided(this.ctx(), run))) {\n        const r = await this.specStep(run, item, c);\n        if (r === 'ended') return;\n      }\n      if (c.route === 'program') {\n        await this.toCi(run.id);\n        return;\n      }\n    }\n    await this.buildStep(run, item, c);\n  }\n\n  private async buildStep(claimedRun: Run, item: WorkItem, c: StartReady): Promise\u003cvoid\u003e {\n    const ctx = this.ctx();"},{"file":"core/packages/service/src/review/poller.ts","start":48,"end":66,"firstLine":45,"text":"  noChecksGraceMs?: number;\n}\n\nexport async function pollReviews(ctx: ServiceContext, mem: PollerMemory, opts: PollerOptions = {}): Promise\u003cvoid\u003e {\n  // Nothing moves without an applied Policy: no repo map, no limits, no tier (invariant 16).\n  const config = ctx.factory.current();\n  if (!config) return;\n  const runs = [\n    ...(await ctx.store.listRuns({ states: ['waiting'], waitKind: 'review' })),\n    ...(await ctx.store.listRuns({ states: ['waiting'], waitKind: 'ci' })),\n  ].sort((a, b) =\u003e a.createdAt.getTime() - b.createdAt.getTime());\n  for (const listed of runs) {\n    try {\n      // Re-read: an earlier run's step may have taken minutes, and a kill may have landed.\n      const run = await ctx.store.getRun(listed.id);\n      if (run?.state !== 'waiting') continue;\n      await pollRun(ctx, mem, config, run, opts);\n    } catch (err) {\n      ctx.log.warn('review.poll_failed', { runId: listed.id, error: errorName(err) });\n    }\n  }\n}\n\nasync function pollRun(\n  ctx: ServiceContext,"},{"file":"core/packages/service/src/review/conflict.ts","start":72,"end":110,"firstLine":69,"text":"  ctx.log.warn('review.conflict_needs_you', { runId: run.id, why });\n}\n\n/**\n * The poller's step for a pull request that conflicts with its base. It never moves the run\n * past its wait otherwise: a conflicting pull request is not checked, verified or merged.\n */\nexport async function conflictPhase(ctx: ServiceContext, f: ConflictFacts): Promise\u003cvoid\u003e {\n  const { run } = f;\n  const headSha = run.headSha;\n  if (headSha === null) return;\n  const state = await conflictState(ctx, run.id);\n  if (state.handedHead === headSha) return; // already with a person: wait for their push\n  if (await ctx.control.paused()) return;\n  if (state.used \u003e= CONFLICT_STEPS_DEFAULT) {\n    await handOver(ctx, run, headSha, 'budget', { baseSha: null, used: state.used });\n    return;\n  }\n  if (budgetLeftMs(run, f.config.runner.timeoutMinutes) \u003c= 0) {\n    await handOver(ctx, run, headSha, 'budget', { baseSha: null, used: state.used });\n    return;\n  }\n  // As a checks or review fix: no step while the accountable person's level is gone, and none for\n  // a killed app (an unreadable block starts nothing). The run waits; a later tick tries again.\n  if (!(await levelGate(ctx, f.config, f.item)).go) return;\n  if (ctx.control.appKilled) {\n    let blocked: boolean;\n    try {\n      blocked = await ctx.control.appKilled(run.app);\n    } catch {\n      blocked = true;\n    }\n    if (blocked) return;\n  }\n  const brief = await ctx.store.getBrief(run.briefId);\n  if (!brief) return handOver(ctx, run, headSha, 'unreadable', { baseSha: null, used: state.used });\n\n  // The base head is read before the mirror fetch, so the fetch brings that commit in.\n  let base: string;\n  let merge: Awaited\u003cReturnType\u003ctypeof prepareMerge\u003e\u003e;\n  try {\n    base = (await ctx.forge.defaultBranch(f.repo)).sha;\n    const { gitDir } = await ctx.forge.mirror(f.repo);\n    merge = await prepareMerge(gitDir, headSha, base);\n  } catch (err) {"},{"file":"core/packages/service/src/review/fix.ts","start":69,"end":86,"firstLine":66,"text":"  return text.slice(0, end);\n}\n\nexport async function startFix(ctx: ServiceContext, f: FixRequest): Promise\u003cvoid\u003e {\n  const { run } = f;\n  const seen = f.extraLog ?? [];\n  const endWith = async (reason: 'checks' | 'limit' | 'harness' | 'review') =\u003e {\n    for (const row of seen) await ctx.store.appendLog(row);\n    await failRun(ctx, run.id, reason);\n  };\n  // ---- autonomy AU-3: the budget, shared (v0.1) or split per cause with the hand-over ----\n  const budget = fixBudget(f.config.policy);\n  if (!(await fitsBudget(ctx, run, budget, f.cause))) {\n    // AU-4: the review agent's request past the budget starts nothing; the run waits for the owner.\n    if (f.agentText !== undefined) return;\n    if (budget.kind === 'shared' || f.cause === 'checks') return endWith('checks');\n    if (budget.followUp) return handOver(ctx, f, seen);\n    return endWith('review');\n  }\n  // ---- end AU-3 ----\n  const budgetMs = budgetLeftMs(run, f.config.runner.timeoutMinutes);\n  if (budgetMs \u003c= 0) return endWith('limit');\n  const brief = await ctx.store.getBrief(run.briefId);\n  if (!brief || !run.headSha) return endWith('harness');"},{"file":"core/packages/service/src/review/rules.ts","start":110,"end":114,"firstLine":107,"text":"  };\n}\n\n/** Whether one more fix step for `cause` fits the budget (`fixSteps`: the run's total so far). */\nexport function fixFits(budget: FixBudget, cause: 'checks' | 'review', fixSteps: number, counts: FixCounts): boolean {\n  if (budget.kind === 'shared') return fixSteps \u003c budget.max;\n  return cause === 'checks' ? counts.checks \u003c budget.checks : counts.review \u003c budget.review;\n}\n// ---- end AU-3 ----\n\n/**"},{"file":"core/packages/service/src/review/verify.ts","start":281,"end":390,"firstLine":278,"text":"  return { statusSet, tier, autoMerge, posted };\n}\n\n/** The v0.1 verify of a run pull request (plan §6); `Reviewer.reviewHead` with a `runId` ends here too. */\nexport async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promise\u003cReviewHeadResult\u003e {\n  const { run, pr } = v;\n  // An onboarding run gets no verify step (v0.3 §3.4): the poller hands both pull requests to the\n  // owner as they are (`onboarding.ts`). Nothing reaches here for one; refuse it all the same.\n  if (v.item.route === 'onboard') return NOT_REVIEWED;\n  const budgetMs = budgetLeftMs(run, v.config.runner.timeoutMinutes);\n  if (budgetMs \u003c= 0) {\n    await failRun(ctx, run.id, 'limit');\n    return NOT_REVIEWED;\n  }\n  const brief = await ctx.store.getBrief(run.briefId);\n  if (!brief) {\n    await failRun(ctx, run.id, 'harness');\n    return NOT_REVIEWED;\n  }\n  const head: HeadReview = {\n    key: v.item.key,\n    workItemId: run.workItemId,\n    app: run.app,\n    runId: run.id,\n    repo: v.repo,\n    pr,\n    config: v.config,\n    checks: v.checks,\n    baseSha: pr.baseSha,\n    brief: brief.body,\n    budgetMs,\n    route: v.item.route,\n    origin: originOf(v.item),\n    launch: launchFacts(v.item),\n  };\n  const { outcome, truncated } = await runVerifyStep(ctx, head);\n  // Paused before the step began: the run still waits on CI and is verified after `resume`.\n  if (outcome.kind === 'paused') return NOT_REVIEWED;\n  // Review fixes S2, C2, C3: deferred by the budget or the provider: the run still waits on CI and\n  // is verified on a later tick.\n  if (outcome.kind === 'deferred') return NOT_REVIEWED;\n  if (outcome.kind === 'refused') {\n    await failRun(ctx, run.id, outcome.reason);\n    return NOT_REVIEWED;\n  }\n  const { result } = outcome;\n  if (result.killed) return NOT_REVIEWED;\n  // A kill or expiry after the step ended: no status, comment or tier for an ended run (m1).\n  if (!(await runIs(ctx, run.id, 'waiting'))) return NOT_REVIEWED;\n  // A limit after green checks keeps the PR and leaves `factory/verify` unset (§12).\n  if (result.timedOut) {\n    await failRun(ctx, run.id, 'limit');\n    return NOT_REVIEWED;\n  }\n  const review = parseReview(result);\n  if (!review) {\n    await failRun(ctx, run.id, 'harness');\n    return NOT_REVIEWED;\n  }\n  // AU-20: the built design's explainer, its code read here at the head (never fails the review).\n  if (result.explainOffered) {\n    const raw = splitExplain(result.result.structured, true).explain;\n    if (raw !== null) {\n      await recordExplain(ctx, {\n        item: v.item,\n        stepId: result.stepId,\n        stepKind: 'verify',\n        raw,\n        pr: { repo: v.repo, headSha: pr.headSha, files: pr.files },\n      });\n    }\n  }\n\n  const { statusSet, tier, autoMerge, posted } = await postReview(ctx, head, review, truncated);\n  const now = ctx.clock.now();\n  let handed = false;\n  try {\n    await ctx.store.tx(async (q) =\u003e {\n      await q.appendLog({\n        ...runRow(run, result.stepId),\n        event: 'verify.done',\n        data: {\n          verdict: review.verdict,\n          allMet: allCriteriaMet(review, brief.body.acceptance.length),\n          diffTruncated: truncated,\n          statusSet,\n        },\n        decision: 'ok',\n      });\n      await q.appendLog({\n        ...runRow(run),\n        event: 'tier.chosen',\n        data: { tier: tier.tier, reasons: tier.reasons },\n        decision: 'ok',\n      });\n      await q.updateRun(run.id, { tier: tier.tier });\n      await q.moveRun(run.id, {\n        from: 'waiting',\n        to: 'waiting',\n        waitKind: 'review',\n        expiresAt: new Date(now.getTime() + REVIEW_WAIT_EXPIRY_DAYS * DAY_MS),\n        actor: SERVICE,\n        item: { from: 'running', to: 'in_review' },\n      });\n    });\n    handed = true;\n  } catch (err) {\n    if (!(err instanceof StoreConflictError)) throw err;\n  }\n  // Only for a tier that was recorded: a run that ended meanwhile gets no report.\n  if (handed) await storeAutoMergeReport(ctx, run.id, autoMerge, 'tier');\n  return { posted, statusSet, verdict: posted ? review.verdict : null };\n}\n\ntype TierFacts = { app: string; pr: Pr; repo: Repo; config: EffectiveConfig; route?: ItemRoute | null };\n"},{"file":"core/packages/service/src/review/agent.ts","start":117,"end":191,"firstLine":114,"text":"  await ctx.store.appendLog({ ...runRow(run, stepId), event: 'review.agent', data, decision: 'info' });\n}\n\n/**\n * Runs the review agent on the run's head when the switch is on and it has not run on this head.\n * Fails closed: a step it cannot run or an output it cannot read is logged with verdict null\n * (which `agent-reviewed` auto-merge never takes for an approval) and the run waits for the owner.\n */\nexport async function reviewAgentPhase(ctx: ServiceContext, f: VerifyRequest): Promise\u003cReviewAgentNext\u003e {\n  const settings = f.config.policy.reviewAgent;\n  if (!settings) return 'merge-check';\n  const { run, pr, item } = f;\n  // Onboarding and Program pull requests are only ever merged by a person (§4): no agent review.\n  if (item.route === 'onboard' || item.route === 'program') return 'merge-check';\n  if (await reviewedByAgent(ctx, run.id, pr.headSha)) return 'merge-check';\n  if (await ctx.control.paused()) return 'wait';\n  const none = { headSha: pr.headSha, verdict: null, high: 0, medium: 0, low: 0, posted: false, fix: false };\n  const budgetMs = budgetLeftMs(run, f.config.runner.timeoutMinutes);\n  const brief = await ctx.store.getBrief(run.briefId);\n  if (budgetMs \u003c= 0 || !brief) {\n    await logAgent(ctx, run, null, none);\n    return 'merge-check';\n  }\n  const head: HeadReview = {\n    key: item.key,\n    workItemId: run.workItemId,\n    app: run.app,\n    runId: run.id,\n    repo: f.repo,\n    pr,\n    config: f.config,\n    checks: f.checks,\n    baseSha: pr.baseSha,\n    brief: brief.body,\n    budgetMs,\n    route: item.route,\n    origin: originOf(item),\n    launch: launchFacts(item),\n  };\n  let ran: Awaited\u003cReturnType\u003ctypeof runVerifyStep\u003e\u003e;\n  try {\n    ran = await runVerifyStep(ctx, head, { reviewAgent: true });\n  } catch (err) {\n    // The diff could not be read: tried again next tick.\n    ctx.log.warn('review.agent_failed', { runId: run.id, error: errorName(err) });\n    return 'wait';\n  }\n  const { outcome } = ran;\n  if (outcome.kind === 'paused' || outcome.kind === 'deferred') return 'wait';\n  if (outcome.kind === 'refused') {\n    await logAgent(ctx, run, null, none);\n    return 'merge-check';\n  }\n  const { result } = outcome;\n  if (result.killed || !(await runIs(ctx, run.id, 'waiting'))) return 'wait';\n  const out = result.timedOut ? null : parseReviewAgent(result);\n  if (!out) {\n    await logAgent(ctx, run, result.stepId, none);\n    return 'merge-check';\n  }\n  const fixOn = settings.fixOn.length \u003e 0 ? settings.fixOn : REVIEW_FIX_ON_DEFAULT;\n  const fix = reviewWantsFix(out, fixOn) \u0026\u0026 (await fitsBudget(ctx, run, fixBudget(f.config.policy), 'review'));\n  const body = renderAgentReview(out, { key: item.key, runId: run.id, fix });\n  let posted = false;\n  try {\n    if (ctx.forge.postReview) await ctx.forge.postReview(f.repo, pr.number, { commitSha: pr.headSha, body });\n    else await ctx.forge.comment(f.repo, pr.number, body);\n    posted = true;\n  } catch {\n    ctx.log.warn('review.comment_failed', { runId: run.id });\n  }\n  await logAgent(ctx, run, result.stepId, { headSha: pr.headSha, verdict: out.verdict, ...counts(out), posted, fix });\n  // AU-17: the findings become fixed-field lessons (only while `learn` is on; never text).\n  await recordReviewFindings(ctx, { ...run, headSha: pr.headSha }, out.findings);\n  if (!fix) return 'merge-check';\n  await startFix(ctx, { ...f, cause: 'review', failedChecks: [], agentText: agentFixText(out, fixOn) });\n  return 'wait';\n}\n"},{"file":"core/packages/service/src/review/rules.ts","start":142,"end":163,"firstLine":139,"text":"  | { kind: 'fix'; review: Review }\n  | { kind: 'none'; why: 'no-owner-review' | 'not-head' | 'handled' };\n\n/**\n * What the owner's reviews ask for. Only the configured owner's reviews count (invariant 1): a\n * review by anyone else starts nothing. The owner's latest approve or request-changes review\n * decides: an approval counts only on the head; a request for changes starts one fix step once.\n */\nexport function reviewAction(i: {\n  reviews: readonly Review[];\n  ownerId: number;\n  headSha: string;\n  /** Review IDs the run already acted on (from its `review.received` rows). */\n  handled: ReadonlySet\u003cnumber\u003e;\n}): ReviewAction {\n  const owners = i.reviews\n    .filter((r) =\u003e r.authorId === i.ownerId \u0026\u0026 r.state !== 'commented')\n    .sort((a, b) =\u003e a.id - b.id);\n  const latest = owners[owners.length - 1];\n  if (!latest) return { kind: 'none', why: 'no-owner-review' };\n  if (latest.state === 'approved') {\n    return latest.commitSha === i.headSha ? { kind: 'merge', review: latest } : { kind: 'none', why: 'not-head' };\n  }\n  return i.handled.has(latest.id) ? { kind: 'none', why: 'handled' } : { kind: 'fix', review: latest };\n}\n"},{"file":"core/packages/service/src/gates/auto-merge.ts","start":226,"end":277,"firstLine":223,"text":"const green = (checks: readonly { name: string; status: string }[]) =\u003e\n  checks.length \u003e 0 \u0026\u0026 checks.every((c) =\u003e c.status === 'success' || c.status === 'neutral');\n\n/** Every reason not to merge, in `AUTO_MERGE_REFUSALS` order; empty: merge. */\nexport function autoMergeRefusals(f: AutoMergeFacts): AutoMergeRefusal[] {\n  const r = new Set\u003cAutoMergeRefusal\u003e();\n  if (!f.report.would || f.report.blockers.length \u003e 0) r.add('report-blocked');\n  if (f.cooldownVersion !== undefined \u0026\u0026 f.cooldownVersion !== null) r.add('report-blocked');\n  if (!isLowestTier(f.run)) r.add('not-lowest-tier');\n\n  if (f.ci === null) r.add('data-unavailable');\n  // The repo's CI as §12 reads it: at least one check, all finished, none failed.\n  if (f.ci === null || !green(f.ci)) r.add('checks-not-green');\n  if (f.all === null) r.add('data-unavailable');\n  const health = (f.all ?? []).filter((c) =\u003e c.name === CODE_HEALTH_STATUS);\n  if (health.length === 0 || !health.every((c) =\u003e c.status === 'success')) r.add('code-health-not-green');\n\n  if (protectedPathHits(f.files).length \u003e 0) r.add('protected-path');\n\n  // Decision 75: an unmarked repo keeps one approval and a code owner's review (decision 49).\n  if (!f.reviewsOptional) r.add('reviews-required');\n  if (!rulesUsable(f.rules)) {\n    r.add('branch-rules');\n    r.add('reviews-required');\n  } else {\n    // A marked repo whose reviews are relaxed must keep the guards §11 still wants there.\n    if (f.reviewsOptional \u0026\u0026 !reviewsRequiredBy(f.rules) \u0026\u0026 !relaxedRulesHold(f.rules)) r.add('branch-rules');\n    if (f.reviews === null) {\n      r.add('data-unavailable');\n      r.add('reviews-required');\n    } else if (\n      !reviewsMet({\n        rules: f.rules,\n        reviews: f.reviews,\n        headSha: f.checkedSha,\n        prAuthorId: f.prAuthorId,\n        codeOwnerIds: f.codeOwnerIds,\n      })\n    ) {\n      r.add('reviews-required');\n    }\n  }\n\n  if (f.now === null) {\n    r.add('data-unavailable');\n    r.add('head-moved');\n  } else {\n    if (f.now.headSha !== f.checkedSha || f.run.headSha !== f.checkedSha) r.add('head-moved');\n    if (f.now.state !== 'open' || f.now.mergeable !== true) r.add('not-mergeable');\n  }\n  if (f.killed !== false) r.add('killed');\n  // autonomy AU-5\n  if (f.agentReviewed !== undefined) agentReviewedRefusals(f.agentReviewed, r);\n  return AUTO_MERGE_REFUSALS.filter((x) =\u003e r.has(x));\n}\n"},{"file":"core/packages/service/src/review/auto-merge.ts","start":59,"end":106,"firstLine":56,"text":"  }\n}\n\n/**\n * One auto-merge attempt for a run waiting for review with no owner approval of its head. Never\n * throws for a fact it cannot read (that is a refusal); a store failure while merging propagates\n * as `tryMerge`'s does.\n */\nexport async function tryAutoMerge(\n  ctx: ServiceContext,\n  m: AutoMergeRequest,\n  logOnce: (key: string) =\u003e boolean,\n): Promise\u003cAutoMergeOutcome\u003e {\n  const { run, item, pr, repo, config } = m;\n  // Onboarding and Program runs are merged by a person only (their tier is full review anyway).\n  if (neverMerged(item) || hasMergeHook(item)) return 'not-candidate';\n  let configs: (EffectiveConfig | null)[];\n  try {\n    configs = await judgingConfigs(ctx, { app: run.app, pr, repo, config, route: item.route });\n  } catch {\n    return 'off';\n  }\n  // autonomy AU-5: `low-risk` or the stricter `agent-reviewed`; anything else is off.\n  const mode = autoMergeModeOf(configs);\n  if (mode === null) return 'off';\n  if (!isLowestTier(run)) return 'not-candidate';\n  if (!reviewsOptional(configs, run.app)) {\n    await logRefused(ctx, run, pr.headSha, ['reviews-required'], notBuiltAutoMergeReport(), logOnce, mode);\n    return 'refused';\n  }\n\n  const facts = await readFacts(ctx, m, mode);\n  const refusals = autoMergeRefusals(facts);\n  const refuse = (why: readonly AutoMergeRefusal[]) =\u003e\n    logRefused(ctx, run, facts.checkedSha, why, facts.report, logOnce, mode);\n  if (refusals.length \u003e 0 || !facts.prNow || !facts.ci) {\n    await refuse(refusals.length \u003e 0 ? refusals : ['data-unavailable']);\n    return 'refused';\n  }\n  const merged = await tryMerge(ctx, { run, item, pr: facts.prNow, repo, checks: facts.ci, config }, () =\u003e true, {\n    by: 'auto',\n    // autonomy AU-5\n    autoMode: mode,\n    stillClear: () =\u003e stillClear(ctx, run.app),\n    onKilled: () =\u003e refuse(['killed']),\n  });\n  if (merged === 'merged') return 'merged';\n  if (merged === 'waiting') return 'waiting';\n  await refuse([REFUSAL_OF[merged]]);\n  return 'refused';\n}\n\n/** `tryMerge`'s own refusals, as the switch names them. */\nconst REFUSAL_OF = {"},{"file":"core/packages/service/src/items/updates.ts","start":127,"end":176,"firstLine":124,"text":"  return ['\u003cdetails\u003e\u003csummary\u003eDetails\u003c/summary\u003e', '', ...lines, '', '\u003c/details\u003e'].join('\\n');\n}\n\n/**\n * The comment's text (§4.6, and the owner's call for non-engineers): first what changes for users, in\n * plain words (the brief's title); then the technical detail (key, route, pull request, reason, the\n * status command) in a `\u003cdetails\u003e` block. Pure.\n */\nexport function renderUpdate(u: Update): string {\n  const what = u.title ?? `request ${u.key}`;\n  const tech = [`- Item: \\`${u.key}\\` (\\`factory status ${u.key}\\`)`];\n  switch (u.kind) {\n    case 'picked-up': {\n      const lead = [u.again ? `Thanks, the plan is updated: ${what}.` : `We're looking at this: ${what}.`];\n      if (u.questions.length \u003e 0) {\n        lead.push('', 'Before we start, a few questions:');\n        u.questions.forEach((q, n) =\u003e {\n          lead.push(`${n + 1}. ${q}`);\n        });\n        lead.push('', 'Reply in a comment here, in your own words; the plan is updated from your answer.');\n      } else {\n        lead.push('', 'Next, someone approves the plan; then the work starts.');\n      }\n      tech.push(`- Route: ${u.route}`);\n      if (u.detail) {\n        tech.push('', '```text', `Intent: ${u.detail.intent}`, 'Acceptance:');\n        for (const a of u.detail.acceptance) tech.push(`- ${a}`);\n        tech.push('```');\n      }\n      return `${lead.join('\\n')}\\n\\n${details(tech)}`;\n    }\n    case 'accepted': {\n      const who =\n        u.by.by === 'owner'\n          ? 'the owner'\n          : u.by.by === 'member'\n            ? 'a member of the factory'\n            : `standing rule ${u.by.index}${u.by.commit ? ` (control repo commit ${u.by.commit.slice(0, 12)})` : ''}`;\n      tech.push(`- Accepted by ${who}`);\n      return `Approved, the work is starting: ${what}.\\n\\n${details(tech)}`;\n    }\n    case 'pr-opened':\n      tech.push(`- Pull request: ${u.url}`);\n      return `A change is ready for review: ${what}.\\n\\n${details(tech)}`;\n    case 'needs-you':\n      tech.push(`- Waiting on: ${WAIT_LINES[u.why] ?? 'a person'}`);\n      if (u.url) tech.push(`- Pull request: ${u.url}`);\n      return `This needs someone before it can go on: ${what}.\\n\\n${details(tech)}`;\n    case 'failed':\n      tech.push(`- Reason: ${u.reason ? FAILED_LINES[u.reason] : 'the work failed'}`);\n      return `This stopped and nothing more happens on its own: ${what}.\\n\\n${details(tech)}`;\n  }\n}\n\n/** Whether an item's issue may carry status comments (§4.6): a member's tracker item, not private. */\nexport function mayComment(item: WorkItem): boolean {"},{"file":"core/packages/service/src/items/updates.ts","start":288,"end":336,"firstLine":285,"text":"  failed: number;\n}\n\n/**\n * One sweep (see the header). Off (`tracker.updates` absent, no tracker comments, no store port):\n * nothing is read or written. Never throws for one item: a failed post is counted and retried.\n */\nexport async function postTrackerUpdates(d: UpdatesDeps): Promise\u003cUpdatesReport\u003e {\n  const report: UpdatesReport = { posted: 0, failed: 0 };\n  const mode = d.config.deploy?.tracker?.updates;\n  const port = trackerUpdatesOf(d.store);\n  if (!mode || !port || !d.tracker.comment) return report;\n  const now = d.clock.now();\n  const rows = await d.store.digestRows({\n    from: new Date(now.getTime() - UPDATE_WINDOW_MS),\n    to: new Date(now.getTime() + 1),\n    events: EVENTS,\n    limit: ROWS_PER_SWEEP,\n  });\n  const items = new Map\u003cstring, WorkItem | null\u003e();\n  const briefs = new Map\u003cstring, Brief | null\u003e();\n  const latest = new Map\u003cstring, Brief | null\u003e();\n  const reader: BriefReader = {\n    byId: async (id) =\u003e {\n      if (!briefs.has(id)) briefs.set(id, await d.store.getBrief(id));\n      return briefs.get(id) ?? null;\n    },\n    latest: async (item) =\u003e {\n      if (!latest.has(item.id)) latest.set(item.id, await d.store.getLatestBrief(item.id));\n      return latest.get(item.id) ?? null;\n    },\n  };\n  for (const row of [...rows].sort((a, b) =\u003e a.id - b.id)) {\n    if (row.workItemId === null) continue;\n    if (!items.has(row.workItemId)) items.set(row.workItemId, await d.store.getWorkItem(row.workItemId));\n    const item = items.get(row.workItemId);\n    if (!item || !mayComment(item)) continue;\n    const u = await updateOf(d, row, item, mode, reader);\n    if (!u) continue;\n    const claim = { workItemId: item.id, kind: u.kind as TrackerUpdateKind, ref: u.ref };\n    if (!(await port.claimUpdate({ ...claim, at: now }))) continue;\n    try {\n      await d.tracker.comment(await trackerKeyOf(d.store, item), renderUpdate(u));\n      report.posted += 1;\n    } catch {\n      report.failed += 1;\n      d.log.warn('tracker.update_failed', { key: item.key, kind: u.kind });\n      await port.releaseUpdate(claim).catch(() =\u003e undefined);\n    }\n  }\n  return report;\n}\n"},{"file":"core/packages/service/src/items/follow-up.ts","start":58,"end":64,"firstLine":55,"text":"  return config !== null \u0026\u0026 Object.hasOwn(config.apps, app) \u0026\u0026 config.apps[app]?.tracker === 'issues';\n}\n\n/** A comment that acts: by the owner's forge ID, not empty, not a `/` command (AU-1's `/accept`). */\nexport function actsAsFollowUp(c: ItemComment, ownerId: number): boolean {\n  if (c.author.reason !== 'user' || c.author.forgeId !== ownerId) return false;\n  const first = c.body.split('\\n').find((l) =\u003e l.trim() !== '');\n  if (first === undefined) return false;\n  return !first.trimStart().startsWith('/');\n}\n\n/**\n * Makes one follow-up item (see the header), or answers why not. Idempotent per source and ID: a"},{"file":"core/packages/service/src/items/follow-up.ts","start":66,"end":133,"firstLine":63,"text":"  return !first.trimStart().startsWith('/');\n}\n\n/**\n * Makes one follow-up item (see the header), or answers why not. Idempotent per source and ID: a\n * second call for the same comment answers `claimed`. A tracker that cannot be written gives the\n * claim back (`unavailable`: the next poll tries again); nothing is recorded.\n */\nexport async function createFollowUp(d: FollowUpDeps, i: FollowUpInput): Promise\u003cFollowUpResult\u003e {\n  const port = trackerUpdatesOf(d.store);\n  if (!port) return { made: false, why: 'not-wired' };\n  const parent = await d.store.getWorkItem(i.parentWorkItemId);\n  if (!parent || !mayComment(parent) || !requestApp(d.factory.current(), parent.app).ok) {\n    return { made: false, why: 'parent' };\n  }\n  const masked = d.mask(i.text);\n  if (masked.trim() === '') return { made: false, why: 'empty' };\n  const now = d.clock.now();\n  if (!(await port.claimFollowUp({ source: i.source, sourceId: i.sourceId, parentWorkItemId: parent.id, at: now }))) {\n    return { made: false, why: 'claimed' };\n  }\n  // The requester's opaque ID first: a store failure leaves no orphan issue behind.\n  let requester: string;\n  try {\n    requester = (await d.store.personId(d.config.owner.id)).id;\n  } catch (e) {\n    await port.releaseFollowUp({ source: i.source, sourceId: i.sourceId }).catch(() =\u003e undefined);\n    throw e;\n  }\n  let parentUrl: string | null = null;\n  try {\n    parentUrl = d.tracker.url(await trackerKeyOf(d.store, parent));\n  } catch {\n    parentUrl = null;\n  }\n  const words = masked.length \u003e TEXT_MAX ? masked.slice(0, TEXT_MAX) : masked;\n  const title = `Follow-up to ${parent.key}: ${requestTitle(masked)}`;\n  const body = `${words}\\n\\n---\\nFollow-up to ${parentUrl ?? parent.key}, made by the factory from the owner's ${\n    i.source === 'review' ? 'review' : 'comment'\n  }.`;\n  return serialItems(d.tracker, async (): Promise\u003cFollowUpResult\u003e =\u003e {\n    let facts: Awaited\u003cReturnType\u003cServiceContext['tracker']['create']\u003e\u003e;\n    try {\n      facts = await d.tracker.create({ kind: 'request', app: parent.app, title, body });\n    } catch {\n      d.log.warn('items.follow_up.tracker-unavailable', { key: parent.key });\n      await port.releaseFollowUp({ source: i.source, sourceId: i.sourceId }).catch(() =\u003e undefined);\n      return { made: false, why: 'unavailable' };\n    }\n    // From here the issue exists: the claim is kept whatever happens (no second issue for it).\n    const put = await d.store.putItemRef({\n      key: facts.key,\n      trackerId: facts.trackerId,\n      app: parent.app,\n      gated: false,\n      eventKind: null,\n      requester,\n      requesterId: d.config.owner.id,\n      // AU-1: an owner's comment made this item: rules that name `follow-up` may accept it.\n      requestOrigin: FOLLOW_UP_ORIGIN,\n      actor: 'service',\n    });\n    // The link is the audit record (`item_follow_ups`): no new log event, so the served schemas stay\n    // as the default install's (X-1 snapshot); `item.created` logs the item itself.\n    await port.setFollowUpItem({ source: i.source, sourceId: i.sourceId, workItemId: put.ref.workItemId });\n    d.log.info('items.follow_up.created', { key: put.ref.key, parent: parent.key, source: i.source });\n    // AU-17: one lesson per follow-up (the parent's app, route and key; never the comment). Off: nothing.\n    await recordFollowUp(d, { parent, source: i.source, sourceId: i.sourceId });\n    return { made: true, key: put.ref.key, workItemId: put.ref.workItemId };\n  });\n}\n\n/** The item's newest run with a pull request, and when that pull request was opened; null if none. */\nexport async function prOf("},{"file":"core/packages/service/src/items/follow-up-start.ts","start":27,"end":63,"firstLine":24,"text":"  }\n}\n\n/** The start of a follow-up item's run on `app` (see the header). */\nexport async function followUpStart(d: FollowUpStartDeps, link: FollowUpLink, app: string): Promise\u003cHandoverStart\u003e {\n  const config = d.factory.current();\n  const repo = config \u0026\u0026 Object.hasOwn(config.apps, app) ? config.apps[app]?.repo : undefined;\n  if (!config || !repo) throw new HandoverRefused('unreadable', null);\n  const parent = await d.store.getWorkItem(link.parentWorkItemId);\n  // A parent on another app (or gone) gives no head to start from: the default branch.\n  if (!parent || parent.app !== app) return baseStart(d, repo);\n  const pr = await prOf(d.store, parent);\n  if (!pr) return baseStart(d, repo);\n  let head: { state: string; headRef: string; headSha: string; number: number };\n  try {\n    head = await d.forge.getPR(repo, pr.prNumber);\n  } catch {\n    throw new HandoverRefused('unreadable', pr.prNumber);\n  }\n  if (head.state !== 'open') return baseStart(d, repo);\n  // The parent run's own branch only (never a fork's or another branch's head).\n  if (head.headRef !== pr.run.branch || !ShaSchema.safeParse(head.headSha).success) {\n    throw new HandoverRefused('unreadable', pr.prNumber);\n  }\n  let scan: Awaited\u003cReturnType\u003ctypeof scanSessionDiff\u003e\u003e;\n  try {\n    const { gitDir } = await d.forge.mirror(repo);\n    const def = await d.forge.defaultBranch(repo);\n    if (!(await commitInMirror(gitDir, head.headSha)) || !(await commitInMirror(gitDir, def.sha))) {\n      throw new Error('missing');\n    }\n    const base = await mergeBase(gitDir, def.sha, head.headSha);\n    if (base === null) throw new Error('no merge base');\n    scan = await scanSessionDiff(gitDir, base, head.headSha, denyFor(config, repo));\n  } catch {\n    throw new HandoverRefused('unreadable', pr.prNumber);\n  }\n  if (!scan.ok) throw new HandoverRefused(scan.check, pr.prNumber, scan.paths);\n  return { startFrom: 'session-head', commit: head.headSha, sessionPr: pr.prNumber };\n}\n\n/** `inner` with follow-up items started by `followUpStart`; every other item unchanged. */\nexport function withFollowUpStarts(inner: Handover, deps: () =\u003e FollowUpStartDeps): Handover {"}]}</script>
+<script>
+(() => {
+  'use strict';
+  const SVG = 'http://www.w3.org/2000/svg';
+  const KINDS = ['block', 'step', 'io', 'store', 'external', 'join'];
+  const KIND_WORD = { block: 'Block', step: 'Step', io: 'In / out', store: 'Store', external: 'Outside', join: 'Join' };
+  const PAD = 14;
+  const HDR = 34;
+  const GAPX = 18;
+  const GAPY = 38;
+  const LEAF_H = 44;
+  const MARGIN = 16;
+  const $ = (id) => document.getElementById(id);
+  const h = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  };
+  const s = (tag, attrs, parent) => {
+    const e = document.createElementNS(SVG, tag);
+    for (const k of Object.keys(attrs)) e.setAttribute(k, String(attrs[k]));
+    if (parent) parent.appendChild(e);
+    return e;
+  };
+  let data = null;
+  try {
+    data = JSON.parse($('explain-data').textContent || 'null');
+  } catch {
+    data = null;
+  }
+  const doc = data?.doc;
+  if (!doc?.root || typeof doc.root.id !== 'string') {
+    $('canvas').appendChild(h('p', 'empty', 'No explainer to show.'));
+    return;
+  }
+
+  // ---- the tree ----
+  const byId = new Map();
+  const parentOf = new Map();
+  const index = (n, p) => {
+    byId.set(n.id, n);
+    parentOf.set(n.id, p);
+    for (const c of n.children || []) index(c, n.id);
+  };
+  index(doc.root, null);
+  const kidsOf = (n) => (Array.isArray(n.children) ? n.children : []);
+  const code = Array.isArray(data.code) ? data.code : [];
+  const codeFor = (r) => code.find((c) => c.file === r.file && c.start === r.start && c.end === r.end) || null;
+  const pathTo = (id) => {
+    const out = [];
+    for (let x = id; x !== null && x !== undefined; x = parentOf.get(x)) out.unshift(x);
+    return out;
+  };
+
+  const open = new Set([doc.root.id]);
+  let selected = doc.root.id;
+  let focusId = null;
+  let zoom = 1;
+  let autoZoom = true;
+
+  // ---- header ----
+  document.title = `${doc.title} · explainer`;
+  $('title').textContent = doc.title;
+  $('summary').textContent = doc.summary;
+  const built = data.stepKind === 'verify';
+  const at = typeof data.head === 'string' ? `code at ${data.head.slice(0, 7)}` : 'code from the working tree';
+  $('stage').textContent = built ? `Built design · ${at}` : 'Planned design · no code yet';
+  for (const k of KINDS) {
+    const sp = h('span');
+    sp.appendChild(h('i', `lg-${k}`));
+    sp.appendChild(document.createTextNode(KIND_WORD[k]));
+    $('legend').appendChild(sp);
+  }
+
+  // ---- measuring ----
+  const ctx2 = document.createElement('canvas').getContext('2d');
+  const LBL_FONT = '600 13px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
+  const SUB_FONT = '11px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
+  const textW = (t, font) => {
+    if (!ctx2) return t.length * 7.6;
+    ctx2.font = font;
+    return ctx2.measureText(t).width;
+  };
+  const rowOf = (L, id) => L.rows.findIndex((r) => r.includes(L.pos[id]));
+
+  /** Layers of a node's children: longest path over forward flow edges; unlinked parts stack. */
+  const layering = (n) => {
+    const kids = kidsOf(n);
+    const pos = Object.create(null);
+    kids.forEach((c, i) => {
+      pos[c.id] = i;
+    });
+    const flow = (Array.isArray(n.flow) ? n.flow : []).filter(
+      (f) => f && pos[f.from] !== undefined && pos[f.to] !== undefined && f.from !== f.to,
+    );
+    const linked = new Set();
+    for (const f of flow) {
+      linked.add(f.from);
+      linked.add(f.to);
+    }
+    const layer = [];
+    let maxL = -1;
+    kids.forEach((c, i) => {
+      const preds = flow.filter((f) => f.to === c.id && pos[f.from] < i);
+      let l;
+      if (preds.length) l = Math.max(...preds.map((f) => layer[pos[f.from]])) + 1;
+      else if (linked.has(c.id)) l = 0;
+      else l = maxL + 1;
+      layer[i] = l;
+      if (l > maxL) maxL = l;
+    });
+    const rows = [];
+    kids.forEach((_c, i) => {
+      rows[layer[i]] = rows[layer[i]] || [];
+      rows[layer[i]].push(i);
+    });
+    return { rows: rows.filter(Boolean), flow, pos };
+  };
+
+  const measure = (n) => {
+    const kids = kidsOf(n);
+    const isOpen = kids.length > 0 && open.has(n.id);
+    const lw = textW(n.label, LBL_FONT);
+    const m = { n, open: isOpen, kids: [], x: 0, y: 0 };
+    if (n.kind === 'join' && !isOpen) {
+      m.w = Math.ceil(30 + 8 + lw);
+      m.h = 30;
+      return m;
+    }
+    if (!isOpen) {
+      const extra = kids.length ? Math.max(0, textW(`${kids.length} parts  +`, SUB_FONT) - lw) : 0;
+      m.w = Math.ceil(Math.min(340, Math.max(124, lw + 44 + extra)));
+      m.h = kids.length ? LEAF_H + 12 : LEAF_H;
+      return m;
+    }
+    m.kids = kids.map(measure);
+    const L = layering(n);
+    m.layout = L;
+    const rowsW = L.rows.map((r) => r.reduce((a, i) => a + m.kids[i].w, 0) + GAPX * (r.length - 1));
+    const backs = L.flow.filter((f) => rowOf(L, f.to) <= rowOf(L, f.from));
+    const inner = Math.max(0, ...rowsW);
+    m.lanes = Math.min(backs.length, 6);
+    const backLbl = Math.max(0, ...backs.map((f) => (f.label ? textW(f.label, SUB_FONT) + 8 : 0)));
+    m.backW = backs.length ? 14 + 12 * m.lanes + backLbl : 0;
+    m.w = Math.ceil(Math.max(inner + 2 * PAD + m.backW, lw + 96));
+    let y = HDR + 8;
+    L.rows.forEach((r, ri) => {
+      const rh = Math.max(...r.map((i) => m.kids[i].h));
+      let x = PAD + (m.w - 2 * PAD - m.backW - rowsW[ri]) / 2;
+      for (const i of r) {
+        const k = m.kids[i];
+        k.x = x;
+        k.y = y + (rh - k.h) / 2;
+        x += k.w + GAPX;
+      }
+      y += rh + (ri < L.rows.length - 1 ? GAPY : 0);
+    });
+    m.h = Math.ceil(y + PAD);
+    return m;
+  };
+
+  // ---- drawing ----
+  const canvas = $('canvas');
+  const svg = s('svg', { role: 'tree', 'aria-label': `Design of ${doc.title}` });
+  canvas.appendChild(svg);
+  const content = { w: 0, h: 0 };
+  let nodeEls = new Map();
+
+  const defs = () => {
+    const d = s('defs', {}, svg);
+    const mk = s(
+      'marker',
+      { id: 'ah', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' },
+      d,
+    );
+    s('path', { d: 'M0,0 L10,5 L0,10 z', class: 'ah' }, mk);
+  };
+
+  const label = (el, text) => {
+    el.textContent = text;
+    return el;
+  };
+
+  const drawEdges = (m, g, ox, oy) => {
+    const L = m.layout;
+    const eg = s('g', { class: 'edges', 'aria-hidden': 'true' }, g);
+    let backN = 0;
+    for (const f of L.flow) {
+      const a = m.kids[L.pos[f.from]];
+      const b = m.kids[L.pos[f.to]];
+      if (rowOf(L, f.to) > rowOf(L, f.from)) {
+        const ax = ox + a.x + a.w / 2;
+        const ay = oy + a.y + a.h;
+        const bx = ox + b.x + b.w / 2;
+        const by = oy + b.y;
+        const dy = Math.max(16, (by - ay) / 2);
+        const p = `M${ax},${ay} C${ax},${ay + dy} ${bx},${by - dy} ${bx},${by - 1}`;
+        s('path', { class: 'edge', d: p, 'marker-end': 'url(#ah)' }, eg);
+        if (f.label) {
+          const lx = (ax + bx) / 2;
+          const ly = (ay + by) / 2 + 4;
+          const w = textW(f.label, SUB_FONT) + 8;
+          s('rect', { class: 'elbg', x: lx - w / 2, y: ly - 11, width: w, height: 15, rx: 3 }, eg);
+          label(s('text', { class: 'elbl', x: lx, y: ly, 'text-anchor': 'middle' }, eg), f.label);
+        }
+        continue;
+      }
+      // Back to an earlier row (a retry, a loop): a lane on the right, its label right of the lanes.
+      const laneBase = ox + m.w - PAD - m.backW + 14;
+      const lane = laneBase + 12 * Math.min(backN++, 5);
+      const sy = oy + a.y + a.h / 2;
+      const ty = oy + b.y + b.h / 2;
+      const sx = ox + a.x + a.w;
+      const tx = ox + b.x + b.w;
+      s('path', { class: 'edge back', d: `M${sx},${sy} H${lane} V${ty} H${tx + 2}`, 'marker-end': 'url(#ah)' }, eg);
+      if (f.label) label(s('text', { class: 'elbl', x: laneBase + 12 * (m.lanes - 1) + 7, y: ty + 4 }, eg), f.label);
+    }
+  };
+
+  const drawNode = (m, parent, ox, oy, depth) => {
+    const n = m.n;
+    const kids = kidsOf(n);
+    const x = ox + m.x;
+    const y = oy + m.y;
+    const kind = KIND_WORD[n.kind] ? n.kind : 'step';
+    const g = s(
+      'g',
+      {
+        class: `node k-${kind}${m.open ? ' open' : ''}${n.id === selected ? ' sel' : ''}`,
+        tabindex: 0,
+        role: 'treeitem',
+        'aria-level': depth,
+        'aria-selected': n.id === selected ? 'true' : 'false',
+      },
+      parent,
+    );
+    g.setAttribute('aria-label', `${n.label}, ${KIND_WORD[kind]}${kids.length ? `, ${kids.length} parts` : ''}`);
+    if (kids.length) g.setAttribute('aria-expanded', m.open ? 'true' : 'false');
+    g.dataset.id = n.id;
+    nodeEls.set(n.id, g);
+    label(s('title', {}, g), n.label);
+    if (n.kind === 'join' && !m.open) {
+      s('circle', { class: 'box', cx: x + 15, cy: y + 15, r: 14 }, g);
+      label(s('text', { class: 'glyph', x: x + 15, y: y + 20.5, 'text-anchor': 'middle' }, g), '+');
+      label(s('text', { class: 'lbl', x: x + 36, y: y + 19.5 }, g), n.label);
+      return;
+    }
+    if (!m.open && kids.length) s('rect', { class: 'shadow', x: x + 4, y: y + 4, width: m.w, height: m.h, rx: 9 }, g);
+    let shape = n.kind === 'io' ? m.h / 2 : n.kind === 'store' ? 4 : 9;
+    if (m.open) shape = 11;
+    s('rect', { class: 'box', x, y, width: m.w, height: m.h, rx: Math.min(shape, 22) }, g);
+    if (n.kind === 'store' && !m.open) s('line', { class: 'rule', x1: x, y1: y + 7, x2: x + m.w, y2: y + 7 }, g);
+    const hasCode = Array.isArray(n.refs) && n.refs.length > 0;
+    if (m.open) {
+      s('rect', { class: 'hdr', x, y, width: m.w, height: HDR }, g);
+      label(s('text', { class: 'lbl', x: x + 12, y: y + 21 }, g), n.label);
+      const tagX = x + 12 + textW(n.label, LBL_FONT) + 10;
+      label(s('text', { class: 'tag', x: tagX, y: y + 20.5 }, g), KIND_WORD[kind].toUpperCase());
+      label(s('text', { class: 'glyph', x: x + m.w - 14, y: y + 22, 'text-anchor': 'middle' }, g), '−');
+      if (hasCode) label(s('text', { class: 'codemark', x: x + m.w - 32, y: y + 21, 'text-anchor': 'end' }, g), '{ }');
+      s('line', { class: 'rule', x1: x + 1, y1: y + HDR, x2: x + m.w - 1, y2: y + HDR }, g);
+      for (const k of m.kids) drawNode(k, g, x, y, depth + 1);
+      drawEdges(m, g, x, y);
+      return;
+    }
+    const cy = kids.length ? y + m.h / 2 - 5 : y + m.h / 2 + 4.5;
+    label(s('text', { class: 'lbl', x: x + m.w / 2, y: cy, 'text-anchor': 'middle' }, g), n.label);
+    if (kids.length) {
+      label(s('text', { class: 'sub', x: x + m.w / 2, y: cy + 17, 'text-anchor': 'middle' }, g), `${kids.length} parts  +`);
+    }
+    if (hasCode) {
+      const cx = x + m.w - (n.kind === 'io' ? 16 : 7);
+      label(s('text', { class: 'codemark', x: cx, y: y + 13, 'text-anchor': 'end' }, g), '{ }');
+    }
+  };
+
+  // ---- zoom ----
+  /** Automatic: the width, but never below a readable size (it scrolls) nor above 100%. */
+  const autoScale = () => {
+    const avail = canvas.clientWidth - 8;
+    return avail > 0 ? Math.max(0.75, Math.min(1, avail / content.w)) : 1;
+  };
+  const fitScale = () => {
+    const w = canvas.clientWidth - 8;
+    const hh = canvas.clientHeight - 8;
+    if (w <= 0 || hh <= 0) return 1;
+    return Math.max(0.3, Math.min(1.25, w / content.w, hh / content.h));
+  };
+  const applyZoom = () => {
+    if (autoZoom) zoom = autoScale();
+    svg.setAttribute('viewBox', `0 0 ${content.w} ${content.h}`);
+    svg.setAttribute('width', String(Math.round(content.w * zoom)));
+    svg.setAttribute('height', String(Math.round(content.h * zoom)));
+    $('zreset').textContent = `${Math.round(zoom * 100)}%`;
+  };
+  const setZoom = (z) => {
+    autoZoom = false;
+    zoom = Math.max(0.3, Math.min(3, Math.round(z * 100) / 100));
+    applyZoom();
+  };
+  $('zin').addEventListener('click', () => setZoom(zoom * 1.2));
+  $('zout').addEventListener('click', () => setZoom(zoom / 1.2));
+  $('zreset').addEventListener('click', () => setZoom(1));
+  $('zfit').addEventListener('click', () => setZoom(fitScale()));
+  window.addEventListener('resize', () => {
+    if (autoZoom) applyZoom();
+  });
+
+  const render = () => {
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    nodeEls = new Map();
+    defs();
+    const m = measure(doc.root);
+    content.w = m.w + 2 * MARGIN + 4;
+    content.h = m.h + 2 * MARGIN + 4;
+    drawNode(m, svg, MARGIN, MARGIN, 1);
+    applyZoom();
+    if (focusId && nodeEls.has(focusId)) nodeEls.get(focusId).focus({ preventScroll: true });
+  };
+
+  // ---- the panel ----
+  const panel = $('panel');
+  const crumbs = (id) => {
+    const nav = h('nav', 'crumbs');
+    nav.setAttribute('aria-label', 'Where you are');
+    pathTo(id).forEach((pid, i) => {
+      if (i > 0) nav.appendChild(h('span', 'sep', '›'));
+      const b = h('button', 'crumb', byId.get(pid).label);
+      b.type = 'button';
+      if (pid === id) b.setAttribute('aria-current', 'location');
+      else b.addEventListener('click', () => select(pid, false));
+      nav.appendChild(b);
+    });
+    return nav;
+  };
+  const codeBlock = (r) => {
+    const box = h('div', 'ref');
+    box.appendChild(h('div', 'path', `${r.file} · lines ${r.start}${r.end !== r.start ? `–${r.end}` : ''}`));
+    const c = codeFor(r);
+    if (!c || typeof c.text !== 'string') {
+      box.appendChild(h('p', 'muted pad', 'The code for this range is not included (gone at this head, or over the size cap).'));
+      return box;
+    }
+    const pre = h('div', 'code');
+    pre.setAttribute('role', 'region');
+    pre.setAttribute('aria-label', `${r.file} lines ${r.start} to ${r.end}`);
+    pre.tabIndex = 0;
+    let first = null;
+    c.text.split('\n').forEach((line, i) => {
+      const no = c.firstLine + i;
+      const hl = no >= r.start && no <= r.end;
+      const row = h('div', hl ? 'ln hl' : 'ln');
+      row.appendChild(h('span', 'n', no));
+      row.appendChild(h('span', 's', line.length ? line : ' '));
+      if (!first && hl) first = row;
+      pre.appendChild(row);
+    });
+    box.appendChild(pre);
+    if (first) {
+      requestAnimationFrame(() => {
+        if (pre.scrollHeight > pre.clientHeight) pre.scrollTop = Math.max(0, first.offsetTop - pre.offsetTop - 40);
+      });
+    }
+    return box;
+  };
+  const showPanel = (id) => {
+    const n = byId.get(id);
+    while (panel.firstChild) panel.removeChild(panel.firstChild);
+    panel.appendChild(crumbs(id));
+    const h2 = h('h2');
+    h2.appendChild(h('span', `kind kd-${n.kind}`, KIND_WORD[n.kind] || ''));
+    h2.appendChild(document.createTextNode(n.label));
+    panel.appendChild(h2);
+    panel.appendChild(h('p', 'explain', n.explain));
+    if (n.detail) {
+      const det = h('details');
+      det.appendChild(h('summary', null, 'Details for engineers'));
+      det.appendChild(h('p', 'detail', n.detail));
+      panel.appendChild(det);
+    }
+    const kids = kidsOf(n);
+    if (kids.length) {
+      panel.appendChild(h('h3', null, `Inside (${kids.length})`));
+      const ul = h('ul', 'parts');
+      for (const c of kids) {
+        const li = h('li');
+        const b = h('button', 'part', c.label);
+        b.type = 'button';
+        b.addEventListener('click', () => select(c.id, false));
+        li.appendChild(b);
+        ul.appendChild(li);
+      }
+      panel.appendChild(ul);
+    }
+    const refs = Array.isArray(n.refs) ? n.refs : [];
+    panel.appendChild(h('h3', null, 'Code'));
+    if (refs.length) for (const r of refs) panel.appendChild(codeBlock(r));
+    else {
+      const none = built
+        ? 'No code for this box itself; open its parts to see theirs.'
+        : 'Planned design: the code comes after the build.';
+      panel.appendChild(h('p', 'muted', none));
+    }
+  };
+
+  // ---- interaction ----
+  const select = (id, toggle) => {
+    const n = byId.get(id);
+    if (!n) return;
+    for (const p of pathTo(id).slice(0, -1)) open.add(p);
+    if (toggle && kidsOf(n).length) {
+      if (open.has(id) && id !== doc.root.id) open.delete(id);
+      else open.add(id);
+    }
+    selected = id;
+    focusId = id;
+    render();
+    showPanel(id);
+    nodeEls.get(id)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  };
+  const nodeOf = (t) => t?.closest?.('g.node')?.dataset?.id ?? null;
+  svg.addEventListener('click', (e) => {
+    const id = nodeOf(e.target);
+    if (!id) return;
+    // An open box closes from its header row only; a click in its body just selects it.
+    const cls = e.target.classList;
+    const inHeader = open.has(id) && kidsOf(byId.get(id)).length ? cls?.contains('hdr') || cls?.contains('glyph') : true;
+    select(id, inHeader);
+  });
+  svg.addEventListener('keydown', (e) => {
+    const id = nodeOf(e.target);
+    if (!id) return;
+    const n = byId.get(id);
+    const p = parentOf.get(id);
+    const sib = p ? kidsOf(byId.get(p)) : [n];
+    const i = sib.indexOf(n);
+    const go = (to) => {
+      if (!to) return;
+      e.preventDefault();
+      focusId = to.id;
+      nodeEls.get(to.id)?.focus();
+    };
+    const leaf = kidsOf(n).length === 0;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      select(id, true);
+    } else if (e.key === 'Escape' && p) {
+      e.preventDefault();
+      if (p !== doc.root.id) open.delete(p);
+      select(p, false);
+    } else if (e.key === 'ArrowDown' || (e.key === 'ArrowRight' && leaf)) go(sib[i + 1]);
+    else if (e.key === 'ArrowUp') go(sib[i - 1]);
+    else if (e.key === 'ArrowLeft' && p) go(byId.get(p));
+    else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      if (!open.has(id)) {
+        open.add(id);
+        focusId = id;
+        render();
+      }
+      go(kidsOf(n)[0]);
+    } else if (e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      setZoom(zoom * 1.2);
+    } else if (e.key === '-') {
+      e.preventDefault();
+      setZoom(zoom / 1.2);
+    } else if (e.key === '0') {
+      e.preventDefault();
+      setZoom(1);
+    }
+  });
+  const tipEl = $('tip');
+  const showTip = (g) => {
+    const id = g.dataset.id;
+    const word = open.has(id) ? 'close' : 'open';
+    tipEl.textContent = kidsOf(byId.get(id)).length ? `↵ Enter to ${word}` : '↵ Enter to read';
+    const r = g.getBoundingClientRect();
+    tipEl.style.left = `${Math.max(4, Math.min(window.innerWidth - 120, r.left + 6))}px`;
+    tipEl.style.top = `${r.top - 26 < 0 ? r.bottom + 4 : r.top - 26}px`;
+    tipEl.classList.add('on');
+  };
+  const hideTip = () => tipEl.classList.remove('on');
+  svg.addEventListener('pointerover', (e) => {
+    const g = e.target.closest?.('g.node');
+    if (g?.dataset.id) showTip(g);
+    else hideTip();
+  });
+  svg.addEventListener('pointerleave', hideTip);
+  svg.addEventListener('pointerdown', hideTip);
+  svg.addEventListener('focusin', (e) => {
+    const t = e.target;
+    if (t.dataset?.id && t.matches?.(':focus-visible')) showTip(t);
+  });
+  svg.addEventListener('focusout', hideTip);
+  canvas.addEventListener('scroll', hideTip);
+
+  render();
+  showPanel(selected);
+})();
+</script>
+</body>
+</html>

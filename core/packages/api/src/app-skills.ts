@@ -42,7 +42,9 @@ export const VISUAL_SKILLS_ALIAS = 'visual';
  * The `visual` pack skills an app may attach (`visual:<name>`). They join the app's `triage` and
  * `spec` steps through the visual path (service `packs/visual.ts`), never the steps above.
  */
-export const ATTACHABLE_VISUAL_SKILLS = ['flow', 'mock', 'status'] as const;
+// AU-20: `explain` joins `triage`, `spec` and `verify` through its own path (service
+// `visuals/explain-kit.ts`), never AU-19's `visuals` list.
+export const ATTACHABLE_VISUAL_SKILLS = ['flow', 'mock', 'status', 'explain'] as const;
 // ---- end AU-19 ----
 
 /** The core skills a step's own kit text already carries: attaching them again adds nothing. */

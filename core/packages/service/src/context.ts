@@ -459,6 +459,12 @@ export interface RunStepResult {
    * usual validation (`splitVisuals`). Absent: not offered, and the output is validated as before.
    */
   visualsOffered?: true;
+  /**
+   * AU-20: true when this `triage`, `spec` or `verify` step was offered the `visual:explain` skill
+   * and the `explain` output field; the caller splits it off before its usual validation
+   * (`splitExplain`). Absent: not offered, and the output is validated as before.
+   */
+  explainOffered?: true;
 }
 
 /**

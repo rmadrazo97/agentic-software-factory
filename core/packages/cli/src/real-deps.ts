@@ -12,6 +12,26 @@ import type { CliDeps } from './deps.js';
 import { githubDeviceFlow } from './device-flow.js';
 import { makeGit } from './git.js';
 
+/**
+ * AU-20: the platform's own opener (`open` on macOS, `xdg-open` elsewhere), never through a shell,
+ * detached so the CLI exits at once. False when it could not be started.
+ */
+function openInBrowser(path: string): Promise<boolean> {
+  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer.exe' : 'xdg-open';
+  return new Promise((res) => {
+    try {
+      const child = spawn(cmd, [path], { stdio: 'ignore', detached: true });
+      child.on('error', () => res(false));
+      child.on('spawn', () => {
+        child.unref();
+        res(true);
+      });
+    } catch {
+      res(false);
+    }
+  });
+}
+
 /** Overrides where `factory up` finds the start-up script. */
 export const UP_SCRIPT_ENV = 'ASF_UP_SCRIPT';
 
@@ -114,5 +134,6 @@ export function realDeps(): CliDeps {
       }),
     upScriptPath: () => upScriptPath(env),
     pollMs: 2000,
+    openFile: (path) => openInBrowser(path), // AU-20
   };
 }
