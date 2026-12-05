@@ -15,10 +15,13 @@ refused with a named problem. One migration used: `20261209000000004_review.sql`
   budget per cause), `fixCountsOf` (per cause from the run log, `fix.lost` uncounts), `fixFits`. No
   column: the split mode reads the log, the shared mode reads `runs.fix_steps` as before.
   `review/fix.ts` `startFix`: over budget, shared or red CI → fail `checks` (as before); split change
-  request → fail `review`, or with `followUpOnExhausted` → `handOver`: `createFollowUp` files a tracker
-  item (fixed text naming parent, PR and head, then the masked review text), logs `followup.created`,
-  cancels the run `review` (item cancelled too), comments "Handed over" on the PR. No tracker (or a
-  tracker failure) → fail `review`.
+  request → fail `review`, or with `followUpOnExhausted` → `handOver`: AU-2's `createFollowUp`
+  (`items/follow-up.ts`, `source: 'review'`, `sourceId` = the owner's review ID, text = a fixed line
+  naming the PR and its head, then the review body; masked there) files the tracker item and links it
+  (`item_follow_ups`); the run logs `followup.created`, is cancelled `review` (item cancelled too), and
+  the PR gets "Handed over". No tracker, no review, or `made: false` → fail `review`. The follow-up's
+  run starts from the PR head while it is open (AU-2's `follow-up-start.ts`). `FAILED_LINES` (AU-2's
+  tracker status text) gains `review`.
 - **api.** `RUN_REASONS` gains `review`; events `fix.started.by: 'agent'`, `followup.created`.
   chat-team's external status maps `review` to "needs a person".
 - **store.** `20261209000000004_review.sql`: the run and item reason checks gain `review`. The five
@@ -98,12 +101,14 @@ GATE_COUNTS
    `each served action's input and output schema` is left failing (3 hashes). The other X-1 cases
    (kit text, stdin, goldens, tools) pass unchanged. The lead decides: re-record after all agents
    merge (A and B grow the same enums), or keep the snapshot and gate the values.
-2. **Follow-up start from head.** `review/follow-up.ts` `createFollowUp` is mine (B's function was not
-   in this worktree). Its run starts from the default branch; the body names the head. Reconcile with
-   B's follow-up runs (start-from-head, origin `follow-up` from A).
-3. **Rule acceptance.** `acceptedByOwnerOrRule` accepts the owner's own accept only. A's rule
-   acceptor (`rule:<n>@<commit>`) must be added there, or rule-accepted items are refused
-   `not-accepted`.
+2. **Hand-over uses AU-2's `createFollowUp`** (merged at 44b2683); my own `review/follow-up.ts` is
+   removed. Its idempotency is per review ID: a second hand-over for the same review answers
+   `claimed` and the run fails `review`. The run log keeps its own `followup.created` row (run → new
+   key); AU-2 itself logs no new event.
+3. **Rule acceptance (AU-1 not merged here).** `acceptedByOwnerOrRule` checks `brief.status ===
+   'accepted' && brief.acceptedBy === owner`. AU-1's rule accept acts for the owner, so it should pass;
+   an `/accept` by a Build/Ship member is refused `not-accepted` (safe default). Check after AU-1
+   merges.
 4. **Hand-over leaves the old PR open** (the follow-up may build on it); the run is cancelled `review`.
 5. **Review agent stdin** reuses verify's sentence (its first message calls the result a review brief;
    the skill text says to return the verdict instead). A sentence of its own changes X-1's stdin.

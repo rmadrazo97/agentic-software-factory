@@ -9,6 +9,7 @@
 import type { EffectiveConfig } from '@asf/api';
 import { FakeTracker } from '@asf/seams/fakes';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { trackerUpdatesOf } from '../items/updates.js';
 import { agentFixText, parseReviewAgent, renderAgentReview } from './agent.js';
 import { startFix } from './fix.js';
 import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
@@ -190,12 +191,16 @@ d('autonomy AU-3, AU-4, AU-6', () => {
       const created = tracker.written.filter((w) => w.op === 'create');
       expect(created).toHaveLength(1);
       // Fixed text naming the parent and the head; the owner's words follow as data.
-      expect(created[0]?.text).toContain(`Follow-up of ${item.key}`);
+      expect(created[0]?.text).toContain(`Follow-up to ${item.key}`);
       expect(created[0]?.text).toContain(run.headSha as string);
       expect(created[0]?.text).toContain('Make the button blue.');
       expect((await h.forge.ownComments(h.repo, pr.number)).some((c) => c.includes('Handed over'))).toBe(true);
       // The change request is recorded as seen, so it is not acted on again.
       expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify']);
+      // AU-2's link (source `review`, the review's ID): its run starts from the pull request's head.
+      const review = (await h.forge.reviews(h.repo, pr.number)).at(-1);
+      const link = await trackerUpdatesOf(db.store)?.followUpBySource('review', review?.id ?? -1);
+      expect(link).toMatchObject({ source: 'review', parentWorkItemId: item.id, workItemId: expect.any(String) });
     });
 
     it('followUpOnExhausted with no tracker to file it in: fails the run `review`', async () => {

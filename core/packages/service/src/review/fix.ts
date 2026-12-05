@@ -21,10 +21,10 @@ import {
 } from '@asf/api';
 import { type Pr, type Review, readTar, type TarEntry } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
+import { createFollowUp } from '../items/follow-up.js';
 import { levelGate } from '../run/level.js';
 import { deferRun } from '../run/proxy-lost.js';
 import { checkWriteScope } from '../run/scope.js';
-import { createFollowUp } from './follow-up.js';
 import { inline } from './render.js';
 import { type Check, type FixBudget, fixAllowed, fixBudget, fixCountsOf, fixFits } from './rules.js';
 import {
@@ -265,6 +265,16 @@ export async function fitsBudget(
   return fixFits(budget, cause, run.fixSteps, fixCountsOf(rows));
 }
 
+/** AU-3: the follow-up's text: a fixed lead naming the pull request and its head, then the request. */
+export function followUpText(prNumber: number, headSha: string, request: string): string {
+  return [
+    `Changes were requested on pull request #${prNumber} after its fix budget was used.`,
+    `Start from the pull request's head, ${headSha}, and make the requested changes below.`,
+    '',
+    request.trim() === '' ? '(no text)' : request,
+  ].join('\n');
+}
+
 /**
  * AU-3: a change request past the review budget, with `followUpOnExhausted`: a follow-up item takes
  * the request over (from the pull request's head) and the run is cancelled with reason `review`.
@@ -273,15 +283,22 @@ export async function fitsBudget(
  */
 async function handOver(ctx: ServiceContext, f: FixRequest, seen: readonly LogEntryInput[]): Promise<void> {
   const { run } = f;
-  const made = await createFollowUp(ctx, {
-    app: run.app,
-    parentKey: f.item.key,
-    repo: f.repo,
-    prNumber: f.pr.number,
-    headSha: f.pr.headSha,
-    text: f.review?.body ?? '',
-  });
-  if (!made) {
+  // AU-2's `createFollowUp` (one per review ID, source `review`): the fixed lead names the pull
+  // request and its head; the owner's words follow as data (masked there). Its run starts from the
+  // pull request's head while that is open (`items/follow-up-start.ts`).
+  const made =
+    ctx.config.deploy?.tracker !== undefined && f.review !== undefined
+      ? await createFollowUp(ctx, {
+          parentWorkItemId: f.item.id,
+          source: 'review',
+          sourceId: f.review.id,
+          text: followUpText(f.pr.number, f.pr.headSha, f.review.body),
+        }).catch((err: unknown) => {
+          ctx.log.warn('review.followup_failed', { runId: run.id, error: errorName(err) });
+          return null;
+        })
+      : null;
+  if (!made?.made) {
     for (const row of seen) await ctx.store.appendLog(row);
     await failRun(ctx, run.id, 'review');
     return;

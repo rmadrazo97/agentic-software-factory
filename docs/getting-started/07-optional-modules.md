@@ -510,15 +510,13 @@ This sets aside one rule of the design (the Analyzer "publishes no port"), which
 
 **What changes.**
 - Each cause counts its own fix steps. Red CI past its budget still fails `checks`.
-- With `followUpOnExhausted`, a change request past the budget files a follow-up item in the tracker. Its body is fixed text naming the parent item, the pull request and its head, then your masked review text. The run is cancelled with reason `review`, the old pull request stays open, and the PR gets a "Handed over" comment. The follow-up goes through triage and accept like any request.
+- With `followUpOnExhausted`, a change request past the budget files a follow-up item in the tracker. It is made the same way as AU-2's comment follow-ups (one per review): its body is a fixed line naming the pull request and its head, then your masked review text, and it is linked to the parent. The run is cancelled with reason `review`, the old pull request stays open, and the PR gets a "Handed over" comment. The follow-up goes through triage and accept like any request. Its run starts from the pull request's head while that is open, else from the default branch.
 
 **Needs.** `followUpOnExhausted` needs the tracker (`deploy.tracker`). Without it, the run fails `review` instead.
 
 **Check.** `factory explain` shows `policy.fixSteps` and `policy.followUpOnExhausted`. `factory status <key>` shows the run's `fix.started` rows with their cause, and `followup.created` with the new key.
 
 **Off.** Remove both keys by a pull request. You are back to one shared budget of 2 and the failure reason `checks`.
-
-**Not built.** The follow-up's run starts from the default branch; starting from the pull request's head needs AU-2's follow-up runs.
 
 <!-- AU-4 -->
 ### AU-4: independent review agent
