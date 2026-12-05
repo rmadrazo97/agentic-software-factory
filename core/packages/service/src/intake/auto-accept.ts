@@ -1,0 +1,419 @@
+// AU-1 (docs/poc/plan-autonomy.md §3, §4; issue #20; proposed decision 86): the service accepts a
+// draft brief on the owner's behalf in two cases, both switched on only in the control repo's local
+// policy (an always-human path, §4.1), and both off while it is absent (today's behaviour):
+//
+// - A standing rule (`policy.autoAccept`) matches the draft (`autoAcceptRuleFor`): the app, the
+//   route, who asked (`work_items.requester_kind`) and the rule's expiry. The exclusions of §4.3 are
+//   checked first: onboarding, Program, private items, open questions, apps below level 2, cross-app
+//   items, expired rules, non-owner authors, event items, unchecked raises, Propose-level members.
+//   A rule may name team members by level (`level:ship`, `level:build`): the poll records the
+//   level the people registry gives the issue's author, and it is read again before the accept.
+// - `policy.acceptFromTracker`: an `/accept` comment or `factory:accept` label on the item's issue,
+//   made by the configured owner's forge account (ID and login, as the forge records them) or by a
+//   person the people registry allows to accept now (Build or Ship, by forge ID; the App's own acts
+//   carry no actor), at or after the draft was written. Text never acts (§4.5).
+//
+// Either way the accept is the one `handleAccept` makes without the forge session: the same store
+// call, the same run fields and hand-over, the same refusals (the app must still take requests,
+// its repo must be in the linked account, the owner must hold an accepting level), with
+// `brief.accepted.via` `rule` (and the rule's index and control commit) or `tracker` (§4.7). Only a
+// first accept (`triaged`): a waiting run's changed criteria still need the owner.
+import {
+  type AcceptRuleRef,
+  type AutoAcceptDecision,
+  type Brief,
+  type EffectiveConfig,
+  factoryBranch,
+  isAcceptableRoute,
+  levelAtLeast,
+  matchAutoAcceptRule,
+  originLevel,
+  type RequestOrigin,
+  type RunLogEntry,
+  StoreConflictError,
+  type TrackerAcceptSignal,
+  type WorkItem,
+} from '@asf/api';
+import { inLinkedAccount } from '../account.js';
+import type { ServiceContext } from '../context.js';
+import { newRunFields, resolveStart } from './accept.js';
+import { requestApp } from './common.js';
+import { isAgentItem, isEventItem, isTrackerItem, isUnacceptedAgentItem, isUnacceptedGatedItem } from './raised.js';
+
+/**
+ * The item's request origin: the recorded one, else what its kind says (a raised item is `raised`,
+ * an event item `other`), else null (recorded before AU-1: no rule accepts it).
+ */
+export function requestOriginOf(
+  item: Pick<WorkItem, 'requestOrigin' | 'origin' | 'eventKind' | 'gated'>,
+): RequestOrigin | null {
+  if (item.eventKind != null || item.gated === true) return 'other';
+  if (item.requestOrigin != null) return item.requestOrigin;
+  if (isAgentItem(item)) return 'raised';
+  return null;
+}
+
+/** What `autoAcceptRuleFor` reads: the draft, its item, the applied config and the time. */
+export interface AutoAcceptRuleInput {
+  brief: Pick<Brief, 'body'>;
+  item: Pick<WorkItem, 'app' | 'requestOrigin' | 'origin' | 'eventKind' | 'gated' | 'raise' | 'parentId'>;
+  config: Pick<EffectiveConfig, 'policy' | 'lane'> | null;
+  now: Date;
+}
+
+/**
+ * The standing rule that accepts this draft, with its index in `policy.autoAccept`, or why none
+ * does. Pure: the same answer `factory explain` gives for the same facts (`matchAutoAcceptRule`).
+ * The interface agents B and C call (plan-autonomy AU-2, AU-5).
+ */
+export function autoAcceptRuleFor(i: AutoAcceptRuleInput): AutoAcceptDecision {
+  const { brief, item, config } = i;
+  if (!config) return { refused: 'no-rules' };
+  const origin = requestOriginOf(item);
+  const gate = Object.hasOwn(config.policy.apps, item.app) ? config.policy.apps[item.app] : undefined;
+  return matchAutoAcceptRule(
+    {
+      app: item.app,
+      route: brief.body.route,
+      questions: brief.body.questions.length,
+      crossApp: brief.body.crossApp !== undefined,
+      origin,
+      private: item.raise?.private === true,
+      gated: item.gated === true,
+      event: item.eventKind != null,
+      evidence: item.raise?.evidence ?? null,
+      programChild: item.parentId !== null && origin !== 'follow-up',
+      appTakesRequests: gate?.triggers.includes('request') === true && config.lane.triggers.includes('request'),
+    },
+    config.policy.autoAccept,
+    i.now,
+  );
+}
+
+/** Why a tracker signal does not accept (fixed codes, logged; never the signal's text). */
+export type TrackerAcceptRefusal =
+  | 'off'
+  | 'not-tracker-item'
+  | 'unaccepted-gated'
+  | 'unaccepted-agent'
+  | 'event'
+  | 'onboarding'
+  | 'program'
+  | 'cross-app'
+  | 'questions'
+  | 'private'
+  | 'no-owner-signal';
+
+/**
+ * Whether a signal on the issue accepts this draft. Pure. A person reads the brief on the issue
+ * (AU-2's status comment) or the CLI and answers there; an item whose brief only the CLI shows (an
+ * unaccepted raised or gated item, inv-41, inv-71) is accepted on the CLI only. Only a signal at or
+ * after the draft (the forge's whole seconds) acts, by the configured owner's ID and login, or by a
+ * forge ID in `accepters` (the caller's `people.authorize(id, 'accept')` said yes just now).
+ */
+export function trackerAcceptFor(i: {
+  brief: Pick<Brief, 'body' | 'createdAt'>;
+  item: Pick<WorkItem, 'trackerId' | 'gated' | 'requesterId' | 'origin' | 'eventKind' | 'raise'>;
+  config: Pick<EffectiveConfig, 'policy'> | null;
+  owner: { id: number; login: string };
+  signals: readonly TrackerAcceptSignal[];
+  /** Team members allowed to accept (Build or Ship), by forge ID. Absent: the owner only. */
+  accepters?: ReadonlySet<number>;
+}): { ok: true; signal: TrackerAcceptSignal } | { ok: false; refused: TrackerAcceptRefusal } {
+  const { brief, item } = i;
+  if (i.config?.policy.acceptFromTracker !== true) return { ok: false, refused: 'off' };
+  if (!isTrackerItem(item)) return { ok: false, refused: 'not-tracker-item' };
+  if (isEventItem(item)) return { ok: false, refused: 'event' };
+  if (isUnacceptedGatedItem(item)) return { ok: false, refused: 'unaccepted-gated' };
+  if (isUnacceptedAgentItem(item)) return { ok: false, refused: 'unaccepted-agent' };
+  if (item.raise?.private === true) return { ok: false, refused: 'private' };
+  if (brief.body.route === 'onboard') return { ok: false, refused: 'onboarding' };
+  if (brief.body.route === 'program') return { ok: false, refused: 'program' };
+  if (brief.body.crossApp !== undefined) return { ok: false, refused: 'cross-app' };
+  if (brief.body.questions.length > 0) return { ok: false, refused: 'questions' };
+  const since = brief.createdAt ? Math.floor(brief.createdAt.getTime() / 1000) * 1000 : null;
+  const login = i.owner.login.toLowerCase();
+  const signal = i.signals.find(
+    (s) =>
+      since !== null &&
+      s.at.getTime() >= since &&
+      s.actorId !== null &&
+      ((s.actorId === i.owner.id && typeof s.actorLogin === 'string' && s.actorLogin.toLowerCase() === login) ||
+        (s.actorId !== i.owner.id && i.accepters?.has(s.actorId) === true)),
+  );
+  return signal ? { ok: true, signal } : { ok: false, refused: 'no-owner-signal' };
+}
+
+export type ServiceAccept = { via: 'rule'; rule: AcceptRuleRef } | { via: 'tracker' };
+/** How the service accepts: by a rule (for the owner), or on the tracker by `by` (a forge ID). */
+export type ServiceAcceptHow = { via: 'rule'; rule: AcceptRuleRef } | { via: 'tracker'; by: number };
+
+/** Why the service did not complete an accept it decided on (logged; the draft waits for a person). */
+export type ServiceAcceptSkip =
+  | 'app'
+  | 'level'
+  | 'requester-level'
+  | 'repo-not-owned'
+  | 'forge-unavailable'
+  | 'handover'
+  | 'run-fields'
+  | 'conflict';
+
+/**
+ * Whether a team member's item still comes from a person at its recorded level: the forge's record
+ * of the issue's author, read again, and that person's level now (levels change, inv-78). True for
+ * every origin that is not `level:<x>`.
+ */
+async function requesterStillAtLevel(ctx: ServiceContext, item: WorkItem): Promise<boolean> {
+  const recorded = originLevel(requestOriginOf(item));
+  if (recorded === null) return true;
+  try {
+    const author = await ctx.tracker.authorOf(item.key);
+    if (author.reason !== 'user' || author.forgeId === null) return false;
+    const now = await ctx.people.levelOf(author.forgeId);
+    return now.kind === 'level' && levelAtLeast(now.level, recorded);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Accepts `brief` (the item's latest, unexpired draft, on a `triaged` item) on the owner's behalf
+ * (a rule) or for the person who signalled on the issue: the checks and writes of `handleAccept`
+ * without the forge session. The run starts where a CLI accept would start it (v0.2's hand-over).
+ * Returns the run ID, or why nothing was accepted.
+ */
+export async function acceptOnOwnersBehalf(
+  ctx: ServiceContext,
+  item: WorkItem,
+  brief: Brief,
+  how: ServiceAcceptHow,
+): Promise<{ ok: true; runId: string } | { ok: false; skip: ServiceAcceptSkip }> {
+  const owner = ctx.config.owner;
+  // The acceptor: the owner for a rule (their standing decision), the signalling person otherwise.
+  const acceptor = how.via === 'tracker' ? how.by : owner.id;
+  const config = ctx.factory.current();
+  const target = requestApp(config, item.app);
+  if (!config || !target.ok || !isAcceptableRoute(brief.body.route)) return { ok: false, skip: 'app' };
+  // v0.8 (inv-78): the acceptor accepts at the level read just now (decision 60's default: Ship).
+  try {
+    const a = await ctx.people.authorize(acceptor, 'accept');
+    if (!a.ok) return { ok: false, skip: 'level' };
+  } catch {
+    return { ok: false, skip: 'level' };
+  }
+  // AU-1: a rule that names a level accepts only while the item's author still holds it.
+  if (how.via === 'rule' && !(await requesterStillAtLevel(ctx, item))) return { ok: false, skip: 'requester-level' };
+  let repoOwnerId: number;
+  try {
+    repoOwnerId = (await ctx.forge.installation(target.repo)).ownerId;
+  } catch {
+    return { ok: false, skip: 'forge-unavailable' };
+  }
+  if (!inLinkedAccount(ctx.config, target.repo, repoOwnerId)) return { ok: false, skip: 'repo-not-owned' };
+  let start: Awaited<ReturnType<typeof resolveStart>>;
+  try {
+    start = await resolveStart(ctx, { actor: 'service' }, { id: item.id, key: item.key, app: item.app }, owner.id);
+  } catch {
+    return { ok: false, skip: 'handover' };
+  }
+  let run: ReturnType<typeof newRunFields>;
+  try {
+    run = newRunFields(
+      ctx,
+      { workItemId: item.id, app: item.app, appCommit: start.commit, config },
+      // A raised item accepted by a rule starts in the background class (no person read its brief).
+      requestOriginOf(item) !== 'raised' || how.via === 'tracker',
+    );
+  } catch {
+    return { ok: false, skip: 'run-fields' };
+  }
+  const now = ctx.clock.now();
+  try {
+    const accepted = await ctx.store.tx(async (q) => {
+      const r = await q.acceptBrief({
+        briefId: brief.id,
+        version: brief.version,
+        sha256: brief.sha256,
+        // A forge ID: the configured owner for a rule, the signalling person on the tracker (and the
+        // requester when the item has none yet), as on the CLI; `via` says the service acted.
+        acceptedBy: acceptor,
+        at: now,
+        run: { ...run, branch: `factory/${item.key}-pending` },
+        actor: 'service',
+        via: how.via,
+        ...(how.via === 'rule' ? { rule: how.rule } : {}),
+        startFrom: start.startFrom,
+        sessionPr: start.sessionPr,
+      });
+      // The branch is named from the run, as a CLI accept names it (never from the item title).
+      return q.updateRun(r.run.id, { branch: factoryBranch(item.key, r.run.id) });
+    });
+    return { ok: true, runId: accepted.id };
+  } catch (e) {
+    if (e instanceof StoreConflictError) return { ok: false, skip: 'conflict' };
+    throw e;
+  }
+}
+
+/** `triaged` items read per pass, at most (the same page `triageNext` reads). */
+const TRIAGED_MAX = 1000;
+
+/** At most once per this interval, the tracker's signals are read for each waiting draft (ours). */
+export const TRACKER_ACCEPT_POLL_MS = 60_000;
+
+const lastTrackerRead = new WeakMap<object, number>();
+/** Skip reasons already logged, per item and brief version (no line every tick). */
+const logged = new WeakMap<object, Set<string>>();
+
+function logOnce(ctx: ServiceContext, key: string, version: number, what: string, data: Record<string, unknown>): void {
+  const seen = logged.get(ctx.store) ?? new Set<string>();
+  logged.set(ctx.store, seen);
+  const k = `${key}:${version}:${what}`;
+  if (seen.has(k)) return;
+  seen.add(k);
+  ctx.log.info(what, { key, ...data });
+}
+
+/**
+ * The forge IDs among `signals` (not the owner's) whom the people registry allows to accept now
+ * (Build or Ship). A Propose member, a non-member and an unreadable level are left out.
+ */
+async function trackerAccepters(ctx: ServiceContext, signals: readonly TrackerAcceptSignal[]): Promise<Set<number>> {
+  const out = new Set<number>();
+  const ids = new Set(signals.map((s) => s.actorId).filter((id): id is number => id !== null));
+  ids.delete(ctx.config.owner.id);
+  for (const id of ids) {
+    try {
+      if ((await ctx.people.authorize(id, 'accept')).ok) out.add(id);
+    } catch {
+      // Unreadable: not an accepter.
+    }
+  }
+  return out;
+}
+
+export interface StandingAcceptReport {
+  byRule: string[];
+  byTracker: string[];
+}
+
+/**
+ * The intake tick's AU-1 pass: each `triaged` item's latest live draft, by rule first, then (at most
+ * once per `TRACKER_ACCEPT_POLL_MS`) by the owner's signal on its issue. With neither switch in the
+ * applied policy it reads nothing and returns at once. Paused: nothing. A killed app: its items wait.
+ */
+export async function standingAccepts(ctx: ServiceContext): Promise<StandingAcceptReport> {
+  const report: StandingAcceptReport = { byRule: [], byTracker: [] };
+  const config = ctx.factory.current();
+  const rulesOn = (config?.policy.autoAccept?.length ?? 0) > 0;
+  const trackerOn = config?.policy.acceptFromTracker === true && typeof ctx.tracker.acceptSignals === 'function';
+  if (!config || (!rulesOn && !trackerOn)) return report;
+  if (await ctx.control.paused()) return report;
+  const now = ctx.clock.now();
+  let readTracker = false;
+  if (trackerOn) {
+    const last = lastTrackerRead.get(ctx.store) ?? Number.NEGATIVE_INFINITY;
+    if (now.getTime() - last >= TRACKER_ACCEPT_POLL_MS) {
+      lastTrackerRead.set(ctx.store, now.getTime());
+      readTracker = true;
+    }
+  }
+  if (!rulesOn && !readTracker) return report;
+
+  const triaged = await ctx.store.listWorkItems({ states: ['triaged'], limit: TRIAGED_MAX });
+  for (const item of triaged.reverse()) {
+    if (ctx.control.appKilled) {
+      let blocked: boolean;
+      try {
+        blocked = await ctx.control.appKilled(item.app);
+      } catch {
+        blocked = true;
+      }
+      if (blocked) continue;
+    }
+    const brief = await ctx.store.getLatestBrief(item.id);
+    if (brief?.status !== 'draft' || brief.redactedAt || brief.expiresAt.getTime() <= now.getTime()) continue;
+
+    if (rulesOn) {
+      const d = autoAcceptRuleFor({ brief, item, config, now });
+      if ('rule' in d) {
+        const r = await acceptOnOwnersBehalf(ctx, item, brief, {
+          via: 'rule',
+          rule: { index: d.index, commit: config.commit },
+        });
+        if (r.ok) {
+          report.byRule.push(item.key);
+          ctx.log.info('intake.auto-accept.accepted', { key: item.key, rule: d.index, runId: r.runId });
+          continue;
+        }
+        logOnce(ctx, item.key, brief.version, 'intake.auto-accept.not-accepted', { rule: d.index, skip: r.skip });
+      } else if (d.refused !== 'no-matching-rule') {
+        logOnce(ctx, item.key, brief.version, 'intake.auto-accept.excluded', { why: d.refused });
+      }
+    }
+
+    if (readTracker && isTrackerItem(item)) {
+      const pre = trackerAcceptFor({ brief, item, config, owner: ctx.config.owner, signals: [] });
+      // Read the issue only when nothing but a signal is missing.
+      if (!pre.ok && pre.refused !== 'no-owner-signal') continue;
+      let signals: TrackerAcceptSignal[];
+      try {
+        signals = await (ctx.tracker.acceptSignals as (k: string) => Promise<TrackerAcceptSignal[]>).call(
+          ctx.tracker,
+          item.key,
+        );
+      } catch {
+        ctx.log.warn('intake.tracker-accept.unavailable', { key: item.key });
+        continue;
+      }
+      const accepters = await trackerAccepters(ctx, signals);
+      const t = trackerAcceptFor({ brief, item, config, owner: ctx.config.owner, signals, accepters });
+      if (!t.ok || t.signal.actorId === null) {
+        // Signals by anyone else are counted, never acted on (§4.2, §4.5).
+        const others = signals.filter(
+          (s) => s.actorId !== ctx.config.owner.id && !accepters.has(s.actorId ?? -1),
+        ).length;
+        if (others > 0) logOnce(ctx, item.key, brief.version, 'intake.tracker-accept.ignored', { others });
+        continue;
+      }
+      const r = await acceptOnOwnersBehalf(ctx, item, brief, { via: 'tracker', by: t.signal.actorId });
+      if (r.ok) {
+        report.byTracker.push(item.key);
+        ctx.log.info('intake.tracker-accept.accepted', { key: item.key, kind: t.signal.kind, runId: r.runId });
+      } else {
+        logOnce(ctx, item.key, brief.version, 'intake.tracker-accept.not-accepted', { skip: r.skip });
+      }
+    }
+  }
+  return report;
+}
+
+/**
+ * How an item's brief was accepted, from its `brief.accepted` row: `rule` (with the rule) or
+ * `tracker`, else null (a person on the CLI or the page, or not accepted). For the review brief.
+ */
+export async function serviceAcceptOf(
+  ctx: Pick<ServiceContext, 'store'>,
+  workItemId: string,
+): Promise<ServiceAccept | null> {
+  let rows: RunLogEntry[];
+  try {
+    rows = await ctx.store.listLog({ workItemId, limit: 1000 });
+  } catch {
+    return null;
+  }
+  const row = [...rows].reverse().find((r) => r.event === 'brief.accepted');
+  return row ? serviceAcceptOfRow(row) : null;
+}
+
+/** `serviceAcceptOf` for one `brief.accepted` row (pure; status and digest readers share it). */
+export function serviceAcceptOfRow(row: Pick<RunLogEntry, 'event' | 'data'>): ServiceAccept | null {
+  if (row.event !== 'brief.accepted') return null;
+  const d = row.data as { via?: unknown; rule?: { index?: unknown; commit?: unknown } };
+  if (d.via === 'tracker') return { via: 'tracker' };
+  if (d.via === 'rule' && typeof d.rule?.index === 'number' && typeof d.rule.commit === 'string') {
+    return { via: 'rule', rule: { index: d.rule.index, commit: d.rule.commit } };
+  }
+  return null;
+}

@@ -20,6 +20,8 @@ import {
   type PutItemRef,
   REPLAY_END_REASONS,
   REPLAY_OUTCOMES,
+  // AU-1
+  REQUEST_ORIGINS,
   type ReplayCandidateRow,
   type ReplayEndReason,
   type ReplayPlanRecord,
@@ -210,6 +212,14 @@ function checkPutItemRef(i: PutItemRef): void {
   if (forgeId !== null && (i.gated || i.eventKind !== null || i.requester === null)) {
     throw new StoreInputError('item', "only a door's item, with its opaque requester, has a forge requester");
   }
+  // AU-1: a known code, and never an owner's origin on a gated or event item (fail closed).
+  const origin = i.requestOrigin ?? null;
+  if (origin !== null && !(REQUEST_ORIGINS as readonly string[]).includes(origin)) {
+    throw new StoreInputError('item', 'unknown request origin');
+  }
+  if (origin !== null && origin !== 'other' && (i.gated || i.eventKind !== null)) {
+    throw new StoreInputError('item', 'a gated or event item has the origin other');
+  }
 }
 
 /**
@@ -230,9 +240,10 @@ export async function putItemRef(db: Db, i: PutItemRef): Promise<{ ref: ItemRef;
       throw new StoreConflictError('state', 'the key or the tracker ID is held by another item');
     }
     const inserted = await t.query(
-      `INSERT INTO work_items (key, app, tracker_id, gated, event_kind, requester, requester_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING ${REF_COLUMNS}`,
-      [i.key, i.app, i.trackerId, i.gated, i.eventKind, i.requester, i.requesterId ?? null],
+      `INSERT INTO work_items (key, app, tracker_id, gated, event_kind, requester, requester_id, requester_kind)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING RETURNING ${REF_COLUMNS}`,
+      // AU-1: `requester_kind` on a new row only (an existing row keeps what it has).
+      [i.key, i.app, i.trackerId, i.gated, i.eventKind, i.requester, i.requesterId ?? null, i.requestOrigin ?? null],
     );
     if (inserted[0]) {
       const ref = toItemRef(inserted[0]);

@@ -4,6 +4,8 @@
 // service cannot disagree.
 import type {
   AppReviews,
+  // AU-1
+  AutoAcceptRule,
   AutoMergeMode,
   EgressLevel,
   HistoryLevel,
@@ -81,6 +83,12 @@ export interface CombinedPolicy {
   history: HistoryLevel | null;
   /** Issue 24: `onboarding.secretScan`, the fixtures per repo URL; null: none declared. */
   secretScan: Record<string, SecretScanFixtures> | null;
+  // ---- AU-1 ----
+  /** `autoAccept` (local policies only), in order; null: none declared. */
+  autoAccept: AutoAcceptRule[] | null;
+  /** `acceptFromTracker` (local policies only); null: not set. */
+  acceptFromTracker: boolean | null;
+  // ---- end AU-1 ----
 }
 
 /** A parsed Policy document's spec as the api's `PolicySpec` (the same fields). */
@@ -141,6 +149,16 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
           ]),
         )
       : null,
+    // AU-1: copied in order (the index a `brief.accepted` row names).
+    autoAccept: spec.autoAccept
+      ? spec.autoAccept.map((r) => ({
+          app: r.app,
+          routes: [...r.routes],
+          requesters: [...r.requesters],
+          expires: r.expires,
+        }))
+      : null,
+    acceptFromTracker: spec.acceptFromTracker ?? null,
   };
 }
 

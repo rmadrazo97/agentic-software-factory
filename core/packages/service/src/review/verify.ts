@@ -40,6 +40,8 @@ import { addBlockers, itemBlockers, type LaunchItemFacts, withNoOwner } from '..
 import { readOwnerStatus } from '../gates/owner.js';
 import { areaCapHits, chooseTier, coverageFact, neverAutoMergeHits, stricterTier } from '../gates/tier.js';
 import { watchFixExempt, withoutDependencyManifest } from '../gates/watch-fix.js';
+// AU-1
+import { serviceAcceptOf } from '../intake/auto-accept.js';
 import { appRelativeFiles, appTier, outsideAppPaths } from '../mounts.js';
 import { postStampedComment } from '../publish/stamp.js';
 import { NO_REGISTRY_META } from '../watch/registry.js';
@@ -230,6 +232,8 @@ export async function postReview(
     coverage: coverageFact(h.checks),
     diffTruncated: truncated,
     verifyStatus: statusSet,
+    // AU-1: an accept by a standing rule or from the tracker is shown on the pull request (§4.7).
+    ...(h.runId !== null ? { accepted: await serviceAcceptOf(ctx, h.workItemId) } : {}),
   });
   if (beforeComment && !(await beforeComment())) {
     ctx.log.info('review.session_head_gone', { prNumber: pr.number });

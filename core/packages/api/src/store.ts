@@ -645,7 +645,10 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
       run: Omit<NewRun, 'briefId' | 'trigger'>;
       actor: Actor;
       /** v1.x ACC: `page` when the accept completed on the accept page (`brief.accepted.via`). */
-      via?: 'page';
+      /** AU-1: `rule` (a standing rule, with `rule`) or `tracker` (the owner on the item's issue). */
+      via?: 'page' | 'rule' | 'tracker';
+      /** AU-1: the standing rule that accepted (`via: 'rule'` only): its index and the control commit. */
+      rule?: { index: number; commit: string };
     } & RunStart,
   ): Promise<{ brief: Brief; run: Run }>;
   /**

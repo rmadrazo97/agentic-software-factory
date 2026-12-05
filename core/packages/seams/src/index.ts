@@ -199,7 +199,11 @@ export {
   type TelemetryEventName,
   TOOL_PATH_MAX_BYTES,
   type ToolResult,
+  // AU-1: accept from the tracker.
+  TRACKER_ACCEPT_COMMENT,
+  TRACKER_ACCEPT_LABEL,
   TRACKER_ERROR_CODES,
+  type TrackerAcceptSignal,
   type TrackerErrorCode,
   tierPriced,
   toMicros,

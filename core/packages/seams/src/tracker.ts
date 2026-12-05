@@ -3,7 +3,15 @@
 // by this package's index. Request ahead-v08-tracker 1 moved `Tracker` and `TrackerError` in from
 // `tracker-github/src/proposed-contract.ts` unchanged; the differences from plan §5 are in that
 // request (a `CreateItem` union, `authorOf` that never throws, `setMerged`'s result, `url`).
-import type { AuthorOf, CreateItem, ItemFacts, RawText, SetMergedResult, TrackerErrorCode } from '@asf/api';
+import type {
+  AuthorOf,
+  CreateItem,
+  ItemFacts,
+  RawText,
+  SetMergedResult,
+  TrackerAcceptSignal,
+  TrackerErrorCode,
+} from '@asf/api';
 
 export interface Tracker {
   /** `<prefix>` of the keys this tracker mints. */
@@ -28,6 +36,17 @@ export interface Tracker {
   authorOf(key: string): Promise<AuthorOf>;
   /** The item's web link for door rows. Pure: no call. Throws `bad-key` on a malformed key. */
   url(key: string): string;
+  // ---- AU-1 (plan-autonomy §4.2, §4.5) ----
+  /**
+   * The accept signals on the item's issue: each comment whose whole text (trimmed) is
+   * `TRACKER_ACCEPT_COMMENT`, and each time `TRACKER_ACCEPT_LABEL` was added, oldest first, with who
+   * did it as the forge records it (`actorId` null for a bot, an App, the factory's own App, a deleted
+   * or unreadable account). No comment text is returned: a comment is compared, never copied.
+   * Optional: a tracker without it accepts nothing from the tracker (fail closed). Throws
+   * `TrackerError` on a forge failure (the caller accepts nothing then).
+   */
+  acceptSignals?(key: string): Promise<TrackerAcceptSignal[]>;
+  // ---- end AU-1 ----
 }
 
 /** A tracker refusal or failure. `message` is fixed text: never a token, a title or a body. */

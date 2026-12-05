@@ -32,6 +32,10 @@
 // under the floor a pack's entries are dropped whole. Two local policies naming the same repo are
 // refused by the guardrails layer (`secretFixtureRepoProblems`, case-insensitive URLs); the table
 // still intersects their globs and keeps the first reason, so the result never widens either.
+// AU-1: `autoAccept` (standing accept rules) and `acceptFromTracker` are grants a pack never makes:
+// under the floor a pack's are dropped. Two local policies that both set one are refused by the
+// guardrails layer (`autoAcceptPolicyProblems`); the table keeps only the rules both hold (equal
+// rules, first policy's order) and `acceptFromTracker` only when both say true, so it never widens.
 
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, Tier } from '@asf/api';
 import {
@@ -295,6 +299,28 @@ function onboarding(
   return Object.keys(out).length === 0 ? undefined : { secretScan: out };
 }
 
+// ---- AU-1 ----
+type AutoAccept = NonNullable<PolicySpec['autoAccept']>;
+
+function autoAccept(a: AutoAccept | undefined, b: AutoAccept | undefined, mode: Mode): AutoAccept | undefined {
+  // A pack policy never accepts on the owner's behalf: the base's rules stand as they are.
+  const bs = mode === 'floor' ? undefined : b;
+  if (a === undefined) return bs === undefined ? undefined : bs.map((r) => structuredClone(r));
+  if (bs === undefined) return a.map((r) => structuredClone(r));
+  const key = (r: AutoAccept[number]) =>
+    JSON.stringify([r.app, [...r.routes].sort(), [...r.requesters].sort(), r.expires]);
+  const theirs = new Set(bs.map(key));
+  return a.filter((r) => theirs.has(key(r))).map((r) => structuredClone(r));
+}
+
+function acceptFromTracker(a: boolean | undefined, b: boolean | undefined, mode: Mode): boolean | undefined {
+  const bs = mode === 'floor' ? undefined : b;
+  if (a === undefined) return bs;
+  if (bs === undefined) return a;
+  return a && bs;
+}
+// ---- end AU-1 ----
+
 /** Two policies combined by the table. `floor`: `b` is a pack policy and `a` the base. */
 export function meet(a: PolicySpec, b: PolicySpec, mode: Mode = 'table'): PolicySpec {
   const mt = prune({
@@ -314,6 +340,9 @@ export function meet(a: PolicySpec, b: PolicySpec, mode: Mode = 'table'): Policy
       }),
       packs: prune({ allow: intersect(a.packs?.allow, b.packs?.allow) }),
       onboarding: onboarding(a.onboarding, b.onboarding, mode),
+      // AU-1
+      autoAccept: autoAccept(a.autoAccept, b.autoAccept, mode),
+      acceptFromTracker: acceptFromTracker(a.acceptFromTracker, b.acceptFromTracker, mode),
     }) ?? {}
   );
 }

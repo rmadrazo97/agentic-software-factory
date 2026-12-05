@@ -6,7 +6,15 @@
 // event rendered from `EventFields`), add the "Merged" label, and one comment linking the merged
 // pull request. There is no code path that closes, reopens, edits or deletes an issue (inv-73).
 
-import type { AuthorOf, CreateItem, ItemFacts, RawText, SetMergedResult, Tracker } from '@asf/seams';
+import type {
+  AuthorOf,
+  CreateItem,
+  ItemFacts,
+  RawText,
+  SetMergedResult,
+  Tracker,
+  TrackerAcceptSignal,
+} from '@asf/seams';
 import { TrackerError } from '@asf/seams';
 import { TrackerAuth } from './auth.js';
 import { call, malformed, toTrackerError } from './errors.js';
@@ -23,6 +31,7 @@ import {
   judgeAuthor,
   MERGED_LABEL,
   mergedComment,
+  parseAcceptSignals,
   parseEvents,
   parseIssue,
   renderEvent,
@@ -158,6 +167,27 @@ export class GitHubTracker implements Tracker {
     );
     return 'set';
   }
+
+  // ---- AU-1 ----
+  /**
+   * The issue's accept signals (`parseAcceptSignals`). Reads the comments only to compare each to
+   * the fixed `/accept` text, and the issue events for the `factory:accept` label; no text is
+   * returned. A gone issue is `not-found`; any forge failure throws (nothing is accepted).
+   */
+  async acceptSignals(key: string): Promise<TrackerAcceptSignal[]> {
+    const n = issueNumberOf(key, this.o);
+    const issue = await this.issue(n);
+    if (!issue) throw new TrackerError('not-found', 'tracker: no such item');
+    const kit = this.auth.kit('read');
+    const comments = await call('GET issue comments', () =>
+      kit.paginate(kit.rest.issues.listComments, { ...this.repoArgs, issue_number: n, per_page: 100 }),
+    );
+    const events = await call('GET issue events', () =>
+      kit.paginate(kit.rest.issues.listEvents, { ...this.repoArgs, issue_number: n, per_page: 100 }),
+    );
+    return parseAcceptSignals(comments, events);
+  }
+  // ---- end AU-1 ----
 
   async authorOf(key: string): Promise<AuthorOf> {
     let n: number;

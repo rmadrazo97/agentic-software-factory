@@ -60,7 +60,9 @@ function strOrNull(v: unknown): string | null {
 export const ITEM_COLUMNS =
   'id, key, app, requester_id, state, route, reason, parent_id, created_at, updated_at, ' +
   'origin, raised_by, raised_run_id, private, evidence, occurrences, close_reason, closed_at, regression_of, ' +
-  'tracker_id, gated, event_kind, requester, onboard_repo';
+  'tracker_id, gated, event_kind, requester, onboard_repo, ' +
+  // AU-1 (migration 20261209000000000_accept): who asked.
+  'requester_kind';
 
 /**
  * v0.8's item columns, each present only when set (api: "Absent: read as null/false"), so a record
@@ -119,6 +121,10 @@ export function toWorkItem(r: Row): WorkItem {
           }
         : null,
     ...launchItemFields(r),
+    // AU-1: present only when recorded (an item made before AU-1 reads exactly as it did).
+    ...(typeof r.requester_kind === 'string'
+      ? { requestOrigin: r.requester_kind as NonNullable<WorkItem['requestOrigin']> }
+      : {}),
   };
 }
 
@@ -138,6 +144,8 @@ export function toBrief(r: Row): Brief {
     expiresAt: date(r.expires_at),
     // v0.4 (§3.4 step 2): set only on a redacted brief, whose body is then `{}`.
     ...(r.redacted_at === null || r.redacted_at === undefined ? {} : { redactedAt: date(r.redacted_at) }),
+    // AU-1: when the version was written (an accept signal on the issue counts only after it).
+    ...(r.created_at === null || r.created_at === undefined ? {} : { createdAt: date(r.created_at) }),
   };
 }
 

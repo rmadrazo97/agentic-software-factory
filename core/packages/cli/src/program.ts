@@ -35,7 +35,7 @@ import {
 } from './commands/control.js';
 import { credentialCheckCommand } from './commands/credential.js';
 import { digestCommand, parseWeek } from './commands/digest.js';
-import { explainCommand, parseRef, parseTarget } from './commands/explain.js';
+import { explainCommand, parseRef, parseTarget, parseWouldAccept, type WouldAccept } from './commands/explain.js';
 import { installCommand } from './commands/install.js';
 import { briefCommand, onboardCommand } from './commands/items.js';
 import { loginCommand, logoutCommand, startCommand, upCommand } from './commands/local.js';
@@ -408,9 +408,18 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .option('--diff <ref>', 'compare HEAD with <ref> from their merge base, as a pull request shows it', parseRef)
     .option('--path <dir>', 'a repo root holding .factory/, or the .factory folder', '.')
     .option('--json', 'print the rows as JSON')
+    // AU-1: which standing accept rule (policy.autoAccept) would accept such a brief.
+    .option(
+      '--would-accept <app:route:requester>',
+      'which standing accept rule would accept a brief, e.g. my-app:direct:owner (exit 1 when none)',
+      parseWouldAccept,
+    )
     .action(
-      run(async (target: string | undefined, o: { diff?: string; path: string; json?: boolean }) =>
-        explainCommand(deps, target, o),
+      run(
+        async (
+          target: string | undefined,
+          o: { diff?: string; path: string; json?: boolean; wouldAccept?: WouldAccept },
+        ) => explainCommand(deps, target, o),
       ),
     );
 

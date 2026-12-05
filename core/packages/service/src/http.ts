@@ -18,6 +18,8 @@ import {
   type ActionName,
   type ActionOutput,
   type Actor,
+  // AU-1
+  AGENT_SHELL_HEADER,
   API_ERROR_STATUS,
   ApiError,
   type ApiErrorBody,
@@ -387,7 +389,10 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       const userToken = req.headers[USER_TOKEN_HEADER];
       try {
         if (Array.isArray(userToken)) throw new ApiError('invalid-input', 'one user token only', 'user-token');
-        const caller = await callerFor(door, name, await userOf(userToken, name));
+        const called = await callerFor(door, name, await userOf(userToken, name));
+        // AU-1: the CLI's agent-session marker, an honesty signal read on `request` only.
+        const caller =
+          name === 'request' && req.headers[AGENT_SHELL_HEADER] === '1' ? { ...called, agentShell: true } : called;
         const out = await handler(input.data as never, caller);
         const checked = def.output.safeParse(out);
         if (!checked.success) {

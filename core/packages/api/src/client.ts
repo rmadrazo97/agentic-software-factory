@@ -13,7 +13,7 @@ import {
   type OptionalActionOutput,
 } from './actions.js';
 import type { DoorIdentity } from './door.js';
-import { DOOR_HEADER, USER_TOKEN_HEADER } from './door.js';
+import { AGENT_SHELL_HEADER, DOOR_HEADER, USER_TOKEN_HEADER } from './door.js';
 import { ApiError, ApiErrorBodySchema } from './errors.js';
 
 export interface ApiClientOptions {
@@ -31,6 +31,8 @@ export interface ApiClientOptions {
    * service acts as that person at their level. Absent: the call is the API token's (the owner's).
    */
   userToken?: string;
+  /** AU-1: the client runs in an agent session; sends `AGENT_SHELL_HEADER` (an honesty signal). */
+  agentShell?: boolean;
 }
 
 export type ApiClient = {
@@ -79,6 +81,8 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
         authorization: `Bearer ${o.apiToken}`,
         [DOOR_HEADER]: o.door.kind,
         ...(o.userToken ? { [USER_TOKEN_HEADER]: o.userToken } : {}),
+        // AU-1: the agent-session marker, an honesty signal the service records as the origin.
+        ...(o.agentShell === true ? { [AGENT_SHELL_HEADER]: '1' } : {}),
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),

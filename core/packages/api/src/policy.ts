@@ -1,5 +1,7 @@
 // One Policy document's guardrail fields (spec "Policy"; v0.3 §3.5), shared by `config.ts`
 // (`SpecApi.combine`, `EffectiveConfig`) and `pack.ts` (`CorePack.policies`). Types only.
+// AU-1: the standing accept rule's shape.
+import type { AutoAcceptRule } from './auto-accept.js';
 import type { AppReviews, AutoMergeMode, Tier } from './states.js';
 
 export type EgressLevel = 'none' | 'package-mirrors' | 'open';
@@ -41,4 +43,17 @@ export interface PolicySpec {
    * policy only: a pack policy cannot declare them (the combine floor drops them).
    */
   onboarding?: { secretScan?: Record<string, { fixtures: string[]; reason: string }> };
+  // ---- AU-1 (issue #20; plan-autonomy §4.1) ----
+  /**
+   * Standing accept rules (`auto-accept.ts`). A local policy only: a pack policy cannot declare
+   * them (refused by `checkSubset`; the combine floor drops them). Absent: no brief is accepted
+   * without a person.
+   */
+  autoAccept?: AutoAcceptRule[];
+  /**
+   * The owner may accept a draft on the item's issue (`/accept` comment or `factory:accept` label,
+   * by the owner's forge account). A local policy only. Absent or false: only the CLI and the page accept.
+   */
+  acceptFromTracker?: boolean;
+  // ---- end AU-1 ----
 }

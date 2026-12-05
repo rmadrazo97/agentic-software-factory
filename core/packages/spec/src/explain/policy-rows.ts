@@ -157,4 +157,16 @@ export function addPolicyRows(rows: RowList, policy: AttributedPolicy, o: Policy
     rows.add(e('fixtures'), entry.fixtures, at('onboarding', 'secretScan', url, 'fixtures'));
     rows.add(e('reason'), entry.reason, at('onboarding', 'secretScan', url, 'reason'));
   }
+
+  // ---- AU-1: standing accept rules, in order (the index a `brief.accepted` row names) ----
+  (p.autoAccept ?? []).forEach((rule, i) => {
+    const r = (rest: string) => path(`autoAccept[${i}].${rest}`);
+    const origin = at('autoAccept');
+    rows.add(r('app'), rule.app, origin);
+    rows.add(r('routes'), rule.routes, origin);
+    rows.add(r('requesters'), rule.requesters, origin);
+    rows.add(r('expires'), rule.expires, origin);
+  });
+  rows.add(path('acceptFromTracker'), p.acceptFromTracker, at('acceptFromTracker'));
+  // ---- end AU-1 ----
 }

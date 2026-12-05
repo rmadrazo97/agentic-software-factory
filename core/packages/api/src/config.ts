@@ -2,6 +2,8 @@
 // files at the control repo's protected head, and what the service enforces. Only the
 // `enforced` leaves of the subset table appear here; a refused leaf never loads.
 import { z } from 'zod';
+// AU-1: standing accept rules in the effective policy.
+import type { AutoAcceptRule } from './auto-accept.js';
 import type { DeployLaunchFields, DeployMode } from './deploy.js';
 import type { Repo } from './ids.js';
 import { AppNameSchema, RepoSchema, ShaSchema } from './ids.js';
@@ -466,6 +468,15 @@ export interface EffectivePolicy {
    * (`secret-fixtures.ts`). Absent: none declared, so every secret finding blocks onboarding.
    */
   onboarding?: { secretScan: Record<string, SecretScanFixtures> };
+  // ---- AU-1 (issue #20) ----
+  /**
+   * `autoAccept` after the combine (local policies only), in file order: the index a
+   * `brief.accepted` row names. Absent: no rule, so every brief waits for a person.
+   */
+  autoAccept?: AutoAcceptRule[];
+  /** `acceptFromTracker` (local policies only). Absent: the owner accepts on the CLI or the page only. */
+  acceptFromTracker?: boolean;
+  // ---- end AU-1 ----
 }
 
 export interface EffectiveConfig {

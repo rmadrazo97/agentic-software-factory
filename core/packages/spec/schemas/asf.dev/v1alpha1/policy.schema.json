@@ -207,6 +207,16 @@
             }
           }
         },
+        "autoAccept": {
+          "description": "Standing accept rules (AU-1, issue 20): a draft brief that matches one is accepted by the service on the owner's behalf and recorded with the rule's index and commit. A local policy only. Never for onboarding, program, private items, briefs with open questions, apps below level 2, cross-app items, expired rules or a non-owner author.",
+          "type": "array",
+          "maxItems": 50,
+          "items": { "$ref": "#/$defs/autoAcceptRule" }
+        },
+        "acceptFromTracker": {
+          "description": "AU-1: the owner may accept a draft brief on the item's issue, with a /accept comment or the factory:accept label, by the owner's own forge account. A local policy only.",
+          "type": "boolean"
+        },
         "packs": {
           "title": "PackTrust",
           "type": "object",
@@ -256,6 +266,37 @@
         "reviews": {
           "description": "Required reviews on this app's repo (decision 75). required (the default): the default branch needs one approval and a code owner's review. optional: the client relaxed them on this repo; the CI credential check still wants a pull request, required status checks, no force-push, no deletion and CODEOWNERS, and low-risk auto-merge may merge here. A pack policy cannot set optional.",
           "enum": ["required", "optional"]
+        }
+      }
+    },
+    "autoAcceptRule": {
+      "title": "AutoAcceptRule",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["app", "routes", "requesters", "expires"],
+      "properties": {
+        "app": { "$ref": "#/$defs/dnsLabel" },
+        "routes": {
+          "description": "Triage routes the rule accepts. program and onboard are never accepted by a rule.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["direct", "brief", "spec"] }
+        },
+        "requesters": {
+          "description": "Who asked: owner (the owner's own request or issue), owner-agent (the owner's request from an agent session, self-reported), raised (an agent-raised item with checked evidence), follow-up (the owner's comment on an item's issue or pull request), level:ship and level:build (a team member's tracker issue whose author the people registry places at that level, checked on the poll and again before the accept). level:propose is never auto-accepted.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["owner", "owner-agent", "raised", "follow-up", "level:ship", "level:build"]
+          }
+        },
+        "expires": {
+          "description": "YYYY-MM-DD (UTC): from 00:00 that day the rule no longer applies.",
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         }
       }
     },

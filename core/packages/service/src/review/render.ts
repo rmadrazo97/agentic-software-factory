@@ -2,7 +2,7 @@
 // the service computed itself (checks, lines, paths hit, tier and why, coverage), stamped with
 // the key and run (or, v0.2, the session head it reviewed). Model text is data: it is masked, kept on one line per cell, and cannot
 // mention anyone, open an HTML comment or hide text.
-import { mask, type ReviewBrief, type TierReason, VERIFY_STATUS_CONTEXT } from '@asf/api';
+import { acceptedViaLine, mask, type ReviewBrief, type TierReason, VERIFY_STATUS_CONTEXT } from '@asf/api';
 import type { TierDecision } from '../context.js';
 import type { CoverageFact } from '../gates/tier.js';
 import type { Check } from './rules.js';
@@ -23,6 +23,12 @@ export interface ReviewFacts {
   diffTruncated: boolean;
   /** What the service set on `factory/verify`; null when setting it failed. */
   verifyStatus: 'success' | 'failure' | null;
+  /**
+   * AU-1 (plan-autonomy §4.7): how the brief was accepted when the service accepted it on the
+   * owner's behalf (a standing rule and its commit, or the owner on the item's issue). Absent or
+   * null: a person accepted on the CLI or the page, and no line is added (today's comment).
+   */
+  accepted?: { via: 'rule'; rule: { index: number; commit: string } } | { via: 'tracker' } | null;
 }
 
 const TIER_REASON_TEXT: Record<TierReason, string> = {
@@ -103,5 +109,11 @@ export function renderReviewComment(brief: ReviewBrief, f: ReviewFacts): string 
     `- Diff given to verify: ${f.diffTruncated ? 'truncated' : 'complete'}`,
     `- \`${VERIFY_STATUS_CONTEXT}\`: ${f.verifyStatus ?? 'not set'}`,
   );
+  // AU-1: the audit line of an accept the service made for the owner (fixed words, a hex commit).
+  if (f.accepted) {
+    lines.push(
+      `- Brief: ${f.accepted.via === 'rule' ? acceptedViaLine('rule', f.accepted.rule) : acceptedViaLine('tracker')}`,
+    );
+  }
   return lines.join('\n');
 }

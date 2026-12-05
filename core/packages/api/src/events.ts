@@ -317,9 +317,17 @@ export const LOG_EVENTS = {
       /** Null only for an event item's service-built brief (3.6: nobody accepts it). */
       acceptorId: PersonRefSchema.nullable(),
       /** v1.x ACC: `page` when the accept completed on the accept page; absent for every other door. */
-      via: z.enum(['page']).optional(),
+      /**
+       * AU-1: `rule` when a standing rule accepted on the owner's behalf (with `rule`), `tracker`
+       * when the owner accepted on the item's issue. The acceptor is then the configured owner.
+       */
+      via: z.enum(['page', 'rule', 'tracker']).optional(),
+      /** AU-1: the rule's index in the effective `policy.autoAccept` and the control-repo commit. */
+      rule: z.object({ index: z.number().int().nonnegative(), commit: ShaSchema }).strict().optional(),
     })
-    .strict(),
+    .strict()
+    // AU-1: a rule is named exactly on an accept by rule.
+    .refine((d) => (d.via === 'rule') === (d.rule !== undefined), { message: 'rule is set exactly when via is rule' }),
   'brief.refused': z
     .object({
       check: z.enum(BRIEF_REFUSAL_CHECKS),

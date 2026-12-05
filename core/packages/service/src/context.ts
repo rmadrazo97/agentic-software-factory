@@ -248,6 +248,11 @@ export interface Caller {
    * door kind (`DOOR_KINDS` stays three, ADR-0003).
    */
   via?: AcceptVia;
+  /**
+   * AU-1 (plan-autonomy §4.2): the CLI sent `AGENT_SHELL_HEADER` (it runs in an agent session). Read on
+   * `request` only, where the item's origin becomes `owner-agent`. Self-reported: an honesty signal.
+   */
+  agentShell?: boolean;
 }
 
 /**

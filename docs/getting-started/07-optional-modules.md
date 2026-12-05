@@ -453,6 +453,55 @@ This sets aside one rule of the design (the Analyzer "publishes no port"), which
 
 **Off.** Remove `redactor` and restart: triage uses the built-in mask only. Stop the container.
 
+<!-- AU-1: standing accept rules and accept from the tracker (plan-autonomy §3, §4; issue #20) -->
+## AU-1: standing accept rules and accept from the tracker
+
+**What it does.** Two switches that let a brief start without `factory accept`:
+
+- **Standing rules** (`autoAccept`). A rule names one app, the routes it covers (`direct`, `brief`, `spec`), who may have asked, and an end date. A draft brief that fits a rule is accepted by the service for you on the next intake tick. The run starts as if you had accepted it on the CLI.
+- **Accept from the tracker** (`acceptFromTracker`). You comment exactly `/accept` on the item's issue, or add the `factory:accept` label. The service accepts the draft, from the forge's record of who did it. A team member at Build or Ship level may do the same.
+
+**Who may have asked** (`requesters`):
+
+| Value | Meaning |
+|---|---|
+| `owner` | You: `factory request` in a plain terminal, or an issue you filed |
+| `owner-agent` | You, from an agent session (`CLAUDECODE` or `CLAUDE_CODE_ENTRYPOINT` is set) or the MCP door. This is self-reported: an honesty signal, not a gate |
+| `raised` | An item an agent raised, with checked evidence |
+| `follow-up` | Your comment on an item's issue or pull request (AU-2) |
+| `level:ship`, `level:build` | A team member's issue. The level comes from the people registry (`policy.levels`), read from the forge's record of the issue's author on the poll and again before the accept |
+
+A Propose-level member's request is never accepted by a rule: a Build or Ship person accepts it, on the CLI or with `/accept` on the issue. An unknown author is never accepted by a rule. Comment and issue text never acts: only the forge's record of who commented or labelled counts. The factory App's own acts never count.
+
+**Never accepted by a rule.** Onboarding, a Program and its children, private items, briefs with open questions, apps below level 2 (no `request` in the app's triggers), cross-app items, expired rules, non-owner authors (and Propose members), event items, gated items, raised items without checked evidence.
+
+**Switch on.** In `.factory/policies/local.yaml`, under `spec`:
+
+```yaml
+  autoAccept:
+    - app: my-app
+      routes: [direct]
+      requesters: [owner, level:ship, level:build]
+      expires: 2027-03-01          # the rule stops applying at 00:00 UTC on this date
+  acceptFromTracker: true
+```
+
+Only one local policy may set them. A pack policy never can. A wrong value (an unknown app, a `program` route, `level:propose`, a date that does not exist) makes `factory validate .` refuse with a named problem.
+
+**Check.**
+
+```sh
+factory validate .
+factory explain policy.autoAccept
+factory explain --would-accept my-app:direct:owner      # exit 0: names the rule; exit 1: says why not
+factory explain --would-accept my-app:direct:level:propose
+```
+
+After a merge, an accepted item's `factory status <key>` says `accepted: accepted by standing rule 0 (policy.autoAccept[0]) at control commit <sha>`, or `accepted on the tracker by a forge-verified person allowed to accept`. The pull request's review brief carries the same line. `service.log` has `intake.auto-accept.accepted` or `intake.tracker-accept.accepted`, and `intake.auto-accept.excluded` (with the reason code) for a draft a rule did not take.
+
+**Off.** Remove `autoAccept` and `acceptFromTracker` and merge. Drafts wait for `factory accept` again. A rule also stops on its `expires` date by itself.
+<!-- end AU-1 -->
+
 ---
 
 ## What is not built yet

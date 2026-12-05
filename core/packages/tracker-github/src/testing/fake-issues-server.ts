@@ -34,7 +34,7 @@ interface EIssue {
   createdAt: number;
   updatedAt: number;
   closedAt: number | null;
-  comments: { id: number; body: string; userId: number; viaAppId: number | null }[];
+  comments: { id: number; body: string; userId: number; viaAppId: number | null; at?: number }[];
   events: { id: number; event: string; at: number; actorId: number; label?: string; viaAppId: number | null }[];
   /** Transferred: GET answers 301 to this repo and number. */
   movedTo: { repo: Repo; number: number } | null;
@@ -229,11 +229,18 @@ export class FakeIssuesServer {
     i.updatedAt = this.nowMs;
   }
 
-  /** A person comments (comments are never read by the adapter). */
-  comment(repo: Repo, n: number, userId: number, body: string): void {
+  /** A person comments (only AU-1's `acceptSignals` reads comments, to compare them). */
+  comment(repo: Repo, n: number, userId: number, body: string, o: { viaAppId?: number } = {}): void {
     const i = this.issueOf(repo, n);
-    i.comments.push({ id: this.nextId++, body, userId, viaAppId: null });
+    i.comments.push({ id: this.nextId++, body, userId, viaAppId: o.viaAppId ?? null, at: this.nowMs });
     i.updatedAt = this.nowMs;
+  }
+
+  // AU-1: logins the fake answers for user IDs (a filed issue's author is known already).
+  readonly logins = new Map<number, string>();
+  private loginOf(id: number): string {
+    if (id === this.botId) return this.botLogin;
+    return this.logins.get(id) ?? `user${id}`;
   }
 
   transfer(repo: Repo, n: number, to: Repo): number {
@@ -546,7 +553,8 @@ export class FakeIssuesServer {
       const events = i.events.map((ev) => ({
         id: ev.id,
         event: ev.event,
-        actor: { id: ev.actorId, login: ev.actorId === this.botId ? this.botLogin : `user${ev.actorId}` },
+        // AU-1: the actor's type and known login, as GitHub answers them.
+        actor: { id: ev.actorId, login: this.loginOf(ev.actorId), type: ev.actorId === this.botId ? 'Bot' : 'User' },
         created_at: iso(ev.at),
         performed_via_github_app: ev.viaAppId === null ? null : { id: ev.viaAppId },
         ...(ev.label ? { label: { name: ev.label, color: 'ededed' } } : {}),
@@ -563,9 +571,20 @@ export class FakeIssuesServer {
       }
       return [200, i.labels.map((name, idx) => ({ id: idx + 1, name }))];
     }
+    // AU-1: the comments, as GitHub lists them (oldest first).
+    if (sub === '/comments' && method === 'GET') {
+      const comments = i.comments.map((c) => ({
+        id: c.id,
+        body: c.body,
+        user: { id: c.userId, login: this.loginOf(c.userId), type: c.userId === this.botId ? 'Bot' : 'User' },
+        created_at: iso(c.at ?? i.updatedAt),
+        performed_via_github_app: c.viaAppId === null ? null : { id: c.viaAppId },
+      }));
+      return this.page(comments, q, `${base}/issues/${i.number}/comments`);
+    }
     if (sub === '/comments' && method === 'POST') {
       if (typeof body.body !== 'string' || body.body.length === 0) return [422, { message: 'Validation Failed' }];
-      const c = { id: this.nextId++, body: body.body, userId: this.botId, viaAppId: this.appId };
+      const c = { id: this.nextId++, body: body.body, userId: this.botId, viaAppId: this.appId, at: this.nowMs };
       i.comments.push(c);
       i.updatedAt = this.nowMs;
       return [201, { id: c.id, body: c.body, user: { id: this.botId, login: this.botLogin, type: 'Bot' } }];

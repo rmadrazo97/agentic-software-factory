@@ -345,5 +345,20 @@ function packSwitchProblems(f: ManifestFile): SpecProblem[] {
       ),
     );
   }
+  // ---- AU-1: only the factory's own policy accepts on the owner's behalf ----
+  for (const field of ['autoAccept', 'acceptFromTracker'] as const) {
+    if (spec?.[field] === undefined) continue;
+    out.push(
+      problem(
+        'subset',
+        UNSUPPORTED_RULE,
+        f.path,
+        f.parsed.locate(['spec', field]),
+        `${field} is not supported in a pack policy: only the factory policy, merged by a person, accepts briefs on the owner's behalf`,
+        `Remove ${field}.`,
+      ),
+    );
+  }
+  // ---- end AU-1 ----
   return out;
 }

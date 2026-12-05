@@ -52,6 +52,16 @@ export interface PolicySpec {
   ceilings?: Ceilings;
   dataBoundaries?: DataBoundaries;
   onboarding?: Onboarding;
+  /**
+   * Standing accept rules (AU-1, issue 20): a draft brief that matches one is accepted by the service on the owner's behalf and recorded with the rule's index and commit. A local policy only. Never for onboarding, program, private items, briefs with open questions, apps below level 2, cross-app items, expired rules or a non-owner author.
+   *
+   * @maxItems 50
+   */
+  autoAccept?: AutoAcceptRule[];
+  /**
+   * AU-1: the owner may accept a draft brief on the item's issue, with a /accept comment or the factory:accept label, by the owner's own forge account. A local policy only.
+   */
+  acceptFromTracker?: boolean;
   packs?: PackTrust;
 }
 /**
@@ -172,6 +182,28 @@ export interface SecretFixtures {
    * Why these paths hold token-shaped text that is not a secret. One line, shown in the onboarding report.
    */
   reason: string;
+}
+export interface AutoAcceptRule {
+  app: DnsLabel;
+  /**
+   * Triage routes the rule accepts. program and onboard are never accepted by a rule.
+   *
+   * @minItems 1
+   */
+  routes: ["direct" | "brief" | "spec", ...("direct" | "brief" | "spec")[]];
+  /**
+   * Who asked: owner (the owner's own request or issue), owner-agent (the owner's request from an agent session, self-reported), raised (an agent-raised item with checked evidence), follow-up (the owner's comment on an item's issue or pull request), level:ship and level:build (a team member's tracker issue whose author the people registry places at that level, checked on the poll and again before the accept). level:propose is never auto-accepted.
+   *
+   * @minItems 1
+   */
+  requesters: [
+    "owner" | "owner-agent" | "raised" | "follow-up" | "level:ship" | "level:build",
+    ...("owner" | "owner-agent" | "raised" | "follow-up" | "level:ship" | "level:build")[]
+  ];
+  /**
+   * YYYY-MM-DD (UTC): from 00:00 that day the rule no longer applies.
+   */
+  expires: string;
 }
 export interface PackTrust {
   /**

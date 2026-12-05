@@ -75,6 +75,11 @@
 // have no `apps` entry anywhere). Each glob passes `fixtureGlobProblem`; a pack repo's policy cannot
 // declare any (refused by `checkSubset`; the combine table's floor drops them anyway).
 //
+// AU-1 (issue #20): `autoAccept[].{app, routes, requesters, expires}` and `acceptFromTracker` (new
+// leaves), enforced: the service accepts a matching draft on the owner's behalf, or the owner's
+// accept on the item's issue. A rule names a configured app and a real date; a pack repo's policy
+// cannot declare either (refused by `checkSubset`; the combine table's floor drops them anyway).
+//
 // v1.x CHT (decision 65): `factory:spec.chat.history` is enforced (default false): it reaches
 // `EffectiveConfig.chat` only when written, and the team chat door reads it.
 //
@@ -86,6 +91,8 @@ import {
   AUTO_MERGE_MODE,
   fixtureGlobProblem,
   HISTORY_MODES,
+  // AU-1
+  isCalendarDate,
   MAP_SUBSET_ROWS,
   ONBOARD_TRIGGERS,
   RAISE_TOOL,
@@ -178,6 +185,36 @@ const APP_REVIEWS_REASON =
 const RAISE_CAP = 'the raise admission caps, counted under the raise lock (built-in default 2 a day, 3 open)';
 const SECRET_FIXTURES =
   "onboarding's secret scan (issue 24): a finding in a declared fixture path of the repo is counted as a fixture and does not block; private keys, live payment keys, files secret by name, .env*, a secrets folder at any depth, *.pem and *.key (any case) always block; a glob must name a test folder, a test file word before a literal extension, a literal file, or a fully literal folder chain with a literal extension; a pack policy cannot declare fixtures";
+// ---- AU-1 ----
+const AUTO_ACCEPT =
+  "standing accept rules (AU-1, issue 20): the service accepts a draft brief that matches a rule's app, route and requester before its expiry, on the owner's behalf, and records the rule and its commit; never onboarding, program, private, open questions, below level 2, cross-app or a non-owner author; a pack policy cannot declare rules";
+const ACCEPT_FROM_TRACKER =
+  "accept from the tracker (AU-1): the owner's /accept comment or factory:accept label on the item's issue, checked against the owner's forge account, accepts the latest draft; a pack policy cannot set it";
+/** AU-1: the rule a refused standing accept rule is reported under. */
+export const AUTO_ACCEPT_RULE = 'policy.auto-accept';
+
+/** AU-1: a rule names an app the factory lists (when it lists any). */
+export const autoAcceptAppNarrow = (v: SubsetValue): Narrowing => {
+  const apps = v.factory?.spec.apps;
+  if (apps === undefined || typeof v.value !== 'string' || Object.hasOwn(apps, v.value)) return null;
+  return {
+    refuse: `the standing accept rule names the app ${JSON.stringify(v.value)}, which factory.yaml does not list`,
+    fix: 'Name an app from factory.yaml apps, or remove the rule.',
+    rule: AUTO_ACCEPT_RULE,
+  };
+};
+
+/** AU-1: `expires` is a real calendar date. */
+export const autoAcceptExpiresNarrow = (v: SubsetValue): Narrowing => {
+  if (typeof v.value === 'string' && isCalendarDate(v.value)) return null;
+  return {
+    refuse: `the standing accept rule expires on ${JSON.stringify(v.value)}, which is not a calendar date`,
+    fix: 'Write the date as YYYY-MM-DD, such as 2027-01-31.',
+    rule: AUTO_ACCEPT_RULE,
+  };
+};
+// ---- end AU-1 ----
+
 // v1.x MAP (wave 2 wiring): `path` and `readers` are MAP's own rows; `environment` stays refused.
 const NO_ENVIRONMENT =
   "no sandbox adapter boots an app's devcontainer yet: environment stays refused until one does (MAP)";
@@ -734,6 +771,13 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   { path: 'policy:spec.onboarding.secretScan.*.reason', class: 'enforced', reason: SECRET_FIXTURES },
   { path: 'policy:spec.packs', class: 'enforced', reason: PACK_TRUST },
   { path: 'policy:spec.packs.allow', class: 'enforced', reason: PACK_TRUST },
+  // AU-1
+  { path: 'policy:spec.autoAccept', class: 'enforced', reason: AUTO_ACCEPT },
+  { path: 'policy:spec.autoAccept[].app', class: 'enforced', reason: AUTO_ACCEPT, narrow: autoAcceptAppNarrow },
+  { path: 'policy:spec.autoAccept[].routes', class: 'enforced', reason: AUTO_ACCEPT },
+  { path: 'policy:spec.autoAccept[].requesters', class: 'enforced', reason: AUTO_ACCEPT },
+  { path: 'policy:spec.autoAccept[].expires', class: 'enforced', reason: AUTO_ACCEPT, narrow: autoAcceptExpiresNarrow },
+  { path: 'policy:spec.acceptFromTracker', class: 'enforced', reason: ACCEPT_FROM_TRACKER },
 
   // ---- agents/<name>.md, a pack's pack.yaml, factory.lock ----
   // A pack's agents and skills are read by loadPack (pack/load.ts), not by these rows: local

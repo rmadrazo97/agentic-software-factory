@@ -10,6 +10,10 @@ import {
   type ItemFacts,
   type ItemStatus,
   PACKAGE_TOKEN_RE,
+  // AU-1
+  TRACKER_ACCEPT_COMMENT,
+  TRACKER_ACCEPT_LABEL,
+  type TrackerAcceptSignal,
   TrackerError,
   WORK_ITEM_KEY_RE,
 } from '@asf/seams';
@@ -204,6 +208,52 @@ export function judgeAuthor(i: GhIssue): AuthorOf {
   if (u.type !== 'User' || u.id === GHOST_ID) return { forgeId: null, reason: 'missing' };
   return { forgeId: u.id, reason: 'user' };
 }
+
+// ---- AU-1: accept signals (plan-autonomy §4.2, §4.5) ----
+
+/**
+ * Who acted, as the forge records it: a person's numeric ID and login, or null for anything that is
+ * not one person acting for themself (a bot, any App, the factory's own App, a deleted account, an
+ * unreadable record). Never the `author_association` field or anything in the text.
+ */
+function personActor(user: unknown, via: unknown): { id: number; login: string } | null {
+  if (via !== null && via !== undefined) return null;
+  const u = obj(user);
+  if (!u) return null;
+  const id = posInt(u.id);
+  if (id === null || id === GHOST_ID || typeof u.login !== 'string' || u.type !== 'User') return null;
+  if (/\[bot\]$/i.test(u.login)) return null;
+  return { id, login: u.login };
+}
+
+/**
+ * The accept signals among an issue's comments and events, oldest first: a comment whose whole
+ * text, trimmed, is `TRACKER_ACCEPT_COMMENT`, and each `labeled` event adding `TRACKER_ACCEPT_LABEL`.
+ * A comment's text is compared, never kept. An off-shape entry is skipped (it accepts nothing).
+ */
+export function parseAcceptSignals(comments: unknown, events: unknown): TrackerAcceptSignal[] {
+  if (!Array.isArray(comments)) throw malformed('issue comments');
+  if (!Array.isArray(events)) throw malformed('issue events');
+  const out: TrackerAcceptSignal[] = [];
+  for (const raw of comments) {
+    const c = obj(raw);
+    if (!c || typeof c.body !== 'string' || c.body.trim() !== TRACKER_ACCEPT_COMMENT) continue;
+    const at = parseTime(c.created_at);
+    if (!at) continue;
+    const who = personActor(c.user, c.performed_via_github_app);
+    out.push({ kind: 'comment', actorId: who?.id ?? null, actorLogin: who?.login ?? null, at });
+  }
+  for (const raw of events) {
+    const e = obj(raw);
+    if (e?.event !== 'labeled' || obj(e.label)?.name !== TRACKER_ACCEPT_LABEL) continue;
+    const at = parseTime(e.created_at);
+    if (!at) continue;
+    const who = personActor(e.actor, e.performed_via_github_app);
+    out.push({ kind: 'label', actorId: who?.id ?? null, actorLogin: who?.login ?? null, at });
+  }
+  return out.sort((a, b) => a.at.getTime() - b.at.getTime());
+}
+// ---- end AU-1 ----
 
 // ---- texts this adapter writes (fixed fields only) ----
 
