@@ -72,6 +72,9 @@ import { createHealth, createHealthz, type HealthProbe } from './health.js';
 import { createHttpApi, type DoorAuthorization, type HttpApi } from './http.js';
 import { privateTracker, routedTracker } from './items/index.js';
 import type { People } from './launch-context.js';
+// AU-17: the rule suggestions (optional action `learnSuggestions`).
+import { learnOn, lessonsOf } from './learn/record.js';
+import { ruleSuggestions } from './learn/suggest.js';
 import {
   isLocalMode,
   localModeAppProblems,
@@ -736,16 +739,24 @@ export async function startService(
 
     // v0.8 (3.1): `GET /healthz`, the fixed health fields, under the same token and Host rules.
     const healthz = createHealthz({ health, store, now: () => clock.now() });
+    // AU-17: the rule suggestions, bound with the store's lessons port and served only while the
+    // applied policy says `learn: true` (off: the route answers as an unbound one; X-1).
+    const learnServing = lessonsOf(store) !== null;
     const api: HttpApi = createHttpApi({
-      ...(askServing || chatServing
+      ...(askServing || chatServing || learnServing
         ? {
             optional: {
               ...(askServing ? { ask: (input, caller, user) => askServing.ask(input, caller, user) } : {}),
               // v1.x CHT (wave 2): the `slack` door's link actions.
               ...(chatServing ? chatServing.optional : {}),
+              // AU-17
+              ...(learnServing
+                ? { learnSuggestions: async (input) => ({ suggestions: await ruleSuggestions(ctx, input.app) }) }
+                : {}),
             },
           }
         : {}),
+      ...(learnServing ? { learnOn: () => learnOn(ctx) } : {}),
       // v1.x CHT (wave 2): the team routes (`slack` door only), only while the chat door is on.
       ...(chatServing ? { team: chatServing.team } : {}),
       apiToken,

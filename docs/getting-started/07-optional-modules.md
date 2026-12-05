@@ -795,6 +795,32 @@ These are not modules, but each has a switch, and absent means today's install. 
 **Conflict fixes (always on, no switch).** When a factory pull request conflicts with its base, the service runs one fix step on it. The step's checkout is the base branch merged into the pull request's branch. The agent resolves the conflicts, keeping both sides' intent, and runs the app's checks. The service pushes a merge commit and the run goes back to waiting on CI. This budget (one step per run) is separate from the budget for red checks and requested changes. If the step fails, leaves conflict markers, or the pull request conflicts again, `factory needs-you` shows the pull request with **needs you: conflict**. Merge the base branch yourself and push: the run carries on from your push. A conflicting pull request is not checked, verified or merged while it waits.
 <!-- end AU-12 -->
 
+<!-- AU-17 begin: the factory learns (plan-autonomy §3) -->
+## AU-17: learning (`policy.spec.learn`)
+
+**In short.** One switch in your own policy. The factory keeps fixed-field lessons per app, the weekly curator run may propose a short `context/lessons.md` for you to merge, and `factory digest` and `factory needs-you` suggest standing accept rules. Nothing is applied without you.
+
+**What it keeps.** One lesson per event, as codes and numbers only: your change-request reviews on factory pull requests, factory pull requests closed without merging, the review agent's findings (once AU-4's review step is on), and your comments that became follow-ups. Each lesson holds a category, a coarse area (a path class such as `dependency-manifest`, or the top folder name), a severity, the item's route and key, a count and a date. Never a review, comment, finding or title text. Lessons expire after 90 days. A private item leaves none.
+
+**Switch on.** In the factory's own policy (a pack policy cannot set it), merged by you:
+
+```yaml
+# .factory/policies/local.yaml
+spec:
+  learn: true
+```
+
+For the lessons file you also need the CUR curator lane (above); the lessons proposal rides on its weekly run.
+
+**How it behaves.**
+- **Lessons file.** When the curator's own plan has nothing to propose and no curator pull request is open, its run may open one pull request from `factory/context-review/les-…` that writes `context/lessons.md` (the app root's, with MAP): at most 40 lines, the five most frequent lessons first. It never auto-merges. At most one a week per app. Closing it declines that content for good, even if you delete the branch; new lessons make a new proposal.
+- **Rule suggestions.** When you accepted at least 5 items of one app and route in 30 days, all merged with no changes requested, and no `autoAccept` rule covers them, `factory digest` and `factory needs-you` print "You accepted N <route> items on <app> in 30 days with no changes requested — add a standing rule?" with the exact `spec.autoAccept` lines (AU-1). The factory never writes or applies the rule: you add the lines and merge.
+
+**Check.** `factory explain policy.learn` shows `true` with its line. After a change request or a closed factory pull request, the curator's next run (with lessons) logs `curator.proposed`. `factory needs-you` prints suggestions once there are enough clean accepts.
+
+**Off.** Remove `learn` (or set `false`) and merge. Nothing new is recorded, proposed or suggested; kept lessons expire on their own. Close any open lessons pull request.
+<!-- AU-17 end -->
+
 ---
 
 ## What is not built yet

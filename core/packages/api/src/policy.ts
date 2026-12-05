@@ -65,4 +65,7 @@ export interface PolicySpec {
   /** AU-4: the independent review agent after verify; `fixOn`, the severities that start a fix step. */
   reviewAgent?: { fixOn?: ReviewSeverity[] };
   // ---- end AU-3, AU-4 ----
+  // ---- AU-17: `learn`, the learning switch (fixed-field lessons, the lessons proposal, rule
+  // suggestions). A local policy only (a pack policy cannot set it). Absent or false: off. ----
+  learn?: boolean;
 }

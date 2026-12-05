@@ -235,6 +235,8 @@ export function buildEffectiveConfig(
     ...(combined.reviewAgent !== null
       ? { reviewAgent: { fixOn: combined.reviewAgent.fixOn ?? [...REVIEW_FIX_ON_DEFAULT] } }
       : {}),
+    // AU-17: set only when the combined local policies say `learn: true` (absent stays absent: X-1).
+    ...(combined.learn === true ? { learn: true as const } : {}),
   };
 
   return {

@@ -492,6 +492,11 @@ export interface EffectivePolicy {
   /** AU-4: set only when a local policy turns the review agent on; `fixOn` filled (default high, medium). */
   reviewAgent?: { fixOn: ReviewSeverity[] };
   // ---- end AU-3, AU-4 ----
+  /**
+   * AU-17: `learn: true` in a local policy (no local policy sets false). Absent: off, so no lesson
+   * is recorded, no lessons proposal made and no rule suggested (X-1).
+   */
+  learn?: true;
 }
 
 export interface EffectiveConfig {

@@ -95,6 +95,8 @@ export interface CombinedPolicy {
   followUpOnExhausted: boolean | null;
   reviewAgent: { fixOn: ReviewSeverity[] | null } | null;
   // ---- end AU-3, AU-4 ----
+  /** AU-17: `learn`; null when no policy sets it. */
+  learn: boolean | null;
 }
 
 /** A parsed Policy document's spec as the api's `PolicySpec` (the same fields). */
@@ -169,6 +171,8 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
     fixSteps: spec.fixSteps ?? null,
     followUpOnExhausted: spec.followUpOnExhausted ?? null,
     reviewAgent: spec.reviewAgent ? { fixOn: spec.reviewAgent.fixOn ? [...spec.reviewAgent.fixOn] : null } : null,
+    // AU-17
+    learn: spec.learn ?? null,
   };
 }
 

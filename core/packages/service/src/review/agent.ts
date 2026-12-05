@@ -8,6 +8,7 @@
 // budget (AU-3); past it, nothing starts and the owner decides. Off (`policy.reviewAgent` absent):
 // nothing here runs, as before. The agent's words are data: they reach the fix step only as its
 // masked review text, never as an instruction to the service.
+
 import {
   type LogEntryInput,
   maskDeep,
@@ -19,6 +20,7 @@ import {
   reviewWantsFix,
 } from '@asf/api';
 import type { RunStepResult, ServiceContext } from '../context.js';
+import { recordReviewFindings } from '../learn/record.js';
 import { fitsBudget, startFix } from './fix.js';
 import { code, inline } from './render.js';
 import { fixBudget } from './rules.js';
@@ -181,6 +183,8 @@ export async function reviewAgentPhase(ctx: ServiceContext, f: VerifyRequest): P
     ctx.log.warn('review.comment_failed', { runId: run.id });
   }
   await logAgent(ctx, run, result.stepId, { headSha: pr.headSha, verdict: out.verdict, ...counts(out), posted, fix });
+  // AU-17: the findings become fixed-field lessons (only while `learn` is on; never text).
+  await recordReviewFindings(ctx, { ...run, headSha: pr.headSha }, out.findings);
   if (!fix) return 'merge-check';
   await startFix(ctx, { ...f, cause: 'review', failedChecks: [], agentText: agentFixText(out, fixOn) });
   return 'wait';

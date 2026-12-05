@@ -164,6 +164,8 @@ describe('launch migration file', () => {
       '20261209000000004_review.sql',
       // AU-19: autonomy, the visual pack's item_visuals.
       '20261209000000010_visual.sql',
+      // AU-17 (plan-autonomy §3): lessons and lessons proposals, empty while `learn` is off.
+      '20261209000000011_learn.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {
