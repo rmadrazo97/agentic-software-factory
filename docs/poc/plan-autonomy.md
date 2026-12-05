@@ -45,6 +45,9 @@ The always-human gates stay in place: `.github/**`, `.factory/**`, `CODEOWNERS`,
 | AU-8 | **Skills in tiers** (#14), validate (#29): `apps.<app>.skills` attaches local or pack skills to one app; their text reaches spec, build, fix, verify and review. Validate accepts what onboarding writes | Field absent | D |
 | AU-9 | **First-use fixes**: onboarding records the app's real commit (§6.6); `checkWorkflow` accepts `${{ matrix.* }}` when every matrix value is a literal hosted label; #7 (draft brief, local sandbox line); #12 (failure reason, retry onboarding); #3 (macOS grep) | n/a | D |
 | AU-10 | **Guide 08, "Work with your factory like a team"**: asking from a phone, the recommended owner rules, what stays human; skill `/factory-ask` for a local Claude Code session | n/a | me |
+| AU-11 | **One-command install, several factories**: setup keeps each value as soon as it is valid (#2); the core pack is pinned from the factory checkout, with no pack repo and no tag dance (#4); a GitHub plan check before rulesets; local mode gets a generous run cap from one source of truth; named instances (#18) | n/a (today's install = instance `default`) | E |
+| AU-12 | **Parallel runs don't collide**: a PR that conflicts with its base gets a `conflict` fix step that merges the base into its own branch, on its own budget, instead of waiting for a person. Also a fast digest (#22) and the flaky `door.auth` test (#15) | Always on | F (after C) |
+| AU-13 | **Local mode proven on a real VM** (handoff §7.3): a smoke job that boots the Lima VM and runs one build step that writes a file | A `.github/` workflow: owner-merged | owner |
 
 ## 4. Safety lines
 
@@ -65,6 +68,8 @@ The always-human gates stay in place: `.github/**`, `.factory/**`, `CODEOWNERS`,
 | 88 | Independent review agent on every run where `reviewAgent` is set (AU-4); fix budget split and hand-over (AU-3) |
 | 89 | `agent-reviewed` auto-merge tier on the owner's own repos (decision 47 scope), never on client work without that client's written choice |
 | 90 | Check-weakening guard (AU-6) and per-app toolchains (AU-7) |
+
+**Owner calls.** The owner said on 2026-12-04: "when a call is the owner's, a Fable agent may decide it." Open calls from this build go to a Fable agent with the plan and the safety lines. Its answers are recorded as *decided by delegate*, and the owner can reverse them.
 
 ## 6. Done when
 
