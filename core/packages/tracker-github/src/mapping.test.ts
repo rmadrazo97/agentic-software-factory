@@ -176,6 +176,13 @@ describe('fixed-field texts', () => {
     expect(() => canonicalPrUrl('https://github.com/acme/app/pull/12/', web)).toThrow(TrackerError);
     expect(() => canonicalPrUrl('https://github.com/acme/app/pull/1e3', web)).toThrow(TrackerError);
     expect(mergedComment('https://github.com/acme/app/pull/12')).not.toMatch(/#|\b(close|fix|resolve)/i);
+    // Whole-release review Q-L: `detailed` folds the fixed-shape status diagram below the same line.
+    const folded = mergedComment('https://github.com/acme/app/pull/12', true);
+    expect(folded.split('\n')[0]).toBe(mergedComment('https://github.com/acme/app/pull/12'));
+    expect(folded).toContain('<details><summary>Details</summary>\n\n```mermaid\nflowchart LR\n');
+    expect(folded).toContain('s5["Shipped"]:::now');
+    expect(folded.endsWith('</details>')).toBe(true);
+    expect(folded).not.toMatch(/\b(close|fix|resolve)/i);
   });
 
   it('cursors round-trip and foreign ones are refused', () => {

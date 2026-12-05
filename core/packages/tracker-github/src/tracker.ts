@@ -157,7 +157,7 @@ export class GitHubTracker implements Tracker {
     return { title: title.text, body: body.text, truncated: title.cut || body.cut };
   }
 
-  async setMerged(key: string, prUrl: string): Promise<SetMergedResult> {
+  async setMerged(key: string, prUrl: string, opts?: { diagram?: boolean }): Promise<SetMergedResult> {
     const url = canonicalPrUrl(prUrl, this.o.webBaseUrl);
     const n = issueNumberOf(key, this.o);
     const issue = await this.issue(n);
@@ -172,7 +172,11 @@ export class GitHubTracker implements Tracker {
       kit.rest.issues.addLabels({ ...this.repoArgs, issue_number: n, labels: [MERGED_LABEL] }),
     );
     await call('POST comment', () =>
-      kit.rest.issues.createComment({ ...this.repoArgs, issue_number: n, body: mergedComment(url) }),
+      kit.rest.issues.createComment({
+        ...this.repoArgs,
+        issue_number: n,
+        body: mergedComment(url, opts?.diagram === true),
+      }),
     );
     return 'set';
   }
