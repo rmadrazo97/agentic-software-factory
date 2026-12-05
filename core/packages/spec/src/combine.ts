@@ -81,6 +81,8 @@ export interface CombinedPolicy {
   history: HistoryLevel | null;
   /** Issue 24: `onboarding.secretScan`, the fixtures per repo URL; null: none declared. */
   secretScan: Record<string, SecretScanFixtures> | null;
+  /** AU-17: `learn`; null when no policy sets it. */
+  learn: boolean | null;
 }
 
 /** A parsed Policy document's spec as the api's `PolicySpec` (the same fields). */
@@ -141,6 +143,8 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
           ]),
         )
       : null,
+    // AU-17
+    learn: spec.learn ?? null,
   };
 }
 

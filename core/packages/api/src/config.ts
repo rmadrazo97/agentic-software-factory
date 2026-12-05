@@ -468,6 +468,11 @@ export interface EffectivePolicy {
    * (`secret-fixtures.ts`). Absent: none declared, so every secret finding blocks onboarding.
    */
   onboarding?: { secretScan: Record<string, SecretScanFixtures> };
+  /**
+   * AU-17: `learn: true` in a local policy (no local policy sets false). Absent: off, so no lesson
+   * is recorded, no lessons proposal made and no rule suggested (X-1).
+   */
+  learn?: true;
 }
 
 export interface EffectiveConfig {

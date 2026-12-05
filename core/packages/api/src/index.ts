@@ -21,6 +21,8 @@ export * from './ids.js';
 export * from './key-form.js';
 export * from './launch.js';
 export * from './launch-store.js';
+// AU-17: lessons, the lessons proposal and rule suggestions.
+export * from './learn.js';
 export * from './local.js';
 export * from './map-rules.js';
 export * from './mask.js';

@@ -340,5 +340,18 @@ function packSwitchProblems(f: ManifestFile): SpecProblem[] {
       ),
     );
   }
+  // AU-17: only the factory's own policy switches learning on or off.
+  if (spec?.learn !== undefined) {
+    out.push(
+      problem(
+        'subset',
+        UNSUPPORTED_RULE,
+        f.path,
+        f.parsed.locate(['spec', 'learn']),
+        'learn is not supported in a pack policy: only the factory policy, merged by a person, switches learning on',
+        'Remove learn.',
+      ),
+    );
+  }
   return out;
 }

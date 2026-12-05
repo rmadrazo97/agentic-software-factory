@@ -151,6 +151,9 @@ export function addPolicyRows(rows: RowList, policy: AttributedPolicy, o: Policy
     at('packs', 'allow') ?? (eff ? 'built-in' : null),
   );
 
+  // AU-17: the learning switch, shown only where a policy sets it (unset is off).
+  rows.add(path('learn'), p.learn, at('learn'));
+
   // Issue 24: onboarding's secret-scan fixtures, per repo, where a policy declares them.
   for (const [url, entry] of Object.entries(p.onboarding?.secretScan ?? {})) {
     const e = (rest: string) => path(`onboarding.secretScan.${url}.${rest}`);

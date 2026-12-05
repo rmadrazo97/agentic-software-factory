@@ -2,6 +2,7 @@
 import { type ApiClient, KEY_BLOCK_DAYS, type PersonCloseReason } from '@asf/api';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
+import { suggestionsBlock } from '../learn.js';
 import { line, renderConfig, renderNeedsYou } from '../render.js';
 import { renderReplay } from '../render-launch.js';
 
@@ -94,7 +95,8 @@ export async function needsYouCommand(
   o: { app?: string; json?: boolean },
 ): Promise<ExitCode> {
   const r = await client.needsYou(o.app ? { app: o.app } : {});
-  deps.io.out(o.json ? JSON.stringify(r, null, 2) : renderNeedsYou(r));
+  // AU-17: rule suggestions under the rows, only while the service serves them (JSON unchanged).
+  deps.io.out(o.json ? JSON.stringify(r, null, 2) : renderNeedsYou(r) + (await suggestionsBlock(client, o.app)));
   return EXIT.ok;
 }
 

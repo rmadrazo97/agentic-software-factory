@@ -2,6 +2,7 @@
 import type {
   AskStore,
   DepWatchStore,
+  LessonStore,
   LinkStore,
   PagedKeys,
   Store,
@@ -15,6 +16,7 @@ import { chatLinkStore } from './chat-links.js';
 import { SERVICE_ROLE, serviceClientConfig } from './connection.js';
 import { PoolDb } from './db.js';
 import { depWatchStore, type MaliciousDepStore } from './depwatch.js';
+import { lessonStore } from './lessons.js';
 import { pagedKeys } from './pages.js';
 import { bindQueries } from './queries.js';
 import { withSandboxSlot } from './slot.js';
@@ -47,6 +49,8 @@ export type PgStore = Store & {
   readonly chatLinks: LinkStore;
   /** AU-2: `tracker_updates` and `item_follow_ups`; written only while AU-2 is on. */
   readonly trackerUpdates: TrackerUpdateStore;
+  /** AU-17: `lessons` and `lesson_proposals`; written only while `policy.spec.learn: true`. */
+  readonly lessons: LessonStore;
 };
 
 export class StoreRoleError extends Error {
@@ -88,5 +92,7 @@ export async function openStore(o: StoreOptions): Promise<PgStore> {
     chatLinks: chatLinkStore(db),
     // AU-2
     trackerUpdates: trackerUpdateStore(db),
+    // AU-17
+    lessons: lessonStore(db),
   };
 }

@@ -774,6 +774,13 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     narrow: secretFixturesNarrow,
   },
   { path: 'policy:spec.onboarding.secretScan.*.reason', class: 'enforced', reason: SECRET_FIXTURES },
+  // AU-17: the learning switch (a local policy only; `checkSubset` refuses it in a pack policy).
+  {
+    path: 'policy:spec.learn',
+    class: 'enforced',
+    reason:
+      'AU-17: true records fixed-field lessons per app, lets the curator propose context/lessons.md for a person to merge, and shows rule suggestions; absent or false: off',
+  },
   { path: 'policy:spec.packs', class: 'enforced', reason: PACK_TRUST },
   { path: 'policy:spec.packs.allow', class: 'enforced', reason: PACK_TRUST },
 

@@ -41,4 +41,7 @@ export interface PolicySpec {
    * policy only: a pack policy cannot declare them (the combine floor drops them).
    */
   onboarding?: { secretScan?: Record<string, { fixtures: string[]; reason: string }> };
+  // ---- AU-17: `learn`, the learning switch (fixed-field lessons, the lessons proposal, rule
+  // suggestions). A local policy only (a pack policy cannot set it). Absent or false: off. ----
+  learn?: boolean;
 }

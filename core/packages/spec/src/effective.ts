@@ -218,6 +218,8 @@ export function buildEffectiveConfig(
     packsAllow: [...packs.allow],
     // Issue 24: set only when a local policy declares secret-scan fixtures (absent stays absent).
     ...(combined.secretScan !== null ? { onboarding: { secretScan: combined.secretScan } } : {}),
+    // AU-17: set only when the combined local policies say `learn: true` (absent stays absent: X-1).
+    ...(combined.learn === true ? { learn: true as const } : {}),
   };
 
   return {

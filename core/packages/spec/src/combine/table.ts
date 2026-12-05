@@ -295,6 +295,17 @@ function onboarding(
   return Object.keys(out).length === 0 ? undefined : { secretScan: out };
 }
 
+// ---- AU-17: `learn` (the learning switch) is min-like: off wins between local policies (`false` and
+// `true` give `false`), and a pack policy never switches it (refused by `checkSubset`; the floor drops
+// it anyway). ----
+function learn(a: boolean | undefined, b: boolean | undefined, mode: Mode): boolean | undefined {
+  const bv = mode === 'floor' ? undefined : b;
+  if (a === undefined) return bv;
+  if (bv === undefined) return a;
+  return a && bv;
+}
+// ---- end AU-17 ----
+
 /** Two policies combined by the table. `floor`: `b` is a pack policy and `a` the base. */
 export function meet(a: PolicySpec, b: PolicySpec, mode: Mode = 'table'): PolicySpec {
   const mt = prune({
@@ -314,6 +325,8 @@ export function meet(a: PolicySpec, b: PolicySpec, mode: Mode = 'table'): Policy
       }),
       packs: prune({ allow: intersect(a.packs?.allow, b.packs?.allow) }),
       onboarding: onboarding(a.onboarding, b.onboarding, mode),
+      // AU-17
+      learn: learn(a.learn, b.learn, mode),
     }) ?? {}
   );
 }

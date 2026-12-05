@@ -16,6 +16,8 @@ import {
 } from '@asf/api';
 import type { Pr, Repo, Review } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
+// AU-17: lessons from the owner's change requests and declined pull requests.
+import { recordChangeRequests, recordDeclined } from '../learn/record.js';
 import { tryAutoMerge } from './auto-merge.js';
 import { startFix } from './fix.js';
 import { finishMerged, neverMerged, reportAtMerge, tryMerge } from './merge.js';
@@ -107,6 +109,8 @@ async function pollRun(
     return;
   }
   if (pr.state === 'closed') {
+    // AU-17: a factory pull request closed unmerged is a lesson (fixed fields; off: nothing).
+    await recordDeclined(ctx, { run, item, pr });
     await ctx.control.kill(run.id, 'closed', SERVICE);
     return;
   }
@@ -190,6 +194,14 @@ async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Pr
   const fresh: LogEntryInput[] = [];
   for (const r of reviews) if (!handled.has(r.id)) fresh.push(await receivedRow(ctx, f.run, r, f.pr.headSha));
   const action = reviewAction({ reviews, ownerId, headSha: f.pr.headSha, handled });
+  // AU-17: the owner's new change-request reviews are lessons (codes only, never the body; off: nothing).
+  await recordChangeRequests(ctx, {
+    run: f.run,
+    item: f.item,
+    pr: f.pr,
+    reviews: reviews.filter((r) => !handled.has(r.id)),
+    ownerId,
+  });
 
   if (action.kind === 'fix') {
     if (await ctx.control.paused()) return;

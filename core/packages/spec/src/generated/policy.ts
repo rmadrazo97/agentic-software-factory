@@ -53,6 +53,10 @@ export interface PolicySpec {
   dataBoundaries?: DataBoundaries;
   onboarding?: Onboarding;
   packs?: PackTrust;
+  /**
+   * AU-17: the learning switch. true records fixed-field lessons per app (owner change requests, declined factory pull requests, review-agent findings, comment follow-ups; never text), lets the context-review curator propose context/lessons.md as a pull request a person merges, and shows standing-rule suggestions in the digest and needs-you. Absent or false: off. A local policy only.
+   */
+  learn?: boolean;
 }
 /**
  * Permission levels (F-005).
