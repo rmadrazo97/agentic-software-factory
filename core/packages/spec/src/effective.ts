@@ -231,6 +231,8 @@ export function buildEffectiveConfig(
     ...(combined.acceptFromTracker !== null ? { acceptFromTracker: combined.acceptFromTracker } : {}),
     // autonomy AU-3, AU-4: each set only when a local policy sets it (absent stays absent).
     ...(combined.fixSteps !== null ? { fixSteps: combined.fixSteps } : {}),
+    // S-M5: the conflict fix budget, set only when a local policy sets it (absent stays absent: X-1).
+    ...(combined.conflictSteps !== null ? { conflictSteps: combined.conflictSteps } : {}),
     ...(combined.followUpOnExhausted === true ? { followUpOnExhausted: true as const } : {}),
     ...(combined.reviewAgent !== null
       ? { reviewAgent: { fixOn: combined.reviewAgent.fixOn ?? [...REVIEW_FIX_ON_DEFAULT] } }

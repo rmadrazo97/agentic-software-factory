@@ -331,17 +331,22 @@ function acceptFromTracker(a: boolean | undefined, b: boolean | undefined, mode:
 }
 // ---- end AU-1 ----
 // ---- autonomy AU-3, AU-4 ----
-// `fixSteps` (min), `followUpOnExhausted` (false wins) and `reviewAgent` (local policies only) are
-// rules a person merges: a pack policy never sets them (refused by `checkSubset`; under the floor a
+// `fixSteps` (min), `conflictSteps` (min; S-M5), `followUpOnExhausted` (false wins) and `reviewAgent`
+// (local policies only) are rules a person merges: a pack policy never sets them (refused by `checkSubset`; under the floor a
 // pack's values are dropped whole), so only the base's stand.
 function autonomy(
   a: PolicySpec,
   b: PolicySpec,
   mode: Mode,
-): Pick<PolicySpec, 'fixSteps' | 'followUpOnExhausted' | 'reviewAgent'> {
+): Pick<PolicySpec, 'fixSteps' | 'conflictSteps' | 'followUpOnExhausted' | 'reviewAgent'> {
   if (mode === 'floor') {
     return (
-      prune({ fixSteps: a.fixSteps, followUpOnExhausted: a.followUpOnExhausted, reviewAgent: a.reviewAgent }) ?? {}
+      prune({
+        fixSteps: a.fixSteps,
+        conflictSteps: a.conflictSteps,
+        followUpOnExhausted: a.followUpOnExhausted,
+        reviewAgent: a.reviewAgent,
+      }) ?? {}
     );
   }
   const follow =
@@ -356,7 +361,15 @@ function autonomy(
     ra === undefined && rb === undefined
       ? undefined
       : (prune({ fixOn: intersect(ra?.fixOn, rb?.fixOn) as ReviewSeverity[] | undefined }) ?? {});
-  return prune({ fixSteps: min(a.fixSteps, b.fixSteps), followUpOnExhausted: follow, reviewAgent }) ?? {};
+  return (
+    prune({
+      fixSteps: min(a.fixSteps, b.fixSteps),
+      // S-M5: fewer unattended conflict steps wins.
+      conflictSteps: min(a.conflictSteps, b.conflictSteps),
+      followUpOnExhausted: follow,
+      reviewAgent,
+    }) ?? {}
+  );
 }
 // ---- end AU-3, AU-4 ----
 // ---- AU-17: `learn` (the learning switch) is min-like: off wins between local policies (`false` and

@@ -128,6 +128,7 @@ spec:
   acceptFromTracker: true        # '/accept' on the issue (your GitHub login, verified)
   reviewAgent: {}                # independent review agent on every PR
   fixSteps: 3                    # red CI and change requests each get 3 fix steps
+  conflictSteps: 1               # a PR that conflicts with its base: 1 merge-and-resolve step, then needs you (0: straight to you)
   followUpOnExhausted: true      # past that: a follow-up run, not a failed run
   learn: true                    # lessons and rule suggestions
   autoMergeMaxRisk: low          # above it, a merge waits for /approve
@@ -164,6 +165,7 @@ The factory answers on the issue:
 - Changes to `.github/**`, `.factory/**`, `CODEOWNERS`, `AGENTS.md`, skills and dependency manifests never merge by themselves.
 - Onboarding and `program` work never start without you.
 - A PR that weakens a check (a toolchain pin, CI or lint config, a new `#[allow]`/`eslint-disable`/`.skip`, a deleted test) is flagged and never merges by itself.
+- That flag is on even with no switch: a flagged PR is full review, and you can still merge it yourself. With no `autopilot`, `fixSteps` or `conflictSteps`, a PR that conflicts with its base waits for you; with autopilot it first gets one merge-and-resolve step.
 - The service raises the risk for auth, payments, data, secrets and infra, and never lowers it.
 - Nothing merges by itself on a repo you have not marked `reviews: optional`.
 - Only the owner's or a registered member's GitHub login can act. Anyone else's comments are ignored.

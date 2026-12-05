@@ -20,7 +20,7 @@ import type { ServiceContext } from '../context.js';
 import { recordChangeRequests, recordDeclined } from '../learn/record.js';
 import { reviewAgentPhase } from './agent.js';
 import { tryAutoMerge } from './auto-merge.js';
-import { conflictPhase } from './conflict.js'; // AU-12
+import { conflictFixOn, conflictPhase } from './conflict.js'; // AU-12
 import { startFix } from './fix.js';
 import { finishMerged, neverMerged, reportAtMerge, tryMerge } from './merge.js';
 import { pollOnboarding } from './onboarding.js';
@@ -122,7 +122,9 @@ async function pollRun(
   }
   // AU-12: a pull request that conflicts with its base gets a conflict fix (its own budget), or
   // waits for a person; it is not checked, verified or merged meanwhile.
-  if (pr.mergeable === false) {
+  // S-M5: only behind a switch (`conflictSteps`, `fixSteps` or the autopilot). Off: as before
+  // AU-12, it goes on below and waits for a person (the merge refuses it `not-mergeable`).
+  if (pr.mergeable === false && conflictFixOn(config.policy)) {
     await conflictPhase(ctx, { config, run, item, pr, repo });
     return;
   }

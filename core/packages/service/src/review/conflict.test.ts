@@ -3,14 +3,16 @@
 // budget (one by default), apart from the checks and review fix budget. When it is spent or the
 // step fails, the item says "needs you: conflict", and the run waits for the person's push.
 // On the real store (dev-pg) and FakeForge (a real git conflict), with WP-12/13 stubbed.
-import type { RunLogEntry } from '@asf/api';
+// S-M5: only behind a switch (`conflictSteps`, `fixSteps` or the autopilot). These tests set
+// `conflictSteps: 1` unless they say otherwise; with no switch a conflict goes on as before AU-12.
+import type { EffectiveConfig, RunLogEntry } from '@asf/api';
 import { git } from '@asf/seams';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { handleNeedsYou } from '../intake/needs-you.js';
-import { CONFLICT_STEPS_DEFAULT } from './conflict.js';
+import { CONFLICT_STEPS_DEFAULT, conflictBudget, conflictFixOn } from './conflict.js';
 import { conflictState } from './conflict-state.js';
 import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
-import { type Harness, makeHarness, STEP_REPORT, waitingRun } from './testing/context.js';
+import { effectiveConfig, type Harness, makeHarness, reviewBrief, STEP_REPORT, waitingRun } from './testing/context.js';
 import { baseUrl, freshDatabase, type TestDb } from './testing/db.js';
 
 const d = baseUrl ? describe : describe.skip;
@@ -29,9 +31,17 @@ d('conflict fix (AU-12)', () => {
   afterAll(async () => {
     await db?.drop();
   });
+  /** S-M5: the applied policy with `over` (a switch, or none). */
+  function setPolicy(over: Partial<EffectiveConfig['policy']>) {
+    const current = h.config.current;
+    if (!current) throw new Error('no config');
+    h.config.current = effectiveConfig(h.repo, current.commit, over);
+  }
+
   beforeEach(async () => {
     h = await makeHarness(db.store);
     mem = newPollerMemory();
+    setPolicy({ conflictSteps: 1 }); // S-M5: the switch (these tests ran with no switch before it)
   });
   afterEach(async () => {
     for (const r of await db.store.listRuns({ states: ['waiting', 'running', 'queued'] })) {
@@ -86,6 +96,7 @@ d('conflict fix (AU-12)', () => {
 
   it('the budget is one by default: a conflict again is handed to a person, once per head', async () => {
     expect(CONFLICT_STEPS_DEFAULT).toBe(1);
+    setPolicy({ fixSteps: 2 }); // S-M5: switched on by fixSteps, conflictSteps absent: the default
     const { run, item } = await conflicting();
     h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
     await tick(); // the stub publish leaves the conflict in place
@@ -180,5 +191,78 @@ d('conflict fix (AU-12)', () => {
     expect((await conflictState(h.ctx, run.id)).used).toBe(1);
     await db.store.appendLog({ ...row, event: 'fix.lost', data: { fixSteps: 0, cause: 'conflict' }, decision: 'info' });
     expect(await conflictState(h.ctx, run.id)).toEqual({ used: 0, handedHead: null });
+  });
+  // ---- S-M5: the switch ----
+  it('S-M5: on only with conflictSteps, fixSteps or the autopilot; the budget is conflictSteps, else 1', () => {
+    const base = effectiveConfig(h.repo, 'a'.repeat(40)).policy;
+    expect(conflictFixOn(base)).toBe(false);
+    expect(conflictFixOn({ ...base, conflictSteps: 0 })).toBe(true);
+    expect(conflictFixOn({ ...base, fixSteps: 0 })).toBe(true);
+    expect(conflictFixOn({ ...base, autopilot: { expanded: [], missing: [] } })).toBe(true);
+    expect(conflictBudget(base)).toBe(1);
+    expect(conflictBudget({ ...base, conflictSteps: 3 })).toBe(3);
+  });
+
+  it('S-M5: no switch: no conflict step and no hand-over row; the run goes on as before AU-12', async () => {
+    setPolicy({});
+    const { run, item } = await conflicting();
+    await tick(); // no checks yet: the CI wait, as before
+    expect(h.steps.calls).toHaveLength(0);
+    // Green checks: verified as before, then the owner's approval is refused `not-mergeable`.
+    h.forge.setCheck(h.repo, run.headSha as string, 'ci/test', 'success');
+    h.steps.push({ result: { structured: reviewBrief('pass') } });
+    await tick();
+    expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify']);
+    expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'review' });
+    h.forge.addReview(h.repo, run.prNumber as number, {
+      authorId: h.forge.owner.id,
+      state: 'approved',
+      commitSha: run.headSha as string,
+    });
+    await tick();
+    expect((await named(run.id, 'merge.decision')).map((r) => (r.data as { check: string }).check)).toEqual([
+      'not-mergeable',
+    ]);
+    expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'review' });
+    expect(await named(run.id, 'fix.started')).toHaveLength(0);
+    expect(await named(run.id, 'conflict.needs_you')).toHaveLength(0);
+    const row = (await handleNeedsYou(h.ctx, {})).rows.find((r) => r.kind === 'run-pr' && r.key === item.key);
+    expect(row).toBeDefined();
+    expect(row).not.toHaveProperty('needs');
+  });
+
+  it('S-M5: the autopilot alone turns it on (default budget)', async () => {
+    setPolicy({ autopilot: { expanded: [], missing: [] } });
+    const { run } = await conflicting();
+    h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+    await tick();
+    expect(h.steps.calls.map((c) => (c.input as { conflict?: unknown }).conflict !== undefined)).toEqual([true]);
+    expect((await named(run.id, 'fix.started'))[0]?.data).toMatchObject({ cause: 'conflict', conflictSteps: 1 });
+  });
+
+  it('S-M5: conflictSteps 0 starts no step and hands over at once; 2 allows a second step', async () => {
+    setPolicy({ conflictSteps: 0 });
+    const a = await conflicting();
+    await tick();
+    expect(h.steps.calls).toHaveLength(0);
+    expect((await named(a.run.id, 'conflict.needs_you')).map((r) => r.data)).toEqual([
+      { headSha: a.run.headSha, baseSha: null, why: 'budget', conflictSteps: 0 },
+    ]);
+    await h.control.kill(a.run.id, 'killed', 'service');
+
+    setPolicy({ conflictSteps: 2 });
+    const b = await conflicting();
+    h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+    h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+    await tick(); // the stub publish leaves the conflict in place
+    await tick();
+    await tick();
+    expect(h.steps.calls).toHaveLength(2);
+    expect(
+      (await named(b.run.id, 'fix.started')).map((r) => (r.data as { conflictSteps: number }).conflictSteps),
+    ).toEqual([1, 2]);
+    expect((await named(b.run.id, 'conflict.needs_you')).map((r) => (r.data as { why: string }).why)).toEqual([
+      'budget',
+    ]);
   });
 });

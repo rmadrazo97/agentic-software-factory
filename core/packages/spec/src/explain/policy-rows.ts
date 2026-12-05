@@ -155,6 +155,7 @@ export function addPolicyRows(rows: RowList, policy: AttributedPolicy, o: Policy
 
   // autonomy AU-3, AU-4: the fix budget, the hand-over and the review agent, where a policy sets them.
   rows.add(path('fixSteps'), p.fixSteps, at('fixSteps'));
+  rows.add(path('conflictSteps'), p.conflictSteps, at('conflictSteps')); // S-M5
   rows.add(path('followUpOnExhausted'), p.followUpOnExhausted, at('followUpOnExhausted'));
   if (p.reviewAgent) {
     rows.add(

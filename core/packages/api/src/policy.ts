@@ -75,6 +75,11 @@ export interface PolicySpec {
   // ---- autonomy AU-3, AU-4 (local policies only: a pack policy cannot set them) ----
   /** AU-3: fix steps per budget (red checks, change requests), 0 to 5. Absent: one shared budget of 2. */
   fixSteps?: number;
+  /**
+   * AU-12 (review S-M5): conflict fix steps per run, 0 to 5. Conflict fixes run only when this,
+   * `fixSteps` or `autopilot` is set (absent here: 1 step); with none, a conflict waits for a person.
+   */
+  conflictSteps?: number;
   /** AU-3: a change request after the review budget is used starts a follow-up item instead of failing. */
   followUpOnExhausted?: boolean;
   /** AU-4: the independent review agent after verify; `fixOn`, the severities that start a fix step. */
