@@ -30,6 +30,7 @@ grep -E '"startup\.(accept|schedules|ask|chat|redactor)"' ~/.local/share/asf/log
 | [NPR](#npr-new-product-pack) | The new-product skill in every `spec` step | `packs.new-product` in `factory.yaml` and the lock | Yes (tested in local mode) |
 | [SEC](#sec-scheduled-scan) | A scheduled security scan that raises a private request | the security pack pinned + a `schedule` lane naming `security:scanner` | Should: the clock is tested locally, this scenario on the key route only |
 | [SHD](#shd-shadowing) | Draft a skill from one recorded task, text only | the sheet's shadowing block + written consent, on your machine | Yes: no service involved |
+| [SKL](#skl-skills-per-app) | Give one app's runs your own skills (for example Rust conventions) | `apps.<n>.skills` in `factory.yaml` | Yes (tested on fakes and the real store) |
 | [PRS](#prs-presidio) | Redact names and the like before triage reads a request | `deploy.redactor` | The code yes (tested in local mode with a fake Analyzer); the shipped Compose overlay is not for a Mac |
 
 A good order: ACC, then ASK, then TRG with CUR or SEC. MAP and NPR when a project needs them. CHT, SHD and PRS only when you have the need.
@@ -420,6 +421,43 @@ factory shadow clean ~/takes/t1 --merged                    # or --withdrawn
 
 **Not built.** Video, recorder exports and screenshots are refused (`media-off`) by a code constant until the local speech-to-text and OCR spikes pass (call 7). The drafting session's permission config is still a spike.
 
+<!-- AU-8 (issues 14, 29): skills per app. -->
+## SKL: skills per app
+
+**What it does.** Attaches skills to one app. Their text joins the kit text of that app's `spec`, `build`, `fix`, `verify` and (once it exists) `review` steps, after the fixed rules. Other apps' runs never see them. Skills come in three tiers: built in (the core pack's own steps), the factory's own (`.factory/skills/<name>/SKILL.md` in the control repo), and per app (this switch, which loads the second tier and core pack skills for one app). A skill is text only: its frontmatter holds `name` and `description` and nothing else, so it cannot add a tool, a network host or a credential.
+
+**Why.** A Rust project's runs should know your Rust conventions without copying them into the app repo or writing a pack.
+
+**Switch on (a Rust skill in five minutes).** In the control repo, write `.factory/skills/rust-errors/SKILL.md`:
+
+```markdown
+---
+name: rust-errors
+description: How this app handles errors in Rust.
+---
+# Rust errors
+
+- Library code returns `thiserror` enums; only `main.rs` uses `anyhow`.
+- Never `unwrap()` outside tests. Run `cargo clippy -- -D warnings` before you finish.
+```
+
+Then list it for the app in `.factory/factory.yaml`:
+
+```yaml
+spec:
+  apps:
+    getrusty:
+      repo: https://github.com/<you>/getrusty
+      skills: [rust-errors, verify-getrusty]   # local names; core:<name> for a core pack skill
+```
+
+Onboarding's own drafts (`conventions`, `verify-<app>`) are skills like any other: they load once you list them. Then `factory validate .`, pull request, merge. `.factory/**` is an always-human path: no run can change a skill or the list.
+
+**Check.** `factory validate .` prints one line per skill folder: `skill-loaded … for app getrusty` or `skill-not-loaded … no app lists it` (a notice, never a refusal: the service does not read a folder no app lists). `factory explain apps.getrusty.skills` shows the skills each step kind receives (a step whose kit already carries a core skill, such as `verify` and `core:verify`, does not get it twice). Refusals name the skill: `app-skill.missing` (no `SKILL.md`), `app-skill.form` (frontmatter other than `name` and `description`, a name that is not the folder's, hidden text or an HTML comment, an empty body, over 16 KiB), `app-skill.size` (over 48 KiB per app), `app-skill.count` (over 8), `app-skill.pack` (a pack other than `core`, the core pack not pinned, or a core skill an app may not attach: only `core:verify`, `core:interview`, `core:spec`, `core:migrate` and `core:review`). A core skill the locked pack does not ship refuses the step's start (`preflight: app-skill`).
+
+**Off.** Remove `skills` from the app (the folders may stay; they are then not loaded). Merge.
+
+<!-- /AU-8 -->
 ## PRS: Presidio
 
 **What it does.** A Presidio Analyzer on your own machine finds names, emails and the like in a request's text, and triage reads the redacted text.

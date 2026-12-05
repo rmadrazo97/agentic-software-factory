@@ -32,7 +32,7 @@ import {
   type Store,
   StoreConflictError,
 } from '@asf/api';
-import { type Forge, git } from '@asf/seams';
+import type { Forge } from '@asf/seams';
 import { withPackAgentTools } from '@asf/spec';
 import {
   type AppliedConfig,
@@ -44,6 +44,8 @@ import {
 import { unregisteredCredentialProblems } from './credentials/index.js';
 import { loadMap, mapConfigProblems, mapOn } from './mounts.js';
 import { packsAllowOf } from './packs/allow.js';
+// AU-8: the listed local skills are read with the factory files.
+import { readFactoryFilesAt, withListedSkills } from './skills/read.js';
 
 /** The pack source apply uses: `LockedPackSource.load` with the `packs.allow` of the version being applied. */
 export interface ApplyPackSource {
@@ -143,13 +145,8 @@ async function readAtCommit(
   repo: Repo,
   commit: string,
 ): Promise<Map<string, Buffer | null>> {
-  const { gitDir } = await forge.mirror(repo);
-  const files = new Map<string, Buffer | null>();
-  for (const path of FACTORY_FILES) {
-    const r = await git(['cat-file', 'blob', `${commit}:${path}`], { gitDir, check: false });
-    files.set(path, r.code === 0 ? r.stdoutBuffer : null);
-  }
-  return files;
+  // AU-8 (issues 14, 29): the FACTORY_FILES and the local skills factory.yaml lists, at `commit`.
+  return readFactoryFilesAt(forge, repo, commit);
 }
 
 export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
@@ -358,7 +355,8 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
   }
 
   async function doRefresh(): Promise<RefreshResult> {
-    const { commit, files } = await deps.forge.readProtected(deps.controlRepo, [...FACTORY_FILES]);
+    const read = await deps.forge.readProtected(deps.controlRepo, [...FACTORY_FILES]);
+    const commit = read.commit;
     head = commit;
     const state = await deps.store.getFactoryState();
     // Nothing new: the current version is this commit, or this commit was already refused.
@@ -366,6 +364,8 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     if (current !== null && state.lastFailedCommit === commit && lastProblems.length > 0) {
       return { applied: false, commit, problems: lastProblems };
     }
+    // AU-8 (issues 14, 29): plus the local skills factory.yaml lists, at the same commit (none: unchanged).
+    const files = await withListedSkills(deps.forge, deps.controlRepo, commit, read.files);
 
     const v = await validate(files, commit, state.modelMap);
     if (!v.ok) {

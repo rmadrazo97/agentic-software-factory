@@ -90,7 +90,7 @@ One repo: `.factory/` lives in it. Several repos: `.factory/` lives in a small *
 |---|---|---|
 | Shared (system map, glossary, decisions) | Control repo: `AGENTS.md`, `context/` | Agents draft by PR; owners certify by merging |
 | Per app and area | `AGENTS.md` in the app repo | Same |
-| Processes (conventions, verify) | `.factory/skills/` | Human-merged only |
+| Processes (conventions, verify) | `.factory/skills/` | Human-merged only; loaded for an app once listed in `apps.<app>.skills` (AU-8, [guide 07](../getting-started/07-optional-modules.md#skl-skills-per-app)) |
 | Generated (repo map, history aggregates) | Service cache, keyed by commit | Skills; never committed |
 
 Agents never write state under `.factory/`: it is always-human. Draft means an open PR; certified means merged. Each file records its source commit; a scheduled skill proposes refreshes ([context](../context/README.md)). Context loads per app, on demand [S-230, S-231], through every door (ADR-0003).

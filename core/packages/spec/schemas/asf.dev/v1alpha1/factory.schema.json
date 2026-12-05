@@ -237,6 +237,13 @@
         "environment": {
           "description": "Path to the app's devcontainer.json, relative to the app root.",
           "$ref": "#/$defs/relPath"
+        },
+        "skills": {
+          "$comment": "AU-8 (issue 14): skills in tiers.",
+          "description": "Skill refs attached to this app: a bare name is .factory/skills/<name>/SKILL.md, core:<name> a skill of the pinned core pack. Their text reaches this app's spec, build, fix, verify and review steps only.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/ref" }
         }
       }
     }

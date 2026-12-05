@@ -87,6 +87,8 @@ import { sandboxStartGate } from '../gates/sandbox.js';
 import { isLocalMode } from '../local-mode.js';
 import { READER_MOUNT_CAPS, type ReaderMount, readerEntry, readerMountsOf } from '../mounts.js';
 import { newProductKitFiles, newProductPackOf, withNewProductSkill } from '../packs/new-product.js';
+// AU-8: an app's attached skills join its steps' kit text.
+import { APP_SKILL_START_RULE, skillsFor, withAppSkills } from '../skills/app-skills.js';
 import { securityAgentTools, securityPackOf } from '../triggers/addon.js';
 import { maliciousRunGuard } from '../watch/watch.js';
 import { withheldFromAlertRun } from './alert-run.js';
@@ -365,6 +367,11 @@ export class Executor implements StepExecutor {
             npKitFiles = newProductKitFiles(np.pack);
           }
         }
+        // AU-8 (issue 14): the app's attached skills after the step's kit (spec, build, fix, verify;
+        // AU-4's review too), for this run's app only. A core skill the locked pack lacks refuses.
+        const appSkills = skillsFor(config, run.app, i.kind, locked.pack);
+        if (!appSkills.ok) throw new StartRefused('preflight', [APP_SKILL_START_RULE]);
+        kitText = withAppSkills(kitText, run.app, appSkills.skills);
       }
       packUsed = locked.pack.source?.commit ?? 'builtin';
     }
