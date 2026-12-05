@@ -30,10 +30,8 @@ import type {
   Repo,
   RunLogEntry,
   RunReason,
-  Store,
   TrackerUpdateKind,
   TrackerUpdateMode,
-  TrackerUpdateStore,
   WaitKind,
   WorkItem,
 } from '@asf/api';
@@ -44,6 +42,9 @@ import { autoAcceptRuleFor } from '../intake/auto-accept.js';
 import { displayLine, prUrl } from '../intake/common.js';
 import { trackerKeyOf } from '../review/tracker-merged.js';
 import { appTrackerRefs } from './app-trackers.js';
+import { trackerUpdatesOf } from './updates-port.js';
+
+export { trackerUpdatesOf };
 
 /** How far back each sweep reads the log *(ours)*: a restart within a day loses no comment. */
 export const UPDATE_WINDOW_MS = 24 * 3_600_000;
@@ -64,11 +65,6 @@ const EVENTS = [
   'conflict.needs_you',
   'followup.created',
 ] as const;
-
-/** The AU-2 store port of a store that has one (`PgStore.trackerUpdates`); null otherwise. */
-export function trackerUpdatesOf(store: Store): TrackerUpdateStore | null {
-  return (store as Store & { trackerUpdates?: TrackerUpdateStore }).trackerUpdates ?? null;
-}
 
 /** Fixed text per failure reason (`RUN_REASONS`): never a log line, a path or a title. */
 export const FAILED_LINES: Readonly<Record<RunReason, string>> = {

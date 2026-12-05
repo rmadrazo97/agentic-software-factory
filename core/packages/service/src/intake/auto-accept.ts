@@ -40,7 +40,7 @@ import {
 } from '@asf/api';
 import { inLinkedAccount } from '../account.js';
 import type { ServiceContext } from '../context.js';
-import { trackerUpdatesOf } from '../items/updates.js';
+import { trackerUpdatesOf } from '../items/updates-port.js';
 import { isReviewFollowUp, startsFromHead } from '../review/needs-person.js';
 import { newRunFields, resolveStart } from './accept.js';
 import { requestApp } from './common.js';

@@ -10,7 +10,7 @@
 //   `startFrom: 'session-head'` (a parent pull request's head, or a session pull request's).
 // A fact that cannot be read counts as "needs a person" (fail closed).
 import type { HandoverStart, ServiceContext } from '../context.js';
-import { trackerUpdatesOf } from '../items/updates.js';
+import { trackerUpdatesOf } from '../items/updates-port.js';
 
 export type NeedsPersonWhy = 'review-follow-up' | 'session-head' | 'unreadable';
 
