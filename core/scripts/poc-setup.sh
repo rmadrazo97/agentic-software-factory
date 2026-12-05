@@ -8,6 +8,7 @@
 #   scripts/poc-setup.sh --init-repo <path | https://github.com/<you>/<repo>> [--no-github] [--yes] [--push]
 #                        [--repo <owner/name>] [--model-id <id>] [--lane-number <n>] [--claude-version <v>]
 #                        [--pack-url <https URL>] [--pack-ref <vX.Y.Z | commit>] [--pack-path <folder>]
+#                        [--autopilot]
 #
 # AU-11 (#18) --instance <name> (or ASF_INSTANCE) sets up another factory on this machine, beside
 # the first: its own folders (~/.config/asf/instances/<name>, ~/.local/share/asf/instances/<name>),
@@ -44,6 +45,11 @@
 # ASF_PACK_PATH) pin another; without an origin the old default (https://github.com/<you>/asf-pack-core
 # at v0.5.0, its root) applies.
 # A .factory/ that already exists is left as it is: change it by a pull request.
+# P-H1: on the control repo it also asks whether to turn on autopilot (guide 08), default no:
+# `autopilot: true` in the local policy, so low-risk requests start on their own and get the review
+# agent. --autopilot (or ASF_AUTOPILOT=1) says yes without asking; --yes never does. Setup relaxes no
+# review: until you mark the app `reviews: optional` (guide 08 §2), every pull request still waits
+# for your approval, and nothing merges by itself.
 #
 # --no-github touches no GitHub at all (CI and offline runs): no `gh`, no App page, no rulesets,
 # no clone, no push, no pack fetch, no live CI check. Values a step needs may come from the
@@ -144,6 +150,9 @@ pack_url_arg="${ASF_PACK_URL:-}"
 pack_ref_arg="${ASF_PACK_REF:-}"
 pack_path_arg="${ASF_PACK_PATH:-}"
 pack_flag=0
+# P-H1: autopilot on the control repo's policy: 1 yes, 0 no, empty to ask (default no).
+autopilot_arg="${ASF_AUTOPILOT:-}"
+autopilot_flag=0
 pending=()
 step_no=0
 
@@ -210,6 +219,10 @@ while [ "$#" -gt 0 ]; do
       pack_flag=1
       shift
       ;;
+    --autopilot)
+      autopilot_arg=1
+      autopilot_flag=1
+      ;;
     --instance)
       # AU-11 (#18): another factory on this machine (its folders, VM, services and ports).
       [ "$#" -ge 2 ] || usage
@@ -247,6 +260,13 @@ fi
 if [ "$pack_flag" = 1 ] && [ -z "$init_path" ]; then
   asf_die "--pack-url, --pack-ref and --pack-path apply only with --init-repo"
 fi
+if [ "$autopilot_flag" = 1 ] && [ -z "$init_path" ]; then
+  asf_die "--autopilot applies only with --init-repo"
+fi
+case "$autopilot_arg" in
+  '' | 0 | 1) ;;
+  *) asf_die "ASF_AUTOPILOT must be 1 (on) or 0 (off)" ;;
+esac
 if [ -n "$pack_path_arg" ] && ! [[ $pack_path_arg =~ $PACK_PATH_RE ]]; then
   asf_die "--pack-path (or ASF_PACK_PATH) must be a folder of the pack's repo such as $FACTORY_PACK_PATH (no '.' or '..')"
 fi
@@ -1560,7 +1580,7 @@ spec:
 EOF
 }
 
-policy_yaml() { # app name, pack URL
+policy_yaml() { # app name, pack URL[, autopilot 1]
   cat <<EOF
 # The owner's policy (plan §9). Written by core/scripts/poc-setup.sh --init-repo.
 apiVersion: asf.dev/v1alpha1
@@ -1572,6 +1592,8 @@ spec:
   ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: $CEILING_MAX_OPEN_PRS, models: [tier/coding-mid] }
   dataBoundaries: { deny: [".env*", "secrets/**"] }
 EOF
+  # P-H1: the owner's yes to autopilot (guide 08). It relaxes no review: apps.<app>.reviews stays unset.
+  if [ "${3:-0}" = 1 ]; then printf '  autopilot: true\n'; fi
   # One packs.allow line for a pack outside the official org (plan-v0.3 §13 call 5). A local line
   # replaces the built-in default (official packs only), so exactly that repo is allowed.
   case "$2" in
@@ -1684,6 +1706,27 @@ pick_lane_number() { # → the session lane number on stdout (questions and warn
     [ "$tries" -lt 3 ] || asf_die "the session lane number must be a whole number from 0 to $CEILING_MAX_OPEN_PRS"
     asf_warn "'$n' is not a whole number from 0 to $CEILING_MAX_OPEN_PRS (ceilings.maxOpenPRs in policies/local.yaml)"
   done
+}
+
+# P-H1: whether the control repo's policy gets `autopilot: true` (guide 08); prints 1 or 0. Asked only
+# with a terminal; --yes never answers it (a yes must be the owner's own, or --autopilot).
+pick_autopilot() {
+  local a=''
+  if [ -n "$autopilot_arg" ]; then
+    printf '%s\n' "$autopilot_arg"
+    return 0
+  fi
+  if [ "$interactive" = 0 ]; then
+    printf '0\n'
+    return 0
+  fi
+  {
+    asf_say "   Autopilot (guide 08): low-risk requests start on their own, get the review agent, and"
+    asf_say "   medium and high risk wait for one approval. No review is relaxed here: until you mark the"
+    asf_say "   app reviews: optional yourself (guide 08 §2), every pull request still waits for you."
+  } >&2
+  read -r -p "   Turn on autopilot? [y/N]: " a <&3 || a=''
+  case "$a" in y | Y | yes | YES | Yes) printf '1\n' ;; *) printf '0\n' ;; esac
 }
 
 agents_stub() {
@@ -1856,7 +1899,7 @@ init_repo() {
 
   # .factory/: only on the control repo, and only where its default branch has none; an existing
   # one is yours. Another repo is listed in the control repo by onboarding (plan-v0.3 §3.4).
-  local control lane pack pack_url pack_ref pack_path
+  local control lane pack pack_url pack_ref pack_path autopilot
   control="$(asf_state_get control-repo)"
   is_control=1
   if [ -n "$control" ] && [ "$(lower "$control")" != "$(lower "$slug")" ]; then
@@ -1878,9 +1921,10 @@ init_repo() {
     pack_ref="${pack_ref%% *}"
     pack_path="${pack##* }"
     [ "$pack_path" != - ] || pack_path=
+    autopilot="$(pick_autopilot)"
     mkdir -p "$tmp/check/.factory/policies"
     factory_yaml "$app" "$login" "$ver" "$lane" "$pack_url" "$pack_ref" "$pack_path" >"$tmp/check/.factory/factory.yaml"
-    policy_yaml "$app" "$pack_url" >"$tmp/check/.factory/policies/local.yaml"
+    policy_yaml "$app" "$pack_url" "$autopilot" >"$tmp/check/.factory/policies/local.yaml"
     models_yaml "$model" >"$tmp/check/.factory/models.yaml"
     write_lock "$tmp/check" "$pack_url" "$pack_ref" "$pack_path"
     # The same validation the service runs (factory validate), before anything is written.
@@ -1905,6 +1949,10 @@ init_repo() {
     asf_ok ".factory/ (app '$app', claude $ver, tier/coding-mid → $model, session lane number $lane, core pack $pack_ref) validates"
     if [ "$lane" = 0 ]; then
       asf_warn "session lane number 0: no session pull request gets a review brief until you raise it"
+    fi
+    if [ "$autopilot" = 1 ]; then
+      asf_ok "autopilot on: low-risk requests start on their own and get the review agent"
+      todo "for low-risk work on $slug to merge by itself: the code-health and diff-coverage jobs, a required status check, then apps.$app.reviews: optional (guide 08 §2); until then each pull request waits for your approval"
     fi
   fi
 

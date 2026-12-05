@@ -156,6 +156,94 @@ describe('factory install --update', () => {
   });
 });
 
+// P-L: an add-on pack pinned from a folder of a repo (the factory checkout's packs/visual), as
+// setup pins the core pack: locked beside core, checked by --frozen, its own stale and tamper faults.
+describe('factory install: add-on packs from a folder of the repo', () => {
+  async function withVisual(path = 'visual'): Promise<void> {
+    await mkdir(join(packDir, 'visual/skills/flow'), { recursive: true });
+    await writeFile(join(packDir, 'visual/pack.yaml'), 'kind: Pack\nmetadata:\n  name: visual\n');
+    await writeFile(join(packDir, 'visual/skills/flow/SKILL.md'), '---\nname: flow\n---\nDraw it.\n');
+    git(packDir, 'add', '.');
+    git(packDir, 'commit', '-qm', 'visual');
+    git(packDir, 'tag', '-a', 'v0.4.0', '-m', 'v0.4.0');
+    await visualYaml(path);
+  }
+  async function visualYaml(path = 'visual'): Promise<void> {
+    await writeFile(
+      join(control, '.factory/factory.yaml'),
+      [
+        'apiVersion: asf.dev/v1alpha1',
+        'kind: Factory',
+        'spec:',
+        '  packs:',
+        `    visual: { git: ${PACK_URL}, ref: v0.4.0, path: ${path} }`,
+        `    core: { git: ${PACK_URL}, ref: v0.4.0 }`,
+        '',
+      ].join('\n'),
+    );
+  }
+
+  it('--update locks core and the add-on (core first, the add-on with its folder); --frozen passes', async () => {
+    await withVisual();
+    expect(await t.run('install', '--update')).toBe(0);
+    const read = testSpecLock.readLock(Buffer.from(await readLockText()));
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    const commit = tagCommit('v0.4.0');
+    expect(read.lock.packs.core).toMatchObject({ ref: 'v0.4.0', commit });
+    expect(read.lock.packs.visual).toMatchObject({ git: PACK_URL, ref: 'v0.4.0', commit, path: 'visual' });
+    // The add-on's hash covers its folder only.
+    const sub = git(packDir, 'rev-parse', `${commit}:visual`);
+    expect(read.lock.packs.visual?.contentHash).toBe(
+      testSpecLock.treeHash(parseTree(git(packDir, 'ls-tree', '-r', '-z', '--full-tree', sub))),
+    );
+    expect((await readLockText()).indexOf('  core:')).toBeLessThan((await readLockText()).indexOf('  visual:'));
+    expect(t.stdout()).toContain(`written (core v0.4.0 at ${commit}`);
+    expect(t.stdout()).toContain(`; visual v0.4.0 at ${commit}`);
+    expect(await t.run('install', '--frozen')).toBe(0);
+    expect(t.stdout()).toContain('matches (core v0.4.0');
+  });
+
+  it('--frozen: an add-on declared but not locked, or locked but no longer declared, is stale', async () => {
+    await withVisual();
+    expect(await t.run('install', '--update')).toBe(0);
+    await writeFactoryYaml(PACK_URL, 'v0.4.0');
+    t.out.length = 0;
+    expect(await t.run('install', '--frozen')).toBe(1);
+    expect(t.stdout()).toContain('visual is locked but factory.yaml does not declare it');
+    expect(await t.run('install', '--update')).toBe(0);
+    expect(await readLockText()).not.toContain('visual');
+    await visualYaml();
+    t.out.length = 0;
+    expect(await t.run('install', '--frozen')).toBe(1);
+    expect(t.stdout()).toContain('visual is not locked (factory.yaml declares it)');
+  });
+
+  it('refuses an add-on folder that is not a folder of the repo, before any fetch', async () => {
+    await withVisual('../visual');
+    expect(await t.run('install', '--update')).toBe(1);
+    expect(t.stdout()).toContain('packs.visual.path is not a folder of the repo');
+    await expect(access(lockPath())).rejects.toThrow();
+  });
+});
+
+// P-H1: a core pack pinned before the review agent says so at install, never refuses.
+describe('factory install: the review agent kit note', () => {
+  it('a core pack without skills/review/SKILL.md gets a note; one with it does not', async () => {
+    expect(await t.run('install', '--update')).toBe(0);
+    expect(t.stdout()).toContain('note: core v0.3.0 has no review agent kit (skills/review/SKILL.md)');
+    await mkdir(join(packDir, 'skills/review'), { recursive: true });
+    await writeFile(join(packDir, 'skills/review/SKILL.md'), '---\nname: review\n---\nReview it.\n');
+    git(packDir, 'add', '.');
+    git(packDir, 'commit', '-qm', 'review');
+    git(packDir, 'tag', '-a', 'v0.5.0', '-m', 'v0.5.0');
+    await writeFactoryYaml(PACK_URL, 'v0.5.0');
+    t.out.length = 0;
+    expect(await t.run('install', '--update')).toBe(0);
+    expect(t.stdout()).not.toContain('review agent kit');
+  });
+});
+
 describe('factory install --frozen: the three faults (each exits 1 and writes nothing)', () => {
   it('1. a missing lock', async () => {
     expect(await t.run('install', '--frozen')).toBe(1);
@@ -233,7 +321,10 @@ describe('factory install: usage', () => {
       `spec:\n  packs:\n    core:\n      git: ${PACK_URL}\n      ref: v0.3.0\n    extra:\n      git: ${PACK_URL}\n      ref: v0.3.0\n`,
     );
     expect(await t.run('install', '--update')).toBe(1);
-    expect(t.stdout()).toContain('only the core pack is supported; found extra');
+    // P-L: add-on packs are locked too; an alias the service does not load is still refused.
+    expect(t.stdout()).toContain(
+      'the service loads the core pack and the add-on packs security, new-product, visual; found extra',
+    );
     await writeFactoryYaml(PACK_URL, 'main');
     expect(await t.run('install', '--update')).toBe(1);
     expect(t.stdout()).toMatch(/factory\.yaml:9 install\.packs packs\.core\.ref is not a tag/);

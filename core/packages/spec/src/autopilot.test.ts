@@ -66,10 +66,19 @@ describe('AU-16: autopilot: true through the loader', () => {
     expect(p?.acceptFromTracker).toBe(true);
     expect(p?.reviewAgent).toEqual({ fixOn: ['high', 'medium'] });
     expect(p?.autoMergeMaxRisk).toBe('low');
-    expect(p?.autopilot?.expanded).toEqual(['autoAccept', 'acceptFromTracker', 'reviewAgent', 'autoMergeMaxRisk']);
+    // P-H1: the fixture has an approve-merge tier and no auto-merge tier, so the preset adds one
+    // (every path, at most 100 lines, agent-reviewed); it used to be listed as missing.
+    expect(p?.autopilot?.expanded).toEqual([
+      'autoAccept',
+      'acceptFromTracker',
+      'reviewAgent',
+      'mergeTiers.autoMerge',
+      'autoMergeMaxRisk',
+    ]);
+    expect(p?.autoMerge).toEqual({ apps: null, paths: ['**'], maxLines: 100, require: [], mode: 'agent-reviewed' });
     // The v0.1 fixture lists the app's triggers itself: the preset leaves them as written.
     expect(p?.apps['my-app']?.triggers).toEqual(['request']);
-    expect(p?.autopilot?.missing.join('\n')).toContain('mergeTiers.autoMerge');
+    expect(p?.autopilot?.missing.join('\n')).not.toContain('mergeTiers.autoMerge');
     expect(p?.autopilot?.missing.join('\n')).toContain('apps.my-app.reviews: optional');
   });
 
@@ -92,7 +101,8 @@ describe('AU-16: autopilot: true through the loader', () => {
     expect(r.config?.policy.acceptFromTracker).toBe(false);
     expect(r.config?.policy.autoMergeMaxRisk).toBe('medium');
     expect(r.config?.policy.reviewAgent).toEqual({ fixOn: ['high'] });
-    expect(r.config?.policy.autopilot?.expanded).toEqual([]);
+    // P-H1: only the auto-merge tier the fixture lacks is the preset's.
+    expect(r.config?.policy.autopilot?.expanded).toEqual(['mergeTiers.autoMerge']);
   });
 
   it('an existing auto-merge tier gets mode agent-reviewed (the review agent comes with the preset)', () => {
@@ -203,9 +213,17 @@ describe('AU-16: factory explain shows the expansion', () => {
       file: '.factory/policies/local.yaml',
       line: lineOf(files, 'acceptFromTracker'),
     });
-    expect(rows.get('policy.autopilot.expanded')?.value).toEqual(['autoAccept', 'reviewAgent', 'autoMergeMaxRisk']);
+    expect(rows.get('policy.autopilot.expanded')?.value).toEqual([
+      'autoAccept',
+      'reviewAgent',
+      'mergeTiers.autoMerge',
+      'autoMergeMaxRisk',
+    ]);
     expect(rows.get('policy.autopilot.explicit')?.value).toContain('acceptFromTracker');
-    expect(String(rows.get('policy.autopilot.missing')?.value)).toContain('mergeTiers.autoMerge');
+    // P-H1: the preset's auto-merge tier, shown with the autopilot line as its origin.
+    expect(rows.get('policy.autoMerge.paths')).toMatchObject({ value: ['**'], origin: at });
+    expect(rows.get('policy.autoMerge.mode')).toMatchObject({ value: 'agent-reviewed', origin: at });
+    expect(String(rows.get('policy.autopilot.missing')?.value)).toContain('apps.my-app.reviews');
   });
 
   it('the leaves are enforced rows', () => {

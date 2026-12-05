@@ -3,7 +3,15 @@
 // placeholders. `install.test.ts` runs the same cases against the real `spec` once it is built,
 // so the two cannot drift unseen. Test code only.
 import { createHash } from 'node:crypto';
-import { type FactoryLock, isPackPath, type PackTreeEntry, type SpecProblem } from '@asf/api';
+import {
+  type AddOnPack,
+  type FactoryLock,
+  isAddOnPack,
+  isPackPath,
+  type LockedPack,
+  type PackTreeEntry,
+  type SpecProblem,
+} from '@asf/api';
 import { parse } from 'yaml';
 import type { SpecLock } from '../deps.js';
 
@@ -33,29 +41,35 @@ export const testSpecLock: SpecLock = {
       return bad('not YAML');
     }
     if (!isRecord(doc) || doc.lockVersion !== 1 || !isRecord(doc.packs)) return bad('not a lock');
-    if (Object.keys(doc).length !== 2 || Object.keys(doc.packs).join() !== 'core') return bad('unknown keys');
-    const c = doc.packs.core;
-    // AU-11 (#4): `path` (a folder of the pack's repo) is optional.
-    const keys = Object.keys(isRecord(c) ? c : {})
-      .filter((k) => k !== 'path')
-      .sort()
-      .join();
-    if (!isRecord(c) || keys !== 'commit,contentHash,git,ref') return bad('bad core');
-    const { git, ref, commit, contentHash, path } = c;
-    if (path !== undefined && (typeof path !== 'string' || !isPackPath(path))) return bad('path');
-    if (typeof git !== 'string' || !GIT.test(git)) return bad('git');
-    if (typeof ref !== 'string' || !REF.test(ref)) return bad('ref');
-    if (typeof commit !== 'string' || !COMMIT.test(commit)) return bad('commit');
-    if (typeof contentHash !== 'string' || !HASH.test(contentHash)) return bad('contentHash');
-    const core = {
-      alias: 'core' as const,
-      git,
-      ref,
-      commit,
-      contentHash,
-      ...(typeof path === 'string' ? { path } : {}),
-    };
-    const lock: FactoryLock = { lockVersion: 1, packs: { core } };
+    const aliases = Object.keys(doc.packs);
+    // P-L: core, and the add-on packs the service loads (each with its own entry).
+    if (Object.keys(doc).length !== 2 || aliases[0] !== 'core' || aliases.some((a) => a !== 'core' && !isAddOnPack(a)))
+      return bad('unknown keys');
+    const entries: Record<string, LockedPack<'core' | AddOnPack>> = {};
+    for (const alias of aliases) {
+      const c = doc.packs[alias];
+      // AU-11 (#4): `path` (a folder of the pack's repo) is optional.
+      const keys = Object.keys(isRecord(c) ? c : {})
+        .filter((k) => k !== 'path')
+        .sort()
+        .join();
+      if (!isRecord(c) || keys !== 'commit,contentHash,git,ref') return bad(`bad ${alias}`);
+      const { git, ref, commit, contentHash, path } = c;
+      if (path !== undefined && (typeof path !== 'string' || !isPackPath(path))) return bad('path');
+      if (typeof git !== 'string' || !GIT.test(git)) return bad('git');
+      if (typeof ref !== 'string' || !REF.test(ref)) return bad('ref');
+      if (typeof commit !== 'string' || !COMMIT.test(commit)) return bad('commit');
+      if (typeof contentHash !== 'string' || !HASH.test(contentHash)) return bad('contentHash');
+      entries[alias] = {
+        alias: alias as 'core' | AddOnPack,
+        git,
+        ref,
+        commit,
+        contentHash,
+        ...(typeof path === 'string' ? { path } : {}),
+      };
+    }
+    const lock = { lockVersion: 1, packs: entries } as unknown as FactoryLock;
     return { ok: true, lock };
   },
   treeHash(entries: readonly PackTreeEntry[]) {

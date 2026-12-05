@@ -19,7 +19,7 @@ import { type InstanceRow, listInstances } from './commands/instances.js';
 import { acceptedLine } from './commands/status.js';
 import type { SpecExplain, SpecValidate } from './deps.js';
 import type { ExitCode } from './errors.js';
-import { formatElapsed, line } from './render.js';
+import { formatElapsed, line, REVIEW_KIT_MISSING_LINE } from './render.js';
 import { DIGEST_AUDIENCES, type DigestAudience, renderDigestDepth } from './render-digest-depths.js';
 
 /** Lines under the verdict, the pointer to the rest included. */
@@ -209,10 +209,14 @@ export function summarizeFactoryStatus(s: FactoryStatus, more: string): string[]
     );
   }
   if (failed.length > 0) parts.push(`${failed.length} failed`);
-  const word = failing.length > 0 ? 'attention' : s.paused ? 'paused' : 'ok';
+  // P-H1: a review agent that cannot run needs attention too (its own line says what to do).
+  const kitMissing = s.reviewAgent?.kit === 'missing';
+  const word = failing.length > 0 || kitMissing ? 'attention' : s.paused ? 'paused' : 'ok';
   const head = verdict(word, parts.length > 0 ? parts.join(', ') : 'no open items');
 
   const body: string[] = [];
+  // P-H1: first, as the one thing to do; the review agent otherwise fails only in the log.
+  if (kitMissing) body.push(`Review agent ${REVIEW_KIT_MISSING_LINE}`);
   if (failing.length > 0) body.push(`fix: ${failing.join(', ')}`);
   if (unknown.length > 0) body.push(`not checked: ${unknown.join(', ')}`);
   const live = s.liveStep ? `live step ${s.liveStep.key} ${s.liveStep.kind}` : 'no live step';

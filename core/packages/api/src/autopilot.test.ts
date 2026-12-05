@@ -393,6 +393,23 @@ describe('AU-16 preset expansion', () => {
     ]);
   });
 
+  // P-H1: an install with an approve-merge tier (the PoC's) gets an auto-merge tier from the preset.
+  it('with an approve-merge tier and no auto-merge tier, adds one: every path, at most 100 lines, agent-reviewed', () => {
+    const e = expandAutopilot({ autopilot: true, mergeTiers: { approveMerge: { maxLines: 200 } } }, facts);
+    expect(e.spec.mergeTiers).toEqual({
+      approveMerge: { maxLines: 200 },
+      autoMerge: { paths: ['**'], maxLines: 100, mode: 'agent-reviewed' },
+    });
+    expect(e.expanded).toContain('mergeTiers.autoMerge');
+    expect(e.missing.join('\n')).not.toContain('mergeTiers.');
+    // A smaller approve-merge tier caps it; the policy's own spec is never changed.
+    const small = { autopilot: true, mergeTiers: { approveMerge: { maxLines: 40 } } };
+    expect(expandAutopilot(small, facts).spec.mergeTiers?.autoMerge?.maxLines).toBe(40);
+    expect(small.mergeTiers).toEqual({ approveMerge: { maxLines: 40 } });
+    // Without an approve-merge tier nothing is added: the auto-merge tier would never apply.
+    expect(expandAutopilot({ autopilot: true }, facts).spec.mergeTiers).toBeUndefined();
+  });
+
   it('the preset’s rule accepts low risk and leaves medium and high for a person (waits once at accept)', () => {
     const e = expandAutopilot({ autopilot: true }, facts);
     const input: AutoAcceptInput = {

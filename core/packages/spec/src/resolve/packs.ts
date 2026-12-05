@@ -312,6 +312,19 @@ function pinnedAddOn<A extends typeof VISUAL_ALIAS>(
         );
       }
     }
+    // P-L (AU-11): the same folder, or none on both sides, as the core and new-product pins.
+    if (!samePackPath(locked.path, declared.path)) {
+      problems.push(
+        problem(
+          'resolve',
+          'resolve.lock-mismatch',
+          lockFile.path,
+          at(),
+          `the lock's path for pack ${quote(alias)} differs from factory.yaml's packs.${alias}.path`,
+          FIX_LOCK,
+        ),
+      );
+    }
     if (!packUrlAllowed(declared.git, allow)) {
       problems.push(
         problem(

@@ -4,7 +4,7 @@
 // `agent-reviewed` mode nothing ever merges. The service names it instead of leaving the owner to
 // guess: at each apply (start-up included), when the agent's step is refused, and when
 // `agent-reviewed` refuses a merge for want of an approval.
-import type { CorePack, EffectiveConfig } from '@asf/api';
+import type { CorePack, EffectiveConfig, ReviewKitState } from '@asf/api';
 import type { ServiceContext } from '../context.js';
 import { autoMergeModeOf } from '../gates/auto-merge.js';
 import { lockedPack } from '../run/checks.js';
@@ -37,9 +37,30 @@ export function reviewKitNotice(
     mode,
     message:
       mode === 'agent-reviewed'
-        ? 'reviewAgent is on but the locked core pack has no review kit (core:review): every agent review is refused, so agent-reviewed auto-merge merges nothing. Run `factory install --update` and merge the lock change.'
-        : 'reviewAgent is on but the locked core pack has no review kit (core:review): every agent review is refused. Run `factory install --update` and merge the lock change.',
+        ? `reviewAgent is on but the locked core pack has no review kit (core:review): every agent review is refused, so agent-reviewed auto-merge merges nothing. ${REVIEW_KIT_FIX}`
+        : `reviewAgent is on but the locked core pack has no review kit (core:review): every agent review is refused. ${REVIEW_KIT_FIX}`,
   };
+}
+
+/**
+ * P-H1: the fix in words. `factory install --update` alone rewrites nothing while `packs.core.ref`
+ * still names the old pack, so the ref moves first (guide 08 §2).
+ */
+export const REVIEW_KIT_FIX =
+  'Update the core pack: pull the factory, set packs.core.ref in .factory/factory.yaml to the new tag or commit, run `factory install --update`, and merge both in one pull request (guide 08 §2).';
+
+/**
+ * P-H1: the review agent's kit for factory `status`: absent while the agent is off or the pack cannot
+ * be loaded (that has its own refusal), else `ok` or `missing`. Never throws.
+ */
+export async function reviewKitState(
+  ctx: Pick<ServiceContext, 'packSource'>,
+  config: EffectiveConfig,
+): Promise<ReviewKitState | undefined> {
+  if (!config.policy.reviewAgent) return undefined;
+  const locked = await lockedPack(ctx, config).catch(() => null);
+  if (!locked || !('pack' in locked)) return undefined;
+  return hasReviewKit(locked.pack) ? 'ok' : 'missing';
 }
 
 /**

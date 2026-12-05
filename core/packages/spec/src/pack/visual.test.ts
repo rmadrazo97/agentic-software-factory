@@ -157,6 +157,27 @@ describe('AU-19: the visual pin', () => {
     expect(r.config).toBeNull();
   });
 
+  // P-L: pinned from a folder of the factory repo (as setup pins the core pack), the folder must agree.
+  it('a folder pin (packs/visual of a repo) is on when both sides name the folder; a differing one is refused', () => {
+    const folder = (path?: string) => (d: V01Docs) => {
+      d.factory.spec.packs = {
+        ...d.factory.spec.packs,
+        visual: { git: PIN.git, ref: PIN.ref, ...(path ? { path } : {}) },
+      };
+    };
+    const pinned = { ...PIN, path: 'packs/visual' };
+    const ok = validateFactory(files(lockText({ core: CORE, visual: pinned }), folder('packs/visual')), target);
+    expect(ok.problems).toEqual([]);
+    expect(ok.config?.addOnPacks?.visual).toEqual({ alias: 'visual', ...pinned });
+    for (const r of [
+      validateFactory(files(lockText({ core: CORE, visual: pinned }), folder()), target),
+      validateFactory(files(lockText({ core: CORE, visual: PIN }), folder('packs/visual')), target),
+    ]) {
+      expect(r.problems.map((p) => p.rule)).toEqual(['resolve.lock-mismatch']);
+      expect(r.config).toBeNull();
+    }
+  });
+
   it('a source outside packs.allow is refused (resolve.pack-not-allowed)', () => {
     const elsewhere = 'https://github.com/someone/visual';
     const r = validateFactory(

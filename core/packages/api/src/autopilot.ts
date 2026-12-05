@@ -421,6 +421,14 @@ export const AUTOPILOT_RULE_EXPIRES = '9999-12-31';
 /** Low risk is accepted and merged with no person; medium and high wait for one approval each. */
 export const AUTOPILOT_ACCEPT_MAX_RISK: RiskLevel = 'low';
 export const AUTOPILOT_MERGE_MAX_RISK: RiskLevel = 'low';
+/**
+ * P-H1: the auto-merge tier the preset adds when the policy has an approve-merge tier but no
+ * auto-merge tier. Every path: what may never merge by itself is excluded before the tier is read
+ * (protected paths, dependency manifests, `areas` caps), and sensitive paths raise the risk above
+ * `autoMergeMaxRisk`. At most 100 changed lines (or the approve-merge tier's own, when lower).
+ */
+export const AUTOPILOT_AUTO_MERGE_PATHS: readonly string[] = ['**'];
+export const AUTOPILOT_AUTO_MERGE_MAX_LINES = 100;
 /** AU-5's mode (`mergeTiers.autoMerge.mode: agent-reviewed`): CI, verify and the review agent's approval. */
 export const AGENT_REVIEWED_MODE = 'agent-reviewed' as const satisfies AutoMergeMode;
 
@@ -476,8 +484,15 @@ function triggersOf(spec: PolicySpec, f: AutopilotFactoryFacts, app: string): re
  *   high wait for one person's accept (the CLI, the page, or `/accept` on the issue).
  * - `acceptFromTracker: true`.
  * - `reviewAgent: {}` (AU-4: on, default severities).
- * - `mergeTiers.autoMerge.mode: agent-reviewed` (AU-5) when the policy has an auto-merge tier;
- *   without one, nothing merges by itself, and `missing` says so.
+ * - `mergeTiers.autoMerge.mode: agent-reviewed` (AU-5) when the policy has an auto-merge tier.
+ *   P-H1: without one, but with an approve-merge tier, the preset adds the tier itself:
+ *   `{ paths: ["**"], maxLines: min(100, approveMerge.maxLines), mode: agent-reviewed }`. Every
+ *   safety line still holds, because the tier only narrows: it acts on approve-merge pull requests
+ *   alone (protected paths, dependency manifests, `areas` caps, onboarding and Program are full
+ *   review before it is read), the review agent must approve the head with no check-weakening flag,
+ *   `autoMergeMaxRisk: low` holds anything riskier for `/approve`, and nothing merges on a repo
+ *   the owner has not marked `reviews: optional`. Without an approve-merge tier, nothing is added
+ *   and `missing` says so.
  * - `autoMergeMaxRisk: low`: above it, a merge needs one approval (`/approve`, or GitHub's own).
  * - Schedules: each request app's gate gains `security-update` (the dependency watch), `schedule`
  *   (a security scan lane exists and the security pack is pinned) and `alert` (an alert lane exists),
@@ -520,13 +535,22 @@ export function expandAutopilot(spec: PolicySpec, f: AutopilotFactoryFacts): Aut
   } else explicit.push('reviewAgent');
 
   const tier = out.mergeTiers?.autoMerge;
-  if (tier === undefined) {
+  const approve = out.mergeTiers?.approveMerge;
+  if (tier === undefined && approve !== undefined) {
+    // P-H1: the preset's own tier, inside the approve-merge tier the owner wrote (see the header).
+    const maxLines = Math.min(AUTOPILOT_AUTO_MERGE_MAX_LINES, approve.maxLines ?? AUTOPILOT_AUTO_MERGE_MAX_LINES);
+    out.mergeTiers = {
+      ...out.mergeTiers,
+      autoMerge: { paths: [...AUTOPILOT_AUTO_MERGE_PATHS], maxLines, mode: AGENT_REVIEWED_MODE },
+    };
+    expanded.push('mergeTiers.autoMerge');
+  } else if (tier === undefined) {
     missing.push('mergeTiers.autoMerge (paths, maxLines): without it every pull request waits for a person');
   } else if (tier.mode === undefined) {
     tier.mode = AGENT_REVIEWED_MODE;
     expanded.push('mergeTiers.autoMerge.mode');
   } else explicit.push('mergeTiers.autoMerge.mode');
-  if (out.mergeTiers?.approveMerge === undefined) {
+  if (approve === undefined) {
     missing.push('mergeTiers.approveMerge: the auto-merge tier only takes approve-merge pull requests');
   }
 

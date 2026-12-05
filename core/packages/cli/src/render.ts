@@ -153,6 +153,14 @@ function check(name: string, c: { status: string; rule?: string | undefined }, e
   return `${name.padEnd(12)} ${c.status}${c.rule ? ` (${c.rule})` : ''}${extra}`;
 }
 
+/**
+ * P-H1: the one line for a locked core pack without the review agent's kit (`core:review`): the
+ * agent cannot run, so agent-reviewed auto-merge merges nothing. The ref moves first: install alone
+ * rewrites nothing while it names the old pack.
+ */
+export const REVIEW_KIT_MISSING_LINE =
+  "can't run: update the core pack (new packs.core.ref in .factory/factory.yaml, then `factory install --update`, merge; guide 08 §2)";
+
 // AU-7: `toolchains`, the optional `vmToolchains` action's check (served only on the PoC VM).
 export function renderFactoryStatus(s: FactoryStatus, toolchains?: ToolchainsCheck | null): string {
   const h = s.health;
@@ -190,6 +198,8 @@ export function renderFactoryStatus(s: FactoryStatus, toolchains?: ToolchainsChe
   );
   // Decisions 68 and 75: the switch and the review-optional repos (absent from an older service).
   if (s.autoMerge) out.push(`auto-merge   ${renderAutoMergeSwitch(s.autoMerge)}`);
+  // P-H1: the review agent's kit, while the agent is on (absent from an older service).
+  if (s.reviewAgent) out.push(`review agent ${s.reviewAgent.kit === 'ok' ? 'ok' : REVIEW_KIT_MISSING_LINE}`);
   out.push('');
   if (s.items.length === 0) {
     out.push('No open items.');

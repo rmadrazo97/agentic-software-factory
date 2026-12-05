@@ -263,7 +263,7 @@
           "type": "boolean"
         },
         "autopilot": {
-          "description": "AU-16: the autopilot preset. true expands, where this policy does not set them itself, into standing accept rules for low risk (every app that takes requests), acceptFromTracker, the review agent, agent-reviewed auto-merge on an existing auto-merge tier, autoMergeMaxRisk low (medium and high wait for one approval at the start and one at the merge), and the dependency watch, security scan and log watch triggers where factory.yaml has them. factory explain shows the expansion. Absent or false: off. A local policy only.",
+          "description": "AU-16: the autopilot preset. true expands, where this policy does not set them itself, into standing accept rules for low risk (every app that takes requests), acceptFromTracker, the review agent, agent-reviewed auto-merge (on the policy's auto-merge tier; with an approve-merge tier and no auto-merge tier, a tier of every path up to 100 changed lines, inside the approve-merge tier), autoMergeMaxRisk low (medium and high wait for one approval at the start and one at the merge), and the dependency watch, security scan and log watch triggers where factory.yaml has them. factory explain shows the expansion. Absent or false: off. A local policy only.",
           "type": "boolean"
         },
         "autoMergeMaxRisk": {

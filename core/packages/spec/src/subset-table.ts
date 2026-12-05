@@ -225,7 +225,7 @@ export const autoAcceptExpiresNarrow = (v: SubsetValue): Narrowing => {
 // ---- end AU-1 ----
 // ---- AU-16 ----
 const AUTOPILOT_REASON =
-  'AU-16: true expands, where the policy does not set them, into low-risk standing accept rules, acceptFromTracker, the review agent, agent-reviewed auto-merge on an existing tier, autoMergeMaxRisk low and the watch and scan triggers factory.yaml has; factory explain shows the expansion; a pack policy cannot set it';
+  'AU-16: true expands, where the policy does not set them, into low-risk standing accept rules, acceptFromTracker, the review agent, agent-reviewed auto-merge (on the auto-merge tier, or a tier of every path up to 100 lines inside an approve-merge tier), autoMergeMaxRisk low and the watch and scan triggers factory.yaml has; factory explain shows the expansion; a pack policy cannot set it';
 const AUTO_MERGE_MAX_RISK_REASON =
   "AU-16: above this effective risk a merge needs one approval (/approve on the pull request or the item's issue by the owner or a Ship member, for the current head, or GitHub's own); a pack policy cannot set it";
 // ---- end AU-16 ----

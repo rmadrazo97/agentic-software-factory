@@ -621,6 +621,10 @@ export const DIGEST_MERGE_AUTO_MAX = 200;
  * whether its repo is marked review-optional (`apps.<name>.reviews`). Codes and names only. The
  * factory `status` and the digest show it.
  */
+/** P-H1: the review agent's kit in the locked core pack, as factory `status` reports it. */
+export const REVIEW_KIT_STATES = ['ok', 'missing'] as const;
+export type ReviewKitState = (typeof REVIEW_KIT_STATES)[number];
+
 export const AutoMergeSwitchViewSchema = z
   .object({
     mode: z.enum(AUTO_MERGE_MODES),
@@ -1038,6 +1042,17 @@ export const ACTIONS = {
            * applied config, or an older service's answer.
            */
           autoMerge: AutoMergeSwitchViewSchema.optional(),
+          /**
+           * P-H1: whether the review agent can run, present only while the applied Policy turns it
+           * on (`reviewAgent`, or the autopilot preset). `missing`: the locked core pack has no
+           * `core:review` kit (pinned before AU-4), so every agent review is refused and
+           * agent-reviewed auto-merge merges nothing. Absent: the agent is off, the pack could not
+           * be loaded (its own refusal says so), or an older service.
+           */
+          reviewAgent: z
+            .object({ kit: z.enum(REVIEW_KIT_STATES) })
+            .strict()
+            .optional(),
         })
         .strict(),
       z

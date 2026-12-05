@@ -41,6 +41,7 @@
 |---|---|
 | `cannot reach the factory service` | `factory up`, then read `service.log` |
 | `vm` not `ok`; probe `host-reachable` | The VM's firewall rule is not loaded: `limactl shell asf sudo systemctl status asf-nftables`. No run starts until the probe passes |
+| `Review agent can't run: update the core pack …` (or `review agent can't run` with `-v`) | The locked core pack predates the review agent (no `core:review`): every agent review is refused and nothing auto-merges. Pull and build the factory, set `packs.core.ref` to the new commit or tag, `factory install --update`, merge ([08](08-work-like-a-team.md) §2) |
 | `harness pin` mismatch | The VM's `claude` and `.factory/factory.yaml` disagree. Change `runners.default.harness.version` by a pull request (or re-pin with `--claude-version`) |
 | `extra usage  NOT confirmed off` | `./scripts/poc-setup.sh --redo extra-usage`, type `off`. No run starts until then |
 | `ci check` failures (`file:line rule fix`) | Before `asf-init` is merged, CODEOWNERS and workflow failures are expected. After: follow each fix; `branch-app-bypass` or `probe-ref-created` → run `--init-repo` again |

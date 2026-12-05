@@ -145,6 +145,23 @@ describe('factory status, top-down', () => {
     expect(lines[1]).toBe('fix: vm (vm-down)');
   });
 
+  // P-H1: a review agent that cannot run is said in one line, with the fix, not only in the log.
+  it('a locked core pack without the review kit: attention, and one line saying how to update it', async () => {
+    t.server.on('status', () => factoryStatus({ reviewAgent: { kit: 'missing' } }));
+    const lines = await out('status');
+    isTopDown(lines);
+    expect(lines[0]).toBe('attention · no open items');
+    expect(lines[1]).toBe(
+      "Review agent can't run: update the core pack (new packs.core.ref in .factory/factory.yaml, then `factory install --update`, merge; guide 08 §2)",
+    );
+    expect(await out('status', '-v')).toContain(
+      "review agent can't run: update the core pack (new packs.core.ref in .factory/factory.yaml, then `factory install --update`, merge; guide 08 §2)",
+    );
+    t.server.on('status', () => factoryStatus({ reviewAgent: { kit: 'ok' } }));
+    expect((await out('status'))[0]).toBe('ok · no open items');
+    expect(await out('status', '-v')).toContain('review agent ok');
+  });
+
   it('one item: what it is, where it is, what is next, the last event', async () => {
     t.server.on('status', () =>
       itemStatus({

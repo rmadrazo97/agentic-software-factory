@@ -472,22 +472,22 @@ Onboarding's own drafts (`conventions`, `verify-<app>`) are skills like any othe
 
 **Why.** People see what a feature would do before they read the brief, on the item and (with AU-2's status comments) on the issue, on the phone too.
 
-**Switch on.** Publish `packs/visual` like the other add-on packs ([shared steps](#publish-an-add-on-pack-npr-sec)): archive `pack.yaml skills`, repo `asf-pack-visual`, allow its URL. Then in `.factory/factory.yaml`, pin it and attach the skills to each app that should get them:
+**Switch on.** Pin it from the factory checkout you run, like setup's core pack: the same `git` and `ref` as `packs.core`, with `path: packs/visual`. That URL is already in `packs.allow` and the App is already installed there, so there is nothing to publish. (A pack repo of your own works too: publish `packs/visual` like the other add-on packs, [shared steps](#publish-an-add-on-pack-npr-sec), archive `pack.yaml skills`, repo `asf-pack-visual`, allow its URL.) Then attach the skills to each app that should get them:
 
 ```yaml
 spec:
   packs:
-    core: { git: https://github.com/<you>/asf-pack-core, ref: v0.9.0 }
-    visual: { git: https://github.com/<you>/asf-pack-visual, ref: v0.1.0 }
+    core: { git: https://github.com/<you>/<factory repo>, ref: <commit>, path: packs/core }     # as setup wrote it
+    visual: { git: https://github.com/<you>/<factory repo>, ref: <commit>, path: packs/visual } # P-L: same repo and ref
   apps:
     getrusty:
       repo: https://github.com/<you>/getrusty
       skills: [visual:flow, visual:mock, visual:status]   # any of the three; AU-8's field
 ```
 
-`factory install --update` writes the lock entry; merge everything in one pull request. Pinning alone attaches nothing: only apps that list `visual:<name>` get it.
+`factory install --update` writes the lock entry (every pack `factory.yaml` lists, each with its folder); merge everything in one pull request. Pinning alone attaches nothing: only apps that list `visual:<name>` get it.
 
-**Needs.** The pack repo, the factory App installed on it, its URL in `packs.allow`.
+**Needs.** The pack's repo (the factory checkout, or your own pack repo) with the factory App installed on it and its URL in `packs.allow`.
 
 **Check.**
 - `factory validate .`: the pin is strict like NPR's (`resolve.lock-mismatch`, `resolve.pack-not-allowed`); `visual:<name>` without the pin, or a name the pack does not ship, is `app-skill.pack`. A pack that does not load refuses the version (`pack.visual-<check>`) and no attached `triage` or `spec` step starts (`preflight: visual-pack`).
@@ -847,11 +847,11 @@ A false hit only asks you for one approval. Nothing ever lowers a risk.
 | `autoAccept` | One rule per app that takes requests: routes `direct`, `brief`, `spec`; requesters `owner`, `owner-agent`, `follow-up`, `level:ship`, `level:build`; every kind; `maxRisk: low`; `expires: 9999-12-31` (it stands while autopilot is on) |
 | `acceptFromTracker` | `true` |
 | `reviewAgent` | on, default severities (AU-4) |
-| `mergeTiers.autoMerge.mode` | `agent-reviewed` (AU-5), when you have an `autoMerge` tier |
+| `mergeTiers.autoMerge` | P-H1: with your `approveMerge` tier and no `autoMerge` tier, `{ paths: ["**"], maxLines: 100, mode: agent-reviewed }` (`maxLines` capped by `approveMerge.maxLines`). With your own `autoMerge` tier, only its `mode: agent-reviewed` (AU-5) |
 | `autoMergeMaxRisk` | `low`: above it, a merge waits for one `/approve` |
 | `apps.<app>.triggers` | adds `security-update` (dependency watch), `schedule` (with a `security:` schedule lane and the security pack) and `alert` (with an alert lane), unless the app lists its triggers itself |
 
-You still choose which paths may merge by themselves (`mergeTiers.autoMerge`, see AU-5), and each repo still needs `reviews: optional`. `factory explain policy.autopilot` lists what is missing, including the `service.yaml` half of each scheduled module. The service never refuses to start over it.
+To choose which paths may merge by themselves, write `mergeTiers.autoMerge` yourself (see AU-5). Protected paths, dependency manifests and `areas` capped at full review never reach the tier. Each repo still needs `reviews: optional` (your call per app), the `code-health` and `diff-coverage` jobs and a relaxed ruleset: [guide 08 §2](08-work-like-a-team.md#2-turn-it-on) has the steps for an existing install. `factory explain policy.autopilot` lists what is missing, including the `service.yaml` half of each scheduled module. The service never refuses to start over it.
 
 **One-tap approval.** Comment exactly `/approve` on the pull request or the item's issue. Only the owner's forge account, or a person the people registry places at Ship, counts. The forge records who wrote it: the comment's text never acts, and the App's own comments, bots and other Apps never count. An approval holds only for the head it was given on: a new push needs a new `/approve`. Slack has no approve button yet.
 

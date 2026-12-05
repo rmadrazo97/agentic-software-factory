@@ -8,6 +8,8 @@
 //   #18  named instances: own folders, VM, services and port block; a claimed port is refused
 //        with the other instance named; `default` is today's install.
 //   #4   the core pack defaults to the factory checkout's own packs/core.
+//   P-H1 autopilot on a fresh install: asked (default no), --autopilot or ASF_AUTOPILOT=1, never --yes;
+//        it writes `autopilot: true` only and relaxes no review.
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -595,5 +597,32 @@ describe('AU-11 #4: the core pack defaults to the factory checkout', () => {
       expect(r.code, bad).not.toBe(0);
       expect(r.out).toContain('--pack-path (or ASF_PACK_PATH) must be a folder');
     }
+  });
+});
+
+describe('P-H1: autopilot on a fresh install', () => {
+  it('policy_yaml writes autopilot: true only when asked, and never reviews: optional', async () => {
+    const off = await sh('policy_yaml app https://github.com/x/f');
+    expect(off.out).not.toContain('autopilot');
+    const on = await sh('policy_yaml app https://github.com/x/f 1');
+    const doc = parse(on.stdout) as { spec: Record<string, unknown> };
+    expect(doc.spec.autopilot).toBe(true);
+    expect(doc.spec.apps).toEqual({ app: { triggers: ['request'] } });
+    expect(doc.spec.mergeTiers).toEqual({ approveMerge: { maxLines: 200, require: ['factory/verify'] } });
+    expect(on.out).not.toContain('reviews');
+  });
+
+  it('asked with a terminal (default no); --autopilot and ASF_AUTOPILOT=1 say yes; --yes or no terminal says no', async () => {
+    expect((await sh('pick_autopilot')).stdout.trim()).toBe('0');
+    expect((await sh('assume_yes=1; pick_autopilot')).stdout.trim()).toBe('0');
+    expect((await sh('pick_autopilot', { answers: '\n' })).stdout.trim()).toBe('0');
+    expect((await sh('assume_yes=1; pick_autopilot', { answers: '\n' })).stdout.trim()).toBe('0');
+    const yes = await sh('pick_autopilot', { answers: 'y\n' });
+    expect(yes.stdout.trim()).toBe('1');
+    expect(yes.out).toContain('No review is relaxed here');
+    expect((await sh('pick_autopilot', { env: { ASF_AUTOPILOT: '1' } })).stdout.trim()).toBe('1');
+    const bad = await sh('true', { env: { ASF_AUTOPILOT: 'yes' } });
+    expect(bad.code).not.toBe(0);
+    expect(bad.out).toContain('ASF_AUTOPILOT must be 1 (on) or 0 (off)');
   });
 });

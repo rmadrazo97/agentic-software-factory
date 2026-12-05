@@ -21,6 +21,7 @@ import {
 } from '@asf/api';
 import type { Caller, ServiceContext } from '../context.js';
 import { autoMergeSwitchView } from '../gates/auto-merge.js';
+import { reviewKitState } from '../review/kit-notice.js';
 import { dailyRunsUsed } from './checks.js';
 import { openQuestions } from './parked.js';
 
@@ -78,6 +79,8 @@ async function factoryStatus(
   for (const item of open) items.push((await itemRow(ctx, item, agentBriefs)).row);
   // Decisions 68 and 75: the switch and the review-optional repos, from the applied config.
   const config = ctx.factory.current();
+  // P-H1: a review agent that cannot run is said here, not only in the log.
+  const kit = config ? await reviewKitState(ctx, config) : undefined;
   return {
     kind: 'factory',
     health: await health(ctx),
@@ -90,6 +93,7 @@ async function factoryStatus(
         : null,
     items,
     ...(config ? { autoMerge: autoMergeSwitchView(config) } : {}),
+    ...(kit ? { reviewAgent: { kit } } : {}),
   };
 }
 
