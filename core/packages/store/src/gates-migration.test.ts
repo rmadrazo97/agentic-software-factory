@@ -33,7 +33,7 @@ const MIGRATION = '20261204000000000_gates';
 /** v0.1's two, v0.2's one, v0.3's one and v0.4's one. */
 const V04_MIGRATIONS = 5;
 /** Migrations after this one (v0.6 sandbox, v0.7 key route and its fixes, v0.8 launch, v0.8 agentic defence x3; v1.x: trg_schedule, ask, cht, map). */
-const LATER_MIGRATIONS = 14;
+const LATER_MIGRATIONS = 14 + 2; // AU-2: tracker_updates, follow_ups
 const SHA = 'a'.repeat(40);
 const created: string[] = [];
 

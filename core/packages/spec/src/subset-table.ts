@@ -84,6 +84,7 @@ import {
   ADD_ON_PACKS,
   APP_TRIGGERS,
   AUTO_MERGE_MODE,
+  appTrackerKeyPrefix,
   fixtureGlobProblem,
   HISTORY_MODES,
   MAP_SUBSET_ROWS,
@@ -181,6 +182,32 @@ const SECRET_FIXTURES =
 // v1.x MAP (wave 2 wiring): `path` and `readers` are MAP's own rows; `environment` stays refused.
 const NO_ENVIRONMENT =
   "no sandbox adapter boots an app's devcontainer yet: environment stays refused until one does (MAP)";
+// AU-2 (proposed decision 87).
+const APP_TRACKER =
+  "the app's own tracker: issues polls the app repo's issues on the deployment's tracker label (keys <APP>-<n>) and files the app's requests there; needs DeployConfig.tracker and the App's issues permission on the app repo";
+/** AU-2: the app's derived key prefix must exist and be unique among the apps with a tracker. */
+function appTrackerNarrow(v: SubsetValue): Narrowing {
+  const app = v.keys[0] ?? '';
+  const prefix = appTrackerKeyPrefix(app);
+  if (prefix === null) {
+    return {
+      refuse: `app ${app} gives no usable tracker key prefix`,
+      fix: 'Rename the app, or remove apps.<name>.tracker.',
+      rule: 'tracker-key-prefix',
+    };
+  }
+  const others = Object.entries(v.factory?.spec.apps ?? {}).filter(
+    ([name, a]) => name !== app && a.tracker !== undefined && appTrackerKeyPrefix(name) === prefix,
+  );
+  if (others.length > 0) {
+    return {
+      refuse: `apps ${[app, ...others.map(([n]) => n)].sort().join(' and ')} share the tracker key prefix ${prefix}`,
+      fix: 'Keep apps.<name>.tracker on one of them.',
+      rule: 'tracker-key-prefix',
+    };
+  }
+  return null;
+}
 const mapRow = (path: string): SubsetRow => {
   const row = MAP_SUBSET_ROWS.find((r) => r.path === path);
   if (!row) throw new Error(`MAP row ${path} missing`);
@@ -656,6 +683,8 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   // tier); the environment stays refused until a sandbox adapter boots it.
   mapRow('factory:spec.apps.*.path'),
   { path: 'factory:spec.apps.*.environment', class: 'refused', reason: NO_ENVIRONMENT },
+  // AU-2 (proposed decision 87): the app's own tracker; its key prefix must be usable and unique.
+  { path: 'factory:spec.apps.*.tracker', class: 'enforced', reason: APP_TRACKER, narrow: appTrackerNarrow },
   // v1.x CHT (decision 65): the factory's code chooses whether the team chat door reads channels.
   // Absent: history off (X1: `EffectiveConfig.chat` stays absent, and nothing reads it while
   // `DeployConfig.chat` is unset).

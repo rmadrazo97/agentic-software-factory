@@ -131,6 +131,10 @@ export interface App {
    * Path to the app's devcontainer.json, relative to the app root.
    */
   environment?: string;
+  /**
+   * AU-2: the app's own tracker. issues: the app repo's GitHub issues with the deployment's tracker label are polled, and requests for the app are filed there. Omitted: the control tracker only.
+   */
+  tracker?: "issues";
 }
 /**
  * The team chat door's settings the factory chooses (read only while the deployment turns the door on). Omitted: history false.

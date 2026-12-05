@@ -501,6 +501,8 @@ export interface EffectiveConfig {
       path?: string | null;
       /** v1.x MAP: `apps.<n>.environment`, relative to the app root. Absent or null: none. */
       environment?: string | null;
+      /** AU-2: `apps.<n>.tracker`, the app's own tracker (`issues`). Absent: the control tracker only. */
+      tracker?: 'issues';
     }
   >;
   policy: EffectivePolicy;

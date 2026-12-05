@@ -14,6 +14,7 @@ import {
   deployModeOf,
   type EffectiveModels,
   type ModelRouteName,
+  type Repo,
   routeOf,
   SEAT_PASS_THROUGH_HOSTS,
   type StepInputSource,
@@ -84,7 +85,7 @@ import { readCredentialFile } from './credentials/index.js';
 import * as egressFolder from './egress/index.js';
 import * as gatesFolder from './gates/index.js';
 import * as intakeFolder from './intake/index.js';
-import { privateTracker } from './items/index.js';
+import { privateTracker, withFollowUpStarts } from './items/index.js';
 import { isLocalMode, localEgress, localModeRefusal, localModeStartProblems } from './local-mode.js';
 import type { ServiceParts, ServicePartsFactory } from './loop.js';
 import { contextReviewScopeOf, denyForAllRepos } from './mounts.js';
@@ -688,6 +689,27 @@ export function trackerFromDeploy(config: ServiceConfig, privateKey: string): Tr
 }
 
 /**
+ * AU-2 (plan-autonomy §3): the builder of an app's own tracker (`apps.<app>.tracker: issues`): the
+ * GitHub adapter on the app's repo with the deployment's App, label and the app's key prefix. Null
+ * without `deploy.tracker` (no app tracker without the control tracker).
+ */
+export function appTrackerFromDeploy(
+  config: ServiceConfig,
+  privateKey: string,
+): ((repo: Repo, keyPrefix: string) => Tracker) | null {
+  const t = config.deploy?.tracker;
+  if (!t) return null;
+  return (repo, keyPrefix) =>
+    createGitHubTracker({
+      appId: config.githubApp.appId,
+      privateKey,
+      repo: { owner: repo.owner, name: repo.name },
+      keyPrefix,
+      label: t.label,
+    });
+}
+
+/**
  * v0.8 (3.1, inv-82): the dump store from `deploy.dump` (the credential is the host's instance role;
  * the config names none). Null without `deploy.dump`: every dump-store call fails closed.
  */
@@ -928,12 +950,15 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
   // v0.8: the tracker door and the dump store, when the deployment names them.
   const tracker = trackerFromDeploy(config, privateKey);
   const dumpStore = dumpStoreOf(config);
+  // AU-2: app trackers use the same App key and label as the control tracker (built on first use).
+  const appTracker = appTrackerFromDeploy(config, privateKey);
   return {
     forge,
     ...places,
     harness,
     routes,
     ...(tracker ? { tracker } : {}),
+    ...(appTracker ? { appTracker } : {}),
     ...(dumpStore ? { dumpStore } : {}),
     // v0.7 (V7-5): spend, caps, the month; bound to the context by `defaultServiceParts`.
     budget: budgetFor().budget,
@@ -1185,7 +1210,12 @@ export function defaultServiceParts(
         'gates',
       ),
       sessionLane: hasMethods<SessionLane>(sessionParts.sessionLane, ['snapshot'], 'sessionLane'),
-      handover: hasMethods<Handover>(sessionParts.handover, ['resolveStart'], 'handover'),
+      // AU-2: a follow-up item starts from its parent's open pull request head; others unchanged.
+      // Follow-ups need the tracker door: without it the session part is used as is (X-1).
+      handover:
+        ctx().config.deploy?.tracker === undefined
+          ? hasMethods<Handover>(sessionParts.handover, ['resolveStart'], 'handover')
+          : withFollowUpStarts(hasMethods<Handover>(sessionParts.handover, ['resolveStart'], 'handover'), ctx),
       reviewer: hasMethods<Reviewer>(
         factoryOf(review, E.review.reviewer, E.review.path)(ctx()),
         ['reviewHead'],

@@ -6,7 +6,10 @@
 // Other modules are reached only through `ServiceContext` (context.ts).
 import type { Module, ServiceContext } from '../context.js';
 import { pollSreEvents } from '../events/poll.js';
+import { pollTriageAnswers } from '../items/answers.js'; // AU-2
+import { pollFollowUps } from '../items/follow-up.js'; // AU-2
 import { pollTrackerItems } from '../items/poll.js';
+import { postTrackerUpdates } from '../items/updates.js'; // AU-2
 import { handleAccept } from './accept.js';
 import { handleAnswer } from './answer.js';
 import { expireDrafts } from './expiry.js';
@@ -66,7 +69,11 @@ export const intakeModule: Module = {
 export const TRACKER_POLL_MS = 60_000;
 export const EVENTS_POLL_MS = 5 * 60_000;
 
-const lastPolls = new WeakMap<object, { items: number; events: number }>();
+/** AU-2: seconds between status-comment sweeps and between follow-up polls (ours). */
+export const TRACKER_UPDATES_MS = 60_000;
+export const FOLLOW_UPS_POLL_MS = 120_000;
+
+const lastPolls = new WeakMap<object, { items: number; events: number; updates: number; followUps: number }>();
 
 /**
  * v0.8 (3.2, 3.6): the two polls, each at most once per interval, only with `DeployConfig.tracker`
@@ -76,7 +83,12 @@ const lastPolls = new WeakMap<object, { items: number; events: number }>();
 export async function pollsDue(ctx: ServiceContext): Promise<void> {
   if (!ctx.config.deploy?.tracker) return;
   const now = ctx.clock.now().getTime();
-  const last = lastPolls.get(ctx.store) ?? { items: Number.NEGATIVE_INFINITY, events: Number.NEGATIVE_INFINITY };
+  const last = lastPolls.get(ctx.store) ?? {
+    items: Number.NEGATIVE_INFINITY,
+    events: Number.NEGATIVE_INFINITY,
+    updates: Number.NEGATIVE_INFINITY, // AU-2
+    followUps: Number.NEGATIVE_INFINITY, // AU-2
+  };
   lastPolls.set(ctx.store, last);
   if (now - last.items >= TRACKER_POLL_MS) {
     last.items = now;
@@ -87,6 +99,34 @@ export async function pollsDue(ctx: ServiceContext): Promise<void> {
       ctx.log.warn('intake.poll.items-failed', { error: e instanceof Error ? e.name : 'unknown' });
     }
   }
+  // ---- AU-2 (plan-autonomy §3): status comments, then owner comments as follow-ups. Each is off
+  // (reads and writes nothing) unless `tracker.updates` is set or an app has its own tracker. ----
+  if (now - last.updates >= TRACKER_UPDATES_MS) {
+    last.updates = now;
+    try {
+      const r = await postTrackerUpdates(ctx);
+      if (r.posted > 0 || r.failed > 0) ctx.log.info('intake.tracker.updates', { ...r });
+    } catch (e) {
+      ctx.log.warn('intake.tracker.updates-failed', { error: e instanceof Error ? e.name : 'unknown' });
+    }
+  }
+  if (now - last.followUps >= FOLLOW_UPS_POLL_MS) {
+    last.followUps = now;
+    try {
+      const r = await pollFollowUps(ctx);
+      if (r.made > 0 || r.unreadable > 0) ctx.log.info('intake.tracker.follow-ups', { ...r });
+    } catch (e) {
+      ctx.log.warn('intake.tracker.follow-ups-failed', { error: e instanceof Error ? e.name : 'unknown' });
+    }
+    // Answers to triage's open questions, on the same interval (the owner's call, 2026-12-05).
+    try {
+      const r = await pollTriageAnswers(ctx);
+      if (r.retriaged > 0 || r.unreadable > 0) ctx.log.info('intake.tracker.answers', { ...r });
+    } catch (e) {
+      ctx.log.warn('intake.tracker.answers-failed', { error: e instanceof Error ? e.name : 'unknown' });
+    }
+  }
+  // ---- end AU-2 ----
   if (now - last.events >= EVENTS_POLL_MS) {
     last.events = now;
     try {
