@@ -181,6 +181,8 @@ describe.skipIf(!baseUrl)('initial migration', () => {
         'hook_deliveries',
         // AU-2 (plan-autonomy §3): owner comments made follow-ups; empty while AU-2 is off.
         'item_follow_ups',
+        // AU-19: the visual pack's item visuals (empty unless the pack is pinned).
+        'item_visuals',
         'model_calls',
         // v0.4 (plan-v0.4 §6) and v0.5 (plan-v0.5 §6): the two tables added since v0.1.
         'person_ids',

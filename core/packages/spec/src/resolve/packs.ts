@@ -36,6 +36,8 @@ export interface PackResolution {
    * passes `packs.allow`). Absent otherwise.
    */
   newProduct?: LockedPack<'new-product'>;
+  /** AU-19: the locked `visual` add-on entry, on the same terms as `newProduct`. Absent otherwise. */
+  visual?: LockedPack<'visual'>;
   /** The effective `packs.allow`. */
   allow: string[];
 }
@@ -246,5 +248,83 @@ export function resolvePacks(tree: Tree, packPolicies: readonly PolicySpec[] = [
   }
   if (out.problems.length > before) out.pack = null;
   else if (out.pack !== null && np && npDeclared) out.newProduct = np;
+  // ---- AU-19: the visual pin, checked exactly as the new-product pin (both or neither, same
+  // source and ref, an allowed URL); any disagreement refuses the version. ----
+  const visual = pinnedAddOn(VISUAL_ALIAS, tree, read.lock.packs[VISUAL_ALIAS], out.allow);
+  if (visual.problems.length > 0) {
+    out.problems.push(...visual.problems);
+    out.pack = null;
+  } else if (out.pack !== null && visual.entry) out.visual = visual.entry;
+  // ---- end AU-19 ----
   return out;
 }
+
+// ---- AU-19 ----
+const VISUAL_ALIAS = 'visual' as const;
+
+/** One add-on pin against `factory.yaml` and `packs.allow` (the new-product rules, for `visual`). */
+function pinnedAddOn<A extends typeof VISUAL_ALIAS>(
+  alias: A,
+  tree: Tree,
+  locked: LockedPack<A> | undefined,
+  allow: readonly string[],
+): { problems: SpecProblem[]; entry?: LockedPack<A> } {
+  const f = tree.factory;
+  const lockFile = tree.lock;
+  if (!f || !lockFile) return { problems: [] };
+  const declared = (f.parsed.value as Factory).spec.packs?.[alias];
+  const at = (k?: 'git' | 'ref') => lockFile.parsed.locate(['packs', alias, ...(k ? [k] : [])]);
+  const problems: SpecProblem[] = [];
+  if (locked && !declared) {
+    problems.push(
+      problem(
+        'resolve',
+        'resolve.lock-mismatch',
+        lockFile.path,
+        at(),
+        `the lock pins pack ${quote(alias)}, which factory.yaml spec.packs does not declare`,
+        FIX_LOCK,
+      ),
+    );
+  } else if (!locked && declared) {
+    problems.push(
+      problem(
+        'resolve',
+        'resolve.lock-mismatch',
+        f.path,
+        f.parsed.locate(['spec', 'packs', alias]),
+        `factory.yaml declares pack ${quote(alias)}, which the lock does not pin`,
+        FIX_LOCK,
+      ),
+    );
+  } else if (locked && declared) {
+    for (const k of ['git', 'ref'] as const) {
+      if (locked[k] !== declared[k]) {
+        problems.push(
+          problem(
+            'resolve',
+            'resolve.lock-mismatch',
+            lockFile.path,
+            at(k),
+            `the lock's ${k} ${quote(locked[k])} differs from factory.yaml's packs.${alias}.${k} ${quote(declared[k])}`,
+            FIX_LOCK,
+          ),
+        );
+      }
+    }
+    if (!packUrlAllowed(declared.git, allow)) {
+      problems.push(
+        problem(
+          'resolve',
+          'resolve.pack-not-allowed',
+          f.path,
+          f.parsed.locate(['spec', 'packs', alias, 'git']),
+          `pack ${alias}'s git URL ${quote(declared.git)} does not pass packs.allow`,
+          FIX_ALLOW,
+        ),
+      );
+    }
+  }
+  return problems.length > 0 || !locked || !declared ? { problems } : { problems, entry: locked };
+}
+// ---- end AU-19 ----

@@ -91,7 +91,7 @@ How the switches are policed:
 - **Run start.** The rule accept calls `intake/accept.ts` `resolveStart`, which goes through `ctx.handover`. `wiring.ts` wraps that in `withFollowUpStarts`, so a rule-accepted follow-up starts from the parent's PR head without a direct `followUpStart` call.
 - **`/accept` comments.** AU-2 never makes these into follow-ups, because they start with `/`. AU-1 reads them through `Tracker.acceptSignals`.
 - **Status comment.** AU-2's "accepted" status comment reads `brief.accepted` `via`/`rule`, and `acceptorId` for the tracker accept.
-- **Merge conflicts.** Resolved additively: the seams and tracker adapter now carry both `acceptSignals` and `comment`/`comments`. Each migration-count test now names all three autonomy migrations (`+ 3`).
+- **Merge conflicts.** Resolved additively: the seams and tracker adapter now carry both `acceptSignals` and `comment`/`comments`. The migration-count tests count the autonomy migrations (`20261209…`) from the folder, as on the integration branch (939305e, merged too).
 
 ## Tests
 

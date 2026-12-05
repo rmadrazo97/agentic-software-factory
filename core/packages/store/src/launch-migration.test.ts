@@ -160,6 +160,8 @@ describe('launch migration file', () => {
       // AU-2 (plan-autonomy §3), every table empty while its switch is off.
       '20261209000000002_tracker_updates.sql',
       '20261209000000003_follow_ups.sql',
+      // AU-19: autonomy, the visual pack's item_visuals.
+      '20261209000000010_visual.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {

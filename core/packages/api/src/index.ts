@@ -44,4 +44,5 @@ export * from './terminal-text.js';
 export * from './tokens.js';
 export * from './tracker.js';
 export * from './triggers.js';
+export * from './visuals.js';
 export * from './week.js';

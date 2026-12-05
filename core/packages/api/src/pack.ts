@@ -154,7 +154,12 @@ export const PACK_ONBOARD_SCRIPTS_DIR = 'skills/onboard/scripts/';
  * v1.x (V1x contracts design D5) adds `new-product`; NPR placement is an owner call: folding it into
  * `core` deletes its entry.
  */
-export const ADD_ON_PACKS = ['security', 'new-product'] as const;
+export const ADD_ON_PACKS = [
+  'security',
+  'new-product',
+  // AU-19: the `visual` pack (Mermaid and HTML visuals of `triage` and `spec` steps), off unless pinned.
+  'visual',
+] as const;
 /** v0.8 agentic defence: the security add-on's alias (log and script triage, VS-2). */
 export const SECURITY_PACK_ALIAS = 'security' as const satisfies (typeof ADD_ON_PACKS)[number];
 export type AddOnPack = (typeof ADD_ON_PACKS)[number];

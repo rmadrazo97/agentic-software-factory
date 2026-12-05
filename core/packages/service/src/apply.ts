@@ -52,6 +52,8 @@ export interface ApplyPackSource {
   load(l: LockedPack, allow?: readonly string[]): Promise<CorePack>;
   /** v1.x NPR (wave 3 wiring): the pinned new-product pack; absent, a version that pins it is refused. */
   loadNewProduct?: PackSource['loadNewProduct'];
+  /** AU-19: the pinned visual pack; absent, a version that pins it is refused. */
+  loadVisual?: PackSource['loadVisual'];
 }
 
 /** The spec loads apply needs for a listed `core:<policy>` (V3-2: `validateFactory`, `loadWithPack`). */
@@ -306,6 +308,35 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
         };
       }
     }
+    // ---- AU-19 (inv-X-4): a pinned visual pack loads now, or the version is refused naming it. ----
+    const vp = loaded.config.addOnPacks?.visual;
+    if (vp && deps.packSource) {
+      let check: PackRefusal | 'unavailable' | null = null;
+      if (!deps.packSource.loadVisual) check = 'unavailable';
+      else {
+        try {
+          await deps.packSource.loadVisual(vp, packsAllowOf(loaded.config));
+        } catch (err) {
+          check = err instanceof PackRefused ? err.check : 'unavailable';
+        }
+      }
+      if (check !== null) {
+        return {
+          ok: false,
+          problems: [
+            {
+              file: FACTORY_LOCK_FILE,
+              line: null,
+              rule: `pack.visual-${check}`,
+              layer: 'resolve',
+              message: `the pinned visual pack did not load (${check})`,
+              fix: 'Check the visual pin (source, commit, content hash), or remove it from factory.yaml and the lock.',
+            },
+          ],
+        };
+      }
+    }
+    // ---- end AU-19 ----
     return loaded;
   }
 

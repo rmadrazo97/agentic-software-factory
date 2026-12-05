@@ -8,6 +8,7 @@ import type {
   StoreQueries,
   TrackerUpdateStore,
   TriggerStore,
+  VisualStore,
 } from '@asf/api';
 import pg from 'pg';
 import { askStore } from './ask.js';
@@ -20,6 +21,7 @@ import { bindQueries } from './queries.js';
 import { withSandboxSlot } from './slot.js';
 import { trackerUpdateStore } from './tracker-updates.js';
 import { type HookLedgerRelease, triggerStore } from './triggers.js';
+import { visualStore } from './visuals.js';
 
 export interface StoreOptions {
   /** A login that is a member of `asf_service` (or a superuser, in tests). Never logged. */
@@ -47,6 +49,8 @@ export type PgStore = Store & {
   readonly chatLinks: LinkStore;
   /** AU-2: `tracker_updates` and `item_follow_ups`; written only while AU-2 is on. */
   readonly trackerUpdates: TrackerUpdateStore;
+  /** AU-19: `item_visuals`; written only while the visual pack is pinned. */
+  readonly visuals: VisualStore;
 };
 
 export class StoreRoleError extends Error {
@@ -88,5 +92,7 @@ export async function openStore(o: StoreOptions): Promise<PgStore> {
     chatLinks: chatLinkStore(db),
     // AU-2
     trackerUpdates: trackerUpdateStore(db),
+    // AU-19
+    visuals: visualStore(db),
   };
 }

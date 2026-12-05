@@ -31,6 +31,7 @@ grep -E '"startup\.(accept|schedules|ask|chat|redactor)"' ~/.local/share/asf/log
 | [SEC](#sec-scheduled-scan) | A scheduled security scan that raises a private request | the security pack pinned + a `schedule` lane naming `security:scanner` | Should: the clock is tested locally, this scenario on the key route only |
 | [SHD](#shd-shadowing) | Draft a skill from one recorded task, text only | the sheet's shadowing block + written consent, on your machine | Yes: no service involved |
 | [SKL](#skl-skills-per-app) | Give one app's runs your own skills (for example Rust conventions) | `apps.<n>.skills` in `factory.yaml` | Yes (tested on fakes and the real store) |
+| [VIS](#vis-visuals-mermaid-and-html) | Mermaid diagrams and an HTML mock of each feature at triage and spec (AU-19) | `packs.visual` pinned + `visual:<name>` in `apps.<n>.skills` | Yes (tested on fakes and the real store) |
 | [PRS](#prs-presidio) | Redact names and the like before triage reads a request | `deploy.redactor` | The code yes (tested in local mode with a fake Analyzer); the shipped Compose overlay is not for a Mac |
 
 A good order: ACC, then ASK, then TRG with CUR or SEC. MAP and NPR when a project needs them. CHT, SHD and PRS only when you have the need.
@@ -458,6 +459,41 @@ Onboarding's own drafts (`conventions`, `verify-<app>`) are skills like any othe
 **Off.** Remove `skills` from the app (the folders may stay; they are then not loaded). Merge.
 
 <!-- /AU-8 -->
+<!-- AU-19: visual pack. -->
+## VIS: visuals (Mermaid and HTML)
+
+**What it does.** When an app's work is triaged or specced, the step may also return up to three visuals: `flow` (a Mermaid flowchart or sequence diagram of the change, at most 25 nodes, plain labels), `mock` (one self-contained HTML page showing what the feature would look like and do) and, at `spec`, `status` (a Mermaid journey of the item's statuses). They come from the `visual` add-on pack's three skills, which are standard `SKILL.md` files: the same folders work in a plain Claude Code session (copy `packs/visual/skills/*` into `.claude/skills/`) and write `flow.mmd`, `mock.html` and `status.mmd` there.
+
+**Why.** People see what a feature would do before they read the brief, on the item and (with AU-2's status comments) on the issue, on the phone too.
+
+**Switch on.** Publish `packs/visual` like the other add-on packs ([shared steps](#publish-an-add-on-pack-npr-sec)): archive `pack.yaml skills`, repo `asf-pack-visual`, allow its URL. Then in `.factory/factory.yaml`, pin it and attach the skills to each app that should get them:
+
+```yaml
+spec:
+  packs:
+    core: { git: https://github.com/<you>/asf-pack-core, ref: v0.9.0 }
+    visual: { git: https://github.com/<you>/asf-pack-visual, ref: v0.1.0 }
+  apps:
+    getrusty:
+      repo: https://github.com/<you>/getrusty
+      skills: [visual:flow, visual:mock, visual:status]   # any of the three; AU-8's field
+```
+
+`factory install --update` writes the lock entry; merge everything in one pull request. Pinning alone attaches nothing: only apps that list `visual:<name>` get it.
+
+**Needs.** The pack repo, the factory App installed on it, its URL in `packs.allow`.
+
+**Check.**
+- `factory validate .`: the pin is strict like NPR's (`resolve.lock-mismatch`, `resolve.pack-not-allowed`); `visual:<name>` without the pin, or a name the pack does not ship, is `app-skill.pack`. A pack that does not load refuses the version (`pack.visual-<check>`) and no attached `triage` or `spec` step starts (`preflight: visual-pack`).
+- `service.log`: `visual.stored` (count), `visual.dropped` (name and rule code: `html-script`, `html-handler`, `html-external-url`, `mermaid-html`, …). A dropped visual never fails the brief or the spec.
+- The API, with the CLI door token: `curl -H "Authorization: Bearer $(cat <token file>)" http://127.0.0.1:<port>/v1/items/GH-12/visuals` lists them (JSON); `…/visuals/mock` returns the page raw with `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; …; sandbox` and `X-Content-Type-Options: nosniff`. Without the pin both read as not found.
+
+**Safety.** A visual is untrusted model text. Mermaid is kept as plain diagram text only (no HTML, `click`, links, URLs, `%%{init}%%` or frontmatter); the console renders it, never the page. An HTML mock is kept only with no `<script`, no `on…=` handler, no `javascript:`, no external `src`/`href` (`http:`, `https:`, `//`), no `<iframe`/`<object`/`<embed`/`<link`/`<meta`/`<base`/`<form`, no `@import`, and `url(` only to `data:image/`; at most 60 KB. Bodies are masked and expire with other run text (30 days). An unaccepted or private agent item's visuals reach the CLI door only, like its brief.
+
+**Off.** Remove the `visual:*` refs from the apps (visuals stop at once), and remove `packs.visual` with `factory install --update`. Merge. Stored visuals expire on their own.
+
+**Console (follow-up, filed on `asf-gui`).** A board by status with a visual per card: Mermaid rendered by the console itself (`securityLevel: 'strict'`), HTML only in `<iframe sandbox="" srcdoc="…">` (no `allow-scripts`, no `allow-same-origin`) fed from `GET /v1/items/<key>/visuals`.
+<!-- /AU-19 -->
 ## PRS: Presidio
 
 **What it does.** A Presidio Analyzer on your own machine finds names, emails and the like in a request's text, and triage reads the redacted text.
