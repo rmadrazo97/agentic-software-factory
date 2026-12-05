@@ -566,10 +566,12 @@ This sets aside one rule of the design (the Analyzer "publishes no port"), which
 | `owner` | You: `factory request` in a plain terminal, or an issue you filed |
 | `owner-agent` | You, from an agent session (`CLAUDECODE` or `CLAUDE_CODE_ENTRYPOINT` is set) or the MCP door. This is self-reported: an honesty signal, not a gate |
 | `raised` | An item an agent raised, with checked evidence |
-| `follow-up` | Your comment on an item's issue or pull request (AU-2) |
-| `level:ship`, `level:build` | A team member's issue. The level comes from the people registry (`policy.levels`), read from the forge's record of the issue's author on the poll and again before the accept |
+| `follow-up` | Your `/factory …` comment on an item's issue or pull request (AU-2) |
+| `level:ship`, `level:build` | A team member's issue or request (Slack, or the CLI with their own sign-in). The level comes from the people registry (`policy.levels`), read from the forge's record of who asked when the item is made, and again before the accept |
 
-A Propose-level member's request is never accepted by a rule: a Build or Ship person accepts it, on the CLI or with `/accept` on the issue. An unknown author is never accepted by a rule. Comment and issue text never acts: only the forge's record of who commented or labelled counts. The factory App's own acts never count.
+A Propose-level member's request is never accepted by a rule: a Build or Ship person accepts it, on the CLI or with `/accept` on the issue. An unknown author is never accepted by a rule. Comment and issue text never acts: only the forge's record of who commented or labelled counts. The factory App's own acts never count. <!-- R-M4 --> A request through any door is `owner` only when the signed-in person is you; a member is recorded at their level.
+
+<!-- R-L --> **Who accepted, at merge time.** For AU-5's agent-reviewed merge, an accept by you, by a rule, or by a person at Ship level (read again at the merge) counts as yours. A Build member's accept counts only while a rule names `level:build` for that app and brief (its kinds and `maxRisk` included); otherwise you or a Ship person merges it. Your `/accept` counts by your forge ID even if your GitHub login changed; `service.log` then warns `owner.login-mismatch`: update `owner.login` in `service.yaml`.
 
 **Never accepted by a rule.** Onboarding, a Program and its children, private items, briefs with open questions, apps below level 2 (no `request` in the app's triggers), cross-app items, expired rules, non-owner authors (and Propose members), event items, gated items, raised items without checked evidence.
 
@@ -753,7 +755,7 @@ factory vm toolchain sync             # installs it in the VM (log: ~/.local/sha
 **What it does.** Three switches, each off when its key is absent:
 - `apps.<app>.tracker: issues` gives an app its own tracker: its repo's GitHub issues with your tracker label.
 - `deploy.tracker.updates` makes the factory comment on each item's issue as the work moves. It also lists triage's open questions, and re-triages the item when the requester answers them in a comment.
-- With either switch on, once an item has a pull request, an owner comment on the issue or the PR conversation becomes a follow-up item.
+- With either switch on, once an item has a pull request, an owner comment starting `/factory ` on the issue or the PR conversation becomes a follow-up item.
 
 **Why.** You and non-engineers can file and follow work where the code lives, in plain words, without the CLI.
 
@@ -806,10 +808,12 @@ factory vm toolchain sync             # installs it in the VM (log: ~/.local/sha
 **Switch on.** Nothing more: either switch above turns this on for the apps it covers.
 
 **What changes.**
-- Once an item has a pull request, a comment of yours (your forge ID, nobody else's) on its issue or on the PR conversation becomes one new item, `Follow-up to <KEY>: …`, filed by the factory.
+- Once an item has a pull request, a comment of yours (your forge ID, nobody else's) on its issue or on the PR conversation whose first line starts with `/factory ` (any case) becomes one new item, `Follow-up to <KEY>: …`, filed by the factory. The rest of the comment is the request. Any other comment ("thanks", a remark) is just a comment. `/accept` and `/approve` stay commands.
 - Its run starts from the parent's PR head while that PR is open, and from the default branch once the parent is merged.
+- While the parent's PR is open, a follow-up builds on unmerged code, so no rule accepts it and it never merges by itself: you comment `/accept` on its issue. Once the parent is merged, rules may accept it like any request.
+- With `apps.<app>.maxParallelRuns`, a follow-up does not wait for its own parent's run that is waiting on review; any other run still counts.
 - A merged parent is watched for 14 days.
-- One follow-up per comment. Comments starting with `/` are commands, never follow-ups.
+- One follow-up per comment.
 
 **Check.** The new issue's title names the parent (`Follow-up to <KEY>: …`), and its body links to it. `factory status <new key>` shows the item.
 
@@ -826,7 +830,7 @@ spec:
   autopilot: true
 ```
 
-Triage then labels each request with a kind (maintenance, bugfix, small-feature, feature) and a risk (low, medium, high). The service checks that risk itself and only ever raises it. Low-risk work is accepted, built, reviewed by the review agent and merged with no one involved. Medium and high risk wait for one approval at the start (`/accept` on the issue, or `factory accept`) and one before the merge (`/approve` on the pull request or the issue, or a normal GitHub approval). Each setting the switch turns on is written out by `factory explain`, and any of them you set yourself wins.
+Triage then labels each request with a kind (maintenance, bugfix, small-feature, feature) and a risk (low, medium, high). The service checks that risk itself and only ever raises it. Low-risk work is accepted, built, reviewed by the review agent and merged with no one involved. Medium-risk work starts by itself (it is built and checked in the sandbox; nothing ships) and waits for one `/approve` before the merge. High-risk work waits for one approval at the start (`/accept` on the issue, or `factory accept`) and one before the merge (`/approve` on the pull request or the issue, or a normal GitHub approval). Each setting the switch turns on is written out by `factory explain`, and any of them you set yourself wins.
 
 **How risk is decided.** The effective risk is the higher of triage's risk and the service's floor. The floor never lowers anything.
 
@@ -848,7 +852,7 @@ A false hit only asks you for one approval. Nothing ever lowers a risk.
 
 | Setting | Value |
 |---|---|
-| `autoAccept` | One rule per app that takes requests: routes `direct`, `brief`, `spec`; requesters `owner`, `owner-agent`, `follow-up`, `level:ship`, `level:build`; every kind; `maxRisk: low`; `expires: 9999-12-31` (it stands while autopilot is on) |
+| `autoAccept` | One rule per app that takes requests: routes `direct`, `brief`, `spec`; requesters `owner`, `owner-agent`, `follow-up`, `level:ship`, `level:build`; every kind; `maxRisk: medium`; `expires: 9999-12-31` (it stands while autopilot is on) |
 | `acceptFromTracker` | `true` |
 | `reviewAgent` | on, default severities (AU-4) |
 | `mergeTiers.autoMerge` | P-H1: with your `approveMerge` tier and no `autoMerge` tier, `{ paths: ["**"], maxLines: 100, mode: agent-reviewed }` (`maxLines` capped by `approveMerge.maxLines`). With your own `autoMerge` tier, only its `mode: agent-reviewed` (AU-5) |

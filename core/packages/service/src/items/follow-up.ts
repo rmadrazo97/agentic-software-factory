@@ -7,20 +7,27 @@
 //
 // The lines (§4.5): only a comment whose forge author is the configured owner's ID acts (never a
 // login, a bot, or any App, ours included); its text reaches a run only as the follow-up's request
-// text, through triage, never as an instruction to the service. A comment that starts with `/` is a
-// command for AU-1 (`/accept`), never a follow-up. One follow-up per comment, across polls and
-// restarts (the claim's primary key). Gated, event and private items are never watched.
+// text, through triage, never as an instruction to the service. R-M3 (b): only a comment whose first
+// line starts with `/factory ` (any case) is a follow-up, its request the rest of the comment; a
+// "thanks" or any other plain comment is not, and the other `/` commands (`/accept`, `/approve`)
+// stay commands. The same on the pull request's conversation. One follow-up per comment, across
+// polls and restarts (the claim's primary key). Gated, event and private items are never watched.
+// R-M3 (c): a follow-up on an unmerged parent starts from the parent's head, so a person accepts it
+// (`review/needs-person.ts`); `followUpWaitsForPerson` says so for the "picked up" comment.
 //
 // `createFollowUp` is the one function that makes a follow-up item; AU-3's hand-over on an
 // exhausted fix budget calls it with `source: 'review'` and the review's ID.
-import type { FollowUpSource, ItemComment, Repo, Run, TrackerUpdateStore, WorkItem } from '@asf/api';
+import type { FollowUpSource, ItemComment, Repo, TrackerUpdateStore } from '@asf/api';
 import type { ServiceContext } from '../context.js';
 import { requestApp } from '../intake/common.js';
 import { requestTitle } from '../intake/request.js';
 import { recordFollowUp } from '../learn/record.js';
 import { trackerKeyOf } from '../review/tracker-merged.js';
+import { prOf } from './follow-up-parent.js';
 import { serialItems } from './lock.js';
 import { mayComment, trackerUpdatesOf } from './updates.js';
+
+export { prOf } from './follow-up-parent.js';
 
 /** The origin AU-1's `autoAccept` rules name for these items (`requesters: [follow-up]`). */
 export const FOLLOW_UP_ORIGIN = 'follow-up' as const;
@@ -55,12 +62,40 @@ export function followUpsOn(d: Pick<ServiceContext, 'config' | 'factory'>, app: 
   return config !== null && Object.hasOwn(config.apps, app) && config.apps[app]?.tracker === 'issues';
 }
 
-/** A comment that acts: by the owner's forge ID, not empty, not a `/` command (AU-1's `/accept`). */
-export function actsAsFollowUp(c: ItemComment, ownerId: number): boolean {
-  if (c.author.reason !== 'user' || c.author.forgeId !== ownerId) return false;
+/** R-M3 (b): the command that makes an owner's comment a follow-up: `/factory <request>`. */
+export const FOLLOW_UP_COMMAND = '/factory';
+const FOLLOW_UP_RE = /^\s*\/factory(?:[ \t]+(.*))?$/i;
+
+/**
+ * A plain comment by `by`: written by that forge ID as a person, not empty, not a `/` command
+ * (`/accept`, `/approve`, `/factory`). The triage answer poll's predicate (`answers.ts`).
+ */
+export function plainCommentBy(c: ItemComment, by: number): boolean {
+  if (c.author.reason !== 'user' || c.author.forgeId !== by) return false;
   const first = c.body.split('\n').find((l) => l.trim() !== '');
   if (first === undefined) return false;
   return !first.trimStart().startsWith('/');
+}
+
+/**
+ * R-M3 (b): the request in an owner's follow-up comment, or null. Only a comment by the owner's
+ * forge ID whose first non-blank line starts with `/factory` (any case) followed by a space, a tab
+ * or the line's end; the request is the rest of that line and every line after it. Empty: null.
+ */
+export function followUpRequestOf(c: ItemComment, ownerId: number): string | null {
+  if (c.author.reason !== 'user' || c.author.forgeId !== ownerId) return null;
+  const lines = c.body.split('\n');
+  const at = lines.findIndex((l) => l.trim() !== '');
+  if (at < 0) return null;
+  const m = FOLLOW_UP_RE.exec((lines[at] as string).replace(/\r$/, ''));
+  if (!m) return null;
+  const rest = [m[1] ?? '', ...lines.slice(at + 1)].join('\n').trim();
+  return rest === '' ? null : rest;
+}
+
+/** Whether a comment acts as a follow-up (R-M3 (b): `followUpRequestOf` finds a request in it). */
+export function actsAsFollowUp(c: ItemComment, ownerId: number): boolean {
+  return followUpRequestOf(c, ownerId) !== null;
 }
 
 /**
@@ -132,19 +167,6 @@ export async function createFollowUp(d: FollowUpDeps, i: FollowUpInput): Promise
   });
 }
 
-/** The item's newest run with a pull request, and when that pull request was opened; null if none. */
-export async function prOf(
-  store: FollowUpDeps['store'],
-  item: WorkItem,
-): Promise<{ run: Run; prNumber: number; openedAt: Date } | null> {
-  const runs = await store.listRuns({ workItemId: item.id, limit: 10 });
-  const run = runs.find((r) => r.prNumber !== null);
-  if (!run || run.prNumber === null) return null;
-  const rows = await store.listLog({ runId: run.id, limit: 1_000 });
-  const opened = rows.find((r) => r.event === 'publish.done' && r.data.prNumber === run.prNumber);
-  return opened ? { run, prNumber: run.prNumber, openedAt: opened.at } : null;
-}
-
 export interface FollowUpPollReport {
   watched: number;
   made: number;
@@ -204,9 +226,12 @@ export async function pollFollowUps(
       }
     }
     for (const { source, c } of found) {
-      if (c.createdAt.getTime() < pr.openedAt.getTime() || !actsAsFollowUp(c, d.config.owner.id)) continue;
+      if (c.createdAt.getTime() < pr.openedAt.getTime()) continue;
+      // R-M3 (b): `/factory <request>` only; the request (not the command word) is the item's text.
+      const text = followUpRequestOf(c, d.config.owner.id);
+      if (text === null) continue;
       if (await port.followUpBySource(source, c.id)) continue;
-      const r = await createFollowUp(d, { parentWorkItemId: item.id, source, sourceId: c.id, text: c.body });
+      const r = await createFollowUp(d, { parentWorkItemId: item.id, source, sourceId: c.id, text });
       if (r.made) report.made += 1;
     }
   }

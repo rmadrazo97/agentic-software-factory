@@ -49,7 +49,8 @@ describe('AU-16: absent changes nothing (X-1)', () => {
 });
 
 describe('AU-16: autopilot: true through the loader', () => {
-  it('expands into explicit settings (low risk accepted and merged, the rest waits once at each end)', () => {
+  // R-L (owner call): rules up to medium; the merge limit stays low (medium: one `/approve`).
+  it('expands into explicit settings (low risk accepted and merged, medium accepted, high waits at accept)', () => {
     const r = validateFactory(v01Files(withPolicy({ autopilot: true })), target);
     expect(r.problems).toEqual([]);
     const p = r.config?.policy;
@@ -60,7 +61,7 @@ describe('AU-16: autopilot: true through the loader', () => {
         requesters: ['owner', 'owner-agent', 'follow-up', 'level:ship', 'level:build'],
         expires: '9999-12-31',
         kinds: ['maintenance', 'bugfix', 'small-feature', 'feature'],
-        maxRisk: 'low',
+        maxRisk: 'medium',
       },
     ]);
     expect(p?.acceptFromTracker).toBe(true);
@@ -205,7 +206,7 @@ describe('AU-16: factory explain shows the expansion', () => {
     expect(autopilotLine).toBeGreaterThan(0);
     const at = { file: '.factory/policies/local.yaml', line: autopilotLine };
     expect(rows.get('policy.autopilot')?.value).toBe(true);
-    expect(rows.get('policy.autoAccept[0].maxRisk')).toMatchObject({ value: 'low', origin: at });
+    expect(rows.get('policy.autoAccept[0].maxRisk')).toMatchObject({ value: 'medium', origin: at });
     expect(rows.get('policy.autoAccept[0].kinds')?.origin).toEqual(at);
     expect(rows.get('policy.autoMergeMaxRisk')).toMatchObject({ value: 'low', origin: at });
     expect(rows.get('policy.acceptFromTracker')?.value).toBe(false);

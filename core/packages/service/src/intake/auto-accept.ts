@@ -9,7 +9,8 @@
 //   A rule may name team members by level (`level:ship`, `level:build`): the poll records the
 //   level the people registry gives the issue's author, and it is read again before the accept.
 // - `policy.acceptFromTracker`: an `/accept` comment or `factory:accept` label on the item's issue,
-//   made by the configured owner's forge account (ID and login, as the forge records them) or by a
+//   made by the configured owner's forge account (its ID, as the forge records it; R-L: a renamed
+//   login still acts and is logged `owner.login-mismatch`, a login alone never acts) or by a
 //   person the people registry allows to accept now (Build or Ship, by forge ID; the App's own acts
 //   carry no actor), at or after the draft was written. Text never acts (§4.5).
 //
@@ -33,6 +34,7 @@ import {
   originLevel,
   type RequestOrigin,
   type RiskLevel,
+  type Run,
   type RunLogEntry,
   StoreConflictError,
   type TrackerAcceptSignal,
@@ -130,8 +132,9 @@ export type TrackerAcceptRefusal =
  * Whether a signal on the issue accepts this draft. Pure. A person reads the brief on the issue
  * (AU-2's status comment) or the CLI and answers there; an item whose brief only the CLI shows (an
  * unaccepted raised or gated item, inv-41, inv-71) is accepted on the CLI only. Only a signal at or
- * after the draft (the forge's whole seconds) acts, by the configured owner's ID and login, or by a
- * forge ID in `accepters` (the caller's `people.authorize(id, 'accept')` said yes just now).
+ * after the draft (the forge's whole seconds) acts, by the configured owner's forge ID (R-L: the ID
+ * alone; a different login is flagged `loginMismatch`), or by a forge ID in `accepters` (the
+ * caller's `people.authorize(id, 'accept')` said yes just now).
  */
 export function trackerAcceptFor(i: {
   brief: Pick<Brief, 'body' | 'createdAt'>;
@@ -149,7 +152,7 @@ export function trackerAcceptFor(i: {
    * off (the draft's own time binds, as before).
    */
   announcedAt?: Date | null;
-}): { ok: true; signal: TrackerAcceptSignal } | { ok: false; refused: TrackerAcceptRefusal } {
+}): { ok: true; signal: TrackerAcceptSignal; loginMismatch?: true } | { ok: false; refused: TrackerAcceptRefusal } {
   const { brief, item } = i;
   if (i.config?.policy.acceptFromTracker !== true) return { ok: false, refused: 'off' };
   if (!isTrackerItem(item)) return { ok: false, refused: 'not-tracker-item' };
@@ -166,16 +169,26 @@ export function trackerAcceptFor(i: {
   // AU fixes S-L3: the later of the draft and its announcement on the issue.
   const bound = drafted !== null && i.announcedAt ? Math.max(drafted, i.announcedAt.getTime()) : drafted;
   const since = bound !== null ? Math.floor(bound / 1000) * 1000 : null;
-  const login = i.owner.login.toLowerCase();
+  // R-L (owner rename): the forge ID is authoritative; a login that differs from the configured one
+  // still accepts (the caller warns `owner.login-mismatch`). A login alone never acts.
   const signal = i.signals.find(
     (s) =>
       since !== null &&
       s.at.getTime() >= since &&
       s.actorId !== null &&
-      ((s.actorId === i.owner.id && typeof s.actorLogin === 'string' && s.actorLogin.toLowerCase() === login) ||
-        (s.actorId !== i.owner.id && i.accepters?.has(s.actorId) === true)),
+      (s.actorId === i.owner.id || i.accepters?.has(s.actorId) === true),
   );
-  return signal ? { ok: true, signal } : { ok: false, refused: 'no-owner-signal' };
+  if (!signal) return { ok: false, refused: 'no-owner-signal' };
+  return ownerLoginMismatch(signal, i.owner) ? { ok: true, signal, loginMismatch: true } : { ok: true, signal };
+}
+
+/** R-L: the owner's signal carries a login other than the configured one (renamed on the forge). */
+export function ownerLoginMismatch(
+  s: Pick<TrackerAcceptSignal, 'actorId' | 'actorLogin'>,
+  owner: { id: number; login: string },
+): boolean {
+  if (s.actorId !== owner.id) return false;
+  return typeof s.actorLogin !== 'string' || s.actorLogin.toLowerCase() !== owner.login.toLowerCase();
 }
 
 export type ServiceAccept = { via: 'rule'; rule: AcceptRuleRef } | { via: 'tracker' };
@@ -205,8 +218,14 @@ async function requesterStillAtLevel(ctx: ServiceContext, item: WorkItem): Promi
   if (recorded === null) return true;
   try {
     const author = await ctx.tracker.authorOf(item.key);
-    if (author.reason !== 'user' || author.forgeId === null) return false;
-    const now = await ctx.people.levelOf(author.forgeId);
+    let forgeId: number | null = author.reason === 'user' ? author.forgeId : null;
+    // R-M4: a member's door request is filed by the factory's App; the person is the item's
+    // recorded requester (the door's verified caller), mapped back to their forge ID.
+    if (forgeId === null && author.reason === 'app' && item.requester) {
+      forgeId = await ctx.store.forgeIdOf(item.requester);
+    }
+    if (forgeId === null) return false;
+    const now = await ctx.people.levelOf(forgeId);
     return now.kind === 'level' && levelAtLeast(now.level, recorded);
   } catch {
     return false;
@@ -438,6 +457,11 @@ export async function standingAccepts(ctx: ServiceContext): Promise<StandingAcce
         if (others > 0) logOnce(ctx, item.key, brief.version, 'intake.tracker-accept.ignored', { others });
         continue;
       }
+      // R-L: the owner acted under a login service.yaml does not name (a rename): the ID decides.
+      if (t.loginMismatch) {
+        // Codes only (invariant 15): never the login the forge sent.
+        ctx.log.warn('owner.login-mismatch', { key: item.key, fix: 'update-owner-login-in-service-yaml' });
+      }
       const r = await acceptOnOwnersBehalf(ctx, item, brief, { via: 'tracker', by: t.signal.actorId });
       if (r.ok) {
         report.byTracker.push(item.key);
@@ -478,3 +502,39 @@ export function serviceAcceptOfRow(row: Pick<RunLogEntry, 'event' | 'data'>): Se
   }
   return null;
 }
+
+// ---- R-L: a member's accept and auto-merge ----
+/** Why `acceptedForAutoMerge` could not decide (the caller's `accepted: null`, fail closed). */
+export class AcceptorUnreadable extends Error {}
+
+/**
+ * R-L: whether the run's accepted brief counts like the owner's for auto-merge (AU-5's `accepted`
+ * fact, `review/auto-merge.ts`). Yes when the owner or a rule accepted it (the owner's forge ID), or
+ * a member the people registry places at Ship now (the level that may approve a merge, as
+ * `/approve` reads it). A Build member's accept counts only while a standing rule would accept the
+ * same brief had a Build member asked (`requesters: [level:build]`, with its kinds and risk limit).
+ * Anyone else, or no accepted brief: no. A level that cannot be read throws `AcceptorUnreadable`.
+ */
+export async function acceptedForAutoMerge(
+  ctx: Pick<ServiceContext, 'store' | 'people' | 'config' | 'factory' | 'clock'>,
+  run: Pick<Run, 'briefId' | 'workItemId'>,
+): Promise<boolean> {
+  const brief = await ctx.store.getBrief(run.briefId);
+  if (brief === null || brief.status !== 'accepted' || brief.acceptedBy === null) return false;
+  if (brief.acceptedBy === ctx.config.owner.id) return true;
+  const level = await ctx.people.levelOf(brief.acceptedBy);
+  if (level.kind === 'unreadable') throw new AcceptorUnreadable(level.why);
+  if (level.kind !== 'level') return false;
+  if (level.level === 'ship') return true;
+  if (level.level !== 'build') return false;
+  const item = await ctx.store.getWorkItem(run.workItemId);
+  if (!item) return false;
+  const d = autoAcceptRuleFor({
+    brief,
+    item: { ...item, requestOrigin: 'level:build' },
+    config: ctx.factory.current(),
+    now: ctx.clock.now(),
+  });
+  return 'rule' in d;
+}
+// ---- end R-L ----

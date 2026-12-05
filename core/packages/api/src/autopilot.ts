@@ -418,8 +418,12 @@ export const AUTOPILOT_ROUTES: readonly AutoAcceptRoute[] = ['direct', 'brief', 
  * it off removes them. Written as the last calendar date so the AU-1 expiry check still applies.
  */
 export const AUTOPILOT_RULE_EXPIRES = '9999-12-31';
-/** Low risk is accepted and merged with no person; medium and high wait for one approval each. */
-export const AUTOPILOT_ACCEPT_MAX_RISK: RiskLevel = 'low';
+/**
+ * R-L (owner call): low risk is accepted and merged with no person; medium starts on its own (it
+ * builds in the sandbox, nothing ships) and waits for one `/approve` before the merge; high waits
+ * for `/accept` before the work and `/approve` before the merge. The risk floor only raises.
+ */
+export const AUTOPILOT_ACCEPT_MAX_RISK: RiskLevel = 'medium';
 export const AUTOPILOT_MERGE_MAX_RISK: RiskLevel = 'low';
 /**
  * P-H1: the auto-merge tier the preset adds when the policy has an approve-merge tier but no
@@ -480,8 +484,8 @@ function triggersOf(spec: PolicySpec, f: AutopilotFactoryFacts, app: string): re
  * spec unchanged and no notes. Each setting is set only where the policy does not set it:
  *
  * - `autoAccept`: one rule per app that takes requests: every route a rule may name, requesters
- *   owner, owner-agent, follow-up, level:ship, level:build, every kind, `maxRisk: low`. Medium and
- *   high wait for one person's accept (the CLI, the page, or `/accept` on the issue).
+ *   owner, owner-agent, follow-up, level:ship, level:build, every kind, `maxRisk: medium` (R-L).
+ *   High waits for one person's accept (the CLI, the page, or `/accept` on the issue).
  * - `acceptFromTracker: true`.
  * - `reviewAgent: {}` (AU-4: on, default severities).
  * - `mergeTiers.autoMerge.mode: agent-reviewed` (AU-5) when the policy has an auto-merge tier.
@@ -494,6 +498,7 @@ function triggersOf(spec: PolicySpec, f: AutopilotFactoryFacts, app: string): re
  *   the owner has not marked `reviews: optional`. Without an approve-merge tier, nothing is added
  *   and `missing` says so.
  * - `autoMergeMaxRisk: low`: above it, a merge needs one approval (`/approve`, or GitHub's own).
+ *   So medium is one tap (`/approve`), high two (`/accept`, then `/approve`).
  * - Schedules: each request app's gate gains `security-update` (the dependency watch), `schedule`
  *   (a security scan lane exists and the security pack is pinned) and `alert` (an alert lane exists),
  *   only when the app's gate does not list triggers itself. The deployment's half (the scanner pin,

@@ -53,7 +53,7 @@ import type {
   WaitKind,
   WorkItem,
 } from '@asf/api';
-import { effectiveRisk, mermaidBlockFor, REVIEW_FIX_ON_DEFAULT, riskLine } from '@asf/api';
+import { effectiveRisk, mermaidBlockFor, REVIEW_FIX_ON_DEFAULT, riskLine, riskWithin } from '@asf/api';
 import type { ServiceContext } from '../context.js';
 import { autoMergeModeOf } from '../gates/auto-merge.js';
 // AU-16
@@ -65,6 +65,7 @@ import { agentGaveUp } from '../review/agent-tries.js';
 import { PERSON_WHY_LINES, type PersonWhy, personWhyOfRefusals, reviewMergePath } from '../review/merge-path.js';
 import { trackerKeyOf } from '../review/tracker-merged.js';
 import { appTrackerRefs } from './app-trackers.js';
+import { followUpWaitLine, followUpWaitsForPerson } from './follow-up-parent.js';
 import { trackerUpdatesOf } from './updates-port.js';
 
 export { trackerUpdatesOf };
@@ -150,7 +151,9 @@ export type Update =
       again: boolean;
       detail: { intent: string; acceptance: readonly string[] } | null;
       /** AU-16: the effective risk line (fixed words), and whether the accept waits for a person. */
-      risk?: { line: string; waits: boolean } | null;
+      risk?: { line: string; waits: boolean; mergeWaits?: boolean } | null;
+      /** R-M3 (c): a follow-up that waits for a person's `/accept`, in one fixed line. */
+      followUpWait?: string;
     }
   | { kind: 'accepted'; ref: string; key: string; title: string | null; by: Accepter }
   | {
@@ -267,9 +270,17 @@ export function renderUpdate(u: Update): string {
           '',
           `Before we start, we have ${n} question${n === 1 ? '' : 's'}: see \`factory status ${u.key}\` or the console.`,
         );
+      } else if (u.followUpWait) {
+        // R-M3 (c): a follow-up on unmerged work: a person starts it, whatever the rules say.
+        lead.push('', u.followUpWait);
       } else if (u.risk && !u.risk.waits) {
-        // AU-16: a standing rule takes it (low risk under the autopilot).
-        lead.push('', 'This is low risk: the work starts on its own.');
+        // AU-16: a standing rule takes it. R-L: medium starts on its own and waits once, at the merge.
+        lead.push(
+          '',
+          u.risk.mergeWaits
+            ? 'This starts on its own; the change waits for one `/approve` before it is merged.'
+            : 'This is low risk: the work starts on its own.',
+        );
       } else {
         lead.push(
           '',
@@ -452,6 +463,7 @@ export async function updateOf(
         again: row.data.version !== 1,
         // AU-16: a classified draft's risk, and whether a standing rule may take it.
         risk: draftRisk(config, item, b, d.clock.now()),
+        ...(await followUpWaitOf(d, item)),
         detail:
           mode === 'detailed'
             ? {
@@ -557,11 +569,21 @@ function draftRisk(
   item: WorkItem,
   b: Brief,
   now: Date,
-): { line: string; waits: boolean } | null {
+): { line: string; waits: boolean; mergeWaits?: boolean } | null {
   if (!config || b.body.risk === undefined) return null;
   const r = effectiveRisk(b.body, { areas: config.policy.areas, app: item.app });
   const rule = autoAcceptRuleFor({ brief: b, item, config, now });
-  return { line: riskLine(r), waits: !('rule' in rule) };
+  const limit = config.policy.autoMergeMaxRisk;
+  // R-L: above the merge limit, the merge waits for one `/approve` even when a rule starts the work.
+  const mergeWaits = limit !== undefined && !riskWithin(r.risk, limit);
+  return { line: riskLine(r), waits: !('rule' in rule), ...(mergeWaits ? { mergeWaits: true } : {}) };
+}
+
+/** R-M3 (c): the fixed line for a follow-up that waits for a person's accept; nothing otherwise. */
+async function followUpWaitOf(d: UpdatesDeps, item: WorkItem): Promise<{ followUpWait?: string }> {
+  if (!d.forge) return {};
+  const w = await followUpWaitsForPerson({ store: d.store, forge: d.forge, factory: d.factory }, item.id);
+  return w ? { followUpWait: followUpWaitLine(w) } : {};
 }
 
 // ---- end AU-16 ----

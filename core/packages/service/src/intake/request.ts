@@ -6,7 +6,18 @@
 // text back from the tracker (`items/text.ts`). v0.7's local intake is gone (V8-14): an install
 // without `deploy.tracker` has nowhere to put an item, so `request` refuses (`config-invalid`,
 // rule `no-tracker`) before it reads or writes anything (fail closed).
-import { type ActionInput, type ActionOutput, ApiError, maskLine } from '@asf/api';
+// R-M4: the item's request origin (AU-1's `requesters`) comes from the verified caller
+// (`requestOriginFor`): a member asking through a door is `level:<x>`, never `owner`.
+import {
+  type ActionInput,
+  type ActionOutput,
+  ApiError,
+  levelOrigin,
+  maskLine,
+  PERSON_LEVELS,
+  type PersonLevel,
+  type RequestOrigin,
+} from '@asf/api';
 import { inLinkedAccount } from '../account.js';
 import type { Caller, ServiceContext } from '../context.js';
 import { serialItems } from '../items/lock.js';
@@ -73,6 +84,33 @@ export function requestTitle(masked: string): string {
   return line === '' ? 'Factory request' : line;
 }
 
+/**
+ * R-M4: the item's request origin, from the verified caller, never from the door alone. No acting
+ * person: the configured owner's own door token (no applied configuration, or the v0.7 path). An
+ * acting person (the door's people check, from a forge-verified ID) is `owner` only when their
+ * opaque ID maps back to the configured owner's forge ID; any other member is `level:<x>` at the
+ * level read for this call (a Propose member's `level:propose` is never in a rule). Anything that
+ * cannot be read is `other` (no rule names it). The owner from an agent session (the CLI's marker,
+ * or the MCP door) is `owner-agent`; a member's agent session keeps the member's level.
+ */
+export async function requestOriginFor(
+  ctx: Pick<ServiceContext, 'store' | 'config'>,
+  caller: Pick<Caller, 'person' | 'agentShell' | 'door'>,
+): Promise<RequestOrigin> {
+  const owner = (): RequestOrigin => (caller.agentShell === true || caller.door === 'mcp' ? 'owner-agent' : 'owner');
+  if (caller.person === undefined) return owner();
+  let forgeId: number | null;
+  try {
+    forgeId = await ctx.store.forgeIdOf(caller.person.opaqueId);
+  } catch {
+    return 'other';
+  }
+  if (forgeId === null) return 'other';
+  if (forgeId === ctx.config.owner.id) return owner();
+  const level: unknown = caller.person.level;
+  return PERSON_LEVELS.includes(level as PersonLevel) ? levelOrigin(level as PersonLevel) : 'other';
+}
+
 async function requestInTracker(
   ctx: ServiceContext,
   input: ActionInput<'request'>,
@@ -81,6 +119,7 @@ async function requestInTracker(
   const masked = ctx.mask(input.text);
   // The requester's opaque ID first: a store failure leaves no orphan issue behind.
   const requester = caller.person?.opaqueId ?? (await ctx.store.personId(ctx.config.owner.id)).id;
+  const origin = await requestOriginFor(ctx, caller);
   const ref = await serialItems(ctx.tracker, async () => {
     let facts: Awaited<ReturnType<ServiceContext['tracker']['create']>>;
     try {
@@ -98,8 +137,8 @@ async function requestInTracker(
       requester,
       // The configured owner's forge ID, as v0.1's items held it (every requester check reads it).
       requesterId: ctx.config.owner.id,
-      // AU-1: who asked. An agent session (the CLI's marker, or the MCP door) is `owner-agent`.
-      requestOrigin: caller.agentShell === true || caller.door === 'mcp' ? 'owner-agent' : 'owner',
+      // AU-1: who asked, from the verified caller (R-M4).
+      requestOrigin: origin,
       actor: caller.actor,
     });
     return put.ref;

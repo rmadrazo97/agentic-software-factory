@@ -35,6 +35,7 @@ import {
   reviewsOptional,
 } from '../gates/auto-merge.js';
 import { joinReports } from '../gates/automerge.js';
+import { acceptedForAutoMerge } from '../intake/auto-accept.js';
 import { prUrl } from '../intake/common.js';
 import { mayComment } from '../items/updates.js';
 import { trackerUpdatesOf } from '../items/updates-port.js';
@@ -348,7 +349,8 @@ async function agentReviewedFacts(
   }
   let accepted: boolean | null;
   try {
-    accepted = acceptedByOwnerOrRule(await ctx.store.getBrief(run.briefId), ctx.config.owner.id);
+    // R-L: the owner, a rule, or a member at Ship (Build only under a `level:build` rule).
+    accepted = await acceptedForAutoMerge(ctx, run);
   } catch {
     accepted = null;
   }
