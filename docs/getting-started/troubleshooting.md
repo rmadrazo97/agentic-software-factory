@@ -1,8 +1,11 @@
 # Troubleshooting the local install
 
-Common failures and their fixes. The full table is [core/README.md](../../core/README.md) §12. Agent help: `/factory-doctor` diagnoses read-only first.
+> **In short**
+> - **You get:** common failures and their fixes, by symptom.
+> - **The one command:** `factory status --detail`, then the last lines of `~/.local/share/asf/logs/service.log` (or `/factory-doctor`, read-only first).
+> - **Next:** the full table in [core/README.md](../../core/README.md) §12.
 
-**First, always:** `factory status`, then the last lines of `~/.local/share/asf/logs/service.log`.
+**First, always:** `factory status --detail`, then the last lines of `~/.local/share/asf/logs/service.log`.
 
 ## Install and setup
 

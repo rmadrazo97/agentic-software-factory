@@ -26,7 +26,7 @@ When the start command said this branch was opened from a factory run, its commi
 
 The person may hand the item back to a factory run. A hand-over reuses the accepted brief, so anything the run needs to know goes in the code or the pull request.
 - Commit and push everything to `session/<key>`, and keep the pull request open: the run starts from its head.
-- Write in the pull request description what is done, what is left and how it was tested, criterion by criterion.
+- Write in the pull request description what is done, what is left and how it was tested, criterion by criterion. Lead with the answer: one line, then the detail.
 - A hand-over is refused when the session's changes touch guardrail files (`.factory/`, `.github/`, `CODEOWNERS`, agent and harness settings, submodules) or hold hidden text. The person merges that part themselves first.
 - If the default branch changed agent or harness settings since this branch started, rebase onto it first, or the run will not start.
 - The person starts the hand-over, not you. After it, they close the session pull request; left open, it keeps its review slot.

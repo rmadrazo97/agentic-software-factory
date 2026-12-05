@@ -46,6 +46,7 @@ import { type Connection, connect } from './connect.js';
 import type { CliDeps } from './deps.js';
 import { CliError, EXIT, type ExitCode } from './errors.js';
 import { line } from './render.js';
+import { createTopDown } from './topdown.js';
 
 /**
  * The CLI command of each catalogue action (v0.3 invariant 28: one catalogue, a handler per action
@@ -197,17 +198,22 @@ function report(deps: CliDeps, e: unknown, url: string | null): ExitCode {
   return EXIT.error;
 }
 
-export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void): Command {
+export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => void): Command {
+  // AU-14: top-down output. Commands print through `td.deps`; `td.around` turns a command's output
+  // into a verdict and a short summary unless --detail, --json or ASF_DETAIL=1 asks for all of it.
+  const td = createTopDown(baseDeps);
+  const deps = td.deps;
+  // end AU-14
   let conn: Connection | null = null;
   const api = async (): Promise<Connection> => {
-    conn ??= await connect(deps);
+    conn ??= td.connection(await connect(deps)); // AU-14: a recording client
     return conn;
   };
   const run =
     <A extends unknown[]>(fn: (...args: A) => Promise<ExitCode>) =>
     async (...args: A): Promise<void> => {
       try {
-        setResult(await fn(...args));
+        setResult(await td.around(args, () => fn(...args))); // AU-14
       } catch (e) {
         setResult(report(deps, e, conn?.url ?? null));
       }
@@ -364,7 +370,7 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
   program
     .command('digest')
     .description(
-      'The weekly digest: heartbeat per app, needs-you, failed-at-a-limit runs, refusals, no-owner, value note, host sessions, unverified count, export backlog (recomputed from the run log)',
+      'The weekly digest at three depths (--for business|product|engineering; default a line of each); --detail: heartbeat per app, needs-you, failed-at-a-limit runs, refusals, no-owner, value note, host sessions, unverified count, export backlog (recomputed from the run log)',
     )
     .option('--week <week>', 'an ISO week, e.g. 2026-W50 (default: this week)', parseWeek)
     .option('--json', 'print the answer as JSON')
@@ -510,6 +516,10 @@ export function buildProgram(deps: CliDeps, setResult: (code: ExitCode) => void)
     .command('logout')
     .description('Drop the cached GitHub user token')
     .action(run(async () => logoutCommand(deps)));
+
+  // AU-14: --detail/-v on the top-down commands, --for on digest.
+  td.addOptions(program);
+  // end AU-14
 
   return program;
 }

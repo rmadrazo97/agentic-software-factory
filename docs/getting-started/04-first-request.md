@@ -1,6 +1,11 @@
 # 04. Your first request
 
-You end with one change merged through the factory, and one change of your own made in the attended lane. Reference: [core/README.md](../../core/README.md) §3, §4 and §5.1 to §5.2; the [attended lane](../attended-lane/README.md).
+> **In short**
+> - **You get:** one change merged through the factory after your approval, and one change of your own made in the attended lane.
+> - **The one command:** `factory request --app <app> "<what you want>"`, then `factory accept <key>` in your own terminal (or `/factory <what you want>` in Claude Code, which hands you the accept command).
+> - **Next:** [05. Daily use](05-daily-use.md).
+
+Reference: [core/README.md](../../core/README.md) §3, §4 and §5.1 to §5.2; the [attended lane](../attended-lane/README.md).
 
 Pick something small and safe for the first one: a doc fix, a `--help` text, a missing test.
 

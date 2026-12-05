@@ -1,5 +1,10 @@
 # 06. Security
 
+> **In short**
+> - **You get:** what protects you on your machine (runs boxed in one VM, people merge, no secrets in chat), and the three agentic-defence parts of v0.8.
+> - **The one command:** none locally; each v0.8 part has its own switch below.
+> - **Next:** [07. Optional modules](07-optional-modules.md).
+
 What the factory does for security on your machine, and the three agentic-defence parts (decision 74) with how each is switched on. Design: [security, Agentic defence](../security/README.md#agentic-defence).
 
 ## On the local release (v0.5)
