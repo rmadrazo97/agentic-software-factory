@@ -9,8 +9,9 @@
 // says a rule would accept is what the service accepts. Off when the policy has no rule (absent =
 // today's behaviour: every brief waits for `factory accept`).
 // AU-16: a rule's `kinds` and `maxRisk` filters.
-import { type BriefKind, type RiskLevel, riskWithin } from './autopilot.js';
+
 import type { PersonLevel } from './launch.js';
+import { type BriefKind, type RiskLevel, riskWithin } from './risk.js';
 import type { ItemRoute } from './states.js';
 
 /**

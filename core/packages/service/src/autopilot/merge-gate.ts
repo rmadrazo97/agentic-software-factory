@@ -98,20 +98,21 @@ async function approvalOfHead(
   const since = headSinceOf(rows, m.run, m.pr.headSha);
   if (since === null) return null;
   const comments: ApprovalComment[] = [];
-  if (d.forge.prComments) {
-    try {
+  // Each source on its own: one that is missing or unreadable gives no approval, the other still can.
+  try {
+    if (d.forge.prComments) {
       for (const c of await d.forge.prComments(m.repo, m.pr.number, since)) comments.push(asApproval(c, 'pr'));
-    } catch {
-      // Unreadable: no approval from there.
     }
+  } catch {
+    // Unreadable: no approval from there.
   }
-  if (d.tracker.comments && mayComment(m.item)) {
-    try {
+  try {
+    if (d.tracker?.comments && mayComment(m.item)) {
       const key = await trackerKeyOf(d.store, m.item);
       for (const c of await d.tracker.comments(key, since)) comments.push(asApproval(c, 'issue'));
-    } catch {
-      // Unreadable: no approval from there.
     }
+  } catch {
+    // Unreadable: no approval from there.
   }
   const shipIds = await shipMembers(d, comments);
   return mergeApprovalOf({ comments, ownerId: d.config.owner.id, shipIds, headSince: since });

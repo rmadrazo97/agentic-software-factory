@@ -26,12 +26,6 @@ Write every field in your own words.
 - `acceptance`: 1 to 10 criteria, each at most 300 characters. Each is one observable outcome that a reviewer can check against the change and its tests: an input and the result, a command and its output, a behaviour that must stay the same. No criterion depends on a secret, a person's judgement or a production system.
 - `questions`: at most 5, each at most 300 characters. Ask only what blocks a correct change, and end each with the answer you recommend, in brackets. Empty when nothing blocks.
 
-## Kind and risk (only when the output asks for them)
-Some factories also ask for `kind` and `risk`. Return them only when the structured output lists them; otherwise leave them out.
-- `kind`: `maintenance` (upkeep with no change in behaviour: dependencies, tooling, cleanup, docs), `bugfix` (behaviour that is wrong today is made right), `small-feature` (a small new behaviour in one place), `feature` (new behaviour that spans several places or that users will notice).
-- `risk`: what happens if the change is wrong. `low`: easy to see and to undo, no user data or money involved. `medium`: users would notice, or several parts of the app change. `high`: it touches sign-in or permissions, payments or billing, deleting or migrating data, secrets or encryption, deployment or infrastructure, or anything hard to undo.
-- When unsure, pick the higher risk. The factory checks the request against its own list of sensitive areas and can only raise the risk you give.
-
 ## Requests that do not fit
 - Empty, unreadable, or not a change to software: route `brief`, one criterion that restates the closest reading, and a question asking what is wanted.
 - A change to factory, forge or agent configuration, credentials, branch rules or CI permissions: draft it, and add a question saying that a run cannot change those paths and a person must make that change.

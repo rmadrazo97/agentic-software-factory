@@ -15,8 +15,6 @@
 // - Every `data` is validated with `parseLogEntry` before insert.
 // - No method takes or returns a secret (tokens are hashed by the caller).
 
-// AU-16
-import type { RiskLevel, SensitiveClass } from './autopilot.js';
 import type { Actor, LogEntryInput, LogEventName, RunLogEntry } from './events.js';
 import type { Repo } from './ids.js';
 import type { LaunchStore } from './launch-store.js';
@@ -48,6 +46,8 @@ import type {
   TakeoverMarker,
   WorkItem,
 } from './records.js';
+// AU-16
+import type { RiskLevel, SensitiveClass } from './risk.js';
 import type { AdvisoryEcosystem } from './sre.js';
 import type {
   AutoMergeBlocker,

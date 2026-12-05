@@ -6,14 +6,14 @@ import { z } from 'zod';
 import type { EffectiveAppSkill } from './app-skills.js';
 // AU-1: standing accept rules in the effective policy.
 import type { AutoAcceptRule } from './auto-accept.js';
-// AU-16
-import type { RiskLevel } from './autopilot.js';
 import type { DeployLaunchFields, DeployMode } from './deploy.js';
 import type { Repo } from './ids.js';
 import { AppNameSchema, RepoSchema, ShaSchema } from './ids.js';
 import type { FactoryLock, LockedPack, PackTreeEntry } from './pack.js';
 import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec } from './policy.js';
 import type { ReviewSeverity } from './review-agent.js';
+// AU-16
+import type { RiskLevel } from './risk.js';
 import type { FixtureHit, ScanFindingLike, SecretScanFixtures } from './secret-fixtures.js';
 import type { AppReviews, AutoMergeMode, ModelPlan, ModelProvider, Tier } from './states.js';
 import {

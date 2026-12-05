@@ -2,9 +2,9 @@
 // (`SpecApi.combine`, `EffectiveConfig`) and `pack.ts` (`CorePack.policies`). Types only.
 // AU-1: the standing accept rule's shape.
 import type { AutoAcceptRule } from './auto-accept.js';
-// AU-16: the risk a merge may carry without an approval.
-import type { RiskLevel } from './autopilot.js';
 import type { ReviewSeverity } from './review-agent.js';
+// AU-16: the risk a merge may carry without an approval.
+import type { RiskLevel } from './risk.js';
 import type { AppReviews, AutoMergeMode, Tier } from './states.js';
 
 export type EgressLevel = 'none' | 'package-mirrors' | 'open';

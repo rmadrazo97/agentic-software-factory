@@ -3,11 +3,11 @@
 // the agent only through the MCP tool `get_step_input` (never argv, environment or a file).
 import { z } from 'zod';
 import { AnswerOutputSchema } from './ask.js';
-// AU-16: the brief's classification.
-import { BRIEF_KINDS, RISK_LEVELS } from './autopilot.js';
 import { CandidateSchema, ContextReviewInputSchema } from './context-review.js';
 import { AppNameSchema, RepoSchema, ShaSchema, WorkItemKeySchema } from './ids.js';
 import { DedupeKeySchema } from './raise.js';
+// AU-16: the brief's classification.
+import { BRIEF_KINDS, RISK_LEVELS } from './risk.js';
 import {
   CROSS_APP_PHASES,
   EVENT_KINDS,
@@ -237,13 +237,18 @@ export type ReviewBrief = z.infer<typeof ReviewBriefSchema>;
 export const BriefBodySchema = DraftBriefSchema.extend({
   route: z.enum(ITEM_ROUTES),
   crossApp: CrossAppPlanSchema.optional(),
-  // AU-16: triage's classification, kept on the body (so the brief's hash covers it) only while
-  // it is offered (`classificationOn`); absent: unclassified, as every brief before AU-16. Triage's
-  // own output schema (`DraftBriefSchema`, its `--json-schema`) is unchanged: `withClassification`.
+}).strict();
+/**
+ * AU-16: a brief body as the store keeps it: the served body (`BriefBodySchema`, unchanged, X-1),
+ * plus triage's classification while it is offered (`classificationOn`), so the brief's hash covers
+ * it. Absent: unclassified, as every brief before AU-16. Never served: `status` leaves both out of
+ * the brief view (the classification is shown from the `brief.classified` row instead).
+ */
+export const StoredBriefBodySchema = BriefBodySchema.extend({
   kind: z.enum(BRIEF_KINDS).optional(),
   risk: z.enum(RISK_LEVELS).optional(),
 }).strict();
-export type BriefBody = z.infer<typeof BriefBodySchema>;
+export type BriefBody = z.infer<typeof StoredBriefBodySchema>;
 
 const criteria = z.array(text(STEP_LIMITS.criterion)).min(STEP_LIMITS.acceptanceMin).max(STEP_LIMITS.acceptanceMax);
 /** A repo-relative path with `/` separators: no empty, `.` or `..` segment, no backslash or NUL. */

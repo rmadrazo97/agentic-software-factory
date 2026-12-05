@@ -4,8 +4,6 @@
 // is strict, so an unknown field is refused rather than stored.
 import { z } from 'zod';
 import { ASK_REFUSALS } from './ask.js';
-// AU-16
-import { APPROVAL_SOURCES, BRIEF_KINDS, RISK_LEVELS, SENSITIVE_CLASSES } from './autopilot.js';
 import { DOOR_KINDS, type DoorKind } from './door.js';
 import { NoOwnerSchema, ValueNoteDataSchema } from './heartbeat.js';
 import {
@@ -37,6 +35,8 @@ import {
 } from './raise.js';
 // autonomy AU-4
 import { REVIEW_AGENT_VERDICTS } from './review-agent.js';
+// AU-16
+import { APPROVAL_SOURCES, BRIEF_KINDS, RISK_LEVELS, SENSITIVE_CLASSES } from './risk.js';
 import { SreWakeupSchema } from './sre.js';
 import {
   AUTO_MERGE_BLOCKERS,

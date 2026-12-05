@@ -23,53 +23,29 @@
 import type { AutoAcceptRequester, AutoAcceptRoute, AutoAcceptRule } from './auto-accept.js';
 import { matchAny } from './paths.js';
 import type { PolicySpec } from './policy.js';
+import {
+  type ApprovalSource,
+  BRIEF_KINDS,
+  type BriefKind,
+  isBriefKind,
+  isRiskLevel,
+  maxRisk,
+  RISK_LEVELS,
+  type RiskLevel,
+  SENSITIVE_CLASSES,
+  type SensitiveClass,
+} from './risk.js';
 import type { AutoMergeMode } from './states.js';
 
+export * from './risk.js';
+
 // ---- 1. classification ----
-
-/** What kind of change a brief asks for (triage's word, checked by the service's floor). */
-export const BRIEF_KINDS = ['maintenance', 'bugfix', 'small-feature', 'feature'] as const;
-export type BriefKind = (typeof BRIEF_KINDS)[number];
-
-/** Risk, least first. */
-export const RISK_LEVELS = ['low', 'medium', 'high'] as const;
-export type RiskLevel = (typeof RISK_LEVELS)[number];
-
-export function isBriefKind(v: unknown): v is BriefKind {
-  return typeof v === 'string' && (BRIEF_KINDS as readonly string[]).includes(v);
-}
-export function isRiskLevel(v: unknown): v is RiskLevel {
-  return typeof v === 'string' && (RISK_LEVELS as readonly string[]).includes(v);
-}
-
-/** 0 for low, 2 for high. */
-export function riskRank(r: RiskLevel): number {
-  return RISK_LEVELS.indexOf(r);
-}
-
-/** The higher of two risks. */
-export function maxRisk(a: RiskLevel, b: RiskLevel): RiskLevel {
-  return riskRank(a) >= riskRank(b) ? a : b;
-}
-
-/** True when `risk` is known and at most `limit` (an unknown risk is never within: fail closed). */
-export function riskWithin(risk: RiskLevel | null | undefined, limit: RiskLevel): boolean {
-  return risk !== null && risk !== undefined && riskRank(risk) <= riskRank(limit);
-}
 
 /** The classification triage returns while it is offered. */
 export interface BriefClassification {
   kind: BriefKind;
   risk: RiskLevel;
 }
-
-/**
- * The sensitive classes the service's floor knows. Each raises the effective risk to `high` when a
- * changed path (at review) or the brief's words (at triage and accept) name it. `area` is the
- * policy's own `areas` whose `maxTier` is `full-review`.
- */
-export const SENSITIVE_CLASSES = ['auth', 'payments', 'data', 'secrets', 'infra', 'area'] as const;
-export type SensitiveClass = (typeof SENSITIVE_CLASSES)[number];
 
 /** The floor a sensitive class sets, and a `feature` sets. */
 export const SENSITIVE_FLOOR: RiskLevel = 'high';
@@ -309,6 +285,21 @@ export function riskLine(r: EffectiveRisk): string {
   return `${r.kind ?? 'change'}, risk ${r.risk}${why.length > 0 ? ` (${why.join('; ')})` : ''}`;
 }
 
+/**
+ * What triage is told about the two fields, in the `--json-schema` itself: offered only while
+ * classification is on, so the core pack's triage skill (and its kit text) stays v0.8's (X-1).
+ */
+export const KIND_GUIDE =
+  'What kind of change this is. maintenance: upkeep with no change in behaviour (dependencies, tooling, cleanup, docs). ' +
+  'bugfix: behaviour that is wrong today is made right. small-feature: a small new behaviour in one place. ' +
+  'feature: new behaviour that spans several places or that users will notice.';
+export const RISK_GUIDE =
+  'What happens if the change is wrong. low: easy to see and to undo, no user data or money involved. ' +
+  'medium: users would notice, or several parts of the app change. high: it touches sign-in or permissions, ' +
+  'payments or billing, deleting or migrating data, secrets or encryption, deployment or infrastructure, ' +
+  'or anything hard to undo. When unsure, pick the higher risk: the factory checks the request against ' +
+  'its own list of sensitive areas and can only raise the risk you give.';
+
 /** The output fields triage returns while classification is offered. */
 export const CLASSIFICATION_FIELDS = ['kind', 'risk'] as const;
 
@@ -322,12 +313,12 @@ export function withClassification(schema: Record<string, unknown>): Record<stri
     kind: {
       type: 'string',
       enum: [...BRIEF_KINDS],
-      description: 'maintenance, bugfix, small-feature or feature (see the skill).',
+      description: KIND_GUIDE,
     },
     risk: {
       type: 'string',
       enum: [...RISK_LEVELS],
-      description: 'low, medium or high: the impact if the change is wrong (see the skill).',
+      description: RISK_GUIDE,
     },
   };
   const required = [...new Set([...((schema.required as string[] | undefined) ?? []), ...CLASSIFICATION_FIELDS])];
@@ -366,10 +357,6 @@ export function classificationOn(policy: {
 
 /** The comment an authorized person writes on the pull request or the item's issue: the whole comment, trimmed. */
 export const APPROVE_COMMENT = '/approve';
-
-/** Where an approval was read. */
-export const APPROVAL_SOURCES = ['pr', 'issue'] as const;
-export type ApprovalSource = (typeof APPROVAL_SOURCES)[number];
 
 /** One comment as the forge records it (`ItemComment`, with where it was read). */
 export interface ApprovalComment {

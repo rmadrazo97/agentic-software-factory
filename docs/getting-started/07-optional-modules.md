@@ -744,6 +744,65 @@ A flag makes the tier full review (reason `check-weakening`) and is listed in th
 **Off.** Turn both switches off. Follow-ups already made stay as items.
 <!-- end AU-2 -->
 
+<!-- AU-16: autopilot (plan-autonomy §3 "Autopilot", §4) -->
+## AU-16: autopilot
+
+**Turn on autopilot.** In `.factory/policies/local.yaml`, add one line under `spec` and merge:
+
+```yaml
+spec:
+  autopilot: true
+```
+
+Triage then labels each request with a kind (maintenance, bugfix, small-feature, feature) and a risk (low, medium, high). The service checks that risk itself and only ever raises it. Low-risk work is accepted, built, reviewed by the review agent and merged with no one involved. Medium and high risk wait for one approval at the start (`/accept` on the issue, or `factory accept`) and one before the merge (`/approve` on the pull request or the issue, or a normal GitHub approval). Each setting the switch turns on is written out by `factory explain`, and any of them you set yourself wins.
+
+**How risk is decided.** The effective risk is the higher of triage's risk and the service's floor. The floor never lowers anything.
+
+| What the service sees (brief words, or changed paths at review) | Floor |
+|---|---|
+| Auth: login, sessions, passwords, permissions, tokens (`auth*`, `session*`, `rbac*`, ...) | high |
+| Payments: billing, invoices, checkout, refunds, pricing (`billing*`, `payment*`, `stripe*`, ...) | high |
+| Data: migrations, schema changes, deleting or purging data (`migrations/`, `*.sql`, `schema.prisma`, ...) | high |
+| Secrets and crypto: keys, credentials, certificates, encryption (`secret*`, `*.pem`, `vault*`, ...) | high |
+| Infra and deploy: Terraform, Kubernetes, Dockerfiles, CI (`deploy*`, `*.tf`, `.github/`, ...) | high |
+| A path in one of your `areas` with `maxTier: full-review` | high |
+| `kind: feature` | medium |
+| Anything else | low (triage's risk stands) |
+| Triage gave no valid kind and risk | unknown: waits for a person at both ends |
+
+A false hit only asks you for one approval. Nothing ever lowers a risk.
+
+**What the switch sets** (each only where you have not set it yourself):
+
+| Setting | Value |
+|---|---|
+| `autoAccept` | One rule per app that takes requests: routes `direct`, `brief`, `spec`; requesters `owner`, `owner-agent`, `follow-up`, `level:ship`, `level:build`; every kind; `maxRisk: low`; `expires: 9999-12-31` (it stands while autopilot is on) |
+| `acceptFromTracker` | `true` |
+| `reviewAgent` | on, default severities (AU-4) |
+| `mergeTiers.autoMerge.mode` | `agent-reviewed` (AU-5), when you have an `autoMerge` tier |
+| `autoMergeMaxRisk` | `low`: above it, a merge waits for one `/approve` |
+| `apps.<app>.triggers` | adds `security-update` (dependency watch), `schedule` (with a `security:` schedule lane and the security pack) and `alert` (with an alert lane), unless the app lists its triggers itself |
+
+You still choose which paths may merge by themselves (`mergeTiers.autoMerge`, see AU-5), and each repo still needs `reviews: optional`. `factory explain policy.autopilot` lists what is missing, including the `service.yaml` half of each scheduled module. The service never refuses to start over it.
+
+**One-tap approval.** Comment exactly `/approve` on the pull request or the item's issue. Only the owner's forge account, or a person the people registry places at Ship, counts. The forge records who wrote it: the comment's text never acts, and the App's own comments, bots and other Apps never count. An approval holds only for the head it was given on: a new push needs a new `/approve`. Slack has no approve button yet.
+
+**Finer control without the preset.** An `autoAccept` rule may name `kinds: [bugfix, maintenance]` and `maxRisk: low|medium|high`. A rule with either never accepts an unclassified brief. `autoMergeMaxRisk` works on its own too.
+
+**Check.**
+
+```sh
+factory validate .
+factory explain policy.autopilot                        # expanded, explicit, missing
+factory explain --would-accept my-app:direct:owner:bugfix:low
+factory status <key>                                    # risk: bugfix, high (triage said low; sensitive: auth)
+```
+
+The issue's status comment and the pull request's review brief carry the same risk line. `service.log` has `brief.classified` and `merge.approval` rows. A held merge is logged `merge.auto` with refusal `risk`.
+
+**Off.** Remove `autopilot: true` (or set it to `false`) and merge. Every expanded setting goes with it. Settings you wrote yourself stay.
+<!-- end AU-16 -->
+
 <!-- AU-11 begin: setup, the core pack from the factory, the run cap, named instances -->
 ## AU-11: install switches
 
