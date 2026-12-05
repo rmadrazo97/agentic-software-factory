@@ -18,7 +18,7 @@
 
 ## 1a. North star (owner, 2026-12-05)
 
-A small company of one engineer, one designer and one business person ships like a big team. The factory is a 24/7 team of agents covering development, maintenance and security, waiting for anyone in the company to ask. It is simple to configure and operate. Routine work ships on its own, and risky work stops only for one approval. It defends the code it builds as actively as attackers now use AI against it. It learns from how the team works. Doors: CLI and Claude Code now, Slack next, Teams and others later through the same intake seam.
+A small company of one engineer, one designer and one business person ships like a big team. The factory is a 24/7 team of agents covering development, maintenance and security, waiting for anyone in the company to ask. It is simple to configure and operate. Routine work ships on its own, and risky work stops only for one approval. It defends the code it builds as actively as attackers now use AI against it. It learns from how the team works. **It should feel like Claude Code, but for the whole company:** many people talk to one factory. Each person is known by name and level and sees their own requests and the level of detail they need. Everyone shares the same app context, history and rules. Doors: CLI and Claude Code now, Slack next, Teams and others later through the same intake seam.
 
 **Where it runs (owner, 2026-12-05).** For the PoC: local mode on the owner's laptop, which stays on. Servers and always-on machines are the next stage, after this release.
 
