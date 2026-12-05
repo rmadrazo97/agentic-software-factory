@@ -32,6 +32,7 @@ refused with a named problem. One migration used: `20261209000000004_review.sql`
   stdin sentence, the locked pack's `autonomy.review.kitText` (run kit + `skill:review`) and
   `reviewAgentOutputJsonSchema()`. A locked pack without the review kit, or another kind: refused
   `preflight: no-kit-text`.
+- **App skills (AU-8).** Skills an app attaches for `review` follow the review kit.
 - **Pack.** `packs/core/skills/review/SKILL.md` (verdict, summary, findings with severity, file,
   line, title, detail; vendor and forge neutral). `CorePack.autonomy` (optional): spec's loader reads
   it (`autonomyOf`), the lint and `checkSkillAgainstOutput` know it. Pack text in X-1 is unchanged.
@@ -106,8 +107,11 @@ GATE_COUNTS
 4. **Hand-over leaves the old PR open** (the follow-up may build on it); the run is cancelled `review`.
 5. **Review agent stdin** reuses verify's sentence (its first message calls the result a review brief;
    the skill text says to return the verdict instead). A sentence of its own changes X-1's stdin.
-6. **D2's `skillsFor(app, stepKind)`** is not in this worktree; app skills are not added to the review
-   kit yet.
+6. **AU-8 merged in** (claude/upbeat-clarke-9lexc9 at 3e3acf2): the review agent's launch calls
+   `skillsFor(config, app, 'review', lockedPack)` / `withAppSkills`, so skills attached for `review`
+   follow the review kit (`core:review` itself adds nothing: the kit carries it). `core:review` is now
+   in `CorePack.skills` (compose and loader), so an app may attach it; D2's fail-closed test strips it
+   from the locked pack instead of relying on its absence.
 7. **The App's own COMMENT review** is seen by the poller as a `commented` review and logged
    `review.received` (no action), with a person ID for the App's bot user.
 8. **A review.agent row with `fix: true`** is logged before `startFix`; if a later gate (level, app

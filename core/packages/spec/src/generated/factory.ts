@@ -131,6 +131,10 @@ export interface App {
    * Path to the app's devcontainer.json, relative to the app root.
    */
   environment?: string;
+  /**
+   * Skill refs attached to this app: a bare name is .factory/skills/<name>/SKILL.md, core:<name> a skill of the pinned core pack. Their text reaches this app's spec, build, fix, verify and review steps only.
+   */
+  skills?: Ref[];
 }
 /**
  * The team chat door's settings the factory chooses (read only while the deployment turns the door on). Omitted: history false.

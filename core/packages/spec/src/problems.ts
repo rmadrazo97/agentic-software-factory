@@ -15,7 +15,15 @@ export const REQUIRED_RULE = 'required-in-v0.1';
 export interface SpecNotice {
   file: string;
   line: number | null;
-  rule: 'inert-in-v0.1' | 'report-only' | 'ignored-file' | 'lock-missing' | 'pack-policy-unchecked';
+  rule:
+    | 'inert-in-v0.1'
+    | 'report-only'
+    | 'ignored-file'
+    | 'lock-missing'
+    | 'pack-policy-unchecked'
+    // AU-8 (issue 29): whether a local skill folder is loaded (listed in apps.<app>.skills).
+    | 'skill-loaded'
+    | 'skill-not-loaded';
   message: string;
 }
 

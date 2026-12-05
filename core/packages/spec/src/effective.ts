@@ -38,6 +38,8 @@ import {
   RAISE_DEFAULTS,
   REVIEW_FIX_ON_DEFAULT,
 } from '@asf/api';
+// AU-8: an app's attached skills.
+import { effectiveAppSkills } from './app-skills.js';
 import { DEFAULT_APP_TRIGGERS } from './combine/table.js';
 import type { CombinedPolicy } from './combine.js';
 import { policiesInForce, toCombined, treePolicy } from './combine.js';
@@ -256,6 +258,8 @@ export function buildEffectiveConfig(
           // v1.x MAP: the app root (no trailing `/`) and its devcontainer; absent stays absent (X1).
           ...(app.path !== undefined ? { path: app.path.replace(/\/+$/u, '') } : {}),
           ...(app.environment !== undefined ? { environment: app.environment } : {}),
+          // AU-8 (issue 14): only when the app lists skills; absent stays absent (X-1).
+          ...(app.skills !== undefined && app.skills.length > 0 ? { skills: effectiveAppSkills(tree, name) } : {}),
         },
       ]),
     ),

@@ -46,6 +46,8 @@ export function composeCorePack(sources: PackSources): CorePack {
       raise: skill(sources, 'raise'),
       answer: skill(sources, 'answer'),
       migrate: skill(sources, 'migrate'),
+      // autonomy AU-4
+      review: skill(sources, 'review'),
     }),
     kitText: Object.freeze(kitText),
     stdin: Object.freeze({ ...sources.stdin }),

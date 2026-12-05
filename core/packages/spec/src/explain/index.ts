@@ -12,6 +12,8 @@ import type {
   Repo,
   SpecProblem,
 } from '@asf/api';
+// AU-8: skills per app and step.
+import { appSkillRowsOf } from '../app-skills.js';
 import { packPolicyRefs } from '../combine.js';
 import { EffectiveConfigError } from '../effective.js';
 import type { Factory } from '../generated/factory.js';
@@ -74,6 +76,10 @@ export function flattenEffective(
   for (const [name, app] of Object.entries(apps)) {
     out.set(`apps.${name}.repo`, repo(name, app.repo));
     visit(app.triggers, `apps.${name}.triggers`);
+    // AU-8 (issue 14): the skills that reach each step kind (refs, never the text).
+    for (const [step, refs] of appSkillRowsOf((app.skills ?? []).map((s) => s.ref))) {
+      out.set(`apps.${name}.skills.${step}`, refs);
+    }
   }
   return out;
 }

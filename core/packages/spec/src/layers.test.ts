@@ -641,16 +641,17 @@ describe('subset layer: refused (unsupported-in-v0.1)', () => {
     expect(subset.every((p) => p.layer === 'subset' && p.line !== null)).toBe(true);
   });
 
-  it('refuses local agents (and extends), local skills and reports the agent once', () => {
+  // AU-8 (issue 29): a local skill no app lists is no longer refused; it is noted as not loaded.
+  it('refuses local agents (and extends) and reports the agent once; a local skill no app lists is not loaded', () => {
     const files = v01Files(undefined, {
       '.factory/agents/helper.md': agentFile({ extends: 'core:implementer', tools: ['github'] }, ''),
       '.factory/skills/deploy/SKILL.md': '---\nname: deploy\ndescription: x\n---\nbody\n',
       '.factory/skills/deploy/notes.txt': 'kept with the skill',
     });
-    expect(briefs(files)).toEqual([
-      '.factory/agents/helper.md:2 unsupported-in-v0.1',
-      '.factory/skills/deploy/SKILL.md:1 unsupported-in-v0.1',
-    ]);
+    expect(briefs(files)).toEqual(['.factory/agents/helper.md:2 unsupported-in-v0.1']);
+    expect(run(files).notices.map((n) => `${n.file}:${n.line} ${n.rule}`)).toContain(
+      '.factory/skills/deploy/SKILL.md:1 skill-not-loaded',
+    );
   });
 });
 

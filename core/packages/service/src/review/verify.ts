@@ -10,7 +10,6 @@ import {
   type CheckWeakeningHit,
   type DraftBrief,
   type EffectiveConfig,
-  FACTORY_FILES,
   type ItemOrigin,
   type ItemRoute,
   maskDeep,
@@ -27,7 +26,7 @@ import {
   VerifyInputSchema,
   type WorkItem,
 } from '@asf/api';
-import { git, type Pr } from '@asf/seams';
+import type { Pr } from '@asf/seams';
 import {
   type AutoMergeReport,
   notBuiltAutoMergeReport,
@@ -44,6 +43,8 @@ import { areaCapHits, chooseTier, coverageFact, neverAutoMergeHits, stricterTier
 import { watchFixExempt, withoutDependencyManifest } from '../gates/watch-fix.js';
 import { appRelativeFiles, appTier, outsideAppPaths } from '../mounts.js';
 import { postStampedComment } from '../publish/stamp.js';
+// AU-8: the listed local skills are read with the factory files.
+import { readFactoryFilesAt } from '../skills/read.js';
 import { NO_REGISTRY_META } from '../watch/registry.js';
 import { maliciousRunGuard } from '../watch/watch.js';
 import { readDiff } from './diff.js';
@@ -552,12 +553,8 @@ export async function storeAutoMergeReport(
 
 async function policyAt(ctx: ServiceContext, repo: Repo, commit: string): Promise<EffectiveConfig | null> {
   try {
-    const { gitDir } = await ctx.forge.mirror(repo);
-    const files = new Map<string, Buffer | null>();
-    for (const path of FACTORY_FILES) {
-      const r = await git(['cat-file', 'blob', `${commit}:${path}`], { gitDir, check: false });
-      files.set(path, r.code === 0 ? r.stdoutBuffer : null);
-    }
+    // AU-8 (issues 14, 29): the FACTORY_FILES and the local skills factory.yaml lists, at `commit`.
+    const files = await readFactoryFilesAt(ctx.forge, repo, commit);
     const loaded = ctx.spec.load({ files, commit, controlRepo: ctx.config.controlRepo });
     return loaded.ok ? loaded.config : null;
   } catch {

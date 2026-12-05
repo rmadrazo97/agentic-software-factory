@@ -664,6 +664,13 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   // tier); the environment stays refused until a sandbox adapter boots it.
   mapRow('factory:spec.apps.*.path'),
   { path: 'factory:spec.apps.*.environment', class: 'refused', reason: NO_ENVIRONMENT },
+  // AU-8 (issue 14): skills attached to one app; resolved and checked by `app-skills.ts` (local
+  // SKILL.md form and size, core pack only, at most APP_SKILLS_MAX). Absent: no skill text (X-1).
+  {
+    path: 'factory:spec.apps.*.skills',
+    class: 'enforced',
+    reason: "the app's skills: their text joins its spec, build, fix, verify and review steps (text only)",
+  },
   // v1.x CHT (decision 65): the factory's code chooses whether the team chat door reads channels.
   // Absent: history off (X1: `EffectiveConfig.chat` stays absent, and nothing reads it while
   // `DeployConfig.chat` is unset).

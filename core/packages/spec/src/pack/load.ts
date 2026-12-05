@@ -493,6 +493,8 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
       ...((m) => (m ? { migrate: Object.freeze({ name: 'core:migrate', body: `${m}\n` }) } : {}))(
         optional.get('migrate'),
       ),
+      // autonomy AU-4: `core:review`, when the pack ships it.
+      ...((m) => (m ? { review: Object.freeze({ name: 'core:review', body: `${m}\n` }) } : {}))(optional.get('review')),
     }),
     kitText: Object.freeze(kitText),
     stdin: Object.freeze({ ...stdin }),

@@ -3,6 +3,8 @@
 // (`required-in-v0.1`). Driven by the subset table; a leaf with no row is refused (fail closed).
 import type { SpecProblem } from '@asf/api';
 import { isKeyRoute } from '@asf/api';
+// AU-8: skills in tiers.
+import { checkAppSkills } from './app-skills.js';
 import { policiesInForce } from './combine.js';
 import type { Factory } from './generated/factory.js';
 import type { Policy } from './generated/policy.js';
@@ -282,18 +284,11 @@ export function checkSubset(tree: Tree): SubsetFindings {
   const factory = (tree.factory?.parsed.value as Factory | undefined) ?? null;
   const models = (tree.models?.parsed.value as ModelMapV07 | undefined) ?? null;
   for (const m of tree.manifests) walkFile(m, factory, models, out);
-  for (const skill of tree.skills.values()) {
-    out.problems.push(
-      problem(
-        'subset',
-        UNSUPPORTED_RULE,
-        skill.path,
-        1,
-        `local skill ${skill.name} is not supported: no local skill is loaded (the core pack's skills are)`,
-        'Remove the skill folder.',
-      ),
-    );
-  }
+  // AU-8 (issues 14, 29): a local skill is loaded when an app lists it (`apps.<app>.skills`) and is
+  // checked then; a folder no app lists is accepted and noted as not loaded (the service never reads it).
+  const skills = checkAppSkills(tree);
+  out.problems.push(...skills.problems);
+  out.notices.push(...skills.notices);
   out.problems.push(...requirements(tree, out.notices));
   return out;
 }

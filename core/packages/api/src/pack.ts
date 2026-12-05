@@ -85,6 +85,11 @@ export interface CorePack {
      * v0.8 step's kit text (a lane attaches it with CMP's scans, wave 2).
      */
     readonly migrate?: PackSkill;
+    /**
+     * Autonomy AU-4: `core:review`, the review agent's skill (its kit is `autonomy.review`). Optional:
+     * listed here so an app can attach it (AU-8's `skillsFor`); a pack without it has none.
+     */
+    readonly review?: PackSkill;
   };
   /**
    * The fixed system-prompt text per step kind, passed as `kitText` to `Harness.launch` and
