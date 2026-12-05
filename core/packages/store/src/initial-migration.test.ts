@@ -179,6 +179,8 @@ describe.skipIf(!baseUrl)('initial migration', () => {
         'egress_denials',
         'factory_state',
         'hook_deliveries',
+        // AU-19: the visual pack's item visuals (empty unless the pack is pinned).
+        'item_visuals',
         'model_calls',
         // v0.4 (plan-v0.4 §6) and v0.5 (plan-v0.5 §6): the two tables added since v0.1.
         'person_ids',

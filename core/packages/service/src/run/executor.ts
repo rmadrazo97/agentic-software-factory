@@ -31,6 +31,7 @@ import {
   hashRunToken,
   INJECTION_MODE,
   isV08StepKind,
+  isVisualStepKind,
   type ModelRefusal,
   type ModelRouteName,
   matchAny,
@@ -87,6 +88,7 @@ import { sandboxStartGate } from '../gates/sandbox.js';
 import { isLocalMode } from '../local-mode.js';
 import { READER_MOUNT_CAPS, type ReaderMount, readerEntry, readerMountsOf } from '../mounts.js';
 import { newProductKitFiles, newProductPackOf, withNewProductSkill } from '../packs/new-product.js';
+import { visualKitFor } from '../packs/visual.js'; // AU-19
 // AU-8: an app's attached skills join its steps' kit text.
 import { APP_SKILL_START_RULE, skillsFor, withAppSkills } from '../skills/app-skills.js';
 import { securityAgentTools, securityPackOf } from '../triggers/addon.js';
@@ -375,6 +377,21 @@ export class Executor implements StepExecutor {
       }
       packUsed = locked.pack.source?.commit ?? 'builtin';
     }
+    // ---- AU-19: while the visual pack is pinned and attached to the item's app, a `triage` or
+    // `spec` step's kit carries the attached visual skills and its output may hold `visuals`. A
+    // pinned pack that does not load starts no such step (fail closed). Replays never get them. ----
+    let outputSchema = stepOutputJsonSchema(i.kind);
+    let visualsOffered = false;
+    if (replay === null && isVisualStepKind(i.kind) && config.addOnPacks?.visual) {
+      const app = run ? run.app : i.workItemId ? ((await ctx.store.getWorkItem(i.workItemId))?.app ?? null) : null;
+      const visual = await visualKitFor(ctx, config, app, i.kind, kitText);
+      if (visual) {
+        kitText = visual.kitText;
+        outputSchema = visual.outputSchema;
+        visualsOffered = true;
+      }
+    }
+    // ---- end AU-19 ----
 
     // Invariant 16 (M1): a pause that landed after the caller's own check stops a run's step
     // here. The entry was registered before this read and `pauseAll` sets the flag before it
@@ -723,7 +740,7 @@ export class Executor implements StepExecutor {
               : stepMaxTurns(config),
         // The door's bound address, not the configured port (a test binds port 0).
         ...(token ? { mcp: { url: ctx.mcpUrl(), token } } : {}),
-        outputSchema: stepOutputJsonSchema(i.kind),
+        outputSchema, // AU-19: `stepOutputJsonSchema(i.kind)`, or with `visuals` when offered
         kitText,
         stdinText,
         ...(raise ? { raise: true } : {}),
@@ -855,6 +872,7 @@ export class Executor implements StepExecutor {
       killed,
       wallMs: Math.max(0, Math.round(this.mono() - t0)),
       ...(outcome === 'done' && worktree ? { worktree } : {}),
+      ...(visualsOffered ? { visualsOffered: true as const } : {}), // AU-19
     };
   }
 

@@ -98,7 +98,8 @@ describe('v1.x wave 2 migration files', () => {
     const files = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort((a, b) => a.localeCompare(b));
-    expect(files.slice(-4)).toEqual([...WAVE1, ...WAVE2]);
+    // AU-19: autonomy's visual migration sorts after wave 2.
+    expect(files.slice(-5)).toEqual([...WAVE1, ...WAVE2, '20261209000000010_visual.sql']);
   });
 });
 

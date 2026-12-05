@@ -15,11 +15,13 @@ import {
   type Redactor,
   type RunReason,
   StoreConflictError,
+  splitVisuals,
   type WorkItem,
 } from '@asf/api';
 import { type RunStepResult, type ServiceContext, StartRefused } from '../context.js';
 import { triageTextOf } from '../items/text.js';
 import { StepDeferred } from '../run/places.js';
+import { recordVisuals } from '../visuals/index.js';
 import { DAY_MS, requestApp } from './common.js';
 import { isAgentItem, isTrackerItem, mayTriage } from './raised.js';
 
@@ -224,7 +226,12 @@ async function runTriage(
     }
     return 'ran';
   }
-  const outcome = triageOutcome(result, ctx.mask);
+  // AU-19: offered visuals are split off before the brief's strict validation (not offered: as before).
+  const split = splitVisuals(result.result.structured, result.visualsOffered === true);
+  const outcome = triageOutcome(
+    result.visualsOffered ? { ...result, result: { ...result.result, structured: split.rest } } : result,
+    ctx.mask,
+  );
   if (outcome.kind === 'failed') {
     ctx.log.warn('intake.triage.failed', { key: item.key, reason: outcome.reason });
     await fail(ctx, item, outcome.reason);
@@ -247,6 +254,10 @@ async function runTriage(
     }),
   );
   ctx.log.info('intake.triage.drafted', { key: item.key, route: outcome.body.route });
+  // AU-19: the brief is drafted; its visuals are an extra (checked, masked, stored; never fail it).
+  if (result.visualsOffered && split.visuals !== null) {
+    await recordVisuals(ctx, { item, stepId: result.stepId, stepKind: 'triage', raw: split.visuals });
+  }
   return 'ran';
 }
 

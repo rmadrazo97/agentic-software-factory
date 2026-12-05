@@ -30,7 +30,7 @@ const MIGRATION = '20261202000000000_full_line';
 /** v0.1's two migrations and v0.2's one. */
 const V02_MIGRATIONS = 3;
 /** Migrations after this one (v0.4 to v0.8: observation, gates, sandbox, the two key-route, launch; v0.8 agentic defence: trg, sec, defence; v1.x: trg_schedule, ask, cht, map), applied by a plain `migrate(url)` too. */
-const LATER_MIGRATIONS = 16;
+const LATER_MIGRATIONS = 16 + 1; // AU-19: autonomy, `20261209000000010_visual` (item_visuals).
 const SHA = 'a'.repeat(40);
 const HEAD = 'c'.repeat(40);
 const created: string[] = [];

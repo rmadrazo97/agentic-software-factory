@@ -523,6 +523,8 @@ export interface EffectiveConfig {
     security?: LockedPack<'security'>;
     /** v1.x NPR (wave 3 wiring): the `new-product` pack; its skill joins `spec` steps while pinned. */
     'new-product'?: LockedPack<'new-product'>;
+    /** AU-19: the `visual` pack; its skills join `triage` and `spec` steps of the apps it is attached to. */
+    visual?: LockedPack<'visual'>;
   };
   /**
    * v1.x TRG (wave 1 wiring; correctness review 6): `factory.yaml`'s scan lanes, by name: a lane with

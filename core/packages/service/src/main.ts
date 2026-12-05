@@ -31,6 +31,7 @@ import {
   S3_DEFAULT_MCP_AUTH_MODE,
   type SpecApi,
   type Store,
+  type VisualStore,
 } from '@asf/api';
 import * as heartbeatScript from '@asf/heartbeat';
 import { startMcpDoor } from '@asf/mcp';
@@ -106,6 +107,7 @@ import { type ClockTick, scheduleProblems, schedulesOn, tickSchedules } from './
 import { purgeHookLedger } from './triggers/hooks.js';
 import { type HooksListener, startHooks } from './triggers/listen.js';
 import { ruleDashboard } from './triggers/verify.js';
+import { itemVisuals } from './visuals/index.js'; // AU-19
 import { type DepWatchAppReport, depWatchOn, runDepWatch, tickDepWatch } from './watch/index.js';
 import {
   type AcceptPage,
@@ -446,6 +448,8 @@ export async function startService(
           pack: loadAddOnPack('new-product', { files: i.files, lock: i.lock }),
           files: newProductSkillFiles(i.files),
         }),
+        // AU-19: the pinned visual pack of `triage` and `spec` steps (text only).
+        loadVisualPack: (i) => loadAddOnPack('visual', { files: i.files, lock: i.lock }),
         ...(config.packCacheDir ? { cacheDir: config.packCacheDir } : {}),
       });
     const packPolicies: PackPolicyLoads = {
@@ -545,6 +549,10 @@ export async function startService(
       config,
       store,
       ...(redactor ? { redactor } : {}),
+      // AU-19: the item visuals table (read and written only while the visual pack is pinned).
+      ...((store as Store & { visuals?: VisualStore }).visuals
+        ? { visuals: (store as Store & { visuals: VisualStore }).visuals }
+        : {}),
       forge: adapters.forge,
       sandbox: adapters.sandbox,
       harness: adapters.harness,
@@ -732,6 +740,8 @@ export async function startService(
       owner: config.owner,
       log,
       healthz: () => healthz.read(),
+      // AU-19: `GET /v1/items/<key>/visuals[/<name>]`; not found unless the visual pack is pinned.
+      visuals: (key, door) => itemVisuals(ctx, key, door),
       actorOf,
       // v0.8 (3.5, inv-78; v0.8 reviews: security 1, correctness 2): a person's user token binds the
       // call to that person; every action is authorized at the acting person's level, read now.

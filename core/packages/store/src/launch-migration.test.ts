@@ -155,6 +155,8 @@ describe('launch migration file', () => {
       '20261208000000005_ask.sql',
       '20261208000000006_cht.sql',
       '20261208000000007_map.sql',
+      // AU-19: autonomy, the visual pack's item_visuals.
+      '20261209000000010_visual.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {
