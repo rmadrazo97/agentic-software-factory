@@ -1,7 +1,7 @@
 # au-review: fix budget, review agent, agent-reviewed merge, check-weakening (Agent C, AU-3 to AU-6)
 
 2026-12-05. Worktree branch `worktree-agent-af2c9e9011085e52c`, on `claude/upbeat-clarke-9lexc9`
-(f264075, docs/poc/plan-autonomy.md). Each switch: absent = today's behaviour; present but invalid =
+(f264075, docs/poc/plan-autonomy.md); merged up to 939305e (AU-2, AU-8, AU-11, AU-19). Each switch: absent = today's behaviour; present but invalid =
 refused with a named problem. One migration used: `20261209000000004_review.sql` (`…05` unused).
 
 ## AU-3: fix budget and hand-over (`policy.spec.fixSteps`, `followUpOnExhausted`)
@@ -25,8 +25,9 @@ refused with a named problem. One migration used: `20261209000000004_review.sql`
 - **api.** `RUN_REASONS` gains `review`; events `fix.started.by: 'agent'`, `followup.created`.
   chat-team's external status maps `review` to "needs a person".
 - **store.** `20261209000000004_review.sql`: the run and item reason checks gain `review`. The five
-  migration tests that count later migrations gain one; key-route's and sandbox's reason pins exclude
-  the later `review` (as they did for `budget`); launch's list and wave 2's ordering name it.
+  migration tests that count later migrations count `20261209…` files from the folder (the merged
+  branch's lines, kept); key-route's and sandbox's reason pins exclude the later `review` (as they did
+  for `budget`); launch's list names it.
 
 ## AU-4: independent review agent (`policy.spec.reviewAgent: { fixOn? }`)
 
@@ -86,11 +87,23 @@ reviews required); `service/src/gates/autonomy.test.ts` (56 pure: switch, refusa
 `service/src/run/autonomy-kit.test.ts` (6: checks rule in build kit, review kit/stdin/schema,
 refusals); `spec/src/autonomy.test.ts` (29: schema, absent unchanged, guardrail, combine, pack
 refusals, floor, subset, explain); `store/src/review-migration.test.ts` (5). Updated:
-`merge-site.test.ts` (mode type and list, exact), `packs/core/src/lint.test.ts` (skill list).
+`merge-site.test.ts` (mode type and list, exact), `packs/core/src/lint.test.ts` and
+`packs/core/src/pack.test.ts` (skill list gains `review`).
 
 ## Gate
 
-GATE_COUNTS
+On the merge with 939305e (2026-12-05, machine load ~16, other agents' e2e sharing ports):
+
+- `pnpm run check`: passes (build, lint, depcruise, licence gate).
+- Full vitest suite under dev-pg (`--testTimeout=60000 --maxWorkers=4`): 10614 passed, 41 skipped,
+  21 failed. `@asf/pack-core` `pack.test.ts` was mine (its skill list now names `review`; fixed, 14
+  files / 327 tests pass with `@asf/ask`, whose cap test passed on rerun). The 18 e2e files, rerun
+  serially: 17 pass; X-1 fails (open item 1).
+- Seat e2e (`ASF_E2E_ROUTE=seat`): 196 passed, 2 skipped, 10 failed, all `EADDRINUSE` except X-1.
+  Serial reruns: all pass except X-1; `dm-map-roots` failed a different case each run, always on
+  `EADDRINUSE` (ports 2050x held by another worktree's run), and each of its 5 cases passed in at
+  least one run.
+- Kit tests (`node --test '../packs/kit/test/*.test.mjs'`): 118 pass, 2 skipped.
 
 ## Open (owner or lead calls, safe default built)
 
