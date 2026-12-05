@@ -155,6 +155,9 @@ describe('launch migration file', () => {
       '20261208000000005_ask.sql',
       '20261208000000006_cht.sql',
       '20261208000000007_map.sql',
+      // AU-2 (plan-autonomy §3), every table empty while its switch is off.
+      '20261209000000002_tracker_updates.sql',
+      '20261209000000003_follow_ups.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {

@@ -11,7 +11,7 @@
 //   the `replay` module and action: `replay/`
 //   factory-admin's commands (`admin.ts`): `items/admin.ts`, `people/admin.ts`, `ops/admin.ts`
 // `notWiredLaunchParts` remains the fail-closed placeholder for a part a deployment does not name.
-import type { ActionName, PeopleRefusal, PersonLevel } from '@asf/api';
+import type { ActionName, PeopleRefusal, PersonLevel, Repo } from '@asf/api';
 import type * as HeartbeatModule from '@asf/heartbeat';
 import { type DumpStore, DumpStoreError, type Tracker, TrackerError } from '@asf/seams';
 
@@ -139,4 +139,10 @@ export function notWiredLaunchParts(): LaunchParts {
 export interface LaunchAdapters {
   tracker?: Tracker;
   dumpStore?: DumpStore;
+  /**
+   * AU-2 (plan-autonomy §3): builds one app's own tracker (the deployment's App and label on that
+   * repo, with that key prefix). Absent: no app tracker is ever polled or written (the control
+   * tracker serves every app, as before).
+   */
+  appTracker?: (repo: Repo, keyPrefix: string) => Tracker;
 }

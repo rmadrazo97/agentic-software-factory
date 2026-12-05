@@ -244,6 +244,11 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/ref" }
+        },
+        "tracker": {
+          "description": "AU-2: the app's own tracker. issues: the app repo's GitHub issues with the deployment's tracker label are polled, and requests for the app are filed there. Omitted: the control tracker only.",
+          "type": "string",
+          "enum": ["issues"]
         }
       }
     }

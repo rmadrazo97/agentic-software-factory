@@ -248,6 +248,8 @@ export function buildEffectiveConfig(
           ...(app.environment !== undefined ? { environment: app.environment } : {}),
           // AU-8 (issue 14): only when the app lists skills; absent stays absent (X-1).
           ...(app.skills !== undefined && app.skills.length > 0 ? { skills: effectiveAppSkills(tree, name) } : {}),
+          // AU-2: the app's own tracker; absent stays absent (X1).
+          ...(app.tracker !== undefined ? { tracker: app.tracker } : {}),
         },
       ]),
     ),

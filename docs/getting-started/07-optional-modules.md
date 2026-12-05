@@ -491,6 +491,73 @@ This sets aside one rule of the design (the Analyzer "publishes no port"), which
 
 **Off.** Remove `redactor` and restart: triage uses the built-in mask only. Stop the container.
 
+<!-- AU-2 (plan-autonomy §3; proposed decision 87) -->
+## AU-2: app trackers, status comments, comment follow-ups
+
+**What it does.** Three switches, each off when its key is absent:
+- `apps.<app>.tracker: issues` gives an app its own tracker: its repo's GitHub issues with your tracker label.
+- `deploy.tracker.updates` makes the factory comment on each item's issue as the work moves. It also lists triage's open questions, and re-triages the item when the requester answers them in a comment.
+- With either switch on, once an item has a pull request, an owner comment on the issue or the PR conversation becomes a follow-up item.
+
+**Why.** You and non-engineers can file and follow work where the code lives, in plain words, without the CLI.
+
+### App trackers (`apps.<app>.tracker`)
+
+**Switch on.** In `.factory/factory.yaml`, under `spec`:
+
+```yaml
+  apps:
+    web: { repo: https://github.com/<you>/web, tracker: issues }
+```
+
+**What changes.**
+- An issue on `<you>/web` that carries your tracker label (`factory`) is polled like a control-repo item. Its key is `WEB-<n>`: the app name in capitals, letters and digits only.
+- Who wrote the issue still decides everything: a non-member's issue is gated.
+- `factory request --app web` files in that repo.
+- An event item (an advisory) always stays in the control repo.
+- A request for an app without its own tracker gets the `app:<name>` label in the control repo while AU-2 is on.
+
+**Needs.**
+- Your factory App must be installed on the app repo with the **Issues** permission (read and write).
+- The app must take requests (`triggers: [request]`).
+
+**Check.**
+- `factory validate .` passes. Two apps whose key prefixes collide are refused (`tracker-key-prefix`), and so is an app named `asf`.
+- After a merge, file an issue with the label on the app repo. Within a minute `factory status WEB-1` shows it.
+
+**Off.** Remove `tracker` by a pull request. Items already filed keep their keys. Their issues are no longer polled.
+
+### Status comments (`deploy.tracker.updates`)
+
+**Switch on.** In `~/.config/asf/service.yaml`, inside `deploy.tracker`, add `updates: brief` (or `detailed`), then restart the service.
+
+**What changes.**
+- Each item's issue gets one comment when it is picked up, accepted, gets a pull request, needs you, or fails. "Shipped" is still the Merged label and comment.
+- Each comment starts with what changes for users, in plain words: the brief's title. The technical detail (key, route, PR, reason, `factory status <key>`) sits in a collapsed **Details** block.
+- `brief` never posts the brief's body.
+- `detailed` adds the intent and the acceptance criteria inside the Details block.
+- If triage has open questions, the "picked up" comment lists them and asks for an answer in a comment. An answer from the requester (a registered member) or from you re-triages the item once, with the answer added to the request as data. Anyone else's comment, a bot's, an App's and a `/` command are ignored.
+- There is never a comment on a gated, event or private item.
+
+**Check.** File a request, wait about a minute after triage, and read the issue. In `service.log`, look for `intake.tracker.updates` and `intake.tracker.answers`.
+
+**Off.** Remove `updates` and restart. Nothing more is posted, and no answer is read.
+
+### Follow-ups from comments
+
+**Switch on.** Nothing more: either switch above turns this on for the apps it covers.
+
+**What changes.**
+- Once an item has a pull request, a comment of yours (your forge ID, nobody else's) on its issue or on the PR conversation becomes one new item, `Follow-up to <KEY>: …`, filed by the factory.
+- Its run starts from the parent's PR head while that PR is open, and from the default branch once the parent is merged.
+- A merged parent is watched for 14 days.
+- One follow-up per comment. Comments starting with `/` are commands, never follow-ups.
+
+**Check.** The new issue's title names the parent (`Follow-up to <KEY>: …`), and its body links to it. `factory status <new key>` shows the item.
+
+**Off.** Turn both switches off. Follow-ups already made stay as items.
+<!-- end AU-2 -->
+
 ---
 
 ## What is not built yet
