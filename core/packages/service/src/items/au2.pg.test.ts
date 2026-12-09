@@ -19,7 +19,7 @@ import { systemClock } from '@asf/seams';
 import { FakeForge, FakeTracker } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { People, ServiceContext } from '../context.js';
-import { standingAccepts } from '../intake/auto-accept.js';
+import { standingAccepts, TRACKER_ACCEPT_POLL_MS } from '../intake/auto-accept.js';
 import { intakeModule } from '../intake/index.js';
 import {
   caller,
@@ -468,6 +468,97 @@ describe.skipIf(!hasDatabase)("AU-2: triage's open questions, answered in a comm
     w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: ANSWERED } });
     expect(await pollTriageAnswers(w.ctx)).toMatchObject({ retriaged: 1 });
     expect(w.t.steps.requests.at(-1)?.stdinText).toContain('The pricing page');
+  });
+});
+
+// Issue #42: an `/accept` from an allowed account that the service refuses (here: open questions)
+// gets one plain-line reply with the reason and the next step, once per reason and brief version;
+// once the questions are answered (a re-triage, announced on the issue), a later `/accept` accepts.
+describe.skipIf(!hasDatabase)('Issue #42: a refused /accept gets one reply', () => {
+  let w: World;
+  let key: string;
+  let offset = 0;
+  const ASKS: DraftBrief = { ...BRIEF, title: 'Brighter checkout', questions: ['Which pages?'] };
+  const ANSWERED: DraftBrief = { ...BRIEF, title: 'Brighter checkout page', questions: [] };
+  /** The service's clock: real time (the log's) plus `offset`, so each tick may read the issue. */
+  const serviceNow = () => new Date(Date.now() + offset);
+  async function tick() {
+    offset += TRACKER_ACCEPT_POLL_MS;
+    return standingAccepts(w.ctx);
+  }
+  /** An `/accept` by `forgeId` just after the service's now (after any announcement). */
+  function accept(forgeId: number): void {
+    w.app.signal(key, {
+      kind: 'comment',
+      actor: { kind: 'person', forgeId },
+      at: new Date(serviceNow().getTime() + 1000),
+    });
+  }
+  const QUESTIONS_REPLY =
+    'This has open questions: answer them in a comment first, then `/accept` once the updated plan is posted here.';
+  beforeAll(async () => {
+    w = await world('au2refuse', { updates: 'brief' });
+    (w.ctx as { clock: unknown }).clock = { now: serviceNow };
+    const config = w.t.state.config;
+    if (!config) throw new Error('no config');
+    w.t.state.config = { ...config, policy: { ...config.policy, acceptFromTracker: true } };
+  });
+  afterAll(async () => closeWorld(w));
+
+  it('an allowed /accept on a draft with open questions gets exactly one reply, logged with the key and rule', async () => {
+    key = w.app.fileAs({ kind: 'person', forgeId: MEMBER_ID }, { title: 'Brighter please', body: 'It looks dull' });
+    await pollTrackerItems(w.ctx);
+    w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: ASKS } });
+    expect(await triageNext(w.ctx)).toBe(key);
+    expect(await postTrackerUpdates(w.ctx)).toEqual({ posted: 1, failed: 0 });
+    const before = w.app.commentsOn(key).length;
+    accept(OWNER.id);
+    // A failed post gives its claim back: nothing is posted, and the next tick posts it once.
+    w.app.commentsFail = true;
+    expect((await tick()).byTracker).toEqual([]);
+    w.app.commentsFail = false;
+    expect(w.app.commentsOn(key).length).toBe(before);
+    expect(w.t.log.lines.some((l) => l.includes('intake.tracker-accept.reply-failed') && l.includes(key))).toBe(true);
+    const item = await itemOf(w, key);
+    const port = trackerUpdatesOf(w.db.store);
+    const claim = { workItemId: item.id, kind: 'needs-you' as const, ref: 'reply-accept:v1:questions' };
+    expect(await port?.updateClaimedAt(claim)).toBeNull();
+    const out = await tick();
+    expect(out.byTracker).toEqual([]);
+    expect(w.app.commentsOn(key).slice(before)).toEqual([QUESTIONS_REPLY]);
+    expect((await itemOf(w, key)).state).toBe('triaged');
+    // Claimed once per brief version and reason, in the store (a restart posts no second reply).
+    expect(await port?.updateClaimedAt(claim)).toBeInstanceOf(Date);
+    const lines = w.t.log.lines.filter((l) => l.includes('intake.tracker-accept.refused'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(key);
+    expect(lines[0]).toContain('questions');
+  });
+
+  it('a second tick (and a second /accept, a member’s) posts no second reply for the same version', async () => {
+    const before = w.app.commentsOn(key).length;
+    await tick();
+    accept(MEMBER_ID);
+    await tick();
+    expect(w.app.commentsOn(key).length).toBe(before);
+    expect(w.t.log.lines.filter((l) => l.includes('intake.tracker-accept.refused'))).toHaveLength(1);
+  });
+
+  it('once the questions are answered and the new plan is posted, a later /accept accepts', async () => {
+    catchUp(w.app);
+    w.app.addComment(key, { kind: 'person', forgeId: MEMBER_ID }, 'Only the checkout page');
+    w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: ANSWERED } });
+    expect(await pollTriageAnswers(w.ctx)).toMatchObject({ retriaged: 1 });
+    const item = await itemOf(w, key);
+    expect((await w.db.store.getLatestBrief(item.id))?.version).toBe(2);
+    expect(await postTrackerUpdates(w.ctx)).toEqual({ posted: 1, failed: 0 });
+    // The earlier /accepts were for the version with questions: they do not accept the new one.
+    expect((await tick()).byTracker).toEqual([]);
+    accept(OWNER.id);
+    expect((await tick()).byTracker).toEqual([key]);
+    expect(await w.db.store.listRuns({ workItemId: item.id })).toHaveLength(1);
+    // Still the one reply: no refusal was posted for the answered version.
+    expect(w.app.commentsOn(key).filter((c) => c === QUESTIONS_REPLY)).toHaveLength(1);
   });
 });
 
