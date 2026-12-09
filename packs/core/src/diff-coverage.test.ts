@@ -405,6 +405,97 @@ describe('issue 41: a file absent from the report of which no line is code', () 
   });
 });
 
+describe('issue 56: folder-name excludes do not reach into a Rust crate’s src tree', () => {
+  const FN = 'pub fn build() -> u32 {\n    1\n}\n';
+  /** A fresh `pr` branch off main with `files`, the coverage file listing `covered`, and `stats`. */
+  const judge = (files: Files, covered: string[] = ['src/a.js'], stats: Stats = {}, config = CONFIG): Ran => {
+    repo.git('checkout', '-q', '-B', 'pr', 'main');
+    repo.commit(files);
+    writeUntracked('coverage/lcov.info', lcov(...covered));
+    return rule(fakeDiffCover(work, { report: report(stats) }), config);
+  };
+  const excluded = (r: Ran) => {
+    green(r);
+    expect(r.stdout).toContain('no changed file is code');
+  };
+
+  it('the issue’s case: `pub mod build;` in a lib.rs in the report, and code in src/build/mod.rs', () => {
+    const lib = 'crates/app/src/lib.rs';
+    const build = 'crates/app/src/build/mod.rs';
+    red(judge({ [lib]: 'pub mod build;\n', [build]: FN }, [lib]), `not-in-report · \`${build}\``);
+  });
+
+  it('code in a module folder named like an exclude is judged: absent from the report is red', () => {
+    for (const path of [
+      'src/build/mod.rs',
+      'src/tests/mod.rs',
+      'src/fixtures/x.rs',
+      'src/dist/x.rs',
+      'src/test/x.rs',
+      'src/coverage/x.rs',
+      'src/node_modules/x.rs',
+      'crates/app/src/build/mod.rs',
+      'crates/app/src/a/b/fixtures/c/x.rs',
+      // Cut at the first `src`: a nested `src` gives no folder below it a pass.
+      'src/tests/src/x.rs',
+    ]) {
+      red(judge({ [path]: FN }), `not-in-report · \`${path}\``);
+    }
+  });
+
+  it('code in src/build/mod.rs in the report with none of its changed lines run is untested', () => {
+    const path = 'src/build/mod.rs';
+    red(
+      judge({ [path]: FN }, ['src/a.js', path], { [path]: { violation_lines: [1, 2, 3], covered_lines: [] } }),
+      `untested · \`${path}\`: 3 lines, none run`,
+    );
+  });
+
+  it('crate-root tests, build output under target, and folders above src stay excluded', () => {
+    for (const path of [
+      'tests/it.rs',
+      'tests/common/mod.rs',
+      'crates/app/tests/it.rs',
+      'crates/app/tests/fixtures/proj/src/main.rs',
+      'target/debug/build/app-1a2b/out/gen.rs',
+      'target/debug/build/app-1a2b/out/src/gen.rs',
+      'fixtures/proj/src/lib.rs',
+      'build/src/x/y.rs',
+    ]) {
+      excluded(judge({ [path]: FN }));
+    }
+  });
+
+  it('file-name and anchored excludes still apply inside src', () => {
+    for (const path of ['src/build/x_test.rs', 'src/build/x.test.rs', '.github/src/build/x.rs']) {
+      excluded(judge({ [path]: FN }));
+    }
+  });
+
+  it('a config’s anchored exclude is never widened by the cut', () => {
+    const file = join(work, 'config.json');
+    const config = JSON.parse(readFileSync(CONFIG, 'utf8'));
+    writeFileSync(file, JSON.stringify({ ...config, exclude: [...config.exclude, 'src/*.rs'] }));
+    excluded(judge({ 'src/lib.rs': FN }, undefined, undefined, file));
+    // `src/*.rs` matches the cut `src/mod.rs` but not the path: still judged.
+    red(judge({ 'src/build/mod.rs': FN }, undefined, undefined, file), 'not-in-report · `src/build/mod.rs`');
+  });
+
+  it('other languages are unchanged: the same folders stay excluded', () => {
+    for (const path of [
+      'src/build/x.js',
+      'src/tests/x.ts',
+      'src/fixtures/x.py',
+      'src/dist/x.go',
+      'pkg/build/x.go',
+      'src/test/x.java',
+      'src/build/x.rs.js',
+    ]) {
+      excluded(judge({ [path]: 'export const x = 1;\n' }));
+    }
+  });
+});
+
 describe('the workflow reads the rule and its tool from the merge base', () => {
   const step = workflowStep('diff-coverage', 'Read the rule and its tool from the merge base');
 
