@@ -2,6 +2,7 @@
 // sensitive class (by path and by word), never lowered, unclassified is unknown; the triage schema
 // extension and split; a rule's `kinds` and `maxRisk` (absent = AU-1); the one-tap `/approve`
 // (who counts, stale heads); the preset's expansion (snapshot, explicit wins, off unchanged).
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { type AutoAcceptInput, type AutoAcceptRule, matchAutoAcceptRule } from './auto-accept.js';
 import {
@@ -20,6 +21,7 @@ import {
   splitClassification,
   withClassification,
 } from './autopilot.js';
+import { briefSha256, canonicalJson, servedBriefBody, UNSERVED_BRIEF_FIELDS } from './canonical.js';
 import { BriefBodySchema, ClassifiedDraftSchema, DraftBriefSchema, StoredBriefBodySchema } from './steps.js';
 
 const plain = {
@@ -168,6 +170,29 @@ describe('AU-16 brief body: served unchanged (X-1), stored with the classificati
     expect(BriefBodySchema.safeParse({ ...body, kind: 'bugfix', risk: 'low' }).success).toBe(false);
     expect(StoredBriefBodySchema.safeParse({ ...body, kind: 'bugfix', risk: 'low' }).success).toBe(true);
     expect(StoredBriefBodySchema.safeParse({ ...body, kind: 'chore' }).success).toBe(false);
+  });
+  // Issue #37: the hash names the served body, so a door that hashes what it was shown agrees.
+  it('the hash leaves out exactly the stored-only fields: classified and served bodies hash alike', () => {
+    const storedOnly = Object.keys(StoredBriefBodySchema.shape).filter((k) => !(k in BriefBodySchema.shape));
+    expect([...UNSERVED_BRIEF_FIELDS].sort()).toEqual(storedOnly.sort());
+    const classified = { ...body, kind: 'bugfix', risk: 'low' };
+    expect(servedBriefBody(classified)).toEqual(body);
+    expect(briefSha256(classified)).toBe(briefSha256(body));
+    // X-1: an unclassified body hashes as before (the canonical JSON of the whole body).
+    expect(briefSha256(body)).toBe(createHash('sha256').update(canonicalJson(body), 'utf8').digest('hex'));
+  });
+  it('any served field still changes the hash, classified or not', () => {
+    const classified = { ...body, kind: 'bugfix', risk: 'low' };
+    for (const changed of [
+      { title: 't2' },
+      { intent: 'i2' },
+      { acceptance: ['a', 'b'] },
+      { questions: ['q'] },
+      { route: 'spec' },
+    ]) {
+      expect(briefSha256({ ...classified, ...changed })).not.toBe(briefSha256(classified));
+      expect(briefSha256({ ...body, ...changed })).not.toBe(briefSha256(body));
+    }
   });
   it('the offered schema carries the guidance (the triage skill stays v0.8’s)', () => {
     const s = withClassification({ properties: {}, required: [] }) as {

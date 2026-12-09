@@ -1,6 +1,6 @@
 import { stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ApiError } from '@asf/api';
+import { ApiError, type BriefBody, briefSha256 } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CLIENT_ID, FACTORY_CLIENT_ID, makeTestEnv, type TestEnv } from './testing/env.js';
 import { briefView, configView, DRAFT, itemStatus, RUN_ID } from './testing/fixtures.js';
@@ -107,6 +107,30 @@ describe('factory accept', () => {
     expect(await t.run('accept', 'ASF-1')).toBe(1);
     expect(t.prompts).toHaveLength(0);
     expect(t.server.callsOf('accept')).toHaveLength(0);
+  });
+
+  // Issue #37: the service stores a classified body (AU-16 `kind`, `risk`) and serves it without
+  // them; the stored hash (`briefSha256` of the stored body) is the hash of the brief shown.
+  it('accepts a classified brief: the stored body’s hash is the hash of the brief shown', async () => {
+    const stored: BriefBody = { ...DRAFT, kind: 'bugfix', risk: 'low' };
+    t.server.on('status', () => triaged({ sha256: briefSha256(stored) }, DRAFT));
+    t.server.on('accept', (i) => ({ key: i.key, runId: RUN_ID, state: 'queued' }));
+    t.answers.push('ASF-1');
+    expect(await t.run('accept', 'ASF-1')).toBe(0);
+    expect(t.server.callsOf('accept')[0]?.body).toMatchObject({ version: 1, sha256: briefSha256(DRAFT) });
+    expect(briefSha256(stored)).toBe(briefSha256(DRAFT));
+  });
+
+  it('still refuses a classified brief whose shown text differs from what was hashed', async () => {
+    const stored: BriefBody = { ...DRAFT, kind: 'bugfix', risk: 'low' };
+    t.server.on('status', () =>
+      triaged({ sha256: briefSha256(stored) }, { ...DRAFT, acceptance: [...DRAFT.acceptance, 'And one more'] }),
+    );
+    t.answers.push('ASF-1');
+    expect(await t.run('accept', 'ASF-1')).toBe(1);
+    expect(t.prompts).toHaveLength(0);
+    expect(t.server.callsOf('accept')).toHaveLength(0);
+    expect(t.stderr()).toContain('does not match its stored hash');
   });
 
   it('refuses a route the service marks not acceptable, after showing it', async () => {

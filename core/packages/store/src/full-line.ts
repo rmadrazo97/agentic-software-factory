@@ -64,7 +64,8 @@ function parseBody<T>(
 ): T {
   const parsed = schema.safeParse(body);
   if (!parsed.success) throw new StoreInputError('brief', 'brief does not match its shape', { cause: parsed.error });
-  // The hash `accept` must name is the hash of what is stored (invariant 13).
+  // The hash `accept` must name is the hash of what is stored, as served (invariant 13): a stored
+  // classification is not part of it (`briefSha256` hashes `servedBriefBody`; issue #37).
   if (briefSha256(parsed.data) !== sha256) throw new StoreInputError('brief', 'sha256 is not the hash of the body');
   return parsed.data;
 }

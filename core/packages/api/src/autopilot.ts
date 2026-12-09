@@ -7,8 +7,9 @@
 //
 // 1. Classification. While it is offered (`classificationOn`), triage's `--json-schema` gains two
 //    required fields, `kind` and `risk` (`withClassification`); the service splits them off before
-//    the draft's strict validation (`splitClassification`) and keeps them on the brief body (so the
-//    brief's hash covers them). The model's risk is only an input: the service's effective risk is
+//    the draft's strict validation (`splitClassification`) and keeps them on the stored brief body,
+//    never served and so outside the brief's hash (issue #37: the hash names the served body, which
+//    the doors recompute). The model's risk is only an input: the service's effective risk is
 //    the highest of the model's risk and a floor it computes itself (`effectiveRisk`): sensitive
 //    areas (auth, payments, data deletion and migrations, secrets and crypto, infra and deploy, and
 //    the policy's own `areas` capped at full review) by path or keyword raise it to high, and a

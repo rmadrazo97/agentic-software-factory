@@ -168,6 +168,8 @@ describe('launch migration file', () => {
       '20261209000000011_learn.sql',
       // AU-20: the explain visual kind and the verify step kind on item_visuals.
       '20261209000000014_explain.sql',
+      // Issue #37: a classified brief's hash rehashed over its served body (data only).
+      '20261209000000015_brief_served_hash.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {
