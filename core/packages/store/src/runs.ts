@@ -294,6 +294,8 @@ export async function moveRunIn(db: Db, id: string, m: RunMove): Promise<Run> {
   const ends = m.to === 'failed' || m.to === 'cancelled';
   if (ends && reason === null) throw new StoreConflictError('state', `a ${m.to} run needs a reason`);
   if (!ends && reason !== null) throw new StoreConflictError('state', `no reason allowed moving to ${m.to}`);
+  // Issue #12: a failure's check, on the move to `failed` only.
+  if (m.check !== undefined && m.to !== 'failed') throw new StoreConflictError('state', 'a check names a failure only');
   const expiresAt = m.expiresAt ?? null;
   if (waitKind !== null && expiresAt === null) {
     throw new StoreConflictError('state', `a run waiting on ${waitKind} needs an expiry`);
@@ -316,7 +318,7 @@ export async function moveRunIn(db: Db, id: string, m: RunMove): Promise<Run> {
   );
   await appendLog(db, {
     event: 'run.transition',
-    data: { from: run.state, to: m.to, waitKind },
+    data: { from: run.state, to: m.to, waitKind, ...(m.check !== undefined ? { check: m.check } : {}) },
     workItemId: run.workItemId,
     runId: id,
     stepId: null,

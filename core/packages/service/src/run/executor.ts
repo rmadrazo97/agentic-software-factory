@@ -488,7 +488,7 @@ export class Executor implements StepExecutor {
       ctx.store.touchStep(step.id).catch(() => undefined);
     }, this.heartbeatMs);
     beat.unref();
-    if (tokenHash && i.input) this.inputs.hold(tokenHash, i.input);
+    if (tokenHash && i.input) this.inputs.hold(tokenHash, i.input, step.id);
 
     const sbRunId = i.runId ?? `${runless ? 'session' : 'triage'}-${i.workItemId}`;
     // The step's places (proxy, harness host, sandbox): on the live entry, so a kill reaches them.

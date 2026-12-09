@@ -25,6 +25,7 @@ import {
   LOOPBACK_HOST,
   MCP_PATH,
   type McpDoor,
+  type McpRunCall,
   mask,
   type PagedKeys,
   personActor,
@@ -268,6 +269,16 @@ function coreModule(
       }
     },
   };
+}
+
+/**
+ * Issue #12: one run-token tool call (`McpDoorOptions.onRunCall`) as `mcp.run_call`: `info` when it
+ * answered, `warn` when it was refused or failed. Fixed fields only.
+ */
+export function logRunCall(log: ServiceLogger, call: McpRunCall): void {
+  const fields = { tool: call.tool, outcome: call.outcome, code: call.code, stepId: call.stepId };
+  if (call.outcome === 'ok') log.info('mcp.run_call', fields);
+  else log.warn('mcp.run_call', fields);
 }
 
 /**
@@ -884,6 +895,9 @@ export async function startService(
         apiToken,
         source: ctx.stepInputs,
         now: () => clock.now(),
+        // Issue #12: every run-token tool call in the operator log (tool, outcome, code, step; never
+        // the arguments or the answer), so a step whose tools all failed shows why.
+        onRunCall: (call) => logRunCall(log, call),
         // v0.5 §3.1: the `raise` tool on `/mcp`, for run tokens of a running build or fix step.
         raises: ctx.raises,
         // v0.6 §3.4: candidate A's four tools (`sh`, `read`, `write`, `edit`) for run tokens, each one

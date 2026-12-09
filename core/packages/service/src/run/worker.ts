@@ -31,6 +31,8 @@ import {
   PROGRAM_SPECS_TEXT_DAYS,
   ProgramSpecsSchema,
   type Run,
+  type RunFailCheck,
+  type RunReason,
   type ScanInput,
   SECRET_FIXTURES_KIT_FILE,
   SOURCE_COMMIT_KIT_FILE,
@@ -563,11 +565,11 @@ export class Worker {
 
     const report = res.result.ok ? StepReportSchema.safeParse(res.result.structured) : null;
     if (!report?.success) {
-      await failRun(ctx, run.id, 'harness');
+      await failRun(ctx, run.id, 'harness', { check: report ? 'report-parse' : 'no-report' });
       return;
     }
     if (!res.worktree) {
-      await failRun(ctx, run.id, 'sandbox');
+      await failRun(ctx, run.id, 'sandbox', { check: 'no-worktree' });
       return;
     }
     // The validated claim goes into the PR body (§6 "Agent's claim (not verified)"); WP-13 masks it.
@@ -638,7 +640,7 @@ export class Worker {
     const prior = await answersFor(ctx, run);
     if (!prior) {
       // Answered, but the texts are gone or do not pair: no step on a partial answer.
-      await failRun(ctx, run.id, 'harness');
+      await failRun(ctx, run.id, 'harness', { check: 'answers-missing' });
       return 'ended';
     }
     const dir = specDir(item.key);
@@ -676,7 +678,7 @@ export class Worker {
     const ex = splitExplain(split.rest, res.explainOffered === true); // AU-20
     const parsed = res.result.ok ? SpecOutputSchema.safeParse(ex.rest) : null;
     if (!parsed?.success) {
-      await failRun(ctx, run.id, 'harness');
+      await failRun(ctx, run.id, 'harness', { check: parsed ? 'report-parse' : 'no-report' });
       return 'ended';
     }
     const out = parsed.data;
@@ -690,7 +692,7 @@ export class Worker {
     if (out.status === 'questions') {
       // §3.1 step 4: one round only; more questions fail the run.
       if (await wasParked(ctx, run)) {
-        await failRun(ctx, run.id, 'harness');
+        await failRun(ctx, run.id, 'harness', { check: 'more-questions' });
         return 'ended';
       }
       try {
@@ -709,11 +711,11 @@ export class Worker {
         out.specs.map((s) => s.path),
       )
     ) {
-      await failRun(ctx, run.id, 'harness');
+      await failRun(ctx, run.id, 'harness', { check: 'spec-paths' });
       return 'ended';
     }
     if (!res.worktree) {
-      await failRun(ctx, run.id, 'sandbox');
+      await failRun(ctx, run.id, 'sandbox', { check: 'no-worktree' });
       return 'ended';
     }
     const checked = await this.scopeChecked(run, c, commit, res.worktree, scope);
@@ -774,25 +776,28 @@ export class Worker {
   }
 
   /**
-   * AU-9 (issue #12): logs which check failed an onboarding run, beside its `run.transition` to
-   * `failed`, as fixed fields only (`run.onboard_check_failed`: the check, and for `report-parse`
-   * the zod issue paths and codes, never a value), so the owner tells a model slip from a schema
-   * mismatch from a harness fault. In the service log, not the run log: a new run-log event name
-   * would grow `status`'s served schema (inv-X-1).
+   * AU-9 (issue #12): fails an onboarding run on `check`. The check is the `run.transition` row's
+   * `check` (a fixed code `factory status <key>` prints as one line; `status` serves log `data` as
+   * an open record, so its schema does not grow: inv-X-1). The service log's
+   * `run.onboard_check_failed` adds, for `report-parse`, the zod issue paths and codes (never a
+   * value): paths come from the agent's output, so they stay out of the served run log.
    */
-  private onboardFailed(
+  private async onboardFailed(
     run: Run,
     stepId: string | null,
     check: OnboardFailedCheck,
+    reason: Exclude<RunReason, 'killed' | 'expired' | 'closed'>,
     issues: { path: string; code: string }[] = [],
-  ): void {
-    this.ctx().log.warn('run.onboard_check_failed', {
+  ): Promise<void> {
+    const ctx = this.ctx();
+    ctx.log.warn('run.onboard_check_failed', {
       runId: run.id,
       stepId,
       check,
       issues: issues.length,
       paths: issues.map((i) => `${i.path}:${i.code}`).join(' '),
     });
+    await failRun(ctx, run.id, reason, { check });
   }
 
   /**
@@ -815,8 +820,7 @@ export class Worker {
     );
     if (!facts.ok) {
       ctx.log.warn('run.onboard_history_refused', { runId: run.id, why: facts.why });
-      this.onboardFailed(run, null, 'history');
-      await failRun(ctx, run.id, 'checks');
+      await this.onboardFailed(run, null, 'history', 'checks');
       return;
     }
     // Issue 24: the owner's declared secret-scan fixtures for this repo, from the applied config
@@ -871,24 +875,22 @@ export class Worker {
     const fresh = res.result.ok ? OnboardReportSchema.safeParse(res.result.structured) : null;
     if (!fresh?.success) {
       // AU-9 (issue #12): which check failed, as fixed fields (the zod paths and codes only).
-      this.onboardFailed(
+      await this.onboardFailed(
         run,
         res.stepId,
         fresh ? 'report-parse' : 'no-report',
+        'harness',
         fresh ? onboardIssues(fresh.error.issues) : [],
       );
-      await failRun(ctx, run.id, 'harness');
       return;
     }
     // §3.4 step 4: a secret finding opens no pull request.
     if (fresh.data.secretFindings > 0) {
-      this.onboardFailed(run, res.stepId, 'secret-findings');
-      await failRun(ctx, run.id, 'checks');
+      await this.onboardFailed(run, res.stepId, 'secret-findings', 'checks');
       return;
     }
     if (!res.worktree) {
-      this.onboardFailed(run, res.stepId, 'no-worktree');
-      await failRun(ctx, run.id, 'sandbox');
+      await this.onboardFailed(run, res.stepId, 'no-worktree', 'sandbox');
       return;
     }
     const checked = await this.scopeChecked(run, c, commit, res.worktree, scope, AGENTS_MD_LINES_MAX);
@@ -896,8 +898,7 @@ export class Worker {
     // Lifecycle review L4: nothing changed and nothing pushed before: there is nothing to review,
     // so no control pull request either.
     if (checked.changed === 0 && run.headSha === null) {
-      this.onboardFailed(run, res.stepId, 'no-change');
-      await failRun(ctx, run.id, 'harness');
+      await this.onboardFailed(run, res.stepId, 'no-change', 'harness');
       return;
     }
     // Lifecycle review M3: the control pull request is rendered from one report for the run's
@@ -924,8 +925,7 @@ export class Worker {
     );
     if (control === 'ended') return;
     if (!control) {
-      this.onboardFailed(run, res.stepId, 'control-publish');
-      await failRun(ctx, run.id, 'checks');
+      await this.onboardFailed(run, res.stepId, 'control-publish', 'checks');
       return;
     }
     const pub = await this.publish(run, res.stepId, checked.worktree);
@@ -1125,7 +1125,7 @@ export class Worker {
     }
     if (pub.kind === 'unchanged' && !unchangedOk) {
       // The agent changed nothing: there is nothing to review.
-      await failRun(ctx, runId, 'harness');
+      await failRun(ctx, runId, 'harness', { check: 'no-change' });
       return 'ended';
     }
     return 'ok';
@@ -1201,7 +1201,7 @@ export const ONBOARD_FAILED_CHECKS = [
   'no-worktree',
   'no-change',
   'control-publish',
-] as const;
+] as const satisfies readonly RunFailCheck[];
 export type OnboardFailedCheck = (typeof ONBOARD_FAILED_CHECKS)[number];
 const ONBOARD_FAILED_ISSUES_MAX = 20;
 

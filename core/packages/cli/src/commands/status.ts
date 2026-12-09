@@ -9,6 +9,8 @@ import {
   isBriefKind,
   isKeyRoute,
   isRiskLevel,
+  isRunFailCheck,
+  RUN_FAIL_CHECK_LINES,
   type VmToolchainsView,
 } from '@asf/api';
 import type { CliDeps } from '../deps.js';
@@ -138,6 +140,23 @@ export function riskLines(events: ItemStatus['events']): string[] {
 }
 // ---- end AU-16 ----
 
+/**
+ * Issue #12: why the item's latest run failed, in fixed words: its reason, the service check that
+ * failed it (`check` on that run's `run.transition` to `failed`) and the check's one line. Undefined
+ * when the run did not fail, its row is not in `events`, or the row names no check (the header's
+ * reason, or an event such as `publish.refused`, says it then).
+ */
+export function failureLine(s: ItemStatus, events: ItemStatus['events'] = s.events): string | undefined {
+  const run = s.run;
+  if (run?.state !== 'failed') return undefined;
+  const row = [...events]
+    .reverse()
+    .find((e) => e.event === 'run.transition' && e.runId === run.id && (e.data as { to?: unknown }).to === 'failed');
+  const check = (row?.data as { check?: unknown } | undefined)?.check;
+  if (!row || !isRunFailCheck(check)) return undefined;
+  return `failed: ${row.reason ?? run.reason ?? 'unknown'} (${check}): ${RUN_FAIL_CHECK_LINES[check]}`;
+}
+
 export async function statusCommand(
   deps: CliDeps,
   client: ApiClient,
@@ -170,6 +189,9 @@ export async function statusCommand(
   if (accepted) deps.io.out(accepted);
   // AU-16: the classification and a one-tap merge approval, in fixed words.
   for (const l of riskLines(s.events)) deps.io.out(l);
+  // Issue #12: a failed run says which check failed it, in fixed words, above the events.
+  const failed = failureLine(s);
+  if (failed) deps.io.out(failed);
   if (s.events.length > 0) {
     deps.io.out('events');
     for (const e of s.events) deps.io.out(renderEvent(e));
@@ -178,6 +200,8 @@ export async function statusCommand(
 
   let shown = headerKey(s);
   let since = s.lastLogId;
+  // The failure row of the run being watched, from whichever page brought it.
+  const seen: ItemStatus['events'] = [];
   while (!END_STATES.includes(s.item.state)) {
     await deps.sleep(deps.pollMs);
     s = await itemStatus(client, key, since);
@@ -188,8 +212,14 @@ export async function statusCommand(
       deps.io.out(renderItemHeader(s, deps.now(), month));
       shown = headerKey(s);
     }
-    for (const e of s.events) if (e.id > since) deps.io.out(renderEvent(e));
+    for (const e of s.events) {
+      if (e.id <= since) continue;
+      deps.io.out(renderEvent(e));
+      if (e.event === 'run.transition') seen.push(e);
+    }
     since = Math.max(since, s.lastLogId);
   }
+  const ended = failureLine(s, seen);
+  if (ended) deps.io.out(ended);
   return s.item.state === 'merged' ? EXIT.ok : EXIT.refused;
 }

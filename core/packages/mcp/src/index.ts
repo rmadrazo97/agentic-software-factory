@@ -22,5 +22,5 @@ export {
   type StepBoundSink,
   sinkServes,
 } from './sandbox.js';
-export { MCP_SERVER_INFO, protectedResourceMetadata, startMcpDoor } from './server.js';
+export { MCP_SERVER_INFO, protectedResourceMetadata, runCallOf, startMcpDoor } from './server.js';
 export { sandboxDoorTool, toolInputJsonSchema } from './tools.js';

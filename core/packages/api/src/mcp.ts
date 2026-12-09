@@ -25,6 +25,31 @@ export interface StepInputSource {
    * takeover token is served nothing in any other case.
    */
   forSession(key: string, o?: { takeoverRunId?: string | null }): Promise<SessionInput | null>;
+  /**
+   * Issue #12: the ID of the step holding the run-token hash `tokenHash`, while the source holds
+   * its input; null otherwise. Read only to name the step in `McpDoorOptions.onRunCall`. Absent:
+   * the door reports a null step.
+   */
+  stepIdFor?(tokenHash: string): string | null;
+}
+
+/** Issue #12: how a run token's tool call ended, as `McpDoorOptions.onRunCall` is told it. */
+export const MCP_RUN_CALL_OUTCOMES = ['ok', 'refused', 'error'] as const;
+export type McpRunCallOutcome = (typeof MCP_RUN_CALL_OUTCOMES)[number];
+
+/**
+ * Issue #12: one tool call by a run token, for the service log. Fixed fields only: never the
+ * arguments, the answer, the token or its hash.
+ */
+export interface McpRunCall {
+  /** The served tool's listed name; `unknown` when the call named none (never the caller's text). */
+  tool: string;
+  /** `ok`: an answer; `refused`: the door, the step or the sink refused; `error`: an action error. */
+  outcome: McpRunCallOutcome;
+  /** The refusal or error code, when it is one the door knows; null for `ok` and anything else. */
+  code: string | null;
+  /** The step holding the token when the call came (`StepInputSource.stepIdFor`); null if unknown. */
+  stepId: string | null;
 }
 
 /** v0.5 §5: what the raising agent learns: the item key, or the refusal code. Never the evidence result. */
@@ -146,6 +171,13 @@ export interface McpDoorOptions {
    * token the door accepts is not reported (its step is logged already). Must not throw.
    */
   onAuth?: (outcome: DoorAuthOutcome) => void;
+  /**
+   * Issue #12: told each tool call a run token makes on `/mcp` (`get_step_input`, `raise`, the
+   * sandbox tools, or one the door does not serve): the tool, the outcome and code, and the step.
+   * Never the arguments, the answer or the token. After the answer is decided; must not throw (a
+   * throw or a rejection is ignored, and the answer never waits for it).
+   */
+  onRunCall?: (call: McpRunCall) => void;
   /**
    * v0.5 §5: the `raise` tool's sink. Absent: the tool is not listed (a call is an unknown tool).
    * Never served on `/session` nor to an OAuth owner session: only a run token can raise, and the

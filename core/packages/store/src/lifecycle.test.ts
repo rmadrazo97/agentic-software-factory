@@ -279,6 +279,29 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
       ['run.transition', 'failed', 'ci-check'],
       ['item.transition', 'failed', 'ci-check'],
     ]);
+    // Issue #12: no check named, none written.
+    expect(tail[0]?.data).toEqual({ from: 'queued', to: 'failed', waitKind: null });
+  });
+
+  it('issue #12: writes a failure’s check on its run.transition row, and refuses one on any other move', async () => {
+    const { item, run } = await queuedRun(s);
+    expect(
+      (await conflict(s.moveRun(run.id, { from: 'queued', to: 'running', check: 'no-change', actor: 'service' }))).code,
+    ).toBe('state');
+    expect((await s.getRun(run.id))?.state).toBe('queued');
+    await s.moveRun(run.id, {
+      from: 'queued',
+      to: 'failed',
+      reason: 'harness',
+      check: 'report-parse',
+      actor: 'service',
+      item: { from: 'queued', to: 'failed' },
+    });
+    const row = (await s.listLog({ workItemId: item.id })).find(
+      (e) => e.event === 'run.transition' && e.data.to === 'failed',
+    );
+    expect(row?.reason).toBe('harness');
+    expect(row?.data).toEqual({ from: 'queued', to: 'failed', waitKind: null, check: 'report-parse' });
   });
 
   describe('briefs', () => {

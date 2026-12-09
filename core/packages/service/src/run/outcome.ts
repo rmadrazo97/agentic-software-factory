@@ -5,6 +5,7 @@ import {
   canMoveItem,
   type PublishCheck,
   type Run,
+  type RunFailCheck,
   type RunReason,
   StoreConflictError,
   TERMINAL_RUN_STATES,
@@ -37,14 +38,16 @@ export function publishRefusalReason(
 
 /**
  * Fails the run (and its item, where the item may move) with `reason`. Returns null when the
- * run had already ended (a kill got there first): nothing is changed then.
+ * run had already ended (a kill got there first): nothing is changed then. Issue #12: `check`, the
+ * service check that failed it, rides on the `run.transition` row (`factory status <key>` says it).
  */
 export async function failRun(
   ctx: Pick<ServiceContext, 'store'>,
   runId: string,
   reason: Exclude<RunReason, 'killed' | 'expired' | 'closed'>,
-  actor: Actor = 'service',
+  o: { actor?: Actor; check?: RunFailCheck } = {},
 ): Promise<Run | null> {
+  const actor = o.actor ?? 'service';
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const run = await ctx.store.getRun(runId);
     if (!run || TERMINAL_RUN_STATES.includes(run.state)) return null;
@@ -55,6 +58,7 @@ export async function failRun(
         to: 'failed',
         reason,
         actor,
+        ...(o.check !== undefined ? { check: o.check } : {}),
         ...(item && canMoveItem(item.state, 'failed') ? { item: { from: item.state, to: 'failed' } } : {}),
       });
     } catch (err) {
