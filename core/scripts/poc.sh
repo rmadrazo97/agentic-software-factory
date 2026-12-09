@@ -8,7 +8,12 @@
 #   poc.sh restart [--kill]    Stops the service and starts it again. --kill ends it with SIGKILL
 #                              instead (the crash check of plan-v0.3 §10): on start, the recovery
 #                              sweep requeues each interrupted run from its last pushed commit.
-#   poc.sh status              Which local processes run (the factory's own health: `factory status`).
+#                              Before each start (restart, up, run-service; #33, #36) the install
+#                              follows this checkout: pending database migrations are applied and
+#                              the VM's runner is replaced when it differs from vm/asf-runner. If
+#                              either fails, the service stays stopped and one line says why.
+#   poc.sh status              Which local processes run, and any pending database migrations (the
+#                              factory's own health: `factory status`).
 #   poc.sh install-service     Installs a user service (launchd on macOS, systemd --user on Linux)
 #   poc.sh uninstall-service   so the factory starts at login; removes it again.
 #   poc.sh run-service         Foreground entries the user-service units call (run-service
@@ -488,23 +493,77 @@ asf_pg_url() { # role
   printf 'postgresql://%s@localhost:%s/%s?host=%s\n' "$1" "$ASF_PG_PORT" "$ASF_PG_DB" "$ASF_PG_SOCKET_DIR"
 }
 
+# node-pg-migrate's own entry, run with the factory's node (asf_node): the .bin shim runs whatever
+# `node` the PATH names, and a user service's PATH is the one frozen when it was installed.
+asf_pg_migrate_cmd() { printf '%s\n' "$ASF_CORE_DIR/packages/store/node_modules/node-pg-migrate/bin/node-pg-migrate.js"; }
+
 # Creates the database, migrates it as the owner role, and makes the service's login role: a
 # member of asf_service that never owns a table (an owner would bypass the run_log grants).
 asf_pg_migrate() {
-  local migrate log
+  local migrate node log
   if [ "$(asf_pg_psql postgres "SELECT 1 FROM pg_database WHERE datname = '$ASF_PG_DB'")" != 1 ]; then
-    asf_pg_psql postgres "CREATE DATABASE $ASF_PG_DB" >/dev/null
+    asf_pg_psql postgres "CREATE DATABASE $ASF_PG_DB" >/dev/null || return 1
   fi
-  migrate="$ASF_CORE_DIR/packages/store/node_modules/.bin/node-pg-migrate"
-  [ -x "$migrate" ] || asf_die "node-pg-migrate not found: run pnpm install --frozen-lockfile in core/"
+  migrate="$(asf_pg_migrate_cmd)"
+  [ -f "$migrate" ] || asf_die "node-pg-migrate not found: run pnpm install --frozen-lockfile in core/"
+  node="$(asf_node)"
+  [ -x "$node" ] || asf_die "node not found"
   log="$ASF_RUN_DIR/migrate.log"
+  # Waits for the advisory lock, as the store's migrate() does: a restart and a user-service start
+  # that migrate together apply each migration once (the second finds nothing to do).
   (cd "$ASF_CORE_DIR/packages/store" && DATABASE_URL="$(asf_pg_url "$ASF_PG_ADMIN")" \
-    "$migrate" up --migrations-dir migrations --database-url-var DATABASE_URL >"$log" 2>&1) || {
+    "$node" "$migrate" up --migrations-dir migrations --database-url-var DATABASE_URL --advisory-lock-mode wait >"$log" 2>&1) || {
     tail -n 30 "$log" >&2
     asf_die "migration failed (log: $log)"
   }
-  asf_pg_psql "$ASF_PG_DB" "DO \$\$ BEGIN CREATE ROLE $ASF_PG_SERVICE_ROLE LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION; EXCEPTION WHEN duplicate_object THEN NULL; END \$\$" >/dev/null
+  asf_pg_psql "$ASF_PG_DB" "DO \$\$ BEGIN CREATE ROLE $ASF_PG_SERVICE_ROLE LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION; EXCEPTION WHEN duplicate_object THEN NULL; END \$\$" >/dev/null || return 1
   asf_pg_psql "$ASF_PG_DB" "GRANT asf_service TO $ASF_PG_SERVICE_ROLE" >/dev/null
+}
+
+# #33: the migrations of this checkout the database has not run, one name per line (as
+# node-pg-migrate records them: the file name without .sql), read as the owner role (the service's
+# role cannot read pgmigrations). Fails when Postgres does not answer.
+asf_pg_pending() {
+  local have table applied='' f n
+  have="$(asf_pg_psql postgres "SELECT 1 FROM pg_database WHERE datname = '$ASF_PG_DB'")" || return 1
+  if [ "$have" = 1 ]; then
+    table="$(asf_pg_psql "$ASF_PG_DB" "SELECT to_regclass('public.pgmigrations') IS NOT NULL")" || return 1
+    if [ "$table" = t ]; then
+      applied="$(asf_pg_psql "$ASF_PG_DB" "SELECT name FROM pgmigrations")" || return 1
+    fi
+  fi
+  for f in "$ASF_CORE_DIR/packages/store/migrations"/*.sql; do
+    [ -f "$f" ] || continue
+    n="$(basename "$f" .sql)"
+    printf '%s\n' "$applied" | grep -Fqx -- "$n" || printf '%s\n' "$n"
+  done
+}
+
+# "<n> (<first> … <last>)", or "1 (<name>)", for a list of migration names.
+asf_pg_pending_line() {
+  local count first last
+  count="$(printf '%s\n' "$1" | wc -l | tr -d ' ')"
+  first="$(printf '%s\n' "$1" | head -n 1)"
+  last="$(printf '%s\n' "$1" | tail -n 1)"
+  if [ "$count" = 1 ]; then printf '%s (%s)\n' "$count" "$first"; else printf '%s (%s … %s)\n' "$count" "$first" "$last"; fi
+}
+
+# #33: before the service starts (never under a running one), applies this checkout's pending
+# migrations with setup's asf_pg_migrate. One line either way; on failure the service stays down.
+asf_pg_migrate_pending() {
+  local pending log="$ASF_RUN_DIR/migrate.log"
+  pending="$(asf_pg_pending)" ||
+    asf_die "cannot read the database's migrations (Postgres on $ASF_PG_SOCKET_DIR): the service was not started"
+  if [ -z "$pending" ]; then
+    asf_ok "database schema matches this checkout"
+    return 0
+  fi
+  # Everything asf_pg_migrate says on failure (psql's errors too) goes to the same log.
+  asf_private_dir "$ASF_RUN_DIR"
+  if ! (asf_pg_migrate) >/dev/null 2>>"$log"; then
+    asf_die "$(asf_pg_pending_line "$pending") database migrations failed (log: $log): the service was not started; fix it, then scripts/poc.sh restart"
+  fi
+  asf_ok "applied $(asf_pg_pending_line "$pending") database migrations"
 }
 
 # ---- the VM (plan §3): Lima, `mounts: []` ----
@@ -563,6 +622,103 @@ asf_vm_start() {
 asf_vm_stop() {
   [ "$(asf_vm_status)" = Running ] || return 0
   limactl stop "$ASF_VM_NAME" >/dev/null 2>&1 || asf_warn "limactl stop failed"
+}
+
+# Streams a staged provisioning folder into the VM and runs vm/provision.sh there as root, with
+# --runner-only <sha256> when given (#36: the VM refuses a runner of another hash). No host folder
+# is mounted: the files travel as a tar on stdin, into a folder of this call's own (root's, 0700,
+# removed when it ends), so two provisionings never share one. Setup's VM step and
+# asf_vm_runner_sync both provision through here.
+asf_vm_provision() { # stage folder, log file, [--runner-only <sha256>]
+  # shellcheck disable=SC2016 # the script runs in the VM
+  local script='set -e; d=$(mktemp -d /var/lib/asf-provision.XXXXXX); trap '\''rm -rf -- "$d"'\'' EXIT; tar -x -f - -C "$d" --no-same-owner; bash "$d/provision.sh" --src "$d"'
+  case "${3:-}" in
+    '') ;;
+    --runner-only)
+      [[ ${4:-} =~ ^[0-9a-f]{64}$ ]] || asf_die "asf_vm_provision: --runner-only needs a SHA-256"
+      script="$script --runner-only $4"
+      ;;
+    *) asf_die "asf_vm_provision: unknown option ${3:-}" ;;
+  esac
+  tar -C "$1" -cf - . | limactl shell --workdir / "$ASF_VM_NAME" sudo bash -c "$script" >"$2" 2>&1
+}
+
+asf_sha256() { # file → its SHA-256, lowercase hex
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum <"$1" | awk '{ print $1 }'
+  else
+    shasum -a 256 <"$1" | awk '{ print $1 }'
+  fi
+}
+
+ASF_VM_RUNNER=/usr/local/lib/asf/asf-runner
+
+# The installed runner's SHA-256 (the runner is 0755: no sudo needed), or nothing when unreadable.
+asf_vm_runner_hash() {
+  local h
+  h="$(limactl shell --workdir / "$ASF_VM_NAME" sha256sum "$ASF_VM_RUNNER" 2>/dev/null | awk '{ print $1 }')" || h=''
+  case "$h" in
+    '' | *[!0-9a-f]*) return 0 ;;
+  esac
+  if [ "${#h}" -eq 64 ]; then printf '%s\n' "$h"; fi
+  return 0
+}
+
+# Whether the VM has a runner file: `present`, `absent`, or nothing when the VM did not answer.
+asf_vm_runner_presence() {
+  # shellcheck disable=SC2016 # the script runs in the VM
+  limactl shell --workdir / "$ASF_VM_NAME" sh -c 'if [ -e "$1" ]; then echo present; else echo absent; fi' sh "$ASF_VM_RUNNER" 2>/dev/null |
+    awk '$1 == "present" || $1 == "absent" { print $1; exit }' || true
+}
+
+# #36: the VM's runner as this checkout has it. Setup's provisioning installs vm/asf-runner; a `git
+# pull` changes only the file here. When the VM's copy differs by hash, provision.sh --runner-only
+# replaces it the way provisioning does (root-owned, 0755, by rename) and nothing else. Run with
+# the service stopped: no step is driven while the runner changes, and a runner still running
+# keeps its own file. Needs the VM running (asf_prepare says why when it is not).
+asf_vm_runner_sync() {
+  local want have stage log line ok i=0
+  [ "$(asf_vm_status)" = Running ] || return 0
+  want="$(asf_sha256 "$ASF_CORE_DIR/vm/asf-runner")"
+  have="$(asf_vm_runner_hash)"
+  # A VM just started may not answer at once: three tries, 2 s apart.
+  while [ -z "$have" ] && [ "$i" -lt 2 ]; do
+    sleep 2
+    have="$(asf_vm_runner_hash)"
+    i=$((i + 1))
+  done
+  if [ -z "$have" ]; then
+    # Only a VM that answers that it has no runner (never provisioned) lets the service start; the
+    # runs then fail their start checks, as before. A runner that exists but cannot be read refuses.
+    if [ "$(asf_vm_runner_presence)" = absent ]; then
+      asf_warn "the VM has no runner ($ASF_VM_RUNNER): runs will not start; run scripts/poc-setup.sh"
+      return 0
+    fi
+    asf_die "cannot read the VM's runner ($ASF_VM_RUNNER) to compare it with vm/asf-runner: the service was not started; check the VM (limactl shell $ASF_VM_NAME), then scripts/poc.sh restart"
+  fi
+  if [ "$have" = "$want" ]; then
+    asf_ok "VM runner matches this checkout"
+    return 0
+  fi
+  asf_private_dir "$ASF_RUN_DIR"
+  stage="$(mktemp -d "$ASF_RUN_DIR/runner.XXXXXX")"
+  cp "$ASF_CORE_DIR/vm/provision.sh" "$ASF_CORE_DIR/vm/asf-runner" "$stage/"
+  log="$ASF_RUN_DIR/runner-update.log"
+  ok=1
+  asf_vm_provision "$stage" "$log" --runner-only "$want" || ok=0
+  rm -rf "$stage"
+  if [ "$ok" = 1 ]; then
+    line="$(grep '^ASF-RUNNER-OK ' "$log" | tail -n 1 || true)"
+    [ "${line#ASF-RUNNER-OK }" = "$want" ] || ok=0
+  fi
+  # What the VM holds now decides.
+  if [ "$(asf_vm_runner_hash)" != "$want" ]; then
+    if [ "$ok" = 1 ]; then
+      asf_die "the VM runner was replaced but does not match vm/asf-runner (log: $log): the service was not started"
+    fi
+    asf_die "the VM runner is older than this checkout and was not replaced (log: $log): the service was not started"
+  fi
+  asf_ok "VM runner updated to this checkout's vm/asf-runner"
 }
 
 # ---- processes (when no user service is installed) ----
@@ -892,13 +1048,107 @@ asf_prepare() {
   fi
 }
 
+# Whether the service runs now (the user service's, or the one poc.sh started).
+asf_service_running() {
+  if asf_unit_installed; then [ -n "$(asf_unit_active)" ]; else asf_proc_alive service "$(asf_service_cmd)"; fi
+}
+
+# What asf_update_install needs from this checkout, checked before anything is stopped.
+asf_update_preflight() {
+  [ -f "$(asf_pg_migrate_cmd)" ] || asf_die "node-pg-migrate not found: run pnpm install --frozen-lockfile in core/ (nothing was stopped)"
+  [ -x "$(asf_node)" ] || asf_die "node not found (nothing was stopped)"
+  if [ ! -f "$ASF_CORE_DIR/vm/asf-runner" ] || [ ! -f "$ASF_CORE_DIR/vm/provision.sh" ]; then
+    asf_die "vm/asf-runner or vm/provision.sh is missing from $ASF_CORE_DIR (nothing was stopped)"
+  fi
+}
+
+# The user service's main pid now, or nothing when it does not run.
+asf_unit_pid() {
+  local p
+  if [ "$(asf_unit_kind)" = launchd ]; then
+    p="$(launchctl print "gui/$(id -u)/$ASF_LAUNCHD_SERVICE" 2>/dev/null | awk '$1 == "pid" && $2 == "=" { print $3; exit }')"
+  else
+    p="$(systemctl --user show -p MainPID --value "$ASF_UNIT_SERVICE.service" 2>/dev/null)"
+  fi
+  case "$p" in
+    '' | 0 | *[!0-9]*) return 0 ;;
+  esac
+  printf '%s\n' "$p"
+}
+
+# `launchctl kill` returns before the process is gone (systemd's stop waits): waits up to 20 s for
+# the pid the service had before the stop to exit, so the update never runs under the old service.
+# On timeout nothing is updated or started. A unit launchd has respawned meanwhile (KeepAlive, after
+# a SIGKILL) has a new pid and runs its own update first, under the lock below.
+asf_unit_wait_stopped() { # pid recorded before the stop
+  local pid=${1:-} i=0
+  [ -n "$pid" ] || return 0
+  while kill -0 "$pid" 2>/dev/null; do
+    [ "$i" -lt 40 ] || asf_die "the service (pid $pid) did not stop within 20 s: nothing was updated or started"
+    sleep 0.5
+    i=$((i + 1))
+  done
+}
+
+# One update at a time per instance: a restart, the user service's own start (after a SIGKILL,
+# launchd respawns run-service at once) and setup's VM step can overlap. The lock is a symlink whose
+# target names the holder's pid, so it is made with its pid in one step (ln fails when it exists);
+# a lock whose holder is gone is taken over. Waits up to 5 minutes.
+asf_update_lock() {
+  local l="$ASF_RUN_DIR/update.lock" i=0 junk=0 cur
+  asf_private_dir "$ASF_RUN_DIR"
+  while :; do
+    if ln -sn "pid-$$" "$l" 2>/dev/null; then
+      [ "$(readlink "$l" 2>/dev/null || true)" != "pid-$$" ] || break
+      # $l is a folder, and ln (with no -T on macOS) put the link inside it: not a lock.
+      rm -f "$l/pid-$$"
+    fi
+    cur="$(readlink "$l" 2>/dev/null || true)"
+    case "$cur" in
+      pid-[0-9]*)
+        if ! kill -0 "${cur#pid-}" 2>/dev/null && [ "$(readlink "$l" 2>/dev/null || true)" = "$cur" ]; then
+          rm -f "$l"
+          continue
+        fi
+        ;;
+      *)
+        # Released meanwhile: try again now.
+        if [ -z "$cur" ] && [ ! -e "$l" ] && [ ! -L "$l" ]; then continue; fi
+        # Not one of ours (another target, a file or a folder): give it 5 s, then remove it.
+        junk=$((junk + 1))
+        if [ "$junk" -ge 10 ]; then rm -rf "$l"; fi
+        ;;
+    esac
+    i=$((i + 1))
+    [ "$i" -le 600 ] || asf_die "another start is updating the install (lock $l): the service was not started"
+    sleep 0.5
+  done
+}
+
+asf_update_unlock() { rm -f "$ASF_RUN_DIR/update.lock"; }
+
+# #33, #36: right before the service starts, and never under a running one, the install follows
+# this checkout (after `git pull`, `pnpm install`, `pnpm build`): the database's pending migrations
+# are applied, and the VM's runner is replaced when it differs from vm/asf-runner. When either
+# fails, the service is not started and one line says why (the lock is left to a dead pid, which
+# the next start takes over).
+asf_update_install() {
+  asf_update_lock
+  asf_pg_migrate_pending
+  asf_vm_runner_sync
+  asf_update_unlock
+}
+
 asf_cmd_up() {
   [ -f "$ASF_SERVICE_YAML" ] || asf_die "$ASF_SERVICE_YAML is missing: finish scripts/poc-setup.sh$(if [ "$ASF_INSTANCE" != default ]; then printf ' --instance %s' "$ASF_INSTANCE"; fi) (it lists what is missing)"
   [ -f "$(asf_service_cmd)" ] || asf_die "the service is not built: run pnpm build in core/"
+  asf_update_preflight
   # AU-11 (#18): another instance's port is refused by name, before anything starts.
   asf_check_ports
   if ! asf_unit_installed && ! asf_proc_alive service "$(asf_service_cmd)"; then asf_check_ports_free; fi
   asf_prepare
+  # A running service keeps its schema and runner: `restart` brings both up to date.
+  if ! asf_service_running; then asf_update_install; fi
   if asf_unit_installed; then
     asf_unit_start
     return 0
@@ -926,8 +1176,12 @@ asf_cmd_down() {
 
 # plan-v0.3 §3.3: restart handling is the service's recovery sweep alone, at start-up and on each
 # tick. A requeued run counts an attempt (three at most); a run whose branch moved fails closed.
+# A restart mid-step is allowed on purpose (the crash check, README §5.7): the step is ended and
+# requeued from its last pushed commit. #33, #36: between the stop and the start the install
+# follows the checkout (asf_update_install); the runner swap is by rename, so a runner still
+# running keeps its own file.
 asf_cmd_restart() {
-  local how=TERM
+  local how=TERM old
   case "${1:-}" in
     '') ;;
     --kill) how=KILL ;;
@@ -935,10 +1189,14 @@ asf_cmd_restart() {
   esac
   [ -f "$ASF_SERVICE_YAML" ] || asf_die "$ASF_SERVICE_YAML is missing: finish scripts/poc-setup.sh (it lists what is missing)"
   [ -f "$(asf_service_cmd)" ] || asf_die "the service is not built: run pnpm build in core/"
+  asf_update_preflight
   if asf_unit_installed; then
+    old="$(asf_unit_pid)"
     if [ "$how" = KILL ]; then asf_unit_kill_service; else asf_unit_stop_service; fi
+    asf_unit_wait_stopped "$old"
     asf_ok "service stopped (SIG$how)"
     asf_prepare
+    asf_update_install
     asf_unit_start
     return 0
   fi
@@ -949,6 +1207,7 @@ asf_cmd_restart() {
   fi
   asf_ok "service stopped (SIG$how)"
   asf_prepare
+  asf_update_install
   asf_bg_start service "$(asf_service_cmd)" "$ASF_LOG_DIR/service.log" exec-service
 }
 
@@ -959,6 +1218,18 @@ asf_cmd_status() {
     asf_say "instance  $ASF_INSTANCE (api $(asf_api_port), mcp $(asf_mcp_port), postgres socket $ASF_PG_PORT)"
   fi
   if asf_pg_running; then asf_say "postgres  running ($ASF_PG_SOCKET_DIR)"; else asf_say "postgres  stopped"; fi
+  # #33: migrations this checkout has and the database has not run (until they are applied, the
+  # service answers `schema-behind`).
+  local pending
+  if asf_pg_running; then
+    if ! pending="$(asf_pg_pending)"; then
+      asf_say "schema    unreadable (Postgres did not answer)"
+    elif [ -n "$pending" ]; then
+      asf_say "schema    $(asf_pg_pending_line "$pending") migrations pending: run scripts/poc.sh restart"
+    else
+      asf_say "schema    up to date"
+    fi
+  fi
   st="$(asf_vm_status)"
   asf_say "vm        ${st:-absent}"
   if asf_proc_alive service "$(asf_service_cmd)"; then asf_say "service   running"; else asf_say "service   not started by poc.sh"; fi
@@ -1090,6 +1361,7 @@ asf_poc_main() {
     uninstall-service) asf_uninstall_service ;;
     run-service)
       asf_prepare
+      asf_update_install
       asf_exec_service
       ;;
     exec-service) asf_exec_service ;;
