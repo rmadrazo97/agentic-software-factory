@@ -1145,7 +1145,7 @@ asf_poc_main() {
   set -euo pipefail
   # AU-11 (#18): `--instance <name>` first picks the instance (else ASF_INSTANCE, else default).
   if [ "${1:-}" = --instance ]; then
-    [ "$#" -ge 2 ] && [ -n "$2" ] || asf_die "--instance needs a name"
+    if [ "$#" -lt 2 ] || [ -z "$2" ]; then asf_die "--instance needs a name"; fi
     ASF_INSTANCE=$2
     shift 2
     asf_instance_paths

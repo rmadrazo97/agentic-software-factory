@@ -225,7 +225,7 @@ while [ "$#" -gt 0 ]; do
       ;;
     --instance)
       # AU-11 (#18): another factory on this machine (its folders, VM, services and ports).
-      [ "$#" -ge 2 ] && [ -n "$2" ] || usage
+      if [ "$#" -lt 2 ] || [ -z "$2" ]; then usage; fi
       ASF_INSTANCE=$2
       asf_instance_paths
       shift
