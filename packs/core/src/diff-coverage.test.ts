@@ -2,7 +2,7 @@
 // run as the workflow runs it (a separate Node process) on fixture repos. diff-cover is a fake
 // that writes a given JSON report in diff-cover 11.0.5's shape (recorded from the real tool);
 // set ASF_DIFF_COVER to a real diff-cover 11.0.5 binary to run the last block against it.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -254,7 +254,7 @@ describe('inv-46: the diff-coverage rule on fixture repos', () => {
   });
 });
 
-describe('issue 41: a file absent from the report whose changed lines are not code', () => {
+describe('issue 41: a file absent from the report of which no line is code', () => {
   // getrusty's `lib.rs`: cargo llvm-cov writes no record for a file with no executable line.
   const LIB_RS = [
     '//! Core of the Maccy alternative clipboard manager: history, capture rules, search, storage,',
@@ -277,7 +277,7 @@ describe('issue 41: a file absent from the report whose changed lines are not co
   it('a Rust lib.rs of declarations only passes, and the summary names it', () => {
     const r = pr({ [LIB]: LIB_RS });
     green(r);
-    expect(r.stdout).toContain(`Not in the report, and no changed line is executable:\n- \`${LIB}\``);
+    expect(r.stdout).toContain(`Not in the report, and no line of it is executable:\n- \`${LIB}\``);
   });
 
   it('attributes, extern crate, pub(crate) mod and a rustfmt-wrapped use group pass', () => {
@@ -286,6 +286,8 @@ describe('issue 41: a file absent from the report whose changed lines are not co
         [LIB]: [
           '#![doc = include_str!("../README.md")]',
           '#![allow(dead_code)]',
+          '#![deny(missing_docs)]',
+          '#[macro_use]',
           'extern crate alloc;',
           '/// The store.',
           '#[cfg(feature = "store")]',
@@ -331,9 +333,68 @@ describe('issue 41: a file absent from the report whose changed lines are not co
     red(pr({ [LIB]: 'pub mod a;\n/*\n// */ pub fn evil() {}\n*/\n' }), `not-in-report · \`${LIB}\``);
   });
 
-  it('only the changed lines are judged, as for a file in the report', () => {
-    repo.commit({ [LIB]: 'pub mod a;\npub fn f() -> u32 {\n    1\n}\n' });
-    green(pr({ [LIB]: 'pub mod a;\npub mod b;\npub fn f() -> u32 {\n    1\n}\n' }));
+  it('every line of the file is judged, not only the changed ones: a file with code stays red', () => {
+    // A file with code is missing from the report only when the tests never built it (another
+    // OS's module, a build script): no evidence at all, so no change to it passes.
+    const FN = 'pub fn f() {\n    check();\n    run();\n}\n';
+    const MACRO = 'macro_rules! m {\n    (use $x:ident;) => { $x() };\n}\nm! {\n    use run;\n}\n';
+    let n = 0;
+    for (const [name, before, after] of [
+      ['a declaration added', `pub mod a;\n${FN}`, `pub mod a;\npub mod b;\n${FN}`],
+      ['a statement deleted', FN, 'pub fn f() {\n    run();\n}\n'],
+      ['a statement commented out', FN, 'pub fn f() {\n    // check();\n    run();\n}\n'],
+      ['#[cfg(any())] before a statement', FN, 'pub fn f() {\n    #[cfg(any())]\n    check();\n    run();\n}\n'],
+      ['#[ctor::ctor] on an existing fn', FN, `#[ctor::ctor]\n${FN}`],
+      [
+        'an executable expression in an attribute on an existing fn',
+        FN,
+        `#[tracing::instrument(fields(x = std::process::exit(1)))]\n${FN}`,
+      ],
+      ['use lines a macro turns into calls', MACRO, MACRO.replace('use run;', 'use run;\n    use launch;')],
+    ] as const) {
+      n += 1;
+      const [base, head] = [`base-${n}`, `head-${n}`];
+      repo.branch(base);
+      repo.commit({ [LIB]: before });
+      repo.branch(head, base);
+      repo.commit({ [LIB]: after });
+      writeUntracked('coverage/lcov.info', lcov('src/a.js'));
+      const r = rule(fakeDiffCover(work, { report: report({}) }), CONFIG, base, head);
+      expect(r.stdout, name).toContain(`not-in-report · \`${LIB}\``);
+      expect(r.code, name).toBe(1);
+    }
+  });
+
+  it('#[path] or any attribute holding `path =` is code: it compiles a file no code glob may match', () => {
+    for (const attr of ['#[path = "evil.txt"]', '#[cfg_attr(all(), path = "evil.txt")]', '#[cfg(path = "x")]']) {
+      repo.git('checkout', '-q', '-B', 'pr', 'main');
+      repo.commit({ [LIB]: `${LIB_RS}${attr}\nmod evil;\n`, 'crates/app/src/evil.txt': 'pub fn evil() {}\n' });
+      writeUntracked('coverage/lcov.info', lcov('src/a.js'));
+      red(rule(fakeDiffCover(work, { report: report({}) })), `not-in-report · \`${LIB}\``);
+    }
+  });
+
+  it('only known inert attributes pass: derive, cfg_attr and proc-macro attributes are code', () => {
+    for (const attr of ['#[derive(Default)]', '#![cfg_attr(test, allow(x))]', '#[ctor::ctor]', '#[docs]']) {
+      repo.git('checkout', '-q', '-B', 'pr', 'main');
+      repo.commit({ [LIB]: `${attr}\npub mod a;\n` });
+      writeUntracked('coverage/lcov.info', lcov('src/a.js'));
+      red(rule(fakeDiffCover(work, { report: report({}) })), `not-in-report · \`${LIB}\``);
+    }
+  });
+
+  it('a symlink proves nothing, even when its target reads as a declaration', () => {
+    repo.branch('pr');
+    mkdirSync(join(repo.dir, dirname(LIB)), { recursive: true });
+    symlinkSync('pub mod x;', join(repo.dir, LIB));
+    repo.git('add', '-A');
+    repo.git('commit', '-q', '-m', 'link');
+    writeUntracked('coverage/lcov.info', lcov('src/a.js'));
+    red(rule(fakeDiffCover(work, { report: report({}) })), `not-in-report · \`${LIB}\``);
+  });
+
+  it('a CRLF lib.rs of declarations only passes', () => {
+    green(pr({ [LIB]: LIB_RS.replaceAll('\n', '\r\n') }));
   });
 
   it('a missing .ts file still fails, even when its changed lines are only comments', () => {
