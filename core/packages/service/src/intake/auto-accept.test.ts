@@ -17,6 +17,7 @@ import {
   type TrackerAcceptSignal,
   type WorkItem,
 } from '@asf/api';
+import { TrackerError } from '@asf/seams';
 import { FakeForge, FakeTracker, fakeRepo } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Caller, People } from '../context.js';
@@ -27,8 +28,16 @@ import { privateTracker } from '../items/privacy.js';
 import { renderReviewComment } from '../review/render.js';
 import {
   acceptedForAutoMerge,
+  acceptRefusalReply,
+  acceptReplyRef,
+  allowedSignal,
   announcedAtOf,
   autoAcceptRuleFor,
+  REFUSED_LOOK_MAX_MS,
+  REFUSED_LOOK_MS,
+  REFUSED_READS_PER_TICK,
+  REPLY_TRIES,
+  refusedLookInterval,
   requestOriginOf,
   serviceAcceptOf,
   serviceAcceptOfRow,
@@ -288,6 +297,182 @@ describe('AU-1 trackerAcceptFor (pure)', () => {
     });
     expect(decide({ item: { eventKind: 'ci-failure' } })).toEqual({ ok: false, refused: 'event' });
     expect(decide({ item: { trackerId: null } })).toEqual({ ok: false, refused: 'not-tracker-item' });
+  });
+
+  // Issue #42: a refused `/accept` from an allowed account gets one reply, for the refusals a person
+  // can act on; the signal rule is `trackerAcceptFor`'s own.
+  it('allowedSignal: the owner or an accepter, at or after the draft (and its announcement); nobody else', () => {
+    const at = (s: string) => new Date(`2026-11-30T${s}Z`);
+    const b = { brief: { createdAt }, owner };
+    expect(allowedSignal({ ...b, signals: [sig()] })).toEqual(sig());
+    expect(allowedSignal({ ...b, signals: [sig({ at: at('08:59:59') })] })).toBeUndefined();
+    expect(allowedSignal({ ...b, signals: [sig({ actorId: 2002 })] })).toBeUndefined();
+    expect(allowedSignal({ ...b, signals: [sig({ actorId: 2002 })], accepters: new Set([2002]) })).toBeDefined();
+    expect(allowedSignal({ ...b, signals: [sig({ actorId: null })] })).toBeUndefined();
+    expect(allowedSignal({ ...b, signals: [sig()], announcedAt: at('09:05:00') })).toBeUndefined();
+    expect(allowedSignal({ ...b, signals: [sig({ at: at('09:05:00') })], announcedAt: at('09:05:00') })).toBeDefined();
+    // Not announced yet (null): the draft's time binds.
+    expect(allowedSignal({ ...b, signals: [sig()], announcedAt: null })).toEqual(sig());
+  });
+  it('acceptRefusalReply: one plain line with the reason and the next step, only where a person can act', () => {
+    const k = 'MYAPP-7';
+    expect(acceptRefusalReply('questions', k, true)).toBe(
+      `This has open questions (read them with \`factory status ${k}\`): the owner or the requester answers them in a comment, then \`/accept\` once the updated plan is posted here.`,
+    );
+    expect(acceptRefusalReply('questions', k, false)).toBe(
+      `This has open questions: read them with \`factory status ${k}\`, then accept it with \`factory accept ${k}\`.`,
+    );
+    expect(acceptRefusalReply('not-announced', k, true)).toBe(
+      `This version of the plan is not posted on this issue yet: accept it with \`factory accept ${k}\`, or \`/accept\` again once it is posted here.`,
+    );
+    expect(acceptRefusalReply('onboarding', k, true)).toContain(`\`factory accept ${k}\``);
+    expect(acceptRefusalReply('program', k, true)).toContain(`\`factory accept ${k}\``);
+    expect(acceptRefusalReply('cross-app', k, true)).toContain('one issue per app');
+    for (const r of ['questions', 'not-announced', 'onboarding', 'program', 'cross-app'] as const) {
+      const text = acceptRefusalReply(r, k, true) ?? '';
+      expect(text).not.toContain('\n');
+      // Never a line the tracker reads as a signal (`parseAcceptSignals` matches the whole text).
+      expect(text.trim()).not.toBe('/accept');
+    }
+    for (const r of ['off', 'not-tracker-item', 'unaccepted-gated', 'unaccepted-agent', 'event', 'private'] as const) {
+      expect(acceptRefusalReply(r, k, true)).toBeNull();
+    }
+    expect(acceptRefusalReply('no-owner-signal', k, true)).toBeNull();
+    // Claimed once per brief version and reason, as a reply (`reply-`: never the status start mark).
+    expect(acceptReplyRef(2, 'questions')).toBe('reply-accept:v2:questions');
+  });
+  it('refusedLookInterval: 10 minutes at first, a sixth of the draft’s age later, at most an hour', () => {
+    expect(refusedLookInterval(0)).toBe(REFUSED_LOOK_MS);
+    expect(refusedLookInterval(30 * 60_000)).toBe(REFUSED_LOOK_MS);
+    expect(refusedLookInterval(3 * 3_600_000)).toBe(30 * 60_000);
+    expect(refusedLookInterval(48 * 3_600_000)).toBe(REFUSED_LOOK_MAX_MS);
+  });
+});
+
+// Issue #42 on a stub store (no database): what is never read, the per-tick cap, giving up.
+describe('Issue #42: refused-accept replies, forge load and failures (stub store)', () => {
+  const ASKED: BriefBody = { ...BRIEF, questions: ['Which format?'] } as BriefBody;
+  function setup(items: WorkItem[], c: { comment?: () => Promise<void> } = {}) {
+    const brief = (id: string) =>
+      ({
+        id: `b-${id}`,
+        workItemId: id,
+        version: 1,
+        status: 'draft',
+        body: ASKED,
+        sha256: 'x',
+        createdAt: new Date('2026-11-30T08:59:00Z'),
+        expiresAt: new Date('2026-12-30T00:00:00Z'),
+        redactedAt: null,
+      }) as unknown as Brief;
+    const store = {
+      listWorkItems: async () => [...items],
+      getLatestBrief: async (id: string) => brief(id),
+      itemRef: async () => null,
+    } as unknown as Store;
+    const forge = new FakeForge();
+    const t = makeCtx({ store, forge, config: null, controlRepo: fakeRepo() });
+    t.state.config = withPolicy(effectiveConfig({ 'my-app': fakeRepo() }), { acceptFromTracker: true });
+    const reads: string[] = [];
+    const posts: string[] = [];
+    t.tracker.acceptSignals = async (key: string) => {
+      reads.push(key);
+      return [{ kind: 'comment', actorId: OWNER.id, actorLogin: OWNER.login, at: new Date('2026-11-30T09:00:00Z') }];
+    };
+    t.tracker.comment = async (key: string) => {
+      posts.push(key);
+      if (c.comment) await c.comment();
+    };
+    const look = async () => {
+      t.clock.advance(REFUSED_LOOK_MS);
+      await standingAccepts(t.ctx);
+    };
+    return { t, reads, posts, look, cleanup: () => forge.cleanup() };
+  }
+  const itemOf = (n: number, over: Partial<WorkItem> = {}) =>
+    ({
+      id: `w${n}`,
+      key: `GH-${n}`,
+      app: 'my-app',
+      state: 'triaged',
+      trackerId: String(n),
+      gated: false,
+      requesterId: OWNER.id,
+      requester: null,
+      origin: 'person',
+      eventKind: null,
+      raise: null,
+      parentId: null,
+      ...over,
+    }) as unknown as WorkItem;
+
+  it('a gated item’s issue is never read nor commented on: the refusal is logged once', async () => {
+    const s = setup([itemOf(1, { gated: true })]);
+    try {
+      await s.look();
+      await s.look();
+      expect(s.reads).toEqual([]);
+      expect(s.posts).toEqual([]);
+      const lines = s.t.log.lines.filter((l) => l.includes('intake.tracker-accept.refused-no-reply'));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('GH-1');
+      expect(lines[0]).toContain('gated');
+    } finally {
+      await s.cleanup();
+    }
+  });
+
+  it('at most REFUSED_READS_PER_TICK issues are read per tick; the rest are read on the next', async () => {
+    const items = Array.from({ length: REFUSED_READS_PER_TICK + 2 }, (_, i) => itemOf(i + 1));
+    const s = setup(items);
+    try {
+      await s.look();
+      expect(s.reads).toHaveLength(REFUSED_READS_PER_TICK);
+      expect(s.posts).toHaveLength(REFUSED_READS_PER_TICK);
+      await s.look();
+      expect(new Set(s.reads).size).toBe(items.length);
+      expect(s.posts).toHaveLength(items.length);
+      // Replied once each (once per process without the store port): never read again.
+      await s.look();
+      expect(s.reads).toHaveLength(items.length);
+    } finally {
+      await s.cleanup();
+    }
+  });
+
+  it('a lasting post failure (not found) gives up at once: logged once, never read again', async () => {
+    const s = setup([itemOf(1)], {
+      comment: async () => {
+        throw new TrackerError('not-found', 'tracker: no such item');
+      },
+    });
+    try {
+      await s.look();
+      await s.look();
+      expect(s.posts).toEqual(['GH-1']);
+      expect(s.reads).toEqual(['GH-1']);
+      expect(s.t.log.lines.filter((l) => l.includes('intake.tracker-accept.reply-gave-up'))).toHaveLength(1);
+    } finally {
+      await s.cleanup();
+    }
+  });
+
+  it(`a post that keeps failing is tried ${REPLY_TRIES} times, then given up`, async () => {
+    const s = setup([itemOf(1)], {
+      comment: async () => {
+        throw new TrackerError('unavailable', 'tracker: comment');
+      },
+    });
+    try {
+      for (let i = 0; i < REPLY_TRIES + 2; i += 1) await s.look();
+      expect(s.posts).toHaveLength(REPLY_TRIES);
+      expect(s.t.log.lines.filter((l) => l.includes('intake.tracker-accept.reply-failed'))).toHaveLength(
+        REPLY_TRIES - 1,
+      );
+      expect(s.t.log.lines.filter((l) => l.includes('intake.tracker-accept.reply-gave-up'))).toHaveLength(1);
+    } finally {
+      await s.cleanup();
+    }
   });
 });
 
@@ -564,6 +749,51 @@ describe.skipIf(!hasDatabase)('AU-1 accept from the tracker on the store', () =>
     expect(await w.db.store.listRuns({ workItemId: item.id })).toHaveLength(1);
     expect(w.t.log.lines.some((l) => l.includes('owner.login-mismatch') && l.includes(key))).toBe(true);
     expect(w.t.log.lines.join('\n')).not.toContain('owner-renamed');
+  });
+
+  // Issue #42 (status comments off here): an allowed `/accept` the service refuses gets one reply.
+  it('a refused /accept (a program) gets one reply with the next step; a stranger’s gets none', async () => {
+    w.t.state.config = withPolicy(w.base, { acceptFromTracker: true });
+    const { key, item } = await drafted(w, { ...BRIEF, route: 'program' });
+    w.t.tracker.signal(key, { kind: 'comment', actor: { kind: 'person', forgeId: 2002 }, login: 'x', at: later() });
+    await tick();
+    expect(w.t.tracker.commentsOn(key)).toEqual([]);
+    w.t.tracker.signal(key, {
+      kind: 'comment',
+      actor: { kind: 'person', forgeId: OWNER.id },
+      login: OWNER.login,
+      at: later(),
+    });
+    // Back-off: the issue was read a minute ago; it is read again `REFUSED_LOOK_MS` after that look.
+    await tick();
+    expect(w.t.tracker.commentsOn(key)).toEqual([]);
+    w.t.clock.advance(REFUSED_LOOK_MS);
+    await tick();
+    expect(w.t.tracker.commentsOn(key)).toEqual([
+      `A program (work split into several requests) is not accepted with \`/accept\`: accept it with \`factory accept ${key}\`.`,
+    ]);
+    const refused = w.t.log.lines.filter((l) => l.includes('"intake.tracker-accept.refused"') && l.includes(key));
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toContain('program');
+    w.t.clock.advance(REFUSED_LOOK_MS);
+    await tick();
+    expect(w.t.tracker.commentsOn(key)).toHaveLength(1);
+    expect(await w.db.store.listRuns({ workItemId: item.id })).toEqual([]);
+  });
+
+  it('the owner’s factory:accept label on a draft with open questions gets the reply (status comments off)', async () => {
+    w.t.state.config = withPolicy(w.base, { acceptFromTracker: true });
+    const { key } = await drafted(w, { ...BRIEF, questions: ['Which format?'] });
+    w.t.tracker.signal(key, {
+      kind: 'label',
+      actor: { kind: 'person', forgeId: OWNER.id },
+      login: OWNER.login,
+      at: later(),
+    });
+    await tick();
+    expect(w.t.tracker.commentsOn(key)).toEqual([
+      `This has open questions: read them with \`factory status ${key}\`, then accept it with \`factory accept ${key}\`.`,
+    ]);
   });
 
   it('a tracker that cannot be read leaves the draft waiting; the issue is read at most once a minute', async () => {

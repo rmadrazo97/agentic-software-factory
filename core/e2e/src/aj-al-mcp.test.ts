@@ -27,6 +27,23 @@ import { passingReview, routedBrief, World } from './support/world.js';
 const SPEC_BRIEF = routedBrief('spec', FAKE_CLAUDE_CRITERION);
 const ACCEPT_HANDOVER_KEYS = ['command', 'criteria', 'key', 'questions', 'route', 'title'];
 
+/**
+ * The `door.auth` rows' outcomes, in order, once `n` of them are written (or the deadline passes).
+ * The door answers before its refusal row is inserted (`door-auth-log.ts` writes them one after
+ * another, off the request path), so on a loaded machine a read right after the calls can come
+ * before the inserts.
+ */
+async function doorAuthOutcomes(w: World, n: number, timeoutMs = 15_000): Promise<string[]> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const auth = (await w.events())
+      .filter((e) => e.event === 'door.auth')
+      .map((e) => (e.data as { outcome: string }).outcome);
+    if (auth.length >= n || Date.now() >= deadline) return auth;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
 /** Every run row and the briefs' statuses: what an accept would change. */
 async function acceptState(w: World) {
   const runs = await w.store.listRuns({ limit: 100 });
@@ -118,10 +135,15 @@ describe.skipIf(!hasDatabase)('(aj), (ak), (al) the MCP door', () => {
     expect(await acceptState(w)).toEqual(before);
     expect((await w.client.status({})).kind).toBe('factory');
     expect((await w.store.getFactoryState()).paused).toBe(false);
-    const auth = (await w.events())
-      .filter((e) => e.event === 'door.auth')
-      .map((e) => (e.data as { outcome: string }).outcome);
-    expect(auth).toEqual(['no-token', 'not-owner', 'bad-token', 'session-token-retired', 'bad-origin']);
+    expect(await doorAuthOutcomes(w, 5)).toEqual([
+      'no-token',
+      'not-owner',
+      'bad-token',
+      'session-token-retired',
+      'bad-origin',
+    ]);
+    // None of those rows was written late: a failed insert is held for the next window (60 s).
+    expect(w.log.lines.join('\n')).not.toContain('door.auth_log_failed');
     expect(JSON.stringify(await w.events()) + w.log.lines.join('\n')).not.toContain(bearer);
 
     // `accept` with a valid owner bearer: the hand-over, nothing else.

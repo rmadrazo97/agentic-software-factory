@@ -14,12 +14,13 @@
 //   requester's (a registered member's) or the owner's answer comment re-triages the item once, the
 //   answer appended to the request as data; anyone else's comment is ignored.
 // Needs Postgres (DATABASE_URL, or `scripts/dev-pg.sh run -- …`).
-import type { DeployConfig, DraftBrief, EffectiveConfig, Repo, Store, WorkItem } from '@asf/api';
+import type { DeployConfig, DraftBrief, EffectiveConfig, Repo, Store, TrackerAcceptSignal, WorkItem } from '@asf/api';
 import { systemClock } from '@asf/seams';
 import { FakeForge, FakeTracker } from '@asf/seams/fakes';
+import { openStore } from '@asf/store';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { People, ServiceContext } from '../context.js';
-import { standingAccepts } from '../intake/auto-accept.js';
+import { REFUSED_LOOK_MAX_MS, standingAccepts } from '../intake/auto-accept.js';
 import { intakeModule } from '../intake/index.js';
 import {
   caller,
@@ -468,6 +469,165 @@ describe.skipIf(!hasDatabase)("AU-2: triage's open questions, answered in a comm
     w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: ANSWERED } });
     expect(await pollTriageAnswers(w.ctx)).toMatchObject({ retriaged: 1 });
     expect(w.t.steps.requests.at(-1)?.stdinText).toContain('The pricing page');
+  });
+});
+
+// Issue #42: an `/accept` from an allowed account that the service refuses (here: open questions)
+// gets one plain-line reply with the reason and the next step, once per reason and brief version
+// (claimed in the store: a restart neither posts again nor reads the issue); once the questions
+// are answered (a re-triage, announced on the issue), a later `/accept` accepts. Each test files
+// its own issue.
+describe.skipIf(!hasDatabase)('Issue #42: a refused /accept gets one reply', () => {
+  let w: World;
+  let offset = 0;
+  let n = 0;
+  const ASKS: DraftBrief = { ...BRIEF, title: 'Brighter checkout', questions: ['Which pages?'] };
+  const ANSWERED: DraftBrief = { ...BRIEF, title: 'Brighter checkout page', questions: [] };
+  /** The service's clock: real time (the log's) plus `offset`, so each tick may read the issue. */
+  const serviceNow = () => new Date(Date.now() + offset);
+  /** One intake tick past any refused-draft back-off (at most an hour). */
+  async function tick(ctx: ServiceContext = w.ctx) {
+    offset += REFUSED_LOOK_MAX_MS;
+    return standingAccepts(ctx);
+  }
+  /** An `/accept` (or the label) by `forgeId` just after the service's now (after any announcement). */
+  function accept(key: string, forgeId: number, kind: 'comment' | 'label' = 'comment'): void {
+    w.app.signal(key, {
+      kind,
+      actor: { kind: 'person', forgeId },
+      at: new Date(serviceNow().getTime() + 1000),
+    });
+  }
+  const replyFor = (key: string) =>
+    `This has open questions (read them with \`factory status ${key}\`): the owner or the requester answers them in a comment, then \`/accept\` once the updated plan is posted here.`;
+  const refusedLines = (key: string) =>
+    w.t.log.lines.filter((l) => l.includes('"intake.tracker-accept.refused"') && l.includes(key));
+  /** A member's new issue, triaged with an open question, its plan posted on the issue. */
+  async function askedItem(): Promise<{ key: string; item: WorkItem }> {
+    n += 1;
+    const key = w.app.fileAs({ kind: 'person', forgeId: MEMBER_ID }, { title: `Brighter ${n}`, body: 'It looks dull' });
+    w.app.advance();
+    await pollTrackerItems(w.ctx);
+    w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: ASKS } });
+    expect(await triageNext(w.ctx)).toBe(key);
+    expect(await postTrackerUpdates(w.ctx)).toEqual({ posted: 1, failed: 0 });
+    return { key, item: await itemOf(w, key) };
+  }
+  beforeAll(async () => {
+    w = await world('au2refuse', { updates: 'brief' });
+    (w.ctx as { clock: unknown }).clock = { now: serviceNow };
+    const config = w.t.state.config;
+    if (!config) throw new Error('no config');
+    w.t.state.config = { ...config, policy: { ...config.policy, acceptFromTracker: true } };
+  });
+  afterAll(async () => closeWorld(w));
+
+  it('an allowed /accept on a draft with open questions gets exactly one reply, logged with the key and rule', async () => {
+    const { key, item } = await askedItem();
+    const before = w.app.commentsOn(key).length;
+    accept(key, OWNER.id);
+    // A failed post gives its claim back: nothing is posted, and the next look posts it once.
+    w.app.commentsFail = true;
+    expect((await tick()).byTracker).toEqual([]);
+    w.app.commentsFail = false;
+    expect(w.app.commentsOn(key).length).toBe(before);
+    expect(w.t.log.lines.some((l) => l.includes('intake.tracker-accept.reply-failed') && l.includes(key))).toBe(true);
+    const port = trackerUpdatesOf(w.db.store);
+    const claim = { workItemId: item.id, kind: 'needs-you' as const, ref: 'reply-accept:v1:questions' };
+    expect(await port?.updateClaimedAt(claim)).toBeNull();
+    expect((await tick()).byTracker).toEqual([]);
+    expect(w.app.commentsOn(key).slice(before)).toEqual([replyFor(key)]);
+    expect((await itemOf(w, key)).state).toBe('triaged');
+    // Claimed once per brief version and reason, in the store.
+    expect(await port?.updateClaimedAt(claim)).toBeInstanceOf(Date);
+    const lines = refusedLines(key);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('questions');
+  });
+
+  it('a second tick, a second /accept (a member’s) and the label post no second reply for the version', async () => {
+    const { key } = await askedItem();
+    accept(key, OWNER.id);
+    await tick();
+    const after = w.app.commentsOn(key).length;
+    expect(w.app.commentsOn(key).at(-1)).toBe(replyFor(key));
+    await tick();
+    accept(key, MEMBER_ID);
+    accept(key, OWNER.id, 'label');
+    await tick();
+    expect(w.app.commentsOn(key).length).toBe(after);
+    expect(refusedLines(key)).toHaveLength(1);
+  });
+
+  it('the factory:accept label alone gets the reply too', async () => {
+    const { key } = await askedItem();
+    const before = w.app.commentsOn(key).length;
+    accept(key, OWNER.id, 'label');
+    await tick();
+    expect(w.app.commentsOn(key).slice(before)).toEqual([replyFor(key)]);
+  });
+
+  it('a Build member who is not the requester gets the reply; a stranger gets none', async () => {
+    const { key } = await askedItem();
+    const before = w.app.commentsOn(key).length;
+    accept(key, 99);
+    await tick();
+    expect(w.app.commentsOn(key).length).toBe(before);
+    accept(key, OTHER_MEMBER_ID);
+    await tick();
+    expect(w.app.commentsOn(key).slice(before)).toEqual([replyFor(key)]);
+  });
+
+  it('after a restart (a new store on the same database) the claimed reply is neither posted nor looked for', async () => {
+    const { key } = await askedItem();
+    accept(key, OWNER.id);
+    await tick();
+    const after = w.app.commentsOn(key).length;
+    expect(w.app.commentsOn(key).at(-1)).toBe(replyFor(key));
+    const store = await openStore({ databaseUrl: w.db.url, poolMax: 2 });
+    try {
+      let reads = 0;
+      let posts = 0;
+      const base = w.ctx.tracker;
+      const tracker = {
+        ...base,
+        acceptSignals: async (k: string) => {
+          if (k === key) reads += 1;
+          return (base.acceptSignals as (k: string) => Promise<TrackerAcceptSignal[]>)(k);
+        },
+        comment: async (k: string, body: string) => {
+          if (k === key) posts += 1;
+          return (base.comment as (k: string, b: string) => Promise<void>)(k, body);
+        },
+      };
+      const restarted = { ...w.ctx, store, tracker } as ServiceContext;
+      await tick(restarted);
+      await tick(restarted);
+      expect(reads).toBe(0);
+      expect(posts).toBe(0);
+      expect(w.app.commentsOn(key).length).toBe(after);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it('once the questions are answered and the new plan is posted, a later /accept accepts', async () => {
+    const { key, item } = await askedItem();
+    accept(key, OWNER.id);
+    await tick();
+    catchUp(w.app);
+    w.app.addComment(key, { kind: 'person', forgeId: MEMBER_ID }, 'Only the checkout page');
+    w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: ANSWERED } });
+    expect(await pollTriageAnswers(w.ctx)).toMatchObject({ retriaged: 1 });
+    expect((await w.db.store.getLatestBrief(item.id))?.version).toBe(2);
+    expect(await postTrackerUpdates(w.ctx)).toEqual({ posted: 1, failed: 0 });
+    // The earlier /accept was for the version with questions: it does not accept the new one.
+    expect((await tick()).byTracker).toEqual([]);
+    accept(key, OWNER.id);
+    expect((await tick()).byTracker).toEqual([key]);
+    expect(await w.db.store.listRuns({ workItemId: item.id })).toHaveLength(1);
+    // The one reply, for the version with questions; none for the answered one.
+    expect(w.app.commentsOn(key).filter((c) => c === replyFor(key))).toHaveLength(1);
   });
 });
 

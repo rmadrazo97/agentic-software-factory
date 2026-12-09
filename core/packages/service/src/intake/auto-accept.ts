@@ -19,6 +19,10 @@
 // its repo must be in the linked account, the owner must hold an accepting level), with
 // `brief.accepted.via` `rule` (and the rule's index and control commit) or `tracker` (§4.7). Only a
 // first accept (`triaged`): a waiting run's changed criteria still need the owner.
+//
+// Issue #42: an allowed person's `/accept` refused for a reason they can act on (open questions,
+// not announced yet, onboarding, Program, cross-app) gets one plain-line reply on the issue with
+// the next step, once per brief version and reason (`replyToRefusedAccept`).
 import {
   type AcceptRuleRef,
   type AutoAcceptDecision,
@@ -40,10 +44,12 @@ import {
   type TrackerAcceptSignal,
   type WorkItem,
 } from '@asf/api';
+import { TrackerError } from '@asf/seams';
 import { inLinkedAccount } from '../account.js';
 import type { ServiceContext } from '../context.js';
 import { trackerUpdatesOf } from '../items/updates-port.js';
 import { isReviewFollowUp, startsFromHead } from '../review/needs-person.js';
+import { trackerKeyOf } from '../review/tracker-merged.js';
 import { newRunFields, resolveStart } from './accept.js';
 import { requestApp } from './common.js';
 import { isAgentItem, isEventItem, isTrackerItem, isUnacceptedAgentItem, isUnacceptedGatedItem } from './raised.js';
@@ -165,22 +171,216 @@ export function trackerAcceptFor(i: {
   if (brief.body.crossApp !== undefined) return { ok: false, refused: 'cross-app' };
   if (brief.body.questions.length > 0) return { ok: false, refused: 'questions' };
   if (i.announcedAt === null) return { ok: false, refused: 'not-announced' };
-  const drafted = brief.createdAt ? brief.createdAt.getTime() : null;
+  const signal = allowedSignal(i);
+  if (!signal) return { ok: false, refused: 'no-owner-signal' };
+  return ownerLoginMismatch(signal, i.owner) ? { ok: true, signal, loginMismatch: true } : { ok: true, signal };
+}
+
+/**
+ * The first signal on the issue by the owner's forge ID or a forge ID in `accepters`, at or after
+ * the draft (and its announcement, when known), in the forge's whole seconds; undefined when none.
+ * Pure: `trackerAcceptFor`'s signal rule, also read for a refused draft (issue #42: its reply).
+ */
+export function allowedSignal(i: {
+  brief: Pick<Brief, 'createdAt'>;
+  owner: { id: number };
+  signals: readonly TrackerAcceptSignal[];
+  accepters?: ReadonlySet<number>;
+  announcedAt?: Date | null;
+}): TrackerAcceptSignal | undefined {
+  const drafted = i.brief.createdAt ? i.brief.createdAt.getTime() : null;
   // AU fixes S-L3: the later of the draft and its announcement on the issue.
   const bound = drafted !== null && i.announcedAt ? Math.max(drafted, i.announcedAt.getTime()) : drafted;
   const since = bound !== null ? Math.floor(bound / 1000) * 1000 : null;
   // R-L (owner rename): the forge ID is authoritative; a login that differs from the configured one
   // still accepts (the caller warns `owner.login-mismatch`). A login alone never acts.
-  const signal = i.signals.find(
+  return i.signals.find(
     (s) =>
       since !== null &&
       s.at.getTime() >= since &&
       s.actorId !== null &&
       (s.actorId === i.owner.id || i.accepters?.has(s.actorId) === true),
   );
-  if (!signal) return { ok: false, refused: 'no-owner-signal' };
-  return ownerLoginMismatch(signal, i.owner) ? { ok: true, signal, loginMismatch: true } : { ok: true, signal };
 }
+
+// ---- issue #42: a refused `/accept` gets one reply ----
+/**
+ * The reply to an allowed person's `/accept` (or `factory:accept` label) that the service refused
+ * for a reason they can act on (open questions, not announced yet, onboarding, Program, cross-app):
+ * why and the next step, in fixed words on one line (no brief or issue text); null for a refusal
+ * that gets none. `answersHere`: answer comments on the issue re-triage (`tracker.updates` on). An
+ * `/accept` counts only after the plan it accepts is posted, so the answered plan is waited for.
+ */
+export function acceptRefusalReply(refused: TrackerAcceptRefusal, key: string, answersHere: boolean): string | null {
+  switch (refused) {
+    case 'questions':
+      // Brief mode may keep the questions off a public issue (S-L2): `factory status` always shows them.
+      return answersHere
+        ? `This has open questions (read them with \`factory status ${key}\`): the owner or the requester answers them in a comment, then \`/accept\` once the updated plan is posted here.`
+        : `This has open questions: read them with \`factory status ${key}\`, then accept it with \`factory accept ${key}\`.`;
+    case 'not-announced':
+      return `This version of the plan is not posted on this issue yet: accept it with \`factory accept ${key}\`, or \`/accept\` again once it is posted here.`;
+    case 'onboarding':
+      return `An onboarding request is not accepted with \`/accept\`: accept it with \`factory accept ${key}\`.`;
+    case 'program':
+      return `A program (work split into several requests) is not accepted with \`/accept\`: accept it with \`factory accept ${key}\`.`;
+    case 'cross-app':
+      return 'This changes more than one app, which the factory does not take as one request: open one issue per app instead.';
+    default:
+      return null;
+  }
+}
+
+/** The claim ref of a refusal's reply: once per brief version and reason (`reply-`: not a status). */
+export function acceptReplyRef(version: number, refused: TrackerAcceptRefusal): string {
+  return `reply-accept:v${version}:${refused}`;
+}
+
+/** A refused draft's issue is read for an `/accept` at most this often at first *(ours)*. */
+export const REFUSED_LOOK_MS = 10 * 60_000;
+/** ...and never less often than this, however old the draft *(ours)*. */
+export const REFUSED_LOOK_MAX_MS = 60 * 60_000;
+/** Refused drafts whose issue is read per tick, at most *(ours)*; the rest wait for the next. */
+export const REFUSED_READS_PER_TICK = 5;
+/** Posts of one reply tried, at most, before it is given up (the claim kept) *(ours)*. */
+export const REPLY_TRIES = 3;
+/** Back-off entries kept per store, at most *(ours)*; the oldest go first (only a later look). */
+const REFUSED_LOOKS_MAX = 1000;
+
+/**
+ * How long after one look a refused draft's issue is read again: `REFUSED_LOOK_MS`, growing with
+ * the draft's age (a sixth of it), at most `REFUSED_LOOK_MAX_MS`. Pure.
+ */
+export function refusedLookInterval(draftAgeMs: number): number {
+  return Math.min(REFUSED_LOOK_MAX_MS, Math.max(REFUSED_LOOK_MS, Math.floor(draftAgeMs / 6)));
+}
+
+/** Tracker failures a retry does not cure: the reply is given up (its claim kept). */
+const LASTING_TRACKER_ERRORS: ReadonlySet<string> = new Set(['not-found', 'bad-token', 'bad-input', 'bad-key']);
+
+/** Per store, this process's reply state, by `key:version:reason`. */
+interface ReplyState {
+  /** Replied, given up, or claimed already: never looked for again. */
+  done: Set<string>;
+  /** When the issue may be read again (back-off). */
+  next: Map<string, number>;
+  /** Failed posts so far. */
+  failures: Map<string, number>;
+}
+const replyStates = new WeakMap<object, ReplyState>();
+
+function replyStateOf(ctx: ServiceContext): ReplyState {
+  let s = replyStates.get(ctx.store);
+  if (!s) {
+    s = { done: new Set(), next: new Map(), failures: new Map() };
+    replyStates.set(ctx.store, s);
+  }
+  return s;
+}
+
+function noteNextLook(s: ReplyState, once: string, at: number): void {
+  s.next.delete(once);
+  s.next.set(once, at);
+  for (const k of s.next.keys()) {
+    if (s.next.size <= REFUSED_LOOKS_MAX) break;
+    s.next.delete(k);
+  }
+}
+
+/** One tick's budget of refused-draft issue reads (`REFUSED_READS_PER_TICK`). */
+export interface RefusedReadBudget {
+  reads: number;
+}
+
+/**
+ * Issue #42: an allowed person's `/accept` on a draft `trackerAcceptFor` refused for a reason they
+ * can act on gets one reply on the issue: `acceptRefusalReply`, logged `intake.tracker-accept.refused`
+ * (key and rule). Only a signal at or after the draft (and its announcement) counts, as for an
+ * accept. Once per brief version and reason: claimed in `tracker_updates` (ref `acceptReplyRef`)
+ * when the store has the port, else once per process; a claimed reply is never looked for again.
+ *
+ * Forge load: a gated item (§4.6) or a tracker without comments is never read (logged once,
+ * `intake.tracker-accept.refused-no-reply`). Otherwise the issue is read at most every
+ * `refusedLookInterval` per draft version and reason, and at most `budget.reads` per tick.
+ * Never throws. A failed post gives the claim back and is tried again at the next look, up to
+ * `REPLY_TRIES` times; a lasting failure (not found, refused) or the last try keeps the claim
+ * (given up, logged once).
+ */
+async function replyToRefusedAccept(
+  ctx: ServiceContext,
+  item: WorkItem,
+  brief: Brief,
+  refused: TrackerAcceptRefusal,
+  announcedAt: Date | null | undefined,
+  budget: RefusedReadBudget,
+): Promise<void> {
+  const text = acceptRefusalReply(refused, item.key, ctx.config.deploy?.tracker?.updates !== undefined);
+  if (text === null) return;
+  // Never a comment on a gated item's issue (private and event items are refused before these
+  // reasons), nor on a tracker without comments: nothing to post, so the issue is not read.
+  const comment = item.gated === true ? undefined : ctx.tracker.comment;
+  if (!comment) {
+    logOnce(ctx, item.key, brief.version, 'intake.tracker-accept.refused-no-reply', {
+      rule: refused,
+      why: item.gated === true ? 'gated' : 'no-comments',
+    });
+    return;
+  }
+  const s = replyStateOf(ctx);
+  const once = `${item.key}:${brief.version}:${refused}`;
+  if (s.done.has(once)) return;
+  const now = ctx.clock.now().getTime();
+  if ((s.next.get(once) ?? Number.NEGATIVE_INFINITY) > now) return;
+  const port = trackerUpdatesOf(ctx.store);
+  const claim = { workItemId: item.id, kind: 'needs-you' as const, ref: acceptReplyRef(brief.version, refused) };
+  if (port) {
+    const at = await port.updateClaimedAt(claim).catch(() => null);
+    if (at !== null) {
+      s.done.add(once);
+      s.next.delete(once);
+      return;
+    }
+  }
+  if (budget.reads <= 0) return;
+  budget.reads -= 1;
+  const drafted = brief.createdAt ? brief.createdAt.getTime() : now;
+  noteNextLook(s, once, now + refusedLookInterval(now - drafted));
+  let signals: TrackerAcceptSignal[];
+  try {
+    signals = await (ctx.tracker.acceptSignals as (k: string) => Promise<TrackerAcceptSignal[]>).call(
+      ctx.tracker,
+      item.key,
+    );
+  } catch {
+    ctx.log.warn('intake.tracker-accept.unavailable', { key: item.key });
+    return;
+  }
+  const accepters = await trackerAccepters(ctx, signals);
+  if (!allowedSignal({ brief, owner: ctx.config.owner, signals, accepters, announcedAt })) return;
+  logOnce(ctx, item.key, brief.version, 'intake.tracker-accept.refused', { rule: refused });
+  if (port && !(await port.claimUpdate({ ...claim, at: ctx.clock.now() }).catch(() => false))) return;
+  try {
+    await comment.call(ctx.tracker, await trackerKeyOf(ctx.store, item), text);
+    s.done.add(once);
+    s.next.delete(once);
+    s.failures.delete(once);
+  } catch (e) {
+    const tries = (s.failures.get(once) ?? 0) + 1;
+    s.failures.set(once, tries);
+    const code = e instanceof TrackerError ? e.code : 'unknown';
+    if (tries >= REPLY_TRIES || LASTING_TRACKER_ERRORS.has(code)) {
+      // Given up: the claim is kept (no post, no read again), logged once.
+      s.done.add(once);
+      s.next.delete(once);
+      s.failures.delete(once);
+      logOnce(ctx, item.key, brief.version, 'intake.tracker-accept.reply-gave-up', { rule: refused, code, tries });
+      return;
+    }
+    ctx.log.warn('intake.tracker-accept.reply-failed', { key: item.key, rule: refused, code });
+    if (port) await port.releaseUpdate(claim).catch(() => undefined);
+  }
+}
+// ---- end issue #42 ----
 
 /** R-L: the owner's signal carries a login other than the configured one (renamed on the forge). */
 export function ownerLoginMismatch(
@@ -401,6 +601,8 @@ export async function standingAccepts(ctx: ServiceContext): Promise<StandingAcce
   if (!rulesOn && !readTracker) return report;
 
   const triaged = await ctx.store.listWorkItems({ states: ['triaged'], limit: TRIAGED_MAX });
+  // Issue #42: this tick's budget of refused-draft issue reads.
+  const refusedReads: RefusedReadBudget = { reads: REFUSED_READS_PER_TICK };
   for (const item of triaged.reverse()) {
     if (ctx.control.appKilled) {
       let blocked: boolean;
@@ -435,8 +637,12 @@ export async function standingAccepts(ctx: ServiceContext): Promise<StandingAcce
     if (readTracker && isTrackerItem(item)) {
       const announcedAt = await announcedAtOf(ctx, item.id, brief.version);
       const pre = trackerAcceptFor({ brief, item, config, owner: ctx.config.owner, signals: [], announcedAt });
-      // Read the issue only when nothing but a signal is missing.
-      if (!pre.ok && pre.refused !== 'no-owner-signal') continue;
+      // Read the issue only when nothing but a signal is missing, or (issue #42) to answer an
+      // allowed `/accept` refused for a reason a person can act on.
+      if (!pre.ok && pre.refused !== 'no-owner-signal') {
+        await replyToRefusedAccept(ctx, item, brief, pre.refused, announcedAt, refusedReads);
+        continue;
+      }
       let signals: TrackerAcceptSignal[];
       try {
         signals = await (ctx.tracker.acceptSignals as (k: string) => Promise<TrackerAcceptSignal[]>).call(
