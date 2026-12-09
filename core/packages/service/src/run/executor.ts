@@ -95,7 +95,7 @@ import { READER_MOUNT_CAPS, type ReaderMount, readerEntry, readerMountsOf } from
 import { newProductKitFiles, newProductPackOf, withNewProductSkill } from '../packs/new-product.js';
 import { visualKitFor } from '../packs/visual.js'; // AU-19
 // AU-8: an app's attached skills join its steps' kit text.
-import { APP_SKILL_START_RULE, skillsFor, withAppSkills } from '../skills/app-skills.js';
+import { APP_SKILL_START_RULE, stepSkills, withAppSkills } from '../skills/app-skills.js';
 import { securityAgentTools, securityPackOf } from '../triggers/addon.js';
 import { explainKitFor } from '../visuals/explain.js'; // AU-20
 import { maliciousRunGuard } from '../watch/watch.js';
@@ -362,7 +362,7 @@ export class Executor implements StepExecutor {
         if (i.kind !== 'verify' || !text) throw new StartRefused('preflight', ['no-kit-text']);
         stdinText = locked.pack.stdin.verify;
         // AU-8: the app's skills attached for `review` (not for `verify`: this is AU-4's step).
-        const appSkills = skillsFor(config, run.app, 'review', locked.pack);
+        const appSkills = await stepSkills(ctx, config, run.app, 'review', locked.pack);
         if (!appSkills.ok) throw new StartRefused('preflight', [APP_SKILL_START_RULE]);
         kitText = withAppSkills(text, run.app, appSkills.skills);
       } else {
@@ -386,7 +386,9 @@ export class Executor implements StepExecutor {
         }
         // AU-8 (issue 14): the app's attached skills after the step's kit (spec, build, fix, verify;
         // AU-4's review too), for this run's app only. A core skill the locked pack lacks refuses.
-        const appSkills = skillsFor(config, run.app, i.kind, locked.pack);
+        // Issue 14: the factory-wide tier first; an add-on pack's skill from that pinned pack (it
+        // must load and ship the skill, or the start is refused).
+        const appSkills = await stepSkills(ctx, config, run.app, i.kind, locked.pack);
         if (!appSkills.ok) throw new StartRefused('preflight', [APP_SKILL_START_RULE]);
         kitText = withAppSkills(kitText, run.app, appSkills.skills);
       }

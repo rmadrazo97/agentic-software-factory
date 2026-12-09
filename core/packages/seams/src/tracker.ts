@@ -6,6 +6,7 @@
 import type {
   AuthorOf,
   CreateItem,
+  EnsureLabelResult,
   ItemComment,
   ItemFacts,
   RawText,
@@ -63,6 +64,15 @@ export interface Tracker {
    * record of its author (`ItemComment`). Bodies are untrusted text, capped.
    */
   comments?(key: string, since: Date): Promise<ItemComment[]>;
+  // ---- end AU-2 ----
+  /**
+   * Issue #35: makes sure the poll label exists on the tracker repo, so a person can put it on an
+   * issue (a phone included). Creates it from fixed fields (the configured name, a fixed colour and
+   * description) when missing; never edits, renames or deletes a label. `refused`: the App may not
+   * create it. Throws `TrackerError` on any other failure. Optional: a tracker without it is not
+   * checked.
+   */
+  ensureLabel?(): Promise<EnsureLabelResult>;
 }
 
 /** A tracker refusal or failure. `message` is fixed text: never a token, a title or a body. */

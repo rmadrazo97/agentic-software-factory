@@ -59,6 +59,10 @@ export interface FactorySpec {
   apps?: {
     [k: string]: App;
   };
+  /**
+   * Skill refs every app gets (an app's own apps.<name>.skills adds to them; a ref in both is loaded once): a bare name is .factory/skills/<name>/SKILL.md, core:<name> a skill of the pinned core pack, <pack>:<name> a skill of a pinned add-on pack. Their text reaches each app's spec, build, fix, verify and review steps.
+   */
+  skills?: Ref[];
   chat?: Chat;
 }
 export interface PackSource {
@@ -140,7 +144,7 @@ export interface App {
    */
   maxParallelRuns?: number;
   /**
-   * Skill refs attached to this app: a bare name is .factory/skills/<name>/SKILL.md, core:<name> a skill of the pinned core pack. Their text reaches this app's spec, build, fix, verify and review steps only.
+   * Skill refs attached to this app, after the factory-wide spec.skills: a bare name is .factory/skills/<name>/SKILL.md, core:<name> a skill of the pinned core pack, <pack>:<name> a skill of a pinned add-on pack. Their text reaches this app's spec, build, fix, verify and review steps only.
    */
   skills?: Ref[];
   /**
@@ -171,6 +175,10 @@ export interface Toolchains {
    * @maxItems 64
    */
   packages?: string[];
+  /**
+   * A Postgres major for the app's tests (16, the one Ubuntu 24.04 ships): the server binaries only. No server runs in the VM; a step starts its own on a unix socket in a private folder (no TCP), e.g. scripts/dev-pg.sh run -- <tests>.
+   */
+  postgres?: 16;
 }
 /**
  * The team chat door's settings the factory chooses (read only while the deployment turns the door on). Omitted: history false.

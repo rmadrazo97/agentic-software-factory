@@ -4,7 +4,7 @@
 // <name>` (or `ASF_INSTANCE`) picks the instance every other command talks to.
 import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DEFAULT_INSTANCE, INSTANCES_DIR, instanceConfigDir, isInstanceName } from '@asf/api';
+import { DEFAULT_INSTANCE, INSTANCE_ENV, INSTANCES_DIR, instanceConfigDir, isInstanceName } from '@asf/api';
 import { parse } from 'yaml';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
@@ -23,9 +23,12 @@ export interface InstanceRow {
   problem: string | null;
 }
 
-/** The instance a command names: `--instance`, else `ASF_INSTANCE`, else `default`. Refuses a bad name. */
+/**
+ * The instance a command names: `--instance`, else `ASF_INSTANCE`, else `default`. Refuses a bad
+ * name, and an empty `--instance`. An empty `ASF_INSTANCE` is unset, as in poc.sh and the Slack door.
+ */
 export function pickInstance(flag: string | undefined, env: Readonly<Record<string, string | undefined>>): string {
-  const name = flag ?? env.ASF_INSTANCE ?? DEFAULT_INSTANCE;
+  const name = flag ?? (env[INSTANCE_ENV] || DEFAULT_INSTANCE);
   if (!isInstanceName(name)) {
     throw new CliError(`${JSON.stringify(name.slice(0, 40))} is not an instance name (a-z, 0-9 and -, at most 16)`);
   }

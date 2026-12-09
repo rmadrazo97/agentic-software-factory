@@ -222,7 +222,10 @@ export function requiredChecksOf(rules: BranchRuleLike[]): string[] | null {
 /**
  * Rules from `GET /repos/{o}/{r}/rules/branches/{branch}` (every active ruleset, org ones too),
  * plus each pull-request ruleset's `current_user_can_bypass` as the App sees it. Several
- * pull-request rules: the strongest count wins. Any bypass, or an unknown answer, is reported
+ * pull-request rules: the strongest count wins. `approvals` is the fewest approvals GitHub asks
+ * for: `require_last_push_approval` makes it at least 1 (issue #35). The Copilot-only
+ * `require_extra_approval_for_unattributed_changes` is not read: it adds one approval only to a
+ * pull request Copilot opens, never to the factory's, and does nothing when the count is 0. Any bypass, or an unknown answer, is reported
  * (`true` / `null`): the CI credential check refuses both. `requiredChecks`: `requiredChecksOf`.
  * `blocksForcePush` / `blocksDeletion` (decision 75): a `non_fast_forward` / `deletion` rule applies.
  */
@@ -235,6 +238,9 @@ export function mapBranchRules(rules: BranchRuleLike[], bypass: Map<number, Bypa
     const p = r.parameters ?? {};
     const n = p.required_approving_review_count;
     if (typeof n === 'number' && Number.isInteger(n)) approvals = Math.max(approvals, n);
+    // Issue #35: "the most recent reviewable push must be approved by someone other than the person
+    // who pushed it" asks for an approval whatever the count says (0 included), so it is one.
+    if (p.require_last_push_approval === true) approvals = Math.max(approvals, 1);
     if (p.require_code_owner_review === true) codeOwnerReview = true;
     const view = r.ruleset_id === undefined ? undefined : bypass.get(r.ruleset_id);
     if (view === 'never') continue;

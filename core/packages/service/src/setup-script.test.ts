@@ -1,6 +1,7 @@
 // AU-11: the owner's setup script (core/scripts/poc-setup.sh) and start script (poc.sh), driven
 // step by step. Each case sources the script into a fresh bash with a temporary HOME, a stub `gh`
-// and `xdg-open` on PATH, and the answers in a file (ASF_SETUP_TTY), then calls one step.
+// and URL opener (`xdg-open` on Linux, `open` on macOS) on PATH, and the answers in a file
+// (ASF_SETUP_TTY), then calls one step.
 //   #2   a GitHub App value is kept as soon as it is valid; a bad key path is asked again; a
 //        rerun asks only for what is missing and never reopens the new-App page.
 //   plan rulesets on a private repo on GitHub Free: said plainly, nothing applied.
@@ -47,7 +48,10 @@ beforeEach(async () => {
   await mkdir(home, { recursive: true });
   await mkdir(bin, { recursive: true });
   await writeFile(join(bin, 'gh'), GH_STUB, { mode: 0o755 });
+  // open_url calls `open` on macOS and `xdg-open` elsewhere: stub both, so no real browser opens
+  // and the pages opened are counted on either platform.
   await writeFile(join(bin, 'xdg-open'), OPEN_STUB, { mode: 0o755 });
+  await writeFile(join(bin, 'open'), OPEN_STUB, { mode: 0o755 });
 });
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });
@@ -419,6 +423,39 @@ describe('AU-11 #18: named instances', () => {
     const r = await sh('asf_check_ports', { file: POC });
     expect(r.code).not.toBe(0);
     expect(r.out).toMatch(/port 7471 \(api\) is also instance 'acme''s/);
+  });
+
+  it("a named instance's service.yaml names only its own folders and VM", async () => {
+    const seed = [
+      'control-repo owner/app',
+      'owner-login owner',
+      'owner-id 42',
+      'app-id 12345',
+      'client-id Iv1.factory',
+      `app-key-path ${home}/.config/asf/instances/acme/github-app.pem`,
+      'identity-client-id Iv1.identity',
+      'claude-version 2.1.3',
+      'extra-usage-off 2026-12-01',
+    ]
+      .map((kv) => `asf_state_set ${kv}`)
+      .join('; ');
+    const r = await sh(`asf_private_dir "$ASF_STATE_DIR"; step_ports >/dev/null; ${seed}; render_service_yaml`, {
+      env: { ASF_INSTANCE: 'acme' },
+    });
+    expect(r.code).toBe(0);
+    const paths = r.stdout.match(/\/\.(?:config|local\/share|cache)\/asf[^"\s]*/g) ?? [];
+    expect(paths.length).toBeGreaterThan(5);
+    for (const p of paths) expect(p, p).toMatch(/^\/\.(?:config|local\/share)\/asf\/instances\/acme(?:\/|$)/);
+    const doc = parse(r.stdout) as {
+      vm: { sshTarget: string };
+      ports: { api: number; mcp: number };
+      postgres: { url: string };
+    };
+    expect(doc.vm.sshTarget).toBe('asf-ctl@asf-acme-vm');
+    expect(doc.ports).toEqual({ api: 7471, mcp: 7472 });
+    expect(doc.postgres.url).toContain('localhost:7474/');
+    // As a user: under ~/.local/share/asf/instances/acme; as root (CI containers): /var/lib/asf/instances/acme.
+    expect(doc.postgres.url).toMatch(/\/asf\/instances\/acme\/pg\/run$/);
   });
 
   it('a port in use by another program is refused at up, and a free block skips it', async () => {

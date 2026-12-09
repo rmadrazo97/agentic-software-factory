@@ -48,6 +48,8 @@ describe('AU-7: factory vm toolchain sync', () => {
       {
         path: '/fake/scripts/poc.sh',
         args: [
+          '--instance',
+          'default',
           'toolchain-sync',
           'node=24',
           'rust=1.91.1',
@@ -62,7 +64,29 @@ describe('AU-7: factory vm toolchain sync', () => {
   it('no app declares anything: the sync still holds the VM at Node 24 (an older VM gets it too)', async () => {
     serveVm([]);
     expect(await t.run('vm', 'toolchain', 'sync')).toBe(0);
-    expect(t.scripts[0]?.args).toEqual(['toolchain-sync', 'node=24', 'rust=', 'rust_components=', 'packages=']);
+    expect(t.scripts[0]?.args).toEqual([
+      '--instance',
+      'default',
+      'toolchain-sync',
+      'node=24',
+      'rust=',
+      'rust_components=',
+      'packages=',
+    ]);
+  });
+
+  // Issue #5: Postgres for store tests travels as its apt package; poc.sh's keys are unchanged.
+  it('an app that asks for postgres gets its server package in the sync, and config shows it', async () => {
+    serveVm([{ name: 'store', toolchains: { postgres: 16 } }]);
+    expect(await t.run('vm', 'toolchain', 'sync')).toBe(0);
+    expect(t.scripts[0]?.args).toEqual([
+      'toolchain-sync',
+      'node=24',
+      'rust=',
+      'rust_components=',
+      'packages=postgresql-16',
+    ]);
+    expect(t.stdout()).toContain('store            postgres 16');
   });
 
   it('--dry-run prints the plan and runs nothing', async () => {
@@ -194,6 +218,35 @@ describe('AU-7: vm/toolchain.sh plan (the VM script, checked without root or net
     expect(r.stdout).toContain('rust 1.91.1 components clippy,rustfmt');
     expect(r.stdout).toContain('apt libxkbcommon-dev libgtk-3-dev');
     expect(plan('node=default\n', 'aarch64').stdout).toMatch(/^node 24\.\d+\.\d+ aarch64 [0-9a-f]{64} .*linux-arm64/m);
+  });
+
+  // Issue #5: the pinned pnpm for the corepack cache, on every plan, and Postgres binaries only.
+  it('pins pnpm for the corepack cache on both machines (the same tarball)', () => {
+    const x = plan('node=default\n').stdout;
+    const a = plan('node=default\n', 'aarch64').stdout;
+    const re =
+      /^pnpm (\d+\.\d+\.\d+) (x86_64|aarch64) ([0-9a-f]{64}) https:\/\/registry\.npmjs\.org\/pnpm\/-\/pnpm-\1\.tgz$/m;
+    expect(x).toMatch(re);
+    expect(a).toMatch(re);
+    expect(re.exec(x)?.[3]).toBe(re.exec(a)?.[3]);
+    expect(x).not.toContain('postgres');
+  });
+
+  it('a postgresql-<major> package is the server binaries, no cluster; two majors are refused', () => {
+    const r = plan('node=24\npackages=libpq-dev,postgresql-16\n');
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('apt libpq-dev postgresql-16');
+    expect(r.stdout).toContain('postgres 16 binaries only, no cluster');
+    const two = plan('node=24\npackages=postgresql-16,postgresql-17\n');
+    expect(two.status).toBe(1);
+    expect(two.stderr).toContain('one Postgres major at most');
+  });
+
+  it('refuses a table with no pnpm pin, rather than let corepack fetch pnpm unchecked', () => {
+    writeFileSync(join(dir, 'toolchains.lock'), `node 24.1.0 x86_64 ${'a'.repeat(64)}\n`);
+    const r = plan('node=24\n');
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('pnpm has no single pinned checksum');
   });
 
   it('refuses a Node major the table does not pin, rather than download it unchecked', () => {

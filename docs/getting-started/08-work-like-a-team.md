@@ -46,6 +46,8 @@ cd core && pnpm install --frozen-lockfile && pnpm build
 git -C ~/asf rev-parse HEAD              # the new packs.core.ref (or a vX.Y.Z tag on HEAD)
 ```
 
+The running service still runs the old code. Nothing else is needed here: the restart in step 4 applies the release's database migrations and updates the VM's runner before it starts the new code. Until then, `scripts/poc.sh status` lists the pending migrations.
+
 ### Step 2. One pull request in the control repo
 
 On a branch of your control repo:
@@ -144,11 +146,60 @@ Only for apps marked `reviews: optional`. Nothing merges by itself without all t
    ```
 
    Keep the template's other steps (its Node step reads the rule's config). The rule reads lcov or Cobertura XML from the path `config.json` names. A change to `.github/**` never merges by itself, so a PR cannot loosen these jobs on its own.
+
+   **A crate that is not at the root.** The commands above assume one crate (or workspace) with its `Cargo.toml` at the repo root. Otherwise, give every `cargo` command `--manifest-path`. For several crates, for example in `rewrites/<slug>/`, loop over them. In `code-health`, replace the two `cargo` steps with:
+
+   ```yaml
+         - run: |
+             set -euo pipefail
+             manifests=(rewrites/*/Cargo.toml)
+             [ -e "${manifests[0]}" ] || { echo "no Cargo.toml under rewrites/"; exit 1; }
+             for m in "${manifests[@]}"; do
+               cargo fmt --all --check --manifest-path "$m"
+               cargo clippy --all-targets --locked --manifest-path "$m" -- -D warnings
+             done
+   ```
+
+   It fails when no crate matches, so a wrong path never turns the required check green having checked nothing. If the repo may have no crate yet, say so in the step with its own explicit test, not a silent glob.
+
+   `cargo` still runs from the repo root, so a `rust-toolchain.toml` inside a crate's folder is not read: keep the `rustup default` line.
+
+   **A mixed repo** (Node tests plus Rust crates): both reports go into the one file `config.json` names. Node writes repo-relative `SF:` paths; `cargo llvm-cov` writes absolute ones, so strip the checkout path. Replace the two app steps of the `tests` job with:
+
+   ```yaml
+         - name: Install the app's dependencies
+           run: |
+             set -euo pipefail
+             npm ci                     # if the Node tests import packages
+             rustup toolchain install 1.91.1 --profile minimal --component llvm-tools-preview
+             rustup default 1.91.1      # a rust-toolchain.toml in a crate's folder is not read here either
+             cargo install cargo-llvm-cov --locked --version 0.6.15
+         - name: Run the tests with coverage
+           run: |
+             set -euo pipefail
+             shopt -s nullglob
+             mkdir -p coverage
+             node --test --experimental-test-coverage \
+               --test-reporter=spec --test-reporter-destination=stdout \
+               --test-reporter=lcov --test-reporter-destination=coverage/node.lcov tests/*.test.mjs
+             cat coverage/node.lcov > coverage/lcov.info
+             for m in rewrites/*/Cargo.toml; do
+               slug="$(basename "$(dirname "$m")")"
+               cargo llvm-cov --manifest-path "$m" --workspace --locked --lcov --output-path "coverage/$slug.lcov"
+               sed "s#^SF:$GITHUB_WORKSPACE/#SF:#" "coverage/$slug.lcov" >> coverage/lcov.info
+             done
+   ```
+
+   getrusty's [`code-health.yml`](https://github.com/rmadrazo97/getrusty/blob/main/.github/workflows/code-health.yml) and [`diff-coverage.yml`](https://github.com/rmadrazo97/getrusty/blob/main/.github/workflows/diff-coverage.yml) are a working setup, with the Linux libraries its desktop crates need ([getrusty#10](https://github.com/rmadrazo97/getrusty/pull/10)).
+
+   **Known limitation.** A `lib.rs` that holds only `pub mod` and `pub use` lines has no lines `cargo llvm-cov` can measure, so it is left out of the lcov file. When a PR changes such a file, `diff-coverage` is red with `not-in-report`. Do not loosen the rule or its `config.json` to get past it: that PR waits for you ([#41](https://github.com/rmadrazo97/agentic-software-factory/issues/41)).
    </details>
+
+   **The pull request that adds `diff-coverage` is red, by design.** Its own `diff-coverage-tests` fails with `fatal: path '.github/diff-coverage/config.json' exists on disk, but not in '<base>'`, and `diff-coverage` is skipped. The job reads its rule from the merge base, which does not hold it yet, so it fails closed. It is not a required check, so merge that PR anyway; the next PR runs it for real. Never weaken the job to make it green. (The template's `code-health` is red the same way until its files are on the default branch.)
 
 2. **Edit the ruleset `asf-default-branch`** (GitHub → the repo → Settings → Rules), after step 2 is merged:
    - "Require status checks to pass": add `code-health` (at least one required check).
-   - "Require a pull request": required approvals `0`, untick "Require review from Code Owners".
+   - "Require a pull request": required approvals `0`, untick "Require review from Code Owners" and "Require approval of the most recent reviewable push". With that last one on, GitHub can still ask for one approval at count `0`.
    - Keep "Block force pushes" and "Restrict deletions". Keep the App off the bypass list.
 
 ### Step 4. Replies on the issue, then restart
@@ -162,9 +213,11 @@ deploy:
 ```
 
 ```sh
-cd ~/asf/core && scripts/poc.sh restart   # runs the code you built in step 1
+cd ~/asf/core && scripts/poc.sh restart   # applies pending migrations, updates the VM's runner, runs the code from step 1
 factory config --refresh                  # read the merged .factory now
 ```
+
+If a migration or the runner update fails, the restart stops with one `error:` line and its log path, and the service stays stopped. Fix the cause, then run the restart again. When the user service starts the factory (at login, or after a crash) and a migration fails, it tries again every 30 seconds, and each try writes the same line to `~/.local/share/asf/logs/service.log`.
 
 <details><summary>Fine-tuning instead of autopilot</summary>
 
@@ -194,6 +247,12 @@ spec:
 
 ## 3. Asking
 
+The factory picks up only issues with the `factory` label, on every app with `tracker: issues`. If the repo has no `factory` label yet, create it once:
+
+```sh
+gh label create factory -R <owner>/<app>
+```
+
 - **Phone:** in the GitHub app, open an issue on the app's repo with the label `factory`. Write it the way you would to a developer.
 - **Claude Code** (on your laptop or the Claude app): `/factory add dark mode to the clipboard popup`. It files the request and shows status. It never approves for you.
 - **Terminal:** `factory request --app getrusty "Add dark mode to the clipboard popup"`.
@@ -203,7 +262,7 @@ The factory answers on the issue:
 | When | It says |
 |---|---|
 | Picked up | "We're looking at this: *title*", then either "This is low risk: the work starts on its own", its questions, or how to `/accept` |
-| Questions | Your reply on the issue re-plans the work |
+| Questions | Your reply on the issue re-plans the work. `/accept` works only once they are answered; before that it is ignored, with no reply ([#42](https://github.com/rmadrazo97/agentic-software-factory/issues/42)) |
 | Accepted | "Approved, the work is starting" (by a standing rule, by you, or by a member) |
 | PR | "A change is ready for review", with the link. Details (checks, files) are folded |
 | Needs you | Why, in one line: `/approve` to ship, a conflict, or a question |
@@ -237,13 +296,13 @@ The factory answers on the issue:
 
 | You see | Why | Do |
 |---|---|---|
-| No comment after 2 minutes | No `factory` label, the App lacks Issues on that repo, `updates` not set, or the service runs old code | `factory status` lists the item? Then check `updates` and restart. Not listed: the label and the App |
+| No comment after 2 minutes | No `factory` label, the App lacks Issues on that repo, `updates` not set, or the service runs old code | `factory status` lists the item? Then check `updates` and restart. Not listed: the label (the repo has none yet? Create it as in [§3](#3-asking), then add it to the issue) and the App |
 | "This needs one approval before the work starts" | Triage or the service judged it high risk (a sensitive path or word) | Comment `/accept`, or try a smaller change |
 | "This is ready and needs one approval to ship" | Medium or high risk | Comment exactly `/approve` |
 | "This starts on its own; the change waits for one `/approve` before it is merged" | Medium risk: a standing rule started the work, the merge waits for you | Nothing now. When the PR is ready, comment `/approve` |
 | "This is ready and needs a person to approve and merge it" | Its "Why" line says: not the lowest-risk tier, protected files, the repo requires reviews, it builds on unmerged work, it conflicts with the main branch, … | Review and merge the PR on GitHub yourself. `/approve` cannot ship it |
 | "This is stuck and needs you" | The review agent could not review this version (tried twice), or asked for changes after all fix attempts were used | Read the agent's review on the PR, then fix, merge or close it there |
-| `would auto-merge: no (coverage-unknown)` on every PR | The `diff-coverage` job is missing, or its tests job wrote no coverage file (a Rust app on the JavaScript template) | Step 3: install the job; for Rust, the variant with `cargo llvm-cov` |
+| `would auto-merge: no (coverage-unknown)` on every PR | The `diff-coverage` job is missing, or its tests job wrote no coverage file (a Rust app on the JavaScript template, or crates not at the repo root) | Step 3: install the job; for Rust, the variant with `cargo llvm-cov` (and `--manifest-path` for a crate in a folder) |
 | A PR, and nothing more | Something refused the auto-merge | `factory status <key> -v`: `would auto-merge: no (…)` and the `merge.auto` events name it (below) |
 | `Review agent can't run` in `factory status` | The core pack is too old | Step 1 and step 2 again with the new ref |
 

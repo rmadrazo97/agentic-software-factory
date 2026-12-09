@@ -509,7 +509,7 @@ export async function startService(
     // AU-2 (plan-autonomy §3): app trackers route by key prefix and app; with none configured and
     // `tracker.updates` absent, every call reaches the control tracker unchanged (X-1).
     const appTracker = adapters.appTracker;
-    const tracker =
+    const routed =
       controlTracker && appTracker && trackerRepo
         ? routedTracker({
             base: controlTracker,
@@ -518,8 +518,10 @@ export async function startService(
             make: appTracker,
             updatesOn: config.deploy?.tracker?.updates !== undefined,
             warn: (event, data) => log.warn(event, data),
+            now: () => clock.now().getTime(),
           })
-        : controlTracker;
+        : null;
+    const tracker = routed ?? controlTracker;
     let parts: ServiceParts | null = null;
     const wired = <T>(pick: (p: ServiceParts) => T): T => {
       if (!parts) throw new Error('service parts are not wired yet');
@@ -661,6 +663,8 @@ export async function startService(
       // placeholders; people from host teams; the heartbeat is the pure module itself.
       // v0.8 security review 2: no write or poll while the tracker repo is public and an app is private.
       tracker: tracker ?? launchNotWired.tracker,
+      // Issue #35: the app trackers' poll labels for `factory status` (absent without app trackers).
+      ...(routed ? { appTrackerLabels: () => routed.appLabels() } : {}),
       dumpStore: adapters.dumpStore ?? launchNotWired.dumpStore,
       people,
       heartbeat: heartbeatScript,

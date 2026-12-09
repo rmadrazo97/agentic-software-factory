@@ -38,7 +38,8 @@ export async function insertDraftBrief(
   if (!parsed.success)
     throw new StoreInputError('brief', 'draft brief does not match its shape', { cause: parsed.error });
   const body = parsed.data;
-  // The hash `accept` must name is the hash of what is stored (invariant 13).
+  // The hash `accept` must name is the hash of what is stored, as served (invariant 13): a stored
+  // classification is not part of it (`briefSha256` hashes `servedBriefBody`; issue #37).
   if (briefSha256(body) !== i.sha256) throw new StoreInputError('brief', 'sha256 is not the hash of the body');
   return db.atomic(async (t) => {
     const item = await lockItem(t, i.workItemId);

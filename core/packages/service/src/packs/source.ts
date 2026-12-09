@@ -1,8 +1,8 @@
 // `PackSource` (plan-v0.3 §3.5, invariant 24): the pack that runs is the locked one. In order:
 // the URL passes `packs.allow` (`not-allowed`), the mirror holds exactly the locked commit
-// (`fetch`), its tree hashes to the lock's content hash (`hash`), and `loadPack` builds a
-// `CorePack` from the files (`invalid`). Only then is it cached, in memory and on disk, by hash
-// and commit.
+// (`fetch`; #4: fetched by that commit, else through its tag, so no branch has to reach it), its
+// tree hashes to the lock's content hash (`hash`), and `loadPack` builds a `CorePack` from the
+// files (`invalid`). Only then is it cached, in memory and on disk, by hash and commit.
 // A refusal caches nothing; the caller logs `pack.refused` and keeps the last valid version.
 import {
   type AddOnPackContents,
@@ -20,6 +20,8 @@ import type { NewProductContents } from './new-product.js';
 import { DEFAULT_PACK_TREE_LIMITS, OBJECT_ID, type PackTree, type PackTreeLimits, readPackTree } from './tree.js';
 
 const CONTENT_HASH = /^sha256:[0-9a-f]{64}$/;
+/** A release tag, as `factory install` locks one (`PACK_TAG` there); any other `ref` is a commit. */
+const PACK_TAG = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 
 /**
  * `loadPack` (spec, V3-2): a `CorePack` from the pack's files only (`PACK_READ_PATHS`), reading
@@ -29,7 +31,8 @@ const CONTENT_HASH = /^sha256:[0-9a-f]{64}$/;
 export type PackLoader = (i: { files: ReadonlyMap<string, Buffer>; origin: PackOrigin }) => CorePack;
 
 export interface PackSourceOptions {
-  forge: Pick<Forge, 'mirror'>;
+  /** #4: `mirrorCommit`, so the locked commit is fetched itself, not only what branches reach. */
+  forge: Pick<Forge, 'mirrorCommit'>;
   /** `SpecApi.treeHash`: the same function `factory install` uses. */
   treeHash: SpecApi['treeHash'];
   loadPack: PackLoader;
@@ -209,7 +212,10 @@ export class LockedPackSource implements PackSource {
     if (!repo) throw new PackRefused('not-allowed');
     let gitDir: string;
     try {
-      ({ gitDir } = await this.o.forge.mirror(repo));
+      // #4: the locked commit itself (by SHA, or through its tag when the forge refuses a SHA), so
+      // a commit no branch reaches still loads. The tag only helps the fetch: what is read below is
+      // `l.commit`, and its tree must hash to the lock.
+      ({ gitDir } = await this.o.forge.mirrorCommit(repo, l.commit, PACK_TAG.test(l.ref) ? { tag: l.ref } : {}));
     } catch {
       throw new PackRefused('fetch');
     }

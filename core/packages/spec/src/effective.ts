@@ -18,6 +18,7 @@
 // v1.x CHT (decision 65): `chat.history` when the factory writes `chat` (default false).
 import type {
   CorePack,
+  EffectiveAppSkill,
   EffectiveConfig,
   EffectiveLevels,
   EffectivePolicy,
@@ -277,8 +278,8 @@ export function buildEffectiveConfig(
           ...(app.maxParallelRuns !== undefined ? { maxParallelRuns: app.maxParallelRuns } : {}),
           // AU-7: the app's VM toolchains; absent stays absent (X1).
           ...(app.toolchains !== undefined ? { toolchains: structuredClone(app.toolchains) } : {}),
-          // AU-8 (issue 14): only when the app lists skills; absent stays absent (X-1).
-          ...(app.skills !== undefined && app.skills.length > 0 ? { skills: effectiveAppSkills(tree, name) } : {}),
+          // AU-8 (issue 14): only when the app gets skills (spec.skills, then its own); absent stays absent (X-1).
+          ...appSkillsOf(tree, name),
           // AU-2: the app's own tracker; absent stays absent (X1).
           ...(app.tracker !== undefined ? { tracker: app.tracker } : {}),
         },
@@ -304,7 +305,15 @@ export function buildEffectiveConfig(
     // v1.x CHT (decision 65): only when the factory writes `chat`; absent stays absent (X1), and
     // an unset `history` reads false.
     ...(spec.chat !== undefined ? { chat: { history: spec.chat.history === true } } : {}),
+    // Issue 14: the factory-wide skill tier's refs, only when the factory lists one (X-1).
+    ...(spec.skills !== undefined && spec.skills.length > 0 ? { skills: [...spec.skills] } : {}),
   };
+}
+
+/** AU-8, issue 14: `{ skills }` when the app gets any (`spec.skills`, then its own), else nothing (X-1). */
+function appSkillsOf(tree: Tree, app: string): { skills?: EffectiveAppSkill[] } {
+  const skills = effectiveAppSkills(tree, app);
+  return skills.length > 0 ? { skills } : {};
 }
 
 /** v0.8 agentic defence: one alert source in force (both switches merged). */

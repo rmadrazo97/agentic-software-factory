@@ -35,7 +35,7 @@ grep -E '"startup\.(accept|schedules|ask|chat|redactor)"' ~/.local/share/asf/log
 | [NPR](#npr-new-product-pack) | The new-product skill in every `spec` step | `packs.new-product` in `factory.yaml` and the lock | Yes (tested in local mode) |
 | [SEC](#sec-scheduled-scan) | A scheduled security scan that raises a private request | the security pack pinned + a `schedule` lane naming `security:scanner` | Should: the clock is tested locally, this scenario on the key route only |
 | [SHD](#shd-shadowing) | Draft a skill from one recorded task, text only | the sheet's shadowing block + written consent, on your machine | Yes: no service involved |
-| [SKL](#skl-skills-per-app) | Give one app's runs your own skills (for example Rust conventions) | `apps.<n>.skills` in `factory.yaml` | Yes (tested on fakes and the real store) |
+| [SKL](#skl-skills-per-app) | Give one app's runs (or every app's) your own skills (for example Rust conventions) | `apps.<n>.skills` or `skills` in `factory.yaml` | Yes (tested on fakes and the real store) |
 | [VIS](#vis-visuals-mermaid-and-html) | Mermaid diagrams and an HTML mock of each feature at triage and spec (AU-19) | `packs.visual` pinned + `visual:<name>` in `apps.<n>.skills` | Yes (tested on fakes and the real store) |
 | [EXP](#exp-feature-explainer) | A clickable block diagram of a feature, with the code behind each box once it is built (AU-20) | `packs.visual` pinned + `visual:explain` in `apps.<n>.skills` | Yes (tested on fakes, the real store and in Chromium) |
 | [PRS](#prs-presidio) | Redact names and the like before triage reads a request | `deploy.redactor` | The code yes (tested in local mode with a fake Analyzer); the shipped Compose overlay is not for a Mac |
@@ -431,7 +431,7 @@ factory shadow clean ~/takes/t1 --merged                    # or --withdrawn
 <!-- AU-8 (issues 14, 29): skills per app. -->
 ## SKL: skills per app
 
-**What it does.** Attaches skills to one app. Their text joins the kit text of that app's `spec`, `build`, `fix`, `verify` and (once it exists) `review` steps, after the fixed rules. Other apps' runs never see them. Skills come in three tiers: built in (the core pack's own steps), the factory's own (`.factory/skills/<name>/SKILL.md` in the control repo), and per app (this switch, which loads the second tier and core pack skills for one app). A skill is text only: its frontmatter holds `name` and `description` and nothing else, so it cannot add a tool, a network host or a credential.
+**What it does.** Attaches skills to one app, or to every app. Their text joins the kit text of that app's `spec`, `build`, `fix`, `verify` and (once it exists) `review` steps, after the fixed rules. Other apps' runs never see an app's own skills. Skills come in three tiers: built in (the core pack's own steps), the factory's own (`spec.skills`, every app's), and per app (`apps.<n>.skills`, added after the factory's; a skill in both loads once). Either list names local skills (`.factory/skills/<name>/SKILL.md` in the control repo), core pack skills (`core:<name>`) or skills of a pinned add-on pack (`security:<name>`, `new-product:<name>`; `visual:<name>` as in VIS). A skill is text only: its frontmatter holds `name` and `description` and nothing else, so it cannot add a tool, a network host or a credential.
 
 **Why.** A Rust project's runs should know your Rust conventions without copying them into the app repo or writing a pack.
 
@@ -458,11 +458,13 @@ spec:
       skills: [rust-errors, verify-getrusty]   # local names; core:<name> for a core pack skill
 ```
 
-Onboarding's own drafts (`conventions`, `verify-<app>`) are skills like any other: they load once you list them. Then `factory validate .`, pull request, merge. `.factory/**` is an always-human path: no run can change a skill or the list.
+For every app, list it under `spec` instead (`skills: [conventions]`, beside `apps`). Onboarding's own drafts (`conventions`, `verify-<app>`) are skills like any other: they load once you list them. Then `factory validate .`, pull request, merge. `.factory/**` is an always-human path: no run can change a skill or the list.
 
-**Check.** `factory validate .` prints one line per skill folder: `skill-loaded … for app getrusty` or `skill-not-loaded … no app lists it` (a notice, never a refusal: the service does not read a folder no app lists). `factory explain apps.getrusty.skills` shows the skills each step kind receives (a step whose kit already carries a core skill, such as `verify` and `core:verify`, does not get it twice). Refusals name the skill: `app-skill.missing` (no `SKILL.md`), `app-skill.form` (frontmatter other than `name` and `description`, a name that is not the folder's, hidden text or an HTML comment, an empty body, over 16 KiB), `app-skill.size` (over 48 KiB per app), `app-skill.count` (over 8), `app-skill.pack` (a pack other than `core`, the core pack not pinned, or a core skill an app may not attach: only `core:verify`, `core:interview`, `core:spec`, `core:migrate` and `core:review`). A core skill the locked pack does not ship refuses the step's start (`preflight: app-skill`).
+**Check.** `factory validate .` prints one line per skill folder: `skill-loaded … for app getrusty` (or `for every app (spec.skills)`) or `skill-not-loaded … no app lists it` (a notice, never a refusal: the service does not read a folder no app lists). `factory explain skills` shows the factory's tier and `factory explain apps.getrusty.skills` the skills each step kind receives, the factory's first (a step whose kit already carries a core skill, such as `verify` and `core:verify`, does not get it twice). Refusals name the skill: `app-skill.missing` (no `SKILL.md`), `app-skill.form` (frontmatter other than `name` and `description`, a name that is not the folder's, hidden text or an HTML comment, an empty body, over 16 KiB), `app-skill.size` (over 48 KiB of skill text per app, both tiers together: local skills at validate, local plus add-on pack skills at apply; core pack skills are not counted), `app-skill.count` (over 8 per app, both tiers together), `app-skill.pack` (a pack that is not `core` or a loaded add-on pack, a pack not pinned and on (`factory.yaml` and the lock agree, the URL in `packs.allow`), or a core skill an app may not attach: only `core:verify`, `core:interview`, `core:spec`, `core:migrate` and `core:review`). When the service applies a version, it loads each add-on pack a list names (allow, commit, content hash) and refuses the version if the pack does not load or does not ship the named skill (`app-skill.pack`); the last valid version stays, so a typo such as `security:scna` never reaches a run. A core skill the locked pack does not ship refuses the step's start (`preflight: app-skill`).
 
-**Off.** Remove `skills` from the app (the folders may stay; they are then not loaded). Merge.
+**Off.** Remove `skills` from the app, or from `spec` (the folders may stay; they are then not loaded). Merge.
+
+**Not yet.** A third-party skill folder by URL (a pinned source and licence, without writing a pack): copy it into `.factory/skills/<name>/` with its licence in the pull request. (Add-on packs are the factory's own: `security`, `new-product`, `visual`.)
 
 <!-- /AU-8 -->
 <!-- AU-19: visual pack. -->
@@ -710,9 +712,11 @@ A flag makes the tier full review (reason `check-weakening`) and is listed in th
 <!-- AU-7 (autonomy wave, agent D1): VM toolchains -->
 ## AU-7: VM toolchains
 
-**What it does.** Installs what an app needs to build and test inside the local VM: a Node major, an exact Rust release with its components, and Ubuntu packages (the GUI `-dev` libraries an eframe/egui app links against, for example). Every download is checked against the pinned table `core/vm/toolchains.lock` before it is unpacked or run; a version the table does not pin is refused, never fetched unchecked.
+**What it does.** Installs what an app needs to build and test inside the local VM: a Node major, an exact Rust release with its components, Postgres for store tests, and Ubuntu packages (the GUI `-dev` libraries an eframe/egui app links against, for example). Every download is checked against the pinned table `core/vm/toolchains.lock` before it is unpacked or run; a version the table does not pin is refused, never fetched unchecked.
 
 **Without it.** Every VM has Node 24 LTS with corepack (pnpm and yarn as `packageManager` pins them), from the official tarball by checksum. Ubuntu's Node 18 is no longer installed. A VM provisioned before this change gets Node 24 with the first `factory vm toolchain sync` (or `scripts/poc-setup.sh --redo vm`).
+
+Every VM also has the pnpm the factory pins (`core/package.json`'s `packageManager`, the `pnpm` line of `core/vm/toolchains.lock`) in a root-owned, read-only corepack cache (`/opt/asf/toolchains/corepack`). The run user's home is reset before every step, so before this each step downloaded pnpm again. Now the home skeleton links that version into `~/.cache/node/corepack`, corepack's own cache folder: `pnpm` starts offline, and a step cannot change the cached copy for the next step. An app that pins another pnpm, or yarn, still works: corepack downloads it into the home, as before, and it goes with the home after the step. The network rule is unchanged. A VM gets the cache with its next `factory vm toolchain sync` or provisioning.
 
 **Switch on.** `.factory/factory.yaml`, under `spec.apps.<app>`:
 
@@ -727,6 +731,9 @@ A flag makes the tier full review (reason `check-weakening`) and is listed in th
     web:
       repo: https://github.com/<you>/web
       toolchains: { node: 24 }            # 22 or 24, the majors the table pins
+    store-app:
+      repo: https://github.com/<you>/store-app
+      toolchains: { postgres: 16 }        # Postgres 16 server binaries for the app's tests
 ```
 
 Merge it, then on your machine:
@@ -739,6 +746,7 @@ factory vm toolchain sync             # installs it in the VM (log: ~/.local/sha
 **What changes.**
 - One VM serves every app, so it holds one Node major and one Rust version. Two apps that want different ones are refused by `factory validate` and by the sync (`toolchain-conflict`), naming both apps.
 - Rust also brings `build-essential` and `pkg-config` (rustc links with the system `cc`).
+- `postgres: 16` installs the Postgres 16 server binaries from Ubuntu's signed archive (the `postgresql-16` package: the sync carries it as a package) and links `initdb`, `pg_ctl` and `postgres` into `/usr/local/bin`. No server runs in the VM: before every apt install the sync asks for no system cluster, and it drops any cluster an install created anyway (also for `postgresql`, `postgresql-contrib` or PostGIS listed under `packages`). A step starts its own server on a unix socket in a private folder, with no TCP listener, for example `scripts/dev-pg.sh run -- pnpm test` in the factory's own repo (it sets `DATABASE_URL`), or `initdb` and `pg_ctl` with `listen_addresses=''` in any app. The runner ends it with every run-user process after the step and sweeps its files. The major is pinned; the exact build is the archive's current one, because Ubuntu removes a superseded build from the archive with its next security update. The VM's manifest (`/etc/asf/toolchains`) records the installed version.
 - Cargo runs straight from the pinned toolchain, not through a rustup proxy, so a `rust-toolchain.toml` in the repo cannot switch the VM's Rust.
 - A sync never uninstalls. It runs as root in the VM over `limactl shell`, from your terminal only: no run can start it, and `factory.yaml` is an always-human path.
 
@@ -746,7 +754,9 @@ factory vm toolchain sync             # installs it in the VM (log: ~/.local/sha
 
 **Off.** Remove `toolchains` by a pull request. What was installed stays in the VM (Node 24 stays the default); the status line goes away.
 
-**Move a pin.** Edit `core/vm/toolchains.lock` from the published checksum files (`SHASUMS256.txt` for Node, `rustup-init.sha256` for rustup), keep `VM_NODE_MAJORS` in `@asf/api` equal to the majors listed (a test holds them equal), then sync.
+**Smoke test (AU-13).** After a sync, `bash core/vm/smoke.sh` (add `--vm asf-<instance>` for a named instance) runs, as the run user with a step's environment, `pnpm --version` with no registry, then `pnpm install`, `pnpm run lint` and `pnpm run build` of a small TypeScript app. When Postgres is installed, it also starts a socket-only server, queries it and stops it. It refuses while a step is running, holds the runner's lock for at most 240 seconds (a step that starts meanwhile waits, then runs), removes what it made, and ends with `ASF-SMOKE-OK node <v> pnpm <v> postgres <v|absent>`.
+
+**Move a pin.** Edit `core/vm/toolchains.lock` from the published checksum files (`SHASUMS256.txt` for Node, `rustup-init.sha256` for rustup, the tarball's SHA-256 for pnpm, checked against the registry's `dist.integrity`), keep `VM_NODE_MAJORS` in `@asf/api` equal to the majors listed and the pnpm line equal to `core/package.json`'s `packageManager` (tests hold both equal), then sync.
 <!-- /AU-7 -->
 
 <!-- AU-2 (plan-autonomy §3; proposed decision 87) -->

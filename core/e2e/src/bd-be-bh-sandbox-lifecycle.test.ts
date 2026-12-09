@@ -5,7 +5,7 @@
 //      last pushed commit (none yet: the base) and merges on the next attempt.
 // (bh) The service stops with a live step. On restart the orphan pair goes (the crash sweep destroys
 //      the microVM, the reaper then stops its proxy) and the run resumes on a new one.
-import { SANDBOX_CREATE_RULES } from '@asf/seams';
+import { type ProxyHandle, SANDBOX_CREATE_RULES } from '@asf/seams';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { crashMidBuild, doomedService, restart } from './support/crash.js';
 import { dropTemplates, hasDatabase } from './support/db.js';
@@ -56,9 +56,11 @@ describe.skipIf(!hasDatabase).each(BOTH_ROUTES)('(bd), (be), (bh) the sandbox an
     w = await World.create(tag('be'), { route });
     const { key, runId } = await w.accepted();
     // While the build step is live (its agent done, its result not yet read), the run proxy dies.
+    const lostIds: string[] = [];
     w.sandbox.duringNext('build-or-fix', async () => {
       const [h] = await w.proxy.list(runId);
       if (!h) throw new Error('no live proxy for the run');
+      lostIds.push(h.id);
       await w.proxy.crash(h);
     });
     await w.tick();
@@ -73,12 +75,21 @@ describe.skipIf(!hasDatabase).each(BOTH_ROUTES)('(bd), (be), (bh) the sandbox an
     expect(await w.fakeSandbox.list(runId)).toEqual([]);
     expect(await w.forge.listOpenPRs(w.repo)).toHaveLength(0);
 
-    // The next attempt runs on a new microVM behind a new proxy and merges.
+    // The next attempt runs on a new microVM behind a new proxy and merges. Proxies are told apart
+    // by handle ID, not URL: the lost proxy's port is free again and the OS may hand it back.
+    let nextLive: ProxyHandle[] = [];
+    w.sandbox.duringNext('build-or-fix', async () => {
+      nextLive = await w.proxy.list(runId);
+    });
     await w.tick();
     const waiting = await w.item(key);
     expect(waiting.run).toMatchObject({ id: runId, state: 'waiting', waitKind: 'ci' });
+    expect(lostIds).toHaveLength(1);
+    expect(nextLive).toHaveLength(1);
+    expect(nextLive[0]?.id).not.toBe(lostIds[0]);
     const creates = w.sandbox.creates.filter((c) => c.runId === runId);
-    expect(new Set(creates.map((c) => c.proxy?.url)).size).toBe(creates.length);
+    expect(creates).toHaveLength(2);
+    expect(creates.at(-1)?.proxy?.url).toBe(nextLive[0]?.sandbox.url);
     await w.mergeOnApproval(key);
     expect((await w.item(key)).item.state).toBe('merged');
   }, 120_000);
@@ -110,12 +121,21 @@ describe.skipIf(!hasDatabase).each(BOTH_ROUTES)('(bd), (be), (bh) the sandbox an
     expect(names.lastIndexOf('run.requeued')).toBeLessThan(names.lastIndexOf('sandbox.reaped'));
     expect((await w.item(key)).run).toMatchObject({ id: runId, state: 'queued', attempts: 1 });
 
-    // The run resumes on a new pair and merges.
+    // The run resumes on a new pair and merges. Proxies are told apart by handle ID, not URL: the
+    // orphan's port is free again once the reaper stops it, and the OS may hand it back.
+    const orphanId = orphanProxies[0]?.id;
+    let resumedLive: ProxyHandle[] = [];
+    w.sandbox.duringNext('build-or-fix', async () => {
+      resumedLive = await w.proxy.list(runId);
+    });
     await svc.tick();
     expect((await w.item(key)).run).toMatchObject({ id: runId, state: 'waiting', waitKind: 'ci' });
+    expect(resumedLive).toHaveLength(1);
+    expect(resumedLive[0]?.id).not.toBe(orphanId);
+    expect((await w.proxy.list()).map((h) => h.id)).not.toContain(orphanId);
     const after = w.sandbox.creates.filter((c) => c.runId === runId).map((c) => c.proxy?.url);
     expect(after).toHaveLength(1);
-    expect(after[0]).not.toBe(orphanProxies[0]?.sandbox.url);
+    expect(after[0]).toBe(resumedLive[0]?.sandbox.url);
     await w.mergeOnApproval(key);
     expect((await w.item(key)).item.state).toBe('merged');
   }, 180_000);

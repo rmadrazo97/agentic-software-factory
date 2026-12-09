@@ -170,6 +170,32 @@ export class GitHubForge implements Forge {
     });
   }
 
+  /**
+   * #4: the mirror holding `commit`, which no branch may reach (a pinned pack commit only its tag
+   * reaches, or one whose branch was deleted). By SHA first; when the forge refuses an unadvertised
+   * SHA, through `refs/tags/<tag>`. Either way the commit itself must then be in the mirror: a tag
+   * moved to another commit brings that one, and the check below still fails.
+   */
+  async mirrorCommit(r: Repo, commit: string, o: { tag?: string } = {}): Promise<{ gitDir: string }> {
+    checkRepo(r);
+    if (!isSha(commit)) throw new ForgeError('not-found', 'not a commit SHA');
+    if (o.tag !== undefined && !isValidBranchName(o.tag)) {
+      throw new ForgeError('not-found', 'not a tag name');
+    }
+    const gitDir = this.mirrorDir(r);
+    if (existsSync(gitDir) && (await revParse(gitDir, commit)) === commit) return { gitDir };
+    return this.withLock(gitDir, async () => {
+      if (!existsSync(gitDir)) await mkdir(dirname(gitDir), { recursive: true, mode: 0o700 });
+      await this.transport.initBare(gitDir);
+      const token = await this.auth.installationToken(r, 'read');
+      if (!(await this.transport.fetchCommit(r, gitDir, commit, token)) && o.tag !== undefined) {
+        await this.transport.fetchTag(r, gitDir, o.tag, token);
+      }
+      if ((await revParse(gitDir, commit)) !== commit) throw new ForgeError('not-found', 'commit not in the mirror');
+      return { gitDir };
+    });
+  }
+
   /** Makes sure `sha` is in the mirror (fetching it if needed) and returns the mirror. */
   private async mirrorWith(r: Repo, sha: string): Promise<string> {
     const gitDir = this.mirrorDir(r);

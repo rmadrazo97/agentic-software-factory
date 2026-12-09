@@ -4,13 +4,27 @@
 // `packs.allow`). Their text joins the kit text of that app's spec, build, fix, verify and review
 // steps, and of no other app's. Text only: a skill never widens tools, egress or credentials.
 // Absent: nothing changes (no skill text, `EffectiveConfig.apps.<app>.skills` absent).
+// Issue 14 (tiers): `spec.skills` is the factory-wide tier, every app's; an app's own list adds to
+// it (`tieredSkillRefs`). `<pack>:<name>` may also name a skill of a pinned add-on pack (locked,
+// under `packs.allow`), loaded from that pack at the step's start like a core skill.
 
 /** One attached skill as the applied configuration holds it. */
 export type EffectiveAppSkill =
   /** A local skill: its file at the applied commit and its body (frontmatter removed). */
   | { ref: string; source: 'local'; path: string; body: string }
-  /** A pack skill: its text comes from the locked pack at launch (fail closed when it has none). */
+  /**
+   * A pack skill (`core`, or a pinned add-on pack): its text comes from the locked pack at launch
+   * (fail closed when it has none).
+   */
   | { ref: string; source: 'pack'; alias: string; name: string };
+
+/**
+ * Issue 14: the refs one app gets, in order: the factory-wide tier (`spec.skills`), then the app's
+ * own (`apps.<app>.skills`) that the first does not already hold (a ref in both is loaded once).
+ */
+export function tieredSkillRefs(factory: readonly string[] | undefined, app: readonly string[] | undefined): string[] {
+  return [...new Set([...(factory ?? []), ...(app ?? [])])];
+}
 
 /** The step kinds an app's skills reach. `review` is AU-4's step: it reaches it once that step exists. */
 export const APP_SKILL_STEP_KINDS = ['spec', 'build', 'fix', 'verify', 'review'] as const;
@@ -19,11 +33,11 @@ export function isAppSkillStepKind(kind: string): kind is AppSkillStepKind {
   return (APP_SKILL_STEP_KINDS as readonly string[]).includes(kind);
 }
 
-/** At most this many skills per app (the schema's `maxItems`). */
+/** At most this many skills per app, the factory-wide tier's included. */
 export const APP_SKILLS_MAX = 8;
 /** A local `SKILL.md` larger than this is refused (kit text goes into every step's system prompt). */
 export const APP_SKILL_MAX_BYTES = 16 * 1024;
-/** All of one app's local skill files together. */
+/** All of one app's local skill files together (the factory-wide tier's included). */
 export const APP_SKILLS_TOTAL_MAX_BYTES = 48 * 1024;
 /** A local skill's frontmatter `description`, one line. */
 export const APP_SKILL_DESCRIPTION_MAX = 1024;
@@ -47,10 +61,14 @@ export const VISUAL_SKILLS_ALIAS = 'visual';
 export const ATTACHABLE_VISUAL_SKILLS = ['flow', 'mock', 'status', 'explain'] as const;
 // ---- end AU-19 ----
 
-/** The core skills a step's own kit text already carries: attaching them again adds nothing. */
+/**
+ * The pack skills a step's own kit text already carries: attaching them again adds nothing. Issue
+ * 14: a `spec` kit carries `new-product:new-product` while that pack is pinned, and a ref to it
+ * validates only while it is.
+ */
 const KIT_CARRIES: Readonly<Partial<Record<AppSkillStepKind, readonly string[]>>> = {
   verify: ['core:verify'],
-  spec: ['core:interview', 'core:spec'],
+  spec: ['core:interview', 'core:spec', 'new-product:new-product'],
   review: ['core:review'],
 };
 

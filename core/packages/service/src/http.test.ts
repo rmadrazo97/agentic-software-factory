@@ -16,6 +16,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ACTION_OWNERS, type ActionHandler, type Caller, type ServiceLogger } from './context.js';
 import { createHttpApi, type HttpApi, HttpSetupError } from './http.js';
+import { SCHEMA_BEHIND_MESSAGE } from './schema-behind.js';
 
 const TOKEN = 'T'.repeat(48);
 const SLACK_TOKEN = 'S'.repeat(48);
@@ -277,6 +278,57 @@ describe('refusals', () => {
     const r = await raw('/v1/pause');
     expect(r.status).toBe(500);
     expect(r.json.error).toEqual({ code: 'internal', message: 'internal error' });
+  });
+
+  it('#33: a missing table or column names a database behind the code, in fixed text', async () => {
+    const missing = (code: string) =>
+      Object.assign(new Error('relation "item_visuals" does not exist'), { name: 'DatabaseError', code });
+    const logged: { event: string; fields: unknown }[] = [];
+    const a = createHttpApi({
+      apiToken: TOKEN,
+      owner: OWNER,
+      log: { info() {}, warn() {}, error: (event, fields) => logged.push({ event, fields }) },
+    });
+    registerAll(a);
+    const u = await a.listen(0);
+    try {
+      next.pause = async () => {
+        throw missing('42P01');
+      };
+      const res = await fetch(`${u}/v1/pause`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${TOKEN}`, [DOOR_HEADER]: 'cli', 'content-type': 'application/json' },
+        body: '{}',
+      });
+      const r = { status: res.status, body: await res.text() };
+      expect(r.status).toBe(500);
+      const err = (JSON.parse(r.body) as { error: { code: string; rule: string; message: string } }).error;
+      expect(err.code).toBe('internal');
+      expect(err.rule).toBe('schema-behind');
+      expect(err.message).toBe(SCHEMA_BEHIND_MESSAGE);
+      expect(r.body).not.toContain('item_visuals');
+      expect(logged).toContainEqual({
+        event: 'http.handler_failed',
+        fields: { action: 'pause', door: 'cli', error: 'DatabaseError', rule: 'schema-behind' },
+      });
+    } finally {
+      await a.close();
+    }
+
+    // The invoker (MCP door, the intake's calls) answers the same; a wrapped cause counts too.
+    next.resume = async () => {
+      throw new Error('store failed', { cause: missing('42703') });
+    };
+    const e = await api.invoker.call('resume', {}, { door: 'mcp' }).catch((x: unknown) => x);
+    expect(e).toMatchObject({ code: 'internal', rule: 'schema-behind', message: SCHEMA_BEHIND_MESSAGE });
+
+    // Any other database error stays a bare internal error.
+    next.resume = async () => {
+      throw missing('23502');
+    };
+    const other = await api.invoker.call('resume', {}, { door: 'mcp' }).catch((x: unknown) => x);
+    expect(other).toMatchObject({ code: 'internal', message: 'internal error' });
+    expect((other as ApiError).rule).toBeUndefined();
   });
 
   it('masks secrets in an ApiError message', async () => {
