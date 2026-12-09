@@ -263,9 +263,14 @@ function addFactoryRows(
   for (const [alias, src] of Object.entries(spec.packs ?? {})) {
     rows.add(`packs.${alias}.git`, src.git, at('packs', alias, 'git'));
     rows.add(`packs.${alias}.ref`, src.ref, at('packs', alias, 'ref'));
+    // AU-11: a pack pinned from a folder of its repo; absent (the repo root), no row.
+    rows.add(`packs.${alias}.path`, src.path, at('packs', alias, 'path'));
   }
   addPackRows(rows, tree, f, resolved);
 }
+
+/** A locked pack's values; `path` (AU-11) only when the lock states it (`RowList` skips an absent value). */
+const LOCKED_KEYS = ['git', 'ref', 'commit', 'contentHash', 'path'] as const;
 
 /** `EffectiveConfig.pack` (the locked core entry, from the lock) and every lock entry as written. */
 function addPackRows(rows: RowList, tree: Tree, f: ManifestFile, resolved: PackResolution): void {
@@ -273,7 +278,15 @@ function addPackRows(rows: RowList, tree: Tree, f: ManifestFile, resolved: PackR
   if (resolved.pack && lock) {
     const at = (...rest: string[]) => fileOrigin(lock, ['packs', CORE_PACK_ALIAS, ...rest]);
     rows.add('pack.alias', resolved.pack.alias, at());
-    for (const k of ['git', 'ref', 'commit', 'contentHash'] as const) rows.add(`pack.${k}`, resolved.pack[k], at(k));
+    for (const k of LOCKED_KEYS) rows.add(`pack.${k}`, resolved.pack[k], at(k));
+    // `EffectiveConfig.addOnPacks` (v0.8 VS-6, v1.x NPR, AU-19): each add-on that resolved, from its
+    // lock lines.
+    for (const entry of [resolved.security, resolved.newProduct, resolved.visual]) {
+      if (!entry) continue;
+      const add = (...rest: string[]) => fileOrigin(lock, ['packs', entry.alias, ...rest]);
+      rows.add(`addOnPacks.${entry.alias}.alias`, entry.alias, add());
+      for (const k of LOCKED_KEYS) rows.add(`addOnPacks.${entry.alias}.${k}`, entry[k], add(k));
+    }
   } else {
     // No lock (or one that disagrees): no pack, and every run fails start check `lock`.
     const declared = (f.parsed.value as Factory).spec.packs?.[CORE_PACK_ALIAS];
@@ -283,7 +296,7 @@ function addPackRows(rows: RowList, tree: Tree, f: ManifestFile, resolved: PackR
   const doc = lock.parsed.value as FactoryLock;
   rows.add('lock.lockVersion', doc.lockVersion, fileOrigin(lock, ['lockVersion']));
   for (const [alias, entry] of Object.entries(doc.packs)) {
-    for (const k of ['git', 'ref', 'commit', 'contentHash'] as const) {
+    for (const k of LOCKED_KEYS) {
       rows.add(`lock.${alias}.${k}`, entry[k], fileOrigin(lock, ['packs', alias, k]));
     }
   }
