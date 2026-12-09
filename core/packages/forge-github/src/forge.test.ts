@@ -782,6 +782,50 @@ describe('pull requests, checks, reviews, merge', () => {
     await expect(e.forge.merge(e.repo, n, c, 'ASF-9: t')).resolves.toMatchObject({ sha: expect.any(String) });
   });
 
+  /** Ruleset 1 with its pull-request rule's review parameters replaced. */
+  const withReviewParams = (params: Record<string, unknown>) =>
+    loadShippedRulesets().map((r) =>
+      r.id === 1
+        ? {
+            ...r,
+            rules: r.rules.map((x) =>
+              x.type === 'pull_request' ? { ...x, parameters: { ...x.parameters, ...params } } : x,
+            ),
+          }
+        : r,
+    );
+
+  it('issue #35: a count of 0 with the last-push approval still wants one approval (read and merge agree)', async () => {
+    const e = await setup({
+      rulesets: withReviewParams({
+        required_approving_review_count: 0,
+        require_code_owner_review: false,
+        require_last_push_approval: true,
+      }),
+    });
+    await expect(e.forge.branchRules(e.repo, 'main')).resolves.toMatchObject({ approvals: 1, codeOwnerReview: false });
+    const { c, n } = await openPr(e);
+    // No approval: GitHub refuses, as the read said it would.
+    expect(await codeOf(e.forge.merge(e.repo, n, c, 'ASF-9: t'))).toBe('not-mergeable');
+    // An approval on the head from someone other than the last pusher (the App): merged.
+    e.emu.addUser('ghu_someoneElse000001', { login: 'someone', id: 2002 });
+    e.emu.addReview(e.repo, n, { authorId: 2002, state: 'APPROVED', commitSha: c, body: '' });
+    await expect(e.forge.merge(e.repo, n, c, 'ASF-9: t')).resolves.toMatchObject({ sha: expect.any(String) });
+  });
+
+  it('issue #35: a count of 0 without the last-push approval merges with no review', async () => {
+    const e = await setup({
+      rulesets: withReviewParams({
+        required_approving_review_count: 0,
+        require_code_owner_review: false,
+        require_last_push_approval: false,
+      }),
+    });
+    await expect(e.forge.branchRules(e.repo, 'main')).resolves.toMatchObject({ approvals: 0 });
+    const { c, n } = await openPr(e);
+    await expect(e.forge.merge(e.repo, n, c, 'ASF-9: t')).resolves.toMatchObject({ sha: expect.any(String) });
+  });
+
   it('a head that moves between the check and the merge is head-mismatch (GitHub 409)', async () => {
     const e = await setup();
     const { c, n } = await openPr(e);

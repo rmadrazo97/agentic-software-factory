@@ -61,6 +61,7 @@ export {
   type EditOutput,
   EGRESS_ORDER,
   ENVIRONMENTS,
+  type EnsureLabelResult,
   type Environment,
   EVENT_KINDS,
   EVENT_LEVELS,

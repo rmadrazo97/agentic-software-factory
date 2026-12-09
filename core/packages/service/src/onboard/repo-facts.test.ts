@@ -11,6 +11,7 @@ import {
   contractCheckRequired,
   licenceCheckFound,
   readRepoFacts,
+  readReviewsMark,
 } from './repo-facts.js';
 import { OWNER } from './testing/fixtures.js';
 
@@ -89,6 +90,36 @@ describe('licenceCheckFound (v0.8 3.7, no level depends on it)', () => {
     expect(licenceCheckFound(null, ['ci'])).toBeNull();
     expect(licenceCheckFound([wf('.github/workflows/ci.yml')], null)).toBeNull();
     expect(licenceCheckFound([wf('.github/workflows/big.yml', null)], ['ci'])).toBeNull();
+  });
+});
+
+// Issue #35: forge-github reads `require_last_push_approval: true` as one required approval whatever
+// the count (its `mapping.test.ts` and the emulator's `forge.test.ts` pin that), so the rules below
+// are what a ruleset at count 0 with the last-push approval kept reads as.
+describe('readReviewsMark (decision 75; issue #35)', () => {
+  let forge: FakeForge;
+  const shop: Repo = { owner: 'owner', name: 'shop' };
+  beforeEach(async () => {
+    forge = new FakeForge({ owner: OWNER });
+    await forge.addRepo(shop, { CODEOWNERS: '* @owner\n' });
+  });
+  afterEach(() => forge.cleanup());
+  const mark = async (approvals: number, codeOwnerReview: boolean) => {
+    forge.setBranchRules(shop, 'main', { ...FAKE_DEFAULT_RULES, approvals, codeOwnerReview });
+    return readReviewsMark(forge, shop);
+  };
+
+  it('count 0 + code-owner review + last-push approval (one approval): required, where it read optional before', async () => {
+    expect(await mark(1, true)).toBe('required');
+  });
+
+  it('count 0 + last-push approval without code-owner review (one approval): still optional', async () => {
+    expect(await mark(1, false)).toBe('optional');
+  });
+
+  it('count 0 with neither: optional, as before', async () => {
+    expect(await mark(0, true)).toBe('optional');
+    expect(await mark(0, false)).toBe('optional');
   });
 });
 

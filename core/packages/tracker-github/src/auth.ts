@@ -1,7 +1,7 @@
 // App authentication for the tracker repo (plan §3.1: the App gains issues (write) on the tracker
 // repo only). Every token is scoped to that one repository and to `issues` + `metadata`: reads
-// carry a read-only token; write is asked for only to create an item, label it "Merged" and link
-// the pull request. Tokens live in auth-app's in-memory cache and leave the process only as an
+// carry a read-only token; write is asked for only to create an item, label it "Merged", link
+// the pull request, post a status comment (AU-2) and create the missing poll label (issue #35). Tokens live in auth-app's in-memory cache and leave the process only as an
 // HTTP header to the REST API. Nothing here logs.
 
 import { TrackerError } from '@asf/seams';
@@ -89,6 +89,16 @@ export class TrackerAuth {
     for (const [p, v] of Object.entries(data.permissions ?? {})) if (typeof v === 'string') permissions[p] = v;
     this.installation = { id: data.id, permissions };
     return this.installation;
+  }
+
+  /**
+   * Issue #35: whether the installation holds Issues write on the tracker repo. With `fresh`, the
+   * cached installation is dropped first, so a permission the owner granted since is seen.
+   */
+  async holdsIssuesWrite(fresh = false): Promise<boolean> {
+    if (fresh) this.installation = null;
+    const held = (await this.installationOf()).permissions.issues;
+    return held === 'write' || held === 'admin';
   }
 
   /** A token for the tracker repo only, with the permissions of `cls` only. */

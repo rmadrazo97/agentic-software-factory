@@ -828,7 +828,10 @@ spec:
 ```
 
 - **`reviews: optional`** says you relaxed required reviews on that repo's default branch (in
-  ruleset 1: `required_approving_review_count: 0`, `require_code_owner_review: false`). The CI
+  ruleset 1: `required_approving_review_count: 0`, `require_code_owner_review: false`, and
+  `require_last_push_approval: false`: untick "Require approval of the most recent reviewable
+  push", which still asks for one approval at a count of 0 and which the factory reads as one
+  required approval, issue #35). The CI
   credential check (§11) then accepts the branch without a review, and still requires a pull
   request, at least one required status check, the force-push and deletion blocks (ruleset 1's
   `non_fast_forward` and `deletion`; any active ruleset counts, org ones too), no App bypass, and

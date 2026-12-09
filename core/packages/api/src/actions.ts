@@ -82,6 +82,7 @@ import {
 import { BriefBodySchema, STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
 // AU-7: the optional `vmToolchains` action (the PoC VM's toolchains, wanted against found).
 import { VmToolchainsViewSchema } from './toolchains.js';
+import { APP_TRACKER_LABEL_STATES } from './tracker.js';
 import { AlertWeekCountsSchema } from './triggers.js';
 import { IsoWeekSchema } from './week.js';
 
@@ -1052,6 +1053,24 @@ export const ACTIONS = {
           reviewAgent: z
             .object({ kit: z.enum(REVIEW_KIT_STATES) })
             .strict()
+            .optional(),
+          /**
+           * Issue #35: each app tracker's poll label (`apps.<app>.tracker: issues`) on the app's
+           * repo, which the factory creates through its App when missing. `missing`: the App may not
+           * create it (no Issues write on that repo), so a person cannot label an issue there yet;
+           * `unknown`: not checked yet or the check failed. Absent: no app tracker, or an older service.
+           */
+          appTrackers: z
+            .array(
+              z
+                .object({
+                  app: AppNameSchema,
+                  repo: RepoSchema,
+                  label: z.string().min(1),
+                  state: z.enum(APP_TRACKER_LABEL_STATES),
+                })
+                .strict(),
+            )
             .optional(),
         })
         .strict(),

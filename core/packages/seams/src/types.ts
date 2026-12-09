@@ -420,6 +420,11 @@ export interface Review {
 
 export interface BranchRules {
   requiresPR: boolean;
+  /**
+   * The fewest approvals on the head the forge asks for before a merge. On GitHub, a rule that wants
+   * the most recent push approved by someone other than its pusher counts as at least 1, whatever
+   * the configured count (issue #35).
+   */
   approvals: number;
   codeOwnerReview: boolean;
   /** Null when the forge does not say (treated as "can bypass": fail closed). */
