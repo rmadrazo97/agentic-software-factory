@@ -28,7 +28,13 @@ export interface RaiseStoreContractEnv {
 }
 
 export const CONTRACT_APP = 'web';
-const T0 = new Date('2026-12-01T10:00:00Z');
+/**
+ * The contract's "now": yesterday (UTC) at 10:00, by real time. On Postgres a raised text lives 30
+ * days from the earlier of this and the database's `now()`, and `pendingEvidence` reads it against
+ * `now()`: a fixed date (it was 2026-12-01) read every text as expired 30 days after it. The fixed
+ * hour keeps the UTC-day arithmetic below as it was.
+ */
+const T0 = new Date(Math.floor(Date.now() / DAY_MS) * DAY_MS - DAY_MS + 10 * 3_600_000);
 
 export interface RaiseCall {
   runId: string;

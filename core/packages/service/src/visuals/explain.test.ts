@@ -611,6 +611,7 @@ describe('the trusted viewer', () => {
 import { intakeModule } from '../intake/index.js';
 import {
   caller,
+  clockOnDbDay,
   effectiveConfig,
   freshDatabase,
   hasDatabase,
@@ -642,7 +643,8 @@ describe.skipIf(!hasDatabase)('triage with an explainer, on the store', () => {
     const repo = fakeRepo();
     await forge.addRepo(repo, { 'README.md': '# app\n' });
     cfg = effectiveConfig({ 'my-app': repo });
-    t = makeCtx({ store: db.store, forge, config: cfg, controlRepo: repo });
+    // On the database's day: the request text triage reads back lives 30 days by Postgres `now()`.
+    t = makeCtx({ store: db.store, forge, config: cfg, controlRepo: repo, clock: clockOnDbDay() });
     (t.ctx as { visuals?: VisualStore }).visuals = (db.store as unknown as { visuals: VisualStore }).visuals;
     http = new RecordingHttp();
     intakeModule.register(t.ctx, http);

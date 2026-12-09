@@ -289,9 +289,27 @@ export interface TestCtx {
   tracker: FakeTracker;
 }
 
-export function makeCtx(i: { store: Store; forge: Forge; config: EffectiveConfig | null; controlRepo: Repo }): TestCtx {
+/**
+ * A fake clock that starts on the database's day: yesterday (UTC) at 09:00, by real time. For a test
+ * on the real store that reads back what expires by Postgres `now()`: a request text (30 days from
+ * the earlier of the caller's clock and `now()`) or a parked run's wait (`expires_at <= now()`). On
+ * the fixed 2026-11-30 such a test went red from 2026-12-14 (a 14-day wait) or 2026-12-30 (a text).
+ */
+export function clockOnDbDay(): FakeClock {
+  const day = 86_400_000;
+  return new FakeClock(new Date(Math.floor(Date.now() / day) * day - day + 9 * 3_600_000));
+}
+
+export function makeCtx(i: {
+  store: Store;
+  forge: Forge;
+  config: EffectiveConfig | null;
+  controlRepo: Repo;
+  /** Default: 2026-11-30T09:00Z. A test that reads back what expires by Postgres `now()` uses `clockOnDbDay()`. */
+  clock?: FakeClock;
+}): TestCtx {
   const steps = new StubSteps();
-  const clock = new FakeClock('2026-11-30T09:00:00Z');
+  const clock = i.clock ?? new FakeClock('2026-11-30T09:00:00Z');
   const log = new RecordingLogger();
   const state = { config: i.config, paused: false, killedApps: new Set<string>() };
   const sessionLane = new StubSessionLane(i.forge, () => state.config, OWNER.id);

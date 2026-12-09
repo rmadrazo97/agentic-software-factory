@@ -15,6 +15,7 @@ import { intakeModule } from './index.js';
 import { isUnacceptedAgentItem, mayAccept, mayShowRow, mayTriage } from './raised.js';
 import {
   caller,
+  clockOnDbDay,
   effectiveConfig,
   freshDatabase,
   hasDatabase,
@@ -130,7 +131,14 @@ async function world(tag: string): Promise<World> {
   const repo = fakeRepo();
   await forge.addRepo(repo, { 'README.md': '# app\n', 'src/a.ts': 'export const a = 1;\n' });
   forge.addUser(USER_TOKEN, { ...OWNER });
-  const t = makeCtx({ store: db.store, forge, config: effectiveConfig({ 'my-app': repo }), controlRepo: repo });
+  // On the database's day: the request texts these tests read back live 30 days by Postgres `now()`.
+  const t = makeCtx({
+    store: db.store,
+    forge,
+    config: effectiveConfig({ 'my-app': repo }),
+    controlRepo: repo,
+    clock: clockOnDbDay(),
+  });
   const http = new RecordingHttp();
   intakeModule.register(t.ctx, http);
   return { db, forge, repo, t, http };
@@ -375,7 +383,13 @@ describe.skipIf(!hasDatabase)('agent items: a failed triage (review F1)', () => 
       }
       return store.listWorkItems(f);
     };
-    const t = makeCtx({ store: broken, forge: w.forge, config: w.t.state.config, controlRepo: w.repo });
+    const t = makeCtx({
+      store: broken,
+      forge: w.forge,
+      config: w.t.state.config,
+      controlRepo: w.repo,
+      clock: w.t.clock,
+    });
     const http = new RecordingHttp();
     intakeModule.register(t.ctx, http);
     const out = await http.call('needsYou', {}, caller());

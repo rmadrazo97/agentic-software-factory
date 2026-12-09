@@ -7,6 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isoWeekOf } from '@asf/api';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { dropTemplates, hasDatabase } from './support/db.js';
 import { APP } from './support/repo.js';
@@ -146,7 +147,13 @@ describe.skipIf(!hasDatabase)('(bz, cb) the install', () => {
     // Each connection is one row; the two may land in either order (the digest pairs them).
     expect(rows.map((r) => (r.data as { kind: string }).kind).sort()).toEqual(['close', 'open']);
     expect(rows.every((r) => r.actor === 'service')).toBe(true);
-    const digest = await w.client.digest({});
+    // The week the digest counts the session in. Postgres stamps the rows with real time, while
+    // `digest({})` takes its week from the world clock, which this scenario moved 25 minutes on: in
+    // the last 25 minutes of a Sunday (UTC) that is the next ISO week, which holds no session. So
+    // the digest names the rows' own week.
+    const [openRow] = (await w.store.listLog({ limit: 1000 })).filter((e) => e.event === 'operator.access');
+    if (!openRow) throw new Error('no operator.access row');
+    const digest = await w.client.digest({ week: isoWeekOf(openRow.at) });
     expect(digest.operatorSessions).toHaveLength(1);
     // Decision 62: the cloud's pass logs in as the image's own user (no OS user of ours): class `other`.
     expect(digest.operatorSessions?.[0]).toMatchObject({ account: 'other', minutes: 25 });

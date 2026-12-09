@@ -8,8 +8,10 @@ import { openStore, type PgStore } from './store.js';
 import { baseUrl, type TestDb, templateDatabase, withAdmin } from './testing/db.js';
 
 let template: Awaited<ReturnType<typeof templateDatabase>> | undefined;
-const AT = new Date('2026-12-05T10:00:00Z');
 const DAY = 86_400_000;
+// Yesterday (UTC) at 10:00, by real time: `deleteExpired` also drops a lesson older than 12 months by
+// the database's `now()`, so a fixed date (it was 2026-12-05) would expire every lesson a year later.
+const AT = new Date(Math.floor(Date.now() / DAY) * DAY - DAY + 10 * 3_600_000);
 
 const lesson = (over: Partial<LessonInput> = {}): LessonInput => ({
   app: 'getrusty',
