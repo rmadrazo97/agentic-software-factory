@@ -304,8 +304,16 @@ describe('issue 41: a file absent from the report whose changed lines are not co
     red(pr({ [LIB]: `${LIB_RS}pub fn version() -> u32 {\n    1\n}\n` }), `not-in-report · \`${LIB}\``);
   });
 
-  it('an inline module, or a declaration that also holds code, fails', () => {
-    for (const extra of ['mod inline {\n}\n', 'pub use a::b; fn f() {}\n', 'pub use a::{\n    b(),\n};\n']) {
+  it('an inline module, a declaration that also holds code, or code hidden past a quote or comment, fails', () => {
+    for (const extra of [
+      'mod inline {\n}\n',
+      'pub use a::b; fn f() {}\n',
+      'pub use a::{\n    b(),\n};\n',
+      // Rust reads a raw string up to `"#` and a block comment up to `*/`: the fn is code.
+      '#[doc = r#"a"]\n// "#] pub fn evil() -> u32 { 1 }\n',
+      '#[cfg(all( /* )]\n// */ ))] pub fn evil() -> u32 { 1 }\n',
+      '#[doc = \'"\']\n// "] pub fn evil() -> u32 { 1 }\n',
+    ]) {
       repo.git('checkout', '-q', '-B', 'pr', 'main');
       repo.commit({ [LIB]: `pub mod a;\n${extra}` });
       writeUntracked('coverage/lcov.info', lcov('src/a.js'));
@@ -316,6 +324,11 @@ describe('issue 41: a file absent from the report whose changed lines are not co
   it('a string literal in code proves nothing: a changed declaration line in that file fails', () => {
     // The `// y` and `pub mod b;` lines could sit inside the string, so the file is not read.
     red(pr({ [LIB]: 'pub mod a;\nconst S: &str = "x\n// y\n";\npub mod b;\n' }), `not-in-report · \`${LIB}\``);
+  });
+
+  it('a block comment in the file proves nothing: a line added inside it fails', () => {
+    repo.commit({ [LIB]: 'pub mod a;\n/*\n*/\n' });
+    red(pr({ [LIB]: 'pub mod a;\n/*\n// */ pub fn evil() {}\n*/\n' }), `not-in-report · \`${LIB}\``);
   });
 
   it('only the changed lines are judged, as for a file in the report', () => {

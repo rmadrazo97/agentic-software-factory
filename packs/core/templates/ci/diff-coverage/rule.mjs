@@ -182,21 +182,23 @@ function addedIgnoreLines(repo, base, head, path) {
   return out.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++') && IGNORE_MARKERS.test(l)).length;
 }
 
-// Rust lines that hold no executable code. `\w` is ASCII only, so a raw or non-ASCII identifier
-// is judged code (fail closed).
-const RS_VIS = String.raw`(?:pub(?:\s*\([^()]*\))?\s+)?`;
+// Rust lines that hold no executable code. Each pattern admits only characters that cannot open a
+// string, a char literal or a block comment outside a trailing `//` comment, so every line starts
+// at the top level (the guard in rustNonExecutableLines covers the other lines). `\w` is ASCII
+// only, so a raw or non-ASCII identifier is judged code (fail closed).
+const RS_VIS = String.raw`(?:pub(?:\s*\([\w\s:]*\))?\s+)?`;
 const RS_TAIL = String.raw`\s*(?://.*)?$`;
 const RS_TREE = String.raw`[\w:{}*,\s]`; // a use tree: names, `::`, braces, `*`, commas, `as`
-const RS_STR = String.raw`"(?:[^"\\]|\\.)*"`; // a string closed on the same line
-const RS_ATTR_ITEM = String.raw`(?:[^[\]"]|${RS_STR})`;
+// An attribute's tokens: a whitelist of characters, and strings with no escape (`r"…"` included;
+// a `#`, `'` or `\` is judged code, so no raw string or char literal can hide a closing quote).
+const RS_ATTR_ITEM = String.raw`(?:[\w\s(),=:!.]|"[^"\\]*")`;
 const RUST_LINE = [
   /^\s*$/, // blank
   /^\s*\/\/.*$/, // a line comment, doc comments (`///`, `//!`) included
   new RegExp(String.raw`^\s*${RS_VIS}mod\s+\w+\s*;${RS_TAIL}`), // `mod x;`, never `mod x {`
   new RegExp(String.raw`^\s*${RS_VIS}use\s+${RS_TREE}+;${RS_TAIL}`),
   new RegExp(String.raw`^\s*extern\s+crate\s+\w+(?:\s+as\s+\w+)?\s*;${RS_TAIL}`),
-  // `#[…]` / `#![…]` alone on its line, brackets nested one deep, every string closed.
-  new RegExp(String.raw`^\s*#!?\[(?:${RS_ATTR_ITEM}|\[${RS_ATTR_ITEM}*\])*\]\s*$`),
+  new RegExp(String.raw`^\s*#!?\[${RS_ATTR_ITEM}*\]\s*$`), // `#[…]` / `#![…]` alone on its line
 ];
 // A use group over several lines (rustfmt's `pub use a::{` … `};`): only use-tree characters.
 const RS_USE_OPEN = new RegExp(String.raw`^\s*${RS_VIS}use\s+${RS_TREE}*\{${RS_TREE}*${RS_TAIL}`);
@@ -204,9 +206,9 @@ const RS_USE_ITEM = new RegExp(`^${RS_TREE}*${RS_TAIL}`);
 const RS_USE_END = new RegExp(`^${RS_TREE}*;${RS_TAIL}`);
 
 /**
- * The 1-based lines of a Rust file that are provably not code, or null when the file holds a
- * string literal outside such lines: a string opened in code could carry a line that only looks
- * like a declaration, so that file proves nothing.
+ * The 1-based lines of a Rust file that are provably not code, or null when another line holds a
+ * `"` or a `/*`: a string or block comment opened there could carry a line that only looks like
+ * a declaration (or end inside one, with code after it), so that file proves nothing.
  */
 export function rustNonExecutableLines(text) {
   const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
@@ -234,7 +236,7 @@ export function rustNonExecutableLines(text) {
     else if (RS_USE_OPEN.test(line)) group = [n];
   });
   for (const m of group ?? []) alone(m);
-  if (lines.some((l, i) => l.includes('"') && !ok.has(i + 1))) return null;
+  if (lines.some((l, i) => (l.includes('"') || l.includes('/*')) && !ok.has(i + 1))) return null;
   return ok;
 }
 
