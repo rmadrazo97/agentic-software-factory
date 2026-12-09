@@ -91,6 +91,15 @@ describe('AU-11: --instance picks the instance every command talks to', () => {
     expect(t.server.calls).toHaveLength(0);
   });
 
+  it('an empty ASF_INSTANCE is unset (the default instance), as poc.sh reads it; a bad one is refused', async () => {
+    await env({ env: { ASF_INSTANCE: '' } });
+    expect(await t.run('status')).toBe(0);
+    expect(t.stdout()).not.toContain('instance');
+    await env({ env: { ASF_INSTANCE: 'Acme' } });
+    expect(await t.run('status')).toBe(2);
+    expect(t.stderr()).toContain('is not an instance name');
+  });
+
   it('only leading options are read: a request’s text keeps --instance', () => {
     expect(splitInstanceFlag(['--instance', 'acme', 'status'])).toEqual({ flag: 'acme', rest: ['status'] });
     expect(splitInstanceFlag(['--instance=acme', 'up', '--all'])).toEqual({ flag: 'acme', rest: ['up', '--all'] });

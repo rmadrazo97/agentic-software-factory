@@ -421,6 +421,86 @@ describe('AU-11 #18: named instances', () => {
     expect(r.out).toMatch(/port 7471 \(api\) is also instance 'acme''s/);
   });
 
+  it("`up` claims the accept page's port too: a named instance on the page's default port is refused, naming the fix", async () => {
+    await mkdir(join(home, '.config/asf/setup'), { recursive: true, mode: 0o700 });
+    const acme = join(home, '.config/asf/instances/acme');
+    await mkdir(join(acme, 'setup'), { recursive: true, mode: 0o700 });
+    await writeFile(join(acme, 'setup/port-base'), '7471\n');
+    const yaml = (accept: string) =>
+      `ports:\n  api: 7471\n  mcp: 7472\n# deploy.accept.listen.port: 7463 (a comment is not a port)\ndeploy:\n  mode: local\n${accept}`;
+    // No accept page: nothing more is claimed, and up goes on as before.
+    await writeFile(join(acme, 'service.yaml'), yaml(''), { mode: 0o600 });
+    expect((await sh('asf_check_ports', { env: { ASF_INSTANCE: 'acme' }, file: POC })).code).toBe(0);
+    // The page on, with no port: it would bind 7463, the default instance's.
+    await writeFile(join(acme, 'service.yaml'), yaml('  accept:\n    url: "http://127.0.0.1:7473"\n'), {
+      mode: 0o600,
+    });
+    const r = await sh('asf_check_ports', { env: { ASF_INSTANCE: 'acme' }, file: POC });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("port 7463 (accept) is also instance 'default''s");
+    expect(r.out).toContain("set deploy.accept.listen.port: 7473 (this instance's block)");
+    // acme claims only a port it wrote: its mistake never blocks the default's own page on 7463.
+    const own = await sh('asf_instance_claims acme', { file: POC });
+    expect(own.out).not.toMatch(/ accept$/m);
+    await writeFile(
+      join(home, '.config/asf/service.yaml'),
+      'ports:\n  api: 7461\n  mcp: 7462\ndeploy:\n  accept: {}\n',
+      {
+        mode: 0o600,
+      },
+    );
+    expect((await sh('asf_check_ports', { file: POC })).code).toBe(0);
+    // Its own block's port: accepted, and another instance now sees 7473 as acme's.
+    await writeFile(
+      join(acme, 'service.yaml'),
+      yaml('  accept:\n    url: "http://127.0.0.1:7473"\n    listen:\n      host: 127.0.0.1\n      port: 7473\n'),
+      { mode: 0o600 },
+    );
+    expect((await sh('asf_check_ports', { env: { ASF_INSTANCE: 'acme' }, file: POC })).code).toBe(0);
+    expect((await sh('asf_port_claimed_by_other 7473', { file: POC })).out.trim()).toBe('acme accept');
+    // The default instance's own page on 7463 is still no clash with itself.
+    expect((await sh('asf_check_ports', { file: POC })).code).toBe(0);
+  });
+
+  it("a named instance's service.yaml names only its own folders and VM", async () => {
+    const seed = [
+      'control-repo owner/app',
+      'owner-login owner',
+      'owner-id 42',
+      'app-id 12345',
+      'client-id Iv1.factory',
+      `app-key-path ${home}/.config/asf/instances/acme/github-app.pem`,
+      'identity-client-id Iv1.identity',
+      'claude-version 2.1.3',
+      'extra-usage-off 2026-12-01',
+    ]
+      .map((kv) => `asf_state_set ${kv}`)
+      .join('; ');
+    const r = await sh(`asf_private_dir "$ASF_STATE_DIR"; step_ports >/dev/null; ${seed}; render_service_yaml`, {
+      env: { ASF_INSTANCE: 'acme' },
+    });
+    expect(r.code).toBe(0);
+    const paths = r.stdout.match(/\/\.(?:config|local\/share|cache)\/asf[^"\s]*/g) ?? [];
+    expect(paths.length).toBeGreaterThan(5);
+    for (const p of paths) expect(p, p).toMatch(/^\/\.(?:config|local\/share)\/asf\/instances\/acme(?:\/|$)/);
+    const doc = parse(r.stdout) as {
+      vm: { sshTarget: string };
+      ports: { api: number; mcp: number };
+      postgres: { url: string };
+    };
+    expect(doc.vm.sshTarget).toBe('asf-ctl@asf-acme-vm');
+    expect(doc.ports).toEqual({ api: 7471, mcp: 7472 });
+    expect(doc.postgres.url).toContain('localhost:7474/');
+    // As a user: under ~/.local/share/asf/instances/acme; as root (CI containers): /var/lib/asf/instances/acme.
+    expect(doc.postgres.url).toMatch(/\/asf\/instances\/acme\/pg\/run$/);
+  });
+
+  it('an empty --instance is refused, not taken for the default instance', async () => {
+    const r = await sh('asf_poc_main --instance "" status', { file: POC });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain('--instance needs a name');
+  });
+
   it('a port in use by another program is refused at up, and a free block skips it', async () => {
     const net = await import('node:net');
     const server = net.createServer();
