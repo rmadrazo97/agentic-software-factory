@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import {
   type Files,
@@ -18,6 +18,9 @@ import {
   workflowStep,
   writeExecutable,
 } from './testing/fixtures.js';
+
+// The looping cases run the rule as a process several times each: seconds under CI load.
+vi.setConfig({ testTimeout: 30_000 });
 
 const RULE = templatePath('diff-coverage', 'rule.mjs');
 const CONFIG = templatePath('diff-coverage', 'config.json');
