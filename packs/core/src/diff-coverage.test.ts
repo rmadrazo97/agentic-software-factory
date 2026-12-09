@@ -254,6 +254,80 @@ describe('inv-46: the diff-coverage rule on fixture repos', () => {
   });
 });
 
+describe('issue 41: a file absent from the report whose changed lines are not code', () => {
+  // getrusty's `lib.rs`: cargo llvm-cov writes no record for a file with no executable line.
+  const LIB_RS = [
+    '//! Core of the Maccy alternative clipboard manager: history, capture rules, search, storage,',
+    "//! settings and Rusty's icon. Nothing here needs a display or the system clipboard, so it is",
+    '//! fully covered by unit tests.',
+    '',
+    'pub mod history;',
+    'pub mod icon;',
+    'pub mod search;',
+    'pub mod settings;',
+    'pub mod store;',
+    '',
+    'pub use history::{History, Item, Offer, OfferResult, Watcher, MAX_TEXT_BYTES};',
+    'pub use search::search;',
+    'pub use settings::Settings;',
+    '',
+  ].join('\n');
+  const LIB = 'crates/app/src/lib.rs';
+
+  it('a Rust lib.rs of declarations only passes, and the summary names it', () => {
+    const r = pr({ [LIB]: LIB_RS });
+    green(r);
+    expect(r.stdout).toContain(`Not in the report, and no changed line is executable:\n- \`${LIB}\``);
+  });
+
+  it('attributes, extern crate, pub(crate) mod and a rustfmt-wrapped use group pass', () => {
+    green(
+      pr({
+        [LIB]: [
+          '#![doc = include_str!("../README.md")]',
+          '#![allow(dead_code)]',
+          'extern crate alloc;',
+          '/// The store.',
+          '#[cfg(feature = "store")]',
+          'pub(crate) mod store;',
+          'pub use history::{',
+          '    History, Item,',
+          '    Offer as O, // why',
+          '};',
+          '',
+        ].join('\n'),
+      }),
+    );
+  });
+
+  it('a Rust lib.rs with a fn fails', () => {
+    red(pr({ [LIB]: `${LIB_RS}pub fn version() -> u32 {\n    1\n}\n` }), `not-in-report · \`${LIB}\``);
+  });
+
+  it('an inline module, or a declaration that also holds code, fails', () => {
+    for (const extra of ['mod inline {\n}\n', 'pub use a::b; fn f() {}\n', 'pub use a::{\n    b(),\n};\n']) {
+      repo.git('checkout', '-q', '-B', 'pr', 'main');
+      repo.commit({ [LIB]: `pub mod a;\n${extra}` });
+      writeUntracked('coverage/lcov.info', lcov('src/a.js'));
+      red(rule(fakeDiffCover(work, { report: report({}) })), `not-in-report · \`${LIB}\``);
+    }
+  });
+
+  it('a string literal in code proves nothing: a changed declaration line in that file fails', () => {
+    // The `// y` and `pub mod b;` lines could sit inside the string, so the file is not read.
+    red(pr({ [LIB]: 'pub mod a;\nconst S: &str = "x\n// y\n";\npub mod b;\n' }), `not-in-report · \`${LIB}\``);
+  });
+
+  it('only the changed lines are judged, as for a file in the report', () => {
+    repo.commit({ [LIB]: 'pub mod a;\npub fn f() -> u32 {\n    1\n}\n' });
+    green(pr({ [LIB]: 'pub mod a;\npub mod b;\npub fn f() -> u32 {\n    1\n}\n' }));
+  });
+
+  it('a missing .ts file still fails, even when its changed lines are only comments', () => {
+    red(pr({ 'src/types.ts': '// The shared types.\n\n// More.\n' }), 'not-in-report · `src/types.ts`');
+  });
+});
+
 describe('the workflow reads the rule and its tool from the merge base', () => {
   const step = workflowStep('diff-coverage', 'Read the rule and its tool from the merge base');
 

@@ -10,8 +10,15 @@
 //
 // Red when a changed code file
 //   - has measurable changed lines and none of them was executed (`untested`),
-//   - is missing from the coverage report (`not-in-report`), or
+//   - is missing from the coverage report (`not-in-report`), unless the rule can prove that every
+//     changed line in it is non-executable (below), or
 //   - gains a coverage-ignore comment (`ignore-comment`, code health's suppression rule).
+// Some tools leave a file with no executable lines out of the report (cargo llvm-cov and a Rust
+// `lib.rs` of `pub mod` / `pub use` lines). For a language listed in NON_EXECUTABLE, a file absent
+// from the report passes when each changed line is one the language's classifier proves is not
+// code: blank, a comment, a module or import declaration, an attribute on a line of its own. Any
+// other changed line, any file in another language, or a file the classifier cannot read is still
+// `not-in-report`. No file is ever passed by its name.
 // Green when no changed file is code, or no changed code file breaks the rule. Anything the rule
 // cannot read (no merge base, no coverage file, a bad config, diff-cover failing or printing an
 // unknown shape) is red: the rule fails closed. diff-cover (pinned, Apache-2.0) measures the
@@ -22,7 +29,7 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -175,6 +182,101 @@ function addedIgnoreLines(repo, base, head, path) {
   return out.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++') && IGNORE_MARKERS.test(l)).length;
 }
 
+// Rust lines that hold no executable code. `\w` is ASCII only, so a raw or non-ASCII identifier
+// is judged code (fail closed).
+const RS_VIS = String.raw`(?:pub(?:\s*\([^()]*\))?\s+)?`;
+const RS_TAIL = String.raw`\s*(?://.*)?$`;
+const RS_TREE = String.raw`[\w:{}*,\s]`; // a use tree: names, `::`, braces, `*`, commas, `as`
+const RS_STR = String.raw`"(?:[^"\\]|\\.)*"`; // a string closed on the same line
+const RS_ATTR_ITEM = String.raw`(?:[^[\]"]|${RS_STR})`;
+const RUST_LINE = [
+  /^\s*$/, // blank
+  /^\s*\/\/.*$/, // a line comment, doc comments (`///`, `//!`) included
+  new RegExp(String.raw`^\s*${RS_VIS}mod\s+\w+\s*;${RS_TAIL}`), // `mod x;`, never `mod x {`
+  new RegExp(String.raw`^\s*${RS_VIS}use\s+${RS_TREE}+;${RS_TAIL}`),
+  new RegExp(String.raw`^\s*extern\s+crate\s+\w+(?:\s+as\s+\w+)?\s*;${RS_TAIL}`),
+  // `#[…]` / `#![…]` alone on its line, brackets nested one deep, every string closed.
+  new RegExp(String.raw`^\s*#!?\[(?:${RS_ATTR_ITEM}|\[${RS_ATTR_ITEM}*\])*\]\s*$`),
+];
+// A use group over several lines (rustfmt's `pub use a::{` … `};`): only use-tree characters.
+const RS_USE_OPEN = new RegExp(String.raw`^\s*${RS_VIS}use\s+${RS_TREE}*\{${RS_TREE}*${RS_TAIL}`);
+const RS_USE_ITEM = new RegExp(`^${RS_TREE}*${RS_TAIL}`);
+const RS_USE_END = new RegExp(`^${RS_TREE}*;${RS_TAIL}`);
+
+/**
+ * The 1-based lines of a Rust file that are provably not code, or null when the file holds a
+ * string literal outside such lines: a string opened in code could carry a line that only looks
+ * like a declaration, so that file proves nothing.
+ */
+export function rustNonExecutableLines(text) {
+  const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
+  const ok = new Set();
+  const alone = (n) => {
+    if (RUST_LINE.some((r) => r.test(lines[n - 1]))) ok.add(n);
+  };
+  let group = null; // the lines of an open use group
+  lines.forEach((line, i) => {
+    const n = i + 1;
+    if (group) {
+      if (RS_USE_END.test(line)) {
+        for (const m of [...group, n]) ok.add(m);
+        group = null;
+        return;
+      }
+      if (RS_USE_ITEM.test(line)) {
+        group.push(n);
+        return;
+      }
+      for (const m of group) alone(m);
+      group = null;
+    }
+    if (RUST_LINE.some((r) => r.test(line))) ok.add(n);
+    else if (RS_USE_OPEN.test(line)) group = [n];
+  });
+  for (const m of group ?? []) alone(m);
+  if (lines.some((l, i) => l.includes('"') && !ok.has(i + 1))) return null;
+  return ok;
+}
+
+/** Per file extension: the lines a coverage tool cannot measure. A language not listed has none. */
+export const NON_EXECUTABLE = { '.rs': rustNonExecutableLines };
+
+/** The head-side line numbers a one-file diff adds, or null when it is not one plain-text diff. */
+export function addedLineNumbers(diff) {
+  const added = [];
+  let next = 0;
+  let files = 0;
+  let inHunk = false;
+  for (const l of diff.split('\n')) {
+    if (l.startsWith('diff --git ')) {
+      if (++files > 1) return null;
+      inHunk = false;
+      continue;
+    }
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(l);
+    if (hunk) {
+      next = Number(hunk[1]);
+      inHunk = true;
+    } else if (!inHunk) {
+      if (l.startsWith('Binary files ') || l.startsWith('GIT binary patch')) return null;
+    } else if (l.startsWith('+')) added.push(next++);
+    else if (l.startsWith(' ')) next++;
+  }
+  return added;
+}
+
+/** True only when the file's language is listed and every line the change adds is not code. */
+function changesNoExecutableLine(repo, base, head, path) {
+  const ext = extname(path);
+  if (!Object.hasOwn(NON_EXECUTABLE, ext)) return false;
+  const diff = git(repo, 'diff', '-U0', '--no-color', '--no-ext-diff', '-M', base, head, '--', `:(literal)${path}`);
+  const text = git(repo, 'show', `${head}:${path}`);
+  if (diff === null || text === null) return false;
+  const added = addedLineNumbers(diff);
+  const ok = NON_EXECUTABLE[ext](text);
+  return added !== null && ok !== null && added.every((n) => ok.has(n));
+}
+
 /**
  * Applies the rule. `diffCover` is the pinned binary; it runs only when a changed file is code.
  * Never throws for a repo, report or tool problem: that is a red result.
@@ -227,6 +329,7 @@ export function evaluate(o) {
     };
   }
 
+  const unmeasured = [];
   const work = mkdtempSync(join(o.workDir ?? tmpdir(), 'diff-coverage-'));
   try {
     const reportFile = join(work, 'report.json');
@@ -250,7 +353,8 @@ export function evaluate(o) {
     else if (stats === null) failures.push({ code: 'report-unparsable', detail: 'diff-cover JSON' });
     for (const path of code) {
       if (!listed.has(path)) {
-        failures.push({ code: 'not-in-report', detail: config.coverage, path });
+        if (changesNoExecutableLine(o.repo, mb, head, path)) unmeasured.push(path);
+        else failures.push({ code: 'not-in-report', detail: config.coverage, path });
         continue;
       }
       const s = stats?.get(path);
@@ -260,7 +364,7 @@ export function evaluate(o) {
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
-  return { verdict: failures.length === 0 ? 'green' : 'red', files: code, failures };
+  return { verdict: failures.length === 0 ? 'green' : 'red', files: code, failures, unmeasured };
 }
 
 /** The job summary. Paths are the repo's own file names; nothing from a tool's output is printed. */
@@ -268,6 +372,11 @@ export function renderSummary(r) {
   const lines = [`## diff-coverage: ${r.verdict === 'green' ? 'pass' : 'fail'}`, ''];
   if (r.note) lines.push(`${r.note}.`, '');
   if (r.files.length > 0) lines.push(`Changed code files: ${r.files.length}.`, '');
+  if (r.unmeasured?.length > 0) {
+    lines.push('Not in the report, and no changed line is executable:');
+    for (const p of r.unmeasured) lines.push(`- \`${p}\``);
+    lines.push('');
+  }
   if (r.failures.length > 0) {
     lines.push('**Fails:**');
     for (const f of r.failures) lines.push(`- ${f.code}${f.path ? ` · \`${f.path}\`` : ''}: ${f.detail}`);
