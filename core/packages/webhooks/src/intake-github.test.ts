@@ -1,6 +1,7 @@
 // GitHub source: recorded-shape fixtures, then adversarial cases. Each case asserts the three
 // things TRG-2 and TRG-5 promise: the outcome, that no wake-up (run) follows a refusal, and that
 // nothing from the body reaches the wake-up, the ledger or telemetry.
+import { FakeClock } from '@asf/seams/fakes';
 import { describe, expect, it } from 'vitest';
 import type { WakeUp } from './contract.js';
 import { createHookIntake } from './intake.js';
@@ -206,7 +207,10 @@ describe('replay (TRG-2)', () => {
   });
 
   it('a full ledger fails closed: 503, no wake-up', async () => {
-    const r = await rig({ ledger: new MemoryDeliveryLedger({ maxEntries: 2 }) });
+    // The ledger reads the intake's clock. On the system clock it read the rig's fixed-date rows as
+    // expired once real time passed their expiry (2026-12-07), pruned them, and never filled.
+    const clock = new FakeClock();
+    const r = await rig({ clock, ledger: new MemoryDeliveryLedger({ maxEntries: 2, clock }) });
     expect((await r.intake.receive(prDelivery())).outcome).toBe('woken');
     const res = await r.intake.receive(
       githubDelivery({
