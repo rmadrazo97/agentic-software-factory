@@ -292,8 +292,18 @@ describe('issue 14: the factory-wide tier (spec.skills)', () => {
   it('the caps hold for what an app gets: the factory tier and its own list together', () => {
     const names = Array.from({ length: 9 }, (_, i) => `s${i}`);
     const extra = Object.fromEntries(names.map((n) => [`.factory/skills/${n}/SKILL.md`, skillMd(n)]));
-    // Nine in spec.skills alone.
+    // Nine in spec.skills alone: one problem, not one more per app with a list of its own.
     expect(rules(v01Files(factorySkills(names), extra))).toEqual(['app-skill.count']);
+    const overAndOwn = validateFactory(
+      v01Files((d) => {
+        twoApps(d);
+        factorySkills(names)(d);
+        withSkills(['s0'])(d);
+        withSkills(['s1'], 'other')(d);
+      }, extra),
+      target,
+    ).problems;
+    expect(overAndOwn.map((p) => p.message)).toEqual(['spec.skills lists 9 skills; at most 8 (every app gets them)']);
     // Five plus four, each list under the cap.
     const both = validateFactory(
       v01Files((d) => {
@@ -313,6 +323,20 @@ describe('issue 14: the factory-wide tier (spec.skills)', () => {
       withSkills(four.slice(2))(d);
     }, bigFiles);
     expect(rules(size)).toEqual(['app-skill.size']);
+  });
+
+  it('no app declared: a spec.skills local skill is noted as not loaded, never as loaded for every app', () => {
+    const r = validateFactory(
+      v01Files((d) => {
+        delete d.factory.spec.apps;
+        delete d.policy.spec.apps;
+        factorySkills(['rust-errors'])(d);
+      }, RUST),
+      target,
+    );
+    expect(r.notices.filter((n) => n.rule.startsWith('skill-')).map((n) => [n.rule, n.message])).toEqual([
+      ['skill-not-loaded', expect.stringContaining('spec.skills lists it, but factory.yaml declares no app')],
+    ]);
   });
 
   it('localSkillPaths reads the factory tier’s local skills too', () => {

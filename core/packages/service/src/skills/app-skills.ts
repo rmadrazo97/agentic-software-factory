@@ -13,14 +13,16 @@
 import {
   type AddOnPack,
   type AddOnPackContents,
+  APP_SKILLS_TOTAL_MAX_BYTES,
   type AppSkillStepKind,
   appSkillRefsFor,
   type CorePack,
   type EffectiveAppSkill,
   type EffectiveConfig,
   isAddOnPack,
+  VISUAL_SKILLS_ALIAS,
 } from '@asf/api';
-import type { PackSource } from '../context.js';
+import { PackRefused, type PackSource } from '../context.js';
 import { packsAllowOf } from '../packs/allow.js';
 
 /** One skill's text as a step receives it. */
@@ -79,7 +81,7 @@ function attachedFor(config: Pick<EffectiveConfig, 'apps'>, app: string, stepKin
   return attached.filter((s) => refs.has(s.ref));
 }
 
-type AddOnLoaders = Pick<PackSource, 'loadSecurity' | 'loadNewProduct' | 'loadVisual'>;
+type AddOnLoaders = Pick<PackSource, 'loadSecurity' | 'loadNewProduct'>;
 
 /**
  * Issue 14: the add-on packs whose skills reach `app`'s step of `stepKind`, each loaded by the pack
@@ -131,9 +133,108 @@ async function loadAddOn(
   if (alias === 'new-product' && locks?.['new-product'] && src?.loadNewProduct) {
     return (await src.loadNewProduct(locks['new-product'], allow)).pack;
   }
-  if (alias === 'visual' && locks?.visual && src?.loadVisual) return src.loadVisual(locks.visual, allow);
+  // No `visual` branch: `visual:` refs never reach here (`appSkillRefsFor` leaves them out of a
+  // step's skills, `addOnSkillProblems` skips them); AU-19's own path loads that pack.
   return null;
 }
+
+/** A skills problem of the version being applied (the shape of `SpecProblem`). */
+export interface AppSkillApplyProblem {
+  file: string;
+  line: null;
+  rule: string;
+  layer: 'resolve' | 'subset';
+  message: string;
+  fix: string;
+}
+
+/**
+ * Issue 14, at apply: every add-on pack a skills list names (`spec.skills`, `apps.<app>.skills`)
+ * loads through the pack source's checks and ships each named skill under its own `<alias>:<name>`;
+ * and each app's skill text, its local bodies and its add-on skills together, stays within
+ * `APP_SKILLS_TOTAL_MAX_BYTES` (core pack skills are the pack's own and are not counted, nor are
+ * `visual:` skills, which join triage and spec through AU-19's path). Any
+ * problem refuses the version, so a typo is caught before it refuses every step of every app.
+ * No add-on skill listed: no pack is read and no problem.
+ */
+export async function addOnSkillProblems(src: AddOnLoaders, config: EffectiveConfig): Promise<AppSkillApplyProblem[]> {
+  const out: AppSkillApplyProblem[] = [];
+  const at = (rule: string, layer: 'resolve' | 'subset', message: string, fix: string): AppSkillApplyProblem => ({
+    file: FACTORY_FILE,
+    line: null,
+    rule,
+    layer,
+    message,
+    fix,
+  });
+  const loaded = new Map<AddOnPack, AddOnPackContents | null>();
+  const reported = new Set<string>();
+  for (const [app, entry] of Object.entries(config.apps)) {
+    let bytes = 0;
+    for (const s of entry.skills ?? []) {
+      if (s.source === 'local') {
+        bytes += Buffer.byteLength(s.body, 'utf8');
+        continue;
+      }
+      // `visual:` skills take AU-19's path (triage and spec; apply loads that pack already).
+      if (!isAddOnPack(s.alias) || s.alias === VISUAL_SKILLS_ALIAS) continue;
+      const alias = s.alias;
+      if (!loaded.has(alias)) {
+        let pack: AddOnPackContents | null = null;
+        let why = 'not pinned and on';
+        try {
+          pack = await loadAddOn(src, config, alias);
+        } catch (err) {
+          why = err instanceof PackRefused ? `refused: ${err.check}` : 'unavailable';
+        }
+        loaded.set(alias, pack);
+        if (!pack) {
+          out.push(
+            at(
+              APP_SKILL_PACK_RULE,
+              'resolve',
+              `the ${alias} pack a skills list names did not load (${why})`,
+              `Check the ${alias} pin (source, commit, content hash, packs.allow), or remove its skills from factory.yaml.`,
+            ),
+          );
+        }
+      }
+      const pack = loaded.get(alias);
+      if (!pack) continue;
+      const skill = Object.hasOwn(pack.skills, s.name) ? pack.skills[s.name] : undefined;
+      if (!skill || skill.name !== s.ref || skill.body.trim() === '') {
+        if (!reported.has(s.ref)) {
+          reported.add(s.ref);
+          out.push(
+            at(
+              APP_SKILL_PACK_RULE,
+              'resolve',
+              `skill ${s.ref}: the locked ${alias} pack ships no such skill`,
+              `Use a skill the pinned ${alias} pack ships (its skills/ folder), or remove the ref.`,
+            ),
+          );
+        }
+        continue;
+      }
+      bytes += Buffer.byteLength(skill.body, 'utf8');
+    }
+    if (bytes > APP_SKILLS_TOTAL_MAX_BYTES) {
+      out.push(
+        at(
+          'app-skill.size',
+          'subset',
+          `app ${app}: its local and add-on pack skills hold ${bytes} bytes; at most ${APP_SKILLS_TOTAL_MAX_BYTES} per app`,
+          'Attach fewer skills (spec.skills and the app’s own), or shorten the local ones.',
+        ),
+      );
+    }
+  }
+  return out;
+}
+
+const FACTORY_FILE = '.factory/factory.yaml';
+/** The rule of a refused add-on skill at apply (the same rule `factory validate` uses for packs). */
+const APP_SKILL_PACK_RULE = 'app-skill.pack';
 
 /** The heading the app skills start under in a step's kit text. */
 export const APP_SKILLS_HEADING = '# Skills attached to this app';

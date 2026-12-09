@@ -246,8 +246,9 @@ export function checkAppSkills(tree: Tree): AppSkillFindings {
     // The caps hold for what the app gets; reported on the app's own list (or spec.skills when it has none).
     const line = own ? at('apps', app, 'skills') : at('skills');
     const tiers = listed.factory.length > 0 && own ? `spec.skills and apps.${app}.skills give app ${app}` : null;
-    // An app with no list of its own gets spec.skills alone, whose count is reported above.
-    if (refs.length > APP_SKILLS_MAX && own) {
+    // spec.skills alone over the cap is reported once, above; an app with no list of its own gets
+    // spec.skills alone.
+    if (refs.length > APP_SKILLS_MAX && own && listed.factory.length <= APP_SKILLS_MAX) {
       out.problems.push(
         problem(
           'subset',
@@ -279,7 +280,8 @@ export function checkAppSkills(tree: Tree): AppSkillFindings {
   }
   // Issue 29: say whether each local skill is loaded. Never a refusal: the service does not read a
   // folder no list names (onboarding's drafts stay drafts until a person lists them).
-  const everyApp = new Set(listed.factory.filter((r) => splitRef(r).alias === null));
+  // With no app, spec.skills reaches no run: its local skills are noted as not loaded.
+  const everyApp = new Set(listed.apps.length > 0 ? listed.factory.filter((r) => splitRef(r).alias === null) : []);
   for (const folder of [...tree.skills.values()].sort((a, b) => (a.name < b.name ? -1 : 1))) {
     const apps = usedBy.get(folder.name);
     if (everyApp.has(folder.name) || apps) {
@@ -297,12 +299,15 @@ export function checkAppSkills(tree: Tree): AppSkillFindings {
       continue;
     }
     const read = readLocalSkill(folder);
+    const why = listed.factory.includes(folder.name)
+      ? 'spec.skills lists it, but factory.yaml declares no app'
+      : 'no app lists it';
     out.notices.push(
       notice(
         folder.path,
         1,
         'skill-not-loaded',
-        `local skill ${folder.name} is not loaded: no app lists it; add it to apps.<app>.skills (or spec.skills, for every app) in factory.yaml to give its text to that app's runs${read.ok ? '' : ` (listed, it would be refused: ${read.why})`}`,
+        `local skill ${folder.name} is not loaded: ${why}; add it to apps.<app>.skills (or spec.skills, for every app) in factory.yaml to give its text to that app's runs${read.ok ? '' : ` (listed, it would be refused: ${read.why})`}`,
       ),
     );
   }

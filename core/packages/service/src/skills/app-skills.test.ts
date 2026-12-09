@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   type AddOnPackContents,
+  APP_SKILLS_TOTAL_MAX_BYTES,
   type EffectiveAppSkill,
   type EffectiveConfig,
   type LockedPack,
@@ -18,7 +19,7 @@ import { validateFactory } from '@asf/spec';
 import { describe, expect, it, vi } from 'vitest';
 import { stringify } from 'yaml';
 import { PackRefused } from '../context.js';
-import { APP_SKILLS_HEADING, skillsFor, stepSkills, withAppSkills } from './app-skills.js';
+import { APP_SKILLS_HEADING, addOnSkillProblems, skillsFor, stepSkills, withAppSkills } from './app-skills.js';
 
 const LOCAL: EffectiveAppSkill = {
   ref: 'rust-errors',
@@ -252,5 +253,68 @@ describe('issue 14: each tier reaches the step (validate, the effective config, 
     const spec = await stepSkills({ packSource: { loadNewProduct } }, config, 'my-app', 'spec', corePack);
     expect(spec.ok && spec.skills.map((s) => s.ref)).toEqual(['rust-errors']);
     expect(loadNewProduct).not.toHaveBeenCalled();
+  });
+});
+
+describe('issue 14: apply checks every add-on skill a list names (addOnSkillProblems)', () => {
+  const rules = (ps: { rule: string }[]) => ps.map((p) => p.rule);
+
+  it('pinned, shipped and under the cap: no problem; the pack is loaded once', async () => {
+    const config = tieredConfig({ factory: ['security:script-audit'], app: ['rust-errors'], security: true });
+    const { loadSecurity, packSource } = securitySource();
+    expect(await addOnSkillProblems(packSource, config)).toEqual([]);
+    expect(loadSecurity).toHaveBeenCalledTimes(1);
+  });
+
+  it('no add-on skill listed: no pack is read', async () => {
+    const config = tieredConfig({ factory: ['conventions'], app: ['core:migrate'], security: true });
+    const { loadSecurity, packSource } = securitySource();
+    expect(await addOnSkillProblems(packSource, config)).toEqual([]);
+    expect(loadSecurity).not.toHaveBeenCalled();
+  });
+
+  it('a typo in spec.skills is refused once (not once per app), naming the ref', async () => {
+    const config = tieredConfig({ factory: ['security:scna'], app: [], security: true });
+    const { packSource } = securitySource();
+    const problems = await addOnSkillProblems(packSource, config);
+    expect(rules(problems)).toEqual(['app-skill.pack']);
+    expect(problems[0]?.message).toBe('skill security:scna: the locked security pack ships no such skill');
+  });
+
+  it.each<[string, AddOnPackContents | Error]>([
+    ['the pack does not load', new PackRefused('hash')],
+    [
+      'the pack names the skill for another pack',
+      { ...SECURITY_PACK, skills: { 'script-audit': { name: 'core:x', body: 'x\n' } } },
+    ],
+  ])('refused: %s', async (_n, pack) => {
+    const config = tieredConfig({ factory: [], app: ['security:script-audit'], security: true });
+    const { packSource } = securitySource(pack);
+    expect(rules(await addOnSkillProblems(packSource, config))).toEqual(['app-skill.pack']);
+  });
+
+  it('no loader for the pack: refused', async () => {
+    const config = tieredConfig({ factory: [], app: ['security:script-audit'], security: true });
+    const problems = await addOnSkillProblems({}, config);
+    expect(problems[0]?.message).toContain('the security pack a skills list names did not load');
+  });
+
+  it("an app's local and add-on skill text together over the cap is refused", async () => {
+    const config = tieredConfig({ factory: ['security:script-audit'], app: ['rust-errors'], security: true });
+    // Under the cap alone (app other gets only it); over it with my-app's local skill.
+    const big = 'z'.repeat(APP_SKILLS_TOTAL_MAX_BYTES - 10);
+    const { packSource } = securitySource({
+      ...SECURITY_PACK,
+      skills: { 'script-audit': { name: 'security:script-audit', body: big } },
+    });
+    const problems = await addOnSkillProblems(packSource, config);
+    expect(rules(problems)).toEqual(['app-skill.size']);
+    expect(problems[0]?.message).toMatch(/^app my-app: its local and add-on pack skills hold \d+ bytes/);
+  });
+
+  it('visual: skills are left to their own path (no load, no count)', async () => {
+    const config = tieredConfig({ factory: [], app: ['rust-errors'] });
+    config.apps['my-app']?.skills?.push({ ref: 'visual:mock', source: 'pack', alias: 'visual', name: 'mock' });
+    expect(await addOnSkillProblems({}, config)).toEqual([]);
   });
 });
