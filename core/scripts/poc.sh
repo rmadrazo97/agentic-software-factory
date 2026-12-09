@@ -619,14 +619,18 @@ asf_vm_stop() {
 }
 
 # Streams a staged provisioning folder into the VM and runs vm/provision.sh there as root, with
-# --runner-only when given (#36). No host folder is mounted: the files travel as a tar on stdin.
-# Setup's VM step and asf_vm_runner_sync both provision through here.
-asf_vm_provision() { # stage folder, log file, [--runner-only]
+# --runner-only <sha256> when given (#36: the VM refuses a runner of another hash). No host folder
+# is mounted: the files travel as a tar on stdin. Setup's VM step and asf_vm_runner_sync both
+# provision through here.
+asf_vm_provision() { # stage folder, log file, [--runner-only <sha256>]
   # shellcheck disable=SC2016 # the script runs in the VM
   local script='set -e; d=/var/lib/asf-provision; rm -rf "$d"; install -d -m 0700 "$d"; tar -x -f - -C "$d" --no-same-owner; exec bash "$d/provision.sh" --src "$d"'
   case "${3:-}" in
     '') ;;
-    --runner-only) script="$script --runner-only" ;;
+    --runner-only)
+      [[ ${4:-} =~ ^[0-9a-f]{64}$ ]] || asf_die "asf_vm_provision: --runner-only needs a SHA-256"
+      script="$script --runner-only $4"
+      ;;
     *) asf_die "asf_vm_provision: unknown option ${3:-}" ;;
   esac
   tar -C "$1" -cf - . | limactl shell --workdir / "$ASF_VM_NAME" sudo bash -c "$script" >"$2" 2>&1
@@ -659,7 +663,7 @@ asf_vm_runner_hash() {
 # the service stopped: no step is driven while the runner changes, and a runner still running
 # keeps its own file. Needs the VM running (asf_prepare says why when it is not).
 asf_vm_runner_sync() {
-  local want have stage log line
+  local want have stage log line ok
   [ "$(asf_vm_status)" = Running ] || return 0
   want="$(asf_sha256 "$ASF_CORE_DIR/vm/asf-runner")"
   have="$(asf_vm_runner_hash)"
@@ -675,14 +679,19 @@ asf_vm_runner_sync() {
   stage="$(mktemp -d "$ASF_RUN_DIR/runner.XXXXXX")"
   cp "$ASF_CORE_DIR/vm/provision.sh" "$ASF_CORE_DIR/vm/asf-runner" "$stage/"
   log="$ASF_RUN_DIR/runner-update.log"
-  if ! asf_vm_provision "$stage" "$log" --runner-only; then
-    rm -rf "$stage"
-    asf_die "the VM runner is older than this checkout and was not replaced (log: $log): the service was not started"
-  fi
+  ok=1
+  asf_vm_provision "$stage" "$log" --runner-only "$want" || ok=0
   rm -rf "$stage"
-  line="$(grep '^ASF-RUNNER-OK ' "$log" | tail -n 1 || true)"
-  if [ "${line#ASF-RUNNER-OK }" != "$want" ] || [ "$(asf_vm_runner_hash)" != "$want" ]; then
-    asf_die "the VM runner was replaced but does not match vm/asf-runner (log: $log): the service was not started"
+  if [ "$ok" = 1 ]; then
+    line="$(grep '^ASF-RUNNER-OK ' "$log" | tail -n 1 || true)"
+    [ "${line#ASF-RUNNER-OK }" = "$want" ] || ok=0
+  fi
+  # What the VM holds now decides.
+  if [ "$(asf_vm_runner_hash)" != "$want" ]; then
+    if [ "$ok" = 1 ]; then
+      asf_die "the VM runner was replaced but does not match vm/asf-runner (log: $log): the service was not started"
+    fi
+    asf_die "the VM runner is older than this checkout and was not replaced (log: $log): the service was not started"
   fi
   asf_ok "VM runner updated to this checkout's vm/asf-runner"
 }
@@ -1027,13 +1036,49 @@ asf_update_preflight() {
   fi
 }
 
+# `launchctl kill` returns before the process is gone (systemd's stop waits): wait up to 20 s for
+# the user service to stop, so the update does not run under the old service. A unit launchd has
+# already respawned (KeepAlive, after a SIGKILL) runs its own update first, under the lock below.
+asf_unit_wait_stopped() {
+  local i=0
+  while [ -n "$(asf_unit_active)" ] && [ "$i" -lt 40 ]; do
+    sleep 0.5
+    i=$((i + 1))
+  done
+}
+
+# One update at a time per instance: a restart and the user service's own start can overlap (after
+# a SIGKILL, launchd respawns run-service at once). mkdir is atomic; a lock whose holder is gone is
+# taken over. Waits up to 5 minutes.
+asf_update_lock() {
+  local d="$ASF_RUN_DIR/update.lock" i=0 pid
+  asf_private_dir "$ASF_RUN_DIR"
+  while ! mkdir "$d" 2>/dev/null; do
+    pid="$(cat "$d/pid" 2>/dev/null || true)"
+    case "$pid" in
+      '' | *[!0-9]*)
+        # Its holder died between mkdir and writing its pid, or is writing it now: give it 5 s.
+        if [ "$i" -ge 10 ]; then rm -rf "$d"; fi
+        ;;
+      *) if ! kill -0 "$pid" 2>/dev/null; then rm -rf "$d"; fi ;;
+    esac
+    i=$((i + 1))
+    [ "$i" -le 600 ] || asf_die "another start is updating the install (lock $d): the service was not started"
+    sleep 0.5
+  done
+  printf '%s\n' "$$" >"$d/pid"
+}
+
 # #33, #36: right before the service starts, and never under a running one, the install follows
 # this checkout (after `git pull`, `pnpm install`, `pnpm build`): the database's pending migrations
 # are applied, and the VM's runner is replaced when it differs from vm/asf-runner. When either
-# fails, the service is not started and one line says why.
+# fails, the service is not started and one line says why (the lock is left to a dead pid, which
+# the next start takes over).
 asf_update_install() {
+  asf_update_lock
   asf_pg_migrate_pending
   asf_vm_runner_sync
+  rm -rf "$ASF_RUN_DIR/update.lock"
 }
 
 asf_cmd_up() {
@@ -1089,6 +1134,7 @@ asf_cmd_restart() {
   asf_update_preflight
   if asf_unit_installed; then
     if [ "$how" = KILL ]; then asf_unit_kill_service; else asf_unit_stop_service; fi
+    asf_unit_wait_stopped
     asf_ok "service stopped (SIG$how)"
     asf_prepare
     asf_update_install

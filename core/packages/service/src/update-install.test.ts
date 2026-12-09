@@ -50,7 +50,7 @@ done
 // it is sent and, unless told to fail or to lie, installs the runner it was given.
 const LIMACTL = `#!/bin/sh
 printf '%s\\n' "limactl $*" >> "$FAKE/calls"
-hash() { if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1"; else shasum -a 256 < "$1"; fi | awk '{ print $1 }'; }
+sum256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1"; else shasum -a 256 < "$1"; fi | awk '{ print $1 }'; }
 case $1 in
   list)
     case $3 in
@@ -61,7 +61,7 @@ case $1 in
     shift 4
     if [ "$1" = sha256sum ]; then
       [ -e "$FAKE/vm-runner" ] || exit 1
-      echo "$(hash "$FAKE/vm-runner")  $2"
+      echo "$(sum256 "$FAKE/vm-runner")  $2"
       exit 0
     fi
     printf '%s\\n' "$4" > "$FAKE/provision.script"
@@ -71,7 +71,7 @@ case $1 in
     [ -e "$FAKE/provision-fails" ] && { echo "provision: error: the VM is not provisioned" >&2; exit 1; }
     [ -e "$FAKE/provision-lies" ] || cp "$d/asf-runner" "$FAKE/vm-runner"
     echo "provision: runner replaced; nothing else changed"
-    echo "ASF-RUNNER-OK $(hash "$d/asf-runner")" ;;
+    echo "ASF-RUNNER-OK $(sum256 "$d/asf-runner")" ;;
 esac
 exit 0
 `;
@@ -187,10 +187,12 @@ describe.runIf(asOwner)('#33, #36: restart brings the install up to the checkout
     expect(await vmRunner()).toBe(RUNNER_NEW);
   });
 
-  it('the runner update sends provision.sh and the runner only, and runs --runner-only', async () => {
+  it('the runner update sends provision.sh and the runner only, and runs --runner-only <its sha256>', async () => {
     expect((await sh('asf_poc_main restart')).code).toBe(0);
+    const want = (await sh(`asf_sha256 ${JSON.stringify(join(core, 'vm/asf-runner'))}`)).out.trim();
+    expect(want).toMatch(/^[0-9a-f]{64}$/);
     const script = await readFile(join(fake, 'provision.script'), 'utf8');
-    expect(script.trim()).toMatch(/exec bash "\$d\/provision\.sh" --src "\$d" --runner-only$/);
+    expect(script.trim()).toMatch(new RegExp(`exec bash "\\$d/provision\\.sh" --src "\\$d" --runner-only ${want}$`));
     expect((await readFile(join(fake, 'provision.files'), 'utf8')).trim().split('\n')).toEqual([
       './asf-runner',
       './provision.sh',
@@ -240,6 +242,35 @@ describe.runIf(asOwner)('#33, #36: restart brings the install up to the checkout
     expect(r.out).not.toContain('STARTED');
   });
 
+  it('a failed provisioning while another start installed the same runner: what the VM holds decides', async () => {
+    await writeFile(join(fake, 'provision-fails'), '');
+    // The other start (launchd's respawn) got there first.
+    await writeFile(join(fake, 'vm-runner'), RUNNER_NEW);
+    const r = await sh(
+      'asf_vm_runner_hash() { if [ -e "$FAKE/read-once" ]; then sum256 "$FAKE/vm-runner"; else : > "$FAKE/read-once"; echo ' +
+        '"$(printf %064d 0)"; fi; }; sum256() { asf_sha256 "$1"; }; asf_poc_main restart',
+    );
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain("ok: VM runner updated to this checkout's vm/asf-runner");
+    expect(r.out).toContain('STARTED service');
+  });
+
+  it('a lock left by a start that died is taken over; a live one is waited for', async () => {
+    await mkdir(join(home, '.local/share/asf/run/update.lock'), { recursive: true });
+    await writeFile(join(home, '.local/share/asf/run/update.lock/pid'), '999999\n');
+    const r = await sh('asf_poc_main restart');
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('STARTED service');
+    expect(await exists(join(home, '.local/share/asf/run/update.lock'))).toBe(false);
+    // A live holder (this test's own bash, $$ of a background sleeper) is waited for, then released.
+    const w = await sh(
+      'asf_private_dir "$ASF_RUN_DIR"; mkdir "$ASF_RUN_DIR/update.lock"; (sleep 2; rm -rf "$ASF_RUN_DIR/update.lock") & ' +
+        'echo "$!" > "$ASF_RUN_DIR/update.lock/pid"; t0=$(date +%s); asf_update_lock; echo "waited $(( $(date +%s) - t0 ))"',
+    );
+    expect(w.code, w.out).toBe(0);
+    expect(Number(/waited (\d+)/.exec(w.out)?.[1])).toBeGreaterThanOrEqual(1);
+  });
+
   it('a runner the VM reports as installed but whose hash differs is refused', async () => {
     await writeFile(join(fake, 'provision-lies'), '');
     const r = await sh('asf_poc_main restart');
@@ -280,7 +311,7 @@ describe.runIf(asOwner)('#33, #36: restart brings the install up to the checkout
     await mkdir(join(home, '.config/asf/setup'), { recursive: true, mode: 0o700 });
     await writeFile(join(home, '.config/asf/setup/user-service'), 'installed\n');
     const r = await sh(
-      'asf_unit_stop_service() { echo "UNIT stop"; }; asf_unit_start() { echo "UNIT start"; }; asf_poc_main restart',
+      'asf_unit_active() { :; }; asf_unit_stop_service() { echo "UNIT stop"; }; asf_unit_start() { echo "UNIT start"; }; asf_poc_main restart',
     );
     expect(r.code, r.out).toBe(0);
     const i = (s: string) => r.out.indexOf(s);

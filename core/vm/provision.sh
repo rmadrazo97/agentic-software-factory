@@ -3,7 +3,7 @@
 # 7 of §13). Runs as root inside the VM; scripts/poc-setup.sh streams this folder in (no host
 # mount exists) and runs:
 #
-#   bash provision.sh --src <folder> [--runner-only]
+#   bash provision.sh --src <folder> [--runner-only <sha256>]
 #
 # <folder> holds: provision.sh, asf-runner, nftables.conf, skel/, asf-ctl.pub (the service's
 # runner key) and provision.env (key=value lines: claude_version, api_port, mcp_port). AU-7: also
@@ -12,10 +12,12 @@
 # Safe to run again: every step converges to the same state. Prints
 # `ASF-PROVISION-OK <claude version> <harness binary path>` as its last line on success.
 #
-# --runner-only (#36; `scripts/poc.sh restart` after a `git pull`): <folder> needs provision.sh and
-# asf-runner only. On a VM provisioned before, it replaces the runner exactly as the full run does
-# (root-owned, 0755, by rename) and touches nothing else: no package, user, sudoers, sshd, nftables,
-# skeleton or harness. Prints `ASF-RUNNER-OK <sha256 of the installed runner>` on success.
+# --runner-only <sha256> (#36; `scripts/poc.sh restart` after a `git pull`): <folder> needs
+# provision.sh and asf-runner only, and asf-runner must have the SHA-256 the host computed (a
+# truncated or altered transfer is refused). On a VM provisioned before, it replaces the runner
+# exactly as the full run does (root-owned, 0755, by rename) and touches nothing else: no package,
+# user, sudoers, sshd, nftables, skeleton or harness. Prints `ASF-RUNNER-OK <sha256 of the
+# installed runner>` on success.
 #
 # Result:
 # - `asf-run` holds the claude login and nothing else: no sudo, no groups, no ssh login, no
@@ -43,6 +45,7 @@ die() {
 [ "$(id -u)" -eq 0 ] || die "run as root"
 SRC=''
 RUNNER_ONLY=0
+RUNNER_SHA=''
 while [ "$#" -gt 0 ]; do
   case $1 in
     --src)
@@ -51,21 +54,28 @@ while [ "$#" -gt 0 ]; do
       ;;
     --runner-only)
       RUNNER_ONLY=1
-      shift
+      RUNNER_SHA=${2:-}
+      [[ $RUNNER_SHA =~ ^[0-9a-f]{64}$ ]] || die "--runner-only needs the runner's SHA-256"
+      shift 2
       ;;
     *) die "unknown argument: $1" ;;
   esac
 done
 if [ -z "$SRC" ] || [ ! -d "$SRC" ]; then die "--src <folder> is required"; fi
 
-# The one way the runner is installed (both paths): checked to parse, written to a temp name in
-# $LIB, then renamed over the old one. bash reads a script as it runs, so a runner still running
-# (a step's exec) keeps reading its own file, and the next call reads the whole new one.
+# The one way the runner is installed (both paths): checked to parse, written to a temp name of its
+# own in $LIB, then renamed over the old one. bash reads a script as it runs, so a runner still
+# running (a step's exec) keeps reading its own file, and the next call reads the whole new one.
 install_runner() {
+  local tmp
   [ -f "$SRC/asf-runner" ] || die "missing asf-runner"
   bash -n "$SRC/asf-runner" || die "asf-runner does not parse"
-  install -m 0755 -o root -g root "$SRC/asf-runner" "$LIB/asf-runner.new"
-  mv -f "$LIB/asf-runner.new" "$LIB/asf-runner"
+  tmp=$(mktemp "$LIB/.asf-runner.XXXXXX")
+  install -m 0755 -o root -g root "$SRC/asf-runner" "$tmp" || {
+    rm -f "$tmp"
+    die "cannot write the runner"
+  }
+  mv -f "$tmp" "$LIB/asf-runner"
 }
 
 if [ "$RUNNER_ONLY" = 1 ]; then
@@ -73,6 +83,8 @@ if [ "$RUNNER_ONLY" = 1 ]; then
   [ -d "$LIB" ] && [ ! -L "$LIB" ] && [ "$(stat -c '%u' "$LIB")" = 0 ] && [ -f /etc/sudoers.d/asf ] ||
     die "the VM is not provisioned: run scripts/poc-setup.sh"
   [ -z "$(find "$LIB" -maxdepth 0 -perm /022 -print -quit)" ] || die "$LIB is writable by others"
+  [ "$(sha256sum <"$SRC/asf-runner" | awk '{ print $1 }')" = "$RUNNER_SHA" ] ||
+    die "asf-runner does not match the SHA-256 the host sent"
   install_runner
   [ "$(stat -c '%u' "$LIB/asf-runner")" = 0 ] || die "$LIB/asf-runner is not root-owned"
   [ -z "$(find "$LIB/asf-runner" -perm /022 -print -quit)" ] || die "$LIB/asf-runner is writable by others"
