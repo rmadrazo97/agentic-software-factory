@@ -168,7 +168,7 @@ cd ~/asf/core && scripts/poc.sh restart   # applies pending migrations, updates 
 factory config --refresh                  # read the merged .factory now
 ```
 
-If a migration or the runner update fails, the restart stops with one `error:` line and its log path, and the service stays stopped. Fix the cause, then run the restart again.
+If a migration or the runner update fails, the restart stops with one `error:` line and its log path, and the service stays stopped. Fix the cause, then run the restart again. When the user service starts the factory (at login, or after a crash) and a migration fails, it tries again every 30 seconds, and each try writes the same line to `~/.local/share/asf/logs/service.log`.
 
 <details><summary>Fine-tuning instead of autopilot</summary>
 

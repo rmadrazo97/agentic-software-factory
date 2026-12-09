@@ -301,9 +301,9 @@ describe('refusals', () => {
         body: '{}',
       });
       const r = { status: res.status, body: await res.text() };
-      expect(r.status).toBe(503);
+      expect(r.status).toBe(500);
       const err = (JSON.parse(r.body) as { error: { code: string; rule: string; message: string } }).error;
-      expect(err.code).toBe('unavailable');
+      expect(err.code).toBe('internal');
       expect(err.rule).toBe('schema-behind');
       expect(err.message).toBe(SCHEMA_BEHIND_MESSAGE);
       expect(r.body).not.toContain('item_visuals');
@@ -320,7 +320,7 @@ describe('refusals', () => {
       throw new Error('store failed', { cause: missing('42703') });
     };
     const e = await api.invoker.call('resume', {}, { door: 'mcp' }).catch((x: unknown) => x);
-    expect(e).toMatchObject({ code: 'unavailable', rule: 'schema-behind', message: SCHEMA_BEHIND_MESSAGE });
+    expect(e).toMatchObject({ code: 'internal', rule: 'schema-behind', message: SCHEMA_BEHIND_MESSAGE });
 
     // Any other database error stays a bare internal error.
     next.resume = async () => {

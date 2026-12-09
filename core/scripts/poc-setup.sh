@@ -753,12 +753,15 @@ step_vm() {
     log="$ASF_RUN_DIR/provision.log"
     asf_say "   provisioning (users, runner, sshd, nftables, claude ${ver:-latest}); log: $log"
     # No host folder is mounted: the files travel as a tar on stdin (poc.sh, shared with restart's
-    # runner update).
+    # runner update). The update lock keeps a start's runner update out while this runs.
+    asf_update_lock
     if ! asf_vm_provision "$stage" "$log"; then
+      asf_update_unlock
       rm -rf "$stage"
       tail -n 20 "$log" >&2
       asf_die "provisioning failed (log: $log)"
     fi
+    asf_update_unlock
     rm -rf "$stage"
     line="$(grep '^ASF-PROVISION-OK ' "$log" | tail -n 1)"
     [ -n "$line" ] || asf_die "provisioning did not finish (log: $log)"

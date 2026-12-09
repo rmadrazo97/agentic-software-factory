@@ -255,12 +255,13 @@ function send(reply: FastifyReply, code: ApiErrorCode, message: string, rule?: s
 }
 
 /**
- * #33: the answer to an error no handler expected. A missing table or column (a database behind
- * the code) says so in one fixed line, rule `schema-behind`; anything else stays `internal error`.
+ * #33: the answer to an error no handler expected: always `internal` (500). A missing table or
+ * column (a database behind the code) carries rule `schema-behind` and one fixed line that says so;
+ * anything else stays `internal error`.
  */
 function unexpected(e: unknown): ApiError {
   return isSchemaBehind(e)
-    ? new ApiError('unavailable', SCHEMA_BEHIND_MESSAGE, SCHEMA_BEHIND_RULE)
+    ? new ApiError('internal', SCHEMA_BEHIND_MESSAGE, SCHEMA_BEHIND_RULE)
     : new ApiError('internal', 'internal error');
 }
 

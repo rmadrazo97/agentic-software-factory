@@ -63,18 +63,29 @@ while [ "$#" -gt 0 ]; do
 done
 if [ -z "$SRC" ] || [ ! -d "$SRC" ]; then die "--src <folder> is required"; fi
 
-# The one way the runner is installed (both paths): checked to parse, written to a temp name of its
-# own in $LIB, then renamed over the old one. bash reads a script as it runs, so a runner still
-# running (a step's exec) keeps reading its own file, and the next call reads the whole new one.
-install_runner() {
-  local tmp
+# The one way the runner is installed (both paths): written to a temp name of its own in $LIB, the
+# installed bytes checked (they parse; with a SHA-256 given, they have it), then renamed over the
+# old one. bash reads a script as it runs, so a runner still running (a step's exec) keeps reading
+# its own file, and the next call reads the whole new one. A check that fails leaves the old runner.
+install_runner() { # [sha256 the installed runner must have]
+  local tmp got
   [ -f "$SRC/asf-runner" ] || die "missing asf-runner"
-  bash -n "$SRC/asf-runner" || die "asf-runner does not parse"
-  tmp=$(mktemp "$LIB/.asf-runner.XXXXXX")
-  install -m 0755 -o root -g root "$SRC/asf-runner" "$tmp" || {
+  tmp=$(mktemp "$LIB/.asf-runner.XXXXXX") || die "cannot write the runner"
+  if ! install -m 0755 -o root -g root "$SRC/asf-runner" "$tmp"; then
     rm -f "$tmp"
     die "cannot write the runner"
-  }
+  fi
+  if ! bash -n "$tmp"; then
+    rm -f "$tmp"
+    die "asf-runner does not parse"
+  fi
+  if [ -n "${1:-}" ]; then
+    got=$(sha256sum <"$tmp" | awk '{ print $1 }')
+    if [ "$got" != "$1" ]; then
+      rm -f "$tmp"
+      die "asf-runner does not match the SHA-256 the host sent"
+    fi
+  fi
   mv -f "$tmp" "$LIB/asf-runner"
 }
 
@@ -83,9 +94,7 @@ if [ "$RUNNER_ONLY" = 1 ]; then
   [ -d "$LIB" ] && [ ! -L "$LIB" ] && [ "$(stat -c '%u' "$LIB")" = 0 ] && [ -f /etc/sudoers.d/asf ] ||
     die "the VM is not provisioned: run scripts/poc-setup.sh"
   [ -z "$(find "$LIB" -maxdepth 0 -perm /022 -print -quit)" ] || die "$LIB is writable by others"
-  [ "$(sha256sum <"$SRC/asf-runner" | awk '{ print $1 }')" = "$RUNNER_SHA" ] ||
-    die "asf-runner does not match the SHA-256 the host sent"
-  install_runner
+  install_runner "$RUNNER_SHA"
   [ "$(stat -c '%u' "$LIB/asf-runner")" = 0 ] || die "$LIB/asf-runner is not root-owned"
   [ -z "$(find "$LIB/asf-runner" -perm /022 -print -quit)" ] || die "$LIB/asf-runner is writable by others"
   say "runner replaced; nothing else changed"
