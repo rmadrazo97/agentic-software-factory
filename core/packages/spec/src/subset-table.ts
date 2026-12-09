@@ -803,6 +803,12 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     class: 'enforced',
     reason: "the app's skills: their text joins its spec, build, fix, verify and review steps (text only)",
   },
+  // Issue 14: the factory-wide tier, every app's (checked by `app-skills.ts` like an app's list).
+  {
+    path: 'factory:spec.skills',
+    class: 'enforced',
+    reason: "every app's skills: their text joins each app's spec, build, fix, verify and review steps (text only)",
+  },
   // AU-2 (proposed decision 87): the app's own tracker; its key prefix must be usable and unique.
   { path: 'factory:spec.apps.*.tracker', class: 'enforced', reason: APP_TRACKER, narrow: appTrackerNarrow },
   // v1.x CHT (decision 65): the factory's code chooses whether the team chat door reads channels.

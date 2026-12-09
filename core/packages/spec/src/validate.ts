@@ -6,6 +6,8 @@
 // v0.3: `factory.lock` is one of the files; the resolve layer checks it against `factory.yaml`
 // and `packs.allow` (resolve/packs.ts), and the locked entry is `EffectiveConfig.pack`.
 import type { EffectiveConfig, PolicySpec, Repo, SpecProblem } from '@asf/api';
+// Issue 14: an add-on pack skill needs its pack on.
+import { checkAddOnSkillPins } from './app-skills.js';
 import { packPolicyRefs } from './combine.js';
 import { buildEffectiveConfig } from './effective.js';
 import { checkGuardrails } from './guardrails.js';
@@ -117,6 +119,8 @@ export function validateFactory(
     ...packs.problems,
     ...checkGuardrails(read.tree, packPolicies.specs),
     ...subset.problems,
+    // Issue 14: a listed add-on pack skill needs its pack on (when no pin problem says why already).
+    ...(packs.problems.length === 0 ? checkAddOnSkillPins(read.tree, packs) : []),
   ]);
   const notices = tidy([...read.notices, ...packPolicies.notices, ...packs.notices, ...subset.notices]);
   const config =

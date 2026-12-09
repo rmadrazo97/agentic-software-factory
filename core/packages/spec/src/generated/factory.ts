@@ -59,6 +59,10 @@ export interface FactorySpec {
   apps?: {
     [k: string]: App;
   };
+  /**
+   * Skill refs every app gets (an app's own apps.<name>.skills adds to them; a ref in both is loaded once): a bare name is .factory/skills/<name>/SKILL.md, core:<name> a skill of the pinned core pack, <pack>:<name> a skill of a pinned add-on pack. Their text reaches each app's spec, build, fix, verify and review steps.
+   */
+  skills?: Ref[];
   chat?: Chat;
 }
 export interface PackSource {
@@ -140,7 +144,7 @@ export interface App {
    */
   maxParallelRuns?: number;
   /**
-   * Skill refs attached to this app: a bare name is .factory/skills/<name>/SKILL.md, core:<name> a skill of the pinned core pack. Their text reaches this app's spec, build, fix, verify and review steps only.
+   * Skill refs attached to this app, after the factory-wide spec.skills: a bare name is .factory/skills/<name>/SKILL.md, core:<name> a skill of the pinned core pack, <pack>:<name> a skill of a pinned add-on pack. Their text reaches this app's spec, build, fix, verify and review steps only.
    */
   skills?: Ref[];
   /**

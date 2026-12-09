@@ -104,6 +104,13 @@
           "propertyNames": { "$ref": "#/$defs/dnsLabel" },
           "additionalProperties": { "$ref": "#/$defs/app" }
         },
+        "skills": {
+          "$comment": "Issue 14: the factory-wide skill tier.",
+          "description": "Skill refs every app gets (an app's own apps.<name>.skills adds to them; a ref in both is loaded once): a bare name is .factory/skills/<name>/SKILL.md, core:<name> a skill of the pinned core pack, <pack>:<name> a skill of a pinned add-on pack. Their text reaches each app's spec, build, fix, verify and review steps.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/ref" }
+        },
         "chat": { "$ref": "#/$defs/chat" }
       }
     },
@@ -251,7 +258,7 @@
         },
         "skills": {
           "$comment": "AU-8 (issue 14): skills in tiers.",
-          "description": "Skill refs attached to this app: a bare name is .factory/skills/<name>/SKILL.md, core:<name> a skill of the pinned core pack. Their text reaches this app's spec, build, fix, verify and review steps only.",
+          "description": "Skill refs attached to this app, after the factory-wide spec.skills: a bare name is .factory/skills/<name>/SKILL.md, core:<name> a skill of the pinned core pack, <pack>:<name> a skill of a pinned add-on pack. Their text reaches this app's spec, build, fix, verify and review steps only.",
           "type": "array",
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/ref" }

@@ -3,7 +3,8 @@
 // unlisted local folder is accepted and noted as not loaded); `explain` shows the skills per step.
 import { APP_SKILL_MAX_BYTES, type EffectiveAppSkill, ExplainRowSchema } from '@asf/api';
 import { describe, expect, it } from 'vitest';
-import { localSkillPaths, readLocalSkill } from './app-skills.js';
+import { stringify } from 'yaml';
+import { appSkillRowsOf, localSkillPaths, readLocalSkill } from './app-skills.js';
 import { explain } from './explain/index.js';
 import type { V01Docs } from './testing/v01.js';
 import { v01Files } from './testing/v01.js';
@@ -91,7 +92,7 @@ describe('AU-8: the tiers', () => {
 describe('AU-8: refusals (fail closed, named)', () => {
   it.each<[string, string[], Record<string, string>, string]>([
     ['a listed local skill with no file', ['rust-errors'], {}, 'app-skill.missing'],
-    ['an add-on pack skill', ['security:scan'], {}, 'app-skill.pack'],
+    ['an add-on pack skill while that pack is not pinned (issue 14)', ['security:scan'], {}, 'app-skill.pack'],
     ['a pack outside the factory', ['acme:rust-errors'], {}, 'app-skill.pack'],
     ['core:raise (its text rides only with the raise tool)', ['core:raise'], {}, 'app-skill.pack'],
     ['core:triage (a step of its own)', ['core:triage'], {}, 'app-skill.pack'],
@@ -213,5 +214,250 @@ describe('AU-8: factory explain shows the effective skills per app and step', ()
   it('no skills: no skills rows', () => {
     const r = explain(v01Files(), 'apps.my-app.skills');
     expect(r.ok && r.rows).toEqual([]);
+  });
+});
+
+// ---- Issue 14: the factory-wide tier (`spec.skills`) and add-on pack skills ----
+
+const factorySkills = (skills: string[]) => (d: V01Docs) => {
+  (d.factory.spec as { skills?: string[] }).skills = skills;
+};
+const refsOf = (r: ReturnType<typeof validateFactory>, app: string) => r.config?.apps[app]?.skills?.map((s) => s.ref);
+
+describe('issue 14: the factory-wide tier (spec.skills)', () => {
+  it('absent or empty: no top-level skills, and apps unchanged (X-1)', () => {
+    for (const files of [v01Files(), v01Files(factorySkills([]))]) {
+      const r = validateFactory(files, target);
+      expect(r.problems).toEqual([]);
+      expect(r.config).not.toHaveProperty('skills');
+      expect(r.config?.apps['my-app']).not.toHaveProperty('skills');
+    }
+  });
+
+  it('every app gets the factory tier; an app with no list of its own too', () => {
+    const r = validateFactory(
+      v01Files((d) => {
+        twoApps(d);
+        factorySkills(['rust-errors', 'core:migrate'])(d);
+      }, RUST),
+      target,
+    );
+    expect(r.problems).toEqual([]);
+    expect(r.config?.skills).toEqual(['rust-errors', 'core:migrate']);
+    expect(refsOf(r, 'my-app')).toEqual(['rust-errors', 'core:migrate']);
+    expect(refsOf(r, 'other')).toEqual(['rust-errors', 'core:migrate']);
+    expect(r.config?.apps.other?.skills?.[0]).toEqual({
+      ref: 'rust-errors',
+      source: 'local',
+      path: '.factory/skills/rust-errors/SKILL.md',
+      body: '# rust-errors\n\nUse `cargo test`.\n',
+    });
+    expect(r.notices.find((n) => n.rule === 'skill-loaded')?.message).toContain('every app (spec.skills)');
+  });
+
+  it("an app's own list adds to the factory tier, after it; a ref in both is loaded once", () => {
+    const r = validateFactory(
+      v01Files(
+        (d) => {
+          twoApps(d);
+          factorySkills(['rust-errors', 'core:migrate'])(d);
+          withSkills(['core:migrate', 'conventions'], 'other')(d);
+        },
+        { ...RUST, '.factory/skills/conventions/SKILL.md': skillMd('conventions') },
+      ),
+      target,
+    );
+    expect(r.problems).toEqual([]);
+    expect(refsOf(r, 'my-app')).toEqual(['rust-errors', 'core:migrate']);
+    expect(refsOf(r, 'other')).toEqual(['rust-errors', 'core:migrate', 'conventions']);
+  });
+
+  it.each<[string, string[], Record<string, string>, string]>([
+    ['a local skill with no file', ['rust-errors'], {}, 'app-skill.missing'],
+    ['a pack outside the factory', ['acme:rust-errors'], {}, 'app-skill.pack'],
+    ['core:raise', ['core:raise'], {}, 'app-skill.pack'],
+    ['an add-on pack that is not pinned', ['security:scan'], {}, 'app-skill.pack'],
+    [
+      'a malformed local skill',
+      ['rust-errors'],
+      { '.factory/skills/rust-errors/SKILL.md': '# no frontmatter\n' },
+      'app-skill.form',
+    ],
+  ])('spec.skills: %s is refused, naming spec.skills', (_n, skills, extra, rule) => {
+    const problems = validateFactory(v01Files(factorySkills(skills), extra), target).problems;
+    expect(problems.map((p) => p.rule)).toEqual([rule]);
+    expect(problems[0]?.message).toContain('spec.skills');
+  });
+
+  it('the caps hold for what an app gets: the factory tier and its own list together', () => {
+    const names = Array.from({ length: 9 }, (_, i) => `s${i}`);
+    const extra = Object.fromEntries(names.map((n) => [`.factory/skills/${n}/SKILL.md`, skillMd(n)]));
+    // Nine in spec.skills alone.
+    expect(rules(v01Files(factorySkills(names), extra))).toEqual(['app-skill.count']);
+    // Five plus four, each list under the cap.
+    const both = validateFactory(
+      v01Files((d) => {
+        factorySkills(names.slice(0, 5))(d);
+        withSkills(names.slice(5))(d);
+      }, extra),
+      target,
+    ).problems;
+    expect(both.map((p) => p.rule)).toEqual(['app-skill.count']);
+    expect(both[0]?.message).toContain('spec.skills and apps.my-app.skills give app my-app 9 skills');
+    // Local text: two big skills in each list, four together over the per-app cap.
+    const big = `${'y'.repeat(APP_SKILL_MAX_BYTES - 200)}\n`;
+    const four = ['a1', 'a2', 'a3', 'a4'];
+    const bigFiles = Object.fromEntries(four.map((n) => [`.factory/skills/${n}/SKILL.md`, skillMd(n, big)]));
+    const size = v01Files((d) => {
+      factorySkills(four.slice(0, 2))(d);
+      withSkills(four.slice(2))(d);
+    }, bigFiles);
+    expect(rules(size)).toEqual(['app-skill.size']);
+  });
+
+  it('localSkillPaths reads the factory tier’s local skills too', () => {
+    const files = v01Files((d) => {
+      factorySkills(['conventions', 'core:migrate'])(d);
+      withSkills(['rust-errors'])(d);
+    });
+    expect(localSkillPaths(files)).toEqual([
+      '.factory/skills/conventions/SKILL.md',
+      '.factory/skills/rust-errors/SKILL.md',
+    ]);
+  });
+
+  it('explain: a skills row for the tier, and each app’s step rows start with it', () => {
+    const files = v01Files((d) => {
+      twoApps(d);
+      factorySkills(['rust-errors'])(d);
+      withSkills(['core:verify'], 'other')(d);
+    }, RUST);
+    const r = explain(files);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const rows = Object.fromEntries(
+      r.rows
+        .filter((row) => row.path === 'skills' || row.path.includes('.skills.'))
+        .map((row) => [row.path, row.value]),
+    );
+    expect(rows).toEqual({
+      skills: ['rust-errors'],
+      'apps.my-app.skills.spec': ['rust-errors'],
+      'apps.my-app.skills.build': ['rust-errors'],
+      'apps.my-app.skills.fix': ['rust-errors'],
+      'apps.my-app.skills.verify': ['rust-errors'],
+      'apps.my-app.skills.review': ['rust-errors'],
+      'apps.other.skills.spec': ['rust-errors', 'core:verify'],
+      'apps.other.skills.build': ['rust-errors', 'core:verify'],
+      'apps.other.skills.fix': ['rust-errors', 'core:verify'],
+      'apps.other.skills.verify': ['rust-errors'],
+      'apps.other.skills.review': ['rust-errors', 'core:verify'],
+    });
+    const origin = (p: string) => r.rows.find((row) => row.path === p)?.origin;
+    // An app with no list of its own: its rows point at spec.skills.
+    expect(origin('apps.my-app.skills.build')).toEqual(origin('skills'));
+    expect(origin('apps.other.skills.build')).not.toEqual(origin('skills'));
+  });
+});
+
+describe('issue 14: skills of a pinned add-on pack', () => {
+  const CORE = {
+    git: 'https://github.com/asf-packs/core',
+    ref: 'v0.1.0',
+    commit: 'a'.repeat(40),
+    contentHash: `sha256:${'b'.repeat(64)}`,
+  };
+  const SECURITY = {
+    git: 'https://github.com/asf-packs/security',
+    ref: 'v0.1.0',
+    commit: 'c'.repeat(40),
+    contentHash: `sha256:${'d'.repeat(64)}`,
+  };
+  const NEW_PRODUCT = { ...SECURITY, git: 'https://github.com/asf-packs/new-product' };
+  const lock = (packs: Record<string, unknown>) => ({ '.factory/factory.lock': stringify({ lockVersion: 1, packs }) });
+  const pin =
+    (alias: string, url: string) =>
+    (d: V01Docs): void => {
+      d.factory.spec.packs = { ...d.factory.spec.packs, [alias]: { git: url, ref: 'v0.1.0' } };
+    };
+
+  it('pinned (factory.yaml and the lock, under packs.allow): the factory tier and an app may list its skills', () => {
+    const files = v01Files(
+      (d) => {
+        pin('security', SECURITY.git)(d);
+        factorySkills(['security:script-audit'])(d);
+        withSkills(['security:log-triage'])(d);
+      },
+      lock({ core: CORE, security: SECURITY }),
+    );
+    const r = validateFactory(files, target);
+    expect(r.problems).toEqual([]);
+    expect(r.config?.apps['my-app']?.skills).toEqual<EffectiveAppSkill[]>([
+      { ref: 'security:script-audit', source: 'pack', alias: 'security', name: 'script-audit' },
+      { ref: 'security:log-triage', source: 'pack', alias: 'security', name: 'log-triage' },
+    ]);
+    expect(r.config?.addOnPacks?.security).toEqual({ alias: 'security', ...SECURITY });
+  });
+
+  it('not pinned: refused, naming the pack', () => {
+    const problems = validateFactory(v01Files(withSkills(['new-product:new-product'])), target).problems;
+    expect(problems.map((p) => p.rule)).toEqual(['app-skill.pack']);
+    expect(problems[0]?.message).toContain('needs the new-product pack pinned in spec.packs');
+  });
+
+  it('pinned from outside packs.allow: refused (a security pin is left off silently, so the ref names it)', () => {
+    const outside = { ...SECURITY, git: 'https://github.com/someone/security' };
+    const files = v01Files(
+      (d) => {
+        pin('security', outside.git)(d);
+        withSkills(['security:scan'])(d);
+      },
+      lock({ core: CORE, security: outside }),
+    );
+    const problems = validateFactory(files, target).problems;
+    expect(problems.map((p) => p.rule)).toEqual(['app-skill.pack']);
+    expect(problems[0]?.message).toContain('passes packs.allow');
+    // The new-product pin refuses itself outside packs.allow (no second problem for the ref).
+    const np = { ...NEW_PRODUCT, git: 'https://github.com/someone/new-product' };
+    const npFiles = v01Files(
+      (d) => {
+        pin('new-product', np.git)(d);
+        withSkills(['new-product:new-product'])(d);
+      },
+      lock({ core: CORE, 'new-product': np }),
+    );
+    expect(rules(npFiles)).toEqual(['resolve.pack-not-allowed']);
+  });
+
+  it('the new-product skill a spec kit already carries is not added to spec again', () => {
+    const files = v01Files(
+      (d) => {
+        pin('new-product', NEW_PRODUCT.git)(d);
+        withSkills(['new-product:new-product'])(d);
+      },
+      lock({ core: CORE, 'new-product': NEW_PRODUCT }),
+    );
+    const r = validateFactory(files, target);
+    expect(r.problems).toEqual([]);
+    // The rows `factory explain` shows per step (explain of an add-on pin itself is issue 32's).
+    expect(appSkillRowsOf(refsOf(r, 'my-app') ?? [])).toEqual([
+      ['build', ['new-product:new-product']],
+      ['fix', ['new-product:new-product']],
+      ['verify', ['new-product:new-product']],
+      ['review', ['new-product:new-product']],
+    ]);
+  });
+
+  it('declared but not on (the lock does not pin it): refused, naming the ref', () => {
+    const files = v01Files(
+      (d) => {
+        pin('security', SECURITY.git)(d);
+        withSkills(['security:scan'])(d);
+      },
+      lock({ core: CORE }),
+    );
+    const problems = validateFactory(files, target).problems;
+    expect(problems.map((p) => p.rule)).toEqual(['app-skill.pack']);
+    expect(problems[0]?.message).toContain("apps.my-app.skills: 'security:scan' needs the security pack on");
   });
 });
