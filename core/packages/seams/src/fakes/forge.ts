@@ -125,6 +125,22 @@ const OPEN_RULES: BranchRules = {
   requiredChecks: [],
 };
 
+/**
+ * #4: a tag (or branch) name GitHubForge accepts: forge-github's `isValidBranchName`, restated
+ * because seams imports no adapter. The forge contract pins both to the same bad names.
+ */
+function isValidRefName(name: string): boolean {
+  if (name.length === 0 || name.length > 255) return false;
+  if (name.startsWith('/') || name.endsWith('/') || name.startsWith('-')) return false;
+  if (name.includes('@{') || name.includes('..') || name === '@' || name.endsWith('.')) return false;
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
+  if (/[\x00-\x20\x7f~^:?*[\\]/.test(name)) return false;
+  for (const seg of name.split('/')) {
+    if (seg === '' || seg === '.' || seg === '..' || seg.startsWith('.') || seg.endsWith('.lock')) return false;
+  }
+  return true;
+}
+
 export class FakeForge implements Forge {
   readonly owner: { login: string; id: number };
   readonly appId: number;
@@ -405,17 +421,46 @@ export class FakeForge implements Forge {
 
   // ---- Forge ----
 
-  async mirror(r: Repo): Promise<{ gitDir: string }> {
+  private async freshMirror(r: Repo): Promise<RepoState> {
     const s = this.state(r);
     if (this.staleMirrors.delete(key(r))) await rm(s.mirror, { recursive: true, force: true });
     if (!existsSync(s.mirror)) {
       await git(['init', '-q', '--bare', s.mirror]);
       await git(['config', 'core.hooksPath', '/dev/null'], { gitDir: s.mirror });
     }
-    // v0.3: tags too, so a locked pack commit (`ref` a tag) is in the mirror.
-    await git(['fetch', '-q', '--prune', s.origin, '+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*'], {
-      gitDir: s.mirror,
-    });
+    return s;
+  }
+
+  async mirror(r: Repo): Promise<{ gitDir: string }> {
+    const s = await this.freshMirror(r);
+    // Branch heads only, as GitHubForge fetches (#4): a commit only a tag reaches comes in through
+    // `mirrorCommit`.
+    await git(['fetch', '-q', '--prune', s.origin, '+refs/heads/*:refs/heads/*'], { gitDir: s.mirror });
+    return { gitDir: s.mirror };
+  }
+
+  /** #4: whether the fake refuses a fetch by SHA, as a forge serving only advertised refs would. */
+  private shaFetchRefused = false;
+
+  /** #4 (tests): makes `mirrorCommit`'s fetch by SHA fail, so only its tag fallback can succeed. */
+  refuseShaFetch(on = true): void {
+    this.shaFetchRefused = on;
+  }
+
+  async mirrorCommit(r: Repo, commit: string, o: { tag?: string } = {}): Promise<{ gitDir: string }> {
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) throw new ForgeError('not-found', 'not a commit SHA');
+    if (o.tag !== undefined && !isValidRefName(o.tag)) {
+      throw new ForgeError('not-found', 'not a tag name');
+    }
+    const s = await this.freshMirror(r);
+    if ((await revParse(s.mirror, commit)) === commit) return { gitDir: s.mirror };
+    const bySha = this.shaFetchRefused
+      ? 1
+      : (await git(['fetch', '-q', '--no-tags', s.origin, commit], { gitDir: s.mirror, check: false })).code;
+    if (bySha !== 0 && o.tag !== undefined) {
+      await git(['fetch', '-q', '--no-tags', s.origin, `refs/tags/${o.tag}`], { gitDir: s.mirror, check: false });
+    }
+    if ((await revParse(s.mirror, commit)) !== commit) throw new ForgeError('not-found', 'commit not in the mirror');
     return { gitDir: s.mirror };
   }
 

@@ -1602,11 +1602,31 @@ EOF
   esac
 }
 
+# #4: whether origin has a vX.Y.Z tag that reaches commit $2 of checkout $1. Asked with
+# ls-remote (a local tag may never have been pushed) and matched on the tag's commit. The service
+# fetches a pinned commit by its SHA, so a release tag reaching it is enough: no branch has to.
+# (The pin is then the SHA, not the tag, so it relies on GitHub serving that commit by SHA; the
+# service's tag fallback only applies when the pin is the tag.)
+origin_tag_reaches() { # checkout, commit
+  local remote tag peeled tab=$'\t'
+  # No prompt: a credential question would hang setup (the answer is "not reached" instead).
+  remote="$(GIT_TERMINAL_PROMPT=0 git -C "$1" -c core.fsmonitor=false ls-remote --tags origin 2>/dev/null)" || return 1
+  while IFS= read -r tag; do
+    [[ $tag =~ $PACK_TAG_RE ]] || continue
+    peeled="$(git -C "$1" -c core.fsmonitor=false rev-parse --verify -q "refs/tags/$tag^{commit}" 2>/dev/null)" ||
+      continue
+    if grep -qxF -e "$peeled${tab}refs/tags/$tag" -e "$peeled${tab}refs/tags/$tag^{}" <<<"$remote"; then
+      return 0
+    fi
+  done < <(git -C "$1" -c core.fsmonitor=false tag --contains "$2" 2>/dev/null)
+  return 1
+}
+
 # AU-11 (#4): the factory checkout setup runs from, as the core pack's source: its GitHub origin
 # (https form), its packs/core folder, and the commit it runs: HEAD's vX.Y.Z tag when it has one,
-# else HEAD when origin has it, else the newest commit of HEAD that origin has (the lock is made
-# from what GitHub serves). Prints "url ref"; nothing when the checkout has no GitHub origin or no
-# packs/core.
+# else HEAD when origin has it on a branch or under a release tag, else the newest commit of HEAD
+# that origin has (the lock is made from what GitHub serves). Prints "url ref"; nothing when the
+# checkout has no GitHub origin or no packs/core.
 factory_checkout_pack() {
   local top slug ref tag base
   top="$(git -C "$ASF_CORE_DIR/.." -c core.fsmonitor=false rev-parse --show-toplevel 2>/dev/null)" || return 0
@@ -1619,7 +1639,8 @@ factory_checkout_pack() {
     return 0
   fi
   ref="$(git -C "$top" -c core.fsmonitor=false rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null)" || return 0
-  if [ -z "$(git -C "$top" -c core.fsmonitor=false branch -r --contains "$ref" 2>/dev/null | head -n 1)" ]; then
+  if [ -z "$(git -C "$top" -c core.fsmonitor=false branch -r --contains "$ref" 2>/dev/null | head -n 1)" ] &&
+    ! origin_tag_reaches "$top" "$ref"; then
     for base in refs/remotes/origin/HEAD '@{upstream}' refs/remotes/origin/main; do
       if base="$(git -C "$top" -c core.fsmonitor=false merge-base "$ref" "$base" 2>/dev/null)" && [ -n "$base" ]; then
         asf_warn "this checkout's HEAD is not on GitHub yet: the core pack is pinned at ${base:0:12}, the newest commit origin has" >&2

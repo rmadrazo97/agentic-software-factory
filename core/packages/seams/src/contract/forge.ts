@@ -33,10 +33,17 @@ export interface ForgeContractEnv {
   arrangeDraft?(n: number, draft: boolean): Promise<void>;
   /**
    * v0.3 (§3.5): makes a new commit holding `files` on top of the default branch and tags it
-   * `tag`, as a pack release would; returns the commit and its tree. Optional: without it the
-   * tagged-mirror case is skipped (the forge seam has no tag method; the service only reads).
+   * `tag`, as a pack release would, moving no branch (#4: only the tag reaches it); returns the
+   * commit and its tree. Optional: without it the tagged-commit cases are skipped (the forge seam
+   * has no tag method; the service only reads).
    */
   arrangeTag?(tag: string, files: Record<string, string>): Promise<{ commit: string; tree: string }>;
+  /**
+   * #4: makes the forge refuse a fetch by SHA of the tagged commits `arrangeTag` makes (as a forge
+   * serving only advertised refs would), or serve them again. Optional: without it the tag
+   * fallback case is skipped.
+   */
+  arrangeRefuseShaFetch?(on: boolean): Promise<void>;
   /** v0.3 (inv-27): a user token that has expired; without it the expiry case is skipped. */
   expiredUserToken?: string;
   /**
@@ -245,22 +252,48 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       await expect(f.verifyUserSession(env.user.token)).resolves.toMatchObject({ id: env.user.id });
     });
 
-    it('v0.3: the mirror holds a tagged commit with its exact tree, after main moves on', async (t) => {
+    it('#4: mirrorCommit holds a commit only a tag reaches, with its exact tree, adding no ref', async (t) => {
       if (!env.arrangeTag) return t.skip();
       const tag = `v0.3.${randomUUID().slice(0, 8)}`;
       const files = { 'pack.yaml': `name: core ${randomUUID()}\n`, 'skills/spec/SKILL.md': '# spec\n' };
       const { commit, tree } = await env.arrangeTag(tag, files);
       const { gitDir } = await f.mirror(r);
-      expect(await revParse(gitDir, `refs/tags/${tag}^{commit}`)).toBe(commit);
+      await expect(f.mirrorCommit(r, commit, { tag })).resolves.toEqual({ gitDir });
+      expect(await revParse(gitDir, commit)).toBe(commit);
       expect((await git(['rev-parse', `${commit}^{tree}`], { gitDir })).stdout.trim()).toBe(tree);
       for (const [path, content] of Object.entries(files)) {
         expect((await git(['cat-file', 'blob', `${commit}:${path}`], { gitDir })).stdout).toBe(content);
       }
-      // A later push leaves the tagged commit as it was.
+      expect(await revParse(gitDir, `refs/tags/${tag}`)).toBeNull();
+      // A later push and mirror leave the tagged commit as it was.
       const later = await newCommit(gitDir);
       await f.push(r, gitDir, later, `factory/ASF-1-tag-${randomUUID().slice(0, 8)}`, null);
-      const again = await f.mirror(r);
-      expect(await revParse(again.gitDir, `refs/tags/${tag}^{commit}`)).toBe(commit);
+      await f.mirror(r);
+      await expect(f.mirrorCommit(r, commit)).resolves.toEqual({ gitDir });
+      expect((await git(['rev-parse', `${commit}^{tree}`], { gitDir })).stdout.trim()).toBe(tree);
+      // A commit the forge does not have, a ref name in place of a SHA, a bad tag name: not found.
+      await isForgeError(f.mirrorCommit(r, 'e'.repeat(40), { tag }), 'not-found');
+      await isForgeError(f.mirrorCommit(r, tag), 'not-found');
+      // A bad tag name is refused even for a commit the mirror already holds.
+      for (const bad of ['--upload-pack=x', 'v1..2', 'a b']) {
+        await isForgeError(f.mirrorCommit(r, commit, { tag: bad }), 'not-found');
+      }
+    });
+
+    it('#4: when the forge refuses the SHA, mirrorCommit brings the commit through its tag', async (t) => {
+      if (!env.arrangeTag || !env.arrangeRefuseShaFetch) return t.skip();
+      const tag = `v0.4.${randomUUID().slice(0, 8)}`;
+      const { commit, tree } = await env.arrangeTag(tag, { 'pack.yaml': `name: core ${randomUUID()}\n` });
+      await env.arrangeRefuseShaFetch(true);
+      try {
+        // By SHA alone the forge refuses it.
+        await isForgeError(f.mirrorCommit(r, commit), 'not-found');
+        const { gitDir } = await f.mirrorCommit(r, commit, { tag });
+        expect(await revParse(gitDir, commit)).toBe(commit);
+        expect((await git(['rev-parse', `${commit}^{tree}`], { gitDir })).stdout.trim()).toBe(tree);
+      } finally {
+        await env.arrangeRefuseShaFetch(false);
+      }
     });
 
     it('branchRules reports the default branch rules', async () => {
