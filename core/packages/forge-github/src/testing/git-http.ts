@@ -14,6 +14,12 @@ export interface GitHttpServer {
   url: string;
   /** Every request: path, whether auth passed, the token used (tests assert on it). */
   log: { method: string; path: string; token: string | null; ok: boolean }[];
+  /**
+   * #4: drop the client's `Git-Protocol` header, so `git http-backend` speaks protocol v0 and
+   * refuses a want for an object no ref advertises (e.g. the commit under an annotated tag), as a
+   * forge that does not serve SHAs would.
+   */
+  advertisedOnly: boolean;
   close(): Promise<void>;
 }
 
@@ -51,7 +57,13 @@ async function refs(gitDir: string): Promise<Map<string, string>> {
   );
 }
 
-function runBackend(req: IncomingMessage, res: ServerResponse, projectRoot: string, pathInfo: string): Promise<void> {
+function runBackend(
+  req: IncomingMessage,
+  res: ServerResponse,
+  projectRoot: string,
+  pathInfo: string,
+  advertisedOnly: boolean,
+): Promise<void> {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? '/usr/bin:/bin',
@@ -68,7 +80,7 @@ function runBackend(req: IncomingMessage, res: ServerResponse, projectRoot: stri
   };
   if (req.headers['content-length']) env.CONTENT_LENGTH = req.headers['content-length'];
   if (req.headers['content-encoding']) env.HTTP_CONTENT_ENCODING = req.headers['content-encoding'];
-  if (req.headers['git-protocol']) env.GIT_PROTOCOL = String(req.headers['git-protocol']);
+  if (req.headers['git-protocol'] && !advertisedOnly) env.GIT_PROTOCOL = String(req.headers['git-protocol']);
   return new Promise((resolve) => {
     const child = spawn('git', ['http-backend'], { env, stdio: ['pipe', 'pipe', 'ignore'] });
     req.pipe(child.stdin);
@@ -105,6 +117,7 @@ function runBackend(req: IncomingMessage, res: ServerResponse, projectRoot: stri
 
 export async function startGitHttpServer(o: GitHttpOptions): Promise<GitHttpServer> {
   const log: GitHttpServer['log'] = [];
+  const state = { advertisedOnly: false };
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const m = PATH_RE.exec(url.pathname);
@@ -131,7 +144,7 @@ export async function startGitHttpServer(o: GitHttpOptions): Promise<GitHttpServ
     const isPush = req.method === 'POST' && m[3] === '/git-receive-pack';
     void (async () => {
       const before = isPush ? await refs(gitDir) : null;
-      await runBackend(req, res, projectRoot, pathInfo);
+      await runBackend(req, res, projectRoot, pathInfo, state.advertisedOnly);
       if (before) {
         const after = await refs(gitDir);
         const changes: RefChange[] = [];
@@ -149,6 +162,12 @@ export async function startGitHttpServer(o: GitHttpOptions): Promise<GitHttpServ
   return {
     url: `http://127.0.0.1:${port}`,
     log,
+    get advertisedOnly() {
+      return state.advertisedOnly;
+    },
+    set advertisedOnly(on: boolean) {
+      state.advertisedOnly = on;
+    },
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections();

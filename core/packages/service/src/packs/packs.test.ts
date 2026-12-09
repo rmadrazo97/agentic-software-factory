@@ -6,7 +6,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type CorePack, type LockedPack, OFFICIAL_PACK_PREFIX, type PackTreeEntry, type Repo } from '@asf/api';
-import { git } from '@asf/seams';
+import { commitFiles, git, revParse } from '@asf/seams';
 import { FakeForge } from '@asf/seams/fakes';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PackRefused } from '../context.js';
@@ -85,11 +85,14 @@ function recordingLoader(seen: { files: string[][] }): PackLoader {
 class CountingForge {
   calls = 0;
   fail = false;
+  /** #4: what each fetch asked for (the locked commit, and its tag when the ref is one). */
+  readonly asked: { commit: string; tag?: string }[] = [];
   constructor(private readonly forge: FakeForge) {}
-  async mirror(r: Repo): Promise<{ gitDir: string }> {
+  async mirrorCommit(r: Repo, commit: string, o: { tag?: string } = {}): Promise<{ gitDir: string }> {
     this.calls += 1;
+    this.asked.push({ commit, ...o });
     if (this.fail) throw new Error('forge down');
-    return this.forge.mirror(r);
+    return this.forge.mirrorCommit(r, commit, o);
   }
 }
 
@@ -285,6 +288,77 @@ describe('inv-24: PackSource', () => {
     const calls = counting.calls;
     expect((await restarted.load(lock)).source).toEqual(valid.source);
     expect(counting.calls).toBe(calls);
+  });
+
+  // #4: the locked commit is fetched itself, so no branch has to reach it (no `pack/<x>` branch
+  // kept next to a release tag). Every check still runs: allow, commit, content hash.
+  describe('#4: a locked commit no branch reaches', () => {
+    /** A new pack commit in the pack repo's origin, moving no branch. */
+    async function looseCommit(files: Record<string, string>): Promise<string> {
+      const origin = forge.originDir(PACK_REPO);
+      return commitFiles(origin, { parent: commit, files, message: 'pack release' });
+    }
+
+    async function lockAt(c: string, ref: string): Promise<LockedPack> {
+      const tree = await readPackTree(forge.originDir(PACK_REPO), c);
+      return { alias: 'core', git: PACK_URL, ref, commit: c, contentHash: treeHash(tree.entries) };
+    }
+
+    it('a commit only its tag reaches loads, fetched by the locked commit with the tag beside it', async () => {
+      const c = await looseCommit({ 'pack.yaml': 'name: core\nversion: 0.4.0\n' });
+      await forge.addTag(PACK_REPO, 'v0.4.0', c);
+      // The branch mirror does not hold it (this was refused `fetch` before #4).
+      expect(await revParse((await forge.mirror(PACK_REPO)).gitDir, c)).toBeNull();
+      const l = await lockAt(c, 'v0.4.0');
+      const pack = await source().load(l);
+      expect(pack.source).toEqual({ commit: c, contentHash: l.contentHash });
+      expect(pack.version).toBe('0.4.0');
+      expect(counting.asked).toEqual([{ commit: c, tag: 'v0.4.0' }]);
+      expect(existsSync(sentinel)).toBe(false);
+    });
+
+    it('when the forge refuses a fetch by SHA, the tag brings the locked commit; a SHA ref has no fallback', async () => {
+      const c = await looseCommit({ 'pack.yaml': 'name: core\nversion: 0.5.0\n' });
+      await forge.addTag(PACK_REPO, 'v0.5.0', c);
+      forge.refuseShaFetch();
+      expect(await refusal(source().load(await lockAt(c, c)))).toBe('fetch');
+      expect((await source().load(await lockAt(c, 'v0.5.0'))).version).toBe('0.5.0');
+    });
+
+    it('a commit whose branch was deleted loads by its SHA', async () => {
+      const c = await looseCommit({ 'pack.yaml': 'name: core\nversion: 0.6.0\n' });
+      const origin = forge.originDir(PACK_REPO);
+      await git(['update-ref', 'refs/heads/pack/core', c], { gitDir: origin });
+      await git(['update-ref', '-d', 'refs/heads/pack/core'], { gitDir: origin });
+      expect(await revParse((await forge.mirror(PACK_REPO)).gitDir, c)).toBeNull();
+      const pack = await source().load(await lockAt(c, c));
+      expect(pack.version).toBe('0.6.0');
+      expect(counting.asked).toEqual([{ commit: c }]);
+    });
+
+    it('a tampered content hash is still refused for a tag-only commit, and nothing is cached', async () => {
+      const c = await looseCommit({ 'pack.yaml': 'name: core\nversion: 0.7.0\n' });
+      await forge.addTag(PACK_REPO, 'v0.7.0', c);
+      const l = await lockAt(c, 'v0.7.0');
+      const cacheDir = join(scratch, 'tag-only-hash-cache');
+      await rm(cacheDir, { recursive: true, force: true });
+      const s = source({ cacheDir });
+      // The hash of another pack (the branch one), and a made-up one.
+      expect(await refusal(s.load({ ...l, contentHash: lock.contentHash }))).toBe('hash');
+      expect(await refusal(s.load({ ...l, contentHash: `sha256:${'0'.repeat(64)}` }))).toBe('hash');
+      expect(seen.files).toEqual([]);
+      expect(existsSync(cacheDir) ? await readdir(cacheDir) : []).toEqual([]);
+      // The tag moved to other content: the locked commit is what is read, so its hash still holds,
+      // and a lock naming the tag's new commit with the old hash is refused.
+      const other = await looseCommit({ 'pack.yaml': 'name: core\nversion: 6.6.6\n' });
+      await forge.addTag(PACK_REPO, 'v0.7.0', other);
+      expect(await refusal(s.load({ ...l, commit: other }))).toBe('hash');
+      expect((await source().load(l)).version).toBe('0.7.0');
+      // Outside packs.allow it is never fetched, tag or not.
+      const calls = counting.calls;
+      expect(await refusal(s.load({ ...l, git: 'https://github.com/me/core' }))).toBe('not-allowed');
+      expect(counting.calls).toBe(calls);
+    });
   });
 
   it('caches by hash: a second load fetches nothing', async () => {

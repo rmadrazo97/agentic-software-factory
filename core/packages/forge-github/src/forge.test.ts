@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { commitFiles, ForgeError, git } from '@asf/seams';
+import { commitFiles, ForgeError, git, revParse } from '@asf/seams';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GitHubForge } from './forge.js';
 import { GitTransport } from './git-transport.js';
@@ -585,6 +585,71 @@ describe('mirror and readProtected', () => {
     expect(files.get('/abs')).toBeNull();
     expect(files.get('a/./b')).toBeNull();
     expect(files.get('.factory')).toBeNull();
+  });
+});
+
+describe('#4: mirrorCommit, a pinned commit no branch reaches', () => {
+  /** A commit on top of main in the emulator's origin, moving no branch. */
+  async function looseCommit(e: TestEnv, files: Record<string, string>): Promise<{ origin: string; commit: string }> {
+    const origin = e.emu.originDir(e.repo);
+    const commit = await commitFiles(origin, { parent: e.initial, files, message: 'pack' });
+    return { origin, commit };
+  }
+
+  it('fetches a commit only an annotated tag reaches, which mirror (heads only) leaves out', async () => {
+    const e = await setup();
+    const { origin, commit } = await looseCommit(e, { 'pack.yaml': 'name: core\n' });
+    await git(['tag', '-a', '-m', 'v0.9.0', 'v0.9.0', commit], { gitDir: origin });
+    const { gitDir } = await e.forge.mirror(e.repo);
+    expect(await revParse(gitDir, commit)).toBeNull();
+    await expect(e.forge.mirrorCommit(e.repo, commit, { tag: 'v0.9.0' })).resolves.toEqual({ gitDir });
+    expect(await revParse(gitDir, commit)).toBe(commit);
+    // No ref was added: the mirror's refs are still the branches.
+    expect((await git(['for-each-ref', '--format=%(refname)'], { gitDir })).stdout.trim()).toBe('refs/heads/main');
+    // The fetch went out as the App, with an installation token.
+    expect(e.emu.gitLog.at(-1)).toMatchObject({ ok: true });
+  });
+
+  it('fetches a commit whose branch was deleted, by its SHA', async () => {
+    const e = await setup();
+    const { origin, commit } = await looseCommit(e, { 'pack.yaml': 'name: core\n' });
+    await git(['update-ref', 'refs/heads/pack/core', commit], { gitDir: origin });
+    await git(['update-ref', '-d', 'refs/heads/pack/core'], { gitDir: origin });
+    const { gitDir } = await e.forge.mirror(e.repo);
+    expect(await revParse(gitDir, commit)).toBeNull();
+    await e.forge.mirrorCommit(e.repo, commit);
+    expect(await revParse(gitDir, commit)).toBe(commit);
+  });
+
+  it('falls back to the tag when the forge refuses the SHA, and never takes the tag’s other commit', async () => {
+    const e = await setup();
+    const { origin, commit } = await looseCommit(e, { 'pack.yaml': 'name: core\n' });
+    await git(['tag', '-a', '-m', 'v1.0.0', 'v1.0.0', commit], { gitDir: origin });
+    e.emu.setAdvertisedOnly(true);
+    expect(await codeOf(e.forge.mirrorCommit(e.repo, commit))).toBe('not-found');
+    const { gitDir } = await e.forge.mirrorCommit(e.repo, commit, { tag: 'v1.0.0' });
+    expect(await revParse(gitDir, commit)).toBe(commit);
+    // The tag moved to another commit: fetching through it does not bring the locked one.
+    const { commit: other } = await looseCommit(e, { 'pack.yaml': 'name: other\n' });
+    const { commit: moved } = await looseCommit(e, { 'pack.yaml': 'name: moved\n' });
+    await git(['tag', '-f', '-a', '-m', 'v1.0.0', 'v1.0.0', moved], { gitDir: origin });
+    expect(await codeOf(e.forge.mirrorCommit(e.repo, other, { tag: 'v1.0.0' }))).toBe('not-found');
+    expect(await revParse(gitDir, other)).toBeNull();
+  });
+
+  it('refuses a SHA or tag that is not one before any fetch', async () => {
+    const e = await setup();
+    const before = e.emu.gitLog.length;
+    for (const [c, tag] of [
+      ['main', undefined],
+      ['abc', undefined],
+      [e.initial, '--upload-pack=x'],
+      [e.initial, 'v1..2'],
+      [e.initial, 'a b'],
+    ] as const) {
+      expect(await codeOf(e.forge.mirrorCommit(e.repo, c, tag === undefined ? {} : { tag }))).toBe('not-found');
+    }
+    expect(e.emu.gitLog.length).toBe(before);
   });
 });
 

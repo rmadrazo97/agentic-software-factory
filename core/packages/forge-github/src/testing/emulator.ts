@@ -241,6 +241,12 @@ export class GitHubEmulator {
     return this.gitServer.url;
   }
 
+  /** #4: the git endpoint serves only advertised objects (protocol v0), refusing a fetch by SHA of anything else. */
+  setAdvertisedOnly(on: boolean): void {
+    if (!this.gitServer) throw new Error('emulator not started');
+    this.gitServer.advertisedOnly = on;
+  }
+
   get gitLog(): GitHttpServer['log'] {
     return this.gitServer?.log ?? [];
   }
