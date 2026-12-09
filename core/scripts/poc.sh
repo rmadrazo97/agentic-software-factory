@@ -1097,7 +1097,12 @@ asf_unit_wait_stopped() { # pid recorded before the stop
 asf_update_lock() {
   local l="$ASF_RUN_DIR/update.lock" i=0 junk=0 cur
   asf_private_dir "$ASF_RUN_DIR"
-  while ! ln -sn "pid-$$" "$l" 2>/dev/null; do
+  while :; do
+    if ln -sn "pid-$$" "$l" 2>/dev/null; then
+      [ "$(readlink "$l" 2>/dev/null || true)" != "pid-$$" ] || break
+      # $l is a folder, and ln (with no -T on macOS) put the link inside it: not a lock.
+      rm -f "$l/pid-$$"
+    fi
     cur="$(readlink "$l" 2>/dev/null || true)"
     case "$cur" in
       pid-[0-9]*)
@@ -1106,9 +1111,10 @@ asf_update_lock() {
           continue
         fi
         ;;
-      '') [ -e "$l" ] || [ -L "$l" ] || continue ;; # released meanwhile: try again now
       *)
-        # Not one of ours: give it 5 s, then remove it.
+        # Released meanwhile: try again now.
+        if [ -z "$cur" ] && [ ! -e "$l" ] && [ ! -L "$l" ]; then continue; fi
+        # Not one of ours (another target, a file or a folder): give it 5 s, then remove it.
         junk=$((junk + 1))
         if [ "$junk" -ge 10 ]; then rm -rf "$l"; fi
         ;;

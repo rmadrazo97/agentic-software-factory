@@ -324,6 +324,20 @@ describe.runIf(asOwner)('#33, #36: restart brings the install up to the checkout
     expect(waited).toBeLessThanOrEqual(8);
   }, 15_000);
 
+  it('a file or folder in place of the lock gets the same grace, not the 5 min wait', async () => {
+    for (const plant of ['dir', 'file']) {
+      const l = join(home, '.local/share/asf/run/update.lock');
+      await mkdir(join(home, '.local/share/asf/run'), { recursive: true });
+      if (plant === 'dir') await mkdir(join(l, 'inside'), { recursive: true });
+      else await writeFile(l, 'not a lock');
+      const r = await sh(
+        'n=0; sleep() { n=$((n + 1)); }; asf_update_lock; echo "slept $n held $(readlink "$ASF_RUN_DIR/update.lock")"; asf_update_unlock',
+      );
+      expect(r.code, `${plant}: ${r.out}`).toBe(0);
+      expect(r.out).toMatch(/slept 10 held pid-\d+/);
+    }
+  });
+
   it('a runner the VM reports as installed but whose hash differs is refused', async () => {
     await writeFile(join(fake, 'provision-lies'), '');
     const r = await sh('asf_poc_main restart');
