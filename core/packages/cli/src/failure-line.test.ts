@@ -89,4 +89,37 @@ describe('issue #12: the failure reason in factory status <key>', () => {
     expect(out.split(line)).toHaveLength(2);
     expect(out.indexOf(line)).toBeGreaterThan(out.indexOf('check=secret-findings'));
   });
+
+  it('a failure row past the first page of events is found on a later page (read, not printed)', async () => {
+    const other = (id: number): Wire => ({
+      ...failedRow(id, {}),
+      event: 'step.started',
+      decision: 'info',
+      reason: null,
+      data: { kind: 'build', seq: id },
+    });
+    const pages: Record<number, ItemStatus> = {
+      0: failed([other(1), other(2)], 2),
+      2: failed([other(3)], 3),
+      3: failed([failedRow(4, { check: 'no-change' })], 4),
+      4: failed([], 4),
+    };
+    t.server.on('status', (i) => pages[(i as { sinceLogId?: number }).sinceLogId ?? 0] as ItemStatus);
+    expect(await t.run('status', 'ASF-12')).toBe(0);
+    expect(t.stdout()).toContain(`failed: harness (no-change): ${RUN_FAIL_CHECK_LINES['no-change']}`);
+    // Only the first page is printed as events.
+    expect(t.stdout()).not.toContain('check=no-change');
+    expect(t.server.callsOf('status').map((c) => (c.body as { sinceLogId?: number }).sinceLogId)).toEqual([
+      undefined,
+      2,
+      3,
+    ]);
+  });
+
+  it('a failed run whose row is on the first page costs no further read', async () => {
+    t.server.on('status', () => failed([failedRow(7, {})]));
+    expect(await t.run('status', 'ASF-12')).toBe(0);
+    expect(t.stdout()).not.toContain('failed: harness (');
+    expect(t.server.callsOf('status')).toHaveLength(1);
+  });
 });

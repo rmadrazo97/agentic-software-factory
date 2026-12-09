@@ -174,8 +174,9 @@ export interface McpDoorOptions {
   /**
    * Issue #12: told each tool call a run token makes on `/mcp` (`get_step_input`, `raise`, the
    * sandbox tools, or one the door does not serve): the tool, the outcome and code, and the step.
-   * Never the arguments, the answer or the token. After the answer is decided; must not throw (a
-   * throw or a rejection is ignored, and the answer never waits for it).
+   * Never the arguments, the answer or the token. Called in a microtask after the answer is
+   * decided, so the answer never waits for it; a throw or a rejection is ignored. A call that threw
+   * is reported as `error` with no code.
    */
   onRunCall?: (call: McpRunCall) => void;
   /**

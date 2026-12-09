@@ -149,12 +149,39 @@ export function riskLines(events: ItemStatus['events']): string[] {
 export function failureLine(s: ItemStatus, events: ItemStatus['events'] = s.events): string | undefined {
   const run = s.run;
   if (run?.state !== 'failed') return undefined;
-  const row = [...events]
-    .reverse()
-    .find((e) => e.event === 'run.transition' && e.runId === run.id && (e.data as { to?: unknown }).to === 'failed');
+  const row = failedRow(s, events);
   const check = (row?.data as { check?: unknown } | undefined)?.check;
   if (!row || !isRunFailCheck(check)) return undefined;
   return `failed: ${row.reason ?? run.reason ?? 'unknown'} (${check}): ${RUN_FAIL_CHECK_LINES[check]}`;
+}
+
+/** The latest run's `run.transition` to `failed` in `events`, if there. */
+function failedRow(s: ItemStatus, events: ItemStatus['events']): ItemStatus['events'][number] | undefined {
+  const run = s.run;
+  if (run?.state !== 'failed') return undefined;
+  return [...events]
+    .reverse()
+    .find((e) => e.event === 'run.transition' && e.runId === run.id && (e.data as { to?: unknown }).to === 'failed');
+}
+
+/** Pages read past the first to find a failed run's row (an item with a long log). */
+const FAILURE_PAGES_MAX = 50;
+
+/**
+ * `failureLine` for a failed run whose row is past the first page of events (`status` serves the
+ * oldest page first): reads later pages, never printed, until the row or the end. A failed run
+ * whose row is on the first page costs no further read.
+ */
+export async function failureLineOf(client: ApiClient, key: string, s: ItemStatus): Promise<string | undefined> {
+  if (s.run?.state !== 'failed' || failedRow(s, s.events) !== undefined) return failureLine(s);
+  let since = s.lastLogId;
+  for (let n = 0; n < FAILURE_PAGES_MAX; n += 1) {
+    const page = await itemStatus(client, key, since);
+    if (page.events.length === 0 || page.lastLogId <= since) return undefined;
+    if (failedRow(s, page.events) !== undefined) return failureLine(s, page.events);
+    since = page.lastLogId;
+  }
+  return undefined;
 }
 
 export async function statusCommand(
@@ -190,7 +217,7 @@ export async function statusCommand(
   // AU-16: the classification and a one-tap merge approval, in fixed words.
   for (const l of riskLines(s.events)) deps.io.out(l);
   // Issue #12: a failed run says which check failed it, in fixed words, above the events.
-  const failed = failureLine(s);
+  const failed = await failureLineOf(client, key, s);
   if (failed) deps.io.out(failed);
   if (s.events.length > 0) {
     deps.io.out('events');

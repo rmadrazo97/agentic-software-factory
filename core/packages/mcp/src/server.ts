@@ -53,7 +53,7 @@ interface DoorDeps extends CallDeps {
   oauth: McpOAuthOptions | null;
   /** `McpDoorOptions.onAuth`, made safe: it never throws into a request. */
   onAuth: (outcome: DoorAuthOutcome) => void;
-  /** `McpDoorOptions.onRunCall`, made safe the same way (a rejection is ignored too). */
+  /** `McpDoorOptions.onRunCall`, made safe (`safeOnRunCall`). */
   onRunCall: (call: McpRunCall) => void;
 }
 
@@ -81,15 +81,22 @@ function safeOnAuth(f: McpDoorOptions['onAuth']): (outcome: DoorAuthOutcome) => 
   };
 }
 
+/**
+ * `McpDoorOptions.onRunCall`, made safe: run in a microtask, so the answer never waits on it, and a
+ * throw or a rejection is ignored (a logging hook never changes the door's answer).
+ */
 function safeOnRunCall(f: McpDoorOptions['onRunCall']): (call: McpRunCall) => void {
+  if (!f) return () => undefined;
   return (call) => {
-    try {
-      const r: unknown = f?.(call);
-      // A hook typed `void` may still be async: its rejection is not the door's.
-      if (r instanceof Promise) r.catch(() => undefined);
-    } catch {
-      // A logging hook never changes the door's answer.
-    }
+    queueMicrotask(() => {
+      try {
+        const r: unknown = f(call);
+        // A hook typed `void` may still be async: its rejection is not the door's.
+        if (r instanceof Promise) r.catch(() => undefined);
+      } catch {
+        // Ignored, as above.
+      }
+    });
   };
 }
 
@@ -243,11 +250,21 @@ function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps
     const tool = calledTool(principal, endpoint, deps, tools, req.params.name);
     // Issue #12: a run token's call is told to `onRunCall` (the tool, outcome and step only).
     const stepId = principal.kind === 'run' ? runStepId(principal.token, deps) : null;
-    const result: CallToolResult = tool
-      ? await callTool(principal, tool, req.params.arguments, deps, endpoint)
-      : { isError: true, content: [{ type: 'text' as const, text: 'refused: unknown-tool' }] };
-    if (principal.kind === 'run') deps.onRunCall(runCallOf(tool?.name ?? null, result, stepId));
-    return result;
+    let result: CallToolResult | null = null;
+    try {
+      result = tool
+        ? await callTool(principal, tool, req.params.arguments, deps, endpoint)
+        : { isError: true, content: [{ type: 'text' as const, text: 'refused: unknown-tool' }] };
+      return result;
+    } finally {
+      // A call that threw is logged too, as an `error` with no code.
+      if (principal.kind === 'run') {
+        const name = tool?.name ?? null;
+        deps.onRunCall(
+          result ? runCallOf(name, result, stepId) : { tool: name ?? 'unknown', outcome: 'error', code: null, stepId },
+        );
+      }
+    }
   });
   return server;
 }

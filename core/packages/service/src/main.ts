@@ -25,7 +25,6 @@ import {
   LOOPBACK_HOST,
   MCP_PATH,
   type McpDoor,
-  type McpRunCall,
   mask,
   type PagedKeys,
   personActor,
@@ -108,6 +107,7 @@ import { newProductSkillFiles } from './packs/new-product.js';
 import { checkListen, createPeople } from './people/index.js';
 import { checkGitVersion } from './publish/git-version.js'; // autonomy review fixes (C-L3)
 import type { ReplayWiring } from './replay/index.js';
+import { createRunCallLog } from './run-call-log.js';
 import { type ClockTick, scheduleProblems, schedulesOn, tickSchedules } from './triggers/clock.js';
 import { purgeHookLedger } from './triggers/hooks.js';
 import { type HooksListener, startHooks } from './triggers/listen.js';
@@ -269,16 +269,6 @@ function coreModule(
       }
     },
   };
-}
-
-/**
- * Issue #12: one run-token tool call (`McpDoorOptions.onRunCall`) as `mcp.run_call`: `info` when it
- * answered, `warn` when it was refused or failed. Fixed fields only.
- */
-export function logRunCall(log: ServiceLogger, call: McpRunCall): void {
-  const fields = { tool: call.tool, outcome: call.outcome, code: call.code, stepId: call.stepId };
-  if (call.outcome === 'ok') log.info('mcp.run_call', fields);
-  else log.warn('mcp.run_call', fields);
 }
 
 /**
@@ -885,6 +875,10 @@ export async function startService(
     const doorAuthLog = createDoorAuthLog(store, log, { windowMs: options.doorAuthWindowMs });
     cleanups.push(() => doorAuthLog.stop());
     const doorAuth = (outcome: DoorAuthOutcome): void => doorAuthLog.record(outcome);
+    // Issue #12: run-token tool calls, windowed per step, tool and code (`run-call-log.ts`); a call
+    // no live step holds is a `door.auth` `bad-token` count. Stopped before the door-auth log.
+    const runCallLog = createRunCallLog(log, () => doorAuth('bad-token'), { windowMs: options.doorAuthWindowMs });
+    cleanups.push(async () => runCallLog.stop());
 
     // The MCP door before the probe: the VM's `exec` forwards its port.
     let mcp: McpDoor;
@@ -897,7 +891,7 @@ export async function startService(
         now: () => clock.now(),
         // Issue #12: every run-token tool call in the operator log (tool, outcome, code, step; never
         // the arguments or the answer), so a step whose tools all failed shows why.
-        onRunCall: (call) => logRunCall(log, call),
+        onRunCall: (call) => runCallLog.record(call),
         // v0.5 §3.1: the `raise` tool on `/mcp`, for run tokens of a running build or fix step.
         raises: ctx.raises,
         // v0.6 §3.4: candidate A's four tools (`sh`, `read`, `write`, `edit`) for run tokens, each one

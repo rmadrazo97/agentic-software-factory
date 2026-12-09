@@ -66,11 +66,20 @@ const sink: SandboxToolSink = {
   },
 };
 
+/** A sink whose `serves` read throws outside the door's guards: the door's handler throws. */
+const brokenSink = Object.defineProperty({ ...sink }, 'serves', {
+  get() {
+    throw new Error(`broken ${CANARY}`);
+  },
+}) as SandboxToolSink;
+
 const source = new FakeSource();
 const calls: McpRunCall[] = [];
+const hookCalls = { throwing: 0, rejecting: 0 };
 let door: McpDoor;
 let throwing: McpDoor;
 let rejecting: McpDoor;
+let broken: McpDoor;
 
 function start(o: Partial<McpDoorOptions>): Promise<McpDoor> {
   return startMcpDoor({ host: '127.0.0.1', port: 0, apiToken: 'a'.repeat(48), source, now: () => T0, ...o });
@@ -81,15 +90,24 @@ beforeAll(async () => {
   throwing = await start({
     tools: sink,
     onRunCall: () => {
+      hookCalls.throwing += 1;
       throw new Error('log down');
     },
   });
-  rejecting = await start({ tools: sink, onRunCall: (async () => Promise.reject(new Error('log down'))) as never });
+  rejecting = await start({
+    tools: sink,
+    onRunCall: (async () => {
+      hookCalls.rejecting += 1;
+      return Promise.reject(new Error('log down'));
+    }) as never,
+  });
+  broken = await start({ tools: brokenSink, onRunCall: (c) => calls.push(c) });
 });
 afterAll(async () => {
   await door.close();
   await throwing.close();
   await rejecting.close();
+  await broken.close();
 });
 afterEach(() => {
   calls.length = 0;
@@ -155,6 +173,17 @@ describe('issue #12: run-token tool calls are logged with fixed fields', () => {
       const r = await call(token, 'write', { path: 'a.txt', content: 'abc' }, d.url);
       expect(r.ok).toBe(true);
     }
+    // The hooks ran (once per call) and their failures went nowhere.
+    expect(hookCalls).toEqual({ throwing: 2, rejecting: 2 });
+  });
+
+  it('a call that throws inside the door is logged as an error with no code', async () => {
+    const token = source.addStep(buildInput, 'step-7');
+    const r = await call(token, 'write', { path: 'a.txt', content: CANARY }, broken.url);
+    expect(r.ok).toBe(false);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(calls).toEqual([{ tool: 'write', outcome: 'error', code: null, stepId: 'step-7' }]);
+    expect(JSON.stringify(calls)).not.toContain(CANARY);
   });
 });
 

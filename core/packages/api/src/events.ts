@@ -285,10 +285,9 @@ export const DOOR_AUTH_WINDOW_MS = 60_000;
  * Issue #12: which service check failed a run, beside its `RunReason` (`run.transition`'s optional
  * `check`, written only on the move to `failed`). A fixed code, never model text, a path or a value,
  * so `factory status <key>` can say why in words (`RUN_FAIL_CHECK_LINES`). Set by the run worker's
- * onboarding, spec and build checks. Other failures carry none: many are said by their reason or
- * their own event (`publish.refused`, `run.start_refused`), but some `harness` failures are not
- * named yet (the fix and verify steps' reports, a Program's specs not stored, an onboarding report
- * not stored, a park that failed).
+ * onboarding, spec and build checks and by the fix and verify steps' report checks. Other failures
+ * carry none: their reason (`limit`, `interrupted`, ...) or their own event (`publish.refused`,
+ * `run.start_refused`) says it already.
  */
 export const RUN_FAIL_CHECKS = [
   // Onboarding (AU-9).
@@ -304,6 +303,12 @@ export const RUN_FAIL_CHECKS = [
   'answers-missing',
   'more-questions',
   'spec-paths',
+  // Stored state the run needs (service faults, not the agent's).
+  'specs-unrecorded',
+  'report-unrecorded',
+  'park-failed',
+  // Verify step.
+  'brief-missing',
 ] as const;
 export type RunFailCheck = (typeof RUN_FAIL_CHECKS)[number];
 
@@ -319,6 +324,10 @@ export const RUN_FAIL_CHECK_LINES: Readonly<Record<RunFailCheck, string>> = {
   'answers-missing': 'the answers to the parked questions are gone or do not pair with them',
   'more-questions': 'the agent asked questions again after the one answered round',
   'spec-paths': "the spec step named paths outside the item's spec directory",
+  'specs-unrecorded': "the Program's specs could not be stored, so nothing was published",
+  'report-unrecorded': 'the onboarding report could not be stored, so no pull request was opened',
+  'park-failed': "the run could not be parked on the agent's questions",
+  'brief-missing': "the run's accepted brief could not be read for the verify step",
 };
 
 export function isRunFailCheck(v: unknown): v is RunFailCheck {

@@ -418,7 +418,8 @@ describe.skipIf(!hasDatabase)('run worker', () => {
       );
       return row?.event === 'run.transition' ? row.data.check : 'no row';
     };
-    expect(['no-report', 'report-parse']).toContain(await failCheck(a.run.id));
+    // `bad-output`: the harness gives no structured result.
+    expect(await failCheck(a.run.id)).toBe('no-report');
     expect(await failCheck(b.run.id)).toBeUndefined();
     expect(await failCheck(c.run.id)).toBe('no-change');
   });

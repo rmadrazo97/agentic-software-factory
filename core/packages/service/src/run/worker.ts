@@ -700,7 +700,7 @@ export class Worker {
       } catch (err) {
         if (err instanceof StoreConflictError && err.code === 'state') return 'ended'; // killed meanwhile
         ctx.log.error('run.park_failed', { runId: run.id, error: err instanceof Error ? err.name : 'unknown' });
-        await failRun(ctx, run.id, 'harness');
+        await failRun(ctx, run.id, 'harness', { check: 'park-failed' });
       }
       return 'ended';
     }
@@ -736,7 +736,7 @@ export class Worker {
       } catch (err) {
         if (!(err instanceof StoreConflictError && err.code === 'state')) {
           ctx.log.error('run.park_failed', { runId: run.id, error: err instanceof Error ? err.name : 'unknown' });
-          await failRun(ctx, run.id, 'harness');
+          await failRun(ctx, run.id, 'harness', { check: 'park-failed' });
         }
       }
       return 'ended';
@@ -760,7 +760,7 @@ export class Worker {
       })),
     );
     if (!masked.success) {
-      await failRun(ctx, runId, 'harness');
+      await failRun(ctx, runId, 'harness', { check: 'specs-unrecorded' });
       return false;
     }
     try {
@@ -770,7 +770,7 @@ export class Worker {
       return true;
     } catch (err) {
       ctx.log.error('run.specs_unrecorded', { runId, error: err instanceof Error ? err.name : 'unknown' });
-      await failRun(ctx, runId, 'harness');
+      await failRun(ctx, runId, 'harness', { check: 'specs-unrecorded' });
       return false;
     }
   }
@@ -982,7 +982,7 @@ export class Worker {
         runId: run.id,
         error: err instanceof Error ? err.name : 'unknown',
       });
-      await failRun(ctx, run.id, 'harness');
+      await failRun(ctx, run.id, 'harness', { check: 'report-unrecorded' });
       return 'ended';
     }
   }
