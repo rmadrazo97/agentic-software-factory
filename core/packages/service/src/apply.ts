@@ -46,6 +46,8 @@ import { loadMap, mapConfigProblems, mapOn } from './mounts.js';
 import { packsAllowOf } from './packs/allow.js';
 import { reviewKitNotice } from './review/kit-notice.js'; // autonomy review fixes (C-L5)
 // AU-8: the listed local skills are read with the factory files.
+// Issue 14: add-on pack skills are checked at apply.
+import { addOnSkillProblems } from './skills/app-skills.js';
 import { readFactoryFilesAt, withListedSkills } from './skills/read.js';
 
 /** The pack source apply uses: `LockedPackSource.load` with the `packs.allow` of the version being applied. */
@@ -55,6 +57,8 @@ export interface ApplyPackSource {
   loadNewProduct?: PackSource['loadNewProduct'];
   /** AU-19: the pinned visual pack; absent, a version that pins it is refused. */
   loadVisual?: PackSource['loadVisual'];
+  /** Issue 14: the pinned security pack, read at apply only when a skills list names one of its skills. */
+  loadSecurity?: PackSource['loadSecurity'];
 }
 
 /** The spec loads apply needs for a listed `core:<policy>` (V3-2: `validateFactory`, `loadWithPack`). */
@@ -338,6 +342,13 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
       }
     }
     // ---- end AU-19 ----
+    // Issue 14: every add-on pack a skills list names loads now and ships each named skill, and
+    // each app's skill text stays under the cap; else the version is refused (the last valid one
+    // stays), so a typo never refuses every step of every app at run time.
+    if (deps.packSource) {
+      const skillProblems = await addOnSkillProblems(deps.packSource, loaded.config);
+      if (skillProblems.length > 0) return { ok: false, problems: skillProblems };
+    }
     return loaded;
   }
 

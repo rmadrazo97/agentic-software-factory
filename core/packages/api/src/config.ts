@@ -557,11 +557,17 @@ export interface EffectiveConfig {
       /** AU-7: `apps.<n>.toolchains` (factory.yaml) for `factory vm toolchain sync`. Absent: the VM default. */
       toolchains?: AppToolchains;
       // AU-8 (issue 14): `apps.<n>.skills`, resolved (local bodies read at the commit). Absent: none (X-1).
+      // Issue 14 (tiers): the factory-wide `spec.skills` first, then the app's own (`tieredSkillRefs`).
       skills?: EffectiveAppSkill[];
       /** AU-2: `apps.<n>.tracker`, the app's own tracker (`issues`). Absent: the control tracker only. */
       tracker?: 'issues';
     }
   >;
+  /**
+   * Issue 14: `spec.skills`, the factory-wide skill tier's refs as written (every app's
+   * `apps.<n>.skills` starts with them, resolved). Absent when the factory lists none (X-1).
+   */
+  skills?: string[];
   policy: EffectivePolicy;
   models: EffectiveModels;
   /**

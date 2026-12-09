@@ -3,7 +3,7 @@
 // through `resolvePacks`, the lanes through `laneKind`, the ceilings' fallbacks as effective.ts
 // sets them. The tree has passed parse and schema; later layers may still refuse it (validate.ts),
 // and this reads it anyway, so the four spec examples explain under the full spec.
-import type { PolicySpec, Repo } from '@asf/api';
+import { type PolicySpec, type Repo, tieredSkillRefs } from '@asf/api';
 // AU-8: skills per app and step.
 import { appSkillRowsOf } from '../app-skills.js';
 import { BUILT_IN_POLICY } from '../combine/table.js';
@@ -243,6 +243,8 @@ function addFactoryRows(
   }
   for (const [name, lane] of Object.entries(spec.lanes)) addLaneRows(rows, f, name, lane, policy);
 
+  // Issue 14: the factory-wide skill tier as written (`EffectiveConfig.skills`; none when empty).
+  if (spec.skills?.length) rows.add('skills', spec.skills, at('skills'));
   for (const [name, app] of Object.entries(spec.apps ?? {})) {
     rows.add(`apps.${name}.repo`, repoText(app.repo, o.controlRepo), at('apps', name, 'repo'));
     // `EffectiveConfig.apps.<name>.triggers`: the policy's gate, copied per app.
@@ -253,9 +255,11 @@ function addFactoryRows(
     }
     rows.add(`apps.${name}.path`, app.path, at('apps', name, 'path'));
     rows.add(`apps.${name}.environment`, app.environment, at('apps', name, 'environment'));
-    // AU-8 (issue 14): the effective skills of each step kind (`appSkillRefsFor`).
-    for (const [step, refs] of appSkillRowsOf(app.skills ?? [])) {
-      rows.add(`apps.${name}.skills.${step}`, refs, at('apps', name, 'skills'));
+    // AU-8 (issue 14): the effective skills of each step kind (`appSkillRefsFor`), spec.skills first;
+    // the origin is the app's own list, or spec.skills when it has none.
+    const skillsAt = app.skills?.length ? at('apps', name, 'skills') : at('skills');
+    for (const [step, refs] of appSkillRowsOf(tieredSkillRefs(spec.skills, app.skills))) {
+      rows.add(`apps.${name}.skills.${step}`, refs, skillsAt);
     }
   }
 
