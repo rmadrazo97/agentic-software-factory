@@ -91,8 +91,9 @@ install_runner() { # [sha256 the installed runner must have]
 
 if [ "$RUNNER_ONLY" = 1 ]; then
   # Only over a provisioned VM: its users, sudoers line and folders are the full run's to make.
-  [ -d "$LIB" ] && [ ! -L "$LIB" ] && [ "$(stat -c '%u' "$LIB")" = 0 ] && [ -f /etc/sudoers.d/asf ] ||
+  if [ ! -d "$LIB" ] || [ -L "$LIB" ] || [ "$(stat -c '%u' "$LIB")" != 0 ] || [ ! -f /etc/sudoers.d/asf ]; then
     die "the VM is not provisioned: run scripts/poc-setup.sh"
+  fi
   [ -z "$(find "$LIB" -maxdepth 0 -perm /022 -print -quit)" ] || die "$LIB is writable by others"
   install_runner "$RUNNER_SHA"
   [ "$(stat -c '%u' "$LIB/asf-runner")" = 0 ] || die "$LIB/asf-runner is not root-owned"
