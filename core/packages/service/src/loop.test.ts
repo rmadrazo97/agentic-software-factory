@@ -125,6 +125,25 @@ describe('the tick loop', () => {
     expect(errors).toEqual([{ module: 'intake', error: 'TypeError' }]);
   });
 
+  it('#33: a tick that hits a missing table is logged with rule schema-behind', async () => {
+    const { events, errors, log } = recorder();
+    const missing = Object.assign(new Error('relation "item_visuals" does not exist'), {
+      name: 'DatabaseError',
+      code: '42P01',
+    });
+    const loop = createLoop(
+      ctx,
+      [
+        mod('intake', events, async () => {
+          throw missing;
+        }),
+      ],
+      log,
+    );
+    await loop.tick();
+    expect(errors).toEqual([{ module: 'intake', error: 'DatabaseError', rule: 'schema-behind' }]);
+  });
+
   it('runs on its timer once started and stops cleanly', async () => {
     const { events, log } = recorder();
     const loop = createLoop(ctx, [mod('core', events)], log, { intervalMs: 5 });

@@ -28,6 +28,7 @@ import type {
   StepExecutor,
 } from './context.js';
 import { EXPORT_TICK_MS } from './observe/export.js';
+import { isSchemaBehind, SCHEMA_BEHIND_RULE } from './schema-behind.js';
 
 /** The modules besides core, and the cross-module implementations the context holds (WP-11..14, v0.2). */
 export interface ServiceParts {
@@ -147,7 +148,12 @@ export function createLoop(
       try {
         await m.tick?.(ctx);
       } catch (e) {
-        log.error('tick.failed', { module: m.name, error: e instanceof Error ? e.name : 'unknown' });
+        // #33: a database behind the code is named (rule), not left as a bare error name.
+        log.error('tick.failed', {
+          module: m.name,
+          error: e instanceof Error ? e.name : 'unknown',
+          ...(isSchemaBehind(e) ? { rule: SCHEMA_BEHIND_RULE } : {}),
+        });
       }
       const ms = Date.now() - t0;
       if (ms > 60_000) log.info('tick.slow', { module: m.name, ms });

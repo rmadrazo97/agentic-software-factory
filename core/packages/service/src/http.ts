@@ -65,6 +65,7 @@ import {
 } from './context.js';
 import { HEALTHZ_PATH } from './health.js';
 import type { ActingPerson } from './launch-context.js';
+import { isSchemaBehind, SCHEMA_BEHIND_MESSAGE, SCHEMA_BEHIND_RULE } from './schema-behind.js';
 import { explainPageHeaders, mayReadExplainCode, renderExplainPage, withoutCode } from './visuals/explain.js'; // AU-20
 
 /** Largest request body: the biggest input is a request text (≤ 8000 chars) in JSON. */
@@ -253,6 +254,21 @@ function send(reply: FastifyReply, code: ApiErrorCode, message: string, rule?: s
     .send(errorBody(code, message, rule));
 }
 
+/**
+ * #33: the answer to an error no handler expected. A missing table or column (a database behind
+ * the code) says so in one fixed line, rule `schema-behind`; anything else stays `internal error`.
+ */
+function unexpected(e: unknown): ApiError {
+  return isSchemaBehind(e)
+    ? new ApiError('unavailable', SCHEMA_BEHIND_MESSAGE, SCHEMA_BEHIND_RULE)
+    : new ApiError('internal', 'internal error');
+}
+
+/** The log field naming that cause (none for a plain internal error). */
+function ruleOf(u: ApiError): { rule?: string } {
+  return u.rule ? { rule: u.rule } : {};
+}
+
 /** `127.0.0.1:<port>` or `localhost:<port>` (DNS-rebinding guard). */
 function loopbackHost(host: string | undefined, port: number): boolean {
   if (host === undefined) return false;
@@ -378,8 +394,9 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       if (e.statusCode === 413) return send(reply, 'invalid-input', 'request body too large', 'too-large');
       return send(reply, 'invalid-input', 'request body is not valid JSON', 'bad-body');
     }
-    o.log.error('http.error', { error: typeof e.name === 'string' ? e.name : 'unknown' });
-    return send(reply, 'internal', 'internal error');
+    const u = unexpected(err);
+    o.log.error('http.error', { error: typeof e.name === 'string' ? e.name : 'unknown', ...ruleOf(u) });
+    return send(reply, u.code, u.message, u.rule);
   });
 
   if (o.healthz) {
@@ -418,8 +435,14 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
         return view.data;
       } catch (e) {
         if (e instanceof ApiError) return send(reply, e.code, e.message, e.rule);
-        o.log.error('http.handler_failed', { action: 'visuals', door, error: e instanceof Error ? e.name : 'unknown' });
-        return send(reply, 'internal', 'internal error');
+        const u = unexpected(e);
+        o.log.error('http.handler_failed', {
+          action: 'visuals',
+          door,
+          error: e instanceof Error ? e.name : 'unknown',
+          ...ruleOf(u),
+        });
+        return send(reply, u.code, u.message, u.rule);
       }
     };
     app.get('/v1/items/:key/visuals', async (req: FastifyRequest, reply: FastifyReply) => {
@@ -472,8 +495,14 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
         return mayReadExplainCode(caller.person) ? view.data : withoutCode(view.data);
       } catch (e) {
         if (e instanceof ApiError) return send(reply, e.code, e.message, e.rule);
-        o.log.error('http.handler_failed', { action: 'explain', door, error: e instanceof Error ? e.name : 'unknown' });
-        return send(reply, 'internal', 'internal error');
+        const u = unexpected(e);
+        o.log.error('http.handler_failed', {
+          action: 'explain',
+          door,
+          error: e instanceof Error ? e.name : 'unknown',
+          ...ruleOf(u),
+        });
+        return send(reply, u.code, u.message, u.rule);
       }
     };
     app.get('/v1/items/:key/explain.json', async (req: FastifyRequest, reply: FastifyReply) => {
@@ -545,8 +574,14 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
             ? send(reply, 'not-found', 'not found')
             : send(reply, 'conflict', 'state changed; try again', e.code);
         }
-        o.log.error('http.handler_failed', { action: name, door, error: e instanceof Error ? e.name : 'unknown' });
-        return send(reply, 'internal', 'internal error');
+        const u = unexpected(e);
+        o.log.error('http.handler_failed', {
+          action: name,
+          door,
+          error: e instanceof Error ? e.name : 'unknown',
+          ...ruleOf(u),
+        });
+        return send(reply, u.code, u.message, u.rule);
       }
     });
   }
@@ -661,12 +696,14 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
               ? send(reply, 'not-found', 'not found')
               : send(reply, 'conflict', 'state changed; try again', e.code);
           }
+          const u = unexpected(e);
           o.log.error('http.handler_failed', {
             action: def.name,
             door,
             error: e instanceof Error ? e.name : 'unknown',
+            ...ruleOf(u),
           });
-          return send(reply, 'internal', 'internal error');
+          return send(reply, u.code, u.message, u.rule);
         }
       });
     }
@@ -733,8 +770,14 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
           o.log.info('http.refused', { action: name, door, code: e.code, rule: e.rule ?? null });
           return send(reply, e.code, e.message, e.rule);
         }
-        o.log.error('http.handler_failed', { action: name, door, error: e instanceof Error ? e.name : 'unknown' });
-        return send(reply, 'internal', 'internal error');
+        const u = unexpected(e);
+        o.log.error('http.handler_failed', {
+          action: name,
+          door,
+          error: e instanceof Error ? e.name : 'unknown',
+          ...ruleOf(u),
+        });
+        return send(reply, u.code, u.message, u.rule);
       }
     });
   }
@@ -790,12 +833,14 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
           ? new ApiError('not-found', 'not found')
           : new ApiError('conflict', 'state changed; try again', e.code);
       }
+      const u = unexpected(e);
       o.log.error('invoke.handler_failed', {
         action: name,
         door: who.door,
         error: e instanceof Error ? e.name : 'unknown',
+        ...ruleOf(u),
       });
-      throw new ApiError('internal', 'internal error');
+      throw u;
     }
     const checked = def.output.safeParse(out);
     if (!checked.success) {
@@ -825,12 +870,14 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
           o.log.info('invoke.refused', { action: name, door: who.door, code: e.code, rule: e.rule ?? null });
           throw e;
         }
+        const u = unexpected(e);
         o.log.error('invoke.handler_failed', {
           action: name,
           door: who.door,
           error: e instanceof Error ? e.name : 'unknown',
+          ...ruleOf(u),
         });
-        throw new ApiError('internal', 'internal error');
+        throw u;
       }
     },
     forModule(module: ModuleName): Http {

@@ -46,6 +46,8 @@ cd core && pnpm install --frozen-lockfile && pnpm build
 git -C ~/asf rev-parse HEAD              # the new packs.core.ref (or a vX.Y.Z tag on HEAD)
 ```
 
+The running service still runs the old code. Nothing else is needed here: the restart in step 4 applies the release's database migrations and updates the VM's runner before it starts the new code. Until then, `scripts/poc.sh status` lists the pending migrations.
+
 ### Step 2. One pull request in the control repo
 
 On a branch of your control repo:
@@ -162,9 +164,11 @@ deploy:
 ```
 
 ```sh
-cd ~/asf/core && scripts/poc.sh restart   # runs the code you built in step 1
+cd ~/asf/core && scripts/poc.sh restart   # applies pending migrations, updates the VM's runner, runs the code from step 1
 factory config --refresh                  # read the merged .factory now
 ```
+
+If a migration or the runner update fails, the restart stops with one `error:` line and its log path, and the service stays stopped. Fix the cause, then run the restart again.
 
 <details><summary>Fine-tuning instead of autopilot</summary>
 

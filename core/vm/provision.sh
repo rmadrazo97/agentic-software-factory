@@ -3,7 +3,7 @@
 # 7 of §13). Runs as root inside the VM; scripts/poc-setup.sh streams this folder in (no host
 # mount exists) and runs:
 #
-#   bash provision.sh --src <folder>
+#   bash provision.sh --src <folder> [--runner-only]
 #
 # <folder> holds: provision.sh, asf-runner, nftables.conf, skel/, asf-ctl.pub (the service's
 # runner key) and provision.env (key=value lines: claude_version, api_port, mcp_port). AU-7: also
@@ -11,6 +11,11 @@
 # against the pinned table; Ubuntu's Node 18 is no longer installed: issue #5).
 # Safe to run again: every step converges to the same state. Prints
 # `ASF-PROVISION-OK <claude version> <harness binary path>` as its last line on success.
+#
+# --runner-only (#36; `scripts/poc.sh restart` after a `git pull`): <folder> needs provision.sh and
+# asf-runner only. On a VM provisioned before, it replaces the runner exactly as the full run does
+# (root-owned, 0755, by rename) and touches nothing else: no package, user, sudoers, sshd, nftables,
+# skeleton or harness. Prints `ASF-RUNNER-OK <sha256 of the installed runner>` on success.
 #
 # Result:
 # - `asf-run` holds the claude login and nothing else: no sudo, no groups, no ssh login, no
@@ -37,16 +42,44 @@ die() {
 
 [ "$(id -u)" -eq 0 ] || die "run as root"
 SRC=''
+RUNNER_ONLY=0
 while [ "$#" -gt 0 ]; do
   case $1 in
     --src)
       SRC=${2:-}
       shift 2
       ;;
+    --runner-only)
+      RUNNER_ONLY=1
+      shift
+      ;;
     *) die "unknown argument: $1" ;;
   esac
 done
 if [ -z "$SRC" ] || [ ! -d "$SRC" ]; then die "--src <folder> is required"; fi
+
+# The one way the runner is installed (both paths): checked to parse, written to a temp name in
+# $LIB, then renamed over the old one. bash reads a script as it runs, so a runner still running
+# (a step's exec) keeps reading its own file, and the next call reads the whole new one.
+install_runner() {
+  [ -f "$SRC/asf-runner" ] || die "missing asf-runner"
+  bash -n "$SRC/asf-runner" || die "asf-runner does not parse"
+  install -m 0755 -o root -g root "$SRC/asf-runner" "$LIB/asf-runner.new"
+  mv -f "$LIB/asf-runner.new" "$LIB/asf-runner"
+}
+
+if [ "$RUNNER_ONLY" = 1 ]; then
+  # Only over a provisioned VM: its users, sudoers line and folders are the full run's to make.
+  [ -d "$LIB" ] && [ ! -L "$LIB" ] && [ "$(stat -c '%u' "$LIB")" = 0 ] && [ -f /etc/sudoers.d/asf ] ||
+    die "the VM is not provisioned: run scripts/poc-setup.sh"
+  [ -z "$(find "$LIB" -maxdepth 0 -perm /022 -print -quit)" ] || die "$LIB is writable by others"
+  install_runner
+  [ "$(stat -c '%u' "$LIB/asf-runner")" = 0 ] || die "$LIB/asf-runner is not root-owned"
+  [ -z "$(find "$LIB/asf-runner" -perm /022 -print -quit)" ] || die "$LIB/asf-runner is writable by others"
+  say "runner replaced; nothing else changed"
+  echo "ASF-RUNNER-OK $(sha256sum "$LIB/asf-runner" | awk '{ print $1 }')"
+  exit 0
+fi
 
 # provision.env is parsed, never sourced: each value must match its own pattern.
 claude_version='' api_port=7461 mcp_port=7462
@@ -147,7 +180,7 @@ fi
 
 # ---- runner, its config and the home skeleton ----
 install -d -m 0755 -o root -g root "$LIB" /etc/asf
-install -m 0755 -o root -g root "$SRC/asf-runner" "$LIB/asf-runner"
+install_runner
 cat >/etc/asf/runner.conf.new <<EOF
 # Written by vm/provision.sh. Read by $LIB/asf-runner (root-owned, key=value).
 run_user=$RUN_USER

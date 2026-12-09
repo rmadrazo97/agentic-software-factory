@@ -752,11 +752,9 @@ step_vm() {
     printf 'claude_version=%s\napi_port=%s\nmcp_port=%s\n' "$ver" "$(asf_api_port)" "$(asf_mcp_port)" >"$stage/provision.env"
     log="$ASF_RUN_DIR/provision.log"
     asf_say "   provisioning (users, runner, sshd, nftables, claude ${ver:-latest}); log: $log"
-    # No host folder is mounted: the files travel as a tar on stdin.
-    # shellcheck disable=SC2016 # the script runs in the VM
-    if ! tar -C "$stage" -cf - . | limactl shell --workdir / "$ASF_VM_NAME" sudo bash -c \
-      'set -e; d=/var/lib/asf-provision; rm -rf "$d"; install -d -m 0700 "$d"; tar -x -f - -C "$d" --no-same-owner; exec bash "$d/provision.sh" --src "$d"' \
-      >"$log" 2>&1; then
+    # No host folder is mounted: the files travel as a tar on stdin (poc.sh, shared with restart's
+    # runner update).
+    if ! asf_vm_provision "$stage" "$log"; then
       rm -rf "$stage"
       tail -n 20 "$log" >&2
       asf_die "provisioning failed (log: $log)"
