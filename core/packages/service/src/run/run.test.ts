@@ -410,6 +410,18 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     const c = await queuedRun(w);
     await w.run.worker.tick();
     expect(await w.store.getRun(c.run.id)).toMatchObject({ state: 'failed', reason: 'harness' });
+    // Issue #12: the check that failed each `harness` run, on its move to `failed` (none for a
+    // refused publish: its `publish.refused` row names the check).
+    const failCheck = async (runId: string) => {
+      const row = (await w?.store.listLog({ runId, limit: 100 }))?.find(
+        (e) => e.event === 'run.transition' && e.data.to === 'failed',
+      );
+      return row?.event === 'run.transition' ? row.data.check : 'no row';
+    };
+    // `bad-output`: the harness gives no structured result.
+    expect(await failCheck(a.run.id)).toBe('no-report');
+    expect(await failCheck(b.run.id)).toBeUndefined();
+    expect(await failCheck(c.run.id)).toBe('no-change');
   });
 });
 

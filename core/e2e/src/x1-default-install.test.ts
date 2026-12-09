@@ -61,6 +61,12 @@
 // serves is unchanged; only the `status` output schema's hash moved. Every input, every other
 // output and every MCP tool's listed schema are unchanged. Re-recorded for `status.output` only on
 // the owner's go-ahead (2026-12-09).
+//
+// Issue #12 (not re-recorded: no served schema changed). A default install now writes an optional
+// `check` (a `RUN_FAIL_CHECKS` code) in the `data` of a run's `run.transition` to `failed`, which
+// `status` serves as an open record, and logs run-token MCP calls as `mcp.run_call` in the service
+// log, windowed per step, tool and code (a call no step holds is a `door.auth` `bad-token`
+// count). No event name, action, tool or schema was added.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

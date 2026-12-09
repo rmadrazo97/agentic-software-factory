@@ -21,16 +21,25 @@ export type RunStepInput = Exclude<StepInput, SessionInput>;
 
 export class StepInputs implements StepInputSource {
   private readonly byHash = new Map<string, RunStepInput>();
+  /** Issue #12: the step row each held token belongs to, to name it in the door's call log. */
+  private readonly stepIds = new Map<string, string>();
 
   constructor(private readonly store: () => Store) {}
 
   /** Held by the executor from step start until the step row ends. */
-  hold(tokenHash: string, input: RunStepInput): void {
+  hold(tokenHash: string, input: RunStepInput, stepId?: string): void {
     this.byHash.set(tokenHash, input);
+    if (stepId !== undefined) this.stepIds.set(tokenHash, stepId);
   }
 
   drop(tokenHash: string): void {
     this.byHash.delete(tokenHash);
+    this.stepIds.delete(tokenHash);
+  }
+
+  /** Issue #12: the held step's ID (from memory: logging only, never an authorization). */
+  stepIdFor(tokenHash: string): string | null {
+    return this.stepIds.get(tokenHash) ?? null;
   }
 
   async forRunToken(tokenHash: string): Promise<RunStepInput | null> {

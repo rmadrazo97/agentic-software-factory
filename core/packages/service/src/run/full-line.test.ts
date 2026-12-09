@@ -68,6 +68,12 @@ async function events(store: Store, runId: string): Promise<RunLogEntry[]> {
   return store.listLog({ runId, limit: 1000 });
 }
 
+/** Issue #12: the `check` on the run's move to `failed`, if any. */
+async function failCheck(store: Store, runId: string): Promise<unknown> {
+  const row = (await events(store, runId)).find((e) => e.event === 'run.transition' && e.data.to === 'failed');
+  return row?.event === 'run.transition' ? row.data.check : undefined;
+}
+
 /** Records every step request the executor gets (inputs included). */
 function recordSteps(world: World): RunStepRequest[] {
   const seen: RunStepRequest[] = [];
@@ -205,6 +211,7 @@ describe.skipIf(!hasDatabase)('route Spec', () => {
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'harness' });
     expect((await events(w.store, run.id)).filter((e) => e.event === 'run.parked')).toHaveLength(1);
     expect(w.publisher.published).toHaveLength(0);
+    expect(await failCheck(w.store, run.id)).toBe('more-questions');
   });
 
   it('the parked questions do not run twice: a direct park of an already parked run is refused', async () => {
@@ -285,6 +292,7 @@ describe.skipIf(!hasDatabase)('route Spec', () => {
     await w.run.worker.tick();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'harness' });
     expect(w.publisher.published).toHaveLength(0);
+    expect(await failCheck(w.store, run.id)).toBe('spec-paths');
   });
 
   it('a crash requeue before the decision redoes the spec step (its spec already on the branch), then builds', async () => {
@@ -665,6 +673,9 @@ describe.skipIf(!hasDatabase)('route onboard', () => {
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'checks' });
     expect(w.controlPublisher.calls).toHaveLength(0);
     expect(w.publisher.published).toHaveLength(0);
+    expect(
+      (await events(w.store, run.id)).find((e) => e.event === 'run.transition' && e.data.to === 'failed')?.data,
+    ).toMatchObject({ check: 'secret-findings' });
     // AU-9 (issue #12): the check that failed it, as fixed fields in the service log.
     expect(w.log.lines.find((l) => l.event === 'run.onboard_check_failed')?.fields).toMatchObject({
       runId: run.id,
@@ -701,7 +712,14 @@ describe.skipIf(!hasDatabase)('route onboard', () => {
     expect(JSON.stringify(data)).not.toContain('Alice');
     expect(JSON.stringify(data)).not.toContain('pnpm');
     // inv-X-1: no new run-log event name (`status`'s served schema does not grow).
-    expect((await events(w.store, run.id)).map((e) => e.event)).not.toContain('onboard.check_failed');
+    const rows = await events(w.store, run.id);
+    expect(rows.map((e) => e.event)).not.toContain('onboard.check_failed');
+    // Issue #12: the check rides on the run's move to `failed` (served by `status`); the paths do not.
+    const moved = rows.find((e) => e.event === 'run.transition' && e.data.to === 'failed');
+    expect(moved?.data).toEqual({ from: 'running', to: 'failed', waitKind: null, check: 'report-parse' });
+    const served = await w.http.call('status', { key: item.key });
+    expect(JSON.stringify(served)).toContain('"check":"report-parse"');
+    expect(JSON.stringify(served)).not.toContain('level:');
   });
 
   it('AU-9 (issue #12): a failed onboarding item retries from its accepted estimate, from the repo head; a taken name refuses', async () => {

@@ -8,21 +8,28 @@ import { createServer, type Server as HttpServer, type IncomingMessage, type Ser
 import type { AddressInfo } from 'node:net';
 import {
   type ActionInvoker,
+  API_ERROR_CODES,
   type DoorAuthOutcome,
   hashRunToken,
   isRaiseStepKind,
   LOOPBACK_HOST,
+  MCP_FAULTS,
   MCP_PATH,
   MCP_PROTECTED_RESOURCE_PATH,
+  MCP_REFUSALS,
   type McpDoor,
   type McpDoorOptions,
   type McpOAuthOptions,
+  type McpRunCall,
+  RAISE_REFUSALS,
   S3_DEFAULT_MCP_AUTH_MODE,
+  SANDBOX_TOOL_REFUSALS,
   SANDBOX_TOOLS,
   type SandboxToolName,
 } from '@asf/api';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { type AuthRefusal, identify, OwnerSessions, type Principal, readRunInput } from './authorize.js';
 import { type CallDeps, callTool } from './calls.js';
@@ -46,6 +53,8 @@ interface DoorDeps extends CallDeps {
   oauth: McpOAuthOptions | null;
   /** `McpDoorOptions.onAuth`, made safe: it never throws into a request. */
   onAuth: (outcome: DoorAuthOutcome) => void;
+  /** `McpDoorOptions.onRunCall`, made safe (`safeOnRunCall`). */
+  onRunCall: (call: McpRunCall) => void;
 }
 
 /** The `door.auth` outcome of a bearer refusal (request V3-5). */
@@ -70,6 +79,68 @@ function safeOnAuth(f: McpDoorOptions['onAuth']): (outcome: DoorAuthOutcome) => 
       // A logging hook never changes the door's answer.
     }
   };
+}
+
+/**
+ * `McpDoorOptions.onRunCall`, made safe: run in a microtask, so the answer never waits on it, and a
+ * throw or a rejection is ignored (a logging hook never changes the door's answer).
+ */
+function safeOnRunCall(f: McpDoorOptions['onRunCall']): (call: McpRunCall) => void {
+  if (!f) return () => undefined;
+  return (call) => {
+    queueMicrotask(() => {
+      try {
+        const r: unknown = f(call);
+        // A hook typed `void` may still be async: its rejection is not the door's.
+        if (r instanceof Promise) r.catch(() => undefined);
+      } catch {
+        // Ignored, as above.
+      }
+    });
+  };
+}
+
+/** Issue #12: the codes a run-call log may carry; any other text in a result is not logged. */
+const RUN_CALL_REFUSALS: ReadonlySet<string> = new Set([
+  ...MCP_REFUSALS,
+  ...MCP_FAULTS,
+  ...SANDBOX_TOOL_REFUSALS,
+  ...RAISE_REFUSALS,
+  'unknown-tool',
+]);
+const RUN_CALL_ERRORS: ReadonlySet<string> = new Set(API_ERROR_CODES);
+
+/**
+ * Issue #12: a run token's call as fixed fields: `tool` the served tool's name (`unknown` for none),
+ * the outcome from the result's error flag, and the code from the result's own `refused: <code>` or
+ * `error: <code>` prefix when the door knows it. Nothing else of the result, nor the arguments.
+ */
+export function runCallOf(tool: string | null, result: CallToolResult, stepId: string | null): McpRunCall {
+  const name = tool ?? 'unknown';
+  if (result.isError !== true) return { tool: name, outcome: 'ok', code: null, stepId };
+  const first = result.content?.[0];
+  const text = first && first.type === 'text' ? first.text : '';
+  const refused = /^refused: ([a-z-]{1,40})$/.exec(text)?.[1];
+  if (refused !== undefined) {
+    return { tool: name, outcome: 'refused', code: RUN_CALL_REFUSALS.has(refused) ? refused : null, stepId };
+  }
+  const error = /^error: ([a-z-]{1,40})[ :]/.exec(text)?.[1];
+  return {
+    tool: name,
+    outcome: 'error',
+    code: error !== undefined && RUN_CALL_ERRORS.has(error) ? error : null,
+    stepId,
+  };
+}
+
+/** The step a run token's call is for, read from the source before the call (never throws). */
+function runStepId(token: string, deps: DoorDeps): string | null {
+  try {
+    const id = deps.source.stepIdFor?.(hashRunToken(token));
+    return typeof id === 'string' ? id : null;
+  } catch {
+    return null;
+  }
 }
 
 /** RFC 9728 metadata of one endpoint; the resource is the URL the client reached it by. */
@@ -177,8 +248,23 @@ function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps
   });
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const tool = calledTool(principal, endpoint, deps, tools, req.params.name);
-    if (!tool) return { isError: true, content: [{ type: 'text' as const, text: 'refused: unknown-tool' }] };
-    return callTool(principal, tool, req.params.arguments, deps, endpoint);
+    // Issue #12: a run token's call is told to `onRunCall` (the tool, outcome and step only).
+    const stepId = principal.kind === 'run' ? runStepId(principal.token, deps) : null;
+    let result: CallToolResult | null = null;
+    try {
+      result = tool
+        ? await callTool(principal, tool, req.params.arguments, deps, endpoint)
+        : { isError: true, content: [{ type: 'text' as const, text: 'refused: unknown-tool' }] };
+      return result;
+    } finally {
+      // A call that threw is logged too, as an `error` with no code.
+      if (principal.kind === 'run') {
+        const name = tool?.name ?? null;
+        deps.onRunCall(
+          result ? runCallOf(name, result, stepId) : { tool: name ?? 'unknown', outcome: 'error', code: null, stepId },
+        );
+      }
+    }
   });
   return server;
 }
@@ -260,6 +346,7 @@ export async function startMcpDoor(opts: McpDoorOptions): Promise<McpDoor> {
     acceptLink: opts.acceptLink ?? null,
     ask: opts.ask ?? null,
     onAuth: safeOnAuth(opts.onAuth),
+    onRunCall: safeOnRunCall(opts.onRunCall),
     ...oauthDeps(opts),
   };
 

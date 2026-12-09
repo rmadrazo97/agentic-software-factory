@@ -7,6 +7,7 @@ import {
   canMoveItem,
   type PublishCheck,
   type Run,
+  type RunFailCheck,
   type RunReason,
   StoreConflictError,
   TERMINAL_RUN_STATES,
@@ -75,7 +76,12 @@ export async function runStep(ctx: ServiceContext, req: RunStepRequest): Promise
  * Fails the run (and its item) with `reason`, unless it already ended (a kill raced us).
  * Every move is one transaction with its log rows (the store writes them).
  */
-export async function failRun(ctx: ServiceContext, runId: string, reason: RunReason): Promise<void> {
+export async function failRun(
+  ctx: ServiceContext,
+  runId: string,
+  reason: RunReason,
+  check?: RunFailCheck,
+): Promise<void> {
   const run = await ctx.store.getRun(runId);
   if (!run || TERMINAL_RUN_STATES.includes(run.state)) return;
   if (reason === 'route-changed') {
@@ -103,6 +109,8 @@ export async function failRun(ctx: ServiceContext, runId: string, reason: RunRea
       to: 'failed',
       reason,
       actor: SERVICE,
+      // Issue #12: the service check that failed it, on the `run.transition` row.
+      ...(check !== undefined ? { check } : {}),
       item: { from: ['queued', 'running', 'in_review'], to: 'failed' },
     });
   } catch (err) {

@@ -12,7 +12,7 @@ import {
 import { briefSha256, canonicalJson } from './canonical.js';
 import { createApiClient } from './client.js';
 import { ApiError } from './errors.js';
-import { LOG_EVENTS, parseLogEntry } from './events.js';
+import { LOG_EVENTS, parseLogEntry, RUN_FAIL_CHECKS } from './events.js';
 import { STEP_KINDS, STEP_OUTPUT_SCHEMAS, stepOutputJsonSchema } from './steps.js';
 
 describe('catalogue', () => {
@@ -121,6 +121,16 @@ describe('events', () => {
       parseLogEntry({ ...base, actor: 'mallory' as 'service', event: 'factory.resumed', data: {} }),
     ).toThrow();
     expect(Object.keys(LOG_EVENTS).length).toBeGreaterThan(10);
+  });
+
+  it('issue #12: run.transition names a fixed failure check on a move to failed only', () => {
+    const t = LOG_EVENTS['run.transition'];
+    const fail = { from: 'running', to: 'failed', waitKind: null } as const;
+    expect(t.safeParse(fail).success).toBe(true);
+    for (const check of RUN_FAIL_CHECKS) expect(t.safeParse({ ...fail, check }).success).toBe(true);
+    expect(t.safeParse({ ...fail, check: 'the agent said no' }).success).toBe(false);
+    expect(t.safeParse({ from: 'running', to: 'cancelled', waitKind: null, check: 'no-change' }).success).toBe(false);
+    expect(t.safeParse({ from: 'queued', to: 'running', waitKind: null, check: 'no-report' }).success).toBe(false);
   });
 });
 

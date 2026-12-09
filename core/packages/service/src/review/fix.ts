@@ -12,6 +12,7 @@ import {
   mask,
   type Repo,
   type Run,
+  type RunFailCheck,
   STEP_LIMITS,
   type StepReport,
   StepReportSchema,
@@ -78,9 +79,9 @@ function cut(text: string, max: number): string {
 export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void> {
   const { run } = f;
   const seen = f.extraLog ?? [];
-  const endWith = async (reason: 'checks' | 'limit' | 'harness' | 'review') => {
+  const endWith = async (reason: 'checks' | 'limit' | 'harness' | 'review', check?: RunFailCheck) => {
     for (const row of seen) await ctx.store.appendLog(row);
-    await failRun(ctx, run.id, reason);
+    await failRun(ctx, run.id, reason, check);
   };
   // ---- autonomy AU-3: the budget, shared (v0.1) or split per cause with the hand-over ----
   const budget = fixBudget(f.config.policy);
@@ -98,7 +99,7 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   const budgetMs = budgetLeftMs(run, f.config.runner.timeoutMinutes);
   if (budgetMs <= 0) return endWith('limit');
   const brief = await ctx.store.getBrief(run.briefId);
-  if (!brief || !run.headSha) return endWith('harness');
+  if (!brief || !run.headSha) return endWith('harness', brief ? undefined : 'brief-missing');
 
   // The masked review text reaches the agent only through `get_step_input` (held in memory).
   // Autonomy AU-4: or the review agent's findings, the same way (data, masked, cut).
@@ -225,10 +226,11 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
     return failRun(ctx, run.id, p?.kind === 'refused' ? publishReason(p.check) : 'limit');
   }
   const report = result.result.ok ? StepReportSchema.safeParse(result.result.structured) : null;
-  if (!report?.success) return failRun(ctx, run.id, 'harness');
+  // Issue #12: the check that failed it (no structured result, or one that does not parse).
+  if (!report?.success) return failRun(ctx, run.id, 'harness', report ? 'report-parse' : 'no-report');
   const p = await publish(report.data);
   if (p === 'ended') return;
-  if (!p) return failRun(ctx, run.id, 'sandbox');
+  if (!p) return failRun(ctx, run.id, 'sandbox', result.worktree ? undefined : 'no-worktree');
   if (p.kind === 'refused') return failRun(ctx, run.id, publishReason(p.check));
   // `unchanged`: the fix changed nothing. It still counts; CI and verify read the same head again.
 

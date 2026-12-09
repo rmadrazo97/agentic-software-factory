@@ -15,7 +15,7 @@
 // - Every `data` is validated with `parseLogEntry` before insert.
 // - No method takes or returns a secret (tokens are hashed by the caller).
 
-import type { Actor, LogEntryInput, LogEventName, RunLogEntry } from './events.js';
+import type { Actor, LogEntryInput, LogEventName, RunFailCheck, RunLogEntry } from './events.js';
 import type { Repo } from './ids.js';
 import type { LaunchStore } from './launch-store.js';
 import type {
@@ -433,6 +433,11 @@ export interface RunMove {
    * The item's own `item.transition` row is written too.
    */
   item?: { from: ItemState | readonly ItemState[]; to: ItemState };
+  /**
+   * Issue #12: the service check that failed the run, written as the `run.transition` row's
+   * `check`. Only with `to: 'failed'` (`StoreConflictError` 'state' otherwise).
+   */
+  check?: RunFailCheck;
 }
 
 /**

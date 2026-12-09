@@ -314,7 +314,7 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
   }
   const brief = await ctx.store.getBrief(run.briefId);
   if (!brief) {
-    await failRun(ctx, run.id, 'harness');
+    await failRun(ctx, run.id, 'harness', 'brief-missing');
     return NOT_REVIEWED;
   }
   const head: HeadReview = {
@@ -354,7 +354,8 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
   }
   const review = parseReview(result);
   if (!review) {
-    await failRun(ctx, run.id, 'harness');
+    // Issue #12: no structured result, or one that does not parse as a review brief.
+    await failRun(ctx, run.id, 'harness', result.result.ok ? 'report-parse' : 'no-report');
     return NOT_REVIEWED;
   }
   // AU-20: the built design's explainer, its code read here at the head (never fails the review).

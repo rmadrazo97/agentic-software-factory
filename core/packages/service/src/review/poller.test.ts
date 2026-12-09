@@ -26,6 +26,11 @@ d('review poller', () => {
   const tick = () => pollReviews(h.ctx, mem, { noChecksGraceMs: 60_000 });
   const events = async (runId: string): Promise<RunLogEntry[]> => h.ctx.store.listLog({ runId });
   const named = async (runId: string, event: string) => (await events(runId)).filter((e) => e.event === event);
+  /** Issue #12: the `check` on the run's move to `failed` (`no row` when it has not failed). */
+  const failCheck = async (runId: string): Promise<unknown> => {
+    const row = (await events(runId)).find((e) => e.event === 'run.transition' && e.data.to === 'failed');
+    return row?.event === 'run.transition' ? row.data.check : 'no row';
+  };
 
   beforeAll(async () => {
     db = await freshDatabase('review');
@@ -175,6 +180,8 @@ d('review poller', () => {
     h.steps.push({ result: { structured: { verdict: 'pass' } } });
     await tick();
     expect(await db.store.getRun(a.run.id)).toMatchObject({ state: 'failed', reason: 'harness' });
+    // Issue #12: the check that failed it, on its move to `failed`.
+    expect(await failCheck(a.run.id)).toBe('report-parse');
 
     const b = await waitingRun(h);
     await green(b.run.headSha as string);
@@ -209,6 +216,22 @@ d('review poller', () => {
     h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
     await tick();
     expect(await db.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'forbidden-path' });
+  });
+
+  it('issue #12: a fix step with no report, or one that does not parse, fails `harness` naming the check', async () => {
+    const a = await waitingRun(h);
+    h.forge.setCheck(h.repo, a.run.headSha as string, 'ci/test', 'failure');
+    h.steps.push({ edit: true, result: { ok: false } });
+    await tick();
+    expect(await db.store.getRun(a.run.id)).toMatchObject({ state: 'failed', reason: 'harness' });
+    expect(await failCheck(a.run.id)).toBe('no-report');
+
+    const b = await waitingRun(h);
+    h.forge.setCheck(h.repo, b.run.headSha as string, 'ci/test', 'failure');
+    h.steps.push({ edit: true, result: { structured: { summary: 1 } } });
+    await tick();
+    expect(await db.store.getRun(b.run.id)).toMatchObject({ state: 'failed', reason: 'harness' });
+    expect(await failCheck(b.run.id)).toBe('report-parse');
   });
 
   it('a fix step at the time limit publishes what exists, then fails (limit); a killed one publishes nothing', async () => {
