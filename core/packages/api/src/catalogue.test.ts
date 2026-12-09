@@ -127,7 +127,9 @@ describe('events', () => {
 describe('canonical brief hash', () => {
   it('ignores key order', () => {
     expect(canonicalJson({ b: 1, a: [{ d: 1, c: 2 }] })).toBe('{"a":[{"c":2,"d":1}],"b":1}');
-    expect(briefSha256({ a: 1, b: 2 })).toBe(briefSha256({ b: 2, a: 1 }));
+    expect(briefSha256({ route: 'direct', title: 't', intent: 'i', acceptance: [], questions: [] })).toBe(
+      briefSha256({ questions: [], acceptance: [], intent: 'i', title: 't', route: 'direct' }),
+    );
   });
 });
 

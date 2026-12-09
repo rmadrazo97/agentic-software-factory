@@ -17,6 +17,7 @@ import {
   type RunLogEntry,
   type RunLogEntryWire,
   type RunStartFrom,
+  servedBriefBody,
   type WorkItem,
 } from '@asf/api';
 import type { Caller, ServiceContext } from '../context.js';
@@ -303,10 +304,10 @@ export function prUrl(repo: Repo, n: number): string {
 }
 
 function briefView(b: Brief): BriefView {
-  // AU-16: the stored classification (`kind`, `risk`) is not part of the served view (X-1).
-  const { kind: _kind, risk: _risk, ...body } = b.body;
+  // AU-16: the stored classification (`kind`, `risk`) is not part of the served view (X-1). Issue
+  // #37: the same function `briefSha256` hashes, so what is served is what the hash names.
   return {
-    ...body,
+    ...servedBriefBody(b.body),
     version: b.version,
     status: b.status,
     sha256: b.sha256,

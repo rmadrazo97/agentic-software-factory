@@ -240,9 +240,10 @@ export const BriefBodySchema = DraftBriefSchema.extend({
 }).strict();
 /**
  * AU-16: a brief body as the store keeps it: the served body (`BriefBodySchema`, unchanged, X-1),
- * plus triage's classification while it is offered (`classificationOn`), so the brief's hash covers
- * it. Absent: unclassified, as every brief before AU-16. Never served: `status` leaves both out of
- * the brief view (the classification is shown from the `brief.classified` row instead).
+ * plus triage's classification while it is offered (`classificationOn`). Absent: unclassified, as
+ * every brief before AU-16. Never served: `status` leaves both out of the brief view (the
+ * classification is shown from the `brief.classified` row instead), so the brief's hash leaves them
+ * out too (issue #37: `briefSha256` hashes `servedBriefBody`, the body the doors recompute).
  */
 export const StoredBriefBodySchema = BriefBodySchema.extend({
   kind: z.enum(BRIEF_KINDS).optional(),
