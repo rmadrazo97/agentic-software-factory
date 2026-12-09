@@ -144,12 +144,55 @@ Only for apps marked `reviews: optional`. Nothing merges by itself without all t
    ```
 
    Keep the template's other steps (its Node step reads the rule's config). The rule reads lcov or Cobertura XML from the path `config.json` names. A change to `.github/**` never merges by itself, so a PR cannot loosen these jobs on its own.
+
+   **A crate that is not at the root.** The commands above assume one crate (or workspace) with its `Cargo.toml` at the repo root. Otherwise, give every `cargo` command `--manifest-path`. For several crates, for example in `rewrites/<slug>/`, loop over them. In `code-health`:
+
+   ```yaml
+         - run: |
+             set -euo pipefail
+             shopt -s nullglob
+             for m in rewrites/*/Cargo.toml; do
+               cargo fmt --all --check --manifest-path "$m"
+               cargo clippy --all-targets --locked --manifest-path "$m" -- -D warnings
+             done
+   ```
+
+   `cargo` still runs from the repo root, so a `rust-toolchain.toml` inside a crate's folder is not read: keep the `rustup default` line.
+
+   **A mixed repo** (Node tests plus Rust crates): both reports go into the one file `config.json` names. Node writes repo-relative `SF:` paths; `cargo llvm-cov` writes absolute ones, so strip the checkout path:
+
+   ```yaml
+         - name: Run the tests with coverage
+           run: |
+             set -euo pipefail
+             shopt -s nullglob
+             mkdir -p coverage
+             node --test --experimental-test-coverage \
+               --test-reporter=spec --test-reporter-destination=stdout \
+               --test-reporter=lcov --test-reporter-destination=coverage/node.lcov tests/*.test.mjs
+             cat coverage/node.lcov > coverage/lcov.info
+             for m in rewrites/*/Cargo.toml; do
+               slug="$(basename "$(dirname "$m")")"
+               cargo llvm-cov --manifest-path "$m" --workspace --locked --lcov --output-path "coverage/$slug.lcov"
+               sed "s#^SF:$GITHUB_WORKSPACE/#SF:#" "coverage/$slug.lcov" >> coverage/lcov.info
+             done
+   ```
+
+   getrusty's [`code-health.yml`](https://github.com/rmadrazo97/getrusty/blob/main/.github/workflows/code-health.yml) and [`diff-coverage.yml`](https://github.com/rmadrazo97/getrusty/blob/main/.github/workflows/diff-coverage.yml) are a working example, with the Linux libraries its desktop crates need ([getrusty#10](https://github.com/rmadrazo97/getrusty/pull/10)).
    </details>
+
+   **The pull request that adds `diff-coverage` is red, by design.** Its own `diff-coverage-tests` fails with `fatal: path '.github/diff-coverage/config.json' exists on disk, but not in '<base>'`, and `diff-coverage` is skipped. The job reads its rule from the merge base, which does not hold it yet, so it fails closed. It is not a required check, so merge that PR anyway; the next PR runs it for real. Never weaken the job to make it green. (The template's `code-health` is red the same way until its files are on the default branch.)
 
 2. **Edit the ruleset `asf-default-branch`** (GitHub → the repo → Settings → Rules), after step 2 is merged:
    - "Require status checks to pass": add `code-health` (at least one required check).
-   - "Require a pull request": required approvals `0`, untick "Require review from Code Owners".
+   - "Require a pull request": required approvals `0`, untick "Require review from Code Owners" and "Require approval of the most recent reviewable push". With that last one on, GitHub can still ask for one approval at count `0`.
    - Keep "Block force pushes" and "Restrict deletions". Keep the App off the bypass list.
+
+**Every app with `tracker: issues`** (`reviews: optional` or not): the factory picks up only issues with the `factory` label. If the repo has no `factory` label yet, create it:
+
+```sh
+gh label create factory -R <owner>/<app>
+```
 
 ### Step 4. Replies on the issue, then restart
 
@@ -194,7 +237,7 @@ spec:
 
 ## 3. Asking
 
-- **Phone:** in the GitHub app, open an issue on the app's repo with the label `factory`. Write it the way you would to a developer.
+- **Phone:** in the GitHub app, open an issue on the app's repo with the label `factory`. Write it the way you would to a developer. If the repo has no `factory` label yet, create it once: `gh label create factory -R <owner>/<app>` (step 3).
 - **Claude Code** (on your laptop or the Claude app): `/factory add dark mode to the clipboard popup`. It files the request and shows status. It never approves for you.
 - **Terminal:** `factory request --app getrusty "Add dark mode to the clipboard popup"`.
 
@@ -237,13 +280,13 @@ The factory answers on the issue:
 
 | You see | Why | Do |
 |---|---|---|
-| No comment after 2 minutes | No `factory` label, the App lacks Issues on that repo, `updates` not set, or the service runs old code | `factory status` lists the item? Then check `updates` and restart. Not listed: the label and the App |
+| No comment after 2 minutes | No `factory` label, the App lacks Issues on that repo, `updates` not set, or the service runs old code | `factory status` lists the item? Then check `updates` and restart. Not listed: the label (the repo has none yet? `gh label create factory -R <owner>/<app>`, then add it to the issue) and the App |
 | "This needs one approval before the work starts" | Triage or the service judged it high risk (a sensitive path or word) | Comment `/accept`, or try a smaller change |
 | "This is ready and needs one approval to ship" | Medium or high risk | Comment exactly `/approve` |
 | "This starts on its own; the change waits for one `/approve` before it is merged" | Medium risk: a standing rule started the work, the merge waits for you | Nothing now. When the PR is ready, comment `/approve` |
 | "This is ready and needs a person to approve and merge it" | Its "Why" line says: not the lowest-risk tier, protected files, the repo requires reviews, it builds on unmerged work, it conflicts with the main branch, … | Review and merge the PR on GitHub yourself. `/approve` cannot ship it |
 | "This is stuck and needs you" | The review agent could not review this version (tried twice), or asked for changes after all fix attempts were used | Read the agent's review on the PR, then fix, merge or close it there |
-| `would auto-merge: no (coverage-unknown)` on every PR | The `diff-coverage` job is missing, or its tests job wrote no coverage file (a Rust app on the JavaScript template) | Step 3: install the job; for Rust, the variant with `cargo llvm-cov` |
+| `would auto-merge: no (coverage-unknown)` on every PR | The `diff-coverage` job is missing, or its tests job wrote no coverage file (a Rust app on the JavaScript template, or crates not at the repo root) | Step 3: install the job; for Rust, the variant with `cargo llvm-cov` (and `--manifest-path` for a crate in a folder) |
 | A PR, and nothing more | Something refused the auto-merge | `factory status <key> -v`: `would auto-merge: no (…)` and the `merge.auto` events name it (below) |
 | `Review agent can't run` in `factory status` | The core pack is too old | Step 1 and step 2 again with the new ref |
 
