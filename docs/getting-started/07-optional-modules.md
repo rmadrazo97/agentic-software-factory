@@ -710,9 +710,11 @@ A flag makes the tier full review (reason `check-weakening`) and is listed in th
 <!-- AU-7 (autonomy wave, agent D1): VM toolchains -->
 ## AU-7: VM toolchains
 
-**What it does.** Installs what an app needs to build and test inside the local VM: a Node major, an exact Rust release with its components, and Ubuntu packages (the GUI `-dev` libraries an eframe/egui app links against, for example). Every download is checked against the pinned table `core/vm/toolchains.lock` before it is unpacked or run; a version the table does not pin is refused, never fetched unchecked.
+**What it does.** Installs what an app needs to build and test inside the local VM: a Node major, an exact Rust release with its components, Postgres for store tests, and Ubuntu packages (the GUI `-dev` libraries an eframe/egui app links against, for example). Every download is checked against the pinned table `core/vm/toolchains.lock` before it is unpacked or run; a version the table does not pin is refused, never fetched unchecked.
 
 **Without it.** Every VM has Node 24 LTS with corepack (pnpm and yarn as `packageManager` pins them), from the official tarball by checksum. Ubuntu's Node 18 is no longer installed. A VM provisioned before this change gets Node 24 with the first `factory vm toolchain sync` (or `scripts/poc-setup.sh --redo vm`).
+
+Every VM also has the pnpm the factory pins (`core/package.json`'s `packageManager`, the `pnpm` line of `core/vm/toolchains.lock`) in a root-owned, read-only corepack cache (`/opt/asf/toolchains/corepack`). The run user's home is reset before every step, so before this each step downloaded pnpm again. Now the home skeleton links that version into `~/.cache/node/corepack`, corepack's own cache folder: `pnpm` starts offline, and a step cannot change the cached copy for the next step. An app that pins another pnpm, or yarn, still works: corepack downloads it into the home, as before, and it goes with the home after the step. The network rule is unchanged. A VM gets the cache with its next `factory vm toolchain sync` or provisioning.
 
 **Switch on.** `.factory/factory.yaml`, under `spec.apps.<app>`:
 
@@ -727,6 +729,9 @@ A flag makes the tier full review (reason `check-weakening`) and is listed in th
     web:
       repo: https://github.com/<you>/web
       toolchains: { node: 24 }            # 22 or 24, the majors the table pins
+    store-app:
+      repo: https://github.com/<you>/store-app
+      toolchains: { postgres: 16 }        # Postgres 16 server binaries for the app's tests
 ```
 
 Merge it, then on your machine:
@@ -739,6 +744,7 @@ factory vm toolchain sync             # installs it in the VM (log: ~/.local/sha
 **What changes.**
 - One VM serves every app, so it holds one Node major and one Rust version. Two apps that want different ones are refused by `factory validate` and by the sync (`toolchain-conflict`), naming both apps.
 - Rust also brings `build-essential` and `pkg-config` (rustc links with the system `cc`).
+- `postgres: 16` installs the Postgres 16 server binaries from Ubuntu's signed archive (the `postgresql-16` package: the sync carries it as a package) and links `initdb`, `pg_ctl` and `postgres` into `/usr/local/bin`. No server runs in the VM: the sync asks for no system cluster and drops one the package created. A step starts its own server on a unix socket in a private folder, with no TCP listener, for example `scripts/dev-pg.sh run -- pnpm test` in the factory's own repo (it sets `DATABASE_URL`), or `initdb` and `pg_ctl` with `listen_addresses=''` in any app. The runner ends it with every run-user process after the step and sweeps its files. The major is pinned; the exact build is the archive's current one, because Ubuntu removes a superseded build from the archive with its next security update. The VM's manifest (`/etc/asf/toolchains`) records the installed version.
 - Cargo runs straight from the pinned toolchain, not through a rustup proxy, so a `rust-toolchain.toml` in the repo cannot switch the VM's Rust.
 - A sync never uninstalls. It runs as root in the VM over `limactl shell`, from your terminal only: no run can start it, and `factory.yaml` is an always-human path.
 
@@ -746,7 +752,9 @@ factory vm toolchain sync             # installs it in the VM (log: ~/.local/sha
 
 **Off.** Remove `toolchains` by a pull request. What was installed stays in the VM (Node 24 stays the default); the status line goes away.
 
-**Move a pin.** Edit `core/vm/toolchains.lock` from the published checksum files (`SHASUMS256.txt` for Node, `rustup-init.sha256` for rustup), keep `VM_NODE_MAJORS` in `@asf/api` equal to the majors listed (a test holds them equal), then sync.
+**Smoke test (AU-13).** After a sync, `bash core/vm/smoke.sh` (add `--vm asf-<instance>` for a named instance) runs, as the run user with a step's environment, `pnpm --version` with no registry, then `pnpm install`, `pnpm run lint` and `pnpm run build` of a small TypeScript app. When Postgres is installed, it also starts a socket-only server, queries it and stops it. It refuses while a step is running, removes what it made, and ends with `ASF-SMOKE-OK node <v> pnpm <v> postgres <v|absent>`.
+
+**Move a pin.** Edit `core/vm/toolchains.lock` from the published checksum files (`SHASUMS256.txt` for Node, `rustup-init.sha256` for rustup, the tarball's SHA-256 for pnpm, checked against the registry's `dist.integrity`), keep `VM_NODE_MAJORS` in `@asf/api` equal to the majors listed and the pnpm line equal to `core/package.json`'s `packageManager` (tests hold both equal), then sync.
 <!-- /AU-7 -->
 
 <!-- AU-2 (plan-autonomy §3; proposed decision 87) -->

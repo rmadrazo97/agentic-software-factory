@@ -9,9 +9,10 @@
 #   node=<major>|default     a Node major the table pins (default: the one recorded, else 24)
 #   rust=<x.y.z>             optional: an exact Rust release
 #   rust_components=<a,b>    optional: clippy, rustfmt, rust-src
-#   packages=<a,b>           optional: Ubuntu packages by plain name
+#   packages=<a,b>           optional: Ubuntu packages by plain name (`postgresql-<major>`: the
+#                            server binaries only, see below)
 #
-# provision.sh runs `apply` with node=default (Node 24 LTS and corepack on every VM);
+# provision.sh runs `apply` with node=default (Node 24 LTS, corepack and the pinned pnpm on every VM);
 # `factory vm toolchain sync` (poc.sh toolchain-sync) streams this folder in with what the apps
 # declare. Safety:
 # - Nothing is downloaded that the table does not pin, and every download's SHA-256 is checked
@@ -24,6 +25,19 @@
 #   are linked into /usr/local/bin, which the step's PATH (/usr/local/bin:/usr/bin:/bin) reads
 #   first. Cargo runs straight from the toolchain (no rustup proxy), so a repo's
 #   rust-toolchain.toml cannot switch the VM's Rust.
+# - pnpm (issue #5): the run user's home is reset every step, so corepack used to download pnpm
+#   again on every step. The pinned pnpm (the table's `pnpm` line) is put in a root-owned corepack
+#   cache (/opt/asf/toolchains/corepack) by `corepack install -g pnpm@<v>+sha256.<pinned>`: corepack
+#   refuses a tarball whose SHA-256 differs and leaves nothing behind. The run user's skeleton then
+#   gets ~/.cache/node/corepack (corepack's default home) with that version as a link into the
+#   read-only cache and the cache's lastKnownGood.json: a step reads the pinned pnpm offline and
+#   cannot change it for the next step, and an app that pins another pnpm or yarn still has a
+#   writable cache to download it into (reset with the home, as before).
+# - Postgres (issue #5): a `postgresql-<major>` package installs the server binaries only. No
+#   system cluster is created (one that this install made is dropped), so nothing listens; the
+#   binaries are linked into /usr/local/bin and a step starts its own throwaway server on a unix
+#   socket in a private folder (scripts/dev-pg.sh, or initdb + pg_ctl with listen_addresses='').
+#   The runner ends it with every run-user process after the step and sweeps its files and IPC.
 # - A sync never uninstalls: the manifest (/etc/asf/toolchains) records what is installed.
 #
 # Prints `ASF-TOOLCHAIN-OK node <version> rust <version|->` as its last line on success.
@@ -36,6 +50,10 @@ umask 022
 readonly DEFAULT_NODE_MAJOR=24 # VM_DEFAULT_NODE_MAJOR in @asf/api (a test holds them equal)
 readonly ROOT=/opt/asf/toolchains
 readonly NODE_ROOT=$ROOT/node RUSTUP_HOME_DIR=$ROOT/rustup CARGO_HOME_DIR=$ROOT/cargo INIT_ROOT=$ROOT/rustup-init
+readonly COREPACK_ROOT=$ROOT/corepack
+# The run user's home skeleton (vm/provision.sh installs it; asf-runner copies it into the home
+# before every step) and where corepack looks for its cache in that home.
+readonly SKEL=/usr/local/lib/asf/skel SKEL_COREPACK=.cache/node/corepack
 readonly BIN=/usr/local/bin
 readonly MANIFEST=/etc/asf/toolchains
 readonly WORK=/var/lib/asf-toolchain
@@ -45,6 +63,8 @@ readonly PACKAGE_RE='^[a-z0-9][a-z0-9+.-]{0,61}[a-z0-9]$' # APT_PACKAGE_RE in @a
 readonly SHA_RE='^[0-9a-f]{64}$'
 readonly PACKAGES_MAX=64
 readonly NODE_LINKS=(node npm npx corepack)
+readonly POSTGRES_PACKAGE_RE='^postgresql-([1-9][0-9])$'
+readonly POSTGRES_LINKS=(initdb pg_ctl postgres)
 
 say() { printf 'toolchain: %s\n' "$*"; }
 die() {
@@ -102,8 +122,8 @@ while IFS= read -r line || [ -n "$line" ]; do
   n=$((n + 1))
   line=${line%$'\r'}
   [[ $line =~ ^[[:space:]]*(#.*)?$ ]] && continue
-  [[ $line =~ ^(node|rustup)[[:space:]]+([0-9.]+)[[:space:]]+(x86_64|aarch64)[[:space:]]+([0-9a-f]+)[[:space:]]*$ ]] ||
-    die "toolchains.lock line $n is not '<node|rustup> <x.y.z> <x86_64|aarch64> <sha256>'"
+  [[ $line =~ ^(node|rustup|pnpm)[[:space:]]+([0-9.]+)[[:space:]]+(x86_64|aarch64)[[:space:]]+([0-9a-f]+)[[:space:]]*$ ]] ||
+    die "toolchains.lock line $n is not '<node|rustup|pnpm> <x.y.z> <x86_64|aarch64> <sha256>'"
   k=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]} a=${BASH_REMATCH[3]} h=${BASH_REMATCH[4]}
   [[ $v =~ $VERSION_RE ]] || die "toolchains.lock line $n: bad version"
   [[ $h =~ $SHA_RE ]] || die "toolchains.lock line $n: bad sha256"
@@ -191,9 +211,23 @@ if [ -n "$req_packages" ]; then
   done
   [ "${#PACKAGES[@]}" -le "$PACKAGES_MAX" ] || die "at most $PACKAGES_MAX packages"
 fi
+# One Postgres major at most: its binaries are linked into /usr/local/bin.
+PG_MAJOR=''
+for p in ${PACKAGES[@]+"${PACKAGES[@]}"}; do
+  [[ $p =~ $POSTGRES_PACKAGE_RE ]] || continue
+  [ -z "$PG_MAJOR" ] || [ "$PG_MAJOR" = "${BASH_REMATCH[1]}" ] || die "one Postgres major at most: $p and postgresql-$PG_MAJOR"
+  PG_MAJOR=${BASH_REMATCH[1]}
+done
+
+pnpm_pin=$(lock_find pnpm '') ||
+  die "pnpm has no single pinned checksum for $ARCH in toolchains.lock: refused (nothing is downloaded unchecked)"
+PNPM_VER=${pnpm_pin%% *}
+PNPM_SHA=${pnpm_pin##* }
+PNPM_URL="https://registry.npmjs.org/pnpm/-/pnpm-$PNPM_VER.tgz"
 
 if [ "$MODE" = plan ]; then
   printf 'node %s %s %s %s\n' "$NODE_VER" "$ARCH" "$NODE_SHA" "$NODE_URL"
+  printf 'pnpm %s %s %s %s\n' "$PNPM_VER" "$ARCH" "$PNPM_SHA" "$PNPM_URL"
   if [ -n "$RUST_VER" ]; then
     printf 'rustup %s %s %s %s\n' "$RUSTUP_VER" "$ARCH" "$RUSTUP_SHA" "$RUSTUP_URL"
     comps=$(
@@ -203,6 +237,7 @@ if [ "$MODE" = plan ]; then
     printf 'rust %s components %s\n' "$RUST_VER" "${comps:--}"
   fi
   printf 'apt %s\n' "${PACKAGES[*]:--}"
+  [ -z "$PG_MAJOR" ] || printf 'postgres %s binaries only, no cluster\n' "$PG_MAJOR"
   exit 0
 fi
 
@@ -215,7 +250,7 @@ rm -rf "$WORK"
 install -d -m 0700 -o root -g root "$WORK"
 trap 'rm -rf "$WORK"' EXIT
 
-for t in curl sha256sum tar xz; do command -v "$t" >/dev/null 2>&1 || die "missing $t"; done
+for t in curl sha256sum tar xz jq; do command -v "$t" >/dev/null 2>&1 || die "missing $t"; done
 
 # fetch <url> <dest> <sha256>: an HTTPS download that is removed unless its SHA-256 matches.
 fetch() {
@@ -250,8 +285,9 @@ fi
 chown -R root:root "$ndir"
 chmod -R go-w "$ndir"
 for b in "${NODE_LINKS[@]}"; do link "$ndir/bin/$b" "$b"; done
-# corepack: pnpm and yarn as the project's packageManager pins them, fetched by the run user into
-# its own home on first use (corepack checks their signatures).
+# corepack: pnpm and yarn as the project's packageManager pins them. The pinned pnpm comes from
+# the root-owned cache below; any other version is fetched by the run user into its own home on
+# first use (corepack checks its signature) and goes with the home after the step.
 env -i PATH="$BIN:/usr/bin:/bin" HOME=/root "$ndir/bin/corepack" enable --install-directory "$BIN" ||
   die "corepack enable failed"
 got=$(env -i PATH="$BIN:/usr/bin:/bin" "$BIN/node" --version 2>/dev/null || true)
@@ -259,6 +295,51 @@ got=$(env -i PATH="$BIN:/usr/bin:/bin" "$BIN/node" --version 2>/dev/null || true
 for old in "$NODE_ROOT"/*; do
   [ "$old" = "$ndir" ] || [ ! -d "$old" ] || rm -rf "$old"
 done
+
+# -- pnpm: the root-owned corepack cache, linked into the run user's skeleton --
+# corepack_hash <version folder>: the hash corepack recorded when it installed the version.
+corepack_hash() { jq -r '.hash // empty' "$1/.corepack" 2>/dev/null || true; }
+pdir=$COREPACK_ROOT/v1/pnpm/$PNPM_VER
+if [ "$(corepack_hash "$pdir")" != "sha256.$PNPM_SHA" ] || [ ! -f "$COREPACK_ROOT/lastKnownGood.json" ]; then
+  say "installing pnpm $PNPM_VER into the corepack cache"
+  part=$COREPACK_ROOT.partial
+  rm -rf "$part"
+  install -d -m 0755 -o root -g root "$part"
+  cenv=(env -i PATH="$BIN:/usr/bin:/bin" HOME=/root COREPACK_HOME="$part" COREPACK_ENABLE_DOWNLOAD_PROMPT=0)
+  # The `+sha256.` suffix makes corepack check the tarball against the pinned value before the
+  # version enters the cache: a mismatch fails here and leaves nothing.
+  if ! "${cenv[@]}" "$ndir/bin/corepack" install -g "pnpm@$PNPM_VER+sha256.$PNPM_SHA" >/dev/null; then
+    rm -rf "$part"
+    die "corepack install of pnpm $PNPM_VER failed (checksum or download)"
+  fi
+  [ "$(corepack_hash "$part/v1/pnpm/$PNPM_VER")" = "sha256.$PNPM_SHA" ] ||
+    die "the corepack cache does not hold pnpm $PNPM_VER at the pinned checksum"
+  # Offline: the registry is a closed port, so this answers from the cache or fails.
+  got=$(
+    cd "$WORK" || exit 1
+    "${cenv[@]}" COREPACK_NPM_REGISTRY=http://127.0.0.1:9 "$ndir/bin/corepack" pnpm --version 2>/dev/null
+  ) || got=''
+  [ "$got" = "$PNPM_VER" ] || die "pnpm --version printed '$got' from the cache, expected $PNPM_VER"
+  rm -rf "$COREPACK_ROOT"
+  mv "$part" "$COREPACK_ROOT"
+fi
+chown -R root:root "$COREPACK_ROOT"
+chmod -R go-w "$COREPACK_ROOT"
+# The skeleton: ~/.cache/node/corepack holds the pinned version as a link into the read-only cache
+# (cp -P keeps it a link; the runner's skeleton check skips links) and a copy of lastKnownGood.json
+# (pnpm with no packageManager gets the pinned one). The folders stay writable by the run user in
+# its home, so another version still downloads there.
+if [ -d "$SKEL" ] && [ ! -L "$SKEL" ]; then
+  sc=$SKEL/$SKEL_COREPACK
+  install -d -m 0755 -o root -g root "$SKEL/.cache" "$SKEL/.cache/node" "$sc" "$sc/v1" "$sc/v1/pnpm"
+  for l in "$sc/v1/pnpm"/*; do
+    if [ -L "$l" ]; then rm -f "$l"; fi
+  done
+  ln -sfn "$pdir" "$sc/v1/pnpm/$PNPM_VER"
+  install -m 0644 -o root -g root "$COREPACK_ROOT/lastKnownGood.json" "$sc/lastKnownGood.json"
+else
+  say "no run-user skeleton at $SKEL: pnpm stays in the cache only (run vm/provision.sh)"
+fi
 
 # -- Rust --
 if [ -n "$RUST_VER" ]; then
@@ -302,6 +383,14 @@ if [ -n "$RUST_VER" ]; then
 fi
 
 # -- apt packages (the VM's signed Ubuntu archive) --
+pg_had_main=0
+if [ -n "$PG_MAJOR" ]; then
+  [ ! -d "/etc/postgresql/$PG_MAJOR/main" ] || pg_had_main=1
+  # Ask postgresql-common for no "main" cluster on install; one it makes anyway is dropped below.
+  install -d -m 0755 -o root -g root /etc/postgresql-common /etc/postgresql-common/createcluster.d
+  printf '# Written by vm/toolchain.sh: steps start their own server; no system cluster.\ncreate_main_cluster = false\n' \
+    >/etc/postgresql-common/createcluster.d/60-asf.conf
+fi
 if [ "${#PACKAGES[@]}" -gt 0 ]; then
   need=()
   for p in "${PACKAGES[@]}"; do
@@ -314,24 +403,48 @@ if [ "${#PACKAGES[@]}" -gt 0 ]; then
   fi
 fi
 
+# -- Postgres: the server binaries only --
+pg_version=''
+if [ -n "$PG_MAJOR" ]; then
+  pgbin=/usr/lib/postgresql/$PG_MAJOR/bin
+  # A system cluster this install created would be a server outside every step: drop it. One that
+  # was there before is the owner's and stays.
+  if [ "$pg_had_main" = 0 ] && [ -d "/etc/postgresql/$PG_MAJOR/main" ]; then
+    say "dropping the system cluster $PG_MAJOR/main the package created"
+    pg_dropcluster --stop "$PG_MAJOR" main || die "cannot drop the cluster $PG_MAJOR/main"
+  fi
+  for b in "${POSTGRES_LINKS[@]}"; do
+    [ -x "$pgbin/$b" ] || die "no $b in $pgbin"
+    link "$pgbin/$b" "$b"
+  done
+  got=$(env -i PATH="$BIN:/usr/bin:/bin" "$BIN/postgres" --version 2>/dev/null || true)
+  [[ $got == "postgres (PostgreSQL) $PG_MAJOR."* ]] || die "postgres --version printed '$got'"
+  pg_version=$(dpkg-query -W -f='${Version}' "postgresql-$PG_MAJOR" 2>/dev/null || true)
+  [[ $pg_version =~ ^[0-9A-Za-z.:~+-]{1,64}$ ]] || pg_version=$PG_MAJOR
+fi
+
 # -- the manifest: what is installed (a sync never uninstalls) --
-rec_rust='' rec_packages=''
+rec_rust='' rec_packages='' rec_postgres=''
 if [ -f "$MANIFEST" ]; then
   rec_rust=$(sed -n 's/^rust \([0-9.]*\)$/\1/p' "$MANIFEST" | head -n 1)
   rec_packages=$(sed -n 's/^packages \(.*\)$/\1/p' "$MANIFEST" | head -n 1)
+  rec_postgres=$(sed -n 's/^postgres \([0-9A-Za-z.:~+-]*\)$/\1/p' "$MANIFEST" | head -n 1)
 fi
 [ -z "$RUST_VER" ] || rec_rust=$RUST_VER
+[ -z "$pg_version" ] || rec_postgres=$pg_version
 read -r -a recorded <<<"$rec_packages"
 all=$(printf '%s\n' "${recorded[@]}" "${PACKAGES[@]}" | grep -E "$PACKAGE_RE" | sort -u | tr '\n' ' ' || true)
 {
   printf '# Written by vm/toolchain.sh (AU-7). What the VM holds for the run user.\n'
   printf 'node %s\n' "$NODE_VER"
+  printf 'pnpm %s\n' "$PNPM_VER"
   [ -z "$rec_rust" ] || printf 'rust %s\n' "$rec_rust"
+  [ -z "$rec_postgres" ] || printf 'postgres %s\n' "$rec_postgres"
   [ -z "${all// /}" ] || printf 'packages %s\n' "${all% }"
 } >"$MANIFEST.new"
 chown root:root "$MANIFEST.new"
 chmod 0644 "$MANIFEST.new"
 mv -f "$MANIFEST.new" "$MANIFEST"
 
-say "node $NODE_VER${rec_rust:+, rust $rec_rust}${all:+, packages $all}"
+say "node $NODE_VER, pnpm $PNPM_VER${rec_rust:+, rust $rec_rust}${rec_postgres:+, postgres $rec_postgres}${all:+, packages $all}"
 echo "ASF-TOOLCHAIN-OK node $NODE_VER rust ${rec_rust:--}"

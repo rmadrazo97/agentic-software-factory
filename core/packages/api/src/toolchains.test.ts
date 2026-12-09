@@ -18,13 +18,15 @@ import {
   toolchainsCheck,
   VM_DEFAULT_NODE_MAJOR,
   VM_NODE_MAJORS,
+  VM_POSTGRES_MAJORS,
 } from './toolchains.js';
 
-const VM_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'vm');
+const CORE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const VM_DIR = join(CORE_DIR, 'vm');
 const LOCK = readFileSync(join(VM_DIR, 'toolchains.lock'), 'utf8');
 
 describe('AU-7: vm/toolchains.lock, the pinned checksum table', () => {
-  it('every line is a comment or "<node|rustup> <x.y.z> <x86_64|aarch64> <sha256>", none twice', () => {
+  it('every line is a comment or "<node|rustup|pnpm> <x.y.z> <x86_64|aarch64> <sha256>", none twice', () => {
     const { entries, problems } = parseToolchainLock(LOCK);
     expect(problems).toEqual([]);
     expect(entries.length).toBeGreaterThan(0);
@@ -45,6 +47,17 @@ describe('AU-7: vm/toolchains.lock, the pinned checksum table', () => {
     for (const arch of TOOLCHAIN_LOCK_ARCHES) {
       expect(entries.filter((e) => e.kind === 'rustup' && e.arch === arch)).toHaveLength(1);
     }
+  });
+
+  // Issue #5: the VM's corepack cache holds the pnpm the factory itself pins, so a factory run's
+  // `pnpm install` never downloads pnpm; the tarball is one file, the same on both machines.
+  it('pins one pnpm, the version core/package.json names, with one checksum for both machines', () => {
+    const { entries } = parseToolchainLock(LOCK);
+    const pnpm = entries.filter((e) => e.kind === 'pnpm');
+    expect(pnpm.map((e) => e.arch).sort()).toEqual([...TOOLCHAIN_LOCK_ARCHES].sort());
+    expect(new Set(pnpm.map((e) => `${e.version} ${e.sha256}`)).size).toBe(1);
+    const pkg = JSON.parse(readFileSync(join(CORE_DIR, 'package.json'), 'utf8')) as { packageManager?: string };
+    expect(pkg.packageManager).toBe(`pnpm@${pnpm[0]?.version}`);
   });
 
   // AU fixes S-L5: a package name ends in a letter or digit, in the schema, the API and the VM script.
@@ -74,6 +87,10 @@ describe('AU-7: vm/toolchains.lock, the pinned checksum table', () => {
     expect(parseToolchainLock(`node 24.1.0 x86_64 ${sha}\nnode 24.1.0 x86_64 ${sha}\n`).problems).toHaveLength(1);
     expect(parseToolchainLock(`node 24.1.0 x86_64 ${sha}\nnode 24.2.0 x86_64 ${sha}\n`).problems).toEqual([
       'node 24 has more than one version for x86_64',
+    ]);
+    expect(parseToolchainLock(`pnpm 10.28.0 aarch64 ${sha}\n`).problems).toEqual([]);
+    expect(parseToolchainLock(`pnpm 10.28.0 x86_64 ${sha}\npnpm 9.15.0 x86_64 ${sha}\n`).problems).toEqual([
+      'pnpm has more than one version for x86_64',
     ]);
   });
 });
@@ -132,6 +149,30 @@ describe('AU-7: planVmToolchains', () => {
     expect(planVmToolchains([{ name: 'a', toolchains: { node: 20 } as never }]).ok).toBe(false);
     expect(planVmToolchains([{ name: 'a', toolchains: { packages: ['-o=APT::x'] } }]).ok).toBe(false);
     expect(planVmToolchains([{ name: 'a', toolchains: { rustComponents: ['clippy'] } }]).ok).toBe(false);
+  });
+
+  // Issue #5: Postgres for store tests travels as its apt package (the sync's keys are unchanged).
+  it('postgres: the server package of that major joins the packages; another major is refused', () => {
+    const r = planVmToolchains([
+      { name: 'store', toolchains: { postgres: 16, packages: ['libpq-dev'] } },
+      { name: 'web', toolchains: { postgres: 16 } },
+    ]);
+    expect(r).toEqual({
+      ok: true,
+      plan: { node: 24, rust: null, rustComponents: [], packages: ['libpq-dev', 'postgresql-16'] },
+    });
+    if (r.ok) expect(toolchainSyncArgs(r.plan)).toContain('packages=libpq-dev,postgresql-16');
+    expect(VM_POSTGRES_MAJORS).toEqual([16]);
+    expect(planVmToolchains([{ name: 'a', toolchains: { postgres: 15 } as never }]).ok).toBe(false);
+    expect(planVmToolchains([{ name: 'a', toolchains: { postgres: '16' } as never }]).ok).toBe(false);
+  });
+
+  it('vm/toolchain.sh links the binaries of the package name the plan sends', () => {
+    const sh = readFileSync(join(VM_DIR, 'toolchain.sh'), 'utf8');
+    const re = /readonly POSTGRES_PACKAGE_RE='([^']+)'/.exec(sh)?.[1];
+    expect(re).toBeDefined();
+    for (const major of VM_POSTGRES_MAJORS) expect(new RegExp(re as string).test(`postgresql-${major}`)).toBe(true);
+    expect(new RegExp(re as string).test('postgresql-client-16')).toBe(false);
   });
 });
 

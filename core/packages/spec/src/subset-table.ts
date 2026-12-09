@@ -243,7 +243,7 @@ const APP_PARALLEL_RUNS =
 const TOOLCHAINS =
   "the local VM's toolchains, installed by `factory vm toolchain sync` with every download checked against vm/toolchains.lock and shown in `factory status`; one VM holds one Node major and one Rust version, so apps must agree; absent: Node 24 LTS with corepack";
 /** AU-7: the toolchain block of another app that declares a different `key` (one VM holds one). */
-function toolchainConflict(v: SubsetValue, key: 'node' | 'rust'): Narrowing {
+function toolchainConflict(v: SubsetValue, key: 'node' | 'rust' | 'postgres'): Narrowing {
   const self = v.keys[0];
   for (const [name, app] of Object.entries(v.factory?.spec.apps ?? {})) {
     const other = app.toolchains?.[key];
@@ -796,6 +796,14 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     narrow: rustComponentsNarrow,
   },
   { path: 'factory:spec.apps.*.toolchains.packages', class: 'enforced', reason: `${TOOLCHAINS}: apt packages` },
+  // Issue #5: the Postgres server binaries for the app's tests (no system server; a step starts its
+  // own on a unix socket). Carried to the VM as the `postgresql-<major>` apt package.
+  {
+    path: 'factory:spec.apps.*.toolchains.postgres',
+    class: 'enforced',
+    reason: `${TOOLCHAINS}: the Postgres major (server binaries only; each step starts its own server on a unix socket)`,
+    narrow: (v) => toolchainConflict(v, 'postgres'),
+  },
   // AU-8 (issue 14): skills attached to one app; resolved and checked by `app-skills.ts` (local
   // SKILL.md form and size, core pack only, at most APP_SKILLS_MAX). Absent: no skill text (X-1).
   {

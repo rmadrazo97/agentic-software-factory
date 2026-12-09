@@ -8,6 +8,11 @@
 // One VM serves every app, so it holds one Node major and one Rust version: two apps that want
 // different ones are refused by name (never a silent pick). Apt packages are the union of what the
 // apps list, each a plain Debian package name (no option, no version, no path).
+//
+// Issue #5: every VM also gets the pinned pnpm in a root-owned corepack cache (the table's `pnpm`
+// line, equal to core/package.json's `packageManager`), and an app may ask for `postgres`: the
+// server binaries of that major from Ubuntu's archive (`postgresql-<major>`), with no system
+// cluster; each step starts its own server on a unix socket (scripts/dev-pg.sh).
 import { z } from 'zod';
 import { AppNameSchema, ShaSchema } from './ids.js';
 
@@ -33,6 +38,15 @@ export const APT_PACKAGES_MAX = 64;
  * parts find them with pkg-config. (The Ubuntu cloud image has neither.)
  */
 export const RUST_IMPLIED_PACKAGES = ['build-essential', 'pkg-config'] as const;
+/**
+ * The Postgres majors `apps.<app>.toolchains.postgres` may name: those the VM's Ubuntu release
+ * (24.04) ships in its signed archive. The apt package pins the major; the exact build is the
+ * archive's current one (an exact apt version is removed from the archive by its next security
+ * update), and `vm/toolchain.sh` records it in the VM's manifest.
+ */
+export const VM_POSTGRES_MAJORS = [16] as const;
+/** The apt package that brings a Postgres major's server binaries (`vm/toolchain.sh` reads this name). */
+export const postgresPackage = (major: number): string => `postgresql-${major}`;
 
 export const AppToolchainsSchema = z
   .object({
@@ -46,6 +60,14 @@ export const AppToolchainsSchema = z
     rust: z.string().regex(RUST_VERSION_RE).optional(),
     rustComponents: z.array(z.enum(RUST_COMPONENTS)).max(RUST_COMPONENTS.length).optional(),
     packages: z.array(z.string().regex(APT_PACKAGE_RE)).max(APT_PACKAGES_MAX).optional(),
+    /** Issue #5: a Postgres major for the app's tests: the server binaries, no running server. */
+    postgres: z
+      .number()
+      .int()
+      .refine((n) => (VM_POSTGRES_MAJORS as readonly number[]).includes(n), {
+        message: `a Postgres major the VM's Ubuntu ships: ${VM_POSTGRES_MAJORS.join(', ')}`,
+      })
+      .optional(),
   })
   .strict();
 export type AppToolchains = z.infer<typeof AppToolchainsSchema>;
@@ -56,7 +78,10 @@ export interface VmToolchainPlan {
   /** Null: no app declares Rust; nothing Rust is touched. */
   rust: string | null;
   rustComponents: RustComponent[];
-  /** Sorted, deduplicated; the Rust implied packages included when `rust` is set. */
+  /**
+   * Sorted, deduplicated; the Rust implied packages included when `rust` is set, and
+   * `postgresql-<major>` when an app asks for `postgres` (the sync carries it as a package).
+   */
   packages: string[];
 }
 
@@ -72,6 +97,7 @@ export function planVmToolchains(
   const problems: string[] = [];
   let node: { major: number; app: string } | null = null;
   let rust: { version: string; app: string } | null = null;
+  let postgres: { major: number; app: string } | null = null;
   const components = new Set<RustComponent>();
   const packages = new Set<string>();
   for (const { name, toolchains } of [...apps].sort((a, b) => a.name.localeCompare(b.name))) {
@@ -96,6 +122,13 @@ export function planVmToolchains(
         );
       } else rust = { version: t.rust, app: name };
     }
+    if (t.postgres !== undefined) {
+      if (postgres && postgres.major !== t.postgres) {
+        problems.push(
+          `apps ${postgres.app} and ${name} want Postgres ${postgres.major} and ${t.postgres}: one VM holds one Postgres major`,
+        );
+      } else postgres = { major: t.postgres, app: name };
+    }
     if (t.rustComponents?.length && t.rust === undefined) {
       problems.push(`apps.${name}.toolchains.rustComponents needs apps.${name}.toolchains.rust`);
     }
@@ -104,6 +137,7 @@ export function planVmToolchains(
   }
   if (problems.length > 0) return { ok: false, problems };
   if (rust) for (const p of RUST_IMPLIED_PACKAGES) packages.add(p);
+  if (postgres) packages.add(postgresPackage(postgres.major));
   return {
     ok: true,
     plan: {
@@ -135,7 +169,7 @@ export function toolchainSyncArgs(plan: VmToolchainPlan): string[] {
 
 // ---- the pinned checksum table (`vm/toolchains.lock`) ----
 
-export const TOOLCHAIN_LOCK_KINDS = ['node', 'rustup'] as const;
+export const TOOLCHAIN_LOCK_KINDS = ['node', 'rustup', 'pnpm'] as const;
 export const TOOLCHAIN_LOCK_ARCHES = ['x86_64', 'aarch64'] as const;
 export interface ToolchainLockEntry {
   kind: (typeof TOOLCHAIN_LOCK_KINDS)[number];
@@ -146,12 +180,12 @@ export interface ToolchainLockEntry {
 
 /** One table line: `<kind> <x.y.z> <arch> <sha256>`, separated by spaces or tabs. */
 export const TOOLCHAIN_LOCK_LINE_RE =
-  /^(node|rustup)[ \t]+((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))[ \t]+(x86_64|aarch64)[ \t]+([0-9a-f]{64})[ \t]*$/;
+  /^(node|rustup|pnpm)[ \t]+((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))[ \t]+(x86_64|aarch64)[ \t]+([0-9a-f]{64})[ \t]*$/;
 
 /**
  * Parses the table as `vm/toolchain.sh` does: blank and `#` lines are skipped; any other line must
  * match `TOOLCHAIN_LOCK_LINE_RE`; a kind, version and arch appear once; a Node major has one
- * version; rustup has one version.
+ * version; rustup has one version; pnpm has one version.
  */
 export function parseToolchainLock(text: string): { entries: ToolchainLockEntry[]; problems: string[] } {
   const entries: ToolchainLockEntry[] = [];
@@ -162,7 +196,7 @@ export function parseToolchainLock(text: string): { entries: ToolchainLockEntry[
     if (/^[ \t]*(#.*)?$/.test(l)) return;
     const m = TOOLCHAIN_LOCK_LINE_RE.exec(l);
     if (!m) {
-      problems.push(`line ${i + 1}: not "<node|rustup> <x.y.z> <x86_64|aarch64> <sha256>"`);
+      problems.push(`line ${i + 1}: not "<node|rustup|pnpm> <x.y.z> <x86_64|aarch64> <sha256>"`);
       return;
     }
     const e = {
@@ -188,6 +222,7 @@ export function parseToolchainLock(text: string): { entries: ToolchainLockEntry[
         problems.push(`node ${major} has more than one version for ${arch}`);
     }
     if (versionsOf('rustup', arch).size > 1) problems.push(`rustup has more than one version for ${arch}`);
+    if (versionsOf('pnpm', arch).size > 1) problems.push(`pnpm has more than one version for ${arch}`);
   }
   return { entries, problems };
 }
