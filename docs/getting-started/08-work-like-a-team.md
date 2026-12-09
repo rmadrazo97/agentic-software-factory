@@ -190,7 +190,7 @@ Only for apps marked `reviews: optional`. Nothing merges by itself without all t
 
    getrusty's [`code-health.yml`](https://github.com/rmadrazo97/getrusty/blob/main/.github/workflows/code-health.yml) and [`diff-coverage.yml`](https://github.com/rmadrazo97/getrusty/blob/main/.github/workflows/diff-coverage.yml) are a working setup, with the Linux libraries its desktop crates need ([getrusty#10](https://github.com/rmadrazo97/getrusty/pull/10)).
 
-   **Known limitation.** A `lib.rs` that holds only `pub mod` and `pub use` lines has no lines `cargo llvm-cov` can measure, so it is left out of the lcov file. When a PR changes such a file, `diff-coverage` is red with `not-in-report`. Do not loosen the rule or its `config.json` to get past it: that PR waits for you.
+   **Known limitation.** A `lib.rs` that holds only `pub mod` and `pub use` lines has no lines `cargo llvm-cov` can measure, so it is left out of the lcov file. When a PR changes such a file, `diff-coverage` is red with `not-in-report`. Do not loosen the rule or its `config.json` to get past it: that PR waits for you ([#41](https://github.com/rmadrazo97/agentic-software-factory/issues/41)).
    </details>
 
    **The pull request that adds `diff-coverage` is red, by design.** Its own `diff-coverage-tests` fails with `fatal: path '.github/diff-coverage/config.json' exists on disk, but not in '<base>'`, and `diff-coverage` is skipped. The job reads its rule from the merge base, which does not hold it yet, so it fails closed. It is not a required check, so merge that PR anyway; the next PR runs it for real. Never weaken the job to make it green. (The template's `code-health` is red the same way until its files are on the default branch.)
@@ -258,7 +258,7 @@ The factory answers on the issue:
 | When | It says |
 |---|---|
 | Picked up | "We're looking at this: *title*", then either "This is low risk: the work starts on its own", its questions, or how to `/accept` |
-| Questions | Your reply on the issue re-plans the work |
+| Questions | Your reply on the issue re-plans the work. `/accept` works only once they are answered; before that it is ignored, with no reply ([#42](https://github.com/rmadrazo97/agentic-software-factory/issues/42)) |
 | Accepted | "Approved, the work is starting" (by a standing rule, by you, or by a member) |
 | PR | "A change is ready for review", with the link. Details (checks, files) are folded |
 | Needs you | Why, in one line: `/approve` to ship, a conflict, or a question |
