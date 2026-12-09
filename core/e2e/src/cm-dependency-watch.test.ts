@@ -3,6 +3,7 @@
 // second item. Hostile names reach the tracker nowhere (the brief quotes them as data). An uncovered
 // lockfile and a rejected row show "not watched"; a `privatePrefixes` package is never sent; with
 // OSV down the digest shows "not checked" and no item closes. On fakes (scanner and OSV), both routes.
+import { isoWeekOf } from '@asf/api';
 import type { DepRow } from '@asf/seams';
 import { FakeAdvisorySource, FakeDependencyScanner } from '@asf/seams/fakes';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
@@ -58,6 +59,13 @@ describe.skipIf(!hasDatabase)('(cm) the dependency watch', () => {
       expect(first?.opened).toHaveLength(2);
       const opened = (await w.events()).filter((e) => e.event === 'event.item_opened');
       expect(opened.map((e) => (e.data as { severity: string }).severity).sort()).toEqual(['critical', 'medium']);
+      // The week the digest counts these items in. Postgres stamps run-log rows with real time, while
+      // `digest({})` takes its week from the world clock, which this scenario moves a day forward: on
+      // a Sunday (UTC) that day is in the next ISO week, whose digest holds none of these rows (main
+      // went red that way on 2026-12-06). So the digest below names the rows' own week.
+      const [openedRow] = (await w.store.listLog({ limit: 1000 })).filter((e) => e.event === 'event.item_opened');
+      if (!openedRow) throw new Error('no event.item_opened row');
+      const openedWeek = isoWeekOf(openedRow.at);
 
       // A private-prefix package (and a non-public row) is never sent.
       expect(osv.queried.map((r) => r.name)).not.toContain('@acme/internal');
@@ -73,7 +81,7 @@ describe.skipIf(!hasDatabase)('(cm) the dependency watch', () => {
       expect((await w.events()).filter((e) => e.event === 'event.item_opened')).toHaveLength(2);
 
       // The digest: advisories opened, the uncovered and the rejected lockfile not watched.
-      const digest = await w.client.digest({});
+      const digest = await w.client.digest({ week: openedWeek });
       expect(digest.security).toMatchObject({ advisories: 2 });
       expect(digest.security?.notWatched).toBeGreaterThanOrEqual(2);
 
