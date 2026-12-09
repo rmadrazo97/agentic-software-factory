@@ -63,6 +63,8 @@ else
 fi
 ASF_DEFAULT_API_PORT=7461 # DEFAULT_PORTS in @asf/api
 ASF_DEFAULT_MCP_PORT=7462
+# The accept page's port when `deploy.accept` names none (DEFAULT_ACCEPT_LISTEN in @asf/api).
+ASF_DEFAULT_ACCEPT_PORT=7463
 # AU-11: port blocks (instancePortBlock in @asf/api): block n holds API, MCP and the accept page at
 # 7461+10n, +1, +2, and names the Postgres socket +3 (never a TCP port). Block 0 is `default`'s,
 # whose socket keeps today's number 7463.
@@ -170,23 +172,78 @@ asf_instance_config_dir() { # name → its config folder
   if [ "$1" = default ]; then printf '%s\n' "$HOME/.config/asf"; else printf '%s\n' "$HOME/.config/asf/instances/$1"; fi
 }
 
-# The ports an instance claims, one `<port> <what>` per line: from its service.yaml (ports.api,
-# ports.mcp, the Postgres URL's socket number, deploy.accept.listen.port) and its setup state.
-asf_instance_claims() { # name
-  local dir yaml base
-  dir="$(asf_instance_config_dir "$1")"
-  yaml="$dir/service.yaml"
-  if [ -f "$yaml" ] && [ -r "$yaml" ]; then
-    awk '
-      /^[^[:space:]#]/ { top = $1 }
-      top == "ports:" && $1 == "api:" { print $2, "api" }
-      top == "ports:" && $1 == "mcp:" { print $2, "mcp" }
-      top == "postgres:" && $1 == "url:" { if (match($0, /localhost:[0-9]+/)) print substr($0, RSTART + 10, RLENGTH - 10), "postgres" }
-      /^[^[:space:]#]/ { sub2 = "" }
-      top == "deploy:" && /^  [A-Za-z]/ { sub2 = $1 }
-      top == "deploy:" && sub2 == "accept:" && match($0, /port: *[0-9]+/) { s = substr($0, RSTART, RLENGTH); sub(/port: */, "", s); print s, "accept" }
-    ' "$yaml"
+# The port an instance's accept page binds, or nothing when its service.yaml has no `deploy.accept`:
+# `deploy.accept.listen.port`, else the page's default (7463, in the default instance's block).
+# #18: a named instance that turns the page on without a port would bind the default's, so its own
+# `up` checks that port like the API and MCP ports. With `explicit`, only a written port is printed:
+# that is what an instance claims, so a misconfigured instance never blocks the default's `up`.
+asf_instance_accept_port() { # name [explicit]
+  local p what
+  while read -r p what; do
+    [ "$what" = accept ] || continue
+    if [ "$p" != - ]; then
+      printf '%s\n' "$p"
+    elif [ "${2:-}" != explicit ]; then
+      printf '%s\n' "$ASF_DEFAULT_ACCEPT_PORT"
+    fi
+  done < <(asf_yaml_ports "$(asf_instance_config_dir "$1")/service.yaml")
+}
+
+# The ports a service.yaml names, one `<port> <what>` per line: `api` and `mcp` (ports.*),
+# `postgres` (the Postgres URL's socket number) and, when `deploy.accept` is set, `accept`
+# (deploy.accept.listen.port, or `-` when it names none). Nothing for a missing file. Parsed with
+# node and the `yaml` package this checkout installs; without them (before `pnpm install`), a
+# line-based reading of the layout setup writes (two-space indents, block style).
+asf_yaml_ports() { # file
+  local node
+  [ -f "$1" ] && [ -r "$1" ] || return 0
+  node="$(asf_node)"
+  # shellcheck disable=SC2016 # JavaScript template literals, not shell expansions.
+  if [ -x "$node" ] && "$node" -e '
+    const { readFileSync } = require("node:fs");
+    const { createRequire } = require("node:module");
+    const { parse } = createRequire(`${process.argv[2]}/packages/service/package.json`)("yaml");
+    const doc = parse(readFileSync(process.argv[1], "utf8")) ?? {};
+    const port = (v) => (Number.isInteger(v) && v > 0 && v < 65536 ? v : null);
+    const out = [];
+    const p = doc.ports ?? {};
+    if (port(p.api)) out.push(`${p.api} api`);
+    if (port(p.mcp)) out.push(`${p.mcp} mcp`);
+    if (typeof doc.postgres?.url === "string") {
+      try {
+        const n = Number(new URL(doc.postgres.url).port);
+        if (port(n)) out.push(`${n} postgres`);
+      } catch {}
+    }
+    const a = doc.deploy?.accept;
+    if (a !== undefined && a !== null && a !== false) out.push(`${port(a?.listen?.port) ?? "-"} accept`);
+    if (out.length) console.log(out.join("\n"));
+  ' "$1" "$ASF_CORE_DIR" 2>/dev/null; then
+    return 0
   fi
+  awk '
+    /^[[:space:]]*#/ { next }
+    /^[^[:space:]#]/ { top = $1; sub2 = "" }
+    top == "ports:" && $1 == "api:" { print $2, "api" }
+    top == "ports:" && $1 == "mcp:" { print $2, "mcp" }
+    top == "postgres:" && $1 == "url:" { if (match($0, /localhost:[0-9]+/)) print substr($0, RSTART + 10, RLENGTH - 10), "postgres" }
+    top == "deploy:" && /^  [A-Za-z]/ { sub2 = $1; if (sub2 == "accept:") on = 1 }
+    top == "deploy:" && sub2 == "accept:" && match($0, /(^|[{,[:space:]])port:[[:space:]]*[0-9]+/) {
+      s = substr($0, RSTART, RLENGTH); sub(/.*port:[[:space:]]*/, "", s); acc = s
+    }
+    END { if (on) print (acc != "" ? acc : "-"), "accept" }
+  ' "$1"
+}
+
+# The ports an instance claims, one `<port> <what>` per line: from its service.yaml (ports.api,
+# ports.mcp, the Postgres URL's socket number, an accept page port it wrote) and its setup state.
+asf_instance_claims() { # name
+  local dir base p what
+  dir="$(asf_instance_config_dir "$1")"
+  while read -r p what; do
+    # Only a written accept port is claimed (see asf_instance_accept_port).
+    if [ "$what" != accept ] || [ "$p" != - ]; then printf '%s %s\n' "$p" "$what"; fi
+  done < <(asf_yaml_ports "$dir/service.yaml")
   base="$(head -n 1 "$dir/setup/port-base" 2>/dev/null || true)"
   case "$base" in
     '' | *[!0-9]*) ;;
@@ -198,13 +255,18 @@ asf_instance_claims() { # name
   fi
 }
 
-# Prints `<instance> <what>` when another instance claims `port`; fails when none does.
+# Prints `<instance> <what>` when another instance claims `port`; fails when none does. Another
+# instance's accept page on a port this instance claims (its block or ports.*) is that instance's
+# mistake: it is refused at its own `up`, and never blocks this one.
 asf_port_claimed_by_other() { # port
-  local n p what
+  local n p what own=''
+  if asf_instance_claims "$ASF_INSTANCE" | awk -v p="$1" '$1 == p && $2 != "accept" { f = 1 } END { exit !f }'; then
+    own=1
+  fi
   while IFS= read -r n; do
     [ "$n" != "$ASF_INSTANCE" ] || continue
     while read -r p what; do
-      if [ "$p" = "$1" ]; then
+      if [ "$p" = "$1" ] && { [ "$what" != accept ] || [ -z "$own" ]; }; then
         printf '%s %s\n' "$n" "$what"
         return 0
       fi
@@ -257,24 +319,36 @@ asf_pick_port_block() {
 
 # Before `up`: this instance's API and MCP ports must not be another instance's (named in the
 # error), and, when the service is not running yet, nothing may hold them.
+# This instance's TCP listeners, one `<port> <what>` per line: the API, MCP and, when
+# `deploy.accept` is set, the accept page (#18).
+asf_own_ports() {
+  local accept
+  printf '%s api\n%s mcp\n' "$(asf_api_port)" "$(asf_mcp_port)"
+  accept="$(asf_instance_accept_port "$ASF_INSTANCE")"
+  if [ -n "$accept" ]; then printf '%s accept\n' "$accept"; fi
+}
+
 asf_check_ports() {
-  local p what other
-  for what in api mcp; do
-    if [ "$what" = api ]; then p="$(asf_api_port)"; else p="$(asf_mcp_port)"; fi
+  local p what other fix base
+  while read -r p what; do
     if other="$(asf_port_claimed_by_other "$p")"; then
-      asf_die "port $p ($what) is also instance '${other% *}''s (${other#* }, $(asf_instance_config_dir "${other% *}")/service.yaml): give one of them another port block (setup --instance <name>)"
+      fix="give one of them another port block (setup --instance <name>)"
+      base="$(asf_state_get port-base)"
+      if [ "$what" = accept ] && [ -n "$base" ]; then
+        fix="set deploy.accept.listen.port: $((base + 2)) (this instance's block) in $ASF_SERVICE_YAML"
+      fi
+      asf_die "port $p ($what) is also instance '${other% *}''s (${other#* }, $(asf_instance_config_dir "${other% *}")/service.yaml): $fix"
     fi
-  done
+  done < <(asf_own_ports)
 }
 
 asf_check_ports_free() {
   local p what
-  for what in api mcp; do
-    if [ "$what" = api ]; then p="$(asf_api_port)"; else p="$(asf_mcp_port)"; fi
+  while read -r p what; do
     if ! asf_port_free "$p"; then
       asf_die "port $p ($what) of instance '$ASF_INSTANCE' is in use by another program (factory instances lists the factories here)"
     fi
-  done
+  done < <(asf_own_ports)
 }
 
 # ---- output ----
@@ -1342,7 +1416,7 @@ asf_poc_main() {
   set -euo pipefail
   # AU-11 (#18): `--instance <name>` first picks the instance (else ASF_INSTANCE, else default).
   if [ "${1:-}" = --instance ]; then
-    [ "$#" -ge 2 ] || asf_die "--instance needs a name"
+    if [ "$#" -lt 2 ] || [ -z "$2" ]; then asf_die "--instance needs a name"; fi
     ASF_INSTANCE=$2
     shift 2
     asf_instance_paths

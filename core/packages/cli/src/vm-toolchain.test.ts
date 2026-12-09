@@ -48,6 +48,8 @@ describe('AU-7: factory vm toolchain sync', () => {
       {
         path: '/fake/scripts/poc.sh',
         args: [
+          '--instance',
+          'default',
           'toolchain-sync',
           'node=24',
           'rust=1.91.1',
@@ -62,7 +64,15 @@ describe('AU-7: factory vm toolchain sync', () => {
   it('no app declares anything: the sync still holds the VM at Node 24 (an older VM gets it too)', async () => {
     serveVm([]);
     expect(await t.run('vm', 'toolchain', 'sync')).toBe(0);
-    expect(t.scripts[0]?.args).toEqual(['toolchain-sync', 'node=24', 'rust=', 'rust_components=', 'packages=']);
+    expect(t.scripts[0]?.args).toEqual([
+      '--instance',
+      'default',
+      'toolchain-sync',
+      'node=24',
+      'rust=',
+      'rust_components=',
+      'packages=',
+    ]);
   });
 
   it('--dry-run prints the plan and runs nothing', async () => {

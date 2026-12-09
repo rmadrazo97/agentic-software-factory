@@ -354,7 +354,7 @@ describe('factory start, up, logout', () => {
       return factoryStatus();
     });
     expect(await t.run('up')).toBe(0);
-    expect(t.scripts).toEqual([{ path: '/fake/scripts/poc.sh', args: ['up'] }]);
+    expect(t.scripts).toEqual([{ path: '/fake/scripts/poc.sh', args: ['--instance', 'default', 'up'] }]);
     expect(t.stdout()).toMatch(/postgres\s+ok/);
   });
 

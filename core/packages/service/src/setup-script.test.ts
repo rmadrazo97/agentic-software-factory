@@ -425,6 +425,39 @@ describe('AU-11 #18: named instances', () => {
     expect(r.out).toMatch(/port 7471 \(api\) is also instance 'acme''s/);
   });
 
+  it("a named instance's service.yaml names only its own folders and VM", async () => {
+    const seed = [
+      'control-repo owner/app',
+      'owner-login owner',
+      'owner-id 42',
+      'app-id 12345',
+      'client-id Iv1.factory',
+      `app-key-path ${home}/.config/asf/instances/acme/github-app.pem`,
+      'identity-client-id Iv1.identity',
+      'claude-version 2.1.3',
+      'extra-usage-off 2026-12-01',
+    ]
+      .map((kv) => `asf_state_set ${kv}`)
+      .join('; ');
+    const r = await sh(`asf_private_dir "$ASF_STATE_DIR"; step_ports >/dev/null; ${seed}; render_service_yaml`, {
+      env: { ASF_INSTANCE: 'acme' },
+    });
+    expect(r.code).toBe(0);
+    const paths = r.stdout.match(/\/\.(?:config|local\/share|cache)\/asf[^"\s]*/g) ?? [];
+    expect(paths.length).toBeGreaterThan(5);
+    for (const p of paths) expect(p, p).toMatch(/^\/\.(?:config|local\/share)\/asf\/instances\/acme(?:\/|$)/);
+    const doc = parse(r.stdout) as {
+      vm: { sshTarget: string };
+      ports: { api: number; mcp: number };
+      postgres: { url: string };
+    };
+    expect(doc.vm.sshTarget).toBe('asf-ctl@asf-acme-vm');
+    expect(doc.ports).toEqual({ api: 7471, mcp: 7472 });
+    expect(doc.postgres.url).toContain('localhost:7474/');
+    // As a user: under ~/.local/share/asf/instances/acme; as root (CI containers): /var/lib/asf/instances/acme.
+    expect(doc.postgres.url).toMatch(/\/asf\/instances\/acme\/pg\/run$/);
+  });
+
   it('a port in use by another program is refused at up, and a free block skips it', async () => {
     const net = await import('node:net');
     const server = net.createServer();
