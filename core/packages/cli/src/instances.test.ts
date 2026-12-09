@@ -109,12 +109,18 @@ describe('AU-11: --instance picks the instance every command talks to', () => {
     });
   });
 
-  it('up hands the instance to the start-up script; default’s call is unchanged', async () => {
+  it('up always hands the resolved instance to the start-up script, `default` too', async () => {
     expect(await t.run('up')).toBe(0);
-    expect(t.scripts.at(-1)).toEqual({ path: '/fake/scripts/poc.sh', args: ['up'] });
+    expect(t.scripts.at(-1)).toEqual({ path: '/fake/scripts/poc.sh', args: ['--instance', 'default', 'up'] });
     await moveToAcme();
     expect(await t.run('--instance', 'acme', 'up')).toBe(0);
     expect(t.scripts.at(-1)).toEqual({ path: '/fake/scripts/poc.sh', args: ['--instance', 'acme', 'up'] });
+  });
+
+  it('--instance default wins over an inherited ASF_INSTANCE: the script is told `default`, not left to read it', async () => {
+    await env({ env: { ASF_INSTANCE: 'acme' } });
+    expect(await t.run('--instance', 'default', 'up')).toBe(0);
+    expect(t.scripts.at(-1)).toEqual({ path: '/fake/scripts/poc.sh', args: ['--instance', 'default', 'up'] });
   });
 
   it('login and logout keep the user token in the instance’s own folder', async () => {

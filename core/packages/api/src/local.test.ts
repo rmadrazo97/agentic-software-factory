@@ -1,8 +1,12 @@
 // #18 (AU-11, proposed decision 92): the named-instance derivation. `default` is today's install
 // (same folders, files and ports); every other name gets its own folders and a port block whose
 // Postgres socket number is never a TCP port of any block. poc.sh keeps its own copy of the
-// constants (bash cannot import them): the last case holds the two copies equal.
-import { readFileSync } from 'node:fs';
+// constants (bash cannot import them): the last cases hold the two copies equal, the last one by
+// sourcing poc.sh (never poc-setup.sh) with a temporary HOME and no-op open/xdg-open/limactl.
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_ACCEPT_LISTEN } from './deploy.js';
@@ -104,5 +108,41 @@ describe('#18: instance derivation', () => {
     expect(Number(value('ASF_PORT_BLOCK_COUNT'))).toBe(PORT_BLOCK_COUNT);
     // Bash's =~ is ERE (no `(?:`): the same language with a plain group.
     expect(value('ASF_INSTANCE_RE')).toBe(INSTANCE_NAME_RE.source.replace('(?:', '('));
+  });
+
+  it("poc.sh derives block 2's ports and claims as instancePortBlock(2) does", () => {
+    const root = mkdtempSync(join(tmpdir(), 'asf-local-block-'));
+    try {
+      const home = join(root, 'home');
+      const bin = join(root, 'bin');
+      mkdirSync(join(home, '.config/asf/instances/beta/setup'), { recursive: true, mode: 0o700 });
+      mkdirSync(bin);
+      for (const b of ['open', 'xdg-open', 'limactl'])
+        writeFileSync(join(bin, b), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      writeFileSync(join(home, '.config/asf/instances/beta/setup/port-base'), '7481\n', { mode: 0o600 });
+      const poc = fileURLToPath(new URL('../../../scripts/poc.sh', import.meta.url));
+      const out = execFileSync(
+        'bash',
+        [
+          '-c',
+          `. ${JSON.stringify(poc)}\nprintf '%s %s %s\\n' "$(asf_api_port)" "$(asf_mcp_port)" "$ASF_PG_PORT"\nasf_instance_claims beta`,
+        ],
+        {
+          env: {
+            HOME: home,
+            PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`,
+            TMPDIR: root,
+            ASF_INSTANCE: 'beta',
+          },
+          encoding: 'utf8',
+        },
+      );
+      const b = instancePortBlock(2);
+      const [ports, ...claims] = out.trim().split('\n');
+      expect(ports).toBe(`${b.api} ${b.mcp} ${b.pg}`);
+      expect(claims).toEqual([b.api, b.mcp, b.accept, b.pg].map((p) => `${p} block`));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

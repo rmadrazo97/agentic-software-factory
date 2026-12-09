@@ -173,35 +173,72 @@ asf_instance_config_dir() { # name → its config folder
 # `up` checks that port like the API and MCP ports. With `explicit`, only a written port is printed:
 # that is what an instance claims, so a misconfigured instance never blocks the default's `up`.
 asf_instance_accept_port() { # name [explicit]
-  local yaml dflt=$ASF_DEFAULT_ACCEPT_PORT
-  yaml="$(asf_instance_config_dir "$1")/service.yaml"
-  [ -f "$yaml" ] && [ -r "$yaml" ] || return 0
-  if [ "${2:-}" = explicit ]; then dflt=''; fi
-  awk -v dflt="$dflt" '
+  local p what
+  while read -r p what; do
+    [ "$what" = accept ] || continue
+    if [ "$p" != - ]; then
+      printf '%s\n' "$p"
+    elif [ "${2:-}" != explicit ]; then
+      printf '%s\n' "$ASF_DEFAULT_ACCEPT_PORT"
+    fi
+  done < <(asf_yaml_ports "$(asf_instance_config_dir "$1")/service.yaml")
+}
+
+# The ports a service.yaml names, one `<port> <what>` per line: `api` and `mcp` (ports.*),
+# `postgres` (the Postgres URL's socket number) and, when `deploy.accept` is set, `accept`
+# (deploy.accept.listen.port, or `-` when it names none). Nothing for a missing file. Parsed with
+# node and the `yaml` package this checkout installs; without them (before `pnpm install`), a
+# line-based reading of the layout setup writes (two-space indents, block style).
+asf_yaml_ports() { # file
+  local node
+  [ -f "$1" ] && [ -r "$1" ] || return 0
+  node="$(asf_node)"
+  # shellcheck disable=SC2016 # JavaScript template literals, not shell expansions.
+  if [ -x "$node" ] && "$node" -e '
+    const { readFileSync } = require("node:fs");
+    const { createRequire } = require("node:module");
+    const { parse } = createRequire(`${process.argv[2]}/packages/service/package.json`)("yaml");
+    const doc = parse(readFileSync(process.argv[1], "utf8")) ?? {};
+    const port = (v) => (Number.isInteger(v) && v > 0 && v < 65536 ? v : null);
+    const out = [];
+    const p = doc.ports ?? {};
+    if (port(p.api)) out.push(`${p.api} api`);
+    if (port(p.mcp)) out.push(`${p.mcp} mcp`);
+    if (typeof doc.postgres?.url === "string") {
+      try {
+        const n = Number(new URL(doc.postgres.url).port);
+        if (port(n)) out.push(`${n} postgres`);
+      } catch {}
+    }
+    const a = doc.deploy?.accept;
+    if (a !== undefined && a !== null && a !== false) out.push(`${port(a?.listen?.port) ?? "-"} accept`);
+    if (out.length) console.log(out.join("\n"));
+  ' "$1" "$ASF_CORE_DIR" 2>/dev/null; then
+    return 0
+  fi
+  awk '
     /^[[:space:]]*#/ { next }
     /^[^[:space:]#]/ { top = $1; sub2 = "" }
+    top == "ports:" && $1 == "api:" { print $2, "api" }
+    top == "ports:" && $1 == "mcp:" { print $2, "mcp" }
+    top == "postgres:" && $1 == "url:" { if (match($0, /localhost:[0-9]+/)) print substr($0, RSTART + 10, RLENGTH - 10), "postgres" }
     top == "deploy:" && /^  [A-Za-z]/ { sub2 = $1; if (sub2 == "accept:") on = 1 }
-    top == "deploy:" && sub2 == "accept:" && match($0, /port: *[0-9]+/) { s = substr($0, RSTART, RLENGTH); sub(/port: */, "", s); port = s }
-    END { p = (port != "" ? port : dflt); if (on && p != "") print p }
-  ' "$yaml"
+    top == "deploy:" && sub2 == "accept:" && match($0, /(^|[{,[:space:]])port:[[:space:]]*[0-9]+/) {
+      s = substr($0, RSTART, RLENGTH); sub(/.*port:[[:space:]]*/, "", s); acc = s
+    }
+    END { if (on) print (acc != "" ? acc : "-"), "accept" }
+  ' "$1"
 }
 
 # The ports an instance claims, one `<port> <what>` per line: from its service.yaml (ports.api,
-# ports.mcp, the Postgres URL's socket number, the accept page's port) and its setup state.
+# ports.mcp, the Postgres URL's socket number, an accept page port it wrote) and its setup state.
 asf_instance_claims() { # name
-  local dir yaml base accept
+  local dir base p what
   dir="$(asf_instance_config_dir "$1")"
-  yaml="$dir/service.yaml"
-  if [ -f "$yaml" ] && [ -r "$yaml" ]; then
-    awk '
-      /^[^[:space:]#]/ { top = $1 }
-      top == "ports:" && $1 == "api:" { print $2, "api" }
-      top == "ports:" && $1 == "mcp:" { print $2, "mcp" }
-      top == "postgres:" && $1 == "url:" { if (match($0, /localhost:[0-9]+/)) print substr($0, RSTART + 10, RLENGTH - 10), "postgres" }
-    ' "$yaml"
-  fi
-  accept="$(asf_instance_accept_port "$1" explicit)"
-  if [ -n "$accept" ]; then printf '%s accept\n' "$accept"; fi
+  while read -r p what; do
+    # Only a written accept port is claimed (see asf_instance_accept_port).
+    if [ "$what" != accept ] || [ "$p" != - ]; then printf '%s %s\n' "$p" "$what"; fi
+  done < <(asf_yaml_ports "$dir/service.yaml")
   base="$(head -n 1 "$dir/setup/port-base" 2>/dev/null || true)"
   case "$base" in
     '' | *[!0-9]*) ;;
@@ -213,13 +250,18 @@ asf_instance_claims() { # name
   fi
 }
 
-# Prints `<instance> <what>` when another instance claims `port`; fails when none does.
+# Prints `<instance> <what>` when another instance claims `port`; fails when none does. Another
+# instance's accept page on a port this instance claims (its block or ports.*) is that instance's
+# mistake: it is refused at its own `up`, and never blocks this one.
 asf_port_claimed_by_other() { # port
-  local n p what
+  local n p what own=''
+  if asf_instance_claims "$ASF_INSTANCE" | awk -v p="$1" '$1 == p && $2 != "accept" { f = 1 } END { exit !f }'; then
+    own=1
+  fi
   while IFS= read -r n; do
     [ "$n" != "$ASF_INSTANCE" ] || continue
     while read -r p what; do
-      if [ "$p" = "$1" ]; then
+      if [ "$p" = "$1" ] && { [ "$what" != accept ] || [ -z "$own" ]; }; then
         printf '%s %s\n' "$n" "$what"
         return 0
       fi
