@@ -6,6 +6,7 @@ import { TrackerError } from '@asf/seams';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MERGED_LABEL } from './mapping.js';
 import { ELSEWHERE, MEMBER, makeEnv, OWNER, PR_URL, type TestEnv, TRACKER } from './testing/setup.js';
+import { POLL_LABEL_COLOR, POLL_LABEL_DESCRIPTION } from './tracker.js';
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -20,7 +21,8 @@ afterEach(async () => {
   expect(env.gh.writes.filter((w) => w.method !== 'POST')).toEqual([]);
   for (const w of env.gh.writes) {
     expect(w.path).toMatch(
-      /^\/(app\/installations\/\d+\/access_tokens|repos\/acme\/tracker\/issues(\/\d+\/(labels|comments))?)$/,
+      // Issue #35: `/labels` is the one write that touches no issue (the missing poll label).
+      /^\/(app\/installations\/\d+\/access_tokens|repos\/acme\/tracker\/(labels|issues(\/\d+\/(labels|comments))?))$/,
     );
   }
   // Comments are never read.
@@ -400,6 +402,125 @@ describe('untrusted issue input', () => {
       },
     });
     expect((await refusal(env.tracker.rawText(`GH-${n}`))).code).toBe('not-found');
+  });
+});
+
+describe('issue #35: the poll label on the tracker repo', () => {
+  const labelWrites = () => env.gh.writes.filter((w) => w.path === '/repos/acme/tracker/labels');
+
+  it('creates a missing label once, from fixed fields, with an issues-write token on that repo only', async () => {
+    const { gh, tracker } = env;
+    expect(gh.repoLabels(TRACKER)).toEqual([]);
+    expect(await tracker.ensureLabel()).toBe('created');
+    expect(gh.repoLabels(TRACKER)).toEqual([
+      { name: 'factory', color: POLL_LABEL_COLOR, description: POLL_LABEL_DESCRIPTION },
+    ]);
+    expect(labelWrites()).toEqual([
+      {
+        method: 'POST',
+        path: '/repos/acme/tracker/labels',
+        body: { name: 'factory', color: POLL_LABEL_COLOR, description: POLL_LABEL_DESCRIPTION },
+      },
+    ]);
+    for (const m of gh.minted) {
+      expect(m.repositories).toEqual(['tracker']);
+      expect(Object.keys(m.permissions).sort()).toEqual(['issues', 'metadata']);
+    }
+    // Idempotent: the second call reads it and writes nothing.
+    expect(await tracker.ensureLabel()).toBe('exists');
+    expect(labelWrites()).toHaveLength(1);
+  });
+
+  it('a label that is there (any case) is left alone', async () => {
+    const { gh, tracker } = env;
+    gh.addLabel(TRACKER, 'Factory');
+    expect(await tracker.ensureLabel()).toBe('exists');
+    expect(labelWrites()).toEqual([]);
+    expect(gh.repoLabels(TRACKER).map((l) => l.name)).toEqual(['Factory']);
+  });
+
+  it('the configured label name is the one made', async () => {
+    const tracker = env.make({ label: 'asf-work' });
+    expect(await tracker.ensureLabel()).toBe('created');
+    expect(env.gh.repoLabels(TRACKER).map((l) => l.name)).toEqual(['asf-work']);
+  });
+
+  it('issues read only: refused, and no write is even tried', async () => {
+    const { gh, tracker } = env;
+    gh.setPermissions(TRACKER, { issues: 'read', metadata: 'read' });
+    expect(await tracker.ensureLabel()).toBe('refused');
+    expect(gh.repoLabels(TRACKER)).toEqual([]);
+    expect(labelWrites()).toEqual([]);
+    expect(gh.permissionRefusals).toEqual([]);
+  });
+
+  it('a permission granted after a refusal counts on the next call, with no restart', async () => {
+    const { gh, tracker } = env;
+    gh.setPermissions(TRACKER, { issues: 'read', metadata: 'read' });
+    expect(await tracker.ensureLabel()).toBe('refused');
+    // The owner gives the App Issues "Read and write" on the repo.
+    gh.setPermissions(TRACKER, { issues: 'write', metadata: 'read' });
+    expect(await tracker.ensureLabel()).toBe('created');
+    expect(gh.repoLabels(TRACKER).map((l) => l.name)).toEqual(['factory']);
+  });
+
+  it('a label that is there comes back exists even without write permission (nothing else is asked)', async () => {
+    const { gh, tracker } = env;
+    gh.addLabel(TRACKER, 'factory');
+    gh.setPermissions(TRACKER, { issues: 'read', metadata: 'read' });
+    const callsBefore = gh.calls.length;
+    expect(await tracker.ensureLabel()).toBe('exists');
+    expect(labelWrites()).toEqual([]);
+    expect(gh.permissionRefusals).toEqual([]);
+    // One label read (plus the token it needs); the installation is not read again.
+    const asked = gh.calls.slice(callsBefore).map((c) => `${c.method} ${c.path.split('?')[0]}`);
+    expect(asked.filter((c) => c.endsWith('/installation'))).toEqual(['GET /repos/acme/tracker/installation']);
+    expect(asked.filter((c) => c.includes('/labels'))).toEqual(['GET /repos/acme/tracker/labels/factory']);
+  });
+
+  it('no Issues permission, then granted: the next call reads the new permission and creates it', async () => {
+    const { gh, tracker } = env;
+    gh.setPermissions(TRACKER, { metadata: 'read' });
+    expect(await tracker.ensureLabel()).toBe('refused');
+    gh.setPermissions(TRACKER, { issues: 'write', metadata: 'read' });
+    expect(await tracker.ensureLabel()).toBe('created');
+  });
+
+  it('a 403 on the create (a permission GitHub withholds) is refused too', async () => {
+    const { gh, tracker } = env;
+    gh.fail({ method: 'POST', path: /\/labels$/, status: 403 });
+    expect(await tracker.ensureLabel()).toBe('refused');
+    expect(gh.repoLabels(TRACKER)).toEqual([]);
+  });
+
+  it('no issues permission at all: refused (the label cannot even be read)', async () => {
+    const { gh, tracker } = env;
+    gh.setPermissions(TRACKER, { metadata: 'read' });
+    expect(await tracker.ensureLabel()).toBe('refused');
+    expect(labelWrites()).toEqual([]);
+  });
+
+  it('a label made between the read and the create (422 already_exists) is there', async () => {
+    const { gh, tracker } = env;
+    gh.onRequest = (method, path) => {
+      if (method === 'POST' && path === '/repos/acme/tracker/labels') gh.addLabel(TRACKER, 'factory');
+    };
+    expect(await tracker.ensureLabel()).toBe('exists');
+    expect(gh.repoLabels(TRACKER).map((l) => l.name)).toEqual(['factory']);
+  });
+
+  it('any other failure throws a TrackerError with fixed text; the create is not retried', async () => {
+    const { gh, tracker } = env;
+    gh.fail({ method: 'GET', path: /\/labels\/factory$/, status: 500 });
+    const read = await refusal(tracker.ensureLabel());
+    expect(read.code).toBe('unavailable');
+    expect(read.message).toBe('GitHub: GET label failed (HTTP 500)');
+    expect(labelWrites()).toEqual([]);
+    gh.fail({ method: 'POST', path: /\/labels$/, status: 502 });
+    const write = await refusal(tracker.ensureLabel());
+    expect(write.message).toBe('GitHub: POST label failed (HTTP 502)');
+    expect(labelWrites()).toHaveLength(1);
+    expect(gh.repoLabels(TRACKER)).toEqual([]);
   });
 });
 

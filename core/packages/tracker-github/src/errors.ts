@@ -32,6 +32,11 @@ export function codeFor(e: unknown): TrackerErrorCode {
   return 'unavailable';
 }
 
+/** Issue #35: a 403 that is not a rate limit: GitHub refused the App (a permission it lacks). */
+export function refusedByPermission(e: unknown): boolean {
+  return statusOf(e) === 403 && codeFor(e) !== 'rate-limited';
+}
+
 /** `what` is fixed text naming the call (for example `GET issue`). */
 export function toTrackerError(e: unknown, what: string): TrackerError {
   if (e instanceof TrackerError) return e;

@@ -83,6 +83,21 @@ describe('runCiCheck', () => {
     expect(await rules()).toEqual(['github:rulesets:branch-approvals']);
   });
 
+  // Issue #35: ruleset 1 at count 0 that keeps code-owner review and the last-push approval reads
+  // as one approval (forge-github `mapping.test.ts`): it passes rule 2 where it failed
+  // `branch-approvals` before. GitHub still asks for an approval from someone other than the last
+  // pusher, and the code-owner rule with `CODEOWNERS` naming the owner asks for the owner's.
+  it('rule 2 (issue #35): count 0 + code-owner review + last-push approval passes', async () => {
+    forge.setBranchRules(repo, 'main', {
+      requiresPR: true,
+      approvals: 1,
+      codeOwnerReview: true,
+      appCanBypass: false,
+      requiredChecks: [],
+    });
+    expect(await rules()).toEqual([]);
+  });
+
   it('rule 2: no code-owner review fails', async () => {
     forge.setBranchRules(repo, 'main', {
       requiresPR: true,

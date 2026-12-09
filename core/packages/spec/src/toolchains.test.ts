@@ -2,7 +2,7 @@
 // effective config (X1); a valid block reaches it whole; one VM holds one Node major and one Rust
 // version, so two apps that disagree are refused by name; anything the VM script could not pin or
 // would read as an option is refused by the schema.
-import { APT_PACKAGE_RE, RUST_COMPONENTS, RUST_VERSION_RE, VM_NODE_MAJORS } from '@asf/api';
+import { APT_PACKAGE_RE, RUST_COMPONENTS, RUST_VERSION_RE, VM_NODE_MAJORS, VM_POSTGRES_MAJORS } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { validateFactory } from './loader.js';
 import { schemaOf } from './schemas.js';
@@ -51,10 +51,19 @@ describe('AU-7: apps.<app>.toolchains', () => {
     ['a package with a version', { packages: ['libgtk-3-dev=3.24'] }],
     ['a package path', { packages: ['./evil.deb'] }],
     ['an unknown key', { python: '3.12' }],
+    ['a Postgres major Ubuntu 24.04 does not ship', { postgres: 15 }],
+    ['a Postgres version string', { postgres: '16.4' }],
   ])('refused by the schema: %s', (_what, toolchains) => {
     const r = validateFactory(v01Files(withToolchains(toolchains)), target);
     expect(r.problems.length).toBeGreaterThan(0);
     expect(r.config).toBeNull();
+  });
+
+  // Issue #5: the Postgres server binaries for an app's store tests.
+  it('postgres 16 reaches the effective config', () => {
+    const r = validateFactory(v01Files(withToolchains({ postgres: 16, packages: ['libpq-dev'] })), target);
+    expect(r.problems).toEqual([]);
+    expect(r.config?.apps['my-app']?.toolchains).toEqual({ postgres: 16, packages: ['libpq-dev'] });
   });
 
   it('rustComponents without rust is refused', () => {
@@ -84,6 +93,7 @@ describe('AU-7: the schema and @asf/api agree', () => {
       { enum?: unknown[]; pattern?: string; items?: { enum?: unknown[]; pattern?: string } }
     >;
     expect(p.node?.enum).toEqual([...VM_NODE_MAJORS]);
+    expect(p.postgres?.enum).toEqual([...VM_POSTGRES_MAJORS]);
     expect(p.rustComponents?.items?.enum).toEqual([...RUST_COMPONENTS]);
     expect(p.rust?.pattern).toBe(RUST_VERSION_RE.source);
     expect(p.packages?.items?.pattern).toBe(APT_PACKAGE_RE.source);

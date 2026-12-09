@@ -54,6 +54,13 @@
 //     `service.yaml` sets none (AU-11, the owner's "no limits locally"); a workflow matrix `runs-on`
 //     of literal hosted labels validates (AU-9); onboarding's local skill drafts validate (AU-8).
 //     Re-recorded at the autonomy release on the owner's go-ahead (2026-12-05).
+//
+// Issue #35 (app tracker labels): `status` + optional `appTrackers [{app, repo, label, state}]`
+// (each `apps.<app>.tracker: issues` repo's poll label, which the factory creates through its App
+// when missing; `missing` names the fix). Absent on a default install (no app tracker), so what it
+// serves is unchanged; only the `status` output schema's hash moved. Every input, every other
+// output and every MCP tool's listed schema are unchanged. Re-recorded for `status.output` only on
+// the owner's go-ahead (2026-12-09).
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

@@ -92,6 +92,26 @@ export class GitTransport {
     return res.code === 0;
   }
 
+  /**
+   * #4: fetches the objects of `refs/tags/<tag>` into `gitDir`, writing no ref (the mirror's refs
+   * stay heads only); false if the remote does not have the tag. The caller checks the name.
+   */
+  async fetchTag(r: Repo, gitDir: string, tag: string, token: string): Promise<boolean> {
+    const res = await git(
+      [
+        ...this.safeArgs(),
+        'fetch',
+        '--quiet',
+        '--no-tags',
+        '--no-write-fetch-head',
+        this.remoteUrl(r),
+        `refs/tags/${tag}`,
+      ],
+      { gitDir, env: this.authEnv(token), check: false },
+    );
+    return res.code === 0;
+  }
+
   /** A plain push of `commit` to `refs/heads/<branch>`: no `+`, no `--force`, no lease. */
   async push(r: Repo, gitDir: string, commit: string, branch: string, token: string): Promise<PushOutcome> {
     const res = await git(

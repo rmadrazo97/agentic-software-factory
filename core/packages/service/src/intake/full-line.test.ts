@@ -19,6 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildAcceptHandover, intakeModule } from './index.js';
 import {
   caller,
+  clockOnDbDay,
   effectiveConfig,
   freshDatabase,
   hasDatabase,
@@ -63,7 +64,15 @@ async function world(tag: string): Promise<World> {
   const repo = fakeRepo();
   await forge.addRepo(repo, { 'README.md': '# app\n' });
   forge.addUser(USER_TOKEN, { ...OWNER });
-  const t = makeCtx({ store: db.store, forge, config: effectiveConfig({ 'my-app': repo }), controlRepo: repo });
+  // On the database's day: a parked run's wait (14 days) and the request text (30 days) expire by
+  // Postgres `now()`; on the harness's fixed 2026-11-30 every answer here was refused from 2026-12-14.
+  const t = makeCtx({
+    store: db.store,
+    forge,
+    config: effectiveConfig({ 'my-app': repo }),
+    controlRepo: repo,
+    clock: clockOnDbDay(),
+  });
   const http = new RecordingHttp();
   intakeModule.register(t.ctx, http);
   return { db, forge, repo, t, http };

@@ -72,13 +72,9 @@ export const UP_WAIT_MS = 60_000;
 export async function upCommand(deps: CliDeps, extra: readonly string[]): Promise<ExitCode> {
   const script = await deps.upScriptPath();
   if (!script) throw new CliError('the start-up script (scripts/poc.sh) was not found: run scripts/poc-setup.sh');
-  // AU-11: a named instance is passed to the script, which picks that instance's folders and ports.
-  const named = deps.instance !== undefined && deps.instance !== DEFAULT_INSTANCE;
-  const code = await deps.runScript(script, [
-    ...(named ? ['--instance', deps.instance as string] : []),
-    'up',
-    ...extra,
-  ]);
+  // #18: the instance is always passed (`default` too), so the script and the CLI never disagree
+  // (an ASF_INSTANCE the script would read differently, or none).
+  const code = await deps.runScript(script, ['--instance', deps.instance ?? DEFAULT_INSTANCE, 'up', ...extra]);
   if (code !== 0) throw new CliError(`start-up failed (exit ${code})`);
 
   const { client, url } = await connect(deps);

@@ -246,6 +246,21 @@ export interface ForgeReviewEvent {
 export const APP_TRACKER_KINDS = ['issues'] as const;
 export type AppTrackerKind = (typeof APP_TRACKER_KINDS)[number];
 
+/**
+ * Issue #35: what `Tracker.ensureLabel` found for the poll label on the tracker repo. `exists`: it
+ * was there; `created`: the factory's App made it; `refused`: GitHub refused the App (no Issues
+ * write on that repo), so a person creates it or gives the App that permission.
+ */
+export type EnsureLabelResult = 'exists' | 'created' | 'refused';
+
+/**
+ * Issue #35: an app tracker's poll label as `factory status` shows it. `ok`: the label exists (or
+ * the factory created it); `missing`: the App may not create it; `unknown`: not checked yet (the app
+ * is not polled while it takes no requests) or the check failed (tried again on the next poll).
+ */
+export const APP_TRACKER_LABEL_STATES = ['ok', 'missing', 'unknown'] as const;
+export type AppTrackerLabelState = (typeof APP_TRACKER_LABEL_STATES)[number];
+
 /** Key prefixes an app tracker may never take: Ring 0's legacy `ASF-n` keys. */
 export const RESERVED_KEY_PREFIXES: readonly string[] = ['ASF'];
 

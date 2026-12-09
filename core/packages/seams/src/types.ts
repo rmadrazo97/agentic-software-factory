@@ -420,6 +420,11 @@ export interface Review {
 
 export interface BranchRules {
   requiresPR: boolean;
+  /**
+   * The fewest approvals on the head the forge asks for before a merge. On GitHub, a rule that wants
+   * the most recent push approved by someone other than its pusher counts as at least 1, whatever
+   * the configured count (issue #35).
+   */
   approvals: number;
   codeOwnerReview: boolean;
   /** Null when the forge does not say (treated as "can bypass": fail closed). */
@@ -447,6 +452,14 @@ export interface BranchRules {
 export interface Forge {
   /** A bare mirror, fetched now, `core.hooksPath=/dev/null`. The service runs plumbing only in it. */
   mirror(r: Repo): Promise<{ gitDir: string }>;
+  /**
+   * #4: the mirror, holding `commit` (a full SHA) even when no branch reaches it (a commit only a
+   * tag reaches, or one whose branch was deleted). Fetched by SHA; when the forge refuses that,
+   * through `refs/tags/<tag>` if `tag` is given. No ref of the mirror is added or moved, and no
+   * branch is fetched when the mirror already holds the commit. `ForgeError('not-found')` when the
+   * commit is still missing (a bad SHA or tag name, or the forge serves neither).
+   */
+  mirrorCommit(r: Repo, commit: string, o?: { tag?: string }): Promise<{ gitDir: string }>;
   defaultBranch(r: Repo): Promise<{ name: string; sha: string }>;
   /** Files at the default branch head; null for a missing path. `commit` is that head. */
   readProtected(r: Repo, paths: string[]): Promise<{ commit: string; files: Map<string, Buffer | null> }>;

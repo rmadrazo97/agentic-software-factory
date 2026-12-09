@@ -1,6 +1,7 @@
 // Test only: a stateful GitHub Issues fake for the nock fixtures (the forge-github emulator's
 // approach: nock intercepts the REST base and answers from state). It holds repositories with
-// issues and pull requests sharing one numbering, labels, comments and issue events, and checks
+// issues and pull requests sharing one numbering, labels (the repo's and each issue's), comments
+// and issue events, and checks
 // auth the way GitHub does: an RS256 App JWT on App routes, an installation token scoped to the
 // repository and to `issues` on issue routes. Response shapes follow GitHub's REST docs for the
 // fields the adapter reads (sources: core/.build/notes/ahead-v08-tracker.md).
@@ -46,6 +47,8 @@ interface ERepo {
   installationId: number;
   issues: Map<number, EIssue>;
   nextNumber: number;
+  /** Issue #35: the repo's labels, by lower-cased name (GitHub matches label names case-insensitively). */
+  labels: Map<string, { id: number; name: string; color: string; description: string | null }>;
 }
 
 export interface Write {
@@ -147,7 +150,30 @@ export class FakeIssuesServer {
   addRepo(repo: Repo, o: { permissions?: Record<string, string> } = {}): void {
     const installationId = this.nextId++;
     this.installations.set(installationId, o.permissions ?? { issues: 'write', metadata: 'read' });
-    this.repos.set(this.key(repo), { repo, installationId, issues: new Map(), nextNumber: 1 });
+    this.repos.set(this.key(repo), { repo, installationId, issues: new Map(), nextNumber: 1, labels: new Map() });
+  }
+
+  // ---- issue #35: the repo's labels ----
+
+  /** A label a person made on the repo (GitHub's issue page offers only labels that exist). */
+  addLabel(repo: Repo, name: string): void {
+    this.registerLabel(this.repoOf(repo), name);
+  }
+
+  /** A person deleted the label from the repo (issues keep no trace of it here). */
+  deleteLabel(repo: Repo, name: string): void {
+    this.repoOf(repo).labels.delete(name.toLowerCase());
+  }
+
+  /** The repo's labels as GitHub holds them. */
+  repoLabels(repo: Repo): { name: string; color: string; description: string | null }[] {
+    return [...this.repoOf(repo).labels.values()].map(({ name, color, description }) => ({ name, color, description }));
+  }
+
+  private registerLabel(e: ERepo, name: string, color = 'ededed', description: string | null = null): void {
+    if (!e.labels.has(name.toLowerCase())) {
+      e.labels.set(name.toLowerCase(), { id: this.nextId++, name, color, description });
+    }
   }
 
   setPermissions(repo: Repo, permissions: Record<string, string>): void {
@@ -164,6 +190,7 @@ export class FakeIssuesServer {
     t: { title: string; body?: string | null; labels?: string[]; viaAppId?: number; authorAssociation?: string },
   ): number {
     const e = this.repoOf(repo);
+    for (const l of t.labels ?? []) this.registerLabel(e, l);
     const n = e.nextNumber++;
     e.issues.set(n, {
       id: this.nextId++,
@@ -213,6 +240,7 @@ export class FakeIssuesServer {
 
   label(repo: Repo, n: number, label: string, actorId: number): void {
     const i = this.issueOf(repo, n);
+    this.registerLabel(this.repoOf(repo), label);
     if (!i.labels.includes(label)) i.labels.push(label);
     this.touch(i, { event: 'labeled', actorId, viaAppId: null, label });
   }
@@ -518,6 +546,34 @@ export class FakeIssuesServer {
       );
       return [201, this.issueJson(e, this.issueOf(e.repo, n))];
     }
+    // Issue #35: one label by name, and a new label (422 `already_exists` when the name is taken).
+    const lm = /^\/labels\/([^/]+)$/.exec(rest);
+    if (lm && method === 'GET') {
+      const l = e.labels.get(decodeURIComponent(lm[1] as string).toLowerCase());
+      if (!l) return [404, { message: 'Not Found' }];
+      return [200, { id: l.id, name: l.name, color: l.color, description: l.description, default: false }];
+    }
+    if (rest === '/labels' && method === 'POST') {
+      const name = body.name;
+      const color = body.color ?? 'ededed';
+      const description = body.description ?? null;
+      if (typeof name !== 'string' || name.length === 0 || name.length > 50) {
+        return [422, { message: 'Validation Failed' }];
+      }
+      if (typeof color !== 'string' || !/^[0-9a-fA-F]{6}$/.test(color)) return [422, { message: 'Validation Failed' }];
+      if (description !== null && (typeof description !== 'string' || description.length > 100)) {
+        return [422, { message: 'Validation Failed' }];
+      }
+      if (e.labels.has(name.toLowerCase())) {
+        return [
+          422,
+          { message: 'Validation Failed', errors: [{ resource: 'Label', code: 'already_exists', field: 'name' }] },
+        ];
+      }
+      this.registerLabel(e, name, color, description as string | null);
+      const l = e.labels.get(name.toLowerCase()) as { id: number; name: string; color: string };
+      return [201, { id: l.id, name: l.name, color: l.color, description, default: false }];
+    }
     const m = /^\/issues\/(\d+)(\/[a-z]+)?$/.exec(rest);
     if (!m) return [404, { message: 'Not Found' }];
     const i = e.issues.get(Number(m[1]));
@@ -565,6 +621,7 @@ export class FakeIssuesServer {
       const labels = Array.isArray(body.labels) ? (body.labels as unknown[]) : null;
       if (!labels || labels.some((l) => typeof l !== 'string')) return [422, { message: 'Validation Failed' }];
       for (const l of labels as string[]) {
+        this.registerLabel(e, l);
         if (i.labels.includes(l)) continue;
         i.labels.push(l);
         this.touch(i, { event: 'labeled', actorId: this.botId, viaAppId: this.appId, label: l });

@@ -2,10 +2,10 @@
 // run as the workflow runs it (a separate Node process) on fixture repos. diff-cover is a fake
 // that writes a given JSON report in diff-cover 11.0.5's shape (recorded from the real tool);
 // set ASF_DIFF_COVER to a real diff-cover 11.0.5 binary to run the last block against it.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import {
   type Files,
@@ -18,6 +18,9 @@ import {
   workflowStep,
   writeExecutable,
 } from './testing/fixtures.js';
+
+// The looping cases run the rule as a process several times each: seconds under CI load.
+vi.setConfig({ testTimeout: 30_000 });
 
 const RULE = templatePath('diff-coverage', 'rule.mjs');
 const CONFIG = templatePath('diff-coverage', 'config.json');
@@ -251,6 +254,154 @@ describe('inv-46: the diff-coverage rule on fixture repos', () => {
 
   it('answers a bad command line with exit 2', () => {
     expect(runNode(RULE, ['--base', 'main'], work).code).toBe(2);
+  });
+});
+
+describe('issue 41: a file absent from the report of which no line is code', () => {
+  // getrusty's `lib.rs`: cargo llvm-cov writes no record for a file with no executable line.
+  const LIB_RS = [
+    '//! Core of the Maccy alternative clipboard manager: history, capture rules, search, storage,',
+    "//! settings and Rusty's icon. Nothing here needs a display or the system clipboard, so it is",
+    '//! fully covered by unit tests.',
+    '',
+    'pub mod history;',
+    'pub mod icon;',
+    'pub mod search;',
+    'pub mod settings;',
+    'pub mod store;',
+    '',
+    'pub use history::{History, Item, Offer, OfferResult, Watcher, MAX_TEXT_BYTES};',
+    'pub use search::search;',
+    'pub use settings::Settings;',
+    '',
+  ].join('\n');
+  const LIB = 'crates/app/src/lib.rs';
+
+  it('a Rust lib.rs of declarations only passes, and the summary names it', () => {
+    const r = pr({ [LIB]: LIB_RS });
+    green(r);
+    expect(r.stdout).toContain(`Not in the report, and no line of it is executable:\n- \`${LIB}\``);
+  });
+
+  it('attributes, extern crate, pub(crate) mod and a rustfmt-wrapped use group pass', () => {
+    green(
+      pr({
+        [LIB]: [
+          '#![doc = include_str!("../README.md")]',
+          '#![allow(dead_code)]',
+          '#![deny(missing_docs)]',
+          '#[macro_use]',
+          'extern crate alloc;',
+          '/// The store.',
+          '#[cfg(feature = "store")]',
+          'pub(crate) mod store;',
+          'pub use history::{',
+          '    History, Item,',
+          '    Offer as O, // why',
+          '};',
+          '',
+        ].join('\n'),
+      }),
+    );
+  });
+
+  it('a Rust lib.rs with a fn fails', () => {
+    red(pr({ [LIB]: `${LIB_RS}pub fn version() -> u32 {\n    1\n}\n` }), `not-in-report · \`${LIB}\``);
+  });
+
+  it('an inline module, a declaration that also holds code, or code hidden past a quote or comment, fails', () => {
+    for (const extra of [
+      'mod inline {\n}\n',
+      'pub use a::b; fn f() {}\n',
+      'pub use a::{\n    b(),\n};\n',
+      // Rust reads a raw string up to `"#` and a block comment up to `*/`: the fn is code.
+      '#[doc = r#"a"]\n// "#] pub fn evil() -> u32 { 1 }\n',
+      '#[cfg(all( /* )]\n// */ ))] pub fn evil() -> u32 { 1 }\n',
+      '#[doc = \'"\']\n// "] pub fn evil() -> u32 { 1 }\n',
+    ]) {
+      repo.git('checkout', '-q', '-B', 'pr', 'main');
+      repo.commit({ [LIB]: `pub mod a;\n${extra}` });
+      writeUntracked('coverage/lcov.info', lcov('src/a.js'));
+      red(rule(fakeDiffCover(work, { report: report({}) })), `not-in-report · \`${LIB}\``);
+    }
+  });
+
+  it('a string literal in code proves nothing: a changed declaration line in that file fails', () => {
+    // The `// y` and `pub mod b;` lines could sit inside the string, so the file is not read.
+    red(pr({ [LIB]: 'pub mod a;\nconst S: &str = "x\n// y\n";\npub mod b;\n' }), `not-in-report · \`${LIB}\``);
+  });
+
+  it('a block comment in the file proves nothing: a line added inside it fails', () => {
+    repo.commit({ [LIB]: 'pub mod a;\n/*\n*/\n' });
+    red(pr({ [LIB]: 'pub mod a;\n/*\n// */ pub fn evil() {}\n*/\n' }), `not-in-report · \`${LIB}\``);
+  });
+
+  it('every line of the file is judged, not only the changed ones: a file with code stays red', () => {
+    // A file with code is missing from the report only when the tests never built it (another
+    // OS's module, a build script): no evidence at all, so no change to it passes.
+    const FN = 'pub fn f() {\n    check();\n    run();\n}\n';
+    const MACRO = 'macro_rules! m {\n    (use $x:ident;) => { $x() };\n}\nm! {\n    use run;\n}\n';
+    let n = 0;
+    for (const [name, before, after] of [
+      ['a declaration added', `pub mod a;\n${FN}`, `pub mod a;\npub mod b;\n${FN}`],
+      ['a statement deleted', FN, 'pub fn f() {\n    run();\n}\n'],
+      ['a statement commented out', FN, 'pub fn f() {\n    // check();\n    run();\n}\n'],
+      ['#[cfg(any())] before a statement', FN, 'pub fn f() {\n    #[cfg(any())]\n    check();\n    run();\n}\n'],
+      ['#[ctor::ctor] on an existing fn', FN, `#[ctor::ctor]\n${FN}`],
+      [
+        'an executable expression in an attribute on an existing fn',
+        FN,
+        `#[tracing::instrument(fields(x = std::process::exit(1)))]\n${FN}`,
+      ],
+      ['use lines a macro turns into calls', MACRO, MACRO.replace('use run;', 'use run;\n    use launch;')],
+    ] as const) {
+      n += 1;
+      const [base, head] = [`base-${n}`, `head-${n}`];
+      repo.branch(base);
+      repo.commit({ [LIB]: before });
+      repo.branch(head, base);
+      repo.commit({ [LIB]: after });
+      writeUntracked('coverage/lcov.info', lcov('src/a.js'));
+      const r = rule(fakeDiffCover(work, { report: report({}) }), CONFIG, base, head);
+      expect(r.stdout, name).toContain(`not-in-report · \`${LIB}\``);
+      expect(r.code, name).toBe(1);
+    }
+  });
+
+  it('#[path] or any attribute holding `path =` is code: it compiles a file no code glob may match', () => {
+    for (const attr of ['#[path = "evil.txt"]', '#[cfg_attr(all(), path = "evil.txt")]', '#[cfg(path = "x")]']) {
+      repo.git('checkout', '-q', '-B', 'pr', 'main');
+      repo.commit({ [LIB]: `${LIB_RS}${attr}\nmod evil;\n`, 'crates/app/src/evil.txt': 'pub fn evil() {}\n' });
+      writeUntracked('coverage/lcov.info', lcov('src/a.js'));
+      red(rule(fakeDiffCover(work, { report: report({}) })), `not-in-report · \`${LIB}\``);
+    }
+  });
+
+  it('only known inert attributes pass: derive, cfg_attr and proc-macro attributes are code', () => {
+    for (const attr of ['#[derive(Default)]', '#![cfg_attr(test, allow(x))]', '#[ctor::ctor]', '#[docs]']) {
+      repo.git('checkout', '-q', '-B', 'pr', 'main');
+      repo.commit({ [LIB]: `${attr}\npub mod a;\n` });
+      writeUntracked('coverage/lcov.info', lcov('src/a.js'));
+      red(rule(fakeDiffCover(work, { report: report({}) })), `not-in-report · \`${LIB}\``);
+    }
+  });
+
+  it('a symlink proves nothing, even when its target reads as a declaration', () => {
+    repo.branch('pr');
+    mkdirSync(join(repo.dir, dirname(LIB)), { recursive: true });
+    symlinkSync('pub mod x;', join(repo.dir, LIB));
+    repo.git('add', '-A');
+    repo.git('commit', '-q', '-m', 'link');
+    writeUntracked('coverage/lcov.info', lcov('src/a.js'));
+    red(rule(fakeDiffCover(work, { report: report({}) })), `not-in-report · \`${LIB}\``);
+  });
+
+  it('a CRLF lib.rs of declarations only passes', () => {
+    green(pr({ [LIB]: LIB_RS.replaceAll('\n', '\r\n') }));
+  });
+
+  it('a missing .ts file still fails, even when its changed lines are only comments', () => {
+    red(pr({ 'src/types.ts': '// The shared types.\n\n// More.\n' }), 'not-in-report · `src/types.ts`');
   });
 });
 

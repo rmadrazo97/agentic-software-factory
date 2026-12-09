@@ -241,6 +241,12 @@ export class GitHubEmulator {
     return this.gitServer.url;
   }
 
+  /** #4: the git endpoint serves only advertised objects (protocol v0), refusing a fetch by SHA of anything else. */
+  setAdvertisedOnly(on: boolean): void {
+    if (!this.gitServer) throw new Error('emulator not started');
+    this.gitServer.advertisedOnly = on;
+  }
+
   get gitLog(): GitHttpServer['log'] {
     return this.gitServer?.log ?? [];
   }
@@ -1330,7 +1336,13 @@ export class GitHubEmulator {
         if ([...latest.values()].some((r) => r.state === 'CHANGES_REQUESTED')) {
           return [405, { message: 'Repository rule violations found\n\nChanges must be made through a pull request.' }];
         }
-        if (approvals.length < Number(prm.required_approving_review_count ?? 0)) {
+        // Issue #35: the last-push approval asks for one approval from someone other than the last
+        // pusher even when the count is 0 (REST: "the most recent reviewable push must be approved").
+        const needed = Math.max(
+          Number(prm.required_approving_review_count ?? 0),
+          prm.require_last_push_approval === true ? 1 : 0,
+        );
+        if (approvals.length < needed) {
           return [405, { message: 'Repository rule violations found\n\nAt least 1 approving review is required.' }];
         }
         if (prm.require_code_owner_review === true) {

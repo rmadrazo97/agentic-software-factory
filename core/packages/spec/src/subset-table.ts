@@ -243,7 +243,7 @@ const APP_PARALLEL_RUNS =
 const TOOLCHAINS =
   "the local VM's toolchains, installed by `factory vm toolchain sync` with every download checked against vm/toolchains.lock and shown in `factory status`; one VM holds one Node major and one Rust version, so apps must agree; absent: Node 24 LTS with corepack";
 /** AU-7: the toolchain block of another app that declares a different `key` (one VM holds one). */
-function toolchainConflict(v: SubsetValue, key: 'node' | 'rust'): Narrowing {
+function toolchainConflict(v: SubsetValue, key: 'node' | 'rust' | 'postgres'): Narrowing {
   const self = v.keys[0];
   for (const [name, app] of Object.entries(v.factory?.spec.apps ?? {})) {
     const other = app.toolchains?.[key];
@@ -596,7 +596,8 @@ const secretScanNarrow = (v: SubsetValue): Narrowing => {
 };
 
 // v0.8 agentic defence (VS-6): `security` (an `ADD_ON_PACKS` alias) is loaded too: its lock entry
-// pins it, and only `alert` runs read its agents and skills (`loadAddOnPack`: text, never a policy).
+// pins it; `alert` and `schedule` runs read its agents and skills (`loadAddOnPack`: text, never a
+// policy), and issue 14 lets `spec.skills` and `apps.<app>.skills` attach its skills (text only).
 // v1.x wave 1 fix (correctness review 5): an add-on the service does not load yet is refused.
 const packAlias = (v: SubsetValue): Narrowing =>
   v.keys[0] === V03_PACK || LOADED_ADD_ON_PACKS.includes(String(v.keys[0]))
@@ -796,12 +797,26 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     narrow: rustComponentsNarrow,
   },
   { path: 'factory:spec.apps.*.toolchains.packages', class: 'enforced', reason: `${TOOLCHAINS}: apt packages` },
+  // Issue #5: the Postgres server binaries for the app's tests (no system server; a step starts its
+  // own on a unix socket). Carried to the VM as the `postgresql-<major>` apt package.
+  {
+    path: 'factory:spec.apps.*.toolchains.postgres',
+    class: 'enforced',
+    reason: `${TOOLCHAINS}: the Postgres major (server binaries only; each step starts its own server on a unix socket)`,
+    narrow: (v) => toolchainConflict(v, 'postgres'),
+  },
   // AU-8 (issue 14): skills attached to one app; resolved and checked by `app-skills.ts` (local
   // SKILL.md form and size, core pack only, at most APP_SKILLS_MAX). Absent: no skill text (X-1).
   {
     path: 'factory:spec.apps.*.skills',
     class: 'enforced',
     reason: "the app's skills: their text joins its spec, build, fix, verify and review steps (text only)",
+  },
+  // Issue 14: the factory-wide tier, every app's (checked by `app-skills.ts` like an app's list).
+  {
+    path: 'factory:spec.skills',
+    class: 'enforced',
+    reason: "every app's skills: their text joins each app's spec, build, fix, verify and review steps (text only)",
   },
   // AU-2 (proposed decision 87): the app's own tracker; its key prefix must be usable and unique.
   { path: 'factory:spec.apps.*.tracker', class: 'enforced', reason: APP_TRACKER, narrow: appTrackerNarrow },

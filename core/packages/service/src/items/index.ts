@@ -4,6 +4,7 @@
 // AU-2 (plan-autonomy §3): app trackers, status comments, owner comments as follow-ups, answers.
 export { type AnswerPollReport, actsAsAnswer, pollTriageAnswers } from './answers.js';
 export {
+  type AppTrackerLabelView,
   type AppTrackerRef,
   appTrackerRefs,
   MAX_APP_TRACKERS,

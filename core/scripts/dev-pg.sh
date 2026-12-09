@@ -55,18 +55,11 @@ as_owner() {
   fi
 }
 
-port_in_use() {
-  (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
-}
-
-free_port() {
-  local p tries=0
-  while [ "$tries" -lt 200 ]; do
-    p=$((20000 + RANDOM % 40000))
-    if ! port_in_use "$p"; then echo "$p"; return; fi
-    tries=$((tries + 1))
-  done
-  die "no free port found"
+# The server has no TCP listener: the port only names its socket (.s.PGSQL.<port>) and lock file
+# in the private folder, so any number serves and no TCP port is probed. (A probe hung in the
+# factory VM, whose network rule drops the run user's loopback connections: issue #5.)
+pick_port() {
+  echo $((20000 + RANDOM % 40000))
 }
 
 check_dir() {
@@ -94,7 +87,7 @@ cmd_start() {
   touch "$dir/$MARKER"
   if [ "$(id -u)" -eq 0 ]; then chown -R "$pg_user" "$dir"; fi
 
-  port="$(free_port)"
+  port="$(pick_port)"
   log "initdb in $dir (PostgreSQL: $version)"
   (cd "$dir" && as_owner "$bin/initdb" -D "$dir/data" -U "$SUPERUSER" --auth=trust \
     --encoding=UTF8 --locale=C --no-sync >"$dir/initdb.log" 2>&1) ||

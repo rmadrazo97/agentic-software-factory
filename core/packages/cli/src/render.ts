@@ -161,6 +161,22 @@ function check(name: string, c: { status: string; rule?: string | undefined }, e
 export const REVIEW_KIT_MISSING_LINE =
   "can't run: update the core pack (new packs.core.ref in .factory/factory.yaml, then `factory install --update`, merge; guide 08 §2)";
 
+type AppTrackerLabelRow = NonNullable<FactoryStatus['appTrackers']>[number];
+
+/**
+ * Issue #35: one app tracker's poll label, and the fix when the App may not create it (a person
+ * can only put a label that exists on an issue, and GitHub's mobile app cannot make one).
+ */
+export function appTrackerLabelLine(t: AppTrackerLabelRow): string {
+  const repo = `${line(t.repo.owner)}/${line(t.repo.name)}`;
+  const label = line(t.label);
+  if (t.state === 'ok') return `${line(t.app)}: label ${label} on ${repo} ok`;
+  if (t.state === 'missing') {
+    return `${line(t.app)}: label ${label} missing on ${repo}, and the App may not create it: give the App Issues "Read and write" on ${repo}, or run \`gh label create ${label} -R ${repo}\``;
+  }
+  return `${line(t.app)}: label ${label} on ${repo} not checked yet, or the check failed (tried before each poll of the app's issues while it takes requests)`;
+}
+
 // AU-7: `toolchains`, the optional `vmToolchains` action's check (served only on the PoC VM).
 export function renderFactoryStatus(s: FactoryStatus, toolchains?: ToolchainsCheck | null): string {
   const h = s.health;
@@ -200,6 +216,8 @@ export function renderFactoryStatus(s: FactoryStatus, toolchains?: ToolchainsChe
   if (s.autoMerge) out.push(`auto-merge   ${renderAutoMergeSwitch(s.autoMerge)}`);
   // P-H1: the review agent's kit, while the agent is on (absent from an older service).
   if (s.reviewAgent) out.push(`review agent ${s.reviewAgent.kit === 'ok' ? 'ok' : REVIEW_KIT_MISSING_LINE}`);
+  // Issue #35: each app tracker's poll label (absent: no app tracker, or an older service).
+  for (const t of s.appTrackers ?? []) out.push(`app tracker  ${appTrackerLabelLine(t)}`);
   out.push('');
   if (s.items.length === 0) {
     out.push('No open items.');
@@ -484,6 +502,7 @@ export function renderToolchains(t: AppToolchains): string {
   if (t.rust !== undefined) {
     parts.push(`rust ${line(t.rust)}${t.rustComponents?.length ? ` (${t.rustComponents.join(', ')})` : ''}`);
   }
+  if (t.postgres !== undefined) parts.push(`postgres ${t.postgres}`);
   if (t.packages?.length) parts.push(`packages ${t.packages.map(line).join(' ')}`);
   return parts.join(', ') || 'none';
 }

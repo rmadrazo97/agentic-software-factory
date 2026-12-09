@@ -8,10 +8,14 @@
 // AU-2 (proposed decision 87) adds one more write, a status comment built by the service from fixed
 // text, links and the brief's title (`comment`), and one read, the issue's comments (`comments`),
 // whose bodies only the follow-up path takes, as request text, after an owner check.
+// Issue #35 adds one write that touches no issue: the poll label itself, created on the tracker
+// repo when it is missing (`ensureLabel`), from fixed fields only (the configured name, a fixed
+// colour and description). A label is never edited, renamed or deleted.
 
 import type {
   AuthorOf,
   CreateItem,
+  EnsureLabelResult,
   ItemComment,
   ItemFacts,
   RawText,
@@ -21,7 +25,7 @@ import type {
 } from '@asf/seams';
 import { TrackerError } from '@asf/seams';
 import { TrackerAuth } from './auth.js';
-import { call, malformed, toTrackerError } from './errors.js';
+import { call, malformed, refusedByPermission, statusOf, toTrackerError } from './errors.js';
 import {
   appLabelFor,
   canonicalPrUrl,
@@ -48,6 +52,10 @@ import { pollChanged } from './poll.js';
 
 /** The first cursor: GitHub reads `since` as "updated at or after". */
 const EPOCH = '1970-01-01T00:00:00Z';
+
+/** Issue #35: the fixed colour and description of the poll label when the factory creates it. */
+export const POLL_LABEL_COLOR = '5319e7';
+export const POLL_LABEL_DESCRIPTION = 'Work for the software factory: it polls issues with this label';
 
 function cut(s: string, n: number): { text: string; cut: boolean } {
   return s.length <= n ? { text: s, cut: false } : { text: s.slice(0, n), cut: true };
@@ -229,6 +237,54 @@ export class GitHubTracker implements Tracker {
       }),
     );
     return parseComments(data, since, this.o.rawTextLimits.body);
+  }
+
+  // ---- issue #35: the poll label ----
+
+  /**
+   * Makes sure the poll label exists on the tracker repo (a person can only pick a label that
+   * exists, and GitHub's mobile app cannot make one). Reads it first: there, `exists`, and nothing
+   * more is asked. Otherwise the installation's permissions are read again (so a permission granted
+   * since counts without a restart); without Issues write it is `refused` and nothing is sent, and a
+   * label the App cannot even read is `refused` too. Then it is created from fixed fields; a 403 is
+   * `refused`, and a 422 is a label made meanwhile, read again to be sure. Any other failure
+   * throws. Never edits, renames or deletes a label.
+   */
+  async ensureLabel(): Promise<EnsureLabelResult> {
+    let before = await this.labelOnRepo();
+    if (before === 'exists') return 'exists';
+    const canWrite = await this.auth.holdsIssuesWrite(true);
+    // Not readable with the permissions read before: once more with the fresh ones.
+    if (before === 'refused') before = await this.labelOnRepo();
+    if (before === 'exists') return 'exists';
+    if (before === 'refused' || !canWrite) return 'refused';
+    const kit = this.writeKit();
+    try {
+      await kit.rest.issues.createLabel({
+        ...this.repoArgs,
+        name: this.o.label,
+        color: POLL_LABEL_COLOR,
+        description: POLL_LABEL_DESCRIPTION,
+      });
+      return 'created';
+    } catch (e) {
+      if (refusedByPermission(e)) return 'refused';
+      if (statusOf(e) === 422 && (await this.labelOnRepo()) === 'exists') return 'exists';
+      throw toTrackerError(e, 'POST label');
+    }
+  }
+
+  /** The poll label on the tracker repo: there, not there, or not readable by the App at all. */
+  private async labelOnRepo(): Promise<'exists' | 'absent' | 'refused'> {
+    const kit = this.auth.kit('read');
+    try {
+      await kit.rest.issues.getLabel({ ...this.repoArgs, name: this.o.label });
+      return 'exists';
+    } catch (e) {
+      if (statusOf(e) === 404) return 'absent';
+      if (refusedByPermission(e)) return 'refused';
+      throw toTrackerError(e, 'GET label');
+    }
   }
 
   async authorOf(key: string): Promise<AuthorOf> {

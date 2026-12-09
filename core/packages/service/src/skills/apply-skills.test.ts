@@ -5,10 +5,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { FactoryState, Repo, Store } from '@asf/api';
+import type { AddOnPackContents, CorePack, FactoryState, LockedPack, Repo, Store } from '@asf/api';
+import { corePack } from '@asf/pack-core';
 import { FakeForge } from '@asf/seams/fakes';
 import { spec, validateFactory } from '@asf/spec';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stringify } from 'yaml';
 import { createAppliedConfig } from '../apply.js';
 import type { ServiceLogger } from '../context.js';
 
@@ -116,5 +118,66 @@ describe('AU-8: apply reads the listed local skills at the commit', () => {
     const r = await make().refresh();
     expect(r.applied).toBe(false);
     expect(r.problems.map((p) => p.rule)).toEqual(['app-skill.form']);
+  });
+});
+
+// ---- Issue 14: an add-on pack skill is checked at apply (a typo never reaches the runs) ----
+describe('issue 14: apply loads the add-on packs a skills list names', () => {
+  const CORE = {
+    git: 'https://github.com/asf-packs/core',
+    ref: 'v0.1.0',
+    commit: 'a'.repeat(40),
+    contentHash: `sha256:${'b'.repeat(64)}`,
+  };
+  const SECURITY = {
+    git: 'https://github.com/asf-packs/security',
+    ref: 'v0.1.0',
+    commit: 'c'.repeat(40),
+    contentHash: `sha256:${'d'.repeat(64)}`,
+  };
+  const LOCK = stringify({ lockVersion: 1, packs: { core: CORE, security: SECURITY } });
+  const withSecurity = (skills: string) =>
+    FACTORY.replace(
+      'packs: { core: { git: https://github.com/asf-packs/core, ref: v0.1.0 } }',
+      `packs:\n    core: { git: ${CORE.git}, ref: v0.1.0 }\n    security: { git: ${SECURITY.git}, ref: v0.1.0 }\n  skills: [${skills}]`,
+    );
+  const SECURITY_PACK: AddOnPackContents = {
+    alias: 'security',
+    version: '0.1.0',
+    agents: {},
+    skills: { 'script-audit': { name: 'security:script-audit', body: '# Script audit\n' } },
+    source: { commit: SECURITY.commit, contentHash: SECURITY.contentHash },
+  };
+  const packSource = {
+    load: async (l: LockedPack): Promise<CorePack> => ({
+      ...corePack,
+      source: { commit: l.commit, contentHash: l.contentHash },
+    }),
+    loadSecurity: vi.fn(async () => SECURITY_PACK),
+  };
+  const makeWithPacks = () =>
+    createAppliedConfig({ controlRepo: REPO, forge, spec, store: memoryStore(), log: quiet, packSource });
+
+  it('a skill the pinned pack ships applies; a typo refuses the version and the last valid one stays', async () => {
+    const good = (
+      await forge.addRepo(REPO, {
+        ...GOOD_FILES,
+        '.factory/factory.yaml': withSecurity('security:script-audit'),
+        '.factory/factory.lock': LOCK,
+      })
+    ).sha;
+    const applied = makeWithPacks();
+    expect(await applied.refresh()).toEqual({ applied: true, commit: good, problems: [] });
+    expect(applied.current()?.apps['my-app']?.skills?.map((s) => s.ref)).toEqual(['security:script-audit']);
+    expect(packSource.loadSecurity).toHaveBeenCalled();
+
+    const typo = await push({ '.factory/factory.yaml': withSecurity('security:scna') });
+    const r = await applied.refresh();
+    expect(r.applied).toBe(false);
+    expect(r.commit).toBe(typo);
+    expect(r.problems.map((p) => [p.rule, p.message])).toEqual([
+      ['app-skill.pack', 'skill security:scna: the locked security pack ships no such skill'],
+    ]);
+    expect(applied.current()?.commit).toBe(good);
   });
 });

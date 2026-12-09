@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { intakeModule } from '../intake/index.js';
 import {
   caller,
+  clockOnDbDay,
   effectiveConfig,
   freshDatabase,
   hasDatabase,
@@ -186,7 +187,8 @@ describe.skipIf(!hasDatabase)('triage with visuals, on the store', () => {
     repo = fakeRepo();
     await forge.addRepo(repo, { 'README.md': '# app\n' });
     config = effectiveConfig({ 'my-app': repo });
-    t = makeCtx({ store: db.store, forge, config, controlRepo: repo });
+    // On the database's day: the request text triage reads back lives 30 days by Postgres `now()`.
+    t = makeCtx({ store: db.store, forge, config, controlRepo: repo, clock: clockOnDbDay() });
     (t.ctx as { visuals?: VisualStore }).visuals = (db.store as unknown as { visuals: VisualStore }).visuals;
     http = new RecordingHttp();
     intakeModule.register(t.ctx, http);

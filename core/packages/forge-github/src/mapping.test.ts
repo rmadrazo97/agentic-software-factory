@@ -172,6 +172,54 @@ describe('branch rules', () => {
     expect(mapBranchRules([...rules, org], new Map([[42, 'always']])).appCanBypass).toBe(true);
   });
 
+  it('issue #35: require_last_push_approval asks for one approval even at a count of 0', () => {
+    const lastPush = (count: number, lastPushApproval: boolean) => [
+      {
+        type: 'pull_request',
+        ruleset_id: 42,
+        parameters: {
+          required_approving_review_count: count,
+          dismiss_stale_reviews_on_push: true,
+          require_code_owner_review: false,
+          require_last_push_approval: lastPushApproval,
+          required_review_thread_resolution: false,
+        },
+      },
+    ];
+    const never = new Map<number, 'never'>([[42, 'never']]);
+    expect(mapBranchRules(lastPush(0, true), never)).toMatchObject({ approvals: 1, codeOwnerReview: false });
+    expect(mapBranchRules(lastPush(0, false), never)).toMatchObject({ approvals: 0 });
+    // With code-owner review kept too: one approval and a code owner's (the CI check's rule 2 then
+    // passes, and onboarding marks the repo `required`).
+    const withOwner = lastPush(0, true);
+    (withOwner[0] as { parameters: Record<string, unknown> }).parameters.require_code_owner_review = true;
+    expect(mapBranchRules(withOwner, never)).toMatchObject({ approvals: 1, codeOwnerReview: true });
+    // A higher count stands; the flag adds nothing to it.
+    expect(mapBranchRules(lastPush(2, true), never)).toMatchObject({ approvals: 2 });
+    // Only `true` counts (GitHub spells the flag out as a boolean).
+    const odd = lastPush(0, false);
+    (odd[0] as { parameters: Record<string, unknown> }).parameters.require_last_push_approval = 'true';
+    expect(mapBranchRules(odd, never)).toMatchObject({ approvals: 0 });
+  });
+
+  it('issue #35: the Copilot-only extra approval changes nothing (it never applies to the factory)', () => {
+    const rule = (extra: boolean) => [
+      {
+        type: 'pull_request',
+        ruleset_id: 42,
+        parameters: {
+          required_approving_review_count: 0,
+          require_code_owner_review: false,
+          require_last_push_approval: false,
+          require_extra_approval_for_unattributed_changes: extra,
+        },
+      },
+    ];
+    const never = new Map<number, 'never'>([[42, 'never']]);
+    expect(mapBranchRules(rule(true), never)).toEqual(mapBranchRules(rule(false), never));
+    expect(mapBranchRules(rule(true), never).approvals).toBe(0);
+  });
+
   it('no pull-request rule: nothing required', () => {
     expect(mapBranchRules([{ type: 'deletion', ruleset_id: 1 }], new Map())).toEqual({
       requiresPR: false,

@@ -26,6 +26,7 @@ forgeContract('FakeForge', async () => {
       const tree = (await git(['rev-parse', `${commit}^{tree}`], { gitDir: forge.originDir(repo) })).stdout.trim();
       return { commit, tree };
     },
+    arrangeRefuseShaFetch: async (on) => forge.refuseShaFetch(on),
     defaultBranchRules: FAKE_DEFAULT_RULES,
     arrangeReview: async (n, r) => {
       forge.addReview(repo, n, r);
@@ -136,8 +137,8 @@ describe('FakeForge scripting', () => {
       await forge.addRepo(control, { '.factory/factory.yaml': 'x\n' });
       await forge.addRepo(shop, { 'package.json': '{}\n' });
       const { commit } = await forge.addPackRepo(pack, { 'pack.yaml': 'name: core\n' }, 'v0.3.0');
-      const { gitDir } = await forge.mirror(pack);
-      expect(await revParseIn(gitDir, 'refs/tags/v0.3.0')).toBe(commit);
+      const { gitDir } = await forge.mirrorCommit(pack, commit, { tag: 'v0.3.0' });
+      expect(await revParseIn(gitDir, commit)).toBe(commit);
       expect((await forge.readProtected(shop, ['package.json'])).files.get('package.json')?.toString()).toBe('{}\n');
       expect((await forge.installation(shop)).ownerId).toBe(forge.owner.id);
       await forge.cleanup();
@@ -151,9 +152,10 @@ describe('FakeForge scripting', () => {
       const t = await forge.tamperPack(pack, 'v0.3.0');
       expect(t.previous).toBe(commit);
       expect(t.commit).not.toBe(commit);
-      const { gitDir } = await forge.mirror(pack);
-      expect(await revParseIn(gitDir, 'refs/tags/v0.3.0')).toBe(t.commit);
-      // The locked commit is gone from what the forge serves.
+      // The locked commit is gone from what the forge serves; its tag now brings the new one.
+      await expect(forge.mirrorCommit(pack, commit, { tag: 'v0.3.0' })).rejects.toMatchObject({ code: 'not-found' });
+      const { gitDir } = await forge.mirrorCommit(pack, t.commit, { tag: 'v0.3.0' });
+      expect(await revParseIn(gitDir, t.commit)).toBe(t.commit);
       expect((await git(['cat-file', '-e', `${commit}^{commit}`], { gitDir, check: false })).code).not.toBe(0);
       const before = 'name: core\n';
       const after = (await git(['cat-file', 'blob', `${t.commit}:pack.yaml`], { gitDir })).stdoutBuffer;

@@ -29,6 +29,32 @@ const LOCK = [
   '',
 ].join('\n');
 
+// Issue 32 (AU-11): the core pack and the visual add-on, each pinned from a folder of one repo.
+const PATH_LOCK = [
+  'lockVersion: 1',
+  'packs:',
+  '  core:',
+  '    git: https://github.com/asf-packs/core',
+  '    ref: v0.1.0',
+  `    commit: ${'a'.repeat(40)}`,
+  `    contentHash: sha256:${'b'.repeat(64)}`,
+  '    path: packs/core',
+  '  visual:',
+  '    git: https://github.com/asf-packs/core',
+  '    ref: v0.1.0',
+  `    commit: ${'a'.repeat(40)}`,
+  `    contentHash: sha256:${'d'.repeat(64)}`,
+  '    path: packs/visual',
+  '',
+].join('\n');
+
+function pathPacks(d: V01Docs): void {
+  d.factory.spec.packs = {
+    core: { git: 'https://github.com/asf-packs/core', ref: 'v0.1.0', path: 'packs/core' },
+    visual: { git: 'https://github.com/asf-packs/core', ref: 'v0.1.0', path: 'packs/visual' },
+  };
+}
+
 /** The service's path: only FACTORY_FILES. */
 function serviceFiles(all: Map<string, Buffer | null>): Map<string, Buffer | null> {
   return new Map(FACTORY_FILES.map((f) => [f, all.get(f) ?? null]));
@@ -211,6 +237,11 @@ const VARIANTS: Record<string, { edit?: (d: V01Docs) => void; extra?: Record<str
     },
   },
   'a lock that agrees': { extra: { '.factory/factory.lock': LOCK } },
+  // Issue 32 (AU-11, AU-19): the core pack and the visual add-on pinned from folders (`path`).
+  'packs pinned from folders (path), with a visual add-on': {
+    edit: pathPacks,
+    extra: { '.factory/factory.lock': PATH_LOCK },
+  },
 };
 
 describe('rows equal the service EffectiveConfig', () => {
@@ -247,6 +278,47 @@ describe('rows equal the service EffectiveConfig', () => {
       ['pack.commit', at('.factory/factory.lock', 6)],
       ['pack.contentHash', at('.factory/factory.lock', 7)],
     ]);
+    // Issue 32: a pack at the repo root (no `path`) has no path row, effective or as written.
+    const all = explainTree(v01Files(undefined, { '.factory/factory.lock': LOCK }), { controlRepo }).rows;
+    expect(all.map((r) => r.path).filter((p) => p.endsWith('.path'))).toEqual([]);
+  });
+
+  it('issue 32: packs pinned from folders explain their path, from factory.yaml and the lock', () => {
+    const files = v01Files(pathPacks, { '.factory/factory.lock': PATH_LOCK });
+    const L = '.factory/factory.lock';
+    const yaml = (files.get(F) as Buffer).toString('utf8').split('\n');
+    const line = (needle: string, from = 0) => yaml.findIndex((l, i) => i >= from && l.includes(needle)) + 1;
+    // Every row, factory.yaml's and the lock's as written included (explainTree, under the full spec).
+    const all = explainTree(files, { controlRepo }).rows;
+    const pick = (rows: readonly ExplainRow[], prefix: string) =>
+      rows.filter((r) => r.path.startsWith(prefix)).map((r) => [r.path, r.value, r.origin]);
+    const visualAt = line('visual:');
+    expect(pick(all, 'packs.')).toEqual([
+      ['packs.core.git', 'https://github.com/asf-packs/core', at(F, line('git:'))],
+      ['packs.core.ref', 'v0.1.0', at(F, line('ref:'))],
+      ['packs.core.path', 'packs/core', at(F, line('path: packs/core'))],
+      ['packs.visual.git', 'https://github.com/asf-packs/core', at(F, line('git:', visualAt))],
+      ['packs.visual.ref', 'v0.1.0', at(F, line('ref:', visualAt))],
+      ['packs.visual.path', 'packs/visual', at(F, line('path: packs/visual'))],
+    ]);
+    expect(pick(all, 'lock.').filter(([p]) => String(p).endsWith('.path'))).toEqual([
+      ['lock.core.path', 'packs/core', at(L, 8)],
+      ['lock.visual.path', 'packs/visual', at(L, 14)],
+    ]);
+    for (const r of all) expect(ExplainRowSchema.parse(r)).toEqual(r);
+    // The effective rows (what `factory explain` prints): the core pack's path and the visual add-on.
+    const rows = rowsOf(files);
+    expect(pick(rows, 'pack.path')).toEqual([['pack.path', 'packs/core', at(L, 8)]]);
+    expect(pick(rows, 'addOnPacks.')).toEqual([
+      ['addOnPacks.visual.alias', 'visual', at(L, 9)],
+      ['addOnPacks.visual.git', 'https://github.com/asf-packs/core', at(L, 10)],
+      ['addOnPacks.visual.ref', 'v0.1.0', at(L, 11)],
+      ['addOnPacks.visual.commit', 'a'.repeat(40), at(L, 12)],
+      ['addOnPacks.visual.contentHash', `sha256:${'d'.repeat(64)}`, at(L, 13)],
+      ['addOnPacks.visual.path', 'packs/visual', at(L, 14)],
+    ]);
+    // The check guide 08 step 2 runs.
+    expect(spec.explain(files, 'policy.autopilot', { controlRepo }).ok).toBe(true);
   });
 
   it('values the service does not carry are not rows (levels); v0.5 carries the raise caps, v0.6 the egress, v0.8 the history', () => {

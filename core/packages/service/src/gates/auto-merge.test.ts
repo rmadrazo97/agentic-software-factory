@@ -261,6 +261,18 @@ describe('decision 68: every refusal', () => {
       { rules: { ...OPEN, approvals: 1, requiredChecks: [] } },
       ['reviews-required', 'branch-rules'],
     ],
+    // Issue #35: a ruleset at a count of 0 that keeps "approval of the most recent reviewable push"
+    // reads as one approval (forge-github `mapBranchRules`): no approval yet, so no merge attempt.
+    [
+      'marked, count 0 but the last-push approval kept (read as one approval), none given',
+      { rules: { ...OPEN, approvals: 1 } },
+      ['reviews-required'],
+    ],
+    [
+      'marked, count 0 but the last-push approval kept, approved on the head by someone else',
+      { rules: { ...OPEN, approvals: 1 }, reviews: [review(1, 77, 'approved')] },
+      [],
+    ],
     ['the head moved after the checks', { now: { headSha: OTHER, mergeable: true, state: 'open' } }, ['head-moved']],
     [
       'the stored head is not the checked one',

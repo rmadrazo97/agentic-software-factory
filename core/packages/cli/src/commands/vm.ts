@@ -36,10 +36,10 @@ export async function vmToolchainSyncCommand(
   }
   const script = await deps.upScriptPath();
   if (!script) throw new CliError('the start-up script (scripts/poc.sh) was not found: run scripts/poc-setup.sh');
-  // AU-11: a named instance is passed to the script, which then syncs that instance's VM.
-  const named = deps.instance !== undefined && deps.instance !== DEFAULT_INSTANCE;
+  // #18: the instance is always passed (`default` too), so the script syncs the VM the CLI means.
   const code = await deps.runScript(script, [
-    ...(named ? ['--instance', deps.instance as string] : []),
+    '--instance',
+    deps.instance ?? DEFAULT_INSTANCE,
     'toolchain-sync',
     ...toolchainSyncArgs(plan),
   ]);

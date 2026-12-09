@@ -1,6 +1,7 @@
 // forgeContract on nock fixtures (plan §14 WP-5 acceptance): the real adapter against the GitHub
 // emulator (nock for REST, a loopback smart-HTTP server for git) with the shipped rulesets, and
 // a page size of 2 so every list call paginates.
+import { commitFiles, git } from '@asf/seams';
 import { forgeContract } from '@asf/seams/contract';
 import { vi } from 'vitest';
 import { makeEnv, OWNER, OWNER_TOKEN } from './testing/setup.js';
@@ -22,6 +23,17 @@ forgeContract('GitHubForge on nock fixtures', async () => {
       blocksForcePush: true,
       blocksDeletion: true,
     },
+    // #4: an annotated tag, so with SHA fetches refused (protocol v0) its commit is advertised
+    // only through the tag.
+    arrangeTag: async (tag, files) => {
+      const gitDir = env.emu.originDir(env.repo);
+      const parent = (await git(['rev-parse', 'refs/heads/main'], { gitDir })).stdout.trim();
+      const commit = await commitFiles(gitDir, { parent, files, message: `release ${tag}` });
+      await git(['tag', '-a', '-m', `release ${tag}`, tag, commit], { gitDir });
+      const tree = (await git(['rev-parse', `${commit}^{tree}`], { gitDir })).stdout.trim();
+      return { commit, tree };
+    },
+    arrangeRefuseShaFetch: async (on) => env.emu.setAdvertisedOnly(on),
     arrangeReview: async (n, r) => {
       const state =
         r.state === 'approved' ? 'APPROVED' : r.state === 'changes_requested' ? 'CHANGES_REQUESTED' : 'COMMENTED';

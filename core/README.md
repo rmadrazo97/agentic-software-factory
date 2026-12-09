@@ -200,8 +200,13 @@ The CLI command `factory up` runs `scripts/poc.sh up`. The script itself has mor
 - `scripts/poc.sh down` stops the service and the Slack door; `down --all` also stops Postgres
   and the VM.
 - `scripts/poc.sh restart` stops the service and starts it again; `restart --kill` ends it with
-  `SIGKILL` instead, as a crash would (§5.7).
-- `scripts/poc.sh status` shows which local processes are running.
+  `SIGKILL` instead, as a crash would (§5.7). Before the service starts (on `restart`, on `up`
+  when it is not running, and on the user service's start), the install catches up with the
+  checkout. Pending database migrations are applied, and the VM's runner is replaced when it differs
+  from `vm/asf-runner` (only the runner; other provisioning changes need `poc-setup.sh --redo vm`).
+  If either step fails, the service stays stopped and one line says why. After `git pull`,
+  `pnpm install` and `pnpm build`, `restart` is all the update needs.
+- `scripts/poc.sh status` shows which local processes are running and any pending migrations.
 - `scripts/poc.sh install-service` and `uninstall-service` add or remove the user service.
 
 The logs are `~/.local/share/asf/logs/service.log` and `slack.log`. The service and the door
@@ -823,7 +828,10 @@ spec:
 ```
 
 - **`reviews: optional`** says you relaxed required reviews on that repo's default branch (in
-  ruleset 1: `required_approving_review_count: 0`, `require_code_owner_review: false`). The CI
+  ruleset 1: `required_approving_review_count: 0`, `require_code_owner_review: false`, and
+  `require_last_push_approval: false`: untick "Require approval of the most recent reviewable
+  push", which still asks for one approval at a count of 0 and which the factory reads as one
+  required approval, issue #35). The CI
   credential check (§11) then accepts the branch without a review, and still requires a pull
   request, at least one required status check, the force-push and deletion blocks (ruleset 1's
   `non_fast_forward` and `deletion`; any active ruleset counts, org ones too), no App bypass, and

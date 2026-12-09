@@ -261,7 +261,8 @@ async function runTriage(
     return 'ran';
   }
   const now = ctx.clock.now();
-  // AU-16: the classification rides on the body (the hash covers it); the service's floor beside it.
+  // AU-16: the classification is stored on the body; the service's floor beside it. Issue #37: the
+  // hash is the served body's (`briefSha256` leaves the classification out), as the doors recompute it.
   const draft = classifiedDraft(outcome.body, classified.classification, ctx.factory.current(), item.app);
   if (result.classificationOffered && classified.classification === null) {
     ctx.log.warn('intake.triage.unclassified', { key: item.key });
@@ -270,7 +271,7 @@ async function runTriage(
     ctx.store.insertDraftBrief({
       workItemId: item.id,
       body: draft.body,
-      sha256: draft.body === outcome.body ? outcome.sha256 : briefSha256(draft.body),
+      sha256: briefSha256(draft.body),
       expiresAt: new Date(now.getTime() + DRAFT_BRIEF_EXPIRY_DAYS * DAY_MS),
       actor: 'service',
       ...(draft.classified ? { classified: draft.classified } : {}),
