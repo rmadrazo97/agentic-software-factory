@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import {
   type ActionOutput,
   ApiError,
+  type BriefBody,
   type BriefView,
   briefSha256,
   canonicalJson,
@@ -44,7 +45,7 @@ const BRIEF: DraftBrief = {
 const health = (async () => ({})) as unknown as HealthProvider;
 
 /** What a door hashes: the served brief, without the view's own fields (version, status, hash…). */
-function shownBody(view: BriefView): Record<string, unknown> {
+function shownBody(view: BriefView): BriefBody {
   const { version: _v, status: _s, sha256: _h, acceptable: _a, expiresAt: _e, ...shown } = view;
   return shown;
 }

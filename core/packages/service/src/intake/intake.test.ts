@@ -224,7 +224,8 @@ describe.skipIf(!hasDatabase)('intake: triage (decision 23)', () => {
     const brief = item ? await w.db.store.getLatestBrief(item.id) : null;
     expect(brief).toMatchObject({ version: 1, status: 'draft' });
     expect(brief?.body.questions[0]).not.toContain('ops@example.com');
-    expect(brief?.sha256).toBe(briefSha256(brief?.body));
+    if (!brief) throw new Error('no draft');
+    expect(brief.sha256).toBe(briefSha256(brief.body));
     expect(brief?.expiresAt.getTime()).toBe(w.t.clock.now().getTime() + 14 * DAY);
     expect(await triageNext(w.t.ctx)).toBeNull();
   });

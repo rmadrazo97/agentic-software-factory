@@ -12,7 +12,9 @@
 -- new hash is the same rebuild without `kind` and `risk`. Bodies are unchanged; a redacted row
 -- (body '{}') has no classification and is not touched. Every status is rehashed, so a draft, an
 -- accepted brief and a superseded one all keep one rule (replay compares a brief's stored hash
--- with its body's). The `brief.accepted` log rows keep the hash that was named at the time.
+-- with its body's). The `brief.accepted` log rows keep the hash that was named at the time. No log
+-- row is written per rehash: a new log event would change the served `status` schema (X-1); the
+-- draft decision says how the rehash stays auditable (both hashes follow from the unchanged body).
 CREATE FUNCTION briefs_canonical_json(v jsonb) RETURNS text
 LANGUAGE plpgsql IMMUTABLE STRICT AS $$
 BEGIN

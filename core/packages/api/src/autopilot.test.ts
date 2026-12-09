@@ -22,7 +22,13 @@ import {
   withClassification,
 } from './autopilot.js';
 import { briefSha256, canonicalJson, servedBriefBody, UNSERVED_BRIEF_FIELDS } from './canonical.js';
-import { BriefBodySchema, ClassifiedDraftSchema, DraftBriefSchema, StoredBriefBodySchema } from './steps.js';
+import {
+  type BriefBody,
+  BriefBodySchema,
+  ClassifiedDraftSchema,
+  DraftBriefSchema,
+  StoredBriefBodySchema,
+} from './steps.js';
 
 const plain = {
   title: 'Fix the footer typo',
@@ -164,7 +170,7 @@ describe('AU-16 triage schema: offered only while on (X-1 off)', () => {
 });
 
 describe('AU-16 brief body: served unchanged (X-1), stored with the classification', () => {
-  const body = { route: 'direct', title: 't', intent: 'i', acceptance: ['a'], questions: [] };
+  const body: BriefBody = { route: 'direct', title: 't', intent: 'i', acceptance: ['a'], questions: [] };
   it('the served body refuses kind and risk; the stored body keeps them', () => {
     expect(BriefBodySchema.safeParse(body).success).toBe(true);
     expect(BriefBodySchema.safeParse({ ...body, kind: 'bugfix', risk: 'low' }).success).toBe(false);
@@ -175,15 +181,15 @@ describe('AU-16 brief body: served unchanged (X-1), stored with the classificati
   it('the hash leaves out exactly the stored-only fields: classified and served bodies hash alike', () => {
     const storedOnly = Object.keys(StoredBriefBodySchema.shape).filter((k) => !(k in BriefBodySchema.shape));
     expect([...UNSERVED_BRIEF_FIELDS].sort()).toEqual(storedOnly.sort());
-    const classified = { ...body, kind: 'bugfix', risk: 'low' };
+    const classified: BriefBody = { ...body, kind: 'bugfix', risk: 'low' };
     expect(servedBriefBody(classified)).toEqual(body);
     expect(briefSha256(classified)).toBe(briefSha256(body));
     // X-1: an unclassified body hashes as before (the canonical JSON of the whole body).
     expect(briefSha256(body)).toBe(createHash('sha256').update(canonicalJson(body), 'utf8').digest('hex'));
   });
   it('any served field still changes the hash, classified or not', () => {
-    const classified = { ...body, kind: 'bugfix', risk: 'low' };
-    for (const changed of [
+    const classified: BriefBody = { ...body, kind: 'bugfix', risk: 'low' };
+    for (const changed of <Partial<BriefBody>[]>[
       { title: 't2' },
       { intent: 'i2' },
       { acceptance: ['a', 'b'] },

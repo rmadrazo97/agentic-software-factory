@@ -57,7 +57,7 @@ function checkJson(text: string, what: string): void {
   }
 }
 
-function parseBody<T>(
+function parseBody<T extends BriefBody>(
   schema: { safeParse(v: unknown): { success: true; data: T } | { success: false; error: unknown } },
   body: unknown,
   sha256: string,

@@ -53,15 +53,14 @@ async function migrate(url: string, count?: number): Promise<void> {
 
 describe('brief served hash: the migration file', () => {
   const text = readFileSync(`${migrationsDir}/${MIGRATION}.sql`, 'utf8');
-  it('is forward only, with one up marker on line 1, and sorts last', () => {
+  it('is forward only, with one up marker on line 1', () => {
     expect(text.startsWith('-- Up Migration\n')).toBe(true);
     expect(text.match(/^\s*--[\s-]*up\s+migration/gim)).toHaveLength(1);
     expect(text).not.toMatch(/^\s*--[\s-]*down\s+migration/im);
-    expect(migrationFiles().at(-1)).toBe(`${MIGRATION}.sql`);
   });
   it('leaves out exactly the fields the api leaves out of the served body, and drops its helper', () => {
-    const served = servedBriefBody({ kind: 'bugfix', risk: 'low', title: 't' });
-    expect(served).toEqual({ title: 't' });
+    const served = servedBriefBody({ ...BRIEF, kind: 'bugfix', risk: 'low' });
+    expect(served).toEqual(BRIEF);
     expect(text).toContain("body - 'kind' - 'risk'");
     expect(text).toMatch(/DROP FUNCTION briefs_canonical_json\(jsonb\);\s*$/);
   });
@@ -87,7 +86,10 @@ describe.skipIf(!baseUrl)('brief served hash (issue #37)', () => {
     await withAdmin(urlFor('postgres'), (c) => c.query(`CREATE DATABASE ${name}`));
     created.push(name);
     url = urlFor(name);
-    await migrate(url, migrationFiles().length - 1);
+    // Every migration before this one (not "all but the newest": later ones may follow it).
+    const before = migrationFiles().indexOf(`${MIGRATION}.sql`);
+    expect(before).toBeGreaterThan(0);
+    await migrate(url, before);
     s = await openStore({ databaseUrl: url, poolMax: 4 });
   }, 120_000);
   afterAll(async () => {
@@ -173,7 +175,12 @@ describe.skipIf(!baseUrl)('brief served hash (issue #37)', () => {
     });
 
     const before = await shaOf(mismatched.briefId);
-    await migrate(url);
+    // Exactly this migration, one step up.
+    await migrate(url, 1);
+    const applied = await withAdmin(url, (c) =>
+      c.query<{ name: string }>('SELECT name FROM pgmigrations ORDER BY id DESC LIMIT 1'),
+    );
+    expect(applied.rows[0]?.name).toBe(MIGRATION);
 
     expect(await shaOf(draft.briefId)).toBe(briefSha256(classified));
     expect(await shaOf(draft.briefId)).toBe(briefSha256(BRIEF));
