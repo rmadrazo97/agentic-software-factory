@@ -274,7 +274,10 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       // A commit the forge does not have, a ref name in place of a SHA, a bad tag name: not found.
       await isForgeError(f.mirrorCommit(r, 'e'.repeat(40), { tag }), 'not-found');
       await isForgeError(f.mirrorCommit(r, tag), 'not-found');
-      await isForgeError(f.mirrorCommit(r, 'f'.repeat(40), { tag: '--upload-pack=x' }), 'not-found');
+      // A bad tag name is refused even for a commit the mirror already holds.
+      for (const bad of ['--upload-pack=x', 'v1..2', 'a b']) {
+        await isForgeError(f.mirrorCommit(r, commit, { tag: bad }), 'not-found');
+      }
     });
 
     it('#4: when the forge refuses the SHA, mirrorCommit brings the commit through its tag', async (t) => {

@@ -325,6 +325,20 @@ describe('inv-24: PackSource', () => {
       expect((await source().load(await lockAt(c, 'v0.5.0'))).version).toBe('0.5.0');
     });
 
+    it('a forge that refuses SHAs, a tag moved off the locked commit: refused `fetch`, never the other commit', async () => {
+      const c = await looseCommit({ 'pack.yaml': 'name: core\nversion: 0.8.0\n' });
+      await forge.addTag(PACK_REPO, 'v0.8.0', c);
+      const l = await lockAt(c, 'v0.8.0');
+      const other = await looseCommit({ 'pack.yaml': 'name: core\nversion: 6.6.6\n' });
+      await forge.addTag(PACK_REPO, 'v0.8.0', other);
+      forge.refuseShaFetch();
+      expect(await refusal(source().load(l))).toBe('fetch');
+      expect(seen.files).toEqual([]);
+      // The forge serves SHAs again: the locked commit, still in the repo, loads as locked.
+      forge.refuseShaFetch(false);
+      expect((await source().load(l)).version).toBe('0.8.0');
+    });
+
     it('a commit whose branch was deleted loads by its SHA', async () => {
       const c = await looseCommit({ 'pack.yaml': 'name: core\nversion: 0.6.0\n' });
       const origin = forge.originDir(PACK_REPO);

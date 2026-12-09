@@ -1605,9 +1605,12 @@ EOF
 # #4: whether origin has a vX.Y.Z tag that reaches commit $2 of checkout $1. Asked with
 # ls-remote (a local tag may never have been pushed) and matched on the tag's commit. The service
 # fetches a pinned commit by its SHA, so a release tag reaching it is enough: no branch has to.
+# (The pin is then the SHA, not the tag, so it relies on GitHub serving that commit by SHA; the
+# service's tag fallback only applies when the pin is the tag.)
 origin_tag_reaches() { # checkout, commit
   local remote tag peeled tab=$'\t'
-  remote="$(git -C "$1" -c core.fsmonitor=false ls-remote --tags origin 2>/dev/null)" || return 1
+  # No prompt: a credential question would hang setup (the answer is "not reached" instead).
+  remote="$(GIT_TERMINAL_PROMPT=0 git -C "$1" -c core.fsmonitor=false ls-remote --tags origin 2>/dev/null)" || return 1
   while IFS= read -r tag; do
     [[ $tag =~ $PACK_TAG_RE ]] || continue
     peeled="$(git -C "$1" -c core.fsmonitor=false rev-parse --verify -q "refs/tags/$tag^{commit}" 2>/dev/null)" ||

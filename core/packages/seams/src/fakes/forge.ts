@@ -125,6 +125,22 @@ const OPEN_RULES: BranchRules = {
   requiredChecks: [],
 };
 
+/**
+ * #4: a tag (or branch) name GitHubForge accepts: forge-github's `isValidBranchName`, restated
+ * because seams imports no adapter. The forge contract pins both to the same bad names.
+ */
+function isValidRefName(name: string): boolean {
+  if (name.length === 0 || name.length > 255) return false;
+  if (name.startsWith('/') || name.endsWith('/') || name.startsWith('-')) return false;
+  if (name.includes('@{') || name.includes('..') || name === '@' || name.endsWith('.')) return false;
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
+  if (/[\x00-\x20\x7f~^:?*[\\]/.test(name)) return false;
+  for (const seg of name.split('/')) {
+    if (seg === '' || seg === '.' || seg === '..' || seg.startsWith('.') || seg.endsWith('.lock')) return false;
+  }
+  return true;
+}
+
 export class FakeForge implements Forge {
   readonly owner: { login: string; id: number };
   readonly appId: number;
@@ -433,7 +449,7 @@ export class FakeForge implements Forge {
 
   async mirrorCommit(r: Repo, commit: string, o: { tag?: string } = {}): Promise<{ gitDir: string }> {
     if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) throw new ForgeError('not-found', 'not a commit SHA');
-    if (o.tag !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(o.tag)) {
+    if (o.tag !== undefined && !isValidRefName(o.tag)) {
       throw new ForgeError('not-found', 'not a tag name');
     }
     const s = await this.freshMirror(r);
