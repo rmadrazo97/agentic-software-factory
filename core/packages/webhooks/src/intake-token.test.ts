@@ -3,6 +3,7 @@
 // before a byte of body is read, one `tamper.signal` per source and hour for a bad token, the ledger
 // keyed by `alert_id` for 7 days, the source's `app` only, and the service's verdicts (caps, rules).
 // E-TRG-b's intake half for token sources: an authentic alert wakes once, a forged one never.
+import { FakeClock } from '@asf/seams/fakes';
 import { describe, expect, it } from 'vitest';
 import type { AlertWakeUp, WakeUp } from './contract.js';
 import type { WakeVerdict } from './intake.js';
@@ -237,9 +238,13 @@ describe('the service’s verdicts', () => {
 describe('the ledger holds woken alerts only; a slow sender cannot hold a token source’s slots', () => {
   it('a leaked token’s flood of unique, capped alert_ids claims no ledger row: genuine alerts still wake', async () => {
     let flood = true;
+    // The ledger reads the intake's clock. On the system clock it pruned the rig's fixed-date rows as
+    // expired once real time passed their 7 days (2026-12-07): a leaked flood row went unseen.
+    const clock = new FakeClock('2026-11-30T10:30:00Z');
     const r = await rig({
+      clock,
       config: config(),
-      ledger: new MemoryDeliveryLedger({ maxEntries: 5 }),
+      ledger: new MemoryDeliveryLedger({ maxEntries: 5, clock }),
       onWake: () => (flood ? 'capped' : undefined),
     });
     for (let i = 0; i < 50; i++) {

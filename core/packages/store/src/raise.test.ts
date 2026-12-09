@@ -32,7 +32,9 @@ import {
   withAdmin,
 } from './testing/db.js';
 
-const T0 = new Date('2026-12-01T10:00:00Z');
+// Yesterday (UTC) at 10:00, by real time: the database bounds a raised text's life by its own
+// `now()` (30 days), so a fixed date (it was 2026-12-01) read the texts as expired a month later.
+const T0 = new Date(Math.floor(Date.now() / DAY) * DAY - DAY + 10 * 3_600_000);
 
 let template: Awaited<ReturnType<typeof templateDatabase>> | undefined;
 async function tpl() {
