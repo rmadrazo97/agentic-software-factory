@@ -1,4 +1,4 @@
-// #18 (AU-11, proposed decision 91): the named-instance derivation. `default` is today's install
+// #18 (AU-11, proposed decision 92): the named-instance derivation. `default` is today's install
 // (same folders, files and ports); every other name gets its own folders and a port block whose
 // Postgres socket number is never a TCP port of any block. poc.sh keeps its own copy of the
 // constants (bash cannot import them): the last case holds the two copies equal.

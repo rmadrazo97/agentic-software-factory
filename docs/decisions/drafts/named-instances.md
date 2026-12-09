@@ -1,12 +1,12 @@
-# Draft: named instances, several factories on one machine (proposed decision 91)
+# Draft: named instances, several factories on one machine (proposed decision 92)
 
-> 2026-12-09 · **Draft for the owner's approval. Not decided.** Issue #18. Decisions 86 to 90 are taken in [plan-autonomy §5](../../poc/plan-autonomy.md), so this draft takes 91; renumber at merge. Most of the code already shipped with the autonomy release (AU-11, #30); this records the scheme it built and the gaps the same pull request closes.
+> 2026-12-09 · **Draft for the owner's approval. Not decided.** Issue #18. Decisions 86 to 90 are taken in [plan-autonomy §5](../../poc/plan-autonomy.md) and 91 by the brief-hash pull request (#44), so this draft takes 92; renumber at merge. Most of the code already shipped with the autonomy release (AU-11, #30); this records the scheme it built and the gaps the same pull request closes.
 
 ## Proposed decision row
 
 | # | Item | Decision | Why | Code |
 |---|---|---|---|---|
-| 91 | Several factories on one machine | **One instance name derives every machine-wide resource.** `ASF_INSTANCE=<name>` or a leading `--instance <name>` (setup, `poc.sh`, the CLI) picks it; absent or empty means `default`, which is today's install with every path, port, VM and service name unchanged. A name is `^[a-z]([a-z0-9-]{0,14}[a-z0-9])?$`. Each other instance gets its own config folder, data folder, VM, user services, `factory-<name>` link and a port block chosen once by setup. A port that another instance claims is refused, with that instance named, both at setup and at `up`. | One factory per client or per product, without shared secrets or a second install failing to start. Existing installs need no change. | `api/src/local.ts` (the derivation), `scripts/poc.sh` and `poc-setup.sh` (the bash copy), `cli/src/commands/instances.ts` |
+| 92 | Several factories on one machine | **One instance name derives every machine-wide resource.** `ASF_INSTANCE=<name>` or a leading `--instance <name>` (setup, `poc.sh`, the CLI) picks it; absent or empty means `default`, which is today's install with every path, port, VM and service name unchanged. A name is `^[a-z]([a-z0-9-]{0,14}[a-z0-9])?$`. Each other instance gets its own config folder, data folder, VM, user services, `factory-<name>` link and a port block chosen once by setup. A port that another instance claims is refused, with that instance named, both at setup and at `up`. | One factory per client or per product, without shared secrets or a second install failing to start. Existing installs need no change. | `api/src/local.ts` (the derivation), `scripts/poc.sh` and `poc-setup.sh` (the bash copy), `cli/src/commands/instances.ts` |
 
 Approve it, change it or reject it. Until then, the scheme below is what main runs.
 
@@ -40,11 +40,21 @@ Approve it, change it or reject it. Until then, the scheme below is what main ru
 - `status` names the instance only when there is more than one instance, or when the instance is named. This keeps a single install's output byte-for-byte the same.
 - The issue allowed the VM to be shared or per instance. Only per instance is built; a shared VM is not offered.
 
-## Still open (Part of #18)
+## How to use it
 
-- **The console** (asf-gui) still assumes `127.0.0.1:7461` and `~/.config/asf/api-token`. It needs an instance setting that reads `instanceLocalFile('apiToken', name)` and that instance's `ports.api`.
-- **The team Slack door** (`slack/src/team-run.ts`) reads `LOCAL_FILES` directly. `poc.sh` does not start it today. Before it does, it should take `ASF_INSTANCE` the way the personal door (`doorPaths`) does.
-- **A real two-instance run** (`default` and `acme`, two VMs, both `up` side by side) has not been done on a machine. The tests drive the scripts with fakes only.
+```sh
+./scripts/poc-setup.sh --instance acme     # its own folders, VM, services and port block
+factory --instance acme up                 # or ASF_INSTANCE=acme factory up, or factory-acme up
+factory instances                          # every instance, its ports, running or stopped
+```
+
+- **A second console.** The asf-gui console reads the default instance's API and token. A console for another instance is started with that instance's API URL and token file: `--api-url http://127.0.0.1:7471 --token-file ~/.config/asf/instances/acme/api-token`, or `ASF_API_URL` and `ASF_API_TOKEN_FILE` (asf-gui GH-19). `factory instances` shows the API port.
+- **The accept page** of a named instance needs `deploy.accept.listen.port` set to its block's third port. Without it, `up` refuses to start.
+
+## Not in this decision (later work)
+
+- **The team Slack door** (`slack/src/team-run.ts`) still reads the default folder's files. `poc.sh` does not start it today. When it does, the door should take `ASF_INSTANCE` the way the personal door does (`doorPaths`).
+- **A two-VM smoke test.** Two instances (`default` and `acme`) running `up` side by side on one machine, each with its own VM, have not been run. The tests drive the scripts with fakes only. This is a manual check for the owner's machine.
 
 ## What does not change
 
