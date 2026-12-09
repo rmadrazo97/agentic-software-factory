@@ -189,6 +189,11 @@ describe('branch rules', () => {
     const never = new Map<number, 'never'>([[42, 'never']]);
     expect(mapBranchRules(lastPush(0, true), never)).toMatchObject({ approvals: 1, codeOwnerReview: false });
     expect(mapBranchRules(lastPush(0, false), never)).toMatchObject({ approvals: 0 });
+    // With code-owner review kept too: one approval and a code owner's (the CI check's rule 2 then
+    // passes, and onboarding marks the repo `required`).
+    const withOwner = lastPush(0, true);
+    (withOwner[0] as { parameters: Record<string, unknown> }).parameters.require_code_owner_review = true;
+    expect(mapBranchRules(withOwner, never)).toMatchObject({ approvals: 1, codeOwnerReview: true });
     // A higher count stands; the flag adds nothing to it.
     expect(mapBranchRules(lastPush(2, true), never)).toMatchObject({ approvals: 2 });
     // Only `true` counts (GitHub spells the flag out as a boolean).

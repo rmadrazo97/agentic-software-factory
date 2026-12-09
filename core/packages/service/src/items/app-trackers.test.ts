@@ -9,7 +9,13 @@ import type { EffectiveConfig, Repo } from '@asf/api';
 import { FakeTracker } from '@asf/seams/fakes';
 import { describe, expect, it } from 'vitest';
 import { effectiveConfig, RecordingLogger } from '../intake/testing/harness.js';
-import { appTrackerRefs, parseRoutedCursor, routedTracker } from './app-trackers.js';
+import {
+  appTrackerRefs,
+  LABEL_OK_RECHECK_MS,
+  LABEL_RECHECK_MS,
+  parseRoutedCursor,
+  routedTracker,
+} from './app-trackers.js';
 import { pollTrackerItems } from './poll.js';
 import { MemoryItems, TablePeople } from './testing/memory.js';
 
@@ -30,6 +36,7 @@ function setup(o: { trackers?: string[]; noRequest?: string[]; updatesOn?: boole
   const base = new FakeTracker();
   const made: { repo: Repo; prefix: string; tracker: FakeTracker }[] = [];
   const warnings: string[] = [];
+  const clock = { ms: Date.UTC(2026, 11, 9, 9) };
   let current: EffectiveConfig | null = config(o);
   const routed = routedTracker({
     base,
@@ -42,8 +49,10 @@ function setup(o: { trackers?: string[]; noRequest?: string[]; updatesOn?: boole
     },
     ...(o.updatesOn ? { updatesOn: true } : {}),
     warn: (e, d) => warnings.push(`${e}:${d.app ?? ''}`),
+    now: () => clock.ms,
   });
   return {
+    clock,
     base,
     made,
     routed,
@@ -241,7 +250,7 @@ describe('issue #35: the poll label on each app tracker', () => {
     expect(s.routed.appLabels()).toEqual([]);
   });
 
-  it('a missing label is created before the first poll, once; the poll goes on', async () => {
+  it('a missing label is created before the first poll; the poll goes on', async () => {
     const s = setup({ trackers: ['web'] });
     const web = s.app('web');
     expect(s.routed.appLabels()).toEqual([{ app: 'web', repo: WEB, state: 'unknown' }]);
@@ -252,14 +261,21 @@ describe('issue #35: the poll label on each app tracker', () => {
     expect(web.labelsCreated).toBe(1);
     expect(s.routed.appLabels()).toEqual([{ app: 'web', repo: WEB, state: 'ok' }]);
     expect(s.warnings).toEqual(['tracker.app-tracker-label-created:web']);
-    // Once there, it is not checked again (no call per poll).
+    // Once there, it is not checked again within the hour (no call per poll).
+    s.clock.ms += LABEL_OK_RECHECK_MS - 1;
     await s.routed.changedSince(first.cursor);
     expect(web.ensureLabelCalls).toBe(1);
+    // An hour on it is checked again; deleted meanwhile, it is made again.
+    s.clock.ms += 1;
+    web.pollLabel = 'absent';
+    await s.routed.changedSince(first.cursor);
+    expect(web.ensureLabelCalls).toBe(2);
+    expect(web.labelsCreated).toBe(2);
     // The control tracker is never asked.
     expect(s.base.ensureLabelCalls).toBe(0);
   });
 
-  it('refused (no Issues write): missing, logged once, tried again each poll, the poll goes on', async () => {
+  it('refused (no Issues write): missing, logged once, tried again 15 minutes on, the poll goes on', async () => {
     const s = setup({ trackers: ['web'] });
     const web = s.app('web');
     web.pollLabel = 'refused';
@@ -267,11 +283,17 @@ describe('issue #35: the poll label on each app tracker', () => {
     const first = await s.routed.changedSince(null);
     expect(first.items.map((i) => i.key)).toEqual(['WEB-1']);
     expect(s.routed.appLabels()).toEqual([{ app: 'web', repo: WEB, state: 'missing' }]);
+    // Not every poll: only once 15 minutes have passed.
+    s.clock.ms += LABEL_RECHECK_MS - 1;
+    await s.routed.changedSince(first.cursor);
+    expect(web.ensureLabelCalls).toBe(1);
+    s.clock.ms += 1;
     await s.routed.changedSince(first.cursor);
     expect(web.ensureLabelCalls).toBe(2);
     expect(s.warnings).toEqual(['tracker.app-tracker-label-missing:web']);
-    // The owner gives the App Issues write: the next poll creates it.
+    // The owner gives the App Issues write: the next check creates it.
     web.pollLabel = 'absent';
+    s.clock.ms += LABEL_RECHECK_MS;
     await s.routed.changedSince(first.cursor);
     expect(s.routed.appLabels()).toEqual([{ app: 'web', repo: WEB, state: 'ok' }]);
     expect(s.warnings).toEqual(['tracker.app-tracker-label-missing:web', 'tracker.app-tracker-label-created:web']);
@@ -286,6 +308,13 @@ describe('issue #35: the poll label on each app tracker', () => {
     expect(first.items.map((i) => i.key)).toEqual(['WEB-1']);
     expect(s.routed.appLabels()).toEqual([{ app: 'web', repo: WEB, state: 'unknown' }]);
     expect(s.warnings).toEqual(['tracker.app-tracker-label-unchecked:web']);
+    // Backed off as for a refusal: the forge back, the check 15 minutes on finds it.
+    web.pollLabel = 'present';
+    await s.routed.changedSince(first.cursor);
+    expect(web.ensureLabelCalls).toBe(1);
+    s.clock.ms += LABEL_RECHECK_MS;
+    await s.routed.changedSince(first.cursor);
+    expect(s.routed.appLabels()).toEqual([{ app: 'web', repo: WEB, state: 'ok' }]);
   });
 
   it('an app that takes no requests is not polled, so its label stays unchecked (never reported ok)', async () => {

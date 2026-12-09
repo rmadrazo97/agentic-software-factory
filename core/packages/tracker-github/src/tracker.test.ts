@@ -464,6 +464,28 @@ describe('issue #35: the poll label on the tracker repo', () => {
     expect(gh.repoLabels(TRACKER).map((l) => l.name)).toEqual(['factory']);
   });
 
+  it('a label that is there comes back exists even without write permission (nothing else is asked)', async () => {
+    const { gh, tracker } = env;
+    gh.addLabel(TRACKER, 'factory');
+    gh.setPermissions(TRACKER, { issues: 'read', metadata: 'read' });
+    const callsBefore = gh.calls.length;
+    expect(await tracker.ensureLabel()).toBe('exists');
+    expect(labelWrites()).toEqual([]);
+    expect(gh.permissionRefusals).toEqual([]);
+    // One label read (plus the token it needs); the installation is not read again.
+    const asked = gh.calls.slice(callsBefore).map((c) => `${c.method} ${c.path.split('?')[0]}`);
+    expect(asked.filter((c) => c.endsWith('/installation'))).toEqual(['GET /repos/acme/tracker/installation']);
+    expect(asked.filter((c) => c.includes('/labels'))).toEqual(['GET /repos/acme/tracker/labels/factory']);
+  });
+
+  it('no Issues permission, then granted: the next call reads the new permission and creates it', async () => {
+    const { gh, tracker } = env;
+    gh.setPermissions(TRACKER, { metadata: 'read' });
+    expect(await tracker.ensureLabel()).toBe('refused');
+    gh.setPermissions(TRACKER, { issues: 'write', metadata: 'read' });
+    expect(await tracker.ensureLabel()).toBe('created');
+  });
+
   it('a 403 on the create (a permission GitHub withholds) is refused too', async () => {
     const { gh, tracker } = env;
     gh.fail({ method: 'POST', path: /\/labels$/, status: 403 });

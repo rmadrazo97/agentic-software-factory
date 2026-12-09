@@ -14,9 +14,10 @@
 // not be placed and would hold the poll's cursor (correctness review 9).
 //
 // Issue #35: before an app tracker's poll, its poll label is made sure of (`Tracker.ensureLabel`:
-// created through the App when missing), until once it is there; a person cannot put a label that
-// does not exist on an issue. A refusal (the App holds no Issues write there) or a failure is kept
-// for `factory status` (`appLabels`) and tried again on the next poll; it never stops a poll.
+// created through the App when missing); a person cannot put a label that does not exist on an
+// issue. The state is kept for `factory status` (`appLabels`). A refusal (the App holds no Issues
+// write there) or a failure is checked again at the first poll 15 minutes on, a label that is there
+// once an hour (someone may delete it). It never stops a poll.
 import {
   type AppTrackerLabelState,
   appTrackerKeyPrefix,
@@ -35,6 +36,9 @@ export const MAX_APP_TRACKERS = 10;
 /** The stored cursor holds 1 to 512 printable characters (`tracker_cursor`'s CHECK). */
 const CURSOR_MAX = 512;
 const TAG = 'at1';
+/** Issue #35: how long a poll label's state stands before it is checked again. */
+export const LABEL_RECHECK_MS = 15 * 60_000;
+export const LABEL_OK_RECHECK_MS = 60 * 60_000;
 
 export type AppTrackerWarning =
   | 'tracker.app-tracker-too-many'
@@ -64,6 +68,8 @@ export interface RoutedTrackerDeps {
   updatesOn?: boolean;
   /** Fixed-text warnings; `app` is a configured app name, never text from the tracker. */
   warn?: (event: AppTrackerWarning, data: { app?: string }) => void;
+  /** Issue #35: the clock for the label re-check (ms). Default `Date.now`. */
+  now?: () => number;
 }
 
 /** One app tracker as the config names it. */
@@ -132,16 +138,20 @@ export function routedTracker(d: RoutedTrackerDeps): Tracker & {
   appLabels(): AppTrackerLabelView[];
 } {
   const made = new Map<string, Tracker>();
-  // Issue #35: the poll label's state per app tracker (same key as `made`); absent: not checked.
-  const labels = new Map<string, AppTrackerLabelState>();
+  // Issue #35: the poll label's state per app tracker (same key as `made`) and when it was checked;
+  // absent: not checked yet.
+  const labels = new Map<string, { state: AppTrackerLabelState; at: number }>();
+  const now = d.now ?? Date.now;
   const refs = (): AppTrackerRef[] => appTrackerRefs(d.config(), d.base.keyPrefix, d.baseRepo);
   const idOf = (r: AppTrackerRef): string => `${r.app}|${r.repo.owner}/${r.repo.name}|${r.keyPrefix}`.toLowerCase();
-  /** Issue #35: makes sure of the poll label until it is there. Never throws. */
+  /** Issue #35: makes sure of the poll label, at most once per re-check interval. Never throws. */
   const ensureLabel = async (r: AppTrackerRef): Promise<void> => {
     const id = idOf(r);
     const prev = labels.get(id);
     const t = trackerOf(r);
-    if (prev === 'ok' || !t.ensureLabel) return;
+    if (!t.ensureLabel) return;
+    const at = now();
+    if (prev && at - prev.at < (prev.state === 'ok' ? LABEL_OK_RECHECK_MS : LABEL_RECHECK_MS)) return;
     let next: AppTrackerLabelState;
     let created = false;
     try {
@@ -151,10 +161,11 @@ export function routedTracker(d: RoutedTrackerDeps): Tracker & {
     } catch {
       next = 'unknown';
     }
-    labels.set(id, next);
+    labels.set(id, { state: next, at });
     if (created) d.warn?.('tracker.app-tracker-label-created', { app: r.app });
-    else if (next !== prev && next === 'missing') d.warn?.('tracker.app-tracker-label-missing', { app: r.app });
-    else if (next !== prev && next === 'unknown') d.warn?.('tracker.app-tracker-label-unchecked', { app: r.app });
+    else if (next !== prev?.state && next === 'missing') d.warn?.('tracker.app-tracker-label-missing', { app: r.app });
+    else if (next !== prev?.state && next === 'unknown')
+      d.warn?.('tracker.app-tracker-label-unchecked', { app: r.app });
   };
   const trackerOf = (r: AppTrackerRef): Tracker => {
     const id = idOf(r);
@@ -180,7 +191,7 @@ export function routedTracker(d: RoutedTrackerDeps): Tracker & {
       return r ? trackerOf(r) : null;
     },
     appLabels() {
-      return refs().map((r) => ({ app: r.app, repo: { ...r.repo }, state: labels.get(idOf(r)) ?? 'unknown' }));
+      return refs().map((r) => ({ app: r.app, repo: { ...r.repo }, state: labels.get(idOf(r))?.state ?? 'unknown' }));
     },
     async create(i: CreateItem) {
       if (i?.kind === 'request') {

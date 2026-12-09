@@ -243,17 +243,21 @@ export class GitHubTracker implements Tracker {
 
   /**
    * Makes sure the poll label exists on the tracker repo (a person can only pick a label that
-   * exists, and GitHub's mobile app cannot make one). Reads it first; creates it from fixed fields
-   * only when GitHub says there is none. Without Issues write on the repo (read fresh on every call,
-   * so a permission granted since counts without a restart) it is `refused` and nothing is sent; a
-   * 403 is `refused` too. A 422 on create is a label made meanwhile, read again to be sure. Any
-   * other failure throws. Never edits, renames or deletes a label.
+   * exists, and GitHub's mobile app cannot make one). Reads it first: there, `exists`, and nothing
+   * more is asked. Otherwise the installation's permissions are read again (so a permission granted
+   * since counts without a restart); without Issues write it is `refused` and nothing is sent, and a
+   * label the App cannot even read is `refused` too. Then it is created from fixed fields; a 403 is
+   * `refused`, and a 422 is a label made meanwhile, read again to be sure. Any other failure
+   * throws. Never edits, renames or deletes a label.
    */
   async ensureLabel(): Promise<EnsureLabelResult> {
+    let before = await this.labelOnRepo();
+    if (before === 'exists') return 'exists';
     const canWrite = await this.auth.holdsIssuesWrite(true);
-    const before = await this.labelOnRepo();
-    if (before !== 'absent') return before;
-    if (!canWrite) return 'refused';
+    // Not readable with the permissions read before: once more with the fresh ones.
+    if (before === 'refused') before = await this.labelOnRepo();
+    if (before === 'exists') return 'exists';
+    if (before === 'refused' || !canWrite) return 'refused';
     const kit = this.writeKit();
     try {
       await kit.rest.issues.createLabel({

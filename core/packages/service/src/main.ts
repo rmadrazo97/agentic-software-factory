@@ -517,6 +517,7 @@ export async function startService(
             make: appTracker,
             updatesOn: config.deploy?.tracker?.updates !== undefined,
             warn: (event, data) => log.warn(event, data),
+            now: () => clock.now().getTime(),
           })
         : null;
     const tracker = routed ?? controlTracker;
