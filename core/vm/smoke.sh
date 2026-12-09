@@ -13,8 +13,9 @@
 # network rule (it matches the run user's uid). The home and the app live in a throwaway folder;
 # the run user's real home and its login are never touched. It refuses while a run-user process
 # exists (a step is running), holds the runner's lock so no step starts meanwhile, and at the end
-# ends every run-user process and removes everything it made. Egress for `pnpm install` is the
-# VM's open egress (decision 55), as in a step.
+# ends every run-user process and removes everything it made. It has a 240 s budget (each command
+# is ended when it runs out), so a step that waits for the runner lock (300 s) still starts. Egress
+# for `pnpm install` is the VM's open egress (decision 55), as in a step.
 #
 # Prints `ASF-SMOKE-OK node <v> pnpm <v> postgres <v|absent>` as its last line on success.
 set -euo pipefail
@@ -45,6 +46,9 @@ if [ "${1:-}" != --in-vm ]; then
   # nothing from stdin.
   exec limactl shell --workdir / "$vm" sudo bash -s -- --in-vm <"${BASH_SOURCE[0]}"
 fi
+
+# The test's whole budget in seconds: every command it runs as the run user ends by then.
+readonly BUDGET=240
 
 main() {
   exec </dev/null
@@ -82,18 +86,32 @@ main() {
     die "a step is running (run-user processes exist): run the smoke when the factory is idle"
   fi
 
+  # The whole test has one budget, so the runner lock it holds is released well inside the
+  # runner's own wait for it (LOCK_WAIT=300 s): a step queued behind the smoke still starts.
+  deadline=$((SECONDS + BUDGET))
   work=$(mktemp -d /tmp/asf-smoke.XXXXXX)
   run_uid=$(id -u "$run_user")
   run_gid=$(id -g "$run_user")
+  # Like the runner's kill_all and sweep: kill(-1) as the run user until none of its processes is
+  # left, its SysV IPC objects, then its files in every folder the runner sweeps.
   cleanup() {
     set +e
-    pkill -KILL -u "$run_uid" 2>/dev/null
-    sleep 1
-    setpriv --reuid="$run_uid" --regid="$run_gid" --clear-groups env -i PATH="$PATH" ipcrm --all >/dev/null 2>&1
+    local i d
+    for ((i = 0; i < 100; i++)); do
+      # The guard stops a failed identity switch from ever running kill -1 as root.
+      # shellcheck disable=SC2016 # the script runs as the run user and takes the uid as $0
+      setpriv --reuid="$run_uid" --regid="$run_gid" --clear-groups /bin/bash -c \
+        '[ "$EUID" = "$0" ] && [ "$UID" = "$0" ] && [ "$EUID" != 0 ] && kill -KILL -1' "$run_uid" \
+        </dev/null >/dev/null 2>&1 9>&-
+      pgrep -u "$run_uid" >/dev/null 2>&1 || break
+      sleep 0.05
+    done
+    pgrep -u "$run_uid" >/dev/null 2>&1 && printf 'smoke: warning: a run-user process survived the kill\n' >&2
+    setpriv --reuid="$run_uid" --regid="$run_gid" --clear-groups env -i PATH="$PATH" ipcrm --all >/dev/null 2>&1 9>&-
     rm -rf -- "$work"
-    local d
-    for d in /tmp /var/tmp /dev/shm; do
-      find "$d" -xdev -mindepth 1 -maxdepth 1 -user "$run_uid" -exec rm -rf -- {} + 2>/dev/null
+    for d in /tmp /var/tmp /dev/shm /run/lock /var/crash /dev/mqueue; do
+      if [ ! -d "$d" ] || [ -L "$d" ]; then continue; fi
+      find "$d" -xdev -mindepth 1 -user "$run_uid" -prune -exec rm -rf -- {} + 2>/dev/null
     done
   }
   trap cleanup EXIT
@@ -104,9 +122,14 @@ main() {
   chown -R -h "$run_user:$run_user" "$work/home"
 
   # as_run <command...>: as the run user, with a step's environment, in the app folder (the lock's
-  # descriptor closed, as the runner closes it for a step).
+  # descriptor closed, as the runner closes it for a step), ended when the budget runs out.
   as_run() {
-    setpriv --reuid="$run_uid" --regid="$run_gid" --clear-groups --no-new-privs \
+    local left=$((deadline - SECONDS))
+    if [ "$left" -le 0 ]; then
+      printf 'smoke: FAIL over the %ss budget\n' "$BUDGET" >&2
+      return 124
+    fi
+    timeout -k 5 "$left" setpriv --reuid="$run_uid" --regid="$run_gid" --clear-groups --no-new-privs \
       env -i -C "$work/app" PATH="$step_path" HOME="$work/home" LANG=C.UTF-8 "$@" 9>&-
   }
 

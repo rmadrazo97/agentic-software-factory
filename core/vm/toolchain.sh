@@ -34,7 +34,8 @@
 #   cannot change it for the next step, and an app that pins another pnpm or yarn still has a
 #   writable cache to download it into (reset with the home, as before).
 # - Postgres (issue #5): a `postgresql-<major>` package installs the server binaries only. No
-#   system cluster is created (one that this install made is dropped), so nothing listens; the
+#   apt install here leaves a system cluster (postgresql-common is told to create none, and one an
+#   install made anyway is dropped), so nothing listens; the
 #   binaries are linked into /usr/local/bin and a step starts its own throwaway server on a unix
 #   socket in a private folder (scripts/dev-pg.sh, or initdb + pg_ctl with listen_addresses='').
 #   The runner ends it with every run-user process after the step and sweeps its files and IPC.
@@ -312,14 +313,19 @@ if [ "$(corepack_hash "$pdir")" != "sha256.$PNPM_SHA" ] || [ ! -f "$COREPACK_ROO
     rm -rf "$part"
     die "corepack install of pnpm $PNPM_VER failed (checksum or download)"
   fi
-  [ "$(corepack_hash "$part/v1/pnpm/$PNPM_VER")" = "sha256.$PNPM_SHA" ] ||
+  if [ "$(corepack_hash "$part/v1/pnpm/$PNPM_VER")" != "sha256.$PNPM_SHA" ]; then
+    rm -rf "$part"
     die "the corepack cache does not hold pnpm $PNPM_VER at the pinned checksum"
+  fi
   # Offline: the registry is a closed port, so this answers from the cache or fails.
   got=$(
     cd "$WORK" || exit 1
     "${cenv[@]}" COREPACK_NPM_REGISTRY=http://127.0.0.1:9 "$ndir/bin/corepack" pnpm --version 2>/dev/null
   ) || got=''
-  [ "$got" = "$PNPM_VER" ] || die "pnpm --version printed '$got' from the cache, expected $PNPM_VER"
+  if [ "$got" != "$PNPM_VER" ]; then
+    rm -rf "$part"
+    die "pnpm --version printed '$got' from the cache, expected $PNPM_VER"
+  fi
   rm -rf "$COREPACK_ROOT"
   mv "$part" "$COREPACK_ROOT"
 fi
@@ -383,23 +389,35 @@ if [ -n "$RUST_VER" ]; then
 fi
 
 # -- apt packages (the VM's signed Ubuntu archive) --
-pg_had_main=0
-if [ -n "$PG_MAJOR" ]; then
-  [ ! -d "/etc/postgresql/$PG_MAJOR/main" ] || pg_had_main=1
-  # Ask postgresql-common for no "main" cluster on install; one it makes anyway is dropped below.
-  install -d -m 0755 -o root -g root /etc/postgresql-common /etc/postgresql-common/createcluster.d
-  printf '# Written by vm/toolchain.sh: steps start their own server; no system cluster.\ncreate_main_cluster = false\n' \
-    >/etc/postgresql-common/createcluster.d/60-asf.conf
-fi
+# clusters: "<version> <name>" of every Postgres cluster postgresql-common knows (none without it).
+clusters() {
+  command -v pg_lsclusters >/dev/null 2>&1 || return 0
+  pg_lsclusters -h 2>/dev/null | awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[A-Za-z0-9_.-]+$/ { print $1, $2 }'
+}
 if [ "${#PACKAGES[@]}" -gt 0 ]; then
   need=()
   for p in "${PACKAGES[@]}"; do
     dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || need+=("$p")
   done
   if [ "${#need[@]}" -gt 0 ]; then
+    # Any package may pull in a Postgres server (postgresql, postgresql-contrib, postgis...): ask
+    # postgresql-common for no "main" cluster before every install, and drop below any cluster the
+    # install made anyway, so no system server listens on 127.0.0.1:5432. Clusters that were there
+    # before are the owner's and stay.
+    install -d -m 0755 -o root -g root /etc/postgresql-common /etc/postgresql-common/createcluster.d
+    printf '# Written by vm/toolchain.sh: steps start their own server; no system cluster.\ncreate_main_cluster = false\n' \
+      >/etc/postgresql-common/createcluster.d/60-asf.conf
+    clusters_before=$(clusters)
     say "installing ${need[*]}"
     apt-get update -qq
     apt-get install -y -qq --no-install-recommends "${need[@]}" >/dev/null || die "apt-get install failed"
+    while read -r cver cname; do
+      [ -n "$cver" ] || continue
+      if ! grep -qxF "$cver $cname" <<<"$clusters_before"; then
+        say "dropping the system cluster $cver/$cname the install created"
+        pg_dropcluster --stop "$cver" "$cname" </dev/null || die "cannot drop the cluster $cver/$cname"
+      fi
+    done < <(clusters)
   fi
 fi
 
@@ -407,12 +425,6 @@ fi
 pg_version=''
 if [ -n "$PG_MAJOR" ]; then
   pgbin=/usr/lib/postgresql/$PG_MAJOR/bin
-  # A system cluster this install created would be a server outside every step: drop it. One that
-  # was there before is the owner's and stays.
-  if [ "$pg_had_main" = 0 ] && [ -d "/etc/postgresql/$PG_MAJOR/main" ]; then
-    say "dropping the system cluster $PG_MAJOR/main the package created"
-    pg_dropcluster --stop "$PG_MAJOR" main || die "cannot drop the cluster $PG_MAJOR/main"
-  fi
   for b in "${POSTGRES_LINKS[@]}"; do
     [ -x "$pgbin/$b" ] || die "no $b in $pgbin"
     link "$pgbin/$b" "$b"
