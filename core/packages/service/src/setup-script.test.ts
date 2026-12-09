@@ -1,6 +1,7 @@
 // AU-11: the owner's setup script (core/scripts/poc-setup.sh) and start script (poc.sh), driven
 // step by step. Each case sources the script into a fresh bash with a temporary HOME, a stub `gh`
-// and `xdg-open` on PATH, and the answers in a file (ASF_SETUP_TTY), then calls one step.
+// and URL opener (`xdg-open` on Linux, `open` on macOS) on PATH, and the answers in a file
+// (ASF_SETUP_TTY), then calls one step.
 //   #2   a GitHub App value is kept as soon as it is valid; a bad key path is asked again; a
 //        rerun asks only for what is missing and never reopens the new-App page.
 //   plan rulesets on a private repo on GitHub Free: said plainly, nothing applied.
@@ -47,7 +48,10 @@ beforeEach(async () => {
   await mkdir(home, { recursive: true });
   await mkdir(bin, { recursive: true });
   await writeFile(join(bin, 'gh'), GH_STUB, { mode: 0o755 });
+  // open_url calls `open` on macOS and `xdg-open` elsewhere: stub both, so no real browser opens
+  // and the pages opened are counted on either platform.
   await writeFile(join(bin, 'xdg-open'), OPEN_STUB, { mode: 0o755 });
+  await writeFile(join(bin, 'open'), OPEN_STUB, { mode: 0o755 });
 });
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });
