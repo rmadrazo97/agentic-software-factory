@@ -20,6 +20,8 @@
 // declaration, a known inert attribute on a line of its own. That is the one reason the tool may
 // leave a file out; a file with any other line, in another language, a symlink, or a file the
 // classifier cannot read is still `not-in-report`. No file is ever passed by its name.
+// The config's excludes take files out of the rule. A folder-name exclude (`**/build/**`) does not
+// apply to the folders below a Rust crate's `src` folder, which are modules (issue 56; isCode).
 // Green when no changed file is code, or no changed code file breaks the rule. Anything the rule
 // cannot read (no merge base, no coverage file, a bad config, diff-cover failing or printing an
 // unknown shape) is red: the rule fails closed. diff-cover (pinned, Apache-2.0) measures the
@@ -82,14 +84,35 @@ export function parseConfig(text) {
   }
   if (!isStringList(raw.code) || raw.code.length === 0) return { ok: false, detail: 'code must list globs' };
   if (raw.exclude !== undefined && !isStringList(raw.exclude)) return { ok: false, detail: 'exclude must list globs' };
-  return {
-    ok: true,
-    config: { coverage: c, code: raw.code.map(globToRegExp), exclude: (raw.exclude ?? []).map(globToRegExp) },
-  };
+  const exclude = (raw.exclude ?? []).map((g) => ({ re: globToRegExp(g), folder: isFolderGlob(g) }));
+  return { ok: true, config: { coverage: c, code: raw.code.map(globToRegExp), exclude } };
 }
 
+// An exclude by folder name at any depth: it starts with `**/` and ends with `/**`.
+function isFolderGlob(glob) {
+  return glob.length > 6 && glob.startsWith('**/') && glob.endsWith('/**');
+}
+
+// A Rust path cut to its first `src` folder and its file name (`a/src/b/c/x.rs` -> `a/src/x.rs`),
+// or null when it is not a `.rs` file in a folder below a `src` folder.
+function rustSrcTreeCut(path) {
+  if (extname(path) !== '.rs') return null;
+  const parts = path.split('/');
+  const i = parts.indexOf('src');
+  if (i === -1 || i >= parts.length - 2) return null;
+  return [...parts.slice(0, i + 1), parts[parts.length - 1]].join('/');
+}
+
+// True when a code glob matches the path and no exclude does. Issue 56: inside a crate's `src`
+// tree, Rust folders named `build`, `tests`, `fixtures` or `dist` are modules (`pub mod build;`
+// loads `src/build/mod.rs`), not build output or Cargo's tests, which sit at the crate root next
+// to `src`. So for such a `.rs` path, a folder-name exclude must also match the path cut at `src`
+// (rustSrcTreeCut). That only ever excludes less. Any other path, and any other exclude (an
+// anchored one such as `.github/**`, or a file-name one such as `**/*_test.*`), matches as before.
 export function isCode(config, path) {
-  return config.code.some((r) => r.test(path)) && !config.exclude.some((r) => r.test(path));
+  if (!config.code.some((r) => r.test(path))) return false;
+  const cut = rustSrcTreeCut(path);
+  return !config.exclude.some((e) => e.re.test(path) && (cut === null || !e.folder || e.re.test(cut)));
 }
 
 /** Repo-relative paths a coverage file names (lcov `SF:`, or Cobertura XML `filename` under `source`). */
