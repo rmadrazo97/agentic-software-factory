@@ -232,3 +232,67 @@ describe('appTrackerRefs', () => {
     expect(appTrackerRefs(null, 'GH')).toEqual([]);
   });
 });
+
+describe('issue #35: the poll label on each app tracker', () => {
+  it('off (no app tracker): nothing is checked and nothing is listed', async () => {
+    const s = setup();
+    await s.routed.changedSince(null);
+    expect(s.base.ensureLabelCalls).toBe(0);
+    expect(s.routed.appLabels()).toEqual([]);
+  });
+
+  it('a missing label is created before the first poll, once; the poll goes on', async () => {
+    const s = setup({ trackers: ['web'] });
+    const web = s.app('web');
+    expect(s.routed.appLabels()).toEqual([{ app: 'web', repo: WEB, state: 'unknown' }]);
+    web.pollLabel = 'absent';
+    web.fileAs({ kind: 'person', forgeId: 7 }, { title: 't', body: 'b' });
+    const first = await s.routed.changedSince(null);
+    expect(first.items.map((i) => i.key)).toEqual(['WEB-1']);
+    expect(web.labelsCreated).toBe(1);
+    expect(s.routed.appLabels()).toEqual([{ app: 'web', repo: WEB, state: 'ok' }]);
+    expect(s.warnings).toEqual(['tracker.app-tracker-label-created:web']);
+    // Once there, it is not checked again (no call per poll).
+    await s.routed.changedSince(first.cursor);
+    expect(web.ensureLabelCalls).toBe(1);
+    // The control tracker is never asked.
+    expect(s.base.ensureLabelCalls).toBe(0);
+  });
+
+  it('refused (no Issues write): missing, logged once, tried again each poll, the poll goes on', async () => {
+    const s = setup({ trackers: ['web'] });
+    const web = s.app('web');
+    web.pollLabel = 'refused';
+    web.fileAs({ kind: 'person', forgeId: 7 }, { title: 't', body: 'b' });
+    const first = await s.routed.changedSince(null);
+    expect(first.items.map((i) => i.key)).toEqual(['WEB-1']);
+    expect(s.routed.appLabels()).toEqual([{ app: 'web', repo: WEB, state: 'missing' }]);
+    await s.routed.changedSince(first.cursor);
+    expect(web.ensureLabelCalls).toBe(2);
+    expect(s.warnings).toEqual(['tracker.app-tracker-label-missing:web']);
+    // The owner gives the App Issues write: the next poll creates it.
+    web.pollLabel = 'absent';
+    await s.routed.changedSince(first.cursor);
+    expect(s.routed.appLabels()).toEqual([{ app: 'web', repo: WEB, state: 'ok' }]);
+    expect(s.warnings).toEqual(['tracker.app-tracker-label-missing:web', 'tracker.app-tracker-label-created:web']);
+  });
+
+  it('a failed check is unknown and never stops the poll', async () => {
+    const s = setup({ trackers: ['web'] });
+    const web = s.app('web');
+    web.pollLabel = 'fail';
+    web.fileAs({ kind: 'person', forgeId: 7 }, { title: 't', body: 'b' });
+    const first = await s.routed.changedSince(null);
+    expect(first.items.map((i) => i.key)).toEqual(['WEB-1']);
+    expect(s.routed.appLabels()).toEqual([{ app: 'web', repo: WEB, state: 'unknown' }]);
+    expect(s.warnings).toEqual(['tracker.app-tracker-label-unchecked:web']);
+  });
+
+  it('an app that takes no requests is not polled, so its label stays unchecked (never reported ok)', async () => {
+    const s = setup({ trackers: ['web'], noRequest: ['web'] });
+    s.app('web').pollLabel = 'absent';
+    await s.routed.changedSince(null);
+    expect(s.app('web').ensureLabelCalls).toBe(0);
+    expect(s.routed.appLabels()).toEqual([{ app: 'web', repo: WEB, state: 'unknown' }]);
+  });
+});

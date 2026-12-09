@@ -49,6 +49,7 @@ import {
   type Actor,
   type AddOnPackContents,
   type AnswerStepInput,
+  type AppTrackerLabelState,
   type AutoMergeBlocker,
   type BuildInput,
   type ConfigView,
@@ -1368,6 +1369,11 @@ export interface ServiceContext {
   readonly budget: Budget;
   /** v0.8: the tracker door (3.2): items live in the client's tracker (inv-70). */
   readonly tracker: Tracker;
+  /**
+   * Issue #35: each app tracker's poll label (`apps.<app>.tracker: issues`), for `factory status`.
+   * Absent: no app trackers are wired (no `deploy.tracker`); empty: none configured.
+   */
+  readonly appTrackerLabels?: () => { app: string; repo: Repo; state: AppTrackerLabelState }[];
   /** v0.8: where the nightly `age`-encrypted dump goes (3.1, inv-82). */
   readonly dumpStore: DumpStore;
   /** v0.8: people's levels from host teams and their opaque IDs (3.5, inv-78). */

@@ -5,6 +5,7 @@ import {
   ADVISORY_SEVERITIES,
   type AuthorOf,
   type CreateItem,
+  type EnsureLabelResult,
   EVENT_KINDS,
   type ItemComment,
   type ItemFacts,
@@ -315,6 +316,27 @@ export class FakeTracker implements Tracker {
     if (a.kind === 'app-on-behalf' || a.kind === 'factory') return { forgeId: null, reason: 'app' };
     if (a.kind === 'bot') return { forgeId: null, reason: 'bot' };
     return { forgeId: null, reason: 'missing' };
+  }
+
+  // ---- issue #35: the poll label ----
+
+  /**
+   * The poll label on the fake's repo: `present`, `absent` (`ensureLabel` creates it), `refused`
+   * (absent, and the App may not create it) or `fail` (the forge is down).
+   */
+  pollLabel: 'present' | 'absent' | 'refused' | 'fail' = 'present';
+  /** How many times `ensureLabel` created the label, and how many times it was called. */
+  labelsCreated = 0;
+  ensureLabelCalls = 0;
+
+  async ensureLabel(): Promise<EnsureLabelResult> {
+    this.ensureLabelCalls++;
+    if (this.pollLabel === 'fail') throw new TrackerError('unavailable', 'tracker: the forge is down');
+    if (this.pollLabel === 'refused') return 'refused';
+    if (this.pollLabel === 'present') return 'exists';
+    this.pollLabel = 'present';
+    this.labelsCreated++;
+    return 'created';
   }
 
   // AU-1

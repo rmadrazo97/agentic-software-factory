@@ -12,7 +12,13 @@
 // never stops the control tracker's poll: its cursor stays where it was (read again next poll).
 // An app tracker is polled only while its app takes requests (`requestApp`): an item there could
 // not be placed and would hold the poll's cursor (correctness review 9).
+//
+// Issue #35: before an app tracker's poll, its poll label is made sure of (`Tracker.ensureLabel`:
+// created through the App when missing), until once it is there; a person cannot put a label that
+// does not exist on an issue. A refusal (the App holds no Issues write there) or a failure is kept
+// for `factory status` (`appLabels`) and tried again on the next poll; it never stops a poll.
 import {
+  type AppTrackerLabelState,
   appTrackerKeyPrefix,
   type CreateItem,
   type EffectiveConfig,
@@ -30,7 +36,20 @@ export const MAX_APP_TRACKERS = 10;
 const CURSOR_MAX = 512;
 const TAG = 'at1';
 
-export type AppTrackerWarning = 'tracker.app-tracker-too-many' | 'tracker.app-tracker-poll-failed';
+export type AppTrackerWarning =
+  | 'tracker.app-tracker-too-many'
+  | 'tracker.app-tracker-poll-failed'
+  // Issue #35: the poll label on an app tracker's repo, logged when its state changes.
+  | 'tracker.app-tracker-label-created'
+  | 'tracker.app-tracker-label-missing'
+  | 'tracker.app-tracker-label-unchecked';
+
+/** Issue #35: one app tracker's poll label, as `factory status` shows it. */
+export interface AppTrackerLabelView {
+  app: string;
+  repo: Repo;
+  state: AppTrackerLabelState;
+}
 
 export interface RoutedTrackerDeps {
   /** The control tracker (privacy-guarded, `privateTracker`). */
@@ -107,11 +126,38 @@ function formatRoutedCursor(base: string, apps: ReadonlyMap<string, string>): st
 }
 
 /** The routing tracker (see the header). `forApp` answers the app's own tracker, or null. */
-export function routedTracker(d: RoutedTrackerDeps): Tracker & { forApp(app: string): Tracker | null } {
+export function routedTracker(d: RoutedTrackerDeps): Tracker & {
+  forApp(app: string): Tracker | null;
+  /** Issue #35: each configured app tracker's poll label, by app name (empty: none configured). */
+  appLabels(): AppTrackerLabelView[];
+} {
   const made = new Map<string, Tracker>();
+  // Issue #35: the poll label's state per app tracker (same key as `made`); absent: not checked.
+  const labels = new Map<string, AppTrackerLabelState>();
   const refs = (): AppTrackerRef[] => appTrackerRefs(d.config(), d.base.keyPrefix, d.baseRepo);
+  const idOf = (r: AppTrackerRef): string => `${r.app}|${r.repo.owner}/${r.repo.name}|${r.keyPrefix}`.toLowerCase();
+  /** Issue #35: makes sure of the poll label until it is there. Never throws. */
+  const ensureLabel = async (r: AppTrackerRef): Promise<void> => {
+    const id = idOf(r);
+    const prev = labels.get(id);
+    const t = trackerOf(r);
+    if (prev === 'ok' || !t.ensureLabel) return;
+    let next: AppTrackerLabelState;
+    let created = false;
+    try {
+      const got = await t.ensureLabel();
+      created = got === 'created';
+      next = got === 'refused' ? 'missing' : 'ok';
+    } catch {
+      next = 'unknown';
+    }
+    labels.set(id, next);
+    if (created) d.warn?.('tracker.app-tracker-label-created', { app: r.app });
+    else if (next !== prev && next === 'missing') d.warn?.('tracker.app-tracker-label-missing', { app: r.app });
+    else if (next !== prev && next === 'unknown') d.warn?.('tracker.app-tracker-label-unchecked', { app: r.app });
+  };
   const trackerOf = (r: AppTrackerRef): Tracker => {
-    const id = `${r.app}|${r.repo.owner}/${r.repo.name}|${r.keyPrefix}`.toLowerCase();
+    const id = idOf(r);
     let t = made.get(id);
     if (!t) {
       t = d.make(r.repo, r.keyPrefix);
@@ -132,6 +178,9 @@ export function routedTracker(d: RoutedTrackerDeps): Tracker & { forApp(app: str
     forApp(app) {
       const r = refs().find((x) => x.app === app);
       return r ? trackerOf(r) : null;
+    },
+    appLabels() {
+      return refs().map((r) => ({ app: r.app, repo: { ...r.repo }, state: labels.get(idOf(r)) ?? 'unknown' }));
     },
     async create(i: CreateItem) {
       if (i?.kind === 'request') {
@@ -174,6 +223,7 @@ export function routedTracker(d: RoutedTrackerDeps): Tracker & { forApp(app: str
       // Cursors of app trackers not polled now (app off for a while) are kept, so nothing is re-read.
       for (const [p, c] of parsed.apps) next.set(p, c);
       for (const r of polled.slice(0, MAX_APP_TRACKERS)) {
+        await ensureLabel(r);
         try {
           const got = await trackerOf(r).changedSince(parsed.apps.get(r.keyPrefix) ?? null);
           // The repository names the app: the item's own `app:` labels are not read.

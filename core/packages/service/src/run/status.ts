@@ -65,6 +65,18 @@ export function mayShowBrief(item: Pick<WorkItem, 'origin' | 'requesterId' | 'ra
   return item.requesterId !== null && item.raise != null && !item.raise.private;
 }
 
+/**
+ * Issue #35: each app tracker's poll label with the deployment's label name, for factory `status`.
+ * Empty (the field is then left out, so earlier installs read the same) without app trackers.
+ */
+export function appTrackersView(
+  ctx: Pick<ServiceContext, 'config' | 'appTrackerLabels'>,
+): NonNullable<FactoryStatus['appTrackers']> {
+  const label = ctx.config.deploy?.tracker?.label;
+  if (!label || !ctx.appTrackerLabels) return [];
+  return ctx.appTrackerLabels().map((l) => ({ app: l.app, repo: { ...l.repo }, label, state: l.state }));
+}
+
 async function factoryStatus(
   ctx: ServiceContext,
   health: HealthProvider,
@@ -81,6 +93,7 @@ async function factoryStatus(
   const config = ctx.factory.current();
   // P-H1: a review agent that cannot run is said here, not only in the log.
   const kit = config ? await reviewKitState(ctx, config) : undefined;
+  const appTrackers = appTrackersView(ctx);
   return {
     kind: 'factory',
     health: await health(ctx),
@@ -94,6 +107,7 @@ async function factoryStatus(
     items,
     ...(config ? { autoMerge: autoMergeSwitchView(config) } : {}),
     ...(kit ? { reviewAgent: { kit } } : {}),
+    ...(appTrackers.length > 0 ? { appTrackers } : {}),
   };
 }
 

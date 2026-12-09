@@ -162,6 +162,36 @@ describe('factory status, top-down', () => {
     expect(await out('status', '-v')).toContain('review agent ok');
   });
 
+  // Issue #35: an app tracker's poll label the App may not create: nobody could file work there.
+  it("an app tracker's missing label: attention, and one line with the fix", async () => {
+    const tracker = (state: 'ok' | 'missing' | 'unknown') => ({
+      app: 'getrusty',
+      repo: { owner: 'o', name: 'getrusty' },
+      label: 'factory',
+      state,
+    });
+    t.server.on('status', () => factoryStatus({ appTrackers: [tracker('missing')] }));
+    const lines = await out('status');
+    isTopDown(lines);
+    expect(lines[0]).toBe('attention · no open items');
+    const fix =
+      'getrusty: label factory missing on o/getrusty, and the App may not create it: give the App Issues "Read and write" on o/getrusty, or run `gh label create factory -R o/getrusty`';
+    expect(lines[1]).toBe(`App tracker ${fix}`);
+    expect(await out('status', '-v')).toContain(`app tracker  ${fix}`);
+    // Created (or there), and not checked yet: no attention; the detail view says which.
+    t.server.on('status', () => factoryStatus({ appTrackers: [tracker('ok')] }));
+    expect((await out('status'))[0]).toBe('ok · no open items');
+    expect(await out('status', '-v')).toContain('app tracker  getrusty: label factory on o/getrusty ok');
+    t.server.on('status', () => factoryStatus({ appTrackers: [tracker('unknown')] }));
+    expect((await out('status'))[0]).toBe('ok · no open items');
+    expect(await out('status', '-v')).toContain(
+      "app tracker  getrusty: label factory on o/getrusty not checked yet, or the check failed (tried before each poll of the app's issues while it takes requests)",
+    );
+    // No app tracker: no line at all (earlier installs read the same).
+    t.server.on('status', () => factoryStatus({}));
+    expect((await out('status', '-v')).some((l) => l.startsWith('app tracker'))).toBe(false);
+  });
+
   it('one item: what it is, where it is, what is next, the last event', async () => {
     t.server.on('status', () =>
       itemStatus({
