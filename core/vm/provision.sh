@@ -8,7 +8,8 @@
 # <folder> holds: provision.sh, asf-runner, nftables.conf, skel/, asf-ctl.pub (the service's
 # runner key) and provision.env (key=value lines: claude_version, api_port, mcp_port). AU-7: also
 # toolchain.sh and toolchains.lock (Node 24 LTS and corepack from the official tarball, checked
-# against the pinned table; Ubuntu's Node 18 is no longer installed: issue #5).
+# against the pinned table; Ubuntu's Node 18 is no longer installed: issue #5), and the pinned
+# pnpm in a root-owned corepack cache that the run user's skeleton links to (issue #5).
 # Safe to run again: every step converges to the same state. Prints
 # `ASF-PROVISION-OK <claude version> <harness binary path>` as its last line on success.
 #
@@ -305,8 +306,9 @@ systemctl restart asf-nftables.service
 nft list table inet asf >/dev/null || die "the nftables rule is not loaded"
 
 # ---- toolchains (AU-7): Node LTS and corepack for every step, checked against the pinned table ----
-# node=default keeps the major a `factory vm toolchain sync` recorded, else Node 24. Nothing else
-# (Rust, packages) is touched here.
+# node=default keeps the major a `factory vm toolchain sync` recorded, else Node 24. The pinned
+# pnpm goes into the corepack cache and the skeleton just installed above links it. Nothing else
+# (Rust, packages, Postgres) is touched here.
 printf 'node=default\n' >"$SRC/toolchains.env"
 bash "$SRC/toolchain.sh" apply --src "$SRC" || die "toolchain.sh failed"
 [ -x /usr/local/bin/npm ] || die "no npm at /usr/local/bin/npm"

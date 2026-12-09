@@ -175,6 +175,10 @@ export interface Toolchains {
    * @maxItems 64
    */
   packages?: string[];
+  /**
+   * A Postgres major for the app's tests (16, the one Ubuntu 24.04 ships): the server binaries only. No server runs in the VM; a step starts its own on a unix socket in a private folder (no TCP), e.g. scripts/dev-pg.sh run -- <tests>.
+   */
+  postgres?: 16;
 }
 /**
  * The team chat door's settings the factory chooses (read only while the deployment turns the door on). Omitted: history false.

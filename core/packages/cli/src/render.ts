@@ -502,6 +502,7 @@ export function renderToolchains(t: AppToolchains): string {
   if (t.rust !== undefined) {
     parts.push(`rust ${line(t.rust)}${t.rustComponents?.length ? ` (${t.rustComponents.join(', ')})` : ''}`);
   }
+  if (t.postgres !== undefined) parts.push(`postgres ${t.postgres}`);
   if (t.packages?.length) parts.push(`packages ${t.packages.map(line).join(' ')}`);
   return parts.join(', ') || 'none';
 }
