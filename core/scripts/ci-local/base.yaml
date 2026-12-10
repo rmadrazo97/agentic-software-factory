@@ -26,5 +26,9 @@ provision:
       set -euxo pipefail
       export DEBIAN_FRONTEND=noninteractive
       apt-get update
-      apt-get install -y docker.io git curl jq unzip zip build-essential python3 python3-venv python3-pip ca-certificates
+      # What core.yml expects from GitHub's ubuntu-24.04 image: Docker, PostgreSQL 16 binaries (the server
+      # stays off; tests start their own), shellcheck, Python venv, and build tools.
+      apt-get install -y docker.io git curl jq unzip zip build-essential python3 python3-venv python3-pip ca-certificates \
+        postgresql-16 postgresql-client-16 shellcheck
       systemctl enable --now docker
+      systemctl disable --now postgresql

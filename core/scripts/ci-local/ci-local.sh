@@ -8,6 +8,9 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 RUNNER_VERSION=2.339.0
 RUNNER_SHA256=e129f0ffb318df105d5bfe077981e1e064fda500be5e9f115574f490d0e21429  # actions-runner-linux-arm64
+# A system-wide node, as on GitHub's image: steps that run `sudo bash <script>` don't see setup-node's PATH.
+NODE_VERSION=24.24.0
+NODE_SHA256=1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31  # node-v24.24.0-linux-arm64.tar.xz
 log() { echo "$(date -u +%FT%TZ) $*"; }
 
 cmd_base() {
@@ -26,7 +29,11 @@ cmd_base() {
     curl -fsSL -o r.tgz "https://github.com/actions/runner/releases/download/v$1/actions-runner-linux-arm64-$1.tar.gz"
     echo "$2  r.tgz" | sha256sum -c - && tar xzf r.tgz && rm r.tgz
     sudo DEBIAN_FRONTEND=noninteractive ./bin/installdependencies.sh >/dev/null
-    sudo usermod -aG docker "$(id -un)"' _ "$RUNNER_VERSION" "$RUNNER_SHA256"
+    sudo usermod -aG docker "$(id -un)"
+    cd /tmp && curl -fsSL -o node.tar.xz "https://nodejs.org/dist/v$3/node-v$3-linux-arm64.tar.xz"
+    echo "$4  node.tar.xz" | sha256sum -c -
+    sudo tar -xJf node.tar.xz -C /usr/local --strip-components=1 --exclude CHANGELOG.md --exclude LICENSE --exclude README.md
+    rm node.tar.xz' _ "$RUNNER_VERSION" "$RUNNER_SHA256" "$NODE_VERSION" "$NODE_SHA256"
   limactl stop asf-ci-base
   log "asf-ci-base ready"
 }
