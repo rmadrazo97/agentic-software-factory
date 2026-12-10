@@ -334,19 +334,80 @@ async function moved(ctx: ServiceContext, item: WorkItem, write: () => Promise<u
 // a month or limit that defers, starts nothing ('deferred'); an unreadable tracker 'unavailable'.
 // A triage that fails leaves the item `triaged` with its earlier draft (the store refuses the
 // `created → failed` move; logged as `item-moved`). ----
-/** The heading of the answer appended to the request text (fixed). */
-export const ANSWER_HEADING = "The requester's answer to the brief's open questions:";
+// Issue #63 (getrusty #36, #37: each answer brought back questions that re-confirmed the last
+// ones): every answered round goes to triage, not only the newest answer. Each round is the
+// draft's numbered questions and the requester's answer to them, oldest first, under one fixed
+// heading the core triage skill names: they are settled, never asked again or re-confirmed. A fixed
+// footer says how many rounds are used; at `QUESTION_ROUNDS_MAX` the skill turns any doubt that does
+// not block into an assumption stated in the intent. All of it is data in the request (plan §4
+// rule 5); the brief's shape, hash and accept binding are unchanged. The cap is the skill's: the
+// service does not rewrite triage's output (the header of this file).
+/** The heading of the answered rounds appended to the request text (fixed; the triage skill names it). */
+export const SETTLED_HEADING =
+  "Settled decisions: the brief's earlier questions and the requester's answers, oldest first. Each answer is final.";
+/** Question rounds before triage states its remaining doubts as assumptions *(ours, issue #63)*. */
+export const QUESTION_ROUNDS_MAX = 2;
+/** The request text kept at least, in UTF-16 units, however long the answered rounds *(ours)*. */
+const REQUEST_FLOOR = Math.floor(TRIAGE_TEXT_MAX / 2);
 
+/** One answered round: a draft's open questions (masked brief text) and the masked answer to them. */
+export interface AnswerRound {
+  questions: readonly string[];
+  answer: string;
+}
+
+/** The fixed footer: how many question rounds are used (the triage skill reads it). */
+export function roundsUsedLine(used: number): string {
+  return `Question rounds used: ${used} of ${QUESTION_ROUNDS_MAX}.`;
+}
+
+/**
+ * The answered rounds as the text appended to the request, at most `max` units. Pure. Too long:
+ * the oldest rounds are left out first (a fixed line says so); the newest round is always kept, its
+ * answer cut to fit. The footer counts every round, left out or not.
+ */
+export function answersTail(rounds: readonly AnswerRound[], max: number): string {
+  const foot = `\n---\n${roundsUsedLine(rounds.length)}`;
+  const render = (from: number, lastAnswer?: string): string => {
+    const parts = rounds.slice(from).map((r, i) => {
+      const n = from + i + 1;
+      const qs = r.questions.map((q, k) => `${k + 1}. ${q}`).join('\n');
+      const answer = i === rounds.length - from - 1 && lastAnswer !== undefined ? lastAnswer : r.answer;
+      return `Round ${n} questions:\n${qs}\nRound ${n} answer:\n${answer}`;
+    });
+    const left =
+      from === 0
+        ? ''
+        : from === 1
+          ? '(Round 1 left out for length.)\n\n'
+          : `(Rounds 1 to ${from} left out for length.)\n\n`;
+    return `\n\n---\n${SETTLED_HEADING}\n${left}${parts.join('\n\n')}${foot}`;
+  };
+  const last = rounds.length - 1;
+  for (let from = 0; from < last; from++) {
+    const t = render(from);
+    if (t.length <= max) return t;
+  }
+  const t = render(Math.max(0, last));
+  if (t.length <= max || last < 0) return t;
+  const answer = rounds[last]?.answer ?? '';
+  return render(last, answer.slice(0, Math.max(0, answer.length - (t.length - max))));
+}
+
+/**
+ * AU-2, issue #63: re-triage with every answered round (oldest first; the newest is the answer that
+ * acts now). No round: 'unavailable', nothing starts.
+ */
 export async function retriageWithAnswer(
   ctx: ServiceContext,
   item: WorkItem,
-  maskedAnswer: string,
+  rounds: readonly AnswerRound[],
 ): Promise<'ran' | 'deferred' | 'unavailable'> {
   const config = ctx.factory.current();
-  if (!config || item.state !== 'triaged' || !isTrackerItem(item)) return 'unavailable';
+  if (!config || item.state !== 'triaged' || !isTrackerItem(item) || rounds.length === 0) return 'unavailable';
   const read = await triageTextOf(ctx, item.key);
   if (!read.ok) return 'unavailable';
-  const tail = `\n\n---\n${ANSWER_HEADING}\n${maskedAnswer}`;
+  const tail = answersTail(rounds, TRIAGE_TEXT_MAX - Math.min(read.text.length, REQUEST_FLOOR));
   const room = Math.max(0, TRIAGE_TEXT_MAX - tail.length);
   let text = `${read.text.length > room ? read.text.slice(0, room) : read.text}${tail}`.slice(0, TRIAGE_TEXT_MAX);
   if (ctx.redactor) {

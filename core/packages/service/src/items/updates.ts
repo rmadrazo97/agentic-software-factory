@@ -18,7 +18,9 @@
 // AU fixes S-L2: triage's questions are posted in `brief` mode only where the issue's own words
 // already are: a private issue repository, or an issue its requester wrote (they asked it there);
 // otherwise the comment says how many questions there are and where to read them. `detailed` posts
-// them as before. A rule's control-repo commit is not posted (status and the review brief keep it).
+// them as before. Issue #63: also an issue the factory filed itself for the request (a CLI request,
+// an export, a follow-up: the issue's text is the masked request the factory posted there), so the
+// requester answers the numbered questions inline instead of leaving GitHub to read them. A rule's control-repo commit is not posted (status and the review brief keep it).
 // AU fixes C-L2: a conflict handed to a person (`conflict.needs_you`) and a change request handed
 // over to a follow-up (`followup.created`, the run cancelled) are posted too. Their claims reuse the
 // store's kinds (`needs-you`, `failed`) with refs of their own (`conflict:…`, `handover-…`).
@@ -438,7 +440,13 @@ export function issueRepoOf(d: Pick<UpdatesDeps, 'tracker' | 'config' | 'factory
  * the brief's intent and criteria are). `brief`: only where the issue's words already are, so the
  * questions add nothing a stranger could not read there: the issue's repository is private (the
  * forge says so; unreadable is public), or the forge records the item's requester as the issue's
- * author (they asked it themselves, on that issue). Never throws: any failure is "no".
+ * author (they asked it themselves, on that issue), or (issue #63) the issue was made through an
+ * App and the item is not gated. A polled issue no person wrote is gated for good (`gate.ts`; the
+ * database keeps it so), so a commentable item whose issue an App made is one the factory filed
+ * itself, with the masked request as its text. Triage reads that text and the issue's comments and
+ * nothing else (no tools, no checkout), so its questions hold no words the issue does not.
+ * Still "no": a public issue a person other than the requester wrote, or an unreadable author.
+ * Never throws: any failure is "no".
  */
 export async function mayPostQuestions(d: UpdatesDeps, item: WorkItem, mode: TrackerUpdateMode): Promise<boolean> {
   if (mode === 'detailed') return true;
@@ -451,6 +459,8 @@ export async function mayPostQuestions(d: UpdatesDeps, item: WorkItem, mode: Tra
   }
   try {
     const author = await d.tracker.authorOf(trackerKey);
+    // Issue #63: an issue the factory filed (see above); `mayComment` already refused a gated item.
+    if (author.reason === 'app' && mayComment(item)) return true;
     if (author.reason !== 'user' || author.forgeId === null) return false;
     const requester =
       item.requesterId ??

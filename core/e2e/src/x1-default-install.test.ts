@@ -62,6 +62,12 @@
 // output and every MCP tool's listed schema are unchanged. Re-recorded for `status.output` only on
 // the owner's go-ahead (2026-12-09).
 //
+// Issue #63 (triage re-asked answered questions): the core triage skill gains "Answers to earlier
+// questions" (answered rounds are settled; a new question only when new and blocking; after 2
+// rounds a doubt that does not block is an assumption in the intent). Only `kitText.triage`'s hash
+// moved; every schema, stdin sentence, golden and the session text are unchanged. Re-recorded for
+// that hash only, for the owner's issue.
+//
 // Issue #12 (not re-recorded: no served schema changed). A default install now writes an optional
 // `check` (a `RUN_FAIL_CHECKS` code) in the `data` of a run's `run.transition` to `failed`, which
 // `status` serves as an open record, and logs run-token MCP calls as `mcp.run_call` in the service
