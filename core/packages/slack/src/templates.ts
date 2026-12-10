@@ -706,7 +706,8 @@ export const SLACK_BRIEF_ROWS = 3;
 export function needsYou(n: NeedsYou): string {
   const lines: string[] = [];
   // At most NEEDS_YOU_RAISED_MAX raised rows, whatever the service sent (agent requests, "Routing" 2).
-  // Issue #65: the service now sends every brief; the digest still shows at most three (docs/03).
+  // Issue #65: the service now sends every brief; this Slack answer still shows at most three (docs/03)
+  // and counts the rest.
   let raised = 0;
   let briefs = 0;
   const rows = n.rows.filter(
