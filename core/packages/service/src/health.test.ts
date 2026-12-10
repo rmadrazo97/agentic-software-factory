@@ -361,3 +361,58 @@ describe('v0.6: the probe behind its own run proxy, the pin on the seat box (3.5
     }
   });
 });
+
+describe('decision 93: slot VMs', () => {
+  it('probes each slot VM in its own slot, never waiting; reports each with its toolchains', async () => {
+    const d = deps();
+    const taken: unknown[] = [];
+    d.store.withSandboxSlot = async (fn, opts) => {
+      taken.push(opts);
+      return { acquired: true as const, value: await fn(opts.slot ?? 1) };
+    };
+    const created: unknown[] = [];
+    const real = d.sandbox;
+    d.sandbox = Object.assign(Object.create(real), {
+      async create(runId: string, stepId: string, opts: { slot?: number }) {
+        created.push(opts.slot ?? 1);
+        if (opts.slot === 3) throw new Error('ssh: connect refused');
+        return real.create(runId, stepId, {});
+      },
+    });
+    const h = createHealth({
+      ...d,
+      slotVms: { count: 3, toolchains: async (k) => (k === 1 ? 'node 24.11.0\n' : 'node 24.11.0\nrust 1.91.0\n') },
+    });
+    expect(h.slots()).toEqual([
+      { slot: 1, vm: 'unknown', rule: 'not-probed', toolchains: null },
+      { slot: 2, vm: 'unknown', rule: 'not-probed', toolchains: null },
+      { slot: 3, vm: 'unknown', rule: 'not-probed', toolchains: null },
+    ]);
+    await h.probe();
+    expect(taken).toEqual([
+      { wait: false, slots: 3, slot: 1 },
+      { wait: false, slots: 3, slot: 2 },
+      { wait: false, slots: 3, slot: 3 },
+    ]);
+    expect(created).toEqual([1, 2, 3]);
+    expect(h.slots()).toEqual([
+      { slot: 1, vm: 'ok', toolchains: ['node 24.11.0'] },
+      { slot: 2, vm: 'ok', toolchains: ['node 24.11.0', 'rust 1.91.0'] },
+      { slot: 3, vm: 'fail', rule: 'vm-unreachable', toolchains: null },
+    ]);
+    expect(await sandbox.list()).toEqual([]);
+  });
+
+  it('one slot (the default): no slot view, and the probe takes the one slot as before', async () => {
+    const d = deps();
+    const taken: unknown[] = [];
+    d.store.withSandboxSlot = async (fn, opts) => {
+      taken.push(opts);
+      return { acquired: true as const, value: await fn(1) };
+    };
+    const h = createHealth(d);
+    await h.probe();
+    expect(taken).toEqual([{ wait: false }]);
+    expect(h.slots()).toBeNull();
+  });
+});

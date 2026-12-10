@@ -349,6 +349,8 @@ export interface Module {
   tick?(ctx: ServiceContext): Promise<void>;
   /** Called once at start-up, after migrations and before the first tick (e.g. restart recovery). */
   start?(ctx: ServiceContext): Promise<void>;
+  /** Decision 93: awaited by the loop's stop after its last tick (the run module's detached runs). */
+  stop?(): Promise<void>;
 }
 
 // ---- steps (WP-12) ----

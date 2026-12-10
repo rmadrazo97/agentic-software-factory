@@ -102,6 +102,7 @@ export interface WorkerOptions {
   /**
    * When true, `tick` starts the run and returns at once; the next tick is a no-op while it is in
    * flight (`whenIdle` awaits it). Default false: `tick` returns when the build step is done.
+   * Decision 93: `run.maxLiveSteps` above 1 always detaches (up to that many runs in flight).
    */
   detach?: boolean;
   /** v0.7: the key file reader for the key route's start checks (default: the key file). */
@@ -182,7 +183,9 @@ export class Worker {
         this.inFlight.delete(p);
       });
     this.inFlight.add(p);
-    if (!this.detach) await p;
+    // Decision 93: with more than one live step, the loop's tick must not wait for a run, or no
+    // second run could start; the loop's stop waits for them instead (`whenIdle`, the module's stop).
+    if (!this.detach && this.maxLive() === 1) await p;
   }
 
   /** Decision 93: runs at once (`run.maxLiveSteps`; one slot VM each in local mode). */

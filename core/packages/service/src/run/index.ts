@@ -145,6 +145,11 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
       await expireWaits(c);
       await worker.tick();
     },
+    // Decision 93: with more than one live step the worker's runs outlive its tick; the loop's
+    // stop waits for them (with one, nothing is in flight once the last tick returned).
+    async stop(): Promise<void> {
+      await worker.whenIdle();
+    },
     async start(c: ServiceContext): Promise<void> {
       bound = c;
       await startUp(c);
