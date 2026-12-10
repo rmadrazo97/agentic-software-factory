@@ -108,8 +108,8 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
   const parked = new ParkedRuns(ctx);
   const liveRunIds = (): Set<string> => {
     const ids = new Set(live.all().flatMap((e) => (e.runId ? [e.runId] : [])));
-    const current = worker.liveRunId();
-    if (current) ids.add(current);
+    // Decision 93: every run the worker drives (one with one slot).
+    for (const id of worker.liveRunIds()) ids.add(id);
     return ids;
   };
   const isLive = (i: { runId: string | null; stepId: string | null }): boolean =>
@@ -120,7 +120,7 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
     name: 'run',
     register(c: ServiceContext, http: Http): void {
       bound = c;
-      http.handle('status', (input, caller) => status(c, input, health, caller));
+      http.handle('status', (input, caller) => status(c, input, health, caller, () => steps.slotLogins()));
       http.handle('kill', (input, caller) => kill(c, control, input, caller));
       http.handle('pause', async (_input, caller) => {
         await control.pause('owner', false, caller.actor);

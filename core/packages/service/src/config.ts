@@ -72,25 +72,28 @@ export function defaultDailyRunCap(mode: string | undefined): number {
 }
 // ---- end AU-11 ----
 
-// ---- draft decision 93: steps live at once ----
-/**
- * The steps the service runs at once today: one. Plan §8's `sandbox-slot` lock, the
- * `run_steps_one_running` index, the worker's one run in flight and the one VM all assume it.
- */
+// ---- decision 93: steps live at once, one Lima VM per slot ----
+/** Steps at once with no `run` block: one (plan §8's one sandbox slot). */
 export const BUILT_LIVE_STEPS = 1;
 /** The largest `run.maxLiveSteps` the file may name: at most four slot VMs (decision 93). */
 export const MAX_LIVE_STEPS = 4;
 /**
- * Decision 93: why a `run.maxLiveSteps` above `BUILT_LIVE_STEPS` is refused, or null. Two live
- * steps in one VM would share its one run user, whose `kill_all` and home reset end the other
- * step; each step at once needs its own slot VM, which is not built yet. Refused, never clamped, so
- * a value the owner sets is never silently ignored.
+ * Decision 93: why a `run.maxLiveSteps` is refused, or null. Two live steps in one VM would share
+ * its one run user, whose `kill_all` and home reset end the other step, so each step at once needs
+ * its own slot VM: slot 1 is `vm`, slots 2..N are `vm.slots`. Only local mode has slot VMs. Refused,
+ * never clamped, so a value the owner sets is never silently ignored.
  */
-export function liveStepsProblem(n: number): string | null {
+export function liveStepsProblem(n: number, o: { local: boolean; slotVms: number }): string | null {
   if (n <= BUILT_LIVE_STEPS) return null;
-  return `run.maxLiveSteps above ${BUILT_LIVE_STEPS} is not built yet: each step at once needs its own slot VM (decision 93). Set it to ${BUILT_LIVE_STEPS} or delete the line`;
+  if (!o.local) {
+    return `run.maxLiveSteps above ${BUILT_LIVE_STEPS} runs in local mode only, one Lima VM per slot (decision 93). Set it to ${BUILT_LIVE_STEPS} or delete the line`;
+  }
+  if (n > o.slotVms) {
+    return `run.maxLiveSteps is more than the slot VMs in vm and vm.slots: each step at once needs its own slot VM (decision 93). Create them with scripts/poc-setup.sh --slots <n>, or lower it`;
+  }
+  return null;
 }
-// ---- end draft decision 93 ----
+// ---- end decision 93 ----
 
 /** Largest config or secret file the service reads. */
 const MAX_FILE_BYTES = 64 * 1024;
@@ -387,14 +390,24 @@ export const ServiceConfigSchema = z
         // An ssh config file for the VM (Lima picks its port at start); the owner's ~/.ssh/config
         // is then never edited (WP-16 request 2).
         sshConfigPath: absPath.optional(),
+        // Decision 93: slots 2..N, one Lima VM each, built like slot 1's (written by setup
+        // `--slots N`). Each VM has its own forced-command key; the ssh config file is shared.
+        slots: z
+          .array(
+            z
+              .object({ sshTarget: z.string().regex(/^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/), sshKeyPath: absPath })
+              .strict(),
+          )
+          .max(MAX_LIVE_STEPS - 1)
+          .optional(),
       })
       .strict(),
     ports: z.object({ api: port, mcp: port }).strict().default({ api: DEFAULT_PORTS.api, mcp: DEFAULT_PORTS.mcp }),
     // AU-11: absent, the cap follows the mode (`defaultDailyRunCap`): a local install on the owner's
     // own seat gets a generous safety net, a cloud install keeps 10. A number here always wins.
     dailyRunCap: z.number().int().min(0).max(MAX_DAILY_RUN_CAP).optional(),
-    // Draft decision 93: how many steps may be live at once. Absent is 1 (today's behaviour); a
-    // larger value is refused by `parseServiceConfig` until slot VMs exist (decision 93).
+    // Decision 93: how many steps may be live at once. Absent is 1 (today's behaviour); more needs
+    // local mode and that many slot VMs (`vm` plus `vm.slots`), or `parseServiceConfig` refuses it.
     run: z
       .object({ maxLiveSteps: z.number().int().min(1).max(MAX_LIVE_STEPS).default(BUILT_LIVE_STEPS) })
       .strict()
@@ -494,6 +507,14 @@ export const ServiceConfigSchema = z
     if (c.deploy?.proxy && c.deploy.proxy.seatPort === c.ports.mcp) {
       ctx.addIssue({ code: 'custom', path: ['deploy', 'proxy', 'seatPort'], message: 'must differ from ports.mcp' });
     }
+    // Decision 93: each slot VM is its own VM with its own forced-command key.
+    const slotVms = [{ sshTarget: c.vm.sshTarget, sshKeyPath: c.vm.sshKeyPath }, ...(c.vm.slots ?? [])];
+    if (new Set(slotVms.map((v) => v.sshTarget)).size !== slotVms.length) {
+      ctx.addIssue({ code: 'custom', path: ['vm', 'slots'], message: 'each slot VM needs its own sshTarget' });
+    }
+    if (new Set(slotVms.map((v) => v.sshKeyPath)).size !== slotVms.length) {
+      ctx.addIssue({ code: 'custom', path: ['vm', 'slots'], message: 'each slot VM needs its own sshKeyPath' });
+    }
     if (c.slackApiTokenPath !== undefined && c.slackApiTokenPath === c.apiTokenPath) {
       ctx.addIssue({ code: 'custom', path: ['slackApiTokenPath'], message: 'must differ from apiTokenPath' });
     }
@@ -522,7 +543,10 @@ export function parseServiceConfig(raw: unknown): ServiceConfig {
     throw new ServiceConfigError('invalid', `service config invalid: ${fields.join(', ')}`, fields);
   }
   // Draft decision 93: the value is the owner's, so it is refused with its reason, never clamped.
-  const live = liveStepsProblem(r.data.run.maxLiveSteps);
+  const live = liveStepsProblem(r.data.run.maxLiveSteps, {
+    local: r.data.deploy?.mode === 'local',
+    slotVms: 1 + (r.data.vm.slots?.length ?? 0),
+  });
   if (live) throw new ServiceConfigError('invalid', `service config invalid: ${live}`, ['run.maxLiveSteps']);
   // AU-11: the mode's default when the file sets no cap.
   return { ...r.data, dailyRunCap: r.data.dailyRunCap ?? defaultDailyRunCap(r.data.deploy?.mode) };

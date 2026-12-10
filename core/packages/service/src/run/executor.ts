@@ -133,6 +133,7 @@ import {
 import { PM_DIR, runException, stepPackageConfig } from './pm-files.js';
 import { afterProxyLoss } from './proxy-lost.js';
 import { launchRaise, withChecksRule, withRaiseSkill } from './raise-launch.js';
+import { seatLoginFailed } from './slot-login.js';
 import { runStartFrom } from './status.js';
 import type { StepInputs } from './step-inputs.js';
 
@@ -192,6 +193,7 @@ export class Executor implements StepExecutor {
   private readonly heartbeatMs: number;
   private readonly seatTools: SeatStepTools | null;
   private readonly leaseOpts: LeaseOptions;
+  private readonly logins = new Map<number, 'ok' | 'broken'>();
 
   constructor(
     private readonly ctx: () => ServiceContext,
@@ -207,34 +209,62 @@ export class Executor implements StepExecutor {
     this.leaseOpts = opts.lease ?? {};
   }
 
+  /** Decision 93: how many sandbox slots there are (`run.maxLiveSteps`; one Lima VM each in local mode). */
+  slots(): number {
+    return this.ctx().config.run?.maxLiveSteps ?? 1;
+  }
+
+  /**
+   * Decision 93: each slot's seat login as its last step showed it (`factory status`): `broken`
+   * when the step failed on the login, `ok` when one succeeded. Absent: no step there yet.
+   */
+  slotLogins(): ReadonlyMap<number, 'ok' | 'broken'> {
+    return this.logins;
+  }
+
   /**
    * Ends a `running` step that no executor owns any more (its end was never recorded, M5), so it
-   * cannot wedge the queue. Takes the sandbox slot without waiting: a holder elsewhere means a
-   * step may be live there. True when no step is running afterwards.
+   * cannot wedge the queue. Takes that step's slot without waiting: a holder elsewhere means a
+   * step may be live there. True when a slot is free afterwards (with one slot: no step is running).
    */
   async reapOrphanStep(): Promise<boolean> {
     const store = this.ctx().store;
-    const running = await store.getRunningStep();
-    if (!running) return true;
-    // A step of this process is live, or about to take the slot: never touch it.
-    if (this.live.all().length > 0) return false;
-    // Lifecycle review M1: the stale step of a `running` run belongs to the crash sweep (§3.3,
-    // the only restart handling), which may be waiting for the sandbox to answer. Leave it.
-    if (running.runId && (await store.getRun(running.runId))?.state === 'running') return false;
-    const slot = await store.withSandboxSlot(
-      async () => {
-        await this.reapInSlot(null);
-        return (await store.getRunningStep()) === null;
-      },
-      { wait: false },
-    );
-    return slot.acquired && slot.value;
+    const slots = this.slots();
+    const running = await store.getRunningSteps();
+    if (slots === 1) {
+      // The one slot of plan §8, exactly as before decision 93.
+      const only = running[0];
+      if (!only) return true;
+      // A step of this process is live, or about to take the slot: never touch it.
+      if (this.live.all().length > 0) return false;
+      // Lifecycle review M1: the stale step of a `running` run belongs to the crash sweep (§3.3,
+      // the only restart handling), which may be waiting for the sandbox to answer. Leave it.
+      if (only.runId && (await store.getRun(only.runId))?.state === 'running') return false;
+      const slot = await store.withSandboxSlot(
+        async () => {
+          await this.reapInSlot(null, 1);
+          return (await store.getRunningStep()) === null;
+        },
+        { wait: false },
+      );
+      return slot.acquired && slot.value;
+    }
+    for (const step of running) {
+      // Live in this process (its executor holds the slot): never touch it.
+      if (this.live.all().some((e) => e.stepId === step.id)) continue;
+      // Lifecycle review M1: a stale step of a `running` run belongs to the crash sweep.
+      if (step.runId && (await store.getRun(step.runId))?.state === 'running') continue;
+      const s = step.slot ?? 1;
+      if (s > slots) continue;
+      await store.withSandboxSlot(() => this.reapInSlot(null, s), { wait: false, slots, slot: s });
+    }
+    return (await store.getRunningSteps()).length < slots;
   }
 
-  /** Inside the slot: a `running` step other than a live one of this process is an orphan. */
-  private async reapInSlot(own: LiveEntry | null): Promise<void> {
+  /** Inside slot `slot`: a `running` step of that slot other than a live one of this process is an orphan. */
+  private async reapInSlot(own: LiveEntry | null, slot: number): Promise<void> {
     const ctx = this.ctx();
-    const running = await ctx.store.getRunningStep();
+    const running = (await ctx.store.getRunningSteps()).find((r) => (r.slot ?? 1) === slot);
     if (!running) return;
     if (this.live.all().some((e) => e !== own && e.stepId === running.id)) return;
     // Charged to its last heartbeat, and never past what was left of its run's limit (M1).
@@ -260,7 +290,12 @@ export class Executor implements StepExecutor {
     const i: StepRequest = r;
     const entry = this.live.register({ runId: i.runId ?? null, workItemId: i.workItemId ?? '' });
     try {
-      const slot = await this.ctx().store.withSandboxSlot(() => this.inSlot(i, entry), { wait: true });
+      // Decision 93: any free slot of `run.maxLiveSteps` (one: the one slot of plan §8).
+      const n = this.slots();
+      const slot = await this.ctx().store.withSandboxSlot(
+        (s) => this.inSlot(i, entry, s),
+        n === 1 ? { wait: true } : { wait: true, slots: n },
+      );
       if (!slot.acquired) throw new Error('sandbox slot not acquired');
       return slot.value;
     } finally {
@@ -282,7 +317,7 @@ export class Executor implements StepExecutor {
     }
   }
 
-  private async inSlot(i: StepRequest, entry: LiveEntry): Promise<RunStepResult> {
+  private async inSlot(i: StepRequest, entry: LiveEntry, slot: number): Promise<RunStepResult> {
     const ctx = this.ctx();
     const t0 = this.mono();
     const replay = i.workItemId === null ? (i.replay ?? null) : null;
@@ -445,7 +480,7 @@ export class Executor implements StepExecutor {
     // v0.2: a session review (run-less verify) stops on a pause as well (plan-v0.2 §9 (v)).
     if (i.kind !== 'triage' && (await ctx.store.getFactoryState()).paused) throw new StepPaused();
     // We hold the slot: a `running` step row no live executor owns is left from a failed end.
-    await this.reapInSlot(entry);
+    await this.reapInSlot(entry, slot);
     // Review fixes S2, C3 (V7-10b requests §5b, §5c): triage and a session review ask the budget
     // before any step row exists, so a deferred one leaves nothing behind and is tried again on a
     // later tick (the item stays `created`). Asked again inside, as every start is.
@@ -482,6 +517,8 @@ export class Executor implements StepExecutor {
       // v0.2 §3.3: a run-less verify step names the head it reviews (its `commit_sha`).
       ...(runless && i.checkout ? { commitSha: i.checkout.commit } : {}),
       pack: packUsed,
+      // Decision 93: the slot this step holds (one: always 1, the column's default).
+      ...(slot > 1 ? { slot } : {}),
       actor: 'service',
     });
     entry.stepId = step.id;
@@ -714,7 +751,11 @@ export class Executor implements StepExecutor {
       stop();
 
       try {
-        places.handle = await ctx.sandbox.create(sbRunId, step.id, { proxy: proxy.sandbox });
+        // Decision 93: the slot's own VM (slot 1, the only one, passes nothing: as before).
+        places.handle = await ctx.sandbox.create(sbRunId, step.id, {
+          proxy: proxy.sandbox,
+          ...(slot > 1 ? { slot } : {}),
+        });
       } catch (err) {
         if (err instanceof SandboxRefused) {
           const rules = ruleCodes(err.refusals.map((r) => r.rule));
@@ -839,6 +880,9 @@ export class Executor implements StepExecutor {
 
       parsed = ctx.harness.parseResult(res.stdout);
       result = trustedResult(parsed, res);
+      // Decision 93: the slot VM's seat login, as this step showed it (`factory status`).
+      if (result.ok) this.logins.set(slot, 'ok');
+      else if (seatLoginFailed(res)) this.logins.set(slot, 'broken');
       if (stopped.answer) {
         // Review fix C2: the provider's answer stopped the step; nothing of it is published.
         await cap.ending;

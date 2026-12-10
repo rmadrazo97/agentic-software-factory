@@ -40,9 +40,9 @@ function stubStore(state: Partial<FactoryState> = {}): StubStore {
         ...state,
       };
     },
-    async withSandboxSlot<T>(fn: () => Promise<T>) {
+    async withSandboxSlot<T>(fn: (slot: number) => Promise<T>) {
       if (s.slotBusy) return { acquired: false as const };
-      return { acquired: true as const, value: await fn() };
+      return { acquired: true as const, value: await fn(1) };
     },
   };
   return s;

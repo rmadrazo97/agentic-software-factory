@@ -26,7 +26,14 @@ import { ClaudeHarness } from '@asf/harness-claude';
 import { EnvoyRunner, type GuardResult, probeHostFirewall } from '@asf/proxy';
 import { anthropicRoute, openRouterRoute } from '@asf/route-key';
 import { createE2bSandbox, STEP_ROOT } from '@asf/sandbox-e2b';
-import { OpenLocalProxy, PocVmSandbox, type RunnerChannel, sshChannel, vmSandboxHost } from '@asf/sandbox-poc';
+import {
+  OpenLocalProxy,
+  PocVmSandbox,
+  type RunnerChannel,
+  SlotSandbox,
+  sshChannel,
+  vmSandboxHost,
+} from '@asf/sandbox-poc';
 import {
   type AdvisorySource,
   type Clock,
@@ -596,7 +603,24 @@ export function localSandboxAdapters(
   // The harness in the VM reaches the MCP door through the channel's forward of `ports.mcp`.
   if (!(config.ports.mcp > 0))
     throw new DeployWiringError('local mode needs ports.mcp: the Lima VM reaches the MCP door through its ssh forward');
-  return localModeParts({ vm: new PocVmSandbox({ channel: vmChannel(config) }) });
+  const slots = config.run?.maxLiveSteps ?? 1;
+  if (slots === 1) return localModeParts({ vm: new PocVmSandbox({ channel: vmChannel(config) }) });
+  // Decision 93: one Lima VM per slot: slot 1 is `vm`, slot k `vm.slots[k - 2]` (the config parser
+  // refused fewer slot VMs than `run.maxLiveSteps`). Each VM has its own key and its own forward.
+  const vms = [config.vm, ...(config.vm.slots ?? [])].slice(0, slots).map(
+    (v) =>
+      new PocVmSandbox({
+        channel: vmChannel({
+          ports: config.ports,
+          vm: {
+            sshTarget: v.sshTarget,
+            sshKeyPath: v.sshKeyPath,
+            ...(config.vm.sshConfigPath ? { sshConfigPath: config.vm.sshConfigPath } : {}),
+          },
+        }),
+      }),
+  );
+  return localModeParts({ vm: new SlotSandbox(vms) });
 }
 
 /**

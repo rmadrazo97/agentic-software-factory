@@ -81,7 +81,7 @@ import {
 } from './states.js';
 import { BriefBodySchema, STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
 // AU-7: the optional `vmToolchains` action (the PoC VM's toolchains, wanted against found).
-import { VmToolchainsViewSchema } from './toolchains.js';
+import { SLOT_LOGIN_STATES, VmToolchainsViewSchema } from './toolchains.js';
 import { APP_TRACKER_LABEL_STATES } from './tracker.js';
 import { AlertWeekCountsSchema } from './triggers.js';
 import { IsoWeekSchema } from './week.js';
@@ -1068,6 +1068,31 @@ export const ACTIONS = {
                   repo: RepoSchema,
                   label: z.string().min(1),
                   state: z.enum(APP_TRACKER_LABEL_STATES),
+                })
+                .strict(),
+            )
+            .optional(),
+          /**
+           * Decision 93: each sandbox slot (one Lima VM each in local mode), present only with more
+           * than one. `vm`: the last probe of that slot's VM (`unknown` before the first, or while a
+           * step holds the slot since start). `toolchains`: the VM's manifest as last read, as
+           * `node <x.y.z>` / `rust <x.y.z>` words (empty when none, null when unread). `login`:
+           * `broken` when that slot's last step failed on the seat login (run the fallback login
+           * for that slot), `ok` after a step there succeeded, `unknown` before either.
+           */
+          slots: z
+            .array(
+              z
+                .object({
+                  slot: z.number().int().min(1).max(4),
+                  vm: z.enum(['ok', 'fail', 'unknown']),
+                  rule: z.string().optional(),
+                  toolchains: z.array(z.string()).nullable(),
+                  login: z.enum(SLOT_LOGIN_STATES),
+                  liveStep: z
+                    .object({ key: WorkItemKeySchema, kind: z.enum(STEP_KINDS) })
+                    .strict()
+                    .nullable(),
                 })
                 .strict(),
             )

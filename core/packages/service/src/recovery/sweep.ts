@@ -191,12 +191,15 @@ export class CrashRecovery implements Recovery {
    * while it waits on CI, or a step whose run has ended) that no one in this process holds: failed
    * as an orphan (v0.2, V2-7), after its sandbox is gone, charged to its last heartbeat and at most
    * what was left of its run's limit (M1). A step of a `running` run belongs to that run's
-   * recovery above. The database allows one `running` step at all (`run_steps_one_running`), so
-   * there is at most one to look at (L5: nothing waits behind it).
+   * recovery above. The database allows one `running` step per sandbox slot
+   * (`run_steps_one_running_per_slot`; decision 93), so there is at most one per slot to look at
+   * (L5: nothing waits behind it).
    */
   private async endOrphanSteps(c: RecoveryContext): Promise<void> {
-    const step = await c.store.getRunningStep();
-    if (!step) return;
+    for (const step of await c.store.getRunningSteps()) await this.endOrphanStep(c, step);
+  }
+
+  private async endOrphanStep(c: RecoveryContext, step: RunStep): Promise<void> {
     if (this.live({ runId: step.runId, stepId: step.id })) return;
     const run = step.runId ? await c.store.getRun(step.runId) : null;
     if (run?.state === 'running') return;

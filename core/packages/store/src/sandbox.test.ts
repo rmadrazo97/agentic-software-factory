@@ -69,7 +69,7 @@ describe.skipIf(!baseUrl)('sandbox and egress queries', () => {
     return { run, stepId: step.id };
   }
 
-  /** One step runs at a time (`run_steps_one_running`): each case ends the step it started. */
+  /** One step runs at a time (`run_steps_one_running_per_slot`, slot 1): each case ends the step it started. */
   async function endStep(stepId: string): Promise<void> {
     await s.finishStep(
       stepId,

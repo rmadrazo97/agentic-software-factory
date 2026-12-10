@@ -69,13 +69,13 @@ export class FakeRaiseStore extends MemoryRaiseStore {
   }
 
   async withSandboxSlot<T>(
-    fn: () => Promise<T>,
+    fn: (slot: number) => Promise<T>,
     opts: { wait: boolean },
   ): Promise<{ acquired: true; value: T } | { acquired: false }> {
     if (this.slotHeld && !opts.wait) return { acquired: false };
     this.slotHeld = true;
     try {
-      return { acquired: true, value: await fn() };
+      return { acquired: true, value: await fn(1) };
     } finally {
       this.slotHeld = false;
     }

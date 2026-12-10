@@ -416,9 +416,9 @@ describe('AU-11: dailyRunCap by mode, mirrorRoot', () => {
   });
 });
 
-// Draft decision 93: `run.maxLiveSteps`. Only one live step is built, so a larger value is refused
-// with its reason (never clamped) until slot VMs exist (one Lima VM per live step).
-describe('draft decision 93: run.maxLiveSteps', () => {
+// Decision 93: `run.maxLiveSteps`. One Lima VM per live step, so a value above the slot VMs (`vm`
+// plus `vm.slots`, local mode only) is refused with its reason, never clamped.
+describe('decision 93: run.maxLiveSteps', () => {
   const local = { ...VALID, deploy: { mode: 'local' } };
 
   it('absent, or an empty block, is 1: behaviour is unchanged by default', () => {
@@ -429,23 +429,79 @@ describe('draft decision 93: run.maxLiveSteps', () => {
     expect(parseServiceConfig({ ...local, run: { maxLiveSteps: 1 } }).run).toEqual({ maxLiveSteps: 1 });
   });
 
-  it('above 1 is refused in every mode, naming the field and the missing slot VM', () => {
-    for (const base of [VALID, local]) {
-      for (const n of [2, 4, MAX_LIVE_STEPS]) {
-        try {
-          parseServiceConfig({ ...base, run: { maxLiveSteps: n } });
-          expect.unreachable(String(n));
-        } catch (e) {
-          expect(e).toBeInstanceOf(ServiceConfigError);
-          expect((e as ServiceConfigError).code).toBe('invalid');
-          expect((e as ServiceConfigError).fields).toEqual(['run.maxLiveSteps']);
-          expect((e as Error).message).toContain('own slot VM (decision 93)');
-          expect((e as Error).message).toContain('Set it to 1 or delete the line');
-        }
+  const slot2 = { sshTarget: 'asf-ctl@asf-2-vm', sshKeyPath: '/home/octo/.config/asf/vm_ed25519-2' };
+  const twoVms = { ...local, vm: { ...VALID.vm, slots: [slot2] } };
+
+  it('above 1 is refused outside local mode, naming the field', () => {
+    for (const n of [2, 4, MAX_LIVE_STEPS]) {
+      try {
+        parseServiceConfig({ ...VALID, vm: { ...VALID.vm, slots: [slot2] }, run: { maxLiveSteps: n } });
+        expect.unreachable(String(n));
+      } catch (e) {
+        expect(e).toBeInstanceOf(ServiceConfigError);
+        expect((e as ServiceConfigError).code).toBe('invalid');
+        expect((e as ServiceConfigError).fields).toEqual(['run.maxLiveSteps']);
+        expect((e as Error).message).toContain('local mode only, one Lima VM per slot (decision 93)');
+        expect((e as Error).message).toContain('Set it to 1 or delete the line');
       }
     }
-    expect(liveStepsProblem(1)).toBeNull();
-    expect(liveStepsProblem(2)).toContain('run.maxLiveSteps');
+  });
+
+  it('above the slot VMs in local mode is refused, naming the field and the missing slot VM', () => {
+    for (const [base, n] of [
+      [local, 2],
+      [local, MAX_LIVE_STEPS],
+      [twoVms, 3],
+    ] as const) {
+      try {
+        parseServiceConfig({ ...base, run: { maxLiveSteps: n } });
+        expect.unreachable(String(n));
+      } catch (e) {
+        expect(e).toBeInstanceOf(ServiceConfigError);
+        expect((e as ServiceConfigError).code).toBe('invalid');
+        expect((e as ServiceConfigError).fields).toEqual(['run.maxLiveSteps']);
+        expect((e as Error).message).toContain('own slot VM (decision 93)');
+        expect((e as Error).message).toContain('scripts/poc-setup.sh --slots <n>');
+      }
+    }
+  });
+
+  it('up to the slot VMs in local mode is taken: one VM per slot', () => {
+    expect(parseServiceConfig({ ...twoVms, run: { maxLiveSteps: 2 } }).run).toEqual({ maxLiveSteps: 2 });
+    expect(parseServiceConfig({ ...twoVms, run: { maxLiveSteps: 2 } }).vm.slots).toEqual([slot2]);
+    // Slot VMs without the setting change nothing: one step at once.
+    expect(parseServiceConfig(twoVms).run).toEqual({ maxLiveSteps: 1 });
+    const four = {
+      ...local,
+      vm: {
+        ...VALID.vm,
+        slots: [2, 3, 4].map((k) => ({ sshTarget: `asf-ctl@asf-${k}-vm`, sshKeyPath: `/k/vm_ed25519-${k}` })),
+      },
+    };
+    expect(parseServiceConfig({ ...four, run: { maxLiveSteps: MAX_LIVE_STEPS } }).run).toEqual({
+      maxLiveSteps: MAX_LIVE_STEPS,
+    });
+    expect(liveStepsProblem(1, { local: false, slotVms: 1 })).toBeNull();
+    expect(liveStepsProblem(2, { local: true, slotVms: 2 })).toBeNull();
+    expect(liveStepsProblem(2, { local: true, slotVms: 1 })).toContain('run.maxLiveSteps');
+    expect(liveStepsProblem(2, { local: false, slotVms: 2 })).toContain('local mode only');
+  });
+
+  it('slot VMs sharing a target or a key, or more than three, are refused', () => {
+    const shared = [
+      { ...VALID.vm, slots: [{ ...slot2, sshTarget: VALID.vm.sshTarget }] },
+      { ...VALID.vm, slots: [{ ...slot2, sshKeyPath: VALID.vm.sshKeyPath }] },
+      { ...VALID.vm, slots: [slot2, slot2] },
+      { ...VALID.vm, slots: [2, 3, 4, 5].map((k) => ({ sshTarget: `asf-ctl@asf-${k}-vm`, sshKeyPath: `/k/${k}` })) },
+      { ...VALID.vm, slots: [{ ...slot2, sshKeyPath: 'vm_ed25519-2' }] },
+      { ...VALID.vm, slots: [{ ...slot2, extra: 1 }] },
+    ];
+    for (const vm of shared) {
+      expect(
+        codeOf(() => parseServiceConfig({ ...local, vm })),
+        JSON.stringify(vm),
+      ).toBe('invalid');
+    }
   });
 
   it('zero, negative, fractional, too large, a string or an unknown key is refused', () => {
@@ -480,5 +536,13 @@ describe('draft decision 93: run.maxLiveSteps', () => {
     expect((await loadServiceConfig(one, '/home/octo')).run).toEqual({ maxLiveSteps: 1 });
     const two = await file('live-2.yaml', `${base}\nrun:\n  maxLiveSteps: 2\n`);
     await expect(loadServiceConfig(two, '/home/octo')).rejects.toThrow(/own slot VM \(decision 93\)/);
+    const slotted = base.replace(
+      'vm: { sshTarget: asf-ctl@lima-asf, sshKeyPath: /k/vm }',
+      'vm:\n  sshTarget: asf-ctl@lima-asf\n  sshKeyPath: /k/vm\n  slots:\n    - { sshTarget: asf-ctl@asf-2-vm, sshKeyPath: /k/vm-2 }',
+    );
+    const withSlot = await file('live-2-slot.yaml', `${slotted}\nrun:\n  maxLiveSteps: 2\n`);
+    const parsed = await loadServiceConfig(withSlot, '/home/octo');
+    expect(parsed.run).toEqual({ maxLiveSteps: 2 });
+    expect(parsed.vm.slots).toEqual([{ sshTarget: 'asf-ctl@asf-2-vm', sshKeyPath: '/k/vm-2' }]);
   });
 });

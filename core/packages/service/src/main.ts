@@ -36,6 +36,7 @@ import {
 import * as heartbeatScript from '@asf/heartbeat';
 import { startMcpDoor } from '@asf/mcp';
 import { corePack } from '@asf/pack-core';
+import { SlotSandbox } from '@asf/sandbox-poc';
 import { ForgeError, noopTelemetry, systemClock } from '@asf/seams';
 import { loadAddOnPack, loadPackOrThrow, loadWithPack, spec as specApi, validateFactory } from '@asf/spec';
 import { openStore } from '@asf/store';
@@ -552,6 +553,8 @@ export async function startService(
       localMode: localModeViewOf(config),
       // AU-7: the PoC VM's toolchain manifest for `vmToolchains` (absent on any other adapter).
       ...vmToolchainsOf(adapters.sandbox),
+      // Decision 93: each slot VM, probed in its own slot (local mode with more than one).
+      ...slotVmsOf(adapters.sandbox, config.run?.maxLiveSteps ?? 1),
     });
 
     // The configured port until the MCP door listens; then the door's bound address.
@@ -1132,6 +1135,15 @@ if (isEntryPoint()) {
 /** AU-7: the `vmToolchains` handler, from the health probe's last read of the VM's manifest. */
 function vmToolchainsHandler(health: HealthProbe): NonNullable<OptionalActionHandlers['vmToolchains']> {
   return async () => health.vmToolchains() ?? { appliedCommit: null, apps: [], check: null };
+}
+
+/** Decision 93: the slot VMs for the health probe, when the sandbox is local mode's slot sandbox. */
+function slotVmsOf(
+  sandbox: { adapter: string },
+  count: number,
+): { slotVms?: { count: number; toolchains(slot: number): Promise<string> } } {
+  if (count < 2 || !(sandbox instanceof SlotSandbox)) return {};
+  return { slotVms: { count: Math.min(count, sandbox.slots), toolchains: (k) => sandbox.toolchains(k) } };
 }
 
 /** AU-7: the PoC VM sandbox's read-only `toolchains` verb, or nothing for any other adapter. */

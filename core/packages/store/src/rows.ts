@@ -228,7 +228,7 @@ export function toRun(r: Row): Run {
 }
 
 export const STEP_COLUMNS = `id, run_id, work_item_id, seq, kind, state, exit_code, turns, reported_cost_usd,
-  commit_sha, mcp_token_hash, started_at, ended_at, seen_at, sandbox_id, proxy_id, adapter`;
+  commit_sha, mcp_token_hash, started_at, ended_at, seen_at, sandbox_id, proxy_id, adapter, slot`;
 
 export function toStep(r: Row): RunStep {
   return {
@@ -251,6 +251,8 @@ export function toStep(r: Row): RunStep {
     sandboxId: strOrNull(r.sandbox_id),
     proxyId: strOrNull(r.proxy_id),
     adapter: strOrNull(r.adapter),
+    // Decision 93 (migration 20261210000000000_step_slots).
+    slot: r.slot === undefined || r.slot === null ? 1 : num(r.slot),
   };
 }
 

@@ -146,6 +146,7 @@ export class MemoryStore {
       getWorkItem: async (id) => this.items.get(id) ?? null,
       getText: async (id) => this.texts.get(id) ?? null,
       getRunningStep: async () => [...this.steps.values()].find((s) => s.state === 'running') ?? null,
+      getRunningSteps: async () => [...this.steps.values()].filter((s) => s.state === 'running'),
       finishStep: async (id, end: StepEnd, _actor: Actor) => this.endStep(id, end),
       failOrphanStep: async (id, _actor, capMs) => {
         const s = this.steps.get(id);
