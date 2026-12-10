@@ -233,10 +233,14 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       const base = await f.defaultBranch(r);
       await isForgeError(f.merge(r, pr.number, base.sha, 'ASF-3: merge me'), 'head-mismatch');
       expect((await f.getPR(r, pr.number)).state).toBe('open');
+      expect(await f.closedPRs(r, branch)).toEqual([]);
       const { sha } = await f.merge(r, pr.number, c1, 'ASF-3: merge me');
       expect((await f.defaultBranch(r)).sha).toBe(sha);
       expect((await f.getPR(r, pr.number)).state).toBe('merged');
       await isForgeError(f.merge(r, pr.number, c1, 'again'), 'not-mergeable');
+      // Issue #64: the squash-merged pull request is listed for its head branch, at its head.
+      expect(await f.closedPRs(r, branch)).toEqual([{ number: pr.number, headSha: c1, merged: true }]);
+      expect(await f.closedPRs(r, `${branch}-other`)).toEqual([]);
     });
 
     it('verifyUserSession accepts the user and rejects a bad token', async () => {

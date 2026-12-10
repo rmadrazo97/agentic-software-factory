@@ -6,6 +6,7 @@ import { mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type {
   BranchRules,
+  ClosedPr,
   Forge,
   ForgeAdvisory,
   ForgeCheckStatus,
@@ -424,6 +425,31 @@ export class GitHubForge implements Forge {
       out.push({ name: b.name, sha: b.commit.sha, authorId });
     }
     return out;
+  }
+
+  /**
+   * Issue #64: one conditional list (a 304 costs no rate limit), filtered on the head again here:
+   * the `head` query names `<owner>:<branch>`, and only a pull request from `r` itself counts.
+   * Merged is read from `merged_at` (the list answer carries no `merged` flag).
+   */
+  async closedPRs(r: Repo, branch: string): Promise<ClosedPr[]> {
+    const kit = this.kit(r);
+    const pulls = await this.conditional.list<{
+      number: number;
+      merged_at?: string | null;
+      head: { ref: string; sha: string; repo?: { full_name?: string } | null };
+    }>(kit, 'GET closed pull requests', 'GET /repos/{owner}/{repo}/pulls', {
+      owner: r.owner,
+      repo: r.name,
+      state: 'closed',
+      head: `${r.owner}:${branch}`,
+      per_page: 100,
+    });
+    const full = `${r.owner}/${r.name}`.toLowerCase();
+    return pulls
+      .filter((p) => p.head.ref === branch && (p.head.repo?.full_name ?? full).toLowerCase() === full)
+      .map((p) => ({ number: p.number, headSha: p.head.sha, merged: typeof p.merged_at === 'string' }))
+      .sort((a, b) => b.number - a.number);
   }
 
   /**

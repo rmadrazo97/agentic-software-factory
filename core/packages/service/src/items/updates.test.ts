@@ -11,6 +11,7 @@ import {
   FAILED_LINES,
   issueRepoOf,
   mayComment,
+  mayPostQuestions,
   plainWords,
   renderUpdate,
   type Update,
@@ -149,6 +150,26 @@ describe('renderUpdate (§4.6; plain words first, technical detail in <details>)
     expect(h).toContain('- Continued in: `K-2` (`factory status K-2`)');
   });
 
+  // Issue #69
+  it('past the question backstop: a person decides; the number of questions only, never their text', () => {
+    const u = {
+      kind: 'asked-enough' as const,
+      ref: 'questions:v4',
+      key: 'WEB-1',
+      title: 'A title',
+      route: 'direct' as const,
+      questions: 2,
+    };
+    const s = renderUpdate(u);
+    expect(lead(s)).toBe('This needs a person before it can go on: A title.');
+    expect(s).toContain(
+      'Why: after 3 rounds of answers the plan still has 2 open questions, and the factory asks no more. Read the plan with `factory status WEB-1`, then accept it with `factory accept WEB-1` or close this issue.',
+    );
+    expect(s).not.toMatch(/Before we start|Reply in a comment|\/accept/);
+    expect(renderUpdate({ ...u, questions: 1 })).toContain('still has 1 open question,');
+    expect(claimKindOf(u)).toBe('needs-you');
+  });
+
   it('claims: the two later updates reuse a stored kind with refs of their own', () => {
     expect(claimKindOf({ kind: 'conflict', ref: 'conflict:a', key: 'K-1', title: null, url: null })).toBe('needs-you');
     expect(
@@ -195,14 +216,37 @@ describe('triage questions on the issue (brief: private repository or the reques
   }
   const item = { ...ITEM, requesterId: null, requester: 'opaque-1' } as unknown as WorkItem;
 
-  it('brief mode, public repository, an issue the factory filed for the requester: the number only', async () => {
+  // Issue #63 (was "the number only" under S-L2): the factory filed the issue with the masked
+  // request, and triage reads nothing else, so the questions are posted, numbered, to answer inline.
+  it('brief mode, public repository, an issue the factory filed for the requester: the questions are posted', async () => {
     const u = await updateOf(deps({ private: false }), draftRow, item, 'brief', reader);
-    expect(u).toMatchObject({ kind: 'picked-up', questions: [], unposted: 2 });
-    expect(renderUpdate(u as Update)).not.toContain('Which pages?');
+    expect(u).toMatchObject({ kind: 'picked-up', questions: ['Which pages?', 'Colour?'] });
+    expect(u).not.toHaveProperty('unposted');
+    const s = renderUpdate(u as Update);
+    expect(s).toContain('Before we start, a few questions:\n1. Which pages?\n2. Colour?');
+    expect(s).not.toContain('factory status GH-7` or the console');
+  });
+
+  it('issue #63: an App-made issue on a gated item, a bot or an unreadable author: no questions', async () => {
+    const gated = { ...item, gated: true } as WorkItem;
+    expect(await mayPostQuestions(deps({ private: false }), gated, 'brief')).toBe(false);
+    for (const author of [
+      { forgeId: null, reason: 'bot' },
+      { forgeId: null, reason: 'missing' },
+    ] as AuthorOf[]) {
+      const u = await updateOf(deps({ private: false, author }), draftRow, item, 'brief', reader);
+      expect(u, author.reason).toMatchObject({ questions: [], unposted: 2 });
+    }
   });
 
   it('brief mode, a visibility that cannot be read is public', async () => {
-    const u = await updateOf(deps({ private: 'throws' }), draftRow, item, 'brief', reader);
+    const u = await updateOf(
+      deps({ private: 'throws', author: { forgeId: 4242, reason: 'user' }, requesterForge: 1234 }),
+      draftRow,
+      item,
+      'brief',
+      reader,
+    );
     expect(u).toMatchObject({ questions: [], unposted: 2 });
   });
 

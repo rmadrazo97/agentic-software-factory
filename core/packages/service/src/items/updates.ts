@@ -18,7 +18,9 @@
 // AU fixes S-L2: triage's questions are posted in `brief` mode only where the issue's own words
 // already are: a private issue repository, or an issue its requester wrote (they asked it there);
 // otherwise the comment says how many questions there are and where to read them. `detailed` posts
-// them as before. A rule's control-repo commit is not posted (status and the review brief keep it).
+// them as before. Issue #63: also an issue the factory filed itself for the request (a CLI request,
+// an export, a follow-up: the issue's text is the masked request the factory posted there), so the
+// requester answers the numbered questions inline instead of leaving GitHub to read them. A rule's control-repo commit is not posted (status and the review brief keep it).
 // AU fixes C-L2: a conflict handed to a person (`conflict.needs_you`) and a change request handed
 // over to a follow-up (`followup.created`, the run cancelled) are posted too. Their claims reuse the
 // store's kinds (`needs-you`, `failed`) with refs of their own (`conflict:…`, `handover-…`).
@@ -52,6 +54,11 @@
 //   forge says conflicts is a person's ("the change conflicts with the main branch").
 // - T-L4: `/approve` and `/accept` are offered only where they work: otherwise "a person approves
 //   and merges the pull request", or `factory accept <key>`.
+//
+// Issue #69 (the service's backstop on question rounds): a re-triage after the
+// `QUESTION_ROUNDS_BACKSTOP`th answer whose draft still has questions posts no questions, only their
+// number, in a "needs you" instead (`asked-enough`, claimed as `needs-you`, ref `questions:v<n>`),
+// saying a person decides. The owner's needs-you list already shows the draft (a `brief` row).
 // AU-16
 import type {
   AutoMergeRefusal,
@@ -72,6 +79,8 @@ import { autoMergeModeOf, reviewsOptional } from '../gates/auto-merge.js';
 // AU-16
 import { autoAcceptRuleFor } from '../intake/auto-accept.js';
 import { displayLine, prUrl } from '../intake/common.js';
+// Issue #69
+import { pastQuestionBackstop, QUESTION_ROUNDS_BACKSTOP } from '../intake/triage.js';
 // Q-M6
 import { agentGaveUp } from '../review/agent-tries.js';
 // T-L3
@@ -204,6 +213,8 @@ export type Update =
     }
   // Q-M6: the run is stuck on the review agent and waits for a person.
   | { kind: 'stuck'; ref: string; key: string; title: string | null; why: StuckWhy; url: string | null }
+  // Issue #69: the draft still has questions after the backstop's rounds; a person takes it.
+  | { kind: 'asked-enough'; ref: string; key: string; title: string | null; route: ItemRoute; questions: number }
   | { kind: 'failed'; ref: string; key: string; title: string | null; reason: RunReason | null }
   // AU fixes C-L2
   | { kind: 'conflict'; ref: string; key: string; title: string | null; url: string | null }
@@ -232,7 +243,7 @@ export type Accepter = { by: 'owner' } | { by: 'member' } | { by: 'rule'; index:
  * namespaces; the two later updates reuse one each with refs no other update makes.
  */
 export function claimKindOf(u: Update): TrackerUpdateKind {
-  if (u.kind === 'conflict' || u.kind === 'stuck') return 'needs-you';
+  if (u.kind === 'conflict' || u.kind === 'stuck' || u.kind === 'asked-enough') return 'needs-you';
   if (u.kind === 'handed-over') return 'failed';
   return u.kind;
 }
@@ -363,6 +374,12 @@ export function renderUpdate(u: Update): string {
       if (u.url) tech.push(`- Pull request: ${u.url}`);
       return `This is stuck and needs you: ${what}.\n\nWhy: ${line.why}. ${line.todo}${u.url ? `: ${u.url}` : '.'}\n\n${details(tech)}`;
     }
+    // Issue #69
+    case 'asked-enough': {
+      const n = `${u.questions} open question${u.questions === 1 ? '' : 's'}`;
+      tech.push(`- Route: ${u.route}`, '- Waiting on: a person (the factory asks no more questions here)');
+      return `This needs a person before it can go on: ${what}.\n\nWhy: after ${QUESTION_ROUNDS_BACKSTOP} rounds of answers the plan still has ${n}, and the factory asks no more. Read the plan with \`factory status ${u.key}\`, then accept it with \`factory accept ${u.key}\` or close this issue.\n\n${details(tech)}`;
+    }
     case 'failed':
       tech.push(`- Reason: ${u.reason ? FAILED_LINES[u.reason] : 'the work failed'}`);
       return `This stopped and nothing more happens on its own: ${what}.\n\n${details(tech)}`;
@@ -438,7 +455,13 @@ export function issueRepoOf(d: Pick<UpdatesDeps, 'tracker' | 'config' | 'factory
  * the brief's intent and criteria are). `brief`: only where the issue's words already are, so the
  * questions add nothing a stranger could not read there: the issue's repository is private (the
  * forge says so; unreadable is public), or the forge records the item's requester as the issue's
- * author (they asked it themselves, on that issue). Never throws: any failure is "no".
+ * author (they asked it themselves, on that issue), or (issue #63) the issue was made through an
+ * App and the item is not gated. A polled issue no person wrote is gated for good (`gate.ts`; the
+ * database keeps it so), so a commentable item whose issue an App made is one the factory filed
+ * itself, with the masked request as its text. Triage reads that text and the issue's comments and
+ * nothing else (no tools, no checkout), so its questions hold no words the issue does not.
+ * Still "no": a public issue a person other than the requester wrote, or an unreadable author.
+ * Never throws: any failure is "no".
  */
 export async function mayPostQuestions(d: UpdatesDeps, item: WorkItem, mode: TrackerUpdateMode): Promise<boolean> {
   if (mode === 'detailed') return true;
@@ -451,6 +474,8 @@ export async function mayPostQuestions(d: UpdatesDeps, item: WorkItem, mode: Tra
   }
   try {
     const author = await d.tracker.authorOf(trackerKey);
+    // Issue #63: an issue the factory filed (see above); `mayComment` already refused a gated item.
+    if (author.reason === 'app' && mayComment(item)) return true;
     if (author.reason !== 'user' || author.forgeId === null) return false;
     const requester =
       item.requesterId ??
@@ -479,6 +504,14 @@ export async function updateOf(
       if (!b || b.redactedAt) return null;
       // AU fixes S-L2: the questions only where they may be posted; else their number.
       const asked = b.body.questions.length;
+      // Issue #69: past the backstop, no question is posted: a person takes the item (rounds counted from the log).
+      if (asked > 0 && row.runId === null && row.data.version > QUESTION_ROUNDS_BACKSTOP) {
+        const log = await d.store.listLog({ workItemId: item.id, limit: 500 });
+        if (pastQuestionBackstop(log, row.data.version)) {
+          const ref = `questions:v${row.data.version}`;
+          return { kind: 'asked-enough', ref, key, title: titleOf(b), route: row.data.route, questions: asked };
+        }
+      }
       const post = asked > 0 && (await mayPostQuestions(d, item, mode));
       return {
         kind: 'picked-up',
