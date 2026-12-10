@@ -186,6 +186,17 @@ const NO_DEPLOY: DeployConfig = { sandbox: null, proxy: null };
 const NO_RESULT: HarnessResult = { ok: false, turns: 0, permissionDenials: 0 };
 const RULE_RE = /^[a-z0-9-]{1,64}$/;
 
+/** Decision 93: how long a step waits before it looks again for a slot it may take. */
+const SLOT_RETRY_MS = 1000;
+
+/** Decision 93: the slot holds a leftover step of a `running` run: the crash sweep's, not free. */
+class SlotOwnedBySweep extends Error {
+  override readonly name = 'SlotOwnedBySweep';
+  constructor(readonly slot: number) {
+    super(`slot ${slot} holds a step the crash sweep ends`);
+  }
+}
+
 export class Executor implements StepExecutor {
   private readonly graceMs: number;
   private readonly mono: () => number;
@@ -256,12 +267,43 @@ export class Executor implements StepExecutor {
       if (step.runId && (await store.getRun(step.runId))?.state === 'running') continue;
       const s = step.slot ?? 1;
       if (s > slots) continue;
-      await store.withSandboxSlot(() => this.reapInSlot(null, s), { wait: false, slots, slot: s });
+      try {
+        await store.withSandboxSlot(() => this.reapInSlot(null, s), { wait: false, slots, slot: s });
+      } catch (err) {
+        // Its run turned `running` meanwhile: the crash sweep's after all.
+        if (!(err instanceof SlotOwnedBySweep)) throw err;
+      }
     }
+    // A slot is free when no step row holds it (a leftover of a `running` run holds it until the
+    // crash sweep ends it).
     return (await store.getRunningSteps()).length < slots;
   }
 
-  /** Inside slot `slot`: a `running` step of that slot other than a live one of this process is an orphan. */
+  /**
+   * Decision 93: the slots a new step may take: those whose `running` row (if any) is not a
+   * leftover of a `running` run that no one here holds (that one is the crash sweep's, which
+   * destroys its sandbox, in that slot's VM, before ending the row).
+   */
+  private async takableSlots(n: number): Promise<number[]> {
+    const store = this.ctx().store;
+    const out: number[] = [];
+    const running = await store.getRunningSteps();
+    for (let s = 1; s <= n; s += 1) {
+      const step = running.find((r) => (r.slot ?? 1) === s);
+      if (step && !this.live.all().some((e) => e.stepId === step.id) && step.runId) {
+        if ((await store.getRun(step.runId))?.state === 'running') continue;
+      }
+      out.push(s);
+    }
+    return out;
+  }
+
+  /**
+   * Inside slot `slot`: a `running` step of that slot other than a live one of this process is an
+   * orphan. Decision 93: with more than one slot, a leftover step of a `running` run is the crash
+   * sweep's (as `reapOrphanStep` leaves it): the slot is not free, and the step that holds the lock
+   * gives it back (`SlotOwnedBySweep`) and takes another.
+   */
   private async reapInSlot(own: LiveEntry | null, slot: number): Promise<void> {
     const ctx = this.ctx();
     const running = (await ctx.store.getRunningSteps()).find((r) => (r.slot ?? 1) === slot);
@@ -269,6 +311,7 @@ export class Executor implements StepExecutor {
     if (this.live.all().some((e) => e !== own && e.stepId === running.id)) return;
     // Charged to its last heartbeat, and never past what was left of its run's limit (M1).
     const run = running.runId ? await ctx.store.getRun(running.runId) : null;
+    if (this.slots() > 1 && run?.state === 'running') throw new SlotOwnedBySweep(slot);
     const config = ctx.factory.current();
     const capMs = run && config ? Math.max(0, runTimeoutMs(config) - run.wallMs) : undefined;
     await ctx.store.failOrphanStep(running.id, 'service', capMs);
@@ -292,12 +335,27 @@ export class Executor implements StepExecutor {
     try {
       // Decision 93: any free slot of `run.maxLiveSteps` (one: the one slot of plan §8).
       const n = this.slots();
-      const slot = await this.ctx().store.withSandboxSlot(
-        (s) => this.inSlot(i, entry, s),
-        n === 1 ? { wait: true } : { wait: true, slots: n },
-      );
-      if (!slot.acquired) throw new Error('sandbox slot not acquired');
-      return slot.value;
+      if (n === 1) {
+        const slot = await this.ctx().store.withSandboxSlot((s) => this.inSlot(i, entry, s), { wait: true });
+        if (!slot.acquired) throw new Error('sandbox slot not acquired');
+        return slot.value;
+      }
+      // Never a slot the crash sweep still owns: its sandbox may still be in that slot's VM, and
+      // the sweep's `destroy` there would end every run-user process in it, this step's too.
+      for (;;) {
+        const among = await this.takableSlots(n);
+        try {
+          const slot = await this.ctx().store.withSandboxSlot((s) => this.inSlot(i, entry, s), {
+            wait: true,
+            slots: n,
+            among,
+          });
+          if (slot.acquired) return slot.value;
+        } catch (err) {
+          if (!(err instanceof SlotOwnedBySweep)) throw err;
+        }
+        await new Promise((r) => setTimeout(r, SLOT_RETRY_MS));
+      }
     } finally {
       entry.settle();
     }
@@ -319,6 +377,8 @@ export class Executor implements StepExecutor {
 
   private async inSlot(i: StepRequest, entry: LiveEntry, slot: number): Promise<RunStepResult> {
     const ctx = this.ctx();
+    // Decision 93: the slot may have become the crash sweep's since it was picked.
+    if (this.slots() > 1) await this.reapInSlot(entry, slot);
     const t0 = this.mono();
     const replay = i.workItemId === null ? (i.replay ?? null) : null;
     if (entry.killed) throw new StoreConflictError('state', 'step killed before it started');

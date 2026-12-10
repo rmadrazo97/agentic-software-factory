@@ -25,6 +25,8 @@ export interface SlotOptions {
   slots?: number;
   /** Take exactly this slot (1-based), not any free one (health probes each slot VM in its own). */
   slot?: number;
+  /** Take a free one of these slots only (the executor leaves out a slot the crash sweep still owns). */
+  among?: readonly number[];
   /**
    * Take every slot at once, never waiting (the reaper: nothing of this process may be between a
    * sandbox's `create` and `destroy` while it sweeps). `fn` gets 0. With one slot, the same as
@@ -52,7 +54,13 @@ export async function withSandboxSlot<T>(
 ): Promise<SlotResult<T>> {
   const slots = checkSlot(opts.slots ?? 1, 'slot count');
   const candidates =
-    opts.slot !== undefined ? [checkSlot(opts.slot, 'slot')] : Array.from({ length: slots }, (_, i) => i + 1);
+    opts.slot !== undefined
+      ? [checkSlot(opts.slot, 'slot')]
+      : opts.among !== undefined
+        ? [...new Set(opts.among.map((s) => checkSlot(s, 'slot')))].filter((s) => s <= slots).sort()
+        : Array.from({ length: slots }, (_, i) => i + 1);
+  // Nothing to take (every slot left out): answered at once, waiting or not.
+  if (candidates.length === 0) return { acquired: false };
   const client = new pg.Client(config);
   // A dropped connection emits 'error'; without a listener it would crash the process.
   client.on('error', onError);

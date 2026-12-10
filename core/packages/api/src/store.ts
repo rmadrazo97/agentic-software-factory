@@ -1161,6 +1161,8 @@ export interface SandboxSlotOptions {
   slots?: number;
   /** Exactly this slot (1-based) rather than any free one. */
   slot?: number;
+  /** A free one of these slots only (none given: `{ acquired: false }` at once). */
+  among?: readonly number[];
   /** Every slot at once, never waiting (the reaper); `fn` gets 0. */
   all?: boolean;
 }

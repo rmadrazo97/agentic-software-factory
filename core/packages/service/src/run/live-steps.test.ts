@@ -1,10 +1,55 @@
 // Decision 93: `run.maxLiveSteps: 2` drives two runs at once, each step in its own sandbox slot;
 // the default of one is the one step of plan §8. Real store, seams fakes.
+import type { Run, Store } from '@asf/api';
+import { SlotSandbox } from '@asf/sandbox-poc';
+import { FakeSandbox } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
 import { doorItem } from '../items/testing/door-item.js';
+import { createRecovery } from '../recovery/sweep.js';
 import { hasDatabase, makeWorld, OWNER, OWNER_ACTOR, queuedRun, until, type World } from './testing/env.js';
 
 let w: World | undefined;
+
+/** A run a crashed process left `running`, with its step row still `running` in `slot`. */
+async function crashedRun(world: World, slot: number): Promise<{ run: Run; stepId: string }> {
+  const { item, run } = await queuedRun(world);
+  await world.store.claimNextRun({ workerId: 'gone-worker', now: new Date(), leaseMs: 60_000 });
+  const moved = await world.store.moveRun(run.id, {
+    from: 'queued',
+    to: 'running',
+    actor: 'service',
+    item: { from: 'queued', to: 'running' },
+  });
+  const step = await world.store.startStep({
+    runId: run.id,
+    workItemId: item.id,
+    kind: 'build',
+    mcpTokenHash: null,
+    actor: 'service',
+    slot,
+  });
+  return { run: moved, stepId: step.id };
+}
+
+/** Holds slot `slot`'s lock (a live step in that slot's VM) until the returned function is called. */
+async function holdSlot(store: Store, slot: number): Promise<() => Promise<void>> {
+  let release: () => void = () => undefined;
+  let entered: () => void = () => undefined;
+  const inside = new Promise<void>((r) => (entered = r));
+  const held = store.withSandboxSlot(
+    () =>
+      new Promise<void>((r) => {
+        release = r;
+        entered();
+      }),
+    { wait: true, slots: 2, slot },
+  );
+  await inside;
+  return async () => {
+    release();
+    await held;
+  };
+}
 afterEach(async () => {
   await w?.close();
   w = undefined;
@@ -121,5 +166,78 @@ describe.skipIf(!hasDatabase)('decision 93: steps at once', () => {
     await w.run.control.kill(a.run.id, 'killed', OWNER_ACTOR);
     await w.run.control.kill(b.run.id, 'killed', OWNER_ACTOR);
     await w.run.module.stop?.();
+  }, 60_000);
+
+  it("a slot holding a crashed run's step is the crash sweep's: a new step takes the other slot", async () => {
+    w = await makeWorld('sweepslot', { config: { run: { maxLiveSteps: 2 } } });
+    w.harness.setScript({ behaviour: 'sleep' });
+    const crashed = await crashedRun(w, 1);
+    const b = await queuedRun(w);
+    await w.run.worker.tick();
+    const steps = await until(async () => {
+      const r = (await w?.store.getRunningSteps()) ?? [];
+      return r.some((x) => x.runId === b.run.id) ? r : null;
+    });
+    // The leftover is untouched (the crash sweep ends it after destroying its sandbox) and the
+    // new step runs in slot 2's VM, never in slot 1's.
+    expect(steps?.map((x) => [x.id === crashed.stepId ? 'leftover' : x.runId, x.slot])).toEqual([
+      ['leftover', 1],
+      [b.run.id, 2],
+    ]);
+    expect((await w.store.getRun(crashed.run.id))?.state).toBe('running');
+    await w.run.control.kill(b.run.id, 'killed', OWNER_ACTOR);
+    await w.run.module.stop?.();
+  }, 60_000);
+
+  it('crash sweep with two slots: destroys in a slot VM only when no live step holds that slot; a down slot VM waits alone', async () => {
+    w = await makeWorld('sweep2', { config: { run: { maxLiveSteps: 2 } } });
+    const world = w;
+    const vm1 = new FakeSandbox();
+    const vm2 = new FakeSandbox();
+    const before = new SlotSandbox([vm1, vm2] as never);
+    const after = new SlotSandbox([vm1, vm2] as never); // the restarted service knows nothing yet
+    const ctx = { ...world.ctx, sandbox: after, config: { ...world.ctx.config, run: { maxLiveSteps: 2 } } };
+    const sweep = () =>
+      createRecovery(
+        () => ctx,
+        () => false,
+      ).sweep();
+
+    const crashed = await crashedRun(world, 1);
+    const leftover = await before.create(crashed.run.id, crashed.stepId, {});
+    // A live step of this service in slot 2's VM, holding slot 2.
+    const live = await vm2.create('live-run', 'live-step', {});
+    const releaseTwo = await holdSlot(world.store, 2);
+
+    // A live step in slot 1 too (it took the slot before the sweep): nothing is destroyed there.
+    const releaseOne = await holdSlot(world.store, 1);
+    await sweep();
+    expect(await vm1.list()).toEqual([leftover]);
+    expect((await world.store.getRun(crashed.run.id))?.state).toBe('running');
+    await releaseOne();
+
+    // Slot 1 free, slot 2 live: the leftover in slot 1's VM goes; slot 2's live step is untouched.
+    await sweep();
+    expect(await vm1.list()).toEqual([]);
+    expect(await vm2.list()).toEqual([live]);
+    expect((await world.store.getRun(crashed.run.id))?.state).not.toBe('running');
+    await releaseTwo();
+
+    // Slot 2's VM does not answer: a crashed run of slot 2 waits; one of slot 1 is still recovered.
+    const inTwo = await crashedRun(world, 2);
+    const inOne = await crashedRun(world, 1);
+    await before.create(inOne.run.id, inOne.stepId, {});
+    const list2 = vm2.list.bind(vm2);
+    vm2.list = async () => {
+      throw new Error('ssh: connect refused');
+    };
+    await sweep();
+    expect((await world.store.getRun(inTwo.run.id))?.state).toBe('running');
+    expect((await world.store.getRun(inOne.run.id))?.state).not.toBe('running');
+    expect(await vm1.list()).toEqual([]);
+    vm2.list = list2;
+    await sweep();
+    expect((await world.store.getRun(inTwo.run.id))?.state).not.toBe('running');
+    await vm2.destroy(live);
   }, 60_000);
 });

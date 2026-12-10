@@ -9,6 +9,8 @@ import { SLOT_BUSY, SlotSandbox } from './slots.js';
 /** A VM that keeps its handles in memory and records every verb sent to it. */
 class FakeVm {
   readonly calls: string[] = [];
+  /** Stands for a VM that does not answer: every verb fails as the ssh transport would. */
+  down = false;
   readonly held = new Map<string, SandboxHandle>();
   private n = 0;
   constructor(readonly name: string) {}
@@ -36,6 +38,7 @@ class FakeVm {
     this.held.delete(h.id);
   }
   async list(runId?: string): Promise<SandboxHandle[]> {
+    if (this.down) throw new SandboxError('transport', `${this.name} does not answer`);
     return [...this.held.values()].filter((h) => runId === undefined || h.runId === runId);
   }
   async toolchains(): Promise<string> {
@@ -127,5 +130,33 @@ describe('SlotSandbox', () => {
     expect(() => slotted(5)).toThrow(RangeError);
     const { sb } = slotted(2);
     await expect(sb.create('r1', 's1', { slot: 3 })).rejects.toBeInstanceOf(SandboxError);
+  });
+
+  it('slot 2 down: slot 1 steps run, exec and are killed; list reports slot 2 unreachable; all down refuses', async () => {
+    const { sb, vms } = slotted(2);
+    const [vm1, vm2] = vms as [FakeVm, FakeVm];
+    const left = { id: 'left', runId: 'r8', stepId: 's8' };
+    vm1.held.set(left.id, left);
+    const a = await sb.create('r1', 's1', {});
+    vm2.down = true;
+    // The step's own handle comes from its own slot VM: the down VM is never asked.
+    expect(await sb.stepHandle('r1', 's1')).toEqual(a);
+    expect((await sb.exec(a, req)).stdout).toBe('vm1');
+    // A list answers what slot 1 holds and names slot 2 as unreachable.
+    expect(await sb.list()).toEqual([left, a]);
+    expect([...sb.unreachableSlots()]).toEqual([2]);
+    expect(sb.slotOfKnown(left)).toBe(1);
+    // A handle no answering VM holds may be in the down VM: its destroy is refused, not skipped.
+    const err = await sb.destroy({ id: 'elsewhere', runId: 'r9', stepId: 's9' }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SandboxError);
+    expect((err as SandboxError).code).toBe('transport');
+    await sb.destroy(a);
+    expect(await sb.stepHandle('r1', 's1')).toBeNull();
+    vm1.down = true;
+    await expect(sb.list()).rejects.toBeInstanceOf(SandboxError);
+    vm1.down = false;
+    vm2.down = false;
+    await sb.list();
+    expect([...sb.unreachableSlots()]).toEqual([]);
   });
 });

@@ -9,6 +9,10 @@
 // refused (`slot-busy`), and a verb on a handle no VM lists is never sent to a VM that does not
 // hold it (a `destroy` there would kill that VM's live step). With one VM, every call is the
 // `PocVmSandbox`'s own, unchanged.
+//
+// One slot VM that does not answer never stops the others: `list` reports what the VMs that
+// answered hold and keeps the rest in `unreachableSlots()` (the crash sweep waits on those slots
+// only), and a step's own verbs and its harness go to its own VM without asking the others.
 import type { Readable } from 'node:stream';
 import {
   type Delivered,
@@ -30,6 +34,10 @@ export class SlotSandbox implements Sandbox {
   readonly adapter = 'poc-vm';
   /** Handle ID → the slot whose VM holds it (this process's own creates, and what `list` found). */
   private readonly where = new Map<string, number>();
+  /** This process's own creates not yet destroyed: `runId:stepId` → the handle. */
+  private readonly own = new Map<string, SandboxHandle>();
+  /** Slots whose VM did not answer the last `list`. */
+  private readonly down = new Set<number>();
 
   /** `vms[0]` is slot 1's VM, `vms[k - 1]` slot k's. */
   constructor(private readonly vms: readonly PocVmSandbox[]) {
@@ -74,6 +82,7 @@ export class SlotSandbox implements Sandbox {
       const { slot: _slot, ...rest } = opts;
       const h = await vm.create(runId, stepId, rest);
       this.where.set(h.id, slot);
+      this.own.set(`${h.runId}:${h.stepId}`, h);
       return h;
     } finally {
       this.where.delete(pending);
@@ -104,17 +113,58 @@ export class SlotSandbox implements Sandbox {
     if (slot === null) return;
     await this.vm(slot).destroy(h);
     this.where.delete(h.id);
+    if (this.own.get(`${h.runId}:${h.stepId}`)?.id === h.id) this.own.delete(`${h.runId}:${h.stepId}`);
   }
 
+  /**
+   * Every VM's handles. A VM that does not answer is left out and kept in `unreachableSlots()`;
+   * only when no VM answers is the call refused (as one VM's `list` is).
+   */
   async list(runId?: string): Promise<SandboxHandle[]> {
     const out: SandboxHandle[] = [];
+    let answered = 0;
+    let last: unknown = null;
     for (let k = 1; k <= this.vms.length; k += 1) {
-      for (const h of await this.vm(k).list(runId)) {
+      let hs: SandboxHandle[];
+      try {
+        hs = await this.vm(k).list(runId);
+      } catch (err) {
+        this.down.add(k);
+        last = err;
+        continue;
+      }
+      this.down.delete(k);
+      answered += 1;
+      for (const h of hs) {
         this.where.set(h.id, k);
         out.push(h);
       }
     }
+    if (answered === 0) throw last instanceof SandboxError ? last : new SandboxError('transport', 'no slot VM listed');
     return out;
+  }
+
+  /** Decision 93: the slots whose VM did not answer the last `list` (their leftovers are unknown). */
+  unreachableSlots(): ReadonlySet<number> {
+    return this.down;
+  }
+
+  /** Decision 93: the slot whose VM holds `h`, as this process knows it (its create, or a `list`). */
+  slotOfKnown(h: SandboxHandle): number | null {
+    return this.where.get(h.id) ?? null;
+  }
+
+  /**
+   * A step's handle, from this process's own create (its slot's VM only: no other VM is asked);
+   * otherwise from the VMs that answer. Null: none holds it.
+   */
+  async stepHandle(runId: string, stepId: string): Promise<SandboxHandle | null> {
+    const mine = this.own.get(`${runId}:${stepId}`);
+    if (mine) {
+      const slot = this.where.get(mine.id) ?? 1;
+      return (await this.vm(slot).list(runId)).some((x) => x.id === mine.id) ? mine : null;
+    }
+    return (await this.list(runId)).find((x) => x.runId === runId && x.stepId === stepId) ?? null;
   }
 
   /**
@@ -133,16 +183,28 @@ export class SlotSandbox implements Sandbox {
     return held;
   }
 
-  /** The slot whose VM holds `h`: this process's record, else what the VMs list; null: none. */
+  /**
+   * The slot whose VM holds `h`: this process's record, else what the VMs list; null: none. A VM
+   * that does not answer may hold it, so then the answer is not null but a refusal (`transport`).
+   */
   private async slotOf(h: SandboxHandle): Promise<number | null> {
     const known = this.where.get(h.id);
     if (known !== undefined) return known;
+    let unanswered = false;
     for (let k = 1; k <= this.vms.length; k += 1) {
-      if ((await this.vm(k).list(h.runId)).some((x) => x.id === h.id)) {
+      let hs: SandboxHandle[];
+      try {
+        hs = await this.vm(k).list(h.runId);
+      } catch {
+        unanswered = true;
+        continue;
+      }
+      if (hs.some((x) => x.id === h.id)) {
         this.where.set(h.id, k);
         return k;
       }
     }
+    if (unanswered) throw new SandboxError('transport', 'a slot VM did not list');
     return null;
   }
 

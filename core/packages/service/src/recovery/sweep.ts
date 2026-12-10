@@ -12,6 +12,7 @@
 // (`seen_at`), capped at what was left of the run's limit, never the downtime after the crash.
 // L1: a forge head that is the run's own commit on top of its recorded head is adopted.
 import { MAX_ATTEMPTS, type Repo, type Run, type RunStep, StoreConflictError } from '@asf/api';
+import type { SandboxHandle } from '@asf/seams';
 import type { Recovery, ServiceContext } from '../context.js';
 import { runTimeoutMs } from '../run/limits.js';
 import { failRun } from '../run/outcome.js';
@@ -26,7 +27,22 @@ import { repoOfRun } from './repo.js';
  */
 export type LiveCheck = (i: { runId: string | null; stepId: string | null }) => boolean;
 
-export type RecoveryContext = Pick<ServiceContext, 'store' | 'forge' | 'sandbox' | 'factory' | 'clock' | 'log'>;
+export type RecoveryContext = Pick<ServiceContext, 'store' | 'forge' | 'sandbox' | 'factory' | 'clock' | 'log'> &
+  Partial<Pick<ServiceContext, 'config'>>;
+
+/**
+ * Decision 93: the slot sandbox's view of its VMs (one Lima VM per slot): which did not answer the
+ * last `list`, and which slot's VM holds a handle it listed.
+ */
+interface SlotView {
+  unreachableSlots(): ReadonlySet<number>;
+  slotOfKnown(h: SandboxHandle): number | null;
+}
+
+function slotView(sandbox: unknown): SlotView | null {
+  const v = sandbox as Partial<SlotView>;
+  return typeof v.unreachableSlots === 'function' && typeof v.slotOfKnown === 'function' ? (v as SlotView) : null;
+}
 
 type Outcome = 'requeued' | 'failed' | 'waiting' | 'live' | 'moved-on';
 type WaitReason = 'sandbox' | 'config' | 'forge';
@@ -57,11 +73,14 @@ export class CrashRecovery implements Recovery {
 
   private async recoverRun(c: RecoveryContext, run: Run): Promise<Outcome> {
     if (this.live({ runId: run.id, stepId: null })) return 'live';
-    const stale = (await c.store.listSteps({ runId: run.id })).filter((s) => s.state === 'running');
+    const steps = await c.store.listSteps({ runId: run.id });
+    const stale = steps.filter((s) => s.state === 'running');
     if (stale.some((s) => this.live({ runId: run.id, stepId: s.id }))) return 'live';
 
-    // Step 1: nothing of the lost step may run on while the run is queued again.
-    if (!(await this.destroySandboxes(c, run.id, null))) return this.waiting(c, run, 'sandbox');
+    // Step 1: nothing of the lost step may run on while the run is queued again. Decision 93: the
+    // slots its steps ran in (one VM each) must answer.
+    const slots = [...new Set(steps.map((s) => s.slot ?? 1))];
+    if (!(await this.destroySandboxes(c, run.id, null, slots))) return this.waiting(c, run, 'sandbox');
 
     const config = c.factory.current();
     const capMs = config ? Math.max(0, runTimeoutMs(config) - run.wallMs) : null;
@@ -171,13 +190,32 @@ export class CrashRecovery implements Recovery {
   /**
    * Destroys the run's sandboxes (`runId`), or one step's (`stepId`, for run-less steps). False
    * when the sandbox did not list or destroy: the sweep tries again next time.
+   *
+   * Decision 93, with more than one slot: false while a slot in `slots` (the slots the steps ran
+   * in) has a VM that did not answer, so only the work in a down slot VM waits. And each handle is
+   * destroyed holding its slot's lock, never waiting: the runner's `destroy` ends every run-user
+   * process in that VM, so it must never run beside a live step there (busy: tried next time).
    */
-  private async destroySandboxes(c: RecoveryContext, runId: string | null, stepId: string | null): Promise<boolean> {
+  private async destroySandboxes(
+    c: RecoveryContext,
+    runId: string | null,
+    stepId: string | null,
+    slots: readonly number[] = [1],
+  ): Promise<boolean> {
+    const n = c.config?.run?.maxLiveSteps ?? 1;
+    const view = n > 1 ? slotView(c.sandbox) : null;
     try {
       const handles = runId ? await c.sandbox.list(runId) : await c.sandbox.list();
+      if (view && slots.some((s) => view.unreachableSlots().has(s))) return false;
       for (const h of handles) {
         if (stepId !== null && h.stepId !== stepId) continue;
-        await c.sandbox.destroy(h);
+        if (!view) {
+          await c.sandbox.destroy(h);
+          continue;
+        }
+        const slot = view.slotOfKnown(h) ?? 1;
+        const held = await c.store.withSandboxSlot(() => c.sandbox.destroy(h), { wait: false, slots: n, slot });
+        if (!held.acquired) return false;
       }
       return true;
     } catch (err) {
@@ -203,7 +241,7 @@ export class CrashRecovery implements Recovery {
     if (this.live({ runId: step.runId, stepId: step.id })) return;
     const run = step.runId ? await c.store.getRun(step.runId) : null;
     if (run?.state === 'running') return;
-    if (!(await this.destroySandboxes(c, null, step.id))) return;
+    if (!(await this.destroySandboxes(c, null, step.id, [step.slot ?? 1]))) return;
     const config = c.factory.current();
     const capMs = run && config ? Math.max(0, runTimeoutMs(config) - run.wallMs) : undefined;
     const ended = await c.store.failOrphanStep(step.id, 'service', capMs);

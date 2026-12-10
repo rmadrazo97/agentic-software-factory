@@ -27,6 +27,7 @@ import {
   type Refusal,
   type Sandbox,
   SandboxError,
+  type SandboxHandle,
   sandboxHarnessHost,
 } from '@asf/seams';
 
@@ -115,10 +116,28 @@ export class OpenLocalProxy implements ProxySeam {
   }
 }
 
+/**
+ * Decision 93: a sandbox that finds a step's handle itself (the slot sandbox: in the step's own
+ * slot VM, so another slot's VM being down never stops this step).
+ */
+interface StepHandles {
+  stepHandle(runId: string, stepId: string): Promise<SandboxHandle | null>;
+}
+
+function findsStepHandles(vm: Sandbox): vm is Sandbox & StepHandles {
+  return typeof (vm as Partial<StepHandles>).stepHandle === 'function';
+}
+
+/** The step's handle, or null: from the slot sandbox's own lookup, else the VM's list. */
+async function findStepHandle(vm: Sandbox, runId: string, stepId: string): Promise<SandboxHandle | null> {
+  if (findsStepHandles(vm)) return vm.stepHandle(runId, stepId);
+  return (await vm.list(runId)).find((x) => x.runId === runId && x.stepId === stepId) ?? null;
+}
+
 /** The Lima VM step folder of one step; none fails closed (`unknown-handle`). */
 function stepHandle(vm: Sandbox) {
   return async (runId: string, stepId: string) => {
-    const h = (await vm.list(runId)).find((x) => x.runId === runId && x.stepId === stepId);
+    const h = await findStepHandle(vm, runId, stepId);
     if (!h) throw new SandboxError('unknown-handle', 'no Lima VM step folder for that step');
     return h;
   };
@@ -143,6 +162,11 @@ export function vmSandboxHost(vm: Sandbox): HarnessHost {
       return sandboxHarnessHost(vm, h, { holdsLogin: true }).exec(runId, stepId, plan, timeoutMs);
     },
     async kill(runId: string, stepId: string): Promise<void> {
+      if (findsStepHandles(vm)) {
+        const h = await vm.stepHandle(runId, stepId);
+        if (h) await vm.destroy(h);
+        return;
+      }
       for (const h of await vm.list(runId)) if (h.stepId === stepId) await vm.destroy(h);
     },
   };
