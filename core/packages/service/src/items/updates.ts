@@ -56,8 +56,8 @@
 //   and merges the pull request", or `factory accept <key>`.
 //
 // Issue #69 (the service's backstop on question rounds): a re-triage after the
-// `QUESTION_ROUNDS_BACKSTOP`th answer whose draft still has questions posts no questions (nor their
-// number): a "needs you" instead (`asked-enough`, claimed as `needs-you`, ref `questions:v<n>`),
+// `QUESTION_ROUNDS_BACKSTOP`th answer whose draft still has questions posts no questions, only their
+// number, in a "needs you" instead (`asked-enough`, claimed as `needs-you`, ref `questions:v<n>`),
 // saying a person decides. The owner's needs-you list already shows the draft (a `brief` row).
 // AU-16
 import type {
@@ -504,7 +504,7 @@ export async function updateOf(
       if (!b || b.redactedAt) return null;
       // AU fixes S-L2: the questions only where they may be posted; else their number.
       const asked = b.body.questions.length;
-      // Issue #69: past the backstop, neither: a person takes the item (rounds counted from the log).
+      // Issue #69: past the backstop, no question is posted: a person takes the item (rounds counted from the log).
       if (asked > 0 && row.runId === null && row.data.version > QUESTION_ROUNDS_BACKSTOP) {
         const log = await d.store.listLog({ workItemId: item.id, limit: 500 });
         if (pastQuestionBackstop(log, row.data.version)) {

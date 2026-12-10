@@ -545,7 +545,7 @@ describe.skipIf(!hasDatabase)("AU-2: triage's open questions, answered in a comm
     );
     const id = (await itemOf(w, k)).id;
     expect((await w.db.store.getLatestBrief(id))?.version).toBe(4);
-    // The fourth draft's question goes to a person: a "needs you", no question and no count.
+    // The fourth draft's question goes to a person: a "needs you" with their number, no question text.
     const before = w.app.commentsOn(k).length;
     await postTrackerUpdates(w.ctx);
     const said = w.app.commentsOn(k).slice(before);

@@ -151,7 +151,7 @@ describe('renderUpdate (§4.6; plain words first, technical detail in <details>)
   });
 
   // Issue #69
-  it('past the question backstop: a person decides, no question and no count on the issue', () => {
+  it('past the question backstop: a person decides; the number of questions only, never their text', () => {
     const u = {
       kind: 'asked-enough' as const,
       ref: 'questions:v4',
