@@ -56,6 +56,10 @@ cmd_slot() {
     if [ -z "$jit" ]; then
       log "slot$slot: no runner config from GitHub; retry in 60s"; limactl delete -f "$name" >/dev/null 2>&1 || true; sleep 60; continue
     fi
+    # Lima's guest agent steps the clock back ~100 ms every 20-60 s on vz (its SyncTime), which makes
+    # wall-clock-sensitive tests flaky; chrony keeps time instead. Port forwarding is off, so nothing
+    # else needs the agent, and `limactl shell` (ssh) keeps working.
+    limactl shell --workdir / "$name" -- sudo systemctl stop lima-guestagent >/dev/null 2>&1 || true
     log "slot$slot: $name waiting for a job"
     # The one-shot config goes in on stdin: never on the Mac's command line or in a file. Inside the
     # disposable VM it is run.sh's argument (single use, gone with the VM).
@@ -69,7 +73,7 @@ cmd_slot() {
     else pause=0; fi
     log "slot$slot: $name done; deleting"
     limactl delete -f "$name" >/dev/null 2>&1 || true
-    sleep "$pause"
+    sleep "$pause" & wait $!
   done
 }
 

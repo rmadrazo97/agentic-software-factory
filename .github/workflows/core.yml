@@ -8,10 +8,11 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Weekly run that crosses Monday 00:00 UTC for real (the test job runs ~30 min), so a test that mixes a
-  # fixed fake date with real time or Postgres now() across a week boundary goes red here, not on a PR (#54).
+  # Weekly run whose tests cross Monday 00:00 UTC for real (the Tests step takes ~8 min on the Mac runner,
+  # ~25 on GitHub's), so a test that mixes a fixed fake date with real time or Postgres now() across a week
+  # boundary goes red here, not on a PR (#54). The last step says whether this run really crossed.
   schedule:
-    - cron: '35 23 * * 0'
+    - cron: '50 23 * * 0'
 
 permissions:
   contents: read
@@ -86,16 +87,6 @@ jobs:
       # Throwaway CI database; not a secret.
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
     steps:
-      - name: The Sunday run crosses Monday 00:00 UTC
-        if: github.event_name == 'schedule'
-        working-directory: .
-        run: |
-          # The point of this run is to cross the week boundary while the tests run (#54). A runner that
-          # was asleep starts it late, and then it proves nothing about the boundary: say so loudly.
-          now=$(date -u +%u%H%M)
-          if [ "$now" -lt 72330 ] || [ "$now" -gt 72359 ]; then
-            echo "::warning::started at $(date -u +%FT%TZ), outside Sunday 23:30-23:59 UTC: this run does not cross Monday 00:00 UTC"
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -134,12 +125,27 @@ jobs:
       # Ubuntu 24.04's AppArmor restricts by default; without this they show as skipped.
       - name: Unprivileged user namespaces for the fake E2B server
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: The Sunday run - note when the tests start
+        if: github.event_name == 'schedule'
+        working-directory: .
+        run: echo "ASF_TESTS_START_DAY=$(date -u +%u)" >> "$GITHUB_ENV"
       - name: Tests
         run: pnpm test
       # v0.8 (request ahead-v08-kit 1): node:test, no workspace; with CI=true a missing
       # @asf/release build or actionlint fails, never skips.
       - name: Kit (packs/kit) tests, promote.sh included
         run: node --test '../packs/kit/test/*.test.mjs'
+      - name: The Sunday run - did the tests cross Monday 00:00 UTC?
+        if: always() && github.event_name == 'schedule'
+        working-directory: .
+        run: |
+          # Started on Sunday (7) and ended on Monday (1): the week boundary fell inside the tests (#54).
+          # A runner that was asleep starts late; then this run proved nothing about the boundary.
+          if [ "${ASF_TESTS_START_DAY:-}" = 7 ] && [ "$(date -u +%u)" = 1 ]; then
+            echo "the tests crossed Monday 00:00 UTC"
+          else
+            echo "::warning::the tests did not cross Monday 00:00 UTC (started on day ${ASF_TESTS_START_DAY:-?}, ended on day $(date -u +%u)); this run proves nothing about the week boundary"
+          fi
 
   sshd:
     name: Runner and VM contract through sshd (root)

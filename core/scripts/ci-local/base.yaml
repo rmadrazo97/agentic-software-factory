@@ -29,6 +29,9 @@ provision:
       # What core.yml expects from GitHub's ubuntu-24.04 image: Docker, PostgreSQL 16 binaries (the server
       # stays off; tests start their own), shellcheck, Python venv, and build tools.
       apt-get install -y docker.io git curl jq unzip zip build-essential python3 python3-venv python3-pip ca-certificates \
-        postgresql-16 postgresql-client-16 shellcheck
+        postgresql-16 postgresql-client-16 shellcheck chrony
       systemctl enable --now docker
       systemctl disable --now postgresql
+      # chrony slews the clock from NTP. Each job's VM also stops Lima's guest agent (ci-local.sh), whose
+      # SyncTime steps the clock ~100 ms back every 20-60 s on vz and makes time-sensitive tests flaky.
+      systemctl enable --now chrony
