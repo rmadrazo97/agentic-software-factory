@@ -771,6 +771,10 @@ describe.skipIf(!hasDatabase)('intake: needsYou (plan §10, scenario n)', () => 
       (await w.http.call('needsYou', {}, caller())).rows.flatMap((r) =>
         r.kind === 'session-branch' ? [r.branch] : [],
       );
+    // The owner merges their own pull requests here: no second reviewer (restored below).
+    const main = (await w.forge.defaultBranch(w.repo)).name;
+    const rules = await w.forge.branchRules(w.repo, main);
+    w.forge.setBranchRules(w.repo, main, { ...rules, requiresPR: false, approvals: 0, codeOwnerReview: false });
     // Merged (squash): the branch head is not in the default branch's history, and it is done.
     const doneSha = await w.forge.pushAs(w.repo, 'done-work', { authorId: me, files: { 'done.txt': 'd' } });
     const done = await w.forge.openPrAs(w.repo, { branch: 'done-work', title: 'done', authorId: me });
@@ -784,6 +788,7 @@ describe.skipIf(!hasDatabase)('intake: needsYou (plan §10, scenario n)', () => 
     await w.forge.pushAs(w.repo, 'dropped-work', { authorId: me, files: { 'dropped.txt': 'x' } });
     const dropped = await w.forge.openPrAs(w.repo, { branch: 'dropped-work', title: 'dropped', authorId: me });
     await w.forge.closePr(w.repo, dropped.number);
+    w.forge.setBranchRules(w.repo, main, rules);
 
     const rows = await branchRows();
     expect(rows).not.toContain('done-work');
