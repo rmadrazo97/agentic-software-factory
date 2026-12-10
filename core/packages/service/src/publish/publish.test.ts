@@ -2,7 +2,7 @@
 // a change to guardrails), inv-10 (export never deletes denied paths and never loses edits),
 // inv-11 (hostile tar refused, nothing pushed), inv-12 (hidden text refused).
 import { mask, TRAILER_REFS, TRAILER_RUN } from '@asf/api';
-import { git, readTar, type TarEntry, tarFromEntries } from '@asf/seams';
+import { ForgeError, git, readTar, type TarEntry, tarFromEntries } from '@asf/seams';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPublisher } from './publisher.js';
 import { type Env, file, REPO, rawTar, setup } from './testing/helpers.js';
@@ -436,6 +436,26 @@ describe('a kill during publish stops it (isolation review, finding 5)', () => {
       .publishStep(e.runId, e.newStep(), tarFromEntries([...files.values()]), { signal: ac.signal })
       .catch((x: unknown) => x);
     expect(err).toMatchObject({ code: 'run-ended', pushedCommit: expect.stringMatching(/^[0-9a-f]{40}$/) });
+    expect(e.run().prNumber).toBeNull();
+  });
+
+  // Issue #73: a pull request the forge refuses after the push names why (fixed codes only).
+  it('a pull request the forge refuses after the push: forge-unavailable with the forge code', async () => {
+    const e = await start();
+    const files = await e.checkout();
+    files.set('a.ts', file('a.ts', '1\n'));
+    e.forge.openOrUpdatePR = async () => {
+      throw new ForgeError('not-found', 'GitHub refused the pull request');
+    };
+    const err = await e.publisher
+      .publishStep(e.runId, e.newStep(), tarFromEntries([...files.values()]))
+      .catch((x: unknown) => x);
+    expect(err).toMatchObject({
+      name: 'PublishError',
+      code: 'forge-unavailable',
+      forgeCode: 'not-found',
+      pushedCommit: expect.stringMatching(/^[0-9a-f]{40}$/),
+    });
     expect(e.run().prNumber).toBeNull();
   });
 });

@@ -959,10 +959,7 @@ export class Worker {
           return await ctx.controlPublisher.publishOnboarding(run.id, report);
         } catch (err) {
           if (signal.aborted || !(await this.stillRunning(run.id))) return 'ended' as const;
-          ctx.log.error('run.control_publish_error', {
-            runId: run.id,
-            error: err instanceof Error ? err.name : 'unknown',
-          });
+          ctx.log.error('run.control_publish_error', { runId: run.id, ...publishErrorFields(err) });
           return null;
         }
       },
@@ -1224,11 +1221,31 @@ export class Worker {
       } catch (err) {
         // The publisher refuses (`run-ended`) once a kill landed: the kill's doing, not an error.
         if (await ended()) return 'ended' as const;
-        ctx.log.error('run.publish_error', { runId: run.id, error: err instanceof Error ? err.name : 'unknown' });
+        ctx.log.error('run.publish_error', { runId: run.id, ...publishErrorFields(err) });
         return null;
       }
     });
   }
+}
+
+/** A fixed code (a `PublishError`, `ForgeError` or store code), never free text. */
+const FIXED_CODE = /^[A-Za-z0-9_-]{1,64}$/u;
+
+/**
+ * Issue #73: what a publish error log line carries. The error's name, its fixed `code` (a
+ * `PublishError` names why: `forge-unavailable`, `parent-missing`, ...), the forge's code behind
+ * it, and whether a commit was already pushed. Never the message: forge and git text can hold
+ * URLs or agent-written names.
+ */
+export function publishErrorFields(err: unknown): Record<string, string | boolean> {
+  if (!(err instanceof Error)) return { error: 'unknown' };
+  const e = err as { code?: unknown; forgeCode?: unknown; pushedCommit?: unknown };
+  return {
+    error: err.name,
+    ...(typeof e.code === 'string' && FIXED_CODE.test(e.code) ? { code: e.code } : {}),
+    ...(typeof e.forgeCode === 'string' && FIXED_CODE.test(e.forgeCode) ? { forgeCode: e.forgeCode } : {}),
+    ...(e.pushedCommit !== undefined ? { pushed: typeof e.pushedCommit === 'string' } : {}),
+  };
 }
 
 /**

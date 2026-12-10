@@ -155,15 +155,30 @@ describe('size caps → too-large', () => {
       Readable.from([rawTarBuffer([{ name: 'big', type: '0', size: 1024 ** 3 }], { endMarker: false })]),
       small,
     );
-    expect(r).toMatchObject({ ok: false, check: 'too-large', rule: 'file-too-large' });
+    expect(r).toMatchObject({
+      ok: false,
+      check: 'too-large',
+      rule: 'file-too-large',
+      size: { got: 1024 ** 3, limit: 1000 },
+    });
   });
   it('the sum of files over the cap', async () => {
     const r = await readWorktreeTar(tarFromEntries([file('a', 'x'.repeat(900)), file('b', 'y'.repeat(900))]), small);
-    expect(r).toMatchObject({ ok: false, check: 'too-large', rule: 'total-too-large' });
+    expect(r).toMatchObject({
+      ok: false,
+      check: 'too-large',
+      rule: 'total-too-large',
+      size: { got: 1800, limit: 1500 },
+    });
   });
   it('too many entries', async () => {
     const r = await readWorktreeTar(tarFromEntries(['a', 'b', 'c', 'd'].map((p) => file(p, ''))), small);
-    expect(r).toMatchObject({ ok: false, check: 'too-large', rule: 'too-many-entries' });
+    expect(r).toMatchObject({
+      ok: false,
+      check: 'too-large',
+      rule: 'too-many-entries',
+      size: { got: 4, limit: 3 },
+    });
   });
   it('a stream far longer than the caps allow', async () => {
     async function* endless() {
