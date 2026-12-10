@@ -36,7 +36,6 @@ import {
 import * as heartbeatScript from '@asf/heartbeat';
 import { startMcpDoor } from '@asf/mcp';
 import { corePack } from '@asf/pack-core';
-import { SlotSandbox } from '@asf/sandbox-poc';
 import { ForgeError, noopTelemetry, systemClock } from '@asf/seams';
 import { loadAddOnPack, loadPackOrThrow, loadWithPack, spec as specApi, validateFactory } from '@asf/spec';
 import { openStore } from '@asf/store';
@@ -1142,8 +1141,13 @@ function slotVmsOf(
   sandbox: { adapter: string },
   count: number,
 ): { slotVms?: { count: number; toolchains(slot: number): Promise<string> } } {
-  if (count < 2 || !(sandbox instanceof SlotSandbox)) return {};
-  return { slotVms: { count: Math.min(count, sandbox.slots), toolchains: (k) => sandbox.toolchains(k) } };
+  // Local mode's slot sandbox (wiring's `slotSandbox`): seen by its shape, as `vmToolchainsOf` does.
+  const s = sandbox as { slots?: unknown; toolchains?: (slot: number) => Promise<string> };
+  if (count < 2 || sandbox.adapter !== 'poc-vm' || typeof s.slots !== 'number' || typeof s.toolchains !== 'function') {
+    return {};
+  }
+  const read = s.toolchains;
+  return { slotVms: { count: Math.min(count, s.slots), toolchains: (k) => read.call(sandbox, k) } };
 }
 
 /** AU-7: the PoC VM sandbox's read-only `toolchains` verb, or nothing for any other adapter. */

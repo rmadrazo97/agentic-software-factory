@@ -620,7 +620,19 @@ export function localSandboxAdapters(
         }),
       }),
   );
-  return localModeParts({ vm: new SlotSandbox(vms) });
+  return localModeParts({ vm: slotSandbox(vms) });
+}
+
+/**
+ * Decision 93: local mode's sandbox over one VM sandbox per slot (`vms[k - 1]` is slot k's), the
+ * `SlotSandbox` of `@asf/sandbox-poc`. Exported for the service's tests, which see adapters only
+ * through this file.
+ */
+export function slotSandbox(vms: readonly Sandbox[]): Sandbox & {
+  readonly slots: number;
+  toolchains(slot?: number): Promise<string>;
+} {
+  return new SlotSandbox(vms as readonly PocVmSandbox[]);
 }
 
 /**

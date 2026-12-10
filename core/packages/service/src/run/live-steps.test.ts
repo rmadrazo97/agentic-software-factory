@@ -1,11 +1,11 @@
 // Decision 93: `run.maxLiveSteps: 2` drives two runs at once, each step in its own sandbox slot;
 // the default of one is the one step of plan §8. Real store, seams fakes.
 import type { Run, Store } from '@asf/api';
-import { SlotSandbox } from '@asf/sandbox-poc';
 import { FakeSandbox } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
 import { doorItem } from '../items/testing/door-item.js';
 import { createRecovery } from '../recovery/sweep.js';
+import { slotSandbox } from '../wiring.js';
 import { hasDatabase, makeWorld, OWNER, OWNER_ACTOR, queuedRun, until, type World } from './testing/env.js';
 
 let w: World | undefined;
@@ -194,8 +194,8 @@ describe.skipIf(!hasDatabase)('decision 93: steps at once', () => {
     const world = w;
     const vm1 = new FakeSandbox();
     const vm2 = new FakeSandbox();
-    const before = new SlotSandbox([vm1, vm2] as never);
-    const after = new SlotSandbox([vm1, vm2] as never); // the restarted service knows nothing yet
+    const before = slotSandbox([vm1, vm2]);
+    const after = slotSandbox([vm1, vm2]); // the restarted service knows nothing yet
     const ctx = { ...world.ctx, sandbox: after, config: { ...world.ctx.config, run: { maxLiveSteps: 2 } } };
     const sweep = () =>
       createRecovery(
