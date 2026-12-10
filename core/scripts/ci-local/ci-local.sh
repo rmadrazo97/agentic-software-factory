@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Self-hosted GitHub Actions for this repo on the owner's Mac: one disposable Lima VM per job.
-#   ci-local.sh base            build the clean base VM (asf-ci-base): Docker, Rosetta, the pinned runner
+#   ci-local.sh base            build the clean base VM (asf-ci-base): Docker, the pinned runner
 #   ci-local.sh slot <n> [repo] loop forever: clone the base, run ONE job (just-in-time runner), delete it
 # Then set the repo variable ASF_CI_RUNNER=asf-ci so core.yml's jobs pick this runner (docs/ci-local-runner.md).
 # The VM has no host mounts: root CI jobs never see ~/.config/asf or anything else on the Mac.
@@ -15,7 +15,7 @@ cmd_base() {
     echo "asf-ci-base exists; delete it first (limactl delete -f asf-ci-base)" >&2; exit 1
   fi
   limactl create --name asf-ci-base --tty=false "$here/base.yaml"
-  limactl start --tty=false asf-ci-base
+  limactl start --tty=false --timeout 30m asf-ci-base
   if limactl shell --workdir / asf-ci-base -- test -e /Users; then
     echo "asf-ci-base sees a host mount; refusing" >&2; exit 1
   fi
@@ -32,7 +32,10 @@ cmd_base() {
 }
 
 cmd_slot() {
-  local slot=${1:?slot number} repo=${2:-rmadrazo97/agentic-software-factory} name jit
+  local slot=${1:?slot number} repo=${2:-rmadrazo97/agentic-software-factory} jit started pause
+  name=
+  # Stopping the slot deletes its VM; GitHub drops the unused just-in-time runner by itself.
+  trap '[ -n "$name" ] && limactl delete -f "$name" >/dev/null 2>&1; exit 0' INT TERM
   while :; do
     name="asf-ci-$slot-$(date +%s)"
     limactl list -q 2>/dev/null | grep "^asf-ci-$slot-" | xargs -r limactl delete -f >/dev/null 2>&1 || true
@@ -45,13 +48,19 @@ cmd_slot() {
       log "slot$slot: no runner config from GitHub; retry in 60s"; limactl delete -f "$name" >/dev/null 2>&1 || true; sleep 60; continue
     fi
     log "slot$slot: $name waiting for a job"
-    # The one-shot config goes in on stdin, never on a command line or in a file.
+    # The one-shot config goes in on stdin: never on the Mac's command line or in a file. Inside the
+    # disposable VM it is run.sh's argument (single use, gone with the VM).
+    started=$SECONDS
     # shellcheck disable=SC2016 # expanded inside the VM
     printf '%s\n' "$jit" | limactl shell --workdir / "$name" -- bash -c 'read -r j; cd /opt/actions-runner && exec ./run.sh --jitconfig "$j"' \
       | grep --line-buffered -E "Running job|completed with result" || true
     jit=
+    if [ $((SECONDS - started)) -lt 30 ]; then
+      log "slot$slot: the runner exited within 30s (retired runner version? GitHub down?); pausing 5 min"; pause=300
+    else pause=0; fi
     log "slot$slot: $name done; deleting"
     limactl delete -f "$name" >/dev/null 2>&1 || true
+    sleep "$pause"
   done
 }
 
