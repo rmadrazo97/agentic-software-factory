@@ -1,0 +1,27 @@
+# Disposable CI box for the factory repo's GitHub Actions jobs (self-hosted runner).
+# No host mounts: root CI jobs must never see ~/.config/asf or anything else on the Mac.
+base: template:_images/ubuntu-24.04
+vmType: vz
+cpus: 3
+memory: 6GiB
+disk: 60GiB
+mounts: []
+mountType: null
+vmOpts:
+  vz:
+    rosetta:
+      enabled: true
+      binfmt: true
+portForwards:
+  - guestPortRange: [1, 65535]
+    proto: any
+    ignore: true
+provision:
+  - mode: system
+    script: |
+      #!/bin/bash
+      set -euxo pipefail
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update
+      apt-get install -y docker.io git curl jq unzip zip build-essential python3 ca-certificates
+      systemctl enable --now docker

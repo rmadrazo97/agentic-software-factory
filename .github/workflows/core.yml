@@ -8,6 +8,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Weekly run that crosses Monday 00:00 UTC for real (the test job runs ~30 min), so a test that mixes a
+  # fixed fake date with real time or Postgres now() across a week boundary goes red here, not on a PR (#54).
+  schedule:
+    - cron: '35 23 * * 0'
 
 permissions:
   contents: read
@@ -24,10 +28,12 @@ defaults:
 env:
   NODE_VERSION: '24'
 
+# Runner: GitHub-hosted ubuntu-24.04 unless the repo variable ASF_CI_RUNNER names a self-hosted label
+# (`asf-ci`: one disposable Lima VM per job on the owner's Mac; see docs/ci-local-runner.md).
 jobs:
   checks:
     name: Biome, tsc, dependency-cruiser, licences, validate, pack lint, shellcheck
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.ASF_CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,8 +67,8 @@ jobs:
 
   test:
     name: Unit, contract, store and e2e
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    runs-on: ${{ vars.ASF_CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:16
@@ -120,7 +126,7 @@ jobs:
 
   sshd:
     name: Runner and VM contract through sshd (root)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.ASF_CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env:
       ASF_ROOT_TESTS: '1'
@@ -197,7 +203,7 @@ jobs:
   # generated host firewall); without them those cases report skipped, never passed.
   envoy:
     name: Envoy (pinned) - validate and proxyContract on EnvoyRunner (root)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.ASF_CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
