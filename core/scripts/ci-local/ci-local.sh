@@ -37,7 +37,7 @@ cmd_base() {
     sudo tar -xJf node.tar.xz -C /usr/local --strip-components=1 --no-same-owner --exclude CHANGELOG.md --exclude LICENSE --exclude README.md
     rm node.tar.xz' _ "$RUNNER_VERSION" "$RUNNER_SHA256" "$NODE_VERSION" "$NODE_SHA256"
   limactl stop asf-ci-base
-  pkill -9 -f "/\.lima/asf-ci-base/ha\.pid" 2>/dev/null || true
+  pkill -9 -f "hostagent --pidfile [^ ]*/\.lima/asf-ci-base/ha\.pid" 2>/dev/null || true
   log "asf-ci-base ready"
 }
 
@@ -46,7 +46,7 @@ cmd_base() {
 # out CI tests on 2026-12-10), so it is killed by its own pidfile path.
 drop_vm() {
   limactl delete -f "$1" >/dev/null 2>&1 || true
-  pkill -9 -f "/\.lima/$1/ha\.pid" 2>/dev/null || true
+  pkill -9 -f "hostagent --pidfile [^ ]*/\.lima/$1/ha\.pid" 2>/dev/null || true
 }
 
 cmd_slot() {
