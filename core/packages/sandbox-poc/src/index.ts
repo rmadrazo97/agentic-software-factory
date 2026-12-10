@@ -26,4 +26,6 @@ export {
   STATUS_TAG,
   seamExitCode,
 } from './protocol.js';
+// Decision 93: one Lima VM per slot.
+export { SLOT_BUSY, SlotSandbox } from './slots.js';
 export { cleanName, guardTar, refuseEntry } from './tar-guard.js';

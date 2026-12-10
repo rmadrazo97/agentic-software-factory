@@ -17,6 +17,7 @@ import {
   type RunLogEntry,
   type RunLogEntryWire,
   type RunStartFrom,
+  type SlotsView,
   servedBriefBody,
   type WorkItem,
 } from '@asf/api';
@@ -110,6 +111,35 @@ async function factoryStatus(
     ...(kit ? { reviewAgent: { kit } } : {}),
     ...(appTrackers.length > 0 ? { appTrackers } : {}),
   };
+}
+
+/**
+ * Decision 93: the optional `slots` action's answer: each slot (one Lima VM each) with the VM and
+ * its toolchains as last probed, the seat login as its last step showed it, and the step it holds
+ * now. Empty with one slot (the action is then not served).
+ */
+export async function slotsView(
+  ctx: Pick<ServiceContext, 'health' | 'store'>,
+  slotLogins?: () => ReadonlyMap<number, 'ok' | 'broken'>,
+): Promise<SlotsView> {
+  const probed = ctx.health.slots?.() ?? null;
+  if (!probed || probed.length < 2) return { slots: [] };
+  const logins = slotLogins?.() ?? new Map<number, 'ok' | 'broken'>();
+  const running = await ctx.store.getRunningSteps();
+  const out: SlotsView['slots'] = [];
+  for (const p of probed) {
+    const step = running.find((r) => (r.slot ?? 1) === p.slot) ?? null;
+    const item = step ? await ctx.store.getWorkItem(step.workItemId) : null;
+    out.push({
+      slot: p.slot,
+      vm: p.vm,
+      ...(p.rule ? { rule: p.rule } : {}),
+      toolchains: p.toolchains,
+      login: logins.get(p.slot) ?? 'unknown',
+      liveStep: step && item ? { key: item.key, kind: step.kind } : null,
+    });
+  }
+  return { slots: out };
 }
 
 async function itemStatus(

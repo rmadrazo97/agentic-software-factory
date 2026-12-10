@@ -10,6 +10,7 @@
 import type { Containment, DeferredWhy, RunReason, StartCheck, StepKind } from '@asf/api';
 import type { HarnessHost, ProxyHandle, SandboxHandle } from '@asf/seams';
 import { type ServiceContext, StartRefused } from '../context.js';
+import { listedGone } from '../slot-view.js';
 
 /** The harness of a live step: its host and the IDs it was started under. */
 export interface LiveHarness {
@@ -164,7 +165,8 @@ export async function destroyConfirmed(c: Pick<PlacesCtx, 'sandbox' | 'log'>, h:
     // Not confirmed yet: a destroy can fail after the microVM went (a timeout on the answer).
   }
   try {
-    if (!(await c.sandbox.list(h.runId)).some((x) => x.id === h.id)) return true;
+    // Decision 93: not listed is gone only when the handle's slot VM answered the list.
+    if (listedGone(c.sandbox, h, await c.sandbox.list(h.runId))) return true;
   } catch {
     // Unlisted: not confirmed (fail closed).
   }

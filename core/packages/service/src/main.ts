@@ -107,6 +107,7 @@ import { newProductSkillFiles } from './packs/new-product.js';
 import { checkListen, createPeople } from './people/index.js';
 import { checkGitVersion } from './publish/git-version.js'; // autonomy review fixes (C-L3)
 import type { ReplayWiring } from './replay/index.js';
+import { slotsView } from './run/status.js';
 import { createRunCallLog } from './run-call-log.js';
 import { type ClockTick, scheduleProblems, schedulesOn, tickSchedules } from './triggers/clock.js';
 import { purgeHookLedger } from './triggers/hooks.js';
@@ -552,6 +553,8 @@ export async function startService(
       localMode: localModeViewOf(config),
       // AU-7: the PoC VM's toolchain manifest for `vmToolchains` (absent on any other adapter).
       ...vmToolchainsOf(adapters.sandbox),
+      // Decision 93: each slot VM, probed in its own slot (local mode with more than one).
+      ...slotVmsOf(adapters.sandbox, config.run?.maxLiveSteps ?? 1),
     });
 
     // The configured port until the MCP door listens; then the door's bound address.
@@ -753,8 +756,10 @@ export async function startService(
     const learnServing = lessonsOf(store) !== null;
     // AU-7: `vmToolchains` is served only on the PoC VM adapter (elsewhere no route, as before).
     const vmToolchainsServed = health.vmToolchains() !== null;
+    // Decision 93: `slots` is served only with more than one sandbox slot (one: no route, as before).
+    const slotsServed = health.slots() !== null;
     const api: HttpApi = createHttpApi({
-      ...(askServing || chatServing || learnServing || vmToolchainsServed
+      ...(askServing || chatServing || learnServing || vmToolchainsServed || slotsServed
         ? {
             optional: {
               ...(askServing ? { ask: (input, caller, user) => askServing.ask(input, caller, user) } : {}),
@@ -765,6 +770,7 @@ export async function startService(
                 ? { learnSuggestions: async (input) => ({ suggestions: await ruleSuggestions(ctx, input.app) }) }
                 : {}),
               ...(vmToolchainsServed ? { vmToolchains: vmToolchainsHandler(health) } : {}),
+              ...(slotsServed ? { slots: async () => slotsView(ctx, () => slotLoginsOf(ctx.steps)) } : {}),
             },
           }
         : {}),
@@ -1132,6 +1138,26 @@ if (isEntryPoint()) {
 /** AU-7: the `vmToolchains` handler, from the health probe's last read of the VM's manifest. */
 function vmToolchainsHandler(health: HealthProbe): NonNullable<OptionalActionHandlers['vmToolchains']> {
   return async () => health.vmToolchains() ?? { appliedCommit: null, apps: [], check: null };
+}
+
+/** Decision 93: each slot's seat login as the executor last saw it (empty from any other executor). */
+function slotLoginsOf(steps: unknown): ReadonlyMap<number, 'ok' | 'broken'> {
+  const read = (steps as { slotLogins?: () => ReadonlyMap<number, 'ok' | 'broken'> }).slotLogins;
+  return typeof read === 'function' ? read.call(steps) : new Map();
+}
+
+/** Decision 93: the slot VMs for the health probe, when the sandbox is local mode's slot sandbox. */
+function slotVmsOf(
+  sandbox: { adapter: string },
+  count: number,
+): { slotVms?: { count: number; toolchains(slot: number): Promise<string> } } {
+  // Local mode's slot sandbox (wiring's `slotSandbox`): seen by its shape, as `vmToolchainsOf` does.
+  const s = sandbox as { slots?: unknown; toolchains?: (slot: number) => Promise<string> };
+  if (count < 2 || sandbox.adapter !== 'poc-vm' || typeof s.slots !== 'number' || typeof s.toolchains !== 'function') {
+    return {};
+  }
+  const read = s.toolchains;
+  return { slotVms: { count: Math.min(count, s.slots), toolchains: (k) => read.call(sandbox, k) } };
 }
 
 /** AU-7: the PoC VM sandbox's read-only `toolchains` verb, or nothing for any other adapter. */

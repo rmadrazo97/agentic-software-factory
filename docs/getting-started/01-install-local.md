@@ -265,7 +265,20 @@ If it refuses with `start refused (config): local mode: …`, the text names eac
 
 **The daily run cap.** Local mode starts at most 1000 runs a day: a safety net against a runaway loop on your own seat, not a budget. A cloud install keeps 10. The one place to change it is `dailyRunCap` in `~/.config/asf/service.yaml` (0 to 1000; 0 stops new runs): add the line, and setup keeps it on every rerun; delete it to go back to the default. `ASF_DAILY_RUN_CAP=<n> ./scripts/poc-setup.sh` writes the line for you.
 
-**Steps at once.** The factory runs one step at a time. `run.maxLiveSteps` in `service.yaml` (a `run:` block, which setup keeps on every rerun) is reserved for running several at once, but for now it accepts only `1`. A larger value is refused at setup and at start, with the reason: parallel steps first need a pool of VM run users ([draft decision 93](../decisions/drafts/parallel-live-steps.md)).
+**Steps at once.** The factory runs one step at a time by default. To run two at once (triage, builds and fixes on different items overlap), each step needs its own slot VM, built exactly like the first one ([decision 93](../decisions/drafts/parallel-live-steps.md)):
+
+1. `./scripts/poc-setup.sh --slots 2` creates and provisions the slot-2 VM (`asf-2`; `asf-2-<name>` for a named instance), with its own key, and writes `vm.slots` in `service.yaml`. Rerunning it changes nothing that is already there.
+2. `./scripts/poc.sh copy-login 2` copies slot 1's Claude login into slot 2 inside one pipe: nothing lands on the Mac and nothing is printed. If slot 2's steps then fail on the login (`factory status` shows `login BROKEN` on the `slot 2` line), sign in there yourself with `./scripts/poc.sh login 2` and exit `claude` when done. The copy may stop working if the seat's login tokens rotate; this is not verified yet.
+3. Add a `run:` block to `~/.config/asf/service.yaml` (setup keeps it on every rerun):
+
+   ```yaml
+   run:
+     maxLiveSteps: 2
+   ```
+
+4. `./scripts/poc.sh restart`, then `factory status` shows one `slot` line per slot VM.
+
+A value above the slot VMs in `service.yaml` is refused at setup and at start (`start refused (invalid): service config invalid: run.maxLiveSteps is more than the slot VMs …`), and so is a value above 1 outside local mode. All slots share one seat, so its usage limits are reached faster. The file is read strictly, so an older version of the service refuses a `run:` block or `vm.slots`: delete them before you go back to an older version.
 
 `scripts/poc.sh status` shows which local processes run. Logs: `~/.local/share/asf/logs/service.log` and `slack.log`.
 

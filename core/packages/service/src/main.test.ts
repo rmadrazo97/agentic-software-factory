@@ -5,6 +5,8 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -22,11 +24,12 @@ import {
   notWiredRaiseParts,
   notWiredSandboxParts,
   type RunningService,
+  type ServiceAdapters,
   type ServiceConfig,
   type ServiceLogger,
 } from './context.js';
 import type { ServiceParts } from './loop.js';
-import { mcpOAuthOptions, ServiceStartError, type StartOptions, startService } from './main.js';
+import { main, mcpOAuthOptions, ServiceStartError, type StartOptions, startService } from './main.js';
 
 const run = promisify(execFile);
 const baseUrl = process.env.DATABASE_URL;
@@ -635,5 +638,65 @@ describe.skipIf(!baseUrl)('startService', () => {
     await svc.stop();
     svc = null;
     await expect(fetch(`${url}/v1/config`, { method: 'POST' })).rejects.toThrow();
+  });
+});
+
+// Decision 93 (review of #62): `run.maxLiveSteps` above 1 is refused before anything starts, with its
+// reason, by `startService` and by the entry point. The entry point prints
+// `start refused (<code>): <message>` with the code `main()` rejects with: `invalid`, from the
+// service.yaml loader. No Postgres needed.
+describe('decision 93: a run.maxLiveSteps of 2 refuses the start outside local mode or above the slot VMs', () => {
+  const MESSAGE =
+    'service config invalid: run.maxLiveSteps above 1 runs in local mode only, one Lima VM per slot (decision 93). Set it to 1 or delete the line';
+  const NO_SLOT_VM =
+    'service config invalid: run.maxLiveSteps is more than the slot VMs in vm and vm.slots: each step at once needs its own slot VM (decision 93). Create them with scripts/poc-setup.sh --slots <n>, or lower it';
+  const base = {
+    controlRepo: REPO,
+    owner: OWNER,
+    githubApp: { appId: 1, clientId: 'Iv1.test', privateKeyPath: '/nonexistent/app.pem' },
+    postgres: { url: 'postgresql://asf@localhost/asf?host=/nonexistent-socket-dir' },
+    vm: { sshTarget: 'asf-ctl@vm', sshKeyPath: '/nonexistent/key' },
+    harnessBinaryPath: '/opt/asf/harness/2.1.7/claude',
+    apiTokenPath: '/nonexistent/api-token',
+  };
+
+  it('startService: ServiceStartError `config`, naming the field and the reason', async () => {
+    // The config is checked before any adapter is touched: an empty set proves it.
+    const cloud = { ...parseServiceConfig(base), run: { maxLiveSteps: 2 } };
+    const err = await startService(cloud, {} as unknown as ServiceAdapters).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ServiceStartError);
+    expect(err).toMatchObject({ code: 'config', message: MESSAGE });
+    const local = { ...parseServiceConfig({ ...base, deploy: { mode: 'local' } }), run: { maxLiveSteps: 2 } };
+    const noSlot = await startService(local, {} as unknown as ServiceAdapters).catch((e: unknown) => e);
+    expect(noSlot).toBeInstanceOf(ServiceStartError);
+    expect(noSlot).toMatchObject({ code: 'config', message: NO_SLOT_VM });
+  });
+
+  it('main(): rejects with code `invalid` (printed `start refused (invalid): …`) and names the field', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'asf-d93-main-'));
+    try {
+      const p = join(dir, 'service.yaml');
+      await writeFile(
+        p,
+        [
+          'controlRepo: owner/my-app',
+          'owner: { login: owner, id: 1001 }',
+          'githubApp: { appId: 1, clientId: Iv1.test, privateKeyPath: /nonexistent/app.pem }',
+          'identityApp: { clientId: Iv23liIDENTITY }',
+          "postgres: { url: 'postgresql://asf@localhost/asf?host=/nonexistent-socket-dir' }",
+          'vm: { sshTarget: asf-ctl@vm, sshKeyPath: /nonexistent/key }',
+          'harnessBinaryPath: /opt/asf/harness/2.1.7/claude',
+          'run:',
+          '  maxLiveSteps: 2',
+          '',
+        ].join('\n'),
+      );
+      await chmod(p, 0o600);
+      const err = await main(['--config', p]).catch((e: unknown) => e);
+      expect(err).toMatchObject({ name: 'ServiceConfigError', code: 'invalid', fields: ['run.maxLiveSteps'] });
+      expect((err as Error).message).toBe(MESSAGE);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

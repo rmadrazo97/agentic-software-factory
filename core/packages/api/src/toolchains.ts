@@ -289,3 +289,12 @@ export const VmToolchainsViewSchema = z
   })
   .strict();
 export type VmToolchainsView = z.infer<typeof VmToolchainsViewSchema>;
+
+// ---- decision 93: one Lima VM per slot ----
+/**
+ * A slot VM's seat login as `factory status` shows it: `broken` when that slot's last step failed
+ * on the login (the owner signs in there again), `ok` after a step there succeeded, `unknown` before.
+ */
+export const SLOT_LOGIN_STATES = ['ok', 'broken', 'unknown'] as const;
+export type SlotLoginState = (typeof SLOT_LOGIN_STATES)[number];
+// ---- end decision 93 ----

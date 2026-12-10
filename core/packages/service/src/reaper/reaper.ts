@@ -21,7 +21,7 @@ import type { ProxyHandle, SandboxHandle } from '@asf/seams';
 import type { Reaper, ServiceContext } from '../context.js';
 
 export type ReaperContext = Pick<ServiceContext, 'store' | 'sandbox' | 'proxy' | 'log'> &
-  Partial<Pick<ServiceContext, 'harnessHosts'>>;
+  Partial<Pick<ServiceContext, 'harnessHosts' | 'config'>>;
 
 type Swept = { sandboxes: number; proxies: number; harnesses: number };
 const NONE: Swept = { sandboxes: 0, proxies: 0, harnesses: 0 };
@@ -42,7 +42,12 @@ export class SandboxReaper implements Reaper {
     this.running = true;
     const c = this.ctx();
     try {
-      const slot = await c.store.withSandboxSlot(() => this.sweepInSlot(c), { wait: false });
+      // Decision 93: every slot at once (one: the one slot), so no step is between `create` and `destroy`.
+      const slots = c.config?.run?.maxLiveSteps ?? 1;
+      const slot = await c.store.withSandboxSlot(
+        () => this.sweepInSlot(c),
+        slots === 1 ? { wait: false } : { wait: false, slots, all: true },
+      );
       return slot.acquired ? slot.value : NONE;
     } catch (err) {
       c.log.error('reaper.sweep_failed', { error: errName(err) });

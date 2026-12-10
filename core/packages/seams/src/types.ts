@@ -108,7 +108,11 @@ export interface Sandbox {
   create(
     runId: string,
     stepId: string,
-    opts: { image?: string; size?: string; proxy?: ProxySpec },
+    /**
+     * Decision 93: `slot` is the sandbox slot the caller holds (1-based; absent: 1). An adapter
+     * with one place for steps ignores it; local mode's slot sandbox runs the step in that slot's VM.
+     */
+    opts: { image?: string; size?: string; proxy?: ProxySpec; slot?: number },
   ): Promise<SandboxHandle>;
   /**
    * Extracts a tar stream into `destRel` of the step folder. When `destRel` is

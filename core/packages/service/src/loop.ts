@@ -194,6 +194,14 @@ export function createLoop(
       if (timer) clearTimeout(timer);
       timer = null;
       if (current) await current;
+      // Decision 93: what a module still has in flight past its tick (detached runs).
+      for (const m of ordered) {
+        try {
+          await m.stop?.();
+        } catch (e) {
+          log.error('tick.stop_failed', { module: m.name, error: e instanceof Error ? e.name : 'unknown' });
+        }
+      }
     },
   };
 }

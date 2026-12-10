@@ -7,8 +7,8 @@
 // is reaped first.
 //
 // Draft decision 93: one run in flight and one live step is the only shape built. `run.maxLiveSteps`
-// in `service.yaml` accepts 1 alone (`liveStepsProblem` in `config.ts`) until the VM's run-user pool,
-// per-step MCP forward ports and N sandbox slots exist; this worker then drives up to that many.
+// in `service.yaml` accepts 1 alone (`liveStepsProblem` in `config.ts`) until slot VMs (one Lima VM
+// per live step) and N sandbox slots exist; this worker then drives up to that many.
 //
 // v0.7 (plan-v0.7 3.2, 3.3, 3.6; V7-6): a claimed run that passed its checks asks the budget
 // (`mayStart`, inv-60, inv-61): refused for the month, it is put on budget hold (`setBudgetHold`; the
@@ -102,6 +102,7 @@ export interface WorkerOptions {
   /**
    * When true, `tick` starts the run and returns at once; the next tick is a no-op while it is in
    * flight (`whenIdle` awaits it). Default false: `tick` returns when the build step is done.
+   * Decision 93: `run.maxLiveSteps` above 1 always detaches (up to that many runs in flight).
    */
   detach?: boolean;
   /** v0.7: the key file reader for the key route's start checks (default: the key file). */
@@ -130,9 +131,18 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const ONBOARD_REPORT_TEXT_DAYS = TEXT_TTL_DAYS;
 
 export class Worker {
-  private inFlight: Promise<void> | null = null;
-  /** The run this worker has moved to `running` and not yet left (between steps too). */
-  private current: string | null = null;
+  /** Decision 93: the runs in flight, at most `run.maxLiveSteps` (one: the one run of plan §8). */
+  private readonly inFlight = new Set<Promise<void>>();
+  /** The runs this worker has moved to `running` and not yet left (between steps too). */
+  private readonly current = new Set<string>();
+  /**
+   * Decision 93: a claim is being made. Claims stay serial: the start checks (`maxParallelRuns`,
+   * `maxOpenPRs`, the daily cap, the budget) read and then act, so the next claim waits until this
+   * one's run is `running` (or nothing was started).
+   */
+  private claiming = false;
+  /** Ends the claim in progress (each tick's own: a later run's end never ends a newer claim). */
+  private endClaim: () => void = () => undefined;
   private readonly lastRefusal = new Map<string, string>();
   private readonly leaseMs: number;
   private readonly maxClaims: number;
@@ -155,29 +165,55 @@ export class Worker {
   }
 
   async tick(): Promise<void> {
-    if (this.inFlight) return;
-    const p = this.claimAndRun()
+    if (this.claiming || this.inFlight.size >= this.maxLive()) return;
+    this.claiming = true;
+    let ended = false;
+    const end = (): void => {
+      if (ended) return;
+      ended = true;
+      this.claiming = false;
+    };
+    this.endClaim = end;
+    const p: Promise<void> = this.claimAndRun()
       .catch((err: unknown) => {
         this.ctx().log.error('run.worker_error', { error: err instanceof Error ? err.name : 'unknown' });
       })
       .finally(() => {
-        this.inFlight = null;
+        end();
+        this.inFlight.delete(p);
       });
-    this.inFlight = p;
-    if (!this.detach) await p;
+    this.inFlight.add(p);
+    // Decision 93: with more than one live step, the loop's tick must not wait for a run, or no
+    // second run could start; the loop's stop waits for them instead (`whenIdle`, the module's stop).
+    if (!this.detach && this.maxLive() === 1) await p;
+  }
+
+  /** Decision 93: runs at once (`run.maxLiveSteps`; one slot VM each in local mode). */
+  private maxLive(): number {
+    return this.ctx().config.run?.maxLiveSteps ?? 1;
+  }
+
+  /** Decision 93: the claim is done once its run is `running`, or nothing started; the next may begin. */
+  private claimed(): void {
+    this.endClaim();
   }
 
   /**
-   * The run this worker is driving now, if any: `running` and owned by this process even between
-   * its steps (V3-13's crash sweep must leave it alone).
+   * A run this worker is driving now, if any: `running` and owned by this process even between
+   * its steps (V3-13's crash sweep must leave it alone). With one slot, the one run.
    */
   liveRunId(): string | null {
-    return this.current;
+    return this.current.values().next().value ?? null;
+  }
+
+  /** Decision 93: every run this worker is driving now. */
+  liveRunIds(): string[] {
+    return [...this.current];
   }
 
   /** Resolves when no run is in flight. */
   async whenIdle(): Promise<void> {
-    await this.inFlight;
+    while (this.inFlight.size > 0) await Promise.all([...this.inFlight]);
   }
 
   private async claimAndRun(): Promise<void> {
@@ -267,7 +303,7 @@ export class Worker {
       return;
     }
     if ((await this.budgetGate(claimed, { brief: null, config } as unknown as StartReady)) !== 'go') return;
-    this.current = claimed.id;
+    this.current.add(claimed.id);
     const held = this.live?.register({ runId: claimed.id, workItemId: '' }) ?? null;
     try {
       let run: Run;
@@ -285,6 +321,8 @@ export class Worker {
         }
         throw err;
       }
+      // Decision 93: the run is `running`; the next claim may begin.
+      this.claimed();
       if (!(await this.fixMeter(run, { brief: null, config } as unknown as StartReady))) return;
       // ---- v1.x CUR (wave 2): a curator lane's scheduled run is the service's own: no step, no
       // model; it may open one pull request a person merges. Loaded only for such a run (inv-X-2).
@@ -336,7 +374,7 @@ export class Worker {
       else await endAlertRun(ctx, run.id);
     } finally {
       held?.settle();
-      this.current = null;
+      this.current.delete(claimed.id);
     }
   }
 
@@ -467,7 +505,7 @@ export class Worker {
     // live in this process between its steps, and a kill still reaches each step's own entry.
     // Lifecycle review L2: registered before the move, so no sweep can find the run `running`
     // and not live, even with `detach`.
-    this.current = claimed.id;
+    this.current.add(claimed.id);
     const held = this.live?.register({ runId: claimed.id, workItemId: claimed.workItemId }) ?? null;
     try {
       let run: Run;
@@ -489,11 +527,13 @@ export class Worker {
         }
         throw err;
       }
+      // Decision 93: the run is `running`; the next claim may begin.
+      this.claimed();
       if (!(await this.fixMeter(run, checks))) return;
       await this.sequence(run, item, checks);
     } finally {
       held?.settle();
-      this.current = null;
+      this.current.delete(claimed.id);
     }
   }
 

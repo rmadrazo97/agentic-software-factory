@@ -755,6 +755,8 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
     commitSha?: string;
     /** v0.3 §3.5: the core pack the step runs with (a locked commit, or `builtin`); logged on `step.started`. */
     pack?: string;
+    /** Decision 93: the sandbox slot the step holds (1 to 4; default 1). */
+    slot?: number;
     actor: Actor;
   }): Promise<RunStep>;
   /**
@@ -783,8 +785,10 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
   recordPushedCommit(runId: string, stepId: string, commitSha: string): Promise<void>;
   getStep(id: string): Promise<RunStep | null>;
   listSteps(f: { runId?: string; workItemId?: string }): Promise<RunStep[]>;
-  /** The one `running` step, if any (the sandbox slot allows at most one). */
+  /** The `running` step of the lowest slot, if any (with one slot, the one running step). */
   getRunningStep(): Promise<RunStep | null>;
+  /** Decision 93: every `running` step, at most one per sandbox slot, by slot. */
+  getRunningSteps(): Promise<RunStep[]>;
   /** A `running` step whose token hash equals `hash` (MCP run tokens work only while running). */
   findRunningStepByTokenHash(hash: string): Promise<RunStep | null>;
   /**
@@ -1149,17 +1153,32 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
   // end AU-12
 }
 
+/** Decision 93: how `withSandboxSlot` takes a slot. */
+export interface SandboxSlotOptions {
+  /** Wait for a free slot, or answer `{ acquired: false }` at once. */
+  wait: boolean;
+  /** How many slots exist (`run.maxLiveSteps`; default 1, the one slot of plan §8). */
+  slots?: number;
+  /** Exactly this slot (1-based) rather than any free one. */
+  slot?: number;
+  /** A free one of these slots only (none given: `{ acquired: false }` at once). */
+  among?: readonly number[];
+  /** Every slot at once, never waiting (the reaper); `fn` gets 0. */
+  all?: boolean;
+}
+
 export interface Store extends StoreQueries {
   /** Runs `fn` in one transaction. Calls on `q` join it; a nested `tx` joins the outer one. */
   tx<T>(fn: (q: StoreQueries) => Promise<T>): Promise<T>;
   /**
-   * Holds the `sandbox-slot` advisory lock (on its own connection) while `fn` runs. Every step,
-   * triage included, runs inside it. With `wait: false`, returns `{ acquired: false }` at once
-   * when another holder has it.
+   * Holds a `sandbox-slot` advisory lock (on its own connection) while `fn` runs, and gives `fn`
+   * its slot number (1-based). Every step, triage included, runs inside one. With `wait: false`,
+   * returns `{ acquired: false }` at once when no slot asked for is free. Decision 93: there are
+   * `slots` of them (default 1, the one lock of plan §8).
    */
   withSandboxSlot<T>(
-    fn: () => Promise<T>,
-    opts: { wait: boolean },
+    fn: (slot: number) => Promise<T>,
+    opts: SandboxSlotOptions,
   ): Promise<{ acquired: true; value: T } | { acquired: false }>;
   /** `SELECT 1` for health. */
   ping(): Promise<void>;

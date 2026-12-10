@@ -432,6 +432,29 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
       expect((await conflict(s.finishStep(first.id, STEP_OK, 'service'))).code).toBe('state');
     });
 
+    it('decision 93: one running step per slot; slots 2..4 each hold their own; slot 1 by default', async () => {
+      await endRunningStep();
+      const [a, b, c] = [await createItem(s), await createItem(s), await createItem(s)];
+      const triage = (workItemId: string, slot?: number) =>
+        s.startStep({ runId: null, workItemId, kind: 'triage', mcpTokenHash: null, actor: 'service', slot });
+      const one = await triage(a.id);
+      expect(one.slot).toBe(1);
+      const two = await triage(b.id, 2);
+      expect(two.slot).toBe(2);
+      expect((await conflict(triage(c.id, 2))).code).toBe('unique');
+      expect((await conflict(triage(c.id, 1))).code).toBe('unique');
+      expect((await s.getRunningSteps()).map((x) => [x.id, x.slot])).toEqual([
+        [one.id, 1],
+        [two.id, 2],
+      ]);
+      expect((await s.getRunningStep())?.id).toBe(one.id);
+      for (const bad of [0, 5, 1.5]) await expect(triage(c.id, bad)).rejects.toThrow();
+      await s.finishStep(one.id, STEP_OK, 'service');
+      expect((await s.getRunningStep())?.id).toBe(two.id);
+      await s.finishStep(two.id, STEP_OK, 'service');
+      expect(await s.getRunningSteps()).toEqual([]);
+    });
+
     it('refuses a triage step with a run and a build step without one', async () => {
       const { item, run } = await queuedRun(s);
       await expect(

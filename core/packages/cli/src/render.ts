@@ -22,6 +22,7 @@ import {
   type SessionInput,
   type SessionLaneCount,
   type SessionRowState,
+  type SlotsView,
   type ToolchainsCheck,
   terminalClean,
   terminalLine,
@@ -177,8 +178,26 @@ export function appTrackerLabelLine(t: AppTrackerLabelRow): string {
   return `${line(t.app)}: label ${label} on ${repo} not checked yet, or the check failed (tried before each poll of the app's issues while it takes requests)`;
 }
 
+/**
+ * Decision 93: a slot's line: its VM's last probe, toolchains, seat login and live step. A broken
+ * login names the owner's fallback command (run on the Mac; it prints nothing of the login).
+ */
+export function renderSlot(sl: SlotsView['slots'][number]): string {
+  const vm = sl.vm === 'fail' ? `FAIL${sl.rule ? ` (${line(sl.rule)})` : ''}` : sl.vm;
+  const tools =
+    sl.toolchains === null ? 'unread' : sl.toolchains.length === 0 ? 'none' : sl.toolchains.map(line).join(', ');
+  const login = sl.login === 'broken' ? `BROKEN: sign in again with scripts/poc.sh login ${sl.slot}` : sl.login;
+  const live = sl.liveStep ? `${sl.liveStep.key} ${sl.liveStep.kind}` : 'none';
+  return `${`slot ${sl.slot}`.padEnd(13)}vm ${vm}; toolchains ${tools}; login ${login}; live step ${live}`;
+}
+
 // AU-7: `toolchains`, the optional `vmToolchains` action's check (served only on the PoC VM).
-export function renderFactoryStatus(s: FactoryStatus, toolchains?: ToolchainsCheck | null): string {
+// Decision 93: `slots`, the optional `slots` action's answer (served only with more than one slot).
+export function renderFactoryStatus(
+  s: FactoryStatus,
+  toolchains?: ToolchainsCheck | null,
+  slots?: SlotsView | null,
+): string {
   const h = s.health;
   const out: string[] = [];
   // Decision 80: local mode first (absent in cloud mode and from an older service).
@@ -212,6 +231,8 @@ export function renderFactoryStatus(s: FactoryStatus, toolchains?: ToolchainsChe
   out.push(
     `live step    ${s.liveStep ? `${s.liveStep.key} ${s.liveStep.kind} since ${s.liveStep.startedAt}` : 'none'}`,
   );
+  // Decision 93: one line per slot VM (present only with more than one slot).
+  for (const sl of slots?.slots ?? []) out.push(renderSlot(sl));
   // Decisions 68 and 75: the switch and the review-optional repos (absent from an older service).
   if (s.autoMerge) out.push(`auto-merge   ${renderAutoMergeSwitch(s.autoMerge)}`);
   // P-H1: the review agent's kit, while the agent is on (absent from an older service).

@@ -303,6 +303,11 @@ export interface RunStep {
   sandboxId?: string | null;
   proxyId?: string | null;
   adapter?: string | null;
+  /**
+   * Decision 93: the sandbox slot the step held (1 to 4; one Lima VM each in local mode). Absent: a
+   * record built before decision 93 (read as 1).
+   */
+  slot?: number;
 }
 
 export interface RunText {

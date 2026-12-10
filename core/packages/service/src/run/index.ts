@@ -108,8 +108,8 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
   const parked = new ParkedRuns(ctx);
   const liveRunIds = (): Set<string> => {
     const ids = new Set(live.all().flatMap((e) => (e.runId ? [e.runId] : [])));
-    const current = worker.liveRunId();
-    if (current) ids.add(current);
+    // Decision 93: every run the worker drives (one with one slot).
+    for (const id of worker.liveRunIds()) ids.add(id);
     return ids;
   };
   const isLive = (i: { runId: string | null; stepId: string | null }): boolean =>
@@ -144,6 +144,11 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
     async tick(c: ServiceContext): Promise<void> {
       await expireWaits(c);
       await worker.tick();
+    },
+    // Decision 93: with more than one live step the worker's runs outlive its tick; the loop's
+    // stop waits for them (with one, nothing is in flight once the last tick returned).
+    async stop(): Promise<void> {
+      await worker.whenIdle();
     },
     async start(c: ServiceContext): Promise<void> {
       bound = c;
