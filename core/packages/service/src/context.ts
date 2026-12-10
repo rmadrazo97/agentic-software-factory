@@ -147,14 +147,20 @@ export interface ServiceConfig {
   /** A unix-socket Postgres URL (dev-pg.sh form); loopback only. */
   postgres: { url: string };
   /** The VM `ssh` target and key for `sandbox-poc`. */
-  vm: { sshTarget: string; sshKeyPath: string; sshConfigPath?: string };
+  vm: {
+    sshTarget: string;
+    sshKeyPath: string;
+    sshConfigPath?: string;
+    /** Decision 93: slots 2..N, one Lima VM each (each its own key; the ssh config file is shared). */
+    slots?: { sshTarget: string; sshKeyPath: string }[];
+  };
   /** Loopback ports (listeners bind 127.0.0.1 only: invariant 1). */
   ports: { api: number; mcp: number };
   /** Runs started per UTC day (default 10; AU-11: 1000 in local mode). */
   dailyRunCap: number;
   /**
-   * Draft decision 93: steps live at once (`run.maxLiveSteps`). Parsed as 1 when absent; only 1 is
-   * accepted until the VM's run-user pool exists (`liveStepsProblem` in `config.ts`).
+   * Decision 93: steps live at once (`run.maxLiveSteps`). Parsed as 1 when absent; more needs local
+   * mode and as many slot VMs (`vm` plus `vm.slots`; `liveStepsProblem` in `config.ts`).
    */
   run?: { maxLiveSteps: number };
   /** The root-owned pinned harness binary inside the VM, e.g. `/opt/asf/harness/<version>/claude`. */
@@ -343,6 +349,8 @@ export interface Module {
   tick?(ctx: ServiceContext): Promise<void>;
   /** Called once at start-up, after migrations and before the first tick (e.g. restart recovery). */
   start?(ctx: ServiceContext): Promise<void>;
+  /** Decision 93: awaited by the loop's stop after its last tick (the run module's detached runs). */
+  stop?(): Promise<void>;
 }
 
 // ---- steps (WP-12) ----
@@ -1290,6 +1298,10 @@ export type FactoryHealth = Extract<ActionOutput<'status'>, { kind: 'factory' }>
 export interface HealthReporter {
   /** Health now: Postgres and config read live; VM, pin and CI check from the last probe. */
   report(): Promise<FactoryHealth>;
+  /**
+   * Decision 93: each slot VM as last probed (VM, rule, toolchains); null or absent with one slot.
+   */
+  slots?(): { slot: number; vm: 'ok' | 'fail' | 'unknown'; rule?: string; toolchains: string[] | null }[] | null;
 }
 
 // ---- the context ----

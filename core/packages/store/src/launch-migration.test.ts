@@ -170,6 +170,8 @@ describe('launch migration file', () => {
       '20261209000000014_explain.sql',
       // Issue #37: a classified brief's hash rehashed over its served body (data only).
       '20261209000000015_brief_served_hash.sql',
+      // Decision 93: run_steps.slot (1 on every earlier step) and one running step per slot.
+      '20261210000000000_step_slots.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {

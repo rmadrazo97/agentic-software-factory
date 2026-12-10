@@ -44,3 +44,21 @@ describe('decision 80: local mode in the CLI', () => {
     expect(renderDigest(digest())).not.toContain('LOCAL MODE');
   });
 });
+
+describe('decision 93: one status line per slot VM', () => {
+  it('shows each slot, a failed VM with its rule, and a broken login with its fallback command', () => {
+    const base = factoryStatus();
+    const out = renderFactoryStatus(base, null, {
+      slots: [
+        { slot: 1, vm: 'ok', toolchains: ['node 24.11.0'], login: 'ok', liveStep: { key: 'GH-12', kind: 'build' } },
+        { slot: 2, vm: 'fail', rule: 'host-reachable', toolchains: null, login: 'broken', liveStep: null },
+      ],
+    }).split('\n');
+    expect(out).toContain('slot 1       vm ok; toolchains node 24.11.0; login ok; live step GH-12 build');
+    expect(out).toContain(
+      'slot 2       vm FAIL (host-reachable); toolchains unread; login BROKEN: sign in again with scripts/poc.sh login 2; live step none',
+    );
+    // One slot (the default): no slot lines, as before.
+    expect(renderFactoryStatus(base)).not.toMatch(/^slot /m);
+  });
+});

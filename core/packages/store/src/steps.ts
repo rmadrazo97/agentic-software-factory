@@ -20,6 +20,8 @@ export interface StartStepInput {
   commitSha?: string;
   /** v0.3 §3.5: the core pack the step runs with, a locked commit or `builtin` (`step.started`). */
   pack?: string;
+  /** Decision 93: the sandbox slot the step holds (1 to 4; default 1). */
+  slot?: number;
   actor: Actor;
 }
 
@@ -50,6 +52,9 @@ function checkStepShape(i: StartStepInput): void {
   if (i.pack !== undefined && i.pack !== 'builtin' && !ShaSchema.safeParse(i.pack).success) {
     throw new StoreInputError('step', 'pack must be a git object id or builtin');
   }
+  if (i.slot !== undefined && !(Number.isInteger(i.slot) && i.slot >= 1 && i.slot <= 4)) {
+    throw new StoreInputError('step', 'slot must be 1 to 4');
+  }
 }
 
 /**
@@ -78,10 +83,10 @@ async function startReplayStep(db: Db, i: StartStepInput & { runId: string }): P
     if (!run || !triggers.includes(run.trigger)) throw new StoreConflictError('not-found', 'run not found');
     if (run.state !== 'running') throw new StoreConflictError('state', `run is ${run.state}, cannot start a step`);
     const rows = await t.query(
-      `INSERT INTO run_steps (run_id, work_item_id, seq, kind, mcp_token_hash)
-       VALUES ($1, NULL, (SELECT coalesce(max(seq), 0) + 1 FROM run_steps WHERE run_id = $1), $2, $3)
+      `INSERT INTO run_steps (run_id, work_item_id, seq, kind, mcp_token_hash, slot)
+       VALUES ($1, NULL, (SELECT coalesce(max(seq), 0) + 1 FROM run_steps WHERE run_id = $1), $2, $3, $4)
        RETURNING ${STEP_COLUMNS}`,
-      [i.runId, i.kind, i.mcpTokenHash],
+      [i.runId, i.kind, i.mcpTokenHash, i.slot ?? 1],
     );
     const step = toStep(rows[0] ?? {});
     await appendLog(t, {
@@ -127,10 +132,10 @@ export async function startStep(db: Db, i: StartStepInput): Promise<RunStep> {
       if (!accepted[0]) throw new StoreConflictError('state', 'item has no accepted brief');
     }
     const rows = await t.query(
-      `INSERT INTO run_steps (run_id, work_item_id, seq, kind, mcp_token_hash, commit_sha)
-       VALUES ($1, $2, (SELECT coalesce(max(seq), 0) + 1 FROM run_steps WHERE work_item_id = $2), $3, $4, $5)
+      `INSERT INTO run_steps (run_id, work_item_id, seq, kind, mcp_token_hash, commit_sha, slot)
+       VALUES ($1, $2, (SELECT coalesce(max(seq), 0) + 1 FROM run_steps WHERE work_item_id = $2), $3, $4, $5, $6)
        RETURNING ${STEP_COLUMNS}`,
-      [i.runId, workItemId, i.kind, i.mcpTokenHash, i.commitSha ?? null],
+      [i.runId, workItemId, i.kind, i.mcpTokenHash, i.commitSha ?? null, i.slot ?? 1],
     );
     const step = toStep(rows[0] ?? {});
     await appendLog(t, {
@@ -310,9 +315,15 @@ export async function listSteps(db: Db, f: { runId?: string; workItemId?: string
   return rows.map(toStep);
 }
 
+/** The `running` step of the lowest slot, if any (with one slot, the one running step). */
 export async function getRunningStep(db: Db): Promise<RunStep | null> {
-  const rows = await db.query(`SELECT ${STEP_COLUMNS} FROM run_steps WHERE state = 'running'`);
-  return rows[0] ? toStep(rows[0]) : null;
+  return (await getRunningSteps(db))[0] ?? null;
+}
+
+/** Decision 93: every `running` step, one per slot at most, by slot. */
+export async function getRunningSteps(db: Db): Promise<RunStep[]> {
+  const rows = await db.query(`SELECT ${STEP_COLUMNS} FROM run_steps WHERE state = 'running' ORDER BY slot`);
+  return rows.map(toStep);
 }
 
 export async function findRunningStepByTokenHash(db: Db, hash: string): Promise<RunStep | null> {

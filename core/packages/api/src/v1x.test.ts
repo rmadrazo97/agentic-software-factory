@@ -174,6 +174,8 @@ describe('ASK', () => {
       // AU-17
       'learnSuggestions',
       'vmToolchains',
+      // Decision 93
+      'slots',
     ]);
     expect(ACTION_NAMES).not.toContain('ask');
     expect(Object.values(ACTIONS).map((a) => a.path)).not.toContain('/v1/ask');

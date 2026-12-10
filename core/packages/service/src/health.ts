@@ -43,6 +43,7 @@ import {
 import { z } from 'zod';
 import type { FactoryHealth, Gates, HarnessHosts, HealthReporter, ServiceConfig, ServiceLogger } from './context.js';
 import { ageHours } from './ops/rules.js';
+import { listedGone } from './slot-view.js';
 
 export type { FactoryHealth, HealthReporter };
 
@@ -62,6 +63,17 @@ export interface HealthProbe extends HealthReporter {
    * against found (the manifest as last probed). Null: not the PoC VM (the action is not served).
    */
   vmToolchains(): VmToolchainsView | null;
+  /** Decision 93: each slot VM as last probed (null: one slot). */
+  slots(): SlotHealth[] | null;
+}
+
+/** Decision 93: one slot VM as `factory status` shows it (codes and versions only). */
+export interface SlotHealth {
+  slot: number;
+  vm: 'ok' | 'fail' | 'unknown';
+  rule?: string;
+  /** `node <x.y.z>` / `rust <x.y.z>` as last read; null when not read. */
+  toolchains: string[] | null;
 }
 
 export interface HealthDeps {
@@ -90,6 +102,12 @@ export interface HealthDeps {
    * the PoC VM, and status shows no toolchain line.
    */
   vmToolchains?: () => Promise<string>;
+  /**
+   * Decision 93: the slot VMs (`run.maxLiveSteps` above 1, local mode): how many, and slot k's
+   * toolchain manifest. Slots 2..N are probed each in its own slot (never waiting): a `create` in
+   * that slot's VM, then `destroy`. Absent: one slot, and status shows no slot lines.
+   */
+  slotVms?: { count: number; toolchains(slot: number): Promise<string> };
 }
 
 /** AU-7: each applied app's declared toolchains. */
@@ -138,6 +156,9 @@ export function createHealth(deps: HealthDeps): HealthProbe {
   // AU-7: the VM's toolchains as last read, and why not when they could not be.
   let tcFound: ToolchainsFound | null = null;
   let tcRule: string | undefined = 'not-probed';
+  // Decision 93: slots 2..N as last probed.
+  const slotChecks = new Map<number, Omit<SlotHealth, 'slot'>>();
+  let slot1Toolchains: string[] | null = null;
 
   async function probeVm(): Promise<void> {
     const stepId = `probe-${deps.now().getTime()}-${++probeSeq}`;
@@ -199,7 +220,8 @@ export function createHealth(deps: HealthDeps): HealthProbe {
       deps.log.warn('health.vm_destroy_failed');
     }
     try {
-      return !(await deps.sandbox.list(h.runId)).some((x) => x.id === h.id);
+      // Decision 93: not listed is gone only when the handle's slot VM answered the list.
+      return listedGone(deps.sandbox, h, await deps.sandbox.list(h.runId));
     } catch {
       return false;
     }
@@ -259,9 +281,54 @@ export function createHealth(deps: HealthDeps): HealthProbe {
     return toolchainsCheck(p.plan, tcFound, tcRule);
   }
 
+  /** Decision 93: slot k's VM, inside slot k: reachable (a `create` and `destroy`), and its toolchains. */
+  async function probeSlotVm(k: number): Promise<void> {
+    const stepId = `probe-${deps.now().getTime()}-${++probeSeq}`;
+    let h: SandboxHandle | null = null;
+    let check: Omit<SlotHealth, 'slot'>;
+    try {
+      h = await deps.sandbox.create(PROBE_RUN, stepId, { slot: k });
+      check = { vm: 'ok', toolchains: null };
+    } catch (e) {
+      check = {
+        vm: 'fail',
+        rule: e instanceof SandboxRefused ? rule(e.refusals[0]?.rule ?? 'sandbox-refused') : 'vm-unreachable',
+        toolchains: null,
+      };
+      deps.log.warn('health.slot_vm_failed', { slot: k, rule: check.rule ?? null });
+    } finally {
+      if (h) await destroyedOrGone(h);
+    }
+    if (check.vm === 'ok' && deps.slotVms) {
+      try {
+        const t = parseToolchainProbe(await deps.slotVms.toolchains(k));
+        check.toolchains = [...(t.node ? [`node ${t.node}`] : []), ...(t.rust ? [`rust ${t.rust}`] : [])];
+      } catch {
+        deps.log.warn('health.toolchains_unreadable', { slot: k });
+      }
+    }
+    slotChecks.set(k, check);
+  }
+
   async function doProbe(): Promise<void> {
-    const slot = await deps.store.withSandboxSlot(probeVm, { wait: false });
+    const count = deps.slotVms?.count ?? 1;
+    const slot = await deps.store.withSandboxSlot(
+      probeVm,
+      count === 1 ? { wait: false } : { wait: false, slots: count, slot: 1 },
+    );
     if (!slot.acquired) deps.log.info('health.vm_skipped', { rule: 'slot-busy' });
+    if (count > 1 && deps.slotVms) {
+      try {
+        const t = parseToolchainProbe(await deps.slotVms.toolchains(1));
+        slot1Toolchains = [...(t.node ? [`node ${t.node}`] : []), ...(t.rust ? [`rust ${t.rust}`] : [])];
+      } catch {
+        slot1Toolchains = null;
+      }
+    }
+    for (let k = 2; k <= count; k += 1) {
+      const s = await deps.store.withSandboxSlot(() => probeSlotVm(k), { wait: false, slots: count, slot: k });
+      if (!s.acquired) deps.log.info('health.vm_skipped', { rule: 'slot-busy', slot: k });
+    }
     await probeCi();
     await probeToolchains();
   }
@@ -342,6 +409,22 @@ export function createHealth(deps: HealthDeps): HealthProbe {
         // Decision 80: local mode, first in every door (absent in cloud mode).
         ...(deps.localMode ? { localMode: deps.localMode } : {}),
       };
+    },
+
+    slots() {
+      const count = deps.slotVms?.count ?? 1;
+      if (count < 2) return null;
+      const one: SlotHealth = {
+        slot: 1,
+        vm: vm.status === 'ok' ? 'ok' : vm.status === 'fail' ? 'fail' : 'unknown',
+        ...(vm.rule ? { rule: vm.rule } : {}),
+        toolchains: slot1Toolchains,
+      };
+      const rest: SlotHealth[] = [];
+      for (let k = 2; k <= count; k += 1) {
+        rest.push({ slot: k, ...(slotChecks.get(k) ?? { vm: 'unknown', rule: 'not-probed', toolchains: null }) });
+      }
+      return [one, ...rest];
     },
 
     vmToolchains() {

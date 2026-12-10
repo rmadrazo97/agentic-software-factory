@@ -56,6 +56,11 @@ export type ApiClient = {
    */
   vmToolchains?(input: OptionalActionInput<'vmToolchains'>): Promise<OptionalActionOutput<'vmToolchains'>>;
   /**
+   * Decision 93: `slots`, an optional action served only with more than one sandbox slot; elsewhere
+   * the call answers `not-found`. Optional here so a hand-made client need not carry it.
+   */
+  slots?(input: OptionalActionInput<'slots'>): Promise<OptionalActionOutput<'slots'>>;
+  /**
    * AU-20: `GET /v1/items/<key>/explain`, the explainer page (HTML) of an item. Not found unless the
    * service serves it (the visual pack pinned and an explainer stored). Optional here, like the above.
    */
@@ -154,6 +159,9 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
     // AU-7: the PoC VM's toolchains (served only on that adapter).
     vmToolchains: (input: OptionalActionInput<'vmToolchains'>) =>
       post(OPTIONAL_ACTIONS.vmToolchains as unknown as Def, input) as Promise<OptionalActionOutput<'vmToolchains'>>,
+    // Decision 93: each sandbox slot (served only with more than one).
+    slots: (input: OptionalActionInput<'slots'>) =>
+      post(OPTIONAL_ACTIONS.slots as unknown as Def, input) as Promise<OptionalActionOutput<'slots'>>,
   } as Record<string, unknown>;
   for (const n of HTTP_ACTION_NAMES) client[n] = (input: never) => call(n, input);
   return client as ApiClient;

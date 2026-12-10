@@ -107,3 +107,85 @@ describe.skipIf(!baseUrl)('withSandboxSlot', () => {
     await holder.catch(() => undefined);
   });
 });
+
+// Decision 93: `slots: N` gives N locks; a caller takes any free one, or the one it names.
+describe.skipIf(!baseUrl)('withSandboxSlot with several slots', () => {
+  let db: TestDb;
+  let a: Store;
+  let b: Store;
+
+  beforeAll(async () => {
+    db = await freshDatabase('slots');
+    [a, b] = await Promise.all([db.store(), db.store()]);
+  }, 60_000);
+
+  afterAll(async () => {
+    await db?.drop();
+  });
+
+  it('two holders at once take slots 1 and 2; a third waits for one to free', async () => {
+    const release = deferred();
+    const entered: number[] = [];
+    const hold = (st: Store) =>
+      st.withSandboxSlot(
+        async (slot) => {
+          entered.push(slot);
+          await release.promise;
+          return slot;
+        },
+        { wait: true, slots: 2 },
+      );
+    const first = hold(a);
+    const second = hold(b);
+    for (let i = 0; i < 100 && entered.length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+    expect([...entered].sort()).toEqual([1, 2]);
+    expect(await a.withSandboxSlot(async (s) => s, { wait: false, slots: 2 })).toEqual({ acquired: false });
+    // One slot (the default) only ever sees slot 1's lock, as before.
+    expect(await b.withSandboxSlot(async (s) => s, { wait: false })).toEqual({ acquired: false });
+    const third = a.withSandboxSlot(async (s) => s, { wait: true, slots: 2 });
+    release.resolve();
+    expect((await Promise.all([first, second])).map((r) => r.acquired)).toEqual([true, true]);
+    const got = await third;
+    expect(got.acquired).toBe(true);
+  });
+
+  it('`slot` takes exactly that slot; `all` takes every slot or none', async () => {
+    const release = deferred();
+    const entered = deferred();
+    const holder = a.withSandboxSlot(
+      async (slot) => {
+        entered.resolve();
+        await release.promise;
+        return slot;
+      },
+      { wait: true, slots: 2, slot: 2 },
+    );
+    await entered.promise;
+    expect(await b.withSandboxSlot(async (s) => s, { wait: false, slots: 2, slot: 2 })).toEqual({ acquired: false });
+    expect(await b.withSandboxSlot(async (s) => s, { wait: false, slots: 2, slot: 1 })).toEqual({
+      acquired: true,
+      value: 1,
+    });
+    expect(await b.withSandboxSlot(async (s) => s, { wait: false, slots: 2, all: true })).toEqual({ acquired: false });
+    // A refused `all` lets go of what it took: slot 1 is free again.
+    expect(await b.withSandboxSlot(async (s) => s, { wait: false, slots: 2, slot: 1 })).toEqual({
+      acquired: true,
+      value: 1,
+    });
+    release.resolve();
+    expect(await holder).toEqual({ acquired: true, value: 2 });
+    expect(await b.withSandboxSlot(async (s) => s, { wait: false, slots: 2, all: true })).toEqual({
+      acquired: true,
+      value: 0,
+    });
+    expect(await a.withSandboxSlot(async (s) => s, { wait: false, slots: 2, slot: 2 })).toEqual({
+      acquired: true,
+      value: 2,
+    });
+  });
+
+  it('refuses a slot count or slot outside 1..4', async () => {
+    await expect(a.withSandboxSlot(async () => 0, { wait: false, slots: 5 })).rejects.toThrow(RangeError);
+    await expect(a.withSandboxSlot(async () => 0, { wait: false, slots: 2, slot: 0 })).rejects.toThrow(RangeError);
+  });
+});

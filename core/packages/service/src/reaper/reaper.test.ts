@@ -121,6 +121,30 @@ describe.skipIf(!hasDatabase)('inv-55: the reaper', () => {
     expect(await reaper.sweep()).toEqual({ sandboxes: 1, proxies: 1, harnesses: 0 });
   }, 30_000);
 
+  it('decision 93: with two slots, either slot held (a step in either VM) reaps nothing', async () => {
+    w = await makeWorld('reapslots', { config: { run: { maxLiveSteps: 2 } } });
+    const px = await w.proxy.start(plan('triage-s'), {});
+    await w.sandbox.create('triage-s', 'stray', { proxy: px.sandbox });
+    const world = w;
+    const reaper = createReaper(() => world.ctx);
+    for (const slot of [2, 1]) {
+      let release: () => void = () => {};
+      const held = w.store.withSandboxSlot(() => new Promise<void>((r) => (release = r)), {
+        wait: true,
+        slots: 2,
+        slot,
+      });
+      await until(
+        async () => !(await world.store.withSandboxSlot(async () => true, { wait: false, slots: 2, slot })).acquired,
+      );
+      expect(await reaper.sweep(), `slot ${slot} held`).toEqual({ sandboxes: 0, proxies: 0, harnesses: 0 });
+      expect(await w.sandbox.list()).toHaveLength(1);
+      release();
+      await held;
+    }
+    expect(await reaper.sweep()).toEqual({ sandboxes: 1, proxies: 1, harnesses: 0 });
+  }, 30_000);
+
   it('fail closed: an unreadable store reaps nothing; a sandbox that will not go keeps its proxy', async () => {
     w = await makeWorld('reapfail');
     const px = await w.proxy.start(plan('triage-z'), {});
