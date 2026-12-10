@@ -418,7 +418,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > the core pack’
     "fix": "839cc91a13df4e77f6c98bee28fa9db93813843bc30c5d1835347db5d99b1d55",
     "onboard": "962b8d424663a4c6f0364d779c8b1863f0b2eb7f731a5531c891091c6b277bfe",
     "spec": "3738c60c99ae2c38b78381d89b3d44cdeda5b6d4336c3314e9c4210d428c9fc7",
-    "triage": "b6f658f6cd4ec72f26c92942f863fd437701d26c3a2aebd1b17d066565ba948d",
+    "triage": "ea289a8e1a54c55bbb020a65e48fb6ac854dc84e08489d1f1b88d8633de5cf1c",
     "verify": "61ed3a80fec4d55362c05922453197a535be1d1b8210a48f51c41c9eb5aece70",
   },
   "session": "ff024428f40b1d9f919639ea7cf047ae1bac10c729717ad5164525615ee97756",

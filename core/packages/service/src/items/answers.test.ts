@@ -79,7 +79,8 @@ describe('the core triage skill names what the service writes (issue #63)', () =
   it('the heading, the rounds line and the cap', () => {
     expect(kit).toContain(SETTLED_HEADING);
     expect(kit).toContain('Question rounds used: N of 2.');
-    expect(kit).toContain(`${QUESTION_ROUNDS_MAX} of ${QUESTION_ROUNDS_MAX} rounds are used`);
+    expect(QUESTION_ROUNDS_MAX).toBe(2);
+    expect(kit).toContain('When the line says 2 or more rounds are used ("2 of 2", "3 of 2")');
     expect(kit).toMatch(/Do not ask it again, ask to confirm it, or ask whether it is still the plan/);
     expect(kit).toMatch(/as an assumption in the intent/);
   });
