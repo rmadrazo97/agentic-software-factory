@@ -11,11 +11,18 @@
 // each acting comment is claimed (`tracker_updates`, kind `answer`) before the step; a step that
 // does not start (paused month, redactor down) gives the claims back. On only while
 // `DeployConfig.tracker.updates` is set (the questions are posted only then); off, nothing is read.
-import { type ItemComment, isUnsafeForTerminal, type WorkItem } from '@asf/api';
+//
+// Issue #63: the re-triage gets every answered round, not only the newest answer: each runless
+// draft's questions (oldest first) with the acting comments posted between that draft and the next
+// (`answerRounds`; the last earlier draft takes every earlier answer after it). Once a new answer
+// is claimed, the comments are read again from the first draft on; nothing new is stored. An
+// earlier answer is any acting comment not claimed now. One with hidden text stays out, as it did
+// when it was claimed.
+import { type ItemComment, isUnsafeForTerminal, type RunLogEntry, type WorkItem } from '@asf/api';
 import type { ServiceContext } from '../context.js';
 import { requestApp } from '../intake/common.js';
 import { isTrackerItem } from '../intake/raised.js';
-import { retriageWithAnswer } from '../intake/triage.js';
+import { type AnswerRound, retriageWithAnswer } from '../intake/triage.js';
 import { trackerKeyOf } from '../review/tracker-merged.js';
 import { plainCommentBy } from './follow-up.js';
 import { mayComment, trackerUpdatesOf } from './updates.js';
@@ -62,6 +69,54 @@ async function requesterOf(ctx: ServiceContext, item: WorkItem, key: string): Pr
   }
 }
 
+/** A runless draft of the item: when it was drafted and its open questions. */
+export interface DraftRound {
+  at: Date;
+  questions: readonly string[];
+}
+
+/**
+ * Issue #63: the answered rounds, oldest first. Pure. Each draft with questions is a round; its
+ * answer is the acting comments' masked texts (already capped and checked) posted at or after it and
+ * before the next draft. A draft no comment answers is left out (its questions are not settled).
+ */
+export function answerRounds(
+  drafts: readonly DraftRound[],
+  answers: readonly { createdAt: Date; text: string }[],
+): AnswerRound[] {
+  const sorted = [...drafts].sort((a, b) => a.at.getTime() - b.at.getTime());
+  const rounds: AnswerRound[] = [];
+  sorted.forEach((d, i) => {
+    if (d.questions.length === 0) return;
+    const until = sorted[i + 1]?.at.getTime() ?? Number.POSITIVE_INFINITY;
+    const said = [...answers]
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .filter((a) => a.createdAt.getTime() >= d.at.getTime() && a.createdAt.getTime() < until)
+      .map((a) => a.text)
+      .filter((t) => t.length > 0);
+    if (said.length > 0) rounds.push({ questions: d.questions, answer: said.join('\n\n') });
+  });
+  return rounds;
+}
+
+/** An answer's masked text, capped; null when it holds hidden text (it never reaches triage). */
+function answerText(ctx: ServiceContext, bodies: readonly string[]): string | null {
+  const masked = bodies.map((b) => ctx.mask(b).trim()).join('\n\n');
+  const answer = masked.length > ANSWER_MAX ? masked.slice(0, ANSWER_MAX) : masked;
+  return [...answer].some((ch) => isUnsafeForTerminal(ch.codePointAt(0) ?? 0)) ? null : answer;
+}
+
+/** Issue #63: the item's runless drafts, oldest first (a redacted or unreadable one has no questions). */
+async function draftsOf(ctx: ServiceContext, rows: readonly RunLogEntry[]): Promise<DraftRound[]> {
+  const drafts: DraftRound[] = [];
+  for (const r of rows) {
+    if (r.event !== 'brief.drafted' || r.runId !== null || typeof r.data.briefId !== 'string') continue;
+    const b = await ctx.store.getBrief(r.data.briefId).catch(() => null);
+    drafts.push({ at: r.at, questions: b && !b.redactedAt ? b.body.questions : [] });
+  }
+  return drafts.sort((a, b) => a.at.getTime() - b.at.getTime());
+}
+
 /** One poll (see the header): at most one re-triage. */
 export async function pollTriageAnswers(ctx: ServiceContext): Promise<AnswerPollReport> {
   const report: AnswerPollReport = { watched: 0, retriaged: 0, unreadable: 0 };
@@ -100,16 +155,45 @@ export async function pollTriageAnswers(ctx: ServiceContext): Promise<AnswerPoll
         await port.releaseUpdate({ workItemId: item.id, kind: 'answer', ref: `c-${c.id}` }).catch(() => undefined);
       }
     };
-    const masked = claimed.map((c) => ctx.mask(c.body).trim()).join('\n\n');
-    const answer = masked.length > ANSWER_MAX ? masked.slice(0, ANSWER_MAX) : masked;
+    const answer = answerText(
+      ctx,
+      claimed.map((c) => c.body),
+    );
     // Hidden text never reaches triage; the claims are kept (the same comment is never read again).
-    if ([...answer].some((ch) => isUnsafeForTerminal(ch.codePointAt(0) ?? 0))) {
+    if (answer === null) {
       ctx.log.warn('items.answer.hidden-text', { key: item.key });
       continue;
     }
+    // Issue #63: the earlier rounds. Only once something is claimed, a second read from the first
+    // draft on (the claiming read above stays as narrow as before: a page from the current draft).
+    // An earlier answer: any acting comment not claimed now (posted before this draft, or claimed
+    // by an earlier round; the forge's and the service's clocks may differ). Never claimed again.
+    const drafts = await draftsOf(ctx, rows);
+    const before = drafts.filter((d) => d.at.getTime() < drafted.at.getTime());
+    const earlier: { createdAt: Date; text: string }[] = [];
+    if (before.length > 0) {
+      const since = before[0]?.at ?? drafted.at;
+      let all: ItemComment[];
+      try {
+        all = await ctx.tracker.comments(key, since);
+      } catch {
+        await release();
+        report.unreadable += 1;
+        continue;
+      }
+      const now = new Set(claimed.map((c) => c.id));
+      for (const c of all) {
+        if (now.has(c.id) || c.createdAt.getTime() < since.getTime()) continue;
+        if (!(await actsAsAnswer(ctx, c, requesterId))) continue;
+        const text = answerText(ctx, [c.body]);
+        if (text !== null) earlier.push({ createdAt: c.createdAt, text });
+      }
+    }
+    // The current draft's round is always the last, answered by the claimed comments.
+    const rounds = [...answerRounds(before, earlier), { questions: brief.body.questions, answer }];
     let ran: Awaited<ReturnType<typeof retriageWithAnswer>>;
     try {
-      ran = await retriageWithAnswer(ctx, item, answer);
+      ran = await retriageWithAnswer(ctx, item, rounds);
     } catch (e) {
       await release();
       throw e;

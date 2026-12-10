@@ -33,7 +33,7 @@ import {
   type TestCtx,
   type TestDb,
 } from '../intake/testing/harness.js';
-import { ANSWER_HEADING, triageNext } from '../intake/triage.js';
+import { roundsUsedLine, SETTLED_HEADING, triageNext } from '../intake/triage.js';
 import { StepDeferred } from '../run/places.js';
 import { pollTriageAnswers } from './answers.js';
 import { routedTracker } from './app-trackers.js';
@@ -447,7 +447,10 @@ describe.skipIf(!hasDatabase)("AU-2: triage's open questions, answered in a comm
     // The answer reached triage as data appended to the request; nobody else's words did.
     const stdin = w.t.steps.requests.at(-1)?.stdinText ?? '';
     expect(stdin).toContain('It looks dull');
-    expect(stdin).toContain(`${ANSWER_HEADING}\nOnly the checkout page, match the logo`);
+    // Issue #63: the round's numbered questions with the answer, as settled decisions.
+    expect(stdin).toContain(
+      `${SETTLED_HEADING}\nRound 1 questions:\n1. Which pages?\n2. Any colour to match?\nRound 1 answer:\nOnly the checkout page, match the logo\n---\n${roundsUsedLine(1)}`,
+    );
     expect(stdin).not.toMatch(/another member|stranger|bot answers|App answers|\/accept/);
     const item = await itemOf(w, key);
     expect(item.state).toBe('triaged');
@@ -469,6 +472,30 @@ describe.skipIf(!hasDatabase)("AU-2: triage's open questions, answered in a comm
     w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: ANSWERED } });
     expect(await pollTriageAnswers(w.ctx)).toMatchObject({ retriaged: 1 });
     expect(w.t.steps.requests.at(-1)?.stdinText).toContain('The pricing page');
+  });
+
+  // Issue #63 (getrusty #36, #37): the second re-triage still sees round 1's questions and answer,
+  // so they are settled; the footer says both rounds are used.
+  it('a second answer re-triages with both rounds, oldest first, and the rounds used', async () => {
+    const k = w.app.fileAs({ kind: 'person', forgeId: MEMBER_ID }, { title: 'Rounds', body: 'A dull page' });
+    w.app.advance();
+    await pollTrackerItems(w.ctx);
+    w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: ASKS } });
+    expect(await triageNext(w.ctx)).toBe(k);
+    catchUp(w.app);
+    w.app.addComment(k, { kind: 'person', forgeId: MEMBER_ID }, 'Only checkout; the logo colour');
+    const again: DraftBrief = { ...BRIEF, title: 'Brighter checkout', questions: ['Dark mode too?'] };
+    w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: again } });
+    expect(await pollTriageAnswers(w.ctx)).toMatchObject({ retriaged: 1 });
+    catchUp(w.app);
+    w.app.addComment(k, { kind: 'person', forgeId: MEMBER_ID }, 'No dark mode');
+    w.t.steps.push({ result: { ok: true, turns: 1, permissionDenials: 0, structured: ANSWERED } });
+    expect(await pollTriageAnswers(w.ctx)).toMatchObject({ retriaged: 1 });
+    const stdin = w.t.steps.requests.at(-1)?.stdinText ?? '';
+    expect(stdin).toContain(
+      `${SETTLED_HEADING}\nRound 1 questions:\n1. Which pages?\n2. Any colour to match?\nRound 1 answer:\nOnly checkout; the logo colour\n\nRound 2 questions:\n1. Dark mode too?\nRound 2 answer:\nNo dark mode\n---\n${roundsUsedLine(2)}`,
+    );
+    expect((await w.db.store.getLatestBrief((await itemOf(w, k)).id))?.version).toBe(3);
   });
 });
 

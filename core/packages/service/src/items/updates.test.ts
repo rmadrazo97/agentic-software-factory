@@ -11,6 +11,7 @@ import {
   FAILED_LINES,
   issueRepoOf,
   mayComment,
+  mayPostQuestions,
   plainWords,
   renderUpdate,
   type Update,
@@ -195,14 +196,37 @@ describe('triage questions on the issue (brief: private repository or the reques
   }
   const item = { ...ITEM, requesterId: null, requester: 'opaque-1' } as unknown as WorkItem;
 
-  it('brief mode, public repository, an issue the factory filed for the requester: the number only', async () => {
+  // Issue #63 (was "the number only" under S-L2): the factory filed the issue with the masked
+  // request, and triage reads nothing else, so the questions are posted, numbered, to answer inline.
+  it('brief mode, public repository, an issue the factory filed for the requester: the questions are posted', async () => {
     const u = await updateOf(deps({ private: false }), draftRow, item, 'brief', reader);
-    expect(u).toMatchObject({ kind: 'picked-up', questions: [], unposted: 2 });
-    expect(renderUpdate(u as Update)).not.toContain('Which pages?');
+    expect(u).toMatchObject({ kind: 'picked-up', questions: ['Which pages?', 'Colour?'] });
+    expect(u).not.toHaveProperty('unposted');
+    const s = renderUpdate(u as Update);
+    expect(s).toContain('Before we start, a few questions:\n1. Which pages?\n2. Colour?');
+    expect(s).not.toContain('factory status GH-7` or the console');
+  });
+
+  it('issue #63: an App-made issue on a gated item, a bot or an unreadable author: no questions', async () => {
+    const gated = { ...item, gated: true } as WorkItem;
+    expect(await mayPostQuestions(deps({ private: false }), gated, 'brief')).toBe(false);
+    for (const author of [
+      { forgeId: null, reason: 'bot' },
+      { forgeId: null, reason: 'missing' },
+    ] as AuthorOf[]) {
+      const u = await updateOf(deps({ private: false, author }), draftRow, item, 'brief', reader);
+      expect(u, author.reason).toMatchObject({ questions: [], unposted: 2 });
+    }
   });
 
   it('brief mode, a visibility that cannot be read is public', async () => {
-    const u = await updateOf(deps({ private: 'throws' }), draftRow, item, 'brief', reader);
+    const u = await updateOf(
+      deps({ private: 'throws', author: { forgeId: 4242, reason: 'user' }, requesterForge: 1234 }),
+      draftRow,
+      item,
+      'brief',
+      reader,
+    );
     expect(u).toMatchObject({ questions: [], unposted: 2 });
   });
 
