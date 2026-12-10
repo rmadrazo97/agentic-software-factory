@@ -858,7 +858,7 @@ step_vm_slot() {
   asf_ok "${ASF_SLOT_TAG}VM running"
   # The service's runner key for this VM (asf-ctl): it can only run the runner.
   if [ ! -f "$ASF_VM_KEY" ]; then
-    ssh-keygen -q -t ed25519 -N '' -C "asf-ctl-$ASF_VM_SLOT" -f "$ASF_VM_KEY" >/dev/null
+    ssh-keygen -q -t ed25519 -N '' -C asf-ctl -f "$ASF_VM_KEY" >/dev/null
     asf_ok "${ASF_SLOT_TAG}VM runner key created ($ASF_VM_KEY)"
     new_key=1
   fi

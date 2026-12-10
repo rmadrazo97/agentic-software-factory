@@ -122,9 +122,10 @@ async function sh(body: string, o: { env?: Record<string, string>; file?: string
       return { code: 0, out: `${r.stdout}${r.stderr}`, stdout: r.stdout };
     } catch (e) {
       const err = e as { code?: number; signal?: string; killed?: boolean; stdout?: string; stderr?: string };
-      // Some test hosts end a busy process tree from outside (seen: SIGTERM from an agent sandbox's
-      // spawn control). Nothing these scripts run signals itself, so a run ended by a signal this
-      // harness did not send (no timeout) is run again, at most twice; every step here converges.
+      // Seen on one agent-run Mac (2026-12-10): the setup runs here were sometimes ended by a
+      // SIGTERM this harness did not send (no timeout), at random points, cause not found. Neither
+      // script sends a signal, so such a run is run again, at most twice; every step converges.
+      // Remove this if it never fires on CI.
       if (err.signal && !err.killed && attempt < 3) continue;
       return {
         code: typeof err.code === 'number' ? err.code : 1,
@@ -205,7 +206,7 @@ describe('decision 93: slot names compose with named instances', () => {
   it('the slot count is setup state vm-slots, 2 to 4; anything else is one slot', async () => {
     const count = async () => (await sh('asf_vm_slots')).stdout.trim();
     expect(await count()).toBe('1');
-    for (const [v, want] of [
+    for (const [v, want] of <[string, string][]>[
       ['2', '2'],
       ['4', '4'],
       ['1', '1'],
@@ -601,7 +602,7 @@ step_vm; step_login; summary`;
   });
 
   it('without --slots (or with --slots 1 and nothing recorded): no slot line, file, key or VM', async () => {
-    for (const env of [{}, { ASF_VM_SLOTS: '1' }]) {
+    for (const env of [{}, { ASF_VM_SLOTS: '1' }] as Record<string, string>[]) {
       const r = await sh(RUN, { file: SETUP, env });
       expect(r.code, r.out).toBe(0);
       expect(r.out).not.toMatch(/slot/i);

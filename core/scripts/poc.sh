@@ -707,20 +707,23 @@ asf_slot_known_hosts() { # k → the file holding slot k's VM host key
 # and ssh target). ASF_SLOT_TAG starts each line said about a slot k >= 2 and ASF_SLOT_SFX names
 # its logs; both are empty for slot 1, so slot 1's lines and logs are as before.
 # shellcheck disable=SC2034
+# No command substitution here (the same names as asf_slot_vm_name and friends): every source of
+# this file and every asf_in_slot runs it, so it forks nothing.
 asf_slot_use() { # k
   ASF_VM_SLOT=$1
-  ASF_VM_NAME="$(asf_slot_vm_name "$1")"
-  ASF_VM_ALIAS="$(asf_slot_vm_alias "$1")"
-  ASF_VM_KEY="$(asf_slot_vm_key "$1")"
-  ASF_VM_KNOWN_HOSTS="$(asf_slot_known_hosts "$1")"
-  ASF_VM_TARGET="asf-ctl@$ASF_VM_ALIAS"
   if [ "$1" = 1 ]; then
     ASF_SLOT_TAG=''
     ASF_SLOT_SFX=''
+    if [ "$ASF_INSTANCE" = default ]; then ASF_VM_NAME=asf; else ASF_VM_NAME="asf-$ASF_INSTANCE"; fi
   else
-    ASF_SLOT_TAG="slot $1 ($ASF_VM_NAME): "
     ASF_SLOT_SFX="-$1"
+    if [ "$ASF_INSTANCE" = default ]; then ASF_VM_NAME="asf-$1"; else ASF_VM_NAME="asf-$1-$ASF_INSTANCE"; fi
+    ASF_SLOT_TAG="slot $1 ($ASF_VM_NAME): "
   fi
+  ASF_VM_ALIAS="$ASF_VM_NAME-vm"
+  ASF_VM_KEY="$ASF_CONFIG_DIR/vm_ed25519$ASF_SLOT_SFX"
+  ASF_VM_KNOWN_HOSTS="$ASF_CONFIG_DIR/vm_known_hosts$ASF_SLOT_SFX"
+  ASF_VM_TARGET="asf-ctl@$ASF_VM_ALIAS"
 }
 
 # Runs the command with slot k's VM as the VM, then makes slot 1's the VM again. No subshell: a
@@ -1604,7 +1607,8 @@ asf_vm_toolchain_apply() { # stage folder
     tail -n 20 "$log" >&2
     asf_die "${ASF_SLOT_TAG}toolchain sync failed (log: $log)"
   fi
-  line="$(grep '^ASF-TOOLCHAIN-OK ' "$log" | tail -n 1)"
+  # `|| true`: no OK line must reach the cleanup and the error below, not end the run under pipefail.
+  line="$(grep '^ASF-TOOLCHAIN-OK ' "$log" | tail -n 1 || true)"
   if [ -z "$line" ]; then
     rm -rf "$stage"
     asf_die "${ASF_SLOT_TAG}toolchain sync did not finish (log: $log)"
