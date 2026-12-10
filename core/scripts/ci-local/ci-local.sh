@@ -32,7 +32,9 @@ cmd_base() {
     sudo usermod -aG docker "$(id -un)"
     cd /tmp && curl -fsSL -o node.tar.xz "https://nodejs.org/dist/v$3/node-v$3-linux-arm64.tar.xz"
     echo "$4  node.tar.xz" | sha256sum -c -
-    sudo tar -xJf node.tar.xz -C /usr/local --strip-components=1 --exclude CHANGELOG.md --exclude LICENSE --exclude README.md
+    # --no-same-owner: as root, tar keeps the archive uid on /usr/local/lib, and the asf-runner
+    # secure_chain (every parent of /usr/local/lib/asf/skel root-owned) would then refuse.
+    sudo tar -xJf node.tar.xz -C /usr/local --strip-components=1 --no-same-owner --exclude CHANGELOG.md --exclude LICENSE --exclude README.md
     rm node.tar.xz' _ "$RUNNER_VERSION" "$RUNNER_SHA256" "$NODE_VERSION" "$NODE_SHA256"
   limactl stop asf-ci-base
   log "asf-ci-base ready"
