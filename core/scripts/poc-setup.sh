@@ -4,7 +4,7 @@
 # --no-telemetry).
 #
 #   scripts/poc-setup.sh [--instance <name>] [--no-github] [--no-slack] [--no-oauth] [--no-telemetry]
-#                        [--redo <step>] [--claude-version <v>]
+#                        [--redo <step>] [--claude-version <v>] [--slots <n>]
 #   scripts/poc-setup.sh --init-repo <path | https://github.com/<you>/<repo>> [--no-github] [--yes] [--push]
 #                        [--repo <owner/name>] [--model-id <id>] [--lane-number <n>] [--claude-version <v>]
 #                        [--pack-url <https URL>] [--pack-ref <vX.Y.Z | commit>] [--pack-path <folder>]
@@ -15,6 +15,14 @@
 # VM asf-<name>, user services, Postgres and the first free port block (7471-7474, 7481-7484, …:
 # API, MCP, accept page, then the Postgres socket number). Without it: instance `default`, today's
 # install. A port another instance claims is refused with that instance named.
+#
+# Decision 93: --slots <n> (or ASF_VM_SLOTS), 1 to 4, is how many steps may be live at once: one
+# Lima VM per slot. Slot 1 is the VM above; slot k is VM asf-<k> (asf-<k>-<name> for a named
+# instance), built the same way (vm/lima.yaml, vm/provision.sh) with its own asf-ctl key
+# (vm_ed25519-<k>). Setup keeps the number, so a rerun without --slots keeps it; service.yaml then
+# lists slots 2 to n under vm.slots. Each slot's run user needs a claude login: setup lists
+# `scripts/poc.sh copy-login <k>` (copies slot 1's) and `scripts/poc.sh login <k>` (signs in by hand).
+# Without --slots there is one slot, as before.
 #
 # Setup prints each step and can be run again: a step that is done says so and is skipped.
 #   1 tools, and `factory` linked into ~/.local/bin     7 "extra usage is off", with the date
@@ -153,6 +161,8 @@ pack_flag=0
 # P-H1: autopilot on the control repo's policy: 1 yes, 0 no, empty to ask (default no).
 autopilot_arg="${ASF_AUTOPILOT:-}"
 autopilot_flag=0
+# Decision 93: how many slot VMs (1 to 4); empty keeps what setup recorded (default 1).
+slots_arg="${ASF_VM_SLOTS:-}"
 pending=()
 step_no=0
 
@@ -223,6 +233,11 @@ while [ "$#" -gt 0 ]; do
       autopilot_arg=1
       autopilot_flag=1
       ;;
+    --slots)
+      [ "$#" -ge 2 ] || usage
+      slots_arg=$2
+      shift
+      ;;
     --instance)
       # AU-11 (#18): another factory on this machine (its folders, VM, services and ports).
       if [ "$#" -lt 2 ] || [ -z "$2" ]; then usage; fi
@@ -275,6 +290,9 @@ if [ -n "$pack_url_arg" ] && ! [[ $pack_url_arg =~ $PACK_URL_RE ]]; then
 fi
 if [ -n "$pack_ref_arg" ] && ! [[ $pack_ref_arg =~ $PACK_REF_RE ]]; then
   asf_die "--pack-ref (or ASF_PACK_REF) must be a release tag such as $DEFAULT_PACK_REF or a full commit SHA"
+fi
+if [ -n "$slots_arg" ] && ! [[ $slots_arg =~ ^[1-4]$ ]]; then
+  asf_die "--slots (or ASF_VM_SLOTS) must be a whole number from 1 to $ASF_VM_MAX_SLOTS (one Lima VM per slot)"
 fi
 if [ -n "${ASF_DAILY_RUN_CAP:-}" ] && ! daily_run_cap_ok "$ASF_DAILY_RUN_CAP"; then
   asf_die "ASF_DAILY_RUN_CAP must be a whole number from 0 to $MAX_DAILY_RUN_CAP"
@@ -711,9 +729,69 @@ note_old_ssh_include() {
   fi
 }
 
+# Decision 93: --slots, kept in setup's state so every rerun keeps it. Nothing is written while
+# there is one slot and none was recorded, so a one-slot install has no new file.
+record_slots() {
+  if [ -n "$slots_arg" ] && { [ "$slots_arg" != 1 ] || [ -n "$(asf_state_get vm-slots)" ]; }; then
+    asf_state_set vm-slots "$slots_arg"
+  fi
+}
+
+# The provisioning folder: what vm/provision.sh needs, with the current slot's asf-ctl key.
+vm_stage() { # stage folder, claude version
+  rm -rf "$1"
+  mkdir -p "$1"
+  cp "$ASF_CORE_DIR/vm/provision.sh" "$ASF_CORE_DIR/vm/asf-runner" "$ASF_CORE_DIR/vm/nftables.conf" "$1/"
+  # AU-7: the VM's Node 24 LTS, checked against the pinned table.
+  cp "$ASF_CORE_DIR/vm/toolchain.sh" "$ASF_CORE_DIR/vm/toolchains.lock" "$1/"
+  cp -R "$ASF_CORE_DIR/vm/skel" "$1/skel"
+  cp "$ASF_VM_KEY.pub" "$1/asf-ctl.pub"
+  printf 'claude_version=%s\napi_port=%s\nmcp_port=%s\n' "$2" "$(asf_api_port)" "$(asf_mcp_port)" >"$1/provision.env"
+}
+
+# Provisions the current slot's VM from the stage folder; sets `provisioned_ver` to the claude
+# version it reports.
+vm_provision_run() { # stage folder, log
+  local line
+  # No host folder is mounted: the files travel as a tar on stdin (poc.sh, shared with restart's
+  # runner update). The update lock keeps a start's runner update out while this runs.
+  asf_update_lock
+  if ! asf_vm_provision "$1" "$2"; then
+    asf_update_unlock
+    rm -rf "$1"
+    tail -n 20 "$2" >&2
+    asf_die "${ASF_SLOT_TAG}provisioning failed (log: $2)"
+  fi
+  asf_update_unlock
+  rm -rf "$1"
+  line="$(grep '^ASF-PROVISION-OK ' "$2" | tail -n 1)"
+  [ -n "$line" ] || asf_die "${ASF_SLOT_TAG}provisioning did not finish (log: $2)"
+  provisioned_ver="$(printf '%s\n' "$line" | awk '{ print $2 }')"
+  [[ $provisioned_ver =~ $CLAUDE_VERSION_RE ]] || asf_die "${ASF_SLOT_TAG}provisioning reported a bad claude version"
+}
+
+# The current slot's VM host key, kept for the service's ssh login.
+vm_known_host() {
+  local out
+  out="$(limactl shell --workdir / "$ASF_VM_NAME" cat /etc/ssh/ssh_host_ed25519_key.pub)"
+  printf '%s\n' "$out" | awk -v h="$ASF_VM_ALIAS" '$1 == "ssh-ed25519" { print h, $1, $2 }' | asf_write_private "$ASF_VM_KNOWN_HOSTS"
+  [ -s "$ASF_VM_KNOWN_HOSTS" ] || asf_die "${ASF_SLOT_TAG}could not read the VM's host key"
+}
+
+# Whether the service's forced-command login reaches the current slot's runner.
+vm_check_login() {
+  if ssh -F "$ASF_SSH_CONFIG" -o BatchMode=yes -o ConnectTimeout=15 "$ASF_VM_TARGET" list >/dev/null 2>&1; then
+    asf_ok "${ASF_SLOT_TAG}the service's ssh login reaches the runner ($ASF_VM_TARGET)"
+  else
+    asf_warn "${ASF_SLOT_TAG}ssh -F $ASF_SSH_CONFIG $ASF_VM_TARGET list failed: see the README, troubleshooting"
+    todo "make 'ssh -F $ASF_SSH_CONFIG $ASF_VM_TARGET list' succeed (README, troubleshooting)"
+  fi
+}
+
 step_vm() {
-  local st stage log out ver line
+  local st stage log ver
   step "Lima VM '$ASF_VM_NAME' from vm/lima.yaml, provisioned"
+  record_slots
   if ! asf_have_lima; then
     asf_skip "Lima is not installed"
     if [ -n "$claude_version_arg" ]; then
@@ -742,31 +820,11 @@ step_vm() {
     asf_ok "provisioned (claude $ver)"
   else
     stage="$work_dir/provision"
-    rm -rf "$stage"
-    mkdir -p "$stage"
-    cp "$ASF_CORE_DIR/vm/provision.sh" "$ASF_CORE_DIR/vm/asf-runner" "$ASF_CORE_DIR/vm/nftables.conf" "$stage/"
-    # AU-7: the VM's Node 24 LTS, checked against the pinned table.
-    cp "$ASF_CORE_DIR/vm/toolchain.sh" "$ASF_CORE_DIR/vm/toolchains.lock" "$stage/"
-    cp -R "$ASF_CORE_DIR/vm/skel" "$stage/skel"
-    cp "$ASF_VM_KEY.pub" "$stage/asf-ctl.pub"
-    printf 'claude_version=%s\napi_port=%s\nmcp_port=%s\n' "$ver" "$(asf_api_port)" "$(asf_mcp_port)" >"$stage/provision.env"
+    vm_stage "$stage" "$ver"
     log="$ASF_RUN_DIR/provision.log"
     asf_say "   provisioning (users, runner, sshd, nftables, claude ${ver:-latest}); log: $log"
-    # No host folder is mounted: the files travel as a tar on stdin (poc.sh, shared with restart's
-    # runner update). The update lock keeps a start's runner update out while this runs.
-    asf_update_lock
-    if ! asf_vm_provision "$stage" "$log"; then
-      asf_update_unlock
-      rm -rf "$stage"
-      tail -n 20 "$log" >&2
-      asf_die "provisioning failed (log: $log)"
-    fi
-    asf_update_unlock
-    rm -rf "$stage"
-    line="$(grep '^ASF-PROVISION-OK ' "$log" | tail -n 1)"
-    [ -n "$line" ] || asf_die "provisioning did not finish (log: $log)"
-    ver="$(printf '%s\n' "$line" | awk '{ print $2 }')"
-    [[ $ver =~ $CLAUDE_VERSION_RE ]] || asf_die "provisioning reported a bad claude version"
+    vm_provision_run "$stage" "$log"
+    ver=$provisioned_ver
     if [ -n "$(asf_state_get claude-version)" ] && [ "$(asf_state_get claude-version)" != "$ver" ]; then
       todo "change runners.default.harness.version to \"$ver\" in the control repo's .factory/factory.yaml (a human-merged pull request); runs refuse until it matches"
     fi
@@ -775,16 +833,59 @@ step_vm() {
     asf_ok "provisioned; claude $ver pinned at /opt/asf/harness/$ver/bin/claude"
   fi
 
-  out="$(limactl shell --workdir / "$ASF_VM_NAME" cat /etc/ssh/ssh_host_ed25519_key.pub)"
-  printf '%s\n' "$out" | awk -v h="$ASF_VM_ALIAS" '$1 == "ssh-ed25519" { print h, $1, $2 }' | asf_write_private "$ASF_VM_KNOWN_HOSTS"
-  [ -s "$ASF_VM_KNOWN_HOSTS" ] || asf_die "could not read the VM's host key"
+  vm_known_host
   note_old_ssh_include
-  if ssh -F "$ASF_SSH_CONFIG" -o BatchMode=yes -o ConnectTimeout=15 "$ASF_VM_TARGET" list >/dev/null 2>&1; then
-    asf_ok "the service's ssh login reaches the runner ($ASF_VM_TARGET)"
-  else
-    asf_warn "ssh -F $ASF_SSH_CONFIG $ASF_VM_TARGET list failed: see the README, troubleshooting"
-    todo "make 'ssh -F $ASF_SSH_CONFIG $ASF_VM_TARGET list' succeed (README, troubleshooting)"
+  vm_check_login
+  asf_vm_each_slot step_vm_slot
+}
+
+# Decision 93: slot k's VM, built exactly like slot 1's: the same vm/lima.yaml, the same
+# provisioning (runner, firewall, sudoers, one run user asf-run) at slot 1's claude version, with
+# its own asf-ctl key. Each part is done only when missing, so a rerun converges.
+step_vm_slot() {
+  local st stage log ver new_key=0
+  asf_say "   slot $ASF_VM_SLOT: Lima VM '$ASF_VM_NAME'"
+  st="$(asf_vm_status)"
+  if [ -z "$st" ]; then
+    log="$ASF_RUN_DIR/limactl-create$ASF_SLOT_SFX.log"
+    asf_say "   creating the VM '$ASF_VM_NAME' (a few minutes)"
+    limactl create --tty=false --name="$ASF_VM_NAME" "$ASF_CORE_DIR/vm/lima.yaml" >"$log" 2>&1 || {
+      tail -n 20 "$log" >&2
+      asf_die "${ASF_SLOT_TAG}limactl create failed (log: $log)"
+    }
   fi
+  asf_vm_start
+  asf_ok "${ASF_SLOT_TAG}VM running"
+  # The service's runner key for this VM (asf-ctl): it can only run the runner.
+  if [ ! -f "$ASF_VM_KEY" ]; then
+    ssh-keygen -q -t ed25519 -N '' -C "asf-ctl-$ASF_VM_SLOT" -f "$ASF_VM_KEY" >/dev/null
+    asf_ok "${ASF_SLOT_TAG}VM runner key created ($ASF_VM_KEY)"
+    new_key=1
+  fi
+  chmod 0600 "$ASF_VM_KEY"
+  # One harness version for every slot (service.yaml names one harnessBinaryPath): slot 1's.
+  ver="$(asf_state_get claude-version)"
+  if [ -z "$ver" ]; then
+    asf_skip "${ASF_SLOT_TAG}not provisioned: slot 1 has no claude version yet"
+    todo "provision slot 1's VM, then run setup again for slot $ASF_VM_SLOT"
+    return 0
+  fi
+  if [ "$(asf_state_get "provisioned$ASF_SLOT_SFX")" = "$ver" ] && [ "$new_key" = 0 ] && ! redoing vm; then
+    asf_ok "${ASF_SLOT_TAG}provisioned (claude $ver)"
+  else
+    stage="$work_dir/provision$ASF_SLOT_SFX"
+    vm_stage "$stage" "$ver"
+    log="$ASF_RUN_DIR/provision$ASF_SLOT_SFX.log"
+    asf_say "   ${ASF_SLOT_TAG}provisioning (users, runner, sshd, nftables, claude $ver); log: $log"
+    vm_provision_run "$stage" "$log"
+    if [ "$provisioned_ver" != "$ver" ]; then
+      asf_die "${ASF_SLOT_TAG}provisioning installed claude $provisioned_ver, but slot 1 runs $ver (log: $log)"
+    fi
+    asf_state_set "provisioned$ASF_SLOT_SFX" "$ver"
+    asf_ok "${ASF_SLOT_TAG}provisioned; claude $ver pinned at /opt/asf/harness/$ver/bin/claude"
+  fi
+  vm_known_host
+  vm_check_login
 }
 
 # ---- 3. Postgres ----
@@ -1107,6 +1208,11 @@ EOF
 
 step_login() {
   step "claude login for the run user (in the VM)"
+  login_slot1
+  asf_vm_each_slot login_slot
+}
+
+login_slot1() {
   if ! asf_have_lima || [ "$(asf_vm_status)" != Running ]; then
     asf_skip "no VM"
     todo "sign in to claude in the VM once it exists: limactl shell $ASF_VM_NAME sudo -iu asf-run claude"
@@ -1127,6 +1233,18 @@ step_login() {
     fi
   fi
   todo "sign in: limactl shell $ASF_VM_NAME sudo -iu asf-run claude"
+}
+
+# Decision 93: slot k's run user needs a login too. Setup only checks the file's presence and lists
+# the two commands; the owner runs them.
+login_slot() {
+  local k=$ASF_VM_SLOT poc
+  poc="scripts/poc.sh$(asf_instance_flag)"
+  if asf_have_lima && [ "$(asf_vm_status)" = Running ] && asf_run_user_has_login; then
+    asf_ok "${ASF_SLOT_TAG}the run user has a claude login"
+    return 0
+  fi
+  todo "give slot $k ($ASF_VM_NAME) a claude login: $poc copy-login $k (copies slot 1's), or $poc login $k (sign in there)"
 }
 
 # ---- 7. extra usage ----
@@ -1391,11 +1509,22 @@ daily_run_cap_value() {
 }
 
 render_service_yaml() { # prints service.yaml; call service_yaml_missing first
-  local extra cap cap_line=''
+  local extra cap cap_line='' slots_lines='' k n
   extra="$(asf_state_get extra-usage-off)"
   cap="$(daily_run_cap_value)"
   if [ -n "$cap" ]; then
     cap_line="dailyRunCap: $cap # yours: setup keeps this line; delete it for the default (1000 local, 10 cloud)"$'\n'
+  fi
+  # Decision 93: slots 2 to n, each its VM's target and key (vm.sshConfigPath serves them all).
+  # Nothing with one slot.
+  n="$(asf_vm_slots)"
+  if [ "$n" -gt 1 ]; then
+    slots_lines="  slots:"$'\n'
+    k=2
+    while [ "$k" -le "$n" ]; do
+      slots_lines="$slots_lines    - sshTarget: \"asf-ctl@$(asf_slot_vm_alias "$k")\""$'\n'"      sshKeyPath: \"$(asf_slot_vm_key "$k")\""$'\n'
+      k=$((k + 1))
+    done
   fi
   cat <<EOF
 # Written by core/scripts/poc-setup.sh; run setup again to change it. It names files that hold
@@ -1417,7 +1546,7 @@ vm:
   sshTarget: "$ASF_VM_TARGET"
   sshKeyPath: "$ASF_VM_KEY"
   sshConfigPath: "$ASF_SSH_CONFIG"
-ports:
+${slots_lines}ports:
   api: $(asf_api_port)
   mcp: $(asf_mcp_port)
 ${cap_line}harnessBinaryPath: "/opt/asf/harness/$(asf_state_get claude-version)/bin/claude"

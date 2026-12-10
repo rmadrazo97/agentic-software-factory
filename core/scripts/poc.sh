@@ -5,6 +5,9 @@
 #                              exists, the Slack door. Uses the installed user service if any.
 #                              `factory up` runs this, then waits for `status`.
 #   poc.sh down [--all]        Stops the Slack door and the service; --all also Postgres and the VM.
+#                              Decision 93: with several slots (poc-setup.sh --slots N), `up`,
+#                              `restart` and `down --all` do the same to every slot's VM, and the
+#                              runner update below covers each of them.
 #   poc.sh restart [--kill]    Stops the service and starts it again. --kill ends it with SIGKILL
 #                              instead (the crash check of plan-v0.3 §10): on start, the recovery
 #                              sweep requeues each interrupted run from its last pushed commit.
@@ -23,6 +26,12 @@
 #                              passes node=, rust=, rust_components=, packages=): streams
 #                              vm/toolchain.sh and the pinned checksum table vm/toolchains.lock
 #                              into the VM and runs it as root there. Nothing is fetched here.
+#                              With several slots, every slot's VM gets the same sync.
+#   poc.sh copy-login <k>      Decision 93: copies slot 1's claude login into slot k's run user
+#                              (VM asf-<k>), VM to VM in one pipe, run as asf-run at both ends:
+#                              nothing lands on this machine's disk and nothing is printed.
+#   poc.sh login <k>           Signs slot k's run user in to claude by hand (interactive), for when
+#                              a copied login stops working (k = 1 is the first VM).
 #
 #   poc.sh --instance <name> <command>   AU-11 (#18): the same, for a named instance (or set
 #                              ASF_INSTANCE). Without it: instance `default`, today's install.
@@ -139,6 +148,7 @@ asf_instance_paths() {
   fi
   ASF_PG_SOCKET_DIR="$ASF_PG_DIR/run"
   asf_instance_ports
+  asf_slot_use 1
 }
 
 # The Postgres socket number: the environment's, else the port block's (`default`: 7463).
@@ -644,34 +654,123 @@ asf_pg_migrate_pending() {
 
 asf_have_lima() { command -v limactl >/dev/null 2>&1; }
 
-asf_vm_status() { # prints Running, Stopped, … or nothing when the VM does not exist
+asf_vm_status() { # [VM name] → Running, Stopped, … or nothing when the VM does not exist
   asf_have_lima || return 0
-  limactl list --format '{{.Name}} {{.Status}}' 2>/dev/null | awk -v n="$ASF_VM_NAME" '$1 == n { print $2 }'
+  limactl list --format '{{.Name}} {{.Status}}' 2>/dev/null | awk -v n="${1:-$ASF_VM_NAME}" '$1 == n { print $2 }'
 }
 
-asf_vm_ssh_port() {
-  limactl list --format '{{.Name}} {{.SSHLocalPort}}' 2>/dev/null | awk -v n="$ASF_VM_NAME" '$1 == n { print $2 }'
+asf_vm_ssh_port() { # [VM name]
+  limactl list --format '{{.Name}} {{.SSHLocalPort}}' 2>/dev/null | awk -v n="${1:-$ASF_VM_NAME}" '$1 == n { print $2 }'
 }
 
-# The service reaches the VM as `asf-ctl@asf-vm` through this file (`ssh -F`, named by
-# service.yaml `vm.sshConfigPath`); the owner's ~/.ssh/config is never edited. Lima may pick a
-# new local ssh port at each start, so `up` rewrites it every time.
-asf_vm_write_ssh_config() {
-  local port
-  port="$(asf_vm_ssh_port)"
-  case "$port" in
-    '' | *[!0-9]*) asf_die "cannot read the VM's ssh port from limactl" ;;
+# ---- slots (decision 93): one Lima VM per live step ----
+#
+# Slot 1 is the instance's VM (`asf`, or `asf-<name>`). Slot k >= 2 is a second VM built exactly
+# like it (vm/lima.yaml, vm/provision.sh, the root runner, one run user asf-run): `asf-<k>` for
+# `default`, `asf-<k>-<name>` for a named instance (an instance name starts with a letter, so the
+# two never meet), ssh alias `<vm>-vm`, its own asf-ctl key (vm_ed25519-<k>) and known-hosts file
+# (vm_known_hosts-<k>). Setup keeps the count (state `vm-slots`, --slots, 1 to 4); without it there
+# is one slot and everything below does exactly what it did before.
+
+ASF_VM_MAX_SLOTS=4
+
+asf_vm_slots() { # how many slots setup made: 1 unless its state says 2 to 4
+  local n
+  n="$(asf_state_get vm-slots)"
+  case "$n" in
+    [2-4]) printf '%s\n' "$n" ;;
+    *) printf '1\n' ;;
   esac
-  asf_write_private "$ASF_SSH_CONFIG" <<EOF
-# Written by core/scripts/poc.sh: the factory VM's runner login (plan §3). Rewritten at each start.
-Host $ASF_VM_ALIAS
+}
+
+asf_slot_vm_name() { # k → slot k's Lima VM
+  if [ "$1" = 1 ]; then
+    if [ "$ASF_INSTANCE" = default ]; then printf 'asf\n'; else printf 'asf-%s\n' "$ASF_INSTANCE"; fi
+  elif [ "$ASF_INSTANCE" = default ]; then
+    printf 'asf-%s\n' "$1"
+  else
+    printf 'asf-%s-%s\n' "$1" "$ASF_INSTANCE"
+  fi
+}
+
+asf_slot_vm_alias() { printf '%s-vm\n' "$(asf_slot_vm_name "$1")"; } # k → its ssh alias
+
+asf_slot_vm_key() { # k → the service's asf-ctl key for slot k's VM
+  if [ "$1" = 1 ]; then printf '%s\n' "$ASF_CONFIG_DIR/vm_ed25519"; else printf '%s\n' "$ASF_CONFIG_DIR/vm_ed25519-$1"; fi
+}
+
+asf_slot_known_hosts() { # k → the file holding slot k's VM host key
+  if [ "$1" = 1 ]; then printf '%s\n' "$ASF_CONFIG_DIR/vm_known_hosts"; else printf '%s\n' "$ASF_CONFIG_DIR/vm_known_hosts-$1"; fi
+}
+
+# Makes slot k's VM "the VM" for every function below (ASF_VM_NAME, its alias, key, known hosts
+# and ssh target). ASF_SLOT_TAG starts each line said about a slot k >= 2 and ASF_SLOT_SFX names
+# its logs; both are empty for slot 1, so slot 1's lines and logs are as before.
+# shellcheck disable=SC2034
+asf_slot_use() { # k
+  ASF_VM_SLOT=$1
+  ASF_VM_NAME="$(asf_slot_vm_name "$1")"
+  ASF_VM_ALIAS="$(asf_slot_vm_alias "$1")"
+  ASF_VM_KEY="$(asf_slot_vm_key "$1")"
+  ASF_VM_KNOWN_HOSTS="$(asf_slot_known_hosts "$1")"
+  ASF_VM_TARGET="asf-ctl@$ASF_VM_ALIAS"
+  if [ "$1" = 1 ]; then
+    ASF_SLOT_TAG=''
+    ASF_SLOT_SFX=''
+  else
+    ASF_SLOT_TAG="slot $1 ($ASF_VM_NAME): "
+    ASF_SLOT_SFX="-$1"
+  fi
+}
+
+# Runs the command with slot k's VM as the VM, then makes slot 1's the VM again. No subshell: a
+# failure ends the run as it would for slot 1, and setup's to-do list keeps what the command adds.
+asf_in_slot() { # k, command...
+  local k=$1 rc
+  shift
+  asf_slot_use "$k"
+  "$@"
+  rc=$?
+  asf_slot_use 1
+  return "$rc"
+}
+
+asf_vm_each_slot() { # command...: runs it once for each slot k >= 2 (never with one slot)
+  local k=2 n
+  n="$(asf_vm_slots)"
+  while [ "$k" -le "$n" ]; do
+    asf_in_slot "$k" "$@"
+    k=$((k + 1))
+  done
+}
+
+asf_instance_flag() { # ` --instance <name>` for a named instance, nothing for `default`
+  if [ "$ASF_INSTANCE" != default ]; then printf ' --instance %s' "$ASF_INSTANCE"; fi
+}
+
+# A slot number given on the command line: one digit, from `min` to the slot count.
+asf_slot_arg() { # command, min, value
+  local n
+  n="$(asf_vm_slots)"
+  if ! [[ ${3:-} =~ ^[1-9]$ ]] || [ "$3" -lt "$2" ] || [ "$3" -gt "$n" ]; then
+    if [ "$n" -lt "$2" ]; then
+      asf_die "$1: this instance has $n slot; scripts/poc-setup.sh$(asf_instance_flag) --slots N (N up to $ASF_VM_MAX_SLOTS) adds more"
+    fi
+    asf_die "$1 takes a slot number from $2 to $n"
+  fi
+}
+
+# One Host block of the ssh config file (below).
+asf_vm_ssh_block() { # k, port
+  cat <<EOF
+Host $(asf_slot_vm_alias "$1")
   HostName 127.0.0.1
-  Port $port
+  Port $2
   User asf-ctl
-  HostKeyAlias $ASF_VM_ALIAS
-  UserKnownHostsFile "$ASF_VM_KNOWN_HOSTS"
+  HostKeyAlias $(asf_slot_vm_alias "$1")
+  UserKnownHostsFile "$(asf_slot_known_hosts "$1")"
   StrictHostKeyChecking yes
-  IdentityFile "$ASF_VM_KEY"
+  IdentityFile "$(asf_slot_vm_key "$1")"
   IdentitiesOnly yes
   ForwardAgent no
   ForwardX11 no
@@ -680,14 +779,45 @@ Host $ASF_VM_ALIAS
 EOF
 }
 
+# The service reaches the VM as `asf-ctl@asf-vm` through this file (`ssh -F`, named by
+# service.yaml `vm.sshConfigPath`); the owner's ~/.ssh/config is never edited. Lima may pick a
+# new local ssh port at each start, so `up` rewrites it every time. Decision 93: the one file holds
+# a Host block per slot. A slot whose VM has no port now (missing, or stopped) is left out until
+# it starts; only the slot being started must have one.
+asf_vm_write_ssh_config() {
+  local port k n p
+  port="$(asf_vm_ssh_port)"
+  case "$port" in
+    '' | *[!0-9]*) asf_die "${ASF_SLOT_TAG}cannot read the VM's ssh port from limactl" ;;
+  esac
+  n="$(asf_vm_slots)"
+  {
+    printf '%s\n' "# Written by core/scripts/poc.sh: the factory VM's runner login (plan §3). Rewritten at each start."
+    k=1
+    while [ "$k" -le "$n" ]; do
+      if [ "$k" = "$ASF_VM_SLOT" ]; then
+        p=$port
+      else
+        p="$(asf_vm_ssh_port "$(asf_slot_vm_name "$k")")"
+        case "$p" in '' | 0 | *[!0-9]*) p='' ;; esac
+      fi
+      if [ -n "$p" ]; then
+        if [ "$k" != 1 ]; then printf '\n'; fi
+        asf_vm_ssh_block "$k" "$p"
+      fi
+      k=$((k + 1))
+    done
+  } | asf_write_private "$ASF_SSH_CONFIG"
+}
+
 asf_vm_start() {
-  local st
+  local st log="$ASF_RUN_DIR/limactl-start$ASF_SLOT_SFX.log"
   st="$(asf_vm_status)"
   [ -n "$st" ] || return 1
   if [ "$st" != Running ]; then
-    limactl start --tty=false "$ASF_VM_NAME" >"$ASF_RUN_DIR/limactl-start.log" 2>&1 || {
-      tail -n 20 "$ASF_RUN_DIR/limactl-start.log" >&2
-      asf_die "the VM did not start (log: $ASF_RUN_DIR/limactl-start.log)"
+    limactl start --tty=false "$ASF_VM_NAME" >"$log" 2>&1 || {
+      tail -n 20 "$log" >&2
+      asf_die "${ASF_SLOT_TAG}the VM did not start (log: $log)"
     }
   fi
   asf_vm_write_ssh_config
@@ -765,19 +895,19 @@ asf_vm_runner_sync() {
     # Only a VM that answers that it has no runner (never provisioned) lets the service start; the
     # runs then fail their start checks, as before. A runner that exists but cannot be read refuses.
     if [ "$(asf_vm_runner_presence)" = absent ]; then
-      asf_warn "the VM has no runner ($ASF_VM_RUNNER): runs will not start; run scripts/poc-setup.sh"
+      asf_warn "${ASF_SLOT_TAG}the VM has no runner ($ASF_VM_RUNNER): runs will not start; run scripts/poc-setup.sh"
       return 0
     fi
-    asf_die "cannot read the VM's runner ($ASF_VM_RUNNER) to compare it with vm/asf-runner: the service was not started; check the VM (limactl shell $ASF_VM_NAME), then scripts/poc.sh restart"
+    asf_die "${ASF_SLOT_TAG}cannot read the VM's runner ($ASF_VM_RUNNER) to compare it with vm/asf-runner: the service was not started; check the VM (limactl shell $ASF_VM_NAME), then scripts/poc.sh restart"
   fi
   if [ "$have" = "$want" ]; then
-    asf_ok "VM runner matches this checkout"
+    asf_ok "${ASF_SLOT_TAG}VM runner matches this checkout"
     return 0
   fi
   asf_private_dir "$ASF_RUN_DIR"
   stage="$(mktemp -d "$ASF_RUN_DIR/runner.XXXXXX")"
   cp "$ASF_CORE_DIR/vm/provision.sh" "$ASF_CORE_DIR/vm/asf-runner" "$stage/"
-  log="$ASF_RUN_DIR/runner-update.log"
+  log="$ASF_RUN_DIR/runner-update$ASF_SLOT_SFX.log"
   ok=1
   asf_vm_provision "$stage" "$log" --runner-only "$want" || ok=0
   rm -rf "$stage"
@@ -788,11 +918,11 @@ asf_vm_runner_sync() {
   # What the VM holds now decides.
   if [ "$(asf_vm_runner_hash)" != "$want" ]; then
     if [ "$ok" = 1 ]; then
-      asf_die "the VM runner was replaced but does not match vm/asf-runner (log: $log): the service was not started"
+      asf_die "${ASF_SLOT_TAG}the VM runner was replaced but does not match vm/asf-runner (log: $log): the service was not started"
     fi
-    asf_die "the VM runner is older than this checkout and was not replaced (log: $log): the service was not started"
+    asf_die "${ASF_SLOT_TAG}the VM runner is older than this checkout and was not replaced (log: $log): the service was not started"
   fi
-  asf_ok "VM runner updated to this checkout's vm/asf-runner"
+  asf_ok "${ASF_SLOT_TAG}VM runner updated to this checkout's vm/asf-runner"
 }
 
 # ---- processes (when no user service is installed) ----
@@ -1120,6 +1250,18 @@ asf_prepare() {
     asf_vm_start
     asf_ok "VM '$ASF_VM_NAME' running"
   fi
+  if asf_have_lima; then asf_vm_each_slot asf_vm_slot_prepare; fi
+}
+
+# Decision 93: slot k's VM is started as slot 1's is. A missing one is not fatal either: the
+# service sees that slot as unreachable until setup makes it.
+asf_vm_slot_prepare() {
+  if [ -z "$(asf_vm_status)" ]; then
+    asf_warn "the VM '$ASF_VM_NAME' (slot $ASF_VM_SLOT) does not exist: run scripts/poc-setup.sh$(asf_instance_flag) --slots $(asf_vm_slots); until then that slot is unreachable"
+    return 0
+  fi
+  asf_vm_start
+  asf_ok "VM '$ASF_VM_NAME' running (slot $ASF_VM_SLOT)"
 }
 
 # Whether the service runs now (the user service's, or the one poc.sh started).
@@ -1210,6 +1352,8 @@ asf_update_install() {
   asf_update_lock
   asf_pg_migrate_pending
   asf_vm_runner_sync
+  # Decision 93: every slot's VM runs this checkout's runner too.
+  asf_vm_each_slot asf_vm_runner_sync
   asf_update_unlock
 }
 
@@ -1244,8 +1388,14 @@ asf_cmd_down() {
     if asf_have_lima; then
       asf_vm_stop
       asf_ok "VM stopped"
+      asf_vm_each_slot asf_vm_slot_stop
     fi
   fi
+}
+
+asf_vm_slot_stop() {
+  asf_vm_stop
+  asf_ok "${ASF_SLOT_TAG}VM stopped"
 }
 
 # plan-v0.3 §3.3: restart handling is the service's recovery sweep alone, at start-up and on each
@@ -1306,6 +1456,7 @@ asf_cmd_status() {
   fi
   st="$(asf_vm_status)"
   asf_say "vm        ${st:-absent}"
+  asf_vm_each_slot asf_vm_slot_status
   if asf_proc_alive service "$(asf_service_cmd)"; then asf_say "service   running"; else asf_say "service   not started by poc.sh"; fi
   if asf_proc_alive slack "$(asf_slack_cmd)"; then asf_say "slack     running"; else asf_say "slack     not started by poc.sh"; fi
   if asf_unit_installed; then asf_say "unit      installed ($(asf_unit_kind))"; fi
@@ -1324,12 +1475,74 @@ asf_cmd_status() {
   esac
 }
 
+# Decision 93: one line per slot k >= 2: its VM's state and whether its run user has a claude
+# login (the file's presence only).
+asf_vm_slot_status() {
+  local st login
+  st="$(asf_vm_status)"
+  if [ "$st" != Running ]; then
+    login="claude login unknown (the VM is not running)"
+  elif asf_run_user_has_login; then
+    login="claude login present"
+  else
+    login="claude login missing: scripts/poc.sh$(asf_instance_flag) copy-login $ASF_VM_SLOT (or login $ASF_VM_SLOT)"
+  fi
+  asf_say "vm $ASF_VM_SLOT      ${st:-absent} ($ASF_VM_NAME), $login"
+}
+
+# Whether the VM's run user has a claude login. Only the file's presence is checked; nobody opens
+# it (S0 question 3 names the login files).
+asf_run_user_has_login() {
+  limactl shell --workdir / "$ASF_VM_NAME" sudo test -f /home/asf-run/.claude/.credentials.json >/dev/null 2>&1
+}
+
+# ---- decision 93: the claude login of slot k (the owner runs these) ----
+
+# Copies slot 1's claude login (.claude/.credentials.json and .claude.json) into slot k's run
+# user, VM to VM in one pipe: nothing is written on this machine and nothing is printed. Both
+# ends run as asf-run, never root, so a symlink a step planted in either home reaches nothing
+# asf-run could not reach already, and root never writes into a home the run user controls.
+asf_cmd_copy_login() { # k
+  local from to
+  asf_slot_arg copy-login 2 "${1:-}"
+  asf_have_lima || asf_die "Lima (limactl) not found: the VM is not set up"
+  from="$(asf_slot_vm_name 1)"
+  to="$(asf_slot_vm_name "$1")"
+  [ "$(asf_vm_status "$from")" = Running ] || asf_die "the VM '$from' (slot 1) is not running: factory up"
+  [ "$(asf_vm_status "$to")" = Running ] ||
+    asf_die "the VM '$to' (slot $1) is not running: factory up (scripts/poc-setup.sh$(asf_instance_flag) --slots $(asf_vm_slots) makes it when it is missing)"
+  asf_in_slot 1 asf_run_user_has_login ||
+    asf_die "slot 1 has no claude login to copy: sign in there first (scripts/poc.sh$(asf_instance_flag) login 1)"
+  asf_say "   note: a copied login can stop working when either copy refreshes its token (refresh tokens may rotate); if slot $1's login breaks, run scripts/poc.sh$(asf_instance_flag) login $1"
+  if (
+    set -o pipefail
+    limactl shell --workdir / "$from" sudo -u asf-run tar -C /home/asf-run -cf - .claude/.credentials.json .claude.json |
+      limactl shell --workdir / "$to" sudo -u asf-run sh -c 'umask 077; exec tar -C /home/asf-run -xf - --no-same-owner'
+  ) >/dev/null 2>&1; then
+    asf_ok "slot 1's claude login copied to slot $1 ($to)"
+  else
+    asf_die "slot 1's claude login was not copied to slot $1 ($to); sign in there instead: scripts/poc.sh$(asf_instance_flag) login $1"
+  fi
+}
+
+# Signs slot k's run user in to claude by hand (interactive).
+asf_cmd_login() { # k
+  local vm
+  asf_slot_arg login 1 "${1:-}"
+  asf_have_lima || asf_die "Lima (limactl) not found: the VM is not set up"
+  vm="$(asf_slot_vm_name "$1")"
+  [ "$(asf_vm_status "$vm")" = Running ] || asf_die "the VM '$vm' (slot $1) is not running: factory up"
+  limactl shell "$vm" sudo -iu asf-run claude
+}
+
 # ---- AU-7: the VM's toolchains ----
 
 asf_cmd_toolchain_sync() { # key=value words, each checked here and again in the VM
   local kv stage log line seen=' ' key
   asf_have_lima || asf_die "Lima (limactl) not found: the VM is not set up"
   [ "$(asf_vm_status)" = Running ] || asf_die "the VM '$ASF_VM_NAME' is not running: factory up"
+  # Decision 93: every slot's VM gets the same toolchains, so each must run before any is synced.
+  asf_vm_each_slot asf_vm_require_running
   if [ ! -f "$ASF_CORE_DIR/vm/toolchain.sh" ] || [ ! -f "$ASF_CORE_DIR/vm/toolchains.lock" ]; then
     asf_die "vm/toolchain.sh or vm/toolchains.lock is missing from $ASF_CORE_DIR"
   fi
@@ -1368,8 +1581,20 @@ asf_cmd_toolchain_sync() { # key=value words, each checked here and again in the
     seen="$seen$key "
     printf '%s\n' "$kv" >>"$stage/toolchains.env"
   done
-  log="$ASF_RUN_DIR/toolchain-sync.log"
-  asf_say "syncing the VM's toolchains; log: $log"
+  asf_vm_toolchain_apply "$stage"
+  asf_vm_each_slot asf_vm_toolchain_apply "$stage"
+  rm -rf "$stage"
+}
+
+asf_vm_require_running() {
+  [ "$(asf_vm_status)" = Running ] || asf_die "the VM '$ASF_VM_NAME' (slot $ASF_VM_SLOT) is not running: factory up"
+}
+
+# Streams the staged toolchain files into the VM and applies them there as root.
+asf_vm_toolchain_apply() { # stage folder
+  local stage=$1 log line
+  log="$ASF_RUN_DIR/toolchain-sync$ASF_SLOT_SFX.log"
+  asf_say "${ASF_SLOT_TAG}syncing the VM's toolchains; log: $log"
   # No host folder is mounted: the files travel as a tar on stdin, as provisioning's do.
   # shellcheck disable=SC2016 # the script runs in the VM
   if ! tar -C "$stage" -cf - . | limactl shell --workdir / "$ASF_VM_NAME" sudo bash -c \
@@ -1377,12 +1602,14 @@ asf_cmd_toolchain_sync() { # key=value words, each checked here and again in the
     >"$log" 2>&1; then
     rm -rf "$stage"
     tail -n 20 "$log" >&2
-    asf_die "toolchain sync failed (log: $log)"
+    asf_die "${ASF_SLOT_TAG}toolchain sync failed (log: $log)"
   fi
-  rm -rf "$stage"
   line="$(grep '^ASF-TOOLCHAIN-OK ' "$log" | tail -n 1)"
-  [ -n "$line" ] || asf_die "toolchain sync did not finish (log: $log)"
-  asf_ok "${line#ASF-TOOLCHAIN-OK }"
+  if [ -z "$line" ]; then
+    rm -rf "$stage"
+    asf_die "${ASF_SLOT_TAG}toolchain sync did not finish (log: $log)"
+  fi
+  asf_ok "${ASF_SLOT_TAG}${line#ASF-TOOLCHAIN-OK }"
 }
 
 # AU-11: every instance, its ports and its processes (each instance's own `status` in brief).
@@ -1431,6 +1658,8 @@ asf_poc_main() {
     restart) asf_cmd_restart "${1:-}" ;;
     status) asf_cmd_status ;;
     toolchain-sync) asf_cmd_toolchain_sync "$@" ;;
+    copy-login) asf_cmd_copy_login "${1:-}" ;;
+    login) asf_cmd_login "${1:-}" ;;
     install-service) asf_install_service ;;
     uninstall-service) asf_uninstall_service ;;
     run-service)
