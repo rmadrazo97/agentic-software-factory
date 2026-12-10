@@ -1436,6 +1436,15 @@ EOF
   oauth_yaml
 }
 
+# The owner's hand-written top-level blocks of service.yaml, which setup writes none of and keeps
+# on every rerun: `deploy:` (decision 80) and `run:` (draft decision 93, `run.maxLiveSteps`). Each
+# is every line from its top-level key to the next top-level key (comments and blank lines inside
+# it stay), in the file's order. Prints nothing when the file or the blocks are absent.
+owner_service_blocks() {
+  [ -f "$ASF_SERVICE_YAML" ] || return 0
+  awk '/^(deploy|run):/{on=1; print; next} on && /^[^[:space:]#]/{on=0} on' "$ASF_SERVICE_YAML"
+}
+
 step_service_config() {
   local text out deploy
   step "Service config ($ASF_SERVICE_YAML)"
@@ -1446,12 +1455,8 @@ step_service_config() {
     return 0
   fi
   text="$(render_service_yaml)"
-  # Decision 80: keep the owner's hand-written deploy block (setup writes none): every line from a
-  # top-level `deploy:` to the next top-level key (comments and blank lines inside it stay).
-  if [ -f "$ASF_SERVICE_YAML" ]; then
-    deploy="$(awk '/^deploy:/{on=1; print; next} on && /^[^[:space:]#]/{on=0} on' "$ASF_SERVICE_YAML")"
-    if [ -n "$deploy" ]; then text="$text"$'\n'"$deploy"; fi
-  fi
+  deploy="$(owner_service_blocks)"
+  if [ -n "$deploy" ]; then text="$text"$'\n'"$deploy"; fi
   if [ -f "$ASF_SERVICE_YAML" ] && [ "$(cat "$ASF_SERVICE_YAML")" = "$text" ]; then
     asf_ok "unchanged"
   else
