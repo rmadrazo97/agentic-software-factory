@@ -37,24 +37,33 @@ cmd_base() {
     sudo tar -xJf node.tar.xz -C /usr/local --strip-components=1 --no-same-owner --exclude CHANGELOG.md --exclude LICENSE --exclude README.md
     rm node.tar.xz' _ "$RUNNER_VERSION" "$RUNNER_SHA256" "$NODE_VERSION" "$NODE_SHA256"
   limactl stop asf-ci-base
+  pkill -9 -f "hostagent --pidfile [^ ]*/\.lima/asf-ci-base/ha\.pid" 2>/dev/null || true
   log "asf-ci-base ready"
+}
+
+# Delete a slot VM and its host agent. With the guest agent stopped (below), `limactl delete -f` can
+# leave the VM's hostagent process behind, spinning at ~90% CPU (11 of them starved the Mac and timed
+# out CI tests on 2026-12-10), so it is killed by its own pidfile path.
+drop_vm() {
+  limactl delete -f "$1" >/dev/null 2>&1 || true
+  pkill -9 -f "hostagent --pidfile [^ ]*/\.lima/$1/ha\.pid" 2>/dev/null || true
 }
 
 cmd_slot() {
   local slot=${1:?slot number} repo=${2:-rmadrazo97/agentic-software-factory} jit started pause
   name=
   # Stopping the slot deletes its VM; GitHub drops the unused just-in-time runner by itself.
-  trap '[ -n "$name" ] && limactl delete -f "$name" >/dev/null 2>&1; exit 0' INT TERM
+  trap '[ -n "$name" ] && drop_vm "$name"; exit 0' INT TERM
   while :; do
     name="asf-ci-$slot-$(date +%s)"
-    limactl list -q 2>/dev/null | grep "^asf-ci-$slot-" | xargs -r limactl delete -f >/dev/null 2>&1 || true
+    for old in $(limactl list -q 2>/dev/null | grep "^asf-ci-$slot-"); do drop_vm "$old"; done
     if ! limactl clone --tty=false asf-ci-base "$name" >/dev/null 2>&1 || ! limactl start --tty=false "$name" >/dev/null 2>&1; then
-      log "slot$slot: could not start $name; retry in 60s"; limactl delete -f "$name" >/dev/null 2>&1 || true; sleep 60; continue
+      log "slot$slot: could not start $name; retry in 60s"; drop_vm "$name"; sleep 60; continue
     fi
     jit=$(gh api -X POST "repos/$repo/actions/runners/generate-jitconfig" -f name="$name" -F runner_group_id=1 \
           -f 'labels[]=asf-ci' -f work_folder=_work --jq .encoded_jit_config 2>/dev/null) || jit=
     if [ -z "$jit" ]; then
-      log "slot$slot: no runner config from GitHub; retry in 60s"; limactl delete -f "$name" >/dev/null 2>&1 || true; sleep 60; continue
+      log "slot$slot: no runner config from GitHub; retry in 60s"; drop_vm "$name"; sleep 60; continue
     fi
     # Lima's guest agent steps the clock back ~100 ms every 20-60 s on vz (its SyncTime), which makes
     # wall-clock-sensitive tests flaky; chrony keeps time instead. Port forwarding is off, so nothing
@@ -72,7 +81,7 @@ cmd_slot() {
       log "slot$slot: the runner exited within 30s (retired runner version? GitHub down?); pausing 5 min"; pause=300
     else pause=0; fi
     log "slot$slot: $name done; deleting"
-    limactl delete -f "$name" >/dev/null 2>&1 || true
+    drop_vm "$name"
     sleep "$pause" & wait $!
   done
 }
