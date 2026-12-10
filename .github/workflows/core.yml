@@ -8,12 +8,18 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Weekly run whose tests cross Monday 00:00 UTC for real (the Tests step takes ~8 min on the Mac runner,
+  # ~25 on GitHub's), so a test that mixes a fixed fake date with real time or Postgres now() across a week
+  # boundary goes red here, not on a PR (#54). The last step says whether this run really crossed.
+  schedule:
+    - cron: '50 23 * * 0'
 
 permissions:
   contents: read
 
 concurrency:
-  group: core-${{ github.ref }}
+  # The event is in the key so the Sunday run and a push to main never cancel each other.
+  group: core-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -24,10 +30,12 @@ defaults:
 env:
   NODE_VERSION: '24'
 
+# Runner: GitHub-hosted ubuntu-24.04 unless the repo variable ASF_CI_RUNNER names a self-hosted label
+# (`asf-ci`: one disposable Lima VM per job on the owner's Mac; see docs/ci-local-runner.md).
 jobs:
   checks:
     name: Biome, tsc, dependency-cruiser, licences, validate, pack lint, shellcheck
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.ASF_CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,8 +69,8 @@ jobs:
 
   test:
     name: Unit, contract, store and e2e
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    runs-on: ${{ vars.ASF_CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:16
@@ -99,8 +107,14 @@ jobs:
       # dependencies (0BSD, BSD, MIT) from the template's own hash-pinned requirements.
       - name: actionlint and diff-cover for the pack templates
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/al.tgz" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
-          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/al.tgz" | sha256sum -c -
+          # Pinned per architecture: GitHub-hosted runners are x86_64; the owner's Mac runner (ASF_CI_RUNNER) is arm64.
+          case "$(uname -m)" in
+            x86_64) al_arch=amd64; al_sha=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 ;;
+            aarch64) al_arch=arm64; al_sha=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6 ;;
+            *) echo "no pinned actionlint for $(uname -m)" >&2; exit 1 ;;
+          esac
+          curl -fsSL -o "$RUNNER_TEMP/al.tgz" "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_${al_arch}.tar.gz"
+          echo "$al_sha  $RUNNER_TEMP/al.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/al.tgz" -C "$RUNNER_TEMP" actionlint
           echo "ACTIONLINT=$RUNNER_TEMP/actionlint" >> "$GITHUB_ENV"
           python3 -m venv "$RUNNER_TEMP/dc"
@@ -111,16 +125,31 @@ jobs:
       # Ubuntu 24.04's AppArmor restricts by default; without this they show as skipped.
       - name: Unprivileged user namespaces for the fake E2B server
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: The Sunday run - note when the tests start
+        if: github.event_name == 'schedule'
+        working-directory: .
+        run: echo "ASF_TESTS_START_DAY=$(date -u +%u)" >> "$GITHUB_ENV"
       - name: Tests
         run: pnpm test
       # v0.8 (request ahead-v08-kit 1): node:test, no workspace; with CI=true a missing
       # @asf/release build or actionlint fails, never skips.
       - name: Kit (packs/kit) tests, promote.sh included
         run: node --test '../packs/kit/test/*.test.mjs'
+      - name: The Sunday run - did the tests cross Monday 00:00 UTC?
+        if: always() && github.event_name == 'schedule'
+        working-directory: .
+        run: |
+          # Started on Sunday (7) and ended on Monday (1): the week boundary fell inside the tests (#54).
+          # A runner that was asleep starts late; then this run proved nothing about the boundary.
+          if [ "${ASF_TESTS_START_DAY:-}" = 7 ] && [ "$(date -u +%u)" = 1 ]; then
+            echo "the tests crossed Monday 00:00 UTC"
+          else
+            echo "::warning::the tests did not cross Monday 00:00 UTC (started on day ${ASF_TESTS_START_DAY:-?}, ended on day $(date -u +%u)); this run proves nothing about the week boundary"
+          fi
 
   sshd:
     name: Runner and VM contract through sshd (root)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.ASF_CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env:
       ASF_ROOT_TESTS: '1'
@@ -197,7 +226,7 @@ jobs:
   # generated host firewall); without them those cases report skipped, never passed.
   envoy:
     name: Envoy (pinned) - validate and proxyContract on EnvoyRunner (root)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.ASF_CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -217,9 +246,15 @@ jobs:
         run: pnpm run build
       - name: Envoy 1.34.1 (the release binary, by its published sha256), nftables, util-linux
         run: |
+          # Pinned per architecture (checksums from envoy's release checksums.txt.asc); see the actionlint step.
+          case "$(uname -m)" in
+            x86_64) envoy_arch=x86_64; envoy_sha=88264d651876a9ad28aa7e098e3df843570404cf60b6ce968c4496ca4a2b6e9d ;;
+            aarch64) envoy_arch=aarch_64; envoy_sha=eeff4ac07750205e1d125b2f4cfc6c24d9e9c5f2c99374d0e2d0a0cf0aac79bb ;;
+            *) echo "no pinned envoy for $(uname -m)" >&2; exit 1 ;;
+          esac
           curl -fsSL -o "$RUNNER_TEMP/envoy" \
-            https://github.com/envoyproxy/envoy/releases/download/v1.34.1/envoy-1.34.1-linux-x86_64
-          echo "88264d651876a9ad28aa7e098e3df843570404cf60b6ce968c4496ca4a2b6e9d  $RUNNER_TEMP/envoy" | sha256sum -c -
+            "https://github.com/envoyproxy/envoy/releases/download/v1.34.1/envoy-1.34.1-linux-${envoy_arch}"
+          echo "$envoy_sha  $RUNNER_TEMP/envoy" | sha256sum -c -
           sudo install -m 0755 -o root -g root "$RUNNER_TEMP/envoy" /usr/local/bin/envoy
           echo "ENVOY_BIN=/usr/local/bin/envoy" >> "$GITHUB_ENV"
           sudo apt-get update
