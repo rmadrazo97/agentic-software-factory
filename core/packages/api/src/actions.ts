@@ -58,6 +58,7 @@ import {
   AUTO_MERGE_BLOCKERS,
   AUTO_MERGE_MODES,
   AUTO_MERGE_REFUSALS,
+  BASE_START_WHY,
   BUDGET_NOTICE_KINDS,
   CONTAINMENT,
   DELIVERED_ISOLATION,
@@ -1222,7 +1223,17 @@ export const ACTIONS = {
     name: 'retry',
     summary: 'New run from the same accepted brief',
     input: z.object({ key: WorkItemKeySchema }).strict(),
-    output: z.object({ key: WorkItemKeySchema, runId: UuidSchema, state: z.literal('queued') }).strict(),
+    output: z
+      .object({
+        key: WorkItemKeySchema,
+        runId: UuidSchema,
+        state: z.literal('queued'),
+        // Issue #74: where the new run starts, and why when it is the default branch.
+        startFrom: z.enum(RUN_START_FROM).optional(),
+        sessionPr: z.number().int().positive().nullable().optional(),
+        baseWhy: z.enum(BASE_START_WHY).optional(),
+      })
+      .strict(),
     doors: ALL_DOORS,
     path: '/v1/retry',
     mcpTool: 'retry',

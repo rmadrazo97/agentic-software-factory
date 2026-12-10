@@ -1,5 +1,12 @@
 // Run-, app- (v0.8) and factory-level controls (plan §10, invariant 16), `retry`, `close`, `needs-you`, `config`.
-import { type ApiClient, KEY_BLOCK_DAYS, type LocalModeView, type PersonCloseReason } from '@asf/api';
+import {
+  type ActionOutput,
+  type ApiClient,
+  KEY_BLOCK_DAYS,
+  type LocalModeView,
+  type PersonCloseReason,
+  sessionBranch,
+} from '@asf/api';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { suggestionsBlock } from '../learn.js';
@@ -56,7 +63,33 @@ export async function resumeCommand(deps: CliDeps, client: ApiClient, o: { app?:
 export async function retryCommand(deps: CliDeps, client: ApiClient, key: string): Promise<ExitCode> {
   const r = await client.retry({ key });
   deps.io.out(`${r.key}: new run ${r.runId} is ${r.state}, from the same accepted brief and limits.`);
+  const from = retryStartLine(r);
+  if (from) deps.io.out(from);
   return EXIT.ok;
+}
+
+/**
+ * Issue #74: where a retried run starts, and why when it is the default branch, so a bare
+ * `session/<key>` branch is never skipped silently. Null for a service that does not say.
+ */
+export function retryStartLine(r: ActionOutput<'retry'>): string | null {
+  if (r.startFrom === 'session-head') {
+    return `Starting from: your session pull request${r.sessionPr ? ` #${r.sessionPr}` : ''} head.`;
+  }
+  if (r.startFrom !== 'base') return null;
+  const branch = sessionBranch(r.key);
+  switch (r.baseWhy) {
+    case 'session-branch-no-pr':
+      return `Starting from: the default branch. ${branch} exists but has no open pull request of yours, so its commits are not used; to start from it, open a pull request from it, then retry.`;
+    case 'no-session-branch':
+      return `Starting from: the default branch (no ${branch} branch).`;
+    case 'not-owner':
+      return 'Starting from: the default branch (only the owner’s session pull request is handed over).';
+    case 'onboarding':
+      return 'Starting from: the default branch (an onboarding run always does).';
+    default:
+      return 'Starting from: the default branch.';
+  }
 }
 
 /**

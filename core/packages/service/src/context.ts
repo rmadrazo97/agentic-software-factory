@@ -51,6 +51,7 @@ import {
   type AnswerStepInput,
   type AppTrackerLabelState,
   type AutoMergeBlocker,
+  type BaseStartWhy,
   type BuildInput,
   type ConfigView,
   type CorePack,
@@ -752,6 +753,8 @@ export interface HandoverStart {
   commit: string;
   /** The session pull request (`session-head`); null for `base`. */
   sessionPr: number | null;
+  /** Issue #74: for `base`, why no session head was used (absent where it was not worked out). */
+  baseWhy?: BaseStartWhy;
 }
 
 /**

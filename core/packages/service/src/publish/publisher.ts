@@ -83,6 +83,8 @@ export class PublishError extends Error {
       | 'run-ended',
     /** For `forge-unavailable` and `run-ended` after the push: the commit now at the branch head. */
     readonly pushedCommit: string | null = null,
+    /** Issue #73: the forge's fixed error code behind `forge-unavailable` or `bad-branch` (never its text). */
+    readonly forgeCode: ForgeError['code'] | null = null,
   ) {
     super(`publish failed: ${code}`);
   }
@@ -171,6 +173,8 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
     ids: { runId: string; stepId: string; workItemId: string },
     check: PublishCheck,
     paths: readonly string[],
+    /** Issue #73: the tar reader's fixed rule and, for a size cap, the count and the cap (service log only). */
+    detail: { rule?: string; size?: { got: number; limit: number } } = {},
   ): Promise<PublishResult> {
     await deps.store.appendLog({
       event: 'publish.refused',
@@ -182,7 +186,13 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
       reason: null,
       actor: 'service',
     });
-    deps.log?.warn('publish.refused', { runId: ids.runId, check, paths: paths.length });
+    deps.log?.warn('publish.refused', {
+      runId: ids.runId,
+      check,
+      paths: paths.length,
+      ...(detail.rule ? { rule: detail.rule } : {}),
+      ...(detail.size ? { size: detail.size.got, limit: detail.size.limit } : {}),
+    });
     const shown = paths.slice(0, MAX_REPORTED_PATHS).map((p) => deps.mask(p).slice(0, 300));
     return { kind: 'refused', check, paths: shown };
   }
@@ -212,7 +222,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
     try {
       prNumber = (await deps.forge.openOrUpdatePR(repo, { branch: i.branch, title: i.title, body: i.body })).number;
     } catch (err) {
-      if (err instanceof ForgeError) throw new PublishError('forge-unavailable', i.commit);
+      if (err instanceof ForgeError) throw new PublishError('forge-unavailable', i.commit, err.code);
       throw err;
     }
     await deps.store.updateRun(ids.runId, { prNumber });
@@ -278,7 +288,8 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
 
       // §7 step 2: the tar is data, read before anything else touches it.
       const tar = await readWorktreeTar(worktree, limits);
-      if (!tar.ok) return refuse(ids, tar.check, tar.paths);
+      if (!tar.ok)
+        return refuse(ids, tar.check, tar.paths, { rule: tar.rule, ...(tar.size ? { size: tar.size } : {}) });
 
       const { gitDir: mirror } = await deps.forge.mirror(repo);
       const scratch = await createScratch(mirror, deps.scratchRoot);
@@ -409,7 +420,8 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           if (err instanceof ForgeError && (err.code === 'head-moved' || err.code === 'not-fast-forward')) {
             return refuse(ids, 'head-moved', []);
           }
-          if (err instanceof ForgeError && err.code === 'refused-branch') throw new PublishError('bad-branch');
+          if (err instanceof ForgeError && err.code === 'refused-branch')
+            throw new PublishError('bad-branch', null, err.code);
           throw err;
         }
         // One transaction (lifecycle review L1): never the head recorded without its step's commit.

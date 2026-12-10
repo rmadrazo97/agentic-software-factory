@@ -76,6 +76,8 @@ describe.skipIf(!hasDatabase)('retry from cancelled through Handover (v0.2 §3.5
     expect((await w.store.getWorkItem(item.id))?.state).toBe('queued');
     const created = (await events(w.store, item.id)).filter((e) => e.event === 'run.created').map((e) => e.data);
     expect(created.at(-1)).toMatchObject({ trigger: 'retry', startFrom: 'session-head', sessionPr: 4 });
+    // Issue #74: the retry answer says where the run starts.
+    expect(r).toMatchObject({ startFrom: 'session-head', sessionPr: 4 });
 
     // `status` shows where it started; `headSha` is null until the first publish.
     const s = await w.http.call('status', { key: item.key });
@@ -90,6 +92,7 @@ describe.skipIf(!hasDatabase)('retry from cancelled through Handover (v0.2 §3.5
     expect((await w.store.getRun(r.runId))?.appCommit).toBe((await w.forge.defaultBranch(w.repo)).sha);
     const created = (await events(w.store, item.id)).filter((e) => e.event === 'run.created').map((e) => e.data);
     expect(created.at(-1)).toMatchObject({ trigger: 'retry', startFrom: 'base', sessionPr: null });
+    expect(r).toMatchObject({ startFrom: 'base', sessionPr: null });
   });
 
   it.each([

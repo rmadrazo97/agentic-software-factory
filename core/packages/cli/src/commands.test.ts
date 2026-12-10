@@ -266,6 +266,23 @@ describe('controls', () => {
     expect(t.stdout()).toContain(`ASF-3: new run ${RUN_ID} is queued`);
   });
 
+  // Issue #74: the retry says where the run starts, and why when it is the default branch.
+  it('retry says where the run starts and why', async () => {
+    const answers = [
+      { startFrom: 'base', sessionPr: null, baseWhy: 'session-branch-no-pr' },
+      { startFrom: 'base', sessionPr: null, baseWhy: 'no-session-branch' },
+      { startFrom: 'session-head', sessionPr: 12 },
+    ] as const;
+    let n = 0;
+    t.server.on('retry', (i) => ({ key: i.key, runId: RUN_ID, state: 'queued', ...answers[n++] }));
+    for (let i = 0; i < answers.length; i++) expect(await t.run('retry', 'ASF-3')).toBe(0);
+    expect(t.stdout()).toContain(
+      'Starting from: the default branch. session/ASF-3 exists but has no open pull request of yours',
+    );
+    expect(t.stdout()).toContain('Starting from: the default branch (no session/ASF-3 branch).');
+    expect(t.stdout()).toContain('Starting from: your session pull request #12 head.');
+  });
+
   it('config shows the applied configuration; --refresh asks for an apply', async () => {
     t.server.on('config', () => configView());
     expect(await t.run('config')).toBe(0);

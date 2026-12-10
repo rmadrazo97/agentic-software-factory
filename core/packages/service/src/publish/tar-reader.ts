@@ -39,6 +39,8 @@ export type TarRefusal = {
   rule: string;
   /** The offending path when it is printable, else empty. Hostile data: mask before display. */
   paths: string[];
+  /** Issue #73: for a `too-large` rule, the count reached (bytes or entries) and its cap. */
+  size?: { got: number; limit: number };
 };
 
 export type TarReadResult = { ok: true; entries: WorktreeEntry[] } | TarRefusal;
@@ -49,11 +51,17 @@ class Refused extends Error {
   }
 }
 
-const refusal = (check: TarRefusal['check'], rule: string, path?: string): TarRefusal => ({
+const refusal = (
+  check: TarRefusal['check'],
+  rule: string,
+  path?: string,
+  size?: { got: number; limit: number },
+): TarRefusal => ({
   ok: false,
   check,
   rule,
   paths: path !== undefined ? [path] : [],
+  ...(size ? { size } : {}),
 });
 
 function hasControl(s: string): boolean {
@@ -156,12 +164,22 @@ export function readWorktreeTar(source: Readable, limits: TarLimits = DEFAULT_TA
         if (problem) throw new Refused(refusal('bad-tar', problem));
         if (seen.has(name)) throw new Refused(refusal('bad-tar', 'duplicate-path', name));
         seen.add(name);
-        if (seen.size > limits.maxEntries) throw new Refused(refusal('too-large', 'too-many-entries'));
+        if (seen.size > limits.maxEntries) {
+          throw new Refused(
+            refusal('too-large', 'too-many-entries', undefined, { got: seen.size, limit: limits.maxEntries }),
+          );
+        }
         const size = header.size ?? 0;
         if (kind !== 'file' && size !== 0) throw new Refused(refusal('bad-tar', 'non-file-with-content', name));
-        if (size > limits.maxFileBytes) throw new Refused(refusal('too-large', 'file-too-large', name));
+        if (size > limits.maxFileBytes) {
+          throw new Refused(refusal('too-large', 'file-too-large', name, { got: size, limit: limits.maxFileBytes }));
+        }
         totalBytes += size;
-        if (totalBytes > limits.maxTotalBytes) throw new Refused(refusal('too-large', 'total-too-large', name));
+        if (totalBytes > limits.maxTotalBytes) {
+          throw new Refused(
+            refusal('too-large', 'total-too-large', name, { got: totalBytes, limit: limits.maxTotalBytes }),
+          );
+        }
 
         if (kind === 'symlink') {
           const target = header.linkname ?? '';
@@ -214,7 +232,7 @@ export function readWorktreeTar(source: Readable, limits: TarLimits = DEFAULT_TA
         const chunk = Buffer.isBuffer(c) ? c : Buffer.from(c as Uint8Array);
         streamBytes += chunk.length;
         if (streamBytes > maxStreamBytes) {
-          finish(refusal('too-large', 'stream-too-large'));
+          finish(refusal('too-large', 'stream-too-large', undefined, { got: streamBytes, limit: maxStreamBytes }));
           return;
         }
         tail = Buffer.concat([tail.subarray(-1024), chunk.subarray(-1024)]).subarray(-1024);
