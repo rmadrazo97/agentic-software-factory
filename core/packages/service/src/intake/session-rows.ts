@@ -1,6 +1,6 @@
 // The attended slice's rows in "Needs you" (plan §10; attended lane "One view"): the owner's own
-// open pull requests not on `factory/**`, and the owner's pushed branches with no pull request,
-// built on read from the forge. Nothing about a session is stored. Overlap is a hint: the file
+// open pull requests not on `factory/**`, and the owner's pushed branches with no pull request
+// (issue #64: none open, and none merged at the branch's head), built on read from the forge. Nothing about a session is stored. Overlap is a hint: the file
 // names a pull request shares with the app's other open pull requests.
 // v0.2: the `session` lane's slots and review briefs are merged into these rows by `lane-rows.ts`.
 import {
@@ -85,7 +85,7 @@ export interface AppSessionRows {
 
 /** Reads one app's session rows. Throws on any forge failure (the caller marks the rows missing). */
 export async function readSessionRows(
-  forge: Pick<Forge, 'defaultBranch' | 'reviews' | 'checks'>,
+  forge: Pick<Forge, 'defaultBranch' | 'reviews' | 'checks' | 'closedPRs'>,
   app: string,
   repo: Repo,
   ownerId: number,
@@ -119,15 +119,19 @@ export async function readSessionRows(
     });
   }
   const withPr = new Set(open.map((p) => p.headRef));
-  const rows: SessionBranchRow[] = branches
-    .filter(
-      (b) =>
-        b.authorId === ownerId &&
-        b.name !== def.name &&
-        !isFactoryBranch(b.name) &&
-        !withPr.has(b.name) &&
-        named(b.name),
-    )
+  const candidates = branches.filter(
+    (b) =>
+      b.authorId === ownerId && b.name !== def.name && !isFactoryBranch(b.name) && !withPr.has(b.name) && named(b.name),
+  );
+  // Issue #64: a squash merge leaves the branch head outside the default branch's history, so a
+  // branch whose pull request was merged at its current head is done, not "no pull request". A
+  // branch pushed to after its merge (a different head) is new work and stays a row, and so does
+  // one whose pull request was closed unmerged. Only the candidates are looked up.
+  const merged = await Promise.all(
+    candidates.map(async (b) => (await forge.closedPRs(repo, b.name)).some((p) => p.merged && p.headSha === b.sha)),
+  );
+  const rows: SessionBranchRow[] = candidates
+    .filter((_, i) => !merged[i])
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((b) => ({
       kind: 'session-branch',

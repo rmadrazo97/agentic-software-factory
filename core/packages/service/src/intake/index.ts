@@ -39,7 +39,7 @@ export {
   trackerAcceptFor,
 } from './auto-accept.js';
 export { expireDrafts } from './expiry.js';
-export { handleNeedsYou, MAX_BRIEF_ROWS } from './needs-you.js';
+export { handleNeedsYou } from './needs-you.js';
 export { maskCapped, type ParkedAnswers, parseParkedQuestions, resolveAnswers } from './parked.js';
 export {
   GATED_HANDOVER_TITLE,

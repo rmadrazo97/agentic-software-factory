@@ -573,9 +573,9 @@ describe.skipIf(!hasDatabase)('intake: needsYou (plan §10, scenario n)', () => 
   });
   afterAll(() => closeWorld(w));
 
-  it('briefs (at most three), run PRs by tier, failed runs, own session PRs with overlap and pushed branches', async () => {
+  it('every brief (issue #65), run PRs by tier, failed runs, own session PRs with overlap and pushed branches', async () => {
     const store = w.db.store;
-    // Four drafts waiting: three rows, total four.
+    // Four drafts waiting: four rows (issue #65: no cap of three), total four.
     const drafts = [];
     for (let i = 0; i < 4; i++) drafts.push(await drafted(w, { ...BRIEF, title: `Brief ${i} mail a@example.com` }));
 
@@ -661,7 +661,8 @@ describe.skipIf(!hasDatabase)('intake: needsYou (plan §10, scenario n)', () => 
     expect(out.openSessionPrs).toBe(2);
 
     const briefs = out.rows.filter((r) => r.kind === 'brief');
-    expect(briefs).toHaveLength(3);
+    expect(briefs).toHaveLength(4);
+    expect(briefs.map((r) => r.key)).toEqual(drafts.map((d) => d.key));
     expect(briefs[0]).toMatchObject({
       id: `brief:${drafts[0]?.key}:1`,
       key: drafts[0]?.key,
@@ -733,6 +734,7 @@ describe.skipIf(!hasDatabase)('intake: needsYou (plan §10, scenario n)', () => 
       'brief',
       'brief',
       'brief',
+      'brief',
       'run-pr',
       'run-pr',
       'failed-run',
@@ -760,6 +762,44 @@ describe.skipIf(!hasDatabase)('intake: needsYou (plan §10, scenario n)', () => 
       expect(out.rows.some((r) => r.kind === 'brief')).toBe(true);
     } finally {
       w.forge.listOpenPRs = real;
+    }
+  });
+
+  it('issue #64: a branch whose pull request was squash-merged at its head is no row', async () => {
+    const me = OWNER.id;
+    const branchRows = async () =>
+      (await w.http.call('needsYou', {}, caller())).rows.flatMap((r) =>
+        r.kind === 'session-branch' ? [r.branch] : [],
+      );
+    // Merged (squash): the branch head is not in the default branch's history, and it is done.
+    const doneSha = await w.forge.pushAs(w.repo, 'done-work', { authorId: me, files: { 'done.txt': 'd' } });
+    const done = await w.forge.openPrAs(w.repo, { branch: 'done-work', title: 'done', authorId: me });
+    await w.forge.mergeByOwner(w.repo, done.number, doneSha, 'done');
+    // Merged, then pushed to again: the new commit has no pull request.
+    const moreSha = await w.forge.pushAs(w.repo, 'more-work', { authorId: me, files: { 'more.txt': 'm' } });
+    const more = await w.forge.openPrAs(w.repo, { branch: 'more-work', title: 'more', authorId: me });
+    await w.forge.mergeByOwner(w.repo, more.number, moreSha, 'more');
+    await w.forge.pushAs(w.repo, 'more-work', { authorId: me, files: { 'more.txt': 'm2' } });
+    // Closed unmerged: still a branch with no pull request.
+    await w.forge.pushAs(w.repo, 'dropped-work', { authorId: me, files: { 'dropped.txt': 'x' } });
+    const dropped = await w.forge.openPrAs(w.repo, { branch: 'dropped-work', title: 'dropped', authorId: me });
+    await w.forge.closePr(w.repo, dropped.number);
+
+    const rows = await branchRows();
+    expect(rows).not.toContain('done-work');
+    expect(rows).toEqual(expect.arrayContaining(['more-work', 'dropped-work']));
+
+    // The lookup failing marks session rows missing, never a merged branch's row back.
+    const real = w.forge.closedPRs.bind(w.forge);
+    w.forge.closedPRs = async () => {
+      throw new Error('down');
+    };
+    try {
+      const out = await w.http.call('needsYou', {}, caller());
+      expect(out.forgeUnavailable).toBe(true);
+      expect(out.rows.some((r) => r.kind === 'session-branch')).toBe(false);
+    } finally {
+      w.forge.closedPRs = real;
     }
   });
 });

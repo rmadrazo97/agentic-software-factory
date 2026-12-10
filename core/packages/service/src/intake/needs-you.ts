@@ -1,4 +1,4 @@
-// `needsYou` (plan §10): briefs waiting (at most three rows), run pull requests by tier, failed
+// `needsYou` (plan §10): briefs waiting (every one a row: issue #65), run pull requests by tier, failed
 // runs with reason and branch, and the owner's own session rows with overlap. Read only.
 // v0.2 §3.4: session rows carry the lane's slot and posted brief; `session-review` rows; the
 // lane counts per app (`sessionLane`) for the launcher's print.
@@ -39,9 +39,6 @@ import {
   raisedNeedsYou,
 } from './raised.js';
 import { readSessionRows } from './session-rows.js';
-
-/** At most this many `brief` rows; `briefsTotal` counts them all. */
-export const MAX_BRIEF_ROWS = 3;
 
 type Row<K extends NeedsYouRow['kind']> = Extract<NeedsYouRow, { kind: K }>;
 const TIER_ORDER = { 'approve-merge': 0, 'full-review': 1 } as const;
@@ -195,7 +192,9 @@ async function briefRows(
     });
   }
   all.sort((a, b) => a.expiresAt.localeCompare(b.expiresAt) || a.key.localeCompare(b.key));
-  return { rows: all.slice(0, MAX_BRIEF_ROWS), total: all.length };
+  // Issue #65: every brief waiting is a row (a door that shows fewer, as the Slack digest's three,
+  // caps them itself and says how many more); `briefsTotal` equals the rows.
+  return { rows: all, total: all.length };
 }
 
 /**

@@ -407,6 +407,14 @@ export interface Pr {
   mergeable: boolean | null;
 }
 
+/** Issue #64: a closed pull request, as `Forge.closedPRs` lists it (no title, no files). */
+export interface ClosedPr {
+  number: number;
+  /** The head when it was merged or closed. */
+  headSha: string;
+  merged: boolean;
+}
+
 export type ForgeCheckStatus = 'pending' | 'success' | 'failure' | 'neutral';
 export type ReviewState = 'approved' | 'changes_requested' | 'commented';
 
@@ -474,6 +482,14 @@ export interface Forge {
   getPR(r: Repo, n: number): Promise<Pr>;
   listOpenPRs(r: Repo): Promise<Pr[]>;
   listBranches(r: Repo): Promise<{ name: string; sha: string; authorId: number | null }[]>;
+  /**
+   * Issue #64: the closed pull requests (merged or not) whose head is `branch` in `r` itself, newest
+   * first: number, head SHA at merge or close, and whether it was merged. A squash merge leaves the
+   * branch head outside the default branch's history, so this is how a reader tells a merged
+   * branch from one that never had a pull request. Throws `ForgeError` on failure, never answers
+   * empty for "unknown". GitHub: `GET /pulls?state=closed&head=<owner>:<branch>`.
+   */
+  closedPRs(r: Repo, branch: string): Promise<ClosedPr[]>;
   /**
    * Check runs and commit statuses on `sha`, merged, the latest per name. Autonomy review fixes
    * (S-L6): a `factory/*` name (`factory/verify`, `factory/review-slot`) is read only from what the

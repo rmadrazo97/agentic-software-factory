@@ -166,6 +166,15 @@ describe('template snapshots', () => {
     expect(s).not.toContain('SECRET');
   });
 
+  it('issue #65: every brief arrives as a row; the digest shows three and counts the rest', () => {
+    const rows = [1, 2, 3, 4, 5].map((i) => briefRow({ key: `ASF-${i}` }));
+    const s = t.needsYou(needsYou(rows, { briefsTotal: 5 }));
+    expect(s.split('\n').filter((l) => l.includes(' brief v1 '))).toHaveLength(t.SLACK_BRIEF_ROWS);
+    expect(s).toContain('`factory accept ASF-3`');
+    expect(s).not.toContain('ASF-4');
+    expect(s).toContain('2 more brief(s) waiting; `factory needs-you` lists them.');
+  });
+
   it('notifications', () => {
     expect(t.rowCleared(briefRow())).toBe('Cleared: ASF-1 brief v1.');
     expect(
