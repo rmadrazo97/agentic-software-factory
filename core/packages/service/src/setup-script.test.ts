@@ -6,6 +6,7 @@
 //        rerun asks only for what is missing and never reopens the new-App page.
 //   plan rulesets on a private repo on GitHub Free: said plainly, nothing applied.
 //   cap  the daily run cap lives in service.yaml alone; local mode's default is generous.
+//   93   a rerun keeps the owner's `run:` block (run.maxLiveSteps), as it keeps `deploy:`.
 //   #18  named instances: own folders, VM, services and port block; a claimed port is refused
 //        with the other instance named; `default` is today's install.
 //   #4   the core pack defaults to the factory checkout's own packs/core.
@@ -347,6 +348,39 @@ describe('AU-11: the daily run cap has one source of truth (service.yaml)', () =
     expect(n.packCacheDir).toBe(join(home, '.local/share/asf/instances/acme/packs'));
     expect(n.apiTokenPath).toBe(join(home, '.config/asf/instances/acme/api-token'));
     expect(n.slackTeamApiTokenPath).toBe(join(home, '.config/asf/instances/acme/api-token-slack-team'));
+  });
+});
+
+// Draft decision 93: a rerun keeps the owner's `run:` block (run.maxLiveSteps) as it keeps `deploy:`.
+describe('draft decision 93: setup keeps the run block', () => {
+  it('owner_service_blocks keeps deploy and run with their comments, and drops what setup writes', async () => {
+    await mkdir(join(home, '.config/asf/setup'), { recursive: true, mode: 0o700 });
+    const yaml = [
+      'controlRepo: "owner/app"',
+      'deploy:',
+      '  mode: local',
+      '  # mine',
+      '  clientWork: false',
+      'run:',
+      '  maxLiveSteps: 1',
+      'ports:',
+      '  api: 7461',
+      '',
+    ].join('\n');
+    await writeFile(join(home, '.config/asf/service.yaml'), yaml, { mode: 0o600 });
+    const r = await sh('owner_service_blocks');
+    expect(r.code).toBe(0);
+    expect(r.stdout).toBe('deploy:\n  mode: local\n  # mine\n  clientWork: false\nrun:\n  maxLiveSteps: 1\n');
+    expect(parse(r.stdout)).toEqual({ deploy: { mode: 'local', clientWork: false }, run: { maxLiveSteps: 1 } });
+  });
+
+  it('prints nothing with no file, or a file with neither block', async () => {
+    expect((await sh('owner_service_blocks')).stdout).toBe('');
+    await mkdir(join(home, '.config/asf/setup'), { recursive: true, mode: 0o700 });
+    await writeFile(join(home, '.config/asf/service.yaml'), 'controlRepo: "owner/app"\nrunner: x\n', {
+      mode: 0o600,
+    });
+    expect((await sh('owner_service_blocks')).stdout).toBe('');
   });
 });
 

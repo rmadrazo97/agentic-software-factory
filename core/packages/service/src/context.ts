@@ -152,6 +152,11 @@ export interface ServiceConfig {
   ports: { api: number; mcp: number };
   /** Runs started per UTC day (default 10; AU-11: 1000 in local mode). */
   dailyRunCap: number;
+  /**
+   * Draft decision 93: steps live at once (`run.maxLiveSteps`). Parsed as 1 when absent; only 1 is
+   * accepted until the VM's run-user pool exists (`liveStepsProblem` in `config.ts`).
+   */
+  run?: { maxLiveSteps: number };
   /** The root-owned pinned harness binary inside the VM, e.g. `/opt/asf/harness/<version>/claude`. */
   harnessBinaryPath: string;
   /** ISO date the owner confirmed extra usage is off; null refuses every run (invariant 1). */

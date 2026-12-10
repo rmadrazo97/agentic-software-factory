@@ -4,12 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  BUILT_LIVE_STEPS,
   checkPostgresUrl,
   DEFAULT_DAILY_RUN_CAP,
   defaultDailyRunCap,
   LOCAL_DAILY_RUN_CAP,
+  liveStepsProblem,
   loadServiceConfig,
   MAX_DAILY_RUN_CAP,
+  MAX_LIVE_STEPS,
   parseServiceConfig,
   readApiToken,
   readPrivateFile,
@@ -410,5 +413,72 @@ describe('AU-11: dailyRunCap by mode, mirrorRoot', () => {
     const root = '/home/octo/.local/share/asf/instances/acme/mirrors';
     expect(parseServiceConfig({ ...VALID, mirrorRoot: root }).mirrorRoot).toBe(root);
     expect(codeOf(() => parseServiceConfig({ ...VALID, mirrorRoot: 'mirrors' }))).toBe('invalid');
+  });
+});
+
+// Draft decision 93: `run.maxLiveSteps`. Only one live step is built, so a larger value is refused
+// with its reason (never clamped) until the VM's run-user pool exists.
+describe('draft decision 93: run.maxLiveSteps', () => {
+  const local = { ...VALID, deploy: { mode: 'local' } };
+
+  it('absent, or an empty block, is 1: behaviour is unchanged by default', () => {
+    expect(BUILT_LIVE_STEPS).toBe(1);
+    expect(parseServiceConfig(VALID).run).toEqual({ maxLiveSteps: 1 });
+    expect(parseServiceConfig(local).run).toEqual({ maxLiveSteps: 1 });
+    expect(parseServiceConfig({ ...local, run: {} }).run).toEqual({ maxLiveSteps: 1 });
+    expect(parseServiceConfig({ ...local, run: { maxLiveSteps: 1 } }).run).toEqual({ maxLiveSteps: 1 });
+  });
+
+  it('above 1 is refused in every mode, naming the field and the missing run-user pool', () => {
+    for (const base of [VALID, local]) {
+      for (const n of [2, 4, MAX_LIVE_STEPS]) {
+        try {
+          parseServiceConfig({ ...base, run: { maxLiveSteps: n } });
+          expect.unreachable(String(n));
+        } catch (e) {
+          expect(e).toBeInstanceOf(ServiceConfigError);
+          expect((e as ServiceConfigError).code).toBe('invalid');
+          expect((e as ServiceConfigError).fields).toEqual(['run.maxLiveSteps']);
+          expect((e as Error).message).toContain('run-user pool (draft decision 93)');
+          expect((e as Error).message).toContain('Set it to 1 or delete the line');
+        }
+      }
+    }
+    expect(liveStepsProblem(1)).toBeNull();
+    expect(liveStepsProblem(2)).toContain('run.maxLiveSteps');
+  });
+
+  it('zero, negative, fractional, too large, a string or an unknown key is refused', () => {
+    for (const run of [
+      { maxLiveSteps: 0 },
+      { maxLiveSteps: -1 },
+      { maxLiveSteps: 1.5 },
+      { maxLiveSteps: MAX_LIVE_STEPS + 1 },
+      { maxLiveSteps: '1' },
+      { maxLiveSteps: 1, maxConcurrent: 2 },
+      null,
+    ]) {
+      expect(
+        codeOf(() => parseServiceConfig({ ...local, run })),
+        JSON.stringify(run),
+      ).toBe('invalid');
+    }
+  });
+
+  it('loadServiceConfig reads the block from service.yaml and refuses 2 with the reason', async () => {
+    const base = [
+      'controlRepo: octo/my-app',
+      'owner: { login: octo, id: 4242 }',
+      'githubApp: { appId: 12, clientId: Iv1.abc123, privateKeyPath: /k/app.pem }',
+      'identityApp: { clientId: Iv1.identity }',
+      "postgres: { url: 'postgresql://asf@localhost/asf?host=/tmp/pg' }",
+      'vm: { sshTarget: asf-ctl@lima-asf, sshKeyPath: /k/vm }',
+      'harnessBinaryPath: /opt/asf/harness/2.1.7/claude',
+      'deploy: { mode: local, clientWork: false }',
+    ].join('\n');
+    const one = await file('live-1.yaml', `${base}\nrun:\n  maxLiveSteps: 1\n`);
+    expect((await loadServiceConfig(one, '/home/octo')).run).toEqual({ maxLiveSteps: 1 });
+    const two = await file('live-2.yaml', `${base}\nrun:\n  maxLiveSteps: 2\n`);
+    await expect(loadServiceConfig(two, '/home/octo')).rejects.toThrow(/run-user pool \(draft decision 93\)/);
   });
 });
