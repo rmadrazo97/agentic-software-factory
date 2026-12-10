@@ -154,7 +154,7 @@ export interface ServiceConfig {
   dailyRunCap: number;
   /**
    * Draft decision 93: steps live at once (`run.maxLiveSteps`). Parsed as 1 when absent; only 1 is
-   * accepted until the VM's run-user pool exists (`liveStepsProblem` in `config.ts`).
+   * accepted until slot VMs exist (`liveStepsProblem` in `config.ts`, decision 93).
    */
   run?: { maxLiveSteps: number };
   /** The root-owned pinned harness binary inside the VM, e.g. `/opt/asf/harness/<version>/claude`. */

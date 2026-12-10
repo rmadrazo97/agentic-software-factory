@@ -7,8 +7,8 @@
 // is reaped first.
 //
 // Draft decision 93: one run in flight and one live step is the only shape built. `run.maxLiveSteps`
-// in `service.yaml` accepts 1 alone (`liveStepsProblem` in `config.ts`) until the VM's run-user pool,
-// per-step MCP forward ports and N sandbox slots exist; this worker then drives up to that many.
+// in `service.yaml` accepts 1 alone (`liveStepsProblem` in `config.ts`) until slot VMs (one Lima VM
+// per live step) and N sandbox slots exist; this worker then drives up to that many.
 //
 // v0.7 (plan-v0.7 3.2, 3.3, 3.6; V7-6): a claimed run that passed its checks asks the budget
 // (`mayStart`, inv-60, inv-61): refused for the month, it is put on budget hold (`setBudgetHold`; the

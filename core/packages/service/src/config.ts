@@ -75,21 +75,20 @@ export function defaultDailyRunCap(mode: string | undefined): number {
 // ---- draft decision 93: steps live at once ----
 /**
  * The steps the service runs at once today: one. Plan §8's `sandbox-slot` lock, the
- * `run_steps_one_running` index, the worker's one run in flight, the VM's one run user and the
- * harness exec's one MCP forward port all assume it.
+ * `run_steps_one_running` index, the worker's one run in flight and the one VM all assume it.
  */
 export const BUILT_LIVE_STEPS = 1;
-/** The largest `run.maxLiveSteps` the file may name (the planned run-user pool's ceiling). */
-export const MAX_LIVE_STEPS = 8;
+/** The largest `run.maxLiveSteps` the file may name: at most four slot VMs (decision 93). */
+export const MAX_LIVE_STEPS = 4;
 /**
- * Draft decision 93: why a `run.maxLiveSteps` above `BUILT_LIVE_STEPS` is refused, or null. Two
- * live steps in local mode would share the VM's one run user, whose `kill_all` and home reset end
- * the other step; steps at once need the run-user pool first. Refused, never clamped, so a value
- * the owner sets is never silently ignored.
+ * Decision 93: why a `run.maxLiveSteps` above `BUILT_LIVE_STEPS` is refused, or null. Two live
+ * steps in one VM would share its one run user, whose `kill_all` and home reset end the other
+ * step; each step at once needs its own slot VM, which is not built yet. Refused, never clamped, so
+ * a value the owner sets is never silently ignored.
  */
 export function liveStepsProblem(n: number): string | null {
   if (n <= BUILT_LIVE_STEPS) return null;
-  return `run.maxLiveSteps above ${BUILT_LIVE_STEPS} is not built yet: steps at once need the VM's run-user pool (draft decision 93). Set it to ${BUILT_LIVE_STEPS} or delete the line`;
+  return `run.maxLiveSteps above ${BUILT_LIVE_STEPS} is not built yet: each step at once needs its own slot VM (decision 93). Set it to ${BUILT_LIVE_STEPS} or delete the line`;
 }
 // ---- end draft decision 93 ----
 
@@ -395,7 +394,7 @@ export const ServiceConfigSchema = z
     // own seat gets a generous safety net, a cloud install keeps 10. A number here always wins.
     dailyRunCap: z.number().int().min(0).max(MAX_DAILY_RUN_CAP).optional(),
     // Draft decision 93: how many steps may be live at once. Absent is 1 (today's behaviour); a
-    // larger value is refused by `parseServiceConfig` until the run-user pool exists.
+    // larger value is refused by `parseServiceConfig` until slot VMs exist (decision 93).
     run: z
       .object({ maxLiveSteps: z.number().int().min(1).max(MAX_LIVE_STEPS).default(BUILT_LIVE_STEPS) })
       .strict()

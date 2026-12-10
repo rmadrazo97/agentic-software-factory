@@ -417,7 +417,7 @@ describe('AU-11: dailyRunCap by mode, mirrorRoot', () => {
 });
 
 // Draft decision 93: `run.maxLiveSteps`. Only one live step is built, so a larger value is refused
-// with its reason (never clamped) until the VM's run-user pool exists.
+// with its reason (never clamped) until slot VMs exist (one Lima VM per live step).
 describe('draft decision 93: run.maxLiveSteps', () => {
   const local = { ...VALID, deploy: { mode: 'local' } };
 
@@ -429,7 +429,7 @@ describe('draft decision 93: run.maxLiveSteps', () => {
     expect(parseServiceConfig({ ...local, run: { maxLiveSteps: 1 } }).run).toEqual({ maxLiveSteps: 1 });
   });
 
-  it('above 1 is refused in every mode, naming the field and the missing run-user pool', () => {
+  it('above 1 is refused in every mode, naming the field and the missing slot VM', () => {
     for (const base of [VALID, local]) {
       for (const n of [2, 4, MAX_LIVE_STEPS]) {
         try {
@@ -439,7 +439,7 @@ describe('draft decision 93: run.maxLiveSteps', () => {
           expect(e).toBeInstanceOf(ServiceConfigError);
           expect((e as ServiceConfigError).code).toBe('invalid');
           expect((e as ServiceConfigError).fields).toEqual(['run.maxLiveSteps']);
-          expect((e as Error).message).toContain('run-user pool (draft decision 93)');
+          expect((e as Error).message).toContain('own slot VM (decision 93)');
           expect((e as Error).message).toContain('Set it to 1 or delete the line');
         }
       }
@@ -479,6 +479,6 @@ describe('draft decision 93: run.maxLiveSteps', () => {
     const one = await file('live-1.yaml', `${base}\nrun:\n  maxLiveSteps: 1\n`);
     expect((await loadServiceConfig(one, '/home/octo')).run).toEqual({ maxLiveSteps: 1 });
     const two = await file('live-2.yaml', `${base}\nrun:\n  maxLiveSteps: 2\n`);
-    await expect(loadServiceConfig(two, '/home/octo')).rejects.toThrow(/run-user pool \(draft decision 93\)/);
+    await expect(loadServiceConfig(two, '/home/octo')).rejects.toThrow(/own slot VM \(decision 93\)/);
   });
 });
