@@ -546,7 +546,15 @@ prepare_step() {
   done
 }
 
-now_us() { printf '%s' "${EPOCHREALTIME/./}"; }
+# Centiseconds since boot. `timeout`'s relative timer runs on the monotonic clock, while the wall
+# clock ($EPOCHREALTIME) can be stepped back meanwhile: the Lima CI runner lost 3-4 s per 7-minute
+# test job, and a real timeout read as an early exit. /proc/uptime is never stepped and runs at
+# least as far as the monotonic clock.
+now_cs() {
+  local up _
+  read -r up _ </proc/uptime
+  printf '%s' "$((10#${up/./}))"
+}
 
 cmd_exec() {
   local run=$1 step=$2 secs=$3 d bin rc timed=0 start elapsed
@@ -563,7 +571,7 @@ cmd_exec() {
   clean_run_user
   prepare_step "$d" || die "$E_FAIL" "cannot write the harness files"
 
-  start=$(now_us)
+  start=$(now_cs)
   exec 3<&0
   # setsid: the child's session is the kill scope in user mode. timeout runs as root in root
   # mode, so the run user cannot end it; it ends the step even if the service is gone.
@@ -580,8 +588,8 @@ cmd_exec() {
   release_lock
   wait "$CHILD_SID"
   rc=$?
-  elapsed=$(($(now_us) - start))
-  if { [ "$rc" = 124 ] || [ "$rc" = 137 ]; } && ((elapsed >= secs * 1000000)); then timed=1; fi
+  elapsed=$(($(now_cs) - start))
+  if { [ "$rc" = 124 ] || [ "$rc" = 137 ]; } && ((elapsed >= secs * 100)); then timed=1; fi
   kill_all "$CHILD_SID" "$d" || die "$E_KILL" "a run-user process survived the kill"
   printf '\n%s %d %d\n' "$STATUS_TAG" "$rc" "$timed" >&2
 }
