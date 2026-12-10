@@ -43,6 +43,7 @@ import {
 import { z } from 'zod';
 import type { FactoryHealth, Gates, HarnessHosts, HealthReporter, ServiceConfig, ServiceLogger } from './context.js';
 import { ageHours } from './ops/rules.js';
+import { listedGone } from './slot-view.js';
 
 export type { FactoryHealth, HealthReporter };
 
@@ -219,7 +220,8 @@ export function createHealth(deps: HealthDeps): HealthProbe {
       deps.log.warn('health.vm_destroy_failed');
     }
     try {
-      return !(await deps.sandbox.list(h.runId)).some((x) => x.id === h.id);
+      // Decision 93: not listed is gone only when the handle's slot VM answered the list.
+      return listedGone(deps.sandbox, h, await deps.sandbox.list(h.runId));
     } catch {
       return false;
     }

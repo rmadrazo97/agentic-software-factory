@@ -12,10 +12,10 @@
 // (`seen_at`), capped at what was left of the run's limit, never the downtime after the crash.
 // L1: a forge head that is the run's own commit on top of its recorded head is adopted.
 import { MAX_ATTEMPTS, type Repo, type Run, type RunStep, StoreConflictError } from '@asf/api';
-import type { SandboxHandle } from '@asf/seams';
 import type { Recovery, ServiceContext } from '../context.js';
 import { runTimeoutMs } from '../run/limits.js';
 import { failRun } from '../run/outcome.js';
+import { slotView } from '../slot-view.js';
 import { decideRequeue } from './decide.js';
 import { ownCommitOnTop } from './own-commit.js';
 import { repoOfRun } from './repo.js';
@@ -29,20 +29,6 @@ export type LiveCheck = (i: { runId: string | null; stepId: string | null }) => 
 
 export type RecoveryContext = Pick<ServiceContext, 'store' | 'forge' | 'sandbox' | 'factory' | 'clock' | 'log'> &
   Partial<Pick<ServiceContext, 'config'>>;
-
-/**
- * Decision 93: the slot sandbox's view of its VMs (one Lima VM per slot): which did not answer the
- * last `list`, and which slot's VM holds a handle it listed.
- */
-interface SlotView {
-  unreachableSlots(): ReadonlySet<number>;
-  slotOfKnown(h: SandboxHandle): number | null;
-}
-
-function slotView(sandbox: unknown): SlotView | null {
-  const v = sandbox as Partial<SlotView>;
-  return typeof v.unreachableSlots === 'function' && typeof v.slotOfKnown === 'function' ? (v as SlotView) : null;
-}
 
 type Outcome = 'requeued' | 'failed' | 'waiting' | 'live' | 'moved-on';
 type WaitReason = 'sandbox' | 'config' | 'forge';
