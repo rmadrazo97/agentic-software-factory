@@ -343,7 +343,7 @@ Three doors in v0.1: CLI, MCP (one tool) and Slack. How they differ is proposed 
 |---|---|
 | `request [--wait] "<text>"` | Creates an item; triage starts. `--wait` ends at the accept prompt |
 | `accept <key>` | Prints the whole brief; you type the key. Sends a GitHub user token; the service checks login and ID and stores the snapshot |
-| `needs-you` | Briefs to accept (at most three), run pull requests by tier, failed runs with reason and branch, **the owner's own session rows** |
+| `needs-you` | Briefs to accept (every one; Slack shows three and counts the rest: issue #65), run pull requests by tier, failed runs with reason and branch, **the owner's own session rows** |
 | `status [key] [--watch]` | Health, or one item: state, step, elapsed time, log events |
 | `kill <key>`, `pause`, `resume`, `kill --all` | Run-level and factory-level kill switch. `pause` blocks claims; `kill --all` also ends the live step |
 | `retry <key>` | A new run from the same accepted brief, with the same limits |

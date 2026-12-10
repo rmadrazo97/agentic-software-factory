@@ -23,6 +23,7 @@ import { ForgeError } from '../errors.js';
 import { commitFiles, git, revParse } from '../git.js';
 import type {
   BranchRules,
+  ClosedPr,
   Forge,
   ForgeAdvisory,
   ForgeCheckStatus,
@@ -574,6 +575,15 @@ export class FakeForge implements Forge {
         const [name, sha] = l.split(' ') as [string, string];
         return { name, sha, authorId: s.branchAuthors.get(name) ?? null };
       });
+  }
+
+  async closedPRs(r: Repo, branch: string): Promise<ClosedPr[]> {
+    const out: ClosedPr[] = [];
+    for (const p of this.state(r).prs.values()) {
+      if (p.headRef !== branch || p.state === 'open' || !p.frozen) continue;
+      out.push({ number: p.number, headSha: p.frozen.headSha, merged: p.state === 'merged' });
+    }
+    return out.sort((a, b) => b.number - a.number);
   }
 
   async checks(r: Repo, sha: string): Promise<{ name: string; status: ForgeCheckStatus }[]> {

@@ -933,7 +933,7 @@ export const ACTIONS = {
     mcpTool: null,
     mutates: true,
   }),
-  /** Briefs to accept (at most three), run PRs by tier, failed runs, the owner's own session rows. */
+  /** Briefs to accept (all of them), run PRs by tier, failed runs, the owner's own session rows. */
   needsYou: action({
     name: 'needsYou',
     summary: 'What needs the owner',
@@ -941,7 +941,10 @@ export const ACTIONS = {
     output: z
       .object({
         rows: z.array(NeedsYouRowSchema),
-        /** All briefs waiting, of which at most three are rows. */
+        /**
+         * All briefs waiting. Issue #65: the service sends each as a row, so this equals the brief
+         * rows; an older service sent at most three, so a door still reads it for "N more".
+         */
         briefsTotal: z.number().int().nonnegative(),
         /** Open session PRs across apps (the launcher warns from 2). */
         openSessionPrs: z.number().int().nonnegative(),

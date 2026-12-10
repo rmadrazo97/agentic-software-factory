@@ -700,11 +700,20 @@ export function raisedCounts(n: NeedsYou, shown: number): string {
   ]);
 }
 
+/** Issue #65: brief rows in a Slack "Needs you" answer; the rest are counted ("N more brief(s)"). */
+export const SLACK_BRIEF_ROWS = 3;
+
 export function needsYou(n: NeedsYou): string {
   const lines: string[] = [];
   // At most NEEDS_YOU_RAISED_MAX raised rows, whatever the service sent (agent requests, "Routing" 2).
+  // Issue #65: the service now sends every brief; this Slack answer still shows at most three (docs/03)
+  // and counts the rest.
   let raised = 0;
-  const rows = n.rows.filter((r) => r.kind !== 'raised' || ++raised <= NEEDS_YOU_RAISED_MAX);
+  let briefs = 0;
+  const rows = n.rows.filter(
+    (r) =>
+      (r.kind !== 'raised' || ++raised <= NEEDS_YOU_RAISED_MAX) && (r.kind !== 'brief' || ++briefs <= SLACK_BRIEF_ROWS),
+  );
   lines.push(rows.length ? `Needs you (${rows.length}):` : 'Nothing needs you.');
   for (const r of rows) lines.push(`• ${needsYouRow(r)}`);
   const shown = rows.filter((r) => r.kind === 'brief').length;
