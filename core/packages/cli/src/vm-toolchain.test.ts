@@ -80,6 +80,8 @@ describe('AU-7: factory vm toolchain sync', () => {
     serveVm([{ name: 'store', toolchains: { postgres: 16 } }]);
     expect(await t.run('vm', 'toolchain', 'sync')).toBe(0);
     expect(t.scripts[0]?.args).toEqual([
+      '--instance',
+      'default',
       'toolchain-sync',
       'node=24',
       'rust=',
