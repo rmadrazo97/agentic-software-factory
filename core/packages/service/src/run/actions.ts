@@ -154,14 +154,7 @@ export async function retry(
       });
       return q.updateRun(r.id, { branch: factoryBranch(item.key, r.id) });
     });
-    return {
-      key: item.key,
-      runId: run.id,
-      state: 'queued',
-      startFrom: start.startFrom,
-      sessionPr: start.sessionPr,
-      ...(start.baseWhy ? { baseWhy: start.baseWhy } : {}),
-    };
+    return { key: item.key, runId: run.id, state: 'queued' };
   } catch (err) {
     if (err instanceof StoreConflictError) throw new ApiError('conflict', 'the item moved; try again', err.code);
     throw err;
@@ -171,12 +164,7 @@ export async function retry(
 /** AU-9 (issue #12): an onboarding retry's base, the repo's protected head (as at accept). */
 async function onboardRepoHead(ctx: ServiceContext, repo: Repo): Promise<HandoverStart> {
   try {
-    return {
-      startFrom: 'base',
-      commit: (await ctx.forge.defaultBranch(repo)).sha,
-      sessionPr: null,
-      baseWhy: 'onboarding',
-    };
+    return { startFrom: 'base', commit: (await ctx.forge.defaultBranch(repo)).sha, sessionPr: null };
   } catch {
     throw new ApiError('unavailable', 'the forge could not be read; nothing was started');
   }

@@ -41,23 +41,7 @@ async function refusal(key = 'ASF-7'): Promise<HandoverRefused> {
 describe('inv-20: where a handed-over run starts', () => {
   it('no session pull request: the default branch head, base', async () => {
     const main = await env.forge.defaultBranch(env.repo);
-    await expect(resolve()).resolves.toEqual({
-      startFrom: 'base',
-      commit: main.sha,
-      sessionPr: null,
-      baseWhy: 'no-session-branch',
-    });
-  });
-
-  // Issue #74: a bare session/<key> branch (no open pull request) is not used, and that is said.
-  it('a session branch with no open pull request: base, saying so', async () => {
-    const p = await env.sessionPr('ASF-7', { files: { 'src/a.ts': 'export const a = 2;\n' } });
-    await env.forge.closePr(env.repo, p.number);
-    await expect(resolve()).resolves.toMatchObject({
-      startFrom: 'base',
-      sessionPr: null,
-      baseWhy: 'session-branch-no-pr',
-    });
+    await expect(resolve()).resolves.toEqual({ startFrom: 'base', commit: main.sha, sessionPr: null });
   });
 
   it("the requester's own session pull request, draft or ready, with a clean diff: its head", async () => {
@@ -69,11 +53,7 @@ describe('inv-20: where a handed-over run starts', () => {
 
   it("another author's pull request on session/<key> is ignored: base", async () => {
     await env.sessionPr('ASF-7', { authorId: OTHER_ID, files: { '.github/workflows/x.yml': 'on: push\n' } });
-    await expect(resolve()).resolves.toMatchObject({
-      startFrom: 'base',
-      sessionPr: null,
-      baseWhy: 'session-branch-no-pr',
-    });
+    await expect(resolve()).resolves.toMatchObject({ startFrom: 'base', sessionPr: null });
   });
 
   it('a pull request on another branch of the owner is not the session pull request', async () => {
@@ -87,16 +67,12 @@ describe('inv-20: where a handed-over run starts', () => {
     const forge = env.ctx.forge;
     const real = forge.listBranches.bind(forge);
     forge.listBranches = async (r) => (await real(r)).filter((b) => b.name !== 'session/ASF-7');
-    await expect(resolve()).resolves.toMatchObject({
-      startFrom: 'base',
-      sessionPr: null,
-      baseWhy: 'no-session-branch',
-    });
+    await expect(resolve()).resolves.toMatchObject({ startFrom: 'base', sessionPr: null });
   });
 
   it('a requester who is not the configured owner never starts from a session head', async () => {
     await env.sessionPr('ASF-7', { authorId: OTHER_ID });
-    await expect(resolve('ASF-7', OTHER_ID)).resolves.toMatchObject({ startFrom: 'base', baseWhy: 'not-owner' });
+    await expect(resolve('ASF-7', OTHER_ID)).resolves.toMatchObject({ startFrom: 'base' });
   });
 });
 

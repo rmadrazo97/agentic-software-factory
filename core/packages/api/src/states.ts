@@ -473,15 +473,6 @@ export type HandoverCheck = (typeof HANDOVER_CHECKS)[number];
 export const RUN_START_FROM = ['base', 'session-head'] as const;
 export type RunStartFrom = (typeof RUN_START_FROM)[number];
 
-/**
- * Issue #74: why a run starts from `base`. `no-session-branch`: no `session/<key>` branch in the
- * app's repo; `session-branch-no-pr`: the branch exists but has no open pull request of the
- * requester, so its commits are not used; `not-owner`: only the owner's session pull request is
- * handed over; `onboarding`: an onboarding run always starts from the repo's default branch.
- */
-export const BASE_START_WHY = ['no-session-branch', 'session-branch-no-pr', 'not-owner', 'onboarding'] as const;
-export type BaseStartWhy = (typeof BASE_START_WHY)[number];
-
 export function canMoveItem(from: ItemState, to: ItemState): boolean {
   return ITEM_TRANSITIONS[from].includes(to);
 }

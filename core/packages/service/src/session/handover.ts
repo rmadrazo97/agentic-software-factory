@@ -2,7 +2,7 @@
 // requester's own open `session/<key>` pull request head when there is one and its diff passes the
 // hand-over check; otherwise from the default branch head, as in v0.1. Never a guessed base: any
 // read that fails refuses (`unreadable`), and the caller creates nothing.
-import { type BaseStartWhy, ShaSchema, sessionBranch, sessionKeyOfBranch } from '@asf/api';
+import { ShaSchema, sessionBranch, sessionKeyOfBranch } from '@asf/api';
 import type { Pr } from '@asf/seams';
 import { type Handover, HandoverRefused, type HandoverStart, type ServiceContext } from '../context.js';
 import { denyFor } from '../mounts.js';
@@ -52,10 +52,8 @@ export async function resolveStart(deps: HandoverDeps, i: HandoverRequest): Prom
   if (!config || !repo) throw new HandoverRefused('unreadable', null);
 
   let found: ReturnType<typeof sessionPrOf>;
-  let branchExists = false;
   try {
     const [open, branches] = await Promise.all([deps.forge.listOpenPRs(repo), deps.forge.listBranches(repo)]);
-    branchExists = branches.some((b) => b.name === sessionBranch(i.key));
     found = sessionPrOf(open, new Map(branches.map((b) => [b.name, { sha: b.sha, authorId: b.authorId }])), {
       key: i.key,
       requesterId: i.requesterId,
@@ -70,14 +68,7 @@ export async function resolveStart(deps: HandoverDeps, i: HandoverRequest): Prom
     try {
       const def = await deps.forge.defaultBranch(repo);
       if (!ShaSchema.safeParse(def.sha).success) throw new Error('bad sha');
-      // Issue #74: say why, so a bare session/<key> branch is never skipped silently.
-      const baseWhy: BaseStartWhy =
-        i.requesterId !== deps.config.owner.id
-          ? 'not-owner'
-          : branchExists
-            ? 'session-branch-no-pr'
-            : 'no-session-branch';
-      return { startFrom: 'base', commit: def.sha, sessionPr: null, baseWhy };
+      return { startFrom: 'base', commit: def.sha, sessionPr: null };
     } catch {
       throw new HandoverRefused('unreadable', null);
     }
