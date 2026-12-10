@@ -121,6 +121,7 @@ describe('inv-46: the diff-coverage rule on fixture repos', () => {
           },
         ),
         'untested · `src/new.js`: 2 lines, none run',
+        '- `src/new.js`: 1, 2\n',
       );
     });
 
@@ -496,6 +497,55 @@ describe('issue 56: folder-name excludes do not reach into a Rust crate’s src 
   });
 });
 
+describe('issue 76: the changed lines no test ran, per file, capped and escaped', () => {
+  const many = (n: number, from = 1) => Array.from({ length: n }, (_, i) => from + i);
+
+  it('a green file with some changed lines not run lists them; the verdict is unchanged', () => {
+    const r = pr(
+      { 'src/a.js': 'export function a(x) {\n  if (x) return 0;\n  return x + 1;\n}\n' },
+      { stats: { 'src/a.js': { violation_lines: [2, 4], covered_lines: [3] } } },
+    );
+    green(r);
+    expect(r.stdout).toContain('Changed lines no test ran (diff-cover):\n- `src/a.js`: 2, 4\n');
+  });
+
+  it('at most 50 lines a file, then "… N more"', () => {
+    const r = pr(
+      { 'src/a.js': 'export const a = 2;\n' },
+      { stats: { 'src/a.js': { violation_lines: many(60), covered_lines: [] } } },
+    );
+    red(r, `- \`src/a.js\`: ${many(50).join(', ')} … 10 more\n`);
+  });
+
+  it('at most 4 KB in all, then "… N more files"', () => {
+    const files: Files = {};
+    const stats: Stats = {};
+    for (let i = 0; i < 20; i++) {
+      files[`src/f${i}.js`] = `export const f = ${i};\n`;
+      stats[`src/f${i}.js`] = { violation_lines: many(50, 10_000), covered_lines: [1] };
+    }
+    const r = pr(files, { coverage: lcov('src/a.js', ...Object.keys(files)), stats });
+    green(r);
+    const section = r.stdout.slice(r.stdout.indexOf('Changed lines no test ran'));
+    expect(Buffer.byteLength(section, 'utf8')).toBeLessThan(4096 + 100);
+    expect(section).toMatch(/\n… \d+ more files\n/);
+  });
+
+  it('a hostile file name stays inside its code span and starts no line of its own', () => {
+    const tick = 'src/x`y.js';
+    const nl = 'src/n\n::error::z\u202e.js';
+    const r = pr(
+      { [tick]: 'export const x = 1;\n', [nl]: 'export const n = 1;\n' },
+      {
+        coverage: lcov('src/a.js', tick),
+        stats: { [tick]: { violation_lines: [1], covered_lines: [2] } },
+      },
+    );
+    red(r, 'not-in-report · `src/n?::error::z?.js`', '- `` src/x`y.js ``: 1\n');
+    for (const line of r.stdout.split('\n')) expect(line.startsWith('::')).toBe(false);
+  });
+});
+
 describe('the workflow reads the rule and its tool from the merge base', () => {
   const step = workflowStep('diff-coverage', 'Read the rule and its tool from the merge base');
 
@@ -632,7 +682,7 @@ describe.skipIf(REAL_DIFF_COVER === '')('inv-46 with the real diff-cover (ASF_DI
       'TN:\nSF:src/a.js\nDA:1,1\nDA:2,1\nend_of_record\nTN:\nSF:src/new.js\nDA:1,0\nend_of_record\n',
     );
     const r = rule(REAL_DIFF_COVER);
-    red(r, 'untested · `src/new.js`', 'not-in-report · `src/absent.js`');
+    red(r, 'untested · `src/new.js`', 'not-in-report · `src/absent.js`', '- `src/new.js`: 1\n');
     expect(r.stdout).not.toContain('`src/a.js`');
   });
 });

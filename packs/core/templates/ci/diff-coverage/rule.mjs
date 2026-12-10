@@ -22,6 +22,8 @@
 // classifier cannot read is still `not-in-report`. No file is ever passed by its name.
 // The config's excludes take files out of the rule. A folder-name exclude (`**/build/**`) does not
 // apply to the folders below a Rust crate's `src` folder, which are modules (issue 56; isCode).
+// The output also lists, per changed code file, the changed lines diff-cover measured and no test
+// ran (issue 76), capped; the list never changes the verdict.
 // Green when no changed file is code, or no changed code file breaks the rule. Anything the rule
 // cannot read (no merge base, no coverage file, a bad config, diff-cover failing or printing an
 // unknown shape) is red: the rule fails closed. diff-cover (pinned, Apache-2.0) measures the
@@ -158,7 +160,7 @@ function isIntList(v) {
   return Array.isArray(v) && v.every((n) => Number.isSafeInteger(n) && n > 0);
 }
 
-/** diff-cover's JSON report (11.x): per changed file, the measured lines executed and not. Strict. */
+/** diff-cover's JSON report (11.x): per changed file, the measured lines executed and not (`lines`). Strict. */
 export function parseDiffCoverReport(text) {
   let raw;
   try {
@@ -174,7 +176,7 @@ export function parseDiffCoverReport(text) {
     if (typeof s !== 'object' || s === null || !isIntList(s.violation_lines) || !isIntList(s.covered_lines)) {
       return null;
     }
-    stats.set(path, { missed: s.violation_lines.length, run: s.covered_lines.length });
+    stats.set(path, { missed: s.violation_lines.length, run: s.covered_lines.length, lines: s.violation_lines });
   }
   return stats;
 }
@@ -345,6 +347,7 @@ export function evaluate(o) {
   }
 
   const unmeasured = [];
+  const missing = [];
   const work = mkdtempSync(join(o.workDir ?? tmpdir(), 'diff-coverage-'));
   try {
     const reportFile = join(work, 'report.json');
@@ -375,27 +378,68 @@ export function evaluate(o) {
       const s = stats?.get(path);
       if (s && s.missed > 0 && s.run === 0)
         failures.push({ code: 'untested', detail: `${s.missed} lines, none run`, path });
+      if (s && s.missed > 0) missing.push({ path, lines: s.lines });
     }
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
-  return { verdict: failures.length === 0 ? 'green' : 'red', files: code, failures, unmeasured };
+  return { verdict: failures.length === 0 ? 'green' : 'red', files: code, failures, unmeasured, missing };
 }
 
-/** The job summary. Paths are the repo's own file names; nothing from a tool's output is printed. */
+export const MISSING_LINES_PER_FILE = 50;
+export const MISSING_MAX_BYTES = 4096;
+
+/**
+ * A path as a Markdown code span. Paths are the pull request's file names, so untrusted: control,
+ * format (bidi) and line-separator characters become `?`, so no path can start a line of its own
+ * (a `::` workflow command, a heading); the fence outruns any backticks in it; long ones are cut.
+ */
+export function mdPath(path) {
+  let s = path.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '?');
+  const chars = Array.from(s);
+  if (chars.length > 200) s = `${chars.slice(0, 200).join('')}…`;
+  const ticks = Math.max(0, ...(s.match(/`+/g) ?? []).map((m) => m.length));
+  const fence = '`'.repeat(ticks + 1);
+  return ticks === 0 ? `${fence}${s}${fence}` : `${fence} ${s} ${fence}`;
+}
+
+// The changed lines no test ran, per file: at most MISSING_LINES_PER_FILE numbers a file and
+// MISSING_MAX_BYTES in all, each cut ending in "… N more". Line numbers are integers (parsed).
+function missingLines(missing) {
+  if (!(missing?.length > 0)) return [];
+  const out = ['Changed lines no test ran (diff-cover):'];
+  let bytes = 0;
+  for (const [i, m] of missing.entries()) {
+    const more = m.lines.length - MISSING_LINES_PER_FILE;
+    const shown = m.lines.slice(0, MISSING_LINES_PER_FILE).join(', ');
+    const line = `- ${mdPath(m.path)}: ${shown}${more > 0 ? ` … ${more} more` : ''}`;
+    bytes += Buffer.byteLength(line, 'utf8') + 1;
+    if (bytes > MISSING_MAX_BYTES) {
+      out.push(`… ${missing.length - i} more files`);
+      break;
+    }
+    out.push(line);
+  }
+  out.push('');
+  return out;
+}
+
+/** The job summary. Paths are the pull request's file names (mdPath); from a tool, only line numbers. */
 export function renderSummary(r) {
   const lines = [`## diff-coverage: ${r.verdict === 'green' ? 'pass' : 'fail'}`, ''];
   if (r.note) lines.push(`${r.note}.`, '');
   if (r.files.length > 0) lines.push(`Changed code files: ${r.files.length}.`, '');
   if (r.unmeasured?.length > 0) {
     lines.push('Not in the report, and no line of it is executable:');
-    for (const p of r.unmeasured) lines.push(`- \`${p}\``);
+    for (const p of r.unmeasured) lines.push(`- ${mdPath(p)}`);
     lines.push('');
   }
   if (r.failures.length > 0) {
     lines.push('**Fails:**');
-    for (const f of r.failures) lines.push(`- ${f.code}${f.path ? ` · \`${f.path}\`` : ''}: ${f.detail}`);
+    for (const f of r.failures) lines.push(`- ${f.code}${f.path ? ` · ${mdPath(f.path)}` : ''}: ${f.detail}`);
+    lines.push('');
   }
+  lines.push(...missingLines(r.missing));
   return lines.join('\n');
 }
 
