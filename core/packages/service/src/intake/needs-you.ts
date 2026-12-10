@@ -142,7 +142,7 @@ async function raisedRows(ctx: ServiceContext, app: string | undefined): Promise
 /** One app's forge rows and lane snapshot, from one shared read. Throws when either cannot be read. */
 async function readApp(ctx: ServiceContext, name: string, repo: Repo, reads: LaneReads) {
   const [rows, snapshot] = await Promise.all([
-    readSessionRows(ctx.forge, name, repo, ctx.config.owner.id, reads),
+    readSessionRows(ctx.forge, name, repo, ctx.config.owner.id, reads, () => ctx.clock.now().getTime()),
     ctx.sessionLane.snapshot(name, reads),
   ]);
   return { rows, snapshot };

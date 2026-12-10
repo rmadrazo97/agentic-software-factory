@@ -83,6 +83,54 @@ export interface AppSessionRows {
   heads: ReadonlyMap<number, string>;
 }
 
+/** Most (repo, branch, head) answers remembered per forge; the least recently used is dropped first. */
+export const MERGED_HEADS_MAX = 2000;
+/** How long a "not merged at this head" answer is reused: a merge can happen at any time. */
+export const NOT_MERGED_TTL_MS = 5 * 60_000;
+
+/**
+ * Issue #64 review: whether a merged pull request has head `sha` on `branch`. "Merged" never
+ * changes for a given head, so it is kept for good (bounded LRU); "not merged" for
+ * `NOT_MERGED_TTL_MS`. A failed lookup is not kept.
+ */
+export class MergedHeads {
+  private readonly m = new Map<string, { merged: boolean; at: number }>();
+  constructor(private readonly max = MERGED_HEADS_MAX) {}
+
+  get(k: string, now: number): boolean | undefined {
+    const e = this.m.get(k);
+    if (!e) return undefined;
+    if (!e.merged && now - e.at >= NOT_MERGED_TTL_MS) {
+      this.m.delete(k);
+      return undefined;
+    }
+    this.m.delete(k);
+    this.m.set(k, e);
+    return e.merged;
+  }
+
+  set(k: string, merged: boolean, now: number): void {
+    this.m.delete(k);
+    this.m.set(k, { merged, at: now });
+    while (this.m.size > this.max) {
+      const oldest = this.m.keys().next().value;
+      if (oldest === undefined) break;
+      this.m.delete(oldest);
+    }
+  }
+}
+
+/** One cache per forge object, so each service (and each test world) keeps its own. */
+const mergedHeadsByForge = new WeakMap<object, MergedHeads>();
+function mergedHeadsOf(forge: object): MergedHeads {
+  let c = mergedHeadsByForge.get(forge);
+  if (!c) {
+    c = new MergedHeads();
+    mergedHeadsByForge.set(forge, c);
+  }
+  return c;
+}
+
 /** Reads one app's session rows. Throws on any forge failure (the caller marks the rows missing). */
 export async function readSessionRows(
   forge: Pick<Forge, 'defaultBranch' | 'reviews' | 'checks' | 'closedPRs'>,
@@ -91,6 +139,8 @@ export async function readSessionRows(
   ownerId: number,
   /** Review M3: the open pull requests and branches, shared with the lane snapshot of the same answer. */
   reads: Pick<Forge, 'listOpenPRs' | 'listBranches'> = forge as Forge,
+  /** The service clock, in ms (the cache's "not merged" answers expire by it). */
+  now: () => number = Date.now,
 ): Promise<AppSessionRows> {
   const [open, branches, def] = await Promise.all([
     reads.listOpenPRs(repo),
@@ -127,8 +177,19 @@ export async function readSessionRows(
   // branch whose pull request was merged at its current head is done, not "no pull request". A
   // branch pushed to after its merge (a different head) is new work and stays a row, and so does
   // one whose pull request was closed unmerged. Only the candidates are looked up.
+  // `needsYou` is polled (every 15 s by the Slack notifier), so the answer is cached per head.
+  const cache = mergedHeadsOf(forge);
+  const at = now();
+  const repoKey = `${repo.owner}/${repo.name}`.toLowerCase();
   const merged = await Promise.all(
-    candidates.map(async (b) => (await forge.closedPRs(repo, b.name)).some((p) => p.merged && p.headSha === b.sha)),
+    candidates.map(async (b) => {
+      const k = `${repoKey}\n${b.name}\n${b.sha}`;
+      const known = cache.get(k, at);
+      if (known !== undefined) return known;
+      const yes = (await forge.closedPRs(repo, b.name)).some((p) => p.merged && p.headSha === b.sha);
+      cache.set(k, yes, at);
+      return yes;
+    }),
   );
   const rows: SessionBranchRow[] = candidates
     .filter((_, i) => !merged[i])

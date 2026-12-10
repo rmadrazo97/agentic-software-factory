@@ -6,6 +6,7 @@ import { FakeForge, fakeKeyRoute, fakeRepo, fakeSeatRoute } from '@asf/seams/fak
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HandoverRefused, NotWired, StartRefused } from '../context.js';
 import { intakeModule } from './index.js';
+import { NOT_MERGED_TTL_MS } from './session-rows.js';
 import {
   caller,
   effectiveConfig,
@@ -790,12 +791,34 @@ describe.skipIf(!hasDatabase)('intake: needsYou (plan §10, scenario n)', () => 
     await w.forge.closePr(w.repo, dropped.number);
     w.forge.setBranchRules(w.repo, main, rules);
 
-    const rows = await branchRows();
-    expect(rows).not.toContain('done-work');
-    expect(rows).toEqual(expect.arrayContaining(['more-work', 'dropped-work']));
+    const real = w.forge.closedPRs.bind(w.forge);
+    const looked: string[] = [];
+    w.forge.closedPRs = async (r, branch) => {
+      looked.push(branch);
+      return real(r, branch);
+    };
+    try {
+      const rows = await branchRows();
+      expect(rows).not.toContain('done-work');
+      expect(rows).toEqual(expect.arrayContaining(['more-work', 'dropped-work']));
+      expect(looked).toEqual(expect.arrayContaining(['done-work', 'more-work', 'dropped-work']));
+
+      // Polled again: every answer is cached per head, so the forge is not asked again.
+      looked.length = 0;
+      expect(await branchRows()).toEqual(rows);
+      expect(looked).toEqual([]);
+
+      // Past the "not merged" TTL the others are asked again; the merged head never is.
+      w.t.clock.advance(NOT_MERGED_TTL_MS);
+      expect(await branchRows()).toEqual(rows);
+      expect(looked).toEqual(expect.arrayContaining(['more-work', 'dropped-work']));
+      expect(looked).not.toContain('done-work');
+    } finally {
+      w.forge.closedPRs = real;
+    }
 
     // The lookup failing marks session rows missing, never a merged branch's row back.
-    const real = w.forge.closedPRs.bind(w.forge);
+    w.t.clock.advance(NOT_MERGED_TTL_MS);
     w.forge.closedPRs = async () => {
       throw new Error('down');
     };
