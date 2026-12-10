@@ -34,4 +34,4 @@ gh variable set ASF_CI_RUNNER -b asf-ci -R rmadrazo97/agentic-software-factory
 ```
 
 Each slot uses 3 CPUs and 6 GiB while its VM is up. Jobs queue while no slot is free, and nothing runs while the
-Mac sleeps. That includes the Sunday 23:35 UTC run (#54), whose last step says whether its tests really crossed Monday 00:00 UTC.
+Mac sleeps. That includes the Sunday 23:50 UTC run (#54), whose last step says whether its tests really crossed Monday 00:00 UTC.
