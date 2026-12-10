@@ -17,6 +17,7 @@ import {
   type RunLogEntry,
   type RunLogEntryWire,
   type RunStartFrom,
+  type SlotsView,
   servedBriefBody,
   type WorkItem,
 } from '@asf/api';
@@ -45,8 +46,6 @@ export async function status(
   input: ActionInput<'status'>,
   health: HealthProvider,
   caller?: Pick<Caller, 'door'>,
-  /** Decision 93: each slot's seat login as its last step showed it (the executor's record). */
-  slotLogins?: () => ReadonlyMap<number, 'ok' | 'broken'>,
 ) {
   const showQuestions = caller !== undefined && caller.door !== 'slack';
   // v0.5 review F4: a triage-written brief of an agent item is a model's rewrite of raised text.
@@ -54,7 +53,7 @@ export async function status(
   // LLM's context) or Slack: not while the item is unaccepted, and never for a private item.
   const agentBriefs = caller?.door === 'cli';
   return input.key === undefined
-    ? factoryStatus(ctx, health, agentBriefs, slotLogins)
+    ? factoryStatus(ctx, health, agentBriefs)
     : itemStatus(ctx, input.key, input.sinceLogId, showQuestions, agentBriefs);
 }
 
@@ -84,7 +83,6 @@ async function factoryStatus(
   ctx: ServiceContext,
   health: HealthProvider,
   agentBriefs: boolean,
-  slotLogins?: () => ReadonlyMap<number, 'ok' | 'broken'>,
 ): Promise<FactoryStatus> {
   const state = await ctx.store.getFactoryState();
   const used = await dailyRunsUsed(ctx);
@@ -112,23 +110,23 @@ async function factoryStatus(
     ...(config ? { autoMerge: autoMergeSwitchView(config) } : {}),
     ...(kit ? { reviewAgent: { kit } } : {}),
     ...(appTrackers.length > 0 ? { appTrackers } : {}),
-    ...(await slotsView(ctx, slotLogins)),
   };
 }
 
 /**
- * Decision 93: each slot (one Lima VM each), only with more than one: the VM and its toolchains as
- * last probed, the seat login as its last step showed it, and the step it holds now.
+ * Decision 93: the optional `slots` action's answer: each slot (one Lima VM each) with the VM and
+ * its toolchains as last probed, the seat login as its last step showed it, and the step it holds
+ * now. Empty with one slot (the action is then not served).
  */
-async function slotsView(
-  ctx: ServiceContext,
+export async function slotsView(
+  ctx: Pick<ServiceContext, 'health' | 'store'>,
   slotLogins?: () => ReadonlyMap<number, 'ok' | 'broken'>,
-): Promise<{ slots?: NonNullable<FactoryStatus['slots']> }> {
+): Promise<SlotsView> {
   const probed = ctx.health.slots?.() ?? null;
-  if (!probed || probed.length < 2) return {};
+  if (!probed || probed.length < 2) return { slots: [] };
   const logins = slotLogins?.() ?? new Map<number, 'ok' | 'broken'>();
   const running = await ctx.store.getRunningSteps();
-  const out: NonNullable<FactoryStatus['slots']> = [];
+  const out: SlotsView['slots'] = [];
   for (const p of probed) {
     const step = running.find((r) => (r.slot ?? 1) === p.slot) ?? null;
     const item = step ? await ctx.store.getWorkItem(step.workItemId) : null;

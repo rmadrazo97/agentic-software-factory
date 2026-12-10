@@ -1,11 +1,12 @@
 // Decision 93: `run.maxLiveSteps: 2` drives two runs at once, each step in its own sandbox slot;
 // the default of one is the one step of plan §8. Real store, seams fakes.
-import type { Run, Store } from '@asf/api';
+import { OPTIONAL_ACTIONS, type Run, type Store } from '@asf/api';
 import { FakeSandbox } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
 import { doorItem } from '../items/testing/door-item.js';
 import { createRecovery } from '../recovery/sweep.js';
 import { slotSandbox } from '../wiring.js';
+import { slotsView } from './status.js';
 import { hasDatabase, makeWorld, OWNER, OWNER_ACTOR, queuedRun, until, type World } from './testing/env.js';
 
 let w: World | undefined;
@@ -80,15 +81,19 @@ describe.skipIf(!hasDatabase)('decision 93: steps at once', () => {
     await w.run.worker.tick();
     expect((await w.store.getRun(c.run.id))?.state).toBe('queued');
 
-    // `factory status` shows each slot (parsed by the action's own output schema).
+    // The optional `slots` action shows each slot (parsed by its own output schema); `status` does not
+    // grow (inv-X-1).
     Object.assign(w.ctx.health, {
       slots: () => [
         { slot: 1, vm: 'ok', toolchains: ['node 24.11.0'] },
         { slot: 2, vm: 'fail', rule: 'vm-unreachable', toolchains: null },
       ],
     });
-    const st = await w.http.call('status', {});
-    if (st.kind !== 'factory') throw new Error('factory status expected');
+    const st = OPTIONAL_ACTIONS.slots.output.parse(
+      await slotsView(w.ctx, () => w?.run.steps.slotLogins() ?? new Map()),
+    );
+    const factory = await w.http.call('status', {});
+    expect(factory).not.toHaveProperty('slots');
     const keyOf = new Map([
       [a.run.id, a.item.key],
       [b.run.id, b.item.key],

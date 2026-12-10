@@ -48,8 +48,7 @@ describe('decision 80: local mode in the CLI', () => {
 describe('decision 93: one status line per slot VM', () => {
   it('shows each slot, a failed VM with its rule, and a broken login with its fallback command', () => {
     const base = factoryStatus();
-    const out = renderFactoryStatus({
-      ...base,
+    const out = renderFactoryStatus(base, null, {
       slots: [
         { slot: 1, vm: 'ok', toolchains: ['node 24.11.0'], login: 'ok', liveStep: { key: 'GH-12', kind: 'build' } },
         { slot: 2, vm: 'fail', rule: 'host-reachable', toolchains: null, login: 'broken', liveStep: null },

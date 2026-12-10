@@ -120,7 +120,7 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
     name: 'run',
     register(c: ServiceContext, http: Http): void {
       bound = c;
-      http.handle('status', (input, caller) => status(c, input, health, caller, () => steps.slotLogins()));
+      http.handle('status', (input, caller) => status(c, input, health, caller));
       http.handle('kill', (input, caller) => kill(c, control, input, caller));
       http.handle('pause', async (_input, caller) => {
         await control.pause('owner', false, caller.actor);

@@ -1072,31 +1072,6 @@ export const ACTIONS = {
                 .strict(),
             )
             .optional(),
-          /**
-           * Decision 93: each sandbox slot (one Lima VM each in local mode), present only with more
-           * than one. `vm`: the last probe of that slot's VM (`unknown` before the first, or while a
-           * step holds the slot since start). `toolchains`: the VM's manifest as last read, as
-           * `node <x.y.z>` / `rust <x.y.z>` words (empty when none, null when unread). `login`:
-           * `broken` when that slot's last step failed on the seat login (run the fallback login
-           * for that slot), `ok` after a step there succeeded, `unknown` before either.
-           */
-          slots: z
-            .array(
-              z
-                .object({
-                  slot: z.number().int().min(1).max(4),
-                  vm: z.enum(['ok', 'fail', 'unknown']),
-                  rule: z.string().optional(),
-                  toolchains: z.array(z.string()).nullable(),
-                  login: z.enum(SLOT_LOGIN_STATES),
-                  liveStep: z
-                    .object({ key: WorkItemKeySchema, kind: z.enum(STEP_KINDS) })
-                    .strict()
-                    .nullable(),
-                })
-                .strict(),
-            )
-            .optional(),
         })
         .strict(),
       z
@@ -1508,6 +1483,37 @@ export const MCP_SESSION_EXCLUDED = ['digest'] as const satisfies readonly Actio
  * Wave 1: ASK's `ask` (all doors; `mutates`: it spends one of the person's 20 a day, so no blind retry).
  * Wave 2: CHT's `chatWhoami`, `chatLinkCode`, `chatUnlink` (`slack`) and `externalStatus` (`mcp`).
  */
+/**
+ * Decision 93: the optional `slots` action's answer: each sandbox slot (one Lima VM each in local
+ * mode). `vm`: the last probe of that slot's VM (`unknown` before the first, or while a step held
+ * the slot). `toolchains`: the VM's manifest as last read, as `node <x.y.z>` / `rust <x.y.z>`
+ * words (empty when none, null when unread). `login`: `broken` when that slot's last step failed on
+ * the seat login (run the fallback login for that slot), `ok` after a step there succeeded,
+ * `unknown` before either. `liveStep`: the step that holds the slot now.
+ */
+export const SlotsViewSchema = z
+  .object({
+    slots: z
+      .array(
+        z
+          .object({
+            slot: z.number().int().min(1).max(4),
+            vm: z.enum(['ok', 'fail', 'unknown']),
+            rule: z.string().optional(),
+            toolchains: z.array(z.string()).nullable(),
+            login: z.enum(SLOT_LOGIN_STATES),
+            liveStep: z
+              .object({ key: WorkItemKeySchema, kind: z.enum(STEP_KINDS) })
+              .strict()
+              .nullable(),
+          })
+          .strict(),
+      )
+      .max(4),
+  })
+  .strict();
+export type SlotsView = z.infer<typeof SlotsViewSchema>;
+
 export const OPTIONAL_ACTIONS = {
   ask: action({
     name: 'ask',
@@ -1598,6 +1604,21 @@ export const OPTIONAL_ACTIONS = {
     output: VmToolchainsViewSchema,
     doors: ['cli'],
     path: '/v1/vm/toolchains',
+    mcpTool: null,
+    mutates: false,
+  }),
+  /**
+   * Decision 93: each sandbox slot (one Lima VM each), its VM, toolchains, seat login and live
+   * step. `cli` door only, served only with more than one slot; read only. Its own action:
+   * `status` does not grow (inv-X-1).
+   */
+  slots: action({
+    name: 'slots',
+    summary: 'Each sandbox slot: its VM, toolchains, login and live step',
+    input: z.object({}).strict(),
+    output: SlotsViewSchema,
+    doors: ['cli'],
+    path: '/v1/slots',
     mcpTool: null,
     mutates: false,
   }),

@@ -95,6 +95,8 @@ export interface OptionalActionHandlers {
   learnSuggestions?: OptionalActionHandler<'learnSuggestions'>;
   /** AU-7: the PoC VM's toolchains, only on the `poc-vm` sandbox adapter. A read, as `status`. */
   vmToolchains?: OptionalActionHandler<'vmToolchains'>;
+  /** Decision 93: each sandbox slot (bound only with more than one). */
+  slots?: OptionalActionHandler<'slots'>;
 }
 
 /**
@@ -603,6 +605,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     learnSuggestions: 'needsYou',
     // AU-7: a read of the VM's toolchains.
     vmToolchains: 'status',
+    // Decision 93: a read of the slots.
+    slots: 'status',
   };
   // ---- v1.x CHT (wave 2): the team chat door's routes (`slack` only; bound only while on) ----
   /** One team call: `slack` door, linked person, that person's level now, then the action as them. */

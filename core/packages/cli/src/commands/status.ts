@@ -11,6 +11,7 @@ import {
   isRiskLevel,
   isRunFailCheck,
   RUN_FAIL_CHECK_LINES,
+  type SlotsView,
   type VmToolchainsView,
 } from '@asf/api';
 import type { CliDeps } from '../deps.js';
@@ -111,6 +112,18 @@ export async function vmToolchainsOf(client: ApiClient): Promise<VmToolchainsVie
   }
 }
 
+/**
+ * Decision 93: the optional `slots` action's answer, or null when it is not served (one slot:
+ * `not-found`) or cannot be read. Never fails the command it serves.
+ */
+export async function slotsOf(client: ApiClient): Promise<SlotsView | null> {
+  try {
+    return (await client.slots?.({})) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // ---- AU-16 ----
 /**
  * The item's latest `brief.classified` row as one line (kind, effective risk, the service's floor and
@@ -199,7 +212,12 @@ export async function statusCommand(
     if (first) deps.io.out(first);
     // AU-7: the toolchain line, from the optional `vmToolchains` action (served only on the PoC VM;
     // the `--json` answer stays `status`'s own).
-    deps.io.out(o.json ? JSON.stringify(s, null, 2) : renderFactoryStatus(s, (await vmToolchainsOf(client))?.check));
+    // Decision 93: one line per slot, from the optional `slots` action (served only with more than one).
+    deps.io.out(
+      o.json
+        ? JSON.stringify(s, null, 2)
+        : renderFactoryStatus(s, (await vmToolchainsOf(client))?.check, await slotsOf(client)),
+    );
     // Exit 0 even when a check is not ok: the checks are shown, and setup runs this as its last step.
     return EXIT.ok;
   }
