@@ -150,6 +150,26 @@ describe('renderUpdate (§4.6; plain words first, technical detail in <details>)
     expect(h).toContain('- Continued in: `K-2` (`factory status K-2`)');
   });
 
+  // Issue #69
+  it('past the question backstop: a person decides; the number of questions only, never their text', () => {
+    const u = {
+      kind: 'asked-enough' as const,
+      ref: 'questions:v4',
+      key: 'WEB-1',
+      title: 'A title',
+      route: 'direct' as const,
+      questions: 2,
+    };
+    const s = renderUpdate(u);
+    expect(lead(s)).toBe('This needs a person before it can go on: A title.');
+    expect(s).toContain(
+      'Why: after 3 rounds of answers the plan still has 2 open questions, and the factory asks no more. Read the plan with `factory status WEB-1`, then accept it with `factory accept WEB-1` or close this issue.',
+    );
+    expect(s).not.toMatch(/Before we start|Reply in a comment|\/accept/);
+    expect(renderUpdate({ ...u, questions: 1 })).toContain('still has 1 open question,');
+    expect(claimKindOf(u)).toBe('needs-you');
+  });
+
   it('claims: the two later updates reuse a stored kind with refs of their own', () => {
     expect(claimKindOf({ kind: 'conflict', ref: 'conflict:a', key: 'K-1', title: null, url: null })).toBe('needs-you');
     expect(
