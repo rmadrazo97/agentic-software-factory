@@ -18,11 +18,14 @@
 // is claimed, the comments are read again from the first draft on; nothing new is stored. An
 // earlier answer is any acting comment not claimed now. One with hidden text stays out, as it did
 // when it was claimed.
+//
+// Issue #69: a draft past the question backstop (`QUESTION_ROUNDS_BACKSTOP` answered rounds before
+// it) is not watched: its questions are a person's (`updates.ts`), so the rounds stop there.
 import { type ItemComment, isUnsafeForTerminal, type RunLogEntry, type WorkItem } from '@asf/api';
 import type { ServiceContext } from '../context.js';
 import { requestApp } from '../intake/common.js';
 import { isTrackerItem } from '../intake/raised.js';
-import { type AnswerRound, retriageWithAnswer } from '../intake/triage.js';
+import { type AnswerRound, pastQuestionBackstop, retriageWithAnswer } from '../intake/triage.js';
 import { trackerKeyOf } from '../review/tracker-merged.js';
 import { plainCommentBy } from './follow-up.js';
 import { mayComment, trackerUpdatesOf } from './updates.js';
@@ -132,6 +135,9 @@ export async function pollTriageAnswers(ctx: ServiceContext): Promise<AnswerPoll
     const rows = await ctx.store.listLog({ workItemId: item.id, limit: 500 });
     const drafted = rows.find((r) => r.event === 'brief.drafted' && r.data.version === brief.version);
     if (!drafted) continue;
+    // Issue #69: past the backstop the questions were not posted and a person has the item: no
+    // answer is read for it, so no comment re-triages it again.
+    if (pastQuestionBackstop(rows, brief.version)) continue;
     report.watched += 1;
     const key = await trackerKeyOf(ctx.store, item);
     let comments: ItemComment[];

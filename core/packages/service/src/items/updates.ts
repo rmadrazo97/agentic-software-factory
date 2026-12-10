@@ -54,6 +54,11 @@
 //   forge says conflicts is a person's ("the change conflicts with the main branch").
 // - T-L4: `/approve` and `/accept` are offered only where they work: otherwise "a person approves
 //   and merges the pull request", or `factory accept <key>`.
+//
+// Issue #69 (the service's backstop on question rounds): a re-triage after the
+// `QUESTION_ROUNDS_BACKSTOP`th answer whose draft still has questions posts no questions (nor their
+// number): a "needs you" instead (`asked-enough`, claimed as `needs-you`, ref `questions:v<n>`),
+// saying a person decides. The owner's needs-you list already shows the draft (a `brief` row).
 // AU-16
 import type {
   AutoMergeRefusal,
@@ -74,6 +79,8 @@ import { autoMergeModeOf, reviewsOptional } from '../gates/auto-merge.js';
 // AU-16
 import { autoAcceptRuleFor } from '../intake/auto-accept.js';
 import { displayLine, prUrl } from '../intake/common.js';
+// Issue #69
+import { pastQuestionBackstop, QUESTION_ROUNDS_BACKSTOP } from '../intake/triage.js';
 // Q-M6
 import { agentGaveUp } from '../review/agent-tries.js';
 // T-L3
@@ -206,6 +213,8 @@ export type Update =
     }
   // Q-M6: the run is stuck on the review agent and waits for a person.
   | { kind: 'stuck'; ref: string; key: string; title: string | null; why: StuckWhy; url: string | null }
+  // Issue #69: the draft still has questions after the backstop's rounds; a person takes it.
+  | { kind: 'asked-enough'; ref: string; key: string; title: string | null; route: ItemRoute; questions: number }
   | { kind: 'failed'; ref: string; key: string; title: string | null; reason: RunReason | null }
   // AU fixes C-L2
   | { kind: 'conflict'; ref: string; key: string; title: string | null; url: string | null }
@@ -234,7 +243,7 @@ export type Accepter = { by: 'owner' } | { by: 'member' } | { by: 'rule'; index:
  * namespaces; the two later updates reuse one each with refs no other update makes.
  */
 export function claimKindOf(u: Update): TrackerUpdateKind {
-  if (u.kind === 'conflict' || u.kind === 'stuck') return 'needs-you';
+  if (u.kind === 'conflict' || u.kind === 'stuck' || u.kind === 'asked-enough') return 'needs-you';
   if (u.kind === 'handed-over') return 'failed';
   return u.kind;
 }
@@ -365,6 +374,12 @@ export function renderUpdate(u: Update): string {
       if (u.url) tech.push(`- Pull request: ${u.url}`);
       return `This is stuck and needs you: ${what}.\n\nWhy: ${line.why}. ${line.todo}${u.url ? `: ${u.url}` : '.'}\n\n${details(tech)}`;
     }
+    // Issue #69
+    case 'asked-enough': {
+      const n = `${u.questions} open question${u.questions === 1 ? '' : 's'}`;
+      tech.push(`- Route: ${u.route}`, '- Waiting on: a person (the factory asks no more questions here)');
+      return `This needs a person before it can go on: ${what}.\n\nWhy: after ${QUESTION_ROUNDS_BACKSTOP} rounds of answers the plan still has ${n}, and the factory asks no more. Read the plan with \`factory status ${u.key}\`, then accept it with \`factory accept ${u.key}\` or close this issue.\n\n${details(tech)}`;
+    }
     case 'failed':
       tech.push(`- Reason: ${u.reason ? FAILED_LINES[u.reason] : 'the work failed'}`);
       return `This stopped and nothing more happens on its own: ${what}.\n\n${details(tech)}`;
@@ -489,6 +504,14 @@ export async function updateOf(
       if (!b || b.redactedAt) return null;
       // AU fixes S-L2: the questions only where they may be posted; else their number.
       const asked = b.body.questions.length;
+      // Issue #69: past the backstop, neither: a person takes the item (rounds counted from the log).
+      if (asked > 0 && row.runId === null && row.data.version > QUESTION_ROUNDS_BACKSTOP) {
+        const log = await d.store.listLog({ workItemId: item.id, limit: 500 });
+        if (pastQuestionBackstop(log, row.data.version)) {
+          const ref = `questions:v${row.data.version}`;
+          return { kind: 'asked-enough', ref, key, title: titleOf(b), route: row.data.route, questions: asked };
+        }
+      }
       const post = asked > 0 && (await mayPostQuestions(d, item, mode));
       return {
         kind: 'picked-up',

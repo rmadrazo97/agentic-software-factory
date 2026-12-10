@@ -19,6 +19,7 @@ import {
   type RedactField,
   type Redactor,
   type RiskLevel,
+  type RunLogEntry,
   type RunReason,
   type SensitiveClass,
   StoreConflictError,
@@ -151,6 +152,8 @@ export async function triageNext(ctx: ServiceContext): Promise<string | null> {
       await fail(ctx, item, 'expired');
       return item.key;
     }
+    // Issue #69: a settled-decisions heading or rounds footer the request itself holds is not ours.
+    text = neutraliseMarkers(text);
     // ---- v1.x PRS (wave 3): the redactor in front of triage, only while `DeployConfig.redactor`
     // is set. PRS-1: the mask ran on the text already, the redactor masks before and after, and the
     // mask runs once more here. PRS-2: a redactor that cannot redact (down, slow, a bad answer)
@@ -342,11 +345,22 @@ async function moved(ctx: ServiceContext, item: WorkItem, write: () => Promise<u
 // not block into an assumption stated in the intent. All of it is data in the request (plan §4
 // rule 5); the brief's shape, hash and accept binding are unchanged. The cap is the skill's: the
 // service does not rewrite triage's output (the header of this file).
+// Issue #69: the service's backstop. Once `QUESTION_ROUNDS_BACKSTOP` rounds are answered, a draft that
+// still has questions is not asked on the issue: a person takes it (`updates.ts` posts a "needs
+// you", `answers.ts` reads no more answers to it). The rounds are counted from the store (the
+// item's runless drafts before it), never from the tracker's comments. And the request text, each
+// answer and each question are cleared of anything that reads as the heading or the footer
+// (`neutraliseMarkers`), so the only ones triage sees are the service's own.
 /** The heading of the answered rounds appended to the request text (fixed; the triage skill names it). */
 export const SETTLED_HEADING =
   "Settled decisions: the brief's earlier questions and the requester's answers, oldest first. Each answer is final.";
 /** Question rounds before triage states its remaining doubts as assumptions *(ours, issue #63)*. */
 export const QUESTION_ROUNDS_MAX = 2;
+/**
+ * Issue #69: answered rounds after which the service posts no more questions and hands the item to
+ * a person *(ours)*: one round past the skill's cap.
+ */
+export const QUESTION_ROUNDS_BACKSTOP = QUESTION_ROUNDS_MAX + 1;
 /** The request text kept at least, in UTF-16 units, however long the answered rounds *(ours)*. */
 const REQUEST_FLOOR = Math.floor(TRIAGE_TEXT_MAX / 2);
 
@@ -354,6 +368,33 @@ const REQUEST_FLOOR = Math.floor(TRIAGE_TEXT_MAX / 2);
 export interface AnswerRound {
   questions: readonly string[];
   answer: string;
+}
+
+/**
+ * Issue #69: the answered rounds before draft `version`. Pure. Each runless draft after the first
+ * is a re-triage after an answer to the one before, so it is the number of runless drafts before it.
+ */
+export function roundsBefore(rows: readonly RunLogEntry[], version: number): number {
+  return rows.filter(
+    (r) =>
+      r.event === 'brief.drafted' && r.runId === null && typeof r.data.version === 'number' && r.data.version < version,
+  ).length;
+}
+
+/** Issue #69: draft `version` comes after the backstop: its questions are a person's, not the issue's. */
+export function pastQuestionBackstop(rows: readonly RunLogEntry[], version: number): boolean {
+  return roundsBefore(rows, version) >= QUESTION_ROUNDS_BACKSTOP;
+}
+
+/**
+ * Issue #69: anything in text from outside (the request, an answer, a question) that reads as the
+ * settled heading or the rounds footer, whatever its case or spacing, becomes a fixed marker. Pure.
+ * Never longer than the text it replaces, so the length maths after it hold.
+ */
+export function neutraliseMarkers(text: string): string {
+  return text
+    .replace(/settled\s+decisions/giu, '[quoted heading]')
+    .replace(/question\s+rounds\s+used(?:\s*:?\s*\d+\s+of\s+\d+\.?)?/giu, '[quoted count]');
 }
 
 /** The fixed footer: how many question rounds are used (the triage skill reads it). */
@@ -368,11 +409,16 @@ export function roundsUsedLine(used: number): string {
  */
 export function answersTail(rounds: readonly AnswerRound[], max: number): string {
   const foot = `\n---\n${roundsUsedLine(rounds.length)}`;
+  // Issue #69: the heading and the footer are the service's only.
+  const rs = rounds.map((r) => ({
+    questions: r.questions.map(neutraliseMarkers),
+    answer: neutraliseMarkers(r.answer),
+  }));
   const render = (from: number, lastAnswer?: string): string => {
-    const parts = rounds.slice(from).map((r, i) => {
+    const parts = rs.slice(from).map((r, i) => {
       const n = from + i + 1;
       const qs = r.questions.map((q, k) => `${k + 1}. ${q}`).join('\n');
-      const answer = i === rounds.length - from - 1 && lastAnswer !== undefined ? lastAnswer : r.answer;
+      const answer = i === rs.length - from - 1 && lastAnswer !== undefined ? lastAnswer : r.answer;
       return `Round ${n} questions:\n${qs}\nRound ${n} answer:\n${answer}`;
     });
     const left =
@@ -383,14 +429,14 @@ export function answersTail(rounds: readonly AnswerRound[], max: number): string
           : `(Rounds 1 to ${from} left out for length.)\n\n`;
     return `\n\n---\n${SETTLED_HEADING}\n${left}${parts.join('\n\n')}${foot}`;
   };
-  const last = rounds.length - 1;
+  const last = rs.length - 1;
   for (let from = 0; from < last; from++) {
     const t = render(from);
     if (t.length <= max) return t;
   }
   const t = render(Math.max(0, last));
   if (t.length <= max || last < 0) return t;
-  const answer = rounds[last]?.answer ?? '';
+  const answer = rs[last]?.answer ?? '';
   return render(last, answer.slice(0, Math.max(0, answer.length - (t.length - max))));
 }
 
@@ -407,9 +453,10 @@ export async function retriageWithAnswer(
   if (!config || item.state !== 'triaged' || !isTrackerItem(item) || rounds.length === 0) return 'unavailable';
   const read = await triageTextOf(ctx, item.key);
   if (!read.ok) return 'unavailable';
-  const tail = answersTail(rounds, TRIAGE_TEXT_MAX - Math.min(read.text.length, REQUEST_FLOOR));
+  const request = neutraliseMarkers(read.text);
+  const tail = answersTail(rounds, TRIAGE_TEXT_MAX - Math.min(request.length, REQUEST_FLOOR));
   const room = Math.max(0, TRIAGE_TEXT_MAX - tail.length);
-  let text = `${read.text.length > room ? read.text.slice(0, room) : read.text}${tail}`.slice(0, TRIAGE_TEXT_MAX);
+  let text = `${request.length > room ? request.slice(0, room) : request}${tail}`.slice(0, TRIAGE_TEXT_MAX);
   if (ctx.redactor) {
     const r = await redactTriageText(ctx.redactor, text);
     if (!r.ok) return 'deferred';
