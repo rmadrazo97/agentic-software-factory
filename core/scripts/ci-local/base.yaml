@@ -1,0 +1,37 @@
+# Disposable CI box for the factory repo's GitHub Actions jobs (self-hosted runner).
+# No host mounts: root CI jobs must never see ~/.config/asf or anything else on the Mac.
+base: template:_images/ubuntu-24.04
+vmType: vz
+minimumLimaVersion: 2.3.0
+cpus: 3
+memory: 6GiB
+disk: 60GiB
+mounts: []
+mountType: null
+# Nothing a job listens on is forwarded to the Mac: guestIP 0.0.0.0 with guestIPMustBeZero false matches
+# every bound address (a bare range only matches 127.0.0.1, and Lima still forwarded 0.0.0.0:5432).
+portForwards:
+  - guestIP: "0.0.0.0"
+    guestIPMustBeZero: false
+    proto: any
+    ignore: true
+# A job cannot reach the Mac's loopback services (the factory API, the console, other local servers)
+# through host.lima.internal (192.168.5.2). Lima >= 2.3, vz only.
+networkOpts:
+  hostLoopback: false
+provision:
+  - mode: system
+    script: |
+      #!/bin/bash
+      set -euxo pipefail
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update
+      # What core.yml expects from GitHub's ubuntu-24.04 image: Docker, PostgreSQL 16 binaries (the server
+      # stays off; tests start their own), shellcheck, Python venv, and build tools.
+      apt-get install -y docker.io git curl jq unzip zip build-essential python3 python3-venv python3-pip ca-certificates \
+        postgresql-16 postgresql-client-16 shellcheck chrony
+      systemctl enable --now docker
+      systemctl disable --now postgresql
+      # chrony slews the clock from NTP. Each job's VM also stops Lima's guest agent (ci-local.sh), whose
+      # SyncTime steps the clock ~100 ms back every 20-60 s on vz and makes time-sensitive tests flaky.
+      systemctl enable --now chrony
