@@ -409,7 +409,8 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     w.publisher.next = 'unchanged';
     const c = await queuedRun(w);
     await w.run.worker.tick();
-    expect(await w.store.getRun(c.run.id)).toMatchObject({ state: 'failed', reason: 'harness' });
+    // GH-105: a build that changed nothing fails `no-change`, never `harness`.
+    expect(await w.store.getRun(c.run.id)).toMatchObject({ state: 'failed', reason: 'no-change' });
     // Issue #12: the check that failed each `harness` run, on its move to `failed` (none for a
     // refused publish: its `publish.refused` row names the check).
     const failCheck = async (runId: string) => {
@@ -422,6 +423,9 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     expect(await failCheck(a.run.id)).toBe('no-report');
     expect(await failCheck(b.run.id)).toBeUndefined();
     expect(await failCheck(c.run.id)).toBe('no-change');
+    // GH-105: the fake's report gives no reason, so the row says it is missing.
+    const noChange = (await w.store.listLog({ runId: c.run.id, limit: 100 })).find((e) => e.event === 'run.no_change');
+    expect(noChange?.data).toEqual({ outcome: 'no-change', reason: null, next: 'retry-later' });
   });
 });
 

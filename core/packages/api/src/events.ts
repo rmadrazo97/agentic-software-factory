@@ -65,7 +65,7 @@ import {
   TIERS,
   WAIT_KINDS,
 } from './states.js';
-import { CHECK_STATUSES, STEP_KINDS, VERDICTS } from './steps.js';
+import { CHECK_STATUSES, NO_CHANGE_NEXT, NO_CHANGE_OUTCOMES, STEP_KINDS, STEP_LIMITS, VERDICTS } from './steps.js';
 import { ALERT_FIELDS_MAX, HookSourceNameSchema } from './triggers.js';
 import { IsoWeekSchema } from './week.js';
 
@@ -499,6 +499,19 @@ export const LOG_EVENTS = {
     .strict()
     .refine((d) => d.check === undefined || d.to === 'failed', { message: 'a check is named only on a failure' }),
   'run.claimed': z.object({ workerId: z.string().regex(/^[A-Za-z0-9-]{1,64}$/) }).strict(),
+  /**
+   * GH-105: a build step ended well but changed no files. Written just before the run fails with
+   * `outcome` as its reason. `reason` is the step's own word on why (`StepReport.noChange.reason`),
+   * masked and folded to one line, or null when the step gave none (`factory status` then says the
+   * reason is missing). `next` is the one action offered to the operator (`noChangeNext`).
+   */
+  'run.no_change': z
+    .object({
+      outcome: z.enum(NO_CHANGE_OUTCOMES),
+      reason: z.string().min(1).max(STEP_LIMITS.noChangeReason).nullable(),
+      next: z.enum(NO_CHANGE_NEXT),
+    })
+    .strict(),
   /**
    * A start check failed; the run stays queued, or fails: `harness-version` and `preflight` with
    * reason `preflight`, `sandbox-refused` with `sandbox`, `owner-mismatch` with `preflight`.

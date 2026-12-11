@@ -35,6 +35,8 @@ export * from './local.js';
 export * from './map-rules.js';
 export * from './mask.js';
 export * from './mcp.js';
+// GH-105: a build step that changed no files.
+export * from './no-change.js';
 export * from './pack.js';
 export * from './paths.js';
 export * from './price.js';

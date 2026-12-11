@@ -16,6 +16,7 @@ import {
   ApiError,
   isAcceptableRoute,
   type NeedsYouRow,
+  noChangeNext,
   type Repo,
   type Run,
   type SessionLaneCount,
@@ -26,6 +27,7 @@ import {
 import type { RaisedNeedsYou } from '@asf/raise';
 import type { LaneReads, ServiceContext } from '../context.js';
 import { conflictNeedsYou } from '../review/conflict-state.js'; // AU-12
+import { noChangeOf } from '../run/no-change.js'; // GH-105
 import { laneReads } from '../session/lane.js';
 import { branchUrl, displayLine, prUrl, repoOf } from './common.js';
 import { briefCandidates, type LaneRows, laneRows, postedBriefs } from './lane-rows.js';
@@ -126,6 +128,37 @@ export async function handleNeedsYou(
           raisedPrivate: raised.private,
         }
       : {}),
+  };
+}
+
+/** Log pages read for a no-change run at most (its row is near the run's end). */
+const NO_CHANGE_LOG_PAGE = 1000;
+const NO_CHANGE_LOG_PAGES = 20;
+
+/**
+ * GH-105: a run whose build step changed no files carries its `run.no_change` row (the masked
+ * reason, or null when the step gave none, and the next action). A row that cannot be found still
+ * reads as a no-change with the reason missing: never a silent failure.
+ */
+export async function noChangeRow(
+  ctx: Pick<ServiceContext, 'store'>,
+  run: Pick<Run, 'id' | 'reason'>,
+): Promise<Pick<Row<'failed-run'>, 'noChange'>> {
+  if (run.reason !== 'no-change' && run.reason !== 'blocked-prerequisite') return {};
+  let found: ReturnType<typeof noChangeOf>;
+  let afterId: number | undefined;
+  for (let n = 0; n < NO_CHANGE_LOG_PAGES; n += 1) {
+    const page = await ctx.store.listLog({
+      runId: run.id,
+      limit: NO_CHANGE_LOG_PAGE,
+      ...(afterId !== undefined ? { afterId } : {}),
+    });
+    found = noChangeOf(page) ?? found;
+    if (page.length < NO_CHANGE_LOG_PAGE) break;
+    afterId = page[page.length - 1]?.id;
+  }
+  return {
+    noChange: found ?? { outcome: run.reason, reason: null, next: noChangeNext(run.reason, false) },
   };
 }
 
@@ -344,6 +377,7 @@ async function failedRunRows(
       prNumber: run.prNumber,
       prUrl: run.prNumber !== null ? prUrl(repo, run.prNumber) : null,
       ...controlPr(ctx, run),
+      ...(await noChangeRow(ctx, run)),
     });
   }
   return { rows, missing };

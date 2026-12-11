@@ -129,6 +129,8 @@ export const STEP_LIMITS = {
   askScopesMax: 64,
   /** v1.x CUR *(ours)*: fixed turns of a `context-review` step. */
   contextReviewTurns: 20,
+  /** GH-105: why a build step changed nothing (`StepReport.noChange.reason`). */
+  noChangeReason: 500,
 } as const;
 
 const text = (max: number) => z.string().min(1).max(max);
@@ -186,6 +188,31 @@ export const ClassifiedDraftSchema = DraftBriefSchema.extend({
   .refine((d) => (d.kind === undefined) === (d.risk === undefined), { message: 'kind and risk come together' });
 export type ClassifiedDraft = z.infer<typeof ClassifiedDraftSchema>;
 
+/**
+ * GH-105: how a build step that changed no files says so. `no-change`: nothing needed changing, or
+ * the step could not change it; `blocked-prerequisite`: the brief depends on work that is not on the
+ * main branch yet.
+ */
+export const NO_CHANGE_OUTCOMES = ['no-change', 'blocked-prerequisite'] as const;
+export type NoChangeOutcome = (typeof NO_CHANGE_OUTCOMES)[number];
+/** GH-105: the one next action an operator is offered for a run that changed nothing. */
+export const NO_CHANGE_NEXT = ['retry-later', 'answer', 'close'] as const;
+export type NoChangeNext = (typeof NO_CHANGE_NEXT)[number];
+
+/**
+ * GH-105: a build step's word on why it changed no files. Required (by the kit, not the schema: the
+ * schema cannot see the worktree) whenever the step makes no change; ignored when it changed files.
+ * `next` is optional: absent, the service picks one from the outcome (`noChangeNext`).
+ */
+export const NoChangeReportSchema = z
+  .object({
+    outcome: z.enum(NO_CHANGE_OUTCOMES),
+    reason: text(STEP_LIMITS.noChangeReason),
+    next: z.enum(NO_CHANGE_NEXT).optional(),
+  })
+  .strict();
+export type NoChangeReport = z.infer<typeof NoChangeReportSchema>;
+
 /** Build and fix output. Shown in the PR body under "Agent's claim (not verified)". */
 export const StepReportSchema = z
   .object({
@@ -193,6 +220,8 @@ export const StepReportSchema = z
     testsRun: z
       .array(z.object({ command: text(STEP_LIMITS.testCommand), passed: z.boolean() }).strict())
       .max(STEP_LIMITS.testsRunMax),
+    /** GH-105: why the step changed no files; give it whenever the step makes no change. */
+    noChange: NoChangeReportSchema.optional(),
   })
   .strict();
 export type StepReport = z.infer<typeof StepReportSchema>;

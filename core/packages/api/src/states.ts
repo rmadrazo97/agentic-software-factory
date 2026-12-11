@@ -60,6 +60,19 @@ export const RUN_REASONS = [
    */
   'review',
   // ---- end AU-3 ----
+  // ---- GH-105 (build steps that change nothing) ----
+  /**
+   * GH-105: a build step ended well but changed no files, so there is nothing to review. The
+   * step's report says why (`StepReport.noChange`), recorded masked on a `run.no_change` row; a
+   * report with no reason is still failed with this code, and that row says the reason is missing.
+   */
+  'no-change',
+  /**
+   * GH-105: a build step changed no files because the brief depends on work not on the main branch
+   * yet (`StepReport.noChange.outcome`). Retry once that work has merged.
+   */
+  'blocked-prerequisite',
+  // ---- end GH-105 ----
 ] as const;
 export type RunReason = (typeof RUN_REASONS)[number];
 

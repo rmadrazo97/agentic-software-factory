@@ -16,6 +16,8 @@ import {
   MAX_ATTEMPTS,
   NEEDS_YOU_RAISED_MAX,
   type NeedsYouRow,
+  noChangeLine,
+  noChangeNextLine,
   PERSON_CLOSE_REASONS,
   type RunLogEntryWire,
   type RunReason,
@@ -368,6 +370,10 @@ function needsYouRow(r: NeedsYouRow): string {
       // AU-12: `needs you: conflict` when the service handed a conflict with the base to the owner.
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}${r.tierReasons.length ? ` [${r.tierReasons.join(', ')}]` : ''}${r.needs === 'conflict' ? '  needs you: conflict (merge the base branch and push)' : ''}  ${line(r.prUrl)}${controlPr(r.controlPr)}`;
     case 'failed-run':
+      // GH-105: a build step that changed no files says why (or that it gave none) and what next.
+      if (r.noChange) {
+        return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${line(noChangeLine(r.noChange))}  ${noChangeNextLine(r.noChange.next, r.key)}`;
+      }
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  failed (${r.reason})${r.branch ? `  branch ${line(r.branch)}` : ''}${r.prUrl ? `  ${line(r.prUrl)}` : ''}${controlPr(r.controlPr)}  factory retry ${r.key}`;
     case 'failed-triage':
       // No brief exists, so there is nothing to retry: the owner sends the request again. An

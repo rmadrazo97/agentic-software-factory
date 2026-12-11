@@ -79,7 +79,15 @@ import {
   TIERS,
   WAIT_KINDS,
 } from './states.js';
-import { BriefBodySchema, STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
+import {
+  BriefBodySchema,
+  NO_CHANGE_NEXT,
+  NO_CHANGE_OUTCOMES,
+  STEP_KINDS,
+  STEP_LIMITS,
+  StepInputSchema,
+  VERDICTS,
+} from './steps.js';
 // AU-7: the optional `vmToolchains` action (the PoC VM's toolchains, wanted against found).
 import { SLOT_LOGIN_STATES, VmToolchainsViewSchema } from './toolchains.js';
 import { APP_TRACKER_LABEL_STATES } from './tracker.js';
@@ -327,6 +335,18 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       prUrl: url.nullable(),
       /** v0.3: an onboarding run's control-repo pull request, when one was opened. */
       controlPr: ControlPrSchema.optional(),
+      /**
+       * GH-105: a build step that changed no files (reason `no-change` or `blocked-prerequisite`):
+       * its `run.no_change` row, the reason masked (null when the step gave none) and one next action.
+       */
+      noChange: z
+        .object({
+          outcome: z.enum(NO_CHANGE_OUTCOMES),
+          reason: z.string().min(1).max(STEP_LIMITS.noChangeReason).nullable(),
+          next: z.enum(NO_CHANGE_NEXT),
+        })
+        .strict()
+        .optional(),
     })
     .strict(),
   /**

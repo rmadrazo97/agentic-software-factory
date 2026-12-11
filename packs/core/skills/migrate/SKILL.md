@@ -30,7 +30,10 @@ Lead with the answer: one line, then the detail. Any text a person reads (a summ
 
 ## Your report
 Return the build report: `summary` lists the targets you changed, the ones you left and why, and
-the area; `testsRun` lists each `command` you ran and whether it `passed`. An example:
+the area; `testsRun` lists each `command` you ran and whether it `passed`. If you changed no file,
+add `noChange`: its `outcome` (`no-change`, or `blocked-prerequisite` when the brief depends on work
+not on the main branch yet), a short `reason`, and the `next` action (`retry-later`, `answer` or
+`close`). An example:
 
 ```json
 {"summary": "Removed 6 unused exports in src/billing (one area). Left formatAmount: a text match in docs/api.md.", "testsRun": [{"command": "npm test", "passed": true}]}

@@ -10,13 +10,20 @@ import {
   isKeyRoute,
   isRiskLevel,
   isRunFailCheck,
+  NO_CHANGE_NEXT,
+  NO_CHANGE_OUTCOMES,
+  type NoChangeNext,
+  type NoChangeOutcome,
+  noChangeLine,
+  noChangeNext,
+  noChangeNextLine,
   RUN_FAIL_CHECK_LINES,
   type SlotsView,
   type VmToolchainsView,
 } from '@asf/api';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
-import { renderEvent, renderFactoryStatus, renderItemHeader } from '../render.js';
+import { line, renderEvent, renderFactoryStatus, renderItemHeader } from '../render.js';
 import { renderMonth } from '../render-budget.js';
 import { itemStatus } from './accept.js';
 import { instanceStatusLine } from './instances.js';
@@ -162,10 +169,39 @@ export function riskLines(events: ItemStatus['events']): string[] {
 export function failureLine(s: ItemStatus, events: ItemStatus['events'] = s.events): string | undefined {
   const run = s.run;
   if (run?.state !== 'failed') return undefined;
+  // GH-105: a build step that changed no files says why (or that it gave no reason) and what next.
+  const noChange = noChangeLines(s, events);
+  if (noChange) return noChange;
   const row = failedRow(s, events);
   const check = (row?.data as { check?: unknown } | undefined)?.check;
   if (!row || !isRunFailCheck(check)) return undefined;
   return `failed: ${row.reason ?? run.reason ?? 'unknown'} (${check}): ${RUN_FAIL_CHECK_LINES[check]}`;
+}
+
+/**
+ * GH-105: for a run failed `no-change` or `blocked-prerequisite`, its `run.no_change` row in words:
+ * the outcome and the step's masked reason (or that it gave none), then the one next action. A row
+ * not in `events` still reads as a no-change with the reason missing.
+ */
+export function noChangeLines(s: ItemStatus, events: ItemStatus['events'] = s.events): string | undefined {
+  const run = s.run;
+  if (run?.state !== 'failed' || (run.reason !== 'no-change' && run.reason !== 'blocked-prerequisite')) {
+    return undefined;
+  }
+  const row = [...events].reverse().find((e) => e.event === 'run.no_change' && e.runId === run.id);
+  const d = row?.data as { outcome?: unknown; reason?: unknown; next?: unknown } | undefined;
+  const outcome = isNoChangeOutcome(d?.outcome) ? d.outcome : run.reason;
+  const reason = typeof d?.reason === 'string' ? line(d.reason) : null;
+  const next = isNoChangeNext(d?.next) ? d.next : noChangeNext(outcome, reason !== null);
+  return `${noChangeLine({ outcome, reason })}\n${noChangeNextLine(next, s.item.key)}`;
+}
+
+function isNoChangeOutcome(v: unknown): v is NoChangeOutcome {
+  return (NO_CHANGE_OUTCOMES as readonly unknown[]).includes(v);
+}
+
+function isNoChangeNext(v: unknown): v is NoChangeNext {
+  return (NO_CHANGE_NEXT as readonly unknown[]).includes(v);
 }
 
 /** The latest run's `run.transition` to `failed` in `events`, if there. */
@@ -187,11 +223,14 @@ const FAILURE_PAGES_MAX = 50;
  */
 export async function failureLineOf(client: ApiClient, key: string, s: ItemStatus): Promise<string | undefined> {
   if (s.run?.state !== 'failed' || failedRow(s, s.events) !== undefined) return failureLine(s);
+  // GH-105: the `run.no_change` row is written just before the failed row, so it is on its page.
+  const lastPage = (events: ItemStatus['events']) =>
+    noChangeLines(s, [...s.events, ...events]) ?? failureLine(s, events);
   let since = s.lastLogId;
   for (let n = 0; n < FAILURE_PAGES_MAX; n += 1) {
     const page = await itemStatus(client, key, since);
     if (page.events.length === 0 || page.lastLogId <= since) return undefined;
-    if (failedRow(s, page.events) !== undefined) return failureLine(s, page.events);
+    if (failedRow(s, page.events) !== undefined) return lastPage(page.events);
     since = page.lastLogId;
   }
   return undefined;
@@ -260,7 +299,8 @@ export async function statusCommand(
     for (const e of s.events) {
       if (e.id <= since) continue;
       deps.io.out(renderEvent(e));
-      if (e.event === 'run.transition') seen.push(e);
+      // GH-105: and the `run.no_change` row a no-change failure is said from.
+      if (e.event === 'run.transition' || e.event === 'run.no_change') seen.push(e);
     }
     since = Math.max(since, s.lastLogId);
   }

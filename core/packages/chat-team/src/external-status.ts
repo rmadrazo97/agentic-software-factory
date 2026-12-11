@@ -47,6 +47,9 @@ export const FAILED_REASON_OF: Readonly<Record<RunReason, FailedReason>> = Objec
   harness: 'could not finish',
   interrupted: 'could not finish',
   'proxy-lost': 'could not finish',
+  // GH-105: a build step that changed no files, with its reason on the run's own log.
+  'no-change': 'could not finish',
+  'blocked-prerequisite': 'could not finish',
   'forbidden-path': 'needs a person',
   // autonomy AU-3: a change request past the review fix budget (handed over, or failed).
   review: 'needs a person',

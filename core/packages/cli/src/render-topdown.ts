@@ -12,6 +12,8 @@ import {
   localModeLine,
   NEEDS_YOU_RAISED_MAX,
   type NeedsYouRow,
+  noChangeLine,
+  noChangeNextLine,
   type SessionInput,
 } from '@asf/api';
 import { diffExplainRows, formatExplainValue } from './commands/explain.js';
@@ -368,6 +370,15 @@ function needsYouRowLine(r: NeedsYouRow): string {
           : `review: ${line(r.prUrl)}`,
       );
     case 'failed-run':
+      // GH-105: a no-change run gives its reason and one next action instead.
+      if (r.noChange) {
+        return itemLine(
+          r.key,
+          r.app,
+          r.title,
+          `${line(noChangeLine(r.noChange))}; ${noChangeNextLine(r.noChange.next, r.key)}`,
+        );
+      }
       return itemLine(r.key, r.app, r.title, `failed (${r.reason}): factory retry ${r.key}`);
     case 'failed-triage':
       return itemLine(r.key, r.app, null, `triage failed (${r.reason}): request again`);
