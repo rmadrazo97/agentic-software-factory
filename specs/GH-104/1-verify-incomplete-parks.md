@@ -1,8 +1,10 @@
-# Park a run in full review when verify ends without a report at its turn or time limit
+# Park the run in full review when verify stops at its turn or time limit
 
 ## Goal
 
 A verify step that runs out of turns or time without returning a review brief must no longer fail a run whose build finished and whose CI passed. The run keeps its pull request, the item is parked in review with tier `full-review`, and both the pull request and the item status say verify was incomplete and why, so the owner can review by hand. Factory operators and pull request owners stop losing finished work (the GH-92 case: verify ended `max-turns` after 31 turns, the run failed `harness` with check `no-report`, and a 20-minute retry was needed).
+
+Implement as specified in `specs/GH-104/1-verify-incomplete-parks.md`.
 
 ## Today
 
@@ -14,6 +16,7 @@ A verify step that runs out of turns or time without returning a review brief mu
   - a parsed review brief sets `factory/verify`, chooses the tier, posts the stamped review comment and moves the run to `waiting`/`review` and the item `running` to `in_review`.
 - The same `budgetLeftMs` gates the other steps a run in review can take: a fix (`review/fix.ts:99-100`, no budget fails the run `limit`), a conflict fix (`review/conflict.ts:108`, no budget hands the pull request to a person with `conflict.needs_you`, why `budget`, and does not fail the run) and the review agent (`review/agent.ts:212`, no budget logs no verdict and goes on to the merge check).
 - A fix that starts moves the run `waiting` to `running` and nulls its tier in one transaction (`fix.ts`, the `fix.started` row); its own push moves the run back to `waiting`/`ci` directly, not through `headMoved`. `headMoved` (`poller.ts`) handles a push by someone else.
+- A step the run's call or dollar cap ends (`run-cap`, `call-cap`) returns `timedOut: true` too (`run/executor.ts:1021-1025`), so to `startVerify` a cap stop looks like a time-limit stop.
 - The harness reports a turn-limit stop as `result.result.errorCode === 'max-turns'` (`HarnessErrorCode` in `core/packages/seams/src/types.ts`).
 - Tests: `core/packages/service/src/review/poller.test.ts` asserts today that a verify `timedOut` run fails `limit` with `factory/verify` unset, and that a run with no wall-clock budget left fails `limit` and starts nothing.
 - Status: `core/packages/service/src/run/status.ts` builds the item row and run view from the run (`tier`, `reason`, `waitKind`, ...); run fields come from `core/packages/api/src/store.ts` (`Run`, `RunPatch`) and the store package (`core/packages/store`).
@@ -25,10 +28,10 @@ A verify step that runs out of turns or time without returning a review brief mu
    - `verifyIncomplete: 'max-turns' | 'time-limit' | null` (`runs.verify_incomplete`, limited to the two causes);
    - `budgetFromMs: number | null` (`runs.budget_from_ms`, a non-negative integer): the run's `wallMs` at which an owner action restarted the run's time budget.
 2. `budgetLeftMs(run, timeoutMinutes)` in `review/steps.ts` becomes `timeoutMinutes * 60_000 - (run.wallMs - (run.budgetFromMs ?? 0))`. With `budgetFromMs` null it is exactly today's value. Every caller (verify, fix, conflict, review agent) uses it unchanged.
-3. In `startVerify`, the pre-step budget check (verify.ts:310-313) no longer fails the run: with no budget left it parks the run as an incomplete verify with cause `time-limit` on the current head (item 6 below), runs no step and returns `{ posted, statusSet, verdict: null }`. This covers a run that used its time before verify, and a run parked at its time limit whose head then moved.
+3. In `startVerify`, the pre-step budget check (verify.ts:310-313) no longer fails the run: with no budget left it runs no step and, if the run is still `waiting` (`runIs(ctx, run.id, 'waiting')`, the same re-read the after-step path makes at verify.ts:349; otherwise it returns `NOT_REVIEWED` with no status or comment), parks the run as an incomplete verify with cause `time-limit` on the current head (item 6 below) and returns `{ posted, statusSet, verdict: null }`. This covers a run that used its time before verify, and a run parked at its time limit whose head then moved.
 4. After the step ran, after the existing `paused`, `deferred`, `refused`, `killed` and "run still waiting" checks:
    - Parse the report first. A valid review brief is handled exactly as today, whatever `timedOut` or `errorCode` say.
-   - With no valid review brief: `result.timedOut` is an incomplete verify with cause `time-limit`; `result.result.errorCode === 'max-turns'` is an incomplete verify with cause `max-turns`; anything else fails the run as today (`harness`, `no-report` or `report-parse`).
+   - With no valid review brief: `result.timedOut` is an incomplete verify with cause `time-limit` (this includes a step ended by the run's call or dollar cap, which the executor reports as `timedOut`; no separate cause is added); `result.result.errorCode === 'max-turns'` is an incomplete verify with cause `max-turns`; anything else fails the run as today (`harness`, `no-report` or `report-parse`).
 5. A valid report also clears both new fields: the transaction that records the report's tier sets `verifyIncomplete` and `budgetFromMs` to null.
 6. An incomplete verify parks the run instead of failing it, in this order:
    - sets `factory/verify` on the head to `failure` with the description `Verify incomplete (max-turns): review by hand` or `Verify incomplete (time limit): review by hand`;
@@ -37,7 +40,7 @@ A verify step that runs out of turns or time without returning a review brief mu
    - stores no auto-merge report (the report is report-only, and tier `full-review` already means the service never merges the head without the owner's approval);
    - returns `{ posted, statusSet, verdict: null }`.
 7. Later steps on a parked run (the run is `waiting`/`review` with `verifyIncomplete` set):
-   - **Head moved** (someone else pushed; `headMoved` in `poller.ts`): the existing transaction also sets `verifyIncomplete` and `budgetFromMs` to null. The new head is checked and verified as today with what is left of the run's budget; with none left, item 3 parks it again (cause `time-limit`) on the new head, with a new comment (the stamp names the new head). It never fails `limit`.
+   - **Head moved** (someone else pushed; `headMoved` in `poller.ts`): the existing transaction also sets `verifyIncomplete` to null on any run. It sets `budgetFromMs` to null only on a run in its review wait (`waitKind: 'review'`, the case where it moves the run back to CI). A run waiting on CI (`waitKind: 'ci'`) keeps `budgetFromMs`: that covers a run whose owner-requested fix pushed and a run retried from verify (spec 3), so the head that replaces it is verified under the budget the owner granted. The new head is checked and verified as today with what is left of the run's budget; with none left, item 3 parks it again (cause `time-limit`) on the new head, with a new comment (the stamp names the new head). It never fails `limit`.
    - **Owner requests changes** (`reviewPhase` starts a fix with `cause: 'review'` and the owner's `review`): in `startFix`, before the budget check at fix.ts:99, a run with `verifyIncomplete` set gets a fresh time budget: the check uses `budgetFromMs = run.wallMs`, and the `fix.started` transaction stores `budgetFromMs = run.wallMs` and sets `verifyIncomplete` to null (beside the tier it already nulls). The fix-step count budget (`fitsBudget`, checked first) is unchanged. The fix's own push keeps `budgetFromMs`, so the fixed head is verified under the same fresh budget; that verify's report clears it (item 5). A fix the review agent asks for (`agentText`) gets no fresh budget.
    - **Any fix that starts** (checks, review, the review agent's request, or a conflict fix): the transaction that already nulls the tier (the `fix.started` row in `fix.ts`, and the same row with cause `conflict` in `conflict.ts`) also sets `verifyIncomplete` to null, since the head it judged is being replaced. Only the owner's review restarts the budget (above).
    - **Conflict fix** (`conflictPhase`): otherwise unchanged. With no budget left it already hands the pull request to a person (`conflict.needs_you`, why `budget`) and the run stays parked; it does not fail.
@@ -47,7 +50,7 @@ A verify step that runs out of turns or time without returning a review brief mu
 
 Likely files: `review/verify.ts`, `review/steps.ts` (`budgetLeftMs`), `review/fix.ts`, `review/conflict.ts`, `review/poller.ts`, `review/render.ts` (comment text), `items/updates.ts` (`tierReportPending`), `api/src/states.ts` (`TIER_REASONS` gains `verify-incomplete`), `api/src/events.ts` (`verify.incomplete` row schema), `api/src/store.ts` (`Run.verifyIncomplete`, `Run.budgetFromMs`, `RunPatch`), `api/src/actions.ts` (status output), a new store migration adding nullable `runs.verify_incomplete` (limited to the two causes) and `runs.budget_from_ms`, `store/src/rows.ts` and `store/src/runs.ts`, `service/src/run/status.ts`, `cli/src/render.ts`.
 
-Review and pull requests (`core/OWNERS`): the `packages/api` change and the store migration (`packages/store/migrations/**`) are each `full` review and each its own pull request, merged first; the store code (`packages/store/src/**`) is `standard` but lands with the migration it reads.
+Review (`core/OWNERS`): the `packages/api` change and the store migration (`packages/store/migrations/**`) are `full` review; the store code (`packages/store/src/**`) is `standard`.
 
 ## Decisions
 
@@ -56,7 +59,8 @@ Review and pull requests (`core/OWNERS`): the `packages/api` change and the stor
 - Parking applies wherever `startVerify` runs: CI has finished and is not red. A repo with no CI checks (verify after the no-checks grace) is parked too; its tier is `full-review` either way. Assumption: this is wanted, as the PR would otherwise be lost the same way.
 - No time left before verify parks (cause `time-limit`) instead of failing `limit`: the build finished and CI passed, so the pull request is kept for the owner, whether the time ran out in the build, in an earlier verify, or before the verify of a moved head. This is the backstop that keeps every path through `startVerify` from failing `limit` after a park.
 - An owner's request for changes on a parked run restarts the run's time budget (`budgetFromMs`): the owner asked for the work, and this is the same limit a fresh run would get, so nothing runs with a higher limit. A head moved by someone else does not restart it: its verify uses what is left, and parks again when nothing is. A conflict fix and the review agent do not restart it either (no owner asked).
-- `budgetFromMs` is the one budget-start field: spec 3's retry sets it too. It is cleared when the head moves (`headMoved`) and when a verify produces a report, so the restart covers only the verify (and fix) it was given for.
+- `budgetFromMs` is the one budget-start field: spec 3's retry sets it too. It is cleared when a verify produces a report, and when the head moves on a run in its review wait, so the restart covers only the verify (and fix) it was given for; a push by someone else while the granted verify waits on CI does not take the grant away.
+- A cap stop parks as `time-limit`, not as a cause of its own: the simpler way, and to the owner both mean the step ran out of what the run may spend. The caps are per run and a retry from verify (spec 3) reuses the run, so a retry of a cap-stopped verify stops at the cap again; until the Policy's cap is raised, the owner reviews by hand.
 - `factory/verify` is set to `failure`, the same state a failing verdict sets today. The service's own merge does not read it (`tryMerge` and auto-merge use `ciChecks`, which drops every `factory/*` context, `review/rules.ts:28`); whether a person can merge the pull request before acting depends on the repo's branch rules (a rule that requires `factory/verify` to pass blocks it), exactly as for a failing verdict today. Tier `full-review` means the service merges only after the owner approves the head.
 - The cause is stored on the run (a column) rather than read back from the log, so status, the tracker comment and the retry in spec 3 read one field.
 - No auto-merge report is written for a park; `tierReportPending` skips parked runs instead, so the tracker comment is not delayed and no report-only row has to be invented.
@@ -75,6 +79,10 @@ Review and pull requests (`core/OWNERS`): the `packages/api` change and the stor
 - In that case the PR and the item status both carry a note saying verify was incomplete and why (max-turns, or the time limit).
 - Verify hitting its time limit without a report is handled the same way as hitting its turn limit.
 - A verify step that returns a report with a failing verdict still produces the same outcome as before.
+- With no time left before verify, the run is parked as time-limit with no step run (not failed limit), after re-reading that it is still waiting. A verify step ended by the run's call or dollar cap also parks as time-limit.
+- budgetLeftMs counts wall time from the run's budgetFromMs (null: from the start of the run). budgetFromMs is cleared by a verify report, and by a head move only on a run in its review wait; a run waiting on CI keeps it.
+- An owner's request for changes on a run with verifyIncomplete set starts the fix with a fresh time budget: fix.started stores budgetFromMs as the run's wallMs and clears verifyIncomplete. A fix the review agent asks for gets no fresh budget.
+- tierReportPending returns false for a run with verifyIncomplete set, so the tracker's needs-you comment for a parked run is not held for TIER_REPORT_GRACE_MS.
 - Tests for this behaviour are in the service package's review poller tests, and only the touched test files are run.
 
 ## Tests
@@ -85,10 +93,13 @@ In `core/packages/service/src/review/poller.test.ts` (run alone):
 - the existing "no wall-clock budget left fails the run with limit and starts nothing" is rewritten: no step starts, and the run is parked with cause `time-limit` (status, comment, tier, moves as above).
 - a parsed review brief with a failing verdict: same status, tier, comment and moves as before; `verifyIncomplete` and `budgetFromMs` null.
 - no report without `max-turns` or `timedOut`: still fails `harness`/`no-report`; invalid report still `report-parse`.
-- head moved after a time-limit park (`wallMs` at the timeout): `verifyIncomplete` and `budgetFromMs` are null after the move; once CI on the new head is green, no step starts and the run parks again with cause `time-limit`, with a second `verify-incomplete` comment stamped with the new head; the run is never `failed`.
+- head moved after a time-limit park (`wallMs` at the timeout, the run in its review wait): `verifyIncomplete` and `budgetFromMs` are null after the move; once CI on the new head is green, no step starts and the run parks again with cause `time-limit`, with a second `verify-incomplete` comment stamped with the new head; the run is never `failed`.
 - owner requests changes on a time-limit park (`wallMs` at the timeout): the fix step starts (not failed `limit`); the `fix.started` transaction set `budgetFromMs` to the old `wallMs` and `verifyIncomplete` to null; after the fix's push and green CI, verify of the new head runs a step; with a report, `budgetFromMs` is null again.
-- a fix that starts on a max-turns park (CI on the head turned red, or the review agent asked for changes with budget left): `verifyIncomplete` is null after `fix.started`, and `budgetFromMs` stays null.
+- the review agent asks for changes on a max-turns park with budget left: the fix starts; `verifyIncomplete` is null after `fix.started`, and `budgetFromMs` stays null.
 - the review agent asks for changes on a time-limit park (no time left): no fix starts, the run stays `waiting`/`review` with `verifyIncomplete` set, not failed.
+- after an owner-requested fix on a time-limit park pushed, a push by someone else while the run waits on CI keeps `budgetFromMs`, and verify of the new head runs a step.
+- verify ended by the run's call cap (`timedOut` from the cap) with no report parks with cause `time-limit`.
+- a run killed or expired while the no-budget park is about to happen (not `waiting` on re-read): no `factory/verify` status and no comment.
 - a conflicting pull request on a time-limit park (conflict fixes on): `conflict.needs_you` with why `budget`, the run stays `waiting`/`review` with `verifyIncomplete` set, not failed.
 - a replayed park (the stamp already on the pull request) posts no second comment.
 - status: the item's status output carries `verifyIncomplete` (in the same test file, through the status action, or in `run/status` tests if they exist for the row).

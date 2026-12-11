@@ -4,6 +4,8 @@
 
 Large pull requests must be verifiable. Verify gets a turn budget that grows with the size of the diff it reviews, from today's 30 turns up to a fixed upper limit, so a big change is less likely to stop at the turn limit without a report (the GH-92 case stopped after 31 turns).
 
+Implement as specified in `specs/GH-104/2-verify-turns-scale.md`.
+
 ## Today
 
 - `STEP_LIMITS.verifyTurns` is 30 (`core/packages/api/src/steps.ts`); `STEP_LIMITS.diffBytes` (200 KiB) caps the diff verify reads and sets `diffTruncated` beyond it.
@@ -34,7 +36,7 @@ Large pull requests must be verifiable. Verify gets a turn budget that grows wit
 
 Likely files: `run/limits.ts`, `review/verify.ts`, `service/src/context.ts`, `run/executor.ts`, `api/src/steps.ts`, `api/src/harness.ts`, `api/src/events.ts`, `seams/src/types.ts` (doc comment), `seams/src/fakes/harness.ts`, `seams/src/contract/harness.ts`, `harness-claude/src/launch.ts`, and the seat-box table.
 
-Review and pull requests (`core/OWNERS`): the `packages/api` change, the `packages/seams` change and `packages/service/src/context.ts` are each `full` review and each its own pull request, merged first; `packages/harness-claude` is `full` review too. This spec adds no migration and no store change.
+Review (`core/OWNERS`): the `packages/api` change, the `packages/seams` change, `packages/service/src/context.ts` and `packages/harness-claude` are `full` review. This spec adds no migration and no store change.
 
 ## Decisions
 
@@ -53,6 +55,9 @@ Review and pull requests (`core/OWNERS`): the `packages/api` change, the `packag
 ## Acceptance criteria
 
 - Verify on a large diff gets more turns than on a small diff, or reads the diff in chunks, up to a fixed upper limit. A test shows the budget for small and large diffs.
+- runVerifyStep always sets maxTurns on the verify request (verifyTurnsFor: 30 to 60). The executor launches verify with req.maxTurns ?? STEP_LIMITS.verifyTurns.
+- The Claude harness and the fake harness take a verify launch's maxTurns only as an integer from 30 to 60 and refuse anything else with bad-turns; such a launch ends refused, and the run fails sandbox (it is not parked).
+- verify.done carries the turn budget used as an optional turns field; rows written without it still parse.
 - Tests for this behaviour are in the service package's tests next to the turn-limit code, and only the touched test files are run.
 
 ## Tests
@@ -71,7 +76,7 @@ Review and pull requests (`core/OWNERS`): the `packages/api` change, the `packag
 
 ## Risks
 
-- In count mode a run's call cap is `2 x maxTurns` of the runner; a longer verify uses more of it. Check that a 60-turn verify fits under the default cap, and that hitting the cap defers rather than fails.
+- In count mode a run's call cap is `2 x maxTurns` of the runner; a longer verify uses more of it. Check that a 60-turn verify fits under the default cap. Hitting the cap ends the step as `timedOut` (`run/executor.ts:1021-1025`): before spec 1 that fails the run `limit`; with spec 1 it parks the run as `time-limit`.
 - The step table is shared by the sandbox and seat-box hosts; both must accept the bounded verify turns.
 - Every reader of `STEP_TOOLS[kind].maxTurns` (`turnsFor`, the fake harness, the contract, the seat-box table) must handle the new range form; a reader that treats any non-`'limits'` value as a number breaks.
 - Reviewer focus: the harness check that the launch's turns stay in range.
