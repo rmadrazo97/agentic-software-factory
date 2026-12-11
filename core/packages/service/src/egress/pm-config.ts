@@ -162,7 +162,8 @@ export const USER_FILES = { npmrc: '.npmrc', uv: '.config/uv/uv.toml' } as const
  * npm (`min-release-age`, days) and pnpm 10 (`minimum-release-age`, minutes); each ignores the other's
  * keys. pnpm 11 reads no setting but auth from `.npmrc`: it gets them from the `pnpm_config_*`
  * variables (`packageManagerEnv`, and the exception in `stepPackageConfig`). uv reads `uv.toml`
- * (`exclude-newer` takes a duration). No user file can deny one version (FL-1), so a `MAL-` version is refused by `checkLockfile`, not here.
+ * (`exclude-newer` takes a duration). No user file can deny one version (FL-1), so a `MAL-` version
+ * is refused by `checkLockfile`, not here.
  */
 export function packageManagerFiles(exception: CooldownException | null): PackageManagerFiles {
   if (exception !== null) {
