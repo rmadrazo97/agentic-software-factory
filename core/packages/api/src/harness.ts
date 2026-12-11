@@ -40,11 +40,18 @@ export const CLAUDE_PERMISSION_MODE = 'dontAsk';
 /** *(S0 question 1)* Nobody answers prompts: anything that would prompt is denied. */
 export const CLAUDE_PERMISSION_PROMPTS = 'none';
 
+/**
+ * A step kind's turns: fixed (a number), `limits` (the launch's `maxTurns`, from the item's
+ * `limits.maxTurns`), or bounded (GH-104 spec 2: the launch's `maxTurns`, which must be an integer
+ * from `min` to `max`; anything else is refused, never clamped).
+ */
+export type StepTurns = number | 'limits' | { readonly min: number; readonly max: number };
+
 /** Per step kind: `--tools`, `--allowedTools` (null: flag absent), whether the `factory` MCP server is configured, turns. */
 export const STEP_TOOLS: Readonly<
   Record<
     StepKind,
-    { tools: readonly string[]; allowedTools: readonly string[] | null; mcp: boolean; maxTurns: number | 'limits' }
+    { tools: readonly string[]; allowedTools: readonly string[] | null; mcp: boolean; maxTurns: StepTurns }
   >
 > = {
   triage: { tools: [], allowedTools: null, mcp: false, maxTurns: STEP_LIMITS.triageTurns },
@@ -64,7 +71,8 @@ export const STEP_TOOLS: Readonly<
     tools: ['Read', 'Grep', 'Glob'],
     allowedTools: ['Read', 'Grep', 'Glob', GET_STEP_INPUT_TOOL_ID],
     mcp: true,
-    maxTurns: STEP_LIMITS.verifyTurns,
+    // GH-104 spec 2: grows with the diff (`verifyTurnsFor`), within this range.
+    maxTurns: { min: STEP_LIMITS.verifyTurns, max: STEP_LIMITS.verifyTurnsMax },
   },
   /** v0.3 §3.1: writes `specs/<key>/**` only (`STEP_WRITE_SCOPE`); no shell; 40 turns *(ours)*. */
   spec: {
@@ -153,7 +161,7 @@ export const SANDBOX_TOOLS_BY_KIND: Readonly<Record<StepKind, readonly SandboxTo
 export const SEAT_BOX_STEP_TOOLS: Readonly<
   Record<
     StepKind,
-    { tools: readonly string[]; allowedTools: readonly string[] | null; mcp: boolean; maxTurns: number | 'limits' }
+    { tools: readonly string[]; allowedTools: readonly string[] | null; mcp: boolean; maxTurns: StepTurns }
   >
 > = Object.fromEntries(
   Object.entries(STEP_TOOLS).map(([kind, row]) => [
