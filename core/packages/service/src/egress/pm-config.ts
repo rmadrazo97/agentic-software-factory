@@ -161,8 +161,8 @@ export const USER_FILES = { npmrc: '.npmrc', uv: '.config/uv/uv.toml' } as const
  * Supply chain's user-level defaults, and the exception when there is one. `.npmrc` is read by both
  * npm (`min-release-age`, days) and pnpm 10 (`minimum-release-age`, minutes); each ignores the other's
  * keys. pnpm 11 reads no setting but auth from `.npmrc`: it gets them from the `pnpm_config_*`
- * variables (`packageManagerEnv`, and the exception in `stepPackageConfig`). uv reads `uv.toml` (`exclude-newer` takes a duration). No user file can deny one version
- * (FL-1), so a `MAL-` version is refused by `checkLockfile`, not here.
+ * variables (`packageManagerEnv`, and the exception in `stepPackageConfig`). uv reads `uv.toml`
+ * (`exclude-newer` takes a duration). No user file can deny one version (FL-1), so a `MAL-` version is refused by `checkLockfile`, not here.
  */
 export function packageManagerFiles(exception: CooldownException | null): PackageManagerFiles {
   if (exception !== null) {
@@ -206,8 +206,8 @@ export function packageManagerFiles(exception: CooldownException | null): Packag
  * `pnpm-workspace.yaml` (its settings win), so pnpm also gets `--ignore-scripts` on the command
  * line (`INSTALL_PLAN`) and the release age stays the lockfile check's. pnpm 11.1.3 (2026-12-11)
  * ignores the `npm_config_*` variables and `.npmrc` settings and honours the `pnpm_config_*` ones
- * set here (a project `pnpm-workspace.yaml` still wins). uv 0.11.32
- * (`uv lock --help`: `--exclude-newer` [env: UV_EXCLUDE_NEWER=]) takes `UV_EXCLUDE_NEWER="7 days"`
+ * set here; the variable also outranks a project `pnpm-workspace.yaml` for `minimumReleaseAge`.
+ * uv 0.11.32 (`uv lock --help`: `--exclude-newer` [env: UV_EXCLUDE_NEWER=]) takes `UV_EXCLUDE_NEWER="7 days"`
  * over `[tool.uv] exclude-newer` in `pyproject.toml`. Still defaults: the run's own flags win, so
  * `checkLockfile` stays the control.
  */
