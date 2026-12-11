@@ -12,7 +12,7 @@ Implement as specified in `specs/GH-104/3-retry-from-verify.md`. Build it after 
 - Its output is `{ key, runId, state: 'queued' }` (`retry` in `core/packages/api/src/actions.ts`). The CLI test `core/packages/cli/src/commands.test.ts:257` stubs that output with `state: 'queued'`.
 - After spec 1, a verify-incomplete item is `in_review`, its run `waiting`/`review` with `verifyIncomplete` set and its pull request open; `retry` refuses it (`not-failed`).
 - `headMoved` in `core/packages/service/src/review/poller.ts` already moves a run from `waiting`/`review` back to `waiting`/`ci` (item `in_review` to `running`); the poller's `ciPhase` then runs `startVerify` on the head once CI is finished.
-- After spec 1, `budgetLeftMs` measures the run's time budget from `budgetFromMs` (null: from the start of the run); `budgetFromMs` is cleared on a head move and on a verify report; `startVerify` with no budget left parks the run as `time-limit` instead of running a step, which is the case after a time-limit stop.
+- After spec 1, `budgetLeftMs` measures the run's time budget from `budgetFromMs` (null: from the start of the run); `budgetFromMs` is cleared by a head move on a run in its review wait and by a verify report (a run waiting on CI keeps it); `startVerify` with no budget left parks the run as `time-limit` instead of running a step, which is the case after a time-limit stop.
 - Spec 1's park comment is stamped `verify-incomplete` with the run and head (`postStampedComment`, `core/packages/service/src/publish/stamp.ts`), so a second park on the same head would find the first comment's stamp and post nothing.
 
 ## Change
@@ -72,4 +72,4 @@ In `core/packages/cli/src/commands.test.ts`: the retry case at line 257 keeps `s
 - A concurrent kill or merge between the retry and the poll: the move must be a guarded transaction (`StoreConflictError` gives the existing `conflict` error).
 - A verify stopped by the run's call or dollar cap parks as `time-limit` (spec 1); the caps are per run and the retry reuses the run, so the retried verify stops at the cap again until the Policy's cap is raised.
 - The stamp line is matched exactly (`hasStamp`); an attempt suffix on attempt 1 would make a replayed first park post twice.
-- Reviewer focus: `budgetFromMs` is set only by the retry and spec 1's owner-requested fix, and cleared by a head move and a verify report.
+- Reviewer focus: `budgetFromMs` is set only by the retry and spec 1's owner-requested fix, and cleared by a head move on a run in its review wait and by a verify report.
