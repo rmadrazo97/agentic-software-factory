@@ -35,7 +35,7 @@ The diagnostic codes are listed in `src/diagnostics.ts`. They match the list in 
 ## Vendored upstream files
 
 The 9 schema files, `SPEC.md` and `LICENSE` from `warpdotdev/open-factory-spec` at commit
-`a2e08ab586c0c962b19a74cec89781c8bd6f88fa` belong in `vendor/ofs-a2e08ab/`, copied byte for byte. The
+`a2e08ab586c0c962b19a74cec89781c8bd6f88fa` are in `vendor/ofs-a2e08ab/`, copied byte for byte. The
 schemas go in `schemas/`. A `CHECKSUMS` file in `sha256sum` format lists every one of them, and
 `verifyChecksums` checks it. Biome does not touch this folder. If the schemas are missing, the schema
 layer fails closed: it reports an `ofs-schema` error and the tree is not passed.

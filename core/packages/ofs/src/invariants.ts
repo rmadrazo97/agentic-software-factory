@@ -295,19 +295,20 @@ export function checkInvariants(tree: OfsTree): Diagnostic[] {
   }
   for (const [name, doc] of tree.automations) {
     const a = doc.value;
-    if (set(a.worker) === set(a.stage)) {
+    // SPEC §5.4: worker and stage are mutually exclusive; with neither, the worker is the foreman.
+    if (set(a.worker) && set(a.stage)) {
       err(
         'automation-target',
         doc,
-        [set(a.worker) ? 'stage' : 'worker'],
-        `automation ${quote(name)} must set exactly one of worker and stage`,
+        ['stage'],
+        `automation ${quote(name)} must not set both worker and stage`,
         'Keep one of worker or stage.',
       );
     } else if (set(a.worker)) {
       if (typeof a.worker !== 'string' || !workerNames.has(a.worker)) {
         err('automation-target', doc, ['worker'], `worker ${quote(a.worker)} does not exist`, 'Name a worker.');
       }
-    } else {
+    } else if (set(a.stage)) {
       if (!blueprint) {
         err('automation-target', doc, ['stage'], `stage ${quote(a.stage)} needs a blueprint`, 'Add a blueprint.');
       } else if (typeof a.stage !== 'string' || !stageNames.has(a.stage)) {

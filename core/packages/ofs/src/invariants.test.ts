@@ -104,10 +104,20 @@ const ROWS: Row[] = [
   },
   {
     code: 'automation-target',
-    rule: 'worker XOR stage',
+    rule: 'worker and stage are mutually exclusive',
     pass: (s) => {
       delete auto(s).stage;
       auto(s).worker = 'dev';
+    },
+    fail: (s) => {
+      auto(s).worker = 'dev';
+    },
+  },
+  {
+    code: 'automation-target',
+    rule: 'neither worker nor stage is valid: the foreman is the target (SPEC §5.4)',
+    pass: (s) => {
+      delete auto(s).stage;
     },
     fail: (s) => {
       auto(s).worker = 'dev';

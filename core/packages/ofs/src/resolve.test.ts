@@ -252,6 +252,23 @@ const ROWS: Row[] = [
     expected: 'dev',
   },
   {
+    rule: 'an automation with neither worker nor stage targets the foreman (SPEC §5.4)',
+    tree: (s) => {
+      delete auto(s).stage;
+    },
+    at: ['automations', 'nightly', 'worker'],
+    expected: 'lead',
+  },
+  {
+    rule: 'an automation with no worker resolves from the foreman’s settings',
+    tree: (s) => {
+      delete auto(s).stage;
+      worker(s, 'lead').model = 'foreman-model';
+    },
+    at: ['automations', 'nightly', 'harness'],
+    expected: { type: DEFAULT, model: 'foreman-model' },
+  },
+  {
     rule: 'scorers resolve from scorerDefaults only (not workerDefaults)',
     tree: (s) => {
       s.factory.scorerDefaults = { model: 'judge' };

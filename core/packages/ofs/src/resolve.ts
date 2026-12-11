@@ -1,7 +1,8 @@
 // O5 OFS resolution (plan-ofs §2.1 "Inheritance", §6.8 "Resolution"): the SPEC §4 chains resolved per
 // worker, automation and scorer. The chain is `workerDefaults` → worker → automation; a stage-targeted
-// automation resolves from its stage's worker; scorers resolve from `scorerDefaults` only. The default
-// harness type for the `model:` shorthand is a parameter, never hard-coded.
+// automation resolves from its stage's worker, and one with no worker from the foreman (SPEC §5.4);
+// scorers resolve from `scorerDefaults` only. The default harness type for the `model:` shorthand is a
+// parameter, never hard-coded.
 import { blueprintStages, isRec } from './invariants.js';
 import type { OfsTree } from './parse.js';
 
@@ -128,6 +129,7 @@ export function resolveTree(tree: OfsTree, defaultHarnessType: string): OfsResol
     return [name, { ...r, networkPolicy: np === undefined || np === null ? r.networkPolicy : np }];
   });
   const byWorker = new Map(workers);
+  const foreman = [...tree.workers].find(([, doc]) => doc.value.workerRole === 'foreman')?.[0];
   const stageWorker = new Map<string, unknown>();
   for (const s of blueprintStages(f.blueprint)) if (!stageWorker.has(s.name)) stageWorker.set(s.name, s.stage.worker);
 
@@ -139,9 +141,11 @@ export function resolveTree(tree: OfsTree, defaultHarnessType: string): OfsResol
       const w = stageWorker.get(a.stage);
       const base = typeof w === 'string' ? byWorker.get(w) : undefined;
       if (base) automations.push([name, { ...base, worker: w as string, stage: a.stage }]);
-    } else if (typeof a.worker === 'string') {
-      const base = byWorker.get(a.worker);
-      if (base) automations.push([name, { ...step(base, a, defaultHarnessType), worker: a.worker, stage: null }]);
+    } else {
+      // An omitted (or null) worker targets the foreman (SPEC §5.4).
+      const w = a.worker === undefined || a.worker === null ? foreman : a.worker;
+      const base = typeof w === 'string' ? byWorker.get(w) : undefined;
+      if (base) automations.push([name, { ...step(base, a, defaultHarnessType), worker: w as string, stage: null }]);
     }
   }
 

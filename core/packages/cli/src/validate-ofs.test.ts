@@ -60,6 +60,7 @@ describe('factory validate --ofs-only <dir>', () => {
       'factory.yaml': [
         'schemaVersion: "0.1"',
         'name: demo',
+        'repositories: [{owner: acme, name: api}]',
         'workerDefaults: {model: model-default}',
         'blueprint:',
         '  worker: lead',
