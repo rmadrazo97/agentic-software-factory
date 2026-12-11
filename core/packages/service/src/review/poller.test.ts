@@ -134,8 +134,35 @@ d('review poller', () => {
       allMet: true,
       diffTruncated: false,
       statusSet: 'success',
+      turns: 30,
     });
+    expect(call?.maxTurns).toBe(30);
     expect((await named(run.id, 'tier.chosen'))[0]?.data).toEqual({ tier: 'approve-merge', reasons: [] });
+  });
+
+  it('GH-104 spec 2: verify of a large diff gets more turns than a small one, up to the fixed 60', async () => {
+    const line = (i: number) => `export const v${i} = '${'x'.repeat(60)}';\n`;
+    const big = (lines: number) => ({ 'src/big.ts': Array.from({ length: lines }, (_, i) => line(i)).join('') });
+    const turnsOf = async (files?: Record<string, string>) => {
+      const { run } = await waitingRun(h, files ? { files } : {});
+      await green(run.headSha as string);
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      await tick();
+      const call = h.steps.calls.at(-1);
+      expect(call?.kind).toBe('verify');
+      const done = (await named(run.id, 'verify.done'))[0]?.data as { turns?: number } | undefined;
+      expect(done?.turns).toBe(call?.maxTurns);
+      return call?.maxTurns;
+    };
+    const small = await turnsOf();
+    // About 64 KiB of added lines: 30 + 5 per started 16 KiB above 32 KiB.
+    const large = await turnsOf(big(800));
+    // Far beyond 128 KiB (and cut at 200 KiB): the fixed cap.
+    const huge = await turnsOf(big(4000));
+    expect(small).toBe(30);
+    expect(large).toBeGreaterThan(small as number);
+    expect(large).toBeLessThan(60);
+    expect(huge).toBe(60);
   });
 
   it('a verdict short of pass sets factory/verify to failure and gives full review', async () => {

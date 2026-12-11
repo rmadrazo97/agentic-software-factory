@@ -66,13 +66,16 @@ export interface StepTools {
   allowedTools: readonly string[] | null;
   /** Whether the `factory` MCP server is configured (else the MCP config is empty). */
   mcp: boolean;
-  /** Fixed turns, or `limits` for the item's `limits.maxTurns`. */
-  maxTurns: number | 'limits';
+  /**
+   * Fixed turns, `limits` for the item's `limits.maxTurns`, or a range (verify, GH-104 spec 2): the
+   * launch's `maxTurns`, refused unless an integer from `min` to `max`.
+   */
+  maxTurns: number | 'limits' | { readonly min: number; readonly max: number };
 }
 
 /**
  * The step table of §6 for the harness in the sandbox (v0.5's path, until V6-12). Triage: no tool,
- * no MCP, 2 turns. Verify: read-only, 30 turns.
+ * no MCP, 2 turns. Verify: read-only, 30 to 60 turns.
  */
 export const CLAUDE_STEP_TOOLS: Readonly<Record<StepKind, StepTools>> = STEP_TOOLS;
 
