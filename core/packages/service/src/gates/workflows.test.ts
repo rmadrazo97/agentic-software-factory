@@ -215,6 +215,8 @@ describe('checkWorkflow: declared self-hosted runners (decision 94)', () => {
     'windows-2025',
     'windows-11-arm',
     'windows-2025-vs2026',
+    'ubuntu-latest-16-cores',
+    'windows-latest-8-cores',
     'ubuntu-slim',
     '[ubuntu-latest]',
   ])('a hosted label passes with nothing declared: %s', (label) => {

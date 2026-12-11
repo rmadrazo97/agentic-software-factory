@@ -14,14 +14,15 @@ export const CI_RUNNER_LABEL_RE = /^[A-Za-z0-9._-]+$/;
 
 /**
  * A GitHub-hosted runner label (literal, any case): `ubuntu-*`, `macos-*` or `windows-*` with a
- * version, `latest` or `slim`, then optional `-arm`, `-arm64`, `-intel`, `-large`, `-xlarge` or
- * `-vs<year>` suffixes (`ubuntu-24.04-arm`, `macos-15-xlarge`, `windows-2025-vs2026`). Larger
- * runners with organisation-chosen names are not matched. Matched by name only: a
+ * version, `latest` or `slim`, then optional `-arm`, `-arm64`, `-intel`, `-large`, `-xlarge`,
+ * `-vs<year>` or `-<n>-cores` suffixes (`ubuntu-24.04-arm`, `macos-15-xlarge`,
+ * `windows-2025-vs2026`, `ubuntu-latest-8-cores`). Any other name in those families, and larger
+ * runners with organisation-chosen names, are not matched. Matched by name only: a
  * self-hosted runner registered under such a name is not told apart (registering one needs repo
  * or organisation admin).
  */
 export const HOSTED_RUNNER_LABEL_RE =
-  /^(?:ubuntu|macos|windows)-(?:latest|slim|\d+(?:\.\d+)?)(?:-(?:arm|arm64|intel|large|xlarge|vs\d{4}))*$/i;
+  /^(?:ubuntu|macos|windows)-(?:latest|slim|\d+(?:\.\d+)?)(?:-(?:arm|arm64|intel|large|xlarge|vs\d{4}|\d+-cores))*$/i;
 
 /**
  * Labels every self-hosted runner gets by default (GitHub adds them at registration), so declaring
