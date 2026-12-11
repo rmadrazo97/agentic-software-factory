@@ -5,6 +5,7 @@ import {
   createObserveTimers,
   createRaiseTimers,
   createReaperTimer,
+  DETACHED_MODULES,
   EVIDENCE_EVERY_MS,
   MODULE_ORDER,
   orderModules,
@@ -164,6 +165,101 @@ describe('the tick loop', () => {
     expect(() => orderModules([mod('run', []), mod('run', [])])).toThrow(/twice/);
     const loop = createLoop(ctx, [{ name: 'publish', register() {} }], log);
     await expect(loop.tick()).resolves.toBeUndefined();
+  });
+});
+
+describe('#116: step-running modules tick beside the loop with more than one live step', () => {
+  const twoSlots = { config: { run: { maxLiveSteps: 2 } } } as unknown as ServiceContext;
+  function gated() {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    return { gate, release: () => release() };
+  }
+  function modOn(name: ModuleName, events: string[], body?: () => Promise<void>): Module {
+    return {
+      name,
+      register() {},
+      async tick() {
+        events.push(`${name}:start`);
+        await body?.();
+        events.push(`${name}:end`);
+      },
+    };
+  }
+
+  it('names intake and review, the modules whose tick runs a step', () => {
+    expect(DETACHED_MODULES).toEqual(['intake', 'review']);
+  });
+
+  it('a review tick held by a long step no longer holds the run module', async () => {
+    const { events, log } = recorder();
+    const { gate, release } = gated();
+    const loop = createLoop(twoSlots, [modOn('review', events, () => gate), modOn('run', events)], log);
+    await loop.tick();
+    await loop.tick();
+    // The run module ticked twice while review's first tick still waits on its step.
+    expect(events.filter((e) => e === 'run:end')).toHaveLength(2);
+    // Review started once: its tick never overlaps its own.
+    expect(events.filter((e) => e === 'review:start')).toHaveLength(1);
+    expect(events).not.toContain('review:end');
+    release();
+    await loop.stop();
+    expect(events).toContain('review:end');
+  });
+
+  it('starts the module again once its previous tick ended', async () => {
+    const { events, log } = recorder();
+    const loop = createLoop(twoSlots, [modOn('intake', events)], log);
+    await loop.tick();
+    await new Promise((r) => setTimeout(r, 0));
+    await loop.tick();
+    await loop.stop();
+    expect(events).toEqual(['intake:start', 'intake:end', 'intake:start', 'intake:end']);
+  });
+
+  it('stop waits for a detached tick in progress', async () => {
+    const { events, log } = recorder();
+    const { gate, release } = gated();
+    const loop = createLoop(twoSlots, [modOn('review', events, () => gate)], log);
+    await loop.tick();
+    let stopped = false;
+    const s = loop.stop().then(() => {
+      stopped = true;
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(stopped).toBe(false);
+    release();
+    await s;
+    expect(events).toEqual(['review:start', 'review:end']);
+  });
+
+  it('a failing detached tick is logged by code like any other', async () => {
+    const { errors, log } = recorder();
+    const failing: Module = {
+      name: 'review',
+      register() {},
+      async tick() {
+        throw new TypeError('boom');
+      },
+    };
+    const loop = createLoop(twoSlots, [failing], log);
+    await loop.tick();
+    await loop.stop();
+    expect(errors).toEqual([{ module: 'review', error: 'TypeError' }]);
+  });
+
+  it('with one live step the loop waits for every module, as before', async () => {
+    const { events, log } = recorder();
+    const oneSlot = { config: { run: { maxLiveSteps: 1 } } } as unknown as ServiceContext;
+    const loop = createLoop(
+      oneSlot,
+      [modOn('review', events, () => new Promise<void>((r) => setTimeout(r, 5))), modOn('run', events)],
+      log,
+    );
+    await loop.tick();
+    expect(events).toEqual(['run:start', 'run:end', 'review:start', 'review:end']);
   });
 });
 
