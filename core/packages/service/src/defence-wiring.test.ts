@@ -174,11 +174,15 @@ describe('VS-3/VS-6: the package managers’ step settings', () => {
     });
     expect(Object.keys(pm.files).sort()).toEqual(['.config/uv/uv.toml', '.npmrc']);
     expect(pm.files['.npmrc']).not.toContain('minimum-release-age-exclude');
+    expect(pm.env).toMatchObject({ pnpm_config_ignore_scripts: 'true', pnpm_config_minimum_release_age: '10080' });
+    expect(pm.env).not.toHaveProperty('pnpm_config_minimum_release_age_exclude');
   });
   it('the exception names exactly the one version (pnpm)', () => {
     const pm = stepPackageConfig({ manager: 'pnpm', package: 'lodash', version: '4.17.21' });
     expect(pm.cooldownVersion).toBe('4.17.21');
     expect(pm.files['.npmrc']).toContain('lodash@4.17.21');
+    // pnpm 11 reads the exception only from its variable, as a JSON array.
+    expect(pm.env.pnpm_config_minimum_release_age_exclude).toBe('["lodash@4.17.21"]');
   });
 });
 

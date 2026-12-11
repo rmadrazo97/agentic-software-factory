@@ -1,7 +1,8 @@
 // v0.8 agentic defence (plan-v0.8-security §5 VS-3, VS-6; FL-1; inv-86): the package managers'
 // user-level settings in every sandboxed run step, and the one cooldown exception.
 //
-// - Files (`packageManagerFiles`): `.npmrc` (scripts off, the 7-day release age for npm and pnpm)
+// - Files (`packageManagerFiles`): `.npmrc` (scripts off, the 7-day release age for npm and pnpm 10;
+//   pnpm 11 ignores it and takes the same settings from the `pnpm_config_*` variables)
 //   and `uv.toml` (`exclude-newer`), written beside the worktree in `PM_DIR`, and named by the
 //   step's variables (`npm_config_userconfig`, `UV_CONFIG_FILE`, relative to the worktree, the
 //   commands' working folder), with the variables that outrank a project file
@@ -45,6 +46,11 @@ export function stepPackageConfig(exception: CooldownException | null): StepPack
     files: pm.files,
     env: {
       ...packageManagerEnv(),
+      // pnpm 11 reads no `.npmrc` setting but auth, so the one exception also goes in its variable;
+      // only the JSON array form is honoured (checked with pnpm 11.1.3, 2026-12-11).
+      ...(exception
+        ? { pnpm_config_minimum_release_age_exclude: JSON.stringify([`${exception.package}@${exception.version}`]) }
+        : {}),
       npm_config_userconfig: posix.join(FROM_CWD, USER_FILES.npmrc),
       UV_CONFIG_FILE: posix.join(FROM_CWD, USER_FILES.uv),
     },
