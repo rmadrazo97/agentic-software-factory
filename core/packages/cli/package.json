@@ -29,6 +29,7 @@
   "dependencies": {
     "@asf/api": "workspace:*",
     "@asf/launcher": "workspace:*",
+    "@asf/ofs": "workspace:*",
     "@asf/shadowing": "workspace:*",
     "@asf/spec": "workspace:*",
     "@octokit/auth-oauth-device": "catalog:",

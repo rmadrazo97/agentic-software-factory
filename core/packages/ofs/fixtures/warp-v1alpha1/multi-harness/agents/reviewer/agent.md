@@ -1,0 +1,9 @@
+---
+agentType: REVIEW
+harness:
+  type: codex
+  model: gpt-5.3-codex
+  reasoningLevel: high
+  auth: {source: managedSecret, secretName: OPENAI_API_KEY}
+---
+Review the pull request.

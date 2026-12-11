@@ -45,6 +45,7 @@ import { loginCommand, logoutCommand, startCommand, upCommand } from './commands
 import { shadowBundleCommand, shadowCheckCommand, shadowCleanCommand, shadowPrepCommand } from './commands/shadow.js';
 import { statusCommand } from './commands/status.js';
 import { validateCommand } from './commands/validate.js';
+import { validateOfsCommand } from './commands/validate-ofs.js';
 // AU-7: `factory vm toolchain sync`.
 import { vmToolchainSyncCommand } from './commands/vm.js';
 import { type Connection, connect } from './connect.js';
@@ -401,7 +402,12 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     .command('validate')
     .description('Validate .factory/ (or a pack) with the service’s own code (exit 0 valid, 1 refused)')
     .argument('[path]', 'a repo root holding .factory/, the .factory folder, or a pack folder', '.')
-    .action(run(async (path: string) => validateCommand(deps, path)));
+    .option('--ofs-only', 'check <path> as a pure Open Factory Spec 0.1 tree (the folder holding factory.yaml)')
+    .action(
+      run(async (path: string, o: { ofsOnly?: boolean }) =>
+        o.ofsOnly ? validateOfsCommand(deps, path) : validateCommand(deps, path),
+      ),
+    );
 
   const credential = program
     .command('credential')
