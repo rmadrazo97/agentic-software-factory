@@ -7,6 +7,7 @@ import {
   createReaperTimer,
   EVIDENCE_EVERY_MS,
   MODULE_ORDER,
+  OWN_TIMER_MODULES,
   orderModules,
   RAISE_SWEEP_EVERY_MS,
 } from './loop.js';
@@ -164,6 +165,118 @@ describe('the tick loop', () => {
     expect(() => orderModules([mod('run', []), mod('run', [])])).toThrow(/twice/);
     const loop = createLoop(ctx, [{ name: 'publish', register() {} }], log);
     await expect(loop.tick()).resolves.toBeUndefined();
+  });
+});
+
+describe('#116: with more than one live step the run module ticks on its own timer too', () => {
+  const twoSlots = { config: { run: { maxLiveSteps: 2 } } } as unknown as ServiceContext;
+  const oneSlot = { config: { run: { maxLiveSteps: 1 } } } as unknown as ServiceContext;
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  function gated() {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    return { gate, release: () => release() };
+  }
+  function named(name: ModuleName, events: string[], body?: () => Promise<void>): Module {
+    return {
+      name,
+      register() {},
+      async tick() {
+        events.push(`${name}:start`);
+        await body?.();
+        events.push(`${name}:end`);
+      },
+    };
+  }
+
+  it('names the run module only', () => {
+    expect(OWN_TIMER_MODULES).toEqual(['run']);
+  });
+
+  it('a review tick held by a long step no longer keeps the run module from ticking', async () => {
+    const { events, log } = recorder();
+    const { gate, release } = gated();
+    const loop = createLoop(twoSlots, [named('review', events, () => gate), named('run', events)], log, {
+      intervalMs: 5,
+    });
+    loop.start();
+    await wait(60);
+    // The iteration is held in review's tick; the run module kept ticking on its own timer.
+    expect(events.filter((e) => e === 'run:end').length).toBeGreaterThan(2);
+    expect(events.filter((e) => e === 'review:start')).toHaveLength(1);
+    release();
+    await loop.stop();
+    expect(events).toContain('review:end');
+  });
+
+  it("never overlaps the run module's tick, from either timer", async () => {
+    const { log } = recorder();
+    let live = 0;
+    let most = 0;
+    const run: Module = {
+      name: 'run',
+      register() {},
+      async tick() {
+        live += 1;
+        most = Math.max(most, live);
+        await wait(8);
+        live -= 1;
+      },
+    };
+    const loop = createLoop(twoSlots, [run], log, { intervalMs: 1 });
+    loop.start();
+    await wait(60);
+    await loop.stop();
+    expect(most).toBe(1);
+  });
+
+  it('stop waits for a run tick in progress and starts no other', async () => {
+    const { events, log } = recorder();
+    const { gate, release } = gated();
+    const loop = createLoop(twoSlots, [named('run', events, () => gate)], log, { intervalMs: 1 });
+    loop.start();
+    await wait(10);
+    let stopped = false;
+    const s = loop.stop().then(() => {
+      stopped = true;
+    });
+    await wait(5);
+    expect(stopped).toBe(false);
+    release();
+    await s;
+    await wait(10);
+    expect(events).toEqual(['run:start', 'run:end']);
+  });
+
+  it('an iteration joins a run tick already in progress instead of starting another', async () => {
+    const { events, log } = recorder();
+    const { gate, release } = gated();
+    // A long interval: only the own timer's first tick starts on its own; the iteration joins it.
+    const loop = createLoop(twoSlots, [named('run', events, () => gate)], log, { intervalMs: 5 });
+    loop.start();
+    await wait(10);
+    const joined = loop.tick();
+    await wait(5);
+    expect(events.filter((e) => e === 'run:start')).toHaveLength(1);
+    release();
+    await joined;
+    await loop.stop();
+    expect(events.slice(0, 2)).toEqual(['run:start', 'run:end']);
+  });
+
+  it('with one live step the run module ticks only in the iteration, as before', async () => {
+    const { events, log } = recorder();
+    const { gate, release } = gated();
+    const loop = createLoop(oneSlot, [named('run', events), named('review', events, () => gate)], log, {
+      intervalMs: 5,
+    });
+    loop.start();
+    await wait(60);
+    expect(events).toEqual(['run:start', 'run:end', 'review:start']);
+    release();
+    await loop.stop();
   });
 });
 

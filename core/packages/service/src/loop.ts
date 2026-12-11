@@ -3,6 +3,15 @@
 // another's or its own. A failing tick is logged by code and the loop goes on; the next
 // iteration starts `intervalMs` after the previous one ended, so a long step delays the loop
 // rather than stacking iterations.
+//
+// #116 (decision 93): with more than one live step (`run.maxLiveSteps` above 1), the run module
+// (`OWN_TIMER_MODULES`) also ticks on its own timer, every `intervalMs`, its ticks never
+// overlapping. Before, review's tick ran a verify or fix step inline (up to 40 minutes) and held the
+// whole iteration, so the run module never got to claim a queued run while a slot sat free. The
+// run module's worker already drives its runs beside the loop with more than one live step, and
+// registers each run as live before moving it (lifecycle review L2), so its claims beside the
+// recovery sweep are the same concurrency it was built for. Review, intake and the sweep keep their
+// order. With one live step, nothing changes.
 import { REAPER_INTERVAL_MS, type StepInputSource } from '@asf/api';
 import type {
   ControlPublisher,
@@ -78,6 +87,9 @@ export type ServicePartsFactory = (ctx: () => ServiceContext) => ServiceParts | 
  * v0.3 §3.3: `recovery` (the crash sweep) runs before `run`, so a run it requeues is claimable in
  * the same iteration; it comes right after `core` (the apply its repo lookup reads). `onboard`
  * registers the `onboard` action only (no tick: the review poller ends onboarding runs).
+ * #116: both orderings hold with one live step. With more than one, the run module also ticks on
+ * its own timer and its claims run beside the iteration, so a run the sweep requeues is claimed on
+ * the next timer tick (at most `intervalMs` later), and steps take free slots in no fixed order.
  */
 export const MODULE_ORDER: readonly ModuleName[] = [
   'core',
@@ -118,6 +130,9 @@ export interface Loop {
 
 export const DEFAULT_LOOP_INTERVAL_MS = 2000;
 
+/** #116: with more than one live step, these modules also tick on their own timer (the run worker's claims). */
+export const OWN_TIMER_MODULES: readonly ModuleName[] = ['run'];
+
 /** Sorts modules into `MODULE_ORDER`; refuses duplicates. */
 export function orderModules(modules: readonly Module[]): Module[] {
   const seen = new Set<ModuleName>();
@@ -141,22 +156,45 @@ export function createLoop(
   let started = false;
   let stopping = false;
 
+  async function tickModule(m: Module): Promise<void> {
+    const t0 = Date.now();
+    try {
+      await m.tick?.(ctx);
+    } catch (e) {
+      // #33: a database behind the code is named (rule), not left as a bare error name.
+      log.error('tick.failed', {
+        module: m.name,
+        error: e instanceof Error ? e.name : 'unknown',
+        ...(isSchemaBehind(e) ? { rule: SCHEMA_BEHIND_RULE } : {}),
+      });
+    }
+    const ms = Date.now() - t0;
+    if (ms > 60_000) log.info('tick.slow', { module: m.name, ms });
+  }
+
+  /** #116: more than one live step: the `OWN_TIMER_MODULES` tick on their own timer too. */
+  const ownTimed = ordered.filter((m) => OWN_TIMER_MODULES.includes(m.name));
+  function ownTimerOn(): boolean {
+    return ownTimed.length > 0 && (ctx.config?.run?.maxLiveSteps ?? 1) > 1;
+  }
+  /** #116: an own-timer module's tick in progress, by module (shared with the iteration's). */
+  const inProgress = new Map<ModuleName, Promise<void>>();
+  /** Ticks `m` unless its previous tick (from either timer) still runs; never overlaps its own. */
+  function tickOnce(m: Module): Promise<void> {
+    const running = inProgress.get(m.name);
+    if (running) return running;
+    const p = tickModule(m).finally(() => {
+      inProgress.delete(m.name);
+    });
+    inProgress.set(m.name, p);
+    return p;
+  }
+
   async function iterate(): Promise<void> {
     for (const m of ordered) {
       if (stopping) break;
-      const t0 = Date.now();
-      try {
-        await m.tick?.(ctx);
-      } catch (e) {
-        // #33: a database behind the code is named (rule), not left as a bare error name.
-        log.error('tick.failed', {
-          module: m.name,
-          error: e instanceof Error ? e.name : 'unknown',
-          ...(isSchemaBehind(e) ? { rule: SCHEMA_BEHIND_RULE } : {}),
-        });
-      }
-      const ms = Date.now() - t0;
-      if (ms > 60_000) log.info('tick.slow', { module: m.name, ms });
+      if (OWN_TIMER_MODULES.includes(m.name)) await tickOnce(m);
+      else await tickModule(m);
     }
   }
 
@@ -178,6 +216,18 @@ export function createLoop(
     timer.unref?.();
   }
 
+  let ownTimer: NodeJS.Timeout | null = null;
+  /** #116: the own timer: every `intervalMs` after its last tick ended, whatever the iteration does. */
+  function scheduleOwn(): void {
+    if (!started || stopping) return;
+    ownTimer = setTimeout(() => {
+      ownTimer = null;
+      if (!ownTimerOn()) return scheduleOwn();
+      void Promise.all(ownTimed.map((m) => tickOnce(m))).finally(scheduleOwn);
+    }, intervalMs);
+    ownTimer.unref?.();
+  }
+
   return {
     get running() {
       return started;
@@ -186,6 +236,7 @@ export function createLoop(
       if (started) return;
       started = true;
       schedule();
+      scheduleOwn();
     },
     tick,
     async stop() {
@@ -193,7 +244,11 @@ export function createLoop(
       stopping = true;
       if (timer) clearTimeout(timer);
       timer = null;
+      if (ownTimer) clearTimeout(ownTimer);
+      ownTimer = null;
       if (current) await current;
+      // #116: an own-timer tick in progress.
+      while (inProgress.size > 0) await Promise.all([...inProgress.values()]);
       // Decision 93: what a module still has in flight past its tick (detached runs).
       for (const m of ordered) {
         try {
