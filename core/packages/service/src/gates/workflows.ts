@@ -3,7 +3,7 @@
 // reader cannot classify (bad YAML, aliases, an expression where a runner label belongs) fails.
 // Draft decision 94: a runner label passes when it is GitHub-hosted (`HOSTED_RUNNER_LABEL_RE`) or
 // one the owner declared for the repo (`Policy.ciRunners`); any other literal label fails too.
-import { HOSTED_RUNNER_LABEL_RE } from '@asf/api';
+import { ciRunnerLabelProblem, HOSTED_RUNNER_LABEL_RE } from '@asf/api';
 import { isMap, isPair, isScalar, isSeq, LineCounter, type Node, parseDocument, visit, type YAMLMap } from 'yaml';
 
 export interface CheckFailure {
@@ -22,7 +22,7 @@ export const WORKFLOW_FIX = {
   'workflow-permissions-missing': 'add a top-level `permissions: { contents: read }` block',
   'workflow-permissions-write': 'set every permission to read or none (or use `read-all`)',
   'workflow-self-hosted':
-    "run on GitHub-hosted runners (ubuntu-*, macos-*, windows-*) or declare the self-hosted label in the owner's Policy (ciRunners, decision 94)",
+    "run on GitHub-hosted runners (ubuntu-*, macos-*, windows-*) or declare the self-hosted label in the owner's Policy (ciRunners, decision 94); then use the declared label alone or [self-hosted, <declared>], not default labels like linux",
   'workflow-environment': 'remove `environment` from jobs that run on pull requests',
   'workflow-external-reusable': 'call only reusable workflows from this repository (`uses: ./.github/workflows/...`)',
 } as const;
@@ -47,9 +47,14 @@ export function isWorkflowPath(path: string): boolean {
 /**
  * `declared`: the self-hosted runner labels the owner declared for this repo (`Policy.ciRunners`,
  * draft decision 94), compared case-insensitively. Empty (the default): only GitHub-hosted labels.
+ * Defence in depth: a declared label validation would refuse (`self-hosted`, a default runner label
+ * such as `linux`, a hosted name, an expression) is dropped here, so an unvalidated config can never
+ * make `runs-on: self-hosted` pass.
  */
 export function checkWorkflow(file: string, text: string, declared: readonly string[] = []): CheckFailure[] {
-  const runners = new Set(declared.map((l) => l.trim().toLowerCase()).filter((l) => l !== ''));
+  const runners = new Set(
+    declared.map((l) => l.trim().toLowerCase()).filter((l) => l !== '' && ciRunnerLabelProblem(l) === null),
+  );
   const lc = new LineCounter();
   const doc = parseDocument(text, { lineCounter: lc, uniqueKeys: true, merge: false });
   const fail = (rule: WorkflowRule, line: number | null): CheckFailure => ({

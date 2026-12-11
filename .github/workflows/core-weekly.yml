@@ -4,7 +4,9 @@
 # not on a PR. The last step says whether this run really crossed. Its own file because a workflow
 # that mixes `schedule` with push and pull_request fails the factory's CI credential check
 # (workflow-trigger); this one runs only on schedule and workflow_dispatch, outside the check's scope.
-# Keep the job in step with core.yml's `test` job.
+# Only the `test` job runs weekly, on purpose: the week-boundary tests are the point (#54); the
+# other core.yml jobs gain nothing from the date. Keep this job in step with core.yml's `test` job
+# by hand (steps, pins, services, env).
 name: core-weekly
 
 on:

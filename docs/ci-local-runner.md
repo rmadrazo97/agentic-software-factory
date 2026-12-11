@@ -35,6 +35,10 @@ owner's Mac instead.
         reason: one disposable Lima VM per job on the owner's Mac (docs/ci-local-runner.md)
   ```
 
+  **Deploy order:** deploy the factory service with this change (draft decision 94) first, then merge the
+  control-repo Policy `ciRunners` entry. An older service refuses the unknown key, and the whole config then fails
+  to apply.
+
   The repo variable `ASF_CI_RUNNER` is no longer read; delete it if it is still set.
 - **Going back to GitHub-hosted runners.** Set `runs-on: ubuntu-24.04` on every job in `core.yml` and
   `core-weekly.yml`, then remove the `ciRunners` entry from the Policy. Checks still show on PRs as usual either way.

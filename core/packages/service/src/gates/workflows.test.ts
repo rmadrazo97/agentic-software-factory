@@ -241,6 +241,7 @@ describe('checkWorkflow: declared self-hosted runners (decision 94)', () => {
     const fix = checkWorkflow(F, GOOD.replace('ubuntu-latest', 'asf-ci'))[0]?.fix ?? '';
     expect(fix).toContain('ubuntu-*, macos-*, windows-*');
     expect(fix).toContain('ciRunners');
+    expect(fix).toContain('[self-hosted, <declared>]');
   });
 
   it('a declared label passes, in any case; another custom label still fails', () => {
@@ -260,6 +261,16 @@ describe('checkWorkflow: declared self-hosted runners (decision 94)', () => {
     // The simple list rule: an undeclared default label beside a declared one still fails.
     expect(on('[self-hosted, linux, asf-ci]', ['asf-ci'])).toEqual(['9:workflow-self-hosted']);
     expect(on('[self-hosted, ubuntu-latest]', ['asf-ci'])).toEqual(['9:workflow-self-hosted']);
+  });
+
+  it('a declaration validation would refuse is ignored (defence in depth)', () => {
+    expect(on('self-hosted', ['self-hosted'])).toEqual(['9:workflow-self-hosted']);
+    expect(on('self-hosted', ['linux'])).toEqual(['9:workflow-self-hosted']);
+    expect(on('linux', ['linux'])).toEqual(['9:workflow-self-hosted']);
+    expect(on('[self-hosted, x64]', ['X64'])).toEqual(['9:workflow-self-hosted']);
+    expect(on('[self-hosted, linux]', ['linux', 'self-hosted'])).toEqual(['9:workflow-self-hosted']);
+    // A valid label beside them still counts.
+    expect(on('[self-hosted, asf-ci]', ['linux', 'asf-ci'])).toEqual([]);
   });
 
   it('an expression or a group still fails closed with a declaration', () => {
