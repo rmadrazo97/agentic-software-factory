@@ -497,6 +497,46 @@ const ROWS: Row[] = [
       s.files['stages/build.md'] = { symlink: '/etc/passwd' };
     },
   },
+  {
+    code: 'prompt-file-missing',
+    rule: 'prompt.file may name any file inside the root, outside stages/ too (SPEC §5.3)',
+    pass: (s) => {
+      s.files['prompts/build.md'] = 'Build the change.\n';
+      (stages(s).build as Obj).prompt = { file: 'prompts/build.md' };
+    },
+    fail: (s) => {
+      (stages(s).build as Obj).prompt = { file: 'prompts/build.md' };
+    },
+  },
+  {
+    code: 'prompt-file-outside-root',
+    rule: 'a prompt.file outside stages/ is not a symlink, nor below one',
+    pass: (s) => {
+      s.files['prompts/build.md'] = 'Build the change.\n';
+      (stages(s).build as Obj).prompt = { file: './prompts/build.md' };
+    },
+    fail: (s) => {
+      s.files.prompts = { symlink: '/etc' };
+      (stages(s).build as Obj).prompt = { file: 'prompts/passwd' };
+    },
+  },
+  {
+    code: 'prompt-file-outside-root',
+    rule: 'a prompt.file outside stages/ stays inside the root',
+    pass: () => {},
+    fail: (s) => {
+      (stages(s).build as Obj).prompt = { file: 'prompts/../../outside.md' };
+    },
+  },
+  {
+    code: 'prompt-file-missing',
+    rule: 'a prompt.file outside stages/ is UTF-8 text',
+    pass: () => {},
+    fail: (s) => {
+      s.files['prompts/build.md'] = new Uint8Array([0xff, 0xfe, 0x00]);
+      (stages(s).build as Obj).prompt = { file: 'prompts/build.md' };
+    },
+  },
   // Webhooks
   {
     code: 'signature-scheme',

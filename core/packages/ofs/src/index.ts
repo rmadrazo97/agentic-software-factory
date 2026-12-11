@@ -76,7 +76,8 @@ export function loadOfsTree(fs: ReadonlyTreeFs, opts: LoadOfsOptions): LoadOfsRe
   if (hasErrors(diagnostics)) return { tree: parsed.tree, resolved: null, diagnostics };
 
   diagnostics.push(...checkInvariants(parsed.tree));
-  if (hasErrors(diagnostics)) return { tree: parsed.tree, resolved: null, diagnostics };
+  // No factory.yaml is a parse error already; never resolve without one, whatever the layers above said.
+  if (hasErrors(diagnostics) || !parsed.tree.factory) return { tree: parsed.tree, resolved: null, diagnostics };
 
   return { tree: parsed.tree, resolved: resolveTree(parsed.tree, o.defaultHarnessType), diagnostics };
 }

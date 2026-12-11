@@ -148,7 +148,7 @@ benchmarks/<suite>/suite.yaml, tasks/<t>.yaml   # benchmark suites
 
 **Automations:**
 - `triggers[{provider, event, filter?, schedule?}]`, at least one.
-- `worker` XOR `stage`. A stage target forbids `model`, `harness`, `runner`, `secrets`, `mcpServers` and `requiredRepos`.
+- `worker` (default: the foreman) or `stage`, not both. A stage target forbids `model`, `harness`, `runner`, `secrets`, `mcpServers` and `requiredRepos`.
 - `schedule` is allowed only with `schedule/cron_fired`; its cron is in UTC.
 - Provider, event and filter names are **runtime-defined**.
 
@@ -964,7 +964,7 @@ Each invariant has a positive and a negative fixture under `core/packages/ofs/fi
 **Automations:**
 - `automations/<n>/` has an `automation.md`.
 - ≥1 trigger.
-- `worker` XOR `stage`. A `worker` must exist. A `stage` must exist and needs a blueprint; overrides are forbidden.
+- `worker` (default: the foreman) or `stage`, not both. A `worker` must exist. A `stage` must exist and needs a blueprint; overrides are forbidden.
 - `schedule` is used only with `schedule/cron_fired`, which requires `schedule.cron`.
 - Schedule `name`s are unique within an automation. At most one is unnamed, and `null`, `""` and whitespace all count as unnamed.
 

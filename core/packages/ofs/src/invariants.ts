@@ -268,7 +268,7 @@ export function checkInvariants(tree: OfsTree): Diagnostic[] {
       }
     });
   };
-  if (workerDefaults) requiredRepos(factory, ['workerDefaults', 'requiredRepos'], workerDefaults.requiredRepos);
+  // Workers and automations only: the factory schema allows no requiredRepos in workerDefaults.
   for (const doc of [...tree.workers.values(), ...tree.automations.values()]) {
     requiredRepos(doc, ['requiredRepos'], doc.value.requiredRepos);
   }
@@ -458,17 +458,26 @@ function checkBlueprint(tree: OfsTree, factory: OfsDoc, blueprint: Rec, foreman:
       .split('/')
       .filter((s) => s !== '' && s !== '.')
       .join('/');
-    const parts = norm.split('/');
-    const linked = parts.some((_, i) => tree.symlinks.has(parts.slice(0, i + 1).join('/')));
-    if (linked) {
+    // SPEC §5.3: any file inside the root. Layout files were read already; any other path is read on
+    // demand, folder by folder with exact case, and a symbolic link on the way is refused.
+    const found = tree.files.has(norm) ? 'file' : tree.lookup(norm).kind;
+    if (found === 'symlink') {
       err('prompt-file-outside-root', factory, p, `prompt.file ${quote(file)} is a symbolic link`, 'Use a plain file.');
-    } else if (!tree.files.has(norm)) {
+    } else if (found === 'missing') {
       err(
         'prompt-file-missing',
         factory,
         p,
         `prompt.file ${quote(file)} does not exist (paths are case-sensitive)`,
         'Add the file.',
+      );
+    } else if (found !== 'file') {
+      err(
+        'prompt-file-missing',
+        factory,
+        p,
+        `prompt.file ${quote(file)} is not a readable prompt (${found === 'too-large' ? 'too large' : 'not UTF-8 text'})`,
+        'Save it as a UTF-8 text file within the size limit.',
       );
     }
   };

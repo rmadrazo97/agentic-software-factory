@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { loadOfsTree, nodeTreeFs, type ReadonlyTreeFs } from './index.js';
-import { memoryTreeFs } from './read.js';
+import { type MemoryEntry, memoryTreeFs } from './read.js';
 import { checkSchemas, OFS_SCHEMA_FILES } from './schema.js';
 import { baseSpec, parsedOf, specFiles } from './testing/tree.js';
 
@@ -46,6 +46,55 @@ describe('loadOfsTree(fs, {strictness, defaultHarnessType, limits})', () => {
     const r = loadOfsTree(memoryTreeFs({ 'factory.yaml': 'schemaVersion: 0.1\nname: x\n' }), OPTS);
     expect(r.diagnostics.map((d) => d.code)).toEqual(['unquoted-version']);
     expect(r.resolved).toBeNull();
+  });
+
+  it("strictness 'ofs': a symlinked factory.yaml counts as missing, and nothing resolves", () => {
+    const files = specFiles(baseSpec());
+    files['factory.yaml'] = { symlink: 'elsewhere/factory.yaml' };
+    const r = loadOfsTree(memoryTreeFs(files), OPTS);
+    expect(r.diagnostics).toContainEqual(
+      expect.objectContaining({ code: 'missing-resource-file', severity: 'error', file: 'factory.yaml' }),
+    );
+    expect(r.resolved).toBeNull();
+  });
+
+  it("strictness 'ofs': a binary asset in a skill folder is skipped with a warning, and the tree resolves", () => {
+    const files = specFiles(baseSpec());
+    files['skills/diagram/SKILL.md'] = '---\nname: diagram\ndescription: Draws.\n---\nDraw it.\n';
+    files['skills/diagram/assets/example.png'] = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const r = loadOfsTree(memoryTreeFs(files), OPTS);
+    expect(r.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(r.diagnostics.map((d) => [d.code, d.severity])).toEqual([['bad-encoding', 'warning']]);
+    expect(r.resolved).not.toBeNull();
+  });
+
+  describe('prompt.file outside stages/ is read on demand through the fs (SPEC §5.3)', () => {
+    const withPrompt = (file: string, extra: Record<string, MemoryEntry>) => {
+      const spec = baseSpec();
+      const stages = (spec.factory.blueprint as { stages: Record<string, Record<string, unknown>> }).stages;
+      (stages.build as Record<string, unknown>).prompt = { file };
+      return loadOfsTree(memoryTreeFs({ ...specFiles(spec), ...extra }), OPTS);
+    };
+    const codes = (r: ReturnType<typeof loadOfsTree>) =>
+      r.diagnostics.filter((d) => d.severity === 'error').map((d) => d.code);
+
+    it('accepts a file in prompts/', () => {
+      const r = withPrompt('prompts/build.md', { 'prompts/build.md': 'Build it.\n' });
+      expect(codes(r)).toEqual([]);
+      expect(r.resolved).not.toBeNull();
+    });
+    it('refuses a path outside the root', () => {
+      expect(codes(withPrompt('../prompts/build.md', {}))).toEqual(['prompt-file-outside-root']);
+    });
+    it('refuses a symlink', () => {
+      expect(codes(withPrompt('prompts/build.md', { 'prompts/build.md': { symlink: '/etc/passwd' } }))).toEqual([
+        'prompt-file-outside-root',
+      ]);
+    });
+    it('refuses a missing file, and matches case exactly', () => {
+      expect(codes(withPrompt('prompts/build.md', {}))).toEqual(['prompt-file-missing']);
+      expect(codes(withPrompt('Prompts/build.md', { 'prompts/build.md': 'x\n' }))).toEqual(['prompt-file-missing']);
+    });
   });
 
   it('applies the limits it is given', () => {

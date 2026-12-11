@@ -5,7 +5,7 @@
 import type { Document, Node } from 'yaml';
 import { isMap, isPair, isScalar, isSeq, LineCounter, parseAllDocuments, visit } from 'yaml';
 import { type Diagnostic, diag } from './diagnostics.js';
-import type { ReadTree, Strictness } from './read.js';
+import type { Lookup, ReadTree, Strictness } from './read.js';
 
 export type DocPath = readonly (string | number)[];
 
@@ -38,6 +38,8 @@ export interface OfsTree {
   /** Every file read (normalised text), for `prompt.file` and skills. */
   readonly files: ReadonlyMap<string, string>;
   readonly symlinks: ReadonlySet<string>;
+  /** Reads a file outside the layout on demand (`prompt.file`), through the tree's own fs. */
+  readonly lookup: (path: string) => Lookup;
 }
 
 type YamlResult = { ok: true; value: unknown; locate: (p: DocPath) => number } | { ok: false };
@@ -311,7 +313,9 @@ export function parseTree(read: ReadTree, strictness: Strictness): { tree: OfsTr
     // stages/** and skills/** (and worker skills) are raw files; anything else is outside the layout.
   }
 
-  if (!read.files.has('factory.yaml') && !read.symlinks.has('factory.yaml')) {
+  // A factory.yaml that was skipped (a symbolic link, or not UTF-8) counts as missing: with no root
+  // manifest there is no factory to validate.
+  if (!read.files.has('factory.yaml')) {
     out.push(
       diag(
         'missing-resource-file',
@@ -319,8 +323,12 @@ export function parseTree(read: ReadTree, strictness: Strictness): { tree: OfsTr
         'resolve',
         'factory.yaml',
         null,
-        'the tree has no factory.yaml at its root',
-        'Point at the folder that holds factory.yaml.',
+        read.symlinks.has('factory.yaml')
+          ? 'factory.yaml is a symbolic link, which is not followed, so the tree has no factory.yaml'
+          : 'the tree has no factory.yaml at its root',
+        read.symlinks.has('factory.yaml')
+          ? 'Replace the link with the file.'
+          : 'Point at the folder that holds factory.yaml.',
       ),
     );
   }
@@ -340,6 +348,7 @@ export function parseTree(read: ReadTree, strictness: Strictness): { tree: OfsTr
       resourceDirs: { workers: dirsUnder('workers'), automations: dirsUnder('automations') },
       files: read.files,
       symlinks: read.symlinks,
+      lookup: read.lookup,
     },
     diagnostics: out,
   };

@@ -161,6 +161,25 @@ const BAD: Bad[] = [
     severity: 'error',
   },
   {
+    name: 'a symlinked factory.yaml under strictness ofs (skipped, so missing)',
+    files: { 'factory.yaml': { symlink: '/tmp/other/factory.yaml' } },
+    code: 'missing-resource-file',
+    severity: 'error',
+  },
+  {
+    name: 'a non-UTF-8 Markdown file under skills/ (a text resource)',
+    files: { 'factory.yaml': FACTORY, 'skills/s/SKILL.md': new Uint8Array([0xff, 0x0a]) },
+    code: 'bad-encoding',
+    severity: 'error',
+  },
+  {
+    name: 'a binary asset under skills/ under strictness asf (refused)',
+    files: { 'factory.yaml': FACTORY, 'skills/s/logo.png': new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff]) },
+    strictness: 'asf',
+    code: 'bad-encoding',
+    severity: 'error',
+  },
+  {
     name: 'an anchor under strictness asf',
     files: { 'factory.yaml': 'schemaVersion: "0.1"\nname: &n demo\n' },
     strictness: 'asf',
@@ -256,6 +275,22 @@ describe('O1/O2: invalid inputs give the named diagnostics', () => {
     expect(hit, JSON.stringify(diagnostics)).toBeDefined();
     expect(hit?.severity).toBe(severity);
     if (line !== undefined) expect(hit?.line).toBe(line);
+  });
+
+  it('skips a binary asset under skills/ with a warning under strictness ofs', () => {
+    // The PNG signature: 0x89 is not valid UTF-8.
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+    const { read, diagnostics } = parse({
+      'factory.yaml': FACTORY,
+      'skills/s/SKILL.md': '---\nname: s\ndescription: d\n---\nDo it.\n',
+      'skills/s/assets/logo.png': png,
+    });
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(diagnostics).toContainEqual(
+      expect.objectContaining({ code: 'bad-encoding', severity: 'warning', file: 'skills/s/assets/logo.png' }),
+    );
+    expect(read.files.has('skills/s/assets/logo.png')).toBe(false);
+    expect(read.files.has('skills/s/SKILL.md')).toBe(true);
   });
 
   it('never follows a symlink', () => {

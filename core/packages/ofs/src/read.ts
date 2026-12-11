@@ -56,6 +56,29 @@ export interface ReadTree {
   /** Symlinks seen and not followed. */
   readonly symlinks: ReadonlySet<string>;
   readonly diagnostics: readonly Diagnostic[];
+  /** Reads one file anywhere under the root on demand (a `prompt.file` outside the layout). */
+  readonly lookup: (path: string) => Lookup;
+}
+
+/**
+ * A file read on demand: its normalised text, or why there is none. Each folder on the way is
+ * listed with exact case, and a symbolic link anywhere on the path is reported, never followed.
+ */
+export type Lookup =
+  | { readonly kind: 'file'; readonly text: string }
+  | { readonly kind: 'symlink' | 'missing' | 'bad-encoding' | 'too-large' };
+
+/** YAML and Markdown files are resources or prompts and must be UTF-8 text; other files are assets. */
+function isTextResource(path: string): boolean {
+  return /\.(?:ya?ml|md)$/i.test(path);
+}
+
+function decodeUtf8(bytes: Uint8Array): string | null {
+  try {
+    return normalise(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+  } catch {
+    return null;
+  }
 }
 
 /** BOM stripped, CRLF and lone CR → LF. */
@@ -128,16 +151,18 @@ export function readTree(fs: ReadonlyTreeFs, strictness: Strictness, limits: Ofs
       );
       if (strictness === 'asf') return;
     }
-    let text: string;
-    try {
-      text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-    } catch {
+    const text = decodeUtf8(bytes);
+    if (text === null) {
+      // A YAML or Markdown file must be UTF-8 text. In 'ofs', any other file (a PNG beside a skill)
+      // is an asset this validator does not read: skipped with a warning. 'asf' refuses it (A0).
+      const refused = strictness === 'asf' || isTextResource(path);
       diagnostics.push(
-        diag('bad-encoding', 'error', 'parse', path, null, 'file is not valid UTF-8', 'Save it as UTF-8.'),
+        refused
+          ? diag('bad-encoding', 'error', 'parse', path, null, 'file is not valid UTF-8', 'Save it as UTF-8.')
+          : diag('bad-encoding', 'warning', 'parse', path, null, 'file is not UTF-8 text; not read', ''),
       );
       return;
     }
-    text = normalise(text);
     const hidden = HIDDEN.exec(text);
     if (hidden) {
       const cp = hidden[0].codePointAt(0)?.toString(16).toUpperCase().padStart(4, '0');
@@ -190,7 +215,20 @@ export function readTree(fs: ReadonlyTreeFs, strictness: Strictness, limits: Ofs
     if (name === 'factory.yaml' && entry.kind === 'dir') continue;
     visit(name, entry.kind, 1);
   }
-  return { files, dirs, symlinks, diagnostics };
+
+  const lookup = (path: string): Lookup => {
+    const parts = path.split('/');
+    for (let i = 0; i < parts.length; i++) {
+      const entry = fs.list(parts.slice(0, i).join('/'))?.find((e) => e.name === parts[i]);
+      if (entry?.kind === 'symlink') return { kind: 'symlink' };
+      if (entry?.kind !== (i < parts.length - 1 ? 'dir' : 'file')) return { kind: 'missing' };
+    }
+    const bytes = fs.read(path);
+    if (bytes.length > limits.maxFileBytes) return { kind: 'too-large' };
+    const text = decodeUtf8(bytes);
+    return text === null ? { kind: 'bad-encoding' } : { kind: 'file', text };
+  };
+  return { files, dirs, symlinks, diagnostics, lookup };
 }
 
 /** An in-memory tree, for tests and callers that already hold the files. */

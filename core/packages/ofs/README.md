@@ -24,7 +24,7 @@ The layers run in a fixed order. A layer runs only if the layers before it produ
 
 | Layer | File | What it checks |
 |---|---|---|
-| O1 read | `src/read.ts` | Reads the OFS layout with exact-case paths. Strips the BOM and turns CRLF/CR into LF. Handles symlinks and gitlinks, the size limits and hidden or bidi characters. |
+| O1 read | `src/read.ts` | Reads the OFS layout with exact-case paths. Strips the BOM and turns CRLF/CR into LF. Handles symlinks and gitlinks, the size limits and hidden or bidi characters. YAML and Markdown files must be UTF-8; with `'ofs'` any other non-UTF-8 file (a skill's PNG) is skipped with a warning. A `prompt.file` outside the layout is read on demand. |
 | O2 parse | `src/parse.ts` | Parses YAML 1.2 core: one document, no duplicate keys and no non-string keys. Reads `---` frontmatter and refuses an unquoted `schemaVersion`. |
 | O3 schemas | `src/schema.ts` | Checks `schemaVersion: "0.1"`, then validates each file against the 9 vendored schemas with Ajv 2020. Each schema is registered under its file name. |
 | O4 invariants | `src/invariants.ts` | Checks the invariants of §6.8. |
