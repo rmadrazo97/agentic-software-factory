@@ -53,6 +53,12 @@ export interface PolicySpec {
   dataBoundaries?: DataBoundaries;
   onboarding?: Onboarding;
   /**
+   * Draft decision 94: self-hosted runner labels per repo, keyed by its https://github.com/<owner>/<name> URL, that the CI credential check accepts in that repo's workflows as well as GitHub-hosted ubuntu-*, macos-* and windows-* labels. Only for a runner that gives each job a fresh, throwaway VM: the owner declares this; the factory does not verify it. A local policy only.
+   */
+  ciRunners?: {
+    [k: string]: CiRunner;
+  };
+  /**
    * Standing accept rules (AU-1, issue 20): a draft brief that matches one is accepted by the service on the owner's behalf and recorded with the rule's index and commit. A local policy only. Never for onboarding, program, private items, briefs with open questions, apps below level 2, cross-app items, expired rules or a non-owner author.
    *
    * @maxItems 50
@@ -205,6 +211,29 @@ export interface SecretFixtures {
   fixtures: [string, ...string[]];
   /**
    * Why these paths hold token-shaped text that is not a secret. One line, shown in the onboarding report.
+   */
+  reason: string;
+}
+export interface CiRunner {
+  /**
+   * Literal runner labels (letters, digits, . _ and - only; no expression). Not self-hosted, linux, macos, windows, x64, x86, arm or arm64 (every self-hosted runner has those) and not a GitHub-hosted label (those pass anyway). A runs-on list passes when each label is GitHub-hosted or declared; self-hosted counts as declared beside a declared label.
+   *
+   * @minItems 1
+   * @maxItems 10
+   */
+  labels:
+    | [string]
+    | [string, string]
+    | [string, string, string]
+    | [string, string, string, string]
+    | [string, string, string, string, string]
+    | [string, string, string, string, string, string]
+    | [string, string, string, string, string, string, string]
+    | [string, string, string, string, string, string, string, string]
+    | [string, string, string, string, string, string, string, string, string]
+    | [string, string, string, string, string, string, string, string, string, string];
+  /**
+   * Why jobs on these labels are safe to run on the repo's pull requests: say how each job gets a fresh, throwaway VM. One line, shown by factory explain.
    */
   reason: string;
 }

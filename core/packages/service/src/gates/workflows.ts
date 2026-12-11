@@ -1,6 +1,9 @@
 // Rule 4 of the CI credential check (plan §11): what a workflow at the protected head may do.
 // Pure: one file's text in, `file:line rule fix` failures out. Fails closed: anything this
 // reader cannot classify (bad YAML, aliases, an expression where a runner label belongs) fails.
+// Draft decision 94: a runner label passes when it is GitHub-hosted (`HOSTED_RUNNER_LABEL_RE`) or
+// one the owner declared for the repo (`Policy.ciRunners`); any other literal label fails too.
+import { ciRunnerLabelProblem, HOSTED_RUNNER_LABEL_RE } from '@asf/api';
 import { isMap, isPair, isScalar, isSeq, LineCounter, type Node, parseDocument, visit, type YAMLMap } from 'yaml';
 
 export interface CheckFailure {
@@ -18,7 +21,8 @@ export const WORKFLOW_FIX = {
   'workflow-secrets-inherit': 'remove `secrets: inherit`',
   'workflow-permissions-missing': 'add a top-level `permissions: { contents: read }` block',
   'workflow-permissions-write': 'set every permission to read or none (or use `read-all`)',
-  'workflow-self-hosted': 'run on GitHub-hosted runners only (a literal label such as ubuntu-latest)',
+  'workflow-self-hosted':
+    "run on GitHub-hosted runners (ubuntu-*, macos-*, windows-*) or declare the self-hosted label in the owner's Policy (ciRunners, decision 94); then use the declared label alone or [self-hosted, <declared>], not default labels like linux",
   'workflow-environment': 'remove `environment` from jobs that run on pull requests',
   'workflow-external-reusable': 'call only reusable workflows from this repository (`uses: ./.github/workflows/...`)',
 } as const;
@@ -40,7 +44,17 @@ export function isWorkflowPath(path: string): boolean {
   return /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path);
 }
 
-export function checkWorkflow(file: string, text: string): CheckFailure[] {
+/**
+ * `declared`: the self-hosted runner labels the owner declared for this repo (`Policy.ciRunners`,
+ * draft decision 94), compared case-insensitively. Empty (the default): only GitHub-hosted labels.
+ * Defence in depth: a declared label validation would refuse (`self-hosted`, a default runner label
+ * such as `linux`, a hosted name, an expression) is dropped here, so an unvalidated config can never
+ * make `runs-on: self-hosted` pass.
+ */
+export function checkWorkflow(file: string, text: string, declared: readonly string[] = []): CheckFailure[] {
+  const runners = new Set(
+    declared.map((l) => l.trim().toLowerCase()).filter((l) => l !== '' && ciRunnerLabelProblem(l) === null),
+  );
   const lc = new LineCounter();
   const doc = parseDocument(text, { lineCounter: lc, uniqueKeys: true, merge: false });
   const fail = (rule: WorkflowRule, line: number | null): CheckFailure => ({
@@ -94,7 +108,7 @@ export function checkWorkflow(file: string, text: string): CheckFailure[] {
       const k = scalarString(p.key as Node);
       const v = p.value as Node | null;
       const line = lineOf(p.key as Node);
-      if (k === 'runs-on' && !isHostedRunner(v, job)) out.push(fail('workflow-self-hosted', line));
+      if (k === 'runs-on' && !isAllowedRunner(v, runners, job)) out.push(fail('workflow-self-hosted', line));
       if (k === 'environment') out.push(fail('workflow-environment', line));
       if (k === 'uses' && !(isScalar(v) && typeof v.value === 'string' && v.value.startsWith('./'))) {
         out.push(fail('workflow-external-reusable', line));
@@ -206,26 +220,35 @@ function isReadOnly(n: Node | null): boolean {
 const MATRIX_LABEL = /^\$\{\{\s*matrix\.([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}$/;
 
 /**
- * A GitHub-hosted runner: literal labels only, none `self-hosted`. Groups and expressions fail
- * closed, except (AU-9) a label that is exactly `${{ matrix.<name> }}` where every value the job's
- * matrix gives `<name>` is itself such a literal label (`matrix.<name>` a literal list, and any
- * `include` entry that sets it a literal too).
+ * A runner the check accepts: literal labels only, each GitHub-hosted or declared (`runners`,
+ * lower-cased). The literal `self-hosted` counts as declared only beside a declared label in the
+ * same list (`[self-hosted, asf-ci]`); alone it fails. Groups and expressions fail closed, except
+ * (AU-9) a label that is exactly `${{ matrix.<name> }}` where every value the job's matrix gives
+ * `<name>` is itself such a literal label (`matrix.<name>` a literal list, and any `include` entry
+ * that sets it a literal too).
  */
-function isHostedRunner(n: Node | null, job?: YAMLMap): boolean {
+function isAllowedRunner(n: Node | null, runners: ReadonlySet<string>, job?: YAMLMap): boolean {
   const labels = literalList(n);
   if (!labels || labels.length === 0) return false;
+  const besideDeclared = labels.some((l) => runners.has(l.trim().toLowerCase()));
   return labels.every((l) => {
     const m = MATRIX_LABEL.exec(l);
     if (m?.[1] && job) {
       const values = matrixValues(job, m[1]);
-      return values !== null && values.length > 0 && values.every(isHostedLabel);
+      return values !== null && values.length > 0 && values.every((v) => isAllowedLabel(v, runners, false));
     }
-    return isHostedLabel(l);
+    return isAllowedLabel(l, runners, besideDeclared);
   });
 }
 
-function isHostedLabel(l: string): boolean {
-  return l.trim() !== '' && !/self-hosted/i.test(l) && !l.includes('${{');
+/** GitHub-hosted by name, or declared; `self-hosted` only when `besideDeclared`. */
+function isAllowedLabel(l: string, runners: ReadonlySet<string>, besideDeclared: boolean): boolean {
+  const t = l.trim();
+  if (t === '' || t.includes('${{')) return false;
+  if (HOSTED_RUNNER_LABEL_RE.test(t)) return true;
+  const k = t.toLowerCase();
+  if (k === 'self-hosted') return besideDeclared;
+  return runners.has(k);
 }
 
 /**

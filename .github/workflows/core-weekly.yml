@@ -1,0 +1,112 @@
+# Factory Core CI, the weekly run (#54): core.yml's `test` job, on Sunday at 23:50 UTC, so its tests cross
+# Monday 00:00 UTC for real (the Tests step takes ~8 min on the Mac runner, ~25 on GitHub's). A test
+# that mixes a fixed fake date with real time or Postgres now() across a week boundary goes red here,
+# not on a PR. The last step says whether this run really crossed. Its own file because a workflow
+# that mixes `schedule` with push and pull_request fails the factory's CI credential check
+# (workflow-trigger); this one runs only on schedule and workflow_dispatch, outside the check's scope.
+# Only the `test` job runs weekly, on purpose: the week-boundary tests are the point (#54); the
+# other core.yml jobs gain nothing from the date. Keep this job in step with core.yml's `test` job
+# by hand (steps, pins, services, env).
+name: core-weekly
+
+on:
+  schedule:
+    - cron: '50 23 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-weekly-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: core
+
+env:
+  NODE_VERSION: '24'
+
+# Runner: as core.yml (the self-hosted label `asf-ci`; docs/ci-local-runner.md).
+jobs:
+  test:
+    name: Unit, contract, store and e2e
+    runs-on: asf-ci
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Throwaway CI database; not a secret.
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: core/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: core/pnpm-lock.yaml
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm run build
+      # v0.5 (request V5-10): the pack's CI-template tests run these when set, and skip otherwise.
+      # actionlint (MIT) from its release, by checksum; diff-cover (Apache-2.0) and its
+      # dependencies (0BSD, BSD, MIT) from the template's own hash-pinned requirements.
+      - name: actionlint and diff-cover for the pack templates
+        run: |
+          # Pinned per architecture: GitHub-hosted runners are x86_64; the owner's Mac runner (asf-ci) is arm64.
+          case "$(uname -m)" in
+            x86_64) al_arch=amd64; al_sha=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 ;;
+            aarch64) al_arch=arm64; al_sha=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6 ;;
+            *) echo "no pinned actionlint for $(uname -m)" >&2; exit 1 ;;
+          esac
+          curl -fsSL -o "$RUNNER_TEMP/al.tgz" "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_${al_arch}.tar.gz"
+          echo "$al_sha  $RUNNER_TEMP/al.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/al.tgz" -C "$RUNNER_TEMP" actionlint
+          echo "ACTIONLINT=$RUNNER_TEMP/actionlint" >> "$GITHUB_ENV"
+          python3 -m venv "$RUNNER_TEMP/dc"
+          "$RUNNER_TEMP/dc/bin/pip" install --require-hashes --no-deps --only-binary :all: \
+            -r ../packs/core/templates/ci/diff-coverage/requirements.txt
+          echo "ASF_DIFF_COVER=$RUNNER_TEMP/dc/bin/diff-cover" >> "$GITHUB_ENV"
+      # v0.6 (notes/ahead-v06-e2b): the fake E2B server's VMs are unprivileged user namespaces, which
+      # Ubuntu 24.04's AppArmor restricts by default; without this they show as skipped.
+      - name: Unprivileged user namespaces for the fake E2B server
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: The Sunday run - note when the tests start
+        working-directory: .
+        run: echo "ASF_TESTS_START_DAY=$(date -u +%u)" >> "$GITHUB_ENV"
+      - name: Tests
+        run: pnpm test
+      # v0.8 (request ahead-v08-kit 1): node:test, no workspace; with CI=true a missing
+      # @asf/release build or actionlint fails, never skips.
+      - name: Kit (packs/kit) tests, promote.sh included
+        run: node --test '../packs/kit/test/*.test.mjs'
+      - name: The Sunday run - did the tests cross Monday 00:00 UTC?
+        if: always()
+        working-directory: .
+        run: |
+          # Started on Sunday (7) and ended on Monday (1): the week boundary fell inside the tests (#54).
+          # A runner that was asleep starts late; then this run proved nothing about the boundary.
+          if [ "${ASF_TESTS_START_DAY:-}" = 7 ] && [ "$(date -u +%u)" = 1 ]; then
+            echo "the tests crossed Monday 00:00 UTC"
+          else
+            echo "::warning::the tests did not cross Monday 00:00 UTC (started on day ${ASF_TESTS_START_DAY:-?}, ended on day $(date -u +%u)); this run proves nothing about the week boundary"
+          fi
+

@@ -40,6 +40,18 @@ describe('runCiCheck', () => {
     expect(r.treeSha).not.toBe(EMPTY_TREE_SHA);
   });
 
+  it('rule 4, decision 94: a custom runner label passes only when declared for the repo', async () => {
+    await forge.pushAs(repo, 'main', {
+      authorId: forge.owner.id,
+      files: { '.github/workflows/ci.yml': WORKFLOW.replace('ubuntu-latest', 'asf-ci') },
+    });
+    expect(await rules()).toEqual(['.github/workflows/ci.yml:workflow-self-hosted']);
+    const declared = await runCiCheck({ forge, repo, owner: owner(), ciRunners: ['asf-ci'] });
+    expect(declared.failures).toEqual([]);
+    const other = await runCiCheck({ forge, repo, owner: owner(), ciRunners: ['other-box'] });
+    expect(other.failures.map((x) => x.rule)).toEqual(['workflow-self-hosted']);
+  });
+
   it('rule 1: an administration or workflows permission fails, at any level', async () => {
     forge.setInstallation(repo, { permissions: { contents: 'write', administration: 'read', workflows: 'write' } });
     expect(await rules()).toEqual([
@@ -374,6 +386,48 @@ d('Gates.ciCheck', () => {
     expect(await ciCheckKey(gitDir, head, EMPTY_TREE_SHA, 'required')).toBe(plain);
     // The mark removed within the pass TTL: the cached pass is not reused.
     mark();
+    expect(await h.ctx.gates.ciCheck('my-app')).toMatchObject({ passed: false });
+    await h.forge.cleanup();
+  });
+
+  it("decision 94: the repo's declared runner labels are in the key; removing them fails at once", async () => {
+    const h = await makeHarness(db.store);
+    h.clock.advance(5 * CI_CHECK_TTL_MS.pass);
+    const current = h.config.current;
+    if (!current) throw new Error('no config');
+    const declare = (labels?: string[], url = `https://github.com/${h.repo.owner}/${h.repo.name}`) => {
+      const { ciRunners: _drop, ...policy } = current.policy;
+      h.config.current = {
+        ...current,
+        policy: { ...policy, ...(labels ? { ciRunners: { [url]: { labels, reason: 'one VM per job' } } } : {}) },
+      };
+    };
+    await h.forge.pushAs(h.repo, 'main', {
+      authorId: h.forge.owner.id,
+      files: {
+        '.github/workflows/ci.yml':
+          'on: [push, pull_request]\npermissions: { contents: read }\njobs:\n  t:\n    runs-on: [self-hosted, asf-ci]\n    steps: [{ run: make }]\n',
+      },
+    });
+    expect((await h.ctx.gates.ciCheck('my-app')).failures.map((f) => f.rule)).toEqual(['workflow-self-hosted']);
+    // Declared for another repo: still refused.
+    declare(['asf-ci'], 'https://github.com/someone/else');
+    expect((await h.ctx.gates.ciCheck('my-app')).passed).toBe(false);
+    // Declared for this repo, the URL in another case: passes.
+    declare(['ASF-CI'], `https://github.com/${h.repo.owner.toUpperCase()}/${h.repo.name}`);
+    const pass = await h.ctx.gates.ciCheck('my-app');
+    expect(pass).toMatchObject({ passed: true, failures: [] });
+    const head = (await h.forge.defaultBranch(h.repo)).sha;
+    const { gitDir } = await h.forge.mirror(h.repo);
+    const treeSha = pass.treeSha as string;
+    const plain = await ciCheckKey(gitDir, head, treeSha);
+    expect(await ciCheckKey(gitDir, head, treeSha, 'required', [])).toBe(plain);
+    const withRunners = await ciCheckKey(gitDir, head, treeSha, 'required', ['b', 'A']);
+    expect(withRunners).not.toBe(plain);
+    expect(await ciCheckKey(gitDir, head, treeSha, 'required', ['a', 'B'])).toBe(withRunners);
+    expect(await ciCheckKey(gitDir, head, treeSha, 'required', ['a'])).not.toBe(withRunners);
+    // The declaration removed within the pass TTL: the cached pass is not reused.
+    declare();
     expect(await h.ctx.gates.ciCheck('my-app')).toMatchObject({ passed: false });
     await h.forge.cleanup();
   });

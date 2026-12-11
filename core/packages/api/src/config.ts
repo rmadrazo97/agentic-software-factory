@@ -6,6 +6,7 @@ import { z } from 'zod';
 import type { EffectiveAppSkill } from './app-skills.js';
 // AU-1: standing accept rules in the effective policy.
 import type { AutoAcceptRule } from './auto-accept.js';
+import type { CiRunnerDeclaration } from './ci-runners.js';
 import type { DeployLaunchFields, DeployMode } from './deploy.js';
 import type { Repo } from './ids.js';
 import { AppNameSchema, RepoSchema, ShaSchema } from './ids.js';
@@ -475,6 +476,13 @@ export interface EffectivePolicy {
    * (`secret-fixtures.ts`). Absent: none declared, so every secret finding blocks onboarding.
    */
   onboarding?: { secretScan: Record<string, SecretScanFixtures> };
+  /**
+   * Draft decision 94: `ciRunners` after the combine (local policies only), keyed by the repo's
+   * `https://github.com/<owner>/<name>` URL: the self-hosted runner labels rule 4 of the CI
+   * credential check accepts for that repo (`ci-runners.ts`). Absent: none, so only GitHub-hosted
+   * labels pass.
+   */
+  ciRunners?: Record<string, CiRunnerDeclaration>;
   // ---- AU-1 (issue #20) ----
   /**
    * `autoAccept` after the combine (local policies only), in file order: the index a

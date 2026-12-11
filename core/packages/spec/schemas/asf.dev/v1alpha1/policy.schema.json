@@ -207,6 +207,15 @@
             }
           }
         },
+        "ciRunners": {
+          "description": "Draft decision 94: self-hosted runner labels per repo, keyed by its https://github.com/<owner>/<name> URL, that the CI credential check accepts in that repo's workflows as well as GitHub-hosted ubuntu-*, macos-* and windows-* labels. Only for a runner that gives each job a fresh, throwaway VM: the owner declares this; the factory does not verify it. A local policy only.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^https://github\\.com/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$"
+          },
+          "additionalProperties": { "$ref": "#/$defs/ciRunner" }
+        },
         "autoAccept": {
           "description": "Standing accept rules (AU-1, issue 20): a draft brief that matches one is accepted by the service on the owner's behalf and recorded with the rule's index and commit. A local policy only. Never for onboarding, program, private items, briefs with open questions, apps below level 2, cross-app items, expired rules or a non-owner author.",
           "type": "array",
@@ -351,6 +360,34 @@
         "maxRisk": {
           "description": "AU-16: the highest effective risk the rule accepts (triage's risk raised by the service's floor, never lowered). Absent: any risk.",
           "enum": ["low", "medium", "high"]
+        }
+      }
+    },
+    "ciRunner": {
+      "title": "CiRunner",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["labels", "reason"],
+      "properties": {
+        "labels": {
+          "description": "Literal runner labels (letters, digits, . _ and - only; no expression). Not self-hosted, linux, macos, windows, x64, x86, arm or arm64 (every self-hosted runner has those) and not a GitHub-hosted label (those pass anyway). A runs-on list passes when each label is GitHub-hosted or declared; self-hosted counts as declared beside a declared label.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[A-Za-z0-9._-]+$"
+          }
+        },
+        "reason": {
+          "description": "Why jobs on these labels are safe to run on the repo's pull requests: say how each job gets a fresh, throwaway VM. One line, shown by factory explain.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
         }
       }
     },

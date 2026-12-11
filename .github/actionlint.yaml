@@ -1,0 +1,4 @@
+# actionlint: asf-ci is the self-hosted label of the owner's Mac runner (docs/ci-local-runner.md).
+self-hosted-runner:
+  labels:
+    - asf-ci

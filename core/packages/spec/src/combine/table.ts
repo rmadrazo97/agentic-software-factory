@@ -32,6 +32,10 @@
 // under the floor a pack's entries are dropped whole. Two local policies naming the same repo are
 // refused by the guardrails layer (`secretFixtureRepoProblems`, case-insensitive URLs); the table
 // still intersects their globs and keeps the first reason, so the result never widens either.
+// Draft decision 94: `ciRunners` (declared self-hosted CI runner labels per repo) is a grant a pack
+// never makes: under the floor a pack's entries are dropped whole. Two local policies naming the
+// same repo are refused by the guardrails layer (`ciRunnerRepoProblems`); the table still
+// intersects their labels and keeps the first reason, so the result never widens either.
 // AU-1: `autoAccept` (standing accept rules) and `acceptFromTracker` are grants a pack never makes:
 // under the floor a pack's are dropped. Two local policies that both set one are refused by the
 // guardrails layer (`autoAcceptPolicyProblems`); the table keeps only the rules both hold (equal
@@ -301,6 +305,31 @@ function onboarding(
   return Object.keys(out).length === 0 ? undefined : { secretScan: out };
 }
 
+type CiRunners = NonNullable<PolicySpec['ciRunners']>;
+
+/** Draft decision 94: a pack policy never declares CI runners; two local policies intersect. */
+function ciRunners(
+  a: PolicySpec['ciRunners'],
+  b: PolicySpec['ciRunners'],
+  mode: Mode,
+): PolicySpec['ciRunners'] | undefined {
+  const bs = mode === 'floor' ? undefined : b;
+  if (a === undefined && bs === undefined) return undefined;
+  const out: CiRunners = {};
+  for (const url of dedupe([...Object.keys(a ?? {}), ...Object.keys(bs ?? {})])) {
+    const x = a?.[url];
+    const y = bs?.[url];
+    if (x && y) {
+      const labels = dedupe(x.labels.filter((l) => y.labels.includes(l)));
+      if (labels.length > 0) out[url] = { labels, reason: x.reason };
+    } else {
+      const e = (x ?? y) as CiRunners[string];
+      out[url] = { labels: dedupe(e.labels), reason: e.reason };
+    }
+  }
+  return Object.keys(out).length === 0 ? undefined : out;
+}
+
 // ---- AU-1 ----
 type AutoAccept = NonNullable<PolicySpec['autoAccept']>;
 
@@ -419,6 +448,7 @@ export function meet(a: PolicySpec, b: PolicySpec, mode: Mode = 'table'): Policy
       }),
       packs: prune({ allow: intersect(a.packs?.allow, b.packs?.allow) }),
       onboarding: onboarding(a.onboarding, b.onboarding, mode),
+      ciRunners: ciRunners(a.ciRunners, b.ciRunners, mode),
       // AU-1
       autoAccept: autoAccept(a.autoAccept, b.autoAccept, mode),
       acceptFromTracker: acceptFromTracker(a.acceptFromTracker, b.acceptFromTracker, mode),

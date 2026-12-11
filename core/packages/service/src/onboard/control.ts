@@ -19,6 +19,7 @@ import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
   type AppReviews,
+  ciRunnerLabelsFor,
   controlBranch,
   type EffectiveConfig,
   type FACTORY_FILES,
@@ -394,9 +395,16 @@ async function v08Facts(
   } catch {
     throw refuse('unreadable', runId);
   }
-  // Decision 75: the CI credential check under the mark this pull request records.
+  // Decision 75: the CI credential check under the mark this pull request records; draft decision
+  // 94: and the repo's declared self-hosted runner labels.
   const facts = await readRepoFacts(
-    { forge: v.forge, owner: v.owner, ...(v.account ? { account: v.account } : {}), reviews: i.reviews },
+    {
+      forge: v.forge,
+      owner: v.owner,
+      ...(v.account ? { account: v.account } : {}),
+      reviews: i.reviews,
+      ciRunners: ciRunnerLabelsFor(policy.ciRunners, i.repo),
+    },
     i.repo,
     i.run.appCommit,
   );

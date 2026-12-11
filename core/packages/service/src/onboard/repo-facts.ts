@@ -142,6 +142,8 @@ export interface RepoFactsDeps {
   account?: { login: string; id: number | null };
   /** Decision 75: the mark the CI credential check reads (absent: `required`). */
   reviews?: AppReviews;
+  /** Draft decision 94: the repo's declared self-hosted runner labels (absent: none). */
+  ciRunners?: readonly string[];
 }
 
 /**
@@ -165,6 +167,7 @@ export async function readRepoFacts(deps: RepoFactsDeps, repo: Repo, commit: str
       owner: deps.owner,
       ...(deps.account ? { account: deps.account } : {}),
       ...(deps.reviews ? { reviews: deps.reviews } : {}),
+      ...(deps.ciRunners && deps.ciRunners.length > 0 ? { ciRunners: deps.ciRunners } : {}),
     });
     ciCredentialCheck = run.head !== null && run.failures.length === 0;
   } catch {

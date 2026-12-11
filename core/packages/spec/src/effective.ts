@@ -227,6 +227,8 @@ export function buildEffectiveConfig(
     packsAllow: [...packs.allow],
     // Issue 24: set only when a local policy declares secret-scan fixtures (absent stays absent).
     ...(combined.secretScan !== null ? { onboarding: { secretScan: combined.secretScan } } : {}),
+    // Draft decision 94: set only when a local policy declares CI runners (absent stays absent).
+    ...(combined.ciRunners !== null ? { ciRunners: combined.ciRunners } : {}),
     // AU-1: set only when a local policy declares them (absent stays absent: X-1).
     ...(combined.autoAccept !== null ? { autoAccept: combined.autoAccept } : {}),
     ...(combined.acceptFromTracker !== null ? { acceptFromTracker: combined.acceptFromTracker } : {}),

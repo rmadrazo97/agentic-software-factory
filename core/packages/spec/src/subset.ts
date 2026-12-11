@@ -341,6 +341,19 @@ function packSwitchProblems(f: ManifestFile): SpecProblem[] {
       ),
     );
   }
+  // Draft decision 94: only the factory's own policy declares self-hosted CI runners.
+  if (spec?.ciRunners !== undefined) {
+    out.push(
+      problem(
+        'subset',
+        UNSUPPORTED_RULE,
+        f.path,
+        f.parsed.locate(['spec', 'ciRunners']),
+        'ciRunners is not supported in a pack policy: only the factory policy, merged by a person, declares self-hosted CI runners',
+        'Remove ciRunners.',
+      ),
+    );
+  }
   // ---- AU-1: only the factory's own policy accepts on the owner's behalf ----
   for (const field of ['autoAccept', 'acceptFromTracker'] as const) {
     if (spec?.[field] === undefined) continue;

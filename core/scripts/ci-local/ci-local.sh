@@ -2,7 +2,7 @@
 # Self-hosted GitHub Actions for this repo on the owner's Mac: one disposable Lima VM per job.
 #   ci-local.sh base            build the clean base VM (asf-ci-base): Docker, the pinned runner
 #   ci-local.sh slot <n> [repo] loop forever: clone the base, run ONE job (just-in-time runner), delete it
-# Then set the repo variable ASF_CI_RUNNER=asf-ci so core.yml's jobs pick this runner (docs/ci-local-runner.md).
+# core.yml and core-weekly.yml run every job on its label, asf-ci (docs/ci-local-runner.md).
 # The VM has no host mounts: root CI jobs never see ~/.config/asf or anything else on the Mac.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
