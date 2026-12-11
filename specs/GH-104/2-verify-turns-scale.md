@@ -64,7 +64,10 @@ Review and pull requests (`core/OWNERS`): the `packages/api` change, the `packag
 - Tests that pin fixed verify turns change:
   - `core/packages/harness-claude/src/launch.test.ts:316` ("triage, verify and spec are fixed"): verify is no longer fixed; launched with an in-range `maxTurns` it gets that value. New cases there: verify honours an in-range `maxTurns` (30, 45, 60) and refuses an out-of-range one (29, 61, 2.5, 7) with `bad-turns`.
   - `core/packages/seams/src/contract/harness.ts:169`: the expected turns for a bounded kind are the launch's `maxTurns` (the contract input's 60 is in range), and the contract checks that an out-of-range verify launch throws.
-  - The fake harness's own tests, if any pin verify at 30.
+  - `core/packages/harness-claude/src/constants.test.ts:40` (`CLAUDE_STEP_TOOLS.verify.maxTurns` is 30): expects the range `{ min: 30, max: 60 }`.
+  - `core/packages/harness-claude/src/seat.test.ts:124` compares the seat table's `maxTurns` with `toBe`; with the range form it must compare with `toEqual` (or the seat table must share the same object).
+  - `core/packages/seams/src/fakes/harness.test.ts:45` (`runStep` launches every kind with `maxTurns: 5`, and line 197 runs verify): verify now needs an in-range value, for example 30.
+  - Any other test that launches verify directly on a harness with a `maxTurns` outside 30..60 (the service's tests go through the executor and `runVerifyStep`, so they get an in-range value).
 
 ## Risks
 
