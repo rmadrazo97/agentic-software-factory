@@ -47,7 +47,7 @@ Paste the prompt at the bottom into a new Claude Code session, started in `~/Des
 - Factory code changes get an independent review agent before merge. Squash merges only.
 - Message the getrusty Claude session before any factory restart. The procedure is `factory pause`, wait for "no live step", restart, `factory resume`.
 - Agents shim `open`/`xdg-open` on PATH and never run the full vitest workspace or `setup-script.test.ts`.
-- Factory CI runs on the Mac's local runner, through the repo variable `ASF_CI_RUNNER=asf-ci` and the launchd agents `com.asf.ci-slot-3` and `-4`. getrusty uses hosted runners.
+- Factory CI runs on the Mac's local runner, through the literal `runs-on: asf-ci` in `core.yml` and `core-weekly.yml` (declared in the owner's Policy, draft decision 94) and the launchd agents `com.asf.ci-slot-3` and `-4`. getrusty uses hosted runners.
 
 ## Prompt for the new session
 

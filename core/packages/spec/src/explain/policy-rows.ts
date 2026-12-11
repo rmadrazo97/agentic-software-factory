@@ -174,6 +174,13 @@ export function addPolicyRows(rows: RowList, policy: AttributedPolicy, o: Policy
     rows.add(e('reason'), entry.reason, at('onboarding', 'secretScan', url, 'reason'));
   }
 
+  // Draft decision 94: the declared self-hosted CI runners, per repo, where a policy declares them.
+  for (const [url, entry] of Object.entries(p.ciRunners ?? {})) {
+    const e = (rest: string) => path(`ciRunners.${url}.${rest}`);
+    rows.add(e('labels'), entry.labels, at('ciRunners', url, 'labels'));
+    rows.add(e('reason'), entry.reason, at('ciRunners', url, 'reason'));
+  }
+
   // ---- AU-1: standing accept rules, in order (the index a `brief.accepted` row names) ----
   (p.autoAccept ?? []).forEach((rule, i) => {
     const r = (rest: string) => path(`autoAccept[${i}].${rest}`);

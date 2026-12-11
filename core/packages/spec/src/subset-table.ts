@@ -75,6 +75,12 @@
 // have no `apps` entry anywhere). Each glob passes `fixtureGlobProblem`; a pack repo's policy cannot
 // declare any (refused by `checkSubset`; the combine table's floor drops them anyway).
 //
+// Draft decision 94: `ciRunners.<repo URL>.{labels, reason}` (new block), enforced: the self-hosted
+// runner labels rule 4 of the CI credential check accepts in that repo's workflows, keyed by repo
+// like `onboarding.secretScan` (an onboarding repo is not an app yet). Each label passes
+// `ciRunnerLabelProblem`; a pack repo's policy cannot declare any (refused by `checkSubset`; the
+// combine table's floor drops them anyway).
+//
 // AU-1 (issue #20): `autoAccept[].{app, routes, requesters, expires}` and `acceptFromTracker` (new
 // leaves), enforced: the service accepts a matching draft on the owner's behalf, or the owner's
 // accept on the item's issue. A rule names a configured app and a real date; a pack repo's policy
@@ -90,6 +96,7 @@ import {
   APP_TRIGGERS,
   AUTO_MERGE_MODE,
   appTrackerKeyPrefix,
+  ciRunnerLabelProblem,
   fixtureGlobProblem,
   HISTORY_MODES,
   // AU-1
@@ -197,6 +204,8 @@ const APP_REVIEWS_REASON =
 const RAISE_CAP = 'the raise admission caps, counted under the raise lock (built-in default 2 a day, 3 open)';
 const SECRET_FIXTURES =
   "onboarding's secret scan (issue 24): a finding in a declared fixture path of the repo is counted as a fixture and does not block; private keys, live payment keys, files secret by name, .env*, a secrets folder at any depth, *.pem and *.key (any case) always block; a glob must name a test folder, a test file word before a literal extension, a literal file, or a fully literal folder chain with a literal extension; a pack policy cannot declare fixtures";
+const CI_RUNNERS =
+  "declared CI runners (draft decision 94): the CI credential check accepts these self-hosted labels in the repo's workflows as well as GitHub-hosted ubuntu-*, macos-* and windows-*; any other label, a runner group or an expression fails; for a runner that gives each job a fresh, throwaway VM, which the owner declares and the factory does not verify; a pack policy cannot declare runners";
 // ---- AU-1 ----
 const AUTO_ACCEPT =
   "standing accept rules (AU-1, issue 20): the service accepts a draft brief that matches a rule's app, route and requester before its expiry, on the owner's behalf, and records the rule and its commit; never onboarding, program, private, open questions, below level 2, cross-app or a non-owner author; a pack policy cannot declare rules";
@@ -595,6 +604,48 @@ const secretScanNarrow = (v: SubsetValue): Narrowing => {
   return null;
 };
 
+/** Draft decision 94: the rule a refused CI runner declaration is reported under. */
+export const CI_RUNNER_RULE = 'ci-runners.label';
+
+/** Draft decision 94: `ciRunners`: one entry per repo (GitHub names compare case-insensitively). */
+const ciRunnersNarrow = (v: SubsetValue): Narrowing => {
+  const seen = new Set<string>();
+  for (const url of Object.keys((v.value ?? {}) as Record<string, unknown>)) {
+    const k = url.toLowerCase();
+    if (seen.has(k)) {
+      return {
+        refuse: `CI runners name the repo ${url} twice (GitHub names compare case-insensitively)`,
+        fix: 'Keep one entry per repo.',
+        at: [url],
+        rule: CI_RUNNER_RULE,
+      };
+    }
+    seen.add(k);
+  }
+  return null;
+};
+
+/** Draft decision 94: `ciRunners.*.labels`: each label allowed by `ciRunnerLabelProblem`, once in any case. */
+export const ciRunnerLabelsNarrow = (v: SubsetValue): Narrowing => {
+  const list = v.value as string[];
+  const seen = new Set<string>();
+  for (const [i, label] of list.entries()) {
+    const why = seen.has(label.toLowerCase())
+      ? 'it is listed twice (labels compare case-insensitively)'
+      : ciRunnerLabelProblem(label);
+    seen.add(label.toLowerCase());
+    if (why) {
+      return {
+        refuse: `CI runner label ${JSON.stringify(label)} is refused: ${why}`,
+        fix: 'Declare the label only your own runner has, such as asf-ci.',
+        at: [i],
+        rule: CI_RUNNER_RULE,
+      };
+    }
+  }
+  return null;
+};
+
 // v0.8 agentic defence (VS-6): `security` (an `ADD_ON_PACKS` alias) is loaded too: its lock entry
 // pins it; `alert` and `schedule` runs read its agents and skills (`loadAddOnPack`: text, never a
 // policy), and issue 14 lets `spec.skills` and `apps.<app>.skills` attach its skills (text only).
@@ -896,6 +947,10 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
     narrow: secretFixturesNarrow,
   },
   { path: 'policy:spec.onboarding.secretScan.*.reason', class: 'enforced', reason: SECRET_FIXTURES },
+  // Draft decision 94
+  { path: 'policy:spec.ciRunners', class: 'enforced', reason: CI_RUNNERS, narrow: ciRunnersNarrow },
+  { path: 'policy:spec.ciRunners.*.labels', class: 'enforced', reason: CI_RUNNERS, narrow: ciRunnerLabelsNarrow },
+  { path: 'policy:spec.ciRunners.*.reason', class: 'enforced', reason: CI_RUNNERS },
   // autonomy AU-3, AU-4
   { path: 'policy:spec.fixSteps', class: 'enforced', reason: FIX_STEPS_REASON },
   { path: 'policy:spec.conflictSteps', class: 'enforced', reason: CONFLICT_STEPS_REASON }, // S-M5

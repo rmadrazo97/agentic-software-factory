@@ -27,7 +27,7 @@ import type { ModelMap } from './generated/models.js';
 import type { Policy } from './generated/policy.js';
 import { problem, quote } from './problems.js';
 import { effectiveSandboxCeilings, egressWithin, hostsOutside, isolationWithin } from './sandbox.js';
-import { AUTO_ACCEPT_RULE, SECRET_FIXTURE_RULE } from './subset-table.js';
+import { AUTO_ACCEPT_RULE, CI_RUNNER_RULE, SECRET_FIXTURE_RULE } from './subset-table.js';
 import type { ManifestFile, Tree } from './tree.js';
 
 function policyNames(files: readonly ManifestFile[]): string {
@@ -313,6 +313,8 @@ export function checkGuardrails(tree: Tree, packs: readonly PolicySpec[] = []): 
     ...readersProblems(f, tree, combined, packs),
     ...modelProblems(f, factory, tree.models),
     ...secretFixtureRepoProblems(inForce),
+    // Draft decision 94
+    ...ciRunnerRepoProblems(inForce),
     // AU-1
     ...autoAcceptPolicyProblems(inForce),
     // autonomy AU-5
@@ -406,6 +408,39 @@ function secretFixtureRepoProblems(inForce: readonly ManifestFile[]): SpecProble
           p.parsed.locate(['spec', 'onboarding', 'secretScan', url]),
           `secret-scan fixtures for ${quote(url)} are declared in ${other} too`,
           'Declare a repo’s fixtures in one local policy.',
+        ),
+      );
+    }
+  }
+  return out;
+}
+
+/**
+ * Draft decision 94: one local policy per repo's CI runners. Two policies in force naming the same
+ * repo URL (case-insensitively) are refused, as `secretFixtureRepoProblems` does for fixtures.
+ */
+function ciRunnerRepoProblems(inForce: readonly ManifestFile[]): SpecProblem[] {
+  const out: SpecProblem[] = [];
+  const first = new Map<string, string>();
+  for (const p of inForce) {
+    const seenHere = new Set<string>();
+    for (const url of Object.keys((p.parsed.value as Policy).spec.ciRunners ?? {})) {
+      const k = url.toLowerCase();
+      if (seenHere.has(k)) continue;
+      seenHere.add(k);
+      const other = first.get(k);
+      if (other === undefined) {
+        first.set(k, p.path);
+        continue;
+      }
+      out.push(
+        problem(
+          'guardrails',
+          CI_RUNNER_RULE,
+          p.path,
+          p.parsed.locate(['spec', 'ciRunners', url]),
+          `CI runners for ${quote(url)} are declared in ${other} too`,
+          'Declare a repo’s CI runners in one local policy.',
         ),
       );
     }

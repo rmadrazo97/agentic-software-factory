@@ -9,6 +9,7 @@ import type {
   // AU-1
   AutoAcceptRule,
   AutoMergeMode,
+  CiRunnerDeclaration,
   EgressLevel,
   HistoryLevel,
   IsolationLevel,
@@ -89,6 +90,8 @@ export interface CombinedPolicy {
   history: HistoryLevel | null;
   /** Issue 24: `onboarding.secretScan`, the fixtures per repo URL; null: none declared. */
   secretScan: Record<string, SecretScanFixtures> | null;
+  /** Draft decision 94: `ciRunners`, the declared self-hosted labels per repo URL; null: none declared. */
+  ciRunners: Record<string, CiRunnerDeclaration> | null;
   // ---- AU-1 ----
   /** `autoAccept` (local policies only), in order; null: none declared. */
   autoAccept: AutoAcceptRule[] | null;
@@ -168,6 +171,11 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
             url,
             { fixtures: [...e.fixtures], reason: e.reason },
           ]),
+        )
+      : null,
+    ciRunners: spec.ciRunners
+      ? Object.fromEntries(
+          Object.entries(spec.ciRunners).map(([url, e]) => [url, { labels: [...e.labels], reason: e.reason }]),
         )
       : null,
     // AU-1: copied in order (the index a `brief.accepted` row names).

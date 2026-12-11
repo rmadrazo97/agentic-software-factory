@@ -1,4 +1,7 @@
 // Rule 4 of the CI credential check (plan §11): one failing fixture per rule, plus the scope rules.
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { checkWorkflow, hasForeignSecret, isWorkflowPath } from './workflows.js';
 
@@ -189,5 +192,129 @@ jobs:
     expect(isWorkflowPath('.github/workflows/ci.yaml')).toBe(true);
     expect(isWorkflowPath('.github/workflows/sub/ci.yml')).toBe(false);
     expect(isWorkflowPath('.github/workflows/README.md')).toBe(false);
+  });
+});
+
+// Draft decision 94: hosted families by name; any other literal label only when the owner declared it.
+describe('checkWorkflow: declared self-hosted runners (decision 94)', () => {
+  const on = (label: string, declared: string[] = []) =>
+    checkWorkflow(F, GOOD.replace('ubuntu-latest', label), declared).map((f) => `${f.line}:${f.rule}`);
+
+  it.each([
+    'ubuntu-latest',
+    'ubuntu-24.04',
+    'ubuntu-24.04-arm',
+    'ubuntu-22.04',
+    'Ubuntu-Latest',
+    'macos-latest',
+    'macos-15',
+    'macos-15-xlarge',
+    'macos-14-large',
+    'macos-15-intel',
+    'windows-latest',
+    'windows-2025',
+    'windows-11-arm',
+    'windows-2025-vs2026',
+    'ubuntu-slim',
+    '[ubuntu-latest]',
+  ])('a hosted label passes with nothing declared: %s', (label) => {
+    expect(on(label)).toEqual([]);
+  });
+
+  it.each([
+    'asf-ci',
+    'my-box',
+    'linux',
+    'ubuntu',
+    'ubuntu-anything',
+    'ubuntu-latest-gpu',
+    'macos',
+    'self-hosted',
+    '[self-hosted, asf-ci]',
+  ])('a custom label is refused by default: %s', (label) => {
+    expect(on(label)).toEqual(['9:workflow-self-hosted']);
+  });
+
+  it('the fix names both ways out', () => {
+    const fix = checkWorkflow(F, GOOD.replace('ubuntu-latest', 'asf-ci'))[0]?.fix ?? '';
+    expect(fix).toContain('ubuntu-*, macos-*, windows-*');
+    expect(fix).toContain('ciRunners');
+  });
+
+  it('a declared label passes, in any case; another custom label still fails', () => {
+    expect(on('asf-ci', ['asf-ci'])).toEqual([]);
+    expect(on('ASF-CI', ['asf-ci'])).toEqual([]);
+    expect(on('asf-ci', ['ASF-CI'])).toEqual([]);
+    expect(on('[asf-ci]', ['asf-ci'])).toEqual([]);
+    expect(on('other-box', ['asf-ci'])).toEqual(['9:workflow-self-hosted']);
+    expect(on('[asf-ci, other-box]', ['asf-ci'])).toEqual(['9:workflow-self-hosted']);
+  });
+
+  it('self-hosted counts as declared only beside a declared label', () => {
+    expect(on('[self-hosted, asf-ci]', ['asf-ci'])).toEqual([]);
+    expect(on('[asf-ci, self-hosted]', ['asf-ci'])).toEqual([]);
+    expect(on('self-hosted', ['asf-ci'])).toEqual(['9:workflow-self-hosted']);
+    expect(on('[self-hosted, linux]', ['asf-ci'])).toEqual(['9:workflow-self-hosted']);
+    // The simple list rule: an undeclared default label beside a declared one still fails.
+    expect(on('[self-hosted, linux, asf-ci]', ['asf-ci'])).toEqual(['9:workflow-self-hosted']);
+    expect(on('[self-hosted, ubuntu-latest]', ['asf-ci'])).toEqual(['9:workflow-self-hosted']);
+  });
+
+  it('an expression or a group still fails closed with a declaration', () => {
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a GitHub Actions expression, not a template
+    expect(on("${{ vars.ASF_CI_RUNNER || 'ubuntu-24.04' }}", ['asf-ci'])).toEqual(['9:workflow-self-hosted']);
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a GitHub Actions expression, not a template
+    expect(on('${{ vars.R }}', ['asf-ci'])).toEqual(['9:workflow-self-hosted']);
+    expect(on('\n      group: asf-ci', ['asf-ci'])).toEqual(['9:workflow-self-hosted']);
+    expect(on('\n      labels: asf-ci', ['asf-ci'])).toEqual(['9:workflow-self-hosted']);
+  });
+
+  it('AU-9: matrix values take the same label test', () => {
+    const withMatrix = (matrix: string, declared: string[] = []) =>
+      checkWorkflow(
+        F,
+        GOOD.replace(
+          '    runs-on: ubuntu-latest\n',
+          `    strategy:\n      matrix:\n${matrix}    runs-on: \${{ matrix.os }}\n`,
+        ),
+        declared,
+      ).map((f) => `${f.line}:${f.rule}`);
+    expect(withMatrix('        os: [ubuntu-latest, asf-ci]\n')).toEqual(['12:workflow-self-hosted']);
+    expect(withMatrix('        os: [ubuntu-latest, asf-ci]\n', ['asf-ci'])).toEqual([]);
+    expect(withMatrix('        os: [asf-ci, other]\n', ['asf-ci'])).toEqual(['12:workflow-self-hosted']);
+    // A matrix value is one label: `self-hosted` alone never passes.
+    expect(withMatrix('        os: [asf-ci, self-hosted]\n', ['asf-ci'])).toEqual(['12:workflow-self-hosted']);
+  });
+});
+
+// Draft decision 94: this repo's own workflows, read from the checkout, under the owner's declaration.
+describe("checkWorkflow: this repo's .github/workflows", () => {
+  const root = fileURLToPath(new URL('../../../../../', import.meta.url));
+  const files = readdirSync(join(root, '.github/workflows'))
+    .map((name) => `.github/workflows/${name}`)
+    .filter(isWorkflowPath);
+  const read = (path: string) => readFileSync(join(root, path), 'utf8');
+
+  it('holds core.yml and core-weekly.yml', () => {
+    expect(files).toEqual(expect.arrayContaining(['.github/workflows/core.yml', '.github/workflows/core-weekly.yml']));
+  });
+
+  it.each(files)('%s passes with asf-ci declared', (path) => {
+    expect(checkWorkflow(path, read(path), ['asf-ci'])).toEqual([]);
+  });
+
+  it('core.yml fails without the declaration, once per job and on the runner only', () => {
+    const text = read('.github/workflows/core.yml');
+    const failures = checkWorkflow('.github/workflows/core.yml', text);
+    expect(failures.length).toBeGreaterThan(0);
+    expect(new Set(failures.map((f) => f.rule))).toEqual(new Set(['workflow-self-hosted']));
+    expect(failures.length).toBe((text.match(/^ {4}runs-on: asf-ci$/gm) ?? []).length);
+  });
+
+  it('core-weekly.yml is out of scope (schedule and workflow_dispatch only), declared or not', () => {
+    const text = read('.github/workflows/core-weekly.yml');
+    expect(checkWorkflow('.github/workflows/core-weekly.yml', text)).toEqual([]);
+    expect(checkWorkflow('.github/workflows/core-weekly.yml', text, ['asf-ci'])).toEqual([]);
+    expect(text).toMatch(/^on:\n {2}schedule:\n {4}- cron: '50 23 \* \* 0'\n {2}workflow_dispatch:\n\n/m);
   });
 });

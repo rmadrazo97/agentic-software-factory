@@ -9,6 +9,8 @@ export * from './auto-accept.js';
 export * from './autopilot.js';
 export * from './canonical.js';
 export * from './chat.js';
+// Draft decision 94: declared self-hosted CI runners.
+export * from './ci-runners.js';
 export * from './client.js';
 export * from './config.js';
 export * from './context-review.js';

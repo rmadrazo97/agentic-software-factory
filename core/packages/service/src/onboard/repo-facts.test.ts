@@ -156,6 +156,17 @@ describe('readRepoFacts', () => {
     expect(assessLevel({ sandbox: sandbox3, secrets, repo: four, denyCount: 0 })).toMatchObject({ level: 4 });
   });
 
+  it('decision 94: a self-hosted label passes the CI credential check only when declared for the repo', async () => {
+    const { sha } = await forge.addRepo(shop, {
+      CODEOWNERS: '* @owner\n',
+      '.github/workflows/ci.yml': GOOD_WORKFLOW.replace('ubuntu-latest', 'asf-ci'),
+    });
+    expect((await readRepoFacts({ forge, owner: OWNER }, shop, sha)).ciCredentialCheck).toBe(false);
+    expect((await readRepoFacts({ forge, owner: OWNER, ciRunners: ['asf-ci'] }, shop, sha)).ciCredentialCheck).toBe(
+      true,
+    );
+  });
+
   it('a workflow reading a secret on pull requests fails the CI credential check: level 2', async () => {
     const { sha } = await forge.addRepo(shop, {
       CODEOWNERS: '* @owner\n',

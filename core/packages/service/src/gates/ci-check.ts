@@ -60,6 +60,11 @@ export interface CiCheckInput {
    * and a code owner's review are required (as before).
    */
   reviews?: AppReviews;
+  /**
+   * Draft decision 94: the self-hosted runner labels the owner declared for this repo
+   * (`Policy.ciRunners`), which rule 4 accepts. Absent or empty: only GitHub-hosted labels.
+   */
+  ciRunners?: readonly string[];
 }
 
 export interface CiCheckRun {
@@ -104,7 +109,7 @@ export async function runCiCheck(
     ...(await installationRule(i)),
     ...(await branchRule(i, tree.gitDir, tree.head)),
     ...(await probeRule(i)),
-    ...(await workflowRule(tree.gitDir, tree.head)),
+    ...(await workflowRule(tree.gitDir, tree.head, i.ciRunners ?? [])),
   ];
   return { head: tree.head, treeSha: tree.treeSha, failures };
 }
@@ -197,7 +202,7 @@ async function probeRule(i: CiCheckInput): Promise<CheckFailure[]> {
 }
 
 // Rule 4: every workflow at the protected head.
-async function workflowRule(gitDir: string, head: string): Promise<CheckFailure[]> {
+async function workflowRule(gitDir: string, head: string, runners: readonly string[]): Promise<CheckFailure[]> {
   const dir = await git(['cat-file', '-t', `${head}:.github/workflows`], { gitDir, check: false });
   if (dir.code === 0 && dir.stdout.trim() !== 'tree') {
     return [
@@ -222,7 +227,7 @@ async function workflowRule(gitDir: string, head: string): Promise<CheckFailure[
       out.push(failure(path, 'data-unavailable'));
       continue;
     }
-    out.push(...checkWorkflow(path, blob.stdoutBuffer.toString('utf8')));
+    out.push(...checkWorkflow(path, blob.stdoutBuffer.toString('utf8'), runners));
   }
   return out;
 }

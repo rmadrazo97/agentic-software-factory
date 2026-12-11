@@ -4,7 +4,7 @@
 // runs, so the context may be completed after the call.
 
 import { createHash } from 'node:crypto';
-import { AppNameSchema, type AppReviews, type EffectiveConfig, type Repo } from '@asf/api';
+import { AppNameSchema, type AppReviews, ciRunnerLabelsFor, type EffectiveConfig, type Repo } from '@asf/api';
 import { git } from '@asf/seams';
 import { linkedAccount } from '../account.js';
 import type { CiCheckResult, Gates, ServiceContext } from '../context.js';
@@ -57,9 +57,12 @@ export function createGates(deps: GatesDeps): Gates {
       const target = { repo };
       // Decision 75: the applied Policy's mark for this app (an onboarding app has none yet).
       const reviews = reviewsOf(config, app);
+      // Draft decision 94: the owner's declared self-hosted runner labels for this repo (by URL, so
+      // an onboarding repo with no app entry has them too).
+      const ciRunners = ciRunnerLabelsFor(config.policy.ciRunners, repo);
       const tree = await readProtectedTree(deps.forge, target.repo);
       const now = deps.clock.now();
-      const key = tree ? await ciCheckKey(tree.gitDir, tree.head, tree.treeSha, reviews) : null;
+      const key = tree ? await ciCheckKey(tree.gitDir, tree.head, tree.treeSha, reviews, ciRunners) : null;
       if (tree && key) {
         const cached = await deps.store.getAppCheck(app, CI_CHECK_NAME, key).catch(() => null);
         const ttl = cached?.result === 'pass' ? CI_CHECK_TTL_MS.pass : CI_CHECK_TTL_MS.fail;
@@ -74,6 +77,7 @@ export function createGates(deps: GatesDeps): Gates {
           owner: deps.config.owner,
           account: linkedAccount(deps.config),
           reviews,
+          ciRunners,
         },
         tree,
       );
@@ -116,15 +120,20 @@ export function reviewsOf(config: Pick<EffectiveConfig, 'policy'>, app: string):
  * reads is a new key and is checked at once. Null when the head cannot be read (no caching).
  * Decision 75: a repo marked review-optional is checked under other rules, so the mark is part of
  * the key (a `required` key is v0.7's, unchanged): a changed mark is checked at once.
+ * Draft decision 94: so are the declared runner labels (lower-cased, sorted; none declared leaves
+ * the key as before).
  */
 export async function ciCheckKey(
   gitDir: string,
   head: string,
   treeSha: string,
   reviews: AppReviews = 'required',
+  ciRunners: readonly string[] = [],
 ): Promise<string | null> {
   const parts = ['ci-check-key-v1', treeSha];
   if (reviews === 'optional') parts.push('reviews-optional');
+  const runners = [...new Set(ciRunners.map((l) => l.toLowerCase()))].sort();
+  if (runners.length > 0) parts.push(`ci-runners:${runners.join(',')}`);
   try {
     for (const path of CODEOWNERS_PATHS) {
       if (path.startsWith('.github/')) continue;

@@ -46,6 +46,12 @@ export interface PolicySpec {
    * policy only: a pack policy cannot declare them (the combine floor drops them).
    */
   onboarding?: { secretScan?: Record<string, { fixtures: string[]; reason: string }> };
+  /**
+   * Draft decision 94: self-hosted runner labels the owner declares per repo URL (`ci-runners.ts`),
+   * which rule 4 of the CI credential check accepts. A local policy only: a pack policy cannot
+   * declare them (refused by `checkSubset`; the combine floor drops them).
+   */
+  ciRunners?: Record<string, { labels: string[]; reason: string }>;
   // ---- AU-1 (issue #20; plan-autonomy §4.1) ----
   /**
    * Standing accept rules (`auto-accept.ts`). A local policy only: a pack policy cannot declare
