@@ -530,10 +530,24 @@ export async function buildConfigView(ctx: ServiceContext, mcpUrl: string): Prom
     dailyRunCap: ctx.config.dailyRunCap,
     paused: state.paused,
     session: { kitText: ctx.pack.sessionKitText, mcpUrl: sessionMcpUrl(mcpUrl) },
-    pack: cfg?.pack ? { ref: cfg.pack.ref, commit: cfg.pack.commit, contentHash: cfg.pack.contentHash } : null,
+    pack: cfg?.pack ? packView(cfg.pack) : null,
     oauth: ctx.config.oauth ? { issuer: ctx.config.oauth.issuer } : null,
     sandbox: sandboxView(ctx, cfg),
     budget: await budgetView(ctx),
+  };
+}
+
+/**
+ * The `config` pack block: the applied `packs.core` pin. GH-107: `git` and `path` (which the
+ * resolve layer held equal to factory.yaml's `packs.core`) are left out when unset or empty.
+ */
+export function packView(pack: LockedPack): NonNullable<ConfigView['pack']> {
+  return {
+    ref: pack.ref,
+    commit: pack.commit,
+    contentHash: pack.contentHash,
+    ...(pack.git ? { git: pack.git } : {}),
+    ...(pack.path ? { path: pack.path } : {}),
   };
 }
 

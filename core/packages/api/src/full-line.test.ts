@@ -371,6 +371,15 @@ describe('actions (v0.3 §5 actions.ts, §3.8)', () => {
       false,
     );
     expect(ConfigViewSchema.safeParse({ ...v03, pack: null, oauth: null }).success).toBe(true);
+    // GH-107: the pack's git URL and path are optional strings; without them the view still parses.
+    const linked = { ...v03, pack: { ...v03.pack, git: 'https://github.com/asf-packs/factory', path: 'packs/core' } };
+    expect(ConfigViewSchema.parse(linked).pack).toEqual(linked.pack);
+    expect(ConfigViewSchema.safeParse({ ...v03, pack: { ...v03.pack, git: 'https://github.com/x/y' } }).success).toBe(
+      true,
+    );
+    expect(ConfigViewSchema.safeParse({ ...v03, pack: { ...v03.pack, path: 'packs/core' } }).success).toBe(true);
+    expect(ConfigViewSchema.safeParse({ ...v03, pack: { ...v03.pack, git: 1 } }).success).toBe(false);
+    expect(ConfigViewSchema.safeParse({ ...v03, pack: { ...v03.pack, path: '' } }).success).toBe(false);
   });
 });
 
