@@ -73,6 +73,14 @@
 // `status` serves as an open record, and logs run-token MCP calls as `mcp.run_call` in the service
 // log, windowed per step, tool and code (a call no step holds is a `door.auth` `bad-token`
 // count). No event name, action, tool or schema was added.
+//
+// GH-105 (why a build step made no change): `kit/change.md` asks a step that changed no file to
+// say why in its report's optional `noChange` {outcome, reason, next}, so `kitText.build` and
+// `kitText.fix` moved. Two outputs grew, by optional fields and enum values only: `needsYou`
+// failed-run row `noChange` and `reason` + `no-change`, `blocked-prerequisite`; `status` `reason`
+// + the same two and `event` + `run.no_change`. Every input, every other output, every MCP tool's
+// listed schema, stdin, goldens and the session text are unchanged. Re-recorded for those four
+// hashes only, for the owner's issue.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
