@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+import { VENDOR_DIR } from './schema.js';
 import { sha256, VENDORED_FILES, verifyChecksums } from './vendor.js';
 
 let dir = '';
@@ -71,5 +72,17 @@ describe('verifyChecksums', () => {
     expect(r.missingChecksums).toBe(true);
     expect(r.changed).toEqual([]);
     expect(r.unlisted).toEqual(VENDORED_FILES);
+  });
+});
+
+describe('the real vendor folder (vendor/ofs-a2e08ab/)', () => {
+  it('holds every upstream file, and each one hashes as CHECKSUMS lists', () => {
+    expect(verifyChecksums(VENDOR_DIR)).toEqual({
+      changed: [],
+      unlisted: [],
+      extra: [],
+      malformed: [],
+      missingChecksums: false,
+    });
   });
 });

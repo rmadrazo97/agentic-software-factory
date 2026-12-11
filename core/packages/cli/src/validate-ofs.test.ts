@@ -55,6 +55,28 @@ describe('factory validate --ofs-only <dir>', () => {
     expect(t.stdout()).toContain('valid OFS 0.1 (1 warning)');
   });
 
+  it('exits 0 on a valid tree with the real validator', async () => {
+    const dir = await tree({
+      'factory.yaml': [
+        'schemaVersion: "0.1"',
+        'name: demo',
+        'workerDefaults: {model: model-default}',
+        'blueprint:',
+        '  worker: lead',
+        '  start: {to: build}',
+        '  stages:',
+        '    build: {worker: dev, prompt: {file: stages/build.md}, to: end}',
+        '',
+      ].join('\n'),
+      'workers/lead/worker.md': '---\nworkerRole: foreman\ndescription: Drives the root scope.\n---\nLead.\n',
+      'workers/dev/worker.md': '---\ndescription: Builds.\n---\nBuild things.\n',
+      'stages/build.md': 'Build the change.\n',
+    });
+    expect(await t.run('validate', '--ofs-only', dir)).toBe(0);
+    expect(t.stdout()).toContain('valid OFS 0.1');
+    expect(t.stderr()).not.toContain('not valid');
+  });
+
   it('exits non-zero on an invalid tree and prints the diagnostics (real validator)', async () => {
     const dir = await tree({ 'factory.yaml': 'schemaVersion: 0.1\nname: demo\n' });
     expect(await t.run('validate', '--ofs-only', dir)).toBe(1);

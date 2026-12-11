@@ -133,3 +133,17 @@ describe('O3 schema layer (Ajv 2020, schemas registered by file name)', () => {
     }
   });
 });
+
+describe('the real validator with the vendored upstream schemas', () => {
+  it('accepts a valid OFS 0.1 tree with no error diagnostics', () => {
+    const r = loadOfsTree(memoryTreeFs(specFiles(baseSpec())), OPTS);
+    expect(r.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(r.resolved).not.toBeNull();
+  });
+
+  it("strictness 'ofs' accepts the OFS docs tree (plan-ofs §14.2) with no error diagnostics", () => {
+    const r = loadOfsTree(nodeTreeFs(join(FIXTURES, 'ofs-docs-tree')), OPTS);
+    expect(r.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    expect(r.resolved).not.toBeNull();
+  });
+});
