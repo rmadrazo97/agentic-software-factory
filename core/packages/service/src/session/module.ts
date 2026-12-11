@@ -1,6 +1,7 @@
 // The `session` module (v0.2, V2-4): no HTTP action of its own (`ACTION_OWNERS`), one tick that
 // keeps the review slots and starts session review briefs. V2-9 wires `createSessionParts` and
-// places `session` after `run` in `MODULE_ORDER`, so a queued run takes the sandbox slot first.
+// places `session` after `run` in `MODULE_ORDER`, so a queued run takes the sandbox slot first
+// (with one live step; #116: with more, the run module's claims run on their own timer).
 import type { Handover, Module, ServiceContext, SessionLane } from '../context.js';
 import { createHandover } from './handover.js';
 import { createSessionLane } from './lane.js';

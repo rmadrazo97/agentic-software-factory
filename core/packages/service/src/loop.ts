@@ -87,6 +87,9 @@ export type ServicePartsFactory = (ctx: () => ServiceContext) => ServiceParts | 
  * v0.3 §3.3: `recovery` (the crash sweep) runs before `run`, so a run it requeues is claimable in
  * the same iteration; it comes right after `core` (the apply its repo lookup reads). `onboard`
  * registers the `onboard` action only (no tick: the review poller ends onboarding runs).
+ * #116: both orderings hold with one live step. With more than one, the run module also ticks on
+ * its own timer and its claims run beside the iteration, so a run the sweep requeues is claimed on
+ * the next timer tick (at most `intervalMs` later), and steps take free slots in no fixed order.
  */
 export const MODULE_ORDER: readonly ModuleName[] = [
   'core',

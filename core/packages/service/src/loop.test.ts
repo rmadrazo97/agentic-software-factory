@@ -250,6 +250,22 @@ describe('#116: with more than one live step the run module ticks on its own tim
     expect(events).toEqual(['run:start', 'run:end']);
   });
 
+  it('an iteration joins a run tick already in progress instead of starting another', async () => {
+    const { events, log } = recorder();
+    const { gate, release } = gated();
+    // A long interval: only the own timer's first tick starts on its own; the iteration joins it.
+    const loop = createLoop(twoSlots, [named('run', events, () => gate)], log, { intervalMs: 5 });
+    loop.start();
+    await wait(10);
+    const joined = loop.tick();
+    await wait(5);
+    expect(events.filter((e) => e === 'run:start')).toHaveLength(1);
+    release();
+    await joined;
+    await loop.stop();
+    expect(events.slice(0, 2)).toEqual(['run:start', 'run:end']);
+  });
+
   it('with one live step the run module ticks only in the iteration, as before', async () => {
     const { events, log } = recorder();
     const { gate, release } = gated();
