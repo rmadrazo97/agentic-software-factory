@@ -111,6 +111,7 @@ describe.skipIf(!hasDatabase)('(dm) v1.x MAP: app roots and readers', () => {
 
     w.script('edit:package.json');
     const r = await w.client.retry({ key });
+    if (!('runId' in r)) throw new Error('expected a new run'); // GH-118: the answer is a union
     await w.tick();
     expect((await w.item(key)).run).toMatchObject({ id: r.runId, state: 'failed', reason: 'forbidden-path' });
     expect(await w.branches()).toEqual(['main']);

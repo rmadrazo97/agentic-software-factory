@@ -13,6 +13,7 @@ import {
   HARNESS_HOSTS,
   type HarnessHostName,
   isRaiseStepKind,
+  isTriageTurns,
   MCP_SERVER_NAME,
   RAISE_TOOL_ID,
   STEP_KINDS,
@@ -54,8 +55,17 @@ function tableFor(host: unknown): Readonly<Record<StepKind, StepTools>> {
   return stepToolsFor(host as HarnessHostName);
 }
 
-/** The step's turns: fixed for triage, verify and spec; the item's limit for build, fix and onboard. */
-function turnsFor(kind: StepKind, maxTurns: number): number {
+/**
+ * The step's turns: fixed for triage, verify and spec; the item's limit for build, fix and onboard.
+ * GH-118: triage takes `triageTurns` when set (a long request), only within its fixed ceiling.
+ */
+function turnsFor(kind: StepKind, maxTurns: number, triageTurns: unknown): number {
+  if (triageTurns !== undefined) {
+    if (kind !== 'triage' || !isTriageTurns(triageTurns)) {
+      throw new HarnessLaunchError('bad-turns', 'triageTurns only for triage, within its ceiling');
+    }
+    return triageTurns;
+  }
   const fixed = CLAUDE_STEP_TOOLS[kind].maxTurns;
   if (fixed !== 'limits') return fixed;
   if (!Number.isInteger(maxTurns) || maxTurns < 1) {
@@ -141,7 +151,7 @@ export function buildArgv(opts: ResolvedOptions, i: LaunchInput): string[] {
     '--append-system-prompt-file',
     ref(HARNESS_FILES.kit),
     '--max-turns',
-    String(turnsFor(kind, i.maxTurns)),
+    String(turnsFor(kind, i.maxTurns, i.triageTurns)),
     '--model',
     i.modelId,
     '--json-schema',

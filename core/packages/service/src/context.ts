@@ -383,6 +383,11 @@ export interface RunStepRequest {
   /** Wall-clock budget for this step: what is left of `timeoutMinutes` for the run. */
   budgetMs: number;
   /**
+   * GH-118: triage only, the step's turns for a long request (`triageTurnsFor`; `isTriageTurns`).
+   * Absent: the fixed `STEP_LIMITS.triageTurns`.
+   */
+  triageTurns?: number;
+  /**
    * v0.3 §3.4 step 3: fixed pack files (the `onboard` scripts, `CorePack.onboardScripts`) written
    * into the step's harness folder (`STEP_DIRS.harness`) under `pathRel` before exec: beside the
    * worktree, never in it, never exported. The agent reaches them at `HARNESS_DIR_FROM_CWD/<pathRel>`
