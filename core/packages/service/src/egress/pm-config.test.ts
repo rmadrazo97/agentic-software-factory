@@ -587,6 +587,8 @@ describe('the step environment and the install order', () => {
       npm_config_ignore_scripts: 'true',
       npm_config_min_release_age: '7',
       npm_config_minimum_release_age: '10080',
+      pnpm_config_ignore_scripts: 'true',
+      pnpm_config_minimum_release_age: '10080',
       UV_EXCLUDE_NEWER: '7 days',
     });
   });

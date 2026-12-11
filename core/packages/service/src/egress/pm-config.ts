@@ -213,6 +213,11 @@ export function packageManagerEnv(): Record<string, string> {
     npm_config_ignore_scripts: 'true',
     npm_config_min_release_age: String(RELEASE_AGE_DAYS),
     npm_config_minimum_release_age: String(RELEASE_AGE_DAYS * 24 * 60),
+    // pnpm 11 reads its settings from `pnpm_config_*` variables and ignores the `npm_config_*`
+    // ones (checked 2026-12-11 with pnpm 11.1.3: `pnpm add @types/node` took a 1-day-old version
+    // under `npm_config_minimum_release_age=10080`, and a 7-day-old one under this variable).
+    pnpm_config_ignore_scripts: 'true',
+    pnpm_config_minimum_release_age: String(RELEASE_AGE_DAYS * 24 * 60),
     UV_EXCLUDE_NEWER: `${RELEASE_AGE_DAYS} days`,
   };
 }
