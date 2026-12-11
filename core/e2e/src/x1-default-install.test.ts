@@ -73,6 +73,11 @@
 // `status` serves as an open record, and logs run-token MCP calls as `mcp.run_call` in the service
 // log, windowed per step, tool and code (a call no step holds is a `door.auth` `bad-token`
 // count). No event name, action, tool or schema was added.
+//
+// GH-107 (core pack link in the console): `config` output `pack` + optional `git` and `path`
+// (`packs.core.git` and `.path` from the applied factory.yaml; left out when unset, never empty).
+// Only the `config` output schema's hash moved; every input, every other output and every MCP
+// tool's listed schema are unchanged. Re-recorded for `config.output` only, for the owner's issue.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
