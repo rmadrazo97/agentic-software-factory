@@ -33,7 +33,13 @@ describe('verifyChecksums', () => {
   });
 
   it('passes when every file hashes as listed', () => {
-    expect(verifyChecksums(vendor())).toEqual({ changed: [], unlisted: [], extra: [], malformed: [] });
+    expect(verifyChecksums(vendor())).toEqual({
+      changed: [],
+      unlisted: [],
+      extra: [],
+      malformed: [],
+      missingChecksums: false,
+    });
   });
 
   it('reports a file whose bytes changed (one byte, even whitespace)', () => {
@@ -56,5 +62,14 @@ describe('verifyChecksums', () => {
     expect(r.changed).toEqual(VENDORED_FILES.filter((f) => f !== 'LICENSE'));
     expect(r.unlisted).toEqual(['LICENSE']);
     expect([...r.extra].sort()).toEqual(['LICENSE', 'NOTES.md']);
+  });
+
+  it('reports a missing CHECKSUMS file explicitly', () => {
+    const url = vendor();
+    rmSync(join(dir, 'CHECKSUMS'));
+    const r = verifyChecksums(url);
+    expect(r.missingChecksums).toBe(true);
+    expect(r.changed).toEqual([]);
+    expect(r.unlisted).toEqual(VENDORED_FILES);
   });
 });

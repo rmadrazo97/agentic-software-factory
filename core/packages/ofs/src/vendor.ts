@@ -22,6 +22,8 @@ export interface ChecksumReport {
   readonly extra: readonly string[];
   /** CHECKSUMS lines that are not `<64 hex>  <path>`. */
   readonly malformed: readonly string[];
+  /** True when the folder has no CHECKSUMS file at all; nothing can then be verified. */
+  readonly missingChecksums: boolean;
 }
 
 export function sha256(bytes: Uint8Array): string {
@@ -41,7 +43,8 @@ export function verifyChecksums(dir: URL): ChecksumReport {
   const root = fileURLToPath(dir).replace(/\/$/, '');
   const listed = new Map<string, string>();
   const malformed: string[] = [];
-  const sums = existsSync(`${root}/CHECKSUMS`) ? readFileSync(`${root}/CHECKSUMS`, 'utf8') : '';
+  const missingChecksums = !existsSync(`${root}/CHECKSUMS`);
+  const sums = missingChecksums ? '' : readFileSync(`${root}/CHECKSUMS`, 'utf8');
   for (const line of sums.split('\n')) {
     if (line.trim() === '') continue;
     const m = /^([0-9a-f]{64}) {2}(\S.*)$/.exec(line);
@@ -58,5 +61,6 @@ export function verifyChecksums(dir: URL): ChecksumReport {
     unlisted: VENDORED_FILES.filter((f) => !listed.has(f)),
     extra: present.filter((p) => p !== 'CHECKSUMS' && !listed.has(p)),
     malformed,
+    missingChecksums,
   };
 }
