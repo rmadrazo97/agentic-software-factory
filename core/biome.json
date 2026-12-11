@@ -15,6 +15,7 @@
       "!**/*.tsbuildinfo",
       "!pnpm-lock.yaml",
       "!packages/spec/src/generated",
+      "!packages/ofs/vendor",
       "!.build"
     ]
   },

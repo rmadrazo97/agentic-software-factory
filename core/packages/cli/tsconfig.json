@@ -17,6 +17,9 @@
       "path": "../launcher"
     },
     {
+      "path": "../ofs"
+    },
+    {
       "path": "../shadowing"
     }
   ]

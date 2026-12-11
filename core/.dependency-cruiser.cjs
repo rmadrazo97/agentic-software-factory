@@ -149,10 +149,29 @@ module.exports = {
     {
       name: 'cli-imports-api-spec-launcher',
       // v1.x SHD (wave 3): and `shadowing`, the local prep `factory shadow` loads (dynamic import).
-      comment: 'The CLI imports api, spec and launcher only (v1.x SHD: and shadowing).',
+      // plan-ofs WP1: and `ofs`, for `factory validate --ofs-only`.
+      comment: 'The CLI imports api, spec and launcher only (v1.x SHD: and shadowing; plan-ofs WP1: and ofs).',
       severity: 'error',
       from: { path: '^packages/cli/' },
-      to: { path: FIRST_PARTY, pathNot: ['^packages/(cli|api|spec|launcher|shadowing)/'] },
+      to: { path: FIRST_PARTY, pathNot: ['^packages/(cli|api|spec|launcher|shadowing|ofs)/'] },
+    },
+    {
+      name: 'ofs-imports-no-workspace-package',
+      comment:
+        'plan-ofs §6.1, WP1: @asf/ofs is pure OFS; it imports no @asf/* package (nor any other first-party module).',
+      severity: 'error',
+      from: { path: '^packages/ofs/' },
+      to: { path: FIRST_PARTY, pathNot: ['^packages/ofs/'] },
+    },
+    {
+      name: 'ofs-npm-only-its-four',
+      comment: 'plan-ofs WP1: @asf/ofs uses no npm package but ajv, ajv-formats, yaml and zod (tests: vitest too).',
+      severity: 'error',
+      from: { path: '^packages/ofs/', pathNot: TEST_CODE },
+      to: {
+        dependencyTypes: ['npm', 'npm-dev', 'npm-peer', 'npm-optional', 'npm-no-pkg', 'npm-unknown'],
+        pathNot: '(^|/)node_modules/(ajv|ajv-formats|yaml|zod)/',
+      },
     },
     {
       name: 'launcher-mcp-slack-import-only-api',
