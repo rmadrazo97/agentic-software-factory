@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { OnboardingRender, OnboardReport } from '@asf/api';
 import { findHiddenText, onboardingReportPath } from '@asf/api';
 import { describe, expect, it } from 'vitest';
-import { parse } from 'yaml';
+import { parse, stringify } from 'yaml';
 import { spec, validateFactory } from '../loader.js';
 import { V01_FIXTURE_DIR } from '../testing/tree-files.js';
 import { codeSpan, renderOnboarding, SERVICE_GAP_LINES } from './render.js';
@@ -319,5 +319,33 @@ describe('renderOnboarding v0.5: service-computed gaps and the auto-merge tier',
     it('refuses a mark that is not one of the two', () => {
       expect(refusedRules({ reviews: 'off' as never })).toEqual(['onboard.input-invalid']);
     });
+  });
+});
+
+// ASF-11 (2026-12-11): an install whose existing app lists an add-on pack skill (getrusty's
+// `visual:explain`) refused every onboarding with `app-skill.pack`, because the render validated
+// without the control repo's lock. The lock as it stands now goes into the validation.
+describe('renderOnboarding: an add-on pack skill already listed by another app', () => {
+  const PIN = { ref: 'v0.1.0', commit: 'a'.repeat(40), contentHash: `sha256:${'b'.repeat(64)}` };
+  const CORE = { git: 'https://github.com/asf-packs/core', ...PIN };
+  const SECURITY = { git: 'https://github.com/asf-packs/security', ...PIN };
+  const factoryYaml = Buffer.from(
+    FACTORY.toString('utf8')
+      .replace(
+        'packs: { core: { git: https://github.com/asf-packs/core, ref: v0.1.0 } }',
+        'packs: { core: { git: https://github.com/asf-packs/core, ref: v0.1.0 }, security: { git: https://github.com/asf-packs/security, ref: v0.1.0 } }',
+      )
+      .replace('my-app: { repo: . }', 'my-app: { repo: ., skills: [security:log-triage] }'),
+    'utf8',
+  );
+  const lock = Buffer.from(stringify({ lockVersion: 1, packs: { core: CORE, security: SECURITY } }), 'utf8');
+
+  it('renders with the lock', () => {
+    const r = renderOnboarding(input({ factoryYaml, factoryLock: lock }));
+    expect(r.ok ? [] : r.problems.map((p) => `${p.rule} ${p.file} ${p.message}`)).toEqual([]);
+  });
+
+  it('without the lock the pin cannot resolve (why the lock is passed)', () => {
+    expect(refusedRules({ factoryYaml })).toContain('app-skill.pack');
   });
 });

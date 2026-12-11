@@ -413,6 +413,8 @@ export function renderOnboarding(input: OnboardingRender): OnboardingResult {
     [FACTORY_YAML, Buffer.from(factoryAfter, 'utf8')],
     [LOCAL_POLICY_YAML, Buffer.from(policyAfter, 'utf8')],
     ['.factory/models.yaml', Buffer.from(stubModels(factoryAfter), 'utf8')],
+    // The lock as it stands: onboarding adds no pack, so the existing pins must still resolve.
+    ...(i.factoryLock ? [['.factory/factory.lock', i.factoryLock] as [string, Buffer]] : []),
   ]);
   const report2 = validateFactory(files, {
     commit: '0'.repeat(40),

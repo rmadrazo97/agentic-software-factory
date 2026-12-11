@@ -66,6 +66,7 @@ import { type CommitScan, repoFixtures, scanCommit } from './secrets.js';
 
 const FACTORY_YAML: (typeof FACTORY_FILES)[number] = '.factory/factory.yaml';
 const LOCAL_POLICY: (typeof FACTORY_FILES)[number] = '.factory/policies/local.yaml';
+const FACTORY_LOCK: (typeof FACTORY_FILES)[number] = '.factory/factory.lock';
 
 export const ONBOARD_REFUSALS = [
   /** The report failed its schema (before or after masking). */
@@ -207,7 +208,12 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
       const draftPaths = [HANDOVER_PATH, CONVENTIONS_SKILL_PATH, verifySkillPath(run.app)];
       let base: { commit: string; files: Map<string, Buffer | null> };
       try {
-        base = await deps.forge.readProtected(control, [FACTORY_YAML, LOCAL_POLICY, ...(v08 ? draftPaths : [])]);
+        base = await deps.forge.readProtected(control, [
+          FACTORY_YAML,
+          LOCAL_POLICY,
+          FACTORY_LOCK,
+          ...(v08 ? draftPaths : []),
+        ]);
       } catch {
         throw refuse('unreadable', runId);
       }
@@ -221,6 +227,7 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
       const rendered = deps.spec.renderOnboarding({
         factoryYaml,
         localPolicy,
+        factoryLock: base.files.get(FACTORY_LOCK) ?? null,
         app: run.app,
         repo,
         level,

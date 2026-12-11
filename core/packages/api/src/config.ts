@@ -632,6 +632,12 @@ export interface OnboardingRender {
   /** The control repo's `.factory/factory.yaml` and `.factory/policies/local.yaml` at the protected head. */
   factoryYaml: Buffer;
   localPolicy: Buffer;
+  /**
+   * The control repo's `.factory/factory.lock` at the protected head, when it has one. The rendered
+   * config is validated with it, so an add-on pack skill another app already lists (for example
+   * `visual:explain`) still finds its pin; without it every onboarding of such an install is refused.
+   */
+  factoryLock?: Buffer | null;
   /** The new app's name (unused in `factoryYaml`) and its HTTPS repo. */
   app: string;
   repo: Repo;
