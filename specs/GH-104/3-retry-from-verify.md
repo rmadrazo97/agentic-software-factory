@@ -7,30 +7,34 @@ When the owner retries an item parked as verify-incomplete (spec 1), the factory
 ## Today
 
 - `retry` in `core/packages/service/src/run/actions.ts` accepts only a `failed` or `cancelled` item with no active run, and creates a new run (`createRetryRun`) that builds from scratch on a new `factory/<key>-<run>` branch.
-- Its output is `{ key, runId, state: 'queued' }` (`retry` in `core/packages/api/src/actions.ts`).
+- Its output is `{ key, runId, state: 'queued' }` (`retry` in `core/packages/api/src/actions.ts`). The CLI test `core/packages/cli/src/commands.test.ts:257` stubs that output with `state: 'queued'`.
 - After spec 1, a verify-incomplete item is `in_review`, its run `waiting`/`review` with `verifyIncomplete` set and its pull request open; `retry` refuses it (`not-failed`).
 - `headMoved` in `core/packages/service/src/review/poller.ts` already moves a run from `waiting`/`review` back to `waiting`/`ci` (item `in_review` to `running`); the poller's `ciPhase` then runs `startVerify` on the head once CI is finished.
-- `startVerify` gives verify what is left of the run's wall clock (`budgetLeftMs(run, timeoutMinutes)`) and fails the run `limit` when nothing is left, which is the case after a time-limit stop.
+- After spec 1, `budgetLeftMs` measures the run's time budget from `budgetFromMs` (null: from the start of the run); `budgetFromMs` is cleared on a head move and on a verify report; `startVerify` with no budget left parks the run as `time-limit` instead of running a step, which is the case after a time-limit stop.
+- Spec 1's park comment is stamped `verify-incomplete` with the run and head (`postStampedComment`, `core/packages/service/src/publish/stamp.ts`), so a second park on the same head would find the first comment's stamp and post nothing.
 
 ## Change
 
 - `retry` on an item that is `in_review` whose active run is `waiting`/`review` with `verifyIncomplete` set (and the same owner checks as today):
   - creates no run, branch or pull request and calls no build step;
-  - in one transaction: clears `verifyIncomplete`, sets the run's tier to null, records the run's current `wallMs` as the start of the verify retry (new run field `verifyRetryFromMs`), appends a `verify.retry` log row with the head, and moves the run `waiting`/`review` to `waiting`/`ci` (CI wait expiry as `headMoved`) and the item `in_review` to `running`;
+  - in one guarded transaction: sets `verifyIncomplete` to null, sets the run's tier to null, sets `budgetFromMs` (spec 1's field) to the run's current `wallMs`, appends a `verify.retry` log row with `{ headSha }`, and moves the run `waiting`/`review` to `waiting`/`ci` (CI wait expiry as `headMoved`) and the item `in_review` to `running`;
   - returns `{ key, runId: <the same run>, state: 'waiting' }`.
-- The poller then verifies the same head on its next tick, as for any run waiting on CI (CI is already finished, so verify runs at once). If the head moved meanwhile, the existing head-moved path applies.
-- `startVerify` measures the time budget of a retried verify from `verifyRetryFromMs`: the run's configured timeout minus the wall time used since the retry, so a time-limit stop can be retried under the same limit.
+- The poller then verifies the same head on its next tick, as for any run waiting on CI (CI is already finished, so verify runs at once), with the time budget measured from the retry. No change in `startVerify` is needed for this: `budgetLeftMs` already reads `budgetFromMs`.
+- `budgetFromMs` lasts only for the retried verify: spec 1 clears it when that verify produces a report and when the head moves. If the head moved meanwhile, the existing head-moved path applies (it clears `budgetFromMs`; with no budget left spec 1 parks the new head again as `time-limit`, and the owner can retry again).
+- A retried verify that is incomplete again parks again on the same head (spec 1) and posts a new comment: `CommentStamp` gains an optional `attempt` (an integer, at least 2), and `stampLine` appends ` attempt=<n>` only when it is given, so attempt 1 and every existing stamp are unchanged. The park's attempt is 1 plus the number of the run's `verify.incomplete` rows for that head written before it; the comment is posted before the park's transaction (spec 1), so a park redone after a crash computes the same attempt and still posts nothing twice.
 - Any other `in_review` item is still refused as today (`not-failed`); `failed` and `cancelled` items retry as today.
 - The `retry` output's `state` becomes `'queued' | 'waiting'`; the CLI's retry message names which happened ("verifying again" for `waiting`).
 
-Likely files: `run/actions.ts`, `review/verify.ts`, `api/src/actions.ts`, `api/src/events.ts` (`verify.retry` row), `api/src/store.ts` and the store package (nullable `runs.verify_retry_from_ms`, in a new migration), the CLI retry renderer.
+Likely files: `run/actions.ts`, `review/verify.ts` (the park's attempt), `publish/stamp.ts`, `api/src/actions.ts`, `api/src/events.ts` (`verify.retry` row), `store/src` (the retry transaction, if it needs a new store call), the CLI retry renderer. No migration: `budgetFromMs` and `verifyIncomplete` come from spec 1.
+
+Review and pull requests (`core/OWNERS`): the `packages/api` change is `full` review and its own pull request, merged first; a `packages/store/src/**` change is `standard`. This spec adds no migration.
 
 ## Decisions
 
 - Retry reuses the parked run rather than creating a new one, so the pull request, branch, head and run history stay as they are and nothing else (lane slots, daily run cap) counts it as a new run.
-- The verify retry gets the run's configured timeout again, measured from the retry. This is the same limit a fresh retry run would get, so nothing retries with higher limits. Assumption for the reviewer to check: without it, a time-limit stop could never be retried.
+- The verify retry gets the run's configured timeout again, measured from the retry (`budgetFromMs`). This is the same limit a fresh retry run would get, so nothing retries with higher limits; it is the same rule spec 1 applies to an owner's request for changes on a parked run. Without it, a time-limit stop could never be retried.
 - Turns follow spec 2's rule on the same diff.
-- If the retried verify is incomplete again, spec 1 parks it again; the owner can retry again or review by hand.
+- If the retried verify is incomplete again, spec 1 parks it again with a new comment (attempt 2, 3, ...); the owner can retry again or review by hand.
 
 ## Out of scope
 
@@ -46,13 +50,20 @@ Likely files: `run/actions.ts`, `review/verify.ts`, `api/src/actions.ts`, `api/s
 ## Tests
 
 In `core/packages/service/src/run/run.test.ts` (or `review/poller.test.ts` where the fake forge and poller are wired; run alone):
-- park an item as verify-incomplete (spec 1), call `retry`: the output names the same run with state `waiting`; no run is created; no build step is requested from the fake harness; the forge shows no new branch or pull request; the run is `waiting`/`ci` and the item `running`.
-- the next poll runs one verify step on the same head commit; with a report it moves to review as usual.
-- a time-limit park retried gets a positive verify budget (the step runs instead of failing `limit`).
+- park an item as verify-incomplete (spec 1), call `retry`: the output names the same run with state `waiting`; no run is created; no build step is requested from the fake harness; the forge shows no new branch or pull request; the run is `waiting`/`ci` and the item `running`; `verifyIncomplete` is null and `budgetFromMs` is the run's `wallMs`.
+- the next poll runs one verify step on the same head commit; with a report it moves to review as usual and `budgetFromMs` is null.
+- a time-limit park retried gets a positive verify budget (the step runs instead of parking again).
+- a retried verify that is incomplete again on the same head parks again and posts a second `verify-incomplete` comment whose stamp carries `attempt=2`; a replay of that park posts nothing.
+- retry, then a head move before the poll verifies: `budgetFromMs` is null; with no budget left the new head parks as `time-limit`, never `failed`.
 - `retry` on an `in_review` item without `verifyIncomplete` is still refused `not-failed`; a `failed` item still gets a new queued run.
+
+In `core/packages/service/src/publish/scope.test.ts` (where the stamp tests are today): a stamp without `attempt` is byte-for-byte today's line; with `attempt: 2` it ends ` attempt=2` and does not match the attempt-1 stamp.
+
+In `core/packages/cli/src/commands.test.ts`: the retry case at line 257 keeps `state: 'queued'`, and a new case stubs `state: 'waiting'` and checks the "verifying again" message.
 
 ## Risks
 
-- The `retry` output schema widens; check every door and the CLI that read `state`.
+- The `retry` output schema widens: the CLI (`cli/src/commands.test.ts:257` and the retry renderer) and every door client that reads `state`, such as the asf-gui console, must accept `'waiting'`.
 - A concurrent kill or merge between the retry and the poll: the move must be a guarded transaction (`StoreConflictError` gives the existing `conflict` error).
-- Reviewer focus: the budget change in `startVerify` must only apply after a verify retry.
+- The stamp line is matched exactly (`hasStamp`); an attempt suffix on attempt 1 would make a replayed first park post twice.
+- Reviewer focus: `budgetFromMs` is set only by the retry and spec 1's owner-requested fix, and cleared by a head move and a verify report.
