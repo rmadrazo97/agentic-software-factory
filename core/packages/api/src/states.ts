@@ -60,8 +60,34 @@ export const RUN_REASONS = [
    */
   'review',
   // ---- end AU-3 ----
+  // ---- GH-105 (no-change outcomes) ----
+  /**
+   * GH-105: a build step ended without changing a file, so nothing was published. The step's own
+   * reason (masked) is on the run's `run.no_change` row; a step that gave none is flagged there too.
+   */
+  'no-change',
+  /** GH-105: a build step made no change because the brief depends on work not yet on main. */
+  'blocked-prerequisite',
+  // ---- end GH-105 ----
 ] as const;
 export type RunReason = (typeof RUN_REASONS)[number];
+
+/** GH-105: the outcome codes of a build step that made no change (each also a `RunReason`). */
+export const NO_CHANGE_KINDS = ['no-change', 'blocked-prerequisite'] as const satisfies readonly RunReason[];
+export type NoChangeKind = (typeof NO_CHANGE_KINDS)[number];
+
+/** GH-105: the one next action suggested with a no-change outcome. */
+export const NO_CHANGE_NEXT = ['retry-later', 'answer', 'close'] as const;
+export type NoChangeNext = (typeof NO_CHANGE_NEXT)[number];
+
+/**
+ * GH-105: the suggested next action when the step named none: a missing prerequisite is retried
+ * once it is on main; a brief the step found already met is closed; no reason at all is retried.
+ */
+export function defaultNoChangeNext(kind: NoChangeKind, reasonGiven: boolean): NoChangeNext {
+  if (kind === 'blocked-prerequisite' || !reasonGiven) return 'retry-later';
+  return 'close';
+}
 
 /**
  * What a `waiting` run waits for. v0.3 (plan-v0.3 §3.1): `answer`, a `spec` step parked its

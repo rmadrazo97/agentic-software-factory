@@ -13,6 +13,8 @@ import {
   EVENT_KINDS,
   ITEM_ROUTES,
   MAX_CROSS_APP_LEGS,
+  NO_CHANGE_KINDS,
+  NO_CHANGE_NEXT,
   type OnboardTrigger,
   ROUTES,
 } from './states.js';
@@ -86,6 +88,8 @@ export const STEP_LIMITS = {
   questionsMax: 5,
   question: 300,
   reportSummary: 1000,
+  /** GH-105: a build step's reason for making no change (`StepReport.noChange.reason`). */
+  noChangeReason: 300,
   testsRunMax: 50,
   testCommand: 300,
   reviewText: 4000,
@@ -186,6 +190,21 @@ export const ClassifiedDraftSchema = DraftBriefSchema.extend({
   .refine((d) => (d.kind === undefined) === (d.risk === undefined), { message: 'kind and risk come together' });
 export type ClassifiedDraft = z.infer<typeof ClassifiedDraftSchema>;
 
+/**
+ * GH-105: why a build step made no change. Required by the build step's contract whenever it
+ * changes no file: `kind` is `blocked-prerequisite` when the brief depends on work not yet on main,
+ * else `no-change` (for example the brief is already met); `reason` is one short line; `next` the
+ * one action it suggests (the service picks one when absent). Read only when nothing changed.
+ */
+export const NoChangeReportSchema = z
+  .object({
+    kind: z.enum(NO_CHANGE_KINDS),
+    reason: text(STEP_LIMITS.noChangeReason),
+    next: z.enum(NO_CHANGE_NEXT).optional(),
+  })
+  .strict();
+export type NoChangeReport = z.infer<typeof NoChangeReportSchema>;
+
 /** Build and fix output. Shown in the PR body under "Agent's claim (not verified)". */
 export const StepReportSchema = z
   .object({
@@ -193,6 +212,8 @@ export const StepReportSchema = z
     testsRun: z
       .array(z.object({ command: text(STEP_LIMITS.testCommand), passed: z.boolean() }).strict())
       .max(STEP_LIMITS.testsRunMax),
+    /** GH-105: set only when the step changed no file; why, and what to do next. */
+    noChange: NoChangeReportSchema.optional(),
   })
   .strict();
 export type StepReport = z.infer<typeof StepReportSchema>;

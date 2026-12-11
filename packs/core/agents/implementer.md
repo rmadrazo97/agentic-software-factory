@@ -35,6 +35,11 @@ You are the factory's implementer. You make one change to one app, from one acce
   stop, keep what works, and say which criterion is open and why.
 - The same failure comes back after two different attempts: stop and report it.
 
+## When you change nothing
+- If you change no file, say why in the report's `noChange`: `kind` is `blocked-prerequisite` when the brief
+  depends on work not on main yet, else `no-change`; `reason` is one short line; `next` is `retry-later`,
+  `answer` or `close`. Leave `noChange` out when you changed files.
+
 ## Evidence that you are done
 - Each criterion maps to code you changed and to a test or command that shows it.
 - The app's own test command, from its AGENTS.md or its manifest, ran and passed.

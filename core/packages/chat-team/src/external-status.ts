@@ -54,6 +54,9 @@ export const FAILED_REASON_OF: Readonly<Record<RunReason, FailedReason>> = Objec
   expired: 'needs a person',
   killed: 'needs a person',
   closed: 'needs a person',
+  // GH-105: a build step that changed nothing, with or without a missing prerequisite.
+  'no-change': 'needs a person',
+  'blocked-prerequisite': 'needs a person',
 });
 
 /** No reason, or one not in the table: the least specific category (fails closed to a fixed word). */
