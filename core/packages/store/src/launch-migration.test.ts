@@ -180,6 +180,8 @@ describe('launch migration file', () => {
       '20261213000001000_console_door.sql',
       // GH-143: the wait kind `blocked`, the text kind `blocker` and runs.blocker_text_id.
       '20261213000002000_blocked.sql',
+      // V1 plan, item 7: the step kind `undo`.
+      '20261213000003000_undo_step.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {

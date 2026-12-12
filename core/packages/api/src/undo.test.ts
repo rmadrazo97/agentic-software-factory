@@ -136,13 +136,14 @@ describe('the step kind', () => {
     expect(checkValue(SPAN_NAME_CLASS, 'step/undo')).toBeNull();
   });
 
-  it('a sandbox slot never holds one', () => {
+  it('its slot shows it, as it shows every running step', () => {
     const slot = (kind: string) =>
       SlotsViewSchema.safeParse({
         slots: [{ slot: 1, vm: 'ok', toolchains: null, login: 'ok', liveStep: { key: 'GH-12', kind } }],
       }).success;
     expect(slot('build')).toBe(true);
-    expect(slot('undo')).toBe(false);
+    expect(slot('undo')).toBe(true);
+    expect(slot('redo')).toBe(false);
   });
 });
 

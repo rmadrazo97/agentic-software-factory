@@ -53,8 +53,10 @@ export const StepKindSchema = z.enum(STEP_KINDS);
 /**
  * V1 plan, item 7: every kind of step a run may have. `undo` runs in the service, by git alone: it is
  * not one of `STEP_KINDS`, so it has no sandbox, no tools, no input and no agent, and a harness
- * refuses to launch it. `status` and the export may name it. A step's record, its log rows and the
- * store's `startStep` take it once the database does: that migration widens them together.
+ * refuses to launch it. `status`, `slots` and the export may name it. A step's record, its log
+ * rows and the store's `startStep` take it. It always has a run, and it takes a slot although it
+ * starts no sandbox: while it runs no other step starts in that slot, and it starts in none that is
+ * held (`run_steps_one_running_per_slot`).
  */
 export const RUN_STEP_KINDS = [...STEP_KINDS, 'undo'] as const;
 export type RunStepKind = (typeof RUN_STEP_KINDS)[number];

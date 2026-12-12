@@ -85,7 +85,7 @@ import {
   VERIFY_INCOMPLETE_CAUSES,
   WAIT_KINDS,
 } from './states.js';
-import { BriefBodySchema, RUN_STEP_KINDS, STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
+import { BriefBodySchema, RUN_STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
 // AU-7: the optional `vmToolchains` action (the PoC VM's toolchains, wanted against found).
 import { SLOT_LOGIN_STATES, VmToolchainsViewSchema } from './toolchains.js';
 import { APP_TRACKER_LABEL_STATES } from './tracker.js';
@@ -1790,8 +1790,8 @@ export const MCP_SESSION_EXCLUDED = ['digest'] as const satisfies readonly Actio
  * the slot). `toolchains`: the VM's manifest as last read, as `node <x.y.z>` / `rust <x.y.z>`
  * words (empty when none, null when unread). `login`: `broken` when that slot's last step failed on
  * the seat login (run the fallback login for that slot), `ok` after a step there succeeded,
- * `unknown` before either. `liveStep`: the step that holds the slot now; never an `undo` step, which
- * runs in the service and holds no slot.
+ * `unknown` before either. `liveStep`: the step that holds the slot now, an `undo` step included: it
+ * starts no sandbox, but holds its slot as every running step does.
  */
 export const SlotsViewSchema = z
   .object({
@@ -1805,7 +1805,7 @@ export const SlotsViewSchema = z
             toolchains: z.array(z.string()).nullable(),
             login: z.enum(SLOT_LOGIN_STATES),
             liveStep: z
-              .object({ key: WorkItemKeySchema, kind: z.enum(STEP_KINDS) })
+              .object({ key: WorkItemKeySchema, kind: z.enum(RUN_STEP_KINDS) })
               .strict()
               .nullable(),
           })

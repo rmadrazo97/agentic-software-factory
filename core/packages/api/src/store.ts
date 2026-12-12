@@ -71,7 +71,7 @@ import type {
   VerifyIncompleteCause,
   WaitKind,
 } from './states.js';
-import type { BriefBody, ClassifiedDraft, DraftBrief, StepKind } from './steps.js';
+import type { BriefBody, ClassifiedDraft, DraftBrief, RunStepKind } from './steps.js';
 import type { AlertFieldValue } from './triggers.js';
 import type { IsoWeek } from './week.js';
 
@@ -358,7 +358,7 @@ export interface ExportRunColumns {
 /** The `run_steps` row of a `step.ended` row (the step span and its `generation`, 3.1 step 4). */
 export interface ExportStepColumns {
   stepId: string;
-  kind: StepKind;
+  kind: RunStepKind;
   startedAt: Date;
   /** Null only if the step row was never ended (the log row says it was: treat as `startedAt`). */
   endedAt: Date | null;
@@ -770,7 +770,7 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
     runId: string | null;
     /** v0.8 (request V8-1 §4): null only for a replay run's build step (`runId` of a `replay` run). */
     workItemId: string | null;
-    kind: StepKind;
+    kind: RunStepKind;
     mcpTokenHash: string | null;
     /** v0.2: the reviewed head of a run-less `verify` step; omit otherwise. */
     commitSha?: string;

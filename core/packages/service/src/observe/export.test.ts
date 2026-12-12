@@ -590,6 +590,17 @@ describe('the mapper: steps and places', () => {
     expect(b.calls.map((c) => c.kind)).toEqual(['step']);
   });
 
+  it('an undo step has its span by its own kind, and no generation: no model ran', async () => {
+    const { calls } = await exportRows([
+      row(
+        'step.ended',
+        { ...end, kind: 'undo', turns: null, reportedCostUsd: null },
+        { stepId: STEP, step: { stepId: STEP, kind: 'undo', startedAt: AT, endedAt: AT, commitSha: SHA_A } },
+      ),
+    ]);
+    expect(calls).toMatchObject([{ kind: 'step', a: { stepId: STEP, kind: 'undo' } }]);
+  });
+
   it('commitsExported is 1 only for a build or fix step with a commit', async () => {
     const step = (kind: string, commitSha: string | null) =>
       row(

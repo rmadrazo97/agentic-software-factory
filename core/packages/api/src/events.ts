@@ -71,7 +71,7 @@ import {
   VERIFY_INCOMPLETE_CAUSES,
   WAIT_KINDS,
 } from './states.js';
-import { CHECK_STATUSES, STEP_KINDS, STEP_LIMITS, VERDICTS } from './steps.js';
+import { CHECK_STATUSES, RUN_STEP_KINDS, STEP_LIMITS, VERDICTS } from './steps.js';
 import { ALERT_FIELDS_MAX, HookSourceNameSchema } from './triggers.js';
 import { IsoWeekSchema } from './week.js';
 
@@ -601,14 +601,14 @@ export const LOG_EVENTS = {
    */
   'step.started': z
     .object({
-      kind: z.enum(STEP_KINDS),
+      kind: z.enum(RUN_STEP_KINDS),
       seq: z.number().int().positive(),
       pack: z.union([z.literal('builtin'), ShaSchema]).optional(),
     })
     .strict(),
   'step.ended': z
     .object({
-      kind: z.enum(STEP_KINDS),
+      kind: z.enum(RUN_STEP_KINDS),
       state: z.enum(STEP_STATES),
       exitCode: z.number().int().nullable(),
       timedOut: z.boolean(),

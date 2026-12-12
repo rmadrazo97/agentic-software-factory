@@ -14,6 +14,7 @@ import type {
   OrgRoster,
   Repo,
   RepoPermission,
+  RunStepKind,
   StepKind,
 } from '@asf/api';
 import type { LockfileRef } from './advisory.js';
@@ -864,7 +865,7 @@ export interface StepAttrs {
   /** v0.4: the item key of a run-less step (`session.id`). */
   workItemKey?: string;
   stepId: string;
-  kind: StepKind;
+  kind: RunStepKind;
   startedAt: Date;
   endedAt: Date;
   exitCode: number | null;
