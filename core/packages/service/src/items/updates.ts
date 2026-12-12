@@ -528,9 +528,10 @@ export async function updateOf(
         again: row.data.version !== 1,
         // AU-16: a classified draft's risk, and whether a standing rule may take it.
         risk: draftRisk(config, item, b, d.clock.now()),
-        ...(await followUpWaitOf(d, item, config)),
+        ...(await followUpWaitOf(d, item, config, b.body.network !== undefined)),
         // T-L4
-        acceptHere: config?.policy?.acceptFromTracker === true,
+        // GH-121 spec 2: a draft with network sources is accepted where they are shown, never here.
+        acceptHere: config?.policy?.acceptFromTracker === true && b.body.network === undefined,
         detail:
           mode === 'detailed'
             ? {
@@ -673,11 +674,13 @@ async function followUpWaitOf(
   d: UpdatesDeps,
   item: WorkItem,
   config: EffectiveConfig | null,
+  /** GH-121 spec 2: the draft lists network sources, which the issue does not show: never `/accept`. */
+  network = false,
 ): Promise<{ followUpWait?: string }> {
   if (!d.forge) return {};
   const w = await followUpWaitsForPerson({ store: d.store, forge: d.forge, factory: d.factory }, item.id);
   // T-L4: `/accept` on the issue only with `acceptFromTracker`; else `factory accept <key>`.
-  const how = { tracker: config?.policy?.acceptFromTracker === true, key: item.key };
+  const how = { tracker: config?.policy?.acceptFromTracker === true && !network, key: item.key };
   return w ? { followUpWait: followUpWaitLine(w, how) } : {};
 }
 

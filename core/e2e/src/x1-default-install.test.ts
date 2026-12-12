@@ -103,6 +103,14 @@
 // schemas' hashes and the `validate` config moved; every input, every other output and every MCP
 // tool's listed schema are unchanged. Re-recorded for those three only, for the owner's issue.
 //
+// GH-121 spec 2 (triage lists the network sources a brief needs): the brief body gains an optional
+// `network {sources [{url, pin}]}`, so `getStepInput` output (the brief a step sees) and `status`
+// output (the brief view) grow by that optional field; absent on every brief without sources, so
+// what a default install serves for them is unchanged. The triage skill text asks for the sources
+// (`kitText.triage`), and the goldens gain `triage/vendor-upstream`. Every input, every other
+// output, every MCP tool's listed schema, stdin and the session text are unchanged. Re-recorded for
+// those hashes only, for the owner's accepted brief.
+//
 // GH-144 (no-change reason follow-ups): the core pack's implementer text now asks only a build
 // step for a `noChange` reason (a fix step leaves it out, since the fix step does not read one).
 // Only `kitText.build` and `kitText.fix` moved; every schema, stdin sentence, golden and the

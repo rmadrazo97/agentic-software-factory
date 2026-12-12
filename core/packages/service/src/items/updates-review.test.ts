@@ -663,6 +663,32 @@ describe('T-L4: /approve and /accept only where they work', () => {
     expect(off).toMatchObject({ risk: { mergeWaits: true, approveShips: false } });
   });
 
+  // GH-121 spec 2: the issue comment does not list network sources, so it never offers `/accept` for them.
+  it('a draft with network sources offers `factory accept`, never /accept, even with acceptFromTracker', async () => {
+    const drafted = {
+      id: 5,
+      event: 'brief.drafted',
+      data: { briefId: 'b1', version: 1, route: 'direct' },
+      runId: null,
+      workItemId: ITEM.id,
+    } as unknown as RunLogEntry;
+    const withNetwork = (): Brief => {
+      const b = brief('high');
+      return {
+        ...b,
+        body: { ...b.body, network: { sources: [{ url: 'https://example.org/lib.tgz', pin: '1.2.3' }] } },
+      } as Brief;
+    };
+    const full = {
+      ...config({ areas: [], acceptFromTracker: true }),
+      lane: { triggers: ['request'] },
+    } as EffectiveConfig;
+    const plain = { byId: async () => brief('high'), latest: async () => brief('high') };
+    const net = { byId: async () => withNetwork(), latest: async () => withNetwork() };
+    expect(await updateOf(deps({ config: full }), drafted, ITEM, 'brief', plain)).toMatchObject({ acceptHere: true });
+    expect(await updateOf(deps({ config: full }), drafted, ITEM, 'brief', net)).toMatchObject({ acceptHere: false });
+  });
+
   it('the accept line: /accept with acceptFromTracker; else `factory accept <key>`', () => {
     const risk = { line: 'feature, risk high', waits: true };
     expect(renderUpdate({ ...picked, risk })).toContain('comment `/accept` here');

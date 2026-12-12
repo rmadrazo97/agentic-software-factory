@@ -53,6 +53,41 @@ describe('triageOutcome: bad output fails, never guessed', () => {
     expect(triageOutcome(step(structured), mask)).toEqual({ kind: 'failed', reason: 'harness' });
   });
 
+  it('GH-121 spec 2: a draft with network sources keeps them, masked and hashed', () => {
+    const network = {
+      sources: [{ url: 'https://git.example.org/upstream/icons.git', pin: '3f9c2a7b8d1e4f60a5b2c9d8e7f6a1b2c3d4e5f6' }],
+    };
+    const o = triageOutcome(step({ ...GOOD, network }), mask);
+    expect(o.kind).toBe('draft');
+    if (o.kind !== 'draft') return;
+    expect(o.body.network).toEqual(network);
+    expect(o.sha256).toBe(briefSha256(o.body));
+    expect(o.sha256).not.toBe(briefSha256(GOOD));
+  });
+
+  it('GH-121 spec 2: a draft without network has no network field (the hash as before)', () => {
+    const o = triageOutcome(step(GOOD), mask);
+    expect(o.kind).toBe('draft');
+    if (o.kind !== 'draft') return;
+    expect('network' in o.body).toBe(false);
+    expect(o.sha256).toBe(briefSha256(GOOD));
+  });
+
+  it.each([
+    ['an empty source list', { sources: [] }],
+    ['a non-https URL', { sources: [{ url: 'http://files.example.org/a.csv', pin: 'v1' }] }],
+    ['a URL with credentials', { sources: [{ url: 'https://u:p@files.example.org/a.csv', pin: 'v1' }] }],
+    ['a git source pinned to a tag', { sources: [{ url: 'https://git.example.org/x.git', pin: 'v1.0.0' }] }],
+  ])('GH-121 spec 2: %s → failed (harness)', (_name, network) => {
+    expect(triageOutcome(step({ ...GOOD, network }), mask)).toEqual({ kind: 'failed', reason: 'harness' });
+  });
+
+  it('GH-121 spec 2: a URL that masking changes into an invalid one fails rather than being kept', () => {
+    const network = { sources: [{ url: 'https://files.example.org/SECRET.csv', pin: 'v1' }] };
+    const breaking = (s: string) => s.replace('https://files.example.org/SECRET.csv', '[masked]');
+    expect(triageOutcome(step({ ...GOOD, network }), breaking)).toEqual({ kind: 'failed', reason: 'harness' });
+  });
+
   it('no structured output → failed (harness)', () => {
     expect(triageOutcome(step(undefined), mask)).toEqual({ kind: 'failed', reason: 'harness' });
   });

@@ -84,7 +84,9 @@ export function triageOutcome(r: Pick<RunStepResult, 'result' | 'timedOut' | 'ki
 }
 
 function briefStrings(b: DraftBrief): string[] {
-  return [b.title, b.intent, ...b.acceptance, ...b.questions];
+  // GH-121 spec 2: a network source's URL and pin are shown to the owner too.
+  const network = b.network ? b.network.sources.flatMap((s) => [s.url, s.pin]) : [];
+  return [b.title, b.intent, ...b.acceptance, ...b.questions, ...network];
 }
 
 function hasUnsafeChar(s: string): boolean {
@@ -99,6 +101,10 @@ function maskBrief(b: DraftBrief, mask: Mask): DraftBrief {
     intent: mask(b.intent),
     acceptance: b.acceptance.map(mask),
     questions: b.questions.map(mask),
+    // GH-121 spec 2: masked as the other brief strings; absent stays absent (the hash as before).
+    ...(b.network !== undefined
+      ? { network: { sources: b.network.sources.map((s) => ({ url: mask(s.url), pin: mask(s.pin) })) } }
+      : {}),
   };
 }
 

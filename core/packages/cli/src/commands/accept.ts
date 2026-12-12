@@ -5,7 +5,7 @@
 // v0.3 §3.8: this is the only door where accept completes (MCP and Slack hand over to
 // `factory accept <key>`); it covers a first accept, a waiting run's changed criteria, an
 // onboarding estimate and each Program child. Without a terminal it refuses before any call.
-import { type ActionOutput, type ApiClient, ApiError, type BriefBody, briefSha256 } from '@asf/api';
+import { type ActionOutput, type ApiClient, ApiError, BriefBodySchema, briefSha256 } from '@asf/api';
 import { resolveApp } from '../app.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
@@ -62,15 +62,22 @@ export async function acceptFlow(
     throw new CliError(`${key}'s brief expired at ${b.expiresAt}`, EXIT.refused);
   }
   // The hash names exactly the text printed above; a mismatch means what was shown is not what
-  // the service would accept, so nothing is sent.
-  const body: BriefBody = {
-    route: b.route,
-    title: b.title,
-    intent: b.intent,
-    acceptance: b.acceptance,
-    questions: b.questions,
-  };
-  const sha256 = briefSha256(body);
+  // the service would accept, so nothing is sent. The body is the view without its view-only
+  // fields, read back through the brief body's schema, so every served field (`network`,
+  // `crossApp`, any later one) is hashed and none is dropped by picking fields here.
+  const {
+    version: _version,
+    status: _status,
+    sha256: _shown,
+    acceptable: _acceptable,
+    expiresAt: _expiresAt,
+    ...served
+  } = b;
+  const body = BriefBodySchema.safeParse(served);
+  if (!body.success) {
+    throw new CliError('the brief shown is not a valid brief body: nothing accepted', EXIT.refused);
+  }
+  const sha256 = briefSha256(body.data);
   if (sha256 !== b.sha256) {
     throw new CliError('the brief shown does not match its stored hash: nothing accepted', EXIT.refused);
   }
