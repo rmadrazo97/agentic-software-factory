@@ -530,7 +530,8 @@ export async function updateOf(
         risk: draftRisk(config, item, b, d.clock.now()),
         ...(await followUpWaitOf(d, item, config)),
         // T-L4
-        acceptHere: config?.policy?.acceptFromTracker === true,
+        // GH-121 spec 2: a draft with network sources is accepted where they are shown, never here.
+        acceptHere: config?.policy?.acceptFromTracker === true && b.body.network === undefined,
         detail:
           mode === 'detailed'
             ? {

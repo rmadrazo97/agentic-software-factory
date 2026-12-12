@@ -130,6 +130,9 @@ export type TrackerAcceptRefusal =
   | 'onboarding'
   | 'program'
   | 'cross-app'
+  // GH-121 spec 2: the draft lists network sources; the issue comment does not show them, so the
+  // owner accepts where they are shown (`factory accept`, the accept page).
+  | 'network'
   | 'questions'
   | 'private'
   // AU fixes S-L3: status comments are on and this draft version was not announced on the issue yet.
@@ -171,6 +174,7 @@ export function trackerAcceptFor(i: {
   if (brief.body.route === 'onboard') return { ok: false, refused: 'onboarding' };
   if (brief.body.route === 'program') return { ok: false, refused: 'program' };
   if (brief.body.crossApp !== undefined) return { ok: false, refused: 'cross-app' };
+  if (brief.body.network !== undefined) return { ok: false, refused: 'network' };
   if (brief.body.questions.length > 0) return { ok: false, refused: 'questions' };
   if (i.announcedAt === null) return { ok: false, refused: 'not-announced' };
   const signal = allowedSignal(i);
@@ -208,10 +212,11 @@ export function allowedSignal(i: {
 // ---- issue #42: a refused `/accept` gets one reply ----
 /**
  * The reply to an allowed person's `/accept` (or `factory:accept` label) that the service refused
- * for a reason they can act on (open questions, not announced yet, onboarding, Program, cross-app):
- * why and the next step, in fixed words on one line (no brief or issue text); null for a refusal
- * that gets none. `answersHere`: answer comments on the issue re-triage (`tracker.updates` on). An
- * `/accept` counts only after the plan it accepts is posted, so the answered plan is waited for.
+ * for a reason they can act on (open questions, not announced yet, onboarding, Program, cross-app,
+ * network sources): why and the next step, in fixed words on one line (no brief or issue text);
+ * null for a refusal that gets none. `answersHere`: answer comments on the issue re-triage
+ * (`tracker.updates` on). An `/accept` counts only after the plan it accepts is posted, so the
+ * answered plan is waited for.
  */
 export function acceptRefusalReply(refused: TrackerAcceptRefusal, key: string, answersHere: boolean): string | null {
   switch (refused) {
@@ -228,6 +233,8 @@ export function acceptRefusalReply(refused: TrackerAcceptRefusal, key: string, a
       return `A program (work split into several requests) is not accepted with \`/accept\`: accept it with \`factory accept ${key}\`.`;
     case 'cross-app':
       return 'This changes more than one app, which the factory does not take as one request: open one issue per app instead.';
+    case 'network':
+      return `This plan reads from outside the app (network sources), which this issue does not show: accept it with \`factory accept ${key}\` or on the accept page, which list the sources.`;
     default:
       return null;
   }
