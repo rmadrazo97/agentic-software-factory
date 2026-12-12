@@ -111,6 +111,13 @@
 // 2026-12-12 (no step pushes a likely secret): the core pack's change kit tells a build or fix step
 // that the factory refuses one, so `kitText.build` and `kitText.fix` moved. Everything else is
 // unchanged. Re-recorded for those two hashes only, on the owner's request.
+//
+// GH-104 spec 3 (retry a verify-incomplete item from verify): the `retry` output's `state` widens
+// to `'queued' | 'waiting'` (`waiting`: the parked run verifies its pull request head again, no new
+// run), and the log gains the `verify.retry` event, which the `status` output's events carry. Only
+// the `retry` and `status` output schemas' hashes moved; every input, every other output and every
+// MCP tool's listed schema are unchanged. Re-recorded for those two outputs only, for the owner's
+// accepted brief (specs/GH-104/3-retry-from-verify.md).
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
