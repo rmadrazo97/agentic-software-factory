@@ -12,6 +12,7 @@ From the security review of 2026-12-12 (design only, except where it says "today
 ## Open today
 - **The secret rules know eight kinds of key** and secret file names. A password or an unusual token passes. GitHub's own push protection is each customer's setting; `factory doctor` does not check it yet.
 - **Names count for new files only.** A value added to a `.env` the repo already tracks passes unless it matches one of the eight kinds.
+- **A file that only mentions a private key's header** (a detector, a document) is refused when text after that header changes. It errs on the safe side and fixtures cannot exempt it.
 - **Two small pushes skip the check:** the curator's and the lessons' pull requests (`context/curator.ts`, `learn/propose.ts`). The service writes their text itself.
 - **Two approved changes can break each other.** Each is tested alone; the test run on main is what shows it.
 - **A lockfile can go back to an old version with a known weakness.** The check blocks malicious and very new versions only.
