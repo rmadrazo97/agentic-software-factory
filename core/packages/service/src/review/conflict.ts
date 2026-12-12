@@ -162,7 +162,8 @@ export async function conflictPhase(ctx: ServiceContext, f: ConflictFacts): Prom
         ...(f.item.state === 'in_review' ? { item: { from: 'in_review' as const, to: 'running' as const } } : {}),
       });
       // The tier judged a head this fix replaces (as a checks or review fix does).
-      await q.updateRun(run.id, { tier: null });
+      // GH-104: and an incomplete verify of it (the head is being replaced).
+      await q.updateRun(run.id, { tier: null, verifyIncomplete: null });
       await q.appendLog({
         ...runRow(run),
         event: 'fix.started',

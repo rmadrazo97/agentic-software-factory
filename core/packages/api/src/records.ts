@@ -28,6 +28,7 @@ import type {
   StartClass,
   StepState,
   Tier,
+  VerifyIncompleteCause,
   WaitKind,
 } from './states.js';
 import type { BriefBody, StepKind } from './steps.js';
@@ -257,6 +258,16 @@ export interface Run {
   reportedUsd?: number | null;
   /** v0.7 (3.3): when `mayStart` held the queued run for the month; null when not budget-queued. */
   budgetQueuedAt?: Date | null;
+  /**
+   * GH-104: why the run's verify did not finish (`runs.verify_incomplete`), set while the run is
+   * parked in its review wait with tier `full-review`; null otherwise. Absent: read as null.
+   */
+  verifyIncomplete?: VerifyIncompleteCause | null;
+  /**
+   * GH-104: the run's `wallMs` at which an owner action restarted its time budget
+   * (`runs.budget_from_ms`); null: the budget counts from the start of the run. Absent: read as null.
+   */
+  budgetFromMs?: number | null;
 }
 
 /**

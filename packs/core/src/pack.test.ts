@@ -69,6 +69,13 @@ describe('corePack', () => {
     expect(corePack.agents.implementer.card.trimEnd().split('\n').length).toBeLessThanOrEqual(ROLE_CARD_MAX_LINES);
   });
 
+  it('asks only a build step for a no-change reason (GH-144: the fix step does not read one)', () => {
+    const card = corePack.agents.implementer.card;
+    expect(card).toContain("In a build step that changes no file, say why in the report's `noChange`");
+    expect(card).toContain('Leave `noChange` out when you changed files, and in a fix step.');
+    expect(card).not.toContain("If you change no file, say why in the report's `noChange`");
+  });
+
   it('composes each step kind from its rules and its role or skill', () => {
     const card = corePack.agents.implementer.card.trim();
     expect(corePack.kitText.build).toContain(card);

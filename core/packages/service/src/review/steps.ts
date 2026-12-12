@@ -30,9 +30,13 @@ export async function runIs(ctx: ServiceContext, runId: string, state: Run['stat
   return (await ctx.store.getRun(runId))?.state === state;
 }
 
-/** What is left of `timeoutMinutes` for the run, summed over its steps (§12 "Limits"). */
-export function budgetLeftMs(run: Run, timeoutMinutes: number): number {
-  return timeoutMinutes * 60_000 - run.wallMs;
+/**
+ * What is left of `timeoutMinutes` for the run, summed over its steps (§12 "Limits"). GH-104: counted
+ * from `budgetFromMs`, the `wallMs` at which an owner action restarted the budget (null: from the
+ * start of the run, exactly as before).
+ */
+export function budgetLeftMs(run: Pick<Run, 'wallMs' | 'budgetFromMs'>, timeoutMinutes: number): number {
+  return timeoutMinutes * 60_000 - (run.wallMs - (run.budgetFromMs ?? 0));
 }
 
 export type StepOutcome =

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "automation.md x-asf",
+  "description": "plan-ofs §6.6: the legacy lane kind and its review budget (legacy lane maxOpenPRs, verbatim).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["lane"],
+  "properties": {
+    "lane": {
+      "type": "string",
+      "enum": ["request", "session", "ask", "scan"]
+    },
+    "maxOpenPRs": {
+      "description": "Review budget.",
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

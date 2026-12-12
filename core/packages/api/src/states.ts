@@ -76,6 +76,11 @@ export type RunReason = (typeof RUN_REASONS)[number];
 export const NO_CHANGE_KINDS = ['no-change', 'blocked-prerequisite'] as const satisfies readonly RunReason[];
 export type NoChangeKind = (typeof NO_CHANGE_KINDS)[number];
 
+/** GH-144: whether a value (a run reason, say) is a no-change outcome code. The one such check. */
+export function isNoChangeKind(value: unknown): value is NoChangeKind {
+  return (NO_CHANGE_KINDS as readonly unknown[]).includes(value);
+}
+
 /** GH-105: the one next action suggested with a no-change outcome. */
 export const NO_CHANGE_NEXT = ['retry-later', 'answer', 'close'] as const;
 export type NoChangeNext = (typeof NO_CHANGE_NEXT)[number];
@@ -182,12 +187,24 @@ export const TIER_REASONS = [
    */
   'check-weakening',
   // ---- end AU-6 ----
+  /**
+   * GH-104: verify stopped at its turn or time limit without a review brief; the run is parked
+   * for the owner to review by hand (`Run.verifyIncomplete`).
+   */
+  'verify-incomplete',
   /** v0.3 §3.2: a Program run's pull request (specs only) always gets full review. */
   'program',
   /** v0.3 §3.4: both onboarding pull requests always get full review; the service merges neither. */
   'onboarding',
 ] as const;
 export type TierReason = (typeof TIER_REASONS)[number];
+
+/**
+ * GH-104: why a run's verify did not finish (`runs.verify_incomplete`): its turn limit, or its time
+ * limit (a stop by the run's call or dollar cap included, which the executor reports as a timeout).
+ */
+export const VERIFY_INCOMPLETE_CAUSES = ['max-turns', 'time-limit'] as const;
+export type VerifyIncompleteCause = (typeof VERIFY_INCOMPLETE_CAUSES)[number];
 
 /**
  * v0.8 (plan-v0.8 §5): `maintenance`, the lane of `sre`'s runs on the three polled event kinds

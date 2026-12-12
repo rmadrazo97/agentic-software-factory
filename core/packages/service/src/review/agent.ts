@@ -275,8 +275,12 @@ export async function reviewAgentPhase(ctx: ServiceContext, f: VerifyRequest): P
   // and is named, so the owner decides; never a silent merge-check.
   if (wants && !fix) needsOwner(ctx, run.id, pr.headSha, 'budget');
   if (!fix) return 'merge-check';
+  // GH-104: the agent's own step added to the run's wall time, so the fix's time budget is checked
+  // against the run as it is now (a parked run with no time left starts nothing), not as it was read.
+  const current = (await ctx.store.getRun(run.id)) ?? run;
   await startFix(ctx, {
     ...f,
+    run: current,
     cause: 'review',
     failedChecks: [],
     agentText: agentFixText(out, fixOn),

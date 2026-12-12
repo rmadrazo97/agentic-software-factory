@@ -355,6 +355,9 @@ const PATCH_COLUMNS: Record<keyof RunPatch, string> = {
   wallMs: 'wall_ms',
   tier: 'tier',
   fixSteps: 'fix_steps',
+  // GH-104 (migration 20261212000000000_verify_incomplete).
+  verifyIncomplete: 'verify_incomplete',
+  budgetFromMs: 'budget_from_ms',
 };
 
 export async function updateRun(db: Db, id: string, patch: RunPatch): Promise<Run> {
