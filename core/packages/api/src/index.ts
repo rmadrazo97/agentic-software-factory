@@ -40,6 +40,8 @@ export * from './mcp.js';
 export * from './no-change.js';
 export * from './pack.js';
 export * from './paths.js';
+// V1 plan, item 8: the plain sentence and the percentage.
+export * from './plain.js';
 export * from './price.js';
 export * from './private-file.js';
 export * from './raise.js';
