@@ -107,6 +107,15 @@
 // step for a `noChange` reason (a fix step leaves it out, since the fix step does not read one).
 // Only `kitText.build` and `kitText.fix` moved; every schema, stdin sentence, golden and the
 // session text are unchanged. Re-recorded for those two hashes only, for the owner's accepted brief.
+//
+// GH-115 part 2 (console accept door, specs/GH-115/2-console-accept-door.md): `DOOR_KINDS` gains
+// `console`, which holds `accept`, `needsYou` and `status` only (its own `api-token-console`; no
+// console token, no console door). `accept` input + optional `nonce` and `signedInAt` (console
+// only; the CLI's accept is unchanged), `status` output + optional `decisionNonce` (console only),
+// and `BRIEF_REFUSAL_CHECKS` + `door-off`, `bad-nonce`, `stale-proof`, which the `digest` output's
+// refusal `check` enum lists. So the doors list gained `console`, and the `accept` input, `status`
+// output and `digest` output hashes moved; every other input and output, every route and every MCP
+// tool's listed schema are unchanged. Re-recorded for those only, for the owner's accepted brief.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
