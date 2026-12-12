@@ -4,14 +4,17 @@
 // types; an absent field fails closed where it is read. Schemas are strict: inv-82's "no field for
 // an `age` identity" and inv-84's "no endpoint the service reads from" hold because no such key
 // parses. Values (keys, tokens, webhook secrets) never sit here: files and Compose secrets only.
+import { isAbsolute, normalize } from 'node:path';
 import { z } from 'zod';
-import type { DeployAskConfig } from './ask.js';
+import { type DeployAskConfig, DeployAskConfigSchema } from './ask.js';
+import { DeployModelKeySchema, ModelAccountSchema, type OpenRouterRouteConfig } from './deploy-model.js';
 import { SlackTeamChannelIdSchema, SlackWorkspaceIdSchema } from './door.js';
 import { AGE_IDENTITY_MARK, AGE_RECIPIENT_RE } from './dump.js';
 import { KEY_PREFIX_RE, RepoSchema } from './ids.js';
-import type { RedactorConfig } from './redactor.js';
+import { PresidioRedactorConfigSchema, type RedactorConfig } from './redactor.js';
+import { MODEL_PROVIDERS } from './states.js';
 import { TRACKER_UPDATE_MODES } from './tracker.js'; // AU-2
-import type { DeploySchedules, HooksConfig } from './triggers.js';
+import { type DeploySchedules, DeploySchedulesSchema, type HooksConfig } from './triggers.js';
 
 /**
  * A credential's registry name: what `Policy.apps.<app>.credentials` lists. v1.x (V1x design D2):
@@ -412,3 +415,193 @@ export const DepWatchConfigSchema = z
 export type DepWatchConfig = z.infer<typeof DepWatchConfigSchema>;
 /** *(ours)* The watch's defaults. */
 export const DEP_WATCH_DEFAULTS = { hourUtc: 4, osv: true, privatePrefixes: [] } as const satisfies DepWatchConfig;
+
+// ---- plan-ofs WP2a (§6.3): the zod deploy schema, copied verbatim from `service/src/config.ts` ----
+// `DeploySchema` and its helpers below are a copy of the service's own (`SV/config.ts`), which stays
+// untouched until WP6a switches it to this copy and deletes its own. `@asf/factory` does not validate
+// `x-asf.deployment` with it: this is the host-era shape, and the code-half schema is WP6a work.
+// `service/src/deploy-copy.test.ts` proves the two still agree.
+
+const absPath = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine((p) => isAbsolute(p) && normalize(p) === p && !p.includes('\0'), 'must be a normalised absolute path');
+
+/**
+ * v0.6: `deploy.sandbox.e2bUrl`, the E2B Embed control plane: http(s), no credentials, query or
+ * fragment (the key, when Embed needs one, is in the 0600 file `apiKeyPath`, never in the URL).
+ */
+export function checkE2bUrl(raw: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return 'not a URL';
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return 'must be http(s)';
+  if (url.username !== '' || url.password !== '') return 'holds credentials';
+  if (url.search !== '' || url.hash !== '') return 'has a query or fragment';
+  return null;
+}
+
+/** A lowercase DNS name of two or more labels (a mirror host): no IP literal, port, path or `*`. */
+const DNS_NAME_RE =
+  /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+const IPV4_RE = /^(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+/**
+ * Review m1: the address Envoy's listeners bind is one unicast address: never the wildcard
+ * (0.0.0.0/8), which would make each run's listeners a relay for anyone who reaches this host, nor
+ * multicast, reserved or broadcast. Loopback stays allowed: it widens nothing (the end-to-end
+ * suite binds there); on a KVM host no microVM reaches it, so no step would start.
+ */
+function listenHostProblem(a: string): string | null {
+  const first = Number(a.split('.')[0]);
+  if (first === 0) return 'must not be 0.0.0.0 (or 0.0.0.0/8): bind one address the microVMs reach';
+  if (first >= 224) return 'must be a unicast address';
+  return null;
+}
+/** A pin: `sha256:<64 hex>`. */
+const SHA256_PIN_RE = /^sha256:[0-9a-f]{64}$/;
+/** A template ID or build as E2B issues it (the adapter checks the same). */
+const TEMPLATE_RE = /^[A-Za-z0-9._@:-]{1,128}$/;
+
+/**
+ * v0.6 §5 (`DeployConfig`): the sandbox adapter, the run proxy and the seat box. Paths, pins and
+ * addresses only, never a secret. The block may be absent or null here (a v0.5 config parses), but
+ * wiring refuses to start without `sandbox`, `proxy` and `seatBox` (review M3): ring 0 stays on the
+ * v0.5 release until the owner's real conformance run (plan §10 check 2, V6-12).
+ */
+export const DeploySchema = z
+  .object({
+    // Decision 80: `local` wires the Lima VM, the seat route and the owner's own repos only; absent
+    // is `cloud` (today's path). `local-mode.ts` refuses the start on anything local mode excludes.
+    mode: z.enum(DEPLOY_MODES).optional(),
+    // Decision 80: local mode needs the literal `false` (absent: unknown, refused).
+    clientWork: z.boolean().optional(),
+    sandbox: z
+      .object({
+        adapter: z.literal('e2b'),
+        e2bUrl: z
+          .string()
+          .max(2048)
+          .superRefine((u, c) => {
+            const why = checkE2bUrl(u);
+            if (why) c.addIssue({ code: 'custom', message: why });
+          }),
+        templateId: z.string().regex(TEMPLATE_RE),
+        templateDigest: z.string().regex(TEMPLATE_RE),
+        // Spike RT-2: one microVM per service today (the sandbox slot holds it).
+        maxConcurrent: z.number().int().min(1).max(64),
+        mirrors: z.array(z.string().regex(DNS_NAME_RE)).max(64),
+        apiKeyPath: absPath.optional(),
+      })
+      .strict()
+      .nullable(),
+    proxy: z
+      .object({
+        envoyBin: absPath,
+        envoyDigest: z.string().regex(SHA256_PIN_RE),
+        listenHost: z
+          .string()
+          .regex(IPV4_RE)
+          .superRefine((a, c) => {
+            const why = listenHostProblem(a);
+            if (why) c.addIssue({ code: 'custom', message: why });
+          }),
+        seatPort: z.number().int().min(1).max(65535),
+        // Request V6-5: never root (the host firewall is keyed on this uid).
+        envoyUser: z
+          .object({
+            uid: z
+              .number()
+              .int()
+              .min(1)
+              .max(2 ** 31 - 2),
+            gid: z
+              .number()
+              .int()
+              .min(1)
+              .max(2 ** 31 - 2),
+          })
+          .strict(),
+        runRoot: absPath,
+      })
+      .strict()
+      .nullable(),
+    seatBox: z
+      .object({
+        sshTarget: z.string().regex(/^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/),
+        sshKeyPath: absPath,
+        // Review m9: the seat box's address as a microVM would reach it; every `create` probes it.
+        address: z.string().regex(IPV4_RE).optional(),
+      })
+      .strict()
+      .optional(),
+    // v0.7 (plan-v0.7 3.1, 3.2, 3.4, 3.5; request V7-10b §4): the key route's deployment facts,
+    // paths, names and figures only, never a key.
+    modelKey: DeployModelKeySchema.optional(),
+    // v0.7 review fix W1: route `openrouter`'s own key file.
+    openrouterKey: DeployModelKeySchema.optional(),
+    modelAccount: ModelAccountSchema.optional(),
+    harness: z
+      .object({ digests: z.record(z.string().regex(/^\d+\.\d+\.\d+$/), z.string().regex(SHA256_PIN_RE)) })
+      .strict()
+      .optional(),
+    meter: z
+      .object({ usage: z.partialRecord(z.enum(MODEL_PROVIDERS), z.boolean()) })
+      .strict()
+      .optional(),
+    // Checked in full by route-key's loader at wiring (`openRouterRoute`); the route is off unless it passes.
+    openrouter: z
+      .custom<OpenRouterRouteConfig>((v) => v !== null && typeof v === 'object' && !Array.isArray(v))
+      .optional(),
+    // v0.8 (plan-v0.8 3.1, 3.2, 3.6; requests V8-9 §3, V8-11 §4): the install's own fields, names,
+    // paths, addresses and pins only, never a value. Each schema is api's (strict: no field for an
+    // `age` identity, inv-82; no endpoint the service reads from, inv-84).
+    organisation: z
+      .string()
+      .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/)
+      .optional(),
+    credentials: z.array(DeployCredentialSchema).max(64).optional(),
+    dump: DeployDumpSchema.optional(),
+    pages: DeployPagesSchema.optional(),
+    tracker: DeployTrackerSchema.optional(),
+    listen: DeployListenSchema.optional(),
+    channel: z.enum(RELEASE_CHANNELS).optional(),
+    image: DeployImageSchema.optional(),
+    // v0.8 agentic defence (plan-v0.8-security §4): names, hours and prefixes only. `hooks` is checked
+    // in full by `@asf/webhooks`' loader at wiring (VS-1); absent, no listener is bound (inv-X-1).
+    hooks: z.custom<HooksConfig>((v) => v !== null && typeof v === 'object' && !Array.isArray(v)).optional(),
+    depWatch: DepWatchConfigSchema.optional(),
+    // v1.x wave 1 (plan-v1.x §4; the start-up refusals lifted only for these three): each module is
+    // off while its key is absent (inv-X-1), and a present but wrong one refuses the start, naming
+    // the module (X-4). ACC: the accept page (`accept/`, `@asf/accept-screen` loaded by wiring only
+    // when set). TRG: the clock (`triggers/clock.ts`; each cron is parsed at start). ASK: the `ask`
+    // action (`ask/`, `@asf/ask`), on with the locked core pack's `core:answer` agent too.
+    accept: AcceptDeployConfigSchema.optional(),
+    schedules: DeploySchedulesSchema.optional(),
+    ask: DeployAskConfigSchema.optional(),
+    // ---- v1.x PRS (wave 3): the redactor in front of triage. Absent: the built-in mask only, nothing
+    // loaded (inv-X-1, X-2); `@asf/redactor-presidio` is loaded by `wiring.redactorFor` only when set.
+    // A present but wrong block (a public host, an unknown field, no `request.text`) refuses the
+    // start, naming `redactor` (X-4). ----
+    redactor: PresidioRedactorConfigSchema.optional(),
+    // ---- end v1.x PRS ----
+    // v1.x wave 2, CHT (the `chat` start-up refusal lifted): the team chat door. Off while absent
+    // (nothing of `@asf/chat-team` is loaded, no route is bound, `chat_links` stays empty); present,
+    // it needs `accept` (the link page and the install run on ACC's page) and its registry entries,
+    // checked at wiring (`resolveChat`), and a wrong one refuses the start naming `chat door` (X-4).
+    chat: ChatDeployConfigSchema.optional(),
+  })
+  .strict()
+  .superRefine((d, c) => {
+    // Candidate A (3.4): the microVM holds no harness, so a sandbox without its seat box runs
+    // nothing. v0.7: a key-route deployment (`modelKey`) runs the harness in the microVM and never
+    // builds a seat box (inv-64).
+    if (d.sandbox && !d.seatBox && !d.modelKey)
+      c.addIssue({ code: 'custom', path: ['seatBox'], message: 'required with sandbox (or modelKey, v0.7)' });
+    if (d.modelKey && d.seatBox)
+      c.addIssue({ code: 'custom', path: ['seatBox'], message: 'a key-route deployment builds no seat box (inv-64)' });
+    if (d.sandbox && !d.proxy) c.addIssue({ code: 'custom', path: ['proxy'], message: 'required with sandbox' });
+  });

@@ -2,6 +2,7 @@
 // row; the run fails `no-change` or `blocked-prerequisite`, never `harness`; one next action is
 // suggested; a step that gave no reason is recorded as missing. Stub stores: no database needed.
 import {
+  isNoChangeKind,
   LOG_EVENTS,
   type LogEntryInput,
   NO_CHANGE_REASON_MISSING,
@@ -11,6 +12,7 @@ import {
   STEP_LIMITS,
   StepReportSchema,
   type Store,
+  stepOutputJsonSchema,
   type WorkItem,
 } from '@asf/api';
 import { describe, expect, it } from 'vitest';
@@ -46,8 +48,47 @@ describe('GH-105: the build report contract', () => {
       StepReportSchema.safeParse({ ...base, noChange: { kind: 'blocked-prerequisite', reason: 'GH-90 not on main' } })
         .success,
     ).toBe(true);
-    expect(StepReportSchema.safeParse({ ...base, noChange: { kind: 'harness', reason: 'x' } }).success).toBe(false);
-    expect(StepReportSchema.safeParse({ ...base, noChange: { kind: 'no-change', reason: '' } }).success).toBe(false);
+    const valid = StepReportSchema.safeParse({ ...base, noChange: { kind: 'no-change', reason: 'already met' } });
+    expect(valid.success && valid.data.noChange).toEqual({ kind: 'no-change', reason: 'already met' });
+  });
+
+  it('GH-144: drops a malformed no-change field and keeps the rest of the report', () => {
+    const report = { summary: 'changed two files', testsRun: [{ command: 'pnpm test', passed: true }] };
+    for (const noChange of [
+      { kind: 'harness', reason: 'x' },
+      { kind: 'no-change', reason: '' },
+      { kind: 'no-change', reason: 'x', next: 'merge' },
+      { kind: 'no-change', reason: 'x', extra: true },
+      'nothing to do',
+      null,
+    ]) {
+      const parsed = StepReportSchema.safeParse({ ...report, noChange });
+      expect(parsed.success, JSON.stringify(noChange)).toBe(true);
+      expect(parsed.data?.noChange).toBeUndefined();
+      expect(parsed.data).toMatchObject(report);
+    }
+  });
+
+  it('GH-144: still fails a report malformed elsewhere', () => {
+    const noChange = { kind: 'no-change', reason: 'already met' };
+    expect(StepReportSchema.safeParse({ testsRun: [], noChange }).success).toBe(false);
+    expect(StepReportSchema.safeParse({ summary: 'x', testsRun: 'none', noChange }).success).toBe(false);
+    expect(StepReportSchema.safeParse({ summary: 'x', testsRun: [], noChange, extra: 1 }).success).toBe(false);
+    expect(StepReportSchema.safeParse({ summary: '', testsRun: [], noChange: 'bad' }).success).toBe(false);
+  });
+
+  it('GH-144: still asks the agent for a valid no-change field', () => {
+    const schema = stepOutputJsonSchema('build') as { properties: { noChange: Record<string, unknown> } };
+    expect(schema.properties.noChange).toMatchObject({ type: 'object', required: ['kind', 'reason'] });
+    expect(stepOutputJsonSchema('fix')).toEqual(stepOutputJsonSchema('build'));
+  });
+});
+
+describe('GH-144: isNoChangeKind', () => {
+  it('is true for the no-change outcome codes only', () => {
+    expect(isNoChangeKind('no-change')).toBe(true);
+    expect(isNoChangeKind('blocked-prerequisite')).toBe(true);
+    for (const v of ['harness', 'limit', null, undefined, 1, {}]) expect(isNoChangeKind(v)).toBe(false);
   });
 });
 
@@ -142,28 +183,57 @@ describe('GH-105: the status and needs-you lines', () => {
     for (const x of [l, missing]) expect(x).not.toContain('harness');
   });
 
-  function logStore(rows: unknown[]): Store {
-    return { listLog: async () => rows } as unknown as Store;
+  /** A store that answers only the run's latest row of an event, and records what it was asked. */
+  function logStore(rows: unknown[]): { store: Store; asked: unknown[] } {
+    const asked: unknown[] = [];
+    const store = {
+      listLog: async () => {
+        throw new Error('needs-you must not read the whole run log');
+      },
+      latestRunLog: async (f: { runId: string; event: string }) => {
+        asked.push(f);
+        return (
+          (rows as { id: number; event: string; runId: string }[])
+            .filter((r) => r.runId === f.runId && r.event === f.event)
+            .sort((a, b) => b.id - a.id)[0] ?? null
+        );
+      },
+    } as unknown as Store;
+    return { store, asked };
   }
 
   it("needs-you's failed-run row carries the recorded reason and next action", async () => {
-    const store = logStore([
-      { id: 1, event: 'run.transition', data: { from: 'queued', to: 'running', waitKind: null } },
-      { id: 2, event: 'run.no_change', data: { kind: 'no-change', reason: 'already met', next: 'close' } },
+    const { store, asked } = logStore([
+      { id: 1, runId: 'r1', event: 'run.transition', data: { from: 'queued', to: 'running', waitKind: null } },
+      { id: 2, runId: 'r1', event: 'run.no_change', data: { kind: 'no-change', reason: 'already met', next: 'close' } },
     ]);
     expect(await failedRunNoChange({ store }, { id: 'r1', reason: 'no-change' })).toEqual({
       noChange: { reason: 'already met', next: 'close' },
     });
+    expect(asked).toEqual([{ runId: 'r1', event: 'run.no_change' }]);
+  });
+
+  it("GH-144: needs-you's failed-run row uses the run's latest no-change row", async () => {
+    const { store } = logStore([
+      { id: 3, runId: 'r1', event: 'run.no_change', data: { kind: 'no-change', reason: 'first', next: 'close' } },
+      { id: 9, runId: 'r1', event: 'run.no_change', data: { kind: 'no-change', reason: 'latest', next: 'answer' } },
+      { id: 5, runId: 'r1', event: 'run.no_change', data: { kind: 'no-change', reason: 'middle', next: 'close' } },
+      { id: 12, runId: 'r2', event: 'run.no_change', data: { kind: 'no-change', reason: 'other run', next: 'close' } },
+    ]);
+    expect(await failedRunNoChange({ store }, { id: 'r1', reason: 'no-change' })).toEqual({
+      noChange: { reason: 'latest', next: 'answer' },
+    });
   });
 
   it("needs-you's failed-run row says the reason is missing when none was recorded", async () => {
-    expect(await failedRunNoChange({ store: logStore([]) }, { id: 'r1', reason: 'blocked-prerequisite' })).toEqual({
+    const { store } = logStore([]);
+    expect(await failedRunNoChange({ store }, { id: 'r1', reason: 'blocked-prerequisite' })).toEqual({
       noChange: { reason: null, next: 'retry-later' },
     });
   });
 
   it('leaves the rows of other failed runs as they were', async () => {
-    const store = logStore([]);
+    const { store } = logStore([]);
     expect(await failedRunNoChange({ store }, { id: 'r1', reason: 'limit' })).toEqual({});
     expect(await failedRunNoChange({ store }, { id: 'r1', reason: 'harness' })).toEqual({});
   });

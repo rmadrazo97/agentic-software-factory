@@ -9,6 +9,7 @@ import {
   acceptCommand,
   type ExplainRow,
   formatSpecProblem,
+  isNoChangeKind,
   localModeLine,
   NEEDS_YOU_RAISED_MAX,
   type NeedsYouRow,
@@ -20,14 +21,7 @@ import { type InstanceRow, listInstances } from './commands/instances.js';
 import { acceptedLine, failureLine } from './commands/status.js';
 import type { SpecExplain, SpecValidate } from './deps.js';
 import type { ExitCode } from './errors.js';
-import {
-  appTrackerLabelLine,
-  formatElapsed,
-  isNoChangeKind,
-  line,
-  REVIEW_KIT_MISSING_LINE,
-  triageHasText,
-} from './render.js';
+import { appTrackerLabelLine, formatElapsed, line, REVIEW_KIT_MISSING_LINE, triageHasText } from './render.js';
 import { DIGEST_AUDIENCES, type DigestAudience, renderDigestDepth } from './render-digest-depths.js';
 
 /** Lines under the verdict, the pointer to the rest included. */

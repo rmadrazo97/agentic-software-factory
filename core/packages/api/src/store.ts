@@ -67,6 +67,7 @@ import type {
   RunTrigger,
   StartClass,
   Tier,
+  VerifyIncompleteCause,
   WaitKind,
 } from './states.js';
 import type { BriefBody, ClassifiedDraft, DraftBrief, StepKind } from './steps.js';
@@ -473,6 +474,10 @@ export type RunPatch = Partial<
 > & {
   tier?: Tier | null;
   fixSteps?: number;
+  /** GH-104: why verify did not finish (`runs.verify_incomplete`); null clears it. */
+  verifyIncomplete?: VerifyIncompleteCause | null;
+  /** GH-104: the `wallMs` the run's time budget restarted from (`runs.budget_from_ms`); null clears it. */
+  budgetFromMs?: number | null;
   /** v0.6 §6: set once, at the run's first sandboxed step (`runs.containment`). */
   containment?: Containment;
 };
@@ -1147,6 +1152,11 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
     stepId?: string;
     data?: Readonly<Record<string, string>>;
   }): Promise<RunLogEntry | null>;
+  /**
+   * GH-144: the run's newest log row of `event` (highest id); null when it has none. Read from the
+   * newest row back, so it does not depend on how long the run's log is.
+   */
+  latestRunLog(f: { runId: string; event: LogEventName }): Promise<RunLogEntry | null>;
   // AU-12 (#22): batched reads for the digest, one query where it read once per item or run.
   /** The runs with these IDs, in no order; unknown or malformed IDs are left out. At most 1000 IDs. */
   getRuns(ids: readonly string[]): Promise<Run[]>;

@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "repositories[] x-asf",
+  "description": "R[i] x-asf (plan-ofs §6.3): the apps this repository holds, at least one.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apps"],
+  "properties": {
+    "apps": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/dnsLabel"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/app"
+      }
+    }
+  },
+  "$defs": {
+    "dnsLabel": {
+      "description": "A name: a DNS label (a-z, 0-9, -), at most 63 characters.",
+      "type": "string",
+      "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "ref": {
+      "description": "[<pack-alias>:]<name>. A bare name is local.",
+      "type": "string",
+      "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?:)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "relPath": {
+      "description": "A path relative to the repo or app root: not absolute, no '..' segment.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!(?:.*/)?\\.\\.(?:/|$))[^\\u0000-\\u001f\\\\]+$"
+    },
+    "toolchains": {
+      "$comment": "AU-7 (plan-autonomy): the app's VM toolchains, installed by `factory vm toolchain sync`.",
+      "title": "Toolchains",
+      "description": "What the app needs in the local VM. Omitted: the VM's default (Node 24 LTS with corepack). `factory vm toolchain sync` installs it, every download checked against vm/toolchains.lock.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "node": {
+          "description": "The Node major (22 or 24): the pinned release of that major.",
+          "type": "integer",
+          "enum": [22, 24]
+        },
+        "rust": {
+          "description": "An exact Rust release, e.g. 1.91.1: installed with rustup --profile minimal.",
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,3})\\.(0|[1-9][0-9]{0,3})\\.(0|[1-9][0-9]{0,3})$"
+        },
+        "rustComponents": {
+          "description": "Extra rustup components. Needs rust.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["clippy", "rustfmt", "rust-src"]
+          }
+        },
+        "packages": {
+          "description": "Ubuntu packages (apt), by plain name: e.g. libgtk-3-dev, libxkbcommon-dev.",
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9+.-]{0,61}[a-z0-9]$"
+          }
+        },
+        "postgres": {
+          "description": "A Postgres major for the app's tests (16, the one Ubuntu 24.04 ships): the server binaries only. No server runs in the VM; a step starts its own on a unix socket in a private folder (no TCP), e.g. scripts/dev-pg.sh run -- <tests>.",
+          "type": "integer",
+          "enum": [16]
+        }
+      }
+    },
+    "registeredName": {
+      "description": "A name registered in the service (a tool or a credential).",
+      "type": "string",
+      "pattern": "^[a-z0-9]([-_a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "app": {
+      "title": "App",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "Subfolder in a monorepo. Default: the repo root.",
+          "$ref": "#/$defs/relPath"
+        },
+        "maxParallelRuns": {
+          "description": "AU-12: at most this many runs of the app at once (running or waiting); another waits in the queue. Absent: no limit of the app's own.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "skills": {
+          "$comment": "AU-8 (issue 14): skills in tiers.",
+          "description": "Skill refs attached to this app, after the factory-wide spec.skills: a bare name is .factory/skills/<name>/SKILL.md, core:<name> a skill of the pinned core pack, <pack>:<name> a skill of a pinned add-on pack. Their text reaches this app's spec, build, fix, verify and review steps only.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ref"
+          }
+        },
+        "tracker": {
+          "description": "AU-2: the app's own tracker. issues: the app repo's GitHub issues with the deployment's tracker label are polled, and requests for the app are filed there. Omitted: the control tracker only.",
+          "type": "string",
+          "enum": ["issues"]
+        },
+        "toolchains": {
+          "$ref": "#/$defs/toolchains"
+        },
+        "triggers": {
+          "description": "Lane triggers that may start work on this app. 'session' is always allowed and is not listed.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["backlog", "schedule", "request", "alert", "ci-failure", "dependency-update", "security-update"]
+          }
+        },
+        "readers": {
+          "description": "Apps whose runs may read this app's repo; '*' means all.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "anyOf": [
+              {
+                "const": "*"
+              },
+              {
+                "$ref": "#/$defs/dnsLabel"
+              }
+            ]
+          }
+        },
+        "credentials": {
+          "description": "Names of credentials registered in the service. Names only, never values.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/registeredName"
+          }
+        },
+        "reviews": {
+          "description": "Required reviews on this app's repo (decision 75). required (the default): the default branch needs one approval and a code owner's review. optional: the client relaxed them on this repo; the CI credential check still wants a pull request, required status checks, no force-push, no deletion and CODEOWNERS, and low-risk auto-merge may merge here. A pack policy cannot set optional.",
+          "enum": ["required", "optional"]
+        }
+      },
+      "description": "An app in this repository: the legacy factory app fields (minus repo, implied by the repository, and environment, refused) plus the legacy policy app gate fields, verbatim (plan-ofs §5.1, §5.2)."
+    }
+  }
+}

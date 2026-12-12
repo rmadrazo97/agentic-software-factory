@@ -1,0 +1,15 @@
+{
+  "description": "A lock-less tree (\u00a78.4): the lock-listed rules are skipped, the rest still hold.",
+  "lock": null,
+  "paths": [
+    "factory.yaml",
+    "workers/foreman/worker.md",
+    "stages/triage.md",
+    "skills/style/SKILL.md",
+    "skills/style/examples/a.md",
+    "x-asf/kit/stdin.yaml",
+    "automations/development/automation.md",
+    "runners/sandbox.yaml"
+  ],
+  "expect": []
+}

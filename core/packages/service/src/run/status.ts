@@ -193,6 +193,8 @@ async function itemStatus(
           tier: run.tier,
           fixSteps: run.fixSteps,
           turns: run.turns,
+          // GH-104
+          verifyIncomplete: run.verifyIncomplete ?? null,
           harnessVersion: run.harnessVersion,
           modelId: run.modelId,
           headSha: run.headSha,
@@ -276,6 +278,8 @@ async function itemRow(
       ...v05ItemFields(item, run),
       ...v06RunFields(run),
       ...v07RunFields(run),
+      // GH-104
+      verifyIncomplete: run?.verifyIncomplete ?? null,
     },
   };
 }

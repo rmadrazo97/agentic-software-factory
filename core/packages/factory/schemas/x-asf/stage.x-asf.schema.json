@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "blueprint stage x-asf",
+  "description": "plan-ofs §6.5: the fixed kit a stage composes, in order.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["compose"],
+  "properties": {
+    "compose": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "enum": ["prompt", "body"]
+          },
+          {
+            "type": "string",
+            "pattern": "^skill:[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+          }
+        ]
+      }
+    }
+  }
+}

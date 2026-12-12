@@ -151,7 +151,14 @@ async function headMoved(ctx: ServiceContext, run: Run, pr: Pr): Promise<void> {
   if (!ShaSchema.safeParse(pr.headSha).success) return;
   try {
     await ctx.store.tx(async (q) => {
-      await q.updateRun(run.id, { headSha: pr.headSha, tier: null });
+      // GH-104: the parked head is gone, so is its cause; a run in its review wait also loses a
+      // restarted time budget, while a run waiting on CI keeps the one the owner granted.
+      await q.updateRun(run.id, {
+        headSha: pr.headSha,
+        tier: null,
+        verifyIncomplete: null,
+        ...(run.waitKind === 'review' ? { budgetFromMs: null } : {}),
+      });
       if (run.waitKind === 'review') {
         await q.moveRun(run.id, {
           from: 'waiting',

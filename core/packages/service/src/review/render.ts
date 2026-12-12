@@ -9,6 +9,7 @@ import {
   type ReviewBrief,
   type TierReason,
   VERIFY_STATUS_CONTEXT,
+  type VerifyIncompleteCause,
 } from '@asf/api';
 import type { TierDecision } from '../context.js';
 import type { CoverageFact } from '../gates/tier.js';
@@ -61,7 +62,29 @@ const TIER_REASON_TEXT: Record<TierReason, string> = {
   onboarding: 'an onboarding pull request, which only a person merges',
   // autonomy AU-6
   'check-weakening': 'the change may weaken a check (see the flags below)',
+  // GH-104
+  'verify-incomplete': 'verify did not finish, so the change is reviewed by hand',
 };
+
+/** GH-104: each cause of an incomplete verify, in plain words (fixed text). */
+const VERIFY_INCOMPLETE_TEXT: Record<VerifyIncompleteCause, string> = {
+  'max-turns': 'it reached its turn limit (max-turns)',
+  'time-limit': "it reached the run's time limit",
+};
+
+/**
+ * GH-104: the comment of a parked run whose verify did not finish. Fixed text and service values
+ * only: nothing from the step's output.
+ */
+export function renderVerifyIncompleteComment(f: { key: string; runId: string; cause: VerifyIncompleteCause }): string {
+  return [
+    `### Verify incomplete · ${f.key} · run ${f.runId}`,
+    '',
+    `Verify did not finish: ${VERIFY_INCOMPLETE_TEXT[f.cause]}, before it returned a review brief.`,
+    'The change was built and CI passed, but nobody has checked it against the brief.',
+    `Tier **full-review**: please review this pull request by hand. \`${VERIFY_STATUS_CONTEXT}\` is set to failure.`,
+  ].join('\n');
+}
 
 /** Autonomy AU-6: what each check-weakening kind means, in the review brief. */
 const WEAKENING_TEXT: Record<CheckWeakeningHit['kind'], string> = {
