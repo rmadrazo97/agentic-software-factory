@@ -14,8 +14,12 @@ import {
   type ActionInput,
   type ActionOutput,
   ApiError,
+  defaultNoChangeNext,
   isAcceptableRoute,
   type NeedsYouRow,
+  NO_CHANGE_KINDS,
+  type NoChangeKind,
+  type NoChangeNext,
   type Repo,
   type Run,
   type SessionLaneCount,
@@ -344,9 +348,47 @@ async function failedRunRows(
       prNumber: run.prNumber,
       prUrl: run.prNumber !== null ? prUrl(repo, run.prNumber) : null,
       ...controlPr(ctx, run),
+      ...(await failedRunNoChange(ctx, run)),
     });
   }
   return { rows, missing };
+}
+
+function isNoChangeKind(reason: Run['reason']): reason is NoChangeKind {
+  return (NO_CHANGE_KINDS as readonly unknown[]).includes(reason);
+}
+
+/**
+ * GH-105: a `failed-run` row's `noChange` for a run that failed `no-change` or
+ * `blocked-prerequisite`: the reason (already masked on its `run.no_change` row) and the next
+ * action. A run with no such row, or whose step gave no reason, reads as the reason missing. Any
+ * other run: nothing (its row stays as before).
+ */
+export async function failedRunNoChange(
+  ctx: Pick<ServiceContext, 'store'>,
+  run: Pick<Run, 'id' | 'reason'>,
+): Promise<{ noChange?: { reason: string | null; next: NoChangeNext } }> {
+  if (!isNoChangeKind(run.reason)) return {};
+  return { noChange: await noChangeOf(ctx, run.id, run.reason) };
+}
+
+async function noChangeOf(
+  ctx: Pick<ServiceContext, 'store'>,
+  runId: string,
+  kind: NoChangeKind,
+): Promise<{ reason: string | null; next: NoChangeNext }> {
+  let afterId: number | undefined;
+  let found: { reason: string | null; next: NoChangeNext } | null = null;
+  for (;;) {
+    const page = await ctx.store.listLog({ runId, limit: 1000, ...(afterId !== undefined ? { afterId } : {}) });
+    for (const e of page) {
+      if (e.event === 'run.no_change') found = { reason: e.data.reason, next: e.data.next };
+    }
+    const last = page.at(-1);
+    if (page.length < 1000 || !last) break;
+    afterId = last.id;
+  }
+  return found ?? { reason: null, next: defaultNoChangeNext(kind, false) };
 }
 
 async function runFacts(

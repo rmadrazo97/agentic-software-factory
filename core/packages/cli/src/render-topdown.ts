@@ -12,14 +12,22 @@ import {
   localModeLine,
   NEEDS_YOU_RAISED_MAX,
   type NeedsYouRow,
+  noChangeLine,
   type SessionInput,
 } from '@asf/api';
 import { diffExplainRows, formatExplainValue } from './commands/explain.js';
 import { type InstanceRow, listInstances } from './commands/instances.js';
-import { acceptedLine } from './commands/status.js';
+import { acceptedLine, failureLine } from './commands/status.js';
 import type { SpecExplain, SpecValidate } from './deps.js';
 import type { ExitCode } from './errors.js';
-import { appTrackerLabelLine, formatElapsed, line, REVIEW_KIT_MISSING_LINE, triageHasText } from './render.js';
+import {
+  appTrackerLabelLine,
+  formatElapsed,
+  isNoChangeKind,
+  line,
+  REVIEW_KIT_MISSING_LINE,
+  triageHasText,
+} from './render.js';
 import { DIGEST_AUDIENCES, type DigestAudience, renderDigestDepth } from './render-digest-depths.js';
 
 /** Lines under the verdict, the pointer to the rest included. */
@@ -279,7 +287,10 @@ export function summarizeItemStatus(s: ItemStatus, now: Date, more: string): str
   // AU-1: an accept the service made for the owner is said in words.
   const accepted = acceptedLine(s.events);
   if (accepted) body.push(accepted);
+  // GH-105: a run that made no change says why (or that the reason is missing) and its one next action.
+  const noChange = i.state === 'failed' && isNoChangeKind(reason) ? failureLine(s) : undefined;
   if (need) body.push(`next: ${need.what}: ${need.next}`);
+  else if (noChange) body.push(noChange);
   else if (i.state === 'failed') {
     // GH-136: a failed triage (no run, no brief) whose request text expired or is hidden gets no
     // retry hint; `retry` would refuse it.
@@ -372,6 +383,10 @@ function needsYouRowLine(r: NeedsYouRow): string {
           : `review: ${line(r.prUrl)}`,
       );
     case 'failed-run':
+      // GH-105: a no-change run says its reason (or that it is missing) and its one next action.
+      if (r.noChange && isNoChangeKind(r.reason)) {
+        return itemLine(r.key, r.app, r.title, line(noChangeLine(r.reason, r.noChange.reason, r.noChange.next, r.key)));
+      }
       return itemLine(r.key, r.app, r.title, `failed (${r.reason}): factory retry ${r.key}`);
     case 'failed-triage':
       return itemLine(r.key, r.app, null, `triage failed (${r.reason}): request again`);

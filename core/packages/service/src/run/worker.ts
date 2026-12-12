@@ -82,6 +82,7 @@ import type { ModelKeyReader } from './lease.js';
 import { levelGate, parkOnLevel } from './level.js';
 import { remainingBudgetMs } from './limits.js';
 import type { LiveSteps } from './live.js';
+import { endNoChange } from './no-change.js';
 import { failRun, publishRefusalReason } from './outcome.js';
 import { answersFor, wasParked } from './parked.js';
 import { SandboxStartRefused, StepDeferred } from './places.js';
@@ -620,6 +621,11 @@ export class Worker {
     const pub = await this.publish(run, res.stepId, res.worktree, report.data);
     // A build redone after a crash whose first try was already on the pull request may add nothing.
     const redo = run.attempts > 0 && run.prNumber !== null && (await this.ranBefore(run.id, 'build', res.stepId));
+    if (pub && pub !== 'ended' && pub.kind === 'unchanged' && !redo) {
+      // GH-105: nothing to review; the step's reason (or its absence) is recorded, never `harness`.
+      await endNoChange(ctx, run, res.stepId, report.data.noChange);
+      return;
+    }
     if ((await this.published(run.id, pub, redo)) === 'ok') await this.toCi(run.id);
   }
 

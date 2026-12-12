@@ -409,7 +409,13 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     w.publisher.next = 'unchanged';
     const c = await queuedRun(w);
     await w.run.worker.tick();
-    expect(await w.store.getRun(c.run.id)).toMatchObject({ state: 'failed', reason: 'harness' });
+    // GH-105: a build that changed nothing fails `no-change`, never `harness`; its step gave no
+    // reason, so the run log records the reason as missing (null) with a retry suggested.
+    expect(await w.store.getRun(c.run.id)).toMatchObject({ state: 'failed', reason: 'no-change' });
+    const noChange = (await w.store.listLog({ runId: c.run.id, limit: 100 })).filter(
+      (e) => e.event === 'run.no_change',
+    );
+    expect(noChange.map((e) => e.data)).toEqual([{ kind: 'no-change', reason: null, next: 'retry-later' }]);
     // Issue #12: the check that failed each `harness` run, on its move to `failed` (none for a
     // refused publish: its `publish.refused` row names the check).
     const failCheck = async (runId: string) => {

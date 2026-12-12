@@ -236,7 +236,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "needsYou": {
       "input": "452564cb8eaec35e5ca78a946f13da61558e48ffe9ae1e67201b3e4d7a962c20",
-      "output": "fdd4aa5b139bc83ef8d328e9d24e0937c92e096dab11c306b89fb2fb7d7249bf",
+      "output": "d0de60d0a25409cf5aa16bb558b4ab87b65b34cb208c7c1eae48b164a4dfeb68",
     },
     "onboard": {
       "input": "44b9a2787af96364fcec01c78a1329afbc71e32cb7013a7b08a84187798ab29e",
@@ -264,7 +264,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "status": {
       "input": "10102489f5a0154f5a42f65158e5efa062f4191d6dba3be91e9c7b91fe4f2ac1",
-      "output": "9d4722c03ad2277b193acc5b410d9effcee1751184f024d9616c1169df6049ba",
+      "output": "5686a9cb35a5eec30ebd076d2d49ffe04b696787107b02baec745b4349b9345a",
     },
     "takeover": {
       "input": "8ee868a46c4fff33c0fc986e42c027739d7688f6fc1c3a233cde064722511bc6",
@@ -414,8 +414,8 @@ exports[`inv-X-1: the default install serves what v0.8 serves > the core pack’
     "golden/verify/json-flag/output.json": "a9941f02ac83e028cd1706009bff62262b8c6044eb999f5ce68b30c439bca593",
   },
   "kitText": {
-    "build": "4f7cc36408dac65d250065c5ca44d7e7fc1b80b7805f4909071f4a48233a9874",
-    "fix": "839cc91a13df4e77f6c98bee28fa9db93813843bc30c5d1835347db5d99b1d55",
+    "build": "6966d5277420601aad3c34fa5e13d39105fb00dfa9627a9352d428dd4a22e21e",
+    "fix": "6c3b1c6b4dd4de80880d9908cd51d583d98fa6c158c21b5c4ad0401645fd4489",
     "onboard": "962b8d424663a4c6f0364d779c8b1863f0b2eb7f731a5531c891091c6b277bfe",
     "spec": "3738c60c99ae2c38b78381d89b3d44cdeda5b6d4336c3314e9c4210d428c9fc7",
     "triage": "ea289a8e1a54c55bbb020a65e48fb6ac854dc84e08489d1f1b88d8633de5cf1c",

@@ -72,6 +72,7 @@ import {
   MAX_ATTEMPTS,
   METER_MODES,
   MODEL_ROUTES,
+  NO_CHANGE_NEXT,
   RUN_REASONS,
   RUN_START_FROM,
   RUN_STATES,
@@ -328,6 +329,17 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       prUrl: url.nullable(),
       /** v0.3: an onboarding run's control-repo pull request, when one was opened. */
       controlPr: ControlPrSchema.optional(),
+      /**
+       * GH-105: a run that failed `no-change` or `blocked-prerequisite`: the step's masked reason
+       * (null: the step gave none, shown as missing) and the one suggested next action.
+       */
+      noChange: z
+        .object({
+          reason: z.string().min(1).max(STEP_LIMITS.noChangeReason).nullable(),
+          next: z.enum(NO_CHANGE_NEXT),
+        })
+        .strict()
+        .optional(),
     })
     .strict(),
   /**

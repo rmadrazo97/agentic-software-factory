@@ -16,6 +16,9 @@ import {
   MAX_ATTEMPTS,
   NEEDS_YOU_RAISED_MAX,
   type NeedsYouRow,
+  NO_CHANGE_KINDS,
+  type NoChangeKind,
+  noChangeLine,
   PERSON_CLOSE_REASONS,
   type RunLogEntryWire,
   type RunReason,
@@ -33,6 +36,11 @@ import { deniedMarker, renderSandbox, renderSandboxConfig, SANDBOX_REASON_NOTES 
 
 /** Fixed notes beside a reason code: v0.6's sandbox reasons and v0.7's budget reasons. */
 const REASON_NOTES: Partial<Record<RunReason, string>> = { ...SANDBOX_REASON_NOTES, ...BUDGET_REASON_NOTES };
+
+/** GH-105: a run reason that is a no-change outcome. */
+export function isNoChangeKind(reason: unknown): reason is NoChangeKind {
+  return (NO_CHANGE_KINDS as readonly unknown[]).includes(reason);
+}
 
 /** Escapes terminal control and invisible characters (shared with the launcher: `@asf/api`). */
 export const clean: (text: string) => string = terminalClean;
@@ -378,6 +386,10 @@ function needsYouRow(r: NeedsYouRow): string {
       // AU-12: `needs you: conflict` when the service handed a conflict with the base to the owner.
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}${r.tierReasons.length ? ` [${r.tierReasons.join(', ')}]` : ''}${r.needs === 'conflict' ? '  needs you: conflict (merge the base branch and push)' : ''}  ${line(r.prUrl)}${controlPr(r.controlPr)}`;
     case 'failed-run':
+      // GH-105: a no-change run says its reason (or that it is missing) and its one next action.
+      if (r.noChange && isNoChangeKind(r.reason)) {
+        return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${line(noChangeLine(r.reason, r.noChange.reason, r.noChange.next, r.key))}`;
+      }
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  failed (${r.reason})${r.branch ? `  branch ${line(r.branch)}` : ''}${r.prUrl ? `  ${line(r.prUrl)}` : ''}${controlPr(r.controlPr)}  factory retry ${r.key}`;
     case 'failed-triage':
       // GH-118: `retry` triages the stored request text again (refused when none is stored). An

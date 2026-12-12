@@ -74,6 +74,15 @@
 // log, windowed per step, tool and code (a call no step holds is a `door.auth` `bad-token`
 // count). No event name, action, tool or schema was added.
 //
+// GH-105 (a build step that made no change says why): the run reasons gain `no-change` and
+// `blocked-prerequisite`, the log gains the `run.no_change` event, and a `needsYou` `failed-run`
+// row gains an optional `noChange {reason, next}`. So the `status` and `needsYou` output schemas'
+// hashes moved, by enum values and one optional field. The core pack's implementer text asks a
+// build or fix step that makes no change for a `noChange` reason, so `kitText.build` and
+// `kitText.fix` moved. Every input, every other output, every MCP tool's listed schema, stdin,
+// goldens and the session text are unchanged. Re-recorded for those four hashes only, for the
+// owner's accepted brief.
+//
 // GH-107 (core pack link in the console): `config` output `pack` + optional `git` and `path`
 // (`packs.core.git` and `.path` from the applied factory.yaml; left out when unset, never empty).
 // Only the `config` output schema's hash moved; every input, every other output and every MCP

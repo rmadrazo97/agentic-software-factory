@@ -5,18 +5,24 @@ import {
   type ApiClient,
   ApiError,
   acceptedViaLine,
+  defaultNoChangeNext,
   type ItemState,
   isBriefKind,
   isKeyRoute,
   isRiskLevel,
   isRunFailCheck,
+  NO_CHANGE_KINDS,
+  NO_CHANGE_NEXT,
+  type NoChangeKind,
+  type NoChangeNext,
+  noChangeLine,
   RUN_FAIL_CHECK_LINES,
   type SlotsView,
   type VmToolchainsView,
 } from '@asf/api';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
-import { renderEvent, renderFactoryStatus, renderItemHeader } from '../render.js';
+import { line, renderEvent, renderFactoryStatus, renderItemHeader } from '../render.js';
 import { renderMonth } from '../render-budget.js';
 import { itemStatus } from './accept.js';
 import { instanceStatusLine } from './instances.js';
@@ -164,8 +170,28 @@ export function failureLine(s: ItemStatus, events: ItemStatus['events'] = s.even
   if (run?.state !== 'failed') return undefined;
   const row = failedRow(s, events);
   const check = (row?.data as { check?: unknown } | undefined)?.check;
+  // GH-105: a build step that made no change says its outcome, its reason (or that it gave none)
+  // and the next action, never `failed: harness`.
+  const reason = row?.reason ?? run.reason;
+  if (row && isNoChangeKind(reason)) return noChangeStatusLine(s, reason, events);
   if (!row || !isRunFailCheck(check)) return undefined;
   return `failed: ${row.reason ?? run.reason ?? 'unknown'} (${check}): ${RUN_FAIL_CHECK_LINES[check]}`;
+}
+
+function isNoChangeKind(reason: unknown): reason is NoChangeKind {
+  return (NO_CHANGE_KINDS as readonly unknown[]).includes(reason);
+}
+
+/** GH-105: the no-change line from the run's latest `run.no_change` row; none there reads as missing. */
+function noChangeStatusLine(s: ItemStatus, kind: NoChangeKind, events: ItemStatus['events']): string {
+  const run = s.run;
+  const row = [...events].reverse().find((e) => e.event === 'run.no_change' && e.runId === run?.id);
+  const d = row?.data as { reason?: unknown; next?: unknown } | undefined;
+  const reason = typeof d?.reason === 'string' && d.reason.length > 0 ? line(d.reason) : null;
+  const next = (NO_CHANGE_NEXT as readonly unknown[]).includes(d?.next)
+    ? (d?.next as NoChangeNext)
+    : defaultNoChangeNext(kind, reason !== null);
+  return `failed: ${noChangeLine(kind, reason, next, s.item.key)}`;
 }
 
 /** The latest run's `run.transition` to `failed` in `events`, if there. */
@@ -188,10 +214,13 @@ const FAILURE_PAGES_MAX = 50;
 export async function failureLineOf(client: ApiClient, key: string, s: ItemStatus): Promise<string | undefined> {
   if (s.run?.state !== 'failed' || failedRow(s, s.events) !== undefined) return failureLine(s);
   let since = s.lastLogId;
+  let prev = s.events;
   for (let n = 0; n < FAILURE_PAGES_MAX; n += 1) {
     const page = await itemStatus(client, key, since);
     if (page.events.length === 0 || page.lastLogId <= since) return undefined;
-    if (failedRow(s, page.events) !== undefined) return failureLine(s, page.events);
+    // GH-105: the page before too, for a `run.no_change` row just before a page break.
+    if (failedRow(s, page.events) !== undefined) return failureLine(s, [...prev, ...page.events]);
+    prev = page.events;
     since = page.lastLogId;
   }
   return undefined;
@@ -260,7 +289,7 @@ export async function statusCommand(
     for (const e of s.events) {
       if (e.id <= since) continue;
       deps.io.out(renderEvent(e));
-      if (e.event === 'run.transition') seen.push(e);
+      if (e.event === 'run.transition' || e.event === 'run.no_change') seen.push(e);
     }
     since = Math.max(since, s.lastLogId);
   }
