@@ -100,7 +100,7 @@ export const STEP_LIMITS = {
   diffBytes: 200 * 1024,
   /** The request text a door may send. */
   requestText: 8000,
-  /** Fixed turns for triage and verify; build and fix use `limits.maxTurns`. */
+  /** Fixed turns for triage; build and fix use `limits.maxTurns`. */
   triageTurns: 2,
   /**
    * GH-118 *(ours)*: the most turns one triage step may get. A long request gets more than
@@ -110,7 +110,9 @@ export const STEP_LIMITS = {
   triageTurnsMax: 4,
   /** GH-118 *(ours)*: request characters per triage turn past `triageTurns`. */
   triageTurnChars: 1000,
+  /** GH-104 spec 2: verify's turns, from `verifyTurns` (small diffs) up to `verifyTurnsMax` (large diffs). */
   verifyTurns: 30,
+  verifyTurnsMax: 60,
   /** v0.3 §3.1 *(ours)*: fixed turns of a `spec` step. */
   specTurns: 40,
   /** v0.3 §3.1: one answer's text (`answer` action, `SpecInput.answers[].answer`). */

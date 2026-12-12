@@ -402,6 +402,12 @@ export interface RunStepRequest {
    */
   reviewAgent?: true;
   /**
+   * GH-104 spec 2: verify's turn budget (`verifyTurnsFor` of the diff), set on every verify-kind
+   * request `runVerifyStep` makes. The executor launches verify with it (absent: 30); other kinds
+   * ignore it.
+   */
+  maxTurns?: number;
+  /**
    * v0.3 §3.1 step 5, §3.4 step 3: the step's write scope (`STEP_WRITE_SCOPE[kind]`, possibly
    * narrowed, e.g. to the run's `specDir(key)`), passed on to publish: any changed path outside it
    * refuses `forbidden-path`. Absent: no scope beyond the forbidden paths (build, fix).

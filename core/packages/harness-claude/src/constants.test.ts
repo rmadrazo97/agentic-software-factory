@@ -37,7 +37,7 @@ describe('tool constants of §6', () => {
     expect(CLAUDE_STEP_TOOLS.fix.tools).toEqual(CLAUDE_STEP_TOOLS.build.tools);
     expect(CLAUDE_STEP_TOOLS.verify.tools).toEqual(['Read', 'Grep', 'Glob']);
     expect(CLAUDE_STEP_TOOLS.build.maxTurns).toBe('limits');
-    expect(CLAUDE_STEP_TOOLS.verify.maxTurns).toBe(30);
+    expect(CLAUDE_STEP_TOOLS.verify.maxTurns).toEqual({ min: 30, max: 60 });
   });
 
   // v0.3 §3.1 and §3.4 step 3.

@@ -1,7 +1,13 @@
 // Time and count bounds of a run (plan §12 "Limits", invariant 8). Pure.
-import type { EffectiveConfig, Run } from '@asf/api';
+import { type EffectiveConfig, type Run, STEP_LIMITS } from '@asf/api';
 
 const MINUTE_MS = 60_000;
+const KIB = 1024;
+/** GH-104 spec 2: a diff up to this size gets verify's base turns. */
+const VERIFY_BASE_DIFF_BYTES = 32 * KIB;
+/** GH-104 spec 2: each started step of this size above the base adds `VERIFY_TURNS_PER_STEP` turns. */
+const VERIFY_STEP_DIFF_BYTES = 16 * KIB;
+const VERIFY_TURNS_PER_STEP = 5;
 
 /** The run's wall-clock limit: `timeoutMinutes`, never above the Policy ceiling. */
 export function runTimeoutMs(config: EffectiveConfig): number {
@@ -16,6 +22,19 @@ export function remainingBudgetMs(run: Pick<Run, 'wallMs'>, config: EffectiveCon
 /** `--max-turns` for build and fix: `limits.maxTurns`, never above the Policy ceiling. */
 export function stepMaxTurns(config: EffectiveConfig): number {
   return Math.min(config.runner.maxTurns, config.policy.ceilings.maxTurns);
+}
+
+/**
+ * GH-104 spec 2: verify's turns for a diff of `diffBytes` UTF-8 bytes (the diff given to verify,
+ * after the `diffBytes` cut). `STEP_LIMITS.verifyTurns` up to 32 KiB, plus 5 for each started 16 KiB
+ * above it; never above `STEP_LIMITS.verifyTurnsMax` nor the Policy ceiling, never below
+ * `STEP_LIMITS.verifyTurns`. Always an integer from `verifyTurns` to `verifyTurnsMax`.
+ */
+export function verifyTurnsFor(diffBytes: number, config: EffectiveConfig): number {
+  const over = Math.max(0, diffBytes - VERIFY_BASE_DIFF_BYTES);
+  const grown = STEP_LIMITS.verifyTurns + Math.ceil(over / VERIFY_STEP_DIFF_BYTES) * VERIFY_TURNS_PER_STEP;
+  const capped = Math.min(grown, STEP_LIMITS.verifyTurnsMax, config.policy.ceilings.maxTurns);
+  return Math.max(STEP_LIMITS.verifyTurns, Math.floor(capped));
 }
 
 /** Open run pull requests the request lane allows: `maxOpenPRs`, never above the ceiling. */

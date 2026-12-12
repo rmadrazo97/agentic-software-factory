@@ -141,7 +141,7 @@ describe('argv snapshots per step kind (invariant 3)', () => {
         "--append-system-prompt-file",
         "../harness/kit.md",
         "--max-turns",
-        "30",
+        "40",
         "--model",
         "claude-opus-4-1-20250805",
         "--json-schema",
@@ -312,8 +312,8 @@ describe('launch plan', () => {
     expect(plan.stdin).toBe(brief);
   });
 
-  it('turns: build, fix and onboard take the item limit; triage, verify and spec are fixed', () => {
-    const turns = (kind: StepKind, maxTurns = 7) => {
+  it('turns: build, fix and onboard take the item limit; verify its in-range launch value; triage and spec are fixed', () => {
+    const turns = (kind: StepKind, maxTurns = kind === 'verify' ? 45 : 7) => {
       const argv = hs.launch(input(kind, { maxTurns })).argv;
       return argv[argv.indexOf('--max-turns') + 1];
     };
@@ -321,7 +321,7 @@ describe('launch plan', () => {
       ['triage', '2'],
       ['build', '7'],
       ['fix', '7'],
-      ['verify', '30'],
+      ['verify', '45'],
       ['spec', '40'],
       ['onboard', '7'],
       // v1.x (D3): fixed turns.
@@ -332,6 +332,18 @@ describe('launch plan', () => {
     ]);
     // A larger item limit does not lift spec's fixed 40 turns (v0.3 §3.1).
     expect(turns('spec', 200)).toBe('40');
+  });
+
+  // GH-104 spec 2: verify's turns grow with the diff, within 30..60; the harness refuses, never clamps.
+  it.each([30, 45, 60])('verify honours an in-range maxTurns (%s)', (maxTurns) => {
+    const argv = hs.launch(input('verify', { maxTurns })).argv;
+    expect(argv[argv.indexOf('--max-turns') + 1]).toBe(String(maxTurns));
+  });
+
+  it.each([29, 61, 2.5, 7])('verify refuses an out-of-range maxTurns (%s) with bad-turns', (maxTurns) => {
+    expect(() => hs.launch(input('verify', { maxTurns }))).toThrow(
+      expect.objectContaining({ name: HarnessLaunchError.name, code: 'bad-turns' }),
+    );
   });
 
   it.each(['spec', 'onboard'] as const)(

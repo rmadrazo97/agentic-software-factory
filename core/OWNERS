@@ -169,3 +169,6 @@ packages/shadowing/**                           SHD     full
 packs/new-product/**                            NPR     full
 packs/new-product/package.json                  WP-0a   full
 packs/new-product/tsconfig.json                 WP-0a   full
+# Open Factory Spec validator (plan-ofs WP1). The vendored upstream files change only with a new pin.
+packages/ofs/**                                 OFS-1   standard
+packages/ofs/vendor/**                          OFS-1   full

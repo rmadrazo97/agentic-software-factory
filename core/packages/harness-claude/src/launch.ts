@@ -56,7 +56,9 @@ function tableFor(host: unknown): Readonly<Record<StepKind, StepTools>> {
 }
 
 /**
- * The step's turns: fixed for triage, verify and spec; the item's limit for build, fix and onboard.
+ * The step's turns: fixed for triage, spec, ask, scan and context-review; the item's limit for
+ * build, fix and onboard; for verify (GH-104 spec 2) the launch's `maxTurns`, only as an integer
+ * within the table's range (anything else is a caller's bug: refused, never clamped).
  * GH-118: triage takes `triageTurns` when set (a long request), only within its fixed ceiling.
  */
 function turnsFor(kind: StepKind, maxTurns: number, triageTurns: unknown): number {
@@ -67,7 +69,16 @@ function turnsFor(kind: StepKind, maxTurns: number, triageTurns: unknown): numbe
     return triageTurns;
   }
   const fixed = CLAUDE_STEP_TOOLS[kind].maxTurns;
-  if (fixed !== 'limits') return fixed;
+  if (typeof fixed === 'number') return fixed;
+  if (fixed !== 'limits') {
+    if (!Number.isInteger(maxTurns) || maxTurns < fixed.min || maxTurns > fixed.max) {
+      throw new HarnessLaunchError(
+        'bad-turns',
+        `${kind} maxTurns must be an integer from ${fixed.min} to ${fixed.max}`,
+      );
+    }
+    return maxTurns;
+  }
   if (!Number.isInteger(maxTurns) || maxTurns < 1) {
     throw new HarnessLaunchError('bad-turns', 'maxTurns must be a positive integer');
   }

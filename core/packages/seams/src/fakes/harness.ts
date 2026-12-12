@@ -22,6 +22,7 @@ import {
   parseClaudeVersion,
   RAISE_TOOL_ID,
   type StepKind,
+  type StepTurns,
   stepToolsFor,
 } from '@asf/api';
 import { HARNESS_DIR_FROM_CWD } from '../layout.js';
@@ -149,7 +150,7 @@ export class FakeHarness implements Harness {
     // GH-118: a long request's triage turns, within the fixed ceiling; anything else is a caller's bug.
     if (i.triageTurns !== undefined && (i.kind !== 'triage' || !isTriageTurns(i.triageTurns)))
       throw new Error('triageTurns only for triage, within its ceiling');
-    const turns = t.maxTurns === 'limits' ? i.maxTurns : (i.triageTurns ?? t.maxTurns);
+    const turns = i.triageTurns ?? turnsOf(i.kind, t.maxTurns, i.maxTurns);
     const ref = (f: string) => `${HARNESS_DIR_FROM_CWD}/${f}`;
     const argv = [
       this.binPath,
@@ -263,4 +264,17 @@ function keyRouteEnv(i: LaunchInput): Record<string, string> {
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     ...proxyEnvFor({ url: r.proxyUrl, caPem: '' }),
   };
+}
+
+/**
+ * The launch's turns by the step table, as the real harness reads them (GH-104 spec 2): fixed, the
+ * item's limit, or for a bounded kind (verify) the launch's `maxTurns` only as an integer in range.
+ */
+function turnsOf(kind: StepKind, t: StepTurns, maxTurns: number): number {
+  if (typeof t === 'number') return t;
+  if (t === 'limits') return maxTurns;
+  if (!Number.isInteger(maxTurns) || maxTurns < t.min || maxTurns > t.max) {
+    throw new Error(`bad-turns: ${kind} maxTurns must be an integer from ${t.min} to ${t.max}`);
+  }
+  return maxTurns;
 }
