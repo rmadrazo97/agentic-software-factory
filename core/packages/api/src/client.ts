@@ -11,11 +11,13 @@ import {
   OPTIONAL_ACTIONS,
   type OptionalActionInput,
   type OptionalActionOutput,
+  UNDO_ACTION,
 } from './actions.js';
 import type { DoorIdentity } from './door.js';
 import { AGENT_SHELL_HEADER, DOOR_HEADER, USER_TOKEN_HEADER } from './door.js';
 import { ApiError, ApiErrorBodySchema } from './errors.js';
 import { WorkItemKeySchema } from './ids.js'; // AU-20
+import type { UndoInput, UndoOutput } from './undo.js';
 
 export interface ApiClientOptions {
   /** e.g. `http://127.0.0.1:7461`. Must be a loopback URL (refused otherwise). */
@@ -60,6 +62,11 @@ export type ApiClient = {
    * the call answers `not-found`. Optional here so a hand-made client need not carry it.
    */
   slots?(input: OptionalActionInput<'slots'>): Promise<OptionalActionOutput<'slots'>>;
+  /**
+   * V1 plan, item 7: `undo` (`UNDO_ACTION`). A service that does not serve it answers `not-found`.
+   * Optional here so a hand-made client need not carry it.
+   */
+  undo?(input: UndoInput): Promise<UndoOutput>;
   /**
    * AU-20: `GET /v1/items/<key>/explain`, the explainer page (HTML) of an item. Not found unless the
    * service serves it (the visual pack pinned and an explainer stored). Optional here, like the above.
@@ -164,6 +171,8 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
     // Decision 93: each sandbox slot (served only with more than one).
     slots: (input: OptionalActionInput<'slots'>) =>
       post(OPTIONAL_ACTIONS.slots as unknown as Def, input) as Promise<OptionalActionOutput<'slots'>>,
+    // V1 plan, item 7.
+    undo: (input: UndoInput) => post(UNDO_ACTION as unknown as Def, input) as Promise<UndoOutput>,
   } as Record<string, unknown>;
   for (const n of HTTP_ACTION_NAMES) client[n] = (input: never) => call(n, input);
   return client as ApiClient;
