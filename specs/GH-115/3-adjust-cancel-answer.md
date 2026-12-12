@@ -8,7 +8,7 @@ Besides accept, the owner decides three things about an item. These are the deci
 - **Adjust**: accept with answers that differ from the suggested ones, or send the brief back to triage with a note that triage re-drafts against.
 - **Cancel**: kill the item's run, or close the item.
 - **Answer**: reply to a run's parked questions.
-They are owner-only, run only on doors that are on in the decision doors, and every one, made or refused, is audited with its door and identity. On the console each needs the single-use decision nonce from change 2. Order: this is change 3 and comes after changes 1 and 2. Implement as specified in `specs/GH-115/3-adjust-cancel-answer.md`: read that file first and follow its Change, Decisions and Tests.
+On the CLI and console they are owner-only and the console needs console in the decision doors; answer on MCP and chat keeps today's rules whatever the setting. Every one, made or refused, is audited with its door and identity. On the console each needs the single-use decision nonce from change 2. Order: this is change 3 and comes after changes 1 and 2. Implement as specified in `specs/GH-115/3-adjust-cancel-answer.md`: read that file first and follow its Change, Decisions and Tests.
 
 ## Today
 
@@ -29,7 +29,7 @@ They are owner-only, run only on doors that are on in the decision doors, and ev
   - Anything else (merged, failed, already cancelled): `conflict` with rule `already-decided`.
   - The output is `{ key, state: 'cancelled', runId? }`.
 - **`answer`**: unchanged in shape. On the console it also takes `nonce`.
-- **Door on.** `adjust`, `cancel` and `answer` on a decision door first check that the door is on (`decisionDoorOn`). A door not in `decisionDoors` is refused with rule `door-off` and nothing changes. `cli` is always on.
+- **Door on.** `adjust`, `cancel` and `answer` on a decision door first check that the door is on (`decisionDoorOn`). A door not in `decisionDoors` is refused with rule `door-off` and nothing changes. `cli` is always on. In this change that applies to the CLI and console only: `answer` on MCP and Slack keeps today's rules whatever the setting, until changes 4 and 5.
 - **Owner only.** Then the caller must be the configured owner:
   - CLI: the owner of the CLI API token, as `kill` is today. `adjust` in accept mode also needs the user token, as accept does.
   - Console: a verified owner `userToken` with `signedInAt` at most 8 hours old for every decision, in change 2's order.
@@ -42,7 +42,7 @@ They are owner-only, run only on doors that are on in the decision doors, and ev
   - `item.cancelled { via: 'run' | 'close', reason? }`.
   - `decision.refused { action, check }` for every refused adjust (both modes), cancel and answer. Only `accept` itself writes `brief.refused`.
   - Answer keeps its `answer` row.
-  Console refusals before the token check are recorded as actor `service` with `unverified: true`, as in change 2.
+  Console refusals before the token check are recorded as actor `service` with `unverified: true` and the door in the data, as in change 2.
 - **Doors.** `adjust` and `cancel` are held by `cli` and `console`. The console door also gains `answer`. MCP and chat get them in changes 4 and 5. The CLI gains `factory adjust <key> --note "<text>"`, `factory adjust <key> --answer <n>=<text>...` (shows the whole brief, asks for the typed key at a TTY as accept does) and `factory cancel <key> [--reason <r>]`.
 - Likely files: `api/src/actions.ts`, `api/src/events.ts`, `api/src/client.ts`, `service/src/intake/{accept,triage,answer}.ts`, a new `service/src/intake/adjust.ts` and `service/src/items/cancel.ts`, `service/src/http.ts`, the store (an answers column or rows for the accept), `cli/src/commands/{adjust,cancel}.ts`, `cli/src/program.ts`.
 
@@ -52,7 +52,7 @@ They are owner-only, run only on doors that are on in the decision doors, and ev
 - **The note travels as a settled round, through the redactor and mask.** It reuses the re-triage path that already frames answers as data. The brief's shape, hash and accept binding stay the same.
 - **Cancel picks kill or close from the item's state.** The owner names a single act, and the service works out which existing path applies. Person items get no key block: the block exists to stop agents from re-raising.
 - **On the CLI, the API token stands for the owner for cancel, answer and the triage form of adjust.** That matches `kill` today. Asking for a GitHub sign-in to cancel would add friction without adding safety on the owner's own machine. The agent-session refusal keeps an agent in the owner's shell from using that token for these decisions. Assumption: the reviewer can ask for the user token here as well.
-- **The owner may answer any parked run.** Under v0.8 the owner can already answer any parked run through the API token: every person request stores the configured owner as `requesterId` (`request.ts:139`), so `answer.ts:39` passes. The console adds answer with the owner's proof. The requester rule stays for doors that are not decision doors.
+- **The owner may answer any parked run.** Under v0.8 the owner can already answer any parked run of a person request through the API token: every person request stores the configured owner as `requesterId` (`request.ts:139`), so `answer.ts:39` passes. An agent item's requester is set at its accept (`accept.ts:170`). The console adds answer with the owner's proof. The requester rule stays for doors that are not decision doors.
 - **One refusal event for the new decisions.** `brief.refused` stays accept's own event, with its existing checks. `decision.refused` names the action, so a reader can tell an adjust refusal from a cancel refusal.
 
 ## Out of scope
@@ -66,7 +66,7 @@ They are owner-only, run only on doors that are on in the decision doors, and ev
 - Adjust with changed answers records them, each question answered exactly once. Adjust back to triage re-runs triage with the owner's note as input, and the note is redacted and masked before it is stored or used.
 - Adjust in accept mode runs every accept check of its door, in that door's order, and creates no run on refusal.
 - Cancel stops an active run or closes the item, and answer resumes a run that was parked on questions.
-- A door not in decisionDoors is refused door-off for adjust, cancel and answer, and changes nothing.
+- On the console, with console not in decisionDoors, adjust, cancel and answer are refused door-off and change nothing. Answer on MCP and Slack keeps today's rules whatever the setting.
 - On the CLI and console, a non-owner identity is refused not-owner for adjust, cancel and answer, and nothing changes.
 - factory adjust (both modes) and factory cancel refuse inside an agent session, as accept does (AGENT_ENV_MARKERS, cli/src/commands/accept.ts:27), before any call to the service.
 - Console adjust, cancel and answer are refused bad-nonce without a valid, unused nonce from status {key} on the console door.

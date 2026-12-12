@@ -17,7 +17,7 @@ The owner wants to decide from chat when they choose to. With `chat` in the deci
 - **Where.** New chat decision routes, like `TEAM_CHAT_ACTIONS`, carry `chatUser` and are bound and served only on the team chat token with `DeployConfig.chat` set (`slackTeamApiTokenPath`, `team: true`). A call on the pinned v0.1 Slack token or the CLI token is refused with rule `door`. The pinned Slack door keeps its `answer` and its accept hand-over exactly as today.
 - **Off.** The chat door asks the service whether `chat` is a decision door (`decisionDoorOn`). With `chat` off, the team door does not offer `adjust` or `cancel` (not in help, answered as unknown commands), `accept` stays the hand-over of today, and `answer` keeps today's behaviour: the pinned Slack door's answer with the requester rule, and the team door's owner-only pointer. Only the owner answering another person's run needs the door on.
 - **On.** The commands `accept`, `adjust`, `cancel` and `answer` are offered on the team door, but only to a chat account that the link book resolves to the configured owner's person. Any other account, linked or not, is refused with rule `not-owner` (or `unlinked`), and nothing changes. The service resolves the link and checks the owner before any handler runs. The proof is the link: no user token goes through chat.
-- **Agent-raised items.** For an item with origin `agent`, `accept`, `adjust` and `cancel` answer with the existing hand-over to the CLI or console, even for the owner, and decide nothing. Only items the owner requested can be decided in chat.
+- **Agent-raised items.** The test is the item's `origin`: `person` items count as requested by the owner, `agent` items do not. For an item with origin `agent`, `accept`, `adjust` and `cancel` answer with the existing hand-over to the CLI or console, even for the owner, and decide nothing. Only items the owner requested can be decided in chat.
 - **Accept in two messages.**
   - `accept <KEY>` posts the whole brief in the DM: route, title, intent, criteria, questions and version, escaped as chat text. The service records the sha256 of the version it posted, for that key and chat account.
   - `confirm <KEY> v<version>` accepts. The key must be repeated and equal (`key-mismatch`), the version must still be the draft (`stale-version`), and the brief must not have changed since it was posted: a sha256 that differs from the posted one is refused `sha-mismatch`.
@@ -26,7 +26,7 @@ The owner wants to decide from chat when they choose to. With `chat` in the deci
   - `adjust <KEY> answers <n>: <text>...` then `confirm <KEY> v<n>`: accept mode. The first message posts the whole brief with the given answers. The confirm accepts with the same checks as accept.
   - `cancel <KEY> [reason]`.
   - `answer <KEY> <n>: <text>...`.
-- **Audit.** Every chat decision that reaches the decision handler, made or refused, writes a run-log row with an actor `@slack` naming the resolved person (or the owner), plus the action and check. A refused accept or confirm writes `brief.refused`; a refused adjust, cancel or answer writes `decision.refused`. Accepted and adjusted rows carry the version and sha256. As on MCP (change 4), a call refused before the chat account resolves to a person (`unlinked`, or the wrong token) writes no run-log row; it keeps the operator log line, which never holds the chat user ID in clear.
+- **Audit.** Every chat decision call whose chat account resolves to a person, made or refused (a linked non-owner's `not-owner` included), writes a run-log row with an actor `@slack` naming the resolved person (or the owner), plus the action and check. A refused `accept`, or the `confirm` that follows it, writes `brief.refused`; a refused adjust (its confirm included), cancel or answer writes `decision.refused`. Accepted and adjusted rows carry the version and sha256. As on MCP (change 4), a call refused before the chat account resolves to a person (`unlinked`, or the wrong token) writes no run-log row; it keeps the operator log line, which never holds the chat user ID in clear.
 - Likely files: `chat-team/src/{commands,door,templates}.ts`, `api/src/actions.ts` (the chat decision routes), `service/src/people/chat-link.ts`, `service/src/http.ts` (`runTeam`), and the decision handlers from changes 2 to 4.
 
 ## Decisions
@@ -50,9 +50,9 @@ The owner wants to decide from chat when they choose to. With `chat` in the deci
 - When chat is off, the chat door offers no adjust or cancel command, its accept command accepts nothing, and answer keeps today's requester-only behaviour.
 - When chat is on, a non-owner or unlinked chat account is refused for accept, adjust, cancel and answer, and nothing changes.
 - Items raised by an agent (origin agent) are never accepted or adjust-accepted in chat: accept, adjust and cancel on them return the existing hand-over to the CLI or console.
-- An accept in chat posts the whole brief and fails unless the confirm repeats the matching key and the shown version.
+- An accept in chat posts the whole brief and fails unless the confirm repeats the matching key and the shown version. Accepted and adjusted rows carry the version and sha256.
 - A confirm is refused if the brief changed since it was posted.
-- Every chat decision that reaches the handler writes a run-log row naming the chat door and the identity. Refused accept or confirm writes brief.refused, other refusals decision.refused; accepted and adjusted rows carry version and sha256.
+- Every chat decision call from a linked account, non-owners included, writes a run-log row naming the chat door and identity; unlinked or wrong-token calls write none. Refused accept writes brief.refused, others (adjust confirm too) decision.refused.
 
 ## Tests
 
@@ -63,6 +63,8 @@ The owner wants to decide from chat when they choose to. With `chat` in the deci
 - Each test asserts the run-log row's event, door and identity, and that unlinked refusals write no row.
 
 ## Risks
+
+- Open point for the owner: under v0.8 a request from another person also has origin `person` (and the owner as `requesterId`), so it counts as one the owner requested here. If only the owner's own requests should be decidable over chat, the test needs the stored requester's opaque ID.
 
 - Chat messages are untrusted text, so the brief posted back must be escaped (mrkdwn `& < >`, links limited). Reuse the door's existing escaping.
 - A compromised chat account linked to the owner can decide items the owner requested. That is the owner's opt-in, and it is recorded in the amended decision.

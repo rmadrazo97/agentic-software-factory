@@ -28,7 +28,7 @@ The owner wants to accept, adjust, cancel and answer from more doors than the CL
 ## Decisions
 
 - **The setting lives in the local policy, not in `factory.yaml`.** It widens who and what can decide, like `autoAccept`. The local policy is the always-human path the brief means by "a normal config PR", and no run can widen it.
-- **Note for the owner: where the setting lives.** It is `spec.decisionDoors` in `.factory/policies/local.yaml` in the control repo (the always-human path), not `.factory/factory.yaml`. A `decisionDoors` key in `factory.yaml` does nothing.
+- **Note for the owner: where the setting lives.** It is `spec.decisionDoors` in `.factory/policies/local.yaml` in the control repo (the always-human path), not `.factory/factory.yaml`.
 - **The setting uses `chat`, the service keeps door kind `slack`.** The setting names what the owner sees. Renaming the door kind would touch stored actors and the run log for no gain.
 - **An invalid value never removes `cli`.** The brief says `cli` can never be removed. The service keeps the last good value instead of failing the whole config apply, so a bad PR cannot lock the owner out.
 - **The status field is optional.** That keeps doors and an older service compatible, as other fields added after the fact already are.

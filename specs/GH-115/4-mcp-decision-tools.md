@@ -19,7 +19,7 @@ The owner wants to decide from an MCP client (Claude, ChatGPT, Cursor) when they
 - **On.** On every tools list and every call, the MCP door asks the service whether `mcp` is a decision door (`decisionDoorOn`, change 1). When it is, the decision tools are listed only for an owner principal whose verified forge ID is the configured owner's:
   - A run-token principal never lists or reaches them: the door refuses them before any service call, as it refuses every tool but `get_step_input` today.
   - A verified non-owner (an `anyPerson` session) keeps the hand-over: `accept` returns the hand-over, `answer` keeps today's rules, and a direct call to `adjust` or `cancel` is forwarded to the service, which refuses it with rule `not-owner`.
-- **Agent-raised items.** For an item with origin `agent`, `accept`, `adjust` and `cancel` return the existing hand-over to the CLI or console, even for the owner, and decide nothing. Only items the owner requested can be decided over MCP.
+- **Agent-raised items.** The test is the item's `origin`: `person` items count as requested by the owner, `agent` items do not. For an item with origin `agent`, `accept`, `adjust` and `cancel` return the existing hand-over to the CLI or console, even for the owner, and decide nothing. Only items the owner requested can be decided over MCP.
 - **Accept in two calls.**
   - `accept { key }` returns the whole brief (route, title, intent, criteria, questions, version, sha256, expiry) and accepts nothing.
   - `accept { key, confirmKey, version, sha256 }` accepts. `confirmKey` must equal `key` (rule `key-mismatch`), and the version and hash must be the latest draft's, the ones the first call returned (`stale-version`, `sha-mismatch`). The second call is refused unless both match.
@@ -63,6 +63,8 @@ The owner wants to decide from an MCP client (Claude, ChatGPT, Cursor) when they
 - A bad bearer writes no run-log row.
 
 ## Risks
+
+- Open point for the owner: under v0.8 a request from another person also has origin `person` (and the owner as `requesterId`), so it counts as one the owner requested here. If only the owner's own requests should be decidable over MCP, the test needs the stored requester's opaque ID.
 
 - The MCP door is reachable from sandboxes, and an agent in the owner's MCP client can call these tools. That is the owner's explicit choice, limited to items the owner requested. The repeated key and the version and hash binding keep the accept tied to a brief that was shown. Reviewers should check that a run token can never reach these tools.
 - The 60-second cache of verified users means a revoked OAuth session can still decide for up to a minute.
