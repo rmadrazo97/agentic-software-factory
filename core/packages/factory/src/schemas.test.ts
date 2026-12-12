@@ -27,7 +27,7 @@ describe('plan-ofs §6.3: the x-asf schema files', () => {
       const found: { at: string; node: Record<string, unknown> }[] = [];
       objects(readXAsfSchema(f), '', found);
       for (const { at, node } of found) {
-        // The one open slot: x-asf.deployment, which the strict zod DeploySchema validates.
+        // The one open slot: x-asf.deployment, unchecked until the code-half schema (plan-ofs WP6a).
         if (f === 'factory.x-asf.schema.json' && at === '/properties/deployment') continue;
         const ap = node.additionalProperties;
         expect(ap === false || (ap !== null && typeof ap === 'object'), `${f}${at}`).toBe(true);

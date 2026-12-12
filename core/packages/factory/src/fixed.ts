@@ -30,14 +30,35 @@ function isDnsLabel(s: string | undefined): boolean {
   return s !== undefined && DNS_LABEL_RE.test(s);
 }
 
-/** Path syntax: relative, `/`-separated, no empty, `.` or `..` segment, no backslash or control. */
-function badSyntax(p: string): boolean {
-  if (p === '' || p.startsWith('/') || p.endsWith('/') || p.includes('\\')) return true;
-  for (let k = 0; k < p.length; k++) {
-    const c = p.charCodeAt(k);
-    if (c < 0x20 || c === 0x7f) return true;
-  }
-  return p.split('/').some((s) => s === '' || s === '.' || s === '..');
+/** The longest path, and the longest path segment, in UTF-8 bytes (git and file systems: 255 per name). */
+export const MAX_PATH_BYTES = 1024;
+export const MAX_SEGMENT_BYTES = 255;
+
+/**
+ * Characters a path may not hold: controls (C0, DEL, C1), format characters (the bidi controls,
+ * zero-width characters, the BOM), surrogates, private-use and unassigned code points, line and
+ * paragraph separators, default-ignorable (invisible) code points, and every space but U+0020.
+ */
+const HIDDEN_RE = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/u;
+
+const utf8 = new TextEncoder();
+const bytes = (s: string): number => utf8.encode(s).length;
+
+/**
+ * Path syntax: relative, `/`-separated, no empty, `.` or `..` segment, no backslash, no control,
+ * bidi or other hidden character, NFC, and within the length limits. Returns why, or null.
+ */
+function badSyntax(p: string): string | null {
+  if (p === '') return 'an empty path';
+  if (p.startsWith('/')) return 'an absolute path';
+  if (p.includes('\\')) return 'a backslash in a path';
+  if (HIDDEN_RE.test(p)) return 'a control, bidi or other hidden character in a path';
+  if (p.normalize('NFC') !== p) return 'a name that is not in Unicode NFC';
+  if (bytes(p) > MAX_PATH_BYTES) return `a path over ${MAX_PATH_BYTES} bytes`;
+  const segs = p.split('/');
+  if (segs.some((s) => s === '' || s === '.' || s === '..')) return 'an empty, . or .. segment';
+  if (segs.some((s) => bytes(s) > MAX_SEGMENT_BYTES)) return `a path segment over ${MAX_SEGMENT_BYTES} bytes`;
+  return null;
 }
 
 /**
@@ -81,8 +102,10 @@ export function checkLayout(input: LayoutInput): FactoryDiagnostic[] {
   };
 
   for (const p of input.paths) {
-    if (badSyntax(p)) {
-      unexpected(p, 'not a plain relative path');
+    const syntax = badSyntax(p);
+    if (syntax !== null) {
+      // JSON-quoted, so a hidden or bidi character shows as an escape, not as reordered text.
+      out.push(diag('unexpected-path', p, `${JSON.stringify(p)}: not a plain relative path (${syntax})`, FIX_REMOVE));
       continue;
     }
     const segs = p.split('/');

@@ -3,7 +3,7 @@
 The ASF profile of the Open Factory Spec (profile 1), built for WP2a of `docs/poc/plan-ofs.md`. It
 sits on top of `@asf/ofs`, which is pure OFS, and holds what ASF adds: the `x-asf` schemas, the
 profile table and the fixed layout and path rules. Its runtime dependencies are `ajv`, `ajv-formats`,
-`yaml` and `zod` (plan-ofs §2.2). `@asf/api` and `@asf/ofs` are dev dependencies, used by tests only.
+and `zod` (plan-ofs §2.2; `yaml` comes with the loader in a later WP). `@asf/api` and `@asf/ofs` are dev dependencies, used by tests only.
 It never imports `@asf/service`. Nothing here is reachable by the live service yet (plan-ofs §13).
 
 | Layer | File | What it does |
@@ -24,8 +24,9 @@ The `$defs` and field schemas are copied from the legacy `factory`, `policy` and
 (the team chat door, the sandbox settings, the harness digests) are written as JSON Schema here, and
 tests prove that they match the zod schemas in `@asf/api`.
 
-`x-asf.deployment` is the one block that zod validates: the strict `DeploySchema`, copied verbatim
-from `service/src/config.ts` into `@asf/api` `deploy.ts`. `schemas/x-asf/deployment.schema.json` is
+`x-asf.deployment` is the one open slot (`{type: object}`), and nothing validates it yet. The strict
+`DeploySchema`, copied verbatim from `service/src/config.ts` into `@asf/api` `deploy.ts`, is not used
+for it (see below). `schemas/x-asf/deployment.schema.json` is
 generated from it with `z.toJSONSchema` and exists only for docs and the schema walk. A test fails if
 the file goes stale. The service still uses its own copy until WP6a, and
 `service/src/deploy-copy.test.ts` proves that the two copies agree.

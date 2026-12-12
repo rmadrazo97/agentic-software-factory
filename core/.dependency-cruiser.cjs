@@ -174,6 +174,16 @@ module.exports = {
       },
     },
     {
+      name: 'factory-npm-only-its-three',
+      comment: 'plan-ofs WP2a: @asf/factory uses no npm package but ajv, ajv-formats and zod (tests: vitest too).',
+      severity: 'error',
+      from: { path: '^packages/factory/', pathNot: TEST_CODE },
+      to: {
+        dependencyTypes: ['npm', 'npm-dev', 'npm-peer', 'npm-optional', 'npm-no-pkg', 'npm-unknown'],
+        pathNot: '(^|/)node_modules/(ajv|ajv-formats|zod)/',
+      },
+    },
+    {
       name: 'launcher-mcp-slack-import-only-api',
       comment: 'launcher, mcp and the Slack door import api only.',
       severity: 'error',

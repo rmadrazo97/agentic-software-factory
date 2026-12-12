@@ -27,7 +27,6 @@
   "dependencies": {
     "ajv": "catalog:",
     "ajv-formats": "catalog:",
-    "yaml": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

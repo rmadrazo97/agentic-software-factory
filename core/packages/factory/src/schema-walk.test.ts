@@ -1,5 +1,5 @@
 // plan-ofs WP2a, P3 (§6.2): the schema walk. It visits every leaf of every vendored OFS schema and
-// every x-asf schema (and the zod-backed deployment block's generated JSON Schema), and passes only
+// every x-asf schema (and the deployment block's generated JSON Schema), and passes only
 // if each leaf is classified enforced, inert or refused by a row of the profile table. It ports
 // `S/subset-table.test.ts`.
 import { readFileSync } from 'node:fs';
@@ -43,7 +43,7 @@ describe('plan-ofs §6.2: the schema walk classifies every leaf', () => {
     });
   }
 
-  it('every x-asf attachment point is an OFS extension slot, or a leaf for a zod-backed block', () => {
+  it('every x-asf attachment point is an OFS extension slot, or the open deployment leaf', () => {
     for (const doc of PROFILE_DOCS) {
       const walk = walkSchema(doc, source);
       for (const [at, target] of Object.entries(PROFILE_TABLE[doc].attach ?? {})) {

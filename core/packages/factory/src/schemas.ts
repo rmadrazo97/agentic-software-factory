@@ -1,9 +1,12 @@
 // A1 x-asf schemas (plan-ofs §6.3): JSON Schema 2020-12 files under `schemas/x-asf/`, each
 // `additionalProperties: false` with no nested `x-` key. Like the vendored OFS schemas they have no
 // `$id`: each is registered with Ajv 2020 under its file name, so `factory.x-asf.schema.json` reaches
-// `operations.schema.json` by a relative `$ref`. `x-asf.deployment` is validated by the zod
-// `DeploySchema` in `@asf/api` (`deploy.ts`); `deployment.schema.json` is its generated JSON Schema,
-// for docs and the profile table's schema walk only, and is not registered here.
+// `operations.schema.json` by a relative `$ref`. `x-asf.deployment` is NOT validated by A1 yet: its
+// slot is a bare `{type: object}`. The zod `DeploySchema` in `@asf/api` (`deploy.ts`) is the host-era
+// shape (required `sandbox` and `proxy`, credential files), which the profile table refuses, so it
+// cannot check the code half (plan-ofs §7.1 rows 11-12). `deployment.schema.json` is its generated
+// JSON Schema, for docs and the profile table's schema walk only, and is not registered here.
+// TODO(plan-ofs WP6a): write the code-half deployment schema and validate `x-asf.deployment` in A1.
 import { readFileSync } from 'node:fs';
 import type { ErrorObject, ValidateFunction } from 'ajv/dist/2020.js';
 import { Ajv2020 } from 'ajv/dist/2020.js';
@@ -27,7 +30,7 @@ export const X_ASF_SCHEMA_FILES = [
 ] as const;
 export type XAsfSchemaFile = (typeof X_ASF_SCHEMA_FILES)[number];
 
-/** The zod-backed `x-asf.deployment` block's generated JSON Schema (docs and the schema walk only). */
+/** The host-era `DeploySchema`'s generated JSON Schema (docs and the schema walk only; it validates nothing). */
 export const DEPLOYMENT_SCHEMA_FILE = 'deployment.schema.json';
 
 /** The schema folder, beside src/ and dist/. */

@@ -123,6 +123,45 @@ describe('plan-ofs §6.2 A2: the profile table applied to documents', () => {
     ]);
   });
 
+  it('reports prototype-named keys (constructor, toString, __proto__) instead of throwing', () => {
+    // JSON.parse makes `__proto__` an own key; an object literal would set the prototype instead.
+    const withKeys = (base: object): Record<string, unknown> =>
+      JSON.parse(
+        JSON.stringify({ ...base, constructor: 1, toString: 'x', hasOwnProperty: {} }).replace(
+          /^\{/,
+          '{"__proto__":{"a":1},',
+        ),
+      ) as Record<string, unknown>;
+    const factoryDoc = withKeys(FACTORY);
+    factoryDoc['x-asf'] = withKeys(FACTORY['x-asf']);
+    expect(codes(checkProfile('factory.schema.json', factoryDoc, 'factory.yaml')).sort()).toEqual(
+      [
+        'unsupported-in-profile __proto__',
+        'unsupported-in-profile constructor',
+        'unsupported-in-profile hasOwnProperty',
+        'unsupported-in-profile toString',
+        'unsupported-in-profile x-asf.__proto__',
+        'unsupported-in-profile x-asf.constructor',
+        'unsupported-in-profile x-asf.hasOwnProperty',
+        'unsupported-in-profile x-asf.toString',
+      ].sort(),
+    );
+    expect(
+      codes(checkProfile('worker.schema.json', withKeys({ workerRole: 'custom' }), 'workers/a/worker.md')).sort(),
+    ).toEqual(
+      [
+        'unsupported-in-profile __proto__',
+        'unsupported-in-profile constructor',
+        'unsupported-in-profile hasOwnProperty',
+        'unsupported-in-profile toString',
+      ].sort(),
+    );
+    // Under a map (`models.tiers.*`) such a key is an ordinary map key: no throw, no diagnostic.
+    const tiers = JSON.parse('{"constructor":"m","toString":"m","__proto__":"m"}') as Record<string, string>;
+    const mapDoc = { ...FACTORY, 'x-asf': { ...FACTORY['x-asf'], models: { ...FACTORY['x-asf'].models, tiers } } };
+    expect(checkProfile('factory.schema.json', mapDoc, 'factory.yaml')).toEqual([]);
+  });
+
   it('refuses a whole scorer or benchmark document', () => {
     expect(codes(checkProfile('scorer.schema.json', { name: 's' }, 'scorers/s/scorer.md'))).toEqual([
       'unsupported-in-profile (root)',

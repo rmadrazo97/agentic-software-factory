@@ -40,7 +40,7 @@
       "$ref": "#/$defs/policy"
     },
     "deployment": {
-      "description": "The settings half of DeployConfig (plan-ofs §7.1). Validated by the zod DeploySchema in @asf/api deploy.ts (strict); deployment.schema.json is its generated JSON Schema, for docs only.",
+      "description": "The settings half of DeployConfig (plan-ofs §7.1). Not validated yet: this slot is unchecked until a code-half schema exists (plan-ofs WP6a). The profile table classifies its leaves (deployment.schema.json, generated from the host-era zod DeploySchema in @asf/api deploy.ts, for docs only).",
       "type": "object"
     },
     "operations": {

@@ -26,7 +26,7 @@ export interface ProfileRow {
   readonly ps?: true;
 }
 
-/** The documents the table classifies: OFS resources, x-asf blocks, and the zod-backed deployment block. */
+/** The documents the table classifies: OFS resources, x-asf blocks, and the (unvalidated) deployment block. */
 export const PROFILE_DOCS = [
   'factory.schema.json',
   'worker.schema.json',
@@ -55,7 +55,7 @@ export interface ProfileDoc {
   readonly rows: readonly ProfileRow[];
   /**
    * Where another document's table takes over: an `x-asf` key at an OFS extension slot
-   * (`repositories[].x-asf`), or a zod-backed leaf (`deployment`). Any other `x-` key is foreign.
+   * (`repositories[].x-asf`), or the open `deployment` leaf, whose leaves this table classifies. Any other `x-` key is foreign.
    */
   readonly attach?: Readonly<Record<string, ProfileDocId>>;
   /** Recursion in the schema: an inner path that repeats an outer one (a nested blueprint scope). */
@@ -257,7 +257,7 @@ const factoryXAsfRows: ProfileRow[] = [
   policy('learn'),
   policy('autopilot'),
   policy('autoMergeMaxRisk'),
-  e('deployment', 'the zod DeploySchema of @asf/api (strict); its leaves: deployment.schema.json'),
+  e('deployment', 'unvalidated until the code-half schema (WP6a); its leaves: deployment.schema.json'),
   e('operations.paused', 'at apply (§7.4)'),
   i('operations.pauseReason', 'shown in status'),
   e('operations.pausedApps[]', 'existing apps; at apply (§7.4)'),
@@ -282,7 +282,7 @@ const repositoryXAsfRows: ProfileRow[] = [
   e('apps.*.reviews', VERBATIM),
 ];
 
-// ---- x-asf.deployment (the zod DeploySchema; §7.1 says where each field lives) ----
+// ---- x-asf.deployment (leaves of the host-era zod DeploySchema; §7.1 says where each field lives) ----
 const HOST = 'a binding or trust anchor: host.yaml (§7.1), never code';
 const SECRET = 'a secret value: a host secret binding (§7.3), never code';
 const deploymentRows: ProfileRow[] = [
@@ -386,7 +386,7 @@ export const PROFILE_TABLE: ProfileTable = {
   'factory.x-asf.schema.json': { rows: factoryXAsfRows, attach: { deployment: 'deployment.schema.json' } },
   'repository.x-asf.schema.json': { rows: repositoryXAsfRows },
   'harness.x-asf.schema.json': {
-    rows: [e('version', 'an exact harness version'), e('digests.*', 'inv-66 start check', { ps: true })],
+    rows: [e('version', 'an exact harness version', { ps: true }), e('digests.*', 'inv-66 start check', { ps: true })],
   },
   'worker-defaults.x-asf.schema.json': {
     rows: [
@@ -514,6 +514,11 @@ interface WalkState {
   readonly out: FactoryDiagnostic[];
 }
 
+/** An own entry of a plain-object map: a document key such as `constructor` never reaches a built-in. */
+function own<V>(map: Readonly<Record<string, V>> | undefined, key: string): V | undefined {
+  return map !== undefined && Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
 function isObj(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
@@ -596,7 +601,7 @@ function visitKey(
   const doc = st.table[docId];
   const ix = indexOf(doc);
   let next: SchemaPath = [...path, key];
-  const attached = doc.attach?.[formatPath(next)];
+  const attached = own(doc.attach, formatPath(next));
   if (attached) {
     visit(st, attached, display(prefix, next), [], value);
     return;
@@ -625,7 +630,7 @@ function visitKey(
       return;
     }
   }
-  const alias = doc.aliases?.[formatPath(next)];
+  const alias = own(doc.aliases, formatPath(next));
   if (alias !== undefined) next = parsePath(alias);
   visit(st, docId, prefix, next, value);
 }
