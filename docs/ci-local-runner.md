@@ -8,8 +8,12 @@ owner's Mac instead.
 ## How it works
 
 - **One clean VM per job.** `core/scripts/ci-local/ci-local.sh slot <n>` clones a stopped base VM (`asf-ci-base`),
-  registers a just-in-time runner for one job, runs it, then deletes the clone. The `sshd` and `envoy` jobs run as
-  root and create users, sudoers lines and services; they assume a fresh machine, so a VM is never reused.
+  registers a just-in-time runner for one job, runs it, then deletes the clone. The Envoy and sshd steps of the
+  `checks` job run as root and create users, sudoers lines and services; they assume a fresh machine, so a VM is
+  never reused.
+- **Two jobs per run.** `core.yml` has `checks` (lint and licences as the normal user, then Envoy, then sshd and
+  setup) and `test`. The order in `checks` matters: the root steps change the machine and leave root-owned files, so
+  they come last. Later groups also run when an earlier one fails.
 - **Isolation from the Mac.** `base.yaml` locks down three things:
   - **No host mounts.** `mounts: []`, the template's default home mount is left out, and there is no Rosetta share. So a job never sees `~/.config/asf`, the GitHub App key or the factory VM. This is not the factory's `asf` VM.
   - **No loopback access** (`networkOpts.hostLoopback: false`, Lima ≥ 2.3). Through `host.lima.internal`, a job cannot reach the Mac's loopback services: the factory API on 7461/7462, the console, or the `asf` VM's SSH port. This was tested from inside the VM: every one was closed, and the internet was still reachable.
@@ -52,6 +56,8 @@ owner's Mac instead.
 core/scripts/ci-local/ci-local.sh base                 # once: builds asf-ci-base (Docker, pinned runner)
 core/scripts/ci-local/ci-local.sh slot 1 &             # one job at a time; add `slot 2` for two in parallel
 ```
+
+With two slots free, both jobs of a run start at once. A second run at the same time queues.
 
 Each slot uses 3 CPUs and 6 GiB while its VM is up. Jobs queue while no slot is free, and nothing runs while the
 Mac sleeps. That includes the Sunday 23:50 UTC run (#54, `core-weekly.yml`), whose last step says whether its tests
