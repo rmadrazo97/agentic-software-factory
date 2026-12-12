@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "workerDefaults.harness x-asf",
+  "description": "plan-ofs §6.3: the exact harness version (legacy runner harness.version) and the harness digests (was DeployConfig.harness.digests, PS).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {
+      "description": "An exact version: no range operators.",
+      "type": "string",
+      "pattern": "^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$"
+    },
+    "digests": {
+      "description": "Harness version -> sha256 pin of its binary (inv-66).",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^\\d+\\.\\d+\\.\\d+$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^sha256:[0-9a-f]{64}$"
+      }
+    }
+  }
+}

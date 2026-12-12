@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "runners/<r>.yaml x-asf",
+  "description": "plan-ofs §6.2, §7.1 row 11: the sandbox isolation (legacy runner sandbox.isolation) and the settings half of DeployConfig.sandbox (PS), as DeploySchema in @asf/api deploy.ts.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "isolation": {
+      "type": "string",
+      "enum": ["vm", "gvisor", "container"]
+    },
+    "sandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["adapter", "templateId", "templateDigest", "maxConcurrent", "mirrors"],
+      "properties": {
+        "adapter": {
+          "const": "e2b"
+        },
+        "templateId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._@:-]{1,128}$"
+        },
+        "templateDigest": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._@:-]{1,128}$"
+        },
+        "maxConcurrent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "mirrors": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "pattern": "^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\\.[a-z][a-z0-9-]{0,61}[a-z0-9]$"
+          }
+        }
+      }
+    }
+  }
+}

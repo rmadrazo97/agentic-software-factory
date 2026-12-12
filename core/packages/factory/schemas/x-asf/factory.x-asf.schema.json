@@ -1,0 +1,721 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "factory.yaml x-asf",
+  "description": "F x-asf (plan-ofs §6.3): the ASF profile block of factory.yaml. $defs copied from the legacy factory, policy and models schemas.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["profile"],
+  "properties": {
+    "profile": {
+      "description": "The ASF profile of OFS. Only profile 1 exists.",
+      "const": 1
+    },
+    "packs": {
+      "description": "Pack alias -> source. The alias must equal the pack's metadata.name.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/dnsLabel"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/packSource"
+      }
+    },
+    "skills": {
+      "$comment": "Issue 14: the factory-wide skill tier.",
+      "description": "Skill refs every app gets (an app's own apps.<name>.skills adds to them; a ref in both is loaded once): a bare name is .factory/skills/<name>/SKILL.md, core:<name> a skill of the pinned core pack, <pack>:<name> a skill of a pinned add-on pack. Their text reaches each app's spec, build, fix, verify and review steps.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/ref"
+      }
+    },
+    "models": {
+      "$ref": "#/$defs/models"
+    },
+    "nextRunner": {
+      "description": "Legacy spec.runners.next verbatim (replay only).",
+      "$ref": "#/$defs/runner"
+    },
+    "policy": {
+      "$ref": "#/$defs/policy"
+    },
+    "deployment": {
+      "description": "The settings half of DeployConfig (plan-ofs §7.1). Validated by the zod DeploySchema in @asf/api deploy.ts (strict); deployment.schema.json is its generated JSON Schema, for docs only.",
+      "type": "object"
+    },
+    "operations": {
+      "$ref": "operations.schema.json"
+    }
+  },
+  "$defs": {
+    "dnsLabel": {
+      "description": "A name: a DNS label (a-z, 0-9, -), at most 63 characters.",
+      "type": "string",
+      "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "ref": {
+      "description": "[<pack-alias>:]<name>. A bare name is local.",
+      "type": "string",
+      "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?:)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "httpsUrl": {
+      "type": "string",
+      "pattern": "^https://[^\\s/?#@]+(/[^\\s?#]*)?$"
+    },
+    "tier": {
+      "description": "A capability tier, mapped to a model ID per deployment (.factory/models.yaml).",
+      "type": "string",
+      "pattern": "^tier/[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "hostname": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$"
+    },
+    "packSource": {
+      "title": "PackSource",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["git", "ref"],
+      "properties": {
+        "git": {
+          "$ref": "#/$defs/httpsUrl"
+        },
+        "ref": {
+          "description": "A tag vX.Y.Z or a full commit SHA. No branches.",
+          "type": "string",
+          "pattern": "^(v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)|[0-9a-f]{40})$"
+        },
+        "path": {
+          "description": "AU-11: the pack's folder inside the repository at ref (e.g. packs/core in the factory repo). Absent: the repository root. No '.' or '..' segment; the lock hashes that subtree only.",
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$"
+        }
+      }
+    },
+    "runner": {
+      "title": "Runner",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["harness", "model"],
+      "properties": {
+        "harness": {
+          "title": "Harness",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "version"],
+          "properties": {
+            "type": {
+              "description": "The name of a harness registered in the deployment.",
+              "$ref": "#/$defs/dnsLabel"
+            },
+            "version": {
+              "description": "An exact version: no range operators.",
+              "type": "string",
+              "pattern": "^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$"
+            }
+          }
+        },
+        "model": {
+          "$ref": "#/$defs/tier"
+        },
+        "sandbox": {
+          "title": "Sandbox",
+          "description": "Defaults: isolation vm, egress package-mirrors.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "isolation": {
+              "type": "string",
+              "enum": ["vm", "gvisor", "container"]
+            },
+            "egress": {
+              "type": "string",
+              "enum": ["none", "package-mirrors", "open"]
+            },
+            "allowHosts": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/hostname"
+              }
+            }
+          }
+        },
+        "limits": {
+          "title": "Limits",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxTurns": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxBudgetUsd": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "timeoutMinutes": {
+              "description": "Wall-clock time summed over the run's sandboxes.",
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      }
+    },
+    "registeredName": {
+      "description": "A name registered in the service (a tool or a credential).",
+      "type": "string",
+      "pattern": "^[a-z0-9]([-_a-z0-9]{0,61}[a-z0-9])?$"
+    },
+    "pathGlob": {
+      "description": "A path or glob relative to the app root: not absolute, no '..' segment.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!(?:.*/)?\\.\\.(?:/|$))[^\\u0000-\\u001f\\\\]+$"
+    },
+    "pathGlobs": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/pathGlob"
+      }
+    },
+    "hostTeam": {
+      "description": "A host team ('@org/team'), '*' (linked organisation members) or 'writers' (the control repository's writers, decision 60).",
+      "type": "string",
+      "pattern": "^(\\*|writers|@[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)+)$"
+    },
+    "hostTeams": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/hostTeam"
+      }
+    },
+    "appNames": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/dnsLabel"
+      }
+    },
+    "statusCheck": {
+      "description": "A status check name, such as 'factory/verify'.",
+      "type": "string",
+      "maxLength": 255,
+      "pattern": "^[^\\u0000-\\u001f\\s](?:[^\\u0000-\\u001f]*[^\\u0000-\\u001f\\s])?$"
+    },
+    "statusChecks": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/statusCheck"
+      }
+    },
+    "autoAcceptRule": {
+      "title": "AutoAcceptRule",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["app", "routes", "requesters", "expires"],
+      "properties": {
+        "app": {
+          "$ref": "#/$defs/dnsLabel"
+        },
+        "routes": {
+          "description": "Triage routes the rule accepts. program and onboard are never accepted by a rule.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["direct", "brief", "spec"]
+          }
+        },
+        "requesters": {
+          "description": "Who asked: owner (the owner's own request or issue), owner-agent (the owner's request from an agent session, self-reported), raised (an agent-raised item with checked evidence), follow-up (the owner's comment on an item's issue or pull request), level:ship and level:build (a team member's tracker issue whose author the people registry places at that level, checked on the poll and again before the accept). level:propose is never auto-accepted.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["owner", "owner-agent", "raised", "follow-up", "level:ship", "level:build"]
+          }
+        },
+        "expires": {
+          "description": "YYYY-MM-DD (UTC): from 00:00 that day the rule no longer applies.",
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "kinds": {
+          "description": "AU-16: the brief kinds the rule accepts (triage's classification). Absent: any brief, classified or not.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["maintenance", "bugfix", "small-feature", "feature"]
+          }
+        },
+        "maxRisk": {
+          "description": "AU-16: the highest effective risk the rule accepts (triage's risk raised by the service's floor, never lowered). Absent: any risk.",
+          "enum": ["low", "medium", "high"]
+        }
+      }
+    },
+    "ciRunner": {
+      "title": "CiRunner",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["labels", "reason"],
+      "properties": {
+        "labels": {
+          "description": "Literal runner labels (letters, digits, . _ and - only; no expression). Not self-hosted, linux, macos, windows, x64, x86, arm or arm64 (every self-hosted runner has those) and not a GitHub-hosted label (those pass anyway). A runs-on list passes when each label is GitHub-hosted or declared; self-hosted counts as declared beside a declared label.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "^[A-Za-z0-9._-]+$"
+          }
+        },
+        "reason": {
+          "description": "Why jobs on these labels are safe to run on the repo's pull requests: say how each job gets a fresh, throwaway VM. One line, shown by factory explain.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        }
+      }
+    },
+    "secretFixtures": {
+      "title": "SecretFixtures",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fixtures", "reason"],
+      "properties": {
+        "fixtures": {
+          "description": "Globs relative to the repo root (as dataBoundaries.deny): letters, digits, . _ - @ + / and * only. Each must be narrow: a whole test folder (test, tests, fixture(s), golden, mock(s), fake(s), testdata, __tests__), a whole test word before a literal extension in the file name (also spec: *.test.ts, *_spec.rb), a literal file, or a fully literal chain of two or more folders and a literal extension; not a wildcard around one or two characters; no segment that could name .env*, secrets, *.pem or *.key in any case. See docs/onboarding/README.md section 3.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9._@+*/-]+$"
+          }
+        },
+        "reason": {
+          "description": "Why these paths hold token-shaped text that is not a secret. One line, shown in the onboarding report.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        }
+      }
+    },
+    "area": {
+      "title": "Area",
+      "description": "For these paths, ship/build replace the level's teams. apps omitted means every app.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["paths"],
+      "properties": {
+        "apps": {
+          "$ref": "#/$defs/appNames"
+        },
+        "paths": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/pathGlob"
+          }
+        },
+        "ship": {
+          "$ref": "#/$defs/hostTeams"
+        },
+        "build": {
+          "$ref": "#/$defs/hostTeams"
+        },
+        "maxTier": {
+          "type": "string",
+          "enum": ["approve-merge", "full-review"]
+        }
+      }
+    },
+    "policy": {
+      "title": "Policy",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "levels": {
+          "title": "Levels",
+          "description": "Permission levels (F-005).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ship": {
+              "$ref": "#/$defs/hostTeams"
+            },
+            "build": {
+              "$ref": "#/$defs/hostTeams"
+            },
+            "propose": {
+              "$ref": "#/$defs/hostTeams"
+            }
+          }
+        },
+        "areas": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/area"
+          }
+        },
+        "mergeTiers": {
+          "title": "MergeTiers",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "autoMerge": {
+              "title": "AutoMergeTier",
+              "description": "What may merge with no human (F-006).",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "apps": {
+                  "$ref": "#/$defs/appNames"
+                },
+                "paths": {
+                  "$ref": "#/$defs/pathGlobs"
+                },
+                "maxLines": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "require": {
+                  "$ref": "#/$defs/statusChecks"
+                },
+                "mode": {
+                  "description": "The auto-merge switch (decision 68). report-only (the default): nothing merges without a person. low-risk: the service merges a change in this tier once every check and blocker passes again at merge. agent-reviewed (autonomy AU-5): as low-risk, and also only when the review agent (reviewAgent) approved the head, no check-weakening flag is raised and the item was accepted by the owner or a standing rule. A pack policy cannot turn it on.",
+                  "enum": ["report-only", "agent-reviewed", "low-risk"]
+                }
+              }
+            },
+            "approveMerge": {
+              "title": "ApproveMergeTier",
+              "description": "What may merge with one click.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "maxLines": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "require": {
+                  "$ref": "#/$defs/statusChecks"
+                }
+              }
+            }
+          }
+        },
+        "ceilings": {
+          "title": "Ceilings",
+          "description": "Upper bounds on Runner, Lane and Agent settings. Checked, never clamped.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tools": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/registeredName"
+              }
+            },
+            "models": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/tier"
+              }
+            },
+            "egress": {
+              "type": "string",
+              "enum": ["none", "package-mirrors", "open"]
+            },
+            "allowHosts": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/hostname"
+              }
+            },
+            "maxTurns": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxBudgetUsd": {
+              "type": "number",
+              "minimum": 0
+            },
+            "timeoutMinutes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxOpenPRs": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxRaisedPerDay": {
+              "description": "Requests one agent may raise per day. 0 stops raising.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxOpenRaised": {
+              "description": "Undecided agent-raised requests across the factory.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "isolation": {
+              "description": "The weakest sandbox isolation a Runner may request.",
+              "type": "string",
+              "enum": ["vm", "gvisor", "container"]
+            }
+          }
+        },
+        "dataBoundaries": {
+          "title": "DataBoundaries",
+          "description": "What may reach a model.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deny": {
+              "$ref": "#/$defs/pathGlobs"
+            },
+            "history": {
+              "type": "string",
+              "enum": ["none", "aggregates", "full"]
+            }
+          }
+        },
+        "onboarding": {
+          "title": "Onboarding",
+          "description": "How onboarding treats a repo before it is an app (issue 24). A local policy only.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "secretScan": {
+              "description": "Secret-scan fixtures per repo, keyed by its https://github.com/<owner>/<name> URL. A finding in a declared path is counted as a fixture, not a blocking finding; private keys, live payment keys, .env*, a secrets folder at any depth, *.pem and *.key (any case) always block.",
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^https://github\\.com/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/secretFixtures"
+              }
+            }
+          }
+        },
+        "ciRunners": {
+          "description": "Draft decision 94: self-hosted runner labels per repo, keyed by its https://github.com/<owner>/<name> URL, that the CI credential check accepts in that repo's workflows as well as GitHub-hosted ubuntu-*, macos-* and windows-* labels. Only for a runner that gives each job a fresh, throwaway VM: the owner declares this; the factory does not verify it. A local policy only.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^https://github\\.com/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ciRunner"
+          }
+        },
+        "autoAccept": {
+          "description": "Standing accept rules (AU-1, issue 20): a draft brief that matches one is accepted by the service on the owner's behalf and recorded with the rule's index and commit. A local policy only. Never for onboarding, program, private items, briefs with open questions, apps below level 2, cross-app items, expired rules or a non-owner author.",
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/autoAcceptRule"
+          }
+        },
+        "acceptFromTracker": {
+          "description": "AU-1: the owner may accept a draft brief on the item's issue, with a /accept comment or the factory:accept label, by the owner's own forge account. A local policy only.",
+          "type": "boolean"
+        },
+        "fixSteps": {
+          "description": "Autonomy AU-3: fix steps per run for red checks, and as many again for change requests (separate budgets). Absent (with followUpOnExhausted absent): one shared budget of 2, and a run past it fails with reason checks. A local policy only.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "conflictSteps": {
+          "description": "Autonomy AU-12 (review S-M5): conflict fix steps per run. A factory pull request that conflicts with its base gets this many unattended steps that merge the base into its branch, resolve the conflicts and push a merge commit; then it waits for a person (needs you: conflict). 0: no step, straight to a person. Conflict fixes run only when this is set, fixSteps is set or autopilot is on (absent here: 1 step). With none of the three: no conflict fix, and a conflicting pull request waits for a person as before. A local policy only.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "followUpOnExhausted": {
+          "description": "Autonomy AU-3: a change request after the review budget is used hands the request over to a follow-up item that starts from the pull request's head; the run is cancelled with reason review instead of failing. A local policy only.",
+          "type": "boolean"
+        },
+        "reviewAgent": {
+          "title": "ReviewAgent",
+          "description": "Autonomy AU-4: an independent, read-only review agent after verify (core:review), posted as a comment review. Present switches it on. A local policy only.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "fixOn": {
+              "description": "Finding severities that start a fix step when the verdict is request-changes. Default: high and medium.",
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": ["high", "medium", "low"]
+              }
+            }
+          }
+        },
+        "packs": {
+          "title": "PackTrust",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "allow": {
+              "description": "Trusted pack sources: git URL patterns.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^https://[^\\s/?#@]+(/[^\\s?#]*)?$"
+              }
+            }
+          }
+        },
+        "learn": {
+          "description": "AU-17: the learning switch. true records fixed-field lessons per app (owner change requests, declined factory pull requests, review-agent findings, comment follow-ups; never text), lets the context-review curator propose context/lessons.md as a pull request a person merges, and shows standing-rule suggestions in the digest and needs-you. Absent or false: off. A local policy only.",
+          "type": "boolean"
+        },
+        "autopilot": {
+          "description": "AU-16: the autopilot preset. true expands, where this policy does not set them itself, into standing accept rules up to medium risk (every app that takes requests), acceptFromTracker, the review agent, agent-reviewed auto-merge (on the policy's auto-merge tier; with an approve-merge tier and no auto-merge tier, a tier of every path up to 100 changed lines, inside the approve-merge tier), autoMergeMaxRisk low (low risk is accepted and merged with no person; medium starts on its own and waits for one /approve before the merge; high waits for /accept before the work and /approve before the merge), conflict fix steps, and the dependency watch, security scan and log watch triggers where factory.yaml has them. factory explain shows the expansion. Absent or false: off. A local policy only.",
+          "type": "boolean"
+        },
+        "autoMergeMaxRisk": {
+          "description": "AU-16: the highest effective risk (triage's risk raised by the service's floor for sensitive areas) the service may merge with no approval. Above it, a merge needs one approval: /approve on the pull request or the item's issue by the owner or a Ship member, for the current head. Absent: no risk limit. A local policy only.",
+          "enum": ["low", "medium", "high"]
+        }
+      },
+      "description": "Legacy Policy spec (policies/local.yaml) verbatim, minus apps.* (now repositories[].x-asf.apps.<app>); plan-ofs §5.2."
+    },
+    "priceRow": {
+      "title": "PriceRow",
+      "description": "The provider's list or contract price in USD per million tokens, and maxCallUsd: the dearest single call a person expects of the model. No other key (decision 42).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input", "output", "cacheRead", "cacheWrite", "maxCallUsd"],
+      "properties": {
+        "input": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000,
+          "description": "USD per million input tokens."
+        },
+        "output": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000,
+          "description": "USD per million output tokens."
+        },
+        "cacheRead": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000,
+          "description": "USD per million cache-read tokens."
+        },
+        "cacheWrite": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000,
+          "description": "USD per million cache-write tokens."
+        },
+        "maxCallUsd": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000,
+          "description": "The dearest single call, in USD: prices a call that lost its count."
+        }
+      }
+    },
+    "models": {
+      "title": "Models",
+      "description": "Legacy .factory/models.yaml verbatim, minus plan (derived from workerDefaults.harness.auth, plan-ofs §5.5), plus seat.extraUsageOffConfirmedAt (PS).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "tiers"],
+      "properties": {
+        "provider": {
+          "description": "The one model provider, for example anthropic.",
+          "type": "string",
+          "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+        },
+        "tiers": {
+          "description": "Tier -> exact provider model ID.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^tier/[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$"
+          }
+        },
+        "prices": {
+          "description": "Concrete model ID -> its price row. Optional with plan api (decision 59: dollars are recorded only where a row is given); ignored with plan seat. Prices hold the provider price only.",
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 50,
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)?$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/priceRow"
+          }
+        },
+        "monthlyBudgetUsd": {
+          "description": "The factory's monthly figure in USD, summed per UTC month: notices at 80% and 100%, never a stop (decision 59). Optional with plan api; ignored with seat.",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000
+        },
+        "seat": {
+          "title": "Seat",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "extraUsageOffConfirmedAt": {
+              "description": "The owner's attestation that the seat's extra usage is off (was service.yaml extraUsageOffConfirmedAt): a date YYYY-MM-DD or null. A protected setting, never a TypedEdit.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

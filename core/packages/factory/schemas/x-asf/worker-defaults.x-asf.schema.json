@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "workerDefaults x-asf",
+  "description": "plan-ofs §6.3: the legacy runner limits, verbatim.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "limits": {
+      "title": "Limits",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxTurns": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxBudgetUsd": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "timeoutMinutes": {
+          "description": "Wall-clock time summed over the run's sandboxes.",
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

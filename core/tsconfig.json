@@ -20,6 +20,9 @@
       "path": "./packages/ofs"
     },
     {
+      "path": "./packages/factory"
+    },
+    {
       "path": "./packages/cli"
     },
     {

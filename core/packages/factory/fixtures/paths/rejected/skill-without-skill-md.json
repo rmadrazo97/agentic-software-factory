@@ -1,0 +1,53 @@
+{
+  "description": "A skill directory must contain SKILL.md.",
+  "lock": [
+    "workers/foreman/worker.md",
+    "workers/triage/worker.md",
+    "workers/triage/skills/core-kit-triage/SKILL.md",
+    "workers/implement/worker.md",
+    "stages/triage.md",
+    "stages/build.md",
+    "skills/core-verify/SKILL.md",
+    "skills/new-product-new-product/SKILL.md",
+    "skills/new-product-new-product/references/guide.md",
+    "x-asf/packs/core/blueprint.yaml",
+    "x-asf/kit/stdin.yaml",
+    "x-asf/kit/triage-stdin.txt",
+    "x-asf/packs/core/assets/templates/ci.yml"
+  ],
+  "paths": [
+    "factory.yaml",
+    "factory.lock",
+    "README.md",
+    "workers/foreman/worker.md",
+    "workers/triage/worker.md",
+    "workers/triage/skills/core-kit-triage/SKILL.md",
+    "workers/implement/worker.md",
+    "stages/triage.md",
+    "stages/build.md",
+    "skills/core-verify/SKILL.md",
+    "skills/new-product-new-product/SKILL.md",
+    "skills/new-product-new-product/references/guide.md",
+    "x-asf/packs/core/blueprint.yaml",
+    "x-asf/kit/stdin.yaml",
+    "x-asf/kit/triage-stdin.txt",
+    "x-asf/packs/core/assets/templates/ci.yml",
+    "skills/style/SKILL.md",
+    "automations/development/automation.md",
+    "automations/nightly-deps/automation.md",
+    "runners/sandbox.yaml",
+    "webhooks/alerts.yaml",
+    "x-asf/onboarding/web/report.md",
+    "skills/draft/references/a.md"
+  ],
+  "expect": [
+    {
+      "code": "unexpected-path",
+      "file": "skills/draft/references/a.md"
+    },
+    {
+      "code": "unexpected-path",
+      "file": "skills/draft/"
+    }
+  ]
+}
