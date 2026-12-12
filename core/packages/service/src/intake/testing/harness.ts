@@ -105,6 +105,7 @@ export function effectiveConfig(apps: Record<string, Repo>, noRequest: readonly 
     attended: { maxOpenPRs: 2 },
     apps: Object.fromEntries(Object.entries(apps).map(([n, repo]) => [n, { repo }])),
     policy: {
+      decisionDoors: ['cli', 'console'],
       name: 'local',
       apps: Object.fromEntries(
         Object.keys(apps).map((n) => [n, { triggers: noRequest.includes(n) ? [] : ['request'] }]),

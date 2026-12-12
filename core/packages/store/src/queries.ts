@@ -122,6 +122,7 @@ export function bindQueries(db: Db): StoreQueries {
     appendLog: (entry) => log.appendLog(db, entry),
     listLog: (f) => log.listLog(db, f),
     latestItemLog: (f) => items.latestItemLog(db, f), // GH-136
+    latestRunLog: (f) => items.latestRunLog(db, f), // GH-144
     // AU-12 (#22): the digest's batched reads.
     getRuns: (ids) => batch.getRuns(db, ids),
     getWorkItems: (ids) => batch.getWorkItems(db, ids),

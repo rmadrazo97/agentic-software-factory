@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "networkPolicy x-asf",
+  "description": "plan-ofs §5.6: true adds the bound package mirrors to the ASF platform egress.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "packageMirrors": {
+      "type": "boolean"
+    }
+  }
+}

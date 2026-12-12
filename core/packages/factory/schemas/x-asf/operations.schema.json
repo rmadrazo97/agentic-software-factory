@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "x-asf operations",
+  "description": "plan-ofs §7.4: operations as code. All optional; the defaults are today's behaviour. Bounds as service.yaml's (MAX_DAILY_RUN_CAP, MAX_LIVE_STEPS, sessionPollSeconds).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "paused": {
+      "description": "true: no new run starts.",
+      "type": "boolean"
+    },
+    "pauseReason": {
+      "type": "string",
+      "maxLength": 300,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]*$"
+    },
+    "pausedApps": {
+      "description": "Apps that start no new runs.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+      }
+    },
+    "dailyRunCap": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000
+    },
+    "liveSteps": {
+      "description": "Steps live at once; above 1 in local mode only (decision 93). Takes effect at the next start.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4
+    },
+    "sessionPollSeconds": {
+      "description": "How often the session lane reads the forge. Takes effect at the next start.",
+      "type": "integer",
+      "minimum": 30,
+      "maximum": 3600
+    }
+  }
+}

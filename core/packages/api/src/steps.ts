@@ -234,8 +234,11 @@ export const StepBlockerSchema = z
   .strict();
 export type StepBlocker = z.infer<typeof StepBlockerSchema>;
 
-/** Build and fix output. Shown in the PR body under "Agent's claim (not verified)". */
-export const StepReportSchema = z
+/**
+ * Build and fix output as the agent is asked for it (`--json-schema`): `noChange`, when given, must
+ * be a valid `NoChangeReport`.
+ */
+const StepReportWireSchema = z
   .object({
     summary: text(STEP_LIMITS.reportSummary),
     testsRun: z
@@ -247,6 +250,15 @@ export const StepReportSchema = z
     blocker: StepBlockerSchema.optional(),
   })
   .strict();
+
+/**
+ * Build and fix output. Shown in the PR body under "Agent's claim (not verified)". GH-144: a
+ * malformed `noChange` is dropped (read as absent), never failing the rest of the report; any other
+ * malformed field still fails it.
+ */
+export const StepReportSchema = StepReportWireSchema.extend({
+  noChange: NoChangeReportSchema.optional().catch(undefined),
+});
 export type StepReport = z.infer<typeof StepReportSchema>;
 
 export const VERDICTS = ['pass', 'concerns', 'fail'] as const;
@@ -513,7 +525,12 @@ export const STEP_OUTPUT_SCHEMAS = {
 export type StepOutput<K extends StepKind> = z.infer<(typeof STEP_OUTPUT_SCHEMAS)[K]>;
 
 /** Where a kind's `--json-schema` comes from, when it differs from its validation schema. */
-const STEP_OUTPUT_WIRE_SCHEMAS: Partial<Record<StepKind, z.ZodType>> = { spec: SpecOutputWireSchema };
+const STEP_OUTPUT_WIRE_SCHEMAS: Partial<Record<StepKind, z.ZodType>> = {
+  spec: SpecOutputWireSchema,
+  // GH-144: the agent is still asked for a valid `noChange`; only the service's parse is lenient.
+  build: StepReportWireSchema,
+  fix: StepReportWireSchema,
+};
 
 /**
  * The JSON Schema given to the harness (`--json-schema`) for a step kind. Derived from the Zod

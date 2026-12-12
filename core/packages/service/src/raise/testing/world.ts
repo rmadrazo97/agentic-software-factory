@@ -205,6 +205,7 @@ export function raiseConfig(
     attended: null,
     apps: { 'my-app': { repo }, 'other-app': { repo }, 'no-request': { repo } },
     policy: {
+      decisionDoors: ['cli', 'console'],
       name: 'local',
       apps: {
         'my-app': { triggers: ['request'] },

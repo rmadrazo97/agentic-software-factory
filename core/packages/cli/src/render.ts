@@ -11,13 +11,12 @@ import {
   type EvidenceState,
   type ExportHealth,
   type ItemOrigin,
+  isNoChangeKind,
   type LocalModeView,
   localModeLine,
   MAX_ATTEMPTS,
   NEEDS_YOU_RAISED_MAX,
   type NeedsYouRow,
-  NO_CHANGE_KINDS,
-  type NoChangeKind,
   noChangeLine,
   PERSON_CLOSE_REASONS,
   type RunLogEntryWire,
@@ -36,11 +35,6 @@ import { deniedMarker, renderSandbox, renderSandboxConfig, SANDBOX_REASON_NOTES 
 
 /** Fixed notes beside a reason code: v0.6's sandbox reasons and v0.7's budget reasons. */
 const REASON_NOTES: Partial<Record<RunReason, string>> = { ...SANDBOX_REASON_NOTES, ...BUDGET_REASON_NOTES };
-
-/** GH-105: a run reason that is a no-change outcome. */
-export function isNoChangeKind(reason: unknown): reason is NoChangeKind {
-  return (NO_CHANGE_KINDS as readonly unknown[]).includes(reason);
-}
 
 /** Escapes terminal control and invisible characters (shared with the launcher: `@asf/api`). */
 export const clean: (text: string) => string = terminalClean;
@@ -247,6 +241,8 @@ export function renderFactoryStatus(
   if (s.reviewAgent) out.push(`review agent ${s.reviewAgent.kit === 'ok' ? 'ok' : REVIEW_KIT_MISSING_LINE}`);
   // Issue #35: each app tracker's poll label (absent: no app tracker, or an older service).
   for (const t of s.appTrackers ?? []) out.push(`app tracker  ${appTrackerLabelLine(t)}`);
+  // GH-115 part 1: the doors the owner decides on (absent from an older service).
+  if (s.decisionDoors) out.push(`Decision doors: ${s.decisionDoors.join(', ')}`);
   out.push('');
   if (s.items.length === 0) {
     out.push('No open items.');
@@ -262,12 +258,26 @@ export function renderFactoryStatus(
       const denied = deniedMarker(i.deniedEgress);
       // v0.7: the run's dollars against its cap (usage mode) or its calls against the call cap (count mode).
       const spend = spendMarker(i);
+      // GH-104: a run parked in full review because verify did not finish.
+      const incomplete = verifyIncompleteMarker(i.verifyIncomplete);
       out.push(
-        `  ${i.key.padEnd(9)} ${line(i.app)}  ${i.state}${i.reason ? ` (${i.reason})` : ''}${run}${i.tier ? ` ${i.tier}` : ''}${raised}${would}${denied}${spend}  ${line(i.title ?? '(triage running)')}${pr}`,
+        `  ${i.key.padEnd(9)} ${line(i.app)}  ${i.state}${i.reason ? ` (${i.reason})` : ''}${run}${i.tier ? ` ${i.tier}` : ''}${incomplete}${raised}${would}${denied}${spend}  ${line(i.title ?? '(triage running)')}${pr}`,
       );
     }
   }
   return out.join('\n');
+}
+
+/** GH-104: the status words of a verify that did not finish; null when it did (or no run). */
+export function verifyIncompleteText(cause: 'max-turns' | 'time-limit' | null | undefined): string | null {
+  if (cause === 'max-turns') return 'verify incomplete (max-turns)';
+  if (cause === 'time-limit') return 'verify incomplete (time limit)';
+  return null;
+}
+
+function verifyIncompleteMarker(cause: 'max-turns' | 'time-limit' | null | undefined): string {
+  const text = verifyIncompleteText(cause);
+  return text ? ` [${text}]` : '';
 }
 
 /**
@@ -295,6 +305,9 @@ export function renderItemHeader(s: ItemStatus, now: Date, month?: string): stri
     out.push(
       `branch: ${line(r.branch)}${r.prUrl ? `   pr: ${line(r.prUrl)}` : ''}${r.tier ? `   tier: ${r.tier}` : ''}`,
     );
+    // GH-104: the run's own cause; the item's copy when the run object does not carry one.
+    const incomplete = verifyIncompleteText(r.verifyIncomplete ?? i.verifyIncomplete);
+    if (incomplete) out.push(`${incomplete}: review by hand`);
     // v0.5 3.6: the run's report; the item's copy when the run object does not carry one.
     const would = renderAutoMerge(r.wouldAutoMerge ?? i.wouldAutoMerge, r.autoMergeBlockers ?? i.autoMergeBlockers);
     if (would) out.push(would);
@@ -520,6 +533,10 @@ export function renderConfig(c: ConfigView, now: Date = new Date(), local: Confi
   if (c.oauth !== undefined) out.push(`mcp sign-in    ${c.oauth ? line(c.oauth.issuer) : 'off'}`);
   out.push(`paused         ${c.paused ? 'yes' : 'no'}`);
   out.push(`daily run cap  ${c.dailyRunCap}`);
+  // GH-115 part 1: the decision doors and their origin (absent from an older service).
+  if (c.decisionDoors) {
+    out.push(`decision doors ${c.decisionDoors.doors.join(', ')} (${c.decisionDoors.origin})`);
+  }
   if (c.runner) {
     const r = c.runner;
     out.push(

@@ -198,7 +198,9 @@ describe.skipIf(!baseUrl)('brief served hash (issue #37)', () => {
     expect(fns.rows).toHaveLength(0);
 
     // The rehashed draft is accepted with the hash of the brief as served (what `factory accept`
-    // recomputes), never with the old hash.
+    // recomputes), never with the old hash. The store reads every run column the later migrations
+    // add (GH-104's runs.verify_incomplete), so the rest are applied before it opens a run.
+    await migrate(url);
     const shown = briefSha256(servedBriefBody(classified));
     const old = refusal(
       s.acceptBrief({

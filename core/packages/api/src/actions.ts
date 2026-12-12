@@ -25,6 +25,7 @@ import {
   TeamStatusSchema,
 } from './chat.js';
 import { ConfigViewSchema } from './config.js';
+import { DecisionDoorSchema } from './decision-doors.js';
 import { LocalModeViewSchema } from './deploy.js';
 import { ChatUserKeySchema, type DoorKind } from './door.js';
 import { ApiError, type ApiErrorCode } from './errors.js';
@@ -80,6 +81,7 @@ import {
   STEP_STATES,
   TIER_REASONS,
   TIERS,
+  VERIFY_INCOMPLETE_CAUSES,
   WAIT_KINDS,
 } from './states.js';
 import { BriefBodySchema, STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
@@ -197,6 +199,15 @@ const V07StatusFields = {
   callCap: z.number().int().positive().nullable().optional(),
 } as const;
 
+/**
+ * GH-104: why the item's run's verify did not finish (`max-turns` or `time-limit`), set while the
+ * run is parked in full review; null otherwise or with no run. Optional only so an older service's
+ * answer parses; every producer sets it.
+ */
+const VerifyIncompleteStatusField = {
+  verifyIncomplete: z.enum(VERIFY_INCOMPLETE_CAUSES).nullable().optional(),
+} as const;
+
 /** One open item, for `status` with no key (and the Slack door's state-change notices). */
 export const OpenItemRowSchema = z
   .object({
@@ -215,6 +226,7 @@ export const OpenItemRowSchema = z
     ...V05StatusFields,
     ...V06StatusFields,
     ...V07StatusFields,
+    ...VerifyIncompleteStatusField,
   })
   .strict();
 export type OpenItemRow = z.infer<typeof OpenItemRowSchema>;
@@ -927,6 +939,11 @@ export const ACTIONS = {
    * (queues the onboarding run; no hand-over, its base is the new repo's protected head), and a
    * waiting run's new draft version (§3.1 step 6: supersedes the old version, sets the run's brief
    * and queues the same run; `runId` is that run). MCP and Slack answer `AcceptHandover` instead.
+   *
+   * GH-115 (decision 24a, amending 24; security 5 as amended 2026-12-12): accept is a human owner
+   * decision with proof, made on the doors the owner turned on in `decisionDoors`
+   * (`decision-doors.ts`; the CLI always). Until a later GH-115 change wires another door, `doors`
+   * stays `['cli']`: the setting is read and shown only, and behaviour does not change.
    */
   accept: action({
     name: 'accept',
@@ -1089,6 +1106,12 @@ export const ACTIONS = {
                 .strict(),
             )
             .optional(),
+          /**
+           * GH-115 part 1: the effective decision doors (`policy.decisionDoors`), in the order of
+           * `DECISION_DOORS`; always includes `cli`. Optional only so an older service's answer
+           * parses.
+           */
+          decisionDoors: z.array(DecisionDoorSchema).optional(),
         })
         .strict(),
       z
@@ -1113,6 +1136,7 @@ export const ACTIONS = {
               tier: z.enum(TIERS).nullable(),
               fixSteps: z.number().int().nonnegative(),
               turns: z.number().int().nonnegative(),
+              ...VerifyIncompleteStatusField,
               harnessVersion: z.string(),
               modelId: z.string(),
               createdAt: TimestampSchema,
@@ -1477,7 +1501,9 @@ export type TeamChatOutput<N extends TeamChatActionName> = z.infer<(typeof TEAM_
 /**
  * Actions only the CLI holds (inv-28's exceptions): `accept` (§3.8, the accept step) and
  * `takeover` (the marker `factory start` records after its takeover check). Every other action
- * is on all three doors with an MCP tool.
+ * is on all three doors with an MCP tool. GH-115 (decision 24a, security 5 as amended
+ * 2026-12-12): `accept` moves to the doors the owner turns on in `decisionDoors`, each door in its
+ * own later change; until then it stays here and nothing changes.
  */
 export const CLI_ONLY_ACTIONS = ['accept', 'takeover'] as const;
 /** The rule of a `takeover` refused because the item or run is no longer one to take over. */

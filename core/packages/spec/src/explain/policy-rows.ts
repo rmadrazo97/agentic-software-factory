@@ -3,6 +3,7 @@
 // (`policy.approveMerge.*`, `policy.deny`, `policy.packsAllow`), and the full spec's other fields
 // follow the same style (`policy.autoMerge.*`, `policy.history`, `policy.levels.*`).
 import type { PolicySpec, Tier } from '@asf/api';
+import { DEFAULT_DECISION_DOORS, orderDecisionDoors } from '@asf/api';
 import { areaKey } from '../combine/table.js';
 import type { AttributedPolicy, PolicySeg } from './attribute.js';
 import type { ExplainBound, ExplainOrigin, RowList } from './rows.js';
@@ -194,6 +195,13 @@ export function addPolicyRows(rows: RowList, policy: AttributedPolicy, o: Policy
     rows.add(r('maxRisk'), rule.maxRisk, origin);
   });
   rows.add(path('acceptFromTracker'), p.acceptFromTracker, at('acceptFromTracker'));
+  // GH-115 part 1: the decision doors, as written, or the default (cli, console) for the factory's
+  // effective policy, in the order of DECISION_DOORS.
+  rows.add(
+    path('decisionDoors'),
+    p.decisionDoors !== undefined ? orderDecisionDoors(p.decisionDoors) : eff ? [...DEFAULT_DECISION_DOORS] : undefined,
+    at('decisionDoors') ?? (eff ? 'built-in' : null),
+  );
   // AU-16: the preset switch and the merge risk limit, where a policy sets them (or the preset does).
   rows.add(path('autopilot'), p.autopilot, at('autopilot'));
   rows.add(path('autoMergeMaxRisk'), p.autoMergeMaxRisk, at('autoMergeMaxRisk'));

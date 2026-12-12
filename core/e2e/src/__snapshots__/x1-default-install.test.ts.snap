@@ -80,6 +80,10 @@ exports[`inv-X-1: the default install serves what v0.8 serves > \`validate\` of 
       "timeoutMinutes": 60,
       "tools": null,
     },
+    "decisionDoors": [
+      "cli",
+      "console",
+    ],
     "deny": [
       ".env*",
       "secrets/**",
@@ -220,7 +224,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "config": {
       "input": "b15f72694b8394e15d0f075122cbce08cdd3299275cb6e7932463f322e1d1a1c",
-      "output": "c54d8e02c210a3ca0fd6b17db65edc09c1e2b0a9064b4e3fcedb8a430e0746de",
+      "output": "dcffedf4f3b0cee9c5a1373641564487b62fb28bc5357978f077c1b854a82fcc",
     },
     "digest": {
       "input": "f1af15926f1fcaca578fd2e5034146e0d42815278d3b47574bac3223b03f5b8a",
@@ -236,7 +240,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "needsYou": {
       "input": "452564cb8eaec35e5ca78a946f13da61558e48ffe9ae1e67201b3e4d7a962c20",
-      "output": "d3873a71f1dd23f6ac58585bdc6b731f4faf74ee5616630bf54fc1865b866d9b",
+      "output": "f525b03e13e16f111a1664871ccb70f68aa5139bf90767c1c87bb943d8a6b38a",
     },
     "onboard": {
       "input": "44b9a2787af96364fcec01c78a1329afbc71e32cb7013a7b08a84187798ab29e",
@@ -264,7 +268,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "status": {
       "input": "10102489f5a0154f5a42f65158e5efa062f4191d6dba3be91e9c7b91fe4f2ac1",
-      "output": "2401328135d1476dc2b59009b390bc6d4fea0f5d45788bf22fe4d32aaa3d95fd",
+      "output": "07747831171f211313d1c01642668f757e738376e36c4f34b9961d645e2218a5",
     },
     "takeover": {
       "input": "8ee868a46c4fff33c0fc986e42c027739d7688f6fc1c3a233cde064722511bc6",
@@ -414,8 +418,8 @@ exports[`inv-X-1: the default install serves what v0.8 serves > the core pack’
     "golden/verify/json-flag/output.json": "a9941f02ac83e028cd1706009bff62262b8c6044eb999f5ce68b30c439bca593",
   },
   "kitText": {
-    "build": "acbadb0a3fcc3017bedafb0920916ba167593f03ff33556d9112b483972b913f",
-    "fix": "9a142cea77cbb6a8b573fd76b16fd617f6b8277a0db643f7dd57ea729d4264d8",
+    "build": "3b58a78c17cab664cf22fcab09ce23aab463238e4bce65aeb07f58b65d3aa45b",
+    "fix": "30fa5110287297909ea01eeeb060247d9164826f6c595820339e43ba2601cd9d",
     "onboard": "962b8d424663a4c6f0364d779c8b1863f0b2eb7f731a5531c891091c6b277bfe",
     "spec": "3738c60c99ae2c38b78381d89b3d44cdeda5b6d4336c3314e9c4210d428c9fc7",
     "triage": "ea289a8e1a54c55bbb020a65e48fb6ac854dc84e08489d1f1b88d8633de5cf1c",

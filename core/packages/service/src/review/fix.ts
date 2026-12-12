@@ -70,6 +70,11 @@ export interface FixRequest {
 /** C-M2: why `startFix` started nothing and changed nothing (the run keeps waiting). */
 export type FixNotStarted = 'budget' | 'level' | 'app-killed';
 
+/** GH-104: the run is parked in its review wait by an incomplete verify. */
+function isParked(run: Run): boolean {
+  return run.verifyIncomplete !== null && run.verifyIncomplete !== undefined;
+}
+
 /** Cut to `max` UTF-16 units without splitting a surrogate pair. */
 function cut(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -97,8 +102,20 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
     return endWith('review');
   }
   // ---- end AU-3 ----
-  const budgetMs = budgetLeftMs(run, f.config.runner.timeoutMinutes);
-  if (budgetMs <= 0) return endWith('limit');
+  // GH-104: the owner's request for changes on a run parked by an incomplete verify restarts the
+  // run's time budget (the same limit a fresh run gets); no other fix does.
+  const freshBudget = f.cause === 'review' && f.review !== undefined && f.agentText === undefined && isParked(run);
+  const budgetFromMs = freshBudget ? run.wallMs : (run.budgetFromMs ?? null);
+  const budgetMs = budgetLeftMs({ wallMs: run.wallMs, budgetFromMs }, f.config.runner.timeoutMinutes);
+  if (budgetMs <= 0) {
+    // GH-104: the review agent's request on a parked run with no time left starts nothing; the run
+    // stays parked for the owner (as past the fix-step budget).
+    if (f.agentText !== undefined && isParked(run)) {
+      f.onNotStarted?.('budget');
+      return;
+    }
+    return endWith('limit');
+  }
   const brief = await ctx.store.getBrief(run.briefId);
   if (!brief || !run.headSha) return endWith('harness', brief ? undefined : 'brief-missing');
 
@@ -156,7 +173,14 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
       });
       // The tier judged the head this fix replaces; verify chooses it again for the new head
       // (as `headMoved` does), so no view shows an unverified head with the old tier.
-      await q.updateRun(run.id, { fixSteps, tier: null });
+      // GH-104: the head an incomplete verify judged is being replaced too; the owner's request
+      // on a parked run stores where its fresh time budget starts.
+      await q.updateRun(run.id, {
+        fixSteps,
+        tier: null,
+        verifyIncomplete: null,
+        ...(freshBudget ? { budgetFromMs } : {}),
+      });
       await q.appendLog({
         ...runRow(run),
         event: 'fix.started',

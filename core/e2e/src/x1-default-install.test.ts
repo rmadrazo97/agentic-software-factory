@@ -95,6 +95,19 @@
 // `status` and `retry` output schemas' hashes moved; every input, every other output and every MCP
 // tool's listed schema are unchanged. Re-recorded for those two outputs only, for the owner's issue.
 //
+// GH-115 part 1 (decision-doors setting, specs/GH-115/1-decision-doors-setting.md): the local
+// policy gains optional `spec.decisionDoors`; the effective `policy.decisionDoors` is always set
+// (default `cli`, `console`), so the `validate` output of the fixture lists it. `status` output +
+// optional `decisionDoors`, `config` output + optional `decisionDoors {doors, origin}`. Read and
+// shown only: no door, action or tool changes behaviour. Only the `status` and `config` output
+// schemas' hashes and the `validate` config moved; every input, every other output and every MCP
+// tool's listed schema are unchanged. Re-recorded for those three only, for the owner's issue.
+//
+// GH-144 (no-change reason follow-ups): the core pack's implementer text now asks only a build
+// step for a `noChange` reason (a fix step leaves it out, since the fix step does not read one).
+// Only `kitText.build` and `kitText.fix` moved; every schema, stdin sentence, golden and the
+// session text are unchanged. Re-recorded for those two hashes only, for the owner's accepted brief.
+//
 // GH-143 (park a run when a build or fix step reports a blocker; spec GH-121/3): the wait kinds gain
 // `blocked`, and the `status` output's run gains an optional `blocker {kind, reason}`. So the `status`
 // and `needsYou` output schemas' hashes moved (`needsYou` by the one wait-kind value, `status` by it

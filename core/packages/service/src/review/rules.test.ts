@@ -75,6 +75,14 @@ describe('fix budget', () => {
   it('the wall clock is timeoutMinutes summed over the run’s steps', () => {
     expect(budgetLeftMs({ wallMs: 10 * 60_000 } as never, 45)).toBe(35 * 60_000);
   });
+  // GH-104: an owner action may restart the run's time budget at a `wallMs` (`budgetFromMs`).
+  it('budgetLeftMs: with budgetFromMs null it is unchanged; set, it counts only the wall time since it', () => {
+    expect(budgetLeftMs({ wallMs: 10 * 60_000, budgetFromMs: null }, 45)).toBe(35 * 60_000);
+    expect(budgetLeftMs({ wallMs: 45 * 60_000, budgetFromMs: null }, 45)).toBe(0);
+    expect(budgetLeftMs({ wallMs: 45 * 60_000, budgetFromMs: 45 * 60_000 }, 45)).toBe(45 * 60_000);
+    expect(budgetLeftMs({ wallMs: 50 * 60_000, budgetFromMs: 45 * 60_000 }, 45)).toBe(40 * 60_000);
+    expect(budgetLeftMs({ wallMs: 90 * 60_000, budgetFromMs: 45 * 60_000 }, 45)).toBe(0);
+  });
   // Autonomy review fixes (AU-3 x AU-12): in split mode a lost conflict fix gives back no checks or
   // review step (before the fix it popped the last review fix, so the review budget never ran out).
   it('split mode: a lost conflict fix gives back no review or checks step', () => {

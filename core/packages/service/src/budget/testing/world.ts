@@ -40,6 +40,7 @@ export function keyConfig(
     attended: null,
     apps: {},
     policy: {
+      decisionDoors: ['cli', 'console'],
       name: 'local',
       apps: {},
       areas: [],

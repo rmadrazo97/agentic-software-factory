@@ -14,6 +14,7 @@ import {
   type CorePack,
   DELIVERED_ISOLATION,
   type DeployConfig,
+  decisionDoorsOf,
   type EffectiveConfig,
   EGRESS_ORDER,
   FACTORY_FILES,
@@ -534,6 +535,11 @@ export async function buildConfigView(ctx: ServiceContext, mcpUrl: string): Prom
     oauth: ctx.config.oauth ? { issuer: ctx.config.oauth.issuer } : null,
     sandbox: sandboxView(ctx, cfg),
     budget: await budgetView(ctx),
+    // GH-115 part 1: the effective decision doors and where they come from (default or policy).
+    decisionDoors: {
+      doors: decisionDoorsOf(cfg),
+      origin: cfg?.policy?.decisionDoorsSet === true ? 'policy' : 'default',
+    },
   };
 }
 

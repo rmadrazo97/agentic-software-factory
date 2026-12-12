@@ -558,6 +558,41 @@ describe('T-L2: a review wait whose tier report is not written yet', () => {
   });
 });
 
+// GH-104: a run parked by an incomplete verify gets no tier report, so its comment is not held.
+describe('GH-104: a review wait parked by an incomplete verify', () => {
+  const now = new Date('2026-12-05T10:00:00Z');
+  const chosen = {
+    id: 8,
+    at: now,
+    event: 'tier.chosen',
+    data: { tier: 'full-review', reasons: ['verify-incomplete'] },
+    runId: RUN_ID,
+    workItemId: ITEM.id,
+  } as unknown as RunLogEntry;
+  const parked = (cause: 'max-turns' | 'time-limit' | null) =>
+    ({ tier: 'full-review', wouldAutoMerge: null, autoMergeBlockers: null, verifyIncomplete: cause }) as Partial<Run>;
+
+  it('gets its "needs you" update at once, with no tier report after a fresh tier.chosen', async () => {
+    for (const cause of ['max-turns', 'time-limit'] as const) {
+      const on = deps({ config: config(LOW_RISK), run: parked(cause), log: [chosen], now });
+      expect(await updateOf(on, reviewWait, ITEM, 'brief', reader)).toMatchObject({
+        kind: 'needs-you',
+        person: 'not-lowest-tier',
+      });
+      const off = deps({ config: config({}), run: parked(cause), log: [chosen], now });
+      expect(await updateOf(off, reviewWait, ITEM, 'brief', reader)).toMatchObject({
+        kind: 'needs-you',
+        person: 'manual',
+      });
+    }
+  });
+
+  it('the same run without verifyIncomplete is still held for its tier report', async () => {
+    const d = deps({ config: config(LOW_RISK), run: parked(null), log: [chosen], now });
+    expect(await updateOf(d, reviewWait, ITEM, 'brief', reader)).toBeNull();
+  });
+});
+
 describe('T-L3: a conflict with conflict fixes off is a person’s', () => {
   const conflicting = { mergeable: false };
 
