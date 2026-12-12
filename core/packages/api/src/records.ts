@@ -197,6 +197,11 @@ export interface Run {
   questionTextId: string | null;
   /** v0.3 §3.1: the `answer` text row (masked JSON); null before `answer` or once expired. */
   answerTextId: string | null;
+  /**
+   * GH-143: the `blocker` text row of a run parked `blocked` (the masked, capped reason); null
+   * when never blocked or once expired. Absent: null.
+   */
+  blockerTextId?: string | null;
   /** v0.3 §3.4: an onboarding run's control-repo pull request; null otherwise. */
   controlPrNumber: number | null;
   /**

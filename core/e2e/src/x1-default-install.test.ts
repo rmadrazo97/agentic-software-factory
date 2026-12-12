@@ -135,6 +135,14 @@
 // the `retry` and `status` output schemas' hashes moved; every input, every other output and every
 // MCP tool's listed schema are unchanged. Re-recorded for those two outputs only, for the owner's
 // accepted brief (specs/GH-104/3-retry-from-verify.md).
+//
+// GH-143 (park a run when a build or fix step reports a blocker; spec GH-121/3): the wait kinds gain
+// `blocked`, and the `status` output's run gains an optional `blocker {kind, reason}`. So the `status`
+// and `needsYou` output schemas' hashes moved (`needsYou` by the one wait-kind value, `status` by it
+// and the optional field). The core pack's change kit tells a build or fix step to fill `blocker`, so
+// `kitText.build` and `kitText.fix` moved. Every input, every other output, every MCP tool's listed
+// schema, stdin, goldens and the session text are unchanged. Re-recorded for those four hashes only,
+// for the owner's accepted brief.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

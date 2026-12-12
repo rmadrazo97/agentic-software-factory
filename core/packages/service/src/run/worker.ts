@@ -46,6 +46,7 @@ import {
   SpecOutputSchema,
   STEP_WRITE_SCOPE,
   type StartCheck,
+  type StepBlocker,
   type StepReport,
   StepReportSchema,
   StoreConflictError,
@@ -75,6 +76,7 @@ import { scheduleScanInput } from '../triggers/clock.js';
 import { recordExplain } from '../visuals/explain.js'; // AU-20
 import { recordVisuals } from '../visuals/index.js'; // AU-19
 import { alertScanInput, alertStepPlace, endAlertRun, recordTriage, triageOf } from './alert-run.js';
+import { parkBlocked } from './blocked.js';
 import { runStartChecks, type StartCheckResult } from './checks.js';
 import { parkForAccept, sameCriteria } from './criteria.js';
 import { type Executor, KIT_DIR_FROM_CWD } from './executor.js';
@@ -614,6 +616,12 @@ export class Worker {
       await failRun(ctx, run.id, 'harness', { check: report ? 'report-parse' : 'no-report' });
       return;
     }
+    if (report.data.blocker) {
+      // GH-143: the step could not clear a blocker. Nothing is published and no pull request is
+      // opened or updated; the run parks `waiting (blocked)` on the owner with the masked reason.
+      await this.parkOnBlocker(run, res.stepId, report.data.blocker);
+      return;
+    }
     if (!res.worktree) {
       await failRun(ctx, run.id, 'sandbox', { check: 'no-worktree' });
       return;
@@ -628,6 +636,18 @@ export class Worker {
       return;
     }
     if ((await this.published(run.id, pub, redo)) === 'ok') await this.toCi(run.id);
+  }
+
+  /** GH-143: parks the run on its build step's blocker; a kill meanwhile (not `running`) wins. */
+  private async parkOnBlocker(run: Run, stepId: string, blocker: StepBlocker): Promise<void> {
+    const ctx = this.ctx();
+    try {
+      await parkBlocked(ctx, run, stepId, 'build', blocker);
+    } catch (err) {
+      if (err instanceof StoreConflictError && err.code === 'state') return; // killed meanwhile
+      ctx.log.error('run.block_failed', { runId: run.id, error: err instanceof Error ? err.name : 'unknown' });
+      await failRun(ctx, run.id, 'harness', { check: 'park-failed' });
+    }
   }
 
   /** Whether the run has a step of `kind` other than `stepId` (the step is a redo). */
