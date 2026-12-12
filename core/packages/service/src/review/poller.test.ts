@@ -15,6 +15,7 @@ import { stamped } from '../publish/stamp.js';
 import { type HealthProvider, type ItemStatus, status } from '../run/status.js';
 import { createReviewModule } from './module.js';
 import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
+import { renderVerifyIncompleteComment } from './render.js';
 import { effectiveConfig, type Harness, makeHarness, reviewBrief, STEP_REPORT, waitingRun } from './testing/context.js';
 import { baseUrl, freshDatabase, type TestDb } from './testing/db.js';
 
@@ -701,7 +702,8 @@ d('review poller', () => {
       await h.forge.comment(
         h.repo,
         run.prNumber as number,
-        stamped('Verify incomplete (posted before a crash).', stamp),
+        // The comment a park that crashed before its transaction posted: the same fixed text.
+        stamped(renderVerifyIncompleteComment({ key: item.key, runId: run.id, cause: 'max-turns' }), stamp),
       );
       h.steps.push({ result: { ok: false, errorCode: 'max-turns' } });
       await tick();
