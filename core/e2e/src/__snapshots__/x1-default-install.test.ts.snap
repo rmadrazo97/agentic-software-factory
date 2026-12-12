@@ -414,8 +414,8 @@ exports[`inv-X-1: the default install serves what v0.8 serves > the core pack’
     "golden/verify/json-flag/output.json": "a9941f02ac83e028cd1706009bff62262b8c6044eb999f5ce68b30c439bca593",
   },
   "kitText": {
-    "build": "6966d5277420601aad3c34fa5e13d39105fb00dfa9627a9352d428dd4a22e21e",
-    "fix": "6c3b1c6b4dd4de80880d9908cd51d583d98fa6c158c21b5c4ad0401645fd4489",
+    "build": "4cce453099c3638047e9d16522abd2fdeebf4927ee5a1bd7c4bc9515109b209d",
+    "fix": "b5e115e4aba14018dc6626477aba9099e95b63bf4192aa66fc7e1e292746a81c",
     "onboard": "962b8d424663a4c6f0364d779c8b1863f0b2eb7f731a5531c891091c6b277bfe",
     "spec": "3738c60c99ae2c38b78381d89b3d44cdeda5b6d4336c3314e9c4210d428c9fc7",
     "triage": "ea289a8e1a54c55bbb020a65e48fb6ac854dc84e08489d1f1b88d8633de5cf1c",

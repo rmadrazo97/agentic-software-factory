@@ -1152,6 +1152,11 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
     stepId?: string;
     data?: Readonly<Record<string, string>>;
   }): Promise<RunLogEntry | null>;
+  /**
+   * GH-144: the run's newest log row of `event` (highest id); null when it has none. Read from the
+   * newest row back, so it does not depend on how long the run's log is.
+   */
+  latestRunLog(f: { runId: string; event: LogEventName }): Promise<RunLogEntry | null>;
   // AU-12 (#22): batched reads for the digest, one query where it read once per item or run.
   /** The runs with these IDs, in no order; unknown or malformed IDs are left out. At most 1000 IDs. */
   getRuns(ids: readonly string[]): Promise<Run[]>;

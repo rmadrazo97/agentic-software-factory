@@ -9,9 +9,9 @@ import {
   type ItemState,
   isBriefKind,
   isKeyRoute,
+  isNoChangeKind,
   isRiskLevel,
   isRunFailCheck,
-  NO_CHANGE_KINDS,
   NO_CHANGE_NEXT,
   type NoChangeKind,
   type NoChangeNext,
@@ -176,10 +176,6 @@ export function failureLine(s: ItemStatus, events: ItemStatus['events'] = s.even
   if (row && isNoChangeKind(reason)) return noChangeStatusLine(s, reason, events);
   if (!row || !isRunFailCheck(check)) return undefined;
   return `failed: ${row.reason ?? run.reason ?? 'unknown'} (${check}): ${RUN_FAIL_CHECK_LINES[check]}`;
-}
-
-function isNoChangeKind(reason: unknown): reason is NoChangeKind {
-  return (NO_CHANGE_KINDS as readonly unknown[]).includes(reason);
 }
 
 /** GH-105: the no-change line from the run's latest `run.no_change` row; none there reads as missing. */
