@@ -57,6 +57,9 @@ export async function retryCommand(deps: CliDeps, client: ApiClient, key: string
   const r = await client.retry({ key });
   // GH-118: a failed triage runs again from the stored request text; nothing to type again.
   if (r.state === 'created') deps.io.out(`${r.key}: triage runs again from the stored request text.`);
+  // GH-104 spec 3: a run parked by an incomplete verify verifies its pull request head again.
+  else if (r.state === 'waiting')
+    deps.io.out(`${r.key}: run ${r.runId} is verifying again on its pull request head (no new run).`);
   else deps.io.out(`${r.key}: new run ${r.runId} is ${r.state}, from the same accepted brief and limits.`);
   return EXIT.ok;
 }

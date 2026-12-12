@@ -10,8 +10,9 @@ import {
   VERIFY_STATUS_CONTEXT,
 } from '@asf/api';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { StartRefused } from '../context.js';
+import { type Caller, StartRefused } from '../context.js';
 import { stamped } from '../publish/stamp.js';
+import { retry } from '../run/actions.js';
 import { type HealthProvider, type ItemStatus, status } from '../run/status.js';
 import { createReviewModule } from './module.js';
 import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
@@ -840,6 +841,35 @@ d('review poller', () => {
       expect(await failCheck(run.id)).toBe('no row');
     });
 
+    it('the review agent asks for changes on a run not parked with no time left: not started (budget), not failed limit', async () => {
+      reviewAgentOn();
+      const needs: unknown[] = [];
+      const warn = h.ctx.log.warn;
+      h.ctx.log.warn = (event, fields) => {
+        if (event === 'review.agent_needs_owner') needs.push(fields?.why);
+        warn(event, fields);
+      };
+      const { run } = await waitingRun(h);
+      await green(run.headSha as string);
+      // Verify reports after 30 minutes (35 of 45 used): not parked; the agent then uses the rest.
+      h.steps.push({ wallMs: 30 * 60_000, result: { structured: reviewBrief('pass') } });
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ waitKind: 'review', verifyIncomplete: null });
+      h.steps.push({ wallMs: 10 * 60_000, result: { structured: HIGH } });
+      await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify', 'verify']);
+      expect(await named(run.id, 'fix.started')).toHaveLength(0);
+      expect(needs).toEqual(['budget']);
+      expect(await db.store.getRun(run.id)).toMatchObject({
+        state: 'waiting',
+        waitKind: 'review',
+        verifyIncomplete: null,
+        reason: null,
+        wallMs: TIMEOUT_MS,
+      });
+      expect(await failCheck(run.id)).toBe('no row');
+    });
+
     it("the item's status output carries verifyIncomplete", async () => {
       const { run, item } = await waitingRun(h);
       await green(run.headSha as string);
@@ -851,6 +881,183 @@ d('review poller', () => {
       const out = (await status(h.ctx, { key: item.key }, health)) as ItemStatus;
       expect(out.item.verifyIncomplete).toBe('max-turns');
       expect(out.run?.verifyIncomplete).toBe('max-turns');
+    });
+  });
+
+  // GH-104 (specs/GH-104/3-retry-from-verify.md): `retry` of a verify-incomplete park verifies the
+  // same pull request head again on the same run, with the run's time budget measured from the retry.
+  describe('GH-104: retry of a verify-incomplete park verifies its head again', () => {
+    const TIMEOUT_MS = 45 * 60_000;
+    const owner = (): Caller => ({
+      door: 'cli',
+      owner: { ...h.forge.owner },
+      actor: `owner:${h.forge.owner.id}@cli`,
+    });
+    const runsOf = async (workItemId: string) => db.store.listRuns({ workItemId });
+    async function parkMaxTurns() {
+      const w = await waitingRun(h);
+      await green(w.run.headSha as string);
+      h.steps.push({ result: { ok: false, errorCode: 'max-turns' } });
+      await tick();
+      await expectParked(w.run.id, w.item.id, 'max-turns', w.run.headSha as string);
+      return w;
+    }
+    async function parkTimeLimit() {
+      const w = await waitingRun(h);
+      await db.store.updateRun(w.run.id, { wallMs: TIMEOUT_MS });
+      await green(w.run.headSha as string);
+      await tick();
+      expect(h.steps.calls).toHaveLength(0);
+      await expectParked(w.run.id, w.item.id, 'time-limit', w.run.headSha as string);
+      return w;
+    }
+
+    it('retry moves the parked run back to the CI wait: same run, no build, no new branch or pull request', async () => {
+      const { run, item } = await parkMaxTurns();
+      const before = await db.store.getRun(run.id);
+      const prs = (await h.forge.listOpenPRs(h.repo)).map((p) => p.number);
+      const branches = (await h.forge.listBranches(h.repo)).map((b) => b.name);
+      const runs = (await runsOf(item.id)).length;
+      const calls = h.steps.calls.length;
+
+      expect(await retry(h.ctx, { key: item.key }, owner())).toEqual({
+        key: item.key,
+        runId: run.id,
+        state: 'waiting',
+      });
+      expect((await runsOf(item.id)).length).toBe(runs);
+      expect(h.steps.calls).toHaveLength(calls);
+      expect((await h.forge.listOpenPRs(h.repo)).map((p) => p.number)).toEqual(prs);
+      expect((await h.forge.listBranches(h.repo)).map((b) => b.name)).toEqual(branches);
+      const after = await db.store.getRun(run.id);
+      expect(after).toMatchObject({
+        state: 'waiting',
+        waitKind: 'ci',
+        headSha: run.headSha,
+        prNumber: run.prNumber,
+        branch: run.branch,
+        tier: null,
+        verifyIncomplete: null,
+        budgetFromMs: before?.wallMs,
+      });
+      expect((await db.store.getWorkItem(item.id))?.state).toBe('running');
+      expect((await named(run.id, 'verify.retry')).map((e) => e.data)).toEqual([{ headSha: run.headSha }]);
+
+      // The next poll verifies the same head once; its report moves it to review and clears the budget.
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      await tick();
+      expect(h.steps.calls.slice(calls).map((c) => c.kind)).toEqual(['verify']);
+      expect(h.steps.calls.at(-1)?.checkout?.commit).toBe(run.headSha);
+      expect(await db.store.getRun(run.id)).toMatchObject({
+        state: 'waiting',
+        waitKind: 'review',
+        headSha: run.headSha,
+        verifyIncomplete: null,
+        budgetFromMs: null,
+      });
+      expect((await db.store.getWorkItem(item.id))?.state).toBe('in_review');
+      expect(await failCheck(run.id)).toBe('no row');
+    });
+
+    it('a time-limit park retried gets a positive verify budget: the step runs instead of parking again', async () => {
+      const { run, item } = await parkTimeLimit();
+      expect((await retry(h.ctx, { key: item.key }, owner())).state).toBe('waiting');
+      expect((await db.store.getRun(run.id))?.budgetFromMs).toBe(TIMEOUT_MS);
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify']);
+      expect(h.steps.calls[0]?.budgetMs).toBe(TIMEOUT_MS);
+      expect(await db.store.getRun(run.id)).toMatchObject({
+        waitKind: 'review',
+        verifyIncomplete: null,
+        budgetFromMs: null,
+      });
+      expect(await named(run.id, 'verify.incomplete')).toHaveLength(1);
+    });
+
+    it('a retried verify incomplete again on the same head parks again with an attempt=2 comment; a replay posts nothing', async () => {
+      const { run, item } = await parkMaxTurns();
+      const head = run.headSha as string;
+      const n = run.prNumber as number;
+      await retry(h.ctx, { key: item.key }, owner());
+      h.steps.push({ result: { ok: false, errorCode: 'max-turns' } });
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({
+        state: 'waiting',
+        waitKind: 'review',
+        tier: 'full-review',
+        headSha: head,
+        verifyIncomplete: 'max-turns',
+      });
+      expect(await named(run.id, 'verify.incomplete')).toHaveLength(2);
+      const first = `factory-stamp: verify-incomplete run=${run.id} head=${head}`;
+      const comments = incompleteComments(n);
+      expect(comments).toHaveLength(2);
+      expect(comments[0]?.trimEnd().endsWith(first)).toBe(true);
+      expect(comments[1]?.trimEnd().endsWith(`${first} attempt=2`)).toBe(true);
+    });
+
+    it('a replayed attempt-2 park (its stamp already on the pull request) posts no second comment', async () => {
+      const { run, item } = await parkMaxTurns();
+      const head = run.headSha as string;
+      const n = run.prNumber as number;
+      await retry(h.ctx, { key: item.key }, owner());
+      // The comment a second park that crashed before its transaction posted: the same fixed text.
+      await h.forge.comment(
+        h.repo,
+        n,
+        stamped(renderVerifyIncompleteComment({ key: item.key, runId: run.id, cause: 'max-turns' }), {
+          purpose: 'verify-incomplete',
+          runId: run.id,
+          headSha: head,
+          attempt: 2,
+        }),
+      );
+      h.steps.push({ result: { ok: false, errorCode: 'max-turns' } });
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ waitKind: 'review', verifyIncomplete: 'max-turns' });
+      expect(incompleteComments(n)).toHaveLength(2);
+      expect(incompleteComments(n).filter((c) => c.trimEnd().endsWith(' attempt=2'))).toHaveLength(1);
+    });
+
+    it('retry, then a head move before the poll: budgetFromMs is kept and the new head is verified by a step', async () => {
+      const { run, item } = await parkTimeLimit();
+      await retry(h.ctx, { key: item.key }, owner());
+      const moved = await h.forge.pushAs(h.repo, run.branch, { authorId: h.forge.owner.id, files: { 'z.txt': 'z\n' } });
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({
+        state: 'waiting',
+        waitKind: 'ci',
+        headSha: moved,
+        budgetFromMs: TIMEOUT_MS,
+      });
+      await green(moved);
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify']);
+      expect(h.steps.calls[0]?.checkout?.commit).toBe(moved);
+      expect(await db.store.getRun(run.id)).toMatchObject({
+        state: 'waiting',
+        waitKind: 'review',
+        headSha: moved,
+        verifyIncomplete: null,
+        budgetFromMs: null,
+      });
+      expect(await failCheck(run.id)).toBe('no row');
+    });
+
+    it('retry of an in_review item that is not parked is still refused not-failed', async () => {
+      const { run, item } = await waitingRun(h);
+      await green(run.headSha as string);
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      await tick();
+      expect((await db.store.getWorkItem(item.id))?.state).toBe('in_review');
+      await expect(retry(h.ctx, { key: item.key }, owner())).rejects.toMatchObject({
+        code: 'conflict',
+        rule: 'not-failed',
+      });
+      expect(await db.store.getRun(run.id)).toMatchObject({ waitKind: 'review', budgetFromMs: null });
+      expect(await named(run.id, 'verify.retry')).toHaveLength(0);
     });
   });
 

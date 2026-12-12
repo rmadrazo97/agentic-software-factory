@@ -1256,7 +1256,8 @@ export const ACTIONS = {
     summary: 'New run from the same accepted brief, or triage again after a failed triage',
     input: z.object({ key: WorkItemKeySchema }).strict(),
     output: z.union([
-      z.object({ key: WorkItemKeySchema, runId: UuidSchema, state: z.literal('queued') }).strict(),
+      // GH-104 spec 3: `waiting`, a run parked by an incomplete verify verifies its head again.
+      z.object({ key: WorkItemKeySchema, runId: UuidSchema, state: z.enum(['queued', 'waiting']) }).strict(),
       z.object({ key: WorkItemKeySchema, state: z.literal('created') }).strict(),
     ]),
     doors: ALL_DOORS,
