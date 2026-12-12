@@ -7,6 +7,7 @@ import type { EffectiveAppSkill } from './app-skills.js';
 // AU-1: standing accept rules in the effective policy.
 import type { AutoAcceptRule } from './auto-accept.js';
 import type { CiRunnerDeclaration } from './ci-runners.js';
+import { type DecisionDoor, DecisionDoorsViewSchema } from './decision-doors.js';
 import type { DeployLaunchFields, DeployMode } from './deploy.js';
 import type { DeployModelKey, ModelAccount, OpenRouterRouteConfig } from './deploy-model.js';
 import type { Repo } from './ids.js';
@@ -415,6 +416,15 @@ export interface EffectivePolicy {
   /** `acceptFromTracker` (local policies only). Absent: the owner accepts on the CLI or the page only. */
   acceptFromTracker?: boolean;
   // ---- end AU-1 ----
+  /**
+   * GH-115 part 1: `decisionDoors` (local policies only), the doors on which the owner may decide
+   * (accept, adjust, cancel), in the order of `DECISION_DOORS`. Always set and always includes
+   * `cli`: `DEFAULT_DECISION_DOORS` (cli, console) when no local policy sets it. Read and shown
+   * only in this step; later changes check it with `decisionDoorOn`.
+   */
+  decisionDoors: DecisionDoor[];
+  /** GH-115 part 1: set (true) only when a local policy sets `decisionDoors` (else the default applies). */
+  decisionDoorsSet?: true;
   // ---- AU-16 ----
   /**
    * Set only when the local policy says `autopilot: true`: which settings the preset expanded (spec
@@ -746,6 +756,11 @@ export const ConfigViewSchema = z
       .nullable(),
     dailyRunCap: z.number().int().nonnegative(),
     paused: z.boolean(),
+    /**
+     * GH-115 part 1: the effective decision doors of the applied config (the default with none)
+     * and their origin. Absent: a service before GH-115.
+     */
+    decisionDoors: DecisionDoorsViewSchema.optional(),
     /** What `factory start` needs (plan §10): the fixed kit start text and the loopback MCP door. */
     session: z.object({ kitText: z.string().min(1).max(20_000), mcpUrl: z.url() }).strict(),
     /**

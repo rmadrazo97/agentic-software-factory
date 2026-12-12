@@ -41,7 +41,16 @@
 // guardrails layer (`autoAcceptPolicyProblems`); the table keeps only the rules both hold (equal
 // rules, first policy's order) and `acceptFromTracker` only when both say true, so it never widens.
 
-import type { EgressLevel, HistoryLevel, IsolationLevel, PolicySpec, ReviewSeverity, RiskLevel, Tier } from '@asf/api';
+import type {
+  DecisionDoor,
+  EgressLevel,
+  HistoryLevel,
+  IsolationLevel,
+  PolicySpec,
+  ReviewSeverity,
+  RiskLevel,
+  Tier,
+} from '@asf/api';
 import {
   EGRESS_ORDER as API_EGRESS_ORDER,
   ISOLATION_ORDER as API_ISOLATION_ORDER,
@@ -401,6 +410,20 @@ function autonomy(
   );
 }
 // ---- end AU-3, AU-4 ----
+// ---- GH-115 part 1: `decisionDoors` never widens: between local policies only the doors both list
+// stay on (both include `cli`, so it stays), in the first policy's order; a pack policy never sets
+// it (refused by `checkSubset`; the floor drops it anyway). ----
+function decisionDoors(
+  a: DecisionDoor[] | undefined,
+  b: DecisionDoor[] | undefined,
+  mode: Mode,
+): DecisionDoor[] | undefined {
+  const bv = mode === 'floor' ? undefined : b;
+  if (a === undefined) return bv === undefined ? undefined : [...bv];
+  if (bv === undefined) return [...a];
+  return a.filter((d) => bv.includes(d));
+}
+// ---- end GH-115 part 1 ----
 // ---- AU-17: `learn` (the learning switch) is min-like: off wins between local policies (`false` and
 // `true` give `false`), and a pack policy never switches it (refused by `checkSubset`; the floor drops
 // it anyway). ----
@@ -452,6 +475,8 @@ export function meet(a: PolicySpec, b: PolicySpec, mode: Mode = 'table'): Policy
       // AU-1
       autoAccept: autoAccept(a.autoAccept, b.autoAccept, mode),
       acceptFromTracker: acceptFromTracker(a.acceptFromTracker, b.acceptFromTracker, mode),
+      // GH-115 part 1
+      decisionDoors: decisionDoors(a.decisionDoors, b.decisionDoors, mode),
       // autonomy AU-3, AU-4
       ...autonomy(a, b, mode),
       // AU-17
