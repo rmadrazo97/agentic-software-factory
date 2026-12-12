@@ -16,6 +16,9 @@ import {
   type Run,
   type RunStep,
   ShaSchema,
+  STEP_BLOCKER_KINDS,
+  STEP_LIMITS,
+  type StepBlockerKind,
   StoreConflictError,
   // AU-16: the stored body (the served one plus an optional classification).
   StoredBriefBodySchema,
@@ -169,6 +172,57 @@ export async function parkRun(
       from: 'running',
       to: 'waiting',
       waitKind: w.kind,
+      expiresAt: i.expiresAt,
+      actor: i.actor,
+    });
+  });
+}
+
+/**
+ * GH-143 (spec GH-121/3): a `build` or `fix` step reported a blocker. One transaction: the masked
+ * reason as one `blocker` text row (expiring with the wait), `blocker_text_id`, `run.blocked
+ * { step, kind }` (no text) and `running → waiting (blocked)`. The item is not moved.
+ */
+export async function blockRun(
+  db: Db,
+  i: {
+    runId: string;
+    stepId: string;
+    step: 'build' | 'fix';
+    kind: StepBlockerKind;
+    maskedReason: string;
+    expiresAt: Date;
+    actor: Actor;
+  },
+): Promise<Run> {
+  if (!(STEP_BLOCKER_KINDS as readonly string[]).includes(i.kind))
+    throw new StoreInputError('run', 'unknown blocker kind');
+  if (i.step !== 'build' && i.step !== 'fix') throw new StoreInputError('run', 'only a build or fix step blocks');
+  if (i.maskedReason.length < 1 || i.maskedReason.length > STEP_LIMITS.blockerReason) {
+    throw new StoreInputError('run', 'blocker reason length');
+  }
+  return db.atomic(async (t) => {
+    const run = await lockRunRecord(t, i.runId);
+    if (run.state !== 'running') throw new StoreConflictError('state', `run is ${run.state}, cannot park`);
+    const text = await t.query<{ id: string }>(
+      `INSERT INTO run_text (kind, body, expires_at) VALUES ('blocker', $1, $2) RETURNING id`,
+      [i.maskedReason, i.expiresAt],
+    );
+    await t.query('UPDATE runs SET blocker_text_id = $2 WHERE id = $1', [run.id, text[0]?.id]);
+    await appendLog(t, {
+      event: 'run.blocked',
+      data: { step: i.step, kind: i.kind },
+      workItemId: run.workItemId,
+      runId: run.id,
+      stepId: i.stepId,
+      decision: 'info',
+      reason: null,
+      actor: i.actor,
+    });
+    return moveRunIn(t, run.id, {
+      from: 'running',
+      to: 'waiting',
+      waitKind: 'blocked',
       expiresAt: i.expiresAt,
       actor: i.actor,
     });

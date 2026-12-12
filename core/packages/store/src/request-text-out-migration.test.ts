@@ -152,7 +152,8 @@ describe('request text out: the migration file', () => {
   });
   it("names exactly the api's text kinds, none of them `request`", () => {
     const kinds = /run_text_kind_check\s+CHECK \(kind IN \(([^)]*)\)/.exec(text)?.[1] ?? '';
-    expect(kinds.match(/'[^']+'/g)?.map((w) => w.slice(1, -1))).toEqual([...RUN_TEXT_KINDS]);
+    // GH-143 appends `blocker` in its own migration (blocked-migration.test.ts).
+    expect(kinds.match(/'[^']+'/g)?.map((w) => w.slice(1, -1))).toEqual(RUN_TEXT_KINDS.filter((k) => k !== 'blocker'));
     expect(RUN_TEXT_KINDS as readonly string[]).not.toContain('request');
   });
 });

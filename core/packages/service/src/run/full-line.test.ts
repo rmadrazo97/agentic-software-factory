@@ -388,6 +388,77 @@ describe.skipIf(!hasDatabase)('parked waits expire', () => {
   });
 });
 
+describe.skipIf(!hasDatabase)('a build step that reports a blocker (GH-143, spec GH-121/3)', () => {
+  const REASON_MARKER = 'BLOCKER-REASON-MARKER-5521';
+  const blockedReport = (reason: string) => ({
+    summary: 'Could not finish.',
+    testsRun: [],
+    blocker: { kind: 'rule-conflict', reason },
+  });
+
+  it('publishes nothing, parks the run waiting (blocked) on the owner with the masked reason, and starts no later step', async () => {
+    w = await makeWorld('build_blocked');
+    const steps = recordSteps(w);
+    const { item, run } = await queuedRun(w);
+    // The step changed a file: still nothing is published.
+    script(w, item.key, 'edit', {
+      outputs: { build: blockedReport(`${REASON_MARKER} token ghp_${'a'.repeat(36)} ${'y'.repeat(200)}`) },
+    });
+    await w.run.worker.tick();
+
+    const parked = await w.store.getRun(run.id);
+    expect(parked).toMatchObject({ state: 'waiting', waitKind: 'blocked', prNumber: null, headSha: null });
+    expect(parked?.expiresAt?.getTime()).toBeGreaterThan(Date.now() + 13 * DAY);
+    expect(parked?.expiresAt?.getTime()).toBeLessThan(Date.now() + 15 * DAY);
+    expect((await w.store.getWorkItem(item.id))?.state).toBe('running');
+    expect(w.publisher.published).toHaveLength(0);
+    expect(await w.store.getRunningStep()).toBeNull();
+    expect(steps.map((s) => s.kind)).toEqual(['build']);
+
+    // One `blocker` text row, masked and capped at 300; the log holds the kinds only, never the text.
+    const stored = await w.store.getText(parked?.blockerTextId as string);
+    expect(stored).toContain(REASON_MARKER);
+    expect(stored).not.toContain(`ghp_${'a'.repeat(36)}`);
+    expect(stored?.length).toBeLessThanOrEqual(300);
+    const log = await events(w.store, run.id);
+    expect(log.filter((e) => e.event === 'run.blocked').map((e) => e.data)).toEqual([
+      { step: 'build', kind: 'rule-conflict' },
+    ]);
+    expect(JSON.stringify(log)).not.toContain(REASON_MARKER);
+
+    // `status` shows it waiting on the owner with the kind and the masked reason (CLI, not Slack).
+    const cli = (await w.http.call('status', { key: item.key })) as Extract<ActionOutput<'status'>, { kind: 'item' }>;
+    expect(cli.run).toMatchObject({ state: 'waiting', waitKind: 'blocked' });
+    expect(cli.run?.blocker).toEqual({ kind: 'rule-conflict', reason: stored });
+    const slack = (await w.http.call('status', { key: item.key }, caller('slack'))) as Extract<
+      ActionOutput<'status'>,
+      { kind: 'item' }
+    >;
+    expect(slack.run?.blocker).toBeUndefined();
+
+    // Nothing else starts on later ticks; only expiry (14 days) or a kill ends it.
+    await w.run.worker.tick();
+    await w.run.module.tick?.(w.ctx);
+    expect(steps.map((s) => s.kind)).toEqual(['build']);
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'blocked' });
+    w.clock.set(new Date(Date.now() + 15 * DAY));
+    await w.run.module.tick?.(w.ctx);
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'cancelled', reason: 'expired' });
+    expect((await w.store.getWorkItem(item.id))?.state).toBe('cancelled');
+    expect(w.publisher.published).toHaveLength(0);
+  });
+
+  it('a build step without a blocker publishes and waits on CI as before', async () => {
+    w = await makeWorld('build_unblocked');
+    const { item, run } = await queuedRun(w);
+    script(w, item.key, 'edit');
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
+    expect(w.publisher.published).toHaveLength(1);
+    expect((await events(w.store, run.id)).some((e) => e.event === 'run.blocked')).toBe(false);
+  });
+});
+
 describe.skipIf(!hasDatabase)('start checks lock and agents-md', () => {
   it('inv-24: no lock keeps every run queued (`lock`, no fallback); a refused or unlocked pack too; the step runs the locked pack', async () => {
     w = await makeWorld('lock');

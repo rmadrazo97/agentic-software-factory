@@ -167,8 +167,12 @@ describe('gates migration file', () => {
     const closeCheck = /close_reason IN \(([^)]*)\)/.exec(text)?.[1] ?? '';
     expect(closeCheck.match(/'[^']+'/g)?.map((w) => w.slice(1, -1))).toEqual([...CLOSE_REASONS]);
     const kinds = /run_text_kind_check\s+CHECK \(kind IN \(([^)]*)\)/.exec(text)?.[1] ?? '';
-    // v0.8 (V8-14, inv-70): `request` left in the removal migration (request-text-out-migration.test.ts).
-    expect(kinds.match(/'[^']+'/g)?.map((w) => w.slice(1, -1))).toEqual(['request', ...RUN_TEXT_KINDS]);
+    // v0.8 (V8-14, inv-70): `request` left in the removal migration (request-text-out-migration.test.ts);
+    // GH-143 appends `blocker` in its own migration (blocked-migration.test.ts).
+    expect(kinds.match(/'[^']+'/g)?.map((w) => w.slice(1, -1))).toEqual([
+      'request',
+      ...RUN_TEXT_KINDS.filter((k) => k !== 'blocker'),
+    ]);
   });
   it('keeps the two-value tier check (inv-43: no auto-merge tier)', () => {
     expect(text).not.toMatch(/runs_tier_check|auto-merge'/);

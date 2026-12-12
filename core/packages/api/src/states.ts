@@ -76,6 +76,13 @@ export type RunReason = (typeof RUN_REASONS)[number];
 export const NO_CHANGE_KINDS = ['no-change', 'blocked-prerequisite'] as const satisfies readonly RunReason[];
 export type NoChangeKind = (typeof NO_CHANGE_KINDS)[number];
 
+/**
+ * GH-143 (spec GH-121/3): what stopped a `build` or `fix` step (`StepReport.blocker.kind`): a rule
+ * it could not meet the brief within, access it lacked, or something else. The run parks `blocked`.
+ */
+export const STEP_BLOCKER_KINDS = ['rule-conflict', 'missing-access', 'other'] as const;
+export type StepBlockerKind = (typeof STEP_BLOCKER_KINDS)[number];
+
 /** GH-105: the one next action suggested with a no-change outcome. */
 export const NO_CHANGE_NEXT = ['retry-later', 'answer', 'close'] as const;
 export type NoChangeNext = (typeof NO_CHANGE_NEXT)[number];
@@ -96,8 +103,11 @@ export function defaultNoChangeNext(kind: NoChangeKind, reasonGiven: boolean): N
  * leave the run with `waiting → queued`; the item stays `running` while the run is parked.
  * v0.8 (plan-v0.8 3.5, identity 8; request ahead-v08-people 1): `level`, the run's accountable
  * person no longer holds Build at a step start; it expires after `LEVEL_WAIT_EXPIRY_DAYS`.
+ * GH-143 (spec GH-121/3): `blocked`, a `build` or `fix` step reported a blocker (`StepReport.blocker`):
+ * nothing was published, the masked reason is the run's `blocker` text row, and the run waits on
+ * the owner (kill, or expiry after `BLOCKED_WAIT_EXPIRY_DAYS`); no fix or verify starts. No resume.
  */
-export const WAIT_KINDS = ['ci', 'review', 'answer', 'accept', 'level'] as const;
+export const WAIT_KINDS = ['ci', 'review', 'answer', 'accept', 'level', 'blocked'] as const;
 export type WaitKind = (typeof WAIT_KINDS)[number];
 
 export const STEP_STATES = ['running', 'ok', 'failed', 'killed'] as const;
@@ -152,6 +162,8 @@ export const RUN_TEXT_KINDS = [
    * masked; evidence kept only when the mask leaves it unchanged), stored against the raiser's run.
    */
   'raised',
+  /** GH-143: a blocked run's reason (`StepReport.blocker.reason`), masked and capped at 300. */
+  'blocker',
 ] as const;
 export type RunTextKind = (typeof RUN_TEXT_KINDS)[number];
 
@@ -388,6 +400,8 @@ export const CI_WAIT_EXPIRY_DAYS = 14;
 export const LEVEL_WAIT_EXPIRY_DAYS = 14;
 /** v0.3 §3.1 step 7 (runtime 8): a run parked on `answer` is cancelled `expired` after this. */
 export const ANSWER_WAIT_EXPIRY_DAYS = 14;
+/** GH-143: a run parked `blocked` is cancelled `expired` after this (the same span as `answer`). */
+export const BLOCKED_WAIT_EXPIRY_DAYS = ANSWER_WAIT_EXPIRY_DAYS;
 /** v0.3 §3.1 step 6: a run waiting on the accept of a changed-criteria draft expires with that draft. */
 export const ACCEPT_WAIT_EXPIRY_DAYS = DRAFT_BRIEF_EXPIRY_DAYS;
 /**

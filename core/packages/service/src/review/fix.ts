@@ -24,6 +24,7 @@ import { type Pr, type Review, readTar, type TarEntry } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
 import { createFollowUp } from '../items/follow-up.js';
 import { trackerUpdatesOf } from '../items/updates.js';
+import { blockedComment, parkBlocked } from '../run/blocked.js';
 import { levelGate } from '../run/level.js';
 import { deferRun } from '../run/proxy-lost.js';
 import { checkWriteScope } from '../run/scope.js';
@@ -228,6 +229,22 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   const report = result.result.ok ? StepReportSchema.safeParse(result.result.structured) : null;
   // Issue #12: the check that failed it (no structured result, or one that does not parse).
   if (!report?.success) return failRun(ctx, run.id, 'harness', report ? 'report-parse' : 'no-report');
+  if (report.data.blocker) {
+    // GH-143: a blocker no fix can clear. Nothing is published; the run parks `waiting (blocked)`
+    // (the fix still counts toward the budget), and one fixed-text comment gives the masked reason.
+    let masked: string;
+    try {
+      masked = await parkBlocked(ctx, run, result.stepId, 'fix', report.data.blocker);
+    } catch (err) {
+      if (err instanceof StoreConflictError && err.code === 'state') return; // killed meanwhile
+      ctx.log.warn('review.block_failed', { runId: run.id, error: errorName(err) });
+      return failRun(ctx, run.id, 'harness', 'park-failed');
+    }
+    await ctx.forge
+      .comment(f.repo, f.pr.number, blockedComment(masked))
+      .catch(() => ctx.log.warn('review.comment_failed', { runId: run.id }));
+    return;
+  }
   const p = await publish(report.data);
   if (p === 'ended') return;
   if (!p) return failRun(ctx, run.id, 'sandbox', result.worktree ? undefined : 'no-worktree');

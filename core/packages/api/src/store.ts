@@ -66,6 +66,7 @@ import type {
   RunTextKind,
   RunTrigger,
   StartClass,
+  StepBlockerKind,
   Tier,
   WaitKind,
 } from './states.js';
@@ -844,6 +845,22 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
     wait:
       | { kind: 'answer'; maskedQuestionsJson: string; count: number }
       | { kind: 'accept'; draft: BriefBody; sha256: string; draftExpiresAt: Date };
+    expiresAt: Date;
+    actor: Actor;
+  }): Promise<Run>;
+  /**
+   * GH-143 (spec GH-121/3): parks a `running` run whose `build` or `fix` step reported a blocker:
+   * stores `maskedReason` (already masked and capped by the caller) as one `blocker` text row
+   * expiring with the wait, sets `blocker_text_id`, logs `run.blocked { step, kind }` (no text) and
+   * moves the run `running → waiting (blocked)` with `runs.expires_at = expiresAt`. The item is
+   * not moved. One transaction. Refuses (`StoreConflictError` 'state') a run not `running`.
+   */
+  blockRun(i: {
+    runId: string;
+    stepId: string;
+    step: 'build' | 'fix';
+    kind: StepBlockerKind;
+    maskedReason: string;
     expiresAt: Date;
     actor: Actor;
   }): Promise<Run>;

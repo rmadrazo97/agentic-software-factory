@@ -76,6 +76,7 @@ export function bindQueries(db: Db): StoreQueries {
     setLastFailed: (i) => state.setLastFailed(db, i),
 
     parkRun: (i) => fullLine.parkRun(db, i),
+    blockRun: (i) => fullLine.blockRun(db, i),
     answerRun: (i) => fullLine.answerRun(db, i),
     resumeWithBrief: (i) => fullLine.resumeWithBrief(db, i),
     requeueRun: (i) => fullLine.requeueRun(db, i),
