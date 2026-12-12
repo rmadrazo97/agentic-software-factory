@@ -28,7 +28,11 @@ describe('GH-143 blocked migration file', () => {
     const waits = quoted(/runs_wait_kind_check CHECK \(wait_kind IN \(([^)]*)\)/.exec(text)?.[1]);
     expect(waits).toEqual([...WAIT_KINDS]);
     expect(waits).toEqual(['ci', 'review', 'answer', 'accept', 'level', 'blocked']);
-    const kinds = quoted(/run_text_kind_check\s+CHECK \(kind IN \(([^)]*)\)/.exec(text)?.[1]);
+    // Two branches: the api's list, and the same list after `request` for a database that has not run
+    // `20261207000000002_request_text_out` (whose check still allows `request`). Nothing else.
+    const lists = [...text.matchAll(/run_text_kind_check\s+CHECK \(kind IN \(([^)]*)\)/g)].map((m) => quoted(m[1]));
+    expect(lists).toHaveLength(2);
+    const kinds = lists.find((l) => !l?.includes('request'));
     expect(kinds).toEqual([...RUN_TEXT_KINDS]);
     expect(kinds).toEqual([
       'brief',
@@ -41,19 +45,36 @@ describe('GH-143 blocked migration file', () => {
       'raised',
       'blocker',
     ]);
+    expect(lists.find((l) => l?.includes('request'))).toEqual(['request', ...RUN_TEXT_KINDS]);
+    // `request` is kept only where the current check already allows it.
+    expect(text).toMatch(/pg_get_constraintdef\(oid\) LIKE '%''request''%' INTO keeps_request/);
+    expect(text).toMatch(/IF keeps_request IS NULL THEN\s+RAISE EXCEPTION/);
   });
 
   it('is forward only and writes no row', () => {
     expect(text.startsWith('-- Up Migration\n')).toBe(true);
     const sql = text.replace(/--[^\n]*/g, '');
     expect(sql).not.toMatch(/down migration/i);
-    // Every statement is an ALTER TABLE (`ON DELETE SET NULL` is the new column's reference rule).
+    expect(sql).not.toMatch(/\b(INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|TRUNCATE|COPY)\b/i);
+    // The one DO block only drops and re-adds the text kind check.
+    const blocks = [...sql.matchAll(/DO \$\$([\s\S]*?)\$\$;/g)].map((m) => m[1] ?? '');
+    expect(blocks).toHaveLength(1);
+    const altered = [...(blocks[0] ?? '').matchAll(/ALTER TABLE (\w+) (DROP|ADD) CONSTRAINT (\w+)/g)].map((m) =>
+      m.slice(1).join(' '),
+    );
+    expect(altered).toEqual([
+      'run_text DROP run_text_kind_check',
+      'run_text ADD run_text_kind_check',
+      'run_text ADD run_text_kind_check',
+    ]);
+    // Every other statement is an ALTER TABLE (`ON DELETE SET NULL` is the new column's reference rule).
     const statements = sql
+      .replace(/DO \$\$[\s\S]*?\$\$;/g, '')
       .split(';')
       .map((x) => x.trim())
       .filter(Boolean);
-    expect(statements.length).toBe(5);
-    for (const st of statements) expect(st).toMatch(/^ALTER TABLE (runs|run_text) /);
+    expect(statements.length).toBe(3);
+    for (const st of statements) expect(st).toMatch(/^ALTER TABLE runs /);
   });
 });
 
