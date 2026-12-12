@@ -107,6 +107,13 @@
 // step for a `noChange` reason (a fix step leaves it out, since the fix step does not read one).
 // Only `kitText.build` and `kitText.fix` moved; every schema, stdin sentence, golden and the
 // session text are unchanged. Re-recorded for those two hashes only, for the owner's accepted brief.
+//
+// GH-104 spec 3 (retry a verify-incomplete item from verify): the `retry` output's `state` widens
+// to `'queued' | 'waiting'` (`waiting`: the parked run verifies its pull request head again, no new
+// run), and the log gains the `verify.retry` event, which the `status` output's events carry. Only
+// the `retry` and `status` output schemas' hashes moved; every input, every other output and every
+// MCP tool's listed schema are unchanged. Re-recorded for those two outputs only, for the owner's
+// accepted brief (specs/GH-104/3-retry-from-verify.md).
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

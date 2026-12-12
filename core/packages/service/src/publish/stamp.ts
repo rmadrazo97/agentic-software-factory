@@ -13,6 +13,11 @@ export interface CommentStamp {
   runId: string | null;
   /** The head commit it speaks about. */
   headSha: string;
+  /**
+   * GH-104 spec 3: the attempt on the same run and head (an integer, at least 2), for a comment the
+   * service posts again on purpose. Absent for the first attempt, so that stamp is unchanged.
+   */
+  attempt?: number;
 }
 
 /**
@@ -30,7 +35,10 @@ export function stampLine(s: CommentStamp): string {
   if (!PURPOSE.test(s.purpose)) throw new Error('bad stamp purpose');
   if (s.runId !== null && !RUN_ID.test(s.runId)) throw new Error('bad stamp run');
   if (!SHA.test(s.headSha)) throw new Error('bad stamp head');
-  return `factory-stamp: ${s.purpose} run=${s.runId ?? 'session'} head=${s.headSha}`;
+  if (s.attempt !== undefined && !(Number.isSafeInteger(s.attempt) && s.attempt >= 2))
+    throw new Error('bad stamp attempt');
+  const attempt = s.attempt !== undefined ? ` attempt=${s.attempt}` : '';
+  return `factory-stamp: ${s.purpose} run=${s.runId ?? 'session'} head=${s.headSha}${attempt}`;
 }
 
 /** `body` with the stamp as its last line. */

@@ -450,13 +450,22 @@ async function parkIncomplete(
   } catch {
     statusSet = null;
   }
+  // GH-104 spec 3: a retried verify incomplete again on the same head posts a new comment
+  // (attempt 2, 3, ...). Counted from the rows written before this park's transaction, so a park
+  // redone after a crash computes the same attempt and finds its own stamp.
+  const attempt = 1 + (await incompleteRowsOn(ctx, run.id, pr.headSha));
   // Posted before the transaction, so a park redone after a crash finds its own stamp (inv-23).
   const posted = await postStampedComment({
     forge: ctx.forge,
     ownComments: (r, n) => ctx.forge.ownComments(r, n),
     repo: v.repo,
     prNumber: pr.number,
-    stamp: { purpose: 'verify-incomplete', runId: run.id, headSha: pr.headSha },
+    stamp: {
+      purpose: 'verify-incomplete',
+      runId: run.id,
+      headSha: pr.headSha,
+      ...(attempt > 1 ? { attempt } : {}),
+    },
     body: renderVerifyIncompleteComment({ key: v.item.key, runId: run.id, cause }),
   }).then(
     () => true,
@@ -495,6 +504,18 @@ async function parkIncomplete(
   }
   ctx.log.warn('review.verify_incomplete', { runId: run.id, cause });
   return { posted, statusSet, verdict: null };
+}
+
+/** GH-104 spec 3: how many `verify.incomplete` rows the run has for `headSha`. */
+async function incompleteRowsOn(ctx: ServiceContext, runId: string, headSha: string): Promise<number> {
+  let n = 0;
+  let afterId: number | undefined;
+  for (;;) {
+    const page = await ctx.store.listLog({ runId, ...(afterId !== undefined ? { afterId } : {}), limit: 1000 });
+    for (const e of page) if (e.event === 'verify.incomplete' && e.data.headSha === headSha) n++;
+    if (page.length < 1000) return n;
+    afterId = page[page.length - 1]?.id;
+  }
 }
 
 type TierFacts = { app: string; pr: Pr; repo: Repo; config: EffectiveConfig; route?: ItemRoute | null };

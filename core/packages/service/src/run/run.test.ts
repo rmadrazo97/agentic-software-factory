@@ -718,6 +718,9 @@ describe.skipIf(!hasDatabase)('status and retry', () => {
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'harness' });
     const r = await w.http.call('retry', { key: item.key });
     if (!('runId' in r)) throw new Error('expected a new run'); // GH-118: the answer is a union
+    // GH-104 spec 3: a failed item still gets a new queued run (not the failed one).
+    expect(r).toMatchObject({ key: item.key, state: 'queued' });
+    expect(r.runId).not.toBe(run.id);
     await expect(w.http.call('retry', { key: item.key })).rejects.toMatchObject({ code: 'conflict' });
     expect((await w.store.getRun(r.runId))?.appCommit).toBe((await w.forge.defaultBranch(w.repo)).sha);
   });
