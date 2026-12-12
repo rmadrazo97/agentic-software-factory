@@ -457,6 +457,8 @@ export const TERMINAL_RUN_STATES: readonly RunState[] = ['done', 'failed', 'canc
  * requeued after a crash: §3.1 steps 3 and 6, §3.3). A parked item stays `running`.
  * v0.5 review F1: `failed → cancelled` is `close` or the expiry of an agent item whose triage
  * failed (`isUndecidedItem`); the store refuses it for any other item.
+ * GH-118: `failed → created` is `retry` of an item whose triage failed (no run, no brief): triage
+ * runs again from the stored request text. The store refuses it for an item with a run.
  */
 export const ITEM_TRANSITIONS: Readonly<Record<ItemState, readonly ItemState[]>> = {
   created: ['triaged', 'failed', 'cancelled'],
@@ -465,7 +467,7 @@ export const ITEM_TRANSITIONS: Readonly<Record<ItemState, readonly ItemState[]>>
   running: ['in_review', 'queued', 'failed', 'cancelled'],
   in_review: ['running', 'merged', 'failed', 'cancelled'],
   merged: [],
-  failed: ['queued', 'cancelled'],
+  failed: ['queued', 'cancelled', 'created'],
   cancelled: ['queued'],
 };
 

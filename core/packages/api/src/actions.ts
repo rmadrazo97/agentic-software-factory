@@ -30,6 +30,7 @@ import { ChatUserKeySchema, type DoorKind } from './door.js';
 import { ApiError, type ApiErrorCode } from './errors.js';
 import {
   BRIEF_REFUSAL_CHECKS,
+  HARNESS_ERROR_CODES,
   PUBLISH_CHECKS,
   REQUEST_REFUSAL_CHECKS,
   RunLogEntryWireSchema,
@@ -1157,6 +1158,11 @@ export const ACTIONS = {
               state: z.enum(STEP_STATES),
               startedAt: TimestampSchema,
               endedAt: TimestampSchema.nullable(),
+              /**
+               * GH-118: the harness's error code of an ended step (`step.ended`), e.g. `max-turns`
+               * for a triage that ran out of turns. Absent: none, the step runs, or an older service.
+               */
+              errorCode: z.enum(HARNESS_ERROR_CODES).optional(),
             })
             .strict()
             .nullable(),
@@ -1229,12 +1235,18 @@ export const ACTIONS = {
    * from the requester's open `session/<key>` pull request head when there is one, and is refused
    * (rule `session-head-*`, `SESSION_HEAD_REFUSAL_RULES`) when that head fails the hand-over check.
    * v0.3: on every door (Slack shows a refusal's rule code).
+   * GH-118: on a `failed` item whose triage failed (no run, no brief) and whose request text is
+   * still stored, the item goes back to `created` and triage runs again from that text (the answer
+   * has no `runId`). With no stored text it is refused as before (`no-accepted-brief`).
    */
   retry: action({
     name: 'retry',
-    summary: 'New run from the same accepted brief',
+    summary: 'New run from the same accepted brief, or triage again after a failed triage',
     input: z.object({ key: WorkItemKeySchema }).strict(),
-    output: z.object({ key: WorkItemKeySchema, runId: UuidSchema, state: z.literal('queued') }).strict(),
+    output: z.union([
+      z.object({ key: WorkItemKeySchema, runId: UuidSchema, state: z.literal('queued') }).strict(),
+      z.object({ key: WorkItemKeySchema, state: z.literal('created') }).strict(),
+    ]),
     doors: ALL_DOORS,
     path: '/v1/retry',
     mcpTool: 'retry',

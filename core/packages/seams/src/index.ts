@@ -104,6 +104,7 @@ export {
   isolationSatisfies,
   isRaiseStepKind,
   isRepoWriter,
+  isTriageTurns,
   KEY_FORM_CHECKS,
   KEY_PLACEHOLDER_RE,
   KEY_PREFIX_RE,

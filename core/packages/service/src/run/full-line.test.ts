@@ -731,6 +731,7 @@ describe.skipIf(!hasDatabase)('route onboard', () => {
     const head = await w.forge.defaultBranch({ owner: OWNER.login, name: 'shop' });
     const r = await w.http.call('retry', { key: item.key });
     expect(r).toMatchObject({ key: item.key, state: 'queued' });
+    if (!('runId' in r)) throw new Error('expected a new run'); // GH-118: the answer is a union
     const again = await w.store.getRun(r.runId);
     expect(again).toMatchObject({ app: 'shop', appCommit: head.sha, state: 'queued' });
     expect(again?.id).not.toBe(run.id);

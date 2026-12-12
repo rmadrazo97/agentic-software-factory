@@ -717,6 +717,7 @@ describe.skipIf(!hasDatabase)('status and retry', () => {
     await w.run.worker.tick();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'harness' });
     const r = await w.http.call('retry', { key: item.key });
+    if (!('runId' in r)) throw new Error('expected a new run'); // GH-118: the answer is a union
     await expect(w.http.call('retry', { key: item.key })).rejects.toMatchObject({ code: 'conflict' });
     expect((await w.store.getRun(r.runId))?.appCommit).toBe((await w.forge.defaultBranch(w.repo)).sha);
   });

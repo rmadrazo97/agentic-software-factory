@@ -29,6 +29,8 @@ export {
   GET_STEP_INPUT_TOOL_ID,
   HARNESS_HOSTS,
   isRaiseStepKind,
+  // GH-118: the range of a long request's triage turns (`LaunchInput.triageTurns`).
+  isTriageTurns,
   MCP_SERVER_NAME,
   parseClaudeVersion,
   // v0.5 §3.1 step 1: the `raise` tool as `claude` sees it, added to `--allowedTools` per launch

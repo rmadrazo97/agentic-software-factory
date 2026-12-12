@@ -890,6 +890,8 @@ export class Executor implements StepExecutor {
                 i.kind === 'verify'
                 ? (i.maxTurns ?? STEP_LIMITS.verifyTurns)
                 : stepMaxTurns(config),
+        // GH-118: a long request's triage turns (the harness holds them to the fixed ceiling).
+        ...(i.kind === 'triage' && i.triageTurns !== undefined ? { triageTurns: i.triageTurns } : {}),
         // The door's bound address, not the configured port (a test binds port 0).
         ...(token ? { mcp: { url: ctx.mcpUrl(), token } } : {}),
         // AU-19: `stepOutputJsonSchema(i.kind)`, or with `visuals` when offered. Autonomy AU-4: the

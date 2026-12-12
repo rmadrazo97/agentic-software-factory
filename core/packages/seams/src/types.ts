@@ -289,6 +289,12 @@ export interface LaunchInput {
    * 30 to 60; anything else is refused); triage and the other fixed kinds use their fixed turns.
    */
   maxTurns: number;
+  /**
+   * GH-118: triage only, its turns for a long request (`isTriageTurns`: from
+   * `STEP_LIMITS.triageTurns` to `STEP_LIMITS.triageTurnsMax`). Absent: the fixed `triageTurns`.
+   * A harness throws when it is set on another kind or out of range.
+   */
+  triageTurns?: number;
   /** Absent only for triage. */
   mcp?: { url: string; token: string };
   /** The step's output JSON Schema (`stepOutputJsonSchema(kind)`). */

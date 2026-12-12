@@ -260,11 +260,11 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "retry": {
       "input": "81ef343912a21c850ac3d404122281fd371365547e593ab96b47bc8dce3d002b",
-      "output": "755926c4583e5f873638e9bd9b5896b8e775ca4a0ba3b4509b179b2330970fbc",
+      "output": "951fa70ba2ad9f3622ce8c7012a44360a660788ab27048393627a33bb4d1bb74",
     },
     "status": {
       "input": "10102489f5a0154f5a42f65158e5efa062f4191d6dba3be91e9c7b91fe4f2ac1",
-      "output": "e5a87af42947f547bf06ca6aaa88c5706a9d1f65936c0ff1ad5cd08da4942530",
+      "output": "5686a9cb35a5eec30ebd076d2d49ffe04b696787107b02baec745b4349b9345a",
     },
     "takeover": {
       "input": "8ee868a46c4fff33c0fc986e42c027739d7688f6fc1c3a233cde064722511bc6",
