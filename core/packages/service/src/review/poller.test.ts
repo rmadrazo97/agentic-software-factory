@@ -133,7 +133,8 @@ d('review poller', () => {
       result: {
         structured: {
           ...STEP_REPORT,
-          blocker: { kind: 'missing-access', reason: `${marker} needs ghp_${'b'.repeat(36)} ${'z'.repeat(400)}` },
+          // Within the schema's 300 (spec GH-121/3); a longer reason is refused as `report-parse`.
+          blocker: { kind: 'missing-access', reason: `${marker} needs ghp_${'b'.repeat(36)} ${'z'.repeat(200)}` },
         },
       },
     });
