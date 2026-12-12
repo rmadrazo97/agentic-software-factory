@@ -5,6 +5,7 @@
 // v0.5 (V5-9): number 8 from `Forge.checks` (`digest-health.ts`), raised per agent and `unverified`
 // from `store.raisedItems`, and the auto-merge block from the `automerge.report` rows.
 // Cadence (decision 51, Solo): weekly; the Slack door posts the week that just ended once.
+// V1 plan, item 9: `results` from each merged request's own log, read to its end.
 // v0.8 (V8-6): the heartbeat blocks, the no-owner line, the value note line, the host sessions and
 // v0.7's month line (`digest-launch.ts`), each read on its own and left out when it cannot be read.
 import {
@@ -12,6 +13,7 @@ import {
   DIGEST_NEEDS_YOU_MAX,
   type DigestView,
   DigestViewSchema,
+  type EffectiveConfig,
   type IsoWeek,
   type NeedsYouRow,
   type Repo,
@@ -20,6 +22,7 @@ import {
 } from '@asf/api';
 import type { Caller, Digests, ServiceContext } from '../context.js';
 import { localModeViewOf } from '../local-mode.js';
+import { teamSize } from '../value/facts.js';
 import { type AutoMergeRun, autoMergeBlock, autoMergeRuns, isLaterChange, revertedAfter } from './digest-automerge.js';
 import {
   buildDigest,
@@ -29,6 +32,8 @@ import {
   limitFailedRuns,
   MERGE_RATE_DAYS,
   mergedItems,
+  type RequestEffort,
+  requestEffort,
   weekBounds,
 } from './digest-build.js';
 import { defenceDigest } from './digest-defence.js';
@@ -64,6 +69,7 @@ export interface DigestOptions {
 export function createDigests(ctx: DigestContext, o: DigestOptions = {}): Digests {
   // AU-12 (#22): forge reads remembered across builds (`digest-reads.ts`).
   const forgeCache = createForgeCache(o.forge);
+  const requests: MergedRequests = new Map();
   return {
     async build(week, reader) {
       // AU-12 (#22): this build's reads, batched and remembered; the three parts read at once.
@@ -71,11 +77,11 @@ export function createDigests(ctx: DigestContext, o: DigestOptions = {}): Digest
       // Decision 80: local mode heads the digest (absent in cloud mode).
       const local = localModeViewOf(c.config);
       if (o.launch === false) {
-        return { ...(await buildFor(c, week, reader)), ...(local ? { localMode: local } : {}) };
+        return { ...(await buildFor(c, week, reader, requests)), ...(local ? { localMode: local } : {}) };
       }
       const { start, end } = weekBounds(week);
       const [base, launch, defence] = await Promise.all([
-        buildFor(c, week, reader),
+        buildFor(c, week, reader, requests),
         launchDigest(c, week, start, end),
         // v0.8 agentic defence (VS-6): the watch's and the alerts' lines, each absent while off.
         defenceDigest(c, start, end),
@@ -114,7 +120,12 @@ async function rowsBetween(
   return rows;
 }
 
-async function buildFor(ctx: DigestContext, week: IsoWeek, reader: Caller): Promise<DigestView> {
+async function buildFor(
+  ctx: DigestContext,
+  week: IsoWeek,
+  reader: Caller,
+  requests: MergedRequests,
+): Promise<DigestView> {
   const { start, end } = weekBounds(week);
   const now = ctx.clock.now();
   const from4 = new Date(end.getTime() - 4 * WEEK_MS);
@@ -143,8 +154,15 @@ async function buildFor(ctx: DigestContext, week: IsoWeek, reader: Caller): Prom
       ? revertsOrNull(ctx, config === null ? null : Object.values(config.apps).map((a) => a.repo), hbFrom, horizon)
       : Promise.resolve(null);
 
+  // `results`: not read when the window shows counts only.
+  const requestsRead = Promise.all(
+    window.countsOnly ? [] : [...merged].map(([id, at]) => mergedRequest(ctx, requests, id, at)),
+  );
+
   const [
     leadStart,
+    mergedRequests,
+    reviewers,
     firstPublished,
     factoryMerges,
     reverts,
@@ -158,6 +176,8 @@ async function buildFor(ctx: DigestContext, week: IsoWeek, reader: Caller): Prom
   ] = await Promise.all([
     // Number 2's start per merged item, and number 5's opening per run published in the window.
     leadStarts(ctx, [...merged.keys()]),
+    requestsRead,
+    requestsRead.then((all) => reviewersOf(ctx, config, all)),
     firstPublishes(ctx, [...published]),
     number3 ? factoryMergeShas(ctx, end) : Promise.resolve(new Set<string>()),
     revertsRead,
@@ -175,6 +195,8 @@ async function buildFor(ctx: DigestContext, week: IsoWeek, reader: Caller): Prom
     window,
     rows,
     leadStart,
+    efforts: mergedRequests.flatMap((m) => m.effort ?? []),
+    reviewers,
     firstPublished,
     factoryMerges,
     reverts,
@@ -208,6 +230,82 @@ async function leadStarts(ctx: DigestContext, itemIds: readonly string[]): Promi
     if (s !== null) out.set(itemId, s);
   });
   return out;
+}
+
+/** What `results` needs of one merged request: a few facts, never its log. */
+interface MergedRequest {
+  itemId: string;
+  mergedAt: Date;
+  /** Null: the log does not hold the request. */
+  effort: RequestEffort | null;
+  /** The pull request that merged. */
+  prNumber: number | null;
+}
+
+/** Remembered across builds: a request's log up to its merge no longer changes, so it is read once. */
+type MergedRequests = Map<string, Promise<MergedRequest>>;
+
+function mergedRequest(ctx: DigestContext, known: MergedRequests, id: string, mergedAt: Date): Promise<MergedRequest> {
+  const key = `${id}:${mergedAt.getTime()}`;
+  const hit = known.get(key);
+  if (hit) return hit;
+  const read = readMergedRequest(ctx, id, mergedAt);
+  known.set(key, read);
+  read.catch(() => known.delete(key)); // a failed read is never remembered
+  return read;
+}
+
+/**
+ * The item's whole log. The first page is the one `leadStarts` reads (batched and remembered for the
+ * build); a longer log pages on. A queued run adds a `run.claimed` row on every round of the worker:
+ * those make the long logs, say nothing here and are dropped as they come.
+ */
+async function readMergedRequest(ctx: DigestContext, itemId: string, mergedAt: Date): Promise<MergedRequest> {
+  const log: RunLogEntry[] = [];
+  let afterId: number | undefined;
+  for (;;) {
+    const page = await ctx.store.listLog({
+      workItemId: itemId,
+      limit: HISTORY_PAGE,
+      ...(afterId === undefined ? {} : { afterId }),
+    });
+    log.push(...page.filter((r) => r.event !== 'run.claimed'));
+    afterId = page.at(-1)?.id;
+    if (page.length < HISTORY_PAGE) break;
+  }
+  const published = log.findLast((r) => r.event === 'publish.done' && r.at <= mergedAt);
+  const prNumber = published?.event === 'publish.done' ? published.data.prNumber : null;
+  return { itemId, mergedAt, effort: requestEffort(log, mergedAt), prNumber };
+}
+
+/**
+ * `results`' three-reviewer rule (inv-74), as number 4 counts it: the distinct people who reviewed a
+ * merged request's pull request first. Only the count leaves this function. 0, so hidden, at Solo, with
+ * no applied config, and when the forge cannot say. The heartbeat block reads the same review events, so
+ * they are read once; only when that block cannot be built are they this function's own reads.
+ */
+async function reviewersOf(
+  ctx: DigestContext,
+  config: EffectiveConfig | null,
+  requests: readonly MergedRequest[],
+): Promise<number> {
+  if (config === null || teamSize(config) === 'solo') return 0;
+  try {
+    const firsts = await Promise.all(
+      requests.map(async ({ itemId, mergedAt, prNumber }) => {
+        const app = (await ctx.store.getWorkItem(itemId))?.app;
+        const repo = app === undefined ? undefined : config.apps[app]?.repo;
+        if (repo === undefined || prNumber === null) return undefined;
+        const events = await ctx.forge.reviewEvents(repo, prNumber);
+        const reviews = events.filter((e) => e.kind === 'review' && e.at <= mergedAt);
+        return reviews.sort((a, b) => a.at.getTime() - b.at.getTime())[0]?.userId;
+      }),
+    );
+    return new Set(firsts.filter((u) => u !== undefined)).size;
+  } catch {
+    ctx.log.warn('observe.digest.reviewers-unavailable', { merged: requests.length });
+    return 0;
+  }
 }
 
 /** Number 5's opening per run: its first `publish.done`. */
