@@ -323,7 +323,8 @@ async function ownerPersonActor(ctx: ServiceContext): Promise<Actor> {
 
 /**
  * A merged pull request: the merge hook first (v0.3), then run `done`, item `merged`, with the
- * merge row, in one transaction. False when the hook failed and nothing was recorded.
+ * merge row, in one transaction. False when the hook failed and nothing was recorded. `mergeSha`: the
+ * commit on the default branch, merged by the service or by hand; null when the forge names none.
  */
 export async function finishMerged(
   ctx: ServiceContext,

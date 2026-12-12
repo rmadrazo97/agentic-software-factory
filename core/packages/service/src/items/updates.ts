@@ -31,6 +31,8 @@
 // (`reviewRef`, `pr:…`): a restart posts none, a new head gets its own, and a head gets a second one only
 // when its answer changed (a conflict after "ready", or a retried verify that passed).
 // It replaces the "ready for review", "stuck" and conflict comments.
+// R5: when a push ended the owner's earlier approval, the hand-over of the new head says so and why
+// (`endedApproval`), so nobody is asked twice without a reason.
 //
 // Whole-release review fixes (agent Q):
 // - Q-M1, Q-M2: a change the service merges by itself (`review/merge-path.ts`: an auto-merge candidate
@@ -69,7 +71,7 @@ import type {
   WaitKind,
   WorkItem,
 } from '@asf/api';
-import { effectiveRisk, mermaidBlockFor, riskLine, riskWithin } from '@asf/api';
+import { effectiveRisk, mermaidBlockFor, opaqueIdOfActor, riskLine, riskWithin } from '@asf/api';
 import type { ServiceContext } from '../context.js';
 import { autoMergeModeOf, reviewsOptional } from '../gates/auto-merge.js';
 // AU-16
@@ -77,7 +79,7 @@ import { autoAcceptRuleFor } from '../intake/auto-accept.js';
 import { displayLine, prUrl, repoOf } from '../intake/common.js';
 // Issue #69
 import { pastQuestionBackstop, QUESTION_ROUNDS_BACKSTOP } from '../intake/triage.js';
-import type { DecisionWhy } from '../plain/table.js';
+import { type DecisionWhy, type Fix, fixWhy } from '../plain/table.js';
 import { postStampedComment } from '../publish/stamp.js';
 // T-L3
 import { conflictFixOn } from '../review/conflict.js';
@@ -623,6 +625,11 @@ async function handOverUpdate(
   }
   const repo = repoOf(config, item.app);
   const owner = (await requesterOf(d, item)) === d.config.owner.id;
+  const ended = await endedApproval(d, run);
+  const say = (reader: { owner: boolean }) => {
+    const text = handOverText(item, run, why, reader);
+    return ended ? `${stop(text)}\n\n${endedText(ended, reader)}` : text;
+  };
   return {
     kind: 'hand-over',
     ref: reviewRef(run.id, run.headSha, why),
@@ -630,7 +637,7 @@ async function handOverUpdate(
     title: titleOf(await briefs.latest(item)),
     why,
     // The issue's readers are not all the owner: "ready for you" only where the owner asked.
-    text: handOverText(item, run, why, { owner }),
+    text: say({ owner }),
     url: run.prNumber ? repoUrl(config, item, run.prNumber) : null,
     ...(why === 'ready' && approve ? { approve } : {}),
     ...(why === 'ready' && person !== null && person !== 'manual' ? { person } : {}),
@@ -642,10 +649,54 @@ async function handOverUpdate(
             number: run.prNumber,
             runId: run.id,
             headSha: run.headSha,
-            text: handOverText(item, run, why, { owner: true }),
+            text: say({ owner: true }),
           }
         : null,
   };
+}
+
+/**
+ * R5: the owner's last word on the change was an approval of an earlier head, which the push of a newer
+ * one ended: the fix that replaced the approved head (null: another push, or not known). Null: no
+ * approval ended. Stored rows only; only the configured owner's reviews count (`reviewAction`).
+ */
+async function endedApproval(d: UpdatesDeps, run: Run): Promise<{ fix: Fix | null } | null> {
+  let last: { reviewId: number; state: string; commitSha: string } | null = null;
+  let ended: { fix: Fix | null } | null = null;
+  // The fix under way: an approval given while it runs is recorded after its start, before its push.
+  let open: Fix | null = null;
+  let afterId: number | undefined;
+  for (;;) {
+    const page = await d.store.listLog({ runId: run.id, ...(afterId !== undefined ? { afterId } : {}), limit: 1_000 });
+    for (const r of page) {
+      if (r.event === 'review.received') {
+        if (r.data.state === 'commented' || (last && r.data.reviewId < last.reviewId)) continue;
+        const who = opaqueIdOfActor(r.actor);
+        if (who === null || (await d.store.forgeIdOf(who)) !== d.config.owner.id) continue;
+        last = r.data;
+        ended = null;
+      } else if (r.event === 'fix.started') {
+        open = r.data;
+      } else if (r.event === 'fix.lost') {
+        open = null;
+      } else if (r.event === 'publish.done' || r.event === 'checks.finished') {
+        // The first head after the approved one: what came later did not end the approval.
+        const head = r.event === 'publish.done' ? r.data.commit : r.data.headSha;
+        if (last && head !== last.commitSha) ended ??= { fix: open };
+        open = null;
+      }
+    }
+    if (page.length < 1_000) break;
+    afterId = page.at(-1)?.id;
+  }
+  return last?.state === 'approved' && last.commitSha !== run.headSha ? (ended ?? { fix: open }) : null;
+}
+
+/** R5: why the owner is asked again, as a fixed sentence. */
+function endedText({ fix }: { fix: Fix | null }, reader: { owner: boolean }): string {
+  const whose = reader.owner ? 'Your' : "The owner's";
+  const why = fix?.cause === 'conflict' ? 'it clashed with newer work' : fix && fixWhy(fix);
+  return `${whose} earlier approval no longer counts, because the change was updated after it${why ? `: ${why}` : ''}.`;
 }
 // ---- end V1 plan, item 4 ----
 

@@ -9,15 +9,17 @@ import {
   FACTORY_FILES,
   FixInputSchema,
   REVIEW_WAIT_EXPIRY_DAYS,
+  type Run,
   type RunLogEntry,
   type SpecApi,
   unbuiltSpecParts,
   VERIFY_STATUS_CONTEXT,
 } from '@asf/api';
-import { FAILURE_ANNOTATION_LIMITS } from '@asf/seams';
+import { FAILURE_ANNOTATION_LIMITS, type Pr, systemClock } from '@asf/seams';
 import type { FakeAnnotation } from '@asf/seams/fakes';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Caller, StartRefused } from '../context.js';
+import { postTrackerUpdates } from '../items/updates.js';
 import { stamped } from '../publish/stamp.js';
 import { retry } from '../run/actions.js';
 import { type HealthProvider, type ItemStatus, status } from '../run/status.js';
@@ -628,6 +630,18 @@ d('review poller', () => {
       expect(mergeSha).toMatch(/^[0-9a-f]{40}$/);
       const main = await h.forge.defaultBranch(h.repo);
       expect(main.sha).toBe(mergeSha);
+    });
+
+    it('a merge by hand is recorded with its merge commit (V1 plan, R5)', async () => {
+      const { run } = await inReview();
+      const n = run.prNumber as number;
+      h.forge.addReview(h.repo, n, { authorId: h.forge.owner.id, state: 'approved', commitSha: run.headSha as string });
+      const { sha } = await h.forge.mergeByOwner(h.repo, n, run.headSha as string, 'by hand');
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+      expect((await named(run.id, 'merge.decision')).map((e) => e.data)).toEqual([
+        { tier: 'approve-merge', merged: true, check: 'merged', mergeSha: sha },
+      ]);
     });
 
     it("never merges on someone else's approval, nor on an approval of an older commit", async () => {
@@ -1369,5 +1383,203 @@ d('review poller', () => {
     await tick();
     expect(h.steps.calls).toHaveLength(0);
     expect((await db.store.getRun(run.id))?.waitKind).toBe('ci');
+  });
+
+  describe('V1 plan, R5: an approval that a fix ends', () => {
+    const CLASH = { conflictSteps: 1 };
+    const review = (n: number, state: 'approved' | 'changes_requested', commitSha: string) =>
+      h.forge.addReview(h.repo, n, { authorId: h.forge.owner.id, state, commitSha, body: 'Seen.' });
+    const onPr = (n: number) => h.forge.comments(h.repo, n).filter((c) => c.includes('factory-stamp: hand-over'));
+    // Log rows carry the database clock: the sweep reads them in real time (the runs expire on the fake one).
+    const sweep = () => postTrackerUpdates({ ...h.ctx, clock: systemClock });
+    const headOf = async (id: string) => (await db.store.getRun(id))?.headSha as string;
+
+    beforeEach(() => {
+      Object.assign(h.ctx, { tracker: { keyPrefix: 'GH', comment: async () => undefined } });
+      Object.assign(h.ctx.config, { deploy: { tracker: { updates: 'brief', repo: h.repo, keyPrefix: 'GH' } } });
+      h.config.current = effectiveConfig(h.repo, (h.config.current as EffectiveConfig).commit, CLASH);
+      // As GitHub with the branch rules: a push dismisses an approval, and the forge then reads it as a comment.
+      const all = h.forge.reviews.bind(h.forge);
+      h.forge.reviews = async (repo, n) => {
+        const { headSha } = await h.forge.getPR(repo, n);
+        return (await all(repo, n)).map((r) =>
+          r.state === 'approved' && r.commitSha !== headSha ? { ...r, state: 'commented' } : r,
+        );
+      };
+    });
+
+    it('two approved changes that clash: the first merges, the second is fixed and asks again, with the reason', async () => {
+      const [a, b] = [
+        await waitingRun(h),
+        await waitingRun(h, { files: { 'src/export.ts': 'export const x = 9;\n' } }),
+      ];
+      await sweep();
+      for (const w of [a, b]) {
+        await green(w.run.headSha as string);
+        h.steps.push({ result: { structured: reviewBrief('pass') } });
+      }
+      await tick();
+      await sweep();
+      expect(onPr(b.pr.number)).toHaveLength(1);
+      for (const w of [a, b]) review(w.pr.number, 'approved', w.run.headSha as string);
+      h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+      await tick();
+      expect(await db.store.getRun(a.run.id)).toMatchObject({ state: 'done' });
+      expect((await named(a.run.id, 'merge.decision')).map((e) => e.data)).toEqual([
+        expect.objectContaining({ merged: true, mergeSha: (await h.forge.defaultBranch(h.repo)).sha }),
+      ]);
+      // The second one clashes now: its fix is pushed, so the approval is gone.
+      expect((await named(b.run.id, 'fix.started')).map((e) => e.data)).toMatchObject([{ cause: 'conflict' }]);
+      h.forge.setMergeable(h.repo, b.pr.number, true);
+      await green(await headOf(b.run.id));
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      await tick();
+      await tick();
+      expect(await db.store.getRun(b.run.id)).toMatchObject({ state: 'waiting', waitKind: 'review' });
+      await sweep();
+      await sweep();
+      expect(onPr(b.pr.number)).toHaveLength(2);
+      expect(onPr(b.pr.number)[1]).toMatch(
+        /^Ready for you: approve it on GitHub\.\n\nYour earlier approval no longer counts, because the change was updated after it: it clashed with newer work\.\n/,
+      );
+      review(b.pr.number, 'approved', await headOf(b.run.id));
+      await tick();
+      expect(await db.store.getRun(b.run.id)).toMatchObject({ state: 'done' });
+    });
+
+    it('an approval before the tests turned red: the next head says so', async () => {
+      const { run, pr } = await waitingRun(h);
+      await sweep();
+      review(pr.number, 'approved', run.headSha as string);
+      h.forge.setCheck(h.repo, run.headSha as string, 'ci/test', 'failure');
+      h.steps.push(
+        { edit: true, result: { structured: STEP_REPORT } },
+        { result: { structured: reviewBrief('pass') } },
+      );
+      await tick();
+      await green(await headOf(run.id));
+      await tick();
+      await sweep();
+      expect(onPr(pr.number)).toHaveLength(1);
+      expect(onPr(pr.number)[0]).toContain('because the change was updated after it: the tests failed.');
+    });
+
+    const AGENT_ASKS = {
+      verdict: 'request-changes',
+      summary: 'One path ignores the flag.',
+      findings: [{ severity: 'high', file: 'src/export.ts', line: 2, title: 'flag ignored', detail: 'Read it.' }],
+    };
+    it.each<[string, string, (run: Run, pr: Pr) => Promise<unknown>]>([
+      [
+        'conflict',
+        'it clashed with newer work',
+        async (run, pr) => {
+          await green(run.headSha as string);
+          h.forge.setMergeable(h.repo, pr.number, false);
+        },
+      ],
+      [
+        'red-test',
+        'the tests failed',
+        async (run) => h.forge.setCheck(h.repo, run.headSha as string, 'ci/test', 'failure'),
+      ],
+      [
+        'review agent’s',
+        'the review asked for changes',
+        async (run) => {
+          const { commit } = h.config.current as EffectiveConfig;
+          h.config.current = effectiveConfig(h.repo, commit, { ...CLASH, reviewAgent: { fixOn: ['high'] } });
+          await green(run.headSha as string);
+          h.steps.push({ result: { structured: reviewBrief('pass') } });
+          await tick();
+          h.steps.push({ result: { structured: AGENT_ASKS } });
+        },
+      ],
+    ])('an approval made while the %s fix runs: the next hand-over says so', async (_label, why, arrange) => {
+      const { run, pr } = await waitingRun(h);
+      const head = run.headSha as string;
+      await sweep();
+      await arrange(run, pr);
+      h.steps.push({
+        edit: true,
+        result: { structured: STEP_REPORT },
+        during: () => void review(pr.number, 'approved', head),
+      });
+      await tick();
+      expect(await named(run.id, 'fix.started')).toHaveLength(1);
+      expect((await named(run.id, 'review.received')).map((e) => e.data)).toMatchObject([
+        { state: 'approved', commitSha: head, onHead: true },
+      ]);
+      h.config.current = effectiveConfig(h.repo, (h.config.current as EffectiveConfig).commit, CLASH);
+      h.forge.setMergeable(h.repo, pr.number, true);
+      expect(await headOf(run.id)).not.toBe(head);
+      await green(await headOf(run.id));
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      await tick();
+      await tick();
+      // The approval of the old head merges nothing.
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'review' });
+      await sweep();
+      expect(onPr(pr.number)).toHaveLength(1);
+      expect(onPr(pr.number)[0]).toContain(
+        `Your earlier approval no longer counts, because the change was updated after it: ${why}.`,
+      );
+    });
+
+    it('red tests that a gate holds back cost no read of the reviews', async () => {
+      const { run } = await waitingRun(h);
+      h.forge.setCheck(h.repo, run.headSha as string, 'ci/test', 'failure');
+      h.control.killedApps.add(run.app);
+      const read = vi.spyOn(h.forge, 'reviews');
+      await tick();
+      expect(h.steps.calls).toHaveLength(0);
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    it('a change request the owner made meanwhile is not recorded as acted on: it still gets its fix', async () => {
+      const { run, pr } = await waitingRun(h);
+      review(pr.number, 'approved', run.headSha as string);
+      review(pr.number, 'changes_requested', run.headSha as string);
+      h.forge.setMergeable(h.repo, pr.number, false);
+      h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+      await tick();
+      expect(await named(run.id, 'review.received')).toEqual([]);
+      h.forge.setMergeable(h.repo, pr.number, true);
+      await green(await headOf(run.id));
+      h.steps.push(
+        { result: { structured: reviewBrief('pass') } },
+        { edit: true, result: { structured: STEP_REPORT } },
+      );
+      await tick();
+      await tick();
+      expect((await named(run.id, 'fix.started')).map((e) => e.data)).toMatchObject([
+        { cause: 'conflict' },
+        { cause: 'review' },
+      ]);
+    });
+
+    it('unreadable reviews do not hold the fix back', async () => {
+      const { run, pr } = await waitingRun(h);
+      h.forge.setMergeable(h.repo, pr.number, false);
+      h.forge.reviews = async () => Promise.reject(new Error('down'));
+      h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+      await tick();
+      expect((await named(run.id, 'fix.started')).map((e) => e.data)).toMatchObject([{ cause: 'conflict' }]);
+      expect(h.warnings).toContain('review.approval_unreadable');
+      expect(await headOf(run.id)).not.toBe(run.headSha);
+    });
+
+    it('a conflict that waits for a person: the approval is recorded once', async () => {
+      const { run, pr } = await waitingRun(h);
+      h.forge.setMergeable(h.repo, pr.number, false);
+      h.steps.push({ edit: true, result: { ok: false } });
+      await tick();
+      review(pr.number, 'approved', run.headSha as string);
+      await tick();
+      await tick();
+      expect((await named(run.id, 'review.received')).map((e) => e.data)).toMatchObject([
+        { state: 'approved', commitSha: run.headSha, onHead: true },
+      ]);
+    });
   });
 });

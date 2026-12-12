@@ -416,6 +416,88 @@ describe('V1 plan, item 4: a change that needs a decision', () => {
   });
 });
 
+describe('R5: the hand-over says why an earlier approval ended', () => {
+  const OLD = 'c'.repeat(40);
+  const OWNER = '00000000-0000-4000-8000-000000001001';
+  type Row = [event: string, data: Record<string, unknown>, actor?: string];
+  const said = (state: string, commitSha = OLD, reviewId = 5, actor = `person:${OWNER}`): Row => [
+    'review.received',
+    { reviewId, state, commitSha, onHead: true },
+    actor,
+  ];
+  const fix = (cause: string, by?: 'agent'): Row => ['fix.started', { cause, fixSteps: 1, ...(by ? { by } : {}) }];
+  const pushed = (commit = HEAD): Row => ['publish.done', { commit, changedPaths: 1, prNumber: 7 }];
+  const tested = (headSha = HEAD): Row => ['checks.finished', { headSha, green: true, failed: 0, pending: 0 }];
+  const about = async (rows: Row[], item = ITEM) => {
+    const log = rows.map(([event, data, actor], i) => ({ id: 30 + i, event, data, actor })) as unknown as RunLogEntry[];
+    const d = deps({ config: config({}), log });
+    Object.assign(d.store, { forgeIdOf: async (id: string) => (id === OWNER ? 1001 : 777) });
+    const u = await updateOf(d, reviewWait, item, 'brief', reader);
+    return u?.kind === 'hand-over' ? u : null;
+  };
+  const ENDED = 'Your earlier approval no longer counts, because the change was updated after it';
+
+  it.each<[string, Row[], string]>([
+    ['a conflict fix', [said('approved'), fix('conflict'), tested()], ': it clashed with newer work.'],
+    ['a fix of red tests', [tested(OLD), said('approved'), fix('checks'), tested()], ': the tests failed.'],
+    ['the review agent', [said('approved'), fix('review', 'agent'), tested()], ': the review asked for changes.'],
+    [
+      'two fixes: the first one ended it',
+      [said('approved'), fix('conflict'), tested('d'.repeat(40)), fix('checks'), tested()],
+      ': it clashed with newer work.',
+    ],
+    ['somebody’s push, then a fix', [said('approved'), tested('d'.repeat(40)), fix('checks'), tested()], '.'],
+    ['no reason on record', [fix('conflict'), tested(), said('approved')], '.'],
+    [
+      'approved while a conflict fix ran',
+      [fix('conflict'), said('approved'), pushed()],
+      ': it clashed with newer work.',
+    ],
+    ['approved while a fix of red tests ran', [fix('checks'), said('approved'), tested()], ': the tests failed.'],
+    [
+      'approved while the review agent’s fix ran',
+      [fix('review', 'agent'), said('approved'), pushed(), tested()],
+      ': the review asked for changes.',
+    ],
+    [
+      'approved while a second fix ran, before the first one’s tests ended',
+      [fix('checks'), pushed(OLD), fix('conflict'), said('approved'), pushed(), tested()],
+      ': it clashed with newer work.',
+    ],
+    ['approved after a fix was lost to a crash', [fix('checks'), ['fix.lost', { fixSteps: 0 }], said('approved')], '.'],
+    [
+      'approved through a door',
+      [said('approved', OLD, 5, `person:${OWNER}@console`), fix('checks')],
+      ': the tests failed.',
+    ],
+  ])('%s', async (_label, rows, end) => {
+    const u = await about(rows);
+    const text = `Ready for you: approve it on GitHub.\n\n${ENDED}${end}`;
+    expect(u).toMatchObject({ text, pr: { text } });
+    expect(renderUpdate(u as Update).startsWith(`${text}\n\n- Request: Fix the footer\n`)).toBe(true);
+  });
+
+  it.each<[string, Row[]]>([
+    ['an approval of this very head', [tested(), said('approved', HEAD)]],
+    [
+      'somebody else approved',
+      [said('approved', OLD, 5, 'person:00000000-0000-4000-8000-000000000777'), fix('conflict'), tested()],
+    ],
+    ['the owner asked for changes after it', [said('approved'), said('changes_requested', OLD, 6), fix('review')]],
+    ['the same, recorded the other way round', [said('changes_requested', OLD, 6), said('approved'), fix('review')]],
+    ['an actor that names no person', [said('approved', OLD, 5, 'service'), fix('conflict'), tested()]],
+    ['a comment only', [said('commented'), fix('conflict'), tested()]],
+  ])('says nothing: %s', async (_label, rows) => {
+    expect((await about(rows))?.text).toBe('Ready for you: approve it on GitHub');
+  });
+
+  it('the issue of somebody else’s request says whose approval it was', async () => {
+    const u = await about([said('approved'), fix('conflict')], { ...ITEM, requesterId: 4242 } as WorkItem);
+    expect(u?.text).toContain("The owner's earlier approval no longer counts");
+    expect(u?.pr?.text).toContain('Your earlier approval no longer counts');
+  });
+});
+
 describe('Q-L: the status diagram in detailed, and the start mark', () => {
   it('detailed: the fixed-shape diagram inside the folded details; brief: none', async () => {
     const d = deps({ config: config({}) });

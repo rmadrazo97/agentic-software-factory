@@ -102,10 +102,13 @@ d('merge hook and v0.3 tiers', () => {
 
     it('a merge by hand calls spawn exactly once too', async () => {
       const { run } = await inReview();
+      const spawn = vi.spyOn(h.programs, 'spawn');
       await mergeByHand(h.repo, run.prNumber as number);
       await tick();
       await tick();
       expect(serviceMerge).not.toHaveBeenCalled();
+      // V1 plan, R5: from the merge commit, as when the service merged.
+      expect(spawn).toHaveBeenCalledWith(run.id, (await h.forge.defaultBranch(h.repo)).sha);
       expect(h.programs.calls).toEqual([run.id]);
       expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
     });

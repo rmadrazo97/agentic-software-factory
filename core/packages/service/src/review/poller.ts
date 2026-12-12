@@ -15,7 +15,7 @@ import {
   StoreConflictError,
 } from '@asf/api';
 import type { Pr, Repo, Review } from '@asf/seams';
-import type { ServiceContext } from '../context.js';
+import type { Publisher, ServiceContext } from '../context.js';
 // AU-17: lessons from the owner's change requests and declined pull requests.
 import { recordChangeRequests, recordDeclined } from '../learn/record.js';
 import { reviewAgentPhase } from './agent.js';
@@ -100,7 +100,9 @@ async function pollRun(
   }
   if (pr.state === 'merged') {
     // Merged by the owner on the forge (or a hooked merge retried): recorded, then reported once.
-    if (await finishMerged(ctx, run, item, null)) {
+    // V1 plan, R5: with the merge commit the forge names, as the service's own merges have it.
+    const mergeSha = ShaSchema.safeParse(pr.mergeSha).data ?? null;
+    if (await finishMerged(ctx, run, item, mergeSha)) {
       await reportAtMerge(ctx, { run, item, pr, repo, config });
       await markMerged(ctx, item, repo, pr.number);
     }
@@ -126,7 +128,10 @@ async function pollRun(
   // AU-12, it goes on below and waits for a person (the merge refuses it `not-mergeable`; T-L3: the
   // status comment then says it conflicts, `items/updates.ts`, as no conflict comment comes).
   if (pr.mergeable === false && conflictFixOn(config.policy)) {
-    await conflictPhase(ctx, { config, run, item, pr, repo });
+    // V1 plan, R5: on every tick, as the review wait reads them: while the conflict is with a person,
+    // it is their push that ends an approval.
+    await noteApproval(ctx, { run, pr, repo });
+    await conflictPhase(notingApproval(ctx, { run, pr, repo }), { config, run, item, pr, repo });
     return;
   }
   const checks = ciChecks(await ctx.forge.checks(repo, pr.headSha));
@@ -196,7 +201,7 @@ async function ciPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts, opts: P
     decision: 'info',
   });
   if (state.kind === 'red') {
-    await startFix(ctx, { ...f, cause: 'checks', failedChecks: state.failed });
+    await startFix(notingApproval(ctx, f), { ...f, cause: 'checks', failedChecks: state.failed });
     return;
   }
   await startVerify(ctx, f);
@@ -223,14 +228,15 @@ async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Pr
 
   if (action.kind === 'fix') {
     if (await ctx.control.paused()) return;
-    await startFix(ctx, { ...f, cause: 'review', failedChecks: [], review: action.review, extraLog: fresh });
+    const review = { review: action.review, extraLog: fresh };
+    await startFix(notingApproval(ctx, f), { ...f, cause: 'review', failedChecks: [], ...review });
     return;
   }
   for (const row of fresh) await ctx.store.appendLog(row);
   if (action.kind !== 'merge') {
     // autonomy AU-4: with `policy.reviewAgent`, the review agent reviews the head once first (its
     // request for changes may start a fix); off, this goes straight on (as before).
-    if ((await reviewAgentPhase(ctx, f)) === 'wait') return;
+    if ((await reviewAgentPhase(notingApproval(ctx, f), f)) === 'wait') return;
     // Decision 68: no owner approval of the head. With the switch on, a low-risk run may still be
     // merged by the service (`auto-merge.ts`); off, nothing happens here (report-only, inv-43).
     await tryAutoMerge(ctx, f, (key) => {
@@ -246,6 +252,39 @@ async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Pr
     mem.mergeLogged.add(k);
     return true;
   });
+}
+
+type HeadFacts = Pick<Facts, 'run' | 'pr' | 'repo'>;
+
+/**
+ * V1 plan, R5: the owner's approval of a head that a push is about to replace, recorded while the forge
+ * still shows it: the push ends it (GitHub then says `dismissed`), and the next hand-over tells the owner
+ * why (`items/updates.ts`). Only an approval: any other recorded review counts as acted on.
+ */
+async function noteApproval(ctx: ServiceContext, f: HeadFacts): Promise<void> {
+  try {
+    const reviews = await ctx.forge.reviews(f.repo, f.pr.number);
+    const handled = await receivedReviewIds(ctx, f.run.id);
+    const action = reviewAction({ reviews, ownerId: ctx.config.owner.id, headSha: f.pr.headSha, handled });
+    if (action.kind !== 'merge' || handled.has(action.review.id)) return;
+    await ctx.store.appendLog(await receivedRow(ctx, f.run, action.review, f.pr.headSha));
+  } catch (err) {
+    // The reason is then not said; the fix does not wait for it.
+    ctx.log.warn('review.approval_unreadable', { runId: f.run.id, error: errorName(err) });
+  }
+}
+
+/**
+ * The context a fix of this head runs with: the approval is read just before the fix is published, so
+ * one the owner gave while the step ran is noted too. Over `ctx`, not a copy: its parts are read late.
+ */
+function notingApproval(ctx: ServiceContext, f: HeadFacts): ServiceContext {
+  const publishStep: Publisher['publishStep'] = async (...args) => {
+    await noteApproval(ctx, f);
+    return ctx.publisher.publishStep(...args);
+  };
+  const publisher: Publisher = { checkout: (i) => ctx.publisher.checkout(i), publishStep };
+  return Object.create(ctx, { publisher: { value: publisher, enumerable: true } }) as ServiceContext;
 }
 
 /**
