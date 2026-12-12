@@ -580,6 +580,11 @@ export const LOG_EVENTS = {
    * its review wait with tier `full-review` instead of failing.
    */
   'verify.incomplete': z.object({ cause: z.enum(VERIFY_INCOMPLETE_CAUSES), headSha: ShaSchema }).strict(),
+  /**
+   * GH-104 spec 3: the owner retried a run parked by an incomplete verify; the run waits on CI
+   * again and verify runs once more on the same head (`headSha`), with no new run or pull request.
+   */
+  'verify.retry': z.object({ headSha: ShaSchema }).strict(),
   'tier.chosen': z.object({ tier: z.enum(TIERS), reasons: z.array(z.enum(TIER_REASONS)) }).strict(),
   'merge.decision': z
     .object({
