@@ -102,6 +102,14 @@ export const STEP_LIMITS = {
   requestText: 8000,
   /** Fixed turns for triage; build and fix use `limits.maxTurns`. */
   triageTurns: 2,
+  /**
+   * GH-118 *(ours)*: the most turns one triage step may get. A long request gets more than
+   * `triageTurns` (one more per `triageTurnChars` past the first), never more than this: room for a
+   * structured-output retry after the schema refused a first, too-long brief.
+   */
+  triageTurnsMax: 4,
+  /** GH-118 *(ours)*: request characters per triage turn past `triageTurns`. */
+  triageTurnChars: 1000,
   /** GH-104 spec 2: verify's turns, from `verifyTurns` (small diffs) up to `verifyTurnsMax` (large diffs). */
   verifyTurns: 30,
   verifyTurnsMax: 60,

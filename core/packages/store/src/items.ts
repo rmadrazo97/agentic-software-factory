@@ -86,6 +86,11 @@ export async function moveItemIn(
   if (item.state === 'failed' && m.to === 'cancelled' && !(item.origin === 'agent' && item.requesterId === null)) {
     throw new StoreConflictError('state', 'only an unaccepted agent item moves from failed to cancelled');
   }
+  // GH-118: `failed -> created` re-triages an item whose triage failed; an item with a run never.
+  if (item.state === 'failed' && m.to === 'created') {
+    const runs = await db.query('SELECT 1 FROM runs WHERE work_item_id = $1 LIMIT 1', [id]);
+    if (runs[0]) throw new StoreConflictError('state', 'only an item whose triage failed moves back to created');
+  }
   // The item keeps the reason of the move that ended it; any other move (a retry) clears it.
   const rows = await db.query(
     `UPDATE work_items SET state = $2, reason = $3, updated_at = now() WHERE id = $1 RETURNING ${ITEM_COLUMNS}`,

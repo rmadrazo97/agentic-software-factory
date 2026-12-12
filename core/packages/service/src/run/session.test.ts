@@ -64,6 +64,7 @@ describe.skipIf(!hasDatabase)('retry from cancelled through Handover (v0.2 §3.5
     w.handover.next = { startFrom: 'session-head', commit: head, sessionPr: 4 };
 
     const r = await w.http.call('retry', { key: item.key });
+    if (!('runId' in r)) throw new Error('expected a new run'); // GH-118: the answer is a union
     expect(w.handover.calls).toEqual([{ key: item.key, app: 'my-app', requesterId: OWNER.id }]);
     const again = await w.store.getRun(r.runId);
     expect(again).toMatchObject({
@@ -88,6 +89,7 @@ describe.skipIf(!hasDatabase)('retry from cancelled through Handover (v0.2 §3.5
     w = await makeWorld('handover_base');
     const { item } = await killedItem(w);
     const r = await w.http.call('retry', { key: item.key });
+    if (!('runId' in r)) throw new Error('expected a new run'); // GH-118: the answer is a union
     expect((await w.store.getRun(r.runId))?.appCommit).toBe((await w.forge.defaultBranch(w.repo)).sha);
     const created = (await events(w.store, item.id)).filter((e) => e.event === 'run.created').map((e) => e.data);
     expect(created.at(-1)).toMatchObject({ trigger: 'retry', startFrom: 'base', sessionPr: null });

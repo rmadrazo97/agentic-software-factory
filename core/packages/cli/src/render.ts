@@ -318,7 +318,9 @@ export function renderItemHeader(s: ItemStatus, now: Date, month?: string): stri
   if (s.step) {
     const st = s.step;
     const end = st.endedAt ? Date.parse(st.endedAt) : now.getTime();
-    out.push(`step: ${st.kind} #${st.seq} ${st.state}   ${formatElapsed(end - Date.parse(st.startedAt))}`);
+    // GH-118: why the step's harness stopped (a failed triage's `max-turns`), when it said.
+    const why = st.errorCode ? ` (${st.errorCode})` : '';
+    out.push(`step: ${st.kind} #${st.seq} ${st.state}${why}   ${formatElapsed(end - Date.parse(st.startedAt))}`);
   }
   if (s.brief && s.brief.status === 'draft') {
     out.push(`brief: draft v${s.brief.version}, waiting for you: ${acceptCommand(i.key)}`);
@@ -370,9 +372,9 @@ function needsYouRow(r: NeedsYouRow): string {
     case 'failed-run':
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  failed (${r.reason})${r.branch ? `  branch ${line(r.branch)}` : ''}${r.prUrl ? `  ${line(r.prUrl)}` : ''}${controlPr(r.controlPr)}  factory retry ${r.key}`;
     case 'failed-triage':
-      // No brief exists, so there is nothing to retry: the owner sends the request again. An
+      // GH-118: `retry` triages the stored request text again (refused when none is stored). An
       // agent-raised one is closed instead (v0.5 review F1); the row does not say which it is.
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  triage failed (${r.reason})  factory status ${r.key}; request again to retry, or (agent-raised) factory close ${r.key} --reason <reason>`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  triage failed (${r.reason})  factory status ${r.key}; factory retry ${r.key}, or (agent-raised) factory close ${r.key} --reason <reason>`;
     case 'session-pr': {
       const shared = r.sharedFiles.map((f) => `${line(f.path)} (#${f.prNumbers.join(', #')})`).join(', ');
       const states = r.states.map((st) => sessionState(st, r.slot)).join(', ') || 'open';

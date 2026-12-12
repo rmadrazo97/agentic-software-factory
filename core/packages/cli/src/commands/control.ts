@@ -55,7 +55,9 @@ export async function resumeCommand(deps: CliDeps, client: ApiClient, o: { app?:
 
 export async function retryCommand(deps: CliDeps, client: ApiClient, key: string): Promise<ExitCode> {
   const r = await client.retry({ key });
-  deps.io.out(`${r.key}: new run ${r.runId} is ${r.state}, from the same accepted brief and limits.`);
+  // GH-118: a failed triage runs again from the stored request text; nothing to type again.
+  if (r.state === 'created') deps.io.out(`${r.key}: triage runs again from the stored request text.`);
+  else deps.io.out(`${r.key}: new run ${r.runId} is ${r.state}, from the same accepted brief and limits.`);
   return EXIT.ok;
 }
 

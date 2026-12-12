@@ -3,6 +3,7 @@
 // Zod shape, masked, and validated again. Anything else fails the item: a bad output is never
 // repaired, truncated or guessed.
 import {
+  type Actor,
   // AU-16
   type BriefClassification,
   briefSha256,
@@ -22,6 +23,7 @@ import {
   type RunLogEntry,
   type RunReason,
   type SensitiveClass,
+  STEP_LIMITS,
   StoreConflictError,
   splitClassification,
   splitExplain, // AU-20
@@ -38,6 +40,22 @@ import { isAgentItem, isTrackerItem, mayTriage } from './raised.js';
 
 /** Wall-clock budget for one triage step (two turns, no tools), capped by the Runner's timeout. */
 export const TRIAGE_BUDGET_MS = 10 * 60 * 1000;
+
+/**
+ * GH-118: the turns of one triage step for a request of this many characters. Pure. A triage step
+ * uses two turns when all goes well: the structured-output call, then the end of the step. When the
+ * harness refuses the first output against the brief's schema (a long request with several parts
+ * writes an intent, a criterion or a question past its cap, or more criteria or questions than
+ * allowed), the model sends it again: a third turn, and `--max-turns 2` ended the step `max-turns`
+ * (GH-106, GH-113). A short request keeps `STEP_LIMITS.triageTurns`; a longer one gets one more turn
+ * per `triageTurnChars` past the first, never more than `STEP_LIMITS.triageTurnsMax`.
+ */
+export function triageTurnsFor(requestLength: number): number {
+  const base = STEP_LIMITS.triageTurns;
+  if (!Number.isFinite(requestLength) || requestLength <= STEP_LIMITS.triageTurnChars) return base;
+  const extra = Math.ceil((requestLength - STEP_LIMITS.triageTurnChars) / STEP_LIMITS.triageTurnChars);
+  return Math.min(STEP_LIMITS.triageTurnsMax, base + extra);
+}
 
 export type TriageOutcome =
   | { kind: 'draft'; body: DraftBrief; sha256: string }
@@ -123,35 +141,21 @@ export async function triageNext(ctx: ServiceContext): Promise<string | null> {
       }
       if (blocked) continue;
     }
-    const steps = await ctx.store.listSteps({ workItemId: item.id });
+    // GH-118: a retried item's earlier triage steps (before its `failed → created` move) are done.
+    const steps = await stepsSinceRetry(ctx, item, await ctx.store.listSteps({ workItemId: item.id }));
     if (steps.some((s) => s.state === 'running')) continue;
     if (steps.length > 0) {
       // An earlier triage ended without a draft (restart: `failInterrupted`). No requeue in v0.1.
       await fail(ctx, item, 'interrupted');
       return item.key;
     }
-    let text: string | null;
-    if (isTrackerItem(item)) {
-      // v0.8 (3.2, inv-72): the text is read from the tracker for this step only, never stored.
-      const read = await triageTextOf(ctx, item.key);
-      if (!read.ok && read.why === 'unavailable') {
-        ctx.log.warn('intake.triage.tracker-unavailable', { key: item.key });
-        continue;
-      }
-      if (!read.ok) {
-        await fail(ctx, item, read.why === 'hidden-text' ? 'hidden-text' : 'expired');
-        return item.key;
-      }
-      text = read.text;
-    } else {
-      // v0.8 (inv-70): an agent item's words are its `raised` row (they expire as before); the
-      // service holds no other item text, so any other untracked item has none to triage.
-      text = isAgentItem(item) ? await ctx.store.raisedTriageText(item.id) : null;
-    }
-    if (text === null) {
-      await fail(ctx, item, 'expired');
+    const read = await requestTextOf(ctx, item);
+    if (read === 'unavailable') continue;
+    if (read === null || typeof read === 'object') {
+      await fail(ctx, item, read === null ? 'expired' : read.fail);
       return item.key;
     }
+    let text = read;
     // Issue #69: a settled-decisions heading or rounds footer the request itself holds is not ours.
     text = neutraliseMarkers(text);
     // ---- v1.x PRS (wave 3): the redactor in front of triage, only while `DeployConfig.redactor`
@@ -178,6 +182,85 @@ export async function triageNext(ctx: ServiceContext): Promise<string | null> {
   }
   return null;
 }
+
+/**
+ * The request text triage reads for `item`, masked: a tracker item's from the tracker (never
+ * stored), an agent item's from its `raised` row. `unavailable`: the tracker did not answer (the
+ * item waits); `{ fail }`: the text cannot be triaged; null: the item has no stored text.
+ */
+async function requestTextOf(
+  ctx: ServiceContext,
+  item: WorkItem,
+): Promise<string | null | 'unavailable' | { fail: RunReason }> {
+  if (isTrackerItem(item)) {
+    // v0.8 (3.2, inv-72): the text is read from the tracker for this step only, never stored.
+    const read = await triageTextOf(ctx, item.key);
+    if (!read.ok && read.why === 'unavailable') {
+      ctx.log.warn('intake.triage.tracker-unavailable', { key: item.key });
+      return 'unavailable';
+    }
+    if (!read.ok) return { fail: read.why === 'hidden-text' ? 'hidden-text' : 'expired' };
+    return read.text;
+  }
+  // v0.8 (inv-70): an agent item's words are its `raised` row (they expire as before); the
+  // service holds no other item text, so any other untracked item has none to triage.
+  return isAgentItem(item) ? await ctx.store.raisedTriageText(item.id) : null;
+}
+
+// ---- GH-118: retry a failed triage ----
+/**
+ * The steps of `item` since its last `failed → created` move (a `retry` of its failed triage), by
+ * the order of their log rows; all of them when it was never retried.
+ */
+async function stepsSinceRetry<S extends { id: string }>(
+  ctx: ServiceContext,
+  item: WorkItem,
+  steps: readonly S[],
+): Promise<S[]> {
+  if (steps.length === 0) return [];
+  const rows = await ctx.store.listLog({ workItemId: item.id, limit: 1000 });
+  const retried = rows.filter((r) => r.event === 'item.transition' && isRetryMove(r.data)).at(-1);
+  if (!retried) return [...steps];
+  const since = new Set(
+    rows.filter((r) => r.event === 'step.started' && r.id > retried.id && r.stepId).map((r) => r.stepId),
+  );
+  return steps.filter((s) => since.has(s.id));
+}
+
+function isRetryMove(data: unknown): boolean {
+  const d = data as { from?: unknown; to?: unknown } | null;
+  return d?.from === 'failed' && d.to === 'created';
+}
+
+/**
+ * True when `item` failed in triage: `failed`, with no run and no brief. Its retry is a new
+ * triage, not a new run.
+ */
+export async function isFailedTriage(ctx: ServiceContext, item: WorkItem): Promise<boolean> {
+  if (item.state !== 'failed') return false;
+  if ((await ctx.store.listRuns({ workItemId: item.id, limit: 1 })).length > 0) return false;
+  return (await ctx.store.getLatestBrief(item.id)) === null;
+}
+
+/**
+ * GH-118: `retry` of an item whose triage failed (`isFailedTriage`). The item goes back to
+ * `created` and the next tick triages it again from the stored request text; the owner types
+ * nothing. `no-text`: the item has no stored text to triage (nothing moved); `unavailable`: the
+ * tracker did not answer (nothing moved). The store refuses the move if the item moved meanwhile.
+ */
+export async function retryFailedTriage(
+  ctx: ServiceContext,
+  item: WorkItem,
+  actor: Actor,
+): Promise<'retried' | 'no-text' | 'unavailable'> {
+  const text = await requestTextOf(ctx, item);
+  if (text === 'unavailable') return 'unavailable';
+  if (text === null || typeof text === 'object') return 'no-text';
+  await ctx.store.moveItem(item.id, { from: 'failed', to: 'created', actor });
+  ctx.log.info('intake.triage.retried', { key: item.key });
+  return 'retried';
+}
+// ---- end GH-118 ----
 
 // ---- v1.x PRS (wave 3) ----
 /** The field every triage text is redacted as (api `REDACT_FIELDS`); `wiring.redactorFor` requires it. */
@@ -209,12 +292,15 @@ async function runTriage(
   budgetMs: number,
 ): Promise<'ran' | 'deferred'> {
   let result: RunStepResult;
+  // GH-118: a long request gets the turns a structured-output retry needs; a short one as before.
+  const turns = triageTurnsFor(maskedText.length);
   try {
     result = await ctx.steps.runStep({
       kind: 'triage',
       workItemId: item.id,
       stdinText: ctx.pack.triageStdin(maskedText),
       budgetMs,
+      ...(turns !== STEP_LIMITS.triageTurns ? { triageTurns: turns } : {}),
     });
   } catch (e) {
     if (e instanceof StepDeferred && e.stepId === null) {

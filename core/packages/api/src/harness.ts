@@ -114,6 +114,16 @@ export const STEP_TOOLS: Readonly<
   },
 };
 
+/**
+ * GH-118: a triage step's turns as the service may ask for them (`LaunchInput.triageTurns`): an
+ * integer from `STEP_LIMITS.triageTurns` to `STEP_LIMITS.triageTurnsMax`. A harness refuses any other.
+ */
+export function isTriageTurns(n: unknown): n is number {
+  return (
+    typeof n === 'number' && Number.isInteger(n) && n >= STEP_LIMITS.triageTurns && n <= STEP_LIMITS.triageTurnsMax
+  );
+}
+
 // ---- v0.6 (plan-v0.6 §3.4, §5): containment candidate A on `seat` ----
 
 /**
