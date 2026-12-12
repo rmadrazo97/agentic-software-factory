@@ -11,13 +11,12 @@ import {
   type EvidenceState,
   type ExportHealth,
   type ItemOrigin,
+  isNoChangeKind,
   type LocalModeView,
   localModeLine,
   MAX_ATTEMPTS,
   NEEDS_YOU_RAISED_MAX,
   type NeedsYouRow,
-  NO_CHANGE_KINDS,
-  type NoChangeKind,
   noChangeLine,
   PERSON_CLOSE_REASONS,
   type RunLogEntryWire,
@@ -36,11 +35,6 @@ import { deniedMarker, renderSandbox, renderSandboxConfig, SANDBOX_REASON_NOTES 
 
 /** Fixed notes beside a reason code: v0.6's sandbox reasons and v0.7's budget reasons. */
 const REASON_NOTES: Partial<Record<RunReason, string>> = { ...SANDBOX_REASON_NOTES, ...BUDGET_REASON_NOTES };
-
-/** GH-105: a run reason that is a no-change outcome. */
-export function isNoChangeKind(reason: unknown): reason is NoChangeKind {
-  return (NO_CHANGE_KINDS as readonly unknown[]).includes(reason);
-}
 
 /** Escapes terminal control and invisible characters (shared with the launcher: `@asf/api`). */
 export const clean: (text: string) => string = terminalClean;

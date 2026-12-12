@@ -488,6 +488,34 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
     });
   });
 
+  describe('latestRunLog (GH-144)', () => {
+    it("finds the run's newest row of an event, and none of another run's", async () => {
+      const { item, run } = await queuedRun(s);
+      const other = await queuedRun(s);
+      const noChange = (runId: string, workItemId: string, reason: string) =>
+        s.appendLog({
+          event: 'run.no_change',
+          data: { kind: 'no-change', reason, next: 'close' },
+          workItemId,
+          runId,
+          stepId: null,
+          decision: 'info',
+          reason: null,
+          actor: 'service',
+        });
+      expect(await s.latestRunLog({ runId: run.id, event: 'run.no_change' })).toBeNull();
+      await noChange(run.id, item.id, 'first');
+      const latest = await noChange(run.id, item.id, 'latest');
+      await noChange(other.run.id, other.item.id, 'other run');
+      expect(await s.latestRunLog({ runId: run.id, event: 'run.no_change' })).toMatchObject({
+        id: latest,
+        runId: run.id,
+        data: { reason: 'latest' },
+      });
+      expect(await s.latestRunLog({ runId: 'not-a-uuid', event: 'run.no_change' })).toBeNull();
+    });
+  });
+
   describe('steps', () => {
     it('allows one running step in the whole database (the slot index), triage included', async () => {
       const a = await createItem(s);

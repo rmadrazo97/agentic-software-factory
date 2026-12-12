@@ -76,6 +76,11 @@ export type RunReason = (typeof RUN_REASONS)[number];
 export const NO_CHANGE_KINDS = ['no-change', 'blocked-prerequisite'] as const satisfies readonly RunReason[];
 export type NoChangeKind = (typeof NO_CHANGE_KINDS)[number];
 
+/** GH-144: whether a value (a run reason, say) is a no-change outcome code. The one such check. */
+export function isNoChangeKind(value: unknown): value is NoChangeKind {
+  return (NO_CHANGE_KINDS as readonly unknown[]).includes(value);
+}
+
 /** GH-105: the one next action suggested with a no-change outcome. */
 export const NO_CHANGE_NEXT = ['retry-later', 'answer', 'close'] as const;
 export type NoChangeNext = (typeof NO_CHANGE_NEXT)[number];
