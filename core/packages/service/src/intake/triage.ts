@@ -208,9 +208,14 @@ async function requestTextOf(
 }
 
 // ---- GH-118: retry a failed triage ----
+/** GH-136: one page of the item's log rows after its latest retry. */
+const SINCE_RETRY_PAGE = 1000;
+
 /**
  * The steps of `item` since its last `failed → created` move (a `retry` of its failed triage), by
- * the order of their log rows; all of them when it was never retried.
+ * the order of their log rows; all of them when it was never retried. GH-136: the log is read from
+ * that move on (the newest one, found from the newest row back), never from the item's first row,
+ * so older rows cannot push it out of the page.
  */
 async function stepsSinceRetry<S extends { id: string }>(
   ctx: ServiceContext,
@@ -218,18 +223,22 @@ async function stepsSinceRetry<S extends { id: string }>(
   steps: readonly S[],
 ): Promise<S[]> {
   if (steps.length === 0) return [];
-  const rows = await ctx.store.listLog({ workItemId: item.id, limit: 1000 });
-  const retried = rows.filter((r) => r.event === 'item.transition' && isRetryMove(r.data)).at(-1);
+  const retried = await ctx.store.latestItemLog({
+    workItemId: item.id,
+    event: 'item.transition',
+    data: { from: 'failed', to: 'created' },
+  });
   if (!retried) return [...steps];
-  const since = new Set(
-    rows.filter((r) => r.event === 'step.started' && r.id > retried.id && r.stepId).map((r) => r.stepId),
-  );
+  const since = new Set<string>();
+  let afterId = retried.id;
+  for (;;) {
+    const page = await ctx.store.listLog({ workItemId: item.id, afterId, limit: SINCE_RETRY_PAGE });
+    for (const r of page) if (r.event === 'step.started' && r.stepId) since.add(r.stepId);
+    const last = page.at(-1);
+    if (!last || page.length < SINCE_RETRY_PAGE) break;
+    afterId = last.id;
+  }
   return steps.filter((s) => since.has(s.id));
-}
-
-function isRetryMove(data: unknown): boolean {
-  const d = data as { from?: unknown; to?: unknown } | null;
-  return d?.from === 'failed' && d.to === 'created';
 }
 
 /**

@@ -141,6 +141,37 @@ class MemoryStore {
   async listLog(f: { workItemId?: string; afterId?: number; limit?: number }): Promise<RunLogEntry[]> {
     return this.log.filter((r) => r.workItemId === f.workItemId && r.id > (f.afterId ?? 0)).slice(0, f.limit ?? 1000);
   }
+  async latestItemLog(f: {
+    workItemId: string;
+    event: string;
+    stepId?: string;
+    data?: Record<string, string>;
+  }): Promise<RunLogEntry | null> {
+    const holds = (d: unknown) =>
+      Object.entries(f.data ?? {}).every(([k, v]) => (d as Record<string, unknown>)[k] === v);
+    return (
+      this.log.findLast(
+        (r) =>
+          r.workItemId === f.workItemId &&
+          r.event === f.event &&
+          (f.stepId === undefined || r.stepId === f.stepId) &&
+          holds(r.data),
+      ) ?? null
+    );
+  }
+  /** GH-136: `n` older rows of the item (a long-lived item's history), none a step or a retry. */
+  pad(item: WorkItem, n: number): void {
+    for (let k = 0; k < n; k++) {
+      this.append({
+        event: 'request.refused',
+        data: { requesterId: null, check: 'not-owner' },
+        workItemId: item.id,
+        runId: null,
+        stepId: null,
+        actor: 'service',
+      });
+    }
+  }
   async moveItem(id: string, m: ItemMove): Promise<WorkItem> {
     const item = this.items.get(id);
     if (!item) throw new StoreConflictError('not-found', 'work item not found');
@@ -367,5 +398,66 @@ describe('GH-118: retry a failed triage from the stored request text', () => {
       });
       expect(w.store.items.get(item.id)?.state).toBe(state);
     }
+  });
+});
+
+describe('GH-136: PR #122 review follow-ups', () => {
+  it('500 characters per turn: a request of about 1,000 characters gets more turns than before, none past 4', () => {
+    expect(STEP_LIMITS.triageTurnChars).toBe(500);
+    // Before: 1,000 characters per turn, so a request at or below 1,000 characters got 2 turns.
+    const before = (n: number) =>
+      n <= 1000 ? STEP_LIMITS.triageTurns : Math.min(4, STEP_LIMITS.triageTurns + Math.ceil((n - 1000) / 1000));
+    for (const n of [900, 1000, 1100]) {
+      expect(triageTurnsFor(n)).toBeGreaterThan(before(n));
+      expect(triageTurnsFor(n)).toBeLessThanOrEqual(4);
+    }
+    expect(triageTurnsFor(500)).toBe(2);
+    expect(triageTurnsFor(501)).toBe(3);
+    expect(triageTurnsFor(1000)).toBe(3);
+    expect(triageTurnsFor(1001)).toBe(4);
+    for (const n of [1500, 2500, 8000, Number.MAX_SAFE_INTEGER]) expect(triageTurnsFor(n)).toBe(4);
+    expect(STEP_LIMITS.triageTurnsMax).toBe(4);
+  });
+
+  async function failedThenPadded(): Promise<{ w: World; item: WorkItem }> {
+    const w = world();
+    const item = filed(w, longRequest());
+    w.t.steps.push(MAX_TURNS_RESULT);
+    expect(await triageNext(w.t.ctx)).toBe(item.key);
+    w.store.triageStep(item, null);
+    // A long-lived item: more than 1,000 rows before its latest retry.
+    w.store.pad(item, 1200);
+    return { w, item };
+  }
+
+  it('steps since retry: past 1,000 older log rows, an ended step before the recent retry is not counted', async () => {
+    const { w, item } = await failedThenPadded();
+    expect(w.store.log.filter((r) => r.workItemId === item.id).length).toBeGreaterThan(1000);
+    expect(await retry(w.t.ctx, { key: item.key }, caller())).toEqual({ key: item.key, state: 'created' });
+    w.t.steps.push(DRAFT_RESULT);
+    expect(await triageNext(w.t.ctx)).toBe(item.key);
+    // Triaged again, not failed `interrupted` by the step before the retry.
+    expect(w.t.steps.requests).toHaveLength(2);
+    expect(w.store.items.get(item.id)?.state).toBe('triaged');
+  });
+
+  it('steps since retry: past 1,000 older log rows, a step after the recent retry is counted', async () => {
+    const { w, item } = await failedThenPadded();
+    await retry(w.t.ctx, { key: item.key }, caller());
+    w.store.triageStep(item, null); // after the retry, ended by the restart sweep
+    expect(await triageNext(w.t.ctx)).toBe(item.key);
+    expect(w.t.steps.requests).toHaveLength(1);
+    expect(w.store.items.get(item.id)).toMatchObject({ state: 'failed', reason: 'interrupted' });
+  });
+
+  it("status: past 1,000 log rows, the step's error code comes from its latest step.ended row", async () => {
+    const { w, item } = await failedThenPadded();
+    await retry(w.t.ctx, { key: item.key }, caller());
+    await w.store.moveItem(item.id, { from: 'created', to: 'failed', reason: 'harness', actor: 'service' });
+    w.store.triageStep(item, 'max-turns');
+    expect(w.store.log.filter((r) => r.workItemId === item.id).length).toBeGreaterThan(1000);
+    const s = await status(w.t.ctx, { key: item.key }, async () => ({}) as never, { door: 'cli' });
+    if (s.kind !== 'item') throw new Error('expected item status');
+    expect(s.step).toMatchObject({ kind: 'triage', seq: 2, state: 'failed', errorCode: 'max-turns' });
   });
 });
