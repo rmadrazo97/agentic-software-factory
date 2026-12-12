@@ -72,7 +72,8 @@ export async function reviewMergePath(
   if (autoMergeModeOf([config]) === null) return { kind: 'person', why: 'manual' };
   if (!isLowestTier(run)) return { kind: 'person', why: 'not-lowest-tier' };
   if (!reviewsOptional([config], run.app)) return { kind: 'person', why: 'reviews-required' };
-  if ((await needsPersonToMerge(d, run)) !== null) return { kind: 'person', why: 'builds-on-other-work' };
+  const needs = await needsPersonToMerge(d, run);
+  if (needs !== null) return { kind: 'person', why: needs === 'undo' ? 'manual' : 'builds-on-other-work' };
   const limit = config.policy.autoMergeMaxRisk;
   if (limit === undefined) return { kind: 'auto' };
   try {

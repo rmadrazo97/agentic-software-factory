@@ -95,6 +95,8 @@ export function autoAcceptRuleFor(i: AutoAcceptRuleInput): AutoAcceptDecision {
       crossApp: brief.body.crossApp !== undefined,
       // GH-121 spec 2: a draft listing network sources needs a person's accept.
       network: brief.body.network !== undefined,
+      // V1 plan, item 7: so does an undo.
+      undo: brief.body.undo !== undefined,
       origin,
       private: item.raise?.private === true,
       gated: item.gated === true,
@@ -135,6 +137,8 @@ export type TrackerAcceptRefusal =
   // GH-121 spec 2: the draft lists network sources; the issue comment does not show them, so the
   // owner accepts where they are shown (`factory accept`, the accept page).
   | 'network'
+  // V1 plan, item 7: accepted on the CLI, where the person was shown what goes away.
+  | 'undo'
   | 'questions'
   | 'private'
   // AU fixes S-L3: status comments are on and this draft version was not announced on the issue yet.
@@ -177,6 +181,7 @@ export function trackerAcceptFor(i: {
   if (brief.body.route === 'program') return { ok: false, refused: 'program' };
   if (brief.body.crossApp !== undefined) return { ok: false, refused: 'cross-app' };
   if (brief.body.network !== undefined) return { ok: false, refused: 'network' };
+  if (brief.body.undo !== undefined) return { ok: false, refused: 'undo' };
   if (brief.body.questions.length > 0) return { ok: false, refused: 'questions' };
   if (i.announcedAt === null) return { ok: false, refused: 'not-announced' };
   const signal = allowedSignal(i);
@@ -215,7 +220,7 @@ export function allowedSignal(i: {
 /**
  * The reply to an allowed person's `/accept` (or `factory:accept` label) that the service refused
  * for a reason they can act on (open questions, not announced yet, onboarding, Program, cross-app,
- * network sources): why and the next step, in fixed words on one line (no brief or issue text);
+ * network sources, undo): why and the next step, in fixed words on one line (no brief or issue text);
  * null for a refusal that gets none. `answersHere`: answer comments on the issue re-triage
  * (`tracker.updates` on). An `/accept` counts only after the plan it accepts is posted, so the
  * answered plan is waited for.
@@ -237,6 +242,8 @@ export function acceptRefusalReply(refused: TrackerAcceptRefusal, key: string, a
       return 'This changes more than one app, which the factory does not take as one request: open one issue per app instead.';
     case 'network':
       return `This plan reads from outside the app (network sources), which this issue does not show: accept it with \`factory accept ${key}\` or on the accept page, which list the sources.`;
+    case 'undo':
+      return `An undo is not accepted with \`/accept\`: accept it with \`factory accept ${key}\`.`;
     default:
       return null;
   }

@@ -147,6 +147,30 @@ d('conflict fix (AU-12)', () => {
     expect(await db.store.getRun(b.run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci', fixSteps: 0 });
   });
 
+  // V1 plan, item 7
+  it('an undo gets no agent: a conflict is handed to a person, and red checks fail the run', async () => {
+    const undone = async () => {
+      const c = await conflicting();
+      const ids = { runId: c.run.id, workItemId: c.run.workItemId };
+      await db.store.startStep({ ...ids, kind: 'undo', mcpTokenHash: null, actor: 'service' });
+      const step = (await db.store.listSteps({ runId: c.run.id })).at(-1);
+      const end = { exitCode: null, timedOut: false, turns: null, reportedCostUsd: null, permissionDenials: 0 };
+      await db.store.finishStep(step?.id as string, { ...end, state: 'ok', errorCode: null, wallMs: 1 }, 'service');
+      return c.run;
+    };
+    const a = await undone();
+    await tick();
+    expect((await named(a.id, 'conflict.needs_you')).map((r) => (r.data as { why: string }).why)).toEqual(['budget']);
+    await h.control.kill(a.id, 'killed', 'service');
+
+    const b = await undone();
+    h.forge.setMergeable(h.repo, b.prNumber as number, true);
+    h.forge.setCheck(h.repo, b.headSha as string, 'ci/test', 'failure');
+    await tick();
+    expect(await db.store.getRun(b.id)).toMatchObject({ state: 'failed', reason: 'checks' });
+    expect(h.steps.calls).toEqual([]);
+  });
+
   it('its budget is apart from the checks budget: red checks after a conflict fix still get a fix', async () => {
     const { run } = await conflicting();
     h.steps.push({ edit: true, result: { structured: STEP_REPORT } });

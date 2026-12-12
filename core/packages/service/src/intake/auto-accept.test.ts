@@ -139,6 +139,10 @@ describe('AU-1 autoAcceptRuleFor (pure, the §4.3 exclusions as the service read
     expect(decide({}, { network })).toEqual({ refused: 'network' });
     expect(decide({}, {})).toMatchObject({ index: 0 });
   });
+  it('V1 plan, item 7 exclusion: an undo waits for a person', () => {
+    const undo = { kind: 'take-back', key: 'GH-1', commit: 'a'.repeat(40), head: 'b'.repeat(40) } as const;
+    expect(decide({}, { undo })).toEqual({ refused: 'undo' });
+  });
   it('exclusion: a brief with open questions', () => {
     expect(decide({}, { questions: ['Which format?'] })).toEqual({ refused: 'questions' });
   });
@@ -292,6 +296,8 @@ describe('AU-1 trackerAcceptFor (pure)', () => {
       ok: false,
       refused: 'cross-app',
     });
+    const undo = { kind: 'take-back', key: 'GH-1', commit: 'a'.repeat(40), head: 'b'.repeat(40) } as const;
+    expect(decide({ body: { undo } })).toEqual({ ok: false, refused: 'undo' });
     expect(decide({ body: { questions: ['?'] } })).toEqual({ ok: false, refused: 'questions' });
     expect(decide({ item: { gated: true, requesterId: null } })).toEqual({ ok: false, refused: 'unaccepted-gated' });
     expect(decide({ item: { origin: 'agent', requesterId: null, raise: raise() } })).toEqual({
@@ -348,7 +354,7 @@ describe('AU-1 trackerAcceptFor (pure)', () => {
       `This plan reads from outside the app (network sources), which this issue does not show: accept it with \`factory accept ${k}\` or on the accept page, which list the sources.`,
     );
     expect(acceptRefusalReply('network', k, false)).toBe(acceptRefusalReply('network', k, true));
-    for (const r of ['questions', 'not-announced', 'onboarding', 'program', 'cross-app', 'network'] as const) {
+    for (const r of ['questions', 'not-announced', 'onboarding', 'program', 'cross-app', 'network', 'undo'] as const) {
       const text = acceptRefusalReply(r, k, true) ?? '';
       expect(text).not.toContain('\n');
       // Never a line the tracker reads as a signal (`parseAcceptSignals` matches the whole text).
