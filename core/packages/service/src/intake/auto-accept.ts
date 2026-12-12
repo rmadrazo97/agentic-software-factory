@@ -21,8 +21,10 @@
 // first accept (`triaged`): a waiting run's changed criteria still need the owner.
 //
 // Issue #42: an allowed person's `/accept` refused for a reason they can act on (open questions,
-// not announced yet, onboarding, Program, cross-app) gets one plain-line reply on the issue with
-// the next step, once per brief version and reason (`replyToRefusedAccept`).
+// not announced yet, onboarding, Program, cross-app, network sources) gets one plain-line reply on
+// the issue with the next step, once per brief version and reason (`replyToRefusedAccept`).
+// GH-121 spec 2: a draft with network sources is never accepted from the tracker, whose comments do
+// not show the sources: `factory accept` and the accept page do.
 import {
   type AcceptRuleRef,
   type AutoAcceptDecision,
