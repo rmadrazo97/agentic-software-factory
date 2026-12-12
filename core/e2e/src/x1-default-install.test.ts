@@ -94,6 +94,11 @@
 // failed triage runs again from the stored request text; no run yet, so no `runId`). Only the
 // `status` and `retry` output schemas' hashes moved; every input, every other output and every MCP
 // tool's listed schema are unchanged. Re-recorded for those two outputs only, for the owner's issue.
+//
+// GH-144 (no-change reason follow-ups): the core pack's implementer text now asks only a build
+// step for a `noChange` reason (a fix step leaves it out, since the fix step does not read one).
+// Only `kitText.build` and `kitText.fix` moved; every schema, stdin sentence, golden and the
+// session text are unchanged. Re-recorded for those two hashes only, for the owner's accepted brief.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
