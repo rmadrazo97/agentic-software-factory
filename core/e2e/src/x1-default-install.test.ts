@@ -94,6 +94,14 @@
 // failed triage runs again from the stored request text; no run yet, so no `runId`). Only the
 // `status` and `retry` output schemas' hashes moved; every input, every other output and every MCP
 // tool's listed schema are unchanged. Re-recorded for those two outputs only, for the owner's issue.
+//
+// GH-115 part 1 (decision-doors setting, specs/GH-115/1-decision-doors-setting.md): the local
+// policy gains optional `spec.decisionDoors`; the effective `policy.decisionDoors` is always set
+// (default `cli`, `console`), so the `validate` output of the fixture lists it. `status` output +
+// optional `decisionDoors`, `config` output + optional `decisionDoors {doors, origin}`. Read and
+// shown only: no door, action or tool changes behaviour. Only the `status` and `config` output
+// schemas' hashes and the `validate` config moved; every input, every other output and every MCP
+// tool's listed schema are unchanged. Re-recorded for those three only, for the owner's issue.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
