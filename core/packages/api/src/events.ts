@@ -31,6 +31,7 @@ import {
   CLOSE_REASONS,
   EVIDENCE_CHECK_KINDS,
   EVIDENCE_STATES,
+  PERSON_CLOSE_REASONS,
   RAISE_CAPS,
   RAISE_REFUSALS,
 } from './raise.js';
@@ -228,6 +229,28 @@ export const BRIEF_REFUSAL_CHECKS = [
 ] as const;
 export type BriefRefusalCheck = (typeof BRIEF_REFUSAL_CHECKS)[number];
 
+/**
+ * GH-115 part 3: the decisions besides `accept` whose refusals log `decision.refused { action }`
+ * (`OWNER_DECISION_ACTIONS` in `actions.ts`).
+ */
+export const DECISION_REFUSAL_ACTIONS = ['adjust', 'cancel', 'answer'] as const;
+/**
+ * GH-115 part 3: why `adjust`, `cancel` or `answer` refused: `decision.refused { action, check }`.
+ * An adjust in accept mode runs accept's checks, so every `BRIEF_REFUSAL_CHECKS` entry is one; then
+ * the answers (`answers-incomplete`), the item's state (`already-decided`), a run
+ * not waiting on answers (`not-waiting`), the requester rule of `answer` on MCP and Slack
+ * (`not-requester`), and a note the redactor could not clear (`note-unredacted`).
+ */
+export const DECISION_REFUSAL_CHECKS = [
+  ...BRIEF_REFUSAL_CHECKS,
+  'answers-incomplete',
+  'already-decided',
+  'not-waiting',
+  'not-requester',
+  'note-unredacted',
+] as const;
+export type DecisionRefusalCheck = (typeof DECISION_REFUSAL_CHECKS)[number];
+
 /** `merge.decision { check }`: `merged`, or why the service did not merge. */
 export const MERGE_CHECKS = [
   'merged',
@@ -404,6 +427,11 @@ export const LOG_EVENTS = {
        * on every other door.
        */
       signedInAt: TimestampSchema.optional(),
+      /**
+       * GH-115 part 3: an `adjust { mode: 'accept' }`: how many of the draft's questions the owner
+       * answered (every one; the masked texts are the run's, never in this row). Absent on `accept`.
+       */
+      answers: count.optional(),
     })
     .strict()
     // AU-1: a rule is named exactly on an accept by rule.
@@ -452,6 +480,43 @@ export const LOG_EVENTS = {
     })
     .strict(),
   'brief.expired': z.object({ briefId: id }).strict(),
+  // ---- GH-115 part 3: the owner's adjust, cancel and answer ----
+  /**
+   * `adjust { mode: 'triage' }`: the owner sent draft `version` (hash `sha256`) back to triage with
+   * a note (never in this row). `signedInAt` on the console only. The actor names door and identity.
+   */
+  'brief.adjusted': z
+    .object({
+      mode: z.literal('triage'),
+      version: z.number().int().positive(),
+      sha256: Sha256HexSchema,
+      signedInAt: TimestampSchema.optional(),
+    })
+    .strict(),
+  /**
+   * `cancel`: the item's active run was cancelled as `kill` does it (`run`), or the undecided item
+   * was closed (`close`, with its reason). `signedInAt` on the console only.
+   */
+  'item.cancelled': z
+    .object({
+      via: z.enum(['run', 'close']),
+      reason: z.enum(PERSON_CLOSE_REASONS).optional(),
+      signedInAt: TimestampSchema.optional(),
+    })
+    .strict(),
+  /**
+   * A refused `adjust` (either mode), `cancel` or `answer`: nothing changed. As `brief.refused` on the
+   * console: before the user token was verified the actor is `service`, with `unverified` and `door`.
+   */
+  'decision.refused': z
+    .object({
+      action: z.enum(DECISION_REFUSAL_ACTIONS),
+      check: z.enum(DECISION_REFUSAL_CHECKS),
+      unverified: z.literal(true).optional(),
+      door: z.enum(DOOR_KINDS).optional(),
+    })
+    .strict(),
+  // ---- end GH-115 part 3 ----
   /**
    * A run was created (accept or retry). v0.2 (§3.5): `startFrom` says whether its `app_commit` is
    * the default branch head (`base`) or the requester's session pull request head

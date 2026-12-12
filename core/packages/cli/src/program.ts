@@ -21,8 +21,10 @@ import {
 import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import { ZodError } from 'zod';
 import { acceptCommand, assertTypedKeyPossible, requestCommand } from './commands/accept.js';
+import { adjustCommand, assertAdjustPossible, assertNoAgentSession } from './commands/adjust.js';
 import { answerCommand, RECOMMENDED_FLAG } from './commands/answer.js';
 import { askCommand } from './commands/ask.js';
+import { cancelCommand } from './commands/cancel.js';
 import {
   closeCommand,
   configCommand,
@@ -79,6 +81,9 @@ export const CLI_COMMAND_OF: Readonly<Record<ActionName, string>> = {
   close: 'close',
   // v0.8 3.6: replay recent merged items on another runner (a table; publishes nothing).
   replay: 'replay',
+  // GH-115 part 3: the owner's adjust and cancel (both refuse inside an agent session).
+  adjust: 'adjust',
+  cancel: 'cancel',
 };
 
 function parseKey(v: string): string {
@@ -156,6 +161,14 @@ const V05_HINTS: Readonly<Record<V05ActionErrorRule, string>> = {
   'already-decided': 'that item is already accepted, closed or expired: factory status <key>',
 };
 
+/** GH-115 part 3: what to do next after an adjust, cancel or answer refusal. Fixed text. */
+const DECISION_HINTS: Readonly<Record<string, string>> = {
+  'not-owner': 'only the configured owner can decide this, with their own API token',
+  'door-off': 'decisions are off on that door (decisionDoors); decide on the CLI',
+  'stale-version': 'the draft changed since it was shown: factory status <key>, then repeat',
+  'note-unredacted': 'the note could not be redacted; nothing was changed: try again',
+};
+
 /** What to do next after a v0.8 refusal: levels from host teams (3.5) and replay (3.6). Fixed text. */
 const V08_HINTS: Readonly<Record<string, string>> = {
   level: 'that needs the Ship level: a host team that the Policy’s levels.ship maps',
@@ -177,6 +190,7 @@ const REFUSAL_HINTS: Readonly<Record<string, string>> = {
   ...V04_HINTS,
   ...V05_HINTS,
   ...V08_HINTS,
+  ...DECISION_HINTS,
 };
 
 function report(deps: CliDeps, e: unknown, url: string | null): ExitCode {
@@ -259,6 +273,38 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
       run(async (key: string) => {
         assertTypedKeyPossible(deps);
         return acceptCommand(deps, (await api()).client, key);
+      }),
+    );
+
+  // GH-115 part 3: adjust (a note back to triage, or an accept with your answers) and cancel. Both
+  // refuse inside an agent session before connecting.
+  program
+    .command('adjust')
+    .description(
+      'Send a draft back to triage with a note (--note), or accept it with your own answers to its questions (--answer <n>=<text>...: prints the whole brief, type the key)',
+    )
+    .usage('<key> --note "<text>" | --answer <n>=<text>...')
+    .argument('<key>', 'the item key', parseKey)
+    .option('--note <text>', 'a note triage drafts the brief again against')
+    .option('--answer <pairs...>', "your answer to each of the draft's questions, as <n>=<text>")
+    .action(
+      run(async (key: string, o: { note?: string; answer?: string[] }) => {
+        assertAdjustPossible(deps, o);
+        return adjustCommand(deps, (await api()).client, key, o);
+      }),
+    );
+
+  program
+    .command('cancel')
+    .description(
+      'Cancel an item: stops its run, or closes it while undecided (an agent item cannot be raised again for a while)',
+    )
+    .argument('<key>', 'the item key', parseKey)
+    .option('--reason <reason>', `one of ${PERSON_CLOSE_REASONS.join(', ')} (default not-worth-it)`, parseCloseReason)
+    .action(
+      run(async (key: string, o: { reason?: PersonCloseReason }) => {
+        assertNoAgentSession(deps, 'cancel');
+        return cancelCommand(deps, (await api()).client, key, o);
       }),
     );
 

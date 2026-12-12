@@ -37,6 +37,10 @@ const outputs: { [N in HttpActionName]?: ActionOutput<N> } = {
   retry: { key: 'ASF-1', runId: '00000000-0000-4000-8000-000000000001', state: 'queued' },
   accept: { key: 'ASF-1', runId: '00000000-0000-4000-8000-000000000001', state: 'queued' },
   needsYou: { rows: [], briefsTotal: 0, openSessionPrs: 0, forgeUnavailable: false },
+  // GH-115 part 3.
+  adjust: { key: 'ASF-1', state: 'created' },
+  cancel: { key: 'ASF-1', state: 'cancelled' },
+  answer: { key: 'ASF-1', runId: '00000000-0000-4000-8000-000000000001', state: 'queued' },
 };
 
 function registerAll(a: HttpApi): void {
@@ -584,6 +588,41 @@ describe('the console door (GH-115 part 2)', () => {
     expect(r.status).toBe(403);
     expect(r.json.error).toMatchObject({ code: 'forbidden', rule: 'door' });
     expect((await post('/v1/request', CONSOLE_TOKEN, { app: 'my-app', text: 'x' })).status).toBe(403);
+    expect(calls).toEqual([]);
+  });
+
+  it('GH-115 part 3: the console door reaches adjust, cancel and answer as door console; never kill or close', async () => {
+    const proof = { nonce: NONCE, userToken: 'ghu_x', signedInAt: '2026-12-12T08:00:00.000Z' };
+    expect(
+      (await post('/v1/adjust', CONSOLE_TOKEN, { key: 'ASF-1', mode: 'triage', version: 1, note: 'n', ...proof }))
+        .status,
+    ).toBe(200);
+    expect((await post('/v1/cancel', CONSOLE_TOKEN, { key: 'ASF-1', ...proof })).status).toBe(200);
+    expect(
+      (await post('/v1/answer', CONSOLE_TOKEN, { key: 'ASF-1', answers: [{ n: 1, text: 'a' }], ...proof })).status,
+    ).toBe(200);
+    expect(calls.map((x) => [x.name, x.caller.door, x.caller.actor])).toEqual([
+      ['adjust', 'console', 'owner:4242@console'],
+      ['cancel', 'console', 'owner:4242@console'],
+      ['answer', 'console', 'owner:4242@console'],
+    ]);
+    for (const path of ['/v1/kill', '/v1/close']) {
+      const r = await post(path, CONSOLE_TOKEN, { key: 'ASF-1', reason: 'later' });
+      expect(r.status, path).toBe(403);
+      expect(r.json.error).toMatchObject({ code: 'forbidden', rule: 'door' });
+    }
+    expect(calls).toHaveLength(3);
+  });
+
+  it('GH-115 part 3: adjust and cancel are refused on the Slack door (MCP and chat come in parts 4 and 5)', async () => {
+    for (const [path, body] of [
+      ['/v1/adjust', { key: 'ASF-1', mode: 'triage', version: 1, note: 'n' }],
+      ['/v1/cancel', { key: 'ASF-1' }],
+    ] as const) {
+      const r = await post(path, SLACK_TOKEN, body);
+      expect(r.status, path).toBe(403);
+      expect(r.json.error).toMatchObject({ code: 'forbidden', rule: 'door' });
+    }
     expect(calls).toEqual([]);
   });
 

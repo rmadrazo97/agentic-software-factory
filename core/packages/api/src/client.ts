@@ -180,12 +180,27 @@ export interface ConsoleApiClient {
   status(input: ActionInput<'status'>): Promise<ActionOutput<'status'>>;
   needsYou(input: ActionInput<'needsYou'>): Promise<ActionOutput<'needsYou'>>;
   accept(input: ConsoleAcceptInput): Promise<ActionOutput<'accept'>>;
+  /** GH-115 part 3: the owner's other decisions, each with the nonce and the GitHub proof. */
+  adjust(input: ConsoleAdjustInput): Promise<ActionOutput<'adjust'>>;
+  cancel(input: ConsoleProofed<ActionInput<'cancel'>>): Promise<ActionOutput<'cancel'>>;
+  answer(input: ConsoleProofed<ActionInput<'answer'>>): Promise<ActionOutput<'answer'>>;
 }
+
+/** GH-115 part 3: a console decision's input: the nonce, the user token and the sign-in time, required. */
+export type ConsoleProofed<I extends { nonce?: unknown; userToken?: unknown; signedInAt?: unknown }> = I & {
+  nonce: NonNullable<I['nonce']>;
+  userToken: NonNullable<I['userToken']>;
+  signedInAt: NonNullable<I['signedInAt']>;
+};
+/** GH-115 part 3: a console `adjust`, in either mode, with its proof. */
+export type ConsoleAdjustInput =
+  | ConsoleProofed<Extract<ActionInput<'adjust'>, { mode: 'accept' }>>
+  | ConsoleProofed<Extract<ActionInput<'adjust'>, { mode: 'triage' }>>;
 
 /**
  * GH-115 part 2: the console server's client. `apiToken` is the console's own token
  * (`LOCAL_FILES.consoleApiToken`), never the CLI's. It sends no user-token header: the owner's
- * GitHub proof travels in `accept`'s body only.
+ * GitHub proof travels in the decision's body only (`accept`, `adjust`, `cancel`, `answer`).
  */
 export function createConsoleApiClient(
   o: Omit<ApiClientOptions, 'door' | 'userToken' | 'agentShell'>,
@@ -195,5 +210,8 @@ export function createConsoleApiClient(
     status: (input) => c.status(input),
     needsYou: (input) => c.needsYou(input),
     accept: (input) => c.accept(input),
+    adjust: (input) => c.adjust(input),
+    cancel: (input) => c.cancel(input),
+    answer: (input) => c.answer(input),
   };
 }

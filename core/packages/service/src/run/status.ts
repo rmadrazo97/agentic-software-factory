@@ -61,10 +61,13 @@ export async function status(
   const agentBriefs = caller?.door === 'cli' || caller?.door === 'console';
   if (input.key === undefined) return factoryStatus(ctx, health, agentBriefs);
   const view = await itemStatus(ctx, input.key, input.sinceLogId, showQuestions, agentBriefs);
-  if (caller?.door !== 'console' || view.brief === null) return view;
+  if (caller?.door !== 'console') return view;
   // GH-115 part 2: only the console door gets a decision nonce, bound to the brief it was shown.
+  // Part 3: bound to the latest draft when the item has one; else (a running or parked item, for
+  // `cancel` and `answer`) to `(key, null, null, door)`.
+  const draft = view.brief?.status === 'draft' ? view.brief : null;
   const decisionNonce = decisionNoncesOf(ctx).issue(
-    { key: view.item.key, version: view.brief.version, sha256: view.brief.sha256, door: 'console' },
+    { key: view.item.key, version: draft?.version ?? null, sha256: draft?.sha256 ?? null, door: 'console' },
     ctx.clock.now(),
   );
   return { ...view, decisionNonce };

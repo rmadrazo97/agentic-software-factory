@@ -922,6 +922,32 @@ export const CONSOLE_PROOF_MAX_AGE_MS = 8 * 60 * 60 * 1000;
 /** A decision nonce: 32 random bytes, base64url. */
 export const DecisionNonceSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
+/**
+ * GH-115 part 3: the console door's proof on `adjust` (triage), `cancel` and `answer`: the decision
+ * nonce from `status { key }`, the owner's GitHub user token (one `GET /user` through the
+ * identity-only client) and when the console's sign-in finished. Required on the console (each
+ * missing one refuses with its rule); the CLI and the other doors ignore them.
+ */
+const ConsoleDecisionProof = {
+  nonce: DecisionNonceSchema.optional(),
+  userToken: z.string().min(1).max(512).optional(),
+  signedInAt: TimestampSchema.optional(),
+};
+/** GH-115 part 3: the doors that hold `adjust` and `cancel` (MCP and chat come in parts 4 and 5). */
+const DECISION_ACTION_DOORS = ['cli', 'console'] as const satisfies readonly DoorKind[];
+/** GH-115 part 3: the longest owner's note `adjust { mode: 'triage' }` takes. */
+export const ADJUST_NOTE_MAX = 2000;
+/** GH-115 part 3: the reason `cancel` closes an undecided item with when none is given. */
+export const CANCEL_DEFAULT_REASON = 'not-worth-it' as const;
+/** GH-115 part 3: one owner's answer of `adjust { mode: 'accept' }`: the draft's question `n`, the text. */
+export const AdjustAnswerSchema = z
+  .object({
+    n: z.number().int().min(1).max(STEP_LIMITS.questionsMax),
+    text: z.string().min(1).max(STEP_LIMITS.answer),
+  })
+  .strict();
+export type AdjustAnswer = z.infer<typeof AdjustAnswerSchema>;
+
 // ---- the catalogue ----
 
 export const ACTIONS = {
@@ -1216,9 +1242,10 @@ export const ACTIONS = {
           /** Pass back as `sinceLogId` to get only newer events. */
           lastLogId: z.number().int().nonnegative(),
           /**
-           * GH-115 part 2: on the console door only, with a brief: a single-use decision nonce
-           * bound to (key, version, sha256, door), valid for `DECISION_NONCE_TTL_MS`. A console
-           * `accept` must present it. Absent on every other door.
+           * GH-115 part 2: on the console door only: a single-use decision nonce bound to
+           * (key, version, sha256, door) of the latest draft, valid for `DECISION_NONCE_TTL_MS`. A
+           * console `accept` must present it. Part 3: an item with no draft gets one bound to
+           * (key, null, null, door), for `cancel` and `answer`. Absent on every other door.
            */
           decisionNonce: DecisionNonceSchema.optional(),
         })
@@ -1341,6 +1368,12 @@ export const ACTIONS = {
    * stored as one `answer` row; they reach the next `spec` step only through `get_step_input`.
    * The run and item go `queued` (same run, same branch; the daily cap does not count it).
    * Refusals: `not-waiting`, `answers-incomplete`, `not-requester` (`V03_ACTION_ERRORS`).
+   *
+   * GH-115 part 3: on the decision doors (`cli`, `console`) the configured owner may answer any
+   * parked run (owner only, rule `not-owner`); MCP and Slack keep the requester rule. The console
+   * door holds it too, while `decisionDoorOn(config, 'console')` (else `door-off`), with a decision
+   * nonce from `status { key }` (`bad-nonce`) and the owner's GitHub proof (`userToken`,
+   * `signedInAt` at most 8 hours old). The CLI and the other doors ignore the console fields.
    */
   answer: action({
     name: 'answer',
@@ -1349,10 +1382,11 @@ export const ACTIONS = {
       .object({
         key: WorkItemKeySchema,
         answers: z.array(AnswerItemSchema).min(1).max(STEP_LIMITS.questionsMax),
+        ...ConsoleDecisionProof,
       })
       .strict(),
     output: z.object({ key: WorkItemKeySchema, runId: UuidSchema, state: z.literal('queued') }).strict(),
-    doors: ALL_DOORS,
+    doors: ALL_DOORS_AND_CONSOLE,
     path: '/v1/answer',
     mcpTool: 'answer',
     mutates: true,
@@ -1432,6 +1466,78 @@ export const ACTIONS = {
     doors: ALL_DOORS,
     path: '/v1/close',
     mcpTool: 'close',
+    mutates: true,
+  }),
+  /**
+   * GH-115 part 3 (specs/GH-115/3-adjust-cancel-answer.md): the owner adjusts a draft brief.
+   * - `mode: 'accept'`: an accept with the owner's own answers to the draft's questions. It runs
+   *   every accept check of its door in that door's order (the CLI's `accept`, or the console's of
+   *   part 2) and logs `brief.accepted` with `answers`. Every question is answered exactly once
+   *   (`answers-incomplete`); the masked answers reach the run's first step as settled answers.
+   * - `mode: 'triage'`: the item must be `triaged` on draft `version`. The note (redacted and masked
+   *   before it is used) goes to triage as one settled round; triage drafts a new version, accepted
+   *   as usual. The output's `created` says triage is running.
+   * Owner only (`not-owner`). On the console: `door-off`, `bad-nonce`, `stale-proof`, `bad-token`
+   * as for accept. Refusals log `decision.refused { action: 'adjust', check }`.
+   */
+  adjust: action({
+    name: 'adjust',
+    summary: 'Adjust a draft brief: accept with your answers, or send it back to triage with a note',
+    input: z.discriminatedUnion('mode', [
+      z
+        .object({
+          key: WorkItemKeySchema,
+          mode: z.literal('accept'),
+          /** The key the person typed; must equal `key`. */
+          confirmKey: WorkItemKeySchema,
+          version: z.number().int().positive(),
+          sha256: Sha256HexSchema,
+          answers: z.array(AdjustAnswerSchema).min(1).max(STEP_LIMITS.questionsMax),
+          userToken: z.string().min(1).max(512),
+          nonce: DecisionNonceSchema.optional(),
+          signedInAt: TimestampSchema.optional(),
+        })
+        .strict(),
+      z
+        .object({
+          key: WorkItemKeySchema,
+          mode: z.literal('triage'),
+          version: z.number().int().positive(),
+          note: z.string().min(1).max(ADJUST_NOTE_MAX),
+          ...ConsoleDecisionProof,
+        })
+        .strict(),
+    ]),
+    output: z.union([
+      z.object({ key: WorkItemKeySchema, runId: UuidSchema, state: z.literal('queued') }).strict(),
+      z.object({ key: WorkItemKeySchema, state: z.literal('created') }).strict(),
+    ]),
+    doors: DECISION_ACTION_DOORS,
+    path: '/v1/adjust',
+    mcpTool: null,
+    mutates: true,
+  }),
+  /**
+   * GH-115 part 3: the owner cancels an item. An item with an active run: the run is cancelled as
+   * `kill { key }` does it (`via: 'run'`). An undecided item (`created` or `triaged`), whoever raised
+   * it: closed with `reason` (default `not-worth-it`; `via: 'close'`); an agent item keeps its key
+   * block, a person's item gets none. Anything else: `conflict`, rule `already-decided`. Owner only
+   * (`not-owner`); on the console as `adjust`. Logs `item.cancelled`, or `decision.refused`.
+   */
+  cancel: action({
+    name: 'cancel',
+    summary: 'Cancel an item: stop its run, or close it while undecided',
+    input: z
+      .object({
+        key: WorkItemKeySchema,
+        reason: z.enum(PERSON_CLOSE_REASONS).optional(),
+        ...ConsoleDecisionProof,
+      })
+      .strict(),
+    output: z.object({ key: WorkItemKeySchema, state: z.literal('cancelled'), runId: UuidSchema.optional() }).strict(),
+    doors: DECISION_ACTION_DOORS,
+    path: '/v1/cancel',
+    mcpTool: null,
     mutates: true,
   }),
   /**
@@ -1520,14 +1626,22 @@ export type TeamChatOutput<N extends TeamChatActionName> = z.infer<(typeof TEAM_
  * `takeover` (the marker `factory start` records after its takeover check). Every other action
  * is on all three doors with an MCP tool. GH-115 (decision 24a, security 5 as amended
  * 2026-12-12): `accept` moves to the doors the owner turns on in `decisionDoors`, each door in its
- * own later change; until then it stays here and nothing changes.
+ * own later change; until then it stays here and nothing changes. GH-115 part 3: `adjust` and
+ * `cancel` are held by the CLI and the console only, with no MCP tool, until parts 4 and 5; no MCP
+ * or Slack door reaches them.
  */
-export const CLI_ONLY_ACTIONS = ['accept', 'takeover'] as const;
+export const CLI_ONLY_ACTIONS = ['accept', 'takeover', 'adjust', 'cancel'] as const;
 /**
- * GH-115 part 2: the actions the `console` door holds (the decision actions adjust, cancel and
- * answer come in change 3). Every other action refuses the console's token (`forbidden`, rule `door`).
+ * GH-115 part 2: the actions the `console` door holds. Part 3 adds the decisions `adjust`, `cancel`
+ * and `answer`. Every other action refuses the console's token (`forbidden`, rule `door`).
  */
-export const CONSOLE_ACTIONS = ['status', 'needsYou', 'accept'] as const;
+export const CONSOLE_ACTIONS = ['status', 'needsYou', 'accept', 'adjust', 'cancel', 'answer'] as const;
+/**
+ * GH-115 part 3: the owner's decisions besides `accept`. On the CLI and the console they are owner
+ * only, checked by their handlers (`not-owner`); a refusal logs `decision.refused { action, check }`.
+ */
+export const OWNER_DECISION_ACTIONS = ['adjust', 'cancel', 'answer'] as const;
+export type OwnerDecisionAction = (typeof OWNER_DECISION_ACTIONS)[number];
 /** The rule of a `takeover` refused because the item or run is no longer one to take over. */
 export const TAKEOVER_CLOSED_RULE = 'takeover-closed';
 

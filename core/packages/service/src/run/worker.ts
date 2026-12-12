@@ -579,12 +579,24 @@ export class Worker {
     const ctx = this.ctx();
     const run = await this.fresh(claimedRun.id);
     if (!run) return;
+    // GH-115 part 3: an adjust's settled answers reach the run's first step; on route Spec that is
+    // the `spec` step, so `build` reads them only on the routes it is first on.
+    let settled: SpecInput['answers'];
+    if (c.route !== 'spec') {
+      const prior = await answersFor(ctx, run);
+      if (!prior) {
+        await failRun(ctx, run.id, 'harness', { check: 'answers-missing' });
+        return;
+      }
+      settled = prior.answers;
+    }
     const input: BuildInput = {
       kind: 'build',
       key: item.key,
       app: run.app,
       brief: briefInput(c.brief),
       ...(c.route === 'spec' ? { specPath: specPath(item.key) } : {}),
+      ...(settled ? { answers: settled } : {}),
     };
     const res = await this.execStep(run, {
       kind: 'build',

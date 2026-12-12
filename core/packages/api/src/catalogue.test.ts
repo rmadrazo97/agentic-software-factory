@@ -17,10 +17,12 @@ import { LOG_EVENTS, parseLogEntry, RUN_FAIL_CHECKS } from './events.js';
 import { STEP_KINDS, STEP_OUTPUT_SCHEMAS, stepOutputJsonSchema } from './steps.js';
 
 describe('catalogue', () => {
-  it('holds exactly the v0.8 actions (v0.1, answer, onboard, takeover, digest, close and replay)', () => {
+  it('holds exactly the v0.8 actions (v0.1, answer, onboard, takeover, digest, close and replay) and GH-115 part 3 adjust and cancel', () => {
     expect([...ACTION_NAMES].sort()).toEqual(
       [
         'accept',
+        'adjust',
+        'cancel',
         'answer',
         'close',
         'config',

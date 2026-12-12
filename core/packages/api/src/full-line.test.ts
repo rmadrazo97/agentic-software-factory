@@ -261,7 +261,8 @@ describe('paths (v0.3 §5 paths.ts)', () => {
 describe('actions (v0.3 §5 actions.ts, §3.8)', () => {
   it('invariant 13 extended: the door check refuses accept (and takeover) for mcp and slack, and nothing else', () => {
     const cliOnly: readonly string[] = CLI_ONLY_ACTIONS;
-    expect(cliOnly).toEqual(['accept', 'takeover']);
+    // GH-115 part 3: `adjust` and `cancel` are the CLI's and the console's only, until parts 4 and 5.
+    expect(cliOnly).toEqual(['accept', 'takeover', 'adjust', 'cancel']);
     for (const door of ['mcp', 'slack'] as const) {
       for (const n of CLI_ONLY_ACTIONS) {
         expect(() => assertDoorHolds(door, n)).toThrow(expect.objectContaining({ code: 'forbidden', rule: 'door' }));

@@ -611,6 +611,10 @@ export const EXPORT_MAP = {
   'followup.created': null,
   // GH-105: not exported (the step's masked reason stays in the run log; the run's end says the code).
   'run.no_change': null,
+  // GH-115 part 3: not exported (the owner's decisions stay in the run log, with door and identity).
+  'brief.adjusted': null,
+  'item.cancelled': null,
+  'decision.refused': null,
 } as const satisfies Record<LogEventName, ExportEntry>;
 
 function matches(

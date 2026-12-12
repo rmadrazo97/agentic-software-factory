@@ -41,6 +41,7 @@ import {
   type OptionalActionInput,
   type OptionalActionName,
   type OptionalActionOutput,
+  OWNER_DECISION_ACTIONS,
   ownerActor,
   personActor,
   StoreConflictError,
@@ -147,7 +148,8 @@ export interface HttpApiOptions {
   slackTeamApiToken?: string | null;
   /**
    * GH-115 part 2: the web console server's own token (`LOCAL_FILES.consoleApiToken`). Only it
-   * gives door `console`, which reaches `CONSOLE_ACTIONS` only (status, needsYou, accept). Null or
+   * gives door `console`, which reaches `CONSOLE_ACTIONS` only (status, needsYou, accept; GH-115
+   * part 3: adjust, cancel, answer). Null or
    * absent: nothing passes as `console`. Equal to any other door's token: refused at start.
    */
   consoleApiToken?: string | null;
@@ -363,6 +365,9 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     const base: Caller = { door, owner: { ...o.owner }, actor: actorOf(door), ...extra };
     // `accept` binds its own person from its `userToken` (intake/accept.ts), whatever door token sent it.
     if (!o.authorizeCall || name === 'accept') return base;
+    // GH-115 part 3: a console decision verifies the owner's own `userToken` in its handler
+    // (`intake/decision.ts`); the console's token is no person's credential.
+    if (door === 'console' && (OWNER_DECISION_ACTIONS as readonly string[]).includes(name)) return base;
     if (user === null && STOP_ACTIONS.includes(name)) return base;
     const a = await o.authorizeCall({ forgeId: user?.id ?? o.owner.id, ownerToken: user === null }, name);
     if (!a.ok) {
@@ -405,7 +410,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       }
       teamCalls.add(req);
     }
-    // GH-115 part 2: the console's token reaches its three actions only, before any body is read.
+    // GH-115 part 2: the console's token reaches its own actions only, before any body is read.
     if (found.door === 'console' && (req.method !== 'POST' || !consolePaths.has((req.url ?? '').split('?')[0] ?? ''))) {
       o.log.warn('http.door_refused', { action: 'console-only', door: found.door });
       return send(reply, 'forbidden', 'the console door holds no such action', 'door');

@@ -659,6 +659,24 @@ export const CHECK_STATUSES = ['pending', 'success', 'failure', 'neutral'] as co
 export type CheckStatus = (typeof CHECK_STATUSES)[number];
 
 /**
+ * v0.3 §3.1: the requester's answers as a `spec` step reads them: each parked question (by its
+ * 1-based `n`) with the answer, masked (a `recommended` answer resolved to the question's own
+ * recommendation). Also the body of the `answer` text row (`ParkedAnswersSchema`).
+ */
+const SpecAnswersSchema = z
+  .array(
+    z
+      .object({
+        n: z.number().int().min(1).max(STEP_LIMITS.questionsMax),
+        question: text(STEP_LIMITS.question),
+        answer: text(STEP_LIMITS.answer),
+      })
+      .strict(),
+  )
+  .min(1)
+  .max(STEP_LIMITS.questionsMax);
+
+/**
  * v0.3 §3.1 step 7: the spec a `build` (or `verify`) step works from, when the run is on route
  * Spec: `specs/<key>/SPEC.md` on the run branch. Absent on every other route.
  */
@@ -671,6 +689,12 @@ export const BuildInputSchema = z
     app: AppNameSchema,
     brief: BriefInputSchema,
     specPath: specPathField,
+    /**
+     * GH-115 part 3: the owner's settled answers to the brief's questions (`adjust { mode: 'accept' }`),
+     * masked, when `build` is the run's first step (routes `direct` and `brief`; on route Spec the
+     * `spec` step reads them). Absent on every other run.
+     */
+    answers: SpecAnswersSchema.optional(),
   })
   .strict();
 export type BuildInput = z.infer<typeof BuildInputSchema>;
@@ -721,24 +745,6 @@ export const SessionInputSchema = z
   .object({ kind: z.literal('session'), key: WorkItemKeySchema, app: AppNameSchema, brief: BriefInputSchema })
   .strict();
 export type SessionInput = z.infer<typeof SessionInputSchema>;
-
-/**
- * v0.3 §3.1: the requester's answers as a `spec` step reads them: each parked question (by its
- * 1-based `n`) with the answer, masked (a `recommended` answer resolved to the question's own
- * recommendation). Also the body of the `answer` text row (`ParkedAnswersSchema`).
- */
-const SpecAnswersSchema = z
-  .array(
-    z
-      .object({
-        n: z.number().int().min(1).max(STEP_LIMITS.questionsMax),
-        question: text(STEP_LIMITS.question),
-        answer: text(STEP_LIMITS.answer),
-      })
-      .strict(),
-  )
-  .min(1)
-  .max(STEP_LIMITS.questionsMax);
 
 /** v0.3 §3.1, §3.2: the two layouts a `spec` step writes (request V3-4). */
 export const SPEC_ROUTES = ['spec', 'program'] as const satisfies readonly (typeof ITEM_ROUTES)[number][];
