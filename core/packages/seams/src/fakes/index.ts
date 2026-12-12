@@ -21,6 +21,7 @@ export {
 export { FakeIdp, type FakeIdpMetadata, type FakeIdpOptions, type FakeIdpUser } from './fake-idp.js';
 export {
   FAKE_DEFAULT_RULES,
+  type FakeAnnotation,
   FakeForge,
   type FakeForgeOptions,
   type FakeForgeRead,

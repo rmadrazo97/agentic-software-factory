@@ -57,3 +57,6 @@ export const EGRESS_PLAN_RULES = {
   badMcpRule: 'bad-mcp-rule',
 } as const;
 export type EgressPlanRule = (typeof EGRESS_PLAN_RULES)[keyof typeof EGRESS_PLAN_RULES];
+
+/** Item 3b: the most failures `Forge.failureAnnotations` gives for one commit, and the most characters of a message. */
+export const FAILURE_ANNOTATION_LIMITS = { max: 20, message: 2_000 } as const;
