@@ -11,8 +11,11 @@ import {
 } from '@asf/api';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { StartRefused } from '../context.js';
+import { stamped } from '../publish/stamp.js';
+import { type HealthProvider, type ItemStatus, status } from '../run/status.js';
 import { createReviewModule } from './module.js';
 import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
+import { renderVerifyIncompleteComment } from './render.js';
 import { effectiveConfig, type Harness, makeHarness, reviewBrief, STEP_REPORT, waitingRun } from './testing/context.js';
 import { baseUrl, freshDatabase, type TestDb } from './testing/db.js';
 
@@ -31,6 +34,44 @@ d('review poller', () => {
     const row = (await events(runId)).find((e) => e.event === 'run.transition' && e.data.to === 'failed');
     return row?.event === 'run.transition' ? row.data.check : 'no row';
   };
+
+  /** GH-104: the pull request's stamped `verify-incomplete` comments. */
+  const incompleteComments = (n: number) =>
+    h.forge.comments(h.repo, n).filter((c) => c.includes('factory-stamp: verify-incomplete '));
+  /** GH-104: the run is parked in full review by an incomplete verify of `head`, and not failed. */
+  async function expectParked(runId: string, itemId: string, cause: 'max-turns' | 'time-limit', head: string) {
+    const after = await db.store.getRun(runId);
+    expect(after).toMatchObject({
+      state: 'waiting',
+      waitKind: 'review',
+      reason: null,
+      tier: 'full-review',
+      headSha: head,
+      verifyIncomplete: cause,
+    });
+    expect(after?.expiresAt?.getTime()).toBe(h.clock.now().getTime() + REVIEW_WAIT_EXPIRY_DAYS * DAY);
+    expect((await db.store.getWorkItem(itemId))?.state).toBe('in_review');
+    expect(await h.forge.checks(h.repo, head)).toContainEqual({ name: VERIFY_STATUS_CONTEXT, status: 'failure' });
+    expect(h.forge.statusDescription(h.repo, head, VERIFY_STATUS_CONTEXT)).toBe(
+      cause === 'max-turns'
+        ? 'Verify incomplete (max-turns): review by hand'
+        : 'Verify incomplete (time limit): review by hand',
+    );
+    const stamp = `factory-stamp: verify-incomplete run=${runId} head=${head}`;
+    const posted = h.forge.comments(h.repo, after?.prNumber as number).filter((c) => c.includes(stamp));
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toContain(cause === 'max-turns' ? 'turn limit (max-turns)' : 'time limit');
+    expect(posted[0]).toContain('CI passed');
+    expect(posted[0]).toContain('review this pull request by hand');
+    expect((await named(runId, 'verify.incomplete')).at(-1)?.data).toEqual({ cause, headSha: head });
+    expect((await named(runId, 'tier.chosen')).at(-1)?.data).toEqual({
+      tier: 'full-review',
+      reasons: ['verify-incomplete'],
+    });
+    // No auto-merge report for a park; never failed.
+    expect(await named(runId, 'automerge.report')).toHaveLength(0);
+    expect(await failCheck(runId)).toBe('no row');
+  }
 
   beforeAll(async () => {
     db = await freshDatabase('review');
@@ -166,7 +207,7 @@ d('review poller', () => {
   });
 
   it('a verdict short of pass sets factory/verify to failure and gives full review', async () => {
-    const { run } = await waitingRun(h);
+    const { run, item } = await waitingRun(h);
     await green(run.headSha as string);
     h.steps.push({ result: { structured: reviewBrief('pass', 'no') } });
     await tick();
@@ -176,6 +217,11 @@ d('review poller', () => {
     });
     const after = await db.store.getRun(run.id);
     expect(after?.tier).toBe('full-review');
+    // GH-104: a report is not a park: the review wait as before, nothing incomplete.
+    expect(after).toMatchObject({ state: 'waiting', waitKind: 'review', verifyIncomplete: null, budgetFromMs: null });
+    expect((await db.store.getWorkItem(item.id))?.state).toBe('in_review');
+    expect(incompleteComments(run.prNumber as number)).toHaveLength(0);
+    expect(await named(run.id, 'verify.incomplete')).toHaveLength(0);
     expect((await named(run.id, 'tier.chosen'))[0]?.data).toEqual({
       tier: 'full-review',
       reasons: ['required-status-not-green'],
@@ -201,7 +247,7 @@ d('review poller', () => {
     );
   });
 
-  it('a bad verify output fails the run (harness); a verify timeout fails it (limit) and leaves factory/verify unset', async () => {
+  it('a bad verify output fails the run (harness); a verify timeout parks it in full review (time-limit)', async () => {
     const a = await waitingRun(h);
     await green(a.run.headSha as string);
     h.steps.push({ result: { structured: { verdict: 'pass' } } });
@@ -210,13 +256,12 @@ d('review poller', () => {
     // Issue #12: the check that failed it, on its move to `failed`.
     expect(await failCheck(a.run.id)).toBe('report-parse');
 
+    // GH-104: a verify at its time limit with no report keeps the pull request for the owner.
     const b = await waitingRun(h);
     await green(b.run.headSha as string);
     h.steps.push({ timedOut: true, result: { ok: false } });
     await tick();
-    expect(await db.store.getRun(b.run.id)).toMatchObject({ state: 'failed', reason: 'limit' });
-    const checks = await h.forge.checks(h.repo, b.run.headSha as string);
-    expect(checks.find((c) => c.name === VERIFY_STATUS_CONTEXT)).toBeUndefined();
+    await expectParked(b.run.id, b.item.id, 'time-limit', b.run.headSha as string);
   });
 
   it('a start refusal fails the run with its reason', async () => {
@@ -227,13 +272,13 @@ d('review poller', () => {
     expect(await db.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'preflight' });
   });
 
-  it('no wall-clock budget left fails the run with limit and starts nothing', async () => {
-    const { run } = await waitingRun(h);
+  it('GH-104: no wall-clock budget left starts nothing and parks the run (time-limit), not failed limit', async () => {
+    const { run, item } = await waitingRun(h);
     await db.store.updateRun(run.id, { wallMs: 45 * 60_000 });
     await green(run.headSha as string);
     await tick();
     expect(h.steps.calls).toHaveLength(0);
-    expect(await db.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'limit' });
+    await expectParked(run.id, item.id, 'time-limit', run.headSha as string);
   });
 
   it('a fix step whose change publish refuses fails the run (forbidden-path)', async () => {
@@ -539,6 +584,273 @@ d('review poller', () => {
         tier: null,
       });
       expect((await h.forge.getPR(h.repo, run.prNumber as number)).state).toBe('open');
+    });
+  });
+
+  // GH-104 (specs/GH-104/1-verify-incomplete-parks.md): a verify that stops at its turn or time
+  // limit without a review brief parks the run in full review instead of failing it.
+  describe('GH-104: an incomplete verify parks the run in full review', () => {
+    const TIMEOUT_MS = 45 * 60_000;
+    const HIGH = {
+      verdict: 'request-changes',
+      summary: 'A real problem.',
+      findings: [{ severity: 'high', file: 'src/export.ts', line: 1, title: 'wrong', detail: '' }],
+    };
+    function reviewAgentOn() {
+      const current = h.config.current;
+      if (!current) throw new Error('no config');
+      h.config.current = effectiveConfig(h.repo, current.commit, { reviewAgent: { fixOn: ['high', 'medium'] } });
+    }
+    /** A run parked at its time limit (no time left before verify): no step ran. */
+    async function timeLimitPark() {
+      const w = await waitingRun(h);
+      await db.store.updateRun(w.run.id, { wallMs: TIMEOUT_MS });
+      await green(w.run.headSha as string);
+      await tick();
+      expect(h.steps.calls).toHaveLength(0);
+      await expectParked(w.run.id, w.item.id, 'time-limit', w.run.headSha as string);
+      return w;
+    }
+    function requestChanges(n: number, commitSha: string) {
+      h.forge.addReview(h.repo, n, {
+        authorId: h.forge.owner.id,
+        state: 'changes_requested',
+        commitSha,
+        body: 'Please handle --pretty too.',
+      });
+    }
+
+    it('verify at its turn limit (max-turns) with no report: parked, not failed; full review, comment, status', async () => {
+      const { run, item } = await waitingRun(h);
+      await green(run.headSha as string);
+      h.steps.push({ result: { ok: false, errorCode: 'max-turns' } });
+      await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify']);
+      await expectParked(run.id, item.id, 'max-turns', run.headSha as string);
+      expect(await db.store.getRun(run.id)).toMatchObject({ wouldAutoMerge: null, budgetFromMs: null });
+      // Later ticks change nothing and post nothing more.
+      await tick();
+      expect(h.steps.calls).toHaveLength(1);
+      await expectParked(run.id, item.id, 'max-turns', run.headSha as string);
+    });
+
+    it('a step ended by the run call cap (reported as timedOut) with no report parks as time-limit', async () => {
+      const { run, item } = await waitingRun(h);
+      await green(run.headSha as string);
+      // The executor reports a call or dollar cap stop as `timedOut` (run/executor.ts).
+      h.steps.push({ timedOut: true, result: { ok: false, errorCode: 'bad-output' } });
+      await tick();
+      await expectParked(run.id, item.id, 'time-limit', run.headSha as string);
+    });
+
+    it('a valid review brief wins over timedOut: handled exactly as a report (no park)', async () => {
+      const { run } = await waitingRun(h);
+      await green(run.headSha as string);
+      h.steps.push({ timedOut: true, result: { structured: reviewBrief('fail') } });
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({
+        state: 'waiting',
+        waitKind: 'review',
+        tier: 'full-review',
+        verifyIncomplete: null,
+        budgetFromMs: null,
+      });
+      expect((await named(run.id, 'verify.done'))[0]?.data).toMatchObject({ verdict: 'fail', statusSet: 'failure' });
+      expect(incompleteComments(run.prNumber as number)).toHaveLength(0);
+    });
+
+    it('no report without max-turns or timedOut still fails harness (no-report; report-parse)', async () => {
+      const a = await waitingRun(h);
+      await green(a.run.headSha as string);
+      h.steps.push({ result: { ok: false, errorCode: 'bad-output' } });
+      await tick();
+      expect(await db.store.getRun(a.run.id)).toMatchObject({ state: 'failed', reason: 'harness' });
+      expect(await failCheck(a.run.id)).toBe('no-report');
+
+      const b = await waitingRun(h);
+      await green(b.run.headSha as string);
+      h.steps.push({ result: { structured: { summary: 1 } } });
+      await tick();
+      expect(await db.store.getRun(b.run.id)).toMatchObject({ state: 'failed', reason: 'harness' });
+      expect(await failCheck(b.run.id)).toBe('report-parse');
+      expect(incompleteComments(a.run.prNumber as number)).toHaveLength(0);
+      expect(incompleteComments(b.run.prNumber as number)).toHaveLength(0);
+    });
+
+    it('a run killed while the no-budget park is about to happen gets no status and no comment', async () => {
+      const { run } = await waitingRun(h);
+      await db.store.updateRun(run.id, { wallMs: TIMEOUT_MS });
+      await green(run.headSha as string);
+      // The kill lands after the poller read the run waiting, before verify re-reads it.
+      h.control.paused = async () => {
+        await h.control.kill(run.id, 'killed', 'service');
+        return false;
+      };
+      await tick();
+      expect(h.steps.calls).toHaveLength(0);
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'cancelled', reason: 'killed' });
+      const checks = await h.forge.checks(h.repo, run.headSha as string);
+      expect(checks.find((c) => c.name === VERIFY_STATUS_CONTEXT)).toBeUndefined();
+      expect(incompleteComments(run.prNumber as number)).toHaveLength(0);
+      expect(await named(run.id, 'verify.incomplete')).toHaveLength(0);
+    });
+
+    it('a replayed park (its stamp already on the pull request) posts no second comment', async () => {
+      const { run, item } = await waitingRun(h);
+      await green(run.headSha as string);
+      const stamp = { purpose: 'verify-incomplete', runId: run.id, headSha: run.headSha as string };
+      await h.forge.comment(
+        h.repo,
+        run.prNumber as number,
+        // The comment a park that crashed before its transaction posted: the same fixed text.
+        stamped(renderVerifyIncompleteComment({ key: item.key, runId: run.id, cause: 'max-turns' }), stamp),
+      );
+      h.steps.push({ result: { ok: false, errorCode: 'max-turns' } });
+      await tick();
+      await expectParked(run.id, item.id, 'max-turns', run.headSha as string);
+      expect(incompleteComments(run.prNumber as number)).toHaveLength(1);
+    });
+
+    it('head moved after a time-limit park: cleared, then parked again on the new head, never failed', async () => {
+      const { run, item } = await timeLimitPark();
+      const moved = await h.forge.pushAs(h.repo, run.branch, { authorId: h.forge.owner.id, files: { 'x.txt': 'x\n' } });
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({
+        state: 'waiting',
+        waitKind: 'ci',
+        headSha: moved,
+        tier: null,
+        verifyIncomplete: null,
+        budgetFromMs: null,
+      });
+      await green(moved);
+      await tick();
+      expect(h.steps.calls).toHaveLength(0);
+      await expectParked(run.id, item.id, 'time-limit', moved);
+      expect(incompleteComments(run.prNumber as number)).toHaveLength(2);
+      expect(await failCheck(run.id)).toBe('no row');
+    });
+
+    it("the owner's request for changes on a time-limit park starts the fix with a fresh time budget", async () => {
+      const { run } = await timeLimitPark();
+      requestChanges(run.prNumber as number, run.headSha as string);
+      h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+      await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['fix']);
+      expect(h.steps.calls[0]?.budgetMs).toBe(TIMEOUT_MS);
+      let cur = await db.store.getRun(run.id);
+      expect(cur).toMatchObject({
+        state: 'waiting',
+        waitKind: 'ci',
+        tier: null,
+        verifyIncomplete: null,
+        budgetFromMs: TIMEOUT_MS,
+        wallMs: TIMEOUT_MS + 60_000,
+      });
+      expect(await failCheck(run.id)).toBe('no row');
+      // The fixed head is verified under the same fresh budget; its report clears it.
+      await green(cur?.headSha as string);
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['fix', 'verify']);
+      expect(h.steps.calls[1]?.budgetMs).toBe(TIMEOUT_MS - 60_000);
+      cur = await db.store.getRun(run.id);
+      expect(cur).toMatchObject({ state: 'waiting', waitKind: 'review', verifyIncomplete: null, budgetFromMs: null });
+    });
+
+    it('after the owner-requested fix pushed, a push by someone else on the CI wait keeps budgetFromMs', async () => {
+      const { run } = await timeLimitPark();
+      requestChanges(run.prNumber as number, run.headSha as string);
+      h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+      await tick();
+      expect((await db.store.getRun(run.id))?.budgetFromMs).toBe(TIMEOUT_MS);
+      const moved = await h.forge.pushAs(h.repo, run.branch, { authorId: h.forge.owner.id, files: { 'y.txt': 'y\n' } });
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({
+        waitKind: 'ci',
+        headSha: moved,
+        verifyIncomplete: null,
+        budgetFromMs: TIMEOUT_MS,
+      });
+      await green(moved);
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['fix', 'verify']);
+      expect(await db.store.getRun(run.id)).toMatchObject({ waitKind: 'review', budgetFromMs: null });
+    });
+
+    it('the review agent asks for changes on a max-turns park with budget left: the fix starts, no fresh budget', async () => {
+      reviewAgentOn();
+      const { run, item } = await waitingRun(h);
+      await green(run.headSha as string);
+      h.steps.push({ result: { ok: false, errorCode: 'max-turns' } });
+      await tick();
+      await expectParked(run.id, item.id, 'max-turns', run.headSha as string);
+      h.steps.push({ result: { structured: HIGH } }, { edit: true, result: { structured: STEP_REPORT } });
+      await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify', 'verify', 'fix']);
+      expect((await named(run.id, 'fix.started'))[0]?.data).toMatchObject({ cause: 'review', by: 'agent' });
+      expect(await db.store.getRun(run.id)).toMatchObject({
+        state: 'waiting',
+        waitKind: 'ci',
+        verifyIncomplete: null,
+        budgetFromMs: null,
+      });
+    });
+
+    it('the review agent asks for changes on a time-limit park with no time left: nothing starts, still parked', async () => {
+      reviewAgentOn();
+      const { run, item } = await waitingRun(h);
+      await green(run.headSha as string);
+      // Verify stops at its time limit after 30 minutes (35 of 45 used); the agent then uses the rest.
+      h.steps.push({ timedOut: true, wallMs: 30 * 60_000, result: { ok: false } });
+      await tick();
+      await expectParked(run.id, item.id, 'time-limit', run.headSha as string);
+      h.steps.push({ wallMs: 10 * 60_000, result: { structured: HIGH } });
+      await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify', 'verify']);
+      expect(await named(run.id, 'fix.started')).toHaveLength(0);
+      expect(await db.store.getRun(run.id)).toMatchObject({
+        state: 'waiting',
+        waitKind: 'review',
+        verifyIncomplete: 'time-limit',
+        wallMs: TIMEOUT_MS,
+      });
+      expect(await failCheck(run.id)).toBe('no row');
+    });
+
+    it('a conflicting pull request on a time-limit park is handed to a person (budget); the run stays parked', async () => {
+      const { run } = await timeLimitPark();
+      const current = h.config.current as NonNullable<typeof h.config.current>;
+      h.config.current = effectiveConfig(h.repo, current.commit, { conflictSteps: 1 });
+      const main = await h.forge.defaultBranch(h.repo);
+      await h.forge.pushAs(h.repo, main.name, {
+        authorId: h.forge.owner.id,
+        files: { 'src/export.ts': 'export const x = 9;\n' },
+      });
+      expect((await h.forge.getPR(h.repo, run.prNumber as number)).mergeable).toBe(false);
+      await tick();
+      expect(h.steps.calls).toHaveLength(0);
+      expect((await named(run.id, 'conflict.needs_you'))[0]?.data).toMatchObject({ why: 'budget' });
+      expect(await db.store.getRun(run.id)).toMatchObject({
+        state: 'waiting',
+        waitKind: 'review',
+        verifyIncomplete: 'time-limit',
+      });
+      expect(await failCheck(run.id)).toBe('no row');
+    });
+
+    it("the item's status output carries verifyIncomplete", async () => {
+      const { run, item } = await waitingRun(h);
+      await green(run.headSha as string);
+      h.steps.push({ result: { ok: false, errorCode: 'max-turns' } });
+      await tick();
+      const health: HealthProvider = async () => {
+        throw new Error('not read for an item');
+      };
+      const out = (await status(h.ctx, { key: item.key }, health)) as ItemStatus;
+      expect(out.item.verifyIncomplete).toBe('max-turns');
+      expect(out.run?.verifyIncomplete).toBe('max-turns');
     });
   });
 

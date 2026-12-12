@@ -23,6 +23,7 @@ import {
   specPath,
   splitExplain, // AU-20
   VERIFY_STATUS_CONTEXT,
+  type VerifyIncompleteCause,
   type VerifyInput,
   VerifyInputSchema,
   type WorkItem,
@@ -56,7 +57,7 @@ import { recordExplain } from '../visuals/explain.js'; // AU-20
 import { NO_REGISTRY_META } from '../watch/registry.js';
 import { maliciousRunGuard } from '../watch/watch.js';
 import { readDiff } from './diff.js';
-import { inline, renderReviewComment } from './render.js';
+import { inline, renderReviewComment, renderVerifyIncompleteComment } from './render.js';
 import { allCriteriaMet, type Check, ciGreen, verifyStatus } from './rules.js';
 import {
   briefInput,
@@ -313,8 +314,11 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
   if (v.item.route === 'onboard') return NOT_REVIEWED;
   const budgetMs = budgetLeftMs(run, v.config.runner.timeoutMinutes);
   if (budgetMs <= 0) {
-    await failRun(ctx, run.id, 'limit');
-    return NOT_REVIEWED;
+    // GH-104: the build finished and CI passed, so the pull request is kept for the owner: no step
+    // runs and the run is parked as an incomplete verify (time limit), never failed `limit`.
+    // A kill or expiry meanwhile: no status, comment or tier for an ended run (m1).
+    if (!(await runIs(ctx, run.id, 'waiting'))) return NOT_REVIEWED;
+    return parkIncomplete(ctx, v, 'time-limit', null);
   }
   const brief = await ctx.store.getBrief(run.briefId);
   if (!brief) {
@@ -351,13 +355,13 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
   if (result.killed) return NOT_REVIEWED;
   // A kill or expiry after the step ended: no status, comment or tier for an ended run (m1).
   if (!(await runIs(ctx, run.id, 'waiting'))) return NOT_REVIEWED;
-  // A limit after green checks keeps the PR and leaves `factory/verify` unset (§12).
-  if (result.timedOut) {
-    await failRun(ctx, run.id, 'limit');
-    return NOT_REVIEWED;
-  }
+  // GH-104: a valid review brief wins, whatever `timedOut` or `errorCode` say.
   const review = parseReview(result);
   if (!review) {
+    // GH-104: a limit after green checks keeps the PR: the run is parked in full review for the
+    // owner. A stop by the run's call or dollar cap is reported as `timedOut` and parks the same way.
+    if (result.timedOut) return parkIncomplete(ctx, v, 'time-limit', result.stepId);
+    if (result.result.errorCode === 'max-turns') return parkIncomplete(ctx, v, 'max-turns', result.stepId);
     // Issue #12: no structured result, or one that does not parse as a review brief.
     await failRun(ctx, run.id, 'harness', result.result.ok ? 'report-parse' : 'no-report');
     return NOT_REVIEWED;
@@ -399,7 +403,8 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
         data: { tier: tier.tier, reasons: tier.reasons },
         decision: 'ok',
       });
-      await q.updateRun(run.id, { tier: tier.tier });
+      // GH-104: a report clears an earlier park and any restarted time budget.
+      await q.updateRun(run.id, { tier: tier.tier, verifyIncomplete: null, budgetFromMs: null });
       await q.moveRun(run.id, {
         from: 'waiting',
         to: 'waiting',
@@ -417,6 +422,79 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
   // the move (a failed write must not undo it); the status sweep waits for it (`items/updates.ts`).
   if (handed) await storeAutoMergeReport(ctx, run.id, autoMerge, 'tier');
   return { posted, statusSet, verdict: posted ? review.verdict : null };
+}
+
+/** GH-104: the `factory/verify` description of an incomplete verify, per cause. */
+const INCOMPLETE_STATUS: Readonly<Record<VerifyIncompleteCause, string>> = {
+  'max-turns': 'Verify incomplete (max-turns): review by hand',
+  'time-limit': 'Verify incomplete (time limit): review by hand',
+};
+
+/**
+ * GH-104: parks a run whose verify did not finish (its turn or time limit, or no time left to
+ * start it) instead of failing it: `factory/verify` failure, one stamped comment, then in one
+ * transaction the `verify.incomplete` and `tier.chosen` rows, tier `full-review`, the cause on the
+ * run and the move to the review wait. No auto-merge report: tier `full-review` is never merged
+ * without the owner's approval. The caller has checked that the run is still `waiting`.
+ */
+async function parkIncomplete(
+  ctx: ServiceContext,
+  v: VerifyRequest,
+  cause: VerifyIncompleteCause,
+  stepId: string | null,
+): Promise<ReviewHeadResult> {
+  const { run, pr } = v;
+  let statusSet: 'failure' | null = 'failure';
+  try {
+    await ctx.forge.setStatus(v.repo, pr.headSha, VERIFY_STATUS_CONTEXT, 'failure', INCOMPLETE_STATUS[cause]);
+  } catch {
+    statusSet = null;
+  }
+  // Posted before the transaction, so a park redone after a crash finds its own stamp (inv-23).
+  const posted = await postStampedComment({
+    forge: ctx.forge,
+    ownComments: (r, n) => ctx.forge.ownComments(r, n),
+    repo: v.repo,
+    prNumber: pr.number,
+    stamp: { purpose: 'verify-incomplete', runId: run.id, headSha: pr.headSha },
+    body: renderVerifyIncompleteComment({ key: v.item.key, runId: run.id, cause }),
+  }).then(
+    () => true,
+    () => {
+      ctx.log.warn('review.comment_failed', { runId: run.id, prNumber: pr.number });
+      return false;
+    },
+  );
+  const now = ctx.clock.now();
+  try {
+    await ctx.store.tx(async (q) => {
+      await q.appendLog({
+        ...runRow(run, stepId),
+        event: 'verify.incomplete',
+        data: { cause, headSha: pr.headSha },
+        decision: 'info',
+      });
+      await q.appendLog({
+        ...runRow(run),
+        event: 'tier.chosen',
+        data: { tier: 'full-review', reasons: ['verify-incomplete'] },
+        decision: 'ok',
+      });
+      await q.updateRun(run.id, { tier: 'full-review', verifyIncomplete: cause });
+      await q.moveRun(run.id, {
+        from: 'waiting',
+        to: 'waiting',
+        waitKind: 'review',
+        expiresAt: new Date(now.getTime() + REVIEW_WAIT_EXPIRY_DAYS * DAY_MS),
+        actor: SERVICE,
+        item: { from: 'running', to: 'in_review' },
+      });
+    });
+  } catch (err) {
+    if (!(err instanceof StoreConflictError)) throw err;
+  }
+  ctx.log.warn('review.verify_incomplete', { runId: run.id, cause });
+  return { posted, statusSet, verdict: null };
 }
 
 type TierFacts = { app: string; pr: Pr; repo: Repo; config: EffectiveConfig; route?: ItemRoute | null };
