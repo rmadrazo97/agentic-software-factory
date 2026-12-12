@@ -59,7 +59,9 @@ export async function retryCommand(deps: CliDeps, client: ApiClient, key: string
   if (r.state === 'created') deps.io.out(`${r.key}: triage runs again from the stored request text.`);
   // GH-104 spec 3: a run parked by an incomplete verify verifies its pull request head again.
   else if (r.state === 'waiting')
-    deps.io.out(`${r.key}: run ${r.runId} is verifying again on its pull request head (no new run).`);
+    deps.io.out(
+      `${r.key}: run ${r.runId} is verifying again on its existing pull request head; nothing is rebuilt and no pull request is opened.`,
+    );
   else deps.io.out(`${r.key}: new run ${r.runId} is ${r.state}, from the same accepted brief and limits.`);
   return EXIT.ok;
 }
