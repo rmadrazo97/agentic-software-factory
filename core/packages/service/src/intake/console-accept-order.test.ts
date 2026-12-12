@@ -132,6 +132,8 @@ describe('console accept: each refusal, before the token as the service', () => 
       actor: 'service',
       data: { check, unverified: true, door: 'console' },
     });
+    // Every refusal row names the item, the typed-key one included.
+    expect(rows[0]?.workItemId).toBe(ITEM.id);
   });
 
   it('bad-token: one token check, still as the service', async () => {

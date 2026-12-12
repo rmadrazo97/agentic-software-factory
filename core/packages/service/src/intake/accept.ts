@@ -284,9 +284,9 @@ async function handleConsoleAccept(
     const item = await ctx.store.getWorkItemByKey(input.key);
     throw await unverified(item?.id ?? null, R.doorOff);
   }
-  // 2. The typed key.
-  if (input.confirmKey !== input.key) throw await unverified(null, R.keyMismatch);
+  // 2. The typed key. The refusal row names the item when the key is one (as `door-off` does).
   const item = await ctx.store.getWorkItemByKey(input.key);
+  if (input.confirmKey !== input.key) throw await unverified(item?.id ?? null, R.keyMismatch);
   if (!item) throw new ApiError('not-found', 'no such item');
   // 3. The version, sha256 and expiry of the latest draft.
   const brief = await ctx.store.getLatestBrief(item.id);
