@@ -52,11 +52,12 @@ const insertLog = (c: pg.Client, actor: string) =>
 describe('GH-115 console door migration file', () => {
   const text = readFileSync(`${migrationsDir}/${MIGRATION}`, 'utf8');
 
-  it('sorts after every earlier migration', () => {
+  it('sorts after every earlier migration; only GH-143’s blocked follows it', () => {
     const files = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort((a, b) => a.localeCompare(b));
-    expect(files.at(-1)).toBe(MIGRATION);
+    expect(files).toContain(MIGRATION);
+    expect(files.slice(files.indexOf(MIGRATION) + 1)).toEqual(['20261213000002000_blocked.sql']);
   });
 
   it('names every door kind of the api, in both actor forms', () => {

@@ -346,6 +346,14 @@ export function renderItemHeader(s: ItemStatus, now: Date, month?: string): stri
     if (r.state === 'waiting' && r.waitKind === 'answer') {
       out.push(r.questions?.length ? renderQuestions(i.key, r.questions) : `questions parked: factory answer ${i.key}`);
     }
+    // GH-143: the step's blocker (masked reason); the ways out are `factory kill` or the expiry.
+    if (r.state === 'waiting' && r.waitKind === 'blocked') {
+      out.push(
+        r.blocker
+          ? `blocked (${r.blocker.kind}): ${line(r.blocker.reason)}`
+          : `blocked: a step reported a blocker (factory kill ${i.key}, or it expires)`,
+      );
+    }
   }
   if (s.step) {
     const st = s.step;

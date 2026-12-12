@@ -77,6 +77,7 @@ import {
   RUN_REASONS,
   RUN_START_FROM,
   RUN_STATES,
+  STEP_BLOCKER_KINDS,
   STEP_STATES,
   TIER_REASONS,
   TIERS,
@@ -1211,6 +1212,17 @@ export const ACTIONS = {
                * Slack door never posts question text.
                */
               questions: z.array(QuestionViewSchema).max(STEP_LIMITS.questionsMax).optional(),
+              /**
+               * GH-143: while the run waits `blocked`, what its build or fix step reported (the
+               * reason masked and capped). Shown on the doors that show open questions.
+               */
+              blocker: z
+                .object({
+                  kind: z.enum(STEP_BLOCKER_KINDS),
+                  reason: z.string().max(STEP_LIMITS.blockerReason),
+                })
+                .strict()
+                .optional(),
               /** v0.3 §3.4: an onboarding run's control-repo pull request. */
               controlPr: ControlPrSchema.optional(),
               /**

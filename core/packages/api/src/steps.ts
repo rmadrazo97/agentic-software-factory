@@ -17,6 +17,7 @@ import {
   NO_CHANGE_NEXT,
   type OnboardTrigger,
   ROUTES,
+  STEP_BLOCKER_KINDS,
 } from './states.js';
 import {
   ALERT_FIELD_NAME_RE,
@@ -90,6 +91,8 @@ export const STEP_LIMITS = {
   reportSummary: 1000,
   /** GH-105: a build step's reason for making no change (`StepReport.noChange.reason`). */
   noChangeReason: 300,
+  /** GH-143: why a build or fix step is blocked (`StepReport.blocker.reason`). */
+  blockerReason: 300,
   testsRunMax: 50,
   testCommand: 300,
   reviewText: 4000,
@@ -310,6 +313,19 @@ export const NoChangeReportSchema = z
 export type NoChangeReport = z.infer<typeof NoChangeReportSchema>;
 
 /**
+ * GH-143 (spec GH-121/3): a rule conflict or missing access the build or fix step could not clear
+ * within the rules. `reason` is one plain line. The service masks it, stores it as the run's
+ * `blocker` text row (never a log row), publishes nothing and parks the run `blocked`.
+ */
+export const StepBlockerSchema = z
+  .object({
+    kind: z.enum(STEP_BLOCKER_KINDS),
+    reason: text(STEP_LIMITS.blockerReason),
+  })
+  .strict();
+export type StepBlocker = z.infer<typeof StepBlockerSchema>;
+
+/**
  * Build and fix output as the agent is asked for it (`--json-schema`): `noChange`, when given, must
  * be a valid `NoChangeReport`.
  */
@@ -321,6 +337,8 @@ const StepReportWireSchema = z
       .max(STEP_LIMITS.testsRunMax),
     /** GH-105: set only when the step changed no file; why, and what to do next. */
     noChange: NoChangeReportSchema.optional(),
+    /** GH-143: set only when a blocker stops the step; the run parks and nothing is published. */
+    blocker: StepBlockerSchema.optional(),
   })
   .strict();
 

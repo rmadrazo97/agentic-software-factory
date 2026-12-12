@@ -615,6 +615,8 @@ export const EXPORT_MAP = {
   'brief.adjusted': null,
   'item.cancelled': null,
   'decision.refused': null,
+  // GH-143: not exported (codes on the run's own log; the masked reason is a run text row).
+  'run.blocked': null,
 } as const satisfies Record<LogEventName, ExportEntry>;
 
 function matches(

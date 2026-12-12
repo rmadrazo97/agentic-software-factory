@@ -178,6 +178,8 @@ describe('launch migration file', () => {
       '20261212000000000_verify_incomplete.sql',
       // GH-115 part 2: the run log's actor check allows the `console` door.
       '20261213000001000_console_door.sql',
+      // GH-143: the wait kind `blocked`, the text kind `blocker` and runs.blocker_text_id.
+      '20261213000002000_blocked.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {
@@ -189,7 +191,8 @@ describe('launch migration file', () => {
       AUTO_MERGE_BLOCKERS.filter((b) => b !== 'cooldown-exception'),
     );
     const waits = /runs_wait_kind_check CHECK \(wait_kind IN \(([^)]*)\)/.exec(text)?.[1] ?? '';
-    expect(waits.match(/'[^']+'/g)?.map((w) => w.slice(1, -1))).toEqual([...WAIT_KINDS]);
+    // GH-143 appends `blocked` in its own migration (blocked-migration.test.ts).
+    expect(waits.match(/'[^']+'/g)?.map((w) => w.slice(1, -1))).toEqual(WAIT_KINDS.filter((w) => w !== 'blocked'));
   });
   it('adds no text column to work_items (inv-70)', () => {
     const added = [...text.matchAll(/ADD COLUMN (\w+) (\w+)/g)].map((m) => [m[1], m[2]]);

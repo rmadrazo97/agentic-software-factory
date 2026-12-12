@@ -64,6 +64,7 @@ import {
   RUN_STATES,
   RUN_TRIGGERS,
   START_CLASSES,
+  STEP_BLOCKER_KINDS,
   STEP_STATES,
   TIER_REASONS,
   TIERS,
@@ -1080,6 +1081,12 @@ export const LOG_EVENTS = {
       next: z.enum(NO_CHANGE_NEXT),
     })
     .strict(),
+  /**
+   * GH-143 (spec GH-121/3): a `build` or `fix` step reported a blocker of `kind`, so nothing was
+   * published and the run parks `waiting (blocked)`. Fixed fields only: the reason is agent free
+   * text and lives masked in the run's `blocker` text row, never here.
+   */
+  'run.blocked': z.object({ step: z.enum(['build', 'fix']), kind: z.enum(STEP_BLOCKER_KINDS) }).strict(),
 } as const satisfies Record<string, z.ZodType>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;

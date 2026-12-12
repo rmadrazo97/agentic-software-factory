@@ -29,6 +29,7 @@ import type { Caller, ServiceContext } from '../context.js';
 import { autoMergeSwitchView } from '../gates/auto-merge.js';
 import { decisionNoncesOf } from '../intake/decision-nonce.js';
 import { reviewKitState } from '../review/kit-notice.js';
+import { openBlocker } from './blocked.js';
 import { dailyRunsUsed } from './checks.js';
 import { openQuestions } from './parked.js';
 
@@ -183,6 +184,8 @@ async function itemStatus(
     elapsedMs += Math.max(0, ctx.clock.now().getTime() - step.startedAt.getTime());
   }
   const questions = run && showQuestions ? await openQuestions(ctx, run) : null;
+  // GH-143: a blocked run's kind and masked reason, on the doors that show open questions.
+  const blocker = run && showQuestions ? await openBlocker(ctx, run) : null;
   const parent = item.parentId ? await ctx.store.getWorkItem(item.parentId) : null;
   return {
     kind: 'item',
@@ -217,6 +220,7 @@ async function itemStatus(
           ...autoMergeFields(run),
           ...v06RunFields(run),
           ...(questions ? { questions } : {}),
+          ...(blocker ? { blocker } : {}),
           ...(run.controlPrNumber !== null
             ? {
                 controlPr: {

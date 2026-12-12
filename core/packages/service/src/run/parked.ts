@@ -130,8 +130,8 @@ export async function openQuestions(ctx: Pick<ServiceContext, 'store'>, run: Run
 }
 
 /**
- * Runs parked on `answer` or `accept` past their deadline end `expired` (§3.1 step 7, runtime 8:
- * 14 days). The review module expires the `ci` and `review` waits. Lifecycle review L6: the run
+ * Runs parked on `answer`, `accept` or (GH-143) `blocked` past their deadline end `expired` (§3.1
+ * step 7, runtime 8: 14 days). The review module expires the `ci` and `review` waits. Lifecycle review L6: the run
  * is re-read under its row lock and cancelled in the same transaction, only while it still waits
  * on that kind past its deadline, so an answer or accept that queued it meanwhile always wins
  * (`answerRun` and `resumeWithBrief` take the same lock). A parked run holds no step or sandbox.
@@ -139,7 +139,7 @@ export async function openQuestions(ctx: Pick<ServiceContext, 'store'>, run: Run
 export async function expireParked(ctx: ServiceContext): Promise<number> {
   const now = ctx.clock.now().getTime();
   let n = 0;
-  for (const kind of ['answer', 'accept'] as const) {
+  for (const kind of ['answer', 'accept', 'blocked'] as const) {
     for (const listed of await ctx.store.listRuns({ states: ['waiting'], waitKind: kind })) {
       if (!listed.expiresAt || listed.expiresAt.getTime() > now) continue;
       const cancelled = await ctx.store

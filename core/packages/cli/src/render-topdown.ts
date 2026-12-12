@@ -153,6 +153,9 @@ export function needOf(i: {
       return { what: 'review', next: i.prUrl ? line(i.prUrl) : `factory status ${i.key}` };
     case 'level':
       return { what: 'a higher level', next: `factory status ${i.key}` };
+    // GH-143: a step reported a blocker; the owner reads it in status, then kills or lets it expire.
+    case 'blocked':
+      return { what: 'a blocker cleared', next: `factory status ${i.key}` };
     default:
       return null;
   }

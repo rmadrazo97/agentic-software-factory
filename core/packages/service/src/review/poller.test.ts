@@ -2,6 +2,7 @@
 // Scenarios (i) red checks → two fix steps → failed (checks), (j) changes requested → one fix →
 // merge, and the merge, expiry, close and fail-closed rules of §12.
 import {
+  type ActionOutput,
   FACTORY_FILES,
   REVIEW_WAIT_EXPIRY_DAYS,
   type RunLogEntry,
@@ -122,6 +123,66 @@ d('review poller', () => {
     expect(after?.headSha).not.toBe(run.headSha);
     expect((await named(run.id, 'fix.started'))[0]?.data).toEqual({ cause: 'checks', fixSteps: 1 });
     expect(h.forge.comments(h.repo, run.prNumber as number).at(-1)).toContain("Agent's claim (not verified)");
+  });
+
+  it('GH-143: a red-check fix whose report has a blocker parks the run (blocked) with its reason in status; no publish, no second fix', async () => {
+    const { run, item } = await waitingRun(h);
+    const marker = 'FIX-BLOCKER-MARKER-8842';
+    h.forge.setCheck(h.repo, run.headSha as string, 'ci/test', 'failure');
+    h.steps.push({
+      edit: true,
+      result: {
+        structured: {
+          ...STEP_REPORT,
+          // Within the schema's 300 (spec GH-121/3); a longer reason is refused as `report-parse`.
+          blocker: { kind: 'missing-access', reason: `${marker} needs ghp_${'b'.repeat(36)} ${'z'.repeat(200)}` },
+        },
+      },
+    });
+    await tick();
+    expect(h.steps.calls.map((c) => c.kind)).toEqual(['fix']);
+    const after = await db.store.getRun(run.id);
+    // The fix still counts toward the budget; nothing was published, so the head is unchanged.
+    expect(after).toMatchObject({ state: 'waiting', waitKind: 'blocked', fixSteps: 1, headSha: run.headSha });
+    expect(after?.expiresAt?.getTime()).toBe(h.clock.now().getTime() + 14 * DAY);
+    expect(h.publisher.calls).toBe(0);
+    expect((await db.store.getWorkItem(item.id))?.state).toBe(item.state);
+
+    // The masked, capped reason is one `blocker` text row; the log has the kinds only.
+    const stored = await db.store.getText(after?.blockerTextId as string);
+    expect(stored).toContain(marker);
+    expect(stored).not.toContain(`ghp_${'b'.repeat(36)}`);
+    expect(stored?.length).toBeLessThanOrEqual(300);
+    expect((await named(run.id, 'run.blocked')).map((e) => e.data)).toEqual([{ step: 'fix', kind: 'missing-access' }]);
+    expect(JSON.stringify(await events(run.id))).not.toContain(marker);
+
+    // One fixed-text comment carrying only the masked, capped reason; no claim comment.
+    const comments = h.forge.comments(h.repo, run.prNumber as number);
+    const blocked = comments.filter((c) => c.includes('This run is blocked'));
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0]).toContain(stored as string);
+    expect(blocked[0]).not.toContain(`ghp_${'b'.repeat(36)}`);
+    expect(comments.some((c) => c.includes("Agent's claim (not verified)"))).toBe(false);
+
+    // `status` shows the run waiting on the owner with the blocker kind and reason.
+    const health = async (): Promise<never> => {
+      throw new Error('not read for an item');
+    };
+    const out = (await status(h.ctx, { key: item.key }, health, { door: 'cli' })) as Extract<
+      ActionOutput<'status'>,
+      { kind: 'item' }
+    >;
+    expect(out.run).toMatchObject({ state: 'waiting', waitKind: 'blocked' });
+    expect(out.run?.blocker).toEqual({ kind: 'missing-access', reason: stored });
+
+    // The next tick lists no blocked run: no second fix, no verify, even with checks still red or green.
+    h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+    await tick();
+    await green(run.headSha as string);
+    await tick();
+    expect(h.steps.calls.map((c) => c.kind)).toEqual(['fix']);
+    expect(h.publisher.calls).toBe(0);
+    expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'blocked', fixSteps: 1 });
   });
 
   it('(i) red checks: two fix steps, then failed (checks)', async () => {
