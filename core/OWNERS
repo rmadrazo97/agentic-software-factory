@@ -172,3 +172,8 @@ packs/new-product/tsconfig.json                 WP-0a   full
 # Open Factory Spec validator (plan-ofs WP1). The vendored upstream files change only with a new pin.
 packages/ofs/**                                 OFS-1   standard
 packages/ofs/vendor/**                          OFS-1   full
+# The ASF profile of OFS (plan-ofs WP2a): x-asf schemas, profile table, layout and path rules. The
+# schemas and the table decide what a control repo may say, so they are full review like every schema.
+packages/factory/**                             OFS-2   standard
+packages/factory/schemas/**                     OFS-2   full
+packages/factory/src/profile-table.ts           OFS-2   full
