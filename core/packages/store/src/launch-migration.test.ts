@@ -174,6 +174,8 @@ describe('launch migration file', () => {
       '20261210000000000_step_slots.sql',
       // GH-105: the reasons `no-change` and `blocked-prerequisite`.
       '20261211000000000_no_change.sql',
+      // GH-104: runs.verify_incomplete and runs.budget_from_ms (null on every earlier run).
+      '20261212000000000_verify_incomplete.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {

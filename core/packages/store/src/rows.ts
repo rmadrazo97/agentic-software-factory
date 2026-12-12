@@ -156,7 +156,7 @@ export const RUN_COLUMNS = `r.id, r.work_item_id, r.brief_id, r.app, r.lane, r.a
   r.expires_at, r.attempts, r.question_text_id, r.answer_text_id, r.control_pr_number, r.specs_text_id,
   r.onboard_report_text_id, r.created_at, r.would_auto_merge, r.auto_merge_blockers, r.containment, r.egress_denied,
   r.meter_mode, r.start_class, r.budget_usd, r.call_cap, r.spend_usd, r.calls, r.reported_usd, r.budget_queued_at,
-  r.replay_set_id`;
+  r.replay_set_id, r.verify_incomplete, r.budget_from_ms`;
 
 /** v0.8: a replay run has no item, brief or branch (`runs_replay_form`); api keeps them strings, read as ''. */
 function strOrEmpty(v: unknown): string {
@@ -222,6 +222,9 @@ export function toRun(r: Row): Run {
     calls: num(r.calls ?? 0),
     reportedUsd: numOrNull(r.reported_usd),
     budgetQueuedAt: dateOrNull(r.budget_queued_at),
+    // GH-104 (migration 20261212000000000_verify_incomplete).
+    verifyIncomplete: (r.verify_incomplete ?? null) as Run['verifyIncomplete'],
+    budgetFromMs: numOrNull(r.budget_from_ms),
     // v0.8 (V8-1): present only on a replay run (trigger `replay`).
     ...(r.replay_set_id === null || r.replay_set_id === undefined ? {} : { replaySetId: str(r.replay_set_id) }),
   };

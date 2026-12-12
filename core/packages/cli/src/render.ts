@@ -262,12 +262,26 @@ export function renderFactoryStatus(
       const denied = deniedMarker(i.deniedEgress);
       // v0.7: the run's dollars against its cap (usage mode) or its calls against the call cap (count mode).
       const spend = spendMarker(i);
+      // GH-104: a run parked in full review because verify did not finish.
+      const incomplete = verifyIncompleteMarker(i.verifyIncomplete);
       out.push(
-        `  ${i.key.padEnd(9)} ${line(i.app)}  ${i.state}${i.reason ? ` (${i.reason})` : ''}${run}${i.tier ? ` ${i.tier}` : ''}${raised}${would}${denied}${spend}  ${line(i.title ?? '(triage running)')}${pr}`,
+        `  ${i.key.padEnd(9)} ${line(i.app)}  ${i.state}${i.reason ? ` (${i.reason})` : ''}${run}${i.tier ? ` ${i.tier}` : ''}${incomplete}${raised}${would}${denied}${spend}  ${line(i.title ?? '(triage running)')}${pr}`,
       );
     }
   }
   return out.join('\n');
+}
+
+/** GH-104: the status words of a verify that did not finish; null when it did (or no run). */
+export function verifyIncompleteText(cause: 'max-turns' | 'time-limit' | null | undefined): string | null {
+  if (cause === 'max-turns') return 'verify incomplete (max-turns)';
+  if (cause === 'time-limit') return 'verify incomplete (time limit)';
+  return null;
+}
+
+function verifyIncompleteMarker(cause: 'max-turns' | 'time-limit' | null | undefined): string {
+  const text = verifyIncompleteText(cause);
+  return text ? ` [${text}]` : '';
 }
 
 /**
@@ -295,6 +309,9 @@ export function renderItemHeader(s: ItemStatus, now: Date, month?: string): stri
     out.push(
       `branch: ${line(r.branch)}${r.prUrl ? `   pr: ${line(r.prUrl)}` : ''}${r.tier ? `   tier: ${r.tier}` : ''}`,
     );
+    // GH-104: the run's own cause; the item's copy when the run object does not carry one.
+    const incomplete = verifyIncompleteText(r.verifyIncomplete ?? i.verifyIncomplete);
+    if (incomplete) out.push(`${incomplete}: review by hand`);
     // v0.5 3.6: the run's report; the item's copy when the run object does not carry one.
     const would = renderAutoMerge(r.wouldAutoMerge ?? i.wouldAutoMerge, r.autoMergeBlockers ?? i.autoMergeBlockers);
     if (would) out.push(would);
