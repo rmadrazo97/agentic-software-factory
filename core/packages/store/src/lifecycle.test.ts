@@ -14,6 +14,7 @@ import {
   OWNER,
   queuedRun,
   type TestDb,
+  withAdmin,
 } from './testing/db.js';
 
 const STEP_OK = {
@@ -405,6 +406,85 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
       const created = (await s.listLog({ runId: retry.id })).find((e) => e.event === 'run.created');
       expect(created?.data).toEqual({ trigger: 'retry', briefId: run.briefId, startFrom: 'base', sessionPr: null });
       expect((await s.listRuns({ workItemId: item.id })).map((r) => r.id)).toEqual([retry.id, run.id]);
+    });
+
+    it('GH-136: moves a failed item back to created only when it has no run and no brief', async () => {
+      // A failed triage: no run, no brief.
+      const triage = await createItem(s);
+      await s.moveItem(triage.id, { from: 'created', to: 'failed', reason: 'harness', actor: 'service' });
+      expect(await s.moveItem(triage.id, { from: 'failed', to: 'created', actor: ACTOR })).toMatchObject({
+        state: 'created',
+        reason: null,
+      });
+
+      // A failed item with a brief (and no run) is refused, and nothing moves.
+      const briefed = await createItem(s);
+      await s.insertDraftBrief({
+        workItemId: briefed.id,
+        body: BRIEF,
+        sha256: briefSha256(BRIEF),
+        expiresAt: new Date(Date.now() + DAY),
+        actor: 'service',
+      });
+      await withAdmin(db.url, (c) =>
+        c.query(`UPDATE work_items SET state = 'failed', reason = 'harness' WHERE id = $1`, [briefed.id]),
+      );
+      const before = await s.listLog({ workItemId: briefed.id });
+      const err = await conflict(s.moveItem(briefed.id, { from: 'failed', to: 'created', actor: ACTOR }));
+      expect(err.code).toBe('state');
+      expect(await s.getWorkItem(briefed.id)).toMatchObject({ state: 'failed', reason: 'harness' });
+      expect(await s.listLog({ workItemId: briefed.id })).toEqual(before);
+    });
+  });
+
+  describe('latestItemLog (GH-136)', () => {
+    it("finds the item's newest row of an event, by step and data, past 1,000 older rows", async () => {
+      const item = await createItem(s);
+      const step = await s.startStep({
+        runId: null,
+        workItemId: item.id,
+        kind: 'triage',
+        mcpTokenHash: null,
+        actor: 'service',
+      });
+      await s.finishStep(step.id, { ...STEP_OK, state: 'failed', errorCode: 'max-turns' }, 'service');
+      await s.moveItem(item.id, { from: 'created', to: 'failed', reason: 'harness', actor: 'service' });
+      const first = await s.moveItem(item.id, { from: 'failed', to: 'created', actor: ACTOR });
+      expect(first.state).toBe('created');
+      await s.moveItem(item.id, { from: 'created', to: 'failed', reason: 'harness', actor: 'service' });
+      // More than 1,000 older rows of the item.
+      await withAdmin(db.url, (c) =>
+        c.query(
+          `INSERT INTO run_log (work_item_id, event, decision, actor, data)
+           SELECT $1, 'request.refused', 'refused', 'service', '{"requesterId":null,"check":"not-owner"}'::jsonb
+             FROM generate_series(1, 1100)`,
+          [item.id],
+        ),
+      );
+      await s.moveItem(item.id, { from: 'failed', to: 'created', actor: ACTOR });
+      const all: RunLogEntry[] = [];
+      for (let afterId = 0; ; ) {
+        const page = await s.listLog({ workItemId: item.id, afterId });
+        all.push(...page);
+        if (page.length < 1000) break;
+        afterId = page.at(-1)?.id ?? afterId;
+      }
+      expect(all.length).toBeGreaterThan(1000);
+      const retries = all.filter(
+        (r) => r.event === 'item.transition' && r.data.from === 'failed' && r.data.to === 'created',
+      );
+      expect(retries).toHaveLength(2);
+
+      const latest = await s.latestItemLog({
+        workItemId: item.id,
+        event: 'item.transition',
+        data: { from: 'failed', to: 'created' },
+      });
+      expect(latest?.id).toBe(retries.at(-1)?.id);
+      const ended = await s.latestItemLog({ workItemId: item.id, event: 'step.ended', stepId: step.id });
+      expect(ended).toMatchObject({ stepId: step.id, data: { errorCode: 'max-turns' } });
+      expect(await s.latestItemLog({ workItemId: item.id, event: 'step.ended', stepId: randomUUID() })).toBeNull();
+      expect(await s.latestItemLog({ workItemId: 'not-a-uuid', event: 'step.ended' })).toBeNull();
     });
   });
 
