@@ -76,12 +76,15 @@ async function waitingRun(c: pg.Client): Promise<{ item: string; run: string }> 
 describe('GH-105 no-change migration file', () => {
   const text = readFileSync(`${migrationsDir}/${MIGRATION}`, 'utf8');
 
-  it('sorts after every earlier migration; only GH-104’s verify_incomplete follows it', () => {
+  it('sorts after every earlier migration; only GH-104’s verify_incomplete and GH-115’s console door follow it', () => {
     const files = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort((a, b) => a.localeCompare(b));
     expect(files).toContain(MIGRATION);
-    expect(files.slice(files.indexOf(MIGRATION) + 1)).toEqual(['20261212000000000_verify_incomplete.sql']);
+    expect(files.slice(files.indexOf(MIGRATION) + 1)).toEqual([
+      '20261212000000000_verify_incomplete.sql',
+      '20261213000000000_console_door.sql',
+    ]);
   });
 
   it('names exactly the api’s fail reasons, on runs and on items', () => {

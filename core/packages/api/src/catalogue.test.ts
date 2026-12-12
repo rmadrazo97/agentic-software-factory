@@ -4,6 +4,7 @@ import {
   ACTION_NAMES,
   ACTIONS,
   CLI_ONLY_ACTIONS,
+  CONSOLE_ACTIONS,
   doorHolds,
   HTTP_ACTION_NAMES,
   MCP_ACTION_NAMES,
@@ -38,8 +39,8 @@ describe('catalogue', () => {
       ].sort(),
     );
   });
-  it('v0.3 §3.8: accept has door cli only, and no MCP tool', () => {
-    expect(ACTIONS.accept.doors).toEqual(['cli']);
+  it('v0.3 §3.8, GH-115 part 2: accept has doors cli and console only, and no MCP tool', () => {
+    expect(ACTIONS.accept.doors).toEqual(['cli', 'console']);
     expect(ACTIONS.accept.mcpTool).toBeNull();
     expect(doorHolds('slack', 'accept')).toBe(false);
     expect(doorHolds('mcp', 'accept')).toBe(false);
@@ -55,7 +56,11 @@ describe('catalogue', () => {
   });
   it('invariant 28: every action but the CLI-only ones is on all three doors, with an MCP tool and an HTTP path', () => {
     for (const n of ACTION_NAMES.filter((x) => !(CLI_ONLY_ACTIONS as readonly string[]).includes(x))) {
-      expect([...ACTIONS[n].doors].sort(), n).toEqual(['cli', 'mcp', 'slack']);
+      // GH-115 part 2: the console door holds `CONSOLE_ACTIONS` (status and needsYou here) and nothing else.
+      const want = (CONSOLE_ACTIONS as readonly string[]).includes(n)
+        ? ['cli', 'console', 'mcp', 'slack']
+        : ['cli', 'mcp', 'slack'];
+      expect([...ACTIONS[n].doors].sort(), n).toEqual(want);
       expect(ACTIONS[n].mcpTool, n).not.toBeNull();
       expect(HTTP_ACTION_NAMES, n).toContain(n);
     }

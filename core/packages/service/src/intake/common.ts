@@ -98,10 +98,15 @@ export async function refuseAccept(
   workItemId: string | null,
   check: BriefRefusalCheck,
   err: { code: ApiErrorCode; rule: string; message: string },
+  /**
+   * GH-115 part 2: a console refusal's door, and `unverified` before the user token was verified
+   * (the row's actor is then `service`, never the owner).
+   */
+  extra: Omit<LogEventData<'brief.refused'>, 'check'> = {},
 ): Promise<ApiError> {
   await ctx.store.appendLog({
     event: 'brief.refused',
-    data: { check },
+    data: { check, ...extra },
     workItemId,
     runId: null,
     stepId: null,

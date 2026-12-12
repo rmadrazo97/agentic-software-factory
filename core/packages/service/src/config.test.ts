@@ -152,6 +152,20 @@ describe('parseServiceConfig', () => {
     expect(codeOf(() => parseServiceConfig({ ...VALID, slackApiTokenPath: VALID.apiTokenPath }))).toBe('invalid');
   });
 
+  it('GH-115 part 2: the console token path differs from every other door token path', () => {
+    const consoleApiTokenPath = '/home/octo/.config/asf/api-token-console';
+    expect(parseServiceConfig({ ...VALID, consoleApiTokenPath }).consoleApiTokenPath).toBe(consoleApiTokenPath);
+    expect(codeOf(() => parseServiceConfig({ ...VALID, consoleApiTokenPath: VALID.apiTokenPath }))).toBe('invalid');
+    const slack = '/home/octo/.config/asf/api-token-slack';
+    const team = '/home/octo/.config/asf/api-token-slack-team';
+    expect(codeOf(() => parseServiceConfig({ ...VALID, slackApiTokenPath: slack, consoleApiTokenPath: slack }))).toBe(
+      'invalid',
+    );
+    expect(codeOf(() => parseServiceConfig({ ...VALID, slackTeamApiTokenPath: team, consoleApiTokenPath: team }))).toBe(
+      'invalid',
+    );
+  });
+
   it('names fields, never values, in its error', () => {
     try {
       parseServiceConfig({ ...VALID, vm: { sshTarget: 'ghp_secretvalue123', sshKeyPath: '/k' } });
@@ -196,6 +210,7 @@ describe('loadServiceConfig', () => {
     expect(c.githubApp.privateKeyPath).toBe('/home/octo/.config/asf/app.pem');
     expect(c.apiTokenPath).toBe('/home/octo/.config/asf/api-token');
     expect(c.slackApiTokenPath).toBe('/home/octo/.config/asf/api-token-slack');
+    expect(c.consoleApiTokenPath).toBe('/home/octo/.config/asf/api-token-console');
     expect(c.packCacheDir).toBe('/home/octo/.cache/asf/packs');
     expect(c.extraUsageOffConfirmedAt).toBe('2026-11-30');
   });

@@ -8,6 +8,7 @@ import {
   type ActionOutput,
   ApiError,
   createApiClient,
+  createConsoleApiClient,
   DOOR_HEADER,
   HTTP_ACTION_NAMES,
   type HttpActionName,
@@ -514,5 +515,109 @@ describe('v0.8: doors act at the acting person’s level', () => {
     );
     await lvApi.invoker.call('request', { app: 'web', text: 'x' }, { door: 'mcp', user: PERSON });
     expect(calls.at(-1)?.caller.actor).toBe(`person:${OPAQUE}@mcp`);
+  });
+});
+
+// GH-115 part 2 (specs/GH-115/2-console-accept-door.md): the console door comes from its own token.
+describe('the console door (GH-115 part 2)', () => {
+  const CONSOLE_TOKEN = 'C'.repeat(48);
+  const TEAM_TOKEN = 'M'.repeat(48);
+  const NONCE = 'n'.repeat(43);
+  let con: HttpApi;
+  let conUrl: string;
+
+  beforeEach(async () => {
+    con = createHttpApi({
+      apiToken: TOKEN,
+      slackApiToken: SLACK_TOKEN,
+      consoleApiToken: CONSOLE_TOKEN,
+      owner: OWNER,
+      log: quiet,
+      onDoorRefused: async (name, door) => {
+        doorRefusals.push(`${door}:${name}`);
+      },
+    });
+    registerAll(con);
+    conUrl = await con.listen(0);
+  });
+  afterEach(async () => {
+    await con.close();
+  });
+
+  const post = async (path: string, token: string, body: unknown, headers: Record<string, string> = {}) => {
+    const res = await fetch(`${conUrl}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, ...headers },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, json: (await res.json()) as { error?: { code: string; rule?: string } } };
+  };
+
+  it('the console token gives door console', async () => {
+    const c = createConsoleApiClient({ baseUrl: conUrl, apiToken: CONSOLE_TOKEN });
+    await c.needsYou({});
+    await c.accept({
+      key: 'ASF-1',
+      confirmKey: 'ASF-1',
+      version: 1,
+      sha256: 'a'.repeat(64),
+      userToken: 'ghu_x',
+      nonce: NONCE,
+      signedInAt: '2026-12-12T08:00:00.000Z',
+    });
+    expect(calls.map((x) => [x.name, x.caller.door, x.caller.actor])).toEqual([
+      ['needsYou', 'console', 'owner:4242@console'],
+      ['accept', 'console', 'owner:4242@console'],
+    ]);
+    expect(calls[1]?.input).toMatchObject({ nonce: NONCE, signedInAt: '2026-12-12T08:00:00.000Z' });
+  });
+
+  it('a console token with x-asf-door: cli stays console; the CLI token with x-asf-door: console stays cli', async () => {
+    expect((await post('/v1/needs-you', CONSOLE_TOKEN, {}, { [DOOR_HEADER]: 'cli' })).status).toBe(200);
+    expect((await post('/v1/needs-you', TOKEN, {}, { [DOOR_HEADER]: 'console' })).status).toBe(200);
+    expect(calls.map((x) => x.caller.door)).toEqual(['console', 'cli']);
+  });
+
+  it('the console door holds status, needsYou and accept only', async () => {
+    const r = await post('/v1/pause', CONSOLE_TOKEN, {}, { [DOOR_HEADER]: 'cli' });
+    expect(r.status).toBe(403);
+    expect(r.json.error).toMatchObject({ code: 'forbidden', rule: 'door' });
+    expect((await post('/v1/request', CONSOLE_TOKEN, { app: 'my-app', text: 'x' })).status).toBe(403);
+    expect(calls).toEqual([]);
+  });
+
+  it('with no console token configured, nothing passes as console', async () => {
+    // The default API of this file has no console token.
+    const r = await raw('/v1/needs-you', { token: CONSOLE_TOKEN, door: 'console' });
+    expect(r.status).toBe(401);
+    const empty = createHttpApi({ apiToken: TOKEN, consoleApiToken: null, owner: OWNER, log: quiet });
+    registerAll(empty);
+    const emptyUrl = await empty.listen(0);
+    try {
+      const res = await fetch(`${emptyUrl}/v1/needs-you`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${CONSOLE_TOKEN}`,
+          'content-type': 'application/json',
+          [DOOR_HEADER]: 'console',
+        },
+        body: '{}',
+      });
+      expect(res.status).toBe(401);
+    } finally {
+      await empty.close();
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('a console token equal to the CLI, Slack or team token fails at start', () => {
+    const team = { resolve: async () => null, userOf: () => null, soleApp: () => null } as never;
+    const base = { apiToken: TOKEN, slackApiToken: SLACK_TOKEN, owner: OWNER, log: quiet };
+    expect(() => createHttpApi({ ...base, consoleApiToken: TOKEN })).toThrow(HttpSetupError);
+    expect(() => createHttpApi({ ...base, consoleApiToken: SLACK_TOKEN })).toThrow(HttpSetupError);
+    expect(() => createHttpApi({ ...base, team, slackTeamApiToken: TEAM_TOKEN, consoleApiToken: TEAM_TOKEN })).toThrow(
+      HttpSetupError,
+    );
+    expect(() => createHttpApi({ ...base, consoleApiToken: CONSOLE_TOKEN })).not.toThrow();
   });
 });

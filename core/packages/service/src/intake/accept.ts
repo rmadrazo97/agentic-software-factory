@@ -14,9 +14,12 @@ import {
   AcceptHandoverSchema,
   type ActionInput,
   type ActionOutput,
+  type Actor,
   ApiError,
   acceptCommand,
+  CONSOLE_PROOF_MAX_AGE_MS,
   type DoorKind,
+  decisionDoorOn,
   type EffectiveConfig,
   factoryBranch,
   isAcceptableRoute,
@@ -35,6 +38,7 @@ import { startClassOf } from '../budget/start-class.js';
 import { type Caller, HandoverRefused, type HandoverStart, NotWired, type ServiceContext } from '../context.js';
 import { newRunRoute } from '../run/key-route.js';
 import { type BriefRefusalCheck, displayLine, refuseAccept, requestApp } from './common.js';
+import { decisionNoncesOf } from './decision-nonce.js';
 import { GATED_HANDOVER_TITLE, isUnacceptedAgentItem, isUnacceptedGatedItem, mayAccept } from './raised.js';
 
 /** The key and the command a refusal names (decision 24); the doors' full shape is `AcceptHandover`. */
@@ -89,7 +93,9 @@ export async function buildAcceptHandover(ctx: ServiceContext, key: string): Pro
  * is unchanged: every door but `cli` gets the hand-over.
  */
 export function acceptDoorCheck(door: DoorKind, key: string): AcceptHandOver | null {
-  return door === 'cli' ? null : acceptHandOver(key);
+  // GH-115 part 2: the console door has its own path (`handleConsoleAccept`), which checks
+  // `decisionDoorOn(config, 'console')` first; MCP and Slack still get the hand-over.
+  return door === 'cli' || door === 'console' ? null : acceptHandOver(key);
 }
 
 type Refusal = { check: BriefRefusalCheck; code: ApiError['code']; rule: string; message: string };
@@ -146,6 +152,25 @@ const R = {
     rule: 'route-unsupported',
     message: 'this brief cannot be accepted on its route',
   },
+  // GH-115 part 2: the console door's own refusals.
+  doorOff: {
+    check: 'door-off',
+    code: 'forbidden',
+    rule: 'door-off',
+    message: 'accept is turned off on the console (decisionDoors); accept on the CLI',
+  },
+  badNonce: {
+    check: 'bad-nonce',
+    code: 'refused',
+    rule: 'bad-nonce',
+    message: 'the decision nonce is missing, expired, used or for another brief; show the brief again',
+  },
+  staleProof: {
+    check: 'stale-proof',
+    code: 'refused',
+    rule: 'stale-proof',
+    message: 'the GitHub sign-in is over 8 hours old; sign in again',
+  },
   // v1.x MAP (wave 2 wiring): cross-app items (linked legs, decision 21) are not wired; a brief that
   // carries a cross-app plan is refused, never accepted as a single-app item (fail closed).
   crossApp: {
@@ -161,6 +186,8 @@ export async function handleAccept(
   input: ActionInput<'accept'>,
   callerIn: Caller,
 ): Promise<ActionOutput<'accept'>> {
+  // GH-115 part 2: the console door, in its own order (the CLI's below is unchanged).
+  if (callerIn.door === 'console') return handleConsoleAccept(ctx, input, callerIn);
   let caller = callerIn;
   // The door is checked first: from any other door no token is looked at and nothing is read
   // but the item's ID for the refusal row (§3.8: MCP and Slack answer the hand-over instead).
@@ -223,6 +250,144 @@ export async function handleAccept(
     ctx.log.warn('owner.login-mismatch', { key: item.key, fix: 'update-owner-login-in-service-yaml' });
   }
 
+  return completeAccept(ctx, caller, { item, brief, mode, target, onboarding, now }, input, user.id);
+}
+
+/**
+ * GH-115 part 2 (specs/GH-115/2-console-accept-door.md): `accept` on the console door. The checks
+ * run in this order: the door is on (`decisionDoors`), the typed key, the version, sha256 and
+ * expiry, the decision nonce, the proof age (`signedInAt`), the user token, and the verified forge
+ * ID is the configured owner's (owner only: a v0.8 level-holder is refused). Each refusal creates
+ * nothing. Refusals before the token check are written as `service` with `unverified: true` and
+ * `door: 'console'`, never as the owner; `not-owner` names the verified identity at `@console`.
+ */
+async function handleConsoleAccept(
+  ctx: ServiceContext,
+  input: ActionInput<'accept'>,
+  caller: Caller,
+): Promise<ActionOutput<'accept'>> {
+  const unverified = (workItemId: string | null, r: Refusal) =>
+    refuseAccept(
+      ctx,
+      'service',
+      workItemId,
+      r.check,
+      { code: r.code, rule: r.rule, message: r.message },
+      {
+        unverified: true,
+        door: 'console',
+      },
+    );
+  const config = ctx.factory.current();
+  // 1. The door is on.
+  if (!decisionDoorOn(config, 'console')) {
+    const item = await ctx.store.getWorkItemByKey(input.key);
+    throw await unverified(item?.id ?? null, R.doorOff);
+  }
+  // 2. The typed key.
+  if (input.confirmKey !== input.key) throw await unverified(null, R.keyMismatch);
+  const item = await ctx.store.getWorkItemByKey(input.key);
+  if (!item) throw new ApiError('not-found', 'no such item');
+  // 3. The version, sha256 and expiry of the latest draft.
+  const brief = await ctx.store.getLatestBrief(item.id);
+  if (brief?.status !== 'draft' || brief.version !== input.version) throw await unverified(item.id, R.stale);
+  const mode = await acceptMode(ctx, item);
+  if (!mode) throw await unverified(item.id, R.stale);
+  if (brief.sha256 !== input.sha256) throw await unverified(item.id, R.sha);
+  const now = ctx.clock.now();
+  if (brief.expiresAt.getTime() <= now.getTime()) throw await unverified(item.id, R.expired);
+  // 4. The decision nonce: consumed here, whatever follows.
+  const nonceOk =
+    input.nonce !== undefined &&
+    decisionNoncesOf(ctx).consume(
+      input.nonce,
+      { key: item.key, version: input.version, sha256: input.sha256, door: 'console' },
+      now,
+    );
+  if (!nonceOk) throw await unverified(item.id, R.badNonce);
+  // 5. The proof age: the console's GitHub sign-in at most 8 hours ago, never in the future.
+  const signedInAt = input.signedInAt === undefined ? null : new Date(input.signedInAt);
+  const age = signedInAt === null ? Number.NaN : now.getTime() - signedInAt.getTime();
+  if (!(age >= 0 && age <= CONSOLE_PROOF_MAX_AGE_MS) || signedInAt === null) {
+    throw await unverified(item.id, R.staleProof);
+  }
+  // 6. The user token: one `GET /user` through the identity-only client. The token goes nowhere else.
+  let user: { login: string; id: number };
+  try {
+    user = await ctx.forge.verifyUserSession(input.userToken);
+  } catch (e) {
+    if (e instanceof ForgeError && e.code !== 'bad-token') ctx.log.warn('intake.accept.forge-error', { code: e.code });
+    throw await unverified(item.id, R.badToken);
+  }
+  // 7. The verified forge ID is the configured owner's (owner only on the console).
+  const owner = ctx.config.owner;
+  if (user.id !== owner.id || !mayAccept(item, owner.id)) {
+    const actor = user.id === owner.id ? caller.actor : await verifiedActor(ctx, user.id);
+    throw await refuseAccept(
+      ctx,
+      actor,
+      item.id,
+      R.notOwner.check,
+      { code: R.notOwner.code, rule: R.notOwner.rule, message: R.notOwner.message },
+      actor === 'service' ? { door: 'console' } : {},
+    );
+  }
+  if (user.login.toLowerCase() !== owner.login.toLowerCase()) {
+    // R-L (owner rename): the forge ID is authoritative; the login is only checked for a warning.
+    ctx.log.warn('owner.login-mismatch', { key: item.key, fix: 'update-owner-login-in-service-yaml' });
+  }
+  // From here the caller is the verified owner at `@console` (`caller.actor`), as on the CLI.
+  const onboarding = brief.body.route === 'onboard';
+  if (!isAcceptableRoute(brief.body.route) || (onboarding && mode.kind !== 'new')) {
+    throw await refuse(ctx, caller, item.id, R.route);
+  }
+  if (brief.body.crossApp !== undefined) throw await refuse(ctx, caller, item.id, R.crossApp);
+  const target = onboarding
+    ? await onboardTarget(ctx, caller, item, config)
+    : await appTarget(ctx, caller, item, config);
+  return completeAccept(ctx, caller, { item, brief, mode, target, onboarding, now }, input, user.id, signedInAt);
+}
+
+/**
+ * The run-log actor of a verified forge user who is not the owner, at `@console`: their opaque ID
+ * when they hold a level (a v0.8 level-holder). A stranger never gets an opaque ID (inv-78), so the
+ * row is the service's, with `door: 'console'`; it is never the owner.
+ */
+async function verifiedActor(ctx: ServiceContext, forgeId: number): Promise<Actor> {
+  try {
+    const a = await ctx.people.authorize(forgeId, 'accept');
+    if (a.ok) return personActor(a.person.opaqueId, 'console');
+  } catch {
+    // People not wired or unreadable: no opaque ID is made here.
+  }
+  return 'service';
+}
+
+/** What the accept checks established, for `completeAccept`. */
+interface CheckedAccept {
+  item: WorkItem;
+  brief: { id: string; version: number };
+  mode: AcceptMode;
+  target: Target;
+  onboarding: boolean;
+  now: Date;
+}
+
+/**
+ * The accept's last check and its writes, the same on every door: the repo must still be in the
+ * linked account; then the run is queued (a first accept) or resumed (a changed version).
+ * `signedInAt`: a console accept's GitHub sign-in time, recorded on `brief.accepted`.
+ */
+async function completeAccept(
+  ctx: ServiceContext,
+  caller: Caller,
+  c: CheckedAccept,
+  input: Pick<ActionInput<'accept'>, 'version' | 'sha256'>,
+  acceptedBy: number,
+  signedInAt?: Date,
+): Promise<ActionOutput<'accept'>> {
+  const { item, brief, mode, target, onboarding, now } = c;
+  const owner = ctx.config.owner;
   // The repo must still be in the linked account (decision 47's scope; v0.8: a client organisation).
   let repoOwnerId: number;
   try {
@@ -232,7 +397,14 @@ export async function handleAccept(
   }
   if (!inLinkedAccount(ctx.config, target.repo, repoOwnerId)) throw await refuse(ctx, caller, item.id, R.repoNotOwned);
 
-  const accept = { briefId: brief.id, version: input.version, sha256: input.sha256, acceptedBy: user.id, at: now };
+  const accept = {
+    briefId: brief.id,
+    version: input.version,
+    sha256: input.sha256,
+    acceptedBy,
+    at: now,
+    ...(signedInAt ? { signedInAt } : {}),
+  };
   try {
     if (mode.kind === 'resume') {
       // §3.1 step 6: the stored draft supersedes the accepted version and the same run is queued,

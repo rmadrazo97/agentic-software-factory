@@ -25,6 +25,7 @@ import {
   type ApiErrorBody,
   type ApiErrorCode,
   assertDoorHolds,
+  CONSOLE_ACTIONS,
   type DoorKind,
   doorHolds,
   type ExplainView, // AU-20
@@ -71,7 +72,9 @@ import { explainPageHeaders, mayReadExplainCode, renderExplainPage, withoutCode 
 /** Largest request body: the biggest input is a request text (≤ 8000 chars) in JSON. */
 export const MAX_BODY_BYTES = 64 * 1024;
 const RULE_RE = /^[a-z0-9-]{1,64}$/;
-type HttpDoor = Extract<Caller['door'], 'cli' | 'slack'>;
+type HttpDoor = Extract<Caller['door'], 'cli' | 'slack' | 'console'>;
+/** The doors that read the item routes (visuals, explain); the console holds none of them. */
+type ReadDoor = Exclude<HttpDoor, 'console'>;
 
 /**
  * v1.x (wave 1): the handler of an optional action (`OPTIONAL_ACTIONS`), given the call's `Caller`
@@ -142,6 +145,12 @@ export interface HttpApiOptions {
    * still run as the `slack` door kind (`DOOR_KINDS` stays three, ADR-0003).
    */
   slackTeamApiToken?: string | null;
+  /**
+   * GH-115 part 2: the web console server's own token (`LOCAL_FILES.consoleApiToken`). Only it
+   * gives door `console`, which reaches `CONSOLE_ACTIONS` only (status, needsYou, accept). Null or
+   * absent: nothing passes as `console`. Equal to any other door's token: refused at start.
+   */
+  consoleApiToken?: string | null;
   owner: { login: string; id: number };
   log: ServiceLogger;
   /** Told when a door calls an action it does not hold (e.g. Slack calling `accept`), after the refusal. */
@@ -157,7 +166,7 @@ export interface HttpApiOptions {
    * `Host`, no `Origin`, a door's token), at the level of `status`. Absent: not found. The reader
    * throws `ApiError` `not-found` while the visual pack is not pinned.
    */
-  visuals?: (key: string, door: HttpDoor) => Promise<ItemVisualsView>;
+  visuals?: (key: string, door: ReadDoor) => Promise<ItemVisualsView>;
   /**
    * AU-20: `GET /v1/items/<key>/explain.json` (the explainer view) and `GET /v1/items/<key>/explain`
    * (the one trusted viewer page with the view embedded, under a hash-pinned CSP). Same rules as
@@ -165,7 +174,7 @@ export interface HttpApiOptions {
    * visual pack is not pinned or the item has no explainer. AU-20 review M1: a person below Build
    * gets the view without code (`withoutCode`).
    */
-  explain?: (key: string, door: HttpDoor) => Promise<ExplainView>;
+  explain?: (key: string, door: ReadDoor) => Promise<ExplainView>;
   /**
    * v0.8 (3.5, call 4: opaque IDs everywhere): the stored actor of a call through `door`. `main`
    * passes the owner's opaque form (`person:<uuid>@door`); absent: v0.7's `owner:<id>@door`.
@@ -287,11 +296,20 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   if (teamToken !== null && (teamToken === o.apiToken || teamToken === o.slackApiToken)) {
     throw new HttpSetupError('the team chat door needs its own API token');
   }
+  // GH-115 part 2: the console server's token is its own; it never equals the CLI's, Slack's or the team's.
+  const consoleToken = o.consoleApiToken ? o.consoleApiToken : null;
+  if (
+    consoleToken !== null &&
+    (consoleToken === o.apiToken || consoleToken === o.slackApiToken || consoleToken === o.slackTeamApiToken)
+  ) {
+    throw new HttpSetupError('the console door needs its own API token');
+  }
   const doorTokens: { door: HttpDoor; team: boolean; digest: Buffer }[] = [
     { door: 'cli', team: false, digest: sha256(o.apiToken) },
   ];
   if (o.slackApiToken) doorTokens.push({ door: 'slack', team: false, digest: sha256(o.slackApiToken) });
   if (teamToken !== null) doorTokens.push({ door: 'slack', team: true, digest: sha256(teamToken) });
+  if (consoleToken !== null) doorTokens.push({ door: 'console', team: false, digest: sha256(consoleToken) });
   /** The door whose token this is; every digest is compared, so timing names no door. */
   const doorOf = (token: string): { door: HttpDoor; team: boolean } | null => {
     const given = sha256(token);
@@ -304,6 +322,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     ...TEAM_CHAT_ACTION_NAMES.map((n) => TEAM_CHAT_ACTIONS[n].path as string),
     ...TEAM_LINK_ACTIONS.map((n) => OPTIONAL_ACTIONS[n].path as string),
   ]);
+  /** GH-115 part 2: the only paths the console's token reaches (`CONSOLE_ACTIONS`, all `POST`). */
+  const consolePaths = new Set<string>(CONSOLE_ACTIONS.map((n) => ACTIONS[n].path as string));
   const teamCalls = new WeakSet<FastifyRequest>();
   const actorOf = o.actorOf ?? ((door: DoorKind): Actor => ownerActor(o.owner.id, door));
 
@@ -385,6 +405,11 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       }
       teamCalls.add(req);
     }
+    // GH-115 part 2: the console's token reaches its three actions only, before any body is read.
+    if (found.door === 'console' && (req.method !== 'POST' || !consolePaths.has((req.url ?? '').split('?')[0] ?? ''))) {
+      o.log.warn('http.door_refused', { action: 'console-only', door: found.door });
+      return send(reply, 'forbidden', 'the console door holds no such action', 'door');
+    }
     doorByRequest.set(req, found.door);
     return undefined;
   });
@@ -422,7 +447,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     const readVisuals = o.visuals;
     const visualsOf = async (req: FastifyRequest, reply: FastifyReply): Promise<ItemVisualsView | FastifyReply> => {
       const door = doorByRequest.get(req);
-      if (door === undefined || teamCalls.has(req)) return send(reply, 'forbidden', 'unknown door', 'door');
+      if (door === undefined || door === 'console' || teamCalls.has(req))
+        return send(reply, 'forbidden', 'unknown door', 'door');
       const key = (req.params as { key?: unknown }).key;
       if (!WorkItemKeySchema.safeParse(key).success)
         return send(reply, 'invalid-input', 'invalid input: key', 'schema');
@@ -482,7 +508,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     const readExplain = o.explain;
     const explainOf = async (req: FastifyRequest, reply: FastifyReply): Promise<ExplainView | FastifyReply> => {
       const door = doorByRequest.get(req);
-      if (door === undefined || teamCalls.has(req)) return send(reply, 'forbidden', 'unknown door', 'door');
+      if (door === undefined || door === 'console' || teamCalls.has(req))
+        return send(reply, 'forbidden', 'unknown door', 'door');
       const key = (req.params as { key?: unknown }).key;
       if (!WorkItemKeySchema.safeParse(key).success)
         return send(reply, 'invalid-input', 'invalid input: key', 'schema');

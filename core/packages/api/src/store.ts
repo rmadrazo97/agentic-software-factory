@@ -665,6 +665,8 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
       via?: 'page' | 'rule' | 'tracker';
       /** AU-1: the standing rule that accepted (`via: 'rule'` only): its index and the control commit. */
       rule?: { index: number; commit: string };
+      /** GH-115 part 2: a console accept's GitHub sign-in time (`brief.accepted.signedInAt`). */
+      signedInAt?: Date;
     } & RunStart,
   ): Promise<{ brief: Brief; run: Run }>;
   /**
@@ -883,6 +885,8 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
     acceptedBy: number;
     at: Date;
     actor: Actor;
+    /** GH-115 part 2: a console accept's GitHub sign-in time (`brief.accepted.signedInAt`). */
+    signedInAt?: Date;
   }): Promise<{ brief: Brief; run: Run }>;
   /**
    * The crash sweep's requeue (§3.3 step 2): the run must be `running` with `attempts <
