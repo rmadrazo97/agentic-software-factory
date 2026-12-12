@@ -86,6 +86,10 @@
 // accept on the item's issue. A rule names a configured app and a real date; a pack repo's policy
 // cannot declare either (refused by `checkSubset`; the combine table's floor drops them anyway).
 //
+// GH-115 part 1: `decisionDoors` (new leaf), enforced: the doors on which the owner may decide,
+// always with `cli`. A bad value is refused (`decisionDoorsNarrow`); a pack repo's policy cannot set
+// it (refused by `checkSubset`; the combine table's floor drops it anyway).
+//
 // v1.x CHT (decision 65): `factory:spec.chat.history` is enforced (default false): it reaches
 // `EffectiveConfig.chat` only when written, and the team chat door reads it.
 //
@@ -97,6 +101,9 @@ import {
   AUTO_MERGE_MODE,
   appTrackerKeyPrefix,
   ciRunnerLabelProblem,
+  // GH-115 part 1
+  DECISION_DOORS_RULE,
+  decisionDoorsProblem,
   fixtureGlobProblem,
   HISTORY_MODES,
   // AU-1
@@ -235,6 +242,25 @@ export const autoAcceptExpiresNarrow = (v: SubsetValue): Narrowing => {
   };
 };
 // ---- end AU-1 ----
+// ---- GH-115 part 1: the owner's decision doors ----
+const DECISION_DOORS_REASON =
+  'GH-115: the doors on which the owner may decide (accept, adjust, cancel); must include cli; absent: cli and console; read and shown only (no door decides by it yet); a pack policy cannot set it';
+
+/**
+ * GH-115: `decisionDoors` is a list of distinct names from `DECISION_DOORS` that includes `cli`.
+ * Anything else is refused with one problem naming why, so the value never applies (the service
+ * keeps the last applied config, and with it the doors it had).
+ */
+export const decisionDoorsNarrow = (v: SubsetValue): Narrowing => {
+  const why = decisionDoorsProblem(v.value);
+  if (why === null) return null;
+  return {
+    refuse: why,
+    fix: 'List distinct doors from cli, console, mcp and chat, with cli among them, such as [cli, console].',
+    rule: DECISION_DOORS_RULE,
+  };
+};
+// ---- end GH-115 part 1 ----
 // ---- AU-16 ----
 const AUTOPILOT_REASON =
   'AU-16: true expands, where the policy does not set them, into low-risk standing accept rules, acceptFromTracker, the review agent, agent-reviewed auto-merge (on the auto-merge tier, or a tier of every path up to 100 lines inside an approve-merge tier), autoMergeMaxRisk low and the watch and scan triggers factory.yaml has; factory explain shows the expansion; a pack policy cannot set it';
@@ -973,6 +999,8 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   { path: 'policy:spec.autoAccept[].requesters', class: 'enforced', reason: AUTO_ACCEPT },
   { path: 'policy:spec.autoAccept[].expires', class: 'enforced', reason: AUTO_ACCEPT, narrow: autoAcceptExpiresNarrow },
   { path: 'policy:spec.acceptFromTracker', class: 'enforced', reason: ACCEPT_FROM_TRACKER },
+  // GH-115 part 1
+  { path: 'policy:spec.decisionDoors', class: 'enforced', reason: DECISION_DOORS_REASON, narrow: decisionDoorsNarrow },
   // AU-16: the autopilot preset, the merge risk limit and a rule's classification filters.
   { path: 'policy:spec.autopilot', class: 'enforced', reason: AUTOPILOT_REASON },
   { path: 'policy:spec.autoMergeMaxRisk', class: 'enforced', reason: AUTO_MERGE_MAX_RISK_REASON },

@@ -2,6 +2,7 @@
 // (`SpecApi.combine`, `EffectiveConfig`) and `pack.ts` (`CorePack.policies`). Types only.
 // AU-1: the standing accept rule's shape.
 import type { AutoAcceptRule } from './auto-accept.js';
+import type { DecisionDoor } from './decision-doors.js';
 import type { ReviewSeverity } from './review-agent.js';
 // AU-16: the risk a merge may carry without an approval.
 import type { RiskLevel } from './risk.js';
@@ -64,6 +65,11 @@ export interface PolicySpec {
    * by the owner's forge account). A local policy only. Absent or false: only the CLI and the page accept.
    */
   acceptFromTracker?: boolean;
+  /**
+   * GH-115 part 1: the doors on which the owner may decide (`DECISION_DOORS`); must include `cli`.
+   * A local policy only. Absent: cli and console.
+   */
+  decisionDoors?: DecisionDoor[];
   // ---- end AU-1 ----
   // ---- AU-16 (plan-autonomy §3; local policies only: a pack policy cannot set them) ----
   /**

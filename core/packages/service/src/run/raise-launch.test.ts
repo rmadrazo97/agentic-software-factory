@@ -16,6 +16,7 @@ function config(agentTools: string[] | undefined, tools: string[] | null | undef
       ...(agentTools === undefined ? {} : { agentTools }),
     },
     policy: {
+      decisionDoors: ['cli' as const, 'console' as const],
       name: 'local',
       apps: {},
       areas: [],

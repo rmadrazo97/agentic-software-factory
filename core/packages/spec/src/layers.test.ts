@@ -880,6 +880,8 @@ describe('effective configuration', () => {
         egress: 'package-mirrors',
         allowHosts: [],
       },
+      // GH-115 part 1: the default decision doors.
+      decisionDoors: ['cli', 'console'],
       deny: [],
       // v0.8: the built-in default history.
       history: 'aggregates',

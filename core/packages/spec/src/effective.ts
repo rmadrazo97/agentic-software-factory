@@ -33,9 +33,11 @@ import type {
   Tier,
 } from '@asf/api';
 import {
+  DEFAULT_DECISION_DOORS,
   HISTORY_MODES,
   HOOK_ALERT_CAPS,
   LOG_WATCH_ALERT_FIELDS,
+  orderDecisionDoors,
   RAISE_DEFAULTS,
   REVIEW_FIX_ON_DEFAULT,
 } from '@asf/api';
@@ -232,6 +234,10 @@ export function buildEffectiveConfig(
     // AU-1: set only when a local policy declares them (absent stays absent: X-1).
     ...(combined.autoAccept !== null ? { autoAccept: combined.autoAccept } : {}),
     ...(combined.acceptFromTracker !== null ? { acceptFromTracker: combined.acceptFromTracker } : {}),
+    // GH-115 part 1: always set, in the order of DECISION_DOORS; the default (cli, console) when no
+    // local policy sets it. A refused value never gets here (the whole config is refused).
+    decisionDoors: orderDecisionDoors(combined.decisionDoors ?? DEFAULT_DECISION_DOORS),
+    ...(combined.decisionDoors !== null ? { decisionDoorsSet: true as const } : {}),
     // autonomy AU-3, AU-4: each set only when a local policy sets it (absent stays absent).
     ...(combined.fixSteps !== null ? { fixSteps: combined.fixSteps } : {}),
     // S-M5: the conflict fix budget, set only when a local policy sets it (absent stays absent: X-1).

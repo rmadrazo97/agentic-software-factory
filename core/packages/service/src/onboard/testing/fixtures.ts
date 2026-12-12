@@ -32,6 +32,7 @@ export function appliedConfig(control: Repo, apps: Record<string, Repo> = {}): E
     attended: null,
     apps: Object.fromEntries(Object.entries({ core: control, ...apps }).map(([k, repo]) => [k, { repo }])),
     policy: {
+      decisionDoors: ['cli', 'console'],
       name: 'local',
       apps: Object.fromEntries(Object.keys({ core: control, ...apps }).map((k) => [k, { triggers: ['request'] }])),
       areas: [],

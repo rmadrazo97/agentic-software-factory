@@ -70,6 +70,8 @@ describe('the v0.1 files of plan §9', () => {
           egress: 'package-mirrors',
           allowHosts: [],
         },
+        // GH-115 part 1: the default decision doors (no policy sets them).
+        decisionDoors: ['cli', 'console'],
         deny: ['.env*', 'secrets/**'],
         // v0.8: the built-in default history (no policy sets one).
         history: 'aggregates',

@@ -369,6 +369,19 @@ function packSwitchProblems(f: ManifestFile): SpecProblem[] {
     );
   }
   // ---- end AU-1 ----
+  // GH-115 part 1: only the factory's own policy says on which doors the owner decides.
+  if (spec?.decisionDoors !== undefined) {
+    out.push(
+      problem(
+        'subset',
+        UNSUPPORTED_RULE,
+        f.path,
+        f.parsed.locate(['spec', 'decisionDoors']),
+        'decisionDoors is not supported in a pack policy: only the factory policy, merged by a person, says on which doors the owner decides',
+        'Remove decisionDoors.',
+      ),
+    );
+  }
   // ---- autonomy AU-3, AU-4: rules a person merges; a pack policy sets none of them ----
   // S-M5: `conflictSteps` too (a pack never turns on unattended conflict merges).
   for (const key of ['fixSteps', 'conflictSteps', 'followUpOnExhausted', 'reviewAgent'] as const) {

@@ -47,6 +47,7 @@ const deploy = (credentials: unknown[]): DeployConfig => ({ credentials }) as un
 function policyWith(apps: Record<string, string[] | undefined>): Pick<EffectiveConfig, 'policy'> {
   return {
     policy: {
+      decisionDoors: ['cli', 'console'],
       name: 'local',
       apps: Object.fromEntries(
         Object.entries(apps).map(([a, c]) => [a, { triggers: ['request'], ...(c ? { credentials: c } : {}) }]),
