@@ -574,3 +574,71 @@ describe('publish: push, pull request and text', () => {
     await expect(e.publisher.publishStep(e.runId, e.newStep(), rawTar([]))).rejects.toThrow(/no-config/);
   });
 });
+
+describe('no step pushes a likely secret', () => {
+  // Built at run time so this file holds no secret-shaped text.
+  const KEY = ['AKIA', 'Z7Q2EXAMPLE0FAKE'].join('');
+  const OTHER = ['AKIA', 'OTHEREXAMPLE0KEY'].join('');
+  const declare = (e: Env, fixtures: string[]) => {
+    const policy = e.config.current?.policy;
+    if (!policy) throw new Error('no policy');
+    policy.onboarding = {
+      ...policy.onboarding,
+      secretScan: { [`https://github.com/${REPO.owner}/${REPO.name}`]: { fixtures, reason: 'fake keys' } },
+    };
+  };
+
+  it.each(['build', 'fix'] as const)(
+    'a %s step that adds one is refused: nothing pushed, the value not logged',
+    async (kind) => {
+      const e = await start();
+      const r = await e.step((f) => f.set('src/new.ts', file('src/new.ts', `const k = '${KEY}';\n`)), kind);
+      expect(r).toMatchObject({ kind: 'refused', check: 'secret-finding', paths: ['src/new.ts'] });
+      await noPush(e);
+      expect(JSON.stringify(e.store.logs)).not.toContain(KEY);
+    },
+  );
+
+  it('a planted key already in the file does not block an edit; a swapped one does', async () => {
+    const e = await start({ files: { 'a.ts': `k = '${KEY}';\n` } });
+    const swapped = await e.step((f) => f.set('a.ts', file('a.ts', `k = '${OTHER}';\n`)));
+    expect(swapped).toMatchObject({ kind: 'refused', check: 'secret-finding' });
+    const edited = await e.step((f) => f.set('a.ts', file('a.ts', `// why\nk = '${KEY}';\n`)));
+    expect(edited.kind).toBe('published');
+  });
+
+  it('the declared fixtures pass, every other path still blocks', async () => {
+    const e = await start();
+    declare(e, ['**/*.test.ts']);
+    const bad = await e.step((f) => f.set('src/a.ts', file('src/a.ts', `'${KEY}'\n`)));
+    expect(bad).toMatchObject({ kind: 'refused', check: 'secret-finding', paths: ['src/a.ts'] });
+    const ok = await e.step((f) => f.set('src/a.test.ts', file('src/a.test.ts', `'${KEY}'\n`)));
+    expect(ok.kind).toBe('published');
+  });
+
+  it('a file moved or split with the key it already held passes; another key beside it blocks', async () => {
+    const e = await start({ files: { 'a.ts': `k = '${KEY}';\n` } });
+    const move = (text: string) =>
+      e.step((f) => {
+        f.delete('a.ts');
+        f.set('lib/b.ts', file('lib/b.ts', text));
+      });
+    const extra = await move(`k = '${KEY}';\nj = '${OTHER}';\n`);
+    expect(extra).toMatchObject({ kind: 'refused', check: 'secret-finding', paths: ['lib/b.ts'] });
+    expect(JSON.stringify(extra)).not.toContain(OTHER);
+    expect((await move(`k = '${KEY}';\n`)).kind).toBe('published');
+  });
+
+  it('a private key blocks inside the declared fixtures too', async () => {
+    const e = await start();
+    declare(e, ['**/*.test.ts']);
+    const key = ['-----BEGIN', ' PRIVATE KEY-----\nAAAA\n-----END', ' PRIVATE KEY-----\n'].join('');
+    const r = await e.step((f) => f.set('src/a.test.ts', file('src/a.test.ts', `\`${key}\``)));
+    expect(r).toMatchObject({ kind: 'refused', check: 'secret-finding', paths: ['src/a.test.ts'] });
+  });
+
+  it('a file deleted with its secret passes', async () => {
+    const e = await start({ files: { 'a.ts': `'${KEY}'\n`, 'b.ts': 'b\n' } });
+    expect((await e.step((f) => f.delete('a.ts'))).kind).toBe('published');
+  });
+});

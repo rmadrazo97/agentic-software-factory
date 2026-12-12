@@ -116,6 +116,10 @@
 // Only `kitText.build` and `kitText.fix` moved; every schema, stdin sentence, golden and the
 // session text are unchanged. Re-recorded for those two hashes only, for the owner's accepted brief.
 //
+// 2026-12-12 (no step pushes a likely secret): the core pack's change kit tells a build or fix step
+// that the factory refuses one, so `kitText.build` and `kitText.fix` moved. Everything else is
+// unchanged. Re-recorded for those two hashes only, on the owner's request.
+//
 // GH-104 spec 3 (retry a verify-incomplete item from verify): the `retry` output's `state` widens
 // to `'queued' | 'waiting'` (`waiting`: the parked run verifies its pull request head again, no new
 // run), and the log gains the `verify.retry` event, which the `status` output's events carry. Only
