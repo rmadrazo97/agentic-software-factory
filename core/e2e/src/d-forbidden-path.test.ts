@@ -37,6 +37,7 @@ describe.skipIf(!hasDatabase)('(d) forbidden path', () => {
     ];
     for (const plant of variants) {
       const r = await w.client.retry({ key });
+      if (!('runId' in r)) throw new Error('expected a new run'); // GH-118: the answer is a union
       runs.push(r.runId);
       w.sandbox.plantAfterNextEdit(plant);
       await w.tick();

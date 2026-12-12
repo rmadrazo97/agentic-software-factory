@@ -1,13 +1,47 @@
-import { canMoveItem, type ItemMove, type ItemState, StoreConflictError, type WorkItem } from '@asf/api';
+import {
+  canMoveItem,
+  type ItemMove,
+  type ItemState,
+  type RunLogEntry,
+  StoreConflictError,
+  type WorkItem,
+} from '@asf/api';
 import type { Db } from './db.js';
 import { appendLog, decisionForMove } from './log.js';
-import { ITEM_COLUMNS, toWorkItem } from './rows.js';
+import { ITEM_COLUMNS, LOG_COLUMNS, toLogEntry, toWorkItem } from './rows.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Lookups by a malformed id find nothing (rather than a Postgres cast error). */
 export function isUuid(id: string): boolean {
   return UUID.test(id);
+}
+
+/**
+ * GH-136: the item's newest log row of `event` (of `stepId`, and whose `data` holds `data`, when
+ * given); null when none. The index `(work_item_id, id)` is read backwards from the newest row, so
+ * the answer does not depend on how many older rows the item has.
+ */
+export async function latestItemLog(
+  db: Db,
+  f: { workItemId: string; event: string; stepId?: string; data?: Readonly<Record<string, string>> },
+): Promise<RunLogEntry | null> {
+  if (!isUuid(f.workItemId) || (f.stepId !== undefined && !isUuid(f.stepId))) return null;
+  const params: unknown[] = [f.workItemId, f.event];
+  const where = ['work_item_id = $1', 'event = $2'];
+  if (f.stepId !== undefined) {
+    params.push(f.stepId);
+    where.push(`step_id = $${params.length}`);
+  }
+  if (f.data !== undefined) {
+    params.push(JSON.stringify(f.data));
+    where.push(`data @> $${params.length}::jsonb`);
+  }
+  const rows = await db.query(
+    `SELECT ${LOG_COLUMNS} FROM run_log WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT 1`,
+    params,
+  );
+  return rows[0] ? toLogEntry(rows[0]) : null;
 }
 
 export function asList<T>(v: T | readonly T[]): readonly T[] {
@@ -85,6 +119,16 @@ export async function moveItemIn(
   // (no requester), nothing else; a person's failed item still only goes back to `queued`.
   if (item.state === 'failed' && m.to === 'cancelled' && !(item.origin === 'agent' && item.requesterId === null)) {
     throw new StoreConflictError('state', 'only an unaccepted agent item moves from failed to cancelled');
+  }
+  // GH-118: `failed -> created` re-triages an item whose triage failed; an item with a run never.
+  // GH-136: nor one with a brief (a failed triage wrote none).
+  if (item.state === 'failed' && m.to === 'created') {
+    const done = await db.query(
+      `SELECT 1 WHERE EXISTS (SELECT 1 FROM runs WHERE work_item_id = $1)
+          OR EXISTS (SELECT 1 FROM briefs WHERE work_item_id = $1)`,
+      [id],
+    );
+    if (done[0]) throw new StoreConflictError('state', 'only an item whose triage failed moves back to created');
   }
   // The item keeps the reason of the move that ended it; any other move (a retry) clears it.
   const rows = await db.query(

@@ -40,6 +40,7 @@ describe.skipIf(!hasDatabase)('(w) hand-over: a run from the session head', () =
     expect((await w.forge.getPR(w.repo, pr.number)).headSha).toBe(head);
 
     const r = await w.client.retry({ key });
+    if (!('runId' in r)) throw new Error('expected a new run'); // GH-118: the answer is a union
     expect(r.state).toBe('queued');
     const run2 = await w.store.getRun(r.runId);
     expect(run2?.appCommit).toBe(head);

@@ -1141,6 +1141,17 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
   appendLog(entry: LogEntryInput): Promise<number>;
   /** Ascending by id. `afterId` pages forward (for `status --watch` and door polling). */
   listLog(f: { workItemId?: string; runId?: string; afterId?: number; limit?: number }): Promise<RunLogEntry[]>;
+  /**
+   * GH-136: the item's newest log row of `event` (highest id), of `stepId` when given and whose
+   * `data` holds every field of `data` when given; null when it has none. Read from the newest
+   * row back, so it does not depend on how many older rows the item has.
+   */
+  latestItemLog(f: {
+    workItemId: string;
+    event: LogEventName;
+    stepId?: string;
+    data?: Readonly<Record<string, string>>;
+  }): Promise<RunLogEntry | null>;
   // AU-12 (#22): batched reads for the digest, one query where it read once per item or run.
   /** The runs with these IDs, in no order; unknown or malformed IDs are left out. At most 1000 IDs. */
   getRuns(ids: readonly string[]): Promise<Run[]>;

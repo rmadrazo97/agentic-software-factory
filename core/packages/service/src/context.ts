@@ -383,6 +383,11 @@ export interface RunStepRequest {
   /** Wall-clock budget for this step: what is left of `timeoutMinutes` for the run. */
   budgetMs: number;
   /**
+   * GH-118: triage only, the step's turns for a long request (`triageTurnsFor`; `isTriageTurns`).
+   * Absent: the fixed `STEP_LIMITS.triageTurns`.
+   */
+  triageTurns?: number;
+  /**
    * v0.3 §3.4 step 3: fixed pack files (the `onboard` scripts, `CorePack.onboardScripts`) written
    * into the step's harness folder (`STEP_DIRS.harness`) under `pathRel` before exec: beside the
    * worktree, never in it, never exported. The agent reaches them at `HARNESS_DIR_FROM_CWD/<pathRel>`
@@ -396,6 +401,12 @@ export interface RunStepRequest {
    * without the review kit refuses it (`preflight: no-kit-text`).
    */
   reviewAgent?: true;
+  /**
+   * GH-104 spec 2: verify's turn budget (`verifyTurnsFor` of the diff), set on every verify-kind
+   * request `runVerifyStep` makes. The executor launches verify with it (absent: 30); other kinds
+   * ignore it.
+   */
+  maxTurns?: number;
   /**
    * v0.3 §3.1 step 5, §3.4 step 3: the step's write scope (`STEP_WRITE_SCOPE[kind]`, possibly
    * narrowed, e.g. to the run's `specDir(key)`), passed on to publish: any changed path outside it

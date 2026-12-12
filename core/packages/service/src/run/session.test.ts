@@ -15,7 +15,8 @@ import {
   type VerifyInput,
 } from '@asf/api';
 import { corePack } from '@asf/pack-core';
-import { afterEach, describe, expect, it } from 'vitest';
+import type { LaunchInput } from '@asf/seams';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HandoverRefused, SESSION_VERIFY_OVERLAY, StartRefused, StepPaused } from '../context.js';
 import { doorItem } from '../items/testing/door-item.js';
 import { startUp } from './index.js';
@@ -63,6 +64,7 @@ describe.skipIf(!hasDatabase)('retry from cancelled through Handover (v0.2 §3.5
     w.handover.next = { startFrom: 'session-head', commit: head, sessionPr: 4 };
 
     const r = await w.http.call('retry', { key: item.key });
+    if (!('runId' in r)) throw new Error('expected a new run'); // GH-118: the answer is a union
     expect(w.handover.calls).toEqual([{ key: item.key, app: 'my-app', requesterId: OWNER.id }]);
     const again = await w.store.getRun(r.runId);
     expect(again).toMatchObject({
@@ -87,6 +89,7 @@ describe.skipIf(!hasDatabase)('retry from cancelled through Handover (v0.2 §3.5
     w = await makeWorld('handover_base');
     const { item } = await killedItem(w);
     const r = await w.http.call('retry', { key: item.key });
+    if (!('runId' in r)) throw new Error('expected a new run'); // GH-118: the answer is a union
     expect((await w.store.getRun(r.runId))?.appCommit).toBe((await w.forge.defaultBranch(w.repo)).sha);
     const created = (await events(w.store, item.id)).filter((e) => e.event === 'run.created').map((e) => e.data);
     expect(created.at(-1)).toMatchObject({ trigger: 'retry', startFrom: 'base', sessionPr: null });
@@ -255,6 +258,33 @@ describe.skipIf(!hasDatabase)('run-less verify step (v0.2 §3.3)', () => {
     expect(await w.store.getStep(out.stepId)).toMatchObject({ kind: 'verify', runId: null, commitSha: s.head });
     expect(await w.store.listSessionVerifySteps(s.item.id, s.head)).toHaveLength(1);
     expect(w.publisher.published).toEqual([]);
+  });
+
+  it('GH-104 spec 2: a verify request without maxTurns launches with 30; with it, with its value', async () => {
+    const s = await sessionWorld('session_turns');
+    w = s.world;
+    w.publisher.overlayFrom = s.protectedHead;
+    const launches: LaunchInput[] = [];
+    const launch = w.harness.launch.bind(w.harness);
+    vi.spyOn(w.harness, 'launch').mockImplementation((i) => {
+      launches.push(i);
+      return launch(i);
+    });
+    await sessionStep(w, s.item.id, s.item.key, s.head);
+    expect(launches.map((l) => [l.kind, l.maxTurns])).toEqual([['verify', 30]]);
+    await w.run.steps.runStep({
+      kind: 'verify',
+      workItemId: s.item.id,
+      stdinText: corePack.stdin.verify,
+      input: verifyInput(s.item.key, s.head),
+      checkout: { repo: w.repo, commit: s.head, overlayProtected: SESSION_VERIFY_OVERLAY },
+      budgetMs: 60_000,
+      maxTurns: 45,
+    });
+    expect(launches.map((l) => [l.kind, l.maxTurns])).toEqual([
+      ['verify', 30],
+      ['verify', 45],
+    ]);
   });
 
   it('inv-05 (extended): without the overlay applied, preflight refuses (the protected head differs); no sandbox', async () => {

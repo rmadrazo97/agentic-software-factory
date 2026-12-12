@@ -172,6 +172,8 @@ describe('launch migration file', () => {
       '20261209000000015_brief_served_hash.sql',
       // Decision 93: run_steps.slot (1 on every earlier step) and one running step per slot.
       '20261210000000000_step_slots.sql',
+      // GH-105: the reasons `no-change` and `blocked-prerequisite`.
+      '20261211000000000_no_change.sql',
       // GH-104: runs.verify_incomplete and runs.budget_from_ms (null on every earlier run).
       '20261212000000000_verify_incomplete.sql',
     ]);

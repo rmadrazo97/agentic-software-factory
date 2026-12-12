@@ -54,6 +54,8 @@ import {
   MAX_ATTEMPTS,
   MAX_CROSS_APP_LEGS,
   MODEL_REFUSALS,
+  NO_CHANGE_KINDS,
+  NO_CHANGE_NEXT,
   REAPED_KINDS,
   RUN_REASONS,
   RUN_START_FROM,
@@ -66,7 +68,7 @@ import {
   VERIFY_INCOMPLETE_CAUSES,
   WAIT_KINDS,
 } from './states.js';
-import { CHECK_STATUSES, STEP_KINDS, VERDICTS } from './steps.js';
+import { CHECK_STATUSES, STEP_KINDS, STEP_LIMITS, VERDICTS } from './steps.js';
 import { ALERT_FIELDS_MAX, HookSourceNameSchema } from './triggers.js';
 import { IsoWeekSchema } from './week.js';
 
@@ -548,6 +550,8 @@ export const LOG_EVENTS = {
       allMet: z.boolean(),
       diffTruncated: z.boolean(),
       statusSet: z.enum(CHECK_STATUSES).nullable(),
+      /** GH-104 spec 2: the verify step's turn budget; absent on rows written before it. */
+      turns: z.number().int().positive().optional(),
     })
     .strict(),
   /**
@@ -973,6 +977,19 @@ export const LOG_EVENTS = {
     .object({ key: WorkItemKeySchema, prNumber: z.number().int().positive(), headSha: ShaSchema })
     .strict(),
   // ---- end AU-3, AU-4 ----
+  /**
+   * GH-105: a build step ended with no change, so the run fails with `kind` (never `harness`).
+   * `reason` is the step's own one-line reason, masked and capped by the service, or null when the
+   * step gave none (`factory status` and needs-you then say the reason is missing). `next` is the
+   * one suggested action. Written just before the run's move to `failed`.
+   */
+  'run.no_change': z
+    .object({
+      kind: z.enum(NO_CHANGE_KINDS),
+      reason: z.string().min(1).max(STEP_LIMITS.noChangeReason).nullable(),
+      next: z.enum(NO_CHANGE_NEXT),
+    })
+    .strict(),
 } as const satisfies Record<string, z.ZodType>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;

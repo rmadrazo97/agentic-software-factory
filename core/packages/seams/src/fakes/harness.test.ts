@@ -42,7 +42,8 @@ describe('fake-claude behaviours through FakeSandbox', () => {
     const plan = hs.launch({
       kind,
       modelId: 'm',
-      maxTurns: 5,
+      // GH-104 spec 2: verify takes its turns only from 30 to 60.
+      maxTurns: kind === 'verify' ? 30 : 5,
       ...(kind === 'triage' ? {} : { mcp: { url: 'http://127.0.0.1:1/mcp', token: 'asfr_x' } }),
       outputSchema: stepOutputJsonSchema(kind),
       kitText: 'kit',

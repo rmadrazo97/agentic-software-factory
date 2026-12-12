@@ -29,6 +29,8 @@ export {
   GET_STEP_INPUT_TOOL_ID,
   HARNESS_HOSTS,
   isRaiseStepKind,
+  // GH-118: the range of a long request's triage turns (`LaunchInput.triageTurns`).
+  isTriageTurns,
   MCP_SERVER_NAME,
   parseClaudeVersion,
   // v0.5 §3.1 step 1: the `raise` tool as `claude` sees it, added to `--allowedTools` per launch
@@ -66,13 +68,16 @@ export interface StepTools {
   allowedTools: readonly string[] | null;
   /** Whether the `factory` MCP server is configured (else the MCP config is empty). */
   mcp: boolean;
-  /** Fixed turns, or `limits` for the item's `limits.maxTurns`. */
-  maxTurns: number | 'limits';
+  /**
+   * Fixed turns, `limits` for the item's `limits.maxTurns`, or a range (verify, GH-104 spec 2): the
+   * launch's `maxTurns`, refused unless an integer from `min` to `max`.
+   */
+  maxTurns: number | 'limits' | { readonly min: number; readonly max: number };
 }
 
 /**
  * The step table of §6 for the harness in the sandbox (v0.5's path, until V6-12). Triage: no tool,
- * no MCP, 2 turns. Verify: read-only, 30 turns.
+ * no MCP, 2 turns. Verify: read-only, 30 to 60 turns.
  */
 export const CLAUDE_STEP_TOOLS: Readonly<Record<StepKind, StepTools>> = STEP_TOOLS;
 

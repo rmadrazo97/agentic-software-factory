@@ -16,6 +16,9 @@ import {
   MAX_ATTEMPTS,
   NEEDS_YOU_RAISED_MAX,
   type NeedsYouRow,
+  NO_CHANGE_KINDS,
+  type NoChangeKind,
+  noChangeLine,
   PERSON_CLOSE_REASONS,
   type RunLogEntryWire,
   type RunReason,
@@ -33,6 +36,11 @@ import { deniedMarker, renderSandbox, renderSandboxConfig, SANDBOX_REASON_NOTES 
 
 /** Fixed notes beside a reason code: v0.6's sandbox reasons and v0.7's budget reasons. */
 const REASON_NOTES: Partial<Record<RunReason, string>> = { ...SANDBOX_REASON_NOTES, ...BUDGET_REASON_NOTES };
+
+/** GH-105: a run reason that is a no-change outcome. */
+export function isNoChangeKind(reason: unknown): reason is NoChangeKind {
+  return (NO_CHANGE_KINDS as readonly unknown[]).includes(reason);
+}
 
 /** Escapes terminal control and invisible characters (shared with the launcher: `@asf/api`). */
 export const clean: (text: string) => string = terminalClean;
@@ -335,7 +343,9 @@ export function renderItemHeader(s: ItemStatus, now: Date, month?: string): stri
   if (s.step) {
     const st = s.step;
     const end = st.endedAt ? Date.parse(st.endedAt) : now.getTime();
-    out.push(`step: ${st.kind} #${st.seq} ${st.state}   ${formatElapsed(end - Date.parse(st.startedAt))}`);
+    // GH-118: why the step's harness stopped (a failed triage's `max-turns`), when it said.
+    const why = st.errorCode ? ` (${st.errorCode})` : '';
+    out.push(`step: ${st.kind} #${st.seq} ${st.state}${why}   ${formatElapsed(end - Date.parse(st.startedAt))}`);
   }
   if (s.brief && s.brief.status === 'draft') {
     out.push(`brief: draft v${s.brief.version}, waiting for you: ${acceptCommand(i.key)}`);
@@ -373,6 +383,14 @@ export function renderSessionLane(l: SessionLaneCount): string {
   return `  ${line(l.app).padEnd(16)} review slots ${l.held} of ${l.max} held · waiting for a slot: ${l.waiting}`;
 }
 
+/**
+ * GH-136: a failed triage still has its request text to triage again, unless it failed because
+ * that text expired or is hidden (`retry` then refuses, `no-accepted-brief`).
+ */
+export function triageHasText(reason: string): boolean {
+  return reason !== 'expired' && reason !== 'hidden-text';
+}
+
 function needsYouRow(r: NeedsYouRow): string {
   switch (r.kind) {
     // v0.5: never a title or text, only the agent's name, codes and counts (inv-41). The person
@@ -385,11 +403,16 @@ function needsYouRow(r: NeedsYouRow): string {
       // AU-12: `needs you: conflict` when the service handed a conflict with the base to the owner.
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}${r.tierReasons.length ? ` [${r.tierReasons.join(', ')}]` : ''}${r.needs === 'conflict' ? '  needs you: conflict (merge the base branch and push)' : ''}  ${line(r.prUrl)}${controlPr(r.controlPr)}`;
     case 'failed-run':
+      // GH-105: a no-change run says its reason (or that it is missing) and its one next action.
+      if (r.noChange && isNoChangeKind(r.reason)) {
+        return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${line(noChangeLine(r.reason, r.noChange.reason, r.noChange.next, r.key))}`;
+      }
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  failed (${r.reason})${r.branch ? `  branch ${line(r.branch)}` : ''}${r.prUrl ? `  ${line(r.prUrl)}` : ''}${controlPr(r.controlPr)}  factory retry ${r.key}`;
     case 'failed-triage':
-      // No brief exists, so there is nothing to retry: the owner sends the request again. An
+      // GH-118: `retry` triages the stored request text again (refused when none is stored). An
       // agent-raised one is closed instead (v0.5 review F1); the row does not say which it is.
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  triage failed (${r.reason})  factory status ${r.key}; request again to retry, or (agent-raised) factory close ${r.key} --reason <reason>`;
+      // GH-136: no retry hint when the request text expired or is hidden (retry would be refused).
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  triage failed (${r.reason})  factory status ${r.key}; ${triageHasText(r.reason) ? `factory retry ${r.key}, or ` : ''}(agent-raised) factory close ${r.key} --reason <reason>`;
     case 'session-pr': {
       const shared = r.sharedFiles.map((f) => `${line(f.path)} (#${f.prNumbers.join(', #')})`).join(', ');
       const states = r.states.map((st) => sessionState(st, r.slot)).join(', ') || 'open';

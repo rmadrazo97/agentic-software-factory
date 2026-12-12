@@ -270,6 +270,8 @@ export function refused(code: string, rule: string | undefined): string {
 }
 
 export function retried(r: ActionOutput<'retry'>): string {
+  // GH-118: a failed triage runs again from the stored request text.
+  if (r.state === 'created') return `${r.key}: triage runs again from the stored request.`;
   return `${r.key}: a new run is queued from the same accepted brief.`;
 }
 

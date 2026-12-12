@@ -148,6 +148,9 @@ export const FAILED_LINES: Readonly<Record<RunReason, string>> = {
   'route-changed': 'the model route changed',
   // autonomy AU-3
   review: 'the requested changes went past the fix budget',
+  // GH-105
+  'no-change': 'the agent made no change, so there was nothing to review',
+  'blocked-prerequisite': 'the agent made no change: the request depends on work not yet merged',
 };
 
 /** Fixed text per wait kind that needs a person (`ci` needs nobody). */

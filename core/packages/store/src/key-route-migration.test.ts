@@ -210,8 +210,9 @@ describe('key-route migration file', () => {
     const reasons = [...text.matchAll(/reason_check CHECK \(reason IN \(([^)]*)\)\)/g)].map((m) =>
       m[1]?.match(/'[^']+'/g)?.map((w) => w.slice(1, -1)),
     );
-    // Autonomy AU-3 appends `review` in its own migration (review-migration.test.ts).
-    const v07 = RUN_REASONS.filter((r) => r !== 'review');
+    // Autonomy AU-3 appends `review` in its own migration (review-migration.test.ts), GH-105
+    // `no-change` and `blocked-prerequisite` in theirs (no-change-migration.test.ts).
+    const v07 = RUN_REASONS.filter((r) => !['review', 'no-change', 'blocked-prerequisite'].includes(r));
     expect(reasons).toEqual([v07, v07]);
     expect(inList(text, /route IN \(([^)]*)\)/)).toEqual([...MODEL_ROUTES]);
     expect(inList(text, /meter_mode IN \(([^)]*)\)/)).toEqual([...METER_MODES]);

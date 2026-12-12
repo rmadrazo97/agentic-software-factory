@@ -16,6 +16,7 @@ import {
 } from '@asf/api';
 import { startClassOf } from '../budget/start-class.js';
 import { type Caller, HandoverRefused, type HandoverStart, type ServiceContext } from '../context.js';
+import { isFailedTriage, retryFailedTriage } from '../intake/triage.js';
 import type { Control } from './control.js';
 import { newRunRoute } from './key-route.js';
 import { runnerModelId } from './limits.js';
@@ -88,6 +89,19 @@ export async function retry(
     throw new ApiError('conflict', 'only a failed or cancelled item can be retried', 'not-failed');
   if (await ctx.store.getActiveRun(item.id)) throw new ApiError('conflict', 'a run is active', 'run-active');
   const brief = await ctx.store.getAcceptedBrief(item.id);
+  // GH-118: a failed triage is triaged again from the stored request text; with none, refused as before.
+  if (!brief && (await isFailedTriage(ctx, item))) {
+    let r: Awaited<ReturnType<typeof retryFailedTriage>>;
+    try {
+      r = await retryFailedTriage(ctx, item, caller.actor);
+    } catch (err) {
+      if (err instanceof StoreConflictError) throw new ApiError('conflict', 'the item moved; try again', err.code);
+      throw err;
+    }
+    if (r === 'retried') return { key: item.key, state: 'created' };
+    if (r === 'unavailable')
+      throw new ApiError('unavailable', 'the request text could not be read; nothing was started');
+  }
   // A declined or expired draft is `cancelled` too, with no accepted brief and no run: it stays ended.
   if (item.state === 'cancelled') {
     const earlier = await ctx.store.listRuns({ workItemId: item.id, limit: 1 });

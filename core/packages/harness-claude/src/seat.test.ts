@@ -121,7 +121,7 @@ describe('the seat-box table', () => {
     const t = CLAUDE_SEAT_STEP_TOOLS[kind];
     expect(t.tools).toEqual([]);
     expect(t.mcp).toBe(CLAUDE_STEP_TOOLS[kind].mcp);
-    expect(t.maxTurns).toBe(CLAUDE_STEP_TOOLS[kind].maxTurns);
+    expect(t.maxTurns).toEqual(CLAUDE_STEP_TOOLS[kind].maxTurns);
     if (!t.mcp) expect(t.allowedTools).toBeNull();
     else {
       expect(t.allowedTools).toEqual([

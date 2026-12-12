@@ -9,6 +9,8 @@ import {
   DELIVERED_ISOLATION,
   type DeliveredIsolation,
   EGRESS_ORDER,
+  HARNESS_ERROR_CODES,
+  type HarnessErrorCode,
   isAcceptableRoute,
   OPEN_ITEM_STATES,
   type OpenItemRow,
@@ -17,6 +19,7 @@ import {
   type RunLogEntry,
   type RunLogEntryWire,
   type RunStartFrom,
+  type RunStep,
   type SlotsView,
   servedBriefBody,
   type WorkItem,
@@ -215,11 +218,30 @@ async function itemStatus(
           state: step.state,
           startedAt: step.startedAt.toISOString(),
           endedAt: step.endedAt?.toISOString() ?? null,
+          ...(await stepErrorCode(ctx, item, step)),
         }
       : null,
     events: events.map(wireEvent),
     lastLogId: events.at(-1)?.id ?? sinceLogId ?? 0,
   };
+}
+
+/**
+ * GH-118: the harness's error code of a run-less step that ended (a triage that ran out of turns
+ * reads `max-turns`), from its latest `step.ended` row; nothing when it has none. GH-136: that row
+ * is read from the item's newest row back, however many older rows the item has.
+ */
+async function stepErrorCode(
+  ctx: ServiceContext,
+  item: WorkItem,
+  step: RunStep,
+): Promise<{ errorCode?: HarnessErrorCode }> {
+  if (step.runId !== null || step.state === 'running') return {};
+  const ended = await ctx.store.latestItemLog({ workItemId: item.id, event: 'step.ended', stepId: step.id });
+  const code = (ended?.data as { errorCode?: unknown } | undefined)?.errorCode;
+  return typeof code === 'string' && (HARNESS_ERROR_CODES as readonly string[]).includes(code)
+    ? { errorCode: code as HarnessErrorCode }
+    : {};
 }
 
 async function itemRow(

@@ -60,8 +60,34 @@ export const RUN_REASONS = [
    */
   'review',
   // ---- end AU-3 ----
+  // ---- GH-105 (no-change outcomes) ----
+  /**
+   * GH-105: a build step ended without changing a file, so nothing was published. The step's own
+   * reason (masked) is on the run's `run.no_change` row; a step that gave none is flagged there too.
+   */
+  'no-change',
+  /** GH-105: a build step made no change because the brief depends on work not yet on main. */
+  'blocked-prerequisite',
+  // ---- end GH-105 ----
 ] as const;
 export type RunReason = (typeof RUN_REASONS)[number];
+
+/** GH-105: the outcome codes of a build step that made no change (each also a `RunReason`). */
+export const NO_CHANGE_KINDS = ['no-change', 'blocked-prerequisite'] as const satisfies readonly RunReason[];
+export type NoChangeKind = (typeof NO_CHANGE_KINDS)[number];
+
+/** GH-105: the one next action suggested with a no-change outcome. */
+export const NO_CHANGE_NEXT = ['retry-later', 'answer', 'close'] as const;
+export type NoChangeNext = (typeof NO_CHANGE_NEXT)[number];
+
+/**
+ * GH-105: the suggested next action when the step named none: a missing prerequisite is retried
+ * once it is on main; a brief the step found already met is closed; no reason at all is retried.
+ */
+export function defaultNoChangeNext(kind: NoChangeKind, reasonGiven: boolean): NoChangeNext {
+  if (kind === 'blocked-prerequisite' || !reasonGiven) return 'retry-later';
+  return 'close';
+}
 
 /**
  * What a `waiting` run waits for. v0.3 (plan-v0.3 §3.1): `answer`, a `spec` step parked its
@@ -443,6 +469,8 @@ export const TERMINAL_RUN_STATES: readonly RunState[] = ['done', 'failed', 'canc
  * requeued after a crash: §3.1 steps 3 and 6, §3.3). A parked item stays `running`.
  * v0.5 review F1: `failed → cancelled` is `close` or the expiry of an agent item whose triage
  * failed (`isUndecidedItem`); the store refuses it for any other item.
+ * GH-118: `failed → created` is `retry` of an item whose triage failed (no run, no brief): triage
+ * runs again from the stored request text. The store refuses it for an item with a run.
  */
 export const ITEM_TRANSITIONS: Readonly<Record<ItemState, readonly ItemState[]>> = {
   created: ['triaged', 'failed', 'cancelled'],
@@ -451,7 +479,7 @@ export const ITEM_TRANSITIONS: Readonly<Record<ItemState, readonly ItemState[]>>
   running: ['in_review', 'queued', 'failed', 'cancelled'],
   in_review: ['running', 'merged', 'failed', 'cancelled'],
   merged: [],
-  failed: ['queued', 'cancelled'],
+  failed: ['queued', 'cancelled', 'created'],
   cancelled: ['queued'],
 };
 

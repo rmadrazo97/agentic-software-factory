@@ -608,6 +608,8 @@ export const EXPORT_MAP = {
   // autonomy AU-3, AU-4: not exported (codes on the run's own log; the PR holds the text).
   'review.agent': null,
   'followup.created': null,
+  // GH-105: not exported (the step's masked reason stays in the run log; the run's end says the code).
+  'run.no_change': null,
 } as const satisfies Record<LogEventName, ExportEntry>;
 
 function matches(

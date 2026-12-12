@@ -85,7 +85,9 @@ describe('autonomy AU-3 migration file', () => {
     const reasons = [...text.matchAll(/reason_check CHECK \(reason IN \(([^)]*)\)\)/g)].map((m) =>
       m[1]?.match(/'[^']+'/g)?.map((w) => w.slice(1, -1)),
     );
-    expect(reasons).toEqual([[...RUN_REASONS], [...RUN_REASONS]]);
+    // GH-105 appends `no-change` and `blocked-prerequisite` in its own migration.
+    const au3 = RUN_REASONS.filter((r) => r !== 'no-change' && r !== 'blocked-prerequisite');
+    expect(reasons).toEqual([au3, au3]);
   });
 
   it('is forward only and writes no row', () => {

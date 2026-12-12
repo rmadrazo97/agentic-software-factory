@@ -50,6 +50,7 @@ import { watchFixExempt, withoutDependencyManifest } from '../gates/watch-fix.js
 import { serviceAcceptOf } from '../intake/auto-accept.js';
 import { appRelativeFiles, appTier, outsideAppPaths } from '../mounts.js';
 import { postStampedComment } from '../publish/stamp.js';
+import { verifyTurnsFor } from '../run/limits.js';
 // AU-8: the listed local skills are read with the factory files.
 import { readFactoryFilesAt } from '../skills/read.js';
 import { recordExplain } from '../visuals/explain.js'; // AU-20
@@ -147,9 +148,11 @@ export async function runVerifyStep(
   ctx: ServiceContext,
   h: HeadReview,
   opts: { reviewAgent?: true } = {},
-): Promise<{ outcome: StepOutcome; truncated: boolean }> {
+): Promise<{ outcome: StepOutcome; truncated: boolean; turns: number }> {
   const { gitDir } = await ctx.forge.mirror(h.repo);
   const { diff, truncated } = await readDiff(gitDir, h.baseSha, h.pr.headSha);
+  // GH-104 spec 2: the turn budget grows with the diff verify reads (after the cut), up to a cap.
+  const turns = verifyTurnsFor(Buffer.byteLength(diff, 'utf8'), h.config);
   const input: VerifyInput = VerifyInputSchema.parse({
     kind: 'verify',
     key: h.key,
@@ -176,8 +179,9 @@ export async function runVerifyStep(
       ...(h.overlayProtected ? { overlayProtected: h.overlayProtected } : {}),
     },
     budgetMs: h.budgetMs,
+    maxTurns: turns,
   });
-  return { outcome, truncated };
+  return { outcome, truncated, turns };
 }
 
 /** The step's review brief, validated and masked; null for a bad or missing output. */
@@ -337,7 +341,7 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
     origin: originOf(v.item),
     launch: launchFacts(v.item),
   };
-  const { outcome, truncated } = await runVerifyStep(ctx, head);
+  const { outcome, truncated, turns } = await runVerifyStep(ctx, head);
   // Paused before the step began: the run still waits on CI and is verified after `resume`.
   if (outcome.kind === 'paused') return NOT_REVIEWED;
   // Review fixes S2, C2, C3: deferred by the budget or the provider: the run still waits on CI and
@@ -389,6 +393,7 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
           allMet: allCriteriaMet(review, brief.body.acceptance.length),
           diffTruncated: truncated,
           statusSet,
+          turns,
         },
         decision: 'ok',
       });
