@@ -177,7 +177,7 @@ describe('launch migration file', () => {
       // GH-104: runs.verify_incomplete and runs.budget_from_ms (null on every earlier run).
       '20261212000000000_verify_incomplete.sql',
       // GH-115 part 2: the run log's actor check allows the `console` door.
-      '20261213000000000_console_door.sql',
+      '20261213000001000_console_door.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {

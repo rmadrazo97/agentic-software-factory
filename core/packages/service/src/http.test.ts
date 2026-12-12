@@ -36,6 +36,7 @@ const outputs: { [N in HttpActionName]?: ActionOutput<N> } = {
   resume: { paused: false },
   retry: { key: 'ASF-1', runId: '00000000-0000-4000-8000-000000000001', state: 'queued' },
   accept: { key: 'ASF-1', runId: '00000000-0000-4000-8000-000000000001', state: 'queued' },
+  needsYou: { rows: [], briefsTotal: 0, openSessionPrs: 0, forgeUnavailable: false },
 };
 
 function registerAll(a: HttpApi): void {

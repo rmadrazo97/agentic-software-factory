@@ -83,7 +83,7 @@ describe('GH-105 no-change migration file', () => {
     expect(files).toContain(MIGRATION);
     expect(files.slice(files.indexOf(MIGRATION) + 1)).toEqual([
       '20261212000000000_verify_incomplete.sql',
-      '20261213000000000_console_door.sql',
+      '20261213000001000_console_door.sql',
     ]);
   });
 

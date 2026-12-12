@@ -1,4 +1,4 @@
-// GH-115 part 2 acceptance for migrations/20261213000000000_console_door.sql: the run log's actor
+// GH-115 part 2 acceptance for migrations/20261213000001000_console_door.sql: the run log's actor
 // check allows the `console` door in the `owner:` and `person:` forms, and still refuses an unknown
 // door. A console accept's rows are written through the real store. The file checks need no
 // database; the rest needs Postgres (DATABASE_URL, or `scripts/dev-pg.sh run -- pnpm --filter
@@ -13,7 +13,7 @@ import { migrate } from './migrate.js';
 import { openStore } from './store.js';
 
 const migrationsDir = fileURLToPath(new URL('../migrations', import.meta.url));
-const MIGRATION = '20261213000000000_console_door.sql';
+const MIGRATION = '20261213000001000_console_door.sql';
 const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
 const created: string[] = [];
