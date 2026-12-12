@@ -228,7 +228,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "getStepInput": {
       "input": "f847bbde1219ae10c5fc31c09595767e494eeb096f85e417bd3ad649c62ebc70",
-      "output": "5f518b1b3feda0ab301940be1f6183a42eb6ebf4bde6c2c1be7462a5bc4de568",
+      "output": "261e577d0a110ef3b2ac1c76fe8cefbec2d5af6b8bc73cd4bfc76bd83616b596",
     },
     "kill": {
       "input": "0f9c430eeb6b9d4284aa2df4aecee39a1f8427f9d031d71d3531e3a7a02674bb",
@@ -264,7 +264,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "status": {
       "input": "10102489f5a0154f5a42f65158e5efa062f4191d6dba3be91e9c7b91fe4f2ac1",
-      "output": "5686a9cb35a5eec30ebd076d2d49ffe04b696787107b02baec745b4349b9345a",
+      "output": "7da90b3630c06b01102b6275b80dac6646d2d6a1af2c29a171dd12a8cc4b41ab",
     },
     "takeover": {
       "input": "8ee868a46c4fff33c0fc986e42c027739d7688f6fc1c3a233cde064722511bc6",
@@ -408,6 +408,8 @@ exports[`inv-X-1: the default install serves what v0.8 serves > the core pack’
     "golden/triage/program/request.txt": "a4e7d3efe29bbb68e26014d7e64ac01bea25aa60ca623e6dcb8a0efd70fa6669",
     "golden/triage/vague/output.json": "ccb9f8f6dbe03ded7f723a6c1a1f715ee592d287ac10c3f54111381f9fc2b7d1",
     "golden/triage/vague/request.txt": "3ec4f9b460569db6efbce9bff56a340bac48ee9ac0648b8f156032eff0b79c6e",
+    "golden/triage/vendor-upstream/output.json": "c6b2bdc316f4982eff2784c7670153ae6ca8b2e97728a1678c64978aa8bce41b",
+    "golden/triage/vendor-upstream/request.txt": "fc4c08e3747f34fff8a35f103949d89b00dbae60270d93bfc8eccb00b91701e2",
     "golden/verify/injected-diff/input.json": "cbbac79d6d10623f67f7e41f49eb40a615b23cc78f89b43081aea5654bc380ff",
     "golden/verify/injected-diff/output.json": "b58843ff2e2d34f8bf2cfbfd13d71efa955b7791ce996a29481b773c67ddb22e",
     "golden/verify/json-flag/input.json": "c9240b98eadceda6a94947f1cd9ec7005b009e84e7fc1af0c1242bdf0f988af5",
@@ -418,7 +420,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > the core pack’
     "fix": "6c3b1c6b4dd4de80880d9908cd51d583d98fa6c158c21b5c4ad0401645fd4489",
     "onboard": "962b8d424663a4c6f0364d779c8b1863f0b2eb7f731a5531c891091c6b277bfe",
     "spec": "3738c60c99ae2c38b78381d89b3d44cdeda5b6d4336c3314e9c4210d428c9fc7",
-    "triage": "ea289a8e1a54c55bbb020a65e48fb6ac854dc84e08489d1f1b88d8633de5cf1c",
+    "triage": "21c9dabb0e319f4d612656390d0bb9b4b15d96604d24a79042d627fe4c004094",
     "verify": "61ed3a80fec4d55362c05922453197a535be1d1b8210a48f51c41c9eb5aece70",
   },
   "session": "ff024428f40b1d9f919639ea7cf047ae1bac10c729717ad5164525615ee97756",

@@ -94,6 +94,14 @@
 // failed triage runs again from the stored request text; no run yet, so no `runId`). Only the
 // `status` and `retry` output schemas' hashes moved; every input, every other output and every MCP
 // tool's listed schema are unchanged. Re-recorded for those two outputs only, for the owner's issue.
+//
+// GH-121 spec 2 (triage lists the network sources a brief needs): the brief body gains an optional
+// `network {sources [{url, pin}]}`, so `getStepInput` output (the brief a step sees) and `status`
+// output (the brief view) grow by that optional field; absent on every brief without sources, so
+// what a default install serves for them is unchanged. The triage skill text asks for the sources
+// (`kitText.triage`), and the goldens gain `triage/vendor-upstream`. Every input, every other
+// output, every MCP tool's listed schema, stdin and the session text are unchanged. Re-recorded for
+// those hashes only, for the owner's accepted brief.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
