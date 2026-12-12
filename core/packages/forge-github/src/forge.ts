@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import type {
   BranchRules,
   ClosedPr,
+  FailureAnnotation,
   Forge,
   ForgeAdvisory,
   ForgeCheckStatus,
@@ -20,9 +21,9 @@ import type {
   RepoPermission,
   Review,
 } from '@asf/seams';
-import { ForgeError, git, revParse } from '@asf/seams';
+import { FAILURE_ANNOTATION_LIMITS, ForgeError, git, revParse } from '@asf/seams';
 import { AppAuth, type Kit, makeKit, type TokenClass } from './auth.js';
-import { ConditionalCache, type ConditionalStats } from './conditional.js';
+import { ConditionalCache, type ConditionalStats, nextLink } from './conditional.js';
 import { lockfilesOf, unwatchedLockfilesOf } from './dependencies.js';
 import { call, githubMessage, statusOf, toForgeError } from './errors.js';
 import { GitTransport } from './git-transport.js';
@@ -33,7 +34,9 @@ import {
   checkRunCounts,
   classicBlocks,
   FACTORY_STATUS_PREFIX,
+  failedRuns,
   mapBranchRules,
+  mapFailures,
   mapPull,
   mapReview,
   mergeChecks,
@@ -65,6 +68,12 @@ import {
 export const TEXT_LIMITS = { title: 256, body: 65536, statusDescription: 140, commitTitle: 250 } as const;
 /** At most this many pages (100 each) of activity are read to find who pushed a branch. */
 const ACTIVITY_PAGES = 3;
+/**
+ * Item 3b: the most requests one `failureAnnotations` makes, all failed checks together: one for each
+ * failure it may give, and as many again for warnings. CI on the change under test writes the
+ * annotations, so without it the change decides how much of the App's rate limit a read costs.
+ */
+const ANNOTATION_REQUESTS = 2 * FAILURE_ANNOTATION_LIMITS.max;
 /**
  * Review M3: a pull request listed with the same `updated_at`, head and base as when it was last
  * read in full is reused for at most this long; then it is read again (its `mergeable` can change
@@ -500,10 +509,9 @@ export class GitHubForge implements Forge {
 
   // ---- checks and statuses ----
 
-  async checks(r: Repo, sha: string): Promise<{ name: string; status: ForgeCheckStatus }[]> {
-    if (!isSha(sha)) throw new ForgeError('not-found', 'not a commit SHA');
+  /** Every check run on `sha` that counts (S-L6: a `factory/*` one only when this App wrote it). */
+  private async checkRuns(r: Repo, sha: string): Promise<CheckRunLike[]> {
     const kit = this.kit(r);
-    // Review M3: both conditional; an unchanged head costs no rate limit.
     const runs = await this.conditional.list<{
       id: number;
       name: string;
@@ -517,6 +525,16 @@ export class GitHubForge implements Forge {
       { owner: r.owner, repo: r.name, ref: sha, filter: 'latest', per_page: 100 },
       { items: (d) => ((d as { check_runs?: unknown }).check_runs as never[]) ?? [] },
     );
+    return runs
+      .filter((c) => checkRunCounts(c, { appId: this.o.appId, botLogin: null }))
+      .map((c) => ({ id: c.id, name: c.name, status: c.status, conclusion: c.conclusion }));
+  }
+
+  async checks(r: Repo, sha: string): Promise<{ name: string; status: ForgeCheckStatus }[]> {
+    if (!isSha(sha)) throw new ForgeError('not-found', 'not a commit SHA');
+    const kit = this.kit(r);
+    // Review M3: both conditional; an unchanged head costs no rate limit.
+    const runs = await this.checkRuns(r, sha);
     const statuses = await this.conditional.list<{
       id: number;
       context: string;
@@ -528,8 +546,8 @@ export class GitHubForge implements Forge {
       ref: sha,
       per_page: 100,
     });
-    // Autonomy review fixes (S-L6): a `factory/*` status or check run counts only when this App
-    // wrote it; anyone else's is dropped before the latest per name is chosen.
+    // Autonomy review fixes (S-L6): a `factory/*` status or check run (`checkRuns`) counts only when
+    // this App wrote it; anyone else's is dropped before the latest per name is chosen.
     const ours = statuses.some((s) => s.context.startsWith(FACTORY_STATUS_PREFIX));
     const writer = { appId: this.o.appId, botLogin: ours ? await this.botLogin() : null };
     const latest = new Map<string, StatusLike>();
@@ -538,15 +556,33 @@ export class GitHubForge implements Forge {
       const cur = latest.get(s.context);
       if (!cur || (cur.id ?? 0) < s.id) latest.set(s.context, { id: s.id, context: s.context, state: s.state });
     }
-    const runRows: CheckRunLike[] = runs
-      .filter((c) => checkRunCounts(c, writer))
-      .map((c) => ({
-        id: c.id,
-        name: c.name,
-        status: c.status,
-        conclusion: c.conclusion,
-      }));
-    return mergeChecks(runRows, [...latest.values()]);
+    return mergeChecks(runs, [...latest.values()]);
+  }
+
+  /**
+   * Item 3b: one failed check after the other, page by page, stopped at the limit. Past
+   * `ANNOTATION_REQUESTS` it throws, so a list under the limit is always all of them. Not
+   * conditional: a fix reads a finished run once, so no page is worth remembering.
+   */
+  async failureAnnotations(r: Repo, sha: string): Promise<FailureAnnotation[]> {
+    if (!isSha(sha)) throw new ForgeError('not-found', 'not a commit SHA');
+    const kit = this.kit(r);
+    const { max } = FAILURE_ANNOTATION_LIMITS;
+    const out: FailureAnnotation[] = [];
+    let requests = 0;
+    for (const run of failedRuns(await this.checkRuns(r, sha))) {
+      for (let page = 1; out.length < max; page += 1) {
+        if (requests === ANNOTATION_REQUESTS) {
+          throw new ForgeError('unavailable', `GitHub: GET annotations: more than ${ANNOTATION_REQUESTS} requests`);
+        }
+        requests += 1;
+        const query = { owner: r.owner, repo: r.name, check_run_id: run.id, per_page: 100, page };
+        const res = await call('GET annotations', () => kit.rest.checks.listAnnotations(query));
+        out.push(...mapFailures(run.name, res.data));
+        if (nextLink(res.headers.link) === null) break;
+      }
+    }
+    return out.slice(0, max);
   }
 
   /** S-L6: the App's bot login (`<slug>[bot]`, `GET /app` as the App), read once. Unreadable: throws. */
