@@ -143,6 +143,17 @@
 // `kitText.build` and `kitText.fix` moved. Every input, every other output, every MCP tool's listed
 // schema, stdin, goldens and the session text are unchanged. Re-recorded for those four hashes only,
 // for the owner's accepted brief.
+//
+// GH-132 (GH-115 part 3: the owner's adjust, cancel and answer on the CLI and the console): two new
+// actions, `adjust` (`POST /v1/adjust`) and `cancel` (`POST /v1/cancel`), held by `cli` and
+// `console` only (no MCP tool), and the console door gains `answer`. The `answer` input gains the
+// console's optional `nonce`, `userToken` and `signedInAt`, so its MCP tool's listed schema moved
+// with it; the `getStepInput` output's build input gains optional settled `answers`; the log gains
+// `brief.adjusted`, `item.cancelled` and `decision.refused`, which the `status` output's events
+// carry. So the doors lists and routes gained those entries, and the `answer` input, `getStepInput`
+// and `status` output hashes and the `answer` MCP tool's schema moved; every other input and
+// output and every other MCP tool's listed schema are unchanged. Re-recorded for those only, for
+// the owner's accepted brief (specs/GH-115/3-adjust-cancel-answer.md).
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

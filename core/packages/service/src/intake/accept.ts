@@ -25,6 +25,7 @@ import {
   factoryBranch,
   isAcceptableRoute,
   type NewRun,
+  ownerActor,
   type PeopleRefusal,
   personActor,
   type Repo,
@@ -234,7 +235,12 @@ export async function handleAccept(
     const item = await ctx.store.getWorkItemByKey(input.key);
     throw await refuse(ctx, caller, item?.id ?? null, R.door(input.key));
   }
-  if (input.confirmKey !== input.key) throw await refuse(ctx, caller, null, R.keyMismatch);
+  if (input.confirmKey !== input.key) {
+    // GH-115 part 3: an adjust's refusal row names the item when the key is one (as the console's
+    // does), so every adjust refusal is on the item's log. A plain accept's row is unchanged.
+    const named = caller.as ? ((await ctx.store.getWorkItemByKey(input.key))?.id ?? null) : null;
+    throw await refuse(ctx, caller, named, R.keyMismatch);
+  }
   const owner = ctx.config.owner;
   const item = await ctx.store.getWorkItemByKey(input.key);
   if (!item) throw new ApiError('not-found', 'no such item');
@@ -284,6 +290,9 @@ export async function handleAccept(
     caller = { ...caller, actor: personActor(a.person.opaqueId, caller.door), person: a.person };
     // GH-115 part 3: an adjust is the configured owner's only, whatever level another person holds.
     if (caller.as?.ownerOnly && user.id !== owner.id) throw await refuse(ctx, caller, item.id, R.notOwner);
+    // GH-115 part 3: from here an adjust is the verified owner's act, and its rows name the owner at
+    // the door (`owner:<id>@<door>`), as the owner's other decisions (and the console's accept) do.
+    if (caller.as?.ownerOnly) caller = { ...caller, actor: ownerActor(owner.id, caller.door) };
   } else if (user.id !== owner.id) {
     throw await refuse(ctx, caller, item.id, R.notOwner);
   } else if (user.login.toLowerCase() !== owner.login.toLowerCase()) {

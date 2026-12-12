@@ -114,7 +114,9 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
   "doors": {
     "cli": [
       "accept",
+      "adjust",
       "answer",
+      "cancel",
       "close",
       "config",
       "digest",
@@ -132,6 +134,9 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
     ],
     "console": [
       "accept",
+      "adjust",
+      "answer",
+      "cancel",
       "needsYou",
       "status",
     ],
@@ -193,7 +198,9 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
   ],
   "routes": [
     "POST /v1/accept",
+    "POST /v1/adjust",
     "POST /v1/answer",
+    "POST /v1/cancel",
     "POST /v1/close",
     "POST /v1/config",
     "POST /v1/digest",
@@ -219,9 +226,17 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
       "input": "16f3b38751fbc063fd29c2e312cec2ecc84f4c5d9ed4e4a4536abb818fbd2b09",
       "output": "755926c4583e5f873638e9bd9b5896b8e775ca4a0ba3b4509b179b2330970fbc",
     },
+    "adjust": {
+      "input": "d66bc554d5876cbc0349f2cb11e8f699e0d62fe9c8a1324d23463e4522dc58c1",
+      "output": "951fa70ba2ad9f3622ce8c7012a44360a660788ab27048393627a33bb4d1bb74",
+    },
     "answer": {
-      "input": "7e9f59db48abf1df34a71f4f60f52f8df1ca58db1816e8cefd93301188126b60",
+      "input": "b7817900dd0c7378795d34ff37639d46ca89fb5cdeb0761f7e4cd0fc8cd28991",
       "output": "755926c4583e5f873638e9bd9b5896b8e775ca4a0ba3b4509b179b2330970fbc",
+    },
+    "cancel": {
+      "input": "6393e401f36726a0fcb572c681e96dcec451155a91c1acc77eceb43266302fc4",
+      "output": "2899d4c77f97ea986014c1c545035db30712cc7200607c490f10518bc7507700",
     },
     "close": {
       "input": "ce968e026e79951d4d7c395c0b74062bc348f6c6b9509335d97807a14f682edf",
@@ -237,7 +252,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "getStepInput": {
       "input": "f847bbde1219ae10c5fc31c09595767e494eeb096f85e417bd3ad649c62ebc70",
-      "output": "261e577d0a110ef3b2ac1c76fe8cefbec2d5af6b8bc73cd4bfc76bd83616b596",
+      "output": "449a584729b8f9c700f1c7c491e8d567e9205494576d18a35dc539a963a903b7",
     },
     "kill": {
       "input": "0f9c430eeb6b9d4284aa2df4aecee39a1f8427f9d031d71d3531e3a7a02674bb",
@@ -273,7 +288,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "status": {
       "input": "10102489f5a0154f5a42f65158e5efa062f4191d6dba3be91e9c7b91fe4f2ac1",
-      "output": "9880723b905ad6d9434321f40b8fe7950d546b7c8b0b771073c5828af20ab243",
+      "output": "b9775f244b6faf229a47271f6db22a3ed3713ac7e31dc2fb7a850a489bbca58e",
     },
     "takeover": {
       "input": "8ee868a46c4fff33c0fc986e42c027739d7688f6fc1c3a233cde064722511bc6",
@@ -282,7 +297,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
   },
   "mcpTools": {
     "accept": "81ef343912a21c850ac3d404122281fd371365547e593ab96b47bc8dce3d002b",
-    "answer": "7e9f59db48abf1df34a71f4f60f52f8df1ca58db1816e8cefd93301188126b60",
+    "answer": "b7817900dd0c7378795d34ff37639d46ca89fb5cdeb0761f7e4cd0fc8cd28991",
     "close": "ce968e026e79951d4d7c395c0b74062bc348f6c6b9509335d97807a14f682edf",
     "config": "b15f72694b8394e15d0f075122cbce08cdd3299275cb6e7932463f322e1d1a1c",
     "digest": "f1af15926f1fcaca578fd2e5034146e0d42815278d3b47574bac3223b03f5b8a",

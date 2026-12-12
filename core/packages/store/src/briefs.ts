@@ -249,7 +249,7 @@ async function storeAcceptAnswers(
     [a.maskedAnswersJson, a.textExpiresAt],
   );
   const rows = await t.query(
-    `UPDATE runs SET question_text_id = $2, answer_text_id = $3 WHERE id = $1 RETURNING ${RUN_COLUMNS}`,
+    `UPDATE runs r SET question_text_id = $2, answer_text_id = $3 WHERE r.id = $1 RETURNING ${RUN_COLUMNS}`,
     [run.id, q[0]?.id, ans[0]?.id],
   );
   if (!rows[0]) throw new StoreConflictError('not-found', 'run not found');
