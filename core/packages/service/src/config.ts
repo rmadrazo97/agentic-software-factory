@@ -420,6 +420,8 @@ export const ServiceConfigSchema = z
     slackApiTokenPath: absPath.optional(),
     // v1.x fix-cht-shd: the team chat door's own token, read only while `DeployConfig.chat` is set.
     slackTeamApiTokenPath: absPath.optional(),
+    // GH-115 part 2: the web console server's own token. Absent or unreadable: nothing passes as `console`.
+    consoleApiTokenPath: absPath.optional(),
     workerId: z
       .string()
       .regex(/^[A-Za-z0-9-]{1,64}$/)
@@ -528,6 +530,19 @@ export const ServiceConfigSchema = z
         message: 'must differ from apiTokenPath and slackApiTokenPath',
       });
     }
+    // GH-115 part 2: the console server never holds the CLI's (or another door's) token file.
+    if (
+      c.consoleApiTokenPath !== undefined &&
+      (c.consoleApiTokenPath === c.apiTokenPath ||
+        c.consoleApiTokenPath === c.slackApiTokenPath ||
+        c.consoleApiTokenPath === c.slackTeamApiTokenPath)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['consoleApiTokenPath'],
+        message: 'must differ from apiTokenPath, slackApiTokenPath and slackTeamApiTokenPath',
+      });
+    }
   });
 
 /** Validates a config object (from YAML or a test); throws `ServiceConfigError`. */
@@ -615,6 +630,7 @@ export async function loadServiceConfig(path: string, home: string = homedir()):
     apiTokenPath: join(home, LOCAL_FILES.apiToken),
     slackApiTokenPath: join(home, LOCAL_FILES.slackApiToken),
     slackTeamApiTokenPath: join(home, LOCAL_FILES.slackTeamApiToken),
+    consoleApiTokenPath: join(home, LOCAL_FILES.consoleApiToken),
     // v0.3 §3.5: the pack cache (files keyed by content hash; holds no secret).
     packCacheDir: join(home, '.cache', 'asf', 'packs'),
     ...(raw as Record<string, unknown>),

@@ -237,6 +237,7 @@ export async function resumeWithBrief(
     acceptedBy: number;
     at: Date;
     actor: Actor;
+    signedInAt?: Date;
   },
 ): Promise<{ brief: Brief; run: Run }> {
   if (!isUuid(i.briefId)) throw new StoreConflictError('not-found', 'brief not found');
@@ -276,6 +277,8 @@ export async function resumeWithBrief(
         version: brief.version,
         sha256: brief.sha256,
         acceptorId: await personRef(t, i.acceptedBy),
+        // GH-115 part 2: the console's GitHub sign-in time, on a console accept only.
+        ...(i.signedInAt !== undefined ? { signedInAt: i.signedInAt.toISOString() } : {}),
       },
       workItemId: item.id,
       runId: run.id,

@@ -130,6 +130,11 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
       "status",
       "takeover",
     ],
+    "console": [
+      "accept",
+      "needsYou",
+      "status",
+    ],
     "mcp": [
       "answer",
       "close",
@@ -211,7 +216,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
 {
   "actions": {
     "accept": {
-      "input": "99cc370ed6e021767b6bbb1e57f57674fb4198a285e3fc762899b5938490e650",
+      "input": "16f3b38751fbc063fd29c2e312cec2ecc84f4c5d9ed4e4a4536abb818fbd2b09",
       "output": "755926c4583e5f873638e9bd9b5896b8e775ca4a0ba3b4509b179b2330970fbc",
     },
     "answer": {
@@ -228,7 +233,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "digest": {
       "input": "f1af15926f1fcaca578fd2e5034146e0d42815278d3b47574bac3223b03f5b8a",
-      "output": "16b2afb925ff5d5a5341e7d294e9057b81ebac237e1b2e7ecf3c37b0bb398cfa",
+      "output": "dddfda5d81dd41bdb391085fd055d0225647280eb9a1610e807f268470a0afa9",
     },
     "getStepInput": {
       "input": "f847bbde1219ae10c5fc31c09595767e494eeb096f85e417bd3ad649c62ebc70",
@@ -268,7 +273,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "status": {
       "input": "10102489f5a0154f5a42f65158e5efa062f4191d6dba3be91e9c7b91fe4f2ac1",
-      "output": "c66686bec55e7ef40aaf19446fd455e8ce888a4e947b33bc2abce58f19200ea6",
+      "output": "66fab464b3e53eb5e3582e836f69b7565e30b05c34f591ba8647132ecd12c46e",
     },
     "takeover": {
       "input": "8ee868a46c4fff33c0fc986e42c027739d7688f6fc1c3a233cde064722511bc6",

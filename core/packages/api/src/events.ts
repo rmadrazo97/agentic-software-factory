@@ -12,6 +12,7 @@ import {
   PersonIdSchema,
   Sha256HexSchema,
   ShaSchema,
+  TimestampSchema,
   UuidSchema,
   WorkItemKeySchema,
 } from './ids.js';
@@ -93,7 +94,7 @@ export type Actor =
 export const ActorSchema = z
   .string()
   .regex(
-    /^(?:service|owner:[1-9][0-9]*@(?:cli|slack|mcp)|forge:[1-9][0-9]*|person:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:@(?:cli|slack|mcp))?)$/,
+    /^(?:service|owner:[1-9][0-9]*@(?:cli|slack|mcp|console)|forge:[1-9][0-9]*|person:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:@(?:cli|slack|mcp|console))?)$/,
   ) as unknown as z.ZodType<Actor>;
 
 export function ownerActor(forgeId: number, door: DoorKind): Actor {
@@ -113,9 +114,10 @@ export function personActor(opaqueId: string, door?: DoorKind): Actor {
 
 /** The opaque ID in a `person:<id>[@<door>]` actor; null for any other form. */
 export function opaqueIdOfActor(actor: string): string | null {
-  const m = /^person:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:@(?:cli|slack|mcp))?$/.exec(
-    actor,
-  );
+  const m =
+    /^person:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:@(?:cli|slack|mcp|console))?$/.exec(
+      actor,
+    );
   return m?.[1] ?? null;
 }
 
@@ -217,6 +219,12 @@ export const BRIEF_REFUSAL_CHECKS = [
   'app-exists',
   // v1.x MAP: the brief's `crossApp` plan fails `checkCrossAppPlan` at accept.
   'cross-app-plan',
+  // GH-115 part 2 (the console door): the owner turned `console` off in `decisionDoors`; the
+  // decision nonce is missing, expired, used or bound to another brief; the console's GitHub
+  // sign-in (`signedInAt`) is over 8 hours old or in the future.
+  'door-off',
+  'bad-nonce',
+  'stale-proof',
 ] as const;
 export type BriefRefusalCheck = (typeof BRIEF_REFUSAL_CHECKS)[number];
 
@@ -390,6 +398,12 @@ export const LOG_EVENTS = {
       via: z.enum(['page', 'rule', 'tracker']).optional(),
       /** AU-1: the rule's index in the effective `policy.autoAccept` and the control-repo commit. */
       rule: z.object({ index: z.number().int().nonnegative(), commit: ShaSchema }).strict().optional(),
+      /**
+       * GH-115 part 2: on a console accept, when the console's browser session finished the GitHub
+       * sign-in (the console server's claim; the service refused it over 8 hours old). Absent
+       * on every other door.
+       */
+      signedInAt: TimestampSchema.optional(),
     })
     .strict()
     // AU-1: a rule is named exactly on an accept by rule.
@@ -429,6 +443,12 @@ export const LOG_EVENTS = {
   'brief.refused': z
     .object({
       check: z.enum(BRIEF_REFUSAL_CHECKS),
+      /**
+       * GH-115 part 2: a console refusal before the user token was verified. The caller is not
+       * known, so the row's actor is `service`, never the owner, and these name the door.
+       */
+      unverified: z.literal(true).optional(),
+      door: z.enum(DOOR_KINDS).optional(),
     })
     .strict(),
   'brief.expired': z.object({ briefId: id }).strict(),

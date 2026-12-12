@@ -416,6 +416,7 @@ switch (cmd) {
       const c = await cfg.loadServiceConfig(args[0]);
       await cfg.readApiToken(c.apiTokenPath);
       await cfg.readSlackApiToken(c.slackApiTokenPath);
+      await cfg.readSlackApiToken(c.consoleApiTokenPath);
       await cfg.readPrivateFile(c.githubApp.privateKeyPath);
       // v0.6 (review M3): the service refuses to start without the deploy block. Decision 80:
       // `mode: local` is its own valid deployment (its start checks run at service start).
@@ -655,9 +656,10 @@ step_tools() {
     *) todo "add ~/.local/bin to your PATH (e.g. in ~/.zshrc or ~/.bashrc)" ;;
   esac
 
-  # The loopback API's bearer tokens, one per door (review m2): random, never printed.
+  # The loopback API's bearer tokens, one per door (review m2): random, never printed. GH-115 part 2:
+  # the console server's token is its own file; the console server never holds the CLI's api-token.
   local tok
-  for tok in "$ASF_API_TOKEN" "$ASF_SLACK_API_TOKEN"; do
+  for tok in "$ASF_API_TOKEN" "$ASF_SLACK_API_TOKEN" "$ASF_CONSOLE_API_TOKEN"; do
     # AU-9 (issue #3): asf_token_ok (poc.sh) works on BSD and GNU alike.
     if ! asf_token_ok "$tok"; then
       od -An -tx1 -N32 /dev/urandom | tr -d ' \n' | asf_write_private "$tok"
@@ -1553,6 +1555,7 @@ ${cap_line}harnessBinaryPath: "/opt/asf/harness/$(asf_state_get claude-version)/
 extraUsageOffConfirmedAt: $(if [ -n "$extra" ]; then printf '"%s"' "$extra"; else printf 'null'; fi)
 apiTokenPath: "$ASF_API_TOKEN"
 slackApiTokenPath: "$ASF_SLACK_API_TOKEN"
+consoleApiTokenPath: "$ASF_CONSOLE_API_TOKEN"
 EOF
   if [ "$ASF_INSTANCE" != default ]; then
     # AU-11 (#18): every file and folder of a named instance is its own (default: the built-in paths).

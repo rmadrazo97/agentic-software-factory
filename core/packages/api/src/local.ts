@@ -14,6 +14,12 @@ export const LOCAL_FILES = {
    */
   slackApiToken: '.config/asf/api-token-slack',
   /**
+   * GH-115 part 2: the web console server's own API bearer token. The service tells the `console`
+   * door apart by this token only. The console server holds this file and never the CLI's
+   * `apiToken`: setup writes the two to different files.
+   */
+  consoleApiToken: '.config/asf/api-token-console',
+  /**
    * The 8-hour GitHub user access token from device flow. Read only by the CLI; sent to the loopback
    * service only: in the body of `accept`, and (v0.8, after `factory login`) as `USER_TOKEN_HEADER`.
    */

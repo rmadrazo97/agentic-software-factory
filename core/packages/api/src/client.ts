@@ -166,3 +166,34 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
   for (const n of HTTP_ACTION_NAMES) client[n] = (input: never) => call(n, input);
   return client as ApiClient;
 }
+
+// ---- GH-115 part 2: the console door's typed client ----
+
+/** A console `accept`: the CLI's input plus the decision nonce and the GitHub sign-in time, both required. */
+export type ConsoleAcceptInput = ActionInput<'accept'> & {
+  nonce: NonNullable<ActionInput<'accept'>['nonce']>;
+  signedInAt: NonNullable<ActionInput<'accept'>['signedInAt']>;
+};
+
+/** The actions the console door holds (`CONSOLE_ACTIONS`), on the same catalogue as every door. */
+export interface ConsoleApiClient {
+  status(input: ActionInput<'status'>): Promise<ActionOutput<'status'>>;
+  needsYou(input: ActionInput<'needsYou'>): Promise<ActionOutput<'needsYou'>>;
+  accept(input: ConsoleAcceptInput): Promise<ActionOutput<'accept'>>;
+}
+
+/**
+ * GH-115 part 2: the console server's client. `apiToken` is the console's own token
+ * (`LOCAL_FILES.consoleApiToken`), never the CLI's. It sends no user-token header: the owner's
+ * GitHub proof travels in `accept`'s body only.
+ */
+export function createConsoleApiClient(
+  o: Omit<ApiClientOptions, 'door' | 'userToken' | 'agentShell'>,
+): ConsoleApiClient {
+  const c = createApiClient({ ...o, door: { kind: 'console' } });
+  return {
+    status: (input) => c.status(input),
+    needsYou: (input) => c.needsYou(input),
+    accept: (input) => c.accept(input),
+  };
+}

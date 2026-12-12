@@ -4,9 +4,11 @@ import { z } from 'zod';
 
 /**
  * Door kinds. `cli` and `slack` call the loopback HTTP API, each with its own API token;
- * `mcp` serves `get_step_input` with a step or session token.
+ * `mcp` serves `get_step_input` with a step or session token. GH-115 part 2: `console` is the web
+ * console's server, which calls the loopback API with its own token (`LOCAL_FILES.consoleApiToken`)
+ * and never holds the CLI's.
  */
-export const DOOR_KINDS = ['cli', 'slack', 'mcp'] as const;
+export const DOOR_KINDS = ['cli', 'slack', 'mcp', 'console'] as const;
 export type DoorKind = (typeof DOOR_KINDS)[number];
 export const DoorKindSchema = z.enum(DOOR_KINDS);
 
@@ -68,7 +70,12 @@ export type SlackPin = z.infer<typeof SlackPinSchema>;
  * Who is calling, as the door knows it. Only `kind` crosses the wire (the `x-asf-door` header);
  * the Slack pin stays in the door. Slack identity is never a forge identity, so it cannot accept.
  */
-export type DoorIdentity = { kind: 'cli' } | { kind: 'slack'; pin: SlackPin } | { kind: 'mcp' };
+export type DoorIdentity =
+  | { kind: 'cli' }
+  | { kind: 'slack'; pin: SlackPin }
+  | { kind: 'mcp' }
+  // GH-115 part 2: the console server (its own token; status, needsYou and accept only).
+  | { kind: 'console' };
 
 /**
  * The Slack door's local config (`~/.config/asf/slack.yaml`, mode 0600, read only by the door;

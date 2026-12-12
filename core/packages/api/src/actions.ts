@@ -906,6 +906,21 @@ export type V04ActionErrorRule = keyof typeof V04_ACTION_ERRORS;
 export const DIGEST_CLAIM_DOOR = 'slack' as const satisfies DoorKind;
 
 const ALL_DOORS = ['cli', 'slack', 'mcp'] as const satisfies readonly DoorKind[];
+/**
+ * GH-115 part 2: the doors of the actions the console door holds (`CONSOLE_ACTIONS`): every door
+ * plus `console`. The console server holds `status`, `needsYou` and `accept` only.
+ */
+const ALL_DOORS_AND_CONSOLE = ['cli', 'slack', 'mcp', 'console'] as const satisfies readonly DoorKind[];
+
+/**
+ * GH-115 part 2 (specs/GH-115/2-console-accept-door.md): how long a decision nonce from
+ * `status { key }` on the console door is valid, and the longest a console accept's GitHub sign-in
+ * (`signedInAt`) may be old.
+ */
+export const DECISION_NONCE_TTL_MS = 10 * 60 * 1000;
+export const CONSOLE_PROOF_MAX_AGE_MS = 8 * 60 * 60 * 1000;
+/** A decision nonce: 32 random bytes, base64url. */
+export const DecisionNonceSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
 // ---- the catalogue ----
 
@@ -941,8 +956,11 @@ export const ACTIONS = {
    *
    * GH-115 (decision 24a, amending 24; security 5 as amended 2026-12-12): accept is a human owner
    * decision with proof, made on the doors the owner turned on in `decisionDoors`
-   * (`decision-doors.ts`; the CLI always). Until a later GH-115 change wires another door, `doors`
-   * stays `['cli']`: the setting is read and shown only, and behaviour does not change.
+   * (`decision-doors.ts`; the CLI always). GH-115 part 2: the `console` door holds it too, while
+   * `decisionDoorOn(config, 'console')` (else refused, rule `door-off`). On the console it also
+   * needs `nonce` (from `status { key }` on the console, single use, bound to the key, version,
+   * sha256 and door) and `signedInAt` (when the console's browser session finished the GitHub
+   * sign-in, at most 8 hours ago). The CLI ignores both: its order and rules are unchanged.
    */
   accept: action({
     name: 'accept',
@@ -955,10 +973,14 @@ export const ACTIONS = {
         version: z.number().int().positive(),
         sha256: Sha256HexSchema,
         userToken: z.string().min(1).max(512),
+        /** GH-115 part 2, console door only: the decision nonce `status { key }` returned. */
+        nonce: DecisionNonceSchema.optional(),
+        /** GH-115 part 2, console door only: when the console's GitHub sign-in finished. */
+        signedInAt: TimestampSchema.optional(),
       })
       .strict(),
     output: z.object({ key: WorkItemKeySchema, runId: UuidSchema, state: z.literal('queued') }).strict(),
-    doors: ['cli'],
+    doors: ['cli', 'console'],
     path: '/v1/accept',
     mcpTool: null,
     mutates: true,
@@ -1004,7 +1026,7 @@ export const ACTIONS = {
         budget: z.array(z.string().min(1).max(300)).max(8).optional(),
       })
       .strict(),
-    doors: ALL_DOORS,
+    doors: ALL_DOORS_AND_CONSOLE,
     path: '/v1/needs-you',
     mcpTool: 'needs_you',
     mutates: false,
@@ -1193,10 +1215,16 @@ export const ACTIONS = {
           events: z.array(RunLogEntryWireSchema),
           /** Pass back as `sinceLogId` to get only newer events. */
           lastLogId: z.number().int().nonnegative(),
+          /**
+           * GH-115 part 2: on the console door only, with a brief: a single-use decision nonce
+           * bound to (key, version, sha256, door), valid for `DECISION_NONCE_TTL_MS`. A console
+           * `accept` must present it. Absent on every other door.
+           */
+          decisionNonce: DecisionNonceSchema.optional(),
         })
         .strict(),
     ]),
-    doors: ALL_DOORS,
+    doors: ALL_DOORS_AND_CONSOLE,
     path: '/v1/status',
     mcpTool: 'status',
     mutates: false,
@@ -1495,6 +1523,11 @@ export type TeamChatOutput<N extends TeamChatActionName> = z.infer<(typeof TEAM_
  * own later change; until then it stays here and nothing changes.
  */
 export const CLI_ONLY_ACTIONS = ['accept', 'takeover'] as const;
+/**
+ * GH-115 part 2: the actions the `console` door holds (the decision actions adjust, cancel and
+ * answer come in change 3). Every other action refuses the console's token (`forbidden`, rule `door`).
+ */
+export const CONSOLE_ACTIONS = ['status', 'needsYou', 'accept'] as const;
 /** The rule of a `takeover` refused because the item or run is no longer one to take over. */
 export const TAKEOVER_CLOSED_RULE = 'takeover-closed';
 

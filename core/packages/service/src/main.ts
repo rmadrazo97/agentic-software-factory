@@ -412,6 +412,11 @@ export async function startService(
   // The Slack door's own token (review m2): the API tells doors apart by token, not by header.
   const slackApiToken =
     adapters.slackApiToken !== undefined ? adapters.slackApiToken : await readSlackApiToken(config.slackApiTokenPath);
+  // GH-115 part 2: the console server's own token (same rules as Slack's: absent file, no door).
+  const consoleApiToken =
+    adapters.consoleApiToken !== undefined
+      ? adapters.consoleApiToken
+      : await readSlackApiToken(config.consoleApiTokenPath);
   const cleanups: (() => Promise<void>)[] = [];
   const cleanup = async () => {
     for (const c of cleanups.reverse()) await c().catch(() => undefined);
@@ -780,6 +785,7 @@ export async function startService(
       apiToken,
       slackApiToken,
       ...(slackTeamApiToken ? { slackTeamApiToken } : {}),
+      consoleApiToken,
       owner: config.owner,
       log,
       healthz: () => healthz.read(),

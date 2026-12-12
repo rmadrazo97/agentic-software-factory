@@ -25,14 +25,14 @@ describe('the names', () => {
 
 describe('decisionDoorOf: door kind to setting name', () => {
   it('every door kind, slack is chat', () => {
-    const want: Record<DoorKind, DecisionDoor> = { cli: 'cli', slack: 'chat', mcp: 'mcp' };
+    const want: Record<DoorKind, DecisionDoor> = { cli: 'cli', slack: 'chat', mcp: 'mcp', console: 'console' };
     for (const kind of DOOR_KINDS) expect(decisionDoorOf(kind), kind).toBe(want[kind]);
     expect(decisionDoorOf('console')).toBe('console');
   });
 });
 
 describe('decisionDoorOn', () => {
-  const kinds = [...DOOR_KINDS, 'console'] as const;
+  const kinds = DOOR_KINDS;
 
   it('no config: the default (cli and console on, mcp and chat off)', () => {
     const on = Object.fromEntries(kinds.map((k) => [k, decisionDoorOn(null, k)]));
