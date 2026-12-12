@@ -20,7 +20,7 @@ import { type InstanceRow, listInstances } from './commands/instances.js';
 import { acceptedLine, failureLine } from './commands/status.js';
 import type { SpecExplain, SpecValidate } from './deps.js';
 import type { ExitCode } from './errors.js';
-import { appTrackerLabelLine, formatElapsed, isNoChangeKind, line, REVIEW_KIT_MISSING_LINE } from './render.js';
+import { appTrackerLabelLine, formatElapsed, isNoChangeKind, line, REVIEW_KIT_MISSING_LINE, triageHasText } from './render.js';
 import { DIGEST_AUDIENCES, type DigestAudience, renderDigestDepth } from './render-digest-depths.js';
 
 /** Lines under the verdict, the pointer to the rest included. */
@@ -284,8 +284,12 @@ export function summarizeItemStatus(s: ItemStatus, now: Date, more: string): str
   const noChange = i.state === 'failed' && isNoChangeKind(reason) ? failureLine(s) : undefined;
   if (need) body.push(`next: ${need.what}: ${need.next}`);
   else if (noChange) body.push(noChange);
-  else if (i.state === 'failed') body.push(`next: factory retry ${i.key}`);
-  else if (i.state !== 'merged' && i.state !== 'cancelled') body.push(`follow: factory status ${i.key} --watch`);
+  else if (i.state === 'failed') {
+    // GH-136: a failed triage (no run, no brief) whose request text expired or is hidden gets no
+    // retry hint; `retry` would refuse it.
+    const failedTriage = !r && !s.brief;
+    if (!failedTriage || !reason || triageHasText(reason)) body.push(`next: factory retry ${i.key}`);
+  } else if (i.state !== 'merged' && i.state !== 'cancelled') body.push(`follow: factory status ${i.key} --watch`);
   const last = s.events.at(-1);
   if (last) body.push(`last: ${last.at} ${last.event} ${last.decision}${last.reason ? ` (${last.reason})` : ''}`);
   return topDown(head, body, `${more}${s.events.length ? ` (${plural(s.events.length, 'event')})` : ''}`);

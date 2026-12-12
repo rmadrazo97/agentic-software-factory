@@ -112,8 +112,11 @@ export const STEP_LIMITS = {
    * structured-output retry after the schema refused a first, too-long brief.
    */
   triageTurnsMax: 4,
-  /** GH-118 *(ours)*: request characters per triage turn past `triageTurns`. */
-  triageTurnChars: 1000,
+  /**
+   * GH-118 *(ours)*: request characters per triage turn past `triageTurns`. GH-136: 500 (was 1,000;
+   * GH-106 failed on a request near 1,000 characters), so a mid-sized request gets more turns.
+   */
+  triageTurnChars: 500,
   /** GH-104 spec 2: verify's turns, from `verifyTurns` (small diffs) up to `verifyTurnsMax` (large diffs). */
   verifyTurns: 30,
   verifyTurnsMax: 60,

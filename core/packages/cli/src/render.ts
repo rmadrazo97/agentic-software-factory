@@ -366,6 +366,14 @@ export function renderSessionLane(l: SessionLaneCount): string {
   return `  ${line(l.app).padEnd(16)} review slots ${l.held} of ${l.max} held · waiting for a slot: ${l.waiting}`;
 }
 
+/**
+ * GH-136: a failed triage still has its request text to triage again, unless it failed because
+ * that text expired or is hidden (`retry` then refuses, `no-accepted-brief`).
+ */
+export function triageHasText(reason: string): boolean {
+  return reason !== 'expired' && reason !== 'hidden-text';
+}
+
 function needsYouRow(r: NeedsYouRow): string {
   switch (r.kind) {
     // v0.5: never a title or text, only the agent's name, codes and counts (inv-41). The person
@@ -386,7 +394,8 @@ function needsYouRow(r: NeedsYouRow): string {
     case 'failed-triage':
       // GH-118: `retry` triages the stored request text again (refused when none is stored). An
       // agent-raised one is closed instead (v0.5 review F1); the row does not say which it is.
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  triage failed (${r.reason})  factory status ${r.key}; factory retry ${r.key}, or (agent-raised) factory close ${r.key} --reason <reason>`;
+      // GH-136: no retry hint when the request text expired or is hidden (retry would be refused).
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  triage failed (${r.reason})  factory status ${r.key}; ${triageHasText(r.reason) ? `factory retry ${r.key}, or ` : ''}(agent-raised) factory close ${r.key} --reason <reason>`;
     case 'session-pr': {
       const shared = r.sharedFiles.map((f) => `${line(f.path)} (#${f.prNumbers.join(', #')})`).join(', ');
       const states = r.states.map((st) => sessionState(st, r.slot)).join(', ') || 'open';
