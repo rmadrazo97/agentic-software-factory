@@ -8,6 +8,7 @@
 // `failed` or `cancelled` item, only while the run it took over is still the item's latest run.
 import {
   ApiError,
+  briefInputOf,
   isAcceptableRoute,
   type SessionInput,
   type StepInput,
@@ -93,7 +94,7 @@ export class StepInputs implements StepInputSource {
       kind: 'session',
       key: item.key,
       app: item.app,
-      brief: { title: brief.body.title, intent: brief.body.intent, acceptance: [...brief.body.acceptance] },
+      brief: briefInputOf(brief.body),
     };
   }
 

@@ -9,6 +9,7 @@ import {
   type NewRun,
   NO_ACCEPTED_BRIEF_RULE,
   type Repo,
+  type Run,
   SESSION_HEAD_REFUSAL_RULES,
   StoreConflictError,
   V03_ACTION_ERRORS,
@@ -17,6 +18,7 @@ import {
 import { startClassOf } from '../budget/start-class.js';
 import { type Caller, HandoverRefused, type HandoverStart, type ServiceContext } from '../context.js';
 import { isFailedTriage, retryFailedTriage } from '../intake/triage.js';
+import { ciWaitExpiry } from '../review/steps.js';
 import type { Control } from './control.js';
 import { newRunRoute } from './key-route.js';
 import { runnerModelId } from './limits.js';
@@ -85,6 +87,11 @@ export async function retry(
   const item = await ctx.store.getWorkItemByKey(input.key);
   if (!item) throw new ApiError('not-found', 'no such item', 'unknown-key');
   if (item.requesterId !== ctx.config.owner.id) throw new ApiError('refused', 'not the owner’s item', 'not-owner');
+  // GH-104 spec 3: a run parked by an incomplete verify verifies its head again (no new run).
+  if (item.state === 'in_review') {
+    const active = await ctx.store.getActiveRun(item.id);
+    if (active && isVerifyParked(active)) return retryVerify(ctx, item, active, caller);
+  }
   if (item.state !== 'failed' && item.state !== 'cancelled')
     throw new ApiError('conflict', 'only a failed or cancelled item can be retried', 'not-failed');
   if (await ctx.store.getActiveRun(item.id)) throw new ApiError('conflict', 'a run is active', 'run-active');
@@ -173,6 +180,62 @@ export async function retry(
     if (err instanceof StoreConflictError) throw new ApiError('conflict', 'the item moved; try again', err.code);
     throw err;
   }
+}
+
+/** GH-104 spec 3: the run waits in review, parked by an incomplete verify of its head. */
+function isVerifyParked(run: Run): boolean {
+  return (
+    run.state === 'waiting' &&
+    run.waitKind === 'review' &&
+    run.verifyIncomplete !== null &&
+    run.verifyIncomplete !== undefined &&
+    run.headSha !== null
+  );
+}
+
+/**
+ * GH-104 spec 3: `retry` of a run parked by an incomplete verify. No run, branch, pull request or
+ * build step: in one guarded transaction the park is cleared, the run's time budget restarts from
+ * now (`budgetFromMs`, the same limit a fresh run gets), and the run goes back to waiting on CI
+ * (item `running`), so the poller verifies the same head again on its next tick.
+ */
+async function retryVerify(
+  ctx: ServiceContext,
+  item: WorkItem,
+  parked: Run,
+  caller: Caller,
+): Promise<ActionOutput<'retry'>> {
+  try {
+    await ctx.store.tx(async (q) => {
+      const run = await q.lockRun(parked.id);
+      // A kill, merge, head move or report landed since the read: nothing is changed.
+      if (!run || !isVerifyParked(run) || run.headSha !== parked.headSha)
+        throw new StoreConflictError('state', 'the run is no longer parked');
+      await q.updateRun(run.id, { verifyIncomplete: null, tier: null, budgetFromMs: run.wallMs });
+      await q.appendLog({
+        event: 'verify.retry',
+        data: { headSha: run.headSha as string },
+        workItemId: item.id,
+        runId: run.id,
+        stepId: null,
+        decision: 'ok',
+        reason: null,
+        actor: caller.actor,
+      });
+      await q.moveRun(run.id, {
+        from: 'waiting',
+        to: 'waiting',
+        waitKind: 'ci',
+        expiresAt: ciWaitExpiry(ctx.clock.now()),
+        actor: caller.actor,
+        item: { from: 'in_review', to: 'running' },
+      });
+    });
+  } catch (err) {
+    if (err instanceof StoreConflictError) throw new ApiError('conflict', 'the item moved; try again', err.code);
+    throw err;
+  }
+  return { key: item.key, runId: parked.id, state: 'waiting' };
 }
 
 /** AU-9 (issue #12): an onboarding retry's base, the repo's protected head (as at accept). */

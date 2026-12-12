@@ -3,6 +3,7 @@
 import {
   type Actor,
   type BriefInput,
+  briefInputOf,
   CI_WAIT_EXPIRY_DAYS,
   canMoveItem,
   type PublishCheck,
@@ -131,8 +132,9 @@ export function publishReason(check: PublishCheck): RunReason {
   return check === 'head-moved' ? 'checks' : 'harness';
 }
 
-export function briefInput(body: { title: string; intent: string; acceptance: string[] }): BriefInput {
-  return { title: body.title, intent: body.intent, acceptance: [...body.acceptance] };
+/** The accepted brief as a step sees it (`briefInputOf`; GH-121 spec 2: with its `network` sources). */
+export function briefInput(body: Parameters<typeof briefInputOf>[0]): BriefInput {
+  return briefInputOf(body);
 }
 
 /** Log columns for a run's row. */

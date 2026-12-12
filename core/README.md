@@ -1292,6 +1292,7 @@ Plan: `docs/poc/plan-v0.8.md`. What a client install adds; every part below is o
 | `~/.config/asf/service.yaml` | Service config: names files, never holds a secret | 0600 |
 | `~/.config/asf/api-token` | Loopback API bearer token of the CLI door (CLI, launcher) | 0600 |
 | `~/.config/asf/api-token-slack` | The Slack door's own API token: the service knows a door by the token it sends, never by a header | 0600 |
+| `~/.config/asf/api-token-console` | GH-115: the web console server's own API token (door `console`: `status`, `needsYou` and `accept` only). The console server holds this file and never `api-token`; a console token equal to another door's refuses the start | 0600 |
 | `~/.config/asf/github-app.pem` | GitHub App private key | 0600 |
 | `~/.config/asf/user-token` | 8-hour token of the identity App (no permissions) from device flow (CLI only) | 0600 |
 | `~/.config/asf/slack.yaml` | Slack workspace ID, member ID, bot and app-level tokens | 0600 |

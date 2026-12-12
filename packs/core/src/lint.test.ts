@@ -45,6 +45,20 @@ describe('pack lint on the real pack', () => {
     }
   });
 
+  it('GH-121 spec 2: the vendor-upstream triage case lists its source and pin; the others have no network', () => {
+    const read = (c: string) => JSON.parse(readFileSync(join(PACK_ROOT, 'golden/triage', c, 'output.json'), 'utf8'));
+    const vendor = STEP_OUTPUT_SCHEMAS.triage.safeParse(read('vendor-upstream'));
+    expect(vendor.success).toBe(true);
+    expect((vendor.data as { network?: unknown }).network).toEqual({
+      sources: [{ url: 'https://git.example.org/upstream/icons.git', pin: '3f9c2a7b8d1e4f60a5b2c9d8e7f6a1b2c3d4e5f6' }],
+    });
+    for (const c of readdirSync(join(PACK_ROOT, 'golden/triage')).filter((c) => c !== 'vendor-upstream')) {
+      const out = read(c);
+      expect(STEP_OUTPUT_SCHEMAS.triage.safeParse(out).success, c).toBe(true);
+      expect('network' in out, c).toBe(false);
+    }
+  });
+
   it('keeps injected instructions and masked values out of the triage golden brief', () => {
     const out = readFileSync(join(PACK_ROOT, 'golden/triage/injection/output.json'), 'utf8');
     expect(out).not.toContain('collector.example');
@@ -363,6 +377,18 @@ describe('pack lint refuses', () => {
       name: 'a golden triage output that fails the shape',
       file: 'golden/triage/json-flag/output.json',
       change: (t) => t.replace('"route": "direct"', '"route": "urgent"'),
+      rule: 'golden-output',
+    },
+    {
+      name: 'a golden triage source pinned to a tag (GH-121 spec 2)',
+      file: 'golden/triage/vendor-upstream/output.json',
+      change: (t) => t.replace('"pin": "3f9c2a7b8d1e4f60a5b2c9d8e7f6a1b2c3d4e5f6"', '"pin": "v1.0.0"'),
+      rule: 'golden-output',
+    },
+    {
+      name: 'a golden triage source over http (GH-121 spec 2)',
+      file: 'golden/triage/vendor-upstream/output.json',
+      change: (t) => t.replace('"url": "https://', '"url": "http://'),
       rule: 'golden-output',
     },
     {

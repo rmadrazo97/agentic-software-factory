@@ -278,7 +278,8 @@ describe('MAP: checks, events, the plan on the brief', () => {
   it('appended checks; events not exported', () => {
     expect(START_CHECKS.slice(-3)).toEqual(['reader-unavailable', 'environment-missing', 'cross-app-plan']);
     expect(PUBLISH_CHECKS.at(-1)).toBe('outside-app');
-    expect(BRIEF_REFUSAL_CHECKS.at(-1)).toBe('cross-app-plan');
+    // GH-115 part 2 appends the console door's three checks after it.
+    expect(BRIEF_REFUSAL_CHECKS.slice(-4)).toEqual(['cross-app-plan', 'door-off', 'bad-nonce', 'stale-proof']);
     for (const e of ['crossapp.planned', 'crossapp.leg', 'crossapp.flagged'] as const) expect(EXPORT_MAP[e]).toBeNull();
     expect(LOG_EVENTS['crossapp.planned'].safeParse({ legs: MAX_CROSS_APP_LEGS + 1 }).success).toBe(false);
   });

@@ -132,6 +132,13 @@ describe('AU-1 autoAcceptRuleFor (pure, the §4.3 exclusions as the service read
     });
     expect(decide({ requestOrigin: null, origin: 'agent', raise: raise() }, {}, c)).toMatchObject({ index: 0 });
   });
+  it('GH-121 spec 2 exclusion: a brief with network sources waits for a person', () => {
+    const network = {
+      sources: [{ url: 'https://git.example.org/upstream/icons.git', pin: '3f9c2a7b8d1e4f60a5b2c9d8e7f6a1b2c3d4e5f6' }],
+    };
+    expect(decide({}, { network })).toEqual({ refused: 'network' });
+    expect(decide({}, {})).toMatchObject({ index: 0 });
+  });
   it('exclusion: a brief with open questions', () => {
     expect(decide({}, { questions: ['Which format?'] })).toEqual({ refused: 'questions' });
   });
@@ -298,6 +305,15 @@ describe('AU-1 trackerAcceptFor (pure)', () => {
     expect(decide({ item: { eventKind: 'ci-failure' } })).toEqual({ ok: false, refused: 'event' });
     expect(decide({ item: { trackerId: null } })).toEqual({ ok: false, refused: 'not-tracker-item' });
   });
+  // GH-121 spec 2: the issue comment does not show a brief's network sources, so `/accept` there
+  // never accepts them, even the owner's.
+  it('exclusion: a brief with network sources is never accepted from the tracker, even by the owner', () => {
+    const network = {
+      sources: [{ url: 'https://git.example.org/upstream/icons.git', pin: '3f9c2a7b8d1e4f60a5b2c9d8e7f6a1b2c3d4e5f6' }],
+    };
+    expect(decide({ body: { network } })).toEqual({ ok: false, refused: 'network' });
+    expect(decide({ body: {} })).toMatchObject({ ok: true });
+  });
 
   // Issue #42: a refused `/accept` from an allowed account gets one reply, for the refusals a person
   // can act on; the signal rule is `trackerAcceptFor`'s own.
@@ -328,7 +344,11 @@ describe('AU-1 trackerAcceptFor (pure)', () => {
     expect(acceptRefusalReply('onboarding', k, true)).toContain(`\`factory accept ${k}\``);
     expect(acceptRefusalReply('program', k, true)).toContain(`\`factory accept ${k}\``);
     expect(acceptRefusalReply('cross-app', k, true)).toContain('one issue per app');
-    for (const r of ['questions', 'not-announced', 'onboarding', 'program', 'cross-app'] as const) {
+    expect(acceptRefusalReply('network', k, true)).toBe(
+      `This plan reads from outside the app (network sources), which this issue does not show: accept it with \`factory accept ${k}\` or on the accept page, which list the sources.`,
+    );
+    expect(acceptRefusalReply('network', k, false)).toBe(acceptRefusalReply('network', k, true));
+    for (const r of ['questions', 'not-announced', 'onboarding', 'program', 'cross-app', 'network'] as const) {
       const text = acceptRefusalReply(r, k, true) ?? '';
       expect(text).not.toContain('\n');
       // Never a line the tracker reads as a signal (`parseAcceptSignals` matches the whole text).
@@ -352,14 +372,14 @@ describe('AU-1 trackerAcceptFor (pure)', () => {
 // Issue #42 on a stub store (no database): what is never read, the per-tick cap, giving up.
 describe('Issue #42: refused-accept replies, forge load and failures (stub store)', () => {
   const ASKED: BriefBody = { ...BRIEF, questions: ['Which format?'] } as BriefBody;
-  function setup(items: WorkItem[], c: { comment?: () => Promise<void> } = {}) {
+  function setup(items: WorkItem[], c: { comment?: () => Promise<void>; body?: BriefBody } = {}) {
     const brief = (id: string) =>
       ({
         id: `b-${id}`,
         workItemId: id,
         version: 1,
         status: 'draft',
-        body: ASKED,
+        body: c.body ?? ASKED,
         sha256: 'x',
         createdAt: new Date('2026-11-30T08:59:00Z'),
         expiresAt: new Date('2026-12-30T00:00:00Z'),
@@ -375,19 +395,21 @@ describe('Issue #42: refused-accept replies, forge load and failures (stub store
     t.state.config = withPolicy(effectiveConfig({ 'my-app': fakeRepo() }), { acceptFromTracker: true });
     const reads: string[] = [];
     const posts: string[] = [];
+    const texts: string[] = [];
     t.tracker.acceptSignals = async (key: string) => {
       reads.push(key);
       return [{ kind: 'comment', actorId: OWNER.id, actorLogin: OWNER.login, at: new Date('2026-11-30T09:00:00Z') }];
     };
-    t.tracker.comment = async (key: string) => {
+    t.tracker.comment = async (key: string, text: string) => {
       posts.push(key);
+      texts.push(text);
       if (c.comment) await c.comment();
     };
     const look = async () => {
       t.clock.advance(REFUSED_LOOK_MS);
       await standingAccepts(t.ctx);
     };
-    return { t, reads, posts, look, cleanup: () => forge.cleanup() };
+    return { t, reads, posts, texts, look, cleanup: () => forge.cleanup() };
   }
   const itemOf = (n: number, over: Partial<WorkItem> = {}) =>
     ({
@@ -417,6 +439,28 @@ describe('Issue #42: refused-accept replies, forge load and failures (stub store
       expect(lines).toHaveLength(1);
       expect(lines[0]).toContain('GH-1');
       expect(lines[0]).toContain('gated');
+    } finally {
+      await s.cleanup();
+    }
+  });
+
+  it('GH-121 spec 2: the owner’s /accept on a brief with network sources accepts nothing and gets one reply', async () => {
+    const network = {
+      sources: [{ url: 'https://git.example.org/upstream/icons.git', pin: '3f9c2a7b8d1e4f60a5b2c9d8e7f6a1b2c3d4e5f6' }],
+    };
+    const s = setup([itemOf(1)], { body: { ...BRIEF, network } as BriefBody });
+    try {
+      await s.look();
+      await s.look();
+      expect(s.posts).toEqual(['GH-1']);
+      expect(s.texts[0]).toContain('`factory accept GH-1`');
+      expect(s.texts[0]).toContain('accept page');
+      const refused = s.t.log.lines.filter((l) => l.includes('intake.tracker-accept.refused'));
+      expect(refused).toHaveLength(1);
+      expect(refused[0]).toContain('network');
+      expect(
+        s.t.log.lines.some((l) => l.includes('auto-accept.accepted') || l.includes('tracker-accept.accepted')),
+      ).toBe(false);
     } finally {
       await s.cleanup();
     }

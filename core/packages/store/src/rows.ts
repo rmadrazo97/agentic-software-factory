@@ -227,7 +227,7 @@ export function toRun(r: Row): Run {
     budgetFromMs: numOrNull(r.budget_from_ms),
     // v0.8 (V8-1): present only on a replay run (trigger `replay`).
     ...(r.replay_set_id === null || r.replay_set_id === undefined ? {} : { replaySetId: str(r.replay_set_id) }),
-    // GH-143 (migration 20261213000000000_blocked): set only on a run that was parked `blocked`.
+    // GH-143 (migration 20261213000002000_blocked): set only on a run that was parked `blocked`.
     ...(r.blocker_text_id === null || r.blocker_text_id === undefined ? {} : { blockerTextId: str(r.blocker_text_id) }),
   };
 }

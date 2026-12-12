@@ -27,6 +27,7 @@ import {
 } from '@asf/api';
 import type { Caller, ServiceContext } from '../context.js';
 import { autoMergeSwitchView } from '../gates/auto-merge.js';
+import { decisionNoncesOf } from '../intake/decision-nonce.js';
 import { reviewKitState } from '../review/kit-notice.js';
 import { openBlocker } from './blocked.js';
 import { dailyRunsUsed } from './checks.js';
@@ -56,10 +57,18 @@ export async function status(
   // v0.5 review F4: a triage-written brief of an agent item is a model's rewrite of raised text.
   // It reaches the CLI only (the accept screen reads it there, by choice), never the MCP door (an
   // LLM's context) or Slack: not while the item is unaccepted, and never for a private item.
-  const agentBriefs = caller?.door === 'cli';
-  return input.key === undefined
-    ? factoryStatus(ctx, health, agentBriefs)
-    : itemStatus(ctx, input.key, input.sinceLogId, showQuestions, agentBriefs);
+  // GH-115 part 2: the console door shows the whole brief too (it must, before the owner types the
+  // key), for every item, agent-raised ones included; the console escapes it as the CLI does.
+  const agentBriefs = caller?.door === 'cli' || caller?.door === 'console';
+  if (input.key === undefined) return factoryStatus(ctx, health, agentBriefs);
+  const view = await itemStatus(ctx, input.key, input.sinceLogId, showQuestions, agentBriefs);
+  if (caller?.door !== 'console' || view.brief === null) return view;
+  // GH-115 part 2: only the console door gets a decision nonce, bound to the brief it was shown.
+  const decisionNonce = decisionNoncesOf(ctx).issue(
+    { key: view.item.key, version: view.brief.version, sha256: view.brief.sha256, door: 'console' },
+    ctx.clock.now(),
+  );
+  return { ...view, decisionNonce };
 }
 
 /**

@@ -1,4 +1,4 @@
-// GH-143 acceptance for migrations/20261213000000000_blocked.sql (spec GH-121/3): it sorts after every
+// GH-143 acceptance for migrations/20261213000002000_blocked.sql (spec GH-121/3): it sorts after every
 // earlier migration, widens runs_wait_kind_check and run_text_kind_check by one value each while
 // keeping every existing value, and `blockRun` parks a running run `waiting (blocked)` with its
 // masked reason in one `blocker` text row and a `run.blocked` log row that holds no text. The file
@@ -12,7 +12,7 @@ import { StoreInputError } from './errors.js';
 import { baseUrl, DAY, freshDatabase, queuedRun, type TestDb, withAdmin } from './testing/db.js';
 
 const migrationsDir = fileURLToPath(new URL('../migrations', import.meta.url));
-const MIGRATION = '20261213000000000_blocked.sql';
+const MIGRATION = '20261213000002000_blocked.sql';
 const quoted = (list: string | undefined) => list?.match(/'[^']+'/g)?.map((w) => w.slice(1, -1));
 
 describe('GH-143 blocked migration file', () => {

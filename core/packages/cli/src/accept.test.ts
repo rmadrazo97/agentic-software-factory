@@ -1,6 +1,6 @@
 import { stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ApiError, type BriefBody, briefSha256 } from '@asf/api';
+import { ApiError, type BriefBody, briefSha256, type DraftBrief } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CLIENT_ID, FACTORY_CLIENT_ID, makeTestEnv, type TestEnv } from './testing/env.js';
 import { briefView, configView, DRAFT, itemStatus, RUN_ID } from './testing/fixtures.js';
@@ -126,6 +126,37 @@ describe('factory accept', () => {
     t.server.on('status', () =>
       triaged({ sha256: briefSha256(stored) }, { ...DRAFT, acceptance: [...DRAFT.acceptance, 'And one more'] }),
     );
+    t.answers.push('ASF-1');
+    expect(await t.run('accept', 'ASF-1')).toBe(1);
+    expect(t.prompts).toHaveLength(0);
+    expect(t.server.callsOf('accept')).toHaveLength(0);
+    expect(t.stderr()).toContain('does not match its stored hash');
+  });
+
+  // GH-121 spec 2: `network` is part of the served body, so it is in the hash the person accepts.
+  const NETWORK_DRAFT: DraftBrief = {
+    ...DRAFT,
+    network: {
+      sources: [{ url: 'https://github.com/acme/lib', pin: 'a'.repeat(40) }],
+    },
+  };
+
+  it('accepts a brief with network sources: the sources are shown and hashed', async () => {
+    t.server.on('status', () => triaged({}, NETWORK_DRAFT));
+    t.server.on('accept', (i) => ({ key: i.key, runId: RUN_ID, state: 'queued' }));
+    t.answers.push('ASF-1');
+    expect(await t.run('accept', 'ASF-1')).toBe(0);
+    expect(t.stdout()).toContain('https://github.com/acme/lib');
+    expect(t.server.callsOf('accept')[0]?.body).toMatchObject({ version: 1, sha256: briefSha256(NETWORK_DRAFT) });
+    expect(briefSha256(NETWORK_DRAFT)).not.toBe(briefSha256(DRAFT));
+  });
+
+  it('refuses a brief whose shown network source differs from what was hashed', async () => {
+    const tampered: DraftBrief = {
+      ...NETWORK_DRAFT,
+      network: { sources: [{ url: 'https://github.com/evil/lib', pin: 'a'.repeat(40) }] },
+    };
+    t.server.on('status', () => triaged({ sha256: briefSha256(NETWORK_DRAFT) }, tampered));
     t.answers.push('ASF-1');
     expect(await t.run('accept', 'ASF-1')).toBe(1);
     expect(t.prompts).toHaveLength(0);

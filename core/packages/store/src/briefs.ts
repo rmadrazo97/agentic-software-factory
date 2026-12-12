@@ -136,6 +136,8 @@ export async function acceptBrief(
     via?: 'page' | 'rule' | 'tracker';
     // AU-1: the standing rule that accepted (`via: 'rule'` only).
     rule?: { index: number; commit: string };
+    // GH-115 part 2: a console accept's GitHub sign-in time.
+    signedInAt?: Date;
   } & RunStart,
 ): Promise<{ brief: Brief; run: Run }> {
   const start = runStartFields(i);
@@ -196,6 +198,8 @@ export async function acceptBrief(
         ...(i.via !== undefined ? { via: i.via } : {}),
         // AU-1: the rule's index and the control commit it was read at.
         ...(i.rule !== undefined ? { rule: { index: i.rule.index, commit: i.rule.commit } } : {}),
+        // GH-115 part 2: the console's GitHub sign-in time, on a console accept only.
+        ...(i.signedInAt !== undefined ? { signedInAt: i.signedInAt.toISOString() } : {}),
       },
     });
     await appendLog(t, { ...common, event: 'run.created', data: { trigger: 'request', briefId: brief.id, ...start } });

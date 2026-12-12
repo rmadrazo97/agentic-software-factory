@@ -108,9 +108,9 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   const budgetFromMs = freshBudget ? run.wallMs : (run.budgetFromMs ?? null);
   const budgetMs = budgetLeftMs({ wallMs: run.wallMs, budgetFromMs }, f.config.runner.timeoutMinutes);
   if (budgetMs <= 0) {
-    // GH-104: the review agent's request on a parked run with no time left starts nothing; the run
-    // stays parked for the owner (as past the fix-step budget).
-    if (f.agentText !== undefined && isParked(run)) {
+    // GH-104: the review agent's request with no time left starts nothing, parked run or not; the
+    // run keeps waiting for the owner (as past the fix-step budget), never failed `limit`.
+    if (f.agentText !== undefined) {
       f.onNotStarted?.('budget');
       return;
     }

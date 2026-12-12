@@ -176,6 +176,11 @@ export interface ServiceConfig {
    * `DeployConfig.chat` is set (then required: the start refuses naming `chat door`).
    */
   slackTeamApiTokenPath?: string;
+  /**
+   * GH-115 part 2: the web console server's own API token file (0600). Absent or missing: nothing
+   * passes as the `console` door. The console server holds this file, never `apiTokenPath`.
+   */
+  consoleApiTokenPath?: string;
   /** Names this process in `runs.claimed_by`. */
   workerId: string;
   /**
@@ -1469,6 +1474,8 @@ export interface ServiceAdapters extends LaunchAdapters {
   slackApiToken?: string | null;
   /** v1.x fix-cht-shd, for tests: the team chat door's token instead of reading `slackTeamApiTokenPath`. */
   slackTeamApiToken?: string | null;
+  /** GH-115 part 2, for tests: the console door's token instead of reading `consoleApiTokenPath` (null: none). */
+  consoleApiToken?: string | null;
   /** v0.6: the run proxy (`EnvoyRunner` in `main.ts`; `FakeProxy` or `NodeProxy` in tests). Absent: not wired. */
   proxy?: ProxySeam;
   /** v0.6: harness hosts (the seat box in `main.ts`). Absent: none. */

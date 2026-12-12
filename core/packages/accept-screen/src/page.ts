@@ -103,6 +103,12 @@ export function briefPage(p: BriefPageInput): Rendered {
     view.credentials.length === 0
       ? '<p>None. The run gets no credential.</p>'
       : `<ul>${view.credentials.map((c) => `<li><code>${show(c)}</code></li>`).join('')}</ul>`;
+  // GH-121 spec 2: the outside sources the work reads, each URL and pin, so they are accepted knowingly.
+  const network = b.network
+    ? `<h2>Needs a network read</h2><ol>${b.network.sources
+        .map((s) => `<li><code>${show(s.url)}</code> pin <code>${show(s.pin)}</code></li>`)
+        .join('')}</ol>\n`
+    : '';
   const form = p.nonce
     ? `<form method="post" action="${escapeHtml(base)}/accept/${escapeHtml(view.key)}">
 <input type="hidden" name="csrf" value="${escapeHtml(p.csrf)}">
@@ -125,7 +131,7 @@ ${who}
 <h2>Intent</h2><p class="pre">${show(b.intent)}</p>
 <h2>Acceptance criteria</h2>${list(b.acceptance)}
 <h2>Open questions</h2>${list(b.questions)}
-<h2>Credentials the run will get</h2>${creds}
+${network}<h2>Credentials the run will get</h2>${creds}
 ${form}`,
   );
 }

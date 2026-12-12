@@ -23,6 +23,7 @@ import {
   type Brief,
   type BriefInput,
   type BuildInput,
+  briefInputOf,
   CI_WAIT_EXPIRY_DAYS,
   CURATOR_AGENT,
   canMoveItem,
@@ -1322,7 +1323,7 @@ export function startCommit(run: Pick<Run, 'headSha' | 'appCommit'>): string {
 
 /** The accepted brief as a step sees it (no route, no questions). */
 function briefInput(b: Brief): BriefInput {
-  return { title: b.body.title, intent: b.body.intent, acceptance: [...b.body.acceptance] };
+  return briefInputOf(b.body);
 }
 
 const PROGRAM_SPEC_FILE = /^([1-9][0-9]?)-[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?\.md$/;

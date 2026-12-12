@@ -356,7 +356,7 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
   program
     .command('retry')
     .description(
-      'A new run from the same accepted brief and limits (a failed or cancelled item); hands over from your open session/<key> pull request head when there is one',
+      'A new run from the same accepted brief and limits (a failed or cancelled item); hands over from your open session/<key> pull request head when there is one. An item parked as verify-incomplete verifies its existing pull request head again instead',
     )
     .argument('<key>', 'the item key', parseKey)
     .action(run(async (key: string) => retryCommand(deps, (await api()).client, key)));

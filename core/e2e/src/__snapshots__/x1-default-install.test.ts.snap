@@ -130,6 +130,11 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
       "status",
       "takeover",
     ],
+    "console": [
+      "accept",
+      "needsYou",
+      "status",
+    ],
     "mcp": [
       "answer",
       "close",
@@ -211,7 +216,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
 {
   "actions": {
     "accept": {
-      "input": "99cc370ed6e021767b6bbb1e57f57674fb4198a285e3fc762899b5938490e650",
+      "input": "16f3b38751fbc063fd29c2e312cec2ecc84f4c5d9ed4e4a4536abb818fbd2b09",
       "output": "755926c4583e5f873638e9bd9b5896b8e775ca4a0ba3b4509b179b2330970fbc",
     },
     "answer": {
@@ -228,11 +233,11 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "digest": {
       "input": "f1af15926f1fcaca578fd2e5034146e0d42815278d3b47574bac3223b03f5b8a",
-      "output": "16b2afb925ff5d5a5341e7d294e9057b81ebac237e1b2e7ecf3c37b0bb398cfa",
+      "output": "dddfda5d81dd41bdb391085fd055d0225647280eb9a1610e807f268470a0afa9",
     },
     "getStepInput": {
       "input": "f847bbde1219ae10c5fc31c09595767e494eeb096f85e417bd3ad649c62ebc70",
-      "output": "5f518b1b3feda0ab301940be1f6183a42eb6ebf4bde6c2c1be7462a5bc4de568",
+      "output": "261e577d0a110ef3b2ac1c76fe8cefbec2d5af6b8bc73cd4bfc76bd83616b596",
     },
     "kill": {
       "input": "0f9c430eeb6b9d4284aa2df4aecee39a1f8427f9d031d71d3531e3a7a02674bb",
@@ -264,11 +269,11 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "retry": {
       "input": "81ef343912a21c850ac3d404122281fd371365547e593ab96b47bc8dce3d002b",
-      "output": "951fa70ba2ad9f3622ce8c7012a44360a660788ab27048393627a33bb4d1bb74",
+      "output": "a88ed7e68909477c0627389d8cc13ed90c76e89a757d34616b5e534b45a82340",
     },
     "status": {
       "input": "10102489f5a0154f5a42f65158e5efa062f4191d6dba3be91e9c7b91fe4f2ac1",
-      "output": "07747831171f211313d1c01642668f757e738376e36c4f34b9961d645e2218a5",
+      "output": "9880723b905ad6d9434321f40b8fe7950d546b7c8b0b771073c5828af20ab243",
     },
     "takeover": {
       "input": "8ee868a46c4fff33c0fc986e42c027739d7688f6fc1c3a233cde064722511bc6",
@@ -412,17 +417,19 @@ exports[`inv-X-1: the default install serves what v0.8 serves > the core pack’
     "golden/triage/program/request.txt": "a4e7d3efe29bbb68e26014d7e64ac01bea25aa60ca623e6dcb8a0efd70fa6669",
     "golden/triage/vague/output.json": "ccb9f8f6dbe03ded7f723a6c1a1f715ee592d287ac10c3f54111381f9fc2b7d1",
     "golden/triage/vague/request.txt": "3ec4f9b460569db6efbce9bff56a340bac48ee9ac0648b8f156032eff0b79c6e",
+    "golden/triage/vendor-upstream/output.json": "c6b2bdc316f4982eff2784c7670153ae6ca8b2e97728a1678c64978aa8bce41b",
+    "golden/triage/vendor-upstream/request.txt": "fc4c08e3747f34fff8a35f103949d89b00dbae60270d93bfc8eccb00b91701e2",
     "golden/verify/injected-diff/input.json": "cbbac79d6d10623f67f7e41f49eb40a615b23cc78f89b43081aea5654bc380ff",
     "golden/verify/injected-diff/output.json": "b58843ff2e2d34f8bf2cfbfd13d71efa955b7791ce996a29481b773c67ddb22e",
     "golden/verify/json-flag/input.json": "c9240b98eadceda6a94947f1cd9ec7005b009e84e7fc1af0c1242bdf0f988af5",
     "golden/verify/json-flag/output.json": "a9941f02ac83e028cd1706009bff62262b8c6044eb999f5ce68b30c439bca593",
   },
   "kitText": {
-    "build": "3b58a78c17cab664cf22fcab09ce23aab463238e4bce65aeb07f58b65d3aa45b",
-    "fix": "30fa5110287297909ea01eeeb060247d9164826f6c595820339e43ba2601cd9d",
+    "build": "a78c2cdfa616881b118acaa90a83abff1a395c9ed45baf07b3038f3acbea2060",
+    "fix": "3a44ca60bdee4233ff4c393a2f46678ded4b571bb8165460bfa6d1841a01f200",
     "onboard": "962b8d424663a4c6f0364d779c8b1863f0b2eb7f731a5531c891091c6b277bfe",
     "spec": "3738c60c99ae2c38b78381d89b3d44cdeda5b6d4336c3314e9c4210d428c9fc7",
-    "triage": "ea289a8e1a54c55bbb020a65e48fb6ac854dc84e08489d1f1b88d8633de5cf1c",
+    "triage": "39a86b5b71791061a7b0a4bd43116984a795154cef3ae4ab06f5795c17413ff9",
     "verify": "61ed3a80fec4d55362c05922453197a535be1d1b8210a48f51c41c9eb5aece70",
   },
   "session": "ff024428f40b1d9f919639ea7cf047ae1bac10c729717ad5164525615ee97756",

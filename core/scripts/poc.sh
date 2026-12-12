@@ -128,6 +128,9 @@ asf_instance_paths() {
   # The Slack door's own API token: the service knows a door by its token (review m2).
   ASF_SLACK_API_TOKEN="$ASF_CONFIG_DIR/api-token-slack"
   ASF_SLACK_TEAM_API_TOKEN="$ASF_CONFIG_DIR/api-token-slack-team"
+  # GH-115 part 2: the web console server's own API token. The console server holds this file only,
+  # never the CLI's api-token.
+  ASF_CONSOLE_API_TOKEN="$ASF_CONFIG_DIR/api-token-console"
   # The owner's Langfuse project (plan-v0.4 3.1 step 9): the OTLP base endpoint, and the headers in
   # OTEL_EXPORTER_OTLP_HEADERS form (the ingest key and x-langfuse-ingestion-version). Host only.
   ASF_OTLP_ENDPOINT="$ASF_CONFIG_DIR/otlp-endpoint"

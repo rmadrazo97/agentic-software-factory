@@ -498,4 +498,16 @@ describe('inv-23: stamped comments are posted once', () => {
     expect(() => stampLine({ ...stamp, headSha: 'HEAD' })).toThrow();
     expect(stampLine({ ...stamp, runId: null })).toBe(`factory-stamp: review-brief run=session head=${HEAD}`);
   });
+
+  it('GH-104 spec 3: a stamp without attempt is unchanged; attempt=2 is its own stamp', () => {
+    expect(stampLine(stamp)).toBe(`factory-stamp: review-brief run=${RUN} head=${HEAD}`);
+    const second = { ...stamp, attempt: 2 };
+    expect(stampLine(second)).toBe(`factory-stamp: review-brief run=${RUN} head=${HEAD} attempt=2`);
+    expect(stampLine(second).endsWith(' attempt=2')).toBe(true);
+    expect(hasStamp(stamped('x', second), stamp)).toBe(false);
+    expect(hasStamp(stamped('x', stamp), second)).toBe(false);
+    expect(hasStamp(stamped('x', second), second)).toBe(true);
+    expect(() => stampLine({ ...stamp, attempt: 1 })).toThrow();
+    expect(() => stampLine({ ...stamp, attempt: 2.5 })).toThrow();
+  });
 });
