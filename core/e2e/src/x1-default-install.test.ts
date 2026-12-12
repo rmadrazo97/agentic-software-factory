@@ -73,6 +73,15 @@
 // `status` serves as an open record, and logs run-token MCP calls as `mcp.run_call` in the service
 // log, windowed per step, tool and code (a call no step holds is a `door.auth` `bad-token`
 // count). No event name, action, tool or schema was added.
+//
+// GH-105 (a build step that made no change says why): the run reasons gain `no-change` and
+// `blocked-prerequisite`, the log gains the `run.no_change` event, and a `needsYou` `failed-run`
+// row gains an optional `noChange {reason, next}`. So the `status` and `needsYou` output schemas'
+// hashes moved, by enum values and one optional field. The core pack's implementer text asks a
+// build or fix step that makes no change for a `noChange` reason, so `kitText.build` and
+// `kitText.fix` moved. Every input, every other output, every MCP tool's listed schema, stdin,
+// goldens and the session text are unchanged. Re-recorded for those four hashes only, for the
+// owner's accepted brief.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
