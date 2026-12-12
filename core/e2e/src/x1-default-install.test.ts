@@ -107,6 +107,10 @@
 // step for a `noChange` reason (a fix step leaves it out, since the fix step does not read one).
 // Only `kitText.build` and `kitText.fix` moved; every schema, stdin sentence, golden and the
 // session text are unchanged. Re-recorded for those two hashes only, for the owner's accepted brief.
+//
+// 2026-12-12 (no step pushes a likely secret): the core pack's change kit tells a build or fix step
+// that the factory refuses one, so `kitText.build` and `kitText.fix` moved. Everything else is
+// unchanged. Re-recorded for those two hashes only, on the owner's request.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
