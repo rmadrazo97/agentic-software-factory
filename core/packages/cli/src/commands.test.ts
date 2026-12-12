@@ -266,6 +266,14 @@ describe('controls', () => {
     expect(t.stdout()).toContain(`ASF-3: new run ${RUN_ID} is queued`);
   });
 
+  it('GH-104 spec 3: retry of a verify-incomplete park says it is verifying again', async () => {
+    t.server.on('retry', (i) => ({ key: i.key, runId: RUN_ID, state: 'waiting' }));
+    expect(await t.run('retry', 'ASF-3')).toBe(0);
+    expect(t.server.callsOf('retry').map((c) => c.body)).toEqual([{ key: 'ASF-3' }]);
+    expect(t.stdout()).toContain(`ASF-3: run ${RUN_ID} is verifying again`);
+    expect(t.stdout()).not.toContain('new run');
+  });
+
   it('config shows the applied configuration; --refresh asks for an apply', async () => {
     t.server.on('config', () => configView());
     expect(await t.run('config')).toBe(0);
