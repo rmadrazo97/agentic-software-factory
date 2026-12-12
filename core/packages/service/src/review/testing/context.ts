@@ -82,6 +82,7 @@ export function effectiveConfig(
     attended: null,
     apps: { [APP]: { repo } },
     policy: {
+      decisionDoors: ['cli', 'console'],
       name: 'local',
       apps: { [APP]: { triggers: ['request'] } },
       areas: [],

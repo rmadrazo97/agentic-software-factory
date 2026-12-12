@@ -195,6 +195,7 @@ export function effectiveConfig(repo: Repo, over: Partial<EffectiveConfig['runne
     attended: null,
     apps: { 'my-app': { repo } },
     policy: {
+      decisionDoors: ['cli', 'console'],
       name: 'local',
       apps: { 'my-app': { triggers: ['request'] } },
       areas: [],

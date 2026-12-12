@@ -3,6 +3,7 @@
 - **Status:** Accepted (2026-11-29)
 - **Date:** 2026-11-29
 - **Note (2026-11-29):** preview consequence reworded: v1 opens no live preview; see the [decision log](../decisions/README.md), round 2, item 17.
+- **Note (2026-12-12):** the web console becomes a fourth thin door of the same API (GH-115). It holds the owner's decisions (accept, adjust, cancel) behind a GitHub sign-in no older than 8 hours; change 2 of GH-115 adds `console` as a door kind. Which doors may decide is the owner's `decisionDoors` setting; see the [decision log](../decisions/README.md#round-12-decision-doors-gh-115-2026-12-12), decision 24a.
 - **Evidence:** [F-004](../../research/findings/F-004-one-server-thin-clients.md), [F-003](../../research/findings/F-003-three-lanes-one-factory.md)
 - **Replaces:** an earlier draft of this ADR that made OpenCode the base everyone would use.
 

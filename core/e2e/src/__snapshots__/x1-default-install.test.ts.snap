@@ -80,6 +80,10 @@ exports[`inv-X-1: the default install serves what v0.8 serves > \`validate\` of 
       "timeoutMinutes": 60,
       "tools": null,
     },
+    "decisionDoors": [
+      "cli",
+      "console",
+    ],
     "deny": [
       ".env*",
       "secrets/**",
@@ -220,7 +224,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "config": {
       "input": "b15f72694b8394e15d0f075122cbce08cdd3299275cb6e7932463f322e1d1a1c",
-      "output": "c54d8e02c210a3ca0fd6b17db65edc09c1e2b0a9064b4e3fcedb8a430e0746de",
+      "output": "dcffedf4f3b0cee9c5a1373641564487b62fb28bc5357978f077c1b854a82fcc",
     },
     "digest": {
       "input": "f1af15926f1fcaca578fd2e5034146e0d42815278d3b47574bac3223b03f5b8a",
@@ -264,7 +268,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "status": {
       "input": "10102489f5a0154f5a42f65158e5efa062f4191d6dba3be91e9c7b91fe4f2ac1",
-      "output": "71312fdb2ea8d0f3eed60809e7cb6bce64cf1b984194300a151b165abab225e7",
+      "output": "e118d0d2c2836508b868ac45614506048157c087f0f916e3ed9e70fdc9c40e2f",
     },
     "takeover": {
       "input": "8ee868a46c4fff33c0fc986e42c027739d7688f6fc1c3a233cde064722511bc6",

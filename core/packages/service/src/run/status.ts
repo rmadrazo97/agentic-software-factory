@@ -8,6 +8,7 @@ import {
   type BriefView,
   DELIVERED_ISOLATION,
   type DeliveredIsolation,
+  decisionDoorsOf,
   EGRESS_ORDER,
   HARNESS_ERROR_CODES,
   type HarnessErrorCode,
@@ -113,6 +114,9 @@ async function factoryStatus(
     ...(config ? { autoMerge: autoMergeSwitchView(config) } : {}),
     ...(kit ? { reviewAgent: { kit } } : {}),
     ...(appTrackers.length > 0 ? { appTrackers } : {}),
+    // GH-115 part 1: the effective decision doors of the last applied config (the default with
+    // none); a refused config never changes them, and `cli` is always in the list.
+    decisionDoors: decisionDoorsOf(config),
   };
 }
 

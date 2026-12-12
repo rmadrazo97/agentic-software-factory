@@ -54,6 +54,7 @@ export function effectiveConfig(repo: Repo, attended: number | null, deny: strin
     attended: attended === null ? null : { maxOpenPRs: attended },
     apps: { [APP]: { repo } },
     policy: {
+      decisionDoors: ['cli', 'console'],
       name: 'local',
       apps: { [APP]: { triggers: ['request'] } },
       areas: [],

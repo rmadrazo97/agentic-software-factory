@@ -69,6 +69,10 @@ export interface PolicySpec {
    */
   acceptFromTracker?: boolean;
   /**
+   * GH-115: the doors on which the owner may decide (accept, adjust, cancel): distinct names from cli, console, mcp and chat. Must include cli, which can never be removed. Absent: cli and console. A refused value never applies: the service keeps the doors of the last applied config. A local policy only.
+   */
+  decisionDoors?: string[];
+  /**
    * Autonomy AU-3: fix steps per run for red checks, and as many again for change requests (separate budgets). Absent (with followUpOnExhausted absent): one shared budget of 2, and a run past it fails with reason checks. A local policy only.
    */
   fixSteps?: number;

@@ -82,6 +82,11 @@ export async function buildAcceptHandover(ctx: ServiceContext, key: string): Pro
 /**
  * Only the CLI door completes accept: Slack identity (and the MCP door's token) is never a forge
  * identity. Returns null when `door` may accept, else the hand-over.
+ *
+ * GH-115 (decision 24a, amending 24; security 5 as amended 2026-12-12): accept is a human owner
+ * decision with proof on the doors the owner turned on in `decisionDoors` (`decisionDoorOn`), and
+ * over MCP and chat only for items a person requested. No other door is wired yet, so this check
+ * is unchanged: every door but `cli` gets the hand-over.
  */
 export function acceptDoorCheck(door: DoorKind, key: string): AcceptHandOver | null {
   return door === 'cli' ? null : acceptHandOver(key);
