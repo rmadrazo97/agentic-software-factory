@@ -12,6 +12,7 @@
 // are counted per rule as `fixtures` and do not block; the rest, and any that always block
 // (`alwaysBlocks`: private keys, live payment keys, files secret by name, `.env*`, a `secrets` folder,
 // `*.pem`, `*.key`), stay `findings`.
+import { createHash } from 'node:crypto';
 import {
   type EffectiveConfig,
   fixturePathHits,
@@ -99,6 +100,59 @@ export function scanBytes(content: Buffer): { rule: string; count: number }[] {
 export function scanContent(path: string, content: Buffer): SecretFinding[] {
   const out: SecretFinding[] = scanBytes(content).map((f) => ({ ...f, path }));
   const named = nameFinding(path);
+  if (named) out.push({ rule: named, path, count: 1 });
+  return out;
+}
+
+const FINDERS = SECRET_RULES.map(([rule, pattern]) => ({ rule, all: new RegExp(pattern, 'g') }));
+const KEY_EDGE = /-----(BEGIN|END) (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/g;
+
+/** Every private key in `text`, from its header to its end line; without one, to the next header or the end. */
+function keysIn(text: string): string[] {
+  const edges = [...text.matchAll(KEY_EDGE)];
+  const out: string[] = [];
+  for (const [i, e] of edges.entries()) {
+    if (e[1] !== 'BEGIN') continue;
+    const next = edges[i + 1];
+    const end = next ? next.index + (next[1] === 'END' ? next[0].length : 0) : text.length;
+    // White space is dropped, so a key that is only indented or re-wrapped is still the same one.
+    out.push(text.slice(e.index, end).replace(/\s+/g, ''));
+  }
+  return out;
+}
+
+/** Secrets by rule, each as the hash of its own text (a key: the whole of it, not only its header). */
+export type KnownSecrets = Map<string, Set<string>>;
+
+/** Adds the secrets in `content` to `into` (NUL bytes hide nothing, as in `scanBytes`). */
+export function collectSecrets(content: Buffer, into: KnownSecrets = new Map()): KnownSecrets {
+  const texts = [content.toString('latin1')];
+  if (content.includes(0)) texts.push(Buffer.from(content.filter((b) => b !== 0)).toString('latin1'));
+  for (const text of texts) {
+    for (const { rule, all } of FINDERS) {
+      const found = rule === 'private-key' ? keysIn(text) : [...text.matchAll(all)].map((m) => m[0]);
+      if (found.length === 0) continue;
+      const seen = into.get(rule) ?? new Set<string>();
+      for (const f of found) seen.add(createHash('sha256').update(f).digest('hex'));
+      into.set(rule, seen);
+    }
+  }
+  return into;
+}
+
+/**
+ * The secrets a change adds to one file: those in `after` that `known` does not hold, and the file's
+ * name when it is new there. `known` is every secret in the old versions of the files the change
+ * touches: they are in the repo's history already, so moving or editing around one does not block,
+ * and swapping one does. Rule and path only, never the text.
+ */
+export function addedSecrets(path: string, known: KnownSecrets, isNew: boolean, after: Buffer): SecretFinding[] {
+  const out: SecretFinding[] = [];
+  for (const [rule, ids] of collectSecrets(after)) {
+    const count = [...ids].filter((id) => !known.get(rule)?.has(id)).length;
+    if (count > 0) out.push({ rule, path, count });
+  }
+  const named = isNew ? nameFinding(path) : null;
   if (named) out.push({ rule: named, path, count: 1 });
   return out;
 }

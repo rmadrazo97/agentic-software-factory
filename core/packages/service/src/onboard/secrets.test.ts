@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { ALWAYS_BLOCK_PATHS, ALWAYS_BLOCK_RULES, fixtureGlobEre } from '@asf/api';
 import { FakeForge } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
-import { nameFinding, SECRET_RULES, scanCommit, scanContent } from './secrets.js';
+import { addedSecrets, collectSecrets, nameFinding, SECRET_RULES, scanCommit, scanContent } from './secrets.js';
 
 const SCRIPT = fileURLToPath(new URL('../../../../../packs/core/skills/onboard/scripts/secret-scan', import.meta.url));
 // Built at run time so this file holds no secret-shaped text.
@@ -53,6 +53,70 @@ describe('the service secret scan', () => {
     expect(nameFinding('home/id_ed25519')).toBe('private-key-file');
     expect(nameFinding('certs/store.p12')).toBe('key-store');
     expect(nameFinding('src/env.ts')).toBeNull();
+  });
+
+  describe('addedSecrets: what a change adds to one file', () => {
+    const OTHER = ['AKIA', 'OTHEREXAMPLE0KEY'].join('');
+    const edge = (w: string, kind: string) => ['-----', w, ` ${kind}PRIVATE KEY-----`].join('');
+    // As real OpenSSH keys: the first line is the same for every key of one type.
+    const ssh = (body: string) =>
+      `${edge('BEGIN', 'OPENSSH ')}\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU\n${body}\n${edge('END', 'OPENSSH ')}\n`;
+    const added = (path: string, before: string | null, after: string) =>
+      addedSecrets(
+        path,
+        before === null ? new Map() : collectSecrets(Buffer.from(before)),
+        before === null,
+        Buffer.from(after),
+      );
+    const keyHit = [{ rule: 'private-key', path: 'a.ts', count: 1 }];
+
+    it('a new file counts in full, its name too', () => {
+      expect(added('a.txt', null, `x=${KEY}\n`)).toEqual([{ rule: 'cloud-access-key', path: 'a.txt', count: 1 }]);
+      expect(added('app/.env', null, 'A=1\n')).toEqual([{ rule: 'env-file', path: 'app/.env', count: 1 }]);
+    });
+
+    it('a secret that was already there does not count, moved or beside an edit', () => {
+      expect(added('a.txt', `x=${KEY}\nold\n`, `new\n  x = ${KEY} // moved\n`)).toEqual([]);
+    });
+
+    it('a swapped or second one counts', () => {
+      const hit = [{ rule: 'cloud-access-key', path: 'a.txt', count: 1 }];
+      expect(added('a.txt', `x=${KEY}\n`, `x=${OTHER}\n`)).toEqual(hit);
+      expect(added('a.txt', `x=${KEY}\n`, `x=${KEY} ${OTHER}\n`)).toEqual(hit);
+    });
+
+    it('a swapped private key counts although its header and first line are the same', () => {
+      expect(added('a.ts', ssh('AAAA'), ssh('BBBB'))).toEqual(keyHit);
+      expect(added('a.ts', ssh('AAAA'), ssh('AAAA') + ssh('BBBB'))).toEqual(keyHit);
+    });
+
+    it.each([
+      ['an encrypted PEM', 'RSA ', 'Proc-Type: 4,ENCRYPTED\n\n'],
+      ['a blank line after the header', '', '\n'],
+    ])('%s swapped counts', (_n, kind, lead) => {
+      const k = (b: string) => `${edge('BEGIN', kind)}\n${lead}${b}\n${edge('END', kind)}\n`;
+      expect(added('a.ts', k('AAAA'), k('BBBB'))).toEqual(keyHit);
+    });
+
+    it('the same private key passes when the code around it, its line or its indent changes', () => {
+      const one = ssh('AAAA').trim().replaceAll('\n', '\\n');
+      expect(added('a.ts', `{"private_key": "${one}"}`, `{"privateKey": "${one}"}`)).toEqual([]);
+      expect(added('a.ts', `const k = \`${ssh('AAAA')}\`;`, `export const k = \`${ssh('AAAA')}\`; // x`)).toEqual([]);
+      expect(added('a.ts', ssh('AAAA'), ssh('AAAA').replaceAll('\n', '\n    '))).toEqual([]);
+    });
+
+    it('a key without an end line fails closed: a change after its header counts', () => {
+      const head = edge('BEGIN', '');
+      expect(added('a.ts', `${head}\nAAAA\n`, `${head}\nBBBB\n`)).toEqual(keyHit);
+      expect(added('a.ts', `${head}\nAAAA\n`, `// note\n${head}\nAAAA\n`)).toEqual([]);
+    });
+
+    it('a NUL byte hides nothing, and no value is returned or kept', () => {
+      const after = Buffer.from(`k=${KEY}\n`, 'utf16le');
+      const f = addedSecrets('u.txt', new Map(), false, after);
+      expect(f).toEqual([{ rule: 'cloud-access-key', path: 'u.txt', count: 1 }]);
+      expect(JSON.stringify([f, [...collectSecrets(after)].map(([r, s]) => [r, [...s]])])).not.toContain(KEY);
+    });
   });
 
   describe('over a commit', () => {

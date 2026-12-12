@@ -67,6 +67,17 @@ describe('conflict fix publish (AU-12)', () => {
     expect((await e.forge.getPR(REPO, pr)).mergeable).toBe(true);
   });
 
+  it('a resolution that adds a likely secret is refused: nothing pushed', async () => {
+    const { e, head, base, merge, files } = await conflicted();
+    const key = ['AKIA', 'Z7Q2EXAMPLE0FAKE'].join('');
+    files.set('src/index.ts', file('src/index.ts', `a\nBRANCH\n'${key}'\nc\n`));
+    const r = await e.publisher.publishStep(e.runId, e.newStep('fix'), tarFromEntries([...files.values()]), {
+      merge: { commit: merge.commit, base, conflicted: merge.conflicted },
+    });
+    expect(r).toEqual({ kind: 'refused', check: 'secret-finding', paths: ['src/index.ts'] });
+    expect(e.run().headSha).toBe(head);
+  });
+
   it('markers left in a conflicted file are refused (conflict-unresolved): nothing pushed', async () => {
     const { e, head, base, merge, files } = await conflicted();
     const r = await e.publisher.publishStep(e.runId, e.newStep('fix'), tarFromEntries([...files.values()]), {

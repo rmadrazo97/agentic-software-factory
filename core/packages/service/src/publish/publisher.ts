@@ -15,6 +15,7 @@ import {
   type Run,
   type Store,
   type StoreQueries,
+  splitFindings,
   type WorkItem,
 } from '@asf/api';
 import { type Forge, ForgeError } from '@asf/seams';
@@ -28,7 +29,7 @@ import type {
 } from '../context.js';
 import { type LockedVersion, managerOfLockfile } from '../egress/pm-config.js';
 import { appExclusion, denyFor, outsideAppPaths } from '../mounts.js';
-import { scanContent } from '../onboard/secrets.js';
+import { addedSecrets, collectSecrets, type KnownSecrets, repoFixtures, scanContent } from '../onboard/secrets.js';
 import { maliciousRunGuard } from '../watch/watch.js';
 import { checkoutTar } from './checkout.js';
 import { exportTree } from './export.js';
@@ -119,19 +120,29 @@ async function repoOf(_store: PublisherStore, config: EffectiveConfig, run: Run,
 }
 const DENY_MEMORY = 64;
 
-/** Changed or added paths whose new content the secret rules match (paths only, never values). */
+/**
+ * Changed paths that would publish a likely secret (paths only, never values). `whole` (onboarding)
+ * judges the full content of each file; otherwise only what the step adds counts (a secret moved from
+ * one changed file to another is not new), and a finding in the repo's declared fixtures does not
+ * block (`Policy.onboarding.secretScan`).
+ */
 async function secretsIn(
   changes: readonly TreeChange[],
   entries: readonly WorktreeEntry[],
   reader: BlobReader,
+  o: { whole: boolean; fixtures: readonly string[] },
 ): Promise<string[]> {
   const content = new Map<string, Buffer>();
   for (const e of entries) if (e.kind === 'file') content.set(e.path, e.content);
+  const isNew = (c: TreeChange) => c.status === 'A' || c.oldMode === MODE_GITLINK;
+  const known: KnownSecrets = new Map();
+  if (!o.whole) for (const c of changes) if (!isNew(c)) collectSecrets(await reader.read(c.oldId), known);
   const hits: string[] = [];
   for (const c of changes) {
     if (c.status === 'D' || c.path === null || c.newMode === MODE_GITLINK) continue;
     const after = content.get(c.path) ?? (await reader.read(c.newId));
-    if (scanContent(c.path, after).length > 0) hits.push(c.path);
+    const found = o.whole ? scanContent(c.path, after) : addedSecrets(c.path, known, isNew(c), after);
+    if ((o.whole ? found : splitFindings(found, o.fixtures).blocking).length > 0) hits.push(c.path);
   }
   return hits;
 }
@@ -348,12 +359,13 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           );
           if (bad.length > 0) return refuse(ids, 'lockfile-check', bad);
         }
-        if (step.kind === 'onboard') {
-          // M1: the agent's own writes (`AGENTS.md`) hold no likely secret; the repo's committed
-          // tree was scanned by the service before the control pull request (`onboard/secrets.ts`).
-          const hits = await secretsIn(exp.changes, tar.entries, reader);
-          if (hits.length > 0) return refuse(ids, 'secret-finding', hits);
-        }
+        // No step pushes a likely secret. M1: an onboarding's own writes (`AGENTS.md`) hold none at all;
+        // the repo's committed tree was scanned before the control pull request (`onboard/secrets.ts`).
+        const hits = await secretsIn(exp.changes, tar.entries, reader, {
+          whole: step.kind === 'onboard',
+          fixtures: repoFixtures(config, repo)?.fixtures ?? [],
+        });
+        if (hits.length > 0) return refuse(ids, 'secret-finding', hits);
         const brief: BriefBody | null = (await deps.store.getBrief(run.briefId))?.body ?? null;
         const cooldown = await cooldownNote(
           {
