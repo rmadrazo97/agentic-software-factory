@@ -1,6 +1,6 @@
 // @asf/factory (plan-ofs WP2a): the ASF profile of OFS (profile 1). It holds the x-asf schemas (A1),
 // the profile table (A2) and the fixed layout and path rules (A3, §4.1). It never imports
-// `@asf/service`; its runtime dependencies are ajv, ajv-formats and zod (plan-ofs §2.2).
+// `@asf/service`; its dependencies are ajv, ajv-formats and zod.
 export type { FactoryCode, FactoryDiagnostic, FactoryLayer, Severity } from './diagnostics.js';
 export { FACTORY_CODES, hasErrors } from './diagnostics.js';
 export type { LayoutInput } from './fixed.js';

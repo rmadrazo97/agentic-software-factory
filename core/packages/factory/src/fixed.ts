@@ -36,10 +36,17 @@ export const MAX_SEGMENT_BYTES = 255;
 
 /**
  * Characters a path may not hold: controls (C0, DEL, C1), format characters (the bidi controls,
- * zero-width characters, the BOM), surrogates, private-use and unassigned code points, line and
- * paragraph separators, default-ignorable (invisible) code points, and every space but U+0020.
+ * zero-width characters, the BOM), lone surrogates, private-use code points, line and paragraph
+ * separators, default-ignorable (invisible) code points, and every space but U+0020.
  */
-const HIDDEN_RE = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/u;
+const HIDDEN = '[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Co}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}]|(?! )\\p{Zs}';
+const HIDDEN_RE = new RegExp(HIDDEN, 'u');
+const HIDDEN_ALL_RE = new RegExp(HIDDEN, 'gu');
+
+/** A path for a message: every hidden or bidi character, and the backslash, shown as an escape. */
+function showPath(p: string): string {
+  return p.replace(/\\/g, '\\\\').replace(HIDDEN_ALL_RE, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`);
+}
 
 const utf8 = new TextEncoder();
 const bytes = (s: string): number => utf8.encode(s).length;
@@ -104,8 +111,8 @@ export function checkLayout(input: LayoutInput): FactoryDiagnostic[] {
   for (const p of input.paths) {
     const syntax = badSyntax(p);
     if (syntax !== null) {
-      // JSON-quoted, so a hidden or bidi character shows as an escape, not as reordered text.
-      out.push(diag('unexpected-path', p, `${JSON.stringify(p)}: not a plain relative path (${syntax})`, FIX_REMOVE));
+      // Escaped, so a hidden or bidi character shows as \u{…}, not as reordered or invisible text.
+      out.push(diag('unexpected-path', p, `${showPath(p)}: not a plain relative path (${syntax})`, FIX_REMOVE));
       continue;
     }
     const segs = p.split('/');
@@ -230,7 +237,7 @@ function caseDuplicates(paths: readonly string[]): FactoryDiagnostic[] {
       diag(
         'case-duplicate',
         sorted[0] ?? '',
-        `${sorted.join(', ')}: names that differ only in case`,
+        `${sorted.map(showPath).join(', ')}: names that differ only in case`,
         'rename or remove one: path-derived names must differ by more than case',
       ),
     );

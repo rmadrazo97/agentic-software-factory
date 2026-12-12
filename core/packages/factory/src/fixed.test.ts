@@ -44,6 +44,17 @@ describe('plan-ofs §4.1: rejected layouts and paths', () => {
     });
   }
 
+  it('messages show hidden, bidi and control characters as escapes, never raw', () => {
+    const hidden = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/u;
+    for (const [name, f] of rejected)
+      for (const d of checkLayout({ paths: f.paths, lockListed: f.lock === null ? null : new Set(f.lock) }))
+        expect(hidden.test(d.message), `${name}: ${d.message}`).toBe(false);
+    const [d] = checkLayout({ paths: ['factory.yaml', 'x-asf/a\u202eb.txt'], lockListed: null });
+    expect(d?.message).toContain('x-asf/a\\u{202e}b.txt');
+    const dup = checkLayout({ paths: ['factory.yaml', 'README.md', 'readme.md'], lockListed: null });
+    expect(dup.map((x) => x.code)).toContain('case-duplicate');
+  });
+
   it('every path-rule code has a refusing fixture', () => {
     const covered = new Set(rejected.flatMap(([, f]) => f.expect.map((e) => e.code)));
     for (const code of [

@@ -109,7 +109,7 @@ describe('plan-ofs §6.2 A2: the profile table applied to documents', () => {
     ).toEqual(['unsupported-in-profile spawnableBy']);
   });
 
-  it('refuses the refused leaves of the zod-backed deployment block (host bindings never live in code)', () => {
+  it('refuses the refused leaves of the deployment block (host bindings never live in code)', () => {
     const doc = {
       ...FACTORY,
       'x-asf': {

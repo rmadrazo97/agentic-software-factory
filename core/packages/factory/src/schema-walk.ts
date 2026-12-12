@@ -109,7 +109,7 @@ function pointerGet(root: unknown, pointer: string): unknown {
   let cur: unknown = root;
   for (const raw of pointer.replace(/^\//, '').split('/')) {
     const seg = raw.replace(/~1/g, '/').replace(/~0/g, '~');
-    if (!isObj(cur)) return undefined;
+    if (!isObj(cur) || !Object.hasOwn(cur, seg)) return undefined;
     cur = cur[seg];
   }
   return cur;

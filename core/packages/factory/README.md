@@ -2,8 +2,8 @@
 
 The ASF profile of the Open Factory Spec (profile 1), built for WP2a of `docs/poc/plan-ofs.md`. It
 sits on top of `@asf/ofs`, which is pure OFS, and holds what ASF adds: the `x-asf` schemas, the
-profile table and the fixed layout and path rules. Its runtime dependencies are `ajv`, `ajv-formats`,
-and `zod` (plan-ofs §2.2; `yaml` comes with the loader in a later WP). `@asf/api` and `@asf/ofs` are dev dependencies, used by tests only.
+profile table and the fixed layout and path rules. Its dependencies are `ajv`, `ajv-formats`
+and `zod` (only the tests import `zod` so far). `@asf/api` and `@asf/ofs` are dev dependencies, used by tests only.
 It never imports `@asf/service`. Nothing here is reachable by the live service yet (plan-ofs §13).
 
 | Layer | File | What it does |
