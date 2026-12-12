@@ -17,6 +17,9 @@
       "path": "./packages/service"
     },
     {
+      "path": "./packages/ofs"
+    },
+    {
       "path": "./packages/cli"
     },
     {

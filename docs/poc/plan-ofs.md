@@ -148,7 +148,7 @@ benchmarks/<suite>/suite.yaml, tasks/<t>.yaml   # benchmark suites
 
 **Automations:**
 - `triggers[{provider, event, filter?, schedule?}]`, at least one.
-- `worker` XOR `stage`. A stage target forbids `model`, `harness`, `runner`, `secrets`, `mcpServers` and `requiredRepos`.
+- `worker` (default: the foreman) or `stage`, not both. A stage target forbids `model`, `harness`, `runner`, `secrets`, `mcpServers` and `requiredRepos`.
 - `schedule` is allowed only with `schedule/cron_fired`; its cron is in UTC.
 - Provider, event and filter names are **runtime-defined**.
 
@@ -964,7 +964,7 @@ Each invariant has a positive and a negative fixture under `core/packages/ofs/fi
 **Automations:**
 - `automations/<n>/` has an `automation.md`.
 - ≥1 trigger.
-- `worker` XOR `stage`. A `worker` must exist. A `stage` must exist and needs a blueprint; overrides are forbidden.
+- `worker` (default: the foreman) or `stage`, not both. A `worker` must exist. A `stage` must exist and needs a blueprint; overrides are forbidden.
 - `schedule` is used only with `schedule/cron_fired`, which requires `schedule.cron`.
 - Schedule `name`s are unique within an automation. At most one is unnamed, and `null`, `""` and whitespace all count as unnamed.
 
@@ -1042,8 +1042,10 @@ Each row has a notice in `factory explain` and a test.
 | `duplicate-key`, `bad-frontmatter`, `non-string-key`, `unquoted-version` | parse | as named |
 | `symlink-refused`, `gitlink-refused`, `tree-too-large`, `file-too-large`, `hidden-character`, `yaml-anchor-refused` | parse | remove it |
 | `symlink-skipped` (ofs mode) | parse | — |
+| `yaml-syntax`, `bad-encoding`, `yaml-tag-refused` (WP1) | parse | as named |
 | `ofs-schema` (+ Ajv keyword) | schema | per message |
 | `foreman-count`, `spawnable-by-unknown`, `spawnable-by-with-blueprint`, `missing-resource-file`, `runner-missing`, `forge-required`, `duplicate-repository`, `required-repo-unknown`, `blueprint-root-worker`, `stage-name`, `stage-shape`, `edge-target`, `end-unreachable`, `containment-cycle`, `foreman-nested`, `stage-worker-missing`, `prompt-file-missing`, `prompt-file-outside-root`, `automation-target`, `automation-stage-overrides`, `schedule-misuse`, `schedule-name-duplicate`, `unnamed-schedules`, `signature-scheme`, `delivery-id-header`, `scorer-*`, `suite-*`, `model-xor-harness` | resolve | as named |
+| `triggers-required`, `forge-unknown` (warning) (WP1) | resolve | as named |
 | `unexpected-path`, `nested-factory-root`, `case-duplicate`, `unknown-worker`, `unknown-stage-file`, `blueprint-differs`, `unknown-trigger`, `unknown-app`, `vendored-file-changed`, `lock-*`, `reserved-skill-prefix`, `secret-in-tree`, `secret-use-mismatch`, `secret-host-not-allowed`, `outside-host-trust`, `webhook-auth-unsupported`, `automation-body-unsupported`, `automation-enabled-unsupported`, `network-policy-required`, `pack-cannot-govern`, `install-would-overwrite-local` | resolve | as named |
 | `foreign-extension`, `unsupported-in-profile` (+ the leaf) | subset | remove it |
 | the existing guardrail rules (kept verbatim) | guardrails | as today |

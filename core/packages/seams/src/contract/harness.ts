@@ -166,7 +166,8 @@ export function harnessContract(name: string, make: () => Promise<HarnessContrac
         expect(split(argv.options.get('--tools')).sort()).toEqual([...tools.tools].sort());
         if (tools.allowedTools)
           expect(split(argv.options.get('--allowedTools')).sort()).toEqual([...tools.allowedTools].sort());
-        const turns = tools.maxTurns === 'limits' ? 60 : tools.maxTurns;
+        // `limits` and a bounded kind (verify, GH-104 spec 2) take the launch's 60 (in verify's range).
+        const turns = typeof tools.maxTurns === 'number' ? tools.maxTurns : 60;
         expect(argv.options.get('--max-turns')).toBe(String(turns));
         expect(argv.options.get('--model')).toBe('model-id-placeholder');
       });
@@ -215,6 +216,16 @@ export function harnessContract(name: string, make: () => Promise<HarnessContrac
         ];
         for (const s of notMcp) expect(s).not.toContain(MARK_TOKEN);
         for (const s of plan.argv) expect(s).not.toContain(MARK_KIT);
+      });
+    });
+
+    // GH-104 spec 2: a bounded kind takes the launch's turns only in range; anything else throws.
+    describe.each(STEP_KINDS.filter((k) => typeof STEP_TOOLS[k].maxTurns === 'object'))('launch(%s) turns', (kind) => {
+      it('an out-of-range or fractional maxTurns throws', () => {
+        const range = STEP_TOOLS[kind].maxTurns as { min: number; max: number };
+        for (const maxTurns of [range.min - 1, range.max + 1, range.min + 0.5]) {
+          expect(() => hs.launch({ ...launchInput(kind), maxTurns })).toThrow();
+        }
       });
     });
 

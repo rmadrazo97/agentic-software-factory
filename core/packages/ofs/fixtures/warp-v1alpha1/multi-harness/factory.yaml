@@ -1,0 +1,4 @@
+schemaVersion: v1alpha1
+name: multi-harness
+agentDefaults:
+  model: auto

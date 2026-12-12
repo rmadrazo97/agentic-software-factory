@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  ConfigViewSchema,
   type CorePack,
   type FactoryState,
   type LockedPack,
@@ -17,8 +18,8 @@ import {
 import { FakeForge } from '@asf/seams/fakes';
 import { formatLock, loadWithPack, spec, validateFactory } from '@asf/spec';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type ApplyPackSource, createAppliedConfig, type PackPolicyLoads } from './apply.js';
-import { PackRefused, type ServiceLogger } from './context.js';
+import { type ApplyPackSource, buildConfigView, createAppliedConfig, type PackPolicyLoads } from './apply.js';
+import { PackRefused, type ServiceContext, type ServiceLogger } from './context.js';
 import { mapLoaded } from './mounts.js';
 
 const FIXTURE = fileURLToPath(new URL('../../spec/src/testing/fixtures/v0.1/.factory/', import.meta.url));
@@ -444,5 +445,62 @@ describe('v0.3: the locked pack (invariants 24, 25)', () => {
     await push({ '.factory/factory.lock': lockFile({ ...LOCK, commit: 'e'.repeat(40) }) });
     expect((await applied.refresh()).problems.map((p) => p.rule)).toEqual(['resolve.ref-dangling']);
     expect(applied.current()?.policy.approveMerge?.maxLines).toBe(50);
+  });
+});
+
+describe('GH-107: the config pack view carries packs.core git and path', () => {
+  const PIN = {
+    alias: 'core' as const,
+    ref: 'v0.1.0',
+    commit: 'a'.repeat(40),
+    contentHash: `sha256:${'b'.repeat(64)}`,
+  };
+  const viewOf = (pack: LockedPack | null) => {
+    const applied = {
+      commit: 'c'.repeat(40),
+      apps: {},
+      runner: { harness: { type: 'claude-code', version: '1.0.0' }, model: 'tier/t', maxTurns: 1, timeoutMinutes: 1 },
+      models: { provider: 'anthropic', plan: 'seat', tiers: {} },
+      lane: { maxOpenPRs: 1 },
+      attended: null,
+      pack,
+    };
+    const ctx = {
+      store: {
+        getFactoryState: async () => ({ appliedCommit: null, lastFailedCommit: null, paused: false }),
+        noticesOf: async () => [],
+      },
+      factory: { current: () => applied, lastProblems: () => [] },
+      config: { controlRepo: REPO, owner: OWNER, dailyRunCap: 10, oauth: null, deploy: { sandbox: null } },
+      pack: { sessionKitText: 'kit' },
+      budget: {},
+      clock: { now: () => new Date('2026-12-11T00:00:00Z') },
+      log: { warn: () => {} },
+    } as unknown as ServiceContext;
+    return buildConfigView(ctx, 'http://127.0.0.1:7462/mcp');
+  };
+
+  it('returns git and path from packs.core next to ref, commit and contentHash', async () => {
+    const out = await viewOf({ ...PIN, git: 'https://github.com/asf-packs/factory', path: 'packs/core' });
+    expect(out.pack).toEqual({
+      ref: 'v0.1.0',
+      commit: 'a'.repeat(40),
+      contentHash: `sha256:${'b'.repeat(64)}`,
+      git: 'https://github.com/asf-packs/factory',
+      path: 'packs/core',
+    });
+    expect(ConfigViewSchema.parse(out).pack).toEqual(out.pack);
+  });
+
+  it('leaves git and path out when the applied config has none, and still validates', async () => {
+    const out = await viewOf({ ...PIN, git: '' });
+    expect(out.pack).toEqual({ ref: 'v0.1.0', commit: 'a'.repeat(40), contentHash: `sha256:${'b'.repeat(64)}` });
+    expect(out.pack && 'git' in out.pack).toBe(false);
+    expect(out.pack && 'path' in out.pack).toBe(false);
+    expect(ConfigViewSchema.safeParse(out).success).toBe(true);
+  });
+
+  it('no applied pack: null, as before', async () => {
+    expect((await viewOf(null)).pack).toBeNull();
   });
 });

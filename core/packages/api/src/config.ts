@@ -834,6 +834,13 @@ export const ConfigViewSchema = z
         ref: z.string().min(1).max(200),
         commit: ShaSchema,
         contentHash: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+        /**
+         * GH-107: `packs.core.git` from the applied factory.yaml (the console links the version to
+         * it). Absent: not set, or a service before GH-107; never an empty string.
+         */
+        git: z.string().min(1).max(2048).optional(),
+        /** GH-107: `packs.core.path`, the pack's folder in that repository (e.g. `packs/core`). Absent: the repo root. */
+        path: z.string().min(1).max(1024).optional(),
       })
       .strict()
       .nullable()

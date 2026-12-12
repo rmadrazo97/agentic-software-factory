@@ -549,6 +549,8 @@ export const LOG_EVENTS = {
       allMet: z.boolean(),
       diffTruncated: z.boolean(),
       statusSet: z.enum(CHECK_STATUSES).nullable(),
+      /** GH-104 spec 2: the verify step's turn budget; absent on rows written before it. */
+      turns: z.number().int().positive().optional(),
     })
     .strict(),
   'tier.chosen': z.object({ tier: z.enum(TIERS), reasons: z.array(z.enum(TIER_REASONS)) }).strict(),
