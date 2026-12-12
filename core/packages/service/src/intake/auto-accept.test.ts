@@ -132,6 +132,13 @@ describe('AU-1 autoAcceptRuleFor (pure, the §4.3 exclusions as the service read
     });
     expect(decide({ requestOrigin: null, origin: 'agent', raise: raise() }, {}, c)).toMatchObject({ index: 0 });
   });
+  it('GH-121 spec 2 exclusion: a brief with network sources waits for a person', () => {
+    const network = {
+      sources: [{ url: 'https://git.example.org/upstream/icons.git', pin: '3f9c2a7b8d1e4f60a5b2c9d8e7f6a1b2c3d4e5f6' }],
+    };
+    expect(decide({}, { network })).toEqual({ refused: 'network' });
+    expect(decide({}, {})).toMatchObject({ index: 0 });
+  });
   it('exclusion: a brief with open questions', () => {
     expect(decide({}, { questions: ['Which format?'] })).toEqual({ refused: 'questions' });
   });

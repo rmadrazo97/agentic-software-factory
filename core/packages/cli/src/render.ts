@@ -94,7 +94,17 @@ export function renderBrief(key: string, b: BriefView): string {
   b.questions.forEach((q, i) => {
     out.push(`  ${i + 1}. ${line(q)}`);
   });
+  // GH-121 spec 2: the outside sources the work reads, so the person accepts them knowingly.
+  if (b.network) out.push('', ...networkLines(b.network));
   return out.join('\n');
+}
+
+/** GH-121 spec 2: a brief's network sources as fixed text: the mark, then each URL and pin. */
+export function networkLines(n: { sources: readonly { url: string; pin: string }[] }): string[] {
+  return [
+    `Needs a network read (${n.sources.length} source${n.sources.length === 1 ? '' : 's'})`,
+    ...n.sources.map((s, i) => `  ${i + 1}. ${line(s.url)}  pin: ${line(s.pin)}`),
+  ];
 }
 
 type FactoryStatus = Extract<ActionOutput<'status'>, { kind: 'factory' }>;
@@ -123,6 +133,7 @@ export function renderAcceptedBrief(i: SessionInput): string {
   i.brief.acceptance.forEach((c, n) => {
     out.push(`  ${n + 1}. ${line(c)}`);
   });
+  if (i.brief.network) out.push('', ...networkLines(i.brief.network));
   return out.join('\n');
 }
 

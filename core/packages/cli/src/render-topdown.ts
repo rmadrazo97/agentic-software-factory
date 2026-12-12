@@ -458,9 +458,16 @@ const configSummary: Summary = async (i) => {
 
 // ---- brief ----
 
-function briefLines(body: { intent: string; acceptance: readonly string[] }): string[] {
+function briefLines(body: {
+  intent: string;
+  acceptance: readonly string[];
+  network?: { sources: readonly unknown[] } | undefined;
+}): string[] {
   const intent = body.intent.split('\n').find((l) => l.trim() !== '') ?? '';
+  const n = body.network?.sources.length ?? 0;
   const out = [
+    // GH-121 spec 2: the mark first, so a cut summary still shows it; `--detail` lists each URL and pin.
+    ...(body.network ? [`needs a network read: ${plural(n, 'source')} (each URL and pin: --detail)`] : []),
     `intent: ${short(intent, 90)}`,
     `${plural(body.acceptance.length, 'acceptance criterion', 'acceptance criteria')}:`,
   ];

@@ -1,0 +1,19 @@
+{
+  "route": "direct",
+  "title": "Vendor the upstream icons folder into vendor/icons",
+  "intent": "The app should ship the upstream icon set without fetching it at runtime. Copy the icons/ folder of the upstream repository, at the commit the request names, into vendor/icons, with the upstream licence file beside it. Nothing else in the app changes.",
+  "acceptance": [
+    "vendor/icons holds the files of the upstream icons/ folder at the pinned commit, unchanged.",
+    "The upstream licence file is in vendor/icons.",
+    "No other file outside vendor/icons changes."
+  ],
+  "questions": [],
+  "network": {
+    "sources": [
+      {
+        "url": "https://git.example.org/upstream/icons.git",
+        "pin": "3f9c2a7b8d1e4f60a5b2c9d8e7f6a1b2c3d4e5f6"
+      }
+    ]
+  }
+}

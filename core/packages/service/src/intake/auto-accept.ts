@@ -91,6 +91,8 @@ export function autoAcceptRuleFor(i: AutoAcceptRuleInput): AutoAcceptDecision {
       route: brief.body.route,
       questions: brief.body.questions.length,
       crossApp: brief.body.crossApp !== undefined,
+      // GH-121 spec 2: a draft listing network sources needs a person's accept.
+      network: brief.body.network !== undefined,
       origin,
       private: item.raise?.private === true,
       gated: item.gated === true,

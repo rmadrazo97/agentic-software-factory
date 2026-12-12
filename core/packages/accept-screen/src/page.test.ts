@@ -57,6 +57,23 @@ describe('untrusted brief text (ACC-3)', () => {
       expect(html).toContain(s);
   });
 
+  it('GH-121 spec 2: lists every network source, URL and pin, under a fixed heading', () => {
+    const network = {
+      sources: [
+        { url: 'https://git.example.org/upstream/icons.git', pin: '3f9c2a7b8d1e4f60a5b2c9d8e7f6a1b2c3d4e5f6' },
+        { url: 'https://files.example.org/data.csv', pin: 'v2.1.0' },
+      ],
+    };
+    const { html } = briefPage({ view: view(brief({ network })), login: 'o', csrf: 'c', nonce: 'n', why: null });
+    expect(html).toContain('<h2>Needs a network read</h2>');
+    for (const s of network.sources) {
+      expect(html).toContain(s.url);
+      expect(html).toContain(s.pin);
+    }
+    const plain = briefPage({ view: view(brief()), login: 'o', csrf: 'c', nonce: 'n', why: null }).html;
+    expect(plain).not.toContain('Needs a network read');
+  });
+
   it('offers no form when the brief cannot be accepted', () => {
     const { html } = briefPage({
       view: view(brief({ status: 'accepted' })),
