@@ -172,6 +172,8 @@ describe('launch migration file', () => {
       '20261209000000015_brief_served_hash.sql',
       // Decision 93: run_steps.slot (1 on every earlier step) and one running step per slot.
       '20261210000000000_step_slots.sql',
+      // GH-104: runs.verify_incomplete and runs.budget_from_ms (null on every earlier run).
+      '20261212000000000_verify_incomplete.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {
