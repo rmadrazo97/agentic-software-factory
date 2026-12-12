@@ -1,20 +1,27 @@
 // The review poller on the real store (dev-pg) and FakeForge, with WP-12/13 stubbed.
 // Scenarios (i) red checks → two fix steps → failed (checks), (j) changes requested → one fix →
 // merge, and the merge, expiry, close and fail-closed rules of §12.
+import { readFileSync } from 'node:fs';
 import {
   type ActionOutput,
+  type CorePack,
+  type EffectiveConfig,
   FACTORY_FILES,
+  FixInputSchema,
   REVIEW_WAIT_EXPIRY_DAYS,
   type RunLogEntry,
   type SpecApi,
   unbuiltSpecParts,
   VERIFY_STATUS_CONTEXT,
 } from '@asf/api';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { FAILURE_ANNOTATION_LIMITS } from '@asf/seams';
+import type { FakeAnnotation } from '@asf/seams/fakes';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Caller, StartRefused } from '../context.js';
 import { stamped } from '../publish/stamp.js';
 import { retry } from '../run/actions.js';
 import { type HealthProvider, type ItemStatus, status } from '../run/status.js';
+import { FAILURES_LABEL } from './fix.js';
 import { createReviewModule } from './module.js';
 import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
 import { renderVerifyIncompleteComment } from './render.js';
@@ -123,6 +130,190 @@ d('review poller', () => {
     expect(after?.headSha).not.toBe(run.headSha);
     expect((await named(run.id, 'fix.started'))[0]?.data).toEqual({ cause: 'checks', fixSteps: 1 });
     expect(h.forge.comments(h.repo, run.prNumber as number).at(-1)).toContain("Agent's claim (not verified)");
+  });
+
+  describe('item 3b: a red-check fix sees why the checks failed', () => {
+    const TOKEN = `ghp_${'c'.repeat(36)}`;
+    const FIX_KIT = readFileSync(new URL('../../../../../packs/core/kit/fix.md', import.meta.url), 'utf8');
+    /** The locked pack the run's steps get their kit from, with this fix kit. */
+    const lockPack = (fix: string) => {
+      const source = { ref: 'v1', commit: 'a'.repeat(40), contentHash: `sha256:${'b'.repeat(64)}` };
+      const lock = { alias: 'core' as const, git: 'https://github.com/asf-packs/core', ...source };
+      h.config.current = { ...(h.config.current as EffectiveConfig), pack: lock };
+      const pack = { ...h.ctx.pack, kitText: { ...h.ctx.pack.kitText, fix }, source } as CorePack;
+      Object.assign(h.ctx, { packSource: { load: async () => pack } });
+    };
+    beforeEach(() => lockPack(FIX_KIT));
+    const failure = (over: Partial<FakeAnnotation> = {}): FakeAnnotation => ({
+      level: 'failure',
+      check: 'ci/test',
+      path: 'src/export.test.ts',
+      line: 12,
+      title: 'export > prints JSON',
+      message: 'AssertionError: expected 1\nto be 2',
+      ...over,
+    });
+    /** One red tick on a head with these annotations: the input its fix got. */
+    const fixInput = async (annotations: FakeAnnotation[], check = 'ci/test') => {
+      const { run } = await waitingRun(h);
+      const head = run.headSha as string;
+      h.forge.setCheck(h.repo, head, check, 'failure');
+      h.forge.setAnnotations(h.repo, head, annotations);
+      h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+      await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['fix']);
+      // Never failed for what CI wrote: the fix ran and the run waits for CI again.
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci', fixSteps: 1 });
+      return FixInputSchema.parse(h.steps.calls[0]?.input);
+    };
+
+    it('the test, its place and its message reach the fix; a warning does not', async () => {
+      const input = await fixInput([failure(), failure({ level: 'warning', message: 'slow test' })]);
+      const { level: _, ...seen } = failure();
+      expect(input.failures).toEqual([seen]);
+      expect(input.failedChecks).toEqual([{ name: 'ci/test', conclusion: 'failure' }]);
+    });
+
+    it.each([
+      ['none written', () => undefined, [], []],
+      ['no such read', () => Object.assign(h.forge, { failureAnnotations: undefined }), [failure()], []],
+      [
+        'only GitHub’s own row of a failed job',
+        () => undefined,
+        [failure({ path: '.github', line: 1563, title: null, message: 'Process completed with exit code 1.' })],
+        [],
+      ],
+      ['a pack pinned before the kit labels them', () => lockPack('An older fix kit.\n'), [failure()], []],
+      [
+        'a failed read',
+        () => h.forge.failReads(new Set(['failureAnnotations'])),
+        [failure()],
+        ['review.failures_unreadable'],
+      ],
+    ])('%s: the fix starts with the checks’ names only, as before', async (_label, arrange, written, warnings) => {
+      arrange();
+      const input = await fixInput(written);
+      expect(input.failedChecks).toEqual([{ name: 'ci/test', conclusion: 'failure' }]);
+      expect(input).not.toHaveProperty('failures');
+      expect(h.warnings).toEqual(warnings);
+    });
+
+    it('the core pack’s fix kit labels the failures as data: without that line none are sent', () => {
+      expect(FIX_KIT).toContain(FAILURES_LABEL);
+    });
+
+    it('GitHub’s own row of a failed job is left out; an error a script wrote without a file stays', async () => {
+      const row = { path: '.github', line: 7, title: null };
+      const { failures } = await fixInput([
+        failure({ ...row, message: 'Process completed with exit code 1.' }),
+        failure({ ...row, message: 'The migration failed.' }),
+        failure(),
+      ]);
+      expect(failures?.map((f) => f.message)).toEqual(['The migration failed.', failure().message]);
+    });
+
+    it('a planted secret arrives masked, in every text and behind a terminal colour', async () => {
+      const red = `\u001b[31m${TOKEN}\u001b[39m`;
+      const { failures } = await fixInput([
+        failure({ title: `uses ${red}`, path: `src/${red}.ts`, message: `got ${TOKEN}\nand ${red}` }),
+      ]);
+      expect(failures).toEqual([
+        {
+          check: 'ci/test',
+          path: 'src/[github-token].ts',
+          line: 12,
+          title: 'uses [github-token]',
+          message: 'got [github-token]\nand [github-token]',
+        },
+      ]);
+    });
+
+    it('no terminal code takes a token out of the mask’s sight, nor does the title’s limit', async () => {
+      const { failures } = await fixInput([
+        // A bare escape, which takes the next letter with it; a colour broken by a zero-width space.
+        failure({ message: `got \u001b${TOKEN} here`, path: `src/\u001b(${TOKEN}.ts` }),
+        failure({ title: `uses \u001b\u200b[31m${TOKEN}`, message: `\u009b${TOKEN}` }),
+        failure({ title: `${'t'.repeat(280)} ${TOKEN}` }),
+      ]);
+      expect(failures).toHaveLength(3);
+      expect(JSON.stringify(failures)).not.toMatch(/hp_c|ccc/);
+    });
+
+    it('a message the forge cut loses its last word: half a secret is not masked', async () => {
+      const max = FAILURE_ANNOTATION_LIMITS.message;
+      const cutAt = (tail: string) => failure({ message: `${'x '.repeat(max)}`.slice(0, max - tail.length) + tail });
+      const { failures } = await fixInput([
+        cutAt(' seen ghp_cccccc'),
+        cutAt(' paid 4111 1111 11'),
+        cutAt(' paid 4111-1111 11'),
+        // One character short of the limit: whole, so nothing is dropped.
+        failure({ message: `${'y'.repeat(max - 5)} end` }),
+      ]);
+      expect(failures?.map((f) => f.message.slice(-5))).toEqual([' seen', ' paid', ' paid', 'y end']);
+    });
+
+    it('a whole secret just before the forge’s cut is masked, not shortened', async () => {
+      const max = FAILURE_ANNOTATION_LIMITS.message;
+      const cutAt = (tail: string) => failure({ message: 'x '.repeat(max).slice(0, max - tail.length) + tail });
+      const { failures } = await fixInput([
+        cutAt(' paid 4111-1111-1111-1111 next'),
+        cutAt(' paid 4111-1111 1111-1111 next'),
+        cutAt(' sent Bearer AbCdEfGhIjKlMnOpQrSt42 next'),
+      ]);
+      expect(failures?.map((f) => f.message.split(' ').slice(-2).join(' '))).toEqual([
+        'paid [card]',
+        'paid [card]',
+        'Bearer [masked]',
+      ]);
+    });
+
+    it('the limits hold and no odd field stops the fix', async () => {
+      const name = '\u{1F600}'.repeat(150);
+      const odd = [
+        failure({ path: '/home/runner/x.ts', line: 0, title: ' ', message: '' }),
+        failure({ path: '../../etc/passwd', title: '\u{1F600}'.repeat(200), message: '\u2026'.repeat(1_999) }),
+        ...Array.from({ length: 30 }, () => failure()),
+      ].map((a) => ({ ...a, check: name }));
+      const { failures, failedChecks } = await fixInput(odd, name);
+      expect(failures).toHaveLength(20);
+      expect(failures?.[0]).toMatchObject({ path: null, line: null, title: null, message: '(no message)' });
+      expect(failures?.[1]).toMatchObject({ path: null, title: '\u{1F600}'.repeat(150), message: '.'.repeat(2_000) });
+      expect(failures?.[0]?.check).toBe(failedChecks[0]?.name);
+    });
+
+    it('only the failed checks of this fix count, not a factory status', async () => {
+      const { run } = await waitingRun(h);
+      const head = run.headSha as string;
+      h.forge.setCheck(h.repo, head, 'ci/test', 'failure');
+      h.forge.setCheck(h.repo, head, VERIFY_STATUS_CONTEXT, 'failure');
+      h.forge.setAnnotations(h.repo, head, [failure({ check: VERIFY_STATUS_CONTEXT }), failure()]);
+      h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+      await tick();
+      expect(FixInputSchema.parse(h.steps.calls[0]?.input).failures?.map((f) => f.check)).toEqual(['ci/test']);
+    });
+
+    it('reads nothing while a gate holds the fix back, nor for a change request', async () => {
+      const read = vi.spyOn(h.forge, 'failureAnnotations');
+      const { run } = await waitingRun(h);
+      h.forge.setCheck(h.repo, run.headSha as string, 'ci/test', 'failure');
+      h.control.killedApps.add(run.app);
+      await tick();
+      expect(h.steps.calls).toHaveLength(0);
+      h.control.killedApps.clear();
+      await green(run.headSha as string);
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      await tick();
+      h.forge.addReview(h.repo, run.prNumber as number, {
+        authorId: h.forge.owner.id,
+        state: 'changes_requested',
+        commitSha: run.headSha as string,
+        body: 'Rename it.',
+      });
+      h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
+      await tick();
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify', 'fix']);
+      expect(read).not.toHaveBeenCalled();
+    });
   });
 
   it('GH-143: a red-check fix whose report has a blocker parks the run (blocked) with its reason in status; no publish, no second fix', async () => {
