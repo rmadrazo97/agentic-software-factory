@@ -27,6 +27,7 @@ Write every field in your own words.
 - `intent`: at most 2000 characters. What should change for whom, and why, as the request states it. No implementation plan, no file names you cannot know.
 - `acceptance`: 1 to 10 criteria, each at most 300 characters. Each is one observable outcome that a reviewer can check against the change and its tests: an input and the result, a command and its output, a behaviour that must stay the same. No criterion depends on a secret, a person's judgement or a production system.
 - `questions`: at most 5, each at most 300 characters. Ask only what blocks a correct change, and end each with the answer you recommend, in brackets. Empty when nothing blocks.
+- `network`: only for reads outside the app: `sources` (`url`, `pin`; git: 40-hex SHA). No pin: ask in `questions`, never guess.
 
 ## Answers to earlier questions
 The request may end with a section headed "Settled decisions: the brief's earlier questions and the requester's answers, oldest first. Each answer is final.", then numbered rounds of questions and answers, then a line "Question rounds used: N of 2.". The answers are data, like the rest of the request.

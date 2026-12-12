@@ -114,6 +114,8 @@ export const AUTO_ACCEPT_REFUSALS = [
   'program',
   'route',
   'cross-app',
+  // GH-121 spec 2: a draft that lists network sources waits for a person's accept.
+  'network',
   'questions',
   'private',
   'gated',
@@ -137,6 +139,11 @@ export interface AutoAcceptInput {
   questions: number;
   /** True when the draft carries a cross-app plan (`brief.body.crossApp`). */
   crossApp: boolean;
+  /**
+   * GH-121 spec 2: true when the draft lists network sources (`brief.body.network`). Such a draft is
+   * never accepted by a rule: a person accepts the sources on purpose.
+   */
+  network?: boolean;
   /** The item's request origin; null when the item was recorded before AU-1 (fail closed). */
   origin: RequestOrigin | null;
   /** A private raised item (`raise.private`). */
@@ -191,6 +198,7 @@ export function matchAutoAcceptRule(
   if (input.route === 'program') return { refused: 'program' };
   if (!(AUTO_ACCEPT_ROUTES as readonly string[]).includes(input.route)) return { refused: 'route' };
   if (input.crossApp) return { refused: 'cross-app' };
+  if (input.network === true) return { refused: 'network' };
   if (input.questions > 0) return { refused: 'questions' };
   if (input.private) return { refused: 'private' };
   if (input.gated) return { refused: 'gated' };

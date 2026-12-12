@@ -179,7 +179,97 @@ export const CrossAppPlanSchema = z
   .strict();
 export type CrossAppPlan = z.infer<typeof CrossAppPlanSchema>;
 
-/** Triage output. Spec and Program routes cannot be accepted in v0.1. */
+/** GH-121 spec 2: the caps of a brief's `network` sources. */
+export const NETWORK_LIMITS = { sourcesMin: 1, sourcesMax: 5, url: 300, pin: 100 } as const;
+
+/**
+ * GH-121 spec 2: the hosts whose URLs are git sources (a repository, or a raw file in one). A
+ * source on one of them, or whose path ends in `.git`, must pin a full commit SHA: tags can move.
+ */
+export const GIT_SOURCE_HOSTS = [
+  'github.com',
+  'raw.githubusercontent.com',
+  'codeload.github.com',
+  'gist.github.com',
+  'gist.githubusercontent.com',
+  'gitlab.com',
+  'bitbucket.org',
+  'codeberg.org',
+  'git.sr.ht',
+] as const;
+
+/** A full 40-hex git commit SHA (lower case). */
+export const GIT_COMMIT_PIN = /^[0-9a-f]{40}$/;
+
+/** Printable ASCII without spaces: a URL or a pin carries no whitespace, control or hidden character. */
+const PRINTABLE = /^[\x21-\x7e]+$/;
+
+function parsedUrl(s: string): URL | null {
+  try {
+    return new URL(s);
+  } catch {
+    return null;
+  }
+}
+
+/** GH-121 spec 2: whether a source URL names a git source (its pin must be a full commit SHA). */
+export function isGitSourceUrl(url: string): boolean {
+  const u = parsedUrl(url);
+  if (!u) return false;
+  const host = u.hostname.toLowerCase();
+  return (GIT_SOURCE_HOSTS as readonly string[]).includes(host) || /\.git\/?$/i.test(u.pathname);
+}
+
+/**
+ * GH-121 spec 2: one outside source a brief needs: an `https` URL with no user name or password,
+ * and its pin (commit SHA, tag or version). A git source's pin is a full 40-hex commit SHA.
+ */
+export const NetworkSourceSchema = z
+  .object({
+    url: z
+      .string()
+      .min(1)
+      .max(NETWORK_LIMITS.url)
+      .regex(/^https:\/\/[\x21-\x7e]+$/, 'an https URL in printable ASCII, no spaces')
+      .refine((s) => {
+        const u = parsedUrl(s);
+        return u !== null && u.protocol === 'https:' && u.username === '' && u.password === '' && u.hostname !== '';
+      }, 'an https URL with no user name or password')
+      .describe('The source: an https URL, at most 300 characters, with no user name or password.'),
+    pin: z
+      .string()
+      .min(1)
+      .max(NETWORK_LIMITS.pin)
+      .regex(PRINTABLE, 'printable ASCII, no spaces')
+      .describe(
+        'The commit SHA, tag or version, from the request only. A git source (a repository, or a raw file in one) is pinned to its full 40-hex commit SHA, because tags can move.',
+      ),
+  })
+  .strict()
+  .refine((s) => !isGitSourceUrl(s.url) || GIT_COMMIT_PIN.test(s.pin), {
+    message: 'a git source is pinned to a full 40-hex commit SHA',
+    path: ['pin'],
+  });
+export type NetworkSource = z.infer<typeof NetworkSourceSchema>;
+
+/**
+ * GH-121 spec 2: the outside sources the work needs to read. Present marks the brief as needing a
+ * network read; a brief without one has no `network` field at all (never an empty list).
+ */
+export const BriefNetworkSchema = z
+  .object({
+    sources: z.array(NetworkSourceSchema).min(NETWORK_LIMITS.sourcesMin).max(NETWORK_LIMITS.sourcesMax),
+  })
+  .strict()
+  .describe(
+    'Only when the change needs content read from outside the app (vendoring, a pinned upstream file, a dataset): 1 to 5 sources. Without a pin in the request, ask for one in questions with a recommended pin policy instead. Otherwise leave network out; never an empty list.',
+  );
+export type BriefNetwork = z.infer<typeof BriefNetworkSchema>;
+
+/**
+ * Triage output. Spec and Program routes cannot be accepted in v0.1. GH-121 spec 2: `network`,
+ * optional, lists the outside sources the work needs (absent: no network read, as before).
+ */
 export const DraftBriefSchema = z
   .object({
     route: z.enum(ROUTES),
@@ -187,6 +277,7 @@ export const DraftBriefSchema = z
     intent: text(STEP_LIMITS.intent),
     acceptance: z.array(text(STEP_LIMITS.criterion)).min(STEP_LIMITS.acceptanceMin).max(STEP_LIMITS.acceptanceMax),
     questions: z.array(text(STEP_LIMITS.question)).max(STEP_LIMITS.questionsMax),
+    network: BriefNetworkSchema.optional(),
   })
   .strict();
 export type DraftBrief = z.infer<typeof DraftBriefSchema>;
@@ -528,15 +619,40 @@ export function stepOutputJsonSchema(kind: StepKind): Record<string, unknown> {
 
 // ---- inputs (what `get_step_input` returns) ----
 
-/** The accepted brief as a run sees it: the stored snapshot, masked. No route, no questions. */
+/**
+ * The accepted brief as a run sees it: the stored snapshot, masked. No route, no questions.
+ * GH-121 spec 2: `network`, the accepted outside sources, when the brief has them (absent: as before).
+ */
 export const BriefInputSchema = z
   .object({
     title: text(STEP_LIMITS.title),
     intent: text(STEP_LIMITS.intent),
     acceptance: z.array(text(STEP_LIMITS.criterion)).min(STEP_LIMITS.acceptanceMin).max(STEP_LIMITS.acceptanceMax),
+    network: BriefNetworkSchema.optional(),
   })
   .strict();
 export type BriefInput = z.infer<typeof BriefInputSchema>;
+
+/**
+ * The accepted brief as a step sees it, from its stored body (no route, no questions). GH-121
+ * spec 2: with its `network` sources when the body has them (copied); a body without them gives
+ * exactly the input it gave before.
+ */
+export function briefInputOf(body: {
+  title: string;
+  intent: string;
+  acceptance: readonly string[];
+  network?: BriefNetwork | undefined;
+}): BriefInput {
+  return {
+    title: body.title,
+    intent: body.intent,
+    acceptance: [...body.acceptance],
+    ...(body.network !== undefined
+      ? { network: { sources: body.network.sources.map((s) => ({ url: s.url, pin: s.pin })) } }
+      : {}),
+  };
+}
 
 /** Check statuses as the forge reports them (check runs and commit statuses merged). */
 export const CHECK_STATUSES = ['pending', 'success', 'failure', 'neutral'] as const;

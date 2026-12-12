@@ -16,6 +16,8 @@ a CLI, an MCP door, a launcher and adapters, plus the packs it ships with.
 - `packs/`: the core, kit, security, new-product and visual packs. `core`, `security` and
   `new-product` are members of the `core/` pnpm workspace.
 - `docs/`: vision, operating model, architecture, ADRs, the PoC plans and `docs/poc/progress.json`.
+- `context/`: what agents must know and the code does not say. Read `context/security.md` before
+  touching publish, merge, accept, MCP, blueprints or anything that handles request text.
 - `research/`: sources, ideas and findings, with the generated Research Desk `research/desk.html`.
 
 ## Commands
