@@ -67,6 +67,7 @@ import type {
   RunTrigger,
   StartClass,
   Tier,
+  VerifyIncompleteCause,
   WaitKind,
 } from './states.js';
 import type { BriefBody, ClassifiedDraft, DraftBrief, StepKind } from './steps.js';
@@ -473,6 +474,10 @@ export type RunPatch = Partial<
 > & {
   tier?: Tier | null;
   fixSteps?: number;
+  /** GH-104: why verify did not finish (`runs.verify_incomplete`); null clears it. */
+  verifyIncomplete?: VerifyIncompleteCause | null;
+  /** GH-104: the `wallMs` the run's time budget restarted from (`runs.budget_from_ms`); null clears it. */
+  budgetFromMs?: number | null;
   /** v0.6 §6: set once, at the run's first sandboxed step (`runs.containment`). */
   containment?: Containment;
 };

@@ -66,6 +66,7 @@ import type {
   EffectiveConfig,
   ItemRoute,
   Repo,
+  Run,
   RunLogEntry,
   RunReason,
   TrackerUpdateKind,
@@ -563,7 +564,7 @@ export async function updateOf(
       // no longer waiting for review (merged, or back on CI after a push) has nothing to say.
       if (run.state !== 'waiting' || run.waitKind !== 'review') return null;
       // T-L2: the tier report is written just after this move: read the run on a later sweep.
-      if (await tierReportPending(d, run.id)) return null;
+      if (await tierReportPending(d, run)) return null;
       // T-Ma: per head (the head the run waits on now).
       const ref = reviewRef(run.id, run.headSha);
       const path = await reviewMergePath(d, { config, item, run });
@@ -604,7 +605,7 @@ export async function updateOf(
       // Only while the run still waits on that head (a merge, a new head or an end since: nothing to say).
       if (run?.state !== 'waiting' || run.headSha !== row.data.headSha) return null;
       // T-L2: the tier report not written yet: read on a later sweep.
-      if (await tierReportPending(d, run.id)) return null;
+      if (await tierReportPending(d, run)) return null;
       // A run a person ships anyway was already told so (its review wait's comment).
       if ((await reviewMergePath(d, { config, item, run })).kind === 'person') return null;
       const url = run.prNumber ? repoUrl(config, item, run.prNumber) : null;
@@ -741,7 +742,13 @@ export function reviewRef(runId: string, headSha: string | null): string {
  * then writes the report: a sweep in between would read the old report (not the lowest tier). An
  * unreadable log: pending (the next sweep reads it again).
  */
-async function tierReportPending(d: Pick<UpdatesDeps, 'store' | 'clock'>, runId: string): Promise<boolean> {
+async function tierReportPending(
+  d: Pick<UpdatesDeps, 'store' | 'clock'>,
+  run: Pick<Run, 'id' | 'verifyIncomplete'>,
+): Promise<boolean> {
+  // GH-104: a run parked by an incomplete verify gets no tier report: nothing to wait for.
+  if (run.verifyIncomplete !== null && run.verifyIncomplete !== undefined) return false;
+  const runId = run.id;
   let chosen: RunLogEntry | null = null;
   let reported = 0;
   try {

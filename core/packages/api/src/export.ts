@@ -465,6 +465,7 @@ export const EXPORT_MAP = {
   'checks.finished': null,
   'review.received': null,
   'verify.done': null,
+  'verify.incomplete': null,
   'tier.chosen': null,
   'merge.decision': {
     span: 'event',

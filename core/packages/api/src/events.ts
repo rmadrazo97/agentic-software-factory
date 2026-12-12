@@ -63,6 +63,7 @@ import {
   STEP_STATES,
   TIER_REASONS,
   TIERS,
+  VERIFY_INCOMPLETE_CAUSES,
   WAIT_KINDS,
 } from './states.js';
 import { CHECK_STATUSES, STEP_KINDS, VERDICTS } from './steps.js';
@@ -549,6 +550,12 @@ export const LOG_EVENTS = {
       statusSet: z.enum(CHECK_STATUSES).nullable(),
     })
     .strict(),
+  /**
+   * GH-104: verify stopped at its turn limit (`max-turns`) or its time limit (`time-limit`, a run
+   * cap included) without a review brief, or no time was left to start it; the run is parked in
+   * its review wait with tier `full-review` instead of failing.
+   */
+  'verify.incomplete': z.object({ cause: z.enum(VERIFY_INCOMPLETE_CAUSES), headSha: ShaSchema }).strict(),
   'tier.chosen': z.object({ tier: z.enum(TIERS), reasons: z.array(z.enum(TIER_REASONS)) }).strict(),
   'merge.decision': z
     .object({
