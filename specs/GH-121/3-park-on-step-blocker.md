@@ -1,7 +1,7 @@
 # Park a run when a build or fix step reports a blocker
 
 ## Goal
-When a build or fix agent hits something it cannot clear (a rule conflict, missing access), it should say so in a structured field of its step report. The factory then parks the run, waiting on the owner and showing the reason, instead of publishing work it knows is incomplete and spending fix steps on a blocker no fix can clear. Runs whose steps report no blocker behave exactly as today.
+When a build or fix agent hits something it cannot clear (a rule conflict, missing access), it should say so in a structured field of its step report. The factory then parks the run, waiting on the owner and showing the reason, instead of publishing work it knows is incomplete and spending fix steps on a blocker no fix can clear. Runs whose steps report no blocker behave exactly as today. Implement as specified in specs/GH-121/3-park-on-step-blocker.md (read it first). Order: independent of specs 1 and 2.
 
 ## Today
 - Build and fix steps return `StepReportSchema` (`summary`, `testsRun`; strict) from `core/packages/api/src/steps.ts`.
@@ -16,7 +16,7 @@ When a build or fix agent hits something it cannot clear (a rule conflict, missi
 - The kit (`change.md`) tells build and fix agents: when a rule or missing access stops you meeting the brief and you cannot work around it within the rules, fill `blocker` with the kind and a plain reason; do not leave the work out silently.
 - New wait kind `blocked` (api list plus a migration widening the constraint) and new text kind `blocker` (api list plus the same migration), plus a log event `run.blocked` with the step kind and blocker kind (fixed fields only).
 - Build step with a blocker (worker): nothing is published, no pull request is opened or updated; the masked reason is stored as one `blocker` text row; the run moves `running` to `waiting (blocked)` with a 14-day expiry (the same span as `answer`); the item stays `running`.
-- Fix step with a blocker (`fix.ts`): nothing is published; the same text row, log row and move to `waiting (blocked)`. One fixed-text comment on the pull request says the run is blocked and gives the masked reason. The fix still counts toward the budget.
+- Fix step with a blocker (`fix.ts`): nothing is published; the same text row, log row and move to `waiting (blocked)`. One fixed-text comment on the pull request says the run is blocked and gives the masked reason. The fix still counts toward the budget. The reason is agent free text that fetched or injected content could steer, so it is masked and capped at 300 characters before it is stored or commented, and never written to a log row.
 - The poller does not list `blocked` runs, so no fix or verify starts. `expireParked` (or the same sweep) also cancels `blocked` runs past their deadline with reason `expired`.
 - `status` (`core/packages/service/src/run/status.ts`) shows a blocked run as waiting on the owner with the blocker kind and reason, as it shows open questions today.
 - The owner's ways out are the existing ones: kill the run, or let it expire, then change the brief or retry once the blocker is cleared. No new action.
@@ -39,6 +39,9 @@ When a build or fix agent hits something it cannot clear (a rule conflict, missi
 - When a build or fix step reports a blocker, the run parks as waiting on the owner with the reported reason, and no publish or further fix step starts.
 - A run whose steps report no blocker moves through publish and fix steps as it does today.
 - New or changed tests cover blocker parsing and the poller's parking. Only the touched test files are run.
+- A blocked run publishes nothing, opens or updates no pull request (except the one fixed-text blocked comment on a fix), and starts no fix or verify; only kill, or expiry after 14 days, ends it.
+- The blocker reason is masked, capped at 300 characters and stored in a run text row, never a log row; the pull request comment carries only that masked, capped reason.
+- The migration widens runs_wait_kind_check and run_text_kind_check and keeps every existing value.
 
 ## Tests
 - Criterion 1: a new api test next to the schema (for example `core/packages/api/src/step-report.test.ts`) parses a report with a blocker, one without, and rejects an unknown kind or an empty reason.
