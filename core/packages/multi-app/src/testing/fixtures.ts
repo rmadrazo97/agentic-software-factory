@@ -45,6 +45,7 @@ export function makeConfig(p: ConfigParts = {}): MapConfig {
     attended: null,
     apps: p.apps ?? { app: { repo: API } },
     policy: {
+      decisionDoors: ['cli', 'console'],
       name: 'local',
       apps: p.policyApps ?? { app: { triggers: ['request'] } },
       areas: p.areas ?? [],

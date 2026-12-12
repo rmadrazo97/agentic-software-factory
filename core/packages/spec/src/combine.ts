@@ -10,6 +10,7 @@ import type {
   AutoAcceptRule,
   AutoMergeMode,
   CiRunnerDeclaration,
+  DecisionDoor,
   EgressLevel,
   HistoryLevel,
   IsolationLevel,
@@ -98,6 +99,8 @@ export interface CombinedPolicy {
   /** `acceptFromTracker` (local policies only); null: not set. */
   acceptFromTracker: boolean | null;
   // ---- end AU-1 ----
+  /** GH-115 part 1: `decisionDoors` (local policies only), as written; null: not set (the default). */
+  decisionDoors: DecisionDoor[] | null;
   // ---- autonomy AU-3, AU-4: null when no local policy sets them (a pack's are dropped) ----
   fixSteps: number | null;
   /** AU-12 (review S-M5): `conflictSteps`; null when no local policy sets it. */
@@ -191,6 +194,8 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
         }))
       : null,
     acceptFromTracker: spec.acceptFromTracker ?? null,
+    // GH-115 part 1
+    decisionDoors: spec.decisionDoors ? [...spec.decisionDoors] : null,
     // autonomy AU-3, AU-4
     fixSteps: spec.fixSteps ?? null,
     conflictSteps: spec.conflictSteps ?? null, // S-M5

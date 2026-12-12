@@ -146,6 +146,8 @@ describe('the v0.1 files of plan §9', () => {
       // v0.8: the service carries the history (the built-in default).
       { path: 'policy.history', value: 'aggregates', origin: 'built-in' },
       { path: 'policy.packsAllow', value: ['https://github.com/asf-packs/'], origin: 'built-in' },
+      // GH-115 part 1: the default decision doors.
+      { path: 'policy.decisionDoors', value: ['cli', 'console'], origin: 'built-in' },
       { path: 'models.provider', value: 'anthropic', origin: at(M, 2) },
       { path: 'models.plan', value: 'seat', origin: at(M, 3) },
       { path: 'models.tiers.tier/coding-mid', value: 'model-id-from-setup', origin: at(M, 4) },

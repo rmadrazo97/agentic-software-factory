@@ -54,6 +54,7 @@ function config(policy: Partial<EffectiveConfig['policy']> = {}): EffectiveConfi
     attended: null,
     apps: { [APP]: { repo: { owner: 'o', name: 'web' } } },
     policy: {
+      decisionDoors: ['cli', 'console'],
       name: 'local',
       apps: { [APP]: { triggers: ['request'] } },
       areas: [],

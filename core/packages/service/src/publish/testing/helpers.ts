@@ -111,6 +111,7 @@ export function configFor(deny: string[]): EffectiveConfig {
     attended: null,
     apps: { 'my-app': { repo: REPO } },
     policy: {
+      decisionDoors: ['cli', 'console'],
       name: 'local',
       apps: { 'my-app': { triggers: ['request'] } },
       areas: [],

@@ -247,6 +247,8 @@ export function renderFactoryStatus(
   if (s.reviewAgent) out.push(`review agent ${s.reviewAgent.kit === 'ok' ? 'ok' : REVIEW_KIT_MISSING_LINE}`);
   // Issue #35: each app tracker's poll label (absent: no app tracker, or an older service).
   for (const t of s.appTrackers ?? []) out.push(`app tracker  ${appTrackerLabelLine(t)}`);
+  // GH-115 part 1: the doors the owner decides on (absent from an older service).
+  if (s.decisionDoors) out.push(`Decision doors: ${s.decisionDoors.join(', ')}`);
   out.push('');
   if (s.items.length === 0) {
     out.push('No open items.');
@@ -512,6 +514,10 @@ export function renderConfig(c: ConfigView, now: Date = new Date(), local: Confi
   if (c.oauth !== undefined) out.push(`mcp sign-in    ${c.oauth ? line(c.oauth.issuer) : 'off'}`);
   out.push(`paused         ${c.paused ? 'yes' : 'no'}`);
   out.push(`daily run cap  ${c.dailyRunCap}`);
+  // GH-115 part 1: the decision doors and their origin (absent from an older service).
+  if (c.decisionDoors) {
+    out.push(`decision doors ${c.decisionDoors.doors.join(', ')} (${c.decisionDoors.origin})`);
+  }
   if (c.runner) {
     const r = c.runner;
     out.push(
