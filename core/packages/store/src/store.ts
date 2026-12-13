@@ -45,7 +45,7 @@ export type PgStore = Store & {
   /** With the `MAL-` queries (security review 2) until the api's port carries them. */
   readonly depWatch: DepWatchStore & MaliciousDepStore;
   readonly pagedKeys: PagedKeys;
-  /** v1.x ASK (wave 1 wiring): the `ask` run and its log; written only while `DeployConfig.ask` is set. */
+  /** v1.x ASK (wave 1 wiring): the `ask` run and its log; written only when somebody asks. */
   readonly asks: AskStore;
   /** v1.x CHT (wave 2 wiring): `chat_links`; written only while `DeployConfig.chat` is set. */
   readonly chatLinks: LinkStore;

@@ -1,8 +1,8 @@
 // v1.x ASK (plan-v1.x §4 "ASK"; design docs/context "Asking"; V1x contracts design §3): one read-only
 // action on every door, answered from certified context with checked quotes, or "not found".
-// Moved from `@asf/ask`'s proposed contract. Off by default (inv-X-1, X-3): with `DeployConfig.ask`
-// absent no door serves `ask` and a direct call answers `not-enabled`. The action is in
-// `OPTIONAL_ACTIONS` (actions.ts), never in the served `ACTIONS` catalogue while off.
+// Moved from `@asf/ask`'s proposed contract. On while the pinned core pack holds `core:answer`, which
+// a person merged; without it a call answers `not-enabled`. The action is in `OPTIONAL_ACTIONS`
+// (actions.ts), not in the `ACTIONS` catalogue.
 import { z } from 'zod';
 import { ShaSchema } from './ids.js';
 
@@ -31,18 +31,27 @@ export const ASK_LIMITS = {
   answerTurns: 12,
   /** *(ours)* Wall clock for the `ask` step, seconds (`STEP_LIMITS.askTimeoutSeconds`). */
   answerTimeoutSeconds: 180,
+  /** *(ours)* A question's budget on a key route, dollars (the run's own, when that is less). */
+  budgetUsd: 0.5,
+  /** *(ours)* How long a door's client waits for the answer: the step's time, and its start and end. */
+  clientTimeoutSeconds: 300,
 } as const;
 
-/**
- * `DeployConfig.ask` *(ours, plan §8 call 9)*. Present (an empty object) means on, if the locked
- * core pack also holds the `core:answer` agent. No tunable: the cap is built in. Anything else in
- * it fails start-up naming `ask` (X4).
- */
-export const DeployAskConfigSchema = z.object({}).strict();
-export type DeployAskConfig = z.infer<typeof DeployAskConfigSchema>;
-
-/** The agent the design names; removing it from the pack is the design's own off switch. */
+/** The agent the design names; `ask` is on while the pinned core pack holds it. */
 export const ANSWER_AGENT = 'core:answer';
+
+/** What a wrong `deploy.ask` is answered with at start-up. */
+export const DEPLOY_ASK_HELP = '`deploy.ask` must be `false` (nobody can ask questions) or left out (questions are on)';
+
+/**
+ * `deploy.ask` in the host's `service.yaml`: `false` turns `ask` off. Left out, `{}` or an older
+ * `{model}`: the pinned core pack decides (the model is the runner's, so an old one is not read).
+ */
+export const DeployAskConfigSchema = z.union(
+  [z.literal(false), z.object({ model: z.string().min(1).optional() }).strict()],
+  { error: DEPLOY_ASK_HELP },
+);
+export type DeployAskConfig = z.infer<typeof DeployAskConfigSchema>;
 
 /** `ask {question}`. The question is data (ASK-5): it is masked before it is stored or run. */
 export const AskInputSchema = z
@@ -124,15 +133,21 @@ export type AnswerOutput = z.infer<typeof AnswerOutputSchema>;
  * - `not-member` (`forbidden`): an external agent, a non-member or an unlinked chat account (ASK-5).
  * - `hidden-text` (`refused`): the question holds invisible or bidi characters *(ours)*.
  * - `cap-per-day` (`refused`): 20 in the last 24 hours (ASK-4).
+ * - `factory-busy` (`unavailable`): every sandbox slot has work; a question never waits for one. It
+ *   does not count against the person's 20, unless the slot went while its files were read.
+ * - `factory-paused` (`unavailable`): the factory is paused; counts no more than `factory-busy`.
  * - `forge-unavailable` (`unavailable`): a read-access check or a read failed (ASK-4).
  * - `mount-too-large` (`refused`): over the mount caps *(ours)*.
- * - `answer-failed` (`unavailable`): the run failed, timed out or broke its output schema.
+ * - `answer-failed` (`unavailable`): the run failed, timed out, broke its output schema, or was ended
+ *   because a request needed its sandbox slot.
  */
 export const ASK_REFUSALS = [
   'not-enabled',
   'not-member',
   'hidden-text',
   'cap-per-day',
+  'factory-busy',
+  'factory-paused',
   'forge-unavailable',
   'mount-too-large',
   'answer-failed',

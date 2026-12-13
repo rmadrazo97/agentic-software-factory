@@ -254,9 +254,11 @@ async function keyRouteChecks(
  * Autonomy review fixes (C-L4): whether a run counts against its app's `maxOpenPRs` (invariant 8)
  * and `apps.<n>.maxParallelRuns`: running
  * (a step, a fix included), or waiting on its CI or review. A run parked on an answer, an accept or
- * a level holds no work in flight, so it does not keep the app's next run in the queue.
+ * a level holds no work in flight, so it does not keep the app's next run in the queue. Nor does a
+ * question (`ask`): it changes nothing, and its row only names the first app.
  */
-export function countsAsParallel(run: Pick<Run, 'state' | 'waitKind'>): boolean {
+export function countsAsParallel(run: Pick<Run, 'state' | 'waitKind'> & { trigger?: Run['trigger'] }): boolean {
+  if (run.trigger === 'ask') return false;
   if (run.state === 'running') return true;
   return run.state === 'waiting' && (run.waitKind === 'ci' || run.waitKind === 'review');
 }

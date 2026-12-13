@@ -193,6 +193,10 @@
 // answers them) and `takenBackBy` (the request whose merged undo took a merged change out again); the
 // brief's `undo` + `keys` (the requests that going back to a version takes out). Only the `status` output
 // schema's hash moved. Re-recorded for that hash only, for the owner's request.
+//
+// `ask` on by the pinned core pack alone, and on the console door (not re-recorded: no snapshot here
+// changed). `ask` is an optional action (`OPTIONAL_ACTIONS`); the snapshots hold `ACTIONS` only, so
+// the last test of this file guards that a default install answers it.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -216,9 +220,11 @@ import { toolInputJsonSchema } from '@asf/mcp';
 import { corePack } from '@asf/pack-core';
 import { MODULE_ORDER } from '@asf/service';
 import { validateFactory } from '@asf/spec';
-import { describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { dropTemplates, hasDatabase } from './support/db.js';
 import { appFiles, REPO } from './support/repo.js';
+import { World } from './support/world.js';
 
 const CORE = fileURLToPath(new URL('../../', import.meta.url));
 const PACK_CORE = fileURLToPath(new URL('../../../packs/core/', import.meta.url));
@@ -330,5 +336,17 @@ describe('inv-X-1: the default install serves what v0.8 serves', () => {
         ]),
       ),
     }).toMatchSnapshot();
+  });
+});
+
+describe.skipIf(!hasDatabase)('what a default install serves beside the snapshots', () => {
+  let w: World | undefined;
+  afterEach(async () => w?.close());
+  afterAll(dropTemplates);
+
+  it('`ask` is on with no host setting', async () => {
+    w = await World.create('x1ask');
+    expect(w.svc.ctx.config.deploy?.ask).toBeUndefined();
+    expect(await w.client.ask({ question: 'When do deploys go out?' })).toEqual({ claims: [], notFound: true });
   });
 });

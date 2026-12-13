@@ -114,6 +114,8 @@ export const API_TOKEN = `asf-e2e-${randomBytes(24).toString('base64url')}`;
 export const SLACK_API_TOKEN = `asf-e2e-slack-${randomBytes(24).toString('base64url')}`;
 /** v1.x fix-cht-shd: the team chat door's own token (read by the service only while `chat` is set). */
 export const SLACK_TEAM_API_TOKEN = `asf-e2e-slack-team-${randomBytes(24).toString('base64url')}`;
+/** GH-115 part 2: the console server's own token. */
+export const CONSOLE_API_TOKEN = `asf-e2e-console-${randomBytes(24).toString('base64url')}`;
 /** A GitHub user token FakeForge's `verifyUserSession` accepts for the owner. */
 export const USER_TOKEN = `ghu_${randomBytes(18).toString('hex')}`;
 
@@ -477,6 +479,8 @@ export class World {
       ...appFiles({ ...this.opts, ...(lock ? { lock } : {}) }),
       ...this.opts.files,
     });
+    // The owner reads their own control repo, as GitHub answers for it.
+    this.forge.allowRead(this.repo, OWNER);
     // v0.8 security review 2: the tracker repo exists and is private (the service reads its visibility).
     if (this.opts.tracker !== false)
       await this.forge.addRepo(this.trackerRepo, { 'README.md': 'tracker\n' }, { private: true });
@@ -595,6 +599,7 @@ export class World {
       clock: this.clock,
       hostEnv: o.hostEnv ?? this.opts.hostEnv ?? { PATH: '/usr/bin:/bin', HOME: this.home },
       proxy: this.proxy,
+      consoleApiToken: CONSOLE_API_TOKEN,
       ...(this.opts.defence ? { defence: this.opts.defence } : {}),
     };
     let adapters: ServiceAdapters;

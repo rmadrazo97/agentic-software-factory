@@ -1,20 +1,20 @@
-// `factory ask "<question>"` (plan-v1.x §4 "ASK"; wave 1 wiring). Hidden from the help: the service
-// serves `ask` only while `DeployConfig.ask` is set (inv-X-1: no door lists it otherwise), and then
-// answers with checked quotes from certified context, or "not found". Read-only: the quotes are
-// printed as the service masked them, each with where it was read.
+// `factory ask "<question>"` (plan-v1.x §4 "ASK"): what your context files say, as checked quotes,
+// each with its source, or "I don't know". Read-only: the quotes are printed as the service masked
+// them, for the person who asked.
 import { type ApiClient, ApiError, type AskReply, terminalClean } from '@asf/api';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 
 export function renderAskReply(r: AskReply): string {
-  if (r.notFound || r.claims.length === 0) return 'Not found: the certified context does not answer that.';
+  if (r.notFound || r.claims.length === 0) return "I don't know: the context files you can read do not answer that.";
   return r.claims
     .map((c, i) => {
-      const where = `${c.scope}/${c.path} @ ${c.commit.slice(0, 12)}`;
-      const age = [c.behind > 0 ? `${c.behind} commits behind` : '', c.overdue ? 'review overdue' : '']
-        .filter((s) => s !== '')
-        .join(', ');
-      return `${i + 1}. “${terminalClean(c.quote)}”\n   ${terminalClean(where)}${age ? ` (${age})` : ''}`;
+      const notes = [
+        c.behind > 0 ? `${c.behind} ${c.behind === 1 ? 'change' : 'changes'} in the repo since this was written` : '',
+        c.overdue ? 'past its review date' : '',
+      ].filter((s) => s !== '');
+      const source = terminalClean(`${c.scope}/${c.path} @ ${c.commit.slice(0, 12)}`);
+      return `${i + 1}. “${terminalClean(c.quote)}”\n   Source: ${source}${notes.length > 0 ? ` (${notes.join('; ')})` : ''}`;
     })
     .join('\n');
 }
@@ -30,7 +30,8 @@ export async function askCommand(
   try {
     r = await client.ask({ question });
   } catch (e) {
-    if (e instanceof ApiError && e.code === 'not-found') throw new CliError('ask is not enabled on this factory');
+    const off = e instanceof ApiError && (e.code === 'not-found' || e.rule === 'not-enabled');
+    if (off) throw new CliError('ask is not enabled on this factory');
     throw e;
   }
   deps.io.out(o.json ? JSON.stringify(r, null, 2) : renderAskReply(r));

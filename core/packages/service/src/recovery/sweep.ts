@@ -11,7 +11,7 @@
 // Fix round (lifecycle review M1): a lost step is charged its time up to its last heartbeat
 // (`seen_at`), capped at what was left of the run's limit, never the downtime after the crash.
 // L1: a forge head that is the run's own commit on top of its recorded head is adopted.
-import { MAX_ATTEMPTS, type Repo, type Run, type RunStep, StoreConflictError } from '@asf/api';
+import { ASK_LIMITS, MAX_ATTEMPTS, type Repo, type Run, type RunStep, StoreConflictError } from '@asf/api';
 import type { Recovery, ServiceContext } from '../context.js';
 import { runTimeoutMs } from '../run/limits.js';
 import { failRun } from '../run/outcome.js';
@@ -60,6 +60,10 @@ export class CrashRecovery implements Recovery {
   private async recoverRun(c: RecoveryContext, run: Run): Promise<Outcome> {
     if (this.live({ runId: run.id, stepId: null })) return 'live';
     const steps = await c.store.listSteps({ runId: run.id });
+    // A question reads its files before its one step begins, with nothing live yet: not a crash while
+    // its asker may still wait.
+    const age = c.clock.now().getTime() - run.createdAt.getTime();
+    if (run.trigger === 'ask' && steps.length === 0 && age < ASK_LIMITS.clientTimeoutSeconds * 1000) return 'live';
     const stale = steps.filter((s) => s.state === 'running');
     if (stale.some((s) => this.live({ runId: run.id, stepId: s.id }))) return 'live';
 
@@ -70,6 +74,9 @@ export class CrashRecovery implements Recovery {
 
     const config = c.factory.current();
     const capMs = config ? Math.max(0, runTimeoutMs(config) - run.wallMs) : null;
+
+    // A question left behind ends here: its asker is gone, so it is never queued again as a request is.
+    if (run.trigger === 'ask') return this.fail(c, run, stale, capMs, 'unanswered');
 
     // A fourth crash fails without reading anything more.
     if (run.attempts >= MAX_ATTEMPTS) return this.fail(c, run, stale, capMs, 'attempts');
@@ -125,7 +132,7 @@ export class CrashRecovery implements Recovery {
     run: Run,
     stale: readonly RunStep[],
     capMs: number | null,
-    why: 'attempts' | 'moved' | 'unverifiable',
+    why: 'attempts' | 'moved' | 'unverifiable' | 'unanswered',
   ): Promise<Outcome> {
     await this.endStale(c, stale, capMs);
     const failed = await failRun(c, run.id, 'interrupted');

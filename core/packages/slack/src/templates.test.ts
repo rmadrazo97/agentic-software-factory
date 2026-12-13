@@ -313,9 +313,12 @@ describe('v0.3 templates (plan-v0.3 §3.7, §3.8)', () => {
     expect(text).toContain('Refunds take five days.');
     expect(text).not.toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
     expect(text).toContain('`control/context/glossary.md`');
-    expect(text).toContain('2 commits behind, review overdue');
-    expect(t.askReply({ notFound: true, claims: [] })).toMatch(/^Not found/);
+    expect(text).toContain('2 changes in the repo since this was written; past its review date');
+    expect(t.askReply({ notFound: true, claims: [] })).toMatch(/^I don't know: /);
     expect(t.askOff()).toBe('ask is not enabled on this factory.');
+    expect(t.refused('forbidden', 'not-enabled')).toContain('ask is not enabled on this factory.');
+    expect(t.refused('unavailable', 'factory-busy')).toContain('ask again in a few minutes');
+    expect(t.refused('unavailable', 'factory-paused')).toContain('is paused');
   });
 
   it('v1.x ACC: with the accept page named, the hand-over links it (origin and key only), the CLI still works', () => {

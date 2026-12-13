@@ -1872,7 +1872,8 @@ export type TeamChatDecisionOutput<N extends TeamChatDecisionName> = z.infer<
 export const CLI_ONLY_ACTIONS = ['accept', 'takeover', 'adjust', 'cancel'] as const;
 /**
  * GH-115 part 2: the actions the `console` door holds. Part 3 adds the decisions `adjust`, `cancel`
- * and `answer`. Every other action refuses the console's token (`forbidden`, rule `door`).
+ * and `answer`. It also holds the optional action `ask`. Every other action refuses the console's
+ * token (`forbidden`, rule `door`).
  */
 export const CONSOLE_ACTIONS = ['status', 'needsYou', 'accept', 'adjust', 'cancel', 'answer'] as const;
 /**
@@ -1935,7 +1936,7 @@ export const MCP_SESSION_EXCLUDED = ['digest'] as const satisfies readonly Actio
  * here; the served one (`ACTIONS`, from which every door's list, the HTTP routes and the MCP tools
  * are derived) does not. A door serves one of these only when its module is on, through the wave's
  * wiring (`servedActions`); while off, a direct call answers the module's `not-enabled` rule.
- * Wave 1: ASK's `ask` (all doors; `mutates`: it spends one of the person's 20 a day, so no blind retry).
+ * Wave 1: ASK's `ask` (all doors, the console too; `mutates`: it spends one of the person's 20 a day, so no blind retry).
  * Wave 2: CHT's `chatWhoami`, `chatLinkCode`, `chatUnlink` (`slack`) and `externalStatus` (`mcp`).
  */
 /**
@@ -1976,7 +1977,8 @@ export const OPTIONAL_ACTIONS = {
     summary: 'Ask certified context a question: checked quotes, or not found',
     input: AskInputSchema,
     output: AskReplySchema,
-    doors: ALL_DOORS,
+    // The console's call names its person (`USER_TOKEN_HEADER`); without one it is refused.
+    doors: ALL_DOORS_AND_CONSOLE,
     path: '/v1/ask',
     mcpTool: 'ask',
     mutates: true,

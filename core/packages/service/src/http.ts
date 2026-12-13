@@ -98,7 +98,7 @@ export type OptionalActionHandler<N extends OptionalActionName> = (
 
 /** The optional actions a start serves, each only while its module's switch is on (inv-X-1). */
 export interface OptionalActionHandlers {
-  /** v1.x ASK: `DeployConfig.ask` present. Authorized at Propose (asking is a read). */
+  /** v1.x ASK. Authorized at Propose (asking is a read). */
   ask?: OptionalActionHandler<'ask'>;
   // v1.x CHT (wave 2): the `slack` door's link actions, only while `DeployConfig.chat` is set.
   chatWhoami?: OptionalActionHandler<'chatWhoami'>;
@@ -356,8 +356,11 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     // GH-115 part 5: the chat decision routes, only when they are bound.
     ...(o.team?.decisions ? TEAM_CHAT_DECISION_NAMES.map((n) => TEAM_CHAT_DECISION_ACTIONS[n].path as string) : []),
   ]);
-  /** GH-115 part 2: the only paths the console's token reaches (`CONSOLE_ACTIONS`, all `POST`). */
-  const consolePaths = new Set<string>(CONSOLE_ACTIONS.map((n) => ACTIONS[n].path as string));
+  /** GH-115 part 2: the only paths the console's token reaches (`CONSOLE_ACTIONS` and `ask`, all `POST`). */
+  const consolePaths = new Set<string>([
+    ...CONSOLE_ACTIONS.map((n) => ACTIONS[n].path as string),
+    OPTIONAL_ACTIONS.ask.path,
+  ]);
   const teamCalls = new WeakSet<FastifyRequest>();
   const actorOf = o.actorOf ?? ((door: DoorKind): Actor => ownerActor(o.owner.id, door));
 

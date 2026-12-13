@@ -72,7 +72,7 @@ export interface AskFixture {
 }
 
 /**
- * The fixture. The asker reads `shop`, not `payroll`. Three later commits on the control repo
+ * The fixture. The asker reads `control` and `shop`, not `payroll`. Three later commits on the control repo
  * touch only code, so `AGENTS.md` is 3 behind its last change.
  */
 export async function askFixture(): Promise<AskFixture> {
@@ -87,6 +87,7 @@ export async function askFixture(): Promise<AskFixture> {
     });
   }
   const forge = new AccessForge(fake);
+  forge.allow(CONTROL, ASKER.id);
   forge.allow(SHOP, ASKER.id);
   return {
     fake,

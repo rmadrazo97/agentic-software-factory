@@ -635,6 +635,32 @@ describe('the console door (GH-115 part 2)', () => {
     for (const call of calls) expect(call.input).toMatchObject(proof);
   });
 
+  it('the console door holds `ask`, and the service hears who asks', async () => {
+    const heard: unknown[] = [];
+    const solo = createHttpApi({
+      apiToken: TOKEN,
+      consoleApiToken: CONSOLE_TOKEN,
+      owner: OWNER,
+      log: quiet,
+      verifyUser: async () => ({ login: 'ana', id: 7 }),
+      optional: {
+        ask: async (input, caller, user) => {
+          heard.push([input, caller.door, user]);
+          return { claims: [], notFound: true };
+        },
+      },
+    });
+    registerAll(solo);
+    const baseUrl = await solo.listen(0);
+    try {
+      const c = createConsoleApiClient({ baseUrl, apiToken: CONSOLE_TOKEN });
+      expect(await c.ask({ question: 'When do deploys go out?' }, 'ghu_ana')).toEqual({ claims: [], notFound: true });
+      expect(heard).toEqual([[{ question: 'When do deploys go out?' }, 'console', { login: 'ana', id: 7 }]]);
+    } finally {
+      await solo.close();
+    }
+  });
+
   it('a console token with x-asf-door: cli stays console; the CLI token with x-asf-door: console stays cli', async () => {
     expect((await post('/v1/needs-you', CONSOLE_TOKEN, {}, { [DOOR_HEADER]: 'cli' })).status).toBe(200);
     expect((await post('/v1/needs-you', TOKEN, {}, { [DOOR_HEADER]: 'console' })).status).toBe(200);

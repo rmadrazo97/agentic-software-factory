@@ -368,11 +368,11 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     .option('--json', 'print the answer as JSON')
     .action(run(async (o: { json?: boolean }) => instancesCommand(deps, o)));
 
-  // v1.x ASK (wave 1): hidden while no door lists `ask` (the service serves it only with `DeployConfig.ask`).
+  // v1.x ASK (wave 1): off only when the pinned core pack holds no answering agent.
   program
-    .command('ask', { hidden: true })
-    .description('Ask the certified context a question: checked quotes, or not found')
-    .argument('<question>', 'the question (data, at most 1000 characters)')
+    .command('ask')
+    .description('Ask your context files a question: the answer with its source, or "I don\'t know"')
+    .argument('<question>', 'the question, in quotes (at most 1000 characters; 20 questions a day)')
     .option('--json', 'print the answer as JSON')
     .action(
       run(async (question: string, o: { json?: boolean }) => askCommand(deps, (await api()).client, question, o)),

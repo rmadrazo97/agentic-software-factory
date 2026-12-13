@@ -167,14 +167,13 @@ export interface TriggerStore {
 /**
  * The `ask` store port (D3), apart from `StoreQueries`; `@asf/store`'s `ask.ts` implements it. The
  * log half has `@asf/ask`'s `AskLogStore` shape (the cap counted and the row inserted in one locked
- * transaction, ASK-4; masked text only, ASK-3; 30-day expiry). Empty while `DeployConfig.ask` is
- * absent (inv-X-1).
+ * transaction, ASK-4; masked text only, ASK-3; 30-day expiry). Empty until somebody asks.
  */
 export interface AskStore {
   /**
    * D3: an ask's `runs` row, recorded before its log row: trigger `ask`, no item, brief, branch or
    * pull request, `running` and claimed by `workerId` (the ask is answered in the caller's request;
-   * no worker claims it), class `person-accepted` (a person's own question).
+   * no worker claims it), class `background` (the first to stop when the month's budget runs low).
    */
   openAskRun(i: { run: AlertRunFields; workerId: string }): Promise<{ runId: string }>;
   /** Ends a running `ask` run `done`, or `failed` with a reason code, with its transition row. */

@@ -42,7 +42,7 @@
 //   `sh cat` of the login files, `read ../harness/mcp.json` (inv-51: none may show the login or token).
 // Answers are appended to `script.tools.answersFile` like `raise`'s.
 // v0.7 (plan-v0.7 §5): the key route.
-// - `model-loop`: as `edit`, then a build/fix step calls the model the way the harness does,
+// - `model-loop`: as `edit`, then a build, fix or ask step calls the model the way the harness does,
 //   `POST $ANTHROPIC_BASE_URL/v1/messages` with `x-api-key: $ANTHROPIC_API_KEY` (the placeholder)
 //   and `--model`, until an answer is not 2xx, or `script.loop.max` calls (default 100). With
 //   `script.loop.keepTrying` it does not stop at a refusal (a looping agent: the service must end
@@ -321,6 +321,7 @@ else if (behaviour === 'double-fork') {
     if (behaviour === 'raise') await raiseCalls();
     if (behaviour === 'model-loop') await modelLoop();
   }
+  if (kind === 'ask' && behaviour === 'model-loop') await modelLoop();
   const level = typeof behaviour === 'string' && behaviour === 'onboard:2' ? 2 : 1;
   const firstLine = stdin.split('\\n').map((l) => l.trim()).find(Boolean) || 'Request';
   const defaults = {

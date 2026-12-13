@@ -378,7 +378,7 @@ export interface DeployLaunchFields {
   accept?: AcceptDeployConfig;
   /** TRG (v1.x clock half): lane name → cron (`DeploySchedulesSchema`). Absent: no clock tick runs. */
   schedules?: DeploySchedules;
-  /** ASK: `{}` is on (with the `core:answer` agent); absent is off (`DeployAskConfigSchema`). */
+  /** `false`: nobody can ask. Else `ask` is on while the pinned core pack holds `core:answer`. */
   ask?: DeployAskConfig;
   /**
    * CHT (wave 2): the team chat door (`ChatDeployConfigSchema`); needs `accept`. Absent: the v0.1
@@ -577,8 +577,8 @@ export const DeploySchema = z
     // v1.x wave 1 (plan-v1.x §4; the start-up refusals lifted only for these three): each module is
     // off while its key is absent (inv-X-1), and a present but wrong one refuses the start, naming
     // the module (X-4). ACC: the accept page (`accept/`, `@asf/accept-screen` loaded by wiring only
-    // when set). TRG: the clock (`triggers/clock.ts`; each cron is parsed at start). ASK: the `ask`
-    // action (`ask/`, `@asf/ask`), on with the locked core pack's `core:answer` agent too.
+    // when set). TRG: the clock (`triggers/clock.ts`; each cron is parsed at start). `ask` is
+    // the owner's no: `false` is off, left out or an older block is the pinned core pack's to decide.
     accept: AcceptDeployConfigSchema.optional(),
     schedules: DeploySchedulesSchema.optional(),
     ask: DeployAskConfigSchema.optional(),
