@@ -2,7 +2,8 @@
 // data by the pack; no tool, no checkout, no run row. Output: a `DraftBrief`, validated with its
 // Zod shape, masked, and validated again. Anything else fails the item: a bad output is never
 // repaired, truncated or guessed. One exception: assumptions past the total of questions and
-// assumptions are left out (`QUESTIONS_AND_ASSUMPTIONS_MAX`).
+// assumptions are left out (`QUESTIONS_AND_ASSUMPTIONS_MAX`). With a pack that has a place for them,
+// the app's own notes stand before the request on the same stdin (`notes/`).
 import {
   type Actor,
   // AU-16
@@ -34,6 +35,7 @@ import {
 } from '@asf/api';
 import { type RunStepResult, type ServiceContext, StartRefused } from '../context.js';
 import { TRIAGE_TEXT_MAX, triageTextOf } from '../items/text.js';
+import { neutraliseNoteFrames, notesForTriage, type TriageNotes } from '../notes/index.js';
 import { StepDeferred } from '../run/places.js';
 import { recordExplain } from '../visuals/explain.js'; // AU-20
 import { recordVisuals } from '../visuals/index.js';
@@ -330,13 +332,18 @@ async function runTriage(
   budgetMs: number,
 ): Promise<'ran' | 'deferred'> {
   let result: RunStepResult;
+  // The app's notes, only for a pack that has a place for them; a pack without one reads as before.
+  // Read again for every planning step, so a re-triage gets today's.
+  const notes = ctx.pack.triageNotes === true ? await notesOf(ctx, item) : null;
+  // Whether or not there are notes, what looks like their frame in the request or an answer is not ours.
+  const request = ctx.pack.triageNotes === true ? neutraliseNoteFrames(maskedText) : maskedText;
   // GH-118: a long request gets the turns a structured-output retry needs; a short one as before.
   const turns = triageTurnsFor(maskedText.length);
   try {
     result = await ctx.steps.runStep({
       kind: 'triage',
       workItemId: item.id,
-      stdinText: ctx.pack.triageStdin(maskedText),
+      stdinText: ctx.pack.triageStdin(request, notes?.text),
       budgetMs,
       ...(turns !== STEP_LIMITS.triageTurns ? { triageTurns: turns } : {}),
     });
@@ -363,6 +370,7 @@ async function runTriage(
     }
     return 'ran';
   }
+  if (notes !== null) await logNotes(ctx, item, result.stepId, notes);
   // AU-19: offered visuals are split off before the brief's strict validation (not offered: as before).
   const split = splitVisuals(result.result.structured, result.visualsOffered === true);
   // AU-16: so is an offered classification (`kind`, `risk`); not offered: nothing is split.
@@ -418,6 +426,44 @@ async function runTriage(
   }
   return 'ran';
 }
+
+// ---- the app's notes ----
+/**
+ * The notes for `item`'s planning step, or null. A settled-decisions heading or rounds footer in a note
+ * is taken apart as in the request (issue #69); never longer, so the notes stay within their room.
+ */
+async function notesOf(ctx: ServiceContext, item: WorkItem): Promise<TriageNotes | null> {
+  const { redactor } = ctx;
+  const redact = redactor
+    ? async (text: string): Promise<string | null> => {
+        const r = await redactTriageText(redactor, text);
+        return r.ok ? r.text : null;
+      }
+    : null;
+  const notes = await notesForTriage(ctx, item, redact);
+  if (notes === null) return null;
+  const text = neutraliseMarkers(notes.text);
+  return { text, given: { ...notes.given, characters: text.length } };
+}
+
+/** `notes.given`, once the step has run with them. A failed write is a warning: the plan goes on. */
+async function logNotes(ctx: ServiceContext, item: WorkItem, stepId: string, notes: TriageNotes): Promise<void> {
+  try {
+    await ctx.store.appendLog({
+      event: 'notes.given',
+      data: notes.given,
+      workItemId: item.id,
+      runId: null,
+      stepId,
+      decision: 'info',
+      reason: null,
+      actor: 'service',
+    });
+  } catch {
+    ctx.log.warn('intake.triage.notes-unlogged', { key: item.key });
+  }
+}
+// ---- end the app's notes ----
 
 // ---- AU-16 ----
 /**
