@@ -131,6 +131,9 @@ export const ACTION_LEVELS = {
   digest: 'propose',
   getStepInput: 'propose',
   accept: 'build',
+  // GH-115 part 3: owner only in their handlers too (`not-owner`).
+  adjust: 'build',
+  cancel: 'build',
   answer: 'build',
   retry: 'build',
   close: 'build',

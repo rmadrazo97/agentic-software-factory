@@ -45,6 +45,15 @@ forgeContract('FakeForge', async () => {
       revoke: async (u) => forge.allowRead(repo, u, false),
       outage: async (down) => forge.failReads(new Set(down ? (['canRead'] as const) : [])),
     },
+    arrangeCheckRuns: async (sha, runs) => {
+      for (const c of runs) forge.setCheck(repo, sha, c.name, c.status);
+      forge.setAnnotations(
+        repo,
+        sha,
+        runs.flatMap((c) => c.annotations.map((a) => ({ ...a, check: c.name }))),
+      );
+    },
+    arrangeAnnotationOutage: async (down) => forge.failReads(new Set(down ? (['failureAnnotations'] as const) : [])),
     cleanup: () => forge.cleanup(),
   };
 });
@@ -67,6 +76,30 @@ describe('FakeForge scripting', () => {
     await expect(forge.merge(repo, pr.number, c, 't')).rejects.toMatchObject({ code: 'not-mergeable' });
     forge.addReview(repo, pr.number, { authorId: forge.owner.id, state: 'approved', commitSha: c });
     await expect(forge.merge(repo, pr.number, c, 'ASF-1: t')).resolves.toHaveProperty('sha');
+    await forge.cleanup();
+  });
+
+  it('item 3b: a merged PR carries its merge commit, by the service or by hand; a closed one has none', async () => {
+    const forge = new FakeForge();
+    const repo = fakeRepo();
+    await forge.addRepo(repo, { 'a.txt': 'a\n' });
+    const open = async (n: number) => {
+      const branch = `session/ASF-${n}`;
+      const head = await forge.pushAs(repo, branch, { authorId: forge.appId, files: { [`${n}.txt`]: 'x\n' } });
+      const pr = await forge.openPrAs(repo, { branch, title: 't', authorId: forge.appId });
+      forge.addReview(repo, pr.number, { authorId: forge.owner.id, state: 'approved', commitSha: head });
+      return { n: pr.number, head };
+    };
+    const a = await open(1);
+    const byService = await forge.merge(repo, a.n, a.head, 'ASF-1: t');
+    expect((await forge.getPR(repo, a.n)).mergeSha).toBe(byService.sha);
+    const b = await open(2);
+    const byHand = await forge.mergeByOwner(repo, b.n, b.head, 'ASF-2: t');
+    expect(byHand.sha).not.toBe(byService.sha);
+    expect((await forge.getPR(repo, b.n)).mergeSha).toBe(byHand.sha);
+    const c = await open(3);
+    await forge.closePr(repo, c.n);
+    expect((await forge.getPR(repo, c.n)).mergeSha).toBeUndefined();
     await forge.cleanup();
   });
 

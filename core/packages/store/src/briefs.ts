@@ -1,6 +1,8 @@
 import {
   type Actor,
   type Brief,
+  type BriefUndo,
+  BriefUndoSchema,
   briefSha256,
   // AU-16
   type ClassifiedDraft,
@@ -18,7 +20,7 @@ import type { Db } from './db.js';
 import { StoreInputError } from './errors.js';
 import { isUuid, lockItem, moveItemIn } from './items.js';
 import { appendLog, personRef } from './log.js';
-import { BRIEF_COLUMNS, toBrief } from './rows.js';
+import { BRIEF_COLUMNS, RUN_COLUMNS, toBrief, toRun } from './rows.js';
 import { insertRun, runStartFields } from './runs.js';
 
 export async function insertDraftBrief(
@@ -123,6 +125,25 @@ export async function getAcceptedBrief(db: Db, workItemId: string): Promise<Brie
   return rows[0] ? toBrief(rows[0]) : null;
 }
 
+/**
+ * By the merge's log row, as `updated_at` moves. A merge whose row is gone (12 months) is older than
+ * every other: those go by when they were asked for, as an undo of an undo is asked for after it.
+ * An undo stored in a shape that no longer parses is left out: it names nothing that can be trusted.
+ */
+export async function mergedUndos(db: Db): Promise<{ key: string; undo: BriefUndo }[]> {
+  const rows = await db.query<{ key: string; undo: unknown }>(
+    `SELECT i.key, b.body -> 'undo' AS undo FROM briefs b JOIN work_items i ON i.id = b.work_item_id
+      WHERE i.state = 'merged' AND b.status = 'accepted' AND jsonb_exists(b.body, 'undo')
+      ORDER BY (SELECT max(l.id) FROM run_log l WHERE l.work_item_id = i.id
+                   AND l.event = 'merge.decision' AND l.data ->> 'merged' = 'true') DESC NULLS LAST,
+               i.created_at DESC, i.id`,
+  );
+  return rows.flatMap(({ key, undo }) => {
+    const u = BriefUndoSchema.safeParse(undo);
+    return u.success ? [{ key, undo: u.data }] : [];
+  });
+}
+
 export async function acceptBrief(
   db: Db,
   i: {
@@ -138,12 +159,19 @@ export async function acceptBrief(
     rule?: { index: number; commit: string };
     // GH-115 part 2: a console accept's GitHub sign-in time.
     signedInAt?: Date;
+    // GH-115 part 3: an adjust's settled answers (masked JSON), stored as the run's text rows.
+    answers?: { maskedQuestionsJson: string; maskedAnswersJson: string; count: number; textExpiresAt: Date };
   } & RunStart,
 ): Promise<{ brief: Brief; run: Run }> {
   const start = runStartFields(i);
   // AU-1: a rule is named exactly on an accept by rule (the log row's shape refuses anything else).
   if ((i.via === 'rule') !== (i.rule !== undefined)) throw new StoreInputError('brief', 'a rule exactly with via rule');
   if (!isUuid(i.briefId)) throw new StoreConflictError('not-found', 'brief not found');
+  if (i.answers) {
+    // GH-115 part 3: the texts are JSON in the parked formats, one answer per question.
+    checkJsonArray(i.answers.maskedQuestionsJson, i.answers.count, 'questions');
+    checkJsonArray(i.answers.maskedAnswersJson, i.answers.count, 'answers');
+  }
   return db.atomic(async (t) => {
     const found = await t.query(`SELECT ${BRIEF_COLUMNS} FROM briefs WHERE id = $1`, [i.briefId]);
     if (!found[0]) throw new StoreConflictError('not-found', 'brief not found');
@@ -178,7 +206,8 @@ export async function acceptBrief(
        RETURNING ${BRIEF_COLUMNS}`,
       [brief.id, i.acceptedBy, i.at],
     );
-    const run = await insertRun(t, { ...i.run, briefId: brief.id }, 'request');
+    const inserted = await insertRun(t, { ...i.run, briefId: brief.id }, 'request');
+    const run = i.answers ? await storeAcceptAnswers(t, inserted, i.answers) : inserted;
     const common = {
       workItemId: item.id,
       runId: run.id,
@@ -200,12 +229,52 @@ export async function acceptBrief(
         ...(i.rule !== undefined ? { rule: { index: i.rule.index, commit: i.rule.commit } } : {}),
         // GH-115 part 2: the console's GitHub sign-in time, on a console accept only.
         ...(i.signedInAt !== undefined ? { signedInAt: i.signedInAt.toISOString() } : {}),
+        // GH-115 part 3: how many questions an adjust answered (the texts are the run's rows).
+        ...(i.answers !== undefined ? { answers: i.answers.count } : {}),
       },
     });
     await appendLog(t, { ...common, event: 'run.created', data: { trigger: 'request', briefId: brief.id, ...start } });
     await moveItemIn(t, item.id, { from: 'triaged', to: 'queued', actor: i.actor }, { runId: run.id, stepId: null });
     return { brief: toBrief(accepted[0] ?? {}), run };
   });
+}
+
+/** GH-115 part 3: `text` is a JSON array of `count` entries (the service built and masked it). */
+function checkJsonArray(text: string, count: number, what: string): void {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new StoreInputError('brief', `accept ${what}: not JSON`);
+  }
+  if (!Array.isArray(parsed) || parsed.length !== count || count < 1) {
+    throw new StoreInputError('brief', `accept ${what}: one entry per question`);
+  }
+}
+
+/**
+ * GH-115 part 3: an adjust's settled answers, stored as the new run's `question` and `answer` text
+ * rows (the parked formats), in the accept's transaction. Returns the run as it now reads.
+ */
+async function storeAcceptAnswers(
+  t: Db,
+  run: Run,
+  a: { maskedQuestionsJson: string; maskedAnswersJson: string; textExpiresAt: Date },
+): Promise<Run> {
+  const q = await t.query<{ id: string }>(
+    `INSERT INTO run_text (kind, body, expires_at) VALUES ('question', $1, $2) RETURNING id`,
+    [a.maskedQuestionsJson, a.textExpiresAt],
+  );
+  const ans = await t.query<{ id: string }>(
+    `INSERT INTO run_text (kind, body, expires_at) VALUES ('answer', $1, $2) RETURNING id`,
+    [a.maskedAnswersJson, a.textExpiresAt],
+  );
+  const rows = await t.query(
+    `UPDATE runs r SET question_text_id = $2, answer_text_id = $3 WHERE r.id = $1 RETURNING ${RUN_COLUMNS}`,
+    [run.id, q[0]?.id, ans[0]?.id],
+  );
+  if (!rows[0]) throw new StoreConflictError('not-found', 'run not found');
+  return toRun(rows[0]);
 }
 
 /**

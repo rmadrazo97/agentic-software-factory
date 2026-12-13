@@ -59,4 +59,30 @@ describe('decision nonces', () => {
     expect(decisionNoncesOf({ store } as never)).toBe(decisionNoncesOf({ store } as never));
     expect(decisionNoncesOf({ store } as never)).not.toBe(decisionNoncesOf({ store: other } as never));
   });
+  it('GH-115 part 3: an item with no draft gets a nonce bound to (key, null, null, door)', () => {
+    const n = createDecisionNonces();
+    const none = { key: B.key, version: null, sha256: null, door: 'console' as const };
+    const a = n.issue(none, T0);
+    expect(n.consume(a, B, T0)).toBe(false);
+    const b = n.issue(none, T0);
+    expect(n.consume(b, none, T0)).toBe(true);
+  });
+
+  it('GH-115 part 3: consumeIf consumes the nonce whatever the predicate says, and only while live', () => {
+    const n = createDecisionNonces();
+    const seen: unknown[] = [];
+    const a = n.issue(B, T0);
+    expect(
+      n.consumeIf(a, T0, (b) => {
+        seen.push(b);
+        return false;
+      }),
+    ).toBe(false);
+    expect(seen).toEqual([B]);
+    expect(n.consumeIf(a, T0, () => true)).toBe(false);
+    const c = n.issue(B, T0);
+    expect(n.consumeIf(c, later(DECISION_NONCE_TTL_MS), () => true)).toBe(false);
+    const d = n.issue(B, T0);
+    expect(n.consumeIf(d, T0, (b) => b.key === B.key && b.door === B.door)).toBe(true);
+  });
 });

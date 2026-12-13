@@ -24,6 +24,7 @@ import {
   ApiError,
   type ApiErrorBody,
   type ApiErrorCode,
+  actionInputSchema,
   assertDoorHolds,
   CONSOLE_ACTIONS,
   type DoorKind,
@@ -41,14 +42,23 @@ import {
   type OptionalActionInput,
   type OptionalActionName,
   type OptionalActionOutput,
+  OWNER_DECISION_ACTIONS,
   ownerActor,
   personActor,
   StoreConflictError,
   TEAM_CHAT_ACTION_NAMES,
   TEAM_CHAT_ACTIONS,
+  TEAM_CHAT_DECISION_ACTIONS,
+  TEAM_CHAT_DECISION_NAMES,
   type TeamChatActionName,
+  type TeamChatDecisionInput,
+  type TeamChatDecisionName,
+  type TeamChatDecisionOutput,
   type TeamChatInput,
   type TeamChatOutput,
+  UNDO_ACTION,
+  type UndoInput,
+  type UndoOutput,
   USER_TOKEN_HEADER,
   type VerifiedUser,
   VISUAL_NAME_RE,
@@ -88,7 +98,7 @@ export type OptionalActionHandler<N extends OptionalActionName> = (
 
 /** The optional actions a start serves, each only while its module's switch is on (inv-X-1). */
 export interface OptionalActionHandlers {
-  /** v1.x ASK: `DeployConfig.ask` present. Authorized at Propose (asking is a read). */
+  /** v1.x ASK. Authorized at Propose (asking is a read). */
   ask?: OptionalActionHandler<'ask'>;
   // v1.x CHT (wave 2): the `slack` door's link actions, only while `DeployConfig.chat` is set.
   chatWhoami?: OptionalActionHandler<'chatWhoami'>;
@@ -100,7 +110,13 @@ export interface OptionalActionHandlers {
   vmToolchains?: OptionalActionHandler<'vmToolchains'>;
   /** Decision 93: each sandbox slot (bound only with more than one). */
   slots?: OptionalActionHandler<'slots'>;
+  /** V1 plan, item 7: `UNDO_ACTION`, the CLI door's only. */
+  undo?: (input: UndoInput, caller: Caller) => Promise<UndoOutput>;
 }
+
+/** What `optional` may serve: the optional actions, and `undo`, which has its own definition. */
+const SERVABLE = { ...OPTIONAL_ACTIONS, undo: UNDO_ACTION } as const;
+type ServableName = keyof typeof SERVABLE;
 
 /**
  * v1.x CHT (wave 2): the team chat door's person-scoped routes (`TEAM_CHAT_ACTIONS`), bound only
@@ -116,7 +132,22 @@ export interface TeamChatRouteOptions {
   soleApp(): string | null;
   status(p: { person: string; forgeId: number }, i: { key?: string | undefined }): Promise<TeamChatOutput<'status'>>;
   needsYou(p: { person: string; forgeId: number }): Promise<TeamChatOutput<'needsYou'>>;
+  /**
+   * GH-115 part 5: the owner's chat decisions (`TEAM_CHAT_DECISION_ACTIONS`), bound with the team
+   * routes on the team door's token only. Each is called only after `resolve` found the linked
+   * person (unlinked: refused before it, no run-log row); it checks the door, the owner and the item
+   * and writes the run-log row. Absent: none is bound.
+   */
+  decisions?: TeamChatDecisionHandlers;
 }
+
+/** GH-115 part 5: one handler per chat decision route, for the person the chat account resolved to. */
+export type TeamChatDecisionHandlers = {
+  [N in TeamChatDecisionName]: (
+    p: { person: string; forgeId: number },
+    input: TeamChatDecisionInput<N>,
+  ) => Promise<TeamChatDecisionOutput<N>>;
+};
 
 export interface HttpApiOptions {
   /**
@@ -147,7 +178,8 @@ export interface HttpApiOptions {
   slackTeamApiToken?: string | null;
   /**
    * GH-115 part 2: the web console server's own token (`LOCAL_FILES.consoleApiToken`). Only it
-   * gives door `console`, which reaches `CONSOLE_ACTIONS` only (status, needsYou, accept). Null or
+   * gives door `console`, which reaches `CONSOLE_ACTIONS` only (status, needsYou, accept; GH-115
+   * part 3: adjust, cancel, answer). Null or
    * absent: nothing passes as `console`. Equal to any other door's token: refused at start.
    */
   consoleApiToken?: string | null;
@@ -321,9 +353,14 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   const teamPaths = new Set<string>([
     ...TEAM_CHAT_ACTION_NAMES.map((n) => TEAM_CHAT_ACTIONS[n].path as string),
     ...TEAM_LINK_ACTIONS.map((n) => OPTIONAL_ACTIONS[n].path as string),
+    // GH-115 part 5: the chat decision routes, only when they are bound.
+    ...(o.team?.decisions ? TEAM_CHAT_DECISION_NAMES.map((n) => TEAM_CHAT_DECISION_ACTIONS[n].path as string) : []),
   ]);
-  /** GH-115 part 2: the only paths the console's token reaches (`CONSOLE_ACTIONS`, all `POST`). */
-  const consolePaths = new Set<string>(CONSOLE_ACTIONS.map((n) => ACTIONS[n].path as string));
+  /** GH-115 part 2: the only paths the console's token reaches (`CONSOLE_ACTIONS` and `ask`, all `POST`). */
+  const consolePaths = new Set<string>([
+    ...CONSOLE_ACTIONS.map((n) => ACTIONS[n].path as string),
+    OPTIONAL_ACTIONS.ask.path,
+  ]);
   const teamCalls = new WeakSet<FastifyRequest>();
   const actorOf = o.actorOf ?? ((door: DoorKind): Actor => ownerActor(o.owner.id, door));
 
@@ -363,6 +400,9 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     const base: Caller = { door, owner: { ...o.owner }, actor: actorOf(door), ...extra };
     // `accept` binds its own person from its `userToken` (intake/accept.ts), whatever door token sent it.
     if (!o.authorizeCall || name === 'accept') return base;
+    // GH-115 part 3: a console decision verifies the owner's own `userToken` in its handler
+    // (`intake/decision.ts`); the console's token is no person's credential.
+    if (door === 'console' && (OWNER_DECISION_ACTIONS as readonly string[]).includes(name)) return base;
     if (user === null && STOP_ACTIONS.includes(name)) return base;
     const a = await o.authorizeCall({ forgeId: user?.id ?? o.owner.id, ownerToken: user === null }, name);
     if (!a.ok) {
@@ -405,7 +445,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       }
       teamCalls.add(req);
     }
-    // GH-115 part 2: the console's token reaches its three actions only, before any body is read.
+    // GH-115 part 2: the console's token reaches its own actions only, before any body is read.
     if (found.door === 'console' && (req.method !== 'POST' || !consolePaths.has((req.url ?? '').split('?')[0] ?? ''))) {
       o.log.warn('http.door_refused', { action: 'console-only', door: found.door });
       return send(reply, 'forbidden', 'the console door holds no such action', 'door');
@@ -573,7 +613,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       const handler = handlers.get(name);
       if (!handler) return send(reply, 'unavailable', 'action not available', 'no-handler');
 
-      const input = def.input.safeParse(req.body ?? {});
+      // GH-115 part 3: the console's own input carries its proof; any other door's never does.
+      const input = actionInputSchema(name, door as DoorKind).safeParse(req.body ?? {});
       if (!input.success) {
         const fields = [...new Set(input.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
         return send(reply, 'invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
@@ -618,11 +659,11 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
 
   // v1.x (wave 1): each optional action the start serves, behind the same guards as the catalogue's.
   const optional = o.optional ?? {};
-  const optionalNames = (Object.keys(optional) as OptionalActionName[]).filter(
-    (n) => Object.hasOwn(OPTIONAL_ACTIONS, n) && optional[n as keyof OptionalActionHandlers] !== undefined,
+  const optionalNames = (Object.keys(optional) as ServableName[]).filter(
+    (n) => Object.hasOwn(SERVABLE, n) && optional[n as keyof OptionalActionHandlers] !== undefined,
   );
   /** The level an optional action needs, as the catalogue action it reads like (asking is a read). */
-  const optionalLevelAs: Readonly<Record<OptionalActionName, HttpActionName>> = {
+  const optionalLevelAs: Readonly<Record<ServableName, HttpActionName>> = {
     ask: 'status',
     chatWhoami: 'status',
     chatLinkCode: 'status',
@@ -634,6 +675,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     vmToolchains: 'status',
     // Decision 93: a read of the slots.
     slots: 'status',
+    undo: UNDO_ACTION.levelAs,
   };
   // ---- v1.x CHT (wave 2): the team chat door's routes (`slack` only; bound only while on) ----
   /** One team call: `slack` door, linked person, that person's level now, then the action as them. */
@@ -742,15 +784,88 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   }
   // ---- end v1.x CHT ----
 
+  // ---- GH-115 part 5: the owner's chat decisions (team door token only; bound only while on) ----
+  /**
+   * One chat decision call: the team door's own token (never the pinned v0.1 Slack door's or the
+   * CLI's: `door`), no user token, the input, then the chat account resolved through the link book
+   * (`unlinked`: refused here, before any handler, and no run-log row; the operator line never holds
+   * the chat user ID). The handler checks the door setting, the owner and the item, and logs.
+   */
+  async function runTeamDecision(
+    name: TeamChatDecisionName,
+    door: HttpDoor,
+    teamCall: boolean,
+    raw: unknown,
+    userToken: unknown,
+  ): Promise<unknown> {
+    const team = o.team;
+    const decisions = team?.decisions;
+    const def = TEAM_CHAT_DECISION_ACTIONS[name];
+    if (!team || !decisions || door !== 'slack' || !teamCall)
+      throw new ApiError('forbidden', `the ${door} door does not hold ${def.name}`, 'door');
+    if (userToken !== undefined) throw new ApiError('invalid-input', 'a team call carries no user token', 'user-token');
+    const parsed = def.input.safeParse(raw ?? {});
+    if (!parsed.success) {
+      const fields = [...new Set(parsed.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
+      throw new ApiError('invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
+    }
+    const input = parsed.data as TeamChatDecisionInput<TeamChatDecisionName>;
+    const p = await team.resolve(input.chatUser);
+    if (!p) throw new ApiError('forbidden', 'this chat account is not linked; type `/factory link`', 'unlinked');
+    const handler = decisions[name] as (
+      p: { person: string; forgeId: number },
+      i: TeamChatDecisionInput<TeamChatDecisionName>,
+    ) => Promise<unknown>;
+    const checked = def.output.safeParse(await handler(p, input));
+    if (!checked.success) {
+      o.log.error('http.bad_output', { action: def.name });
+      throw new ApiError('internal', 'internal error', 'bad-output');
+    }
+    return checked.data;
+  }
+  if (o.team?.decisions) {
+    for (const name of TEAM_CHAT_DECISION_NAMES) {
+      const def = TEAM_CHAT_DECISION_ACTIONS[name];
+      app.post(def.path, async (req: FastifyRequest, reply: FastifyReply) => {
+        const door = doorByRequest.get(req);
+        if (door === undefined) return send(reply, 'forbidden', 'unknown door', 'door');
+        try {
+          const out = await runTeamDecision(name, door, teamCalls.has(req), req.body, req.headers[USER_TOKEN_HEADER]);
+          o.log.info('http.ok', { action: def.name, door });
+          return reply.code(200).type('application/json').send(out);
+        } catch (e) {
+          if (e instanceof ApiError) {
+            o.log.info('http.refused', { action: def.name, door, code: e.code, rule: e.rule ?? null });
+            return send(reply, e.code, e.message, e.rule);
+          }
+          if (e instanceof StoreConflictError) {
+            return e.code === 'not-found'
+              ? send(reply, 'not-found', 'not found')
+              : send(reply, 'conflict', 'state changed; try again', e.code);
+          }
+          const u = unexpected(e);
+          o.log.error('http.handler_failed', {
+            action: def.name,
+            door,
+            error: e instanceof Error ? e.name : 'unknown',
+            ...ruleOf(u),
+          });
+          return send(reply, u.code, u.message, u.rule);
+        }
+      });
+    }
+  }
+  // ---- end GH-115 part 5 ----
+
   async function runOptional(
-    name: OptionalActionName,
+    name: ServableName,
     door: DoorKind,
     raw: unknown,
     user: VerifiedUser | null,
     extra: Pick<Caller, 'sessionUserId'> = {},
     teamCall = false,
   ): Promise<unknown> {
-    const def = OPTIONAL_ACTIONS[name];
+    const def = SERVABLE[name];
     const handler = optional[name as keyof OptionalActionHandlers];
     if (!handler || !(def.doors as readonly string[]).includes(door)) {
       throw new ApiError('forbidden', `the ${door} door does not hold ${name}`, 'door');
@@ -774,7 +889,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     return checked.data;
   }
   for (const name of optionalNames) {
-    const def = OPTIONAL_ACTIONS[name];
+    const def = SERVABLE[name];
     app.post(def.path as string, async (req: FastifyRequest, reply: FastifyReply) => {
       // AU-17: off, the route answers as the not-found handler does (as if unbound: X-1).
       if (name === 'learnSuggestions' && o.learnOn?.() !== true) return send(reply, 'not-found', 'no such action');
@@ -836,8 +951,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     }
     const handler = handlers.get(name as HttpActionName);
     if (!handler) throw new ApiError('unavailable', 'action not available', 'no-handler');
-    const def = ACTIONS[name];
-    const input = def.input.safeParse(raw ?? {});
+    const input = actionInputSchema(name, who.door).safeParse(raw ?? {});
     if (!input.success) {
       const fields = [...new Set(input.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
       throw new ApiError('invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
@@ -874,7 +988,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       });
       throw u;
     }
-    const checked = def.output.safeParse(out);
+    const checked = ACTIONS[name].output.safeParse(out);
     if (!checked.success) {
       o.log.error('invoke.bad_output', { action: name });
       throw new ApiError('internal', 'internal error', 'bad-output');
@@ -886,7 +1000,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   return {
     server: app,
     invoker: { call: invoke },
-    optionalActions: () => [...optionalNames],
+    optionalActions: () => optionalNames.filter((n) => n !== 'undo'),
     async invokeOptional(name, input, who) {
       try {
         const user = who.user ? { login: String(who.user.login), id: Number(who.user.id) } : null;

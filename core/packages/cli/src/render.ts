@@ -18,7 +18,9 @@ import {
   NEEDS_YOU_RAISED_MAX,
   type NeedsYouRow,
   noChangeLine,
+  type OpenItemRow,
   PERSON_CLOSE_REASONS,
+  type PlainWho,
   type RunLogEntryWire,
   type RunReason,
   type SessionInput,
@@ -29,6 +31,7 @@ import {
   terminalClean,
   terminalLine,
 } from '@asf/api';
+import { answerRunCommand, draftNext, draftQuestions } from './answer-command.js';
 import { renderAutoMergeSwitch } from './render-auto-merge.js';
 import { BUDGET_REASON_NOTES, renderBudgetConfig, renderSpend, spendMarker } from './render-budget.js';
 import { deniedMarker, renderSandbox, renderSandboxConfig, SANDBOX_REASON_NOTES } from './render-sandbox.js';
@@ -90,6 +93,7 @@ export function renderBrief(key: string, b: BriefView): string {
   });
   // GH-121 spec 2: the outside sources the work reads, so the person accepts them knowingly.
   if (b.network) out.push('', ...networkLines(b.network));
+  if (b.undo) out.push('', ...undoLines(b.undo));
   return out.join('\n');
 }
 
@@ -98,6 +102,24 @@ export function networkLines(n: { sources: readonly { url: string; pin: string }
   return [
     `Needs a network read (${n.sources.length} source${n.sources.length === 1 ? '' : 's'})`,
     ...n.sources.map((s, i) => `  ${i + 1}. ${line(s.url)}  pin: ${line(s.pin)}`),
+  ];
+}
+
+/** A moment as an undo's brief words it (`undoBrief`), so a person can compare the two. */
+export const utcMinute = (at: string): string => `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+
+/**
+ * V1 plan, item 7: what an undo's brief carries beside its words. The accepted hash covers it, so all
+ * of it is shown.
+ */
+export function undoLines(u: NonNullable<BriefView['undo']>): string[] {
+  return [
+    `Undo (by git, on commit ${u.head})`,
+    u.kind === 'take-back'
+      ? `  takes back ${u.key}: commit ${u.commit}`
+      : `  goes back to commit ${u.commit} of ${utcMinute(u.at)} (${u.at}): ${u.changes} change${u.changes === 1 ? '' : 's'} out`,
+    ...(u.kind === 'go-back' && u.keys ? [`  takes back ${u.keys.join(', ')}`] : []),
+    `  result: git tree ${u.tree}`,
   ];
 }
 
@@ -115,7 +137,7 @@ export function renderQuestions(key: string, questions: readonly QuestionView[])
     out.push(`  ${q.n}. ${line(q.text)}`);
     out.push(`     recommended: ${line(q.recommended)}`);
   }
-  out.push(`Answer all at once: factory answer ${key} <n> "<text>" | <n> --recommended ...`);
+  out.push(`Answer all at once: ${answerRunCommand(key)} <n> "<text>" | <n> --recommended ...`);
   return out.join('\n');
 }
 
@@ -161,6 +183,30 @@ export function renderOrigin(i: {
   if (i.origin !== 'agent') return '';
   const n = i.occurrences ?? 1;
   return `raised by an agent   evidence: ${evidenceText(i.evidence)}   occurrences: ${n}`;
+}
+
+/** V1 plan, item 8: who acts next, in words (`next:` is the command's); nobody once a request ended. */
+const WHO_WORDS: Readonly<Record<PlainWho, string>> = {
+  factory: 'the factory acts next',
+  requester: 'the person who asked acts next',
+  owner: 'the owner acts next',
+  nobody: '',
+};
+
+/**
+ * V1 plan, item 8: how far a request is, the service's sentence for it, who acts next and why work
+ * went back, as the service sent them. '' without them: an older service.
+ */
+export function renderPlain(i: Pick<OpenItemRow, 'plain' | 'progress'>): string {
+  const { plain, progress } = i;
+  return [
+    progress ? `${progress.percent}%` : '',
+    plain ? line(plain.text) : '',
+    plain ? WHO_WORDS[plain.who] : '',
+    progress?.back ? line(progress.back) : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 function check(name: string, c: { status: string; rule?: string | undefined }, extra = ''): string {
@@ -274,9 +320,28 @@ export function renderFactoryStatus(
       out.push(
         `  ${i.key.padEnd(9)} ${line(i.app)}  ${i.state}${i.reason ? ` (${i.reason})` : ''}${run}${i.tier ? ` ${i.tier}` : ''}${incomplete}${raised}${would}${denied}${spend}  ${line(i.title ?? '(triage running)')}${pr}`,
       );
+      const plain = renderPlain(i);
+      if (plain) out.push(`  ${''.padEnd(9)} ${plain}`);
     }
   }
+  const live = lastMerged(s);
+  if (live.length > 0) out.push('', 'Live');
+  for (const i of live) {
+    out.push(`  ${i.key.padEnd(9)} ${line(i.app)}  ${mergedWhat(i)}  ${line(i.title ?? '(no title)')}`);
+  }
   return out.join('\n');
+}
+
+/** How many merged requests `factory status` shows. */
+const LIVE_MAX = 3;
+
+/** The last merged requests, newest first; none from an older service. */
+export const lastMerged = (s: FactoryStatus): OpenItemRow[] => (s.merged ?? []).slice(0, LIVE_MAX);
+
+/** The day a request was merged (nothing moves it after that), and the service's sentence once it was taken back. */
+export function mergedWhat(i: OpenItemRow): string {
+  const on = `merged ${i.updatedAt.slice(0, 10)}`;
+  return i.takenBackBy ? `${on} · ${renderPlain(i)}` : on;
 }
 
 /** GH-104: the status words of a verify that did not finish; null when it did (or no run). */
@@ -299,6 +364,8 @@ export function renderItemHeader(s: ItemStatus, now: Date, month?: string): stri
   const i = s.item;
   const out: string[] = [];
   out.push(`${i.key}  ${line(i.app)}  ${line(i.title ?? '(triage running)')}`);
+  const plain = renderPlain(i);
+  if (plain) out.push(plain);
   out.push(
     `state: ${i.state}${i.reason ? ` (${i.reason})` : ''}${i.route ? `   route: ${i.route}` : ''}${i.parentKey ? `   from: ${i.parentKey}` : ''}`,
   );
@@ -344,7 +411,9 @@ export function renderItemHeader(s: ItemStatus, now: Date, month?: string): stri
     if (r.attempts) out.push(`requeued after a crash: ${r.attempts} of ${MAX_ATTEMPTS}`);
     if (r.controlPr) out.push(`control pr: #${r.controlPr.number} ${line(r.controlPr.url)}`);
     if (r.state === 'waiting' && r.waitKind === 'answer') {
-      out.push(r.questions?.length ? renderQuestions(i.key, r.questions) : `questions parked: factory answer ${i.key}`);
+      out.push(
+        r.questions?.length ? renderQuestions(i.key, r.questions) : `questions parked: ${answerRunCommand(i.key)}`,
+      );
     }
     // GH-143: the step's blocker (masked reason); the ways out are `factory kill` or the expiry.
     if (r.state === 'waiting' && r.waitKind === 'blocked') {
@@ -363,7 +432,7 @@ export function renderItemHeader(s: ItemStatus, now: Date, month?: string): stri
     out.push(`step: ${st.kind} #${st.seq} ${st.state}${why}   ${formatElapsed(end - Date.parse(st.startedAt))}`);
   }
   if (s.brief && s.brief.status === 'draft') {
-    out.push(`brief: draft v${s.brief.version}, waiting for you: ${acceptCommand(i.key)}`);
+    out.push(`brief: draft v${s.brief.version}, waiting for you: ${draftNext(i.key, draftQuestions(s)).next}`);
   }
   return out.join('\n');
 }
@@ -406,6 +475,11 @@ export function triageHasText(reason: string): boolean {
   return reason !== 'expired' && reason !== 'hidden-text';
 }
 
+/** V1 plan, item 4: the service's sentence (ready, or why it needs a decision); '' from an older service. */
+function said(r: Extract<NeedsYouRow, { kind: 'run-pr' | 'failed-run' }>): string {
+  return r.handOver ? `  ${line(r.handOver.reason)}` : '';
+}
+
 function needsYouRow(r: NeedsYouRow): string {
   switch (r.kind) {
     // v0.5: never a title or text, only the agent's name, codes and counts (inv-41). The person
@@ -413,16 +487,16 @@ function needsYouRow(r: NeedsYouRow): string {
     case 'raised':
       return `  ${r.key.padEnd(9)} ${line(r.app)}  raised by ${line(r.raisedBy)}  [evidence checked, ${r.occurrences} occurrence${r.occurrences === 1 ? '' : 's'}]  ${acceptCommand(r.key)} | factory close ${r.key} --reason <${PERSON_CLOSE_REASONS.join('|')}>`;
     case 'brief':
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  [${r.route}, ${r.acceptanceCount} criteria, ${r.questionCount} questions]  ${r.acceptable ? acceptCommand(r.key) : 'this service cannot accept its route'}`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  [${r.route}, ${r.acceptanceCount} criteria, ${r.questionCount} questions]  ${r.acceptable ? draftNext(r.key, r.questionCount).next : 'this service cannot accept its route'}`;
     case 'run-pr':
       // AU-12: `needs you: conflict` when the service handed a conflict with the base to the owner.
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}${r.tierReasons.length ? ` [${r.tierReasons.join(', ')}]` : ''}${r.needs === 'conflict' ? '  needs you: conflict (merge the base branch and push)' : ''}  ${line(r.prUrl)}${controlPr(r.controlPr)}`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}${r.tierReasons.length ? ` [${r.tierReasons.join(', ')}]` : ''}${r.needs === 'conflict' && !r.handOver ? '  needs you: conflict (merge the base branch and push)' : ''}${said(r)}  ${line(r.prUrl)}${controlPr(r.controlPr)}`;
     case 'failed-run':
       // GH-105: a no-change run says its reason (or that it is missing) and its one next action.
       if (r.noChange && isNoChangeKind(r.reason)) {
         return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${line(noChangeLine(r.reason, r.noChange.reason, r.noChange.next, r.key))}`;
       }
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  failed (${r.reason})${r.branch ? `  branch ${line(r.branch)}` : ''}${r.prUrl ? `  ${line(r.prUrl)}` : ''}${controlPr(r.controlPr)}  factory retry ${r.key}`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  failed (${r.reason})${said(r)}${r.branch ? `  branch ${line(r.branch)}` : ''}${r.prUrl ? `  ${line(r.prUrl)}` : ''}${controlPr(r.controlPr)}  factory retry ${r.key}`;
     case 'failed-triage':
       // GH-118: `retry` triages the stored request text again (refused when none is stored). An
       // agent-raised one is closed instead (v0.5 review F1); the row does not say which it is.
@@ -443,7 +517,7 @@ function needsYouRow(r: NeedsYouRow): string {
       return `  ${r.key.padEnd(9)} ${line(r.app)}  #${r.prNumber} ${line(r.title)}  review brief: ${r.reviewBrief.verdict} on ${r.headSha.slice(0, 12)}  ${line(r.reviewBrief.url)}`;
     // v0.3 §3.1: never the question text here; `factory answer <key>` shows it to the requester.
     case 'question':
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  question  ${r.count} parked until ${r.expiresAt}  factory answer ${r.key}`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  question  ${r.count} parked until ${r.expiresAt}  ${answerRunCommand(r.key)}`;
   }
 }
 

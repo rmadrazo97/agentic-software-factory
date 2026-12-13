@@ -71,7 +71,7 @@ import type {
   VerifyIncompleteCause,
   WaitKind,
 } from './states.js';
-import type { BriefBody, ClassifiedDraft, DraftBrief, StepKind } from './steps.js';
+import type { BriefBody, BriefUndo, ClassifiedDraft, DraftBrief, RunStepKind } from './steps.js';
 import type { AlertFieldValue } from './triggers.js';
 import type { IsoWeek } from './week.js';
 
@@ -167,14 +167,13 @@ export interface TriggerStore {
 /**
  * The `ask` store port (D3), apart from `StoreQueries`; `@asf/store`'s `ask.ts` implements it. The
  * log half has `@asf/ask`'s `AskLogStore` shape (the cap counted and the row inserted in one locked
- * transaction, ASK-4; masked text only, ASK-3; 30-day expiry). Empty while `DeployConfig.ask` is
- * absent (inv-X-1).
+ * transaction, ASK-4; masked text only, ASK-3; 30-day expiry). Empty until somebody asks.
  */
 export interface AskStore {
   /**
    * D3: an ask's `runs` row, recorded before its log row: trigger `ask`, no item, brief, branch or
    * pull request, `running` and claimed by `workerId` (the ask is answered in the caller's request;
-   * no worker claims it), class `person-accepted` (a person's own question).
+   * no worker claims it), class `background` (the first to stop when the month's budget runs low).
    */
   openAskRun(i: { run: AlertRunFields; workerId: string }): Promise<{ runId: string }>;
   /** Ends a running `ask` run `done`, or `failed` with a reason code, with its transition row. */
@@ -358,11 +357,11 @@ export interface ExportRunColumns {
 /** The `run_steps` row of a `step.ended` row (the step span and its `generation`, 3.1 step 4). */
 export interface ExportStepColumns {
   stepId: string;
-  kind: StepKind;
+  kind: RunStepKind;
   startedAt: Date;
   /** Null only if the step row was never ended (the log row says it was: treat as `startedAt`). */
   endedAt: Date | null;
-  /** `build` or `fix` with a commit: `commitsExported` 1, else 0. */
+  /** `build`, `fix` or `undo` with a commit: `commitsExported` 1, else 0. */
   commitSha: string | null;
 }
 
@@ -643,6 +642,8 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
   /** Highest version, any status. */
   getLatestBrief(workItemId: string): Promise<Brief | null>;
   getAcceptedBrief(workItemId: string): Promise<Brief | null>;
+  /** Every merged undo with what its accepted brief takes back, the newest merge first. */
+  mergedUndos(): Promise<{ key: string; undo: BriefUndo }[]>;
   /**
    * Accept: the brief must be the latest `draft`, at `version`, with `sha256`, unexpired. Marks it
    * `accepted`, creates the run (`queued`), moves the item `triaged → queued`, logs
@@ -668,6 +669,14 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
       rule?: { index: number; commit: string };
       /** GH-115 part 2: a console accept's GitHub sign-in time (`brief.accepted.signedInAt`). */
       signedInAt?: Date;
+      /**
+       * GH-115 part 3: an `adjust { mode: 'accept' }`: the draft's questions and the owner's answers,
+       * masked JSON in the parked formats (`ParkedQuestionsSchema`, `ParkedAnswersSchema`). Stored as
+       * the new run's `question` and `answer` text rows (`question_text_id`, `answer_text_id`), so
+       * the run's first step reads them as settled answers, as after `answer`; `count` is logged as
+       * `brief.accepted.answers`. Absent: a plain accept, unchanged.
+       */
+      answers?: { maskedQuestionsJson: string; maskedAnswersJson: string; count: number; textExpiresAt: Date };
     } & RunStart,
   ): Promise<{ brief: Brief; run: Run }>;
   /**
@@ -762,7 +771,7 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
     runId: string | null;
     /** v0.8 (request V8-1 §4): null only for a replay run's build step (`runId` of a `replay` run). */
     workItemId: string | null;
-    kind: StepKind;
+    kind: RunStepKind;
     mcpTokenHash: string | null;
     /** v0.2: the reviewed head of a run-less `verify` step; omit otherwise. */
     commitSha?: string;
@@ -1022,7 +1031,8 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
    * `created_at` is before `olderThan`, or more than `TEXT_TTL_DAYS` before the database's `now()`
    * (a backstop, review m3), and whose item has no run in `BRIEF_HOLDING_RUN_STATES` (*ours*, plan
    * §13 call 3: a running or waiting run's brief waits until the run ends; a queued run's does
-   * not, review m3). `sha256`, version and acceptor stay. Returns the briefs redacted. The caller
+   * not, review m3). An accepted undo keeps `{ undo }`, which holds no text: `mergedUndos` reads
+   * it. `sha256`, version and acceptor stay. Returns the briefs redacted. The caller
    * writes `text.expired` when this or `deleteExpiredTexts` changed anything.
    */
   redactBriefs(i: { olderThan: Date }): Promise<number>;

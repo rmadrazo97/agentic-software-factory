@@ -184,6 +184,17 @@ export async function runVerifyStep(
   return { outcome, truncated, turns };
 }
 
+/**
+ * The numbers (from 1, in the accepted brief's order) of the criteria the review did not find met:
+ * `no`, `unclear` or not answered. Empty exactly when `allCriteriaMet`: an answer past the last
+ * criterion that is not `yes` names none of them, so all of them stay open (fail closed).
+ */
+export function openCriteria(review: ReviewBrief, criteria: number): number[] {
+  const all = Array.from({ length: Math.max(1, criteria) }, (_, i) => i + 1);
+  const open = all.filter((n) => review.acceptance[n - 1]?.met !== 'yes');
+  return open.length > 0 || allCriteriaMet(review, criteria) ? open : all;
+}
+
 /** The step's review brief, validated and masked; null for a bad or missing output. */
 export function parseReview(result: RunStepResult): ReviewBrief | null {
   // AU-20: an offered `explain` is split off before the strict parse (not offered: as before).
@@ -394,6 +405,7 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
           diffTruncated: truncated,
           statusSet,
           turns,
+          open: openCriteria(review, brief.body.acceptance.length),
         },
         decision: 'ok',
       });

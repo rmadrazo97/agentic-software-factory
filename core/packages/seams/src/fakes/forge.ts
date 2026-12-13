@@ -10,6 +10,7 @@
 // v0.8 (plan-v0.8 §5): the five reads, scripted per repo (`setTeams`, `setReviewEvents`, `setEvents`,
 // `setAdvisories`; `codeowners` reads the file from the repo at `ref`), and `failReads` to make any of
 // them throw `ForgeError('unavailable')` (the fail-closed cases: forge down → non-member, no owner).
+// Item 3b: `failureAnnotations` (`setAnnotations`, on checks set with `setCheck`), and `Pr.mergeSha`.
 // Decision 60: `permission` (`setPermission`; unscripted, the repo's account owner is admin).
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -21,9 +22,11 @@ import { isFactoryBranch, LOCKFILE_MAX_DEPTH, LOCKFILE_TABLE, type LockfileName 
 import type { LockfileRef } from '../advisory.js';
 import { ForgeError } from '../errors.js';
 import { commitFiles, git, revParse } from '../git.js';
+import { FAILURE_ANNOTATION_LIMITS } from '../rules.js';
 import type {
   BranchRules,
   ClosedPr,
+  FailureAnnotation,
   Forge,
   ForgeAdvisory,
   ForgeCheckStatus,
@@ -63,10 +66,17 @@ interface RepoState {
   foreignComments: Map<number, string[]>;
   checks: Map<string, Map<string, ForgeCheckStatus>>;
   statusDescriptions: Map<string, Map<string, string>>;
+  /** Item 3b: by commit, in the order scripted (`setAnnotations`). */
+  annotations: Map<string, FakeAnnotation[]>;
   branchAuthors: Map<string, number | null>;
   rules: Map<string, BranchRules>;
   installation: { permissions: Record<string, string>; ownerId: number; private: boolean };
   refCreate: 'refused' | 'created';
+}
+
+/** Item 3b: one annotation on a check run, of any level; `failureAnnotations` gives the failures only. */
+export interface FakeAnnotation extends FailureAnnotation {
+  level: 'notice' | 'warning' | 'failure';
 }
 
 /** One `setStatus` call, as recorded by `FakeForge.statusWrites` (v0.2: "not rewritten when unchanged"). */
@@ -199,6 +209,7 @@ export class FakeForge implements Forge {
       foreignComments: new Map(),
       checks: new Map(),
       statusDescriptions: new Map(),
+      annotations: new Map(),
       branchAuthors: new Map([['main', this.owner.id]]),
       rules: new Map([['main', { ...FAKE_DEFAULT_RULES }]]),
       installation: {
@@ -366,6 +377,14 @@ export class FakeForge implements Forge {
     const m = s.checks.get(sha) ?? new Map<string, ForgeCheckStatus>();
     m.set(name, status);
     s.checks.set(sha, m);
+  }
+
+  /** Item 3b: every annotation on `sha`, as CI tools wrote them (replaces the earlier ones). */
+  setAnnotations(repo: Repo, sha: string, annotations: FakeAnnotation[]): void {
+    this.state(repo).annotations.set(
+      sha,
+      annotations.map((a) => ({ ...a })),
+    );
   }
 
   setBranchRules(repo: Repo, branch: string, rules: BranchRules): void {
@@ -591,6 +610,22 @@ export class FakeForge implements Forge {
     return m ? [...m.entries()].map(([name, status]) => ({ name, status })) : [];
   }
 
+  async failureAnnotations(r: Repo, sha: string): Promise<FailureAnnotation[]> {
+    this.down('failureAnnotations');
+    const s = this.state(r);
+    const checks = s.checks.get(sha);
+    return (s.annotations.get(sha) ?? [])
+      .filter((a) => a.level === 'failure' && checks?.get(a.check) === 'failure')
+      .slice(0, FAILURE_ANNOTATION_LIMITS.max)
+      .map(({ check, path, line, title, message }) => ({
+        check,
+        path,
+        line,
+        title,
+        message: message.slice(0, FAILURE_ANNOTATION_LIMITS.message),
+      }));
+  }
+
   async setStatus(
     r: Repo,
     sha: string,
@@ -663,7 +698,7 @@ export class FakeForge implements Forge {
       await git(['commit-tree', tree, '-p', main as string, '-m', title], { gitDir: s.origin })
     ).stdout.trim();
     await git(['update-ref', `refs/heads/${s.defaultBranch}`, sha, main as string], { gitDir: s.origin });
-    p.frozen = { ...pr, state: 'merged' };
+    p.frozen = { ...pr, state: 'merged', mergeSha: sha };
     p.state = 'merged';
     this.merges.push({ repo: r, prNumber: n, headSha: pr.headSha });
     return { sha };
@@ -940,7 +975,7 @@ export class FakeForge implements Forge {
   }
 }
 
-/** The v0.8 reads (and v1.x's `canRead`) `FakeForge.failReads` can take down. */
+/** The v0.8 reads (and v1.x's `canRead`, item 3b's `failureAnnotations`) `FakeForge.failReads` can take down. */
 export type FakeForgeRead =
   | 'teams'
   | 'codeowners'
@@ -949,7 +984,8 @@ export type FakeForgeRead =
   | 'advisories'
   | 'permission'
   | 'lockfiles'
-  | 'canRead';
+  | 'canRead'
+  | 'failureAnnotations';
 
 /** Where GitHub looks for `CODEOWNERS`, in its order. */
 const CODEOWNERS_PATHS = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'] as const;

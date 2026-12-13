@@ -190,7 +190,8 @@ describe('opaque IDs and reach', () => {
     expect(a.ok && b.ok && a.person.opaqueId === b.person.opaqueId).toBe(true);
     const actor = personActor(a.ok ? a.person.opaqueId : '', 'cli');
     expect(actor).toMatch(PERSON_ACTOR_RE);
-    expect(actor).not.toContain(String(SHIP));
+    // As a number of its own: a random ID may hold the same three digits.
+    expect(actor).not.toMatch(new RegExp(`(^|[^0-9a-z])${SHIP}([^0-9a-z]|$)`));
   });
 
   it('merge reach follows the level (F-005)', () => {

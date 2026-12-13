@@ -18,10 +18,14 @@ const quoted = (list: string | undefined) => list?.match(/'[^']+'/g)?.map((w) =>
 describe('GH-143 blocked migration file', () => {
   const text = readFileSync(`${migrationsDir}/${MIGRATION}`, 'utf8');
 
-  it('sorts after every earlier migration', () => {
+  it('sorts after every earlier migration; only the undo’s two follow it', () => {
     const files = readdirSync(migrationsDir).filter((f) => f.endsWith('.sql'));
     expect(files).toContain(MIGRATION);
-    expect(files.filter((f) => f !== MIGRATION).every((f) => f.localeCompare(MIGRATION) < 0)).toBe(true);
+    expect(
+      files
+        .filter((f) => f !== MIGRATION && !/_undo_(step|kept)\.sql$/.test(f))
+        .every((f) => f.localeCompare(MIGRATION) < 0),
+    ).toBe(true);
   });
 
   it('names exactly the api’s wait kinds and text kinds, every earlier value kept', () => {

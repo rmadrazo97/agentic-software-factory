@@ -37,6 +37,10 @@ const outputs: { [N in HttpActionName]?: ActionOutput<N> } = {
   retry: { key: 'ASF-1', runId: '00000000-0000-4000-8000-000000000001', state: 'queued' },
   accept: { key: 'ASF-1', runId: '00000000-0000-4000-8000-000000000001', state: 'queued' },
   needsYou: { rows: [], briefsTotal: 0, openSessionPrs: 0, forgeUnavailable: false },
+  // GH-115 part 3.
+  adjust: { key: 'ASF-1', state: 'created' },
+  cancel: { key: 'ASF-1', state: 'cancelled' },
+  answer: { key: 'ASF-1', runId: '00000000-0000-4000-8000-000000000001', state: 'queued' },
 };
 
 function registerAll(a: HttpApi): void {
@@ -202,6 +206,40 @@ describe('refusals', () => {
     expect(() => createHttpApi({ apiToken: TOKEN, slackApiToken: TOKEN, owner: OWNER, log: quiet })).toThrow(
       HttpSetupError,
     );
+  });
+
+  it('V1 plan, item 7: `undo` is served to the CLI door only, at the level it names', async () => {
+    const asked: string[] = [];
+    const solo = createHttpApi({
+      apiToken: TOKEN,
+      slackApiToken: SLACK_TOKEN,
+      owner: OWNER,
+      log: quiet,
+      optional: { undo: async () => ({ state: 'nothing', notUndone: { total: 0, rows: [] } }) },
+      authorizeCall: async (_who, action) => {
+        asked.push(action);
+        return { ok: true, person: null };
+      },
+    });
+    registerAll(solo);
+    // `UNDO_ACTION` is on no list of optional actions: the MCP door never learns of it.
+    expect(solo.optionalActions()).toEqual([]);
+    const at = await solo.listen(0);
+    try {
+      const post = (token: string, body: unknown) =>
+        fetch(`${at}/v1/undo`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      const ok = await post(TOKEN, { key: 'GH-1' });
+      expect([ok.status, await ok.json()]).toEqual([200, { state: 'nothing', notUndone: { total: 0, rows: [] } }]);
+      expect(asked).toEqual(['replay']);
+      expect((await post(SLACK_TOKEN, { key: 'GH-1' })).status).toBe(403);
+      expect((await post(TOKEN, { key: 'GH-1', to: 'a'.repeat(40) })).status).toBe(400);
+    } finally {
+      await solo.close();
+    }
   });
 
   it('refuses a browser (Origin) and a non-loopback Host header', async () => {
@@ -573,6 +611,56 @@ describe('the console door (GH-115 part 2)', () => {
     expect(calls[1]?.input).toMatchObject({ nonce: NONCE, signedInAt: '2026-12-12T08:00:00.000Z' });
   });
 
+  it('GH-115 part 3: the console client sends adjust, cancel and answer with their proof (the console’s input)', async () => {
+    const c = createConsoleApiClient({ baseUrl: conUrl, apiToken: CONSOLE_TOKEN });
+    const proof = { nonce: NONCE, userToken: 'ghu_x', signedInAt: '2026-12-12T08:00:00.000Z' };
+    await c.adjust({ key: 'ASF-1', mode: 'triage', version: 1, note: 'n', ...proof });
+    await c.adjust({
+      key: 'ASF-1',
+      mode: 'accept',
+      confirmKey: 'ASF-1',
+      version: 1,
+      sha256: 'a'.repeat(64),
+      answers: [{ n: 1, text: 'a' }],
+      ...proof,
+    });
+    await c.cancel({ key: 'ASF-1', ...proof });
+    await c.answer({ key: 'ASF-1', answers: [{ n: 1, text: 'a' }], ...proof });
+    expect(calls.map((x) => [x.name, x.caller.door])).toEqual([
+      ['adjust', 'console'],
+      ['adjust', 'console'],
+      ['cancel', 'console'],
+      ['answer', 'console'],
+    ]);
+    for (const call of calls) expect(call.input).toMatchObject(proof);
+  });
+
+  it('the console door holds `ask`, and the service hears who asks', async () => {
+    const heard: unknown[] = [];
+    const solo = createHttpApi({
+      apiToken: TOKEN,
+      consoleApiToken: CONSOLE_TOKEN,
+      owner: OWNER,
+      log: quiet,
+      verifyUser: async () => ({ login: 'ana', id: 7 }),
+      optional: {
+        ask: async (input, caller, user) => {
+          heard.push([input, caller.door, user]);
+          return { claims: [], notFound: true };
+        },
+      },
+    });
+    registerAll(solo);
+    const baseUrl = await solo.listen(0);
+    try {
+      const c = createConsoleApiClient({ baseUrl, apiToken: CONSOLE_TOKEN });
+      expect(await c.ask({ question: 'When do deploys go out?' }, 'ghu_ana')).toEqual({ claims: [], notFound: true });
+      expect(heard).toEqual([[{ question: 'When do deploys go out?' }, 'console', { login: 'ana', id: 7 }]]);
+    } finally {
+      await solo.close();
+    }
+  });
+
   it('a console token with x-asf-door: cli stays console; the CLI token with x-asf-door: console stays cli', async () => {
     expect((await post('/v1/needs-you', CONSOLE_TOKEN, {}, { [DOOR_HEADER]: 'cli' })).status).toBe(200);
     expect((await post('/v1/needs-you', TOKEN, {}, { [DOOR_HEADER]: 'console' })).status).toBe(200);
@@ -584,6 +672,86 @@ describe('the console door (GH-115 part 2)', () => {
     expect(r.status).toBe(403);
     expect(r.json.error).toMatchObject({ code: 'forbidden', rule: 'door' });
     expect((await post('/v1/request', CONSOLE_TOKEN, { app: 'my-app', text: 'x' })).status).toBe(403);
+    expect(calls).toEqual([]);
+  });
+
+  it('GH-115 part 3: the console door reaches adjust, cancel and answer as door console; never kill or close', async () => {
+    const proof = { nonce: NONCE, userToken: 'ghu_x', signedInAt: '2026-12-12T08:00:00.000Z' };
+    expect(
+      (await post('/v1/adjust', CONSOLE_TOKEN, { key: 'ASF-1', mode: 'triage', version: 1, note: 'n', ...proof }))
+        .status,
+    ).toBe(200);
+    expect((await post('/v1/cancel', CONSOLE_TOKEN, { key: 'ASF-1', ...proof })).status).toBe(200);
+    expect(
+      (await post('/v1/answer', CONSOLE_TOKEN, { key: 'ASF-1', answers: [{ n: 1, text: 'a' }], ...proof })).status,
+    ).toBe(200);
+    expect(calls.map((x) => [x.name, x.caller.door, x.caller.actor])).toEqual([
+      ['adjust', 'console', 'owner:4242@console'],
+      ['cancel', 'console', 'owner:4242@console'],
+      ['answer', 'console', 'owner:4242@console'],
+    ]);
+    for (const path of ['/v1/kill', '/v1/close']) {
+      const r = await post(path, CONSOLE_TOKEN, { key: 'ASF-1', reason: 'later' });
+      expect(r.status, path).toBe(403);
+      expect(r.json.error).toMatchObject({ code: 'forbidden', rule: 'door' });
+    }
+    expect(calls).toHaveLength(3);
+  });
+
+  it('GH-115 part 3: the console proof is the console’s alone: another door carrying it is refused schema', async () => {
+    const proof = { nonce: NONCE, userToken: 'ghu_x', signedInAt: '2026-12-12T08:00:00.000Z' };
+    const answer = { key: 'ASF-1', answers: [{ n: 1, text: 'a' }] };
+    for (const [field, value] of Object.entries(proof)) {
+      for (const token of [TOKEN, SLACK_TOKEN]) {
+        const r = await post('/v1/answer', token, { ...answer, [field]: value });
+        expect(r.status, `${field} ${token[0]}`).toBe(400);
+        expect(r.json.error, field).toMatchObject({ code: 'invalid-input', rule: 'schema' });
+      }
+      // The CLI's cancel and triage-mode adjust hold no proof either.
+      const c = await post('/v1/cancel', TOKEN, { key: 'ASF-1', [field]: value });
+      expect(c.json.error, `cancel ${field}`).toMatchObject({ code: 'invalid-input', rule: 'schema' });
+      const a = await post('/v1/adjust', TOKEN, {
+        key: 'ASF-1',
+        mode: 'triage',
+        version: 1,
+        note: 'n',
+        [field]: value,
+      });
+      expect(a.json.error, `adjust ${field}`).toMatchObject({ code: 'invalid-input', rule: 'schema' });
+    }
+    // The CLI's accept-mode adjust takes its user token, but not the console's nonce or sign-in time.
+    const accept = {
+      key: 'ASF-1',
+      mode: 'accept',
+      confirmKey: 'ASF-1',
+      version: 1,
+      sha256: 'a'.repeat(64),
+      answers: [{ n: 1, text: 'a' }],
+      userToken: 'ghu_x',
+    };
+    for (const field of ['nonce', 'signedInAt'] as const) {
+      const r = await post('/v1/adjust', TOKEN, { ...accept, [field]: proof[field] });
+      expect(r.json.error, field).toMatchObject({ code: 'invalid-input', rule: 'schema' });
+    }
+    expect(calls).toEqual([]);
+    // Without them, the CLI's answer reaches its handler; the console's with them does too.
+    expect((await post('/v1/answer', TOKEN, answer)).status).toBe(200);
+    expect((await post('/v1/answer', CONSOLE_TOKEN, { ...answer, ...proof })).status).toBe(200);
+    expect(calls.map((x) => [x.name, x.caller.door])).toEqual([
+      ['answer', 'cli'],
+      ['answer', 'console'],
+    ]);
+  });
+
+  it('GH-115 part 3: adjust and cancel are refused on the Slack door (MCP and chat come in parts 4 and 5)', async () => {
+    for (const [path, body] of [
+      ['/v1/adjust', { key: 'ASF-1', mode: 'triage', version: 1, note: 'n' }],
+      ['/v1/cancel', { key: 'ASF-1' }],
+    ] as const) {
+      const r = await post(path, SLACK_TOKEN, body);
+      expect(r.status, path).toBe(403);
+      expect(r.json.error).toMatchObject({ code: 'forbidden', rule: 'door' });
+    }
     expect(calls).toEqual([]);
   });
 

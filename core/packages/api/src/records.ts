@@ -31,7 +31,7 @@ import type {
   VerifyIncompleteCause,
   WaitKind,
 } from './states.js';
-import type { BriefBody, StepKind } from './steps.js';
+import type { BriefBody, RunStepKind } from './steps.js';
 
 export interface WorkItem {
   id: string;
@@ -135,9 +135,9 @@ export interface Brief {
   acceptedAt: Date | null;
   expiresAt: Date;
   /**
-   * v0.4 §3.4 step 2: when the expiry sweep redacted the body. Then `body` is `{}` (not a valid
-   * `BriefBody`, whatever its type says): every reader checks this first and answers
-   * `text-expired` (`brief`, `get_step_input`, `retry`). `sha256`, version and acceptor stay.
+   * v0.4 §3.4 step 2: when the expiry sweep redacted the body. Then `body` is `{}`, or
+   * `{ undo }` of an accepted undo (not a valid `BriefBody`, whatever its type says): every reader
+   * checks this first and answers `text-expired` (`brief`, `get_step_input`, `retry`). `sha256`, version and acceptor stay.
    * Absent: a record built before v0.4 (read as null).
    */
   redactedAt?: Date | null;
@@ -295,7 +295,7 @@ export interface RunStep {
   runId: string | null;
   workItemId: string;
   seq: number;
-  kind: StepKind;
+  kind: RunStepKind;
   state: StepState;
   exitCode: number | null;
   turns: number | null;

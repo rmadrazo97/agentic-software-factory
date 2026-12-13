@@ -4,19 +4,24 @@
 //   `review`, or with `followUpOnExhausted` hands over to a follow-up item (cancelled `review`).
 // - AU-4: with `reviewAgent` the review agent reviews each head once, posts a COMMENT review as the
 //   App, and starts a fix for a request with a finding of a `fixOn` severity, within the budget.
+// - V1 item 4 (R2): the criteria verify left open go into that one fix; one such round per run.
 // - AU-6: a change that may weaken a check is full review with tier reason `check-weakening`, and
 //   the review brief lists the flags. Always on; the owner's approval still merges it (S-M5).
-import type { EffectiveConfig } from '@asf/api';
+import type { EffectiveConfig, Run } from '@asf/api';
 import type { Review } from '@asf/seams';
 import { FakeTracker } from '@asf/seams/fakes';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createFollowUp } from '../items/follow-up.js';
 import { trackerUpdatesOf } from '../items/updates.js';
-import { agentFixText, parseReviewAgent, renderAgentReview } from './agent.js';
+import { retry } from '../run/actions.js';
+import { agentFixText, agentHoldsMerge, parseReviewAgent, renderAgentReview, roundFacts } from './agent.js';
 import { type FixNotStarted, startFix } from './fix.js';
 import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
+import { allCriteriaMet } from './rules.js';
+import { runRow } from './steps.js';
 import { effectiveConfig, type Harness, makeHarness, reviewBrief, STEP_REPORT, waitingRun } from './testing/context.js';
 import { baseUrl, freshDatabase, type TestDb } from './testing/db.js';
+import { openCriteria } from './verify.js';
 
 const d = baseUrl ? describe : describe.skip;
 
@@ -252,6 +257,41 @@ d('autonomy AU-3, AU-4, AU-6', () => {
       expect(await named(run.id, 'followup.created')).toEqual([]);
     });
 
+    // V1 plan, item 7: nothing is used, and still no agent writes code on an undo's pull request.
+    it('an undo has no budget: a change request ends as one past the budget, the review agent starts nothing', async () => {
+      const undoInReview = async () => {
+        const { run } = await inReview();
+        const ids = { runId: run.id, workItemId: run.workItemId };
+        const step = await db.store.startStep({ ...ids, kind: 'undo', mcpTokenHash: null, actor: 'service' });
+        const end = { exitCode: null, timedOut: false, turns: null, reportedCostUsd: null, permissionDenials: 0 };
+        await db.store.finishStep(step.id, { ...end, state: 'ok', errorCode: null, wallMs: 1 }, 'service');
+        return run;
+      };
+      const asked = await undoInReview();
+      const why: FixNotStarted[] = [];
+      await fixRequest(asked.id, 'review', { agentText: 'Rename it.', onNotStarted: (w) => why.push(w) });
+      expect(why).toEqual(['budget']);
+      expect(await db.store.getRun(asked.id)).toMatchObject({ state: 'waiting', waitKind: 'review' });
+      await fixRequest(asked.id, 'review');
+      expect(await db.store.getRun(asked.id)).toMatchObject({ state: 'failed', reason: 'checks' });
+
+      setPolicy({ fixSteps: 2 });
+      const split = await undoInReview();
+      await fixRequest(split.id, 'review');
+      expect(await db.store.getRun(split.id)).toMatchObject({ state: 'failed', reason: 'review' });
+
+      setPolicy({ fixSteps: 2, followUpOnExhausted: true });
+      withTracker('FW', 400_000);
+      const handed = await undoInReview();
+      const n = handed.prNumber as number;
+      const request = { authorId: h.forge.owner.id, state: 'changes_requested' as const, body: 'Keep the button.' };
+      const review = h.forge.addReview(h.repo, n, { ...request, commitSha: handed.headSha as string });
+      await fixRequest(handed.id, 'review', { review: { ...review, id: 770_002 } });
+      expect(await db.store.getRun(handed.id)).toMatchObject({ state: 'cancelled', reason: 'review' });
+      expect(await named(handed.id, 'followup.created')).toHaveLength(1);
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify', 'verify', 'verify']);
+    });
+
     it('followUpOnExhausted: red CI past its budget still fails `checks` (only a change request hands over)', async () => {
       setPolicy({ fixSteps: 1, followUpOnExhausted: true });
       withTracker();
@@ -441,6 +481,334 @@ d('autonomy AU-3, AU-4, AU-6', () => {
     });
   });
 
+  describe('V1 item 4 (R2): one round of fixes for the open criteria and the findings', () => {
+    beforeEach(() => setPolicy({ reviewAgent: { fixOn: ['high', 'medium'] } }));
+
+    /** A run in its review wait whose verify left criterion 2 open (`unclear`). */
+    async function withOpen(over: Record<string, unknown> = {}) {
+      const w = await waitingRun(h);
+      h.forge.setCheck(h.repo, w.run.headSha as string, 'ci/test', 'success');
+      h.steps.push({ result: { structured: { ...openReview(), ...over } } });
+      await tick();
+      const run = await db.store.getRun(w.run.id);
+      expect(run?.waitKind).toBe('review');
+      return run ?? w.run;
+    }
+    function openReview() {
+      const brief = reviewBrief('concerns');
+      return { ...brief, acceptance: brief.acceptance.map((a, i) => (i === 1 ? { ...a, met: 'unclear' } : a)) };
+    }
+    const FIXED = { edit: true, result: { structured: STEP_REPORT } };
+    const kinds = () => h.steps.calls.map((c) => (c.reviewAgent ? 'agent' : c.kind));
+    const fixTexts = () =>
+      h.steps.calls.filter((c) => c.kind === 'fix').map((c) => (c.input as { reviewText?: string }).reviewText ?? '');
+    /** CI green on the run's new head. */
+    async function greenHead(runId: string) {
+      h.forge.setCheck(h.repo, (await db.store.getRun(runId))?.headSha as string, 'ci/test', 'success');
+    }
+
+    it('verify records the open criteria; with the agent’s findings they start one fix, not two', async () => {
+      const run = await withOpen();
+      expect((await named(run.id, 'verify.done'))[0]?.data).toMatchObject({ allMet: false, open: [2] });
+      h.steps.push({ result: { structured: HIGH } }, FIXED);
+      await tick();
+      expect(kinds()).toEqual(['verify', 'agent', 'fix']);
+      expect(fixTexts()[0]).toContain('- criterion 2: export without the flag is unchanged');
+      expect(fixTexts()[0]).not.toContain('criterion 1');
+      expect(fixTexts()[0]).toContain('json flag ignored');
+      expect((await named(run.id, 'fix.started')).map((e) => e.data)).toEqual([
+        { cause: 'review', fixSteps: 1, by: 'agent' },
+      ]);
+      // Every criterion met on the new head, and the agent approves: no more fixes.
+      await greenHead(run.id);
+      h.steps.push({ result: { structured: reviewBrief('pass') } }, { result: { structured: APPROVE } });
+      for (let i = 0; i < 3; i += 1) await tick();
+      expect((await named(run.id, 'verify.done'))[1]?.data).toMatchObject({ allMet: true, open: [] });
+      expect(kinds()).toEqual(['verify', 'agent', 'fix', 'verify', 'agent']);
+    });
+
+    it('the agent approves and a criterion is open: the fix starts for it, only after the agent ended', async () => {
+      const run = await withOpen();
+      expect(kinds()).toEqual(['verify']);
+      h.steps.push({ result: { structured: APPROVE } }, FIXED);
+      await tick();
+      expect(kinds()).toEqual(['verify', 'agent', 'fix']);
+      expect((await named(run.id, 'review.agent'))[0]?.data).toMatchObject({ verdict: 'approve', fix: true });
+      expect(h.forge.appReviews[0]?.body).toContain('A fix step starts for promise 2 of the request');
+    });
+
+    it('a second round never starts by itself: findings and an open criterion on the next head wait', async () => {
+      setPolicy({ reviewAgent: { fixOn: ['high', 'medium'] }, fixSteps: 5 });
+      const run = await withOpen();
+      h.steps.push({ result: { structured: HIGH } }, FIXED);
+      await tick();
+      await greenHead(run.id);
+      h.steps.push({ result: { structured: openReview() } }, { result: { structured: HIGH } });
+      for (let i = 0; i < 4; i += 1) await tick();
+      expect(kinds()).toEqual(['verify', 'agent', 'fix', 'verify', 'agent']);
+      expect((await named(run.id, 'review.agent'))[1]?.data).toMatchObject({ verdict: 'request-changes', fix: false });
+      expect(h.warnings).toContain('review.agent_needs_owner');
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'review', fixSteps: 1 });
+      // The owner's own request for changes still starts a fix.
+      h.forge.addReview(h.repo, run.prNumber as number, {
+        authorId: h.forge.owner.id,
+        state: 'changes_requested',
+        commitSha: (await db.store.getRun(run.id))?.headSha as string,
+        body: 'Keep the old output.',
+      });
+      h.steps.push(FIXED);
+      await tick();
+      expect(fixTexts()[1]).toBe('Keep the old output.');
+    });
+
+    const owner = () => ({
+      door: 'cli' as const,
+      owner: { ...h.forge.owner },
+      actor: `owner:${h.forge.owner.id}@cli` as const,
+    });
+
+    /** What the worker does on requeue with a fix step a crash ended (`Worker.fixLost`): same head, CI wait. */
+    const loseFix = (run: Run) => () =>
+      db.store.tx(async (q) => {
+        await q.updateRun(run.id, { fixSteps: 0 });
+        await q.appendLog({ ...runRow(run), event: 'fix.lost', data: { fixSteps: 0 }, decision: 'info' });
+        await q.moveRun(run.id, {
+          from: 'running',
+          to: 'waiting',
+          waitKind: 'ci',
+          expiresAt: new Date(h.clock.now().getTime() + 86_400_000),
+          actor: 'service',
+        });
+      });
+
+    it('a fix lost to a crash was no round: after the next verify both lists start it again, once', async () => {
+      const run = await withOpen();
+      h.steps.push({ result: { structured: HIGH } }, { killed: true, during: loseFix(run) });
+      await tick();
+      expect(kinds()).toEqual(['verify', 'agent', 'fix']);
+      expect(await roundFacts(h.ctx, run.id)).toEqual({ open: [2], used: false });
+      h.steps.push({ result: { structured: openReview() } }, { result: { structured: HIGH } }, FIXED);
+      for (let i = 0; i < 4; i += 1) await tick();
+      expect(kinds()).toEqual(['verify', 'agent', 'fix', 'verify', 'agent', 'fix']);
+      expect(fixTexts()[1]).toBe(fixTexts()[0]);
+      expect(await roundFacts(h.ctx, run.id)).toEqual({ open: [2], used: true });
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci', fixSteps: 1 });
+    });
+
+    it('a second look at a head whose fix was lost never takes back the first request: the merge stays held', async () => {
+      const run = await withOpen(reviewBrief('pass'));
+      h.steps.push({ result: { structured: HIGH } }, { killed: true, during: loseFix(run) });
+      await tick();
+      h.steps.push({ result: { structured: reviewBrief('pass') } }, { result: { structured: APPROVE } });
+      for (let i = 0; i < 3; i += 1) await tick();
+      expect(kinds()).toEqual(['verify', 'agent', 'fix', 'verify', 'agent']);
+      expect(await agentHoldsMerge(h.ctx, run.id, run.headSha as string, [config()])).toBe('changes-requested');
+    });
+
+    it('a retried verify leaves a criterion open on a head the agent already approved: its fix starts', async () => {
+      const w = await waitingRun(h);
+      h.forge.setCheck(h.repo, w.run.headSha as string, 'ci/test', 'success');
+      h.steps.push({ result: { ok: false, errorCode: 'max-turns' } }, { result: { structured: APPROVE } });
+      for (let i = 0; i < 3; i += 1) await tick();
+      expect(kinds()).toEqual(['verify', 'agent']);
+      await retry(h.ctx, { key: w.item.key }, owner());
+      h.steps.push({ result: { structured: openReview() } }, { result: { structured: APPROVE } }, FIXED);
+      for (let i = 0; i < 3; i += 1) await tick();
+      expect(kinds()).toEqual(['verify', 'agent', 'verify', 'agent', 'fix']);
+      expect(fixTexts()[0]).toContain('- criterion 2');
+    });
+
+    it('a retried verify with every criterion met: the agent’s approval of the head stands', async () => {
+      const w = await waitingRun(h);
+      h.forge.setCheck(h.repo, w.run.headSha as string, 'ci/test', 'success');
+      h.steps.push({ result: { ok: false, errorCode: 'max-turns' } }, { result: { structured: APPROVE } });
+      for (let i = 0; i < 2; i += 1) await tick();
+      await retry(h.ctx, { key: w.item.key }, owner());
+      h.steps.push({ result: { structured: reviewBrief('pass') } });
+      for (let i = 0; i < 3; i += 1) await tick();
+      expect(kinds()).toEqual(['verify', 'agent', 'verify']);
+    });
+
+    it('paused while the agent reviews: nothing is recorded or posted, and the round starts after resume', async () => {
+      const run = await withOpen();
+      h.steps.push({
+        result: { structured: APPROVE },
+        during: () => {
+          h.control.isPaused = true;
+        },
+      });
+      for (let i = 0; i < 2; i += 1) await tick();
+      expect(kinds()).toEqual(['verify', 'agent']);
+      expect(await named(run.id, 'review.agent')).toEqual([]);
+      expect(h.forge.appReviews).toEqual([]);
+      h.control.isPaused = false;
+      h.steps.push({ result: { structured: APPROVE } }, FIXED);
+      await tick();
+      expect(kinds()).toEqual(['verify', 'agent', 'agent', 'fix']);
+      expect(h.forge.appReviews).toHaveLength(1);
+    });
+
+    it.each([
+      ['a verdict', { result: { structured: APPROVE } }, 1],
+      ['no verdict', { result: { structured: {} } }, 2],
+    ])(
+      'a pause that lands as the fix starts (%s): no row names a fix, and the round is not lost',
+      async (_n, end, n) => {
+        const run = await withOpen();
+        // The check before the start still reads "not paused"; the store refuses the move.
+        const pause = (paused: boolean) =>
+          db.store.setPaused({ paused, reason: paused ? 'test' : null, killLive: false, actor: 'service' });
+        try {
+          for (let i = 0; i < n; i += 1) h.steps.push(end);
+          await pause(true);
+          for (let i = 0; i < n; i += 1) await tick();
+          const rows = (await named(run.id, 'review.agent')).map((e) => e.data as { fix: boolean });
+          expect(rows).toHaveLength(n - 1);
+          expect(rows.some((r) => r.fix)).toBe(false);
+          expect(await named(run.id, 'fix.started')).toEqual([]);
+        } finally {
+          await pause(false);
+        }
+        h.steps.push(end, FIXED);
+        await tick();
+        expect(kinds().at(-1)).toBe('fix');
+        expect((await named(run.id, 'review.agent')).at(-1)?.data).toMatchObject({ fix: true });
+      },
+    );
+
+    it('a start gate stops the round’s fix: the row says none started, and the owner is named once', async () => {
+      const run = await withOpen();
+      h.steps.push({ result: { structured: HIGH } });
+      h.control.killedApps.add(run.app);
+      for (let i = 0; i < 3; i += 1) await tick();
+      h.control.killedApps.delete(run.app);
+      expect(kinds()).toEqual(['verify', 'agent']);
+      expect((await named(run.id, 'review.agent')).map((e) => e.data)).toEqual([
+        expect.objectContaining({ fix: false }),
+      ]);
+      expect(h.warnings.filter((w) => w === 'review.agent_needs_owner')).toHaveLength(1);
+    });
+
+    it('the agent gives up with no verdict: the open criterion still gets its fix, after the last try', async () => {
+      const run = await withOpen();
+      const bad = { result: { structured: { verdict: 'lgtm', summary: 'x', findings: [] } } };
+      h.steps.push(bad, bad, FIXED);
+      await tick();
+      expect(kinds()).toEqual(['verify', 'agent']);
+      await tick();
+      expect(kinds()).toEqual(['verify', 'agent', 'agent', 'fix']);
+      expect(fixTexts()[0]).toContain('- criterion 2');
+      expect(fixTexts()[0]).not.toContain('Review agent');
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci', fixSteps: 1 });
+    });
+
+    it('past the review budget: the open criterion starts nothing and the run waits for the owner', async () => {
+      setPolicy({ reviewAgent: { fixOn: ['high', 'medium'] }, fixSteps: 0 });
+      const run = await withOpen();
+      h.steps.push({ result: { structured: APPROVE } });
+      for (let i = 0; i < 3; i += 1) await tick();
+      expect(kinds()).toEqual(['verify', 'agent']);
+      expect(h.warnings).toContain('review.agent_needs_owner');
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'review' });
+    });
+
+    it('the owner approves while the agent reviews: no fix pushes over it, and the approval merges', async () => {
+      const run = await withOpen();
+      h.steps.push({
+        result: { structured: APPROVE },
+        during: () => {
+          h.forge.addReview(h.repo, run.prNumber as number, {
+            authorId: h.forge.owner.id,
+            state: 'approved',
+            commitSha: run.headSha as string,
+          });
+        },
+      });
+      await tick();
+      expect(kinds()).toEqual(['verify', 'agent']);
+      expect(h.warnings).not.toContain('review.agent_needs_owner');
+      await tick();
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done', headSha: run.headSha });
+    });
+
+    it('the owner approves while the agent finds a high finding: the fix still starts, as for any finding', async () => {
+      const run = await withOpen();
+      h.steps.push(
+        {
+          result: { structured: HIGH },
+          during: () => {
+            h.forge.addReview(h.repo, run.prNumber as number, {
+              authorId: h.forge.owner.id,
+              state: 'approved',
+              commitSha: run.headSha as string,
+            });
+          },
+        },
+        FIXED,
+      );
+      await tick();
+      expect(kinds()).toEqual(['verify', 'agent', 'fix']);
+      // The push ended the approval: the new head waits for CI and a new one.
+      expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci', fixSteps: 1 });
+    });
+
+    it.each([
+      ['a finding', HIGH],
+      ['an open criterion only', APPROVE],
+    ])('the owner’s reviews cannot be read after the agent’s step (%s): the fix starts', async (_n, out) => {
+      await withOpen();
+      const real = h.forge.reviews.bind(h.forge);
+      h.steps.push(
+        {
+          result: { structured: out },
+          during: () => {
+            h.forge.reviews = async () => {
+              throw new Error('502');
+            };
+          },
+        },
+        FIXED,
+      );
+      await tick();
+      h.forge.reviews = real;
+      expect(kinds()).toEqual(['verify', 'agent', 'fix']);
+    });
+
+    it('a cut diff or an incomplete verify asks for no fix: verify did not see the whole change', async () => {
+      const run = await withOpen();
+      const row = runRow(run);
+      await db.store.appendLog({
+        ...row,
+        event: 'verify.done',
+        data: { verdict: 'concerns', allMet: false, diffTruncated: true, statusSet: 'failure', open: [1, 2] },
+        decision: 'ok',
+      });
+      expect((await roundFacts(h.ctx, run.id)).open).toEqual([]);
+      await db.store.appendLog({
+        ...row,
+        event: 'verify.done',
+        data: { verdict: 'concerns', allMet: false, diffTruncated: false, statusSet: 'failure', open: [1] },
+        decision: 'ok',
+      });
+      expect((await roundFacts(h.ctx, run.id)).open).toEqual([1]);
+      await db.store.appendLog({
+        ...row,
+        event: 'verify.incomplete',
+        data: { cause: 'max-turns', headSha: run.headSha as string },
+        decision: 'info',
+      });
+      expect((await roundFacts(h.ctx, run.id)).open).toEqual([]);
+    });
+
+    it('the review agent off: the open criterion is recorded and starts nothing', async () => {
+      setPolicy({});
+      const run = await withOpen();
+      for (let i = 0; i < 3; i += 1) await tick();
+      expect(kinds()).toEqual(['verify']);
+      expect((await named(run.id, 'verify.done'))[0]?.data).toMatchObject({ open: [2] });
+    });
+  });
+
   describe('AU-6: the check-weakening guard in the tier', () => {
     it('a toolchain pin and a shared CI script edit: full review, reason check-weakening, flags in the brief', async () => {
       const { run, pr } = await inReview({
@@ -487,6 +855,22 @@ d('autonomy AU-3, AU-4, AU-6', () => {
   });
 });
 
+describe('V1 item 4 (R2): the criteria verify left open', () => {
+  const answers = (...met: string[]) =>
+    ({ ...reviewBrief(), acceptance: met.map((m) => ({ criterion: 'c', met: m, evidence: '' })) }) as never;
+
+  it.each([
+    ['every criterion met', 2, ['yes', 'yes'], []],
+    ['no and unclear', 3, ['no', 'yes', 'unclear'], [1, 3]],
+    ['a criterion not answered', 2, ['yes'], [2]],
+    ['no answer at all', 2, [], [1, 2]],
+    ['an extra answer that is not yes: none can be trusted', 2, ['yes', 'yes', 'no'], [1, 2]],
+  ])('%s', (_name, criteria, met, open) => {
+    expect(openCriteria(answers(...met), criteria)).toEqual(open);
+    expect(open.length === 0).toBe(allCriteriaMet(answers(...met), criteria));
+  });
+});
+
 describe('AU-4: the review agent’s output and text', () => {
   const result = (structured: unknown, ok = true) => ({
     stepId: 's',
@@ -527,7 +911,7 @@ describe('AU-4: the review agent’s output and text', () => {
           { severity: 'high', file: 'b.ts', line: 3, title: 'high one', detail: 'see' },
         ],
       },
-      { key: 'ASF-1', runId: 'r', fix: true },
+      { key: 'ASF-1', runId: 'r', fix: { findings: true, open: [] } },
     );
     expect(body.indexOf('high one')).toBeLessThan(body.indexOf('low one'));
     expect(body.split('\n')[1]).toMatch(/^Verdict: \*\*request changes\*\* · 2 findings \(1 high, 1 low\)/); // AU-14
@@ -540,5 +924,38 @@ describe('AU-4: the review agent’s output and text', () => {
     const text = agentFixText(HIGH as never, ['high']);
     expect(text).toContain('json flag ignored');
     expect(text).not.toContain('naming');
+  });
+
+  it('the fix text puts the open criteria first and short, so ten of them and every finding’s title fit', () => {
+    const acceptance = Array.from({ length: 10 }, (_, i) => `C${i + 1} ${'x'.repeat(290)}`);
+    const open = acceptance.map((_, i) => i + 1);
+    const text = agentFixText(HIGH as never, ['high'], open, acceptance);
+    expect(text.indexOf('- criterion 10: C10 ')).toBeGreaterThan(0);
+    expect(text.indexOf('json flag ignored')).toBeGreaterThan(text.indexOf('- criterion 10'));
+    expect(text.length).toBeLessThan(2000);
+    // No verdict from the agent: only the criteria.
+    expect(agentFixText(null, ['high'], [2], acceptance)).not.toContain('Review agent');
+  });
+
+  it('the fix agent reads a criterion as it was accepted: masked and on one line, not escaped for a comment', () => {
+    const text = agentFixText(
+      null,
+      ['high'],
+      [1],
+      ['`export --json | jq .` works for a&b <id>\n- criterion 2: x a@b.co'],
+    );
+    expect(text.split('\n')[1]).toBe(
+      '- criterion 1: `export --json | jq .` works for a&b <id> - criterion 2: x [email]',
+    );
+  });
+
+  it('the review says which criteria the fix takes, and only names the findings when it takes them', () => {
+    const body = (fix: Parameters<typeof renderAgentReview>[1]['fix']) =>
+      renderAgentReview(APPROVE as never, { key: 'ASF-1', runId: 'r', fix });
+    expect(body({ findings: false, open: [1, 3] })).toContain(
+      'A fix step starts for promises 1 and 3 of the request, which the check of the change did not find kept.',
+    );
+    expect(body({ findings: true, open: [2] })).toContain('(`reviewAgent.fixOn`) and promise 2 of the request');
+    expect(body(null)).not.toContain('A fix step starts');
   });
 });

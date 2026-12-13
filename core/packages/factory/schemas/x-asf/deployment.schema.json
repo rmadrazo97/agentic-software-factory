@@ -608,9 +608,22 @@
       }
     },
     "ask": {
-      "type": "object",
-      "properties": {},
-      "additionalProperties": false
+      "anyOf": [
+        {
+          "type": "boolean",
+          "const": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
     },
     "redactor": {
       "type": "object",

@@ -13,6 +13,7 @@ import {
   SESSION_HEAD_REFUSAL_RULES,
   Sha256HexSchema,
   ShaSchema,
+  type UndoErrorRule,
   type V03ActionErrorRule,
   type V04ActionErrorRule,
   type V05ActionErrorRule,
@@ -21,8 +22,10 @@ import {
 import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import { ZodError } from 'zod';
 import { acceptCommand, assertTypedKeyPossible, requestCommand } from './commands/accept.js';
+import { adjustCommand, assertAdjustPossible, assertNoAgentSession } from './commands/adjust.js';
 import { answerCommand, RECOMMENDED_FLAG } from './commands/answer.js';
 import { askCommand } from './commands/ask.js';
+import { cancelCommand } from './commands/cancel.js';
 import {
   closeCommand,
   configCommand,
@@ -44,6 +47,7 @@ import { briefCommand, onboardCommand } from './commands/items.js';
 import { loginCommand, logoutCommand, startCommand, upCommand } from './commands/local.js';
 import { shadowBundleCommand, shadowCheckCommand, shadowCleanCommand, shadowPrepCommand } from './commands/shadow.js';
 import { statusCommand } from './commands/status.js';
+import { undoCommand } from './commands/undo.js';
 import { validateCommand } from './commands/validate.js';
 import { validateOfsCommand } from './commands/validate-ofs.js';
 // AU-7: `factory vm toolchain sync`.
@@ -79,6 +83,9 @@ export const CLI_COMMAND_OF: Readonly<Record<ActionName, string>> = {
   close: 'close',
   // v0.8 3.6: replay recent merged items on another runner (a table; publishes nothing).
   replay: 'replay',
+  // GH-115 part 3: the owner's adjust and cancel (both refuse inside an agent session).
+  adjust: 'adjust',
+  cancel: 'cancel',
 };
 
 function parseKey(v: string): string {
@@ -92,7 +99,7 @@ function parseCloseReason(v: string): PersonCloseReason {
   throw new InvalidArgumentError(`one of ${PERSON_CLOSE_REASONS.join(', ')}`);
 }
 
-/** `--reviewed`: a full commit SHA (v0.2 §3.6 step 5). An abbreviation could name another commit. */
+/** `--reviewed` (v0.2 §3.6 step 5) and `undo --to`: a full commit SHA. An abbreviation could name another commit. */
 function parseCommit(v: string): string {
   const sha = v.trim().toLowerCase();
   if (!ShaSchema.safeParse(sha).success) throw new InvalidArgumentError('a full commit SHA (40 hex characters)');
@@ -156,6 +163,14 @@ const V05_HINTS: Readonly<Record<V05ActionErrorRule, string>> = {
   'already-decided': 'that item is already accepted, closed or expired: factory status <key>',
 };
 
+/** GH-115 part 3: what to do next after an adjust, cancel or answer refusal. Fixed text. */
+const DECISION_HINTS: Readonly<Record<string, string>> = {
+  'not-owner': 'only the configured owner can decide this, with their own API token',
+  'door-off': 'decisions are off on that door (decisionDoors); decide on the CLI',
+  'stale-version': 'the draft changed since it was shown: factory status <key>, then repeat',
+  'note-unredacted': 'the note could not be redacted; nothing was changed: try again',
+};
+
 /** What to do next after a v0.8 refusal: levels from host teams (3.5) and replay (3.6). Fixed text. */
 const V08_HINTS: Readonly<Record<string, string>> = {
   level: 'that needs the Ship level: a host team that the Policy’s levels.ship maps',
@@ -164,6 +179,16 @@ const V08_HINTS: Readonly<Record<string, string>> = {
   'level-unreadable': 'your level could not be read from the forge; nothing was done: try again',
   'replay-open': 'a replay set is still open: factory replay --runner <name> shows it',
   'set-too-large': 'a replay set is at most 200 runs; nothing was fixed',
+};
+
+/** What to do next after an `undo` refusal (V1 plan, item 7; `UNDO_ERRORS`). */
+const UNDO_HINTS: Readonly<Record<UndoErrorRule, string>> = {
+  'not-merged': 'see where that request is: factory status <key>',
+  'no-merge-commit': 'go back to a version: factory undo --app <name> --to <commit>',
+  'not-a-version':
+    'a version is the full merge commit of a change on the app’s branch: git log --first-parent lists them',
+  'undo-private': 'say what should change, in your words: factory request "<text>"',
+  'undo-unreadable': 'say what should change, in your words: factory request "<text>"',
 };
 
 /** What to do next after a v0.2 refusal rule (§3.5); the service's message says what was found. */
@@ -177,6 +202,8 @@ const REFUSAL_HINTS: Readonly<Record<string, string>> = {
   ...V04_HINTS,
   ...V05_HINTS,
   ...V08_HINTS,
+  ...DECISION_HINTS,
+  ...UNDO_HINTS,
 };
 
 function report(deps: CliDeps, e: unknown, url: string | null): ExitCode {
@@ -262,6 +289,38 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
       }),
     );
 
+  // GH-115 part 3: adjust (a note back to triage, or an accept with your answers) and cancel. Both
+  // refuse inside an agent session before connecting.
+  program
+    .command('adjust')
+    .description(
+      'Send a draft back to triage with a note (--note), or accept it with your own answers to its questions (--answer <n>=<text>...: prints the whole brief, type the key)',
+    )
+    .usage('<key> --note "<text>" | --answer <n>=<text>...')
+    .argument('<key>', 'the item key', parseKey)
+    .option('--note <text>', 'a note triage drafts the brief again against')
+    .option('--answer <pairs...>', "your answer to each of the draft's questions, as <n>=<text>")
+    .action(
+      run(async (key: string, o: { note?: string; answer?: string[] }) => {
+        assertAdjustPossible(deps, o);
+        return adjustCommand(deps, (await api()).client, key, o);
+      }),
+    );
+
+  program
+    .command('cancel')
+    .description(
+      'Cancel an item: stops its run, or closes it while undecided (an agent item cannot be raised again for a while)',
+    )
+    .argument('<key>', 'the item key', parseKey)
+    .option('--reason <reason>', `one of ${PERSON_CLOSE_REASONS.join(', ')} (default not-worth-it)`, parseCloseReason)
+    .action(
+      run(async (key: string, o: { reason?: PersonCloseReason }) => {
+        assertNoAgentSession(deps, 'cancel');
+        return cancelCommand(deps, (await api()).client, key, o);
+      }),
+    );
+
   program
     .command('answer')
     .description(
@@ -309,11 +368,11 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     .option('--json', 'print the answer as JSON')
     .action(run(async (o: { json?: boolean }) => instancesCommand(deps, o)));
 
-  // v1.x ASK (wave 1): hidden while no door lists `ask` (the service serves it only with `DeployConfig.ask`).
+  // v1.x ASK (wave 1): off only when the pinned core pack holds no answering agent.
   program
-    .command('ask', { hidden: true })
-    .description('Ask the certified context a question: checked quotes, or not found')
-    .argument('<question>', 'the question (data, at most 1000 characters)')
+    .command('ask')
+    .description('Ask your context files a question: the answer with its source, or "I don\'t know"')
+    .argument('<question>', 'the question, in quotes (at most 1000 characters; 20 questions a day)')
     .option('--json', 'print the answer as JSON')
     .action(
       run(async (question: string, o: { json?: boolean }) => askCommand(deps, (await api()).client, question, o)),
@@ -360,6 +419,25 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     )
     .argument('<key>', 'the item key', parseKey)
     .action(run(async (key: string) => retryCommand(deps, (await api()).client, key)));
+
+  // V1 plan, item 7: not a catalogue action (`UNDO_ACTION`), so `CLI_COMMAND_OF` does not name it.
+  program
+    .command('undo')
+    .description(
+      'Take back a merged change (<key>), or go back to a version (--to): shows what goes away, then you type the key and approve its pull request on GitHub',
+    )
+    .argument('[key]', 'the merged item whose change goes away; later work stays', parseKey)
+    .option('--to <commit>', 'go back to this merge commit; everything merged after it goes away', parseCommit)
+    .option('--app <name>', 'with --to: the app (default: the app whose repo is this folder’s origin)', parseAppName)
+    .option(
+      '--json',
+      'print the answer as JSON; to accept it, run the same command without --json in your own terminal',
+    )
+    .action(
+      run(async (key: string | undefined, o: { app?: string; to?: string; json?: boolean }) =>
+        undoCommand(deps, (await api()).client, key, o),
+      ),
+    );
 
   program
     .command('replay')

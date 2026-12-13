@@ -14,6 +14,7 @@ import type {
   OrgRoster,
   Repo,
   RepoPermission,
+  RunStepKind,
   StepKind,
 } from '@asf/api';
 import type { LockfileRef } from './advisory.js';
@@ -418,6 +419,13 @@ export interface Pr {
   deletions: number;
   /** Null while the forge is computing it: callers treat null as "not mergeable" (fail closed). */
   mergeable: boolean | null;
+  /**
+   * Item 3b: the commit on the default branch the merge made, whoever merged (the service, or a
+   * person by hand). Absent or null: not merged; a forge that does not say leaves it out, so a merged
+   * pull request never carries null. Never the forge's trial merge of an open pull request (GitHub's
+   * `merge_commit_sha` before the merge).
+   */
+  mergeSha?: string | null;
 }
 
 /** Issue #64: a closed pull request, as `Forge.closedPRs` lists it (no title, no files). */
@@ -429,6 +437,23 @@ export interface ClosedPr {
 }
 
 export type ForgeCheckStatus = 'pending' | 'success' | 'failure' | 'neutral';
+
+/**
+ * Item 3b: one failure a CI tool wrote on a check run: which test, where, and why. Every string is
+ * untrusted text (the change under test writes it): mask, cut and label it as data before use. A
+ * message at the limit was cut before any mask, so its end may be half a secret the mask cannot see:
+ * drop the last word, with any digits and spaces just before it (a card number written in groups).
+ */
+export interface FailureAnnotation {
+  /** The check's name, as `checks` gives it. */
+  check: string;
+  path: string;
+  line: number | null;
+  /** Often the test's name; null when the tool gave none. */
+  title: string | null;
+  message: string;
+}
+
 export type ReviewState = 'approved' | 'changes_requested' | 'commented';
 
 export interface Review {
@@ -510,6 +535,14 @@ export interface Forge {
    * that cannot be read fails the call).
    */
   checks(r: Repo, sha: string): Promise<{ name: string; status: ForgeCheckStatus }[]>;
+  /**
+   * Item 3b: the failure annotations on the failed check runs of `sha` (the rows `checks` gives as
+   * `failure`), in the forge's order. Warnings and notices are left out first, then
+   * `FAILURE_ANNOTATION_LIMITS` cuts the list of all the checks together. Empty: no tool wrote one.
+   * Optional: a forge without it gives a fix the check names only. Throws `ForgeError` on failure,
+   * never answers empty for "unknown".
+   */
+  failureAnnotations?(r: Repo, sha: string): Promise<FailureAnnotation[]>;
   setStatus(
     r: Repo,
     sha: string,
@@ -832,12 +865,12 @@ export interface StepAttrs {
   /** v0.4: the item key of a run-less step (`session.id`). */
   workItemKey?: string;
   stepId: string;
-  kind: StepKind;
+  kind: RunStepKind;
   startedAt: Date;
   endedAt: Date;
   exitCode: number | null;
   timedOut: boolean;
-  /** 1 when a `build` or `fix` step's `run_steps.commit_sha` is set, else 0 (plan 3.1 step 4). */
+  /** 1 when a `build`, `fix` or `undo` step's `run_steps.commit_sha` is set, else 0 (plan 3.1 step 4). */
   commitsExported: number;
   /** v0.4: the `step.ended` row. The step's span ID derives from `stepId`, not from this. */
   logId?: number;

@@ -85,11 +85,12 @@ import {
   VERIFY_INCOMPLETE_CAUSES,
   WAIT_KINDS,
 } from './states.js';
-import { BriefBodySchema, STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
+import { BriefBodySchema, RUN_STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
 // AU-7: the optional `vmToolchains` action (the PoC VM's toolchains, wanted against found).
 import { SLOT_LOGIN_STATES, VmToolchainsViewSchema } from './toolchains.js';
 import { APP_TRACKER_LABEL_STATES } from './tracker.js';
 import { AlertWeekCountsSchema } from './triggers.js';
+import { UndoInputSchema, UndoOutputSchema } from './undo.js';
 import { IsoWeekSchema } from './week.js';
 
 export interface ActionDef<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {
@@ -105,12 +106,24 @@ export interface ActionDef<I extends z.ZodType = z.ZodType, O extends z.ZodType 
   readonly mcpTool: string | null;
   /** Changes state (a door must not retry it blindly). */
   readonly mutates: boolean;
+  /**
+   * GH-115 part 3: the input the `console` door's call is parsed with, when it carries console-only
+   * fields (the decision nonce and the owner's GitHub proof). Every other door, and the MCP tool's
+   * listed schema, use `input`, which holds none of them: `.strict()` refuses them there
+   * (`invalid-input`, rule `schema`). Read it through `actionInputSchema`.
+   */
+  readonly consoleInput?: z.ZodType;
 }
 
-function action<I extends z.ZodType, O extends z.ZodType, P extends `/v1/${string}` | null>(
-  d: ActionDef<I, O> & { path: P },
-): ActionDef<I, O> & { readonly path: P } {
-  return d;
+function action<
+  I extends z.ZodType,
+  O extends z.ZodType,
+  P extends `/v1/${string}` | null,
+  C extends z.ZodType | undefined = undefined,
+>(
+  d: ActionDef<I, O> & { path: P; consoleInput?: C },
+): ActionDef<I, O> & { readonly path: P } & (C extends z.ZodType ? { readonly consoleInput: C } : unknown) {
+  return d as ActionDef<I, O> & { readonly path: P } & (C extends z.ZodType ? { readonly consoleInput: C } : unknown);
 }
 
 const title = z.string().max(STEP_LIMITS.title);
@@ -232,6 +245,18 @@ export const OpenItemRowSchema = z
     ...V07StatusFields,
     ...VerifyIncompleteStatusField,
     ...PlainStatusFields,
+    /**
+     * How many questions the draft that waits for its first accept leaves open (0: none): with some, it is
+     * accepted with their answers (`adjust`). Absent: no such draft, one this door does not show, or an
+     * older service.
+     */
+    questionCount: z.number().int().nonnegative().optional(),
+    /**
+     * The request whose merged undo took this merged request's change out again; `plain.text` then says
+     * so ("Taken back by GH-5"), `state` stays `merged` and there is no `progress`. Absent: the change is
+     * live, or an older service.
+     */
+    takenBackBy: WorkItemKeySchema.optional(),
   })
   .strict();
 export type OpenItemRow = z.infer<typeof OpenItemRowSchema>;
@@ -969,6 +994,54 @@ export const CONSOLE_PROOF_MAX_AGE_MS = 8 * 60 * 60 * 1000;
 /** A decision nonce: 32 random bytes, base64url. */
 export const DecisionNonceSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
+/**
+ * GH-115 part 3: the console door's proof on `adjust` (triage), `cancel` and `answer`: the decision
+ * nonce from `status { key }`, the owner's GitHub user token (one `GET /user` through the
+ * identity-only client) and when the console's sign-in finished. Required on the console (each
+ * missing one refuses with its rule); no other door carries them (`consoleInput`).
+ */
+// Console only: an action lists these in its `consoleInput`, never in `input` (the other doors'
+// and the MCP tool's), so no other door's call can carry them.
+const ConsoleDecisionProof = {
+  nonce: DecisionNonceSchema.optional(),
+  userToken: z.string().min(1).max(512).optional(),
+  signedInAt: TimestampSchema.optional(),
+};
+/** GH-115 part 3: the doors that hold `adjust` and `cancel` (MCP and chat come in parts 4 and 5). */
+const DECISION_ACTION_DOORS = ['cli', 'console'] as const satisfies readonly DoorKind[];
+/** GH-115 part 3: the longest owner's note `adjust { mode: 'triage' }` takes. */
+export const ADJUST_NOTE_MAX = 2000;
+/** GH-115 part 3: the reason `cancel` closes an undecided item with when none is given. */
+export const CANCEL_DEFAULT_REASON = 'not-worth-it' as const;
+/** GH-115 part 3: one owner's answer of `adjust { mode: 'accept' }`: the draft's question `n`, the text. */
+export const AdjustAnswerSchema = z
+  .object({
+    n: z.number().int().min(1).max(STEP_LIMITS.questionsMax),
+    text: z.string().min(1).max(STEP_LIMITS.answer),
+  })
+  .strict();
+export type AdjustAnswer = z.infer<typeof AdjustAnswerSchema>;
+/** GH-115 part 3: `adjust { mode: 'accept' }`'s fields on every door (the console adds its own). */
+const AdjustAcceptFields = z.object({
+  key: WorkItemKeySchema,
+  mode: z.literal('accept'),
+  /** The key the person typed; must equal `key`. */
+  confirmKey: WorkItemKeySchema,
+  version: z.number().int().positive(),
+  sha256: Sha256HexSchema,
+  answers: z.array(AdjustAnswerSchema).min(1).max(STEP_LIMITS.questionsMax),
+  userToken: z.string().min(1).max(512),
+});
+/** GH-115 part 3: `adjust { mode: 'triage' }`'s fields on every door. */
+const AdjustTriageFields = z.object({
+  key: WorkItemKeySchema,
+  mode: z.literal('triage'),
+  version: z.number().int().positive(),
+  note: z.string().min(1).max(ADJUST_NOTE_MAX),
+});
+/** GH-115 part 3: `cancel`'s fields on every door. */
+const CancelFields = z.object({ key: WorkItemKeySchema, reason: z.enum(PERSON_CLOSE_REASONS).optional() });
+
 // ---- the catalogue ----
 
 export const ACTIONS = {
@@ -1136,7 +1209,7 @@ export const ACTIONS = {
           pauseReason: z.string().nullable(),
           dailyRuns: z.object({ used: z.number().int().nonnegative(), cap: z.number().int().nonnegative() }).strict(),
           liveStep: z
-            .object({ key: WorkItemKeySchema, kind: z.enum(STEP_KINDS), startedAt: TimestampSchema })
+            .object({ key: WorkItemKeySchema, kind: z.enum(RUN_STEP_KINDS), startedAt: TimestampSchema })
             .strict()
             .nullable(),
           items: z.array(OpenItemRowSchema),
@@ -1262,7 +1335,7 @@ export const ACTIONS = {
             .nullable(),
           step: z
             .object({
-              kind: z.enum(STEP_KINDS),
+              kind: z.enum(RUN_STEP_KINDS),
               seq: z.number().int().positive(),
               state: z.enum(STEP_STATES),
               startedAt: TimestampSchema,
@@ -1279,9 +1352,10 @@ export const ACTIONS = {
           /** Pass back as `sinceLogId` to get only newer events. */
           lastLogId: z.number().int().nonnegative(),
           /**
-           * GH-115 part 2: on the console door only, with a brief: a single-use decision nonce
-           * bound to (key, version, sha256, door), valid for `DECISION_NONCE_TTL_MS`. A console
-           * `accept` must present it. Absent on every other door.
+           * GH-115 part 2: on the console door only: a single-use decision nonce bound to
+           * (key, version, sha256, door) of the latest draft, valid for `DECISION_NONCE_TTL_MS`. A
+           * console `accept` must present it. Part 3: an item with no draft gets one bound to
+           * (key, null, null, door), for `cancel` and `answer`. Absent on every other door.
            */
           decisionNonce: DecisionNonceSchema.optional(),
         })
@@ -1404,6 +1478,12 @@ export const ACTIONS = {
    * stored as one `answer` row; they reach the next `spec` step only through `get_step_input`.
    * The run and item go `queued` (same run, same branch; the daily cap does not count it).
    * Refusals: `not-waiting`, `answers-incomplete`, `not-requester` (`V03_ACTION_ERRORS`).
+   *
+   * GH-115 part 3: on the decision doors (`cli`, `console`) the configured owner may answer any
+   * parked run (owner only, rule `not-owner`); MCP and Slack keep the requester rule. The console
+   * door holds it too, while `decisionDoorOn(config, 'console')` (else `door-off`), with a decision
+   * nonce from `status { key }` (`bad-nonce`) and the owner's GitHub proof (`userToken`,
+   * `signedInAt` at most 8 hours old), in `consoleInput`: any other door's call carrying them is refused.
    */
   answer: action({
     name: 'answer',
@@ -1414,8 +1494,17 @@ export const ACTIONS = {
         answers: z.array(AnswerItemSchema).min(1).max(STEP_LIMITS.questionsMax),
       })
       .strict(),
+    // GH-115 part 3: the console's call adds the nonce and the owner's proof. The MCP tool lists
+    // `input`, and the MCP and Slack doors (and the CLI) parse with it, so none of them carries these.
+    consoleInput: z
+      .object({
+        key: WorkItemKeySchema,
+        answers: z.array(AnswerItemSchema).min(1).max(STEP_LIMITS.questionsMax),
+        ...ConsoleDecisionProof,
+      })
+      .strict(),
     output: z.object({ key: WorkItemKeySchema, runId: UuidSchema, state: z.literal('queued') }).strict(),
-    doors: ALL_DOORS,
+    doors: ALL_DOORS_AND_CONSOLE,
     path: '/v1/answer',
     mcpTool: 'answer',
     mutates: true,
@@ -1495,6 +1584,57 @@ export const ACTIONS = {
     doors: ALL_DOORS,
     path: '/v1/close',
     mcpTool: 'close',
+    mutates: true,
+  }),
+  /**
+   * GH-115 part 3 (specs/GH-115/3-adjust-cancel-answer.md): the owner adjusts a draft brief.
+   * - `mode: 'accept'`: an accept with the owner's own answers to the draft's questions. It runs
+   *   every accept check of its door in that door's order (the CLI's `accept`, or the console's of
+   *   part 2) and logs `brief.accepted` with `answers`. Every question is answered exactly once
+   *   (`answers-incomplete`); the masked answers reach the run's first step as settled answers.
+   * - `mode: 'triage'`: the item must be `triaged` on draft `version`. The note (redacted and masked
+   *   before it is used) goes to triage as one settled round; triage drafts a new version, accepted
+   *   as usual. The output's `created` says triage is running.
+   * Owner only (`not-owner`). On the console: `door-off`, `bad-nonce`, `stale-proof`, `bad-token`
+   * as for accept. Refusals log `decision.refused { action: 'adjust', check }`.
+   */
+  adjust: action({
+    name: 'adjust',
+    summary: 'Adjust a draft brief: accept with your answers, or send it back to triage with a note',
+    input: z.discriminatedUnion('mode', [AdjustAcceptFields.strict(), AdjustTriageFields.strict()]),
+    // The console's call: the nonce and the sign-in time (accept mode), and the proof (triage mode).
+    consoleInput: z.discriminatedUnion('mode', [
+      AdjustAcceptFields.extend({
+        nonce: DecisionNonceSchema.optional(),
+        signedInAt: TimestampSchema.optional(),
+      }).strict(),
+      AdjustTriageFields.extend(ConsoleDecisionProof).strict(),
+    ]),
+    output: z.union([
+      z.object({ key: WorkItemKeySchema, runId: UuidSchema, state: z.literal('queued') }).strict(),
+      z.object({ key: WorkItemKeySchema, state: z.literal('created') }).strict(),
+    ]),
+    doors: DECISION_ACTION_DOORS,
+    path: '/v1/adjust',
+    mcpTool: null,
+    mutates: true,
+  }),
+  /**
+   * GH-115 part 3: the owner cancels an item. An item with an active run: the run is cancelled as
+   * `kill { key }` does it (`via: 'run'`). An undecided item (`created` or `triaged`), whoever raised
+   * it: closed with `reason` (default `not-worth-it`; `via: 'close'`); an agent item keeps its key
+   * block, a person's item gets none. Anything else: `conflict`, rule `already-decided`. Owner only
+   * (`not-owner`); on the console as `adjust`. Logs `item.cancelled`, or `decision.refused`.
+   */
+  cancel: action({
+    name: 'cancel',
+    summary: 'Cancel an item: stop its run, or close it while undecided',
+    input: CancelFields.strict(),
+    consoleInput: CancelFields.extend(ConsoleDecisionProof).strict(),
+    output: z.object({ key: WorkItemKeySchema, state: z.literal('cancelled'), runId: UuidSchema.optional() }).strict(),
+    doors: DECISION_ACTION_DOORS,
+    path: '/v1/cancel',
+    mcpTool: null,
     mutates: true,
   }),
   /**
@@ -1578,30 +1718,196 @@ export type TeamChatInput<N extends TeamChatActionName> = z.infer<(typeof TEAM_C
 export type TeamChatOutput<N extends TeamChatActionName> = z.infer<(typeof TEAM_CHAT_ACTIONS)[N]['output']>;
 // ---- end v1.x CHT ----
 
+// ---- GH-115 part 5 (specs/GH-115/5-chat-decision-commands.md): the owner's decisions in chat ----
+/**
+ * Which item origins (`requestOrigin`) the owner may decide in chat (accept, adjust, cancel): items
+ * a person requested. Every other item (raised, follow-up, other, owner-agent, null) gets the
+ * hand-over to the CLI or the console.
+ */
+export const CHAT_DECIDABLE_ORIGINS = ['owner', 'level:ship', 'level:build', 'level:propose'] as const;
+
+/** The whole brief a chat `accept` (or `adjust … answers`) posts, masked; the door escapes it as chat text. */
+export const ChatBriefViewSchema = z
+  .object({
+    key: WorkItemKeySchema,
+    version: z.number().int().positive(),
+    route: z.enum(ITEM_ROUTES),
+    title: z.string().min(1).max(STEP_LIMITS.title),
+    intent: z.string().max(STEP_LIMITS.intent),
+    acceptance: z.array(z.string().max(STEP_LIMITS.criterion)).max(STEP_LIMITS.acceptanceMax),
+    questions: z.array(z.string().max(STEP_LIMITS.question)).max(STEP_LIMITS.questionsMax),
+    /** `adjust … answers`: the owner's answers as given (masked). Absent on `accept`. */
+    answers: z.array(AdjustAnswerSchema).max(STEP_LIMITS.questionsMax).optional(),
+  })
+  .strict();
+export type ChatBriefView = z.infer<typeof ChatBriefViewSchema>;
+
+/**
+ * A chat decision the service does not make here. `page`: a linked non-owner's `accept` (today's
+ * hand-over to the accept page). `cli`: an item that is not a person's request (the CLI or console).
+ */
+const ChatHandoverSchema = z.union([
+  z.object({ kind: z.literal('handover'), key: WorkItemKeySchema, to: z.literal('page') }).strict(),
+  z
+    .object({ kind: z.literal('handover'), key: WorkItemKeySchema, to: z.literal('cli'), command: z.string().max(200) })
+    .strict(),
+]);
+const ChatBriefPostedSchema = z.object({ kind: z.literal('brief'), brief: ChatBriefViewSchema }).strict();
+const ChatQueuedSchema = z
+  .object({ kind: z.literal('decided'), key: WorkItemKeySchema, runId: UuidSchema, state: z.literal('queued') })
+  .strict();
+
+/**
+ * The team door's decision routes. Served only on the team chat door's own token
+ * (`slackTeamApiTokenPath`, `team: true`) while `DeployConfig.chat` is set; the pinned v0.1 Slack
+ * door's token and the CLI's are refused (`forbidden`, rule `door`). The service resolves `chatUser`
+ * through the link book before any handler runs (`unlinked`), then checks `chat` in the decision
+ * doors (`door-off`), the configured owner (`not-owner`) and, for accept, adjust and cancel, the item
+ * (`CHAT_DECIDABLE_ORIGINS`, else the hand-over). No user token goes through chat: the link is the proof.
+ */
+export const TEAM_CHAT_DECISION_ACTIONS = {
+  /** Is `chat` a decision door now, and is this chat account the owner's? Reads only; no row. */
+  decisionDoor: {
+    name: 'teamDecisionDoor',
+    input: z.object({ chatUser: ChatUserKeySchema }).strict(),
+    output: z.object({ on: z.boolean(), owner: z.boolean() }).strict(),
+    path: '/v1/chat/decision-door',
+  },
+  /** `accept <KEY>`: posts the whole brief and records its sha256 for this key and chat account. */
+  accept: {
+    name: 'teamAccept',
+    input: z.object({ chatUser: ChatUserKeySchema, key: WorkItemKeySchema }).strict(),
+    output: z.union([ChatBriefPostedSchema, ChatHandoverSchema]),
+    path: '/v1/chat/accept',
+  },
+  /** `adjust <KEY> note <text>` (triage mode) or `adjust <KEY> answers <n>: <text>…` (posts the brief). */
+  adjust: {
+    name: 'teamAdjust',
+    input: z.discriminatedUnion('mode', [
+      z
+        .object({
+          chatUser: ChatUserKeySchema,
+          key: WorkItemKeySchema,
+          mode: z.literal('triage'),
+          note: z.string().min(1).max(ADJUST_NOTE_MAX),
+        })
+        .strict(),
+      z
+        .object({
+          chatUser: ChatUserKeySchema,
+          key: WorkItemKeySchema,
+          mode: z.literal('answers'),
+          answers: z.array(AdjustAnswerSchema).min(1).max(STEP_LIMITS.questionsMax),
+        })
+        .strict(),
+    ]),
+    output: z.union([
+      ChatBriefPostedSchema,
+      z.object({ kind: z.literal('triage'), key: WorkItemKeySchema, state: z.literal('created') }).strict(),
+      ChatHandoverSchema,
+    ]),
+    path: '/v1/chat/adjust',
+  },
+  /** `confirm <KEY> v<version>`: accepts the brief posted to this chat account (key, version and sha256). */
+  confirm: {
+    name: 'teamConfirm',
+    input: z
+      .object({ chatUser: ChatUserKeySchema, key: WorkItemKeySchema, version: z.number().int().positive() })
+      .strict(),
+    output: ChatQueuedSchema,
+    path: '/v1/chat/confirm',
+  },
+  /** `cancel <KEY> [reason]`. */
+  cancel: {
+    name: 'teamCancel',
+    input: z
+      .object({ chatUser: ChatUserKeySchema, key: WorkItemKeySchema, reason: z.enum(PERSON_CLOSE_REASONS).optional() })
+      .strict(),
+    output: z.union([
+      z
+        .object({
+          kind: z.literal('decided'),
+          key: WorkItemKeySchema,
+          state: z.literal('cancelled'),
+          runId: UuidSchema.optional(),
+        })
+        .strict(),
+      ChatHandoverSchema,
+    ]),
+    path: '/v1/chat/cancel',
+  },
+  /** `answer <KEY> <n>: <text>…`: the owner answers a parked run. */
+  answer: {
+    name: 'teamAnswer',
+    input: z
+      .object({
+        chatUser: ChatUserKeySchema,
+        key: WorkItemKeySchema,
+        answers: z.array(AnswerItemSchema).min(1).max(STEP_LIMITS.questionsMax),
+      })
+      .strict(),
+    output: ChatQueuedSchema,
+    path: '/v1/chat/answer',
+  },
+} as const;
+export type TeamChatDecisionName = keyof typeof TEAM_CHAT_DECISION_ACTIONS;
+export const TEAM_CHAT_DECISION_NAMES = Object.keys(TEAM_CHAT_DECISION_ACTIONS) as TeamChatDecisionName[];
+export type TeamChatDecisionInput<N extends TeamChatDecisionName> = z.infer<
+  (typeof TEAM_CHAT_DECISION_ACTIONS)[N]['input']
+>;
+export type TeamChatDecisionOutput<N extends TeamChatDecisionName> = z.infer<
+  (typeof TEAM_CHAT_DECISION_ACTIONS)[N]['output']
+>;
+// ---- end GH-115 part 5 ----
+
 /**
  * Actions only the CLI holds (inv-28's exceptions): `accept` (§3.8, the accept step) and
  * `takeover` (the marker `factory start` records after its takeover check). Every other action
  * is on all three doors with an MCP tool. GH-115 (decision 24a, security 5 as amended
  * 2026-12-12): `accept` moves to the doors the owner turns on in `decisionDoors`, each door in its
- * own later change; until then it stays here and nothing changes.
+ * own later change; until then it stays here and nothing changes. GH-115 part 3: `adjust` and
+ * `cancel` are held by the CLI and the console only, with no MCP tool, until parts 4 and 5; no MCP
+ * or Slack door reaches them.
  */
-export const CLI_ONLY_ACTIONS = ['accept', 'takeover'] as const;
+export const CLI_ONLY_ACTIONS = ['accept', 'takeover', 'adjust', 'cancel'] as const;
 /**
- * GH-115 part 2: the actions the `console` door holds (the decision actions adjust, cancel and
- * answer come in change 3). Every other action refuses the console's token (`forbidden`, rule `door`).
+ * GH-115 part 2: the actions the `console` door holds. Part 3 adds the decisions `adjust`, `cancel`
+ * and `answer`. It also holds the optional action `ask`. Every other action refuses the console's
+ * token (`forbidden`, rule `door`).
  */
-export const CONSOLE_ACTIONS = ['status', 'needsYou', 'accept'] as const;
+export const CONSOLE_ACTIONS = ['status', 'needsYou', 'accept', 'adjust', 'cancel', 'answer'] as const;
+/**
+ * GH-115 part 3: the owner's decisions besides `accept`. On the CLI and the console they are owner
+ * only, checked by their handlers (`not-owner`); a refusal logs `decision.refused { action, check }`.
+ */
+export const OWNER_DECISION_ACTIONS = ['adjust', 'cancel', 'answer'] as const;
+export type OwnerDecisionAction = (typeof OWNER_DECISION_ACTIONS)[number];
 /** The rule of a `takeover` refused because the item or run is no longer one to take over. */
 export const TAKEOVER_CLOSED_RULE = 'takeover-closed';
 
 export type Actions = typeof ACTIONS;
 export type ActionName = keyof Actions;
-export type ActionInput<N extends ActionName> = z.infer<Actions[N]['input']>;
+/**
+ * What a handler receives: the `consoleInput` when the action has one (a superset of `input`; on
+ * any other door the console-only fields are simply absent), else the `input`.
+ */
+export type ActionInput<N extends ActionName> = Actions[N] extends { readonly consoleInput: infer C extends z.ZodType }
+  ? z.infer<C>
+  : z.infer<Actions[N]['input']>;
 export type ActionOutput<N extends ActionName> = z.infer<Actions[N]['output']>;
 /** Actions served on the loopback HTTP API. */
 export type HttpActionName = { [N in ActionName]: Actions[N]['path'] extends null ? never : N }[ActionName];
 export const ACTION_NAMES = Object.keys(ACTIONS) as ActionName[];
 export const HTTP_ACTION_NAMES = ACTION_NAMES.filter((n) => ACTIONS[n].path !== null) as HttpActionName[];
+
+/**
+ * GH-115 part 3: the schema a call of `name` from `door` is parsed with: the `console` door's own
+ * `consoleInput` when the action has one, else `input` (the one the MCP tool lists).
+ */
+export function actionInputSchema(name: ActionName, door: DoorKind): z.ZodType {
+  const def: ActionDef = ACTIONS[name];
+  return door === 'console' && def.consoleInput ? def.consoleInput : def.input;
+}
 
 export function doorHolds(door: DoorKind, name: ActionName): boolean {
   return (ACTIONS[name].doors as readonly DoorKind[]).includes(door);
@@ -1630,7 +1936,7 @@ export const MCP_SESSION_EXCLUDED = ['digest'] as const satisfies readonly Actio
  * here; the served one (`ACTIONS`, from which every door's list, the HTTP routes and the MCP tools
  * are derived) does not. A door serves one of these only when its module is on, through the wave's
  * wiring (`servedActions`); while off, a direct call answers the module's `not-enabled` rule.
- * Wave 1: ASK's `ask` (all doors; `mutates`: it spends one of the person's 20 a day, so no blind retry).
+ * Wave 1: ASK's `ask` (all doors, the console too; `mutates`: it spends one of the person's 20 a day, so no blind retry).
  * Wave 2: CHT's `chatWhoami`, `chatLinkCode`, `chatUnlink` (`slack`) and `externalStatus` (`mcp`).
  */
 /**
@@ -1639,7 +1945,8 @@ export const MCP_SESSION_EXCLUDED = ['digest'] as const satisfies readonly Actio
  * the slot). `toolchains`: the VM's manifest as last read, as `node <x.y.z>` / `rust <x.y.z>`
  * words (empty when none, null when unread). `login`: `broken` when that slot's last step failed on
  * the seat login (run the fallback login for that slot), `ok` after a step there succeeded,
- * `unknown` before either. `liveStep`: the step that holds the slot now.
+ * `unknown` before either. `liveStep`: the step that holds the slot now, an `undo` step included: it
+ * starts no sandbox, but holds its slot as every running step does.
  */
 export const SlotsViewSchema = z
   .object({
@@ -1653,7 +1960,7 @@ export const SlotsViewSchema = z
             toolchains: z.array(z.string()).nullable(),
             login: z.enum(SLOT_LOGIN_STATES),
             liveStep: z
-              .object({ key: WorkItemKeySchema, kind: z.enum(STEP_KINDS) })
+              .object({ key: WorkItemKeySchema, kind: z.enum(RUN_STEP_KINDS) })
               .strict()
               .nullable(),
           })
@@ -1670,7 +1977,8 @@ export const OPTIONAL_ACTIONS = {
     summary: 'Ask certified context a question: checked quotes, or not found',
     input: AskInputSchema,
     output: AskReplySchema,
-    doors: ALL_DOORS,
+    // The console's call names its person (`USER_TOKEN_HEADER`); without one it is refused.
+    doors: ALL_DOORS_AND_CONSOLE,
     path: '/v1/ask',
     mcpTool: 'ask',
     mutates: true,
@@ -1778,6 +2086,29 @@ export type OptionalActionName = keyof OptionalActions;
 export type OptionalActionInput<N extends OptionalActionName> = z.infer<OptionalActions[N]['input']>;
 export type OptionalActionOutput<N extends OptionalActionName> = z.infer<OptionalActions[N]['output']>;
 export const OPTIONAL_ACTION_NAMES = Object.keys(OPTIONAL_ACTIONS) as OptionalActionName[];
+
+/**
+ * V1 plan, item 7: `undo` takes back one merged change, or goes back to a version of an app. As
+ * `onboard`, it makes a request with a fixed brief (`undoBrief`) and says what goes away. Whoever serves
+ * it must see to it that nothing runs until a person accepts that brief (`accept`, with its proof; for
+ * the standing rules, `AutoAcceptInput.undo`), and that nothing merges until the pull request is
+ * approved on GitHub. CLI only: undo from chat or the console needs its own decision
+ * (`context/security.md`). The service serves it (`/v1/undo`), and it is on neither list above, so the
+ * other doors never learn of it; `levelAs` is the action whose level it needs (Ship, as `replay`).
+ */
+export const UNDO_ACTION = {
+  ...action({
+    name: 'undo',
+    summary: 'Take back a merged change, or go back to a version (a pull request to approve)',
+    input: UndoInputSchema,
+    output: UndoOutputSchema,
+    doors: ['cli'],
+    path: '/v1/undo',
+    mcpTool: null,
+    mutates: true,
+  }),
+  levelAs: 'replay',
+} as const satisfies ActionDef & { levelAs: HttpActionName };
 
 /**
  * v0.3 §3.6: the tools the launcher's `/session` endpoint lists: read-only ones only (a session

@@ -101,8 +101,10 @@ describe.skipIf(!hasDatabase)('intake: request (invariants 1 and 6)', () => {
   });
   afterAll(() => closeWorld(w));
 
-  it('registers exactly request, accept, needsYou and (v0.3) answer', () => {
-    expect([...w.http.handlers.keys()].sort()).toEqual(['accept', 'answer', 'needsYou', 'request']);
+  it('registers exactly request, accept, needsYou, (v0.3) answer and (GH-115 part 3) adjust and cancel', () => {
+    // GH-115 part 3: the owner's adjust and cancel are intake's (`ACTION_OWNERS` in context.ts):
+    // adjust is an accept or a re-triage, and cancel closes an undecided item or kills its run.
+    expect([...w.http.handlers.keys()].sort()).toEqual(['accept', 'adjust', 'answer', 'cancel', 'needsYou', 'request']);
   });
 
   it('the owner creates a tracker item; the text is masked and goes only to the tracker (inv-70)', async () => {

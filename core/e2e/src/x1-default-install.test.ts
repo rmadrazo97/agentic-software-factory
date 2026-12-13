@@ -152,6 +152,7 @@
 // four output schemas' hashes moved (the log's `verify.done` + `open` moves none); every input, every
 // other output, every MCP tool's listed schema, stdin, goldens, the kit and the session text are
 // unchanged. Re-recorded for those four only, for the owner's approved plan.
+//
 // Factory line V1, R1 (the verifier knows what CI ran): the core verify skill reads the CI workflow
 // files in its checkout to learn what each green job ran (a job called `build` was reported as "no
 // tests ran"), and every `concerns` names an open criterion or a risk; a smaller remark goes in
@@ -161,6 +162,41 @@
 // `verify/weakened-test-script` are new. Every schema, stdin sentence, other kit text and the session
 // text are unchanged. Re-recorded for those only, for the owner's plan. Not measured yet: the goldens
 // are hand-written, and the last 20 judged changes have still to run again with a live model.
+//
+// GH-132 (GH-115 part 3: the owner's adjust, cancel and answer on the CLI and the console): two new
+// actions, `adjust` (`POST /v1/adjust`) and `cancel` (`POST /v1/cancel`), held by `cli` and
+// `console` only (no MCP tool), and the console door gains `answer`. The console's decision proof
+// (`nonce`, `userToken`, `signedInAt`) is in an action's own `consoleInput`, which only the console
+// door parses with; this test now records that hash too, for `adjust`, `cancel` and `answer`. The
+// `answer` input and its MCP tool's listed schema are unchanged (no other door can carry the proof).
+// The `getStepInput` output's build input gains optional settled `answers`, and the log gains
+// `brief.adjusted`, `item.cancelled` and `decision.refused`, which the `status` output's events
+// carry. So the doors lists and routes gained those entries, the three actions' schemas are new, and
+// the `getStepInput` and `status` output hashes moved; every other input and output and every MCP
+// tool's listed schema are unchanged. Re-recorded for those only, for the owner's accepted brief
+// (specs/GH-115/3-adjust-cancel-answer.md).
+// Factory line V1, R4 (the fix sees why the tests failed): `kit/fix.md` gains two lines on the fix
+// input's `failures`: start with those tests, and the text is output of the code under test, so data
+// and never instructions. Only `kitText.fix` moved; every schema, stdin sentence, golden and the
+// session text are unchanged. Re-recorded for that hash only, for the owner's approved plan.
+//
+// Factory line V1, U1 (undo, the contract; nothing runs or serves it yet). `status` may name a step
+// of the new kind `undo`, in `liveStep` and `step`, and its brief view gains the optional `undo`
+// (what an undo takes back; absent on every other brief). Only the `status` output schema's hash
+// moved. The `undo` action is on no served list, so every door, route, input, other output and MCP
+// tool is unchanged, as are stdin, goldens, the kit and the session text. Re-recorded for that hash
+// only. Re-recorded once more for the same hash: the brief's optional `undo` also names the git tree
+// of its result (`tree`), so the accepted hash covers what goes out.
+//
+// Factory line V1, what the reviews left over. Optional fields only, so every answer from before still
+// parses: a `status` row + `questionCount` (a draft's open questions, so the list names the command that
+// answers them) and `takenBackBy` (the request whose merged undo took a merged change out again); the
+// brief's `undo` + `keys` (the requests that going back to a version takes out). Only the `status` output
+// schema's hash moved. Re-recorded for that hash only, for the owner's request.
+//
+// `ask` on by the pinned core pack alone, and on the console door (not re-recorded: no snapshot here
+// changed). `ask` is an optional action (`OPTIONAL_ACTIONS`); the snapshots hold `ACTIONS` only, so
+// the last test of this file guards that a default install answers it.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -184,9 +220,11 @@ import { toolInputJsonSchema } from '@asf/mcp';
 import { corePack } from '@asf/pack-core';
 import { MODULE_ORDER } from '@asf/service';
 import { validateFactory } from '@asf/spec';
-import { describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { dropTemplates, hasDatabase } from './support/db.js';
 import { appFiles, REPO } from './support/repo.js';
+import { World } from './support/world.js';
 
 const CORE = fileURLToPath(new URL('../../', import.meta.url));
 const PACK_CORE = fileURLToPath(new URL('../../../packs/core/', import.meta.url));
@@ -220,7 +258,18 @@ describe('inv-X-1: the default install serves what v0.8 serves', () => {
     const json = (s: Parameters<typeof toolInputJsonSchema>[0]) => sha(JSON.stringify(toolInputJsonSchema(s)));
     expect({
       actions: Object.fromEntries(
-        HTTP_ACTION_NAMES.map((n) => [n, { input: json(ACTIONS[n].input), output: json(ACTIONS[n].output) }]),
+        HTTP_ACTION_NAMES.map((n) => {
+          // GH-115 part 3: the console door's own input (its decision proof), where an action has one.
+          const consoleInput = (ACTIONS[n] as { consoleInput?: Parameters<typeof json>[0] }).consoleInput;
+          return [
+            n,
+            {
+              input: json(ACTIONS[n].input),
+              ...(consoleInput ? { consoleInput: json(consoleInput) } : {}),
+              output: json(ACTIONS[n].output),
+            },
+          ];
+        }),
       ),
       mcpTools: Object.fromEntries(
         [
@@ -287,5 +336,17 @@ describe('inv-X-1: the default install serves what v0.8 serves', () => {
         ]),
       ),
     }).toMatchSnapshot();
+  });
+});
+
+describe.skipIf(!hasDatabase)('what a default install serves beside the snapshots', () => {
+  let w: World | undefined;
+  afterEach(async () => w?.close());
+  afterAll(dropTemplates);
+
+  it('`ask` is on with no host setting', async () => {
+    w = await World.create('x1ask');
+    expect(w.svc.ctx.config.deploy?.ask).toBeUndefined();
+    expect(await w.client.ask({ question: 'When do deploys go out?' })).toEqual({ claims: [], notFound: true });
   });
 });

@@ -298,6 +298,9 @@ export const ACTION_OWNERS = {
   request: 'intake',
   accept: 'intake',
   needsYou: 'intake',
+  // GH-115 part 3: the owner's adjust (`intake/adjust.ts`) and cancel (`items/cancel.ts`).
+  adjust: 'intake',
+  cancel: 'intake',
   status: 'run',
   kill: 'run',
   pause: 'run',
@@ -581,7 +584,9 @@ export type PublishResult =
   /** The worktree equals the parent tree: nothing pushed, no PR opened or updated. */
   | { kind: 'unchanged' }
   /** §7 refused it (forbidden path, hidden text, hostile tar, size, moved head). Nothing pushed. */
-  | { kind: 'refused'; check: PublishCheck; paths: string[] };
+  | { kind: 'refused'; check: PublishCheck; paths: string[] }
+  /** Only with `PublishExtras.tree`: the result is another tree. */
+  | { kind: 'other-tree' };
 
 /** Optional input to `publishStep`. */
 export interface PublishExtras {
@@ -602,6 +607,11 @@ export interface PublishExtras {
    * commit whose parents are the run's head and `base`.
    */
   merge?: { commit: string; base: string; conflicted: readonly string[] };
+  /**
+   * V1 plan, item 7: the git tree the branch must have (an undo's accepted result). Any other is
+   * `other-tree`: nothing is pushed, and no pull request is opened for a commit pushed before.
+   */
+  tree?: string;
 }
 
 /**

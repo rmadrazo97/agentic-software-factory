@@ -16,12 +16,22 @@ import {
   noChangeLine,
   type SessionInput,
 } from '@asf/api';
+import { answerDraftCommand, answerRunCommand, draftNext, draftQuestions } from './answer-command.js';
 import { diffExplainRows, formatExplainValue } from './commands/explain.js';
 import { type InstanceRow, listInstances } from './commands/instances.js';
 import { acceptedLine, failureLine } from './commands/status.js';
 import type { SpecExplain, SpecValidate } from './deps.js';
 import type { ExitCode } from './errors.js';
-import { appTrackerLabelLine, formatElapsed, line, REVIEW_KIT_MISSING_LINE, triageHasText } from './render.js';
+import {
+  appTrackerLabelLine,
+  formatElapsed,
+  lastMerged,
+  line,
+  mergedWhat,
+  REVIEW_KIT_MISSING_LINE,
+  renderPlain,
+  triageHasText,
+} from './render.js';
 import { DIGEST_AUDIENCES, type DigestAudience, renderDigestDepth } from './render-digest-depths.js';
 
 /** Lines under the verdict, the pointer to the rest included. */
@@ -134,6 +144,8 @@ interface Need {
   next: string;
 }
 
+const needText = (n: Need): string => `${n.what}: ${n.next}`;
+
 /** What an item waits for from a person, or null when it does not wait for anyone. */
 export function needOf(i: {
   key: string;
@@ -141,12 +153,24 @@ export function needOf(i: {
   runState: string | null;
   waitKind: string | null;
   prUrl: string | null;
+  plain?: OpenItem['plain'];
+  questionCount?: number | undefined;
 }): Need | null {
-  if (i.state === 'triaged') return { what: 'accept', next: acceptCommand(i.key) };
+  // V1 plan, item 8: the service says the factory acts next (it still checks the change): nobody waits.
+  if (i.plain?.who === 'factory') return null;
+  if (i.state === 'triaged') {
+    // An older service gives no number of questions; that there are some shows in who acts next.
+    const asks = i.questionCount === undefined && i.plain?.who === 'requester';
+    return asks
+      ? { what: 'answer and accept', next: answerDraftCommand(i.key) }
+      : draftNext(i.key, i.questionCount ?? 0);
+  }
   if (i.runState !== 'waiting') return null;
-  switch (i.waitKind) {
+  // The factory waits for the tests itself, unless it handed the change over meanwhile (a conflict).
+  const handed = i.waitKind === 'ci' && i.plain?.who === 'owner';
+  switch (handed ? 'review' : i.waitKind) {
     case 'answer':
-      return { what: 'answer', next: `factory answer ${i.key}` };
+      return { what: 'answer', next: answerRunCommand(i.key) };
     case 'accept':
       return { what: 'accept', next: acceptCommand(i.key) };
     case 'review':
@@ -187,6 +211,8 @@ const RUNNING_WORDS: Readonly<Record<string, string>> = {
 };
 
 function runningWhat(i: OpenItem): string {
+  const plain = renderPlain(i);
+  if (plain) return plain;
   const what = RUNNING_WORDS[i.state] ?? i.state;
   return i.waitKind === 'ci' ? `${what}, CI running` : what;
 }
@@ -230,10 +256,20 @@ export function summarizeFactoryStatus(s: FactoryStatus, more: string): string[]
   const live = s.liveStep ? `live step ${s.liveStep.key} ${s.liveStep.kind}` : 'no live step';
   const paused = s.paused ? `paused${s.pauseReason ? ` (${short(s.pauseReason, 40)})` : ''}: factory resume · ` : '';
   body.push(`${paused}runs today ${s.dailyRuns.used}/${s.dailyRuns.cap} · ${live}`);
-  for (const { i, n } of needs) body.push(itemLine(i.key, i.app, i.title, `${n.what}: ${n.next}`));
-  for (const i of failed)
-    body.push(itemLine(i.key, i.app, i.title, `failed${i.reason ? ` (${i.reason})` : ''}: factory retry ${i.key}`));
+  for (const { i, n } of needs) {
+    const plain = renderPlain(i);
+    body.push(itemLine(i.key, i.app, i.title, `${plain ? `${plain} · ` : ''}${n.what}: ${n.next}`));
+  }
+  for (const i of failed) {
+    const plain = renderPlain(i);
+    const what = plain ? `${plain} · ` : `failed${i.reason ? ` (${i.reason})` : ''}: `;
+    body.push(itemLine(i.key, i.app, i.title, `${what}factory retry ${i.key}`));
+  }
   for (const i of running) body.push(itemLine(i.key, i.app, i.title, runningWhat(i)));
+  // Only in the lines that are left, so it never hides a request that is still open.
+  const merged = lastMerged(s).slice(0, Math.max(0, SUMMARY_MAX_LINES - 2 - body.length));
+  if (merged.length > 0) body.push('Live');
+  for (const i of merged) body.push(itemLine(i.key, i.app, i.title ?? '(no title)', mergedWhat(i)));
   // Decision 80: in local mode the mode line comes first, above the verdict (protections are off;
   // absent in cloud mode and from an older service).
   const lines = topDown(head, body, more);
@@ -256,13 +292,14 @@ export function summarizeItemStatus(s: ItemStatus, now: Date, more: string): str
   const r = s.run;
   const need =
     s.brief?.status === 'draft'
-      ? { what: 'accept', next: acceptCommand(i.key) }
+      ? draftNext(i.key, draftQuestions(s))
       : needOf({
           key: i.key,
           state: i.state,
           runState: r?.state ?? i.runState,
           waitKind: r?.waitKind ?? i.waitKind,
           prUrl: r?.prUrl ?? i.prUrl,
+          plain: i.plain,
         });
   const reason = i.reason ?? r?.reason ?? null;
   const word = need
@@ -271,6 +308,8 @@ export function summarizeItemStatus(s: ItemStatus, now: Date, more: string): str
   const head = verdict(word, `${i.key} ${line(i.app)}: ${short(i.title ?? '(triage running)', 72)}`);
 
   const body: string[] = [];
+  const plain = renderPlain(i);
+  if (plain) body.push(plain);
   if (r) {
     const step = s.step
       ? ` · step ${s.step.kind} #${s.step.seq} ${s.step.state} ${formatElapsed((s.step.endedAt ? Date.parse(s.step.endedAt) : now.getTime()) - Date.parse(s.step.startedAt))}`
@@ -279,7 +318,8 @@ export function summarizeItemStatus(s: ItemStatus, now: Date, more: string): str
       `run ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''} · ${formatElapsed(r.elapsedMs)} · fix steps ${r.fixSteps}${step}`,
     );
     if (r.prUrl) body.push(`pr ${line(r.prUrl)}${r.tier ? ` (${r.tier})` : ''}`);
-    if (r.questions?.length) body.push(`${plural(r.questions.length, 'question')} parked`);
+    // The sentence says it waits for answers; a line more could cut the next action off.
+    if (r.questions?.length && !plain) body.push(`${plural(r.questions.length, 'question')} parked`);
   }
   // AU-1: an accept the service made for the owner is said in words.
   const accepted = acceptedLine(s.events);
@@ -361,12 +401,22 @@ const NEED_LABELS: Readonly<Record<NeedsYouRow['kind'], [string, string]>> = {
   'session-branch': ['branch without a pull request', 'branches without a pull request'],
 };
 
+/** V1 plan, item 4: the service's sentence (ready, or why it needs a decision); '' from an older service. */
+function said(r: Extract<NeedsYouRow, { kind: 'run-pr' | 'failed-run' }>): string {
+  return r.handOver ? `${line(r.handOver.reason)} · ` : '';
+}
+
 function needsYouRowLine(r: NeedsYouRow): string {
   switch (r.kind) {
     case 'brief':
-      return itemLine(r.key, r.app, r.title, r.acceptable ? `accept: ${acceptCommand(r.key)}` : 'not acceptable here');
+      return itemLine(
+        r.key,
+        r.app,
+        r.title,
+        r.acceptable ? needText(draftNext(r.key, r.questionCount)) : 'not acceptable here',
+      );
     case 'question':
-      return itemLine(r.key, r.app, `${plural(r.count, 'question')}`, `answer: factory answer ${r.key}`);
+      return itemLine(r.key, r.app, `${plural(r.count, 'question')}`, `answer: ${answerRunCommand(r.key)}`);
     case 'raised':
       return itemLine(r.key, r.app, `raised by ${r.raisedBy}`, `decide: ${acceptCommand(r.key)} or factory close`);
     case 'run-pr':
@@ -375,16 +425,17 @@ function needsYouRowLine(r: NeedsYouRow): string {
         r.key,
         r.app,
         r.title,
-        r.needs === 'conflict'
-          ? `conflict: merge the base branch and push (${line(r.prUrl)})`
-          : `review: ${line(r.prUrl)}`,
+        said(r) +
+          (r.needs === 'conflict' && !r.handOver
+            ? `conflict: merge the base branch and push (${line(r.prUrl)})`
+            : `review: ${line(r.prUrl)}`),
       );
     case 'failed-run':
       // GH-105: a no-change run says its reason (or that it is missing) and its one next action.
       if (r.noChange && isNoChangeKind(r.reason)) {
         return itemLine(r.key, r.app, r.title, line(noChangeLine(r.reason, r.noChange.reason, r.noChange.next, r.key)));
       }
-      return itemLine(r.key, r.app, r.title, `failed (${r.reason}): factory retry ${r.key}`);
+      return itemLine(r.key, r.app, r.title, `${said(r) || `failed (${r.reason}): `}factory retry ${r.key}`);
     case 'failed-triage':
       return itemLine(r.key, r.app, null, `triage failed (${r.reason}): request again`);
     case 'session-review':
@@ -487,7 +538,7 @@ const briefSummary: Summary = async (i) => {
       `${st.item.key} ${line(st.item.app)}: ${short(b.title, 72)}`,
     );
     const body = briefLines(b);
-    if (b.status === 'draft') body.unshift(`accept: ${acceptCommand(st.item.key)}`);
+    if (b.status === 'draft') body.unshift(needText(draftNext(st.item.key, draftQuestions(st))));
     return topDown(head, body, detailCommand(i));
   }
   return null;

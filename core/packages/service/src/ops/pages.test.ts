@@ -7,7 +7,6 @@ import {
   AcceptDeployConfigSchema,
   ChatDeployConfigSchema,
   ClientSecretSchema,
-  DeployAskConfigSchema,
   DeployDumpSchema,
   DeployImageSchema,
   type DeployLaunchFields,
@@ -256,7 +255,6 @@ describe('inv-84 structural: one organisation, and of ours only a write-only web
     expect(urls(DepWatchConfigSchema.shape)).toEqual([]);
     expect(urls(ClientSecretSchema.shape)).toEqual([]);
     expect(urls(AcceptDeployConfigSchema.shape)).toEqual(['url']);
-    expect(urls(DeployAskConfigSchema.shape)).toEqual([]);
     expect(urls(DeployTrackerSchema.shape)).toEqual([]);
     expect(urls(DeployListenSchema.shape)).toEqual([]);
     expect(urls(DeployImageSchema.shape)).toEqual([]);

@@ -1,5 +1,5 @@
-// Module ASK (plan-v1.x §4): the read-only `ask` action, off unless `DeployConfig.ask` is present
-// and the locked core pack holds `core:answer`. The service wires `createAsk` in only then.
+// Module ASK (plan-v1.x §4): the read-only `ask` action, on while the pinned core pack holds
+// `core:answer`.
 export { commitsBehind } from './behind.js';
 export * from './contract.js';
 export { type Frontmatter, isOverdue, parseInstant, readFrontmatter } from './frontmatter.js';
@@ -25,11 +25,4 @@ export {
 } from './paths.js';
 export { PgAskLogStore, type PgClientLike, type PgPoolLike } from './pg-store.js';
 export { type CheckedQuote, checkQuotes, type DropReason, parseAnswer, quoteWeakness, toClaims } from './quotes.js';
-export {
-  ASK_SWITCH_WRITERS,
-  AskConfigError,
-  type AskSwitch,
-  askSwitch,
-  parseDeployAsk,
-  servedActions,
-} from './switch.js';
+export { type AskSwitch, askSwitch } from './switch.js';

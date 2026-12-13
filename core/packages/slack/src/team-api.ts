@@ -9,10 +9,12 @@ import {
   API_ERROR_STATUS,
   ApiError,
   ApiErrorBodySchema,
+  ASK_LIMITS,
   DOOR_HEADER,
   LOOPBACK_HOST,
   OPTIONAL_ACTIONS,
   TEAM_CHAT_ACTIONS,
+  TEAM_CHAT_DECISION_ACTIONS,
 } from '@asf/api';
 import type { TeamApi } from '@asf/chat-team';
 
@@ -39,13 +41,13 @@ export function createTeamApiClient(o: TeamApiClientOptions): TeamApi {
   }
   const doFetch = o.fetch ?? fetch;
   const timeoutMs = o.timeoutMs ?? 120_000;
-  async function post(def: Def, input: unknown): Promise<unknown> {
+  async function post(def: Def, input: unknown, waitMs = timeoutMs): Promise<unknown> {
     const body = def.input.parse(input);
     const res = await doFetch(new URL(def.path as string, base), {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${o.apiToken}`, [DOOR_HEADER]: 'slack' },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(waitMs),
     });
     const json: unknown = await res.json().catch(() => null);
     if (!res.ok) {
@@ -91,9 +93,49 @@ export function createTeamApiClient(o: TeamApiClientOptions): TeamApi {
       >;
     },
     async ask(as, input) {
-      return (await post(TEAM_CHAT_ACTIONS.ask, { chatUser: as.chatUser, question: input.question })) as Awaited<
-        ReturnType<TeamApi['ask']>
+      const waitMs = o.timeoutMs ?? ASK_LIMITS.clientTimeoutSeconds * 1000;
+      return (await post(
+        TEAM_CHAT_ACTIONS.ask,
+        { chatUser: as.chatUser, question: input.question },
+        waitMs,
+      )) as Awaited<ReturnType<TeamApi['ask']>>;
+    },
+    // GH-115 part 5: the owner's decisions (the service checks the door setting, the owner and the item).
+    async decisionDoor(as) {
+      return (await post(TEAM_CHAT_DECISION_ACTIONS.decisionDoor, { chatUser: as.chatUser })) as Awaited<
+        ReturnType<TeamApi['decisionDoor']>
       >;
+    },
+    async accept(as, input) {
+      return (await post(TEAM_CHAT_DECISION_ACTIONS.accept, { chatUser: as.chatUser, key: input.key })) as Awaited<
+        ReturnType<TeamApi['accept']>
+      >;
+    },
+    async adjust(as, input) {
+      return (await post(TEAM_CHAT_DECISION_ACTIONS.adjust, { chatUser: as.chatUser, ...input })) as Awaited<
+        ReturnType<TeamApi['adjust']>
+      >;
+    },
+    async confirm(as, input) {
+      return (await post(TEAM_CHAT_DECISION_ACTIONS.confirm, {
+        chatUser: as.chatUser,
+        key: input.key,
+        version: input.version,
+      })) as Awaited<ReturnType<TeamApi['confirm']>>;
+    },
+    async cancel(as, input) {
+      return (await post(TEAM_CHAT_DECISION_ACTIONS.cancel, {
+        chatUser: as.chatUser,
+        key: input.key,
+        ...(input.reason === null ? {} : { reason: input.reason }),
+      })) as Awaited<ReturnType<TeamApi['cancel']>>;
+    },
+    async answer(as, input) {
+      return (await post(TEAM_CHAT_DECISION_ACTIONS.answer, {
+        chatUser: as.chatUser,
+        key: input.key,
+        answers: input.answers,
+      })) as Awaited<ReturnType<TeamApi['answer']>>;
     },
   };
 }

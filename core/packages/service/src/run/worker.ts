@@ -27,8 +27,10 @@ import type { Readable } from 'node:stream';
 import {
   type Brief,
   type BriefInput,
+  BriefUndoSchema,
   type BuildInput,
   briefInputOf,
+  briefSha256,
   CI_WAIT_EXPIRY_DAYS,
   CURATOR_AGENT,
   canMoveItem,
@@ -64,10 +66,11 @@ import {
   splitVisuals,
   TERMINAL_RUN_STATES,
   TEXT_TTL_DAYS,
+  undoBrief,
   type WorkItem,
   worstCaseMicros,
 } from '@asf/api';
-import { readTar, type TarEntry } from '@asf/seams';
+import { readTar, type TarEntry, tarFromEntries } from '@asf/seams';
 import {
   type AlertStepRequest,
   type RunStepRequest,
@@ -76,6 +79,7 @@ import {
   StartRefused,
   StepPaused,
 } from '../context.js';
+import { prepareUndo } from '../intake/undo.js';
 import { onboardStepFacts } from '../onboard/gate.js';
 import { checkReport } from '../onboard/report.js';
 import { scheduleScanInput } from '../triggers/clock.js';
@@ -177,7 +181,7 @@ export class Worker {
 
   constructor(
     private readonly ctx: () => ServiceContext,
-    private readonly steps: Pick<Executor, 'reapOrphanStep'>,
+    private readonly steps: Pick<Executor, 'reapOrphanStep' | 'endAsks'>,
     opts: WorkerOptions = {},
     /** The live tracker (v0.3): the run is held live between its steps too (crash sweep). */
     private readonly live: LiveSteps | null = null,
@@ -631,7 +635,8 @@ export class Worker {
    * `onboard` step, the control-repo pull request, then the app-repo pull request. Each ends in
    * `waiting (ci)` once something is published. A run queued again (an answer, an accept, a crash
    * requeue) continues from where its steps say, on its branch head (`resumePoint`): a lost `fix`
-   * goes back to the poller, a published final step goes straight to CI.
+   * goes back to the poller, a published final step goes straight to CI. An undo (its brief says so)
+   * has one `undo` step instead, with no agent.
    */
   private async sequence(run: Run, item: WorkItem, c: StartReady): Promise<void> {
     const resume = await resumePoint(this.ctx(), run, c.route);
@@ -641,6 +646,10 @@ export class Worker {
     }
     if (resume === 'lost-fix') {
       await this.fixLost(run.id);
+      return;
+    }
+    if (c.brief.body.undo) {
+      await this.undoStep(run, item, c);
       return;
     }
     if (c.route === 'onboard') {
@@ -660,16 +669,121 @@ export class Worker {
     await this.buildStep(run, item, c);
   }
 
+  /**
+   * V1 plan, item 7: the service's own step. Git works the undo out again, on the head the accepted
+   * brief names (the same commit as the one offered), and it is published as a step's work is. It
+   * holds the sandbox slot as every step does, and uses no sandbox. Only what the person accepted goes
+   * out: any other brief text, head (a retry starts from the newest one) or result is refused. Work merged
+   * since is not a reason: the tests and the approval of the pull request cover the two together.
+   */
+  private async undoStep(claimedRun: Run, item: WorkItem, c: StartReady): Promise<void> {
+    const ctx = this.ctx();
+    const run = await this.fresh(claimedRun.id);
+    const undo = c.brief.body.undo;
+    if (!run || !undo) return;
+    const refuse = async (why: string) => {
+      ctx.log.warn('run.undo_refused', { runId: run.id, why });
+      const moved = why !== 'brief' && why !== 'error';
+      await failRun(ctx, run.id, 'preflight', moved ? { check: 'undo-moved' } : {});
+    };
+    // A brief stored before the result was part of it does not parse.
+    const valid = BriefUndoSchema.safeParse(undo).success;
+    if (!valid || briefSha256(undoBrief(undo)) !== c.brief.sha256) return refuse('brief');
+    if (run.appCommit !== undo.head) return refuse('head');
+    if ((await this.levelHolds(run, item.id)) === 'ended') return;
+
+    // It takes a slot like any step: a question gives its own up (`endAsks`).
+    const taking = this.live?.register({ runId: run.id, workItemId: item.id, step: true }) ?? null;
+    this.steps.endAsks();
+    const slotWork = ctx.store.withSandboxSlot(
+      async (slot) => {
+        if (!(await this.stillRunning(run.id))) return null; // killed while it waited for the slot
+        if (await ctx.control.paused()) {
+          await failRun(ctx, run.id, 'interrupted'); // as any step's (invariant 16)
+          return null;
+        }
+        const ids = { runId: run.id, workItemId: item.id };
+        const step = await ctx.store.startStep({ ...ids, kind: 'undo', mcpTokenHash: null, slot, actor: 'service' });
+        const t0 = ctx.clock.now().getTime();
+        // Held live, so a kill waits for the step row to end.
+        return ctx.steps.holdLive({ ...ids, stepId: step.id }, async () => {
+          let worktree: Readable | null = null;
+          let why: string = 'error';
+          try {
+            const { gitDir } = await ctx.forge.mirror(c.repo);
+            // Pushed before a crash, after these same checks: only its pull request is left to open.
+            const u =
+              run.headSha !== null
+                ? ({ kind: 'pushed', commit: run.headSha } as const)
+                : await prepareUndo(c.config, { app: run.app, repo: c.repo, gitDir }, undo);
+            // The brief names the result, and how many changes go away: nothing else is published.
+            if (u.kind !== 'ready' && u.kind !== 'pushed') why = u.kind;
+            else if (u.kind === 'ready' && u.tree !== undo.tree) why = 'tree';
+            else if (u.kind === 'ready' && undo.kind === 'go-back' && u.commits.length !== undo.changes)
+              why = 'changes';
+            else {
+              const from = { repo: c.repo, deny: c.config.policy.deny, apps: [run.app] };
+              // The parent's checkout first: the publisher keeps the deny list it went out with. Both
+              // are read to the end here, as the executor does: an unread one keeps its git process.
+              await readTar(await ctx.publisher.checkout({ ...from, commit: startCommit(run) }));
+              worktree = tarFromEntries(await readTar(await ctx.publisher.checkout({ ...from, commit: u.commit })));
+            }
+          } catch (err) {
+            ctx.log.error('run.undo_error', { runId: run.id, ...publishErrorFields(err) });
+          }
+          await ctx.store.finishStep(
+            step.id,
+            {
+              state: worktree ? 'ok' : 'failed',
+              exitCode: null,
+              timedOut: false,
+              turns: null,
+              reportedCostUsd: null,
+              permissionDenials: 0,
+              errorCode: null,
+              wallMs: Math.max(0, ctx.clock.now().getTime() - t0),
+            },
+            'service',
+          );
+          return { stepId: step.id, worktree, why };
+        });
+      },
+      { wait: true },
+    );
+    const held = await slotWork.finally(() => taking?.settle());
+    const done = held.acquired ? held.value : null;
+    if (!done) return;
+    if (!done.worktree) return refuse(done.why);
+    // The publisher compares the tree too: the settings may change in between, and a commit pushed before a
+    // crash is taken by its ID alone.
+    const pub = await this.publish(run, done.stepId, done.worktree, null, undo.tree);
+    if (pub !== 'ended' && pub?.kind === 'other-tree') return refuse('tree');
+    // Redone after a crash that came between its push and its pull request: nothing is left to push.
+    if ((await this.published(run.id, pub, run.headSha !== null)) === 'ok') await this.toCi(run.id);
+  }
+
   private async buildStep(claimedRun: Run, item: WorkItem, c: StartReady): Promise<void> {
     const ctx = this.ctx();
     const run = await this.fresh(claimedRun.id);
     if (!run) return;
+    // GH-115 part 3: an adjust's settled answers reach the run's first step; on route Spec that is
+    // the `spec` step, so `build` reads them only on the routes it is first on.
+    let settled: SpecInput['answers'];
+    if (c.route !== 'spec') {
+      const prior = await answersFor(ctx, run);
+      if (!prior) {
+        await failRun(ctx, run.id, 'harness', { check: 'answers-missing' });
+        return;
+      }
+      settled = prior.answers;
+    }
     const input: BuildInput = {
       kind: 'build',
       key: item.key,
       app: run.app,
       brief: briefInput(c.brief),
       ...(c.route === 'spec' ? { specPath: specPath(item.key) } : {}),
+      ...(settled ? { answers: settled } : {}),
     };
     const res = await this.execStep(run, {
       kind: 'build',
@@ -1320,6 +1434,7 @@ export class Worker {
     stepId: string,
     worktree: Readable,
     report: StepReport | null = null,
+    tree?: string,
   ): Promise<PublishOutcome> {
     const ctx = this.ctx();
     // Decided while still held: a kill waiting on this publish has not cancelled the run yet.
@@ -1327,7 +1442,11 @@ export class Worker {
       const ended = async () => signal.aborted || !(await this.stillRunning(run.id));
       if (await ended()) return 'ended' as const;
       try {
-        return await ctx.publisher.publishStep(run.id, stepId, worktree, { report, signal });
+        return await ctx.publisher.publishStep(run.id, stepId, worktree, {
+          report,
+          signal,
+          ...(tree !== undefined ? { tree } : {}),
+        });
       } catch (err) {
         // The publisher refuses (`run-ended`) once a kill landed: the kill's doing, not an error.
         if (await ended()) return 'ended' as const;
@@ -1456,7 +1575,7 @@ export type ResumePoint =
  * Lifecycle review H1. The run's last step (verify steps aside: they run while it waits) says
  * where it was. A `fix` step whose commit is the run's head published, so only the move to CI
  * was lost; any other `fix` step was lost and is started again by the poller. The route's final
- * producing step (`build`; `onboard` once its control pull request is recorded too) whose commit
+ * producing step (`build`, `undo`; `onboard` once its control pull request is recorded too) whose commit
  * is the head goes to CI. Everything else, a `spec` step included (its criteria decision runs
  * again: invariant 22), runs the route's sequence.
  */
@@ -1471,6 +1590,7 @@ export async function resumePoint(
   const published = last.commitSha !== null && last.commitSha === run.headSha && run.prNumber !== null;
   if (last.kind === 'fix') return published ? 'ci' : 'lost-fix';
   if (!published) return 'route';
+  if (last.kind === 'undo') return 'ci';
   if (last.kind === 'build' && route !== 'program' && route !== 'onboard') return 'ci';
   if (last.kind === 'onboard' && route === 'onboard' && run.controlPrNumber !== null) return 'ci';
   return 'route';

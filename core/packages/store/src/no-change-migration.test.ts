@@ -76,7 +76,7 @@ async function waitingRun(c: pg.Client): Promise<{ item: string; run: string }> 
 describe('GH-105 no-change migration file', () => {
   const text = readFileSync(`${migrationsDir}/${MIGRATION}`, 'utf8');
 
-  it('sorts after every earlier migration; only GH-104’s verify_incomplete, GH-115’s console door and GH-143’s blocked follow it', () => {
+  it('sorts after every earlier migration; only GH-104’s verify_incomplete, GH-115’s console door, GH-143’s blocked and the undo step follow it', () => {
     const files = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort((a, b) => a.localeCompare(b));
@@ -85,6 +85,8 @@ describe('GH-105 no-change migration file', () => {
       '20261212000000000_verify_incomplete.sql',
       '20261213000001000_console_door.sql',
       '20261213000002000_blocked.sql',
+      '20261213000003000_undo_step.sql',
+      '20261213000004000_undo_kept.sql',
     ]);
   });
 

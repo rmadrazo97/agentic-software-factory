@@ -11,11 +11,14 @@ import {
   OPTIONAL_ACTIONS,
   type OptionalActionInput,
   type OptionalActionOutput,
+  UNDO_ACTION,
 } from './actions.js';
+import { ASK_LIMITS } from './ask.js';
 import type { DoorIdentity } from './door.js';
 import { AGENT_SHELL_HEADER, DOOR_HEADER, USER_TOKEN_HEADER } from './door.js';
 import { ApiError, ApiErrorBodySchema } from './errors.js';
 import { WorkItemKeySchema } from './ids.js'; // AU-20
+import type { UndoInput, UndoOutput } from './undo.js';
 
 export interface ApiClientOptions {
   /** e.g. `http://127.0.0.1:7461`. Must be a loopback URL (refused otherwise). */
@@ -41,8 +44,8 @@ export type ApiClient = {
 } & {
   call<N extends HttpActionName>(name: N, input: ActionInput<N>): Promise<ActionOutput<N>>;
   /**
-   * v1.x ASK (wave 1): `ask`, an optional action. The service serves `/v1/ask` only while
-   * `DeployConfig.ask` is set; otherwise the call answers `not-found` (no such route).
+   * v1.x ASK (wave 1): `ask`, an optional action. While the pinned core pack holds no `core:answer`
+   * the call answers `forbidden`, rule `not-enabled`. It waits up to `ASK_LIMITS.clientTimeoutSeconds`.
    */
   ask(input: OptionalActionInput<'ask'>): Promise<OptionalActionOutput<'ask'>>;
   /**
@@ -60,6 +63,11 @@ export type ApiClient = {
    * the call answers `not-found`. Optional here so a hand-made client need not carry it.
    */
   slots?(input: OptionalActionInput<'slots'>): Promise<OptionalActionOutput<'slots'>>;
+  /**
+   * V1 plan, item 7: `undo` (`UNDO_ACTION`). A service that does not serve it answers `not-found`.
+   * Optional here so a hand-made client need not carry it.
+   */
+  undo?(input: UndoInput): Promise<UndoOutput>;
   /**
    * AU-20: `GET /v1/items/<key>/explain`, the explainer page (HTML) of an item. Not found unless the
    * service serves it (the visual pack pinned and an explainer stored). Optional here, like the above.
@@ -87,14 +95,16 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
     path: string;
     input: { parse(v: unknown): unknown };
     output: { parse(v: unknown): unknown };
+    // GH-115 part 3: the console door's own input (its decision proof), when the action has one.
+    consoleInput?: { parse(v: unknown): unknown };
   };
 
-  async function post(def: Def, input: unknown): Promise<unknown> {
+  async function post(def: Def, input: unknown, waitMs = timeoutMs): Promise<unknown> {
     const name = def.name;
     if (!(def.doors as readonly string[]).includes(o.door.kind)) {
       throw new ApiError('forbidden', `the ${o.door.kind} door does not hold ${name}`, 'door');
     }
-    const body = def.input.parse(input);
+    const body = (o.door.kind === 'console' && def.consoleInput ? def.consoleInput : def.input).parse(input);
     const res = await doFetch(new URL(def.path as string, base), {
       method: 'POST',
       headers: {
@@ -106,7 +116,7 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
         ...(o.agentShell === true ? { [AGENT_SHELL_HEADER]: '1' } : {}),
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(waitMs),
     });
     const json: unknown = await res.json().catch(() => null);
     if (!res.ok) {
@@ -150,7 +160,11 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
     call,
     explainPage, // AU-20
     ask: (input: OptionalActionInput<'ask'>) =>
-      post(OPTIONAL_ACTIONS.ask as unknown as Def, input) as Promise<OptionalActionOutput<'ask'>>,
+      post(
+        OPTIONAL_ACTIONS.ask as unknown as Def,
+        input,
+        o.timeoutMs ?? ASK_LIMITS.clientTimeoutSeconds * 1000,
+      ) as Promise<OptionalActionOutput<'ask'>>,
     // AU-17
     learnSuggestions: (input: OptionalActionInput<'learnSuggestions'>) =>
       post(OPTIONAL_ACTIONS.learnSuggestions as unknown as Def, input) as Promise<
@@ -162,6 +176,8 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
     // Decision 93: each sandbox slot (served only with more than one).
     slots: (input: OptionalActionInput<'slots'>) =>
       post(OPTIONAL_ACTIONS.slots as unknown as Def, input) as Promise<OptionalActionOutput<'slots'>>,
+    // V1 plan, item 7.
+    undo: (input: UndoInput) => post(UNDO_ACTION as unknown as Def, input) as Promise<UndoOutput>,
   } as Record<string, unknown>;
   for (const n of HTTP_ACTION_NAMES) client[n] = (input: never) => call(n, input);
   return client as ApiClient;
@@ -180,12 +196,32 @@ export interface ConsoleApiClient {
   status(input: ActionInput<'status'>): Promise<ActionOutput<'status'>>;
   needsYou(input: ActionInput<'needsYou'>): Promise<ActionOutput<'needsYou'>>;
   accept(input: ConsoleAcceptInput): Promise<ActionOutput<'accept'>>;
+  /** GH-115 part 3: the owner's other decisions, each with the nonce and the GitHub proof. */
+  adjust(input: ConsoleAdjustInput): Promise<ActionOutput<'adjust'>>;
+  cancel(input: ConsoleProofed<ActionInput<'cancel'>>): Promise<ActionOutput<'cancel'>>;
+  answer(input: ConsoleProofed<ActionInput<'answer'>>): Promise<ActionOutput<'answer'>>;
+  /**
+   * The search box. `userToken` is the GitHub token of the person who asks: the answer holds only what
+   * that person can read on GitHub. Without one the service refuses (`unauthorized`, rule `user-token`).
+   */
+  ask(input: OptionalActionInput<'ask'>, userToken: string): Promise<OptionalActionOutput<'ask'>>;
 }
+
+/** GH-115 part 3: a console decision's input: the nonce, the user token and the sign-in time, required. */
+export type ConsoleProofed<I extends { nonce?: unknown; userToken?: unknown; signedInAt?: unknown }> = I & {
+  nonce: NonNullable<I['nonce']>;
+  userToken: NonNullable<I['userToken']>;
+  signedInAt: NonNullable<I['signedInAt']>;
+};
+/** GH-115 part 3: a console `adjust`, in either mode, with its proof. */
+export type ConsoleAdjustInput =
+  | ConsoleProofed<Extract<ActionInput<'adjust'>, { mode: 'accept' }>>
+  | ConsoleProofed<Extract<ActionInput<'adjust'>, { mode: 'triage' }>>;
 
 /**
  * GH-115 part 2: the console server's client. `apiToken` is the console's own token
- * (`LOCAL_FILES.consoleApiToken`), never the CLI's. It sends no user-token header: the owner's
- * GitHub proof travels in `accept`'s body only.
+ * (`LOCAL_FILES.consoleApiToken`), never the CLI's. Only `ask` sends the user-token header: the owner's
+ * GitHub proof travels in the decision's body (`accept`, `adjust`, `cancel`, `answer`).
  */
 export function createConsoleApiClient(
   o: Omit<ApiClientOptions, 'door' | 'userToken' | 'agentShell'>,
@@ -195,5 +231,9 @@ export function createConsoleApiClient(
     status: (input) => c.status(input),
     needsYou: (input) => c.needsYou(input),
     accept: (input) => c.accept(input),
+    adjust: (input) => c.adjust(input),
+    cancel: (input) => c.cancel(input),
+    answer: (input) => c.answer(input),
+    ask: (input, userToken) => createApiClient({ ...o, door: { kind: 'console' }, userToken }).ask(input),
   };
 }

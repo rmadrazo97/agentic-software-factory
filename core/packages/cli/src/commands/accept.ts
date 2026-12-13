@@ -5,11 +5,22 @@
 // v0.3 §3.8: this is the only door where accept completes (MCP and Slack hand over to
 // `factory accept <key>`); it covers a first accept, a waiting run's changed criteria, an
 // onboarding estimate and each Program child. Without a terminal it refuses before any call.
-import { type ActionOutput, type ApiClient, ApiError, BriefBodySchema, briefSha256 } from '@asf/api';
+
+import {
+  type ActionOutput,
+  type ApiClient,
+  ApiError,
+  BriefBodySchema,
+  briefSha256,
+  type UndoInput,
+  type UndoOutput,
+} from '@asf/api';
+
 import { resolveApp } from '../app.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { line, renderBrief, renderItemHeader } from '../render.js';
+import { renderUndo, undoCommandOf } from '../render-undo.js';
 import { dropUserToken, getUserToken } from '../user-token.js';
 
 type ItemStatus = Extract<ActionOutput<'status'>, { kind: 'item' }>;
@@ -26,29 +37,43 @@ export async function itemStatus(client: ApiClient, key: string, sinceLogId?: nu
  */
 export const AGENT_ENV_MARKERS = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT'] as const;
 
-/** Why the typed key cannot be asked for here, or null when a person is at a terminal. */
-export function typedKeyRefusal(deps: CliDeps): string | null {
+/**
+ * GH-115 part 3: why a decision (`accept`, `adjust`, `cancel`) refuses in this shell, or null: any
+ * `AGENT_ENV_MARKERS` variable set means an agent's shell, which must not use the owner's token to
+ * decide. Checked before any call to the service.
+ */
+export function agentSessionRefusal(deps: CliDeps, verb = 'accept'): string | null {
   const marker = AGENT_ENV_MARKERS.find((m) => (deps.env[m] ?? '') !== '');
-  if (marker) return `accept refuses to run inside an agent session (${marker} is set): run it in your own terminal`;
+  if (marker) return `${verb} refuses to run inside an agent session (${marker} is set): run it in your own terminal`;
+  return null;
+}
+
+/** Why the typed key cannot be asked for here, or null when a person is at a terminal. */
+export function typedKeyRefusal(deps: CliDeps, verb = 'accept'): string | null {
+  const agent = agentSessionRefusal(deps, verb);
+  if (agent) return agent;
   if (!deps.io.isInteractive()) {
-    return 'accept needs a person at a terminal: stdin and stdout must be a TTY (piped input is never read)';
+    return `${verb} needs a person at a terminal: stdin and stdout must be a TTY (piped input is never read)`;
   }
   return null;
 }
 
 /** A refusal that may be about the user token itself: drop the cache so the next accept signs in again. */
-function isUserTokenRefusal(e: ApiError): boolean {
+export function isUserTokenRefusal(e: ApiError): boolean {
   if (e.code !== 'refused') return false;
   return e.rule === undefined || /token|user|login|owner|session|forge/.test(e.rule);
 }
 
-export async function acceptFlow(
+/**
+ * The draft brief of `s`, printed whole, and the hash of exactly what was printed. Refuses (nothing
+ * sent) when there is no draft, its route cannot be accepted, it has expired, or the printed text
+ * is not what its stored hash names. GH-115 part 3: `factory adjust --answer` shows it the same way.
+ */
+export function showDraftBrief(
   deps: CliDeps,
-  client: ApiClient,
   key: string,
-  prefetched?: ItemStatus,
-): Promise<ExitCode> {
-  const s = prefetched ?? (await itemStatus(client, key));
+  s: ItemStatus,
+): { brief: NonNullable<ItemStatus['brief']>; sha256: string } {
   const b = s.brief;
   if (!b) throw new CliError(`${key} has no brief yet (state ${s.item.state})`, EXIT.refused);
   if (b.status !== 'draft') throw new CliError(`${key}'s brief is ${b.status}: nothing to accept`, EXIT.refused);
@@ -81,6 +106,17 @@ export async function acceptFlow(
   if (sha256 !== b.sha256) {
     throw new CliError('the brief shown does not match its stored hash: nothing accepted', EXIT.refused);
   }
+  return { brief: b, sha256 };
+}
+
+export async function acceptFlow(
+  deps: CliDeps,
+  client: ApiClient,
+  key: string,
+  prefetched?: ItemStatus,
+): Promise<ExitCode> {
+  const s = prefetched ?? (await itemStatus(client, key));
+  const { brief: b, sha256 } = showDraftBrief(deps, key, s);
 
   const refusal = typedKeyRefusal(deps);
   if (refusal) throw new CliError(`${refusal}. Nothing accepted.`, EXIT.refused);
@@ -113,9 +149,43 @@ export function assertTypedKeyPossible(deps: CliDeps): void {
   if (refusal) throw new CliError(`${refusal}. Nothing accepted.`, EXIT.refused);
 }
 
+export async function askUndo(client: ApiClient, input: UndoInput): Promise<UndoOutput> {
+  if (!client.undo) throw new CliError('this client cannot undo');
+  return client.undo(input);
+}
+
+/** V1 plan, item 7: an undo's brief is accepted only below the lists that were worked out for it. */
+export async function acceptShownUndo(
+  deps: CliDeps,
+  client: ApiClient,
+  input: UndoInput,
+  shown: { key: string; version: number; sha256: string },
+  s: ItemStatus,
+): Promise<ExitCode> {
+  if (s.item.key !== shown.key || s.brief?.version !== shown.version || s.brief.sha256 !== shown.sha256) {
+    throw new CliError(
+      `${s.item.key} changed since it was worked out: nothing accepted; ask again: ${undoCommandOf(input)}`,
+      EXIT.refused,
+    );
+  }
+  return acceptFlow(deps, client, s.item.key, s);
+}
+
 export async function acceptCommand(deps: CliDeps, client: ApiClient, key: string): Promise<ExitCode> {
   assertTypedKeyPossible(deps);
-  return acceptFlow(deps, client, key);
+  const s = await itemStatus(client, key);
+  const undo = s.brief?.status === 'draft' ? s.brief.undo : undefined;
+  if (!undo) return acceptFlow(deps, client, key, s);
+  // The brief holds no lists, and every other door sends the person here: ask for them again. While the
+  // app is as it was, the answer is this same request; after that this one could not run any more.
+  const input = undo.kind === 'take-back' ? { key: undo.key } : { app: s.item.app, to: undo.commit };
+  const r = await askUndo(client, input);
+  deps.io.out(renderUndo(r));
+  if (r.state !== 'triaged') {
+    throw new CliError(`${key} was worked out for the app as it was before: nothing accepted`, EXIT.refused);
+  }
+  deps.io.out('');
+  return acceptShownUndo(deps, client, input, r, s);
 }
 
 export interface RequestOptions {

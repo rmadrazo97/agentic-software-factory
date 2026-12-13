@@ -31,6 +31,7 @@ import {
   CLOSE_REASONS,
   EVIDENCE_CHECK_KINDS,
   EVIDENCE_STATES,
+  PERSON_CLOSE_REASONS,
   RAISE_CAPS,
   RAISE_REFUSALS,
 } from './raise.js';
@@ -70,7 +71,7 @@ import {
   VERIFY_INCOMPLETE_CAUSES,
   WAIT_KINDS,
 } from './states.js';
-import { CHECK_STATUSES, STEP_KINDS, STEP_LIMITS, VERDICTS } from './steps.js';
+import { CHECK_STATUSES, RUN_STEP_KINDS, STEP_LIMITS, VERDICTS } from './steps.js';
 import { ALERT_FIELDS_MAX, HookSourceNameSchema } from './triggers.js';
 import { IsoWeekSchema } from './week.js';
 
@@ -168,8 +169,8 @@ export const START_CHECKS = [
 export type StartCheck = (typeof START_CHECKS)[number];
 
 /**
- * Why publish refused a step (§7). v0.3 `secret-finding`: an `onboard` step's own changes hold a
- * likely secret (the service's scan, review v0.3-security M1).
+ * Why publish refused a step (§7). `secret-finding`: what the step adds holds a likely secret (the
+ * service's scan, on every step that publishes; an `onboard` step's changed files are read whole).
  */
 export const PUBLISH_CHECKS = [
   'forbidden-path',
@@ -228,6 +229,28 @@ export const BRIEF_REFUSAL_CHECKS = [
   'stale-proof',
 ] as const;
 export type BriefRefusalCheck = (typeof BRIEF_REFUSAL_CHECKS)[number];
+
+/**
+ * GH-115 part 3: the decisions besides `accept` whose refusals log `decision.refused { action }`
+ * (`OWNER_DECISION_ACTIONS` in `actions.ts`).
+ */
+export const DECISION_REFUSAL_ACTIONS = ['adjust', 'cancel', 'answer'] as const;
+/**
+ * GH-115 part 3: why `adjust`, `cancel` or `answer` refused: `decision.refused { action, check }`.
+ * An adjust in accept mode runs accept's checks, so every `BRIEF_REFUSAL_CHECKS` entry is one; then
+ * the answers (`answers-incomplete`), the item's state (`already-decided`), a run
+ * not waiting on answers (`not-waiting`), the requester rule of `answer` on MCP and Slack
+ * (`not-requester`), and a note the redactor could not clear (`note-unredacted`).
+ */
+export const DECISION_REFUSAL_CHECKS = [
+  ...BRIEF_REFUSAL_CHECKS,
+  'answers-incomplete',
+  'already-decided',
+  'not-waiting',
+  'not-requester',
+  'note-unredacted',
+] as const;
+export type DecisionRefusalCheck = (typeof DECISION_REFUSAL_CHECKS)[number];
 
 /** `merge.decision { check }`: `merged`, or why the service did not merge. */
 export const MERGE_CHECKS = [
@@ -297,7 +320,7 @@ export const DOOR_AUTH_WINDOW_MS = 60_000;
  * Issue #12: which service check failed a run, beside its `RunReason` (`run.transition`'s optional
  * `check`, written only on the move to `failed`). A fixed code, never model text, a path or a value,
  * so `factory status <key>` can say why in words (`RUN_FAIL_CHECK_LINES`). Set by the run worker's
- * onboarding, spec and build checks and by the fix and verify steps' report checks. Other failures
+ * onboarding, spec, build and undo checks and by the fix and verify steps' report checks. Other failures
  * carry none: their reason (`limit`, `interrupted`, ...) or their own event (`publish.refused`,
  * `run.start_refused`) says it already.
  */
@@ -321,6 +344,9 @@ export const RUN_FAIL_CHECKS = [
   'park-failed',
   // Verify step.
   'brief-missing',
+  // Undo step (V1 plan, item 7): what it would publish is not what the person accepted (a retry starts from a newer
+  // head, or the settings changed which files it may touch).
+  'undo-moved',
 ] as const;
 export type RunFailCheck = (typeof RUN_FAIL_CHECKS)[number];
 
@@ -340,6 +366,8 @@ export const RUN_FAIL_CHECK_LINES: Readonly<Record<RunFailCheck, string>> = {
   'report-unrecorded': 'the onboarding report could not be stored, so no pull request was opened',
   'park-failed': "the run could not be parked on the agent's questions",
   'brief-missing': "the run's accepted brief could not be read for the verify step",
+  'undo-moved':
+    'the app or the settings changed since this undo was worked out, so nothing was published; ask for it again',
 };
 
 export function isRunFailCheck(v: unknown): v is RunFailCheck {
@@ -405,6 +433,11 @@ export const LOG_EVENTS = {
        * on every other door.
        */
       signedInAt: TimestampSchema.optional(),
+      /**
+       * GH-115 part 3: an `adjust { mode: 'accept' }`: how many of the draft's questions the owner
+       * answered (every one; the masked texts are the run's, never in this row). Absent on `accept`.
+       */
+      answers: count.optional(),
     })
     .strict()
     // AU-1: a rule is named exactly on an accept by rule.
@@ -453,6 +486,43 @@ export const LOG_EVENTS = {
     })
     .strict(),
   'brief.expired': z.object({ briefId: id }).strict(),
+  // ---- GH-115 part 3: the owner's adjust, cancel and answer ----
+  /**
+   * `adjust { mode: 'triage' }`: the owner sent draft `version` (hash `sha256`) back to triage with
+   * a note (never in this row). `signedInAt` on the console only. The actor names door and identity.
+   */
+  'brief.adjusted': z
+    .object({
+      mode: z.literal('triage'),
+      version: z.number().int().positive(),
+      sha256: Sha256HexSchema,
+      signedInAt: TimestampSchema.optional(),
+    })
+    .strict(),
+  /**
+   * `cancel`: the item's active run was cancelled as `kill` does it (`run`), or the undecided item
+   * was closed (`close`, with its reason). `signedInAt` on the console only.
+   */
+  'item.cancelled': z
+    .object({
+      via: z.enum(['run', 'close']),
+      reason: z.enum(PERSON_CLOSE_REASONS).optional(),
+      signedInAt: TimestampSchema.optional(),
+    })
+    .strict(),
+  /**
+   * A refused `adjust` (either mode), `cancel` or `answer`: nothing changed. As `brief.refused` on the
+   * console: before the user token was verified the actor is `service`, with `unverified` and `door`.
+   */
+  'decision.refused': z
+    .object({
+      action: z.enum(DECISION_REFUSAL_ACTIONS),
+      check: z.enum(DECISION_REFUSAL_CHECKS),
+      unverified: z.literal(true).optional(),
+      door: z.enum(DOOR_KINDS).optional(),
+    })
+    .strict(),
+  // ---- end GH-115 part 3 ----
   /**
    * A run was created (accept or retry). v0.2 (§3.5): `startFrom` says whether its `app_commit` is
    * the default branch head (`base`) or the requester's session pull request head
@@ -536,14 +606,14 @@ export const LOG_EVENTS = {
    */
   'step.started': z
     .object({
-      kind: z.enum(STEP_KINDS),
+      kind: z.enum(RUN_STEP_KINDS),
       seq: z.number().int().positive(),
       pack: z.union([z.literal('builtin'), ShaSchema]).optional(),
     })
     .strict(),
   'step.ended': z
     .object({
-      kind: z.enum(STEP_KINDS),
+      kind: z.enum(RUN_STEP_KINDS),
       state: z.enum(STEP_STATES),
       exitCode: z.number().int().nullable(),
       timedOut: z.boolean(),

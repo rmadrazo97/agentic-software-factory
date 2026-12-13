@@ -67,9 +67,12 @@ function snapshot(i: OpenItemRow): t.ItemSnapshot {
     tier: i.tier,
     prNumber: i.prNumber,
     prUrl: i.prUrl,
+    plain: i.plain,
+    progress: i.progress,
   };
 }
 
+/** The sentence and percentage do not count: a queue reason that changes alone posts nothing. */
 function sameSnapshot(a: t.ItemSnapshot, b: t.ItemSnapshot): boolean {
   return (
     a.state === b.state &&
@@ -80,6 +83,12 @@ function sameSnapshot(a: t.ItemSnapshot, b: t.ItemSnapshot): boolean {
     a.prNumber === b.prNumber &&
     a.prUrl === b.prUrl
   );
+}
+
+/** V1 plan, item 4: a change told as ready needs a decision after all (or the other way) under the same row ID. */
+function answerChanged(a: t.NotifiedRow, b: t.NotifiedRow): boolean {
+  if (a.kind !== 'run-pr' || b.kind !== 'run-pr' || !a.handOver || !b.handOver) return false;
+  return a.handOver.state !== b.handOver.state;
 }
 
 export function createNotifier(o: NotifierOptions): Notifier {
@@ -121,6 +130,8 @@ export function createNotifier(o: NotifierOptions): Notifier {
         tier: s.item.tier,
         prNumber: s.item.prNumber,
         prUrl: s.item.prUrl,
+        plain: s.item.plain,
+        progress: s.item.progress,
       });
     } catch (e) {
       o.logger.warn(`status of a closed item failed (${errorName(e)})`);
@@ -152,7 +163,10 @@ export function createNotifier(o: NotifierOptions): Notifier {
       if (before ? !sameSnapshot(before, item) : item.state !== 'created') posts.push(t.stateChanged(item));
     }
     for (const key of prev.items.keys()) if (!next.items.has(key)) posts.push(await finalState(key));
-    for (const [id, row] of next.rows) if (!prev.rows.has(id)) posts.push(t.rowAdded(row, o.acceptOrigin ?? null));
+    for (const [id, row] of next.rows) {
+      const before = prev.rows.get(id);
+      if (!before || answerChanged(before, row)) posts.push(t.rowAdded(row, o.acceptOrigin ?? null));
+    }
     for (const [id, row] of prev.rows) if (!next.rows.has(id)) posts.push(t.rowCleared(row));
     return posts;
   }

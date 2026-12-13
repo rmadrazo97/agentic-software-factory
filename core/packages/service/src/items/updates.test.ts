@@ -8,11 +8,11 @@ import { actsAsFollowUp } from './follow-up.js';
 import {
   type BriefReader,
   claimKindOf,
-  FAILED_LINES,
   issueRepoOf,
   mayComment,
   mayPostQuestions,
   plainWords,
+  renderPrHandOver,
   renderUpdate,
   type Update,
   type UpdatesDeps,
@@ -96,20 +96,30 @@ describe('renderUpdate (§4.6; plain words first, technical detail in <details>)
     expect(lead(renderUpdate({ kind: 'accepted', ref: 'v1', key: 'K-1', title: t, by: { by: 'owner' } }))).toBe(
       'Approved, the work is starting: A title.',
     );
-    const pr = renderUpdate({
-      kind: 'pr-opened',
-      ref: 'pr-3',
-      key: 'K-1',
-      title: t,
-      url: 'https://github.com/o/r/pull/3',
-    });
-    expect(lead(pr)).toBe('A change is ready for review: A title.');
-    expect(pr).toContain('- Pull request: https://github.com/o/r/pull/3');
-    const wait = renderUpdate({ kind: 'needs-you', ref: 'x', key: 'K-1', title: t, why: 'review', url: null });
+    const wait = renderUpdate({ kind: 'needs-you', ref: 'x', key: 'K-1', title: t, why: 'answer', url: null });
     expect(lead(wait)).toBe('This needs someone before it can go on: A title.');
-    const failed = renderUpdate({ kind: 'failed', ref: 'f', key: 'K-1', title: null, reason: 'budget' });
-    expect(lead(failed)).toBe('This stopped and nothing more happens on its own: request K-1.');
-    expect(failed).toContain(`- Reason: ${FAILED_LINES.budget}`);
+  });
+
+  // V1 plan, item 4
+  it('a hand-over and a failure lead with the sentence every door uses, then name the request', () => {
+    const ready = {
+      kind: 'hand-over' as const,
+      ref: 'x',
+      key: 'K-1',
+      title: 'A title',
+      why: 'ready' as const,
+      text: 'Ready for you: approve it on GitHub',
+      url: 'https://github.com/o/r/pull/3',
+      pr: null,
+    };
+    expect(renderUpdate(ready)).toMatch(
+      /^Ready for you: approve it on GitHub\.\n\n- Request: A title\n- Change: https:\/\/github\.com\/o\/r\/pull\/3\n\n<details>/,
+    );
+    expect(claimKindOf(ready)).toBe('needs-you');
+    const failed = renderUpdate({ kind: 'failed', ref: 'f', key: 'K-1', title: null, text: "This didn't work: no" });
+    expect(failed).toMatch(/^This didn't work: no\.\n\n- Request: K-1\n\n<details>/);
+    expect(renderPrHandOver('The plan files are ready to read')).toBe('The plan files are ready to read.');
+    expect(renderPrHandOver('Ready. Waiting.', true)).toBe('Ready. Waiting.\n\nA comment `/approve` here works too.');
   });
 
   it('accepted names the owner, a member, or the rule (in the details), never its control-repo commit', () => {
@@ -133,11 +143,8 @@ describe('renderUpdate (§4.6; plain words first, technical detail in <details>)
   });
 
   // AU fixes C-L2
-  it('a conflict handed to a person and a hand-over to a follow-up, in plain words', () => {
+  it('a hand-over to a follow-up, in plain words', () => {
     const url = 'https://github.com/o/r/pull/3';
-    const c = renderUpdate({ kind: 'conflict', ref: 'conflict:aaaaaaaaaaaa', key: 'K-1', title: 'A title', url });
-    expect(lead(c)).toBe('This change clashes with newer work and needs someone to sort it out: A title.');
-    expect(c).toContain(`- Pull request: ${url}`);
     const h = renderUpdate({
       kind: 'handed-over',
       ref: 'handover-3-aaaaaaaaaaaa',
@@ -170,8 +177,7 @@ describe('renderUpdate (§4.6; plain words first, technical detail in <details>)
     expect(claimKindOf(u)).toBe('needs-you');
   });
 
-  it('claims: the two later updates reuse a stored kind with refs of their own', () => {
-    expect(claimKindOf({ kind: 'conflict', ref: 'conflict:a', key: 'K-1', title: null, url: null })).toBe('needs-you');
+  it('claims: a later update reuses a stored kind with a ref of its own', () => {
     expect(
       claimKindOf({ kind: 'handed-over', ref: 'handover-1-a', key: 'K-1', title: null, followUp: 'K-2', url: null }),
     ).toBe('failed');
@@ -284,22 +290,8 @@ describe('triage questions on the issue (brief: private repository or the reques
   });
 
   // AU fixes C-L2
-  it('a conflict handed to a person and a hand-over to a follow-up become updates (once per head / run)', async () => {
+  it('a hand-over to a follow-up becomes an update (once per run)', async () => {
     const head = 'c'.repeat(40);
-    const conflict = {
-      id: 5,
-      event: 'conflict.needs_you',
-      data: { headSha: head, baseSha: null, why: 'budget', conflictSteps: 1 },
-      workItemId: ITEM.id,
-      runId: 'run-1',
-    } as unknown as RunLogEntry;
-    expect(await updateOf(deps({}), conflict, item, 'brief', reader)).toEqual({
-      kind: 'conflict',
-      ref: `conflict:${head.slice(0, 12)}`,
-      key: 'WEB-1',
-      title: 'Brighter page',
-      url: null,
-    });
     const handover = {
       id: 6,
       event: 'followup.created',

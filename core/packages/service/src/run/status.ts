@@ -5,6 +5,7 @@ import {
   type ActionOutput,
   ApiError,
   type Brief,
+  BriefUndoSchema,
   type BriefView,
   DELIVERED_ISOLATION,
   type DeliveredIsolation,
@@ -13,6 +14,7 @@ import {
   HARNESS_ERROR_CODES,
   type HarnessErrorCode,
   isAcceptableRoute,
+  isRunFailCheck,
   OPEN_ITEM_STATES,
   type OpenItemRow,
   type Repo,
@@ -22,16 +24,25 @@ import {
   type RunStartFrom,
   type RunStep,
   type SlotsView,
+  STATUS_MERGED_MAX,
   servedBriefBody,
   type WorkItem,
 } from '@asf/api';
 import type { Caller, ServiceContext } from '../context.js';
 import { autoMergeSwitchView } from '../gates/auto-merge.js';
 import { decisionNoncesOf } from '../intake/decision-nonce.js';
+import { plainOf } from '../plain/plain.js';
+import { type Facts, progressOf } from '../plain/progress.js';
+import type { FailCheck, Fix } from '../plain/table.js';
+import { handOverStateOf } from '../review/hand-over.js';
 import { reviewKitState } from '../review/kit-notice.js';
+import { mergeWaitOf } from '../review/merge-wait.js';
+import { takenBackBy } from '../undo/taken-back.js';
 import { openBlocker } from './blocked.js';
 import { dailyRunsUsed } from './checks.js';
+import { laneOpenPrLimit } from './limits.js';
 import { openQuestions } from './parked.js';
+import { refusalsOf } from './refusals.js';
 
 export type FactoryStatus = Extract<ActionOutput<'status'>, { kind: 'factory' }>;
 export type ItemStatus = Extract<ActionOutput<'status'>, { kind: 'item' }>;
@@ -41,6 +52,13 @@ export type FactoryHealth = FactoryStatus['health'];
 export type HealthProvider = (ctx: ServiceContext) => Promise<FactoryHealth>;
 
 const EVENTS_PER_PAGE = 200;
+/**
+ * Merged items read to find the last merged ones. The store lists items by creation, newest first: a
+ * merge of an item older than these is not listed.
+ */
+const MERGED_READ_MAX = 200;
+/** `QUESTION_ROUNDS_BACKSTOP` of `intake/triage.ts`, which may not be imported here (a cycle); a test holds them equal. */
+const ANSWER_ROUNDS_MAX = 3;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
 
 /**
@@ -62,10 +80,13 @@ export async function status(
   const agentBriefs = caller?.door === 'cli' || caller?.door === 'console';
   if (input.key === undefined) return factoryStatus(ctx, health, agentBriefs);
   const view = await itemStatus(ctx, input.key, input.sinceLogId, showQuestions, agentBriefs);
-  if (caller?.door !== 'console' || view.brief === null) return view;
+  if (caller?.door !== 'console') return view;
   // GH-115 part 2: only the console door gets a decision nonce, bound to the brief it was shown.
+  // Part 3: bound to the latest draft when the item has one; else (a running or parked item, for
+  // `cancel` and `answer`) to `(key, null, null, door)`.
+  const draft = view.brief?.status === 'draft' ? view.brief : null;
   const decisionNonce = decisionNoncesOf(ctx).issue(
-    { key: view.item.key, version: view.brief.version, sha256: view.brief.sha256, door: 'console' },
+    { key: view.item.key, version: draft?.version ?? null, sha256: draft?.sha256 ?? null, door: 'console' },
     ctx.clock.now(),
   );
   return { ...view, decisionNonce };
@@ -104,7 +125,15 @@ async function factoryStatus(
   const liveItem = running ? await ctx.store.getWorkItem(running.workItemId) : null;
   const open = await ctx.store.listWorkItems({ states: OPEN_ITEM_STATES, limit: 200 });
   const items: OpenItemRow[] = [];
-  for (const item of open) items.push((await itemRow(ctx, item, agentBriefs)).row);
+  for (const item of open) items.push((await itemRow(ctx, item, agentBriefs, state.paused)).row);
+  // V1 plan: the last merged requests. Nothing moves an item after its merge, so `updatedAt` is its merge.
+  const done = await ctx.store.listWorkItems({ states: ['merged'], limit: MERGED_READ_MAX });
+  done.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+  const merged: OpenItemRow[] = [];
+  const gone = done.length > 0 ? takenBackBy(await ctx.store.mergedUndos()) : undefined;
+  for (const item of done.slice(0, STATUS_MERGED_MAX)) {
+    merged.push((await itemRow(ctx, item, agentBriefs, undefined, gone)).row);
+  }
   // Decisions 68 and 75: the switch and the review-optional repos, from the applied config.
   const config = ctx.factory.current();
   // P-H1: a review agent that cannot run is said here, not only in the log.
@@ -121,6 +150,7 @@ async function factoryStatus(
         ? { key: liveItem.key, kind: running.kind, startedAt: running.startedAt.toISOString() }
         : null,
     items,
+    merged,
     ...(config ? { autoMerge: autoMergeSwitchView(config) } : {}),
     ...(kit ? { reviewAgent: { kit } } : {}),
     ...(appTrackers.length > 0 ? { appTrackers } : {}),
@@ -265,6 +295,8 @@ async function itemRow(
   ctx: ServiceContext,
   item: WorkItem,
   agentBriefs: boolean,
+  paused?: boolean,
+  gone?: ReadonlyMap<string, string>,
 ): Promise<{ row: OpenItemRow; run: Run | null; brief: Brief | null }> {
   const run = (await ctx.store.listRuns({ workItemId: item.id, limit: 1 }))[0] ?? null;
   const latest = await ctx.store.getLatestBrief(item.id);
@@ -272,6 +304,7 @@ async function itemRow(
   const redacted = latest?.redactedAt ? null : latest;
   const brief = mayShowBrief(item, agentBriefs) ? redacted : null;
   const repo = ctx.factory.current()?.apps[item.app]?.repo ?? null;
+  const takenBack = await takenBackOf(ctx, item, gone);
   return {
     run,
     brief,
@@ -293,8 +326,115 @@ async function itemRow(
       ...v07RunFields(run),
       // GH-104
       verifyIncomplete: run?.verifyIncomplete ?? null,
+      ...(await plainFields(ctx, item, run, redacted, { paused, takenBack })),
+      ...(item.state === 'triaged' && brief?.status === 'draft' ? { questionCount: brief.body.questions.length } : {}),
+      ...(takenBack ? { takenBackBy: takenBack } : {}),
     },
   };
+}
+
+/** The request whose merged undo took this one's change out; `gone`: the answer for every request, when read. */
+async function takenBackOf(
+  ctx: Pick<ServiceContext, 'store'>,
+  item: WorkItem,
+  gone?: ReadonlyMap<string, string>,
+): Promise<string | null> {
+  if (item.state !== 'merged') return null;
+  return (gone ?? takenBackBy(await ctx.store.mergedUndos())).get(item.key) ?? null;
+}
+
+/**
+ * V1 plan, item 8: the sentence, who acts next and the percentage, the same for every door and caller:
+ * from stored rows, and for a queued run from the worker's last try. Whether a change is ready, needs a
+ * decision or is still checked is the hand-over's answer for its head (item 4), as in `needsYou`.
+ */
+export async function plainFields(
+  ctx: ServiceContext,
+  item: WorkItem,
+  run: Run | null,
+  brief: Brief | null,
+  /** What the caller has read already: whether the factory is paused, and who took a merged change back. */
+  known: { paused?: boolean | undefined; takenBack?: string | null } = {},
+): Promise<Pick<OpenItemRow, 'plain' | 'progress'>> {
+  const step = run && item.state !== 'merged' ? ((await ctx.store.listSteps({ runId: run.id })).at(-1) ?? null) : null;
+  const fix = run && step?.kind === 'fix' ? await latestFix(ctx, run) : null;
+  const stands = run?.state === 'queued' || run?.state === 'waiting';
+  const paused = stands && (known.paused ?? (await ctx.store.getFactoryState()).paused);
+  const hand = run ? await handOverStateOf(ctx, ctx.factory.current(), item, run) : null;
+  const facts: Facts = {
+    item,
+    run,
+    step,
+    fix,
+    questions: waitsForAnswer(ctx, item, brief),
+    refusal: run?.state === 'queued' ? await queueReason(ctx, run, paused) : null,
+    check: run?.state === 'failed' ? await failCheckOf(ctx, run, step, fix) : null,
+    handOver: hand?.why ?? null,
+    approved: run && hand?.approved ? (mergeWaitOf(ctx, run)?.checking ? 'check' : 'other') : null,
+    paused,
+    takenBackBy: known.takenBack === undefined ? await takenBackOf(ctx, item) : known.takenBack,
+  };
+  // How far it got says nothing once the change is out again.
+  return { plain: plainOf(facts), ...(facts.takenBackBy ? {} : { progress: progressOf(facts) }) };
+}
+
+/**
+ * Whether the person who asked can still move a first draft on by answering its questions: only where
+ * `pollTriageAnswers` reads an answer. Everywhere else it waits for the owner's accept. An agent's or
+ * a private item is not in the tracker before its accept. Each draft after the first answers one round.
+ */
+function waitsForAnswer(ctx: ServiceContext, item: WorkItem, brief: Brief | null): boolean {
+  if (item.state !== 'triaged' || !brief || brief.body.questions.length === 0) return false;
+  const reads = ctx.config.deploy?.tracker?.updates !== undefined && item.trackerId != null && item.gated !== true;
+  return reads && brief.version <= ANSWER_ROUNDS_MAX;
+}
+
+async function latestFix(ctx: ServiceContext, run: Run): Promise<(Fix & { logId: number }) | null> {
+  const row = await ctx.store.latestRunLog({ runId: run.id, event: 'fix.started' });
+  return row?.event === 'fix.started' ? { ...row.data, logId: row.id } : null;
+}
+
+/**
+ * Why a queued run does not start: the pause (the worker then claims nothing), or what the worker's
+ * last try of it was refused for. Not read from the log: a refusal that repeats is logged once, and one
+ * that ended leaves no row. Null: it waits for a machine.
+ */
+async function queueReason(ctx: ServiceContext, run: Run, paused: boolean): Promise<Facts['refusal']> {
+  if (paused) return { check: 'paused' };
+  const refusal = refusalsOf(ctx).current(run.id, ctx.clock.now());
+  if (!refusal) return null;
+  const { check, rules } = refusal;
+  const config = ctx.factory.current();
+  let limit: number | undefined;
+  if (check === 'app-busy') limit = config?.apps[run.app]?.maxParallelRuns;
+  // No number when the open changes could not be counted (`lane-unreadable`).
+  else if (rules.includes('lane-full') && config) limit = laneOpenPrLimit(config);
+  return { check, ...(limit !== undefined ? { limit } : {}) };
+}
+
+/**
+ * What exactly failed the run: the check on its move to `failed`; else the refused publish of its last
+ * step (a refused conflict fix ends no run, so neither it nor a refusal older than the newest fix
+ * counts); else, for `checks` with neither, no fix was left: for red tests, or with none red (green, or
+ * an app without any) for the changes asked for. Null: the reason's own sentence says it.
+ */
+async function failCheckOf(
+  ctx: ServiceContext,
+  run: Run,
+  step: RunStep | null,
+  fix: (Fix & { logId: number }) | null,
+): Promise<FailCheck | null> {
+  const ended = await ctx.store.latestRunLog({ runId: run.id, event: 'run.transition' });
+  if (ended?.event === 'run.transition' && isRunFailCheck(ended.data.check)) return ended.data.check;
+  if (step && fix?.cause !== 'conflict') {
+    const refused = await ctx.store.latestRunLog({ runId: run.id, event: 'publish.refused' });
+    if (refused?.event === 'publish.refused' && refused.stepId === step.id && refused.id > (fix?.logId ?? 0))
+      return refused.data.check;
+  }
+  if (run.reason !== 'checks') return null;
+  const tests = await ctx.store.latestRunLog({ runId: run.id, event: 'checks.finished' });
+  if (tests?.event !== 'checks.finished') return null;
+  return tests.data.failed > 0 ? 'tests' : 'changes';
 }
 
 /**
@@ -393,8 +533,12 @@ export function prUrl(repo: Repo, n: number): string {
 function briefView(b: Brief): BriefView {
   // AU-16: the stored classification (`kind`, `risk`) is not part of the served view (X-1). Issue
   // #37: the same function `briefSha256` hashes, so what is served is what the hash names.
+  const { undo, ...body } = servedBriefBody(b.body);
   return {
-    ...servedBriefBody(b.body),
+    ...body,
+    // One stored before the result was part of it is left out: the hash shows that something is missing,
+    // so nobody can accept it, and `status` still answers.
+    ...(undo && BriefUndoSchema.safeParse(undo).success ? { undo } : {}),
     version: b.version,
     status: b.status,
     sha256: b.sha256,

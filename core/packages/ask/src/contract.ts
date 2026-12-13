@@ -1,4 +1,4 @@
-// Module ASK's contract names. The schemas, limits, refusals, events, step kind and `DeployConfig.ask`
+// Module ASK's contract names. The schemas, limits, refusals, events and step kind
 // live in `@asf/api` (`ask.ts`, `steps.ts`, `events.ts`) and `Forge.canRead` in `@asf/seams` since
 // the v1.x wave 1 contracts (V1x contracts design §3); they are re-exported here for this package's
 // callers. What stays below is this module's own: the asker, the ask log port (it owns its one
@@ -22,8 +22,6 @@ export {
   AskReplySchema,
   type ClaimScope,
   ClaimScopeSchema,
-  type DeployAskConfig,
-  DeployAskConfigSchema,
 } from '@asf/api';
 
 /** The pack agent file whose presence the switch reads (`packs/core/agents/answer.md`). */
@@ -92,13 +90,13 @@ export interface AskLogRow {
 
 /**
  * The `ask` step as this module asks the runner for it (ASK-5): read tools over the mount only,
- * the step-input tool, and `raise` per launch as the one action tool (api's `RAISE_STEP_KINDS`).
+ * and the step-input tool: no tool acts.
  * No Bash, Edit, Write or web tool; egress `none` beyond the model route; nothing published.
  */
 export const ANSWER_STEP = {
   kind: 'ask',
   tools: ['Read', 'Grep', 'Glob'],
-  mcpTools: ['get_step_input', 'raise'],
+  mcpTools: ['get_step_input'],
   egress: 'none',
   publishes: false,
   maxTurns: STEP_LIMITS.askTurns,
@@ -120,9 +118,15 @@ export interface AnswerStepInput {
  * What the service's executor does for one `ask` (wiring): a fresh sandbox holding only the mount
  * tar (`MOUNT_LAYOUT`), the `ask` step under `ANSWER_STEP`, the masked question as step input;
  * returns the structured output, or `null` when the step failed, timed out or broke the schema.
- * It must not publish, push or comment. The executor is the existing sandbox + harness path.
+ * `NO_SLOT`: no slot was free for it, so no step ran. It must not publish, push or comment. The executor is the existing sandbox + harness path.
  */
+export const NO_SLOT = 'no-slot';
 export interface AnswerRunner {
+  /**
+   * Why no question starts now: every sandbox slot has work, or the factory is paused. Null: one may.
+   * A question is refused, never queued before a request.
+   */
+  busy(): Promise<'factory-busy' | 'factory-paused' | null>;
   /**
    * D3: records the ask's `runs` row (trigger `ask`: no item, brief, branch or pull request) before
    * the log row, and returns its ID. Metering, `kill` and the one-raise-per-run backstop key on it.
@@ -134,9 +138,9 @@ export interface AnswerRunner {
     /** The same mount as files (`<folder>/<path>` → text), for a runner that builds its own tar. */
     mountFiles: Readonly<Record<string, string>>;
     input: AnswerStepInput;
-  }): Promise<unknown | null>;
-  /** Ends an opened run that `admit` refused (the cap was reached under the lock): no step runs. */
-  abandon(runId: string): Promise<void>;
+  }): Promise<unknown | typeof NO_SLOT | null>;
+  /** Ends an opened run that no step runs for: `failed`, or `done` when there was nothing to read. */
+  abandon(runId: string, end?: 'failed' | 'done'): Promise<void>;
 }
 
 /** The mount layout in the sandbox: `<folder>/<path>`, `control/` for the control repo, `apps/<app>/` for each app. */

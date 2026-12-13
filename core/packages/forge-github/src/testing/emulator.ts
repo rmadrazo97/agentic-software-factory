@@ -38,6 +38,8 @@ interface EPr {
   state: 'open' | 'closed';
   merged: boolean;
   mergedAt: string | null;
+  /** Item 3b: the merge's own commit (null: not merged). */
+  mergeSha: string | null;
   frozenHead: string | null;
   draft: boolean;
   /** `updated_at`: moved forward whenever the pull request's state changes (read lazily). */
@@ -75,6 +77,15 @@ interface EComment {
   at: string;
 }
 
+/** Item 3b: one annotation on a check run; `title` empty when the tool wrote none, as GitHub gives it. */
+export interface EAnnotation {
+  path: string;
+  line: number | null;
+  level: 'notice' | 'warning' | 'failure';
+  title: string;
+  message: string;
+}
+
 interface ERepo {
   repo: Repo;
   id: number;
@@ -105,6 +116,7 @@ interface ERepo {
     conclusion: string | null;
     completedAt: string | null;
     appId: number;
+    annotations: EAnnotation[];
   }[];
   activity: EActivity[];
   /** v0.8: pull request review comments (`/pulls/{n}/comments`). */
@@ -383,7 +395,7 @@ export class GitHubEmulator {
     ]);
   }
 
-  /** `completedAt` defaults to now for a completed run; `appId` to GitHub Actions' (S-L6). */
+  /** `completedAt` defaults to now for a completed run; `appId` to GitHub Actions' (S-L6). Returns its ID. */
   addCheckRun(
     repo: Repo,
     sha: string,
@@ -392,9 +404,19 @@ export class GitHubEmulator {
     conclusion: string | null,
     completedAt?: string,
     appId: number = GITHUB_ACTIONS_APP_ID,
-  ): void {
+    annotations: EAnnotation[] = [],
+  ): number {
     const at = status === 'completed' ? (completedAt ?? new Date().toISOString()) : null;
-    this.repoOf(repo).checkRuns.push({ id: this.nextId++, sha, name, status, conclusion, completedAt: at, appId });
+    const id = this.nextId++;
+    this.repoOf(repo).checkRuns.push({ id, sha, name, status, conclusion, completedAt: at, appId, annotations });
+    return id;
+  }
+
+  /** True: the check-run reads (the list and a run's annotations) answer 502. */
+  private checkRunsDown = false;
+
+  setCheckRunsDown(down: boolean): void {
+    this.checkRunsDown = down;
   }
 
   // ---- v1.x scripting: read access (`Forge.canRead`) ----
@@ -472,6 +494,7 @@ export class GitHubEmulator {
       state: 'open',
       merged: false,
       mergedAt: null,
+      mergeSha: null,
       frozenHead: null,
       draft: false,
       touched: null,
@@ -988,8 +1011,33 @@ export class GitHubEmulator {
       if (!sha) return [404, { message: 'Not Found' }];
       return [200, { sha, author: null, commit: { message: '' } }];
     }
+    // Item 3b: a check run's annotations, of every level, in the order the tool wrote them.
+    m = /^\/check-runs\/(\d+)\/annotations$/.exec(rest);
+    if (m && method === 'GET') {
+      if (this.checkRunsDown) return [502, { message: 'Bad Gateway' }];
+      const token = typeof ctx.headers.authorization === 'string' ? ctx.headers.authorization.split(' ')[1] : '';
+      if (actor.kind === 'app' && !this.tokenAllows(token ?? '', 'checks', 'read')) {
+        this.permissionRefusals.push('GET annotations checks');
+        return [403, { message: 'Resource not accessible by integration' }];
+      }
+      const run = e.checkRuns.find((c) => c.id === Number(m?.[1]));
+      if (!run) return [404, { message: 'Not Found' }];
+      const rows = run.annotations.map((a) => ({
+        path: a.path,
+        start_line: a.line,
+        end_line: a.line,
+        start_column: null,
+        end_column: null,
+        annotation_level: a.level,
+        title: a.title,
+        message: a.message,
+        raw_details: '',
+      }));
+      return this.page(ctx, rows);
+    }
     m = /^\/commits\/([0-9a-f]{40})\/check-runs$/.exec(rest);
     if (m && method === 'GET') {
+      if (this.checkRunsDown) return [502, { message: 'Bad Gateway' }];
       const runs = e.checkRuns
         .filter((c) => c.sha === m?.[1])
         .map((c) => ({
@@ -1224,6 +1272,8 @@ export class GitHubEmulator {
       deletions: files.reduce((s, f) => s + f.deletions, 0),
       changed_files: files.length,
       mergeable,
+      // As GitHub: the merge's commit once merged; before that a trial merge, never on the branch.
+      merge_commit_sha: p.mergeSha ?? createHash('sha1').update(`trial ${baseTip} ${head}`).digest('hex'),
       // A time that moves whenever the pull request does (review M3 compares it; v0.8's events
       // read it as a time). GitHub's comments and reviews bump it too.
       updated_at: this.updatedAt(p, [
@@ -1284,6 +1334,7 @@ export class GitHubEmulator {
       state: 'open',
       merged: false,
       mergedAt: null,
+      mergeSha: null,
       frozenHead: null,
       draft: ctx.body.draft === true,
       touched: null,
@@ -1364,6 +1415,7 @@ export class GitHubEmulator {
     p.state = 'closed';
     p.merged = true;
     p.mergedAt = new Date().toISOString();
+    p.mergeSha = sha;
     p.frozenHead = head;
     return [200, { sha, merged: true, message: 'Pull Request successfully merged' }];
   }

@@ -47,7 +47,7 @@ describe('corePack', () => {
     // v1.x ASK (wave 1): and `ask`'s, with the `answer` card and skill.
     expect(Object.keys(corePack.stdin).sort()).toEqual(['ask', 'build', 'fix', 'onboard', 'scan', 'spec', 'verify']);
     expect(corePack.agents.answer?.name).toBe('core:answer');
-    expect(corePack.agents.answer?.tools).toEqual(['raise']);
+    expect(corePack.agents.answer?.tools ?? []).toEqual([]); // it answers; it opens nothing
   });
 
   it('is a full CorePack: every part is non-empty text read from the pack files, with no lock', () => {

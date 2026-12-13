@@ -544,6 +544,10 @@ export function answersTail(rounds: readonly AnswerRound[], max: number): string
 /**
  * AU-2, issue #63: re-triage with every answered round (oldest first; the newest is the answer that
  * acts now). No round: 'unavailable', nothing starts.
+ * GH-115 part 3: any `triaged` item, not only a tracker's: the request text is read as triage reads
+ * it (`requestTextOf`: a tracker item's from the tracker, an agent item's from its stored `raised`
+ * row). No text, or a text triage cannot take: 'unavailable', nothing starts. The markers are
+ * neutralised and the backstop (issue #69) counted exactly as before.
  */
 export async function retriageWithAnswer(
   ctx: ServiceContext,
@@ -551,10 +555,10 @@ export async function retriageWithAnswer(
   rounds: readonly AnswerRound[],
 ): Promise<'ran' | 'deferred' | 'unavailable'> {
   const config = ctx.factory.current();
-  if (!config || item.state !== 'triaged' || !isTrackerItem(item) || rounds.length === 0) return 'unavailable';
-  const read = await triageTextOf(ctx, item.key);
-  if (!read.ok) return 'unavailable';
-  const request = neutraliseMarkers(read.text);
+  if (!config || item.state !== 'triaged' || rounds.length === 0) return 'unavailable';
+  const read = await requestTextOf(ctx, item);
+  if (typeof read !== 'string') return 'unavailable';
+  const request = neutraliseMarkers(read);
   const tail = answersTail(rounds, TRIAGE_TEXT_MAX - Math.min(request.length, REQUEST_FLOOR));
   const room = Math.max(0, TRIAGE_TEXT_MAX - tail.length);
   let text = `${request.length > room ? request.slice(0, room) : request}${tail}`.slice(0, TRIAGE_TEXT_MAX);

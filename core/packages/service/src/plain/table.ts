@@ -129,6 +129,7 @@ export const FAILURES: Readonly<Record<FailCheck, Row>> = {
   'report-unrecorded': failed("the agent's report could not be saved"),
   'park-failed': failed('the point where the work stopped could not be saved'),
   'brief-missing': failed('the accepted request could not be read'),
+  'undo-moved': failed('the app or the settings changed since this undo was worked out. Ask for it again.'),
 };
 
 /** Why a finished change needs a decision and not only an approval (V1 plan, item 4). */
@@ -138,6 +139,7 @@ export type DecisionWhy =
   | 'review-changes'
   | 'review-failed'
   | 'check-unfinished'
+  | 'merge-refused'
   | 'conflict';
 
 export const DECISIONS: Readonly<Record<DecisionWhy, Row>> = {
@@ -146,6 +148,7 @@ export const DECISIONS: Readonly<Record<DecisionWhy, Row>> = {
   'review-changes': decision('the review still asks for changes'),
   'review-failed': decision('the review could not be finished'),
   'check-unfinished': decision('the check could not be finished'),
+  'merge-refused': decision('GitHub did not allow the merge. Open the change there to see why, or merge it yourself'),
   conflict: decision('the change clashes with newer work and could not be fixed'),
 };
 
@@ -161,6 +164,11 @@ export const STATES = {
   created: factory('Reading the request'),
   triaged: owner('Waiting for the owner to accept the plan', 'Accept the plan to start'),
   queued: factory('Waiting for a free machine'),
+  // The factory's own turn, not the owner's: a door asks the owner to review a change that names them.
+  paused: factory('Paused: this goes on when the factory is started again'),
+  // The owner approved it, and the factory merges it (also while it is paused).
+  'approved-checking': factory('Approved. It merges when the last check is green.'),
+  approved: factory('Approved. Waiting for the merge.'),
   budget: owner('Waiting: the AI account is at its spending limit'),
   planning: factory('Writing the plan'),
   building: factory('Building the change'),
@@ -172,6 +180,9 @@ export const STATES = {
   // A run cancelled `review`: a follow-up request took the open changes over.
   'handed-on': nobody('Closed: a new request carries on with the changes that were asked for'),
 } as const satisfies Record<string, Row>;
+
+/** A merged change that a merged undo took out again: `by` is that undo's request. */
+export const takenBackRow = (by: string): Row => nobody(`Taken back by ${by}`);
 
 /** What started the fix in progress. */
 export type Fix = Pick<LogEventData<'fix.started'>, 'cause' | 'by'>;

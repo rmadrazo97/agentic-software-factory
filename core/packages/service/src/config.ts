@@ -7,6 +7,7 @@ import {
   AcceptDeployConfigSchema,
   ChatDeployConfigSchema,
   DEFAULT_PORTS,
+  DEPLOY_ASK_HELP,
   DEPLOY_MODES,
   DeployAskConfigSchema,
   DeployCredentialSchema,
@@ -298,8 +299,8 @@ const DeploySchema = z
     // v1.x wave 1 (plan-v1.x §4; the start-up refusals lifted only for these three): each module is
     // off while its key is absent (inv-X-1), and a present but wrong one refuses the start, naming
     // the module (X-4). ACC: the accept page (`accept/`, `@asf/accept-screen` loaded by wiring only
-    // when set). TRG: the clock (`triggers/clock.ts`; each cron is parsed at start). ASK: the `ask`
-    // action (`ask/`, `@asf/ask`), on with the locked core pack's `core:answer` agent too.
+    // when set). TRG: the clock (`triggers/clock.ts`; each cron is parsed at start). `ask` is
+    // the owner's no: `false` is off, left out or an older block is the pinned core pack's to decide.
     accept: AcceptDeployConfigSchema.optional(),
     schedules: DeploySchedulesSchema.optional(),
     ask: DeployAskConfigSchema.optional(),
@@ -554,6 +555,8 @@ export function parseServiceConfig(raw: unknown): ServiceConfig {
     const pg = r.error.issues.some((i) => i.path[0] === 'postgres' && i.code === 'custom');
     if (notOwner)
       throw new ServiceConfigError('not-owner-repo', 'the control repo is not in the owner account', fields);
+    const ask = r.error.issues.some((i) => i.path[0] === 'deploy' && i.path[1] === 'ask');
+    if (ask) throw new ServiceConfigError('invalid', `service config invalid: ${DEPLOY_ASK_HELP}`, fields);
     if (pg) throw new ServiceConfigError('postgres-url', 'postgres must be local, with no password in the URL', fields);
     throw new ServiceConfigError('invalid', `service config invalid: ${fields.join(', ')}`, fields);
   }

@@ -54,6 +54,13 @@ forgeContract('GitHubForge on nock fixtures', async () => {
       revoke: async (u) => env.emu.setReadAccess(env.repo, u.id, null),
       outage: async (down) => env.emu.setReadAccessDown(down),
     },
+    arrangeCheckRuns: async (sha, runs) => {
+      for (const c of runs) {
+        const annotations = c.annotations.map((a) => ({ ...a, title: a.title ?? '' }));
+        env.emu.addCheckRun(env.repo, sha, c.name, 'completed', c.status, undefined, undefined, annotations);
+      }
+    },
+    arrangeAnnotationOutage: async (down) => env.emu.setCheckRunsDown(down),
     cleanup: env.cleanup,
   };
 });

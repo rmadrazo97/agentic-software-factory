@@ -1419,25 +1419,25 @@ export async function startAcceptPage(
 }
 
 /**
- * v1.x ASK: the `ask` action when `DeployConfig.ask` is set (null: off, nothing imported, no door
- * serves it; inv-X-1, X-2). `@asf/ask` is loaded here by a dynamic import only. A present but wrong
- * block, or a store with no ask port, throws, naming `ask` (X-4). On, each call reads the design's
- * own switch again: the applied locked core pack must hold `core:answer` (else `not-enabled`).
+ * v1.x ASK: the `ask` action. Each call reads the switch: the applied locked core pack must hold
+ * `core:answer`, and the host must not say no (`deploy.ask: false`); else `not-enabled`. Null: the
+ * store has no ask port (the `ask_log` table), so nothing is served.
  */
 export async function askServingFor(
   ctx: ServiceContext,
   asks: AskStore | undefined,
 ): Promise<import('./ask/index.js').AskServing | null> {
-  const deployAsk = ctx.config.deploy?.ask;
-  if (deployAsk === undefined) return null;
+  if (!asks) return null;
   const mod = await import('@asf/ask');
-  mod.parseDeployAsk(deployAsk);
-  if (!asks) throw new DeployWiringError('ask: the store has no ask port (the ask_log table)');
   const { askerOf, askRunnerFor } = await import('./ask/index.js');
+  // The applied locked pack's (`source` set); the built-in fallback never switches `ask` on.
+  const askSwitch = () =>
+    mod.askSwitch({
+      deployAsk: ctx.config.deploy?.ask,
+      packAgents: ctx.pack.source !== null && ctx.pack.agents.answer ? ['answer'] : [],
+    });
   const ask = mod.createAsk({
-    // The applied locked pack's (`source` set); the built-in fallback never switches `ask` on.
-    askSwitch: () =>
-      mod.askSwitch({ deployAsk, packAgents: ctx.pack.source !== null && ctx.pack.agents.answer ? ['answer'] : [] }),
+    askSwitch,
     config: () => {
       const c = ctx.factory.current();
       if (!c) throw new DeployWiringError('ask: no applied configuration');
@@ -1472,6 +1472,7 @@ export async function askServingFor(
     },
   });
   return {
+    on: () => askSwitch().on,
     ask: async (input, caller, user) => ask.ask(input, await askerOf(ctx, caller, user)),
     expire: () => ask.expire(),
   };
@@ -1644,6 +1645,9 @@ export async function chatServingFor(
   });
   const actions = people.linkActionsFor(book, chat.workspace);
   const routes = people.teamRoutesFor(ctx, book, logins);
+  // GH-115 part 5: the owner's chat decisions, bound with the team routes (team token only).
+  const decide = await import('./intake/chat-decision.js');
+  const as = (p: { person: string; forgeId: number }, chatUser: string) => ({ ...p, chatUser });
   return {
     workspace: chat.workspace,
     optional: {
@@ -1661,6 +1665,14 @@ export async function chatServingFor(
       },
       status: (p, i) => routes.status(p, i),
       needsYou: (p) => routes.needsYou(p),
+      decisions: {
+        decisionDoor: (p, i) => decide.chatDecisionDoor(ctx, as(p, i.chatUser)),
+        accept: (p, i) => decide.chatAccept(ctx, as(p, i.chatUser), i),
+        adjust: (p, i) => decide.chatAdjust(ctx, as(p, i.chatUser), i),
+        confirm: (p, i) => decide.chatConfirm(ctx, as(p, i.chatUser), i),
+        cancel: (p, i) => decide.chatCancel(ctx, as(p, i.chatUser), i),
+        answer: (p, i) => decide.chatAnswer(ctx, as(p, i.chatUser), i),
+      },
     },
     pages: {
       linkGet: (s) => mod.handleLinkGet(s),

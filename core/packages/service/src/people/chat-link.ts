@@ -29,6 +29,8 @@ import {
   type WorkItem,
 } from '@asf/api';
 import type { ServiceContext } from '../context.js';
+import { handOverOf } from '../review/hand-over.js';
+import { plainFields } from '../run/status.js';
 
 /** The link book as the service uses it (`@asf/chat-team`'s `ChatLinks`, the same shape). */
 export interface ChatLinkBook {
@@ -56,7 +58,7 @@ export class LinkedLogins {
   }
 }
 
-export type TeamLinkDeps = Pick<ServiceContext, 'store' | 'people' | 'log' | 'config'>;
+export type TeamLinkDeps = ServiceContext;
 
 /** `ChatLinks`' `personOf`: the person's opaque ID, made on first use (a link never names a forge ID). */
 export function personOfFor(ctx: Pick<ServiceContext, 'store'>): (forgeId: number) => Promise<string> {
@@ -133,15 +135,13 @@ export interface TeamRoutes {
 }
 
 async function teamView(ctx: TeamLinkDeps, item: WorkItem): Promise<TeamItemView> {
-  let title: string | null = null;
-  try {
-    const b = await ctx.store.getLatestBrief(item.id);
-    const t = b && !b.redactedAt ? (b.body as { title?: unknown }).title : undefined;
-    title = typeof t === 'string' && t.trim() !== '' ? maskLine(t, STEP_LIMITS.title) : null;
-  } catch {
-    title = null;
-  }
-  return { key: item.key, app: item.app, state: item.state, title };
+  const latest = await ctx.store.getLatestBrief(item.id).catch(() => null);
+  const brief = latest?.redactedAt ? null : latest;
+  const t = (brief?.body as { title?: unknown } | undefined)?.title;
+  const title = typeof t === 'string' && t.trim() !== '' ? maskLine(t, STEP_LIMITS.title) : null;
+  const run = (await ctx.store.listRuns({ workItemId: item.id, limit: 1 }))[0] ?? null;
+  const plain = await plainFields(ctx, item, run, brief);
+  return { key: item.key, app: item.app, state: item.state, title, ...plain };
 }
 
 /** The team routes over the store: a person sees and is asked about their own items only. */
@@ -181,8 +181,11 @@ export function teamRoutesFor(ctx: TeamLinkDeps, book: ChatLinkBook, logins: Lin
       ).filter((w) => w.requester === p.person);
       const out: TeamChatOutput<'needsYou'>['items'] = [];
       for (const w of items) {
-        if (w.state === 'in_review') out.push({ key: w.key, what: 'review' });
-        else {
+        if (w.state === 'in_review') {
+          // V1 plan, item 4: nobody is asked before the factory handed the change over.
+          const [run] = await ctx.store.listRuns({ workItemId: w.id, limit: 1 });
+          if (run && (await handOverOf(ctx, ctx.factory.current(), w, run))) out.push({ key: w.key, what: 'review' });
+        } else {
           // fix-cht-shd (correctness w23 #4): the accept page is owner-only (ACC), so a draft
           // brief needs the owner, not a team member: only the owner is offered `accept`.
           // (Letting level-authorized members accept on the page is an open owner call.)

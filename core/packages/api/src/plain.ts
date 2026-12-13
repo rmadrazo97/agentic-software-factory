@@ -19,7 +19,8 @@ export type ProgressStep = (typeof PROGRESS_STEPS)[number];
  * V1 plan, item 8: what every door says about a request. `plain` is a fixed sentence the service
  * writes (never an agent's or a request's words) and who acts next; `progress` the step it is in,
  * the percentage, and `back`, the fixed sentence why when work went back to an earlier step. The
- * service computes both once. Optional only so an older service's answer parses.
+ * service computes both once. No `progress`: the change was taken back (`takenBackBy`). Both are optional so an
+ * older service's answer parses.
  */
 export const PlainStatusFields = {
   plain: z

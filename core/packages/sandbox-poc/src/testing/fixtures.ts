@@ -2,7 +2,7 @@
 //
 // `makeThrowawayFixture` creates an account `asf-t<random>` with its home in a temporary folder
 // and a private runner configuration; `cleanup` removes both. `makeSystemFixture` uses the
-// runner's defaults (the CI `sshd` job: `asf-run`, /srv/asf/runs, /opt/asf/harness) and adds only
+// runner's defaults (the CI `checks` job: `asf-run`, /srv/asf/runs, /opt/asf/harness) and adds only
 // test binaries, a skeleton if none exists, and placeholder keep-list files if none exist.
 // Neither touches any other account.
 import { execFile, spawn } from 'node:child_process';
@@ -239,7 +239,7 @@ export async function makeThrowawayFixture(): Promise<RootFixture> {
   };
 }
 
-/** The runner's defaults on this machine (CI `sshd` job). `api_port` is the default 7461. */
+/** The runner's defaults on this machine (CI `checks` job). `api_port` is the default 7461. */
 export async function makeSystemFixture(): Promise<RootFixture> {
   const user = 'asf-run';
   const { uid, gid, home } = await idsOf(user);
