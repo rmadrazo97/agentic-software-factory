@@ -111,6 +111,8 @@ d('short memory', () => {
     const [fix] = (await redFix(run)).earlier ?? [];
     expect(fix?.summary).toContain(said);
     expect(fix?.summary).toContain(STEP_REPORT.summary);
+    // What a person can do about it is not for the agent.
+    expect(fix?.summary).not.toContain('pull request');
   });
 
   it('a fix gets the build’s report and the answers; the next fix gets the first one’s too, masked', async () => {

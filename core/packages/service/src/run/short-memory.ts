@@ -15,7 +15,7 @@ import {
   type FixInput,
   isUnsafeForTerminal,
   mask,
-  notesPutBackLine,
+  notesPutBackFact,
   type Run,
   STEP_LIMITS,
   type StepReport,
@@ -60,7 +60,7 @@ export async function keepReport(
       runId,
       stepId,
       maskedReport: JSON.stringify({
-        summary: `${notesPutBack ? `(${notesPutBackLine(notesPutBack)}) ` : ''}${plain(report.summary)}`,
+        summary: `${notesPutBack ? `(${notesPutBackFact(notesPutBack)}) ` : ''}${plain(report.summary)}`,
         testsRun: report.testsRun.map((t) => ({ command: plain(t.command), passed: t.passed })),
         ...service,
       }),
