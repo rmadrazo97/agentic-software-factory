@@ -198,10 +198,12 @@ export interface McpDoorOptions {
    */
   acceptLink?: (key: string) => string | null;
   /**
-   * v1.x ASK (wave 1): the `ask` tool's handler, while `DeployConfig.ask` is set (the service's
-   * optional action, in process). Absent: the tool is not listed (X-1: v0.8's tools).
+   * v1.x ASK (wave 1): the `ask` tool's handler (the service's optional action, in process). Absent:
+   * the tool is not listed (X-1: v0.8's tools).
    */
   ask?: (input: OptionalActionInput<'ask'>, caller: InvokeCaller) => Promise<OptionalActionOutput<'ask'>>;
+  /** Whether `ask` is on now (the pinned core pack holds `core:answer`); false: the tool is not listed. */
+  askOn?: () => boolean;
 }
 
 // ---- v0.6 (plan-v0.6 §3.4, §5; request ahead-v06-seatbox 2): the four sandbox tools ----

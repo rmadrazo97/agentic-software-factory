@@ -1,10 +1,11 @@
 // v1.x wave 1 contracts (plan-v1.x §3, §5; V1x contracts design D2 to D4, §3): every addition is
 // absent by default and fails closed when malformed. ACC, TRG, ASK, CMP (seams) and the shared
 // registry; the served catalogue does not grow (inv-X-1).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AcceptBriefViewSchema } from './accept.js';
 import { ACTION_NAMES, ACTIONS, AcceptHandoverSchema, OPTIONAL_ACTION_NAMES, OPTIONAL_ACTIONS } from './actions.js';
-import { AskReplySchema, DeployAskConfigSchema } from './ask.js';
+import { ASK_LIMITS, AskReplySchema, DeployAskConfigSchema } from './ask.js';
+import { createApiClient, createConsoleApiClient } from './client.js';
 import {
   AcceptDeployConfigSchema,
   CredentialNameSchema,
@@ -13,6 +14,7 @@ import {
   DeployCredentialSchema,
   isRunCredential,
 } from './deploy.js';
+import { USER_TOKEN_HEADER } from './door.js';
 import { LOG_EVENTS } from './events.js';
 import { EXPORT_MAP } from './export.js';
 import { RAISE_STEP_KINDS, SANDBOX_TOOLS_BY_KIND, STEP_TOOLS } from './harness.js';
@@ -180,7 +182,48 @@ describe('ASK', () => {
     expect(ACTION_NAMES).not.toContain('ask');
     expect(Object.values(ACTIONS).map((a) => a.path)).not.toContain('/v1/ask');
     expect(OPTIONAL_ACTIONS.ask).toMatchObject({ path: '/v1/ask', mcpTool: 'ask', mutates: true });
-    expect([...OPTIONAL_ACTIONS.ask.doors].sort()).toEqual(['cli', 'mcp', 'slack']);
+    expect([...OPTIONAL_ACTIONS.ask.doors].sort()).toEqual(['cli', 'console', 'mcp', 'slack']);
+  });
+
+  it('the console client asks as the person: their token rides that call, and no other', async () => {
+    const sent: { url: string; headers: Headers; body: unknown }[] = [];
+    const client = createConsoleApiClient({
+      baseUrl: 'http://127.0.0.1:7461',
+      apiToken: 'console-token',
+      fetch: (async (url: URL, init: RequestInit) => {
+        sent.push({ url: String(url), headers: new Headers(init.headers), body: JSON.parse(String(init.body)) });
+        return Response.json({ claims: [], notFound: true });
+      }) as unknown as typeof fetch,
+    });
+    expect(await client.ask({ question: 'When do deploys go out?' }, 'ghu_ana')).toEqual({
+      claims: [],
+      notFound: true,
+    });
+    expect(sent[0]).toMatchObject({
+      url: 'http://127.0.0.1:7461/v1/ask',
+      body: { question: 'When do deploys go out?' },
+    });
+    expect(sent[0]?.headers.get(USER_TOKEN_HEADER)).toBe('ghu_ana');
+    await client.needsYou({}).catch(() => undefined);
+    expect(sent[1]?.headers.get(USER_TOKEN_HEADER)).toBeNull();
+  });
+
+  it('a client waits longer for an answer than the answer step may run', async () => {
+    expect(ASK_LIMITS.clientTimeoutSeconds).toBeGreaterThan(ASK_LIMITS.answerTimeoutSeconds);
+    const waits = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      const client = createApiClient({
+        baseUrl: 'http://127.0.0.1:7461',
+        apiToken: 't',
+        door: { kind: 'cli' },
+        fetch: (async () => Response.json({ claims: [], notFound: true })) as unknown as typeof fetch,
+      });
+      await client.ask({ question: 'q' });
+      await client.pause({}).catch(() => undefined);
+      expect(waits.mock.calls.map(([ms]) => ms)).toEqual([ASK_LIMITS.clientTimeoutSeconds * 1000, 30_000]);
+    } finally {
+      waits.mockRestore();
+    }
   });
 
   it('DeployConfig.ask holds no tunable', () => {
@@ -203,7 +246,8 @@ describe('ASK', () => {
     expect(AskReplySchema.safeParse({ claims: [{ ...claim, scope: 'secrets' }], notFound: false }).success).toBe(false);
   });
 
-  it('ask.refused names one of the seven rules', () => {
+  it('ask.refused names one of the rules', () => {
+    expect(LOG_EVENTS['ask.refused'].safeParse({ rule: 'factory-busy' }).success).toBe(true);
     expect(LOG_EVENTS['ask.refused'].safeParse({ rule: 'cap-per-day' }).success).toBe(true);
     expect(LOG_EVENTS['ask.refused'].safeParse({ rule: 'other' }).success).toBe(false);
     expect(LOG_EVENTS['ask.answered'].safeParse({ claims: 2, dropped: 1, repos: 1, question: 'q' }).success).toBe(

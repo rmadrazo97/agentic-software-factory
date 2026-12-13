@@ -13,6 +13,7 @@ import {
   type OptionalActionOutput,
   UNDO_ACTION,
 } from './actions.js';
+import { ASK_LIMITS } from './ask.js';
 import type { DoorIdentity } from './door.js';
 import { AGENT_SHELL_HEADER, DOOR_HEADER, USER_TOKEN_HEADER } from './door.js';
 import { ApiError, ApiErrorBodySchema } from './errors.js';
@@ -43,8 +44,8 @@ export type ApiClient = {
 } & {
   call<N extends HttpActionName>(name: N, input: ActionInput<N>): Promise<ActionOutput<N>>;
   /**
-   * v1.x ASK (wave 1): `ask`, an optional action. The service serves `/v1/ask` only while
-   * `DeployConfig.ask` is set; otherwise the call answers `not-found` (no such route).
+   * v1.x ASK (wave 1): `ask`, an optional action. While the pinned core pack holds no `core:answer`
+   * the call answers `forbidden`, rule `not-enabled`. It waits up to `ASK_LIMITS.clientTimeoutSeconds`.
    */
   ask(input: OptionalActionInput<'ask'>): Promise<OptionalActionOutput<'ask'>>;
   /**
@@ -98,7 +99,7 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
     consoleInput?: { parse(v: unknown): unknown };
   };
 
-  async function post(def: Def, input: unknown): Promise<unknown> {
+  async function post(def: Def, input: unknown, waitMs = timeoutMs): Promise<unknown> {
     const name = def.name;
     if (!(def.doors as readonly string[]).includes(o.door.kind)) {
       throw new ApiError('forbidden', `the ${o.door.kind} door does not hold ${name}`, 'door');
@@ -115,7 +116,7 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
         ...(o.agentShell === true ? { [AGENT_SHELL_HEADER]: '1' } : {}),
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(waitMs),
     });
     const json: unknown = await res.json().catch(() => null);
     if (!res.ok) {
@@ -159,7 +160,11 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
     call,
     explainPage, // AU-20
     ask: (input: OptionalActionInput<'ask'>) =>
-      post(OPTIONAL_ACTIONS.ask as unknown as Def, input) as Promise<OptionalActionOutput<'ask'>>,
+      post(
+        OPTIONAL_ACTIONS.ask as unknown as Def,
+        input,
+        o.timeoutMs ?? ASK_LIMITS.clientTimeoutSeconds * 1000,
+      ) as Promise<OptionalActionOutput<'ask'>>,
     // AU-17
     learnSuggestions: (input: OptionalActionInput<'learnSuggestions'>) =>
       post(OPTIONAL_ACTIONS.learnSuggestions as unknown as Def, input) as Promise<
@@ -195,6 +200,11 @@ export interface ConsoleApiClient {
   adjust(input: ConsoleAdjustInput): Promise<ActionOutput<'adjust'>>;
   cancel(input: ConsoleProofed<ActionInput<'cancel'>>): Promise<ActionOutput<'cancel'>>;
   answer(input: ConsoleProofed<ActionInput<'answer'>>): Promise<ActionOutput<'answer'>>;
+  /**
+   * The search box. `userToken` is the GitHub token of the person who asks: the answer holds only what
+   * that person can read on GitHub. Without one the service refuses (`unauthorized`, rule `user-token`).
+   */
+  ask(input: OptionalActionInput<'ask'>, userToken: string): Promise<OptionalActionOutput<'ask'>>;
 }
 
 /** GH-115 part 3: a console decision's input: the nonce, the user token and the sign-in time, required. */
@@ -210,8 +220,8 @@ export type ConsoleAdjustInput =
 
 /**
  * GH-115 part 2: the console server's client. `apiToken` is the console's own token
- * (`LOCAL_FILES.consoleApiToken`), never the CLI's. It sends no user-token header: the owner's
- * GitHub proof travels in the decision's body only (`accept`, `adjust`, `cancel`, `answer`).
+ * (`LOCAL_FILES.consoleApiToken`), never the CLI's. Only `ask` sends the user-token header: the owner's
+ * GitHub proof travels in the decision's body (`accept`, `adjust`, `cancel`, `answer`).
  */
 export function createConsoleApiClient(
   o: Omit<ApiClientOptions, 'door' | 'userToken' | 'agentShell'>,
@@ -224,5 +234,6 @@ export function createConsoleApiClient(
     adjust: (input) => c.adjust(input),
     cancel: (input) => c.cancel(input),
     answer: (input) => c.answer(input),
+    ask: (input, userToken) => createApiClient({ ...o, door: { kind: 'console' }, userToken }).ask(input),
   };
 }

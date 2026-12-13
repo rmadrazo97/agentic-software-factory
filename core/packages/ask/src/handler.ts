@@ -36,6 +36,7 @@ const REFUSAL_CODES: Readonly<Record<AskRefusal, ApiErrorCode>> = {
   'not-member': 'forbidden',
   'hidden-text': 'refused',
   'cap-per-day': 'refused',
+  'factory-busy': 'unavailable',
   'forge-unavailable': 'unavailable',
   'mount-too-large': 'refused',
   'answer-failed': 'unavailable',
@@ -47,9 +48,10 @@ const REFUSAL_MESSAGES: Readonly<Record<AskRefusal, string>> = {
   'not-member': 'ask is for members of this factory',
   'hidden-text': 'the question holds invisible or bidirectional characters',
   'cap-per-day': `ask allows ${ASK_LIMITS.perPersonPerDay} questions a day per person`,
+  'factory-busy': 'the factory is working on a request; ask again when it is done',
   'forge-unavailable': 'the forge could not confirm what you can read; try again later',
   'mount-too-large': 'the context is larger than ask can read',
-  'answer-failed': 'the answer run did not finish; try again later',
+  'answer-failed': 'the answer did not finish (a request may have needed the factory); try again later',
 };
 
 export function askRefusal(rule: AskRefusal): ApiError {
