@@ -116,8 +116,8 @@ describe('handOverOf: checking, ready or a decision, from stored rows', () => {
     ],
     ['the owner approved it and a check still runs: the merge follows', [verify(), agent('approve'), approval()], {}],
     [
-      'a refused merge after a restart: the next poll says whether it conflicts',
-      [tests(), verify(), approval(), refused('not-mergeable')],
+      'a refused merge whose approval is gone, after a restart: the review agent goes on',
+      [tests(), verify(), refused('not-mergeable')],
       {},
     ],
     ['a fix started while the rows were read', [verify(), agent('approve')], { now: { state: 'running' } }],
@@ -165,7 +165,24 @@ describe('handOverOf: checking, ready or a decision, from stored rows', () => {
     // The owner approved before the agent ran: the poller merges instead, so the agent never ends.
     ['conflict', 'an early approval whose merge clashes', [tests(), verify(), refused('not-mergeable')], CLASH],
     ['merge-refused', 'a merge that a rule of the repo stops', [tests(), verify(), refused('not-mergeable')], RULES],
-    ['merge-refused', 'a refusal nobody can explain any more', [tests(), verify(), refused('not-mergeable')], {}],
+    [
+      'merge-refused',
+      'an approved merge refused before a restart: it still waits for the owner',
+      [tests(), verify(), approval(), refused('not-mergeable')],
+      {},
+    ],
+    [
+      'ready',
+      'a refusal nobody can explain any more, with no approval left',
+      [tests(), verify(), agent('approve'), refused('not-mergeable')],
+      {},
+    ],
+    [
+      'risk',
+      'the same on a head with a risk',
+      [tests(), verify({ verdict: 'concerns' }), agent('approve'), refused('not-mergeable')],
+      {},
+    ],
     ['check-unfinished', 'one whose tests turned red', [tests(), verify(), refused('checks-not-green')], {}],
     [
       'merge-refused',
@@ -438,6 +455,32 @@ d('the hand-over through the poller, needsYou and both comments', () => {
     for (let i = 0; i < 3; i++) await postTrackerUpdates(h.ctx);
     const both = ['Ready for you: approve it on GitHub.', `Needs your decision: ${why}.`];
     expect(said(item.key, pr.number)).toEqual([both, both]);
+  });
+
+  it('a restart after a refused merge: the row stays, and nobody is told anything again', async () => {
+    setPolicy({ reviewAgent: { fixOn: ['high'] } });
+    const { run, item, pr } = await ready();
+    await postTrackerUpdates(h.ctx);
+    const commitSha = (await db.store.getRun(run.id))?.headSha as string;
+    h.forge.addReview(h.repo, pr.number, { authorId: h.forge.owner.id, state: 'approved', commitSha, body: '' });
+    h.forge.setMergeable(h.repo, pr.number, false);
+    await tick();
+    await postTrackerUpdates(h.ctx);
+    const before = await rowOf(item.key);
+    expect(before).toMatchObject({ needs: 'conflict', handOver: { state: 'decision' } });
+    const told = said(item.key, pr.number);
+    // What the poller saw of the merge is kept per store object: a new one knows nothing, as after a restart.
+    h.ctx = { ...h.ctx, store: Object.create(h.ctx.store) };
+    mem = newPollerMemory();
+    const after = await rowOf(item.key);
+    // Slack posts "Cleared" and "Needs you" for another ID or state.
+    expect(after).toMatchObject({ id: before?.id, handOver: { state: 'decision' } });
+    expect((await statusOf(item.key))[1]).toBe(after?.kind === 'run-pr' && after.handOver?.reason);
+    expect(await postTrackerUpdates(h.ctx)).toEqual({ posted: 0, failed: 0 });
+    await tick();
+    await postTrackerUpdates(h.ctx);
+    expect(await rowOf(item.key)).toEqual(before);
+    expect(said(item.key, pr.number)).toEqual(told);
   });
 
   it.each([2, undefined])(

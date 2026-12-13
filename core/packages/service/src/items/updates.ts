@@ -618,7 +618,8 @@ async function handOverUpdate(
   if (!run) return null;
   const hand = await handOverStateOf(d, config, item, run);
   let why = hand.why;
-  if (why === null) return null;
+  // A comment stays: one that may name the wrong reason waits for the next poll.
+  if (why === null || hand.unsure) return null;
   // T-L2: the tier report is written just after the review wait: read on a later sweep.
   if (await tierReportPending(d, run)) return null;
   const path = await reviewMergePath(d, { config, item, run });

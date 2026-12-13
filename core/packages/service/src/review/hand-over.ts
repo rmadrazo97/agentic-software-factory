@@ -129,6 +129,12 @@ export interface HandOverState {
   approved: boolean;
   /** The approvals of this head that were taken back. */
   withdrawn: number;
+  /**
+   * The approved merge was refused before a restart, and why is not known until the poller tries it
+   * again. `why` then reads `merge-refused`, so the row and the sentence stay; a comment, which cannot
+   * be taken back, waits for the reason.
+   */
+  unsure?: true;
 }
 
 export async function handOverStateOf(
@@ -142,6 +148,7 @@ export async function handOverStateOf(
   let why: HandOverState['why'] = null;
   let approved = false;
   let withdrawn = 0;
+  let unsure = false;
   // A conflict no fix solved is handed over whatever the run waits for (mostly its tests).
   if (await conflictNeedsYou(ctx, run)) why = 'conflict';
   else if (run.waitKind !== 'review') return none;
@@ -154,12 +161,13 @@ export async function handOverStateOf(
     const agentOn = config.policy.reviewAgent !== undefined && item.route !== 'program';
     // First: the owner approved this head and it could not be merged, whatever the checks said of it.
     // With conflict fixes on, the poller takes a conflict before any merge: the refusal is another one.
-    if (facts.refused === 'not-mergeable') {
-      const refusal = conflictFixOn(config.policy) ? 'rules' : mergeWaitOf(ctx, run)?.refusal;
-      // Not known after a restart: the approval stands, and the next poll tries the merge again and knows.
-      if (refusal === undefined && facts.approved) approved = true;
-      else why = refusal === 'conflict' ? 'conflict' : 'merge-refused';
-    } else if (facts.refused) why = 'check-unfinished';
+    const refusal = conflictFixOn(config.policy) ? 'rules' : mergeWaitOf(ctx, run)?.refusal;
+    // Not known after a restart. With an approval the next poll tries the merge again and knows; with
+    // none nothing tries it, so the head is judged as any other.
+    if (facts.refused === 'not-mergeable' && (refusal !== undefined || facts.approved)) {
+      why = refusal === 'conflict' ? 'conflict' : 'merge-refused';
+      unsure = refusal === undefined;
+    } else if (facts.refused && facts.refused !== 'not-mergeable') why = 'check-unfinished';
     else if (facts.approved) approved = true;
     else if (!agentOn || agentDone(facts.tries)) why = judge(run, facts, agentOn);
     else return none;
@@ -167,7 +175,7 @@ export async function handOverStateOf(
   // Read after the log: a fix or a push that landed meanwhile put the change back to work.
   const now = await ctx.store.getRun(run.id);
   const same = now?.state === 'waiting' && now.waitKind === run.waitKind && now.headSha === run.headSha;
-  return same ? { why, approved, withdrawn } : none;
+  return same ? { why, approved, withdrawn, ...(unsure ? { unsure: true } : {}) } : none;
 }
 
 /** The hand-over's fixed sentence, as every door says it (`plain/table.ts`). */
