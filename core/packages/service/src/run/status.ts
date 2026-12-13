@@ -33,7 +33,9 @@ import { decisionNoncesOf } from '../intake/decision-nonce.js';
 import { plainOf } from '../plain/plain.js';
 import { type Facts, progressOf } from '../plain/progress.js';
 import type { FailCheck, Fix } from '../plain/table.js';
+import { handOverStateOf } from '../review/hand-over.js';
 import { reviewKitState } from '../review/kit-notice.js';
+import { mergeWaitOf } from '../review/merge-wait.js';
 import { openBlocker } from './blocked.js';
 import { dailyRunsUsed } from './checks.js';
 import { laneOpenPrLimit } from './limits.js';
@@ -121,7 +123,7 @@ async function factoryStatus(
   const liveItem = running ? await ctx.store.getWorkItem(running.workItemId) : null;
   const open = await ctx.store.listWorkItems({ states: OPEN_ITEM_STATES, limit: 200 });
   const items: OpenItemRow[] = [];
-  for (const item of open) items.push((await itemRow(ctx, item, agentBriefs)).row);
+  for (const item of open) items.push((await itemRow(ctx, item, agentBriefs, state.paused)).row);
   // V1 plan: the last merged requests. Nothing moves an item after its merge, so `updatedAt` is its merge.
   const done = await ctx.store.listWorkItems({ states: ['merged'], limit: MERGED_READ_MAX });
   done.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
@@ -288,6 +290,7 @@ async function itemRow(
   ctx: ServiceContext,
   item: WorkItem,
   agentBriefs: boolean,
+  paused?: boolean,
 ): Promise<{ row: OpenItemRow; run: Run | null; brief: Brief | null }> {
   const run = (await ctx.store.listRuns({ workItemId: item.id, limit: 1 }))[0] ?? null;
   const latest = await ctx.store.getLatestBrief(item.id);
@@ -316,35 +319,40 @@ async function itemRow(
       ...v07RunFields(run),
       // GH-104
       verifyIncomplete: run?.verifyIncomplete ?? null,
-      ...(await plainFields(ctx, item, run, redacted)),
+      ...(await plainFields(ctx, item, run, redacted, paused)),
     },
   };
 }
 
 /**
  * V1 plan, item 8: the sentence, who acts next and the percentage, the same for every door and caller:
- * from stored rows, and for a queued run from the worker's last try. Neither for a run that waits on
- * review: only the hand-over (item 4) can say whether the factory still checks the change or it is
- * ready, and a guess could be wrong.
+ * from stored rows, and for a queued run from the worker's last try. Whether a change is ready, needs a
+ * decision or is still checked is the hand-over's answer for its head (item 4), as in `needsYou`.
  */
-async function plainFields(
+export async function plainFields(
   ctx: ServiceContext,
   item: WorkItem,
   run: Run | null,
   brief: Brief | null,
+  /** Whether the factory is paused, when the caller has read it (the list reads it once). */
+  known?: boolean,
 ): Promise<Pick<OpenItemRow, 'plain' | 'progress'>> {
-  if (run?.state === 'waiting' && run.waitKind === 'review') return {};
   const step = run && item.state !== 'merged' ? ((await ctx.store.listSteps({ runId: run.id })).at(-1) ?? null) : null;
   const fix = run && step?.kind === 'fix' ? await latestFix(ctx, run) : null;
+  const stands = run?.state === 'queued' || run?.state === 'waiting';
+  const paused = stands && (known ?? (await ctx.store.getFactoryState()).paused);
+  const hand = run ? await handOverStateOf(ctx, ctx.factory.current(), item, run) : null;
   const facts: Facts = {
     item,
     run,
     step,
     fix,
     questions: waitsForAnswer(ctx, item, brief),
-    refusal: run?.state === 'queued' ? await queueReason(ctx, run) : null,
+    refusal: run?.state === 'queued' ? await queueReason(ctx, run, paused) : null,
     check: run?.state === 'failed' ? await failCheckOf(ctx, run, step, fix) : null,
-    handOver: null,
+    handOver: hand?.why ?? null,
+    approved: run && hand?.approved ? (mergeWaitOf(ctx, run)?.checking ? 'check' : 'other') : null,
+    paused,
   };
   return { plain: plainOf(facts), progress: progressOf(facts) };
 }
@@ -370,8 +378,8 @@ async function latestFix(ctx: ServiceContext, run: Run): Promise<(Fix & { logId:
  * last try of it was refused for. Not read from the log: a refusal that repeats is logged once, and one
  * that ended leaves no row. Null: it waits for a machine.
  */
-async function queueReason(ctx: ServiceContext, run: Run): Promise<Facts['refusal']> {
-  if ((await ctx.store.getFactoryState()).paused) return { check: 'paused' };
+async function queueReason(ctx: ServiceContext, run: Run, paused: boolean): Promise<Facts['refusal']> {
+  if (paused) return { check: 'paused' };
   const refusal = refusalsOf(ctx).current(run.id, ctx.clock.now());
   if (!refusal) return null;
   const { check, rules } = refusal;

@@ -4,7 +4,8 @@ import { type ActionOutput, ApiError, DigestViewSchema, type NeedsYouRow, V05_AC
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CLI_COMMAND_OF } from './program.js';
 import { renderNeedsYou } from './render.js';
-import { renderDigest } from './render-digest.js';
+import { renderDigest, resultsLines } from './render-digest.js';
+import { renderDigestDepth } from './render-digest-depths.js';
 import { makeTestEnv, type TestEnv } from './testing/env.js';
 import { factoryStatus, itemStatus, run } from './testing/fixtures.js';
 
@@ -225,6 +226,31 @@ describe('factory digest: agent requests and the auto-merge report', () => {
     expect(out).toContain('  later changed: 1');
     expect(out).toContain('  blockers: coverage-unknown 3, path-outside 2');
     expect(out).toContain('unverified: 2');
+  });
+
+  it('prints the three results numbers, or why one is missing (V1 plan, item 9)', () => {
+    const lines = (results: typeof d.results, countsOnly = false) => {
+      const view = { ...d, window: { ...d.window, countsOnly }, results };
+      const all = resultsLines(view);
+      for (const l of all) expect(renderDigest(view)).toContain(`\n  ${l}\n`);
+      expect(renderDigestDepth(view, null, null, 'more')).toContain(`results: ${all.join(' · ')}`);
+      return all;
+    };
+    const none = { timesNeeded: null, hoursToLive: null, waitingShare: null };
+    expect(lines({ merged: 3, timesNeeded: 2.1, hoursToLive: 8.2, waitingShare: 0.61 })).toEqual([
+      'times a person was needed, per change: 2.1',
+      'from request to live, typical: 8.2 h',
+      'waiting for a person: 61% of that time',
+    ]);
+    expect(lines({ ...none, merged: 1, hoursToLive: 8.2 })).toEqual([
+      'times a person was needed, per change: shown only with three or more reviewers',
+      'from request to live, typical: 8.2 h',
+      'waiting for a person: shown only with three or more reviewers',
+    ]);
+    expect(lines({ ...none, merged: 0 })[1]).toMatch(/: no change was merged$/);
+    expect(lines({ ...none, merged: 1 }, true)[1]).toMatch(/: too few merged changes$/);
+    expect(lines({ ...none, merged: 1 })[1]).toMatch(/: not known$/);
+    expect(renderDigest(d)).not.toContain('Results');
   });
 
   it('an older service prints neither block', () => {

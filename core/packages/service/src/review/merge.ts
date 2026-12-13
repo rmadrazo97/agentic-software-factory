@@ -105,6 +105,8 @@ export async function tryMerge(
       decision: check === 'merged' ? 'ok' : 'refused',
     });
   };
+  // The approval stands and the next polls merge once the checks end: nothing is refused yet.
+  if (basis.by === 'owner' && ciState(m.checks).kind === 'pending') return 'waiting';
   if (!checksAllowMerge(m.checks)) {
     await log('checks-not-green');
     return 'checks-not-green';
@@ -323,7 +325,8 @@ async function ownerPersonActor(ctx: ServiceContext): Promise<Actor> {
 
 /**
  * A merged pull request: the merge hook first (v0.3), then run `done`, item `merged`, with the
- * merge row, in one transaction. False when the hook failed and nothing was recorded.
+ * merge row, in one transaction. False when the hook failed and nothing was recorded. `mergeSha`: the
+ * commit on the default branch, merged by the service or by hand; null when the forge names none.
  */
 export async function finishMerged(
   ctx: ServiceContext,

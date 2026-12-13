@@ -227,8 +227,8 @@ d('conflict fix (AU-12)', () => {
     expect(await named(run.id, 'fix.started')).toHaveLength(0);
     expect(await named(run.id, 'conflict.needs_you')).toHaveLength(0);
     const row = (await handleNeedsYou(h.ctx, {})).rows.find((r) => r.kind === 'run-pr' && r.key === item.key);
-    expect(row).toBeDefined();
-    expect(row).not.toHaveProperty('needs');
+    // V1 plan, item 4: the refused merge is the owner's to solve, and the row says so.
+    expect(row).toMatchObject({ needs: 'conflict', handOver: { state: 'decision' } });
   });
 
   it('S-M5: the autopilot alone turns it on (default budget)', async () => {

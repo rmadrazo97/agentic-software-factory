@@ -154,7 +154,9 @@ export function needOf(i: {
   if (i.plain?.who === 'factory') return null;
   if (i.state === 'triaged') return { what: 'accept', next: acceptCommand(i.key) };
   if (i.runState !== 'waiting') return null;
-  switch (i.waitKind) {
+  // The factory waits for the tests itself, unless it handed the change over meanwhile (a conflict).
+  const handed = i.waitKind === 'ci' && i.plain?.who === 'owner';
+  switch (handed ? 'review' : i.waitKind) {
     case 'answer':
       return { what: 'answer', next: `factory answer ${i.key}` };
     case 'accept':
@@ -383,6 +385,11 @@ const NEED_LABELS: Readonly<Record<NeedsYouRow['kind'], [string, string]>> = {
   'session-branch': ['branch without a pull request', 'branches without a pull request'],
 };
 
+/** V1 plan, item 4: the service's sentence (ready, or why it needs a decision); '' from an older service. */
+function said(r: Extract<NeedsYouRow, { kind: 'run-pr' | 'failed-run' }>): string {
+  return r.handOver ? `${line(r.handOver.reason)} · ` : '';
+}
+
 function needsYouRowLine(r: NeedsYouRow): string {
   switch (r.kind) {
     case 'brief':
@@ -397,16 +404,17 @@ function needsYouRowLine(r: NeedsYouRow): string {
         r.key,
         r.app,
         r.title,
-        r.needs === 'conflict'
-          ? `conflict: merge the base branch and push (${line(r.prUrl)})`
-          : `review: ${line(r.prUrl)}`,
+        said(r) +
+          (r.needs === 'conflict' && !r.handOver
+            ? `conflict: merge the base branch and push (${line(r.prUrl)})`
+            : `review: ${line(r.prUrl)}`),
       );
     case 'failed-run':
       // GH-105: a no-change run says its reason (or that it is missing) and its one next action.
       if (r.noChange && isNoChangeKind(r.reason)) {
         return itemLine(r.key, r.app, r.title, line(noChangeLine(r.reason, r.noChange.reason, r.noChange.next, r.key)));
       }
-      return itemLine(r.key, r.app, r.title, `failed (${r.reason}): factory retry ${r.key}`);
+      return itemLine(r.key, r.app, r.title, `${said(r) || `failed (${r.reason}): `}factory retry ${r.key}`);
     case 'failed-triage':
       return itemLine(r.key, r.app, null, `triage failed (${r.reason}): request again`);
     case 'session-review':

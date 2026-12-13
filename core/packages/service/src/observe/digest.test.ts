@@ -3,6 +3,7 @@
 // key, app, kind and age, refusals by check, limit failures, the export line, and no person field.
 // V5-9 acceptance (plan-v0.5 §8): table tests for number 8 ("not measured" with no check), raised
 // per agent and `unverified`, and the auto-merge block.
+// V1 plan O1 (item 9): the three numbers of the Results page, from each merged request's own log.
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,13 +23,13 @@ import {
   type RunLogEntry,
   type WorkItem,
 } from '@asf/api';
-import { type ForgeCheckStatus, git } from '@asf/seams';
+import { type ForgeCheckStatus, type ForgeReviewEvent, git } from '@asf/seams';
 import { FakeClock } from '@asf/seams/fakes';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Caller } from '../context.js';
 import { createDigests, DIGEST_ROW_LIMIT, type DigestContext } from './digest.js';
 import { autoMergeBlock, autoMergeRuns } from './digest-automerge.js';
-import { heartbeatWindow, MERGED_OVER_RED_NOTE, raisedBlock } from './digest-build.js';
+import { heartbeatWindow, MERGED_OVER_RED_NOTE, raisedBlock, requestEffort } from './digest-build.js';
 import { HEALTH_PRS_MAX, healthCandidates, healthReading } from './digest-health.js';
 import { parseReverts } from './digest-reverts.js';
 
@@ -63,7 +64,7 @@ class Log {
     event: E,
     at: Date,
     data: LogEventData<E>,
-    cols: { workItemId?: string; runId?: string; reason?: RunLogEntry['reason'] } = {},
+    cols: { workItemId?: string; runId?: string; reason?: RunLogEntry['reason']; actor?: RunLogEntry['actor'] } = {},
   ): void {
     this.rows.push({
       id: this.id++,
@@ -75,7 +76,7 @@ class Log {
       stepId: null,
       decision: 'ok',
       reason: cols.reason ?? null,
-      actor: 'service',
+      actor: cols.actor ?? 'service',
     } as RunLogEntry);
   }
   sorted(): RunLogEntry[] {
@@ -168,10 +169,23 @@ interface CtxOpts {
   raisedItems?: RaisedItemView[] | 'fail';
   /** v0.5: `Forge.checks` by head SHA (absent: none), or a forge that fails. */
   checks?: Record<string, { name: string; status: ForgeCheckStatus }[]> | 'fail';
+  /** V1: a team's config (`levels`); absent: Solo, one owner. */
+  team?: boolean;
+  /** V1: whether a log page after the first fails now. */
+  laterPageFails?: () => boolean;
+  /** V1: `Forge.reviewEvents` by pull request (absent: none), or a forge that fails. */
+  reviewEvents?: ((pr: number) => ForgeReviewEvent[]) | 'fail';
 }
 
 function makeCtx(o: CtxOpts) {
-  const reads = { mirror: 0, needsYouDoors: [] as string[], rows: 0, checks: [] as string[] };
+  const reads = {
+    mirror: 0,
+    needsYouDoors: [] as string[],
+    rows: 0,
+    checks: [] as string[],
+    reviewEvents: 0,
+    laterPages: 0,
+  };
   const installed = o.installedDaysBefore === undefined ? 400 : o.installedDaysBefore;
   const all = (): RunLogEntry[] => {
     const rows = o.log.sorted();
@@ -213,8 +227,12 @@ function makeCtx(o: CtxOpts) {
       }
       return [...counts].map(([check, count]) => ({ check, count }));
     },
-    listLog: async (f: { workItemId?: string; runId?: string; afterId?: number; limit?: number }) =>
-      [...all()]
+    listLog: async (f: { workItemId?: string; runId?: string; afterId?: number; limit?: number }) => {
+      if (f.afterId !== undefined) {
+        reads.laterPages += 1;
+        if (o.laterPageFails?.()) throw new Error('store down');
+      }
+      return [...all()]
         .sort((a, b) => a.id - b.id)
         .filter(
           (r) =>
@@ -222,7 +240,8 @@ function makeCtx(o: CtxOpts) {
             (f.runId === undefined || r.runId === f.runId) &&
             (f.afterId === undefined || r.id > f.afterId),
         )
-        .slice(0, f.limit ?? 1000),
+        .slice(0, f.limit ?? 1000);
+    },
     raisedItems: async () => {
       if (o.raisedItems === 'fail') throw new Error('store: not built');
       return o.raisedItems ?? [];
@@ -247,6 +266,11 @@ function makeCtx(o: CtxOpts) {
       if (o.checks === 'fail') throw new Error('forge down');
       return o.checks?.[head] ?? [];
     },
+    reviewEvents: async (_repo: unknown, pr: number) => {
+      reads.reviewEvents += 1;
+      if (o.reviewEvents === 'fail') throw new Error('forge down');
+      return o.reviewEvents?.(pr) ?? [];
+    },
   };
   const ctx = {
     store,
@@ -258,6 +282,7 @@ function makeCtx(o: CtxOpts) {
           : {
               apps: { web: { repo: { owner: 'acme', name: 'web' } }, web2: { repo: { owner: 'Acme', name: 'Web' } } },
               models: { provider: 'anthropic', plan: 'seat', tiers: {} },
+              policy: o.team ? { levels: { ship: ['ann'], build: ['bo'], propose: [] } } : {},
             },
     },
     clock: new FakeClock(o.now ?? t(6.5)),
@@ -1195,5 +1220,382 @@ describe('parseReverts', () => {
       { reverted: a, at: new Date(Math.floor(t(1).getTime() / 1000) * 1000) },
       { reverted: b, at: new Date(Math.floor(t(1).getTime() / 1000) * 1000) },
     ]);
+  });
+});
+
+// ---- V1 plan O1 (item 9): the three numbers of the Results page ----
+
+const OWNER_P = 'person:aaaaaaaa-0000-4000-8000-000000000001' as const;
+const OUTSIDER = 'person:aaaaaaaa-0000-4000-8000-000000000002' as const;
+/** `h` hours after Monday 00:00 of W49. */
+const h = (hours: number): Date => new Date(MON + hours * H);
+
+/** One request's log, written hour by hour. */
+class Request {
+  readonly log = new Log();
+  private readonly item = uuid('1', 1);
+  private readonly run = uuid('2', 1);
+  add<E extends LogEventName>(hour: number, event: E, data: LogEventData<E>, actor?: RunLogEntry['actor']): this {
+    this.log.add(event, h(hour), data, { workItemId: this.item, runId: this.run, ...(actor ? { actor } : {}) });
+    return this;
+  }
+  created(): this {
+    return this.add(0, 'item.created', { key: 'GH-1', app: 'web', requesterId: null });
+  }
+  drafted(hour: number, version = 1): this {
+    const data = { briefId: uuid('3', version), version, route: 'brief' as const, acceptance: 1, questions: 0 };
+    this.log.add('brief.drafted', h(hour), data, { workItemId: this.item });
+    return this;
+  }
+  accepted(hour: number, by: Partial<LogEventData<'brief.accepted'>> = {}): this {
+    const data = { briefId: uuid('3', 1), version: 1, sha256: 'b'.repeat(64), acceptorId: 1001, ...by };
+    return this.add(hour, 'brief.accepted', data);
+  }
+  step(from: number, to: number, kind: 'triage' | 'build' | 'verify' | 'fix'): this {
+    return this.add(from, 'step.started', { kind, seq: 1 }).add(to, 'step.ended', { ...STEP_ENDED, kind });
+  }
+  waits(hour: number, waitKind: LogEventData<'run.transition'>['waitKind']): this {
+    return this.add(hour, 'run.transition', { from: 'running', to: 'waiting', waitKind });
+  }
+  goesOn(hour: number): this {
+    return this.add(hour, 'run.transition', { from: 'waiting', to: 'running', waitKind: null });
+  }
+  approved(hour: number, n: number, actor: RunLogEntry['actor'] = OWNER_P): this {
+    const data = { reviewId: n, state: 'approved' as const, commitSha: sha(n), onHead: true };
+    return this.add(hour, 'review.received', data, actor);
+  }
+  /** Merged at `hour`: on the owner's approval, by hand, or by the service itself. */
+  merged(hour: number, by: 'owner' | 'hand' | 'service'): RunLogEntry[] {
+    const tier = 'approve-merge' as const;
+    const mergeSha = by === 'hand' ? null : sha(99);
+    const actor = by === 'owner' ? OWNER_P : 'service';
+    this.add(hour, 'merge.decision', { tier, merged: true, check: 'merged', mergeSha }, actor);
+    this.add(hour, 'run.transition', { from: 'waiting', to: 'done', waitKind: null });
+    this.add(hour, 'item.transition', { from: 'in_review', to: 'merged' });
+    if (by === 'service') {
+      const data = { mode: 'low-risk' as const, merged: true, headSha: sha(1), refusals: [], blockers: [], mergeSha };
+      this.add(hour, 'merge.auto', data);
+    }
+    return this.log.rows;
+  }
+}
+/** Drafted at 1, accepted by the owner at 4 and waiting for a review from 6. */
+const toReview = () => new Request().created().drafted(1).accepted(4).waits(5, 'ci').goesOn(5.5).waits(6, 'review');
+const RULE = { via: 'rule', rule: { index: 0, commit: sha(5) } } as const;
+
+describe('requestEffort: how often a person had to act, and the hours waited for one', () => {
+  const cases: { name: string; log: RunLogEntry[]; at: number; acts: number; waited: number }[] = [
+    {
+      name: 'an accept, then an approval that merges: two; the wait on CI is not for a person',
+      log: toReview().approved(10, 1).merged(10, 'owner'),
+      at: 10,
+      acts: 2,
+      waited: 3 + 4,
+    },
+    {
+      name: 'a merge by hand leaves no approval and is one',
+      log: toReview().merged(10, 'hand'),
+      at: 10,
+      acts: 2,
+      waited: 7,
+    },
+    {
+      name: 'an accept by rule and the service’s own merge: nobody was needed or waited for',
+      log: new Request().created().drafted(1).accepted(2, RULE).waits(6, 'review').merged(8, 'service'),
+      at: 8,
+      acts: 0,
+      waited: 0,
+    },
+    {
+      name: 'an event item’s brief is accepted by nobody',
+      log: new Request().created().drafted(1).accepted(2, { acceptorId: null }).waits(6, 'review').merged(8, 'hand'),
+      at: 8,
+      acts: 1,
+      waited: 2,
+    },
+    {
+      name: 'an answer to a draft counts, also when a rule takes the next draft; the re-triage is no wait',
+      log: new Request()
+        .created()
+        .drafted(1)
+        .step(4, 5, 'triage')
+        .drafted(5, 2)
+        .accepted(6, RULE)
+        .waits(7, 'review')
+        .merged(8, 'service'),
+      at: 8,
+      acts: 1,
+      waited: 3,
+    },
+    {
+      name: 'answers to a parked run',
+      log: new Request()
+        .created()
+        .drafted(1)
+        .accepted(1)
+        .waits(2, 'answer')
+        .add(5, 'run.answered', { count: 2 })
+        .goesOn(5)
+        .merged(6, 'hand'),
+      at: 6,
+      acts: 3,
+      waited: 3,
+    },
+    {
+      name: 'a failed run waits for its retry',
+      log: new Request()
+        .created()
+        .drafted(1)
+        .accepted(1)
+        .add(3, 'run.transition', { from: 'running', to: 'failed', waitKind: null })
+        .add(3, 'item.transition', { from: 'running', to: 'failed' })
+        .add(7, 'run.created', { trigger: 'retry', briefId: uuid('3', 1) })
+        .add(7, 'item.transition', { from: 'failed', to: 'queued' })
+        .merged(8, 'hand'),
+      at: 8,
+      acts: 3,
+      waited: 4,
+    },
+    {
+      name: 'the owner’s change request counts, the review agent’s does not, and its step is no wait',
+      log: toReview()
+        .step(6, 8, 'verify')
+        .goesOn(8)
+        .add(8, 'fix.started', { cause: 'review', fixSteps: 1, by: 'agent' })
+        .waits(9, 'review')
+        .goesOn(10)
+        .add(10, 'fix.started', { cause: 'review', fixSteps: 2, reviewId: 7 })
+        .waits(11, 'review')
+        .approved(12, 2)
+        .merged(12, 'owner'),
+      at: 12,
+      acts: 3,
+      waited: 3 + 0 + 1 + 1,
+    },
+    {
+      name: 'a wait that the review agent’s change request ends was not for a person',
+      log: new Request()
+        .created()
+        .drafted(1)
+        .accepted(1, RULE)
+        .waits(3, 'review')
+        .step(4, 5, 'verify')
+        .goesOn(6)
+        .add(6, 'item.transition', { from: 'in_review', to: 'running' })
+        .add(6, 'fix.started', { cause: 'review', fixSteps: 1, by: 'agent' })
+        .waits(8, 'review')
+        .merged(9, 'service'),
+      at: 9,
+      acts: 0,
+      waited: 0,
+    },
+    {
+      name: 'a change request whose fix a crash lost is one act, and the next request is another',
+      log: toReview()
+        .goesOn(7)
+        .add(7, 'fix.started', { cause: 'review', fixSteps: 1, reviewId: 7 })
+        .add(8, 'fix.lost', { fixSteps: 0, reviewId: 7 })
+        .waits(8, 'ci')
+        .goesOn(8)
+        .add(8, 'fix.started', { cause: 'review', fixSteps: 1, reviewId: 7 })
+        .waits(9, 'review')
+        .goesOn(10)
+        .add(10, 'fix.started', { cause: 'review', fixSteps: 2, reviewId: 8 })
+        .waits(11, 'review')
+        .approved(12, 2)
+        .merged(12, 'owner'),
+      at: 12,
+      acts: 4,
+      waited: 3 + 1 + 1 + 1,
+    },
+    {
+      name: 'an agent’s item starts at its raise (it has no `item.created`), not at a later occurrence',
+      log: new Request()
+        .add(0, 'raise.admitted', { evidence: 'pending', private: false, occurrence: false })
+        .add(1, 'raise.admitted', { evidence: 'dropped', private: false, occurrence: true })
+        .drafted(2)
+        .accepted(4)
+        .waits(5, 'review')
+        .merged(6, 'hand'),
+      at: 6,
+      acts: 2,
+      waited: 3,
+    },
+    {
+      name: 'an approval ended by a later commit counts again; an outsider’s never does',
+      log: toReview()
+        .approved(7, 1)
+        .approved(7, 3, OUTSIDER)
+        .goesOn(8)
+        .add(8, 'fix.started', { cause: 'conflict', fixSteps: 0, conflictSteps: 1 })
+        .waits(9, 'review')
+        .approved(10, 2)
+        .merged(10, 'owner'),
+      at: 10,
+      acts: 3,
+      waited: 3 + 2 + 1,
+    },
+    {
+      name: 'a conflict handed to a person while the run waits on CI',
+      log: new Request()
+        .created()
+        .drafted(1)
+        .accepted(1)
+        .waits(2, 'ci')
+        .add(3, 'conflict.needs_you', { headSha: sha(1), baseSha: null, why: 'budget', conflictSteps: 1 })
+        .add(5, 'checks.finished', { headSha: sha(2), green: true, failed: 0, pending: 0 })
+        .merged(6, 'hand'),
+      at: 6,
+      acts: 3,
+      waited: 2,
+    },
+    {
+      name: 'an /approve the service merges on is one act',
+      log: new Request()
+        .created()
+        .drafted(1)
+        .accepted(2, RULE)
+        .waits(3, 'review')
+        .add(5, 'merge.approval', { headSha: sha(1), risk: 'high', approverId: 1001, source: 'pr', commentId: 9 })
+        .merged(6, 'service'),
+      at: 6,
+      acts: 1,
+      waited: 2,
+    },
+  ];
+  it.each(cases)('$name', ({ log, at, acts, waited }) => {
+    expect(requestEffort(log, h(at))).toEqual({ acts, totalMs: at * H, waitingMs: waited * H });
+  });
+
+  it('overlapping reasons to wait are counted once, and nothing after the merge counts', () => {
+    const r = toReview()
+      .add(7, 'conflict.needs_you', { headSha: sha(1), baseSha: null, why: 'budget', conflictSteps: 1 })
+      .waits(8, 'review');
+    const log = r.merged(10, 'hand');
+    r.add(20, 'run.answered', { count: 1 });
+    expect(requestEffort(log, h(10))).toEqual({ acts: 3, totalMs: 10 * H, waitingMs: 7 * H });
+  });
+
+  it('a log without the request (pruned) is not known', () => {
+    expect(requestEffort(new Request().drafted(1).accepted(2).merged(3, 'hand'), h(3))).toBeNull();
+    const occurrence = { evidence: 'dropped', private: false, occurrence: true } as const;
+    const log = new Request().add(0, 'raise.admitted', occurrence).accepted(2).merged(3, 'hand');
+    expect(requestEffort(log, h(3))).toBeNull();
+  });
+});
+
+describe('digest results: the three numbers', () => {
+  /** `count` merged changes whose request came 5 h before the merge: 2 h to the accept, merged by hand. */
+  const requests = (log: Log, count = 10) => {
+    for (let k = 1; k <= count; k += 1) {
+      const opened = t(0.5 + k * 0.4);
+      const { itemId } = change(log, { n: k, opened });
+      const at = (before: number) => new Date(opened.getTime() - before * H);
+      log.add('item.created', at(4), { key: `GH-${k}`, app: 'web', requesterId: null }, { workItemId: itemId });
+      const draft = { briefId: uuid('3', k), version: 1, route: 'brief' as const, acceptance: 1, questions: 0 };
+      log.add('brief.drafted', at(4), draft, { workItemId: itemId });
+    }
+    log.rows = log.sorted().map((r, i) => ({ ...r, id: i + 1 })); // the store's order
+    return log;
+  };
+  /** Their items, as the store holds them. */
+  const items = Array.from({ length: 10 }, (_, k) => ({ id: uuid('1', k + 1), app: 'web' }) as WorkItem);
+  /** `people` distinct first reviewers, each change reviewed before its merge. */
+  const reviewedBy = (people: number) => (pr: number) => [
+    { userId: 999, kind: 'comment' as const, at: t(-10) },
+    { userId: 500 + pr, kind: 'review' as const, at: t(20) }, // after the merge
+    { userId: 1 + (pr % people), kind: 'review' as const, at: t(-5) },
+  ];
+
+  it('with three reviewers: the mean acts, the median hours, the share waited', async () => {
+    const { digests } = makeCtx({ log: requests(new Log()), items, team: true, reviewEvents: reviewedBy(3) });
+    const v = await digests.build(WEEK, caller());
+    expect(v.results).toEqual({ merged: 10, timesNeeded: 2, hoursToLive: 5, waitingShare: 0.4 });
+  });
+
+  it('under three reviewers, at Solo or with the forge down: hours only (inv-74)', async () => {
+    const hidden = { merged: 10, timesNeeded: null, hoursToLive: 5, waitingShare: null };
+    for (const o of [
+      { team: true, reviewEvents: reviewedBy(2) },
+      { team: true, reviewEvents: 'fail' as const },
+      { team: false, reviewEvents: reviewedBy(3) },
+    ]) {
+      const { digests, reads } = makeCtx({ log: requests(new Log()), items, ...o });
+      expect((await digests.build(WEEK, caller())).results).toEqual(hidden);
+      if (!o.team) expect(reads.reviewEvents).toBe(0);
+    }
+  });
+
+  it('counts only, and a week with no merge, show no number and no zero', async () => {
+    const none = { timesNeeded: null, hoursToLive: null, waitingShare: null };
+    for (const count of [9, 0]) {
+      const { digests, reads } = makeCtx({
+        log: requests(new Log(), count),
+        items,
+        team: true,
+        reviewEvents: reviewedBy(3),
+      });
+      expect((await digests.build(WEEK, caller())).results).toEqual({ merged: count, ...none });
+      expect(reads.reviewEvents).toBe(0);
+    }
+  });
+
+  /** One request with 2,500 rounds in the queue right after it: its accept and merge are on page 3. */
+  const longQueued = () => {
+    const log = requests(new Log());
+    const one = log.rows.find((r) => r.event === 'item.created')?.workItemId as string;
+    const i = log.rows.findIndex((r) => r.event === 'brief.drafted' && r.workItemId === one);
+    const at = log.rows[i]?.at as Date;
+    const queued = new Log();
+    for (let k = 0; k < 2500; k += 1) queued.add('run.claimed', at, { workerId: 'w-1' }, { workItemId: one });
+    log.rows.splice(i + 1, 0, ...queued.rows);
+    log.rows.forEach((r, k) => {
+      r.id = k + 1;
+    });
+    return log;
+  };
+  const all = { merged: 10, timesNeeded: 2, hoursToLive: 5, waitingShare: 0.4 };
+
+  it('a log longer than one page (a queued run adds a row per round) is read to its end, and once', async () => {
+    const { digests, reads } = makeCtx({ log: longQueued(), items, team: true, reviewEvents: reviewedBy(3) });
+    expect((await digests.build(WEEK, caller())).results).toEqual(all);
+    expect(reads.laterPages).toBe(2);
+    expect((await digests.build(WEEK, caller())).results).toEqual(all);
+    expect(reads.laterPages).toBe(2);
+  });
+
+  it('a log read that failed is not remembered', async () => {
+    let down = true;
+    const { digests } = makeCtx({
+      log: longQueued(),
+      items,
+      team: true,
+      reviewEvents: reviewedBy(3),
+      laterPageFails: () => down,
+    });
+    await expect(digests.build(WEEK, caller())).rejects.toThrow('store down');
+    down = false;
+    expect((await digests.build(WEEK, caller())).results).toEqual(all);
+  });
+
+  it('requests an agent raised count as the others, in the reviewers too', async () => {
+    const log = requests(new Log());
+    const data = { evidence: 'pending', private: false, occurrence: false } as const;
+    log.rows = log.rows.map((r) =>
+      r.event === 'item.created' ? ({ ...r, event: 'raise.admitted', data } as RunLogEntry) : r,
+    );
+    const { digests } = makeCtx({ log, items, team: true, reviewEvents: reviewedBy(3) });
+    expect((await digests.build(WEEK, caller())).results).toEqual(all);
+  });
+
+  it('a merged request the log no longer holds: no number, as each would rest on fewer than `merged`', async () => {
+    const log = requests(new Log());
+    log.rows.splice(
+      log.rows.findIndex((r) => r.event === 'item.created'),
+      1,
+    );
+    const { digests } = makeCtx({ log, items, team: true, reviewEvents: reviewedBy(3) });
+    const none = { timesNeeded: null, hoursToLive: null, waitingShare: null };
+    expect((await digests.build(WEEK, caller())).results).toEqual({ merged: 10, ...none });
   });
 });

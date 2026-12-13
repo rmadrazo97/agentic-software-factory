@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import {
   briefSha256,
   type DraftBrief,
+  type EffectiveConfig,
   isoWeekOf,
   type LogEntryInput,
   type NeedsYouRow,
@@ -181,7 +182,7 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
    * forge's git for the mirror; an empty answer for checks and review events). Counts every call
    * and the most forge calls in flight at once.
    */
-  function world(o: { latencyMs?: number } = {}) {
+  function world(o: { latencyMs?: number; team?: boolean } = {}) {
     const storeCalls = new Map<string, number>();
     const forgeCalls = new Map<string, number>();
     const inFlight = { now: 0, max: 0 };
@@ -195,6 +196,9 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
           inFlight.max = Math.max(inFlight.max, inFlight.now);
           try {
             await new Promise((r) => setTimeout(r, o.latencyMs ?? 0));
+            if (p === 'reviewEvents' && o.team) {
+              return [{ userId: 1 + ((args[1] as number) % 4), kind: 'review', at: new Date(0) }];
+            }
             return p === 'checks' || p === 'reviewEvents' ? [] : await v.apply(t, args);
           } finally {
             inFlight.now -= 1;
@@ -203,8 +207,11 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
       },
     });
     const clock = new FakeClock(new Date());
+    const config = w.ctx.factory.current() as EffectiveConfig;
+    const levels = { ship: ['ann'], build: ['bo'], propose: [] };
     const ctx = {
       ...w.ctx,
+      ...(o.team ? { factory: { current: () => ({ ...config, policy: { ...config.policy, levels } }) } } : {}),
       store: counting(store, storeCalls),
       forge,
       clock,
@@ -246,6 +253,13 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
     // that answers at once (on GitHub, each of its 120 reads was a round trip, one after another).
     expect(big.view.heartbeat.length).toBeGreaterThan(0);
     expect(big.view.autoMerge?.total).toBeGreaterThan(0);
+    // V1 plan O1: from the rows the store itself writes; the two numbers about people hide at Solo.
+    expect(big.view.results).toEqual({
+      merged: 30,
+      timesNeeded: null,
+      hoursToLive: expect.any(Number),
+      waitingShare: null,
+    });
     // No read by one run or item: they are batched, so the count is the same bound at 15 and 45
     // (a read started in a later turn of the event loop is one more batch, never one per row).
     for (const by of [small.store.by, big.store.by]) {
@@ -263,6 +277,20 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
     // The target is 300 ms on this database; the bound leaves room for a loaded CI host.
     expect(big.ms).toBeLessThan(3000);
   }, 120_000);
+
+  it('a team with three reviewers sees all three numbers, from the rows the store writes, at no more reads', async () => {
+    const team = await world({ team: true }).build();
+    // Each request: the owner's accept, and a merge by hand.
+    expect(team.view.results).toEqual({
+      merged: 30,
+      timesNeeded: 2,
+      hoursToLive: expect.any(Number),
+      waitingShare: expect.any(Number),
+    });
+    expect(team.store.by.getWorkItem ?? 0).toBe(0);
+    expect(team.store.total).toBeLessThanOrEqual(25);
+    expect(team.forge.by.reviewEvents).toBe(45);
+  }, 60_000);
 
   it('forge reads run at most six at once, and a second build in the cache window reads the forge no more', async () => {
     const d = world({ latencyMs: 20 });

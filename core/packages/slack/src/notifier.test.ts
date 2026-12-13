@@ -263,3 +263,16 @@ describe('the sentence and the percentage (V1 plan, item 8)', () => {
     expect(last[0]).toMatch(/^ASF-1 → merged .*· 100% · Merged$/);
   });
 });
+
+it('a ready change that needs a decision after all, on the same row, is posted once (V1 plan, item 4)', async () => {
+  const says = (state: 'ready' | 'decision', reason: string) => [runPrRow({ handOver: { state, reason } })];
+  rows = says('ready', 'Ready. Waiting for the owner to approve.');
+  await tick();
+  expect(await tick()).toEqual([]);
+  const clash = "Needs the owner's decision: the change clashes with newer work and could not be fixed";
+  rows = says('decision', clash);
+  const posts = await tick();
+  expect(posts).toHaveLength(1);
+  expect(posts[0]).toContain(clash);
+  expect(await tick()).toEqual([]);
+});

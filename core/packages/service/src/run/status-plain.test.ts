@@ -265,12 +265,41 @@ describe.skipIf(!hasDatabase)('status: the sentence and the percentage', () => {
     });
   });
 
-  it('a run that waits on review shows neither field until the hand-over can say what it is', async () => {
+  it('a run that waits on review says what the hand-over decided for its head, and not before', async () => {
     w = await makeWorld('plr');
+    const cfg = w.applied.config as NonNullable<typeof w.applied.config>;
+    w.applied.config = { ...cfg, policy: { ...cfg.policy, reviewAgent: { fixOn: ['high'] } } };
     const job = await queuedRun(w);
     await running(w, job);
+    await w.store.updateRun(job.run.id, { prNumber: 4, headSha: SHA_C });
     await waiting(w, job, 'review');
-    expect(await plainOf(w, job.item.key)).toEqual({ plain: undefined, progress: undefined });
+    await log(w, job, {
+      event: 'verify.done',
+      data: { verdict: 'pass', allMet: true, diffTruncated: false, statusSet: 'success', open: [] },
+    });
+    const checking = {
+      plain: { text: 'Checking that the change does what was asked', who: 'factory' },
+      progress: { percent: 50, step: 'check' },
+    };
+    expect(await plainOf(w, job.item.key)).toEqual(checking);
+    // Paused: nothing checks it, and the owner is still not asked to review.
+    const pause = (paused: boolean) =>
+      (w as World).store.setPaused({ paused, reason: paused ? 'owner' : null, killLive: false, actor: 'service' });
+    await pause(true);
+    expect(await plainOf(w, job.item.key)).toEqual({
+      ...checking,
+      plain: { text: 'Paused: this goes on when the factory is started again', who: 'factory' },
+    });
+    await pause(false);
+    const agent = { verdict: 'approve', high: 0, medium: 0, low: 0, fix: false, posted: true } as const;
+    await log(w, job, { event: 'review.agent', data: { ...agent, headSha: SHA_C } });
+    expect(await plainOf(w, job.item.key)).toEqual({
+      plain: { text: 'Ready. Waiting for the owner to approve.', who: 'owner' },
+      progress: { percent: 66, step: 'ready' },
+    });
+    // No applied config: it cannot say whether a review agent is still to come, so never "ready".
+    w.applied.config = null;
+    expect(await plainOf(w, job.item.key)).toEqual(checking);
   });
 
   it.each([

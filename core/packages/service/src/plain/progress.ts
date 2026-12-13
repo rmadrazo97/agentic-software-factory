@@ -29,6 +29,8 @@ export interface Facts {
    * refusal counts only when it ended the run: after a refused conflict fix the run goes on.
    */
   check?: FailCheck | null;
+  /** The factory is paused: a run that waits for it stands still. */
+  paused?: boolean;
   /** The newest `fix.started`: what the fix in progress is for, never why a run failed. */
   fix?: Fix | null;
   /**
@@ -36,6 +38,8 @@ export interface Facts {
    * the percentage: a caller that cannot tell yet must not show a run that waits on `review`.
    */
   handOver: 'ready' | DecisionWhy | null;
+  /** The owner approved the change and its merge waits: only for a running `check`, or for anything else. */
+  approved?: 'check' | 'other' | null;
 }
 
 export function progressOf(f: Facts): Progress {
@@ -61,12 +65,13 @@ const WAIT_STEPS: Readonly<Record<WaitKind, Step | null>> = {
 };
 
 /** The step a request is in; one that ended keeps the step it ended in. */
-export function stepOf({ item, run, step, handOver }: Facts): Step {
+export function stepOf({ item, run, step, handOver, approved }: Facts): Step {
   // The draft plan sets the route, so without one the request was never understood.
   if (!run) return item.route === null ? 'understand' : 'plan';
   if (run.state === 'waiting') {
     const kind = waitOf(run);
-    if (kind === 'review' && handOver === 'ready') return 'ready';
+    // An approval never takes the percentage back.
+    if (kind === 'review' && (handOver === 'ready' || approved)) return 'ready';
     const waits = WAIT_STEPS[kind];
     if (waits) return waits;
   }

@@ -272,19 +272,19 @@ describe('AU-16 issue comments say what happens next (fixed words)', () => {
     expect(high).toContain('needs one approval before the work starts: comment `/accept` here');
   });
 
-  it('a review wait above the merge limit asks for one /approve; without it, as before', () => {
-    const wait = {
-      kind: 'needs-you' as const,
+  it('a finished change above the merge limit offers the /approve comment; any other does not', () => {
+    const ready = {
+      kind: 'hand-over' as const,
       ref: 'x',
       key: 'WEB-1',
       title: 'Fix it',
-      why: 'review' as const,
+      why: 'ready' as const,
+      text: 'Ready for you: approve it on GitHub',
       url: null,
+      pr: null,
     };
-    expect(renderUpdate(wait)).toContain('This needs someone before it can go on');
-    expect(renderUpdate({ ...wait, approve: true })).toContain(
-      'needs one approval to ship: Fix it. Comment `/approve`',
-    );
+    expect(renderUpdate(ready)).not.toContain('/approve');
+    expect(renderUpdate({ ...ready, approve: true })).toContain('A comment `/approve` here');
   });
 });
 

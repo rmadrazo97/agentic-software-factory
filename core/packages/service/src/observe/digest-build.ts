@@ -16,6 +16,11 @@
 // changes in the week the window is four weeks; under it there too, counts only.
 // v0.5 below the block, over the same window: raised per agent (`@asf/raise`'s `raisedDigest`),
 // the auto-merge report (`digest-automerge.ts`), and `unverified` from the agent items.
+// V1 plan, item 9, the Results page (`results`): how often a person had to act per merged request,
+// the hours from the request to its merge, and the part of them spent waiting for a person, worked
+// out from each merged request's own log (`requestEffort`). The first and the last are null under
+// three reviewers, as numbers 4 and 7: the gatherer passes that count, never who. The one actor read
+// here tells the approver's own approvals from an outsider's; it is never counted or output.
 import {
   DIGEST_NEEDS_YOU_MAX,
   DIGEST_REFUSAL_CHECKS,
@@ -32,7 +37,9 @@ import {
   type RaisedItemView,
   RING0_HEARTBEAT,
   type RunLogEntry,
+  type WaitKind,
 } from '@asf/api';
+import { MIN_REVIEWERS } from '@asf/heartbeat';
 import { needsYouRaised, raisedDigest } from '@asf/raise';
 import type { HealthReading } from './digest-health.js';
 import type { RevertCommit } from './digest-reverts.js';
@@ -128,6 +135,10 @@ export interface DigestInput {
   rows: readonly RunLogEntry[];
   /** Number 2's start per merged item in the window (first `brief.accepted`, else `run.created`). */
   leadStart: ReadonlyMap<string, Date>;
+  /** `requestEffort` per merged item in the window whose log still holds the request; none under `countsOnly`. */
+  efforts: readonly RequestEffort[];
+  /** Distinct first reviewers of the window's merged requests, 0 at Solo or when unreadable: a count only. */
+  reviewers: number;
   /** Each run's first `publish.done` (the pull request's opening), for runs published in the window. */
   firstPublished: ReadonlyMap<string, Date>;
   /** Every factory merge SHA (`merge.decision` `mergeSha`) up to the window's end, lower case. */
@@ -243,6 +254,169 @@ export function heartbeat(i: DigestInput): HeartbeatRow[] {
   return RING0_HEARTBEAT.flatMap((n) => byN.get(n) ?? []);
 }
 
+// ---- V1 plan, item 9: the three numbers of the Results page ----
+
+/** What one merged request took, from the request to its merge. */
+export interface RequestEffort {
+  /** How often a person had to act. */
+  acts: number;
+  totalMs: number;
+  /** The part of `totalMs` in which the factory could do nothing until a person acted. */
+  waitingMs: number;
+}
+
+/** The run waits only a person ends; on `ci` the factory waits for the checks. */
+const PERSON_WAITS: Readonly<Record<WaitKind, boolean>> = {
+  ci: false,
+  review: true,
+  answer: true,
+  accept: true,
+  level: true,
+  blocked: true,
+};
+
+/**
+ * One merged request, from its item's log (in log order) up to the merge at `mergedAt`; null when the
+ * log does not hold the request (pruned). The request: the item's creation, or the raise that made an
+ * agent's item (it has no `item.created`). An act: an answer, an accept (none by a standing rule), a
+ * retry, a change request that started a fix (once, also when a crash lost the fix), a conflict or a
+ * lost level handed to a person, and an approval with its merge. The service's own merge is none; a
+ * merge made by hand leaves no approval row and is one. An approval that a later commit ended counts
+ * again. Waiting: from a draft to its accept, from a failure to its retry, and while a run waits for a
+ * person, less the steps that ran meanwhile (a re-triage, the review agent) and less a wait that ended
+ * with no person (an accept by rule, the review agent's change request, the service's own merge).
+ *
+ * Known limits, as the log cannot tell: a level wait counts as a person's also when the forge only did
+ * not answer (the row holds no reason); and before a merge made by hand an approval that a later commit
+ * ended is not counted, as that merge names nobody to compare the approval's author with.
+ */
+export function requestEffort(log: readonly RunLogEntry[], mergedAt: Date): RequestEffort | null {
+  const start = log.find((r) => r.event === 'item.created' || (r.event === 'raise.admitted' && !r.data.occurrence))?.at;
+  if (start === undefined || start > mergedAt) return null;
+  const byService = log.some((r) => r.event === 'merge.auto' && r.data.merged);
+  // Only compared with each approval's author, as anyone may review: never counted, never output.
+  const approver = log.find((r) => r.event === 'merge.decision' && r.data.merged)?.actor;
+  const approvedHeads = new Set<string>();
+  const changeRequests = new Set<number>(); // by review; a row that names none is its own
+  let acts = 0;
+  let waitingMs = 0;
+  let at = start.getTime();
+  let waits = false;
+  let wait = 0; // the open wait so far
+  let lastWait = 0; // what the last ended wait added
+  let stepRuns = false;
+  let drafted = false;
+  const advance = (to: Date) => {
+    const next = Math.max(at, to.getTime());
+    if (waits && !stepRuns) wait += next - at;
+    at = next;
+  };
+  const endWait = (byPerson = true) => {
+    lastWait = byPerson ? wait : 0;
+    waitingMs += lastWait;
+    wait = 0;
+    waits = false;
+  };
+  for (const r of log) {
+    if (r.at > mergedAt) continue;
+    advance(r.at);
+    switch (r.event) {
+      case 'step.started':
+        stepRuns = true;
+        break;
+      case 'step.ended':
+        stepRuns = false;
+        break;
+      case 'brief.drafted':
+        if (r.runId !== null) break; // a `spec` step's draft: the run then waits on `accept`
+        if (drafted) acts += 1; // drafted again: the requester answered the draft before
+        endWait();
+        drafted = true;
+        waits = true;
+        break;
+      case 'brief.accepted': {
+        const byPerson = r.data.via !== 'rule' && r.data.acceptorId !== null;
+        if (byPerson) acts += 1;
+        endWait(byPerson);
+        break;
+      }
+      case 'run.answered':
+      case 'verify.retry':
+        acts += 1;
+        endWait();
+        break;
+      case 'fix.started':
+        if (r.data.cause !== 'review') break;
+        // The move to `running` right before it, in the same transaction, ended the wait.
+        if (r.data.by === 'agent') waitingMs -= lastWait;
+        else changeRequests.add(r.data.reviewId ?? -r.id);
+        break;
+      case 'conflict.needs_you':
+        acts += 1;
+        waits = true;
+        break;
+      case 'checks.finished': // a conflict handed over while waiting on CI: the person pushed
+        endWait();
+        break;
+      case 'merge.approval':
+        approvedHeads.add(r.data.headSha);
+        endWait();
+        break;
+      case 'review.received':
+        if (r.data.state === 'approved' && r.actor === approver) approvedHeads.add(r.data.commitSha);
+        break;
+      case 'run.transition':
+        stepRuns = false; // also when a crash lost the step's end
+        if (r.data.to === 'done') break; // the merge: ended below
+        if (r.data.to === 'waiting' && r.data.waitKind !== null && PERSON_WAITS[r.data.waitKind]) {
+          if (r.data.waitKind === 'level') acts += 1;
+          waits = true;
+        } else endWait();
+        break;
+      case 'item.transition':
+        if (r.data.to === 'failed' || r.data.to === 'cancelled') waits = true;
+        else if (r.data.from === 'failed' || r.data.from === 'cancelled') {
+          acts += 1; // only a person's `retry` moves it on
+          endWait();
+        }
+        break;
+    }
+  }
+  advance(mergedAt);
+  endWait(!byService);
+  acts += changeRequests.size;
+  acts += byService ? approvedHeads.size : Math.max(1, approvedHeads.size);
+  return { acts, totalMs: mergedAt.getTime() - start.getTime(), waitingMs };
+}
+
+/**
+ * The three numbers over the window's merged requests: the mean number of acts, the median hours to
+ * the merge, and the waiting as a part of all their time together. Null, never 0, when not known or
+ * hidden: every one under `countsOnly`, or when a merged request's effort is not known (`merged` is the
+ * only count shown, so a number never rests on fewer), and the two about people under three reviewers
+ * (inv-74).
+ */
+export function results(
+  i: Pick<DigestInput, 'efforts' | 'reviewers'>,
+  merged: number,
+  countsOnly: boolean,
+): NonNullable<DigestView['results']> {
+  const n = i.efforts.length;
+  if (merged === 0 || n < merged || countsOnly) {
+    return { merged, timesNeeded: null, hoursToLive: null, waitingShare: null };
+  }
+  const sum = (of: (e: RequestEffort) => number): number => i.efforts.reduce((a, e) => a + of(e), 0);
+  const hours = median(i.efforts.map((e) => e.totalMs / HOUR_MS));
+  const people = i.reviewers >= MIN_REVIEWERS;
+  const totalMs = sum((e) => e.totalMs);
+  return {
+    merged,
+    timesNeeded: people ? round(sum((e) => e.acts) / n, 1) : null,
+    hoursToLive: hours === null ? null : round(hours, 1),
+    waitingShare: people && totalMs > 0 ? round(sum((e) => e.waitingMs) / totalMs, 3) : null,
+  };
+}
+
 const KNOWN_REFUSALS: ReadonlySet<string> = new Set(DIGEST_REFUSAL_CHECKS);
 
 /**
@@ -290,6 +464,7 @@ export function buildDigest(i: DigestInput): DigestView {
     export: i.export,
     raised: raisedBlock(i.raisedItems, i.window.from, new Date(i.window.end)),
     autoMerge: i.autoMerge,
+    results: results(i, mergedItems(i.rows, i.window.from, new Date(i.window.end)).size, i.window.countsOnly),
   } satisfies DigestView);
 }
 

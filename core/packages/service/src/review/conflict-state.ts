@@ -3,6 +3,7 @@
 import type { Run, StoreQueries } from '@asf/api';
 
 type Ctx = { store: Pick<StoreQueries, 'listLog'> };
+type LatestCtx = { store: Pick<StoreQueries, 'latestRunLog'> };
 
 /** What the run's log says about conflicts: steps used, and the head last handed to a person. */
 export async function conflictState(ctx: Ctx, runId: string): Promise<{ used: number; handedHead: string | null }> {
@@ -21,8 +22,12 @@ export async function conflictState(ctx: Ctx, runId: string): Promise<{ used: nu
   }
 }
 
-/** Whether the run's pull request is handed to a person for a conflict on its current head. */
-export async function conflictNeedsYou(ctx: Ctx, run: Run): Promise<boolean> {
+/**
+ * Whether the run's pull request is handed to a person for a conflict on its current head. One row, not
+ * the whole log: every `status` asks it for each waiting run.
+ */
+export async function conflictNeedsYou(ctx: LatestCtx, run: Run): Promise<boolean> {
   if (run.headSha === null) return false;
-  return (await conflictState(ctx, run.id)).handedHead === run.headSha;
+  const row = await ctx.store.latestRunLog({ runId: run.id, event: 'conflict.needs_you' });
+  return row?.event === 'conflict.needs_you' && row.data.headSha === run.headSha;
 }
