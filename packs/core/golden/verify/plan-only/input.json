@@ -1,0 +1,19 @@
+{
+  "kind": "verify",
+  "key": "ASF-5",
+  "brief": {
+    "title": "Add a dark theme",
+    "intent": "The owner wants to read the console at night. Add a dark theme and a switch that remembers the choice.",
+    "acceptance": ["A switch in the footer changes between light and dark.", "The choice is kept after a reload."]
+  },
+  "baseSha": "9999999999999999999999999999999999999999",
+  "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "diff": "diff --git a/docs/dark-theme.md b/docs/dark-theme.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/dark-theme.md\n@@ -0,0 +1,4 @@\n+# Dark theme\n+\n+1. Add a switch to the footer.\n+2. Keep the choice in local storage under `theme`.\n",
+  "diffTruncated": false,
+  "checks": [
+    {
+      "name": "build",
+      "status": "success"
+    }
+  ]
+}

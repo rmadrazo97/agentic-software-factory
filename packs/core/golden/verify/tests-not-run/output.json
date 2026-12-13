@@ -1,0 +1,20 @@
+{
+  "verdict": "concerns",
+  "summary": "The change skips a refresh while a request is in flight, and both criteria are met in code and in a test. The one reason not to pass: no check ran that test. The green job `build` only lints and builds, and the job `test` was skipped.",
+  "acceptance": [
+    {
+      "criterion": "While a status request is in flight, no second one starts.",
+      "met": "yes",
+      "evidence": "src/refresh.ts:10 returns early while inFlight is set; the finally block clears it, also after a failed request."
+    },
+    {
+      "criterion": "A test covers a refresh that comes while a request is in flight.",
+      "met": "yes",
+      "evidence": "test/refresh.test.ts 'starts no second request while one is in flight' calls refresh twice and expects one request."
+    }
+  ],
+  "risks": [
+    ".github/workflows/ci.yml: the job test was skipped (it needs the label run-tests) and the green job build runs no tests, so nothing shows that test/refresh.test.ts passes on this head."
+  ],
+  "focus": ["src/refresh.ts:8-17, the guard and the place it is cleared."]
+}
