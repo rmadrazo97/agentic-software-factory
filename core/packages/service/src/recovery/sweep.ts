@@ -75,6 +75,9 @@ export class CrashRecovery implements Recovery {
     const config = c.factory.current();
     const capMs = config ? Math.max(0, runTimeoutMs(config) - run.wallMs) : null;
 
+    // A question left behind ends here: its asker is gone, so it is never queued again as a request is.
+    if (run.trigger === 'ask') return this.fail(c, run, stale, capMs, 'unanswered');
+
     // A fourth crash fails without reading anything more.
     if (run.attempts >= MAX_ATTEMPTS) return this.fail(c, run, stale, capMs, 'attempts');
 
@@ -129,7 +132,7 @@ export class CrashRecovery implements Recovery {
     run: Run,
     stale: readonly RunStep[],
     capMs: number | null,
-    why: 'attempts' | 'moved' | 'unverifiable',
+    why: 'attempts' | 'moved' | 'unverifiable' | 'unanswered',
   ): Promise<Outcome> {
     await this.endStale(c, stale, capMs);
     const failed = await failRun(c, run.id, 'interrupted');

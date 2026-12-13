@@ -113,12 +113,7 @@ describe.skipIf(!hasDatabase)('a question never holds up a request', () => {
     );
     await inside;
     const input = { question: 'q?', scopes: [{ scope: 'control', commit: 'a'.repeat(40) }] };
-    const { asks } = w.store as Store & { asks: AskStore };
-    const person = (await w.store.personId(OWNER.id)).id;
-    const row = await asks.admit({ runId, personId: person, maskedQuestion: 'q?', at: new Date(), perDay: 20 });
     expect(await runner.run({ runId, mountTar: Buffer.alloc(0), mountFiles: {}, input })).toBe('no-slot');
-    if ('admitted' in row) await asks.withdraw(row.admitted.id);
-    expect(await asks.countSince(person, new Date(0))).toBe(0);
     release();
     await held;
 
@@ -197,6 +192,18 @@ describe.skipIf(!hasDatabase)('a question never holds up a request', () => {
     w.clock.advance(ASK_LIMITS.clientTimeoutSeconds * 1000 + 60_000);
     await recovery.sweep();
     expect(await w.store.getRun(runId)).toMatchObject({ state: 'failed', reason: 'interrupted' });
+    // Ended as a question nobody waits for, not as a request whose item is missing.
+    const why = () => w?.log.lines.filter((l) => l.event === 'recovery.failed').map((l) => l.fields?.why);
+    expect(why()).toEqual(['unanswered']);
+
+    // Its step had begun: ended at once, so the slot is free, and never queued.
+    const second = await runner.open({ personId: '' });
+    const ids = { runId: second.runId, workItemId: null, kind: 'ask', mcpTokenHash: null } as const;
+    await w.store.startStep({ ...ids, actor: 'service', slot: 1 });
+    expect(await recovery.sweep()).toEqual({ requeued: 0, failed: 1 });
+    expect((await w.store.getRun(second.runId))?.state).toBe('failed');
+    expect(await w.store.getRunningSteps()).toEqual([]);
+    expect(why()).toEqual(['unanswered', 'unanswered']);
   }, 60_000);
 });
 

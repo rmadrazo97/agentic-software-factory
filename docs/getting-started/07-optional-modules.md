@@ -191,7 +191,7 @@ A scan reports by raising a request, so the policy must allow the `raise` tool: 
 factory ask "Where are the deploy steps written down?"
 ```
 
-Your own `claude` on the MCP door lists an `ask` tool; the Slack DM door takes `ask <question>`. A question never holds up a request. While every sandbox slot is busy, or the factory is paused, a question is refused with "ask again" (it costs none of your 20). A request that needs the slot of a running question takes it: that question ends without an answer, and it does count.
+Your own `claude` on the MCP door lists an `ask` tool; the Slack DM door takes `ask <question>`. A question never holds up a request. While every sandbox slot is busy, or the factory is paused, a question is refused with "ask again". A request that needs the slot of a running question takes it: that question ends without an answer. A question counts towards your 20 from the moment the factory starts reading the notes for it, whatever happens next (no free slot after all, a request that took its place, GitHub not answering); one refused before that does not.
 
 **Off.** Write `ask: false` under `deploy` and restart, or pin a core pack without `agents/answer.md`. `factory ask` then says `ask is not enabled on this factory`, and the MCP tool is gone. To keep only some files out, deny their paths (`dataBoundaries.deny`): what only they hold is answered with "I don't know".
 

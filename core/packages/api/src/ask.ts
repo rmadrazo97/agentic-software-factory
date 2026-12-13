@@ -133,8 +133,8 @@ export type AnswerOutput = z.infer<typeof AnswerOutputSchema>;
  * - `not-member` (`forbidden`): an external agent, a non-member or an unlinked chat account (ASK-5).
  * - `hidden-text` (`refused`): the question holds invisible or bidi characters *(ours)*.
  * - `cap-per-day` (`refused`): 20 in the last 24 hours (ASK-4).
- * - `factory-busy` (`unavailable`): every sandbox slot has work; a question never waits for one, and
- *   does not count against the person's 20.
+ * - `factory-busy` (`unavailable`): every sandbox slot has work; a question never waits for one. It
+ *   does not count against the person's 20, unless the slot went while its files were read.
  * - `factory-paused` (`unavailable`): the factory is paused; counts no more than `factory-busy`.
  * - `forge-unavailable` (`unavailable`): a read-access check or a read failed (ASK-4).
  * - `mount-too-large` (`refused`): over the mount caps *(ours)*.

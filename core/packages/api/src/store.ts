@@ -190,8 +190,6 @@ export interface AskStore {
     perDay: number;
   }): Promise<{ admitted: { id: string } } | { refused: 'cap-per-day' }>;
   cited(id: string, paths: readonly string[]): Promise<void>;
-  /** Removes an admitted question that got no sandbox slot, so it does not count. */
-  withdraw(id: string): Promise<void>;
   expire(now: Date): Promise<number>;
 }
 

@@ -113,11 +113,6 @@ export function askStore(db: Db): AskStore {
       ]);
     },
 
-    async withdraw(id) {
-      if (!/^\d{1,18}$/.test(id)) throw new StoreInputError('run', 'ask: the log row is a number');
-      await db.query('DELETE FROM ask_log WHERE id = $1::bigint', [id]);
-    },
-
     async expire(now) {
       const r = await db.query('DELETE FROM ask_log WHERE at <= $1 RETURNING 1', [
         new Date(now.getTime() - ASK_LIMITS.logDays * DAY_MS),

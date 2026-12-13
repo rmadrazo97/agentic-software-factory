@@ -391,11 +391,11 @@ describe('a question never holds up a request', () => {
     },
   );
 
-  it('the last slot taken while its files were read: refused the same way, and it does not count', async () => {
+  it('the last slot taken while its files were read: refused the same way, but it counts', async () => {
     runner.script = () => NO_SLOT;
     const e = await refusal(ask.ask({ question: 'When do deploys happen?' }, MEMBER));
     expect([e.code, e.rule]).toEqual(['unavailable', 'factory-busy']);
-    expect(await fx.store.rows(PERSON)).toHaveLength(0);
+    expect(await fx.store.rows(PERSON)).toHaveLength(1);
   });
 
   it('a step that was ended for a request does count', async () => {

@@ -10,7 +10,7 @@
 //                   (ASK-4); the masked question only (ASK-3). From here the question counts
 //   6. mount        access checks and reads; forge down → `forge-unavailable` (ASK-1, ASK-4)
 //   7. run          the `ask` step over the mount tar, the masked question as data (ASK-5); no slot
-//                   after all → refused as in 4, and the question does not count
+//                   after all → refused as in 4, but it was admitted, so it counts
 //   8. check        every claim's quote at `path@commit` in the mount (ASK-2)
 //   9. reply        masked quotes with `behind` and `overdue` (ASK-3); cited paths to the log
 //
@@ -170,10 +170,7 @@ export function createAsk(deps: AskDeps): AskModule {
       } catch {
         output = null;
       }
-      if (output === NO_SLOT) {
-        await deps.store.withdraw(id);
-        refuse((await deps.runner.busy()) ?? 'factory-busy');
-      }
+      if (output === NO_SLOT) refuse((await deps.runner.busy()) ?? 'factory-busy');
       const answer = output === null ? null : parseAnswer(output);
       if (!answer) refuse('answer-failed');
       // 8. check.
