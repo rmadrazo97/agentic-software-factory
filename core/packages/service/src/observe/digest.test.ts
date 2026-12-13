@@ -1524,6 +1524,16 @@ describe('digest results: the three numbers', () => {
     expect(reads.reviewEvents).toBe(0);
   });
 
+  it('at Solo nobody but the owner sees them, whoever else may read the digest', async () => {
+    const { digests } = makeCtx({ log: requests(new Log()), items, team: false, reviewEvents: reviewedBy(1) });
+    const as = async (level: 'propose' | 'build' | 'ship') =>
+      (await digests.build(WEEK, { ...caller(), person: { opaqueId: uuid('9', 1), level } })).results;
+    const hidden = { merged: 10, timesNeeded: null, hoursToLive: 5, waitingShare: null };
+    expect(await as('propose')).toEqual(hidden);
+    expect(await as('build')).toEqual(hidden);
+    expect(await as('ship')).toMatchObject({ timesNeeded: 2, waitingShare: 0.4 });
+  });
+
   it('a team under three reviewers, or with the forge down: hours only (inv-74)', async () => {
     const hidden = { merged: 10, timesNeeded: null, hoursToLive: 5, waitingShare: null };
     for (const o of [

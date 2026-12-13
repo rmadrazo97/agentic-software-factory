@@ -197,7 +197,7 @@ async function buildFor(
     leadStart,
     efforts: mergedRequests.flatMap((m) => m.effort ?? []),
     reviewers,
-    solo: config !== null && teamSize(config) === 'solo',
+    ownNumbers: config !== null && teamSize(config) === 'solo' && isOwner(reader),
     firstPublished,
     factoryMerges,
     reverts,
@@ -279,9 +279,12 @@ async function readMergedRequest(ctx: DigestContext, itemId: string, mergedAt: D
   return { itemId, mergedAt, effort: requestEffort(log, mergedAt), prNumber };
 }
 
+/** Without `levels` only the owner holds `ship`; a call with no person is the single owner's. */
+const isOwner = (reader: Caller): boolean => reader.person === undefined || reader.person.level === 'ship';
+
 /**
  * `results`' three-reviewer rule (inv-74), as number 4 counts it: the distinct people who reviewed a
- * merged request's pull request first. Only the count leaves this function. 0 at Solo (not read: the owner sees their own numbers), with
+ * merged request's pull request first. Only the count leaves this function. 0 at Solo (not read: only the owner sees them there), with
  * no applied config, and when the forge cannot say. The heartbeat block reads the same review events, so
  * they are read once; only when that block cannot be built are they this function's own reads.
  */
