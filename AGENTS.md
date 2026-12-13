@@ -18,6 +18,8 @@ a CLI, an MCP door, a launcher and adapters, plus the packs it ships with.
 - `docs/`: vision, operating model, architecture, ADRs, the PoC plans and `docs/poc/progress.json`.
 - `context/`: what agents must know and the code does not say. Read `context/security.md` before
   touching publish, merge, accept, MCP, blueprints or anything that handles request text.
+  `context/product.md`, `context/terms.md` and `context/decisions/` say who it is for, what the words
+  mean and what is already decided.
 - `research/`: sources, ideas and findings, with the generated Research Desk `research/desk.html`.
 
 ## Commands
