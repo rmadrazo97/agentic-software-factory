@@ -7,8 +7,10 @@
 // When the budget is spent, or the step fails, leaves conflict markers, or the merge cannot be
 // made, the pull request is handed to a person: one `conflict.needs_you` row per head, and the
 // item shows "needs you: conflict". The run keeps waiting (never failed for it); a push to the
-// branch (the person's resolution) moves the head, and the poller carries on from there. A step that
-// reports a blocker parks the run `blocked` instead, as a checks or review fix does (`parkFix`).
+// branch (the person's resolution) moves the head, and the poller carries on from there.
+//
+// A step that reports a blocker parks the run `blocked` instead, as a checks or review fix does
+// (`parkFix`). When that park cannot be stored, the run fails (`park-failed`), also as there.
 //
 // S-M5 (whole-release review): an unattended step that pushes a merge commit needs a switch. It
 // runs only while `policy.conflictSteps` is set (its budget), or `fixSteps` is set, or the autopilot

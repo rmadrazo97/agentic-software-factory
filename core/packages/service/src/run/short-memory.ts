@@ -13,6 +13,8 @@ import {
   FIELD_LABELS,
   type FixCause,
   type FixInput,
+  isUnsafeForTerminal,
+  mask,
   type Run,
   STEP_LIMITS,
   type StepReport,
@@ -28,6 +30,13 @@ import { cut, maskPlain } from './untrusted-text.js';
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** The newest fixes a fix step is told of, beside the build. */
 const EARLIER_FIXES = STEP_LIMITS.earlierMax - 1;
+
+/**
+ * A report's text, masked and without the characters nobody sees (a bell, a backspace, a bare return).
+ * Masked again once they are gone, as `maskPlain` does for terminal codes.
+ */
+const plain = (text: string) =>
+  mask([...maskPlain(text)].filter((ch) => !isUnsafeForTerminal(ch.codePointAt(0) ?? 0)).join('')).trim();
 
 const errorOf = (err: unknown) => (err instanceof Error ? err.name : 'unknown');
 
@@ -48,8 +57,8 @@ export async function keepReport(
       runId,
       stepId,
       maskedReport: JSON.stringify({
-        summary: maskPlain(report.summary),
-        testsRun: report.testsRun.map((t) => ({ command: maskPlain(t.command), passed: t.passed })),
+        summary: plain(report.summary),
+        testsRun: report.testsRun.map((t) => ({ command: plain(t.command), passed: t.passed })),
         ...service,
       }),
       expiresAt: new Date(ctx.clock.now().getTime() + TEXT_TTL_DAYS * DAY_MS),
@@ -67,9 +76,9 @@ function earlierStep(kind: string, body: string): EarlierStep | null {
       kind,
       ...(r.cause !== undefined ? { cause: r.cause } : {}),
       outcome: r.outcome,
-      summary: cut(maskPlain(r.summary), STEP_LIMITS.earlierSummary) || '(no summary)',
+      summary: cut(plain(r.summary), STEP_LIMITS.earlierSummary) || '(no summary)',
       testsRun: r.testsRun.slice(0, STEP_LIMITS.earlierTestsMax).map((t) => ({
-        command: cut(maskPlain(t.command), STEP_LIMITS.earlierCommand) || '(no command)',
+        command: cut(plain(t.command), STEP_LIMITS.earlierCommand) || '(no command)',
         passed: t.passed,
       })),
     });
@@ -82,7 +91,9 @@ function earlierStep(kind: string, body: string): EarlierStep | null {
 /** The run's last build and its newest fixes, oldest first, within `earlierTotal`. */
 async function readEarlier(ctx: Pick<ServiceContext, 'store'>, runId: string): Promise<EarlierStep[]> {
   const read = (await ctx.store.listStepReports(runId)).flatMap((r) => earlierStep(r.kind, r.body) ?? []);
-  const build = read.filter((s) => s.kind === 'build').slice(-1);
+  // A build redone after a crash may find its work already published: the try that published it counts.
+  const builds = read.filter((s) => s.kind === 'build');
+  const build = [builds.findLast((s) => s.outcome === 'published') ?? builds.at(-1)];
   const fixes = read.filter((s) => s.kind === 'fix').slice(-EARLIER_FIXES);
   const steps = read.filter((s) => build.includes(s) || fixes.includes(s));
   // Over the total, the oldest step's commands go first: the summaries alone always fit.
