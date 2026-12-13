@@ -147,6 +147,34 @@ d('conflict fix (AU-12)', () => {
     expect(await db.store.getRun(b.run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci', fixSteps: 0 });
   });
 
+  it.each([
+    ['with its files', true],
+    ['without files', false],
+  ])('a step that reports a blocker, %s: nothing is published, the run parks blocked', async (_label, edit) => {
+    const { run } = await conflicting();
+    const token = `ghp_${'b'.repeat(36)}`;
+    const blocker = { kind: 'rule-conflict', reason: `Both sides rename the same flag (${token}).` };
+    h.steps.push({ edit, result: { structured: { ...STEP_REPORT, blocker } } });
+    await tick();
+    const after = await db.store.getRun(run.id);
+    expect(after).toMatchObject({ state: 'waiting', waitKind: 'blocked', headSha: run.headSha, fixSteps: 0 });
+    expect(await db.store.getText(after?.blockerTextId as string)).toBe(
+      'Both sides rename the same flag ([github-token]).',
+    );
+    expect((await named(run.id, 'run.blocked')).map((r) => r.data)).toEqual([{ step: 'fix', kind: 'rule-conflict' }]);
+    const comments = h.forge.comments(h.repo, run.prNumber as number);
+    expect(comments.filter((c) => c.includes('This run is blocked'))).toHaveLength(1);
+    expect(comments.join()).not.toContain(token);
+    expect(comments.join()).not.toContain('Conflict fix 1');
+
+    // Parked for the owner: no second step, no hand-over row, no kept report.
+    await tick();
+    expect(h.steps.calls).toHaveLength(1);
+    expect(h.publisher.calls).toBe(0);
+    expect(await named(run.id, 'conflict.needs_you')).toHaveLength(0);
+    expect(await db.store.listStepReports(run.id)).toEqual([]);
+  });
+
   // V1 plan, item 7
   it('an undo gets no agent: a conflict is handed to a person, and red checks fail the run', async () => {
     const undone = async () => {
