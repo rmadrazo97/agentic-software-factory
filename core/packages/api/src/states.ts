@@ -402,6 +402,12 @@ export type BudgetNoticeKind = (typeof BUDGET_NOTICE_KINDS)[number];
 /** Budget-queued runs are cancelled (`budget`) into the digest after this many days (plan-v0.7 3.3). */
 export const BUDGET_QUEUE_DAYS = 14;
 
+/**
+ * V1 plan, item 1: how long a queued run whose start was refused is held before it is tried again
+ * (`Store.releaseClaim`'s `holdUntil`); `status` gives the refusal as the reason only this long.
+ */
+export const START_REFUSED_HOLD_MS = 30_000;
+
 /** A provider limit and tier check (`DeployConfig.modelAccount.checkedOn`) older than this is a "Needs you" line (3.4, ours). */
 export const PROVIDER_CHECK_MAX_DAYS = 35;
 
