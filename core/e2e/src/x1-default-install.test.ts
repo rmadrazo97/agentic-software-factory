@@ -222,6 +222,13 @@
 // After its review: `remember` counts characters and refuses NUL, as a proposal's title does, and a note
 // may be left out for `other`, a cause with no name of its own. The same two hashes moved, and nothing
 // else. Re-recorded for those two only.
+//
+// The pack reads the app's notes: the change kit (build and fix) and the spec kit each say in one line
+// that the app's `context/` folder holds its rules and that `context/recent/` is not for them, and one
+// golden triage case with notes is new. The first text triage gets now has a place for the notes and says
+// what they are; no snapshot here holds that text. Triage's kit, every schema, every MCP tool's listed
+// schema, the stdin sentences, every other golden and the session text are unchanged. Re-recorded for
+// those three kit texts and the new golden files only, for the owner's approved plan.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

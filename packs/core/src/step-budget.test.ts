@@ -10,10 +10,11 @@
 // the golden request), and the largest golden step input of the kind. Not measured: what a run adds
 // on top (the `raise` skill when the tool is offered, an add-on pack's skill) and verify's diff,
 // which `STEP_LIMITS.diffBytes` caps on its own; the golden inputs stand for a small change.
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PackKitStepKind } from '@asf/api';
 import { describe, expect, it } from 'vitest';
+import { NOTES_FILE } from './golden.js';
 import { corePack, PACK_ROOT } from './index.js';
 import { GOLDEN_DIR } from './layout.js';
 
@@ -28,9 +29,11 @@ type Measured = PackKitStepKind | 'session' | 'review';
  * Recorded again on 2026-12-13: build, fix and verify were already 14% to 20% over their old budgets.
  * On top come the lines on a brief's `assumptions`, the owner's `answers` and, for a fix, what `earlier`
  * steps reported, and a larger golden fix.
+ * Triage was already 13% over its old budget; on top come what its input says of the app's notes and a
+ * golden case that has some. The service caps the notes themselves (9,500 characters and one last line).
  */
 const STEP_INPUT_BUDGET_BYTES: Readonly<Record<Measured, number>> = {
-  triage: 5_000,
+  triage: 7_600,
   build: 7_200,
   fix: 9_900,
   verify: 9_400,
@@ -58,7 +61,12 @@ function goldenCases(kind: string): string[] {
   }
 }
 
-/** The largest golden input of a kind, as the step reads it (triage: its stdin with the request). */
+function notesOf(c: string): string {
+  const file = join(c, NOTES_FILE);
+  return existsSync(file) ? readFileSync(file, 'utf8').trimEnd() : '';
+}
+
+/** The largest golden input of a kind, as the step reads it (triage: its stdin with the notes and the request). */
 function largestInput(kind: Measured): number {
   let max = 0;
   for (const c of goldenCases(kind)) {
@@ -69,7 +77,7 @@ function largestInput(kind: Measured): number {
     } catch {
       continue;
     }
-    max = Math.max(max, bytes(kind === 'triage' ? corePack.triageStdin(text) : text));
+    max = Math.max(max, bytes(kind === 'triage' ? corePack.triageStdin(text, notesOf(c)) : text));
   }
   return max;
 }

@@ -12,6 +12,7 @@ import {
   type PackKitStepKind,
   RAISE_TOOL,
   STEP_WRITE_SCOPE,
+  TRIAGE_NOTES_PLACEHOLDER,
   TRIAGE_STDIN_PLACEHOLDER,
   type V08StepKind,
 } from '@asf/api';
@@ -137,9 +138,11 @@ export const STDIN_KINDS = [
  * Triage's stdin template (v0.3 §3.5): fixed text, then the marker line, then a last line that is
  * exactly `TRIAGE_STDIN_PLACEHOLDER`, with no newline after it. The masked request replaces the
  * placeholder and so runs to the end of the input. The only pack file a placeholder may appear in.
+ * `TRIAGE_NOTES_PLACEHOLDER` may stand once before the marker line, alone on its line: the app's notes
+ * go there, and with no notes the whole line is gone.
  */
 export const TRIAGE_STDIN_FILE = PACK_TRIAGE_STDIN_FILE;
-export { TRIAGE_STDIN_PLACEHOLDER };
+export { TRIAGE_NOTES_PLACEHOLDER, TRIAGE_STDIN_PLACEHOLDER };
 /** The line before the placeholder; the masked request follows it to the end of input. */
 export const TRIAGE_REQUEST_MARKER = '----- REQUEST -----';
 
