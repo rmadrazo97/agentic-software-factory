@@ -2,6 +2,7 @@
 // kind for the logs, never the Slack pin; the service ignores that header and knows the door by
 // the API token (each door has its own: review m2). Inputs are validated before sending and outputs after receiving,
 // so a door renders only fields the catalogue declares.
+import type { z } from 'zod';
 import {
   ACTIONS,
   type ActionInput,
@@ -215,8 +216,10 @@ export type ConsoleProofed<I extends { nonce?: unknown; userToken?: unknown; sig
 };
 /** GH-115 part 3: a console `adjust`, in either mode, with its proof. */
 export type ConsoleAdjustInput =
-  | ConsoleProofed<Extract<ActionInput<'adjust'>, { mode: 'accept' }>>
-  | ConsoleProofed<Extract<ActionInput<'adjust'>, { mode: 'triage' }>>;
+  | ConsoleProofed<Extract<ConsoleAdjust, { mode: 'accept' }>>
+  | ConsoleProofed<Extract<ConsoleAdjust, { mode: 'triage' }>>;
+/** The console's own form of `adjust`: its answers hold no `remember`. */
+type ConsoleAdjust = z.infer<(typeof ACTIONS)['adjust']['consoleInput']>;
 
 /**
  * GH-115 part 2: the console server's client. `apiToken` is the console's own token

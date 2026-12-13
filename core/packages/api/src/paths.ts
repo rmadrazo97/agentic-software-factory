@@ -9,8 +9,9 @@
 // - `*` matches within one segment, `?` one character; everything else is literal. Case-sensitive.
 //   (Exception: `takeoverClass` below matches folded paths, because the owner's disk may not be.)
 
+import { isCalendarDate } from './auto-accept.js';
 import { BIDI_CODE_POINTS, INVISIBLE_CODE_POINTS } from './hidden-text.js';
-import { WORK_ITEM_KEY_RE } from './ids.js';
+import { WORK_ITEM_KEY_RE, WORK_ITEM_KEY_SOURCE } from './ids.js';
 import type { StepKind } from './steps.js';
 
 /** Refuses empty, absolute, `.`/`..` and backslash paths; returns segments or null. */
@@ -475,6 +476,71 @@ export function programSpecPath(key: string, n: number, slug: string): string {
   if (!Number.isInteger(n) || n < 1) throw new Error('program spec number must be a positive integer');
   if (!/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/.test(slug)) throw new Error('program spec slug must be [a-z0-9-]');
   return `${specDir(key)}/${n}-${slug}.md`;
+}
+
+// ---- the notes the service writes ----
+
+/** `context/<folder>/` under an app's root (repo-relative; `''` is the repo root), with its last `/`. */
+function noteDir(folder: 'decisions' | 'recent', appRoot: string): string {
+  const root = appRoot.replace(/\/+$/u, '');
+  if (root !== '' && pathSegments(root) === null) throw new Error('an app root must be a repo-relative path');
+  return `${root === '' ? '' : `${root}/`}context/${folder}/`;
+}
+
+function noteKey(key: string): string {
+  if (!WORK_ITEM_KEY_RE.test(key)) throw new Error('a note is named by a work item key');
+  return key;
+}
+
+/** `context/decisions/<key>-<n>.md`: an answer the owner asked to remember, `n` from 1. */
+export function decisionNotePath(key: string, n: number, appRoot = ''): string {
+  if (!Number.isSafeInteger(n) || n < 1) throw new Error('a decision note number must be a positive integer');
+  return `${noteDir('decisions', appRoot)}${noteKey(key)}-${n}.md`;
+}
+
+/** `context/recent/<date>-<key>.md`: what the owner answered on `date` (`YYYY-MM-DD`, the accept's day in UTC). */
+export function recentNotePath(date: string, key: string, appRoot = ''): string {
+  if (!isCalendarDate(date)) throw new Error('a recent note is named by a date, YYYY-MM-DD');
+  return `${noteDir('recent', appRoot)}${date}-${noteKey(key)}.md`;
+}
+
+const RECENT_NOTE_NAME = new RegExp(`^(\\d{4}-\\d{2}-\\d{2})-(${WORK_ITEM_KEY_SOURCE})\\.md$`);
+
+/** The date and key in a path `recentNotePath` made for that root; null for any other path. */
+export function parseRecentNotePath(path: string, appRoot = ''): { date: string; key: string } | null {
+  const dir = noteDir('recent', appRoot);
+  if (!path.startsWith(dir)) return null;
+  const [, date, key] = RECENT_NOTE_NAME.exec(path.slice(dir.length)) ?? [];
+  return date !== undefined && key !== undefined && isCalendarDate(date) ? { date, key } : null;
+}
+
+/**
+ * One path segment folded as publish folds a changed path's: compatibility forms, invisible code
+ * points, case, and the dots and spaces at the end that some file systems drop.
+ */
+function foldNoteSegment(segment: string): string {
+  const s = segment.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '');
+  const folded = s.toUpperCase().toLowerCase().normalize('NFKC');
+  return folded.replace(/[. ]+$/u, '') || folded;
+}
+
+const DECISION_NOTE_NAME_FOLDED = new RegExp(`^${WORK_ITEM_KEY_SOURCE}-[1-9][0-9]*\\.md$`, 'i');
+
+/**
+ * True for a name only the service may add, change or delete: `context/decisions/<key>-<n>.md`, and
+ * `context/recent` with everything in it, at the repo root and at each app root. Folded, so a case or
+ * Unicode variant counts, and so does anything inside a folder of such a name. People's own decision
+ * notes (`context/decisions/0001-a-title.md`) are not reserved.
+ */
+export function isReservedNotePath(path: string, appRoots: readonly string[] = []): boolean {
+  const segs = path.split('/').map(foldNoteSegment);
+  return ['', ...appRoots].some((raw) => {
+    const root = raw.split('/').filter((s) => s !== '');
+    if (!root.every((s, i) => segs[i] === foldNoteSegment(s))) return false;
+    const [context, folder, name] = segs.slice(root.length);
+    if (context !== 'context') return false;
+    return folder === 'recent' || (folder === 'decisions' && DECISION_NOTE_NAME_FOLDED.test(name ?? ''));
+  });
 }
 
 // ---- takeover check (v0.2 §3.6, invariant 18) ----

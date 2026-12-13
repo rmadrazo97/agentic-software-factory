@@ -206,6 +206,14 @@
 // moved; every input, every other output, every MCP tool's listed schema, stdin, goldens, the kit and
 // the session text are unchanged, and so is the output schema triage is given. Re-recorded for those
 // three only, for the owner's approved plan.
+//
+// What to remember of an answer, and what a plan knew (the contract; nothing here sends or fills a field
+// yet). Optional fields only, so every call and answer from before still parses: an answer of `adjust` +
+// `remember`, in the CLI door's input alone; the `status` answer for one item + `knew` (a commit and
+// counts of the notes the plan was made with) and `remembers`, and its events + `notes.given`. Only
+// `adjust`'s input hash and `status`'s output hash moved; `adjust`'s console input, every other schema,
+// every MCP tool's listed schema, stdin, goldens, the kit and the session text are unchanged.
+// Re-recorded for those two only, for the owner's approved plan.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
