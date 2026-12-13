@@ -34,6 +34,14 @@ describe('mountRefusal', () => {
     ['.claude/AGENTS.md', 'not-context'],
     ['.github/AGENTS.md', 'not-context'],
     ['Skills/deploy/AGENTS.md', 'not-context'],
+    // test fixtures are made up: never knowledge, whatever the case; only the exact folder name
+    ['core/packages/curator/fixtures/app/tree/AGENTS.md', 'not-context'],
+    ['core/packages/curator/fixtures/app/tree/services/api/AGENTS.md', 'not-context'],
+    ['context/fixtures/a.md', 'not-context'],
+    ['fixtures/AGENTS.md', 'not-context'],
+    ['packages/x/Fixtures/AGENTS.md', 'not-context'],
+    ['context/fixtures.md', null],
+    ['apps/fixtures-calendar/AGENTS.md', null],
     // deny and forbidden classes
     ['context/secret/plan.md', 'denied'],
     ['private/AGENTS.md', 'denied'],
@@ -50,6 +58,12 @@ describe('mountRefusal', () => {
     ['context/‮gnp.md', 'hidden-code-point'],
   ] as const)('%s → %s', (path, want) => {
     expect(mountRefusal(path, DENY)).toBe(want);
+  });
+
+  it('an app root named in the scope does not bring its fixtures back in', () => {
+    const scope = ['apps/web/context/**/*.md'];
+    expect(mountRefusal('apps/web/context/fixtures/a.md', [], scope)).toBe('not-context');
+    expect(mountRefusal('apps/web/context/a.md', [], scope)).toBeNull();
   });
 
   it('an empty deny list still refuses the forbidden classes', () => {
