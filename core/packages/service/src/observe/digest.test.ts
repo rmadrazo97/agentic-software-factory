@@ -1513,16 +1513,35 @@ describe('digest results: the three numbers', () => {
     expect(v.results).toEqual({ merged: 10, timesNeeded: 2, hoursToLive: 5, waitingShare: 0.4 });
   });
 
-  it('under three reviewers, at Solo or with the forge down: hours only (inv-74)', async () => {
+  it('at Solo the owner sees their own numbers, and no review is read for it', async () => {
+    const { digests, reads } = makeCtx({ log: requests(new Log()), items, team: false, reviewEvents: reviewedBy(1) });
+    expect((await digests.build(WEEK, caller())).results).toEqual({
+      merged: 10,
+      timesNeeded: 2,
+      hoursToLive: 5,
+      waitingShare: 0.4,
+    });
+    expect(reads.reviewEvents).toBe(0);
+  });
+
+  it('at Solo nobody but the owner sees them, whoever else may read the digest', async () => {
+    const { digests } = makeCtx({ log: requests(new Log()), items, team: false, reviewEvents: reviewedBy(1) });
+    const as = async (level: 'propose' | 'build' | 'ship') =>
+      (await digests.build(WEEK, { ...caller(), person: { opaqueId: uuid('9', 1), level } })).results;
+    const hidden = { merged: 10, timesNeeded: null, hoursToLive: 5, waitingShare: null };
+    expect(await as('propose')).toEqual(hidden);
+    expect(await as('build')).toEqual(hidden);
+    expect(await as('ship')).toMatchObject({ timesNeeded: 2, waitingShare: 0.4 });
+  });
+
+  it('a team under three reviewers, or with the forge down: hours only (inv-74)', async () => {
     const hidden = { merged: 10, timesNeeded: null, hoursToLive: 5, waitingShare: null };
     for (const o of [
       { team: true, reviewEvents: reviewedBy(2) },
       { team: true, reviewEvents: 'fail' as const },
-      { team: false, reviewEvents: reviewedBy(3) },
     ]) {
-      const { digests, reads } = makeCtx({ log: requests(new Log()), items, ...o });
+      const { digests } = makeCtx({ log: requests(new Log()), items, ...o });
       expect((await digests.build(WEEK, caller())).results).toEqual(hidden);
-      if (!o.team) expect(reads.reviewEvents).toBe(0);
     }
   });
 

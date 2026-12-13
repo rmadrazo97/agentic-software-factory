@@ -941,7 +941,7 @@ export const DigestViewSchema = z
      * `hoursToLive` is not its number 2, which starts at the accept and so leaves out the wait for it.
      * Factory totals, never per person. Null: not known, or hidden by the heartbeat's rules (every
      * number when the window is `countsOnly`; `timesNeeded` and `waitingShare`, as numbers 4 and 7,
-     * under three reviewers, inv-74). Never shown as zero. Optional only so an older service's answer
+     * under three reviewers, inv-74, except for the owner at Solo). Never shown as zero. Optional only so an older service's answer
      * parses.
      */
     results: z

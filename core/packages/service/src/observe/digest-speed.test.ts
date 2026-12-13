@@ -253,12 +253,12 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
     // that answers at once (on GitHub, each of its 120 reads was a round trip, one after another).
     expect(big.view.heartbeat.length).toBeGreaterThan(0);
     expect(big.view.autoMerge?.total).toBeGreaterThan(0);
-    // V1 plan O1: from the rows the store itself writes; the two numbers about people hide at Solo.
+    // V1 plan O1: from the rows the store itself writes; at Solo the owner sees all three.
     expect(big.view.results).toEqual({
       merged: 30,
-      timesNeeded: null,
+      timesNeeded: expect.any(Number),
       hoursToLive: expect.any(Number),
-      waitingShare: null,
+      waitingShare: expect.any(Number),
     });
     // No read by one run or item: they are batched, so the count is the same bound at 15 and 45
     // (a read started in a later turn of the event loop is one more batch, never one per row).
