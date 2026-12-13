@@ -16,6 +16,7 @@ import {
   type UndoOutput,
 } from '@asf/api';
 
+import { answerDraftCommand, draftQuestions } from '../answer-command.js';
 import { resolveApp } from '../app.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
@@ -120,6 +121,15 @@ export async function acceptFlow(
 
   const refusal = typedKeyRefusal(deps);
   if (refusal) throw new CliError(`${refusal}. Nothing accepted.`, EXIT.refused);
+  const asked = draftQuestions(s);
+  // Only where the build is the first step: on the other routes a plain accept answers nothing.
+  if (asked > 0 && (b.route === 'direct' || b.route === 'brief')) {
+    deps.io.out(
+      'Accepting takes the suggested answers (in [brackets]); a question without one is left to the builder.',
+    );
+    deps.io.out(`To change them: ${answerDraftCommand(key, asked)}`);
+    deps.io.out('');
+  }
   const typed = (await deps.io.prompt(`Type ${key} to accept this brief (anything else cancels): `))?.trim();
   if (typed !== key) {
     deps.io.err('Not accepted.');

@@ -167,6 +167,26 @@ describe('factory accept', () => {
     expect(t.stdout().split('It assumes (1)\n  1. The old flag stays.')).toHaveLength(3);
   });
 
+  it('says before the prompt that accepting takes the suggested answers, only where it does', async () => {
+    const said = async (body: DraftBrief) => {
+      t.server.on('status', () => triaged({}, body));
+      t.answers.push(null);
+      const before = t.stdout().length;
+      expect(await t.run('accept', 'ASF-1')).toBe(1);
+      return t.stdout().slice(before);
+    };
+    const questions = ['Which format? [JSON]', 'Keep the header?'];
+    for (const route of ['direct', 'brief'] as const) {
+      const out = await said({ ...DRAFT, route, questions });
+      expect(out).toContain('Accepting takes the suggested answers (in [brackets])');
+      expect(out).toContain('To change them: factory adjust ASF-1 --answer 1="<text>" 2="<text>"');
+    }
+    expect(await said(DRAFT)).not.toContain('suggested answers');
+    for (const route of ['spec', 'program'] as const) {
+      expect(await said({ ...DRAFT, route, questions })).not.toContain('suggested answers');
+    }
+  });
+
   it('refuses a brief whose shown network source differs from what was hashed', async () => {
     const tampered: DraftBrief = {
       ...NETWORK_DRAFT,

@@ -43,6 +43,7 @@ import { type Caller, HandoverRefused, type HandoverStart, NotWired, type Servic
 import { newRunRoute } from '../run/key-route.js';
 import { type BriefRefusalCheck, DAY_MS, displayLine, REQUEST_TEXT_DAYS, refuseAccept, requestApp } from './common.js';
 import { decisionNoncesOf } from './decision-nonce.js';
+import { suggestedAnswers } from './parked.js';
 import { GATED_HANDOVER_TITLE, isUnacceptedAgentItem, isUnacceptedGatedItem, mayAccept } from './raised.js';
 
 /** The key and the command a refusal names (decision 24); the doors' full shape is `AcceptHandover`. */
@@ -150,7 +151,7 @@ export interface AcceptAs {
   answers(questions: readonly string[]): AcceptAnswers | null;
 }
 
-/** The owner's answers an adjust stores with its accept (masked JSON, as a parked run's). */
+/** The answers an accept stores: an adjust's own, or the suggested ones (masked JSON, as a parked run's). */
 export interface AcceptAnswers {
   maskedQuestionsJson: string;
   maskedAnswersJson: string;
@@ -537,6 +538,10 @@ async function completeAccept(
     const a = caller.as.answers(brief.body.questions);
     if (!a) throw await caller.as.refuse(caller.actor, item.id, answersIncomplete, {});
     answers = a;
+  } else if (mode.kind === 'new' && (brief.body.route === 'direct' || brief.body.route === 'brief')) {
+    // A plain accept takes the suggestions, so the build knows what was asked. Only where the build is the
+    // first step: on the other routes a stored answer means the step before it had its round of questions.
+    answers = suggestedAnswers(brief.body.questions, ctx.mask) ?? undefined;
   }
   // The repo must still be in the linked account (decision 47's scope; v0.8: a client organisation).
   let repoOwnerId: number;
