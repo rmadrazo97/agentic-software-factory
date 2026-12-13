@@ -108,6 +108,11 @@ describe.skipIf(!hasDatabase)('H1: a requeued run picks up at the step it lost',
       'build:ok',
       'fix:killed',
     ]);
+    // The build left its report for the next fix; the lost fix left none.
+    const reports = (await w.store.listStepReports(run.id)).map((r) => ({ kind: r.kind, ...JSON.parse(r.body) }));
+    expect(reports).toEqual([
+      { kind: 'build', outcome: 'published', summary: expect.any(String), testsRun: expect.any(Array) },
+    ]);
   });
 
   it('a Program run’s lost fix does not run its spec step again', async () => {

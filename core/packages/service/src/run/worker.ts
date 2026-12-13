@@ -102,6 +102,7 @@ import { SandboxStartRefused, StepDeferred } from './places.js';
 import { deferRun } from './proxy-lost.js';
 import { type Refusal, refusalsOf } from './refusals.js';
 import { AGENTS_MD_LINES_MAX, checkWriteScope } from './scope.js';
+import { keepReport } from './short-memory.js';
 
 type StartReady = Extract<StartCheckResult, { ok: true }>;
 type PublishOutcome = Awaited<ReturnType<ServiceContext['publisher']['publishStep']>> | 'ended' | null;
@@ -825,6 +826,7 @@ export class Worker {
     }
     // The validated claim goes into the PR body (§6 "Agent's claim (not verified)"); WP-13 masks it.
     const pub = await this.publish(run, res.stepId, res.worktree, report.data);
+    if (pub && pub !== 'ended') await keepReport(ctx, run.id, res.stepId, report.data, { outcome: pub.kind });
     // A build redone after a crash whose first try was already on the pull request may add nothing.
     const redo = run.attempts > 0 && run.prNumber !== null && (await this.ranBefore(run.id, 'build', res.stepId));
     if (pub && pub !== 'ended' && pub.kind === 'unchanged' && !redo) {

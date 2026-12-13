@@ -32,6 +32,7 @@ import type { ServiceContext } from '../context.js';
 import { prepareMerge } from '../publish/merge.js';
 import { levelGate } from '../run/level.js';
 import { deferRun } from '../run/proxy-lost.js';
+import { keepReport, memoryForFix } from '../run/short-memory.js';
 import { conflictState } from './conflict-state.js';
 import { isUndoRun } from './needs-person.js';
 import { inline } from './render.js';
@@ -152,6 +153,7 @@ export async function conflictPhase(ctx: ServiceContext, f: ConflictFacts): Prom
         .slice(0, STEP_LIMITS.failedChecksMax)
         .map((p) => inline(p, STEP_LIMITS.reportedPath) || 'path'),
     },
+    ...(await memoryForFix(ctx, f)),
   });
   try {
     await ctx.store.tx(async (q) => {
@@ -240,6 +242,7 @@ export async function conflictPhase(ctx: ServiceContext, f: ConflictFacts): Prom
   if (p?.kind !== 'published') {
     return backToWaiting(p?.kind === 'refused' && p.check === 'conflict-unresolved' ? 'unresolved' : 'step-failed');
   }
+  await keepReport(ctx, run.id, result.stepId, report.data, { outcome: p.kind, cause: 'conflict' });
 
   const summary = mask(report.data.summary);
   const body = [
