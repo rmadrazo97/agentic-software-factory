@@ -48,7 +48,12 @@ import {
   StoreConflictError,
   TEAM_CHAT_ACTION_NAMES,
   TEAM_CHAT_ACTIONS,
+  TEAM_CHAT_DECISION_ACTIONS,
+  TEAM_CHAT_DECISION_NAMES,
   type TeamChatActionName,
+  type TeamChatDecisionInput,
+  type TeamChatDecisionName,
+  type TeamChatDecisionOutput,
   type TeamChatInput,
   type TeamChatOutput,
   USER_TOKEN_HEADER,
@@ -118,7 +123,22 @@ export interface TeamChatRouteOptions {
   soleApp(): string | null;
   status(p: { person: string; forgeId: number }, i: { key?: string | undefined }): Promise<TeamChatOutput<'status'>>;
   needsYou(p: { person: string; forgeId: number }): Promise<TeamChatOutput<'needsYou'>>;
+  /**
+   * GH-115 part 5: the owner's chat decisions (`TEAM_CHAT_DECISION_ACTIONS`), bound with the team
+   * routes on the team door's token only. Each is called only after `resolve` found the linked
+   * person (unlinked: refused before it, no run-log row); it checks the door, the owner and the item
+   * and writes the run-log row. Absent: none is bound.
+   */
+  decisions?: TeamChatDecisionHandlers;
 }
+
+/** GH-115 part 5: one handler per chat decision route, for the person the chat account resolved to. */
+export type TeamChatDecisionHandlers = {
+  [N in TeamChatDecisionName]: (
+    p: { person: string; forgeId: number },
+    input: TeamChatDecisionInput<N>,
+  ) => Promise<TeamChatDecisionOutput<N>>;
+};
 
 export interface HttpApiOptions {
   /**
@@ -324,6 +344,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   const teamPaths = new Set<string>([
     ...TEAM_CHAT_ACTION_NAMES.map((n) => TEAM_CHAT_ACTIONS[n].path as string),
     ...TEAM_LINK_ACTIONS.map((n) => OPTIONAL_ACTIONS[n].path as string),
+    // GH-115 part 5: the chat decision routes, only when they are bound.
+    ...(o.team?.decisions ? TEAM_CHAT_DECISION_NAMES.map((n) => TEAM_CHAT_DECISION_ACTIONS[n].path as string) : []),
   ]);
   /** GH-115 part 2: the only paths the console's token reaches (`CONSOLE_ACTIONS`, all `POST`). */
   const consolePaths = new Set<string>(CONSOLE_ACTIONS.map((n) => ACTIONS[n].path as string));
@@ -748,6 +770,79 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     }
   }
   // ---- end v1.x CHT ----
+
+  // ---- GH-115 part 5: the owner's chat decisions (team door token only; bound only while on) ----
+  /**
+   * One chat decision call: the team door's own token (never the pinned v0.1 Slack door's or the
+   * CLI's: `door`), no user token, the input, then the chat account resolved through the link book
+   * (`unlinked`: refused here, before any handler, and no run-log row; the operator line never holds
+   * the chat user ID). The handler checks the door setting, the owner and the item, and logs.
+   */
+  async function runTeamDecision(
+    name: TeamChatDecisionName,
+    door: HttpDoor,
+    teamCall: boolean,
+    raw: unknown,
+    userToken: unknown,
+  ): Promise<unknown> {
+    const team = o.team;
+    const decisions = team?.decisions;
+    const def = TEAM_CHAT_DECISION_ACTIONS[name];
+    if (!team || !decisions || door !== 'slack' || !teamCall)
+      throw new ApiError('forbidden', `the ${door} door does not hold ${def.name}`, 'door');
+    if (userToken !== undefined) throw new ApiError('invalid-input', 'a team call carries no user token', 'user-token');
+    const parsed = def.input.safeParse(raw ?? {});
+    if (!parsed.success) {
+      const fields = [...new Set(parsed.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
+      throw new ApiError('invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
+    }
+    const input = parsed.data as TeamChatDecisionInput<TeamChatDecisionName>;
+    const p = await team.resolve(input.chatUser);
+    if (!p) throw new ApiError('forbidden', 'this chat account is not linked; type `/factory link`', 'unlinked');
+    const handler = decisions[name] as (
+      p: { person: string; forgeId: number },
+      i: TeamChatDecisionInput<TeamChatDecisionName>,
+    ) => Promise<unknown>;
+    const checked = def.output.safeParse(await handler(p, input));
+    if (!checked.success) {
+      o.log.error('http.bad_output', { action: def.name });
+      throw new ApiError('internal', 'internal error', 'bad-output');
+    }
+    return checked.data;
+  }
+  if (o.team?.decisions) {
+    for (const name of TEAM_CHAT_DECISION_NAMES) {
+      const def = TEAM_CHAT_DECISION_ACTIONS[name];
+      app.post(def.path, async (req: FastifyRequest, reply: FastifyReply) => {
+        const door = doorByRequest.get(req);
+        if (door === undefined) return send(reply, 'forbidden', 'unknown door', 'door');
+        try {
+          const out = await runTeamDecision(name, door, teamCalls.has(req), req.body, req.headers[USER_TOKEN_HEADER]);
+          o.log.info('http.ok', { action: def.name, door });
+          return reply.code(200).type('application/json').send(out);
+        } catch (e) {
+          if (e instanceof ApiError) {
+            o.log.info('http.refused', { action: def.name, door, code: e.code, rule: e.rule ?? null });
+            return send(reply, e.code, e.message, e.rule);
+          }
+          if (e instanceof StoreConflictError) {
+            return e.code === 'not-found'
+              ? send(reply, 'not-found', 'not found')
+              : send(reply, 'conflict', 'state changed; try again', e.code);
+          }
+          const u = unexpected(e);
+          o.log.error('http.handler_failed', {
+            action: def.name,
+            door,
+            error: e instanceof Error ? e.name : 'unknown',
+            ...ruleOf(u),
+          });
+          return send(reply, u.code, u.message, u.rule);
+        }
+      });
+    }
+  }
+  // ---- end GH-115 part 5 ----
 
   async function runOptional(
     name: OptionalActionName,

@@ -2,6 +2,7 @@
 // at post. No template repeats a request's or a question's text; a link code appears only in the
 // template for the person's own DM.
 
+import type { ChatBriefView } from '@asf/api';
 import type { TeamHelpProblem } from './commands.js';
 import type { AskReply, TeamItemView, TeamNeedsYou } from './contract.js';
 
@@ -91,6 +92,56 @@ export function acceptHandOver(key: string, pageUrl: string): string {
   return `The factory owner accepts ${key} on the accept page, signed in with their forge login: ${pageUrl}\nIf you are not the owner, there is nothing to do: the owner accepts it. A click in chat cannot accept.`;
 }
 
+/**
+ * GH-115 part 5: brief text as chat text. Slack mrkdwn's `&`, `<` and `>` are escaped (so no text
+ * opens a mention or a link), backticks are neutralised and whitespace is one line (`plain`).
+ */
+function chatText(text: string): string {
+  return plain(text.replace(/&/g, '&amp;'));
+}
+
+/** GH-115 part 5: the whole brief, posted to the owner's DM; `confirm` repeats the key and version. */
+export function briefPosted(b: ChatBriefView): string {
+  const lines = [
+    `Brief ${b.key} v${b.version} (route ${b.route})`,
+    `*Title:* ${chatText(b.title)}`,
+    `*Intent:* ${chatText(b.intent)}`,
+    '*Acceptance criteria:*',
+    ...b.acceptance.map((c, i) => `${i + 1}. ${chatText(c)}`),
+  ];
+  if (b.questions.length > 0) {
+    lines.push('*Questions:*', ...b.questions.map((q, i) => `${i + 1}. ${chatText(q)}`));
+  }
+  if (b.answers) {
+    lines.push('*Your answers:*', ...b.answers.map((a) => `${a.n}. ${chatText(a.text)}`));
+  }
+  lines.push(
+    `To ${b.answers ? 'accept it with these answers' : 'accept it'}, type \`/factory confirm ${b.key} v${b.version}\`. Nothing is accepted until then.`,
+  );
+  return lines.join('\n');
+}
+
+/** GH-115 part 5: an item that is not a person's request is decided on the CLI or the console. */
+export function decideElsewhere(key: string, command: string): string {
+  return `${key} is not a request a person made, so it is decided on the CLI (\`${plain(command)}\`) or the console, not in chat. Nothing was changed.`;
+}
+
+export function accepted(key: string): string {
+  return `Accepted ${key}: its run is queued.`;
+}
+
+export function adjustQueued(key: string): string {
+  return `${key} goes back to triage with your note; its new brief comes back here.`;
+}
+
+export function cancelled(key: string): string {
+  return `Cancelled ${key}.`;
+}
+
+export function answered(key: string): string {
+  return `Answered ${key}: its run is queued again.`;
+}
+
 export function ownerOnly(name: string): string {
   return `\`${name}\` is not a team command. The factory owner uses it from their own DM or the CLI.`;
 }
@@ -102,10 +153,33 @@ const HELP: Record<TeamHelpProblem, string> = {
   'too-long': 'That text is too long.',
   'bad-app': 'That app name is not valid.',
   'bad-arguments': 'That command takes no arguments.',
+  'bad-decision': 'That does not follow the command’s form; type `/factory help` to see it.',
 };
 
-/** `history`: decision 65; off, the door works through `/factory` in a DM only. */
-export function help(problem: TeamHelpProblem | null, history: boolean): string {
+/**
+ * `history`: decision 65; off, the door works through `/factory` in a DM only. GH-115 part 5:
+ * `decisions` (chat is a decision door and this is the owner's account) lists the owner's decisions.
+ */
+export function help(problem: TeamHelpProblem | null, history: boolean, decisions = false): string {
+  if (decisions) {
+    return [
+      ...(problem === null ? [] : [HELP[problem]]),
+      history
+        ? 'Team commands (`/factory <command>`, or mention me in a channel; replies come here):'
+        : 'Team commands (`/factory <command>` in a DM; replies come here):',
+      '- `request [--app <app>] <text>`',
+      '- `status [<key>]`',
+      '- `needs-you`',
+      '- `ask <question>`',
+      '- `link`, `unlink`',
+      'Your decisions (items a person requested; others on the CLI or console):',
+      '- `accept <key>` (posts the whole brief), then `confirm <key> v<version>`',
+      '- `adjust <key> note <text>` (back to triage with your note)',
+      '- `adjust <key> answers 1: <text> 2: <text>`, then `confirm <key> v<version>`',
+      '- `cancel <key> [wrong|not-worth-it|duplicate|later]`',
+      '- `answer <key> 1: <text> 2: <text>`',
+    ].join('\n');
+  }
   return [
     ...(problem === null ? [] : [HELP[problem]]),
     history

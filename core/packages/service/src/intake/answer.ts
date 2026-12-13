@@ -17,6 +17,8 @@ import {
 import type { Caller, ServiceContext } from '../context.js';
 import { DAY_MS, REQUEST_TEXT_DAYS } from './common.js';
 import {
+  CHAT_DOOR_OFF,
+  type ChatOwnerCall,
   cliOwnerOnly,
   consoleOwnerProof,
   DECISION_REFUSALS,
@@ -59,6 +61,11 @@ export async function handleAnswer(
   ctx: ServiceContext,
   input: ActionInput<'answer'>,
   callerIn: Caller,
+  /**
+   * GH-115 part 5: the owner on the team chat door, resolved through the link book. With it, `chat`
+   * must be a decision door and the owner may answer any parked run, as on the CLI.
+   */
+  chat?: ChatOwnerCall,
 ): Promise<ActionOutput<'answer'>> {
   let caller = callerIn;
   const item = await ctx.store.getWorkItemByKey(input.key);
@@ -66,6 +73,9 @@ export async function handleAnswer(
   // GH-115 part 3: a decision door must be on (the CLI always is).
   if (decisionDoor && !decisionDoorIsOn(ctx, caller)) {
     throw await refuseUnverified(ctx, 'answer', item?.id ?? null, DECISION_REFUSALS.doorOff);
+  }
+  if (chat && !decisionDoorIsOn(ctx, caller, chat)) {
+    throw await refuseDecision(ctx, 'answer', caller.actor, item?.id ?? null, CHAT_DOOR_OFF);
   }
   if (!item) throw new ApiError('not-found', 'no such item');
   if (caller.door === 'console') {
@@ -88,8 +98,9 @@ export async function handleAnswer(
   } else if (caller.door === 'cli') {
     // The configured owner, by the CLI API token, may answer any parked run.
     await cliOwnerOnly(ctx, 'answer', caller, item.id);
-  } else if (caller.owner.id !== item.requesterId || caller.owner.id !== ctx.config.owner.id) {
+  } else if (!chat && (caller.owner.id !== item.requesterId || caller.owner.id !== ctx.config.owner.id)) {
     // MCP and Slack: the requester only (and v0.1's one requester is the configured owner, decision 47).
+    // GH-115 part 5: a chat owner (checked by the chat decision route) may answer any parked run.
     throw await refuse(ctx, caller, 'not-requester', item);
   }
 

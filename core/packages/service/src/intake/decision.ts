@@ -67,6 +67,14 @@ export const DECISION_REFUSALS = {
   },
 } as const satisfies Record<string, DecisionRefusal>;
 
+/** GH-115 part 5: `chat` is not in the decision doors (the chat owner's row names the door). */
+export const CHAT_DOOR_OFF = {
+  check: 'door-off',
+  code: 'forbidden',
+  rule: 'door-off',
+  message: 'decisions are turned off in chat (decisionDoors); decide on the CLI',
+} as const satisfies DecisionRefusal;
+
 /** Writes `decision.refused { action, check }` and returns the `ApiError` to throw. Nothing else is written. */
 export async function refuseDecision(
   ctx: ServiceContext,
@@ -100,8 +108,21 @@ export function refuseUnverified(
   return refuseDecision(ctx, action, 'service', workItemId, r, { unverified: true, door: 'console' });
 }
 
-/** Whether the caller's door is a decision door that is on (`decisionDoorOn`; the CLI always is). */
-export function decisionDoorIsOn(ctx: ServiceContext, caller: Pick<Caller, 'door'>): boolean {
+/**
+ * GH-115 part 5: a decision made on the team chat door by the configured owner. The chat decision
+ * routes (`intake/chat-decision.ts`) pass it only after the service resolved the chat account through
+ * the link book to the owner's person; the HTTP catalogue's handlers never get it.
+ */
+export interface ChatOwnerCall {
+  readonly chat: 'owner';
+}
+
+/**
+ * Whether the caller's door is a decision door that is on (`decisionDoorOn`; the CLI always is).
+ * GH-115 part 5: a chat owner's call is on only on the `slack` door with `chat` in the decision doors.
+ */
+export function decisionDoorIsOn(ctx: ServiceContext, caller: Pick<Caller, 'door'>, chat?: ChatOwnerCall): boolean {
+  if (chat) return caller.door === 'slack' && decisionDoorOn(ctx.factory.current(), 'slack');
   return caller.door === 'cli' || (caller.door === 'console' && decisionDoorOn(ctx.factory.current(), 'console'));
 }
 

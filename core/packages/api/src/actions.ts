@@ -1705,6 +1705,148 @@ export type TeamChatInput<N extends TeamChatActionName> = z.infer<(typeof TEAM_C
 export type TeamChatOutput<N extends TeamChatActionName> = z.infer<(typeof TEAM_CHAT_ACTIONS)[N]['output']>;
 // ---- end v1.x CHT ----
 
+// ---- GH-115 part 5 (specs/GH-115/5-chat-decision-commands.md): the owner's decisions in chat ----
+/**
+ * Which item origins (`requestOrigin`) the owner may decide in chat (accept, adjust, cancel): items
+ * a person requested. Every other item (raised, follow-up, other, owner-agent, null) gets the
+ * hand-over to the CLI or the console.
+ */
+export const CHAT_DECIDABLE_ORIGINS = ['owner', 'level:ship', 'level:build', 'level:propose'] as const;
+
+/** The whole brief a chat `accept` (or `adjust … answers`) posts, masked; the door escapes it as chat text. */
+export const ChatBriefViewSchema = z
+  .object({
+    key: WorkItemKeySchema,
+    version: z.number().int().positive(),
+    route: z.enum(ITEM_ROUTES),
+    title: z.string().min(1).max(STEP_LIMITS.title),
+    intent: z.string().max(STEP_LIMITS.intent),
+    acceptance: z.array(z.string().max(STEP_LIMITS.criterion)).max(STEP_LIMITS.acceptanceMax),
+    questions: z.array(z.string().max(STEP_LIMITS.question)).max(STEP_LIMITS.questionsMax),
+    /** `adjust … answers`: the owner's answers as given (masked). Absent on `accept`. */
+    answers: z.array(AdjustAnswerSchema).max(STEP_LIMITS.questionsMax).optional(),
+  })
+  .strict();
+export type ChatBriefView = z.infer<typeof ChatBriefViewSchema>;
+
+/**
+ * A chat decision the service does not make here. `page`: a linked non-owner's `accept` (today's
+ * hand-over to the accept page). `cli`: an item that is not a person's request (the CLI or console).
+ */
+const ChatHandoverSchema = z.union([
+  z.object({ kind: z.literal('handover'), key: WorkItemKeySchema, to: z.literal('page') }).strict(),
+  z
+    .object({ kind: z.literal('handover'), key: WorkItemKeySchema, to: z.literal('cli'), command: z.string().max(200) })
+    .strict(),
+]);
+const ChatBriefPostedSchema = z.object({ kind: z.literal('brief'), brief: ChatBriefViewSchema }).strict();
+const ChatQueuedSchema = z
+  .object({ kind: z.literal('decided'), key: WorkItemKeySchema, runId: UuidSchema, state: z.literal('queued') })
+  .strict();
+
+/**
+ * The team door's decision routes. Served only on the team chat door's own token
+ * (`slackTeamApiTokenPath`, `team: true`) while `DeployConfig.chat` is set; the pinned v0.1 Slack
+ * door's token and the CLI's are refused (`forbidden`, rule `door`). The service resolves `chatUser`
+ * through the link book before any handler runs (`unlinked`), then checks `chat` in the decision
+ * doors (`door-off`), the configured owner (`not-owner`) and, for accept, adjust and cancel, the item
+ * (`CHAT_DECIDABLE_ORIGINS`, else the hand-over). No user token goes through chat: the link is the proof.
+ */
+export const TEAM_CHAT_DECISION_ACTIONS = {
+  /** Is `chat` a decision door now, and is this chat account the owner's? Reads only; no row. */
+  decisionDoor: {
+    name: 'teamDecisionDoor',
+    input: z.object({ chatUser: ChatUserKeySchema }).strict(),
+    output: z.object({ on: z.boolean(), owner: z.boolean() }).strict(),
+    path: '/v1/chat/decision-door',
+  },
+  /** `accept <KEY>`: posts the whole brief and records its sha256 for this key and chat account. */
+  accept: {
+    name: 'teamAccept',
+    input: z.object({ chatUser: ChatUserKeySchema, key: WorkItemKeySchema }).strict(),
+    output: z.union([ChatBriefPostedSchema, ChatHandoverSchema]),
+    path: '/v1/chat/accept',
+  },
+  /** `adjust <KEY> note <text>` (triage mode) or `adjust <KEY> answers <n>: <text>…` (posts the brief). */
+  adjust: {
+    name: 'teamAdjust',
+    input: z.discriminatedUnion('mode', [
+      z
+        .object({
+          chatUser: ChatUserKeySchema,
+          key: WorkItemKeySchema,
+          mode: z.literal('triage'),
+          note: z.string().min(1).max(ADJUST_NOTE_MAX),
+        })
+        .strict(),
+      z
+        .object({
+          chatUser: ChatUserKeySchema,
+          key: WorkItemKeySchema,
+          mode: z.literal('answers'),
+          answers: z.array(AdjustAnswerSchema).min(1).max(STEP_LIMITS.questionsMax),
+        })
+        .strict(),
+    ]),
+    output: z.union([
+      ChatBriefPostedSchema,
+      z.object({ kind: z.literal('triage'), key: WorkItemKeySchema, state: z.literal('created') }).strict(),
+      ChatHandoverSchema,
+    ]),
+    path: '/v1/chat/adjust',
+  },
+  /** `confirm <KEY> v<version>`: accepts the brief posted to this chat account (key, version and sha256). */
+  confirm: {
+    name: 'teamConfirm',
+    input: z
+      .object({ chatUser: ChatUserKeySchema, key: WorkItemKeySchema, version: z.number().int().positive() })
+      .strict(),
+    output: ChatQueuedSchema,
+    path: '/v1/chat/confirm',
+  },
+  /** `cancel <KEY> [reason]`. */
+  cancel: {
+    name: 'teamCancel',
+    input: z
+      .object({ chatUser: ChatUserKeySchema, key: WorkItemKeySchema, reason: z.enum(PERSON_CLOSE_REASONS).optional() })
+      .strict(),
+    output: z.union([
+      z
+        .object({
+          kind: z.literal('decided'),
+          key: WorkItemKeySchema,
+          state: z.literal('cancelled'),
+          runId: UuidSchema.optional(),
+        })
+        .strict(),
+      ChatHandoverSchema,
+    ]),
+    path: '/v1/chat/cancel',
+  },
+  /** `answer <KEY> <n>: <text>…`: the owner answers a parked run. */
+  answer: {
+    name: 'teamAnswer',
+    input: z
+      .object({
+        chatUser: ChatUserKeySchema,
+        key: WorkItemKeySchema,
+        answers: z.array(AnswerItemSchema).min(1).max(STEP_LIMITS.questionsMax),
+      })
+      .strict(),
+    output: ChatQueuedSchema,
+    path: '/v1/chat/answer',
+  },
+} as const;
+export type TeamChatDecisionName = keyof typeof TEAM_CHAT_DECISION_ACTIONS;
+export const TEAM_CHAT_DECISION_NAMES = Object.keys(TEAM_CHAT_DECISION_ACTIONS) as TeamChatDecisionName[];
+export type TeamChatDecisionInput<N extends TeamChatDecisionName> = z.infer<
+  (typeof TEAM_CHAT_DECISION_ACTIONS)[N]['input']
+>;
+export type TeamChatDecisionOutput<N extends TeamChatDecisionName> = z.infer<
+  (typeof TEAM_CHAT_DECISION_ACTIONS)[N]['output']
+>;
+// ---- end GH-115 part 5 ----
+
 /**
  * Actions only the CLI holds (inv-28's exceptions): `accept` (§3.8, the accept step) and
  * `takeover` (the marker `factory start` records after its takeover check). Every other action
