@@ -27,7 +27,7 @@ export function githubMessage(e: unknown): string {
   return '';
 }
 
-function isRateLimited(e: HttpFailure): boolean {
+export function isRateLimited(e: HttpFailure): boolean {
   if (e.status === 429) return true;
   if (e.status !== 403) return false;
   const h = e.response?.headers ?? {};

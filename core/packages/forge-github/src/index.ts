@@ -1,4 +1,5 @@
 // @asf/forge-github: the GitHub App forge adapter (C9). Only `service/src/wiring.ts` imports it.
+export { GitHubAllowance } from './allowance.js';
 export { createGitHubForge, GitHubForge, TEXT_LIMITS } from './forge.js';
 export { FACTORY_PREFIX, isFactoryBranch, isValidBranchName } from './names.js';
 export {

@@ -9,8 +9,9 @@ import { createAppAuth } from '@octokit/auth-app';
 import { retry } from '@octokit/plugin-retry';
 import { throttling } from '@octokit/plugin-throttling';
 import { Octokit } from '@octokit/rest';
+import { conditionalReads } from './conditional.js';
 import { call, statusOf } from './errors.js';
-import type { ResolvedOptions } from './options.js';
+import type { RequestHook, ResolvedOptions } from './options.js';
 
 const TrackerOctokit = Octokit.plugin(retry, throttling);
 export type Kit = Octokit;
@@ -24,7 +25,11 @@ function onLimit(retryAfter: number, _options: unknown, _octokit: unknown, retry
   return retryCount < 1 && retryAfter <= 60;
 }
 
-function makeKit(o: ResolvedOptions, authorization: (() => Promise<string>) | null): Kit {
+function makeKit(
+  o: ResolvedOptions,
+  authorization: (() => Promise<string>) | null,
+  counted: RequestHook | undefined,
+): Kit {
   const kit: Kit = new TrackerOctokit({
     baseUrl: o.apiBaseUrl,
     userAgent: o.userAgent,
@@ -41,6 +46,8 @@ function makeKit(o: ResolvedOptions, authorization: (() => Promise<string>) | nu
       req.headers.authorization = await authorization();
     });
   }
+  // After `before`, so outside it: while the allowance is used up, no token is renewed either.
+  if (counted) kit.hook.wrap('request', counted);
   return kit;
 }
 
@@ -74,9 +81,10 @@ export class TrackerAuth {
   private readonly kits = new Map<TokenClass, Kit>();
 
   constructor(private readonly o: ResolvedOptions) {
-    const plain = makeKit(o, null);
+    const asApp = o.allowanceHook?.(null);
+    const plain = makeKit(o, null, asApp);
     this.appAuth = createAppAuth({ appId: o.appId, privateKey: o.privateKey, request: plain.request, log: SILENT_LOG });
-    this.appKit = makeKit(o, async () => `bearer ${(await this.appAuth({ type: 'app' })).token}`);
+    this.appKit = makeKit(o, async () => `bearer ${(await this.appAuth({ type: 'app' })).token}`, asApp);
   }
 
   private async installationOf(): Promise<{ id: number; permissions: Record<string, string> }> {
@@ -127,7 +135,8 @@ export class TrackerAuth {
     if (!kit) {
       // Writes are not idempotent (a retried create makes two issues): the write kit never retries.
       const o = cls === 'write' ? { ...this.o, retries: 0 } : this.o;
-      kit = makeKit(o, async () => `token ${await this.token(cls)}`);
+      kit = makeKit(o, async () => `token ${await this.token(cls)}`, this.o.allowanceHook?.(this.o.repo.owner));
+      if (cls === 'read') conditionalReads(kit);
       this.kits.set(cls, kit);
     }
     return kit;

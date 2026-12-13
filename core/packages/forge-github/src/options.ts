@@ -1,5 +1,6 @@
 // Adapter configuration. `wiring.ts` (WP-10) builds it from the service config; the App key is
 // read from its 0600 file there and lives only in this process's memory.
+import { GitHubAllowance } from './allowance.js';
 
 export interface GitHubForgeOptions {
   /** The GitHub App's numeric ID. */
@@ -37,6 +38,8 @@ export interface GitHubForgeOptions {
   gitEnv?: Record<string, string>;
   /** User-Agent on REST calls. */
   userAgent?: string;
+  /** The App's hourly allowance, shared with the tracker door. Default: one of its own, not logged. */
+  allowance?: GitHubAllowance;
 }
 
 export type IdentityClientKind = 'github-app' | 'oauth-app';
@@ -67,6 +70,7 @@ export interface ResolvedOptions {
   throttle: boolean;
   gitEnv: Record<string, string>;
   userAgent: string;
+  allowance: GitHubAllowance;
 }
 
 export const DEFAULT_API_BASE_URL = 'https://api.github.com';
@@ -138,5 +142,6 @@ export function resolveOptions(o: GitHubForgeOptions): ResolvedOptions {
     throttle: o.throttle ?? true,
     gitEnv: { ...(o.gitEnv ?? {}) },
     userAgent: o.userAgent ?? 'asf-forge-github/0.1',
+    allowance: o.allowance ?? new GitHubAllowance(),
   };
 }

@@ -21,7 +21,7 @@ import {
   type Store,
 } from '@asf/api';
 import { dumpStoreFromDeploy } from '@asf/dump-s3';
-import { createGitHubForge } from '@asf/forge-github';
+import { createGitHubForge, GitHubAllowance } from '@asf/forge-github';
 import { ClaudeHarness } from '@asf/harness-claude';
 import { EnvoyRunner, type GuardResult, probeHostFirewall } from '@asf/proxy';
 import { anthropicRoute, openRouterRoute } from '@asf/route-key';
@@ -406,6 +406,8 @@ export interface WiringOptions {
   mirrorRoot?: string;
   /** The trace exporter (`telemetryFromEnv`); default `noopTelemetry` (export off). */
   telemetry?: Telemetry;
+  /** Where the forge's hourly count and limit lines go (default: nowhere). */
+  log?: ServiceContext['log'];
 }
 
 /** The `OTEL_*` variables could not be used (fixed text; a header value is never quoted). */
@@ -707,7 +709,11 @@ export async function conformanceAdapters(
  * (C1: the same App key as the forge, held in this process only). Null without `deploy.tracker`:
  * the service then keeps the fail-closed placeholder (`notWiredLaunchParts`) and v0.7's intake.
  */
-export function trackerFromDeploy(config: ServiceConfig, privateKey: string): Tracker | null {
+export function trackerFromDeploy(
+  config: ServiceConfig,
+  privateKey: string,
+  allowance = new GitHubAllowance(),
+): Tracker | null {
   const t = config.deploy?.tracker;
   if (!t) return null;
   try {
@@ -717,6 +723,7 @@ export function trackerFromDeploy(config: ServiceConfig, privateKey: string): Tr
       repo: { owner: t.repo.owner, name: t.repo.name },
       keyPrefix: t.keyPrefix,
       label: t.label,
+      allowanceHook: (owner) => allowance.hook(owner),
     });
   } catch (e) {
     // The adapter's messages name the option, never the key.
@@ -732,6 +739,7 @@ export function trackerFromDeploy(config: ServiceConfig, privateKey: string): Tr
 export function appTrackerFromDeploy(
   config: ServiceConfig,
   privateKey: string,
+  allowance = new GitHubAllowance(),
 ): ((repo: Repo, keyPrefix: string) => Tracker) | null {
   const t = config.deploy?.tracker;
   if (!t) return null;
@@ -742,6 +750,7 @@ export function appTrackerFromDeploy(
       repo: { owner: repo.owner, name: repo.name },
       keyPrefix,
       label: t.label,
+      allowanceHook: (owner) => allowance.hook(owner),
     });
 }
 
@@ -961,7 +970,12 @@ export function defencePortsFor(
 /** The real adapters for `startService`. Reads the App key from its 0600 file; makes no network call. */
 export async function createAdapters(config: ServiceConfig, opts: WiringOptions = {}): Promise<ServiceAdapters> {
   const privateKey = (await readPrivateFile(config.githubApp.privateKeyPath)).toString('utf8');
+  // One for the forge and every tracker: GitHub counts the installation's calls together.
+  const allowance = new GitHubAllowance((event, fields) =>
+    event === 'forge.limit_reached' ? opts.log?.warn(event, fields) : opts.log?.info(event, fields),
+  );
   const forge = createGitHubForge({
+    allowance,
     appId: config.githubApp.appId,
     clientId: config.githubApp.clientId,
     // Review M1: user sessions are proved with the identity-only client, never the factory App.
@@ -984,10 +998,10 @@ export async function createAdapters(config: ServiceConfig, opts: WiringOptions 
       : {}),
   });
   // v0.8: the tracker door and the dump store, when the deployment names them.
-  const tracker = trackerFromDeploy(config, privateKey);
+  const tracker = trackerFromDeploy(config, privateKey, allowance);
   const dumpStore = dumpStoreOf(config);
   // AU-2: app trackers use the same App key and label as the control tracker (built on first use).
-  const appTracker = appTrackerFromDeploy(config, privateKey);
+  const appTracker = appTrackerFromDeploy(config, privateKey, allowance);
   return {
     forge,
     ...places,
