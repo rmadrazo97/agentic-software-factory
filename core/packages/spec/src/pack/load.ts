@@ -2,7 +2,7 @@
 // files. **Files only**: the input is a map of paths to bytes, and only `pack.yaml`, `agents/`,
 // `skills/`, `kit/` and `policies/` are read, as text or YAML data. Nothing from the tree is
 // imported, required, built, evaluated or executed; `package.json`, `.js` and every other file
-// is never looked at. `triageStdin` is built from a text template with exactly one placeholder,
+// is never looked at. `triageStdin` is built from a text template with exactly one request placeholder,
 // replaced by concatenation (no pattern, no evaluation). The onboarding scripts are returned as
 // text for the sandbox; the service never runs them.
 // v0.5 (plan-v0.5 §4): the implementer's `spec.tools` is read into `PackAgent.tools`, held to the
@@ -25,7 +25,7 @@ import type {
   PolicySpec,
   SpecProblem,
 } from '@asf/api';
-import { findHiddenText, formatSpecProblem, TRIAGE_STDIN_PLACEHOLDER } from '@asf/api';
+import { findHiddenText, formatSpecProblem, TRIAGE_NOTES_PLACEHOLDER, TRIAGE_STDIN_PLACEHOLDER } from '@asf/api';
 import { policySpecOf } from '../combine.js';
 import type { Agent } from '../generated/agent.js';
 import type { Policy } from '../generated/policy.js';
@@ -237,8 +237,14 @@ function readStdin(r: Reader): Stdin | null {
   return v as Stdin;
 }
 
-/** The text before the one placeholder; the masked request follows it to the end of input. */
-function readTriageStdin(r: Reader): string | null {
+/** The template's fixed text: up to the notes' line (null: it has none), and from there to the request. */
+interface TriageTemplate {
+  readonly beforeNotes: string | null;
+  readonly beforeRequest: string;
+}
+
+/** The text before the request's placeholder; the masked request follows it to the end of input. */
+function readTriageStdin(r: Reader): TriageTemplate | null {
   const file = PACK_TRIAGE_STDIN_FILE;
   const text = r.text(file, PACK_TEXT_MAX_BYTES);
   if (text === null) return null;
@@ -263,7 +269,55 @@ function readTriageStdin(r: Reader): string | null {
     r.add('pack.triage-stdin', file, null, 'the template has no text before the request', 'Frame the request.');
     return null;
   }
-  return prefix;
+  const around = prefix.split(TRIAGE_NOTES_PLACEHOLDER);
+  if (around.length === 1) return { beforeNotes: null, beforeRequest: prefix };
+  if (around.length !== 2) {
+    r.add(
+      'pack.triage-stdin',
+      file,
+      null,
+      `the template may hold ${TRIAGE_NOTES_PLACEHOLDER} once (found ${around.length - 1})`,
+      'Keep one place for the notes.',
+    );
+    return null;
+  }
+  const [before, after] = around as [string, string];
+  // A line of its own, so without notes the whole line goes and nothing of it is left behind.
+  if (!(before === '' || before.endsWith('\n')) || !after.startsWith('\n')) {
+    r.add(
+      'pack.triage-stdin',
+      file,
+      null,
+      `${TRIAGE_NOTES_PLACEHOLDER} must be alone on its line`,
+      'Give it its own line.',
+    );
+    return null;
+  }
+  if (after.trim() === '') {
+    r.add(
+      'pack.triage-stdin',
+      file,
+      null,
+      'the template has no text between the notes and the request',
+      'Frame the request.',
+    );
+    return null;
+  }
+  return { beforeNotes: before, beforeRequest: after.slice(1) };
+}
+
+/**
+ * `CorePack.triageStdin`, and `triageNotes` when the template has a place for notes. Concatenation
+ * only: the notes and the request are never a pattern, a replacement string or a template.
+ */
+function triageStdinOf(t: TriageTemplate): Pick<CorePack, 'triageStdin' | 'triageNotes'> {
+  const { beforeNotes, beforeRequest } = t;
+  if (beforeNotes === null) return { triageStdin: (maskedRequest) => beforeRequest + maskedRequest };
+  return {
+    triageStdin: (maskedRequest, notes = '') =>
+      `${beforeNotes}${notes === '' ? '' : `${notes}\n`}${beforeRequest}${maskedRequest}`,
+    triageNotes: true,
+  };
 }
 
 function safeRel(rel: string): boolean {
@@ -398,7 +452,7 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
       }
     }
   }
-  const triagePrefix = readTriageStdin(r);
+  const triageTemplate = readTriageStdin(r);
   const scripts = readScripts(r, [...present.keys()]);
   // autonomy AU-6: the checks rule, read when shipped (an older tag has none: nothing is appended).
   const checksRule = present.has(PACK_CHECKS_RULE_FILE) ? readChecksRule(r) : undefined;
@@ -413,7 +467,7 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
     answer?.card === '' ||
     kit === null ||
     stdin === null ||
-    triagePrefix === null ||
+    triageTemplate === null ||
     scripts === null ||
     PACK_SKILLS.some((n) => skills[n] === null) ||
     [...optional.values()].some((b) => b === null) ||
@@ -498,8 +552,7 @@ export function loadPack(i: LoadPackInput): PackLoadResult {
     }),
     kitText: Object.freeze(kitText),
     stdin: Object.freeze({ ...stdin }),
-    // Concatenation only: the request is never a pattern or a replacement string.
-    triageStdin: (maskedRequest: string): string => triagePrefix + maskedRequest,
+    ...triageStdinOf(triageTemplate),
     sessionKitText: compose(PACK_SESSION_COMPOSITION) as string,
     onboardScripts: Object.freeze(scripts),
     source: ((o) => (o ? Object.freeze(o) : null))(originOf(i)),
