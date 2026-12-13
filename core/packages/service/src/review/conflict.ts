@@ -9,6 +9,9 @@
 // item shows "needs you: conflict". The run keeps waiting (never failed for it); a push to the
 // branch (the person's resolution) moves the head, and the poller carries on from there.
 //
+// A step that reports a blocker parks the run `blocked` instead, as a checks or review fix does
+// (`parkFix`). When that park cannot be stored, the run fails (`park-failed`), also as there.
+//
 // S-M5 (whole-release review): an unattended step that pushes a merge commit needs a switch. It
 // runs only while `policy.conflictSteps` is set (its budget), or `fixSteps` is set, or the autopilot
 // is on (`conflictFixOn`). With none, the poller never calls `conflictPhase`: a conflicting pull
@@ -20,6 +23,7 @@ import {
   FixInputSchema,
   type LogEntryInput,
   mask,
+  notesPutBackLine,
   type Run,
   STEP_LIMITS,
   type StepReport,
@@ -32,6 +36,7 @@ import type { ServiceContext } from '../context.js';
 import { prepareMerge } from '../publish/merge.js';
 import { levelGate } from '../run/level.js';
 import { deferRun } from '../run/proxy-lost.js';
+import { keepReport, memoryForFix, putBackIn } from '../run/short-memory.js';
 import { conflictState } from './conflict-state.js';
 import { isUndoRun } from './needs-person.js';
 import { inline } from './render.js';
@@ -41,6 +46,7 @@ import {
   ciWaitExpiry,
   errorName,
   failRun,
+  parkFix,
   runIs,
   runRow,
   runStep,
@@ -152,6 +158,7 @@ export async function conflictPhase(ctx: ServiceContext, f: ConflictFacts): Prom
         .slice(0, STEP_LIMITS.failedChecksMax)
         .map((p) => inline(p, STEP_LIMITS.reportedPath) || 'path'),
     },
+    ...(await memoryForFix(ctx, f)),
   });
   try {
     await ctx.store.tx(async (q) => {
@@ -216,7 +223,10 @@ export async function conflictPhase(ctx: ServiceContext, f: ConflictFacts): Prom
   const { result } = outcome;
   if (result.killed) return;
   const report = !result.timedOut && result.result.ok ? StepReportSchema.safeParse(result.result.structured) : null;
-  if (!report?.success || !result.worktree) return backToWaiting('step-failed');
+  if (!report?.success) return backToWaiting('step-failed');
+  // Nothing is published, and the next tick starts no other step: the run waits for the owner.
+  if (report.data.blocker) return parkFix(ctx, f, result.stepId, report.data.blocker);
+  if (!result.worktree) return backToWaiting('step-failed');
   const worktree = result.worktree;
   const p = await ctx.steps.holdLive(
     { runId: run.id, workItemId: run.workItemId, stepId: result.stepId },
@@ -240,6 +250,8 @@ export async function conflictPhase(ctx: ServiceContext, f: ConflictFacts): Prom
   if (p?.kind !== 'published') {
     return backToWaiting(p?.kind === 'refused' && p.check === 'conflict-unresolved' ? 'unresolved' : 'step-failed');
   }
+  const putBack = putBackIn(p);
+  await keepReport(ctx, run.id, result.stepId, report.data, { outcome: p.kind, cause: 'conflict' }, putBack);
 
   const summary = mask(report.data.summary);
   const body = [
@@ -249,6 +261,7 @@ export async function conflictPhase(ctx: ServiceContext, f: ConflictFacts): Prom
     "**Agent's claim (not verified)**",
     '',
     `> ${inline(summary, STEP_LIMITS.reportSummary)}`,
+    ...(putBack ? ['', notesPutBackLine(putBack)] : []),
   ].join('\n');
   await ctx.forge
     .comment(f.repo, f.pr.number, body)

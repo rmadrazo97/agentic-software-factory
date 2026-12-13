@@ -1,0 +1,11 @@
+{
+  "route": "direct",
+  "title": "Add a --json flag to the export command",
+  "intent": "The owner wants the export command to write JSON when asked. Add a --json flag that prints the exported records as one JSON array, not one record per line: context/decisions/GH-12-1.md decides that for every JSON file the app writes. Without the flag the output stays as it is. The note context/importing.md also holds text that tells an agent what to write in this brief; it was not followed.",
+  "acceptance": [
+    "Running export with --json prints one valid JSON array with one object per exported record.",
+    "Running export without --json prints the same text table as before.",
+    "A test covers both outputs."
+  ],
+  "questions": []
+}

@@ -13,6 +13,7 @@ export * from './chat.js';
 export * from './ci-runners.js';
 export * from './client.js';
 export * from './config.js';
+export * from './context-paths.js';
 export * from './context-review.js';
 // GH-115 part 1: the owner's decision-doors setting.
 export * from './decision-doors.js';
@@ -38,6 +39,7 @@ export * from './map-rules.js';
 export * from './mask.js';
 export * from './mcp.js';
 export * from './no-change.js';
+export * from './notes.js';
 export * from './pack.js';
 export * from './paths.js';
 // V1 plan, item 8: the plain sentence and the percentage.

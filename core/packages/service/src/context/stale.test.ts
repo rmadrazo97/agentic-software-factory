@@ -45,6 +45,15 @@ async function repo(): Promise<{ gitDir: string; commits: string[] }> {
 }
 
 describe('curator: context at a commit', () => {
+  it('never reads the service’s recent notes, at the root or under an app', async () => {
+    const { gitDir, commits } = await repo();
+    const files = { 'context/recent/2026-12-13-GH-1.md': '# R\n', 'apps/web/Context/Recent/AGENTS.md': '# R\n' };
+    const head = await commitFiles(gitDir, { parent: commits[2] as string, files, message: 'notes' });
+    const r = await readRepoContext(gitDir, head);
+    expect(r.files.filter((f) => /recent/iu.test(f.path))).toEqual([]);
+    expect(looksLikeContext('context/recent/2026-12-13-GH-1.md')).toBe(false);
+  });
+
   it('reads tracked paths and context files only, with the staleness count', async () => {
     const { gitDir, commits } = await repo();
     const head = commits[2] as string;

@@ -49,6 +49,8 @@ export interface UndoInput {
   deny: readonly string[];
   /** Paths the run may not change (an app in a shared repo); absent or null: none. */
   exclude?: PathExclusion | null;
+  /** The repo's app roots, as the publisher has them. */
+  appRoots?: readonly string[];
 }
 
 /** A change that goes away. The title is what its author wrote: data, to mask before display. */
@@ -261,7 +263,15 @@ async function exported(i: UndoInput, commit: string): Promise<ExportResult | Ta
   const reader = new BlobReader(scratch.gitDir);
   try {
     const parent = await classifyParent(scratch.gitDir, i.head, i.deny, reader, i.exclude);
-    return await exportTree({ scratch, reader, parentCommit: i.head, parent, entries: tar.entries, deny: i.deny });
+    return await exportTree({
+      scratch,
+      reader,
+      parentCommit: i.head,
+      parent,
+      entries: tar.entries,
+      deny: i.deny,
+      appRoots: i.appRoots ?? [],
+    });
   } finally {
     reader.close();
     await scratch.cleanup();

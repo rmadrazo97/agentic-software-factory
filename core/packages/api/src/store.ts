@@ -672,7 +672,7 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
       signedInAt?: Date;
       /**
        * GH-115 part 3: an `adjust { mode: 'accept' }`: the draft's questions and the owner's answers,
-       * masked JSON in the parked formats (`ParkedQuestionsSchema`, `ParkedAnswersSchema`). Stored as
+       * masked JSON in the parked formats (`ParkedQuestionsSchema`, `StoredAnswersSchema`). Stored as
        * the new run's `question` and `answer` text rows (`question_text_id`, `answer_text_id`), so
        * the run's first step reads them as settled answers, as after `answer`; `count` is logged as
        * `brief.accepted.answers`. Absent: a plain accept, unchanged.
@@ -1200,9 +1200,10 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
   }): Promise<RunLogEntry | null>;
   /**
    * GH-144: the run's newest log row of `event` (highest id); null when it has none. Read from the
-   * newest row back, so it does not depend on how long the run's log is.
+   * newest row back, so it does not depend on how long the run's log is. `has`: the newest one whose
+   * `data` has that field.
    */
-  latestRunLog(f: { runId: string; event: LogEventName }): Promise<RunLogEntry | null>;
+  latestRunLog(f: { runId: string; event: LogEventName; has?: string }): Promise<RunLogEntry | null>;
   // AU-12 (#22): batched reads for the digest, one query where it read once per item or run.
   /** The runs with these IDs, in no order; unknown or malformed IDs are left out. At most 1000 IDs. */
   getRuns(ids: readonly string[]): Promise<Run[]>;

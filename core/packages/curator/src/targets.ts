@@ -6,6 +6,7 @@ import {
   FORBIDDEN_PATHS,
   forbiddenClass,
   hasHiddenPathCodePoint,
+  isReservedNotePath,
   matchAny,
   matchGlob,
   NEVER_AUTO_MERGE_PATHS,
@@ -28,7 +29,9 @@ export type TargetRefusal =
   /** Not a context file by the design's names (`AGENTS.md`, `context/**.md`). */
   | 'not-context'
   /** `context/decisions/**`: appended, never edited; a new decision supersedes. */
-  | 'decision-record';
+  | 'decision-record'
+  /** A name only the service writes (`isReservedNotePath`): `context/recent/**`, `context/decisions/<key>-<n>.md`. */
+  | 'service-note';
 
 const DEFINITION_FOLDERS = ['skills', 'agents', '.agents'];
 
@@ -111,13 +114,15 @@ export function targetRefusal(
     if (!(scope === '' || appRoots.includes(scope))) return 'not-context';
     if (matchGlob(`${scope === '' ? '' : `${scope}/`}context/decisions/**`, path)) return 'decision-record';
   }
+  // After the records: the curator still reads a kept answer there, and nothing in `recent/`.
+  if (isReservedNotePath(path, appRoots)) return 'service-note';
   return null;
 }
 
-/** True when `path` is a scope's context file the scan reads. */
+/** True when `path` is a scope's context file, one the curator leaves alone included. */
 export function isContextPath(path: string, appRoots: readonly string[]): boolean {
   const r = targetRefusal(path, [], appRoots);
-  return r === null || r === 'decision-record';
+  return r === null || r === 'decision-record' || r === 'service-note';
 }
 
 /** The app root a scope sits in (longest match), or null outside every app. */

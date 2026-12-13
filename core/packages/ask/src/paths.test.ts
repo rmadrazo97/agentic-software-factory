@@ -1,7 +1,8 @@
 // The mount's path rule (ASK-1), as a table: allowlist first, then refusals; case and Unicode
 // variants of denied and forbidden paths are refused too.
+import { contextReviewScope } from '@asf/api';
 import { describe, expect, it } from 'vitest';
-import { mountRefusal } from './paths.js';
+import { isMountable, mountRefusal } from './paths.js';
 
 const DENY = ['context/secret/**', 'private'];
 
@@ -58,6 +59,28 @@ describe('mountRefusal', () => {
     ['context/‮gnp.md', 'hidden-code-point'],
   ] as const)('%s → %s', (path, want) => {
     expect(mountRefusal(path, DENY)).toBe(want);
+  });
+
+  it('a recent note is never mounted, at the repo root or an app root, whatever the case', () => {
+    const scope = contextReviewScope(['apps/web']);
+    for (const p of [
+      'context/recent/2026-12-01-GH-7.md',
+      'context/recent/AGENTS.md',
+      'context/Recent/deep/a.md',
+      'context/ｒecent/a.md',
+      'context/recent./a.md',
+      'apps/web/context/recent/2026-12-01-WEB-7.md',
+      'apps/web/context/RECENT/a.md',
+    ]) {
+      expect(mountRefusal(p, [], scope), p).toBe('recent');
+      expect(isMountable(p, [], scope), p).toBe(false);
+    }
+    // Only that folder: what stays true is mounted as before, and so is code that happens to share the name.
+    for (const p of ['context/decisions/GH-7-1.md', 'context/recently.md', 'src/context/recent/AGENTS.md']) {
+      expect(mountRefusal(p, [], scope), p).toBeNull();
+    }
+    // A denied one keeps its own answer.
+    expect(mountRefusal('context/recent/a.md', ['context/recent/**'])).toBe('denied');
   });
 
   it('an app root named in the scope does not bring its fixtures back in', () => {

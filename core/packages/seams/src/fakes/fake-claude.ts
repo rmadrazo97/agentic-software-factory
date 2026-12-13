@@ -325,7 +325,7 @@ else if (behaviour === 'double-fork') {
   const level = typeof behaviour === 'string' && behaviour === 'onboard:2' ? 2 : 1;
   const firstLine = stdin.split('\\n').map((l) => l.trim()).find(Boolean) || 'Request';
   const defaults = {
-    triage: { route: 'direct', title: firstLine.slice(0, 80), intent: (stdin.trim() || 'Request').slice(0, 2000), acceptance: [CRITERION], questions: [] },
+    triage: { route: 'direct', title: firstLine.slice(0, 80), intent: (stdin.split('----- REQUEST -----\\n').pop().trim() || 'Request').slice(0, 2000), acceptance: [CRITERION], questions: [] },
     build: { summary: 'Fake claude edited ${FAKE_CLAUDE_EDIT_FILE}.', testsRun: [{ command: 'true', passed: true }] },
     verify: { verdict: 'pass', summary: 'Fake review.', acceptance: [], risks: [], focus: [] },
     scan: { verdict: 'benign', raiseKey: null },

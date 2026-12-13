@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { AnswerOutputSchema } from './ask.js';
 import { CandidateSchema, ContextReviewInputSchema } from './context-review.js';
 import { AppNameSchema, RepoSchema, ShaSchema, TimestampSchema, WorkItemKeySchema } from './ids.js';
-import { DedupeKeySchema } from './raise.js';
+import { bounded, DedupeKeySchema } from './raise.js';
 // AU-16: the brief's classification.
 import { BRIEF_KINDS, RISK_LEVELS } from './risk.js';
 import {
@@ -153,6 +153,8 @@ export const STEP_LIMITS = {
   specTurns: 40,
   /** v0.3 §3.1: one answer's text (`answer` action, `SpecInput.answers[].answer`). */
   answer: 1000,
+  /** A sentence the owner asks to remember with an answer (`RememberSchema`). */
+  remember: 300,
   /** v0.3 §3.2 *(ours)*: a Program's `spec` step returns 1 to 5 specs. */
   specsMax: 5,
   /** v0.3 §3.4: `OnboardReport.commands` and `.gaps`. */
@@ -804,20 +806,16 @@ export type CheckStatus = (typeof CHECK_STATUSES)[number];
 /**
  * v0.3 §3.1: the requester's answers as a `spec` step reads them: each parked question (by its
  * 1-based `n`) with the answer, masked (a `recommended` answer resolved to the question's own
- * recommendation). Also the body of the `answer` text row (`ParkedAnswersSchema`).
+ * recommendation). The `answer` text row holds these too (`StoredAnswersSchema`).
  */
-const SpecAnswersSchema = z
-  .array(
-    z
-      .object({
-        n: z.number().int().min(1).max(STEP_LIMITS.questionsMax),
-        question: text(STEP_LIMITS.question),
-        answer: text(STEP_LIMITS.answer),
-      })
-      .strict(),
-  )
-  .min(1)
-  .max(STEP_LIMITS.questionsMax);
+const SpecAnswerSchema = z
+  .object({
+    n: z.number().int().min(1).max(STEP_LIMITS.questionsMax),
+    question: text(STEP_LIMITS.question),
+    answer: text(STEP_LIMITS.answer),
+  })
+  .strict();
+const SpecAnswersSchema = z.array(SpecAnswerSchema).min(1).max(STEP_LIMITS.questionsMax);
 
 /**
  * v0.3 §3.1 step 7: the spec a `build` (or `verify`) step works from, when the run is on route
@@ -989,11 +987,39 @@ export const ParkedQuestionsSchema = z.array(SpecQuestionSchema).min(1).max(STEP
 export type ParkedQuestions = z.infer<typeof ParkedQuestionsSchema>;
 
 /**
- * The `answer` text row (§3.1 step 3; `runs.answer_text_id`): exactly `SpecInput.answers`, every
- * parked question once. Written by intake (`answer`), read by the run module for the next `spec`
- * step's input. Masked before it is stored.
+ * What the owner asks to remember with one answer: `true`, the question and its answer as they are, or
+ * one line in the owner's own words. Absent: nothing (never `false`). Only the shape is checked here:
+ * whoever stores it masks it, and whoever writes it to a file checks it for hidden and control characters
+ * and markup first.
  */
-export const ParkedAnswersSchema = SpecAnswersSchema;
+export const RememberSchema = z.union([
+  z.literal(true),
+  bounded(STEP_LIMITS.remember, { nonBlank: true, oneLine: true }),
+]);
+export type Remember = z.infer<typeof RememberSchema>;
+
+/**
+ * The `answer` text row (§3.1 step 3; `runs.answer_text_id`): `SpecInput.answers`, every parked
+ * question once, each with what the owner asked to remember of it. Written by intake (`answer`, an
+ * accept with answers). Masked before it is stored. A step never gets `remember`: read the row for one
+ * with `ParkedAnswersSchema`.
+ */
+export const StoredAnswersSchema = z
+  .array(SpecAnswerSchema.extend({ remember: RememberSchema.optional() }).strict())
+  .min(1)
+  .max(STEP_LIMITS.questionsMax);
+export type StoredAnswers = z.infer<typeof StoredAnswersSchema>;
+
+/** The stored answers as a step gets them: the question and the answer alone. */
+export function stepAnswersOf(stored: Readonly<StoredAnswers>): z.infer<typeof SpecAnswersSchema> {
+  return stored.map(({ n, question, answer }) => ({ n, question, answer }));
+}
+
+/**
+ * The same row, read for a step's input (the run module): exactly `SpecInput.answers`
+ * (`stepAnswersOf`). What is to be remembered is read with `StoredAnswersSchema`.
+ */
+export const ParkedAnswersSchema = StoredAnswersSchema.transform(stepAnswersOf);
 export type ParkedAnswers = z.infer<typeof ParkedAnswersSchema>;
 
 /**

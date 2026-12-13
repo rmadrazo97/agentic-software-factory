@@ -1,12 +1,14 @@
 // A plain accept of a plan with questions, through the real accept and the worker: the build gets each
 // question with its suggestion. Route Spec is as before: nothing is stored, its own round stays open.
-import { type BuildInput, briefSha256, type DraftBrief } from '@asf/api';
+import { ACTIONS, type BuildInput, briefSha256, type DraftBrief } from '@asf/api';
+import { git } from '@asf/seams';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Caller, RunStepRequest } from '../context.js';
+import type { Caller, Publisher, RunStepRequest } from '../context.js';
 import { handleAccept, handleChatAccept } from '../intake/accept.js';
 import { handleAdjust } from '../intake/adjust.js';
 import { decisionNoncesOf } from '../intake/decision-nonce.js';
 import { doorItem } from '../items/testing/door-item.js';
+import { createPublisher } from '../publish/index.js';
 import { BRIEF, caller, DAY, hasDatabase, makeWorld, OWNER, OWNER_ACTOR, type World } from './testing/env.js';
 
 const USER_TOKEN = 'ghu_AnswersOwnerToken0123456789abcdefABCD';
@@ -66,6 +68,50 @@ describe.skipIf(!hasDatabase)('a plain accept of a plan with questions', () => {
       expect((await buildInput(made, steps, item.key)).answers).toEqual(SUGGESTED);
     });
   }
+
+  it('an answer to remember goes from adjust to a file on the branch, and status says so', async () => {
+    const { w: made } = await world('ans_keep');
+    const { store, forge, ctx, applied, repo } = made;
+    (ctx as { publisher: Publisher }).publisher = createPublisher({ store, forge, factory: applied, mask: ctx.mask });
+    const { item, input } = await draftOf(made, { ...BRIEF, questions: QUESTIONS });
+    const answers = [
+      { n: 1, text: 'CSV', remember: 'Exports are CSV.' },
+      { n: 2, text: 'Yes.' },
+    ];
+    await handleAdjust(ctx, { ...input, mode: 'accept', answers }, caller());
+    const said = async () => {
+      const s = ACTIONS.status.output.parse(await made.http.call('status', { key: item.key }));
+      return s.kind === 'item' ? s.remembers : null;
+    };
+    expect(await said()).toEqual({ count: 1, state: 'when-merged' });
+    made.harness.setScript({ behaviour: 'edit', key: item.key });
+    await made.run.worker.tick();
+    const run = (await store.listRuns({ workItemId: item.id }))[0];
+    const path = `context/decisions/${item.key}-1.md`;
+    const shown = await git(['show', `${run?.headSha}:${path}`], { gitDir: forge.originDir(repo) });
+    expect(shown.stdout).toBe('# Which format?\n\nDecided: Exports are CSV.\n');
+    const done = await store.latestRunLog({ runId: run?.id as string, event: 'publish.done' });
+    expect(done?.data).toMatchObject({ remember: { kept: 1, lost: 0 } });
+    expect(await said()).toEqual({ count: 1, state: 'when-merged' });
+  });
+
+  it('a build that only changed the factory’s own notes ends with that as its reason', async () => {
+    const { w: made } = await world('ans_back');
+    const { store, ctx } = made;
+    const publishStep = async () => ({ kind: 'unchanged' as const, notesPutBack: 1 });
+    (ctx as { publisher: Publisher }).publisher = {
+      ...ctx.publisher,
+      checkout: ctx.publisher.checkout.bind(ctx.publisher),
+      publishStep,
+    };
+    const { item, input } = await draftOf(made, BRIEF);
+    const { runId } = await handleAccept(ctx, input, caller());
+    made.harness.setScript({ behaviour: 'edit', key: item.key });
+    await made.run.worker.tick();
+    expect(await store.getRun(runId)).toMatchObject({ state: 'failed', reason: 'no-change' });
+    const row = await store.latestRunLog({ runId, event: 'run.no_change' });
+    expect(row?.data).toMatchObject({ next: 'close', reason: expect.stringContaining("the factory's own notes") });
+  });
 
   it('every door that accepts one stores the same: the page, the console and chat', async () => {
     const { w: made } = await world('ans_doors');

@@ -1,9 +1,10 @@
 // The parked-question texts of plan-v0.3 §3.1 (invariant 21). Pure: no store, no forge.
 // - The `question` text row (written by `Parked.park`, V3-10) is masked JSON: the questions in
 //   order, `n` being the 1-based position. `{ questions: [...] }` is read the same way.
-// - The `answer` text row (written here, read by the next `spec` step's input only) is masked JSON
-//   in exactly `SpecInput.answers`' shape: `[{ n, question, answer }]`, a recommended answer
-//   resolved to its text, so the step input needs no second lookup.
+// - The `answer` text row (written here, read by a step's input and by the publisher's notes) is masked
+//   JSON in `SpecInput.answers`' shape: `[{ n, question, answer }]`, a recommended answer resolved to
+//   its text, so the step input needs no second lookup. An answer may also carry `remember`, which no
+//   step input has.
 import {
   type AnswerItem,
   MASK_RULES,
@@ -12,6 +13,8 @@ import {
   ParkedQuestionsSchema,
   type SpecQuestion,
   STEP_LIMITS,
+  type StoredAnswers,
+  StoredAnswersSchema,
 } from '@asf/api';
 import { z } from 'zod';
 
@@ -32,6 +35,16 @@ export function parseParkedQuestions(text: string | null): SpecQuestion[] | null
   const r = ParkedTextSchema.safeParse(raw);
   if (!r.success) return null;
   return Array.isArray(r.data) ? r.data : r.data.questions;
+}
+
+/** The answers of an `answer` text row with what to remember of them, or null when it is gone or not that shape. */
+export function parseStoredAnswers(text: string | null): StoredAnswers | null {
+  if (text === null) return null;
+  try {
+    return StoredAnswersSchema.safeParse(JSON.parse(text)).data ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** Masks and caps at `max` UTF-16 units (an ellipsis marks a cut); never empty. */

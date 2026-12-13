@@ -1,7 +1,7 @@
 // Golden step inputs and outputs (`golden/<kind>/<case>/`). Hand-written, not recorded: they pin
 // what each skill is meant to return and must parse against the `api` shapes, so a shape change
 // that breaks the skills' contract fails the pack lint.
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   AppNameSchema,
@@ -75,6 +75,8 @@ function raiseConsistency(input: RaiseGoldenInput, output: unknown): string[] {
 }
 
 const REQUEST_FILE = 'request.txt';
+/** The app's notes of a triage case, framed as the service hands them over; a case may have none. */
+export const NOTES_FILE = 'notes.txt';
 const INPUT_FILE = 'input.json';
 const OUTPUT_FILE = 'output.json';
 
@@ -275,6 +277,13 @@ export function checkGolden(root: string): PackProblem[] {
             'golden-input',
             `the request must hold 1 to ${STEP_LIMITS.requestText} characters`,
           );
+        }
+        if (existsSync(join(root, base, NOTES_FILE))) {
+          const notes = read(NOTES_FILE) ?? '';
+          problems.push(...checkText(`${base}/${NOTES_FILE}`, notes, { forgeNeutral: false }));
+          if (!/^----- (?:NOTE|RECENT ANSWERS) \S+ -----\n.+\n----- END OF NOTES -----\n$/su.test(notes)) {
+            add(`${base}/${NOTES_FILE}`, 'golden-input', 'each note needs its line, and the notes their last line');
+          }
         }
       } else {
         input = json(INPUT_FILE, 'golden-input');

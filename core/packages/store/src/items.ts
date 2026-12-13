@@ -45,14 +45,17 @@ export async function latestItemLog(
 }
 
 /**
- * GH-144: the run's newest log row of `event`; null when none. The index `(run_id, id)` is read
+ * GH-144: the run's newest log row of `event` (whose `data` has the field `has`, when given); null when none. The index `(run_id, id)` is read
  * backwards from the newest row, so the answer does not depend on how long the run's log is.
  */
-export async function latestRunLog(db: Db, f: { runId: string; event: string }): Promise<RunLogEntry | null> {
+export async function latestRunLog(
+  db: Db,
+  f: { runId: string; event: string; has?: string },
+): Promise<RunLogEntry | null> {
   if (!isUuid(f.runId)) return null;
   const rows = await db.query(
-    `SELECT ${LOG_COLUMNS} FROM run_log WHERE run_id = $1 AND event = $2 ORDER BY id DESC LIMIT 1`,
-    [f.runId, f.event],
+    `SELECT ${LOG_COLUMNS} FROM run_log WHERE run_id = $1 AND event = $2${f.has === undefined ? '' : ' AND data ? $3'} ORDER BY id DESC LIMIT 1`,
+    [f.runId, f.event, ...(f.has === undefined ? [] : [f.has])],
   );
   return rows[0] ? toLogEntry(rows[0]) : null;
 }

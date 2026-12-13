@@ -730,10 +730,16 @@ export const ConfigViewSchema = z
     lastFailedCommit: ShaSchema.nullable(),
     /** Problems of the last failed commit (the service keeps the last valid version). */
     problems: z.array(SpecProblemSchema),
-    /** v0.3: each app's allowed triggers (absent from an older service). */
+    /** v0.3: each app's allowed triggers (absent from an older service). `path`: its root in the repo, when it has one. */
     apps: z.array(
       z
-        .object({ name: AppNameSchema, repo: RepoSchema, url: z.url(), triggers: z.array(z.string()).optional() })
+        .object({
+          name: AppNameSchema,
+          repo: RepoSchema,
+          url: z.url(),
+          triggers: z.array(z.string()).optional(),
+          path: z.string().min(1).optional(),
+        })
         .strict(),
     ),
     runner: z

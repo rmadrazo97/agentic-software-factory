@@ -74,6 +74,8 @@ export async function scanSessionDiff(
   base: string,
   head: string,
   deny: readonly string[],
+  /** The repo's app roots (`appRootsOf`): each one's `context/**` is scanned too. */
+  appRoots: readonly string[] = [],
 ): Promise<SessionScan> {
   // Review m2: the App publishes the history, not only the net diff (invariant 9).
   const history = await scanSessionHistory(gitDir, base, head, deny);
@@ -108,7 +110,7 @@ export async function scanSessionDiff(
   const reached: string[] = [];
   const hidden = new Hits();
   for (const [path, target] of links) {
-    if (!isHiddenTextScopeFolded(path)) continue;
+    if (!isHiddenTextScopeFolded(path, appRoots)) continue;
     const r = resolveLink(path, target, links);
     if (!r.ok) {
       hidden.add(path);
@@ -123,7 +125,7 @@ export async function scanSessionDiff(
       else if (findHiddenText((await blob(gitDir, target.id)).toString('utf8')).length > 0) hidden.add(path);
     }
   }
-  const inScope = (p: string) => isHiddenTextScopeFolded(p) || reached.some((root) => within(p, root));
+  const inScope = (p: string) => isHiddenTextScopeFolded(p, appRoots) || reached.some((root) => within(p, root));
   for (const c of changed) {
     if (hasHiddenPathCodePoint(c.path)) {
       hidden.add(c.path);

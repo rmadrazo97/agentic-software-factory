@@ -21,6 +21,7 @@ import {
 } from '@asf/api';
 import { childEnv, claudeArgs, resolveAgentBinary, runInteractive, writeSessionFiles } from './claude.js';
 import { makeGit } from './git.js';
+import { sameRepo } from './origin.js';
 import {
   LAUNCHER_AGENTS,
   type LauncherAgent,
@@ -211,6 +212,7 @@ async function run(opts: StartOptions, deps: StartDeps): Promise<StartOutcome> {
     out,
     ...(run ? { run: { branch: run.branch, state: run.state, headSha: run.headSha, prNumber: run.prNumber } } : {}),
     ...(reviewed !== undefined ? { reviewed } : {}),
+    appRoots: config.apps.filter((a) => sameRepo(a.repo, app.repo)).flatMap((a) => a.path ?? []),
   });
 
   // The title is model output from untrusted request text: escape it before the terminal (review M3).

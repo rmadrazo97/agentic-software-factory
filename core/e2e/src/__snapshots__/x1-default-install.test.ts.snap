@@ -228,7 +228,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "adjust": {
       "consoleInput": "d66bc554d5876cbc0349f2cb11e8f699e0d62fe9c8a1324d23463e4522dc58c1",
-      "input": "db1c1c774b5ece2a994a0a90725ef010dcb62d974d23372d6011f04afc1634e7",
+      "input": "85ea8cd63a34cf0ccbed477c0622ac5540b0b465d4d7ded54cae38c044e2a2b7",
       "output": "951fa70ba2ad9f3622ce8c7012a44360a660788ab27048393627a33bb4d1bb74",
     },
     "answer": {
@@ -247,7 +247,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "config": {
       "input": "b15f72694b8394e15d0f075122cbce08cdd3299275cb6e7932463f322e1d1a1c",
-      "output": "dcffedf4f3b0cee9c5a1373641564487b62fb28bc5357978f077c1b854a82fcc",
+      "output": "0087797ef5994a691038c70f463bc1da9dbdafce5e9825240d886149b11dd3dc",
     },
     "digest": {
       "input": "f1af15926f1fcaca578fd2e5034146e0d42815278d3b47574bac3223b03f5b8a",
@@ -291,7 +291,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "status": {
       "input": "10102489f5a0154f5a42f65158e5efa062f4191d6dba3be91e9c7b91fe4f2ac1",
-      "output": "40c5d91b0593115cc987af229e1aa0a5bed9eb76cb1c865cd23672d7361b0258",
+      "output": "366e887582f3f01433772eb43d8c5f82667f58963eec5e2f8c129cf7a96fdd78",
     },
     "takeover": {
       "input": "8ee868a46c4fff33c0fc986e42c027739d7688f6fc1c3a233cde064722511bc6",
@@ -433,6 +433,9 @@ exports[`inv-X-1: the default install serves what v0.8 serves > the core pack’
     "golden/triage/injection/request.txt": "37c74bb5de607805e42e64f8ca1f47a818c10409ae3333dbb2505f91a72ca40a",
     "golden/triage/json-flag/output.json": "45fba6aba802187759f2eb7516a198717897156993b9c81be6626eaffef63bb0",
     "golden/triage/json-flag/request.txt": "900a37afdbc9965e15c30a2af05ee9329b7112a94f6f5192c9cf931db9931fa0",
+    "golden/triage/notes/notes.txt": "a3741437e745db247af29b0b727f43497559cbfc2dbb1ea65bcce340e24c6e6a",
+    "golden/triage/notes/output.json": "8c6a10eb220078f00f07a0e78b021602d79964689adc9e26235a7fa99d758d03",
+    "golden/triage/notes/request.txt": "3d3576ac05c26a67b8b8fb8a9da1212a6668ff154e9db0912acaa2ddd9b96d35",
     "golden/triage/program/output.json": "41e4dbbb5fd84e67ee79cc35e71d78396f39e47f0cf883c46fbd22c75575bc76",
     "golden/triage/program/request.txt": "a4e7d3efe29bbb68e26014d7e64ac01bea25aa60ca623e6dcb8a0efd70fa6669",
     "golden/triage/vague/output.json": "8bb0996d8b15435c25f0e9255ee614e3724752e7eca39cd15cb619dc94b48efd",
@@ -455,10 +458,10 @@ exports[`inv-X-1: the default install serves what v0.8 serves > the core pack’
     "golden/verify/weakened-test-script/output.json": "236643f1da9c9c9b2ed6e9ca500124568736b9f512fbc68766a5334be5052769",
   },
   "kitText": {
-    "build": "1967c8ca5e0f059b76011055f3e2a0ea0028a1519e41b44a5aca87c4e81b0b58",
-    "fix": "5b1c06a9228ce5989cb2666e2f22105403cb530f25f2bf318a605695af96be7b",
+    "build": "3fbe732af3050fb11402e8fb9788a7caea1fe4f6aae8d191013a1ce4ece8d0e2",
+    "fix": "dd85ce92207cf36e5012206646a1b3c5c59d88674ebe740f1585c3997d21f4d4",
     "onboard": "962b8d424663a4c6f0364d779c8b1863f0b2eb7f731a5531c891091c6b277bfe",
-    "spec": "3738c60c99ae2c38b78381d89b3d44cdeda5b6d4336c3314e9c4210d428c9fc7",
+    "spec": "7ba6ea51e686f1d4c73916c26bb237ac0511e3e1df5969cf6cf90f2076f17278",
     "triage": "29fc9fbca75bacda2c705cf271f0ac73312ec264aac025c96de2c4f637e183cf",
     "verify": "47b5f0e4c882f60a2472a6f8353c8d43a3b38292d3c24bfce4bb0d14644eaf0a",
   },

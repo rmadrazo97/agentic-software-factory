@@ -93,6 +93,11 @@ export function appRootsOf(config: MapView | null | undefined, repo: Repo): stri
     .map((a) => a.root);
 }
 
+/** The root of `app` in its repo, with no trailing `/`; `''` is the repo root, and so is every app's with MAP off. */
+export function appRootOf(config: Pick<EffectiveConfig, 'apps'>, app: string): string {
+  return ((Object.hasOwn(config.apps, app) && config.apps[app]?.path) || '').replace(/\/+$/u, '');
+}
+
 /**
  * `deny` (default: the applied `dataBoundaries.deny`) as the checkout, export and publish of
  * `repo` match it: with app roots, each entry as written and under every app root of the repo
