@@ -14,6 +14,7 @@ import {
   type CorePack,
   DELIVERED_ISOLATION,
   type DeployConfig,
+  decisionDoorOn,
   decisionDoorsOf,
   type EffectiveConfig,
   EGRESS_ORDER,
@@ -493,7 +494,12 @@ export function sessionMcpUrl(mcpUrl: string): string {
 }
 
 /** The `config` action's view of the applied configuration. */
-export async function buildConfigView(ctx: ServiceContext, mcpUrl: string): Promise<ConfigView> {
+export async function buildConfigView(
+  ctx: ServiceContext,
+  mcpUrl: string,
+  /** Whether the service holds the console door's token (GH-120). */
+  consoleToken = false,
+): Promise<ConfigView> {
   const state = await ctx.store.getFactoryState();
   const cfg = ctx.factory.current();
   return {
@@ -541,6 +547,9 @@ export async function buildConfigView(ctx: ServiceContext, mcpUrl: string): Prom
       doors: decisionDoorsOf(cfg),
       origin: cfg?.policy?.decisionDoorsSet === true ? 'policy' : 'default',
     },
+    ...(consoleToken && ctx.config.identityApp && decisionDoorOn(cfg, 'console')
+      ? { consoleSignIn: { clientId: ctx.config.identityApp.clientId, kind: ctx.config.identityApp.kind } }
+      : {}),
   };
 }
 
@@ -622,6 +631,7 @@ export async function configAction(
   ctx: ServiceContext,
   mcpUrl: string,
   input: { refresh?: boolean | undefined },
+  consoleToken = false,
 ): Promise<ConfigView> {
   if (input.refresh) {
     try {
@@ -630,5 +640,5 @@ export async function configAction(
       throw new ApiError('unavailable', 'the control repo could not be read', 'forge-unavailable');
     }
   }
-  return buildConfigView(ctx, mcpUrl);
+  return buildConfigView(ctx, mcpUrl, consoleToken);
 }

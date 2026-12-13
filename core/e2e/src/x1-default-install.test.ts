@@ -244,6 +244,10 @@
 //
 // The planning step's text: what it settles, assumes or asks, and which paths a run never changes.
 // Re-recorded for triage's kit, its skill and two golden answers only, for the owner's approved plan.
+//
+// GH-120: `config` output + optional `consoleSignIn {clientId, kind}`, the public client the console signs
+// the owner in with, present only when the console can decide. Only that output hash moved. Re-recorded for
+// it only.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

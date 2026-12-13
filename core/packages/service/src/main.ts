@@ -246,6 +246,7 @@ function coreModule(
   mcpUrl: () => string,
   now: () => Date,
   every: { applyMs: number; probeMs: number },
+  consoleToken: boolean,
 ): Module {
   // Start-up applies and probes right after this; the loop repeats each once its interval passes.
   let lastApply = now().getTime();
@@ -253,7 +254,7 @@ function coreModule(
   return {
     name: 'core',
     register(ctx, http) {
-      http.handle('config', (input) => configAction(ctx, mcpUrl(), input));
+      http.handle('config', (input) => configAction(ctx, mcpUrl(), input, consoleToken));
     },
     async tick(ctx) {
       const t = now().getTime();
@@ -708,6 +709,7 @@ export async function startService(
         applyMs: options.applyEveryMs ?? DEFAULT_APPLY_EVERY_MS,
         probeMs: options.probeEveryMs ?? DEFAULT_PROBE_EVERY_MS,
       },
+      consoleApiToken !== null,
     );
     const modules = orderModules([core, ...parts.modules]);
 

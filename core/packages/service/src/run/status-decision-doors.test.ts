@@ -160,4 +160,24 @@ describe('GH-115 part 1: decision doors in factory status', () => {
     expect(applied.current()).toBeNull();
     expect(await doorsOf(applied)).toEqual(['cli', 'console']);
   });
+
+  it('GH-120: the sign-in client, only when the console can really decide', async () => {
+    const identityApp = { clientId: 'Iv23identity', kind: 'github-app' as const };
+    const signIn = async (applied: FactoryConfig, token: boolean, app: typeof identityApp | undefined) => {
+      const ctx = ctxOf(applied);
+      const config = { ...ctx.config, ...(app ? { identityApp: app } : {}) };
+      const view = await buildConfigView({ ...ctx, config }, 'http://127.0.0.1:7462/mcp', token);
+      expect(ConfigViewSchema.safeParse(view).success).toBe(true);
+      return view.consoleSignIn;
+    };
+    await forge.addRepo(REPO, GOOD_FILES);
+    const applied = make();
+    await applied.refresh();
+    expect(await signIn(applied, true, identityApp)).toEqual(identityApp);
+    expect(await signIn(applied, false, identityApp)).toBeUndefined();
+    expect(await signIn(applied, true, undefined)).toBeUndefined();
+    await push({ '.factory/policies/local.yaml': withDoors('[cli, mcp]') });
+    expect((await applied.refresh()).applied).toBe(true);
+    expect(await signIn(applied, true, identityApp)).toBeUndefined();
+  });
 });

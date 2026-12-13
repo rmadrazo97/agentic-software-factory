@@ -767,6 +767,18 @@ export const ConfigViewSchema = z
      * and their origin. Absent: a service before GH-115.
      */
     decisionDoors: DecisionDoorsViewSchema.optional(),
+    /**
+     * GH-120: the identity-only GitHub client the console signs the owner in with (device flow; its
+     * client ID is public). Present only when the console can decide: its door is on, the service
+     * holds its token and that client is set. Absent: copy-the-command cards.
+     */
+    consoleSignIn: z
+      .object({
+        clientId: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/),
+        kind: z.enum(['github-app', 'oauth-app']),
+      })
+      .strict()
+      .optional(),
     /** What `factory start` needs (plan §10): the fixed kit start text and the loopback MCP door. */
     session: z.object({ kitText: z.string().min(1).max(20_000), mcpUrl: z.url() }).strict(),
     /**
