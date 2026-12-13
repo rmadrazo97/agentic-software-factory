@@ -1032,8 +1032,8 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
    * `created_at` is before `olderThan`, or more than `TEXT_TTL_DAYS` before the database's `now()`
    * (a backstop, review m3), and whose item has no run in `BRIEF_HOLDING_RUN_STATES` (*ours*, plan
    * §13 call 3: a running or waiting run's brief waits until the run ends; a queued run's does
-   * not, review m3). An accepted undo's brief stays: it holds no person's words, and `mergedUndos`
-   * reads it. `sha256`, version and acceptor stay. Returns the briefs redacted. The caller
+   * not, review m3). An accepted undo keeps `{ undo }`, which holds no text: `mergedUndos` reads
+   * it. `sha256`, version and acceptor stay. Returns the briefs redacted. The caller
    * writes `text.expired` when this or `deleteExpiredTexts` changed anything.
    */
   redactBriefs(i: { olderThan: Date }): Promise<number>;

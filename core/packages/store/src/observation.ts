@@ -211,15 +211,18 @@ export async function opaqueId(
  * executing or will resume or fix from. A `queued` run does not: it may wait without bound (a
  * paused factory, a backlog), so its brief is redacted on time and the start check then refuses it
  * `text-expired` (fatal). Besides the caller's `olderThan`, the database's own clock is a backstop
- * (as for `run_text`), so a service clock running behind cannot delay redaction. An accepted undo's
- * brief stays: no word in it is a person's (`undoBrief`), and `mergedUndos` reads it for as long as the change is gone.
+ * (as for `run_text`), so a service clock running behind cannot delay redaction. Of an accepted
+ * undo only `undo` is kept: it is keys, commits and a date, no text, and `mergedUndos` reads it for as
+ * long as the change is gone.
  */
 export async function redactBriefs(db: Db, i: { olderThan: Date }): Promise<number> {
   const olderThan = validDate(i.olderThan, 'olderThan');
   const rows = await db.query<{ n: number }>(
     `WITH gone AS (
-       UPDATE briefs b SET body = '{}'::jsonb, redacted_at = now()
-        WHERE b.redacted_at IS NULL AND NOT (b.status = 'accepted' AND jsonb_exists(b.body, 'undo'))
+       UPDATE briefs b SET redacted_at = now(),
+              body = CASE WHEN b.status = 'accepted' AND jsonb_exists(b.body, 'undo')
+                          THEN jsonb_build_object('undo', b.body -> 'undo') ELSE '{}'::jsonb END
+        WHERE b.redacted_at IS NULL
           AND (b.created_at < $1 OR b.created_at < now() - make_interval(days => $3))
           AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.work_item_id = b.work_item_id AND r.state = ANY($2::text[]))
        RETURNING 1)

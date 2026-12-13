@@ -374,7 +374,8 @@ export async function plainFields(
     paused,
     takenBackBy: known.takenBack === undefined ? await takenBackOf(ctx, item) : known.takenBack,
   };
-  return { plain: plainOf(facts), progress: progressOf(facts) };
+  // How far it got says nothing once the change is out again.
+  return { plain: plainOf(facts), ...(facts.takenBackBy ? {} : { progress: progressOf(facts) }) };
 }
 
 /**

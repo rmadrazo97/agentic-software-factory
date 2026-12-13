@@ -112,9 +112,12 @@ describe('factory status, top-down', () => {
       runState: 'done' as const,
       waitKind: null,
       updatedAt: `2026-12-1${3 - n}T09:00:00.000Z`,
-      plain: { text: 'Merged', who: 'nobody' as const },
-      progress: { percent: 100, step: 'live' as const },
-      ...(key === 'GH-8' ? { takenBackBy: 'GH-9', plain: { text: 'Taken back by GH-9', who: 'nobody' as const } } : {}),
+      ...(key === 'GH-8'
+        ? { takenBackBy: 'GH-9', plain: { text: 'Taken back by GH-9', who: 'nobody' as const } }
+        : {
+            plain: { text: 'Merged', who: 'nobody' as const },
+            progress: { percent: 100, step: 'live' as const },
+          }),
     }));
     const LIVE = [
       'Live',

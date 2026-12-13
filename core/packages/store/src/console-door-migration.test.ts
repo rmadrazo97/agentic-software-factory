@@ -52,7 +52,7 @@ const insertLog = (c: pg.Client, actor: string) =>
 describe('GH-115 console door migration file', () => {
   const text = readFileSync(`${migrationsDir}/${MIGRATION}`, 'utf8');
 
-  it('sorts after every earlier migration; only GH-143’s blocked and the undo step follow it', () => {
+  it('sorts after every earlier migration; only GH-143’s blocked and the undo’s two follow it', () => {
     const files = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort((a, b) => a.localeCompare(b));
@@ -60,6 +60,7 @@ describe('GH-115 console door migration file', () => {
     expect(files.slice(files.indexOf(MIGRATION) + 1)).toEqual([
       '20261213000002000_blocked.sql',
       '20261213000003000_undo_step.sql',
+      '20261213000004000_undo_kept.sql',
     ]);
   });
 

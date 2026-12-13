@@ -125,12 +125,18 @@ export async function getAcceptedBrief(db: Db, workItemId: string): Promise<Brie
   return rows[0] ? toBrief(rows[0]) : null;
 }
 
-/** An undo stored in a shape that no longer parses is left out: it names nothing that can be trusted. */
+/**
+ * By the merge's log row, as `updated_at` moves. A merge whose row is gone (12 months) is older than
+ * every other: those go by when they were asked for, as an undo of an undo is asked for after it.
+ * An undo stored in a shape that no longer parses is left out: it names nothing that can be trusted.
+ */
 export async function mergedUndos(db: Db): Promise<{ key: string; undo: BriefUndo }[]> {
   const rows = await db.query<{ key: string; undo: unknown }>(
     `SELECT i.key, b.body -> 'undo' AS undo FROM briefs b JOIN work_items i ON i.id = b.work_item_id
       WHERE i.state = 'merged' AND b.status = 'accepted' AND jsonb_exists(b.body, 'undo')
-      ORDER BY i.updated_at DESC, i.id`,
+      ORDER BY (SELECT max(l.id) FROM run_log l WHERE l.work_item_id = i.id
+                   AND l.event = 'merge.decision' AND l.data ->> 'merged' = 'true') DESC NULLS LAST,
+               i.created_at DESC, i.id`,
   );
   return rows.flatMap(({ key, undo }) => {
     const u = BriefUndoSchema.safeParse(undo);

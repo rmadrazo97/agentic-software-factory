@@ -142,7 +142,7 @@ export function toBrief(r: Row): Brief {
     acceptedBy: numOrNull(r.accepted_by),
     acceptedAt: dateOrNull(r.accepted_at),
     expiresAt: date(r.expires_at),
-    // v0.4 (§3.4 step 2): set only on a redacted brief, whose body is then `{}`.
+    // v0.4 (§3.4 step 2): set only on a redacted brief, whose body is then `{}`, or only the `undo` of an accepted one.
     ...(r.redacted_at === null || r.redacted_at === undefined ? {} : { redactedAt: date(r.redacted_at) }),
     // AU-1: when the version was written (an accept signal on the issue counts only after it).
     ...(r.created_at === null || r.created_at === undefined ? {} : { createdAt: date(r.created_at) }),

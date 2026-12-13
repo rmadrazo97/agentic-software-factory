@@ -175,11 +175,13 @@ async function requestsOf(ctx: ServiceContext, app: string, commits: string[], v
     const n = sha === null ? undefined : at.get(sha);
     if (n !== undefined && row.workItemId !== null) items.set(row.workItemId, n);
   }
-  const ids = [...items.keys()].slice(0, UNDO_KEYS_MAX);
-  const found = ids.length > 0 ? await ctx.store.getWorkItems(ids) : [];
+  const ids = [...items.keys()];
+  const found: WorkItem[] = [];
+  while (ids.length > 0) found.push(...(await ctx.store.getWorkItems(ids.splice(0, ITEMS_MAX))));
   return found
     .filter((i) => i.app === app)
     .sort((a, b) => (items.get(a.id) ?? 0) - (items.get(b.id) ?? 0) || a.key.localeCompare(b.key))
+    .slice(0, UNDO_KEYS_MAX)
     .map((i) => i.key);
 }
 

@@ -253,7 +253,8 @@ export const OpenItemRowSchema = z
     questionCount: z.number().int().nonnegative().optional(),
     /**
      * The request whose merged undo took this merged request's change out again; `plain.text` then says
-     * so ("Taken back by GH-5") and `state` stays `merged`. Absent: the change is live, or an older service.
+     * so ("Taken back by GH-5"), `state` stays `merged` and there is no `progress`. Absent: the change is
+     * live, or an older service.
      */
     takenBackBy: WorkItemKeySchema.optional(),
   })

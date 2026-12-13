@@ -86,6 +86,7 @@ describe('GH-105 no-change migration file', () => {
       '20261213000001000_console_door.sql',
       '20261213000002000_blocked.sql',
       '20261213000003000_undo_step.sql',
+      '20261213000004000_undo_kept.sql',
     ]);
   });
 

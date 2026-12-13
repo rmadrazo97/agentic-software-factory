@@ -17,7 +17,6 @@ import { plainOf, type Reader } from '../plain/plain.js';
 import type { Facts } from '../plain/progress.js';
 import type { DecisionWhy } from '../plain/table.js';
 import { agentDone, agentGaveUp } from './agent-tries.js';
-import { conflictFixOn } from './conflict.js';
 import { conflictNeedsYou } from './conflict-state.js';
 import { mergeWaitOf } from './merge-wait.js';
 
@@ -160,13 +159,11 @@ export async function handOverStateOf(
     // As `reviewAgentPhase`: no review agent for a program's plan files.
     const agentOn = config.policy.reviewAgent !== undefined && item.route !== 'program';
     // First: the owner approved this head and it could not be merged, whatever the checks said of it.
-    // With conflict fixes on, the poller takes a conflict before any merge: the refusal is another one.
-    const refusal = conflictFixOn(config.policy) ? 'rules' : mergeWaitOf(ctx, run)?.refusal;
-    // Not known after a restart. With an approval the next poll tries the merge again and knows; with
-    // none nothing tries it, so the head is judged as any other.
-    if (facts.refused === 'not-mergeable' && (refusal !== undefined || facts.approved)) {
-      why = refusal === 'conflict' ? 'conflict' : 'merge-refused';
-      unsure = refusal === undefined;
+    // With the approval gone nothing tries the merge again, so the head is judged as any other.
+    const wait = mergeWaitOf(ctx, run);
+    if (facts.approved && facts.refused === 'not-mergeable' && (!wait || wait.refusal)) {
+      why = wait?.refusal === 'conflict' ? 'conflict' : 'merge-refused';
+      unsure = !wait; // after a restart, until the next poll tries the merge again
     } else if (facts.refused && facts.refused !== 'not-mergeable') why = 'check-unfinished';
     else if (facts.approved) approved = true;
     else if (!agentOn || agentDone(facts.tries)) why = judge(run, facts, agentOn);

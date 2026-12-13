@@ -5,6 +5,7 @@ import {
   briefSha256,
   type DraftBrief,
   type Repo,
+  UNDO_KEYS_MAX,
   type UndoInput,
   type UndoOutput,
   UndoOutputSchema,
@@ -259,6 +260,41 @@ describe.skipIf(!hasDatabase)('undo', () => {
     if (out.state !== 'triaged') throw new Error(out.state);
     const brief = await w.db.store.getLatestBrief((await w.db.store.getWorkItemByKey(out.key))?.id as string);
     expect(brief?.body.undo).toMatchObject({ kind: 'go-back', changes: 3, keys: [two, one] });
+  }, 60_000);
+
+  it('two apps in one repo, and more requests than an undo names: the newest of this app', async () => {
+    const w = await world('undo_keys_many');
+    const at = await w.push({ 'b.ts': 'b\n' });
+    const one = await w.merged(await w.push({ 'c.ts': 'c\n' }));
+    const two = await w.merged(await w.push({ 'e.ts': 'e\n' }));
+    const { store } = w.t.ctx;
+    const [digestRows, getWorkItems] = [store.digestRows.bind(store), store.getWorkItems.bind(store)];
+    const others = new Map<string, WorkItem>();
+    store.digestRows = async (i) => {
+      const rows = await digestRows(i);
+      const [first] = rows;
+      const item = first?.workItemId ? await store.getWorkItem(first.workItemId) : null;
+      if (!first || !item) throw new Error('no row');
+      for (let n = 0; n < UNDO_KEYS_MAX; n++) {
+        others.set(`other-${n}`, { ...item, id: `other-${n}`, app: 'other-app', key: `GH-9${n}` });
+      }
+      for (let n = 0; n < UNDO_KEYS_MAX; n++) {
+        others.set(`mine-${n}`, { ...item, id: `mine-${n}`, key: `GH-8${n}` });
+      }
+      return [...[...others.keys()].map((workItemId) => ({ ...first, workItemId })), ...rows];
+    };
+    store.getWorkItems = async (ids) => {
+      expect(ids.length).toBeLessThanOrEqual(1000); // the store takes no more
+      const known = ids.flatMap((id) => others.get(id) ?? []);
+      return [...known, ...(await getWorkItems(ids.filter((id) => !others.has(id))))];
+    };
+    const out = await w.undo({ app: 'my-app', to: at });
+    if (out.state !== 'triaged') throw new Error(out.state);
+    const brief = await w.db.store.getLatestBrief((await w.db.store.getWorkItemByKey(out.key))?.id as string);
+    const keys = brief?.body.undo?.kind === 'go-back' ? (brief.body.undo.keys ?? []) : [];
+    expect(keys).toHaveLength(UNDO_KEYS_MAX);
+    expect(keys.slice(0, 2)).toEqual([two, one]);
+    expect(keys.filter((k) => k.startsWith('GH-9'))).toEqual([]);
   }, 60_000);
 
   it('asked twice at once: one request', async () => {

@@ -18,7 +18,7 @@ import { handleUndo, prepareUndo } from '../intake/undo.js';
 import { createPublisher } from '../publish/publisher.js';
 import { finishMerged } from '../review/merge.js';
 import { needsPersonToMerge } from '../review/needs-person.js';
-import { caller, DEPLOY, hasDatabase, makeWorld, OWNER, queuedRun, type World } from './testing/env.js';
+import { caller, DAY, DEPLOY, hasDatabase, makeWorld, OWNER, queuedRun, type World } from './testing/env.js';
 
 let w: World | undefined;
 afterEach(async () => {
@@ -141,6 +141,8 @@ describe.skipIf(!hasDatabase)('the undo step', () => {
       if (one.kind !== 'item' || all.kind !== 'factory') throw new Error('kind');
       const row = all.merged?.find((i) => i.key === k);
       expect([row?.state, row?.takenBackBy, row?.plain]).toEqual(['merged', one.item.takenBackBy, one.item.plain]);
+      const live = one.item.takenBackBy ? undefined : { percent: 100, step: 'live' };
+      expect([one.item.progress, row?.progress]).toEqual([live, live]);
       return [one.item.takenBackBy, one.item.plain?.text];
     };
     const LIVE = [undefined, 'Merged'];
@@ -157,7 +159,15 @@ describe.skipIf(!hasDatabase)('the undo step', () => {
     expect(await says(key)).not.toEqual(LIVE);
     // That undone as well: each is as it was before.
     const last = await through({ key: back });
-    expect([await says(back), await says(first), await says(second)]).toEqual([by(last), LIVE, by(third)]);
+    const now = [by(last), LIVE, by(third)];
+    expect([await says(back), await says(first), await says(second)]).toEqual(now);
+    // Nor does it change once the words of every brief are gone.
+    const inTheFuture = new Date(Date.now() + DAY);
+    expect(await store.redactBriefs({ olderThan: inTheFuture })).toBe(7);
+    const item = await store.getWorkItemByKey(first);
+    const body = (await store.getAcceptedBrief(item?.id as string))?.body;
+    expect(Object.keys(body ?? {})).toEqual(['undo']);
+    expect([await says(back), await says(first), await says(second)]).toEqual(now);
   }, 60_000);
 
   it('goes back to a version, and not when another number of changes would go away', async () => {

@@ -197,11 +197,10 @@ const WHO_WORDS: Readonly<Record<PlainWho, string>> = {
  * V1 plan, item 8: how far a request is, the service's sentence for it, who acts next and why work
  * went back, as the service sent them. '' without them: an older service.
  */
-export function renderPlain(i: Pick<OpenItemRow, 'plain' | 'progress' | 'takenBackBy'>): string {
+export function renderPlain(i: Pick<OpenItemRow, 'plain' | 'progress'>): string {
   const { plain, progress } = i;
   return [
-    // How far it got says nothing once the change is out again.
-    progress && !i.takenBackBy ? `${progress.percent}%` : '',
+    progress ? `${progress.percent}%` : '',
     plain ? line(plain.text) : '',
     plain ? WHO_WORDS[plain.who] : '',
     progress?.back ? line(progress.back) : '',
