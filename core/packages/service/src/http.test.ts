@@ -698,6 +698,17 @@ describe('the console door (GH-115 part 2)', () => {
     expect(calls).toHaveLength(3);
   });
 
+  it('only the CLI may ask to remember an answer: the console is refused it, and no handler is called', async () => {
+    const answers = [{ n: 1, text: 'a', remember: true }];
+    const accept = { key: 'ASF-1', mode: 'accept', confirmKey: 'ASF-1', version: 1, sha256: 'a'.repeat(64), answers };
+    const proof = { nonce: NONCE, userToken: 'ghu_x', signedInAt: '2026-12-12T08:00:00.000Z' };
+    const r = await post('/v1/adjust', CONSOLE_TOKEN, { ...accept, ...proof });
+    expect([r.status, r.json.error?.rule]).toEqual([400, 'schema']);
+    expect((await post('/v1/adjust', SLACK_TOKEN, { ...accept, userToken: 'ghu_x' })).status).toBe(403);
+    expect(calls).toHaveLength(0);
+    expect((await post('/v1/adjust', TOKEN, { ...accept, userToken: 'ghu_x' })).status).toBe(200);
+  });
+
   it('GH-115 part 3: the console proof is the console’s alone: another door carrying it is refused schema', async () => {
     const proof = { nonce: NONCE, userToken: 'ghu_x', signedInAt: '2026-12-12T08:00:00.000Z' };
     const answer = { key: 'ASF-1', answers: [{ n: 1, text: 'a' }] };

@@ -33,7 +33,7 @@ const MAX_NUMBERS = 100;
 // ---- the text ----
 
 /**
- * `text` as one line of a note, with nothing in it that Markdown or HTML reads as markup; null when it
+ * `text` as one line of a note, with nothing in it that Markdown, HTML or an agent's `@file` reads as markup; null when it
  * says nothing, or still holds hidden text or a likely secret. It always stands behind a fixed prefix.
  */
 function noteLine(text: string, mask: Mask): string | null {
@@ -47,7 +47,7 @@ function noteLine(text: string, mask: Mask): string | null {
     .replace(/&/gu, '&amp;')
     .replace(/</gu, '&lt;')
     .replace(/>/gu, '&gt;')
-    .replace(/[\\`*_[\]~|]/gu, '\\$&');
+    .replace(/[\\`*_[\]~|@]/gu, '\\$&');
   return findHiddenText(line).length > 0 ? null : line;
 }
 

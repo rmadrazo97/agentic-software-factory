@@ -167,6 +167,22 @@ describe('factory accept', () => {
     expect(t.stdout().split('It assumes (1)\n  1. The old flag stays.')).toHaveLength(3);
   });
 
+  it('adjust --remember takes a number or a sentence, next to the answers', async () => {
+    const questions = ['Which format?', 'Keep the header?'];
+    t.server.on('status', () => triaged({}, { ...DRAFT, questions }));
+    t.server.on('config', () => configView());
+    t.server.on('adjust', (i) => ({ key: i.key, runId: RUN_ID, state: 'queued' }));
+    t.answers.push('ASF-1');
+    const args = ['--answer', '1=CSV', '2=yes', '--remember', '2', '1=Exports are CSV, always.'];
+    expect(await t.run('adjust', 'ASF-1', ...args)).toBe(0);
+    expect(t.server.callsOf('adjust')[0]?.body).toMatchObject({
+      answers: [
+        { n: 1, text: 'CSV', remember: 'Exports are CSV, always.' },
+        { n: 2, text: 'yes', remember: true },
+      ],
+    });
+  });
+
   it('says before the prompt that accepting takes the suggested answers, only where it does', async () => {
     const said = async (body: DraftBrief) => {
       t.server.on('status', () => triaged({}, body));
