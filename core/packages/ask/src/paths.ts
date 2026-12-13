@@ -22,10 +22,11 @@ export const CONTEXT_EXT = '.md';
 
 /**
  * (ours) Folders whose `AGENTS.md` is not certified context: skill and agent folders (skills
- * change by factory-change proposal, not as context), vendored or installed code. Any segment
- * starting with `.` is refused too (`.claude/`, `.github/`, `.agents/`, ...).
+ * change by factory-change proposal, not as context), vendored or installed code, and test fixtures
+ * (made-up companies, e.g. the curator's `fixtures/`; quoting one would be a false answer). Any
+ * segment starting with `.` is refused too (`.claude/`, `.github/`, `.agents/`, ...).
  */
-export const NOT_CONTEXT_SEGMENTS = ['skills', 'agents', 'node_modules', 'vendor', 'third_party'] as const;
+export const NOT_CONTEXT_SEGMENTS = ['skills', 'agents', 'node_modules', 'vendor', 'third_party', 'fixtures'] as const;
 
 /** Why a path is not mounted, or null when it may be. */
 export type MountRefusal =
