@@ -31,7 +31,7 @@ import type {
   VerifyIncompleteCause,
   WaitKind,
 } from './states.js';
-import type { BriefBody, StepKind } from './steps.js';
+import type { BriefBody, RunStepKind } from './steps.js';
 
 export interface WorkItem {
   id: string;
@@ -295,7 +295,7 @@ export interface RunStep {
   runId: string | null;
   workItemId: string;
   seq: number;
-  kind: StepKind;
+  kind: RunStepKind;
   state: StepState;
   exitCode: number | null;
   turns: number | null;

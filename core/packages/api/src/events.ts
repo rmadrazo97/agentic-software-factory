@@ -71,7 +71,7 @@ import {
   VERIFY_INCOMPLETE_CAUSES,
   WAIT_KINDS,
 } from './states.js';
-import { CHECK_STATUSES, STEP_KINDS, STEP_LIMITS, VERDICTS } from './steps.js';
+import { CHECK_STATUSES, RUN_STEP_KINDS, STEP_LIMITS, VERDICTS } from './steps.js';
 import { ALERT_FIELDS_MAX, HookSourceNameSchema } from './triggers.js';
 import { IsoWeekSchema } from './week.js';
 
@@ -320,7 +320,7 @@ export const DOOR_AUTH_WINDOW_MS = 60_000;
  * Issue #12: which service check failed a run, beside its `RunReason` (`run.transition`'s optional
  * `check`, written only on the move to `failed`). A fixed code, never model text, a path or a value,
  * so `factory status <key>` can say why in words (`RUN_FAIL_CHECK_LINES`). Set by the run worker's
- * onboarding, spec and build checks and by the fix and verify steps' report checks. Other failures
+ * onboarding, spec, build and undo checks and by the fix and verify steps' report checks. Other failures
  * carry none: their reason (`limit`, `interrupted`, ...) or their own event (`publish.refused`,
  * `run.start_refused`) says it already.
  */
@@ -344,6 +344,9 @@ export const RUN_FAIL_CHECKS = [
   'park-failed',
   // Verify step.
   'brief-missing',
+  // Undo step (V1 plan, item 7): what it would publish is not what the person accepted (a retry starts from a newer
+  // head, or the settings changed which files it may touch).
+  'undo-moved',
 ] as const;
 export type RunFailCheck = (typeof RUN_FAIL_CHECKS)[number];
 
@@ -363,6 +366,8 @@ export const RUN_FAIL_CHECK_LINES: Readonly<Record<RunFailCheck, string>> = {
   'report-unrecorded': 'the onboarding report could not be stored, so no pull request was opened',
   'park-failed': "the run could not be parked on the agent's questions",
   'brief-missing': "the run's accepted brief could not be read for the verify step",
+  'undo-moved':
+    'the app or the settings changed since this undo was worked out, so nothing was published; ask for it again',
 };
 
 export function isRunFailCheck(v: unknown): v is RunFailCheck {
@@ -601,14 +606,14 @@ export const LOG_EVENTS = {
    */
   'step.started': z
     .object({
-      kind: z.enum(STEP_KINDS),
+      kind: z.enum(RUN_STEP_KINDS),
       seq: z.number().int().positive(),
       pack: z.union([z.literal('builtin'), ShaSchema]).optional(),
     })
     .strict(),
   'step.ended': z
     .object({
-      kind: z.enum(STEP_KINDS),
+      kind: z.enum(RUN_STEP_KINDS),
       state: z.enum(STEP_STATES),
       exitCode: z.number().int().nullable(),
       timedOut: z.boolean(),

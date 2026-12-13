@@ -31,6 +31,7 @@ import {
   terminalClean,
   terminalLine,
 } from '@asf/api';
+import { answerRunCommand, draftNext, draftQuestions } from './answer-command.js';
 import { renderAutoMergeSwitch } from './render-auto-merge.js';
 import { BUDGET_REASON_NOTES, renderBudgetConfig, renderSpend, spendMarker } from './render-budget.js';
 import { deniedMarker, renderSandbox, renderSandboxConfig, SANDBOX_REASON_NOTES } from './render-sandbox.js';
@@ -92,6 +93,7 @@ export function renderBrief(key: string, b: BriefView): string {
   });
   // GH-121 spec 2: the outside sources the work reads, so the person accepts them knowingly.
   if (b.network) out.push('', ...networkLines(b.network));
+  if (b.undo) out.push('', ...undoLines(b.undo));
   return out.join('\n');
 }
 
@@ -100,6 +102,23 @@ export function networkLines(n: { sources: readonly { url: string; pin: string }
   return [
     `Needs a network read (${n.sources.length} source${n.sources.length === 1 ? '' : 's'})`,
     ...n.sources.map((s, i) => `  ${i + 1}. ${line(s.url)}  pin: ${line(s.pin)}`),
+  ];
+}
+
+/** A moment as an undo's brief words it (`undoBrief`), so a person can compare the two. */
+export const utcMinute = (at: string): string => `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+
+/**
+ * V1 plan, item 7: what an undo's brief carries beside its words. The accepted hash covers it, so all
+ * of it is shown.
+ */
+export function undoLines(u: NonNullable<BriefView['undo']>): string[] {
+  return [
+    `Undo (by git, on commit ${u.head})`,
+    u.kind === 'take-back'
+      ? `  takes back ${u.key}: commit ${u.commit}`
+      : `  goes back to commit ${u.commit} of ${utcMinute(u.at)} (${u.at}): ${u.changes} change${u.changes === 1 ? '' : 's'} out`,
+    `  result: git tree ${u.tree}`,
   ];
 }
 
@@ -117,7 +136,7 @@ export function renderQuestions(key: string, questions: readonly QuestionView[])
     out.push(`  ${q.n}. ${line(q.text)}`);
     out.push(`     recommended: ${line(q.recommended)}`);
   }
-  out.push(`Answer all at once: factory answer ${key} <n> "<text>" | <n> --recommended ...`);
+  out.push(`Answer all at once: ${answerRunCommand(key)} <n> "<text>" | <n> --recommended ...`);
   return out.join('\n');
 }
 
@@ -373,7 +392,9 @@ export function renderItemHeader(s: ItemStatus, now: Date, month?: string): stri
     if (r.attempts) out.push(`requeued after a crash: ${r.attempts} of ${MAX_ATTEMPTS}`);
     if (r.controlPr) out.push(`control pr: #${r.controlPr.number} ${line(r.controlPr.url)}`);
     if (r.state === 'waiting' && r.waitKind === 'answer') {
-      out.push(r.questions?.length ? renderQuestions(i.key, r.questions) : `questions parked: factory answer ${i.key}`);
+      out.push(
+        r.questions?.length ? renderQuestions(i.key, r.questions) : `questions parked: ${answerRunCommand(i.key)}`,
+      );
     }
     // GH-143: the step's blocker (masked reason); the ways out are `factory kill` or the expiry.
     if (r.state === 'waiting' && r.waitKind === 'blocked') {
@@ -392,7 +413,7 @@ export function renderItemHeader(s: ItemStatus, now: Date, month?: string): stri
     out.push(`step: ${st.kind} #${st.seq} ${st.state}${why}   ${formatElapsed(end - Date.parse(st.startedAt))}`);
   }
   if (s.brief && s.brief.status === 'draft') {
-    out.push(`brief: draft v${s.brief.version}, waiting for you: ${acceptCommand(i.key)}`);
+    out.push(`brief: draft v${s.brief.version}, waiting for you: ${draftNext(i.key, draftQuestions(s)).next}`);
   }
   return out.join('\n');
 }
@@ -447,7 +468,7 @@ function needsYouRow(r: NeedsYouRow): string {
     case 'raised':
       return `  ${r.key.padEnd(9)} ${line(r.app)}  raised by ${line(r.raisedBy)}  [evidence checked, ${r.occurrences} occurrence${r.occurrences === 1 ? '' : 's'}]  ${acceptCommand(r.key)} | factory close ${r.key} --reason <${PERSON_CLOSE_REASONS.join('|')}>`;
     case 'brief':
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  [${r.route}, ${r.acceptanceCount} criteria, ${r.questionCount} questions]  ${r.acceptable ? acceptCommand(r.key) : 'this service cannot accept its route'}`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  [${r.route}, ${r.acceptanceCount} criteria, ${r.questionCount} questions]  ${r.acceptable ? draftNext(r.key, r.questionCount).next : 'this service cannot accept its route'}`;
     case 'run-pr':
       // AU-12: `needs you: conflict` when the service handed a conflict with the base to the owner.
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}${r.tierReasons.length ? ` [${r.tierReasons.join(', ')}]` : ''}${r.needs === 'conflict' && !r.handOver ? '  needs you: conflict (merge the base branch and push)' : ''}${said(r)}  ${line(r.prUrl)}${controlPr(r.controlPr)}`;
@@ -477,7 +498,7 @@ function needsYouRow(r: NeedsYouRow): string {
       return `  ${r.key.padEnd(9)} ${line(r.app)}  #${r.prNumber} ${line(r.title)}  review brief: ${r.reviewBrief.verdict} on ${r.headSha.slice(0, 12)}  ${line(r.reviewBrief.url)}`;
     // v0.3 §3.1: never the question text here; `factory answer <key>` shows it to the requester.
     case 'question':
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  question  ${r.count} parked until ${r.expiresAt}  factory answer ${r.key}`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  question  ${r.count} parked until ${r.expiresAt}  ${answerRunCommand(r.key)}`;
   }
 }
 

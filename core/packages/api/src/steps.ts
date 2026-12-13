@@ -4,7 +4,7 @@
 import { z } from 'zod';
 import { AnswerOutputSchema } from './ask.js';
 import { CandidateSchema, ContextReviewInputSchema } from './context-review.js';
-import { AppNameSchema, RepoSchema, ShaSchema, WorkItemKeySchema } from './ids.js';
+import { AppNameSchema, RepoSchema, ShaSchema, TimestampSchema, WorkItemKeySchema } from './ids.js';
 import { DedupeKeySchema } from './raise.js';
 // AU-16: the brief's classification.
 import { BRIEF_KINDS, RISK_LEVELS } from './risk.js';
@@ -50,6 +50,16 @@ export const STEP_KINDS = [
 ] as const;
 export type StepKind = (typeof STEP_KINDS)[number];
 export const StepKindSchema = z.enum(STEP_KINDS);
+/**
+ * V1 plan, item 7: every kind of step a run may have. `undo` runs in the service, by git alone: it is
+ * not one of `STEP_KINDS`, so it has no sandbox, no tools, no input and no agent, and a harness
+ * refuses to launch it. `status`, `slots` and the export may name it. A step's record, its log
+ * rows and the store's `startStep` take it. It always has a run, and it takes a slot although it
+ * starts no sandbox: while it runs no other step starts in that slot, and it starts in none that is
+ * held (`run_steps_one_running_per_slot`).
+ */
+export const RUN_STEP_KINDS = [...STEP_KINDS, 'undo'] as const;
+export type RunStepKind = (typeof RUN_STEP_KINDS)[number];
 /** The step kinds of v0.8, each with kit text in the core pack (`PACK_KIT_COMPOSITION`). */
 export const V08_STEP_KINDS = [
   'triage',
@@ -290,12 +300,54 @@ export const DraftBriefSchema = z
 export type DraftBrief = z.infer<typeof DraftBriefSchema>;
 
 /**
+ * What an undo does, as its brief carries it (`BriefBody.undo`): the hash a person accepts covers it,
+ * and the `undo` step reads it, never the brief's words. Only the service writes it: triage's output
+ * (`DraftBriefSchema`) has no such field. `commit` is a merge commit on the app's branch: the change
+ * of `key` to take back, or the version to go back to. `head` is the branch's head the person was
+ * shown the result for; the undo is made on it, so work merged later is never taken out unseen. `tree`
+ * is the git tree of that result, all its files: the step publishes no other one.
+ */
+export const BriefUndoSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('take-back'),
+      key: WorkItemKeySchema,
+      commit: ShaSchema,
+      head: ShaSchema,
+      tree: ShaSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('go-back'),
+      commit: ShaSchema,
+      /** When that version was merged (the brief writes it in UTC, with a year of four digits). */
+      at: TimestampSchema.refine(
+        (at) => {
+          const year = new Date(at).getUTCFullYear();
+          return year >= 1 && year <= 9999;
+        },
+        { message: 'the year is not from 1 to 9999 in UTC' },
+      ),
+      /** How many changes merged after it go away. */
+      changes: z.number().int().positive(),
+      head: ShaSchema,
+      tree: ShaSchema,
+    })
+    .strict()
+    .refine((u) => u.commit !== u.head, { message: 'the head is that version already' }),
+]);
+export type BriefUndo = z.infer<typeof BriefUndoSchema>;
+
+/**
  * AU-16: a draft as the store takes it: triage's draft, plus its classification while it is offered
- * (`withClassification`). Not triage's output schema (that stays `DraftBriefSchema`).
+ * (`withClassification`). Not triage's output schema (that stays `DraftBriefSchema`). V1 plan: or the
+ * service's own brief of an undo (`undoBrief`), with its `undo`.
  */
 export const ClassifiedDraftSchema = DraftBriefSchema.extend({
   kind: z.enum(BRIEF_KINDS).optional(),
   risk: z.enum(RISK_LEVELS).optional(),
+  undo: BriefUndoSchema.optional(),
 })
   .strict()
   .refine((d) => (d.kind === undefined) === (d.risk === undefined), { message: 'kind and risk come together' });
@@ -392,10 +444,14 @@ export type ReviewBrief = z.infer<typeof ReviewBriefSchema>;
  * person who accepts approves which apps are written). It is on the brief body, not on triage's
  * output: triage's `--json-schema` and the core pack's triage skill stay v0.8's (X1); MAP's plan
  * step writes it. Absent: today's single-app item, unchanged.
+ *
+ * V1 plan, item 7: `undo`, what an undo takes back, rides on the brief the same way; the service
+ * writes it (`undoBrief`). Absent: a brief an agent builds.
  */
 export const BriefBodySchema = DraftBriefSchema.extend({
   route: z.enum(ITEM_ROUTES),
   crossApp: CrossAppPlanSchema.optional(),
+  undo: BriefUndoSchema.optional(),
 }).strict();
 /**
  * AU-16: a brief body as the store keeps it: the served body (`BriefBodySchema`, unchanged, X-1),

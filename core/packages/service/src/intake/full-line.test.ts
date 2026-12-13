@@ -134,9 +134,10 @@ async function parkedOnAnswer(w: World, questions = QUESTIONS) {
 }
 
 /** §3.1 step 6: the spec changed the criteria; the run waits `(accept)` on draft version 2. */
-async function parkedOnAccept(w: World) {
+async function parkedOnAccept(w: World, questions: string[] = []) {
   const r = await running(w);
-  const draft: BriefBody = { ...SPEC_BRIEF, acceptance: [...SPEC_BRIEF.acceptance, 'CSV export has a header row'] };
+  const acceptance = [...SPEC_BRIEF.acceptance, 'CSV export has a header row'];
+  const draft: BriefBody = { ...SPEC_BRIEF, acceptance, questions };
   const until = new Date(w.t.clock.now().getTime() + ACCEPT_WAIT_EXPIRY_DAYS * DAY);
   await w.db.store.parkRun({
     runId: r.runId,
@@ -322,6 +323,12 @@ describe.skipIf(!hasDatabase)('intake v0.3: accept of a changed version (invaria
     // Same run, same branch: no hand-over is asked for.
     expect(w.t.handover.calls).toHaveLength(handovers);
     expect(JSON.stringify(await logOf(w.db.store, p.item.id))).not.toContain(USER_TOKEN);
+  });
+
+  it('its row counts no open question: the accepted version’s are settled, and `adjust` refuses them', async () => {
+    const p = await parkedOnAccept(w, ['Which one?']);
+    const { rows } = await w.http.call('needsYou', {}, caller());
+    expect(rows.find((x) => x.kind === 'brief' && x.key === p.key)).toMatchObject({ version: 2, questionCount: 0 });
   });
 
   it('an expired changed version cannot be accepted', async () => {

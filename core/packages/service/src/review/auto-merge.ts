@@ -121,7 +121,7 @@ export async function tryAutoMerge(
       ctx.log.warn('automerge.needs_person', { runId: run.id, why: needsPerson });
     }
     await logRefused(ctx, run, pr.headSha, ['reviews-required'], notBuiltAutoMergeReport(), logOnce, mode);
-    await cannotAct('builds-on-other-work');
+    await cannotAct(needsPerson === 'undo' ? 'manual' : 'builds-on-other-work');
     return 'refused';
   }
   // Autonomy review fixes (C-M2): with the review agent on, its request for changes on this head

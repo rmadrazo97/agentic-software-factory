@@ -85,11 +85,12 @@ import {
   VERIFY_INCOMPLETE_CAUSES,
   WAIT_KINDS,
 } from './states.js';
-import { BriefBodySchema, STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
+import { BriefBodySchema, RUN_STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
 // AU-7: the optional `vmToolchains` action (the PoC VM's toolchains, wanted against found).
 import { SLOT_LOGIN_STATES, VmToolchainsViewSchema } from './toolchains.js';
 import { APP_TRACKER_LABEL_STATES } from './tracker.js';
 import { AlertWeekCountsSchema } from './triggers.js';
+import { UndoInputSchema, UndoOutputSchema } from './undo.js';
 import { IsoWeekSchema } from './week.js';
 
 export interface ActionDef<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {
@@ -1196,7 +1197,7 @@ export const ACTIONS = {
           pauseReason: z.string().nullable(),
           dailyRuns: z.object({ used: z.number().int().nonnegative(), cap: z.number().int().nonnegative() }).strict(),
           liveStep: z
-            .object({ key: WorkItemKeySchema, kind: z.enum(STEP_KINDS), startedAt: TimestampSchema })
+            .object({ key: WorkItemKeySchema, kind: z.enum(RUN_STEP_KINDS), startedAt: TimestampSchema })
             .strict()
             .nullable(),
           items: z.array(OpenItemRowSchema),
@@ -1322,7 +1323,7 @@ export const ACTIONS = {
             .nullable(),
           step: z
             .object({
-              kind: z.enum(STEP_KINDS),
+              kind: z.enum(RUN_STEP_KINDS),
               seq: z.number().int().positive(),
               state: z.enum(STEP_STATES),
               startedAt: TimestampSchema,
@@ -1931,7 +1932,8 @@ export const MCP_SESSION_EXCLUDED = ['digest'] as const satisfies readonly Actio
  * the slot). `toolchains`: the VM's manifest as last read, as `node <x.y.z>` / `rust <x.y.z>`
  * words (empty when none, null when unread). `login`: `broken` when that slot's last step failed on
  * the seat login (run the fallback login for that slot), `ok` after a step there succeeded,
- * `unknown` before either. `liveStep`: the step that holds the slot now.
+ * `unknown` before either. `liveStep`: the step that holds the slot now, an `undo` step included: it
+ * starts no sandbox, but holds its slot as every running step does.
  */
 export const SlotsViewSchema = z
   .object({
@@ -1945,7 +1947,7 @@ export const SlotsViewSchema = z
             toolchains: z.array(z.string()).nullable(),
             login: z.enum(SLOT_LOGIN_STATES),
             liveStep: z
-              .object({ key: WorkItemKeySchema, kind: z.enum(STEP_KINDS) })
+              .object({ key: WorkItemKeySchema, kind: z.enum(RUN_STEP_KINDS) })
               .strict()
               .nullable(),
           })
@@ -2070,6 +2072,29 @@ export type OptionalActionName = keyof OptionalActions;
 export type OptionalActionInput<N extends OptionalActionName> = z.infer<OptionalActions[N]['input']>;
 export type OptionalActionOutput<N extends OptionalActionName> = z.infer<OptionalActions[N]['output']>;
 export const OPTIONAL_ACTION_NAMES = Object.keys(OPTIONAL_ACTIONS) as OptionalActionName[];
+
+/**
+ * V1 plan, item 7: `undo` takes back one merged change, or goes back to a version of an app. As
+ * `onboard`, it makes a request with a fixed brief (`undoBrief`) and says what goes away. Whoever serves
+ * it must see to it that nothing runs until a person accepts that brief (`accept`, with its proof; for
+ * the standing rules, `AutoAcceptInput.undo`), and that nothing merges until the pull request is
+ * approved on GitHub. CLI only: undo from chat or the console needs its own decision
+ * (`context/security.md`). On neither list above until the service has a handler for it, so no door
+ * serves it yet; `levelAs` is the action whose level it needs (Ship, as `replay`).
+ */
+export const UNDO_ACTION = {
+  ...action({
+    name: 'undo',
+    summary: 'Take back a merged change, or go back to a version (a pull request to approve)',
+    input: UndoInputSchema,
+    output: UndoOutputSchema,
+    doors: ['cli'],
+    path: '/v1/undo',
+    mcpTool: null,
+    mutates: true,
+  }),
+  levelAs: 'replay',
+} as const satisfies ActionDef & { levelAs: HttpActionName };
 
 /**
  * v0.3 §3.6: the tools the launcher's `/session` endpoint lists: read-only ones only (a session

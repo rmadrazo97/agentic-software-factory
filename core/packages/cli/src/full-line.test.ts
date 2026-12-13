@@ -7,6 +7,8 @@ import { ACTION_NAMES, ACTIONS, ApiError, type BriefBody, V03_ACTION_ERRORS } fr
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildProgram, CLI_COMMAND_OF, main } from './program.js';
 import { realDeps } from './real-deps.js';
+import { renderItemHeader } from './render.js';
+import { needOf, summarizeItemStatus } from './render-topdown.js';
 import { API_TOKEN, CLIENT_ID, makeTestEnv, type TestEnv, type TestEnvOptions } from './testing/env.js';
 import { briefView, configView, DRAFT, itemStatus, RUN_ID, run, T0 } from './testing/fixtures.js';
 import { startStubServer } from './testing/stub-server.js';
@@ -128,6 +130,50 @@ describe('factory answer', () => {
     expect(await t.run('answer', 'ASF-9')).toBe(1);
     expect(t.stderr()).toContain('ASF-9 is not waiting for answers (state running)');
     expect(t.server.callsOf('answer')).toHaveLength(0);
+  });
+
+  describe('a plan with open questions: every place names the command that answers them', () => {
+    const body = { ...DRAFT, questions: ['Which pages?', 'Also the README?'] };
+    const draft = (state: 'triaged' | 'running' = 'triaged') => {
+      const s = itemStatus({ key: 'ASF-9', state, brief: briefView({}, body) });
+      const plain = { text: 'Waiting for the person who asked to answer its questions', who: 'requester' as const };
+      return { ...s, item: { ...s.item, plain } };
+    };
+    const ADJUST = 'factory adjust ASF-9 --answer 1="<text>" 2="<text>"';
+
+    it('`factory answer`, with and without answers', async () => {
+      t.server.on('status', () => draft());
+      t.server.on('answer', () => {
+        throw new ApiError('conflict', 'the item has no run waiting on answers', 'not-waiting');
+      });
+      const said = `ASF-9's plan has 2 open questions, and no run waits yet. Answer and accept it: ${ADJUST}`;
+      for (const answers of [[], ['1', 'All', '2', 'No']]) {
+        t.err.length = 0;
+        expect(await t.run('answer', 'ASF-9', ...answers)).toBe(1);
+        expect(t.stderr()).toContain(said);
+      }
+    });
+
+    it('`factory answer`: when the status cannot be read, the refusal stays', async () => {
+      t.server.on('answer', () => {
+        throw new ApiError('conflict', 'the item has no run waiting on answers', 'not-waiting');
+      });
+      t.server.on('status', () => {
+        throw new ApiError('unavailable', 'down');
+      });
+      expect(await t.run('answer', 'ASF-9', '1', 'All')).toBe(1);
+      expect(t.stderr()).toContain('refused (conflict/not-waiting)');
+    });
+
+    it('status and needs-you', () => {
+      expect(summarizeItemStatus(draft(), new Date(T0), 'more')).toContain(`next: answer and accept: ${ADJUST}`);
+      expect(renderItemHeader(draft(), new Date(T0))).toContain(`waiting for you: ${ADJUST}`);
+      const i = { key: 'ASF-9', state: 'triaged', runState: null, waitKind: null, prUrl: null };
+      expect(needOf({ ...i, plain: draft().item.plain })?.next).toBe('factory adjust ASF-9 --answer 1="<text>" ...');
+      expect(needOf(i)?.next).toBe('factory accept ASF-9');
+      // The changed plan of a run is accepted: `adjust` refuses it.
+      expect(renderItemHeader(draft('running'), new Date(T0))).toContain('waiting for you: factory accept ASF-9');
+    });
   });
 
   it('prints each v0.3 refusal with its rule and what to do', async () => {
@@ -439,7 +485,8 @@ describe('one catalogue (inv-28)', () => {
     ];
     // v1.x ASK (wave 1): `ask`, an optional action (`OPTIONAL_ACTIONS`), hidden from the help: the
     // service serves it only while `DeployConfig.ask` is set.
-    const optional = ['ask'];
+    // V1 plan, item 7: `undo` (`UNDO_ACTION`), the CLI's only, on no list of the catalogue.
+    const optional = ['ask', 'undo'];
     expect(commands.filter((c) => !Object.values(CLI_COMMAND_OF).includes(c)).sort()).toEqual(
       [...local, ...optional].sort(),
     );

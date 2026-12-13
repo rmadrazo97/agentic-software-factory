@@ -2,7 +2,7 @@
 // (invariant 9 extended, inv-26: the onboard step writes only `AGENTS.md`), `specs/**` in the
 // hidden-text scan, guardrails reached through upstream links, the onboard run's repo, and a
 // republish that pushes and opens nothing twice (inv-23).
-import { STEP_LIMITS, type StepKind } from '@asf/api';
+import { type RunStepKind, STEP_LIMITS } from '@asf/api';
 import { ForgeError, git, type TarEntry } from '@asf/seams';
 import { FakeForge } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -58,12 +58,12 @@ const both =
 const lines = (n: number) => 'line\n'.repeat(n);
 
 describe('writeScopeFor', () => {
-  it('narrows spec to the run’s own folder, by route; onboard to AGENTS.md; build and fix have none', () => {
+  it('narrows spec to the run’s own folder, by route; onboard to AGENTS.md; build, fix and undo have none', () => {
     expect(writeScopeFor('spec', 'ASF-7', 'spec')?.globs).toEqual(['specs/ASF-7/SPEC.md']);
     expect(writeScopeFor('spec', 'ASF-7', 'program')?.globs).toEqual(['specs/ASF-7/*-*.md']);
     expect(writeScopeFor('spec', 'ASF-7', null)?.globs).toEqual(['specs/ASF-7/*.md']);
     expect(writeScopeFor('onboard', 'ASF-7', 'onboard')).toMatchObject({ linesMax: STEP_LIMITS.agentsMdLinesMax });
-    for (const kind of ['build', 'fix', 'triage', 'verify'] as StepKind[]) {
+    for (const kind of ['build', 'fix', 'triage', 'verify', 'undo'] as RunStepKind[]) {
       expect(writeScopeFor(kind, 'ASF-7', 'brief')).toBeNull();
     }
   });
@@ -138,6 +138,16 @@ describe('inv-09 (extended): the spec step writes only its own spec (route Spec)
     const r = await e.step(put('.claude/settings.json', '{"hooks":1}\n'), 'spec');
     expect(r).toMatchObject({ kind: 'refused', check: 'forbidden-path', paths: ['.claude/settings.json'] });
     await noPush(e);
+  });
+
+  it('an undo step is bounded as a build is: code goes out, a guardrail is refused', async () => {
+    const e = await start();
+    const bad = await e.step(put('.github/workflows/ci.yml', 'on: pull_request\n'), 'undo');
+    expect(bad).toMatchObject({ kind: 'refused', check: 'forbidden-path', paths: ['.github/workflows/ci.yml'] });
+    await noPush(e);
+    const ok = await e.step(put('src/index.ts', 'export const a = 0;\n'), 'undo');
+    expect(ok).toMatchObject({ kind: 'published' });
+    expect(await e.headFile('src/index.ts')).toBe('export const a = 0;\n');
   });
 
   it('a spec that gains hidden text is refused (specs/** joins the scan)', async () => {

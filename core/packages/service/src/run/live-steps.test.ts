@@ -138,6 +138,27 @@ describe.skipIf(!hasDatabase)('decision 93: steps at once', () => {
     await w.run.worker.whenIdle();
   }, 60_000);
 
+  it('an undo step takes a slot as every step does, and `slots` shows it', async () => {
+    w = await makeWorld('undoslot', { config: { run: { maxLiveSteps: 2 } } });
+    const a = await queuedRun(w);
+    const undo = {
+      runId: a.run.id,
+      workItemId: a.item.id,
+      kind: 'undo',
+      mcpTokenHash: null,
+      actor: 'service',
+    } as const;
+    const step = await w.store.startStep({ ...undo, slot: 2 });
+    Object.assign(w.ctx.health, {
+      slots: () => [1, 2].map((slot) => ({ slot, vm: 'ok', toolchains: [] })),
+    });
+    const st = OPTIONAL_ACTIONS.slots.output.parse(await slotsView(w.ctx));
+    expect(st.slots.map((s) => s.liveStep)).toEqual([null, { key: a.item.key, kind: 'undo' }]);
+    // A leftover one is ended by the crash sweep's own means, and its slot is free again.
+    expect((await w.store.failOrphanStep(step.id, 'service'))?.state).toBe('failed');
+    expect(await w.store.getRunningSteps()).toEqual([]);
+  }, 60_000);
+
   it('an orphan running step in slot 2 is reaped while slot 1 holds a live step', async () => {
     w = await makeWorld('orphan2', { config: { run: { maxLiveSteps: 2 } } });
     w.harness.setScript({ behaviour: 'sleep' });

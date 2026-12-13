@@ -14,6 +14,7 @@ import type {
   OrgRoster,
   Repo,
   RepoPermission,
+  RunStepKind,
   StepKind,
 } from '@asf/api';
 import type { LockfileRef } from './advisory.js';
@@ -864,12 +865,12 @@ export interface StepAttrs {
   /** v0.4: the item key of a run-less step (`session.id`). */
   workItemKey?: string;
   stepId: string;
-  kind: StepKind;
+  kind: RunStepKind;
   startedAt: Date;
   endedAt: Date;
   exitCode: number | null;
   timedOut: boolean;
-  /** 1 when a `build` or `fix` step's `run_steps.commit_sha` is set, else 0 (plan 3.1 step 4). */
+  /** 1 when a `build`, `fix` or `undo` step's `run_steps.commit_sha` is set, else 0 (plan 3.1 step 4). */
   commitsExported: number;
   /** v0.4: the `step.ended` row. The step's span ID derives from `stepId`, not from this. */
   logId?: number;

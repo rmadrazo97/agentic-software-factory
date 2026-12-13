@@ -85,6 +85,7 @@ export function stepOf({ item, run, step, handOver, approved }: Facts): Step {
       return item.route === 'program' && published ? 'check' : 'plan';
     case 'build':
     case 'onboard':
+    case 'undo':
     case 'fix':
       return published ? 'check' : 'build';
     case 'verify':

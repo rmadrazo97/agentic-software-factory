@@ -33,6 +33,7 @@ import { prepareMerge } from '../publish/merge.js';
 import { levelGate } from '../run/level.js';
 import { deferRun } from '../run/proxy-lost.js';
 import { conflictState } from './conflict-state.js';
+import { isUndoRun } from './needs-person.js';
 import { inline } from './render.js';
 import {
   briefInput,
@@ -101,7 +102,8 @@ export async function conflictPhase(ctx: ServiceContext, f: ConflictFacts): Prom
   const state = await conflictState(ctx, run.id);
   if (state.handedHead === headSha) return; // already with a person: wait for their push
   if (await ctx.control.paused()) return;
-  if (state.used >= conflictBudget(f.config.policy)) {
+  // V1 plan, item 7: no agent writes code on an undo's pull request; it is asked for again instead.
+  if (state.used >= conflictBudget(f.config.policy) || (await isUndoRun(ctx, run.id))) {
     await handOver(ctx, run, headSha, 'budget', { baseSha: null, used: state.used });
     return;
   }

@@ -5,11 +5,22 @@
 // v0.3 §3.8: this is the only door where accept completes (MCP and Slack hand over to
 // `factory accept <key>`); it covers a first accept, a waiting run's changed criteria, an
 // onboarding estimate and each Program child. Without a terminal it refuses before any call.
-import { type ActionOutput, type ApiClient, ApiError, BriefBodySchema, briefSha256 } from '@asf/api';
+
+import {
+  type ActionOutput,
+  type ApiClient,
+  ApiError,
+  BriefBodySchema,
+  briefSha256,
+  type UndoInput,
+  type UndoOutput,
+} from '@asf/api';
+
 import { resolveApp } from '../app.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { line, renderBrief, renderItemHeader } from '../render.js';
+import { renderUndo, undoCommandOf } from '../render-undo.js';
 import { dropUserToken, getUserToken } from '../user-token.js';
 
 type ItemStatus = Extract<ActionOutput<'status'>, { kind: 'item' }>;
@@ -138,9 +149,43 @@ export function assertTypedKeyPossible(deps: CliDeps): void {
   if (refusal) throw new CliError(`${refusal}. Nothing accepted.`, EXIT.refused);
 }
 
+export async function askUndo(client: ApiClient, input: UndoInput): Promise<UndoOutput> {
+  if (!client.undo) throw new CliError('this client cannot undo');
+  return client.undo(input);
+}
+
+/** V1 plan, item 7: an undo's brief is accepted only below the lists that were worked out for it. */
+export async function acceptShownUndo(
+  deps: CliDeps,
+  client: ApiClient,
+  input: UndoInput,
+  shown: { key: string; version: number; sha256: string },
+  s: ItemStatus,
+): Promise<ExitCode> {
+  if (s.item.key !== shown.key || s.brief?.version !== shown.version || s.brief.sha256 !== shown.sha256) {
+    throw new CliError(
+      `${s.item.key} changed since it was worked out: nothing accepted; ask again: ${undoCommandOf(input)}`,
+      EXIT.refused,
+    );
+  }
+  return acceptFlow(deps, client, s.item.key, s);
+}
+
 export async function acceptCommand(deps: CliDeps, client: ApiClient, key: string): Promise<ExitCode> {
   assertTypedKeyPossible(deps);
-  return acceptFlow(deps, client, key);
+  const s = await itemStatus(client, key);
+  const undo = s.brief?.status === 'draft' ? s.brief.undo : undefined;
+  if (!undo) return acceptFlow(deps, client, key, s);
+  // The brief holds no lists, and every other door sends the person here: ask for them again. While the
+  // app is as it was, the answer is this same request; after that this one could not run any more.
+  const input = undo.kind === 'take-back' ? { key: undo.key } : { app: s.item.app, to: undo.commit };
+  const r = await askUndo(client, input);
+  deps.io.out(renderUndo(r));
+  if (r.state !== 'triaged') {
+    throw new CliError(`${key} was worked out for the app as it was before: nothing accepted`, EXIT.refused);
+  }
+  deps.io.out('');
+  return acceptShownUndo(deps, client, input, r, s);
 }
 
 export interface RequestOptions {

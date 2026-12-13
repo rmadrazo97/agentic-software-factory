@@ -208,6 +208,40 @@ describe('refusals', () => {
     );
   });
 
+  it('V1 plan, item 7: `undo` is served to the CLI door only, at the level it names', async () => {
+    const asked: string[] = [];
+    const solo = createHttpApi({
+      apiToken: TOKEN,
+      slackApiToken: SLACK_TOKEN,
+      owner: OWNER,
+      log: quiet,
+      optional: { undo: async () => ({ state: 'nothing', notUndone: { total: 0, rows: [] } }) },
+      authorizeCall: async (_who, action) => {
+        asked.push(action);
+        return { ok: true, person: null };
+      },
+    });
+    registerAll(solo);
+    // `UNDO_ACTION` is on no list of optional actions: the MCP door never learns of it.
+    expect(solo.optionalActions()).toEqual([]);
+    const at = await solo.listen(0);
+    try {
+      const post = (token: string, body: unknown) =>
+        fetch(`${at}/v1/undo`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      const ok = await post(TOKEN, { key: 'GH-1' });
+      expect([ok.status, await ok.json()]).toEqual([200, { state: 'nothing', notUndone: { total: 0, rows: [] } }]);
+      expect(asked).toEqual(['replay']);
+      expect((await post(SLACK_TOKEN, { key: 'GH-1' })).status).toBe(403);
+      expect((await post(TOKEN, { key: 'GH-1', to: 'a'.repeat(40) })).status).toBe(400);
+    } finally {
+      await solo.close();
+    }
+  });
+
   it('refuses a browser (Origin) and a non-loopback Host header', async () => {
     const origin = await raw('/v1/pause', { headers: { origin: 'http://evil.example' } });
     expect(origin.status).toBe(403);

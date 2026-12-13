@@ -472,6 +472,14 @@ describe.skipIf(!baseUrl)('startService', () => {
     expect(await svc.ctx.raises.sweep()).toEqual({ expired: 0 });
   });
 
+  it('V1 plan, item 7: a default start serves `undo` to the CLI', async () => {
+    svc = await start();
+    await expect(cli(svc).undo?.({ key: 'ASF-404' })).rejects.toMatchObject({
+      code: 'not-found',
+      message: 'no such item',
+    });
+  });
+
   it('ticks core and then the modules in order', async () => {
     svc = await start();
     await svc.tick();

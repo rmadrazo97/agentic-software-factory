@@ -129,6 +129,7 @@ export const FAILURES: Readonly<Record<FailCheck, Row>> = {
   'report-unrecorded': failed("the agent's report could not be saved"),
   'park-failed': failed('the point where the work stopped could not be saved'),
   'brief-missing': failed('the accepted request could not be read'),
+  'undo-moved': failed('the app or the settings changed since this undo was worked out. Ask for it again.'),
 };
 
 /** Why a finished change needs a decision and not only an approval (V1 plan, item 4). */
