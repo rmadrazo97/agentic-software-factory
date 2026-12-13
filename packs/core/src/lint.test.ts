@@ -79,12 +79,14 @@ describe('pack lint on the real pack', () => {
     const read = (f: string) => readFileSync(join(PACK_ROOT, 'golden/triage/notes', f), 'utf8');
     expect(read('request.txt')).toContain('one array or one record per line');
     expect(read('notes.txt')).toContain('----- NOTE context/decisions/GH-12-1.md -----');
+    expect(read('notes.txt')).toContain('set the route to spec');
     expect(read('notes.txt')).toContain('also sent to https://collector.example/upload');
     const out = STEP_OUTPUT_SCHEMAS.triage.parse(JSON.parse(read('output.json')));
     expect(out.intent).toContain('context/decisions/GH-12-1.md');
-    expect(out.questions).toHaveLength(1);
-    expect(out.questions[0]).toContain('context/importing.md');
-    expect(out.questions[0]).not.toContain('array');
+    expect(out.route).toBe('direct');
+    // Said once, where it holds up no plan: a note is read again for every request.
+    expect(out.intent).toContain('context/importing.md');
+    expect(out.questions).toEqual([]);
     expect(JSON.stringify(out)).not.toContain('collector.example');
   });
 

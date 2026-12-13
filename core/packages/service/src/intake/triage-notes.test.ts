@@ -1,7 +1,7 @@
 // A planning step with the app's notes: only for a pack with a place for them, again on a re-triage,
 // on stdin and nowhere else; counted on the run log once the step ran; and never a reason for a plan
 // not to come. Real store.
-import type { CorePack, Redactor, StepEnd } from '@asf/api';
+import { type CorePack, type Redactor, STEP_LIMITS, type StepEnd } from '@asf/api';
 import { fakeRepo } from '@asf/seams/fakes';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -108,6 +108,33 @@ describe.skipIf(!hasDatabase)('triage with the app’s notes', () => {
       recent: 0,
       characters: (before as string).slice('Draft.\n'.length).length,
     });
+  });
+
+  it('a short request with long notes gets the turns of a long one; without notes, as before', async () => {
+    const long = fakeRepo();
+    await w.forge.addRepo(long, { 'context/product.md': 'p'.repeat(5_000) });
+    const before = w.t.state.config;
+    w.t.state.config = effectiveConfig({ 'my-app': long });
+    await triaged();
+    expect(w.t.steps.requests.at(-1)?.triageTurns).toBe(STEP_LIMITS.triageTurnsMax);
+    setPack(TEST_PACK);
+    await triaged();
+    expect(w.t.steps.requests.at(-1)?.triageTurns).toBeUndefined();
+    w.t.state.config = before;
+  });
+
+  it('a re-triage that did not start waits the same minute before the request is read again', async () => {
+    const { item } = await triaged();
+    const round = { questions: QUESTIONED.questions, answer: 'One array' };
+    w.t.steps.push(new StepDeferred('budget', [], false));
+    expect(await retriageWithAnswer(w.t.ctx, item, [round])).toBe('deferred');
+    const read = vi.spyOn(w.t.tracker, 'rawText');
+    expect(await retriageWithAnswer(w.t.ctx, item, [round])).toBe('deferred');
+    expect(read).not.toHaveBeenCalled();
+    w.t.clock.advance(NOTES_RETRY_MS);
+    draft();
+    expect(await retriageWithAnswer(w.t.ctx, item, [round])).toBe('ran');
+    expect(read).toHaveBeenCalled();
   });
 
   it('the notes are on stdin only: no table of the database and no log line holds a word of them', async () => {
@@ -222,9 +249,12 @@ describe.skipIf(!hasDatabase)('triage with the app’s notes', () => {
 
     // The next ticks ask nobody anything, until a minute has passed.
     const asked = vi.spyOn(w.forge, 'installation');
+    const read = vi.spyOn(w.t.tracker, 'rawText');
+    const redact = vi.fn(async (i: { text: string }) => ({ ok: true as const, text: i.text }));
+    setRedactor({ redact } as unknown as Redactor);
     const steps = w.t.steps.requests.length;
     for (let tick = 0; tick < 5; tick++) expect(await triageNext(w.t.ctx)).toBeNull();
-    expect(asked).not.toHaveBeenCalled();
+    for (const spy of [asked, read, redact]) expect(spy).not.toHaveBeenCalled();
     expect(w.t.steps.requests).toHaveLength(steps);
     w.t.clock.advance(NOTES_RETRY_MS);
 

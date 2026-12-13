@@ -229,6 +229,10 @@
 // what they are; no snapshot here holds that text. Triage's kit, every schema, every MCP tool's listed
 // schema, the stdin sentences, every other golden and the session text are unchanged. Re-recorded for
 // those three kit texts and the new golden files only, for the owner's approved plan.
+//
+// After its review: a note with text meant to steer the plan is named once in the intent and no longer in
+// a question, so it holds up no plan. Only that golden case's notes and output moved; nothing else did.
+// Re-recorded for those two files only.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

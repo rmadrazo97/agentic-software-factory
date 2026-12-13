@@ -213,8 +213,20 @@ describe('the app’s notes for a planning step', () => {
     w.set({ deny: ['context/secret/**'] });
     const r = await notes();
     expect(pathsIn(r?.text)).toEqual(['context/product.md']);
-    expect(r?.given.leftOut).toEqual({ link: 1, 'hidden-text': 3, 'not-text': 1, denied: 2 });
+    expect(r?.given.leftOut).toEqual({ link: 1, 'hidden-text': 3, 'not-text': 1, denied: 2, other: 2 });
     expect(r?.text).not.toContain('.env');
+  });
+
+  it('counts the notes in a folder that is never context, also when that folder is in the app’s root', async () => {
+    w = await world({
+      'context/product.md': 'Product.',
+      'context/agents/x.md': 'Roles.',
+      'packages/agents/context/product.md': 'Of the agents app.',
+    });
+    expect((await notes())?.given).toMatchObject({ given: 1, leftOut: { other: 1 } });
+    await loadMap();
+    w.set({ path: 'packages/agents' });
+    expect((await notes())?.given).toMatchObject({ given: 0, leftOut: { other: 1 } });
   });
 
   it('a context folder that is itself a link is not followed', async () => {

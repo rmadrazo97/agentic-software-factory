@@ -180,6 +180,7 @@ export async function triageNext(ctx: ServiceContext): Promise<string | null> {
       await fail(ctx, item, 'interrupted');
       return item.key;
     }
+    if (waitsAfterDeferral(ctx, item.id)) continue;
     const read = await requestTextOf(ctx, item);
     if (read === 'unavailable') continue;
     if (read === null || typeof read === 'object') {
@@ -332,14 +333,14 @@ async function runTriage(
   budgetMs: number,
 ): Promise<'ran' | 'deferred'> {
   let result: RunStepResult;
-  if (ctx.pack.triageNotes === true && waitsAfterDeferral(ctx, item.id)) return 'deferred';
   // The app's notes, only for a pack that has a place for them; a pack without one reads as before.
   // Read again for every planning step, so a re-triage gets today's.
   const notes = ctx.pack.triageNotes === true ? await notesOf(ctx, item) : null;
   // Whether or not there are notes, what looks like their frame in the request or an answer is not ours.
   const request = ctx.pack.triageNotes === true ? neutraliseNoteFrames(maskedText) : maskedText;
   // GH-118: a long request gets the turns a structured-output retry needs; a short one as before.
-  const turns = triageTurnsFor(maskedText.length);
+  // The notes count too: a brief that says what they settle is longer, and may be refused once.
+  const turns = triageTurnsFor(maskedText.length + (notes?.text.length ?? 0));
   try {
     result = await ctx.steps.runStep({
       kind: 'triage',
@@ -354,7 +355,7 @@ async function runTriage(
       // 100% for any), a month not loaded yet or the provider limit: nothing started, no step row;
       // the item stays `created` and a later tick triages it (plan 3.3 "others queue").
       ctx.log.info('intake.triage.deferred', { key: item.key, why: e.why });
-      if (ctx.pack.triageNotes === true) deferralsOf(ctx).set(item.id, ctx.clock.now().getTime());
+      if (ctx.pack.triageNotes === true) waitAfterDeferral(ctx, item.id);
       return 'deferred';
     }
     if (e instanceof StepDeferred) {
@@ -432,8 +433,9 @@ async function runTriage(
 // ---- the app's notes ----
 /**
  * After a planning step that did not start (the month, the provider's limit), the item waits this long
- * before it is tried again *(ours)*: each try asks the forge who may see the notes, and that answer is
- * never kept, so an attempt on every tick would spend the forge's allowance on nothing.
+ * before its request is read again *(ours)*: each try asks the forge who may see the notes, and that
+ * answer is never kept, so an attempt on every tick would spend the forge's allowance on nothing. Only
+ * for a pack with a place for notes; with any other, a later tick tries again as before.
  */
 export const NOTES_RETRY_MS = 60_000;
 const deferrals = new WeakMap<object, Map<string, number>>();
@@ -447,12 +449,18 @@ function deferralsOf(ctx: Pick<ServiceContext, 'store'>): Map<string, number> {
   return m;
 }
 
-function waitsAfterDeferral(ctx: Pick<ServiceContext, 'store' | 'clock'>, itemId: string): boolean {
+/** Notes that `itemId` waits from now, and forgets every wait that is over: an item may be gone by then. */
+function waitAfterDeferral(ctx: Pick<ServiceContext, 'store' | 'clock'>, itemId: string): void {
+  const all = deferralsOf(ctx);
+  const now = ctx.clock.now().getTime();
+  for (const [id, at] of all) if (now - at >= NOTES_RETRY_MS) all.delete(id);
+  all.set(itemId, now);
+}
+
+function waitsAfterDeferral(ctx: Pick<ServiceContext, 'pack' | 'store' | 'clock'>, itemId: string): boolean {
+  if (ctx.pack.triageNotes !== true) return false;
   const at = deferralsOf(ctx).get(itemId);
-  if (at === undefined) return false;
-  if (ctx.clock.now().getTime() - at < NOTES_RETRY_MS) return true;
-  deferralsOf(ctx).delete(itemId);
-  return false;
+  return at !== undefined && ctx.clock.now().getTime() - at < NOTES_RETRY_MS;
 }
 
 /**
@@ -655,6 +663,7 @@ export async function retriageWithAnswer(
 ): Promise<'ran' | 'deferred' | 'unavailable'> {
   const config = ctx.factory.current();
   if (!config || item.state !== 'triaged' || rounds.length === 0) return 'unavailable';
+  if (waitsAfterDeferral(ctx, item.id)) return 'deferred';
   const read = await requestTextOf(ctx, item);
   if (typeof read !== 'string') return 'unavailable';
   const request = neutraliseMarkers(read);

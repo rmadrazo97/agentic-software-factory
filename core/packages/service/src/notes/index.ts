@@ -135,7 +135,6 @@ async function pickNotes(
     for (const f of files) {
       if (notOurs.has(f.path)) continue;
       const refused = refusalOf(f, { deny, scope, root, today, oldest });
-      if (refused === 'not-a-note') continue;
       if (refused !== null) {
         skip(refused);
         continue;
@@ -189,11 +188,11 @@ function frameOf(recent: boolean, c: { path: string; text: string }): string {
   return `${(recent ? recentLine : noteLine)(c.path)}\n${c.text}\n`;
 }
 
-/** Why a file's path or date keeps it out now, or null. `not-a-note`: it is not even counted. */
+/** Why a file's path or date keeps it out now, or null. */
 function refusalOf(
   f: NoteFile,
   i: { deny: readonly string[]; scope: readonly string[]; root: string; today: string; oldest: string },
-): NoteLeftOutReason | 'not-a-note' | null {
+): NoteLeftOutReason | null {
   switch (contextRefusal(f.path, i.deny, i.scope)) {
     case null:
       break;
@@ -203,10 +202,10 @@ function refusalOf(
       return 'denied';
     case 'hidden-code-point':
       return 'hidden-text';
-    case 'unsafe-path':
-      return 'other';
     default:
-      return 'not-a-note';
+      // Such as a folder that is never context (`agents/`, `fixtures/`, `.x/`), in the app's root too:
+      // counted, so an app that loses its notes this way does not read as one that has none.
+      return 'other';
   }
   if (!f.recent) return null;
   // Only a name the service itself gives: `<root>/context/recent/<date>-<key>.md`, exactly.
@@ -231,6 +230,8 @@ async function redacted(
  * Whether a private note could reach a public place through this item. The app's repository is public:
  * its notes are too. Private: only when the item's issue is in a private repository, or it has no issue.
  * Anything the forge does not say plainly is a refusal, and a failure throws.
+ * Each repository asked costs one request of the forge's allowance: `installation` reads the app's
+ * installation too, and only its repository read is conditional.
  */
 async function mayGive(ctx: Ctx, item: Pick<WorkItem, 'key' | 'trackerId'>, app: Repo): Promise<boolean> {
   const isPrivate = async (r: Repo): Promise<boolean> => {
