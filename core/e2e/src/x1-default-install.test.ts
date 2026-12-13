@@ -206,6 +206,11 @@
 // moved; every input, every other output, every MCP tool's listed schema, stdin, goldens, the kit and
 // the session text are unchanged, and so is the output schema triage is given. Re-recorded for those
 // three only, for the owner's approved plan.
+//
+// The pack's texts for the same: the change kit, the fix kit and the verify skill say how to read a
+// brief's `assumptions`, the owner's `answers` and what `earlier` steps of the run reported, and one
+// golden fix is new. The implementer's card names the owner's answers. The text triage reads is unchanged. Re-recorded for those pack texts and the
+// golden files only, for the owner's approved plan.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
