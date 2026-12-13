@@ -8,6 +8,8 @@
 // v0.5 §5: `raised` rows (checked, undecided, public agent items; at most three) and the four
 // raised counts; an agent item nobody accepted is in no `brief` row, and in a `failed-triage` row
 // only when public and checked.
+// V1 plan, item 4: a run's pull request is a row only once the factory handed it over (`hand-over.ts`),
+// with `handOver` saying whether it is ready or needs a decision, and why; a failed run says why too.
 // Every string is masked and capped here; rows the service cannot build are reported as missing
 // (`forgeUnavailable`), never as an empty list.
 import {
@@ -28,7 +30,8 @@ import {
 } from '@asf/api';
 import type { RaisedNeedsYou } from '@asf/raise';
 import type { LaneReads, ServiceContext } from '../context.js';
-import { conflictNeedsYou } from '../review/conflict-state.js'; // AU-12
+// V1 plan, item 4
+import { failedText, handOverField, handOverOf } from '../review/hand-over.js';
 import { laneReads } from '../session/lane.js';
 import { branchUrl, displayLine, prUrl, repoOf } from './common.js';
 import { briefCandidates, type LaneRows, laneRows, postedBriefs } from './lane-rows.js';
@@ -256,20 +259,27 @@ async function parkedCount(ctx: ServiceContext, run: Run): Promise<number | null
   }
 }
 
-/** Live runs with a pull request and a chosen tier, approve-merge first. */
+/**
+ * Pull requests the factory is done with (`handOverOf`), approve-merge first. None while CI, verify,
+ * the review agent or a fix still has the change.
+ */
 async function runPrRows(
   ctx: ServiceContext,
   app: string | undefined,
 ): Promise<{ rows: Row<'run-pr'>[]; missing: boolean }> {
-  const runs = await ctx.store.listRuns({ states: ['running', 'waiting'], ...(app ? { app } : {}), limit: 1000 });
+  const runs = await ctx.store.listRuns({ states: ['waiting'], ...(app ? { app } : {}), limit: 1000 });
   const rows: Row<'run-pr'>[] = [];
   let missing = false;
   for (const run of runs) {
     if (run.prNumber === null) continue;
-    // AU-12: a pull request handed to a person for a conflict is a row whatever its tier (a
-    // conflict fix clears it); with no tier yet it is listed for full review.
-    const conflict = await conflictNeedsYou(ctx, run);
-    if (run.tier === null && !conflict) continue;
+    const item = await ctx.store.getWorkItem(run.workItemId);
+    if (!item) {
+      missing = true;
+      continue;
+    }
+    const why = await handOverOf(ctx, ctx.factory.current(), item, run);
+    if (why === null) continue;
+    // AU-12: a conflict handed to a person before any tier is listed for full review.
     const tier = run.tier ?? 'full-review';
     const facts = await runFacts(ctx, run);
     const repo = facts?.repo;
@@ -291,7 +301,8 @@ async function runPrRows(
       state: run.state,
       waitKind: run.waitKind,
       ...controlPr(ctx, run),
-      ...(conflict ? { needs: 'conflict' as const } : {}), // AU-12
+      ...(why === 'conflict' ? { needs: 'conflict' as const } : {}), // AU-12
+      handOver: handOverField(item, run, why),
     });
   }
   rows.sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || a.key.localeCompare(b.key));
@@ -348,6 +359,7 @@ async function failedRunRows(
       prUrl: run.prNumber !== null ? prUrl(repo, run.prNumber) : null,
       ...controlPr(ctx, run),
       ...(await failedRunNoChange(ctx, run)),
+      handOver: { state: 'decision', reason: await failedText(ctx, item, run) },
     });
   }
   return { rows, missing };

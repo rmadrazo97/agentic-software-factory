@@ -213,13 +213,15 @@ describe.skipIf(!hasDatabase)('AU-2: an app tracker end to end (plan-autonomy §
     expect(w.control.written).toEqual([]);
   });
 
-  it('triage, accept and the pull request each get one status comment on the issue (brief mode: no body)', async () => {
+  it('triage and accept each get one status comment on the issue, the opened pull request none (brief mode: no body)', async () => {
     const runId = await triageAndAccept(w, parentKey, BRIEF);
     expect(await postTrackerUpdates(w.ctx)).toEqual({ posted: 2, failed: 0 });
     pr = await openPr(w, runId);
-    expect(await postTrackerUpdates(w.ctx)).toEqual({ posted: 1, failed: 0 });
+    // V1 plan, item 4: nothing is ready when the pull request opens.
+    expect(await postTrackerUpdates(w.ctx)).toEqual({ posted: 0, failed: 0 });
+    expect(w.forge.comments(w.repo, pr.number)).toEqual([]);
     const said = w.app.commentsOn(parentKey);
-    expect(said).toHaveLength(3);
+    expect(said).toHaveLength(2);
     // Plain words first: the title, escaped (no mention, no markup); the brief's body is not posted.
     const title = 'Make the \\`save\\` button ＠blue';
     expect(said[0]?.split('\n')[0]).toBe(`We're looking at this: ${title}.`);
@@ -227,8 +229,6 @@ describe.skipIf(!hasDatabase)('AU-2: an app tracker end to end (plan-autonomy §
     expect(said.join('\n')).not.toContain('@blue');
     expect(said[1]?.split('\n')[0]).toBe(`Approved, the work is starting: ${title}.`);
     expect(said[1]).toContain('- Accepted by the owner');
-    expect(said[2]?.split('\n')[0]).toBe(`A change is ready for review: ${title}.`);
-    expect(said[2]).toContain(`- Pull request: https://github.com/owner/${w.repo.name}/pull/${pr.number}`);
     // The technical detail sits in a details block below the plain lead.
     for (const s of said) {
       expect(s).toMatch(/\n\n<details><summary>Details<\/summary>\n\n- Item: `MYAPP-1` \(`factory status MYAPP-1`\)/);

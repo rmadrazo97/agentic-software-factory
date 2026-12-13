@@ -1,0 +1,137 @@
+// V1 plan, item 4 (R3): the hand-over. One function says whether the factory is done with a change:
+// still checking, ready for the owner's approval, or a decision only the owner can take, and why. Every
+// door reads it (`needsYou`, the comments, `status`), so none says "ready" early. Stored rows only,
+// never the forge, and no import of the review agent: `items/updates.ts` reads this and the agent's
+// fix step reads that (no import cycle).
+import type { EffectiveConfig, HandOver, LogEventData, Run, RunLogEntry, StoreQueries, WorkItem } from '@asf/api';
+import { plainOf, type Reader } from '../plain/plain.js';
+import type { Facts } from '../plain/progress.js';
+import type { DecisionWhy } from '../plain/table.js';
+import { agentDone, agentGaveUp } from './agent-tries.js';
+import { conflictFixOn } from './conflict.js';
+import { conflictNeedsYou } from './conflict-state.js';
+
+type Ctx = { store: Pick<StoreQueries, 'getRun' | 'latestRunLog' | 'listLog'> };
+type Item = Pick<WorkItem, 'state' | 'route' | 'reason'>;
+
+/** What the run's log says about its head: the latest verify, and the review agent's tries. */
+interface HeadFacts {
+  verify: LogEventData<'verify.done'> | null;
+  /** The tries that count (as `countedRows` in `agent.ts`): a lost fix or a retried verify opens the head again. */
+  tries: LogEventData<'review.agent'>[];
+  /** The agent asked for changes on this head. A second look never takes that back (`agentHoldsMerge`). */
+  asked: boolean;
+  /**
+   * The service tried to merge this head on the owner's approval and was refused. With an approval the
+   * poller does not run the review agent, so there is no agent to wait for.
+   */
+  refused: LogEventData<'merge.decision'>['check'] | null;
+}
+
+async function headFacts(ctx: Ctx, run: Run): Promise<HeadFacts> {
+  const f: HeadFacts = { verify: null, tries: [], asked: false, refused: null };
+  // The head under test: a `merge.decision` row names none, and the poller logs a refusal once per head
+  // (so a retried verify must not drop it).
+  let tested: string | null = null;
+  let byAgent = false;
+  let retried = false;
+  let afterId: number | undefined;
+  for (;;) {
+    const page: RunLogEntry[] = await ctx.store.listLog({
+      runId: run.id,
+      ...(afterId !== undefined ? { afterId } : {}),
+      limit: 1000,
+    });
+    for (const e of page) {
+      if (e.event === 'review.agent' && e.data.headSha === run.headSha) {
+        f.tries.push(e.data);
+        f.asked ||= e.data.verdict === 'request-changes';
+      } else if (e.event === 'checks.finished') tested = e.data.headSha;
+      else if (e.event === 'merge.decision') {
+        // `head-mismatch` is a push the next poll takes up.
+        if (tested === run.headSha && e.data.check !== 'head-mismatch') f.refused = e.data.check;
+      } else if (e.event === 'fix.started') byAgent = e.data.by === 'agent';
+      else if (e.event === 'fix.lost' && byAgent) f.tries = [];
+      else if (e.event === 'verify.retry') retried = true;
+      else if (e.event === 'verify.done') {
+        // The review wait follows a verify of the current head, so the latest row is that head's.
+        f.verify = e.data;
+        if (retried && !e.data.diffTruncated && (e.data.open ?? []).length > 0) f.tries = [];
+        retried = false;
+      }
+    }
+    if (page.length < 1000) return f;
+    afterId = page.at(-1)?.id;
+  }
+}
+
+/** Why a head the factory is done with needs a decision, or `ready`. "Ready" needs every fact to say so. */
+function judge(run: Run, f: HeadFacts, agentOn: boolean): 'ready' | DecisionWhy {
+  if (run.verifyIncomplete || !f.verify) return 'check-unfinished';
+  const { verdict, allMet, open, statusSet } = f.verify;
+  if ((open ?? []).length > 0 || !allMet) return 'open-promise';
+  if (agentOn && f.asked) return 'review-changes';
+  if (agentOn && agentGaveUp(f.tries)) return 'review-failed';
+  if (verdict !== 'pass') return 'risk';
+  // Passed, but not recorded so: the diff was cut, the app has no tests that ran, or the write failed.
+  return statusSet === 'success' ? 'ready' : 'check-unfinished';
+}
+
+/**
+ * Whether the run's change is handed over on its current head: `ready`, the reason it needs a
+ * decision, or null while the factory still has something to do (its tests, verify, the review agent
+ * or a fix). The shape of `Facts.handOver`. No applied config: null (it cannot say whether the review
+ * agent is still to come).
+ */
+export async function handOverOf(
+  ctx: Ctx,
+  config: EffectiveConfig | null,
+  item: Pick<Item, 'route'>,
+  run: Run,
+): Promise<Facts['handOver']> {
+  if (run.state !== 'waiting' || !config) return null;
+  let why: 'ready' | DecisionWhy;
+  // A conflict no fix solved is handed over whatever the run waits for (mostly its tests).
+  if (await conflictNeedsYou(ctx, run)) why = 'conflict';
+  else if (run.waitKind !== 'review') return null;
+  // Onboarding has no verify and no review agent: a person reads and merges both pull requests.
+  else if (item.route === 'onboard') why = 'ready';
+  else {
+    const facts = await headFacts(ctx, run);
+    // As `reviewAgentPhase`: no review agent for a program's plan files.
+    const agentOn = config.policy.reviewAgent !== undefined && item.route !== 'program';
+    if (!agentOn || agentDone(facts.tries)) why = judge(run, facts, agentOn);
+    else if (!facts.refused) return null;
+    // With conflict fixes on, the poller takes a conflict before any merge: the refusal is another one.
+    else why = facts.refused === 'not-mergeable' && !conflictFixOn(config.policy) ? 'conflict' : 'check-unfinished';
+  }
+  // Read after the log: a fix or a push that landed meanwhile put the change back to work.
+  const now = await ctx.store.getRun(run.id);
+  return now?.state === 'waiting' && now.waitKind === run.waitKind && now.headSha === run.headSha ? why : null;
+}
+
+/** The hand-over's fixed sentence, as every door says it (`plain/table.ts`). */
+export function handOverText(item: Item, run: Run, why: 'ready' | DecisionWhy, reader?: Reader): string {
+  // A conflict is handed over while the run waits on its tests; the sentence is the hand-over's.
+  return plainOf({ item, run: { ...run, waitKind: 'review' }, step: null, handOver: why }, reader).text;
+}
+
+/** The hand-over as a `needsYou` row carries it. */
+export function handOverField(item: Item, run: Run, why: 'ready' | DecisionWhy): HandOver {
+  return { state: why === 'ready' ? 'ready' : 'decision', reason: handOverText(item, run, why) };
+}
+
+/** Why a request failed, as a fixed sentence; red tests with no fix left are named. */
+export async function failedText(ctx: Ctx, item: Item, run: Run | null, reader?: Reader): Promise<string> {
+  const check = run && (await outOfFixes(ctx, run)) ? ('tests' as const) : null;
+  return plainOf({ item, run, step: null, handOver: null, check }, reader).text;
+}
+
+/** Whether red tests ended the run: no fix started after them (a fix's own failure is another cause). */
+async function outOfFixes(ctx: Ctx, run: Run): Promise<boolean> {
+  if (run.state !== 'failed' || run.reason !== 'checks') return false;
+  const tests = await ctx.store.latestRunLog({ runId: run.id, event: 'checks.finished' });
+  if (tests?.event !== 'checks.finished' || tests.data.failed === 0) return false;
+  const fix = await ctx.store.latestRunLog({ runId: run.id, event: 'fix.started' });
+  return fix === null || fix.id < tests.id;
+}
