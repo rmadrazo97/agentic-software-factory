@@ -241,6 +241,9 @@
 // those two output hashes moved; every input, every other output, every MCP tool's listed schema, stdin,
 // goldens, the kit and the session text are unchanged. Re-recorded for those two only; `notesPutBack` and
 // its event came from the review of that change, so that a step's lost edit is said to the owner.
+//
+// The planning step's text: what it settles, assumes or asks, and which paths a run never changes.
+// Re-recorded for triage's kit, its skill and two golden answers only, for the owner's approved plan.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
