@@ -1,6 +1,6 @@
 // AU-12: `apps.<n>.maxParallelRuns`. With it, two runs of one app do not start at once: the next
 // waits in the queue (`app-busy`, never failed) until one of the app's runs ends. Absent: today.
-import type { Store } from '@asf/api';
+import { START_REFUSED_HOLD_MS, type Store } from '@asf/api';
 import { afterEach, describe, expect, it } from 'vitest';
 import { trackerUpdatesOf } from '../items/updates-port.js';
 import { countsAsParallel } from './checks.js';
@@ -49,7 +49,7 @@ describe.skipIf(!hasDatabase)('one app, runs at once (AU-12)', () => {
     await w.run.worker.tick();
     await w.run.worker.tick();
     expect(await w.store.getRun(a.run.id)).toMatchObject({ state: 'waiting' });
-    expect(await w.store.getRun(b.run.id)).toMatchObject({ state: 'queued', claimedBy: null });
+    expect(await w.store.getRun(b.run.id)).toMatchObject({ state: 'queued' });
     expect(await refusals(w.store, b.item.id)).toEqual([{ check: 'app-busy', rules: ['app-parallel-runs'] }]);
     await w.store.moveRun(a.run.id, {
       from: 'waiting',
@@ -58,6 +58,7 @@ describe.skipIf(!hasDatabase)('one app, runs at once (AU-12)', () => {
       actor: 'service',
       item: { from: ['queued', 'running', 'in_review'], to: 'cancelled' },
     });
+    w.clock.advance(START_REFUSED_HOLD_MS);
     await w.run.worker.tick();
     expect(await w.store.getRun(b.run.id)).toMatchObject({ state: 'waiting' });
   });
@@ -107,8 +108,8 @@ describe.skipIf(!hasDatabase)('one app, runs at once (AU-12)', () => {
     await w.run.worker.tick();
     expect(await w.store.getRun(child.run.id)).toMatchObject({ state: 'waiting' });
     expect(await refusals(w.store, child.item.id)).toEqual([]);
-    // Bounded: the unrelated run still waits (here the lane's open pull requests stop it first).
-    expect(await w.store.getRun(other.run.id)).toMatchObject({ state: 'queued', claimedBy: null });
+    // Bounded: the unrelated run still waits (here the app's `maxOpenPRs` stops it first).
+    expect(await w.store.getRun(other.run.id)).toMatchObject({ state: 'queued' });
     expect((await refusals(w.store, other.item.id)).length).toBeGreaterThan(0);
   });
 
@@ -126,7 +127,7 @@ describe.skipIf(!hasDatabase)('one app, runs at once (AU-12)', () => {
     await port.setFollowUpItem({ source: 'issue', sourceId: 78, workItemId: child.item.id });
     await w.run.worker.tick();
     // Only the direct parent's waiting run is left out: the unrelated waiting run holds the slot.
-    expect(await w.store.getRun(child.run.id)).toMatchObject({ state: 'queued', claimedBy: null });
+    expect(await w.store.getRun(child.run.id)).toMatchObject({ state: 'queued' });
     expect(await refusals(w.store, child.item.id)).toContainEqual({ check: 'app-busy', rules: ['app-parallel-runs'] });
   });
 });

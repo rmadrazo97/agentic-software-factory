@@ -13,19 +13,8 @@
 // is cancelled `route-changed` (no run crosses the switch); on a key route the route must be wired,
 // the budget's preflight pass (the provider limit and tier, inv-68), the key read and keep the API-key
 // form (inv-63), and usage mode needs a dollar cap. Each such refusal keeps the run queued.
-import {
-  type Brief,
-  type CorePack,
-  type EffectiveConfig,
-  type ItemRoute,
-  isFactoryBranch,
-  type Repo,
-  type Run,
-  type StartCheck,
-  type WorkItem,
-} from '@asf/api';
+import type { Brief, CorePack, EffectiveConfig, ItemRoute, Repo, Run, StartCheck, WorkItem } from '@asf/api';
 import { inLinkedAccount } from '../account.js';
-import { isCuratorBranch } from '../context/branch.js';
 import { PackRefused, type ServiceContext } from '../context.js';
 import { sandboxStartGate } from '../gates/sandbox.js';
 import { trackerUpdatesOf } from '../items/updates-port.js';
@@ -172,18 +161,21 @@ export async function runStartChecks(
   const continued = (await ctx.store.listSteps({ runId: run.id })).length > 0;
   if (!continued && (await dailyRunsUsed(ctx)) >= ctx.config.dailyRunCap) return refuse('daily-cap', ['daily-cap']);
 
-  // The run's own pull request (a resumed spec run, a requeued run) does not count against it.
-  const open = await openLanePrs(ctx, config, run.lane, run.prNumber === null ? null : { repo, number: run.prNumber });
-  if (open === null) return refuse('lane-full', ['lane-unreadable']);
-  if (open >= laneOpenPrLimit(config)) return refuse('lane-full', ['lane-full']);
+  // Invariant 8: `maxOpenPRs` bounds each app's changes in progress: its other live runs on the lane,
+  // with or without a pull request, read from the database only. An ended run's open pull request
+  // holds no slot, and a run with steps already (above) skips this as it does the daily cap.
+  const live = (await ctx.store.listRuns({ states: ['running', 'waiting'], app: run.app, limit: 1000 })).filter(
+    (r) => r.id !== run.id && countsAsParallel(r),
+  );
+  if (!continued && live.filter((r) => r.lane === run.lane).length >= laneOpenPrLimit(config))
+    return refuse('lane-full', ['lane-full']);
   // AU-12: `apps.<n>.maxParallelRuns` (absent: no check). Two runs of one app do not start at once:
   // this run waits in the queue while that many of the app's runs are running or waiting.
   // Autonomy review fixes (C-L4): only work in flight counts: a run that is running, or waits on its
   // CI or review (a fix runs as `running`). A run parked on an answer, an accept or a level does not.
   const maxParallel = onboarding ? undefined : config.apps[run.app]?.maxParallelRuns;
   if (maxParallel !== undefined) {
-    const live = await ctx.store.listRuns({ states: ['running', 'waiting'], app: run.app, limit: 1000 });
-    let busy = live.filter((r) => r.id !== run.id && countsAsParallel(r));
+    let busy = live;
     // R-M3 (a): a follow-up does not wait behind its own parent's run waiting on CI or review (with
     // `maxParallelRuns: 1` it would queue until the parent merged). Only the direct parent's waiting
     // run is left out; a running one, and every other run, still count. Unreadable: counted.
@@ -259,7 +251,8 @@ async function keyRouteChecks(
 }
 
 /**
- * Autonomy review fixes (C-L4): whether a run counts against `apps.<n>.maxParallelRuns`: running
+ * Autonomy review fixes (C-L4): whether a run counts against its app's `maxOpenPRs` (invariant 8)
+ * and `apps.<n>.maxParallelRuns`: running
  * (a step, a fix included), or waiting on its CI or review. A run parked on an answer, an accept or
  * a level holds no work in flight, so it does not keep the app's next run in the queue.
  */
@@ -313,42 +306,4 @@ export async function dailyRunsUsed(ctx: Pick<ServiceContext, 'store' | 'clock'>
     ctx.store.countSessionVerifyStepsSince(since),
   ]);
   return runs + sessionReviews;
-}
-
-/**
- * Open pull requests on the lane (M3), across every app: the lane's live runs with a PR, plus
- * every open `factory/**` PR on the apps' repos, which counts the PRs that failed, expired and
- * killed runs leave open. `except` (the claimed run's own pull request) is not counted. Null
- * when a repo cannot be read (fail closed: do not start).
- */
-export async function openLanePrs(
-  ctx: Pick<ServiceContext, 'store' | 'forge'>,
-  config: EffectiveConfig,
-  lane: Run['lane'],
-  except: { repo: Repo; number: number } | null = null,
-): Promise<number | null> {
-  const repoKey = (r: { owner: string; name: string }) => `${r.owner}/${r.name}`.toLowerCase();
-  const open = new Set<string>();
-  for (const r of await ctx.store.listRuns({ states: ['running', 'waiting'] })) {
-    if (r.lane !== lane || r.prNumber === null) continue;
-    const repo = config.apps[r.app]?.repo;
-    open.add(`${repo ? repoKey(repo) : `app:${r.app}`}#${r.prNumber}`);
-  }
-  // `factory/**` is the request lane's branch space (§11 ruleset 2); sessions use `session/`.
-  if (lane === 'development') {
-    const repos = new Map(Object.values(config.apps).map((a) => [repoKey(a.repo), a.repo]));
-    for (const [key, repo] of repos) {
-      try {
-        for (const pr of await ctx.forge.listOpenPRs(repo)) {
-          // v1.x CUR (fix round, correctness review w23 finding 1): a curator proposal's pull
-          // request is held to its own lane (one per repo, CUR-2), never a development slot.
-          if (isFactoryBranch(pr.headRef) && !isCuratorBranch(pr.headRef)) open.add(`${key}#${pr.number}`);
-        }
-      } catch {
-        return null;
-      }
-    }
-  }
-  if (except) open.delete(`${repoKey(except.repo)}#${except.number}`);
-  return open.size;
 }

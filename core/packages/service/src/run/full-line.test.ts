@@ -15,6 +15,7 @@ import {
   type Run,
   type RunLogEntry,
   type SpecInput,
+  START_REFUSED_HOLD_MS,
   type Store,
   secretFixturesKitText,
   TAKEOVER_CLOSED_RULE,
@@ -470,8 +471,10 @@ describe.skipIf(!hasDatabase)('start checks lock and agents-md', () => {
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'queued' });
     w.applied.config = cfg;
     w.packSource.next = new PackRefused('hash');
+    w.clock.advance(START_REFUSED_HOLD_MS);
     await w.run.worker.tick();
     w.packSource.next = 'wrong-commit';
+    w.clock.advance(START_REFUSED_HOLD_MS);
     await w.run.worker.tick();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'queued' });
     const refused = (await events(w.store, run.id)).filter((e) => e.event === 'run.start_refused').map((e) => e.data);
@@ -484,6 +487,7 @@ describe.skipIf(!hasDatabase)('start checks lock and agents-md', () => {
 
     w.packSource.next = null;
     const files = recordHarnessFiles(w);
+    w.clock.advance(START_REFUSED_HOLD_MS);
     await w.run.worker.tick();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci' });
     expect(w.packSource.loads.at(-1)).toEqual(LOCK);
@@ -505,11 +509,12 @@ describe.skipIf(!hasDatabase)('start checks lock and agents-md', () => {
     w.forge.readProtected = async () => {
       throw new Error('forge down');
     };
+    w.clock.advance(START_REFUSED_HOLD_MS);
     await w.run.worker.tick();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'queued' });
   });
 
-  it('a resumed run’s own pull request does not fill the lane, and the daily cap does not stop it', async () => {
+  it('a resumed run starts although another run took its app’s last slot, and the daily cap does not stop it', async () => {
     w = await makeWorld('lane_own', { config: { dailyRunCap: 1 } });
     const cfg = w.applied.config;
     if (!cfg) throw new Error('no config');
@@ -518,23 +523,22 @@ describe.skipIf(!hasDatabase)('start checks lock and agents-md', () => {
     script(w, item.key, 'change-criteria');
     await w.run.worker.tick();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'accept', prNumber: 1 });
-    // Its pull request is open on the forge as a factory branch.
-    w.forge.listOpenPRs = async () => [
-      {
-        number: 1,
-        title: 't',
-        headRef: `factory/${item.key}-${run.id}`,
-        headSha: 'd'.repeat(40),
-        baseSha: 'c'.repeat(40),
-        state: 'open',
-        draft: false,
-        authorId: 1,
-        files: [],
-        additions: 0,
-        deletions: 0,
-        mergeable: true,
-      },
-    ];
+    // Meanwhile another run of the app waits on its CI: the limit (1) is reached.
+    const other = await queuedRun(w);
+    await w.store.moveRun(other.run.id, {
+      from: 'queued',
+      to: 'running',
+      actor: 'service',
+      item: { from: 'queued', to: 'running' },
+    });
+    await w.store.updateRun(other.run.id, { prNumber: 7 });
+    await w.store.moveRun(other.run.id, {
+      from: 'running',
+      to: 'waiting',
+      waitKind: 'ci',
+      expiresAt: new Date(Date.now() + DAY),
+      actor: 'service',
+    });
     const draft = await w.store.getLatestBrief(item.id);
     if (!draft) throw new Error('no draft');
     await w.store.resumeWithBrief({

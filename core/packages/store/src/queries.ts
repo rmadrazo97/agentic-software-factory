@@ -39,7 +39,7 @@ export function bindQueries(db: Db): StoreQueries {
     claimNextRun: (i) => runs.claimNextRun(db, i),
     setCooldownVersion: (i) => runs.setCooldownVersion(db, i),
     cooldownVersion: (runId) => runs.cooldownVersionOf(db, runId),
-    releaseClaim: (runId, workerId) => runs.releaseClaim(db, runId, workerId),
+    releaseClaim: (runId, workerId, holdUntil) => runs.releaseClaim(db, runId, workerId, holdUntil),
     releaseClaims: (workerId) => runs.releaseClaims(db, workerId),
     moveRun: (id, m) => db.atomic((t) => runs.moveRunIn(t, id, m)),
     lockRun: (id) => runs.lockRunRow(db, id),

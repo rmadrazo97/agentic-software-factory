@@ -14,6 +14,7 @@ import {
   MCP_PATH,
   type ModelRefusal,
   type Run,
+  START_REFUSED_HOLD_MS,
   type Store,
   type WorkItem,
 } from '@asf/api';
@@ -577,12 +578,23 @@ describe.skipIf(!hasDatabase)('v0.7 key route: starts', () => {
     expect(k.proxy.starts).toEqual([]);
   });
 
-  it('review fix C3: a run start with the month unknown stays queued and claimable (no hold, no 14-day clock)', async () => {
+  it('review fix C3: a run start with the month unknown stays queued, claimed once a round (no budget hold, no 14-day clock)', async () => {
     const k = await keyWorld('v76unknown2');
     k.budget.may = () => ({ ok: false, reason: 'month-unknown' });
     const { run } = await keyRun(k.w);
+    const claims = async () => (await events(k.w.store, run.id)).filter((e) => e.event === 'run.claimed').length;
+    await k.w.run.worker.tick();
     await k.w.run.worker.tick();
     expect(await k.w.store.getRun(run.id)).toMatchObject({ state: 'queued', budgetQueuedAt: null });
+    expect(await claims()).toBe(1);
+    // A budget that throws is no answer either.
+    k.budget.may = () => {
+      throw new Error('budget down');
+    };
+    k.w.clock.advance(START_REFUSED_HOLD_MS);
+    await k.w.run.worker.tick();
+    expect(await k.w.store.getRun(run.id)).toMatchObject({ state: 'queued', budgetQueuedAt: null });
+    expect(await claims()).toBe(2);
     expect(k.proxy.starts).toEqual([]);
   });
 
@@ -606,6 +618,7 @@ describe.skipIf(!hasDatabase)('v0.7 key route: starts', () => {
     expect(refused.at(-1)?.data).toEqual({ check: 'config-invalid', rules: ['budget-over-tier'] });
     k.budget.refusals = [];
     k.key.value = SUBSCRIPTION;
+    k.w.clock.advance(START_REFUSED_HOLD_MS);
     await k.w.run.worker.tick();
     refused = (await events(k.w.store, run.id)).filter((e) => e.event === 'run.start_refused');
     expect(refused.at(-1)?.data).toEqual({ check: 'preflight', rules: ['key-form'] });

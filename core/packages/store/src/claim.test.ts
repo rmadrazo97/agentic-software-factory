@@ -126,6 +126,28 @@ describe.skipIf(!baseUrl)('claimNextRun', () => {
     await drainQueue();
   });
 
+  it('a release with a hold keeps the run from every worker until then; releaseClaims clears it', async () => {
+    const s = stores[0] as Store;
+    const { run } = await queuedRun(s);
+    const t0 = new Date();
+    const until = new Date(t0.getTime() + 30_000);
+    const at = (ms: number) => new Date(t0.getTime() + ms);
+    await s.claimNextRun({ workerId: 'w1', now: t0, leaseMs: lease });
+    await s.releaseClaim(run.id, 'w2', at(1));
+    expect((await s.getRun(run.id))?.expiresAt).toEqual(at(lease));
+    await s.releaseClaim(run.id, 'w1', until);
+    expect(await s.getRun(run.id)).toMatchObject({ state: 'queued', claimedBy: 'w1', expiresAt: until });
+    for (const workerId of ['w1', 'w2']) {
+      expect(await s.claimNextRun({ workerId, now: at(29_999), leaseMs: lease }), workerId).toBeNull();
+    }
+    expect((await s.claimNextRun({ workerId: 'w1', now: until, leaseMs: lease }))?.id).toBe(run.id);
+
+    await s.releaseClaim(run.id, 'w1', at(60_000));
+    expect(await s.releaseClaims('w1')).toBe(1);
+    expect((await s.claimNextRun({ workerId: 'w1', now: at(30_001), leaseMs: lease }))?.id).toBe(run.id);
+    await drainQueue();
+  });
+
   it('never claims a run that is not queued', async () => {
     const s = stores[0] as Store;
     const { run } = await queuedRun(s);

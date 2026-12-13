@@ -247,8 +247,17 @@ export async function claimNextRun(db: Db, i: { workerId: string; now: Date; lea
   });
 }
 
-export async function releaseClaim(db: Db, runId: string, workerId: string): Promise<void> {
+/** Clears the claim, or with `holdUntil` keeps it as a hold that ends then (`claimNextRun` skips the run until). */
+export async function releaseClaim(db: Db, runId: string, workerId: string, holdUntil?: Date): Promise<void> {
   if (!isUuid(runId)) return;
+  if (holdUntil) {
+    await db.query(`UPDATE runs SET expires_at = $3 WHERE id = $1 AND claimed_by = $2 AND state = 'queued'`, [
+      runId,
+      workerId,
+      holdUntil,
+    ]);
+    return;
+  }
   await db.query(
     `UPDATE runs SET claimed_by = NULL, claimed_at = NULL, expires_at = NULL
      WHERE id = $1 AND claimed_by = $2 AND state = 'queued'`,

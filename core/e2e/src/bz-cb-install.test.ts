@@ -7,7 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isoWeekOf } from '@asf/api';
+import { isoWeekOf, START_REFUSED_HOLD_MS } from '@asf/api';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { dropTemplates, hasDatabase } from './support/db.js';
 import { APP } from './support/repo.js';
@@ -74,6 +74,7 @@ describe.skipIf(!hasDatabase)('(bz, cb) the install', () => {
     expect((await w.healthz()).restoreCheckAgeHours).toBeNull();
 
     // The restore check passes (`factory-admin restore --check` records it): the run starts.
+    w.clock.advance(START_REFUSED_HOLD_MS);
     await w.store.setOpsState({ restoreCheckedAt: w.clock.now() });
     await w.tick();
     expect((await w.item(key)).run?.prNumber).toBeTruthy();

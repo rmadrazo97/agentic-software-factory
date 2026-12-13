@@ -2,9 +2,14 @@
 // tick: unless paused or a step is live, claim the oldest queued run (`FOR UPDATE SKIP LOCKED`),
 // run the start checks, move it to `running` (refused if a pause landed meanwhile), run the step
 // sequence of its route, publish through WP-13 (unless a kill landed meanwhile), and move it on.
-// A refused run stays queued (claim released) unless it can never pass; `run.start_refused` is
-// logged once per run and refusal, not on every tick. A step row left `running` by a failed end
-// is reaped first.
+// A refused run stays queued unless it can never pass, and is held `START_REFUSED_HOLD_MS` before it
+// is claimed again (a restart clears the hold). What would overtake it waits with it, so the queue
+// order stays (inv-85): its app's other runs, or the whole queue when the run is in the fast lane or
+// its refusal was for every run alike. A fast-lane run never waits with its app: it is checked when
+// it is claimed. A refused `alert` or `schedule` run stops no other run. `run.start_refused` is logged
+// once per run and refusal, not on every try; a run that waits behind its app's limit gets the row of
+// the run it waits for. What the last try ended in is in `refusals.ts`, for `status`. A step row left
+// `running` by a failed end is reaped first.
 //
 // Draft decision 93: one run in flight and one live step is the only shape built. `run.maxLiveSteps`
 // in `service.yaml` accepts 1 alone (`liveStepsProblem` in `config.ts`) until slot VMs (one Lima VM
@@ -44,6 +49,7 @@ import {
   type SpecEntry,
   type SpecInput,
   SpecOutputSchema,
+  START_REFUSED_HOLD_MS,
   STEP_WRITE_SCOPE,
   type StartCheck,
   type StepBlocker,
@@ -90,6 +96,7 @@ import { failRun, publishRefusalReason } from './outcome.js';
 import { answersFor, wasParked } from './parked.js';
 import { SandboxStartRefused, StepDeferred } from './places.js';
 import { deferRun } from './proxy-lost.js';
+import { type Refusal, refusalsOf } from './refusals.js';
 import { AGENTS_MD_LINES_MAX, checkWriteScope } from './scope.js';
 
 type StartReady = Extract<StartCheckResult, { ok: true }>;
@@ -101,7 +108,7 @@ export const ONBOARD_KIT_DIR = 'onboard-scripts';
 export interface WorkerOptions {
   /** Claim lease while a claimed run is checked (default 5 minutes). */
   leaseMs?: number;
-  /** Queued runs looked at per tick, so one app's full lane does not starve another (default 20). */
+  /** Queued runs looked at per tick, so one app at its limit does not starve another (default 20). */
   maxClaimsPerTick?: number;
   /**
    * When true, `tick` starts the run and returns at once; the next tick is a no-op while it is in
@@ -115,24 +122,34 @@ export interface WorkerOptions {
 
 /**
  * Checks that refuse every queued run alike: no point claiming the next one this tick. Never a
- * check that depends on the run itself (its model, its app), or one run would block the queue.
- * `lane-full` is here because v0.1 has one request lane, which every queued run is on.
+ * check that depends on the run itself (its model, its app's limit), or one run would block the queue.
  */
 const GLOBAL_CHECKS: readonly StartCheck[] = [
   'paused',
   'extra-usage-unconfirmed',
   'daily-cap',
   'limits-over-ceiling',
-  'lane-full',
   'lock',
   // v0.6: the sandbox gate reads the deployment, the adapter and the lane: the same for every run.
   'isolation-floor',
   'proxy-refused',
 ];
 
+/**
+ * The limits of an app: a run that waits behind one held for such a limit says the same. Its own check
+ * decides at the end of that hold: `lane-full` counts one lane, and skips a run that has steps already.
+ */
+const APP_LIMIT_CHECKS: readonly StartCheck[] = ['lane-full', 'app-busy'];
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** How long an onboarding run's stored report lives (M3): a crash redo comes long before. */
 const ONBOARD_REPORT_TEXT_DAYS = TEXT_TTL_DAYS;
+
+/** inv-85: the classes `claimNextRun` claims first. */
+const inFastLane = (run: Run): boolean => run.startClass === 'security' || run.startClass === 'alert';
+
+/** An `alert` or `schedule` run has no item and takes its own path: nothing waits for it. */
+const isItemless = (run: Run): boolean => run.trigger === 'alert' || run.trigger === 'schedule';
 
 export class Worker {
   /** Decision 93: the runs in flight, at most `run.maxLiveSteps` (one: the one run of plan §8). */
@@ -147,7 +164,12 @@ export class Worker {
   private claiming = false;
   /** Ends the claim in progress (each tick's own: a later run's end never ends a newer claim). */
   private endClaim: () => void = () => undefined;
-  private readonly lastRefusal = new Map<string, string>();
+  /** The last refusal logged for each queued run: one that repeats is not logged again. */
+  private readonly lastRefusal = new Map<string, Refusal>();
+  /** The run whose last refusal was for every run alike: while it is held, nothing is claimed. */
+  private refusedForAll: string | null = null;
+  /** The last round ended at `maxClaims`: the next one is its second half, and reads no holds. */
+  private roundCut = false;
   private readonly leaseMs: number;
   private readonly maxClaims: number;
   private readonly detach: boolean;
@@ -223,15 +245,45 @@ export class Worker {
   private async claimAndRun(): Promise<void> {
     const ctx = this.ctx();
     if ((await ctx.store.getFactoryState()).paused) return;
-    if (!ctx.factory.current()) return;
+    const config = ctx.factory.current();
+    if (!config) return;
     // A live step holds the slot; a `running` row nobody owns is ended here, not waited on (M5).
     if (!(await this.steps.reapOrphanStep())) return;
 
-    const refused: Run[] = [];
+    // The holds of earlier rounds, read once: at their end all of them are tried again, in order. Any
+    // other claim is the lease of a round that failed: it stops only its run.
+    const now = ctx.clock.now();
+    const refusals = refusalsOf(ctx);
+    refusals.prune(now);
+    const queued = this.roundCut ? null : await ctx.store.listRuns({ states: ['queued'] });
+    if (queued) {
+      const ids = new Set(queued.map((r) => r.id));
+      for (const id of this.lastRefusal.keys()) if (!ids.has(id)) this.lastRefusal.delete(id);
+    }
+    const held = (queued ?? []).filter(
+      (r) =>
+        r.claimedBy !== null &&
+        r.expiresAt !== null &&
+        r.expiresAt > now &&
+        refusals.isHold(r.id, r.expiresAt) &&
+        !isItemless(r),
+    );
+    if (held.some((r) => r.id === this.refusedForAll || inFastLane(r))) return;
+    this.refusedForAll = null;
+    const heldApps = new Map(held.map((r) => [r.app, r.expiresAt]));
+    const appLimits = new Map<string, Refusal>();
+    for (const r of held) {
+      const why = refusals.current(r.id, now);
+      if (why && APP_LIMIT_CHECKS.includes(why.check)) appLimits.set(r.app, why);
+    }
+
+    const refused: { run: Run; why: Refusal | null }[] = [];
     let chosen: { run: Run; item: WorkItem; checks: StartReady } | null = null;
     let alert: Run | null = null;
+    this.roundCut = false;
     try {
-      for (let n = 0; n < this.maxClaims && !chosen; n += 1) {
+      let n = 0;
+      for (; n < this.maxClaims; n += 1) {
         const run = await ctx.store.claimNextRun({
           workerId: ctx.config.workerId,
           now: ctx.clock.now(),
@@ -243,9 +295,10 @@ export class Worker {
         try {
           blocked = this.appKilled ? await this.appKilled(run.app) : false;
         } catch {
-          // The blocks could not be read: start nothing (fail closed); the claim is released.
+          // The blocks could not be read: start nothing (fail closed); the run is held.
           ctx.log.error('run.app_blocks_unread', { runId: run.id });
-          refused.push(run);
+          refused.push({ run, why: null });
+          this.refusedForAll = run.id;
           break;
         }
         if (blocked) {
@@ -254,13 +307,28 @@ export class Worker {
         }
         // v0.8 agentic defence (TRG-4, VS-6): an `alert` run has no item; it takes its own path.
         // v1.x TRG: a `schedule` run too (no item; one `scan` step, as an alert run's).
-        if (run.trigger === 'alert' || run.trigger === 'schedule') {
-          alert = run;
-          break;
+        // Refused by the budget, it is held and the round goes on: it never stops the other runs.
+        if (isItemless(run)) {
+          const budget = await this.budgetGate(run, { brief: null, config } as unknown as StartReady);
+          if (budget === 'go') {
+            alert = run;
+            break;
+          }
+          if (budget !== 'held') refused.push({ run, why: null });
+          continue;
+        }
+        const appHold = heldApps.get(run.app);
+        if (appHold && appHold > ctx.clock.now() && !inFastLane(run)) {
+          // It came behind a held run of its app: it waits for the same end, then both are tried.
+          // A fast-lane run is ahead of that run, so it is checked now (inv-85).
+          const why = appLimits.get(run.app) ?? null;
+          if (why) await this.logRefusal(run, why);
+          await this.hold(run, appHold, why);
+          continue;
         }
         const item = await ctx.store.getWorkItem(run.workItemId);
         if (!item) {
-          refused.push(run);
+          refused.push({ run, why: null });
           continue;
         }
         const checks = await runStartChecks(ctx, run, item, this.readKey ? { readKey: this.readKey } : {});
@@ -269,35 +337,52 @@ export class Worker {
           const budget = await this.budgetGate(run, checks);
           if (budget === 'go') {
             this.lastRefusal.delete(run.id);
+            refusals.end(run.id);
             chosen = { run, item, checks };
             break;
           }
-          if (budget === 'unpriced') {
-            await this.logRefusal(run, 'model-not-allowed', ['unpriced']);
-            refused.push(run);
-          }
+          const why: Refusal | null =
+            budget === 'unpriced' ? { check: 'model-not-allowed', rules: ['unpriced'] } : null;
+          if (why) await this.logRefusal(run, why);
+          if (budget === 'held') refusals.end(run.id);
+          else refused.push({ run, why });
           continue;
         }
-        await this.logRefusal(run, checks.check, checks.rules);
+        const why: Refusal = { check: checks.check, rules: checks.rules };
+        await this.logRefusal(run, why);
         if (checks.cancel) await this.cancelRun(run.id, checks.cancel);
         // v0.6: an adapter that cannot deliver the run's isolation fails it `isolation-unavailable`.
         else if (checks.fatal)
           await failRun(ctx, run.id, checks.check === 'isolation-floor' ? 'isolation-unavailable' : 'preflight');
-        else refused.push(run);
+        else {
+          refused.push({ run, why });
+          if (GLOBAL_CHECKS.includes(checks.check)) this.refusedForAll = run.id;
+        }
         if (GLOBAL_CHECKS.includes(checks.check)) break;
       }
+      this.roundCut = n === this.maxClaims;
     } finally {
-      for (const r of refused) await ctx.store.releaseClaim(r.id, ctx.config.workerId).catch(() => undefined);
+      // One end for the whole round, so runs refused together come back together, in queue order.
+      const until = new Date(ctx.clock.now().getTime() + START_REFUSED_HOLD_MS);
+      for (const { run, why } of refused) await this.hold(run, until, why);
     }
     if (chosen) await this.start(chosen.run, chosen.item, chosen.checks);
     else if (alert) await this.startAlert(alert);
   }
 
+  /** Holds a claimed run: still queued, not claimed again before `until`. `why`: what `status` may say. */
+  private async hold(run: Run, until: Date, why: Refusal | null): Promise<void> {
+    const ctx = this.ctx();
+    refusalsOf(ctx).hold(run.id, until, why);
+    await ctx.store.releaseClaim(run.id, ctx.config.workerId, until).catch(() => undefined);
+  }
+
   /**
-   * v0.8 agentic defence (VS-6; TRG-4, inv-90): an `alert` run's one `scan` step. The budget asks as
-   * for any start (class `security`); the step's own start checks (lock, security pack, route,
-   * sandbox gate, no credential, model-only egress) are the executor's. A refusal fails the run with
-   * its code; an alert run is never retried (its alert is in the ledger: a replay is a duplicate).
+   * v0.8 agentic defence (VS-6; TRG-4, inv-90): an `alert` run's one `scan` step. The budget was
+   * asked when the run was claimed, as for any start (class `security`); the step's own start checks
+   * (lock, security pack, route, sandbox gate, no credential, model-only egress) are the executor's. A
+   * refusal fails the run with its code; an alert run is never retried (its alert is in the ledger: a
+   * replay is a duplicate).
    */
   private async startAlert(claimed: Run): Promise<void> {
     const ctx = this.ctx();
@@ -306,7 +391,6 @@ export class Worker {
       await ctx.store.releaseClaim(claimed.id, ctx.config.workerId).catch(() => undefined);
       return;
     }
-    if ((await this.budgetGate(claimed, { brief: null, config } as unknown as StartReady)) !== 'go') return;
     this.current.add(claimed.id);
     const held = this.live?.register({ runId: claimed.id, workItemId: '' }) ?? null;
     try {
@@ -351,7 +435,7 @@ export class Worker {
       }
       const place = alertStepPlace(config, run);
       if (!input || !place) {
-        await this.logRefusal(run, 'preflight', ['alert-form']);
+        await this.logRefusal(run, { check: 'preflight', rules: ['alert-form'] });
         if (!scheduled) await recordTriage(ctx, run, 'none');
         await failRun(ctx, run.id, 'preflight');
         return;
@@ -386,7 +470,8 @@ export class Worker {
    * `Budget.mayStart` at a run start (3.3; inv-60, inv-61). A run with steps already is a step
    * start (steps of a running run go on at 80%). `held`: refused for the month, put on budget hold
    * once (`run.budget_queued`); `unpriced`: the tier's model has no price row, the run stays queued;
-   * `go`: start. A budget that throws holds nothing and starts nothing (fail closed).
+   * `refused`: no answer (it threw, or the month is still loading), so nothing starts (fail closed);
+   * `go`: start. After `unpriced` and `refused` the caller holds the claim, as for any refused start.
    */
   private async budgetGate(run: Run, c: StartReady): Promise<'go' | 'held' | 'unpriced' | 'refused'> {
     const ctx = this.ctx();
@@ -405,16 +490,14 @@ export class Worker {
         ctx.clock.now(),
       );
     } catch {
-      await ctx.store.releaseClaim(run.id, ctx.config.workerId).catch(() => undefined);
       ctx.log.error('run.budget_unavailable', { runId: run.id });
       return 'refused';
     }
     if (may.ok) return 'go';
     if (may.reason === 'unpriced') return 'unpriced';
     if (may.reason === 'month-unknown') {
-      // Review fix C3: the month is loading; the run stays queued and claimable, never held (no
-      // 14-day clock starts), and is asked again on the next tick.
-      await ctx.store.releaseClaim(run.id, ctx.config.workerId).catch(() => undefined);
+      // Review fix C3: the month is loading; the run stays queued, never on budget hold (no 14-day
+      // clock starts), and is asked again on its next try.
       ctx.log.info('run.month_unknown', { runId: run.id });
       return 'refused';
     }
@@ -486,10 +569,10 @@ export class Worker {
     }
   }
 
-  private async logRefusal(run: Run, check: StartCheck, rules: string[]): Promise<void> {
-    const sig = `${check}:${rules.join(',')}`;
-    if (this.lastRefusal.get(run.id) === sig) return;
-    this.lastRefusal.set(run.id, sig);
+  private async logRefusal(run: Run, { check, rules }: Refusal): Promise<void> {
+    const last = this.lastRefusal.get(run.id);
+    if (last?.check === check && last.rules.join(',') === rules.join(',')) return;
+    this.lastRefusal.set(run.id, { check, rules });
     await this.ctx().store.appendLog({
       event: 'run.start_refused',
       data: { check, rules },
@@ -1088,19 +1171,19 @@ export class Worker {
       // Review fix C9 (plan 3.6 step 3): a run whose route the map no longer selects is
       // cancelled into the digest, not failed.
       if (err instanceof SandboxStartRefused && err.reason === 'route-changed') {
-        await this.logRefusal(run, err.startCheck, err.rules);
+        await this.logRefusal(run, { check: err.startCheck, rules: err.rules });
         await this.cancelRun(run.id, 'route-changed');
         return 'ended';
       }
       // v0.6: the isolation floor, the egress gate, the proxy and the sandbox's own refusals
       // (`isolation-unavailable` with no KVM, decision 18) carry their exact check and reason.
       if (err instanceof SandboxStartRefused) {
-        await this.logRefusal(run, err.startCheck, err.rules);
+        await this.logRefusal(run, { check: err.startCheck, rules: err.rules });
         await failRun(ctx, run.id, err.reason);
         return 'ended';
       }
       if (err instanceof StartRefused) {
-        await this.logRefusal(run, err.check, err.rules);
+        await this.logRefusal(run, { check: err.check, rules: err.rules });
         await failRun(ctx, run.id, err.check === 'sandbox-refused' ? 'sandbox' : 'preflight');
         return 'ended';
       }
