@@ -52,7 +52,8 @@ const RUN_ROWS: Readonly<Record<RunState, (f: Facts) => Row>> = {
   },
   waiting: (f) => {
     const kind = waitOf(f.run);
-    if (kind === 'review' && f.handOver) return f.handOver === 'ready' ? readyRow(f) : DECISIONS[f.handOver];
+    // Whatever it waits for: a conflict no fix solved is handed over while the tests are still to run.
+    if (f.handOver) return f.handOver === 'ready' ? readyRow(f) : DECISIONS[f.handOver];
     // The run still waits on its tests while the change is checked against the request.
     if (kind === 'ci' && f.step?.kind === 'verify' && f.step.state === 'running') return WAITS.review;
     return WAITS[kind];

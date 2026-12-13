@@ -70,6 +70,21 @@ function autoMergeLines(a: NonNullable<DigestOutput['autoMerge']>, switchOn = fa
   return out;
 }
 
+/** V1 plan, item 9: the three numbers of the Results page; one that is missing says why, never 0. */
+export function resultsLines(d: Pick<DigestOutput, 'results' | 'window'>): string[] {
+  if (!d.results) return []; // an older service
+  const { merged, timesNeeded, hoursToLive, waitingShare } = d.results;
+  const why = merged === 0 ? 'no change was merged' : d.window.countsOnly ? 'too few merged changes' : 'not known';
+  // The service hides the two about people under three reviewers and still sends the hours.
+  const people = hoursToLive !== null && timesNeeded === null && waitingShare === null;
+  const hidden = people ? 'shown only with three or more reviewers' : why;
+  return [
+    `times a person was needed, per change: ${timesNeeded ?? hidden}`,
+    `from request to live, typical: ${hoursToLive === null ? why : `${hoursToLive} h`}`,
+    `waiting for a person: ${waitingShare === null ? hidden : `${Math.round(waitingShare * 100)}% of that time`}`,
+  ];
+}
+
 /** v0.4's single heartbeat block (an older service's answer, until V8-14 drops the field). */
 function v04Heartbeat(rows: readonly HeartbeatRow[]): string[] {
   const out = ['Heartbeat'];
@@ -109,6 +124,8 @@ export function renderDigest(d: DigestOutput): string {
   else out.push(...v04Heartbeat(d.heartbeat));
   out.push('');
 
+  const results = resultsLines(d).map((l) => `  ${l}`);
+  if (d.results) out.push(`Results (${plural(d.results.merged, 'merged change')})`, ...results, '');
   out.push('Needs you');
   if (d.needsYou.length === 0) out.push('  nothing');
   for (const r of d.needsYou) {

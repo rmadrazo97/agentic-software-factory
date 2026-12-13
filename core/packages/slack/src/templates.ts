@@ -468,7 +468,7 @@ const WHO_WORDS: Readonly<Record<PlainWho, string>> = {
 
 /**
  * V1 plan, item 8: how far a request is, the service's sentence for it, who acts next and why work
- * went back, as the service sent them. '' without them: an older service, or it cannot tell yet.
+ * went back, as the service sent them. '' without them: an older service.
  */
 function plainText({ plain, progress }: Pick<OpenItemRow, 'plain' | 'progress'>): string {
   return join([
@@ -651,6 +651,11 @@ function raisedRow(r: RaisedRow): string {
   ]);
 }
 
+/** V1 plan, item 4: the service's sentence (ready, or why it needs a decision); '' from an older service. */
+function handOverText(r: Extract<NeedsYouRow, { kind: 'run-pr' | 'failed-run' }>): string {
+  return r.handOver ? field(r.handOver.reason, PLAIN_TEXT_MAX) : '';
+}
+
 export function needsYouRow(r: NeedsYouRow): string {
   switch (r.kind) {
     case 'brief':
@@ -665,6 +670,7 @@ export function needsYouRow(r: NeedsYouRow): string {
     case 'run-pr':
       return join([
         `${r.key} pull request`,
+        handOverText(r),
         // AU-12: a conflict with its base the service handed to a person.
         r.needs === 'conflict' ? 'needs you: conflict (merge the base branch and push)' : '',
         `tier ${r.tier}`,
@@ -676,6 +682,7 @@ export function needsYouRow(r: NeedsYouRow): string {
     case 'failed-run':
       return join([
         `${r.key} failed`,
+        handOverText(r),
         `reason ${r.reason}`,
         title(r.title),
         r.prNumber !== null ? prLink(r.prUrl, r.prNumber) : link(r.branchUrl, 'branch'),

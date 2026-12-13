@@ -8,6 +8,7 @@ import type { Caller } from '../context.js';
 import { handleNeedsYou } from '../intake/needs-you.js';
 import { postTrackerUpdates } from '../items/updates.js';
 import { retry } from '../run/actions.js';
+import { type FactoryHealth, type ItemStatus, status } from '../run/status.js';
 import { reviewedByAgent } from './agent.js';
 import { failedText, handOverField, handOverOf } from './hand-over.js';
 import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
@@ -232,6 +233,13 @@ d('the hand-over through the poller, needsYou and both comments', () => {
   const asked = (key: string) => onIssue.filter(([k, t]) => k === key && /ready|decision/i.test(t)).map(([, t]) => t);
   const rowOf = async (key: string) =>
     (await handleNeedsYou(h.ctx, {})).rows.find((r) => r.kind === 'run-pr' && r.key === key);
+  /** The sentence and the percentage of `status`, which may not read the forge. */
+  const statusOf = async (key: string) => {
+    const forge = new Proxy({}, { get: (_t, p) => expect.unreachable(`status read the forge: ${String(p)}`) });
+    const ctx = { ...h.ctx, forge } as typeof h.ctx;
+    const s = (await status(ctx, { key }, async () => ({}) as FactoryHealth, { door: 'cli' })) as ItemStatus;
+    return [s.item.progress?.percent, s.item.plain?.text];
+  };
   const setPolicy = (policy: Partial<EffectiveConfig['policy']>) => {
     h.config.current = effectiveConfig(h.repo, (h.config.current as EffectiveConfig).commit, policy);
   };
@@ -342,7 +350,9 @@ d('the hand-over through the poller, needsYou and both comments', () => {
     h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
     await tick();
     expect((await db.store.getRun(run.id))?.headSha).toBe(head);
-    expect(await rowOf(item.key)).toMatchObject({ needs: 'conflict', handOver: { state: 'decision' } });
+    const row = await rowOf(item.key);
+    expect(row).toMatchObject({ needs: 'conflict', handOver: { state: 'decision' } });
+    expect(await statusOf(item.key)).toEqual([50, row?.kind === 'run-pr' && row.handOver?.reason]);
     await postTrackerUpdates(h.ctx);
     await postTrackerUpdates(h.ctx);
     const both = [
@@ -358,6 +368,10 @@ d('the hand-over through the poller, needsYou and both comments', () => {
     h.publisher.next = 'refuse-conflict';
     h.steps.push({ edit: true, result: { structured: STEP_REPORT } });
     await tick();
+    // Handed over while the run still waits on its tests.
+    expect((await db.store.getRun(run.id))?.waitKind).toBe('ci');
+    const clash = "Needs the owner's decision: the change clashes with newer work and could not be fixed";
+    expect(await statusOf(item.key)).toEqual([50, clash]);
     await green(run.id);
     h.forge.setMergeable(h.repo, pr.number, null);
     h.steps.push({ result: { structured: reviewBrief('pass') } });

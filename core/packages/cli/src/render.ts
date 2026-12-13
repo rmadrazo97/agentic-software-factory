@@ -175,7 +175,7 @@ const WHO_WORDS: Readonly<Record<PlainWho, string>> = {
 
 /**
  * V1 plan, item 8: how far a request is, the service's sentence for it, who acts next and why work
- * went back, as the service sent them. '' without them: an older service, or it cannot tell yet.
+ * went back, as the service sent them. '' without them: an older service.
  */
 export function renderPlain({ plain, progress }: Pick<OpenItemRow, 'plain' | 'progress'>): string {
   return [
@@ -435,6 +435,11 @@ export function triageHasText(reason: string): boolean {
   return reason !== 'expired' && reason !== 'hidden-text';
 }
 
+/** V1 plan, item 4: the service's sentence (ready, or why it needs a decision); '' from an older service. */
+function said(r: Extract<NeedsYouRow, { kind: 'run-pr' | 'failed-run' }>): string {
+  return r.handOver ? `  ${line(r.handOver.reason)}` : '';
+}
+
 function needsYouRow(r: NeedsYouRow): string {
   switch (r.kind) {
     // v0.5: never a title or text, only the agent's name, codes and counts (inv-41). The person
@@ -445,13 +450,13 @@ function needsYouRow(r: NeedsYouRow): string {
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  [${r.route}, ${r.acceptanceCount} criteria, ${r.questionCount} questions]  ${r.acceptable ? acceptCommand(r.key) : 'this service cannot accept its route'}`;
     case 'run-pr':
       // AU-12: `needs you: conflict` when the service handed a conflict with the base to the owner.
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}${r.tierReasons.length ? ` [${r.tierReasons.join(', ')}]` : ''}${r.needs === 'conflict' ? '  needs you: conflict (merge the base branch and push)' : ''}  ${line(r.prUrl)}${controlPr(r.controlPr)}`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}${r.tierReasons.length ? ` [${r.tierReasons.join(', ')}]` : ''}${r.needs === 'conflict' ? '  needs you: conflict (merge the base branch and push)' : ''}${said(r)}  ${line(r.prUrl)}${controlPr(r.controlPr)}`;
     case 'failed-run':
       // GH-105: a no-change run says its reason (or that it is missing) and its one next action.
       if (r.noChange && isNoChangeKind(r.reason)) {
         return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${line(noChangeLine(r.reason, r.noChange.reason, r.noChange.next, r.key))}`;
       }
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  failed (${r.reason})${r.branch ? `  branch ${line(r.branch)}` : ''}${r.prUrl ? `  ${line(r.prUrl)}` : ''}${controlPr(r.controlPr)}  factory retry ${r.key}`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  failed (${r.reason})${said(r)}${r.branch ? `  branch ${line(r.branch)}` : ''}${r.prUrl ? `  ${line(r.prUrl)}` : ''}${controlPr(r.controlPr)}  factory retry ${r.key}`;
     case 'failed-triage':
       // GH-118: `retry` triages the stored request text again (refused when none is stored). An
       // agent-raised one is closed instead (v0.5 review F1); the row does not say which it is.

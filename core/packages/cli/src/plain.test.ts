@@ -1,6 +1,6 @@
 // V1 plan, item 8 (S3): `factory status` prints the service's sentence, who acts next and the
 // percentage as they came, in the list and for one request, short and with `--detail`. A request
-// without them (an older service, or one that waits on review) reads as before: `topdown.test.ts`.
+// without them (an older service) reads as before: `topdown.test.ts`.
 import type { ActionOutput, OpenItemRow } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { renderFactoryStatus, renderItemHeader } from './render.js';
@@ -80,6 +80,26 @@ describe('the sentence and the percentage (V1 plan, item 8)', () => {
       '  GH-1      shop  Dark mode  → 50% · Checking that the change does what was asked · the factory acts next',
     );
     expect(list(review)[0]).toBe('ok · 1 needs you (GH-1 review)');
+  });
+
+  it('a change handed over names the owner with its sentence, also a conflict while its tests wait', () => {
+    const url = 'https://github.com/o/shop/pull/3';
+    const review = { state: 'in_review', runState: 'waiting', waitKind: 'review', prUrl: url } as const;
+    const ready = list({
+      ...review,
+      plain: { text: 'Ready. Waiting for the owner to approve.', who: 'owner' },
+      progress: { percent: 66, step: 'ready' },
+    });
+    expect(ready[0]).toBe('ok · 1 needs you (GH-1 review)');
+    expect(ready).toContain(
+      `  GH-1      shop  Dark mode  → 66% · Ready. Waiting for the owner to approve. · the owner acts next · review: ${url}`,
+    );
+    const ci = { ...review, state: 'running', waitKind: 'ci', progress: { percent: 50, step: 'check' } } as const;
+    expect(list({ ...ci, plain: { text: 'Testing the change', who: 'factory' } })[0]).toBe('ok · 1 running');
+    const clash = "Needs the owner's decision: the change clashes with newer work and could not be fixed";
+    const conflict = list({ ...ci, plain: { text: clash, who: 'owner' } });
+    expect(conflict[0]).toBe('ok · 1 needs you (GH-1 review)');
+    expect(conflict.join('\n')).toContain(`50% · ${clash} · the owner acts next · review: ${url}`);
   });
 
   it('one request and the list agree that a change the factory still checks needs nobody', () => {

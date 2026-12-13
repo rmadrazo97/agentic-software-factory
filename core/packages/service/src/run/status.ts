@@ -33,6 +33,7 @@ import { decisionNoncesOf } from '../intake/decision-nonce.js';
 import { plainOf } from '../plain/plain.js';
 import { type Facts, progressOf } from '../plain/progress.js';
 import type { FailCheck, Fix } from '../plain/table.js';
+import { handOverOf } from '../review/hand-over.js';
 import { reviewKitState } from '../review/kit-notice.js';
 import { openBlocker } from './blocked.js';
 import { dailyRunsUsed } from './checks.js';
@@ -323,9 +324,8 @@ async function itemRow(
 
 /**
  * V1 plan, item 8: the sentence, who acts next and the percentage, the same for every door and caller:
- * from stored rows, and for a queued run from the worker's last try. Neither for a run that waits on
- * review: only the hand-over (item 4) can say whether the factory still checks the change or it is
- * ready, and a guess could be wrong.
+ * from stored rows, and for a queued run from the worker's last try. Whether a change is ready, needs a
+ * decision or is still checked is the hand-over's answer for its head (item 4), as in `needsYou`.
  */
 async function plainFields(
   ctx: ServiceContext,
@@ -333,7 +333,6 @@ async function plainFields(
   run: Run | null,
   brief: Brief | null,
 ): Promise<Pick<OpenItemRow, 'plain' | 'progress'>> {
-  if (run?.state === 'waiting' && run.waitKind === 'review') return {};
   const step = run && item.state !== 'merged' ? ((await ctx.store.listSteps({ runId: run.id })).at(-1) ?? null) : null;
   const fix = run && step?.kind === 'fix' ? await latestFix(ctx, run) : null;
   const facts: Facts = {
@@ -344,7 +343,7 @@ async function plainFields(
     questions: waitsForAnswer(ctx, item, brief),
     refusal: run?.state === 'queued' ? await queueReason(ctx, run) : null,
     check: run?.state === 'failed' ? await failCheckOf(ctx, run, step, fix) : null,
-    handOver: null,
+    handOver: run ? await handOverOf(ctx, ctx.factory.current(), item, run) : null,
   };
   return { plain: plainOf(facts), progress: progressOf(facts) };
 }

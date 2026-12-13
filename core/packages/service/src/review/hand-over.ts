@@ -112,8 +112,7 @@ export async function handOverOf(
 
 /** The hand-over's fixed sentence, as every door says it (`plain/table.ts`). */
 export function handOverText(item: Item, run: Run, why: 'ready' | DecisionWhy, reader?: Reader): string {
-  // A conflict is handed over while the run waits on its tests; the sentence is the hand-over's.
-  return plainOf({ item, run: { ...run, waitKind: 'review' }, step: null, handOver: why }, reader).text;
+  return plainOf({ item, run, step: null, handOver: why }, reader).text;
 }
 
 /** The hand-over as a `needsYou` row carries it. */

@@ -2,6 +2,7 @@
 import type { ActionOutput, NeedsYouRow } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { renderNeedsYou } from './render.js';
+import { summarizeNeedsYou } from './render-topdown.js';
 
 const row = (needs?: 'conflict'): NeedsYouRow => ({
   kind: 'run-pr',
@@ -26,5 +27,34 @@ describe('needs you: conflict (AU-12)', () => {
     expect(out(row('conflict'))).toContain('ASF-1');
     expect(out(row('conflict'))).toContain('needs you: conflict (merge the base branch and push)');
     expect(out(row())).not.toContain('conflict');
+  });
+
+  it("says the service's sentence, short and with --detail (V1 plan, item 4)", () => {
+    const reason = 'Ready. Waiting for the owner to approve.';
+    const r = { ...row(), handOver: { state: 'ready', reason } } as NeedsYouRow;
+    expect(out(r)).toContain(`${reason}  https://github.com/o/r/pull/7`);
+    const n = { rows: [r], briefsTotal: 0, openSessionPrs: 0, forgeUnavailable: false };
+    expect(summarizeNeedsYou(n, 'more')).toContain(
+      `  ASF-1     my-app  PR title  → ${reason} · review: https://github.com/o/r/pull/7`,
+    );
+    const why = "Needs the owner's decision: the tests still fail after the last fix";
+    const failed = {
+      kind: 'failed-run',
+      id: 'failed-run:0b0d7a52-0000-4000-8000-000000000001',
+      key: 'ASF-1',
+      app: 'my-app',
+      runId: '0b0d7a52-0000-4000-8000-000000000001',
+      title: 'PR title',
+      reason: 'checks',
+      branch: null,
+      branchUrl: null,
+      prNumber: null,
+      prUrl: null,
+      handOver: { state: 'decision', reason: why },
+    } as NeedsYouRow;
+    expect(out(failed)).toContain(`failed (checks)  ${why}  factory retry ASF-1`);
+    expect(summarizeNeedsYou({ ...n, rows: [failed] }, 'more')).toContain(
+      `  ASF-1     my-app  PR title  → ${why} · factory retry ASF-1`,
+    );
   });
 });

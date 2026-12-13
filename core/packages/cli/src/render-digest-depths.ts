@@ -9,6 +9,7 @@
 // `status` on this door only, and are cleaned like every model-written string.
 import { type ActionOutput, acceptCommand, localModeLine } from '@asf/api';
 import { line } from './render.js';
+import { resultsLines } from './render-digest.js';
 
 export const DIGEST_AUDIENCES = ['business', 'product', 'engineering'] as const;
 export type DigestAudience = (typeof DIGEST_AUDIENCES)[number];
@@ -96,6 +97,8 @@ export interface DigestFacts {
   advisories: number;
   security: string;
   dependencies: string;
+  /** V1 plan, item 9: the three numbers, or why one is missing; none from an older service. */
+  results: string[];
   /** AU-17: rule suggestions served with the digest (0: none, or learning is off). */
   suggestions: number;
 }
@@ -194,6 +197,7 @@ export function digestFacts(d: Digest, s: FactoryStatus | null): DigestFacts {
     dependencies: sec
       ? `lockfiles not watched ${sec.notWatched}, packages not checked ${sec.notChecked}, waiting ${sec.waiting}`
       : 'the dependency watch is off',
+    results: resultsLines(d),
     suggestions: 0,
   };
 }
@@ -277,6 +281,7 @@ export function renderTop(f: DigestFacts, more: string): string[] {
     `business: ${plural(f.shipped, 'change')} shipped · ${f.risks.length ? plural(f.risks.length, 'risk') : 'no risks seen'} · cost ${f.costShort}`,
     `product: ${next ? `next to ship ${next.key} ${short(next.title ?? '(triage running)', 48)}` : 'nothing in progress'}${f.waiting.length ? ` · ${f.waiting.length} asked` : ''}`,
     `engineering: ${plural(f.inReview.length, 'PR')} open · ${f.checksShort}${f.security === 'security watch off' ? '' : ` · ${plural(f.advisories, 'security advisory', 'security advisories')}`}`,
+    ...(f.results.length > 0 ? [`results: ${f.results.join(' · ')}`] : []),
     `deeper: factory digest --for ${DIGEST_AUDIENCES.join('|')}`,
   ];
   return cap(f, headline(f), body, more);
