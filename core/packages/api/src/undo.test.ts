@@ -20,13 +20,15 @@ import { UNDO_LIMITS, UndoInputSchema, UndoOutputSchema, undoBrief } from './und
 
 const COMMIT = 'a'.repeat(40);
 const HEAD = 'b'.repeat(40);
-const TAKE_BACK: BriefUndo = { kind: 'take-back', key: 'GH-12', commit: COMMIT, head: HEAD };
+const TREE = 'd'.repeat(40);
+const TAKE_BACK: BriefUndo = { kind: 'take-back', key: 'GH-12', commit: COMMIT, head: HEAD, tree: TREE };
 const GO_BACK: BriefUndo = {
   kind: 'go-back',
   commit: COMMIT,
   at: '2026-12-08T14:53:07+01:00',
   changes: 4,
   head: HEAD,
+  tree: TREE,
 };
 
 describe('the fixed brief', () => {
@@ -35,9 +37,9 @@ describe('the fixed brief', () => {
       route: 'direct',
       title: 'Take back GH-12',
       intent:
-        'Take back the change of GH-12 (commit aaaaaaaaaaaa) and keep the work merged after it. Worked out from the app as it was at commit bbbbbbbbbbbb; no agent writes code. Protected files (.github, .factory, CODEOWNERS and the like) stay as they are. This is about code only: data, uploaded files and sent messages stay.',
+        'Take back the change of GH-12 (commit aaaaaaaaaaaa) and keep the work merged after it. Worked out from the app as it was at commit bbbbbbbbbbbb; no agent writes code. Files the factory may not change (.github, .factory, CODEOWNERS and the like) stay as they are. This is about code only: data, uploaded files and sent messages stay.',
       acceptance: [
-        'What GH-12 changed is as it was before that change, except in protected files',
+        'What GH-12 changed is as it was before that change, except in files the factory may not change',
         'Work merged after that change is kept, also in the same files',
         'Nothing else changes',
       ],
@@ -63,13 +65,15 @@ describe('the fixed brief', () => {
     expect(ClassifiedDraftSchema.parse(b)).toEqual(b);
   });
 
-  it('is the same for the same undo; the accepted hash covers the change and the head', () => {
+  it('is the same for the same undo; the accepted hash covers the change, the head and the result', () => {
     const sha = briefSha256(undoBrief(TAKE_BACK));
     expect(briefSha256(undoBrief({ ...TAKE_BACK }))).toBe(sha);
     // Differences past the 12 characters the text shows still give another hash.
     const tail = (s: string) => `${s.slice(0, 39)}c`;
     expect(briefSha256(undoBrief({ ...TAKE_BACK, commit: tail(COMMIT) }))).not.toBe(sha);
     expect(briefSha256(undoBrief({ ...TAKE_BACK, head: tail(HEAD) }))).not.toBe(sha);
+    expect(briefSha256(undoBrief({ ...TAKE_BACK, tree: tail(TREE) }))).not.toBe(sha);
+    expect(briefSha256(undoBrief({ ...GO_BACK, tree: tail(TREE) }))).not.toBe(briefSha256(undoBrief(GO_BACK)));
   });
 
   it('refuses anything that is not a checked value', () => {
@@ -79,6 +83,8 @@ describe('the fixed brief', () => {
     expect(BriefUndoSchema.safeParse({ ...TAKE_BACK, title: 'Export invoices' }).success).toBe(false);
     expect(BriefUndoSchema.safeParse({ ...GO_BACK, head: COMMIT }).success).toBe(false);
     expect(BriefUndoSchema.safeParse({ ...GO_BACK, at: 'Tuesday' }).success).toBe(false);
+    for (const u of [TAKE_BACK, GO_BACK])
+      expect(BriefUndoSchema.safeParse({ ...u, tree: undefined }).success).toBe(false);
   });
 
   it('go back: refuses a date whose UTC year has no four digits', () => {
@@ -106,6 +112,7 @@ describe('the fixed brief', () => {
       route: 'direct',
       questions: 0,
       crossApp: false,
+      undo: false,
       origin: 'owner',
       private: false,
       gated: false,

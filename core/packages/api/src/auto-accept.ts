@@ -148,10 +148,9 @@ export interface AutoAcceptInput {
   network?: boolean;
   /**
    * V1 plan, item 7: true when the draft is an undo (`brief.body.undo`). Such a draft is never accepted
-   * by a rule. Left out, it is read as an ordinary draft: the service does not set it yet, and has to
-   * before anything stores an undo's brief.
+   * by a rule. Required, so no caller can forget it.
    */
-  undo?: boolean;
+  undo: boolean;
   /** The item's request origin; null when the item was recorded before AU-1 (fail closed). */
   origin: RequestOrigin | null;
   /** A private raised item (`raise.private`). */
@@ -207,7 +206,7 @@ export function matchAutoAcceptRule(
   if (!(AUTO_ACCEPT_ROUTES as readonly string[]).includes(input.route)) return { refused: 'route' };
   if (input.crossApp) return { refused: 'cross-app' };
   if (input.network === true) return { refused: 'network' };
-  if (input.undo === true) return { refused: 'undo' };
+  if (input.undo) return { refused: 'undo' };
   if (input.questions > 0) return { refused: 'questions' };
   if (input.private) return { refused: 'private' };
   if (input.gated) return { refused: 'gated' };

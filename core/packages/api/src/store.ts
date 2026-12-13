@@ -362,7 +362,7 @@ export interface ExportStepColumns {
   startedAt: Date;
   /** Null only if the step row was never ended (the log row says it was: treat as `startedAt`). */
   endedAt: Date | null;
-  /** `build` or `fix` with a commit: `commitsExported` 1, else 0. */
+  /** `build`, `fix` or `undo` with a commit: `commitsExported` 1, else 0. */
   commitSha: string | null;
 }
 

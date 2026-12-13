@@ -487,7 +487,7 @@ async function completeAccept(
     }
     // Where the run starts. A first accept: v0.2 §3.5's hand-over (read once, scanned). An
     // onboarding run (§3.4 step 2): the new repo's protected head, never a session pull request. An undo
-    // (V1 plan, item 7): the head it was worked out on, whatever was merged since.
+    // (V1 plan, item 7): the head it was worked out on; its step refuses when the app has moved on.
     const undo = brief.body.undo;
     const start: HandoverStart = onboarding
       ? await repoHead(ctx, target.repo)

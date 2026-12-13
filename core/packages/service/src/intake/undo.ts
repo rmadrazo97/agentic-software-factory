@@ -89,13 +89,13 @@ export async function handleUndo(ctx: ServiceContext, input: UndoInput, caller: 
 
   let undo: BriefUndo;
   if (item) {
-    undo = { kind: 'take-back', key: item.key, commit, head };
+    undo = { kind: 'take-back', key: item.key, commit, head, tree: u.tree };
   } else {
     const at = (await git(['show', '-s', '--format=%cI', commit], { gitDir })).stdout.trim();
     if (await fixesPrivate(ctx, app, new Set(u.commits.map((c) => c.commit)), new Date(at))) {
       throw refused('undo-private');
     }
-    undo = { kind: 'go-back', commit, at, changes: u.commits.length, head };
+    undo = { kind: 'go-back', commit, at, changes: u.commits.length, head, tree: u.tree };
   }
   const draft = ClassifiedDraftSchema.parse(undoBrief(undo));
   const made = await requestInTracker(ctx, { app, title: draft.title, body: draft.intent, draft }, caller);

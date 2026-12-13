@@ -304,10 +304,19 @@ export type DraftBrief = z.infer<typeof DraftBriefSchema>;
  * and the `undo` step reads it, never the brief's words. Only the service writes it: triage's output
  * (`DraftBriefSchema`) has no such field. `commit` is a merge commit on the app's branch: the change
  * of `key` to take back, or the version to go back to. `head` is the branch's head the person was
- * shown the result for; the undo is made on it, so work merged later is never taken out unseen.
+ * shown the result for; the undo is made on it, so work merged later is never taken out unseen. `tree`
+ * is the git tree of that result, all its files: the step publishes no other one.
  */
 export const BriefUndoSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('take-back'), key: WorkItemKeySchema, commit: ShaSchema, head: ShaSchema }).strict(),
+  z
+    .object({
+      kind: z.literal('take-back'),
+      key: WorkItemKeySchema,
+      commit: ShaSchema,
+      head: ShaSchema,
+      tree: ShaSchema,
+    })
+    .strict(),
   z
     .object({
       kind: z.literal('go-back'),
@@ -323,6 +332,7 @@ export const BriefUndoSchema = z.discriminatedUnion('kind', [
       /** How many changes merged after it go away. */
       changes: z.number().int().positive(),
       head: ShaSchema,
+      tree: ShaSchema,
     })
     .strict()
     .refine((u) => u.commit !== u.head, { message: 'the head is that version already' }),

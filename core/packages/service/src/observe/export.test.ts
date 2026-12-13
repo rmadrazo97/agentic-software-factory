@@ -598,18 +598,24 @@ describe('the mapper: steps and places', () => {
         { stepId: STEP, step: { stepId: STEP, kind: 'undo', startedAt: AT, endedAt: AT, commitSha: SHA_A } },
       ),
     ]);
-    expect(calls).toMatchObject([{ kind: 'step', a: { stepId: STEP, kind: 'undo' } }]);
+    expect(calls).toMatchObject([{ kind: 'step', a: { stepId: STEP, kind: 'undo', commitsExported: 1 } }]);
   });
 
-  it('commitsExported is 1 only for a build or fix step with a commit', async () => {
+  it('commitsExported is 1 only for a build, fix or undo step with a commit', async () => {
     const step = (kind: string, commitSha: string | null) =>
       row(
         'step.ended',
         { ...end, kind, turns: null, reportedCostUsd: null },
         { stepId: STEP, step: { stepId: STEP, kind: kind as 'build', startedAt: AT, endedAt: AT, commitSha } },
       );
-    const { calls } = await exportRows([step('fix', SHA_A), step('build', null), step('review', SHA_A)]);
-    expect(calls.map((c) => (c.a as { commitsExported: number }).commitsExported)).toEqual([1, 0, 0]);
+    const { calls } = await exportRows([
+      step('fix', SHA_A),
+      step('undo', SHA_A),
+      step('build', null),
+      step('undo', null),
+      step('review', SHA_A),
+    ]);
+    expect(calls.map((c) => (c.a as { commitsExported: number }).commitsExported)).toEqual([1, 1, 0, 0, 0]);
   });
 
   it('parent rules: an event names its step and run, its run only, or its item only', async () => {

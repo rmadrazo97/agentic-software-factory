@@ -192,6 +192,10 @@ describe.skipIf(!hasDatabase)('undo', () => {
       sha256: out.sha256,
       body: { title: `Take back ${key}`, undo: { kind: 'take-back', key, commit, head } },
     });
+    // The hash covers the result too: the two files it may change are the only ones that differ.
+    const { gitDir } = await w.forge.mirror(w.repo);
+    const diff = await git(['diff-tree', '-r', '--name-only', head, brief?.body.undo?.tree as string], { gitDir });
+    expect(diff.stdout).toBe('a.ts\nmigrations/1.sql\n');
     // Triage has nothing to do for it, and asking again makes no second request.
     expect(await triageNext(w.t.ctx)).toBeNull();
     expect(await w.undo({ key })).toEqual(out);

@@ -1,14 +1,18 @@
 // V1 plan, item 7 (U2) acceptance for migrations/20261213000003000_undo_step.sql: it sorts after every
 // earlier migration and lets a run have an `undo` step, keeping every step kind there was. The
 // backstop of the sandbox slots is as before: two running steps in one slot are refused, whatever
-// their kinds, an undo included. The store starts, ends and gives up an undo step as any other. The
+// their kinds, an undo included. A database that holds steps keeps them as they are. The store starts, ends and gives up an undo step as any other. The
 // file checks need no database; the rest needs Postgres (DATABASE_URL, or
 // `scripts/dev-pg.sh run -- pnpm --filter @asf/store test`).
+import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { RUN_STEP_KINDS, type RunStepKind, type Store } from '@asf/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { baseUrl, createItem, freshDatabase, queuedRun, type TestDb, withAdmin } from './testing/db.js';
+import { openStore } from './store.js';
+import { baseUrl, createItem, freshDatabase, queuedRun, type TestDb, urlFor, withAdmin } from './testing/db.js';
 
 const migrationsDir = fileURLToPath(new URL('../migrations', import.meta.url));
 const MIGRATION = '20261213000003000_undo_step.sql';
@@ -160,4 +164,61 @@ describe.skipIf(!baseUrl)('undo step migration', () => {
       constraint: 'run_steps_kind_check',
     });
   });
+});
+
+describe.skipIf(!baseUrl)('undo step migration on a database that holds steps', () => {
+  const name = `asf_undo_up_${randomBytes(5).toString('hex')}`;
+  const migrate = (count: number) =>
+    promisify(execFile)(
+      process.execPath,
+      [
+        fileURLToPath(new URL('../node_modules/node-pg-migrate/bin/node-pg-migrate.js', import.meta.url)),
+        ...['up', String(count), '--migrations-dir', 'migrations', '--database-url-var', 'DATABASE_URL'],
+      ],
+      { cwd: fileURLToPath(new URL('..', import.meta.url)), env: { ...process.env, DATABASE_URL: urlFor(name) } },
+    );
+  let s: Store | undefined;
+
+  beforeAll(async () => {
+    await withAdmin(urlFor('postgres'), (c) => c.query(`CREATE DATABASE ${name}`));
+    const files = readdirSync(migrationsDir).filter((f) => f.endsWith('.sql'));
+    await migrate(files.sort((a, b) => a.localeCompare(b)).indexOf(MIGRATION));
+    s = await openStore({ databaseUrl: urlFor(name), poolMax: 2 });
+  }, 120_000);
+
+  afterAll(async () => {
+    await s?.close();
+    await withAdmin(urlFor('postgres'), (c) => c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`));
+  });
+
+  it('keeps every step, ended or running, and takes an undo only after it', async () => {
+    const { item, run } = await queuedRun(s as Store);
+    await withAdmin(urlFor(name), async (c) => {
+      const insert = (kind: string, seq: number, state: string) =>
+        c.query(
+          `INSERT INTO run_steps (run_id, work_item_id, seq, kind, state, ended_at)
+           VALUES ($1, $2, $3, $4, $5, CASE WHEN $5 = 'running' THEN NULL ELSE now() END)`,
+          [kind === 'triage' ? null : run.id, item.id, seq, kind, state],
+        );
+      const rows = async () => (await c.query('SELECT * FROM run_steps ORDER BY seq')).rows;
+      const kinds = kindsOf(BEFORE) ?? [];
+      for (const [i, kind] of kinds.entries()) await insert(kind, i + 1, i % 2 === 0 ? 'ok' : 'failed');
+      await insert('build', 9, 'running');
+      const before = await rows();
+      expect(before.map((r) => r.kind)).toEqual([...kinds, 'build']);
+      await expect(insert('undo', 10, 'ok')).rejects.toMatchObject({ constraint: 'run_steps_kind_check' });
+
+      await migrate(1);
+      const last = await c.query('SELECT name FROM pgmigrations ORDER BY id DESC LIMIT 1');
+      expect(`${last.rows[0]?.name}.sql`).toBe(MIGRATION);
+      expect(await rows()).toEqual(before);
+      // The step that runs still holds its slot.
+      await expect(insert('undo', 10, 'running')).rejects.toMatchObject({
+        constraint: 'run_steps_one_running_per_slot',
+      });
+      await c.query(`UPDATE run_steps SET state = 'ok', ended_at = now() WHERE state = 'running'`);
+      await insert('undo', 10, 'running');
+      expect((await rows()).at(-1)).toMatchObject({ kind: 'undo', state: 'running' });
+    });
+  }, 60_000);
 });

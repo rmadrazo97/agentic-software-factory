@@ -117,6 +117,7 @@ export function undoLines(u: NonNullable<BriefView['undo']>): string[] {
     u.kind === 'take-back'
       ? `  takes back ${u.key}: commit ${u.commit}`
       : `  goes back to commit ${u.commit} of ${utcMinute(u.at)} (${u.at}): ${u.changes} change${u.changes === 1 ? '' : 's'} out`,
+    `  result: git tree ${u.tree}`,
   ];
 }
 

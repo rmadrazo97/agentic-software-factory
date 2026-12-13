@@ -13,7 +13,7 @@ export const UNDO_LIMITS = { rows: 100, title: 300, path: 4096 } as const;
 
 const short = (sha: string) => sha.slice(0, 12);
 const STAYS =
-  'Protected files (.github, .factory, CODEOWNERS and the like) stay as they are. This is about code only: data, uploaded files and sent messages stay.';
+  'Files the factory may not change (.github, .factory, CODEOWNERS and the like) stay as they are. This is about code only: data, uploaded files and sent messages stay.';
 
 /**
  * The fixed brief of an undo. Every word is the service's, around a key, commit IDs, a date and a
@@ -30,7 +30,7 @@ export function undoBrief(u: BriefUndo): BriefBody {
       title: `Take back ${undo.key}`,
       intent: `Take back the change of ${undo.key} (commit ${short(undo.commit)}) and keep the work merged after it. ${on} ${STAYS}`,
       acceptance: [
-        `What ${undo.key} changed is as it was before that change, except in protected files`,
+        `What ${undo.key} changed is as it was before that change, except in files the factory may not change`,
         'Work merged after that change is kept, also in the same files',
         'Nothing else changes',
       ],
@@ -45,7 +45,7 @@ export function undoBrief(u: BriefUndo): BriefBody {
     title: `Go back to the version of ${at}`,
     intent: `Go back to the version of ${at} (commit ${short(undo.commit)}) and take out ${gone} merged after it. ${on} ${STAYS}`,
     acceptance: [
-      `The files are as they were in the version of ${at} (commit ${short(undo.commit)}), except protected files`,
+      `The files are as they were in the version of ${at} (commit ${short(undo.commit)}), except files the factory may not change`,
       'Nothing else changes',
     ],
     questions: [],

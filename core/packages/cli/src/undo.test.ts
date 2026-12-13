@@ -13,14 +13,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { makeTestEnv, type TestEnv } from './testing/env.js';
 import { briefView, configView, itemStatus, RUN_ID } from './testing/fixtures.js';
 
-const [COMMIT, HEAD, VERSION] = ['c'.repeat(40), 'd'.repeat(40), 'e'.repeat(40)];
-const TAKE_BACK: BriefUndo = { kind: 'take-back', key: 'GH-12', commit: COMMIT, head: HEAD };
+const [COMMIT, HEAD, VERSION, TREE] = ['c'.repeat(40), 'd'.repeat(40), 'e'.repeat(40), 'a'.repeat(40)];
+const TAKE_BACK: BriefUndo = { kind: 'take-back', key: 'GH-12', commit: COMMIT, head: HEAD, tree: TREE };
 const GO_BACK: BriefUndo = {
   kind: 'go-back',
   commit: VERSION,
   at: '2026-12-08T14:53:00+01:00',
   changes: 2,
   head: HEAD,
+  tree: TREE,
 };
 
 type Triaged = Extract<UndoOutput, { state: 'triaged' }>;
@@ -90,7 +91,7 @@ describe('factory undo', () => {
       '  changed back: src/table.ts',
       '  added back: src/print.ts',
       '',
-      'Not undone, stays as it is now: 2 files',
+      'Not undone, stays as it is now: 2 files the factory may not change',
       '  .github/workflows/ci.yml (GitHub settings)',
       '  odd (protected: new-rule)',
       '',
@@ -172,8 +173,16 @@ describe('factory undo', () => {
   it('nothing to undo says so, with the files that stay', async () => {
     serve({ state: 'nothing', notUndone: listOf({ path: 'CODEOWNERS', why: 'codeowners' }) });
     expect(await t.run('undo', 'GH-12')).toBe(0);
-    expect(t.stdout()).toContain('Nothing to undo: the app is that way already, except the files below.');
+    expect(t.stdout()).toContain(
+      'Nothing to undo: the app is that way already, except files the factory may not change.',
+    );
     expect(t.stdout()).toContain('  CODEOWNERS (says who must review what)');
+    // A file it may change, but cannot publish, is not called one it may not change.
+    serve({ state: 'nothing', notUndone: listOf({ path: 'notes.md', why: 'hidden-text' }) });
+    t.out.length = 0;
+    expect(await t.run('undo', 'GH-12')).toBe(0);
+    expect(t.stdout()).toContain('except the files below.');
+    expect(t.stdout()).not.toContain('may not change');
     expect(t.prompts).toEqual([]);
   });
 
@@ -243,7 +252,9 @@ describe('factory accept of an undo (V1 plan, item 7)', () => {
       expect(await t.run('accept', 'GH-31')).toBe(0);
       expect(t.server.callsOf('accept').at(-1)?.body).toMatchObject({ sha256: briefSha256(undoBrief(undo)) });
     }
-    expect(t.stdout()).toContain(`Undo (by git, on commit ${HEAD})\n  takes back GH-12: commit ${COMMIT}`);
+    expect(t.stdout()).toContain(
+      `Undo (by git, on commit ${HEAD})\n  takes back GH-12: commit ${COMMIT}\n  result: git tree ${TREE}`,
+    );
     expect(t.stdout()).toContain(
       `  goes back to commit ${VERSION} of 2026-12-08 13:53 UTC (2026-12-08T14:53:00+01:00): 2 changes out`,
     );
@@ -268,7 +279,9 @@ describe('factory accept of an undo (V1 plan, item 7)', () => {
       expect(asked.at(-1)).toEqual(input);
       expect(shown).toContain('Export invoices as CSV');
       expect(shown).toContain('  removed: src/export.ts');
-      expect(shown).toContain('Not undone, stays as it is now: 1 file\n  .github/workflows/ci.yml (GitHub settings)');
+      expect(shown).toContain(
+        'Not undone, stays as it is now: 1 file the factory may not change\n  .github/workflows/ci.yml (GitHub settings)',
+      );
       expect(shown).toContain('may change the database. An undo takes back code, never data\n  db/migrations/7_');
       t.deps.io.prompt = prompt;
     }

@@ -393,7 +393,7 @@ export interface ExportEventRule {
  * `run.end`: a `run.transition` into a state of `when.to` gives `run.end` (`endRun`, outcome the
  * new state, reason the row's column). `step`: `step.ended` gives the backdated step span and one
  * `generation` (`source: harness-result`), both from the row and its `run_steps` row
- * (`commitsExported` is 1 when a `build` or `fix` step's `commit_sha` is set, else 0).
+ * (`commitsExported` is 1 when a `build`, `fix` or `undo` step's `commit_sha` is set, else 0).
  */
 export type ExportRule =
   | { readonly span: 'root' }

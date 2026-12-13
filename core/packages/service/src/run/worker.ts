@@ -671,8 +671,9 @@ export class Worker {
   /**
    * V1 plan, item 7: the service's own step. Git works the undo out again, on the head the accepted
    * brief names (the same commit as the one offered), and it is published as a step's work is. It
-   * holds the sandbox slot as every step does, and uses no sandbox. Any other head (a retry starts
-   * from the newest one) or any other brief text is refused: it could take out work nobody saw.
+   * holds the sandbox slot as every step does, and uses no sandbox. Only what the person accepted goes
+   * out: any other brief text, head (a retry starts from the newest one) or result is refused. So is an
+   * undo of an app that has moved on since, in whatever files: nobody saw the two together.
    */
   private async undoStep(claimedRun: Run, item: WorkItem, c: StartReady): Promise<void> {
     const ctx = this.ctx();
@@ -681,7 +682,8 @@ export class Worker {
     if (!run || !undo) return;
     const refuse = async (why: string) => {
       ctx.log.warn('run.undo_refused', { runId: run.id, why });
-      await failRun(ctx, run.id, 'preflight');
+      const moved = why !== 'brief' && why !== 'error';
+      await failRun(ctx, run.id, 'preflight', moved ? { check: 'undo-moved' } : {});
     };
     if (briefSha256(undoBrief(undo)) !== c.brief.sha256) return refuse('brief');
     if (run.appCommit !== undo.head) return refuse('head');
@@ -703,11 +705,16 @@ export class Worker {
           let why: string = 'error';
           try {
             const { gitDir } = await ctx.forge.mirror(c.repo);
-            const u = await prepareUndo(c.config, { app: run.app, repo: c.repo, gitDir }, undo);
-            why = u.kind;
-            // The brief says how many changes go away: no other number is published.
-            if (u.kind === 'ready' && undo.kind === 'go-back' && u.commits.length !== undo.changes) why = 'changes';
-            else if (u.kind === 'ready') {
+            const now = (await ctx.forge.defaultBranch(c.repo)).sha;
+            const u =
+              now === undo.head
+                ? await prepareUndo(c.config, { app: run.app, repo: c.repo, gitDir }, undo)
+                : ({ kind: 'head' } as const);
+            // The brief names the result, and how many changes go away: nothing else is published.
+            if (u.kind !== 'ready') why = u.kind;
+            else if (u.tree !== undo.tree) why = 'tree';
+            else if (undo.kind === 'go-back' && u.commits.length !== undo.changes) why = 'changes';
+            else {
               const from = { repo: c.repo, deny: c.config.policy.deny, apps: [run.app] };
               // The parent's checkout first: the publisher keeps the deny list it went out with. Both
               // are read to the end here, as the executor does: an unread one keeps its git process.

@@ -196,7 +196,8 @@ export async function mapRow(row: ExportRow, ctx: MapContext): Promise<MapResult
       // The step row's own times; without one, the log row's time and the harness's wall time.
       const startedAt = row.step?.startedAt ?? new Date(at.getTime() - d.wallMs);
       const endedAt = row.step?.endedAt ?? at;
-      const committed = (d.kind === 'build' || d.kind === 'fix') && (row.step?.commitSha ?? null) !== null;
+      const committed =
+        (d.kind === 'build' || d.kind === 'fix' || d.kind === 'undo') && (row.step?.commitSha ?? null) !== null;
       const where =
         run !== undefined
           ? { runId: run.runId, run }

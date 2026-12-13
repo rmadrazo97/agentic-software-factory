@@ -20,6 +20,7 @@ const INPUT: AutoAcceptInput = {
   route: 'direct',
   questions: 0,
   crossApp: false,
+  undo: false,
   origin: 'owner',
   private: false,
   gated: false,

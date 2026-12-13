@@ -28,6 +28,13 @@ const WHY_WORDS = new Map([
   ['too-large', 'too large to publish'],
 ]);
 
+/** The codes of files that the factory may change, but cannot publish as they were. */
+const CANNOT_PUBLISH = new Set(['unexportable', 'bad-tar', 'hidden-text', 'too-large']);
+
+type Kept = Extract<UndoOutput, { state: 'nothing' }>['notUndone'];
+/** Whether every file that stays does so because the factory may not change it. */
+const mayNotChange = (list: Kept) => !list.rows.some((n) => CANNOT_PUBLISH.has(n.why));
+
 /** The command that shows an undo and asks for its typed key; asked again, it answers the request that waits. */
 export const undoCommandOf = (i: UndoInput): string =>
   'key' in i ? `factory undo ${i.key}` : `factory undo --app ${line(i.app)} --to ${i.to}`;
@@ -39,16 +46,17 @@ function block<T>(title: string, list: { total: number; rows: readonly T[] }, ro
   return ['', title, ...list.rows.map((r) => `  ${row(r)}`), ...(more > 0 ? [`  and ${more} more`] : [])];
 }
 
-const notUndone = (list: Extract<UndoOutput, { state: 'nothing' }>['notUndone']) =>
+const notUndone = (list: Kept) =>
   block(
-    `Not undone, stays as it is now: ${count(list.total, 'file')}`,
+    `Not undone, stays as it is now: ${count(list.total, 'file')}${mayNotChange(list) ? ' the factory may not change' : ''}`,
     list,
     (n) => `${line(n.path)} (${WHY_WORDS.get(n.why) ?? `protected: ${line(n.why)}`})`,
   );
 
 export function renderUndo(r: UndoOutput): string {
   if (r.state === 'nothing') {
-    const except = r.notUndone.total > 0 ? ', except the files below' : '';
+    const which = mayNotChange(r.notUndone) ? 'files the factory may not change' : 'the files below';
+    const except = r.notUndone.total > 0 ? `, except ${which}` : '';
     return [
       `Nothing to undo: the app is that way already${except}. No request was made.`,
       ...notUndone(r.notUndone),

@@ -140,7 +140,13 @@ describe('AU-1 autoAcceptRuleFor (pure, the §4.3 exclusions as the service read
     expect(decide({}, {})).toMatchObject({ index: 0 });
   });
   it('V1 plan, item 7 exclusion: an undo waits for a person', () => {
-    const undo = { kind: 'take-back', key: 'GH-1', commit: 'a'.repeat(40), head: 'b'.repeat(40) } as const;
+    const undo = {
+      kind: 'take-back',
+      key: 'GH-1',
+      commit: 'a'.repeat(40),
+      head: 'b'.repeat(40),
+      tree: 'c'.repeat(40),
+    } as const;
     expect(decide({}, { undo })).toEqual({ refused: 'undo' });
   });
   it('exclusion: a brief with open questions', () => {
@@ -296,7 +302,13 @@ describe('AU-1 trackerAcceptFor (pure)', () => {
       ok: false,
       refused: 'cross-app',
     });
-    const undo = { kind: 'take-back', key: 'GH-1', commit: 'a'.repeat(40), head: 'b'.repeat(40) } as const;
+    const undo = {
+      kind: 'take-back',
+      key: 'GH-1',
+      commit: 'a'.repeat(40),
+      head: 'b'.repeat(40),
+      tree: 'c'.repeat(40),
+    } as const;
     expect(decide({ body: { undo } })).toEqual({ ok: false, refused: 'undo' });
     expect(decide({ body: { questions: ['?'] } })).toEqual({ ok: false, refused: 'questions' });
     expect(decide({ item: { gated: true, requesterId: null } })).toEqual({ ok: false, refused: 'unaccepted-gated' });
