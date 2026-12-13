@@ -1,6 +1,8 @@
 // Pure mappings from GitHub REST shapes to the seam's shapes. Each mapping fails closed: an
 // unknown state is never "success", "approved" or "no bypass".
-import type { BranchRules, ForgeCheckStatus, Pr, Review, ReviewState } from '@asf/seams';
+import type { BranchRules, FailureAnnotation, ForgeCheckStatus, Pr, Review, ReviewState } from '@asf/seams';
+import { FAILURE_ANNOTATION_LIMITS } from '@asf/seams';
+import { isSha } from './names.js';
 
 // ---- checks ----
 
@@ -78,6 +80,48 @@ export function commitStatusState(state: string): ForgeCheckStatus {
 
 const SEVERITY: Record<ForgeCheckStatus, number> = { success: 0, neutral: 1, pending: 2, failure: 3 };
 
+/** The latest run per name (highest ID). */
+function latestRuns(runs: CheckRunLike[]): Map<string, CheckRunLike> {
+  const latest = new Map<string, CheckRunLike>();
+  for (const r of runs) {
+    const cur = latest.get(r.name);
+    if (!cur || r.id > cur.id) latest.set(r.name, r);
+  }
+  return latest;
+}
+
+/** Item 3b: the runs `mergeChecks` gives as `failure`: the latest of its name, and failed. */
+export function failedRuns(runs: CheckRunLike[]): CheckRunLike[] {
+  return [...latestRuns(runs).values()].filter((r) => checkRunStatus(r) === 'failure');
+}
+
+/** One annotation of `GET /repos/{o}/{r}/check-runs/{id}/annotations`, the fields read. */
+export interface AnnotationLike {
+  path: string;
+  start_line: number | null;
+  annotation_level: string | null;
+  title: string | null;
+  message: string | null;
+}
+
+/**
+ * Item 3b: the failures among one page of `check`'s annotations (warnings and notices left out), each
+ * message cut. A cut message keeps the full limit: that length is how a reader knows it was cut. So
+ * a surrogate pair split by the cut leaves U+FFFD, not a shorter text (Postgres refuses half a pair).
+ * GitHub gives an empty title when the tool wrote none.
+ */
+export function mapFailures(check: string, rows: AnnotationLike[]): FailureAnnotation[] {
+  return rows
+    .filter((a) => a.annotation_level === 'failure')
+    .map((a) => ({
+      check,
+      path: a.path,
+      line: a.start_line ?? null,
+      title: a.title || null,
+      message: (a.message ?? '').slice(0, FAILURE_ANNOTATION_LIMITS.message).replace(/[\uD800-\uDBFF]$/, '\uFFFD'),
+    }));
+}
+
 /**
  * One row per name. Check runs: the latest run per name (highest ID). Statuses arrive already the
  * latest per context (combined status). A name present as both keeps the worse of the two.
@@ -86,13 +130,8 @@ export function mergeChecks(
   runs: CheckRunLike[],
   statuses: StatusLike[],
 ): { name: string; status: ForgeCheckStatus }[] {
-  const latestRun = new Map<string, CheckRunLike>();
-  for (const r of runs) {
-    const cur = latestRun.get(r.name);
-    if (!cur || r.id > cur.id) latestRun.set(r.name, r);
-  }
   const out = new Map<string, ForgeCheckStatus>();
-  for (const [name, r] of latestRun) out.set(name, checkRunStatus(r));
+  for (const [name, r] of latestRuns(runs)) out.set(name, checkRunStatus(r));
   for (const s of statuses) {
     const st = commitStatusState(s.state);
     const cur = out.get(s.context);
@@ -150,6 +189,8 @@ export interface PullLike {
   additions?: number;
   deletions?: number;
   mergeable?: boolean | null;
+  /** The merge's own commit once merged; before that, GitHub's trial merge. */
+  merge_commit_sha?: string | null;
 }
 
 export interface PullFileLike {
@@ -160,6 +201,7 @@ export interface PullFileLike {
 /**
  * `files` lists every path the change touches, a rename's old path too (path rules see both).
  * `baseSha` is the merge base of base and head (what the diff is against), not GitHub's `base.sha`.
+ * Item 3b: `mergeSha` is set on a merged pull request only (a closed one keeps its last trial merge).
  */
 export function mapPull(p: PullLike, files: PullFileLike[], mergeBase: string): Pr {
   const paths = new Set<string>();
@@ -168,6 +210,7 @@ export function mapPull(p: PullLike, files: PullFileLike[], mergeBase: string): 
     if (f.previous_filename) paths.add(f.previous_filename);
   }
   const merged = p.merged === true || p.merged_at !== null;
+  const mergeSha = p.merge_commit_sha ?? '';
   return {
     number: p.number,
     title: p.title,
@@ -181,6 +224,7 @@ export function mapPull(p: PullLike, files: PullFileLike[], mergeBase: string): 
     additions: p.additions ?? 0,
     deletions: p.deletions ?? 0,
     mergeable: typeof p.mergeable === 'boolean' ? p.mergeable : null,
+    ...(merged && isSha(mergeSha) ? { mergeSha } : {}),
   };
 }
 

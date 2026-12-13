@@ -727,6 +727,112 @@ describe('pull requests, checks, reviews, merge', () => {
     expect(await codeOf(e.forge.checks(e.repo, c))).toBe('unavailable');
   });
 
+  describe('item 3b: failureAnnotations', () => {
+    const failure = (message: string) => ({
+      path: 'a.test.ts',
+      line: 1,
+      level: 'failure' as const,
+      title: 'a',
+      message,
+    });
+    const isAnnotations = (c: { path: string }) => c.path.endsWith('/annotations');
+
+    it('reads the latest run of each failed check only, and no factory/* run of anyone else', async () => {
+      const e = await setup();
+      const { c } = await openPr(e);
+      const add = (name: string, conclusion: string, message: string, appId?: number) =>
+        e.emu.addCheckRun(e.repo, c, name, 'completed', conclusion, undefined, appId, [failure(message)]);
+      add('fixed', 'failure', 'old run');
+      add('fixed', 'success', 'green run');
+      add('broke', 'failure', 'first try');
+      const broke = add('broke', 'failure', 'second try');
+      const slow = add('slow', 'timed_out', 'too slow');
+      add('factory/verify', 'failure', 'not the factory');
+      const rows = (await e.forge.failureAnnotations(e.repo, c)).map((a) => [a.check, a.message]);
+      expect(rows).toEqual([
+        ['broke', 'second try'],
+        ['slow', 'too slow'],
+      ]);
+      const read = e.emu.calls.filter(isAnnotations).map((x) => x.path);
+      expect(read).toEqual([broke, slow].map((id) => `/repos/owner/app/check-runs/${id}/annotations`));
+      expect(await codeOf(e.forge.failureAnnotations(e.repo, 'main'))).toBe('not-found');
+    });
+
+    it('reads no page past the limit', async () => {
+      const e = await setup({ pageSize: 10 });
+      const { c } = await openPr(e);
+      const many = Array.from({ length: 50 }, (_, i) => failure(`${i}`));
+      for (const name of ['unit', 'e2e'])
+        e.emu.addCheckRun(e.repo, c, name, 'completed', 'failure', undefined, undefined, many);
+      expect(await e.forge.failureAnnotations(e.repo, c)).toHaveLength(20);
+      expect(e.emu.calls.filter(isAnnotations)).toHaveLength(2);
+    });
+
+    it('makes at most 40 requests for all the failed checks together, then throws', async () => {
+      const e = await setup({ pageSize: 10 });
+      const { c } = await openPr(e);
+      const add = (name: string, pages: number, last: ReturnType<typeof failure>[]) => {
+        const warnings = Array.from({ length: pages * 10 - last.length }, () => ({
+          ...failure('w'),
+          level: 'warning' as const,
+        }));
+        e.emu.addCheckRun(e.repo, c, name, 'completed', 'failure', undefined, undefined, [...warnings, ...last]);
+      };
+      // The last row of the 40th request still counts.
+      add('lint', 25, [failure('a')]);
+      add('unit', 15, [failure('b')]);
+      expect((await e.forge.failureAnnotations(e.repo, c)).map((a) => a.message)).toEqual(['a', 'b']);
+      expect(e.emu.calls.filter(isAnnotations)).toHaveLength(40);
+      // One more failed check: not read, so not a short list that looks whole.
+      add('e2e', 1, [failure('c')]);
+      expect(await codeOf(e.forge.failureAnnotations(e.repo, c))).toBe('unavailable');
+      expect(e.emu.calls.filter(isAnnotations)).toHaveLength(80);
+    });
+
+    it('throws when one check cannot be read, never a part of the failures', async () => {
+      const e = await setup();
+      const { c } = await openPr(e);
+      e.emu.addCheckRun(e.repo, c, 'unit', 'completed', 'failure', undefined, undefined, [failure('a')]);
+      const id = e.emu.addCheckRun(e.repo, c, 'e2e', 'completed', 'failure', undefined, undefined, [failure('b')]);
+      e.emu.fail({ method: 'GET', path: new RegExp(`/check-runs/${id}/annotations$`), status: 502 });
+      expect(await codeOf(e.forge.failureAnnotations(e.repo, c))).toBe('unavailable');
+      expect(await e.forge.failureAnnotations(e.repo, c)).toHaveLength(2);
+    });
+
+    it('an App without "checks: read" is refused, which throws too', async () => {
+      const e = await setup();
+      const { c } = await openPr(e);
+      e.emu.addCheckRun(e.repo, c, 'unit', 'completed', 'failure', undefined, undefined, [failure('a')]);
+      const { checks: _none, ...held } = (await e.forge.installation(e.repo)).permissions;
+      e.emu.setPermissions(e.repo, held);
+      const fresh = new GitHubForge({
+        appId: e.emu.appId,
+        privateKey: e.emu.privateKey,
+        mirrorRoot: e.mirrorRoot,
+        gitBaseUrl: e.emu.gitUrl,
+        retries: 0,
+        throttle: false,
+      });
+      expect(await codeOf(fresh.failureAnnotations(e.repo, c))).toBe('unavailable');
+      expect(e.emu.permissionRefusals).toContain('GET annotations checks');
+    });
+  });
+
+  it('item 3b: a merge made by hand carries its commit too; an open pull request none', async () => {
+    const e = await setup();
+    const { c, n } = await openPr(e);
+    expect(await e.forge.getPR(e.repo, n)).not.toHaveProperty('mergeSha');
+    e.emu.addReview(e.repo, n, { authorId: OWNER.id, state: 'APPROVED', commitSha: c, body: '' });
+    const res = await fetch(`https://api.github.com/repos/owner/app/pulls/${n}/merge`, {
+      method: 'PUT',
+      headers: { authorization: `token ${OWNER_TOKEN}` },
+      body: JSON.stringify({ sha: c, merge_method: 'squash' }),
+    });
+    expect(res.status).toBe(200);
+    const pr = await e.forge.getPR(e.repo, n);
+    expect(pr).toMatchObject({ state: 'merged', mergeSha: (await e.forge.defaultBranch(e.repo)).sha });
+  });
+
   it('reviews: dismissed counts as commented, drafts are dropped', async () => {
     const e = await setup();
     const { c, n } = await openPr(e);

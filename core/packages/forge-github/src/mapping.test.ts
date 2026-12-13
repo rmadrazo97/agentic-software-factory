@@ -4,7 +4,9 @@ import {
   checkRunStatus,
   classicBlocks,
   commitStatusState,
+  failedRuns,
   mapBranchRules,
+  mapFailures,
   mapPull,
   mapReview,
   mergeChecks,
@@ -45,6 +47,62 @@ describe('checks', () => {
       { name: 'ci', status: 'success' },
       { name: 'factory/verify', status: 'success' },
     ]);
+  });
+
+  it('item 3b: the failed runs are the ones a row says `failure` for: the latest of its name, any failed conclusion', () => {
+    const run = (id: number, name: string, conclusion: string | null, status = 'completed') => ({
+      id,
+      name,
+      status,
+      conclusion,
+    });
+    const runs = [
+      run(2, 'fixed', 'success'),
+      run(1, 'fixed', 'failure'),
+      run(3, 'broke', 'success'),
+      run(4, 'broke', 'failure'),
+      run(5, 'slow', 'timed_out'),
+      run(6, 'again', 'failure'),
+      run(7, 'again', null, 'in_progress'),
+      run(8, 'skipped', 'skipped'),
+    ];
+    expect(failedRuns(runs).map((r) => r.id)).toEqual([4, 5]);
+    const red = mergeChecks(runs, []).filter((c) => c.status === 'failure');
+    expect(red.map((c) => c.name)).toEqual(failedRuns(runs).map((r) => r.name));
+  });
+
+  it('item 3b: keeps the failures only; an empty title is none; a long message is cut at the limit', () => {
+    // As GitHub gives the rows of a failed Actions job whose test reporter wrote one of its own.
+    const exit = {
+      path: '.github',
+      start_line: 1563,
+      annotation_level: 'failure',
+      title: '',
+      message: 'Process completed with exit code 1.',
+    };
+    const test = { ...exit, path: 'src/a.test.ts', start_line: 12, title: 'a > adds', message: 'x'.repeat(2001) };
+    const rows = [
+      exit,
+      { ...test, annotation_level: 'warning' },
+      { ...test, annotation_level: 'notice' },
+      { ...test, annotation_level: null },
+      test,
+      { ...test, start_line: null, title: null, message: null },
+    ];
+    expect(mapFailures('test', rows)).toEqual([
+      { check: 'test', path: '.github', line: 1563, title: null, message: exit.message },
+      { check: 'test', path: 'src/a.test.ts', line: 12, title: 'a > adds', message: 'x'.repeat(2000) },
+      { check: 'test', path: 'src/a.test.ts', line: null, title: null, message: '' },
+    ]);
+  });
+
+  it('item 3b: a cut through a surrogate pair leaves no half of it, at the full limit', () => {
+    const cut = (message: string) =>
+      mapFailures('test', [{ path: 'a', start_line: 1, annotation_level: 'failure', title: null, message }])[0]
+        ?.message;
+    expect(cut(`${'x'.repeat(1999)}\u{1F600}`)).toBe(`${'x'.repeat(1999)}\uFFFD`);
+    // A whole pair at the end stays.
+    expect(cut(`${'x'.repeat(1998)}\u{1F600}y`)).toBe(`${'x'.repeat(1998)}\u{1F600}`);
   });
 });
 
@@ -109,6 +167,16 @@ describe('pull requests', () => {
     expect(mapPull({ ...pull, state: 'open', merged: false, merged_at: null, mergeable: true }, [], 'x').state).toBe(
       'open',
     );
+  });
+
+  it('item 3b: the merge commit of a merged pull request only, never the trial merge of another', () => {
+    const merge_commit_sha = 'e'.repeat(40);
+    const at = (p: Partial<Parameters<typeof mapPull>[0]>) => mapPull({ ...pull, merge_commit_sha, ...p }, [], 'x');
+    expect(at({}).mergeSha).toBe(merge_commit_sha);
+    expect(at({ state: 'open', merged: false, merged_at: null })).not.toHaveProperty('mergeSha');
+    expect(at({ merged: false, merged_at: null })).not.toHaveProperty('mergeSha');
+    // Merged, and GitHub does not say which commit: left out.
+    expect(at({ merge_commit_sha: null })).not.toHaveProperty('mergeSha');
   });
 });
 

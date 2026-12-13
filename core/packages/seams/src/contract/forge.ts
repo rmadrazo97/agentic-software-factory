@@ -14,7 +14,8 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ForgeError } from '../errors.js';
 import { commitFiles, git, revParse } from '../git.js';
-import type { BranchRules, Forge, Repo, ReviewState } from '../types.js';
+import { FAILURE_ANNOTATION_LIMITS } from '../rules.js';
+import type { BranchRules, FailureAnnotation, Forge, Repo, ReviewState } from '../types.js';
 
 export interface ForgeContractEnv {
   forge: Forge;
@@ -65,6 +66,20 @@ export interface ForgeContractEnv {
     revoke(user: { login: string; id: number }): Promise<void>;
     outage(down: boolean): Promise<void>;
   };
+  /**
+   * Item 3b: check runs finish on `sha`, each with the annotations its tool wrote, of any level.
+   * Optional: without it, or on a forge without `failureAnnotations`, those cases are skipped.
+   */
+  arrangeCheckRuns?(
+    sha: string,
+    runs: {
+      name: string;
+      status: 'success' | 'failure';
+      annotations: (Omit<FailureAnnotation, 'check'> & { level: 'notice' | 'warning' | 'failure' })[];
+    }[],
+  ): Promise<void>;
+  /** Item 3b: takes `failureAnnotations` down, or back up. Optional: without it that case is skipped. */
+  arrangeAnnotationOutage?(down: boolean): Promise<void>;
   cleanup?: () => Promise<void>;
 }
 
@@ -205,6 +220,93 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       expect((await f.checks(r, c2)).some((c) => c.name === REVIEW_SLOT_STATUS_CONTEXT)).toBe(false);
     });
 
+    describe('item 3b: failureAnnotations', () => {
+      const row = (n: number, message = `expected ${n} to be 0`) => ({
+        path: 'src/cart.test.ts',
+        line: n,
+        title: `src/cart.test.ts > total ${n}`,
+        message,
+      });
+      const read = (sha: string) => f.failureAnnotations?.(r, sha);
+      const skip = () => env.arrangeCheckRuns === undefined || f.failureAnnotations === undefined;
+
+      it('gives the failures of the failed checks on that SHA only, as the tool wrote them', async (ctx) => {
+        if (skip()) ctx.skip();
+        const { gitDir } = await f.mirror(r);
+        const c1 = await newCommit(gitDir);
+        const c2 = await newCommit(gitDir, c1);
+        await f.push(r, gitDir, c2, `factory/ASF-6-${randomUUID()}`, null);
+        expect(await read(c1)).toEqual([]);
+        const bare = { path: '.github', line: 1, title: null, message: 'exit code 1' };
+        await env.arrangeCheckRuns?.(c1, [
+          { name: 'lint', status: 'success', annotations: [{ ...row(9), level: 'failure' }] },
+          {
+            name: 'test',
+            status: 'failure',
+            annotations: [
+              { ...row(1), level: 'failure' },
+              { ...row(2), level: 'warning' },
+              { ...row(3), level: 'notice' },
+              { ...bare, level: 'failure' },
+            ],
+          },
+        ]);
+        expect(await read(c1)).toEqual([
+          { check: 'test', ...row(1) },
+          { check: 'test', ...bare },
+        ]);
+        // The same check fails on the next commit too: each commit gives its own rows.
+        await env.arrangeCheckRuns?.(c2, [
+          { name: 'test', status: 'failure', annotations: [{ ...row(4), level: 'failure' }] },
+        ]);
+        expect(await read(c2)).toEqual([{ check: 'test', ...row(4) }]);
+        expect(await read(c1)).toHaveLength(2);
+      });
+
+      it('limits the failures of all checks together, after leaving out warnings, and cuts a long message', async (ctx) => {
+        if (skip()) ctx.skip();
+        const { max, message } = FAILURE_ANNOTATION_LIMITS;
+        const { gitDir } = await f.mirror(r);
+        const c = await newCommit(gitDir);
+        await f.push(r, gitDir, c, `factory/ASF-7-${randomUUID()}`, null);
+        const rows = (from: number, n: number) =>
+          Array.from({ length: n }, (_, i) => row(from + i, 'x'.repeat(message + 1)));
+        // Neither check alone is over the limit; each has a full limit of warnings first.
+        const failures = { unit: rows(101, max - 4), e2e: rows(201, 9) };
+        await env.arrangeCheckRuns?.(
+          c,
+          Object.entries(failures).map(([name, failed]) => ({
+            name,
+            status: 'failure' as const,
+            annotations: [
+              ...rows(1, max).map((a) => ({ ...a, level: 'warning' as const })),
+              ...failed.map((a) => ({ ...a, level: 'failure' as const })),
+            ],
+          })),
+        );
+        const got = (await read(c)) ?? [];
+        expect(got).toHaveLength(max);
+        // The first rows of each check, in its order; which check comes first is the forge's choice.
+        for (const [check, failed] of Object.entries(failures)) {
+          const lines = got.filter((a) => a.check === check).map((a) => a.line);
+          expect(lines).toEqual(failed.slice(0, lines.length).map((a) => a.line));
+        }
+        for (const a of got) expect(a.message).toBe('x'.repeat(message));
+      });
+
+      it('an outage throws unavailable, never an empty list', async (ctx) => {
+        if (f.failureAnnotations === undefined || env.arrangeAnnotationOutage === undefined) return ctx.skip();
+        const { sha } = await f.defaultBranch(r);
+        await env.arrangeAnnotationOutage(true);
+        try {
+          await isForgeError(f.failureAnnotations(r, sha), 'unavailable');
+        } finally {
+          await env.arrangeAnnotationOutage(false);
+        }
+        expect(await read(sha)).toEqual([]);
+      });
+    });
+
     it('v0.2: listOpenPRs reports draft and authorId after a draft toggle', async (t) => {
       if (!env.arrangeDraft) t.skip();
       const arrangeDraft = env.arrangeDraft?.bind(env);
@@ -232,11 +334,17 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       await env.arrangeReview(pr.number, { authorId: env.user.id, state: 'approved', commitSha: c1, body: '' });
       const base = await f.defaultBranch(r);
       await isForgeError(f.merge(r, pr.number, base.sha, 'ASF-3: merge me'), 'head-mismatch');
-      expect((await f.getPR(r, pr.number)).state).toBe('open');
+      const open = await f.getPR(r, pr.number);
+      expect(open.state).toBe('open');
+      // Item 3b: no merge commit before the merge (GitHub's trial merge is not one).
+      expect(open.mergeSha ?? null).toBeNull();
       expect(await f.closedPRs(r, branch)).toEqual([]);
       const { sha } = await f.merge(r, pr.number, c1, 'ASF-3: merge me');
       expect((await f.defaultBranch(r)).sha).toBe(sha);
-      expect((await f.getPR(r, pr.number)).state).toBe('merged');
+      const merged = await f.getPR(r, pr.number);
+      expect(merged.state).toBe('merged');
+      // Item 3b: the merge's own commit, from a forge that says.
+      if (merged.mergeSha !== undefined) expect(merged.mergeSha).toBe(sha);
       await isForgeError(f.merge(r, pr.number, c1, 'again'), 'not-mergeable');
       // Issue #64: the squash-merged pull request is listed for its head branch, at its head.
       expect(await f.closedPRs(r, branch)).toEqual([{ number: pr.number, headSha: c1, merged: true }]);
