@@ -561,7 +561,9 @@ describe('neutraliseNoteFrames (a request, an answer)', () => {
 
   it('stays quick on a long run of dashes', () => {
     const started = performance.now();
-    neutraliseNoteFrames(`${'-'.repeat(200_000)}${'- '.repeat(100_000)}${'--- recent         '.repeat(10_000)}---${' '.repeat(200_000)}`);
+    neutraliseNoteFrames(
+      `${'-'.repeat(200_000)}${'- '.repeat(100_000)}${'--- recent         '.repeat(10_000)}---${' '.repeat(200_000)}`,
+    );
     expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
