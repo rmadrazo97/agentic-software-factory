@@ -6,9 +6,11 @@
 // `onboard` run publishes to the repo its item names; a republish after a crash pushes and opens
 // nothing twice (the push carries the expected head; the pull request is found by its branch).
 import {
+  type Brief,
   type BriefBody,
   type EffectiveConfig,
   isFactoryBranch,
+  isReservedNotePath,
   type Mask,
   type PublishCheck,
   type Repo,
@@ -28,13 +30,24 @@ import type {
   ServiceLogger,
 } from '../context.js';
 import { type LockedVersion, managerOfLockfile } from '../egress/pm-config.js';
-import { appExclusion, denyFor, outsideAppPaths } from '../mounts.js';
+import { parseStoredAnswers } from '../intake/parked.js';
+import { appExclusion, appRootsOf, denyFor, outsideAppPaths } from '../mounts.js';
 import { addedSecrets, collectSecrets, type KnownSecrets, repoFixtures, scanContent } from '../onboard/secrets.js';
 import { maliciousRunGuard } from '../watch/watch.js';
 import { checkoutTar } from './checkout.js';
-import { exportTree } from './export.js';
+import { type ExportResult, exportTree } from './export.js';
+import { hasGitSegment, isDenied } from './fold.js';
 import { BlobReader, commitExists, commitTree, createScratch, MODE_GITLINK, type TreeChange } from './git-objects.js';
 import { type ChangedLockfile, cooldownNote, lockfileRefusals } from './lockfile-check.js';
+import {
+  decisionsOf,
+  mergedInto,
+  type NotePlace,
+  placeDecisions,
+  putBackNotes,
+  recentNote,
+  withNotes,
+} from './memory.js';
 import { blobAt, commitWithParents, hasConflictMarkers, prepareMerge } from './merge.js'; // AU-12
 import { commitMessage, prBody, prTitle } from './message.js';
 import { classifyParent, type PathExclusion } from './parent.js';
@@ -46,7 +59,7 @@ export type PublisherStore = Pick<
   StoreQueries,
   'getRun' | 'getWorkItem' | 'getBrief' | 'getStep' | 'updateRun' | 'recordPushedCommit' | 'appendLog'
 > &
-  Partial<Pick<StoreQueries, 'cooldownVersion' | 'listLog' | 'digestRows'>>;
+  Partial<Pick<StoreQueries, 'cooldownVersion' | 'listLog' | 'digestRows' | 'getText'>>;
 
 export interface PublisherDeps {
   store: PublisherStore;
@@ -97,6 +110,8 @@ export type { PublishExtras };
 export type FactoryPublisher = Publisher;
 
 const MAX_REPORTED_PATHS = 50;
+
+type Exported = Extract<ExportResult, { ok: true }>;
 
 /** GitHub owner and repo names are case-insensitive. */
 function sameRepo(a: Repo, b: Repo): boolean {
@@ -227,6 +242,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
     i: { branch: string; title: string; body: string; commit: string },
     changedPaths: string[],
     signal: AbortSignal | undefined,
+    remember: { kept: number; lost: number } | null,
   ): Promise<PublishResult> {
     await stillRunning(ids.runId, i.commit, signal);
     let prNumber: number;
@@ -239,7 +255,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
     await deps.store.updateRun(ids.runId, { prNumber });
     await deps.store.appendLog({
       event: 'publish.done',
-      data: { commit: i.commit, changedPaths: changedPaths.length, prNumber },
+      data: { commit: i.commit, changedPaths: changedPaths.length, prNumber, ...(remember ? { remember } : {}) },
       workItemId: ids.workItemId,
       runId: ids.runId,
       stepId: ids.stepId,
@@ -248,6 +264,45 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
       actor: 'service',
     });
     return { kind: 'published', commit: i.commit, changedPaths, prNumber, branch: i.branch };
+  }
+
+  /**
+   * What the run is to leave in the app's notes, from its accepted brief and stored answers; null when it
+   * is nothing, when the answers' text is gone (what is on the branch stays) or cannot be read.
+   */
+  async function notesFor(run: Run, accepted: Brief, at: Omit<NotePlace, 'bases'> & { merged: string | null }) {
+    const brief = accepted.body;
+    if (accepted.redactedAt || !accepted.acceptedAt || brief.undo) return null;
+    try {
+      const text = run.answerTextId === null ? null : ((await deps.store.getText?.(run.answerTextId)) ?? null);
+      const answers = parseStoredAnswers(text);
+      if (run.answerTextId !== null && answers === null) {
+        deps.log?.warn('publish.answers_gone', { runId: run.id });
+        return null;
+      }
+      const { merged, ...rest } = at;
+      const bases = await mergedInto(at.gitDir, at.start, at.parentCommit);
+      const place: NotePlace = { ...rest, bases: merged === null ? bases : [...bases, merged] };
+      const content = recentNote(at.key, brief, answers, deps.mask);
+      return {
+        place,
+        decisions: await placeDecisions(decisionsOf(answers ?? [], deps.mask), place),
+        recent: content === null ? null : { date: accepted.acceptedAt.toISOString().slice(0, 10), content },
+      };
+    } catch (err) {
+      deps.log?.warn('publish.notes_failed', { runId: run.id, error: err instanceof Error ? err.name : 'unknown' });
+      return null;
+    }
+  }
+
+  /** Read at each publish that needs it. Only an answer that says so is `private`. */
+  async function visibilityOf(repo: Repo): Promise<'private' | 'public' | 'unknown'> {
+    try {
+      return (await deps.forge.installation(repo)).private === true ? 'private' : 'public';
+    } catch {
+      deps.log?.warn('publish.visibility_unread', { repo: `${repo.owner}/${repo.name}` });
+      return 'unknown';
+    }
   }
 
   return {
@@ -320,54 +375,154 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           viewOf(repo, parentCommit, [run.app]),
         );
         const scope = writeScopeFor(step.kind, item.key, item.route);
-        const exp = await exportTree({ scratch, reader, parentCommit, parent, entries: tar.entries, deny, scope });
-        if (!exp.ok) {
-          // v1.x MAP: a write into another app's root (held out of the checkout) is `outside-app`.
-          const otherApp =
-            exp.check === 'forbidden-path' &&
-            exp.classes.length > 0 &&
-            exp.classes.every((c) => c === 'other-app' || c === 'kept-other-app');
-          return refuse(ids, otherApp ? 'outside-app' : exp.check, exp.paths);
+        const roots = appRootsOf(config, repo);
+        // An undo is exactly the tree its owner accepted, the service's own notes in it included.
+        const undoes = step.kind === 'undo' || extras.tree !== undefined;
+        // The names only the service writes: what the step did to one is taken back. Where a step may not
+        // write at all (its scope, the deny list, another app's root) it is refused below, as any path.
+        let entries: readonly WorktreeEntry[] = tar.entries;
+        if (!undoes && !scope) {
+          const mine = (path: string) =>
+            isReservedNotePath(path, roots) &&
+            !isDenied(path, deny) &&
+            !hasGitSegment(path) &&
+            outsideAppPaths(config, repo, [run.app], [path]).length === 0;
+          const back = await putBackNotes({ entries, parent, reader, gitDir: scratch.gitDir, mine, merge });
+          if (back.blocked.length > 0) return refuse(ids, 'forbidden-path', back.blocked);
+          if (back.changed.length > 0) deps.log?.warn('publish.notes_put_back', { runId, paths: back.changed.length });
+          entries = back.entries;
         }
-        if (extras.tree !== undefined && exp.tree !== extras.tree) return { kind: 'other-tree' };
-        // v1.x MAP: a change outside the run's app roots opens and updates no pull request.
-        const outside = outsideAppPaths(config, repo, [run.app], exp.changedPaths);
-        if (outside.length > 0) return refuse(ids, 'outside-app', outside);
-        // v0.8 agentic defence: every changed lockfile passes the post-install check, or nothing is pushed.
-        const lockfiles: ChangedLockfile[] = [];
-        for (const c of exp.changes) {
-          if (c.path === null || managerOfLockfile(c.path) === null) continue;
-          const text = async (id: string) => (await reader.read(id)).toString('utf8');
-          const head =
-            c.status === 'D'
-              ? null
-              : ((
-                  tar.entries.find((e) => e.kind === 'file' && e.path === c.path) as { content: Buffer } | undefined
-                )?.content.toString('utf8') ?? (await text(c.newId)));
-          lockfiles.push({ path: c.path, base: c.status === 'A' ? null : await text(c.oldId), head });
+
+        /** Every check on one set of entries: the step's own, then those with the service's notes. */
+        const check = async (
+          tree: readonly WorktreeEntry[],
+        ): Promise<Exported | { refused: PublishCheck; paths: string[] } | 'other-tree'> => {
+          const exp = await exportTree({
+            scratch,
+            reader,
+            parentCommit,
+            parent,
+            entries: tree,
+            deny,
+            scope,
+            appRoots: roots,
+          });
+          if (!exp.ok) {
+            // v1.x MAP: a write into another app's root (held out of the checkout) is `outside-app`.
+            const otherApp =
+              exp.check === 'forbidden-path' &&
+              exp.classes.length > 0 &&
+              exp.classes.every((c) => c === 'other-app' || c === 'kept-other-app');
+            return { refused: otherApp ? 'outside-app' : exp.check, paths: exp.paths };
+          }
+          if (extras.tree !== undefined && exp.tree !== extras.tree) return 'other-tree';
+          // v1.x MAP: a change outside the run's app roots opens and updates no pull request.
+          const outside = outsideAppPaths(config, repo, [run.app], exp.changedPaths);
+          if (outside.length > 0) return { refused: 'outside-app', paths: outside };
+          // v0.8 agentic defence: every changed lockfile passes the post-install check, or nothing is pushed.
+          const lockfiles: ChangedLockfile[] = [];
+          for (const c of exp.changes) {
+            if (c.path === null || managerOfLockfile(c.path) === null) continue;
+            const text = async (id: string) => (await reader.read(id)).toString('utf8');
+            const head =
+              c.status === 'D'
+                ? null
+                : ((
+                    tree.find((e) => e.kind === 'file' && e.path === c.path) as { content: Buffer } | undefined
+                  )?.content.toString('utf8') ?? (await text(c.newId)));
+            lockfiles.push({ path: c.path, base: c.status === 'A' ? null : await text(c.oldId), head });
+          }
+          if (lockfiles.length > 0) {
+            const bad = await lockfileRefusals(
+              {
+                store: deps.store,
+                ...(deps.defence ? { defence: deps.defence } : {}),
+                ...(deps.defence?.registry ? { registry: deps.defence.registry } : {}),
+                now: () => deps.clock?.now() ?? new Date(),
+                denied: deps.deniedVersions ?? ((app) => guardDenied(deps, app)),
+              },
+              run,
+              lockfiles,
+            );
+            if (bad.length > 0) return { refused: 'lockfile-check', paths: bad };
+          }
+          // No step pushes a likely secret. M1: an onboarding's own writes (`AGENTS.md`) hold none at all;
+          // the repo's committed tree was scanned before the control pull request (`onboard/secrets.ts`).
+          const hits = await secretsIn(exp.changes, tree, reader, {
+            whole: step.kind === 'onboard',
+            fixtures: repoFixtures(config, repo)?.fixtures ?? [],
+          });
+          if (hits.length > 0) return { refused: 'secret-finding', paths: hits };
+          if (merge) {
+            // AU-12: no conflict marker is left in a file the merge conflicted on (kept or written).
+            const left: string[] = [];
+            for (const path of merge.conflicted) {
+              const id = await blobAt(scratch.gitDir, exp.tree, path);
+              if (id !== null && hasConflictMarkers(await reader.read(id))) left.push(path);
+            }
+            if (left.length > 0) return { refused: 'conflict-unresolved', paths: left };
+          }
+          return exp;
+        };
+        const own = await check(entries);
+        if (own === 'other-tree') return { kind: 'other-tree' };
+        if ('refused' in own) return refuse(ids, own.refused, own.paths);
+        let exp = own;
+
+        const accepted = await deps.store.getBrief(run.briefId);
+        const brief: BriefBody | null = accepted?.body ?? null;
+        // The service's notes go with a build and its fixes (a conflict fix too), where there is a change.
+        const writes =
+          (step.kind === 'build' || step.kind === 'fix') &&
+          !undoes &&
+          !scope &&
+          item.route !== 'program' &&
+          item.route !== 'onboard';
+        const notes =
+          writes && accepted
+            ? await notesFor(run, accepted, {
+                gitDir: scratch.gitDir,
+                reader,
+                parentCommit,
+                start: run.appCommit,
+                merged: merge?.base ?? null,
+                key: item.key,
+                appRoot: config.apps[run.app]?.path ?? '',
+              })
+            : null;
+        if (notes && exp.changes.length > 0) {
+          try {
+            const withThem = await withNotes({
+              ...notes,
+              entries,
+              parent,
+              deny,
+              visibility: () => visibilityOf(repo),
+              now: deps.clock?.now() ?? new Date(),
+            });
+            const whole = withThem ? await check(withThem) : null;
+            if (whole === 'other-tree' || (whole && 'refused' in whole)) {
+              deps.log?.warn('publish.notes_left_out', {
+                runId,
+                check: whole === 'other-tree' ? whole : whole.refused,
+              });
+            } else if (whole) exp = whole;
+          } catch (err) {
+            deps.log?.warn('publish.notes_failed', { runId, error: err instanceof Error ? err.name : 'unknown' });
+          }
         }
-        if (lockfiles.length > 0) {
-          const bad = await lockfileRefusals(
-            {
-              store: deps.store,
-              ...(deps.defence ? { defence: deps.defence } : {}),
-              ...(deps.defence?.registry ? { registry: deps.defence.registry } : {}),
-              now: () => deps.clock?.now() ?? new Date(),
-              denied: deps.deniedVersions ?? ((app) => guardDenied(deps, app)),
-            },
-            run,
-            lockfiles,
-          );
-          if (bad.length > 0) return refuse(ids, 'lockfile-check', bad);
+        // What the branch holds of the sentences to remember, read from its tree: nothing is claimed.
+        let kept = 0;
+        const remembers: { path: string; says: string }[] = [];
+        for (const d of notes?.decisions ?? []) {
+          const id = d.path === null ? null : await blobAt(scratch.gitDir, exp.tree, d.path);
+          if (d.path === null || id === null) continue;
+          kept += 1;
+          // One a person has rewritten on the branch no longer says this: their text is in the diff.
+          if ((await reader.read(id)).toString('utf8') === d.content) remembers.push({ path: d.path, says: d.says });
         }
-        // No step pushes a likely secret. M1: an onboarding's own writes (`AGENTS.md`) hold none at all;
-        // the repo's committed tree was scanned before the control pull request (`onboard/secrets.ts`).
-        const hits = await secretsIn(exp.changes, tar.entries, reader, {
-          whole: step.kind === 'onboard',
-          fixtures: repoFixtures(config, repo)?.fixtures ?? [],
-        });
-        if (hits.length > 0) return refuse(ids, 'secret-finding', hits);
-        const brief: BriefBody | null = (await deps.store.getBrief(run.briefId))?.body ?? null;
+        const asked = notes?.decisions.length ?? 0;
+        const remember = asked > 0 ? { kept, lost: asked - kept } : null;
         const cooldown = await cooldownNote(
           {
             store: deps.store,
@@ -387,25 +542,17 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
               brief,
               report: extras.report ?? null,
               changed,
+              remembers,
               mask: deps.mask,
             }) + cooldown,
           commit,
         });
-        if (merge) {
-          // AU-12: no conflict marker is left in a file the merge conflicted on (kept or written).
-          const left: string[] = [];
-          for (const path of merge.conflicted) {
-            const id = await blobAt(scratch.gitDir, exp.tree, path);
-            if (id !== null && hasConflictMarkers(await reader.read(id))) left.push(path);
-          }
-          if (left.length > 0) return refuse(ids, 'conflict-unresolved', left);
-        }
         if (exp.changes.length === 0 && !merge) {
           // A crash (or a forge failure) after the push and before the pull request leaves a
           // pushed head with no pull request: a redone step that adds nothing opens it now,
           // pushing nothing, so the pushed work is not lost (§3.3).
           if (run.headSha !== null && run.prNumber === null) {
-            return await openPr(ids, repo, pr(run.headSha, 0), [], extras.signal);
+            return await openPr(ids, repo, pr(run.headSha, 0), [], extras.signal, remember);
           }
           deps.log?.info('publish.unchanged', { runId, stepId });
           return { kind: 'unchanged' };
@@ -439,7 +586,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
         }
         // One transaction (lifecycle review L1): never the head recorded without its step's commit.
         await deps.store.recordPushedCommit(runId, stepId, commit);
-        return await openPr(ids, repo, pr(commit, changed), exp.changedPaths, extras.signal);
+        return await openPr(ids, repo, pr(commit, changed), exp.changedPaths, extras.signal, remember);
       } finally {
         reader.close();
         await scratch.cleanup();

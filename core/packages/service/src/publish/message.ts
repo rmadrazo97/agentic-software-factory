@@ -2,7 +2,15 @@
 // from a person or a model is masked; the commit subject is one line; trailers carry only the
 // key and the run ID (no agent text). In the PR body, brief and agent text sit inside code
 // fences, so they cannot render as links, images or @-mentions.
-import { type BriefBody, type Mask, type RunStepKind, type StepReport, TRAILER_REFS, TRAILER_RUN } from '@asf/api';
+import {
+  type BriefBody,
+  type Mask,
+  type RunStepKind,
+  STEP_LIMITS,
+  type StepReport,
+  TRAILER_REFS,
+  TRAILER_RUN,
+} from '@asf/api';
 
 export const SUBJECT_MAX = 72;
 export const PR_TITLE_MAX = 120;
@@ -68,6 +76,8 @@ export function prBody(i: {
   brief: BriefBody | null;
   report: StepReport | null;
   changed: number;
+  /** The notes the change holds because the owner asked to remember an answer. */
+  remembers?: readonly { path: string; says: string }[];
   mask: Mask;
 }): string {
   const m = (t: string) => noIssueRefs(i.mask(t));
@@ -75,6 +85,11 @@ export function prBody(i: {
   if (i.brief) {
     parts.push('### Brief', '', fenced(m(i.brief.intent)), '', '### Acceptance', '');
     parts.push(fenced(i.brief.acceptance.map((a, n) => `${n + 1}. ${oneLine(m(a), 300)}`).join('\n')), '');
+  }
+  if (i.remembers && i.remembers.length > 0) {
+    const lines = i.remembers.map((r) => `${r.path}: ${oneLine(m(r.says), STEP_LIMITS.question + STEP_LIMITS.answer)}`);
+    parts.push('### It will remember', '', 'You asked to keep this when the change is merged:', '');
+    parts.push(fenced(lines.join('\n')), '');
   }
   parts.push(`Last step: \`${i.kind}\`, ${i.changed} path(s) changed.`, '');
   if (i.report) {
