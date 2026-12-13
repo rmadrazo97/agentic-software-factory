@@ -672,7 +672,7 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
       signedInAt?: Date;
       /**
        * GH-115 part 3: an `adjust { mode: 'accept' }`: the draft's questions and the owner's answers,
-       * masked JSON in the parked formats (`ParkedQuestionsSchema`, `ParkedAnswersSchema`). Stored as
+       * masked JSON in the parked formats (`ParkedQuestionsSchema`, `StoredAnswersSchema`). Stored as
        * the new run's `question` and `answer` text rows (`question_text_id`, `answer_text_id`), so
        * the run's first step reads them as settled answers, as after `answer`; `count` is logged as
        * `brief.accepted.answers`. Absent: a plain accept, unchanged.

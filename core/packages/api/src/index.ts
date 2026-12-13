@@ -38,6 +38,7 @@ export * from './map-rules.js';
 export * from './mask.js';
 export * from './mcp.js';
 export * from './no-change.js';
+export * from './notes.js';
 export * from './pack.js';
 export * from './paths.js';
 // V1 plan, item 8: the plain sentence and the percentage.

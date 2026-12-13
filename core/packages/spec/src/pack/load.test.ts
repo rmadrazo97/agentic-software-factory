@@ -136,6 +136,43 @@ describe('loadPack: a valid tree', () => {
     for (const tricky of ['$& $1 $$ $`', '{{request}}', "$'"]) expect(pack.triageStdin(tricky)).toBe(prefix + tricky);
   });
 
+  it('triageStdin ignores notes when the template has no place for them, and the pack says so', () => {
+    expect(pack.triageStdin('fix it', 'NOTES')).toBe(pack.triageStdin('fix it'));
+    expect('triageNotes' in pack).toBe(false);
+  });
+
+  describe('a template with a place for notes', () => {
+    const REST = 'The request is below.\n----- REQUEST -----\n';
+    const load = (template: string) => {
+      const loaded = loadPack({ files: files({ 'kit/triage-stdin.txt': template }), lock: LOCK });
+      if (!loaded.ok) throw new Error(JSON.stringify(loaded.problems));
+      return loaded.pack;
+    };
+    const withPlace = load(`Draft a brief.\n{{notes}}\n${REST}{{request}}`);
+
+    it('puts the notes there, and the pack says it has the place', () => {
+      expect(withPlace.triageNotes).toBe(true);
+      expect(withPlace.triageStdin('fix it', 'A note.\nMore.')).toBe(`Draft a brief.\nA note.\nMore.\n${REST}fix it`);
+      expect(load(`{{notes}}\n${REST}{{request}}`).triageStdin('fix it', 'N')).toBe(`N\n${REST}fix it`);
+    });
+
+    it('without notes it is the same text as a template without the line', () => {
+      const without = load(`Draft a brief.\n${REST}{{request}}`).triageStdin('fix it');
+      expect(withPlace.triageStdin('fix it')).toBe(without);
+      expect(withPlace.triageStdin('fix it', '')).toBe(without);
+    });
+
+    it('never takes the request’s or the notes’ text for a place or a pattern', () => {
+      for (const tricky of ['{{notes}}', 'a\n{{notes}}\nb', '{{request}}', "$& $1 $$ $` $'"]) {
+        expect(withPlace.triageStdin(tricky)).toBe(`Draft a brief.\n${REST}${tricky}`);
+        expect(withPlace.triageStdin(tricky, 'NOTE')).toBe(`Draft a brief.\nNOTE\n${REST}${tricky}`);
+        expect(withPlace.triageStdin('REQ', tricky)).toBe(`Draft a brief.\n${tricky}\n${REST}REQ`);
+        // The request of a pack with no place for notes is as verbatim.
+        expect(pack.triageStdin(tricky, 'NOTE').endsWith(`\n${tricky}`)).toBe(true);
+      }
+    });
+  });
+
   it('a local folder (no lock) has no source', () => {
     const local = loadPack({ files: files(), lock: null });
     expect(local.ok && local.pack.source).toBeNull();
@@ -335,6 +372,31 @@ describe('loadPack refuses a malformed pack (invariant 24: invalid)', () => {
     ],
     ['a newline after the placeholder', { 'kit/triage-stdin.txt': 'Request:\n{{request}}\n' }, 'pack.triage-stdin'],
     ['only a placeholder', { 'kit/triage-stdin.txt': '{{request}}' }, 'pack.triage-stdin'],
+    [
+      'two places for the notes',
+      { 'kit/triage-stdin.txt': 'Notes:\n{{notes}}\n{{notes}}\nRequest:\n{{request}}' },
+      'pack.triage-stdin',
+    ],
+    [
+      'a place for the notes inside a line',
+      { 'kit/triage-stdin.txt': 'Notes: {{notes}}\nRequest:\n{{request}}' },
+      'pack.triage-stdin',
+    ],
+    [
+      'text behind the place for the notes',
+      { 'kit/triage-stdin.txt': 'Notes:\n{{notes}} end\nRequest:\n{{request}}' },
+      'pack.triage-stdin',
+    ],
+    [
+      'no text between the notes and the request',
+      { 'kit/triage-stdin.txt': 'Read this.\n{{notes}}\n{{request}}' },
+      'pack.triage-stdin',
+    ],
+    [
+      'the notes after the request',
+      { 'kit/triage-stdin.txt': 'Request:\n{{request}}\n{{notes}}' },
+      'pack.triage-stdin',
+    ],
     [
       'a stdin key too many',
       { 'kit/stdin.yaml': 'build: a\nfix: b\nverify: c\nspec: d\nonboard: e\ntriage: f\n' },

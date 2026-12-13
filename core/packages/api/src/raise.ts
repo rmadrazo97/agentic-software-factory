@@ -140,7 +140,7 @@ export const NOT_OPEN_ITEM_STATES = ['merged', 'cancelled'] as const satisfies r
 /** LF, VT, FF, CR, NEL, LS, PS: anything a terminal or a renderer may start a new line on. */
 const LINE_BREAKS: ReadonlySet<number> = new Set([0x0a, 0x0b, 0x0c, 0x0d, 0x85, 0x2028, 0x2029]);
 
-function hasLineBreak(s: string): boolean {
+export function hasLineBreak(s: string): boolean {
   for (const ch of s) if (LINE_BREAKS.has(ch.codePointAt(0) as number)) return true;
   return false;
 }
