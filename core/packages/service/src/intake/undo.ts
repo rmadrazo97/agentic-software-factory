@@ -23,7 +23,7 @@ import {
 } from '@asf/api';
 import { ForgeError, git } from '@asf/seams';
 import type { Caller, ServiceContext } from '../context.js';
-import { appExclusion, denyFor } from '../mounts.js';
+import { appExclusion, appRootsOf, denyFor } from '../mounts.js';
 import { goBackTo, takeBack, type Undo } from '../undo/prepare.js';
 import { displayLine } from './common.js';
 import { requestInTracker, requestRepo } from './request.js';
@@ -49,6 +49,7 @@ export function prepareUndo(
     head: undo.head,
     deny: denyFor(config, i.repo),
     exclude: appExclusion(config, i.repo, [i.app]),
+    appRoots: appRootsOf(config, i.repo),
   };
   return undo.kind === 'take-back' ? takeBack(input, undo.commit) : goBackTo(input, undo.commit);
 }

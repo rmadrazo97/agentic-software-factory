@@ -23,6 +23,7 @@ import {
   FixInputSchema,
   type LogEntryInput,
   mask,
+  notesPutBackLine,
   type Run,
   STEP_LIMITS,
   type StepReport,
@@ -35,7 +36,7 @@ import type { ServiceContext } from '../context.js';
 import { prepareMerge } from '../publish/merge.js';
 import { levelGate } from '../run/level.js';
 import { deferRun } from '../run/proxy-lost.js';
-import { keepReport, memoryForFix } from '../run/short-memory.js';
+import { keepReport, memoryForFix, putBackIn } from '../run/short-memory.js';
 import { conflictState } from './conflict-state.js';
 import { isUndoRun } from './needs-person.js';
 import { inline } from './render.js';
@@ -249,7 +250,8 @@ export async function conflictPhase(ctx: ServiceContext, f: ConflictFacts): Prom
   if (p?.kind !== 'published') {
     return backToWaiting(p?.kind === 'refused' && p.check === 'conflict-unresolved' ? 'unresolved' : 'step-failed');
   }
-  await keepReport(ctx, run.id, result.stepId, report.data, { outcome: p.kind, cause: 'conflict' });
+  const putBack = putBackIn(p);
+  await keepReport(ctx, run.id, result.stepId, report.data, { outcome: p.kind, cause: 'conflict' }, putBack);
 
   const summary = mask(report.data.summary);
   const body = [
@@ -259,6 +261,7 @@ export async function conflictPhase(ctx: ServiceContext, f: ConflictFacts): Prom
     "**Agent's claim (not verified)**",
     '',
     `> ${inline(summary, STEP_LIMITS.reportSummary)}`,
+    ...(putBack ? ['', notesPutBackLine(putBack)] : []),
   ].join('\n');
   await ctx.forge
     .comment(f.repo, f.pr.number, body)

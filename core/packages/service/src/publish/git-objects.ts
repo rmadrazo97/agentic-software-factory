@@ -86,9 +86,11 @@ export interface TreeEntry {
   path: string | null;
 }
 
-/** Every non-tree entry of `commit`'s tree (`ls-tree -r -z --full-tree`). */
-export async function lsTree(gitDir: string, commit: string): Promise<TreeEntry[]> {
-  const out = (await git(['ls-tree', '-r', '-z', '--full-tree', commit], { gitDir })).stdoutBuffer;
+/** Every non-tree entry of `commit`'s tree (`ls-tree -r -z --full-tree`); with `dir` (`a/b/`), only those below it. */
+export async function lsTree(gitDir: string, commit: string, dir?: string): Promise<TreeEntry[]> {
+  const below = dir === undefined ? [] : ['--', dir];
+  const env = { GIT_LITERAL_PATHSPECS: '1' };
+  const out = (await git(['ls-tree', '-r', '-z', '--full-tree', commit, ...below], { gitDir, env })).stdoutBuffer;
   const entries: TreeEntry[] = [];
   let at = 0;
   while (at < out.length) {

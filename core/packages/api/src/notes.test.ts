@@ -12,13 +12,14 @@ import {
 } from './actions.js';
 import { LOG_EVENTS, parseLogEntry } from './events.js';
 import { EXPORT_MAP } from './export.js';
-import { NOTE_LEFT_OUT_REASONS, REMEMBER_STATES } from './notes.js';
+import { NOTE_LEFT_OUT_REASONS, notesPutBackLine, REMEMBER_STATES } from './notes.js';
 import { decisionNotePath, isReservedNotePath, parseRecentNotePath, recentNotePath } from './paths.js';
 import {
   BuildInputSchema,
   FixInputSchema,
   ParkedAnswersSchema,
   SpecInputSchema,
+  STEP_LIMITS,
   type StoredAnswers,
   StoredAnswersSchema,
   stepAnswersOf,
@@ -277,6 +278,15 @@ describe('what the factory says about the notes it used', () => {
       actor: 'service',
     } as const;
     expect(parseLogEntry({ ...row, event: 'notes.given', data: given }).data).toEqual(given);
+  });
+
+  it('publish.notes_put_back holds a count alone, is not exported, and its line fits a run’s reason', () => {
+    const ok = (data: unknown) => LOG_EVENTS['publish.notes_put_back'].safeParse(data).success;
+    expect(ok({ paths: 2 })).toBe(true);
+    expect(ok({ paths: 0 })).toBe(false);
+    expect(ok({ paths: ['context/recent/x.md'] })).toBe(false);
+    expect(EXPORT_MAP['publish.notes_put_back']).toBeNull();
+    expect(notesPutBackLine(100_000).length).toBeLessThanOrEqual(STEP_LIMITS.noChangeReason);
   });
 
   it('one item’s status may say what the plan knew and what will be remembered', () => {

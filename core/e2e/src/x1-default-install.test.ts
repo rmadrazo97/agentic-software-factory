@@ -234,6 +234,13 @@
 // After its review: a note with text meant to steer the plan is named once in the intent and no longer in
 // a question, so it holds up no plan. Only that golden case's notes and output moved; nothing else did.
 // Re-recorded for those two files only.
+//
+// The service writes those notes. Optional output fields only, so every answer from before still parses:
+// an app's `config` view + `path` (its root), so the takeover check knows each root's `context/`; the
+// `status` answer for one item + `notesPutBack` (a count), and its events + `publish.notes_put_back`. Only
+// those two output hashes moved; every input, every other output, every MCP tool's listed schema, stdin,
+// goldens, the kit and the session text are unchanged. Re-recorded for those two only; `notesPutBack` and
+// its event came from the review of that change, so that a step's lost edit is said to the owner.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

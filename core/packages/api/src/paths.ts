@@ -367,14 +367,26 @@ export function neverAutoMergeClass(path: string): NeverAutoMergeClass | null {
 export const SPEC_PATHS = ['specs/**'] as const;
 
 /**
- * Files whose added lines are scanned for hidden text at publish (§7 step 5): instruction and
- * skill files, and (v0.3) `specs/**`.
+ * `<app root>/context/**` of each app root (repo-relative; `''` is the repo root, whose `context/**`
+ * the instruction class already names). A `context/` folder anywhere else is no instruction folder.
  */
-export function isHiddenTextScope(path: string): boolean {
+export function appContextPaths(appRoots: readonly string[]): string[] {
+  return appRoots
+    .map((raw) => raw.replace(/\/+$/u, ''))
+    .filter((root) => root !== '' && pathSegments(root) !== null)
+    .map((root) => `${root}/context/**`);
+}
+
+/**
+ * Files whose added lines are scanned for hidden text at publish (§7 step 5): instruction and
+ * skill files (each app root's `context/**` too), and (v0.3) `specs/**`.
+ */
+export function isHiddenTextScope(path: string, appRoots: readonly string[] = []): boolean {
   return (
     matchAny(NEVER_AUTO_MERGE_PATHS.instruction, path) ||
     matchAny(NEVER_AUTO_MERGE_PATHS.skill, path) ||
-    matchAny(SPEC_PATHS, path)
+    matchAny(SPEC_PATHS, path) ||
+    matchAny(appContextPaths(appRoots), path)
   );
 }
 
@@ -633,12 +645,15 @@ function matchAnyFoldedGlob(patterns: readonly string[], foldedPaths: readonly s
  * A path holding a hidden code point (`hasHiddenPathCodePoint`), or one git never emits, is a
  * hit of class `instruction`: it may pass for an instruction file. `denied` is never returned
  * (the launcher has no Policy). `matchGlob`, `forbiddenClass` and `neverAutoMergeClass` are
- * unchanged and stay case-sensitive.
+ * unchanged and stay case-sensitive. `appRoots`: the repo's app roots, whose `context/**` is of class
+ * `instruction` as the repo root's is.
  */
-export function takeoverClass(path: string): TakeoverClass | null {
+export function takeoverClass(path: string, appRoots: readonly string[] = []): TakeoverClass | null {
   if (hasHiddenPathCodePoint(path)) return 'instruction';
   const folded = takeoverFoldedPaths(path);
   if (!folded) return 'instruction';
+  const contexts = appContextPaths(appRoots).map((p) => p.normalize('NFC'));
+  if (matchAnyFoldedGlob(contexts, folded)) return 'instruction';
   for (const [cls, patterns] of Object.entries(NEVER_AUTO_MERGE_PATHS)) {
     if (matchAnyFoldedGlob(patterns, folded)) return cls as NeverAutoMergeClass;
   }
@@ -669,7 +684,7 @@ export interface TakeoverHit {
  * classes it, or when another changed path folds to the same name (both hit, class
  * `fold-collision`, unless they have a class of their own). Empty means the commit may be opened.
  */
-export function takeoverHits(entries: readonly TakeoverDiffEntry[]): TakeoverHit[] {
+export function takeoverHits(entries: readonly TakeoverDiffEntry[], appRoots: readonly string[] = []): TakeoverHit[] {
   const byFold = new Map<string, Set<string>>();
   for (const e of entries) {
     for (const f of takeoverFoldedPaths(e.path) ?? []) {
@@ -684,7 +699,7 @@ export function takeoverHits(entries: readonly TakeoverDiffEntry[]): TakeoverHit
     if (seen.has(e.path)) continue;
     seen.add(e.path);
     let cls: TakeoverHitClass | null =
-      e.oldMode === GITLINK_MODE || e.newMode === GITLINK_MODE ? 'submodules' : takeoverClass(e.path);
+      e.oldMode === GITLINK_MODE || e.newMode === GITLINK_MODE ? 'submodules' : takeoverClass(e.path, appRoots);
     if (!cls) {
       const folds = takeoverFoldedPaths(e.path) ?? [];
       if (folds.some((f) => (byFold.get(f)?.size ?? 0) > 1)) cls = 'fold-collision';

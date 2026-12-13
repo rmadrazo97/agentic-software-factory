@@ -50,6 +50,20 @@ export const NotesKnewSchema = z
   .strict();
 export type NotesKnew = z.infer<typeof NotesKnewSchema>;
 
+/** `LOG_EVENTS['publish.notes_put_back']`: how many files a step wrote or deleted that only the service may. */
+export const NotesPutBackSchema = z.object({ paths: z.number().int().positive() }).strict();
+
+/** The same in words, as the next step of the run is told it. */
+export function notesPutBackFact(paths: number): string {
+  const what = paths === 1 ? '1 change' : `${paths} changes`;
+  return `${what} to the factory's own notes (answers in context/decisions, and context/recent) taken back: a step may not write them.`;
+}
+
+/** The same for a person: `status`, the pull request and the run's end. */
+export function notesPutBackLine(paths: number): string {
+  return `${notesPutBackFact(paths)} To correct one, change it yourself in a pull request.`;
+}
+
 /**
  * What became of the sentences the owner asked to remember: the change that carries them is still
  * open, it is merged and they are kept, or it ended and they are not.

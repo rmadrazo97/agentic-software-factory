@@ -7,6 +7,7 @@
 // path is in a class when either its raw form (api's matcher) or its folded form matches.
 // Folding is deliberately wider than any one file system: a false refusal is safe, a miss is not.
 import {
+  appContextPaths,
   FORBIDDEN_PATHS,
   type ForbiddenClass,
   forbiddenClass,
@@ -116,7 +117,9 @@ export function hasGitSegment(path: string): boolean {
 
 const HIDDEN_TEXT_SCOPE = [...NEVER_AUTO_MERGE_PATHS.instruction, ...NEVER_AUTO_MERGE_PATHS.skill, ...SPEC_PATHS];
 
-/** §7 step 5's scope (instruction and skill files; v0.3: `specs/**`), raw or folded. */
-export function isHiddenTextScopeFolded(path: string): boolean {
-  return isHiddenTextScope(path) || matchAnyFolded(HIDDEN_TEXT_SCOPE, path);
+/** §7 step 5's scope (instruction and skill files, each app root's `context/**`; v0.3: `specs/**`), raw or folded. */
+export function isHiddenTextScopeFolded(path: string, appRoots: readonly string[] = []): boolean {
+  return (
+    isHiddenTextScope(path, appRoots) || matchAnyFolded([...HIDDEN_TEXT_SCOPE, ...appContextPaths(appRoots)], path)
+  );
 }

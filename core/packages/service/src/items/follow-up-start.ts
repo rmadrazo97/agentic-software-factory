@@ -7,7 +7,7 @@
 // unchanged, so with AU-2 off nothing changes.
 import { type FollowUpLink, ShaSchema } from '@asf/api';
 import { type Handover, HandoverRefused, type HandoverStart, type ServiceContext } from '../context.js';
-import { denyFor } from '../mounts.js';
+import { appRootsOf, denyFor } from '../mounts.js';
 import { commitInMirror, mergeBase, scanSessionDiff } from '../session/scan.js';
 import { prOf } from './follow-up-parent.js';
 import { trackerUpdatesOf } from './updates-port.js';
@@ -54,7 +54,7 @@ export async function followUpStart(d: FollowUpStartDeps, link: FollowUpLink, ap
     }
     const base = await mergeBase(gitDir, def.sha, head.headSha);
     if (base === null) throw new Error('no merge base');
-    scan = await scanSessionDiff(gitDir, base, head.headSha, denyFor(config, repo));
+    scan = await scanSessionDiff(gitDir, base, head.headSha, denyFor(config, repo), appRootsOf(config, repo));
   } catch {
     throw new HandoverRefused('unreadable', pr.prNumber);
   }

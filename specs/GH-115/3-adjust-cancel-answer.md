@@ -43,7 +43,7 @@ On the CLI and console they are owner-only and the console needs console in the 
   - `decision.refused { action, check }` for every refused adjust (both modes), cancel and answer. Only `accept` itself writes `brief.refused`.
   - Answer keeps its `answer` row.
   Console refusals before the token check are recorded as actor `service` with `unverified: true` and the door in the data, as in change 2.
-- **Doors.** `adjust` and `cancel` are held by `cli` and `console`. The console door also gains `answer`. MCP and chat get them in changes 4 and 5. The CLI gains `factory adjust <key> --note "<text>"`, `factory adjust <key> --answer <n>=<text>...` (shows the whole brief, asks for the typed key at a TTY as accept does) and `factory cancel <key> [--reason <r>]`.
+- **Doors.** `adjust` and `cancel` are held by `cli` and `console`. The console door also gains `answer`. MCP and chat get them in changes 4 and 5. The CLI gains `factory adjust <key> --note "<text>"`, `factory adjust <key> --answer <n>=<text>...` (shows the whole brief, asks for the typed key at a TTY as accept does; `--remember <n>[=<sentence>]` keeps that answer, or a sentence of the owner's, in the app's notes: each one, its file and who may read it are shown before the typed key; no other door has it) and `factory cancel <key> [--reason <r>]`.
 - Likely files: `api/src/actions.ts`, `api/src/events.ts`, `api/src/client.ts`, `service/src/intake/{accept,triage,answer}.ts`, a new `service/src/intake/adjust.ts` and `service/src/items/cancel.ts`, `service/src/http.ts`, the store (an answers column or rows for the accept), `cli/src/commands/{adjust,cancel}.ts`, `cli/src/program.ts`.
 
 ## Decisions

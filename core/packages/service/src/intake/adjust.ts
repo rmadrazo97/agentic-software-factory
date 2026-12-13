@@ -6,6 +6,8 @@
 //   After every check, each of the draft's questions must be answered exactly once
 //   (`answers-incomplete`). The masked answers are stored with the accept as the run's `question`
 //   and `answer` rows, so the run's first step reads them as settled answers, as after `answer`.
+//   On the CLI an answer may say `remember`: the answer row keeps that beside it, for the publisher
+//   (`publish/memory.ts`); no step reads it (`ParkedAnswersSchema` leaves it out).
 // - `mode: 'triage'`: the item must be `triaged` on draft `version`. The note goes through the
 //   redactor and the mask before it is used (it is never stored), and triage runs again with one
 //   settled round, the draft's questions and the owner's note (`retriageWithAnswer`, which frames
@@ -14,10 +16,11 @@
 import {
   type ActionInput,
   type ActionOutput,
-  type AdjustAnswer,
   ApiError,
+  type CliAdjustAnswer,
   type SpecQuestion,
   STEP_LIMITS,
+  StoredAnswersSchema,
   type WorkItem,
 } from '@asf/api';
 import type { Caller, ServiceContext } from '../context.js';
@@ -54,11 +57,12 @@ export async function handleAdjust(
 
 /**
  * The owner's answers against the draft's questions: every question once, by its 1-based `n`;
- * masked and capped as a parked run's (`resolveAnswers`). Null: missing, repeated or unknown `n`.
+ * masked and capped as a parked run's (`resolveAnswers`). Null: missing, repeated or unknown `n`, or
+ * a sentence to remember of which the mask leaves nothing.
  */
 export function adjustAnswers(
   questions: readonly string[],
-  answers: readonly AdjustAnswer[],
+  answers: readonly CliAdjustAnswer[],
   mask: ServiceContext['mask'],
 ): AcceptAnswers | null {
   if (questions.length === 0) return null;
@@ -70,10 +74,22 @@ export function adjustAnswers(
   }));
   const resolved = resolveAnswers(parked, answers, mask);
   if (!resolved) return null;
+  const sentences = new Map(answers.map((a) => [a.n, a.remember]));
+  const stored = StoredAnswersSchema.safeParse(
+    resolved.map((a) => {
+      const s = sentences.get(a.n);
+      if (s === undefined) return a;
+      return {
+        ...a,
+        remember: typeof s === 'string' ? mask(s).trim() && maskCapped(mask, s, STEP_LIMITS.remember) : s,
+      };
+    }),
+  );
+  if (!stored.success) return null;
   return {
     maskedQuestionsJson: JSON.stringify(parked),
-    maskedAnswersJson: JSON.stringify(resolved),
-    count: resolved.length,
+    maskedAnswersJson: JSON.stringify(stored.data),
+    count: stored.data.length,
   };
 }
 

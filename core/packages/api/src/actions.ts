@@ -1361,6 +1361,8 @@ export const ACTIONS = {
           knew: NotesKnewSchema.optional(),
           /** What the owner asked to remember with their answers. Absent: nothing, or an older service. */
           remembers: RemembersSchema.optional(),
+          /** The newest time a step of the run changed notes only the service writes: how many were put back. */
+          notesPutBack: z.number().int().positive().optional(),
           /**
            * GH-115 part 2: on the console door only: a single-use decision nonce bound to
            * (key, version, sha256, door) of the latest draft, valid for `DECISION_NONCE_TTL_MS`. A

@@ -13,8 +13,12 @@ export const CURATOR_MAX_FILES = 200;
 /** Largest context file read (bytes); a bigger one is skipped. */
 export const CURATOR_MAX_FILE_BYTES = 64 * 1024;
 
-/** `AGENTS.md` anywhere, or a Markdown file under a `context/` folder (the curator's guard narrows further). */
+/**
+ * `AGENTS.md` anywhere, or a Markdown file under a `context/` folder (the curator's guard narrows
+ * further). Never what the service keeps in `context/recent/` for a while: the curator does not read it.
+ */
 export function looksLikeContext(path: string): boolean {
+  if (/(^|\/)context\/recent\//i.test(path)) return false;
   if (path === 'AGENTS.md' || path.endsWith('/AGENTS.md')) return true;
   return /(^|\/)context\/.+\.md$/.test(path);
 }

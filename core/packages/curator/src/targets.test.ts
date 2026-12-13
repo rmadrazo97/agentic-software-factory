@@ -45,6 +45,11 @@ describe('targetRefusal: shared context files only, never instruction or setting
     ['.agents/AGENTS.md', 'settings-path'],
     // Decisions are appended, never edited.
     ['context/decisions/0001-ledger.md', 'decision-record'],
+    // The service's own notes, folded look-alikes too.
+    ['context/decisions/GH-1-1.md', 'decision-record'],
+    ['context/recent/2026-12-13-GH-1.md', 'service-note'],
+    ['context/recent/AGENTS.md', 'service-note'],
+    ['Context/Recent/AGENTS.md', 'service-note'],
     // Unsafe names.
     ['../AGENTS.md', 'unsafe-path'],
     ['/AGENTS.md', 'unsafe-path'],
