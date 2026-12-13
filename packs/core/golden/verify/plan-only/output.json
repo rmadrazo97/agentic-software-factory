@@ -1,0 +1,18 @@
+{
+  "verdict": "fail",
+  "summary": "The change adds a plan for the dark theme and none of the theme itself. The check `build` ran the tests and is green, but that only shows that the old code still works.",
+  "acceptance": [
+    {
+      "criterion": "A switch in the footer changes between light and dark.",
+      "met": "no",
+      "evidence": "The diff holds docs/dark-theme.md alone. No source file changes, and no file in the checkout has a theme switch."
+    },
+    {
+      "criterion": "The choice is kept after a reload.",
+      "met": "no",
+      "evidence": "Nothing stores a theme. The plan names the key `theme` in local storage; no code reads or writes it."
+    }
+  ],
+  "risks": ["docs/dark-theme.md: merging this would close the request with nothing built."],
+  "focus": ["docs/dark-theme.md, the whole change."]
+}

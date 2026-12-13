@@ -1,0 +1,17 @@
+{
+  "kind": "verify",
+  "key": "ASF-3",
+  "brief": {
+    "title": "Stop a second refresh while one is running",
+    "intent": "The dashboard starts a new status request every 15 seconds, also when the last one has not answered. Skip a refresh while one is in flight.",
+    "acceptance": [
+      "While a status request is in flight, no second one starts.",
+      "A test covers a refresh that comes while a request is in flight."
+    ]
+  },
+  "baseSha": "5555555555555555555555555555555555555555",
+  "headSha": "6666666666666666666666666666666666666666",
+  "diff": "diff --git a/src/refresh.ts b/src/refresh.ts\n--- a/src/refresh.ts\n+++ b/src/refresh.ts\n@@ -8,3 +8,10 @@ import { fetchStatus } from './api.js';\n+let inFlight = false;\n export async function refresh(): Promise<void> {\n-  show(await fetchStatus());\n+  if (inFlight) return;\n+  inFlight = true;\n+  try {\n+    show(await fetchStatus());\n+  } finally {\n+    inFlight = false;\n+  }\n }\ndiff --git a/test/refresh.test.ts b/test/refresh.test.ts\nnew file mode 100644\n--- /dev/null\n+++ b/test/refresh.test.ts\n@@ -0,0 +1,5 @@\n+it('starts no second request while one is in flight', async () => {\n+  const fetch = holdFetch();\n+  await Promise.all([refresh(), refresh(), fetch.release()]);\n+  expect(fetch.calls).toBe(1);\n+});\n",
+  "diffTruncated": false,
+  "checks": [{ "name": "build", "status": "success" }, { "name": "test", "status": "neutral" }]
+}
