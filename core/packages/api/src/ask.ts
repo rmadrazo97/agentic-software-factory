@@ -35,10 +35,6 @@ export const ASK_LIMITS = {
   clientTimeoutSeconds: 300,
 } as const;
 
-/** The old host switch; nothing but `{}` was ever valid. */
-export const DeployAskConfigSchema = z.object({}).strict();
-export type DeployAskConfig = z.infer<typeof DeployAskConfigSchema>;
-
 /** The agent the design names; `ask` is on while the pinned core pack holds it. */
 export const ANSWER_AGENT = 'core:answer';
 

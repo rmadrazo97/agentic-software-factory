@@ -2,7 +2,7 @@
   "name": "@asf/ask",
   "version": "0.1.0",
   "private": true,
-  "description": "v1.x module ASK: the read-only `ask` action. Switch, asker gate, context-only mount, quote check, mask, per-person cap and the ask log, as a module the service wires in only when DeployConfig.ask is present",
+  "description": "v1.x module ASK: the read-only `ask` action. Switch, asker gate, context-only mount, quote check, mask, per-person cap and the ask log, on while the pinned core pack holds core:answer",
   "license": "UNLICENSED",
   "type": "module",
   "engines": {

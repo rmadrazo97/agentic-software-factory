@@ -187,6 +187,9 @@
 // tool is unchanged, as are stdin, goldens, the kit and the session text. Re-recorded for that hash
 // only. Re-recorded once more for the same hash: the brief's optional `undo` also names the git tree
 // of its result (`tree`), so the accepted hash covers what goes out.
+//
+// `ask` on by the pinned core pack alone, and on the console door (not re-recorded: nothing here
+// changed). `ask` is an optional action (`OPTIONAL_ACTIONS`); these snapshots hold `ACTIONS` only.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

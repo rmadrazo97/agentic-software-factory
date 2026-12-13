@@ -37,17 +37,17 @@ What Chase calls knowledge [S-517] we call context. His three kinds are our taxo
 - **`stale_after`**, one optional frontmatter key, name and meaning from OKF [S-520]: an instant after which a dated fact needs a re-check. It means "re-check", not "false". Owners set it; no agent invents one; an unreadable value counts as overdue. An overdue file stays certified: the staleness script lists it, `ask` shows "overdue" beside "commits behind", and the curator's next pull request proposes a refresh or a removal. We add no `sources`, `owner` or trust key: `sources` sits one letter from the existing `source` commit, and `CODEOWNERS`, "merged" and the importing pull request already say the rest.
 
 ## Asking
-One action, **`ask`**, on the CLI, the MCP door and the chat gateway. It is a service action, not a `session`: a session is the person's own agent (F-003) and cannot hold the rules below.
+One action, **`ask`**, on the CLI, the console, the MCP door and the chat gateway. It is a service action, not a `session`: a session is the person's own agent (F-003) and cannot hold the rules below.
 
 1. **Who.** A member with any level. Chat works only from a chat account linked to a forge or IdP login; unlinked accounts, non-members and external agents get nothing. The reply goes to the asker only.
-2. **What it reads.** Only `AGENTS.md` and `context/**` at the protected-branch commit: from the control repo, and from each app repo **the asker can read on the forge**, minus `dataBoundaries.deny`. Never code, at any level: people who may read code have it in their own tools.
+2. **What it reads.** Only `AGENTS.md` and `context/**` at the protected-branch commit: from each repo, the control repo included, that **the asker can read on the forge**, minus `dataBoundaries.deny`. Never code, at any level: people who may read code have it in their own tools.
 3. **How.** A short run of the `core:answer` agent under existing runner limits: no egress beyond the model, one tool (`raise`). The question is data.
 4. **Verified citations.** Each claim carries a verbatim quote and `path@commit`. The service checks the quote exists there, drops claims that fail, and shows how many commits behind each cited file is. Nothing left means "not found"; the skill may then raise a context gap.
 5. **Masking.** The signals mask runs on the reply, the stored question and the raised gap.
 6. **Caps.** 20 questions per person per day, built in. Nothing is cached; the run log keeps the masked question and cited paths for 30 days.
 7. **Off switch.** Remove the `core:answer` agent, or deny an app's context paths.
 
-**Rule for owners:** every member can read shared context; what must not be shared stays in an app repo, or out of git.
+**Rule for owners:** shared context is for everyone who can read the control repo; what must not be shared stays in an app repo, or out of git.
 
 ## How context learns
 No memory store (security 1). Three paths, each a reviewed change:
@@ -83,7 +83,7 @@ Everything is Markdown in the client's repos, read natively by any coding agent.
 ## Service invariants
 Reused: security 1 and 3, signals 3, identity 5, the raise caps. New:
 
-1. `ask` mounts only context paths at the protected-branch commit, from the control repo and the app repos the asker can read on the forge, minus `dataBoundaries.deny`. It has no tool but `raise` and publishes nothing.
+1. `ask` mounts only context paths at the protected-branch commit, from the repos (control and app) the asker can read on the forge, minus `dataBoundaries.deny`. It has no tool but `raise` and publishes nothing.
 2. An answer holds only claims whose quote the service found at `path@commit` in that mount. The same check, over code and merged files, decides whether a raise that names a context path is checked; a run ID alone never does. *(Narrows agent-requests evidence.)*
 3. The signals mask also covers `ask` replies, stored questions, raised gaps, and lines an agent adds to context paths. *(Extends signals 3.)*
 4. A scheduled run gets counts and paths computed by the service, never another run's text, and nothing from private items.
@@ -103,7 +103,7 @@ Reused: security 1 and 3, signals 3, identity 5, the raise caps. New:
 | # | Test | Result |
 |---|---|---|
 | 1 | Surface counted, tied to named uses | Pass: counted in the summary; `ask` is F-005's knowledge bot; `stale_after` covers dated facts that commit counts cannot see; the pack is deferred |
-| 2 | Same actions at every door | Pass: `ask` on CLI, MCP and chat |
+| 2 | Same actions at every door | Pass: `ask` on CLI, console, MCP and chat |
 | 3 | Vendor replaceable by configuration | Pass: files and git; the agent names a tier |
 | 4 | Nothing written that a proven project provides | Pass: git, Markdown, the existing mask; no index or store |
 | 5 | Holds if the agent is fooled | Pass: mount, quote check, mask and counts are service rules |

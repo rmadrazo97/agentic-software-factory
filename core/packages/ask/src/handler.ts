@@ -5,6 +5,7 @@
 //   2. asker        anything but a member → `not-member`; nothing else is touched (ASK-5)
 //   3. input        `AskInputSchema`; hidden text → `hidden-text`
 //   4. cap          a cheap count first, so a capped person costs no forge call (ASK-4)
+//                   then the slots: all at work → `factory-busy`
 //   5. mount        access checks and reads; forge down → `forge-unavailable` (ASK-1, ASK-4)
 //   6. admit        the ask's run row first (D3), then count and insert in one locked transaction
 //                   (ASK-4); the masked question only (ASK-3)
@@ -114,6 +115,8 @@ export function createAsk(deps: AskDeps): AskModule {
       const now = deps.now();
       const since = new Date(now.getTime() - DAY_MS);
       if ((await deps.store.countSince(member.personId, since)) >= ASK_LIMITS.perPersonPerDay) refuse('cap-per-day');
+      // A question never waits for a slot (it would hold up a request), so it costs nothing here.
+      if (await deps.runner.busy()) refuse('factory-busy');
       // 5. mount.
       const cfg = deps.config();
       let mount: Awaited<ReturnType<typeof buildMount>>;
@@ -128,6 +131,11 @@ export function createAsk(deps: AskDeps): AskModule {
       } catch (e) {
         if (e instanceof MountError) refuse(e.rule);
         throw e;
+      }
+      // Nothing this person can read: nothing to ask a model about.
+      if (mount.repos.length === 0) {
+        log({ event: 'ask.answered', data: { claims: 0, dropped: 0, repos: 0 } });
+        return { claims: [], notFound: true };
       }
       // 6. admit, under the lock, naming the ask's run (D3: recorded first).
       const { runId } = await deps.runner.open({ personId: member.personId });

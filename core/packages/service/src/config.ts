@@ -8,7 +8,6 @@ import {
   ChatDeployConfigSchema,
   DEFAULT_PORTS,
   DEPLOY_MODES,
-  DeployAskConfigSchema,
   DeployCredentialSchema,
   DeployDumpSchema,
   DeployImageSchema,
@@ -298,11 +297,11 @@ const DeploySchema = z
     // v1.x wave 1 (plan-v1.x §4; the start-up refusals lifted only for these three): each module is
     // off while its key is absent (inv-X-1), and a present but wrong one refuses the start, naming
     // the module (X-4). ACC: the accept page (`accept/`, `@asf/accept-screen` loaded by wiring only
-    // when set). TRG: the clock (`triggers/clock.ts`; each cron is parsed at start). ASK: the `ask`
-    // action (`ask/`, `@asf/ask`), on with the locked core pack's `core:answer` agent too.
+    // when set). TRG: the clock (`triggers/clock.ts`; each cron is parsed at start). `ask` is
+    // an old switch: whatever it holds is accepted and ignored (the pinned core pack decides).
     accept: AcceptDeployConfigSchema.optional(),
     schedules: DeploySchedulesSchema.optional(),
-    ask: DeployAskConfigSchema.optional(),
+    ask: z.unknown().optional(),
     // ---- v1.x PRS (wave 3): the redactor in front of triage. Absent: the built-in mask only, nothing
     // loaded (inv-X-1, X-2); `@asf/redactor-presidio` is loaded by `wiring.redactorFor` only when set.
     // A present but wrong block (a public host, an unknown field, no `request.text`) refuses the

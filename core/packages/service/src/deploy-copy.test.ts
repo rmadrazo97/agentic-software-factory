@@ -49,6 +49,8 @@ const SAMPLES: readonly unknown[] = [
   { sandbox: null, proxy: null, mode: 'elsewhere' },
   { sandbox: null, proxy: null, unknown: true },
   { sandbox: null, proxy: null, ask: {}, schedules: { nightly: '0 3 * * *' } },
+  // The old `ask` switch: accepted whatever it holds, and ignored.
+  ...[{ enabled: true }, true, null].map((ask) => ({ sandbox: null, proxy: null, ask })),
 ];
 
 describe('plan-ofs WP2a: the @asf/api copy of DeploySchema matches the service one', () => {

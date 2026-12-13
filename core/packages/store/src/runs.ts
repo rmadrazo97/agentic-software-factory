@@ -390,7 +390,9 @@ export async function updateRun(db: Db, id: string, patch: RunPatch): Promise<Ru
 export async function countRunsStartedSince(db: Db, since: Date): Promise<number> {
   const rows = await db.query<{ n: number }>(
     `SELECT count(*)::int AS n FROM runs r
-     WHERE (SELECT min(s.started_at) FROM run_steps s WHERE s.run_id = r.id) >= $1`,
+     WHERE (SELECT min(s.started_at) FROM run_steps s WHERE s.run_id = r.id) >= $1
+       -- A question is no request: it has its own cap (20 a person a day) and takes none of these.
+       AND r.trigger <> 'ask'`,
     [since],
   );
   return rows[0]?.n ?? 0;

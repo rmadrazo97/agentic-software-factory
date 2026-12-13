@@ -1,4 +1,4 @@
-// Module ASK's contract names. The schemas, limits, refusals, events, step kind and `DeployConfig.ask`
+// Module ASK's contract names. The schemas, limits, refusals, events and step kind
 // live in `@asf/api` (`ask.ts`, `steps.ts`, `events.ts`) and `Forge.canRead` in `@asf/seams` since
 // the v1.x wave 1 contracts (V1x contracts design §3); they are re-exported here for this package's
 // callers. What stays below is this module's own: the asker, the ask log port (it owns its one
@@ -22,8 +22,6 @@ export {
   AskReplySchema,
   type ClaimScope,
   ClaimScopeSchema,
-  type DeployAskConfig,
-  DeployAskConfigSchema,
 } from '@asf/api';
 
 /** The pack agent file whose presence the switch reads (`packs/core/agents/answer.md`). */
@@ -123,6 +121,8 @@ export interface AnswerStepInput {
  * It must not publish, push or comment. The executor is the existing sandbox + harness path.
  */
 export interface AnswerRunner {
+  /** True while every sandbox slot has work: the question is refused, never queued before a request. */
+  busy(): Promise<boolean>;
   /**
    * D3: records the ask's `runs` row (trigger `ask`: no item, brief, branch or pull request) before
    * the log row, and returns its ID. Metering, `kill` and the one-raise-per-run backstop key on it.

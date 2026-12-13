@@ -65,7 +65,13 @@ export class ScriptedRunner implements AnswerRunner {
   /** Run rows opened (D3), and those abandoned after a refused admit. */
   readonly opened: string[] = [];
   readonly abandoned: string[] = [];
+  /** Scripts `busy`: every sandbox slot has work. */
+  full = false;
   constructor(public script: (run: RecordedRun) => unknown | null) {}
+
+  async busy(): Promise<boolean> {
+    return this.full;
+  }
 
   async open(): Promise<{ runId: string }> {
     const runId = randomUUID();

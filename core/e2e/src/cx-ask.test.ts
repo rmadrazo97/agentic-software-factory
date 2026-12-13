@@ -1,14 +1,15 @@
-// v1.x ASK scenarios (plan-v1.x §4 "ASK"; wave 1 wiring). With `DeployConfig.ask` set and the locked
-// core pack holding `core:answer`, `ask` is served on the doors. One question is one `ask` run (no
+// v1.x ASK scenarios (plan-v1.x §4 "ASK"; wave 1 wiring). While the locked core pack holds
+// `core:answer`, `ask` is served on the doors. One question is one `ask` run (no
 // item, brief, branch or pull request) with one `ask` step over the mount (AGENTS.md and context/
 // files only), no credential and nothing but the model; its quotes are checked in the files.
 // E-ASK-a: an answer with two checked quotes (a made-up third is dropped, ASK-2).
 // E-ASK-b: a person without read access to an app gets nothing from it (ASK-1).
-// Off (inv-X-1): no route and no tool; X-4: a malformed `ask` block refuses the start.
+// The console asks as the person signed in there. The old host switch is ignored.
+import { createConsoleApiClient } from '@asf/api';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { dropTemplates, hasDatabase } from './support/db.js';
 import { signIn, tool, tools, value } from './support/mcp.js';
-import { World } from './support/world.js';
+import { CONSOLE_API_TOKEN, USER_TOKEN, World } from './support/world.js';
 
 const GLOSSARY = `# Glossary
 
@@ -26,12 +27,16 @@ The pricing service rounds every total up to the next whole cent.
 `;
 const FOREIGN = { owner: 'octo-owner', name: 'their-app' } as const;
 
-async function askWorld(tag: string, o: { foreign?: boolean; ask?: unknown; oauth?: boolean; local?: boolean } = {}) {
+async function askWorld(
+  tag: string,
+  o: { foreign?: boolean; ask?: unknown; oauth?: boolean; local?: boolean; route?: 'anthropic-api' } = {},
+) {
   return World.create(tag, {
     ...(o.oauth ? { oauth: true } : {}),
+    ...(o.route ? { route: o.route } : {}),
     ...(o.local ? { local: true, route: 'seat' as const } : {}),
     files: { 'AGENTS.md': AGENTS, 'context/glossary.md': GLOSSARY },
-    deployExtra: { ask: o.ask ?? {} },
+    ...(o.ask === undefined ? {} : { deployExtra: { ask: o.ask } }),
     ...(o.foreign
       ? {
           foreignApp: FOREIGN,
@@ -45,7 +50,11 @@ async function askWorld(tag: string, o: { foreign?: boolean; ask?: unknown; oaut
 
 describe.skipIf(!hasDatabase)('(cx) ask: checked quotes from certified context', () => {
   let w: World;
-  afterEach(async () => w?.close());
+  const cleanups: (() => void)[] = [];
+  afterEach(async () => {
+    for (const c of cleanups.splice(0)) c();
+    await w?.close();
+  });
   afterAll(dropTemplates);
 
   it('E-ASK-a: two checked quotes; a quote not in the file is dropped; one ask run, nothing published', async () => {
@@ -169,12 +178,61 @@ describe.skipIf(!hasDatabase)('(cx) ask: checked quotes from certified context',
     expect(r.claims.map((c) => c.path)).toEqual(['AGENTS.md']);
   });
 
-  it('off (inv-X-1): without DeployConfig.ask there is no route and no tool; X-4: a malformed block refuses the start', async () => {
-    w = await World.create('cxoff', { oauth: true });
-    await expect(w.client.ask({ question: 'anything?' })).rejects.toMatchObject({ code: 'not-found' });
-    const bearer = await signIn(w);
-    expect((await tools(w, bearer)).map((t) => t.name)).not.toContain('ask');
-    await w.close();
-    await expect(askWorld('cxbad', { ask: { model: 'big' } })).rejects.toThrow(/ask/);
+  it('on a key route the question’s model calls are let through and recorded', async () => {
+    w = await askWorld('cxkey', { route: 'anthropic-api' });
+    w.modelLoop({ max: 3, keepTrying: true });
+    await w.client.ask({ question: 'When do deploys go out?' }).catch(() => null);
+    expect(w.modelApi?.messages()).toHaveLength(3);
+    const run = (await w.store.listRuns({ limit: 10 })).find((r) => r.trigger === 'ask');
+    expect(run).toMatchObject({ calls: 3, meterMode: 'count' });
+  });
+
+  it('the console’s search box: the person’s own sign-in, and only what that person can read', async () => {
+    w = await askWorld('cxcon');
+    const commit = (await w.forge.defaultBranch(w.repo)).sha;
+    const quote = 'Deploys go out through the release workflow on Tuesdays only.';
+    w.script('edit', { ask: { claims: [{ quote, scope: 'control', path: 'AGENTS.md', commit }] } } as never);
+    const baseUrl = w.svc?.apiUrl ?? '';
+    const console_ = createConsoleApiClient({ baseUrl, apiToken: CONSOLE_API_TOKEN });
+    const r = await console_.ask({ question: 'When do deploys go out?' }, USER_TOKEN);
+    expect(r.claims.map((c) => [c.path, c.quote])).toEqual([['AGENTS.md', quote]]);
+    // The console's token alone names nobody: no answer, and no run.
+    const runs = (await w.store.listRuns({ limit: 10 })).length;
+    const res = await fetch(`${baseUrl}/v1/ask`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${CONSOLE_API_TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ question: 'When do deploys go out?' }),
+    });
+    expect([res.status, ((await res.json()) as { error: { rule: string } }).error.rule]).toEqual([401, 'user-token']);
+    // The right to read the repo taken away on GitHub: the same person gets nothing from it.
+    w.forge.allowRead(w.repo, { login: 'octo-owner', id: 1001 }, false);
+    expect(await console_.ask({ question: 'When do deploys go out?' }, USER_TOKEN)).toEqual({
+      claims: [],
+      notFound: true,
+    });
+    expect(await w.store.listRuns({ limit: 10 })).toHaveLength(runs);
+  });
+
+  it.each([undefined, { model: 'big' }, true])(
+    'the old host setting %j changes nothing: the pack decides',
+    async (ask) => {
+      w = await askWorld('cxold', { ask });
+      w.script('edit', { ask: { claims: [] } } as never);
+      expect(await w.client.ask({ question: 'anything?' })).toEqual({ claims: [], notFound: true });
+    },
+  );
+
+  it('off: a pinned pack without `core:answer` answers nothing, and no tool is listed', async () => {
+    w = await askWorld('cxoff', { oauth: true });
+    expect(w.svc?.ctx.pack.agents.answer).toBeTruthy();
+    // The loaded pack of this world only: as an older pack, it holds no such agent.
+    const agents = w.svc?.ctx.pack.agents as Record<string, unknown>;
+    const answer = agents.answer;
+    delete agents.answer;
+    cleanups.push(() => Object.assign(agents, { answer }));
+    await expect(w.client.ask({ question: 'anything?' })).rejects.toMatchObject({ rule: 'not-enabled' });
+    expect((await tools(w, await signIn(w))).map((t) => t.name)).not.toContain('ask');
+    // It was on at the start, by the pack alone.
+    expect(w.log.lines.some((l) => l.includes('startup.ask') && l.includes('true'))).toBe(true);
   });
 });

@@ -1419,25 +1419,22 @@ export async function startAcceptPage(
 }
 
 /**
- * v1.x ASK: the `ask` action when `DeployConfig.ask` is set (null: off, nothing imported, no door
- * serves it; inv-X-1, X-2). `@asf/ask` is loaded here by a dynamic import only. A present but wrong
- * block, or a store with no ask port, throws, naming `ask` (X-4). On, each call reads the design's
- * own switch again: the applied locked core pack must hold `core:answer` (else `not-enabled`).
+ * v1.x ASK: the `ask` action. Each call reads the switch: the applied locked core pack must hold
+ * `core:answer` (else `not-enabled`). `DeployConfig.ask`, the old host switch, is not read. Null: the
+ * store has no ask port (the `ask_log` table), so nothing is served.
  */
 export async function askServingFor(
   ctx: ServiceContext,
   asks: AskStore | undefined,
 ): Promise<import('./ask/index.js').AskServing | null> {
-  const deployAsk = ctx.config.deploy?.ask;
-  if (deployAsk === undefined) return null;
+  if (!asks) return null;
   const mod = await import('@asf/ask');
-  mod.parseDeployAsk(deployAsk);
-  if (!asks) throw new DeployWiringError('ask: the store has no ask port (the ask_log table)');
   const { askerOf, askRunnerFor } = await import('./ask/index.js');
+  // The applied locked pack's (`source` set); the built-in fallback never switches `ask` on.
+  const askSwitch = () =>
+    mod.askSwitch({ packAgents: ctx.pack.source !== null && ctx.pack.agents.answer ? ['answer'] : [] });
   const ask = mod.createAsk({
-    // The applied locked pack's (`source` set); the built-in fallback never switches `ask` on.
-    askSwitch: () =>
-      mod.askSwitch({ deployAsk, packAgents: ctx.pack.source !== null && ctx.pack.agents.answer ? ['answer'] : [] }),
+    askSwitch,
     config: () => {
       const c = ctx.factory.current();
       if (!c) throw new DeployWiringError('ask: no applied configuration');
@@ -1472,6 +1469,7 @@ export async function askServingFor(
     },
   });
   return {
+    on: () => askSwitch().on,
     ask: async (input, caller, user) => ask.ask(input, await askerOf(ctx, caller, user)),
     expire: () => ask.expire(),
   };

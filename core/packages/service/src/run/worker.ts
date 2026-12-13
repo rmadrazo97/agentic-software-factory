@@ -181,7 +181,7 @@ export class Worker {
 
   constructor(
     private readonly ctx: () => ServiceContext,
-    private readonly steps: Pick<Executor, 'reapOrphanStep'>,
+    private readonly steps: Pick<Executor, 'reapOrphanStep' | 'endAsks'>,
     opts: WorkerOptions = {},
     /** The live tracker (v0.3): the run is held live between its steps too (crash sweep). */
     private readonly live: LiveSteps | null = null,
@@ -692,6 +692,7 @@ export class Worker {
     if (run.appCommit !== undo.head) return refuse('head');
     if ((await this.levelHolds(run, item.id)) === 'ended') return;
 
+    this.steps.endAsks(1);
     const held = await ctx.store.withSandboxSlot(
       async (slot) => {
         if (!(await this.stillRunning(run.id))) return null; // killed while it waited for the slot

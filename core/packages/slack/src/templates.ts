@@ -195,7 +195,7 @@ export function acceptHandOver(key: string | null, h: AcceptHandover | null = nu
   return `${head} Read the whole brief and accept it on the CLI: ${acceptCommand(key)}`;
 }
 
-/** v1.x ASK: the service does not serve `ask` (no `DeployConfig.ask`). */
+/** v1.x ASK: the service does not serve `ask`. */
 export function askOff(): string {
   return 'ask is not enabled on this factory.';
 }
@@ -259,6 +259,8 @@ const REFUSAL_HINTS: Readonly<Record<string, string>> = {
   'answers-incomplete': 'Answer every open question exactly once (`factory status <key>` lists them).',
   'not-requester': 'Only the person who asked can answer.',
   'repo-not-installed': 'Install the GitHub App on that repo (in your account) first.',
+  'not-enabled': 'ask is not enabled on this factory.',
+  'factory-busy': 'The factory is working on a request; ask again when it is done.',
   'app-exists': 'That app name is taken; choose another `--name`.',
   ...({
     'not-agent-raised': 'Only an agent-raised item can be closed; to stop your own item, `kill <key>`.',

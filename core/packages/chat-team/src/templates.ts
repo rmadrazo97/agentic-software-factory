@@ -195,6 +195,7 @@ export function help(problem: TeamHelpProblem | null, history: boolean, decision
 }
 
 export function refused(code: string, rule: string | undefined): string {
+  if (rule === 'factory-busy') return 'The factory is working on a request. Ask again when it is done.';
   return `The factory refused that (${code}${rule ? `: ${rule}` : ''}).`;
 }
 

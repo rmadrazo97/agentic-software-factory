@@ -1,8 +1,9 @@
 // Decision 93: `run.maxLiveSteps: 2` drives two runs at once, each step in its own sandbox slot;
 // the default of one is the one step of plan §8. Real store, seams fakes.
-import { OPTIONAL_ACTIONS, type Run, type Store } from '@asf/api';
+import { type AskStore, OPTIONAL_ACTIONS, type Run, type Store } from '@asf/api';
 import { FakeSandbox } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
+import { askRunnerFor } from '../ask/index.js';
 import { doorItem } from '../items/testing/door-item.js';
 import { createRecovery } from '../recovery/sweep.js';
 import { slotSandbox } from '../wiring.js';
@@ -54,6 +55,85 @@ async function holdSlot(store: Store, slot: number): Promise<() => Promise<void>
 afterEach(async () => {
   await w?.close();
   w = undefined;
+});
+
+/** Starts a question's step that runs until something ends it. */
+async function liveQuestion(world: World) {
+  const runner = askRunnerFor(world.ctx, (world.store as Store & { asks: AskStore }).asks);
+  const { runId } = await runner.open({ personId: '' });
+  const answer = runner.run({
+    runId,
+    mountTar: Buffer.alloc(0),
+    mountFiles: { 'control/AGENTS.md': '# Notes\n' },
+    input: { question: 'q?', scopes: [{ scope: 'control', commit: 'a'.repeat(40) }] },
+  });
+  await until(async () => ((await world.store.getRunningSteps()).some((s) => s.kind === 'ask') ? true : null));
+  return { runner, runId, answer };
+}
+
+describe.skipIf(!hasDatabase)('a question never holds up a request', () => {
+  it('a claimed run takes the slot from a live question, whose step ends', async () => {
+    w = await makeWorld('askyield', { module: { worker: { detach: true } } });
+    w.harness.setScript({ behaviour: 'sleep' });
+    const q = await liveQuestion(w);
+    // The app lets one run at a time: the question is not one.
+    const app = w.applied.config?.apps['my-app'];
+    if (app) app.maxParallelRuns = 1;
+    expect(await q.runner.busy()).toBe(true); // a second question is refused, not queued
+
+    const a = await queuedRun(w);
+    await w.run.worker.tick();
+    const step = await until(async () => (await w?.store.getRunningSteps())?.find((s) => s.runId === a.run.id) ?? null);
+    expect(step?.kind).toBe('build');
+    expect(await q.answer).toBeNull();
+    expect((await w.store.getRun(q.runId))?.state).toBe('failed');
+
+    // While the request works, a question is refused before anything is spent.
+    expect(await q.runner.busy()).toBe(true);
+    await w.run.control.kill(a.run.id, 'killed', OWNER_ACTOR);
+    await w.run.worker.whenIdle();
+    expect(await q.runner.busy()).toBe(false);
+  }, 60_000);
+
+  it('a question that finds the slot taken gives up at once; it takes none of the daily runs', async () => {
+    w = await makeWorld('askslot');
+    const runner = askRunnerFor(w.ctx, (w.store as Store & { asks: AskStore }).asks);
+    const { runId } = await runner.open({ personId: '' });
+    let release: () => void = () => undefined;
+    let entered: () => void = () => undefined;
+    const inside = new Promise<void>((r) => (entered = r));
+    const held = w.store.withSandboxSlot(
+      () =>
+        new Promise<void>((r) => {
+          release = r;
+          entered();
+        }),
+      { wait: true },
+    );
+    await inside;
+    const input = { question: 'q?', scopes: [{ scope: 'control', commit: 'a'.repeat(40) }] };
+    expect(await runner.run({ runId, mountTar: Buffer.alloc(0), mountFiles: {}, input })).toBeNull();
+    release();
+    await held;
+
+    w.harness.setScript({ behaviour: 'sleep' });
+    const q = await liveQuestion(w);
+    expect(await w.store.countRunsStartedSince(new Date(0))).toBe(0);
+    await w.run.control.pause('stop', true, OWNER_ACTOR);
+    expect(await q.answer).toBeNull();
+  }, 60_000);
+
+  it('a question a crash left running ends failed; it is never queued as work', async () => {
+    w = await makeWorld('askcrash');
+    const world = w;
+    const runner = askRunnerFor(w.ctx, (w.store as Store & { asks: AskStore }).asks);
+    const { runId } = await runner.open({ personId: '' });
+    await createRecovery(
+      () => world.ctx,
+      () => false,
+    ).sweep();
+    expect(await w.store.getRun(runId)).toMatchObject({ state: 'failed', reason: 'interrupted' });
+  }, 60_000);
 });
 
 describe.skipIf(!hasDatabase)('decision 93: steps at once', () => {

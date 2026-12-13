@@ -121,6 +121,7 @@ import {
   CONTAINMENT_OF,
   destroySandbox,
   killHarness,
+  killPlaces,
   ProxyLost,
   SANDBOX_CHECK_REASON,
   type SandboxStartCheck,
@@ -246,8 +247,10 @@ export class Executor implements StepExecutor {
       // The one slot of plan §8, exactly as before decision 93.
       const only = running[0];
       if (!only) return true;
-      // A step of this process is live, or about to take the slot: never touch it.
-      if (this.live.all().length > 0) return false;
+      // A step of this process is live, or about to take the slot: never touch it. A question's step
+      // holds up no claim: the claimed run's first step ends it (`endAsks`).
+      const live = this.live.all();
+      if (live.length > 0) return live.some((e) => e.ask && e.stepId === only.id);
       // Lifecycle review M1: the stale step of a `running` run belongs to the crash sweep (§3.3,
       // the only restart handling), which may be waiting for the sandbox to answer. Leave it.
       if (only.runId && (await store.getRun(only.runId))?.state === 'running') return false;
@@ -276,7 +279,24 @@ export class Executor implements StepExecutor {
     }
     // A slot is free when no step row holds it (a leftover of a `running` run holds it until the
     // crash sweep ends it).
-    return (await store.getRunningSteps()).length < slots;
+    const asks = new Set(this.live.all().flatMap((e) => (e.ask && e.stepId ? [e.stepId] : [])));
+    return (await store.getRunningSteps()).filter((s) => !asks.has(s.id)).length < slots;
+  }
+
+  /**
+   * A question never holds up a request: with more live steps than slots, the questions' steps end
+   * now (as a kill ends a step: proxy, harness, sandbox), and their callers are told to ask again.
+   * `wanted`: slots about to be taken by work that has no live entry yet.
+   */
+  endAsks(wanted = 0): void {
+    const live = this.live.all();
+    if (live.length + wanted <= this.slots()) return;
+    const ctx = this.ctx();
+    for (const e of live.filter((x) => x.ask)) {
+      e.kill();
+      ctx.log.info('ask.ended_for_request', { runId: e.runId });
+      killPlaces(ctx, e).catch(() => ctx.log.error('ask.end_failed', { runId: e.runId }));
+    }
   }
 
   /**
@@ -331,8 +351,11 @@ export class Executor implements StepExecutor {
       else checkReplayRequest(r);
     }
     const i: StepRequest = r;
-    const entry = this.live.register({ runId: i.runId ?? null, workItemId: i.workItemId ?? '' });
+    const ask = i.kind === 'ask';
+    const entry = this.live.register({ runId: i.runId ?? null, workItemId: i.workItemId ?? '', ask });
     try {
+      if (ask) return await this.runAsk(i, entry);
+      this.endAsks();
       // Decision 93: any free slot of `run.maxLiveSteps` (one: the one slot of plan §8).
       const n = this.slots();
       if (n === 1) {
@@ -359,6 +382,21 @@ export class Executor implements StepExecutor {
     } finally {
       entry.settle();
     }
+  }
+
+  /** A question's step: on a slot that is free now, or not at all (it never queues before a request). */
+  private async runAsk(i: StepRequest, entry: LiveEntry): Promise<RunStepResult> {
+    const n = this.slots();
+    if (this.live.all().length <= n) {
+      const among = n === 1 ? undefined : await this.takableSlots(n);
+      const slot = await this.ctx().store.withSandboxSlot((s) => this.inSlot(i, entry, s), {
+        wait: false,
+        slots: n,
+        ...(among ? { among } : {}),
+      });
+      if (slot.acquired) return slot.value;
+    }
+    throw new StoreConflictError('state', 'no free sandbox slot for a question');
   }
 
   async holdLive<T>(

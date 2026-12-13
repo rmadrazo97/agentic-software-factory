@@ -316,6 +316,8 @@ describe('v0.3 templates (plan-v0.3 §3.7, §3.8)', () => {
     expect(text).toContain('2 commits behind, review overdue');
     expect(t.askReply({ notFound: true, claims: [] })).toMatch(/^Not found/);
     expect(t.askOff()).toBe('ask is not enabled on this factory.');
+    expect(t.refused('forbidden', 'not-enabled')).toContain('ask is not enabled on this factory.');
+    expect(t.refused('unavailable', 'factory-busy')).toContain('ask again when it is done');
   });
 
   it('v1.x ACC: with the accept page named, the hand-over links it (origin and key only), the CLI still works', () => {

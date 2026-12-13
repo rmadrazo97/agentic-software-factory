@@ -214,6 +214,11 @@ async function runExtras(
   };
 }
 
+/** `ask` is wired, and on now (the pinned core pack holds its agent). */
+function askServed(deps: DoorDeps): boolean {
+  return !!deps.ask && deps.askOn?.() !== false;
+}
+
 /** The tool a call names. `raise` and the sandbox tools check the step themselves, so they are not "unknown". */
 function calledTool(
   principal: Principal,
@@ -228,14 +233,14 @@ function calledTool(
 }
 
 function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps): Server {
-  const tools = toolsFor(principal, endpoint, deps.invoke, false, [], !!deps.ask);
+  const tools = toolsFor(principal, endpoint, deps.invoke, false, [], askServed(deps));
   const server = new Server(MCP_SERVER_INFO, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     // `raise` and the sandbox tools are listed only while the token's step is running and may call them.
     const extra = await runExtras(principal, endpoint, deps);
     const listed =
       extra.mayRaise || extra.sandbox.length > 0
-        ? toolsFor(principal, endpoint, deps.invoke, extra.mayRaise, extra.sandbox, !!deps.ask)
+        ? toolsFor(principal, endpoint, deps.invoke, extra.mayRaise, extra.sandbox, askServed(deps))
         : tools;
     return {
       tools: listed.map((t) => ({
@@ -345,6 +350,7 @@ export async function startMcpDoor(opts: McpDoorOptions): Promise<McpDoor> {
     tools: opts.tools ?? null,
     acceptLink: opts.acceptLink ?? null,
     ask: opts.ask ?? null,
+    ...(opts.askOn ? { askOn: opts.askOn } : {}),
     onAuth: safeOnAuth(opts.onAuth),
     onRunCall: safeOnRunCall(opts.onRunCall),
     ...oauthDeps(opts),

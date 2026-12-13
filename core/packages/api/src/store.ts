@@ -167,8 +167,7 @@ export interface TriggerStore {
 /**
  * The `ask` store port (D3), apart from `StoreQueries`; `@asf/store`'s `ask.ts` implements it. The
  * log half has `@asf/ask`'s `AskLogStore` shape (the cap counted and the row inserted in one locked
- * transaction, ASK-4; masked text only, ASK-3; 30-day expiry). Empty while `DeployConfig.ask` is
- * absent (inv-X-1).
+ * transaction, ASK-4; masked text only, ASK-3; 30-day expiry). Empty until somebody asks.
  */
 export interface AskStore {
   /**

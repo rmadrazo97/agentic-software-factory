@@ -1,5 +1,5 @@
 // The `ask` mount (ASK-1; design service invariant 1): `AGENTS.md` and `context/**` at the
-// protected-branch commit, from the control repo and from each app repo the asker can read on the
+// protected-branch commit, from each repo (the control repo and the apps') the asker can read on the
 // forge, minus `dataBoundaries.deny`. Never code. Read from the service's own bare mirror with
 // plumbing only (`ls-tree`, `cat-file`), so nothing in a repo can run.
 //
@@ -20,8 +20,6 @@ export interface MountSource {
   /** `control` or `apps/<app>`: the folder in the sandbox and the claim's `scope`. */
   folder: string;
   repo: Repo;
-  /** False for the control repo: shared context every member reads (design "Rule for owners"). */
-  needsAccess: boolean;
 }
 
 export interface MountRepo {
@@ -63,14 +61,14 @@ function repoKey(r: Repo): string {
  * validated app names (`AppNameSchema`), and anything else is left out (fail closed).
  */
 export function mountSources(i: { controlRepo: Repo; apps: Record<string, { repo: Repo }> }): MountSource[] {
-  const out: MountSource[] = [{ folder: MOUNT_LAYOUT.control, repo: i.controlRepo, needsAccess: false }];
+  const out: MountSource[] = [{ folder: MOUNT_LAYOUT.control, repo: i.controlRepo }];
   const seen = new Set([repoKey(i.controlRepo)]);
   for (const name of Object.keys(i.apps).sort()) {
     const app = i.apps[name];
     if (!app || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(name)) continue;
     if (seen.has(repoKey(app.repo))) continue;
     seen.add(repoKey(app.repo));
-    out.push({ folder: `${MOUNT_LAYOUT.appsDir}/${name}`, repo: app.repo, needsAccess: true });
+    out.push({ folder: `${MOUNT_LAYOUT.appsDir}/${name}`, repo: app.repo });
   }
   return out;
 }
@@ -151,7 +149,8 @@ async function readRepo(
 }
 
 /**
- * Builds the mount for one asker. Access is checked for every app repo before anything of it is
+ * Builds the mount for one asker. Access is checked for every repo, the control repo included (a
+ * member by an organisation's team may hold no read access to it), before anything of it is
  * read; a repo the asker cannot read contributes nothing, not even its name. Every forge or git
  * failure refuses the whole ask (`forge-unavailable`).
  */
@@ -165,13 +164,11 @@ export async function buildMount(i: {
 }): Promise<Mount> {
   const mount: Mount = { repos: [], unreadable: 0, excluded: { oversize: 0, notUtf8: 0, hiddenText: 0, notBlob: 0 } };
   for (const src of i.sources) {
-    let readable = true;
-    if (src.needsAccess) {
-      try {
-        readable = (await i.forge.canRead(src.repo, i.asker)) === true;
-      } catch {
-        throw new MountError('forge-unavailable', 'read-access check failed');
-      }
+    let readable: boolean;
+    try {
+      readable = (await i.forge.canRead(src.repo, i.asker)) === true;
+    } catch {
+      throw new MountError('forge-unavailable', 'read-access check failed');
     }
     if (!readable) {
       mount.unreadable += 1;

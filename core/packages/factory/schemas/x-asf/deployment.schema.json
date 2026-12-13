@@ -607,11 +607,7 @@
         "maxLength": 100
       }
     },
-    "ask": {
-      "type": "object",
-      "properties": {},
-      "additionalProperties": false
-    },
+    "ask": {},
     "redactor": {
       "type": "object",
       "properties": {

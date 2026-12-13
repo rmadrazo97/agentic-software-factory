@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AcceptBriefViewSchema } from './accept.js';
 import { ACTION_NAMES, ACTIONS, AcceptHandoverSchema, OPTIONAL_ACTION_NAMES, OPTIONAL_ACTIONS } from './actions.js';
-import { ASK_LIMITS, AskReplySchema, DeployAskConfigSchema } from './ask.js';
+import { ASK_LIMITS, AskReplySchema } from './ask.js';
 import { createApiClient, createConsoleApiClient } from './client.js';
 import {
   AcceptDeployConfigSchema,
@@ -224,11 +224,6 @@ describe('ASK', () => {
     } finally {
       waits.mockRestore();
     }
-  });
-
-  it('DeployConfig.ask holds no tunable', () => {
-    expect(DeployAskConfigSchema.safeParse({}).success).toBe(true);
-    expect(DeployAskConfigSchema.safeParse({ perDay: 100 }).success).toBe(false);
   });
 
   it('a reply is checked quotes or not found, never both', () => {

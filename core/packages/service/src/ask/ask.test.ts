@@ -25,6 +25,18 @@ describe('askerOf (ASK-5: the door never asserts who asks)', () => {
     expect(await askerOf(ctx, caller(), null)).toMatchObject({ kind: 'member', forge: owner });
     expect(await askerOf(ctx, caller(), { login: 'stranger', id: 9 })).toEqual({ kind: 'non-member' });
   });
+
+  it('the console’s token is no person: without the person’s own sign-in nobody is answered', async () => {
+    // It once fell back to the owner, so anyone at the console would read what only the owner may.
+    await expect(askerOf(ctx, caller({ door: 'console' }), null)).rejects.toMatchObject({
+      code: 'unauthorized',
+      rule: 'user-token',
+    });
+    const person = { opaqueId: '11111111-1111-4111-8111-111111111111', level: 'propose' as const };
+    expect(await askerOf(ctx, caller({ door: 'console', person }), { login: 'ana', id: 7 })).toMatchObject({
+      forge: { login: 'ana', id: 7 },
+    });
+  });
 });
 
 describe('mountEntries', () => {

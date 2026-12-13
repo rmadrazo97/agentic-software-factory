@@ -28,7 +28,7 @@ grep -E '"startup\.(accept|schedules|ask|chat|redactor)"' ~/.local/share/asf/log
 |---|---|---|---|
 | [ACC](#acc-accept-screen) | Accept a brief on a web page | `deploy.accept` | Yes (tested in local mode on fakes) |
 | [TRG](#trg-schedules) | Start a lane's agent on a clock | `deploy.schedules` + a `schedule` lane + `schedule` in the app's triggers | Yes (tested in local mode) |
-| [ASK](#ask) | Answer a question from your context files, with checked quotes | `deploy.ask: {}` + `core:answer` in the locked core pack | Yes (tested in local mode) |
+| [ASK](#ask) | Answer a question from your context files, with checked quotes | On by itself while the locked core pack holds `core:answer` | Yes (tested in local mode) |
 | [CHT](#cht-team-chat) | A Slack door for your team, each person as themselves | `deploy.chat` (needs `accept`) + the team door's own token | On fakes yes; a real Slack install on a loopback page is untried |
 | [CUR](#cur-curator) | Propose removals of stale context, one pull request at a time | a `schedule` lane naming `core:context-review` | Yes (tested in local mode) |
 | [MAP](#map-multi-app) | Several apps in one repo; read access to other apps | `apps.<n>.path` in `factory.yaml`, `apps.<n>.readers` in a policy | Yes, one-repo apps and readers (tested in local mode). Cross-app items are not built |
@@ -173,29 +173,27 @@ A scan reports by raising a request, so the policy must allow the `raise` tool: 
 
 ## ASK
 
-**What it does.** `ask "<question>"` answers from your context files (`AGENTS.md`, `context/**/*.md`) with quotes the service checks, or says "not found".
+**What it does.** `ask "<question>"` answers from your context files (`AGENTS.md`, `context/**/*.md`) with quotes the service checks, each with its source, or says "I don't know".
 
 **Why.** A fast, read-only answer that cites the file it came from. It never changes anything.
 
-**Switch on.** In `service.yaml`, inside `deploy`:
+**Switch on.** Nothing to set on the host: `ask` is on while the **locked core pack** holds the `core:answer` agent (`agents/answer.md`, `skills/answer/`, `kit/ask.md`). `main`'s `packs/core` has them; a core pack tag published before v1.x does not. Pin a newer commit of the factory's `packs/core` ([01](01-install-local.md) step 4), change `packs.core.ref` in `.factory/factory.yaml`, `factory install --update`, merge. An old `ask` line under `deploy` in `service.yaml` is ignored; you can delete it.
 
-```yaml
-  ask: {}            # present means on; any key inside refuses the start, naming ask
-```
+**Who can ask what.** Any member, from the command line, the console, the MCP door or Slack. The answer holds only text from repos that person can read on GitHub, the control repo included.
 
-And the **locked core pack** must hold the `core:answer` agent (`agents/answer.md`, `skills/answer/`, `kit/ask.md`). `main`'s `packs/core` has them; a core pack tag published before v1.x does not. Pin a newer commit of the factory's `packs/core` ([01](01-install-local.md) step 4), change `packs.core.ref` in `.factory/factory.yaml`, `factory install --update`, merge.
+**Cost.** Each question is one short model run (at most 12 turns and 3 minutes) on the model tier you set for the runner. It counts towards the month's spend, not towards the daily run cap.
 
 **Needs.** No secret. Built-in caps: 20 questions per person per day, a question of at most 1000 characters; the masked question and cited paths are kept 30 days. If the answering agent raises a request, it is always private.
 
-**Check.** `service.log` has `startup.ask`. Then:
+**Check.** `service.log` has `startup.ask` with `on: true`. Then:
 
 ```sh
-factory ask "Where are the deploy steps written down?"    # a hidden command
+factory ask "Where are the deploy steps written down?"
 ```
 
-Your own `claude` on the MCP door lists an `ask` tool; the Slack DM door takes `ask <question>`. An ask waits for the sandbox slot, so on a busy factory the answer can take minutes. With `ask: {}` set but no `core:answer` in the locked pack, a call is refused as not enabled.
+Your own `claude` on the MCP door lists an `ask` tool; the Slack DM door takes `ask <question>`. A question never holds up a request. While the factory is at work on one, a question is refused with "ask again when it is done" (it costs none of your 20); a request that arrives during a question takes its place, and that question ends without an answer.
 
-**Off.** Remove `ask` and restart. `factory ask` then says `ask is not enabled on this factory`, and the MCP tool is gone.
+**Off.** Pin a core pack without `agents/answer.md`, or deny an app's context paths (`dataBoundaries.deny`). `factory ask` then says `ask is not enabled on this factory`, and the MCP tool is gone.
 
 ## CHT: team chat
 

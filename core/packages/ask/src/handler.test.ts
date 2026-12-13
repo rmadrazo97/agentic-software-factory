@@ -352,9 +352,34 @@ describe('inv-ASK-5: the question is data; external agents and non-members get n
   });
 });
 
+describe('a person who cannot read the control repo', () => {
+  it('gets nothing from it, and with no repo to read no model is asked', async () => {
+    fx.forge.readers.get('acme/control')?.delete(ASKER.id);
+    runner.script = () => ({ claims: [] });
+    await ask.ask({ question: 'When do deploys happen?' }, MEMBER);
+    expect(runner.runs[0]?.input.scopes.map((s) => s.scope)).toEqual(['apps/shop']);
+    expect([...(runner.runs[0]?.files.values() ?? [])].join('\n')).not.toContain(QUOTES.deploys);
+
+    fx.forge.readers.get('acme/shop')?.delete(ASKER.id);
+    expect(await ask.ask({ question: 'When do deploys happen?' }, MEMBER)).toEqual({ claims: [], notFound: true });
+    expect(runner.runs).toHaveLength(1);
+  });
+});
+
+describe('a question never holds up a request', () => {
+  it('every slot at work: refused at once, and it costs none of the person’s 20', async () => {
+    runner.full = true;
+    const e = await refusal(ask.ask({ question: 'When do deploys happen?' }, MEMBER));
+    expect([e.code, e.rule]).toEqual(['unavailable', 'factory-busy']);
+    expect(runner.opened).toEqual([]);
+    expect(fx.forge.calls).toBe(0);
+    expect(await fx.store.rows(PERSON)).toHaveLength(0);
+  });
+});
+
 describe('the switch at call time', () => {
   it('off: a direct call answers not-enabled, whoever calls, and touches nothing', async () => {
-    sw = { on: false, reason: 'deploy-absent' };
+    sw = { on: false, reason: 'agent-absent' };
     for (const asker of [MEMBER, { kind: 'external-agent' } as const]) {
       const e = await refusal(ask.ask({ question: 'q?' }, asker));
       expect([e.code, e.rule]).toEqual(['forbidden', 'not-enabled']);

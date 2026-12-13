@@ -9,6 +9,8 @@ export interface LiveStep extends StepPlaces {
   /** Null for triage (no run row). */
   readonly runId: string | null;
   readonly workItemId: string;
+  /** A question's step: ended when anything else wants its slot (`Executor.endAsks`). */
+  readonly ask: boolean;
   /** Set once the step row exists. */
   stepId: string | null;
   /** Set once the sandbox exists; cleared when it is destroyed. */
@@ -35,7 +37,7 @@ export interface LiveEntry extends LiveStep {
 export class LiveSteps {
   private readonly entries = new Set<LiveEntry>();
 
-  register(i: { runId: string | null; workItemId: string; stepId?: string }): LiveEntry {
+  register(i: { runId: string | null; workItemId: string; stepId?: string; ask?: boolean }): LiveEntry {
     let settle: () => void = () => {};
     const done = new Promise<void>((resolve) => {
       settle = resolve;
@@ -44,6 +46,7 @@ export class LiveSteps {
     const entry: LiveEntry = {
       runId: i.runId,
       workItemId: i.workItemId,
+      ask: i.ask === true,
       stepId: i.stepId ?? null,
       handle: null,
       proxy: null,
