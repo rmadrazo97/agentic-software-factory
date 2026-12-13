@@ -57,9 +57,9 @@ jobs:
       - name: Build
         id: build
         run: pnpm run build
-      # A fresh VM may still run its own updates: `update` is tried for a minute, `install` waits up to five.
+      # A fresh VM may still run its own updates: `update` is tried for two minutes and then fails, `install` waits up to five.
       - name: Install shellcheck
-        run: command -v shellcheck || { for _ in 1 2 3 4 5 6; do sudo apt-get update && break; sleep 10; done; sudo apt-get -o DPkg::Lock::Timeout=300 install -y shellcheck; }
+        run: command -v shellcheck || { n=0; until sudo apt-get update; do n=$((n + 1)); [ "$n" -lt 12 ] || exit 1; sleep 10; done; sudo apt-get -o DPkg::Lock::Timeout=300 install -y shellcheck; }
       - name: Biome and shellcheck
         run: pnpm run lint
       - name: dependency-cruiser
@@ -90,7 +90,7 @@ jobs:
           echo "$envoy_sha  $RUNNER_TEMP/envoy" | sha256sum -c -
           sudo install -m 0755 -o root -g root "$RUNNER_TEMP/envoy" /usr/local/bin/envoy
           echo "ENVOY_BIN=/usr/local/bin/envoy" >> "$GITHUB_ENV"
-          for _ in 1 2 3 4 5 6; do sudo apt-get update && break; sleep 10; done
+          n=0; until sudo apt-get update; do n=$((n + 1)); [ "$n" -lt 12 ] || exit 1; sleep 10; done
           sudo apt-get -o DPkg::Lock::Timeout=300 install -y nftables util-linux
       - name: Proxy tests as root (envoy --mode validate, proxyContract on EnvoyRunner)
         if: ${{ !cancelled() && steps.envoy.outcome == 'success' }}
@@ -107,7 +107,7 @@ jobs:
         id: sshd
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          for _ in 1 2 3 4 5 6; do sudo apt-get update && break; sleep 10; done
+          n=0; until sudo apt-get update; do n=$((n + 1)); [ "$n" -lt 12 ] || exit 1; sleep 10; done
           sudo apt-get -o DPkg::Lock::Timeout=300 install -y openssh-server
           sudo useradd --create-home --shell /bin/bash asf-run
           sudo useradd --create-home --shell /bin/bash asf-ctl
