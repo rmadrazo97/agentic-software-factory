@@ -139,6 +139,8 @@ export interface DigestInput {
   efforts: readonly RequestEffort[];
   /** Distinct first reviewers of the window's merged requests, 0 at Solo or when unreadable: a count only. */
   reviewers: number;
+  /** One owner and no `levels`: the two numbers about people are the owner's own, and they alone read them. */
+  solo: boolean;
   /** Each run's first `publish.done` (the pull request's opening), for runs published in the window. */
   firstPublished: ReadonlyMap<string, Date>;
   /** Every factory merge SHA (`merge.decision` `mergeSha`) up to the window's end, lower case. */
@@ -394,10 +396,10 @@ export function requestEffort(log: readonly RunLogEntry[], mergedAt: Date): Requ
  * the merge, and the waiting as a part of all their time together. Null, never 0, when not known or
  * hidden: every one under `countsOnly`, or when a merged request's effort is not known (`merged` is the
  * only count shown, so a number never rests on fewer), and the two about people under three reviewers
- * (inv-74).
+ * (inv-74), except at Solo, where the owner reads their own.
  */
 export function results(
-  i: Pick<DigestInput, 'efforts' | 'reviewers'>,
+  i: Pick<DigestInput, 'efforts' | 'reviewers' | 'solo'>,
   merged: number,
   countsOnly: boolean,
 ): NonNullable<DigestView['results']> {
@@ -407,7 +409,7 @@ export function results(
   }
   const sum = (of: (e: RequestEffort) => number): number => i.efforts.reduce((a, e) => a + of(e), 0);
   const hours = median(i.efforts.map((e) => e.totalMs / HOUR_MS));
-  const people = i.reviewers >= MIN_REVIEWERS;
+  const people = i.solo || i.reviewers >= MIN_REVIEWERS;
   const totalMs = sum((e) => e.totalMs);
   return {
     merged,

@@ -197,6 +197,7 @@ async function buildFor(
     leadStart,
     efforts: mergedRequests.flatMap((m) => m.effort ?? []),
     reviewers,
+    solo: config !== null && teamSize(config) === 'solo',
     firstPublished,
     factoryMerges,
     reverts,
@@ -280,7 +281,7 @@ async function readMergedRequest(ctx: DigestContext, itemId: string, mergedAt: D
 
 /**
  * `results`' three-reviewer rule (inv-74), as number 4 counts it: the distinct people who reviewed a
- * merged request's pull request first. Only the count leaves this function. 0, so hidden, at Solo, with
+ * merged request's pull request first. Only the count leaves this function. 0 at Solo (not read: the owner sees their own numbers), with
  * no applied config, and when the forge cannot say. The heartbeat block reads the same review events, so
  * they are read once; only when that block cannot be built are they this function's own reads.
  */
