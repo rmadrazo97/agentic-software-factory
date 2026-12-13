@@ -2,7 +2,8 @@
 // data by the pack; no tool, no checkout, no run row. Output: a `DraftBrief`, validated with its
 // Zod shape, masked, and validated again. Anything else fails the item: a bad output is never
 // repaired, truncated or guessed. One exception: assumptions past the total of questions and
-// assumptions are left out (`QUESTIONS_AND_ASSUMPTIONS_MAX`).
+// assumptions are left out (`QUESTIONS_AND_ASSUMPTIONS_MAX`). With a pack that has a place for them,
+// the app's own notes stand before the request on the same stdin (`notes/`).
 import {
   type Actor,
   // AU-16
@@ -34,6 +35,7 @@ import {
 } from '@asf/api';
 import { type RunStepResult, type ServiceContext, StartRefused } from '../context.js';
 import { TRIAGE_TEXT_MAX, triageTextOf } from '../items/text.js';
+import { neutraliseNoteFrames, notesForTriage, type TriageNotes } from '../notes/index.js';
 import { StepDeferred } from '../run/places.js';
 import { recordExplain } from '../visuals/explain.js'; // AU-20
 import { recordVisuals } from '../visuals/index.js';
@@ -178,6 +180,7 @@ export async function triageNext(ctx: ServiceContext): Promise<string | null> {
       await fail(ctx, item, 'interrupted');
       return item.key;
     }
+    if (waitsAfterDeferral(ctx, item.id)) continue;
     const read = await requestTextOf(ctx, item);
     if (read === 'unavailable') continue;
     if (read === null || typeof read === 'object') {
@@ -330,13 +333,19 @@ async function runTriage(
   budgetMs: number,
 ): Promise<'ran' | 'deferred'> {
   let result: RunStepResult;
+  // The app's notes, only for a pack that has a place for them; a pack without one reads as before.
+  // Read again for every planning step, so a re-triage gets today's.
+  const notes = ctx.pack.triageNotes === true ? await notesOf(ctx, item) : null;
+  // Whether or not there are notes, what looks like their frame in the request or an answer is not ours.
+  const request = ctx.pack.triageNotes === true ? neutraliseNoteFrames(maskedText) : maskedText;
   // GH-118: a long request gets the turns a structured-output retry needs; a short one as before.
-  const turns = triageTurnsFor(maskedText.length);
+  // The notes count too: a brief that says what they settle is longer, and may be refused once.
+  const turns = triageTurnsFor(maskedText.length + (notes?.text.length ?? 0));
   try {
     result = await ctx.steps.runStep({
       kind: 'triage',
       workItemId: item.id,
-      stdinText: ctx.pack.triageStdin(maskedText),
+      stdinText: ctx.pack.triageStdin(request, notes?.text),
       budgetMs,
       ...(turns !== STEP_LIMITS.triageTurns ? { triageTurns: turns } : {}),
     });
@@ -346,6 +355,7 @@ async function runTriage(
       // 100% for any), a month not loaded yet or the provider limit: nothing started, no step row;
       // the item stays `created` and a later tick triages it (plan 3.3 "others queue").
       ctx.log.info('intake.triage.deferred', { key: item.key, why: e.why });
+      if (ctx.pack.triageNotes === true) waitAfterDeferral(ctx, item.id);
       return 'deferred';
     }
     if (e instanceof StepDeferred) {
@@ -363,6 +373,7 @@ async function runTriage(
     }
     return 'ran';
   }
+  if (notes !== null) await logNotes(ctx, item, result.stepId, notes);
   // AU-19: offered visuals are split off before the brief's strict validation (not offered: as before).
   const split = splitVisuals(result.result.structured, result.visualsOffered === true);
   // AU-16: so is an offered classification (`kind`, `risk`); not offered: nothing is split.
@@ -418,6 +429,76 @@ async function runTriage(
   }
   return 'ran';
 }
+
+// ---- the app's notes ----
+/**
+ * After a planning step that did not start (the month, the provider's limit), the item waits this long
+ * before its request is read again *(ours)*: each try asks the forge who may see the notes, and that
+ * answer is never kept, so an attempt on every tick would spend the forge's allowance on nothing. Only
+ * for a pack with a place for notes; with any other, a later tick tries again as before.
+ */
+export const NOTES_RETRY_MS = 60_000;
+const deferrals = new WeakMap<object, Map<string, number>>();
+
+function deferralsOf(ctx: Pick<ServiceContext, 'store'>): Map<string, number> {
+  let m = deferrals.get(ctx.store);
+  if (m === undefined) {
+    m = new Map();
+    deferrals.set(ctx.store, m);
+  }
+  return m;
+}
+
+/** Notes that `itemId` waits from now, and forgets every wait that is over: an item may be gone by then. */
+function waitAfterDeferral(ctx: Pick<ServiceContext, 'store' | 'clock'>, itemId: string): void {
+  const all = deferralsOf(ctx);
+  const now = ctx.clock.now().getTime();
+  for (const [id, at] of all) if (now - at >= NOTES_RETRY_MS) all.delete(id);
+  all.set(itemId, now);
+}
+
+function waitsAfterDeferral(ctx: Pick<ServiceContext, 'pack' | 'store' | 'clock'>, itemId: string): boolean {
+  if (ctx.pack.triageNotes !== true) return false;
+  const at = deferralsOf(ctx).get(itemId);
+  return at !== undefined && ctx.clock.now().getTime() - at < NOTES_RETRY_MS;
+}
+
+/**
+ * The notes for `item`'s planning step, or null. A settled-decisions heading or rounds footer in a note
+ * is taken apart as in the request (issue #69); never longer, so the notes stay within their room.
+ */
+async function notesOf(ctx: ServiceContext, item: WorkItem): Promise<TriageNotes | null> {
+  const { redactor } = ctx;
+  const redact = redactor
+    ? async (text: string): Promise<string | null> => {
+        const r = await redactTriageText(redactor, text);
+        return r.ok ? r.text : null;
+      }
+    : null;
+  const notes = await notesForTriage(ctx, item, redact);
+  if (notes === null) return null;
+  const text = neutraliseMarkers(notes.text);
+  return { text, given: { ...notes.given, characters: text.length } };
+}
+
+/** `notes.given`, once the step has run with them. A failed write is a warning: the plan goes on. */
+async function logNotes(ctx: ServiceContext, item: WorkItem, stepId: string, notes: TriageNotes): Promise<void> {
+  try {
+    await ctx.store.appendLog({
+      event: 'notes.given',
+      data: notes.given,
+      workItemId: item.id,
+      runId: null,
+      stepId,
+      decision: 'info',
+      reason: null,
+      actor: 'service',
+    });
+  } catch {
+    ctx.log.warn('intake.triage.notes-unlogged', { key: item.key });
+  }
+}
+// ---- end the app's notes ----
 
 // ---- AU-16 ----
 /**
@@ -582,6 +663,7 @@ export async function retriageWithAnswer(
 ): Promise<'ran' | 'deferred' | 'unavailable'> {
   const config = ctx.factory.current();
   if (!config || item.state !== 'triaged' || rounds.length === 0) return 'unavailable';
+  if (waitsAfterDeferral(ctx, item.id)) return 'deferred';
   const read = await requestTextOf(ctx, item);
   if (typeof read !== 'string') return 'unavailable';
   const request = neutraliseMarkers(read);

@@ -15,8 +15,10 @@ import {
   type HarnessErrorCode,
   isAcceptableRoute,
   isRunFailCheck,
+  type NotesKnew,
   OPEN_ITEM_STATES,
   type OpenItemRow,
+  type Remembers,
   type Repo,
   type Run,
   type RunLogEntry,
@@ -31,6 +33,7 @@ import {
 import type { Caller, ServiceContext } from '../context.js';
 import { autoMergeSwitchView } from '../gates/auto-merge.js';
 import { decisionNoncesOf } from '../intake/decision-nonce.js';
+import { parseStoredAnswers } from '../intake/parked.js';
 import { plainOf } from '../plain/plain.js';
 import { type Facts, progressOf } from '../plain/progress.js';
 import type { FailCheck, Fix } from '../plain/table.js';
@@ -270,7 +273,61 @@ async function itemStatus(
       : null,
     events: events.map(wireEvent),
     lastLogId: events.at(-1)?.id ?? sinceLogId ?? 0,
+    ...(await knewOf(ctx, item, steps)),
+    ...(await remembersOf(ctx, item, run, row.takenBackBy !== undefined)),
+    ...(await notesPutBackOf(ctx, run)),
   };
+}
+
+/**
+ * What the item's newest planning step knew: the notes it was handed, as counts at a commit. Only that
+ * step's own `notes.given` row counts (triage writes it on the step, and none when it had no notes to
+ * give: withheld, unreadable, or a pack with no place for them), so a plan made again without notes
+ * never shows what an older plan knew. A planning step that still runs has made no plan yet.
+ */
+async function knewOf(
+  ctx: Pick<ServiceContext, 'store'>,
+  item: WorkItem,
+  steps: readonly RunStep[],
+): Promise<{ knew?: NotesKnew }> {
+  const planned = steps
+    .filter((s) => s.kind === 'triage' && s.state !== 'running')
+    .reduce<RunStep | null>((a, s) => (a === null || s.seq > a.seq ? s : a), null);
+  if (planned === null) return {};
+  const row = await ctx.store.latestItemLog({ workItemId: item.id, event: 'notes.given', stepId: planned.id });
+  if (row?.event !== 'notes.given') return {};
+  const { commit, given, recent, leftOut } = row.data;
+  return { knew: { commit, notes: given, recent, ...(leftOut ? { leftOut } : {}) } };
+}
+
+/**
+ * How many answers the owner asked to remember, and what became of them. The newest publish that could
+ * tell says what the branch holds; before the first one, the stored answers say what was asked. One that
+ * could not be kept is told before those that are. Only a merge that still stands has kept them; a
+ * Program's pull request never carries one.
+ */
+async function remembersOf(
+  ctx: Pick<ServiceContext, 'store'>,
+  item: WorkItem,
+  run: Run | null,
+  takenBack: boolean,
+): Promise<{ remembers?: Remembers }> {
+  if (!run) return {};
+  const row = await ctx.store.latestRunLog({ runId: run.id, event: 'publish.done', has: 'remember' });
+  const held = row?.event === 'publish.done' ? row.data.remember : undefined;
+  if (held && held.lost > 0) return { remembers: { count: held.lost, state: 'not-merged' } };
+  const answers = held || run.answerTextId === null ? null : await ctx.store.getText(run.answerTextId);
+  const count = held?.kept ?? (parseStoredAnswers(answers) ?? []).filter((a) => a.remember !== undefined).length;
+  if (count === 0) return {};
+  const ended = item.state === 'merged' || item.state === 'failed' || item.state === 'cancelled';
+  if (item.state === 'merged' && held && !takenBack) return { remembers: { count, state: 'remembered' } };
+  return { remembers: { count, state: ended || item.route === 'program' ? 'not-merged' : 'when-merged' } };
+}
+
+/** The newest time a step of the run changed notes only the service writes: how many were put back. */
+async function notesPutBackOf(ctx: Pick<ServiceContext, 'store'>, run: Run | null): Promise<{ notesPutBack?: number }> {
+  const row = run && (await ctx.store.latestRunLog({ runId: run.id, event: 'publish.notes_put_back' }));
+  return row?.event === 'publish.notes_put_back' ? { notesPutBack: row.data.paths } : {};
 }
 
 /**

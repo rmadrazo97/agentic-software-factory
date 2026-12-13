@@ -546,6 +546,9 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
         runId: run.id,
         data: { reason: 'latest' },
       });
+      const has = (field: string) => s.latestRunLog({ runId: run.id, event: 'run.no_change', has: field });
+      expect(await has('reason')).toMatchObject({ id: latest });
+      expect(await has('other')).toBeNull();
       expect(await s.latestRunLog({ runId: 'not-a-uuid', event: 'run.no_change' })).toBeNull();
     });
   });

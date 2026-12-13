@@ -15,6 +15,7 @@ import {
   type FixInput,
   isUnsafeForTerminal,
   mask,
+  notesPutBackFact,
   type Run,
   STEP_LIMITS,
   type StepReport,
@@ -42,7 +43,8 @@ const errorOf = (err: unknown) => (err instanceof Error ? err.name : 'unknown');
 
 /**
  * Keeps what a build or fix reported, once its work was published or found unchanged (a lost step leaves
- * nothing). `service` is what the service knows itself: the outcome, and why a fix ran. Never throws.
+ * nothing). `service` is what the service knows itself: the outcome, and why a fix ran. `notesPutBack`:
+ * said before the step's own summary, so the next step does not try the same again. Never throws.
  */
 export async function keepReport(
   ctx: Pick<ServiceContext, 'store' | 'clock' | 'log'>,
@@ -50,6 +52,7 @@ export async function keepReport(
   stepId: string,
   report: StepReport,
   service: { outcome: PublishResult['kind']; cause?: FixCause },
+  notesPutBack?: number,
 ): Promise<void> {
   if (service.outcome !== 'published' && service.outcome !== 'unchanged') return;
   try {
@@ -57,7 +60,7 @@ export async function keepReport(
       runId,
       stepId,
       maskedReport: JSON.stringify({
-        summary: plain(report.summary),
+        summary: `${notesPutBack ? `(${notesPutBackFact(notesPutBack)}) ` : ''}${plain(report.summary)}`,
         testsRun: report.testsRun.map((t) => ({ command: plain(t.command), passed: t.passed })),
         ...service,
       }),
@@ -67,6 +70,10 @@ export async function keepReport(
     ctx.log.warn('run.report_not_kept', { runId, stepId, error: errorOf(err) });
   }
 }
+
+/** How many of the service's own notes the step changed, and the publish put back. */
+export const putBackIn = (p: PublishResult): number | undefined =>
+  p.kind === 'published' || p.kind === 'unchanged' ? p.notesPutBack : undefined;
 
 /** A stored report as a fix step sees it, masked again and cut; null for one that cannot be read. */
 function earlierStep(kind: string, body: string): EarlierStep | null {

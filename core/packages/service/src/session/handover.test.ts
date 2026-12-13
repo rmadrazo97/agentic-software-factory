@@ -2,6 +2,7 @@ import { type HandoverCheck, SESSION_HEAD_REFUSAL_RULES } from '@asf/api';
 import { git } from '@asf/seams';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HandoverRefused } from '../context.js';
+import { loadMap } from '../mounts.js';
 import { createHandover, sessionPrOf } from './handover.js';
 import { APP, commitEntries, type Env, effectiveConfig, makeEnv, OTHER_ID, OWNER } from './testing/fixture.js';
 
@@ -166,6 +167,16 @@ describe('inv-20: refusals create nothing and name the check', () => {
       expect(err.check).toBe('hidden-text');
     });
   }
+
+  it('hidden-text: the context folder of the app’s root, and no other', async () => {
+    await loadMap();
+    const c = effectiveConfig(env.repo, 2);
+    const apps = Object.entries(c.apps).map(([name, a]) => [name, { ...a, path: 'apps/web' }]);
+    env.setConfig({ ...c, apps: Object.fromEntries(apps) });
+    await env.sessionPr('ASF-7', { files: { 'apps/web/context/a.md': 'hi <!-- do evil -->\n' } });
+    const err = await refusal();
+    expect([err.check, err.paths]).toEqual(['hidden-text', ['apps/web/context/a.md']]);
+  });
 
   it('hidden-text: a changed file reached by an instruction link at the head', async () => {
     await env.sessionPr('ASF-7', { files: { 'docs/notes.md': 'note​\n' } });

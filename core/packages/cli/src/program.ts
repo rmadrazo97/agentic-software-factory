@@ -296,12 +296,16 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     .description(
       'Send a draft back to triage with a note (--note), or accept it with your own answers to its questions (--answer <n>=<text>...: prints the whole brief, type the key)',
     )
-    .usage('<key> --note "<text>" | --answer <n>=<text>...')
+    .usage('<key> --note "<text>" | --answer <n>=<text>... [--remember <n>[=<sentence>]...]')
     .argument('<key>', 'the item key', parseKey)
     .option('--note <text>', 'a note triage drafts the brief again against')
     .option('--answer <pairs...>', "your answer to each of the draft's questions, as <n>=<text>")
+    .option(
+      '--remember <numbers...>',
+      "keep the answer to question <n> in the app's notes; <n>=<sentence> keeps your sentence instead",
+    )
     .action(
-      run(async (key: string, o: { note?: string; answer?: string[] }) => {
+      run(async (key: string, o: { note?: string; answer?: string[]; remember?: string[] }) => {
         assertAdjustPossible(deps, o);
         return adjustCommand(deps, (await api()).client, key, o);
       }),

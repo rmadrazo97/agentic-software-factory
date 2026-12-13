@@ -53,6 +53,7 @@ import {
 import { OperatorSessionRowSchema, ReplayViewSchema, RunnerNameSchema } from './launch.js';
 // AU-17: the rule suggestions' optional action.
 import { LearnSuggestionsInputSchema, LearnSuggestionsOutputSchema } from './learn.js';
+import { NotesKnewSchema, RemembersSchema } from './notes.js';
 import { PACK_REFUSALS } from './pack.js';
 import { PLAIN_TEXT_MAX, PlainStatusFields } from './plain.js';
 import { EVIDENCE_STATES, PERSON_CLOSE_REASONS } from './raise.js';
@@ -85,7 +86,7 @@ import {
   VERIFY_INCOMPLETE_CAUSES,
   WAIT_KINDS,
 } from './states.js';
-import { BriefBodySchema, RUN_STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
+import { BriefBodySchema, RememberSchema, RUN_STEP_KINDS, STEP_LIMITS, StepInputSchema, VERDICTS } from './steps.js';
 // AU-7: the optional `vmToolchains` action (the PoC VM's toolchains, wanted against found).
 import { SLOT_LOGIN_STATES, VmToolchainsViewSchema } from './toolchains.js';
 import { APP_TRACKER_LABEL_STATES } from './tracker.js';
@@ -1023,7 +1024,10 @@ export const AdjustAnswerSchema = z
   })
   .strict();
 export type AdjustAnswer = z.infer<typeof AdjustAnswerSchema>;
-/** GH-115 part 3: `adjust { mode: 'accept' }`'s fields on every door (the console adds its own). */
+/** One answer on the CLI door: the only one that may also ask to remember it. */
+export const CliAdjustAnswerSchema = AdjustAnswerSchema.extend({ remember: RememberSchema.optional() }).strict();
+export type CliAdjustAnswer = z.infer<typeof CliAdjustAnswerSchema>;
+/** GH-115 part 3: `adjust { mode: 'accept' }`'s fields on every door (the CLI and the console add their own). */
 const AdjustAcceptFields = z.object({
   key: WorkItemKeySchema,
   mode: z.literal('accept'),
@@ -1353,6 +1357,12 @@ export const ACTIONS = {
           events: z.array(RunLogEntryWireSchema),
           /** Pass back as `sinceLogId` to get only newer events. */
           lastLogId: z.number().int().nonnegative(),
+          /** What the plan was made with. Absent: without notes, or an older service. */
+          knew: NotesKnewSchema.optional(),
+          /** What the owner asked to remember with their answers. Absent: nothing, or an older service. */
+          remembers: RemembersSchema.optional(),
+          /** The newest time a step of the run changed notes only the service writes: how many were put back. */
+          notesPutBack: z.number().int().positive().optional(),
           /**
            * GH-115 part 2: on the console door only: a single-use decision nonce bound to
            * (key, version, sha256, door) of the latest draft, valid for `DECISION_NONCE_TTL_MS`. A
@@ -1594,6 +1604,7 @@ export const ACTIONS = {
    *   every accept check of its door in that door's order (the CLI's `accept`, or the console's of
    *   part 2) and logs `brief.accepted` with `answers`. Every question is answered exactly once
    *   (`answers-incomplete`); the masked answers reach the run's first step as settled answers.
+   *   On the CLI an answer may say `remember` (`CliAdjustAnswerSchema`); the console is refused it.
    * - `mode: 'triage'`: the item must be `triaged` on draft `version`. The note (redacted and masked
    *   before it is used) goes to triage as one settled round; triage drafts a new version, accepted
    *   as usual. The output's `created` says triage is running.
@@ -1603,7 +1614,12 @@ export const ACTIONS = {
   adjust: action({
     name: 'adjust',
     summary: 'Adjust a draft brief: accept with your answers, or send it back to triage with a note',
-    input: z.discriminatedUnion('mode', [AdjustAcceptFields.strict(), AdjustTriageFields.strict()]),
+    input: z.discriminatedUnion('mode', [
+      AdjustAcceptFields.extend({
+        answers: z.array(CliAdjustAnswerSchema).min(1).max(STEP_LIMITS.questionsMax),
+      }).strict(),
+      AdjustTriageFields.strict(),
+    ]),
     // The console's call: the nonce and the sign-in time (accept mode), and the proof (triage mode).
     consoleInput: z.discriminatedUnion('mode', [
       AdjustAcceptFields.extend({
@@ -1890,11 +1906,11 @@ export const TAKEOVER_CLOSED_RULE = 'takeover-closed';
 export type Actions = typeof ACTIONS;
 export type ActionName = keyof Actions;
 /**
- * What a handler receives: the `consoleInput` when the action has one (a superset of `input`; on
- * any other door the console-only fields are simply absent), else the `input`.
+ * What a handler receives: with a `consoleInput`, its fields and the `input`'s (a field of one door
+ * alone is optional and simply absent on the others), else the `input`.
  */
 export type ActionInput<N extends ActionName> = Actions[N] extends { readonly consoleInput: infer C extends z.ZodType }
-  ? z.infer<C>
+  ? z.infer<Actions[N]['input']> & z.infer<C>
   : z.infer<Actions[N]['input']>;
 export type ActionOutput<N extends ActionName> = z.infer<Actions[N]['output']>;
 /** Actions served on the loopback HTTP API. */

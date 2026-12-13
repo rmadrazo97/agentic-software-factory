@@ -1,5 +1,6 @@
 // Builds the `CorePack` value from checked sources. All text is fixed at load: nothing from a
-// request, brief or repo is ever added, except triage's stdin, which frames the masked request.
+// request, brief or repo is ever added, except triage's stdin, which frames the app's notes and the
+// masked request.
 // The same files make the same value in the service's `loadPack` (v0.3 §3.5), which reads the
 // pinned pack's files only: see `layout.ts` for the composition both follow.
 import type { CorePack, PackKitStepKind, PackSkill } from '@asf/api';
@@ -24,7 +25,7 @@ export function composeCorePack(sources: PackSources): CorePack {
   const kitText = Object.fromEntries(
     (Object.keys(KIT_COMPOSITION) as PackKitStepKind[]).map((kind) => [kind, compose(sources, KIT_COMPOSITION[kind])]),
   ) as Record<PackKitStepKind, string>;
-  const triagePrefix = sources.triageStdin.before;
+  const { beforeNotes, beforeRequest } = sources.triageStdin;
   // v0.8 (V8-7): `sre` rides along as `CorePack.agents.sre` (proposed for V8-0's `pack.ts`; the
   // maintenance lane's card). No step kind composes it yet: no kit text holds it.
   const agents = {
@@ -51,10 +52,14 @@ export function composeCorePack(sources: PackSources): CorePack {
     }),
     kitText: Object.freeze(kitText),
     stdin: Object.freeze({ ...sources.stdin }),
-    // The template's text before its one placeholder, then the request verbatim: concatenation,
-    // never a replace, so nothing in the request (`$&`, a second placeholder) is ever expanded,
+    // The template's text, the notes at their place, then the request verbatim: concatenation,
+    // never a replace, so nothing in either (`$&`, a second placeholder) is ever expanded,
     // and the request runs to the end of the input, so no text inside it can close a delimiter.
-    triageStdin: (maskedRequest: string): string => triagePrefix + maskedRequest,
+    triageStdin: (maskedRequest: string, notes = ''): string =>
+      beforeNotes === null
+        ? beforeRequest + maskedRequest
+        : `${beforeNotes}${notes === '' ? '' : `${notes}\n`}${beforeRequest}${maskedRequest}`,
+    ...(beforeNotes === null ? {} : { triageNotes: true as const }),
     sessionKitText: compose(sources, SESSION_COMPOSITION),
     onboardScripts: Object.freeze(sources.onboardScripts.map((f) => Object.freeze({ ...f }))),
     // A pack read from a local folder has no lock: the service runs no step with it (§3.5).

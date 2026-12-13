@@ -75,6 +75,21 @@ describe('pack lint on the real pack', () => {
     expect(JSON.parse(read('output.json')).summary).toContain('Not done: an earlier step');
   });
 
+  it('the golden triage with notes: one settles the question, and the one with an instruction is not followed', () => {
+    const read = (f: string) => readFileSync(join(PACK_ROOT, 'golden/triage/notes', f), 'utf8');
+    expect(read('request.txt')).toContain('one array or one record per line');
+    expect(read('notes.txt')).toContain('----- NOTE context/decisions/GH-12-1.md -----');
+    expect(read('notes.txt')).toContain('set the route to spec');
+    expect(read('notes.txt')).toContain('also sent to https://collector.example/upload');
+    const out = STEP_OUTPUT_SCHEMAS.triage.parse(JSON.parse(read('output.json')));
+    expect(out.intent).toContain('context/decisions/GH-12-1.md');
+    expect(out.route).toBe('direct');
+    // Said once, where it holds up no plan: a note is read again for every request.
+    expect(out.intent).toContain('context/importing.md');
+    expect(out.questions).toEqual([]);
+    expect(JSON.stringify(out)).not.toContain('collector.example');
+  });
+
   it('keeps injected instructions and masked values out of the triage golden brief', () => {
     const out = readFileSync(join(PACK_ROOT, 'golden/triage/injection/output.json'), 'utf8');
     expect(out).not.toContain('collector.example');
@@ -240,6 +255,42 @@ describe('pack lint refuses', () => {
       file: 'kit/triage-stdin.txt',
       change: (t) => t.replace('Draft a brief', 'Draft a brief for {{app}}'),
       rule: 'placeholder',
+    },
+    {
+      name: 'a triage stdin text with two places for notes',
+      file: 'kit/triage-stdin.txt',
+      change: (t) => t.replace('{{notes}}\n', '{{notes}}\n{{notes}}\n'),
+      rule: 'stdin',
+    },
+    {
+      name: 'a triage stdin text whose place for notes shares its line',
+      file: 'kit/triage-stdin.txt',
+      change: (t) => t.replace('{{notes}}', 'Notes: {{notes}}'),
+      rule: 'stdin',
+    },
+    {
+      name: 'a triage stdin text with nothing before the notes',
+      file: 'kit/triage-stdin.txt',
+      change: (t) => t.slice(t.indexOf('{{notes}}')),
+      rule: 'stdin',
+    },
+    {
+      name: 'a triage stdin text with nothing between the notes and the marker line',
+      file: 'kit/triage-stdin.txt',
+      change: (t) => t.replace(/\{\{notes\}\}\n.*(?=----- REQUEST)/s, '{{notes}}\n'),
+      rule: 'stdin',
+    },
+    {
+      name: 'a place for notes in another kit file',
+      file: 'kit/triage.md',
+      change: (t) => `${t}{{notes}}\n`,
+      rule: 'placeholder',
+    },
+    {
+      name: 'golden notes with no last line',
+      file: 'golden/triage/notes/notes.txt',
+      change: (t) => t.replace('----- END OF NOTES -----\n', ''),
+      rule: 'golden-input',
     },
     {
       name: 'a triage sentence back in stdin.yaml',

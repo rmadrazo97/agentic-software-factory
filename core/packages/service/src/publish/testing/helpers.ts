@@ -59,6 +59,7 @@ export class StubStore implements PublisherStore {
   readonly briefs = new Map<string, Brief>();
   readonly steps = new Map<string, RunStep>();
   readonly logs: LogEntryInput[] = [];
+  readonly texts = new Map<string, string>();
   readonly stepCommits = new Map<string, string>();
 
   async getRun(id: string): Promise<Run | null> {
@@ -69,6 +70,9 @@ export class StubStore implements PublisherStore {
   }
   async getBrief(id: string): Promise<Brief | null> {
     return this.briefs.get(id) ?? null;
+  }
+  async getText(id: string): Promise<string | null> {
+    return this.texts.get(id) ?? null;
   }
   async getStep(id: string): Promise<RunStep | null> {
     return this.steps.get(id) ?? null;

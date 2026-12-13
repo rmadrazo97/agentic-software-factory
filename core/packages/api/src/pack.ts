@@ -115,8 +115,17 @@ export interface CorePack {
    * the request verbatim and nothing derived from it. v0.3: `loadPack` builds it from the text
    * file `PACK_TRIAGE_STDIN_FILE`, which must hold `TRIAGE_STDIN_PLACEHOLDER` exactly once (the
    * load is refused otherwise); the function replaces it, never evaluating pack code.
+   *
+   * `notes`: the app's notes, already framed as data by the service. With a place for them
+   * (`triageNotes`) they go there verbatim, before the request; with no notes the template's line for
+   * them is gone. Without a place they are ignored. Neither text is ever searched for a placeholder.
    */
-  triageStdin(maskedRequest: string): string;
+  triageStdin(maskedRequest: string, notes?: string): string;
+  /**
+   * The template has a place for notes (`TRIAGE_NOTES_PLACEHOLDER`). Absent: it has none, so there is
+   * no use in reading any.
+   */
+  readonly triageNotes?: true;
   /** Kit start text for `factory start` sessions (`--append-system-prompt-file`). */
   readonly sessionKitText: string;
   /**
@@ -160,6 +169,11 @@ export const PACK_READ_PATHS = ['pack.yaml', 'agents/', 'skills/', 'kit/', 'poli
 export const PACK_TRIAGE_STDIN_FILE = 'kit/triage-stdin.txt';
 /** v0.3 §3.5: the one placeholder `PACK_TRIAGE_STDIN_FILE` holds; the masked request replaces it. */
 export const TRIAGE_STDIN_PLACEHOLDER = '{{request}}';
+/**
+ * The place for the app's notes in `PACK_TRIAGE_STDIN_FILE`: optional, at most once, alone on a line
+ * of its own before the request's marker line.
+ */
+export const TRIAGE_NOTES_PLACEHOLDER = '{{notes}}';
 /** v0.3 §3.4: where the `onboard` skill's fixed scripts live inside a pack. */
 export const PACK_ONBOARD_SCRIPTS_DIR = 'skills/onboard/scripts/';
 

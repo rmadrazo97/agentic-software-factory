@@ -132,8 +132,8 @@ class FoldIndex<T> {
 }
 
 /** Instruction files the walk starts from: instruction class, and `.md` files of skill or harness-config class. */
-function isImportRoot(path: string): boolean {
-  const cls = takeoverClass(path);
+function isImportRoot(path: string, appRoots: readonly string[]): boolean {
+  const cls = takeoverClass(path, appRoots);
   if (cls === 'instruction') return true;
   return (cls === 'skill' || cls === 'harness-config') && path.toLowerCase().endsWith('.md');
 }
@@ -144,6 +144,8 @@ export interface ImportWalkInput {
   /** Reads one blob; throws when it cannot. */
   readBlob: (sha: string) => Promise<string>;
   maxFiles?: number;
+  /** The repo's app roots: an app's `context/**` holds instruction files too. */
+  appRoots?: readonly string[];
 }
 
 /**
@@ -171,7 +173,7 @@ export async function importHits(i: ImportWalkInput): Promise<StartHit[]> {
     visited.add(entry);
     queue.push({ entry, via });
   };
-  for (const e of i.tree) if (isImportRoot(e.path)) enqueue(e, null);
+  for (const e of i.tree) if (isImportRoot(e.path, i.appRoots ?? [])) enqueue(e, null);
 
   /** Follows a reference from `from`; records hits for what it cannot follow. */
   const follow = (from: string, ref: string, what: string): void => {
@@ -424,6 +426,8 @@ export interface TakeoverCheckInput {
   run: TakeoverRunInfo;
   /** `--reviewed <commit>`: a full lowercase SHA, already validated. */
   reviewed?: string;
+  /** The app roots of the repo, from the applied configuration. */
+  appRoots?: readonly string[];
   out: (line: string) => void;
 }
 
@@ -551,10 +555,11 @@ async function check(i: TakeoverCheckInput, ref: string): Promise<TakeoverResult
     // git emits raw bytes; a name that is not UTF-8 cannot be matched faithfully.
     if (e.path.includes('�')) hits.set(e.path, { path: e.path, class: 'instruction', note: 'not UTF-8' });
   }
-  for (const h of takeoverHits(changed)) if (!hits.has(h.path)) hits.set(h.path, h);
+  for (const h of takeoverHits(changed, i.appRoots)) if (!hits.has(h.path)) hits.set(h.path, h);
   const imported = await importHits({
     tree,
     changed,
+    appRoots: i.appRoots ?? [],
     readBlob: (sha) => gitOk(git, top, ['cat-file', 'blob', sha], 'git cat-file'),
   });
   for (const h of imported) if (!hits.has(h.path)) hits.set(h.path, h);

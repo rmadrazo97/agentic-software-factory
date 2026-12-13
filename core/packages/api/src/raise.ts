@@ -156,7 +156,7 @@ function codePoints(s: string): number {
  * refused before it is walked), no NUL (Postgres text cannot hold it), optionally non-blank and
  * on one line.
  */
-function bounded(max: number, o: { nonBlank?: boolean; oneLine?: boolean } = {}) {
+export function bounded(max: number, o: { nonBlank?: boolean; oneLine?: boolean } = {}) {
   return z
     .string()
     .max(max * 2)

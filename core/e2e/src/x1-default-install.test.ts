@@ -211,6 +211,36 @@
 // brief's `assumptions`, the owner's `answers` and what `earlier` steps of the run reported, and one
 // golden fix is new. The implementer's card names the owner's answers. The text triage reads is unchanged. Re-recorded for those pack texts and the
 // golden files only, for the owner's approved plan.
+//
+// What to remember of an answer, and what a plan knew (the contract; nothing here sends or fills a field
+// yet). Optional fields only, so every call and answer from before still parses: an answer of `adjust` +
+// `remember`, in the CLI door's input alone; the `status` answer for one item + `knew` (a commit and
+// counts of the notes the plan was made with) and `remembers`, and its events + `notes.given`. Only
+// `adjust`'s input hash and `status`'s output hash moved; `adjust`'s console input, every other schema,
+// every MCP tool's listed schema, stdin, goldens, the kit and the session text are unchanged.
+// Re-recorded for those two only, for the owner's approved plan.
+//
+// After its review: `remember` counts characters and refuses NUL, as a proposal's title does, and a note
+// may be left out for `other`, a cause with no name of its own. The same two hashes moved, and nothing
+// else. Re-recorded for those two only.
+//
+// The pack reads the app's notes: the change kit (build and fix) and the spec kit each say in one line
+// that the app's `context/` folder holds its rules and that `context/recent/` is not for them, and one
+// golden triage case with notes is new. The first text triage gets now has a place for the notes and says
+// what they are; no snapshot here holds that text. Triage's kit, every schema, every MCP tool's listed
+// schema, the stdin sentences, every other golden and the session text are unchanged. Re-recorded for
+// those three kit texts and the new golden files only, for the owner's approved plan.
+//
+// After its review: a note with text meant to steer the plan is named once in the intent and no longer in
+// a question, so it holds up no plan. Only that golden case's notes and output moved; nothing else did.
+// Re-recorded for those two files only.
+//
+// The service writes those notes. Optional output fields only, so every answer from before still parses:
+// an app's `config` view + `path` (its root), so the takeover check knows each root's `context/`; the
+// `status` answer for one item + `notesPutBack` (a count), and its events + `publish.notes_put_back`. Only
+// those two output hashes moved; every input, every other output, every MCP tool's listed schema, stdin,
+// goldens, the kit and the session text are unchanged. Re-recorded for those two only; `notesPutBack` and
+// its event came from the review of that change, so that a step's lost edit is said to the owner.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

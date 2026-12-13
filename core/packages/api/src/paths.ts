@@ -9,8 +9,9 @@
 // - `*` matches within one segment, `?` one character; everything else is literal. Case-sensitive.
 //   (Exception: `takeoverClass` below matches folded paths, because the owner's disk may not be.)
 
+import { isCalendarDate } from './auto-accept.js';
 import { BIDI_CODE_POINTS, INVISIBLE_CODE_POINTS } from './hidden-text.js';
-import { WORK_ITEM_KEY_RE } from './ids.js';
+import { WORK_ITEM_KEY_RE, WORK_ITEM_KEY_SOURCE } from './ids.js';
 import type { StepKind } from './steps.js';
 
 /** Refuses empty, absolute, `.`/`..` and backslash paths; returns segments or null. */
@@ -366,14 +367,26 @@ export function neverAutoMergeClass(path: string): NeverAutoMergeClass | null {
 export const SPEC_PATHS = ['specs/**'] as const;
 
 /**
- * Files whose added lines are scanned for hidden text at publish (§7 step 5): instruction and
- * skill files, and (v0.3) `specs/**`.
+ * `<app root>/context/**` of each app root (repo-relative; `''` is the repo root, whose `context/**`
+ * the instruction class already names). A `context/` folder anywhere else is no instruction folder.
  */
-export function isHiddenTextScope(path: string): boolean {
+export function appContextPaths(appRoots: readonly string[]): string[] {
+  return appRoots
+    .map((raw) => raw.replace(/\/+$/u, ''))
+    .filter((root) => root !== '' && pathSegments(root) !== null)
+    .map((root) => `${root}/context/**`);
+}
+
+/**
+ * Files whose added lines are scanned for hidden text at publish (§7 step 5): instruction and
+ * skill files (each app root's `context/**` too), and (v0.3) `specs/**`.
+ */
+export function isHiddenTextScope(path: string, appRoots: readonly string[] = []): boolean {
   return (
     matchAny(NEVER_AUTO_MERGE_PATHS.instruction, path) ||
     matchAny(NEVER_AUTO_MERGE_PATHS.skill, path) ||
-    matchAny(SPEC_PATHS, path)
+    matchAny(SPEC_PATHS, path) ||
+    matchAny(appContextPaths(appRoots), path)
   );
 }
 
@@ -477,6 +490,86 @@ export function programSpecPath(key: string, n: number, slug: string): string {
   return `${specDir(key)}/${n}-${slug}.md`;
 }
 
+// ---- the notes the service writes ----
+
+/** `context/<folder>/` under an app's root (repo-relative; `''` is the repo root), with its last `/`. */
+function noteDir(folder: 'decisions' | 'recent', appRoot: string): string {
+  const root = appRoot.replace(/\/+$/u, '');
+  if (root !== '' && pathSegments(root) === null) throw new Error('an app root must be a repo-relative path');
+  return `${root === '' ? '' : `${root}/`}context/${folder}/`;
+}
+
+function noteKey(key: string): string {
+  if (!WORK_ITEM_KEY_RE.test(key)) throw new Error('a note is named by a work item key');
+  return key;
+}
+
+/** `context/decisions/<key>-<n>.md`: an answer the owner asked to remember, `n` from 1. */
+export function decisionNotePath(key: string, n: number, appRoot = ''): string {
+  if (!Number.isSafeInteger(n) || n < 1) throw new Error('a decision note number must be a positive integer');
+  return `${noteDir('decisions', appRoot)}${noteKey(key)}-${n}.md`;
+}
+
+/** `context/recent/<date>-<key>.md`: what the owner answered on `date` (`YYYY-MM-DD`, the accept's day in UTC). */
+export function recentNotePath(date: string, key: string, appRoot = ''): string {
+  if (!isCalendarDate(date)) throw new Error('a recent note is named by a date, YYYY-MM-DD');
+  return `${noteDir('recent', appRoot)}${date}-${noteKey(key)}.md`;
+}
+
+const RECENT_NOTE_NAME = new RegExp(`^(\\d{4}-\\d{2}-\\d{2})-(${WORK_ITEM_KEY_SOURCE})\\.md$`);
+
+/** The date and key in a path `recentNotePath` made for that root; null for any other path. */
+export function parseRecentNotePath(path: string, appRoot = ''): { date: string; key: string } | null {
+  const dir = noteDir('recent', appRoot);
+  if (!path.startsWith(dir)) return null;
+  const [, date, key] = RECENT_NOTE_NAME.exec(path.slice(dir.length)) ?? [];
+  return date !== undefined && key !== undefined && isCalendarDate(date) ? { date, key } : null;
+}
+
+/**
+ * One path segment folded as publish folds a changed path's: compatibility forms, invisible code
+ * points, case, and the dots and spaces at the end that some file systems drop. The service's
+ * `publish/fold.test.ts` holds the two together.
+ */
+function foldNoteSegment(segment: string): string {
+  const s = segment.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '');
+  const folded = s.toUpperCase().toLowerCase().normalize('NFKC');
+  return folded.replace(/[. ]+$/u, '') || folded;
+}
+
+const DECISION_NOTE_NAME_FOLDED = new RegExp(`^${WORK_ITEM_KEY_SOURCE}-[1-9][0-9]*\\.md$`, 'i');
+
+/**
+ * True for a name only the service may add, change or delete: `context/decisions/<key>-<n>.md`, and
+ * `context/recent` with everything in it, at the repo root and at each app root. Folded, so a case or
+ * Unicode variant counts, and so does anything inside a folder of such a name. People's own decision
+ * notes (`context/decisions/0001-a-title.md`) are not reserved. `appRoots` is every app root of the
+ * repo (`[]`: none but the repo root), and has no default, so a caller cannot forget them.
+ */
+export function isReservedNotePath(path: string, appRoots: readonly string[]): boolean {
+  return contextParts(path, appRoots).some(
+    ([folder, name]) => folder === 'recent' || (folder === 'decisions' && DECISION_NOTE_NAME_FOLDED.test(name ?? '')),
+  );
+}
+
+/**
+ * True for `context/recent` and everything in it, at the repo root and at each app root, folded as in
+ * `isReservedNotePath`: what was answered lately is a hint for a planning step, never a fact to quote.
+ */
+export function isRecentNotePath(path: string, appRoots: readonly string[]): boolean {
+  return contextParts(path, appRoots).some(([folder]) => folder === 'recent');
+}
+
+/** The folded segments after `context/`, for the repo root and each app root whose `context/` holds `path`. */
+function contextParts(path: string, appRoots: readonly string[]): string[][] {
+  const segs = path.split('/').map(foldNoteSegment);
+  return ['', ...appRoots].flatMap((raw) => {
+    const root = raw.split('/').filter((s) => s !== '');
+    if (!root.every((s, i) => segs[i] === foldNoteSegment(s))) return [];
+    return segs[root.length] === 'context' ? [segs.slice(root.length + 1)] : [];
+  });
+}
+
 // ---- takeover check (v0.2 §3.6, invariant 18) ----
 
 /** What a changed path of a run branch is, for the launcher's takeover check. */
@@ -552,12 +645,15 @@ function matchAnyFoldedGlob(patterns: readonly string[], foldedPaths: readonly s
  * A path holding a hidden code point (`hasHiddenPathCodePoint`), or one git never emits, is a
  * hit of class `instruction`: it may pass for an instruction file. `denied` is never returned
  * (the launcher has no Policy). `matchGlob`, `forbiddenClass` and `neverAutoMergeClass` are
- * unchanged and stay case-sensitive.
+ * unchanged and stay case-sensitive. `appRoots`: the repo's app roots, whose `context/**` is of class
+ * `instruction` as the repo root's is.
  */
-export function takeoverClass(path: string): TakeoverClass | null {
+export function takeoverClass(path: string, appRoots: readonly string[] = []): TakeoverClass | null {
   if (hasHiddenPathCodePoint(path)) return 'instruction';
   const folded = takeoverFoldedPaths(path);
   if (!folded) return 'instruction';
+  const contexts = appContextPaths(appRoots).map((p) => p.normalize('NFC'));
+  if (matchAnyFoldedGlob(contexts, folded)) return 'instruction';
   for (const [cls, patterns] of Object.entries(NEVER_AUTO_MERGE_PATHS)) {
     if (matchAnyFoldedGlob(patterns, folded)) return cls as NeverAutoMergeClass;
   }
@@ -588,7 +684,7 @@ export interface TakeoverHit {
  * classes it, or when another changed path folds to the same name (both hit, class
  * `fold-collision`, unless they have a class of their own). Empty means the commit may be opened.
  */
-export function takeoverHits(entries: readonly TakeoverDiffEntry[]): TakeoverHit[] {
+export function takeoverHits(entries: readonly TakeoverDiffEntry[], appRoots: readonly string[] = []): TakeoverHit[] {
   const byFold = new Map<string, Set<string>>();
   for (const e of entries) {
     for (const f of takeoverFoldedPaths(e.path) ?? []) {
@@ -603,7 +699,7 @@ export function takeoverHits(entries: readonly TakeoverDiffEntry[]): TakeoverHit
     if (seen.has(e.path)) continue;
     seen.add(e.path);
     let cls: TakeoverHitClass | null =
-      e.oldMode === GITLINK_MODE || e.newMode === GITLINK_MODE ? 'submodules' : takeoverClass(e.path);
+      e.oldMode === GITLINK_MODE || e.newMode === GITLINK_MODE ? 'submodules' : takeoverClass(e.path, appRoots);
     if (!cls) {
       const folds = takeoverFoldedPaths(e.path) ?? [];
       if (folds.some((f) => (byFold.get(f)?.size ?? 0) > 1)) cls = 'fold-collision';

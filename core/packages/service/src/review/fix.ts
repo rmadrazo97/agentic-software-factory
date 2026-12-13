@@ -10,6 +10,7 @@ import {
   FixInputSchema,
   type LogEntryInput,
   mask,
+  notesPutBackLine,
   type Repo,
   type Run,
   type RunFailCheck,
@@ -35,7 +36,7 @@ import { lockedPack } from '../run/checks.js';
 import { levelGate } from '../run/level.js';
 import { deferRun } from '../run/proxy-lost.js';
 import { checkWriteScope } from '../run/scope.js';
-import { keepReport, memoryForFix } from '../run/short-memory.js';
+import { keepReport, memoryForFix, putBackIn } from '../run/short-memory.js';
 import { cut, maskPlain } from '../run/untrusted-text.js';
 import { isUndoRun } from './needs-person.js';
 import { inline } from './render.js';
@@ -334,7 +335,8 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   if (!p) return failRun(ctx, run.id, 'sandbox', result.worktree ? undefined : 'no-worktree');
   if (p.kind === 'refused') return failRun(ctx, run.id, publishReason(p.check));
   // `unchanged`: the fix changed nothing. It still counts; CI and verify read the same head again.
-  await keepReport(ctx, run.id, result.stepId, report.data, { outcome: p.kind, cause: f.cause });
+  const putBack = putBackIn(p);
+  await keepReport(ctx, run.id, result.stepId, report.data, { outcome: p.kind, cause: f.cause }, putBack);
 
   const summary = mask(report.data.summary);
   const tests = report.data.testsRun.map(
@@ -347,6 +349,7 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
     "**Agent's claim (not verified)**",
     '',
     `> ${inline(summary, STEP_LIMITS.reportSummary)}`,
+    ...(putBack ? ['', notesPutBackLine(putBack)] : []),
     ...(tests.length > 0 ? ['', ...tests] : []),
   ].join('\n');
   await ctx.forge
