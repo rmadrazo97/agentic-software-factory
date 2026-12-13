@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import { checkWorkflow, hasForeignSecret, isWorkflowPath } from './workflows.js';
 
 const F = '.github/workflows/ci.yml';
@@ -322,6 +323,144 @@ describe("checkWorkflow: this repo's .github/workflows", () => {
     expect(failures.length).toBeGreaterThan(0);
     expect(new Set(failures.map((f) => f.rule))).toEqual(new Set(['workflow-self-hosted']));
     expect(failures.length).toBe((text.match(/^ {4}runs-on: asf-ci$/gm) ?? []).length);
+  });
+
+  // `checks`, `sshd` and `envoy` were three jobs, each on its own clean VM; they are one job now.
+  // Whole values, not substrings: a dropped, switched-off or softened (`|| true`) check fails here.
+  describe('core.yml: the `checks` job', () => {
+    const text = read('.github/workflows/core.yml');
+    const { jobs, defaults, env } = parse(text);
+    const steps: { id?: string; if?: string; run?: string }[] = jobs.checks.steps;
+    const lines = (id: string) => (steps.find((s) => s.id === id)?.run ?? '').split('\n');
+
+    it('is one of two jobs and runs every step: lint as the normal user, then Envoy, then sshd', () => {
+      expect(Object.keys(jobs)).toEqual(['checks', 'test']);
+      expect(text).not.toMatch(/^\s*(- )?continue-on-error:/m);
+      // `bash` is `bash -eo pipefail`: a failed line fails its step.
+      expect(defaults).toEqual({ run: { shell: 'bash', 'working-directory': 'core' } });
+      expect(Object.keys(env)).toEqual(['NODE_VERSION']);
+      // No `if` or `env` on the job, nor on its checkout, pnpm and Node steps.
+      expect(Object.keys(jobs.checks)).toEqual(['name', 'runs-on', 'timeout-minutes', 'steps']);
+      expect(steps.filter((s) => !s.run).map((s) => Object.keys(s))).toEqual(Array(3).fill(['uses', 'with']));
+
+      // A root group's first step needs Build only, so it also runs after an earlier group failed.
+      const after = (id: string, file?: string) =>
+        `\${{ !cancelled() && steps.${id}.outcome == 'success'${file ? ` && hashFiles('core/${file}') != ''` : ''} }}`;
+      const asRoot = 'sudo -E env "PATH=$PATH"';
+      const setup = `${asRoot} bash scripts/poc-setup.sh --no-github --no-slack\n`;
+      // Everything but the name, so also no `env` or `shell` on a step.
+      expect(steps.filter((s) => s.run).map((s) => ({ ...s, name: undefined }))).toEqual([
+        { run: 'pnpm install --frozen-lockfile' },
+        { id: 'build', run: 'pnpm run build' },
+        {
+          run: 'command -v shellcheck || { n=0; until sudo apt-get update; do n=$((n + 1)); [ "$n" -lt 12 ] || exit 1; sleep 10; done; sudo apt-get -o DPkg::Lock::Timeout=300 install -y shellcheck; }',
+        },
+        { run: 'pnpm run lint' },
+        { run: 'pnpm run depcruise' },
+        { run: 'pnpm run licence-gate' },
+        { run: 'pnpm run validate:examples' },
+        { if: "hashFiles('packs/core/src/lint.ts') != ''", run: 'pnpm --filter @asf/pack-core run lint:pack' },
+
+        {
+          id: 'envoy',
+          if: after('build'),
+          run: `# Pinned per architecture (checksums from envoy's release checksums.txt.asc); see the actionlint step.
+case "$(uname -m)" in
+  x86_64) envoy_arch=x86_64; envoy_sha=88264d651876a9ad28aa7e098e3df843570404cf60b6ce968c4496ca4a2b6e9d ;;
+  aarch64) envoy_arch=aarch_64; envoy_sha=eeff4ac07750205e1d125b2f4cfc6c24d9e9c5f2c99374d0e2d0a0cf0aac79bb ;;
+  *) echo "no pinned envoy for $(uname -m)" >&2; exit 1 ;;
+esac
+curl -fsSL -o "$RUNNER_TEMP/envoy" \\
+  "https://github.com/envoyproxy/envoy/releases/download/v1.34.1/envoy-1.34.1-linux-\${envoy_arch}"
+echo "$envoy_sha  $RUNNER_TEMP/envoy" | sha256sum -c -
+sudo install -m 0755 -o root -g root "$RUNNER_TEMP/envoy" /usr/local/bin/envoy
+echo "ENVOY_BIN=/usr/local/bin/envoy" >> "$GITHUB_ENV"
+n=0; until sudo apt-get update; do n=$((n + 1)); [ "$n" -lt 12 ] || exit 1; sleep 10; done
+sudo apt-get -o DPkg::Lock::Timeout=300 install -y nftables util-linux
+`,
+        },
+        { if: after('envoy'), run: `${asRoot} pnpm --filter @asf/proxy test` },
+        {
+          if: after('envoy'),
+          run: `bash scripts/envoy-firewall.sh print --uid 65534
+sudo unshare -n bash -c 'ip link set lo up && bash scripts/envoy-firewall.sh install --uid 65534 \\
+  && bash scripts/envoy-firewall.sh check --uid 65534'
+`,
+        },
+
+        {
+          id: 'sshd',
+          if: after('build'),
+          run: `n=0; until sudo apt-get update; do n=$((n + 1)); [ "$n" -lt 12 ] || exit 1; sleep 10; done
+sudo apt-get -o DPkg::Lock::Timeout=300 install -y openssh-server
+sudo useradd --create-home --shell /bin/bash asf-run
+sudo useradd --create-home --shell /bin/bash asf-ctl
+key="$RUNNER_TEMP/asf-ctl"
+ssh-keygen -q -t ed25519 -N '' -f "$key"
+echo "ASF_SSH_KEY=$key" >> "$GITHUB_ENV"
+echo "ASF_SSH_TARGET=asf-ctl@localhost" >> "$GITHUB_ENV"
+sudo install -d -m 0700 -o asf-ctl -g asf-ctl /home/asf-ctl/.ssh
+echo "command=\\"sudo /usr/local/lib/asf/asf-runner\\",no-pty,no-agent-forwarding,no-X11-forwarding $(cat "$key.pub")" \\
+  | sudo tee /home/asf-ctl/.ssh/authorized_keys >/dev/null
+sudo chown asf-ctl:asf-ctl /home/asf-ctl/.ssh/authorized_keys
+sudo chmod 0600 /home/asf-ctl/.ssh/authorized_keys
+printf '%s\\n' \\
+  'Defaults!/usr/local/lib/asf/asf-runner env_keep += "SSH_ORIGINAL_COMMAND"' \\
+  'asf-ctl ALL=(root) NOPASSWD: /usr/local/lib/asf/asf-runner' \\
+  | sudo tee /etc/sudoers.d/asf >/dev/null
+sudo chmod 0440 /etc/sudoers.d/asf
+sudo visudo -cf /etc/sudoers.d/asf
+if [ -f vm/asf-runner ]; then
+  sudo install -D -m 0755 -o root -g root vm/asf-runner /usr/local/lib/asf/asf-runner
+fi
+sudo systemctl start ssh
+mkdir -p ~/.ssh
+ssh-keyscan -t ed25519 localhost >> ~/.ssh/known_hosts
+# sudo -E keeps HOME today; pin the path anyway (root ssh reads its passwd home otherwise).
+echo "ASF_SSH_KNOWN_HOSTS=$HOME/.ssh/known_hosts" >> "$GITHUB_ENV"
+# Turns the root cases of the steps below on; without it they report skipped.
+echo "ASF_ROOT_TESTS=1" >> "$GITHUB_ENV"
+`,
+        },
+        { if: after('sshd', 'vm/asf-runner.test.sh'), run: 'sudo -E bash vm/asf-runner.test.sh' },
+        {
+          if: after('sshd', 'packages/seat-box/vm/asf-seat-runner.test.sh'),
+          run: 'sudo -E bash packages/seat-box/vm/asf-seat-runner.test.sh',
+        },
+        {
+          if: after('sshd', 'packages/seat-box/src/**/*.test.ts'),
+          run: `${asRoot} pnpm --filter @asf/seat-box test`,
+        },
+        {
+          if: after('sshd', 'packages/sandbox-poc/src/**/*.test.ts'),
+          run: `${asRoot} pnpm --filter @asf/sandbox-poc test`,
+        },
+        { if: after('sshd', 'scripts/poc-setup.sh'), run: setup + setup },
+      ]);
+    });
+
+    it('checks the Envoy download before it installs it, with what the proxy root cases need', () => {
+      const envoy = lines('envoy');
+      const sum = envoy.indexOf('echo "$envoy_sha  $RUNNER_TEMP/envoy" | sha256sum -c -');
+      expect(sum).toBeGreaterThan(-1);
+      expect(envoy.slice(sum + 1)).toEqual([
+        'sudo install -m 0755 -o root -g root "$RUNNER_TEMP/envoy" /usr/local/bin/envoy',
+        'echo "ENVOY_BIN=/usr/local/bin/envoy" >> "$GITHUB_ENV"',
+        'n=0; until sudo apt-get update; do n=$((n + 1)); [ "$n" -lt 12 ] || exit 1; sleep 10; done',
+        'sudo apt-get -o DPkg::Lock::Timeout=300 install -y nftables util-linux',
+        '',
+      ]);
+    });
+
+    it('turns the root cases on for the sshd group only', () => {
+      for (const [name, value] of [
+        ['ASF_ROOT_TESTS', '1'],
+        ['ASF_SSH_TARGET', 'asf-ctl@localhost'],
+      ] as const) {
+        expect(lines('sshd')).toContain(`echo "${name}=${value}" >> "$GITHUB_ENV"`);
+        expect(text.split(name)).toHaveLength(2); // Named nowhere else in the file.
+      }
+    });
   });
 
   it('core-weekly.yml is out of scope (schedule and workflow_dispatch only), declared or not', () => {
