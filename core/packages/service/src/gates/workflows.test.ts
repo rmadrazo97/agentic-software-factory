@@ -353,7 +353,7 @@ describe("checkWorkflow: this repo's .github/workflows", () => {
         { run: 'pnpm install --frozen-lockfile' },
         { id: 'build', run: 'pnpm run build' },
         {
-          run: 'command -v shellcheck || { sudo apt-get update && sudo apt-get -o DPkg::Lock::Timeout=300 install -y shellcheck; }',
+          run: 'command -v shellcheck || { for _ in 1 2 3 4 5 6; do sudo apt-get update && break; sleep 10; done; sudo apt-get -o DPkg::Lock::Timeout=300 install -y shellcheck; }',
         },
         { run: 'pnpm run lint' },
         { run: 'pnpm run depcruise' },
@@ -375,7 +375,7 @@ curl -fsSL -o "$RUNNER_TEMP/envoy" \\
 echo "$envoy_sha  $RUNNER_TEMP/envoy" | sha256sum -c -
 sudo install -m 0755 -o root -g root "$RUNNER_TEMP/envoy" /usr/local/bin/envoy
 echo "ENVOY_BIN=/usr/local/bin/envoy" >> "$GITHUB_ENV"
-sudo apt-get update
+for _ in 1 2 3 4 5 6; do sudo apt-get update && break; sleep 10; done
 sudo apt-get -o DPkg::Lock::Timeout=300 install -y nftables util-linux
 `,
         },
@@ -391,7 +391,7 @@ sudo unshare -n bash -c 'ip link set lo up && bash scripts/envoy-firewall.sh ins
         {
           id: 'sshd',
           if: after('build'),
-          run: `sudo apt-get update
+          run: `for _ in 1 2 3 4 5 6; do sudo apt-get update && break; sleep 10; done
 sudo apt-get -o DPkg::Lock::Timeout=300 install -y openssh-server
 sudo useradd --create-home --shell /bin/bash asf-run
 sudo useradd --create-home --shell /bin/bash asf-ctl
@@ -446,7 +446,7 @@ echo "ASF_ROOT_TESTS=1" >> "$GITHUB_ENV"
       expect(envoy.slice(sum + 1)).toEqual([
         'sudo install -m 0755 -o root -g root "$RUNNER_TEMP/envoy" /usr/local/bin/envoy',
         'echo "ENVOY_BIN=/usr/local/bin/envoy" >> "$GITHUB_ENV"',
-        'sudo apt-get update',
+        'for _ in 1 2 3 4 5 6; do sudo apt-get update && break; sleep 10; done',
         'sudo apt-get -o DPkg::Lock::Timeout=300 install -y nftables util-linux',
         '',
       ]);
