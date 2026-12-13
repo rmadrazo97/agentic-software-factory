@@ -149,7 +149,7 @@ export function reviewAction(i: {
   ownerId: number;
   headSha: string;
   /** Review IDs the run already acted on (from its `review.received` rows). */
-  handled: ReadonlySet<number>;
+  handled: Pick<ReadonlySet<number>, 'has'>;
 }): ReviewAction {
   const owners = i.reviews
     .filter((r) => r.authorId === i.ownerId && r.state !== 'commented')

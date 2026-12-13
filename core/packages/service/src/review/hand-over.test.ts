@@ -457,7 +457,7 @@ d('the hand-over through the poller, needsYou and both comments', () => {
     // A restart keeps the approval.
     mem = newPollerMemory();
     await tick();
-    expect(await statusOf(item.key)).toEqual([50, 'Checking that the change does what was asked']);
+    expect(await statusOf(item.key)).toEqual([50, 'Approved. It merges when the last check is green.']);
     expect(await rowOf(item.key)).toBeUndefined();
     await postTrackerUpdates(h.ctx);
     const one = ['Ready for you: approve it on GitHub.'];
@@ -467,6 +467,122 @@ d('the hand-over through the poller, needsYou and both comments', () => {
     expect((await db.store.getRun(run.id))?.state).toBe('done');
     const merges = (await db.store.listLog({ runId: run.id })).filter((e) => e.event === 'merge.decision');
     expect(merges.map((e) => (e.data as { check: string }).check)).toEqual(['merged']);
+  });
+
+  it('approved while GitHub still works out whether it can merge: it says no more than that', async () => {
+    const { run, item, pr } = await ready();
+    const commitSha = (await db.store.getRun(run.id))?.headSha as string;
+    h.forge.setMergeable(h.repo, pr.number, null);
+    h.forge.addReview(h.repo, pr.number, { authorId: h.forge.owner.id, state: 'approved', commitSha, body: '' });
+    await tick();
+    expect(await statusOf(item.key)).toEqual([50, 'Approved. Waiting for the merge.']);
+    // The poller merges an approved change while the factory is paused, so it is not said to stand still.
+    await h.control.pause();
+    expect(await statusOf(item.key)).toEqual([50, 'Approved. Waiting for the merge.']);
+  });
+
+  describe('an approval that is dismissed while its merge waits for a check', () => {
+    const READY = [66, 'Ready. Waiting for the owner to approve.'];
+    const MERGING = [50, 'Approved. It merges when the last check is green.'];
+    const YOU = 'Ready for you: approve it on GitHub.';
+    /** GitHub keeps the review and its ID; the forge reads it as `commented`. */
+    let gone: Set<number>;
+    const approved = async () => {
+      const r = await ready();
+      await postTrackerUpdates(h.ctx);
+      const commitSha = (await db.store.getRun(r.run.id))?.headSha as string;
+      gone = new Set();
+      const reviews = h.forge.reviews.bind(h.forge);
+      h.forge.reviews = async (repo, n) =>
+        (await reviews(repo, n)).map((x) => (gone.has(x.id) ? { ...x, state: 'commented' as const } : x));
+      const ids = new Set<number>();
+      const approve = (authorId = h.forge.owner.id) => {
+        const { id } = h.forge.addReview(h.repo, r.pr.number, { authorId, state: 'approved', commitSha, body: '' });
+        ids.add(id);
+        return id;
+      };
+      h.forge.setCheck(h.repo, commitSha, 'ci/late', 'pending');
+      const states = async () =>
+        (await db.store.listLog({ runId: r.run.id })).flatMap((e) =>
+          e.event === 'review.received' && ids.has(e.data.reviewId) ? [`${e.data.reviewId}:${e.data.state}`] : [],
+        );
+      const passes = () => h.forge.setCheck(h.repo, commitSha, 'ci/late', 'success');
+      return { ...r, approve, states, passes };
+    };
+
+    it.each([false, true])(
+      'the owner is asked again, once, and a new approval merges it (restarts: %s)',
+      async (restarts) => {
+        const { run, item, pr, approve, states, passes } = await approved();
+        const poll = async () => {
+          if (restarts) mem = newPollerMemory();
+          await tick();
+          await postTrackerUpdates(h.ctx);
+        };
+        const first = approve();
+        await poll();
+        expect(await statusOf(item.key)).toEqual(MERGING);
+        gone.add(first);
+        for (let i = 0; i < 3; i++) await poll();
+        expect(await states()).toEqual([`${first}:approved`, `${first}:commented`]);
+        expect(await statusOf(item.key)).toEqual(READY);
+        expect(await rowOf(item.key)).toMatchObject({ handOver: { state: 'ready' } });
+        expect(said(item.key, pr.number)).toEqual([
+          [YOU, YOU],
+          [YOU, YOU],
+        ]);
+        passes();
+        for (let i = 0; i < 2; i++) await poll();
+        expect(await statusOf(item.key)).toEqual(READY);
+        expect((await db.store.getRun(run.id))?.state).toBe('waiting');
+        approve();
+        await poll();
+        expect((await db.store.getRun(run.id))?.state).toBe('done');
+        expect(said(item.key, pr.number)[0]).toEqual([YOU, YOU]);
+      },
+    );
+
+    it('two approvers: another person’s dismissed approval changes nothing', async () => {
+      const { run, item, pr, approve, states, passes } = await approved();
+      const mine = approve();
+      const other = approve(777);
+      await tick();
+      gone.add(other);
+      for (let i = 0; i < 2; i++) await tick();
+      expect(await states()).toEqual([`${mine}:approved`, `${other}:approved`, `${other}:commented`]);
+      await postTrackerUpdates(h.ctx);
+      expect(await statusOf(item.key)).toEqual(MERGING);
+      expect(said(item.key, pr.number)).toEqual([[YOU], [YOU]]);
+      passes();
+      await tick();
+      expect((await db.store.getRun(run.id))?.state).toBe('done');
+    });
+
+    it('two approvers: with only the other person’s approval left, the owner is asked', async () => {
+      const { run, item, approve, passes } = await approved();
+      const mine = approve();
+      approve(777);
+      await tick();
+      gone.add(mine);
+      passes();
+      for (let i = 0; i < 2; i++) await tick();
+      expect(await statusOf(item.key)).toEqual(READY);
+      expect((await db.store.getRun(run.id))?.state).toBe('waiting');
+    });
+
+    it('the owner’s other approval of the same head still counts', async () => {
+      const { run, item, approve, passes } = await approved();
+      approve();
+      const second = approve();
+      await tick();
+      gone.add(second);
+      await tick();
+      expect(await statusOf(item.key)).toEqual(MERGING);
+      expect(await rowOf(item.key)).toBeUndefined();
+      passes();
+      await tick();
+      expect((await db.store.getRun(run.id))?.state).toBe('done');
+    });
   });
 
   it('a conflict handed over stays one when verify ran while GitHub still worked out whether it can merge', async () => {

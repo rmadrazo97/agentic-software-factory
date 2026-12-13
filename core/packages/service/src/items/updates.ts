@@ -84,7 +84,7 @@ import { postStampedComment } from '../publish/stamp.js';
 // T-L3
 import { conflictFixOn } from '../review/conflict.js';
 // V1 plan, item 4
-import { failedText, handOverOf, handOverText } from '../review/hand-over.js';
+import { failedText, handOverStateOf, handOverText } from '../review/hand-over.js';
 // Q-M1, Q-M2
 import { PERSON_WHY_LINES, type PersonWhy, personWhyOfRefusals, reviewMergePath } from '../review/merge-path.js';
 import { trackerKeyOf } from '../review/tracker-merged.js';
@@ -126,6 +126,8 @@ const EVENTS = [
   'review.agent',
   // V1 plan, item 4: a merge on the owner's approval that was refused.
   'merge.decision',
+  // An approval that was dismissed.
+  'review.received',
 ] as const;
 
 /** The rows after which a change may be handed over (`handOverUpdate`). */
@@ -135,6 +137,7 @@ const HAND_OVER_EVENTS: ReadonlySet<string> = new Set([
   'merge.auto',
   'merge.decision',
   'conflict.needs_you',
+  'review.received',
 ]);
 
 /** Fixed text per wait kind that needs a person (`ci` needs nobody, `review` is the hand-over). */
@@ -191,8 +194,11 @@ export type Update =
       person?: PersonWhy;
       /** Q-L: `detailed` adds the fixed-shape status diagram to the details. */
       diagram?: boolean;
-      /** The comment on the pull request, for the owner. Null: its repository is not known. */
-      pr: { repo: Repo; number: number; runId: string; headSha: string; text: string } | null;
+      /**
+       * The comment on the pull request, for the owner. Null: its repository is not known. `attempt`: the
+       * same answer said again on this head, after an approval was dismissed.
+       */
+      pr: { repo: Repo; number: number; runId: string; headSha: string; text: string; attempt?: number } | null;
     }
   // Issue #69: the draft still has questions after the backstop's rounds; a person takes it.
   | { kind: 'asked-enough'; ref: string; key: string; title: string | null; route: ItemRoute; questions: number }
@@ -517,6 +523,10 @@ export async function updateOf(
     case 'merge.decision':
     case 'conflict.needs_you':
       return row.runId === null ? null : handOverUpdate(d, row.runId, item, mode, briefs);
+    // An approval of the head that was dismissed: the owner is asked again.
+    case 'review.received':
+      if (row.data.state !== 'commented' || !row.data.onHead || row.runId === null) return null;
+      return handOverUpdate(d, row.runId, item, mode, briefs);
     case 'merge.auto':
       if (row.data.merged || row.runId === null) return null;
       return handOverUpdate(d, row.runId, item, mode, briefs, row.data);
@@ -606,7 +616,8 @@ async function handOverUpdate(
   const config = d.factory.current();
   const run = await d.store.getRun(runId);
   if (!run) return null;
-  let why = await handOverOf(d, config, item, run);
+  const hand = await handOverStateOf(d, config, item, run);
+  let why = hand.why;
   if (why === null) return null;
   // T-L2: the tier report is written just after the review wait: read on a later sweep.
   if (await tierReportPending(d, run)) return null;
@@ -632,7 +643,7 @@ async function handOverUpdate(
   };
   return {
     kind: 'hand-over',
-    ref: reviewRef(run.id, run.headSha, why),
+    ref: reviewRef(run.id, run.headSha, why, hand.withdrawn),
     key: item.key,
     title: titleOf(await briefs.latest(item)),
     why,
@@ -650,6 +661,7 @@ async function handOverUpdate(
             runId: run.id,
             headSha: run.headSha,
             text: say({ owner: true }),
+            ...(why === 'ready' && hand.withdrawn > 0 ? { attempt: hand.withdrawn + 1 } : {}),
           }
         : null,
   };
@@ -670,6 +682,8 @@ async function endedApproval(d: UpdatesDeps, run: Run): Promise<{ fix: Fix | nul
     const page = await d.store.listLog({ runId: run.id, ...(afterId !== undefined ? { afterId } : {}), limit: 1_000 });
     for (const r of page) {
       if (r.event === 'review.received') {
+        // Dismissed on its own head: no push ended it.
+        if (r.data.state === 'commented' && r.data.onHead && last?.reviewId === r.data.reviewId) last = null;
         if (r.data.state === 'commented' || (last && r.data.reviewId < last.reviewId)) continue;
         const who = opaqueIdOfActor(r.actor);
         if (who === null || (await d.store.forgeIdOf(who)) !== d.config.owner.id) continue;
@@ -705,8 +719,15 @@ function endedText({ fix }: { fix: Fix | null }, reader: { owner: boolean }): st
  * T-Ma: the hand-over's claim ref, per head and answer: the last comment is never an old answer. A
  * decision's names no run (a claim is the item's own, and a ref holds at most 64 characters).
  */
-export function reviewRef(runId: string, headSha: string | null, why: 'ready' | DecisionWhy): string {
-  return `${why === 'ready' ? `review:${runId}` : why}:${(headSha ?? 'none').slice(0, 12)}`;
+export function reviewRef(
+  runId: string,
+  headSha: string | null,
+  why: 'ready' | DecisionWhy,
+  /** The approvals of this head that were taken back: "ready" is then said again. */
+  withdrawn = 0,
+): string {
+  const again = why === 'ready' && withdrawn > 0 ? `:${withdrawn}` : '';
+  return `${why === 'ready' ? `review:${runId}` : why}:${(headSha ?? 'none').slice(0, 12)}${again}`;
 }
 
 /**
@@ -860,14 +881,19 @@ export async function postTrackerUpdates(d: UpdatesDeps): Promise<UpdatesReport>
       );
     }
     if (u.kind === 'hand-over' && u.pr && forge) {
-      const { repo, number, runId, headSha, text } = u.pr;
+      const { repo, number, runId, headSha, text, attempt } = u.pr;
       await once(item, { kind: 'needs-you', ref: `pr:${u.ref}` }, () =>
         postStampedComment({
           forge,
           ownComments: (r, n) => forge.ownComments(r, n),
           repo,
           prNumber: number,
-          stamp: { purpose: u.why === 'ready' ? 'hand-over' : `hand-over-${u.why}`, runId, headSha },
+          stamp: {
+            purpose: u.why === 'ready' ? 'hand-over' : `hand-over-${u.why}`,
+            runId,
+            headSha,
+            ...(attempt ? { attempt } : {}),
+          },
           body: renderPrHandOver(text, u.approve),
         }),
       );

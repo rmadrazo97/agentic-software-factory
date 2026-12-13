@@ -165,6 +165,9 @@ export const STATES = {
   queued: factory('Waiting for a free machine'),
   // The factory's own turn, not the owner's: a door asks the owner to review a change that names them.
   paused: factory('Paused: this goes on when the factory is started again'),
+  // The owner approved it, and the factory merges it (also while it is paused).
+  'approved-checking': factory('Approved. It merges when the last check is green.'),
+  approved: factory('Approved. Waiting for the merge.'),
   budget: owner('Waiting: the AI account is at its spending limit'),
   planning: factory('Writing the plan'),
   building: factory('Building the change'),

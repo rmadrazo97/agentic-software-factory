@@ -38,6 +38,8 @@ export interface Facts {
    * the percentage: a caller that cannot tell yet must not show a run that waits on `review`.
    */
   handOver: 'ready' | DecisionWhy | null;
+  /** The owner approved the change and its merge waits: only for a running `check`, or for anything else. */
+  approved?: 'check' | 'other' | null;
 }
 
 export function progressOf(f: Facts): Progress {

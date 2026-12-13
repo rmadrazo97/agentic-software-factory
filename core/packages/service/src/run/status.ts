@@ -33,8 +33,9 @@ import { decisionNoncesOf } from '../intake/decision-nonce.js';
 import { plainOf } from '../plain/plain.js';
 import { type Facts, progressOf } from '../plain/progress.js';
 import type { FailCheck, Fix } from '../plain/table.js';
-import { handOverOf } from '../review/hand-over.js';
+import { handOverStateOf } from '../review/hand-over.js';
 import { reviewKitState } from '../review/kit-notice.js';
+import { waitsForCheck } from '../review/merge-wait.js';
 import { openBlocker } from './blocked.js';
 import { dailyRunsUsed } from './checks.js';
 import { laneOpenPrLimit } from './limits.js';
@@ -340,6 +341,7 @@ export async function plainFields(
   const fix = run && step?.kind === 'fix' ? await latestFix(ctx, run) : null;
   const stands = run?.state === 'queued' || run?.state === 'waiting';
   const paused = stands && (known ?? (await ctx.store.getFactoryState()).paused);
+  const hand = run ? await handOverStateOf(ctx, ctx.factory.current(), item, run) : null;
   const facts: Facts = {
     item,
     run,
@@ -348,7 +350,8 @@ export async function plainFields(
     questions: waitsForAnswer(ctx, item, brief),
     refusal: run?.state === 'queued' ? await queueReason(ctx, run, paused) : null,
     check: run?.state === 'failed' ? await failCheckOf(ctx, run, step, fix) : null,
-    handOver: run ? await handOverOf(ctx, ctx.factory.current(), item, run) : null,
+    handOver: hand?.why ?? null,
+    approved: run && hand?.approved ? (waitsForCheck(ctx, run) ? 'check' : 'other') : null,
     paused,
   };
   return { plain: plainOf(facts), progress: progressOf(facts) };

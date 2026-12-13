@@ -41,11 +41,14 @@ interface HeadFacts {
   refused: LogEventData<'merge.decision'>['check'] | null;
   /** The owner's last review approves this head: the factory merges it once its checks end. */
   approved: boolean;
+  /** How many approvals of this head the owner took back: each one asks for a new approval. */
+  withdrawn: number;
 }
 
 async function headFacts(ctx: Ctx, run: Run): Promise<HeadFacts> {
-  const f: HeadFacts = { verify: null, tries: [], asked: false, refused: null, approved: false };
-  let lastReview = 0;
+  const f: HeadFacts = { verify: null, tries: [], asked: false, refused: null, approved: false, withdrawn: 0 };
+  // The owner's reviews that stand, by review ID.
+  const stands = new Map<number, LogEventData<'review.received'>>();
   // The head under test: a `merge.decision` row names none, and the poller logs a refusal once per head
   // (so a retried verify must not drop it).
   let tested: string | null = null;
@@ -62,12 +65,12 @@ async function headFacts(ctx: Ctx, run: Run): Promise<HeadFacts> {
       if (e.event === 'review.agent' && e.data.headSha === run.headSha) {
         f.tries.push(e.data);
         f.asked ||= e.data.verdict === 'request-changes';
-      } else if (e.event === 'review.received' && e.data.state !== 'commented' && e.data.reviewId >= lastReview) {
-        // As `reviewAction`: only the configured owner's latest review counts.
+      } else if (e.event === 'review.received') {
+        // As `reviewAction`: only the configured owner's latest review counts. A dismissed one reads `commented`.
         const who = opaqueIdOfActor(e.actor);
         if (who === null || (await ctx.store.forgeIdOf(who)) !== ctx.config.owner.id) continue;
-        lastReview = e.data.reviewId;
-        f.approved = e.data.state === 'approved' && e.data.commitSha === run.headSha;
+        if (e.data.state !== 'commented') stands.set(e.data.reviewId, e.data);
+        else if (stands.delete(e.data.reviewId) && e.data.commitSha === run.headSha) f.withdrawn += 1;
       } else if (e.event === 'checks.finished') tested = e.data.headSha;
       else if (e.event === 'merge.decision') {
         // `head-mismatch` is a push the next poll takes up.
@@ -82,7 +85,11 @@ async function headFacts(ctx: Ctx, run: Run): Promise<HeadFacts> {
         retried = false;
       }
     }
-    if (page.length < 1000) return f;
+    if (page.length < 1000) {
+      const last = stands.get(Math.max(...stands.keys()));
+      f.approved = last?.state === 'approved' && last.commitSha === run.headSha;
+      return f;
+    }
     afterId = page.at(-1)?.id;
   }
 }
@@ -111,28 +118,51 @@ export async function handOverOf(
   item: Pick<Item, 'route'>,
   run: Run,
 ): Promise<Facts['handOver']> {
-  if (run.state !== 'waiting' || !config) return null;
-  let why: 'ready' | DecisionWhy;
+  return (await handOverStateOf(ctx, config, item, run)).why;
+}
+
+/** `handOverOf`'s answer, and what the owner's approval of the head says. */
+export interface HandOverState {
+  why: Facts['handOver'];
+  /** The owner approved the head and nothing refused it: the factory merges it. `why` is then null. */
+  approved: boolean;
+  /** The approvals of this head that were taken back. */
+  withdrawn: number;
+}
+
+export async function handOverStateOf(
+  ctx: Ctx,
+  config: EffectiveConfig | null,
+  item: Pick<Item, 'route'>,
+  run: Run,
+): Promise<HandOverState> {
+  const none: HandOverState = { why: null, approved: false, withdrawn: 0 };
+  if (run.state !== 'waiting' || !config) return none;
+  let why: HandOverState['why'] = null;
+  let approved = false;
+  let withdrawn = 0;
   // A conflict no fix solved is handed over whatever the run waits for (mostly its tests).
   if (await conflictNeedsYou(ctx, run)) why = 'conflict';
-  else if (run.waitKind !== 'review') return null;
+  else if (run.waitKind !== 'review') return none;
   // Onboarding has no verify and no review agent: a person reads and merges both pull requests.
   else if (item.route === 'onboard') why = 'ready';
   else {
     const facts = await headFacts(ctx, run);
+    withdrawn = facts.withdrawn;
     // As `reviewAgentPhase`: no review agent for a program's plan files.
     const agentOn = config.policy.reviewAgent !== undefined && item.route !== 'program';
     // First: the owner approved this head and it could not be merged, whatever the checks said of it.
     // With conflict fixes on, the poller takes a conflict before any merge: the refusal is another one.
     if (facts.refused === 'not-mergeable') why = conflictFixOn(config.policy) ? 'merge-refused' : 'conflict';
     else if (facts.refused) why = 'check-unfinished';
-    else if (facts.approved) return null;
+    else if (facts.approved) approved = true;
     else if (!agentOn || agentDone(facts.tries)) why = judge(run, facts, agentOn);
-    else return null;
+    else return none;
   }
   // Read after the log: a fix or a push that landed meanwhile put the change back to work.
   const now = await ctx.store.getRun(run.id);
-  return now?.state === 'waiting' && now.waitKind === run.waitKind && now.headSha === run.headSha ? why : null;
+  const same = now?.state === 'waiting' && now.waitKind === run.waitKind && now.headSha === run.headSha;
+  return same ? { why, approved, withdrawn } : none;
 }
 
 /** The hand-over's fixed sentence, as every door says it (`plain/table.ts`). */
