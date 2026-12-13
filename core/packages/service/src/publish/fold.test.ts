@@ -1,10 +1,11 @@
 // inv-09 / inv-12 hardening: forbidden and hidden-text scopes are matched case-insensitively
 // and Unicode-normalised, so a variant that names the same file on a case-insensitive or
 // normalising disk (macOS, Windows) is caught.
-import { FORBIDDEN_PATHS, forbiddenClass, matchGlob } from '@asf/api';
+import { FORBIDDEN_PATHS, forbiddenClass, isReservedNotePath, matchGlob } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import {
   foldPath,
+  foldSegment,
   forbiddenClassFolded,
   hasGitSegment,
   isDenied,
@@ -110,5 +111,51 @@ describe('inv-12: hidden-text scope is folded too', () => {
   });
   it.each(['README.md', 'src/context/x.ts', 'docs/guide.md'])('%s is not', (p) => {
     expect(isHiddenTextScopeFolded(p)).toBe(false);
+  });
+});
+
+describe('the reserved note names of api fold as publish does', () => {
+  // `api` keeps its own copy of the fold (it cannot import this one): every code point that folds away
+  // or into a letter of the name, in each place it could stand, must give the same answer in both.
+  it('for every code point beside or in place of a letter', () => {
+    const name = 'recent';
+    const differ: string[] = [];
+    let variants = 0;
+    for (let cp = 0; cp <= 0x10ffff; cp++) {
+      if ((cp >= 0xd800 && cp <= 0xdfff) || cp === 0x2f) continue;
+      const ch = String.fromCodePoint(cp);
+      const folded = foldSegment(ch);
+      const segments = [`re${ch}cent`, `${name}${ch}`];
+      if (name.includes(folded)) for (const l of new Set(name)) segments.push(name.replace(l, ch));
+      for (const s of segments) {
+        const reserved = foldSegment(s) === name;
+        if (reserved) variants++;
+        if (isReservedNotePath(`context/${s}/x.md`, []) !== reserved) differ.push(JSON.stringify(s));
+      }
+    }
+    expect(differ).toEqual([]);
+    expect(variants).toBeGreaterThan(1000);
+  });
+
+  it('for an app root', () => {
+    for (const s of [
+      'Web',
+      'ｗeb',
+      'we\u200db',
+      'web.',
+      'web ',
+      'wéb',
+      'we\u0301b',
+      'webs',
+      'straße',
+      'STRASSE',
+      'GIT~1',
+    ]) {
+      for (const root of ['web', 'wéb', 'strasse']) {
+        expect(isReservedNotePath(`${s}/context/recent/x.md`, [root]), `${s} ${root}`).toBe(
+          foldSegment(s) === foldSegment(root),
+        );
+      }
+    }
   });
 });
