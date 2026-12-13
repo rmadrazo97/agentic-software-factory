@@ -313,6 +313,7 @@ describe('AU-1 trackerAcceptFor (pure)', () => {
       tree: 'c'.repeat(40),
     } as const;
     expect(decide({ body: { undo } })).toEqual({ ok: false, refused: 'undo' });
+    expect(decide({ body: { assumptions: ['English only.'] } })).toEqual({ ok: false, refused: 'assumptions' });
     expect(decide({ body: { questions: ['?'] } })).toEqual({ ok: false, refused: 'questions' });
     expect(decide({ item: { gated: true, requesterId: null } })).toEqual({ ok: false, refused: 'unaccepted-gated' });
     expect(decide({ item: { origin: 'agent', requesterId: null, raise: raise() } })).toEqual({
@@ -369,7 +370,19 @@ describe('AU-1 trackerAcceptFor (pure)', () => {
       `This plan reads from outside the app (network sources), which this issue does not show: accept it with \`factory accept ${k}\` or on the accept page, which list the sources.`,
     );
     expect(acceptRefusalReply('network', k, false)).toBe(acceptRefusalReply('network', k, true));
-    for (const r of ['questions', 'not-announced', 'onboarding', 'program', 'cross-app', 'network', 'undo'] as const) {
+    expect(acceptRefusalReply('assumptions', k, true)).toBe(
+      `This plan makes assumptions, which this issue does not show: read and accept it with \`factory accept ${k}\`.`,
+    );
+    for (const r of [
+      'questions',
+      'not-announced',
+      'onboarding',
+      'program',
+      'cross-app',
+      'network',
+      'undo',
+      'assumptions',
+    ] as const) {
       const text = acceptRefusalReply(r, k, true) ?? '';
       expect(text).not.toContain('\n');
       // Never a line the tracker reads as a signal (`parseAcceptSignals` matches the whole text).

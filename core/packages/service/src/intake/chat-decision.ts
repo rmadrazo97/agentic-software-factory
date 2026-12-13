@@ -37,7 +37,7 @@ import {
 import type { Caller, ServiceContext } from '../context.js';
 import { handleCancel } from '../items/cancel.js';
 import { originOf } from '../review/verify.js';
-import { type AcceptAs, acceptMode, handleChatAccept } from './accept.js';
+import { type AcceptAs, acceptMode, handleChatAccept, unshownField } from './accept.js';
 import { adjustAnswers, handleChatAdjustTriage } from './adjust.js';
 import { handleAnswer } from './answer.js';
 import { type BriefRefusalCheck, displayLine, refuseAccept } from './common.js';
@@ -63,12 +63,12 @@ const REFUSALS = {
     rule: 'not-owner',
     message: 'only the configured owner decides in chat',
   },
-  /** An item that is not a person's request: decided on the CLI or the console (the hand-over). */
+  /** An item that is not a person's request, or a brief chat does not show whole (the hand-over). */
   handover: {
     check: 'door',
     code: 'forbidden',
     rule: 'door',
-    message: 'this item is decided on the CLI or the console',
+    message: 'this item is not decided in chat',
   },
   keyMismatch: {
     check: 'key-mismatch',
@@ -170,7 +170,7 @@ async function ownerItem(ctx: ServiceContext, g: Gated, action: ChatAction): Pro
   return g.item;
 }
 
-/** Step 3: an item that is not a person's request gets the hand-over (and a refusal row). */
+/** Step 3: an item chat does not decide gets the hand-over (and a refusal row). */
 async function handover(
   ctx: ServiceContext,
   g: Gated,
@@ -182,15 +182,19 @@ async function handover(
   return { kind: 'handover', key: item.key, to: 'cli', command };
 }
 
-/** The whole draft brief, masked, as posted; null when no draft waits for accept. */
+/**
+ * The whole draft brief, masked, as posted; null when no draft waits for accept; `unshown` when it has
+ * a part this view does not hold: nothing is posted, so nothing can be confirmed.
+ */
 async function postBrief(
   ctx: ServiceContext,
   who: ChatDecider,
   item: WorkItem,
   answers: AdjustAnswer[] | null,
-): Promise<ChatBriefView | null> {
+): Promise<ChatBriefView | 'unshown' | null> {
   const brief = await ctx.store.getLatestBrief(item.id);
   if (brief?.status !== 'draft' || brief.redactedAt || !(await acceptMode(ctx, item))) return null;
+  if (unshownField('chat', brief.body)) return 'unshown';
   const postings = postingsOf(ctx);
   if (postings.size >= POSTINGS_MAX && !postings.has(who.chatUser)) postings.clear();
   postings.set(who.chatUser, {
@@ -241,6 +245,7 @@ export async function chatAccept(
   if (!chatDecidable(g.item)) return handover(ctx, g, 'accept', g.item);
   const brief = await postBrief(ctx, who, g.item, null);
   if (!brief) throw await refuse(ctx, 'accept', g.actor, g.item.id, REFUSALS.stale);
+  if (brief === 'unshown') return handover(ctx, g, 'accept', g.item);
   ctx.log.info('intake.chat.brief-posted', { key: g.item.key, version: brief.version });
   return { kind: 'brief', brief };
 }
@@ -274,6 +279,7 @@ export async function chatAdjust(
   }
   const brief = await postBrief(ctx, who, item, input.answers);
   if (!brief) throw await refuse(ctx, 'adjust', g.actor, item.id, REFUSALS.stale);
+  if (brief === 'unshown') return handover(ctx, g, 'adjust', item);
   ctx.log.info('intake.chat.brief-posted', { key: item.key, version: brief.version, answers: input.answers.length });
   return { kind: 'brief', brief };
 }

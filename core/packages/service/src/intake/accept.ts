@@ -31,6 +31,7 @@ import {
   personActor,
   type Repo,
   SESSION_HEAD_REFUSAL_RULES,
+  type ServedBriefBody,
   StoreConflictError,
   V03_ACTION_ERRORS,
   type WorkItem,
@@ -99,6 +100,33 @@ export function acceptDoorCheck(door: DoorKind, key: string): AcceptHandOver | n
   // GH-115 part 2: the console door has its own path (`handleConsoleAccept`), which checks
   // `decisionDoorOn(config, 'console')` first; MCP and Slack still get the hand-over.
   return door === 'cli' || door === 'console' ? null : acceptHandOver(key);
+}
+
+/** Where a person accepts a brief they were shown. `issue`: `/accept` or the label on its tracker issue. */
+export type AcceptPlace = 'cli' | 'page' | 'console' | 'chat' | 'issue';
+
+/** The parts only some briefs have. `crossApp` is left out: its own check refuses it everywhere. */
+type OptionalBriefField = Exclude<
+  { [K in keyof ServedBriefBody]-?: undefined extends ServedBriefBody[K] ? K : never }[keyof ServedBriefBody],
+  'crossApp'
+>;
+
+/**
+ * Which of those parts each place shows before the accept. A person accepts what they read, so a place
+ * that does not show a part refuses a brief that has it. Every field and place is named: a new optional
+ * field does not compile until someone decides it here.
+ */
+const SHOWS: Readonly<Record<OptionalBriefField, Readonly<Record<AcceptPlace, boolean>>>> = {
+  network: { cli: true, page: true, console: true, chat: false, issue: false },
+  // V1 plan, item 7: only the CLI shows what goes away.
+  undo: { cli: true, page: false, console: false, chat: false, issue: false },
+  assumptions: { cli: true, page: false, console: false, chat: false, issue: false },
+};
+
+/** The first part of this brief that `place` does not show, or null when it shows them all. */
+export function unshownField(place: AcceptPlace, body: Brief['body']): OptionalBriefField | null {
+  const fields = Object.keys(SHOWS) as OptionalBriefField[];
+  return fields.find((f) => body[f] !== undefined && !SHOWS[f][place]) ?? null;
 }
 
 type Refusal = { check: BriefRefusalCheck; code: ApiError['code']; rule: string; message: string };
@@ -260,8 +288,8 @@ export async function handleAccept(
   if (brief.sha256 !== input.sha256) throw await refuse(ctx, caller, item.id, R.sha);
   const now = ctx.clock.now();
   if (brief.expiresAt.getTime() <= now.getTime()) throw await refuse(ctx, caller, item.id, R.expired);
-  // V1 plan, item 7: an undo is accepted on the CLI only, where the person was shown what goes away.
-  if (brief.body.undo && caller.via === 'page') throw await refuse(ctx, caller, item.id, R.door(item.key));
+  const place = caller.via === 'page' ? 'page' : 'cli';
+  if (unshownField(place, brief.body)) throw await refuse(ctx, caller, item.id, R.door(item.key));
   const onboarding = brief.body.route === 'onboard';
   // A changed version keeps its run's route; an onboarding estimate is only ever a first accept.
   if (!isAcceptableRoute(brief.body.route) || (onboarding && mode.kind !== 'new')) {
@@ -303,7 +331,7 @@ export async function handleAccept(
     ctx.log.warn('owner.login-mismatch', { key: item.key, fix: 'update-owner-login-in-service-yaml' });
   }
 
-  return completeAccept(ctx, caller, { item, brief, mode, target, onboarding, now }, input, user.id);
+  return completeAccept(ctx, caller, { place, item, brief, mode, target, onboarding, now }, input, user.id);
 }
 
 /**
@@ -351,8 +379,8 @@ async function handleConsoleAccept(
   if (brief.sha256 !== input.sha256) throw await unverified(item.id, R.sha);
   const now = ctx.clock.now();
   if (brief.expiresAt.getTime() <= now.getTime()) throw await unverified(item.id, R.expired);
-  // V1 plan, item 7: an undo is asked for and accepted on the CLI only (`context/security.md`).
-  if (brief.body.undo) throw await unverified(item.id, R.door(item.key));
+  // Before the nonce is used, so the person can go on from the same view.
+  if (unshownField('console', brief.body)) throw await unverified(item.id, R.door(item.key));
   // 4. The decision nonce: consumed here, whatever follows.
   const nonceOk =
     input.nonce !== undefined &&
@@ -404,7 +432,14 @@ async function handleConsoleAccept(
   const target = onboarding
     ? await onboardTarget(ctx, caller, item, config)
     : await appTarget(ctx, caller, item, config);
-  return completeAccept(ctx, caller, { item, brief, mode, target, onboarding, now }, input, user.id, signedInAt);
+  return completeAccept(
+    ctx,
+    caller,
+    { place: 'console', item, brief, mode, target, onboarding, now },
+    input,
+    user.id,
+    signedInAt,
+  );
 }
 
 /**
@@ -436,6 +471,7 @@ export async function handleChatAccept(
   if (brief.sha256 !== input.sha256) throw await refuse(ctx, withAs, item.id, R.sha);
   const now = ctx.clock.now();
   if (brief.expiresAt.getTime() <= now.getTime()) throw await refuse(ctx, withAs, item.id, R.expired);
+  if (unshownField('chat', brief.body)) throw await refuse(ctx, withAs, item.id, R.door(item.key));
   const onboarding = brief.body.route === 'onboard';
   if (!isAcceptableRoute(brief.body.route) || (onboarding && mode.kind !== 'new')) {
     throw await refuse(ctx, withAs, item.id, R.route);
@@ -445,7 +481,7 @@ export async function handleChatAccept(
   const target = onboarding
     ? await onboardTarget(ctx, withAs, item, config)
     : await appTarget(ctx, withAs, item, config);
-  return completeAccept(ctx, withAs, { item, brief, mode, target, onboarding, now }, input, owner.id);
+  return completeAccept(ctx, withAs, { place: 'chat', item, brief, mode, target, onboarding, now }, input, owner.id);
 }
 
 /**
@@ -465,6 +501,8 @@ async function verifiedActor(ctx: ServiceContext, forgeId: number): Promise<Acto
 
 /** What the accept checks established, for `completeAccept`. */
 interface CheckedAccept {
+  /** Where the person read the brief (`unshownField`). Required, so no door can skip that check. */
+  place: AcceptPlace;
   item: WorkItem;
   brief: Pick<Brief, 'id' | 'version' | 'body'>;
   mode: AcceptMode;
@@ -488,6 +526,8 @@ async function completeAccept(
 ): Promise<ActionOutput<'accept'>> {
   const { item, brief, mode, target, onboarding, now } = c;
   const owner = ctx.config.owner;
+  // Every door ends here: one that did not look earlier is stopped now.
+  if (unshownField(c.place, brief.body)) throw await refuse(ctx, caller, item.id, R.door(item.key));
   // GH-115 part 3: an adjust's answers, after every accept check and before anything is written.
   // Its answers are stored with a first accept; a waiting run's changed version is accepted with
   // `accept` (its run already holds its own questions), so an adjust of one is refused.

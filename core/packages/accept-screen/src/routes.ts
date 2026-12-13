@@ -22,7 +22,7 @@
 // sign-in button and starts nothing (ACC-3). The OAuth callback is a GET by the protocol; it only
 // consumes a sign-in this browser started.
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { ApiError, WorkItemKeySchema } from '@asf/api';
+import { ApiError, acceptCommand, WorkItemKeySchema } from '@asf/api';
 import { type AcceptBriefView, AcceptBriefViewSchema } from './backend.js';
 import { type AcceptScreenOptions, isLoopbackOriginHost } from './config.js';
 import { GitHubWebFlow, IdentityRefused, pkceChallenge } from './idp.js';
@@ -175,6 +175,10 @@ export function createAcceptScreen(o: AcceptScreenOptions): AcceptScreen {
     if (b.status !== 'draft') return `This brief is ${b.status}; there is nothing to accept.`;
     if (!b.acceptable) return 'This route cannot be accepted yet.';
     if (Date.parse(b.expiresAt) <= o.now()) return 'This draft brief has expired.';
+    // The service refuses these here: say so before the person types the key.
+    if (b.undo || b.assumptions) {
+      return `This brief has a part that this page does not show. Accept it on the CLI: ${acceptCommand(v.key)}`;
+    }
     return null;
   }
 

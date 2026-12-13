@@ -121,9 +121,9 @@ export function briefPosted(b: ChatBriefView): string {
   return lines.join('\n');
 }
 
-/** GH-115 part 5: an item that is not a person's request is decided on the CLI or the console. */
+/** GH-115 part 5: chat decides neither an item no person asked for nor a brief it cannot show whole. */
 export function decideElsewhere(key: string, command: string): string {
-  return `${key} is not a request a person made, so it is decided on the CLI (\`${plain(command)}\`) or the console, not in chat. Nothing was changed.`;
+  return `${key} is not decided in chat: no person asked for it, or its plan has a part that chat does not show. Decide it on the CLI: \`${plain(command)}\`. Nothing was changed.`;
 }
 
 export function accepted(key: string): string {

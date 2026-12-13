@@ -75,6 +75,7 @@ import { effectiveRisk, mermaidBlockFor, opaqueIdOfActor, riskLine, riskWithin }
 import type { ServiceContext } from '../context.js';
 import { autoMergeModeOf, reviewsOptional } from '../gates/auto-merge.js';
 // AU-16
+import { unshownField } from '../intake/accept.js';
 import { autoAcceptRuleFor } from '../intake/auto-accept.js';
 import { displayLine, prUrl, repoOf } from '../intake/common.js';
 // Issue #69
@@ -477,6 +478,8 @@ export async function updateOf(
         }
       }
       const post = asked > 0 && (await mayPostQuestions(d, item, mode));
+      // T-L4, and a draft with a part the issue does not show is accepted where it is shown, never here.
+      const acceptHere = config?.policy?.acceptFromTracker === true && unshownField('issue', b.body) === null;
       return {
         kind: 'picked-up',
         ref: `v${row.data.version}`,
@@ -488,10 +491,8 @@ export async function updateOf(
         again: row.data.version !== 1,
         // AU-16: a classified draft's risk, and whether a standing rule may take it.
         risk: draftRisk(config, item, b, d.clock.now()),
-        ...(await followUpWaitOf(d, item, config, b.body.network !== undefined)),
-        // T-L4
-        // GH-121 spec 2: a draft with network sources is accepted where they are shown, never here.
-        acceptHere: config?.policy?.acceptFromTracker === true && b.body.network === undefined,
+        ...(await followUpWaitOf(d, item, acceptHere)),
+        acceptHere,
         detail:
           mode === 'detailed'
             ? {
@@ -584,15 +585,12 @@ function draftRisk(
 async function followUpWaitOf(
   d: UpdatesDeps,
   item: WorkItem,
-  config: EffectiveConfig | null,
-  /** GH-121 spec 2: the draft lists network sources, which the issue does not show: never `/accept`. */
-  network = false,
+  /** T-L4: `/accept` on the issue works for this draft; else `factory accept <key>`. */
+  acceptHere: boolean,
 ): Promise<{ followUpWait?: string }> {
   if (!d.forge) return {};
   const w = await followUpWaitsForPerson({ store: d.store, forge: d.forge, factory: d.factory }, item.id);
-  // T-L4: `/accept` on the issue only with `acceptFromTracker`; else `factory accept <key>`.
-  const how = { tracker: config?.policy?.acceptFromTracker === true && !network, key: item.key };
-  return w ? { followUpWait: followUpWaitLine(w, how) } : {};
+  return w ? { followUpWait: followUpWaitLine(w, { tracker: acceptHere, key: item.key }) } : {};
 }
 
 // ---- end AU-16 ----

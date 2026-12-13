@@ -151,6 +151,22 @@ describe('factory accept', () => {
     expect(briefSha256(NETWORK_DRAFT)).not.toBe(briefSha256(DRAFT));
   });
 
+  it('prints what the brief assumes before it asks, and hashes it', async () => {
+    const assuming: DraftBrief = {
+      ...DRAFT,
+      questions: ['Which format? [JSON]'],
+      assumptions: ['The old flag stays.'],
+    };
+    t.server.on('status', () => triaged({}, assuming));
+    t.server.on('accept', (i) => ({ key: i.key, runId: RUN_ID, state: 'queued' }));
+    t.server.on('adjust', (i) => ({ key: i.key, runId: RUN_ID, state: 'queued' }));
+    t.answers.push('ASF-1', 'ASF-1');
+    expect(await t.run('accept', 'ASF-1')).toBe(0);
+    expect(t.server.callsOf('accept')[0]?.body).toMatchObject({ sha256: briefSha256(assuming) });
+    expect(await t.run('adjust', 'ASF-1', '--answer', '1=CSV')).toBe(0);
+    expect(t.stdout().split('It assumes (1)\n  1. The old flag stays.')).toHaveLength(3);
+  });
+
   it('refuses a brief whose shown network source differs from what was hashed', async () => {
     const tampered: DraftBrief = {
       ...NETWORK_DRAFT,
