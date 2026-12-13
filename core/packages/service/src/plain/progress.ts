@@ -40,6 +40,8 @@ export interface Facts {
   handOver: 'ready' | DecisionWhy | null;
   /** The owner approved the change and its merge waits: only for a running `check`, or for anything else. */
   approved?: 'check' | 'other' | null;
+  /** The request whose merged undo took this merged change out again. */
+  takenBackBy?: string | null;
 }
 
 export function progressOf(f: Facts): Progress {

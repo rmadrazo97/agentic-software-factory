@@ -251,6 +251,11 @@ export const OpenItemRowSchema = z
      * older service.
      */
     questionCount: z.number().int().nonnegative().optional(),
+    /**
+     * The request whose merged undo took this merged request's change out again; `plain.text` then says
+     * so ("Taken back by GH-5") and `state` stays `merged`. Absent: the change is live, or an older service.
+     */
+    takenBackBy: WorkItemKeySchema.optional(),
   })
   .strict();
 export type OpenItemRow = z.infer<typeof OpenItemRowSchema>;

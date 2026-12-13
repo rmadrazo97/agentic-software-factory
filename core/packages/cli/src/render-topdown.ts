@@ -25,7 +25,9 @@ import type { ExitCode } from './errors.js';
 import {
   appTrackerLabelLine,
   formatElapsed,
+  lastMerged,
   line,
+  mergedWhat,
   REVIEW_KIT_MISSING_LINE,
   renderPlain,
   triageHasText,
@@ -264,6 +266,10 @@ export function summarizeFactoryStatus(s: FactoryStatus, more: string): string[]
     body.push(itemLine(i.key, i.app, i.title, `${what}factory retry ${i.key}`));
   }
   for (const i of running) body.push(itemLine(i.key, i.app, i.title, runningWhat(i)));
+  // Only in the lines that are left, so it never hides a request that is still open.
+  const merged = lastMerged(s).slice(0, Math.max(0, SUMMARY_MAX_LINES - 2 - body.length));
+  if (merged.length > 0) body.push('Live');
+  for (const i of merged) body.push(itemLine(i.key, i.app, i.title ?? '(no title)', mergedWhat(i)));
   // Decision 80: in local mode the mode line comes first, above the verdict (protections are off;
   // absent in cloud mode and from an older service).
   const lines = topDown(head, body, more);

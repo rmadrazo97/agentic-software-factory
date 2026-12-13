@@ -187,6 +187,12 @@
 // tool is unchanged, as are stdin, goldens, the kit and the session text. Re-recorded for that hash
 // only. Re-recorded once more for the same hash: the brief's optional `undo` also names the git tree
 // of its result (`tree`), so the accepted hash covers what goes out.
+//
+// Factory line V1, what the reviews left over. Optional fields only, so every answer from before still
+// parses: a `status` row + `questionCount` (a draft's open questions, so the list names the command that
+// answers them) and `takenBackBy` (the request whose merged undo took a merged change out again); the
+// brief's `undo` + `keys` (the requests that going back to a version takes out). Only the `status` output
+// schema's hash moved. Re-recorded for that hash only, for the owner's request.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

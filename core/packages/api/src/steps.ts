@@ -299,6 +299,9 @@ export const DraftBriefSchema = z
   .strict();
 export type DraftBrief = z.infer<typeof DraftBriefSchema>;
 
+/** The most requests that the brief of going back to a version names. */
+export const UNDO_KEYS_MAX = 1000;
+
 /**
  * What an undo does, as its brief carries it (`BriefBody.undo`): the hash a person accepts covers it,
  * and the `undo` step reads it, never the brief's words. Only the service writes it: triage's output
@@ -331,6 +334,11 @@ export const BriefUndoSchema = z.discriminatedUnion('kind', [
       ),
       /** How many changes merged after it go away. */
       changes: z.number().int().positive(),
+      /**
+       * The requests among those changes, newest first. Absent: none is known, or a brief stored before
+       * this was part of it.
+       */
+      keys: z.array(WorkItemKeySchema).min(1).max(UNDO_KEYS_MAX).optional(),
       head: ShaSchema,
       tree: ShaSchema,
     })

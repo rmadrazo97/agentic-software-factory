@@ -102,6 +102,45 @@ describe('factory status, top-down', () => {
     `);
   });
 
+  it('shows the last merged requests with their date, and which undo took one back', async () => {
+    const row = (OPEN as Extract<typeof OPEN, { kind: 'factory' }>).items[1];
+    if (!row) throw new Error('no row');
+    const merged = ['GH-9', 'GH-8', 'GH-7', 'GH-6'].map((key, n) => ({
+      ...row,
+      key,
+      state: 'merged' as const,
+      runState: 'done' as const,
+      waitKind: null,
+      updatedAt: `2026-12-1${3 - n}T09:00:00.000Z`,
+      plain: { text: 'Merged', who: 'nobody' as const },
+      progress: { percent: 100, step: 'live' as const },
+      ...(key === 'GH-8' ? { takenBackBy: 'GH-9', plain: { text: 'Taken back by GH-9', who: 'nobody' as const } } : {}),
+    }));
+    const LIVE = [
+      'Live',
+      '  GH-9      getrusty  Dark mode toggle  → merged 2026-12-13',
+      '  GH-8      getrusty  Dark mode toggle  → merged 2026-12-12 · Taken back by GH-9',
+      '  GH-7      getrusty  Dark mode toggle  → merged 2026-12-11',
+    ];
+    t.server.on('status', () => factoryStatus({ merged }));
+    const lines = await out('status');
+    isTopDown(lines);
+    expect(lines.slice(2, -1)).toEqual(LIVE);
+    const detail = await out('status', '--detail');
+    expect(detail.slice(detail.indexOf('Live'))).toEqual([
+      'Live',
+      '  GH-9      getrusty  merged 2026-12-13  Dark mode toggle',
+      '  GH-8      getrusty  merged 2026-12-12 · Taken back by GH-9  Dark mode toggle',
+      '  GH-7      getrusty  merged 2026-12-11  Dark mode toggle',
+    ]);
+    // Open requests come first: with three of them the short view has no line left.
+    t.server.on('status', () => ({ ...OPEN, merged }));
+    expect(await out('status')).not.toContain('Live');
+    const one = itemStatus({ key: 'GH-8', state: 'merged' });
+    t.server.on('status', () => ({ ...one, item: { ...one.item, ...merged[1] } }));
+    expect(await out('status', 'GH-8')).toContain('Taken back by GH-9');
+  });
+
   it('--detail, -v and ASF_DETAIL=1 print the full output, unchanged; --json is unchanged', async () => {
     t.server.on('status', () => OPEN);
     const detail = await out('status', '--detail');

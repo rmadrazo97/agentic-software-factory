@@ -5,11 +5,13 @@
 // months, sent or not); the digest's rows and the once-per-week post claim.
 import {
   briefSha256,
+  ClassifiedDraftSchema,
   EXPORT_LOCK,
   type ExportBatch,
   type LogEntryInput,
   type Store,
   type StoreQueries,
+  undoBrief,
 } from '@asf/api';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -21,6 +23,7 @@ import {
   createItem,
   DAY,
   freshDatabase,
+  newRun,
   OWNER,
   queuedRun,
   type TestDb,
@@ -459,6 +462,42 @@ describe.skipIf(!baseUrl)('observation queries', () => {
         ...(await s.listLog({ workItemId: live.item.id })),
       ];
       expect(logAfter.slice(0, logBefore.length)).toEqual(logBefore);
+    });
+
+    it('an accepted undo keeps its brief, so a change it took back never reads as live again', async () => {
+      const sha = (c: string) => c.repeat(40);
+      const body = undoBrief({ kind: 'take-back', key: 'GH-1', commit: sha('a'), head: sha('b'), tree: sha('c') });
+      const merged = async () => {
+        const item = await createItem(s);
+        const b = await s.insertDraftBrief({
+          workItemId: item.id,
+          body: ClassifiedDraftSchema.parse(body),
+          sha256: briefSha256(body),
+          expiresAt: new Date(Date.now() + 14 * DAY),
+          actor: 'service',
+        });
+        const { run } = await s.acceptBrief({
+          briefId: b.id,
+          version: b.version,
+          sha256: b.sha256,
+          acceptedBy: OWNER,
+          at: new Date(),
+          run: newRun(item),
+          actor: 'service',
+        });
+        await backdate('briefs', b.id, 400);
+        await withAdmin(db.url, async (c) => {
+          await c.query("UPDATE runs SET state = 'done' WHERE id = $1", [run.id]);
+          await c.query("UPDATE work_items SET state = 'merged', updated_at = now() WHERE id = $1", [item.id]);
+        });
+        return item.key;
+      };
+      const before = (await s.mergedUndos()).length;
+      const [first, second] = [await merged(), await merged()];
+      await s.redactBriefs({ olderThan: new Date(Date.now() - 30 * DAY) });
+      const undos = await s.mergedUndos();
+      expect(undos).toHaveLength(before + 2);
+      expect(undos.slice(0, 2)).toEqual([second, first].map((key) => ({ key, undo: body.undo })));
     });
 
     it('review m3: the database clock is a backstop when the service clock runs behind', async () => {

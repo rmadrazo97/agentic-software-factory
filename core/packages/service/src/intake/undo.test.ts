@@ -248,6 +248,19 @@ describe.skipIf(!hasDatabase)('undo', () => {
     }
   }, 60_000);
 
+  it('going back names the requests it takes out, newest first, and not the one of that version', async () => {
+    const w = await world('undo_keys');
+    const at = await w.push({ 'b.ts': 'b\n' });
+    await w.merged(at);
+    const one = await w.merged(await w.push({ 'c.ts': 'c\n' }));
+    await w.push({ 'd.ts': 'd\n' }); // nobody's request
+    const two = await w.merged(await w.push({ 'e.ts': 'e\n' }));
+    const out = await w.undo({ app: 'my-app', to: at });
+    if (out.state !== 'triaged') throw new Error(out.state);
+    const brief = await w.db.store.getLatestBrief((await w.db.store.getWorkItemByKey(out.key))?.id as string);
+    expect(brief?.body.undo).toMatchObject({ kind: 'go-back', changes: 3, keys: [two, one] });
+  }, 60_000);
+
   it('asked twice at once: one request', async () => {
     const w = await world('undo_twice');
     const { key } = await changed(w);

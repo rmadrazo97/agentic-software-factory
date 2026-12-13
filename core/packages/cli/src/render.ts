@@ -118,6 +118,7 @@ export function undoLines(u: NonNullable<BriefView['undo']>): string[] {
     u.kind === 'take-back'
       ? `  takes back ${u.key}: commit ${u.commit}`
       : `  goes back to commit ${u.commit} of ${utcMinute(u.at)} (${u.at}): ${u.changes} change${u.changes === 1 ? '' : 's'} out`,
+    ...(u.kind === 'go-back' && u.keys ? [`  takes back ${u.keys.join(', ')}`] : []),
     `  result: git tree ${u.tree}`,
   ];
 }
@@ -196,9 +197,11 @@ const WHO_WORDS: Readonly<Record<PlainWho, string>> = {
  * V1 plan, item 8: how far a request is, the service's sentence for it, who acts next and why work
  * went back, as the service sent them. '' without them: an older service.
  */
-export function renderPlain({ plain, progress }: Pick<OpenItemRow, 'plain' | 'progress'>): string {
+export function renderPlain(i: Pick<OpenItemRow, 'plain' | 'progress' | 'takenBackBy'>): string {
+  const { plain, progress } = i;
   return [
-    progress ? `${progress.percent}%` : '',
+    // How far it got says nothing once the change is out again.
+    progress && !i.takenBackBy ? `${progress.percent}%` : '',
     plain ? line(plain.text) : '',
     plain ? WHO_WORDS[plain.who] : '',
     progress?.back ? line(progress.back) : '',
@@ -322,7 +325,24 @@ export function renderFactoryStatus(
       if (plain) out.push(`  ${''.padEnd(9)} ${plain}`);
     }
   }
+  const live = lastMerged(s);
+  if (live.length > 0) out.push('', 'Live');
+  for (const i of live) {
+    out.push(`  ${i.key.padEnd(9)} ${line(i.app)}  ${mergedWhat(i)}  ${line(i.title ?? '(no title)')}`);
+  }
   return out.join('\n');
+}
+
+/** How many merged requests `factory status` shows. */
+const LIVE_MAX = 3;
+
+/** The last merged requests, newest first; none from an older service. */
+export const lastMerged = (s: FactoryStatus): OpenItemRow[] => (s.merged ?? []).slice(0, LIVE_MAX);
+
+/** The day a request was merged (nothing moves it after that), and the service's sentence once it was taken back. */
+export function mergedWhat(i: OpenItemRow): string {
+  const on = `merged ${i.updatedAt.slice(0, 10)}`;
+  return i.takenBackBy ? `${on} · ${renderPlain(i)}` : on;
 }
 
 /** GH-104: the status words of a verify that did not finish; null when it did (or no run). */

@@ -37,6 +37,7 @@ import type { FailCheck, Fix } from '../plain/table.js';
 import { handOverStateOf } from '../review/hand-over.js';
 import { reviewKitState } from '../review/kit-notice.js';
 import { mergeWaitOf } from '../review/merge-wait.js';
+import { takenBackBy } from '../undo/taken-back.js';
 import { openBlocker } from './blocked.js';
 import { dailyRunsUsed } from './checks.js';
 import { laneOpenPrLimit } from './limits.js';
@@ -129,7 +130,10 @@ async function factoryStatus(
   const done = await ctx.store.listWorkItems({ states: ['merged'], limit: MERGED_READ_MAX });
   done.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
   const merged: OpenItemRow[] = [];
-  for (const item of done.slice(0, STATUS_MERGED_MAX)) merged.push((await itemRow(ctx, item, agentBriefs)).row);
+  const gone = done.length > 0 ? takenBackBy(await ctx.store.mergedUndos()) : undefined;
+  for (const item of done.slice(0, STATUS_MERGED_MAX)) {
+    merged.push((await itemRow(ctx, item, agentBriefs, undefined, gone)).row);
+  }
   // Decisions 68 and 75: the switch and the review-optional repos, from the applied config.
   const config = ctx.factory.current();
   // P-H1: a review agent that cannot run is said here, not only in the log.
@@ -292,6 +296,7 @@ async function itemRow(
   item: WorkItem,
   agentBriefs: boolean,
   paused?: boolean,
+  gone?: ReadonlyMap<string, string>,
 ): Promise<{ row: OpenItemRow; run: Run | null; brief: Brief | null }> {
   const run = (await ctx.store.listRuns({ workItemId: item.id, limit: 1 }))[0] ?? null;
   const latest = await ctx.store.getLatestBrief(item.id);
@@ -299,6 +304,7 @@ async function itemRow(
   const redacted = latest?.redactedAt ? null : latest;
   const brief = mayShowBrief(item, agentBriefs) ? redacted : null;
   const repo = ctx.factory.current()?.apps[item.app]?.repo ?? null;
+  const takenBack = await takenBackOf(ctx, item, gone);
   return {
     run,
     brief,
@@ -320,10 +326,21 @@ async function itemRow(
       ...v07RunFields(run),
       // GH-104
       verifyIncomplete: run?.verifyIncomplete ?? null,
-      ...(await plainFields(ctx, item, run, redacted, paused)),
+      ...(await plainFields(ctx, item, run, redacted, { paused, takenBack })),
       ...(item.state === 'triaged' && brief?.status === 'draft' ? { questionCount: brief.body.questions.length } : {}),
+      ...(takenBack ? { takenBackBy: takenBack } : {}),
     },
   };
+}
+
+/** The request whose merged undo took this one's change out; `gone`: the answer for every request, when read. */
+async function takenBackOf(
+  ctx: Pick<ServiceContext, 'store'>,
+  item: WorkItem,
+  gone?: ReadonlyMap<string, string>,
+): Promise<string | null> {
+  if (item.state !== 'merged') return null;
+  return (gone ?? takenBackBy(await ctx.store.mergedUndos())).get(item.key) ?? null;
 }
 
 /**
@@ -336,13 +353,13 @@ export async function plainFields(
   item: WorkItem,
   run: Run | null,
   brief: Brief | null,
-  /** Whether the factory is paused, when the caller has read it (the list reads it once). */
-  known?: boolean,
+  /** What the caller has read already: whether the factory is paused, and who took a merged change back. */
+  known: { paused?: boolean | undefined; takenBack?: string | null } = {},
 ): Promise<Pick<OpenItemRow, 'plain' | 'progress'>> {
   const step = run && item.state !== 'merged' ? ((await ctx.store.listSteps({ runId: run.id })).at(-1) ?? null) : null;
   const fix = run && step?.kind === 'fix' ? await latestFix(ctx, run) : null;
   const stands = run?.state === 'queued' || run?.state === 'waiting';
-  const paused = stands && (known ?? (await ctx.store.getFactoryState()).paused);
+  const paused = stands && (known.paused ?? (await ctx.store.getFactoryState()).paused);
   const hand = run ? await handOverStateOf(ctx, ctx.factory.current(), item, run) : null;
   const facts: Facts = {
     item,
@@ -355,6 +372,7 @@ export async function plainFields(
     handOver: hand?.why ?? null,
     approved: run && hand?.approved ? (mergeWaitOf(ctx, run)?.checking ? 'check' : 'other') : null,
     paused,
+    takenBackBy: known.takenBack === undefined ? await takenBackOf(ctx, item) : known.takenBack,
   };
   return { plain: plainOf(facts), progress: progressOf(facts) };
 }

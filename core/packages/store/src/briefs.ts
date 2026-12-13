@@ -1,6 +1,8 @@
 import {
   type Actor,
   type Brief,
+  type BriefUndo,
+  BriefUndoSchema,
   briefSha256,
   // AU-16
   type ClassifiedDraft,
@@ -121,6 +123,19 @@ export async function getAcceptedBrief(db: Db, workItemId: string): Promise<Brie
     workItemId,
   ]);
   return rows[0] ? toBrief(rows[0]) : null;
+}
+
+/** An undo stored in a shape that no longer parses is left out: it names nothing that can be trusted. */
+export async function mergedUndos(db: Db): Promise<{ key: string; undo: BriefUndo }[]> {
+  const rows = await db.query<{ key: string; undo: unknown }>(
+    `SELECT i.key, b.body -> 'undo' AS undo FROM briefs b JOIN work_items i ON i.id = b.work_item_id
+      WHERE i.state = 'merged' AND b.status = 'accepted' AND jsonb_exists(b.body, 'undo')
+      ORDER BY i.updated_at DESC, i.id`,
+  );
+  return rows.flatMap(({ key, undo }) => {
+    const u = BriefUndoSchema.safeParse(undo);
+    return u.success ? [{ key, undo: u.data }] : [];
+  });
 }
 
 export async function acceptBrief(

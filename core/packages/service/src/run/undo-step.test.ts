@@ -133,6 +133,31 @@ describe.skipIf(!hasDatabase)('the undo step', () => {
     await through({ key });
     expect(await branchFile(w, 'main', 'a.ts')).toBe('ONE\ntwo\nthree\nfour\nFIVE\n');
     expect(await branchFile(w, 'main', 'b.ts')).toBe('b\n');
+
+    // `status` says which of them are live, the same in the list and for one request.
+    const says = async (k: string) => {
+      const one = ACTIONS.status.output.parse(await w.http.call('status', { key: k }));
+      const all = ACTIONS.status.output.parse(await w.http.call('status', {}));
+      if (one.kind !== 'item' || all.kind !== 'factory') throw new Error('kind');
+      const row = all.merged?.find((i) => i.key === k);
+      expect([row?.state, row?.takenBackBy, row?.plain]).toEqual(['merged', one.item.takenBackBy, one.item.plain]);
+      return [one.item.takenBackBy, one.item.plain?.text];
+    };
+    const LIVE = [undefined, 'Merged'];
+    const by = (k: string) => [k, `Taken back by ${k}`];
+    const version = (await forge.defaultBranch(repo)).sha;
+    const first = await through({ app: 'my-app', to: undo.commit });
+    const second = await through({ key: first });
+    expect(await says(first)).toEqual(by(second));
+    const third = await through({ key: second });
+    expect([await says(first), await says(second), await says(third)]).toEqual([LIVE, by(third), LIVE]);
+    // Going back to a version takes back every request merged after it.
+    const back = await through({ app: 'my-app', to: version });
+    for (const k of [first, second, third]) expect(await says(k)).toEqual(by(back));
+    expect(await says(key)).not.toEqual(LIVE);
+    // That undone as well: each is as it was before.
+    const last = await through({ key: back });
+    expect([await says(back), await says(first), await says(second)]).toEqual([by(last), LIVE, by(third)]);
   }, 60_000);
 
   it('goes back to a version, and not when another number of changes would go away', async () => {
