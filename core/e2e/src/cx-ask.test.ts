@@ -6,7 +6,7 @@
 // E-ASK-b: a person without read access to an app gets nothing from it (ASK-1).
 // The console asks as the person signed in there. The old host switch is ignored.
 import { ASK_LIMITS, createConsoleApiClient } from '@asf/api';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { dropTemplates, hasDatabase } from './support/db.js';
 import { signIn, tool, tools, value } from './support/mcp.js';
 import { CONSOLE_API_TOKEN, USER_TOKEN, World } from './support/world.js';
@@ -99,8 +99,10 @@ describe.skipIf(!hasDatabase)('(cx) ask: checked quotes from certified context',
     const step = w.sandbox.of('ask')[0];
     expect(step?.worktree.sort()).toEqual(['control/AGENTS.md', 'control/context/glossary.md']);
     expect(step?.input).toMatchObject({ kind: 'ask', scopes: [{ scope: 'control', commit }] });
+    // The answer doesn't wait for its log line, so the line may land just after it.
+    const answered = async () => (await w.events()).find((e) => e.event === 'ask.answered')?.data;
+    await vi.waitFor(async () => expect(await answered()).toEqual({ claims: 2, dropped: 1, repos: 1 }), 5000);
     const events = await w.events();
-    expect(events.find((e) => e.event === 'ask.answered')?.data).toEqual({ claims: 2, dropped: 1, repos: 1 });
     // The question is data: it is stored masked in the ask log only, never in the run log.
     expect(JSON.stringify(events)).not.toContain('refunds take');
   });
