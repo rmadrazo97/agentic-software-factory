@@ -92,6 +92,7 @@ export function renderBrief(key: string, b: BriefView): string {
   });
   // GH-121 spec 2: the outside sources the work reads, so the person accepts them knowingly.
   if (b.network) out.push('', ...networkLines(b.network));
+  if (b.undo) out.push('', ...undoLines(b.undo));
   return out.join('\n');
 }
 
@@ -100,6 +101,22 @@ export function networkLines(n: { sources: readonly { url: string; pin: string }
   return [
     `Needs a network read (${n.sources.length} source${n.sources.length === 1 ? '' : 's'})`,
     ...n.sources.map((s, i) => `  ${i + 1}. ${line(s.url)}  pin: ${line(s.pin)}`),
+  ];
+}
+
+/** A moment as an undo's brief words it (`undoBrief`), so a person can compare the two. */
+export const utcMinute = (at: string): string => `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+
+/**
+ * V1 plan, item 7: what an undo's brief carries beside its words. The accepted hash covers it, so all
+ * of it is shown.
+ */
+export function undoLines(u: NonNullable<BriefView['undo']>): string[] {
+  return [
+    `Undo (by git, on commit ${u.head})`,
+    u.kind === 'take-back'
+      ? `  takes back ${u.key}: commit ${u.commit}`
+      : `  goes back to commit ${u.commit} of ${utcMinute(u.at)} (${u.at}): ${u.changes} change${u.changes === 1 ? '' : 's'} out`,
   ];
 }
 

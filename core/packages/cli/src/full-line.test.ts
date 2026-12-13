@@ -439,7 +439,8 @@ describe('one catalogue (inv-28)', () => {
     ];
     // v1.x ASK (wave 1): `ask`, an optional action (`OPTIONAL_ACTIONS`), hidden from the help: the
     // service serves it only while `DeployConfig.ask` is set.
-    const optional = ['ask'];
+    // V1 plan, item 7: `undo` (`UNDO_ACTION`), the CLI's only, on no list of the catalogue.
+    const optional = ['ask', 'undo'];
     expect(commands.filter((c) => !Object.values(CLI_COMMAND_OF).includes(c)).sort()).toEqual(
       [...local, ...optional].sort(),
     );
