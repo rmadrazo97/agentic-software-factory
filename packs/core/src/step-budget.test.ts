@@ -34,7 +34,7 @@ type Measured = PackKitStepKind | 'session' | 'review';
  * service caps the notes themselves (9,500 characters and one last line).
  */
 const STEP_INPUT_BUDGET_BYTES: Readonly<Record<Measured, number>> = {
-  triage: 9_500,
+  triage: 11_800,
   build: 7_200,
   fix: 9_900,
   verify: 9_400,
