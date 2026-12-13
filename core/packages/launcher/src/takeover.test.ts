@@ -137,6 +137,13 @@ describe('importHits (inv-18: files an instruction file loads on open)', () => {
     expect(hits).toEqual([{ path: 'd/8.md', class: 'instruction', note: 'imported by d/7.md' }]);
   });
 
+  it('starts from an app root’s context files too', async () => {
+    const t = tree({ 'apps/web/context/a.md': '@../notes.md', 'apps/web/notes.md': 'x' });
+    const i = { tree: t.entries, changed: changed('apps/web/notes.md'), readBlob: t.readBlob };
+    expect((await importHits({ ...i, appRoots: ['apps/web'] })).map((h) => h.path)).toEqual(['apps/web/notes.md']);
+    expect(await importHits(i)).toEqual([]);
+  });
+
   it('starts from nested instruction files and .claude markdown too', async () => {
     const t = tree({
       'pkg/CLAUDE.md': '@notes.md',

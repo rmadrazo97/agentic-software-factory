@@ -66,6 +66,8 @@ export interface ExportInput {
   deny: readonly string[];
   /** v0.3: the step's write scope (`writeScopeFor`); null or absent: none beyond step 4. */
   scope?: WriteScope | null;
+  /** The repo's app roots (`appRootsOf`): each one's `context/**` is checked for hidden text. */
+  appRoots?: readonly string[];
 }
 
 const KEPT_CLASS: Record<KeptReason, ForbiddenClass | 'submodule' | 'unexportable' | 'other-app'> = {
@@ -172,7 +174,7 @@ export async function exportTree(i: ExportInput): Promise<ExportResult> {
   }
 
   // Step 5: hidden text added to instruction and skill files, and to what their links reach.
-  const scope = hiddenTextScope(i.entries, resolved);
+  const scope = hiddenTextScope(i.entries, resolved, i.appRoots ?? []);
   const files = new Map<string, Buffer>();
   for (const e of i.entries) if (e.kind === 'file') files.set(e.path, e.content);
   const hidden = new Refusals();
@@ -272,15 +274,16 @@ interface HiddenTextScope {
 function hiddenTextScope(
   entries: readonly WorktreeEntry[],
   resolved: ReadonlyMap<string, LinkResolution>,
+  appRoots: readonly string[],
 ): HiddenTextScope {
   const reached: [string, string][] = [];
   for (const e of entries) {
-    if (e.kind !== 'symlink' || !isHiddenTextScopeFolded(e.path)) continue;
+    if (e.kind !== 'symlink' || !isHiddenTextScopeFolded(e.path, appRoots)) continue;
     const r = resolved.get(e.path);
     if (r?.ok) reached.push([e.path, r.path]);
   }
   return {
-    covers: (path) => isHiddenTextScopeFolded(path) || reached.some(([, to]) => within(path, to)),
+    covers: (path) => isHiddenTextScopeFolded(path, appRoots) || reached.some(([, to]) => within(path, to)),
     retargeted: (parentLinks) =>
       reached.filter(([linkPath]) => {
         const was = parentLinks.get(linkPath);

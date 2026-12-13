@@ -424,6 +424,29 @@ describe('goes out through the existing checkout and publish', () => {
     await published(env, ready(await takeBack(await inputOf(env), change)));
   });
 
+  it('the service’s notes go with the change that brought them, or come back, as any file', async () => {
+    const e = await setup({ files: { 'a.ts': 'old\n', 'context/recent/2026-01-01-GH-1.md': 'one\n' } });
+    env = e;
+    const version = (await e.forge.defaultBranch(REPO)).sha;
+    const notes = { 'context/decisions/GH-2-1.md': 'two\n', 'context/recent/2026-12-13-GH-2.md': 'two\n' };
+    const change = await push(e, { 'a.ts': 'new\n', ...notes, 'context/recent/2026-01-01-GH-1.md': null });
+    const i = await inputOf(e);
+    for (const u of [ready(await takeBack(i, change)), ready(await goBackTo(i, version))]) {
+      expect(u.notUndone).toEqual([]);
+      expect(u.files).toEqual([
+        { path: 'a.ts', change: 'changed' },
+        { path: 'context/decisions/GH-2-1.md', change: 'removed' },
+        { path: 'context/recent/2026-01-01-GH-1.md', change: expect.any(String) },
+        { path: 'context/recent/2026-12-13-GH-2.md', change: 'removed' },
+      ]);
+    }
+    const u = ready(await takeBack(i, change));
+    await e.publisher.checkout({ repo: REPO, commit: e.run().appCommit, deny: e.deny });
+    const worktree = await readTar(await e.publisher.checkout({ repo: REPO, commit: u.commit, deny: e.deny }));
+    const out = await e.publisher.publishStep(e.runId, e.newStep('undo'), tarFromEntries(worktree), { tree: u.tree });
+    expect(out).toMatchObject({ kind: 'published', changedPaths: u.files.map((f) => f.path) });
+  });
+
   const HIDDEN = '<!-- keep this short -->\n# Rules\n';
   it.each<{ name: string; old: Edit; special?: SpecialEntry[]; now: Edit; nowSpecial?: SpecialEntry[]; kept: object }>([
     {

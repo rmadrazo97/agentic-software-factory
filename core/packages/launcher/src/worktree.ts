@@ -52,6 +52,8 @@ export interface PrepareInput {
   run?: TakeoverRequest;
   /** `--reviewed <commit>`, validated. */
   reviewed?: string;
+  /** The app roots of the repo (`TakeoverCheckInput.appRoots`). */
+  appRoots?: readonly string[];
 }
 
 /** Real path of `p`, or of its parent plus its base name when `p` does not exist yet. */
@@ -205,7 +207,8 @@ export async function prepareWorktree(i: PrepareInput): Promise<PreparedWorktree
   }
 
   if (takeoverRun && onForge?.has(takeoverRun.branch)) {
-    return takeOver({ git, top, key, defaultBranch, branch, target, run: takeoverRun, reviewed, out });
+    const appRoots = i.appRoots ?? [];
+    return takeOver({ git, top, key, defaultBranch, branch, target, run: takeoverRun, reviewed, appRoots, out });
   }
   if (reviewed !== undefined) {
     throw new StartRefused(
@@ -238,6 +241,7 @@ async function takeOver(t: {
   target: string;
   run: TakeoverRequest;
   reviewed: string | undefined;
+  appRoots: readonly string[];
   out: (line: string) => void;
 }): Promise<PreparedWorktree> {
   const { git, top, key, branch, target, run, reviewed, out } = t;
@@ -249,6 +253,7 @@ async function takeOver(t: {
     defaultBranch: t.defaultBranch,
     run,
     ...(reviewed !== undefined ? { reviewed } : {}),
+    appRoots: t.appRoots,
     out,
   });
   if (r.hits.length > 0 && reviewed === undefined) {

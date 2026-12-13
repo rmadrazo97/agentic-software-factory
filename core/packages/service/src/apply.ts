@@ -505,11 +505,12 @@ export async function buildConfigView(ctx: ServiceContext, mcpUrl: string): Prom
     apps: cfg
       ? Object.entries(cfg.apps)
           .sort(([a], [b]) => a.localeCompare(b))
-          .map(([name, { repo, triggers }]) => ({
+          .map(([name, { repo, triggers, path }]) => ({
             name,
             repo,
             url: `${GITHUB}/${repo.owner}/${repo.name}`,
             ...(triggers ? { triggers: [...triggers] } : {}),
+            ...(path ? { path } : {}),
           }))
       : [],
     runner: cfg

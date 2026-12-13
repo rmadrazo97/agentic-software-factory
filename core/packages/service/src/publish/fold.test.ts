@@ -112,3 +112,14 @@ describe('inv-12: hidden-text scope is folded too', () => {
     expect(isHiddenTextScopeFolded(p)).toBe(false);
   });
 });
+
+describe('hidden-text scope of an app root', () => {
+  it('holds <app root>/context/**, folded, and no other app’s', () => {
+    const roots = ['', 'apps/web'];
+    for (const p of ['apps/web/context/x.md', 'Apps/web/Context/recent/x.md', 'context/x.md'])
+      expect(isHiddenTextScopeFolded(p, roots), p).toBe(true);
+    for (const p of ['apps/admin/context/x.md', 'apps/web/src/context/x.ts'])
+      expect(isHiddenTextScopeFolded(p, roots), p).toBe(false);
+    expect(isHiddenTextScopeFolded('apps/web/context/x.md')).toBe(false);
+  });
+});
