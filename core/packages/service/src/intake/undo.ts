@@ -17,6 +17,7 @@ import {
   type UndoInput,
   type UndoOutput,
   undoBrief,
+  undoIssueText,
   type WorkItem,
 } from '@asf/api';
 import { ForgeError, git } from '@asf/seams';
@@ -98,7 +99,7 @@ export async function handleUndo(ctx: ServiceContext, input: UndoInput, caller: 
     undo = { kind: 'go-back', commit, at, changes: u.commits.length, head, tree: u.tree };
   }
   const draft = ClassifiedDraftSchema.parse(undoBrief(undo));
-  const made = await requestInTracker(ctx, { app, title: draft.title, body: draft.intent, draft }, caller);
+  const made = await requestInTracker(ctx, { app, title: draft.title, body: undoIssueText(undo), draft }, caller);
   ctx.log.info('intake.undo.offered', { key: made.key, kind, files: u.files.length, notUndone: u.notUndone.length });
   return {
     state: 'triaged',

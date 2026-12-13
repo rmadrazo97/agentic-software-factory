@@ -221,6 +221,33 @@ describe.skipIf(!hasDatabase)('undo', () => {
     expect(await accept(again)).toMatchObject({ state: 'queued' });
   }, 60_000);
 
+  it('asked again by another person: they get their own request, and the first one is as it was', async () => {
+    const w = await world('undo_other_person');
+    const { key } = await changed(w);
+    const first = await w.undo({ key });
+    const { id } = await w.db.store.personId(4242);
+    const other = { ...caller(), person: { opaqueId: id, level: 'ship' } } as ReturnType<typeof caller>;
+    const second = await handleUndo(w.t.ctx, { key }, other);
+    if (first.state !== 'triaged' || second.state !== 'triaged') throw new Error('state');
+    expect(second.key).not.toBe(first.key);
+    expect(await handleUndo(w.t.ctx, { key }, other)).toEqual(second);
+    expect(await w.undo({ key })).toEqual(first);
+  }, 60_000);
+
+  it('the issue of a request says nothing that goes out of date when the app moves on', async () => {
+    const w = await world('undo_issue');
+    const { before, key, commit } = await changed(w);
+    for (const input of [{ key }, { app: 'my-app', to: before }]) {
+      const out = await w.undo(input);
+      if (out.state !== 'triaged') throw new Error(out.state);
+      const { body } = await w.t.ctx.tracker.rawText(out.key);
+      expect(body).toContain(('key' in input ? commit : before).slice(0, 12));
+      const { sha } = await w.forge.defaultBranch(w.repo);
+      expect(body).not.toContain(sha.slice(0, 12));
+      expect(body).not.toMatch(/\d+ changes/);
+    }
+  }, 60_000);
+
   it('asked twice at once: one request', async () => {
     const w = await world('undo_twice');
     const { key } = await changed(w);

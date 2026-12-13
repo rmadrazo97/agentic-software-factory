@@ -9,7 +9,7 @@ import {
   type UndoInput,
   undoBrief,
 } from '@asf/api';
-import { git } from '@asf/seams';
+import { git, readTar, tarFromEntries } from '@asf/seams';
 import { FakeTracker } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Publisher } from '../context.js';
@@ -275,6 +275,40 @@ describe.skipIf(!hasDatabase)('the undo step', () => {
       headSha: pushed?.headSha,
       prNumber: expect.any(Number),
     });
+  }, 60_000);
+
+  it('a pushed commit with other files than the accepted ones gets no pull request', async () => {
+    const { w, undo } = await undoWorld('undo_pushed_other');
+    const { run } = await queuedRun(w, draftOf(undo));
+    const open = w.forge.openOrUpdatePR.bind(w.forge);
+    w.forge.openOrUpdatePR = async () => {
+      const fromSha = await w.forge.pushAs(w.repo, run.branch, { authorId: OWNER.id, files: { 'extra.ts': 'x\n' } });
+      await w.store.updateRun(run.id, { headSha: fromSha });
+      await w.store.requeueRun({ runId: run.id, fromSha, stepCapMs: 60_000, now: new Date(), actor: 'service' });
+      throw new Error('gone');
+    };
+    await w.run.worker.tick();
+    w.forge.openOrUpdatePR = open;
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'queued', prNumber: null });
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'preflight', prNumber: null });
+    const ended = await w.store.latestRunLog({ runId: run.id, event: 'run.transition' });
+    expect(ended?.data).toMatchObject({ to: 'failed', check: 'undo-moved' });
+  }, 60_000);
+
+  it('other files than the accepted ones at the last moment: nothing is pushed', async () => {
+    const { w, undo } = await undoWorld('undo_other_files');
+    const { run } = await queuedRun(w, draftOf(undo));
+    const { publisher } = w.ctx;
+    const publish = publisher.publishStep.bind(publisher);
+    publisher.publishStep = async (runId, stepId, worktree, extras) => {
+      const entries = await readTar(worktree);
+      const a = entries.find((e) => e.path === 'a.ts') as { content: Buffer };
+      a.content = Buffer.from('other\n');
+      return publish(runId, stepId, tarFromEntries(entries), extras);
+    };
+    await w.run.worker.tick();
+    await expectMoved(w, run.id);
   }, 60_000);
 
   it('published just before a crash: straight to CI, not worked out again', async () => {
