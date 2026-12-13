@@ -245,6 +245,12 @@ export const OpenItemRowSchema = z
     ...V07StatusFields,
     ...VerifyIncompleteStatusField,
     ...PlainStatusFields,
+    /**
+     * How many questions the draft that waits for its first accept leaves open (0: none): with some, it is
+     * accepted with their answers (`adjust`). Absent: no such draft, one this door does not show, or an
+     * older service.
+     */
+    questionCount: z.number().int().nonnegative().optional(),
   })
   .strict();
 export type OpenItemRow = z.infer<typeof OpenItemRowSchema>;

@@ -227,6 +227,10 @@ describe.skipIf(!hasDatabase)('status: the sentence and the percentage', () => {
     await redraft(w, { ...asks, id: ref.workItemId }, asking);
     expect(await plainOf(w, 'GH-9001')).toEqual(ACCEPT);
 
+    // How many questions: the list and one request name the same command with it.
+    const counts = (await factory(w)).items.map((i) => [i.key, i.questionCount]);
+    expect(Object.fromEntries(counts)).toEqual({ [asks.key]: 1, [ready.key]: 0, 'GH-9001': 1 });
+
     // After the last round of answers the factory asks no more: only the owner's accept moves it.
     for (let n = 1; n < QUESTION_ROUNDS_BACKSTOP; n += 1) await redraft(w, asks, asking);
     expect((await plainOf(w, asks.key)).plain?.who).toBe('requester');

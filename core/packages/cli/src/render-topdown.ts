@@ -152,13 +152,17 @@ export function needOf(i: {
   waitKind: string | null;
   prUrl: string | null;
   plain?: OpenItem['plain'];
+  questionCount?: number | undefined;
 }): Need | null {
   // V1 plan, item 8: the service says the factory acts next (it still checks the change): nobody waits.
   if (i.plain?.who === 'factory') return null;
-  // The list does not carry the number of questions.
-  if (i.state === 'triaged' && i.plain?.who === 'requester')
-    return { what: 'answer and accept', next: answerDraftCommand(i.key) };
-  if (i.state === 'triaged') return { what: 'accept', next: acceptCommand(i.key) };
+  if (i.state === 'triaged') {
+    // An older service gives no number of questions; that there are some shows in who acts next.
+    const asks = i.questionCount === undefined && i.plain?.who === 'requester';
+    return asks
+      ? { what: 'answer and accept', next: answerDraftCommand(i.key) }
+      : draftNext(i.key, i.questionCount ?? 0);
+  }
   if (i.runState !== 'waiting') return null;
   // The factory waits for the tests itself, unless it handed the change over meanwhile (a conflict).
   const handed = i.waitKind === 'ci' && i.plain?.who === 'owner';

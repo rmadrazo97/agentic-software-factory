@@ -321,6 +321,7 @@ async function itemRow(
       // GH-104
       verifyIncomplete: run?.verifyIncomplete ?? null,
       ...(await plainFields(ctx, item, run, redacted, paused)),
+      ...(item.state === 'triaged' && brief?.status === 'draft' ? { questionCount: brief.body.questions.length } : {}),
     },
   };
 }
