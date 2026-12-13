@@ -54,6 +54,7 @@ import { OperatorSessionRowSchema, ReplayViewSchema, RunnerNameSchema } from './
 // AU-17: the rule suggestions' optional action.
 import { LearnSuggestionsInputSchema, LearnSuggestionsOutputSchema } from './learn.js';
 import { PACK_REFUSALS } from './pack.js';
+import { PLAIN_TEXT_MAX, PlainStatusFields } from './plain.js';
 import { EVIDENCE_STATES, PERSON_CLOSE_REASONS } from './raise.js';
 import {
   APP_REVIEWS,
@@ -208,6 +209,9 @@ const VerifyIncompleteStatusField = {
   verifyIncomplete: z.enum(VERIFY_INCOMPLETE_CAUSES).nullable().optional(),
 } as const;
 
+/** V1 plan: the newest merged requests factory `status` lists beside the open ones. */
+export const STATUS_MERGED_MAX = 20;
+
 /** One open item, for `status` with no key (and the Slack door's state-change notices). */
 export const OpenItemRowSchema = z
   .object({
@@ -227,6 +231,7 @@ export const OpenItemRowSchema = z
     ...V06StatusFields,
     ...V07StatusFields,
     ...VerifyIncompleteStatusField,
+    ...PlainStatusFields,
   })
   .strict();
 export type OpenItemRow = z.infer<typeof OpenItemRowSchema>;
@@ -279,6 +284,18 @@ export type SessionLaneCount = z.infer<typeof SessionLaneCountSchema>;
 const ControlPrSchema = z.object({ number: z.number().int().positive(), url }).strict();
 
 /**
+ * V1 plan, item 4: the hand-over of a change the factory has finished with. `ready`: only the
+ * approval is left; `decision`: something is open that a person decides. `reason` is the fixed
+ * sentence that says what (never an agent's words). Absent: not handed over, or an older service.
+ */
+export const HAND_OVER_STATES = ['ready', 'decision'] as const;
+export type HandOverState = (typeof HAND_OVER_STATES)[number];
+const HandOverSchema = z
+  .object({ state: z.enum(HAND_OVER_STATES), reason: z.string().min(1).max(PLAIN_TEXT_MAX) })
+  .strict();
+export type HandOver = z.infer<typeof HandOverSchema>;
+
+/**
  * A "Needs you" row. `id` is stable across calls while the row means the same thing, so a door
  * can diff two answers (Slack notifications): `brief:<key>:<version>`, `run-pr:<runId>:<tier>`,
  * `failed-run:<runId>`, `failed-triage:<key>`, `session-pr:<app>:<number>`,
@@ -325,8 +342,12 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       controlPr: ControlPrSchema.optional(),
       /** AU-12: the pull request conflicts with its base and the service handed it to a person. */
       needs: z.literal('conflict').optional(),
+      handOver: HandOverSchema.optional(),
     })
-    .strict(),
+    .strict()
+    .refine((r) => r.needs !== 'conflict' || r.handOver?.state !== 'ready', {
+      message: 'a conflict a person must solve is never ready',
+    }),
   z
     .object({
       kind: z.literal('failed-run'),
@@ -353,6 +374,8 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
         })
         .strict()
         .optional(),
+      /** V1 plan: always `decision` here: a failed run is never ready. */
+      handOver: HandOverSchema.extend({ state: z.literal('decision') }).optional(),
     })
     .strict(),
   /**
@@ -882,6 +905,29 @@ export const DigestViewSchema = z
     security: DigestSecuritySchema.optional(),
     /** v0.8 agentic defence: the alert line (`AlertWeekCounts`). Absent while no hook source exists. */
     alerts: AlertWeekCountsSchema.optional(),
+    /**
+     * V1 plan, item 9: the three numbers of the Results page, over the `merged` requests of the
+     * heartbeat's window. `timesNeeded`: how often somebody had to act per merged request (the
+     * mean); `hoursToLive`: from the request to its merge (the median); `waitingShare`: the part of
+     * that time spent waiting for somebody (0 to 1). `merged` is heartbeat number 1's count;
+     * `hoursToLive` is not its number 2, which starts at the accept and so leaves out the wait for it.
+     * Factory totals, never per person. Null: not known, or hidden by the heartbeat's rules (every
+     * number when the window is `countsOnly`; `timesNeeded` and `waitingShare`, as numbers 4 and 7,
+     * under three reviewers, inv-74). Never shown as zero. Optional only so an older service's answer
+     * parses.
+     */
+    results: z
+      .object({
+        merged: z.number().int().nonnegative(),
+        timesNeeded: z.number().nonnegative().nullable(),
+        hoursToLive: z.number().nonnegative().nullable(),
+        waitingShare: z.number().min(0).max(1).nullable(),
+      })
+      .strict()
+      .refine((r) => r.merged > 0 || (r.timesNeeded === null && r.hoursToLive === null && r.waitingShare === null), {
+        message: 'no merged request: every number is null',
+      })
+      .optional(),
   })
   .strict();
 export type DigestView = z.infer<typeof DigestViewSchema>;
@@ -1120,6 +1166,11 @@ export const ACTIONS = {
             .strict()
             .nullable(),
           items: z.array(OpenItemRowSchema),
+          /**
+           * V1 plan: the last merged requests, newest first (`items` holds open ones only). Optional
+           * only so an older service's answer parses.
+           */
+          merged: z.array(OpenItemRowSchema).max(STATUS_MERGED_MAX).optional(),
           /**
            * Decisions 68 and 75: the switch and which repos are review-optional. Absent: no
            * applied config, or an older service's answer.

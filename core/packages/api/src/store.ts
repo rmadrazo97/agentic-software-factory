@@ -720,8 +720,13 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
    * start checks pass and the caller moves it to `running`. Two workers never claim one row.
    */
   claimNextRun(i: { workerId: string; now: Date; leaseMs: number }): Promise<Run | null>;
-  /** Clears the claim (start checks failed; the run stays queued). No-op if another worker holds it. */
-  releaseClaim(runId: string, workerId: string): Promise<void>;
+  /**
+   * Clears the claim (start checks failed; the run stays queued). No-op if another worker holds it.
+   * V1 plan: with `holdUntil` the run is not claimed again before that time (the caller's clock, as
+   * `claimNextRun`'s `now`): the claim stays `workerId`'s and ends then, so `releaseClaims` at
+   * start-up clears the hold too.
+   */
+  releaseClaim(runId: string, workerId: string, holdUntil?: Date): Promise<void>;
   /**
    * v0.8 agentic defence (inv-86, VS-3): the one excepted version, set once, before the sandbox files
    * name it; logs `cooldown.excepted {runs}`. Refused (`StoreConflictError` 'state') unless a live

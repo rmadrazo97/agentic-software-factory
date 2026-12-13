@@ -7,6 +7,7 @@
 import { z } from 'zod';
 import { type ChatUserKey, ChatUserKeySchema, SlackUserIdSchema, SlackWorkspaceIdSchema } from './door.js';
 import { AppNameSchema, PersonIdSchema, WorkItemKeySchema } from './ids.js';
+import { PlainStatusFields } from './plain.js';
 import { ITEM_STATES } from './states.js';
 import { STEP_LIMITS } from './steps.js';
 
@@ -105,13 +106,17 @@ export const ChatLinkCodeOutputSchema = z
 export const ChatUnlinkInputSchema = z.object({ chatUser: ChatUserKeySchema }).strict();
 export const ChatUnlinkOutputSchema = z.object({ unlinked: z.boolean() }).strict();
 
-/** What a team member sees of one item, in their own DM: narrower than the owner's item view. */
+/**
+ * What a team member sees of one item, in their own DM: narrower than the owner's item view, with the
+ * same sentence and percentage (V1 plan, item 8).
+ */
 export const TeamItemViewSchema = z
   .object({
     key: WorkItemKeySchema,
     app: AppNameSchema,
     state: z.enum(ITEM_STATES),
     title: z.string().max(STEP_LIMITS.title).nullable(),
+    ...PlainStatusFields,
   })
   .strict();
 export type TeamItemView = z.infer<typeof TeamItemViewSchema>;

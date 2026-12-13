@@ -144,6 +144,15 @@
 // schema, stdin, goldens and the session text are unchanged. Re-recorded for those four hashes only,
 // for the owner's accepted brief.
 //
+// Factory line V1, A1 (the contract first; nothing here fills a field yet). Optional fields only, so
+// every answer from before still parses: `status` rows + `plain {text, who}` and `progress {percent,
+// step, back?}`, and the factory answer + `merged` (the last 20 merged requests); `needsYou`
+// `run-pr` and `failed-run` rows + `handOver {state, reason}`; the fix input + `failures` (what a
+// red test said), which `getStepInput` returns; `digest` + `results` (the three numbers). Only those
+// four output schemas' hashes moved (the log's `verify.done` + `open` moves none); every input, every
+// other output, every MCP tool's listed schema, stdin, goldens, the kit and the session text are
+// unchanged. Re-recorded for those four only, for the owner's approved plan.
+//
 // GH-132 (GH-115 part 3: the owner's adjust, cancel and answer on the CLI and the console): two new
 // actions, `adjust` (`POST /v1/adjust`) and `cancel` (`POST /v1/cancel`), held by `cli` and
 // `console` only (no MCP tool), and the console door gains `answer`. The `answer` input gains the

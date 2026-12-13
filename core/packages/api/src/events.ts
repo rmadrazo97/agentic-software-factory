@@ -638,6 +638,11 @@ export const LOG_EVENTS = {
       statusSet: z.enum(CHECK_STATUSES).nullable(),
       /** GH-104 spec 2: the verify step's turn budget; absent on rows written before it. */
       turns: z.number().int().positive().optional(),
+      /**
+       * V1 plan: the numbers (from 1, in the brief's order) of the acceptance criteria verify did not
+       * find met: `no`, `unclear` or not answered. Empty: all met. Absent on rows written before it.
+       */
+      open: z.array(z.number().int().min(1).max(STEP_LIMITS.acceptanceMax)).max(STEP_LIMITS.acceptanceMax).optional(),
     })
     .strict(),
   /**

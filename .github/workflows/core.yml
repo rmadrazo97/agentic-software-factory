@@ -31,10 +31,15 @@ env:
 # factory's CI credential check accepts it; a literal label, never an expression, which that check
 # refuses. To go back to GitHub's runners, set every job's runs-on to ubuntu-24.04.
 jobs:
+  # One install, then three groups that each ran on a clean machine of their own before: lint and
+  # licences as the normal user, Envoy, then sshd and setup. The root groups come last because they
+  # change the machine and leave root-owned files. A group runs when Build passed, also after an
+  # earlier group failed; a failed step still fails the job (never `continue-on-error`). The other
+  # steps of a root group need only that group's first step, by its `id`.
   checks:
-    name: Biome, tsc, dependency-cruiser, licences, validate, pack lint, shellcheck
+    name: Lint, licences, Envoy and sshd (root)
     runs-on: asf-ci
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,10 +54,12 @@ jobs:
           cache-dependency-path: core/pnpm-lock.yaml
       - name: Install
         run: pnpm install --frozen-lockfile
-      - name: Install shellcheck
-        run: command -v shellcheck || { sudo apt-get update && sudo apt-get install -y shellcheck; }
-      - name: tsc
+      - name: Build
+        id: build
         run: pnpm run build
+      # A fresh VM may still run its own updates: `update` is tried for two minutes and then fails, `install` waits up to five.
+      - name: Install shellcheck
+        run: command -v shellcheck || { n=0; until sudo apt-get update; do n=$((n + 1)); [ "$n" -lt 12 ] || exit 1; sleep 10; done; sudo apt-get -o DPkg::Lock::Timeout=300 install -y shellcheck; }
       - name: Biome and shellcheck
         run: pnpm run lint
       - name: dependency-cruiser
@@ -64,6 +71,90 @@ jobs:
       - name: Pack lint
         if: hashFiles('packs/core/src/lint.ts') != ''
         run: pnpm --filter @asf/pack-core run lint:pack
+      # v0.6 (plan-v0.6 §3.3 "Validation", V6-5; request V6-5 3): the pinned Envoy, by checksum. As root
+      # with nftables and util-linux, `@asf/proxy`'s tests run `envoy --mode validate` on the rendered
+      # configs and `proxyContract` on EnvoyRunner with the real binary (Envoy as uid 65534 under the
+      # generated host firewall); without them those cases report skipped, never passed.
+      - name: Envoy 1.34.1 (the release binary, by its published sha256), nftables, util-linux
+        id: envoy
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          # Pinned per architecture (checksums from envoy's release checksums.txt.asc); see the actionlint step.
+          case "$(uname -m)" in
+            x86_64) envoy_arch=x86_64; envoy_sha=88264d651876a9ad28aa7e098e3df843570404cf60b6ce968c4496ca4a2b6e9d ;;
+            aarch64) envoy_arch=aarch_64; envoy_sha=eeff4ac07750205e1d125b2f4cfc6c24d9e9c5f2c99374d0e2d0a0cf0aac79bb ;;
+            *) echo "no pinned envoy for $(uname -m)" >&2; exit 1 ;;
+          esac
+          curl -fsSL -o "$RUNNER_TEMP/envoy" \
+            "https://github.com/envoyproxy/envoy/releases/download/v1.34.1/envoy-1.34.1-linux-${envoy_arch}"
+          echo "$envoy_sha  $RUNNER_TEMP/envoy" | sha256sum -c -
+          sudo install -m 0755 -o root -g root "$RUNNER_TEMP/envoy" /usr/local/bin/envoy
+          echo "ENVOY_BIN=/usr/local/bin/envoy" >> "$GITHUB_ENV"
+          n=0; until sudo apt-get update; do n=$((n + 1)); [ "$n" -lt 12 ] || exit 1; sleep 10; done
+          sudo apt-get -o DPkg::Lock::Timeout=300 install -y nftables util-linux
+      - name: Proxy tests as root (envoy --mode validate, proxyContract on EnvoyRunner)
+        if: ${{ !cancelled() && steps.envoy.outcome == 'success' }}
+        run: sudo -E env "PATH=$PATH" pnpm --filter @asf/proxy test
+      - name: The host firewall script (print, and install and check in a throwaway network namespace)
+        if: ${{ !cancelled() && steps.envoy.outcome == 'success' }}
+        run: |
+          bash scripts/envoy-firewall.sh print --uid 65534
+          sudo unshare -n bash -c 'ip link set lo up && bash scripts/envoy-firewall.sh install --uid 65534 \
+            && bash scripts/envoy-firewall.sh check --uid 65534'
+      # Mirrors plan §3 on the runner: asf-run holds nothing; asf-ctl is the ssh login, its key
+      # forced to `sudo /usr/local/lib/asf/asf-runner`, the one sudoers line.
+      - name: sshd, users and the runner
+        id: sshd
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          n=0; until sudo apt-get update; do n=$((n + 1)); [ "$n" -lt 12 ] || exit 1; sleep 10; done
+          sudo apt-get -o DPkg::Lock::Timeout=300 install -y openssh-server
+          sudo useradd --create-home --shell /bin/bash asf-run
+          sudo useradd --create-home --shell /bin/bash asf-ctl
+          key="$RUNNER_TEMP/asf-ctl"
+          ssh-keygen -q -t ed25519 -N '' -f "$key"
+          echo "ASF_SSH_KEY=$key" >> "$GITHUB_ENV"
+          echo "ASF_SSH_TARGET=asf-ctl@localhost" >> "$GITHUB_ENV"
+          sudo install -d -m 0700 -o asf-ctl -g asf-ctl /home/asf-ctl/.ssh
+          echo "command=\"sudo /usr/local/lib/asf/asf-runner\",no-pty,no-agent-forwarding,no-X11-forwarding $(cat "$key.pub")" \
+            | sudo tee /home/asf-ctl/.ssh/authorized_keys >/dev/null
+          sudo chown asf-ctl:asf-ctl /home/asf-ctl/.ssh/authorized_keys
+          sudo chmod 0600 /home/asf-ctl/.ssh/authorized_keys
+          printf '%s\n' \
+            'Defaults!/usr/local/lib/asf/asf-runner env_keep += "SSH_ORIGINAL_COMMAND"' \
+            'asf-ctl ALL=(root) NOPASSWD: /usr/local/lib/asf/asf-runner' \
+            | sudo tee /etc/sudoers.d/asf >/dev/null
+          sudo chmod 0440 /etc/sudoers.d/asf
+          sudo visudo -cf /etc/sudoers.d/asf
+          if [ -f vm/asf-runner ]; then
+            sudo install -D -m 0755 -o root -g root vm/asf-runner /usr/local/lib/asf/asf-runner
+          fi
+          sudo systemctl start ssh
+          mkdir -p ~/.ssh
+          ssh-keyscan -t ed25519 localhost >> ~/.ssh/known_hosts
+          # sudo -E keeps HOME today; pin the path anyway (root ssh reads its passwd home otherwise).
+          echo "ASF_SSH_KNOWN_HOSTS=$HOME/.ssh/known_hosts" >> "$GITHUB_ENV"
+          # Turns the root cases of the steps below on; without it they report skipped.
+          echo "ASF_ROOT_TESTS=1" >> "$GITHUB_ENV"
+      - name: Runner script tests
+        if: ${{ !cancelled() && steps.sshd.outcome == 'success' && hashFiles('core/vm/asf-runner.test.sh') != '' }}
+        run: sudo -E bash vm/asf-runner.test.sh
+      # v0.6 (request V6-6 2): the seat box's runner, root cases (a throwaway account, a canary
+      # login): the pinned binary only, the home reset, the kill.
+      - name: Seat runner script tests (root)
+        if: ${{ !cancelled() && steps.sshd.outcome == 'success' && hashFiles('core/packages/seat-box/vm/asf-seat-runner.test.sh') != '' }}
+        run: sudo -E bash packages/seat-box/vm/asf-seat-runner.test.sh
+      - name: Seat box package, root cases included
+        if: ${{ !cancelled() && steps.sshd.outcome == 'success' && hashFiles('core/packages/seat-box/src/**/*.test.ts') != '' }}
+        run: sudo -E env "PATH=$PATH" pnpm --filter @asf/seat-box test
+      - name: sandboxVmContract over ssh
+        if: ${{ !cancelled() && steps.sshd.outcome == 'success' && hashFiles('core/packages/sandbox-poc/src/**/*.test.ts') != '' }}
+        run: sudo -E env "PATH=$PATH" pnpm --filter @asf/sandbox-poc test
+      - name: Setup --no-github, twice
+        if: ${{ !cancelled() && steps.sshd.outcome == 'success' && hashFiles('core/scripts/poc-setup.sh') != '' }}
+        run: |
+          sudo -E env "PATH=$PATH" bash scripts/poc-setup.sh --no-github --no-slack
+          sudo -E env "PATH=$PATH" bash scripts/poc-setup.sh --no-github --no-slack
 
   test:
     name: Unit, contract, store and e2e
@@ -129,123 +220,3 @@ jobs:
       # @asf/release build or actionlint fails, never skips.
       - name: Kit (packs/kit) tests, promote.sh included
         run: node --test '../packs/kit/test/*.test.mjs'
-
-  sshd:
-    name: Runner and VM contract through sshd (root)
-    runs-on: asf-ci
-    timeout-minutes: 30
-    env:
-      ASF_ROOT_TESTS: '1'
-      ASF_SSH_TARGET: asf-ctl@localhost
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: core/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-          cache-dependency-path: core/pnpm-lock.yaml
-      - name: Install
-        run: pnpm install --frozen-lockfile
-      - name: Build
-        run: pnpm run build
-      # Mirrors plan §3 on the runner: asf-run holds nothing; asf-ctl is the ssh login, its key
-      # forced to `sudo /usr/local/lib/asf/asf-runner`, the one sudoers line.
-      - name: sshd, users and the runner
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y openssh-server
-          sudo useradd --create-home --shell /bin/bash asf-run
-          sudo useradd --create-home --shell /bin/bash asf-ctl
-          key="$RUNNER_TEMP/asf-ctl"
-          ssh-keygen -q -t ed25519 -N '' -f "$key"
-          echo "ASF_SSH_KEY=$key" >> "$GITHUB_ENV"
-          sudo install -d -m 0700 -o asf-ctl -g asf-ctl /home/asf-ctl/.ssh
-          echo "command=\"sudo /usr/local/lib/asf/asf-runner\",no-pty,no-agent-forwarding,no-X11-forwarding $(cat "$key.pub")" \
-            | sudo tee /home/asf-ctl/.ssh/authorized_keys >/dev/null
-          sudo chown asf-ctl:asf-ctl /home/asf-ctl/.ssh/authorized_keys
-          sudo chmod 0600 /home/asf-ctl/.ssh/authorized_keys
-          printf '%s\n' \
-            'Defaults!/usr/local/lib/asf/asf-runner env_keep += "SSH_ORIGINAL_COMMAND"' \
-            'asf-ctl ALL=(root) NOPASSWD: /usr/local/lib/asf/asf-runner' \
-            | sudo tee /etc/sudoers.d/asf >/dev/null
-          sudo chmod 0440 /etc/sudoers.d/asf
-          sudo visudo -cf /etc/sudoers.d/asf
-          if [ -f vm/asf-runner ]; then
-            sudo install -D -m 0755 -o root -g root vm/asf-runner /usr/local/lib/asf/asf-runner
-          fi
-          sudo systemctl start ssh
-          mkdir -p ~/.ssh
-          ssh-keyscan -t ed25519 localhost >> ~/.ssh/known_hosts
-          # sudo -E keeps HOME today; pin the path anyway (root ssh reads its passwd home otherwise).
-          echo "ASF_SSH_KNOWN_HOSTS=$HOME/.ssh/known_hosts" >> "$GITHUB_ENV"
-      - name: Runner script tests
-        if: hashFiles('core/vm/asf-runner.test.sh') != ''
-        run: sudo -E bash vm/asf-runner.test.sh
-      # v0.6 (request V6-6 2): the seat box's runner, root cases (a throwaway account, a canary
-      # login): the pinned binary only, the home reset, the kill.
-      - name: Seat runner script tests (root)
-        if: hashFiles('core/packages/seat-box/vm/asf-seat-runner.test.sh') != ''
-        run: sudo -E bash packages/seat-box/vm/asf-seat-runner.test.sh
-      - name: Seat box package, root cases included
-        if: hashFiles('core/packages/seat-box/src/**/*.test.ts') != ''
-        run: sudo -E env "PATH=$PATH" pnpm --filter @asf/seat-box test
-      - name: sandboxVmContract over ssh
-        if: hashFiles('core/packages/sandbox-poc/src/**/*.test.ts') != ''
-        run: sudo -E env "PATH=$PATH" pnpm --filter @asf/sandbox-poc test
-      - name: Setup --no-github, twice
-        if: hashFiles('core/scripts/poc-setup.sh') != ''
-        run: |
-          sudo -E env "PATH=$PATH" bash scripts/poc-setup.sh --no-github --no-slack
-          sudo -E env "PATH=$PATH" bash scripts/poc-setup.sh --no-github --no-slack
-
-  # v0.6 (plan-v0.6 §3.3 "Validation", V6-5; request V6-5 3): the pinned Envoy, by checksum. As root
-  # with nftables and util-linux, `@asf/proxy`'s tests run `envoy --mode validate` on the rendered
-  # configs and `proxyContract` on EnvoyRunner with the real binary (Envoy as uid 65534 under the
-  # generated host firewall); without them those cases report skipped, never passed.
-  envoy:
-    name: Envoy (pinned) - validate and proxyContract on EnvoyRunner (root)
-    runs-on: asf-ci
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: core/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-          cache-dependency-path: core/pnpm-lock.yaml
-      - name: Install
-        run: pnpm install --frozen-lockfile
-      - name: Build
-        run: pnpm run build
-      - name: Envoy 1.34.1 (the release binary, by its published sha256), nftables, util-linux
-        run: |
-          # Pinned per architecture (checksums from envoy's release checksums.txt.asc); see the actionlint step.
-          case "$(uname -m)" in
-            x86_64) envoy_arch=x86_64; envoy_sha=88264d651876a9ad28aa7e098e3df843570404cf60b6ce968c4496ca4a2b6e9d ;;
-            aarch64) envoy_arch=aarch_64; envoy_sha=eeff4ac07750205e1d125b2f4cfc6c24d9e9c5f2c99374d0e2d0a0cf0aac79bb ;;
-            *) echo "no pinned envoy for $(uname -m)" >&2; exit 1 ;;
-          esac
-          curl -fsSL -o "$RUNNER_TEMP/envoy" \
-            "https://github.com/envoyproxy/envoy/releases/download/v1.34.1/envoy-1.34.1-linux-${envoy_arch}"
-          echo "$envoy_sha  $RUNNER_TEMP/envoy" | sha256sum -c -
-          sudo install -m 0755 -o root -g root "$RUNNER_TEMP/envoy" /usr/local/bin/envoy
-          echo "ENVOY_BIN=/usr/local/bin/envoy" >> "$GITHUB_ENV"
-          sudo apt-get update
-          sudo apt-get install -y nftables util-linux
-      - name: Proxy tests as root (envoy --mode validate, proxyContract on EnvoyRunner)
-        run: sudo -E env "PATH=$PATH" pnpm --filter @asf/proxy test
-      - name: The host firewall script (print, and install and check in a throwaway network namespace)
-        run: |
-          bash scripts/envoy-firewall.sh print --uid 65534
-          sudo unshare -n bash -c 'ip link set lo up && bash scripts/envoy-firewall.sh install --uid 65534 \
-            && bash scripts/envoy-firewall.sh check --uid 65534'

@@ -103,6 +103,10 @@ export const STEP_LIMITS = {
   listItem: 300,
   failedChecksMax: 50,
   checkName: 200,
+  /** V1 plan: the test failures a fix step sees (`FixInput.failures`): how many, and each text's length. */
+  failuresMax: 20,
+  failureTitle: 300,
+  failureMessage: 2000,
   /** Bytes of unified diff given to verify; longer diffs are cut and `diffTruncated` is true. */
   diffBytes: 200 * 1024,
   /** The request text a door may send. */
@@ -726,6 +730,26 @@ export const FixInputSchema = z
     failedChecks: z
       .array(z.object({ name: text(STEP_LIMITS.checkName), conclusion: z.enum(CHECK_STATUSES) }).strict())
       .max(STEP_LIMITS.failedChecksMax),
+    /**
+     * V1 plan, item 3b: what the failed checks said about themselves (their annotations on the pull
+     * request's head): the check, the place, the test's name (`title`) and the message, masked and
+     * cut. Untrusted data from the app's own tests, never instructions. A `path` that is not inside the
+     * repo must be sent as null, or the whole input is refused. Absent: none could be read.
+     */
+    failures: z
+      .array(
+        z
+          .object({
+            check: text(STEP_LIMITS.checkName),
+            path: relPath.nullable(),
+            line: z.number().int().positive().nullable(),
+            title: text(STEP_LIMITS.failureTitle).nullable(),
+            message: text(STEP_LIMITS.failureMessage),
+          })
+          .strict(),
+      )
+      .max(STEP_LIMITS.failuresMax)
+      .optional(),
     /** The owner's "request changes" review, masked. Absent when the fix is for red checks only. */
     reviewText: z.string().max(STEP_LIMITS.reviewText).optional(),
     // AU-12: a conflict fix. The checkout is the merge of `baseSha` (the base branch head) into
