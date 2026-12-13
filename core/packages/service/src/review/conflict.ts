@@ -7,7 +7,8 @@
 // When the budget is spent, or the step fails, leaves conflict markers, or the merge cannot be
 // made, the pull request is handed to a person: one `conflict.needs_you` row per head, and the
 // item shows "needs you: conflict". The run keeps waiting (never failed for it); a push to the
-// branch (the person's resolution) moves the head, and the poller carries on from there.
+// branch (the person's resolution) moves the head, and the poller carries on from there. A step that
+// reports a blocker parks the run `blocked` instead, as a checks or review fix does (`parkFix`).
 //
 // S-M5 (whole-release review): an unattended step that pushes a merge commit needs a switch. It
 // runs only while `policy.conflictSteps` is set (its budget), or `fixSteps` is set, or the autopilot
@@ -42,6 +43,7 @@ import {
   ciWaitExpiry,
   errorName,
   failRun,
+  parkFix,
   runIs,
   runRow,
   runStep,
@@ -218,7 +220,10 @@ export async function conflictPhase(ctx: ServiceContext, f: ConflictFacts): Prom
   const { result } = outcome;
   if (result.killed) return;
   const report = !result.timedOut && result.result.ok ? StepReportSchema.safeParse(result.result.structured) : null;
-  if (!report?.success || !result.worktree) return backToWaiting('step-failed');
+  if (!report?.success) return backToWaiting('step-failed');
+  // Nothing is published, and the next tick starts no other step: the run waits for the owner.
+  if (report.data.blocker) return parkFix(ctx, f, result.stepId, report.data.blocker);
+  if (!result.worktree) return backToWaiting('step-failed');
   const worktree = result.worktree;
   const p = await ctx.steps.holdLive(
     { runId: run.id, workItemId: run.workItemId, stepId: result.stepId },
