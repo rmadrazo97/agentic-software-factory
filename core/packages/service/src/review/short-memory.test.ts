@@ -198,9 +198,26 @@ d('short memory', () => {
     expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'ci', fixSteps: 2 });
   });
 
+  it('a build redone after a crash that found its work published: the fix is told of the try that published', async () => {
+    const { run } = await waitingRun(h);
+    await storedStep(run, 'build', build());
+    await storedStep(run, 'build', { ...build('Nothing left to do.'), outcome: 'unchanged' });
+    expect((await redFix(run)).earlier).toEqual([BUILD]);
+  });
+
+  it('characters nobody sees are dropped, and the text is masked all the same', async () => {
+    const { run } = await waitingRun(h);
+    const hidden = `Added\u0007 it,\r\nwith ${TOKEN.slice(0, 12)}\b${TOKEN.slice(12)}.`;
+    const shown = 'Added it,\nwith [github-token].';
+    const report = { summary: hidden, testsRun: [{ command: 'pnpm\u0000 test', passed: true }] };
+    await storedStep(run, 'build', { ...report, outcome: 'published' });
+    expect((await redFix(run, report)).earlier).toEqual([{ ...BUILD, summary: shown }]);
+    expect((await reports(run)).at(-1)).toMatchObject({ kind: 'fix', summary: shown, testsRun: BUILD.testsRun });
+  });
+
   it('an empty text gets fixed words, never a refused input', async () => {
     const { run } = await waitingRun(h);
-    await storedStep(run, 'build', { summary: ' ', testsRun: [{ command: '​', passed: true }], outcome: 'unchanged' });
+    await storedStep(run, 'build', { summary: ' ', testsRun: [{ command: '​\b', passed: true }], outcome: 'unchanged' });
     expect((await redFix(run)).earlier).toEqual([
       {
         kind: 'build',

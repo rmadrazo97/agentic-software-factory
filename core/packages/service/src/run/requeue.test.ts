@@ -46,6 +46,10 @@ async function events(store: Store, runId: string, event: string): Promise<RunLo
   return (await store.listLog({ runId, limit: 1000 })).filter((e) => e.event === event);
 }
 
+async function storedReports(world: World, runId: string) {
+  return (await world.store.listStepReports(runId)).map((r) => ({ kind: r.kind, ...JSON.parse(r.body) }));
+}
+
 /** The sweep's requeue (its forge-side head check is the sweep's own test). */
 async function requeue(world: World, runId: string): Promise<void> {
   const cur = await world.store.getRun(runId);
@@ -109,8 +113,7 @@ describe.skipIf(!hasDatabase)('H1: a requeued run picks up at the step it lost',
       'fix:killed',
     ]);
     // The build left its report for the next fix; the lost fix left none.
-    const reports = (await w.store.listStepReports(run.id)).map((r) => ({ kind: r.kind, ...JSON.parse(r.body) }));
-    expect(reports).toEqual([
+    expect(await storedReports(w, run.id)).toEqual([
       { kind: 'build', outcome: 'published', summary: expect.any(String), testsRun: expect.any(Array) },
     ]);
   });
@@ -207,6 +210,35 @@ describe.skipIf(!hasDatabase)('H1: a requeued run picks up at the step it lost',
       'build:killed',
       'build:ok',
     ]);
+    // The lost try left no report, so the redo's is the one a fix is told of.
+    expect(await storedReports(w, run.id)).toMatchObject([{ kind: 'build', outcome: 'unchanged' }]);
+  });
+
+  it('a build leaves its own report, masked; one whose work was refused leaves none', async () => {
+    w = await makeWorld('rq_report');
+    const token = `ghp_${'c'.repeat(36)}`;
+    const real = w.run.steps.runStep.bind(w.run.steps);
+    w.run.steps.runStep = async (i) => {
+      const r = await real(i);
+      const structured = { summary: `Used ${token}.`, testsRun: [{ command: `T=1 cli ${token}`, passed: false }] };
+      return { ...r, result: { ...r.result, structured } };
+    };
+    const kept = await queuedRun(w);
+    await w.run.worker.tick();
+    expect(await storedReports(w, kept.run.id)).toEqual([
+      {
+        kind: 'build',
+        outcome: 'published',
+        summary: 'Used [github-token].',
+        testsRun: [{ command: 'T=1 cli [github-token]', passed: false }],
+      },
+    ]);
+
+    w.publisher.next = { refused: 'forbidden-path' };
+    const refused = await queuedRun(w);
+    await w.run.worker.tick();
+    expect(await w.store.getRun(refused.run.id)).toMatchObject({ state: 'failed', reason: 'forbidden-path' });
+    expect(await storedReports(w, refused.run.id)).toEqual([]);
   });
 });
 
