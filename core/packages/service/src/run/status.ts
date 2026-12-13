@@ -122,7 +122,7 @@ async function factoryStatus(
   const liveItem = running ? await ctx.store.getWorkItem(running.workItemId) : null;
   const open = await ctx.store.listWorkItems({ states: OPEN_ITEM_STATES, limit: 200 });
   const items: OpenItemRow[] = [];
-  for (const item of open) items.push((await itemRow(ctx, item, agentBriefs)).row);
+  for (const item of open) items.push((await itemRow(ctx, item, agentBriefs, state.paused)).row);
   // V1 plan: the last merged requests. Nothing moves an item after its merge, so `updatedAt` is its merge.
   const done = await ctx.store.listWorkItems({ states: ['merged'], limit: MERGED_READ_MAX });
   done.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
@@ -289,6 +289,7 @@ async function itemRow(
   ctx: ServiceContext,
   item: WorkItem,
   agentBriefs: boolean,
+  paused?: boolean,
 ): Promise<{ row: OpenItemRow; run: Run | null; brief: Brief | null }> {
   const run = (await ctx.store.listRuns({ workItemId: item.id, limit: 1 }))[0] ?? null;
   const latest = await ctx.store.getLatestBrief(item.id);
@@ -317,7 +318,7 @@ async function itemRow(
       ...v07RunFields(run),
       // GH-104
       verifyIncomplete: run?.verifyIncomplete ?? null,
-      ...(await plainFields(ctx, item, run, redacted)),
+      ...(await plainFields(ctx, item, run, redacted, paused)),
     },
   };
 }
@@ -332,19 +333,23 @@ export async function plainFields(
   item: WorkItem,
   run: Run | null,
   brief: Brief | null,
+  /** Whether the factory is paused, when the caller has read it (the list reads it once). */
+  known?: boolean,
 ): Promise<Pick<OpenItemRow, 'plain' | 'progress'>> {
   const step = run && item.state !== 'merged' ? ((await ctx.store.listSteps({ runId: run.id })).at(-1) ?? null) : null;
   const fix = run && step?.kind === 'fix' ? await latestFix(ctx, run) : null;
+  const stands = run?.state === 'queued' || run?.state === 'waiting';
+  const paused = stands && (known ?? (await ctx.store.getFactoryState()).paused);
   const facts: Facts = {
     item,
     run,
     step,
     fix,
     questions: waitsForAnswer(ctx, item, brief),
-    refusal: run?.state === 'queued' ? await queueReason(ctx, run) : null,
+    refusal: run?.state === 'queued' ? await queueReason(ctx, run, paused) : null,
     check: run?.state === 'failed' ? await failCheckOf(ctx, run, step, fix) : null,
     handOver: run ? await handOverOf(ctx, ctx.factory.current(), item, run) : null,
-    paused: run?.state === 'waiting' && (await ctx.store.getFactoryState()).paused,
+    paused,
   };
   return { plain: plainOf(facts), progress: progressOf(facts) };
 }
@@ -370,8 +375,8 @@ async function latestFix(ctx: ServiceContext, run: Run): Promise<(Fix & { logId:
  * last try of it was refused for. Not read from the log: a refusal that repeats is logged once, and one
  * that ended leaves no row. Null: it waits for a machine.
  */
-async function queueReason(ctx: ServiceContext, run: Run): Promise<Facts['refusal']> {
-  if ((await ctx.store.getFactoryState()).paused) return { check: 'paused' };
+async function queueReason(ctx: ServiceContext, run: Run, paused: boolean): Promise<Facts['refusal']> {
+  if (paused) return { check: 'paused' };
   const refusal = refusalsOf(ctx).current(run.id, ctx.clock.now());
   if (!refusal) return null;
   const { check, rules } = refusal;

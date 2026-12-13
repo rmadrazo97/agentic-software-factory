@@ -138,6 +138,7 @@ export type DecisionWhy =
   | 'review-changes'
   | 'review-failed'
   | 'check-unfinished'
+  | 'merge-refused'
   | 'conflict';
 
 export const DECISIONS: Readonly<Record<DecisionWhy, Row>> = {
@@ -146,6 +147,7 @@ export const DECISIONS: Readonly<Record<DecisionWhy, Row>> = {
   'review-changes': decision('the review still asks for changes'),
   'review-failed': decision('the review could not be finished'),
   'check-unfinished': decision('the check could not be finished'),
+  'merge-refused': decision('GitHub did not allow the merge. Open the change there to see why, or merge it yourself'),
   conflict: decision('the change clashes with newer work and could not be fixed'),
 };
 

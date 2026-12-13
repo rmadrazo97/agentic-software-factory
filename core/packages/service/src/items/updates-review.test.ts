@@ -94,6 +94,15 @@ const verified = {
   workItemId: ITEM.id,
 } as unknown as RunLogEntry;
 
+/** As the store's: the run's newest row of one event, out of the rows the same fake's `listLog` serves. */
+async function latestRunLog(
+  this: { listLog: () => Promise<RunLogEntry[]> },
+  f: { runId: string; event: string },
+): Promise<RunLogEntry | null> {
+  const rows = (await this.listLog()).filter((e) => e.runId === f.runId && e.event === f.event);
+  return rows.sort((a, b) => b.id - a.id)[0] ?? null;
+}
+
 function deps(o: {
   config: EffectiveConfig;
   run?: Partial<Run>;
@@ -118,6 +127,7 @@ function deps(o: {
       getRun: async () => run,
       getBrief: async () => brief(o.risk),
       listLog: async () => [created, verified, ...(o.log ?? [])],
+      latestRunLog,
     },
     factory: { current: () => o.config },
     config: { owner: { id: 1001, login: 'owner' }, deploy: { tracker: { updates: 'brief' } } },
@@ -478,7 +488,6 @@ describe('R5: the hand-over says why an earlier approval ended', () => {
   });
 
   it.each<[string, Row[]]>([
-    ['an approval of this very head', [tested(), said('approved', HEAD)]],
     [
       'somebody else approved',
       [said('approved', OLD, 5, 'person:00000000-0000-4000-8000-000000000777'), fix('conflict'), tested()],
@@ -489,6 +498,10 @@ describe('R5: the hand-over says why an earlier approval ended', () => {
     ['a comment only', [said('commented'), fix('conflict'), tested()]],
   ])('says nothing: %s', async (_label, rows) => {
     expect((await about(rows))?.text).toBe('Ready for you: approve it on GitHub');
+  });
+
+  it('an approval of this very head asks for nothing: the factory merges it', async () => {
+    expect(await about([tested(), said('approved', HEAD)])).toBeNull();
   });
 
   it('the issue of somebody else’s request says whose approval it was', async () => {
@@ -566,6 +579,7 @@ function sweepWorld(c: EffectiveConfig, risk: 'low' | 'high') {
     getBrief: async () => brief(risk),
     getRun: async () => run,
     listLog: async () => [created, verified, ...rows],
+    latestRunLog,
     itemRef: async () => null,
   };
   const d = {

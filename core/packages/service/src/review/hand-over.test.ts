@@ -2,7 +2,7 @@
 // real store, the poller and the fakes: no door says anything before CI, verify and the review agent
 // are done with the head, one head gives one message, and a restart none.
 import type { EffectiveConfig, Run, RunLogEntry, WorkItem } from '@asf/api';
-import { systemClock } from '@asf/seams';
+import { ForgeError, systemClock } from '@asf/seams';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Caller } from '../context.js';
 import { handleNeedsYou } from '../intake/needs-you.js';
@@ -37,12 +37,19 @@ const ITEM = { state: 'in_review', route: 'direct', reason: null } as const;
 const CONFIG = (agent = true, policy: Partial<EffectiveConfig['policy']> = {}) =>
   ({ policy: { ...(agent ? { reviewAgent: { fixOn: ['high'] } } : {}), ...policy } }) as unknown as EffectiveConfig;
 
+const OWNER_ID = '00000000-0000-4000-8000-000000000001';
 type Row = [event: string, data: Record<string, unknown>];
 const store = (rows: readonly Row[], now: Partial<Run> = {}) => {
-  const log = rows.map(([event, data], i) => ({ id: i + 1, event, data })) as unknown as RunLogEntry[];
+  const log = rows.map(([event, data], i) => ({
+    id: i + 1,
+    event,
+    data,
+    actor: `person:${OWNER_ID}`,
+  })) as unknown as RunLogEntry[];
   return {
     listLog: async () => log,
     getRun: async () => ({ ...RUN, ...now }) as Run,
+    forgeIdOf: async () => 1,
     latestRunLog: async (f: { event: string }) => log.findLast((e) => e.event === f.event) ?? null,
   };
 };
@@ -57,15 +64,25 @@ const agent = (verdict: string | null, over: Record<string, unknown> = {}): Row 
 const FIX: Row = ['fix.started', { cause: 'review', fixSteps: 1, by: 'agent' }];
 const LOST: Row = ['fix.lost', { fixSteps: 0, cause: 'review' }];
 const tests = (headSha = HEAD): Row => ['checks.finished', { headSha, green: true, failed: 0, pending: 0 }];
+const approval = (commitSha = HEAD): Row => [
+  'review.received',
+  { reviewId: 1, state: 'approved', commitSha, onHead: commitSha === HEAD },
+];
 const refused = (check: string): Row => ['merge.decision', { merged: false, check, mergeSha: null }];
 
 describe('handOverOf: checking, ready or a decision, from stored rows', () => {
   const at = (
     rows: readonly Row[],
-    o: { run?: Partial<Run>; route?: WorkItem['route']; config?: EffectiveConfig | null; now?: Partial<Run> } = {},
+    o: {
+      run?: Partial<Run>;
+      route?: WorkItem['route'];
+      config?: EffectiveConfig | null;
+      now?: Partial<Run>;
+      owner?: number;
+    } = {},
   ) =>
     handOverOf(
-      { store: store(rows, { ...o.run, ...o.now }) as never },
+      { store: store(rows, { ...o.run, ...o.now }) as never, config: { owner: { id: o.owner ?? 1 } } },
       o.config === undefined ? CONFIG() : o.config,
       { route: o.route ?? 'direct' },
       { ...RUN, ...o.run } as Run,
@@ -90,6 +107,7 @@ describe('handOverOf: checking, ready or a decision, from stored rows', () => {
       [tests('b'.repeat(40)), verify(), refused('not-mergeable'), FIX, tests(), verify()],
       {},
     ],
+    ['the owner approved it and a check still runs: the merge follows', [verify(), agent('approve'), approval()], {}],
     ['a fix started while the rows were read', [verify(), agent('approve')], { now: { state: 'running' } }],
     ['no applied config: the agent may be on', [verify(), agent('approve')], { config: null }],
   ])('still checking: %s', async (_label, rows, o) => {
@@ -98,6 +116,8 @@ describe('handOverOf: checking, ready or a decision, from stored rows', () => {
 
   it.each<[string, string, Row[], Parameters<typeof at>[1]]>([
     ['ready', 'every check passed and the agent approved', [verify(), agent('approve')], {}],
+    ['ready', 'somebody else approved it', [verify(), agent('approve'), approval()], { owner: 2 }],
+    ['ready', 'the approval is of an earlier head', [verify(), agent('approve'), approval('b'.repeat(40))], {}],
     ['ready', 'no review agent is on', [verify()], { config: CONFIG(false) }],
     ['ready', 'a program has no review agent', [verify()], { route: 'program' }],
     ['ready', 'an onboarding has no verify either', [], { route: 'onboard' }],
@@ -134,7 +154,7 @@ describe('handOverOf: checking, ready or a decision, from stored rows', () => {
     ['conflict', 'an early approval whose merge clashes', [tests(), verify(), refused('not-mergeable')], {}],
     ['check-unfinished', 'one whose tests turned red', [tests(), verify(), refused('checks-not-green')], {}],
     [
-      'check-unfinished',
+      'merge-refused',
       'one GitHub refuses while conflicts are fixed (so it is not a conflict)',
       [tests(), verify(), refused('not-mergeable')],
       { config: CONFIG(true, { fixSteps: 2 }) },
@@ -404,6 +424,49 @@ d('the hand-over through the poller, needsYou and both comments', () => {
     for (let i = 0; i < 3; i++) await postTrackerUpdates(h.ctx);
     const both = ['Ready for you: approve it on GitHub.', `Needs your decision: ${why}.`];
     expect(said(item.key, pr.number)).toEqual([both, both]);
+  });
+
+  it('GitHub refuses the approved merge with conflict fixes on: the sentence says so, once', async () => {
+    const { run, item, pr } = await ready();
+    await postTrackerUpdates(h.ctx);
+    const commitSha = (await db.store.getRun(run.id))?.headSha as string;
+    h.forge.addReview(h.repo, pr.number, { authorId: h.forge.owner.id, state: 'approved', commitSha, body: '' });
+    const merge = h.forge.merge.bind(h.forge);
+    h.forge.merge = () => Promise.reject(new ForgeError('not-mergeable', 'a rule of the repo'));
+    await tick();
+    const why = 'GitHub did not allow the merge. Open the change there to see why, or merge it yourself';
+    expect(await statusOf(item.key)).toEqual([50, `Needs the owner's decision: ${why}`]);
+    for (let i = 0; i < 2; i++) await postTrackerUpdates(h.ctx);
+    expect(said(item.key, pr.number)[0]).toEqual([
+      'Ready for you: approve it on GitHub.',
+      `Needs your decision: ${why}.`,
+    ]);
+    // The rule is met: the same approval merges it.
+    h.forge.merge = merge;
+    await tick();
+    expect((await db.store.getRun(run.id))?.state).toBe('done');
+  });
+
+  it('approved while a check still runs: nobody is asked, and it merges by itself once that is green', async () => {
+    const { run, item, pr } = await ready();
+    await postTrackerUpdates(h.ctx);
+    const commitSha = (await db.store.getRun(run.id))?.headSha as string;
+    h.forge.setCheck(h.repo, commitSha, 'ci/late', 'pending');
+    h.forge.addReview(h.repo, pr.number, { authorId: h.forge.owner.id, state: 'approved', commitSha, body: '' });
+    for (let i = 0; i < 2; i++) await tick();
+    // A restart keeps the approval.
+    mem = newPollerMemory();
+    await tick();
+    expect(await statusOf(item.key)).toEqual([50, 'Checking that the change does what was asked']);
+    expect(await rowOf(item.key)).toBeUndefined();
+    await postTrackerUpdates(h.ctx);
+    const one = ['Ready for you: approve it on GitHub.'];
+    expect(said(item.key, pr.number)).toEqual([one, one]);
+    h.forge.setCheck(h.repo, commitSha, 'ci/late', 'success');
+    await tick();
+    expect((await db.store.getRun(run.id))?.state).toBe('done');
+    const merges = (await db.store.listLog({ runId: run.id })).filter((e) => e.event === 'merge.decision');
+    expect(merges.map((e) => (e.data as { check: string }).check)).toEqual(['merged']);
   });
 
   it('a conflict handed over stays one when verify ran while GitHub still worked out whether it can merge', async () => {

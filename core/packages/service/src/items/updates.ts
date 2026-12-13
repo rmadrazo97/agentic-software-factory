@@ -613,7 +613,7 @@ async function handOverUpdate(
   const path = await reviewMergePath(d, { config, item, run });
   let person = path.kind === 'person' ? path.why : null;
   let approve = path.kind === 'approve';
-  if (path.kind === 'auto' && why !== 'conflict' && why !== 'check-unfinished') {
+  if (path.kind === 'auto' && !['conflict', 'check-unfinished', 'merge-refused'].includes(why)) {
     if (!refused || refused.headSha !== run.headSha) return null;
     // T-L3: no conflict fix is on, so nothing else says that it conflicts.
     const conflict = await conflictNow(d, config, item, run, refused.refusals);

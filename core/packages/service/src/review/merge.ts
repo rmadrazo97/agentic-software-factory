@@ -105,6 +105,8 @@ export async function tryMerge(
       decision: check === 'merged' ? 'ok' : 'refused',
     });
   };
+  // The approval stands and the next polls merge once the checks end: nothing is refused yet.
+  if (basis.by === 'owner' && ciState(m.checks).kind === 'pending') return 'waiting';
   if (!checksAllowMerge(m.checks)) {
     await log('checks-not-green');
     return 'checks-not-green';

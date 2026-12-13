@@ -3,7 +3,16 @@
 // door reads it (`needsYou`, the comments, `status`), so none says "ready" early. Stored rows only,
 // never the forge, and no import of the review agent: `items/updates.ts` reads this and the agent's
 // fix step reads that (no import cycle).
-import type { EffectiveConfig, HandOver, LogEventData, Run, RunLogEntry, StoreQueries, WorkItem } from '@asf/api';
+import {
+  type EffectiveConfig,
+  type HandOver,
+  type LogEventData,
+  opaqueIdOfActor,
+  type Run,
+  type RunLogEntry,
+  type StoreQueries,
+  type WorkItem,
+} from '@asf/api';
 import { plainOf, type Reader } from '../plain/plain.js';
 import type { Facts } from '../plain/progress.js';
 import type { DecisionWhy } from '../plain/table.js';
@@ -11,7 +20,11 @@ import { agentDone, agentGaveUp } from './agent-tries.js';
 import { conflictFixOn } from './conflict.js';
 import { conflictNeedsYou } from './conflict-state.js';
 
-type Ctx = { store: Pick<StoreQueries, 'getRun' | 'latestRunLog' | 'listLog'> };
+type LogCtx = { store: Pick<StoreQueries, 'latestRunLog'> };
+type Ctx = {
+  store: Pick<StoreQueries, 'getRun' | 'latestRunLog' | 'listLog' | 'forgeIdOf'>;
+  config: { owner: { id: number } };
+};
 type Item = Pick<WorkItem, 'state' | 'route' | 'reason'>;
 
 /** What the run's log says about its head: the latest verify, and the review agent's tries. */
@@ -26,10 +39,13 @@ interface HeadFacts {
    * poller does not run the review agent, so there is no agent to wait for.
    */
   refused: LogEventData<'merge.decision'>['check'] | null;
+  /** The owner's last review approves this head: the factory merges it once its checks end. */
+  approved: boolean;
 }
 
 async function headFacts(ctx: Ctx, run: Run): Promise<HeadFacts> {
-  const f: HeadFacts = { verify: null, tries: [], asked: false, refused: null };
+  const f: HeadFacts = { verify: null, tries: [], asked: false, refused: null, approved: false };
+  let lastReview = 0;
   // The head under test: a `merge.decision` row names none, and the poller logs a refusal once per head
   // (so a retried verify must not drop it).
   let tested: string | null = null;
@@ -46,6 +62,12 @@ async function headFacts(ctx: Ctx, run: Run): Promise<HeadFacts> {
       if (e.event === 'review.agent' && e.data.headSha === run.headSha) {
         f.tries.push(e.data);
         f.asked ||= e.data.verdict === 'request-changes';
+      } else if (e.event === 'review.received' && e.data.state !== 'commented' && e.data.reviewId >= lastReview) {
+        // As `reviewAction`: only the configured owner's latest review counts.
+        const who = opaqueIdOfActor(e.actor);
+        if (who === null || (await ctx.store.forgeIdOf(who)) !== ctx.config.owner.id) continue;
+        lastReview = e.data.reviewId;
+        f.approved = e.data.state === 'approved' && e.data.commitSha === run.headSha;
       } else if (e.event === 'checks.finished') tested = e.data.headSha;
       else if (e.event === 'merge.decision') {
         // `head-mismatch` is a push the next poll takes up.
@@ -102,8 +124,9 @@ export async function handOverOf(
     const agentOn = config.policy.reviewAgent !== undefined && item.route !== 'program';
     // First: the owner approved this head and it could not be merged, whatever the checks said of it.
     // With conflict fixes on, the poller takes a conflict before any merge: the refusal is another one.
-    if (facts.refused)
-      why = facts.refused === 'not-mergeable' && !conflictFixOn(config.policy) ? 'conflict' : 'check-unfinished';
+    if (facts.refused === 'not-mergeable') why = conflictFixOn(config.policy) ? 'merge-refused' : 'conflict';
+    else if (facts.refused) why = 'check-unfinished';
+    else if (facts.approved) return null;
     else if (!agentOn || agentDone(facts.tries)) why = judge(run, facts, agentOn);
     else return null;
   }
@@ -123,13 +146,13 @@ export function handOverField(item: Item, run: Run, why: 'ready' | DecisionWhy):
 }
 
 /** Why a request failed, as a fixed sentence; red tests with no fix left are named. */
-export async function failedText(ctx: Ctx, item: Item, run: Run | null, reader?: Reader): Promise<string> {
+export async function failedText(ctx: LogCtx, item: Item, run: Run | null, reader?: Reader): Promise<string> {
   const check = run && (await outOfFixes(ctx, run)) ? ('tests' as const) : null;
   return plainOf({ item, run, step: null, handOver: null, check }, reader).text;
 }
 
 /** Whether red tests ended the run: no fix started after them (a fix's own failure is another cause). */
-async function outOfFixes(ctx: Ctx, run: Run): Promise<boolean> {
+async function outOfFixes(ctx: LogCtx, run: Run): Promise<boolean> {
   if (run.state !== 'failed' || run.reason !== 'checks') return false;
   const tests = await ctx.store.latestRunLog({ runId: run.id, event: 'checks.finished' });
   if (tests?.event !== 'checks.finished' || tests.data.failed === 0) return false;
