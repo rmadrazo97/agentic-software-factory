@@ -1,22 +1,39 @@
-// What an approved change waits for, as the poller last saw it. `status` may not read the forge, and the
-// wait writes no row (nothing is refused), so it is kept in memory: a restart only says less for one poll.
+// What the poller last saw of an approved change's merge. `status` may not read the forge, and the log has
+// no field for either fact, so they are kept in memory: after a restart the next poll says them again.
 import type { Run } from '@asf/api';
 import type { ServiceContext } from '../context.js';
 
-const byStore = new WeakMap<object, Map<string, string>>();
+type Ctx = { store: Pick<ServiceContext['store'], 'getRun'> };
 
-/** Run ID to the head whose merge waits only for a running check (one map per `ctx.store`). */
-function waitsOf(ctx: Pick<ServiceContext, 'store'>): Map<string, string> {
-  const m = byStore.get(ctx.store) ?? new Map<string, string>();
+export interface MergeWait {
+  headSha: string;
+  /** The merge waits only for a running check. */
+  checking: boolean;
+  /** Why the last try was refused `not-mergeable`: the change conflicts, or GitHub's own rules. Absent: not tried. */
+  refusal?: 'conflict' | 'rules';
+}
+
+const byStore = new WeakMap<object, Map<string, MergeWait>>();
+
+/** One map per `ctx.store`, by run ID. */
+function waitsOf(ctx: Ctx): Map<string, MergeWait> {
+  const m = byStore.get(ctx.store) ?? new Map<string, MergeWait>();
   byStore.set(ctx.store, m);
   return m;
 }
 
-export function noteCheckWait(ctx: Pick<ServiceContext, 'store'>, run: Pick<Run, 'id'>, headSha: string | null): void {
-  if (headSha === null) waitsOf(ctx).delete(run.id);
-  else waitsOf(ctx).set(run.id, headSha);
+/** Adds to what is known of this head; a new head starts over. */
+export function noteMergeWait(
+  ctx: Ctx,
+  run: Pick<Run, 'id'>,
+  headSha: string,
+  seen: Partial<Omit<MergeWait, 'headSha'>>,
+): void {
+  const was = waitsOf(ctx).get(run.id);
+  waitsOf(ctx).set(run.id, { checking: false, ...(was?.headSha === headSha ? was : {}), headSha, ...seen });
 }
 
-export function waitsForCheck(ctx: Pick<ServiceContext, 'store'>, run: Pick<Run, 'id' | 'headSha'>): boolean {
-  return run.headSha !== null && waitsOf(ctx).get(run.id) === run.headSha;
+export function mergeWaitOf(ctx: Ctx, run: Pick<Run, 'id' | 'headSha'>): MergeWait | null {
+  const w = waitsOf(ctx).get(run.id);
+  return w && w.headSha === run.headSha ? w : null;
 }

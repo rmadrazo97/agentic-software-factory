@@ -19,6 +19,7 @@ import type { DecisionWhy } from '../plain/table.js';
 import { agentDone, agentGaveUp } from './agent-tries.js';
 import { conflictFixOn } from './conflict.js';
 import { conflictNeedsYou } from './conflict-state.js';
+import { mergeWaitOf } from './merge-wait.js';
 
 type LogCtx = { store: Pick<StoreQueries, 'latestRunLog'> };
 type Ctx = {
@@ -153,8 +154,12 @@ export async function handOverStateOf(
     const agentOn = config.policy.reviewAgent !== undefined && item.route !== 'program';
     // First: the owner approved this head and it could not be merged, whatever the checks said of it.
     // With conflict fixes on, the poller takes a conflict before any merge: the refusal is another one.
-    if (facts.refused === 'not-mergeable') why = conflictFixOn(config.policy) ? 'merge-refused' : 'conflict';
-    else if (facts.refused) why = 'check-unfinished';
+    if (facts.refused === 'not-mergeable') {
+      const refusal = conflictFixOn(config.policy) ? 'rules' : mergeWaitOf(ctx, run)?.refusal;
+      // Not known after a restart: the approval stands, and the next poll tries the merge again and knows.
+      if (refusal === undefined && facts.approved) approved = true;
+      else why = refusal === 'conflict' ? 'conflict' : 'merge-refused';
+    } else if (facts.refused) why = 'check-unfinished';
     else if (facts.approved) approved = true;
     else if (!agentOn || agentDone(facts.tries)) why = judge(run, facts, agentOn);
     else return none;

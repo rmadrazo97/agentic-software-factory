@@ -11,6 +11,7 @@ import { retry } from '../run/actions.js';
 import { type FactoryHealth, type ItemStatus, status } from '../run/status.js';
 import { reviewedByAgent } from './agent.js';
 import { failedText, handOverField, handOverOf } from './hand-over.js';
+import { noteMergeWait } from './merge-wait.js';
 import { newPollerMemory, type PollerMemory, pollReviews } from './poller.js';
 import {
   effectiveConfig,
@@ -70,6 +71,9 @@ const approval = (commitSha = HEAD): Row => [
 ];
 const refused = (check: string): Row => ['merge.decision', { merged: false, check, mergeSha: null }];
 
+const CLASH = { refusal: 'conflict' } as const;
+const RULES = { refusal: 'rules' } as const;
+
 describe('handOverOf: checking, ready or a decision, from stored rows', () => {
   const at = (
     rows: readonly Row[],
@@ -79,14 +83,17 @@ describe('handOverOf: checking, ready or a decision, from stored rows', () => {
       config?: EffectiveConfig | null;
       now?: Partial<Run>;
       owner?: number;
+      /** What the poller last saw of a merge refused `not-mergeable`. */
+      refusal?: 'conflict' | 'rules';
     } = {},
-  ) =>
-    handOverOf(
-      { store: store(rows, { ...o.run, ...o.now }) as never, config: { owner: { id: o.owner ?? 1 } } },
-      o.config === undefined ? CONFIG() : o.config,
-      { route: o.route ?? 'direct' },
-      { ...RUN, ...o.run } as Run,
-    );
+  ) => {
+    const ctx = { store: store(rows, { ...o.run, ...o.now }) as never, config: { owner: { id: o.owner ?? 1 } } };
+    if (o.refusal) noteMergeWait(ctx, RUN, HEAD, { refusal: o.refusal });
+    return handOverOf(ctx, o.config === undefined ? CONFIG() : o.config, { route: o.route ?? 'direct' }, {
+      ...RUN,
+      ...o.run,
+    } as Run);
+  };
 
   it.each<[string, Row[], Parameters<typeof at>[1]]>([
     ['the run waits on its tests', [verify()], { run: { waitKind: 'ci' } }],
@@ -108,6 +115,11 @@ describe('handOverOf: checking, ready or a decision, from stored rows', () => {
       {},
     ],
     ['the owner approved it and a check still runs: the merge follows', [verify(), agent('approve'), approval()], {}],
+    [
+      'a refused merge after a restart: the next poll says whether it conflicts',
+      [tests(), verify(), approval(), refused('not-mergeable')],
+      {},
+    ],
     ['a fix started while the rows were read', [verify(), agent('approve')], { now: { state: 'running' } }],
     ['no applied config: the agent may be on', [verify(), agent('approve')], { config: null }],
   ])('still checking: %s', async (_label, rows, o) => {
@@ -151,7 +163,9 @@ describe('handOverOf: checking, ready or a decision, from stored rows', () => {
     ],
     ['check-unfinished', 'no verify row says it passed', [agent('approve')], {}],
     // The owner approved before the agent ran: the poller merges instead, so the agent never ends.
-    ['conflict', 'an early approval whose merge clashes', [tests(), verify(), refused('not-mergeable')], {}],
+    ['conflict', 'an early approval whose merge clashes', [tests(), verify(), refused('not-mergeable')], CLASH],
+    ['merge-refused', 'a merge that a rule of the repo stops', [tests(), verify(), refused('not-mergeable')], RULES],
+    ['merge-refused', 'a refusal nobody can explain any more', [tests(), verify(), refused('not-mergeable')], {}],
     ['check-unfinished', 'one whose tests turned red', [tests(), verify(), refused('checks-not-green')], {}],
     [
       'merge-refused',
@@ -159,7 +173,7 @@ describe('handOverOf: checking, ready or a decision, from stored rows', () => {
       [tests(), verify(), refused('not-mergeable')],
       { config: CONFIG(true, { fixSteps: 2 }) },
     ],
-    ['conflict', 'an approval after the agent', [tests(), verify(), agent('approve'), refused('not-mergeable')], {}],
+    ['conflict', 'an approval after the agent', [tests(), verify(), agent('approve'), refused('not-mergeable')], CLASH],
     [
       'check-unfinished',
       'one after the agent whose tests turned red',
@@ -170,7 +184,7 @@ describe('handOverOf: checking, ready or a decision, from stored rows', () => {
       'conflict',
       'an approval whose merge clashes, no review agent',
       [tests(), verify(), refused('not-mergeable')],
-      { config: CONFIG(false) },
+      { config: CONFIG(false), ...CLASH },
     ],
     [
       'check-unfinished',
@@ -182,7 +196,7 @@ describe('handOverOf: checking, ready or a decision, from stored rows', () => {
       'conflict',
       'one refused before a retried verify (the poller logs a refusal once per head)',
       [tests(), refused('not-mergeable'), ['verify.retry', { headSha: HEAD }], tests(), verify()],
-      {},
+      CLASH,
     ],
     [
       'conflict',
@@ -426,26 +440,30 @@ d('the hand-over through the poller, needsYou and both comments', () => {
     expect(said(item.key, pr.number)).toEqual([both, both]);
   });
 
-  it('GitHub refuses the approved merge with conflict fixes on: the sentence says so, once', async () => {
-    const { run, item, pr } = await ready();
-    await postTrackerUpdates(h.ctx);
-    const commitSha = (await db.store.getRun(run.id))?.headSha as string;
-    h.forge.addReview(h.repo, pr.number, { authorId: h.forge.owner.id, state: 'approved', commitSha, body: '' });
-    const merge = h.forge.merge.bind(h.forge);
-    h.forge.merge = () => Promise.reject(new ForgeError('not-mergeable', 'a rule of the repo'));
-    await tick();
-    const why = 'GitHub did not allow the merge. Open the change there to see why, or merge it yourself';
-    expect(await statusOf(item.key)).toEqual([50, `Needs the owner's decision: ${why}`]);
-    for (let i = 0; i < 2; i++) await postTrackerUpdates(h.ctx);
-    expect(said(item.key, pr.number)[0]).toEqual([
-      'Ready for you: approve it on GitHub.',
-      `Needs your decision: ${why}.`,
-    ]);
-    // The rule is met: the same approval merges it.
-    h.forge.merge = merge;
-    await tick();
-    expect((await db.store.getRun(run.id))?.state).toBe('done');
-  });
+  it.each([2, undefined])(
+    'a rule of the repo stops the approved merge (fixSteps: %s): it is no conflict',
+    async (fixSteps) => {
+      setPolicy({ reviewAgent: { fixOn: ['high'] }, ...(fixSteps ? { fixSteps } : {}) });
+      const { run, item, pr } = await ready();
+      await postTrackerUpdates(h.ctx);
+      const commitSha = (await db.store.getRun(run.id))?.headSha as string;
+      h.forge.addReview(h.repo, pr.number, { authorId: h.forge.owner.id, state: 'approved', commitSha, body: '' });
+      const merge = h.forge.merge.bind(h.forge);
+      h.forge.merge = () => Promise.reject(new ForgeError('not-mergeable', 'a rule of the repo'));
+      await tick();
+      const why = 'GitHub did not allow the merge. Open the change there to see why, or merge it yourself';
+      expect(await statusOf(item.key)).toEqual([50, `Needs the owner's decision: ${why}`]);
+      for (let i = 0; i < 2; i++) await postTrackerUpdates(h.ctx);
+      expect(said(item.key, pr.number)[0]).toEqual([
+        'Ready for you: approve it on GitHub.',
+        `Needs your decision: ${why}.`,
+      ]);
+      // The rule is met: the same approval merges it.
+      h.forge.merge = merge;
+      await tick();
+      expect((await db.store.getRun(run.id))?.state).toBe('done');
+    },
+  );
 
   it('approved while a check still runs: nobody is asked, and it merges by itself once that is green', async () => {
     const { run, item, pr } = await ready();
@@ -454,10 +472,15 @@ d('the hand-over through the poller, needsYou and both comments', () => {
     h.forge.setCheck(h.repo, commitSha, 'ci/late', 'pending');
     h.forge.addReview(h.repo, pr.number, { authorId: h.forge.owner.id, state: 'approved', commitSha, body: '' });
     for (let i = 0; i < 2; i++) await tick();
+    // One check failed already: no merge is promised.
+    h.forge.setCheck(h.repo, commitSha, 'ci/red', 'failure');
+    await tick();
+    expect(await statusOf(item.key)).toEqual([66, 'Approved. Waiting for the merge.']);
+    h.forge.setCheck(h.repo, commitSha, 'ci/red', 'success');
     // A restart keeps the approval.
     mem = newPollerMemory();
     await tick();
-    expect(await statusOf(item.key)).toEqual([50, 'Approved. It merges when the last check is green.']);
+    expect(await statusOf(item.key)).toEqual([66, 'Approved. It merges when the last check is green.']);
     expect(await rowOf(item.key)).toBeUndefined();
     await postTrackerUpdates(h.ctx);
     const one = ['Ready for you: approve it on GitHub.'];
@@ -475,15 +498,15 @@ d('the hand-over through the poller, needsYou and both comments', () => {
     h.forge.setMergeable(h.repo, pr.number, null);
     h.forge.addReview(h.repo, pr.number, { authorId: h.forge.owner.id, state: 'approved', commitSha, body: '' });
     await tick();
-    expect(await statusOf(item.key)).toEqual([50, 'Approved. Waiting for the merge.']);
+    expect(await statusOf(item.key)).toEqual([66, 'Approved. Waiting for the merge.']);
     // The poller merges an approved change while the factory is paused, so it is not said to stand still.
     await h.control.pause();
-    expect(await statusOf(item.key)).toEqual([50, 'Approved. Waiting for the merge.']);
+    expect(await statusOf(item.key)).toEqual([66, 'Approved. Waiting for the merge.']);
   });
 
   describe('an approval that is dismissed while its merge waits for a check', () => {
     const READY = [66, 'Ready. Waiting for the owner to approve.'];
-    const MERGING = [50, 'Approved. It merges when the last check is green.'];
+    const MERGING = [66, 'Approved. It merges when the last check is green.'];
     const YOU = 'Ready for you: approve it on GitHub.';
     /** GitHub keeps the review and its ID; the forge reads it as `commented`. */
     let gone: Set<number>;

@@ -23,7 +23,7 @@ import { tryAutoMerge } from './auto-merge.js';
 import { conflictFixOn, conflictPhase } from './conflict.js'; // AU-12
 import { startFix } from './fix.js';
 import { finishMerged, neverMerged, reportAtMerge, tryMerge } from './merge.js';
-import { noteCheckWait } from './merge-wait.js';
+import { noteMergeWait } from './merge-wait.js';
 import { pollOnboarding } from './onboarding.js';
 import { ciChecks, ciState, NO_CHECKS_GRACE_MS, reviewAction } from './rules.js';
 import { ciWaitExpiry, errorName, runRow, SERVICE } from './steps.js';
@@ -129,7 +129,7 @@ async function pollRun(
   // AU-12, it goes on below and waits for a person (the merge refuses it `not-mergeable`; T-L3: the
   // status comment then says it conflicts, `items/updates.ts`, as no conflict comment comes).
   if (pr.mergeable === false && conflictFixOn(config.policy)) {
-    noteCheckWait(ctx, run, null);
+    noteMergeWait(ctx, run, pr.headSha, { checking: false });
     // V1 plan, R5: on every tick, as the review wait reads them: while the conflict is with a person,
     // it is their push that ends an approval.
     await noteApproval(ctx, { run, pr, repo });
@@ -252,15 +252,19 @@ async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Pr
     });
     return;
   }
-  // Only for this sentence: GitHub may still say that the change conflicts.
-  const checking = ciState(f.checks).kind === 'pending' && f.pr.mergeable !== false;
-  noteCheckWait(ctx, f.run, checking ? f.pr.headSha : null);
-  await tryMerge(ctx, f, (check) => {
+  // Only a check that still runs holds the merge: none failed already, and GitHub does not say that it conflicts.
+  const running = ciState(f.checks).kind === 'pending' && !f.checks.some((c) => c.status === 'failure');
+  const checking = running && f.pr.mergeable !== false;
+  noteMergeWait(ctx, f.run, f.pr.headSha, { checking });
+  const outcome = await tryMerge(ctx, f, (check) => {
     const k = `${f.run.id}:${f.pr.headSha}:${check}`;
     if (mem.mergeLogged.has(k)) return false;
     mem.mergeLogged.add(k);
     return true;
   });
+  if (outcome === 'not-mergeable') {
+    noteMergeWait(ctx, f.run, f.pr.headSha, { refusal: f.pr.mergeable === false ? 'conflict' : 'rules' });
+  }
 }
 
 type HeadFacts = Pick<Facts, 'run' | 'pr' | 'repo'>;

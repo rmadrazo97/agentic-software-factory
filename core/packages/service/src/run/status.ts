@@ -35,7 +35,7 @@ import { type Facts, progressOf } from '../plain/progress.js';
 import type { FailCheck, Fix } from '../plain/table.js';
 import { handOverStateOf } from '../review/hand-over.js';
 import { reviewKitState } from '../review/kit-notice.js';
-import { waitsForCheck } from '../review/merge-wait.js';
+import { mergeWaitOf } from '../review/merge-wait.js';
 import { openBlocker } from './blocked.js';
 import { dailyRunsUsed } from './checks.js';
 import { laneOpenPrLimit } from './limits.js';
@@ -351,7 +351,7 @@ export async function plainFields(
     refusal: run?.state === 'queued' ? await queueReason(ctx, run, paused) : null,
     check: run?.state === 'failed' ? await failCheckOf(ctx, run, step, fix) : null,
     handOver: hand?.why ?? null,
-    approved: run && hand?.approved ? (waitsForCheck(ctx, run) ? 'check' : 'other') : null,
+    approved: run && hand?.approved ? (mergeWaitOf(ctx, run)?.checking ? 'check' : 'other') : null,
     paused,
   };
   return { plain: plainOf(facts), progress: progressOf(facts) };

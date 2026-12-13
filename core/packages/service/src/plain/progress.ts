@@ -65,12 +65,13 @@ const WAIT_STEPS: Readonly<Record<WaitKind, Step | null>> = {
 };
 
 /** The step a request is in; one that ended keeps the step it ended in. */
-export function stepOf({ item, run, step, handOver }: Facts): Step {
+export function stepOf({ item, run, step, handOver, approved }: Facts): Step {
   // The draft plan sets the route, so without one the request was never understood.
   if (!run) return item.route === null ? 'understand' : 'plan';
   if (run.state === 'waiting') {
     const kind = waitOf(run);
-    if (kind === 'review' && handOver === 'ready') return 'ready';
+    // An approval never takes the percentage back.
+    if (kind === 'review' && (handOver === 'ready' || approved)) return 'ready';
     const waits = WAIT_STEPS[kind];
     if (waits) return waits;
   }
