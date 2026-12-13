@@ -161,8 +161,11 @@ export async function handOverStateOf(
     // First: the owner approved this head and it could not be merged, whatever the checks said of it.
     // With the approval gone nothing tries the merge again, so the head is judged as any other.
     const wait = mergeWaitOf(ctx, run);
-    if (facts.approved && facts.refused === 'not-mergeable' && (!wait || wait.refusal)) {
-      why = wait?.refusal === 'conflict' ? 'conflict' : 'merge-refused';
+    const clashes = facts.refused === 'not-mergeable' && wait?.refusal === 'conflict';
+    if (clashes)
+      why = 'conflict'; // also with the approval gone: the clash is still there
+    else if (facts.approved && facts.refused === 'not-mergeable' && (!wait || wait.refusal)) {
+      why = 'merge-refused';
       unsure = !wait; // after a restart, until the next poll tries the merge again
     } else if (facts.refused && facts.refused !== 'not-mergeable') why = 'check-unfinished';
     else if (facts.approved) approved = true;

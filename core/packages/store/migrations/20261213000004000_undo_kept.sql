@@ -5,4 +5,5 @@
 -- back. Nothing else may stay in a redacted body.
 ALTER TABLE briefs DROP CONSTRAINT briefs_redacted_body;
 ALTER TABLE briefs ADD CONSTRAINT briefs_redacted_body
-  CHECK (redacted_at IS NULL OR body - 'undo' = '{}'::jsonb);
+  CHECK (redacted_at IS NULL OR (body - 'undo' = '{}'::jsonb
+    AND (NOT jsonb_exists(body, 'undo') OR jsonb_typeof(body->'undo') = 'object')));

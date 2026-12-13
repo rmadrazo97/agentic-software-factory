@@ -200,6 +200,12 @@ describe('handOverOf: checking, ready or a decision, from stored rows', () => {
       { config: CONFIG(true, { fixSteps: 2 }), ...RULES },
     ],
     [
+      'conflict',
+      'one that clashes, whose approval was then taken back',
+      [tests(), verify(), agent('approve'), approval(), refused('not-mergeable'), WITHDRAWN],
+      CLASH,
+    ],
+    [
       'risk',
       'the same on a head with a risk',
       [tests(), verify({ verdict: 'concerns' }), agent('approve'), refused('not-mergeable')],
