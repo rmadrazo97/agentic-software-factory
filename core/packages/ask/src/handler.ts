@@ -5,11 +5,12 @@
 //   2. asker        anything but a member → `not-member`; nothing else is touched (ASK-5)
 //   3. input        `AskInputSchema`; hidden text → `hidden-text`
 //   4. cap          a cheap count first, so a capped person costs no forge call (ASK-4)
-//                   then the slots: all at work → `factory-busy`
-//   5. mount        access checks and reads; forge down → `forge-unavailable` (ASK-1, ASK-4)
-//   6. admit        the ask's run row first (D3), then count and insert in one locked transaction
-//                   (ASK-4); the masked question only (ASK-3)
-//   7. run          the `ask` step over the mount tar, the masked question as data (ASK-5)
+//                   then the slots: all at work → `factory-busy`; paused → `factory-paused`
+//   5. admit        the ask's run row first (D3), then count and insert in one locked transaction
+//                   (ASK-4); the masked question only (ASK-3). From here the question counts
+//   6. mount        access checks and reads; forge down → `forge-unavailable` (ASK-1, ASK-4)
+//   7. run          the `ask` step over the mount tar, the masked question as data (ASK-5); no slot
+//                   after all → refused as in 4, and the question does not count
 //   8. check        every claim's quote at `path@commit` in the mount (ASK-2)
 //   9. reply        masked quotes with `behind` and `overdue` (ASK-3); cited paths to the log
 //
@@ -25,6 +26,7 @@ import {
   type AskRefusal,
   type AskReply,
   AskReplySchema,
+  NO_SLOT,
 } from './contract.js';
 import { buildMount, MountError, type MountForge, mountFiles, mountSources, mountTar } from './mount.js';
 import { checkQuotes, parseAnswer, toClaims } from './quotes.js';
@@ -38,6 +40,7 @@ const REFUSAL_CODES: Readonly<Record<AskRefusal, ApiErrorCode>> = {
   'hidden-text': 'refused',
   'cap-per-day': 'refused',
   'factory-busy': 'unavailable',
+  'factory-paused': 'unavailable',
   'forge-unavailable': 'unavailable',
   'mount-too-large': 'refused',
   'answer-failed': 'unavailable',
@@ -49,10 +52,11 @@ const REFUSAL_MESSAGES: Readonly<Record<AskRefusal, string>> = {
   'not-member': 'ask is for members of this factory',
   'hidden-text': 'the question holds invisible or bidirectional characters',
   'cap-per-day': `ask allows ${ASK_LIMITS.perPersonPerDay} questions a day per person`,
-  'factory-busy': 'the factory is working on a request; ask again when it is done',
-  'forge-unavailable': 'the forge could not confirm what you can read; try again later',
+  'factory-busy': 'the factory is busy; ask again in a few minutes',
+  'factory-paused': 'the factory is paused; ask again when it runs',
+  'forge-unavailable': 'the factory could not check on GitHub what you can read; try again later',
   'mount-too-large': 'the context is larger than ask can read',
-  'answer-failed': 'the answer did not finish (a request may have needed the factory); try again later',
+  'answer-failed': 'no answer this time (a request may have needed the factory); try again later',
 };
 
 export function askRefusal(rule: AskRefusal): ApiError {
@@ -116,28 +120,9 @@ export function createAsk(deps: AskDeps): AskModule {
       const since = new Date(now.getTime() - DAY_MS);
       if ((await deps.store.countSince(member.personId, since)) >= ASK_LIMITS.perPersonPerDay) refuse('cap-per-day');
       // A question never waits for a slot (it would hold up a request), so it costs nothing here.
-      if (await deps.runner.busy()) refuse('factory-busy');
-      // 5. mount.
-      const cfg = deps.config();
-      let mount: Awaited<ReturnType<typeof buildMount>>;
-      try {
-        mount = await buildMount({
-          forge: deps.forge,
-          sources: mountSources({ controlRepo: cfg.controlRepo, apps: cfg.apps }),
-          asker: member.forge,
-          deny: cfg.deny,
-          ...(cfg.contextScope ? { scopeOf: cfg.contextScope } : {}),
-        });
-      } catch (e) {
-        if (e instanceof MountError) refuse(e.rule);
-        throw e;
-      }
-      // Nothing this person can read: nothing to ask a model about.
-      if (mount.repos.length === 0) {
-        log({ event: 'ask.answered', data: { claims: 0, dropped: 0, repos: 0 } });
-        return { claims: [], notFound: true };
-      }
-      // 6. admit, under the lock, naming the ask's run (D3: recorded first).
+      const busy = await deps.runner.busy();
+      if (busy) refuse(busy);
+      // 5. admit, under the lock, naming the ask's run (D3: recorded first).
       const { runId } = await deps.runner.open({ personId: member.personId });
       const adm = await deps.store.admit({
         runId,
@@ -151,6 +136,28 @@ export function createAsk(deps: AskDeps): AskModule {
         refuse('cap-per-day');
       }
       const id = (adm as Extract<typeof adm, { admitted: unknown }>).admitted.id;
+      // 6. mount.
+      let mount: Awaited<ReturnType<typeof buildMount>>;
+      try {
+        const cfg = deps.config();
+        mount = await buildMount({
+          forge: deps.forge,
+          sources: mountSources({ controlRepo: cfg.controlRepo, apps: cfg.apps }),
+          asker: member.forge,
+          deny: cfg.deny,
+          ...(cfg.contextScope ? { scopeOf: cfg.contextScope } : {}),
+        });
+      } catch (e) {
+        await deps.runner.abandon(runId);
+        if (e instanceof MountError) refuse(e.rule);
+        throw e;
+      }
+      // Nothing this person can read: nothing to ask a model about.
+      if (mount.repos.length === 0) {
+        await deps.runner.abandon(runId, 'done');
+        log({ event: 'ask.answered', data: { claims: 0, dropped: 0, repos: 0 } });
+        return { claims: [], notFound: true };
+      }
       // 7. run.
       let output: unknown | null;
       try {
@@ -162,6 +169,10 @@ export function createAsk(deps: AskDeps): AskModule {
         });
       } catch {
         output = null;
+      }
+      if (output === NO_SLOT) {
+        await deps.store.withdraw(id);
+        refuse((await deps.runner.busy()) ?? 'factory-busy');
       }
       const answer = output === null ? null : parseAnswer(output);
       if (!answer) refuse('answer-failed');

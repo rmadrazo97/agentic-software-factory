@@ -41,11 +41,11 @@ One action, **`ask`**, on the CLI, the console, the MCP door and the chat gatewa
 
 1. **Who.** A member with any level. Chat works only from a chat account linked to a forge or IdP login; unlinked accounts, non-members and external agents get nothing. The reply goes to the asker only.
 2. **What it reads.** Only `AGENTS.md` and `context/**` at the protected-branch commit: from each repo, the control repo included, that **the asker can read on the forge**, minus `dataBoundaries.deny`. Never code, at any level: people who may read code have it in their own tools.
-3. **How.** A short run of the `core:answer` agent under existing runner limits: no egress beyond the model, one tool (`raise`). The question is data.
-4. **Verified citations.** Each claim carries a verbatim quote and `path@commit`. The service checks the quote exists there, drops claims that fail, and shows how many commits behind each cited file is. Nothing left means "not found"; the skill may then raise a context gap.
-5. **Masking.** The signals mask runs on the reply, the stored question and the raised gap.
+3. **How.** A short run of the `core:answer` agent under existing runner limits: no egress beyond the model, no tool that acts. The question is data.
+4. **Verified citations.** Each claim carries a verbatim quote and `path@commit`. The service checks the quote exists there, drops claims that fail, and shows how many commits behind each cited file is. Nothing left means "I don't know".
+5. **Masking.** The signals mask runs on the reply and the stored question.
 6. **Caps.** 20 questions per person per day, built in. Nothing is cached; the run log keeps the masked question and cited paths for 30 days.
-7. **Off switch.** Remove the `core:answer` agent, or deny an app's context paths.
+7. **Off switch.** `deploy.ask: false` on the host, or remove the `core:answer` agent.
 
 **Rule for owners:** shared context is for everyone who can read the control repo; what must not be shared stays in an app repo, or out of git.
 
@@ -55,7 +55,7 @@ No memory store (security 1). Three paths, each a reviewed change:
 | Path | What happens | Why it is safe |
 |---|---|---|
 | **In the pull request** | A run corrected by a reviewer adds the lesson, one line, to the narrowest `AGENTS.md`, in the same pull request | It reads only its own pull request (security 1); the path never auto-merges (security 3) |
-| **Raised gap** | A run or an `ask` that finds context missing or wrong raises a request, with a suggested line; a person accepts; the fix is ordinary work from the accepted brief | Agent-requests invariants and caps; the quote check below |
+| **Raised gap** | A run that finds context missing or wrong raises a request, with a suggested line; a person accepts; the fix is ordinary work from the accepted brief | Agent-requests invariants and caps; the quote check below |
 | **Scheduled review** (the curator) | `core:context-review`, on a `schedule` lane, reads the certified files, the code, and **numbers from the service**. It proposes refreshes, removals and "this area needs a rule" | It never reads another run's text (invariant 4) |
 
 - **One curator** [S-517]. Agents chasing their own goal leave shared knowledge contradictory, so one skill maintains it, by small edits and never a rewrite: a full rewrite once shrank a context from 18,282 tokens to 122 [S-521]. It is one skill, not one factory-wide run: each run stays in one repo's mount (the control repo, or an app on its own lane), with one open curator pull request per repo.
@@ -83,7 +83,7 @@ Everything is Markdown in the client's repos, read natively by any coding agent.
 ## Service invariants
 Reused: security 1 and 3, signals 3, identity 5, the raise caps. New:
 
-1. `ask` mounts only context paths at the protected-branch commit, from the repos (control and app) the asker can read on the forge, minus `dataBoundaries.deny`. It has no tool but `raise` and publishes nothing.
+1. `ask` mounts only context paths at the protected-branch commit, from the repos (control and app) the asker can read on the forge, minus `dataBoundaries.deny`. It has no tool that acts and publishes nothing.
 2. An answer holds only claims whose quote the service found at `path@commit` in that mount. The same check, over code and merged files, decides whether a raise that names a context path is checked; a run ID alone never does. *(Narrows agent-requests evidence.)*
 3. The signals mask also covers `ask` replies, stored questions, raised gaps, and lines an agent adds to context paths. *(Extends signals 3.)*
 4. A scheduled run gets counts and paths computed by the service, never another run's text, and nothing from private items.

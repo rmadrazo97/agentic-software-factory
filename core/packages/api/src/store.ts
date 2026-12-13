@@ -173,7 +173,7 @@ export interface AskStore {
   /**
    * D3: an ask's `runs` row, recorded before its log row: trigger `ask`, no item, brief, branch or
    * pull request, `running` and claimed by `workerId` (the ask is answered in the caller's request;
-   * no worker claims it), class `person-accepted` (a person's own question).
+   * no worker claims it), class `background` (the first to stop when the month's budget runs low).
    */
   openAskRun(i: { run: AlertRunFields; workerId: string }): Promise<{ runId: string }>;
   /** Ends a running `ask` run `done`, or `failed` with a reason code, with its transition row. */
@@ -190,6 +190,8 @@ export interface AskStore {
     perDay: number;
   }): Promise<{ admitted: { id: string } } | { refused: 'cap-per-day' }>;
   cited(id: string, paths: readonly string[]): Promise<void>;
+  /** Removes an admitted question that got no sandbox slot, so it does not count. */
+  withdraw(id: string): Promise<void>;
   expire(now: Date): Promise<number>;
 }
 

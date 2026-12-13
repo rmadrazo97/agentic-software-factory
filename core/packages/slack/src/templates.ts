@@ -202,13 +202,16 @@ export function askOff(): string {
 
 /** v1.x ASK: the checked quotes (masked by the service), each with where it was read; or not found. */
 export function askReply(r: AskReply): string {
-  if (r.notFound || r.claims.length === 0) return 'Not found: the certified context does not answer that.';
+  if (r.notFound || r.claims.length === 0) return "I don't know: the context files you can read do not answer that.";
   return r.claims
     .map((c, i) => {
-      const age = [c.behind > 0 ? `${c.behind} commits behind` : '', c.overdue ? 'review overdue' : '']
+      const age = [
+        c.behind > 0 ? `${c.behind} ${c.behind === 1 ? 'change' : 'changes'} in the repo since this was written` : '',
+        c.overdue ? 'past its review date' : '',
+      ]
         .filter((s) => s !== '')
-        .join(', ');
-      return `${i + 1}. ${escapeSlack(maskLine(c.quote, 1000))}\n    ${code(`${c.scope}/${c.path}`)} at ${c.commit.slice(0, 12)}${age ? ` (${age})` : ''}`;
+        .join('; ');
+      return `${i + 1}. ${escapeSlack(maskLine(c.quote, 1000))}\n    Source: ${code(`${c.scope}/${c.path}`)} at ${c.commit.slice(0, 12)}${age ? ` (${age})` : ''}`;
     })
     .join('\n');
 }
@@ -260,7 +263,8 @@ const REFUSAL_HINTS: Readonly<Record<string, string>> = {
   'not-requester': 'Only the person who asked can answer.',
   'repo-not-installed': 'Install the GitHub App on that repo (in your account) first.',
   'not-enabled': 'ask is not enabled on this factory.',
-  'factory-busy': 'The factory is working on a request; ask again when it is done.',
+  'factory-busy': 'The factory is busy; ask again in a few minutes.',
+  'factory-paused': 'The factory is paused; ask again when it runs.',
   'app-exists': 'That app name is taken; choose another `--name`.',
   ...({
     'not-agent-raised': 'Only an agent-raised item can be closed; to stop your own item, `kill <key>`.',

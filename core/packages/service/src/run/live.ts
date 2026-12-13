@@ -9,6 +9,11 @@ export interface LiveStep extends StepPlaces {
   /** Null for triage (no run row). */
   readonly runId: string | null;
   readonly workItemId: string;
+  /**
+   * A step that takes, or is about to take, a sandbox slot. False for a run held live between its
+   * steps and for a publish held live: neither holds a slot.
+   */
+  readonly step: boolean;
   /** A question's step: ended when anything else wants its slot (`Executor.endAsks`). */
   readonly ask: boolean;
   /** Set once the step row exists. */
@@ -34,10 +39,18 @@ export interface LiveEntry extends LiveStep {
   kill(): void;
 }
 
+/** A question's step found no slot free (or the factory paused): no step row exists, nothing was spent. */
+export class NoAskSlot extends Error {
+  override readonly name = 'NoAskSlot';
+  constructor() {
+    super('no sandbox slot for a question');
+  }
+}
+
 export class LiveSteps {
   private readonly entries = new Set<LiveEntry>();
 
-  register(i: { runId: string | null; workItemId: string; stepId?: string; ask?: boolean }): LiveEntry {
+  register(i: { runId: string | null; workItemId: string; stepId?: string; step?: boolean; ask?: boolean }): LiveEntry {
     let settle: () => void = () => {};
     const done = new Promise<void>((resolve) => {
       settle = resolve;
@@ -46,6 +59,7 @@ export class LiveSteps {
     const entry: LiveEntry = {
       runId: i.runId,
       workItemId: i.workItemId,
+      step: i.step === true,
       ask: i.ask === true,
       stepId: i.stepId ?? null,
       handle: null,
@@ -70,6 +84,11 @@ export class LiveSteps {
   /** Entries of one run (normally at most one). */
   ofRun(runId: string): LiveEntry[] {
     return [...this.entries].filter((e) => e.runId === runId);
+  }
+
+  /** The entries that hold a sandbox slot, or are about to. */
+  steps(): LiveEntry[] {
+    return [...this.entries].filter((e) => e.step);
   }
 
   all(): LiveEntry[] {

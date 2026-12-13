@@ -607,7 +607,24 @@
         "maxLength": 100
       }
     },
-    "ask": {},
+    "ask": {
+      "anyOf": [
+        {
+          "type": "boolean",
+          "const": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
     "redactor": {
       "type": "object",
       "properties": {

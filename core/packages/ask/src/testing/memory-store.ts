@@ -40,6 +40,11 @@ export class MemoryAskLogStore implements AskLogStore {
     if (r && r.paths.length === 0) r.paths = [...paths].slice(0, ASK_LIMITS.claimsMax);
   }
 
+  async withdraw(id: string): Promise<void> {
+    const i = this.rowsAll.findIndex((r) => r.id === id);
+    if (i >= 0) this.rowsAll.splice(i, 1);
+  }
+
   async expire(now: Date): Promise<number> {
     const cut = now.getTime() - ASK_LIMITS.logDays * DAY_MS;
     const before = this.rowsAll.length;

@@ -116,7 +116,7 @@ import {
 } from './key-route.js';
 import { issueLease, type LeaseOptions, LeaseRefused, type StepLease } from './lease.js';
 import { runnerModelId, runTimeoutMs, stepMaxTurns } from './limits.js';
-import type { LiveEntry, LiveSteps } from './live.js';
+import { type LiveEntry, type LiveSteps, NoAskSlot } from './live.js';
 import {
   CONTAINMENT_OF,
   destroySandbox,
@@ -284,15 +284,17 @@ export class Executor implements StepExecutor {
   }
 
   /**
-   * A question never holds up a request: with more live steps than slots, the questions' steps end
-   * now (as a kill ends a step: proxy, harness, sandbox), and their callers are told to ask again.
-   * `wanted`: slots about to be taken by work that has no live entry yet.
+   * A question never holds up a request: with more live steps than slots, as many questions' steps
+   * as are over end now (as a kill ends a step: proxy, harness, sandbox), and their callers are told
+   * to ask again.
    */
-  endAsks(wanted = 0): void {
-    const live = this.live.all();
-    if (live.length + wanted <= this.slots()) return;
+  endAsks(): void {
+    const live = this.live.steps();
+    const over = live.length - this.slots();
+    if (over <= 0) return;
     const ctx = this.ctx();
-    for (const e of live.filter((x) => x.ask)) {
+    for (const e of live.filter((x) => x.ask).slice(0, over)) {
+      if (e.killed) continue;
       e.kill();
       ctx.log.info('ask.ended_for_request', { runId: e.runId });
       killPlaces(ctx, e).catch(() => ctx.log.error('ask.end_failed', { runId: e.runId }));
@@ -352,7 +354,7 @@ export class Executor implements StepExecutor {
     }
     const i: StepRequest = r;
     const ask = i.kind === 'ask';
-    const entry = this.live.register({ runId: i.runId ?? null, workItemId: i.workItemId ?? '', ask });
+    const entry = this.live.register({ runId: i.runId ?? null, workItemId: i.workItemId ?? '', step: true, ask });
     try {
       if (ask) return await this.runAsk(i, entry);
       this.endAsks();
@@ -387,7 +389,8 @@ export class Executor implements StepExecutor {
   /** A question's step: on a slot that is free now, or not at all (it never queues before a request). */
   private async runAsk(i: StepRequest, entry: LiveEntry): Promise<RunStepResult> {
     const n = this.slots();
-    if (this.live.all().length <= n) {
+    if (this.live.steps().length > n) throw new NoAskSlot();
+    try {
       const among = n === 1 ? undefined : await this.takableSlots(n);
       const slot = await this.ctx().store.withSandboxSlot((s) => this.inSlot(i, entry, s), {
         wait: false,
@@ -395,8 +398,12 @@ export class Executor implements StepExecutor {
         ...(among ? { among } : {}),
       });
       if (slot.acquired) return slot.value;
+    } catch (e) {
+      // The slot is the crash sweep's, the factory paused, or a request came before the step began.
+      const none = e instanceof SlotOwnedBySweep || e instanceof StepPaused || (entry.killed && entry.stepId === null);
+      if (!none) throw e;
     }
-    throw new StoreConflictError('state', 'no free sandbox slot for a question');
+    throw new NoAskSlot();
   }
 
   async holdLive<T>(
@@ -1115,9 +1122,9 @@ export class Executor implements StepExecutor {
   }
 
   /**
-   * `Budget.mayStart` for this start (3.3, inv-60, inv-61). A run's step is a step start; triage and
-   * a session review are starts of their own class. `budget` refuses with the run's `limit` (a
-   * running run is never queued again here); `unpriced` with `preflight`. A throw fails closed.
+   * `Budget.mayStart` for this start (3.3, inv-60, inv-61). A run's step is a step start; triage,
+   * a session review and a question's one step are starts of their own class. `budget` refuses with
+   * the run's `limit` (a running run is never queued again here); `unpriced` with `preflight`. A throw fails closed.
    * Decision 59: the record-only budget answers yes and `preflight` refuses only `route-unknown`;
    * the caps reached are reported by the meter (`budget.warning`), never by ending the step.
    */
@@ -1139,7 +1146,13 @@ export class Executor implements StepExecutor {
     const ask = (): ReturnType<ServiceContext['budget']['mayStart']> => {
       try {
         return ctx.budget.mayStart(
-          { route, kind: run ? 'step' : 'run', startClass: startClass ?? 'background', modelId, meterMode },
+          {
+            route,
+            kind: run && i.kind !== 'ask' ? 'step' : 'run',
+            startClass: startClass ?? 'background',
+            modelId,
+            meterMode,
+          },
           ctx.clock.now(),
         );
       } catch {

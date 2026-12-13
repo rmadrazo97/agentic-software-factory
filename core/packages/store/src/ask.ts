@@ -29,7 +29,7 @@ export function askStore(db: Db): AskStore {
         `INSERT INTO runs (app, lane, agent, trigger, state, route, spend_note, isolation_delivered, egress_delivered,
            harness_type, harness_version, model_tier, model_id, factory_commit, app_commit, start_class,
            claimed_by, claimed_at)
-         VALUES ($1, $2, $3, 'ask', 'running', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'person-accepted', $14, now())
+         VALUES ($1, $2, $3, 'ask', 'running', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'background', $14, now())
          RETURNING id`,
         [
           run.app,
@@ -111,6 +111,11 @@ export function askStore(db: Db): AskStore {
         id,
         [...paths].slice(0, ASK_LIMITS.claimsMax),
       ]);
+    },
+
+    async withdraw(id) {
+      if (!/^\d{1,18}$/.test(id)) throw new StoreInputError('run', 'ask: the log row is a number');
+      await db.query('DELETE FROM ask_log WHERE id = $1::bigint', [id]);
     },
 
     async expire(now) {

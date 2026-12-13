@@ -6,6 +6,7 @@
 // parses. Values (keys, tokens, webhook secrets) never sit here: files and Compose secrets only.
 import { isAbsolute, normalize } from 'node:path';
 import { z } from 'zod';
+import { type DeployAskConfig, DeployAskConfigSchema } from './ask.js';
 import { DeployModelKeySchema, ModelAccountSchema, type OpenRouterRouteConfig } from './deploy-model.js';
 import { SlackTeamChannelIdSchema, SlackWorkspaceIdSchema } from './door.js';
 import { AGE_IDENTITY_MARK, AGE_RECIPIENT_RE } from './dump.js';
@@ -377,8 +378,8 @@ export interface DeployLaunchFields {
   accept?: AcceptDeployConfig;
   /** TRG (v1.x clock half): lane name → cron (`DeploySchedulesSchema`). Absent: no clock tick runs. */
   schedules?: DeploySchedules;
-  /** An old switch, ignored: `ask` is on while the pinned core pack holds `core:answer`. */
-  ask?: unknown;
+  /** `false`: nobody can ask. Else `ask` is on while the pinned core pack holds `core:answer`. */
+  ask?: DeployAskConfig;
   /**
    * CHT (wave 2): the team chat door (`ChatDeployConfigSchema`); needs `accept`. Absent: the v0.1
    * pinned DM door only; nothing of CHT loads and no team action is served.
@@ -577,10 +578,10 @@ export const DeploySchema = z
     // off while its key is absent (inv-X-1), and a present but wrong one refuses the start, naming
     // the module (X-4). ACC: the accept page (`accept/`, `@asf/accept-screen` loaded by wiring only
     // when set). TRG: the clock (`triggers/clock.ts`; each cron is parsed at start). `ask` is
-    // an old switch: whatever it holds is accepted and ignored (the pinned core pack decides).
+    // the owner's no: `false` is off, left out or an older block is the pinned core pack's to decide.
     accept: AcceptDeployConfigSchema.optional(),
     schedules: DeploySchedulesSchema.optional(),
-    ask: z.unknown().optional(),
+    ask: DeployAskConfigSchema.optional(),
     // ---- v1.x PRS (wave 3): the redactor in front of triage. Absent: the built-in mask only, nothing
     // loaded (inv-X-1, X-2); `@asf/redactor-presidio` is loaded by `wiring.redactorFor` only when set.
     // A present but wrong block (a public host, an unknown field, no `request.text`) refuses the

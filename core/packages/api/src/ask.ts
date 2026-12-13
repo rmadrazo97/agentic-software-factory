@@ -31,12 +31,27 @@ export const ASK_LIMITS = {
   answerTurns: 12,
   /** *(ours)* Wall clock for the `ask` step, seconds (`STEP_LIMITS.askTimeoutSeconds`). */
   answerTimeoutSeconds: 180,
+  /** *(ours)* A question's budget on a key route, dollars (the run's own, when that is less). */
+  budgetUsd: 0.5,
   /** *(ours)* How long a door's client waits for the answer: the step's time, and its start and end. */
   clientTimeoutSeconds: 300,
 } as const;
 
 /** The agent the design names; `ask` is on while the pinned core pack holds it. */
 export const ANSWER_AGENT = 'core:answer';
+
+/** What a wrong `deploy.ask` is answered with at start-up. */
+export const DEPLOY_ASK_HELP = '`deploy.ask` must be `false` (nobody can ask questions) or left out (questions are on)';
+
+/**
+ * `deploy.ask` in the host's `service.yaml`: `false` turns `ask` off. Left out, `{}` or an older
+ * `{model}`: the pinned core pack decides (the model is the runner's, so an old one is not read).
+ */
+export const DeployAskConfigSchema = z.union(
+  [z.literal(false), z.object({ model: z.string().min(1).optional() }).strict()],
+  { error: DEPLOY_ASK_HELP },
+);
+export type DeployAskConfig = z.infer<typeof DeployAskConfigSchema>;
 
 /** `ask {question}`. The question is data (ASK-5): it is masked before it is stored or run. */
 export const AskInputSchema = z
@@ -120,6 +135,7 @@ export type AnswerOutput = z.infer<typeof AnswerOutputSchema>;
  * - `cap-per-day` (`refused`): 20 in the last 24 hours (ASK-4).
  * - `factory-busy` (`unavailable`): every sandbox slot has work; a question never waits for one, and
  *   does not count against the person's 20.
+ * - `factory-paused` (`unavailable`): the factory is paused; counts no more than `factory-busy`.
  * - `forge-unavailable` (`unavailable`): a read-access check or a read failed (ASK-4).
  * - `mount-too-large` (`refused`): over the mount caps *(ours)*.
  * - `answer-failed` (`unavailable`): the run failed, timed out, broke its output schema, or was ended
@@ -131,6 +147,7 @@ export const ASK_REFUSALS = [
   'hidden-text',
   'cap-per-day',
   'factory-busy',
+  'factory-paused',
   'forge-unavailable',
   'mount-too-large',
   'answer-failed',

@@ -65,11 +65,13 @@ export class ScriptedRunner implements AnswerRunner {
   /** Run rows opened (D3), and those abandoned after a refused admit. */
   readonly opened: string[] = [];
   readonly abandoned: string[] = [];
-  /** Scripts `busy`: every sandbox slot has work. */
-  full = false;
+  /** The opened runs ended `done` with no step. */
+  readonly closed: string[] = [];
+  /** Scripts `busy`: why no question starts now. */
+  full: 'factory-busy' | 'factory-paused' | null = null;
   constructor(public script: (run: RecordedRun) => unknown | null) {}
 
-  async busy(): Promise<boolean> {
+  async busy(): Promise<'factory-busy' | 'factory-paused' | null> {
     return this.full;
   }
 
@@ -79,8 +81,8 @@ export class ScriptedRunner implements AnswerRunner {
     return { runId };
   }
 
-  async abandon(runId: string): Promise<void> {
-    this.abandoned.push(runId);
+  async abandon(runId: string, end: 'failed' | 'done' = 'failed'): Promise<void> {
+    (end === 'done' ? this.closed : this.abandoned).push(runId);
   }
 
   async run(i: { runId: string; mountTar: Buffer; input: AnswerStepInput }): Promise<unknown | null> {

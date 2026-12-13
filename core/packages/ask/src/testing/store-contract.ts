@@ -107,6 +107,21 @@ export function askLogStoreContract(name: string, make: () => Promise<AskLogStor
       expect(row?.paths).toEqual(['control/AGENTS.md', 'control/context/glossary.md']);
     });
 
+    it('a withdrawn question no longer counts', async () => {
+      const e = await env();
+      const p = await e.newPerson();
+      const a = await e.store.admit({
+        runId: await e.newRun(),
+        personId: p,
+        maskedQuestion: 'q',
+        at: new Date(),
+        perDay: 20,
+      });
+      if (!('admitted' in a)) throw new Error('not admitted');
+      await e.store.withdraw(a.admitted.id);
+      expect(await e.rows(p)).toEqual([]);
+    });
+
     it('expires rows older than 30 days, question text and all', async () => {
       const e = await env();
       const p = await e.newPerson();

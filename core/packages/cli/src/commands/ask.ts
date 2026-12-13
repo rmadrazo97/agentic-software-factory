@@ -31,7 +31,7 @@ export async function askCommand(
     r = await client.ask({ question });
   } catch (e) {
     const off = e instanceof ApiError && (e.code === 'not-found' || e.rule === 'not-enabled');
-    if (off) throw new CliError('ask is not enabled on this factory: its core pack holds no answering agent');
+    if (off) throw new CliError('ask is not enabled on this factory');
     throw e;
   }
   deps.io.out(o.json ? JSON.stringify(r, null, 2) : renderAskReply(r));

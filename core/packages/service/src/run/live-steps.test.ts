@@ -1,6 +1,7 @@
 // Decision 93: `run.maxLiveSteps: 2` drives two runs at once, each step in its own sandbox slot;
 // the default of one is the one step of plan §8. Real store, seams fakes.
-import { type AskStore, OPTIONAL_ACTIONS, type Run, type Store } from '@asf/api';
+import { randomUUID } from 'node:crypto';
+import { ASK_LIMITS, type AskStore, OPTIONAL_ACTIONS, type Run, type Store } from '@asf/api';
 import { FakeSandbox } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
 import { askRunnerFor } from '../ask/index.js';
@@ -79,7 +80,7 @@ describe.skipIf(!hasDatabase)('a question never holds up a request', () => {
     // The app lets one run at a time: the question is not one.
     const app = w.applied.config?.apps['my-app'];
     if (app) app.maxParallelRuns = 1;
-    expect(await q.runner.busy()).toBe(true); // a second question is refused, not queued
+    expect(await q.runner.busy()).toBe('factory-busy'); // a second question is refused, not queued
 
     const a = await queuedRun(w);
     await w.run.worker.tick();
@@ -89,10 +90,10 @@ describe.skipIf(!hasDatabase)('a question never holds up a request', () => {
     expect((await w.store.getRun(q.runId))?.state).toBe('failed');
 
     // While the request works, a question is refused before anything is spent.
-    expect(await q.runner.busy()).toBe(true);
+    expect(await q.runner.busy()).toBe('factory-busy');
     await w.run.control.kill(a.run.id, 'killed', OWNER_ACTOR);
     await w.run.worker.whenIdle();
-    expect(await q.runner.busy()).toBe(false);
+    expect(await q.runner.busy()).toBeNull();
   }, 60_000);
 
   it('a question that finds the slot taken gives up at once; it takes none of the daily runs', async () => {
@@ -112,7 +113,12 @@ describe.skipIf(!hasDatabase)('a question never holds up a request', () => {
     );
     await inside;
     const input = { question: 'q?', scopes: [{ scope: 'control', commit: 'a'.repeat(40) }] };
-    expect(await runner.run({ runId, mountTar: Buffer.alloc(0), mountFiles: {}, input })).toBeNull();
+    const { asks } = w.store as Store & { asks: AskStore };
+    const person = (await w.store.personId(OWNER.id)).id;
+    const row = await asks.admit({ runId, personId: person, maskedQuestion: 'q?', at: new Date(), perDay: 20 });
+    expect(await runner.run({ runId, mountTar: Buffer.alloc(0), mountFiles: {}, input })).toBe('no-slot');
+    if ('admitted' in row) await asks.withdraw(row.admitted.id);
+    expect(await asks.countSince(person, new Date(0))).toBe(0);
     release();
     await held;
 
@@ -123,15 +129,73 @@ describe.skipIf(!hasDatabase)('a question never holds up a request', () => {
     expect(await q.answer).toBeNull();
   }, 60_000);
 
-  it('a question a crash left running ends failed; it is never queued as work', async () => {
+  it('two slots, one busy: the question runs in the other; a request that needs it ends the question', async () => {
+    w = await makeWorld('asktwo', { config: { run: { maxLiveSteps: 2 } } });
+    const world = w;
+    w.harness.setScript({ behaviour: 'sleep' });
+    const stepOf = (runId: string) =>
+      until(async () => (await world.store.getRunningSteps()).find((s) => s.runId === runId) ?? null);
+    const a = await queuedRun(w);
+    await w.run.worker.tick();
+    const first = await stepOf(a.run.id);
+    const q = await liveQuestion(w);
+    const steps = await w.store.getRunningSteps();
+    expect(steps.map((s) => s.slot).sort()).toEqual([1, 2]);
+    expect(steps.find((s) => s.kind === 'ask')?.slot).not.toBe(first?.slot);
+
+    // Both slots have work now: the next question is refused, also when it gets as far as its step.
+    expect(await q.runner.busy()).toBe('factory-busy');
+    const late = await q.runner.open({ personId: '' });
+    const input = { question: 'q?', scopes: [{ scope: 'control', commit: 'a'.repeat(40) }] };
+    expect(await q.runner.run({ runId: late.runId, mountTar: Buffer.alloc(0), mountFiles: {}, input })).toBe('no-slot');
+
+    const b = await queuedRun(w);
+    await w.run.worker.tick();
+    expect((await stepOf(b.run.id))?.kind).toBe('build');
+    expect(await q.answer).toBeNull();
+    expect((await w.store.getRunningSteps()).map((s) => s.runId).sort()).toEqual([a.run.id, b.run.id].sort());
+    expect(await q.runner.busy()).toBe('factory-busy');
+    await w.run.control.kill(a.run.id, 'killed', OWNER_ACTOR);
+    await w.run.control.kill(b.run.id, 'killed', OWNER_ACTOR);
+  }, 60_000);
+
+  it('two slots: a run between its steps, or publishing, holds no slot: a question and a request run side by side', async () => {
+    w = await makeWorld('askheld', { config: { run: { maxLiveSteps: 2 } } });
+    const world = w;
+    w.harness.setScript({ behaviour: 'sleep' });
+    let published: () => void = () => undefined;
+    const held = { runId: randomUUID(), workItemId: randomUUID(), stepId: randomUUID() };
+    const publishing = w.ctx.steps.holdLive(held, () => new Promise<void>((r) => (published = r)));
+    const q = await liveQuestion(w);
+    // A request arrives: the second slot is free, so the question goes on beside it.
+    const a = await queuedRun(w);
+    await w.run.worker.tick();
+    await until(async () => (await world.store.getRunningSteps()).find((s) => s.runId === a.run.id) ?? null);
+    expect((await w.store.getRunningSteps()).map((s) => s.slot).sort()).toEqual([1, 2]);
+    expect(w.run.worker.liveRunIds()).toContain(a.run.id);
+    expect((await w.store.getRun(q.runId))?.state).toBe('running');
+    expect(w.log.lines.some((l) => JSON.stringify(l).includes('ask.ended_for_request'))).toBe(false);
+    published();
+    await publishing;
+    await w.run.control.pause('stop', true, OWNER_ACTOR);
+    expect(await q.answer).toBeNull();
+    // Paused: no question starts, and the reason says so.
+    expect(await q.runner.busy()).toBe('factory-paused');
+  }, 60_000);
+
+  it('a question still reading its files is no crash to the sweep; one nobody waits for any more is', async () => {
     w = await makeWorld('askcrash');
     const world = w;
     const runner = askRunnerFor(w.ctx, (w.store as Store & { asks: AskStore }).asks);
     const { runId } = await runner.open({ personId: '' });
-    await createRecovery(
+    const recovery = createRecovery(
       () => world.ctx,
       () => false,
-    ).sweep();
+    );
+    await recovery.sweep();
+    expect(await w.store.getRun(runId)).toMatchObject({ state: 'running', startClass: 'background' });
+    w.clock.advance(ASK_LIMITS.clientTimeoutSeconds * 1000 + 60_000);
+    await recovery.sweep();
     expect(await w.store.getRun(runId)).toMatchObject({ state: 'failed', reason: 'interrupted' });
   }, 60_000);
 });

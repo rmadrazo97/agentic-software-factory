@@ -79,6 +79,10 @@ export class PgAskLogStore implements AskLogStore {
     ]);
   }
 
+  async withdraw(id: string): Promise<void> {
+    await this.pool.query('DELETE FROM ask_log WHERE id = $1::bigint', [id]);
+  }
+
   async expire(now: Date): Promise<number> {
     const r = await this.pool.query('DELETE FROM ask_log WHERE at <= $1', [
       new Date(now.getTime() - ASK_LIMITS.logDays * DAY_MS),

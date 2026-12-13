@@ -13,6 +13,7 @@ import {
   type AlertRunFields,
   type AnswerStepInput,
   ApiError,
+  ASK_LIMITS,
   type AskReply,
   type AskStore,
   type EffectiveConfig,
@@ -23,6 +24,7 @@ import type { TarEntry } from '@asf/seams';
 import type { Caller, ServiceContext } from '../context.js';
 import { meterModeFor, newRunRoute, runBudgetUsd } from '../run/key-route.js';
 import { runnerModelId } from '../run/limits.js';
+import { NoAskSlot } from '../run/live.js';
 
 /** `@asf/ask`'s `Asker` (the same shape): only a member asks. */
 export type AskAsker =
@@ -31,7 +33,7 @@ export type AskAsker =
 
 /** `@asf/ask`'s `AnswerRunner` (the same shape). */
 export interface AskRunner {
-  busy(): Promise<boolean>;
+  busy(): Promise<'factory-busy' | 'factory-paused' | null>;
   open(i: { personId: string }): Promise<{ runId: string }>;
   run(i: {
     runId: string;
@@ -39,7 +41,7 @@ export interface AskRunner {
     mountFiles: Readonly<Record<string, string>>;
     input: { question: string; scopes: { scope: string; commit: string }[] };
   }): Promise<unknown | null>;
-  abandon(runId: string): Promise<void>;
+  abandon(runId: string, end?: 'failed' | 'done'): Promise<void>;
 }
 
 /**
@@ -106,14 +108,15 @@ export function mountEntries(files: Readonly<Record<string, string>>): TarEntry[
 /**
  * D3's runner over the service's own parts: `open` records the `ask` run (`running`, claimed by
  * this service), `run` drives its one `ask` step through the executor and ends the run, `abandon`
- * ends a run the cap refused. A step that fails, times out or breaks the schema answers null.
+ * ends a run no step runs for; `no-slot` says no slot was free. A step that fails, times out or breaks the schema answers null.
  */
 export function askRunnerFor(
-  ctx: Pick<ServiceContext, 'factory' | 'routes' | 'sandbox' | 'steps' | 'config' | 'log' | 'store'>,
+  ctx: Pick<ServiceContext, 'factory' | 'routes' | 'sandbox' | 'steps' | 'config' | 'log' | 'store' | 'control'>,
   asks: Pick<AskStore, 'openAskRun' | 'endAskRun'>,
 ): AskRunner {
   return {
     async busy() {
+      if (await ctx.control.paused()) return 'factory-paused';
       // Every run at work (between its steps too), and every step of none (triage, a session review)
       // or of another question.
       const [runs, steps] = await Promise.all([
@@ -122,7 +125,7 @@ export function askRunnerFor(
       ]);
       const work = new Set(runs.filter((r) => r.trigger !== 'ask').map((r) => r.id));
       const others = steps.filter((s) => s.runId === null || !work.has(s.runId)).length;
-      return work.size + others >= (ctx.config.run?.maxLiveSteps ?? 1);
+      return work.size + others >= (ctx.config.run?.maxLiveSteps ?? 1) ? 'factory-busy' : null;
     },
     async open() {
       const config = ctx.factory.current();
@@ -135,8 +138,8 @@ export function askRunnerFor(
       try {
         await ctx.store.setRunMeter(opened.runId, {
           meterMode,
-          startClass: 'person-accepted',
-          budgetUsd: runBudgetUsd(config),
+          startClass: 'background',
+          budgetUsd: Math.min(ASK_LIMITS.budgetUsd, runBudgetUsd(config) ?? ASK_LIMITS.budgetUsd),
           callCap: meterMode === 'count' ? 2 * STEP_LIMITS.askTurns : null,
         });
       } catch (e) {
@@ -161,6 +164,10 @@ export function askRunnerFor(
         });
         structured = res.result.ok && !res.timedOut && !res.killed ? (res.result.structured ?? null) : null;
       } catch (e) {
+        if (e instanceof NoAskSlot) {
+          await asks.endAskRun(i.runId, { state: 'failed', reason: 'preflight' });
+          return 'no-slot';
+        }
         ctx.log.warn('ask.step_failed', { runId: i.runId, error: e instanceof Error ? e.name : 'unknown' });
         structured = null;
       }
@@ -169,8 +176,8 @@ export function askRunnerFor(
         .catch(() => ctx.log.error('ask.end_failed', { runId: i.runId }));
       return structured;
     },
-    async abandon(runId) {
-      await asks.endAskRun(runId, { state: 'failed', reason: 'preflight' });
+    async abandon(runId, end = 'failed') {
+      await asks.endAskRun(runId, end === 'done' ? { state: 'done' } : { state: 'failed', reason: 'preflight' });
     },
   };
 }

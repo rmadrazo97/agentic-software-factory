@@ -5,7 +5,7 @@
 // E-ASK-a: an answer with two checked quotes (a made-up third is dropped, ASK-2).
 // E-ASK-b: a person without read access to an app gets nothing from it (ASK-1).
 // The console asks as the person signed in there. The old host switch is ignored.
-import { createConsoleApiClient } from '@asf/api';
+import { ASK_LIMITS, createConsoleApiClient } from '@asf/api';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { dropTemplates, hasDatabase } from './support/db.js';
 import { signIn, tool, tools, value } from './support/mcp.js';
@@ -184,7 +184,12 @@ describe.skipIf(!hasDatabase)('(cx) ask: checked quotes from certified context',
     await w.client.ask({ question: 'When do deploys go out?' }).catch(() => null);
     expect(w.modelApi?.messages()).toHaveLength(3);
     const run = (await w.store.listRuns({ limit: 10 })).find((r) => r.trigger === 'ask');
-    expect(run).toMatchObject({ calls: 3, meterMode: 'count' });
+    expect(run).toMatchObject({
+      calls: 3,
+      meterMode: 'count',
+      startClass: 'background',
+      budgetUsd: ASK_LIMITS.budgetUsd,
+    });
   });
 
   it('the console’s search box: the person’s own sign-in, and only what that person can read', async () => {
@@ -210,17 +215,25 @@ describe.skipIf(!hasDatabase)('(cx) ask: checked quotes from certified context',
       claims: [],
       notFound: true,
     });
-    expect(await w.store.listRuns({ limit: 10 })).toHaveLength(runs);
+    // That attempt counts, so it has its run row; no step ran for it.
+    const after = await w.store.listRuns({ limit: 10 });
+    expect(after).toHaveLength(runs + 1);
+    const steps = await Promise.all(after.map((x) => w.store.listSteps({ runId: x.id })));
+    expect(steps.flat()).toHaveLength(1);
   });
 
-  it.each([undefined, { model: 'big' }, true])(
-    'the old host setting %j changes nothing: the pack decides',
-    async (ask) => {
-      w = await askWorld('cxold', { ask });
-      w.script('edit', { ask: { claims: [] } } as never);
-      expect(await w.client.ask({ question: 'anything?' })).toEqual({ claims: [], notFound: true });
-    },
-  );
+  it.each([{}, { model: 'big' }])('an older host setting %j changes nothing: the pack decides', async (ask) => {
+    w = await askWorld('cxold', { ask });
+    w.script('edit', { ask: { claims: [] } } as never);
+    expect(await w.client.ask({ question: 'anything?' })).toEqual({ claims: [], notFound: true });
+  });
+
+  it('the owner says no: `ask: false` is off at every door; anything else stops the start in plain words', async () => {
+    w = await askWorld('cxno', { ask: false, oauth: true });
+    await expect(w.client.ask({ question: 'anything?' })).rejects.toMatchObject({ rule: 'not-enabled' });
+    expect((await tools(w, await signIn(w))).map((t) => t.name)).not.toContain('ask');
+    await expect(askWorld('cxbad', { ask: 'off' })).rejects.toThrow(/`deploy.ask` must be `false`/);
+  });
 
   it('off: a pinned pack without `core:answer` answers nothing, and no tool is listed', async () => {
     w = await askWorld('cxoff', { oauth: true });
