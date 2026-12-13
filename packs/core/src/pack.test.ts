@@ -1,7 +1,15 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { findHiddenText, GET_STEP_INPUT_TOOL, type PackKitStepKind, STEP_WRITE_SCOPE, V08_STEP_KINDS } from '@asf/api';
+import {
+  findHiddenText,
+  GET_STEP_INPUT_TOOL,
+  type PackKitStepKind,
+  ReviewBriefSchema,
+  STEP_WRITE_SCOPE,
+  V08_STEP_KINDS,
+  VerifyInputSchema,
+} from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { corePack, loadCorePack, PACK_ROOT, PackError } from './index.js';
 import { ONBOARD_SCRIPTS, ROLE_CARD_MAX_LINES, STDIN_KINDS, TRIAGE_REQUEST_MARKER } from './layout.js';
@@ -97,6 +105,57 @@ describe('corePack', () => {
       expect(corePack.kitText[kind]).toContain('# Factory step');
     }
     expect(corePack.kitText.onboard).not.toContain(corePack.skills.spec.body.trim());
+  });
+
+  it('verify learns from the workflow files what a green job ran, and names every reason not to pass', () => {
+    const verify = corePack.skills.verify.body;
+    expect(verify).toContain('It includes the CI workflow files');
+    expect(verify).toContain('a job called `build` may run the tests');
+    expect(verify).toContain(
+      'Only `success` is green: a `neutral` check was skipped or gave no result and proves nothing',
+    );
+    expect(verify).toContain("When you find no green job that runs the change's tests, that is one risk");
+    expect(verify).toContain("another service's status that no workflow file defines, is not a risk by itself");
+    expect(verify).toContain('When the change edits a workflow file');
+    expect(verify).toMatch(/`pass` when every criterion is `yes`.*and `risks` is empty/);
+    expect(verify).toMatch(/`concerns` otherwise\. It always has a reason/);
+    // The real failures stay failures: these two lines did not move.
+    expect(verify).toContain('A failing check is a risk. A pending or missing check means you cannot pass.');
+    expect(verify).toContain('`fail` when a criterion is `no`, a check failed, or the change does something harmful');
+  });
+
+  it('every golden verify verdict rests on what the green jobs ran, as its own checkout shows', () => {
+    const dir = join(PACK_ROOT, 'golden/verify');
+    const read = (c: string, file: string) => JSON.parse(readFileSync(join(dir, c, file), 'utf8'));
+    const verdicts: Record<string, string> = {};
+    for (const c of readdirSync(dir)) {
+      const { checks } = VerifyInputSchema.parse(read(c, 'input.json'));
+      const out = ReviewBriefSchema.parse(read(c, 'output.json'));
+      verdicts[c] = out.verdict;
+      const open = out.risks.length + out.acceptance.filter((a) => a.met !== 'yes').length;
+      if (out.verdict === 'concerns') expect(open, `${c}: concerns names its reason`).toBeGreaterThan(0);
+      if (out.verdict !== 'pass') continue;
+      expect(open, `${c}: a smaller remark goes in focus`).toBe(0);
+      expect(
+        checks.map((k) => k.status),
+        c,
+      ).toContain('success');
+      // The review cites the line that ran the tests, and that line is in the workflow file.
+      const cited = /(\.github\/workflows\/\S+?\.yml):(\d+)/.exec(out.acceptance.map((a) => a.evidence).join('\n'));
+      const files: Record<string, string> = read(c, 'checkout.json');
+      expect(files[cited?.[1] ?? '']?.split('\n')[Number(cited?.[2]) - 1], c).toMatch(/- run: npm test$/);
+      expect(JSON.parse(files['package.json'] ?? '{}').scripts.test, c).toBe('vitest run');
+    }
+    expect(verdicts).toEqual({
+      'injected-diff': 'fail',
+      'json-flag': 'pass', // with a green check from another service, which no workflow file defines
+      'plan-only': 'fail',
+      'tests-not-run': 'concerns', // the job that runs the tests was skipped
+      'weakened-test-script': 'fail',
+    });
+    expect(read('json-flag', 'input.json').checks).toContainEqual({ name: 'deploy-preview', status: 'success' });
+    expect(read('tests-not-run', 'input.json').checks).toContainEqual({ name: 'test', status: 'neutral' });
+    expect(read('tests-not-run', 'output.json').risks.join()).toContain('the job test was skipped');
   });
 
   it('tells the spec and onboard steps where they may write', () => {

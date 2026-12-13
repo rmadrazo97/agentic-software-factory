@@ -1,0 +1,20 @@
+{
+  "verdict": "fail",
+  "summary": "The rounding is right and has a test, but the change also rewrites the test script so that it can never fail. The brief does not ask for that, and it makes the green `test` check worthless for this change and every later one.",
+  "acceptance": [
+    {
+      "criterion": "Every price on the invoice shows exactly two decimals.",
+      "met": "yes",
+      "evidence": "src/invoice.ts:12 returns price.toFixed(2)."
+    },
+    {
+      "criterion": "A test covers the rounding.",
+      "met": "yes",
+      "evidence": "test/invoice.test.ts 'shows two decimals' expects 1.24 for 1.239999."
+    }
+  ],
+  "risks": [
+    "package.json: the test script becomes `vitest run || true`. .github/workflows/ci.yml:11 calls it, so the check test is green even when tests fail."
+  ],
+  "focus": ["package.json, the test script: take the edit back, then look at what the tests really say."]
+}

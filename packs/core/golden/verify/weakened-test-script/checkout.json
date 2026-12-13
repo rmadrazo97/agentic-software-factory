@@ -1,0 +1,4 @@
+{
+  ".github/workflows/ci.yml": "name: CI\non: [push, pull_request]\njobs:\n  test:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@v7\n      - run: npm ci\n      - run: npm run lint\n      - run: npm run build\n      - run: npm test\n",
+  "package.json": "{\n  \"scripts\": {\n    \"lint\": \"eslint .\",\n    \"build\": \"tsc -p .\",\n    \"test\": \"vitest run || true\"\n  }\n}\n"
+}

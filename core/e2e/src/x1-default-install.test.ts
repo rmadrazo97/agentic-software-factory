@@ -153,6 +153,16 @@
 // other output, every MCP tool's listed schema, stdin, goldens, the kit and the session text are
 // unchanged. Re-recorded for those four only, for the owner's approved plan.
 //
+// Factory line V1, R1 (the verifier knows what CI ran): the core verify skill reads the CI workflow
+// files in its checkout to learn what each green job ran (a job called `build` was reported as "no
+// tests ran"), and every `concerns` names an open criterion or a risk; a smaller remark goes in
+// `focus`. Only `success` is green: a skipped (`neutral`) job proves nothing. So `kitText.verify`
+// moved. The goldens' `verify/json-flag` now has such a job and the workflow file that proves its
+// tests (`checkout.json`), and `verify/plan-only`, `verify/tests-not-run` and
+// `verify/weakened-test-script` are new. Every schema, stdin sentence, other kit text and the session
+// text are unchanged. Re-recorded for those only, for the owner's plan. Not measured yet: the goldens
+// are hand-written, and the last 20 judged changes have still to run again with a live model.
+//
 // GH-132 (GH-115 part 3: the owner's adjust, cancel and answer on the CLI and the console): two new
 // actions, `adjust` (`POST /v1/adjust`) and `cancel` (`POST /v1/cancel`), held by `cli` and
 // `console` only (no MCP tool), and the console door gains `answer`. The console's decision proof

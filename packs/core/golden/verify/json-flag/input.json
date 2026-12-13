@@ -14,5 +14,5 @@
   "headSha": "2222222222222222222222222222222222222222",
   "diff": "diff --git a/src/export.ts b/src/export.ts\n--- a/src/export.ts\n+++ b/src/export.ts\n@@ -30,6 +30,10 @@ export function runExport(opts: ExportOptions): string {\n   const records = loadRecords(opts);\n+  if (opts.json) {\n+    return JSON.stringify(records);\n+  }\n   return renderTable(records);\n }\ndiff --git a/test/export.test.ts b/test/export.test.ts\n--- a/test/export.test.ts\n+++ b/test/export.test.ts\n@@ -1,3 +1,15 @@\n+it('prints JSON with --json', () => {\n+  const out = runExport({ json: true });\n+  expect(JSON.parse(out)).toHaveLength(3);\n+});\n+it('prints the table without --json', () => {\n+  expect(runExport({})).toMatchSnapshot();\n+});\n",
   "diffTruncated": false,
-  "checks": [{ "name": "ci / test (node 22)", "status": "success" }]
+  "checks": [{ "name": "build", "status": "success" }, { "name": "deploy-preview", "status": "success" }]
 }
