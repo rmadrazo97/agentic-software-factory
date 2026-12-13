@@ -43,6 +43,7 @@ import type {
   RunMeter,
   RunStep,
   StepEnd,
+  StepReportText,
   TakeoverMarker,
   WorkItem,
 } from './records.js';
@@ -805,6 +806,15 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
    * without the step that pushed it. Refuses a step that is not the run's.
    */
   recordPushedCommit(runId: string, stepId: string, commitSha: string): Promise<void>;
+  /**
+   * Stores what a step reported, already masked by the caller: one `report` text row and the step's
+   * pointer to it, in one transaction, so no text is left without its step. Stored again, the newer
+   * one counts and the older row expires by itself. `expiresAt` is at most `now + TEXT_TTL_DAYS`.
+   * No log row. Refuses (`StoreConflictError` 'not-found') a step that is not the run's.
+   */
+  setStepReport(i: { runId: string; stepId: string; maskedReport: string; expiresAt: Date }): Promise<void>;
+  /** The stored reports of a run's steps, in `seq` order. A step with none, or an expired one, is left out. */
+  listStepReports(runId: string): Promise<StepReportText[]>;
   getStep(id: string): Promise<RunStep | null>;
   listSteps(f: { runId?: string; workItemId?: string }): Promise<RunStep[]>;
   /** The `running` step of the lowest slot, if any (with one slot, the one running step). */

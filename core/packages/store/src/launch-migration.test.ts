@@ -184,6 +184,8 @@ describe('launch migration file', () => {
       '20261213000003000_undo_step.sql',
       // V1 plan, item 7: a redacted undo keeps what it took back.
       '20261213000004000_undo_kept.sql',
+      // run_steps.report_text_id (null on every earlier step).
+      '20261213000005000_step_report.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {

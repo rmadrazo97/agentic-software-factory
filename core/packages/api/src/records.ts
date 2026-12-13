@@ -324,6 +324,21 @@ export interface RunStep {
    * record built before decision 93 (read as 1).
    */
   slot?: number;
+  /**
+   * The `report` text row of what the step reported (masked); null when none was stored or once the
+   * 30-day wipe deleted it, so a pointer does not prove a readable text: read `store.listStepReports`.
+   * Absent: null. For later steps of the run only: no door, status or log shows it.
+   */
+  reportTextId?: string | null;
+}
+
+/** A step's stored report, read through the step that points to it (`store.listStepReports`). */
+export interface StepReportText {
+  stepId: string;
+  seq: number;
+  kind: RunStepKind;
+  /** Masked text, as `setStepReport` got it. */
+  body: string;
 }
 
 export interface RunText {

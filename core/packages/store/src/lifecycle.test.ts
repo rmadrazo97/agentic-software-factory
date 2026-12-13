@@ -408,6 +408,40 @@ describe.skipIf(!baseUrl)('lifecycle', () => {
       expect((await s.listRuns({ workItemId: item.id })).map((r) => r.id)).toEqual([retry.id, run.id]);
     });
 
+    it('keeps what the owner answered for the same brief, while the texts can be read', async () => {
+      const failed = async (expires: string) => {
+        const { item, run } = await queuedRun(s);
+        await withAdmin(db.url, async (c) => {
+          const text = async (kind: string, until: string) =>
+            (
+              await c.query(
+                `INSERT INTO run_text (kind, body, expires_at) VALUES ($1, '[]', now() + $2::interval) RETURNING id`,
+                [kind, until],
+              )
+            ).rows[0].id;
+          await c.query('UPDATE runs SET question_text_id = $2, answer_text_id = $3 WHERE id = $1', [
+            run.id,
+            await text('question', '1 day'),
+            await text('answer', expires),
+          ]);
+        });
+        const to = { from: 'queued', to: 'failed' } as const;
+        await s.moveRun(run.id, { ...to, reason: 'sandbox', actor: 'service', item: to });
+        return {
+          before: await s.getRun(run.id),
+          retry: await s.createRetryRun({ workItemId: item.id, run: newRun(item, 2), actor: ACTOR }),
+        };
+      };
+      const kept = await failed('1 day');
+      expect(kept.before?.answerTextId).toBeTruthy();
+      expect(kept.retry.questionTextId).toBe(kept.before?.questionTextId);
+      expect(kept.retry.answerTextId).toBe(kept.before?.answerTextId);
+      // Half a pair would stop the build: an expired answer leaves both out.
+      const gone = await failed('-1 minute');
+      expect(gone.retry.questionTextId ?? null).toBeNull();
+      expect(gone.retry.answerTextId ?? null).toBeNull();
+    });
+
     it('GH-136: moves a failed item back to created only when it has no run and no brief', async () => {
       // A failed triage: no run, no brief.
       const triage = await createItem(s);
