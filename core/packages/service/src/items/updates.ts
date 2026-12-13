@@ -425,8 +425,9 @@ export function issueRepoOf(d: Pick<UpdatesDeps, 'tracker' | 'config' | 'factory
  * author (they asked it themselves, on that issue), or (issue #63) the issue was made through an
  * App and the item is not gated. A polled issue no person wrote is gated for good (`gate.ts`; the
  * database keeps it so), so a commentable item whose issue an App made is one the factory filed
- * itself, with the masked request as its text. Triage reads that text and the issue's comments and
- * nothing else (no tools, no checkout), so its questions hold no words the issue does not.
+ * itself, with the masked request as its text. Triage reads that text, the issue's comments and the
+ * app's own notes, and nothing else (no tools, no checkout); a private app's notes are given only where
+ * the issue is private too (`notes/`), so its questions hold no words a reader of the issue may not see.
  * Still "no": a public issue a person other than the requester wrote, or an unreadable author.
  * Never throws: any failure is "no".
  */

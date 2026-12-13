@@ -45,6 +45,7 @@ import {
   STDIN_KINDS,
   STDIN_SENTENCE_MAX,
   TEXT_FILE_MAX_BYTES,
+  TRIAGE_NOTES_PLACEHOLDER,
   TRIAGE_REQUEST_MARKER,
   TRIAGE_STDIN_FILE,
   TRIAGE_STDIN_PLACEHOLDER,
@@ -89,10 +90,12 @@ export const SKILL_OUTPUT: Readonly<Record<SkillName, SkillShape>> = {
 export type StdinKind = (typeof STDIN_KINDS)[number];
 export type StdinSentences = Readonly<Record<StdinKind, string>>;
 
-/** Triage's stdin template, split at its one placeholder. */
+/** Triage's stdin template, split at its placeholders as the service's loader splits it. */
 export interface TriageStdinTemplate {
-  /** Everything before the placeholder: the fixed text and the marker line, with its newline. */
-  readonly before: string;
+  /** The text up to the notes' line; null when the template has no place for notes. */
+  readonly beforeNotes: string | null;
+  /** From there to the request's placeholder: the fixed text and the marker line, with its newline. */
+  readonly beforeRequest: string;
 }
 
 export interface PackSources {
@@ -518,7 +521,9 @@ function readStdin(r: Reader): StdinSentences | null {
 
 /**
  * `kit/triage-stdin.txt`: fixed text, the marker line, then exactly one placeholder as the last
- * line with nothing after it, so the masked request runs to the end of the input.
+ * line with nothing after it, so the masked request runs to the end of the input. The notes' place
+ * (`TRIAGE_NOTES_PLACEHOLDER`) is optional: once, alone on its line, with fixed text before it and
+ * between it and the marker line, so what the notes are is always said.
  */
 function readTriageStdin(r: Reader): TriageStdinTemplate | null {
   const file = TRIAGE_STDIN_FILE;
@@ -532,7 +537,11 @@ function readTriageStdin(r: Reader): TriageStdinTemplate | null {
   const lines = text.split('\n');
   const before = text.slice(0, text.length - TRIAGE_STDIN_PLACEHOLDER.length);
   const fixed = lines.slice(0, -1);
-  const problems = checkText(file, fixed.join('\n'), { forgeNeutral: false });
+  const places = fixed.filter((l) => l.includes(TRIAGE_NOTES_PLACEHOLDER));
+  const at = fixed.indexOf(TRIAGE_NOTES_PLACEHOLDER);
+  // The notes' own line is the one place a second placeholder may stand; everywhere else it is refused.
+  const checked = fixed.map((l, i) => (i === at ? '' : l));
+  const problems = checkText(file, checked.join('\n'), { forgeNeutral: false });
   r.problems.push(...problems);
   if (lines.at(-1) !== TRIAGE_STDIN_PLACEHOLDER) {
     r.add(
@@ -549,7 +558,23 @@ function readTriageStdin(r: Reader): TriageStdinTemplate | null {
   if (text.includes(GET_STEP_INPUT_TOOL)) {
     r.add(file, lineOf(text, GET_STEP_INPUT_TOOL), 'stdin', 'triage has no tools; its text must not name one');
   }
-  return problems.length > 0 ? null : { before };
+  if (places.length > 0) {
+    const blank = (from: number, to: number) => fixed.slice(from, to).join('').trim() === '';
+    const why =
+      places.length > 1 || at < 0
+        ? `${TRIAGE_NOTES_PLACEHOLDER} may stand once, alone on its line`
+        : blank(0, at) || blank(at + 1, -1)
+          ? `${TRIAGE_NOTES_PLACEHOLDER} needs text before it and before the marker line that says what notes are`
+          : null;
+    if (why !== null) {
+      r.add(file, lineOf(text, TRIAGE_NOTES_PLACEHOLDER), 'stdin', why);
+      return null;
+    }
+  }
+  if (problems.length > 0) return null;
+  if (at < 0) return { beforeNotes: null, beforeRequest: before };
+  const [beforeNotes, rest] = before.split(`${TRIAGE_NOTES_PLACEHOLDER}\n`) as [string, string];
+  return { beforeNotes, beforeRequest: rest };
 }
 
 /** The onboard scripts: exactly `ONBOARD_SCRIPTS`, each a bash script that passes the script text rules. */

@@ -1,0 +1,1 @@
+Please add a --json flag to the export command. I am not sure if it should be one array or one record per line.
