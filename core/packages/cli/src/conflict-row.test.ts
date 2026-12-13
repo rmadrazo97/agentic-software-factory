@@ -37,6 +37,13 @@ describe('needs you: conflict (AU-12)', () => {
     expect(summarizeNeedsYou(n, 'more')).toContain(
       `  ASF-1     my-app  PR title  → ${reason} · review: https://github.com/o/r/pull/7`,
     );
+    // The sentence alone: no second wording of the same conflict.
+    const clash = "Needs the owner's decision: the change clashes with newer work and could not be fixed";
+    const conflict = { ...row('conflict'), handOver: { state: 'decision', reason: clash } } as NeedsYouRow;
+    for (const text of [out(conflict), summarizeNeedsYou({ ...n, rows: [conflict] }, 'more').join('\n')]) {
+      expect(text).toContain(clash);
+      expect(text).not.toContain('merge the base branch');
+    }
     const why = "Needs the owner's decision: the tests still fail after the last fix";
     const failed = {
       kind: 'failed-run',

@@ -35,7 +35,9 @@ describe('needs you: conflict (AU-12)', () => {
     );
     const clash = "Needs the owner's decision: the change clashes with newer work and could not be fixed";
     const decision = { state: 'decision', reason: clash } as const;
-    expect(t.needsYouRow({ ...row('conflict'), handOver: decision } as NeedsYouRow)).toContain(clash);
+    expect(t.needsYouRow({ ...row('conflict'), handOver: decision } as NeedsYouRow)).toBe(
+      `ASF-1 pull request · ${clash} · tier full-review · run waiting (ci) · “PR title” · <https://github.com/o/r/pull/7|PR #7>`,
+    );
     const failed = { kind: 'failed-run', key: 'ASF-1', reason: 'checks', title: 'x', prNumber: null, branchUrl: null };
     const why = "Needs the owner's decision: the tests still fail after the last fix";
     expect(t.needsYouRow({ ...failed, handOver: { state: 'decision', reason: why } } as never)).toMatch(

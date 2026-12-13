@@ -207,12 +207,14 @@ function itemRow(label: string, i: OpenItem): string {
 }
 
 /** Decision 80: local mode heads every view of the digest, above the verdict (absent in cloud mode). */
-function cap(f: DigestFacts, head: string, body: string[], more: string): string[] {
+function cap(f: DigestFacts, head: string, body: string[], more: string, keep: string[] = []): string[] {
   // AU-17: a rule-suggestion line keeps its slot, just above the pointer to the rest.
-  const tail =
-    f.suggestions > 0
+  const tail = [
+    ...keep,
+    ...(f.suggestions > 0
       ? [`${f.suggestions === 1 ? '1 rule suggestion' : `${f.suggestions} rule suggestions`} (not applied)`]
-      : [];
+      : []),
+  ];
   const room = MAX_LINES - 1 - tail.length;
   const lines =
     body.length <= room
@@ -282,9 +284,8 @@ export function renderTop(f: DigestFacts, more: string): string[] {
     `product: ${next ? `next to ship ${next.key} ${short(next.title ?? '(triage running)', 48)}` : 'nothing in progress'}${f.waiting.length ? ` · ${f.waiting.length} asked` : ''}`,
     `engineering: ${plural(f.inReview.length, 'PR')} open · ${f.checksShort}${f.security === 'security watch off' ? '' : ` · ${plural(f.advisories, 'security advisory', 'security advisories')}`}`,
     ...(f.results.length > 0 ? [`results: ${f.results.join(' · ')}`] : []),
-    `deeper: factory digest --for ${DIGEST_AUDIENCES.join('|')}`,
   ];
-  return cap(f, headline(f), body, more);
+  return cap(f, headline(f), body, more, [`deeper: factory digest --for ${DIGEST_AUDIENCES.join('|')}`]);
 }
 
 export function renderDigestDepth(

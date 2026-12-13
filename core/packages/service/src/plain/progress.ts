@@ -29,6 +29,8 @@ export interface Facts {
    * refusal counts only when it ended the run: after a refused conflict fix the run goes on.
    */
   check?: FailCheck | null;
+  /** The factory is paused: a run that waits for it stands still. */
+  paused?: boolean;
   /** The newest `fix.started`: what the fix in progress is for, never why a run failed. */
   fix?: Fix | null;
   /**

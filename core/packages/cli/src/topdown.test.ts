@@ -724,6 +724,11 @@ describe('top-down for AU-1, AU-12 and AU-17 output', () => {
       expect(lines, String(audience)).toContain('2 rule suggestions (not applied)');
       expect(renderDigestDepth(DIGEST, OPEN, audience, 'm').join('\n')).not.toContain('rule suggestion');
     }
+    const results = { merged: 1, timesNeeded: 2, hoursToLive: 3, waitingShare: 0.5 };
+    for (const suggestions of [0, 2]) {
+      const lines = renderDigestDepth({ ...DIGEST, results }, OPEN, null, 'more', { suggestions });
+      expect(lines).toContain('deeper: factory digest --for business|product|engineering');
+    }
   });
 
   it('status <key>: an accept made for the owner is said', async () => {

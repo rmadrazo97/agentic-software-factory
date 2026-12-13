@@ -282,6 +282,15 @@ describe.skipIf(!hasDatabase)('status: the sentence and the percentage', () => {
       progress: { percent: 50, step: 'check' },
     };
     expect(await plainOf(w, job.item.key)).toEqual(checking);
+    // Paused: nothing checks it, and the owner is still not asked to review.
+    const pause = (paused: boolean) =>
+      (w as World).store.setPaused({ paused, reason: paused ? 'owner' : null, killLive: false, actor: 'service' });
+    await pause(true);
+    expect(await plainOf(w, job.item.key)).toEqual({
+      ...checking,
+      plain: { text: 'Paused: this goes on when the factory is started again', who: 'factory' },
+    });
+    await pause(false);
     const agent = { verdict: 'approve', high: 0, medium: 0, low: 0, fix: false, posted: true } as const;
     await log(w, job, { event: 'review.agent', data: { ...agent, headSha: SHA_C } });
     expect(await plainOf(w, job.item.key)).toEqual({

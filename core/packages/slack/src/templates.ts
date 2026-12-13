@@ -671,8 +671,8 @@ export function needsYouRow(r: NeedsYouRow): string {
       return join([
         `${r.key} pull request`,
         handOverText(r),
-        // AU-12: a conflict with its base the service handed to a person.
-        r.needs === 'conflict' ? 'needs you: conflict (merge the base branch and push)' : '',
+        // AU-12: a conflict with its base the service handed to a person; an older service has no sentence.
+        r.needs === 'conflict' && !r.handOver ? 'needs you: conflict (merge the base branch and push)' : '',
         `tier ${r.tier}`,
         `run ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}`,
         title(r.title),

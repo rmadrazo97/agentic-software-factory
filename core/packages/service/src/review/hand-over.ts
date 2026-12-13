@@ -100,10 +100,12 @@ export async function handOverOf(
     const facts = await headFacts(ctx, run);
     // As `reviewAgentPhase`: no review agent for a program's plan files.
     const agentOn = config.policy.reviewAgent !== undefined && item.route !== 'program';
-    if (!agentOn || agentDone(facts.tries)) why = judge(run, facts, agentOn);
-    else if (!facts.refused) return null;
+    // First: the owner approved this head and it could not be merged, whatever the checks said of it.
     // With conflict fixes on, the poller takes a conflict before any merge: the refusal is another one.
-    else why = facts.refused === 'not-mergeable' && !conflictFixOn(config.policy) ? 'conflict' : 'check-unfinished';
+    if (facts.refused)
+      why = facts.refused === 'not-mergeable' && !conflictFixOn(config.policy) ? 'conflict' : 'check-unfinished';
+    else if (!agentOn || agentDone(facts.tries)) why = judge(run, facts, agentOn);
+    else return null;
   }
   // Read after the log: a fix or a push that landed meanwhile put the change back to work.
   const now = await ctx.store.getRun(run.id);

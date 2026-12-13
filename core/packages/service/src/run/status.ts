@@ -327,7 +327,7 @@ async function itemRow(
  * from stored rows, and for a queued run from the worker's last try. Whether a change is ready, needs a
  * decision or is still checked is the hand-over's answer for its head (item 4), as in `needsYou`.
  */
-async function plainFields(
+export async function plainFields(
   ctx: ServiceContext,
   item: WorkItem,
   run: Run | null,
@@ -344,6 +344,7 @@ async function plainFields(
     refusal: run?.state === 'queued' ? await queueReason(ctx, run) : null,
     check: run?.state === 'failed' ? await failCheckOf(ctx, run, step, fix) : null,
     handOver: run ? await handOverOf(ctx, ctx.factory.current(), item, run) : null,
+    paused: run?.state === 'waiting' && (await ctx.store.getFactoryState()).paused,
   };
   return { plain: plainOf(facts), progress: progressOf(facts) };
 }

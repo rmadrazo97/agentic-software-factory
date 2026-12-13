@@ -161,6 +161,8 @@ export const STATES = {
   created: factory('Reading the request'),
   triaged: owner('Waiting for the owner to accept the plan', 'Accept the plan to start'),
   queued: factory('Waiting for a free machine'),
+  // The factory's own turn, not the owner's: a door asks the owner to review a change that names them.
+  paused: factory('Paused: this goes on when the factory is started again'),
   budget: owner('Waiting: the AI account is at its spending limit'),
   planning: factory('Writing the plan'),
   building: factory('Building the change'),

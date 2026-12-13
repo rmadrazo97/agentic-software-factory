@@ -405,7 +405,7 @@ function needsYouRowLine(r: NeedsYouRow): string {
         r.app,
         r.title,
         said(r) +
-          (r.needs === 'conflict'
+          (r.needs === 'conflict' && !r.handOver
             ? `conflict: merge the base branch and push (${line(r.prUrl)})`
             : `review: ${line(r.prUrl)}`),
       );

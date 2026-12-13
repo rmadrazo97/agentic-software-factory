@@ -3,7 +3,7 @@
 // reaches them; a call carries no user token; an unlinked chat account reaches no handler
 // (`forbidden`, `unlinked`); a linked one acts at its own person's level, as that person; without
 // the person check wired a team call is refused, never the owner's. A person reads their own items only.
-import { ACTIONS, ApiError, HTTP_ACTION_NAMES, type HttpActionName, type WorkItem } from '@asf/api';
+import { ACTIONS, ApiError, HTTP_ACTION_NAMES, type HttpActionName, type Run, type WorkItem } from '@asf/api';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ACTION_OWNERS, type ActionHandler, type Caller, type ServiceLogger } from '../context.js';
 import { createHttpApi, type DoorAuthorization, type HttpApi, type TeamChatRouteOptions } from '../http.js';
@@ -200,12 +200,26 @@ describe('CHT team views over the store', () => {
       .filter((i) => f.requester === undefined || i.requester === f.requester)
       .slice(0, f.limit ?? 1000)
       .reverse();
-  const ctxOver = (all: WorkItem[], ownerId = OWNER.id) =>
+  const runOf = (i: WorkItem) =>
+    ({ id: `run-${i.key}`, state: 'waiting', waitKind: 'review', reason: null, headSha: null, prNumber: 7 }) as Run;
+  /** `agent`: a review agent is on and has not looked at the change yet, so nothing is handed over. */
+  const ctxOver = (all: WorkItem[], ownerId = OWNER.id, agent = false) =>
     ({
+      factory: { current: () => ({ policy: agent ? { reviewAgent: {} } : {} }) },
       store: {
+        listRuns: async (f: { workItemId: string }) =>
+          all.filter((i) => i.id === f.workItemId && i.state === 'in_review').map(runOf),
+        getRun: async (id: string) => all.map(runOf).find((x) => x.id === id) ?? null,
+        listSteps: async () => [],
+        listLog: async () => [],
+        getFactoryState: async () => ({ paused: false }),
         getWorkItemByKey: async (k: string) => all.find((i) => i.key === k) ?? null,
         listWorkItems: listOver(all),
-        getLatestBrief: async () => ({ status: 'draft', body: { title: 'Add a flag' }, redactedAt: null }),
+        getLatestBrief: async () => ({
+          status: 'draft',
+          body: { title: 'Add a flag', questions: [] },
+          redactedAt: null,
+        }),
         forgeIdOf: async () => ALICE.forgeId,
         personId: async () => ({ id: ALICE.person, created: false }),
       },
@@ -235,6 +249,17 @@ describe('CHT team views over the store', () => {
     // fix-cht-shd (correctness w23 #4): Alice is not the owner, and the accept page is owner-only,
     // so her draft brief is not offered to her as `accept`; her PR is hers to review.
     expect((await r.needsYou(p)).items).toEqual([{ key: 'GH-3', what: 'review' }]);
+  });
+
+  it('a change is theirs to review once it is handed over; status says the sentence of every door', async () => {
+    const r = teamRoutesFor(ctxOver(items, OWNER.id, true), book, new LinkedLogins());
+    expect((await r.needsYou(ALICE)).items).toEqual([]);
+    expect(await r.status(ALICE, { key: 'GH-3' })).toMatchObject({
+      item: {
+        plain: { text: 'Checking that the change does what was asked', who: 'factory' },
+        progress: { percent: 50, step: 'check' },
+      },
+    });
   });
 
   it('fix-cht-shd (correctness w23 #4): only the owner, linked in chat, is offered `accept`', async () => {
