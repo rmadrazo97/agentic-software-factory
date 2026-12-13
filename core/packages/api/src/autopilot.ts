@@ -159,7 +159,7 @@ export const SENSITIVE_PATHS: Readonly<Record<Exclude<SensitiveClass, 'area'>, r
   ],
 };
 
-/** Words per class, matched case-insensitively on the brief's title, intent and criteria. */
+/** Words per class, matched case-insensitively on the brief's title, intent, criteria and assumptions. */
 export const SENSITIVE_WORDS: Readonly<Record<Exclude<SensitiveClass, 'area'>, RegExp>> = {
   auth: /\b(auth|authn|authz|authenticat\w*|authori[sz]\w*|log ?ins?|log-in|log ?outs?|sign[- ]?(in|up|on)|passwords?|passwd|oauth\w*|sso|saml|jwts?|sessions?|permissions?|access control|rbac|acls?|2fa|mfa|two-factor|totp)\b/i,
   payments:
@@ -181,7 +181,7 @@ export interface SensitiveArea {
 /** What the floor reads. */
 export interface FloorInput {
   kind: BriefKind | null;
-  /** The brief's words: title, intent, criteria (any masked text). */
+  /** The brief's words: title, intent, criteria, assumptions (any masked text). */
   text: readonly string[];
   /** The changed files, repo-relative; empty before a pull request exists. */
   paths?: readonly string[];
@@ -252,6 +252,7 @@ export interface ClassifiedBody {
   title: string;
   intent: string;
   acceptance: readonly string[];
+  assumptions?: readonly string[] | undefined;
   kind?: BriefKind | undefined;
   risk?: RiskLevel | undefined;
 }
@@ -268,7 +269,7 @@ export function effectiveRisk(
   const model = body.risk ?? null;
   const f = riskFloor({
     kind,
-    text: [body.title, body.intent, ...body.acceptance],
+    text: [body.title, body.intent, ...body.acceptance, ...(body.assumptions ?? [])],
     ...(o.paths ? { paths: o.paths } : {}),
     ...(o.areas ? { areas: o.areas } : {}),
     ...(o.app !== undefined ? { app: o.app } : {}),

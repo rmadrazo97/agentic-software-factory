@@ -255,7 +255,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "getStepInput": {
       "input": "f847bbde1219ae10c5fc31c09595767e494eeb096f85e417bd3ad649c62ebc70",
-      "output": "2f02ac114330214396a7f6bd1392943361b21172780e9286882f5d16a8427c7f",
+      "output": "fd428c9098374260eecc58f7b9e5734bd4625f335df1bae4568621327087b22d",
     },
     "kill": {
       "input": "0f9c430eeb6b9d4284aa2df4aecee39a1f8427f9d031d71d3531e3a7a02674bb",
@@ -263,7 +263,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "needsYou": {
       "input": "452564cb8eaec35e5ca78a946f13da61558e48ffe9ae1e67201b3e4d7a962c20",
-      "output": "a4b163dd5aca22ed142210763a795fe442cbfcb4830b6b2957d8061c05a3cae5",
+      "output": "54ba9a42c728a4dcdf2ab645f21b0a665ba9302fe0a7ce8a1a0bcacc7cadcfbb",
     },
     "onboard": {
       "input": "44b9a2787af96364fcec01c78a1329afbc71e32cb7013a7b08a84187798ab29e",
@@ -291,7 +291,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "status": {
       "input": "10102489f5a0154f5a42f65158e5efa062f4191d6dba3be91e9c7b91fe4f2ac1",
-      "output": "6539b70e062c76b7315dc8651f7de8d31d33cd387e2b221981eeef17a40cbc59",
+      "output": "40c5d91b0593115cc987af229e1aa0a5bed9eb76cb1c865cd23672d7361b0258",
     },
     "takeover": {
       "input": "8ee868a46c4fff33c0fc986e42c027739d7688f6fc1c3a233cde064722511bc6",

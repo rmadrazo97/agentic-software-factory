@@ -149,6 +149,9 @@ describe('AU-1 autoAcceptRuleFor (pure, the §4.3 exclusions as the service read
     } as const;
     expect(decide({}, { undo })).toEqual({ refused: 'undo' });
   });
+  it('exclusion: a brief with assumptions', () => {
+    expect(decide({}, { assumptions: ['Amounts are in euros.'] })).toEqual({ refused: 'assumptions' });
+  });
   it('exclusion: a brief with open questions', () => {
     expect(decide({}, { questions: ['Which format?'] })).toEqual({ refused: 'questions' });
   });

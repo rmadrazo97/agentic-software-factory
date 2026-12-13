@@ -118,6 +118,8 @@ export const AUTO_ACCEPT_REFUSALS = [
   'network',
   // V1 plan, item 7: an undo waits for a person, who is shown first what goes away.
   'undo',
+  // A draft that took something for granted waits for a person, who reads it first.
+  'assumptions',
   'questions',
   'private',
   'gated',
@@ -151,6 +153,11 @@ export interface AutoAcceptInput {
    * by a rule. Required, so no caller can forget it.
    */
   undo: boolean;
+  /**
+   * True when the draft lists assumptions (`brief.body.assumptions`). Such a draft is never accepted by
+   * a rule. Required, so no caller can forget it.
+   */
+  assumptions: boolean;
   /** The item's request origin; null when the item was recorded before AU-1 (fail closed). */
   origin: RequestOrigin | null;
   /** A private raised item (`raise.private`). */
@@ -207,6 +214,7 @@ export function matchAutoAcceptRule(
   if (input.crossApp) return { refused: 'cross-app' };
   if (input.network === true) return { refused: 'network' };
   if (input.undo) return { refused: 'undo' };
+  if (input.assumptions) return { refused: 'assumptions' };
   if (input.questions > 0) return { refused: 'questions' };
   if (input.private) return { refused: 'private' };
   if (input.gated) return { refused: 'gated' };

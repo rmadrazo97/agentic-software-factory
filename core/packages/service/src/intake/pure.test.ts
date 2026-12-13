@@ -41,6 +41,7 @@ describe('triageOutcome: bad output fails, never guessed', () => {
   it.each([
     ['missing field', { ...GOOD, acceptance: undefined }],
     ['extra field', { ...GOOD, runThis: 'rm -rf /' }],
+    ['assumptions, which no step is offered', { ...GOOD, assumptions: ['Amounts are in euros.'] }],
     ['unknown route', { ...GOOD, route: 'yolo' }],
     ['empty acceptance', { ...GOOD, acceptance: [] }],
     ['eleven criteria', { ...GOOD, acceptance: Array.from({ length: 11 }, (_, i) => `c${i}`) }],

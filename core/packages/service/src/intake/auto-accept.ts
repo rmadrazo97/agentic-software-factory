@@ -97,6 +97,7 @@ export function autoAcceptRuleFor(i: AutoAcceptRuleInput): AutoAcceptDecision {
       network: brief.body.network !== undefined,
       // V1 plan, item 7: so does an undo.
       undo: brief.body.undo !== undefined,
+      assumptions: brief.body.assumptions !== undefined,
       origin,
       private: item.raise?.private === true,
       gated: item.gated === true,

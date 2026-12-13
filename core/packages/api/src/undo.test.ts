@@ -113,6 +113,7 @@ describe('the fixed brief', () => {
       questions: 0,
       crossApp: false,
       undo: false,
+      assumptions: false,
       origin: 'owner',
       private: false,
       gated: false,
