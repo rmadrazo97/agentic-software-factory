@@ -13,16 +13,22 @@ const MIGRATION = '20261213000005000_step_report.sql';
 const NOBODY = '00000000-0000-4000-8000-000000000000';
 
 describe('step report migration file', () => {
-  it('sorts last, is forward only and adds one column', () => {
+  it('sorts last, is forward only, adds one column and its index', () => {
     const files = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort((a, b) => a.localeCompare(b));
     expect(files.at(-1)).toBe(MIGRATION);
     const text = readFileSync(`${migrationsDir}/${MIGRATION}`, 'utf8');
     expect(text.startsWith('-- Up Migration\n')).toBe(true);
-    expect(text.replace(/--[^\n]*/g, '').trim()).toBe(
+    expect(
+      text
+        .replace(/--[^\n]*/g, '')
+        .trim()
+        .split(/\n+/),
+    ).toEqual([
       'ALTER TABLE run_steps ADD COLUMN report_text_id uuid REFERENCES run_text (id) ON DELETE SET NULL;',
-    );
+      'CREATE INDEX run_steps_report_text ON run_steps (report_text_id) WHERE report_text_id IS NOT NULL;',
+    ]);
   });
 });
 

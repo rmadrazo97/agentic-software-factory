@@ -116,6 +116,27 @@ export function runStartFields(i: RunStart): { startFrom: RunStartFrom; sessionP
 }
 
 /**
+ * A retry builds the same accepted brief, so it keeps what the owner answered: the new run points to
+ * the question and answer texts of the newest earlier run of that brief. Only a pair that still can be
+ * read counts (both texts, none expired); otherwise null and the run starts without answers.
+ */
+async function keepAnswers(db: Db, run: Run): Promise<Run | null> {
+  const rows = await db.query<{ id: string }>(
+    `UPDATE runs n SET question_text_id = e.question_text_id, answer_text_id = e.answer_text_id
+     FROM (
+       SELECT r.question_text_id, r.answer_text_id FROM runs r
+       JOIN run_text q ON q.id = r.question_text_id AND q.expires_at > now()
+       JOIN run_text a ON a.id = r.answer_text_id AND a.expires_at > now()
+       WHERE r.work_item_id = $2 AND r.brief_id = $3 AND r.id <> $1
+       ORDER BY r.created_at DESC, r.id DESC LIMIT 1
+     ) e
+     WHERE n.id = $1 RETURNING n.id`,
+    [run.id, run.workItemId, run.briefId],
+  );
+  return rows.length === 0 ? null : selectRun(db, 'r.id = $1', [run.id]);
+}
+
+/**
  * `retry`: item `failed` or (v0.2) `cancelled` → `queued` with a new run from the accepted brief.
  * Needs an accepted brief and an earlier run, so a declined or expired draft stays `cancelled`.
  */
@@ -143,7 +164,8 @@ export async function createRetryRun(
     if (earlier.some((r) => ['queued', 'running', 'waiting'].includes(r.state))) {
       throw new StoreConflictError('state', 'item has a live run');
     }
-    const run = await insertRun(t, { ...i.run, briefId }, 'retry');
+    const inserted = await insertRun(t, { ...i.run, briefId }, 'retry');
+    const run = (await keepAnswers(t, inserted)) ?? inserted;
     await appendLog(t, {
       event: 'run.created',
       data: { trigger: 'retry', briefId, ...start },

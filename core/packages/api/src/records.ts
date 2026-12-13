@@ -325,8 +325,9 @@ export interface RunStep {
    */
   slot?: number;
   /**
-   * The `report` text row of what the step reported (masked); null when none was stored or once
-   * expired. Absent: null. For later steps of the run only: no door, status or log shows it.
+   * The `report` text row of what the step reported (masked); null when none was stored or once the
+   * 30-day wipe deleted it, so a pointer does not prove a readable text: read `store.listStepReports`.
+   * Absent: null. For later steps of the run only: no door, status or log shows it.
    */
   reportTextId?: string | null;
 }
