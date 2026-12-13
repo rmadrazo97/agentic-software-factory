@@ -26,29 +26,43 @@ export async function itemStatus(client: ApiClient, key: string, sinceLogId?: nu
  */
 export const AGENT_ENV_MARKERS = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT'] as const;
 
-/** Why the typed key cannot be asked for here, or null when a person is at a terminal. */
-export function typedKeyRefusal(deps: CliDeps): string | null {
+/**
+ * GH-115 part 3: why a decision (`accept`, `adjust`, `cancel`) refuses in this shell, or null: any
+ * `AGENT_ENV_MARKERS` variable set means an agent's shell, which must not use the owner's token to
+ * decide. Checked before any call to the service.
+ */
+export function agentSessionRefusal(deps: CliDeps, verb = 'accept'): string | null {
   const marker = AGENT_ENV_MARKERS.find((m) => (deps.env[m] ?? '') !== '');
-  if (marker) return `accept refuses to run inside an agent session (${marker} is set): run it in your own terminal`;
+  if (marker) return `${verb} refuses to run inside an agent session (${marker} is set): run it in your own terminal`;
+  return null;
+}
+
+/** Why the typed key cannot be asked for here, or null when a person is at a terminal. */
+export function typedKeyRefusal(deps: CliDeps, verb = 'accept'): string | null {
+  const agent = agentSessionRefusal(deps, verb);
+  if (agent) return agent;
   if (!deps.io.isInteractive()) {
-    return 'accept needs a person at a terminal: stdin and stdout must be a TTY (piped input is never read)';
+    return `${verb} needs a person at a terminal: stdin and stdout must be a TTY (piped input is never read)`;
   }
   return null;
 }
 
 /** A refusal that may be about the user token itself: drop the cache so the next accept signs in again. */
-function isUserTokenRefusal(e: ApiError): boolean {
+export function isUserTokenRefusal(e: ApiError): boolean {
   if (e.code !== 'refused') return false;
   return e.rule === undefined || /token|user|login|owner|session|forge/.test(e.rule);
 }
 
-export async function acceptFlow(
+/**
+ * The draft brief of `s`, printed whole, and the hash of exactly what was printed. Refuses (nothing
+ * sent) when there is no draft, its route cannot be accepted, it has expired, or the printed text
+ * is not what its stored hash names. GH-115 part 3: `factory adjust --answer` shows it the same way.
+ */
+export function showDraftBrief(
   deps: CliDeps,
-  client: ApiClient,
   key: string,
-  prefetched?: ItemStatus,
-): Promise<ExitCode> {
-  const s = prefetched ?? (await itemStatus(client, key));
+  s: ItemStatus,
+): { brief: NonNullable<ItemStatus['brief']>; sha256: string } {
   const b = s.brief;
   if (!b) throw new CliError(`${key} has no brief yet (state ${s.item.state})`, EXIT.refused);
   if (b.status !== 'draft') throw new CliError(`${key}'s brief is ${b.status}: nothing to accept`, EXIT.refused);
@@ -81,6 +95,17 @@ export async function acceptFlow(
   if (sha256 !== b.sha256) {
     throw new CliError('the brief shown does not match its stored hash: nothing accepted', EXIT.refused);
   }
+  return { brief: b, sha256 };
+}
+
+export async function acceptFlow(
+  deps: CliDeps,
+  client: ApiClient,
+  key: string,
+  prefetched?: ItemStatus,
+): Promise<ExitCode> {
+  const s = prefetched ?? (await itemStatus(client, key));
+  const { brief: b, sha256 } = showDraftBrief(deps, key, s);
 
   const refusal = typedKeyRefusal(deps);
   if (refusal) throw new CliError(`${refusal}. Nothing accepted.`, EXIT.refused);

@@ -298,6 +298,9 @@ export const ACTION_OWNERS = {
   request: 'intake',
   accept: 'intake',
   needsYou: 'intake',
+  // GH-115 part 3: the owner's adjust (`intake/adjust.ts`) and cancel (`items/cancel.ts`).
+  adjust: 'intake',
+  cancel: 'intake',
   status: 'run',
   kill: 'run',
   pause: 'run',

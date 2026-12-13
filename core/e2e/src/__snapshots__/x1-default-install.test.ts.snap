@@ -114,7 +114,9 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
   "doors": {
     "cli": [
       "accept",
+      "adjust",
       "answer",
+      "cancel",
       "close",
       "config",
       "digest",
@@ -132,6 +134,9 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
     ],
     "console": [
       "accept",
+      "adjust",
+      "answer",
+      "cancel",
       "needsYou",
       "status",
     ],
@@ -193,7 +198,9 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each door’s ac
   ],
   "routes": [
     "POST /v1/accept",
+    "POST /v1/adjust",
     "POST /v1/answer",
+    "POST /v1/cancel",
     "POST /v1/close",
     "POST /v1/config",
     "POST /v1/digest",
@@ -219,9 +226,20 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
       "input": "16f3b38751fbc063fd29c2e312cec2ecc84f4c5d9ed4e4a4536abb818fbd2b09",
       "output": "755926c4583e5f873638e9bd9b5896b8e775ca4a0ba3b4509b179b2330970fbc",
     },
+    "adjust": {
+      "consoleInput": "d66bc554d5876cbc0349f2cb11e8f699e0d62fe9c8a1324d23463e4522dc58c1",
+      "input": "db1c1c774b5ece2a994a0a90725ef010dcb62d974d23372d6011f04afc1634e7",
+      "output": "951fa70ba2ad9f3622ce8c7012a44360a660788ab27048393627a33bb4d1bb74",
+    },
     "answer": {
+      "consoleInput": "b7817900dd0c7378795d34ff37639d46ca89fb5cdeb0761f7e4cd0fc8cd28991",
       "input": "7e9f59db48abf1df34a71f4f60f52f8df1ca58db1816e8cefd93301188126b60",
       "output": "755926c4583e5f873638e9bd9b5896b8e775ca4a0ba3b4509b179b2330970fbc",
+    },
+    "cancel": {
+      "consoleInput": "6393e401f36726a0fcb572c681e96dcec451155a91c1acc77eceb43266302fc4",
+      "input": "d9f297e010a0a16ed6fb8f722ea974c4adad6acad474a2213b7856e6b304bbe0",
+      "output": "2899d4c77f97ea986014c1c545035db30712cc7200607c490f10518bc7507700",
     },
     "close": {
       "input": "ce968e026e79951d4d7c395c0b74062bc348f6c6b9509335d97807a14f682edf",
@@ -237,7 +255,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "getStepInput": {
       "input": "f847bbde1219ae10c5fc31c09595767e494eeb096f85e417bd3ad649c62ebc70",
-      "output": "b941b8f168af65117a8d462cfa2165319b13c512f4ad0a1648d2a8177b8bf465",
+      "output": "2f02ac114330214396a7f6bd1392943361b21172780e9286882f5d16a8427c7f",
     },
     "kill": {
       "input": "0f9c430eeb6b9d4284aa2df4aecee39a1f8427f9d031d71d3531e3a7a02674bb",
@@ -273,7 +291,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "status": {
       "input": "10102489f5a0154f5a42f65158e5efa062f4191d6dba3be91e9c7b91fe4f2ac1",
-      "output": "f70d8ae5b453f08a8c7d21ad4d4cdbae9472c96362885065746f6efb65921ad5",
+      "output": "a84ed5c6b5863697add412923120db0a32c2ee4525f3f25ae3f027a81e3ef0ab",
     },
     "takeover": {
       "input": "8ee868a46c4fff33c0fc986e42c027739d7688f6fc1c3a233cde064722511bc6",

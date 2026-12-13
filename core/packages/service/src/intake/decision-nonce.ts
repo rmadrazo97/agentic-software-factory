@@ -10,11 +10,14 @@ import { randomBytes } from 'node:crypto';
 import { DECISION_NONCE_TTL_MS, type DoorKind } from '@asf/api';
 import type { ServiceContext } from '../context.js';
 
-/** What a nonce is bound to. */
+/**
+ * What a nonce is bound to. GH-115 part 3: an item with no draft (a running or parked item) gets
+ * a nonce bound to `(key, null, null, door)`.
+ */
 export interface NonceBinding {
   key: string;
-  version: number;
-  sha256: string;
+  version: number | null;
+  sha256: string | null;
   door: DoorKind;
 }
 
@@ -33,6 +36,11 @@ export interface DecisionNonces {
    * this call, whatever the answer: it can never be presented twice.
    */
   consume(nonce: string, b: NonceBinding, now: Date): boolean;
+  /**
+   * GH-115 part 3: consumes `nonce` like `consume`, and says whether it was live and `fits` its
+   * binding (for `cancel` and `answer`, which check the version and hash only when it holds them).
+   */
+  consumeIf(nonce: string, now: Date, fits: (b: Readonly<NonceBinding>) => boolean): boolean;
 }
 
 export function createDecisionNonces(max: number = MAX_LIVE_NONCES): DecisionNonces {
@@ -44,6 +52,12 @@ export function createDecisionNonces(max: number = MAX_LIVE_NONCES): DecisionNon
       if (oldest.done) break;
       live.delete(oldest.value);
     }
+  }
+  function consumeIf(nonce: string, now: Date, fits: (b: Readonly<NonceBinding>) => boolean): boolean {
+    const e = live.get(nonce);
+    if (e === undefined) return false;
+    live.delete(nonce);
+    return e.expiresAt > now.getTime() && fits({ key: e.key, version: e.version, sha256: e.sha256, door: e.door });
   }
   return {
     issue(b, now) {
@@ -59,17 +73,13 @@ export function createDecisionNonces(max: number = MAX_LIVE_NONCES): DecisionNon
       return nonce;
     },
     consume(nonce, b, now) {
-      const e = live.get(nonce);
-      if (e === undefined) return false;
-      live.delete(nonce);
-      return (
-        e.expiresAt > now.getTime() &&
-        e.key === b.key &&
-        e.version === b.version &&
-        e.sha256 === b.sha256 &&
-        e.door === b.door
+      return consumeIf(
+        nonce,
+        now,
+        (e) => e.key === b.key && e.version === b.version && e.sha256 === b.sha256 && e.door === b.door,
       );
     },
+    consumeIf,
   };
 }
 

@@ -1,0 +1,201 @@
+// GH-115 part 3 (specs/GH-115/3-adjust-cancel-answer.md): the checks the owner's decisions besides
+// `accept` share (`adjust`, `cancel`, `answer`) on the CLI and the console, and their refusal rows.
+//
+// - Door on: a decision door not in `decisionDoors` refuses `door-off` (the CLI is always on).
+// - Owner only. CLI: the owner of the CLI API token, as `kill` (a person's own user token through the
+//   CLI door is refused `not-owner`). Console: change 2's order after the action's own pre-checks:
+//   the decision nonce, the proof age (`signedInAt`), the user token (one `GET /user` through the
+//   identity-only client), and the verified forge ID is the configured owner's.
+// - Every refusal writes `decision.refused { action, check }`. A console refusal before the token
+//   check is the `service`'s, with `unverified: true` and `door: 'console'`, never the owner's; a
+//   `not-owner` after it names the verified identity at `@console`.
+import {
+  type Actor,
+  ApiError,
+  type ApiErrorCode,
+  CONSOLE_PROOF_MAX_AGE_MS,
+  type DecisionRefusalCheck,
+  decisionDoorOn,
+  type LogEventData,
+  type OwnerDecisionAction,
+  personActor,
+} from '@asf/api';
+import { ForgeError } from '@asf/seams';
+import type { Caller, ServiceContext } from '../context.js';
+import { decisionNoncesOf, type NonceBinding } from './decision-nonce.js';
+
+/** One refusal: its check (the log row's), the error code, rule and fixed text. */
+export interface DecisionRefusal {
+  check: DecisionRefusalCheck;
+  code: ApiErrorCode;
+  rule: string;
+  message: string;
+}
+
+/** The fixed refusals every decision shares. */
+export const DECISION_REFUSALS = {
+  doorOff: {
+    check: 'door-off',
+    code: 'forbidden',
+    rule: 'door-off',
+    message: 'decisions are turned off on the console (decisionDoors); decide on the CLI',
+  },
+  notOwner: { check: 'not-owner', code: 'refused', rule: 'not-owner', message: 'only the configured owner can decide' },
+  badNonce: {
+    check: 'bad-nonce',
+    code: 'refused',
+    rule: 'bad-nonce',
+    message: 'the decision nonce is missing, expired, used or for another item; show the item again',
+  },
+  staleProof: {
+    check: 'stale-proof',
+    code: 'refused',
+    rule: 'stale-proof',
+    message: 'the GitHub sign-in is missing or over 8 hours old; sign in again',
+  },
+  badToken: {
+    check: 'bad-token',
+    code: 'refused',
+    rule: 'bad-token',
+    message: 'the forge did not accept the user session; sign in again',
+  },
+  stale: {
+    check: 'stale-version',
+    code: 'conflict',
+    rule: 'stale-version',
+    message: 'that brief version is no longer the draft; show the brief again',
+  },
+} as const satisfies Record<string, DecisionRefusal>;
+
+/** Writes `decision.refused { action, check }` and returns the `ApiError` to throw. Nothing else is written. */
+export async function refuseDecision(
+  ctx: ServiceContext,
+  action: OwnerDecisionAction,
+  actor: Actor,
+  workItemId: string | null,
+  r: DecisionRefusal,
+  extra: Omit<LogEventData<'decision.refused'>, 'action' | 'check'> = {},
+): Promise<ApiError> {
+  await ctx.store.appendLog({
+    event: 'decision.refused',
+    data: { action, check: r.check, ...extra },
+    workItemId,
+    runId: null,
+    stepId: null,
+    decision: 'refused',
+    reason: null,
+    actor,
+  });
+  ctx.log.warn('intake.decision.refused', { action, check: r.check, rule: r.rule });
+  return new ApiError(r.code, r.message, r.rule);
+}
+
+/** A console refusal before the user token is verified: the service's row, never the owner's. */
+export function refuseUnverified(
+  ctx: ServiceContext,
+  action: OwnerDecisionAction,
+  workItemId: string | null,
+  r: DecisionRefusal,
+): Promise<ApiError> {
+  return refuseDecision(ctx, action, 'service', workItemId, r, { unverified: true, door: 'console' });
+}
+
+/** Whether the caller's door is a decision door that is on (`decisionDoorOn`; the CLI always is). */
+export function decisionDoorIsOn(ctx: ServiceContext, caller: Pick<Caller, 'door'>): boolean {
+  return caller.door === 'cli' || (caller.door === 'console' && decisionDoorOn(ctx.factory.current(), 'console'));
+}
+
+/**
+ * CLI: the caller must be the configured owner, by the CLI API token. A person's own user token
+ * through the CLI door (a v0.8 level-holder) is not the owner: refused `not-owner`, nothing changes.
+ */
+export async function cliOwnerOnly(
+  ctx: ServiceContext,
+  action: OwnerDecisionAction,
+  caller: Caller,
+  workItemId: string | null,
+): Promise<void> {
+  const owner = ctx.config.owner;
+  let isOwner = caller.owner.id === owner.id;
+  if (isOwner && caller.person) {
+    isOwner = caller.person.opaqueId === (await ctx.store.personId(owner.id)).id;
+  }
+  if (!isOwner) throw await refuseDecision(ctx, action, caller.actor, workItemId, DECISION_REFUSALS.notOwner);
+}
+
+/** The console fields of a decision's input. */
+export interface ConsoleProofInput {
+  nonce?: string | undefined;
+  userToken?: string | undefined;
+  signedInAt?: string | undefined;
+}
+
+/**
+ * Console: the nonce, the proof age, the user token and the owner, in change 2's order (the door
+ * and the action's own pre-checks come first, in the caller). The nonce is consumed whatever
+ * follows. `fits` says whether the nonce's binding is for this decision. Returns the caller as the
+ * verified owner at `@console`, and the sign-in time for the row.
+ */
+export async function consoleOwnerProof(
+  ctx: ServiceContext,
+  action: OwnerDecisionAction,
+  caller: Caller,
+  item: { id: string; key: string },
+  input: ConsoleProofInput,
+  fits: (b: Readonly<NonceBinding>) => boolean,
+): Promise<{ caller: Caller; signedInAt: Date }> {
+  const now = ctx.clock.now();
+  // The nonce: live, unused and bound to this item on the console door.
+  const nonceOk =
+    input.nonce !== undefined &&
+    decisionNoncesOf(ctx).consumeIf(input.nonce, now, (b) => b.key === item.key && b.door === 'console' && fits(b));
+  if (!nonceOk) throw await refuseUnverified(ctx, action, item.id, DECISION_REFUSALS.badNonce);
+  // The proof age: the console's GitHub sign-in at most 8 hours ago, never in the future.
+  const signedInAt = input.signedInAt === undefined ? null : new Date(input.signedInAt);
+  const age = signedInAt === null ? Number.NaN : now.getTime() - signedInAt.getTime();
+  if (signedInAt === null || !(age >= 0 && age <= CONSOLE_PROOF_MAX_AGE_MS)) {
+    throw await refuseUnverified(ctx, action, item.id, DECISION_REFUSALS.staleProof);
+  }
+  // The user token: one `GET /user` through the identity-only client. The token goes nowhere else.
+  if (input.userToken === undefined) throw await refuseUnverified(ctx, action, item.id, DECISION_REFUSALS.badToken);
+  let user: { login: string; id: number };
+  try {
+    user = await ctx.forge.verifyUserSession(input.userToken);
+  } catch (e) {
+    if (e instanceof ForgeError && e.code !== 'bad-token')
+      ctx.log.warn('intake.decision.forge-error', { code: e.code });
+    throw await refuseUnverified(ctx, action, item.id, DECISION_REFUSALS.badToken);
+  }
+  // The verified forge ID is the configured owner's (owner only on the console).
+  const owner = ctx.config.owner;
+  if (user.id !== owner.id) {
+    const actor = await verifiedActor(ctx, user.id);
+    throw await refuseDecision(
+      ctx,
+      action,
+      actor,
+      item.id,
+      DECISION_REFUSALS.notOwner,
+      actor === 'service' ? { door: 'console' } : {},
+    );
+  }
+  if (user.login.toLowerCase() !== owner.login.toLowerCase()) {
+    // R-L (owner rename): the forge ID is authoritative; the login is only checked for a warning.
+    ctx.log.warn('owner.login-mismatch', { key: item.key, fix: 'update-owner-login-in-service-yaml' });
+  }
+  return { caller, signedInAt };
+}
+
+/**
+ * The run-log actor of a verified forge user who is not the owner, at `@console`: their opaque ID
+ * when they hold a level; a stranger never gets one (inv-78), so the row is the service's.
+ */
+async function verifiedActor(ctx: ServiceContext, forgeId: number): Promise<Actor> {
+  try {
+    const a = await ctx.people.authorize(forgeId, 'accept');
+    if (a.ok) return personActor(a.person.opaqueId, 'console');
+  } catch {
+    // People not wired or unreadable: no opaque ID is made here.
+  }
+  return 'service';
+}

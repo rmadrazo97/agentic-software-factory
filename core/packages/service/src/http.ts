@@ -24,6 +24,7 @@ import {
   ApiError,
   type ApiErrorBody,
   type ApiErrorCode,
+  actionInputSchema,
   assertDoorHolds,
   CONSOLE_ACTIONS,
   type DoorKind,
@@ -41,6 +42,7 @@ import {
   type OptionalActionInput,
   type OptionalActionName,
   type OptionalActionOutput,
+  OWNER_DECISION_ACTIONS,
   ownerActor,
   personActor,
   StoreConflictError,
@@ -147,7 +149,8 @@ export interface HttpApiOptions {
   slackTeamApiToken?: string | null;
   /**
    * GH-115 part 2: the web console server's own token (`LOCAL_FILES.consoleApiToken`). Only it
-   * gives door `console`, which reaches `CONSOLE_ACTIONS` only (status, needsYou, accept). Null or
+   * gives door `console`, which reaches `CONSOLE_ACTIONS` only (status, needsYou, accept; GH-115
+   * part 3: adjust, cancel, answer). Null or
    * absent: nothing passes as `console`. Equal to any other door's token: refused at start.
    */
   consoleApiToken?: string | null;
@@ -363,6 +366,9 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     const base: Caller = { door, owner: { ...o.owner }, actor: actorOf(door), ...extra };
     // `accept` binds its own person from its `userToken` (intake/accept.ts), whatever door token sent it.
     if (!o.authorizeCall || name === 'accept') return base;
+    // GH-115 part 3: a console decision verifies the owner's own `userToken` in its handler
+    // (`intake/decision.ts`); the console's token is no person's credential.
+    if (door === 'console' && (OWNER_DECISION_ACTIONS as readonly string[]).includes(name)) return base;
     if (user === null && STOP_ACTIONS.includes(name)) return base;
     const a = await o.authorizeCall({ forgeId: user?.id ?? o.owner.id, ownerToken: user === null }, name);
     if (!a.ok) {
@@ -405,7 +411,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       }
       teamCalls.add(req);
     }
-    // GH-115 part 2: the console's token reaches its three actions only, before any body is read.
+    // GH-115 part 2: the console's token reaches its own actions only, before any body is read.
     if (found.door === 'console' && (req.method !== 'POST' || !consolePaths.has((req.url ?? '').split('?')[0] ?? ''))) {
       o.log.warn('http.door_refused', { action: 'console-only', door: found.door });
       return send(reply, 'forbidden', 'the console door holds no such action', 'door');
@@ -573,7 +579,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       const handler = handlers.get(name);
       if (!handler) return send(reply, 'unavailable', 'action not available', 'no-handler');
 
-      const input = def.input.safeParse(req.body ?? {});
+      // GH-115 part 3: the console's own input carries its proof; any other door's never does.
+      const input = actionInputSchema(name, door as DoorKind).safeParse(req.body ?? {});
       if (!input.success) {
         const fields = [...new Set(input.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
         return send(reply, 'invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
@@ -836,8 +843,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     }
     const handler = handlers.get(name as HttpActionName);
     if (!handler) throw new ApiError('unavailable', 'action not available', 'no-handler');
-    const def = ACTIONS[name];
-    const input = def.input.safeParse(raw ?? {});
+    const input = actionInputSchema(name, who.door).safeParse(raw ?? {});
     if (!input.success) {
       const fields = [...new Set(input.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
       throw new ApiError('invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
@@ -874,7 +880,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       });
       throw u;
     }
-    const checked = def.output.safeParse(out);
+    const checked = ACTIONS[name].output.safeParse(out);
     if (!checked.success) {
       o.log.error('invoke.bad_output', { action: name });
       throw new ApiError('internal', 'internal error', 'bad-output');

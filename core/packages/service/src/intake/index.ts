@@ -7,10 +7,12 @@
 import type { Module, ServiceContext } from '../context.js';
 import { pollSreEvents } from '../events/poll.js';
 import { pollTriageAnswers } from '../items/answers.js'; // AU-2
+import { handleCancel } from '../items/cancel.js'; // GH-115 part 3
 import { pollFollowUps } from '../items/follow-up.js'; // AU-2
 import { pollTrackerItems } from '../items/poll.js';
 import { postTrackerUpdates } from '../items/updates.js'; // AU-2
 import { handleAccept } from './accept.js';
+import { handleAdjust, runAdjustRetriages } from './adjust.js';
 import { handleAnswer } from './answer.js';
 // AU-1: standing accept rules and accept from the tracker.
 import { standingAccepts } from './auto-accept.js';
@@ -27,6 +29,7 @@ export {
   buildAcceptHandover,
   handleAccept,
 } from './accept.js';
+export { adjustAnswers, handleAdjust, runAdjustRetriages } from './adjust.js';
 export { handleAnswer } from './answer.js';
 // AU-1
 export {
@@ -65,6 +68,9 @@ export const intakeModule: Module = {
     http.handle('accept', (input, caller) => handleAccept(ctx, input, caller));
     http.handle('needsYou', (input) => handleNeedsYou(ctx, input));
     http.handle('answer', (input, caller) => handleAnswer(ctx, input, caller));
+    // GH-115 part 3: the owner's adjust and cancel (CLI and console).
+    http.handle('adjust', (input, caller) => handleAdjust(ctx, input, caller));
+    http.handle('cancel', (input, caller) => handleCancel(ctx, input, caller));
   },
   /**
    * Expires overdue drafts, then (v0.8, with a tracker deployed) polls the tracker label and the
@@ -73,6 +79,12 @@ export const intakeModule: Module = {
   async tick(ctx) {
     await expireDrafts(ctx);
     await pollsDue(ctx);
+    // GH-115 part 3: an owner's adjust back to triage runs here, never beside the tick's own triage.
+    try {
+      await runAdjustRetriages(ctx);
+    } catch (e) {
+      ctx.log.warn('intake.adjust.retriage-failed', { error: e instanceof Error ? e.name : 'unknown' });
+    }
     await triageNext(ctx);
     // AU-1: a draft a standing rule (or the owner on its issue) accepts starts now. Off without
     // `policy.autoAccept` and `policy.acceptFromTracker`: nothing is read. A failure waits for the next tick.

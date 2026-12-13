@@ -18,12 +18,14 @@ import {
   ApiError,
   acceptCommand,
   CONSOLE_PROOF_MAX_AGE_MS,
+  type DecisionRefusalCheck,
   type DoorKind,
   decisionDoorOn,
   type EffectiveConfig,
   factoryBranch,
   isAcceptableRoute,
   type NewRun,
+  ownerActor,
   type PeopleRefusal,
   personActor,
   type Repo,
@@ -37,7 +39,7 @@ import { inLinkedAccount } from '../account.js';
 import { startClassOf } from '../budget/start-class.js';
 import { type Caller, HandoverRefused, type HandoverStart, NotWired, type ServiceContext } from '../context.js';
 import { newRunRoute } from '../run/key-route.js';
-import { type BriefRefusalCheck, displayLine, refuseAccept, requestApp } from './common.js';
+import { type BriefRefusalCheck, DAY_MS, displayLine, REQUEST_TEXT_DAYS, refuseAccept, requestApp } from './common.js';
 import { decisionNoncesOf } from './decision-nonce.js';
 import { GATED_HANDOVER_TITLE, isUnacceptedAgentItem, isUnacceptedGatedItem, mayAccept } from './raised.js';
 
@@ -99,6 +101,42 @@ export function acceptDoorCheck(door: DoorKind, key: string): AcceptHandOver | n
 }
 
 type Refusal = { check: BriefRefusalCheck; code: ApiError['code']; rule: string; message: string };
+
+/**
+ * GH-115 part 3: an accept made as another decision (`adjust { mode: 'accept' }`). It runs every
+ * accept check of its door in that door's order; `refuse` writes its refusal rows instead of
+ * `brief.refused` (`decision.refused`); `ownerOnly` refuses a v0.8 level-holder who is not the
+ * configured owner on the CLI too; `answers` checks the owner's answers against the draft's
+ * questions after every accept check (null: `answers-incomplete`) and gives the masked texts the
+ * run stores. Absent: a plain `accept`, unchanged.
+ */
+export interface AcceptAs {
+  refuse(
+    actor: Actor,
+    workItemId: string | null,
+    r: { check: DecisionRefusalCheck; code: ApiError['code']; rule: string; message: string },
+    extra: { unverified?: true; door?: DoorKind },
+  ): Promise<ApiError>;
+  ownerOnly: true;
+  answers(questions: readonly string[]): AcceptAnswers | null;
+}
+
+/** The owner's answers an adjust stores with its accept (masked JSON, as a parked run's). */
+export interface AcceptAnswers {
+  maskedQuestionsJson: string;
+  maskedAnswersJson: string;
+  count: number;
+}
+
+/** A caller of the accept checks, with the decision it is made as (GH-115 part 3). */
+type AcceptCaller = Caller & { as?: AcceptAs };
+
+const answersIncomplete = {
+  check: 'answers-incomplete',
+  code: 'invalid-input',
+  rule: 'answers-incomplete',
+  message: "answer each of the draft's questions exactly once",
+} as const;
 
 /** v0.8 (inv-78): the fixed text of a person rule at accept. */
 const PEOPLE_LINES: Readonly<Record<PeopleRefusal, string>> = {
@@ -185,17 +223,24 @@ export async function handleAccept(
   ctx: ServiceContext,
   input: ActionInput<'accept'>,
   callerIn: Caller,
+  as?: AcceptAs,
 ): Promise<ActionOutput<'accept'>> {
+  const withAs: AcceptCaller = as ? { ...callerIn, as } : callerIn;
   // GH-115 part 2: the console door, in its own order (the CLI's below is unchanged).
-  if (callerIn.door === 'console') return handleConsoleAccept(ctx, input, callerIn);
-  let caller = callerIn;
+  if (callerIn.door === 'console') return handleConsoleAccept(ctx, input, withAs);
+  let caller: AcceptCaller = withAs;
   // The door is checked first: from any other door no token is looked at and nothing is read
   // but the item's ID for the refusal row (§3.8: MCP and Slack answer the hand-over instead).
   if (acceptDoorCheck(caller.door, input.key)) {
     const item = await ctx.store.getWorkItemByKey(input.key);
     throw await refuse(ctx, caller, item?.id ?? null, R.door(input.key));
   }
-  if (input.confirmKey !== input.key) throw await refuse(ctx, caller, null, R.keyMismatch);
+  if (input.confirmKey !== input.key) {
+    // GH-115 part 3: an adjust's refusal row names the item when the key is one (as the console's
+    // does), so every adjust refusal is on the item's log. A plain accept's row is unchanged.
+    const named = caller.as ? ((await ctx.store.getWorkItemByKey(input.key))?.id ?? null) : null;
+    throw await refuse(ctx, caller, named, R.keyMismatch);
+  }
   const owner = ctx.config.owner;
   const item = await ctx.store.getWorkItemByKey(input.key);
   if (!item) throw new ApiError('not-found', 'no such item');
@@ -243,6 +288,11 @@ export async function handleAccept(
     if (!a.ok) throw await refuse(ctx, caller, item.id, { ...R.notOwner, rule: a.rule, message: PEOPLE_LINES[a.rule] });
     // The accept is the person's act: their opaque ID is the actor of what it writes.
     caller = { ...caller, actor: personActor(a.person.opaqueId, caller.door), person: a.person };
+    // GH-115 part 3: an adjust is the configured owner's only, whatever level another person holds.
+    if (caller.as?.ownerOnly && user.id !== owner.id) throw await refuse(ctx, caller, item.id, R.notOwner);
+    // GH-115 part 3: from here an adjust is the verified owner's act, and its rows name the owner at
+    // the door (`owner:<id>@<door>`), as the owner's other decisions (and the console's accept) do.
+    if (caller.as?.ownerOnly) caller = { ...caller, actor: ownerActor(owner.id, caller.door) };
   } else if (user.id !== owner.id) {
     throw await refuse(ctx, caller, item.id, R.notOwner);
   } else if (user.login.toLowerCase() !== owner.login.toLowerCase()) {
@@ -264,20 +314,22 @@ export async function handleAccept(
 async function handleConsoleAccept(
   ctx: ServiceContext,
   input: ActionInput<'accept'>,
-  caller: Caller,
+  caller: AcceptCaller,
 ): Promise<ActionOutput<'accept'>> {
   const unverified = (workItemId: string | null, r: Refusal) =>
-    refuseAccept(
-      ctx,
-      'service',
-      workItemId,
-      r.check,
-      { code: r.code, rule: r.rule, message: r.message },
-      {
-        unverified: true,
-        door: 'console',
-      },
-    );
+    caller.as
+      ? caller.as.refuse('service', workItemId, r, { unverified: true, door: 'console' })
+      : refuseAccept(
+          ctx,
+          'service',
+          workItemId,
+          r.check,
+          { code: r.code, rule: r.rule, message: r.message },
+          {
+            unverified: true,
+            door: 'console',
+          },
+        );
   const config = ctx.factory.current();
   // 1. The door is on.
   if (!decisionDoorOn(config, 'console')) {
@@ -323,14 +375,16 @@ async function handleConsoleAccept(
   const owner = ctx.config.owner;
   if (user.id !== owner.id || !mayAccept(item, owner.id)) {
     const actor = user.id === owner.id ? caller.actor : await verifiedActor(ctx, user.id);
-    throw await refuseAccept(
-      ctx,
-      actor,
-      item.id,
-      R.notOwner.check,
-      { code: R.notOwner.code, rule: R.notOwner.rule, message: R.notOwner.message },
-      actor === 'service' ? { door: 'console' } : {},
-    );
+    throw caller.as
+      ? await caller.as.refuse(actor, item.id, R.notOwner, actor === 'service' ? { door: 'console' } : {})
+      : await refuseAccept(
+          ctx,
+          actor,
+          item.id,
+          R.notOwner.check,
+          { code: R.notOwner.code, rule: R.notOwner.rule, message: R.notOwner.message },
+          actor === 'service' ? { door: 'console' } : {},
+        );
   }
   if (user.login.toLowerCase() !== owner.login.toLowerCase()) {
     // R-L (owner rename): the forge ID is authoritative; the login is only checked for a warning.
@@ -366,7 +420,7 @@ async function verifiedActor(ctx: ServiceContext, forgeId: number): Promise<Acto
 /** What the accept checks established, for `completeAccept`. */
 interface CheckedAccept {
   item: WorkItem;
-  brief: { id: string; version: number };
+  brief: { id: string; version: number; body: { questions: readonly string[] } };
   mode: AcceptMode;
   target: Target;
   onboarding: boolean;
@@ -380,7 +434,7 @@ interface CheckedAccept {
  */
 async function completeAccept(
   ctx: ServiceContext,
-  caller: Caller,
+  caller: AcceptCaller,
   c: CheckedAccept,
   input: Pick<ActionInput<'accept'>, 'version' | 'sha256'>,
   acceptedBy: number,
@@ -388,6 +442,16 @@ async function completeAccept(
 ): Promise<ActionOutput<'accept'>> {
   const { item, brief, mode, target, onboarding, now } = c;
   const owner = ctx.config.owner;
+  // GH-115 part 3: an adjust's answers, after every accept check and before anything is written.
+  // Its answers are stored with a first accept; a waiting run's changed version is accepted with
+  // `accept` (its run already holds its own questions), so an adjust of one is refused.
+  let answers: AcceptAnswers | undefined;
+  if (caller.as) {
+    if (mode.kind !== 'new') throw await refuse(ctx, caller, item.id, R.stale);
+    const a = caller.as.answers(brief.body.questions);
+    if (!a) throw await caller.as.refuse(caller.actor, item.id, answersIncomplete, {});
+    answers = a;
+  }
   // The repo must still be in the linked account (decision 47's scope; v0.8: a client organisation).
   let repoOwnerId: number;
   try {
@@ -405,6 +469,9 @@ async function completeAccept(
     at: now,
     ...(signedInAt ? { signedInAt } : {}),
   };
+  const withAnswers = answers
+    ? { answers: { ...answers, textExpiresAt: new Date(now.getTime() + REQUEST_TEXT_DAYS * DAY_MS) } }
+    : {};
   try {
     if (mode.kind === 'resume') {
       // §3.1 step 6: the stored draft supersedes the accepted version and the same run is queued,
@@ -429,6 +496,7 @@ async function completeAccept(
         // An agent item's requester is the forge-verified accepter (`accept.acceptedBy`; inv-38: only
         // this CLI accept starts it). V8-14: no login is stored.
         ...accept,
+        ...withAnswers,
         run: { ...run, branch: `factory/${item.key}-pending` },
         actor: caller.actor,
         // v1.x ACC: the accept page's in-process call (ACC-1: in a forge session, checked above).
@@ -467,7 +535,7 @@ type Target = { repo: Repo; config: EffectiveConfig };
 /** A configured app that takes requests (as `request` checks it). Refuses with its check. */
 async function appTarget(
   ctx: ServiceContext,
-  caller: Caller,
+  caller: AcceptCaller,
   item: WorkItem,
   config: EffectiveConfig | null,
 ): Promise<Target> {
@@ -491,7 +559,7 @@ async function appTarget(
  */
 async function onboardTarget(
   ctx: ServiceContext,
-  caller: Caller,
+  caller: AcceptCaller,
   item: WorkItem,
   config: EffectiveConfig | null,
 ): Promise<Target> {
@@ -570,7 +638,14 @@ export async function resolveStart(
   }
 }
 
-async function refuse(ctx: ServiceContext, caller: Caller, workItemId: string | null, r: Refusal): Promise<ApiError> {
+async function refuse(
+  ctx: ServiceContext,
+  caller: AcceptCaller,
+  workItemId: string | null,
+  r: Refusal,
+): Promise<ApiError> {
+  // GH-115 part 3: an adjust writes its own refusal row (`decision.refused`).
+  if (caller.as) return caller.as.refuse(caller.actor, workItemId, r, {});
   return refuseAccept(ctx, caller.actor, workItemId, r.check, { code: r.code, rule: r.rule, message: r.message });
 }
 
