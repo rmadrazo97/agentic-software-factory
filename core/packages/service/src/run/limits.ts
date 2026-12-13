@@ -37,7 +37,7 @@ export function verifyTurnsFor(diffBytes: number, config: EffectiveConfig): numb
   return Math.max(STEP_LIMITS.verifyTurns, Math.floor(capped));
 }
 
-/** Open run pull requests the request lane allows: `maxOpenPRs`, never above the ceiling. */
+/** Changes in progress the request lane allows each app: `maxOpenPRs`, never above the ceiling. */
 export function laneOpenPrLimit(config: EffectiveConfig): number {
   return Math.min(config.lane.maxOpenPRs, config.policy.ceilings.maxOpenPRs);
 }

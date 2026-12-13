@@ -10,6 +10,7 @@ import {
   hashRunToken,
   type Run,
   type RunLogEntry,
+  START_REFUSED_HOLD_MS,
   STEP_LIMITS,
   type Store,
   type WorkItem,
@@ -268,7 +269,7 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     expect(await w.store.getRun(a.run.id)).toMatchObject({ state: 'waiting' });
     await w.run.worker.tick();
     await w.run.worker.tick();
-    expect(await w.store.getRun(b.run.id)).toMatchObject({ state: 'queued', claimedBy: null });
+    expect(await w.store.getRun(b.run.id)).toMatchObject({ state: 'queued' });
     expect(await refusals(w.store, b.item.id)).toEqual([{ check: 'daily-cap', rules: ['daily-cap'] }]);
     expect(await w.store.listSteps({ runId: b.run.id })).toEqual([]);
     const status = await w.http.call('status', {});
@@ -328,8 +329,9 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     };
     const { item, run } = await queuedRun(w);
     await w.run.worker.tick();
-    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'queued', claimedBy: null });
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'queued' });
     w.gates.ci = 'throw';
+    w.clock.advance(START_REFUSED_HOLD_MS);
     await w.run.worker.tick();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'queued' });
     expect(await refusals(w.store, item.id)).toEqual([
@@ -337,6 +339,7 @@ describe.skipIf(!hasDatabase)('run worker', () => {
       { check: 'ci-check', rules: ['ci-check-unavailable'] },
     ]);
     w.gates.ci = { passed: true, treeSha: 'e'.repeat(40), failures: [] };
+    w.clock.advance(START_REFUSED_HOLD_MS);
     await w.run.worker.tick();
     expect(await w.store.getRun(run.id)).toMatchObject({ state: 'waiting' });
   });
@@ -354,30 +357,6 @@ describe.skipIf(!hasDatabase)('run worker', () => {
     expect(await refusals(w.store, b.item.id)).toEqual([{ check: 'lane-full', rules: ['lane-full'] }]);
   });
 
-  // Fix round `fix-map-cur` (correctness review w23 finding 1): the curator's own pull request
-  // (CUR-2: one per repo) is not a development lane slot; another factory branch's still is.
-  it('inv-08: an open curator pull request does not fill the development lane', async () => {
-    w = await makeWorld('lanecur');
-    const cfg = w.applied.config as NonNullable<typeof w.applied.config>;
-    w.applied.config = { ...cfg, lane: { ...cfg.lane, maxOpenPRs: 1 } };
-    // A pull request on any other factory branch counts: the run waits.
-    const other = 'factory/hand-made';
-    await w.forge.pushAs(w.repo, other, { authorId: 1, files: { 'x.md': 'x\n' }, message: 'other' });
-    const otherPr = await w.forge.openOrUpdatePR(w.repo, { branch: other, title: 'other', body: '' });
-    const a = await queuedRun(w);
-    await w.run.worker.tick();
-    expect(await w.store.getRun(a.run.id)).toMatchObject({ state: 'queued' });
-    expect(await refusals(w.store, a.item.id)).toEqual([{ check: 'lane-full', rules: ['lane-full'] }]);
-
-    // That one closes and the curator's opens: the run starts.
-    await w.forge.closePr(w.repo, otherPr.number);
-    const curator = 'factory/context-review/cur-0123456789abcdef';
-    await w.forge.pushAs(w.repo, curator, { authorId: 1, files: { 'context/x.md': 'x\n' }, message: 'curator' });
-    await w.forge.openOrUpdatePR(w.repo, { branch: curator, title: 'context-review', body: '' });
-    await w.run.worker.tick();
-    expect(await w.store.getRun(a.run.id)).toMatchObject({ state: 'waiting' });
-  });
-
   it('extra usage unconfirmed and no applied config both keep runs queued', async () => {
     w = await makeWorld('usage', { config: { extraUsageOffConfirmedAt: null } });
     const { item, run } = await queuedRun(w);
@@ -387,8 +366,9 @@ describe.skipIf(!hasDatabase)('run worker', () => {
       { check: 'extra-usage-unconfirmed', rules: ['extra-usage-unconfirmed'] },
     ]);
     w.applied.config = null;
+    w.clock.advance(START_REFUSED_HOLD_MS);
     await w.run.worker.tick();
-    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'queued', claimedBy: null });
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'queued' });
   });
 
   it('a harness failure or a refused publish fails the run with its reason', async () => {
