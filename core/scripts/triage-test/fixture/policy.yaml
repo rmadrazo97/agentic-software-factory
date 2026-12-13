@@ -1,0 +1,7 @@
+# Made up for the tests.
+apiVersion: asf.dev/v1alpha1
+kind: Policy
+metadata: { name: local }
+spec:
+  autopilot: true
+  apps: { bakery: { triggers: [request] }, library: { triggers: [request] } }

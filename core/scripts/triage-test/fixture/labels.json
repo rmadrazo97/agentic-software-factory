@@ -1,0 +1,23 @@
+{
+  "about": ["Made up for the tests: no real request, app or answer."],
+  "requests": [
+    {
+      "key": "DEMO-1",
+      "app": "bakery",
+      "set": "write",
+      "text": "Show opening hours\n\nShow the opening hours on the front page. Reply: asks",
+      "questions": [
+        { "id": "DEMO-1.1", "asked": "May a run edit the readme? [Yes]", "mark": "needless-rule", "source": "made up" },
+        { "id": "DEMO-1.2", "asked": "Which days are you closed? [Mondays]", "mark": "real", "source": "made up" }
+      ]
+    },
+    {
+      "key": "DEMO-2",
+      "app": "library",
+      "set": "judge",
+      "text": "Sort the shelf list\n\nSort the shelf list by title. Reply: plain",
+      "questions": [{ "id": "DEMO-2.1", "asked": "Up or down? [Up]", "mark": "needless-default", "source": "made up" }],
+      "wrongDefaults": [{ "id": "DEMO-2.1", "what": "Sort by author", "source": "made up" }]
+    }
+  ]
+}
