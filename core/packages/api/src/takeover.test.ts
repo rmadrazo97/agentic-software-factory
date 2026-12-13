@@ -223,3 +223,17 @@ describe('session branches and the takeover ref', () => {
     expect(takeoverRef('ASF-7').startsWith('refs/heads/')).toBe(false);
   });
 });
+
+describe('an app root’s context folder', () => {
+  it('is of class instruction as the repo root’s is, folded too; any other context folder is ordinary', () => {
+    const roots = ['apps/web', 'apps/café/'];
+    for (const p of ['apps/web/context/a.md', 'Apps/Web/CONTEXT/recent/a.md', 'apps/cafe\u0301/context/a.md'])
+      expect(takeoverClass(p, roots), p).toBe('instruction');
+    for (const p of ['apps/web/src/context/a.ts', 'apps/admin/context/a.md'])
+      expect(takeoverClass(p, roots), p).toBeNull();
+    expect(takeoverClass('apps/web/context/a.md')).toBeNull();
+    const entry = { path: 'apps/web/context/a.md', oldMode: '000000', newMode: '100644' };
+    expect(takeoverHits([entry], roots)).toMatchObject([{ path: entry.path, class: 'instruction' }]);
+    expect(takeoverHits([entry])).toEqual([]);
+  });
+});
