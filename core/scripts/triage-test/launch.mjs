@@ -67,7 +67,7 @@ export async function loadArm(name, dir, visual) {
     kitText = offered.kitText;
     schema = offered.outputSchema;
   }
-  return { name, kitText, schema, assumptions, explain: visual !== null, stdinOf: pack.triageStdin };
+  return { name, kitText, schema, assumptions, explain: visual !== null, stdinOf: (r) => pack.triageStdin(r, process.env.NOTES_FILE ? readFileSync(process.env.NOTES_FILE, 'utf8') : '') };
 }
 
 /** The CLI's real path (an update moves the link, not this file) and its version. */
@@ -90,7 +90,7 @@ export function findClaude(given) {
  * - `--verbose` makes the output list what was loaded (`readOutput` refuses a step that had more).
  */
 export function launchOf(arm, requestText, { claude, model }) {
-  const turns = triageTurnsFor(requestText.length);
+  const turns = triageTurnsFor(arm.stdinOf(requestText).length - arm.stdinOf('').length + (process.env.NOTES_FILE ? readFileSync(process.env.NOTES_FILE, 'utf8').length : 0));
   const plan = buildLaunchPlan(resolveOptions({ binaryPath: claude.path, pinnedRoot: null, home: homedir() }), {
     kind: 'triage',
     modelId: model,
