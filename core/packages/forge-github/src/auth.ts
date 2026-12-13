@@ -11,7 +11,8 @@ import { createAppAuth } from '@octokit/auth-app';
 import { retry } from '@octokit/plugin-retry';
 import { throttling } from '@octokit/plugin-throttling';
 import { Octokit } from '@octokit/rest';
-import { call, statusOf } from './errors.js';
+import type { RequestHook } from './allowance.js';
+import { call, codeFor, statusOf, toForgeError } from './errors.js';
 import type { ResolvedOptions } from './options.js';
 
 const GitHubOctokit = Octokit.plugin(retry, throttling);
@@ -27,7 +28,12 @@ function onLimit(retryAfter: number, _options: unknown, _octokit: unknown, retry
   return retryCount < 1 && retryAfter <= 60;
 }
 
-export function makeKit(o: ResolvedOptions, authorization: (() => Promise<string>) | null): Kit {
+/** `counted`: the allowance hook of the account the calls are made with (none: a person's own token). */
+export function makeKit(
+  o: ResolvedOptions,
+  authorization: (() => Promise<string>) | null,
+  counted: RequestHook | null = null,
+): Kit {
   const kit: Kit = new GitHubOctokit({
     baseUrl: o.apiBaseUrl,
     userAgent: o.userAgent,
@@ -42,6 +48,8 @@ export function makeKit(o: ResolvedOptions, authorization: (() => Promise<string
       req.headers.authorization = await authorization();
     });
   }
+  // After `before`, so outermost: while the allowance is used up, no token is renewed either.
+  if (counted) kit.hook.wrap('request', counted);
   return kit;
 }
 
@@ -110,9 +118,10 @@ export class AppAuth {
   private readonly orgInstallations = new Map<string, { id: number; permissions: Record<string, string> }>();
 
   constructor(private readonly o: ResolvedOptions) {
-    const plain = makeKit(o, null);
+    const asApp = o.allowance.hook(null);
+    const plain = makeKit(o, null, asApp);
     this.appAuth = createAppAuth({ appId: o.appId, privateKey: o.privateKey, request: plain.request, log: SILENT_LOG });
-    this.appKit = makeKit(o, async () => `bearer ${(await this.appAuth({ type: 'app' })).token}`);
+    this.appKit = makeKit(o, async () => `bearer ${(await this.appAuth({ type: 'app' })).token}`, asApp);
   }
 
   /** The installation that covers `r` (`GET /repos/{owner}/{repo}/installation`, as the App). */
@@ -150,6 +159,8 @@ export class AppAuth {
       });
       return a.token;
     } catch (e) {
+      // Says nothing about the installation, so it stays known.
+      if (codeFor(e) === 'rate-limited') throw toForgeError(e, 'installation token');
       this.installations.delete(repoKey(r));
       const status = statusOf(e);
       throw new ForgeError(
@@ -182,6 +193,7 @@ export class AppAuth {
       });
       return a.token;
     } catch (e) {
+      if (codeFor(e) === 'rate-limited') throw toForgeError(e, 'installation token');
       this.orgInstallations.delete(k);
       const status = statusOf(e);
       throw new ForgeError(
@@ -196,7 +208,7 @@ export class AppAuth {
     const k = `org:${org.toLowerCase()}`;
     let kit = this.kits.get(k);
     if (!kit) {
-      kit = makeKit(this.o, async () => `token ${await this.orgInstallationToken(org)}`);
+      kit = makeKit(this.o, async () => `token ${await this.orgInstallationToken(org)}`, this.o.allowance.hook(org));
       this.kits.set(k, kit);
     }
     return kit;
@@ -207,7 +219,11 @@ export class AppAuth {
     const k = `${repoKey(r)} ${cls}`;
     let kit = this.kits.get(k);
     if (!kit) {
-      kit = makeKit(this.o, async () => `token ${await this.installationToken(r, cls)}`);
+      kit = makeKit(
+        this.o,
+        async () => `token ${await this.installationToken(r, cls)}`,
+        this.o.allowance.hook(r.owner),
+      );
       this.kits.set(k, kit);
     }
     return kit;

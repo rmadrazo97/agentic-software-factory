@@ -1113,8 +1113,9 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     delete process.env[OTLP_HEADERS_FILE_VAR];
   }
   const config: ServiceConfig = { ...loaded, telemetry: otlp.settings };
-  const adapters = await createAdapters(config, { telemetry: otlp.telemetry });
-  const service = await startService(config, adapters);
+  const log = jsonLogger();
+  const adapters = await createAdapters(config, { telemetry: otlp.telemetry, log });
+  const service = await startService(config, adapters, { log });
   const shutdown = () => {
     void service.stop().finally(() => process.exit(0));
   };

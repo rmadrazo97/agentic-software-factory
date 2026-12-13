@@ -3,6 +3,12 @@
 import type { Repo } from '@asf/seams';
 import { KEY_PREFIX_RE, TrackerError, WORK_ITEM_KEY_RE } from '@asf/seams';
 
+/** An Octokit `request` wrap hook. */
+export type RequestHook = <O extends { method: string; url: string }, R extends { status: number; headers: object }>(
+  request: (options: O) => R | Promise<R>,
+  options: O,
+) => Promise<R>;
+
 export interface GitHubTrackerOptions {
   /** The GitHub App's numeric ID (the client's own App, C1). */
   appId: number;
@@ -35,6 +41,11 @@ export interface GitHubTrackerOptions {
   maxItemsPerPoll?: number;
   /** Caps on what `rawText` returns, in UTF-16 units. Default title 256, body 65536 (GitHub's own). */
   rawTextLimits?: { title: number; body: number };
+  /**
+   * The App's hourly allowance, shared with the forge adapter (wiring passes its hook): counts every
+   * call and refuses it while GitHub says the allowance is used up. `owner` null: as the App itself.
+   */
+  allowanceHook?: (owner: string | null) => RequestHook;
 }
 
 export interface ResolvedOptions {
@@ -51,6 +62,7 @@ export interface ResolvedOptions {
   userAgent: string;
   maxItemsPerPoll: number;
   rawTextLimits: { title: number; body: number };
+  allowanceHook?: (owner: string | null) => RequestHook;
 }
 
 export const DEFAULT_KEY_PREFIX = 'GH';
@@ -131,6 +143,7 @@ export function resolveOptions(o: GitHubTrackerOptions): ResolvedOptions {
     userAgent: o.userAgent ?? 'asf-tracker-github/0.1',
     maxItemsPerPoll,
     rawTextLimits: { ...rawTextLimits },
+    ...(o.allowanceHook ? { allowanceHook: o.allowanceHook } : {}),
   };
 }
 

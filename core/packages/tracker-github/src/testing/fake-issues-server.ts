@@ -5,7 +5,7 @@
 // auth the way GitHub does: an RS256 App JWT on App routes, an installation token scoped to the
 // repository and to `issues` on issue routes. Response shapes follow GitHub's REST docs for the
 // fields the adapter reads (sources: core/.build/notes/ahead-v08-tracker.md).
-import { createPublicKey, generateKeyPairSync, randomBytes, verify } from 'node:crypto';
+import { createHash, createPublicKey, generateKeyPairSync, randomBytes, verify } from 'node:crypto';
 import type { Repo } from '@asf/seams';
 import nock from 'nock';
 
@@ -94,8 +94,8 @@ export class FakeIssuesServer {
   >();
   private readonly faults: Fault[] = [];
   private nextId = 5000;
-  /** Every REST call (method, path with query). */
-  readonly calls: { method: string; path: string }[] = [];
+  /** Every REST call (method, path with query) and its answer's status; a 304 costs no allowance. */
+  readonly calls: { method: string; path: string; status?: number }[] = [];
   /** Every call that was not a GET, with its JSON body, whether it succeeded or not. */
   readonly writes: Write[] = [];
   /** Tokens minted, with the permissions and repositories each was scoped to. */
@@ -124,7 +124,14 @@ export class FakeIssuesServer {
         req.headers.forEach((v, k) => {
           headers[k] = v;
         });
-        return this.handle(req.method, req.url, await req.text(), headers);
+        const call = this.calls.length;
+        const reply = this.conditional(
+          req.method,
+          headers,
+          await this.handle(req.method, req.url, await req.text(), headers),
+        );
+        Object.assign(this.calls[call] as object, { status: reply[0] });
+        return reply;
       });
     }
   }
@@ -377,6 +384,20 @@ export class FakeIssuesServer {
       return { kind: 'installation', token: cred };
     }
     return null;
+  }
+
+  /**
+   * As GitHub: an ETag on every 200 to a GET (it differs per token), a bodiless 304 when it still
+   * holds. With GitHub's own page size it covers the body only (the worst case: a new page shows in
+   * `Link` alone); with a test's small pages it covers `Link` too.
+   */
+  private conditional(method: string, headers: Record<string, string>, reply: Reply): Reply {
+    const [status, body, h] = reply;
+    if (method !== 'GET' || status !== 200) return reply;
+    const etag = `W/"${createHash('sha1')
+      .update(JSON.stringify([headers.authorization, body, this.pageSize === 100 ? '' : h?.link]))
+      .digest('hex')}"`;
+    return headers['if-none-match'] === etag ? [304, undefined, { etag }] : [200, body, { ...h, etag }];
   }
 
   private async handle(method: string, uri: string, raw: string, headers: Record<string, string>): Promise<Reply> {
