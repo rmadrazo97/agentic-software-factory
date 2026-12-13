@@ -119,7 +119,9 @@ describe('GitHubAllowance', () => {
 describe('the forge and its allowance', () => {
   it('while limited the forge asks nothing, renews no token, and fails closed', async () => {
     const log: string[] = [];
-    env = await makeEnv({ forge: { allowance: new GitHubAllowance((e) => log.push(e)) } });
+    // Retries and throttling on, as the service runs.
+    const allowance = new GitHubAllowance((e) => log.push(e));
+    env = await makeEnv({ forge: { allowance, retries: 1, throttle: true } });
     const e = env;
     await e.forge.defaultBranch(e.repo);
     const headers = { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.ceil(Date.now() / 1000) + 600) };

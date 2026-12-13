@@ -53,8 +53,8 @@ describe('conditional tracker reads', () => {
     expect(paid).toBeLessThan(150);
   }, 120_000);
 
-  it('a new comment, label and state are in the next read', async () => {
-    const { gh, tracker } = setup();
+  it('a new comment and state are in the next read (retries and throttling on, as the service runs)', async () => {
+    const { gh, tracker } = setup({ pageSize: 100, tracker: { retries: 1, throttle: true } });
     const n = gh.fileIssue(TRACKER, MEMBER, { title: 't', labels: ['factory'] });
     const key = `GH-${n}`;
     expect(await tracker.acceptSignals(key)).toEqual([]);
