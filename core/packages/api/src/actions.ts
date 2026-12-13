@@ -105,12 +105,24 @@ export interface ActionDef<I extends z.ZodType = z.ZodType, O extends z.ZodType 
   readonly mcpTool: string | null;
   /** Changes state (a door must not retry it blindly). */
   readonly mutates: boolean;
+  /**
+   * GH-115 part 3: the input the `console` door's call is parsed with, when it carries console-only
+   * fields (the decision nonce and the owner's GitHub proof). Every other door, and the MCP tool's
+   * listed schema, use `input`, which holds none of them: `.strict()` refuses them there
+   * (`invalid-input`, rule `schema`). Read it through `actionInputSchema`.
+   */
+  readonly consoleInput?: z.ZodType;
 }
 
-function action<I extends z.ZodType, O extends z.ZodType, P extends `/v1/${string}` | null>(
-  d: ActionDef<I, O> & { path: P },
-): ActionDef<I, O> & { readonly path: P } {
-  return d;
+function action<
+  I extends z.ZodType,
+  O extends z.ZodType,
+  P extends `/v1/${string}` | null,
+  C extends z.ZodType | undefined = undefined,
+>(
+  d: ActionDef<I, O> & { path: P; consoleInput?: C },
+): ActionDef<I, O> & { readonly path: P } & (C extends z.ZodType ? { readonly consoleInput: C } : unknown) {
+  return d as ActionDef<I, O> & { readonly path: P } & (C extends z.ZodType ? { readonly consoleInput: C } : unknown);
 }
 
 const title = z.string().max(STEP_LIMITS.title);
@@ -975,6 +987,8 @@ export const DecisionNonceSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
  * identity-only client) and when the console's sign-in finished. Required on the console (each
  * missing one refuses with its rule); the CLI and the other doors ignore them.
  */
+// Console only: an action lists these in its `consoleInput`, never in `input` (the other doors'
+// and the MCP tool's), so no other door's call can carry them.
 const ConsoleDecisionProof = {
   nonce: DecisionNonceSchema.optional(),
   userToken: z.string().min(1).max(512).optional(),
@@ -994,6 +1008,26 @@ export const AdjustAnswerSchema = z
   })
   .strict();
 export type AdjustAnswer = z.infer<typeof AdjustAnswerSchema>;
+/** GH-115 part 3: `adjust { mode: 'accept' }`'s fields on every door (the console adds its own). */
+const AdjustAcceptFields = z.object({
+  key: WorkItemKeySchema,
+  mode: z.literal('accept'),
+  /** The key the person typed; must equal `key`. */
+  confirmKey: WorkItemKeySchema,
+  version: z.number().int().positive(),
+  sha256: Sha256HexSchema,
+  answers: z.array(AdjustAnswerSchema).min(1).max(STEP_LIMITS.questionsMax),
+  userToken: z.string().min(1).max(512),
+});
+/** GH-115 part 3: `adjust { mode: 'triage' }`'s fields on every door. */
+const AdjustTriageFields = z.object({
+  key: WorkItemKeySchema,
+  mode: z.literal('triage'),
+  version: z.number().int().positive(),
+  note: z.string().min(1).max(ADJUST_NOTE_MAX),
+});
+/** GH-115 part 3: `cancel`'s fields on every door. */
+const CancelFields = z.object({ key: WorkItemKeySchema, reason: z.enum(PERSON_CLOSE_REASONS).optional() });
 
 // ---- the catalogue ----
 
@@ -1436,12 +1470,20 @@ export const ACTIONS = {
    * parked run (owner only, rule `not-owner`); MCP and Slack keep the requester rule. The console
    * door holds it too, while `decisionDoorOn(config, 'console')` (else `door-off`), with a decision
    * nonce from `status { key }` (`bad-nonce`) and the owner's GitHub proof (`userToken`,
-   * `signedInAt` at most 8 hours old). The CLI and the other doors ignore the console fields.
+   * `signedInAt` at most 8 hours old), in `consoleInput`: any other door's call carrying them is refused.
    */
   answer: action({
     name: 'answer',
     summary: 'Answer a parked run’s questions; the run resumes',
     input: z
+      .object({
+        key: WorkItemKeySchema,
+        answers: z.array(AnswerItemSchema).min(1).max(STEP_LIMITS.questionsMax),
+      })
+      .strict(),
+    // GH-115 part 3: the console's call adds the nonce and the owner's proof. The MCP tool lists
+    // `input`, and the MCP and Slack doors (and the CLI) parse with it, so none of them carries these.
+    consoleInput: z
       .object({
         key: WorkItemKeySchema,
         answers: z.array(AnswerItemSchema).min(1).max(STEP_LIMITS.questionsMax),
@@ -1546,30 +1588,14 @@ export const ACTIONS = {
   adjust: action({
     name: 'adjust',
     summary: 'Adjust a draft brief: accept with your answers, or send it back to triage with a note',
-    input: z.discriminatedUnion('mode', [
-      z
-        .object({
-          key: WorkItemKeySchema,
-          mode: z.literal('accept'),
-          /** The key the person typed; must equal `key`. */
-          confirmKey: WorkItemKeySchema,
-          version: z.number().int().positive(),
-          sha256: Sha256HexSchema,
-          answers: z.array(AdjustAnswerSchema).min(1).max(STEP_LIMITS.questionsMax),
-          userToken: z.string().min(1).max(512),
-          nonce: DecisionNonceSchema.optional(),
-          signedInAt: TimestampSchema.optional(),
-        })
-        .strict(),
-      z
-        .object({
-          key: WorkItemKeySchema,
-          mode: z.literal('triage'),
-          version: z.number().int().positive(),
-          note: z.string().min(1).max(ADJUST_NOTE_MAX),
-          ...ConsoleDecisionProof,
-        })
-        .strict(),
+    input: z.discriminatedUnion('mode', [AdjustAcceptFields.strict(), AdjustTriageFields.strict()]),
+    // The console's call: the nonce and the sign-in time (accept mode), and the proof (triage mode).
+    consoleInput: z.discriminatedUnion('mode', [
+      AdjustAcceptFields.extend({
+        nonce: DecisionNonceSchema.optional(),
+        signedInAt: TimestampSchema.optional(),
+      }).strict(),
+      AdjustTriageFields.extend(ConsoleDecisionProof).strict(),
     ]),
     output: z.union([
       z.object({ key: WorkItemKeySchema, runId: UuidSchema, state: z.literal('queued') }).strict(),
@@ -1590,13 +1616,8 @@ export const ACTIONS = {
   cancel: action({
     name: 'cancel',
     summary: 'Cancel an item: stop its run, or close it while undecided',
-    input: z
-      .object({
-        key: WorkItemKeySchema,
-        reason: z.enum(PERSON_CLOSE_REASONS).optional(),
-        ...ConsoleDecisionProof,
-      })
-      .strict(),
+    input: CancelFields.strict(),
+    consoleInput: CancelFields.extend(ConsoleDecisionProof).strict(),
     output: z.object({ key: WorkItemKeySchema, state: z.literal('cancelled'), runId: UuidSchema.optional() }).strict(),
     doors: DECISION_ACTION_DOORS,
     path: '/v1/cancel',
@@ -1710,12 +1731,27 @@ export const TAKEOVER_CLOSED_RULE = 'takeover-closed';
 
 export type Actions = typeof ACTIONS;
 export type ActionName = keyof Actions;
-export type ActionInput<N extends ActionName> = z.infer<Actions[N]['input']>;
+/**
+ * What a handler receives: the `consoleInput` when the action has one (a superset of `input`; on
+ * any other door the console-only fields are simply absent), else the `input`.
+ */
+export type ActionInput<N extends ActionName> = Actions[N] extends { readonly consoleInput: infer C extends z.ZodType }
+  ? z.infer<C>
+  : z.infer<Actions[N]['input']>;
 export type ActionOutput<N extends ActionName> = z.infer<Actions[N]['output']>;
 /** Actions served on the loopback HTTP API. */
 export type HttpActionName = { [N in ActionName]: Actions[N]['path'] extends null ? never : N }[ActionName];
 export const ACTION_NAMES = Object.keys(ACTIONS) as ActionName[];
 export const HTTP_ACTION_NAMES = ACTION_NAMES.filter((n) => ACTIONS[n].path !== null) as HttpActionName[];
+
+/**
+ * GH-115 part 3: the schema a call of `name` from `door` is parsed with: the `console` door's own
+ * `consoleInput` when the action has one, else `input` (the one the MCP tool lists).
+ */
+export function actionInputSchema(name: ActionName, door: DoorKind): z.ZodType {
+  const def: ActionDef = ACTIONS[name];
+  return door === 'console' && def.consoleInput ? def.consoleInput : def.input;
+}
 
 export function doorHolds(door: DoorKind, name: ActionName): boolean {
   return (ACTIONS[name].doors as readonly DoorKind[]).includes(door);

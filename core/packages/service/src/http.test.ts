@@ -614,6 +614,51 @@ describe('the console door (GH-115 part 2)', () => {
     expect(calls).toHaveLength(3);
   });
 
+  it('GH-115 part 3: the console proof is the console’s alone: another door carrying it is refused schema', async () => {
+    const proof = { nonce: NONCE, userToken: 'ghu_x', signedInAt: '2026-12-12T08:00:00.000Z' };
+    const answer = { key: 'ASF-1', answers: [{ n: 1, text: 'a' }] };
+    for (const [field, value] of Object.entries(proof)) {
+      for (const token of [TOKEN, SLACK_TOKEN]) {
+        const r = await post('/v1/answer', token, { ...answer, [field]: value });
+        expect(r.status, `${field} ${token[0]}`).toBe(400);
+        expect(r.json.error, field).toMatchObject({ code: 'invalid-input', rule: 'schema' });
+      }
+      // The CLI's cancel and triage-mode adjust hold no proof either.
+      const c = await post('/v1/cancel', TOKEN, { key: 'ASF-1', [field]: value });
+      expect(c.json.error, `cancel ${field}`).toMatchObject({ code: 'invalid-input', rule: 'schema' });
+      const a = await post('/v1/adjust', TOKEN, {
+        key: 'ASF-1',
+        mode: 'triage',
+        version: 1,
+        note: 'n',
+        [field]: value,
+      });
+      expect(a.json.error, `adjust ${field}`).toMatchObject({ code: 'invalid-input', rule: 'schema' });
+    }
+    // The CLI's accept-mode adjust takes its user token, but not the console's nonce or sign-in time.
+    const accept = {
+      key: 'ASF-1',
+      mode: 'accept',
+      confirmKey: 'ASF-1',
+      version: 1,
+      sha256: 'a'.repeat(64),
+      answers: [{ n: 1, text: 'a' }],
+      userToken: 'ghu_x',
+    };
+    for (const field of ['nonce', 'signedInAt'] as const) {
+      const r = await post('/v1/adjust', TOKEN, { ...accept, [field]: proof[field] });
+      expect(r.json.error, field).toMatchObject({ code: 'invalid-input', rule: 'schema' });
+    }
+    expect(calls).toEqual([]);
+    // Without them, the CLI's answer reaches its handler; the console's with them does too.
+    expect((await post('/v1/answer', TOKEN, answer)).status).toBe(200);
+    expect((await post('/v1/answer', CONSOLE_TOKEN, { ...answer, ...proof })).status).toBe(200);
+    expect(calls.map((x) => [x.name, x.caller.door])).toEqual([
+      ['answer', 'cli'],
+      ['answer', 'console'],
+    ]);
+  });
+
   it('GH-115 part 3: adjust and cancel are refused on the Slack door (MCP and chat come in parts 4 and 5)', async () => {
     for (const [path, body] of [
       ['/v1/adjust', { key: 'ASF-1', mode: 'triage', version: 1, note: 'n' }],

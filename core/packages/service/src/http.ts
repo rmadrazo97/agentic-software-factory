@@ -24,6 +24,7 @@ import {
   ApiError,
   type ApiErrorBody,
   type ApiErrorCode,
+  actionInputSchema,
   assertDoorHolds,
   CONSOLE_ACTIONS,
   type DoorKind,
@@ -578,7 +579,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       const handler = handlers.get(name);
       if (!handler) return send(reply, 'unavailable', 'action not available', 'no-handler');
 
-      const input = def.input.safeParse(req.body ?? {});
+      // GH-115 part 3: the console's own input carries its proof; any other door's never does.
+      const input = actionInputSchema(name, door as DoorKind).safeParse(req.body ?? {});
       if (!input.success) {
         const fields = [...new Set(input.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
         return send(reply, 'invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
@@ -841,8 +843,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     }
     const handler = handlers.get(name as HttpActionName);
     if (!handler) throw new ApiError('unavailable', 'action not available', 'no-handler');
-    const def = ACTIONS[name];
-    const input = def.input.safeParse(raw ?? {});
+    const input = actionInputSchema(name, who.door).safeParse(raw ?? {});
     if (!input.success) {
       const fields = [...new Set(input.error.issues.map((i) => i.path.join('.') || '(body)'))].slice(0, 10);
       throw new ApiError('invalid-input', `invalid input: ${fields.join(', ')}`, 'schema');
@@ -879,7 +880,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       });
       throw u;
     }
-    const checked = def.output.safeParse(out);
+    const checked = ACTIONS[name].output.safeParse(out);
     if (!checked.success) {
       o.log.error('invoke.bad_output', { action: name });
       throw new ApiError('internal', 'internal error', 'bad-output');

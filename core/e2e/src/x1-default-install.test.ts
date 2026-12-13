@@ -155,14 +155,16 @@
 //
 // GH-132 (GH-115 part 3: the owner's adjust, cancel and answer on the CLI and the console): two new
 // actions, `adjust` (`POST /v1/adjust`) and `cancel` (`POST /v1/cancel`), held by `cli` and
-// `console` only (no MCP tool), and the console door gains `answer`. The `answer` input gains the
-// console's optional `nonce`, `userToken` and `signedInAt`, so its MCP tool's listed schema moved
-// with it; the `getStepInput` output's build input gains optional settled `answers`; the log gains
+// `console` only (no MCP tool), and the console door gains `answer`. The console's decision proof
+// (`nonce`, `userToken`, `signedInAt`) is in an action's own `consoleInput`, which only the console
+// door parses with; this test now records that hash too, for `adjust`, `cancel` and `answer`. The
+// `answer` input and its MCP tool's listed schema are unchanged (no other door can carry the proof).
+// The `getStepInput` output's build input gains optional settled `answers`, and the log gains
 // `brief.adjusted`, `item.cancelled` and `decision.refused`, which the `status` output's events
-// carry. So the doors lists and routes gained those entries, and the `answer` input, `getStepInput`
-// and `status` output hashes and the `answer` MCP tool's schema moved; every other input and
-// output and every other MCP tool's listed schema are unchanged. Re-recorded for those only, for
-// the owner's accepted brief (specs/GH-115/3-adjust-cancel-answer.md).
+// carry. So the doors lists and routes gained those entries, the three actions' schemas are new, and
+// the `getStepInput` and `status` output hashes moved; every other input and output and every MCP
+// tool's listed schema are unchanged. Re-recorded for those only, for the owner's accepted brief
+// (specs/GH-115/3-adjust-cancel-answer.md).
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -222,7 +224,18 @@ describe('inv-X-1: the default install serves what v0.8 serves', () => {
     const json = (s: Parameters<typeof toolInputJsonSchema>[0]) => sha(JSON.stringify(toolInputJsonSchema(s)));
     expect({
       actions: Object.fromEntries(
-        HTTP_ACTION_NAMES.map((n) => [n, { input: json(ACTIONS[n].input), output: json(ACTIONS[n].output) }]),
+        HTTP_ACTION_NAMES.map((n) => {
+          // GH-115 part 3: the console door's own input (its decision proof), where an action has one.
+          const consoleInput = (ACTIONS[n] as { consoleInput?: Parameters<typeof json>[0] }).consoleInput;
+          return [
+            n,
+            {
+              input: json(ACTIONS[n].input),
+              ...(consoleInput ? { consoleInput: json(consoleInput) } : {}),
+              output: json(ACTIONS[n].output),
+            },
+          ];
+        }),
       ),
       mcpTools: Object.fromEntries(
         [

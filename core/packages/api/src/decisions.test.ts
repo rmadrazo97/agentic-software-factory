@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ACTIONS,
   ADJUST_NOTE_MAX,
+  actionInputSchema,
   CANCEL_DEFAULT_REASON,
   CONSOLE_ACTIONS,
   doorHolds,
@@ -49,9 +50,11 @@ describe('GH-115 part 3: adjust, cancel and answer in the catalogue', () => {
       userToken: 'ghu_x',
     };
     expect(ACTIONS.adjust.input.safeParse(accept).success).toBe(true);
-    expect(
-      ACTIONS.adjust.input.safeParse({ ...accept, nonce: NONCE, signedInAt: '2026-12-12T10:00:00.000Z' }).success,
-    ).toBe(true);
+    // The nonce and the sign-in time are the console's own: only its input takes them.
+    const consoleAccept = { ...accept, nonce: NONCE, signedInAt: '2026-12-12T10:00:00.000Z' };
+    expect(ACTIONS.adjust.input.safeParse(consoleAccept).success).toBe(false);
+    expect(ACTIONS.adjust.consoleInput.safeParse(consoleAccept).success).toBe(true);
+    expect(ACTIONS.adjust.consoleInput.safeParse(accept).success).toBe(true);
     // The accept form needs the user token, the typed key and at least one answer.
     const { userToken: _t, ...noToken } = accept;
     expect(ACTIONS.adjust.input.safeParse(noToken).success).toBe(false);
@@ -62,6 +65,9 @@ describe('GH-115 part 3: adjust, cancel and answer in the catalogue', () => {
 
     const triage = { key: 'ASF-9', mode: 'triage', version: 2, note: 'Keep the old output too' };
     expect(ACTIONS.adjust.input.safeParse(triage).success).toBe(true);
+    const proof = { nonce: NONCE, userToken: 't', signedInAt: '2026-12-12T10:00:00.000Z' };
+    expect(ACTIONS.adjust.input.safeParse({ ...triage, ...proof }).success).toBe(false);
+    expect(ACTIONS.adjust.consoleInput.safeParse({ ...triage, ...proof }).success).toBe(true);
     expect(ACTIONS.adjust.input.safeParse({ ...triage, note: '' }).success).toBe(false);
     expect(ACTIONS.adjust.input.safeParse({ ...triage, note: 'x'.repeat(ADJUST_NOTE_MAX) }).success).toBe(true);
     expect(ACTIONS.adjust.input.safeParse({ ...triage, note: 'x'.repeat(ADJUST_NOTE_MAX + 1) }).success).toBe(false);
@@ -76,31 +82,34 @@ describe('GH-115 part 3: adjust, cancel and answer in the catalogue', () => {
     ).toBe(true);
   });
 
-  it('cancel takes a key, an optional person reason and the console proof; it answers cancelled', () => {
+  it('cancel takes a key, an optional person reason and (console only) the console proof; it answers cancelled', () => {
     expect(ACTIONS.cancel.input.safeParse({ key: 'ASF-9' }).success).toBe(true);
     expect(ACTIONS.cancel.input.safeParse({ key: 'ASF-9', reason: 'duplicate' }).success).toBe(true);
     expect(ACTIONS.cancel.input.safeParse({ key: 'ASF-9', reason: 'expired' }).success).toBe(false);
-    expect(
-      ACTIONS.cancel.input.safeParse({
-        key: 'ASF-9',
-        nonce: NONCE,
-        userToken: 't',
-        signedInAt: '2026-12-12T10:00:00.000Z',
-      }).success,
-    ).toBe(true);
+    const proofed = { key: 'ASF-9', nonce: NONCE, userToken: 't', signedInAt: '2026-12-12T10:00:00.000Z' };
+    expect(ACTIONS.cancel.input.safeParse(proofed).success).toBe(false);
+    expect(ACTIONS.cancel.consoleInput.safeParse(proofed).success).toBe(true);
+    expect(ACTIONS.cancel.consoleInput.safeParse({ key: 'ASF-9', reason: 'expired' }).success).toBe(false);
     expect(CANCEL_DEFAULT_REASON).toBe('not-worth-it');
     expect(ACTIONS.cancel.output.safeParse({ key: 'ASF-9', state: 'cancelled' }).success).toBe(true);
     expect(ACTIONS.cancel.output.safeParse({ key: 'ASF-9', state: 'merged' }).success).toBe(false);
   });
 
-  it('answer takes the console proof as optional fields', () => {
+  it('answer takes the console proof as optional fields on the console door only', () => {
     const base = { key: 'ASF-9', answers: [{ n: 1, text: 'yes' }] };
+    const proof = { nonce: NONCE, userToken: 't', signedInAt: '2026-12-12T10:00:00.000Z' };
     expect(ACTIONS.answer.input.safeParse(base).success).toBe(true);
-    expect(
-      ACTIONS.answer.input.safeParse({ ...base, nonce: NONCE, userToken: 't', signedInAt: '2026-12-12T10:00:00.000Z' })
-        .success,
-    ).toBe(true);
-    expect(ACTIONS.answer.input.safeParse({ ...base, nonce: 'short' }).success).toBe(false);
+    // The input every other door (and the MCP tool's listed schema) uses holds none of the proof.
+    for (const [f, v] of Object.entries(proof)) {
+      expect(ACTIONS.answer.input.safeParse({ ...base, [f]: v }).success, f).toBe(false);
+    }
+    expect(ACTIONS.answer.consoleInput.safeParse(base).success).toBe(true);
+    expect(ACTIONS.answer.consoleInput.safeParse({ ...base, ...proof }).success).toBe(true);
+    expect(ACTIONS.answer.consoleInput.safeParse({ ...base, nonce: 'short' }).success).toBe(false);
+    // The door picks the schema: the console's own, else the listed one.
+    for (const door of ['cli', 'mcp', 'slack'] as const)
+      expect(actionInputSchema('answer', door)).toBe(ACTIONS.answer.input);
+    expect(actionInputSchema('answer', 'console')).toBe(ACTIONS.answer.consoleInput);
   });
 });
 

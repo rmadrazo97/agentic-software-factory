@@ -87,6 +87,8 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
     path: string;
     input: { parse(v: unknown): unknown };
     output: { parse(v: unknown): unknown };
+    // GH-115 part 3: the console door's own input (its decision proof), when the action has one.
+    consoleInput?: { parse(v: unknown): unknown };
   };
 
   async function post(def: Def, input: unknown): Promise<unknown> {
@@ -94,7 +96,7 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
     if (!(def.doors as readonly string[]).includes(o.door.kind)) {
       throw new ApiError('forbidden', `the ${o.door.kind} door does not hold ${name}`, 'door');
     }
-    const body = def.input.parse(input);
+    const body = (o.door.kind === 'console' && def.consoleInput ? def.consoleInput : def.input).parse(input);
     const res = await doFetch(new URL(def.path as string, base), {
       method: 'POST',
       headers: {
