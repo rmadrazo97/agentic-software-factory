@@ -127,6 +127,7 @@ function deps(o: {
       getRun: async () => run,
       getBrief: async () => brief(o.risk),
       listLog: async () => [created, verified, ...(o.log ?? [])],
+      listSteps: async () => [],
       latestRunLog,
     },
     factory: { current: () => o.config },
@@ -579,6 +580,7 @@ function sweepWorld(c: EffectiveConfig, risk: 'low' | 'high') {
     getBrief: async () => brief(risk),
     getRun: async () => run,
     listLog: async () => [created, verified, ...rows],
+    listSteps: async () => [],
     latestRunLog,
     itemRef: async () => null,
   };
