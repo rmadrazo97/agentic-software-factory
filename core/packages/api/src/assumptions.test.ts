@@ -13,6 +13,7 @@ import {
   DraftBriefSchema,
   type EarlierStep,
   earlierChars,
+  FIELD_LABELS,
   FixInputSchema,
   STEP_KINDS,
   STEP_LIMITS,
@@ -193,5 +194,14 @@ describe('what a fix and a verify step are told about the run', () => {
     expect(VerifyInputSchema.parse({ ...verify, answers })).toEqual({ ...verify, answers });
     expect(VerifyInputSchema.safeParse({ ...verify, answers: [] }).success).toBe(false);
     expect(VerifyInputSchema.safeParse({ ...verify, earlier: [build] }).success).toBe(false);
+  });
+});
+
+describe('the label of a newer field', () => {
+  it('is one line that names its field, so a pack text can be searched for it', () => {
+    for (const [field, label] of Object.entries(FIELD_LABELS)) {
+      expect(label).toContain(`\`${field}\``);
+      expect(label).not.toContain('\n');
+    }
   });
 });
