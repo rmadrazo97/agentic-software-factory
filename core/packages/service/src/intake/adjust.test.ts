@@ -5,7 +5,14 @@
 // - Triage mode re-runs triage with the note redacted and masked, under the settled heading, and
 //   makes a new draft version.
 // Each test asserts the run-log row's event, actor door and identity, for success and refusal.
-import { briefSha256, CONSOLE_PROOF_MAX_AGE_MS, type DraftBrief, ownerActor } from '@asf/api';
+import {
+  actionInputSchema,
+  briefSha256,
+  CONSOLE_PROOF_MAX_AGE_MS,
+  type DraftBrief,
+  doorHolds,
+  ownerActor,
+} from '@asf/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { answersFor } from '../run/parked.js';
 import { adjustAnswers, runAdjustRetriages } from './adjust.js';
@@ -57,6 +64,22 @@ describe('adjustAnswers (pure)', () => {
     ).toBeNull();
     expect(adjustAnswers(QUESTIONED.questions, [...ANSWERS, { n: 3, text: 'c' }], mask)).toBeNull();
     expect(adjustAnswers([], [], mask)).toBeNull();
+  });
+
+  it('stores what to remember with the answer, masked; one that is nothing or too long masked is null', () => {
+    const questions = ['Which currency?', 'Which day?', 'Which page?'];
+    const answers = (remember: string | true) => [
+      { n: 1, text: 'Euros.', remember },
+      { n: 2, text: 'Monday.', remember: true as const },
+      { n: 3, text: 'Home.' },
+    ];
+    const stored = JSON.parse(adjustAnswers(questions, answers(`Use ${SECRET}.`), mask)?.maskedAnswersJson ?? '[]');
+    expect(stored).toEqual([
+      { n: 1, question: 'Which currency?', answer: 'Euros.', remember: 'Use [masked].' },
+      { n: 2, question: 'Which day?', answer: 'Monday.', remember: true },
+      { n: 3, question: 'Which page?', answer: 'Home.' },
+    ]);
+    expect(adjustAnswers(questions, answers('gone'), (s) => s.replaceAll('gone', ' '))).toBeNull();
   });
 });
 
@@ -121,6 +144,32 @@ describe.skipIf(!hasDatabase)('GH-115 part 3: adjust { mode: accept }', () => {
     expect(accepted?.data).not.toHaveProperty('signedInAt');
     expect(JSON.stringify(rows)).not.toContain(SECRET);
     expect(JSON.stringify(rows)).not.toContain(USER_TOKEN);
+  });
+
+  it('CLI: what to remember is stored with the answers, and no step is handed it', async () => {
+    const { item, input } = await ready();
+    const answers = [{ ...ANSWERS[0], remember: `One array, with ${SECRET}.` }, ANSWERS[1]];
+    await adjust({ ...input, answers });
+    const run = (await w.db.store.listRuns({ workItemId: item.id }))[0];
+    if (!run?.answerTextId) throw new Error('no answers');
+    const text = (await w.db.store.getText(run.answerTextId)) ?? '';
+    expect(JSON.parse(text)[0].remember).toContain('One array, with');
+    expect(text).not.toContain(SECRET);
+    const handed = await answersFor(w.t.ctx, run);
+    expect(handed?.answers).toHaveLength(2);
+    expect(JSON.stringify(handed)).not.toContain('remember');
+    expect(JSON.stringify(await logOf(w.db.store, item.id))).not.toContain('One array, with');
+  });
+
+  it('no other door takes it: the console’s form refuses it, the rest do not hold adjust', async () => {
+    const { key, brief } = await drafted(w);
+    const proof = await consoleProof(w, key);
+    const { version, sha256 } = brief;
+    const form = { key, mode: 'accept', confirmKey: key, version, sha256, ...proof };
+    const parse = (answers: unknown) => actionInputSchema('adjust', 'console').safeParse({ ...form, answers });
+    expect(parse(ANSWERS).success).toBe(true);
+    expect(parse([{ ...ANSWERS[0], remember: true }, ANSWERS[1]]).success).toBe(false);
+    for (const door of ['slack', 'mcp'] as const) expect(doorHolds(door, 'adjust'), door).toBe(false);
   });
 
   it('CLI: a wrong typed key, a stale version or a changed hash refuses and creates no run', async () => {
