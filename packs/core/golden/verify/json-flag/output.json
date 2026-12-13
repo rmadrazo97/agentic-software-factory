@@ -1,6 +1,6 @@
 {
   "verdict": "pass",
-  "summary": "Adds a json option to runExport that returns the records as a JSON array; the table path is unchanged. Two tests cover both outputs and CI is green.",
+  "summary": "Adds a json option to runExport that returns the records as a JSON array; the table path is unchanged. Two tests cover both outputs, and they passed: the green job `build` also runs `npm test`.",
   "acceptance": [
     {
       "criterion": "Running export with --json prints a valid JSON array with one object per exported record.",
@@ -15,9 +15,12 @@
     {
       "criterion": "A test covers both outputs.",
       "met": "yes",
-      "evidence": "test/export.test.ts adds one test per output."
+      "evidence": "test/export.test.ts adds one test per output. The green job build runs them: .github/workflows/ci.yml:11 is `npm test`, which is `vitest run` in package.json."
     }
   ],
   "risks": [],
-  "focus": ["src/export.ts:31-33, the new JSON branch."]
+  "focus": [
+    "src/export.ts:31-33, the new JSON branch.",
+    "test/export.test.ts: an export without any record has no test; a suggestion, not a blocker."
+  ]
 }
