@@ -90,6 +90,7 @@ export interface CallDeps {
   acceptLink?: ((key: string) => string | null) | null;
   /** v1.x ASK: `McpDoorOptions.ask`; absent or null: no `ask` tool. */
   ask?: McpDoorOptions['ask'] | null;
+  askOn?: McpDoorOptions['askOn'];
 }
 
 /**

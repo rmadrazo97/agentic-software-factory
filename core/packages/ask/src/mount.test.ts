@@ -36,10 +36,10 @@ function build() {
 describe('mountSources', () => {
   it('control first, apps under apps/<name>, the control repo mounted once', () => {
     const s = mountSources({ controlRepo: CONTROL, apps: fx.config.apps });
-    expect(s.map((x) => [x.folder, `${x.repo.owner}/${x.repo.name}`, x.needsAccess])).toEqual([
-      ['control', 'acme/control', false],
-      ['apps/payroll', 'acme/payroll', true],
-      ['apps/shop', 'acme/shop', true],
+    expect(s.map((x) => [x.folder, `${x.repo.owner}/${x.repo.name}`])).toEqual([
+      ['control', 'acme/control'],
+      ['apps/payroll', 'acme/payroll'],
+      ['apps/shop', 'acme/shop'],
     ]);
   });
 
@@ -130,9 +130,10 @@ describe('inv-ASK-1: the tar of the mount', () => {
     const tree = (await git(['write-tree'], { gitDir: origin, env: { GIT_INDEX_FILE: idx } })).stdout.trim();
     const commit = (await git(['commit-tree', tree, '-p', head, '-m', 'link'], { gitDir: origin })).stdout.trim();
     await git(['update-ref', 'refs/heads/main', commit], { gitDir: origin });
+    fx.forge.allow(repo, ASKER.id);
     const m = await buildMount({
       forge: fx.forge,
-      sources: [{ folder: 'control', repo, needsAccess: false }],
+      sources: [{ folder: 'control', repo }],
       asker: ASKER,
       deny: [],
     });
@@ -173,6 +174,6 @@ describe('ASK-4: forge down means refused', () => {
       asker: ASKER,
       deny: [],
     });
-    expect(m.repos.map((r) => r.folder)).toEqual(['control']);
+    expect(m.repos).toEqual([]);
   });
 });

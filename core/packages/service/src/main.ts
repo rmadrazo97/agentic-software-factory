@@ -711,15 +711,13 @@ export async function startService(
     );
     const modules = orderModules([core, ...parts.modules]);
 
-    // v1.x ASK (wave 1): `ask`, only while `DeployConfig.ask` is set (else nothing is loaded and no
-    // door serves it; inv-X-1, X-2). A wrong block refuses the start, naming `ask` (X-4).
+    // v1.x ASK (wave 1): `ask`, on while the applied locked core pack holds `core:answer`.
     let askServing: Awaited<ReturnType<typeof askServingFor>>;
     try {
       askServing = await askServingFor(ctx, (store as Store & { asks?: AskStore }).asks);
     } catch (e) {
       throw new ServiceStartError('config', e instanceof Error ? e.message : 'ask could not be wired');
     }
-    if (askServing) log.info('startup.ask', { on: true });
 
     // v1.x CHT (wave 2): the team chat door's service half, only while `DeployConfig.chat` is set
     // (else nothing is loaded, no route is bound and no page is mounted; inv-X-1, X-2). A wrong
@@ -912,8 +910,10 @@ export async function startService(
         // v0.6 §3.4: candidate A's four tools (`sh`, `read`, `write`, `edit`) for run tokens, each one
         // `Sandbox` verb in the step's microVM; not listed without a seat box.
         ...(adapters.seatTools ? { tools: adapters.seatTools.tools } : {}),
-        // v1.x ASK: the `ask` tool, only while the service serves `ask`.
-        ...(askServing ? { ask: (input, caller) => api.invokeOptional('ask', input, caller) } : {}),
+        // v1.x ASK: the `ask` tool, listed only while `ask` is on.
+        ...(askServing
+          ? { ask: (input, caller) => api.invokeOptional('ask', input, caller), askOn: () => askServing.on() }
+          : {}),
         // v1.x ACC: the hand-over links the accept page while it is bound (read at each call).
         ...(config.deploy?.accept ? { acceptLink: (key: string) => acceptPage?.link(key) ?? null } : {}),
         ...mcpOAuthOptions(config, adapters, ctx, (outcome) => doorAuth(outcome)),
@@ -1060,6 +1060,8 @@ export async function startService(
     );
     cleanups.push(() => defenceTimers.stop());
     if ((defenceAuto ?? options.loop?.auto) !== false) defenceTimers.start();
+    // Last: only now is the pinned pack loaded, which decides it.
+    if (askServing) log.info('startup.ask', { on: askServing.on() });
     log.info('startup.listening', { api: apiUrl, mcp: mcpUrl });
 
     let stopped: Promise<void> | null = null;

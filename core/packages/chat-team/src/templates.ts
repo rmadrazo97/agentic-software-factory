@@ -72,7 +72,7 @@ export function needsYou(n: TeamNeedsYou): string {
 }
 
 export function askReply(r: AskReply): string {
-  if (r.notFound) return 'Not found in the shared context.';
+  if (r.notFound) return "I don't know: the context files you can read do not answer that.";
   const lines = ['From the shared context (each quote checked against its file):'];
   r.claims.slice(0, 10).forEach((c, i) => {
     const behind = c.behind === 0 ? 'current' : `${c.behind} commit${c.behind === 1 ? '' : 's'} behind`;
@@ -195,6 +195,8 @@ export function help(problem: TeamHelpProblem | null, history: boolean, decision
 }
 
 export function refused(code: string, rule: string | undefined): string {
+  if (rule === 'factory-busy') return 'The factory is busy. Ask again in a few minutes.';
+  if (rule === 'factory-paused') return 'The factory is paused. Ask again when it runs.';
   return `The factory refused that (${code}${rule ? `: ${rule}` : ''}).`;
 }
 

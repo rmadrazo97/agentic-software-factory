@@ -1,8 +1,6 @@
 // v1.x ASK, the service side (plan-v1.x §4 "ASK"; context "Asking"; V1x contracts design D3; wave 1
-// wiring). Off while `DeployConfig.ask` is absent: `wiring.ts` loads `@asf/ask` (by a dynamic
-// import) and the doors serve `ask` only when it is set (no route, no tool, no command otherwise;
-// inv-X-1, X-2). With it set, `ask` is on only while the applied locked core pack holds `core:answer`
-// (the design's own off switch, read on every call); else a call answers `not-enabled`.
+// wiring). `ask` is on while the applied locked core pack holds `core:answer` (read on every call);
+// else a call answers `not-enabled` and the MCP door lists no tool.
 //
 // This module imports no optional package. It gives `@asf/ask`'s handler:
 // - the asker: the person the door verified (any level: asking is a read), or the owner for a door
@@ -14,6 +12,8 @@
 import {
   type AlertRunFields,
   type AnswerStepInput,
+  ApiError,
+  ASK_LIMITS,
   type AskReply,
   type AskStore,
   type EffectiveConfig,
@@ -22,8 +22,9 @@ import {
 } from '@asf/api';
 import type { TarEntry } from '@asf/seams';
 import type { Caller, ServiceContext } from '../context.js';
-import { newRunRoute } from '../run/key-route.js';
+import { meterModeFor, newRunRoute, runBudgetUsd } from '../run/key-route.js';
 import { runnerModelId } from '../run/limits.js';
+import { NoAskSlot } from '../run/live.js';
 
 /** `@asf/ask`'s `Asker` (the same shape): only a member asks. */
 export type AskAsker =
@@ -32,6 +33,7 @@ export type AskAsker =
 
 /** `@asf/ask`'s `AnswerRunner` (the same shape). */
 export interface AskRunner {
+  busy(): Promise<'factory-busy' | 'factory-paused' | null>;
   open(i: { personId: string }): Promise<{ runId: string }>;
   run(i: {
     runId: string;
@@ -39,12 +41,14 @@ export interface AskRunner {
     mountFiles: Readonly<Record<string, string>>;
     input: { question: string; scopes: { scope: string; commit: string }[] };
   }): Promise<unknown | null>;
-  abandon(runId: string): Promise<void>;
+  abandon(runId: string, end?: 'failed' | 'done'): Promise<void>;
 }
 
 /**
  * The asker of a call: the person the door verified (`Caller.person`, read at their level now), or,
  * for a door token's own call (no user token), the configured owner. Anything else is not a member.
+ * The console's token is no person's credential (its server may have other people signed in), so its
+ * call must name the person, or it would answer them from what only the owner may read.
  */
 export async function askerOf(
   ctx: Pick<ServiceContext, 'store' | 'config'>,
@@ -52,6 +56,9 @@ export async function askerOf(
   user: VerifiedUser | null,
 ): Promise<AskAsker> {
   if (user && caller.person) return { kind: 'member', personId: caller.person.opaqueId, forge: { ...user } };
+  if (user === null && caller.door === 'console') {
+    throw new ApiError('unauthorized', 'sign in with GitHub to ask a question', 'user-token');
+  }
   if (user === null) {
     const owner = ctx.config.owner;
     const { id } = await ctx.store.personId(owner.id);
@@ -101,17 +108,45 @@ export function mountEntries(files: Readonly<Record<string, string>>): TarEntry[
 /**
  * D3's runner over the service's own parts: `open` records the `ask` run (`running`, claimed by
  * this service), `run` drives its one `ask` step through the executor and ends the run, `abandon`
- * ends a run the cap refused. A step that fails, times out or breaks the schema answers null.
+ * ends a run no step runs for; `no-slot` says no slot was free. A step that fails, times out or breaks the schema answers null.
  */
 export function askRunnerFor(
-  ctx: Pick<ServiceContext, 'factory' | 'routes' | 'sandbox' | 'steps' | 'config' | 'log'>,
+  ctx: Pick<ServiceContext, 'factory' | 'routes' | 'sandbox' | 'steps' | 'config' | 'log' | 'store' | 'control'>,
   asks: Pick<AskStore, 'openAskRun' | 'endAskRun'>,
 ): AskRunner {
   return {
+    async busy() {
+      if (await ctx.control.paused()) return 'factory-paused';
+      // Every run at work (between its steps too), and every step of none (triage, a session review)
+      // or of another question.
+      const [runs, steps] = await Promise.all([
+        ctx.store.listRuns({ states: ['running'], limit: 1000 }),
+        ctx.store.getRunningSteps(),
+      ]);
+      const work = new Set(runs.filter((r) => r.trigger !== 'ask').map((r) => r.id));
+      const others = steps.filter((s) => s.runId === null || !work.has(s.runId)).length;
+      return work.size + others >= (ctx.config.run?.maxLiveSteps ?? 1) ? 'factory-busy' : null;
+    },
     async open() {
       const config = ctx.factory.current();
       if (!config) throw new Error('ask: no applied configuration');
-      return asks.openAskRun({ run: askRunFields(ctx, config), workerId: ctx.config.workerId });
+      const run = askRunFields(ctx, config);
+      const opened = await asks.openAskRun({ run, workerId: ctx.config.workerId });
+      if (run.route === 'seat') return opened;
+      // On a key route no model call is admitted for a run without its meter facts.
+      const meterMode = meterModeFor(ctx.config.deploy, config.models.provider);
+      try {
+        await ctx.store.setRunMeter(opened.runId, {
+          meterMode,
+          startClass: 'background',
+          budgetUsd: Math.min(ASK_LIMITS.budgetUsd, runBudgetUsd(config) ?? ASK_LIMITS.budgetUsd),
+          callCap: meterMode === 'count' ? 2 * STEP_LIMITS.askTurns : null,
+        });
+      } catch (e) {
+        await asks.endAskRun(opened.runId, { state: 'failed', reason: 'preflight' });
+        throw e;
+      }
+      return opened;
     },
     async run(i) {
       const input: AnswerStepInput = { kind: 'ask', question: i.input.question, scopes: i.input.scopes };
@@ -129,6 +164,10 @@ export function askRunnerFor(
         });
         structured = res.result.ok && !res.timedOut && !res.killed ? (res.result.structured ?? null) : null;
       } catch (e) {
+        if (e instanceof NoAskSlot) {
+          await asks.endAskRun(i.runId, { state: 'failed', reason: 'preflight' });
+          return 'no-slot';
+        }
         ctx.log.warn('ask.step_failed', { runId: i.runId, error: e instanceof Error ? e.name : 'unknown' });
         structured = null;
       }
@@ -137,14 +176,16 @@ export function askRunnerFor(
         .catch(() => ctx.log.error('ask.end_failed', { runId: i.runId }));
       return structured;
     },
-    async abandon(runId) {
-      await asks.endAskRun(runId, { state: 'failed', reason: 'preflight' });
+    async abandon(runId, end = 'failed') {
+      await asks.endAskRun(runId, end === 'done' ? { state: 'done' } : { state: 'failed', reason: 'preflight' });
     },
   };
 }
 
 /** What the wiring builds from `@asf/ask`'s `createAsk`: the action, and the daily expiry. */
 export interface AskServing {
+  /** Whether `ask` is on now (the MCP door lists its tool only then). */
+  on(): boolean;
   ask(input: { question: string }, caller: Caller, user: VerifiedUser | null): Promise<AskReply>;
   expire(): Promise<number>;
 }
