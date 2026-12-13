@@ -80,7 +80,7 @@ export function findClaude(given) {
 }
 
 /**
- * The argv, environment, stdin and files of one step. The harness builds them; three things differ
+ * The argv, environment, stdin and files of one step. The harness builds them; two things differ
  * from the service's launch, all because this machine is a person's and not a sandbox:
  * - HOME is the real one (the sign-in lives there), so no settings source is read at all, and the
  *   memory and bundled skills are off. The sandbox's own HOME has none of them.
@@ -150,7 +150,8 @@ export function readOutput(stdout, { arm, timedOut }) {
   if (leaks.length > 0) return { stop: 'leak', why: leaks.join(', ') };
   const result = parseClaudeResult(JSON.stringify(last ?? null));
   if (!timedOut && !result.ok) {
-    const said = typeof last?.result === 'string' ? last.result : stdout;
+    // Never the whole output of a step that got an answer: the model may have written about limits.
+    const said = last ? String(last.result ?? '') : stdout;
     if (result.errorCode === 'plan-limit' || LIMIT_RE.test(said)) return { stop: 'limit', why: said.slice(0, 200) };
     // No result at all is not the model's fault (no network, not signed in): try again later.
     if (!last || result.errorCode === 'crash') return { stop: 'crash', why: said.slice(0, 200) };

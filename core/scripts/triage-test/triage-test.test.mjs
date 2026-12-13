@@ -243,6 +243,12 @@ test('count: a lost real question, a wrong assumption and half a run never pass'
   assert.equal(verdict(wrong.rows(), LABELS, 'old', 'new')['no wrong assumption'], false);
   const half = graded(plansOf().filter((p) => p.request === 'DEMO-1'));
   assert.deepEqual(Object.values(verdict(half.rows(), LABELS, 'old', 'new')), [null, null, null, null]);
+  // A base that asked nothing needless: nothing was halved.
+  const quiet = plansOf().map((p) => (p.arm === 'old' && p.request === 'DEMO-2' ? { ...p, plan: planOf([]) } : p));
+  const none = graded(quiet, (g, k) => {
+    if (k.arm === 'old' && k.request === 'DEMO-2') g.questions = [];
+  });
+  assert.equal(verdict(none.rows(), LABELS, 'old', 'new')['needless questions at least halved'], null);
   const failed = plansOf().map((p, i) => (i === 3 ? { ...p, outcome: 'failed', reason: 'harness' } : p));
   assert.equal(verdict(graded(failed).rows(), LABELS, 'old', 'new')['needless questions at least halved'], null);
 });

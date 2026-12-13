@@ -32,7 +32,10 @@ const result = { type: 'result', subtype: 'success', num_turns: 2, total_cost_us
 if (reply === 'limit') {
   Object.assign(result, { is_error: true, result: "You've hit your session limit", structured_output: undefined });
 }
-if (reply === 'turns') Object.assign(result, { subtype: 'error_max_turns', structured_output: undefined });
+if (reply === 'turns') {
+  Object.assign(result, { subtype: 'error_max_turns', structured_output: undefined });
+  init.said = 'The usage limit of the app';
+}
 if (reply === 'leaks') init.mcp_servers = [{ name: 'my-notes' }];
 if (reply === 'crash') console.error('no network');
 else console.log(JSON.stringify([init, result]));

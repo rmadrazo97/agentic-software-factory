@@ -165,6 +165,8 @@ export function verdict(rows, labels, base, arm) {
     const mine = of(arm).filter((r) => r.set === set);
     return mine.length > 0 && mine.every((r) => r.plans === all);
   });
+  // Nothing to halve: a base that asked no needless question in a set proves nothing there.
+  const asked = sets.every((set) => of(base).some((r) => r.set === set && r.needless > 0));
   const level = seen(arm) === seen(base) && [...of(arm), ...of(base)].every((r) => r.failed === 0);
   const a = sumOf(of(arm));
   // Each set on its own: the set the text was written on must not carry the one it is judged by.
@@ -172,11 +174,9 @@ export function verdict(rows, labels, base, arm) {
     sets.every((set) => holds(...[arm, base].map((n) => sumOf(of(n).filter((r) => r.set === set)))));
   // A check that fails on what was run has failed; one that holds counts only if all was run.
   const judge = (holds, fair) => (fair && !holds ? false : holds && fair && complete ? true : null);
+  const halved = perSet((x, y) => x.needless * 2 <= y.needless);
   return {
-    'needless questions at least halved': judge(
-      perSet((x, y) => x.needless * 2 <= y.needless),
-      level,
-    ),
+    'needless questions at least halved': halved && !asked ? null : judge(halved, level),
     'every real question kept in every pass': judge(a.kept === a.real, true),
     'no wrong assumption': judge(a.wrong === 0, true),
     'starts by itself not less often': judge(

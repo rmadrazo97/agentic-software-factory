@@ -12,7 +12,8 @@ const USAGE = `triage-test run --labels <file> --out <folder> --model <id> --arm
     [--claude <path>] [--dry-run]
   --visual: the visual pack, when the apps have its explain skill attached
   --claude: the version the factory pins, if it is installed (each version brings its own prompt)
-  Run it again to go on where it stopped. Exit 3: a usage limit stopped it.
+  Run it again to go on where it stopped. A step the factory would fail is a result and is kept:
+  delete its file to run it again. Exit 3: a usage limit stopped it.
 triage-test grade-sheet --labels <file> --out <folder> --to <folder>
   Graders get sheet.json and fill in grades.json. They do not get key.json.
 triage-test count --labels <file> --out <folder> --sheet <folder> --policy <policy.yaml> --base <arm>
