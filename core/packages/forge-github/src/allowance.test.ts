@@ -1,11 +1,13 @@
 // The App's hourly allowance: the hourly count, the pause while GitHub says it is used up, and the
 // reads that became conditional (free while nothing changes, and as fresh as before).
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { endpointName, GitHubAllowance } from './allowance.js';
+import { ConditionalCache } from './conditional.js';
 import { makeEnv, OWNER, type TestEnv } from './testing/setup.js';
 
 let env: TestEnv | null = null;
 afterEach(async () => {
+  vi.useRealTimers();
   await env?.cleanup();
   env = null;
 });
@@ -114,6 +116,36 @@ describe('GitHubAllowance', () => {
     w.now += 66 * 60_000;
     expect(await ask(200)).toBe(200);
   });
+
+  it('a refusal that names no time, or one already past here, pauses for a minute', async () => {
+    // A bare 429; a reset behind this clock (it is ahead of GitHub's).
+    for (const headers of [undefined, -5 * 60_000]) {
+      const { w, ask, reset } = world();
+      const refusal = () => (headers === undefined ? {} : reset(headers));
+      expect(await ask(429, refusal())).toBe(429);
+      w.now += 59_000;
+      await ask(200);
+      expect(w.asked).toBe(1);
+      w.now += 1000;
+      // Still refused: asked once more, no second start line.
+      await ask(429, refusal());
+      await ask(200);
+      expect(w.asked).toBe(2);
+      w.now += 60_000;
+      expect(await ask(200)).toBe(200);
+      expect(w.log.map((l) => l.event)).toEqual(['forge.limit_reached', 'forge.limit_ended']);
+    }
+  });
+
+  it("another limit used up (search, GraphQL) pauses nothing; the hour's own does", async () => {
+    const { w, ask, reset } = world();
+    expect(await ask(200, { ...reset(HOUR), 'x-ratelimit-resource': 'search' })).toBe(200);
+    expect(await ask(403, { ...reset(HOUR), 'x-ratelimit-resource': 'graphql' })).toBe(403);
+    expect(await ask(200)).toBe(200);
+    expect(w.log).toEqual([]);
+    expect(await ask(403, { ...reset(HOUR), 'x-ratelimit-resource': 'core' })).toBe(403);
+    expect(await ask(200)).toBe(429);
+  });
 });
 
 describe('the forge and its allowance', () => {
@@ -139,6 +171,58 @@ describe('the forge and its allowance', () => {
     expect(e.emu.calls.length).toBe(mark);
     expect(e.emu.minted.length).toBe(minted);
     expect(log).toEqual(['forge.limit_reached']);
+  });
+
+  it('while limited an expired token is not renewed', async () => {
+    const allowance = new GitHubAllowance(undefined, () => Date.now());
+    env = await makeEnv({ forge: { allowance } });
+    const e = env;
+    await e.forge.defaultBranch(e.repo);
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2 * HOUR });
+    const headers = { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.ceil(Date.now() / 1000) + 600) };
+    const spent = Object.assign(new Error('http'), { status: 403, response: { headers } });
+    const used = allowance.hook(e.repo.owner)(() => Promise.reject(spent), { method: 'GET', url: '/' });
+    await expect(used).rejects.toBe(spent);
+    const mark = e.emu.calls.length;
+    const minted = e.emu.minted.length;
+    await expect(e.forge.defaultBranch(e.repo)).rejects.toMatchObject({ code: 'rate-limited' });
+    expect(e.emu.calls.length).toBe(mark);
+    expect(e.emu.minted.length).toBe(minted);
+    // The token had expired: the first call after the limit renews it.
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    await e.forge.defaultBranch(e.repo);
+    expect(e.emu.minted.length).toBe(minted + 1);
+  });
+
+  it('a token refused by the limit reads as rate-limited, and the installation stays known', async () => {
+    env = await makeEnv({ forge: { allowance: new GitHubAllowance(undefined, () => Date.now()) } });
+    const e = env;
+    e.emu.fail({ method: 'POST', path: /access_tokens$/, status: 429, headers: { 'retry-after': '30' } });
+    await expect(e.forge.defaultBranch(e.repo)).rejects.toMatchObject({ code: 'rate-limited' });
+    // Now refused here, before GitHub is asked.
+    await expect(e.forge.defaultBranch(e.repo)).rejects.toMatchObject({ code: 'rate-limited' });
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 31_000 });
+    await e.forge.defaultBranch(e.repo);
+    expect(e.emu.calls.filter((c) => c.path.endsWith('/installation'))).toHaveLength(1);
+  });
+
+  it('a full last page is read again, so the rule that opens a new page is seen', async () => {
+    // The worst case: the ETag covers the body only, and the new page shows in `Link` alone.
+    const first = Array.from({ length: 100 }, (_, i) => i);
+    let total = 100;
+    const request = async (o: { url: string; headers: Record<string, string> }) => {
+      if (o.url === '/p2') return { data: [100], headers: { etag: 'b' } };
+      if (o.headers['if-none-match'] === 'a') throw Object.assign(new Error('http'), { status: 304 });
+      return { data: first, headers: { etag: 'a', ...(total > 100 ? { link: '</p2>; rel="next"' } : {}) } };
+    };
+    const kit = { request: Object.assign(request, { endpoint: (url: string) => ({ url }) }) } as never;
+    const cache = new ConditionalCache();
+    expect(await cache.list(kit, 'GET rules', '/p1', {})).toHaveLength(100);
+    total = 101;
+    expect(await cache.list(kit, 'GET rules', '/p1', {})).toHaveLength(101);
+    // With a next page known it is remembered, and free.
+    await cache.list(kit, 'GET rules', '/p1', {});
+    expect(cache.stats.notModified).toBe(1);
   });
 
   it('privacy, branch rules and permissions are free while unchanged, and a change is seen at once', async () => {

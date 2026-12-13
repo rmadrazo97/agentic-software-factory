@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { SEAT_PASS_THROUGH_HOSTS } from '@asf/api';
 import { noopTelemetry } from '@asf/seams';
 import { OtlpCollector } from '@asf/seams/fakes';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parseServiceConfig } from './config.js';
 import type { Module, ServiceContext } from './context.js';
 import {
@@ -93,6 +93,58 @@ describe('createAdapters', () => {
       harnessHost: 'seat-box',
     });
     expect(a.apiToken).toBeUndefined();
+  });
+
+  it('the forge and every tracker share one allowance: a limit one meets stops the others, logged once', async () => {
+    const cfg = parseServiceConfig({
+      ...config(keyPath),
+      deploy: {
+        ...deploy(),
+        tracker: {
+          adapter: 'github-issues',
+          repo: { owner: 'octo', name: 'tracker' },
+          label: 'factory',
+          keyPrefix: 'GH',
+        },
+      },
+      ports: { api: 7461, mcp: 7462 },
+    });
+    const lines: string[] = [];
+    const line = (event: string) => void lines.push(event);
+    const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (input: unknown) => {
+      const { pathname } = new URL(String(input));
+      asked.push(pathname);
+      if (pathname.endsWith('/installation'))
+        return json(200, { id: 1, permissions: { metadata: 'read', issues: 'read' } });
+      if (pathname.endsWith('/access_tokens'))
+        return json(201, {
+          token: 'ghs_test',
+          expires_at: new Date(Date.now() + 3600_000).toISOString(),
+          permissions: {},
+        });
+      const reset = String(Math.ceil(Date.now() / 1000) + 600);
+      return json(403, {}, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': reset });
+    });
+    try {
+      const a = await createAdapters(cfg, {
+        mirrorRoot: join(dir, 'mirrors'),
+        log: { info: line, warn: line, error: line },
+      });
+      const limited = { code: 'rate-limited' };
+      await expect(a.tracker?.rawText('GH-1')).rejects.toMatchObject(limited);
+      const mark = asked.length;
+      expect(mark).toBe(3);
+      await expect(a.forge.defaultBranch({ owner: 'octo', name: 'my-app' })).rejects.toMatchObject(limited);
+      const app = a.appTracker?.({ owner: 'octo', name: 'my-app' }, 'APP');
+      await expect(app?.rawText('APP-1')).rejects.toMatchObject(limited);
+      expect(asked.length).toBe(mark);
+      expect(lines).toEqual(['forge.limit_reached']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('without an identity client every user session is refused before any call (review M1)', async () => {

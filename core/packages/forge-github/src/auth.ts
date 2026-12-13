@@ -12,7 +12,7 @@ import { retry } from '@octokit/plugin-retry';
 import { throttling } from '@octokit/plugin-throttling';
 import { Octokit } from '@octokit/rest';
 import type { RequestHook } from './allowance.js';
-import { call, statusOf } from './errors.js';
+import { call, codeFor, statusOf, toForgeError } from './errors.js';
 import type { ResolvedOptions } from './options.js';
 
 const GitHubOctokit = Octokit.plugin(retry, throttling);
@@ -159,6 +159,8 @@ export class AppAuth {
       });
       return a.token;
     } catch (e) {
+      // Says nothing about the installation, so it stays known.
+      if (codeFor(e) === 'rate-limited') throw toForgeError(e, 'installation token');
       this.installations.delete(repoKey(r));
       const status = statusOf(e);
       throw new ForgeError(
@@ -191,6 +193,7 @@ export class AppAuth {
       });
       return a.token;
     } catch (e) {
+      if (codeFor(e) === 'rate-limited') throw toForgeError(e, 'installation token');
       this.orgInstallations.delete(k);
       const status = statusOf(e);
       throw new ForgeError(

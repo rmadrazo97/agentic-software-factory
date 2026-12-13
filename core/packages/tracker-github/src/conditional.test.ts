@@ -1,12 +1,13 @@
 // The tracker door's reads cost no allowance while nothing changes: an hour of the service's polling
 // of a nearly idle factory, counted as GitHub counts (every answer but a 304), and a change seen at
 // the very next read.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RequestHook } from './options.js';
 import { MEMBER, makeEnv, OWNER, type TestEnv, TRACKER } from './testing/setup.js';
 
 let env: TestEnv | null = null;
 afterEach(async () => {
+  vi.useRealTimers();
   await env?.cleanup();
   env = null;
 });
@@ -79,6 +80,31 @@ describe('conditional tracker reads', () => {
     expect(await tracker.comments(`GH-${n}`, since)).toHaveLength(100);
     gh.comment(TRACKER, n, OWNER.id, 'the 101st');
     expect((await tracker.comments(`GH-${n}`, since)).at(-1)?.body).toBe('the 101st');
+  });
+
+  it('a renewed token costs one paid read per address, then unchanged reads are free again', async () => {
+    const { gh, tracker } = setup();
+    const key = `GH-${gh.fileIssue(TRACKER, MEMBER, { title: 't', labels: ['factory'] })}`;
+    const read = async () => {
+      const mark = gh.calls.length;
+      await tracker.acceptSignals(key);
+      return statuses(env as TestEnv, mark);
+    };
+    await read();
+    expect(await read()).toEqual([304, 304, 304]);
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2 * 60 * 60_000 });
+    expect(await read()).toEqual([200, 200, 200]);
+    expect(gh.minted).toHaveLength(2);
+    expect(await read()).toEqual([304, 304, 304]);
+  });
+
+  it('a token refused by the limit reads as rate-limited, and the installation stays known', async () => {
+    const { gh, tracker } = setup();
+    const key = `GH-${gh.fileIssue(TRACKER, MEMBER, { title: 't' })}`;
+    gh.fail({ method: 'POST', path: /access_tokens$/, status: 429 });
+    await expect(tracker.rawText(key)).rejects.toMatchObject({ code: 'rate-limited' });
+    await tracker.rawText(key);
+    expect(gh.calls.filter((c) => c.path.endsWith('/installation'))).toHaveLength(1);
   });
 
   it('the allowance hook sees every call with its account, 304s too, and can refuse it', async () => {

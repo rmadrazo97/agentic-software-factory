@@ -10,7 +10,7 @@ import { retry } from '@octokit/plugin-retry';
 import { throttling } from '@octokit/plugin-throttling';
 import { Octokit } from '@octokit/rest';
 import { conditionalReads } from './conditional.js';
-import { call, statusOf } from './errors.js';
+import { call, codeFor, statusOf, toTrackerError } from './errors.js';
 import type { RequestHook, ResolvedOptions } from './options.js';
 
 const TrackerOctokit = Octokit.plugin(retry, throttling);
@@ -121,6 +121,8 @@ export class TrackerAuth {
       });
       return a.token;
     } catch (e) {
+      // Says nothing about the installation, so it stays known.
+      if (codeFor(e) === 'rate-limited') throw toTrackerError(e, 'installation token');
       this.installation = null;
       const status = statusOf(e);
       throw new TrackerError(

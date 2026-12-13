@@ -5,6 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { commitFiles, ForgeError, git, revParse } from '@asf/seams';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { GitHubAllowance } from './allowance.js';
 import { GitHubForge } from './forge.js';
 import { GitTransport } from './git-transport.js';
 import { resolveOptions } from './options.js';
@@ -186,7 +187,8 @@ describe('authentication', () => {
   });
 
   it('maps rate limits, 404 and 5xx to their codes', async () => {
-    const e = await setup();
+    let now = Date.now();
+    const e = await setup({ forge: { allowance: new GitHubAllowance(undefined, () => now) } });
     const path = /\/repos\/owner\/app$/;
     e.emu.fail({
       method: 'GET',
@@ -196,8 +198,10 @@ describe('authentication', () => {
       body: { message: 'API rate limit exceeded' },
     });
     expect(await codeOf(e.forge.defaultBranch(e.repo))).toBe('rate-limited');
+    now += 60_000; // a refusal pauses the next calls
     e.emu.fail({ method: 'GET', path, status: 429, body: { message: 'slow down' } });
     expect(await codeOf(e.forge.defaultBranch(e.repo))).toBe('rate-limited');
+    now += 60_000;
     e.emu.fail({ method: 'GET', path, status: 404 });
     expect(await codeOf(e.forge.defaultBranch(e.repo))).toBe('not-found');
     e.emu.fail({ method: 'GET', path, status: 502 });

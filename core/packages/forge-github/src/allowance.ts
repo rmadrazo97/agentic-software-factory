@@ -3,8 +3,9 @@
 // `GitHubAllowance`, which does two things:
 //   - it counts them: an answer costs allowance, a 304 does not. Once an hour one log line says how
 //     many of each, and which endpoints cost most;
-//   - once GitHub says the allowance is used up, nothing more is asked until the time GitHub names:
-//     each call fails as `rate-limited` at once. One log line when that starts, one when it ends.
+//   - once GitHub says the allowance is used up, nothing more is asked until the time GitHub names
+//     (a minute when it names none): each call fails as `rate-limited` at once. One log line when that
+//     starts, one when it ends.
 // Nothing is answered from here: a call made while limited always fails (callers fail closed).
 // The log holds numbers and endpoint names from a fixed word list, never an owner, repo or branch.
 import { isHttpFailure, isRateLimited } from './errors.js';
@@ -12,6 +13,8 @@ import { isHttpFailure, isRateLimited } from './errors.js';
 export const ALLOWANCE_WINDOW_MS = 60 * 60_000;
 /** Longest pause taken from one answer: GitHub's window, and some room for the two clocks. */
 const PAUSE_MAX_MS = 65 * 60_000;
+/** Pause after a refusal that names no time still ahead (GitHub asks for a minute at least). */
+const PAUSE_UNNAMED_MS = 60_000;
 /** Endpoints named in the hourly line, at most (the service's log cuts a string at 200 characters). */
 const TOP_ENDPOINTS = 5;
 
@@ -118,13 +121,18 @@ export class GitHubAllowance {
   private answered(a: Account, as: string, o: RequestOptions, status: number, h: Headers, refused: boolean): void {
     const now = this.now();
     this.count(a, as, o, status, now);
-    a.remaining = numberOf(h['x-ratelimit-remaining']) ?? a.remaining;
+    const remaining = numberOf(h['x-ratelimit-remaining']);
+    // Search and GraphQL have small limits of their own: one used up says nothing about this one.
+    if (remaining === 0 && (h['x-ratelimit-resource'] ?? 'core') !== 'core') return;
+    a.remaining = remaining ?? a.remaining;
     const retryAfter = numberOf(h['retry-after']);
     const reset = numberOf(h['x-ratelimit-reset']);
     let until: number | null = null;
     if (refused && retryAfter !== null) until = now + retryAfter * 1000;
     // The last answer before the limit names it too: the next call would be refused.
-    else if (numberOf(h['x-ratelimit-remaining']) === 0 && reset !== null) until = reset * 1000;
+    else if (remaining === 0 && reset !== null) until = reset * 1000;
+    // No time named, or one already past here (this clock is ahead of GitHub's).
+    if (refused && (until === null || until <= now)) until = now + PAUSE_UNNAMED_MS;
     if (until !== null && until > now) {
       a.pausedUntil = Math.max(a.pausedUntil, Math.min(until, now + PAUSE_MAX_MS));
       if (!a.limited) this.log('forge.limit_reached', { as, until: new Date(a.pausedUntil).toISOString() });

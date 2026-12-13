@@ -11,6 +11,8 @@ import { statusOf, toForgeError } from './errors.js';
 export const CONDITIONAL_CACHE_MAX = 4000;
 /** Pages read at most per listing (100 items each): a larger list fails closed. */
 export const MAX_PAGES = 1000;
+/** Items asked for per page by every listing read here. */
+const PAGE = 100;
 
 interface Page {
   etag: string;
@@ -62,7 +64,10 @@ export class ConditionalCache {
       this.stats.fresh += 1;
       const etag = typeof res.headers.etag === 'string' ? res.headers.etag : null;
       const page: Page = { etag: etag ?? '', data: res.data, next: nextLink(res.headers.link) };
-      if (etag) this.remember(url, page);
+      // A full last page is never remembered: the next item goes to a new page, which only the `Link`
+      // header shows, and GitHub does not say that its ETag covers it.
+      const fullLast = page.next === null && Array.isArray(page.data) && page.data.length >= PAGE;
+      if (etag && !fullLast) this.remember(url, page);
       else this.pages.delete(url);
       return page;
     } catch (e) {
