@@ -7,7 +7,7 @@
 // - A private note never reaches a place its readers may not see. The plan's questions and title go to
 //   the item's issue, so a private app's notes are read only when that issue's repository is private
 //   too. Visibility is asked every time and an unreadable answer gives no notes.
-// - Notes are a help, not a gate. Whatever fails here (the forge, git, the redactor, time) gives no
+// - A plan never waits for its notes. Whatever fails here (the forge, git, the redactor, time) gives no
 //   notes and one warning, and the planning step goes on without them.
 import {
   contextRefusal,

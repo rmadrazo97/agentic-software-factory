@@ -29,7 +29,7 @@ type Measured = PackKitStepKind | 'session' | 'review';
  * Recorded again on 2026-12-13: build, fix and verify were already 14% to 20% over their old budgets.
  * On top come the lines on a brief's `assumptions`, the owner's `answers` and, for a fix, what `earlier`
  * steps reported, and a larger golden fix.
- * Triage was already 13% over its old budget; on top come what its input says of the app's notes and a
+ * Triage was already 20% over its old budget; on top come what its input says of the app's notes and a
  * golden case that has some. The service caps the notes themselves (9,500 characters and one last line).
  */
 const STEP_INPUT_BUDGET_BYTES: Readonly<Record<Measured, number>> = {

@@ -332,6 +332,7 @@ async function runTriage(
   budgetMs: number,
 ): Promise<'ran' | 'deferred'> {
   let result: RunStepResult;
+  if (ctx.pack.triageNotes === true && waitsAfterDeferral(ctx, item.id)) return 'deferred';
   // The app's notes, only for a pack that has a place for them; a pack without one reads as before.
   // Read again for every planning step, so a re-triage gets today's.
   const notes = ctx.pack.triageNotes === true ? await notesOf(ctx, item) : null;
@@ -353,6 +354,7 @@ async function runTriage(
       // 100% for any), a month not loaded yet or the provider limit: nothing started, no step row;
       // the item stays `created` and a later tick triages it (plan 3.3 "others queue").
       ctx.log.info('intake.triage.deferred', { key: item.key, why: e.why });
+      if (ctx.pack.triageNotes === true) deferralsOf(ctx).set(item.id, ctx.clock.now().getTime());
       return 'deferred';
     }
     if (e instanceof StepDeferred) {
@@ -428,6 +430,31 @@ async function runTriage(
 }
 
 // ---- the app's notes ----
+/**
+ * After a planning step that did not start (the month, the provider's limit), the item waits this long
+ * before it is tried again *(ours)*: each try asks the forge who may see the notes, and that answer is
+ * never kept, so an attempt on every tick would spend the forge's allowance on nothing.
+ */
+export const NOTES_RETRY_MS = 60_000;
+const deferrals = new WeakMap<object, Map<string, number>>();
+
+function deferralsOf(ctx: Pick<ServiceContext, 'store'>): Map<string, number> {
+  let m = deferrals.get(ctx.store);
+  if (m === undefined) {
+    m = new Map();
+    deferrals.set(ctx.store, m);
+  }
+  return m;
+}
+
+function waitsAfterDeferral(ctx: Pick<ServiceContext, 'store' | 'clock'>, itemId: string): boolean {
+  const at = deferralsOf(ctx).get(itemId);
+  if (at === undefined) return false;
+  if (ctx.clock.now().getTime() - at < NOTES_RETRY_MS) return true;
+  deferralsOf(ctx).delete(itemId);
+  return false;
+}
+
 /**
  * The notes for `item`'s planning step, or null. A settled-decisions heading or rounds footer in a note
  * is taken apart as in the request (issue #69); never longer, so the notes stay within their room.

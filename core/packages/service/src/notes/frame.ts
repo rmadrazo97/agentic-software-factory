@@ -12,8 +12,8 @@ export const NOTES_END = '----- END OF NOTES -----';
 // Three dashes of any kind (hyphens, dashes, minus, equals signs, box-drawing lines), spaces allowed between them.
 const DASH = '[=\\p{Pd}\\u2212\\u2500-\\u257f\\u23af\\u30fc][ \\t]{0,3}';
 const NOTE_WORDS = 'recent\\s{1,9}answers?|end\\s{1,9}of\\s{1,9}(?:the\\s{1,9})?notes?|notes?';
-const FRAME_IN_REQUEST = new RegExp(`(?:${DASH}){3}(?:${NOTE_WORDS})\\b`, 'giu');
-const FRAME_IN_NOTE = new RegExp(`(?:${DASH}){3}(?:${NOTE_WORDS}|request)\\b`, 'giu');
+const FRAME_IN_REQUEST = new RegExp(`(?:${DASH}){3}[ \\t]*(?:${NOTE_WORDS})\\b`, 'giu');
+const FRAME_IN_NOTE = new RegExp(`(?:${DASH}){3}[ \\t]*(?:${NOTE_WORDS}|request)\\b`, 'giu');
 
 /**
  * Text from outside (a request, an answer, a question) with anything that reads as one of the lines

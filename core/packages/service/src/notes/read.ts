@@ -22,7 +22,11 @@ export const RECENT_MAX_FILES = 5;
 export const RECENT_MAX = 1_500;
 /** A character is at most this many bytes of UTF-8, so a larger file is never read. */
 const BYTES_PER_CHARACTER = 3;
-/** Files read at most, per kind and in order *(ours)*: far more than there is room for. */
+/**
+ * Files read at most, per kind and in order *(ours)*: far more than there is room for. It also keeps the
+ * list of objects given to git within one pipe buffer: a git that has already ended then fails the read
+ * by its exit code, where a larger write would raise an error on the pipe that nothing catches.
+ */
 const READ_MAX = 60;
 /** Files listed at most, in order *(ours)*: a folder of thousands does not fill the cache. */
 const LIST_MAX = 1_000;

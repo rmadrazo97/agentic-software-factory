@@ -2,13 +2,14 @@
 // on stdin and nowhere else; counted on the run log once the step ran; and never a reason for a plan
 // not to come. Real store.
 import type { CorePack, Redactor, StepEnd } from '@asf/api';
+import { fakeRepo } from '@asf/seams/fakes';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunStepRequest } from '../context.js';
 import { StepDeferred } from '../run/places.js';
 import { closeDecisionWorld, type DecisionWorld, decisionWorld, logOf, QUESTIONED } from './testing/decisions.js';
-import { caller, hasDatabase, TEST_PACK, TEST_TRACKER_DEPLOY } from './testing/harness.js';
-import { retriageWithAnswer, SETTLED_HEADING, triageNext } from './triage.js';
+import { caller, effectiveConfig, hasDatabase, TEST_PACK, TEST_TRACKER_DEPLOY } from './testing/harness.js';
+import { NOTES_RETRY_MS, retriageWithAnswer, SETTLED_HEADING, triageNext } from './triage.js';
 
 const CANARY = 'CANARY-NOTE-4c1a';
 const STEP_END: StepEnd = {
@@ -175,6 +176,19 @@ describe.skipIf(!hasDatabase)('triage with the app’s notes', () => {
     expect((await given(item.id)).map((r) => (r.data as { commit: string }).commit)).toEqual([headSha, headSha]);
   });
 
+  it('an app with no notes: the step runs without any, and the row says none were found', async () => {
+    const bare = fakeRepo();
+    await w.forge.addRepo(bare, { 'AGENTS.md': 'How to build.' });
+    const before = w.t.state.config;
+    w.t.state.config = effectiveConfig({ 'my-app': bare });
+    const { item, stdin } = await triaged();
+    w.t.state.config = before;
+    expect(stdin.startsWith('Draft.\n\n----- REQUEST -----\n')).toBe(true);
+    const commit = (await w.forge.defaultBranch(bare)).sha;
+    expect((await given(item.id)).map((r) => r.data)).toEqual([{ commit, given: 0, recent: 0, characters: 0 }]);
+    expect(w.t.log.lines.join('\n')).not.toContain('notes-');
+  });
+
   it('whatever fails, the plan still comes: the text is as with no notes, and one warning says so', async () => {
     const redact: Redactor = {
       redact: async (i: { text: string }) =>
@@ -205,6 +219,14 @@ describe.skipIf(!hasDatabase)('triage with the app’s notes', () => {
     const item = await w.db.store.getWorkItemByKey(key);
     expect(item?.state).toBe('created');
     expect(await given(item?.id ?? '')).toEqual([]);
+
+    // The next ticks ask nobody anything, until a minute has passed.
+    const asked = vi.spyOn(w.forge, 'installation');
+    const steps = w.t.steps.requests.length;
+    for (let tick = 0; tick < 5; tick++) expect(await triageNext(w.t.ctx)).toBeNull();
+    expect(asked).not.toHaveBeenCalled();
+    expect(w.t.steps.requests).toHaveLength(steps);
+    w.t.clock.advance(NOTES_RETRY_MS);
 
     const append = w.db.store.appendLog.bind(w.db.store);
     vi.spyOn(w.db.store, 'appendLog').mockImplementation(async (e) => {
