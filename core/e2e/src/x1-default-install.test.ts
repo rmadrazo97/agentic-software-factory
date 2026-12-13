@@ -197,6 +197,15 @@
 // `ask` on by the pinned core pack alone, and on the console door (not re-recorded: no snapshot here
 // changed). `ask` is an optional action (`OPTIONAL_ACTIONS`); the snapshots hold `ACTIONS` only, so
 // the last test of this file guards that a default install answers it.
+//
+// What a brief took for granted, and what a fix is told (the contract; nothing here fills a field yet).
+// Optional fields only, so every answer from before still parses: the brief + `assumptions`, in the
+// `status` output's brief view and in the brief a step gets from `getStepInput`; `getStepInput`'s fix
+// input + `earlier` (what earlier steps of the run reported) and `answers`, its verify input +
+// `answers`; a `needsYou` `brief` row + `assumptionCount`. Only those three output schemas' hashes
+// moved; every input, every other output, every MCP tool's listed schema, stdin, goldens, the kit and
+// the session text are unchanged, and so is the output schema triage is given. Re-recorded for those
+// three only, for the owner's approved plan.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

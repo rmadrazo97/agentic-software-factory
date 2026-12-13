@@ -12,7 +12,7 @@
 import { z } from 'zod';
 import { EXPLAIN_VISUAL_NAME } from './explain.js'; // AU-20
 import type { ItemState, RunReason } from './states.js';
-import { type StepKind, stepOutputJsonSchema } from './steps.js';
+import { type StepKind, type StepOutputOffer, stepOutputJsonSchema } from './steps.js';
 import { isUnsafeForTerminal } from './terminal-text.js';
 
 export const VISUAL_KINDS = ['mermaid', 'html'] as const;
@@ -66,8 +66,8 @@ export const VISUALS_FIELD = 'visuals';
  * The `--json-schema` of a `triage` or `spec` step while the pack is attached: the kind's usual wire
  * schema with one more optional property, `visuals`. Derived, so it cannot drift from either.
  */
-export function visualOutputJsonSchema(kind: VisualStepKind): Record<string, unknown> {
-  const base = stepOutputJsonSchema(kind);
+export function visualOutputJsonSchema(kind: VisualStepKind, offer?: StepOutputOffer): Record<string, unknown> {
+  const base = stepOutputJsonSchema(kind, offer);
   const list = z.toJSONSchema(VisualsSchema) as Record<string, unknown>;
   delete list.$schema;
   const properties = { ...((base.properties as Record<string, unknown> | undefined) ?? {}), [VISUALS_FIELD]: list };

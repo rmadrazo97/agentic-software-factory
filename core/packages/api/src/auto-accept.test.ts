@@ -21,6 +21,7 @@ const INPUT: AutoAcceptInput = {
   questions: 0,
   crossApp: false,
   undo: false,
+  assumptions: false,
   origin: 'owner',
   private: false,
   gated: false,
@@ -53,6 +54,9 @@ describe('AU-1 matchAutoAcceptRule', () => {
   });
   it('exclusion: a Program child is never accepted by a rule', () => {
     expect(decide({ programChild: true })).toEqual({ refused: 'program-child' });
+  });
+  it('exclusion: a draft with assumptions is never accepted by a rule', () => {
+    expect(decide({ assumptions: true })).toEqual({ refused: 'assumptions' });
   });
   it('exclusion: a private item is never accepted by a rule', () => {
     expect(

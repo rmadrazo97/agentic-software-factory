@@ -3,6 +3,7 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  DraftBriefSchema,
   FORBIDDEN_PATHS,
   GET_STEP_INPUT_TOOL,
   PACK_READ_PATHS,
@@ -12,6 +13,7 @@ import {
   RaiseInputSchema,
   ReviewAgentOutputSchema,
   STEP_OUTPUT_SCHEMAS,
+  UnofferedDraftBriefSchema,
   type V08StepKind,
 } from '@asf/api';
 import { parse } from 'yaml';
@@ -345,7 +347,9 @@ function checkSkillAgainstOutput(r: Reader, file: string, body: string, firstLin
         ? RaiseInputSchema
         : variant(STEP_OUTPUT_SCHEMAS[output.kind], output.status);
   const kind = 'schema' in output ? 'review verdict' : isTool ? `${output.tool} tool's input` : `${output.kind} output`;
-  for (const field of new Set(fieldNames(schema))) {
+  // `assumptions` is offered only to a pack whose text explains it, so a skill may leave it out.
+  const asked = schema === DraftBriefSchema ? UnofferedDraftBriefSchema : schema;
+  for (const field of new Set(fieldNames(asked))) {
     if (!body.includes(`\`${field}\``)) {
       r.add(file, 0, 'schema-fields', `does not name the field \`${field}\` of the ${kind} shape`);
     }

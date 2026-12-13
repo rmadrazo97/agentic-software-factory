@@ -71,7 +71,7 @@ import {
   VERIFY_INCOMPLETE_CAUSES,
   WAIT_KINDS,
 } from './states.js';
-import { CHECK_STATUSES, RUN_STEP_KINDS, STEP_LIMITS, VERDICTS } from './steps.js';
+import { CHECK_STATUSES, FIX_CAUSES, RUN_STEP_KINDS, STEP_LIMITS, VERDICTS } from './steps.js';
 import { ALERT_FIELDS_MAX, HookSourceNameSchema } from './triggers.js';
 import { IsoWeekSchema } from './week.js';
 
@@ -676,7 +676,7 @@ export const LOG_EVENTS = {
     .object({
       // AU-12: `conflict`, a fix step that merges the base branch into the run's branch (its own
       // budget, `conflictSteps`; `fixSteps` is then the run's checks/review count, unchanged).
-      cause: z.enum(['checks', 'review', 'conflict']),
+      cause: z.enum(FIX_CAUSES),
       fixSteps: count,
       reviewId: z.number().int().positive().optional(),
       /** Autonomy AU-4: `agent` when the review agent's request for changes started it. */

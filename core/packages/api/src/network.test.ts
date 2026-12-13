@@ -165,6 +165,7 @@ describe('GH-121 spec 2: never accepted by a standing rule', () => {
     questions: 0,
     crossApp: false,
     undo: false,
+    assumptions: false,
     origin: 'owner',
     private: false,
     gated: false,

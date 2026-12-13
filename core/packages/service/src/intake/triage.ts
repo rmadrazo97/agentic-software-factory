@@ -28,6 +28,7 @@ import {
   splitClassification,
   splitExplain, // AU-20
   splitVisuals,
+  UnofferedDraftBriefSchema,
   type WorkItem,
 } from '@asf/api';
 import { type RunStepResult, type ServiceContext, StartRefused } from '../context.js';
@@ -70,7 +71,8 @@ export function triageOutcome(r: Pick<RunStepResult, 'result' | 'timedOut' | 'ki
   if (r.killed) return { kind: 'cancelled', reason: 'killed' };
   if (r.timedOut) return { kind: 'failed', reason: 'limit' };
   if (!r.result.ok || r.result.structured === undefined) return { kind: 'failed', reason: 'harness' };
-  const first = DraftBriefSchema.safeParse(r.result.structured);
+  // No step is offered `assumptions`: an output that has them is refused, like any unknown field.
+  const first = UnofferedDraftBriefSchema.safeParse(r.result.structured);
   if (!first.success) return { kind: 'failed', reason: 'harness' };
   // Mask every string, then check the shape again: masking can lengthen a field past its cap.
   const masked = DraftBriefSchema.safeParse(maskBrief(first.data, mask));

@@ -346,6 +346,8 @@ export const NeedsYouRowSchema = z.discriminatedUnion('kind', [
       version: z.number().int().positive(),
       acceptanceCount: z.number().int().nonnegative(),
       questionCount: z.number().int().nonnegative(),
+      /** How many assumptions the draft lists. Absent: none, or an older service. */
+      assumptionCount: z.number().int().positive().optional(),
       expiresAt: TimestampSchema,
     })
     .strict(),
