@@ -985,7 +985,7 @@ export const DecisionNonceSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
  * GH-115 part 3: the console door's proof on `adjust` (triage), `cancel` and `answer`: the decision
  * nonce from `status { key }`, the owner's GitHub user token (one `GET /user` through the
  * identity-only client) and when the console's sign-in finished. Required on the console (each
- * missing one refuses with its rule); the CLI and the other doors ignore them.
+ * missing one refuses with its rule); no other door carries them (`consoleInput`).
  */
 // Console only: an action lists these in its `consoleInput`, never in `input` (the other doors'
 // and the MCP tool's), so no other door's call can carry them.

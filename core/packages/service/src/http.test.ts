@@ -577,6 +577,30 @@ describe('the console door (GH-115 part 2)', () => {
     expect(calls[1]?.input).toMatchObject({ nonce: NONCE, signedInAt: '2026-12-12T08:00:00.000Z' });
   });
 
+  it('GH-115 part 3: the console client sends adjust, cancel and answer with their proof (the console’s input)', async () => {
+    const c = createConsoleApiClient({ baseUrl: conUrl, apiToken: CONSOLE_TOKEN });
+    const proof = { nonce: NONCE, userToken: 'ghu_x', signedInAt: '2026-12-12T08:00:00.000Z' };
+    await c.adjust({ key: 'ASF-1', mode: 'triage', version: 1, note: 'n', ...proof });
+    await c.adjust({
+      key: 'ASF-1',
+      mode: 'accept',
+      confirmKey: 'ASF-1',
+      version: 1,
+      sha256: 'a'.repeat(64),
+      answers: [{ n: 1, text: 'a' }],
+      ...proof,
+    });
+    await c.cancel({ key: 'ASF-1', ...proof });
+    await c.answer({ key: 'ASF-1', answers: [{ n: 1, text: 'a' }], ...proof });
+    expect(calls.map((x) => [x.name, x.caller.door])).toEqual([
+      ['adjust', 'console'],
+      ['adjust', 'console'],
+      ['cancel', 'console'],
+      ['answer', 'console'],
+    ]);
+    for (const call of calls) expect(call.input).toMatchObject(proof);
+  });
+
   it('a console token with x-asf-door: cli stays console; the CLI token with x-asf-door: console stays cli', async () => {
     expect((await post('/v1/needs-you', CONSOLE_TOKEN, {}, { [DOOR_HEADER]: 'cli' })).status).toBe(200);
     expect((await post('/v1/needs-you', TOKEN, {}, { [DOOR_HEADER]: 'console' })).status).toBe(200);
