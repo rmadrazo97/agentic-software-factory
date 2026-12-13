@@ -31,6 +31,7 @@ import {
   personActor,
   type Repo,
   SESSION_HEAD_REFUSAL_RULES,
+  type ServedBriefBody,
   StoreConflictError,
   V03_ACTION_ERRORS,
   type WorkItem,
@@ -42,6 +43,7 @@ import { type Caller, HandoverRefused, type HandoverStart, NotWired, type Servic
 import { newRunRoute } from '../run/key-route.js';
 import { type BriefRefusalCheck, DAY_MS, displayLine, REQUEST_TEXT_DAYS, refuseAccept, requestApp } from './common.js';
 import { decisionNoncesOf } from './decision-nonce.js';
+import { suggestedAnswers } from './parked.js';
 import { GATED_HANDOVER_TITLE, isUnacceptedAgentItem, isUnacceptedGatedItem, mayAccept } from './raised.js';
 
 /** The key and the command a refusal names (decision 24); the doors' full shape is `AcceptHandover`. */
@@ -101,6 +103,34 @@ export function acceptDoorCheck(door: DoorKind, key: string): AcceptHandOver | n
   return door === 'cli' || door === 'console' ? null : acceptHandOver(key);
 }
 
+/** Where a person accepts a brief they were shown. `issue`: `/accept` or the label on its tracker issue. */
+export type AcceptPlace = 'cli' | 'page' | 'console' | 'chat' | 'issue';
+
+/** The parts only some briefs have. `crossApp` is left out: its own check refuses it everywhere. */
+type OptionalBriefField = Exclude<
+  { [K in keyof ServedBriefBody]-?: undefined extends ServedBriefBody[K] ? K : never }[keyof ServedBriefBody],
+  'crossApp'
+>;
+
+/**
+ * Which of those parts each place shows before the accept. A person accepts what they read, so a place
+ * that does not show a part refuses a brief that has it. Every field and place is named: a new optional
+ * field does not compile until someone decides it here. The page cannot import this table: what it does
+ * not show is also named in `notAcceptable` (accept-screen/src/routes.ts), so change the two together.
+ */
+const SHOWS: Readonly<Record<OptionalBriefField, Readonly<Record<AcceptPlace, boolean>>>> = {
+  network: { cli: true, page: true, console: false, chat: false, issue: false },
+  // V1 plan, item 7: only the CLI shows what goes away.
+  undo: { cli: true, page: false, console: false, chat: false, issue: false },
+  assumptions: { cli: true, page: false, console: false, chat: false, issue: false },
+};
+
+/** The first part of this brief that `place` does not show, or null when it shows them all. */
+export function unshownField(place: AcceptPlace, body: Brief['body']): OptionalBriefField | null {
+  const fields = Object.keys(SHOWS) as OptionalBriefField[];
+  return fields.find((f) => body[f] !== undefined && !SHOWS[f][place]) ?? null;
+}
+
 type Refusal = { check: BriefRefusalCheck; code: ApiError['code']; rule: string; message: string };
 
 /**
@@ -122,7 +152,7 @@ export interface AcceptAs {
   answers(questions: readonly string[]): AcceptAnswers | null;
 }
 
-/** The owner's answers an adjust stores with its accept (masked JSON, as a parked run's). */
+/** The answers an accept stores: an adjust's own, or the suggested ones (masked JSON, as a parked run's). */
 export interface AcceptAnswers {
   maskedQuestionsJson: string;
   maskedAnswersJson: string;
@@ -260,8 +290,8 @@ export async function handleAccept(
   if (brief.sha256 !== input.sha256) throw await refuse(ctx, caller, item.id, R.sha);
   const now = ctx.clock.now();
   if (brief.expiresAt.getTime() <= now.getTime()) throw await refuse(ctx, caller, item.id, R.expired);
-  // V1 plan, item 7: an undo is accepted on the CLI only, where the person was shown what goes away.
-  if (brief.body.undo && caller.via === 'page') throw await refuse(ctx, caller, item.id, R.door(item.key));
+  const place = caller.via === 'page' ? 'page' : 'cli';
+  if (unshownField(place, brief.body)) throw await refuse(ctx, caller, item.id, R.door(item.key));
   const onboarding = brief.body.route === 'onboard';
   // A changed version keeps its run's route; an onboarding estimate is only ever a first accept.
   if (!isAcceptableRoute(brief.body.route) || (onboarding && mode.kind !== 'new')) {
@@ -303,7 +333,7 @@ export async function handleAccept(
     ctx.log.warn('owner.login-mismatch', { key: item.key, fix: 'update-owner-login-in-service-yaml' });
   }
 
-  return completeAccept(ctx, caller, { item, brief, mode, target, onboarding, now }, input, user.id);
+  return completeAccept(ctx, caller, { place, item, brief, mode, target, onboarding, now }, input, user.id);
 }
 
 /**
@@ -351,8 +381,8 @@ async function handleConsoleAccept(
   if (brief.sha256 !== input.sha256) throw await unverified(item.id, R.sha);
   const now = ctx.clock.now();
   if (brief.expiresAt.getTime() <= now.getTime()) throw await unverified(item.id, R.expired);
-  // V1 plan, item 7: an undo is asked for and accepted on the CLI only (`context/security.md`).
-  if (brief.body.undo) throw await unverified(item.id, R.door(item.key));
+  // Before the nonce is used, so the person can go on from the same view.
+  if (unshownField('console', brief.body)) throw await unverified(item.id, R.door(item.key));
   // 4. The decision nonce: consumed here, whatever follows.
   const nonceOk =
     input.nonce !== undefined &&
@@ -404,7 +434,14 @@ async function handleConsoleAccept(
   const target = onboarding
     ? await onboardTarget(ctx, caller, item, config)
     : await appTarget(ctx, caller, item, config);
-  return completeAccept(ctx, caller, { item, brief, mode, target, onboarding, now }, input, user.id, signedInAt);
+  return completeAccept(
+    ctx,
+    caller,
+    { place: 'console', item, brief, mode, target, onboarding, now },
+    input,
+    user.id,
+    signedInAt,
+  );
 }
 
 /**
@@ -436,6 +473,7 @@ export async function handleChatAccept(
   if (brief.sha256 !== input.sha256) throw await refuse(ctx, withAs, item.id, R.sha);
   const now = ctx.clock.now();
   if (brief.expiresAt.getTime() <= now.getTime()) throw await refuse(ctx, withAs, item.id, R.expired);
+  if (unshownField('chat', brief.body)) throw await refuse(ctx, withAs, item.id, R.door(item.key));
   const onboarding = brief.body.route === 'onboard';
   if (!isAcceptableRoute(brief.body.route) || (onboarding && mode.kind !== 'new')) {
     throw await refuse(ctx, withAs, item.id, R.route);
@@ -445,7 +483,7 @@ export async function handleChatAccept(
   const target = onboarding
     ? await onboardTarget(ctx, withAs, item, config)
     : await appTarget(ctx, withAs, item, config);
-  return completeAccept(ctx, withAs, { item, brief, mode, target, onboarding, now }, input, owner.id);
+  return completeAccept(ctx, withAs, { place: 'chat', item, brief, mode, target, onboarding, now }, input, owner.id);
 }
 
 /**
@@ -465,6 +503,8 @@ async function verifiedActor(ctx: ServiceContext, forgeId: number): Promise<Acto
 
 /** What the accept checks established, for `completeAccept`. */
 interface CheckedAccept {
+  /** Where the person read the brief (`unshownField`). Required, so no door can skip that check. */
+  place: AcceptPlace;
   item: WorkItem;
   brief: Pick<Brief, 'id' | 'version' | 'body'>;
   mode: AcceptMode;
@@ -488,6 +528,8 @@ async function completeAccept(
 ): Promise<ActionOutput<'accept'>> {
   const { item, brief, mode, target, onboarding, now } = c;
   const owner = ctx.config.owner;
+  // Every door ends here: one that did not look earlier is stopped now.
+  if (unshownField(c.place, brief.body)) throw await refuse(ctx, caller, item.id, R.door(item.key));
   // GH-115 part 3: an adjust's answers, after every accept check and before anything is written.
   // Its answers are stored with a first accept; a waiting run's changed version is accepted with
   // `accept` (its run already holds its own questions), so an adjust of one is refused.
@@ -497,6 +539,10 @@ async function completeAccept(
     const a = caller.as.answers(brief.body.questions);
     if (!a) throw await caller.as.refuse(caller.actor, item.id, answersIncomplete, {});
     answers = a;
+  } else if (mode.kind === 'new' && (brief.body.route === 'direct' || brief.body.route === 'brief')) {
+    // A plain accept takes the suggestions, so the build knows what was asked. Only where the build is the
+    // first step: on the other routes a stored answer means the step before it had its round of questions.
+    answers = suggestedAnswers(brief.body.questions, ctx.mask) ?? undefined;
   }
   // The repo must still be in the linked account (decision 47's scope; v0.8: a client organisation).
   let repoOwnerId: number;

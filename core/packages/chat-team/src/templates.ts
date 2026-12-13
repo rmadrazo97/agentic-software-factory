@@ -114,6 +114,11 @@ export function briefPosted(b: ChatBriefView): string {
   }
   if (b.answers) {
     lines.push('*Your answers:*', ...b.answers.map((a) => `${a.n}. ${chatText(a.text)}`));
+  } else if (b.questions.length > 0 && (b.route === 'direct' || b.route === 'brief')) {
+    // What the service stores for a plain accept when the build is the first step; other routes answer nothing.
+    lines.push(
+      `Accepting takes the suggested answers (in [brackets]); a question without one is left to the builder. To change them: \`/factory adjust ${b.key} answers 1: ... 2: ...\`.`,
+    );
   }
   lines.push(
     `To ${b.answers ? 'accept it with these answers' : 'accept it'}, type \`/factory confirm ${b.key} v${b.version}\`. Nothing is accepted until then.`,
@@ -121,9 +126,9 @@ export function briefPosted(b: ChatBriefView): string {
   return lines.join('\n');
 }
 
-/** GH-115 part 5: an item that is not a person's request is decided on the CLI or the console. */
+/** GH-115 part 5: chat decides neither an item no person asked for nor a brief it cannot show whole. */
 export function decideElsewhere(key: string, command: string): string {
-  return `${key} is not a request a person made, so it is decided on the CLI (\`${plain(command)}\`) or the console, not in chat. Nothing was changed.`;
+  return `${key} is not decided in chat: no person asked for it, or its plan has a part that chat does not show. Decide it on the CLI: \`${plain(command)}\`. Nothing was changed.`;
 }
 
 export function accepted(key: string): string {

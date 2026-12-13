@@ -24,6 +24,7 @@ import type { SpecExplain, SpecValidate } from './deps.js';
 import type { ExitCode } from './errors.js';
 import {
   appTrackerLabelLine,
+  assumptionCount,
   formatElapsed,
   lastMerged,
   line,
@@ -510,12 +511,14 @@ function briefLines(body: {
   intent: string;
   acceptance: readonly string[];
   network?: { sources: readonly unknown[] } | undefined;
+  assumptions?: readonly string[] | undefined;
 }): string[] {
   const intent = body.intent.split('\n').find((l) => l.trim() !== '') ?? '';
   const n = body.network?.sources.length ?? 0;
   const out = [
     // GH-121 spec 2: the mark first, so a cut summary still shows it; `--detail` lists each URL and pin.
     ...(body.network ? [`needs a network read: ${plural(n, 'source')} (each URL and pin: --detail)`] : []),
+    ...(body.assumptions ? [`it makes ${assumptionCount(body.assumptions.length)} (each: --detail)`] : []),
     `intent: ${short(intent, 90)}`,
     `${plural(body.acceptance.length, 'acceptance criterion', 'acceptance criteria')}:`,
   ];

@@ -151,6 +151,42 @@ describe('factory accept', () => {
     expect(briefSha256(NETWORK_DRAFT)).not.toBe(briefSha256(DRAFT));
   });
 
+  it('prints what the brief assumes before it asks, and hashes it', async () => {
+    const assuming: DraftBrief = {
+      ...DRAFT,
+      questions: ['Which format? [JSON]'],
+      assumptions: ['The old flag stays.'],
+    };
+    t.server.on('status', () => triaged({}, assuming));
+    t.server.on('accept', (i) => ({ key: i.key, runId: RUN_ID, state: 'queued' }));
+    t.server.on('adjust', (i) => ({ key: i.key, runId: RUN_ID, state: 'queued' }));
+    t.answers.push('ASF-1', 'ASF-1');
+    expect(await t.run('accept', 'ASF-1')).toBe(0);
+    expect(t.server.callsOf('accept')[0]?.body).toMatchObject({ sha256: briefSha256(assuming) });
+    expect(await t.run('adjust', 'ASF-1', '--answer', '1=CSV')).toBe(0);
+    expect(t.stdout().split('It assumes (1)\n  1. The old flag stays.')).toHaveLength(3);
+  });
+
+  it('says before the prompt that accepting takes the suggested answers, only where it does', async () => {
+    const said = async (body: DraftBrief) => {
+      t.server.on('status', () => triaged({}, body));
+      t.answers.push(null);
+      const before = t.stdout().length;
+      expect(await t.run('accept', 'ASF-1')).toBe(1);
+      return t.stdout().slice(before);
+    };
+    const questions = ['Which format? [JSON]', 'Keep the header?'];
+    for (const route of ['direct', 'brief'] as const) {
+      const out = await said({ ...DRAFT, route, questions });
+      expect(out).toContain('Accepting takes the suggested answers (in [brackets])');
+      expect(out).toContain('To change them: factory adjust ASF-1 --answer 1="<text>" 2="<text>"');
+    }
+    expect(await said(DRAFT)).not.toContain('suggested answers');
+    for (const route of ['spec', 'program'] as const) {
+      expect(await said({ ...DRAFT, route, questions })).not.toContain('suggested answers');
+    }
+  });
+
   it('refuses a brief whose shown network source differs from what was hashed', async () => {
     const tampered: DraftBrief = {
       ...NETWORK_DRAFT,

@@ -109,6 +109,11 @@ export function briefPage(p: BriefPageInput): Rendered {
         .map((s) => `<li><code>${show(s.url)}</code> pin <code>${show(s.pin)}</code></li>`)
         .join('')}</ol>\n`
     : '';
+  // What the service stores for a plain accept when the build is the first step; other routes answer nothing.
+  const taken =
+    p.nonce && b.questions.length > 0 && (b.route === 'direct' || b.route === 'brief')
+      ? `<p class="note">Accepting takes the suggested answers (in [brackets]); a question without one is left to the builder. To change them, use the CLI: <code>factory adjust ${escapeHtml(view.key)} --answer</code></p>\n`
+      : '';
   const form = p.nonce
     ? `<form method="post" action="${escapeHtml(base)}/accept/${escapeHtml(view.key)}">
 <input type="hidden" name="csrf" value="${escapeHtml(p.csrf)}">
@@ -131,7 +136,7 @@ ${who}
 <h2>Intent</h2><p class="pre">${show(b.intent)}</p>
 <h2>Acceptance criteria</h2>${list(b.acceptance)}
 <h2>Open questions</h2>${list(b.questions)}
-${network}<h2>Credentials the run will get</h2>${creds}
+${taken}${network}<h2>Credentials the run will get</h2>${creds}
 ${form}`,
   );
 }

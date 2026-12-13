@@ -6,6 +6,7 @@
 //   resolved to its text, so the step input needs no second lookup.
 import {
   type AnswerItem,
+  MASK_RULES,
   type Mask,
   type ParkedAnswers as ParkedAnswersText,
   ParkedQuestionsSchema,
@@ -71,4 +72,42 @@ export function resolveAnswers(
     });
   }
   return out;
+}
+
+/** The answer of a question that suggests none, when the owner accepts without answering it. */
+export const NO_ANSWER = 'No answer given: use your judgement.';
+
+/** What masking leaves in place of a value. Alone in the brackets it is no suggestion: the value is gone. */
+const MASK_TOKENS: ReadonlySet<string> = new Set([
+  ...MASK_RULES.flatMap((r) => (typeof r.replace === 'string' ? [r.replace] : [])),
+  // The rules that replace by a function.
+  '[card]',
+  '[masked]',
+]);
+
+/**
+ * The suggested answer of a draft's question: the text of its trailing `[...]`, or null. The same split
+ * as the console's, so what a person saw as the suggestion is what the run gets.
+ */
+export function suggestedAnswer(question: string): string | null {
+  const m = /^([\s\S]*?)\s*\[([^[\]]*)\]\s*$/.exec(question);
+  const suggested = m?.[2]?.trim() ?? '';
+  if (!m?.[1]?.trim() || suggested === '' || MASK_TOKENS.has(`[${suggested}]`)) return null;
+  return suggested;
+}
+
+/** The answers of a plain accept, stored as an adjust's own are: each question with its suggestion. */
+export function suggestedAnswers(questions: readonly string[], mask: Mask) {
+  const parked: SpecQuestion[] = questions.map((q) => {
+    const text = maskCapped(mask, q, STEP_LIMITS.question);
+    return { text, recommended: suggestedAnswer(text) ?? NO_ANSWER };
+  });
+  const all = parked.map((_, i) => ({ n: i + 1, recommended: true as const }));
+  const resolved = parked.length > 0 ? resolveAnswers(parked, all, mask) : null;
+  if (!resolved) return null;
+  return {
+    maskedQuestionsJson: JSON.stringify(parked),
+    maskedAnswersJson: JSON.stringify(resolved),
+    count: resolved.length,
+  };
 }
