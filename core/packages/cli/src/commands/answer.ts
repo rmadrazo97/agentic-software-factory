@@ -3,7 +3,8 @@
 // requester only, masks the text, and queues the same run on its branch. With no answers given
 // the questions are shown, and a person at a terminal is asked for each one (Enter takes the
 // recommended answer).
-import { type AnswerItem, type ApiClient, STEP_LIMITS } from '@asf/api';
+import { type AnswerItem, type ApiClient, ApiError, STEP_LIMITS } from '@asf/api';
+import { draftQuestions, notWaitingText } from '../answer-command.js';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { renderQuestions } from '../render.js';
@@ -72,7 +73,7 @@ export async function answerCommand(
     const s = await itemStatus(client, key);
     const r = s.run;
     if (r?.state !== 'waiting' || r.waitKind !== 'answer') {
-      throw new CliError(`${key} is not waiting for answers (state ${s.item.state})`, EXIT.refused);
+      throw new CliError(notWaitingText(s), EXIT.refused);
     }
     const questions = r.questions ?? [];
     if (questions.length === 0) throw new CliError(`the service did not show ${key}'s questions`, EXIT.refused);
@@ -92,7 +93,12 @@ export async function answerCommand(
     }
     answers = asked;
   }
-  const r = await client.answer({ key, answers });
+  const r = await client.answer({ key, answers }).catch(async (e: unknown) => {
+    // The service's refusal names no command: a plan's questions have their own.
+    const s =
+      e instanceof ApiError && e.rule === 'not-waiting' ? await itemStatus(client, key).catch(() => null) : null;
+    throw s && draftQuestions(s) > 0 ? new CliError(notWaitingText(s), EXIT.refused) : e;
+  });
   const n = answers.length;
   deps.io.out(
     `Answered ${n} question${n === 1 ? '' : 's'} of ${r.key}: run ${r.runId} is ${r.state} on its branch. Follow it: factory status ${r.key} --watch`,

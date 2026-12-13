@@ -193,7 +193,8 @@ async function briefRows(
       acceptable: isAcceptableRoute(b.body.route),
       version: b.version,
       acceptanceCount: b.body.acceptance.length,
-      questionCount: b.body.questions.length,
+      // The changed plan of a run that waits for its accept keeps the questions of the accepted one: not open.
+      questionCount: item.state === 'triaged' ? b.body.questions.length : 0,
       expiresAt: b.expiresAt.toISOString(),
     });
   }
