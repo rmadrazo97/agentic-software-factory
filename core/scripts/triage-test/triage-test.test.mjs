@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { after, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { countRows, gradeSheet, readPolicy, savedPlans, startsByItself, verdict } from './grade.mjs';
-import { loadArm } from './launch.mjs';
+import { loadArm, readOutput } from './launch.mjs';
+import { callClaude } from './run.mjs';
 
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 const PACK = here('../../../packs/core');
@@ -19,7 +20,10 @@ const POLICY = here('fixture/policy.yaml');
 const root = mkdtempSync(join(tmpdir(), 'triage-test-test-'));
 after(() => rmSync(root, { recursive: true, force: true }));
 const claude = join(root, 'claude');
-writeFileSync(claude, `#!/bin/sh\nexec "${process.execPath}" "${here('fixture/claude.mjs')}" "$@"\n`, { mode: 0o755 });
+const start = `exec "${process.execPath}" "${here('fixture/claude.mjs')}" "$@"\n`;
+writeFileSync(claude, `#!/bin/sh\n${start}`, { mode: 0o755 });
+const newer = join(root, 'claude-newer');
+writeFileSync(newer, `#!/bin/sh\n[ "$1" = --version ] && echo 0.0.2 && exit\n${start}`, { mode: 0o755 });
 
 let dir;
 beforeEach(() => {
@@ -89,9 +93,17 @@ test('run starts the step as the factory does, with nothing of this machine', ()
     started.env.every((k) => k.startsWith('CLAUDE_CODE_DISABLE_')),
     started.env.join(),
   );
+  for (const what of ['AUTO_MEMORY', 'CLAUDE_MDS', 'BUNDLED_SKILLS']) {
+    assert.ok(started.env.includes(`CLAUDE_CODE_DISABLE_${what}`), what);
+  }
+  assert.equal(started.turns, '2');
+  assert.equal(existsSync(started.cwd), false, 'its folder is gone');
   assert.equal(started.kit, '# Factory step: triage');
   assert.deepEqual([p.outcome, p.costUsd, p.version, p.plan.kind], ['plan', 0.01, '0.0.1 (made up)', 'small-feature']);
   assert.ok(p.durationMs > 0);
+  // As in the service, a longer request gets more turns.
+  assert.equal(run(labelsOf('plain', `plain ${'x'.repeat(500)}`)).code, 0);
+  assert.equal(JSON.parse(saved('a/T-2.p1.json').plan.intent).turns, '3');
 });
 
 test('run goes on where it stopped, and never takes a plan of another text for a saved one', () => {
@@ -101,6 +113,13 @@ test('run goes on where it stopped, and never takes a plan of another text for a
   assert.match(run(labels, '--limit', '1').out, /1 saved, 0 crashed, 2 left/);
   assert.match(run(labels, '--concurrency', '2').out, /1 saved already, 2 to run now/);
   assert.match(run(labels, '--passes', '2', '--dry-run').out, /3 saved already, 3 to run now/);
+  // The last one given counts: another model, another CLI version.
+  for (const other of [
+    ['--model', 'n'],
+    ['--claude', newer],
+  ]) {
+    assert.match(run(labels, ...other).out, /made with another text, model or CLI version/);
+  }
   const other = join(dir, 'pack');
   cpSync(PACK, other, { recursive: true, filter: (f) => !/node_modules|\/dist/.test(f) });
   writeFileSync(join(other, 'kit/triage.md'), 'Another text.\n');
@@ -127,16 +146,37 @@ test('a usage limit saves nothing for that step and starts no other', () => {
 });
 
 test('a crash is not saved; a step the factory would fail is; a step that saw this machine stops all', () => {
-  const r = run(labelsOf('crash', 'turns', 'assumes'));
+  const r = run(labelsOf('crash', 'turns', 'assumes', 'prose', 'builtin'));
   assert.equal(r.code, 1);
   assert.match(r.out, /crash: no network/);
-  assert.deepEqual(readdirSync(join(dir, 'out/a')).sort(), ['T-2.p1.json', 'T-3.p1.json']);
+  const kept = ['T-2.p1.json', 'T-3.p1.json', 'T-4.p1.json', 'T-5.p1.json'];
+  assert.deepEqual(readdirSync(join(dir, 'out/a')).sort(), kept);
+  // The model wrote about a usage limit in both: no reason to stop.
   assert.deepEqual([saved('a/T-2.p1.json').outcome, saved('a/T-2.p1.json').reason], ['failed', 'max-turns']);
+  assert.deepEqual([saved('a/T-4.p1.json').outcome, saved('a/T-4.p1.json').reason], ['failed', 'bad-output']);
   // This pack's text does not ask for assumptions, so a plan with them breaks its schema.
   assert.equal(saved('a/T-3.p1.json').reason, 'bad-assumptions');
   rmSync(join(dir, 'out'), { recursive: true });
-  assert.match(run(labelsOf('leaks', 'plain'), '--concurrency', '1').out, /stopped: leak/);
-  assert.equal(existsSync(join(dir, 'out')), false);
+  for (const [reply, why] of [
+    ['server', /leak: my-notes/],
+    ['tool', /leak: Bash/],
+    ['plugin', /leak: my-plugin\n/],
+    ['memory', /leak: \/home\/memory/],
+    ['renamed', /leak: no plugins in the init event/],
+    ['silent', /leak: no init event/],
+  ]) {
+    const leaked = run(labelsOf(reply, 'plain'), '--concurrency', '1').out;
+    assert.match(leaked, why);
+    assert.match(leaked, /stopped: leak/);
+    assert.equal(existsSync(join(dir, 'out')), false);
+  }
+});
+
+test('a step that hangs is ended and not saved, like a crash', async () => {
+  const argv = [process.execPath, '-e', 'console.log("half"); setTimeout(() => {}, 60000)'];
+  const call = await callClaude({ argv, env: {}, files: [], stdin: '' }, 500);
+  assert.equal(call.timedOut, true);
+  assert.deepEqual(readOutput(call.stdout, call), { stop: 'crash', why: 'no answer in time' });
 });
 
 test('run refuses a folder inside a repo, an unknown app and a bad arm', () => {
@@ -164,7 +204,11 @@ test('an arm is offered assumptions and the explainer only when its text or pack
     ...['--arm', `b=${other}`, '--visual', VISUAL, '--claude', claude],
   ]);
   assert.equal(r.code, 0, r.out);
-  assert.deepEqual(saved('b/T-1.p1.json').plan.assumptions, ['The list has titles.']);
+  assert.match(r.out, /b: assumptions offered, explainer offered/);
+  assert.match(run(labelsOf('plain'), '--dry-run').out, /a: assumptions not offered, explainer not offered/);
+  const [first, second] = saved('b/T-1.p1.json').plan.assumptions;
+  assert.equal(first, 'The list has titles.');
+  assert.ok(second.startsWith('Mail goes to ') && !second.includes('jo@example.com'), second);
   assert.equal('explain' in saved('b/T-2.p1.json').plan, false);
   assert.deepEqual(saved('b/T-2.p1.json').raw.explain, { version: 1 });
 });
@@ -253,15 +297,50 @@ test('count: a lost real question, a wrong assumption and half a run never pass'
   assert.equal(verdict(graded(failed).rows(), LABELS, 'old', 'new')['needless questions at least halved'], null);
 });
 
+test('count: each set is held to the bar alone, and "starts by itself" may not go down', () => {
+  const halved = 'needless questions at least halved';
+  const starts = 'starts by itself not less often';
+  // `change`: other plans by arm and request; `marks`: the grades that go with them.
+  const result = (change, marks = {}, more = []) => {
+    const plans = plansOf().map((p) => ({ ...p, plan: change[p.arm + p.request] ?? p.plan }));
+    const made = graded([...plans, ...more], (g, k) => {
+      const given = marks[k.arm + k.request];
+      if (given) g.questions = given.map((m) => good(m));
+    });
+    return verdict(made.rows(), LABELS, 'old', 'new');
+  };
+  // 4 needless become 1, all of it in the set the text was written on.
+  const uneven = result(
+    { 'oldDEMO-1': planOf(['Readme?', 'Which days?', 'A?', 'B?']), 'newDEMO-2': planOf(['Up or down?']) },
+    {
+      'oldDEMO-1': ['needless-rule', 'real', 'needless-default', 'needless-default'],
+      'newDEMO-2': ['needless-default'],
+    },
+  );
+  assert.equal(uneven[halved], false);
+  // One start in each arm, but the new one's is not in the set that judges.
+  const login = planOf([], { intent: 'Change the login' });
+  const moved = { 'oldDEMO-2': planOf([]), 'newDEMO-1': planOf([]), 'newDEMO-2': login };
+  const none = { 'oldDEMO-2': [] };
+  assert.equal(result(moved, none)[starts], false);
+  // More passes of one arm: the two can't be compared, whichever way it points.
+  const again = plansOf()
+    .filter((p) => p.arm === 'new')
+    .map((p) => ({ ...p, pass: 2 }));
+  assert.equal(result(moved, none, again)[starts], null);
+  assert.equal(result({}, {}, again)[starts], null);
+});
+
 test('count refuses grades that are missing, unknown or at odds with each other', () => {
   // `first`: changes the first question's grade; `real`: the number given for the real question.
-  const refused = (why, { first = {}, real, none = false }) =>
+  const refused = (why, { first = {}, real, none = false, stray }) =>
     assert.throws(
       graded(plansOf(), (g, k) => {
         if (k.arm !== 'old' || k.request !== 'DEMO-1') return;
         Object.assign(g.questions[0], first);
         if (real !== undefined) g.real['DEMO-1.2'] = real;
         if (none) g.questions = [];
+        if (stray) g.real[stray] = 2;
       }).rows,
       why,
     );
@@ -271,6 +350,10 @@ test('count refuses grades that are missing, unknown or at odds with each other'
   refused(/question 1: suggestion/, { first: { suggestion: '' } });
   refused(/DEMO-1.2: the number/, { real: null });
   refused(/question 1 asks it/, { real: 1 });
+  // One key too many would make up for a lost question elsewhere.
+  refused(/1.2: not a real question of this request/, { stray: '1.2' });
+  const unknown = plansOf().map((p) => ({ ...p, request: 'DEMO-9' }));
+  assert.throws(() => countRows({ labels: LABELS, plans: unknown, grades: {}, key: {} }), /DEMO-9 has no label/);
 });
 
 test('starts by itself: the accept rule decides, and an assumption always waits', () => {
@@ -281,6 +364,12 @@ test('starts by itself: the accept rule decides, and an assumption always waits'
   assert.equal(starts(planOf([], { assumptions: ['x'] })), false);
   assert.equal(starts(planOf([], { intent: 'Change the login' })), false);
   assert.equal(starts(planOf([], { route: 'program' })), false);
+  // "Never starts" for both arms would look like "not less often".
+  for (const spec of ['{ autopilot: true }', '{ apps: { bakery: { reviews: optional } } }']) {
+    const file = join(dir, 'policy.yaml');
+    writeFileSync(file, `spec: ${spec}\n`);
+    assert.throws(() => startsByItself(planOf([]), LABELS.requests[0], readPolicy(file)), /must list the app bakery/);
+  }
 });
 
 test('all three commands, one after the other', () => {
@@ -305,4 +394,9 @@ test('all three commands, one after the other', () => {
   assert.equal(r.code, 1);
   assert.match(r.out, /FAIL: needless questions at least halved/);
   assert.match(r.out, /pass: every real question kept in every pass/);
+  // The base arm alone: its numbers, and no verdict.
+  rmSync(join(out, 'new'), { recursive: true });
+  const alone = count();
+  assert.equal(alone.code, 4);
+  assert.match(alone.out, /write +1 +old +1 +0 +1 +1\/1/);
 });

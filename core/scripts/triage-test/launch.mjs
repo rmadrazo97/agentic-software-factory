@@ -1,6 +1,8 @@
 // One triage step as the factory's service starts it, outside the service. Everything that decides
 // what the model sees comes from the built packages (the pack loader, the harness, the service's
-// own triage code), never from a copy: run `pnpm run build` first.
+// own triage code): run `pnpm run build` first. One part is a stand-in until those packages have it:
+// `assumptions` (the block below and its check in `readOutput`). Then import the packages' own rule
+// for when to offer the field and their schema, and delete the copy.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
@@ -32,7 +34,8 @@ function packFiles(dir) {
 }
 
 // The field a new planning text may ask for. Offered only to an arm whose text names it, so an
-// older text gets the schema it always had. 1 to 5 texts, as long as a question may be.
+// older text gets the schema it always had. 1 to 5 texts, as long as a question may be. No limit on
+// questions and assumptions together: a plan with too many is graded with all of them.
 const ASSUMPTIONS_MAX = 5;
 const asksAssumptions = (kitText) => kitText.includes('`assumptions`');
 function withAssumptions(schema) {
@@ -119,18 +122,23 @@ export function fingerprint(arm, requestText, { claude, model }) {
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 
-// Read only from a step that failed, never from a plan (a request may talk about limits).
+// Read only from the CLI's own words, never from the model's (a request may talk about limits).
 const LIMIT_RE = /(usage|session|weekly|5-hour|opus|your) limit|limit reached|out of (extra )?usage/i;
 
 /**
  * What of this machine reached the step: must be nothing. The plugins built into the CLI are in the
  * sandbox too. Skills are not looked at: without the tool for them the model is never told of any.
+ * A list that is not there (another CLI version) proves nothing, so it counts as a leak. Only
+ * `memory_paths` may be missing: the CLI leaves it out when the memory is off.
  */
 function leaksOf(init) {
+  if (!init) return ['no init event'];
+  const missing = ['tools', 'mcp_servers', 'plugins'].filter((k) => !Array.isArray(init[k]));
+  if (missing.length > 0) return missing.map((k) => `no ${k} in the init event`);
   return [
-    ...(init.tools ?? []).filter((t) => t !== 'StructuredOutput'),
-    ...(init.mcp_servers ?? []).map((s) => s.name),
-    ...(init.plugins ?? []).filter((p) => p.path !== 'builtin').map((p) => p.name),
+    ...init.tools.filter((t) => t !== 'StructuredOutput'),
+    ...init.mcp_servers.map((s) => s.name),
+    ...init.plugins.filter((p) => p.path !== 'builtin').map((p) => p.name),
     ...Object.values(init.memory_paths ?? {}),
   ];
 }
@@ -140,21 +148,23 @@ function leaksOf(init) {
  * `{ outcome, reason?, plan?, ... }` (a result, also when the factory would fail the step on it).
  */
 export function readOutput(stdout, { arm, timedOut }) {
+  // A planning step takes about a minute: one that hangs is this machine's fault, not the text's.
+  if (timedOut) return { stop: 'crash', why: 'no answer in time' };
   let events = [];
   try {
     events = JSON.parse(stdout);
   } catch {}
   const init = events.find?.((e) => e.type === 'system' && e.subtype === 'init');
   const last = events.findLast?.((e) => e.type === 'result');
-  const leaks = init ? leaksOf(init) : [];
+  const leaks = init || last ? leaksOf(init) : [];
   if (leaks.length > 0) return { stop: 'leak', why: leaks.join(', ') };
   const result = parseClaudeResult(JSON.stringify(last ?? null));
-  if (!timedOut && !result.ok) {
-    // Never the whole output of a step that got an answer: the model may have written about limits.
+  // The CLI failed, not the model (a limit, no network, not signed in): the text is the CLI's own.
+  // Any other failed step has the model's words in `result`, so nothing is looked for there.
+  if (!last || result.errorCode === 'plan-limit' || result.errorCode === 'crash') {
     const said = last ? String(last.result ?? '') : stdout;
-    if (result.errorCode === 'plan-limit' || LIMIT_RE.test(said)) return { stop: 'limit', why: said.slice(0, 200) };
-    // No result at all is not the model's fault (no network, not signed in): try again later.
-    if (!last || result.errorCode === 'crash') return { stop: 'crash', why: said.slice(0, 200) };
+    const limit = result.errorCode === 'plan-limit' || LIMIT_RE.test(said);
+    return { stop: limit ? 'limit' : 'crash', why: said.slice(0, 200) };
   }
   const facts = {
     costUsd: result.reportedCostUsd ?? null,
@@ -168,7 +178,7 @@ export function readOutput(stdout, { arm, timedOut }) {
   const { assumptions, ...body } = splitExplain(rest, arm.explain).rest ?? {};
   const given = assumptions === undefined ? [] : arm.assumptions && Array.isArray(assumptions) ? assumptions : [null];
   const bad = given.some((a) => typeof a !== 'string' || a === '' || a.length > STEP_LIMITS.question);
-  const o = triageOutcome({ result: { ...result, structured: body }, timedOut, killed: false }, mask);
+  const o = triageOutcome({ result: { ...result, structured: body }, timedOut: false, killed: false }, mask);
   if (o.kind !== 'draft') return failed(result.errorCode ?? o.reason);
   if (bad || given.length > ASSUMPTIONS_MAX) return failed('bad-assumptions');
   const plan = { ...o.body, ...classification, ...(given.length > 0 ? { assumptions: given.map(mask) } : {}) };

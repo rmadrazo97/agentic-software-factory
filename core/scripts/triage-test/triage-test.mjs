@@ -13,11 +13,14 @@ const USAGE = `triage-test run --labels <file> --out <folder> --model <id> --arm
   --visual: the visual pack, when the apps have its explain skill attached
   --claude: the version the factory pins, if it is installed (each version brings its own prompt)
   Run it again to go on where it stopped. A step the factory would fail is a result and is kept:
-  delete its file to run it again. Exit 3: a usage limit stopped it.
+  delete its file to run it again. A crash or a step without an answer in time is not kept.
+  Exit 3: a usage limit stopped it.
 triage-test grade-sheet --labels <file> --out <folder> --to <folder>
   Graders get sheet.json and fill in grades.json. They do not get key.json.
 triage-test count --labels <file> --out <folder> --sheet <folder> --policy <policy.yaml> --base <arm>
-  Exit 1: an arm did not pass. Exit 4: not everything was run.`;
+  --policy: must list every app of the requests with its triggers
+  Exit 1: an arm did not pass. Exit 4: something is not measured: not everything was run, or the
+  base asked no needless question in one of the sets. The base arm alone gives its numbers, exit 4.`;
 
 const text = { type: 'string' };
 const OPTIONS = {
@@ -57,6 +60,11 @@ async function run(o) {
       throw new Error(`--arm ${given}: use <name>=<folder>, each name once`);
     arms.push(await loadArm(name, resolve(dir), o.visual ? resolve(o.visual) : null));
   }
+  // Seen before the first call: what an arm is offered decides what its plans can hold.
+  for (const a of arms)
+    console.log(
+      `${a.name}: assumptions ${a.assumptions ? 'offered' : 'not offered'}, explainer ${a.explain ? 'offered' : 'not offered'}`,
+    );
   const requests = pick(readJson(o.labels).requests, o.only);
   const cli = { claude: findClaude(o.claude), model: o.model };
   const all = todo({ requests, arms, passes, out, ...cli });

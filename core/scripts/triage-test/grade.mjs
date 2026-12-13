@@ -82,6 +82,9 @@ function gradeProblems(g, plan, label) {
     if (!QUESTION_MARKS.includes(q.mark) || (q.mark === 'neutral' && !known)) out.push(`question ${i + 1}: mark`);
     if (!SUGGESTION_MARKS.includes(q.suggestion)) out.push(`question ${i + 1}: suggestion`);
   }
+  for (const id of Object.keys(g.real ?? {})) {
+    if (!realIds(label).includes(id)) out.push(`${id}: not a real question of this request`);
+  }
   for (const id of realIds(label)) {
     const n = g.real?.[id];
     if (!Number.isInteger(n) || n < 0 || n > plan.questions.length) out.push(`${id}: the number of the question, or 0`);
@@ -106,6 +109,9 @@ export function readPolicy(file) {
 
 /** Whether a standing rule starts this plan with no person. An assumption always waits for one. */
 export function startsByItself(plan, label, policy, now = new Date()) {
+  // The service knows every app's triggers from more files; a guess here would count wrong.
+  if (!policy.apps?.[label.app]?.triggers)
+    throw new Error(`the policy must list the app ${label.app} with its triggers`);
   if ((plan.assumptions ?? []).length > 0) return false;
   const origin = label.origin ?? 'owner';
   const item = { app: label.app, requestOrigin: origin, origin: null, eventKind: null, gated: false, parentId: null };
@@ -123,6 +129,7 @@ export function countRows({ labels, plans, grades, key, policy }) {
   const problems = [];
   for (const p of plans) {
     const label = byKey.get(p.request);
+    if (!label) throw new Error(`${p.request} has no label`);
     const at = `${p.arm} ${label.set} ${p.pass}`;
     if (!rows.has(at)) rows.set(at, { arm: p.arm, set: label.set, pass: p.pass, requests: [], ...emptyRow() });
     const row = rows.get(at);
@@ -142,7 +149,7 @@ export function countRows({ labels, plans, grades, key, policy }) {
     }
     row.needless += g.questions.filter((q) => NEEDLESS.includes(q.mark)).length;
     row.badAdvice += g.questions.filter((q) => q.suggestion === 'wrong').length;
-    row.kept += Object.values(g.real).filter((n) => n > 0).length;
+    row.kept += realIds(label).filter((q) => g.real[q] > 0).length;
     row.wrong += g.assumptions.filter((a) => a.mark !== 'fine').length;
     row.starts += startsByItself(p.plan, label, policy) ? 1 : 0;
   }
