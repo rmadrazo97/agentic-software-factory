@@ -247,7 +247,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "config": {
       "input": "b15f72694b8394e15d0f075122cbce08cdd3299275cb6e7932463f322e1d1a1c",
-      "output": "0087797ef5994a691038c70f463bc1da9dbdafce5e9825240d886149b11dd3dc",
+      "output": "f0ff624041ddb3a889adbce9582e6eb9309d2a0bbd37715327ba9bcff4e4928c",
     },
     "digest": {
       "input": "f1af15926f1fcaca578fd2e5034146e0d42815278d3b47574bac3223b03f5b8a",
