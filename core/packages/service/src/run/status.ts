@@ -273,15 +273,28 @@ async function itemStatus(
       : null,
     events: events.map(wireEvent),
     lastLogId: events.at(-1)?.id ?? sinceLogId ?? 0,
-    ...(await knewOf(ctx, item)),
+    ...(await knewOf(ctx, item, steps)),
     ...(await remembersOf(ctx, item, run, row.takenBackBy !== undefined)),
     ...(await notesPutBackOf(ctx, run)),
   };
 }
 
-/** What the item's newest planning step knew: the notes it was handed, as counts at a commit. */
-async function knewOf(ctx: Pick<ServiceContext, 'store'>, item: WorkItem): Promise<{ knew?: NotesKnew }> {
-  const row = await ctx.store.latestItemLog({ workItemId: item.id, event: 'notes.given' });
+/**
+ * What the item's newest planning step knew: the notes it was handed, as counts at a commit. Only that
+ * step's own `notes.given` row counts (triage writes it on the step, and none when it had no notes to
+ * give: withheld, unreadable, or a pack with no place for them), so a plan made again without notes
+ * never shows what an older plan knew. A planning step that still runs has made no plan yet.
+ */
+async function knewOf(
+  ctx: Pick<ServiceContext, 'store'>,
+  item: WorkItem,
+  steps: readonly RunStep[],
+): Promise<{ knew?: NotesKnew }> {
+  const planned = steps
+    .filter((s) => s.kind === 'triage' && s.state !== 'running')
+    .reduce<RunStep | null>((a, s) => (a === null || s.seq > a.seq ? s : a), null);
+  if (planned === null) return {};
+  const row = await ctx.store.latestItemLog({ workItemId: item.id, event: 'notes.given', stepId: planned.id });
   if (row?.event !== 'notes.given') return {};
   const { commit, given, recent, leftOut } = row.data;
   return { knew: { commit, notes: given, recent, ...(leftOut ? { leftOut } : {}) } };
