@@ -12,11 +12,13 @@ import {
   type Repo,
   ShaSchema,
   UNDO_ERRORS,
+  UNDO_KEYS_MAX,
   UNDO_LIMITS,
   type UndoErrorRule,
   type UndoInput,
   type UndoOutput,
   undoBrief,
+  undoIssueText,
   type WorkItem,
 } from '@asf/api';
 import { ForgeError, git } from '@asf/seams';
@@ -95,10 +97,24 @@ export async function handleUndo(ctx: ServiceContext, input: UndoInput, caller: 
     if (await fixesPrivate(ctx, app, new Set(u.commits.map((c) => c.commit)), new Date(at))) {
       throw refused('undo-private');
     }
-    undo = { kind: 'go-back', commit, at, changes: u.commits.length, head, tree: u.tree };
+    const keys = await requestsOf(
+      ctx,
+      app,
+      u.commits.map((c) => c.commit),
+      new Date(at),
+    );
+    undo = {
+      kind: 'go-back',
+      commit,
+      at,
+      changes: u.commits.length,
+      ...(keys.length > 0 ? { keys } : {}),
+      head,
+      tree: u.tree,
+    };
   }
   const draft = ClassifiedDraftSchema.parse(undoBrief(undo));
-  const made = await requestInTracker(ctx, { app, title: draft.title, body: draft.intent, draft }, caller);
+  const made = await requestInTracker(ctx, { app, title: draft.title, body: undoIssueText(undo), draft }, caller);
   ctx.log.info('intake.undo.offered', { key: made.key, kind, files: u.files.length, notUndone: u.notUndone.length });
   return {
     state: 'triaged',
@@ -146,6 +162,30 @@ async function isBranchCommit(gitDir: string, commit: string, prHead: string): P
   const branch = await log('--no-merges', prHead, `^${commit}^1`);
   return commit === prHead || (branch.length > 1 && branch.includes(own));
 }
+
+/** The requests whose merge is among `commits`, in that order: `status` then says who took them back. */
+async function requestsOf(ctx: ServiceContext, app: string, commits: string[], versionAt: Date): Promise<string[]> {
+  // A merge is logged after its commit; a day more on each side for two clocks that differ.
+  const from = new Date(versionAt.getTime() - DAY_MS);
+  const to = new Date(Math.max(ctx.clock.now().getTime(), Date.now()) + DAY_MS);
+  const at = new Map(commits.map((c, i) => [c, i]));
+  const items = new Map<string, number>();
+  for (const row of await ctx.store.digestRows({ from, to, events: ['merge.decision'] })) {
+    const sha = row.event === 'merge.decision' && row.data.check === 'merged' ? row.data.mergeSha : null;
+    const n = sha === null ? undefined : at.get(sha);
+    if (n !== undefined && row.workItemId !== null) items.set(row.workItemId, n);
+  }
+  const ids = [...items.keys()];
+  const found: WorkItem[] = [];
+  while (ids.length > 0) found.push(...(await ctx.store.getWorkItems(ids.splice(0, ITEMS_MAX))));
+  return found
+    .filter((i) => i.app === app)
+    .sort((a, b) => (items.get(a.id) ?? 0) - (items.get(b.id) ?? 0) || a.key.localeCompare(b.key))
+    .slice(0, UNDO_KEYS_MAX)
+    .map((i) => i.key);
+}
+
+const DAY_MS = 86_400_000;
 
 /** The most items the store gives in one read. */
 const ITEMS_MAX = 1000;

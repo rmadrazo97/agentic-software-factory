@@ -25,7 +25,9 @@ import type { ExitCode } from './errors.js';
 import {
   appTrackerLabelLine,
   formatElapsed,
+  lastMerged,
   line,
+  mergedWhat,
   REVIEW_KIT_MISSING_LINE,
   renderPlain,
   triageHasText,
@@ -152,13 +154,17 @@ export function needOf(i: {
   waitKind: string | null;
   prUrl: string | null;
   plain?: OpenItem['plain'];
+  questionCount?: number | undefined;
 }): Need | null {
   // V1 plan, item 8: the service says the factory acts next (it still checks the change): nobody waits.
   if (i.plain?.who === 'factory') return null;
-  // The list does not carry the number of questions.
-  if (i.state === 'triaged' && i.plain?.who === 'requester')
-    return { what: 'answer and accept', next: answerDraftCommand(i.key) };
-  if (i.state === 'triaged') return { what: 'accept', next: acceptCommand(i.key) };
+  if (i.state === 'triaged') {
+    // An older service gives no number of questions; that there are some shows in who acts next.
+    const asks = i.questionCount === undefined && i.plain?.who === 'requester';
+    return asks
+      ? { what: 'answer and accept', next: answerDraftCommand(i.key) }
+      : draftNext(i.key, i.questionCount ?? 0);
+  }
   if (i.runState !== 'waiting') return null;
   // The factory waits for the tests itself, unless it handed the change over meanwhile (a conflict).
   const handed = i.waitKind === 'ci' && i.plain?.who === 'owner';
@@ -260,6 +266,10 @@ export function summarizeFactoryStatus(s: FactoryStatus, more: string): string[]
     body.push(itemLine(i.key, i.app, i.title, `${what}factory retry ${i.key}`));
   }
   for (const i of running) body.push(itemLine(i.key, i.app, i.title, runningWhat(i)));
+  // Only in the lines that are left, so it never hides a request that is still open.
+  const merged = lastMerged(s).slice(0, Math.max(0, SUMMARY_MAX_LINES - 2 - body.length));
+  if (merged.length > 0) body.push('Live');
+  for (const i of merged) body.push(itemLine(i.key, i.app, i.title ?? '(no title)', mergedWhat(i)));
   // Decision 80: in local mode the mode line comes first, above the verdict (protections are off;
   // absent in cloud mode and from an older service).
   const lines = topDown(head, body, more);

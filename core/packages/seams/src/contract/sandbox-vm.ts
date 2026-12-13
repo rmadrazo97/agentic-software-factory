@@ -1,4 +1,4 @@
-// sandboxVmContract (plan §4): the PoC VM's own guarantees. Needs root and `sshd` (the CI `sshd`
+// sandboxVmContract (plan §4): the PoC VM's own guarantees. Needs root and `sshd` (the CI `checks`
 // job sets ASF_ROOT_TESTS=1); skipped otherwise. There is no fake for it: it tests the VM.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';

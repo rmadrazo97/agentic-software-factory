@@ -5,6 +5,7 @@ import {
   briefSha256,
   type DraftBrief,
   type Repo,
+  UNDO_KEYS_MAX,
   type UndoInput,
   type UndoOutput,
   UndoOutputSchema,
@@ -219,6 +220,81 @@ describe.skipIf(!hasDatabase)('undo', () => {
       w.http.call('accept', { ...input, version: u.version, sha256: u.sha256 }, caller());
     expect(await refusal(accept(first))).toBe('conflict stale-version');
     expect(await accept(again)).toMatchObject({ state: 'queued' });
+  }, 60_000);
+
+  it('asked again by another person: they get their own request, and the first one is as it was', async () => {
+    const w = await world('undo_other_person');
+    const { key } = await changed(w);
+    const first = await w.undo({ key });
+    const { id } = await w.db.store.personId(4242);
+    const other = { ...caller(), person: { opaqueId: id, level: 'ship' } } as ReturnType<typeof caller>;
+    const second = await handleUndo(w.t.ctx, { key }, other);
+    if (first.state !== 'triaged' || second.state !== 'triaged') throw new Error('state');
+    expect(second.key).not.toBe(first.key);
+    expect(await handleUndo(w.t.ctx, { key }, other)).toEqual(second);
+    expect(await w.undo({ key })).toEqual(first);
+  }, 60_000);
+
+  it('the issue of a request says nothing that goes out of date when the app moves on', async () => {
+    const w = await world('undo_issue');
+    const { before, key, commit } = await changed(w);
+    for (const input of [{ key }, { app: 'my-app', to: before }]) {
+      const out = await w.undo(input);
+      if (out.state !== 'triaged') throw new Error(out.state);
+      const { body } = await w.t.ctx.tracker.rawText(out.key);
+      expect(body).toContain(('key' in input ? commit : before).slice(0, 12));
+      const { sha } = await w.forge.defaultBranch(w.repo);
+      expect(body).not.toContain(sha.slice(0, 12));
+      expect(body).not.toMatch(/\d+ changes/);
+    }
+  }, 60_000);
+
+  it('going back names the requests it takes out, newest first, and not the one of that version', async () => {
+    const w = await world('undo_keys');
+    const at = await w.push({ 'b.ts': 'b\n' });
+    await w.merged(at);
+    const one = await w.merged(await w.push({ 'c.ts': 'c\n' }));
+    await w.push({ 'd.ts': 'd\n' }); // nobody's request
+    const two = await w.merged(await w.push({ 'e.ts': 'e\n' }));
+    const out = await w.undo({ app: 'my-app', to: at });
+    if (out.state !== 'triaged') throw new Error(out.state);
+    const brief = await w.db.store.getLatestBrief((await w.db.store.getWorkItemByKey(out.key))?.id as string);
+    expect(brief?.body.undo).toMatchObject({ kind: 'go-back', changes: 3, keys: [two, one] });
+  }, 60_000);
+
+  it('two apps in one repo, and more requests than an undo names: the newest of this app', async () => {
+    const w = await world('undo_keys_many');
+    const at = await w.push({ 'b.ts': 'b\n' });
+    const one = await w.merged(await w.push({ 'c.ts': 'c\n' }));
+    const two = await w.merged(await w.push({ 'e.ts': 'e\n' }));
+    const { store } = w.t.ctx;
+    const [digestRows, getWorkItems] = [store.digestRows.bind(store), store.getWorkItems.bind(store)];
+    const others = new Map<string, WorkItem>();
+    store.digestRows = async (i) => {
+      const rows = await digestRows(i);
+      const [first] = rows;
+      const item = first?.workItemId ? await store.getWorkItem(first.workItemId) : null;
+      if (!first || !item) throw new Error('no row');
+      for (let n = 0; n < UNDO_KEYS_MAX; n++) {
+        others.set(`other-${n}`, { ...item, id: `other-${n}`, app: 'other-app', key: `GH-9${n}` });
+      }
+      for (let n = 0; n < UNDO_KEYS_MAX; n++) {
+        others.set(`mine-${n}`, { ...item, id: `mine-${n}`, key: `GH-8${n}` });
+      }
+      return [...[...others.keys()].map((workItemId) => ({ ...first, workItemId })), ...rows];
+    };
+    store.getWorkItems = async (ids) => {
+      expect(ids.length).toBeLessThanOrEqual(1000); // the store takes no more
+      const known = ids.flatMap((id) => others.get(id) ?? []);
+      return [...known, ...(await getWorkItems(ids.filter((id) => !others.has(id))))];
+    };
+    const out = await w.undo({ app: 'my-app', to: at });
+    if (out.state !== 'triaged') throw new Error(out.state);
+    const brief = await w.db.store.getLatestBrief((await w.db.store.getWorkItemByKey(out.key))?.id as string);
+    const keys = brief?.body.undo?.kind === 'go-back' ? (brief.body.undo.keys ?? []) : [];
+    expect(keys).toHaveLength(UNDO_KEYS_MAX);
+    expect(keys.slice(0, 2)).toEqual([two, one]);
+    expect(keys.filter((k) => k.startsWith('GH-9'))).toEqual([]);
   }, 60_000);
 
   it('asked twice at once: one request', async () => {

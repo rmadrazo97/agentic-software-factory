@@ -5,11 +5,13 @@
 // months, sent or not); the digest's rows and the once-per-week post claim.
 import {
   briefSha256,
+  ClassifiedDraftSchema,
   EXPORT_LOCK,
   type ExportBatch,
   type LogEntryInput,
   type Store,
   type StoreQueries,
+  undoBrief,
 } from '@asf/api';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -21,6 +23,7 @@ import {
   createItem,
   DAY,
   freshDatabase,
+  newRun,
   OWNER,
   queuedRun,
   type TestDb,
@@ -459,6 +462,78 @@ describe.skipIf(!baseUrl)('observation queries', () => {
         ...(await s.listLog({ workItemId: live.item.id })),
       ];
       expect(logAfter.slice(0, logBefore.length)).toEqual(logBefore);
+    });
+
+    it('an accepted undo keeps what it took back and no text, so that change never reads as live again', async () => {
+      const sha = (c: string) => c.repeat(40);
+      const body = undoBrief({ kind: 'take-back', key: 'GH-1', commit: sha('a'), head: sha('b'), tree: sha('c') });
+      const drafted = async () => {
+        const item = await createItem(s);
+        const b = await s.insertDraftBrief({
+          workItemId: item.id,
+          body: ClassifiedDraftSchema.parse(body),
+          sha256: briefSha256(body),
+          expiresAt: new Date(Date.now() + 14 * DAY),
+          actor: 'service',
+        });
+        await backdate('briefs', b.id, 400);
+        return { item, b };
+      };
+      const merged = async () => {
+        const { item, b } = await drafted();
+        const { run } = await s.acceptBrief({
+          briefId: b.id,
+          version: b.version,
+          sha256: b.sha256,
+          acceptedBy: OWNER,
+          at: new Date(),
+          run: newRun(item),
+          actor: 'service',
+        });
+        await withAdmin(db.url, async (c) => {
+          await c.query("UPDATE runs SET state = 'done' WHERE id = $1", [run.id]);
+          await c.query("UPDATE work_items SET state = 'merged' WHERE id = $1", [item.id]);
+        });
+        const log = () =>
+          s.appendLog({
+            event: 'merge.decision',
+            data: { tier: 'full-review', merged: true, check: 'merged', mergeSha: sha('d') },
+            workItemId: item.id,
+            runId: run.id,
+            stepId: null,
+            decision: 'ok',
+            reason: null,
+            actor: 'service',
+          });
+        return { key: item.key, id: item.id, brief: b, log };
+      };
+      const before = (await s.mergedUndos()).length;
+      const { b: draft } = await drafted();
+      const [first, second] = [await merged(), await merged()];
+      const order = async () => (await s.mergedUndos()).slice(0, 2).map((u) => u.key);
+      // With the row of neither merge left: as they were asked for.
+      expect(await order()).toEqual([second.key, first.key]);
+      await second.log();
+      await first.log();
+      // Written again after its merge: that makes the merge no newer.
+      await withAdmin(db.url, (c) => c.query('UPDATE work_items SET updated_at = now() WHERE id = $1', [second.id]));
+      expect(await order()).toEqual([first.key, second.key]);
+
+      await s.redactBriefs({ olderThan: new Date(Date.now() - 30 * DAY) });
+      const kept = await s.getBrief(first.brief.id);
+      expect(kept).toMatchObject({ sha256: first.brief.sha256, redactedAt: expect.any(Date) });
+      expect(kept?.body).toEqual({ undo: body.undo });
+      // One nobody accepted took nothing back.
+      expect((await s.getBrief(draft.id))?.body).toEqual({});
+      const undos = await s.mergedUndos();
+      expect(undos).toHaveLength(before + 2);
+      expect(undos.slice(0, 2)).toEqual([first, second].map(({ key }) => ({ key, undo: body.undo })));
+      // The database keeps any other word out of a redacted body.
+      await expect(
+        withAdmin(db.url, (c) =>
+          c.query(`UPDATE briefs SET body = body || '{"title":"x"}' WHERE id = $1`, [first.brief.id]),
+        ),
+      ).rejects.toThrow(/briefs_redacted_body/);
     });
 
     it('review m3: the database clock is a backstop when the service clock runs behind', async () => {

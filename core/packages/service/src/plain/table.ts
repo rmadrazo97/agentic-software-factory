@@ -181,6 +181,9 @@ export const STATES = {
   'handed-on': nobody('Closed: a new request carries on with the changes that were asked for'),
 } as const satisfies Record<string, Row>;
 
+/** A merged change that a merged undo took out again: `by` is that undo's request. */
+export const takenBackRow = (by: string): Row => nobody(`Taken back by ${by}`);
+
 /** What started the fix in progress. */
 export type Fix = Pick<LogEventData<'fix.started'>, 'cause' | 'by'>;
 const FIX_WHY: Readonly<Record<Fix['cause'], string>> = {

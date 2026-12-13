@@ -245,6 +245,18 @@ export const OpenItemRowSchema = z
     ...V07StatusFields,
     ...VerifyIncompleteStatusField,
     ...PlainStatusFields,
+    /**
+     * How many questions the draft that waits for its first accept leaves open (0: none): with some, it is
+     * accepted with their answers (`adjust`). Absent: no such draft, one this door does not show, or an
+     * older service.
+     */
+    questionCount: z.number().int().nonnegative().optional(),
+    /**
+     * The request whose merged undo took this merged request's change out again; `plain.text` then says
+     * so ("Taken back by GH-5"), `state` stays `merged` and there is no `progress`. Absent: the change is
+     * live, or an older service.
+     */
+    takenBackBy: WorkItemKeySchema.optional(),
   })
   .strict();
 export type OpenItemRow = z.infer<typeof OpenItemRowSchema>;
@@ -2081,8 +2093,8 @@ export const OPTIONAL_ACTION_NAMES = Object.keys(OPTIONAL_ACTIONS) as OptionalAc
  * it must see to it that nothing runs until a person accepts that brief (`accept`, with its proof; for
  * the standing rules, `AutoAcceptInput.undo`), and that nothing merges until the pull request is
  * approved on GitHub. CLI only: undo from chat or the console needs its own decision
- * (`context/security.md`). On neither list above until the service has a handler for it, so no door
- * serves it yet; `levelAs` is the action whose level it needs (Ship, as `replay`).
+ * (`context/security.md`). The service serves it (`/v1/undo`), and it is on neither list above, so the
+ * other doors never learn of it; `levelAs` is the action whose level it needs (Ship, as `replay`).
  */
 export const UNDO_ACTION = {
   ...action({

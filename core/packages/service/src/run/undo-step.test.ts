@@ -9,7 +9,7 @@ import {
   type UndoInput,
   undoBrief,
 } from '@asf/api';
-import { git } from '@asf/seams';
+import { git, readTar, tarFromEntries } from '@asf/seams';
 import { FakeTracker } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Publisher } from '../context.js';
@@ -18,7 +18,7 @@ import { handleUndo, prepareUndo } from '../intake/undo.js';
 import { createPublisher } from '../publish/publisher.js';
 import { finishMerged } from '../review/merge.js';
 import { needsPersonToMerge } from '../review/needs-person.js';
-import { caller, DEPLOY, hasDatabase, makeWorld, OWNER, queuedRun, type World } from './testing/env.js';
+import { caller, DAY, DEPLOY, hasDatabase, makeWorld, OWNER, queuedRun, type World } from './testing/env.js';
 
 let w: World | undefined;
 afterEach(async () => {
@@ -133,6 +133,41 @@ describe.skipIf(!hasDatabase)('the undo step', () => {
     await through({ key });
     expect(await branchFile(w, 'main', 'a.ts')).toBe('ONE\ntwo\nthree\nfour\nFIVE\n');
     expect(await branchFile(w, 'main', 'b.ts')).toBe('b\n');
+
+    // `status` says which of them are live, the same in the list and for one request.
+    const says = async (k: string) => {
+      const one = ACTIONS.status.output.parse(await w.http.call('status', { key: k }));
+      const all = ACTIONS.status.output.parse(await w.http.call('status', {}));
+      if (one.kind !== 'item' || all.kind !== 'factory') throw new Error('kind');
+      const row = all.merged?.find((i) => i.key === k);
+      expect([row?.state, row?.takenBackBy, row?.plain]).toEqual(['merged', one.item.takenBackBy, one.item.plain]);
+      const live = one.item.takenBackBy ? undefined : { percent: 100, step: 'live' };
+      expect([one.item.progress, row?.progress]).toEqual([live, live]);
+      return [one.item.takenBackBy, one.item.plain?.text];
+    };
+    const LIVE = [undefined, 'Merged'];
+    const by = (k: string) => [k, `Taken back by ${k}`];
+    const version = (await forge.defaultBranch(repo)).sha;
+    const first = await through({ app: 'my-app', to: undo.commit });
+    const second = await through({ key: first });
+    expect(await says(first)).toEqual(by(second));
+    const third = await through({ key: second });
+    expect([await says(first), await says(second), await says(third)]).toEqual([LIVE, by(third), LIVE]);
+    // Going back to a version takes back every request merged after it.
+    const back = await through({ app: 'my-app', to: version });
+    for (const k of [first, second, third]) expect(await says(k)).toEqual(by(back));
+    expect(await says(key)).not.toEqual(LIVE);
+    // That undone as well: each is as it was before.
+    const last = await through({ key: back });
+    const now = [by(last), LIVE, by(third)];
+    expect([await says(back), await says(first), await says(second)]).toEqual(now);
+    // Nor does it change once the words of every brief are gone.
+    const inTheFuture = new Date(Date.now() + DAY);
+    expect(await store.redactBriefs({ olderThan: inTheFuture })).toBe(7);
+    const item = await store.getWorkItemByKey(first);
+    const body = (await store.getAcceptedBrief(item?.id as string))?.body;
+    expect(Object.keys(body ?? {})).toEqual(['undo']);
+    expect([await says(back), await says(first), await says(second)]).toEqual(now);
   }, 60_000);
 
   it('goes back to a version, and not when another number of changes would go away', async () => {
@@ -275,6 +310,40 @@ describe.skipIf(!hasDatabase)('the undo step', () => {
       headSha: pushed?.headSha,
       prNumber: expect.any(Number),
     });
+  }, 60_000);
+
+  it('a pushed commit with other files than the accepted ones gets no pull request', async () => {
+    const { w, undo } = await undoWorld('undo_pushed_other');
+    const { run } = await queuedRun(w, draftOf(undo));
+    const open = w.forge.openOrUpdatePR.bind(w.forge);
+    w.forge.openOrUpdatePR = async () => {
+      const fromSha = await w.forge.pushAs(w.repo, run.branch, { authorId: OWNER.id, files: { 'extra.ts': 'x\n' } });
+      await w.store.updateRun(run.id, { headSha: fromSha });
+      await w.store.requeueRun({ runId: run.id, fromSha, stepCapMs: 60_000, now: new Date(), actor: 'service' });
+      throw new Error('gone');
+    };
+    await w.run.worker.tick();
+    w.forge.openOrUpdatePR = open;
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'queued', prNumber: null });
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'preflight', prNumber: null });
+    const ended = await w.store.latestRunLog({ runId: run.id, event: 'run.transition' });
+    expect(ended?.data).toMatchObject({ to: 'failed', check: 'undo-moved' });
+  }, 60_000);
+
+  it('other files than the accepted ones at the last moment: nothing is pushed', async () => {
+    const { w, undo } = await undoWorld('undo_other_files');
+    const { run } = await queuedRun(w, draftOf(undo));
+    const { publisher } = w.ctx;
+    const publish = publisher.publishStep.bind(publisher);
+    publisher.publishStep = async (runId, stepId, worktree, extras) => {
+      const entries = await readTar(worktree);
+      const a = entries.find((e) => e.path === 'a.ts') as { content: Buffer };
+      a.content = Buffer.from('other\n');
+      return publish(runId, stepId, tarFromEntries(entries), extras);
+    };
+    await w.run.worker.tick();
+    await expectMoved(w, run.id);
   }, 60_000);
 
   it('published just before a crash: straight to CI, not worked out again', async () => {

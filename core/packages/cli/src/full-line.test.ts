@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ACTION_NAMES, ACTIONS, ApiError, type BriefBody, V03_ACTION_ERRORS } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { answerDraftCommand, answerRunCommand } from './answer-command.js';
 import { renderAskReply } from './commands/ask.js';
 import { buildProgram, CLI_COMMAND_OF, main } from './program.js';
 import { realDeps } from './real-deps.js';
@@ -172,9 +173,21 @@ describe('factory answer', () => {
       const i = { key: 'ASF-9', state: 'triaged', runState: null, waitKind: null, prUrl: null };
       expect(needOf({ ...i, plain: draft().item.plain })?.next).toBe('factory adjust ASF-9 --answer 1="<text>" ...');
       expect(needOf(i)?.next).toBe('factory accept ASF-9');
+      // With the number of questions, the list names the same command, also where the owner answers them.
+      const owner = { text: 'Waiting for the owner to accept the plan', who: 'owner' as const };
+      expect(needOf({ ...i, plain: owner, questionCount: 2 })?.next).toBe(ADJUST);
+      expect(needOf({ ...i, plain: draft().item.plain, questionCount: 2 })?.next).toBe(ADJUST);
+      expect(needOf({ ...i, plain: owner, questionCount: 0 })?.next).toBe('factory accept ASF-9');
       // The changed plan of a run is accepted: `adjust` refuses it.
       expect(renderItemHeader(draft('running'), new Date(T0))).toContain('waiting for you: factory accept ASF-9');
     });
+  });
+
+  it('a command is only built for a well-formed key', () => {
+    for (const build of [answerRunCommand, answerDraftCommand]) {
+      expect(build('ASF-9')).toContain(' ASF-9');
+      expect(() => build('ASF-9; rm -rf /')).toThrow();
+    }
   });
 
   it('prints each v0.3 refusal with its rule and what to do', async () => {

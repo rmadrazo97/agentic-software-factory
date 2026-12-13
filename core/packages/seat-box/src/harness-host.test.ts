@@ -1,7 +1,7 @@
 // The seat-box host over the real `vm/asf-seat-runner`, run directly in its `user` mode (the
 // caller's identity: no home reset, kill by session and folder). What root mode adds (the run
 // user, the home reset, the pinned binary's ownership) is `vm/asf-seat-runner.test.sh`'s, run as
-// root here when possible and in CI's `sshd` job.
+// root here when possible and in CI's `checks` job.
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,

@@ -329,6 +329,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
             exp.classes.every((c) => c === 'other-app' || c === 'kept-other-app');
           return refuse(ids, otherApp ? 'outside-app' : exp.check, exp.paths);
         }
+        if (extras.tree !== undefined && exp.tree !== extras.tree) return { kind: 'other-tree' };
         // v1.x MAP: a change outside the run's app roots opens and updates no pull request.
         const outside = outsideAppPaths(config, repo, [run.app], exp.changedPaths);
         if (outside.length > 0) return refuse(ids, 'outside-app', outside);

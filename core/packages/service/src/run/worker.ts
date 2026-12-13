@@ -754,7 +754,10 @@ export class Worker {
     const done = held.acquired ? held.value : null;
     if (!done) return;
     if (!done.worktree) return refuse(done.why);
-    const pub = await this.publish(run, done.stepId, done.worktree);
+    // The publisher compares the tree too: the settings may change in between, and a commit pushed before a
+    // crash is taken by its ID alone.
+    const pub = await this.publish(run, done.stepId, done.worktree, null, undo.tree);
+    if (pub !== 'ended' && pub?.kind === 'other-tree') return refuse('tree');
     // Redone after a crash that came between its push and its pull request: nothing is left to push.
     if ((await this.published(run.id, pub, run.headSha !== null)) === 'ok') await this.toCi(run.id);
   }
@@ -1431,6 +1434,7 @@ export class Worker {
     stepId: string,
     worktree: Readable,
     report: StepReport | null = null,
+    tree?: string,
   ): Promise<PublishOutcome> {
     const ctx = this.ctx();
     // Decided while still held: a kill waiting on this publish has not cancelled the run yet.
@@ -1438,7 +1442,11 @@ export class Worker {
       const ended = async () => signal.aborted || !(await this.stillRunning(run.id));
       if (await ended()) return 'ended' as const;
       try {
-        return await ctx.publisher.publishStep(run.id, stepId, worktree, { report, signal });
+        return await ctx.publisher.publishStep(run.id, stepId, worktree, {
+          report,
+          signal,
+          ...(tree !== undefined ? { tree } : {}),
+        });
       } catch (err) {
         // The publisher refuses (`run-ended`) once a kill landed: the kill's doing, not an error.
         if (await ended()) return 'ended' as const;

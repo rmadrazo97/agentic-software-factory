@@ -12,6 +12,7 @@ import { type BriefBody, type BriefUndo, BriefUndoSchema } from './steps.js';
 export const UNDO_LIMITS = { rows: 100, title: 300, path: 4096 } as const;
 
 const short = (sha: string) => sha.slice(0, 12);
+const utcMinute = (at: string) => `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 const STAYS =
   'Files the factory may not change (.github, .factory, CODEOWNERS and the like) stay as they are. This is about code only: data, uploaded files and sent messages stay.';
 
@@ -38,7 +39,7 @@ export function undoBrief(u: BriefUndo): BriefBody {
       undo,
     };
   }
-  const at = `${new Date(undo.at).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  const at = utcMinute(undo.at);
   const gone = undo.changes === 1 ? 'the 1 change' : `the ${undo.changes} changes`;
   return {
     route: 'direct',
@@ -51,6 +52,18 @@ export function undoBrief(u: BriefUndo): BriefBody {
     questions: [],
     undo,
   };
+}
+
+/**
+ * What the request's issue says. The factory never edits an issue, and the same request gets a new brief
+ * when the app moves on before it is accepted: so no head and no count here, which the brief has.
+ */
+export function undoIssueText(u: BriefUndo): string {
+  const what =
+    u.kind === 'take-back'
+      ? `Take back the change of ${u.key} (commit ${short(u.commit)}) and keep the work merged after it.`
+      : `Go back to the version of ${utcMinute(u.at)} (commit ${short(u.commit)}) and take out what was merged after it.`;
+  return `${what} No agent writes code. ${STAYS} The plan that waits for an accept says which version of the app it was worked out on.`;
 }
 
 // ---- the `undo` action ----

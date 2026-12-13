@@ -1,7 +1,7 @@
 // V6-6's acceptance for `vm/asf-seat-runner`, from the package's own test run: shellcheck, and
 // the script's own tests (`vm/asf-seat-runner.test.sh`). Its root cases (the run user, the home
 // reset, the pinned binary's ownership, the kill by user) run only with ASF_ROOT_TESTS=1 as root,
-// as in CI's `sshd` job; otherwise they are reported as skipped, never as passed.
+// as in CI's `checks` job; otherwise they are reported as skipped, never as passed.
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -33,5 +33,5 @@ describe('vm/asf-seat-runner', () => {
     if (!rootCases) expect(r.stdout).toContain('skip root cases');
   });
 
-  if (!rootCases) it.skip('root cases (run with ASF_ROOT_TESTS=1 as root, as in the sshd job)', () => {});
+  if (!rootCases) it.skip('root cases (run with ASF_ROOT_TESTS=1 as root, as in the CI `checks` job)', () => {});
 });

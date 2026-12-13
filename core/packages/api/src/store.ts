@@ -71,7 +71,7 @@ import type {
   VerifyIncompleteCause,
   WaitKind,
 } from './states.js';
-import type { BriefBody, ClassifiedDraft, DraftBrief, RunStepKind } from './steps.js';
+import type { BriefBody, BriefUndo, ClassifiedDraft, DraftBrief, RunStepKind } from './steps.js';
 import type { AlertFieldValue } from './triggers.js';
 import type { IsoWeek } from './week.js';
 
@@ -642,6 +642,8 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
   /** Highest version, any status. */
   getLatestBrief(workItemId: string): Promise<Brief | null>;
   getAcceptedBrief(workItemId: string): Promise<Brief | null>;
+  /** Every merged undo with what its accepted brief takes back, the newest merge first. */
+  mergedUndos(): Promise<{ key: string; undo: BriefUndo }[]>;
   /**
    * Accept: the brief must be the latest `draft`, at `version`, with `sha256`, unexpired. Marks it
    * `accepted`, creates the run (`queued`), moves the item `triaged → queued`, logs
@@ -1029,7 +1031,8 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
    * `created_at` is before `olderThan`, or more than `TEXT_TTL_DAYS` before the database's `now()`
    * (a backstop, review m3), and whose item has no run in `BRIEF_HOLDING_RUN_STATES` (*ours*, plan
    * §13 call 3: a running or waiting run's brief waits until the run ends; a queued run's does
-   * not, review m3). `sha256`, version and acceptor stay. Returns the briefs redacted. The caller
+   * not, review m3). An accepted undo keeps `{ undo }`, which holds no text: `mergedUndos` reads
+   * it. `sha256`, version and acceptor stay. Returns the briefs redacted. The caller
    * writes `text.expired` when this or `deleteExpiredTexts` changed anything.
    */
   redactBriefs(i: { olderThan: Date }): Promise<number>;

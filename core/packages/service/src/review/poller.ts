@@ -129,7 +129,7 @@ async function pollRun(
   // AU-12, it goes on below and waits for a person (the merge refuses it `not-mergeable`; T-L3: the
   // status comment then says it conflicts, `items/updates.ts`, as no conflict comment comes).
   if (pr.mergeable === false && conflictFixOn(config.policy)) {
-    noteMergeWait(ctx, run, pr.headSha, { checking: false });
+    noteMergeWait(ctx, run, pr.headSha, { checking: false, refusal: null });
     // V1 plan, R5: on every tick, as the review wait reads them: while the conflict is with a person,
     // it is their push that ends an approval.
     await noteApproval(ctx, { run, pr, repo });
@@ -255,16 +255,18 @@ async function reviewPhase(ctx: ServiceContext, mem: PollerMemory, f: Facts): Pr
   // Only a check that still runs holds the merge: none failed already, and GitHub does not say that it conflicts.
   const running = ciState(f.checks).kind === 'pending' && !f.checks.some((c) => c.status === 'failure');
   const checking = running && f.pr.mergeable !== false;
-  noteMergeWait(ctx, f.run, f.pr.headSha, { checking });
   const outcome = await tryMerge(ctx, f, (check) => {
     const k = `${f.run.id}:${f.pr.headSha}:${check}`;
     if (mem.mergeLogged.has(k)) return false;
     mem.mergeLogged.add(k);
     return true;
   });
-  if (outcome === 'not-mergeable') {
-    noteMergeWait(ctx, f.run, f.pr.headSha, { refusal: f.pr.mergeable === false ? 'conflict' : 'rules' });
-  }
+  const seen: Parameters<typeof noteMergeWait>[3] = { checking };
+  // A conflict does not go away while a check runs. Any other merge that only waits is not refused any more.
+  if (f.pr.mergeable === false) seen.refusal = 'conflict';
+  else if (outcome === 'not-mergeable') seen.refusal = 'rules';
+  else if (outcome === 'waiting') seen.refusal = null;
+  noteMergeWait(ctx, f.run, f.pr.headSha, seen);
 }
 
 type HeadFacts = Pick<Facts, 'run' | 'pr' | 'repo'>;

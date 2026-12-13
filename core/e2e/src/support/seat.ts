@@ -6,7 +6,7 @@
 //   working folder, so this keeps those scenarios meaningful. It proves nothing about inv-51.
 // - the real seat runner (`vm/asf-seat-runner`, reached directly in its `user` mode): the harness
 //   runs in the runner's own step folder, beside an empty worktree, with the harness files there
-//   and nowhere else (scenario (bf)). User mode isolates nothing; root mode is the `sshd` CI job's.
+//   and nowhere else (scenario (bf)). User mode isolates nothing; root mode is the `checks` CI job's.
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

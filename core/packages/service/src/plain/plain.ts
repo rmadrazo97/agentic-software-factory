@@ -2,7 +2,19 @@
 // this text and none writes its own. Pure: the words are in `table.ts`, the facts come from the caller.
 import type { RunState } from '@asf/api';
 import { type Facts, stepOf, waitOf } from './progress.js';
-import { DECISIONS, FAILURES, fixWhy, READY, REASONS, type Row, refusalRow, STATES, WAITS, type Who } from './table.js';
+import {
+  DECISIONS,
+  FAILURES,
+  fixWhy,
+  READY,
+  REASONS,
+  type Row,
+  refusalRow,
+  STATES,
+  takenBackRow,
+  WAITS,
+  type Who,
+} from './table.js';
 
 export interface Plain {
   text: string;
@@ -28,7 +40,7 @@ function rowOf(f: Facts): Row {
     case 'triaged':
       return f.questions ? WAITS.answer : STATES.triaged;
     case 'merged':
-      return STATES.merged;
+      return f.takenBackBy ? takenBackRow(f.takenBackBy) : STATES.merged;
     case 'failed':
     case 'cancelled':
       return endedRow(f, f.item.state);

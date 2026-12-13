@@ -32,7 +32,7 @@ Assume every agent will be fooled and every kernel, browser and runtime has an u
 | What | Why it matters | Limit | Residual |
 |---|---|---|---|
 | The service (control plane) | Holds the App key, the model key and the root-equivalent runtime channel; parses sandbox output and webhooks | Invariant 2; webhooks are signature-checked; sandboxes cannot reach it. Outer wall: the forge's branch protection, which the App cannot change (identity: no admin, no `workflows`, pushes only to `factory/**`) | It can read mounted repos and merge whatever protection lets the App merge. So auto-merge is off by default |
-| Postgres | Briefs and the run log; no secret values | Only the service reaches it; dumps are encrypted; text expires after 30 days ([telemetry](../telemetry/README.md), Retention) | Masked text of briefs |
+| Postgres | Briefs and the run log; no secret values | Only the service reaches it; dumps are encrypted; text expires after 30 days, and of an accepted undo only what it takes back stays (request keys, commits and a date) ([telemetry](../telemetry/README.md), Retention) | Masked text of briefs |
 | A run's proxy | Holds the model key and that run's test credentials | Outside the sandbox; one per run; stopped with it | The model key |
 | Model key | Spend; client code goes to the provider | One key per client; a spend cap set at the provider; rotated after a factory-level kill | Spend up to the cap |
 | Client CI | Runs agent-written code outside the proxy | The level 3 check, extended below | Code on a factory branch can leave through CI |

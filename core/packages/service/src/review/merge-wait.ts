@@ -9,8 +9,11 @@ export interface MergeWait {
   headSha: string;
   /** The merge waits only for a running check. */
   checking: boolean;
-  /** Why the last try was refused `not-mergeable`: the change conflicts, or GitHub's own rules. Absent: not tried. */
-  refusal?: 'conflict' | 'rules';
+  /**
+   * Why the last try was refused `not-mergeable`: the change conflicts, or GitHub's own rules. Null or
+   * absent: it was not refused, or no longer is.
+   */
+  refusal?: 'conflict' | 'rules' | null;
 }
 
 const byStore = new WeakMap<object, Map<string, MergeWait>>();

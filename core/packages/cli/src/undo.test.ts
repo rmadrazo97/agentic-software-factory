@@ -253,7 +253,7 @@ describe('factory undo', () => {
 
 describe('factory accept of an undo (V1 plan, item 7)', () => {
   it('shows what the hash covers beside the words, and accepts it', async () => {
-    for (const undo of [TAKE_BACK, GO_BACK]) {
+    for (const undo of [TAKE_BACK, { ...GO_BACK, keys: ['GH-14', 'GH-13'] }]) {
       serve(worked(undo), undo);
       t.answers.push('GH-31');
       expect(await t.run('accept', 'GH-31')).toBe(0);
@@ -263,7 +263,7 @@ describe('factory accept of an undo (V1 plan, item 7)', () => {
       `Undo (by git, on commit ${HEAD})\n  takes back GH-12: commit ${COMMIT}\n  result: git tree ${TREE}`,
     );
     expect(t.stdout()).toContain(
-      `  goes back to commit ${VERSION} of 2026-12-08 13:53 UTC (2026-12-08T14:53:00+01:00): 2 changes out`,
+      `  goes back to commit ${VERSION} of 2026-12-08 13:53 UTC (2026-12-08T14:53:00+01:00): 2 changes out\n  takes back GH-14, GH-13\n  result`,
     );
   });
 

@@ -134,8 +134,8 @@ export async function requestOriginFor(
 /**
  * Makes the tracker item and records it. `i.draft`, the service's own brief (an undo's), is stored with
  * it in one transaction: an item without a draft is triage's, so an agent would write its brief. Asked
- * again with the same draft (the answer was lost, or read and left), the request that waits already is
- * the answer. The same undo worked out anew (the app moved on) is that request's next draft, which
+ * again by the same person with the same draft (the answer was lost, or read and left), the request that
+ * waits already is the answer; another person gets their own. The same undo worked out anew (the app moved on) is that request's next draft, which
  * supersedes the one that waits: no second issue. `version` is that brief's, 0 without one. When the store fails here, the new issue stays
  * in the tracker, which closes nothing (inv-73): the poll records it as any issue that the factory's App
  * wrote, gated, so a person must accept it.
@@ -156,7 +156,7 @@ export async function requestInTracker(
     actor: 'service' as const,
   });
   return serialItems(ctx.tracker, async () => {
-    const waits = i.draft ? await waitingRequest(ctx, i.app, i.draft) : null;
+    const waits = i.draft ? await waitingRequest(ctx, { app: i.app, requester }, i.draft) : null;
     if (waits && 'version' in waits) return waits;
     if (waits && i.draft) {
       const { version } = await ctx.store.insertDraftBrief(draftOf(waits.workItemId, i.draft));
@@ -193,16 +193,16 @@ export async function requestInTracker(
   });
 }
 
-/** The open request whose draft is this brief, else one whose draft is the same undo, worked out earlier. */
+/** The requester's open request whose draft is this brief, else one whose draft is the same undo, worked out earlier. */
 async function waitingRequest(
   ctx: ServiceContext,
-  app: string,
+  of: { app: string; requester: string },
   draft: ClassifiedDraft,
 ): Promise<{ key: string; version: number } | { key: string; workItemId: string } | null> {
   const now = ctx.clock.now();
   const sha256 = briefSha256(draft);
   let older: { key: string; workItemId: string } | null = null;
-  for (const item of await ctx.store.listWorkItems({ states: ['triaged'], app })) {
+  for (const item of await ctx.store.listWorkItems({ states: ['triaged'], ...of })) {
     const b = await ctx.store.getLatestBrief(item.id);
     if (b?.status !== 'draft' || b.redactedAt || b.expiresAt <= now) continue;
     if (b.sha256 === sha256) return { key: item.key, version: b.version };
