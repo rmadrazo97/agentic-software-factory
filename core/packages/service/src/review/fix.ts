@@ -3,7 +3,6 @@
 // goes back to waiting on CI (then verify again).
 
 import type { Readable } from 'node:stream';
-import { stripVTControlCharacters } from 'node:util';
 import {
   canMoveItem,
   type EffectiveConfig,
@@ -32,11 +31,12 @@ import {
 import type { ServiceContext } from '../context.js';
 import { createFollowUp } from '../items/follow-up.js';
 import { trackerUpdatesOf } from '../items/updates.js';
-import { blockedComment, parkBlocked } from '../run/blocked.js';
 import { lockedPack } from '../run/checks.js';
 import { levelGate } from '../run/level.js';
 import { deferRun } from '../run/proxy-lost.js';
 import { checkWriteScope } from '../run/scope.js';
+import { keepReport, memoryForFix } from '../run/short-memory.js';
+import { cut, maskPlain } from '../run/untrusted-text.js';
 import { isUndoRun } from './needs-person.js';
 import { inline } from './render.js';
 import { type Check, type FixBudget, fixAllowed, fixBudget, fixCountsOf, fixFits } from './rules.js';
@@ -46,6 +46,7 @@ import {
   ciWaitExpiry,
   errorName,
   failRun,
+  parkFix,
   publishReason,
   runIs,
   runRow,
@@ -85,21 +86,8 @@ function isParked(run: Run): boolean {
   return run.verifyIncomplete !== null && run.verifyIncomplete !== undefined;
 }
 
-/** Cut to `max` UTF-16 units without splitting a surrogate pair. */
-function cut(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const end = /[\uD800-\uDBFF]/.test(text.charAt(max - 1)) ? max - 1 : max;
-  return text.slice(0, end);
-}
-
 /** A check's name as the fix step sees it: the same in `failedChecks` and `failures`. */
 const checkName = (name: string) => inline(name, STEP_LIMITS.checkName) || 'check';
-
-/**
- * Untrusted CI text, masked without its terminal codes. A colour right before a token hides it from the
- * mask, so the codes go; the strip can take a token's first letter too, so the mask also runs before it.
- */
-const maskCi = (text: string) => mask(stripVTControlCharacters(mask(text))).trim();
 
 /**
  * The fix kit's line that labels `failures` as data (`packs/core/kit/fix.md`). A run's step gets its kit
@@ -122,17 +110,17 @@ function failureInput(a: FailureAnnotation): Failures[number] {
   // A message at the forge's limit was cut before any mask: its end may be half a secret, so the last
   // word goes, with the digits before it (a card number in groups; see `FailureAnnotation`). Masked
   // first: the drop could take the end of a whole secret, and the mask would miss the rest.
-  const masked = maskCi(a.message);
+  const masked = maskPlain(a.message);
   const message =
     a.message.length >= FAILURE_ANNOTATION_LIMITS.message
       ? masked.replace(/\S+$/, '').replace(/[\d\s-]+$/, '')
       : masked;
-  const path = FAILURE_PATH.safeParse(maskCi(a.path));
+  const path = FAILURE_PATH.safeParse(maskPlain(a.path));
   return {
     check: checkName(a.check),
     path: path.success ? path.data : null,
     line: a.line !== null && Number.isSafeInteger(a.line) && a.line > 0 ? a.line : null,
-    title: cut(maskCi((a.title ?? '').replace(/\s+/g, ' ')), STEP_LIMITS.failureTitle) || null,
+    title: cut(maskPlain((a.title ?? '').replace(/\s+/g, ' ')), STEP_LIMITS.failureTitle) || null,
     message: cut(message, STEP_LIMITS.failureMessage) || '(no message)',
   };
 }
@@ -228,6 +216,7 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
 
   // Item 3b: read after the checks above, so a run they hold back costs no forge request on each tick.
   const failures = await readFailures(ctx, f, run.headSha);
+  const memory = await memoryForFix(ctx, f);
   const input: FixInput = FixInputSchema.parse({
     kind: 'fix',
     key: f.item.key,
@@ -238,6 +227,7 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
       .map((c) => ({ name: checkName(c.name), conclusion: c.status })),
     ...(failures.length > 0 ? { failures } : {}),
     ...(reviewText !== undefined ? { reviewText } : {}),
+    ...memory,
   });
 
   const fixSteps = run.fixSteps + 1;
@@ -336,26 +326,15 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   // Issue #12: the check that failed it (no structured result, or one that does not parse).
   if (!report?.success) return failRun(ctx, run.id, 'harness', report ? 'report-parse' : 'no-report');
   if (report.data.blocker) {
-    // GH-143: a blocker no fix can clear. Nothing is published; the run parks `waiting (blocked)`
-    // (the fix still counts toward the budget), and one fixed-text comment gives the masked reason.
-    let masked: string;
-    try {
-      masked = await parkBlocked(ctx, run, result.stepId, 'fix', report.data.blocker);
-    } catch (err) {
-      if (err instanceof StoreConflictError && err.code === 'state') return; // killed meanwhile
-      ctx.log.warn('review.block_failed', { runId: run.id, error: errorName(err) });
-      return failRun(ctx, run.id, 'harness', 'park-failed');
-    }
-    await ctx.forge
-      .comment(f.repo, f.pr.number, blockedComment(masked))
-      .catch(() => ctx.log.warn('review.comment_failed', { runId: run.id }));
-    return;
+    // It still counts toward the fix budget.
+    return parkFix(ctx, f, result.stepId, report.data.blocker);
   }
   const p = await publish(report.data);
   if (p === 'ended') return;
   if (!p) return failRun(ctx, run.id, 'sandbox', result.worktree ? undefined : 'no-worktree');
   if (p.kind === 'refused') return failRun(ctx, run.id, publishReason(p.check));
   // `unchanged`: the fix changed nothing. It still counts; CI and verify read the same head again.
+  await keepReport(ctx, run.id, result.stepId, report.data, { outcome: p.kind, cause: f.cause });
 
   const summary = mask(report.data.summary);
   const tests = report.data.testsRun.map(

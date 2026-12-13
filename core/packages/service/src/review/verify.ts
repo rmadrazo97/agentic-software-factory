@@ -51,6 +51,7 @@ import { serviceAcceptOf } from '../intake/auto-accept.js';
 import { appRelativeFiles, appTier, outsideAppPaths } from '../mounts.js';
 import { postStampedComment } from '../publish/stamp.js';
 import { verifyTurnsFor } from '../run/limits.js';
+import { memoryForVerify } from '../run/short-memory.js';
 // AU-8: the listed local skills are read with the factory files.
 import { readFactoryFilesAt } from '../skills/read.js';
 import { recordExplain } from '../visuals/explain.js'; // AU-20
@@ -118,6 +119,8 @@ export interface HeadReview {
   baseSha: string;
   brief: Pick<DraftBrief, 'title' | 'intent' | 'acceptance'>;
   budgetMs: number;
+  /** The owner's answers, for a run's own verify only (`startVerify`). */
+  answers?: VerifyInput['answers'];
   /** Globs the checkout takes from the protected head (`SESSION_VERIFY_OVERLAY`); session heads only. */
   overlayProtected?: readonly string[];
   /** The run's item route (v0.3): `program` forces full review. Absent for a session head. */
@@ -164,6 +167,7 @@ export async function runVerifyStep(
     checks: h.checks.map((c) => ({ name: inline(c.name, STEP_LIMITS.checkName) || 'check', status: c.status })),
     // v0.3 §3.1 step 7 (V3-15 fix): a Spec-route run's verify reads the spec the build worked to.
     ...(h.route === 'spec' ? { specPath: specPath(h.key) } : {}),
+    ...(h.answers ? { answers: h.answers } : {}),
   });
   const outcome = await runStep(ctx, {
     kind: 'verify',
@@ -351,6 +355,7 @@ export async function startVerify(ctx: ServiceContext, v: VerifyRequest): Promis
     route: v.item.route,
     origin: originOf(v.item),
     launch: launchFacts(v.item),
+    ...(await memoryForVerify(ctx, v)),
   };
   const { outcome, truncated, turns } = await runVerifyStep(ctx, head);
   // Paused before the step began: the run still waits on CI and is verified after `resume`.

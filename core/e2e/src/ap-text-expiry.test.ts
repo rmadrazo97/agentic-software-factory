@@ -35,11 +35,12 @@ describe.skipIf(!hasDatabase)('(ap) text expiry', () => {
     expect((await w.item(failed.key)).item.state).toBe('failed');
     w.script('edit');
 
-    // v0.8 (inv-70): the request text is in the tracker, so `run_text` holds none; a build report
+    // v0.8 (inv-70): the request text is in the tracker, so `run_text` holds none of it; a build report
     // and a review brief go to the pull request (the repo's record, outside this job: plan-v0.4 §7)
-    // and only their codes to the log. The briefs are the text that expires here.
+    // and only their codes to the log. Short memory: the published build's masked report is kept too,
+    // so a fix can be told of it. It and the briefs are the text that expires here.
     const before = await textRows(w);
-    expect(before).toEqual({});
+    expect(before).toEqual({ report: 1 });
     const eventsOf = async (key: string) => {
       const s = await w.item(key);
       return s.events.map((e) => `${e.at}:${e.event}`);

@@ -10,10 +10,13 @@ import {
   type Run,
   type RunFailCheck,
   type RunReason,
+  type StepBlocker,
   StoreConflictError,
   TERMINAL_RUN_STATES,
 } from '@asf/api';
+import type { Pr, Repo } from '@asf/seams';
 import { type RunStepRequest, type RunStepResult, type ServiceContext, StartRefused, StepPaused } from '../context.js';
+import { blockedComment, parkBlocked } from '../run/blocked.js';
 import { SandboxStartRefused, StepDeferred } from '../run/places.js';
 
 export const SERVICE: Actor = 'service';
@@ -121,6 +124,30 @@ export async function failRun(
   } catch (err) {
     if (!(err instanceof StoreConflictError)) throw err;
   }
+}
+
+/**
+ * GH-143: a blocker no fix can clear (a conflict fix neither). Nothing is published; the run parks
+ * `waiting (blocked)`, and one fixed-text comment gives the masked reason.
+ */
+export async function parkFix(
+  ctx: ServiceContext,
+  f: { run: Run; repo: Repo; pr: Pr },
+  stepId: string,
+  blocker: StepBlocker,
+): Promise<void> {
+  const runId = f.run.id;
+  let masked: string;
+  try {
+    masked = await parkBlocked(ctx, f.run, stepId, 'fix', blocker);
+  } catch (err) {
+    if (err instanceof StoreConflictError && err.code === 'state') return; // killed meanwhile
+    ctx.log.warn('review.block_failed', { runId, error: errorName(err) });
+    return failRun(ctx, runId, 'harness', 'park-failed');
+  }
+  await ctx.forge
+    .comment(f.repo, f.pr.number, blockedComment(masked))
+    .catch(() => ctx.log.warn('review.comment_failed', { runId }));
 }
 
 /**
