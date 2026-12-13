@@ -1,5 +1,5 @@
 // The parked-question texts (plan-v0.3 §3.1, invariant 21): pure parsing and answer resolution.
-import { mask, SpecInputSchema, STEP_LIMITS } from '@asf/api';
+import { MASK_RULES, mask, SpecInputSchema, STEP_LIMITS } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import {
   maskCapped,
@@ -137,6 +137,21 @@ describe('suggestedAnswer (the trailing [...] of a question)', () => {
     }
     expect(suggestedAnswer('Who gets it? [masked]')).toBeNull();
     expect(suggestedAnswer('How to tell them? [by email]')).toBe('by email');
+  });
+
+  it('knows the token of every mask rule that replaces by a function', () => {
+    // The set reads the other rules' tokens from the table. A new rule here needs a sample, and its token in the set.
+    const samples: Record<string, string> = {
+      'authorization-header': 'authorization: abcdef123456',
+      'bearer-value': 'bearer abcdef123456',
+      'card-number': '4111 1111 1111 1111',
+    };
+    const rules = MASK_RULES.filter((r) => typeof r.replace === 'function').map((r) => r.name);
+    expect(rules.sort()).toEqual(Object.keys(samples).sort());
+    for (const [name, sample] of Object.entries(samples)) {
+      const q = mask(`Which one? ${sample}`);
+      expect([name, q.endsWith(']'), suggestedAnswer(q)]).toEqual([name, true, null]);
+    }
   });
 });
 

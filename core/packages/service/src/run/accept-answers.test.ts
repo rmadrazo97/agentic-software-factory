@@ -94,6 +94,19 @@ describe.skipIf(!hasDatabase)('a plain accept of a plan with questions', () => {
     expect(await stored(signed)).toEqual(SUGGESTED);
   });
 
+  it("a retry's build gets the same answers", async () => {
+    const { w: made, steps } = await world('ans_retry');
+    const { item, input } = await draftOf(made, { ...BRIEF, questions: QUESTIONS });
+    const { runId } = await handleAccept(made.ctx, input, caller());
+    made.harness.setScript({ behaviour: 'max-turns' });
+    await made.run.worker.tick();
+    expect(await made.store.getRun(runId)).toMatchObject({ state: 'failed' });
+    await made.http.call('retry', { key: item.key }, caller());
+    expect((await buildInput(made, steps, item.key)).answers).toEqual(SUGGESTED);
+    const builds = steps.filter((s) => s.kind === 'build');
+    expect(new Set(builds.map((s) => s.runId)).size).toBe(2);
+  });
+
   it('no question, no answers: the build input is as before', async () => {
     const { w: made, steps } = await world('ans_none');
     const { item, input } = await draftOf(made, BRIEF);

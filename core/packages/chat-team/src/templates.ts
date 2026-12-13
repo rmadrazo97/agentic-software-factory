@@ -114,6 +114,11 @@ export function briefPosted(b: ChatBriefView): string {
   }
   if (b.answers) {
     lines.push('*Your answers:*', ...b.answers.map((a) => `${a.n}. ${chatText(a.text)}`));
+  } else if (b.questions.length > 0 && (b.route === 'direct' || b.route === 'brief')) {
+    // What the service stores for a plain accept when the build is the first step; other routes answer nothing.
+    lines.push(
+      `Accepting takes the suggested answers (in [brackets]); a question without one is left to the builder. To change them: \`/factory adjust ${b.key} answers 1: ... 2: ...\`.`,
+    );
   }
   lines.push(
     `To ${b.answers ? 'accept it with these answers' : 'accept it'}, type \`/factory confirm ${b.key} v${b.version}\`. Nothing is accepted until then.`,

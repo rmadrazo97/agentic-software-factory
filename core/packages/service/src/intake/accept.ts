@@ -115,10 +115,11 @@ type OptionalBriefField = Exclude<
 /**
  * Which of those parts each place shows before the accept. A person accepts what they read, so a place
  * that does not show a part refuses a brief that has it. Every field and place is named: a new optional
- * field does not compile until someone decides it here.
+ * field does not compile until someone decides it here. The page cannot import this table: what it does
+ * not show is also named in `notAcceptable` (accept-screen/src/routes.ts), so change the two together.
  */
 const SHOWS: Readonly<Record<OptionalBriefField, Readonly<Record<AcceptPlace, boolean>>>> = {
-  network: { cli: true, page: true, console: true, chat: false, issue: false },
+  network: { cli: true, page: true, console: false, chat: false, issue: false },
   // V1 plan, item 7: only the CLI shows what goes away.
   undo: { cli: true, page: false, console: false, chat: false, issue: false },
   assumptions: { cli: true, page: false, console: false, chat: false, issue: false },

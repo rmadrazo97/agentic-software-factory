@@ -167,6 +167,19 @@ describe('GH-115 part 5: chat on', () => {
     expect(decisionCalls().map((c) => [c.action, c.input])).toEqual([['accept', { key: 'GH-7' }]]);
   });
 
+  it('says that accepting takes the suggested answers, only where it does', async () => {
+    const line = 'Accepting takes the suggested answers (in [brackets])';
+    const r = await say(OWNER.id, 'accept GH-7');
+    expect(r.reply).toContain(line);
+    expect(r.reply).toContain('`/factory adjust GH-7 answers 1: ... 2: ...`');
+    expect((await say(OWNER.id, 'adjust GH-7 answers 1: One array')).reply).not.toContain(line);
+    const before = w.service.brief;
+    for (const over of [{ route: 'spec' as const }, { questions: [] }]) {
+      w.service.brief = { ...before, ...over };
+      expect((await say(OWNER.id, 'accept GH-7')).reply).not.toContain(line);
+    }
+  });
+
   it('confirm repeats the key and the version; it accepts', async () => {
     const r = await say(OWNER.id, 'confirm GH-7 v2');
     expect(r.reply).toBe('Accepted GH-7: its run is queued.');

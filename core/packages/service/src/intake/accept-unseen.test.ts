@@ -35,7 +35,7 @@ describe('unshownField', () => {
     expect(hidden({})).toEqual([]);
     expect(hidden(ASSUMES)).toEqual(['page', 'console', 'chat', 'issue']);
     expect(hidden(UNDO)).toEqual(['page', 'console', 'chat', 'issue']);
-    expect(hidden(NETWORK)).toEqual(['chat', 'issue']);
+    expect(hidden(NETWORK)).toEqual(['console', 'chat', 'issue']);
     expect(unshownField('chat', { ...QUESTIONED, ...ASSUMES })).toBe('assumptions');
   });
 });
@@ -95,12 +95,15 @@ describe.skipIf(!hasDatabase)('accept: a brief with a part the door does not sho
     expect((await w.db.store.getAcceptedBrief(item.id))?.body.assumptions).toEqual(ASSUMES.assumptions);
   });
 
-  it('network sources are still accepted on the page and the console', async () => {
+  it('network sources: the page, which lists them, accepts; the console refuses and names the command', async () => {
     const a = await ready(NETWORK);
     expect(await w.http.call('accept', a.input, { ...caller(), via: 'page' })).toMatchObject({ state: 'queued' });
     const b = await ready(NETWORK);
     const signed = { ...b.input, ...(await consoleProof(w, b.key)) };
-    expect(await w.http.call('accept', signed, onConsole())).toMatchObject({ state: 'queued' });
+    const e = await refusal(w.http.call('accept', signed, onConsole()));
+    expect([e.code, e.rule]).toEqual(['forbidden', 'door']);
+    expect(e.message).toContain(`factory accept ${b.key}`);
+    await nothingCreated(b.item.id);
   });
 
   for (const [name, more] of [
