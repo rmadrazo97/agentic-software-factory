@@ -85,7 +85,7 @@ describe('isReservedNotePath', () => {
       'context/recent/a/b.md',
       'context/decisions/GH-12-1.md/inside',
     ]) {
-      expect(isReservedNotePath(p), p).toBe(true);
+      expect(isReservedNotePath(p, []), p).toBe(true);
     }
   });
 
@@ -103,7 +103,7 @@ describe('isReservedNotePath', () => {
       'docs/context/recent/x.md',
       'AGENTS.md',
     ]) {
-      expect(isReservedNotePath(p), p).toBe(false);
+      expect(isReservedNotePath(p, []), p).toBe(false);
     }
   });
 
@@ -118,7 +118,7 @@ describe('isReservedNotePath', () => {
       'context/recent./x.md',
       'context/decisions/GH-12-1.md. ',
     ]) {
-      expect(isReservedNotePath(p), JSON.stringify(p)).toBe(true);
+      expect(isReservedNotePath(p, []), JSON.stringify(p)).toBe(true);
     }
   });
 
@@ -133,7 +133,7 @@ describe('isReservedNotePath', () => {
       expect(isReservedNotePath(p, roots), p).toBe(true);
     }
     expect(isReservedNotePath('apps/other/context/recent/x.md', roots)).toBe(false);
-    expect(isReservedNotePath('apps/Web/context/recent/x.md')).toBe(false);
+    expect(isReservedNotePath('apps/Web/context/recent/x.md', [])).toBe(false);
   });
 });
 
@@ -150,8 +150,23 @@ describe('remember, on an answer of adjust', () => {
 
   it('the CLI door takes `true` or one line of at most 300 characters', () => {
     const ok = (remember: unknown) => actionInputSchema('adjust', 'cli').safeParse(call(remember)).success;
-    for (const r of [undefined, true, 'Amounts are in euros.', 'x'.repeat(300)]) expect(ok(r), String(r)).toBe(true);
-    for (const r of [false, null, 1, '', '   ', 'x'.repeat(301), 'a\nb', 'a\r', 'a b', ['x']])
+    // Characters, not UTF-16 units: an emoji is one.
+    for (const r of [undefined, true, 'Amounts are in euros.', 'x'.repeat(300), '\u{1F600}'.repeat(300)])
+      expect(ok(r), String(r)).toBe(true);
+    for (const r of [
+      false,
+      null,
+      1,
+      '',
+      '   ',
+      'x'.repeat(301),
+      '\u{1F600}'.repeat(301),
+      'a\0b',
+      'a\nb',
+      'a\r',
+      'a b',
+      ['x'],
+    ])
       expect(ok(r), JSON.stringify(r)).toBe(false);
   });
 

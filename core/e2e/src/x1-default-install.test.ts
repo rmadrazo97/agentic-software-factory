@@ -218,6 +218,10 @@
 // `adjust`'s input hash and `status`'s output hash moved; `adjust`'s console input, every other schema,
 // every MCP tool's listed schema, stdin, goldens, the kit and the session text are unchanged.
 // Re-recorded for those two only, for the owner's approved plan.
+//
+// After its review: `remember` counts characters and refuses NUL, as a proposal's title does, and a note
+// may be left out for `other`, a cause with no name of its own. The same two hashes moved, and nothing
+// else. Re-recorded for those two only.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

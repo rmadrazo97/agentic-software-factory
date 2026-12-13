@@ -516,7 +516,8 @@ export function parseRecentNotePath(path: string, appRoot = ''): { date: string;
 
 /**
  * One path segment folded as publish folds a changed path's: compatibility forms, invisible code
- * points, case, and the dots and spaces at the end that some file systems drop.
+ * points, case, and the dots and spaces at the end that some file systems drop. The service's
+ * `publish/fold.test.ts` holds the two together.
  */
 function foldNoteSegment(segment: string): string {
   const s = segment.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '');
@@ -530,9 +531,10 @@ const DECISION_NOTE_NAME_FOLDED = new RegExp(`^${WORK_ITEM_KEY_SOURCE}-[1-9][0-9
  * True for a name only the service may add, change or delete: `context/decisions/<key>-<n>.md`, and
  * `context/recent` with everything in it, at the repo root and at each app root. Folded, so a case or
  * Unicode variant counts, and so does anything inside a folder of such a name. People's own decision
- * notes (`context/decisions/0001-a-title.md`) are not reserved.
+ * notes (`context/decisions/0001-a-title.md`) are not reserved. `appRoots` is every app root of the
+ * repo (`[]`: none but the repo root), and has no default, so a caller cannot forget them.
  */
-export function isReservedNotePath(path: string, appRoots: readonly string[] = []): boolean {
+export function isReservedNotePath(path: string, appRoots: readonly string[]): boolean {
   const segs = path.split('/').map(foldNoteSegment);
   return ['', ...appRoots].some((raw) => {
     const root = raw.split('/').filter((s) => s !== '');

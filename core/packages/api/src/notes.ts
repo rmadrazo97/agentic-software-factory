@@ -5,8 +5,9 @@ import { ShaSchema } from './ids.js';
 
 /**
  * Why a note was not handed over: hidden characters in it, a link and not a file, a file too large on
- * its own, not UTF-8 text, no room left for it, a recent note past its days, or a path the app's
- * `dataBoundaries.deny` covers.
+ * its own, not UTF-8 text, no room left for it, a recent note past its days, a path the app's
+ * `dataBoundaries.deny` covers, or anything else (`other`: a name that is not a note's, a recent note
+ * dated after today). Readers parse this strictly, so a new cause is counted as `other`, not added here.
  */
 export const NOTE_LEFT_OUT_REASONS = [
   'hidden-text',
@@ -16,6 +17,7 @@ export const NOTE_LEFT_OUT_REASONS = [
   'no-room',
   'expired',
   'denied',
+  'other',
 ] as const;
 export type NoteLeftOutReason = (typeof NOTE_LEFT_OUT_REASONS)[number];
 
