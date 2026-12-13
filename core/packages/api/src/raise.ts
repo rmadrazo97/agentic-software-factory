@@ -140,7 +140,7 @@ export const NOT_OPEN_ITEM_STATES = ['merged', 'cancelled'] as const satisfies r
 /** LF, VT, FF, CR, NEL, LS, PS: anything a terminal or a renderer may start a new line on. */
 const LINE_BREAKS: ReadonlySet<number> = new Set([0x0a, 0x0b, 0x0c, 0x0d, 0x85, 0x2028, 0x2029]);
 
-export function hasLineBreak(s: string): boolean {
+function hasLineBreak(s: string): boolean {
   for (const ch of s) if (LINE_BREAKS.has(ch.codePointAt(0) as number)) return true;
   return false;
 }
@@ -156,7 +156,7 @@ function codePoints(s: string): number {
  * refused before it is walked), no NUL (Postgres text cannot hold it), optionally non-blank and
  * on one line.
  */
-function bounded(max: number, o: { nonBlank?: boolean; oneLine?: boolean } = {}) {
+export function bounded(max: number, o: { nonBlank?: boolean; oneLine?: boolean } = {}) {
   return z
     .string()
     .max(max * 2)

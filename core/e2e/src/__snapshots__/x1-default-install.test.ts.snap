@@ -228,7 +228,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "adjust": {
       "consoleInput": "d66bc554d5876cbc0349f2cb11e8f699e0d62fe9c8a1324d23463e4522dc58c1",
-      "input": "347b81dad135aa6a2b582e37e3af731b7748b06d79c557b07b273701c10d3b33",
+      "input": "85ea8cd63a34cf0ccbed477c0622ac5540b0b465d4d7ded54cae38c044e2a2b7",
       "output": "951fa70ba2ad9f3622ce8c7012a44360a660788ab27048393627a33bb4d1bb74",
     },
     "answer": {
@@ -291,7 +291,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > each served acti
     },
     "status": {
       "input": "10102489f5a0154f5a42f65158e5efa062f4191d6dba3be91e9c7b91fe4f2ac1",
-      "output": "80927bce55bb9012ce1c37759d9f32b45bc97b8dd7a2b2cc353d2549badc1171",
+      "output": "156830a6eb33a09e71d4fb9d597521b7c50bb7eb7d6ea0b9e5567c13c2747ea0",
     },
     "takeover": {
       "input": "8ee868a46c4fff33c0fc986e42c027739d7688f6fc1c3a233cde064722511bc6",

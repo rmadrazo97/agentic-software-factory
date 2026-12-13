@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { AnswerOutputSchema } from './ask.js';
 import { CandidateSchema, ContextReviewInputSchema } from './context-review.js';
 import { AppNameSchema, RepoSchema, ShaSchema, TimestampSchema, WorkItemKeySchema } from './ids.js';
-import { DedupeKeySchema, hasLineBreak } from './raise.js';
+import { bounded, DedupeKeySchema } from './raise.js';
 // AU-16: the brief's classification.
 import { BRIEF_KINDS, RISK_LEVELS } from './risk.js';
 import {
@@ -988,13 +988,13 @@ export type ParkedQuestions = z.infer<typeof ParkedQuestionsSchema>;
 
 /**
  * What the owner asks to remember with one answer: `true`, the question and its answer as they are, or
- * one line in the owner's own words. Absent: nothing (never `false`).
+ * one line in the owner's own words. Absent: nothing (never `false`). Only the shape is checked here:
+ * whoever stores it masks it, and whoever writes it to a file checks it for hidden and control characters
+ * and markup first.
  */
 export const RememberSchema = z.union([
   z.literal(true),
-  text(STEP_LIMITS.remember)
-    .refine((s) => s.trim() !== '', { message: 'must not be blank' })
-    .refine((s) => !hasLineBreak(s), { message: 'one line' }),
+  bounded(STEP_LIMITS.remember, { nonBlank: true, oneLine: true }),
 ]);
 export type Remember = z.infer<typeof RememberSchema>;
 
