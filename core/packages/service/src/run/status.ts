@@ -5,6 +5,7 @@ import {
   type ActionOutput,
   ApiError,
   type Brief,
+  BriefUndoSchema,
   type BriefView,
   DELIVERED_ISOLATION,
   type DeliveredIsolation,
@@ -512,8 +513,12 @@ export function prUrl(repo: Repo, n: number): string {
 function briefView(b: Brief): BriefView {
   // AU-16: the stored classification (`kind`, `risk`) is not part of the served view (X-1). Issue
   // #37: the same function `briefSha256` hashes, so what is served is what the hash names.
+  const { undo, ...body } = servedBriefBody(b.body);
   return {
-    ...servedBriefBody(b.body),
+    ...body,
+    // One stored before the result was part of it is left out: the hash shows that something is missing,
+    // so nobody can accept it, and `status` still answers.
+    ...(undo && BriefUndoSchema.safeParse(undo).success ? { undo } : {}),
     version: b.version,
     status: b.status,
     sha256: b.sha256,

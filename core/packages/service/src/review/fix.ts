@@ -37,6 +37,7 @@ import { lockedPack } from '../run/checks.js';
 import { levelGate } from '../run/level.js';
 import { deferRun } from '../run/proxy-lost.js';
 import { checkWriteScope } from '../run/scope.js';
+import { isUndoRun } from './needs-person.js';
 import { inline } from './render.js';
 import { type Check, type FixBudget, fixAllowed, fixBudget, fixCountsOf, fixFits } from './rules.js';
 import {
@@ -167,7 +168,8 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
   };
   // ---- autonomy AU-3: the budget, shared (v0.1) or split per cause with the hand-over ----
   const budget = fixBudget(f.config.policy);
-  if (!(await fitsBudget(ctx, run, budget, f.cause))) {
+  // V1 plan, item 7: an undo has no budget at all: no agent writes code on its pull request.
+  if ((await isUndoRun(ctx, run.id)) || !(await fitsBudget(ctx, run, budget, f.cause))) {
     // AU-4: the review agent's request past the budget starts nothing; the run waits for the owner.
     if (f.agentText !== undefined) {
       f.onNotStarted?.('budget');

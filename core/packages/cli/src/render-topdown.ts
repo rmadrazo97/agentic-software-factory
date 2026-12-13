@@ -16,6 +16,7 @@ import {
   noChangeLine,
   type SessionInput,
 } from '@asf/api';
+import { answerDraftCommand, answerRunCommand, draftNext, draftQuestions } from './answer-command.js';
 import { diffExplainRows, formatExplainValue } from './commands/explain.js';
 import { type InstanceRow, listInstances } from './commands/instances.js';
 import { acceptedLine, failureLine } from './commands/status.js';
@@ -141,6 +142,8 @@ interface Need {
   next: string;
 }
 
+const needText = (n: Need): string => `${n.what}: ${n.next}`;
+
 /** What an item waits for from a person, or null when it does not wait for anyone. */
 export function needOf(i: {
   key: string;
@@ -152,13 +155,16 @@ export function needOf(i: {
 }): Need | null {
   // V1 plan, item 8: the service says the factory acts next (it still checks the change): nobody waits.
   if (i.plain?.who === 'factory') return null;
+  // The list does not carry the number of questions.
+  if (i.state === 'triaged' && i.plain?.who === 'requester')
+    return { what: 'answer and accept', next: answerDraftCommand(i.key) };
   if (i.state === 'triaged') return { what: 'accept', next: acceptCommand(i.key) };
   if (i.runState !== 'waiting') return null;
   // The factory waits for the tests itself, unless it handed the change over meanwhile (a conflict).
   const handed = i.waitKind === 'ci' && i.plain?.who === 'owner';
   switch (handed ? 'review' : i.waitKind) {
     case 'answer':
-      return { what: 'answer', next: `factory answer ${i.key}` };
+      return { what: 'answer', next: answerRunCommand(i.key) };
     case 'accept':
       return { what: 'accept', next: acceptCommand(i.key) };
     case 'review':
@@ -276,7 +282,7 @@ export function summarizeItemStatus(s: ItemStatus, now: Date, more: string): str
   const r = s.run;
   const need =
     s.brief?.status === 'draft'
-      ? { what: 'accept', next: acceptCommand(i.key) }
+      ? draftNext(i.key, draftQuestions(s))
       : needOf({
           key: i.key,
           state: i.state,
@@ -393,9 +399,14 @@ function said(r: Extract<NeedsYouRow, { kind: 'run-pr' | 'failed-run' }>): strin
 function needsYouRowLine(r: NeedsYouRow): string {
   switch (r.kind) {
     case 'brief':
-      return itemLine(r.key, r.app, r.title, r.acceptable ? `accept: ${acceptCommand(r.key)}` : 'not acceptable here');
+      return itemLine(
+        r.key,
+        r.app,
+        r.title,
+        r.acceptable ? needText(draftNext(r.key, r.questionCount)) : 'not acceptable here',
+      );
     case 'question':
-      return itemLine(r.key, r.app, `${plural(r.count, 'question')}`, `answer: factory answer ${r.key}`);
+      return itemLine(r.key, r.app, `${plural(r.count, 'question')}`, `answer: ${answerRunCommand(r.key)}`);
     case 'raised':
       return itemLine(r.key, r.app, `raised by ${r.raisedBy}`, `decide: ${acceptCommand(r.key)} or factory close`);
     case 'run-pr':
@@ -517,7 +528,7 @@ const briefSummary: Summary = async (i) => {
       `${st.item.key} ${line(st.item.app)}: ${short(b.title, 72)}`,
     );
     const body = briefLines(b);
-    if (b.status === 'draft') body.unshift(`accept: ${acceptCommand(st.item.key)}`);
+    if (b.status === 'draft') body.unshift(needText(draftNext(st.item.key, draftQuestions(st))));
     return topDown(head, body, detailCommand(i));
   }
   return null;

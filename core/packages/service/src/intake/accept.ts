@@ -17,6 +17,7 @@ import {
   type Actor,
   ApiError,
   acceptCommand,
+  type Brief,
   CONSOLE_PROOF_MAX_AGE_MS,
   type DecisionRefusalCheck,
   type DoorKind,
@@ -259,6 +260,8 @@ export async function handleAccept(
   if (brief.sha256 !== input.sha256) throw await refuse(ctx, caller, item.id, R.sha);
   const now = ctx.clock.now();
   if (brief.expiresAt.getTime() <= now.getTime()) throw await refuse(ctx, caller, item.id, R.expired);
+  // V1 plan, item 7: an undo is accepted on the CLI only, where the person was shown what goes away.
+  if (brief.body.undo && caller.via === 'page') throw await refuse(ctx, caller, item.id, R.door(item.key));
   const onboarding = brief.body.route === 'onboard';
   // A changed version keeps its run's route; an onboarding estimate is only ever a first accept.
   if (!isAcceptableRoute(brief.body.route) || (onboarding && mode.kind !== 'new')) {
@@ -348,6 +351,8 @@ async function handleConsoleAccept(
   if (brief.sha256 !== input.sha256) throw await unverified(item.id, R.sha);
   const now = ctx.clock.now();
   if (brief.expiresAt.getTime() <= now.getTime()) throw await unverified(item.id, R.expired);
+  // V1 plan, item 7: an undo is asked for and accepted on the CLI only (`context/security.md`).
+  if (brief.body.undo) throw await unverified(item.id, R.door(item.key));
   // 4. The decision nonce: consumed here, whatever follows.
   const nonceOk =
     input.nonce !== undefined &&
@@ -420,7 +425,7 @@ async function verifiedActor(ctx: ServiceContext, forgeId: number): Promise<Acto
 /** What the accept checks established, for `completeAccept`. */
 interface CheckedAccept {
   item: WorkItem;
-  brief: { id: string; version: number; body: { questions: readonly string[] } };
+  brief: Pick<Brief, 'id' | 'version' | 'body'>;
   mode: AcceptMode;
   target: Target;
   onboarding: boolean;
@@ -481,10 +486,14 @@ async function completeAccept(
       return { key: item.key, runId: r.run.id, state: 'queued' };
     }
     // Where the run starts. A first accept: v0.2 §3.5's hand-over (read once, scanned). An
-    // onboarding run (§3.4 step 2): the new repo's protected head, never a session pull request.
-    const start = onboarding
+    // onboarding run (§3.4 step 2): the new repo's protected head, never a session pull request. An undo
+    // (V1 plan, item 7): the head it was worked out on, whatever was merged since.
+    const undo = brief.body.undo;
+    const start: HandoverStart = onboarding
       ? await repoHead(ctx, target.repo)
-      : await resolveStart(ctx, caller, { id: item.id, key: item.key, app: item.app }, owner.id);
+      : undo
+        ? { startFrom: 'base', commit: undo.head, sessionPr: null }
+        : await resolveStart(ctx, caller, { id: item.id, key: item.key, app: item.app }, owner.id);
     const run = newRunFields(ctx, {
       workItemId: item.id,
       app: item.app,

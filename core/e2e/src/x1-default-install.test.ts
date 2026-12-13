@@ -179,6 +179,14 @@
 // input's `failures`: start with those tests, and the text is output of the code under test, so data
 // and never instructions. Only `kitText.fix` moved; every schema, stdin sentence, golden and the
 // session text are unchanged. Re-recorded for that hash only, for the owner's approved plan.
+//
+// Factory line V1, U1 (undo, the contract; nothing runs or serves it yet). `status` may name a step
+// of the new kind `undo`, in `liveStep` and `step`, and its brief view gains the optional `undo`
+// (what an undo takes back; absent on every other brief). Only the `status` output schema's hash
+// moved. The `undo` action is on no served list, so every door, route, input, other output and MCP
+// tool is unchanged, as are stdin, goldens, the kit and the session text. Re-recorded for that hash
+// only. Re-recorded once more for the same hash: the brief's optional `undo` also names the git tree
+// of its result (`tree`), so the accepted hash covers what goes out.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

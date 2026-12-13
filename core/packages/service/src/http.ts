@@ -51,6 +51,9 @@ import {
   type TeamChatActionName,
   type TeamChatInput,
   type TeamChatOutput,
+  UNDO_ACTION,
+  type UndoInput,
+  type UndoOutput,
   USER_TOKEN_HEADER,
   type VerifiedUser,
   VISUAL_NAME_RE,
@@ -102,7 +105,13 @@ export interface OptionalActionHandlers {
   vmToolchains?: OptionalActionHandler<'vmToolchains'>;
   /** Decision 93: each sandbox slot (bound only with more than one). */
   slots?: OptionalActionHandler<'slots'>;
+  /** V1 plan, item 7: `UNDO_ACTION`, the CLI door's only. */
+  undo?: (input: UndoInput, caller: Caller) => Promise<UndoOutput>;
 }
+
+/** What `optional` may serve: the optional actions, and `undo`, which has its own definition. */
+const SERVABLE = { ...OPTIONAL_ACTIONS, undo: UNDO_ACTION } as const;
+type ServableName = keyof typeof SERVABLE;
 
 /**
  * v1.x CHT (wave 2): the team chat door's person-scoped routes (`TEAM_CHAT_ACTIONS`), bound only
@@ -625,11 +634,11 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
 
   // v1.x (wave 1): each optional action the start serves, behind the same guards as the catalogue's.
   const optional = o.optional ?? {};
-  const optionalNames = (Object.keys(optional) as OptionalActionName[]).filter(
-    (n) => Object.hasOwn(OPTIONAL_ACTIONS, n) && optional[n as keyof OptionalActionHandlers] !== undefined,
+  const optionalNames = (Object.keys(optional) as ServableName[]).filter(
+    (n) => Object.hasOwn(SERVABLE, n) && optional[n as keyof OptionalActionHandlers] !== undefined,
   );
   /** The level an optional action needs, as the catalogue action it reads like (asking is a read). */
-  const optionalLevelAs: Readonly<Record<OptionalActionName, HttpActionName>> = {
+  const optionalLevelAs: Readonly<Record<ServableName, HttpActionName>> = {
     ask: 'status',
     chatWhoami: 'status',
     chatLinkCode: 'status',
@@ -641,6 +650,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     vmToolchains: 'status',
     // Decision 93: a read of the slots.
     slots: 'status',
+    undo: UNDO_ACTION.levelAs,
   };
   // ---- v1.x CHT (wave 2): the team chat door's routes (`slack` only; bound only while on) ----
   /** One team call: `slack` door, linked person, that person's level now, then the action as them. */
@@ -750,14 +760,14 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   // ---- end v1.x CHT ----
 
   async function runOptional(
-    name: OptionalActionName,
+    name: ServableName,
     door: DoorKind,
     raw: unknown,
     user: VerifiedUser | null,
     extra: Pick<Caller, 'sessionUserId'> = {},
     teamCall = false,
   ): Promise<unknown> {
-    const def = OPTIONAL_ACTIONS[name];
+    const def = SERVABLE[name];
     const handler = optional[name as keyof OptionalActionHandlers];
     if (!handler || !(def.doors as readonly string[]).includes(door)) {
       throw new ApiError('forbidden', `the ${door} door does not hold ${name}`, 'door');
@@ -781,7 +791,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     return checked.data;
   }
   for (const name of optionalNames) {
-    const def = OPTIONAL_ACTIONS[name];
+    const def = SERVABLE[name];
     app.post(def.path as string, async (req: FastifyRequest, reply: FastifyReply) => {
       // AU-17: off, the route answers as the not-found handler does (as if unbound: X-1).
       if (name === 'learnSuggestions' && o.learnOn?.() !== true) return send(reply, 'not-found', 'no such action');
@@ -892,7 +902,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   return {
     server: app,
     invoker: { call: invoke },
-    optionalActions: () => [...optionalNames],
+    optionalActions: () => optionalNames.filter((n) => n !== 'undo'),
     async invokeOptional(name, input, who) {
       try {
         const user = who.user ? { login: String(who.user.login), id: Number(who.user.id) } : null;

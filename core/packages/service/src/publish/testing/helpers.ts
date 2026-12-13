@@ -17,7 +17,7 @@ import {
   type Run,
   type RunPatch,
   type RunStep,
-  type StepKind,
+  type RunStepKind,
   type WorkItem,
 } from '@asf/api';
 import { git, readTar, type TarEntry, tarFromEntries } from '@asf/seams';
@@ -133,11 +133,11 @@ export interface Env {
   item: WorkItem;
   deny: string[];
   /** Starts a new step row for the run and returns its ID. */
-  newStep(kind?: StepKind): string;
+  newStep(kind?: RunStepKind): string;
   /** The checkout of the run's current parent (head or app commit) as entries. */
   checkout(): Promise<Map<string, TarEntry>>;
   /** Runs one step (default `build`): checkout, `edit`, publish. */
-  step(edit: (files: Map<string, TarEntry>) => void, kind?: StepKind): ReturnType<FactoryPublisher['publishStep']>;
+  step(edit: (files: Map<string, TarEntry>) => void, kind?: RunStepKind): ReturnType<FactoryPublisher['publishStep']>;
   /** A file of the branch head (or null). */
   headFile(path: string): Promise<string | null>;
   /** Mode and ID of a path in the branch head's tree (or null). */

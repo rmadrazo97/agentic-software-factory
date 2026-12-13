@@ -27,7 +27,7 @@ import { KILL_SCOPES } from './launch.js';
 import { mask } from './mask.js';
 import { RAISE_CAPS } from './raise.js';
 import { LANES, RUN_REASONS, RUN_TRIGGERS, type RunState, TERMINAL_RUN_STATES, TIERS } from './states.js';
-import { STEP_KINDS } from './steps.js';
+import { RUN_STEP_KINDS } from './steps.js';
 import { REJECT_REASONS } from './triggers.js';
 
 // ---- value classes ----
@@ -210,7 +210,7 @@ export const OBSERVATION_METADATA_CLASSES = {
   decision: oneOf(EXPORT_DECISIONS),
   reason: oneOf(RUN_REASONS),
   step: UUID_CLASS,
-  step_kind: oneOf(STEP_KINDS),
+  step_kind: oneOf(RUN_STEP_KINDS),
   exit_code: { kind: 'int', min: -1, max: 255 },
   timed_out: BOOL_CLASS,
   commits_exported: COUNT_CLASS,
@@ -264,7 +264,7 @@ export const RESOURCE_ALLOW_LIST: Readonly<Record<string, ValueClass>> = Object.
 export const SPAN_NAME_CLASS: ValueClass = pattern(
   'span-name',
   new RegExp(
-    `^(?:${TRACE_NAME_SRC}|run\\.end|generation|step/(?:${STEP_KINDS.join('|')})|${TELEMETRY_EVENTS.map((e) => e.replaceAll('.', '\\.')).join('|')})$`,
+    `^(?:${TRACE_NAME_SRC}|run\\.end|generation|step/(?:${RUN_STEP_KINDS.join('|')})|${TELEMETRY_EVENTS.map((e) => e.replaceAll('.', '\\.')).join('|')})$`,
   ),
 );
 
@@ -393,7 +393,7 @@ export interface ExportEventRule {
  * `run.end`: a `run.transition` into a state of `when.to` gives `run.end` (`endRun`, outcome the
  * new state, reason the row's column). `step`: `step.ended` gives the backdated step span and one
  * `generation` (`source: harness-result`), both from the row and its `run_steps` row
- * (`commitsExported` is 1 when a `build` or `fix` step's `commit_sha` is set, else 0).
+ * (`commitsExported` is 1 when a `build`, `fix` or `undo` step's `commit_sha` is set, else 0).
  */
 export type ExportRule =
   | { readonly span: 'root' }

@@ -257,6 +257,41 @@ d('autonomy AU-3, AU-4, AU-6', () => {
       expect(await named(run.id, 'followup.created')).toEqual([]);
     });
 
+    // V1 plan, item 7: nothing is used, and still no agent writes code on an undo's pull request.
+    it('an undo has no budget: a change request ends as one past the budget, the review agent starts nothing', async () => {
+      const undoInReview = async () => {
+        const { run } = await inReview();
+        const ids = { runId: run.id, workItemId: run.workItemId };
+        const step = await db.store.startStep({ ...ids, kind: 'undo', mcpTokenHash: null, actor: 'service' });
+        const end = { exitCode: null, timedOut: false, turns: null, reportedCostUsd: null, permissionDenials: 0 };
+        await db.store.finishStep(step.id, { ...end, state: 'ok', errorCode: null, wallMs: 1 }, 'service');
+        return run;
+      };
+      const asked = await undoInReview();
+      const why: FixNotStarted[] = [];
+      await fixRequest(asked.id, 'review', { agentText: 'Rename it.', onNotStarted: (w) => why.push(w) });
+      expect(why).toEqual(['budget']);
+      expect(await db.store.getRun(asked.id)).toMatchObject({ state: 'waiting', waitKind: 'review' });
+      await fixRequest(asked.id, 'review');
+      expect(await db.store.getRun(asked.id)).toMatchObject({ state: 'failed', reason: 'checks' });
+
+      setPolicy({ fixSteps: 2 });
+      const split = await undoInReview();
+      await fixRequest(split.id, 'review');
+      expect(await db.store.getRun(split.id)).toMatchObject({ state: 'failed', reason: 'review' });
+
+      setPolicy({ fixSteps: 2, followUpOnExhausted: true });
+      withTracker('FW', 400_000);
+      const handed = await undoInReview();
+      const n = handed.prNumber as number;
+      const request = { authorId: h.forge.owner.id, state: 'changes_requested' as const, body: 'Keep the button.' };
+      const review = h.forge.addReview(h.repo, n, { ...request, commitSha: handed.headSha as string });
+      await fixRequest(handed.id, 'review', { review: { ...review, id: 770_002 } });
+      expect(await db.store.getRun(handed.id)).toMatchObject({ state: 'cancelled', reason: 'review' });
+      expect(await named(handed.id, 'followup.created')).toHaveLength(1);
+      expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify', 'verify', 'verify']);
+    });
+
     it('followUpOnExhausted: red CI past its budget still fails `checks` (only a change request hands over)', async () => {
       setPolicy({ fixSteps: 1, followUpOnExhausted: true });
       withTracker();

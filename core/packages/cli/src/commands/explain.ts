@@ -107,7 +107,7 @@ export function rulesFromRows(rows: readonly ExplainRow[]): { rule: AutoAcceptRu
 }
 
 /**
- * The verdict line for a brief of `w` (no open questions, not cross-app, not private; a raised item
+ * The verdict line for a brief of `w` (no open questions, not cross-app, no undo, not private; a raised item
  * with checked evidence), from the same function the service decides with (`matchAutoAcceptRule`).
  */
 export function wouldAcceptLine(rows: readonly ExplainRow[], w: WouldAccept, now: Date): { ok: boolean; text: string } {
@@ -124,6 +124,7 @@ export function wouldAcceptLine(rows: readonly ExplainRow[], w: WouldAccept, now
       route: w.route,
       questions: 0,
       crossApp: false,
+      undo: false,
       origin: w.requester,
       private: false,
       gated: false,

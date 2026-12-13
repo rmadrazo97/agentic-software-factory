@@ -13,6 +13,7 @@ import {
   SESSION_HEAD_REFUSAL_RULES,
   Sha256HexSchema,
   ShaSchema,
+  type UndoErrorRule,
   type V03ActionErrorRule,
   type V04ActionErrorRule,
   type V05ActionErrorRule,
@@ -46,6 +47,7 @@ import { briefCommand, onboardCommand } from './commands/items.js';
 import { loginCommand, logoutCommand, startCommand, upCommand } from './commands/local.js';
 import { shadowBundleCommand, shadowCheckCommand, shadowCleanCommand, shadowPrepCommand } from './commands/shadow.js';
 import { statusCommand } from './commands/status.js';
+import { undoCommand } from './commands/undo.js';
 import { validateCommand } from './commands/validate.js';
 import { validateOfsCommand } from './commands/validate-ofs.js';
 // AU-7: `factory vm toolchain sync`.
@@ -97,7 +99,7 @@ function parseCloseReason(v: string): PersonCloseReason {
   throw new InvalidArgumentError(`one of ${PERSON_CLOSE_REASONS.join(', ')}`);
 }
 
-/** `--reviewed`: a full commit SHA (v0.2 §3.6 step 5). An abbreviation could name another commit. */
+/** `--reviewed` (v0.2 §3.6 step 5) and `undo --to`: a full commit SHA. An abbreviation could name another commit. */
 function parseCommit(v: string): string {
   const sha = v.trim().toLowerCase();
   if (!ShaSchema.safeParse(sha).success) throw new InvalidArgumentError('a full commit SHA (40 hex characters)');
@@ -179,6 +181,16 @@ const V08_HINTS: Readonly<Record<string, string>> = {
   'set-too-large': 'a replay set is at most 200 runs; nothing was fixed',
 };
 
+/** What to do next after an `undo` refusal (V1 plan, item 7; `UNDO_ERRORS`). */
+const UNDO_HINTS: Readonly<Record<UndoErrorRule, string>> = {
+  'not-merged': 'see where that request is: factory status <key>',
+  'no-merge-commit': 'go back to a version: factory undo --app <name> --to <commit>',
+  'not-a-version':
+    'a version is the full merge commit of a change on the app’s branch: git log --first-parent lists them',
+  'undo-private': 'say what should change, in your words: factory request "<text>"',
+  'undo-unreadable': 'say what should change, in your words: factory request "<text>"',
+};
+
 /** What to do next after a v0.2 refusal rule (§3.5); the service's message says what was found. */
 const REFUSAL_HINTS: Readonly<Record<string, string>> = {
   [SESSION_HEAD_REFUSAL_RULES['forbidden-path']]: `the session diff touches a guardrail path: ${SESSION_HEAD_FIX}`,
@@ -191,6 +203,7 @@ const REFUSAL_HINTS: Readonly<Record<string, string>> = {
   ...V05_HINTS,
   ...V08_HINTS,
   ...DECISION_HINTS,
+  ...UNDO_HINTS,
 };
 
 function report(deps: CliDeps, e: unknown, url: string | null): ExitCode {
@@ -406,6 +419,25 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     )
     .argument('<key>', 'the item key', parseKey)
     .action(run(async (key: string) => retryCommand(deps, (await api()).client, key)));
+
+  // V1 plan, item 7: not a catalogue action (`UNDO_ACTION`), so `CLI_COMMAND_OF` does not name it.
+  program
+    .command('undo')
+    .description(
+      'Take back a merged change (<key>), or go back to a version (--to): shows what goes away, then you type the key and approve its pull request on GitHub',
+    )
+    .argument('[key]', 'the merged item whose change goes away; later work stays', parseKey)
+    .option('--to <commit>', 'go back to this merge commit; everything merged after it goes away', parseCommit)
+    .option('--app <name>', 'with --to: the app (default: the app whose repo is this folder’s origin)', parseAppName)
+    .option(
+      '--json',
+      'print the answer as JSON; to accept it, run the same command without --json in your own terminal',
+    )
+    .action(
+      run(async (key: string | undefined, o: { app?: string; to?: string; json?: boolean }) =>
+        undoCommand(deps, (await api()).client, key, o),
+      ),
+    );
 
   program
     .command('replay')

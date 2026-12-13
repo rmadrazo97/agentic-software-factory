@@ -211,7 +211,7 @@ describe('factory needs-you', () => {
     expect(t.server.callsOf('needsYou')[0]?.body).toEqual({});
     const out = t.stdout();
     expect(out).toContain('Briefs to accept (1 of 5)');
-    expect(out).toContain('factory accept ASF-4');
+    expect(out).toContain('factory adjust ASF-4 --answer 1="<text>"');
     expect(out).toContain('Run pull requests: full review');
     expect(out).toContain('[never-auto-merge-path]');
     expect(out).toContain('failed (limit)  branch factory/ASF-3-0b0d7a52');

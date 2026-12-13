@@ -70,6 +70,7 @@ import { checkCredentialRegistry } from './credentials/index.js';
 import { createDoorAuthLog } from './door-auth-log.js';
 import { createHealth, createHealthz, type HealthProbe } from './health.js';
 import { createHttpApi, type DoorAuthorization, type HttpApi, type OptionalActionHandlers } from './http.js';
+import { handleUndo } from './intake/undo.js';
 import { privateTracker, routedTracker } from './items/index.js';
 import type { People } from './launch-context.js';
 // AU-17: the rule suggestions (optional action `learnSuggestions`).
@@ -764,21 +765,19 @@ export async function startService(
     // Decision 93: `slots` is served only with more than one sandbox slot (one: no route, as before).
     const slotsServed = health.slots() !== null;
     const api: HttpApi = createHttpApi({
-      ...(askServing || chatServing || learnServing || vmToolchainsServed || slotsServed
-        ? {
-            optional: {
-              ...(askServing ? { ask: (input, caller, user) => askServing.ask(input, caller, user) } : {}),
-              // v1.x CHT (wave 2): the `slack` door's link actions.
-              ...(chatServing ? chatServing.optional : {}),
-              // AU-17
-              ...(learnServing
-                ? { learnSuggestions: async (input) => ({ suggestions: await ruleSuggestions(ctx, input.app) }) }
-                : {}),
-              ...(vmToolchainsServed ? { vmToolchains: vmToolchainsHandler(health) } : {}),
-              ...(slotsServed ? { slots: async () => slotsView(ctx, () => slotLoginsOf(ctx.steps)) } : {}),
-            },
-          }
-        : {}),
+      optional: {
+        // V1 plan, item 7: always served.
+        undo: (input, caller) => handleUndo(ctx, input, caller),
+        ...(askServing ? { ask: (input, caller, user) => askServing.ask(input, caller, user) } : {}),
+        // v1.x CHT (wave 2): the `slack` door's link actions.
+        ...(chatServing ? chatServing.optional : {}),
+        // AU-17
+        ...(learnServing
+          ? { learnSuggestions: async (input) => ({ suggestions: await ruleSuggestions(ctx, input.app) }) }
+          : {}),
+        ...(vmToolchainsServed ? { vmToolchains: vmToolchainsHandler(health) } : {}),
+        ...(slotsServed ? { slots: async () => slotsView(ctx, () => slotLoginsOf(ctx.steps)) } : {}),
+      },
       ...(learnServing ? { learnOn: () => learnOn(ctx) } : {}),
       // v1.x CHT (wave 2): the team routes (`slack` door only), only while the chat door is on.
       ...(chatServing ? { team: chatServing.team } : {}),

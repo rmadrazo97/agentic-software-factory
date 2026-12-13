@@ -1,4 +1,4 @@
-import { type Actor, type RunStep, ShaSchema, type StepEnd, type StepKind, StoreConflictError } from '@asf/api';
+import { type Actor, type RunStep, type RunStepKind, ShaSchema, type StepEnd, StoreConflictError } from '@asf/api';
 import type { Db } from './db.js';
 import { StoreInputError } from './errors.js';
 import { isUuid, lockItem } from './items.js';
@@ -14,7 +14,7 @@ export interface StartStepInput {
    * port still types it `string` (request V8-1 §4); the store already takes the replay form.
    */
   workItemId: string | null;
-  kind: StepKind;
+  kind: RunStepKind;
   mcpTokenHash: string | null;
   /** v0.2 §3.3: the head a run-less `verify` step (a session review) reviews; omit otherwise. */
   commitSha?: string;
@@ -28,7 +28,8 @@ export interface StartStepInput {
 /**
  * Which steps may lack a run (the database's `run_steps_runless` and `run_steps_triage_runless`
  * checks, refused here first with a code): triage never has one; a `verify` step may, and then
- * names its head; build and fix always have one. Only a run-less `verify` step names a head at start.
+ * names its head; every other kind always has one. Only a run-less `verify` step names a head at
+ * start. An `undo` step has no agent, so it has no run token.
  */
 function checkStepShape(i: StartStepInput): void {
   const runless = i.runId === null;
@@ -46,6 +47,7 @@ function checkStepShape(i: StartStepInput): void {
   if (i.commitSha !== undefined && !ShaSchema.safeParse(i.commitSha).success) {
     throw new StoreInputError('step', 'commitSha must be a git object id');
   }
+  if (i.kind === 'undo' && i.mcpTokenHash !== null) throw new StoreInputError('step', 'an undo step has no run token');
   if (i.mcpTokenHash !== null && !HASH.test(i.mcpTokenHash)) {
     throw new StoreInputError('step', 'mcpTokenHash must be a sha256 hex digest');
   }

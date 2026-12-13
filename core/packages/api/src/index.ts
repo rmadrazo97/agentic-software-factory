@@ -61,5 +61,7 @@ export * from './tokens.js';
 export * from './toolchains.js';
 export * from './tracker.js';
 export * from './triggers.js';
+// V1 plan, item 7: the fixed brief of an undo and what `undo` answers.
+export * from './undo.js';
 export * from './visuals.js';
 export * from './week.js';

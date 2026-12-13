@@ -14,6 +14,9 @@ import {
   OPTIONAL_ACTIONS,
   type OptionalActionName,
   type OptionalActionOutput,
+  UNDO_ACTION,
+  type UndoInput,
+  type UndoOutput,
   USER_TOKEN_HEADER,
 } from '@asf/api';
 
@@ -40,6 +43,8 @@ export interface StubServer {
    * one its route answers 404, as the real service's does. Its calls are not in `calls`.
    */
   onOptional<N extends OptionalActionName>(name: N, h: () => OptionalActionOutput<N>): void;
+  /** V1 plan, item 7: serves `undo` (`UNDO_ACTION`) the same way; its input reaches `h`, which may refuse. */
+  onUndo(h: (input: UndoInput) => UndoOutput): void;
   close(): Promise<void>;
 }
 
@@ -54,7 +59,8 @@ export async function startStubServer(apiToken: string): Promise<StubServer> {
   const counts = new Map<HttpActionName, number>();
   const calls: StubCall[] = [];
   const byPath = new Map<string, HttpActionName>(HTTP_ACTION_NAMES.map((n) => [ACTIONS[n].path as string, n]));
-  const optional = new Map<string, { name: OptionalActionName; h: () => unknown }>();
+  const defs = { ...OPTIONAL_ACTIONS, undo: UNDO_ACTION } as const;
+  const optional = new Map<string, { name: keyof typeof defs; h: (input: never) => unknown }>();
 
   const server: Server = createServer(async (req, res) => {
     const send = (status: number, body: unknown) => {
@@ -66,13 +72,17 @@ export async function startStubServer(apiToken: string): Promise<StubServer> {
       if (req.headers.authorization !== `Bearer ${apiToken}`) {
         return send(401, new ApiError('unauthorized', 'bad API token').toBody());
       }
-      const def = OPTIONAL_ACTIONS[opt.name];
+      const def = defs[opt.name];
       const okDoor = (def.doors as readonly string[]).includes(String(req.headers[DOOR_HEADER]));
       if (!okDoor) return send(403, new ApiError('forbidden', 'door does not hold the action', 'door').toBody());
-      if (!def.input.safeParse(JSON.parse((await readBody(req)) || 'null')).success) {
-        return send(400, new ApiError('invalid-input', 'bad input').toBody());
+      const input = def.input.safeParse(JSON.parse((await readBody(req)) || 'null'));
+      if (!input.success) return send(400, new ApiError('invalid-input', 'bad input').toBody());
+      try {
+        return send(200, def.output.parse(opt.h(input.data as never)));
+      } catch (e) {
+        if (e instanceof ApiError) return send(e.status, e.toBody());
+        return send(500, new ApiError('internal', 'stub handler failed').toBody());
       }
-      return send(200, def.output.parse(opt.h()));
     }
     const name = byPath.get(req.url ?? '');
     if (req.method !== 'POST' || !name) return send(404, new ApiError('not-found', 'no such action').toBody());
@@ -124,6 +134,9 @@ export async function startStubServer(apiToken: string): Promise<StubServer> {
     callsOf: (name) => calls.filter((c) => c.name === name),
     onOptional(name, h) {
       optional.set(OPTIONAL_ACTIONS[name].path as string, { name, h });
+    },
+    onUndo(h) {
+      optional.set(UNDO_ACTION.path, { name: 'undo', h });
     },
     close: () => new Promise<void>((r) => server.close(() => r())),
   };
