@@ -777,7 +777,13 @@ export class GitHubForge implements Forge {
       this.auth.appKit.rest.apps.getRepoInstallation({ owner: r.owner, repo: r.name }),
     );
     const kit = this.kit(r);
-    const { data: repo } = await call('GET repository', () => kit.rest.repos.get({ owner: r.owner, repo: r.name }));
+    // Conditional: the tracker's privacy guard asks before every poll, and the answer is as fresh.
+    const repo = await this.conditional.one<{ owner: { id: number }; private: boolean }>(
+      kit,
+      'GET repository',
+      'GET /repos/{owner}/{repo}',
+      { owner: r.owner, repo: r.name },
+    );
     const permissions: Record<string, string> = {};
     for (const [k, v] of Object.entries(inst.permissions ?? {})) if (typeof v === 'string') permissions[k] = v;
     return { permissions, ownerId: repo.owner.id, private: repo.private };
@@ -786,20 +792,24 @@ export class GitHubForge implements Forge {
   async branchRules(r: Repo, branch: string): Promise<BranchRules> {
     if (!isValidBranchName(branch)) throw new ForgeError('not-found', 'not a branch name');
     const kit = this.kit(r);
-    const rules = await call('GET branch rules', () =>
-      kit.paginate(kit.rest.repos.getBranchRules, { owner: r.owner, repo: r.name, branch, per_page: 100 }),
-    );
+    // These reads are conditional: the review poller asks on every tick before an automatic merge.
+    const rules = await this.conditional.list<{
+      type: string;
+      ruleset_id?: number;
+      parameters?: Record<string, unknown>;
+    }>(kit, 'GET branch rules', 'GET /repos/{owner}/{repo}/rules/branches/{branch}', {
+      owner: r.owner,
+      repo: r.name,
+      branch,
+      per_page: 100,
+    });
     const ids = new Set<number>();
     for (const rule of rules)
       if (rule.type === 'pull_request' && typeof rule.ruleset_id === 'number') ids.add(rule.ruleset_id);
     const bypass = new Map<number, BypassView>();
     for (const id of ids) bypass.set(id, await this.bypassView(r, id));
     const mapped = mapBranchRules(
-      rules.map((x) => ({
-        type: x.type,
-        ruleset_id: x.ruleset_id,
-        parameters: 'parameters' in x ? (x.parameters as Record<string, unknown> | undefined) : undefined,
-      })),
+      rules.map((x) => ({ type: x.type, ruleset_id: x.ruleset_id, parameters: x.parameters })),
       bypass,
     );
     // Decision 75: rulesets answered both blocks; otherwise classic branch protection may hold them.
@@ -816,7 +826,13 @@ export class GitHubForge implements Forge {
     const kit = this.kit(r);
     let isProtected: boolean;
     try {
-      const { data } = await kit.rest.repos.getBranch({ owner: r.owner, repo: r.name, branch });
+      const data = await this.conditional.one<{ protected?: boolean }>(
+        kit,
+        'GET branch',
+        'GET /repos/{owner}/{repo}/branches/{branch}',
+        { owner: r.owner, repo: r.name, branch },
+        { rawErrors: true },
+      );
       isProtected = data.protected === true;
     } catch (e) {
       if (statusOf(e) === 404) return 'none';
@@ -824,8 +840,13 @@ export class GitHubForge implements Forge {
     }
     if (!isProtected) return 'none';
     try {
-      const { data } = await kit.rest.repos.getBranchProtection({ owner: r.owner, repo: r.name, branch });
-      return data;
+      return await this.conditional.one<ClassicProtectionLike>(
+        kit,
+        'GET branch protection',
+        'GET /repos/{owner}/{repo}/branches/{branch}/protection',
+        { owner: r.owner, repo: r.name, branch },
+        { rawErrors: true },
+      );
     } catch (e) {
       const s = statusOf(e);
       if (s === 403 || s === 404) return 'unreadable';
@@ -837,12 +858,13 @@ export class GitHubForge implements Forge {
   private async bypassView(r: Repo, id: number): Promise<BypassView> {
     const kit = this.kit(r);
     try {
-      const { data } = await kit.rest.repos.getRepoRuleset({
-        owner: r.owner,
-        repo: r.name,
-        ruleset_id: id,
-        includes_parents: true,
-      });
+      const data = await this.conditional.one<{ current_user_can_bypass?: unknown }>(
+        kit,
+        'GET ruleset',
+        'GET /repos/{owner}/{repo}/rulesets/{ruleset_id}',
+        { owner: r.owner, repo: r.name, ruleset_id: id, includes_parents: true },
+        { rawErrors: true },
+      );
       const v = data.current_user_can_bypass;
       return v === 'always' || v === 'pull_requests_only' || v === 'never' || v === 'exempt' ? v : undefined;
     } catch (e) {
@@ -1121,7 +1143,7 @@ export class GitHubForge implements Forge {
    * v0.8 (decision 60): the user's permission on `r`. GitHub names the collaborator by login, so
    * the ID is resolved first (`GET /user/{id}`) and the answer's `user.id` must be that ID again (a
    * renamed login never answers for someone else). An unknown user is `none`; an answer off its
-   * shape throws (fail closed).
+   * shape throws (fail closed). Both reads are conditional: a level is asked for on every poll.
    */
   async permission(r: Repo, userId: number): Promise<RepoPermission> {
     checkRepo(r);
@@ -1129,8 +1151,13 @@ export class GitHubForge implements Forge {
     const kit = this.kit(r);
     let login: unknown;
     try {
-      const res = await kit.request('GET /user/{account_id}', { account_id: userId });
-      const data = res.data as { id?: unknown; login?: unknown };
+      const data = await this.conditional.one<{ id?: unknown; login?: unknown }>(
+        kit,
+        'GET user',
+        'GET /user/{account_id}',
+        { account_id: userId },
+        { rawErrors: true },
+      );
       if (data.id !== userId) throw malformed('user');
       login = data.login;
     } catch (e) {
@@ -1140,12 +1167,13 @@ export class GitHubForge implements Forge {
     if (!isLogin(login)) throw malformed('user');
     let data: { permission?: unknown; user?: { id?: unknown } | null };
     try {
-      const res = await kit.request('GET /repos/{owner}/{repo}/collaborators/{username}/permission', {
-        owner: r.owner,
-        repo: r.name,
-        username: login,
-      });
-      data = res.data as typeof data;
+      data = await this.conditional.one<typeof data>(
+        kit,
+        'GET permission',
+        'GET /repos/{owner}/{repo}/collaborators/{username}/permission',
+        { owner: r.owner, repo: r.name, username: login },
+        { rawErrors: true },
+      );
     } catch (e) {
       if (statusOf(e) === 404) return 'none';
       throw toForgeError(e, 'GET permission');
