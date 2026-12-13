@@ -9,6 +9,7 @@
 // - anything else (merged, failed, already cancelled, in review with no run): `already-decided`.
 // Door on, owner only and, on the console, the nonce and the owner's GitHub proof first
 // (`intake/decision.ts`). Every refusal writes `decision.refused { action: 'cancel', check }`.
+// GH-115 part 5: the team chat door's owner (`ChatOwnerCall`) with `chat` in the decision doors.
 import {
   type ActionInput,
   type ActionOutput,
@@ -21,6 +22,8 @@ import {
 } from '@asf/api';
 import type { Caller, ServiceContext } from '../context.js';
 import {
+  CHAT_DOOR_OFF,
+  type ChatOwnerCall,
   cliOwnerOnly,
   consoleOwnerProof,
   DECISION_REFUSALS,
@@ -44,11 +47,14 @@ export async function handleCancel(
   ctx: ServiceContext,
   input: ActionInput<'cancel'>,
   callerIn: Caller,
+  /** GH-115 part 5: the owner on the team chat door, resolved through the link book. */
+  chat?: ChatOwnerCall,
 ): Promise<ActionOutput<'cancel'>> {
   let caller = callerIn;
   const item = await ctx.store.getWorkItemByKey(input.key);
   // 1. The door is on (a console refusal before the token check is the service's row).
-  if (!decisionDoorIsOn(ctx, caller)) {
+  if (!decisionDoorIsOn(ctx, caller, chat)) {
+    if (chat) throw await refuseDecision(ctx, 'cancel', caller.actor, item?.id ?? null, CHAT_DOOR_OFF);
     throw await refuseUnverified(ctx, 'cancel', item?.id ?? null, DECISION_REFUSALS.doorOff);
   }
   if (!item) throw new ApiError('not-found', 'no such item', 'unknown-key');
@@ -71,9 +77,10 @@ export async function handleCancel(
     );
     caller = p.caller;
     signedInAt = p.signedInAt;
-  } else {
+  } else if (!chat) {
     await cliOwnerOnly(ctx, 'cancel', caller, item.id);
   }
+  // GH-115 part 5: a chat owner was checked by the chat decision route (link book → owner's person).
   const proof = signedInAt ? { signedInAt: signedInAt.toISOString() } : {};
 
   // 3. An active run: cancelled as `kill { key }` does it.

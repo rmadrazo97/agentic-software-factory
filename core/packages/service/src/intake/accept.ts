@@ -408,6 +408,47 @@ async function handleConsoleAccept(
 }
 
 /**
+ * GH-115 part 5 (specs/GH-115/5-chat-decision-commands.md): the `confirm` of a chat accept (or of
+ * an `adjust … answers`, with `as`). The chat decision route checked first, in this order: the team
+ * door's token, the chat account linked (the proof: no user token goes through chat), `chat` in the
+ * decision doors, the account is the configured owner's person, the item is a person's request, and
+ * the confirm repeats the posted key and version. Here: the version is still the draft
+ * (`stale-version`), the brief is the one posted (`posted`, its sha256: `sha-mismatch`), not expired,
+ * then the same route, app and repo checks and writes as every door. The owner is the acceptor.
+ */
+export async function handleChatAccept(
+  ctx: ServiceContext,
+  input: { key: string; version: number; sha256: string },
+  caller: Caller,
+  as?: AcceptAs,
+): Promise<ActionOutput<'accept'>> {
+  const withAs: AcceptCaller = as ? { ...caller, as } : caller;
+  const owner = ctx.config.owner;
+  const item = await ctx.store.getWorkItemByKey(input.key);
+  if (!item) throw new ApiError('not-found', 'no such item');
+  if (!mayAccept(item, owner.id)) throw await refuse(ctx, withAs, item.id, R.notOwner);
+  const brief = await ctx.store.getLatestBrief(item.id);
+  if (brief?.status !== 'draft' || brief.version !== input.version || brief.redactedAt) {
+    throw await refuse(ctx, withAs, item.id, R.stale);
+  }
+  const mode = await acceptMode(ctx, item);
+  if (!mode) throw await refuse(ctx, withAs, item.id, R.stale);
+  if (brief.sha256 !== input.sha256) throw await refuse(ctx, withAs, item.id, R.sha);
+  const now = ctx.clock.now();
+  if (brief.expiresAt.getTime() <= now.getTime()) throw await refuse(ctx, withAs, item.id, R.expired);
+  const onboarding = brief.body.route === 'onboard';
+  if (!isAcceptableRoute(brief.body.route) || (onboarding && mode.kind !== 'new')) {
+    throw await refuse(ctx, withAs, item.id, R.route);
+  }
+  if (brief.body.crossApp !== undefined) throw await refuse(ctx, withAs, item.id, R.crossApp);
+  const config = ctx.factory.current();
+  const target = onboarding
+    ? await onboardTarget(ctx, withAs, item, config)
+    : await appTarget(ctx, withAs, item, config);
+  return completeAccept(ctx, withAs, { item, brief, mode, target, onboarding, now }, input, owner.id);
+}
+
+/**
  * The run-log actor of a verified forge user who is not the owner, at `@console`: their opaque ID
  * when they hold a level (a v0.8 level-holder). A stranger never gets an opaque ID (inv-78), so the
  * row is the service's, with `door: 'console'`; it is never the owner.
@@ -532,7 +573,7 @@ type AcceptMode = { kind: 'new' } | { kind: 'resume'; runId: string };
  * `new`: the item waits in `triaged` for its first accept. `resume`: its run waits `(accept)` on
  * a changed-criteria version (§3.1 step 6; the item stays `running`). Anything else: null.
  */
-async function acceptMode(ctx: ServiceContext, item: WorkItem): Promise<AcceptMode | null> {
+export async function acceptMode(ctx: ServiceContext, item: WorkItem): Promise<AcceptMode | null> {
   if (item.state === 'triaged') return { kind: 'new' };
   if (item.state !== 'running') return null;
   const run = await ctx.store.getActiveRun(item.id);

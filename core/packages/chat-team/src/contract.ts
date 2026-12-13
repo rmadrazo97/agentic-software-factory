@@ -4,7 +4,16 @@
 // port to the service (`TeamApi`, over the catalogue with `chatUser`), the ACC session as the pages
 // see it, and the install flow's ports. Every type is door-neutral (plan §7, TMS) but the `slack`
 // kind and the Slack ID shapes.
-import type { AskReply, ChatUserKey, LinkLabels, TeamNeedsYou, TeamStatus } from '@asf/api';
+import type {
+  AnswerItem,
+  AskReply,
+  ChatUserKey,
+  LinkLabels,
+  PersonCloseReason,
+  TeamChatDecisionOutput,
+  TeamNeedsYou,
+  TeamStatus,
+} from '@asf/api';
 
 export {
   type AskReply,
@@ -86,4 +95,26 @@ export interface TeamApi {
   needsYou(as: ChatCaller): Promise<TeamNeedsYou>;
   /** ASK's `ask` with `chatUser` (C10). */
   ask(as: ChatCaller, input: { question: string }): Promise<AskReply>;
+  // GH-115 part 5: the owner's decisions (`TEAM_CHAT_DECISION_ACTIONS`), on the team token only.
+  /** Is `chat` a decision door now, and is this chat account the owner's? */
+  decisionDoor(as: ChatCaller): Promise<TeamChatDecisionOutput<'decisionDoor'>>;
+  /** `accept <KEY>`: the whole brief (the owner), or a hand-over. */
+  accept(as: ChatCaller, input: { key: string }): Promise<TeamChatDecisionOutput<'accept'>>;
+  adjust(
+    as: ChatCaller,
+    input: { key: string; mode: 'triage'; note: string } | { key: string; mode: 'answers'; answers: ChatAnswer[] },
+  ): Promise<TeamChatDecisionOutput<'adjust'>>;
+  /** `confirm <KEY> v<n>`: accepts the brief posted to this chat account. */
+  confirm(as: ChatCaller, input: { key: string; version: number }): Promise<TeamChatDecisionOutput<'confirm'>>;
+  cancel(
+    as: ChatCaller,
+    input: { key: string; reason: PersonCloseReason | null },
+  ): Promise<TeamChatDecisionOutput<'cancel'>>;
+  answer(as: ChatCaller, input: { key: string; answers: AnswerItem[] }): Promise<TeamChatDecisionOutput<'answer'>>;
+}
+
+/** One `<n>: <text>` of `adjust … answers` and `answer`. */
+export interface ChatAnswer {
+  n: number;
+  text: string;
 }

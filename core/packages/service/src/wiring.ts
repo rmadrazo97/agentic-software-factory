@@ -1644,6 +1644,9 @@ export async function chatServingFor(
   });
   const actions = people.linkActionsFor(book, chat.workspace);
   const routes = people.teamRoutesFor(ctx, book, logins);
+  // GH-115 part 5: the owner's chat decisions, bound with the team routes (team token only).
+  const decide = await import('./intake/chat-decision.js');
+  const as = (p: { person: string; forgeId: number }, chatUser: string) => ({ ...p, chatUser });
   return {
     workspace: chat.workspace,
     optional: {
@@ -1661,6 +1664,14 @@ export async function chatServingFor(
       },
       status: (p, i) => routes.status(p, i),
       needsYou: (p) => routes.needsYou(p),
+      decisions: {
+        decisionDoor: (p, i) => decide.chatDecisionDoor(ctx, as(p, i.chatUser)),
+        accept: (p, i) => decide.chatAccept(ctx, as(p, i.chatUser), i),
+        adjust: (p, i) => decide.chatAdjust(ctx, as(p, i.chatUser), i),
+        confirm: (p, i) => decide.chatConfirm(ctx, as(p, i.chatUser), i),
+        cancel: (p, i) => decide.chatCancel(ctx, as(p, i.chatUser), i),
+        answer: (p, i) => decide.chatAnswer(ctx, as(p, i.chatUser), i),
+      },
     },
     pages: {
       linkGet: (s) => mod.handleLinkGet(s),

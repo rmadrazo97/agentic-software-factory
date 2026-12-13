@@ -146,8 +146,38 @@ async function adjustTriage(
     caller = p.caller;
     signedInAt = p.signedInAt;
   }
+  return queueTriage(ctx, caller, item, brief, input.note, signedInAt);
+}
+
+/**
+ * GH-115 part 5: `adjust <KEY> note <text>` on the team chat door, for the owner the chat decision
+ * route resolved through the link book (its door, owner and item checks came first). The item must
+ * be `triaged` on a draft (the latest draft's version is the one sent back); then as on the CLI.
+ */
+export async function handleChatAdjustTriage(
+  ctx: ServiceContext,
+  item: WorkItem,
+  note: string,
+  caller: Caller,
+): Promise<ActionOutput<'adjust'>> {
+  const brief = await ctx.store.getLatestBrief(item.id);
+  if (item.state !== 'triaged' || brief?.status !== 'draft' || brief.redactedAt) {
+    throw await refuseDecision(ctx, 'adjust', caller.actor, item.id, DECISION_REFUSALS.stale);
+  }
+  return queueTriage(ctx, caller, item, brief, note);
+}
+
+/** Steps 5 on: the note cleaned, `brief.adjusted` written and the re-triage queued. */
+async function queueTriage(
+  ctx: ServiceContext,
+  caller: Caller,
+  item: WorkItem,
+  brief: { version: number; sha256: string; body: { questions: string[] } },
+  rawNote: string,
+  signedInAt?: Date,
+): Promise<ActionOutput<'adjust'>> {
   // 5. The note, redacted and masked before it is used. It is never stored.
-  const note = await cleanNote(ctx, input.note);
+  const note = await cleanNote(ctx, rawNote);
   if (note === null) throw await refuseDecision(ctx, 'adjust', caller.actor, item.id, NOTE_UNREDACTED);
   await ctx.store.appendLog({
     event: 'brief.adjusted',

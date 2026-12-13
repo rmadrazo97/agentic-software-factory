@@ -90,7 +90,27 @@ export function startTeamDoor(o: TeamDoorOptions): TeamDoor {
     return { ok: true, user: u };
   }
 
-  async function run(as: ChatCaller, c: TeamCommand): Promise<string> {
+  /**
+   * GH-115 part 5: is `chat` a decision door now, and is this account the owner's? Asked of the
+   * service for each linked message; no answer is off (today's commands).
+   */
+  async function decisionDoor(as: ChatCaller): Promise<{ on: boolean; owner: boolean }> {
+    try {
+      return await o.api.decisionDoor(as);
+    } catch {
+      log('decision door unreadable');
+      return { on: false, owner: false };
+    }
+  }
+
+  /** GH-115 part 5: a chat decision the service handed over (the accept page, or the CLI and console). */
+  function handover(h: { key: string; to: 'page' } | { key: string; to: 'cli'; command: string }): string {
+    return h.to === 'page'
+      ? t.acceptHandOver(h.key, `${o.chat.origin}/accept/${h.key}`)
+      : t.decideElsewhere(h.key, h.command);
+  }
+
+  async function run(as: ChatCaller, c: TeamCommand, decisions: { on: boolean; owner: boolean }): Promise<string> {
     switch (c.kind) {
       case 'request': {
         // The text goes to the service unchanged, as untrusted input; it is never echoed.
@@ -110,8 +130,38 @@ export function startTeamDoor(o: TeamDoorOptions): TeamDoor {
         const r = await call(() => o.api.ask(as, { question: c.question }));
         return r.ok ? t.askReply(r.value) : r.reply;
       }
-      case 'accept':
-        return t.acceptHandOver(c.key, `${o.chat.origin}/accept/${c.key}`);
+      case 'accept': {
+        // Off: today's hand-over, and the service is not asked.
+        if (!decisions.on) return t.acceptHandOver(c.key, `${o.chat.origin}/accept/${c.key}`);
+        const r = await call(() => o.api.accept(as, { key: c.key }));
+        if (!r.ok) return r.reply;
+        return r.value.kind === 'brief' ? t.briefPosted(r.value.brief) : handover(r.value);
+      }
+      case 'adjust-note': {
+        const r = await call(() => o.api.adjust(as, { key: c.key, mode: 'triage', note: c.note }));
+        if (!r.ok) return r.reply;
+        if (r.value.kind === 'brief') return t.briefPosted(r.value.brief);
+        return r.value.kind === 'triage' ? t.adjustQueued(r.value.key) : handover(r.value);
+      }
+      case 'adjust-answers': {
+        const r = await call(() => o.api.adjust(as, { key: c.key, mode: 'answers', answers: c.answers }));
+        if (!r.ok) return r.reply;
+        if (r.value.kind === 'brief') return t.briefPosted(r.value.brief);
+        return r.value.kind === 'triage' ? t.adjustQueued(r.value.key) : handover(r.value);
+      }
+      case 'confirm': {
+        const r = await call(() => o.api.confirm(as, { key: c.key, version: c.version }));
+        return r.ok ? t.accepted(r.value.key) : r.reply;
+      }
+      case 'cancel': {
+        const r = await call(() => o.api.cancel(as, { key: c.key, reason: c.reason }));
+        if (!r.ok) return r.reply;
+        return r.value.kind === 'decided' ? t.cancelled(r.value.key) : handover(r.value);
+      }
+      case 'answer': {
+        const r = await call(() => o.api.answer(as, { key: c.key, answers: c.answers }));
+        return r.ok ? t.answered(r.value.key) : r.reply;
+      }
       case 'unlink': {
         const r = await call(() => o.api.unlink(as));
         return r.ok ? t.unlinked(r.value.unlinked) : r.reply;
@@ -119,7 +169,7 @@ export function startTeamDoor(o: TeamDoorOptions): TeamDoor {
       case 'owner-only':
         return t.ownerOnly(c.name);
       case 'help':
-        return t.help(c.problem, o.chat.history);
+        return t.help(c.problem, o.chat.history, decisions.on && decisions.owner);
       case 'link':
         // Handled before the link check; a linked account must unlink first.
         return 'This chat account is already linked. Type `/factory unlink` first to link it to another login.';
@@ -169,10 +219,13 @@ export function startTeamDoor(o: TeamDoorOptions): TeamDoor {
       await reply(userId, t.notLinked());
       return { kind: 'unlinked', command: command.kind };
     }
+    // GH-115 part 5: the decision commands exist only while `chat` is a decision door.
+    const decisions = await decisionDoor(as);
+    const parsed = decisions.on ? parseTeamCommand(text, { decisions: true }) : command;
     count('handled');
-    log(`command ${command.kind}`);
-    await reply(userId, await run(as, command));
-    return { kind: 'handled', command: command.kind };
+    log(`command ${parsed.kind}`);
+    await reply(userId, await run(as, parsed, decisions));
+    return { kind: 'handled', command: parsed.kind };
   }
 
   return { handle, counters: () => ({ ...counts }) };
