@@ -23,6 +23,12 @@ describe('status of one item: the notes', () => {
     expect(renderItemHeader({ ...itemStatus({}), remembers: { count, state } }, NOW)).toContain(`\n${text}`);
   });
 
+  it('says when a step’s changes to the factory’s own notes were taken back', () => {
+    const says = (n: number) => renderItemHeader({ ...itemStatus({}), notesPutBack: n }, NOW);
+    expect(says(1)).toContain("\nnotes: 1 change to the factory's own notes");
+    expect(says(2)).toContain("\nnotes: 2 changes to the factory's own notes");
+  });
+
   it('says nothing of either when there is nothing to say', () => {
     expect(renderItemHeader(itemStatus({}), NOW)).not.toMatch(/knew|remember/);
   });

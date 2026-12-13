@@ -95,6 +95,24 @@ describe.skipIf(!hasDatabase)('a plain accept of a plan with questions', () => {
     expect(await said()).toEqual({ count: 1, state: 'when-merged' });
   });
 
+  it('a build that only changed the factory’s own notes ends with that as its reason', async () => {
+    const { w: made } = await world('ans_back');
+    const { store, ctx } = made;
+    const publishStep = async () => ({ kind: 'unchanged' as const, notesPutBack: 1 });
+    (ctx as { publisher: Publisher }).publisher = {
+      ...ctx.publisher,
+      checkout: ctx.publisher.checkout.bind(ctx.publisher),
+      publishStep,
+    };
+    const { item, input } = await draftOf(made, BRIEF);
+    const { runId } = await handleAccept(ctx, input, caller());
+    made.harness.setScript({ behaviour: 'edit', key: item.key });
+    await made.run.worker.tick();
+    expect(await store.getRun(runId)).toMatchObject({ state: 'failed', reason: 'no-change' });
+    const row = await store.latestRunLog({ runId, event: 'run.no_change' });
+    expect(row?.data).toMatchObject({ next: 'close', reason: expect.stringContaining("the factory's own notes") });
+  });
+
   it('every door that accepts one stores the same: the page, the console and chat', async () => {
     const { w: made } = await world('ans_doors');
     const body = { ...BRIEF, questions: QUESTIONS };

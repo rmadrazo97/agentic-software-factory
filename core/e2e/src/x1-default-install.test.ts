@@ -218,6 +218,13 @@
 // `adjust`'s input hash and `status`'s output hash moved; `adjust`'s console input, every other schema,
 // every MCP tool's listed schema, stdin, goldens, the kit and the session text are unchanged.
 // Re-recorded for those two only, for the owner's approved plan.
+//
+// The service writes those notes. Optional output fields only, so every answer from before still parses:
+// an app's `config` view + `path` (its root), so the takeover check knows each root's `context/`; the
+// `status` answer for one item + `notesPutBack` (a count), and its events + `publish.notes_put_back`. Only
+// those two output hashes moved; every input, every other output, every MCP tool's listed schema, stdin,
+// goldens, the kit and the session text are unchanged. Re-recorded for those two only, for the owner's
+// approved plan.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

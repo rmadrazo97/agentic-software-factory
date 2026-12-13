@@ -20,8 +20,8 @@ import {
 import { git } from '@asf/seams';
 import { maskCapped, NO_ANSWER, suggestedAnswer } from '../intake/parked.js';
 import { scanContent } from '../onboard/secrets.js';
-import { isDenied } from './fold.js';
-import { type BlobReader, MODE_EXEC, MODE_FILE, MODE_LINK } from './git-objects.js';
+import { foldPath, isDenied } from './fold.js';
+import { type BlobReader, lsTree, MODE_EXEC, MODE_FILE, MODE_LINK, type TreeEntry } from './git-objects.js';
 import { blobAt } from './merge.js';
 import { keptCollision, keptIndex, type ParentView } from './parent.js';
 import type { WorktreeEntry } from './tar-reader.js';
@@ -121,8 +121,9 @@ export function recentNote(
 /**
  * `entries` with every path of `mine` as the parent has it: an agent's change, new file or deletion
  * there is taken back. `conflicted`: of a merge, the paths git could not merge, taken from `base` (the
- * protected branch) and not from the parent, whose text holds the markers. `blocked`: a file or link
- * that stands where the folder of such a path has to be; those cannot both go out.
+ * protected branch) and not from the parent, whose text holds the markers; `changed` leaves those out, as
+ * the merge touched them and not the agent. `blocked`: a file or link that stands where the folder of such
+ * a path has to be; those cannot both go out.
  */
 export async function putBackNotes(i: {
   entries: readonly WorktreeEntry[];
@@ -165,7 +166,7 @@ export async function putBackNotes(i: {
     entries.push(e);
     for (const above of foldersOf(path)) if (now.has(above) && !put.has(above)) blocked.add(above);
   }
-  return { entries, changed: [...put.keys()].sort(), blocked: [...blocked].sort() };
+  return { entries, changed: [...put.keys()].filter((p) => !conflicted.has(p)).sort(), blocked: [...blocked].sort() };
 }
 
 function foldersOf(path: string): string[] {
@@ -203,17 +204,18 @@ export interface PlacedDecision extends Decision {
 
 /**
  * Each decision's path: the question's number, or the next one where the name is free. A name counts as
- * taken by what others put there (at the run's first commit, and in what was merged into its branch), so
- * every publish of the run finds the same path.
+ * taken by what others put there, in any case (at the run's first commit, and in what was merged into its
+ * branch), so every publish of the run finds the same path.
  */
 export async function placeDecisions(decisions: readonly Decision[], p: NotePlace): Promise<PlacedDecision[]> {
+  const others = decisions.length === 0 ? [] : await othersAt(p);
   const taken = new Set<string>();
   const out: PlacedDecision[] = [];
   for (const d of decisions) {
     let path: string | null = null;
     for (let n = d.n; d.content !== null && path === null && n < d.n + MAX_NUMBERS; n += 1) {
       const name = decisionNotePath(p.key, n, p.appRoot);
-      if (!taken.has(name) && (await freeFor(name, d.content, p))) path = name;
+      if (!taken.has(name) && (await freeFor(name, d.content, others, p))) path = name;
     }
     if (path !== null) taken.add(path);
     out.push({ ...d, path });
@@ -221,10 +223,18 @@ export async function placeDecisions(decisions: readonly Decision[], p: NotePlac
   return out;
 }
 
-async function freeFor(path: string, content: string, p: NotePlace): Promise<boolean> {
-  for (const commit of [p.start, ...p.bases]) {
-    const id = await blobAt(p.gitDir, commit, path);
-    if (id !== null && (await p.reader.read(id)).toString('utf8') !== content) return false;
+/** What stands in the decisions folder at those commits. */
+async function othersAt(p: NotePlace): Promise<TreeEntry[]> {
+  const dir = decisionNotePath(p.key, 1, p.appRoot).replace(/[^/]+$/u, '');
+  return (await Promise.all([p.start, ...p.bases].map((commit) => lsTree(p.gitDir, commit, dir)))).flat();
+}
+
+async function freeFor(path: string, content: string, others: readonly TreeEntry[], p: NotePlace): Promise<boolean> {
+  const folded = foldPath(path);
+  for (const e of others) {
+    if (e.path === null || foldPath(e.path) !== folded) continue;
+    if (e.path !== path || e.mode !== MODE_FILE) return false;
+    if ((await p.reader.read(e.id)).toString('utf8') !== content) return false;
   }
   return true;
 }
@@ -246,9 +256,10 @@ const daysOld = (date: string, now: Date): number =>
 /**
  * `entries` with the notes that are not on the branch yet, or null when there is none to add. One the
  * run wrote before stays as it is now, whoever changed or deleted it since. The publish that writes the
- * run's recent note also takes away the recent notes past their days. `visibility` is asked only when
- * there is a recent note to write or one on the branch: only `private` writes it, and a run whose app is
- * `public` by now takes its own out of the change again.
+ * run's recent note also takes away the recent notes past their days. `isPrivate` is asked only when
+ * there is a recent note to write or one on the branch. Anything but a yes, a failed read included, counts
+ * as public: no note is written, and the run takes its own out of the change again, for good.
+ * That read is one request to the forge for each such publish.
  */
 export async function withNotes(i: {
   place: NotePlace;
@@ -258,15 +269,23 @@ export async function withNotes(i: {
   decisions: readonly PlacedDecision[];
   /** `date`: the day of the accept, `YYYY-MM-DD`. */
   recent: { date: string; content: string } | null;
-  visibility: () => Promise<'private' | 'public' | 'unknown'>;
+  isPrivate: () => Promise<boolean>;
+  /** Paths the checks refused: not written. */
+  without: ReadonlySet<string>;
   now: Date;
-}): Promise<WorktreeEntry[] | null> {
+}): Promise<{ entries: WorktreeEntry[]; added: ReadonlySet<string> } | null> {
   const { place, parent } = i;
   const kept = keptIndex(parent.kept);
   const add = new Map<string, string>();
   const remove = new Set<string>();
   const wanted = async (path: string): Promise<boolean> => {
-    if (isDenied(path, i.deny) || keptCollision(kept, path, false) || (await touched(path, place))) return false;
+    if (
+      i.without.has(path) ||
+      isDenied(path, i.deny) ||
+      keptCollision(kept, path, false) ||
+      (await touched(path, place))
+    )
+      return false;
     // A file or link where a folder has to be, or a folder where the note would be.
     const above = new Set(foldersOf(path));
     return !i.entries.some((e) =>
@@ -279,9 +298,8 @@ export async function withNotes(i: {
   if (i.recent !== null) {
     const path = recentNotePath(i.recent.date, place.key, place.appRoot);
     if (parent.exportable.has(path)) {
-      if ((await blobAt(place.gitDir, place.start, path)) === null && (await i.visibility()) === 'public')
-        remove.add(path);
-    } else if ((await wanted(path)) && (await i.visibility()) === 'private') {
+      if ((await blobAt(place.gitDir, place.start, path)) === null && !(await i.isPrivate())) remove.add(path);
+    } else if ((await wanted(path)) && (await i.isPrivate())) {
       add.set(path, i.recent.content);
       for (const [old, e] of parent.exportable) {
         const note = e.mode === MODE_FILE ? parseRecentNotePath(old, place.appRoot) : null;
@@ -290,7 +308,7 @@ export async function withNotes(i: {
     }
   }
   if (add.size === 0 && remove.size === 0) return null;
-  return [
+  const entries = [
     ...i.entries.filter((e) => !add.has(e.path) && !remove.has(e.path)),
     ...[...add].map(([path, text]) => ({
       kind: 'file' as const,
@@ -299,4 +317,5 @@ export async function withNotes(i: {
       content: Buffer.from(text, 'utf8'),
     })),
   ];
+  return { entries, added: new Set(add.keys()) };
 }

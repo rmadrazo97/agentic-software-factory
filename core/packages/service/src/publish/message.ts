@@ -5,6 +5,7 @@
 import {
   type BriefBody,
   type Mask,
+  notesPutBackLine,
   type RunStepKind,
   STEP_LIMITS,
   type StepReport,
@@ -76,6 +77,8 @@ export function prBody(i: {
   brief: BriefBody | null;
   report: StepReport | null;
   changed: number;
+  /** How many of the service's own notes this step changed, and were put back. */
+  notesPutBack?: number;
   /** The notes the change holds because the owner asked to remember an answer. */
   remembers?: readonly { path: string; says: string }[];
   mask: Mask;
@@ -92,6 +95,7 @@ export function prBody(i: {
     parts.push(fenced(lines.join('\n')), '');
   }
   parts.push(`Last step: \`${i.kind}\`, ${i.changed} path(s) changed.`, '');
+  if (i.notesPutBack) parts.push(notesPutBackLine(i.notesPutBack), '');
   if (i.report) {
     parts.push("### Agent's claim (not verified)", '', fenced(m(i.report.summary)));
     if (i.report.testsRun.length > 0) {

@@ -619,6 +619,8 @@ export const EXPORT_MAP = {
   'run.blocked': null,
   // Not exported (a commit and counts on the item's own log).
   'notes.given': null,
+  // Not exported (a count on the run's own log).
+  'publish.notes_put_back': null,
 } as const satisfies Record<LogEventName, ExportEntry>;
 
 function matches(

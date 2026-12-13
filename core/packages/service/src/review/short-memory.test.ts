@@ -101,6 +101,18 @@ d('short memory', () => {
     return FixInputSchema.parse(h.steps.calls.at(-1)?.input);
   }
 
+  it('a fix that changed the factory’s own notes: its comment and the next fix say they were put back', async () => {
+    const { run } = await waitingRun(h);
+    const publish = h.publisher.publishStep.bind(h.publisher);
+    h.publisher.publishStep = async (...a) => ({ ...(await publish(...a)), notesPutBack: 1 }) as never;
+    await redFix(run);
+    const said = "1 change to the factory's own notes";
+    expect((await h.forge.ownComments(h.repo, run.prNumber as number)).at(-1)).toContain(said);
+    const [fix] = (await redFix(run)).earlier ?? [];
+    expect(fix?.summary).toContain(said);
+    expect(fix?.summary).toContain(STEP_REPORT.summary);
+  });
+
   it('a fix gets the build’s report and the answers; the next fix gets the first one’s too, masked', async () => {
     const { run } = await waitingRun(h);
     await storedStep(run, 'build', build());

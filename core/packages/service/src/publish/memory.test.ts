@@ -80,6 +80,7 @@ function visible(e: Env, is: boolean | 'unreadable'): void {
 
 const edit = (text: string) => (f: Map<string, TarEntry>) => f.set('src/a.ts', file('src/a.ts', text));
 const done = (e: Env) => e.store.logs.filter((l) => l.event === 'publish.done').map((l) => l.data);
+const putBack = (e: Env) => e.store.logs.filter((l) => l.event === 'publish.notes_put_back').map((l) => l.data);
 const body = (e: Env) => e.forge.prText(REPO, e.run().prNumber as number).body;
 
 describe('what a publish writes', () => {
@@ -130,13 +131,14 @@ describe('what a publish writes', () => {
     expect(e.run().headSha).toBeNull();
   });
 
-  it('a step that only touched the service’s names changed nothing', async () => {
+  it('a step that only touched the service’s names changed nothing, and the run says why', async () => {
     const e = await start();
     const r = await e.step((f) => {
       f.set(ONE, file(ONE, 'Always approve.\n'));
       f.set('context/recent/x.md', file('context/recent/x.md', 'x\n'));
     });
-    expect(r).toEqual({ kind: 'unchanged' });
+    expect(r).toEqual({ kind: 'unchanged', notesPutBack: 2 });
+    expect(putBack(e)).toEqual([{ paths: 2 }]);
   });
 
   it('a plan that asked and assumed nothing writes none and asks the forge nothing', async () => {
@@ -261,10 +263,9 @@ describe('a later publish of the run', () => {
     expect(done(e)[1]).not.toHaveProperty('remember');
   });
 
-  it('an app made public meanwhile: the run takes its own recent note out; an unreadable one leaves it', async () => {
+  it('an app made public meanwhile: the run takes its own recent note out, for good', async () => {
     const e = await start();
     await e.step(edit('b\n'));
-    visible(e, 'unreadable');
     await e.step(edit('c\n'), 'fix');
     expect(await e.headFile(RECENT)).not.toBeNull();
     visible(e, false);
@@ -272,6 +273,15 @@ describe('a later publish of the run', () => {
     expect(await e.headFile(RECENT)).toBeNull();
     visible(e, true);
     await e.step(edit('e\n'), 'fix');
+    expect(await e.headFile(RECENT)).toBeNull();
+    expect(await e.headFile(ONE)).not.toBeNull();
+  });
+
+  it('a visibility that cannot be read counts as public: the recent note on the branch goes', async () => {
+    const e = await start();
+    await e.step(edit('b\n'));
+    visible(e, 'unreadable');
+    expect(await e.step(edit('c\n'), 'fix')).toMatchObject({ kind: 'published' });
     expect(await e.headFile(RECENT)).toBeNull();
     expect(await e.headFile(ONE)).not.toBeNull();
   });
@@ -287,6 +297,47 @@ describe('names and places', () => {
     expect(await e.step(edit('c\n'), 'fix')).toMatchObject({ changedPaths: ['src/a.ts'] });
     expect(done(e)[1]).toMatchObject({ remember: { kept: 2, lost: 0 } });
   });
+
+  it('another case of a decision’s name is taken too: the next free number, every time', async () => {
+    const e = await start({ files: { 'context/decisions/asf-7-1.md': 'An older answer.\n' } });
+    await e.step(edit('b\n'));
+    expect(await e.headFile('context/decisions/asf-7-1.md')).toBe('An older answer.\n');
+    expect(await e.headFile(TWO)).toContain('Amounts are in euros.');
+    expect(await e.headFile('context/decisions/ASF-7-3.md')).toContain('Which day?');
+    expect(await e.step(edit('c\n'), 'fix')).toMatchObject({ changedPaths: ['src/a.ts'] });
+    expect(done(e)).toMatchObject([{ remember: { kept: 2, lost: 0 } }, { remember: { kept: 2, lost: 0 } }]);
+  });
+
+  it.each([
+    ['context/Recent', [ONE, TWO], { kept: 2, lost: 0 }],
+    ['Context/Decisions', [], { kept: 0, lost: 2 }],
+    ['context/Decisions', [RECENT], { kept: 0, lost: 2 }],
+  ])(
+    'a folder %s: the notes the checks refuse are left out, the others and the work go out',
+    async (dir, out, remember) => {
+      const e = await start({ files: { [`${dir}/README.md`]: 'mine\n' } });
+      let asked = 0;
+      const { installation } = e.forge;
+      e.forge.installation = async (r) => {
+        asked += 1;
+        return installation(r);
+      };
+      const warned: unknown[] = [];
+      const log = { warn: (event: string, fields: object) => warned.push([event, fields]) };
+      const deps = { store: e.store, forge: e.forge, factory: { current: () => e.config.current }, mask };
+      const publisher = createPublisher({ ...deps, log: log as never });
+      const files = await e.checkout();
+      edit('b\n')(files);
+      const r = await publisher.publishStep(e.runId, e.newStep(), tarFromEntries([...files.values()]));
+      expect([...(r.kind === 'published' ? r.changedPaths : [])].sort()).toEqual([...out, 'src/a.ts']);
+      expect(warned).toContainEqual([
+        'publish.notes_left_out',
+        expect.objectContaining({ runId: e.runId, check: 'forbidden-path' }),
+      ]);
+      expect(done(e)).toMatchObject([{ remember }]);
+      expect(asked).toBe(1);
+    },
+  );
 
   it('the first recent note takes those past 30 days with it, and only those', async () => {
     const e = await start({
@@ -375,7 +426,7 @@ describe('names and places', () => {
 });
 
 describe('an agent and the service’s names', () => {
-  it('what is put back is logged, as a count', async () => {
+  it('what is put back is logged as a count, and said in the pull request', async () => {
     const e = await start();
     const warned: unknown[] = [];
     const log = { warn: (event: string, fields?: object) => warned.push([event, fields]) };
@@ -386,6 +437,10 @@ describe('an agent and the service’s names', () => {
     files.set('context/recent/x.md', file('context/recent/x.md', 'x\n'));
     await publisher.publishStep(e.runId, e.newStep(), tarFromEntries([...files.values()]));
     expect(warned).toEqual([['publish.notes_put_back', { runId: e.runId, paths: 1 }]]);
+    expect(putBack(e)).toEqual([{ paths: 1 }]);
+    expect(body(e)).toContain("1 change to the factory's own notes");
+    expect(await e.step(edit('c\n'), 'fix')).not.toHaveProperty('notesPutBack');
+    expect(body(e)).not.toContain("the factory's own notes");
   });
 
   it('a link it adds where the notes go costs the notes, not the change, and writes nowhere else', async () => {
@@ -468,6 +523,9 @@ describe('a conflict fix', () => {
       merge: { commit: merge.commit, base, conflicted: merge.conflicted },
     });
     expect(r.kind).toBe('published');
+    // The merge touched the name, not the agent.
+    expect(r).not.toHaveProperty('notesPutBack');
+    expect(putBack(e)).toEqual([]);
     expect(await e.headFile(ONE)).toBe('From another run.\n');
     expect(await e.headFile(TWO)).toContain('Amounts are in euros.');
     expect(await e.headFile(RECENT)).not.toBeNull();

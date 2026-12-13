@@ -424,15 +424,17 @@ describe.skipIf(!hasDatabase)('status: what the plan knew and what is remembered
     expect(await says()).toEqual({ count: 2, state: 'not-merged' });
   });
 
-  it('remembers: kept once merged; not when the merge was made without it', async () => {
+  it('remembers: kept once merged, whatever a later publish could not read; not when no publish held it', async () => {
     w = await makeWorld('rek');
-    for (const [remember, state] of [
-      [{ kept: 2, lost: 0 }, 'remembered'],
-      [undefined, 'not-merged'],
+    const held = { kept: 2, lost: 0 };
+    for (const [publishes, state] of [
+      [[held], 'remembered'],
+      [[held, undefined], 'remembered'],
+      [[undefined], 'not-merged'],
     ] as const) {
       const job = await queuedRun(w);
       await store(w, job, ANSWERS);
-      await published(w, job, remember);
+      for (const remember of publishes) await published(w, job, remember);
       await running(w, job);
       await waiting(w, job, 'review');
       await w.store.moveRun(job.run.id, {
@@ -443,6 +445,14 @@ describe.skipIf(!hasDatabase)('status: what the plan knew and what is remembered
       });
       expect((await one(w, job.item.key)).remembers).toEqual({ count: 2, state });
     }
+  });
+
+  it('notesPutBack: the count of the newest step that changed the factory’s own notes', async () => {
+    w = await makeWorld('npb');
+    const job = await queuedRun(w);
+    expect(await one(w, job.item.key)).not.toHaveProperty('notesPutBack');
+    for (const paths of [3, 1]) await log(w, job, { event: 'publish.notes_put_back', data: { paths } });
+    expect((await one(w, job.item.key)).notesPutBack).toBe(1);
   });
 
   it('remembers: nothing is claimed for answers that ask for none, or that cannot be read', async () => {

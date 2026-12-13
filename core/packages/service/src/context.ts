@@ -586,9 +586,19 @@ export interface RunControl {
 // ---- publish (WP-13) ----
 
 export type PublishResult =
-  | { kind: 'published'; commit: string; changedPaths: string[]; prNumber: number; branch: string }
-  /** The worktree equals the parent tree: nothing pushed, no PR opened or updated. */
-  | { kind: 'unchanged' }
+  | {
+      kind: 'published';
+      commit: string;
+      changedPaths: string[];
+      prNumber: number;
+      branch: string;
+      notesPutBack?: number;
+    }
+  /**
+   * The worktree equals the parent tree: nothing pushed, no PR opened or updated. `notesPutBack` (above
+   * too): the step changed that many notes only the service writes, and they were put back.
+   */
+  | { kind: 'unchanged'; notesPutBack?: number }
   /** §7 refused it (forbidden path, hidden text, hostile tar, size, moved head). Nothing pushed. */
   | { kind: 'refused'; check: PublishCheck; paths: string[] }
   /** Only with `PublishExtras.tree`: the result is another tree. */

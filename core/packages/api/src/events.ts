@@ -25,7 +25,7 @@ import {
   PatchStaleDataSchema,
   RestoreCheckedDataSchema,
 } from './launch.js';
-import { NotesGivenSchema } from './notes.js';
+import { NotesGivenSchema, NotesPutBackSchema } from './notes.js';
 import { PACK_REFUSALS } from './pack.js';
 import {
   ADMITTED_EVIDENCE,
@@ -1111,6 +1111,8 @@ export const LOG_EVENTS = {
   'run.blocked': z.object({ step: z.enum(['build', 'fix']), kind: z.enum(STEP_BLOCKER_KINDS) }).strict(),
   /** A planning step was handed the app's notes: the commit they were read at and counts, never a path. */
   'notes.given': NotesGivenSchema,
+  /** A build or fix changed notes only the service writes: they went back to what they were. A count, never a path. */
+  'publish.notes_put_back': NotesPutBackSchema,
 } as const satisfies Record<string, z.ZodType>;
 
 export type LogEventName = keyof typeof LOG_EVENTS;

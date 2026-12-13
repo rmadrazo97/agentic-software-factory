@@ -18,6 +18,7 @@ import {
   NEEDS_YOU_RAISED_MAX,
   type NeedsYouRow,
   noChangeLine,
+  notesPutBackLine,
   type OpenItemRow,
   PERSON_CLOSE_REASONS,
   type PlainWho,
@@ -457,6 +458,7 @@ export function renderItemHeader(s: ItemStatus, now: Date, month?: string): stri
   }
   if (s.knew) out.push(renderKnew(s.knew));
   if (s.remembers) out.push(renderRemembers(s.remembers));
+  if (s.notesPutBack) out.push(`notes: ${notesPutBackLine(s.notesPutBack)}`);
   if (s.brief && s.brief.status === 'draft') {
     const n = s.brief.assumptions?.length ?? 0;
     const assumes = n > 0 ? ` (it makes ${assumptionCount(n)})` : '';

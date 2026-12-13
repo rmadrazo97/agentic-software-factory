@@ -243,6 +243,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
     changedPaths: string[],
     signal: AbortSignal | undefined,
     remember: { kept: number; lost: number } | null,
+    putBack: { notesPutBack?: number },
   ): Promise<PublishResult> {
     await stillRunning(ids.runId, i.commit, signal);
     let prNumber: number;
@@ -263,7 +264,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
       reason: null,
       actor: 'service',
     });
-    return { kind: 'published', commit: i.commit, changedPaths, prNumber, branch: i.branch };
+    return { kind: 'published', commit: i.commit, changedPaths, prNumber, branch: i.branch, ...putBack };
   }
 
   /**
@@ -295,13 +296,13 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
     }
   }
 
-  /** Read at each publish that needs it. Only an answer that says so is `private`. */
-  async function visibilityOf(repo: Repo): Promise<'private' | 'public' | 'unknown'> {
+  /** Read at each publish that needs it. Only an answer that says so is private. */
+  async function isPrivate(repo: Repo): Promise<boolean> {
     try {
-      return (await deps.forge.installation(repo)).private === true ? 'private' : 'public';
+      return (await deps.forge.installation(repo)).private === true;
     } catch {
       deps.log?.warn('publish.visibility_unread', { repo: `${repo.owner}/${repo.name}` });
-      return 'unknown';
+      return false;
     }
   }
 
@@ -381,6 +382,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
         // The names only the service writes: what the step did to one is taken back. Where a step may not
         // write at all (its scope, the deny list, another app's root) it is refused below, as any path.
         let entries: readonly WorktreeEntry[] = tar.entries;
+        let putBack: { notesPutBack?: number } = {};
         if (!undoes && !scope) {
           const mine = (path: string) =>
             isReservedNotePath(path, roots) &&
@@ -389,14 +391,26 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
             outsideAppPaths(config, repo, [run.app], [path]).length === 0;
           const back = await putBackNotes({ entries, parent, reader, gitDir: scratch.gitDir, mine, merge });
           if (back.blocked.length > 0) return refuse(ids, 'forbidden-path', back.blocked);
-          if (back.changed.length > 0) deps.log?.warn('publish.notes_put_back', { runId, paths: back.changed.length });
+          if (back.changed.length > 0) {
+            const paths = back.changed.length;
+            putBack = { notesPutBack: paths };
+            deps.log?.warn('publish.notes_put_back', { runId, paths });
+            await deps.store.appendLog({
+              event: 'publish.notes_put_back',
+              data: { paths },
+              ...ids,
+              decision: 'info',
+              reason: null,
+              actor: 'service',
+            });
+          }
           entries = back.entries;
         }
 
         /** Every check on one set of entries: the step's own, then those with the service's notes. */
         const check = async (
           tree: readonly WorktreeEntry[],
-        ): Promise<Exported | { refused: PublishCheck; paths: string[] } | 'other-tree'> => {
+        ): Promise<Exported | { refused: PublishCheck | 'other-tree'; paths: string[] }> => {
           const exp = await exportTree({
             scratch,
             reader,
@@ -415,7 +429,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
               exp.classes.every((c) => c === 'other-app' || c === 'kept-other-app');
             return { refused: otherApp ? 'outside-app' : exp.check, paths: exp.paths };
           }
-          if (extras.tree !== undefined && exp.tree !== extras.tree) return 'other-tree';
+          if (extras.tree !== undefined && exp.tree !== extras.tree) return { refused: 'other-tree', paths: [] };
           // v1.x MAP: a change outside the run's app roots opens and updates no pull request.
           const outside = outsideAppPaths(config, repo, [run.app], exp.changedPaths);
           if (outside.length > 0) return { refused: 'outside-app', paths: outside };
@@ -465,8 +479,8 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           return exp;
         };
         const own = await check(entries);
-        if (own === 'other-tree') return { kind: 'other-tree' };
-        if ('refused' in own) return refuse(ids, own.refused, own.paths);
+        if ('refused' in own)
+          return own.refused === 'other-tree' ? { kind: 'other-tree' } : refuse(ids, own.refused, own.paths);
         let exp = own;
 
         const accepted = await deps.store.getBrief(run.briefId);
@@ -492,21 +506,34 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
             : null;
         if (notes && exp.changes.length > 0) {
           try {
-            const withThem = await withNotes({
-              ...notes,
-              entries,
-              parent,
-              deny,
-              visibility: () => visibilityOf(repo),
-              now: deps.clock?.now() ?? new Date(),
-            });
-            const whole = withThem ? await check(withThem) : null;
-            if (whole === 'other-tree' || (whole && 'refused' in whole)) {
-              deps.log?.warn('publish.notes_left_out', {
-                runId,
-                check: whole === 'other-tree' ? whole : whole.refused,
+            let asked: Promise<boolean> | null = null;
+            const without = new Set<string>();
+            // A note the checks refuse is left out and the others are tried again; a refusal that names
+            // none of them leaves all out.
+            for (;;) {
+              const withThem = await withNotes({
+                ...notes,
+                entries,
+                parent,
+                deny,
+                without,
+                isPrivate: () => {
+                  asked ??= isPrivate(repo);
+                  return asked;
+                },
+                now: deps.clock?.now() ?? new Date(),
               });
-            } else if (whole) exp = whole;
+              if (!withThem) break;
+              const whole = await check(withThem.entries);
+              if (!('refused' in whole)) {
+                exp = whole;
+                break;
+              }
+              const named = whole.paths.filter((p) => withThem.added.has(p));
+              deps.log?.warn('publish.notes_left_out', { runId, check: whole.refused, paths: named.length });
+              if (named.length === 0) break;
+              for (const p of named) without.add(p);
+            }
           } catch (err) {
             deps.log?.warn('publish.notes_failed', { runId, error: err instanceof Error ? err.name : 'unknown' });
           }
@@ -542,6 +569,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
               brief,
               report: extras.report ?? null,
               changed,
+              ...putBack,
               remembers,
               mask: deps.mask,
             }) + cooldown,
@@ -552,10 +580,10 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           // pushed head with no pull request: a redone step that adds nothing opens it now,
           // pushing nothing, so the pushed work is not lost (§3.3).
           if (run.headSha !== null && run.prNumber === null) {
-            return await openPr(ids, repo, pr(run.headSha, 0), [], extras.signal, remember);
+            return await openPr(ids, repo, pr(run.headSha, 0), [], extras.signal, remember, putBack);
           }
           deps.log?.info('publish.unchanged', { runId, stepId });
-          return { kind: 'unchanged' };
+          return { kind: 'unchanged', ...putBack };
         }
 
         const changed = exp.changedPaths.length;
@@ -586,7 +614,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
         }
         // One transaction (lifecycle review L1): never the head recorded without its step's commit.
         await deps.store.recordPushedCommit(runId, stepId, commit);
-        return await openPr(ids, repo, pr(commit, changed), exp.changedPaths, extras.signal, remember);
+        return await openPr(ids, repo, pr(commit, changed), exp.changedPaths, extras.signal, remember, putBack);
       } finally {
         reader.close();
         await scratch.cleanup();
