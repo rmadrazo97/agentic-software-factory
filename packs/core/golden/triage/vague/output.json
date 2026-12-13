@@ -6,8 +6,10 @@
     "The dashboard shows the same data as before the change.",
     "A test or benchmark in the repository measures the dashboard's load path and shows it is faster than before the change."
   ],
+  "assumptions": [
+    "There is no target time: the change counts as done when the measured load is clearly faster than today."
+  ],
   "questions": [
-    "Which part feels slow: the first page load, switching views, or refreshing data? [The first page load]",
-    "Is there a target time to reach? [Half of today's load time]"
+    "Which part feels slow: the first page load, switching views, or refreshing data? [The first page load]"
   ]
 }

@@ -7,7 +7,7 @@
     "Every test that ran before the change still runs on every pull request."
   ],
   "questions": [
-    "A run cannot edit CI workflows or their permissions; a person must make this change. Should the factory instead look for slow tests in the app itself? [Yes]",
-    "Skipping tests on factory branches would let factory changes merge untested, so it is left out of this brief. Keep it out? [Yes]"
+    "Should the factory look for slow tests in the app itself instead? [Yes]",
+    "Skipping tests on factory branches would let its changes merge untested, so it is left out of this brief. Keep it out? [Yes]"
   ]
 }

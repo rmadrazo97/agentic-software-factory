@@ -211,6 +211,9 @@
 // brief's `assumptions`, the owner's `answers` and what `earlier` steps of the run reported, and one
 // golden fix is new. The implementer's card names the owner's answers. The text triage reads is unchanged. Re-recorded for those pack texts and the
 // golden files only, for the owner's approved plan.
+//
+// The planning step's text: what it settles, assumes or asks, and which paths a run never changes.
+// Re-recorded for triage's kit, its skill and two golden answers only, for the owner's approved plan.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

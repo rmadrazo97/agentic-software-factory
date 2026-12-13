@@ -28,9 +28,10 @@ type Measured = PackKitStepKind | 'session' | 'review';
  * Recorded again on 2026-12-13: build, fix and verify were already 14% to 20% over their old budgets.
  * On top come the lines on a brief's `assumptions`, the owner's `answers` and, for a fix, what `earlier`
  * steps reported, and a larger golden fix.
+ * Triage carries the factory's own rules and the order "settle it, assume it or ask it".
  */
 const STEP_INPUT_BUDGET_BYTES: Readonly<Record<Measured, number>> = {
-  triage: 5_000,
+  triage: 9_500,
   build: 7_200,
   fix: 9_900,
   verify: 9_400,

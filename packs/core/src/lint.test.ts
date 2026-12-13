@@ -1,7 +1,7 @@
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FIELD_LABELS, STEP_OUTPUT_SCHEMAS, V08_STEP_KINDS } from '@asf/api';
+import { ALWAYS_HUMAN_PATHS, FIELD_LABELS, FORBIDDEN_PATHS, STEP_OUTPUT_SCHEMAS, V08_STEP_KINDS } from '@asf/api';
 import { afterEach, describe, expect, it } from 'vitest';
 import { corePack, formatPackProblem, lintPack, loadCorePack, PACK_ROOT, PackError, type PackRule } from './index.js';
 
@@ -65,8 +65,20 @@ describe('pack lint on the real pack', () => {
       Object.keys(kit)
         .filter((k) => kit[k]?.includes(line))
         .sort();
+    expect(holders(FIELD_LABELS.assumptions)).toEqual(['triage']);
     expect(holders(FIELD_LABELS.earlier)).toEqual(['fix']);
     expect(holders(FIELD_LABELS.answers)).toEqual(['build', 'fix', 'verify']);
+  });
+
+  it('tells triage exactly which paths a run never changes, as the service refuses them', () => {
+    const never = /\*\*Never changed by a run[^\n]*/.exec(corePack.kitText.triage ?? '')?.[0] ?? '';
+    const names = Object.entries(FORBIDDEN_PATHS).flatMap(([cls, paths]) =>
+      // An agent's settings folder is named by kind (no vendor names in a pack); `.git` is no file of the app.
+      cls === 'nested-git' ? [] : paths.filter((p) => cls !== 'harness-config' || p === '.mcp.json'),
+    );
+    for (const name of [...names, ...ALWAYS_HUMAN_PATHS.map((p) => p.replace(/\/\*\*$/, ''))])
+      expect(never).toContain(name);
+    expect(never).toContain('agent settings folders');
   });
 
   it('keeps an instruction from an earlier step out of the golden fix', () => {
