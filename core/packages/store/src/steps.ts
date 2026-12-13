@@ -1,9 +1,18 @@
-import { type Actor, type RunStep, type RunStepKind, ShaSchema, type StepEnd, StoreConflictError } from '@asf/api';
+import {
+  type Actor,
+  type RunStep,
+  type RunStepKind,
+  ShaSchema,
+  type StepEnd,
+  type StepReportText,
+  StoreConflictError,
+} from '@asf/api';
 import type { Db } from './db.js';
 import { StoreInputError } from './errors.js';
 import { isUuid, lockItem } from './items.js';
 import { appendLog, decisionForStep } from './log.js';
 import { STEP_COLUMNS, toStep } from './rows.js';
+import { putText } from './state.js';
 
 const HASH = /^[0-9a-f]{64}$/;
 
@@ -289,6 +298,36 @@ export async function recordPushedCommit(db: Db, runId: string, stepId: string, 
     const runs = await t.query('UPDATE runs SET head_sha = $2 WHERE id = $1 RETURNING id', [runId, commitSha]);
     if (!runs[0]) throw new StoreConflictError('not-found', 'run not found');
   });
+}
+
+/** Text row and pointer, one transaction: a refused step leaves no text behind. */
+export async function setStepReport(
+  db: Db,
+  i: { runId: string; stepId: string; maskedReport: string; expiresAt: Date },
+): Promise<void> {
+  if (!isUuid(i.runId) || !isUuid(i.stepId)) throw new StoreConflictError('not-found', 'step not found');
+  await db.atomic(async (t) => {
+    const textId = await putText(t, 'report', i.maskedReport, i.expiresAt);
+    const steps = await t.query('UPDATE run_steps SET report_text_id = $3 WHERE id = $2 AND run_id = $1 RETURNING id', [
+      i.runId,
+      i.stepId,
+      textId,
+    ]);
+    if (!steps[0]) throw new StoreConflictError('not-found', 'step not found');
+  });
+}
+
+/** Read through the step's pointer, never by text kind: `report` rows hold other texts too. */
+export async function listStepReports(db: Db, runId: string): Promise<StepReportText[]> {
+  if (!isUuid(runId)) return [];
+  // The pointer outlives the expiry until the next sweep, so the expiry is checked here as `getText` does.
+  const rows = await db.query<{ id: string; seq: number; kind: RunStepKind; body: string }>(
+    `SELECT s.id, s.seq, s.kind, t.body
+     FROM run_steps s JOIN run_text t ON t.id = s.report_text_id AND t.expires_at > now()
+     WHERE s.run_id = $1 ORDER BY s.seq`,
+    [runId],
+  );
+  return rows.map((r) => ({ stepId: r.id, seq: Number(r.seq), kind: r.kind, body: r.body }));
 }
 
 export async function getStep(db: Db, id: string): Promise<RunStep | null> {
