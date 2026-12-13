@@ -535,13 +535,26 @@ const DECISION_NOTE_NAME_FOLDED = new RegExp(`^${WORK_ITEM_KEY_SOURCE}-[1-9][0-9
  * repo (`[]`: none but the repo root), and has no default, so a caller cannot forget them.
  */
 export function isReservedNotePath(path: string, appRoots: readonly string[]): boolean {
+  return contextParts(path, appRoots).some(
+    ([folder, name]) => folder === 'recent' || (folder === 'decisions' && DECISION_NOTE_NAME_FOLDED.test(name ?? '')),
+  );
+}
+
+/**
+ * True for `context/recent` and everything in it, at the repo root and at each app root, folded as in
+ * `isReservedNotePath`: what was answered lately is a hint for a planning step, never a fact to quote.
+ */
+export function isRecentNotePath(path: string, appRoots: readonly string[]): boolean {
+  return contextParts(path, appRoots).some(([folder]) => folder === 'recent');
+}
+
+/** The folded segments after `context/`, for the repo root and each app root whose `context/` holds `path`. */
+function contextParts(path: string, appRoots: readonly string[]): string[][] {
   const segs = path.split('/').map(foldNoteSegment);
-  return ['', ...appRoots].some((raw) => {
+  return ['', ...appRoots].flatMap((raw) => {
     const root = raw.split('/').filter((s) => s !== '');
-    if (!root.every((s, i) => segs[i] === foldNoteSegment(s))) return false;
-    const [context, folder, name] = segs.slice(root.length);
-    if (context !== 'context') return false;
-    return folder === 'recent' || (folder === 'decisions' && DECISION_NOTE_NAME_FOLDED.test(name ?? ''));
+    if (!root.every((s, i) => segs[i] === foldNoteSegment(s))) return [];
+    return segs[root.length] === 'context' ? [segs.slice(root.length + 1)] : [];
   });
 }
 
