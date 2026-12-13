@@ -442,7 +442,7 @@ Each row has a test named `inv-NN`: unit, contract (C), VM contract (V) or end t
 | 5 | A run cannot steer a later step | Home reset before every `exec`; `--setting-sources user`; `--strict-mcp-config`; `.claude/**` and `.mcp.json` in the worktree equal `app_commit`; a fresh folder per step; verify has no session | V: a planted file is gone |
 | 6 | The brief is data; triage has no tools; request text is untrusted whichever door it came through | Fixed kit text; `get_step_input` only; triage argv; the Slack door sends text only through the `request` action | C: the brief is in no argv, environment or file |
 | 7 | Kill and timeout stop everything the run user owns | The runner kills every `asf-run` process after each step and on `destroy`; in-VM `timeout`; no cron or linger; `create` refuses on a leftover | C: double-fork leaves nothing. E: `kill` |
-| 8 | Time and count bounds | Wall clock; `--max-turns`; one sandbox slot; daily run cap; `maxOpenPRs` at the queue | E: `limit` with the branch pushed |
+| 8 | Time and count bounds | Wall clock; `--max-turns`; one sandbox slot; daily run cap; `maxOpenPRs` per app, at the queue (its live runs, from the database) | E: `limit` with the branch pushed |
 | 9 | Guardrails come from the protected branch; a run cannot publish a change to them | `readProtected` at the merge base; the forbidden paths of §7 | E: scenario (d). One fixture per path class |
 | 10 | Export never deletes denied paths and never loses edits | §7 steps 3 and 4; `get` takes untracked files | Unit; E (m) |
 | 11 | Sandbox output is data | Strict tar parser; plumbing only; no host working tree; mirror hooks off | Unit: hostile tar entries. C |

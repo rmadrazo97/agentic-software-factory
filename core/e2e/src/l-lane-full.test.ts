@@ -1,6 +1,7 @@
-// Scenario (l), plan §15 and invariant 8: the request lane allows `maxOpenPRs` open run pull
-// requests (min of the lane and the Policy ceiling). With the lane full, an accepted run stays
-// queued; when one of the open PRs closes, it starts.
+// Scenario (l), plan §15 and invariant 8: the request lane allows each app `maxOpenPRs` changes in
+// progress (min of the lane and the Policy ceiling). With the app at its limit, an accepted run
+// stays queued; when one of the open PRs closes, it starts.
+import { START_REFUSED_HOLD_MS } from '@asf/api';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { dropTemplates, hasDatabase } from './support/db.js';
 import { World } from './support/world.js';
@@ -30,6 +31,7 @@ describe.skipIf(!hasDatabase)('(l) maxOpenPRs full', () => {
     await w.forge.closePr(w.repo, (await w.pr(a)).number);
     await w.tick();
     expect((await w.item(a)).run).toMatchObject({ state: 'cancelled', reason: 'closed' });
+    w.clock.advance(START_REFUSED_HOLD_MS);
     await w.tick();
     expect((await w.item(c)).run).toMatchObject({ state: 'waiting', waitKind: 'ci' });
     expect(await w.forge.listOpenPRs(w.repo)).toHaveLength(2);
