@@ -73,6 +73,9 @@ function headerKey(s: ItemStatus): string {
     st?.seq,
     st?.state,
     s.brief?.status,
+    s.knew?.commit,
+    s.remembers?.count,
+    s.remembers?.state,
   ].join('|');
 }
 

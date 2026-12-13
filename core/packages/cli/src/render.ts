@@ -366,6 +366,20 @@ function verifyIncompleteMarker(cause: 'max-turns' | 'time-limit' | null | undef
   return text ? ` [${text}]` : '';
 }
 
+/** What the plan was made with, in one line: how many notes, at which commit, and why some were left out. */
+export function renderKnew(k: NonNullable<ItemStatus['knew']>): string {
+  const notes = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+  const out = Object.entries(k.leftOut ?? {}).map(([why, n]) => `${n} ${why}`);
+  return `knew: ${notes(k.notes, 'note')} and ${notes(k.recent, 'recent one')} at ${k.commit.slice(0, 12)}${out.length > 0 ? ` (left out: ${out.join(', ')})` : ''}`;
+}
+
+/** What became of the answers the owner asked to remember, in one line. */
+export function renderRemembers(r: NonNullable<ItemStatus['remembers']>): string {
+  const what = r.count === 1 ? '1 answer' : `${r.count} answers`;
+  if (r.state === 'remembered') return `remembered: ${what}`;
+  return r.state === 'when-merged' ? `will remember: ${what}, when the change is merged` : `not remembered: ${what}`;
+}
+
 /**
  * The item header. `month` (v0.7): the month's line from `config`, appended to the spend line of a
  * key-route run as plan-v0.7 §1 shows it; absent when the service did not give it.
@@ -441,6 +455,8 @@ export function renderItemHeader(s: ItemStatus, now: Date, month?: string): stri
     const why = st.errorCode ? ` (${st.errorCode})` : '';
     out.push(`step: ${st.kind} #${st.seq} ${st.state}${why}   ${formatElapsed(end - Date.parse(st.startedAt))}`);
   }
+  if (s.knew) out.push(renderKnew(s.knew));
+  if (s.remembers) out.push(renderRemembers(s.remembers));
   if (s.brief && s.brief.status === 'draft') {
     const n = s.brief.assumptions?.length ?? 0;
     const assumes = n > 0 ? ` (it makes ${assumptionCount(n)})` : '';

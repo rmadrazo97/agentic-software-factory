@@ -376,3 +376,81 @@ describe.skipIf(!hasDatabase)('status: the sentence and the percentage', () => {
     }
   });
 });
+
+describe.skipIf(!hasDatabase)('status: what the plan knew and what is remembered', () => {
+  const one = async (world: World, key: string) => (await world.http.call('status', { key })) as ItemStatus;
+  const ANSWERS = [
+    { n: 1, question: 'Which currency?', answer: 'Euros.', remember: 'Amounts are in euros.' },
+    { n: 2, question: 'Which day?', answer: 'Monday.', remember: true },
+  ];
+  const store = (world: World, { run }: Job, answers: unknown) =>
+    world.db.admin(
+      `WITH a AS (INSERT INTO run_text (kind, body, expires_at) VALUES ('answer', $2, now() + interval '30 days') RETURNING id)
+       UPDATE runs SET answer_text_id = (SELECT id FROM a) WHERE id = $1`,
+      [run.id, JSON.stringify(answers)],
+    );
+  const published = (world: World, job: Job, remember?: { kept: number; lost: number }) =>
+    log(world, job, {
+      event: 'publish.done',
+      data: { commit: SHA_C, changedPaths: 2, prNumber: 7, ...(remember ? { remember } : {}) },
+    });
+
+  it('knew: the newest planning step’s notes, as counts', async () => {
+    w = await makeWorld('knw');
+    const job = await queuedRun(w);
+    expect(await one(w, job.item.key)).not.toHaveProperty('knew');
+    const given = { commit: 'a'.repeat(40), given: 3, recent: 2, characters: 90 };
+    await log(w, job, { event: 'notes.given', data: { ...given, given: 9 } } as never);
+    await log(w, job, { event: 'notes.given', data: { ...given, leftOut: { 'no-room': 1 } } } as never);
+    const knew = { commit: given.commit, notes: 3, recent: 2, leftOut: { 'no-room': 1 } };
+    expect((await one(w, job.item.key)).knew).toEqual(knew);
+  });
+
+  it('remembers: when merged, then what the newest publish could keep, then what came of the change', async () => {
+    w = await makeWorld('rem');
+    const job = await queuedRun(w);
+    expect(await one(w, job.item.key)).not.toHaveProperty('remembers');
+    await store(w, job, ANSWERS);
+    const says = async () => (await one(w as World, job.item.key)).remembers;
+    expect(await says()).toEqual({ count: 2, state: 'when-merged' });
+    expect(JSON.stringify(await one(w, job.item.key))).not.toContain('Amounts');
+    await published(w, job, { kept: 2, lost: 0 });
+    expect(await says()).toEqual({ count: 2, state: 'when-merged' });
+    await published(w, job, { kept: 1, lost: 1 });
+    expect(await says()).toEqual({ count: 1, state: 'not-merged' });
+    await published(w, job, { kept: 2, lost: 0 });
+    await running(w, job);
+    await fail(w, job, { reason: 'checks' });
+    expect(await says()).toEqual({ count: 2, state: 'not-merged' });
+  });
+
+  it('remembers: kept once merged; not when the merge was made without it', async () => {
+    w = await makeWorld('rek');
+    for (const [remember, state] of [
+      [{ kept: 2, lost: 0 }, 'remembered'],
+      [undefined, 'not-merged'],
+    ] as const) {
+      const job = await queuedRun(w);
+      await store(w, job, ANSWERS);
+      await published(w, job, remember);
+      await running(w, job);
+      await waiting(w, job, 'review');
+      await w.store.moveRun(job.run.id, {
+        from: 'waiting',
+        to: 'done',
+        actor: 'service',
+        item: { from: 'in_review', to: 'merged' },
+      });
+      expect((await one(w, job.item.key)).remembers).toEqual({ count: 2, state });
+    }
+  });
+
+  it('remembers: nothing is claimed for answers that ask for none, or that cannot be read', async () => {
+    w = await makeWorld('ren');
+    const job = await queuedRun(w);
+    await store(w, job, [{ n: 1, question: 'Which?', answer: 'This.' }]);
+    expect(await one(w, job.item.key)).not.toHaveProperty('remembers');
+    await store(w, job, { not: 'answers' });
+    expect(await one(w, job.item.key)).not.toHaveProperty('remembers');
+  });
+});

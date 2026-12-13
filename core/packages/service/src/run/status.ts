@@ -15,8 +15,10 @@ import {
   type HarnessErrorCode,
   isAcceptableRoute,
   isRunFailCheck,
+  type NotesKnew,
   OPEN_ITEM_STATES,
   type OpenItemRow,
+  type Remembers,
   type Repo,
   type Run,
   type RunLogEntry,
@@ -31,6 +33,7 @@ import {
 import type { Caller, ServiceContext } from '../context.js';
 import { autoMergeSwitchView } from '../gates/auto-merge.js';
 import { decisionNoncesOf } from '../intake/decision-nonce.js';
+import { parseStoredAnswers } from '../intake/parked.js';
 import { plainOf } from '../plain/plain.js';
 import { type Facts, progressOf } from '../plain/progress.js';
 import type { FailCheck, Fix } from '../plain/table.js';
@@ -270,7 +273,41 @@ async function itemStatus(
       : null,
     events: events.map(wireEvent),
     lastLogId: events.at(-1)?.id ?? sinceLogId ?? 0,
+    ...(await knewOf(ctx, item)),
+    ...(await remembersOf(ctx, item, run, row.takenBackBy !== undefined)),
   };
+}
+
+/** What the item's newest planning step knew: the notes it was handed, as counts at a commit. */
+async function knewOf(ctx: Pick<ServiceContext, 'store'>, item: WorkItem): Promise<{ knew?: NotesKnew }> {
+  const row = await ctx.store.latestItemLog({ workItemId: item.id, event: 'notes.given' });
+  if (row?.event !== 'notes.given') return {};
+  const { commit, given, recent, leftOut } = row.data;
+  return { knew: { commit, notes: given, recent, ...(leftOut ? { leftOut } : {}) } };
+}
+
+/**
+ * How many answers the owner asked to remember, and what became of them. The newest publish says what the
+ * branch holds; before the first one, the stored answers say what was asked. One that could not be kept is
+ * told before those that are. Only a merge that still stands has kept them; a Program's pull request never
+ * carries one.
+ */
+async function remembersOf(
+  ctx: Pick<ServiceContext, 'store'>,
+  item: WorkItem,
+  run: Run | null,
+  takenBack: boolean,
+): Promise<{ remembers?: Remembers }> {
+  if (!run) return {};
+  const row = await ctx.store.latestRunLog({ runId: run.id, event: 'publish.done' });
+  const held = row?.event === 'publish.done' ? row.data.remember : undefined;
+  if (held && held.lost > 0) return { remembers: { count: held.lost, state: 'not-merged' } };
+  const answers = held || run.answerTextId === null ? null : await ctx.store.getText(run.answerTextId);
+  const count = held?.kept ?? (parseStoredAnswers(answers) ?? []).filter((a) => a.remember !== undefined).length;
+  if (count === 0) return {};
+  const ended = item.state === 'merged' || item.state === 'failed' || item.state === 'cancelled';
+  if (item.state === 'merged' && held && !takenBack) return { remembers: { count, state: 'remembered' } };
+  return { remembers: { count, state: ended || item.route === 'program' ? 'not-merged' : 'when-merged' } };
 }
 
 /**
