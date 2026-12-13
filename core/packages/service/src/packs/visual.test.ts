@@ -108,6 +108,11 @@ describe('the triage and spec kits', () => {
     expect(Object.keys(props).sort()).toEqual(
       [...Object.keys(stepOutputJsonSchema('triage').properties as object), 'visuals'].sort(),
     );
+    // With the step's own offered field, beside `visuals`.
+    const more = await visualKitFor({ packSource: source(calls) }, c, APP, 'triage', 'k', { assumptions: true });
+    expect(Object.keys(more?.outputSchema.properties as object)).toEqual(
+      expect.arrayContaining(['assumptions', 'visuals']),
+    );
     const spec = await visualKitFor({ packSource: source(calls) }, c, APP, 'spec', 'spec kit\n');
     expect(spec?.kitText).toContain('# Status');
     expect(STEP_VISUAL_SKILLS.spec).toEqual(['flow', 'mock', 'status']);

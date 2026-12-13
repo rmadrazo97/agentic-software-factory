@@ -11,7 +11,7 @@ import { displayLine, requestApp } from './common.js';
 import { briefCandidates, laneRows, withWaitingSlot } from './lane-rows.js';
 import { keyFromBranch, sessionStates, sharedFiles } from './session-rows.js';
 import { effectiveConfig } from './testing/harness.js';
-import { triageOutcome } from './triage.js';
+import { QUESTIONS_AND_ASSUMPTIONS_MAX, triageOutcome } from './triage.js';
 
 const GOOD: DraftBrief = {
   route: 'direct',
@@ -41,7 +41,7 @@ describe('triageOutcome: bad output fails, never guessed', () => {
   it.each([
     ['missing field', { ...GOOD, acceptance: undefined }],
     ['extra field', { ...GOOD, runThis: 'rm -rf /' }],
-    ['assumptions, which no step is offered', { ...GOOD, assumptions: ['Amounts are in euros.'] }],
+    ['assumptions the step was not offered', { ...GOOD, assumptions: ['Amounts are in euros.'] }],
     ['unknown route', { ...GOOD, route: 'yolo' }],
     ['empty acceptance', { ...GOOD, acceptance: [] }],
     ['eleven criteria', { ...GOOD, acceptance: Array.from({ length: 11 }, (_, i) => `c${i}`) }],
@@ -72,6 +72,44 @@ describe('triageOutcome: bad output fails, never guessed', () => {
     if (o.kind !== 'draft') return;
     expect('network' in o.body).toBe(false);
     expect(o.sha256).toBe(briefSha256(GOOD));
+  });
+
+  const offered = (structured: unknown) => ({ ...step(structured), assumptionsOffered: true as const });
+
+  it('offered: assumptions are kept, masked and hashed; a draft without them hashes as before', () => {
+    const assumptions = ['Amounts are in euros.', 'Reports go to ops@example.com.'];
+    const o = triageOutcome(offered({ ...GOOD, assumptions }), mask);
+    if (o.kind !== 'draft') throw new Error('no draft');
+    expect(o.body.assumptions).toEqual([assumptions[0], mask(assumptions[1] as string)]);
+    expect(o.body.assumptions?.[1]).not.toContain('ops@example.com');
+    expect(o.sha256).toBe(briefSha256(o.body));
+    expect(o.sha256).not.toBe(briefSha256(GOOD));
+    expect(triageOutcome(offered(GOOD), mask)).toEqual(triageOutcome(step(GOOD), mask));
+  });
+
+  it.each([
+    ['an empty list', []],
+    ['six entries', ['a', 'b', 'c', 'd', 'e', 'f']],
+    ['an entry over its length', ['x'.repeat(STEP_LIMITS.assumption + 1)]],
+    ['an entry that masking makes too long', [`${'x'.repeat(STEP_LIMITS.assumption - 6)}SECRET`]],
+  ])('offered: %s → failed (harness)', (_name, assumptions) => {
+    const lengthen = (s: string) => s.replace('SECRET', '[a-much-longer-replacement-marker]');
+    expect(triageOutcome(offered({ ...GOOD, assumptions }), lengthen)).toEqual({ kind: 'failed', reason: 'harness' });
+  });
+
+  it('the total leaves room for an assumption beside the most questions a draft may have', () => {
+    expect(QUESTIONS_AND_ASSUMPTIONS_MAX).toBeGreaterThan(STEP_LIMITS.questionsMax);
+  });
+
+  it.each([0, 1, 3, 5])('%i questions: questions stay, questions and assumptions together are at most 6', (n) => {
+    const questions = ['q1', 'q2', 'q3', 'q4', 'q5'].slice(0, n);
+    const assumptions = ['a1', 'a2', 'a3', 'a4', 'a5'];
+    const o = triageOutcome(offered({ ...GOOD, questions, assumptions }), mask);
+    if (o.kind !== 'draft') throw new Error('no draft');
+    const kept = assumptions.slice(0, 6 - n);
+    expect(o.body).toEqual({ ...GOOD, questions, assumptions: kept });
+    expect(o.sha256).toBe(briefSha256(o.body));
+    expect(o.assumptionsDropped).toBe(5 - kept.length);
   });
 
   it.each([
@@ -116,6 +154,13 @@ describe('triageOutcome: bad output fails, never guessed', () => {
       { ...GOOD, questions: ['why\u009b2J?'] },
     ];
     for (const b of hostile) expect(triageOutcome(step(b), mask)).toEqual({ kind: 'failed', reason: 'hidden-text' });
+    // In an assumption too, also in one the total would leave out.
+    const questions = ['q1', 'q2', 'q3', 'q4', 'q5'];
+    const assumptions = ['Amounts are in euros.', 'Looks fine\u202e but is not'];
+    expect(triageOutcome(offered({ ...GOOD, questions, assumptions }), mask)).toEqual({
+      kind: 'failed',
+      reason: 'hidden-text',
+    });
     // Ordinary text with tabs, newlines and non-ASCII letters still passes.
     expect(triageOutcome(step({ ...GOOD, intent: 'Line one\n\tGrüße 🙂' }), mask).kind).toBe('draft');
   });

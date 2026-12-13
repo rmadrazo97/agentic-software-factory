@@ -28,6 +28,7 @@ import {
   DEFAULT_EFFECTIVE_SANDBOX,
   type DeployConfig,
   type EffectiveConfig,
+  FIELD_LABELS,
   FORBIDDEN_PATHS,
   generateRunToken,
   hashRunToken,
@@ -534,14 +535,19 @@ export class Executor implements StepExecutor {
       }
       packUsed = locked.pack.source?.commit ?? 'builtin';
     }
+    // Triage may write `assumptions` only when the pack's own text explains them (read here, before an
+    // add-on's skill joins the kit). Replays never may. The result says so, so what is taken back is
+    // what was offered.
+    const assumptionsOffered = replay === null && i.kind === 'triage' && kitText.includes(FIELD_LABELS.assumptions);
+    const offer = { assumptions: assumptionsOffered };
     // ---- AU-19: while the visual pack is pinned and attached to the item's app, a `triage` or
     // `spec` step's kit carries the attached visual skills and its output may hold `visuals`. A
     // pinned pack that does not load starts no such step (fail closed). Replays never get them. ----
-    let outputSchema = stepOutputJsonSchema(i.kind);
+    let outputSchema = stepOutputJsonSchema(i.kind, offer);
     let visualsOffered = false;
     if (replay === null && isVisualStepKind(i.kind) && config.addOnPacks?.visual) {
       const app = run ? run.app : i.workItemId ? ((await ctx.store.getWorkItem(i.workItemId))?.app ?? null) : null;
-      const visual = await visualKitFor(ctx, config, app, i.kind, kitText);
+      const visual = await visualKitFor(ctx, config, app, i.kind, kitText, offer);
       if (visual) {
         kitText = visual.kitText;
         outputSchema = visual.outputSchema;
@@ -1078,6 +1084,7 @@ export class Executor implements StepExecutor {
       ...(outcome === 'done' && worktree ? { worktree } : {}),
       ...(visualsOffered ? { visualsOffered: true as const } : {}), // AU-19
       ...(classificationOffered ? { classificationOffered: true as const } : {}), // AU-16
+      ...(assumptionsOffered ? { assumptionsOffered: true as const } : {}),
       ...(explainOffered ? { explainOffered: true as const } : {}), // AU-20
     };
   }

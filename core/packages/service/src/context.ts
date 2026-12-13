@@ -498,6 +498,12 @@ export interface RunStepResult {
    */
   classificationOffered?: true;
   /**
+   * True when this `triage` step's schema had `assumptions`: the caller then takes the field, and
+   * refuses it otherwise. Decided once, from the pack text the step started with, because the pack in
+   * use can change while the step runs.
+   */
+  assumptionsOffered?: true;
+  /**
    * AU-20: true when this `triage`, `spec` or `verify` step was offered the `visual:explain` skill
    * and the `explain` output field; the caller splits it off before its usual validation
    * (`splitExplain`). Absent: not offered, and the output is validated as before.
