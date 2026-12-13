@@ -238,6 +238,7 @@ d('review poller', () => {
       diffTruncated: false,
       statusSet: 'success',
       turns: 30,
+      open: [],
     });
     expect(call?.maxTurns).toBe(30);
     expect((await named(run.id, 'tier.chosen'))[0]?.data).toEqual({ tier: 'approve-merge', reasons: [] });

@@ -55,7 +55,7 @@ describe.skipIf(!hasDatabase)('(o–r) the Slack door', () => {
     await cacheUserToken(w);
     expect((await factoryAtTerminal(w, ['accept', 'GH-1'], 'GH-1\n')).code).toBe(0);
     const queued = await d.poll();
-    expect(queued).toContain('GH-1 → queued · run queued');
+    expect(queued.join('\n')).toContain('GH-1 → queued · run queued');
     expect(queued).toContain('Cleared: GH-1 brief v1.');
 
     await w.tick();

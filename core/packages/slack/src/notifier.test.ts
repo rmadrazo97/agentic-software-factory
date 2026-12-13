@@ -231,3 +231,35 @@ it('start polls on an interval until stop', async () => {
   await new Promise((r) => setTimeout(r, 30));
   expect(stub.callsOf('needsYou').length).toBeLessThanOrEqual(count + 1);
 });
+
+describe('the sentence and the percentage (V1 plan, item 8)', () => {
+  const says = (text: string, percent: number) =>
+    ({ plain: { text, who: 'factory' }, progress: { percent, step: 'build' } }) as const;
+
+  it('a change says them after its codes, the last one too; a sentence that changes alone posts nothing', async () => {
+    items = [openItem({ key: 'ASF-1', state: 'created' })];
+    await tick();
+    const queued = { key: 'ASF-1', state: 'queued', runState: 'queued' } as const;
+    items = [openItem({ ...queued, ...says('Waiting for a free machine', 33) })];
+    expect(await tick()).toEqual([
+      'ASF-1 → queued · run queued · 33% · Waiting for a free machine · the factory acts next',
+    ]);
+    items = [openItem({ ...queued, ...says('Waiting: this app already has 10 changes in progress', 33) })];
+    expect(await tick()).toEqual([]);
+    stub.on('status', (i) =>
+      i.key
+        ? itemStatus({
+            item: {
+              key: i.key,
+              state: 'merged',
+              plain: { text: 'Merged', who: 'nobody' },
+              progress: { percent: 100, step: 'live' },
+            },
+          })
+        : factoryStatus({ items: [] }),
+    );
+    const last = await tick();
+    expect(last).toHaveLength(1);
+    expect(last[0]).toMatch(/^ASF-1 → merged .*· 100% · Merged$/);
+  });
+});

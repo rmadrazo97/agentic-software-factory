@@ -367,6 +367,63 @@ d('autonomy AU-5: agent-reviewed auto-merge', () => {
     expect(warned.some((l) => l.includes('automerge.agent_changes_requested'))).toBe(true);
   });
 
+  // V1 item 4 (R2): a pause that stops the fix never drops the request, so no second look can approve over it.
+  describe.each(['agent-reviewed', 'low-risk'] as const)(
+    'a pause stops the fix of a request for changes (%s)',
+    (mode) => {
+      const HIGH = {
+        verdict: 'request-changes',
+        summary: 'The guide tells the reader to run a command that deletes data.',
+        findings: [{ severity: 'high', file: 'docs/guide.md', line: 3, title: 'wrong command', detail: 'It deletes.' }],
+      };
+      /** As production pauses: the flag `control.paused()` reads and the one the store's move reads. */
+      const pause = async (paused: boolean) => {
+        await db.store.setPaused({ paused, reason: paused ? 'test' : null, killLive: false, actor: 'service' });
+        h.control.isPaused = paused;
+      };
+      afterEach(() => pause(false));
+
+      it.each(['during the agent’s step', 'just after its review is posted', 'in the store only, as the fix starts'])(
+        '%s: the request is kept and holds the merge after resume; no second look',
+        async (when) => {
+          setPolicy({ ...AGENT, mode });
+          const warned = warnLines();
+          const { run } = await reviewed();
+          if (when === 'during the agent’s step') {
+            h.steps.push({ result: { structured: HIGH }, during: () => pause(true) });
+          } else {
+            h.steps.push({ result: { structured: HIGH } });
+            const post = h.forge.postReview.bind(h.forge);
+            h.forge.postReview = async (...a: Parameters<typeof post>) => {
+              await post(...a);
+              await pause(true);
+              if (when === 'in the store only, as the fix starts') h.control.isPaused = false;
+            };
+          }
+          await tick();
+          await pause(false);
+          // What a second look would say, were there one.
+          h.steps.push({ result: { structured: APPROVE } });
+          for (let i = 0; i < 3; i += 1) await tick();
+          expect(h.steps.calls.map((c) => c.kind)).toEqual(['verify', 'verify']);
+          const rows = (await db.store.listLog({ runId: run.id, limit: 1000 })).filter(
+            (e) => e.event === 'review.agent',
+          );
+          expect(rows.map((e) => e.data)).toEqual([
+            expect.objectContaining({ verdict: 'request-changes', high: 1, posted: true, fix: false }),
+          ]);
+          expect(h.forge.appReviews).toHaveLength(1);
+          expect(h.forge.merges).toEqual([]);
+          expect(await lastRefusal(run.id)).toMatchObject({ mode, merged: false, refusals: ['agent-review-missing'] });
+          expect(await db.store.getRun(run.id)).toMatchObject({ state: 'waiting', waitKind: 'review', fixSteps: 0 });
+          const needs = warned.filter((l) => l.includes('review.agent_needs_owner'));
+          expect(needs).toHaveLength(1);
+          expect(needs[0]).toContain('the factory was paused');
+        },
+      );
+    },
+  );
+
   it('C-M2 (low-risk): a low-only request (not in fixOn) does not hold the merge', async () => {
     setPolicy({ ...AGENT, mode: 'low-risk' });
     await reviewed();
