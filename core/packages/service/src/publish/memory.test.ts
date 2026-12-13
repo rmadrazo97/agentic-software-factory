@@ -6,7 +6,8 @@ import { git, readTar, type TarEntry, tarFromEntries } from '@asf/seams';
 import { afterEach, describe, expect, it } from 'vitest';
 import { suggestedAnswers } from '../intake/parked.js';
 import { loadMap } from '../mounts.js';
-import { decisionsOf, recentNote } from './memory.js';
+import { RECENT_MAX } from '../notes/read.js';
+import { decisionsOf, RECENT_NOTE_MAX, recentNote } from './memory.js';
 import { prepareMerge } from './merge.js';
 import { createPublisher } from './publisher.js';
 import { type Env, file, REPO, type SpecialEntry, setup } from './testing/helpers.js';
@@ -160,6 +161,19 @@ describe('what a publish writes', () => {
     expect(recentNote('GH-1', { title: 'T', questions }, stored, mask)).toBe(
       '# GH-1: T\n\n- Asked: Which day?\n  Answer (as the plan suggested): Monday\n- Asked: Which page?\n  Answer: none given\n',
     );
+  });
+
+  it('a long plan: what does not fit is left out whole, and the note stays small enough to be read', () => {
+    const questions = Array.from({ length: 5 }, (_, i) => `${i} ${'why so '.repeat(38)}? [Yes]`);
+    const assumptions = [...Array.from({ length: 4 }, (_, i) => `${i} ${'&'.repeat(280)}`), 'Short.'];
+    const note = recentNote('GH-1', { title: 'T', questions, assumptions }, null, mask) as string;
+    expect(note.length).toBeLessThanOrEqual(RECENT_NOTE_MAX);
+    expect(note.match(/^- Asked: .*\?\n {2}Answer: none given$/gmu)).toHaveLength(3);
+    expect(note).toContain('- Assumed: Short.\n');
+    expect(note).not.toContain('&amp;');
+    expect(note.endsWith('- More was asked or assumed: see the pull request.\n')).toBe(true);
+    // Room for the reader's frame lines, which name the file.
+    expect(RECENT_NOTE_MAX + 250).toBeLessThanOrEqual(RECENT_MAX);
   });
 
   it('route spec: no note with the spec, then the plan’s questions and the interview’s answers', async () => {

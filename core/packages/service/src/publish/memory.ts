@@ -29,6 +29,12 @@ import type { WorktreeEntry } from './tar-reader.js';
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Numbers tried for one answer before it is given up (other text stands at each name). */
 const MAX_NUMBERS = 100;
+/**
+ * Characters of a recent note at most. The reader hands over whole files of up to `RECENT_MAX`
+ * characters with their frame lines, so a longer note would be kept and never read.
+ */
+export const RECENT_NOTE_MAX = 1_200;
+const MORE = '- More was asked or assumed: see the pull request.';
 
 // ---- the text ----
 
@@ -85,7 +91,8 @@ export function decisionsOf(answers: StoredAnswers, mask: Mask): Decision[] {
 
 /**
  * The recent note: the plan's questions with their answers and its assumptions, one line each. Null
- * when nothing was asked or assumed. `answers`: null when none were stored for the run.
+ * when nothing was asked or assumed. What does not fit (`RECENT_NOTE_MAX`) is left out whole, and the
+ * note says so. `answers`: null when none were stored for the run.
  */
 export function recentNote(
   key: string,
@@ -97,23 +104,26 @@ export function recentNote(
   // On route Spec the stored answers are to the spec's own questions: the plan's stand without one.
   const known = new Set(asked.map((a) => a.question));
   const open = brief.questions.map((q) => maskCapped(mask, q, STEP_LIMITS.question)).filter((q) => !known.has(q));
-  const lines: string[] = [];
+  const items: string[] = [];
   for (const { question, answer } of [...open.map((q) => ({ question: q, answer: null })), ...asked]) {
     const { text, suggested } = questionOf(question, mask);
     const q = noteLine(text, mask);
     const a = answer === null || answer === NO_ANSWER ? 'none given' : noteLine(answer, mask);
     if (q === null || a === null) continue;
-    lines.push(
-      `- Asked: ${q}`,
-      `  Answer${answer !== null && answer === suggested ? ' (as the plan suggested)' : ''}: ${a}`,
-    );
+    const how = answer !== null && answer === suggested ? ' (as the plan suggested)' : '';
+    items.push(`- Asked: ${q}\n  Answer${how}: ${a}`);
   }
   for (const s of brief.assumptions ?? []) {
     const line = noteLine(s, mask);
-    if (line !== null) lines.push(`- Assumed: ${line}`);
+    if (line !== null) items.push(`- Assumed: ${line}`);
   }
-  if (lines.length === 0) return null;
-  return `# ${key}: ${noteLine(brief.title, mask) ?? 'no title'}\n\n${lines.join('\n')}\n`;
+  if (items.length === 0) return null;
+  const note = (list: readonly string[]) =>
+    `# ${key}: ${noteLine(brief.title, mask) ?? 'no title'}\n\n${list.join('\n')}\n`;
+  if (note(items).length <= RECENT_NOTE_MAX) return note(items);
+  const fit: string[] = [];
+  for (const i of items) if (note([...fit, i, MORE]).length <= RECENT_NOTE_MAX) fit.push(i);
+  return note([...fit, MORE]);
 }
 
 // ---- the names an agent may not touch ----
