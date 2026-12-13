@@ -93,7 +93,7 @@ describe('the core triage skill names what the service writes (issue #63)', () =
     expect(QUESTION_ROUNDS_MAX).toBe(2);
     expect(kit).toContain('When the line says 2 or more rounds are used ("2 of 2", "3 of 2")');
     expect(kit).toMatch(/Do not ask it again, ask to confirm it, or ask whether it is still the plan/);
-    expect(kit).toMatch(/as an assumption in the intent/);
+    expect(kit).toMatch(/does not block as an assumption, not as a question/);
   });
 });
 
