@@ -21,7 +21,14 @@ import { type InstanceRow, listInstances } from './commands/instances.js';
 import { acceptedLine, failureLine } from './commands/status.js';
 import type { SpecExplain, SpecValidate } from './deps.js';
 import type { ExitCode } from './errors.js';
-import { appTrackerLabelLine, formatElapsed, line, REVIEW_KIT_MISSING_LINE, triageHasText } from './render.js';
+import {
+  appTrackerLabelLine,
+  formatElapsed,
+  line,
+  REVIEW_KIT_MISSING_LINE,
+  renderPlain,
+  triageHasText,
+} from './render.js';
 import { DIGEST_AUDIENCES, type DigestAudience, renderDigestDepth } from './render-digest-depths.js';
 
 /** Lines under the verdict, the pointer to the rest included. */
@@ -141,7 +148,10 @@ export function needOf(i: {
   runState: string | null;
   waitKind: string | null;
   prUrl: string | null;
+  plain?: OpenItem['plain'];
 }): Need | null {
+  // V1 plan, item 8: the service says the factory acts next (it still checks the change): nobody waits.
+  if (i.plain?.who === 'factory') return null;
   if (i.state === 'triaged') return { what: 'accept', next: acceptCommand(i.key) };
   if (i.runState !== 'waiting') return null;
   switch (i.waitKind) {
@@ -187,6 +197,8 @@ const RUNNING_WORDS: Readonly<Record<string, string>> = {
 };
 
 function runningWhat(i: OpenItem): string {
+  const plain = renderPlain(i);
+  if (plain) return plain;
   const what = RUNNING_WORDS[i.state] ?? i.state;
   return i.waitKind === 'ci' ? `${what}, CI running` : what;
 }
@@ -230,9 +242,15 @@ export function summarizeFactoryStatus(s: FactoryStatus, more: string): string[]
   const live = s.liveStep ? `live step ${s.liveStep.key} ${s.liveStep.kind}` : 'no live step';
   const paused = s.paused ? `paused${s.pauseReason ? ` (${short(s.pauseReason, 40)})` : ''}: factory resume · ` : '';
   body.push(`${paused}runs today ${s.dailyRuns.used}/${s.dailyRuns.cap} · ${live}`);
-  for (const { i, n } of needs) body.push(itemLine(i.key, i.app, i.title, `${n.what}: ${n.next}`));
-  for (const i of failed)
-    body.push(itemLine(i.key, i.app, i.title, `failed${i.reason ? ` (${i.reason})` : ''}: factory retry ${i.key}`));
+  for (const { i, n } of needs) {
+    const plain = renderPlain(i);
+    body.push(itemLine(i.key, i.app, i.title, `${plain ? `${plain} · ` : ''}${n.what}: ${n.next}`));
+  }
+  for (const i of failed) {
+    const plain = renderPlain(i);
+    const what = plain ? `${plain} · ` : `failed${i.reason ? ` (${i.reason})` : ''}: `;
+    body.push(itemLine(i.key, i.app, i.title, `${what}factory retry ${i.key}`));
+  }
   for (const i of running) body.push(itemLine(i.key, i.app, i.title, runningWhat(i)));
   // Decision 80: in local mode the mode line comes first, above the verdict (protections are off;
   // absent in cloud mode and from an older service).
@@ -263,6 +281,7 @@ export function summarizeItemStatus(s: ItemStatus, now: Date, more: string): str
           runState: r?.state ?? i.runState,
           waitKind: r?.waitKind ?? i.waitKind,
           prUrl: r?.prUrl ?? i.prUrl,
+          plain: i.plain,
         });
   const reason = i.reason ?? r?.reason ?? null;
   const word = need
@@ -271,6 +290,8 @@ export function summarizeItemStatus(s: ItemStatus, now: Date, more: string): str
   const head = verdict(word, `${i.key} ${line(i.app)}: ${short(i.title ?? '(triage running)', 72)}`);
 
   const body: string[] = [];
+  const plain = renderPlain(i);
+  if (plain) body.push(plain);
   if (r) {
     const step = s.step
       ? ` · step ${s.step.kind} #${s.step.seq} ${s.step.state} ${formatElapsed((s.step.endedAt ? Date.parse(s.step.endedAt) : now.getTime()) - Date.parse(s.step.startedAt))}`
@@ -279,7 +300,8 @@ export function summarizeItemStatus(s: ItemStatus, now: Date, more: string): str
       `run ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''} · ${formatElapsed(r.elapsedMs)} · fix steps ${r.fixSteps}${step}`,
     );
     if (r.prUrl) body.push(`pr ${line(r.prUrl)}${r.tier ? ` (${r.tier})` : ''}`);
-    if (r.questions?.length) body.push(`${plural(r.questions.length, 'question')} parked`);
+    // The sentence says it waits for answers; a line more could cut the next action off.
+    if (r.questions?.length && !plain) body.push(`${plural(r.questions.length, 'question')} parked`);
   }
   // AU-1: an accept the service made for the owner is said in words.
   const accepted = acceptedLine(s.events);

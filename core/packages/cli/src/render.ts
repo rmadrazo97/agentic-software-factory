@@ -18,7 +18,9 @@ import {
   NEEDS_YOU_RAISED_MAX,
   type NeedsYouRow,
   noChangeLine,
+  type OpenItemRow,
   PERSON_CLOSE_REASONS,
+  type PlainWho,
   type RunLogEntryWire,
   type RunReason,
   type SessionInput,
@@ -163,6 +165,29 @@ export function renderOrigin(i: {
   return `raised by an agent   evidence: ${evidenceText(i.evidence)}   occurrences: ${n}`;
 }
 
+/** V1 plan, item 8: who acts next, in words (`next:` is the command's); nobody once a request ended. */
+const WHO_WORDS: Readonly<Record<PlainWho, string>> = {
+  factory: 'the factory acts next',
+  requester: 'the person who asked acts next',
+  owner: 'the owner acts next',
+  nobody: '',
+};
+
+/**
+ * V1 plan, item 8: how far a request is, the service's sentence for it, who acts next and why work
+ * went back, as the service sent them. '' without them: an older service, or it cannot tell yet.
+ */
+export function renderPlain({ plain, progress }: Pick<OpenItemRow, 'plain' | 'progress'>): string {
+  return [
+    progress ? `${progress.percent}%` : '',
+    plain ? line(plain.text) : '',
+    plain ? WHO_WORDS[plain.who] : '',
+    progress?.back ? line(progress.back) : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 function check(name: string, c: { status: string; rule?: string | undefined }, extra = ''): string {
   return `${name.padEnd(12)} ${c.status}${c.rule ? ` (${c.rule})` : ''}${extra}`;
 }
@@ -274,6 +299,8 @@ export function renderFactoryStatus(
       out.push(
         `  ${i.key.padEnd(9)} ${line(i.app)}  ${i.state}${i.reason ? ` (${i.reason})` : ''}${run}${i.tier ? ` ${i.tier}` : ''}${incomplete}${raised}${would}${denied}${spend}  ${line(i.title ?? '(triage running)')}${pr}`,
       );
+      const plain = renderPlain(i);
+      if (plain) out.push(`  ${''.padEnd(9)} ${plain}`);
     }
   }
   return out.join('\n');
@@ -299,6 +326,8 @@ export function renderItemHeader(s: ItemStatus, now: Date, month?: string): stri
   const i = s.item;
   const out: string[] = [];
   out.push(`${i.key}  ${line(i.app)}  ${line(i.title ?? '(triage running)')}`);
+  const plain = renderPlain(i);
+  if (plain) out.push(plain);
   out.push(
     `state: ${i.state}${i.reason ? ` (${i.reason})` : ''}${i.route ? `   route: ${i.route}` : ''}${i.parentKey ? `   from: ${i.parentKey}` : ''}`,
   );

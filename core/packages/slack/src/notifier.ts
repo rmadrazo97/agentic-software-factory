@@ -67,9 +67,12 @@ function snapshot(i: OpenItemRow): t.ItemSnapshot {
     tier: i.tier,
     prNumber: i.prNumber,
     prUrl: i.prUrl,
+    plain: i.plain,
+    progress: i.progress,
   };
 }
 
+/** The sentence and percentage do not count: a queue reason that changes alone posts nothing. */
 function sameSnapshot(a: t.ItemSnapshot, b: t.ItemSnapshot): boolean {
   return (
     a.state === b.state &&
@@ -121,6 +124,8 @@ export function createNotifier(o: NotifierOptions): Notifier {
         tier: s.item.tier,
         prNumber: s.item.prNumber,
         prUrl: s.item.prUrl,
+        plain: s.item.plain,
+        progress: s.item.progress,
       });
     } catch (e) {
       o.logger.warn(`status of a closed item failed (${errorName(e)})`);

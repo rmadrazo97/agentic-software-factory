@@ -8,7 +8,8 @@
 // denied host either (a destination a hostile run chose): denied egress is only ever a count, and
 // the sandbox block of `config` posts its hosts as counts too. v0.7 (V7-8): never a key, a fragment
 // of one or a secret's name: spend is route and mode codes, dollars and counts; price rows are a
-// count (their model IDs stay on the CLI); notices are fixed text. Every variable string is masked,
+// count (their model IDs stay on the CLI); notices are fixed text. V1 plan, item 8: the service's
+// fixed sentence for a request and its percentage. Every variable string is masked,
 // capped and escaped for Slack here, and the whole post is masked again in `post` (door.ts).
 import {
   type AcceptHandover,
@@ -41,6 +42,8 @@ import {
   NO_ACCEPTED_BRIEF_RULE,
   type OpenItemRow,
   PERSON_CLOSE_REASONS,
+  PLAIN_TEXT_MAX,
+  type PlainWho,
   type RunReason,
   SESSION_HEAD_REFUSAL_RULES,
   type SessionLaneCount,
@@ -455,9 +458,31 @@ function reasonText(r: RunReason | null): string {
   return `reason ${r}${note ? ` (${note})` : ''}`;
 }
 
+/** V1 plan, item 8: who acts next, in words; nobody once a request ended. */
+const WHO_WORDS: Readonly<Record<PlainWho, string>> = {
+  factory: 'the factory acts next',
+  requester: 'the person who asked acts next',
+  owner: 'the owner acts next',
+  nobody: '',
+};
+
+/**
+ * V1 plan, item 8: how far a request is, the service's sentence for it, who acts next and why work
+ * went back, as the service sent them. '' without them: an older service, or it cannot tell yet.
+ */
+function plainText({ plain, progress }: Pick<OpenItemRow, 'plain' | 'progress'>): string {
+  return join([
+    progress ? `${progress.percent}%` : '',
+    plain ? field(plain.text, PLAIN_TEXT_MAX) : '',
+    plain ? WHO_WORDS[plain.who] : '',
+    progress?.back ? field(progress.back, PLAIN_TEXT_MAX) : '',
+  ]);
+}
+
 function itemLine(i: OpenItemRow): string {
   return join([
     `${i.key} ${i.state}`,
+    plainText(i),
     i.runState ? `run ${i.runState}${i.waitKind ? ` (${i.waitKind})` : ''}` : '',
     i.reason ? `reason ${i.reason}` : '',
     i.tier ? `tier ${i.tier}` : '',
@@ -517,6 +542,8 @@ function briefSummary(key: string, b: BriefView): string {
 export function itemStatus(s: ItemStatus): string {
   const i = s.item;
   const lines = [`${i.key} ${itemTitle(i)}`];
+  const plain = plainText(i);
+  if (plain) lines.push(plain);
   lines.push(
     join([
       `state ${i.state}`,
@@ -801,6 +828,8 @@ export interface ItemSnapshot {
   tier: OpenItemRow['tier'];
   prNumber: number | null;
   prUrl: string | null;
+  plain?: OpenItemRow['plain'];
+  progress?: OpenItemRow['progress'];
 }
 
 export function stateChanged(i: ItemSnapshot): string {
@@ -810,6 +839,7 @@ export function stateChanged(i: ItemSnapshot): string {
     reasonText(i.reason),
     i.tier ? `tier ${i.tier}` : '',
     prLink(i.prUrl, i.prNumber),
+    plainText(i),
   ]);
 }
 
