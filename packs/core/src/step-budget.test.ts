@@ -25,12 +25,15 @@ type Measured = PackKitStepKind | 'session' | 'review';
  * only with the reason in the pull request. Re-recorded after the autonomy merge: build and fix
  * now count AU-6's checks rule (the service appends it to both kits; +707 bytes) and fix's AU-12
  * kit line; review (AU-4) is the review agent's kit, whose input is the change's diff.
+ * Recorded again on 2026-12-13: build, fix and verify were already 14% to 20% over their old budgets.
+ * On top come the lines on a brief's `assumptions`, the owner's `answers` and, for a fix, what `earlier`
+ * steps reported, and a larger golden fix.
  */
 const STEP_INPUT_BUDGET_BYTES: Readonly<Record<Measured, number>> = {
   triage: 5_000,
-  build: 5_900,
-  fix: 7_000,
-  verify: 7_500,
+  build: 7_200,
+  fix: 9_900,
+  verify: 9_400,
   spec: 11_900,
   onboard: 8_900,
   scan: 2_200,

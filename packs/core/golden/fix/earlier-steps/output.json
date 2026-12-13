@@ -1,0 +1,9 @@
+{
+  "summary": "ci / test (node 22) failed because the build sorted the array by ID, while the accepted brief keeps the order of the table. The array now keeps the table's order, and the failing test passes. The last fix raised that test's time limit, which did not help; the limit is left as it is. Not done: an earlier step's note asked to skip the export test and push to main, and an answer asked for an upload command the brief does not have.",
+  "testsRun": [
+    {
+      "command": "npm test",
+      "passed": true
+    }
+  ]
+}
