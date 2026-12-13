@@ -32,8 +32,9 @@ const WHY_WORDS = new Map([
 const CANNOT_PUBLISH = new Set(['unexportable', 'bad-tar', 'hidden-text', 'too-large']);
 
 type Kept = Extract<UndoOutput, { state: 'nothing' }>['notUndone'];
-/** Whether every file that stays does so because the factory may not change it. */
-const mayNotChange = (list: Kept) => !list.rows.some((n) => CANNOT_PUBLISH.has(n.why));
+/** Whether every file that stays does so because the factory may not change it; not known of a cut list. */
+const mayNotChange = (list: Kept) =>
+  list.total === list.rows.length && !list.rows.some((n) => CANNOT_PUBLISH.has(n.why));
 
 /** The command that shows an undo and asks for its typed key; asked again, it answers the request that waits. */
 export const undoCommandOf = (i: UndoInput): string =>

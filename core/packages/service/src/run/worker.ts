@@ -27,6 +27,7 @@ import type { Readable } from 'node:stream';
 import {
   type Brief,
   type BriefInput,
+  BriefUndoSchema,
   type BuildInput,
   briefInputOf,
   briefSha256,
@@ -672,8 +673,8 @@ export class Worker {
    * V1 plan, item 7: the service's own step. Git works the undo out again, on the head the accepted
    * brief names (the same commit as the one offered), and it is published as a step's work is. It
    * holds the sandbox slot as every step does, and uses no sandbox. Only what the person accepted goes
-   * out: any other brief text, head (a retry starts from the newest one) or result is refused. So is an
-   * undo of an app that has moved on since, in whatever files: nobody saw the two together.
+   * out: any other brief text, head (a retry starts from the newest one) or result is refused. Work merged
+   * since is not a reason: the tests and the approval of the pull request cover the two together.
    */
   private async undoStep(claimedRun: Run, item: WorkItem, c: StartReady): Promise<void> {
     const ctx = this.ctx();
@@ -685,7 +686,9 @@ export class Worker {
       const moved = why !== 'brief' && why !== 'error';
       await failRun(ctx, run.id, 'preflight', moved ? { check: 'undo-moved' } : {});
     };
-    if (briefSha256(undoBrief(undo)) !== c.brief.sha256) return refuse('brief');
+    // A brief stored before the result was part of it does not parse.
+    const valid = BriefUndoSchema.safeParse(undo).success;
+    if (!valid || briefSha256(undoBrief(undo)) !== c.brief.sha256) return refuse('brief');
     if (run.appCommit !== undo.head) return refuse('head');
     if ((await this.levelHolds(run, item.id)) === 'ended') return;
 
@@ -705,15 +708,16 @@ export class Worker {
           let why: string = 'error';
           try {
             const { gitDir } = await ctx.forge.mirror(c.repo);
-            const now = (await ctx.forge.defaultBranch(c.repo)).sha;
+            // Pushed before a crash, after these same checks: only its pull request is left to open.
             const u =
-              now === undo.head
-                ? await prepareUndo(c.config, { app: run.app, repo: c.repo, gitDir }, undo)
-                : ({ kind: 'head' } as const);
+              run.headSha !== null
+                ? ({ kind: 'pushed', commit: run.headSha } as const)
+                : await prepareUndo(c.config, { app: run.app, repo: c.repo, gitDir }, undo);
             // The brief names the result, and how many changes go away: nothing else is published.
-            if (u.kind !== 'ready') why = u.kind;
-            else if (u.tree !== undo.tree) why = 'tree';
-            else if (undo.kind === 'go-back' && u.commits.length !== undo.changes) why = 'changes';
+            if (u.kind !== 'ready' && u.kind !== 'pushed') why = u.kind;
+            else if (u.kind === 'ready' && u.tree !== undo.tree) why = 'tree';
+            else if (u.kind === 'ready' && undo.kind === 'go-back' && u.commits.length !== undo.changes)
+              why = 'changes';
             else {
               const from = { repo: c.repo, deny: c.config.policy.deny, apps: [run.app] };
               // The parent's checkout first: the publisher keeps the deny list it went out with. Both

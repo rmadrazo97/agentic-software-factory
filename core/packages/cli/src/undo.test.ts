@@ -177,6 +177,13 @@ describe('factory undo', () => {
       'Nothing to undo: the app is that way already, except files the factory may not change.',
     );
     expect(t.stdout()).toContain('  CODEOWNERS (says who must review what)');
+    // Of a cut list the rest is not known.
+    const rows = Array.from({ length: 100 }, (_, i) => ({ path: `.github/${i}.yml`, why: 'forge-config' }));
+    serve({ state: 'nothing', notUndone: { total: 101, rows } });
+    t.out.length = 0;
+    expect(await t.run('undo', 'GH-12')).toBe(0);
+    expect(t.stdout()).toContain('except the files below.');
+    expect(t.stdout()).not.toContain('may not change');
     // A file it may change, but cannot publish, is not called one it may not change.
     serve({ state: 'nothing', notUndone: listOf({ path: 'notes.md', why: 'hidden-text' }) });
     t.out.length = 0;

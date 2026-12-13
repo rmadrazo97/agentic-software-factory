@@ -202,6 +202,25 @@ describe.skipIf(!hasDatabase)('undo', () => {
     expect(await openItems(w)).toHaveLength(1);
   }, 60_000);
 
+  it('asked again after the app moved on: the same request with its next draft, and no second issue', async () => {
+    const w = await world('undo_again');
+    const { before, key } = await changed(w);
+    const first = await w.undo({ key });
+    const back = await w.undo({ app: 'my-app', to: before });
+    await w.push({ 'newer.ts': 'newer\n' });
+    const again = await w.undo({ key });
+    if (first.state !== 'triaged' || again.state !== 'triaged' || back.state !== 'triaged') throw new Error('state');
+    expect(again).toMatchObject({ key: first.key, version: first.version + 1 });
+    expect(again.sha256).not.toBe(first.sha256);
+    expect(back.key).not.toBe(first.key); // another undo has its own
+    expect(await openItems(w)).toHaveLength(2);
+    const input = { key: first.key, confirmKey: first.key, userToken: USER_TOKEN };
+    const accept = (u: typeof first) =>
+      w.http.call('accept', { ...input, version: u.version, sha256: u.sha256 }, caller());
+    expect(await refusal(accept(first))).toBe('conflict stale-version');
+    expect(await accept(again)).toMatchObject({ state: 'queued' });
+  }, 60_000);
+
   it('asked twice at once: one request', async () => {
     const w = await world('undo_twice');
     const { key } = await changed(w);

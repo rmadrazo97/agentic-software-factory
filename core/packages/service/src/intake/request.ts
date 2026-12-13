@@ -135,7 +135,8 @@ export async function requestOriginFor(
  * Makes the tracker item and records it. `i.draft`, the service's own brief (an undo's), is stored with
  * it in one transaction: an item without a draft is triage's, so an agent would write its brief. Asked
  * again with the same draft (the answer was lost, or read and left), the request that waits already is
- * the answer. `version` is that brief's, 0 without one. When the store fails here, the new issue stays
+ * the answer. The same undo worked out anew (the app moved on) is that request's next draft, which
+ * supersedes the one that waits: no second issue. `version` is that brief's, 0 without one. When the store fails here, the new issue stays
  * in the tracker, which closes nothing (inv-73): the poll records it as any issue that the factory's App
  * wrote, gated, so a person must accept it.
  */
@@ -147,9 +148,20 @@ export async function requestInTracker(
   // The requester's opaque ID first: a store failure leaves no orphan issue behind.
   const requester = caller.person?.opaqueId ?? (await ctx.store.personId(ctx.config.owner.id)).id;
   const origin = await requestOriginFor(ctx, caller);
+  const draftOf = (workItemId: string, body: ClassifiedDraft) => ({
+    workItemId,
+    body,
+    sha256: briefSha256(body),
+    expiresAt: new Date(ctx.clock.now().getTime() + DRAFT_BRIEF_EXPIRY_DAYS * DAY_MS),
+    actor: 'service' as const,
+  });
   return serialItems(ctx.tracker, async () => {
-    const waits = i.draft ? await waitingRequest(ctx, i.app, briefSha256(i.draft)) : null;
-    if (waits) return waits;
+    const waits = i.draft ? await waitingRequest(ctx, i.app, i.draft) : null;
+    if (waits && 'version' in waits) return waits;
+    if (waits && i.draft) {
+      const { version } = await ctx.store.insertDraftBrief(draftOf(waits.workItemId, i.draft));
+      return { key: waits.key, version };
+    }
     let facts: Awaited<ReturnType<ServiceContext['tracker']['create']>>;
     try {
       facts = await ctx.tracker.create({ kind: 'request', app: i.app, title: i.title, body: i.body });
@@ -175,30 +187,29 @@ export async function requestInTracker(
     if (!body) return { key: (await put(ctx.store)).ref.key, version: 0 };
     return ctx.store.tx(async (q) => {
       const { ref } = await put(q);
-      const { version } = await q.insertDraftBrief({
-        workItemId: ref.workItemId,
-        body,
-        sha256: briefSha256(body),
-        expiresAt: new Date(ctx.clock.now().getTime() + DRAFT_BRIEF_EXPIRY_DAYS * DAY_MS),
-        actor: 'service',
-      });
+      const { version } = await q.insertDraftBrief(draftOf(ref.workItemId, body));
       return { key: ref.key, version };
     });
   });
 }
 
-/** The open request whose draft brief has this hash, if any. */
+/** The open request whose draft is this brief, else one whose draft is the same undo, worked out earlier. */
 async function waitingRequest(
   ctx: ServiceContext,
   app: string,
-  sha256: string,
-): Promise<{ key: string; version: number } | null> {
+  draft: ClassifiedDraft,
+): Promise<{ key: string; version: number } | { key: string; workItemId: string } | null> {
   const now = ctx.clock.now();
+  const sha256 = briefSha256(draft);
+  let older: { key: string; workItemId: string } | null = null;
   for (const item of await ctx.store.listWorkItems({ states: ['triaged'], app })) {
     const b = await ctx.store.getLatestBrief(item.id);
-    if (b?.status === 'draft' && b.sha256 === sha256 && !b.redactedAt && b.expiresAt > now) {
-      return { key: item.key, version: b.version };
+    if (b?.status !== 'draft' || b.redactedAt || b.expiresAt <= now) continue;
+    if (b.sha256 === sha256) return { key: item.key, version: b.version };
+    const u = b.body.undo;
+    if (u && u.kind === draft.undo?.kind && u.commit === draft.undo.commit) {
+      older ??= { key: item.key, workItemId: item.id };
     }
   }
-  return null;
+  return older;
 }

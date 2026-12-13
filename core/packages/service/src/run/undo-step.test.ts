@@ -1,6 +1,14 @@
 // V1 plan, item 7: the `undo` step of the worker, on a real git repo, the real publisher and the real
 // store: git works the undo out on the head the accepted brief names, and no agent step runs.
-import { type BriefUndo, ClassifiedDraftSchema, type DraftBrief, type UndoInput, undoBrief } from '@asf/api';
+import {
+  ACTIONS,
+  type BriefUndo,
+  briefSha256,
+  ClassifiedDraftSchema,
+  type DraftBrief,
+  type UndoInput,
+  undoBrief,
+} from '@asf/api';
 import { git } from '@asf/seams';
 import { FakeTracker } from '@asf/seams/fakes';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -53,6 +61,12 @@ async function expectMoved(world: World, runId: string): Promise<void> {
   expect(ended?.data).toMatchObject({ to: 'failed', check: 'undo-moved' });
 }
 
+/** The tree and the parent of a pushed commit. */
+async function pushedOf(world: World, commit: string | null | undefined): Promise<string[]> {
+  const gitDir = world.forge.originDir(world.repo);
+  return (await git(['show', '-s', '--format=%T %P', commit as string], { gitDir })).stdout.trim().split(' ');
+}
+
 const draftOf = (u: BriefUndo): DraftBrief => ClassifiedDraftSchema.parse(undoBrief(u));
 
 /** A file of the run's branch, or null. */
@@ -80,6 +94,7 @@ describe.skipIf(!hasDatabase)('the undo step', () => {
     expect(await w.store.listSteps({ runId: run.id })).toMatchObject([
       { kind: 'undo', state: 'ok', commitSha: now?.headSha },
     ]);
+    expect(await pushedOf(w, now?.headSha)).toEqual([undo.tree, undo.head]);
     expect(await branchFile(w, run.branch, 'a.ts')).toBe('one\ntwo\nthree\nfour\nFIVE\n');
     expect(await branchFile(w, run.branch, 'b.ts')).toBeNull();
     expect(await branchFile(w, run.branch, '.github/ci.yml')).toBe('ci\n'); // protected: stays
@@ -154,13 +169,31 @@ describe.skipIf(!hasDatabase)('the undo step', () => {
     expect(await w.store.listSteps({ runId: words.run.id })).toEqual([]);
   }, 60_000);
 
-  it('main moved after the accept, in an unrelated file: publishes nothing and says to ask again', async () => {
+  it('main moved after the accept: still publishes exactly what was accepted, on the accepted head', async () => {
     const { w, push, undo } = await undoWorld('undo_moved');
     const { run } = await queuedRun(w, draftOf(undo));
     await push({ 'newer.ts': 'newer\n' });
     await w.run.worker.tick();
-    await expectMoved(w, run.id);
-    expect(await branchFile(w, run.branch, 'a.ts')).toBeNull();
+    const now = await w.store.getRun(run.id);
+    expect(now).toMatchObject({ state: 'waiting', waitKind: 'ci', prNumber: expect.any(Number) });
+    expect(await pushedOf(w, now?.headSha)).toEqual([undo.tree, undo.head]);
+  }, 60_000);
+
+  it('a brief stored without its result: the step refuses it, and `status` still answers', async () => {
+    const { w, undo } = await undoWorld('undo_no_tree');
+    const { run, item } = await queuedRun(w, draftOf(undo));
+    const body = { ...draftOf(undo), undo: { ...undo, tree: undefined } };
+    const getBrief = w.store.getBrief.bind(w.store);
+    const getLatest = w.store.getLatestBrief.bind(w.store);
+    const old = <B extends object | null>(b: B): B => b && ({ ...b, body, sha256: briefSha256(body as never) } as B);
+    w.store.getBrief = async (id) => old(await getBrief(id));
+    w.store.getLatestBrief = async (id) => old(await getLatest(id));
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({ state: 'failed', reason: 'preflight', headSha: null });
+    const s = ACTIONS.status.output.parse(await w.http.call('status', { key: item.key }));
+    if (s.kind !== 'item') throw new Error(s.kind);
+    expect(s.brief).toMatchObject({ title: 'Take back GH-1' });
+    expect(s.brief?.undo).toBeUndefined();
   }, 60_000);
 
   it('another result on the same head, as after a change of the settings, is not published', async () => {
@@ -213,6 +246,35 @@ describe.skipIf(!hasDatabase)('the undo step', () => {
       prNumber: second?.prNumber,
     });
     expect(opened).toBe(1);
+  }, 60_000);
+
+  it('pushed before a crash, then the app and the settings change: the redo opens the pull request', async () => {
+    const { w, push, undo } = await undoWorld('undo_pushed');
+    const { run } = await queuedRun(w, draftOf(undo));
+    const open = w.forge.openOrUpdatePR.bind(w.forge);
+    w.forge.openOrUpdatePR = async () => {
+      const fromSha = (await w.store.getRun(run.id))?.headSha ?? null;
+      await w.store.requeueRun({ runId: run.id, fromSha, stepCapMs: 60_000, now: new Date(), actor: 'service' });
+      throw new Error('gone');
+    };
+    await w.run.worker.tick();
+    w.forge.openOrUpdatePR = open;
+    const pushed = await w.store.getRun(run.id);
+    expect(await pushedOf(w, pushed?.headSha)).toEqual([undo.tree, undo.head]);
+
+    await push({ 'newer.ts': 'newer\n' });
+    const config = w.applied.current();
+    if (!config) throw new Error('no config');
+    // Worked out now, `b.ts` would stay: another result.
+    const denied = { ...config, policy: { ...config.policy, deny: [...config.policy.deny, 'b.ts'] } };
+    w.applied.current = () => denied;
+    await w.run.worker.tick();
+    expect(await w.store.getRun(run.id)).toMatchObject({
+      state: 'waiting',
+      waitKind: 'ci',
+      headSha: pushed?.headSha,
+      prNumber: expect.any(Number),
+    });
   }, 60_000);
 
   it('published just before a crash: straight to CI, not worked out again', async () => {

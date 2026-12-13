@@ -344,7 +344,8 @@ export const RUN_FAIL_CHECKS = [
   'park-failed',
   // Verify step.
   'brief-missing',
-  // Undo step (V1 plan, item 7): what it would publish is not what the person accepted.
+  // Undo step (V1 plan, item 7): what it would publish is not what the person accepted (a retry starts from a newer
+  // head, or the settings changed which files it may touch).
   'undo-moved',
 ] as const;
 export type RunFailCheck = (typeof RUN_FAIL_CHECKS)[number];
@@ -366,7 +367,7 @@ export const RUN_FAIL_CHECK_LINES: Readonly<Record<RunFailCheck, string>> = {
   'park-failed': "the run could not be parked on the agent's questions",
   'brief-missing': "the run's accepted brief could not be read for the verify step",
   'undo-moved':
-    'main has moved, or the settings changed, since this undo was worked out, so nothing was published; ask for it again',
+    'the app or the settings changed since this undo was worked out, so nothing was published; ask for it again',
 };
 
 export function isRunFailCheck(v: unknown): v is RunFailCheck {
