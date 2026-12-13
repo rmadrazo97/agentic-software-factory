@@ -391,6 +391,19 @@ describe('GH-115 part 5: accept in two messages', () => {
     );
   });
 
+  it('two confirms racing on one post: only one passes the chat layer, the other finds nothing posted', async () => {
+    const a = add(w);
+    await chatAccept(w.ctx, OWNER_CHAT, { chatUser: u, key: a.key });
+    const both = await Promise.allSettled([
+      chatConfirm(w.ctx, OWNER_CHAT, { chatUser: u, key: a.key, version: 3 }),
+      chatConfirm(w.ctx, OWNER_CHAT, { chatUser: u, key: a.key, version: 3 }),
+    ]);
+    const rules = both.map((r) => (r.status === 'rejected' ? (r.reason as { rule?: string }).rule : 'passed'));
+    expect(rules.filter((r) => r === 'key-mismatch')).toHaveLength(1);
+    expect(rules.filter((r) => r !== 'key-mismatch')).toHaveLength(1);
+    expect(w.log.filter((e) => e.data && (e.data as { check?: string }).check === 'key-mismatch')).toHaveLength(1);
+  });
+
   it('adjust … answers posts the brief with the answers; its refused confirm is decision.refused (adjust)', async () => {
     const a = add(w);
     const out = await chatAdjust(w.ctx, OWNER_CHAT, {

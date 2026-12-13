@@ -287,13 +287,15 @@ export async function chatConfirm(
   who: ChatDecider,
   input: TeamChatDecisionInput<'confirm'>,
 ): Promise<TeamChatDecisionOutput<'confirm'>> {
+  // Take the posting and drop it before any await, so two confirms racing on one posting cannot
+  // both pass this layer: the second finds nothing posted (key-mismatch).
   const postings = postingsOf(ctx);
   const posted = postings.get(who.chatUser) ?? null;
+  postings.delete(who.chatUser);
   const live = posted !== null && ctx.clock.now().getTime() - posted.at <= DECISION_NONCE_TTL_MS ? posted : null;
   const action: ChatAction = live?.answers ? 'adjust' : 'accept';
   const g = await gate(ctx, who, action, input.key);
   const item = await ownerItem(ctx, g, action);
-  postings.delete(who.chatUser);
   if (!chatDecidable(item)) throw await refuse(ctx, action, g.actor, item.id, REFUSALS.handover);
   if (live === null || live.key !== item.key) throw await refuse(ctx, action, g.actor, item.id, REFUSALS.keyMismatch);
   if (input.version !== live.version) throw await refuse(ctx, action, g.actor, item.id, REFUSALS.stale);
