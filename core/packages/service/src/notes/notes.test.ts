@@ -1,11 +1,14 @@
 // The app's notes for a planning step: which files, in which order, within which room; what is left
 // out and counted; that a private note never goes where its issue is public; that one commit is read
 // once and the rules that can change are not kept with it; and that a failure gives no notes.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type EffectiveConfig, mask, type Repo, recentNotePath } from '@asf/api';
+import { corePack } from '@asf/pack-core';
 import { commitFiles, git, revParse } from '@asf/seams';
 import { FakeClock, FakeForge } from '@asf/seams/fakes';
+import { loadPack } from '@asf/spec';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServiceContext } from '../context.js';
 import { loadMap } from '../mounts.js';
@@ -502,6 +505,29 @@ describe('the app’s notes for a planning step', () => {
     const template = readFileSync(TEMPLATE, 'utf8');
     for (const line of [END, '----- NOTE <path> -----', '----- RECENT ANSWERS <path> -----']) {
       expect(template).toContain(`\`${line}\``);
+    }
+  });
+});
+
+describe('the core pack as the service loads it', () => {
+  it('has the place, and puts notes and request there exactly as the pack’s own loader does', () => {
+    const root = fileURLToPath(new URL('../../../../../packs/core/', import.meta.url));
+    const files = new Map<string, Buffer>();
+    for (const top of ['pack.yaml', 'agents', 'skills', 'kit']) {
+      const at = join(root, top);
+      const found = statSync(at).isDirectory() ? readdirSync(at, { recursive: true, encoding: 'utf8' }) : [''];
+      for (const rel of found) {
+        const path = join(at, rel);
+        if (statSync(path).isFile()) files.set(relative(root, path), readFileSync(path));
+      }
+    }
+    const loaded = loadPack({ files, lock: null });
+    if (!loaded.ok) throw new Error(JSON.stringify(loaded.problems));
+    expect([loaded.pack.triageNotes, corePack.triageNotes]).toEqual([true, true]);
+    for (const given of [undefined, '', 'NOTES', '{{request}} $& {{notes}}']) {
+      for (const request of ['Fix it', '{{notes}} {{request}} $&']) {
+        expect(loaded.pack.triageStdin(request, given)).toBe(corePack.triageStdin(request, given));
+      }
     }
   });
 });
