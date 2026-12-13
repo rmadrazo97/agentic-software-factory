@@ -22,7 +22,7 @@ import {
 } from '@asf/api';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
-import { line, renderEvent, renderFactoryStatus, renderItemHeader } from '../render.js';
+import { line, renderEvent, renderFactoryStatus, renderItemHeader, renderPlain } from '../render.js';
 import { renderMonth } from '../render-budget.js';
 import { itemStatus } from './accept.js';
 import { instanceStatusLine } from './instances.js';
@@ -269,19 +269,25 @@ export async function statusCommand(
   if (!o.watch) return EXIT.ok;
 
   let shown = headerKey(s);
+  let said = renderPlain(s.item);
   let since = s.lastLogId;
   // The failure row of the run being watched, from whichever page brought it.
   const seen: ItemStatus['events'] = [];
   while (!END_STATES.includes(s.item.state)) {
     await deps.sleep(deps.pollMs);
     s = await itemStatus(client, key, since);
+    const says = renderPlain(s.item);
     if (headerKey(s) !== shown) {
       deps.io.out('');
       // A run that took its route since the last read: read the month once more.
       month ??= await monthLine(client, s);
       deps.io.out(renderItemHeader(s, deps.now(), month));
       shown = headerKey(s);
+    } else if (says && says !== said) {
+      // V1 plan, item 8: why a queued run waits can change alone, and often; only its line is printed.
+      deps.io.out(says);
     }
+    said = says;
     for (const e of s.events) {
       if (e.id <= since) continue;
       deps.io.out(renderEvent(e));

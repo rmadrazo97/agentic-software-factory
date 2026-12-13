@@ -10,6 +10,7 @@ import {
   AcceptHandoverInputSchema,
   AcceptHandoverSchema,
   type ActionName,
+  type ActionOutput,
   ApiError,
   type BriefView,
   type CLI_ONLY_ACTIONS,
@@ -336,6 +337,45 @@ describe('invariant 28: one tool per catalogue action, from its Zod definition',
       const masked = await callDoorTool({ url: d.url, token: ownerToken, name: 'config', args: {} });
       expect(JSON.stringify(masked)).not.toContain('ghp_');
       expect(masked).toEqual({ ok: true, value: { note: 'token [github-token]' } });
+    });
+  });
+
+  it('status passes the sentence, who acts next and the percentage on as they are (V1 plan, item 8)', async () => {
+    const one = itemStatus('ASF-1', null);
+    // A sentence about a secret: the mask leaves it alone.
+    const text = "This didn't work: a secret was found in the change, so it was not sent to GitHub";
+    const fields = {
+      plain: { text, who: 'owner' },
+      progress: { percent: 33, step: 'build', back: 'Back to Build: the tests failed' },
+    } as const;
+    const { route: _route, createdAt: _createdAt, ...row } = one.item;
+    const ok = { status: 'ok' } as const;
+    const list: ActionOutput<'status'> = {
+      kind: 'factory',
+      health: {
+        postgres: ok,
+        vm: ok,
+        harnessPin: { ...ok, pinned: '2.1.0', found: '2.1.0' },
+        config: { ...ok, appliedCommit: null, lastFailedCommit: null },
+        ciCheck: [],
+        extraUsageOffConfirmedAt: null,
+      },
+      paused: false,
+      pauseReason: null,
+      dailyRuns: { used: 0, cap: 10 },
+      liveStep: null,
+      items: [{ ...row, ...fields }],
+    };
+    const answers: [Record<string, string>, ActionOutput<'status'>][] = [
+      [{ key: 'ASF-1' }, { ...one, item: { ...one.item, ...fields } }],
+      [{}, list],
+    ];
+    await withDoor(async (d) => {
+      for (const [args, answer] of answers) {
+        invoker.answers.status = () => ACTIONS.status.output.parse(answer);
+        const r = await callDoorTool({ url: d.url, token: ownerToken, name: 'status', args });
+        expect(r).toEqual({ ok: true, value: answer });
+      }
     });
   });
 

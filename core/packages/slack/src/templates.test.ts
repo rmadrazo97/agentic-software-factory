@@ -121,6 +121,34 @@ describe('template snapshots', () => {
     expect(s).not.toContain('SECRET');
   });
 
+  // V1 plan, item 8: as the service sent them; without them both views read as above.
+  it('status: the sentence, who acts next and the percentage, the same in the list and for one request', () => {
+    const fields = {
+      // Both longer than a title or a name may be: never cut.
+      plain: {
+        text: "This didn't work: a secret was found in the change, so it was not sent to GitHub. Approving its change on GitHub does nothing.",
+        who: 'owner',
+      },
+      progress: {
+        percent: 33,
+        step: 'build',
+        back: `Back to Build: ${'the review asked for changes, '.repeat(4)}and the tests failed`,
+      },
+    } as const;
+    const same = `33% · ${fields.plain.text} · the owner acts next · ${fields.progress.back}`;
+    const item = { state: 'failed', title: 'Add a flag', ...fields } as const;
+    expect(
+      t
+        .factoryStatus(factoryStatus({ items: [openItem(item)] }), NOW)
+        .split('\n')
+        .at(-1),
+    ).toBe(`• ASF-1 failed · ${same} · “Add a flag”`);
+    expect(t.itemStatus(itemStatus({ item })).split('\n')[1]).toBe(same);
+    // An ended request names nobody.
+    const merged = { plain: { text: 'Merged', who: 'nobody' }, progress: { percent: 100, step: 'live' } } as const;
+    expect(t.itemStatus(itemStatus({ item: { state: 'merged', ...merged } })).split('\n')[1]).toBe('100% · Merged');
+  });
+
   it('needs-you rows of every kind', () => {
     const rows: NeedsYouRow[] = [
       briefRow(),
