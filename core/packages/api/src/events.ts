@@ -169,8 +169,8 @@ export const START_CHECKS = [
 export type StartCheck = (typeof START_CHECKS)[number];
 
 /**
- * Why publish refused a step (§7). v0.3 `secret-finding`: an `onboard` step's own changes hold a
- * likely secret (the service's scan, review v0.3-security M1).
+ * Why publish refused a step (§7). `secret-finding`: what the step adds holds a likely secret (the
+ * service's scan, on every step that publishes; an `onboard` step's changed files are read whole).
  */
 export const PUBLISH_CHECKS = [
   'forbidden-path',

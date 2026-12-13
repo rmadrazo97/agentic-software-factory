@@ -2085,8 +2085,8 @@ export const OPTIONAL_ACTION_NAMES = Object.keys(OPTIONAL_ACTIONS) as OptionalAc
  * it must see to it that nothing runs until a person accepts that brief (`accept`, with its proof; for
  * the standing rules, `AutoAcceptInput.undo`), and that nothing merges until the pull request is
  * approved on GitHub. CLI only: undo from chat or the console needs its own decision
- * (`context/security.md`). On neither list above until the service has a handler for it, so no door
- * serves it yet; `levelAs` is the action whose level it needs (Ship, as `replay`).
+ * (`context/security.md`). The service serves it (`/v1/undo`), and it is on neither list above, so the
+ * other doors never learn of it; `levelAs` is the action whose level it needs (Ship, as `replay`).
  */
 export const UNDO_ACTION = {
   ...action({

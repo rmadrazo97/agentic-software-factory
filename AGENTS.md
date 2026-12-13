@@ -44,8 +44,8 @@ pnpm run check          # build + lint + depcruise + licence-gate
 ```
 
 Test needs: the CI test job runs a Postgres 16 service and sets `DATABASE_URL`. Some suites need
-root, sshd, Envoy, nftables or unprivileged user namespaces (the `sshd` and `envoy` CI jobs), and
-skip or need setup when those are missing.
+root, sshd, Envoy, nftables or unprivileged user namespaces (the root steps of the `checks` CI
+job), and skip or need setup when those are missing.
 
 ## Conventions
 

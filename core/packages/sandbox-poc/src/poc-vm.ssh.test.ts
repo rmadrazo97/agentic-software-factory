@@ -1,5 +1,5 @@
 // The ssh channel as wiring uses it (ASF_ROOT_TESTS=1, as root, with ASF_SSH_TARGET pointing at
-// this machine, e.g. the CI `sshd` job's `asf-ctl@localhost`, whose key is forced to the runner).
+// this machine, e.g. the CI `checks` job's `asf-ctl@localhost`, whose key is forced to the runner).
 // The runner uses its defaults there (`asf-run`); the fixture adds test binaries and placeholders.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
