@@ -1,7 +1,8 @@
 // The triage step (plan §6, decision 23). Input: the masked request text on stdin, framed as
 // data by the pack; no tool, no checkout, no run row. Output: a `DraftBrief`, validated with its
 // Zod shape, masked, and validated again. Anything else fails the item: a bad output is never
-// repaired, truncated or guessed.
+// repaired, truncated or guessed. One exception: assumptions past the total of questions and
+// assumptions are left out (`QUESTIONS_AND_ASSUMPTIONS_MAX`).
 import {
   type Actor,
   // AU-16
@@ -58,8 +59,12 @@ export function triageTurnsFor(requestLength: number): number {
   return Math.min(STEP_LIMITS.triageTurnsMax, base + extra);
 }
 
+/** Open questions and assumptions of one draft together: more than this and nobody checks them *(ours)*. */
+export const QUESTIONS_AND_ASSUMPTIONS_MAX = 6;
+
 export type TriageOutcome =
-  | { kind: 'draft'; body: DraftBrief; sha256: string }
+  /** `assumptionsDropped`: how many were left out to keep the total. */
+  | { kind: 'draft'; body: DraftBrief; sha256: string; assumptionsDropped: number }
   | { kind: 'failed'; reason: RunReason }
   | { kind: 'cancelled'; reason: 'killed' };
 
@@ -67,12 +72,16 @@ export type TriageOutcome =
  * The step result to an outcome. Pure. The order matters: a killed or timed-out step fails even
  * if it printed something that parses.
  */
-export function triageOutcome(r: Pick<RunStepResult, 'result' | 'timedOut' | 'killed'>, mask: Mask): TriageOutcome {
+export function triageOutcome(
+  r: Pick<RunStepResult, 'result' | 'timedOut' | 'killed' | 'assumptionsOffered'>,
+  mask: Mask,
+): TriageOutcome {
   if (r.killed) return { kind: 'cancelled', reason: 'killed' };
   if (r.timedOut) return { kind: 'failed', reason: 'limit' };
   if (!r.result.ok || r.result.structured === undefined) return { kind: 'failed', reason: 'harness' };
-  // No step is offered `assumptions`: an output that has them is refused, like any unknown field.
-  const first = UnofferedDraftBriefSchema.safeParse(r.result.structured);
+  // A step that was not offered `assumptions` and has them is refused, like any unknown field.
+  const shape = r.assumptionsOffered === true ? DraftBriefSchema : UnofferedDraftBriefSchema;
+  const first = shape.safeParse(r.result.structured);
   if (!first.success) return { kind: 'failed', reason: 'harness' };
   // Mask every string, then check the shape again: masking can lengthen a field past its cap.
   const masked = DraftBriefSchema.safeParse(maskBrief(first.data, mask));
@@ -82,13 +91,24 @@ export function triageOutcome(r: Pick<RunStepResult, 'result' | 'timedOut' | 'ki
   // whether the model wrote it or masking left it.
   const raw = [...briefStrings(first.data), ...briefStrings(masked.data)];
   if (raw.some(hasUnsafeChar)) return { kind: 'failed', reason: 'hidden-text' };
-  return { kind: 'draft', body: masked.data, sha256: briefSha256(masked.data) };
+  const { body, dropped } = trimAssumptions(masked.data);
+  return { kind: 'draft', body, sha256: briefSha256(body), assumptionsDropped: dropped };
+}
+
+/**
+ * The draft with its last assumptions left out past the total; a question is never left out. The total
+ * is above `STEP_LIMITS.questionsMax` (tested), so one assumption always stays: never an empty list.
+ */
+function trimAssumptions(b: DraftBrief): { body: DraftBrief; dropped: number } {
+  const kept = b.assumptions?.slice(0, QUESTIONS_AND_ASSUMPTIONS_MAX - b.questions.length) ?? [];
+  const dropped = (b.assumptions?.length ?? 0) - kept.length;
+  return { body: dropped === 0 ? b : { ...b, assumptions: kept }, dropped };
 }
 
 function briefStrings(b: DraftBrief): string[] {
   // GH-121 spec 2: a network source's URL and pin are shown to the owner too.
   const network = b.network ? b.network.sources.flatMap((s) => [s.url, s.pin]) : [];
-  return [b.title, b.intent, ...b.acceptance, ...b.questions, ...network];
+  return [b.title, b.intent, ...b.acceptance, ...b.questions, ...(b.assumptions ?? []), ...network];
 }
 
 function hasUnsafeChar(s: string): boolean {
@@ -107,6 +127,7 @@ function maskBrief(b: DraftBrief, mask: Mask): DraftBrief {
     ...(b.network !== undefined
       ? { network: { sources: b.network.sources.map((s) => ({ url: mask(s.url), pin: mask(s.pin) })) } }
       : {}),
+    ...(b.assumptions !== undefined ? { assumptions: b.assumptions.map(mask) } : {}),
   };
 }
 
@@ -365,6 +386,9 @@ async function runTriage(
       ctx.store.moveItem(item.id, { from: 'created', to: 'cancelled', reason: 'killed', actor: 'service' }),
     );
     return 'ran';
+  }
+  if (outcome.assumptionsDropped > 0) {
+    ctx.log.info('intake.triage.assumptions-trimmed', { key: item.key, dropped: outcome.assumptionsDropped });
   }
   const now = ctx.clock.now();
   // AU-16: the classification is stored on the body; the service's floor beside it. Issue #37: the

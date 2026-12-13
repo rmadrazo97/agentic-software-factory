@@ -16,6 +16,7 @@ import {
   ATTACHABLE_VISUAL_SKILLS,
   type EffectiveConfig,
   type LockedPack,
+  type StepOutputOffer,
   type VisualStepKind,
   visualOutputJsonSchema,
 } from '@asf/api';
@@ -92,7 +93,8 @@ export function withVisualSkills(
 /**
  * For one `triage` or `spec` step of `app`: the kit text and output schema with visuals, or null
  * (not pinned, or not attached to the app: the step runs as before). A pinned pack that does not
- * load, or lacks an attached skill, refuses the start (`preflight`, rule `visual-pack`).
+ * load, or lacks an attached skill, refuses the start (`preflight`, rule `visual-pack`). `offer`: the
+ * step's own optional fields, kept in that schema.
  */
 export async function visualKitFor(
   ctx: { packSource?: Pick<PackSource, 'loadVisual'> },
@@ -100,6 +102,7 @@ export async function visualKitFor(
   app: string | null,
   kind: VisualStepKind,
   kitText: string,
+  offer?: StepOutputOffer,
 ): Promise<{ kitText: string; outputSchema: Record<string, unknown> } | null> {
   if (!config.addOnPacks?.visual || app === null) return null;
   const attached = visualSkillsFor(config, app);
@@ -109,5 +112,5 @@ export async function visualKitFor(
   if (!loaded || 'rules' in loaded) throw new StartRefused('preflight', [VISUAL_PACK_RULE]);
   const text = withVisualSkills(kitText, loaded.pack, names);
   if (!text) throw new StartRefused('preflight', [VISUAL_PACK_RULE]);
-  return { kitText: text, outputSchema: visualOutputJsonSchema(kind) };
+  return { kitText: text, outputSchema: visualOutputJsonSchema(kind, offer) };
 }
