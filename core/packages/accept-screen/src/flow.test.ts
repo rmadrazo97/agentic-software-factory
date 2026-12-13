@@ -106,6 +106,14 @@ describe('accept on the page (E-ACC-a, page half)', () => {
     expect(field(again.body, 'nonce')).toBeNull();
   });
 
+  it('a brief that assumes something shows no form, and names the command that shows it all', async () => {
+    h.service.revise(KEY, { ...BRIEF, assumptions: ['The old flag stays.'] });
+    await h.signIn(h.browser, OWNER.login);
+    const page = await h.browser.get(`${h.browser.at()}/accept/${KEY}`);
+    expect(page.body).toContain(`Accept it on the CLI: factory accept ${KEY}`);
+    expect(field(page.body, 'nonce')).toBeNull();
+  });
+
   it('signs out', async () => {
     await h.signIn(h.browser, OWNER.login);
     const page = await h.browser.get(`${h.browser.at()}/accept/${KEY}`);

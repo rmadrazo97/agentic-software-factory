@@ -57,6 +57,19 @@ describe('untrusted brief text (ACC-3)', () => {
       expect(html).toContain(s);
   });
 
+  it('says that accepting takes the suggested answers, only where it does', () => {
+    const page = (over: Partial<BriefView>, nonce: string | null = 'n') =>
+      briefPage({ view: view(brief(over)), login: 'o', csrf: 'c', nonce, why: null }).html;
+    const questions = ['Which format? [JSON]'];
+    for (const route of ['direct', 'brief'] as const) {
+      expect(page({ route, questions })).toContain('Accepting takes the suggested answers (in [brackets])');
+      expect(page({ route, questions })).toContain('<code>factory adjust ASF-3 --answer</code>');
+    }
+    for (const html of [page({}), page({ route: 'spec', questions }), page({ questions }, null)]) {
+      expect(html).not.toContain('suggested answers');
+    }
+  });
+
   it('GH-121 spec 2: lists every network source, URL and pin, under a fixed heading', () => {
     const network = {
       sources: [

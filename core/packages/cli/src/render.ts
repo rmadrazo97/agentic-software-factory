@@ -72,6 +72,9 @@ export function renderExportHealth(e: ExportHealth | undefined): string {
   return `on, ${rows}${oldest}`;
 }
 
+/** `1 assumption`, `3 assumptions`. */
+export const assumptionCount = (n: number): string => `${n} assumption${n === 1 ? '' : 's'}`;
+
 export function renderBrief(key: string, b: BriefView): string {
   const out: string[] = [];
   out.push(`${key}  ${line(b.title)}`);
@@ -91,10 +94,16 @@ export function renderBrief(key: string, b: BriefView): string {
   b.questions.forEach((q, i) => {
     out.push(`  ${i + 1}. ${line(q)}`);
   });
+  if (b.assumptions) out.push('', ...assumptionLines(b.assumptions));
   // GH-121 spec 2: the outside sources the work reads, so the person accepts them knowingly.
   if (b.network) out.push('', ...networkLines(b.network));
   if (b.undo) out.push('', ...undoLines(b.undo));
   return out.join('\n');
+}
+
+/** What the plan took for granted instead of asking, as its own block. */
+function assumptionLines(assumptions: readonly string[]): string[] {
+  return [`It assumes (${assumptions.length})`, ...assumptions.map((a, i) => `  ${i + 1}. ${line(a)}`)];
 }
 
 /** GH-121 spec 2: a brief's network sources as fixed text: the mark, then each URL and pin. */
@@ -149,6 +158,7 @@ export function renderAcceptedBrief(i: SessionInput): string {
   i.brief.acceptance.forEach((c, n) => {
     out.push(`  ${n + 1}. ${line(c)}`);
   });
+  if (i.brief.assumptions) out.push('', ...assumptionLines(i.brief.assumptions));
   if (i.brief.network) out.push('', ...networkLines(i.brief.network));
   return out.join('\n');
 }
@@ -432,7 +442,11 @@ export function renderItemHeader(s: ItemStatus, now: Date, month?: string): stri
     out.push(`step: ${st.kind} #${st.seq} ${st.state}${why}   ${formatElapsed(end - Date.parse(st.startedAt))}`);
   }
   if (s.brief && s.brief.status === 'draft') {
-    out.push(`brief: draft v${s.brief.version}, waiting for you: ${draftNext(i.key, draftQuestions(s)).next}`);
+    const n = s.brief.assumptions?.length ?? 0;
+    const assumes = n > 0 ? ` (it makes ${assumptionCount(n)})` : '';
+    out.push(
+      `brief: draft v${s.brief.version}${assumes}, waiting for you: ${draftNext(i.key, draftQuestions(s)).next}`,
+    );
   }
   return out.join('\n');
 }
@@ -487,7 +501,7 @@ function needsYouRow(r: NeedsYouRow): string {
     case 'raised':
       return `  ${r.key.padEnd(9)} ${line(r.app)}  raised by ${line(r.raisedBy)}  [evidence checked, ${r.occurrences} occurrence${r.occurrences === 1 ? '' : 's'}]  ${acceptCommand(r.key)} | factory close ${r.key} --reason <${PERSON_CLOSE_REASONS.join('|')}>`;
     case 'brief':
-      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  [${r.route}, ${r.acceptanceCount} criteria, ${r.questionCount} questions]  ${r.acceptable ? draftNext(r.key, r.questionCount).next : 'this service cannot accept its route'}`;
+      return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  [${r.route}, ${r.acceptanceCount} criteria, ${r.questionCount} questions${r.assumptionCount ? `, ${assumptionCount(r.assumptionCount)}` : ''}]  ${r.acceptable ? draftNext(r.key, r.questionCount).next : 'this service cannot accept its route'}`;
     case 'run-pr':
       // AU-12: `needs you: conflict` when the service handed a conflict with the base to the owner.
       return `  ${r.key.padEnd(9)} ${line(r.app)}  ${line(r.title)}  ${r.state}${r.waitKind ? ` (${r.waitKind})` : ''}${r.tierReasons.length ? ` [${r.tierReasons.join(', ')}]` : ''}${r.needs === 'conflict' && !r.handOver ? '  needs you: conflict (merge the base branch and push)' : ''}${said(r)}  ${line(r.prUrl)}${controlPr(r.controlPr)}`;

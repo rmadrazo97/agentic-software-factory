@@ -814,8 +814,8 @@ describe('T-L4: /approve and /accept only where they work', () => {
     expect(off).toMatchObject({ risk: { mergeWaits: true, approveShips: false } });
   });
 
-  // GH-121 spec 2: the issue comment does not list network sources, so it never offers `/accept` for them.
-  it('a draft with network sources offers `factory accept`, never /accept, even with acceptFromTracker', async () => {
+  // The issue comment lists neither network sources nor assumptions, so it never offers `/accept` for them.
+  it('a draft with network sources or assumptions offers `factory accept`, never /accept, even with acceptFromTracker', async () => {
     const drafted = {
       id: 5,
       event: 'brief.drafted',
@@ -838,6 +838,9 @@ describe('T-L4: /approve and /accept only where they work', () => {
     const net = { byId: async () => withNetwork(), latest: async () => withNetwork() };
     expect(await updateOf(deps({ config: full }), drafted, ITEM, 'brief', plain)).toMatchObject({ acceptHere: true });
     expect(await updateOf(deps({ config: full }), drafted, ITEM, 'brief', net)).toMatchObject({ acceptHere: false });
+    const assuming = { ...brief('high'), body: { ...brief('high').body, assumptions: ['English only.'] } } as Brief;
+    const read = { byId: async () => assuming, latest: async () => assuming };
+    expect(await updateOf(deps({ config: full }), drafted, ITEM, 'brief', read)).toMatchObject({ acceptHere: false });
   });
 
   it('the accept line: /accept with acceptFromTracker; else `factory accept <key>`', () => {

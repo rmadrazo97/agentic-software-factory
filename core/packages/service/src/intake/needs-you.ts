@@ -195,6 +195,7 @@ async function briefRows(
       acceptanceCount: b.body.acceptance.length,
       // The changed plan of a run that waits for its accept keeps the questions of the accepted one: not open.
       questionCount: item.state === 'triaged' ? b.body.questions.length : 0,
+      ...(b.body.assumptions ? { assumptionCount: b.body.assumptions.length } : {}),
       expiresAt: b.expiresAt.toISOString(),
     });
   }

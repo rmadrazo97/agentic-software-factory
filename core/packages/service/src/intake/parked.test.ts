@@ -1,7 +1,14 @@
 // The parked-question texts (plan-v0.3 §3.1, invariant 21): pure parsing and answer resolution.
-import { mask, SpecInputSchema, STEP_LIMITS } from '@asf/api';
+import { MASK_RULES, mask, SpecInputSchema, STEP_LIMITS } from '@asf/api';
 import { describe, expect, it } from 'vitest';
-import { maskCapped, parseParkedQuestions, resolveAnswers } from './parked.js';
+import {
+  maskCapped,
+  NO_ANSWER,
+  parseParkedQuestions,
+  resolveAnswers,
+  suggestedAnswer,
+  suggestedAnswers,
+} from './parked.js';
 
 const SECRET = 'sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 const QUESTIONS = [
@@ -104,5 +111,63 @@ describe('maskCapped', () => {
     expect(out.endsWith('…')).toBe(true);
     expect(maskCapped(() => '', 'x', 10)).toBe('-');
     expect(maskCapped(mask, 'short', 10)).toBe('short');
+  });
+});
+
+describe('suggestedAnswer (the trailing [...] of a question)', () => {
+  it('splits as the console does (its cases)', () => {
+    const q = "Should this wait until GH-92 is merged, or can it be built on GH-92's branch?";
+    const a = 'Wait for GH-92 to merge, then build on main';
+    expect(suggestedAnswer(`${q} [${a}]`)).toBe(a);
+    expect(suggestedAnswer('Dark theme?')).toBeNull();
+    expect(suggestedAnswer('Use [x] or [y]? [y]')).toBe('y');
+  });
+
+  it('empty brackets, nested brackets, brackets alone or not at the end suggest nothing', () => {
+    for (const q of ['Which? []', 'Which? [ ]', 'Which? [a [b]]', '[JSON]', 'Which [one] then?']) {
+      expect([q, suggestedAnswer(q)]).toEqual([q, null]);
+    }
+  });
+
+  it('a value that was masked away is no suggestion', () => {
+    for (const value of ['ops@example.com', '4111 1111 1111 1111', '+1 415 555 0100', SECRET]) {
+      const q = mask(`Who gets it? ${value}`);
+      expect([q, q.endsWith(']'), suggestedAnswer(q)]).toEqual([q, true, null]);
+      expect(suggestedAnswer(mask(`Who gets it? [${value}]`))).toBeNull();
+    }
+    expect(suggestedAnswer('Who gets it? [masked]')).toBeNull();
+    expect(suggestedAnswer('How to tell them? [by email]')).toBe('by email');
+  });
+
+  it('knows the token of every mask rule that replaces by a function', () => {
+    // The set reads the other rules' tokens from the table. A new rule here needs a sample, and its token in the set.
+    const samples: Record<string, string> = {
+      'authorization-header': 'authorization: abcdef123456',
+      'bearer-value': 'bearer abcdef123456',
+      'card-number': '4111 1111 1111 1111',
+    };
+    const rules = MASK_RULES.filter((r) => typeof r.replace === 'function').map((r) => r.name);
+    expect(rules.sort()).toEqual(Object.keys(samples).sort());
+    for (const [name, sample] of Object.entries(samples)) {
+      const q = mask(`Which one? ${sample}`);
+      expect([name, q.endsWith(']'), suggestedAnswer(q)]).toEqual([name, true, null]);
+    }
+  });
+});
+
+describe('suggestedAnswers (a plain accept)', () => {
+  it('answers every question in the shape of an adjust: the suggestion, else no answer given', () => {
+    const a = suggestedAnswers(['Which format? [JSON]', 'Keep the header?'], mask);
+    expect(JSON.parse(a?.maskedAnswersJson ?? '')).toEqual([
+      { n: 1, question: 'Which format? [JSON]', answer: 'JSON' },
+      { n: 2, question: 'Keep the header?', answer: NO_ANSWER },
+    ]);
+    expect(parseParkedQuestions(a?.maskedQuestionsJson ?? null)).toHaveLength(2);
+    expect(a?.count).toBe(2);
+    expect(NO_ANSWER).toBe('No answer given: use your judgement.');
+  });
+
+  it('no question: nothing to store', () => {
+    expect(suggestedAnswers([], mask)).toBeNull();
   });
 });
