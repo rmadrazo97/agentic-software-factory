@@ -3,10 +3,14 @@
 // queue state, no title or text); after merge the service marks it "Merged" and never completes it;
 // the release step (`release-mark`, the client's CI job; here the tracker's own completion) completes
 // it, and heartbeat number 1 counts it. A revert deploy reopens it: it leaves number 1 and joins 3.
+import { type IsoWeek, isoWeekOf } from '@asf/api';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { dropTemplates, hasDatabase } from './support/db.js';
 import { APP } from './support/repo.js';
 import { BRIEF, World } from './support/world.js';
+
+/** The digest remembers the tracker's facts for 5 minutes, and 15 at the most. */
+const DIGEST_FORGETS_MS = 15 * 60_000;
 
 describe.skipIf(!hasDatabase)('(br, bt) the tracker door', () => {
   let w: World;
@@ -14,8 +18,8 @@ describe.skipIf(!hasDatabase)('(br, bt) the tracker door', () => {
   afterAll(dropTemplates);
 
   /** The digest's heartbeat row `n` of the app (rows are absent when not measured). */
-  async function row(n: number) {
-    const d = await w.client.digest({});
+  async function row(n: number, week: IsoWeek) {
+    const d = await w.client.digest({ week });
     return d.heartbeats?.find((h) => h.app === APP)?.rows.find((r) => r.n === n);
   }
 
@@ -49,19 +53,22 @@ describe.skipIf(!hasDatabase)('(br, bt) the tracker door', () => {
     w.syncTracker();
     w.tracker.complete(key);
     expect((await w.tracker.facts([key]))[0]?.status).toBe('completed');
-    const released = await row(1);
+    // The week is named: the clock moves below, on a Sunday night into the next one.
+    const week = isoWeekOf(w.clock.now());
+    const released = await row(1, week);
     expect(released).toMatchObject({ n: 1, count: 1 });
 
     // (bt) a revert deploy: "rolled back", the item reopens; it leaves number 1 and joins number 3.
     w.syncTracker();
     w.tracker.reopen(key);
     expect((await w.tracker.facts([key]))[0]?.reopenedAt).toHaveLength(1);
-    expect((await row(1))?.count ?? 0).toBe(0);
-    const fail = await row(3);
+    w.clock.advance(DIGEST_FORGETS_MS);
+    expect((await row(1, week))?.count ?? 0).toBe(0);
+    const fail = await row(3, week);
     expect(fail?.count ?? 0).toBeGreaterThanOrEqual(1);
 
     // The digest names no title, no text and no person.
-    const json = JSON.stringify(await w.client.digest({}));
+    const json = JSON.stringify(await w.client.digest({ week }));
     for (const t of [BRIEF.title, BRIEF.intent, text]) expect(json).not.toContain(t);
   }, 240_000);
 
