@@ -24,7 +24,7 @@ import {
   type WorkItem,
 } from '@asf/api';
 import type { HarnessResult, Pr, Repo } from '@asf/seams';
-import { FakeClock, FakeForge, fakeRepo } from '@asf/seams/fakes';
+import { type FakeClock, FakeForge, fakeRepo } from '@asf/seams/fakes';
 import {
   type AppliedConfig,
   NotWired,
@@ -44,6 +44,7 @@ import {
   type StepExecutor,
 } from '../../context.js';
 import { createGates } from '../../gates/gates.js';
+import { clockOnDbDay } from '../../intake/testing/harness.js';
 import { doorItem } from '../../items/testing/door-item.js';
 import { createPeople } from '../../people/index.js';
 import { createReviewer } from '../reviewer.js';
@@ -332,7 +333,8 @@ export async function makeHarness(store: Store, opts: { spec?: SpecApi } = {}): 
     'src/export.ts': 'export const x = 1;\n',
     CODEOWNERS: `* @${forge.owner.login}\n`,
   });
-  const clock = new FakeClock('2026-11-30T09:00:00Z');
+  // Some of these tests read the database's clock or the real one: on a fixed day a wait expires for them.
+  const clock = clockOnDbDay();
   const config = { current: effectiveConfig(repo, sha) as EffectiveConfig | null };
   const factory: AppliedConfig = {
     current: () => config.current,
