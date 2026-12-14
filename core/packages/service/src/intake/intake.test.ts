@@ -768,6 +768,48 @@ describe.skipIf(!hasDatabase)('intake: needsYou (plan §10, scenario n)', () => 
     }
   });
 
+  it('the apps are read at the same time, and again on every answer', async () => {
+    const real = w.forge.listBranches.bind(w.forge);
+    let reading = 0;
+    let most = 0;
+    let reads = 0;
+    w.forge.listBranches = async (r) => {
+      reads += 1;
+      reading += 1;
+      most = Math.max(most, reading);
+      await new Promise((done) => setTimeout(done, 50));
+      reading -= 1;
+      return real(r);
+    };
+    try {
+      const first = await w.http.call('needsYou', {}, caller());
+      expect(most).toBe(2);
+      expect(reads).toBe(2);
+      expect(await w.http.call('needsYou', {}, caller())).toEqual(first);
+      expect(reads).toBe(4);
+    } finally {
+      w.forge.listBranches = real;
+    }
+  });
+
+  it('one app that cannot be read hides its own session rows only', async () => {
+    const real = w.forge.listBranches.bind(w.forge);
+    const all = (await w.http.call('needsYou', {}, caller())).rows.filter((r) => r.kind.startsWith('session-'));
+    expect(all.length).toBeGreaterThan(0);
+    w.forge.listBranches = async (r) => {
+      if (r.name === w.otherRepo.name) throw new Error('down');
+      return real(r);
+    };
+    try {
+      const out = await w.http.call('needsYou', {}, caller());
+      expect(out.forgeUnavailable).toBe(true);
+      expect(out.sessionLane?.map((l) => l.app)).toEqual(['my-app']);
+      expect(out.rows.filter((r) => r.kind.startsWith('session-'))).toEqual(all);
+    } finally {
+      w.forge.listBranches = real;
+    }
+  });
+
   it('issue #64: a branch whose pull request was squash-merged at its head is no row', async () => {
     const me = OWNER.id;
     const branchRows = async () =>

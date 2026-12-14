@@ -17,11 +17,11 @@ import {
 import { FakeClock } from '@asf/seams/fakes';
 import { migrate, openStore } from '@asf/store';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Caller } from '../context.js';
 import { APP, makeWorld, OWNER, type World } from '../value/testing/world.js';
 import { createDigests, type DigestContext } from './digest.js';
-import { DIGEST_FORGE_CONCURRENCY, DIGEST_FORGE_TTL_MS } from './digest-reads.js';
+import { DIGEST_FORGE_CONCURRENCY, DIGEST_FORGE_TTL_MS, DIGEST_LATE_WINDOWS } from './digest-reads.js';
 
 const baseUrl = process.env.DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error('DATABASE_URL must be set in CI');
@@ -185,7 +185,10 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
   function world(o: { latencyMs?: number; team?: boolean } = {}) {
     const storeCalls = new Map<string, number>();
     const forgeCalls = new Map<string, number>();
+    const trackerCalls = new Map<string, number>();
     const inFlight = { now: 0, max: 0 };
+    /** What GitHub answers now: each head's `code-health` check, and whether the merged items are released. */
+    const github = { health: null as 'success' | 'failure' | null, released: false };
     const forge = new Proxy(w.forge, {
       get(t, p) {
         const v = Reflect.get(t, p) as unknown;
@@ -199,6 +202,7 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
             if (p === 'reviewEvents' && o.team) {
               return [{ userId: 1 + ((args[1] as number) % 4), kind: 'review', at: new Date(0) }];
             }
+            if (p === 'checks' && github.health) return [{ name: 'code-health', status: github.health }];
             return p === 'checks' || p === 'reviewEvents' ? [] : await v.apply(t, args);
           } finally {
             inFlight.now -= 1;
@@ -206,6 +210,15 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
         };
       },
     });
+    const tracker = {
+      facts: async (keys: string[]) => {
+        await new Promise((r) => setTimeout(r, (o.latencyMs ?? 0) * keys.length));
+        for (const k of keys) trackerCalls.set(k, (trackerCalls.get(k) ?? 0) + 1);
+        if (!github.released) return [];
+        const completedAt = clock.now();
+        return keys.map((key) => ({ key, trackerId: key, status: 'completed', completedAt, reopenedAt: [] }));
+      },
+    };
     const clock = new FakeClock(new Date());
     const config = w.ctx.factory.current() as EffectiveConfig;
     const levels = { ship: ['ann'], build: ['bo'], propose: [] };
@@ -214,6 +227,7 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
       ...(o.team ? { factory: { current: () => ({ ...config, policy: { ...config.policy, levels } }) } } : {}),
       store: counting(store, storeCalls),
       forge,
+      tracker,
       clock,
       config: { ...w.ctx.config, telemetry: { enabled: false } },
       invoker: {
@@ -228,9 +242,13 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
     return {
       clock,
       inFlight,
+      github,
+      forgeCalls,
+      trackerCalls,
       async build() {
         storeCalls.clear();
         forgeCalls.clear();
+        trackerCalls.clear();
         const t0 = performance.now();
         const view = await digests.build(isoWeekOf(new Date()), READER);
         return {
@@ -238,6 +256,7 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
           ms: performance.now() - t0,
           store: { total: total(storeCalls), by: Object.fromEntries(storeCalls) },
           forge: { total: total(forgeCalls), by: Object.fromEntries(forgeCalls) },
+          tracker: total(trackerCalls),
         };
       },
     };
@@ -292,20 +311,62 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
     expect(team.forge.by.reviewEvents).toBe(45);
   }, 60_000);
 
-  it('forge reads run at most six at once, and a second build in the cache window reads the forge no more', async () => {
+  it('forge reads run at most six at once; a second build in the cache window reads the forge and the tracker no more', async () => {
     const d = world({ latencyMs: 20 });
     const first = await d.build();
     expect(d.inFlight.max).toBeLessThanOrEqual(DIGEST_FORGE_CONCURRENCY);
     expect(d.inFlight.max).toBeGreaterThan(1);
     // 90 reads of 20 ms one after another took 1.8 s and more; six at a time, well under that.
     expect(first.forge.total).toBeGreaterThanOrEqual(90);
+    // Each merged item's facts once. Two round trips an item on GitHub: 15 s a build for 26 items.
+    expect(first.tracker).toBe(30);
     const second = await d.build();
     expect(second.forge.total).toBe(0);
+    expect(second.tracker).toBe(0);
     expect(second.view).toEqual(first.view);
-    // Past the window, the forge is read again.
+  }, 60_000);
+
+  it('the build that finds the window over waits for the mirror only; the rest is read again behind it', async () => {
+    const d = world({ latencyMs: 20 });
+    const first = await d.build();
     d.clock.advance(DIGEST_FORGE_TTL_MS);
-    const third = await d.build();
-    expect(third.forge.by.checks).toBe(45);
-    expect(third.forge.by.mirror).toBe(1);
+    const late = await d.build();
+    expect(late.forge.by.mirror).toBe(1);
+    // 120 reads of 20 ms, two at a time, are far from done when the digest answers.
+    expect((late.forge.by.checks ?? 0) + (late.forge.by.reviewEvents ?? 0) + late.tracker).toBeLessThan(120);
+    expect(late.view.heartbeat).toEqual(first.view.heartbeat);
+    // Every one of them is read again, once.
+    await vi.waitFor(
+      () =>
+        expect([d.forgeCalls.get('checks'), d.forgeCalls.get('reviewEvents'), total(d.trackerCalls)]).toEqual([
+          45, 45, 30,
+        ]),
+      { timeout: 20_000 },
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    const next = await d.build();
+    expect(next.forge.total + next.tracker).toBe(0);
+    // Left alone for longer, nothing is answered from memory.
+    d.clock.advance(DIGEST_FORGE_TTL_MS * DIGEST_LATE_WINDOWS);
+    const cold = await d.build();
+    expect([cold.forge.by.checks, cold.forge.by.reviewEvents, cold.tracker]).toEqual([45, 45, 30]);
+  }, 60_000);
+
+  it('after the window the old numbers show once more, and the new ones once the reads behind them end', async () => {
+    const d = world({ latencyMs: 5 });
+    const shown = async () => {
+      const { view } = await d.build();
+      const released = view.heartbeats?.find((h) => h.app === APP)?.rows.find((r) => r.n === 1);
+      return { red: view.heartbeat.find((r) => r.n === 8)?.count, released: released?.count ?? 0 };
+    };
+    d.github.health = 'success';
+    const old = await shown();
+    expect(old).toEqual({ red: 0, released: 0 });
+    d.github.health = 'failure';
+    d.github.released = true;
+    expect(await shown()).toEqual(old);
+    d.clock.advance(DIGEST_FORGE_TTL_MS);
+    expect(await shown()).toEqual(old);
+    await vi.waitFor(async () => expect(await shown()).toEqual({ red: 45, released: 30 }), { timeout: 20_000 });
   }, 60_000);
 });

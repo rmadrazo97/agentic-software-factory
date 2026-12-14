@@ -34,8 +34,8 @@ export function parseReverts(stdout: string, from: Date, to: Date): RevertCommit
 
 /**
  * Revert commits reachable from each repo's default-branch head, committed in `[from, to)`. Each
- * repo is read once. Throws when a mirror cannot be read: the caller shows number 3 as not
- * measured rather than as zero reverts (missing data fails closed).
+ * repo is read once, all at the same time. Throws when a mirror cannot be read: the caller shows
+ * number 3 as not measured rather than as zero reverts (missing data fails closed).
  */
 export async function readReverts(
   forge: Pick<Forge, 'mirror' | 'defaultBranch'>,
@@ -43,12 +43,8 @@ export async function readReverts(
   from: Date,
   to: Date,
 ): Promise<RevertCommit[]> {
-  const seen = new Set<string>();
-  const out: RevertCommit[] = [];
-  for (const repo of repos) {
-    const k = `${repo.owner}/${repo.name}`.toLowerCase();
-    if (seen.has(k)) continue;
-    seen.add(k);
+  const distinct = new Map(repos.map((r) => [`${r.owner}/${r.name}`.toLowerCase(), r]));
+  const read = async (repo: Repo): Promise<RevertCommit[]> => {
     const { gitDir } = await forge.mirror(repo);
     const { sha } = await forge.defaultBranch(repo);
     // `--since` only bounds the walk; the exact window is applied on the committer time.
@@ -63,7 +59,7 @@ export async function readReverts(
       ],
       { gitDir },
     );
-    out.push(...parseReverts(res.stdout, from, to));
-  }
-  return out;
+    return parseReverts(res.stdout, from, to);
+  };
+  return (await Promise.all([...distinct.values()].map(read))).flat();
 }

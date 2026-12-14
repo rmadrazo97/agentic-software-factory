@@ -93,8 +93,9 @@ export function createDigests(ctx: DigestContext, o: DigestOptions = {}): Digest
 
 /**
  * AU-12 (#22): the context one build reads through: the store batched and remembered for this
- * build, the forge through the cache. A copy of the context's own properties (getters copied as
- * getters, so they stay lazy), never a proxy: a context may hold `store` as a fixed property.
+ * build, the forge and the tracker through the cache. A copy of the context's own properties
+ * (getters copied as getters, so they stay lazy), never a proxy: a context may hold `store` as a
+ * fixed property.
  */
 function readsFor(ctx: DigestContext, forgeCache: ForgeCache): DigestContext {
   const descriptors = Object.getOwnPropertyDescriptors(ctx) as PropertyDescriptorMap;
@@ -105,7 +106,13 @@ function readsFor(ctx: DigestContext, forgeCache: ForgeCache): DigestContext {
     configurable: true,
   });
   descriptors.store = fixed(batchingStore(ctx.store));
-  descriptors.forge = fixed(forgeCache.forBuild(ctx.forge, ctx.clock.now()));
+  const now = ctx.clock.now();
+  descriptors.forge = fixed(forgeCache.forBuild(ctx.forge, now));
+  descriptors.tracker = {
+    get: () => forgeCache.trackerForBuild(ctx.tracker, now),
+    enumerable: true,
+    configurable: true,
+  };
   return Object.create(Object.getPrototypeOf(ctx), descriptors) as DigestContext;
 }
 
