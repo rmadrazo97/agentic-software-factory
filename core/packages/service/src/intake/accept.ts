@@ -122,7 +122,8 @@ const SHOWS: Readonly<Record<OptionalBriefField, Readonly<Record<AcceptPlace, bo
   network: { cli: true, page: true, console: false, chat: false, issue: false },
   // V1 plan, item 7: only the CLI shows what goes away.
   undo: { cli: true, page: false, console: false, chat: false, issue: false },
-  assumptions: { cli: true, page: false, console: false, chat: false, issue: false },
+  // GH-193: the console lists them above its Accept.
+  assumptions: { cli: true, page: false, console: true, chat: false, issue: false },
 };
 
 /** The first part of this brief that `place` does not show, or null when it shows them all. */

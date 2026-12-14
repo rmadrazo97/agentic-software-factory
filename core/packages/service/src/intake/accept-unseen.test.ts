@@ -33,7 +33,7 @@ describe('unshownField', () => {
     const hidden = (more: Partial<ClassifiedDraft>) =>
       places.filter((p) => unshownField(p, { ...QUESTIONED, ...more }));
     expect(hidden({})).toEqual([]);
-    expect(hidden(ASSUMES)).toEqual(['page', 'console', 'chat', 'issue']);
+    expect(hidden(ASSUMES)).toEqual(['page', 'chat', 'issue']);
     expect(hidden(UNDO)).toEqual(['page', 'console', 'chat', 'issue']);
     expect(hidden(NETWORK)).toEqual(['console', 'chat', 'issue']);
     expect(unshownField('chat', { ...QUESTIONED, ...ASSUMES })).toBe('assumptions');
@@ -73,7 +73,7 @@ describe.skipIf(!hasDatabase)('accept: a brief with a part the door does not sho
     expect(await lastRow(w.db.store, itemId)).toMatchObject({ event, data: { check: 'door' } });
   }
 
-  it('the page and the console refuse assumptions and name the command; the nonce is still good', async () => {
+  it('assumptions: the page refuses and names the command; the console, which lists them, accepts', async () => {
     const { key, item, input } = await ready(ASSUMES);
     const page = await refusal(w.http.call('accept', input, { ...caller(), via: 'page' }));
     expect([page.code, page.rule]).toEqual(['forbidden', 'door']);
@@ -81,12 +81,8 @@ describe.skipIf(!hasDatabase)('accept: a brief with a part the door does not sho
     await nothingCreated(item.id);
 
     const signed = { ...input, ...(await consoleProof(w, key)) };
-    for (let i = 0; i < 2; i++) {
-      const e = await refusal(w.http.call('accept', signed, onConsole()));
-      expect([e.code, e.rule]).toEqual(['forbidden', 'door']);
-      expect(e.message).toContain(`factory accept ${key}`);
-      await nothingCreated(item.id);
-    }
+    expect(await w.http.call('accept', signed, onConsole())).toMatchObject({ key, state: 'queued' });
+    expect((await w.db.store.getAcceptedBrief(item.id))?.body.assumptions).toEqual(ASSUMES.assumptions);
   });
 
   it('the CLI, which prints them, accepts; the accepted brief keeps them', async () => {
@@ -95,15 +91,17 @@ describe.skipIf(!hasDatabase)('accept: a brief with a part the door does not sho
     expect((await w.db.store.getAcceptedBrief(item.id))?.body.assumptions).toEqual(ASSUMES.assumptions);
   });
 
-  it('network sources: the page, which lists them, accepts; the console refuses and names the command', async () => {
+  it('network sources: the page, which lists them, accepts; the console refuses, names the command and keeps the nonce', async () => {
     const a = await ready(NETWORK);
     expect(await w.http.call('accept', a.input, { ...caller(), via: 'page' })).toMatchObject({ state: 'queued' });
     const b = await ready(NETWORK);
     const signed = { ...b.input, ...(await consoleProof(w, b.key)) };
-    const e = await refusal(w.http.call('accept', signed, onConsole()));
-    expect([e.code, e.rule]).toEqual(['forbidden', 'door']);
-    expect(e.message).toContain(`factory accept ${b.key}`);
-    await nothingCreated(b.item.id);
+    for (let i = 0; i < 2; i++) {
+      const e = await refusal(w.http.call('accept', signed, onConsole()));
+      expect([e.code, e.rule]).toEqual(['forbidden', 'door']);
+      expect(e.message).toContain(`factory accept ${b.key}`);
+      await nothingCreated(b.item.id);
+    }
   });
 
   for (const [name, more] of [
