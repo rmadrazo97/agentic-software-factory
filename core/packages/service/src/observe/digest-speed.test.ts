@@ -187,6 +187,8 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
     const forgeCalls = new Map<string, number>();
     const trackerCalls = new Map<string, number>();
     const inFlight = { now: 0, max: 0 };
+    /** What GitHub answers now: each head's `code-health` check, and whether the merged items are released. */
+    const github = { health: null as 'success' | 'failure' | null, released: false };
     const forge = new Proxy(w.forge, {
       get(t, p) {
         const v = Reflect.get(t, p) as unknown;
@@ -200,6 +202,7 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
             if (p === 'reviewEvents' && o.team) {
               return [{ userId: 1 + ((args[1] as number) % 4), kind: 'review', at: new Date(0) }];
             }
+            if (p === 'checks' && github.health) return [{ name: 'code-health', status: github.health }];
             return p === 'checks' || p === 'reviewEvents' ? [] : await v.apply(t, args);
           } finally {
             inFlight.now -= 1;
@@ -211,7 +214,9 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
       facts: async (keys: string[]) => {
         await new Promise((r) => setTimeout(r, (o.latencyMs ?? 0) * keys.length));
         for (const k of keys) trackerCalls.set(k, (trackerCalls.get(k) ?? 0) + 1);
-        return [];
+        if (!github.released) return [];
+        const completedAt = clock.now();
+        return keys.map((key) => ({ key, trackerId: key, status: 'completed', completedAt, reopenedAt: [] }));
       },
     };
     const clock = new FakeClock(new Date());
@@ -237,6 +242,7 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
     return {
       clock,
       inFlight,
+      github,
       forgeCalls,
       trackerCalls,
       async build() {
@@ -344,5 +350,23 @@ describe.skipIf(!baseUrl)('digest speed on the real store (AU-12, #22)', () => {
     d.clock.advance(DIGEST_FORGE_TTL_MS * DIGEST_LATE_WINDOWS);
     const cold = await d.build();
     expect([cold.forge.by.checks, cold.forge.by.reviewEvents, cold.tracker]).toEqual([45, 45, 30]);
+  }, 60_000);
+
+  it('after the window the old numbers show once more, and the new ones once the reads behind them end', async () => {
+    const d = world({ latencyMs: 5 });
+    const shown = async () => {
+      const { view } = await d.build();
+      const released = view.heartbeats?.find((h) => h.app === APP)?.rows.find((r) => r.n === 1);
+      return { red: view.heartbeat.find((r) => r.n === 8)?.count, released: released?.count ?? 0 };
+    };
+    d.github.health = 'success';
+    const old = await shown();
+    expect(old).toEqual({ red: 0, released: 0 });
+    d.github.health = 'failure';
+    d.github.released = true;
+    expect(await shown()).toEqual(old);
+    d.clock.advance(DIGEST_FORGE_TTL_MS);
+    expect(await shown()).toEqual(old);
+    await vi.waitFor(async () => expect(await shown()).toEqual({ red: 45, released: 30 }), { timeout: 20_000 });
   }, 60_000);
 });

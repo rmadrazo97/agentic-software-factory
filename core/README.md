@@ -1382,6 +1382,7 @@ them.
 | `branch asf-init exists with commits setup did not write` | Rename or delete your own `asf-init` branch, then run again |
 | Slack door does not start | `~/.local/share/asf/logs/slack.log` has a one-line reason (file mode, a token for another workspace) |
 | `cannot reach the factory service` | `factory up`; then read `service.log` |
+| `the factory service … is slow to answer` | It took longer than the CLI waits, and may still finish what you asked: check `factory status`, then try again. `ms` in `service.log` says how long each action took |
 | `--init-repo`: `the session lane number must be a whole number from 0 to 3` | Answer with a number within the policy's ceiling, or pass `--lane-number <n>`. For more, raise `ceilings.maxOpenPRs` by a pull request after `asf-init` is merged (§11) |
 | `factory validate`: `guardrail.ceiling-max-open-prs` | A lane's `maxOpenPRs` is above the policy's `ceilings.maxOpenPRs`: lower the number or raise the ceiling in the same pull request |
 | `start` exits 3 and lists `path  class` lines | Takeover hits (§4.2). Read each file on GitHub at the printed commit, then `factory start <key> --agent claude --reviewed <sha>`. Nothing was created |
