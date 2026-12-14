@@ -222,8 +222,15 @@ function report(deps: CliDeps, e: unknown, url: string | null): ExitCode {
     deps.io.err('factory: the service answered with a shape this CLI does not know (versions differ?)');
     return EXIT.error;
   }
-  // fetch rejects with TypeError('fetch failed') when nothing listens, TimeoutError on the client timeout.
-  if ((e instanceof TypeError && e.message === 'fetch failed') || (e instanceof Error && e.name === 'TimeoutError')) {
+  // The client's own time limit ended: the service may be busy, and may still do what was asked.
+  if (e instanceof Error && e.name === 'TimeoutError') {
+    const where = url ? ` at ${url}` : '';
+    deps.io.err(`factory: the factory service${where} is slow to answer: no answer in time`);
+    deps.io.err('factory: it may still finish what you asked: check `factory status`, then try again');
+    return EXIT.error;
+  }
+  // fetch rejects with TypeError('fetch failed') when nothing listens.
+  if (e instanceof TypeError && e.message === 'fetch failed') {
     deps.io.err(`factory: cannot reach the factory service${url ? ` at ${url}` : ''}: run \`factory up\``);
     return EXIT.error;
   }

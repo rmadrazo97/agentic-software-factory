@@ -1,5 +1,6 @@
 // AU-12 (#22): the digest's read layers change how often and when the store and forge are read,
 // never what a read answers or how a failed read fails.
+import type { ItemFacts } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { batchingStore, createForgeCache, limiter } from './digest-reads.js';
 
@@ -44,7 +45,7 @@ describe('digest forge cache (AU-12)', () => {
     expect(g.calls).toEqual(['checks:h1', 'checks:h2']);
     await cache.forBuild(g.f, new Date(t0.getTime() + 999)).checks({}, 'h1');
     expect(g.calls).toHaveLength(2);
-    await cache.forBuild(g.f, new Date(t0.getTime() + 1000)).checks({}, 'h1');
+    await cache.forBuild(g.f, new Date(t0.getTime() + 3000)).checks({}, 'h1');
     expect(g.calls).toHaveLength(3);
     // A failed read is not remembered: the next build reads again.
     g.fail(true);
@@ -56,6 +57,42 @@ describe('digest forge cache (AU-12)', () => {
     await b1.push();
     await b1.push();
     expect(g.calls.filter((c) => c === 'push')).toHaveLength(2);
+  });
+
+  it('a late read is answered from memory once more; when the read behind it fails, the next build fails closed', async () => {
+    const g = forge();
+    const cache = createForgeCache({ ttlMs: 1000 });
+    const at = (ms: number) => new Date(Date.parse('2026-12-05T10:00:00Z') + ms);
+    await cache.forBuild(g.f, at(0)).checks({}, 'h1');
+    g.fail(true);
+    const late = cache.forBuild(g.f, at(1000));
+    expect(await Promise.all([late.checks({}, 'h1'), late.checks({}, 'h1')])).toEqual([[], []]);
+    await settle();
+    expect(g.calls).toEqual(['checks:h1', 'checks:h1']); // one read behind it, for both
+    await expect(cache.forBuild(g.f, at(1001)).checks({}, 'h1')).rejects.toThrow('down');
+  });
+
+  it('the tracker’s facts are remembered per item, in the order asked, and one failure fails the read', async () => {
+    const asked: string[] = [];
+    let down = '';
+    const tracker = {
+      keyPrefix: 'GH',
+      async facts(keys: string[]): Promise<ItemFacts[]> {
+        asked.push(...keys);
+        if (keys.includes(down)) throw new Error('down');
+        return keys.flatMap((key) => (key === 'GH-9' ? [] : [{ key } as ItemFacts]));
+      },
+    };
+    const t = createForgeCache({ ttlMs: 1000 }).trackerForBuild(tracker, new Date(0));
+    expect(t.keyPrefix).toBe('GH');
+    expect((await t.facts(['GH-2', 'GH-9', 'GH-1'])).map((f) => f.key)).toEqual(['GH-2', 'GH-1']);
+    // One more merged item reads only itself.
+    expect((await t.facts(['GH-2', 'GH-9', 'GH-1', 'GH-3'])).map((f) => f.key)).toEqual(['GH-2', 'GH-1', 'GH-3']);
+    expect(asked).toEqual(['GH-2', 'GH-9', 'GH-1', 'GH-3']);
+    down = 'GH-4';
+    await expect(t.facts(['GH-1', 'GH-4'])).rejects.toThrow('down');
+    down = '';
+    expect(await t.facts(['GH-1', 'GH-4'])).toHaveLength(2);
   });
 
   it('a mirror fetched again drops its repo’s remembered default branch (the head is never older than the mirror)', async () => {

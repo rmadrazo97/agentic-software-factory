@@ -242,9 +242,15 @@ export async function gatherFacts(ctx: FactsContext, req: FactsRequest): Promise
 
   // Changes on each app's default branch (both phases: the same rule before and after install).
   const changes: ChangeFact[] = [];
-  for (const { app, repo } of req.apps) {
+  const branches = await Promise.all(
+    req.apps.map(async ({ app, repo }) => ({
+      app,
+      commits: await readBranchChanges(ctx.forge, repo, req.from, req.asOf),
+    })),
+  );
+  for (const { app, commits } of branches) {
     let unkeyed = 0;
-    for (const c of await readBranchChanges(ctx.forge, repo, req.from, req.asOf)) {
+    for (const c of commits) {
       unkeyed += c.prNumber === null ? 1 : 0;
       changes.push({
         app,

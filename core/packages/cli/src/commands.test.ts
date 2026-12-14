@@ -1,7 +1,7 @@
 import { chmod, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ApiError, type RunLogEntryWire } from '@asf/api';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { API_TOKEN, makeTestEnv, type TestEnv, type TestEnvOptions } from './testing/env.js';
 import {
   briefView,
@@ -298,6 +298,20 @@ describe('errors', () => {
     expect(await t.run('pause')).toBe(2);
     expect(t.stderr()).toContain('cannot reach the factory service at http://127.0.0.1:');
     expect(t.stderr()).toContain('factory up');
+  });
+
+  it('a service that does not answer in time is slow, not unreachable', async () => {
+    const fetched = vi
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValue(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+    try {
+      expect(await t.run('pause')).toBe(2);
+    } finally {
+      fetched.mockRestore();
+    }
+    expect(t.stderr()).toContain('is slow to answer');
+    expect(t.stderr()).toContain('factory status');
+    expect(t.stderr()).not.toMatch(/cannot reach|factory up/);
   });
 
   it('refuses an API token file with a wider mode, and sends nothing', async () => {

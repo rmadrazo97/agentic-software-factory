@@ -83,14 +83,24 @@ export async function handleNeedsYou(
   // and the rows and the lane snapshot are built from that one read.
   const reads = laneReads(ctx.forge);
   const seen = new Set<string>();
-  for (const [name, { repo }] of Object.entries(config?.apps ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
-    const repoKey = `${repo.owner}/${repo.name}`.toLowerCase();
-    if (seen.has(repoKey)) continue; // two apps on one repo: one set of rows, under the first name
-    seen.add(repoKey);
-    let read: Awaited<ReturnType<typeof readApp>>;
-    try {
-      read = await readApp(ctx, name, repo, reads);
-    } catch {
+  const apps = Object.entries(config?.apps ?? {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .filter(([, { repo }]) => {
+      const repoKey = `${repo.owner}/${repo.name}`.toLowerCase();
+      if (seen.has(repoKey)) return false; // two apps on one repo: one set of rows, under the first name
+      seen.add(repoKey);
+      return true;
+    });
+  // The apps are read at the same time, never from memory: one after another, three took 4 s.
+  const answers = await Promise.all(
+    apps.map(async ([name, { repo }]) => ({
+      name,
+      repo,
+      read: await readApp(ctx, name, repo, reads).catch(() => null),
+    })),
+  );
+  for (const { name, repo, read } of answers) {
+    if (read === null) {
       ctx.log.warn('intake.needs-you.forge-unavailable', { app: name });
       unavailable = true;
       continue;
