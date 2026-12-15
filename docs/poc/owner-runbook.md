@@ -2,6 +2,40 @@
 
 > 2026-12-01. What needs you, a real account or a real machine to close v0.1 to v0.8. Sources: [progress.json](progress.json), the plans' spike tables and §10 exit checks, `core/.build/notes/`, [core/README.md](../../core/README.md), [packs/kit/checklist.md](../../packs/kit/checklist.md). Where no script exists, this page says so.
 
+## 0. Since release R1: the setup and host files
+
+From release R1 the control repo's `.factory/` can be an [Open Factory Spec](../ofs/README.md) tree
+([factory as code](../factory-as-code/README.md)). The steps below were written for the legacy
+format and stay true on a legacy install. On an OFS install, read them with this table.
+
+| This page says | On an OFS install |
+|---|---|
+| `~/.config/asf/service.yaml` holds the `deploy` block | Machine facts go in `~/.config/asf/host.yaml` (0600), beside `service.yaml`: bindings, trust anchors and typed secret bindings. Behaviour goes in `.factory/factory.yaml` by pull request. Keep `service.yaml`: start still reads it first |
+| `deploy.mode`, `deploy.modelAccount`, `deploy.meter`, `deploy.dump`, `deploy.pages` | `x-asf.deployment.*` in `.factory/factory.yaml` |
+| `deploy.harness.digests` | `workerDefaults.harness.x-asf.digests` |
+| `deploy.modelKey.file` | a secret binding in `host.yaml`, `use: model`, named by `workerDefaults.harness.auth.secretName` |
+| `deploy.seatBox`, `deploy.proxy` (except `envoyDigest`), `vm`, ports | `host.yaml` (`seatBox`, `proxy`, `vm`, `ports`) |
+| `deploy.proxy.envoyDigest` | `x-asf.deployment.proxy.envoyDigest` |
+| `.factory/models.yaml` (`plan`, prices, `monthlyBudgetUsd`) | `x-asf.models` in `.factory/factory.yaml` (prices, `monthlyBudgetUsd`). The plan follows `workerDefaults.harness.auth`: `source: environment` is the seat route, `source: secret` the key route |
+| the daily run cap, `run.maxLiveSteps` | `x-asf.operations.dailyRunCap`, `x-asf.operations.liveSteps` |
+| `.factory/policies/local.yaml` | `x-asf.policy` in `.factory/factory.yaml` |
+| the extra-usage date in setup state | `x-asf.models.seat.extraUsageOffConfirmedAt` |
+
+- **Moving an install.** `factory migrate` in a control repo checkout prints the plan.
+  `factory migrate --write` writes the OFS tree, `host.yaml` and `migrate-report.md`, and keeps
+  `service.yaml`. Merge the tree by pull request; then `scripts/poc.sh restart` when `service.log`
+  shows `config.restart_needed` ([runbook §0](../../core/README.md)).
+- **A new install** (1.2, 1.3). With PR #210, `./scripts/poc-setup.sh --init-repo` writes an OFS
+  tree with `factory init`, puts your setting answers into it (so into the `asf-init` pull
+  request), and writes `host.yaml`.
+
+  > **Re-check when #210 merges.**
+- **The switch in 7.3** on an OFS install: pause, merge one pull request that changes
+  `x-asf.models` and `x-asf.deployment`, add the `use: model` binding to `host.yaml`, remove
+  `seatBox` from it, restart, then resume.
+- **The pack tag.** R1 pins the core pack at tag `v0.9.0` of this repository (`path: packs/core`).
+  Only you push tags.
+
 ## 1. Where you are
 
 - v0.1 to v0.7 are built and tested on fakes. v0.8 is in wave C; decisions 58 to 65 are being applied. Nothing has run on a real machine yet.

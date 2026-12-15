@@ -572,8 +572,8 @@ operations:
 **When each takes effect.** With #208, `paused`, `pauseReason`, `pausedApps` and `dailyRunCap`
 take effect at the next apply. `liveSteps` and `sessionPollSeconds` take effect at the next service
 start, as do `x-asf.deployment`, the runner sandbox, the chat door, webhooks, harness digests and
-automation switches (`enabled`). An apply stores them, and `factory status` shows `restart-needed`
-until the restart.
+automation switches (`enabled`). An apply stores them, and the service logs `config.restart_needed` with
+the keys. `factory status` does not show it yet.
 
 **Stopping is instant.** `factory pause`, `factory kill --all` and `factory kill --app <app>` stop at
 once, as before, and never wait for GitHub. On an OFS install the service then carries the stop

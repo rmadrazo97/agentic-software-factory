@@ -39,7 +39,7 @@ This page is the contract between asf-gui and the service. The design is
 | Route | `POST /v1/settings/proposals` |
 | Doors | `cli` (`factory settings propose`), `mcp` (tool `settings_propose`, owner door `/mcp` only), `console` |
 | Level | Ship (the level `replay` needs) |
-| Served | Only while the applied tree is OFS and the handler is bound. The handler is bound only when the service starts on an OFS tree with a `host.yaml`. After the first OFS apply of a legacy start, it needs the restart that `restart-needed` asks for |
+| Served | Only while the applied tree is OFS and the handler is bound. The handler is bound only when the service starts on an OFS tree with a `host.yaml`. After the first OFS apply of a legacy start, it needs a restart (the service logs `config.restart_needed`) |
 
 ### The console client
 
@@ -114,7 +114,7 @@ Never an edit (hand edits by pull request only): protected settings, attestation
 | Setting | Takes effect |
 |---|---|
 | `paused`, `pauseReason`, `pausedApps`, `dailyRunCap`, app triggers | At apply (the next protected-head apply) |
-| `liveSteps`, `sessionPollSeconds`, automation switches | At the next service start. `factory status` shows `restart-needed` until then |
+| `liveSteps`, `sessionPollSeconds`, automation switches | At the next service start. After the apply the service logs `config.restart_needed` with the keys. `factory status` does not show it yet |
 
 > **Re-check when #206 and #208 merge.** #206 alone does not read `paused`, `pauseReason` or
 > `pausedApps` from code (`PAUSE_READ_FROM_CODE = false`), and its pull request body says so.
@@ -158,7 +158,7 @@ and levels. On an OFS install:
 
 Plan §7.5 adds a read action, `operations`, served only while the applied tree is OFS. It will show
 the effective operations, the emergency flags, the stop and resume pull request links, drift and
-`restart-needed`. Until it exists, the console has no served view of "stop PR pending" or
+the keys that need a restart. Until it exists, the console has no served view of "stop PR pending" or
 "emergency stop not in code". `status`, the digest and `config` stay byte-equal.
 
 ## Explain rows with OFS origins

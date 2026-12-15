@@ -16,7 +16,7 @@ packs/new-product/skills/new-product/checklists/go-live.md
 packs/new-product/skills/new-product/templates/HANDOVER.md
 ```
 
-Before onboarding, follow them by hand. After onboarding, offer to switch the pack on so every `spec` step loads it: `docs/getting-started/07-optional-modules.md`, section NPR. Use only commands the guides show; anything else is a manual step.
+Before onboarding, follow them by hand. After onboarding, offer to switch the pack on so every `spec` step loads it: `docs/getting-started/07-optional-modules.md`, section NPR. On an OFS control repo (release R1), switching the pack on means pinning `x-asf.packs.new-product` in `.factory/factory.yaml`, running `factory install --update`, and merging that pull request. Use only commands the guides show; anything else is a manual step.
 
 ## Rules (always)
 

@@ -23,6 +23,118 @@ happens inside one Lima VM. That VM holds only the `claude` login and the run fo
 service, Postgres, the GitHub App key and the API token stay on your host, and the VM cannot
 connect to the host.
 
+## 0. Release R1: the factory definition as an Open Factory Spec tree
+
+Since release R1 the control repo's `.factory/` can be an [Open Factory Spec](../docs/ofs/README.md)
+tree, read as the ASF profile 1 ([factory as code](../docs/factory-as-code/README.md)). Most of this
+page was written for the legacy format (`kind: Factory`, `policies/local.yaml`, `models.yaml`). The
+legacy steps stay true on a legacy install until release R2.
+
+**Two formats, read by content.** On each apply the service reads the protected head's
+`.factory/factory.yaml`. `schemaVersion: "0.1"` means an OFS tree. `apiVersion: asf.dev/v1alpha1`
+means a legacy tree. Once an OFS commit has applied, a later legacy tree is refused
+(`legacy-format-downgrade`) and the last valid config is kept.
+
+**Two host files.** The applied format picks the host file:
+
+| Applied tree | Host file | What it holds |
+|---|---|---|
+| legacy | `~/.config/asf/service.yaml` | everything, as before |
+| OFS | `~/.config/asf/host.yaml` (0600), beside `service.yaml` | bindings (paths, ports, the VM, the Apps' IDs, Postgres), trust anchors (`controlRepo`, `owner`, `organisation`, `oauth`, `trust.*`) and typed secret bindings (`secrets: {NAME: {file, use, hosts}}`) |
+
+On an OFS install `service.yaml` is still read first, for the Postgres URL and the applied format.
+Keep both files. A behaviour key in `host.yaml` is refused (`moved-to-code`) and the message names
+its home in code. The daily run cap, `run.maxLiveSteps`, the deploy mode and the model settings now
+live in `.factory/factory.yaml` (`x-asf.operations`, `x-asf.deployment`, `x-asf.models`).
+
+```yaml
+# ~/.config/asf/host.yaml: an excerpt, fake values (githubApp, postgres, vm and the rest are required too)
+controlRepo: {owner: me, name: factory-control}
+owner: {login: me, id: 1234567}
+secrets:
+  GITHUB_APP_PRIVATE_KEY: {file: /home/me/.config/asf/github-app.pem, use: github-app}
+  NPM_READ_TOKEN: {file: /home/me/.config/asf/keys/npm-read, use: run, hosts: [registry.npmjs.org]}
+```
+
+**Commands for an OFS tree** (all local, with your own git):
+
+| Command | What it does |
+|---|---|
+| `factory init --from-answers <json> [--no-lock]` | writes a new `.factory/` as an OFS tree and installs its packs |
+| `factory install --update` / `--frozen` | rewrites lock v2 and the vendored pack files for a pull request / checks them and writes nothing |
+| `factory migrate [path]` | plans the move of a legacy `.factory/` and `service.yaml` to an OFS tree and `host.yaml`; `--write` writes them only when the config stays equal (`service.yaml` is kept) |
+| `factory validate --ofs-only <dir>` | checks pure OFS 0.1 only |
+| `factory validate [path]` | on an OFS tree: checks it as profile 1, as apply does (no host half) |
+| `factory explain blueprint\|operations\|automations\|deviations` | on an OFS tree: rows with an origin (`file:line` or `built-in`) and a note |
+| `factory settings propose <name=value...> --reason <text>` | opens a control-repo pull request for a typed setting; you merge it on GitHub |
+| `factory github rulesets check\|apply <owner/name>` | compares the committed `github/rulesets/*.json` with a repository's live rulesets, through your own `gh` |
+
+> **Re-check when #210 merges:** `factory validate [path]` on an OFS tree, the four `explain`
+> targets and `factory github rulesets` are in PR #210. On main today `validate` and `explain` read
+> only legacy trees.
+>
+> **Re-check when #206 merges:** `factory settings propose` is in PR #206.
+
+**Moving a legacy install.** In a checkout of the control repo: `factory migrate` (it prints the plan and
+writes nothing), then `factory migrate --write` (it also writes `migrate-report.md`). Commit the new
+`.factory/` on a branch and merge the pull request yourself. Until it applies, the service keeps
+running the legacy tree with `service.yaml`. After the first OFS apply, `service.log` has a
+`config.restart_needed` line naming keys that take effect only at start: run
+`scripts/poc.sh restart`.
+
+**What apply checks on an OFS tree.** A refusal keeps the last valid config. In order:
+1. `host.yaml` exists and is valid, for the same control repo (`host-not-migrated`).
+2. The whole `.factory/` folder reads at the commit (no link, no submodule).
+3. The CODEOWNERS file GitHub uses says exactly `* @<owner>`, the owner in `host.yaml`
+   (`codeowners-changed`).
+4. The tree loads as profile 1: OFS schemas and rules, the `x-asf` schemas, the profile table, the
+   layout, lock v2 and every vendored file's hash (`vendored-file-changed`), the fixed blueprint
+   (`blueprint-differs`), the guardrails, and the host checks (secret uses and hosts, `trust.*`,
+   `secrets-bound`: an unbound model secret is an error, any other unbound name a notice).
+5. Every pinned pack, fetched again upstream at its locked commit, equals what is vendored
+   (`vendored-upstream-mismatch`).
+6. `host.yaml` and the code half make a valid service config, and there are enough slot VMs
+   (`slots`: refused when `liveSteps - 1` is more than the slot VMs in `host.yaml vm.slots`).
+
+Also, for a new commit only: the control repo's live rulesets are not weaker than
+`github/rulesets/*.json` (`rulesets-weaker`, `rulesets-unreadable`). This refusal is retried with
+backoff (1, 2, 5, then every 15 minutes), and the same commit applies once the rules are restored.
+
+At start the service also logs a notice for each app repository without the factory App
+(`app-installation`) or with weaker rulesets than committed.
+
+**When a setting takes effect.** `x-asf.operations.{paused, pauseReason, pausedApps, dailyRunCap}`,
+apps, the policy, the models and the skills take effect at the next apply.
+`operations.liveSteps`, `operations.sessionPollSeconds`, automation switches (`enabled`),
+`x-asf.deployment`, the runner's sandbox settings, the team chat door and webhooks take effect at
+the next service start.
+
+> **Re-check when #208 merges.** Until PR #208, the service does not read `paused`, `pauseReason`
+> or `pausedApps` from code, and `dailyRunCap` takes effect at the next start, not at apply.
+
+**Pause and app kills on an OFS install.**
+
+> **Re-check when #208 merges.** This describes PR #208.
+
+- `factory pause`, `factory kill --all` and `factory kill --app <name>` still stop at once, as
+  before. On an OFS install the service then opens a stop pull request on
+  `factory/operations-stop-<scope>-<head12>`. It sets `x-asf.operations.paused: true` (with
+  `pauseReason`) or adds the app to `pausedApps`. A forge failure is retried; the stop already holds.
+- Once you merge it and it applies, the code holds the stop and the emergency flag is dropped.
+- `factory resume` (or `resume --app <name>`) while the code holds the stop opens a resume pull
+  request. Runs start again only when it is merged and applied. `resume` never clears a code pause
+  by itself.
+- A pause is effective when the flag is set or the applied code says paused.
+- `factory kill <key>` cancels one run, sets no flag and opens no pull request.
+- A legacy install behaves exactly as before.
+
+The `operations` read action (the effective operations, the emergency flags, the pull request
+links, drift and the keys that need a restart) is planned (plan-ofs WP7b) and **not built yet**.
+
+**Not built yet.** The `factory install --frozen` required status check on control-repo pull
+requests is a follow-up (#210 Q4). Run `factory install --frozen` yourself before you merge a lock
+or vendored-file change.
+
 ## 1. Before you start
 
 | Tool | macOS | Linux |
@@ -124,7 +236,15 @@ URL: setup then works in a temporary clone made with your own git, so `--push` k
 ./scripts/poc-setup.sh --init-repo ~/src/my-app          # or https://github.com/<you>/my-app --push
 ```
 
-Publish the core pack first (§5.6): setup pins it in `.factory/` and locks it. A second
+Publish the core pack first (§5.6): setup pins it in `.factory/` and locks it.
+
+> **Re-check when #210 merges.** With PR #210, `--init-repo` on a control repo with no `.factory/`
+> writes an OFS tree with `factory init --from-answers`, checks it with `factory validate`, and
+> stages it on `asf-init`. Your answers that are settings (the model ID, the pack pin, the session
+> lane number, autopilot, the daily run cap, `run.maxLiveSteps`, `deploy.mode`, the extra-usage
+> date) go into that tree, so into the pull request. Setup then also writes `host.yaml` beside
+> `service.yaml`. With `--no-github` it writes no `.factory/`, and a to-do says how to finish. An
+> existing `.factory/` is left as it is. The bullets below describe the legacy tree. A second
 repository is prepared the same way and then onboarded (§5.5).
 
 - **Rulesets.** It shows the three rulesets (`github/rulesets/`) and, after you confirm, applies
@@ -1290,6 +1410,7 @@ Plan: `docs/poc/plan-v0.8.md`. What a client install adds; every part below is o
 | Path | What | Mode |
 |---|---|---|
 | `~/.config/asf/service.yaml` | Service config: names files, never holds a secret | 0600 |
+| `~/.config/asf/host.yaml` | R1, OFS installs only: bindings, trust anchors and typed secret bindings (§0); written by `factory migrate --write` or setup | 0600 |
 | `~/.config/asf/api-token` | Loopback API bearer token of the CLI door (CLI, launcher) | 0600 |
 | `~/.config/asf/api-token-slack` | The Slack door's own API token: the service knows a door by the token it sends, never by a header | 0600 |
 | `~/.config/asf/api-token-console` | GH-115: the web console server's own API token (door `console`: `status`, `needsYou` and `accept` only). The console server holds this file and never `api-token`; a console token equal to another door's refuses the start | 0600 |
@@ -1308,6 +1429,7 @@ Plan: `docs/poc/plan-v0.8.md`. What a client install adds; every part below is o
 | `~/.local/share/asf/mirrors/` | The service's bare mirrors | 0700 |
 | `~/.cache/asf/packs/` | The service's pack cache: files keyed by content hash, rebuilt from GitHub (no secret) | 0700 |
 | `.factory/factory.lock` (control repo) | The core pack's commit and content hash, written by `factory install --update`, merged by you | in git |
+| `.factory/factory.lock` v2 (control repo, OFS tree) | Each pinned pack's git, ref, commit and content hash, and the sha256 of every vendored file | in git |
 
 Every reader opens these files with `O_NOFOLLOW`, then checks on the open file that it is a
 regular file of yours with mode 0600 or narrower, in a folder of yours that nobody else can
@@ -1359,6 +1481,14 @@ them.
   request yourself. It may not exceed `ceilings.maxOpenPRs` in `.factory/policies/local.yaml`
   (raise both in one pull request if you need more). The service uses the number at the default
   branch's head, from its next tick; slots and statuses follow.
+
+- **On an OFS install** (§0), settings are lines in `.factory/factory.yaml`. Change them by a pull
+  request you merge, or let the factory open one: `factory settings propose dailyRunCap=500
+  --reason "launch week"`. It proposes only `dailyRunCap`, `liveSteps`, `sessionPollSeconds`,
+  `pauseReason`, `paused`, `app.<app>.paused`, `app.<app>.triggers` and
+  `automation.<name>.enabled`, at Ship level. Everything else (the policy, the models, the
+  deployment, packs, secrets, runners, webhooks) is a hand edit. Check a hand edit with
+  `factory validate .` before you push. (Re-check when #206 merges.)
 
 ## 12. Troubleshooting
 
@@ -1433,6 +1563,15 @@ them.
 | A run failed `isolation-unavailable` (v0.6) | No usable `/dev/kvm` on the KVM host, or an adapter weaker than the Runner's `isolation` (§8.1). Nothing ran |
 | A run failed `proxy-lost` (v0.6) | Its Envoy died on every attempt (v0.3's requeue ran out): read `service.log` and the run's events |
 | The service refuses `deploy.*` at start (v0.6) | The message names the field, never its value: fix it in `service.yaml` (§8.2) |
+| An OFS commit is not applied: `host-not-migrated` | `host.yaml` is missing or invalid: `factory migrate --write` writes it (§0) |
+| An OFS commit is not applied: `codeowners-changed` | The CODEOWNERS file GitHub uses must say exactly `* @<owner>`, the owner in `host.yaml` |
+| An OFS commit is not applied: `rulesets-weaker` or `rulesets-unreadable` | The control repo's live rulesets are weaker than committed, or cannot be read. Restore them (`factory github rulesets apply <owner/name>` with #210, or `--init-repo` again); the same commit then applies |
+| An OFS commit is not applied: `slots` | `liveSteps` needs more slot VMs than `host.yaml vm.slots` binds: lower `liveSteps` or add a slot VM |
+| An OFS commit is not applied: `vendored-file-changed` or `vendored-upstream-mismatch` | A vendored pack file differs from the lock or from upstream. Do not edit vendored files: run `factory install --update` and merge that pull request |
+| An OFS commit is not applied: `blueprint-differs` | Profile 1's pipeline is fixed: run `factory install --update` (or `--frozen` to see the difference) |
+| `host.yaml` refused: `moved-to-code` | That key is a setting now: move it to `.factory/factory.yaml`, where the message says |
+| `service.log`: `config.restart_needed` | An applied setting takes effect only at start: `scripts/poc.sh restart` |
+| A legacy tree is not applied: `legacy-format-downgrade` | An OFS commit has applied on this install; a legacy tree is refused. Revert to the OFS tree |
 
 ## 13. What spikes S0, S3, S4, S5 and S6 check, and what setup assumes until then
 
