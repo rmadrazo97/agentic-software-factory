@@ -498,6 +498,8 @@ describe('one catalogue (inv-28)', () => {
       'explain-feature',
       // plan-ofs WP5: `init` writes a new .factory/ and installs its packs, locally (no service action).
       'init',
+      // plan-ofs WP6c: `migrate` rewrites the checkout's .factory/ and host.yaml, locally (no service action, S22).
+      'migrate',
     ];
     // v1.x ASK (wave 1): `ask`, an optional action (`OPTIONAL_ACTIONS`), shown in the help.
     // V1 plan, item 7: `undo` (`UNDO_ACTION`), the CLI's only, on no list of the catalogue.
