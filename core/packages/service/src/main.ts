@@ -21,6 +21,7 @@ import {
   type DoorAuthOutcome,
   type DoorKind,
   type FactoryFormat,
+  type HostConfig,
   type HttpActionName,
   type InvokeCaller,
   LOOPBACK_HOST,
@@ -39,7 +40,7 @@ import { startMcpDoor } from '@asf/mcp';
 import { corePack } from '@asf/pack-core';
 import { ForgeError, noopTelemetry, systemClock } from '@asf/seams';
 import { loadAddOnPack, loadPackOrThrow, loadWithPack, spec as specApi, validateFactory } from '@asf/spec';
-import { openStore, readFactoryFormat, StoreFormatError } from '@asf/store';
+import { openStore, readAppliedSettings, readFactoryFormat, StoreFormatError } from '@asf/store';
 import {
   type ApplyPackSource,
   configAction,
@@ -48,8 +49,12 @@ import {
   type PackPolicyLoads,
 } from './apply.js';
 import {
+  type AppliedSettings,
   defaultServiceConfigPath,
-  loadStartConfig,
+  HostMergeError,
+  hostConfigPathBeside,
+  loadHostConfig,
+  loadStart,
   parseServiceConfig,
   readApiToken,
   readSlackApiToken,
@@ -169,6 +174,13 @@ export interface StartOptions {
   pack?: CorePack;
   /** For tests: the pack source (default: `createPackSource` over the forge, with `loadPack`). */
   packSource?: ApplyPackSource & PackSource;
+  /**
+   * plan-ofs WP6b (§7.2): loads `host.yaml` for an OFS apply (throws when missing or invalid). `main`
+   * passes the file beside the service config. Absent: every OFS commit is refused `host-not-migrated`.
+   */
+  host?: () => Promise<HostConfig>;
+  /** plan-ofs WP6b (§7.1a): the format and code half this process started on (`main` passes them). */
+  startedWith?: { format: FactoryFormat; settings: AppliedSettings | null };
   /**
    * v0.4: the export tick and the hourly retention sweep, on their own timers apart from the loop
    * (3.1 step 2). `auto` defaults to the loop's; with `auto: false` tests call
@@ -486,6 +498,9 @@ export async function startService(
       packPolicies,
       // v0.8 (inv-79): an app's credential names must be in the deployment's registry.
       ...(config.deploy ? { deploy: config.deploy } : {}),
+      // plan-ofs WP6b: read only for an OFS tree (a legacy tree never calls either).
+      ...(options.host ? { host: options.host } : {}),
+      ...(options.startedWith ? { startedWith: options.startedWith } : {}),
     });
     // v0.8 (3.5, inv-78): levels from host teams, read again on every call. Without `policy.levels`
     // decision 60's default: the configured owner is Ship, the control repository's writers Build,
@@ -1100,6 +1115,8 @@ export async function startService(
 export interface MainOptions {
   /** plan-ofs WP6a: `factory_state.format` (default: `@asf/store`'s `readFactoryFormat`). */
   readFormat?: (databaseUrl: string) => Promise<FactoryFormat>;
+  /** plan-ofs WP6b: `factory_state.applied_settings` (default: `@asf/store`'s `readAppliedSettings`). */
+  readApplied?: (databaseUrl: string) => Promise<unknown>;
 }
 
 /** `node dist/main.js [--config <path>]`: real config, real adapters. */
@@ -1112,21 +1129,39 @@ export async function main(
   // plan-ofs WP6a (§7.2): the applied tree's format picks the host file. Unset (every install
   // today) is legacy, so this is `service.yaml`, read exactly as before.
   const readFormat = o.readFormat ?? readFactoryFormat;
-  const loaded = await loadStartConfig(path, async (url) => {
-    try {
-      return await readFormat(url);
-    } catch (e) {
-      // A stored format this release does not know: a config refusal, never read as legacy.
-      if (e instanceof StoreFormatError) throw new ServiceStartError('config', e.message);
-      // No `factory_state` (42P01) or no grant on it (42501): what `checkPostgres` below says today.
-      const pgCode = (e as { code?: unknown } | null)?.code;
-      if (pgCode === '42P01' || pgCode === '42501') {
-        throw new ServiceStartError('postgres', 'Postgres is not reachable or not migrated');
+  // plan-ofs WP6b (§7.1a): an OFS format merges host.yaml with the applied code half.
+  const readApplied = o.readApplied ?? readAppliedSettings;
+  const start = await loadStart(
+    path,
+    async (url) => {
+      try {
+        return await readFormat(url);
+      } catch (e) {
+        // A stored format this release does not know: a config refusal, never read as legacy.
+        if (e instanceof StoreFormatError) throw new ServiceStartError('config', e.message);
+        // No `factory_state` (42P01) or no grant on it (42501): what `checkPostgres` below says today.
+        const pgCode = (e as { code?: unknown } | null)?.code;
+        if (pgCode === '42P01' || pgCode === '42501') {
+          throw new ServiceStartError('postgres', 'Postgres is not reachable or not migrated');
+        }
+        // Otherwise the same refusal (code and text) as the store open below gives.
+        throw new ServiceStartError('postgres', 'Postgres is not reachable or the login is not the service role');
       }
-      // Otherwise the same refusal (code and text) as the store open below gives.
-      throw new ServiceStartError('postgres', 'Postgres is not reachable or the login is not the service role');
-    }
+    },
+    undefined,
+    async (url) => {
+      try {
+        return await readApplied(url);
+      } catch {
+        throw new ServiceStartError('postgres', 'Postgres is not reachable or the login is not the service role');
+      }
+    },
+  ).catch((e: unknown) => {
+    // The merge's own refusal names keys, never values (`HostMergeError`).
+    if (e instanceof HostMergeError) throw new ServiceStartError('config', e.message);
+    throw e;
   });
+  const loaded = start.config;
   // v0.4 §3.1 step 9: the four standard `OTEL_*` variables, read here once. The headers hold the
   // ingest key. `scripts/poc.sh` passes only the path of their 0600 file (`ASF_OTLP_HEADERS_FILE`,
   // review m4), so the key is never in this process's start environment (`/proc/<pid>/environ`).
@@ -1144,7 +1179,13 @@ export async function main(
   const config: ServiceConfig = { ...loaded, telemetry: otlp.settings };
   const log = jsonLogger();
   const adapters = await createAdapters(config, { telemetry: otlp.telemetry, log });
-  const service = await startService(config, adapters, { log });
+  const hostPath = hostConfigPathBeside(path);
+  const service = await startService(config, adapters, {
+    log,
+    // plan-ofs WP6b (§7.2): an OFS commit applies only with a valid host.yaml beside the config.
+    host: () => loadHostConfig(hostPath),
+    startedWith: { format: start.format, settings: start.applied ?? null },
+  });
   const shutdown = () => {
     void service.stop().finally(() => process.exit(0));
   };

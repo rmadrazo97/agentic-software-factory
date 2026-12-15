@@ -1,12 +1,19 @@
 // @asf/service (C2): `startService` is the only entry (plan §4). Modules talk through `context.ts`.
 export { buildConfigView, createAppliedConfig, type FactoryConfig } from './apply.js';
+// plan-ofs WP6b: the format detection of an applied tree (the e2e suite applies OFS trees).
+export { treeFormatOf } from './apply-ofs.js';
 export {
+  type AppliedSettings,
   checkPostgresUrl,
   defaultServiceConfigPath,
+  HostMergeError,
   loadServiceConfig,
+  loadStart,
+  mergeHostConfig,
   parseServiceConfig,
   readApiToken,
   ServiceConfigError,
+  type StartConfig,
 } from './config.js';
 export * from './context.js';
 // Decision 80: the sandbox start gate (the e2e suite checks local mode's branch is in it).
@@ -33,6 +40,8 @@ export {
   SWEEP_EVERY_MS,
 } from './loop.js';
 export { jsonLogger, main, ServiceStartError, type StartOptions, startService } from './main.js';
+// plan-ofs WP6b: the pack source an OFS apply verifies upstream through.
+export { createPackSource, LockedPackSource } from './packs/source.js';
 // v0.8 agentic defence (VS-6): the watch's run guard and reports, for the e2e suite and tools.
 export { type DepWatchAppReport, maliciousRunGuard } from './watch/index.js';
 // v0.4: the adapter choice by the `OTEL_*` variables (the e2e suite builds its exporter with it).

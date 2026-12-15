@@ -18,6 +18,7 @@ import type {
   StepKind,
 } from '@asf/api';
 import type { LockfileRef } from './advisory.js';
+import type { ProtectedTree } from './protected-tree.js';
 
 export type {
   AnswerClass,
@@ -509,6 +510,14 @@ export interface Forge {
   defaultBranch(r: Repo): Promise<{ name: string; sha: string }>;
   /** Files at the default branch head; null for a missing path. `commit` is that head. */
   readProtected(r: Repo, paths: string[]): Promise<{ commit: string; files: Map<string, Buffer | null> }>;
+  /**
+   * plan-ofs WP6b (§9): every regular file under the folder `prefix` (`.factory/`) at the default
+   * branch head, or at `at` (a full commit SHA: the restart fallback reads the applied commit). Paths
+   * are relative to `prefix`; a missing folder is an empty list. Built on `mirror()` and
+   * `git ls-tree -r`; a symbolic link (120000) or a submodule (160000) under the folder refuses the
+   * read (`ProtectedTreeRefused`), and so does an unknown `at` (`ForgeError` `not-found`).
+   */
+  readProtectedTree(r: Repo, prefix: string, at?: string): Promise<ProtectedTree>;
   /**
    * Pushes `commit` (an object in `gitDir`) to `branch`. Refuses (`ForgeError`) a branch outside
    * `factory/**` (`refused-branch`), a head other than `expectHead` (null: must not exist) (`head-moved`),

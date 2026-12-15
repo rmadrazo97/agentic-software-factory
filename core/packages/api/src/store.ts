@@ -16,6 +16,7 @@
 // - No method takes or returns a secret (tokens are hashed by the caller).
 
 import type { Actor, LogEntryInput, LogEventName, RunFailCheck, RunLogEntry } from './events.js';
+import type { FactoryFormat } from './host.js';
 import type { Repo } from './ids.js';
 import type { LaunchStore } from './launch-store.js';
 import type {
@@ -858,6 +859,23 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
     actor: Actor;
   }): Promise<FactoryState>;
   setLastFailed(i: { commit: string; problems: number; rules: string[]; actor: Actor }): Promise<FactoryState>;
+  /**
+   * plan-ofs WP6b (§7.1a, §11.2): the applied tree's format (`legacy` while unset, as on every
+   * install before the first OFS apply) and the code half of the service config the last OFS apply
+   * stored (null while unset).
+   */
+  getFactoryFormat(): Promise<{ format: FactoryFormat; appliedSettings: unknown }>;
+  /**
+   * plan-ofs WP6b: `setApplied` for an OFS tree, also writing `format = 'ofs'` and the validated code
+   * half (`applied_settings`) in the same transaction. The legacy `setApplied` never writes either.
+   */
+  setAppliedOfs(i: {
+    controlRepo: Repo;
+    commit: string;
+    modelMap: Record<string, string>;
+    appliedSettings: Readonly<Record<string, unknown>>;
+    actor: Actor;
+  }): Promise<FactoryState>;
 
   // ---- v0.3 (plan-v0.3 §3.1 to §3.4): parked runs, requeue, onboarding, Program children ----
 

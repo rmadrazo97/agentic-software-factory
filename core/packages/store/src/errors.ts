@@ -37,7 +37,9 @@ export class StoreInputError extends Error {
       | 'person'
       | 'ops'
       // AU-17: a malformed lesson or lessons proposal.
-      | 'lessons',
+      | 'lessons'
+      // plan-ofs WP6b: applied settings that are not a JSON object.
+      | 'applied-settings',
     message: string,
     options?: { cause?: unknown },
   ) {

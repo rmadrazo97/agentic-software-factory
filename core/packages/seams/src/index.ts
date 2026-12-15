@@ -231,6 +231,15 @@ export { commitFiles, GIT_ENV, GIT_SAFE_ARGS, type GitResult, git, revParse } fr
 export { sandboxHarnessHost } from './harness-host.js';
 export * from './layout.js';
 export type * from './otlp-collected.js';
+// plan-ofs WP6b: the protected tree reader every forge shares.
+export {
+  isTreePrefix,
+  PROTECTED_TREE_LIMITS,
+  type ProtectedTree,
+  type ProtectedTreeEntry,
+  ProtectedTreeRefused,
+  readTreeAt,
+} from './protected-tree.js';
 export { proxyEnvFor } from './proxy-env.js';
 export type * from './recipe.js';
 export * from './rules.js';

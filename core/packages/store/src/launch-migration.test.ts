@@ -186,6 +186,8 @@ describe('launch migration file', () => {
       '20261213000004000_undo_kept.sql',
       // run_steps.report_text_id (null on every earlier step).
       '20261213000005000_step_report.sql',
+      // plan-ofs WP6b: factory_state.format and applied_settings (NULL: legacy).
+      '20261214000000000_ofs_format.sql',
     ]);
   });
   it('names exactly the api’s event kinds, auto-merge blockers and wait kinds', () => {

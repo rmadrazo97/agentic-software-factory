@@ -17,10 +17,13 @@ describe.skipIf(!baseUrl)('plan-ofs WP6a: readFactoryFormat', () => {
   });
 
   it('no format column (every store before WP6b) reads as legacy', async () => {
+    // WP6b's migration adds the column; drop it here to read a store from before it.
+    await withAdmin(db.url, (c) => c.query('ALTER TABLE factory_state DROP COLUMN format'));
     expect(await readFactoryFormat(db.url)).toBe('legacy');
   });
 
   it('NULL and legacy read as legacy; ofs as ofs; anything else is refused', async () => {
+    // Without WP6b's check constraint, so an unknown value can be stored at all.
     await withAdmin(db.url, (c) => c.query('ALTER TABLE factory_state ADD COLUMN format text'));
     expect(await readFactoryFormat(db.url)).toBe('legacy');
     await withAdmin(db.url, (c) => c.query("UPDATE factory_state SET format = 'legacy'"));

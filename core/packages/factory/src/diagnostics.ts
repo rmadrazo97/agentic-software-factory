@@ -87,6 +87,12 @@ export const FACTORY_CODES = [
   'pack-cannot-govern',
   'install-would-overwrite-local',
   'reserved-skill-prefix',
+  // WP6b: the service's OFS apply (§7.2, §7.8, §8.1, §11.2).
+  'codeowners-changed',
+  'host-not-migrated',
+  'legacy-format-downgrade',
+  'vendored-upstream-mismatch',
+  'restart-needed',
 ] as const;
 export type FactoryCode = (typeof FACTORY_CODES)[number];
 
@@ -175,6 +181,12 @@ const LAYER: Readonly<Record<FactoryCode, FactoryLayer>> = {
   'pack-cannot-govern': 'resolve',
   'install-would-overwrite-local': 'resolve',
   'reserved-skill-prefix': 'resolve',
+  // §6.10 gives the apply codes no layer; each refuses the commit as a whole, at resolve.
+  'codeowners-changed': 'resolve',
+  'host-not-migrated': 'resolve',
+  'legacy-format-downgrade': 'resolve',
+  'vendored-upstream-mismatch': 'resolve',
+  'restart-needed': 'resolve',
 };
 
 export function layerOf(code: FactoryCode): FactoryLayer {

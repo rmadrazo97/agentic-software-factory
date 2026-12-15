@@ -26,7 +26,7 @@ const kindsOf = (file: string) =>
     ?.map((w) => w.slice(1, -1));
 
 describe('undo step migration file', () => {
-  it('sorts after every earlier migration; only what an undo keeps and the step report follow it', () => {
+  it('sorts after every earlier migration; only what an undo keeps, the step report and plan-ofs WP6b’s format follow it', () => {
     const files = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort((a, b) => a.localeCompare(b));
@@ -34,6 +34,7 @@ describe('undo step migration file', () => {
       MIGRATION,
       '20261213000004000_undo_kept.sql',
       '20261213000005000_step_report.sql',
+      '20261214000000000_ofs_format.sql',
     ]);
   });
 

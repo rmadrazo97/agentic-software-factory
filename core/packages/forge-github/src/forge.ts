@@ -17,11 +17,12 @@ import type {
   LockfileRef,
   OrgRoster,
   Pr,
+  ProtectedTree,
   Repo,
   RepoPermission,
   Review,
 } from '@asf/seams';
-import { FAILURE_ANNOTATION_LIMITS, ForgeError, git, revParse } from '@asf/seams';
+import { FAILURE_ANNOTATION_LIMITS, ForgeError, git, readTreeAt, revParse } from '@asf/seams';
 import { AppAuth, type Kit, makeKit, type TokenClass } from './auth.js';
 import { ConditionalCache, type ConditionalStats, nextLink } from './conditional.js';
 import { lockfilesOf, unwatchedLockfilesOf } from './dependencies.js';
@@ -272,6 +273,18 @@ export class GitHubForge implements Forge {
       files.set(p, res.code === 0 ? res.stdoutBuffer : null);
     }
     return { commit: sha, files };
+  }
+
+  /**
+   * plan-ofs WP6b (§9): the files under `prefix` at the default head (or at `at`), read from the
+   * mirror with plumbing only; a link or submodule under the folder refuses the read.
+   */
+  async readProtectedTree(r: Repo, prefix: string, at?: string): Promise<ProtectedTree> {
+    checkRepo(r);
+    if (at !== undefined && !isSha(at)) throw new ForgeError('not-found', 'not a commit SHA');
+    const sha = at ?? (await this.defaultBranch(r)).sha;
+    const gitDir = await this.mirrorWith(r, sha);
+    return { commit: sha, entries: await readTreeAt(gitDir, sha, prefix) };
   }
 
   async push(r: Repo, gitDir: string, commit: string, branch: string, expectHead: string | null): Promise<void> {

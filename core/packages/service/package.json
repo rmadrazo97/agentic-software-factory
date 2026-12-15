@@ -34,6 +34,7 @@
     "@asf/campaigns": "workspace:*",
     "@asf/code-health": "workspace:*",
     "@asf/dump-s3": "workspace:*",
+    "@asf/factory": "workspace:*",
     "@asf/forge-github": "workspace:*",
     "@asf/harness-claude": "workspace:*",
     "@asf/heartbeat": "workspace:*",
@@ -63,7 +64,6 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@asf/factory": "workspace:*",
     "@types/node": "catalog:",
     "@types/pg": "catalog:",
     "@types/tar-stream": "catalog:",
