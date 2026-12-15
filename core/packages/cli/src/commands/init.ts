@@ -11,7 +11,7 @@
 // adopts those files (same bytes) and writes the lock.
 //
 // Nothing is written until every check passed, and an existing `.factory/` is never touched.
-import { lstat, mkdir, mkdtemp, readdir, rename, rm, rmdir } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, rename, rm, rmdir, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { formatSpecProblem } from '@asf/api';
 import { BUILT_IN_PACKS_ALLOW, LOCK_PACK_ORDER, packUrlAllowed } from '@asf/factory';
@@ -268,7 +268,8 @@ export async function initCommand(deps: CliDeps, path: string | undefined, o: In
   const base = join(root, OFS_ROOT);
   // WP8b: the root is checked before anything is fetched. A root that is not a folder is refused;
   // a missing one is created below (as `git init <dir>` does) and removed again on a refusal.
-  const rootSt = await lstat(root).catch((e: NodeJS.ErrnoException) => {
+  // The root by stat (a link to a folder is that folder); .factory/ itself by lstat below.
+  const rootSt = await stat(root).catch((e: NodeJS.ErrnoException) => {
     if (e.code === 'ENOENT') return null;
     throw new CliError(`${root} cannot be checked (${e.code ?? 'error'})`, EXIT.refused);
   });

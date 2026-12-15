@@ -61,10 +61,27 @@ const canonical = (v: Json): Json =>
       : v;
 const same = (a: Json, b: Json): boolean => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
+/**
+ * The boolean parameters where `true` is the stricter value (a committed `false` there allows a
+ * live `true`). Any other boolean must equal the committed value: for some, such as
+ * `update_allows_fetch_and_merge`, `true` is the permissive one.
+ */
+const STRICTER_WHEN_TRUE: ReadonlySet<string> = new Set([
+  'dismiss_stale_reviews_on_push',
+  'require_code_owner_review',
+  'require_last_push_approval',
+  'required_review_thread_resolution',
+  'strict_required_status_checks_policy',
+]);
+
 /** Where `live` is weaker than `want` under `at`; [] when it is as strong or stronger. */
 function weaker(want: Json, live: Json | undefined, at: string): string[] {
   if (live === undefined) return [`${at} is not set`];
-  if (typeof want === 'boolean') return want && live !== true ? [`${at} is ${JSON.stringify(live)}, not true`] : [];
+  if (typeof want === 'boolean') {
+    const key = at.slice(at.lastIndexOf('.') + 1);
+    if (STRICTER_WHEN_TRUE.has(key)) return want && live !== true ? [`${at} is ${JSON.stringify(live)}, not true`] : [];
+    return live === want ? [] : [`${at} is ${JSON.stringify(live)}, not ${want}`];
+  }
   if (typeof want === 'number') {
     return typeof live === 'number' && live >= want ? [] : [`${at} is ${JSON.stringify(live)}, below ${want}`];
   }
@@ -90,6 +107,10 @@ export function rulesetDrift(want: CommittedRuleset, live: Obj | null): string[]
     if (want.body[k] !== undefined && !same(want.body[k] as Json, (live[k] ?? null) as Json)) {
       out.push(`${n}: ${k} differs from the committed file`);
     }
+  }
+  // GitHub leaves bypass_actors out for a caller who is not an admin: not compared is a drift.
+  if (!Array.isArray(live.bypass_actors)) {
+    out.push(`${n}: bypass actors cannot be read (gh needs admin on the repository); not compared`);
   }
   const bypass = Array.isArray(live.bypass_actors) ? live.bypass_actors : [];
   const allowed = Array.isArray(want.body.bypass_actors) ? want.body.bypass_actors : [];

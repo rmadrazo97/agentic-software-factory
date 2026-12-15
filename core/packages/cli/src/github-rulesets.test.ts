@@ -114,6 +114,24 @@ describe('plan-ofs WP8b: factory github rulesets', () => {
         enforcement: 'active',
       } as never),
     ).toEqual([]);
+    // A committed false is not "anything passes": update_allows_fetch_and_merge true is weaker,
+    // while a stricter-when-true key (review thread resolution) may be true.
+    const loose = structuredClone(other) as { rules: { type: string; parameters?: Obj }[] } & Obj;
+    (loose.rules.find((r) => r.type === 'update') as { parameters: Obj }).parameters.update_allows_fetch_and_merge =
+      true;
+    expect(rulesetDrift({ file: 'x', name: 'asf-other-branches', body: other as never }, loose as never)).toEqual([
+      'asf-other-branches: rules.update.update_allows_fetch_and_merge is true, not false',
+    ]);
+    const threads = structuredClone(main) as { rules: { type: string; parameters?: Obj }[] } & Obj;
+    (
+      threads.rules.find((r) => r.type === 'pull_request') as { parameters: Obj }
+    ).parameters.required_review_thread_resolution = true;
+    expect(rulesetDrift({ file: 'x', name: 'asf-default-branch', body: main as never }, threads as never)).toEqual([]);
+    // Bypass actors a non-admin cannot see: not compared, so a drift (fail closed).
+    const { bypass_actors: _b, ...hidden } = main as Obj;
+    expect(rulesetDrift({ file: 'x', name: 'asf-default-branch', body: main as never }, hidden as never)).toEqual([
+      'asf-default-branch: bypass actors cannot be read (gh needs admin on the repository); not compared',
+    ]);
     // GitHub's own key order (reversed objects throughout) is not a drift.
     const reorder = (v: unknown): unknown =>
       Array.isArray(v)

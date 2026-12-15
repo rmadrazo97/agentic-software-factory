@@ -320,6 +320,13 @@ describe('factory init', () => {
     await writeFile(join(control, 'plain-file'), 'x\n');
     expect(await run('init', join(control, 'plain-file'), '--from-answers', file)).toBe(1);
     expect(err.join('\n')).toContain('is not a folder');
+    // A link to a folder is that folder (only .factory/ itself must not be a link).
+    await writeFile(file, JSON.stringify(answers()));
+    const real = join(control, 'real-checkout');
+    await mkdir(real);
+    await symlink(real, join(control, 'linked'));
+    expect(await run('init', join(control, 'linked'), '--from-answers', file), err.join('\n')).toBe(0);
+    expect(readdirSync(join(real, '.factory'))).toContain('factory.yaml');
   }, 60_000);
 
   it('the key route and the extra-usage date land at their homes; absent, the tree is unchanged', async () => {

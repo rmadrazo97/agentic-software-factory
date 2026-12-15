@@ -251,6 +251,9 @@ describe('plan-ofs WP8b host: an OFS install gets host.yaml', () => {
       hosts: ['registry.npmjs.org'],
     };
     (doc.oauth as Record<string, unknown>).mode = 'proxy';
+    // The owner's own mirror and pack cache folders (setup renders none here).
+    (doc as Record<string, unknown>).mirrorRoot = conf('mirrors');
+    (doc as Record<string, unknown>).packCacheDir = conf('pack-cache');
     await writeFile(conf('host.yaml'), stringify(doc), { mode: 0o600 });
     await setState({ 'client-id': 'Iv1.newfactoryclient' });
     const r = await sh('step_service_config');
@@ -263,6 +266,9 @@ describe('plan-ofs WP8b host: an OFS install gets host.yaml', () => {
       hosts: ['registry.npmjs.org'],
     });
     expect(now.oauth).toMatchObject({ mode: 'proxy' });
+    expect((now as Record<string, unknown>).mirrorRoot).toBe(conf('mirrors'));
+    expect((now as Record<string, unknown>).packCacheDir).toBe(conf('pack-cache'));
+    expect(await readFile(conf('host.yaml'), 'utf8')).toContain('Comments are not kept');
     expect(now.githubApp).toMatchObject({ clientId: 'Iv1.newfactoryclient' });
     // ASF_MCP_AUTH_MODE given: that mode.
     await sh('step_service_config', { env: { ASF_MCP_AUTH_MODE: 'direct' } });
@@ -281,6 +287,13 @@ describe('plan-ofs WP8b host: an OFS install gets host.yaml', () => {
     expect(r.out).toContain('is not a mapping');
     expect(r.out).toContain(`fix ${conf('host.yaml')}`);
     expect(await readFile(conf('host.yaml'), 'utf8')).toBe('- not\n- a mapping\n');
+    // Nor one whose secrets is not a mapping (its bindings would be lost).
+    const listed = 'controlRepo: owner/app\nsecrets:\n  - GITHUB_APP_PRIVATE_KEY\n';
+    await writeFile(conf('host.yaml'), listed, { mode: 0o600 });
+    const s2 = await sh('step_service_config; summary');
+    expect(s2.out).toContain('secrets in');
+    expect(s2.out).toContain('is not a mapping');
+    expect(await readFile(conf('host.yaml'), 'utf8')).toBe(listed);
   });
 });
 
@@ -381,6 +394,19 @@ describe('plan-ofs WP8b init: --init-repo writes an OFS tree with factory init',
     });
     expect(again.code, again.out).toBe(0);
     expect(git(bare, 'rev-parse', 'asf-init').trim()).toBe(head);
+    // A rerun where init writes nothing (a pin it cannot fetch; --no-github) keeps the earlier
+    // asf-init's .factory/: the open pull request is never replaced by a tree without one.
+    const badPin = await sh(`init_path=${JSON.stringify(work)}; repo_arg=owner/app; assume_yes=1; push=1; main`, {
+      env: { ...ENV, ASF_PACK_REF: 'v0.0.1' },
+    });
+    expect(badPin.code, badPin.out).toBe(0);
+    expect(badPin.out).toContain('factory init refused');
+    expect(badPin.out).toContain('.factory/ of the earlier asf-init');
+    expect(git(bare, 'rev-parse', 'asf-init').trim()).toBe(head);
+    const offline = await sh(`init_path=${JSON.stringify(work)}; repo_arg=owner/app; no_github=1; main`, { env: ENV });
+    expect(offline.code, offline.out).toBe(0);
+    expect(offline.out).toContain('.factory/ of the earlier asf-init');
+    expect(git(work, 'rev-parse', 'asf-init').trim()).toBe(head);
     // Once the rest of setup is done, step 10 writes host.yaml too.
     await finishedState({ 'factory-format': 'ofs' });
     expect((await sh('step_service_config')).code).toBe(0);
@@ -406,6 +432,30 @@ describe('plan-ofs WP8b init: --init-repo writes an OFS tree with factory init',
       expect(loaded.loaded.extraUsageOffConfirmedAt).toBe('2026-12-01');
       expect(loaded.loaded.lock).not.toBeNull();
     }
+  }, 120_000);
+
+  it('a default branch that already holds an OFS tree: left as it is; the install is marked OFS', async () => {
+    const { work, bare } = await fakeGitHub();
+    expect(
+      (await sh(`init_path=${JSON.stringify(work)}; repo_arg=owner/app; assume_yes=1; push=1; main`, { env: ENV }))
+        .code,
+    ).toBe(0);
+    // The owner merges asf-init; this machine's setup state starts again.
+    git(bare, 'update-ref', 'refs/heads/main', 'asf-init');
+    git(bare, 'update-ref', '-d', 'refs/heads/asf-init');
+    git(work, 'fetch', '-q', 'origin', '+main:refs/remotes/origin/main');
+    git(work, 'reset', '-q', '--hard', 'origin/main');
+    git(work, 'branch', '-q', '-D', 'asf-init');
+    await rm(conf('setup'), { recursive: true, force: true });
+    const r = await sh(`init_path=${JSON.stringify(work)}; repo_arg=owner/app; assume_yes=1; push=1; main`, {
+      env: ENV,
+    });
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('.factory/ exists on main: left as it is');
+    expect(r.out).toContain('.factory/ there is an OFS tree: this install gets host.yaml');
+    expect(r.out).not.toContain('factory init');
+    expect((await readFile(conf('setup/factory-format'), 'utf8')).trim()).toBe('ofs');
+    expect(git(bare, 'rev-parse', 'main').trim()).toBe(git(work, 'rev-parse', 'HEAD').trim());
   }, 120_000);
 
   it('--no-github writes no .factory/ (no pack fetch) and says how to finish', async () => {

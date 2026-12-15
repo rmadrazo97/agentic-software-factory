@@ -477,9 +477,18 @@ switch (cmd) {
         console.error(`host-yaml: ${args[1]} is not a mapping; fix or move it, then run setup again`);
         process.exit(1);
       }
+      if (old.secrets !== undefined && old.secrets !== null && !isObj(old.secrets)) {
+        console.error(`host-yaml: secrets in ${args[1]} is not a mapping; fix or move it, then run setup again`);
+        process.exit(1);
+      }
     }
     const out = {};
-    for (const k of OWNED) if (mine[k] !== undefined) out[k] = mine[k];
+    // Setup renders these only when it has them: unrendered, the owner's own value is kept.
+    const KEPT_WHEN_UNRENDERED = ['mirrorRoot', 'packCacheDir'];
+    for (const k of OWNED) {
+      if (mine[k] !== undefined) out[k] = mine[k];
+      else if (KEPT_WHEN_UNRENDERED.includes(k) && old[k] !== undefined) out[k] = old[k];
+    }
     if (isObj(out.oauth) && isObj(old.oauth) && typeof old.oauth.mode === 'string' && !args[2]) {
       out.oauth = { ...out.oauth, mode: old.oauth.mode };
     }
@@ -495,10 +504,23 @@ switch (cmd) {
       '# Written by core/scripts/poc-setup.sh (plan-ofs §7.2): bindings, trust anchors and secret bindings\n' +
         '# only; every setting is code in the control repo. Setup rewrites the keys it owns on each run\n' +
         '# (the GitHub Apps, Postgres, the VM, ports, the door token bindings, oauth); every other key and\n' +
-        '# secret binding is yours and kept. It names files that hold secrets and never holds one.\n' +
+        '# secret binding is yours and kept. Comments are not kept: setup writes the file anew. It names\n' +
+        '# files that hold secrets and never holds one.\n' +
         stringify(out, { lineWidth: 0 }),
     );
     break;
+  }
+  case 'ofs-factory-yaml': {
+    // ofs-factory-yaml <file>: exit 0 when it is an OFS factory.yaml, as the CLI decides
+    // (isOfsFactoryYaml: a mapping with schemaVersion), so setup and the CLI agree.
+    const { isOfsFactoryYaml } = await load('packages/cli/dist/commands/install-ofs.js');
+    let text;
+    try {
+      text = readFileSync(args[0], 'utf8');
+    } catch {
+      process.exit(1);
+    }
+    process.exit(isOfsFactoryYaml(text) ? 0 : 1);
   }
   case 'host-config': {
     // host-config <host.yaml>: the service's own loader (strict schema, 0600, moved-to-code).
@@ -2244,7 +2266,9 @@ init_repo() {
   elif blob_at "$base" .factory/factory.yaml >/dev/null; then
     asf_ok ".factory/ exists on $default_branch: left as it is"
     # plan-ofs WP8b: an OFS tree there needs host.yaml on this machine (apply refuses it without).
-    if blob_at "$base" .factory/factory.yaml | grep -Eq '^schemaVersion:'; then
+    blob_at "$base" .factory/factory.yaml >"$tmp/factory-yaml.existing"
+    if asf_js ofs-factory-yaml "$tmp/factory-yaml.existing"; then
+      asf_ok ".factory/ there is an OFS tree: this install gets host.yaml"
       asf_state_set factory-format ofs
     fi
     lane_not_applied "$slug"
@@ -2261,7 +2285,9 @@ init_repo() {
     pack_path="${pack##* }"
     [ "$pack_path" != - ] || pack_path=
     autopilot="$(pick_autopilot)"
-    init_tree "$app" "$login" "$ver" "$lane" "$pack_url" "$pack_ref" "$pack_path" "$autopilot"
+    if ! init_tree "$app" "$login" "$ver" "$lane" "$pack_url" "$pack_ref" "$pack_path" "$autopilot"; then
+      keep_earlier_factory
+    fi
   fi
 
   # CODEOWNERS: the file GitHub uses must say `* @<owner>` and nothing else.
@@ -2422,14 +2448,30 @@ init_daily_run_cap() {
 # your run.maxLiveSteps (as operations.liveSteps) with your deploy.mode and deploy.clientWork, and
 # the date you confirmed extra usage is off.
 # Setup no longer keeps model-id or the pack pin in its state. Without GitHub, or when init refuses
-# (a pack it cannot fetch or lock), asf-init goes without .factory/ and a to-do says how to finish.
+# (a pack it cannot fetch or lock), asf-init goes without .factory/ (or keeps an earlier asf-init's,
+# keep_earlier_factory) and a to-do says how to finish. Returns 1 when it wrote nothing.
+# WP8b: init_tree wrote nothing (--no-github, or init refused). An earlier asf-init that setup wrote
+# (its trailer, one commit) and that holds .factory/ keeps that .factory/, so a rerun never replaces
+# the open pull request's tree with one that has none. Without one, asf-init goes without .factory/.
+keep_earlier_factory() {
+  local old
+  old="$(g rev-parse --verify -q refs/heads/asf-init || true)"
+  [ -n "$old" ] || return 0
+  g log -1 --format=%B "$old" | grep -qx 'Asf-Setup: init' || return 0
+  [ "$(g cat-file -t "$old:.factory" 2>/dev/null)" = tree ] || return 0
+  GIT_INDEX_FILE="$index" g read-tree --prefix=.factory/ "$old:.factory"
+  asf_ok ".factory/ of the earlier asf-init (${old:0:12}) kept"
+  blob_at "$old" .factory/factory.yaml >"$tmp/factory-yaml.kept" 2>/dev/null || return 0
+  if asf_js ofs-factory-yaml "$tmp/factory-yaml.kept"; then asf_state_set factory-format ofs; fi
+}
+
 init_tree() { # app, owner login, harness version, lane number, pack URL, pack ref, pack folder, autopilot
   local model cap live mode client extra out where="$5 $6" f
   if [ -n "$7" ]; then where="$7 of $5 at $6"; fi
   if [ "$no_github" = 1 ]; then
     asf_skip ".factory/ (--no-github: factory init fetches and locks the core pack, $where)"
     todo "write .factory/: run --init-repo $init_path again without --no-github (factory init fetches the core pack)"
-    return 0
+    return 1
   fi
   model="$model_id_arg"
   if [ -z "$model" ]; then
@@ -2452,7 +2494,7 @@ init_tree() { # app, owner login, harness version, lane number, pack URL, pack r
     else
       todo "publish the core pack at $5 $6 (README §5.6), then run --init-repo $init_path again"
     fi
-    return 0
+    return 1
   fi
   # The same validation the service runs at apply (profile 1), before anything is staged.
   if ! out="$(cd "$tmp/check" && node "$ASF_CORE_DIR/packages/cli/dist/bin.js" validate . 2>&1)"; then
