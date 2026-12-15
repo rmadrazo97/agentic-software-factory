@@ -140,8 +140,12 @@ export interface Env {
   newStep(kind?: RunStepKind): string;
   /** The checkout of the run's current parent (head or app commit) as entries. */
   checkout(): Promise<Map<string, TarEntry>>;
-  /** Runs one step (default `build`): checkout, `edit`, publish. */
-  step(edit: (files: Map<string, TarEntry>) => void, kind?: RunStepKind): ReturnType<FactoryPublisher['publishStep']>;
+  /** Runs one step (default `build`): checkout, `edit`, publish (with `extras`, such as the step's report). */
+  step(
+    edit: (files: Map<string, TarEntry>) => void,
+    kind?: RunStepKind,
+    extras?: Parameters<FactoryPublisher['publishStep']>[3],
+  ): ReturnType<FactoryPublisher['publishStep']>;
   /** A file of the branch head (or null). */
   headFile(path: string): Promise<string | null>;
   /** Mode and ID of a path in the branch head's tree (or null). */
@@ -281,10 +285,10 @@ export async function setup(i: {
       const tar = await publisher.checkout({ repo: REPO, commit: r.headSha ?? r.appCommit, deny });
       return new Map((await readTar(tar)).map((e) => [e.path, e]));
     },
-    async step(edit, kind) {
+    async step(edit, kind, extras) {
       const files = await env.checkout();
       edit(files);
-      return publisher.publishStep(runId, env.newStep(kind), tarFromEntries([...files.values()]));
+      return publisher.publishStep(runId, env.newStep(kind), tarFromEntries([...files.values()]), extras);
     },
     async headFile(path) {
       const r = await git(['cat-file', 'blob', `refs/heads/${env.run().branch}:${path}`], {

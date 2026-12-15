@@ -15,6 +15,7 @@ import {
   type PublishCheck,
   type Repo,
   type Run,
+  recentNotePath,
   type Store,
   type StoreQueries,
   splitFindings,
@@ -41,6 +42,7 @@ import { BlobReader, commitExists, commitTree, createScratch, MODE_GITLINK, type
 import { type ChangedLockfile, cooldownNote, lockfileRefusals } from './lockfile-check.js';
 import {
   decisionsOf,
+  learnedLines,
   mergedInto,
   type NotePlace,
   placeDecisions,
@@ -271,7 +273,12 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
    * What the run is to leave in the app's notes, from its accepted brief and stored answers; null when it
    * is nothing, when the answers' text is gone (what is on the branch stays) or cannot be read.
    */
-  async function notesFor(run: Run, accepted: Brief, at: Omit<NotePlace, 'bases'> & { merged: string | null }) {
+  async function notesFor(
+    run: Run,
+    accepted: Brief,
+    at: Omit<NotePlace, 'bases'> & { merged: string | null },
+    learned: readonly string[],
+  ) {
     const brief = accepted.body;
     if (accepted.redactedAt || !accepted.acceptedAt || brief.undo) return null;
     try {
@@ -284,11 +291,13 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
       const { merged, ...rest } = at;
       const bases = await mergedInto(at.gitDir, at.start, at.parentCommit);
       const place: NotePlace = { ...rest, bases: merged === null ? bases : [...bases, merged] };
-      const content = recentNote(at.key, brief, answers, deps.mask);
+      const content = recentNote(at.key, brief, answers, deps.mask, learned);
+      const date = accepted.acceptedAt.toISOString().slice(0, 10);
       return {
         place,
         decisions: await placeDecisions(decisionsOf(answers ?? [], deps.mask), place),
-        recent: content === null ? null : { date: accepted.acceptedAt.toISOString().slice(0, 10), content },
+        recent: content === null ? null : { date, content },
+        recentPath: recentNotePath(date, at.key, at.appRoot),
       };
     } catch (err) {
       deps.log?.warn('publish.notes_failed', { runId: run.id, error: err instanceof Error ? err.name : 'unknown' });
@@ -494,15 +503,20 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           item.route !== 'onboard';
         const notes =
           writes && accepted
-            ? await notesFor(run, accepted, {
-                gitDir: scratch.gitDir,
-                reader,
-                parentCommit,
-                start: run.appCommit,
-                merged: merge?.base ?? null,
-                key: item.key,
-                appRoot: config.apps[run.app]?.path ?? '',
-              })
+            ? await notesFor(
+                run,
+                accepted,
+                {
+                  gitDir: scratch.gitDir,
+                  reader,
+                  parentCommit,
+                  start: run.appCommit,
+                  merged: merge?.base ?? null,
+                  key: item.key,
+                  appRoot: config.apps[run.app]?.path ?? '',
+                },
+                extras.report?.learned ?? [],
+              )
             : null;
         if (notes && exp.changes.length > 0) {
           try {
@@ -548,6 +562,12 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           // One a person has rewritten on the branch no longer says this: their text is in the diff.
           if ((await reader.read(id)).toString('utf8') === d.content) remembers.push({ path: d.path, says: d.says });
         }
+        // What the branch's recent note holds of what was learned, read from its tree, as for the decisions.
+        const learnedId = notes ? await blobAt(scratch.gitDir, exp.tree, notes.recentPath) : null;
+        const learned =
+          notes && learnedId !== null
+            ? { path: notes.recentPath, lines: learnedLines((await reader.read(learnedId)).toString('utf8')) }
+            : null;
         const asked = notes?.decisions.length ?? 0;
         const remember = asked > 0 ? { kept, lost: asked - kept } : null;
         const cooldown = await cooldownNote(
@@ -571,6 +591,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
               changed,
               ...putBack,
               remembers,
+              ...(learned && learned.lines.length > 0 ? { learned } : {}),
               mask: deps.mask,
             }) + cooldown,
           commit,
