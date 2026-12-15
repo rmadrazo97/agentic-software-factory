@@ -1,10 +1,7 @@
 // Medium memory (DESIGN §4b), end to end on a Go app: the build reports what it `learned`; the
 // service writes the lines into the run's own pull request as its recent note, says so under "It will
 // remember", and once the owner merges, the next request's planning step is given that note.
-// Nothing here is about Node: the app has a go.mod and Go files only. The shipped core pack does not
-// explain `learned` yet (its text is pinned by X-1), so the pack published here adds the line.
-import { readFileSync } from 'node:fs';
-import { FIELD_LABELS } from '@asf/api';
+// Nothing here is about Node: the app has a go.mod and Go files only. The core pack is the shipped one.
 import { git } from '@asf/seams';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ensureCliBuilt } from './support/cli.js';
@@ -20,7 +17,6 @@ const GO_APP = {
     'package main\n\nimport "testing"\n\nfunc TestTotal(t *testing.T) {\n\tif total([]int{1, 2}) != 3 {\n\t\tt.Fatal("sum")\n\t}\n}\n',
   'AGENTS.md': '# Agents\n\nRun `go test ./...` before you finish.\n',
 };
-const CHANGE_KIT = readFileSync(new URL('../../../packs/core/kit/change.md', import.meta.url), 'utf8');
 const LEARNED = ['Prices are integers in cents, never floats.', 'The CLI prints totals with fmt.Println only.'];
 
 describe.skipIf(!hasDatabase)('medium memory: what a change learned reaches the next plan', () => {
@@ -30,10 +26,7 @@ describe.skipIf(!hasDatabase)('medium memory: what a change learned reaches the 
   afterAll(dropTemplates);
 
   it('a Go app: the build’s learned lines are merged with its change and given to the next triage', async () => {
-    w = await World.create('ctx_learned', {
-      files: GO_APP,
-      packFiles: { 'kit/change.md': `${CHANGE_KIT}- ${FIELD_LABELS.learned} At most 3 short lines.\n` },
-    });
+    w = await World.create('ctx_learned', { files: GO_APP });
     w.script('edit', {
       build: { ...REPORT, testsRun: [{ command: 'go test ./...', passed: true }], learned: LEARNED },
     });

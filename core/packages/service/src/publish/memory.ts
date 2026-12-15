@@ -5,8 +5,9 @@
 //   code, so a public app gets them too; the questions, answers and assumptions only a private app.
 // Both are under the app's root. A decision's bytes come from the accepted brief and its stored answers
 // alone (no run, commit or clock), so a step that is redone writes the same ones. The recent note is
-// written once, by the first publish of the run that has something for it: the learned lines are that
-// step's, and a later step's are not added (one request, at most three lines). The names are the service's
+// written by the first publish of the run that has something for it. Its learned lines are the first
+// step's that has some: a later step adds its own once to the run's note while that note has none (one
+// request, at most three lines), and never changes one that has them. The names are the service's
 // (`isReservedNotePath`): what an agent did to one goes back to the parent's bytes. A note that cannot be
 // written is left out: it never stops the change it goes with.
 import {
@@ -37,7 +38,11 @@ const MAX_NUMBERS = 100;
  * characters with their frame lines, so a longer note would be kept and never read.
  */
 export const RECENT_NOTE_MAX = 1_200;
-const MORE = '- More was asked or assumed: see the pull request.';
+const MORE = '- More is in the pull request.';
+/** The longest a learned line may be once escaped: one that grows past it (much markup) is left out. */
+export const LEARNED_LINE_MAX = 300;
+/** Text that names a web address: a learned line with one is left out, so no note sends a reader anywhere. */
+const URL_LIKE = /[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\b[a-z0-9-]+\.(?:com|net|org|io|dev|app|ai|co)\b/iu;
 /** The prefix of a learned line in a recent note: the only lines a public app's note keeps. */
 export const LEARNED_PREFIX = '- Learned: ';
 
@@ -97,8 +102,9 @@ export function decisionsOf(answers: StoredAnswers, mask: Mask): Decision[] {
 /**
  * The recent note: what the step `learned` (first, so it always fits), then the plan's questions with
  * their answers and its assumptions, one line each. Null when nothing was learned, asked or assumed.
- * What does not fit (`RECENT_NOTE_MAX`) is left out whole, and the note says so. `answers`: null when
- * none were stored for the run. Without learned lines, the note is the one it always was.
+ * A learned line with a web address, or longer than `LEARNED_LINE_MAX` once escaped, is left out. The
+ * lines go in order until one does not fit (`RECENT_NOTE_MAX`): it and the rest are left out whole, and
+ * the note says more is in the pull request. `answers`: null when none were stored for the run.
  */
 export function recentNote(
   key: string,
@@ -113,8 +119,9 @@ export function recentNote(
   const open = brief.questions.map((q) => maskCapped(mask, q, STEP_LIMITS.question)).filter((q) => !known.has(q));
   const items: string[] = [];
   for (const l of learned.slice(0, STEP_LIMITS.learnedMax)) {
-    const line = noteLine(l.slice(0, STEP_LIMITS.learned), mask);
-    if (line !== null) items.push(`${LEARNED_PREFIX}${line}`);
+    const line = URL_LIKE.test(l) ? null : noteLine(l.slice(0, STEP_LIMITS.learned), mask);
+    if (line !== null && line.length <= LEARNED_LINE_MAX && !URL_LIKE.test(line))
+      items.push(`${LEARNED_PREFIX}${line}`);
   }
   for (const { question, answer } of [...open.map((q) => ({ question: q, answer: null })), ...asked]) {
     const { text, suggested } = questionOf(question, mask);
@@ -133,7 +140,10 @@ export function recentNote(
     `# ${key}: ${noteLine(brief.title, mask) ?? 'no title'}\n\n${list.join('\n')}\n`;
   if (note(items).length <= RECENT_NOTE_MAX) return note(items);
   const fit: string[] = [];
-  for (const i of items) if (note([...fit, i, MORE]).length <= RECENT_NOTE_MAX) fit.push(i);
+  for (const i of items) {
+    if (note([...fit, i, MORE]).length > RECENT_NOTE_MAX) break;
+    fit.push(i);
+  }
   return note([...fit, MORE]);
 }
 
@@ -303,7 +313,9 @@ const daysOld = (date: string, now: Date): number =>
 
 /**
  * `entries` with the notes that are not on the branch yet, or null when there is none to add. One the
- * run wrote before stays as it is now, whoever changed or deleted it since. The publish that writes the
+ * run wrote before stays as it is now, whoever changed or deleted it since, but for two things: while the
+ * run's recent note is still the service's own bytes without a learned line (`base`), a step that learned
+ * something rewrites it once with its lines; and a public app's note is cut to its public form. The publish that writes the
  * run's recent note also takes away the recent notes past their days. `isPrivate` is asked only when a
  * recent note to write, or the run's own on the branch, holds more than its public form (`publicNote`).
  * Anything but a yes, a failed read included, counts as public: only the public form is written, and the
@@ -316,8 +328,11 @@ export async function withNotes(i: {
   parent: ParentView;
   deny: readonly string[];
   decisions: readonly PlacedDecision[];
-  /** `date`: the day of the accept, `YYYY-MM-DD`. */
-  recent: { date: string; content: string } | null;
+  /**
+   * `date`: the day of the accept, `YYYY-MM-DD`. `content`: the note with this step's learned lines;
+   * `base`: the same note without them (null: none), as an earlier step without learned lines wrote it.
+   */
+  recent: { date: string; content: string; base?: string | null } | null;
   isPrivate: () => Promise<boolean>;
   /** Paths the checks refused: not written. */
   without: ReadonlySet<string>;
@@ -350,10 +365,19 @@ export async function withNotes(i: {
     if (onBranch) {
       if ((await blobAt(place.gitDir, place.start, path)) === null) {
         const text = onBranch.mode === MODE_FILE ? (await place.reader.read(onBranch.id)).toString('utf8') : null;
-        const open = text === null ? null : publicNote(text);
-        if (text !== open && !(await i.isPrivate())) {
-          if (open === null) remove.add(path);
-          else add.set(path, open);
+        // The run's own note, unchanged and without learned lines, takes this step's once.
+        const own =
+          text !== null && text === i.recent.base && !text.split('\n').some((l) => l.startsWith(LEARNED_PREFIX));
+        const learnedNow = i.recent.content.split('\n').some((l) => l.startsWith(LEARNED_PREFIX));
+        const writable = !i.without.has(path) && !isDenied(path, i.deny);
+        const next = own && learnedNow && writable ? i.recent.content : text;
+        const open = next === null ? null : publicNote(next);
+        if (next === null) {
+          if (!(await i.isPrivate())) remove.add(path);
+        } else {
+          const keep = next === open || (await i.isPrivate()) ? next : open;
+          if (keep === null) remove.add(path);
+          else if (keep !== text) add.set(path, keep);
         }
       }
     } else if (await wanted(path)) {

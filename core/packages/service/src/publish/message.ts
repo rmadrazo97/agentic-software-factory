@@ -15,6 +15,8 @@ import {
 } from '@asf/api';
 
 export const SUBJECT_MAX = 72;
+/** The most note files the pull request names; the rest are counted. */
+const NOTE_CHANGES_SHOWN = 20;
 export const PR_TITLE_MAX = 120;
 
 /** One line: control characters and line breaks become spaces, runs of spaces collapse. */
@@ -84,6 +86,8 @@ export function prBody(i: {
   remembers?: readonly { path: string; says: string }[];
   /** The lines the change's recent note holds of what a step learned about the app, and its path. */
   learned?: { path: string; lines: readonly string[] };
+  /** Files of the app's notes (`context/`) the change adds, edits or deletes, beside the service's own. */
+  noteChanges?: readonly string[];
   mask: Mask;
 }): string {
   const m = (t: string) => noIssueRefs(i.mask(t));
@@ -105,6 +109,12 @@ export function prBody(i: {
       '',
     );
     parts.push(fenced(learned.lines.map((l) => `- ${oneLine(m(l), STEP_LIMITS.learned)}`).join('\n')), '');
+  }
+  if (i.noteChanges && i.noteChanges.length > 0) {
+    const shown = i.noteChanges.slice(0, NOTE_CHANGES_SHOWN).map((p) => oneLine(m(p), 200));
+    const more = i.noteChanges.length - shown.length;
+    parts.push("### Changes the app's notes", '', 'Read these before you merge: later plans take them as facts.', '');
+    parts.push(fenced([...shown, ...(more > 0 ? [`and ${more} more`] : [])].join('\n')), '');
   }
   parts.push(`Last step: \`${i.kind}\`, ${i.changed} path(s) changed.`, '');
   if (i.notesPutBack) parts.push(notesPutBackLine(i.notesPutBack), '');

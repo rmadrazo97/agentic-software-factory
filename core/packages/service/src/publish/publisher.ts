@@ -21,7 +21,7 @@ import {
   splitFindings,
   type WorkItem,
 } from '@asf/api';
-import { type Forge, ForgeError } from '@asf/seams';
+import { type Forge, ForgeError, git } from '@asf/seams';
 import type {
   AppliedConfig,
   DefencePorts,
@@ -114,6 +114,15 @@ export type FactoryPublisher = Publisher;
 const MAX_REPORTED_PATHS = 50;
 
 type Exported = Extract<ExportResult, { ok: true }>;
+
+/** A path in an app's notes folder (`context/`, at the repo root or under an app's root). */
+const CONTEXT_PATH = /(^|\/)context\//u;
+
+/** The paths that differ between a commit and a tree, in git's order; none when git cannot say. */
+async function changedBetween(gitDir: string, from: string, to: string): Promise<string[]> {
+  const r = await git(['diff-tree', '-r', '-z', '--no-renames', '--name-only', from, to], { gitDir, check: false });
+  return r.code === 0 ? r.stdout.split('\0').filter((p) => p !== '') : [];
+}
 
 /** GitHub owner and repo names are case-insensitive. */
 function sameRepo(a: Repo, b: Repo): boolean {
@@ -292,11 +301,12 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
       const bases = await mergedInto(at.gitDir, at.start, at.parentCommit);
       const place: NotePlace = { ...rest, bases: merged === null ? bases : [...bases, merged] };
       const content = recentNote(at.key, brief, answers, deps.mask, learned);
+      const base = learned.length > 0 ? recentNote(at.key, brief, answers, deps.mask) : content;
       const date = accepted.acceptedAt.toISOString().slice(0, 10);
       return {
         place,
         decisions: await placeDecisions(decisionsOf(answers ?? [], deps.mask), place),
-        recent: content === null ? null : { date, content },
+        recent: content === null ? null : { date, content, base },
         recentPath: recentNotePath(date, at.key, at.appRoot),
       };
     } catch (err) {
@@ -562,12 +572,19 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           // One a person has rewritten on the branch no longer says this: their text is in the diff.
           if ((await reader.read(id)).toString('utf8') === d.content) remembers.push({ path: d.path, says: d.says });
         }
-        // What the branch's recent note holds of what was learned, read from its tree, as for the decisions.
-        const learnedId = notes ? await blobAt(scratch.gitDir, exp.tree, notes.recentPath) : null;
+        // What the branch's recent note holds of what was learned, read from its tree, as for the decisions:
+        // only the run's own note, never one that stood at that name before the run.
+        const ownNote = notes !== null && (await blobAt(scratch.gitDir, run.appCommit, notes.recentPath)) === null;
+        const learnedId = notes && ownNote ? await blobAt(scratch.gitDir, exp.tree, notes.recentPath) : null;
         const learned =
           notes && learnedId !== null
             ? { path: notes.recentPath, lines: learnedLines((await reader.read(learnedId)).toString('utf8')) }
             : null;
+        // The app's notes the run changes besides the service's own (an agent may edit `context/`): named
+        // in the pull request, so the owner sees them before the merge.
+        const noteChanges = (await changedBetween(scratch.gitDir, run.appCommit, exp.tree)).filter(
+          (p) => CONTEXT_PATH.test(p) && !isReservedNotePath(p, roots),
+        );
         const asked = notes?.decisions.length ?? 0;
         const remember = asked > 0 ? { kept, lost: asked - kept } : null;
         const cooldown = await cooldownNote(
@@ -592,6 +609,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
               ...putBack,
               remembers,
               ...(learned && learned.lines.length > 0 ? { learned } : {}),
+              ...(noteChanges.length > 0 ? { noteChanges } : {}),
               mask: deps.mask,
             }) + cooldown,
           commit,
