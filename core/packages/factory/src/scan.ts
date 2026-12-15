@@ -30,20 +30,27 @@ export const SECRET_SCAN_RULES: readonly (readonly [rule: string, pattern: strin
 
 /**
  * The secret-shaped rules of the one `mask` (invariant 15) the tree scan also runs, so the scan knows
- * every token shape the service masks (an OpenRouter key, a factory token, a shorter forge token).
- * Left to `mask`: the personal-data rules (email, card, phone), which are not secrets, and the
- * `authorization-header` and `bearer-value` rules, which match code that builds a header from a
- * variable (`authorization: \`Bearer ${token}\``, in the security pack's vendored templates).
+ * every token shape the service masks (an OpenRouter key, a factory token, a shorter forge token, an
+ * `Authorization` header or a bearer value). Left to `mask`: the personal-data rules (email, card,
+ * phone), which are not secrets, and its PEM rules, which match any PEM block (a certificate, a
+ * public key); a private key is the onboarding scan's `private-key` rule.
  */
 export const MASK_SECRET_RULES: readonly string[] = [
-  'pem-block',
-  'pem-unterminated',
   'anthropic-key',
   'openrouter-key',
   'github-token',
   'slack-token',
   'factory-token',
+  'authorization-header',
+  'bearer-value',
 ];
+
+/**
+ * The header rules: they match where a credential is sent, so a template that fills it in
+ * (`Bearer ${token}`) is not a hit, and the files of a vendored pack the lock verifies are not
+ * scanned with them (the security pack's `monitor.mjs` builds its header so).
+ */
+export const HEADER_RULES: readonly string[] = ['authorization-header', 'bearer-value'];
 
 /** Shapes neither list has: a sandbox provider key, and a password in any URL (`postgres://u:pw@h`). */
 export const EXTRA_SCAN_RULES: readonly (readonly [rule: string, pattern: string])[] = [
@@ -53,12 +60,10 @@ export const EXTRA_SCAN_RULES: readonly (readonly [rule: string, pattern: string
 
 interface CompiledRule {
   readonly rule: string;
-  readonly re: RegExp;
   readonly global: RegExp;
 }
 const compile = (rule: string, source: string, flags: string): CompiledRule => ({
   rule,
-  re: new RegExp(source, flags.replace(/g/g, '')),
   global: new RegExp(source, `${flags.replace(/g/g, '')}g`),
 });
 /** The tree scan's rules: the onboarding scan's, mask's secret shapes, then the extra ones. */
@@ -73,10 +78,69 @@ const COMPILED: readonly CompiledRule[] = [
 /** §7.3: the value of a secret-name slot. */
 export const SECRET_NAME_VALUE = /^[A-Z][A-Z0-9_]*$/;
 
-/** The first rule that matches any line of `text`, or null. */
-export function secretRuleOf(text: string): string | null {
+/** A template that fills a value in: `${…}`, `{{…}}`, `$NAME`. */
+const TEMPLATE = /\$\{|\{\{|\$[A-Za-z_]/;
+/** The token prefixes the rules match; what follows is the token's own part. */
+const TOKEN_PREFIX =
+  /^(?:sk-ant-|sk-or-v1-|sk-proj-|gh[pousr]_|github_pat_|glpat-|xox[abposre]-|xapp-|e2b_|npm_|asfr_|AKIA|ASIA|ABIA|ACCA|AIza|(?:sk|rk)_live_)/;
+/** A token's own part that is only filler (`xxxxxxxx`, `XXXX-XXXX`, `00000000`, `********`). */
+const FILLER = /^[xX*0._-]+$/;
+/** A password that is only a stand-in word, or a template. */
+const PLACEHOLDER_PASSWORD = /^(?:password|passwd|pass|pw|secret|changeme|x+|\*+)$/i;
+/** A host where a stand-in password means nothing (a local or documentation host). */
+const PLACEHOLDER_HOST =
+  /^(?:localhost|127\.0\.0\.1|\[::1\]|(?:[a-z0-9-]+\.)*example(?:\.(?:com|org|net))?|[a-z0-9.-]+\.(?:test|example|invalid|localhost))(?::\d+)?$/i;
+
+/**
+ * Whether a match is clearly not a secret: fail closed, so only these are skipped.
+ * - a token whose own part is only filler (`sk-ant-xxxxxxxx`);
+ * - a URL password that is a template, or a stand-in word on a local or documentation host
+ *   (`user:password@localhost`);
+ * - a header rule whose value is a template (`Authorization: Bearer ${token}`), or a scheme word
+ *   followed by a template or by no value (prose: `Authorization: Bearer, checked …`).
+ */
+function notASecret(rule: string, match: string, rest: string): boolean {
+  if (rule === 'url-password') {
+    const m = /:\/\/[^\s/:@]*:([^\s/@]+)@([^\s/?#]*)/.exec(`${match}${rest}`);
+    if (!m) return false;
+    const pw = m[1] as string;
+    return TEMPLATE.test(pw) || (PLACEHOLDER_PASSWORD.test(pw) && PLACEHOLDER_HOST.test(m[2] as string));
+  }
+  if (HEADER_RULES.includes(rule)) {
+    if (TEMPLATE.test(match)) return true;
+    const value = match.replace(/^.*?[:=]\s*/s, '').replace(/^[`"']+/, '');
+    if (/^(?:bearer|basic|token|bot)$/i.test(value)) {
+      const next = rest.trimStart().split(/\s/)[0] ?? '';
+      return TEMPLATE.test(next) || !/[0-9]/.test(next);
+    }
+    return false;
+  }
+  const own = match.replace(TOKEN_PREFIX, '');
+  return own !== match && FILLER.test(own);
+}
+
+export interface RuleOptions {
+  /** Rules not run (e.g. `HEADER_RULES` over a vendored file the lock verifies). */
+  readonly skip?: readonly string[];
+}
+
+/** The first rule with a match that is a secret on `line`, or null. */
+function ruleOfLine(line: string, o: RuleOptions): string | null {
+  for (const { rule, global } of COMPILED) {
+    if (o.skip?.includes(rule)) continue;
+    for (const m of line.matchAll(global)) {
+      const at = m.index ?? 0;
+      if (!notASecret(rule, m[0], line.slice(at + m[0].length))) return rule;
+    }
+  }
+  return null;
+}
+
+/** The first rule that matches a secret on any line of `text`, or null. */
+export function secretRuleOf(text: string, o: RuleOptions = {}): string | null {
   for (const line of text.split('\n')) {
-    for (const { rule, re } of COMPILED) if (re.test(line)) return rule;
+    const rule = ruleOfLine(line, o);
+    if (rule) return rule;
   }
   return null;
 }

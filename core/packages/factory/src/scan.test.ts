@@ -1,6 +1,6 @@
 // plan-ofs WP6c (§7.3, S19): the whole-tree secret scan.
 import { describe, expect, it } from 'vitest';
-import { redactSecrets, scanTreeDocs, secretRuleOf, URL_HIT_FIX, urlSecretProblem } from './scan.js';
+import { HEADER_RULES, redactSecrets, scanTreeDocs, secretRuleOf, URL_HIT_FIX, urlSecretProblem } from './scan.js';
 
 // Built at run time: no secret-shaped literal sits in the repo.
 const GH = `ghp_${'Ab1'.repeat(12)}`;
@@ -137,5 +137,52 @@ describe('the URL rule and the helpers', () => {
     ]);
     expect(ds.map((d) => d.path)).toEqual(['a', 'b', 'c']);
     expect(ds.every((d) => d.fix === URL_HIT_FIX)).toBe(true);
+  });
+});
+
+// WP6c follow-up: scan precision (fail closed: only what is clearly not a secret is skipped).
+describe('scan precision', () => {
+  const BEGIN = '-----BEGIN';
+  /** A `${…}` template, built so no template-looking literal is in a plain string. */
+  const tpl = (name: string) => `$${'{'}${name}}`;
+  it('a certificate or a public key is no hit; a private key is', () => {
+    expect(secretRuleOf(`${BEGIN} CERTIFICATE-----\nMIIB\n`)).toBeNull();
+    expect(secretRuleOf(`${BEGIN} PUBLIC KEY-----`)).toBeNull();
+    expect(secretRuleOf(`${BEGIN} OPENSSH PRIVATE KEY-----`)).toBe('private-key');
+    expect(secretRuleOf(`${BEGIN} RSA PRIVATE KEY-----`)).toBe('private-key');
+  });
+
+  it('a token whose own part is only filler is a placeholder; anything else is a hit', () => {
+    expect(secretRuleOf(`key: sk-ant-${'x'.repeat(8)}`)).toBeNull();
+    expect(secretRuleOf(`key: sk-ant-${'x'.repeat(24)}`)).toBeNull();
+    expect(secretRuleOf(`AKIA${'X'.repeat(16)}`)).toBeNull();
+    expect(secretRuleOf(`xoxb-${'x'.repeat(4)}-${'x'.repeat(6)}`)).toBeNull();
+    expect(secretRuleOf(`key: sk-ant-${'x'.repeat(7)}y`)).toBe('anthropic-key');
+    expect(secretRuleOf(`key: sk-ant-${'Ab1'.repeat(8)}`)).toBe('model-api-key');
+  });
+
+  it('a URL password is a placeholder only as a stand-in word on a local or documentation host, or a template', () => {
+    const at = (pw: string, host: string) => `postgres://user:${pw}@${host}/db`;
+    expect(secretRuleOf(at('password', 'localhost'))).toBeNull();
+    expect(secretRuleOf(at('password', 'localhost:5432'))).toBeNull();
+    expect(secretRuleOf(at('changeme', 'db.example.com'))).toBeNull();
+    expect(secretRuleOf(at(tpl('PG_PASSWORD'), 'db.prod.internal'))).toBeNull();
+    expect(secretRuleOf(at('password', 'db.prod.internal'))).toBe('url-password');
+    expect(secretRuleOf(at('hunter2', 'localhost'))).toBe('url-password');
+  });
+
+  it('a header rule matches a sent value, not a template or prose', () => {
+    expect(secretRuleOf(`Authorization: Bearer ${tpl('token')}`)).toBeNull();
+    expect(secretRuleOf(`  authorization: \`Bearer ${tpl('o.token')}\`,`)).toBeNull();
+    expect(secretRuleOf('Authorization: {{ .Token }}')).toBeNull();
+    expect(secretRuleOf('auth: token  # Authorization: Bearer, checked before the body is read')).toBeNull();
+    expect(secretRuleOf(`Authorization: Bearer ${'ab12'.repeat(4)}`)).toBe('authorization-header');
+    expect(secretRuleOf(`curl -H "x: y" token ${'ab12'.repeat(4)}`)).toBe('bearer-value');
+  });
+
+  it('skip leaves the named rules out and runs every other one', () => {
+    const line = `Authorization: Bearer ${'ab12'.repeat(4)}`;
+    expect(secretRuleOf(line, { skip: HEADER_RULES })).toBeNull();
+    expect(secretRuleOf(`${line} ${GH}`, { skip: HEADER_RULES })).toBe('forge-token');
   });
 });

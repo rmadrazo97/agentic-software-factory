@@ -49,6 +49,17 @@ beforeAll(async () => {
     for (const [p, t] of Object.entries(ofsPackFiles(alias))) mono[`packs/${alias}/${p}`] = t;
   }
   await publish({ owner: 'acme-tools', name: 'agentic-factory' }, mono);
+  // The follow-up's vendored-file cases: the core pack with a header line, or a token, in a worker.
+  const core = ofsPackFiles('core');
+  const worker = 'ofs/workers/foreman/worker.md';
+  await publish(
+    { owner: 'asf-packs', name: 'core-header' },
+    { ...core, [worker]: `${core[worker]}\nAuthorization: Bearer ${'ab12'.repeat(4)}\n` },
+  );
+  await publish(
+    { owner: 'asf-packs', name: 'core-token' },
+    { ...core, [worker]: `${core[worker]}\nKey: ghp_${'Wv4'.repeat(12)}\n` },
+  );
 }, 180_000);
 
 afterAll(async () => {
@@ -546,6 +557,7 @@ describe('ofs-migrate: S19 (a planted secret is refused, and its value is never 
       expect(leaks(needle, planted)).toEqual([]);
       expect(tree(cfg).has('host.yaml')).toBe(false);
       expect(tree(control).has('migrate-report.md')).toBe(false);
+      expect(err.join('\n')).not.toContain('nothing written; nothing written');
     }
   }
 
@@ -704,6 +716,112 @@ describe('ofs-migrate: a refusal the owner can fix says how (WP6c review item 6)
       'rename the lane `ask` in .factory/factory.yaml spec.lanes (and its schedule, if any), commit, and run migrate again',
     );
   }, 120_000);
+});
+
+describe('ofs-migrate: scan precision (WP6c follow-up)', () => {
+  const skill = () => join(control, '.factory', 'skills', 'style', 'SKILL.md');
+  const addToSkill = async (text: string) => writeFile(skill(), `${readFileSync(skill(), 'utf8')}\n${text}\n`);
+  const tpl = (name: string) => `$${'{'}${name}}`;
+
+  it('a password in a host-only URL (postgres.url) is not an S19 refusal, and is never printed', async () => {
+    const p = await place('local-default');
+    const pw = `Pg${'q8'.repeat(8)}`;
+    await writeFile(
+      p.servicePath,
+      p.serviceText.replace(/postgres: \{ url: .* \}/, `postgres: { url: "postgres://asf:${pw}@127.0.0.1/asf_work" }`),
+      { mode: 0o600 },
+    );
+    expect(await migrate(p, '--write')).toBe(1);
+    // The service itself refuses a password in the postgres URL; S19 does not claim it.
+    expect(err.join('\n')).not.toMatch(/secret value \(S19\)/);
+    expect(err.join('\n')).toMatch(/does not load/);
+    expect(printed()).not.toContain(pw);
+  }, 60_000);
+
+  it('a URL password in a legacy source is still refused', async () => {
+    const p = await place('local-default');
+    await addToSkill(`Reach it at postgres://asf:${'Zz9'.repeat(5)}@db.prod.internal/asf`);
+    expect(await migrate(p)).toBe(1);
+    expect(out.join('\n')).toContain('.factory/skills/style/SKILL.md');
+    expect(out.join('\n')).toContain('url-password');
+  }, 60_000);
+
+  it('a header with a value in a legacy source is refused; a templated one migrates', async () => {
+    const p = await place('local-default');
+    const original = readFileSync(skill(), 'utf8');
+    await addToSkill(`Send Authorization: Bearer ${'ab12'.repeat(4)}`);
+    expect(await migrate(p)).toBe(1);
+    expect(out.join('\n')).toContain('authorization-header');
+    expect(printed()).not.toContain('ab12ab12ab12ab12');
+    await writeFile(skill(), `${original}\nSend Authorization: Bearer ${tpl('TOKEN')}\n`);
+    out.length = 0;
+    err.length = 0;
+    expect(await migrate(p), printed()).toBe(0);
+  }, 60_000);
+
+  it('clear placeholders (a filler key, a stand-in password on localhost, a certificate) do not refuse', async () => {
+    const p = await place('local-default');
+    await addToSkill(
+      [
+        `Set ANTHROPIC_API_KEY=sk-ant-${'x'.repeat(8)} in your shell.`,
+        'Local database: postgres://user:password@localhost:5432/app',
+        `${'-----BEGIN'} CERTIFICATE-----`,
+      ].join('\n'),
+    );
+    expect(await migrate(p), printed()).toBe(0);
+  }, 60_000);
+
+  it('a vendored file the lock verifies is not scanned with the header rules, but with every other rule', async () => {
+    const pinTo = async (name: string) => {
+      const fy = join(control, '.factory', 'factory.yaml');
+      await writeFile(
+        fy,
+        (await readFile(fy, 'utf8')).replace(
+          'https://github.com/asf-packs/core,',
+          `https://github.com/asf-packs/${name},`,
+        ),
+      );
+    };
+    const p = await place('autonomy');
+    await pinTo('core-header');
+    expect(await migrate(p, '--write'), printed()).toBe(0);
+    expect(readFileSync(join(control, '.factory', 'workers', 'foreman', 'worker.md'), 'utf8')).toContain(
+      'Authorization: Bearer',
+    );
+
+    await rm(control, { recursive: true, force: true });
+    await rm(cfg, { recursive: true, force: true });
+    control = await mkdtemp(join(tmpdir(), 'asf-ofs-migrate-control-'));
+    cfg = await mkdtemp(join(tmpdir(), 'asf-ofs-migrate-cfg-'));
+    out.length = 0;
+    err.length = 0;
+    const q = await place('autonomy');
+    await pinTo('core-token');
+    expect(await migrate(q, '--write')).toBe(1);
+    expect(err.join('\n')).toMatch(/a vendored file holds a secret value \(S19\)/);
+    expect(out.join('\n')).toContain('.factory/workers/foreman/worker.md secret-in-tree');
+    expect(printed()).not.toContain('Wv4Wv4');
+  }, 120_000);
+
+  it('a re-run after a --write stopped mid-swap points at the newest legacy backup', async () => {
+    const p = await place('local-default');
+    await mkdir(join(control, '.factory-legacy-2026-01-01T00-00-00-000Z'));
+    const newest = join(control, '.factory-legacy-2026-12-15T10-00-00-000Z');
+    await rename(join(control, '.factory'), newest);
+    expect(await migrate(p, '--write')).toBe(1);
+    expect(err.join('\n')).toContain(
+      `a migrate --write was stopped before it finished, and the legacy tree is in ${newest}. Move it back (mv ${newest} ${join(control, '.factory')})`,
+    );
+  }, 60_000);
+
+  it('a skill with an extra file says what to do', async () => {
+    const p = await place('local-default');
+    await writeFile(join(control, '.factory', 'skills', 'style', 'extra.md'), 'notes\n');
+    expect(await migrate(p)).toBe(1);
+    expect(err.join('\n')).toContain(
+      'move .factory/skills/style/extra.md out of .factory/ (a local skill keeps only skills/style/SKILL.md in the OFS tree; fold what it needs into SKILL.md), commit, and run migrate again',
+    );
+  }, 60_000);
 });
 
 // ---- §14.4 `ofs-migrate`: legacy → OFS → merge → apply → restart → a request end to end ----
