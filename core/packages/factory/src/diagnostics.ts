@@ -19,6 +19,11 @@ export const FACTORY_CODES = [
   'nested-factory-root',
   'case-duplicate',
   'unknown-stage-file',
+  // WP6a, A3 secret bindings and trust anchors (§7.2, §7.3, §10 S23, S25)
+  'secret-use-mismatch',
+  'secret-host-not-allowed',
+  'outside-host-trust',
+  'moved-to-code',
 ] as const;
 export type FactoryCode = (typeof FACTORY_CODES)[number];
 
@@ -43,6 +48,11 @@ const LAYER: Readonly<Record<FactoryCode, FactoryLayer>> = {
   'nested-factory-root': 'resolve',
   'case-duplicate': 'resolve',
   'unknown-stage-file': 'resolve',
+  'secret-use-mismatch': 'resolve',
+  'secret-host-not-allowed': 'resolve',
+  'outside-host-trust': 'resolve',
+  // §6.10 gives `moved-to-code` no layer; a code-side trust anchor is a resolve-time refusal.
+  'moved-to-code': 'resolve',
 };
 
 export function diag(
