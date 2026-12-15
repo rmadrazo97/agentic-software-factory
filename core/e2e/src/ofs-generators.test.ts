@@ -6,7 +6,8 @@
 // OFS trees (WP6b).
 import { validateFactory } from '@asf/spec';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { OFS_UNMAPPED, OfsGenerator, validateOfsTree } from './support/ofs-repo.js';
+import { parse } from 'yaml';
+import { initAnswers, OFS_UNMAPPED, OfsGenerator, PACK_REF, validateOfsTree } from './support/ofs-repo.js';
 import { appFiles, type FactoryOptions, REPO, STRANGER } from './support/repo.js';
 
 const COMMIT = 'a'.repeat(40);
@@ -95,17 +96,64 @@ describe('WP8a: the e2e generators write OFS trees whose effective configuration
     }
   });
 
-  it('the generator writes what `factory init --no-lock` writes, with no lock', async () => {
-    const files = await gen.appFiles({});
-    expect(files['.factory/factory.lock']).toBeUndefined();
+  it('with no option on the seat route, the tree is exactly what `factory init --no-lock` writes', async () => {
+    const files = await gen.appFiles({ route: 'seat' });
+    const init = await gen.init(initAnswers({ route: 'seat' }));
+    const factory = Object.fromEntries(
+      Object.entries(files)
+        .filter(([p]) => p.startsWith('.factory/'))
+        .map(([p, t]) => [p.slice('.factory/'.length), t]),
+    );
+    expect(factory).toStrictEqual(Object.fromEntries(init));
+    expect(factory['factory.lock']).toBeUndefined();
     for (const p of [
-      '.factory/automations/development/automation.md',
-      '.factory/automations/attended/automation.md',
-      '.factory/runners/sandbox.yaml',
-      '.factory/workers/triage/worker.md',
-      '.factory/x-asf/packs/core/blueprint.yaml',
+      'automations/development/automation.md',
+      'automations/attended/automation.md',
+      'runners/sandbox.yaml',
+      'workers/triage/worker.md',
+      'x-asf/packs/core/blueprint.yaml',
     ]) {
-      expect(files[p], p).toBeDefined();
+      expect(factory[p], p).toBeDefined();
     }
+  });
+
+  // Options the effective configuration of a lock-less tree cannot show (no pack is resolved): the
+  // tree itself must carry them.
+  it('packUrl is x-asf.packs.core.git', async () => {
+    const url = 'https://github.com/asf-packs/core-next';
+    const f = parse((await gen.appFiles({ packUrl: url }))['.factory/factory.yaml'] as string);
+    expect(f['x-asf'].packs.core.git).toBe(url);
+  });
+
+  it('securityPack pins and vendors the security pack', async () => {
+    const files = await gen.appFiles({ securityPack: true });
+    const f = parse(files['.factory/factory.yaml'] as string);
+    expect(f['x-asf'].packs.security).toEqual({ git: 'https://github.com/asf-packs/security', ref: PACK_REF });
+    for (const p of [
+      'workers/scanner/worker.md',
+      'skills/security-scan/SKILL.md',
+      'x-asf/packs/security/blueprint.yaml',
+    ]) {
+      expect(files[`.factory/${p}`], p).toBeDefined();
+    }
+    expect(Object.keys(f.blueprint.stages)).toContain('scan-scanner');
+    const none = await gen.appFiles({});
+    expect(parse(none['.factory/factory.yaml'] as string)['x-asf'].packs.security).toBeUndefined();
+    expect(none['.factory/workers/scanner/worker.md']).toBeUndefined();
+  });
+
+  it('newProductPack pins and vendors the new-product pack', async () => {
+    const files = await gen.appFiles({ newProductPack: true });
+    const f = parse(files['.factory/factory.yaml'] as string);
+    expect(f['x-asf'].packs['new-product']).toEqual({
+      git: 'https://github.com/asf-packs/new-product',
+      ref: PACK_REF,
+    });
+    expect(files['.factory/skills/new-product-new-product/SKILL.md']).toBeDefined();
+    expect((await gen.appFiles({}))['.factory/skills/new-product-new-product/SKILL.md']).toBeUndefined();
+  });
+
+  it('a FactoryOptions key the generator does not know is refused', async () => {
+    await expect(gen.appFiles({ surprise: 1 } as FactoryOptions)).rejects.toThrow('surprise');
   });
 });

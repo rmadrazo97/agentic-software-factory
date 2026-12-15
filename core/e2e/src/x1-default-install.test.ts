@@ -274,11 +274,12 @@ import {
 import { toolInputJsonSchema } from '@asf/mcp';
 import { corePack } from '@asf/pack-core';
 import { MODULE_ORDER } from '@asf/service';
+import { validateFactory } from '@asf/spec';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { dropTemplates, hasDatabase } from './support/db.js';
 import { OfsGenerator, validateOfsTree } from './support/ofs-repo.js';
-import { REPO } from './support/repo.js';
+import { appFiles, REPO } from './support/repo.js';
 import { World } from './support/world.js';
 
 const CORE = fileURLToPath(new URL('../../', import.meta.url));
@@ -373,6 +374,13 @@ describe('inv-X-1: the default install serves what v0.8 serves', () => {
       const files = await gen.appFiles({ route: 'anthropic-api' });
       const report = validateOfsTree(files, { commit: 'a'.repeat(40), controlRepo: REPO });
       expect(report.problems).toEqual([]);
+      // Until WP9 removes it, the legacy reader of the legacy fixture is pinned to the same answer.
+      const legacy = validateFactory(
+        new Map(Object.entries(appFiles({ route: 'anthropic-api' })).map(([k, v]) => [k, Buffer.from(v)] as const)),
+        { commit: 'a'.repeat(40), controlRepo: REPO },
+      );
+      expect(legacy.problems).toEqual([]);
+      expect(legacy.config).toStrictEqual(report.config);
       expect(report.config).toMatchSnapshot();
     } finally {
       await gen.close();

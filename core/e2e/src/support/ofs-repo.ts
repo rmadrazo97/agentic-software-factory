@@ -49,7 +49,7 @@ const OFFICIAL = (alias: OfsPackAlias) => `https://github.com/asf-packs/${alias}
  * its tag (§8.2), so this is not the legacy generator's `v0.1.0`. A lock-less tree resolves no pack,
  * so the ref is in no effective configuration.
  */
-const PACK_REF = 'v0.9.0';
+export const PACK_REF = 'v0.9.0';
 const GIT_ENV = {
   GIT_AUTHOR_NAME: 'Test',
   GIT_AUTHOR_EMAIL: 'test@example.invalid',
@@ -74,6 +74,42 @@ export const OFS_UNMAPPED = ['lock', 'packPolicies', 'mapApps', 'mapPolicyApps',
 
 type Obj = Record<string, unknown>;
 
+/**
+ * Every `FactoryOptions` key and whether `applyOptions` maps it. `satisfies` makes a new field a
+ * compile error here until it is mapped or listed as unmapped; `appFiles` refuses any other key.
+ */
+const OPTION_KEYS = {
+  timeoutMinutes: true,
+  maxOpenPRs: true,
+  foreignApp: true,
+  lock: false,
+  packPolicies: false,
+  packUrl: true,
+  require: true,
+  autoMerge: true,
+  raiseTools: true,
+  sandbox: true,
+  sandboxCeilings: true,
+  route: true,
+  maxTurns: true,
+  maxBudgetUsd: true,
+  ceilingBudgetUsd: true,
+  monthlyBudgetUsd: true,
+  price: true,
+  levels: true,
+  appTriggers: true,
+  reviews: true,
+  nextRunner: true,
+  noApps: true,
+  securityPack: true,
+  scanLanes: true,
+  chatHistory: true,
+  mapApps: false,
+  mapPolicyApps: false,
+  mapAreas: false,
+  newProductPack: true,
+} as const satisfies Record<keyof FactoryOptions, boolean>;
+
 /** Setup's answers for `factory init` (`InitAnswersSchema`) that `o` decides. */
 export function initAnswers(o: FactoryOptions = {}): Obj {
   const route = o.route ?? E2E_ROUTE;
@@ -96,26 +132,31 @@ export function initAnswers(o: FactoryOptions = {}): Obj {
 
 /**
  * Runs `factory init --no-lock` against pack repos a FakeForge serves (the real `packs/*` files and
- * their `build:ofs` output, tagged `v0.1.0`). One per test file; `close()` removes it all.
+ * their `build:ofs` output, tagged `PACK_REF`). One per test file; `close()` removes it all.
  */
 export class OfsGenerator {
   private readonly cache = new Map<string, Promise<Map<string, string>>>();
   private constructor(
     private readonly forge: FakeForge,
     private readonly home: string,
-    private readonly origins: ReadonlyMap<string, string>,
+    private readonly origins: Map<string, string>,
   ) {}
 
   static async create(): Promise<OfsGenerator> {
     const forge = new FakeForge();
     const home = await mkdtemp(join(tmpdir(), 'asf-ofs-gen-home-'));
-    const origins = new Map<string, string>();
-    for (const alias of ['core', 'security', 'new-product'] as const) {
-      const repo: Repo = { owner: 'asf-packs', name: alias };
-      await forge.addPackRepo(repo, ofsPackFiles(alias), PACK_REF);
-      origins.set(OFFICIAL(alias), forge.originDir(repo));
+    const gen = new OfsGenerator(forge, home, new Map());
+    try {
+      for (const alias of ['core', 'security', 'new-product'] as const) {
+        const repo: Repo = { owner: 'asf-packs', name: alias };
+        await forge.addPackRepo(repo, ofsPackFiles(alias), PACK_REF);
+        gen.origins.set(OFFICIAL(alias), forge.originDir(repo));
+      }
+    } catch (e) {
+      await gen.close();
+      throw e;
     }
-    return new OfsGenerator(forge, home, origins);
+    return gen;
   }
 
   async close(): Promise<void> {
@@ -154,6 +195,8 @@ export class OfsGenerator {
       PATH: process.env.PATH ?? '',
       HOME: this.home,
       ...GIT_ENV,
+      // Only the local pack origins: no network transport, whatever a URL says.
+      GIT_ALLOW_PROTOCOL: 'file',
       GIT_CONFIG_COUNT: String(entries.length),
     };
     entries.forEach(([from, origin], i) => {
@@ -176,6 +219,8 @@ export class OfsGenerator {
    * every option of `o` set at its OFS home. Throws on an option in `OFS_UNMAPPED`.
    */
   async appFiles(o: FactoryOptions = {}): Promise<Record<string, string>> {
+    const unknown = Object.keys(o).filter((k) => !Object.hasOwn(OPTION_KEYS, k));
+    if (unknown.length > 0) throw new Error(`FactoryOptions ${unknown.join(', ')} unknown to the OFS generator`);
     const unmapped = OFS_UNMAPPED.filter((k) => o[k] !== undefined);
     if (unmapped.length > 0) throw new Error(`no OFS home for FactoryOptions ${unmapped.join(', ')} (plan-ofs §16)`);
     const tree = applyOptions(await this.init(initAnswers(o)), o);
@@ -225,12 +270,11 @@ export function applyOptions(tree: Map<string, string>, o: FactoryOptions): Map<
   const doc = parseDocument(tree.get('factory.yaml') as string);
   const set = (path: readonly (string | number)[], v: unknown) => doc.setIn(path, doc.createNode(v));
 
+  // Only what an option sets is written: with no option (and the seat route) the tree is init's.
   // ---- §5.1: the runners ----
-  set(['workerDefaults', 'x-asf', 'limits'], {
-    maxTurns: o.maxTurns ?? 60,
-    timeoutMinutes: o.timeoutMinutes ?? 45,
-    ...(keyed ? { maxBudgetUsd: o.maxBudgetUsd ?? 6 } : {}),
-  });
+  if (o.maxTurns !== undefined) set(['workerDefaults', 'x-asf', 'limits', 'maxTurns'], o.maxTurns);
+  if (o.timeoutMinutes !== undefined) set(['workerDefaults', 'x-asf', 'limits', 'timeoutMinutes'], o.timeoutMinutes);
+  if (keyed) set(['workerDefaults', 'x-asf', 'limits', 'maxBudgetUsd'], o.maxBudgetUsd ?? 6);
   if (o.nextRunner) {
     set(['x-asf', 'nextRunner'], {
       harness: { type: 'claude-code', version: PIN },
@@ -243,94 +287,71 @@ export function applyOptions(tree: Map<string, string>, o: FactoryOptions): Map<
     });
   }
   // §5.6: egress and allowHosts → networkPolicy; isolation → the runner's x-asf.
-  const egress = o.sandbox?.egress ?? 'package-mirrors';
-  const hosts = o.sandbox?.allowHosts;
-  set(
-    ['networkPolicy'],
-    egress === 'open'
-      ? null
-      : egress === 'none'
-        ? hosts
-          ? { allowedHosts: hosts }
-          : {}
-        : { allowedHosts: hosts ?? [], 'x-asf': { packageMirrors: true } },
-  );
+  if (o.sandbox?.egress !== undefined || o.sandbox?.allowHosts !== undefined) {
+    const egress = o.sandbox.egress ?? 'package-mirrors';
+    const hosts = o.sandbox.allowHosts;
+    set(
+      ['networkPolicy'],
+      egress === 'open'
+        ? null
+        : egress === 'none'
+          ? hosts
+            ? { allowedHosts: hosts }
+            : {}
+          : { allowedHosts: hosts ?? [], 'x-asf': { packageMirrors: true } },
+    );
+  }
   if (o.sandbox?.isolation !== undefined) {
     const runner = parse(tree.get('runners/sandbox.yaml') as string) as Obj;
     runner['x-asf'] = { ...((runner['x-asf'] as Obj | undefined) ?? {}), isolation: o.sandbox.isolation };
     tree.set('runners/sandbox.yaml', stringify(runner));
   }
 
-  // ---- §5.5: the model map; the plan is the harness auth ----
+  // ---- §5.5: the model map; the plan is the harness auth (init writes the seat route) ----
   if (keyed) {
     const secret = KEY_SECRET[route === 'openrouter' ? 'openrouter' : 'anthropic'];
     set(['workerDefaults', 'harness', 'auth'], { source: 'secret', secretName: secret });
     set(['secrets'], [secret]);
+    if (route === 'openrouter') set(['x-asf', 'models', 'provider'], 'openrouter');
+    const model = route === 'openrouter' ? OPENROUTER_MODEL : MODEL_ID;
+    const price = o.price === undefined ? E2E_PRICE : o.price;
+    const month = o.monthlyBudgetUsd === undefined ? 300 : o.monthlyBudgetUsd;
+    if (price) set(['x-asf', 'models', 'prices'], { [model]: price });
+    if (month !== null) set(['x-asf', 'models', 'monthlyBudgetUsd'], month);
   }
-  const model = route === 'openrouter' ? OPENROUTER_MODEL : MODEL_ID;
-  const price = o.price === undefined ? E2E_PRICE : o.price;
-  const month = o.monthlyBudgetUsd === undefined ? 300 : o.monthlyBudgetUsd;
-  set(['x-asf', 'models'], {
-    provider: route === 'openrouter' ? 'openrouter' : 'anthropic',
-    tiers: { 'tier/coding-mid': model },
-    ...(keyed && price ? { prices: { [model]: price } } : {}),
-    ...(keyed && month !== null ? { monthlyBudgetUsd: month } : {}),
-  });
 
   // ---- §5.1: the packs ----
   if (o.packUrl !== undefined) set(['x-asf', 'packs', 'core', 'git'], o.packUrl);
 
   // ---- §5.1 apps + §5.2 app gates ----
-  const apps = o.noApps
-    ? {}
-    : {
-        [APP]: {
-          triggers: o.appTriggers ?? ['request'],
-          ...(o.reviews ? { reviews: o.reviews } : {}),
-        },
-      };
-  set(
-    ['repositories'],
-    [
-      { owner: REPO.owner, name: REPO.name, ...(o.noApps ? {} : { 'x-asf': { apps } }) },
-      ...(o.foreignApp
-        ? [
-            {
-              owner: o.foreignApp.owner,
-              name: o.foreignApp.name,
-              'x-asf': { apps: { 'their-app': { triggers: ['request'] } } },
-            },
-          ]
-        : []),
-    ],
-  );
+  const gate = ['repositories', 0, 'x-asf', 'apps', APP];
+  if (o.noApps) doc.deleteIn(['repositories', 0, 'x-asf']);
+  else {
+    if (o.appTriggers !== undefined) set([...gate, 'triggers'], o.appTriggers);
+    if (o.reviews !== undefined) set([...gate, 'reviews'], o.reviews);
+  }
+  if (o.foreignApp) {
+    set(['repositories', 1], {
+      owner: o.foreignApp.owner,
+      name: o.foreignApp.name,
+      'x-asf': { apps: { 'their-app': { triggers: ['request'] } } },
+    });
+  }
 
   // ---- §5.2: the governance block ----
-  set(['x-asf', 'policy', 'mergeTiers'], {
-    ...(o.autoMerge
-      ? {
-          autoMerge: {
-            paths: o.autoMerge.paths,
-            maxLines: o.autoMerge.maxLines,
-            require: o.autoMerge.require,
-            ...(o.autoMerge.mode ? { mode: o.autoMerge.mode } : {}),
-          },
-        }
-      : {}),
-    approveMerge: { maxLines: 200, require: o.require ?? ['factory/verify'] },
-  });
-  const sandboxCeilings = Object.fromEntries(
-    Object.entries(o.sandboxCeilings ?? {}).filter(([, v]) => v !== undefined),
-  );
-  set(['x-asf', 'policy', 'ceilings'], {
-    maxTurns: 80,
-    timeoutMinutes: 60,
-    maxOpenPRs: 3,
-    models: ['tier/coding-mid'],
-    ...(keyed ? { maxBudgetUsd: o.ceilingBudgetUsd ?? 10 } : {}),
-    ...(o.raiseTools ? { tools: ['raise'] } : {}),
-    ...sandboxCeilings,
-  });
+  if (o.autoMerge) {
+    set(['x-asf', 'policy', 'mergeTiers', 'autoMerge'], {
+      paths: o.autoMerge.paths,
+      maxLines: o.autoMerge.maxLines,
+      require: o.autoMerge.require,
+      ...(o.autoMerge.mode ? { mode: o.autoMerge.mode } : {}),
+    });
+  }
+  if (o.require !== undefined) set(['x-asf', 'policy', 'mergeTiers', 'approveMerge', 'require'], o.require);
+  const ceilings = ['x-asf', 'policy', 'ceilings'];
+  if (keyed) set([...ceilings, 'maxBudgetUsd'], o.ceilingBudgetUsd ?? 10);
+  if (o.raiseTools) set([...ceilings, 'tools'], ['raise']);
+  for (const [k, v] of Object.entries(o.sandboxCeilings ?? {})) if (v !== undefined) set([...ceilings, k], v);
   if (o.levels) {
     const levels = Object.fromEntries(
       (['ship', 'build', 'propose'] as const).flatMap((k) => (o.levels?.[k] !== undefined ? [[k, o.levels[k]]] : [])),
@@ -435,6 +456,7 @@ export function validateOfsTree(
   }
   const stages = ((factory?.blueprint as Obj | undefined)?.stages ?? {}) as Record<string, Obj>;
   for (const [name, s] of Object.entries(stages)) {
+    if (s?.['x-asf'] === undefined) continue;
     a.push(...checkXAsf('stage.x-asf.schema.json', s['x-asf'], 'factory.yaml', `blueprint.stages.${name}.x-asf`));
   }
   const fragments: BlueprintFragment[] = [];
@@ -452,6 +474,10 @@ export function validateOfsTree(
       const doc = parseMarkdownResource(file, text, 'asf', [])?.value;
       a.push(...checkXAsf('worker.x-asf.schema.json', doc?.['x-asf'], file, 'x-asf'));
       a.push(...checkProfile('worker.schema.json', doc, file));
+    } else if (/^webhooks\/[^/]+\.yaml$/.test(file)) {
+      const doc = parseYamlResource(file, text, 'asf', [])?.value;
+      if (doc?.['x-asf'] !== undefined) a.push(...checkXAsf('webhook.x-asf.schema.json', doc['x-asf'], file, 'x-asf'));
+      a.push(...checkProfile('webhook.schema.json', doc, file));
     } else if (/^runners\/[^/]+\.yaml$/.test(file)) {
       const doc = parseYamlResource(file, text, 'asf', [])?.value;
       if (doc?.['x-asf'] !== undefined) a.push(...checkXAsf('runner.x-asf.schema.json', doc['x-asf'], file, 'x-asf'));
