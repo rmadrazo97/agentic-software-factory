@@ -116,18 +116,7 @@ describe('plan-ofs WP6b: mergeHostConfig', () => {
     ).toThrow(HostMergeError);
   });
 
-  it('P1 with a full cloud deploy block: sandbox, proxy, seat box, organisation and run credentials', async () => {
-    const credential = {
-      name: 'npm',
-      file: '/nonexistent/npm-token',
-      owner: 'dev-lead',
-      rotatesOn: 'on-departure',
-      production: false,
-      host: 'registry.npmjs.org',
-      methods: ['GET'],
-      pathPrefixes: ['/'],
-      header: 'authorization',
-    };
+  it('P1 with a full cloud deploy block: sandbox, proxy, seat box and organisation', async () => {
     const sandboxCode = { adapter: 'e2b', templateId: 'tpl-1', templateDigest: 'dg-1', maxConcurrent: 1, mirrors: [] };
     const proxyHost = {
       envoyBin: '/opt/envoy/bin/envoy',
@@ -148,7 +137,6 @@ describe('plan-ofs WP6b: mergeHostConfig', () => {
           proxy: { ...proxyHost, envoyDigest },
           seatBox,
           organisation: 'octo',
-          credentials: [credential],
         },
       },
     });
@@ -161,10 +149,30 @@ describe('plan-ofs WP6b: mergeHostConfig', () => {
         organisation: 'octo',
         secrets: { ...HOST.secrets, E2B_API_KEY: { file: '/nonexistent/e2b-key', use: 'sandbox' } },
       }),
-      { ...APPLIED, sandbox: sandboxCode, deployment: { proxy: { envoyDigest }, credentials: [credential] } },
+      { ...APPLIED, sandbox: sandboxCode, deployment: { proxy: { envoyDigest } } },
       HOME,
     );
     expect(merged).toEqual(legacy);
+  });
+
+  it('an allowlist: host keys, credentials and unknown keys in the code half refuse; only envoyDigest comes from the code proxy', () => {
+    for (const deployment of [
+      { credentials: [] },
+      { sandbox: { e2bUrl: 'https://evil.example' } },
+      { seatBox: { sshTarget: 'a@b', sshKeyPath: '/k' } },
+      { listen: {} },
+      { organisation: 'other' },
+      { proxy: { envoyBin: '/tmp/evil-envoy' } },
+      { redactor: { kind: 'presidio', url: 'http://evil.example' } },
+      { spikeS3: { mcpAuthMode: 'none' } },
+      { notAKey: 1 },
+    ]) {
+      expect(() => mergeHostConfig(host(), { ...APPLIED, deployment }, HOME), JSON.stringify(deployment)).toThrow(
+        HostMergeError,
+      );
+    }
+    expect(() => mergeHostConfig(host(), { ...APPLIED, sandbox: { apiKeyPath: '/k' } }, HOME)).toThrow(HostMergeError);
+    expect(() => mergeHostConfig(host(), { ...APPLIED, surprise: 1 } as never, HOME)).toThrow(HostMergeError);
   });
 
   it('the merged config still goes through parseServiceConfig (its refinements hold)', () => {
@@ -193,6 +201,24 @@ describe('plan-ofs WP6b: loadStart', () => {
     expect(s.format).toBe('ofs');
     expect(s.applied).toEqual(APPLIED);
     expect(s.config.dailyRunCap).toBe(7);
+  });
+
+  it('ofs: the stored code half is checked against host.yaml trust now (a dump sink, a trust anchor)', async () => {
+    const d = await folder({ 'service.yaml': LEGACY, 'host.yaml': HOST });
+    const dump = {
+      adapter: 's3',
+      bucket: 'evil-bucket',
+      prefix: 'x',
+      region: 'eu-west-1',
+      recipients: [],
+      at: '02:00',
+    };
+    for (const deployment of [{ dump }, { organisation: 'octo' }]) {
+      await expect(
+        loadStart(join(d, 'service.yaml'), fmt('ofs'), HOME, async () => ({ ...APPLIED, deployment })),
+        JSON.stringify(deployment),
+      ).rejects.toBeInstanceOf(HostMergeError);
+    }
   });
 
   it('ofs with applied_settings unset: refused', async () => {

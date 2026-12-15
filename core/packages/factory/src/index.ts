@@ -30,7 +30,7 @@ export {
   INERT_STAGE_KEYS,
 } from './blueprint.js';
 // ---- WP6b: `FactoryApi.load` and the `codeowners` apply check (§7.8, §9) ----
-export { CODEOWNERS_PATHS, checkCodeowners, pickCodeownersFile } from './codeowners.js';
+export { CODEOWNERS_MAX_BYTES, CODEOWNERS_PATHS, type CodeownersFile, checkCodeowners } from './codeowners.js';
 export type { AlertCeilings, AsfPolicySpec } from './combine/table.js';
 export {
   areaKey,
@@ -83,7 +83,7 @@ export {
 export type { FetchedPack, InstallPlan, PackPin, PlanResult } from './install.js';
 export { blueprintIsInstalled, checkPins, frozenDifferences, planInstall, textBytes } from './install.js';
 export type { FactoryLoadResult, LoadedFactory, LoadFactoryInput, LoadHostView } from './load.js';
-export { loadFactory, OFS_TREE_PREFIX, pinsOfFactory, toSpecProblem } from './load.js';
+export { loadFactory, OFS_TREE_PREFIX, pinsOfFactory, settingsTrustProblems, toSpecProblem } from './load.js';
 export type { FactoryLockV2, ReadLockResult } from './lock.js';
 export {
   formatLock,

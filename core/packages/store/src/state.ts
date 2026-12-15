@@ -109,11 +109,17 @@ export async function setApplied(
       if (was !== undefined && was !== model) throw new StoreConflictError('version', `model ID of ${tier} changed`);
     }
     const modelMap = { ...current.modelMap, ...i.modelMap };
+    // plan-ofs WP6b (review of #204): once an OFS tree has applied, a legacy apply never writes
+    // (S13 in the store too, in this transaction). A legacy row (format NULL) updates as before.
     const rows = await t.query(
-      `UPDATE factory_state SET control_repo = $1, applied_commit = $2, model_map = $3 WHERE id = 1
+      `UPDATE factory_state SET control_repo = $1, applied_commit = $2, model_map = $3
+       WHERE id = 1 AND format IS DISTINCT FROM 'ofs'
        RETURNING ${FACTORY_COLUMNS}`,
       [encodeRepo(i.controlRepo), i.commit, JSON.stringify(modelMap)],
     );
+    if (rows.length === 0) {
+      throw new StoreConflictError('state', 'an OFS tree is applied; a legacy tree cannot be applied over it');
+    }
     await appendLog(t, {
       event: 'config.applied',
       data: { commit: i.commit },

@@ -1,67 +1,80 @@
 // plan-ofs WP6b (§7.8, §10 S26): the `codeowners` apply check. The forge enforces owner review of
 // every `.factory/**` change (CODEOWNERS + the committed ruleset), and apply checks that the
 // enforcement is in place: the CODEOWNERS file GitHub uses (the first of `.github/CODEOWNERS`,
-// `CODEOWNERS`, `docs/CODEOWNERS`) must exist and hold exactly one rule, `* @<owner>`, where the
-// owner is `host.yaml owner.login` (a trust anchor, so the repo cannot name another owner). Comment
-// and blank lines are allowed. Anything else refuses the commit (`codeowners-changed`); the last
-// valid config stays. Pure.
+// `CODEOWNERS`, `docs/CODEOWNERS` present at the commit) must be a regular file that holds exactly
+// one rule, `* @<owner>`, where the owner is `host.yaml owner.login` (a trust anchor, so the repo
+// cannot name another owner). Comment and blank lines are allowed. Anything else refuses the commit
+// (`codeowners-changed`); the last valid config stays. Pure: the caller reads the file.
+//
+// Strict on purpose (review of #204): the first present location decides. A file there that is too
+// large, unreadable, not a regular file (a symbolic link) or not plain ASCII text refuses; it never
+// falls through to the next location. The bytes are decoded as fatal UTF-8 with no BOM stripping,
+// and every line must match one regex: no trimming, no lenient whitespace. Interim (owner Q10):
+// `docs/CODEOWNERS` in effect refuses too, until §9 makes that path always-human.
 //
 // This ports the rule of setup's `codeowners` check (`service/src/gates/codeowners.ts`, used by
 // `poc-setup.sh`), made strict as §7.8 says ("any rule other than `* @<host owner.login>`"): setup's
-// check also accepts more rules that name only the owner. The two meet in WP8b, when setup moves onto
-// this one.
+// check also accepts more rules that name only the owner. The two meet in WP8b.
 import { diag, type FactoryDiagnostic } from './diagnostics.js';
 
 /** Where GitHub looks, in its order: the first one present is the one it uses. */
 export const CODEOWNERS_PATHS = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'] as const;
-
-/** The file GitHub would use, from the bytes read at the applied commit; null when none exists. */
-export function pickCodeownersFile(
-  read: ReadonlyMap<string, Uint8Array | string | null>,
-): { path: string; text: string } | null {
-  for (const path of CODEOWNERS_PATHS) {
-    const v = read.get(path);
-    if (v === undefined || v === null) continue;
-    return { path, text: typeof v === 'string' ? v : new TextDecoder().decode(v) };
-  }
-  return null;
-}
+/** The largest CODEOWNERS file apply reads (GitHub's own limit is 3 MB; a real one is a few lines). */
+export const CODEOWNERS_MAX_BYTES = 64 * 1024;
 
 /**
- * §7.8: `file` (the CODEOWNERS file GitHub uses, null when there is none) holds exactly `* @<owner>`
- * (case-insensitive login), with any number of comment or blank lines. One `codeowners-changed` error
- * names the first difference; it never quotes another login.
+ * The CODEOWNERS file in effect at the commit, as the caller read it: the first location present,
+ * with its bytes, or why it could not be read (`refused`); null when no location holds anything.
  */
-export function checkCodeowners(file: { path: string; text: string } | null, ownerLogin: string): FactoryDiagnostic[] {
-  const fix = `make the CODEOWNERS file GitHub uses hold the one rule \`* @${ownerLogin}\` (the host's owner)`;
-  if (!file) {
-    return [diag('codeowners-changed', 'CODEOWNERS', 'the control repo has no CODEOWNERS file GitHub would use', fix)];
+export type CodeownersFile = { path: string; bytes: Uint8Array } | { path: string; refused: string } | null;
+
+/** A GitHub login (the same shape `host.yaml owner.login` has). */
+const LOGIN = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})';
+/** One line: blank, a comment, or the one rule. Nothing else, and no other whitespace. */
+const LINE_RE = new RegExp(`^(?:|#[\\x20-\\x7e\\t]*|\\* @(${LOGIN}))$`);
+/** Printable ASCII, tab, CR and LF only. */
+const TEXT_RE = /^[\x20-\x7e\t\r\n]*$/;
+
+/**
+ * §7.8: `file` holds exactly `* @<owner>` (case-insensitive login), with any number of comment or
+ * blank lines (LF or CRLF). One `codeowners-changed` error names the first difference; it never
+ * quotes another login.
+ */
+export function checkCodeowners(file: CodeownersFile, ownerLogin: string): FactoryDiagnostic[] {
+  const fix = `make .github/CODEOWNERS a regular text file holding the one rule \`* @${ownerLogin}\` (the host's owner)`;
+  const refuse = (path: string, message: string, line?: number): FactoryDiagnostic[] => [
+    diag('codeowners-changed', path, message, fix, line === undefined ? {} : { line }),
+  ];
+  if (!file) return refuse('CODEOWNERS', 'the control repo has no CODEOWNERS file GitHub would use');
+  if ('refused' in file) return refuse(file.path, `${file.path} cannot be checked: ${file.refused}`);
+  if (file.path === 'docs/CODEOWNERS') {
+    return refuse(
+      file.path,
+      'the CODEOWNERS file in effect is docs/CODEOWNERS; apply accepts .github/CODEOWNERS or CODEOWNERS',
+    );
   }
-  const want = `@${ownerLogin}`.toLowerCase();
-  const rules: { line: number; pattern: string; owners: string[] }[] = [];
-  file.text.split(/\r?\n/).forEach((raw, idx) => {
-    const text = raw.replace(/(^|\s)#.*$/, '').trim();
-    if (!text) return;
-    const [pattern = '', ...owners] = text.split(/\s+/);
-    rules.push({ line: idx + 1, pattern, owners });
-  });
-  const bad = rules.find((r) => r.pattern !== '*' || r.owners.length !== 1 || r.owners[0]?.toLowerCase() !== want);
-  if (bad) {
-    return [
-      diag('codeowners-changed', file.path, `${file.path} line ${bad.line} is not the one rule \`* @<owner>\``, fix, {
-        line: bad.line,
-      }),
-    ];
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.bytes);
+  } catch {
+    return refuse(file.path, `${file.path} is not UTF-8 text`);
   }
-  if (rules.length !== 1) {
-    return [
-      diag(
-        'codeowners-changed',
-        file.path,
-        rules.length === 0 ? `${file.path} holds no rule` : `${file.path} repeats the rule`,
-        fix,
-      ),
-    ];
+  if (!TEXT_RE.test(text)) return refuse(file.path, `${file.path} holds a character other than printable ASCII`);
+  const want = ownerLogin.toLowerCase();
+  let rules = 0;
+  const lines = text.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  for (const [idx, raw] of lines.entries()) {
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+    const m = LINE_RE.exec(line);
+    if (!m) return refuse(file.path, `${file.path} line ${idx + 1} is not the one rule \`* @<owner>\``, idx + 1);
+    if (m[1] === undefined) continue;
+    if (m[1].toLowerCase() !== want) {
+      return refuse(file.path, `${file.path} line ${idx + 1} names an owner other than the host's`, idx + 1);
+    }
+    rules++;
   }
+  if (rules !== 1)
+    return refuse(file.path, rules === 0 ? `${file.path} holds no rule` : `${file.path} repeats the rule`);
   return [];
 }

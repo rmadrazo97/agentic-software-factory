@@ -158,6 +158,16 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       await isForgeError(f.readProtectedTree(r, '.factory/', 'f'.repeat(40)), 'not-found');
     });
 
+    // plan-ofs WP6b (§8.1): `resolveTag`, asked of the forge itself.
+    it('resolveTag peels an annotated tag to its commit; an unknown or bad tag is not-found', async (t) => {
+      if (!env.arrangeTag) return t.skip();
+      const tag = `v0.0.${Math.floor(Math.random() * 1e6)}`;
+      const { commit } = await env.arrangeTag(tag, { 'tagged.txt': 'x\n' });
+      expect(await f.resolveTag(r, tag)).toBe(commit);
+      await isForgeError(f.resolveTag(r, `v9.9.${Math.floor(Math.random() * 1e6)}`), 'not-found');
+      await isForgeError(f.resolveTag(r, 'bad..name'), 'not-found');
+    });
+
     it('push refuses outside factory/** and changes nothing', async () => {
       const { gitDir } = await f.mirror(r);
       const before = await f.defaultBranch(r);

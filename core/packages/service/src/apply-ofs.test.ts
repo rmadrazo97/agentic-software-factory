@@ -1,7 +1,10 @@
 // plan-ofs WP6b: the format detection, the legacy path left exactly as it was (the same forge and
 // store calls, no tree read), `legacy-format-downgrade` (S13) and `host-not-migrated`. The whole OFS
 // apply (S10, S26, the restart on host.yaml) runs in e2e/src/ofs-install.test.ts against real packs.
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { FactoryFormat, FactoryState, Repo, Store } from '@asf/api';
@@ -9,7 +12,7 @@ import { FakeForge } from '@asf/seams/fakes';
 import { spec } from '@asf/spec';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createAppliedConfig } from './apply.js';
-import { restartNeededKeys, treeFormatOf } from './apply-ofs.js';
+import { readCodeownersAt, restartNeededKeys, treeFormatOf } from './apply-ofs.js';
 import type { ServiceLogger } from './context.js';
 
 const FIXTURE = fileURLToPath(new URL('../../spec/src/testing/fixtures/v0.1/.factory/', import.meta.url));
@@ -217,5 +220,55 @@ describe('the OFS branch refusals', () => {
       expect(calls).not.toContain('store.setAppliedOfs');
       expect(applied.format()).toBe('legacy');
     }
+  });
+});
+
+describe('readCodeownersAt (§7.8, review of #204): the first present location decides', () => {
+  const ENV = {
+    PATH: process.env.PATH ?? '',
+    GIT_AUTHOR_NAME: 'T',
+    GIT_AUTHOR_EMAIL: 't@example.invalid',
+    GIT_COMMITTER_NAME: 'T',
+    GIT_COMMITTER_EMAIL: 't@example.invalid',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+  };
+  let dir: string;
+  const g = (...a: string[]) => execFileSync('git', a, { cwd: dir, env: ENV }).toString().trim();
+  const at = async (files: Record<string, string>, link?: [string, string]) => {
+    dir = await mkdtemp(join(tmpdir(), 'asf-codeowners-'));
+    g('init', '-q', '-b', 'main');
+    for (const [p, t] of Object.entries(files)) {
+      await mkdir(join(dir, p, '..'), { recursive: true });
+      await writeFile(join(dir, p), t);
+    }
+    if (link) {
+      await mkdir(join(dir, link[1], '..'), { recursive: true });
+      await symlink(link[0], join(dir, link[1]));
+    }
+    g('add', '-A');
+    g('commit', '-qm', 'c');
+    const commit = g('rev-parse', 'HEAD');
+    const read = await readCodeownersAt({ mirror: async () => ({ gitDir: join(dir, '.git') }) }, REPO, commit);
+    await rm(dir, { recursive: true, force: true });
+    return read;
+  };
+
+  it('reads .github/CODEOWNERS first, then the root; none is null', async () => {
+    expect(await at({ '.github/CODEOWNERS': '* @owner\n', CODEOWNERS: '* @x\n' })).toMatchObject({
+      path: '.github/CODEOWNERS',
+    });
+    expect(await at({ CODEOWNERS: '* @owner\n' })).toMatchObject({ path: 'CODEOWNERS' });
+    expect(await at({ 'README.md': 'r\n' })).toBeNull();
+  });
+
+  it('a symbolic link or an oversize file at the first location refuses; it never falls through', async () => {
+    const linked = await at({ CODEOWNERS: '* @owner\n', 'elsewhere.txt': '* @owner\n' }, [
+      '../elsewhere.txt',
+      '.github/CODEOWNERS',
+    ]);
+    expect(linked).toEqual({ path: '.github/CODEOWNERS', refused: 'it is not a regular file' });
+    const big = await at({ '.github/CODEOWNERS': `# ${'x'.repeat(70 * 1024)}\n* @owner\n`, CODEOWNERS: '* @owner\n' });
+    expect(big).toEqual({ path: '.github/CODEOWNERS', refused: 'it is too large' });
   });
 });
