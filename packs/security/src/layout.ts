@@ -47,8 +47,9 @@ export const PACK_TOP_LEVEL = [
   'agents',
   'skills',
   'templates',
-  // plan-ofs WP3: the pack's OFS fragments (`ofs/blueprint.yaml`; WP4 builds the rest).
+  // plan-ofs WP3, WP4: the pack's OFS fragments and assets, built by `build:ofs` (pack-core).
   'ofs',
+  'x-asf',
   'golden',
   'scripts',
   'src',

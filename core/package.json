@@ -20,6 +20,7 @@
     "depcruise": "depcruise --config .dependency-cruiser.cjs packages e2e ../packs/core ../packs/security ../packs/new-product",
     "licence-gate": "bash scripts/licence-gate.sh",
     "test": "vitest run --config vitest.workspace.ts",
+    "test:ofs-packs": "vitest run --config scripts/ofs-packs/vitest.config.ts",
     "validate:examples": "bash scripts/validate-examples.sh",
     "conformance": "bash scripts/conformance.sh",
     "check": "pnpm run build && pnpm run lint && pnpm run depcruise && pnpm run licence-gate"

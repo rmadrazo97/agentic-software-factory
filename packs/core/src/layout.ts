@@ -164,6 +164,8 @@ export const KIT_COMPOSITION: Readonly<Record<PackKitStepKind, readonly KitSourc
   ask: ['ask', 'card:answer', 'skill:answer'],
 };
 export const SESSION_COMPOSITION: readonly KitSource[] = ['session'];
+/** Autonomy AU-4: the review agent's kit text (`CorePack.autonomy.review`). */
+export const REVIEW_COMPOSITION: readonly KitSource[] = ['run', 'skill:review'];
 
 /** Kit parts that must tell the agent to read its input from `get_step_input`. */
 export const KIT_PARTS_NAMING_TOOL: readonly KitPart[] = ['run', 'session', 'scan', 'ask'];

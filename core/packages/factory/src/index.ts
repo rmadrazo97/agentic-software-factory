@@ -86,6 +86,33 @@ export {
   selectRoute,
   usdProblem,
 } from './model-route.js';
+export type { PackCheckProblem } from './pack-check.js';
+export { checkVendoredPacks, SYNTHETIC_RUNNER, syntheticFactory } from './pack-check.js';
+export type {
+  PackFromVendoredResult,
+  VendoredFiles,
+  VendoredLock,
+  VendoredLockPack,
+  VendoredPacks,
+  VendoredPin,
+} from './pack-from-vendored.js';
+export {
+  addOnPackFromVendored,
+  CHECKS_SKILL_DIR,
+  CORE_SKILL_DIRS,
+  composeVendoredStage,
+  corePackFromVendored,
+  KIT_STAGES,
+  NEW_PRODUCT_SKILL_DIR,
+  newProductFilesFromVendored,
+  ONBOARD_SCRIPTS_DIR,
+  packFromVendored,
+  REVIEW_STAGE,
+  SCAN_STAGE_FILE,
+  SESSION_STAGE,
+  SIBLING_STAGES,
+  trimBlankLines,
+} from './pack-from-vendored.js';
 export type { AsfPredicate } from './predicates.js';
 export { ASF_PREDICATE_KEYS, ASF_PREDICATES, ASF_RUN_ENDED } from './predicates.js';
 export type {
@@ -118,6 +145,17 @@ export {
   X_ASF_SCHEMA_FILES,
   xAsfAjv,
 } from './schemas.js';
+export type { OfsPack } from './vendor.js';
+export {
+  OFS_PACKS,
+  PACK_BLUEPRINT,
+  PACK_OFS_DIRS,
+  PACK_OFS_MANIFEST,
+  vendoredAssets,
+  vendoredBlueprint,
+  vendoredPath,
+  vendorPack,
+} from './vendor.js';
 export type {
   AsfView,
   RunnerSandbox,

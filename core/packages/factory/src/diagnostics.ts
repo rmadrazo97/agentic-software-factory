@@ -74,6 +74,9 @@ export const FACTORY_CODES = [
   'secret-host-not-allowed',
   'outside-host-trust',
   'moved-to-code',
+  // A3 the vendored packs (§8.4, §8.6, WP4)
+  'vendored-file-changed',
+  'vendored-pack-invalid',
 ] as const;
 export type FactoryCode = (typeof FACTORY_CODES)[number];
 
@@ -151,6 +154,8 @@ const LAYER: Readonly<Record<FactoryCode, FactoryLayer>> = {
   'outside-host-trust': 'resolve',
   // §6.10 gives `moved-to-code` no layer; a code-side trust anchor is a resolve-time refusal.
   'moved-to-code': 'resolve',
+  'vendored-file-changed': 'resolve',
+  'vendored-pack-invalid': 'resolve',
 };
 
 export function layerOf(code: FactoryCode): FactoryLayer {

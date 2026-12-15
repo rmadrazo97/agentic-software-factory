@@ -26,7 +26,8 @@
     "build": "tsc -b",
     "typecheck": "tsc -b",
     "test": "vitest run --config ../../core/vitest.workspace.ts --project @asf/pack-core",
-    "lint:pack": "node dist/lint.js"
+    "lint:pack": "node dist/lint.js",
+    "build:ofs": "node dist/ofs/cli.js"
   },
   "dependencies": {
     "@asf/api": "workspace:*",
@@ -34,6 +35,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@asf/factory": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
