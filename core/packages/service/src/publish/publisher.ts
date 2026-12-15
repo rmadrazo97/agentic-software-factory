@@ -42,6 +42,7 @@ import { BlobReader, commitExists, commitTree, createScratch, MODE_GITLINK, type
 import { type ChangedLockfile, cooldownNote, lockfileRefusals } from './lockfile-check.js';
 import {
   decisionsOf,
+  learnedLeftOut,
   learnedLines,
   mergedInto,
   type NotePlace,
@@ -115,8 +116,21 @@ const MAX_REPORTED_PATHS = 50;
 
 type Exported = Extract<ExportResult, { ok: true }>;
 
-/** A path in an app's notes folder (`context/`, at the repo root or under an app's root). */
-const CONTEXT_PATH = /(^|\/)context\//u;
+/**
+ * A note of the app: a Markdown file under `context/` at the repo root or at an app root, as
+ * `isReservedNotePath` reads roots (case folded), never a `context/` folder deeper in the code.
+ */
+export function isAppNotePath(path: string, appRoots: readonly string[]): boolean {
+  if (!/\.md$/iu.test(path)) return false;
+  const segs = path.split('/').map((s) => s.toLowerCase());
+  return ['', ...appRoots].some((raw) => {
+    const root = raw
+      .split('/')
+      .filter((s) => s !== '')
+      .map((s) => s.toLowerCase());
+    return root.every((s, i) => segs[i] === s) && segs[root.length] === 'context' && segs.length > root.length + 1;
+  });
+}
 
 /** The paths that differ between a commit and a tree, in git's order; none when git cannot say. */
 async function changedBetween(gitDir: string, from: string, to: string): Promise<string[]> {
@@ -582,9 +596,14 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
             : null;
         // The app's notes the run changes besides the service's own (an agent may edit `context/`): named
         // in the pull request, so the owner sees them before the merge.
-        const noteChanges = (await changedBetween(scratch.gitDir, run.appCommit, exp.tree)).filter(
-          (p) => CONTEXT_PATH.test(p) && !isReservedNotePath(p, roots),
+        // Against the newest base merged into the branch (a conflict fix's, or one before it), so what
+        // others changed on the protected branch is not named as the run's.
+        const since =
+          merge?.base ?? (await mergedInto(scratch.gitDir, run.appCommit, parentCommit))[0] ?? run.appCommit;
+        const noteChanges = (await changedBetween(scratch.gitDir, since, exp.tree)).filter(
+          (p) => isAppNotePath(p, roots) && !isReservedNotePath(p, roots),
         );
+        const leftOut = learnedLeftOut(extras.report?.learned ?? []);
         const asked = notes?.decisions.length ?? 0;
         const remember = asked > 0 ? { kept, lost: asked - kept } : null;
         const cooldown = await cooldownNote(
@@ -610,6 +629,7 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
               remembers,
               ...(learned && learned.lines.length > 0 ? { learned } : {}),
               ...(noteChanges.length > 0 ? { noteChanges } : {}),
+              ...(leftOut > 0 ? { learnedLeftOut: leftOut } : {}),
               mask: deps.mask,
             }) + cooldown,
           commit,

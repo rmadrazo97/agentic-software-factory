@@ -41,8 +41,33 @@ export const RECENT_NOTE_MAX = 1_200;
 const MORE = '- More is in the pull request.';
 /** The longest a learned line may be once escaped: one that grows past it (much markup) is left out. */
 export const LEARNED_LINE_MAX = 300;
-/** Text that names a web address: a learned line with one is left out, so no note sends a reader anywhere. */
-const URL_LIKE = /[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\b[a-z0-9-]+\.(?:com|net|org|io|dev|app|ai|co)\b/iu;
+/**
+ * The forms of a web address a learned line may not hold: a scheme or one written to dodge a filter
+ * (`x:/`, `hxxp`, `//host`, `mailto:`), an IPv4 address, a punycode name, a dot written as `[.]`,
+ * `(.)` or ` . `, a Markdown link, or a dotted name followed by a path (`bit.ly/x`). A bare dotted
+ * name (`ASP.NET`, `java.io.File`, `socket.io`) is code, and stays.
+ */
+const WEB_ADDRESS: readonly RegExp[] = [
+  /[a-z][a-z0-9+.-]*:\//iu,
+  /hxxps?/iu,
+  /(?:^|[^\w:/])\/\/[a-z0-9]/iu,
+  /\bmailto:/iu,
+  /\b\d{1,3}(?:\.\d{1,3}){3}\b/u,
+  /xn--/iu,
+  /\[\.\]|\(\.\)|\S \. \S/u,
+  /\]\(/u,
+  /\b[\w-]+(?:\.[\w-]+)+\/\S/u,
+];
+
+/** Whether a learned line holds a web address (`WEB_ADDRESS`): such a line is left out. */
+export function holdsWebAddress(text: string): boolean {
+  return WEB_ADDRESS.some((re) => re.test(text));
+}
+
+/** How many of a step's learned lines (the first `learnedMax`) are left out for a web address. */
+export function learnedLeftOut(learned: readonly string[]): number {
+  return learned.slice(0, STEP_LIMITS.learnedMax).filter(holdsWebAddress).length;
+}
 /** The prefix of a learned line in a recent note: the only lines a public app's note keeps. */
 export const LEARNED_PREFIX = '- Learned: ';
 
@@ -119,8 +144,8 @@ export function recentNote(
   const open = brief.questions.map((q) => maskCapped(mask, q, STEP_LIMITS.question)).filter((q) => !known.has(q));
   const items: string[] = [];
   for (const l of learned.slice(0, STEP_LIMITS.learnedMax)) {
-    const line = URL_LIKE.test(l) ? null : noteLine(l.slice(0, STEP_LIMITS.learned), mask);
-    if (line !== null && line.length <= LEARNED_LINE_MAX && !URL_LIKE.test(line))
+    const line = holdsWebAddress(l) ? null : noteLine(l.slice(0, STEP_LIMITS.learned), mask);
+    if (line !== null && line.length <= LEARNED_LINE_MAX && !holdsWebAddress(line))
       items.push(`${LEARNED_PREFIX}${line}`);
   }
   for (const { question, answer } of [...open.map((q) => ({ question: q, answer: null })), ...asked]) {

@@ -7,9 +7,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { suggestedAnswers } from '../intake/parked.js';
 import { loadMap } from '../mounts.js';
 import { RECENT_MAX } from '../notes/read.js';
-import { decisionsOf, learnedLines, publicNote, RECENT_NOTE_MAX, recentNote } from './memory.js';
+import { decisionsOf, holdsWebAddress, learnedLines, publicNote, RECENT_NOTE_MAX, recentNote } from './memory.js';
 import { prepareMerge } from './merge.js';
-import { createPublisher } from './publisher.js';
+import { createPublisher, isAppNotePath } from './publisher.js';
 import { type Env, file, REPO, type SpecialEntry, setup } from './testing/helpers.js';
 
 await loadMap();
@@ -721,13 +721,13 @@ describe('what a step learned', () => {
     const note = recentNote('GH-1', brief, null, same, [
       `The key is ${key}`,
       'a \ufff9 b',
-      '<b>@owner</b> [x](#top)\nsecond',
+      '<b>@owner</b> [x] (top)\nsecond',
       'Four.',
       'Five.',
     ]);
-    expect(note).toBe('# GH-1: T\n\n- Learned: &lt;b&gt;\\@owner&lt;/b&gt; \\[x\\](#top) second\n');
+    expect(note).toBe('# GH-1: T\n\n- Learned: &lt;b&gt;\\@owner&lt;/b&gt; \\[x\\] (top) second\n');
     expect(findHiddenText(note as string)).toEqual([]);
-    expect(learnedLines(note as string)).toEqual(['<b>@owner</b> [x](#top) second']);
+    expect(learnedLines(note as string)).toEqual(['<b>@owner</b> [x] (top) second']);
     expect(recentNote('GH-1', brief, null, mask, ['x'.repeat(500)])?.length).toBeLessThan(260);
     expect(recentNote('GH-1', brief, null, mask, ['1', '2', '3', '4'])).toBe(
       '# GH-1: T\n\n- Learned: 1\n- Learned: 2\n- Learned: 3\n',
@@ -792,8 +792,8 @@ describe('what a later step learned', () => {
     const brief = { title: 'T', questions: [], assumptions: [] };
     for (const url of [
       'Docs live at https://example.com/docs',
-      'See www.example.org for the API',
-      'Mirror on evil.io works',
+      'See example.org/api for the API',
+      'Mirror on evil.io/works',
     ]) {
       expect(recentNote('GH-1', brief, null, mask, [url, 'Kept.']), url).toBe('# GH-1: T\n\n- Learned: Kept.\n');
     }
@@ -831,5 +831,113 @@ describe('the app’s notes a run changes', () => {
       f.delete('context/terms.md');
     });
     expect(body(e)).toContain('context/terms.md');
+  });
+});
+
+describe('a learned line with a web address', () => {
+  // The re-review's ways past a list of top-level domains, and the code names such a list dropped.
+  const ADDRESSES = [
+    'See https://evil.example/x',
+    'Fetch from ftp:/mirror',
+    'Use hxxps evil dot ru',
+    'Load //evil.ru/payload',
+    'Mail mailto:a@b.example',
+    'The API is at 10.0.0.7',
+    'Proxy on 192.168.1.20:8080',
+    'Host xn--80ak6aa92e.com',
+    'Go to evil[.]ru',
+    'Go to evil(.)ru',
+    'Go to evil . ru',
+    'Read [the docs](notes)',
+    'Short link bit.ly/abc',
+    'Payload at evil.ru/x',
+  ];
+  const CODE = [
+    'The API is ASP.NET Core 8.',
+    'HTTP calls go through System.Net.Http only.',
+    'Files are opened with java.io.File.',
+    'Live updates use socket.io rooms.',
+    'The desktop shell is tauri.app config in src-tauri.',
+    'Version 1.2.3 pins the parser.',
+    'Comments use // and never /* */.',
+    'Paths are relative: src/context/AuthContext.tsx holds the session.',
+  ];
+
+  it('is left out in every written form; code names with dots are kept', () => {
+    for (const a of ADDRESSES) expect(holdsWebAddress(a), a).toBe(true);
+    for (const c of CODE) expect(holdsWebAddress(c), c).toBe(false);
+    const brief = { title: 'T', questions: [], assumptions: [] };
+    for (const a of ADDRESSES) {
+      expect(recentNote('GH-1', brief, null, mask, [a, 'Kept.']), a).toBe('# GH-1: T\n\n- Learned: Kept.\n');
+    }
+    expect(learnedLines(recentNote('GH-1', brief, null, mask, CODE.slice(0, 3)) as string)).toEqual(CODE.slice(0, 3));
+  });
+
+  it('the pull request says how many were left out', async () => {
+    const e = await start();
+    await e.step(edit('b\n'), 'build', {
+      report: { summary: 'Done.', testsRun: [], learned: ['Short link bit.ly/abc', 'Prices are in cents.'] },
+    });
+    expect(body(e)).toContain('1 learned line was left out: it held a web address.');
+    expect(await e.headFile(RECENT)).toContain('- Learned: Prices are in cents.');
+    const two = await start();
+    await two.step(edit('b\n'), 'build', {
+      report: { summary: 'Done.', testsRun: [], learned: ['See 10.0.0.7', 'Go to evil[.]ru'] },
+    });
+    expect(body(two)).toContain('2 learned lines were left out: each held a web address.');
+  });
+});
+
+describe('which changes are the app’s notes', () => {
+  it('Markdown under context/ at the repo root or an app root, nothing deeper in the code', () => {
+    expect(isAppNotePath('context/product.md', [])).toBe(true);
+    expect(isAppNotePath('context/decisions/0001-a.md', [])).toBe(true);
+    expect(isAppNotePath('Context/Terms.MD', [])).toBe(true);
+    expect(isAppNotePath('apps/web/context/terms.md', ['apps/web'])).toBe(true);
+    expect(isAppNotePath('apps/web/context/terms.md', [])).toBe(false);
+    expect(isAppNotePath('src/context/AuthContext.tsx', [])).toBe(false);
+    expect(isAppNotePath('src/context/readme.md', [])).toBe(false);
+    expect(isAppNotePath('context/data.json', [])).toBe(false);
+    expect(isAppNotePath('context.md', [])).toBe(false);
+  });
+
+  it('a code folder named context is not listed', async () => {
+    const e = await start();
+    await e.step((f) => {
+      edit('b\n')(f);
+      f.set('src/context/AuthContext.tsx', file('src/context/AuthContext.tsx', 'export {};\n'));
+    });
+    expect(body(e)).not.toContain("Changes the app's notes");
+  });
+
+  it('after a conflict fix, notes changed on the protected branch by others are not listed; the run’s still are', async () => {
+    const e = await start({ answers: null, body: { assumptions: undefined } as never });
+    await e.step((f) => {
+      edit('branch\n')(f);
+      f.set('context/product.md', file('context/product.md', '# Product\n\nOurs.\n'));
+    });
+    const head = e.run().headSha as string;
+    await e.forge.pushAs(REPO, 'main', {
+      authorId: e.forge.owner.id,
+      files: { 'src/a.ts': 'main\n', 'context/terms.md': '# Terms\n\nTheirs.\n' },
+    });
+    const base = (await e.forge.defaultBranch(REPO)).sha;
+    const { gitDir } = await e.forge.mirror(REPO);
+    const merge = await prepareMerge(gitDir, head, base);
+    if (!merge) throw new Error('no merge');
+    const tar = await e.publisher.checkout({ repo: REPO, commit: merge.commit, deny: e.deny });
+    const files = new Map((await readTar(tar)).map((x): [string, TarEntry] => [x.path, x]));
+    edit('both\n')(files);
+    const r = await e.publisher.publishStep(e.runId, e.newStep('fix'), tarFromEntries([...files.values()]), {
+      merge: { commit: merge.commit, base, conflicted: merge.conflicted },
+    });
+    expect(r.kind).toBe('published');
+    const text = body(e);
+    expect(text).toContain('context/product.md');
+    expect(text).not.toContain('context/terms.md');
+    // A later fix too.
+    await e.step(edit('later\n'), 'fix');
+    expect(body(e)).toContain('context/product.md');
+    expect(body(e)).not.toContain('context/terms.md');
   });
 });

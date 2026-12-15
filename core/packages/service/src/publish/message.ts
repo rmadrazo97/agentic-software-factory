@@ -88,6 +88,8 @@ export function prBody(i: {
   learned?: { path: string; lines: readonly string[] };
   /** Files of the app's notes (`context/`) the change adds, edits or deletes, beside the service's own. */
   noteChanges?: readonly string[];
+  /** How many of the step's learned lines were left out for holding a web address. */
+  learnedLeftOut?: number;
   mask: Mask;
 }): string {
   const m = (t: string) => noIssueRefs(i.mask(t));
@@ -109,6 +111,13 @@ export function prBody(i: {
       '',
     );
     parts.push(fenced(learned.lines.map((l) => `- ${oneLine(m(l), STEP_LIMITS.learned)}`).join('\n')), '');
+  }
+  if (i.learnedLeftOut && i.learnedLeftOut > 0) {
+    const n = i.learnedLeftOut;
+    parts.push(
+      `${n} learned line${n === 1 ? ' was' : 's were'} left out: ${n === 1 ? 'it' : 'each'} held a web address.`,
+      '',
+    );
   }
   if (i.noteChanges && i.noteChanges.length > 0) {
     const shown = i.noteChanges.slice(0, NOTE_CHANGES_SHOWN).map((p) => oneLine(m(p), 200));
