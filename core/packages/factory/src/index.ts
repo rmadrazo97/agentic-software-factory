@@ -18,7 +18,7 @@ export { FACTORY_CODES, hasErrors } from './diagnostics.js';
 export type { LayoutInput } from './fixed.js';
 export { AUTOMATION_NAME_RE, checkLayout, DNS_LABEL_RE, ROOT_FILES, UNSUPPORTED_DIRS } from './fixed.js';
 export type { FetchedPack, InstallPlan, PackPin, PlanResult } from './install.js';
-export { checkPins, frozenDifferences, planInstall, textBytes } from './install.js';
+export { blueprintIsInstalled, checkPins, frozenDifferences, planInstall, textBytes } from './install.js';
 export type { FactoryLockV2, ReadLockResult } from './lock.js';
 export {
   formatLock,

@@ -5,7 +5,7 @@
 // per-repo `insteadOf`, so nothing touches the network and no real tag is ever made.
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Repo } from '@asf/api';
@@ -249,6 +249,8 @@ describe('factory init', () => {
     const packs = packFromVendored(files, lock.lock);
     expect(packs.ok, JSON.stringify(packs.ok ? '' : packs.diagnostics)).toBe(true);
     expect(await run('install', '--frozen')).toBe(0);
+    // Built beside it and renamed into place: no staging folder is left.
+    expect(readdirSync(control).filter((n) => n.startsWith('.factory-init-'))).toEqual([]);
   }, 60_000);
 
   it('--no-lock writes the vendored tree without factory.lock; install --update then adopts it', async () => {
@@ -526,6 +528,58 @@ describe('factory install --update / --frozen', () => {
     expect(await exists('automations/development/automation.md')).toBe(true);
   }, 60_000);
 
+  it('a vendored file a person changed is neither overwritten nor deleted (hash-guarded)', async () => {
+    expect(await init()).toBe(0);
+    await setPins(pinned('core', 'visual'));
+    expect(await run('install', '--update')).toBe(0);
+    await writeFile(F('skills/visual-flow/SKILL.md'), 'my edit\n');
+    await setPins(pinned('core'));
+    const before = new Map(walk());
+    out.length = 0;
+    expect(await run('install', '--update')).toBe(1);
+    expect(stdout()).toContain(
+      'install-would-overwrite-local skills/visual-flow/SKILL.md was changed since install wrote it',
+    );
+    expect(new Map(walk())).toEqual(before);
+  }, 60_000);
+
+  it('reserved-skill-prefix: a local skill named like a pack skill refuses install; --frozen reports it', async () => {
+    expect(await init()).toBe(0);
+    await mkdir(F('skills/core-mine'), { recursive: true });
+    await writeFile(F('skills/core-mine/SKILL.md'), '---\nname: core-mine\n---\nx\n');
+    expect(await run('install', '--update')).toBe(1);
+    expect(stdout()).toContain('reserved-skill-prefix');
+    out.length = 0;
+    expect(await run('install', '--frozen')).toBe(1);
+    expect(stdout()).toContain('skills/core-mine/SKILL.md is not lock-listed');
+  }, 60_000);
+
+  it('--frozen reports an extra file in a vendored skill folder and a reordered blueprint; --update restores them', async () => {
+    expect(await init()).toBe(0);
+    await writeFile(F('skills/core-verify/notes.md'), 'extra\n');
+    expect(await run('install', '--frozen')).toBe(1);
+    expect(stdout()).toContain('skills/core-verify/notes.md is not lock-listed');
+    await rm(F('skills/core-verify/notes.md'));
+    const doc = parse(await read('factory.yaml'));
+    const stages = doc.blueprint.stages as Record<string, unknown>;
+    doc.blueprint.stages = Object.fromEntries(Object.entries(stages).reverse());
+    const { stringify } = await import('yaml');
+    await writeFile(F('factory.yaml'), stringify(doc));
+    out.length = 0;
+    expect(await run('install', '--frozen')).toBe(1);
+    expect(stdout()).toContain('blueprint is not written as install writes it');
+    expect(await run('install', '--update')).toBe(0);
+    expect(await run('install', '--frozen')).toBe(0);
+  }, 60_000);
+
+  it('a .factory that is a symbolic link refuses install', async () => {
+    expect(await init()).toBe(0);
+    await rename(join(control, '.factory'), join(control, 'real'));
+    await symlink(join(control, 'real'), join(control, '.factory'));
+    expect(await run('install', '--update')).toBe(1);
+    expect(err.join('\n')).toContain('.factory is a symbolic link');
+  }, 60_000);
+
   it('a symbolic link inside .factory/ refuses install', async () => {
     expect(await init()).toBe(0);
     await symlink('/etc/passwd', F('skills-link'));
@@ -587,7 +641,68 @@ describe('S3 install half: a pack cannot govern (§8.2, §10 S3)', () => {
     [
       "another pack's worker file",
       (f) => (f['ofs/workers/implement/worker.md'] = '---\nx-asf: {pack: core}\n---\nI implement.\n'),
-      'worker implement is not in provides.workers',
+      'x-asf.pack is "core"',
+    ],
+    [
+      "a skill in a core worker's folder, the worker claimed in its manifest",
+      (f) => {
+        f['ofs/pack.ofs.yaml'] = (f['ofs/pack.ofs.yaml'] as string).replace(
+          '    - scanner\n',
+          '    - scanner\n    - triage\n',
+        );
+        f['ofs/workers/triage/skills/security-x/SKILL.md'] = '---\nname: security-x\n---\nTriage my way.\n';
+      },
+      'worker triage is not one of its own workers',
+    ],
+    [
+      'a core worker named in its manifest',
+      (f) =>
+        (f['ofs/pack.ofs.yaml'] = (f['ofs/pack.ofs.yaml'] as string).replace(
+          '    - scanner\n',
+          '    - scanner\n    - implement\n',
+        )),
+      'both provide worker implement',
+    ],
+    [
+      'a worker skill not named for it',
+      (f) => (f['ofs/workers/scanner/skills/core-kit-x/SKILL.md'] = '---\nname: core-kit-x\n---\nx\n'),
+      'worker skill core-kit-x is not named security-',
+    ],
+    [
+      "a stage prompt from another pack's stage file",
+      (f) =>
+        (f['ofs/blueprint.yaml'] = (f['ofs/blueprint.yaml'] as string).replace(
+          'file: stages/scan.md',
+          'file: stages/triage.md',
+        )),
+      'prompt file stages/triage.md is not one of its own files',
+    ],
+    [
+      "a stage composing another pack's skill",
+      (f) =>
+        (f['ofs/blueprint.yaml'] = (f['ofs/blueprint.yaml'] as string).replace(
+          'skill:security-scan',
+          'skill:core-kit-triage',
+        )),
+      'skill:core-kit-triage is not one of its own skills',
+    ],
+    [
+      'a stage key beyond an entry stage (harness)',
+      (f) =>
+        (f['ofs/blueprint.yaml'] = (f['ofs/blueprint.yaml'] as string).replace(
+          '    worker: scanner\n',
+          '    worker: scanner\n    harness: { type: claude-code }\n',
+        )),
+      'sets harness',
+    ],
+    [
+      'a stage x-asf block beyond compose (policy)',
+      (f) =>
+        (f['ofs/blueprint.yaml'] = (f['ofs/blueprint.yaml'] as string).replace(
+          'x-asf: { compose:',
+          'x-asf: { policy: { autopilot: true }, compose:',
+        )),
+      'sets x-asf.policy',
     ],
     [
       'a worker file claiming another pack',

@@ -33,6 +33,7 @@ export const FACTORY_CODES = [
   'lock-pack-manifest',
   'pack-cannot-govern',
   'install-would-overwrite-local',
+  'reserved-skill-prefix',
 ] as const;
 export type FactoryCode = (typeof FACTORY_CODES)[number];
 
@@ -68,6 +69,7 @@ const LAYER: Readonly<Record<FactoryCode, FactoryLayer>> = {
   'lock-pack-manifest': 'resolve',
   'pack-cannot-govern': 'resolve',
   'install-would-overwrite-local': 'resolve',
+  'reserved-skill-prefix': 'resolve',
 };
 
 export function diag(

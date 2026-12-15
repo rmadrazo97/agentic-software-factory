@@ -14,6 +14,7 @@ import { lstat, mkdir, readdir, readFile, rename, rmdir, unlink, writeFile } fro
 import { basename, dirname, join, resolve } from 'node:path';
 import { formatSpecProblem, mask, type SpecProblem } from '@asf/api';
 import {
+  blueprintIsInstalled,
   checkPins,
   type FactoryDiagnostic,
   type FactoryLockV2,
@@ -146,6 +147,13 @@ async function fetchOfsPack(deps: CliDeps, s: SpecLock, pin: PackPin): Promise<F
 /** Every file under `.factory/`, by path relative to it. A symbolic link anywhere refuses install. */
 export async function readOfsTree(root: string): Promise<Map<string, Uint8Array>> {
   const base = join(root, OFS_ROOT);
+  const top = await lstat(base).catch(() => null);
+  if (top && !top.isDirectory()) {
+    throw new CliError(
+      `${OFS_ROOT} is ${top.isSymbolicLink() ? 'a symbolic link' : 'not a folder'}; refusing`,
+      EXIT.refused,
+    );
+  }
   const out = new Map<string, Uint8Array>();
   let total = 0;
   const walk = async (rel: string): Promise<void> => {
@@ -174,8 +182,6 @@ export async function readOfsTree(root: string): Promise<Map<string, Uint8Array>
   return out;
 }
 
-const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-
 /**
  * `factory.yaml` with `blueprint:` set to `blueprint` (§6.4), through the Document API so comments
  * and the rest of the file are kept. A new key goes before `x-asf`. Unchanged text when equal.
@@ -184,7 +190,7 @@ export function withBlueprint(text: string, blueprint: Rec): string {
   const doc = parseDocument(text, { uniqueKeys: true, prettyErrors: false });
   const map = doc.contents as YAMLMap;
   if (map.has('blueprint')) {
-    if (same((doc.toJS() as Rec).blueprint, blueprint)) return text;
+    if (blueprintIsInstalled((doc.toJS() as Rec).blueprint, blueprint)) return text;
     map.set('blueprint', doc.createNode(blueprint));
   } else {
     const at = map.items.findIndex((p) => isScalar(p.key) && p.key.value === 'x-asf');
@@ -219,6 +225,7 @@ export async function planOfsInstall(
   s: SpecLock,
   factoryYaml: string,
   existing: ReadonlyMap<string, Uint8Array>,
+  frozen = false,
 ): Promise<OfsInstall> {
   const { pins, allow } = pinsOf(factoryYaml);
   const pinProblems = checkPins(pins, allow);
@@ -232,7 +239,7 @@ export async function planOfsInstall(
   }
   const fetched: FetchedPack[] = [];
   for (const pin of pins) fetched.push(await fetchOfsPack(deps, s, pin));
-  const r = planInstall({ pins, allow, fetched, oldLock, existing });
+  const r = planInstall({ pins, allow, fetched, oldLock, existing, frozen });
   if (!r.ok) throw new Refused(r.diagnostics.map(asProblem));
   return { plan: r.plan, factoryYaml: withBlueprint(factoryYaml, r.plan.blueprint) };
 }
@@ -259,6 +266,41 @@ async function writeAtomic(path: string, bytes: Uint8Array | string): Promise<vo
   const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.tmp`);
   await writeFile(tmp, bytes, { mode: 0o644, flag: 'wx' });
   await rename(tmp, path);
+}
+
+/**
+ * Before the first write: `.factory/` and every folder on the way to each target must be a real
+ * folder (or absent), and each target a regular file (or absent). A link anywhere refuses it all.
+ */
+export async function preflight(root: string, targets: readonly string[]): Promise<void> {
+  const base = join(root, OFS_ROOT);
+  const seen = new Set<string>();
+  const check = async (abs: string, kind: 'dir' | 'file'): Promise<boolean> => {
+    if (seen.has(abs)) return true;
+    seen.add(abs);
+    const st = await lstat(abs).catch(() => null);
+    if (!st) return false;
+    if (st.isSymbolicLink() || (kind === 'dir' ? !st.isDirectory() : !st.isFile())) {
+      throw new CliError(
+        `${abs} is not a regular ${kind === 'dir' ? 'folder' : 'file'}; refusing to write`,
+        EXIT.refused,
+      );
+    }
+    return true;
+  };
+  if (!(await check(base, 'dir'))) return;
+  for (const rel of targets) {
+    let at = base;
+    let present = true;
+    for (const seg of rel.split('/').slice(0, -1)) {
+      at = join(at, seg);
+      if (!(await check(at, 'dir'))) {
+        present = false;
+        break;
+      }
+    }
+    if (present) await check(join(base, rel), 'file');
+  }
 }
 
 /** Removes `rel` and then its folders that became empty, up to `.factory/`. */
@@ -306,6 +348,7 @@ export async function applyOfsInstall(
   on: { oldFactoryYaml: string | null; oldLock: string | null; writeLock: boolean },
 ): Promise<ApplyResult> {
   const base = join(root, OFS_ROOT);
+  await preflight(root, [...r.plan.writes.keys(), ...r.plan.deletes, 'factory.yaml', LOCK_FILE]);
   await mkdir(base, { recursive: true });
   for (const [rel, bytes] of r.plan.writes) {
     await ensureDir(base, rel);
@@ -340,7 +383,7 @@ async function ofsInstall(deps: CliDeps, root: string, factoryYaml: string, o: I
   const what = `install ${o.frozen ? '--frozen' : '--update'}`;
   try {
     const existing = await readOfsTree(root);
-    const r = await planOfsInstall(deps, s, factoryYaml, existing);
+    const r = await planOfsInstall(deps, s, factoryYaml, existing, o.frozen === true);
     const lockBytes = existing.get(LOCK_FILE);
     const oldLock = lockBytes ? new TextDecoder().decode(lockBytes) : null;
     if (o.frozen) {

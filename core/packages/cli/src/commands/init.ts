@@ -11,7 +11,7 @@
 // adopts those files (same bytes) and writes the lock.
 //
 // Nothing is written until every check passed, and an existing `.factory/` is never touched.
-import { lstat, readdir } from 'node:fs/promises';
+import { lstat, mkdtemp, readdir, rename, rm, rmdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { formatSpecProblem } from '@asf/api';
 import { BUILT_IN_PACKS_ALLOW, LOCK_PACK_ORDER, packUrlAllowed } from '@asf/factory';
@@ -217,9 +217,24 @@ export async function initCommand(deps: CliDeps, path: string | undefined, o: In
   const writeLock = o.lock !== false;
   try {
     const r = await planOfsInstall(deps, s, files.get('factory.yaml') as string, existing);
-    // The init files (automations, the runner) first; install writes factory.yaml with its blueprint.
-    await writeOfsFiles(root, new Map([...files].filter(([p]) => p !== 'factory.yaml')));
-    await applyOfsInstall(root, r, { oldFactoryYaml: null, oldLock: null, writeLock });
+    // The whole tree is built in a fresh folder beside it, then renamed into place: a failure part
+    // way leaves no half-written .factory/, and nothing is written through a link.
+    const stage = await mkdtemp(join(root, '.factory-init-'));
+    try {
+      // The init files (automations, the runner) first; install writes factory.yaml with its blueprint.
+      await writeOfsFiles(stage, new Map([...files].filter(([p]) => p !== 'factory.yaml')));
+      await applyOfsInstall(stage, r, { oldFactoryYaml: null, oldLock: null, writeLock });
+      const now = await lstat(base).catch(() => null);
+      if (now) {
+        if (!now.isDirectory() || (await readdir(base)).length > 0) {
+          throw new CliError(`${base} appeared while init ran; refusing`, EXIT.refused);
+        }
+        await rmdir(base);
+      }
+      await rename(join(stage, OFS_ROOT), base);
+    } finally {
+      await rm(stage, { recursive: true, force: true });
+    }
     deps.io.out(
       `${OFS_ROOT}: ${files.size + r.plan.vendored.size} files written${
         writeLock ? `; ${OFS_ROOT}/factory.lock written (${lockSummary(r.plan.lock)})` : ' (no lock: --no-lock)'

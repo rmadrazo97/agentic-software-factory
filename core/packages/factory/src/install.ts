@@ -17,7 +17,15 @@ import { type Diagnostic, parseMarkdownResource, parseYamlResource, sha256 } fro
 import { isPlainPackUrl, packUrlAllowed } from './allow.js';
 import { type BlueprintFragment, blueprintUnion, checkBlueprint } from './blueprint.js';
 import { diag, type FactoryDiagnostic } from './diagnostics.js';
-import { type FactoryLockV2, formatLock, isTagRef, LOCK_FILE, lockListed, PINNED_REF } from './lock.js';
+import {
+  type FactoryLockV2,
+  formatLock,
+  isTagRef,
+  isVendoredShape,
+  LOCK_FILE,
+  lockListed,
+  PINNED_REF,
+} from './lock.js';
 import type { VendoredLockPack } from './pack-from-vendored.js';
 import { PACK_OFS_MANIFEST, vendoredPath } from './vendor.js';
 
@@ -190,11 +198,22 @@ function readManifest(pack: FetchedPack, out: FactoryDiagnostic[]): Manifest | n
   };
 }
 
-/** Why `pack` may not vendor `to` (S3 install half), or null when its manifest covers it. */
-function governs(alias: string, m: Manifest, to: string): string | null {
-  const worker = /^workers\/([^/]+)\/(worker\.md|skills\/[^/]+\/.+)$/.exec(to)?.[1];
-  if (worker !== undefined) {
-    return m.workers.includes(worker) ? null : `worker ${worker} is not in provides.workers`;
+/**
+ * Why `pack` may not vendor `to` (S3 install half), or null when it may. `own` is the pack's own
+ * workers: those whose `worker.md` it ships with `x-asf.pack` equal to its alias. The manifest's
+ * `provides` must also cover the path, but it never makes a worker the pack's own.
+ */
+function governs(alias: string, m: Manifest, own: ReadonlySet<string>, to: string): string | null {
+  const w = /^workers\/([^/]+)\/(worker\.md|skills\/([^/]+)\/.+)$/.exec(to);
+  if (w) {
+    const worker = w[1] as string;
+    if (!own.has(worker))
+      return `worker ${worker} is not one of its own workers (a worker.md with x-asf.pack: ${alias})`;
+    if (!m.workers.includes(worker)) return `worker ${worker} is not in provides.workers`;
+    const skill = w[3];
+    if (skill !== undefined && !skill.startsWith(`${alias}-`))
+      return `worker skill ${skill} is not named ${alias}-<name>`;
+    return null;
   }
   const stage = /^stages\/([^/]+)\.md$/.exec(to)?.[1];
   if (stage !== undefined) return m.stages.includes(stage) ? null : `stage file ${stage} is not in provides.stages`;
@@ -216,6 +235,13 @@ function governs(alias: string, m: Manifest, to: string): string | null {
   return 'it is not a workers, stages, skills, kit or assets path';
 }
 
+/** A vendored path's segments: no folder that starts with a dot, and no `.git*` file. */
+function hiddenSegment(to: string): boolean {
+  const segs = to.split('/');
+  const file = segs[segs.length - 1] as string;
+  return segs.slice(0, -1).some((s) => s.startsWith('.')) || file.startsWith('.git');
+}
+
 /** Stage targets of an edge list (`to`): a string or `[{stage, when}]`. */
 function edgeTargets(to: unknown): string[] | null {
   if (typeof to === 'string') return [to];
@@ -228,44 +254,89 @@ function edgeTargets(to: unknown): string[] | null {
   return out;
 }
 
+/** The keys an add-on's entry stage may hold (§8.2): text for people, its worker, prompt and edges. */
+const ADD_ON_STAGE_KEYS = ['displayName', 'description', 'inputs', 'outputs', 'worker', 'prompt', 'to', 'x-asf'];
+/** The one stage file of another pack an add-on stage may name: core's scan rules (§6.4, §8.2). */
+const SHARED_STAGE_FILES = ['stages/scan.md'];
+
 /**
  * An add-on's fragment holds only disconnected entry stages staffed by its own workers (§8.2): no
- * root keys, no pipeline stage, no edge into or out of another pack's stage.
+ * root keys, no pipeline stage, no edge into or out of another pack's stage, no key beyond an entry
+ * stage's, and a prompt file and `skill:` parts that are its own files (or core's `stages/scan.md`).
  */
-function addOnFragmentProblems(m: Manifest, fragment: unknown): string[] {
+function addOnFragmentProblems(
+  own: ReadonlySet<string>,
+  vendored: ReadonlyMap<string, Uint8Array>,
+  fragment: unknown,
+): string[] {
   if (!isRecord(fragment)) return ['the fragment is not a mapping'];
   const out: string[] = [];
   for (const k of Object.keys(fragment)) if (k !== 'stages') out.push(`it sets blueprint ${k}`);
   const stages = isRecord(fragment.stages) ? fragment.stages : {};
-  const own = new Set(Object.keys(stages));
+  const names = new Set(Object.keys(stages));
   for (const [name, stage] of Object.entries(stages)) {
     if (!isRecord(stage)) {
       out.push(`stage ${name} is not a mapping`);
       continue;
     }
-    if (typeof stage.worker !== 'string' || !m.workers.includes(stage.worker)) {
+    for (const k of Object.keys(stage)) if (!ADD_ON_STAGE_KEYS.includes(k)) out.push(`stage ${name} sets ${k}`);
+    const worker = typeof stage.worker === 'string' ? stage.worker : null;
+    if (worker === null || !own.has(worker)) {
       out.push(`stage ${name} is staffed by ${String(stage.worker)}, not one of its own workers`);
     }
-    if ('start' in stage || 'stages' in stage) out.push(`stage ${name} nests a scope`);
+    const file = isRecord(stage.prompt) && typeof stage.prompt.file === 'string' ? stage.prompt.file : null;
+    if (file === null) out.push(`stage ${name} has no prompt file`);
+    else if (!vendored.has(file) && !SHARED_STAGE_FILES.includes(file)) {
+      out.push(`stage ${name}'s prompt file ${file} is not one of its own files`);
+    }
+    const x = stage['x-asf'];
+    if (x !== undefined) {
+      if (!isRecord(x)) out.push(`stage ${name}'s x-asf is not a mapping`);
+      else {
+        for (const k of Object.keys(x)) if (k !== 'compose') out.push(`stage ${name} sets x-asf.${k}`);
+        for (const part of Array.isArray(x.compose) ? x.compose : []) {
+          if (typeof part !== 'string' || !part.startsWith('skill:')) continue;
+          const s = part.slice('skill:'.length);
+          const mine =
+            vendored.has(`skills/${s}/SKILL.md`) ||
+            (worker !== null && vendored.has(`workers/${worker}/skills/${s}/SKILL.md`));
+          if (!mine) out.push(`stage ${name}'s ${part} is not one of its own skills`);
+        }
+      }
+    }
     const to = edgeTargets(stage.to);
     if (to === null) out.push(`stage ${name} has no edge list`);
-    else for (const t of to) if (t !== 'end' && !own.has(t)) out.push(`stage ${name} leads into ${t}`);
+    else for (const t of to) if (t !== 'end' && !names.has(t)) out.push(`stage ${name} leads into ${t}`);
   }
   return out;
 }
 
+interface Checked {
+  vendored: Map<string, Uint8Array>;
+  fragment: BlueprintFragment | null;
+  own: Set<string>;
+  manifest: Manifest;
+}
+
 /** One pack's vendored files and fragment, or why it may not be installed. */
-function vendorChecked(
-  pack: FetchedPack,
-  out: FactoryDiagnostic[],
-): { vendored: Map<string, Uint8Array>; fragment: BlueprintFragment | null } | null {
+function vendorChecked(pack: FetchedPack, out: FactoryDiagnostic[]): Checked | null {
   const { alias } = pack.pin;
   const before = out.length;
   const m = readManifest(pack, out);
   if (!m) return null;
-  const vendored = new Map<string, Uint8Array>();
   const govern = (what: string, why: string) =>
     out.push(diag('pack-cannot-govern', `${alias}:${what}`, `pack ${alias} may not ship ${what}: ${why}`, FIX_GOVERN));
+  // Its own workers: a worker.md it ships that names it (`x-asf.pack`). The manifest decides nothing here.
+  const own = new Set<string>();
+  for (const [rel, bytes] of pack.files) {
+    const w = /^ofs\/workers\/([^/]+)\/worker\.md$/.exec(rel)?.[1];
+    if (w === undefined) continue;
+    const doc = parseMarkdownResource(rel, new TextDecoder().decode(bytes), 'asf', []);
+    const x = doc && isRecord(doc.value['x-asf']) ? doc.value['x-asf'] : null;
+    if (x?.pack === alias) own.add(w);
+    else govern(rel, `its x-asf.pack is ${JSON.stringify(x?.pack)}, not ${alias}`);
+  }
+  const vendored = new Map<string, Uint8Array>();
   for (const [rel, bytes] of [...pack.files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     if (rel === PACK_OFS_MANIFEST) continue;
     const to = vendoredPath(alias, rel);
@@ -273,17 +344,12 @@ function vendorChecked(
       govern(rel, 'it maps to no vendored path (§8.3)');
       continue;
     }
-    const why = governs(alias, m, to);
+    const why =
+      governs(alias, m, own, to) ??
+      (isVendoredShape(alias, to) ? null : 'it maps to no vendored path (§8.3)') ??
+      (hiddenSegment(to) ? 'a folder starting with a dot, or a .git file' : null);
     if (why) govern(rel, why);
     else vendored.set(to, bytes);
-  }
-  // A worker file holds its own pack's text only.
-  for (const [to, bytes] of vendored) {
-    if (!/^workers\/[^/]+\/worker\.md$/.test(to)) continue;
-    const ds: Diagnostic[] = [];
-    const doc = parseMarkdownResource(to, new TextDecoder().decode(bytes), 'asf', ds);
-    const x = doc && isRecord(doc.value['x-asf']) ? doc.value['x-asf'] : null;
-    if (x?.pack !== alias) govern(`ofs/${to}`, `its x-asf.pack is ${JSON.stringify(x?.pack)}, not ${alias}`);
   }
   let fragment: BlueprintFragment | null = null;
   const bp = vendored.get(`x-asf/packs/${alias}/blueprint.yaml`);
@@ -302,13 +368,23 @@ function vendorChecked(
       );
     } else {
       if (alias !== 'core') {
-        for (const why of addOnFragmentProblems(m, doc.value)) govern('ofs/blueprint.yaml', why);
+        for (const why of addOnFragmentProblems(own, vendored, doc.value)) govern('ofs/blueprint.yaml', why);
       }
       fragment = { pack: alias, blueprint: doc.value };
     }
   }
-  return out.length > before ? null : { vendored, fragment };
+  return out.length > before ? null : { vendored, fragment, own, manifest: m };
 }
+
+/** A path as a case-insensitive file system and NFC normalisation see it. */
+const folded = (p: string): string => p.normalize('NFC').toLowerCase();
+
+/** The packs whose skill names are reserved (`skills/<pack>-*`, §6.10 `reserved-skill-prefix`). */
+const PACK_ALIASES: readonly string[] = ['core', ...ADD_ON_PACKS];
+const reservedSkill = (p: string): string | undefined => {
+  const dir = /^skills\/([^/]+)\//.exec(p)?.[1];
+  return dir === undefined ? undefined : PACK_ALIASES.find((a) => dir.startsWith(`${a}-`));
+};
 
 /** The plan of `factory install --update` (and the target `--frozen` compares against). */
 export function planInstall(i: {
@@ -319,6 +395,11 @@ export function planInstall(i: {
   readonly oldLock: FactoryLockV2 | null;
   /** Every file under `.factory/` now, by relative path. */
   readonly existing: ReadonlyMap<string, Uint8Array>;
+  /**
+   * `--frozen`: the plan is only compared, never written, so a person's change is a difference to
+   * report (`frozenDifferences`), not a write to refuse.
+   */
+  readonly frozen?: boolean;
 }): PlanResult {
   const out = checkPins(i.pins, i.allow);
   if (out.length > 0) return { ok: false, diagnostics: out };
@@ -326,27 +407,52 @@ export function planInstall(i: {
   const fetched = [...i.fetched].sort((a, b) => order(a.pin.alias) - order(b.pin.alias));
   const vendored = new Map<string, Uint8Array>();
   const from = new Map<string, string>();
+  const foldedFrom = new Map<string, string>();
   const fragments: BlueprintFragment[] = [];
   const packs: Record<string, VendoredLockPack> = {};
+  /** Worker and stage names, by the pack that provides them: one pack each. */
+  const workerOf = new Map<string, string>();
+  const stageOf = new Map<string, string>();
+  const govern = (file: string, message: string) => out.push(diag('pack-cannot-govern', file, message, FIX_GOVERN));
   for (const pack of fetched) {
     const r = vendorChecked(pack, out);
     if (!r) continue;
     const { alias, git, ref, path } = pack.pin;
+    for (const w of new Set([...r.own, ...r.manifest.workers])) {
+      const other = workerOf.get(w);
+      if (other !== undefined) govern(`workers/${w}`, `packs ${other} and ${alias} both provide worker ${w}`);
+      else workerOf.set(w, alias);
+    }
+    const fragStages =
+      isRecord(r.fragment?.blueprint) && isRecord(r.fragment.blueprint.stages)
+        ? Object.keys(r.fragment.blueprint.stages)
+        : [];
+    for (const st of new Set([...r.manifest.stages, ...fragStages])) {
+      const other = stageOf.get(st);
+      if (other !== undefined) govern(`stages/${st}`, `packs ${other} and ${alias} both provide stage ${st}`);
+      else stageOf.set(st, alias);
+    }
     const files: Record<string, string> = {};
     for (const [to, bytes] of r.vendored) {
       const other = from.get(to);
       if (other !== undefined) {
+        govern(to, `packs ${other} and ${alias} both vendor ${to}: a pack holds only its own files`);
+        continue;
+      }
+      const twin = foldedFrom.get(folded(to));
+      if (twin !== undefined) {
         out.push(
           diag(
-            'pack-cannot-govern',
+            'case-duplicate',
             to,
-            `packs ${other} and ${alias} both vendor ${to}: a pack holds only its own files`,
+            `${to} and ${twin} are the same path on a case-insensitive file system`,
             FIX_GOVERN,
           ),
         );
         continue;
       }
       from.set(to, alias);
+      foldedFrom.set(folded(to), to);
       vendored.set(to, bytes);
       files[to] = hashOf(bytes);
     }
@@ -365,31 +471,81 @@ export function planInstall(i: {
   if (!union.blueprint) return { ok: false, diagnostics: union.diagnostics };
   const lock = { lockVersion: 2, packs } as unknown as FactoryLockV2;
 
-  // Writes and deletes (§8.4 step 5): never overwrite or delete a file the old lock does not list.
+  // Writes and deletes (§8.4 step 5). Install replaces or removes only what it wrote: a file the old
+  // lock lists AND whose bytes are still the ones it lists. Anything else is a person's file.
   const listed = lockListed(i.oldLock);
+  const oldHash = new Map<string, string>();
+  for (const e of Object.values((i.oldLock?.packs ?? {}) as Readonly<Record<string, VendoredLockPack | undefined>>)) {
+    for (const [f, h] of Object.entries(e?.files ?? {})) oldHash.set(f, h);
+  }
+  const untouched = (p: string, now: Uint8Array) => listed.has(p) && oldHash.get(p) === hashOf(now);
+  const local = (p: string, why: string) =>
+    i.frozen ||
+    out.push(
+      diag(
+        'install-would-overwrite-local',
+        p,
+        `${p} ${why}`,
+        'move or delete the local file (or restore the vendored one), then run `factory install --update` again',
+      ),
+    );
+  const existingFolded = new Map([...i.existing.keys()].map((p) => [folded(p), p]));
   const writes = new Map<string, Uint8Array>();
   for (const [to, bytes] of vendored) {
+    const twin = existingFolded.get(folded(to));
+    if (twin !== undefined && twin !== to) {
+      out.push(
+        diag('case-duplicate', to, `${to} would collide with ${twin} on a case-insensitive file system`, FIX_GOVERN),
+      );
+      continue;
+    }
     const now = i.existing.get(to);
     if (now !== undefined && sameBytes(now, bytes)) continue;
-    if (now !== undefined && !listed.has(to)) {
-      out.push(
-        diag(
-          'install-would-overwrite-local',
-          to,
-          `${to} is a local file (not in factory.lock) and pack ${from.get(to)} vendors a different one there`,
-          'move or delete the local file, then run `factory install --update` again',
-        ),
+    if (now !== undefined && !untouched(to, now)) {
+      local(
+        to,
+        listed.has(to)
+          ? `was changed since install wrote it (its bytes differ from factory.lock), and pack ${from.get(to)} vendors a new one`
+          : `is a local file (not in factory.lock) and pack ${from.get(to)} vendors a different one there`,
       );
       continue;
     }
     writes.set(to, bytes);
   }
+  const deletes: string[] = [];
+  for (const p of [...listed.keys()].sort()) {
+    const now = i.existing.get(p);
+    if (vendored.has(p) || now === undefined) continue;
+    if (untouched(p, now) || i.frozen) deletes.push(p);
+    else
+      local(p, 'was changed since install wrote it (its bytes differ from factory.lock); install will not delete it');
+  }
+  // A local skill may not take a pack's name (`skills/<pack>-*`): only a pack's lock entry holds one.
+  for (const p of [...i.existing.keys()].sort()) {
+    const a = reservedSkill(p);
+    if (i.frozen || a === undefined || vendored.has(p) || deletes.includes(p) || listed.has(p)) continue;
+    out.push(
+      diag(
+        'reserved-skill-prefix',
+        p,
+        `${p} is a local skill named like pack ${a}'s skills (${a}-*)`,
+        'rename the local skill folder; skills/<pack>-* is reserved for vendored pack skills',
+      ),
+    );
+  }
   if (out.length > 0) return { ok: false, diagnostics: out };
-  const deletes = [...listed.keys()].filter((p) => !vendored.has(p) && i.existing.has(p)).sort();
   return {
     ok: true,
     plan: { lock, lockText: formatLock(lock), blueprint: union.blueprint, fragments, vendored, writes, deletes },
   };
+}
+
+/**
+ * Whether `factory.yaml`'s `blueprint` is already exactly the union install writes (key order and
+ * inert text included). `--update` rewrites it when not, and `--frozen` reports it: one comparison.
+ */
+export function blueprintIsInstalled(now: unknown, union: unknown): boolean {
+  return JSON.stringify(now) === JSON.stringify(union);
 }
 
 /** Paths under these prefixes must all be lock-listed (§8.4 apply); `x-asf/onboarding/` is local. */
@@ -398,7 +554,8 @@ const LOCAL_UNDER_X_ASF = /^x-asf\/onboarding\/[^/]+\/report\.md$/;
 
 /**
  * `factory install --frozen` (§8.4): everything `--update` would change, as lines; empty when the
- * tree already is the install. The blueprint is compared structurally, as apply compares it.
+ * tree already is the install. The blueprint is compared as `--update` compares it (exactly), and
+ * structurally too, so a real difference is named as apply names it (`blueprint-differs`).
  */
 export function frozenDifferences(i: {
   readonly plan: InstallPlan;
@@ -421,10 +578,15 @@ export function frozenDifferences(i: {
   for (const p of i.plan.deletes) stale(p, `${p} is vendored by no pinned pack`);
   for (const p of [...i.existing.keys()].sort()) {
     if (i.plan.vendored.has(p) || i.plan.deletes.includes(p) || LOCAL_UNDER_X_ASF.test(p)) continue;
-    if (VENDORED_ONLY.some((v) => p.startsWith(v)))
-      stale(p, `${p} is not lock-listed; only skills/<name>/ may be local`);
+    if (VENDORED_ONLY.some((v) => p.startsWith(v)) || reservedSkill(p) !== undefined) {
+      stale(p, `${p} is not lock-listed; only skills/<name>/ (not a pack's name) may be local`);
+    }
   }
-  out.push(...checkBlueprint({ blueprint: i.blueprint, fragments: i.plan.fragments }));
+  const structural = checkBlueprint({ blueprint: i.blueprint, fragments: i.plan.fragments });
+  out.push(...structural);
+  if (structural.length === 0 && !blueprintIsInstalled(i.blueprint, i.plan.blueprint)) {
+    stale(FY, 'blueprint is not written as install writes it (order or text for people)');
+  }
   return out;
 }
 

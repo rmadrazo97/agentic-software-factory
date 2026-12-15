@@ -47,7 +47,7 @@ const plan = (packs: FetchedPack[], existing = new Map<string, Uint8Array>(), ol
   planInstall({ pins: packs.map((p) => p.pin), allow: BUILT_IN_PACKS_ALLOW, fetched: packs, oldLock, existing });
 
 describe('packs.allow (copied matcher, built-in list)', () => {
-  it('the built-in list is today\'s: the official organisation only', () => {
+  it("the built-in list is today's: the official organisation only", () => {
     expect(BUILT_IN_PACKS_ALLOW).toEqual([OFFICIAL_PACK_PREFIX]);
     expect(packsAllowOf(undefined)).toBe(BUILT_IN_PACKS_ALLOW);
     expect(packsAllowOf(['https://github.com/me/'])).toEqual(['https://github.com/me/']);
@@ -196,11 +196,10 @@ describe('planInstall (§8.4)', () => {
     expect(ok.ok && ok.plan.writes.has('skills/visual-flow/SKILL.md')).toBe(false);
   });
 
-  it('overwrites a lock-listed file; deletes lock-listed files no pinned pack vendors', () => {
+  it("deletes and overwrites only lock-listed files whose bytes are still the lock's", () => {
     const first = plan([fetched('core'), fetched('visual')]);
     if (!first.ok) throw new Error('plan');
     const existing = new Map(first.plan.vendored);
-    existing.set('skills/visual-flow/SKILL.md', enc.encode('edited\n'));
     existing.set('skills/style/SKILL.md', enc.encode('local\n'));
     const second = plan([fetched('core')], existing, first.plan.lock);
     if (!second.ok) throw new Error(JSON.stringify(second.diagnostics));
@@ -211,8 +210,110 @@ describe('planInstall (§8.4)', () => {
         .sort(),
     );
     expect(second.plan.deletes).not.toContain('skills/style/SKILL.md');
-    const third = plan([fetched('core'), fetched('visual')], existing, first.plan.lock);
-    expect(third.ok && [...third.plan.writes.keys()]).toEqual(['skills/visual-flow/SKILL.md']);
+    // A person edited a vendored file: install neither deletes nor overwrites it.
+    const edited = new Map(existing).set('skills/visual-flow/SKILL.md', enc.encode('edited\n'));
+    for (const packs of [[fetched('core')], [fetched('core'), fetched('visual')]]) {
+      const r = plan(packs, edited, first.plan.lock);
+      expect(r.ok ? [] : r.diagnostics.map((d) => [d.code, d.file])).toEqual([
+        ['install-would-overwrite-local', 'skills/visual-flow/SKILL.md'],
+      ]);
+    }
+    // --frozen compares instead of refusing.
+    const frozen = planInstall({
+      pins: [fetched('core').pin],
+      allow: BUILT_IN_PACKS_ALLOW,
+      fetched: [fetched('core')],
+      oldLock: first.plan.lock,
+      existing: edited,
+      frozen: true,
+    });
+    expect(frozen.ok && frozen.plan.deletes).toContain('skills/visual-flow/SKILL.md');
+  });
+
+  it("reserved-skill-prefix: a local skill may not take a pack's name", () => {
+    const r = plan([fetched('core')], new Map([['skills/visual-mine/SKILL.md', enc.encode('x\n')]]));
+    expect(r.ok ? [] : r.diagnostics.map((d) => d.code)).toEqual(['reserved-skill-prefix']);
+    expect(plan([fetched('core')], new Map([['skills/mine/SKILL.md', enc.encode('x\n')]])).ok).toBe(true);
+  });
+
+  it('a vendored path colliding with another after case folding and NFC is refused', () => {
+    const r = plan([fetched('core'), fetched('visual')], new Map([['skills/Visual-Flow/SKILL.md', enc.encode('x\n')]]));
+    expect(r.ok ? [] : r.diagnostics.map((d) => d.code)).toContain('case-duplicate');
+    const v = fetched('visual');
+    const files = new Map(v.files)
+      .set('ofs/skills/visual-flow/A.md', enc.encode('a'))
+      .set('ofs/skills/visual-flow/a.md', enc.encode('b'));
+    const twins = plan([fetched('core'), { ...v, files }]);
+    expect(twins.ok ? [] : twins.diagnostics.map((d) => d.code)).toEqual(['case-duplicate']);
+  });
+
+  it('refuses a dot-leading folder and a .git file in a pack', () => {
+    for (const extra of ['ofs/skills/visual-flow/.hidden/x.md', 'ofs/skills/visual-flow/.gitattributes']) {
+      const v = fetched('visual');
+      const r = plan([fetched('core'), { ...v, files: new Map(v.files).set(extra, enc.encode('x')) }]);
+      expect(r.ok ? [] : r.diagnostics.map((d) => d.code), extra).toEqual(['pack-cannot-govern']);
+    }
+  });
+
+  it('an add-on cannot take a core worker, even when its manifest claims it', () => {
+    const sec = fetched('security');
+    const manifest = new TextDecoder()
+      .decode(sec.files.get('ofs/pack.ofs.yaml'))
+      .replace('    - scanner\n', '    - scanner\n    - triage\n    - implement\n');
+    const files = new Map(sec.files)
+      .set('ofs/pack.ofs.yaml', enc.encode(manifest))
+      .set('ofs/workers/triage/skills/security-x/SKILL.md', enc.encode('---\nname: security-x\n---\nOverride.\n'));
+    const r = plan([fetched('core'), { ...sec, files }]);
+    const msgs = r.ok ? [] : r.diagnostics.map((d) => d.message);
+    expect(msgs.join('\n')).toContain('worker triage is not one of its own workers');
+    // The claim alone (no file) is refused too: a worker name is one pack's.
+    const claim = plan([
+      fetched('core'),
+      { ...sec, files: new Map(sec.files).set('ofs/pack.ofs.yaml', enc.encode(manifest)) },
+    ]);
+    expect((claim.ok ? [] : claim.diagnostics.map((d) => d.message)).join('\n')).toContain(
+      'packs core and security both provide worker triage',
+    );
+    const frag = new TextDecoder()
+      .decode(sec.files.get('ofs/blueprint.yaml'))
+      .replace('worker: scanner', 'worker: implement');
+    const r2 = plan([
+      fetched('core'),
+      {
+        ...sec,
+        files: new Map(sec.files)
+          .set('ofs/pack.ofs.yaml', enc.encode(manifest))
+          .set('ofs/blueprint.yaml', enc.encode(frag)),
+      },
+    ]);
+    expect((r2.ok ? [] : r2.diagnostics.map((d) => d.message)).join('\n')).toContain('staffed by implement');
+  });
+
+  it("an add-on stage names only its own prompt file and skills, and no key beyond an entry stage's", () => {
+    const sec = fetched('security');
+    const frag = new TextDecoder().decode(sec.files.get('ofs/blueprint.yaml'));
+    const cases: [string, string][] = [
+      [
+        frag.replace('prompt: { file: stages/scan.md }', 'prompt: { file: stages/triage.md }'),
+        'prompt file stages/triage.md',
+      ],
+      [
+        frag.replace('"skill:security-scan"', '"skill:core-kit-triage"'),
+        'skill:core-kit-triage is not one of its own skills',
+      ],
+      [
+        frag.replace('    worker: scanner\n', '    worker: scanner\n    harness: { type: claude-code }\n'),
+        'sets harness',
+      ],
+      [frag.replace('x-asf: { compose:', 'x-asf: { policy: {}, compose:'), 'sets x-asf.policy'],
+    ];
+    for (const [text, expected] of cases) {
+      const r = plan([
+        fetched('core'),
+        { ...sec, files: new Map(sec.files).set('ofs/blueprint.yaml', enc.encode(text)) },
+      ]);
+      expect((r.ok ? [] : r.diagnostics.map((d) => d.message)).join('\n'), expected).toContain(expected);
+    }
   });
 
   it('frozenDifferences is empty exactly when the tree is the install', () => {
