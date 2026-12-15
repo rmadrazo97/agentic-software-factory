@@ -143,7 +143,7 @@ function walk(file: string, value: unknown, path: string, out: FactoryDiagnostic
       if (why) out.push(hit(file, path, `is a URL that ${why}`));
     }
   } else if (Array.isArray(value)) {
-    value.forEach((v, i) => walk(file, v, `${path}[${i}]`, out));
+    for (const [i, v] of value.entries()) walk(file, v, `${path}[${i}]`, out);
   } else if (value !== null && typeof value === 'object') {
     for (const [k, v] of Object.entries(value)) {
       // A key that is a secret is never part of a reported path: `<key>` stands for it.

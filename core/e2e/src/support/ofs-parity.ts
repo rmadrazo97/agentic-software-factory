@@ -323,7 +323,8 @@ export function mergeForParity(
   put(d, 'depWatch', dep.depWatch);
   put(d, 'accept', dep.accept);
   put(d, 'schedules', settings.schedules);
-  put(d, 'ask', settings.ask);
+  // As WP6b's merge: an enabled ask automation (`{}`) is Ask on, which service.yaml says by leaving `ask` out.
+  if (!(isObj(settings.ask) && Object.keys(settings.ask).length === 0)) put(d, 'ask', settings.ask);
   if (isObj(dep.redactor) || host.redactor) {
     d.redactor = { ...((dep.redactor as Obj | undefined) ?? {}), ...structuredClone(host.redactor ?? {}) };
   }

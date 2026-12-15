@@ -43,10 +43,10 @@ import { explainCommand, parseRef, parseTarget, parseWouldAccept, type WouldAcce
 import { explainFeatureCommand } from './commands/explain-feature.js';
 import { initCommand } from './commands/init.js';
 import { installAnyCommand } from './commands/install-ofs.js';
-import { migrateCommand } from './commands/migrate.js';
 import { instancesCommand, pickInstance } from './commands/instances.js';
 import { briefCommand, onboardCommand } from './commands/items.js';
 import { loginCommand, logoutCommand, startCommand, upCommand } from './commands/local.js';
+import { migrateCommand } from './commands/migrate.js';
 import { shadowBundleCommand, shadowCheckCommand, shadowCleanCommand, shadowPrepCommand } from './commands/shadow.js';
 import { statusCommand } from './commands/status.js';
 import { undoCommand } from './commands/undo.js';
@@ -584,7 +584,10 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     )
     .argument('[path]', 'the control repo checkout’s root', '.')
     .option('--control-repo <owner/name>', 'the control repo (default: the checkout’s origin)')
-    .option('--host <path>', 'the host.yaml to write; service.yaml and setup/ are read beside it (default: ~/.config/asf/host.yaml)')
+    .option(
+      '--host <path>',
+      'the host.yaml to write; service.yaml and setup/ are read beside it (default: ~/.config/asf/host.yaml)',
+    )
     .option('--write', 'write the tree, host.yaml (0600) and migrate-report.md (service.yaml is kept)')
     .action(
       run(async (path: string, o: { controlRepo?: string; host?: string; write?: boolean }) =>
