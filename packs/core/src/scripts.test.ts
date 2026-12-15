@@ -505,6 +505,15 @@ describe('detect: one fixture per stack', () => {
       { commands: [], none: 'none-found' },
     ],
     [
+      'a stray Python test does not hide a sub-folder app',
+      {
+        ...README,
+        'web/package.json': json({ scripts: { test: 'vitest' } }),
+        'tools/test_x.py': 'def test_x(): pass\n',
+      },
+      { languages: ['node'], commands: ['test: cd web && npm run test'], none: null },
+    ],
+    [
       'a root command keeps the sub-folders out',
       { 'go.mod': 'module x\n', 'web/package.json': json({ scripts: { test: 'x' } }) },
       { languages: ['go'], ambiguous: [], notes: [] },

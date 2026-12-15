@@ -71,7 +71,7 @@ candidate() {
     printf -v "$o" '%s' "${!o}${!o:+ | }$cmd"
   fi
 }
-# install build test lint format, each when not empty.
+# install build test lint format, if set.
 commands() {
   local k
   for k in install build test lint format; do
@@ -126,7 +126,7 @@ haskey() { [[ $keys == *$'\n'"$1"$'\n'* ]]; }
 
 # The stack checks, in the scope.
 stacks() {
-  local langs=$languages dn n sln t=
+  local dn n sln t=
   # node
   if has package.json; then
     language node
@@ -150,9 +150,7 @@ stacks() {
   fi
 
   # python (a manifest)
-  local python=0
   if has pyproject.toml || has setup.py || has setup.cfg || has requirements.txt; then
-    python=1
     language python
     local py="python3 -m" r=
     if has uv.lock; then
@@ -210,7 +208,7 @@ stacks() {
   if [[ $dn -gt 0 ]]; then
     language dotnet
     fact tool dotnet
-    # dotnet takes one file per folder; else the one solution, by its plain name.
+    # One file per folder, else the one solution by plain name.
     read -r n sln <<<"$(scan '^[^/]+\.(sln|slnx)$')"
     if [[ $dn -eq 1 ]] || { [[ $n -eq 1 && $sln =~ $PLAIN_NAME ]] && t=" $sln"; }; then
       n=
@@ -259,12 +257,6 @@ stacks() {
     language swift
     if under '^Tests/'; then t="swift test"; else t=; fi
     commands "" "swift build" "$t"
-  fi
-
-  # python without a manifest: tests that pytest finds
-  if [[ $python == 0 && $languages == "$langs" ]] && under '\.py$'; then
-    language python
-    if under '(^|/)(test_[^/]*|[^/]*_test)\.py$' || under '^tests?/.*\.py$'; then candidate test "python3 -m pytest"; fi
   fi
 
   # make: the repository's own entry points, after the manifests
@@ -358,17 +350,21 @@ if ! any_command && [[ -n $subapp_list ]]; then
   P='' CD=''
 fi
 
+# Still none: Python files, for pytest.
+if ! any_command && under '\.py$'; then
+  language python
+  if under '(^|/)(test_[^/]*|[^/]*_test)\.py$' || under '^tests?/.*\.py$'; then candidate test "python3 -m pytest"; fi
+fi
 for k in $KINDS; do
   f=first_$k o=others_$k
   [[ -n ${!f} ]] || continue
-  # smoke is no report command kind
   if [[ $k == smoke ]]; then fact smoke "${!f}"; else fact command "$k" "${!f}"; fi
   [[ -z ${!o} ]] || fact ambiguous "$k" "${!f} | ${!o}"
 done
 
 # No command, said plainly.
 if ! any_command; then
-  if [[ $languages == 0 && -z $subapp_list ]] && ! under '\.(py|[cm]?js|jsx|[cm]?ts|tsx|go|rs|java|kts?|scala|rb|php|cs|fs|vb|swift|exs?|erl|c|h|cc|cpp|hpp|mm?|sh|ps1|lua|pl|dart|sql|vue|svelte|zig)$'; then
+  if [[ $languages == 0 && -z $subapp_list ]] && ! under '\.(py|[cm]?js|jsx|[cm]?ts|tsx|go|rs|java|kts?|scala|rb|php|cs|fs|vb|swift|exs?|erl|c|h|cc|cpp|hpp|mm?|sh|bash|ps1|lua|pl|[rR]|hs|ml|clj|nim|groovy|dart|sql|vue|svelte|zig)$'; then
     fact no-commands docs-only
   else
     fact no-commands none-found
