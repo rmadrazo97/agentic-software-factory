@@ -1,0 +1,762 @@
+// plan-ofs WP5 (§8.3, §8.4, §10 S3 install half, §14.4 `ofs-install`): `factory init` and
+// `factory install --update | --frozen` on OFS trees, through the CLI, with the person's own git.
+// Every pack is published to the FakeForge as a tag from R1 ships it (`ofsPackFiles`: the legacy
+// files and the `build:ofs` output); the CLI's git reaches each pack repo's bare origin through a
+// per-repo `insteadOf`, so nothing touches the network and no real tag is ever made.
+import { execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Repo } from '@asf/api';
+import { type CliDeps, main, makeGit, realDeps } from '@asf/cli';
+import {
+  checkBlueprint,
+  checkLayout,
+  checkProfile,
+  checkXAsf,
+  lockListed,
+  packFromVendored,
+  readLock,
+} from '@asf/factory';
+import { loadOfsTree, nodeTreeFs, parseYamlResource } from '@asf/ofs';
+import { FakeForge } from '@asf/seams/fakes';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
+import { type OfsPackAlias, ofsPackFiles } from './support/pack.js';
+
+const TAG = 'v0.9.0';
+const ALIASES: readonly OfsPackAlias[] = ['core', 'security', 'new-product', 'visual'];
+const url = (name: string) => `https://github.com/asf-packs/${name}`;
+const GIT_ENV = {
+  GIT_AUTHOR_NAME: 'Test',
+  GIT_AUTHOR_EMAIL: 'test@example.invalid',
+  GIT_COMMITTER_NAME: 'Test',
+  GIT_COMMITTER_EMAIL: 'test@example.invalid',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+};
+
+let forge: FakeForge;
+let home: string;
+/** Pack URL → its bare origin, for the CLI's `insteadOf` rewrites. */
+const origins = new Map<string, string>();
+
+async function publish(name: string, files: Record<string, string | Buffer>, tag = TAG): Promise<string> {
+  const repo: Repo = { owner: 'asf-packs', name };
+  const { commit } = await forge.addPackRepo(repo, files, tag);
+  origins.set(url(name), forge.originDir(repo));
+  return commit;
+}
+
+/** A pack repo whose tagged commit holds `files` plus raw tree entries (a symlink, a submodule). */
+async function publishRaw(name: string, files: Record<string, string>, extra: (dir: string) => void): Promise<void> {
+  const repo: Repo = { owner: 'asf-packs', name };
+  await forge.addRepo(repo, { 'README.md': 'placeholder\n' });
+  const dir = await mkdtemp(join(tmpdir(), 'asf-pack-src-'));
+  const g = (...args: string[]) =>
+    execFileSync('git', args, { cwd: dir, env: { PATH: process.env.PATH, HOME: home, ...GIT_ENV } })
+      .toString()
+      .trim();
+  g('init', '-q', '-b', 'main');
+  for (const [p, t] of Object.entries(files)) {
+    await mkdir(join(dir, p, '..'), { recursive: true });
+    await writeFile(join(dir, p), t);
+  }
+  g('add', '-A');
+  extra(dir); // after `add -A`, which would drop a gitlink with no folder behind it
+  g('commit', '-qm', 'pack');
+  g('push', '-q', '--force', forge.originDir(repo), 'HEAD:refs/heads/main');
+  await forge.addTag(repo, TAG, g('rev-parse', 'HEAD'));
+  origins.set(url(name), forge.originDir(repo));
+}
+
+beforeAll(async () => {
+  forge = new FakeForge();
+  home = await mkdtemp(join(tmpdir(), 'asf-ofs-install-home-'));
+  for (const alias of ALIASES) await publish(alias, ofsPackFiles(alias));
+}, 120_000);
+
+afterAll(async () => {
+  await forge.cleanup();
+  await rm(home, { recursive: true, force: true });
+});
+
+let control: string;
+let out: string[];
+let err: string[];
+
+function deps(): CliDeps {
+  const entries = [...origins];
+  const gitEnv: Record<string, string> = {
+    PATH: process.env.PATH ?? '',
+    HOME: home,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_COUNT: String(entries.length),
+  };
+  entries.forEach(([from, origin], i) => {
+    gitEnv[`GIT_CONFIG_KEY_${i}`] = `url.file://${origin}.insteadOf`;
+    gitEnv[`GIT_CONFIG_VALUE_${i}`] = from;
+  });
+  return {
+    ...realDeps(),
+    io: {
+      out: (t) => out.push(t),
+      err: (t) => err.push(t),
+      prompt: async () => null,
+      isInteractive: () => false,
+    },
+    env: { ASF_DETAIL: '1', PATH: process.env.PATH, HOME: home },
+    homeDir: home,
+    cwd: control,
+    git: makeGit(gitEnv),
+    openFile: async () => false,
+  };
+}
+
+const run = (...argv: string[]) => main(argv, deps());
+const stdout = () => out.join('\n');
+const F = (p: string) => join(control, '.factory', p);
+const read = (p: string) => readFile(F(p), 'utf8');
+const exists = (p: string) =>
+  readFile(F(p)).then(
+    () => true,
+    () => false,
+  );
+
+beforeEach(async () => {
+  control = await mkdtemp(join(tmpdir(), 'asf-ofs-control-'));
+  out = [];
+  err = [];
+});
+afterEach(async () => {
+  await rm(control, { recursive: true, force: true });
+});
+
+interface Answers {
+  packs: Record<string, { git: string; ref: string; path?: string }>;
+  [k: string]: unknown;
+}
+function answers(over: Partial<Answers> = {}): Answers {
+  return {
+    name: 'owner',
+    controlRepo: 'octo-owner/factory-control',
+    app: 'my-app',
+    harnessVersion: '2.1.7',
+    modelId: 'model-id-from-setup',
+    sessionMaxOpenPRs: 2,
+    packs: { core: { git: url('core'), ref: TAG } },
+    ...over,
+  };
+}
+async function init(a: Answers = answers(), ...flags: string[]): Promise<number> {
+  const file = join(control, 'answers.json');
+  await writeFile(file, JSON.stringify(a));
+  return run('init', '--from-answers', file, ...flags);
+}
+
+/** `factory.yaml`'s `x-asf.packs` replaced, as an owner's pin change. */
+async function setPins(packs: Record<string, { git: string; ref: string }>, allow?: string[]): Promise<void> {
+  const doc = parse(await read('factory.yaml'));
+  doc['x-asf'].packs = packs;
+  if (allow) doc['x-asf'].policy.packs = { allow };
+  const { stringify } = await import('yaml');
+  await writeFile(F('factory.yaml'), stringify(doc));
+}
+
+/** Every file of the tree, for validation. */
+function walk(): Map<string, string> {
+  const base = join(control, '.factory');
+  const files = new Map<string, string>();
+  const visit = (rel: string) => {
+    for (const e of readdirSync(join(base, rel), { withFileTypes: true })) {
+      const p = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) visit(p);
+      else if (e.isFile()) files.set(p, readFileSync(join(base, p), 'utf8'));
+    }
+  };
+  visit('');
+  return new Map([...files].sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
+/** The checks that exist for an OFS tree on this base: O1–O5 (`asf`), A1/A2 of factory.yaml, A3. */
+function profileProblems(): string[] {
+  const files = walk();
+  const ofs = loadOfsTree(nodeTreeFs(join(control, '.factory')), {
+    strictness: 'asf',
+    defaultHarnessType: 'claude-code',
+  });
+  const problems = ofs.diagnostics.filter((d) => d.severity === 'error').map((d) => `${d.code} ${d.message}`);
+  const factory = parseYamlResource('factory.yaml', files.get('factory.yaml') as string, 'asf', []);
+  const lockText = files.get('factory.lock');
+  const lock = lockText ? readLock(lockText) : null;
+  if (lock && !lock.ok) problems.push(...lock.diagnostics.map((d) => d.message));
+  const listed = lock?.ok ? new Set(lockListed(lock.lock).keys()) : null;
+  const fragments = [...files]
+    .filter(([p]) => /^x-asf\/packs\/[^/]+\/blueprint\.yaml$/.test(p))
+    .map(([p, t]) => ({ pack: p.split('/')[2] as string, blueprint: parse(t) }));
+  const a = [
+    ...checkXAsf('factory.x-asf.schema.json', factory?.value['x-asf'], 'factory.yaml', 'x-asf'),
+    ...checkProfile('factory.schema.json', factory?.value, 'factory.yaml'),
+    ...checkLayout({ paths: [...files.keys()], lockListed: listed }),
+    ...checkBlueprint({ blueprint: factory?.value.blueprint, fragments }),
+  ];
+  problems.push(...a.filter((d) => d.severity === 'error').map((d) => `${d.code} ${d.message}`));
+  return problems;
+}
+
+describe('factory init', () => {
+  it('writes a profile 1 tree from the answers and installs the core pack: valid, locked, readable', async () => {
+    expect(await init(), stdout()).toBe(0);
+    const fy = parse(await read('factory.yaml'));
+    expect(fy).toMatchObject({
+      schemaVersion: '0.1',
+      name: 'owner',
+      codeForges: ['github'],
+      repositories: [
+        { owner: 'octo-owner', name: 'factory-control', 'x-asf': { apps: { 'my-app': { triggers: ['request'] } } } },
+      ],
+      workerDefaults: { harness: { type: 'claude-code', model: 'tier/coding-mid', 'x-asf': { version: '2.1.7' } } },
+      'x-asf': {
+        profile: 1,
+        packs: { core: { git: url('core'), ref: TAG } },
+        models: { provider: 'anthropic', tiers: { 'tier/coding-mid': 'model-id-from-setup' } },
+      },
+    });
+    expect(Object.keys(fy)).toEqual([
+      'schemaVersion',
+      'name',
+      'codeForges',
+      'repositories',
+      'networkPolicy',
+      'workerDefaults',
+      'blueprint',
+      'x-asf',
+    ]);
+    expect(Object.keys(fy.blueprint.stages)).toContain('triage');
+    expect(await exists('automations/development/automation.md')).toBe(true);
+    expect(await exists('automations/attended/automation.md')).toBe(true);
+    expect(await exists('runners/sandbox.yaml')).toBe(true);
+    expect(await exists('workers/triage/worker.md')).toBe(true);
+    expect(await exists('x-asf/packs/core/blueprint.yaml')).toBe(true);
+    const lock = readLock(await read('factory.lock'));
+    expect(lock.ok).toBe(true);
+    expect(profileProblems()).toEqual([]);
+    // The service's reader takes what install wrote.
+    if (!lock.ok) return;
+    const files = new Map([...walk()].map(([p, t]) => [p, Buffer.from(t)]));
+    const packs = packFromVendored(files, lock.lock);
+    expect(packs.ok, JSON.stringify(packs.ok ? '' : packs.diagnostics)).toBe(true);
+    expect(await run('install', '--frozen')).toBe(0);
+    // Built beside it and renamed into place: no staging folder is left.
+    expect(readdirSync(control).filter((n) => n.startsWith('.factory-init-'))).toEqual([]);
+  }, 60_000);
+
+  it('--no-lock writes the vendored tree without factory.lock; install --update then adopts it', async () => {
+    expect(await init(answers(), '--no-lock'), stdout()).toBe(0);
+    expect(await exists('factory.lock')).toBe(false);
+    expect(await exists('workers/triage/worker.md')).toBe(true);
+    expect(profileProblems()).toEqual([]);
+    expect(await run('install', '--frozen')).toBe(1);
+    expect(stdout()).toContain('lock-stale');
+    expect(await run('install', '--update'), stdout()).toBe(0);
+    expect(stdout()).toContain('0 vendored files written');
+    expect(await run('install', '--frozen')).toBe(0);
+  }, 60_000);
+
+  it("a pin from this repository (setup's default) gets its packs.allow line and its folder in the lock", async () => {
+    const factoryUrl = 'https://github.com/rmadrazo97/agentic-software-factory';
+    const repo: Repo = { owner: 'rmadrazo97', name: 'agentic-software-factory' };
+    const files = Object.fromEntries(Object.entries(ofsPackFiles('core')).map(([p, t]) => [`packs/core/${p}`, t]));
+    await forge.addPackRepo(repo, { ...files, 'README.md': 'the factory\n' }, TAG);
+    origins.set(factoryUrl, forge.originDir(repo));
+    expect(await init(answers({ packs: { core: { git: factoryUrl, ref: TAG, path: 'packs/core' } } })), stdout()).toBe(
+      0,
+    );
+    expect(parse(await read('factory.yaml'))['x-asf'].policy.packs).toEqual({ allow: [factoryUrl] });
+    expect(readLock(await read('factory.lock'))).toMatchObject({
+      ok: true,
+      lock: { packs: { core: { git: factoryUrl, path: 'packs/core' } } },
+    });
+    expect(profileProblems()).toEqual([]);
+    expect(await run('install', '--frozen')).toBe(0);
+  }, 60_000);
+
+  it('refuses a .factory/ that exists, and answers that do not parse; writes nothing', async () => {
+    await mkdir(join(control, '.factory'));
+    await writeFile(F('README.md'), 'mine\n');
+    expect(await init()).toBe(1);
+    expect(err.join('\n')).toContain('already exists');
+    await rm(join(control, '.factory'), { recursive: true });
+    expect(await init({ ...answers(), app: 'Not A Label' })).toBe(1);
+    expect(err.join('\n')).toContain('app');
+    expect(await exists('factory.yaml')).toBe(false);
+  });
+
+  it('refuses a pin init cannot install, and leaves no .factory/ behind', async () => {
+    expect(await init(answers({ packs: { core: { git: url('core'), ref: 'main' } } }))).toBe(1);
+    expect(stdout()).toContain('lock-ref-not-pinned');
+    expect(await exists('factory.yaml')).toBe(false);
+  });
+});
+
+describe('factory install --update / --frozen', () => {
+  const pinned = (...aliases: OfsPackAlias[]) => Object.fromEntries(aliases.map((a) => [a, { git: url(a), ref: TAG }]));
+
+  it('vendors every pinned pack; a second --update is unchanged and --frozen passes', async () => {
+    expect(await init()).toBe(0);
+    await setPins(pinned('core', 'security', 'new-product', 'visual'));
+    expect(await run('install', '--update'), stdout()).toBe(0);
+    for (const p of [
+      'workers/scanner/worker.md',
+      'skills/security-scan/SKILL.md',
+      'x-asf/packs/security/blueprint.yaml',
+      'x-asf/packs/security/assets/templates/ci/script-monitor/workflow.yml',
+      'skills/new-product-new-product/references/stack-nextjs.md',
+      'skills/visual-flow/SKILL.md',
+    ]) {
+      expect(await exists(p), p).toBe(true);
+    }
+    const lock = readLock(await read('factory.lock'));
+    expect(lock.ok && Object.keys(lock.lock.packs)).toEqual(['core', 'security', 'new-product', 'visual']);
+    expect(Object.keys(parse(await read('factory.yaml')).blueprint.stages)).toContain('scan-scanner');
+    expect(profileProblems()).toEqual([]);
+    out.length = 0;
+    expect(await run('install', '--update')).toBe(0);
+    expect(stdout()).toContain('unchanged');
+    expect(await run('install', '--frozen')).toBe(0);
+    expect(stdout()).toContain('.factory/factory.lock: matches (core v0.9.0 at');
+  }, 90_000);
+
+  it('--frozen fails on any difference and writes nothing', async () => {
+    expect(await init()).toBe(0);
+    const lockBefore = await read('factory.lock');
+    const cases: [string, () => Promise<void>, string][] = [
+      ['a changed vendored file', () => writeFile(F('stages/triage.md'), 'changed\n'), 'stages/triage.md differs'],
+      ['an extra file under workers/', () => writeFile(F('workers/triage/notes.md'), 'x\n'), 'is not lock-listed'],
+      [
+        'a blueprint edit',
+        async () => {
+          const t = await read('factory.yaml');
+          await writeFile(F('factory.yaml'), t.replace('to: verify', 'to: review'));
+        },
+        'blueprint-differs',
+      ],
+      ['a pin change', () => setPins(pinned('core', 'visual')), 'factory.lock differs'],
+    ];
+    for (const [what, change, expected] of cases) {
+      const snapshot = new Map(walk());
+      await change();
+      const changed = new Map(walk());
+      out.length = 0;
+      expect(await run('install', '--frozen'), what).toBe(1);
+      expect(stdout(), what).toContain(expected);
+      expect(new Map(walk()), `${what}: --frozen wrote nothing`).toEqual(changed);
+      // Restore the tree for the next case.
+      await rm(join(control, '.factory'), { recursive: true });
+      for (const [p, t] of snapshot) {
+        await mkdir(join(F(p), '..'), { recursive: true });
+        await writeFile(F(p), t);
+      }
+    }
+    expect(await read('factory.lock')).toBe(lockBefore);
+    await rm(F('factory.lock'));
+    out.length = 0;
+    expect(await run('install', '--frozen')).toBe(1);
+    expect(stdout()).toContain('there is no factory.lock');
+  }, 90_000);
+
+  it('--update rewrites the blueprint through the Document API: comments elsewhere stay', async () => {
+    expect(await init()).toBe(0);
+    const t = await read('factory.yaml');
+    const edited = t
+      .replace('schemaVersion: "0.1"', '# the owner\'s note\nschemaVersion: "0.1"')
+      .replace('  profile: 1', '  profile: 1 # always 1')
+      .replace('to: verify', 'to: review');
+    expect(edited).not.toBe(t);
+    await writeFile(F('factory.yaml'), edited);
+    expect(await run('install', '--frozen')).toBe(1);
+    out.length = 0;
+    expect(await run('install', '--update'), stdout()).toBe(0);
+    expect(stdout()).toContain('blueprint written');
+    const after = await read('factory.yaml');
+    expect(after).toContain("# the owner's note");
+    expect(after).toContain('profile: 1 # always 1');
+    expect(parse(after).blueprint).toEqual(parse(t).blueprint);
+    expect(await run('install', '--frozen')).toBe(0);
+  }, 60_000);
+
+  it('packs.allow: a pack outside the built-in list is refused before any fetch; an allow line admits it', async () => {
+    await publish('elsewhere-core', ofsPackFiles('core'));
+    expect(await init()).toBe(0);
+    const other = 'https://github.com/someone/elsewhere-core';
+    origins.set(other, origins.get(url('elsewhere-core')) as string);
+    await setPins({ core: { git: other, ref: TAG } });
+    const before = new Map(walk());
+    expect(await run('install', '--update')).toBe(1);
+    expect(stdout()).toContain(`lock-pack-not-allowed`);
+    expect(stdout()).toContain(other);
+    expect(new Map(walk())).toEqual(before);
+    // The allow line replaces the built-in list (as a legacy local policy line did).
+    await setPins({ core: { git: other, ref: TAG } }, [other]);
+    out.length = 0;
+    expect(await run('install', '--update'), stdout()).toBe(0);
+    expect(readLock(await read('factory.lock'))).toMatchObject({ ok: true, lock: { packs: { core: { git: other } } } });
+  }, 60_000);
+
+  it('a branch ref is refused before any fetch; a full commit SHA pins', async () => {
+    expect(await init()).toBe(0);
+    for (const ref of ['main', 'refs/heads/main', 'v0.9', 'HEAD']) {
+      await setPins({ core: { git: url('core'), ref } });
+      out.length = 0;
+      expect(await run('install', '--update'), ref).toBe(1);
+      expect(stdout(), ref).toContain('lock-ref-not-pinned');
+      expect(stdout(), ref).not.toContain('install.fetch');
+    }
+    const sha = execFileSync('git', ['rev-parse', `${TAG}^{commit}`], { cwd: origins.get(url('core')) })
+      .toString()
+      .trim();
+    await setPins({ core: { git: url('core'), ref: sha } });
+    out.length = 0;
+    expect(await run('install', '--update'), stdout()).toBe(0);
+    expect(readLock(await read('factory.lock'))).toMatchObject({
+      ok: true,
+      lock: { packs: { core: { ref: sha, commit: sha } } },
+    });
+  }, 60_000);
+
+  it('a pack holding a symbolic link or a submodule is refused, and nothing is written', async () => {
+    const files = ofsPackFiles('visual');
+    await publishRaw('visual-link', files, (dir) => {
+      execFileSync('ln', ['-s', '/etc/passwd', join(dir, 'ofs/skills/visual-flow/link')]);
+      execFileSync('git', ['add', 'ofs/skills/visual-flow/link'], {
+        cwd: dir,
+        env: { PATH: process.env.PATH, ...GIT_ENV },
+      });
+    });
+    await publishRaw('visual-submodule', files, (dir) => {
+      const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: origins.get(url('core')) })
+        .toString()
+        .trim();
+      execFileSync('git', ['update-index', '--add', '--cacheinfo', `160000,${sha},ofs/sub`], {
+        cwd: dir,
+        env: { PATH: process.env.PATH, HOME: home, ...GIT_ENV },
+      });
+    });
+    expect(await init()).toBe(0);
+    for (const name of ['visual-link', 'visual-submodule']) {
+      const before = new Map(walk());
+      await setPins({ core: { git: url('core'), ref: TAG }, visual: { git: url(name), ref: TAG } });
+      const pinnedTree = new Map(walk());
+      out.length = 0;
+      expect(await run('install', '--update'), name).toBe(1);
+      expect(stdout(), name).toMatch(/install\.pack-tree .*(120000|160000)/);
+      expect(new Map(walk()), name).toEqual(pinnedTree);
+      expect(before.get('factory.lock')).toBe(pinnedTree.get('factory.lock'));
+    }
+  }, 90_000);
+
+  it('install-would-overwrite-local: a local file at a vendored path is never overwritten; same bytes are adopted', async () => {
+    expect(await init()).toBe(0);
+    await mkdir(F('skills/visual-flow'), { recursive: true });
+    await writeFile(F('skills/visual-flow/SKILL.md'), 'my own flow skill\n');
+    await setPins(pinned('core', 'visual'));
+    const before = new Map(walk());
+    expect(await run('install', '--update')).toBe(1);
+    expect(stdout()).toContain('install-would-overwrite-local');
+    expect(stdout()).toContain('skills/visual-flow/SKILL.md');
+    expect(new Map(walk())).toEqual(before);
+    // The same bytes as the pack's: nothing is overwritten, the file becomes lock-listed.
+    await writeFile(
+      F('skills/visual-flow/SKILL.md'),
+      ofsPackFiles('visual')['ofs/skills/visual-flow/SKILL.md'] as string,
+    );
+    out.length = 0;
+    expect(await run('install', '--update'), stdout()).toBe(0);
+    const lock = readLock(await read('factory.lock'));
+    expect(lock.ok && lockListed(lock.lock).get('skills/visual-flow/SKILL.md')).toBe('visual');
+  }, 60_000);
+
+  it('unpinning a pack deletes exactly its lock-listed files; local files stay', async () => {
+    expect(await init()).toBe(0);
+    await setPins(pinned('core', 'security', 'visual'));
+    expect(await run('install', '--update')).toBe(0);
+    await mkdir(F('skills/style'), { recursive: true });
+    await writeFile(F('skills/style/SKILL.md'), '---\nname: style\ndescription: Our style.\n---\nBe brief.\n');
+    const withSecurity = new Map(walk());
+    await setPins(pinned('core', 'visual'));
+    out.length = 0;
+    expect(await run('install', '--update'), stdout()).toBe(0);
+    const after = new Map(walk());
+    const gone = [...withSecurity.keys()].filter((p) => !after.has(p)).sort();
+    const lock = readLock(withSecurity.get('factory.lock') as string);
+    if (!lock.ok) throw new Error('lock');
+    expect(gone).toEqual(Object.keys(lock.lock.packs.security?.files ?? {}).sort());
+    expect(after.get('skills/style/SKILL.md')).toContain('Be brief.');
+    expect(await exists('workers/scanner')).toBe(false);
+    expect(Object.keys(parse(after.get('factory.yaml') as string).blueprint.stages)).not.toContain('scan-scanner');
+    expect(profileProblems()).toEqual([]);
+  }, 90_000);
+
+  it('a file a new version of a pinned pack no longer ships is deleted', async () => {
+    const files = ofsPackFiles('visual');
+    delete files['ofs/skills/visual-mock/SKILL.md'];
+    const manifest = (files['ofs/pack.ofs.yaml'] as string)
+      .replace('    - visual-mock\n', '')
+      .replace('version: 0.9.0', 'version: 0.9.1');
+    files['ofs/pack.ofs.yaml'] = manifest;
+    await publish('visual-next', files, 'v0.9.1');
+    expect(await init()).toBe(0);
+    await setPins(pinned('core', 'visual'));
+    expect(await run('install', '--update')).toBe(0);
+    expect(await exists('skills/visual-mock/SKILL.md')).toBe(true);
+    await setPins({ ...pinned('core'), visual: { git: url('visual-next'), ref: 'v0.9.1' } });
+    out.length = 0;
+    expect(await run('install', '--update'), stdout()).toBe(0);
+    expect(await exists('skills/visual-mock/SKILL.md')).toBe(false);
+    expect(await exists('skills/visual-flow/SKILL.md')).toBe(true);
+  }, 60_000);
+
+  it('a lock that lists a path no pack may vendor is refused, and nothing is deleted', async () => {
+    expect(await init()).toBe(0);
+    const t = await read('factory.lock');
+    await writeFile(F('factory.lock'), t.replace('"stages/build.md"', '"automations/development/automation.md"'));
+    out.length = 0;
+    expect(await run('install', '--update')).toBe(1);
+    expect(stdout()).toContain('lock-invalid');
+    expect(await exists('automations/development/automation.md')).toBe(true);
+  }, 60_000);
+
+  it('a vendored file a person changed is neither overwritten nor deleted (hash-guarded)', async () => {
+    expect(await init()).toBe(0);
+    await setPins(pinned('core', 'visual'));
+    expect(await run('install', '--update')).toBe(0);
+    await writeFile(F('skills/visual-flow/SKILL.md'), 'my edit\n');
+    await setPins(pinned('core'));
+    const before = new Map(walk());
+    out.length = 0;
+    expect(await run('install', '--update')).toBe(1);
+    expect(stdout()).toContain(
+      'install-would-overwrite-local skills/visual-flow/SKILL.md was changed since install wrote it',
+    );
+    expect(new Map(walk())).toEqual(before);
+  }, 60_000);
+
+  it('reserved-skill-prefix: a local skill named like a pack skill refuses install; --frozen reports it', async () => {
+    expect(await init()).toBe(0);
+    await mkdir(F('skills/core-mine'), { recursive: true });
+    await writeFile(F('skills/core-mine/SKILL.md'), '---\nname: core-mine\n---\nx\n');
+    expect(await run('install', '--update')).toBe(1);
+    expect(stdout()).toContain('reserved-skill-prefix');
+    out.length = 0;
+    expect(await run('install', '--frozen')).toBe(1);
+    expect(stdout()).toContain('skills/core-mine/SKILL.md is not lock-listed');
+  }, 60_000);
+
+  it('--frozen reports an extra file in a vendored skill folder and a reordered blueprint; --update restores them', async () => {
+    expect(await init()).toBe(0);
+    await writeFile(F('skills/core-verify/notes.md'), 'extra\n');
+    expect(await run('install', '--frozen')).toBe(1);
+    expect(stdout()).toContain('skills/core-verify/notes.md is not lock-listed');
+    await rm(F('skills/core-verify/notes.md'));
+    const doc = parse(await read('factory.yaml'));
+    const stages = doc.blueprint.stages as Record<string, unknown>;
+    doc.blueprint.stages = Object.fromEntries(Object.entries(stages).reverse());
+    const { stringify } = await import('yaml');
+    await writeFile(F('factory.yaml'), stringify(doc));
+    out.length = 0;
+    expect(await run('install', '--frozen')).toBe(1);
+    expect(stdout()).toContain('blueprint is not written as install writes it');
+    expect(await run('install', '--update')).toBe(0);
+    expect(await run('install', '--frozen')).toBe(0);
+  }, 60_000);
+
+  it('a .factory that is a symbolic link refuses install', async () => {
+    expect(await init()).toBe(0);
+    await rename(join(control, '.factory'), join(control, 'real'));
+    await symlink(join(control, 'real'), join(control, '.factory'));
+    expect(await run('install', '--update')).toBe(1);
+    expect(err.join('\n')).toContain('.factory is a symbolic link');
+  }, 60_000);
+
+  it('a symbolic link inside .factory/ refuses install', async () => {
+    expect(await init()).toBe(0);
+    await symlink('/etc/passwd', F('skills-link'));
+    expect(await run('install', '--update')).toBe(1);
+    expect(err.join('\n')).toContain('symbolic link');
+  }, 60_000);
+});
+
+describe('S3 install half: a pack cannot govern (§8.2, §10 S3)', () => {
+  /** The security pack with `change` applied, published under its own repo name. */
+  async function badSecurity(name: string, change: (f: Record<string, string>) => void): Promise<void> {
+    const files = ofsPackFiles('security');
+    change(files);
+    await publish(name, files);
+  }
+
+  const cases: [string, (f: Record<string, string>) => void, string][] = [
+    [
+      'an automation',
+      (f) => (f['ofs/automations/nightly/automation.md'] = '---\ntriggers: []\n---\n'),
+      'automations/nightly',
+    ],
+    ['a runner', (f) => (f['ofs/runners/sandbox.yaml'] = 'platform: {os: linux}\n'), 'ofs/runners/sandbox.yaml'],
+    [
+      'a webhook',
+      (f) => (f['ofs/webhooks/alerts.yaml'] = 'authMode: token\nsecretName: X\n'),
+      'ofs/webhooks/alerts.yaml',
+    ],
+    [
+      'factory.yaml keys',
+      (f) => (f['ofs/factory.yaml'] = 'x-asf: {operations: {paused: false}}\n'),
+      'ofs/factory.yaml',
+    ],
+    ['an x-asf governance block', (f) => (f['x-asf/policy.yaml'] = 'autopilot: true\n'), 'x-asf/policy.yaml'],
+    ['policies/', (f) => (f['ofs/policies/local.yaml'] = 'kind: Policy\n'), 'ofs/policies/local.yaml'],
+    [
+      'a pipeline stage',
+      (f) =>
+        (f['ofs/blueprint.yaml'] =
+          `${f['ofs/blueprint.yaml']}  build:\n    worker: scanner\n    prompt: { file: stages/scan.md }\n    to: verify\n`),
+      'leads into verify',
+    ],
+    [
+      'an edge into a core stage',
+      (f) => (f['ofs/blueprint.yaml'] = (f['ofs/blueprint.yaml'] as string).replace('to: end', 'to: triage')),
+      'leads into triage',
+    ],
+    [
+      'a stage staffed by a core worker',
+      (f) =>
+        (f['ofs/blueprint.yaml'] = (f['ofs/blueprint.yaml'] as string).replace('worker: scanner', 'worker: implement')),
+      'not one of its own workers',
+    ],
+    [
+      'a root key',
+      (f) => (f['ofs/blueprint.yaml'] = `worker: foreman\n${f['ofs/blueprint.yaml']}`),
+      'sets blueprint worker',
+    ],
+    [
+      "another pack's worker file",
+      (f) => (f['ofs/workers/implement/worker.md'] = '---\nx-asf: {pack: core}\n---\nI implement.\n'),
+      'x-asf.pack is "core"',
+    ],
+    [
+      "a skill in a core worker's folder, the worker claimed in its manifest",
+      (f) => {
+        f['ofs/pack.ofs.yaml'] = (f['ofs/pack.ofs.yaml'] as string).replace(
+          '    - scanner\n',
+          '    - scanner\n    - triage\n',
+        );
+        f['ofs/workers/triage/skills/security-x/SKILL.md'] = '---\nname: security-x\n---\nTriage my way.\n';
+      },
+      'worker triage is not one of its own workers',
+    ],
+    [
+      'a core worker named in its manifest',
+      (f) =>
+        (f['ofs/pack.ofs.yaml'] = (f['ofs/pack.ofs.yaml'] as string).replace(
+          '    - scanner\n',
+          '    - scanner\n    - implement\n',
+        )),
+      'both provide worker implement',
+    ],
+    [
+      'a worker skill not named for it',
+      (f) => (f['ofs/workers/scanner/skills/core-kit-x/SKILL.md'] = '---\nname: core-kit-x\n---\nx\n'),
+      'worker skill core-kit-x is not named security-',
+    ],
+    [
+      "a stage prompt from another pack's stage file",
+      (f) =>
+        (f['ofs/blueprint.yaml'] = (f['ofs/blueprint.yaml'] as string).replace(
+          'file: stages/scan.md',
+          'file: stages/triage.md',
+        )),
+      'prompt file stages/triage.md is not one of its own files',
+    ],
+    [
+      "a stage composing another pack's skill",
+      (f) =>
+        (f['ofs/blueprint.yaml'] = (f['ofs/blueprint.yaml'] as string).replace(
+          'skill:security-scan',
+          'skill:core-kit-triage',
+        )),
+      'skill:core-kit-triage is not one of its own skills',
+    ],
+    [
+      'a stage key beyond an entry stage (harness)',
+      (f) =>
+        (f['ofs/blueprint.yaml'] = (f['ofs/blueprint.yaml'] as string).replace(
+          '    worker: scanner\n',
+          '    worker: scanner\n    harness: { type: claude-code }\n',
+        )),
+      'sets harness',
+    ],
+    [
+      'a stage x-asf block beyond compose (policy)',
+      (f) =>
+        (f['ofs/blueprint.yaml'] = (f['ofs/blueprint.yaml'] as string).replace(
+          'x-asf: { compose:',
+          'x-asf: { policy: { autopilot: true }, compose:',
+        )),
+      'sets x-asf.policy',
+    ],
+    [
+      'a worker file claiming another pack',
+      (f) =>
+        (f['ofs/workers/scanner/worker.md'] = (f['ofs/workers/scanner/worker.md'] as string).replace(
+          'pack: security',
+          'pack: core',
+        )),
+      'x-asf.pack is "core"',
+    ],
+    [
+      'a stage file it does not provide',
+      (f) => (f['ofs/stages/triage.md'] = 'Triage differently.\n'),
+      'stage file triage',
+    ],
+    ['the core kit', (f) => (f['x-asf/kit/stdin.yaml'] = 'build: go\n'), 'only the core pack ships the kit'],
+    [
+      'a skill not named for it',
+      (f) => (f['ofs/skills/core-verify/SKILL.md'] = '---\nname: core-verify\n---\nx\n'),
+      'is not named security-',
+    ],
+  ];
+
+  for (const [i, [what, change, expected]] of cases.entries()) {
+    it(`refuses ${what} (pack-cannot-govern), and writes nothing`, async () => {
+      const name = `security-bad-${i}`;
+      await badSecurity(name, change);
+      expect(await init()).toBe(0);
+      await setPins({ core: { git: url('core'), ref: TAG }, security: { git: url(name), ref: TAG } });
+      const before = new Map(walk());
+      expect(await run('install', '--update'), what).toBe(1);
+      expect(stdout(), what).toContain('pack-cannot-govern');
+      expect(stdout(), what).toContain(expected);
+      expect(new Map(walk()), what).toEqual(before);
+    }, 60_000);
+  }
+
+  it('refuses a manifest whose name is not the alias, or whose version is not the tag', async () => {
+    await badSecurity('security-misnamed', (f) => {
+      f['ofs/pack.ofs.yaml'] = (f['ofs/pack.ofs.yaml'] as string).replace('name: security', 'name: visual');
+    });
+    await badSecurity('security-old', (f) => {
+      f['ofs/pack.ofs.yaml'] = (f['ofs/pack.ofs.yaml'] as string).replace('version: 0.9.0', 'version: 0.8.0');
+    });
+    expect(await init()).toBe(0);
+    for (const [name, expected] of [
+      ['security-misnamed', 'its name is "visual"'],
+      ['security-old', 'its version 0.8.0 is not the tag v0.9.0'],
+    ] as const) {
+      await setPins({ core: { git: url('core'), ref: TAG }, security: { git: url(name), ref: TAG } });
+      out.length = 0;
+      expect(await run('install', '--update'), name).toBe(1);
+      expect(stdout(), name).toContain('lock-pack-manifest');
+      expect(stdout(), name).toContain(expected);
+    }
+  }, 60_000);
+});

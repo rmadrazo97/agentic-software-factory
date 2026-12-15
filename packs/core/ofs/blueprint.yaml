@@ -6,7 +6,8 @@
 #
 # An edge list is read in order; the first key that holds wins. A run that fails, is killed or
 # expires ends from any stage: that exit is not drawn (`ASF_RUN_ENDED`). A stage that waits makes no
-# transition. The `compose` lists are illustrative until WP4 copies the real kit lists.
+# transition. Each `compose` list is the stage's fixed kit (§6.5), copied from the core pack's kit
+# compositions (WP4): `build:ofs` checks it and builds the stage files and worker skills it names.
 worker: foreman
 start: { to: triage }
 stages:
@@ -17,7 +18,7 @@ stages:
     worker: triage
     prompt: { file: stages/triage.md }
     outputs: "route: direct, brief, spec or program. brief: the brief. risk: low, medium or high."
-    x-asf: { compose: [prompt, body, "skill:core-kit-triage"] }
+    x-asf: { compose: [prompt, "skill:core-kit-triage"] }
     gates:
       accept:
         when: "asf:no-standing-accept-rule"
@@ -33,7 +34,7 @@ stages:
     description: The run's spec step writes the spec (route spec) or the program's spec files (route program).
     worker: spec
     prompt: { file: stages/spec.md }
-    x-asf: { compose: [prompt, body, "skill:core-kit-interview", "skill:core-kit-spec"] }
+    x-asf: { compose: [prompt, "skill:core-kit-interview", "skill:core-kit-spec"] }
     gates:
       accept-spec:
         when: "asf:criteria-changed"
@@ -56,7 +57,7 @@ stages:
     description: The pull request waits for CI; on green checks the verify step reviews the head and the service chooses its tier.
     worker: verify
     prompt: { file: stages/verify.md }
-    x-asf: { compose: [prompt, body, "skill:core-kit-verify"] }
+    x-asf: { compose: [prompt, "skill:core-kit-verify"] }
     to:
       - { stage: end, when: "asf:pull-request-merged-or-closed" }
       - { stage: event-conflict-fix, when: "asf:event-run-conflict-steps-left" }
@@ -77,7 +78,7 @@ stages:
     description: From the review wait, the review agent reviews the head once (policy.reviewAgent); its request for changes may start one fix.
     worker: review
     prompt: { file: stages/review.md }
-    x-asf: { compose: [prompt, body, "skill:core-kit-review"] }
+    x-asf: { compose: [prompt, "skill:core-kit-review"] }
     to:
       - { stage: event-fix, when: "asf:event-run-review-asked-fixes-fix-steps-left" }
       - { stage: fix, when: "asf:review-asked-fixes-fix-steps-left" }
@@ -152,7 +153,7 @@ stages:
     description: "factory onboard: the onboard step writes AGENTS.md and the control-repo report; a person merges both pull requests."
     worker: onboard
     prompt: { file: stages/onboard.md }
-    x-asf: { compose: [prompt, body, "skill:core-kit-onboard"] }
+    x-asf: { compose: [prompt, "skill:core-kit-onboard"] }
     to: end
   context-review:
     displayName: Context review

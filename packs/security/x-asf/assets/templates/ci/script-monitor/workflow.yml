@@ -1,0 +1,54 @@
+# script-monitor: the sensor (security README, "Proactive defence"; decision 39). No model is
+# involved: it fetches each inventoried script and page, hashes them against the baseline, and on a
+# change opens its own pull request with the new copy, then posts fixed fields to the factory.
+#
+# Copy into the app repo (the factory never writes under .github/; a person commits these):
+#   workflow.yml   -> .github/workflows/script-monitor.yml
+#   monitor.mjs    -> .github/script-monitor/monitor.mjs
+#   inventory.json -> .github/script-monitor/inventory.json   (edit it: your scripts, owners, pages)
+# The first run opens one "first copy" pull request per script and page: merging them is the
+# baseline. Only this workflow writes the baseline, always by a pull request a person merges.
+#
+# Secret: ASF_ALERT_SECRET, the factory's hook-source secret (at least 32 bytes). Not needed when
+# the inventory has no `factory` block: the monitor then works without the factory.
+# Interval: hourly (the cron below is the template input). Every 10 minutes is about 4,300 billed
+# CI minutes a month; PCI asks for weekly at least. Start log-only: set the inventory's
+# `logOnlyUntil` to 48 hours after you merge this, then mark scripts that differ on every fetch
+# `"hash": "off"`. A dead schedule is silent: your compliance sheet names who checks this workflow.
+name: script-monitor
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+# The job's own token, this repo only: branches and pull requests for the baseline, issues for people.
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: script-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    name: script-monitor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # The inventory, the baselines and the step itself are read from the default (protected) branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Fetch, hash and compare
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ASF_ALERT_SECRET: ${{ secrets.ASF_ALERT_SECRET }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+        run: node .github/script-monitor/monitor.mjs

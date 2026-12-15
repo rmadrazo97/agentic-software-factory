@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "factory": {
+    "url": "https://factory.example.com/v1/hooks/script-monitor",
+    "source": "script-monitor"
+  },
+  "logOnlyUntil": "2026-12-03T09:00:00Z",
+  "perScriptHourlyCap": 3,
+  "scripts": [
+    {
+      "id": "analytics",
+      "url": "https://cdn.analytics.example/loader.js",
+      "owner": "@example-org/growth",
+      "reason": "Page analytics for the growth team",
+      "breaks": "Growth dashboards stop filling; the site works",
+      "critical": false,
+      "hash": "on",
+      "hosts": ["collect.analytics.example"]
+    },
+    {
+      "id": "payments",
+      "url": "https://js.payments.example/v3/pay.js",
+      "owner": "@example-org/payments",
+      "reason": "Card form and 3-D Secure on checkout",
+      "breaks": "Checkout cannot take cards",
+      "critical": true,
+      "hash": "on",
+      "hosts": ["api.payments.example", "hooks.payments.example"]
+    },
+    {
+      "id": "tag-manager",
+      "url": "https://tags.example/container.js",
+      "owner": "@example-org/growth",
+      "reason": "Marketing tags, reconfigured by the vendor console",
+      "breaks": "Campaign tracking stops",
+      "critical": false,
+      "hash": "off"
+    }
+  ],
+  "pages": [
+    {
+      "id": "checkout",
+      "url": "https://shop.example.com/checkout",
+      "owner": "@example-org/payments"
+    }
+  ]
+}

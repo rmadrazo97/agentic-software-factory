@@ -50,6 +50,12 @@ describe('the shipped visual pack', () => {
       // AU-20: the explain skill, its example, the trusted viewer and its standalone renderer.
       'examples/autonomy.explain.html',
       'examples/autonomy.explain.json',
+      // plan-ofs WP4: the OFS output `build:ofs` writes (the manifest and the vendored skills).
+      'ofs/pack.ofs.yaml',
+      'ofs/skills/visual-explain/SKILL.md',
+      'ofs/skills/visual-flow/SKILL.md',
+      'ofs/skills/visual-mock/SKILL.md',
+      'ofs/skills/visual-status/SKILL.md',
       'pack.yaml',
       'skills/explain/SKILL.md',
       'skills/flow/SKILL.md',

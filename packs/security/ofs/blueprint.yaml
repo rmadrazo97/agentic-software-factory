@@ -2,7 +2,8 @@
 # pack's own workers, with no edge into or out of a core stage. `factory install` vendors it to
 # `.factory/x-asf/packs/security/blueprint.yaml` and adds these stages to the union in
 # `factory.yaml`. A stage is reached only by a human-authored automation (a schedule or a webhook
-# lane). The three share core's `stages/scan.md`. The `compose` lists are illustrative until WP4.
+# lane). The three share core's `stages/scan.md`. Each `compose` is the add-on kit (`addOnKitText`):
+# core's scan rules, the worker's card, then its skill (WP4).
 stages:
   scan-scanner:
     displayName: Scan (scanner)

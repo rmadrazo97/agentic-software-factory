@@ -60,10 +60,10 @@ export interface InstallOptions {
   update?: boolean;
 }
 
-type PackAlias = 'core' | AddOnPack;
+export type PackAlias = 'core' | AddOnPack;
 
 /** One `packs.<alias>` as `factory.yaml` declares it. */
-interface DeclaredPack {
+export interface DeclaredPack {
   alias: PackAlias;
   git: string;
   ref: string;
@@ -72,17 +72,17 @@ interface DeclaredPack {
   line: number | null;
 }
 
-class Refused extends Error {
+export class Refused extends Error {
   constructor(readonly problems: SpecProblem[]) {
     super(problems.map(formatSpecProblem).join('; '));
   }
 }
 
-function problem(rule: string, file: string, ln: number | null, message: string, fix: string): SpecProblem {
+export function problem(rule: string, file: string, ln: number | null, message: string, fix: string): SpecProblem {
   return { layer: 'resolve', rule, file, line: ln, message: mask(message), fix: mask(fix) };
 }
 
-async function readSmallFile(path: string, rel: string): Promise<Buffer | null> {
+export async function readSmallFile(path: string, rel: string): Promise<Buffer | null> {
   let st: Stats;
   try {
     st = await lstat(path);
@@ -214,16 +214,22 @@ export function parseTree(out: string): PackTreeEntry[] {
 }
 
 /** The pack at `pack.ref`: the commit it names now, and that commit's tree entries. */
-interface Fetched {
+export interface Fetched {
   commit: string;
   entries: PackTreeEntry[];
 }
 
 /**
+ * plan-ofs WP5: reads blobs of the fetched pack before its temporary repository is removed
+ * (`git cat-file blob <sha>` inside it). Used by the OFS install to read `ofs/` and `x-asf/`.
+ */
+export type ReadFetched = (catBlob: (blobSha: string) => Promise<string | null>, f: Fetched) => Promise<void>;
+
+/**
  * Fetches `ref` of `gitUrl` into a temporary bare repository (no checkout, so no hook, filter or
  * pack file runs) and reads the commit and tree. Refuses with `install.fetch` when it cannot.
  */
-async function fetchPack(deps: CliDeps, pack: DeclaredPack): Promise<Fetched> {
+export async function fetchPack(deps: CliDeps, pack: DeclaredPack, read?: ReadFetched): Promise<Fetched> {
   const dir = await mkdtemp(join(tmpdir(), 'asf-install-'));
   try {
     const g = (args: readonly string[]) => deps.git(dir, ['--git-dir', dir, ...args]);
@@ -272,14 +278,16 @@ async function fetchPack(deps: CliDeps, pack: DeclaredPack): Promise<Fetched> {
     }
     const tree = await gitOk(deps.git, dir, ['--git-dir', dir, 'ls-tree', '-r', '-z', '--full-tree', treeish]);
     if (tree === null) throw new CliError(`cannot read the tree of ${commit}`);
-    return { commit, entries: parseTree(tree) };
+    const fetched = { commit, entries: parseTree(tree) };
+    if (read) await read((sha) => gitOk(deps.git, dir, ['--git-dir', dir, 'cat-file', 'blob', sha]), fetched);
+    return fetched;
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 }
 
 /** The spec's tree hash; a tree it refuses (e.g. a symbolic link in the pack) refuses install. */
-function hashOf(s: SpecLock, pack: DeclaredPack, fetched: Fetched): string {
+export function hashOf(s: SpecLock, pack: DeclaredPack, fetched: Fetched): string {
   try {
     return s.treeHash(fetched.entries);
   } catch (e) {

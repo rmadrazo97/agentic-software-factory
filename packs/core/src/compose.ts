@@ -4,7 +4,7 @@
 // The same files make the same value in the service's `loadPack` (v0.3 §3.5), which reads the
 // pinned pack's files only: see `layout.ts` for the composition both follow.
 import type { CorePack, PackKitStepKind, PackSkill } from '@asf/api';
-import { KIT_COMPOSITION, type KitSource, SESSION_COMPOSITION, type SkillName } from './layout.js';
+import { KIT_COMPOSITION, type KitSource, REVIEW_COMPOSITION, SESSION_COMPOSITION, type SkillName } from './layout.js';
 import type { PackSources } from './sources.js';
 
 function part(sources: PackSources, source: KitSource): string {
@@ -66,7 +66,7 @@ export function composeCorePack(sources: PackSources): CorePack {
     source: null,
     // Autonomy AU-4, AU-6 (as `loadPack`'s `autonomyOf`): the review kit and the checks rule.
     autonomy: Object.freeze({
-      review: Object.freeze({ kitText: compose(sources, ['run', 'skill:review']) }),
+      review: Object.freeze({ kitText: compose(sources, REVIEW_COMPOSITION) }),
       checksRule: `${sources.kit.checks}\n`,
     }),
   };

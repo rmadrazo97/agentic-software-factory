@@ -141,6 +141,9 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
     devDependencies:
+      '@asf/factory':
+        specifier: workspace:*
+        version: link:../../core/packages/factory
       '@types/node':
         specifier: 'catalog:'
         version: 24.10.1
@@ -212,6 +215,9 @@ importers:
       '@asf/chat-team':
         specifier: workspace:*
         version: link:../packages/chat-team
+      '@asf/cli':
+        specifier: workspace:*
+        version: link:../packages/cli
       '@asf/factory':
         specifier: workspace:*
         version: link:../packages/factory
@@ -402,6 +408,9 @@ importers:
       '@asf/api':
         specifier: workspace:*
         version: link:../api
+      '@asf/factory':
+        specifier: workspace:*
+        version: link:../factory
       '@asf/launcher':
         specifier: workspace:*
         version: link:../launcher

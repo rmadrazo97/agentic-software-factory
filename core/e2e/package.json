@@ -27,6 +27,7 @@
     "@asf/accept-screen": "workspace:*",
     "@asf/api": "workspace:*",
     "@asf/chat-team": "workspace:*",
+    "@asf/cli": "workspace:*",
     "@asf/factory": "workspace:*",
     "@asf/mcp": "workspace:*",
     "@asf/ofs": "workspace:*",

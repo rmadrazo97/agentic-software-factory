@@ -17,6 +17,9 @@ export {
   splitRef,
 } from './app-skills.js';
 // ---- WP3: the fixed blueprint (§6.4) ----
+
+// plan-ofs WP5: packs.allow, lock v2 and `factory install` (the pure half).
+export { BUILT_IN_PACKS_ALLOW, isPlainPackUrl, packsAllowOf, packUrlAllowed } from './allow.js';
 export type { BlueprintFragment } from './blueprint.js';
 export {
   BLUEPRINT_DIFFERS_FIX,
@@ -75,6 +78,22 @@ export {
   SERVICE_ONLY_USES,
   TRUST_ANCHOR_KEYS,
 } from './host-checks.js';
+export type { FetchedPack, InstallPlan, PackPin, PlanResult } from './install.js';
+export { blueprintIsInstalled, checkPins, frozenDifferences, planInstall, textBytes } from './install.js';
+export type { FactoryLockV2, ReadLockResult } from './lock.js';
+export {
+  formatLock,
+  isSafeRelPath,
+  isShaRef,
+  isTagRef,
+  isVendoredShape,
+  LOCK_FILE,
+  LOCK_PACK_ORDER,
+  LOCK_VERSION,
+  lockListed,
+  PINNED_REF,
+  readLock,
+} from './lock.js';
 // plan-ofs WP2c (§11.1): the pure legacy → OFS converter, its secret names and the parity helpers.
 export type {
   ConvertOptions,
@@ -110,6 +129,33 @@ export {
   selectRoute,
   usdProblem,
 } from './model-route.js';
+export type { PackCheckProblem } from './pack-check.js';
+export { checkVendoredPacks, SYNTHETIC_RUNNER, syntheticFactory } from './pack-check.js';
+export type {
+  PackFromVendoredResult,
+  VendoredFiles,
+  VendoredLock,
+  VendoredLockPack,
+  VendoredPacks,
+  VendoredPin,
+} from './pack-from-vendored.js';
+export {
+  addOnPackFromVendored,
+  CHECKS_SKILL_DIR,
+  CORE_SKILL_DIRS,
+  composeVendoredStage,
+  corePackFromVendored,
+  KIT_STAGES,
+  NEW_PRODUCT_SKILL_DIR,
+  newProductFilesFromVendored,
+  ONBOARD_SCRIPTS_DIR,
+  packFromVendored,
+  REVIEW_STAGE,
+  SCAN_STAGE_FILE,
+  SESSION_STAGE,
+  SIBLING_STAGES,
+  trimBlankLines,
+} from './pack-from-vendored.js';
 export type { AsfPredicate } from './predicates.js';
 export { ASF_PREDICATE_KEYS, ASF_PREDICATES, ASF_RUN_ENDED } from './predicates.js';
 export type {
@@ -142,6 +188,17 @@ export {
   X_ASF_SCHEMA_FILES,
   xAsfAjv,
 } from './schemas.js';
+export type { OfsPack } from './vendor.js';
+export {
+  OFS_PACKS,
+  PACK_BLUEPRINT,
+  PACK_OFS_DIRS,
+  PACK_OFS_MANIFEST,
+  vendoredAssets,
+  vendoredBlueprint,
+  vendoredPath,
+  vendorPack,
+} from './vendor.js';
 export type {
   AsfView,
   RunnerSandbox,

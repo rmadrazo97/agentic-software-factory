@@ -9,6 +9,9 @@
   "references": [
     {
       "path": "../../core/packages/api"
+    },
+    {
+      "path": "../../core/packages/factory"
     }
   ]
 }

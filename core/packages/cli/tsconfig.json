@@ -20,6 +20,9 @@
       "path": "../ofs"
     },
     {
+      "path": "../factory"
+    },
+    {
       "path": "../shadowing"
     }
   ]
