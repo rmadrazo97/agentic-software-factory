@@ -15,7 +15,7 @@ import { type CliDeps, main, makeGit, realDeps } from '@asf/cli';
 import { FakeForge } from '@asf/seams/fakes';
 import { loadServiceConfig, loadStart } from '@asf/service';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { parse } from 'yaml';
+import { parse, stringify } from 'yaml';
 import { CORPUS_DIR, corpusNames, readDir } from './support/ofs-parity.js';
 import { type OfsPackAlias, ofsPackFiles } from './support/pack.js';
 
@@ -176,68 +176,292 @@ describe('ofs-migrate: every corpus entry (plan, write, idempotence)', () => {
     expect(Object.keys(OUTCOME).sort()).toEqual(corpusNames());
   });
 
-  it.each(corpusNames())('%s', async (name) => {
-    const p = await place(name);
-    const legacyTree = tree(join(control, '.factory'));
-    const want = OUTCOME[name];
+  it.each(corpusNames())(
+    '%s',
+    async (name) => {
+      const p = await place(name);
+      const legacyTree = tree(join(control, '.factory'));
+      const want = OUTCOME[name];
 
-    // Plan: prints the plan (or the refusal) and writes nothing.
-    const planned = await migrate(p);
-    expect(tree(join(control, '.factory'))).toEqual(legacyTree);
-    expect(tree(cfg).has('host.yaml')).toBe(false);
-    expect(tree(control).has('migrate-report.md')).toBe(false);
-    if (want !== 'migrates') {
-      expect(planned, printed()).toBe(1);
-      expect(err.join('\n')).toMatch(want as RegExp);
-      out.length = 0;
-      err.length = 0;
-      // --write refuses the same way; a parity failure writes only the report, never the tree.
-      expect(await migrate(p, '--write')).toBe(1);
+      // Plan: prints the plan (or the refusal) and writes nothing.
+      const planned = await migrate(p);
       expect(tree(join(control, '.factory'))).toEqual(legacyTree);
       expect(tree(cfg).has('host.yaml')).toBe(false);
-      expect(tree(control).has('migrate-report.md')).toBe(name === 'v01-fixture');
-      return;
-    }
-    expect(planned, printed()).toBe(0);
-    expect(out.join('\n')).toContain('migrate plan (nothing written');
-    expect(out.join('\n')).toContain('EffectiveConfig and the parsed service config are equal on both sides.');
+      expect(tree(control).has('migrate-report.md')).toBe(false);
+      if (want !== 'migrates') {
+        expect(planned, printed()).toBe(1);
+        expect(err.join('\n')).toMatch(want as RegExp);
+        out.length = 0;
+        err.length = 0;
+        // --write refuses the same way; a parity failure writes only the report, never the tree.
+        expect(await migrate(p, '--write')).toBe(1);
+        expect(tree(join(control, '.factory'))).toEqual(legacyTree);
+        expect(tree(cfg).has('host.yaml')).toBe(false);
+        expect(tree(control).has('migrate-report.md')).toBe(name === 'v01-fixture');
+        return;
+      }
+      expect(planned, printed()).toBe(0);
+      expect(out.join('\n')).toContain('migrate plan (nothing written');
+      expect(out.join('\n')).toContain('EffectiveConfig and the parsed service config are equal on both sides.');
 
-    // Write: the tree, host.yaml (0600), the report; service.yaml and setup state untouched.
-    out.length = 0;
-    expect(await migrate(p, '--write'), printed()).toBe(0);
-    const written = tree(join(control, '.factory'));
-    const golden = tree(join(CORPUS_DIR, name, 'expected-ofs', '.factory'));
-    for (const [f, text] of golden) {
-      if (f === 'factory.yaml') {
-        // install adds `blueprint:`; every other key is convert's golden (pins bumped as above).
-        const got = parse(written.get(f) ?? '') as Record<string, unknown>;
-        const { blueprint, ...rest } = got;
-        expect(blueprint, f).toBeDefined();
-        expect(rest, f).toEqual(parse(bumpPins(text)));
-      } else expect(written.get(f), f).toBe(text);
-    }
-    expect([...written.keys()].some((f) => f.startsWith('workers/'))).toBe(true);
-    expect(written.has('factory.lock')).toBe(legacyTree.has('factory.lock'));
-    for (const f of ['policies/local.yaml', 'models.yaml']) expect(written.has(f)).toBe(false);
-    const hostText = readFileSync(p.hostPath, 'utf8');
-    expect(statSync(p.hostPath).mode & 0o777).toBe(0o600);
-    expect(parse(hostText)).toEqual(parse(readFileSync(join(CORPUS_DIR, name, 'expected-host.yaml'), 'utf8')));
-    expect(readFileSync(p.servicePath, 'utf8')).toBe(p.serviceText);
+      // Write: the tree, host.yaml (0600), the report; service.yaml and setup state untouched.
+      out.length = 0;
+      expect(await migrate(p, '--write'), printed()).toBe(0);
+      const written = tree(join(control, '.factory'));
+      const golden = tree(join(CORPUS_DIR, name, 'expected-ofs', '.factory'));
+      for (const [f, text] of golden) {
+        if (f === 'factory.yaml') {
+          // install adds `blueprint:`; every other key is convert's golden (pins bumped as above).
+          const got = parse(written.get(f) ?? '') as Record<string, unknown>;
+          const { blueprint, ...rest } = got;
+          expect(blueprint, f).toBeDefined();
+          expect(rest, f).toEqual(parse(bumpPins(text)));
+        } else expect(written.get(f), f).toBe(text);
+      }
+      expect([...written.keys()].some((f) => f.startsWith('workers/'))).toBe(true);
+      expect(written.has('factory.lock')).toBe(legacyTree.has('factory.lock'));
+      for (const f of ['policies/local.yaml', 'models.yaml']) expect(written.has(f)).toBe(false);
+      const hostText = readFileSync(p.hostPath, 'utf8');
+      expect(statSync(p.hostPath).mode & 0o777).toBe(0o600);
+      expect(parse(hostText)).toEqual(parse(readFileSync(join(CORPUS_DIR, name, 'expected-host.yaml'), 'utf8')));
+      expect(readFileSync(p.servicePath, 'utf8')).toBe(p.serviceText);
+      const report = readFileSync(join(control, 'migrate-report.md'), 'utf8');
+      expect(report).toContain('equal on both sides');
+
+      // Idempotent: an OFS tree is "already OFS", and nothing changes.
+      out.length = 0;
+      expect(await migrate(p, '--write')).toBe(0);
+      expect(out.join('\n')).toContain('already OFS');
+      expect(tree(join(control, '.factory'))).toEqual(written);
+      expect(readFileSync(p.hostPath, 'utf8')).toBe(hostText);
+
+      // A restart between --write and the merge: the applied format is still legacy, so start reads
+      // service.yaml, kept byte for byte, with every legacy value (cap, live steps, schedules, hooks).
+      const before = await loadServiceConfig(p.servicePath, home);
+      const start = await loadStart(p.servicePath, async () => 'legacy', home);
+      expect(start.format).toBe('legacy');
+      expect(start.config).toEqual(before);
+    },
+    120_000,
+  );
+});
+
+describe('ofs-migrate: the parity-failure report (§11.1 step 6)', () => {
+  it('a config that would change is never written: the report names the paths, never a value', async () => {
+    const p = await place('v01-fixture');
+    const legacyTree = tree(join(control, '.factory'));
+    expect(await migrate(p, '--write')).toBe(1);
+    expect(out).toContain('parity: service.deploy differs');
+    expect(err.join('\n')).toMatch(
+      /differs from the legacy one in 1 place; the tree is not written \(see migrate-report\.md\)/,
+    );
+    // Nothing of the migration is written but the report.
+    expect(tree(join(control, '.factory'))).toEqual(legacyTree);
+    expect(tree(cfg).has('host.yaml')).toBe(false);
     const report = readFileSync(join(control, 'migrate-report.md'), 'utf8');
-    expect(report).toContain('equal on both sides');
+    expect(report).toContain('- `service.deploy`');
+    // The section names the path, never the values on either side (`null`, `{sandbox: null, …}`).
+    expect(report.slice(0, report.indexOf('## Legacy files'))).not.toMatch(/null|sandbox|proxy/);
+  }, 120_000);
+});
 
-    // Idempotent: an OFS tree is "already OFS", and nothing changes.
-    out.length = 0;
-    expect(await migrate(p, '--write')).toBe(0);
-    expect(out.join('\n')).toContain('already OFS');
-    expect(tree(join(control, '.factory'))).toEqual(written);
-    expect(readFileSync(p.hostPath, 'utf8')).toBe(hostText);
+describe('ofs-migrate: S19 (a planted secret is refused, and its value is never printed or written)', () => {
+  // Built at run time, so no secret-shaped literal is in the repo.
+  const TOKEN = `ghp_${'Zq7'.repeat(12)}`;
+  const URL_TOKEN = `https://pages.example/${'a1B2c3D4e5'}.${'F6g7H8i9J0k1'}`;
 
-    // A restart between --write and the merge: the applied format is still legacy, so start reads
-    // service.yaml, kept byte for byte, with every legacy value (cap, live steps, schedules, hooks).
+  /** Every file under the test's folders that holds `needle`, but the planted source. */
+  function leaks(needle: string, planted: string): string[] {
+    const hits: string[] = [];
+    for (const root of [control, cfg]) {
+      for (const [f, text] of tree(root)) {
+        const abs = join(root, f);
+        if (abs !== planted && text.includes(needle)) hits.push(abs);
+      }
+    }
+    return hits;
+  }
+
+  /** Replaces the first string leaf under `doc[key]` with `value` (or sets the key to it). */
+  function plantAt(doc: Record<string, unknown>, key: string, value: string): void {
+    const visit = (v: unknown, set: (x: unknown) => void): boolean => {
+      if (typeof v === 'string') {
+        set(value);
+        return true;
+      }
+      if (Array.isArray(v)) return v.some((x, i) => visit(x, (y) => (v[i] = y)));
+      if (v && typeof v === 'object') {
+        const o = v as Record<string, unknown>;
+        return Object.keys(o).some((k) => visit(o[k], (y) => (o[k] = y)));
+      }
+      return false;
+    };
+    if (!visit(doc[key], (y) => (doc[key] = y))) doc[key] = value;
+  }
+
+  const SERVICE_ROWS = [
+    'controlRepo',
+    'owner',
+    'githubApp',
+    'identityApp',
+    'postgres',
+    'vm',
+    'ports',
+    'dailyRunCap',
+    'run',
+    'harnessBinaryPath',
+    'extraUsageOffConfirmedAt',
+    'apiTokenPath',
+    'slackApiTokenPath',
+    'consoleApiTokenPath',
+    'slackTeamApiTokenPath',
+    'mirrorRoot',
+    'packCacheDir',
+    'workerId',
+    'sessionPollSeconds',
+    'oauth',
+    'spikeS3',
+    'environment',
+  ];
+  const DEPLOY_ROWS = [
+    'mode',
+    'clientWork',
+    'sandbox',
+    'proxy',
+    'seatBox',
+    'organisation',
+    'modelAccount',
+    'meter',
+    'openrouter',
+    'modelKey',
+    'openrouterKey',
+    'harness',
+    'credentials',
+    'dump',
+    'pages',
+    'tracker',
+    'listen',
+    'channel',
+    'chat',
+    'image',
+    'hooks',
+    'depWatch',
+    'accept',
+    'schedules',
+    'ask',
+    'redactor',
+  ];
+
+  async function expectRefusedWithoutLeak(p: Placed, planted: string, needle: string, why: RegExp): Promise<void> {
+    for (const flags of [[], ['--write']]) {
+      out.length = 0;
+      err.length = 0;
+      expect(await migrate(p, ...flags), printed()).toBe(1);
+      expect(err.join('\n')).toMatch(why);
+      expect(printed()).not.toContain(needle);
+      expect(leaks(needle, planted)).toEqual([]);
+      expect(tree(cfg).has('host.yaml')).toBe(false);
+      expect(tree(control).has('migrate-report.md')).toBe(false);
+    }
+  }
+
+  it.each(SERVICE_ROWS.map((k) => [k]))(
+    'service.yaml %s',
+    async (key) => {
+      const p = await place('local-default');
+      const doc = parse(p.serviceText) as Record<string, unknown>;
+      plantAt(doc, key, TOKEN);
+      await writeFile(p.servicePath, stringify(doc), { mode: 0o600 });
+      await expectRefusedWithoutLeak(p, p.servicePath, TOKEN, /holds a secret value \(S19\)/);
+    },
+    60_000,
+  );
+
+  it.each(DEPLOY_ROWS.map((k) => [k]))(
+    'service.yaml deploy.%s',
+    async (key) => {
+      const p = await place('local-default');
+      const doc = parse(p.serviceText) as { deploy: Record<string, unknown> };
+      plantAt(doc.deploy, key, TOKEN);
+      await writeFile(p.servicePath, stringify(doc), { mode: 0o600 });
+      await expectRefusedWithoutLeak(p, p.servicePath, TOKEN, /holds a secret value \(S19\)/);
+    },
+    60_000,
+  );
+
+  it.each(['factory.yaml', 'policies/local.yaml', 'models.yaml', 'skills/style/SKILL.md'].map((f) => [f]))(
+    'the legacy tree: %s',
+    async (file) => {
+      const p = await place('local-default');
+      const abs = join(control, '.factory', file);
+      const text = await readFile(abs, 'utf8');
+      await writeFile(abs, file.endsWith('.md') ? `${text}\nKey: ${TOKEN}\n` : `${text}\n# ${TOKEN}\n`);
+      await expectRefusedWithoutLeak(p, abs, TOKEN, /holds a secret value \(S19\)/);
+    },
+    60_000,
+  );
+
+  it('a URL moving into code whose path is a token split by a dot (§7.3, #199 Q16)', async () => {
+    const p = await place('local-default');
+    const doc = parse(p.serviceText) as { deploy: Record<string, unknown> };
+    doc.deploy.pages = {
+      ours: { url: URL_TOKEN },
+      client: { url: 'https://alerts.example/asf', file: '/home/fake/k' },
+    };
+    await writeFile(p.servicePath, stringify(doc), { mode: 0o600 });
+    for (const flags of [[], ['--write']]) {
+      out.length = 0;
+      err.length = 0;
+      expect(await migrate(p, ...flags), printed()).toBe(1);
+      expect(printed(), printed()).toContain('x-asf.deployment.pages.ours.url url-secret');
+      expect(err.join('\n')).toMatch(/a URL moving into code may carry a secret \(S19, §7.3\)/);
+      expect(printed()).not.toContain('a1B2c3D4e5');
+      expect(leaks('a1B2c3D4e5', p.servicePath)).toEqual([]);
+    }
+  }, 60_000);
+});
+
+describe('ofs-migrate: a restart between migrate --write and the merge keeps every legacy value', () => {
+  it('schedules and the run cap (a written migration); hooks (a refused one): start runs on service.yaml as before', async () => {
+    // security-scan with its schedule lanes and no alert lanes: a tree this release migrates.
+    const p = await place('security-scan');
+    const fy = join(control, '.factory', 'factory.yaml');
+    const f = parse(await readFile(fy, 'utf8')) as { spec: { lanes: Record<string, unknown> } };
+    for (const l of ['logs-none', 'logs-one', 'scripts-two']) delete f.spec.lanes[l];
+    await writeFile(fy, stringify(f));
+    const svc = parse(p.serviceText) as Record<string, unknown> & { deploy: Record<string, unknown> };
+    delete svc.deploy.hooks;
+    delete svc.deploy.credentials;
+    svc.dailyRunCap = 7;
+    const text = stringify(svc);
+    await writeFile(p.servicePath, text, { mode: 0o600 });
     const before = await loadServiceConfig(p.servicePath, home);
+    expect(before.deploy?.schedules).toEqual({ 'nightly-deps': '0 3 * * *' });
+    expect(before.dailyRunCap).toBe(7);
+    expect(await migrate(p, '--write'), printed()).toBe(0);
+    expect(tree(join(control, '.factory')).has('automations/nightly-deps/automation.md')).toBe(true);
+    expect(readFileSync(p.servicePath, 'utf8')).toBe(text);
     const start = await loadStart(p.servicePath, async () => 'legacy', home);
     expect(start.format).toBe('legacy');
     expect(start.config).toEqual(before);
+
+    // The hooks entry is refused (WP6b's merge cannot start with webhooks yet): service.yaml is
+    // untouched, and a restart keeps its hook sources.
+    await rm(control, { recursive: true, force: true });
+    await rm(cfg, { recursive: true, force: true });
+    control = await mkdtemp(join(tmpdir(), 'asf-ofs-migrate-control-'));
+    cfg = await mkdtemp(join(tmpdir(), 'asf-ofs-migrate-cfg-'));
+    const q = await place('security-scan');
+    const hooksBefore = await loadServiceConfig(q.servicePath, home);
+    expect(await migrate(q, '--write')).toBe(1);
+    expect(readFileSync(q.servicePath, 'utf8')).toBe(q.serviceText);
+    const again = await loadStart(q.servicePath, async () => 'legacy', home);
+    expect(again.config).toEqual(hooksBefore);
+    expect(again.config.deploy?.hooks?.sources.map((s) => s.name)).toEqual([
+      'alerts-a',
+      'alerts-b',
+      'alerts-c',
+      'gh-events',
+    ]);
   }, 120_000);
 });

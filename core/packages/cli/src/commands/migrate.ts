@@ -55,7 +55,14 @@ import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { localPath } from '../local-files.js';
 import { line } from '../render.js';
 import { Refused } from './install.js';
-import { applyOfsInstall, isOfsFactoryYaml, lockSummary, OFS_ROOT, planOfsInstall, writeOfsFiles } from './install-ofs.js';
+import {
+  applyOfsInstall,
+  isOfsFactoryYaml,
+  lockSummary,
+  OFS_ROOT,
+  planOfsInstall,
+  writeOfsFiles,
+} from './install-ofs.js';
 import { readFactoryTree } from './validate.js';
 
 /** The report `--write` puts beside `.factory/` (outside the tree; the PR body holds it). */
@@ -91,7 +98,8 @@ class MigrateRefused extends Error {
 
 const YAML_OPTS = { lineWidth: 0 } as const;
 const yamlText = (doc: unknown): string => stringify(doc, YAML_OPTS);
-const markdownText = (frontmatter: Rec, body: string): string => `---\n${stringify(frontmatter, YAML_OPTS)}---\n${body}`;
+const markdownText = (frontmatter: Rec, body: string): string =>
+  `---\n${stringify(frontmatter, YAML_OPTS)}---\n${body}`;
 
 /** convert's documents as the files `--write` writes, by path relative to `.factory/`, sorted. */
 export function renderOfsTree(t: OfsTreeDocs): Map<string, string> {
@@ -275,7 +283,9 @@ async function plan(deps: CliDeps, root: string, hostPath: string, o: MigrateOpt
         policy: docOf(rel, LEGACY_DOCS[1]),
         models: docOf(rel, LEGACY_DOCS[2]),
         files: Object.fromEntries(
-          [...rel].filter(([p]) => !(LEGACY_DOCS as readonly string[]).includes(p)).map(([p, b]) => [p, b.toString('utf8')]),
+          [...rel]
+            .filter(([p]) => !(LEGACY_DOCS as readonly string[]).includes(p))
+            .map(([p, b]) => [p, b.toString('utf8')]),
         ),
       },
       {
@@ -287,7 +297,9 @@ async function plan(deps: CliDeps, root: string, hostPath: string, o: MigrateOpt
   } catch (e) {
     if (!(e instanceof ConvertError)) throw e;
     throw new MigrateRefused(
-      'the legacy config cannot move without changing behaviour (§11.1 step 4)',
+      e.problems.some((p) => p.code === 'url-secret')
+        ? 'a URL moving into code may carry a secret (S19, §7.3)'
+        : 'the legacy config cannot move without changing behaviour (§11.1 step 4)',
       e.problems.map((p) => `${p.at}${p.code ? ` ${p.code}` : ''} ${p.message}`),
     );
   }
@@ -437,7 +449,7 @@ export async function migrateCommand(deps: CliDeps, path: string | undefined, o:
     return EXIT.refused;
   }
 
-  const written = [...p.tree.keys()];
+  const written = [...p.tree.keys()].sort();
   const hostKeys = Object.keys(p.convert.host);
   const report = reportText({
     controlRepo: p.controlRepo,
