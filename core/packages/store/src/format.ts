@@ -6,6 +6,7 @@
 import type { FactoryFormat } from '@asf/api';
 import pg from 'pg';
 import { SERVICE_ROLE, serviceClientConfig } from './connection.js';
+import { StoreRoleError } from './store.js';
 
 /** Thrown for a stored format this release does not know (never guessed). */
 export class StoreFormatError extends Error {
@@ -18,7 +19,7 @@ export async function readFactoryFormat(databaseUrl: string): Promise<FactoryFor
   await client.connect();
   try {
     const role = await client.query<{ role: string }>('SELECT current_user AS role');
-    if (role.rows[0]?.role !== SERVICE_ROLE) throw new StoreFormatError(`must run as ${SERVICE_ROLE}`);
+    if (role.rows[0]?.role !== SERVICE_ROLE) throw new StoreRoleError(`store connections must run as ${SERVICE_ROLE}`);
     const r = await client.query<{ format: string | null }>(
       "SELECT to_jsonb(s) ->> 'format' AS format FROM factory_state s WHERE s.id = 1",
     );

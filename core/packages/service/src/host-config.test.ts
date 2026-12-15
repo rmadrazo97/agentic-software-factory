@@ -5,6 +5,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type FactoryFormat, HOST_MOVED_KEYS, HostConfigSchema } from '@asf/api';
+import { StoreFormatError } from '@asf/store';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { stringify } from 'yaml';
 import {
@@ -174,6 +175,29 @@ describe('plan-ofs §7.2: the applied format picks the host file', () => {
     const d = await folder({ 'service.yaml': LEGACY });
     const e = await refusal(main(['--config', join(d, 'service.yaml')], { readFormat: async () => 'ofs' }));
     expect(e.message).toContain('factory migrate --write');
+  });
+
+  it.each([
+    [
+      'an un-migrated store (no factory_state)',
+      Object.assign(new Error('relation'), { code: '42P01' }),
+      'postgres',
+      'Postgres is not reachable or not migrated',
+    ],
+    [
+      'a format this release does not know',
+      new StoreFormatError('factory_state.format holds a value this release does not know'),
+      'config',
+      'factory_state.format holds a value this release does not know',
+    ],
+  ])('main: %s refuses with its own reason', async (_label, err, code, message) => {
+    const d = await folder({ 'service.yaml': LEGACY });
+    const e = await main(['--config', join(d, 'service.yaml')], {
+      readFormat: async () => {
+        throw err;
+      },
+    }).catch((x: unknown) => x);
+    expect(e).toMatchObject({ name: 'ServiceStartError', code, message });
   });
 
   it('main: a format that cannot be read refuses as an unreachable store does today', async () => {

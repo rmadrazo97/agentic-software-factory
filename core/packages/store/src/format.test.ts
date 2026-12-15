@@ -3,7 +3,7 @@
 // (every store today) reads as legacy with no error swallowed.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readFactoryFormat, StoreFormatError } from './format.js';
-import { baseUrl, freshDatabase, type TestDb, withAdmin } from './testing/db.js';
+import { baseUrl, freshDatabase, type TestDb, urlFor, withAdmin } from './testing/db.js';
 
 describe.skipIf(!baseUrl)('plan-ofs WP6a: readFactoryFormat', () => {
   let db: TestDb;
@@ -29,6 +29,16 @@ describe.skipIf(!baseUrl)('plan-ofs WP6a: readFactoryFormat', () => {
     expect(await readFactoryFormat(db.url)).toBe('ofs');
     await withAdmin(db.url, (c) => c.query("UPDATE factory_state SET format = 'v2'"));
     await expect(readFactoryFormat(db.url)).rejects.toBeInstanceOf(StoreFormatError);
+  });
+
+  it('a database with no factory_state (not migrated) throws 42P01 (never read as legacy)', async () => {
+    const name = `asf_wp6a_bare_${Date.now().toString(36)}`;
+    await withAdmin(urlFor('postgres'), (c) => c.query(`CREATE DATABASE ${name}`));
+    try {
+      await expect(readFactoryFormat(urlFor(name))).rejects.toMatchObject({ code: '42P01' });
+    } finally {
+      await withAdmin(urlFor('postgres'), (c) => c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`));
+    }
   });
 
   it('a database that cannot be reached throws (never read as legacy)', async () => {

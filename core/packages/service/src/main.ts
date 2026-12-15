@@ -39,7 +39,7 @@ import { startMcpDoor } from '@asf/mcp';
 import { corePack } from '@asf/pack-core';
 import { ForgeError, noopTelemetry, systemClock } from '@asf/seams';
 import { loadAddOnPack, loadPackOrThrow, loadWithPack, spec as specApi, validateFactory } from '@asf/spec';
-import { openStore, readFactoryFormat } from '@asf/store';
+import { openStore, readFactoryFormat, StoreFormatError } from '@asf/store';
 import {
   type ApplyPackSource,
   configAction,
@@ -1115,8 +1115,15 @@ export async function main(
   const loaded = await loadStartConfig(path, async (url) => {
     try {
       return await readFormat(url);
-    } catch {
-      // The same refusal (code and text) as the store open below would give.
+    } catch (e) {
+      // A stored format this release does not know: a config refusal, never read as legacy.
+      if (e instanceof StoreFormatError) throw new ServiceStartError('config', e.message);
+      // No `factory_state` (42P01) or no grant on it (42501): what `checkPostgres` below says today.
+      const pgCode = (e as { code?: unknown } | null)?.code;
+      if (pgCode === '42P01' || pgCode === '42501') {
+        throw new ServiceStartError('postgres', 'Postgres is not reachable or not migrated');
+      }
+      // Otherwise the same refusal (code and text) as the store open below gives.
       throw new ServiceStartError('postgres', 'Postgres is not reachable or the login is not the service role');
     }
   });
