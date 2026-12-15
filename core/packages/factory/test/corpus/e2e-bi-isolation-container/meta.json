@@ -1,0 +1,7 @@
+{
+  "description": "factoryYaml({ route: \"anthropic-api\", sandbox: { isolation: \"container\" } }) of bi-isolation-ceiling.test.ts, with a key-route cloud service.yaml. The e2e test expects the legacy loader to refuse it; `factory migrate` refuses it at step 1, and the profile must refuse the converted tree with the same guardrail (WP2b).",
+  "controlRepo": "octo-owner/my-app",
+  "source": "core/e2e/src/bi-isolation-ceiling.test.ts:30",
+  "rows": [16, 32, 33],
+  "legacyProblems": ["guardrail.ceiling-isolation"]
+}

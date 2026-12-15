@@ -1,0 +1,6 @@
+authMode: signature
+signatureScheme: github-hmac-sha256
+secretName: GH_EVENTS_HOOK_SECRET
+x-asf:
+  kind: github
+  replayRetentionHours: 96

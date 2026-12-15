@@ -1,0 +1,15 @@
+apiVersion: asf.dev/v1alpha1
+kind: Policy
+metadata: { name: local }
+spec:
+  apps:
+    {
+      my-app:
+        {
+          triggers: [request, schedule, alert, ci-failure, dependency-update, security-update],
+          credentials: [npm-read],
+        },
+    }
+  mergeTiers: { approveMerge: { maxLines: 200, require: [factory/verify] } }
+  ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: 3, models: [tier/coding-mid] }
+  dataBoundaries: { deny: [".env*", "secrets/**"] }

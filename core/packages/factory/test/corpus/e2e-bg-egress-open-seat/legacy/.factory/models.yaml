@@ -1,0 +1,3 @@
+provider: anthropic
+plan: seat
+tiers: { tier/coding-mid: claude-e2e-model-1 }

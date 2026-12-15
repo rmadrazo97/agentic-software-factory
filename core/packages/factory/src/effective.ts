@@ -376,7 +376,11 @@ export function codeSettingsFromOfs(tree: OfsTree | AsfView): CodeSettings {
   if (schedules.length > 0) {
     out.schedules = Object.fromEntries(schedules.map((a) => [a.name, a.trigger?.schedule?.cron ?? '']));
   }
-  if (v.automations.some((a) => a.enabled && a.kind === 'ask')) out.ask = {};
+  // §5.9 / §6.6 ("enabled = module on"): `{}` iff an enabled ask automation exists. A disabled one
+  // is the module switched off, which the service reads only from `false` (absent is on): WP2c.
+  const asks = v.automations.filter((a) => a.kind === 'ask');
+  if (asks.some((a) => a.enabled)) out.ask = {};
+  else if (asks.length > 0) out.ask = false;
   const hooks = v.webhooks.filter((h) => h.enabled);
   if (hooks.length > 0) out.hookSources = hooks.map(hookSourceOf);
   const door = slackOf(v)?.xasf?.door;

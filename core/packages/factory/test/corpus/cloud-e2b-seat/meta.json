@@ -1,0 +1,6 @@
+{
+  "description": "A cloud install for a client organisation on the seat route: the E2B sandbox with its key file, the Envoy proxy, the seat box, harness digests, the credential registry (a run credential and service secrets), the dump, the two page destinations (one with a secret file), the listener, the release channel, the image pin, the accept page, the team chat door (with chat history on), the redactor, environment production, and new-product and visual pinned.",
+  "controlRepo": "acme-client/factory-control",
+  "source": "named feature tree (§14.1: cloud mode with E2B and dump; new-product and visual pinned; §7.1 row 50: the cloud host file)",
+  "rows": [10, 11, 12, 13, 14, 17, 18, 19, 20, 22, 23, 24, 25, 28, 31, 32, 33, 34, 36, 50]
+}

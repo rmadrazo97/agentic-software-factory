@@ -1,0 +1,94 @@
+schemaVersion: "0.1"
+name: owner
+codeForges:
+  - github
+repositories:
+  - owner: octo-owner
+    name: my-app
+    x-asf:
+      apps:
+        my-app:
+          triggers:
+            - request
+secrets:
+  - ANTHROPIC_API_KEY
+networkPolicy:
+  allowedHosts:
+    - pypi.org
+    - files.pythonhosted.org
+workerDefaults:
+  harness:
+    type: claude-code
+    model: tier/coding-mid
+    auth:
+      source: secret
+      secretName: ANTHROPIC_API_KEY
+    x-asf:
+      version: 2.1.7
+  runner: sandbox
+  x-asf:
+    limits:
+      maxTurns: 60
+      timeoutMinutes: 45
+      maxBudgetUsd: 6
+x-asf:
+  profile: 1
+  packs:
+    core:
+      git: https://github.com/asf-packs/core
+      ref: v0.1.0
+  models:
+    provider: anthropic
+    tiers:
+      tier/coding-mid: claude-corpus-model-1
+    prices:
+      claude-corpus-model-1:
+        input: 3
+        output: 15
+        cacheRead: 0.3
+        cacheWrite: 3.75
+        maxCallUsd: 2
+    monthlyBudgetUsd: 300
+    seat:
+      extraUsageOffConfirmedAt: null
+  nextRunner:
+    harness:
+      type: claude-code
+      version: 2.1.8
+    model: tier/coding-mid
+    limits:
+      maxTurns: 60
+      timeoutMinutes: 45
+      maxBudgetUsd: 6
+  policy:
+    mergeTiers:
+      approveMerge:
+        maxLines: 200
+        require:
+          - factory/verify
+    ceilings:
+      maxTurns: 80
+      timeoutMinutes: 60
+      maxOpenPRs: 3
+      models:
+        - tier/coding-mid
+      maxBudgetUsd: 10
+      egress: none
+      allowHosts:
+        - pypi.org
+        - files.pythonhosted.org
+    dataBoundaries:
+      deny:
+        - .env*
+        - secrets/**
+  deployment:
+    modelAccount:
+      spendLimitUsd: 200
+      tierUsd: 400
+      checkedOn: 2026-11-30
+      dedicated: true
+    meter:
+      usage:
+        anthropic: true
+    modelKey:
+      secretRef: anthropic-key

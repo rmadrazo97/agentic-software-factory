@@ -1,0 +1,45 @@
+controlRepo: octo-owner/my-app
+owner:
+  login: octo-owner
+  id: 1001
+githubApp:
+  appId: 4242
+  clientId: Iv1.fakeclient0001
+identityApp:
+  clientId: Iv1.fakeident0001
+  kind: github-app
+postgres:
+  url: postgres:///asf?host=/var/run/postgresql
+harnessBinaryPath: /opt/asf/harness/2.1.7/bin/claude
+vm:
+  sshTarget: asf-ctl@lima-asf
+  sshKeyPath: /home/fake/.config/asf/vm-key
+  sshConfigPath: /home/fake/.config/asf/ssh-config
+hooks:
+  listen:
+    host: 127.0.0.1
+    port: 7464
+secrets:
+  ALERTS_A_HOOK_SECRET:
+    file: /home/fake/.config/asf/keys/alerts-a
+    use: hook
+  ALERTS_B_HOOK_SECRET:
+    file: /home/fake/.config/asf/keys/alerts-b
+    use: hook
+  ALERTS_C_HOOK_SECRET:
+    file: /home/fake/.config/asf/keys/alerts-c
+    use: hook
+  ASF_DOOR_CLI_TOKEN:
+    file: /home/fake/.config/asf/api-token
+    use: door-cli
+  GH_EVENTS_HOOK_SECRET:
+    file: /home/fake/.config/asf/keys/gh-events
+    use: hook
+  GITHUB_APP_PRIVATE_KEY:
+    file: /home/fake/.config/asf/github-app.pem
+    use: github-app
+  NPM_READ_TOKEN:
+    file: /home/fake/.config/asf/keys/npm-read
+    use: run
+    hosts:
+      - registry.npmjs.org

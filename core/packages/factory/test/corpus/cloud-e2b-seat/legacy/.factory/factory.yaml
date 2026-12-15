@@ -1,0 +1,20 @@
+apiVersion: asf.dev/v1alpha1
+kind: Factory
+metadata: { name: owner }
+spec:
+  packs:
+    core: { git: https://github.com/asf-packs/core, ref: v0.1.0 }
+    new-product: { git: https://github.com/asf-packs/new-product, ref: v0.1.0 }
+    visual: { git: https://github.com/asf-packs/visual, ref: v0.1.0 }
+  policies: [local]
+  runners:
+    default:
+      harness: { type: claude-code, version: "2.1.7" }
+      model: tier/coding-mid
+      limits: { maxTurns: 60, timeoutMinutes: 45 }
+      sandbox: { isolation: vm, egress: package-mirrors, allowHosts: [registry.npmjs.org] }
+  lanes:
+    development: { triggers: [request], agent: core:implementer, intake: core:triage, maxOpenPRs: 2 }
+  apps:
+    shop: { repo: https://github.com/acme-client/shop }
+  chat: { history: true }

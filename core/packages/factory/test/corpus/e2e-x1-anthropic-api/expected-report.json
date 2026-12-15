@@ -1,0 +1,8 @@
+{
+  "removed": ["factory.yaml", "models.yaml", "policies/local.yaml"],
+  "setupState": [],
+  "notes": [
+    "deploy.sandbox is null in a cloud install: the runner names the local VM until a sandbox is set",
+    "deploy.mode is absent: legacy reads it as cloud; x-asf.deployment.mode stays absent (§7.1 row 10)"
+  ]
+}

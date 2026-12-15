@@ -1,0 +1,5 @@
+{
+  "removed": ["factory.yaml", "models.yaml", "policies/local.yaml"],
+  "setupState": [],
+  "notes": ["deploy.mode is absent: legacy reads it as cloud; x-asf.deployment.mode stays absent (§7.1 row 10)"]
+}

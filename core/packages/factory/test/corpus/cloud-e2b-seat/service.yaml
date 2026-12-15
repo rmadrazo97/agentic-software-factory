@@ -1,0 +1,113 @@
+# Fake values only (plan-ofs §14.1): no real install's names, ids, keys or paths.
+controlRepo: acme-client/factory-control
+owner: { login: octo-owner, id: 1001 }
+githubApp: { appId: 4343, clientId: Iv1.fakeclient0002, privateKeyPath: /etc/asf/keys/github-app.pem }
+identityApp: { clientId: Iv1.fakeident0002, kind: oauth-app }
+postgres: { url: "postgres:///asf?host=/var/run/postgresql" }
+vm: { sshTarget: asf-ctl@runner-1, sshKeyPath: /etc/asf/keys/vm-key }
+ports: { api: 7461, mcp: 7462 }
+harnessBinaryPath: /opt/asf/harness/2.1.7/bin/claude
+apiTokenPath: /etc/asf/keys/api-token
+environment: production
+oauth: { issuer: "https://idp.acme-client.example", clientId: Iv1.fakedoor0002, mode: direct }
+deploy:
+  mode: cloud
+  clientWork: true
+  sandbox:
+    adapter: e2b
+    e2bUrl: "http://10.0.0.5:3000"
+    templateId: asf-run
+    templateDigest: build-0001
+    maxConcurrent: 2
+    mirrors: [npm.mirror.acme-client.example]
+    apiKeyPath: /etc/asf/keys/e2b
+  proxy:
+    envoyBin: /opt/asf/envoy/bin/envoy
+    envoyDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    listenHost: 10.0.0.2
+    seatPort: 7480
+    envoyUser: { uid: 990, gid: 990 }
+    runRoot: /var/lib/asf/runs
+  seatBox: { sshTarget: asf-seat@seatbox-1, sshKeyPath: /etc/asf/keys/seat-box, address: 10.0.0.3 }
+  organisation: acme-client
+  harness: { digests: { "2.1.7": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" } }
+  credentials:
+    - {
+        name: npm-read,
+        file: /etc/asf/keys/npm-read,
+        owner: platform-team,
+        rotatesOn: "2027-03-01",
+        production: false,
+        host: registry.npmjs.org,
+        methods: [GET],
+        pathPrefixes: [/],
+        header: authorization,
+      }
+    - {
+        name: accept-client,
+        kind: oauth-app,
+        clientId: Iv1.fakeaccept0002,
+        file: /etc/asf/keys/accept-client,
+        owner: platform-team,
+        rotatesOn: on-departure,
+        production: false,
+      }
+    - {
+        name: slack-app,
+        kind: slack-app-token,
+        file: /etc/asf/keys/slack-app,
+        owner: platform-team,
+        rotatesOn: on-departure,
+        production: false,
+      }
+    - {
+        name: slack-bot,
+        kind: slack-bot-token,
+        file: /etc/asf/keys/slack-bot,
+        owner: platform-team,
+        rotatesOn: on-departure,
+        production: false,
+      }
+    - {
+        name: slack-oauth,
+        kind: slack-oauth-client,
+        clientId: "1234567890.0987654321",
+        file: /etc/asf/keys/slack-oauth,
+        owner: platform-team,
+        rotatesOn: on-departure,
+        production: false,
+      }
+  dump:
+    {
+      adapter: s3,
+      bucket: acme-client-asf-dump,
+      prefix: asf/nightly,
+      region: eu-west-1,
+      recipients: [age1qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce],
+      at: "02:30",
+    }
+  pages:
+    ours: { url: "https://pages.vendor.example/asf" }
+    client: { url: "https://alerts.acme-client.example/asf", file: /etc/asf/keys/pages-client }
+  listen: { host: 10.0.0.2, names: [factory.acme-client.example] }
+  channel: stable
+  image:
+    {
+      repository: registry.acme-client.example/asf/service,
+      digest: "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    }
+  accept:
+    { url: "https://accept.acme-client.example", oauthClient: accept-client, listen: { host: 127.0.0.1, port: 7463 } }
+  redactor:
+    kind: presidio
+    url: "http://10.0.0.9:5002"
+    timeoutMs: 3000
+    fields:
+      request.text: { entities: [PERSON, EMAIL_ADDRESS] }
+  chat:
+    {
+      kind: slack,
+      workspace: TACME0001,
+      install: { oauthClient: slack-oauth, botToken: slack-bot, appToken: slack-app },
+      channels: [CACME0001],
+    }

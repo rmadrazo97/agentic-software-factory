@@ -1,0 +1,137 @@
+schemaVersion: "0.1"
+name: owner
+codeForges:
+  - github
+repositories:
+  - owner: acme-client
+    name: shop
+    x-asf:
+      apps:
+        shop:
+          triggers:
+            - request
+          credentials:
+            - npm-read
+secrets:
+  - NPM_READ_TOKEN
+networkPolicy:
+  allowedHosts:
+    - registry.npmjs.org
+  x-asf:
+    packageMirrors: true
+integrations:
+  - type: slack
+    x-asf:
+      history: true
+      door:
+        kind: slack
+        workspace: TACME0001
+        install:
+          oauthClient: slack-oauth
+          botToken: slack-bot
+          appToken: slack-app
+        channels:
+          - CACME0001
+workerDefaults:
+  harness:
+    type: claude-code
+    model: tier/coding-mid
+    auth:
+      source: environment
+    x-asf:
+      version: 2.1.7
+      digests:
+        2.1.7: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+  runner: sandbox
+  secrets:
+    - NPM_READ_TOKEN
+  x-asf:
+    limits:
+      maxTurns: 60
+      timeoutMinutes: 45
+x-asf:
+  profile: 1
+  packs:
+    core:
+      git: https://github.com/asf-packs/core
+      ref: v0.1.0
+    new-product:
+      git: https://github.com/asf-packs/new-product
+      ref: v0.1.0
+    visual:
+      git: https://github.com/asf-packs/visual
+      ref: v0.1.0
+  models:
+    provider: anthropic
+    tiers:
+      tier/coding-mid: fake-model-mid-1
+  policy:
+    mergeTiers:
+      approveMerge:
+        maxLines: 200
+        require:
+          - factory/verify
+    ceilings:
+      maxTurns: 80
+      timeoutMinutes: 60
+      maxOpenPRs: 3
+      models:
+        - tier/coding-mid
+      egress: package-mirrors
+      allowHosts:
+        - registry.npmjs.org
+    dataBoundaries:
+      deny:
+        - .env*
+        - secrets/**
+      history: none
+  deployment:
+    mode: cloud
+    clientWork: true
+    environment: production
+    proxy:
+      envoyDigest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    credentials:
+      - name: npm-read
+        secret: NPM_READ_TOKEN
+        owner: platform-team
+        rotatesOn: 2027-03-01
+        production: false
+        host: registry.npmjs.org
+        methods:
+          - GET
+        pathPrefixes:
+          - /
+        header: authorization
+    dump:
+      adapter: s3
+      bucket: acme-client-asf-dump
+      prefix: asf/nightly
+      region: eu-west-1
+      recipients:
+        - age1qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce
+      at: 02:30
+    pages:
+      ours:
+        url: https://pages.vendor.example/asf
+      client:
+        url: https://alerts.acme-client.example/asf
+        file: /etc/asf/keys/pages-client
+    channel: stable
+    image:
+      repository: registry.acme-client.example/asf/service
+      digest: sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+    accept:
+      url: https://accept.acme-client.example
+      oauthClient: accept-client
+      listen:
+        host: 127.0.0.1
+        port: 7463
+    redactor:
+      kind: presidio
+      timeoutMs: 3000
+      fields:
+        request.text:
+          entities:
+            - PERSON
+            - EMAIL_ADDRESS

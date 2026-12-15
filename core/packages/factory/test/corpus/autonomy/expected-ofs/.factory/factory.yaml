@@ -1,0 +1,115 @@
+schemaVersion: "0.1"
+name: owner
+codeForges:
+  - github
+repositories:
+  - owner: octo-owner
+    name: my-app
+    x-asf:
+      apps:
+        my-app:
+          triggers:
+            - request
+          reviews: optional
+networkPolicy:
+  allowedHosts: []
+  x-asf:
+    packageMirrors: true
+workerDefaults:
+  harness:
+    type: claude-code
+    model: tier/coding-mid
+    auth:
+      source: environment
+    x-asf:
+      version: 2.1.7
+  runner: sandbox
+  x-asf:
+    limits:
+      maxTurns: 60
+      timeoutMinutes: 45
+x-asf:
+  profile: 1
+  packs:
+    core:
+      git: https://github.com/asf-packs/core
+      ref: v0.1.0
+  models:
+    provider: anthropic
+    tiers:
+      tier/coding-mid: fake-model-mid-1
+    seat:
+      extraUsageOffConfirmedAt: null
+  policy:
+    levels:
+      ship:
+        - "@octo-org/owners"
+      build:
+        - "@octo-org/devs"
+      propose:
+        - "*"
+    areas:
+      - apps:
+          - my-app
+        paths:
+          - infra/**
+        maxTier: full-review
+    mergeTiers:
+      autoMerge:
+        paths:
+          - docs/**
+          - src/**
+        maxLines: 80
+        require:
+          - factory/verify
+        mode: low-risk
+      approveMerge:
+        maxLines: 200
+        require:
+          - factory/verify
+    ceilings:
+      maxTurns: 80
+      timeoutMinutes: 60
+      maxOpenPRs: 3
+      models:
+        - tier/coding-mid
+      tools:
+        - raise
+      maxRaisedPerDay: 4
+      maxOpenRaised: 6
+    dataBoundaries:
+      deny:
+        - .env*
+        - secrets/**
+    onboarding:
+      secretScan:
+        https://github.com/octo-owner/my-app:
+          fixtures:
+            - test/fixtures/**
+          reason: Fake keys used by the parser tests.
+    autoAccept:
+      - app: my-app
+        routes:
+          - direct
+          - brief
+        requesters:
+          - owner
+          - follow-up
+        expires: 2027-06-30
+        kinds:
+          - maintenance
+          - bugfix
+        maxRisk: low
+    acceptFromTracker: true
+    fixSteps: 3
+    conflictSteps: 1
+    followUpOnExhausted: true
+    reviewAgent:
+      fixOn:
+        - high
+    learn: true
+    autopilot: true
+    autoMergeMaxRisk: low
+  deployment:
+    mode: local
+    clientWork: false

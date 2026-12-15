@@ -134,37 +134,23 @@
     "modelKey": {
       "type": "object",
       "properties": {
-        "file": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096,
-          "format": "starts_with",
-          "pattern": "^\\/.*"
-        },
         "secretRef": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
         }
       },
-      "required": ["file", "secretRef"],
+      "required": ["secretRef"],
       "additionalProperties": false
     },
     "openrouterKey": {
       "type": "object",
       "properties": {
-        "file": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096,
-          "format": "starts_with",
-          "pattern": "^\\/.*"
-        },
         "secretRef": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
         }
       },
-      "required": ["file", "secretRef"],
+      "required": ["secretRef"],
       "additionalProperties": false
     },
     "modelAccount": {
@@ -244,10 +230,6 @@
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9-]{0,62}$"
               },
-              "file": {
-                "type": "string",
-                "pattern": "^\\/[A-Za-z0-9._/-]+$"
-              },
               "owner": {
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9-]{0,63}$"
@@ -288,18 +270,22 @@
               "header": {
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9-]{0,63}$"
+              },
+              "secret": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9_]{0,127}$"
               }
             },
             "required": [
               "name",
-              "file",
               "owner",
               "rotatesOn",
               "production",
               "host",
               "methods",
               "pathPrefixes",
-              "header"
+              "header",
+              "secret"
             ],
             "additionalProperties": false
           },
@@ -724,6 +710,19 @@
         }
       },
       "required": ["kind", "workspace", "install"],
+      "additionalProperties": false
+    },
+    "environment": {
+      "type": "string",
+      "enum": ["production", "pilot", "local"]
+    },
+    "spikeS3": {
+      "type": "object",
+      "properties": {
+        "settingsMayLoadMidRun": {
+          "type": "boolean"
+        }
+      },
       "additionalProperties": false
     }
   },

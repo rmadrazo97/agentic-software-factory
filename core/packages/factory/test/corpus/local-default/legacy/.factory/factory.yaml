@@ -1,0 +1,25 @@
+apiVersion: asf.dev/v1alpha1
+kind: Factory
+metadata: { name: owner-factory }
+spec:
+  packs:
+    core: { git: "https://github.com/acme-tools/agentic-factory", ref: v0.8.1, path: packs/core }
+    visual: { git: "https://github.com/acme-tools/agentic-factory", ref: v0.8.1, path: packs/visual }
+  policies: [local]
+  runners:
+    default:
+      harness: { type: claude-code, version: "2.1.30" }
+      model: tier/standard
+      limits: { maxTurns: 80, timeoutMinutes: 60 }
+  lanes:
+    development: { triggers: [request], agent: core:implementer, intake: core:triage, maxOpenPRs: 3 }
+    attended: { triggers: [session], maxOpenPRs: 2 }
+  apps:
+    console: { repo: ., maxParallelRuns: 1, toolchains: { node: 24 } }
+    web:
+      repo: https://github.com/octo-owner/web
+      path: apps/web
+      tracker: issues
+      skills: [style, "visual:flow"]
+      toolchains: { node: 24, postgres: 16, packages: [libpq-dev] }
+  skills: ["core:verify"]

@@ -1,0 +1,3 @@
+provider: anthropic
+plan: seat
+tiers: { tier/coding-mid: fake-model-mid-1 }

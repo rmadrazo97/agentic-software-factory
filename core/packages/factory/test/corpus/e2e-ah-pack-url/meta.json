@@ -1,0 +1,7 @@
+{
+  "description": "factoryYaml({ packUrl: \"https://github.com/someone/core\" }) of ah-ai-am-packs.test.ts, beside the default policy and model map the world writes, with a key-route cloud service.yaml. The e2e test expects the legacy loader to refuse it; `factory migrate` refuses it at step 1; on the OFS side the converted tree loads, and the pin check of `factory install` refuses it (`lock-pack-not-allowed`, WP5).",
+  "controlRepo": "octo-owner/my-app",
+  "source": "core/e2e/src/ah-ai-am-packs.test.ts:112",
+  "rows": [16, 32, 33],
+  "legacyProblems": ["resolve.pack-not-allowed"]
+}
