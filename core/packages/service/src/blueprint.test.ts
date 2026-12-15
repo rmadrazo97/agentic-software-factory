@@ -4,11 +4,15 @@
 //
 // 1. The table. Every (stage, edge) and every gate of the committed fragments has exactly one row
 //    here, in the fragment's order, and every row names the engine code that makes the transition
-//    (`file:line`, checked to still hold the quoted text). Every `asf:` key is used.
-// 2. Totality. For the stages with conditional edges, the engine's outcomes are enumerated from its
-//    own unions and decisions (`Route`, `SpecOutput['status']`, `CiState['kind']`, `fixBudget` and
-//    `fixFits`, `conflictFixOn` and `conflictBudget`, `ReviewAction['kind']`, `sameCriteria`), and the
-//    first edge whose key holds must lead where the engine goes. An outcome no edge covers fails.
+//    (text that occurs exactly once in the file; the PR checklist gives its line). Every `asf:` key is used.
+// 2. Totality, as model-consistency checks. For the stages with conditional edges, the facts are
+//    enumerated over the engine's own unions and decisions (`Route`, `SpecOutput['status']`,
+//    `CiState['kind']`, `fixBudget` and `fixFits`, `conflictFixOn` and `conflictBudget`,
+//    `ReviewAction['kind']`, `sameCriteria`). For each, a hand-written model of the engine's control
+//    flow says where it goes, a hand-written reading of the keys says which hold, and the first edge
+//    whose key holds must agree. This checks edge order and coverage against that model; it does not
+//    run the engine, so an engine change is caught only by part 3 or by a pin. A row pinned only
+//    (triage, spec, the entry stages) is not behaviour-coupled.
 // 3. Observed transitions (real store, FakeForge, scripted steps: needs DATABASE_URL). The review
 //    module's poller is driven through its public entry point (`pollReviews`), and every stage the
 //    run passes through must be an edge of the blueprint; each scenario names the edge it proves.
@@ -32,7 +36,7 @@ import type { RunStepRequest } from './context.js';
 import { conflictBudget, conflictFixOn } from './review/conflict.js';
 import { reviewMergePath } from './review/merge-path.js';
 import { newPollerMemory, type PollerMemory, pollReviews } from './review/poller.js';
-import { type CiState, ciState, fixBudget, fixFits } from './review/rules.js';
+import { type CiState, ciState, fixBudget, fixFits, type ReviewAction } from './review/rules.js';
 import {
   effectiveConfig,
   type Harness,
@@ -99,7 +103,8 @@ const P = {
   build: ['run/worker.ts', 'await this.buildStep(run, item, c);'],
   questions: ['run/worker.ts', "if (out.status === 'questions') {"],
   criteria: ['run/worker.ts', 'if (!sameCriteria(c.brief.body.acceptance, out.acceptance, ctx.mask)) {'],
-  settled: ['run/worker.ts', "return 'continue';"],
+  settled: ['run/worker.ts', 'if (!(await specDecided(this.ctx(), run))) {'],
+  undoStep: ['run/worker.ts', 'if (c.brief.body.undo) {\n      await this.undoStep(run, item, c);'],
   toCi: ['run/worker.ts', 'private async toCi(runId: string): Promise<void> {'],
   resume: ['run/worker.ts', "if (last.kind === 'build' && route !== 'program' && route !== 'onboard') return 'ci';"],
   onboardStep: ['run/worker.ts', 'await this.onboardStep(run, item, c);'],
@@ -107,13 +112,17 @@ const P = {
   expireWait: ['run/index.ts', 'const n = await expireParked(ctx);'],
   retriage: ['intake/adjust.ts', 'const r = await retriageWithAnswer(ctx, item, [entry.round]);'],
   standing: ['intake/auto-accept.ts', 'export async function standingAccepts(ctx: ServiceContext)'],
-  parkAccept: ['run/criteria.ts', "kind: 'accept',"],
+  parkAccept: ['run/worker.ts', 'await parkForAccept(ctx, run, c.brief, out.acceptance);'],
+  answered: ['items/answers.ts', 'ran = await retriageWithAnswer(ctx, item, rounds);'],
   merged: ['review/poller.ts', "if (pr.state === 'merged') {"],
   closed: ['review/poller.ts', "if (pr.state === 'closed') {"],
   headMoved: ['review/poller.ts', 'if (pr.headSha !== run.headSha) {'],
   conflict: ['review/poller.ts', 'if (pr.mergeable === false && conflictFixOn(config.policy)) {'],
-  conflictBudget: ['review/conflict.ts', 'if (state.used >= conflictBudget(f.config.policy)'],
-  conflictBack: ['review/conflict.ts', "waitKind: 'ci',"],
+  conflictBudget: [
+    'review/conflict.ts',
+    'if (state.used >= conflictBudget(f.config.policy) || (await isUndoRun(ctx, run.id))) {',
+  ],
+  conflictBack: ['review/conflict.ts', 'await backToWaiting(null);'],
   red: ['review/poller.ts', "if (state.kind === 'red') {"],
   verify: ['review/poller.ts', 'await startVerify(ctx, f);'],
   toReview: [
@@ -123,17 +132,22 @@ const P = {
   ownerFix: ['review/poller.ts', "if (action.kind === 'fix') {"],
   agentPhase: ['review/poller.ts', "if ((await reviewAgentPhase(notingApproval(ctx, f), f)) === 'wait') return;"],
   tryMerge: ['review/poller.ts', 'const outcome = await tryMerge(ctx, f, (check) => {'],
+  autoMerge: ['review/poller.ts', 'await tryAutoMerge(ctx, f, (key) => {'],
   noFixLeft: ['review/fix.ts', "if (budget.kind === 'shared' || f.cause === 'checks') return endWith('checks');"],
   followUp: ['review/fix.ts', 'if (budget.followUp) return handOver(ctx, f, seen);'],
   endReview: ['review/fix.ts', "return endWith('review');"],
-  fixBack: ['review/fix.ts', "waitKind: 'ci',"],
+  fixBack: [
+    'review/fix.ts',
+    "await ctx.store.moveRun(run.id, {\n      from: 'running',\n      to: 'waiting',\n      waitKind: 'ci',",
+  ],
+  undoFix: ['review/fix.ts', 'if ((await isUndoRun(ctx, run.id)) || !(await fitsBudget(ctx, run, budget, f.cause))) {'],
   agentOff: ['review/agent.ts', "if (!settings) return 'merge-check';"],
   agentFix: ['review/agent.ts', 'await startFix(ctx, {'],
   agentDone: ['review/agent.ts', 'if (blocked) needsOwner(ctx, run.id, pr.headSha, blocked);'],
   personRoute: ['review/merge-path.ts', "if (personRoute(item)) return { kind: 'person', why: 'never-auto' };"],
   lowestTier: ['review/merge-path.ts', "if (!isLowestTier(run)) return { kind: 'person', why: 'not-lowest-tier' };"],
   sre: ['run/executor.ts', "if (run.agent === 'core:sre') kitText = sreKitText(kitText, locked.pack);"],
-  sreRun: ['events/poll.ts', 'agent: SRE_AGENT,'],
+  sreRun: ['events/poll.ts', "lane: 'maintenance',\n        agent: SRE_AGENT,"],
   session: ['session/tick.ts', 'result = await ctx.reviewer.reviewHead({'],
   ask: ['ask/index.ts', "const input: AnswerStepInput = { kind: 'ask'"],
   onboarding: ['review/onboarding.ts', 'export async function pollOnboarding('],
@@ -153,9 +167,21 @@ const TOTAL = {
 const EDGES: readonly EdgeRow[] = [
   // triage (the accept gate first; then the accepted brief's route picks the run's first step)
   { stage: 'triage', to: 'end', when: 'asf:declined', pins: [P.expireDraft], proof: TOTAL.triage },
-  { stage: 'triage', to: 'triage', when: 'asf:change-requested', pins: [P.retriage], proof: TOTAL.triage },
+  {
+    stage: 'triage',
+    to: 'triage',
+    when: 'asf:change-requested',
+    pins: [P.retriage, P.answered],
+    proof: TOTAL.triage,
+  },
   { stage: 'triage', to: 'spec', when: 'asf:route-spec-or-program', pins: [P.sequence], proof: TOTAL.triage },
-  { stage: 'triage', to: 'build', when: 'asf:route-direct-or-brief', pins: [P.build], proof: TOTAL.triage },
+  {
+    stage: 'triage',
+    to: 'build',
+    when: 'asf:route-direct-or-brief',
+    pins: [P.undoStep, P.build],
+    proof: TOTAL.triage,
+  },
   // spec
   { stage: 'spec', to: 'end', when: 'asf:declined', pins: [P.expireWait], proof: TOTAL.spec },
   { stage: 'spec', to: 'spec', when: 'asf:questions-asked', pins: [P.questions], proof: TOTAL.spec },
@@ -169,7 +195,14 @@ const EDGES: readonly EdgeRow[] = [
     pins: [P.toCi, P.resume],
     proof: 'build: a published build step waits for CI',
   },
-  // verify: the CI wait and the verify step (poller order: conflict, then CI, then verify)
+  // verify: the CI wait and the verify step (poller order: the forge's PR state, conflict, CI, verify)
+  {
+    stage: 'verify',
+    to: 'end',
+    when: 'asf:pull-request-merged-or-closed',
+    pins: [P.merged, P.closed],
+    proof: 'verify: a pull request closed in the CI wait ends the run',
+  },
   {
     stage: 'verify',
     to: 'event-conflict-fix',
@@ -195,14 +228,14 @@ const EDGES: readonly EdgeRow[] = [
     stage: 'verify',
     to: 'fix',
     when: 'asf:checks-failed-fix-steps-left',
-    pins: [P.red],
+    pins: [P.red, P.undoFix],
     proof: 'verify: red checks start a fix step',
   },
   {
     stage: 'verify',
     to: 'end',
     when: 'asf:checks-failed-no-fix-steps-left',
-    pins: [P.noFixLeft],
+    pins: [P.undoFix, P.noFixLeft],
     proof: 'verify: red checks with no fix step left fail the run',
   },
   {
@@ -239,9 +272,9 @@ const EDGES: readonly EdgeRow[] = [
   {
     stage: 'merge',
     to: 'end',
-    when: 'asf:merged-or-closed',
-    pins: [P.merged, P.closed, P.tryMerge],
-    proof: "merge: the owner's approval merges the pull request",
+    when: 'asf:pull-request-merged-or-closed',
+    pins: [P.merged, P.closed],
+    proof: 'merge: a pull request closed unmerged ends the run',
   },
   {
     stage: 'merge',
@@ -275,14 +308,14 @@ const EDGES: readonly EdgeRow[] = [
     stage: 'merge',
     to: 'fix',
     when: 'asf:change-requested-fix-steps-left',
-    pins: [P.ownerFix],
+    pins: [P.ownerFix, P.undoFix],
     proof: 'merge: the owner requests changes: a fix step',
   },
   {
     stage: 'merge',
     to: 'end',
     when: 'asf:change-requested-no-fix-steps-left',
-    pins: [P.endReview, P.followUp],
+    pins: [P.undoFix, P.endReview, P.followUp],
     proof: 'merge: the owner requests changes with no fix step left: the run ends',
   },
   {
@@ -291,6 +324,13 @@ const EDGES: readonly EdgeRow[] = [
     when: 'asf:review-agent-on',
     pins: [P.agentPhase, P.agentOff],
     proof: 'merge: with the review agent on, the agent reviews the head before any merge',
+  },
+  {
+    stage: 'merge',
+    to: 'end',
+    when: 'asf:service-merged',
+    pins: [P.tryMerge, P.autoMerge],
+    proof: "merge: the owner's approval merges the pull request",
   },
   {
     stage: 'conflict-fix',
@@ -363,7 +403,7 @@ const GATES: readonly GateRow[] = [
     gate: 'approve-merge',
     when: 'asf:merge-tier-needs-human',
     pins: [P.personRoute, P.lowestTier],
-    tokens: { approved: 'asf:merged-or-closed', 'a change request': 'asf:change-requested-fix-steps-left' },
+    tokens: { approved: 'asf:service-merged', 'a change request': 'asf:change-requested-fix-steps-left' },
   },
 ];
 
@@ -396,6 +436,9 @@ const SCENARIOS = new Set<string>([
   'verify: red checks with no fix step left fail the run',
   'verify: green checks and a verify report lead to the merge wait',
   'merge: with the review agent on, the agent reviews the head before any merge',
+  'merge: a pull request closed unmerged ends the run',
+  'verify: a pull request closed in the CI wait ends the run',
+  'verify: a pull request the owner merges by hand in the CI wait ends the run',
   'verify: a conflict in the CI wait starts a conflict fix',
   'verify: a conflict in the CI wait of an event run starts its conflict fix',
   'review: the review agent asks for changes: a fix step',
@@ -487,7 +530,7 @@ function check(stage: string, cases: { facts: string; holds: AsfPredicate[]; eng
 
 describe('plan-ofs §6.4: totality (each edge list covers the engine outcomes, in its order)', () => {
   it(TOTAL.triage, () => {
-    // After the accept gate, the accepted brief's route picks the run's first step (worker.ts:661-671).
+    // After the accept gate, the accepted brief picks the run's first step (worker.ts `sequence`).
     const firstStep = {
       direct: 'build',
       brief: 'build',
@@ -500,13 +543,16 @@ describe('plan-ofs §6.4: totality (each edge list covers the engine outcomes, i
       holds: [
         route === 'spec' || route === 'program' ? 'asf:route-spec-or-program' : 'asf:route-direct-or-brief',
       ] as AsfPredicate[],
-      engine: firstStep[route],
+      engine: firstStep[route] as string | null,
     }));
     check('triage', [
       ...cases,
       // A decline outranks a route: a cancelled or expired draft runs nothing.
       { facts: 'declined', holds: ['asf:declined', 'asf:route-direct-or-brief'], engine: 'end' },
       { facts: 'adjusted with a note', holds: ['asf:change-requested', 'asf:route-spec-or-program'], engine: 'triage' },
+      // The gap (owner question 7): an accepted undo brief (route direct) runs the `undo` step,
+      // which has no stage. No drawn key holds for it, so the blueprint leads nowhere.
+      { facts: 'accepted undo brief (route direct)', holds: [], engine: null },
     ]);
   });
 
@@ -559,93 +605,113 @@ describe('plan-ofs §6.4: totality (each edge list covers the engine outcomes, i
       { conflictSteps: 1 },
       { autopilot: {} },
     ];
+    // An undo run is the service's own (never an event run): no agent writes on its pull request.
+    const runs = [
+      { sre: false, undo: false },
+      { sre: true, undo: false },
+      { sre: false, undo: true },
+    ];
     let n = 0;
     for (const policy of policies as Parameters<typeof conflictFixOn>[0][]) {
       const budget = fixBudget(policy);
       for (const [ci, checks] of Object.entries(checksOf)) {
         const kind = ciState(checks).kind;
         expect(kind).toBe(ci);
-        for (const fixSteps of [0, 1, 2]) {
-          const fits = fixFits(budget, 'checks', fixSteps, { checks: fixSteps, review: 0 });
-          for (const conflicting of [false, true]) {
-            for (const used of [0, 1]) {
-              for (const sre of [false, true]) {
-                // The engine (poller.ts `pollRun` and `ciPhase`; conflict.ts `conflictPhase`).
-                {
-                  const held = conflicting && conflictFixOn(policy);
-                  const left = used < conflictBudget(policy);
+        for (const fixSteps of [0, 1, 2])
+          for (const pr of ['open', 'merged', 'closed'] as const)
+            for (const conflicting of [false, true])
+              for (const used of [0, 1])
+                for (const { sre, undo } of runs) {
+                  // The engine: poller.ts `pollRun` (the forge's state, then a conflict) and `ciPhase`;
+                  // conflict.ts `conflictPhase` (budget or undo: a person); fix.ts `startFix` (undo: no fix).
+                  const fits = !undo && fixFits(budget, 'checks', fixSteps, { checks: fixSteps, review: 0 });
+                  const held = pr === 'open' && conflicting && conflictFixOn(policy);
+                  const left = !undo && used < conflictBudget(policy);
                   const passed = kind === 'green' || kind === 'none';
-                  const engine = held
-                    ? left
-                      ? sre
-                        ? 'event-conflict-fix'
-                        : 'conflict-fix'
-                      : null
-                    : kind === 'pending'
-                      ? null
-                      : kind === 'red'
-                        ? fits
+                  const engine =
+                    pr !== 'open'
+                      ? 'end'
+                      : held
+                        ? left
                           ? sre
-                            ? 'event-fix'
-                            : 'fix'
-                          : 'end'
-                        : 'merge';
+                            ? 'event-conflict-fix'
+                            : 'conflict-fix'
+                          : null
+                        : kind === 'pending'
+                          ? null
+                          : kind === 'red'
+                            ? fits
+                              ? sre
+                                ? 'event-fix'
+                                : 'fix'
+                              : 'end'
+                            : 'merge';
                   const holds: AsfPredicate[] = [];
+                  if (pr !== 'open') holds.push('asf:pull-request-merged-or-closed');
+                  const open = pr === 'open' && !held;
                   if (held && left) holds.push('asf:conflict-steps-left');
                   if (held && left && sre) holds.push('asf:event-run-conflict-steps-left');
-                  if (!held && kind === 'red' && fits) holds.push('asf:checks-failed-fix-steps-left');
-                  if (!held && kind === 'red' && fits && sre) holds.push('asf:event-run-checks-failed-fix-steps-left');
-                  if (!held && kind === 'red' && !fits) holds.push('asf:checks-failed-no-fix-steps-left');
-                  if (!held && passed) holds.push('asf:checks-passed');
-                  const facts = JSON.stringify({ policy, ci, fixSteps, conflicting, used, sre });
+                  if (open && kind === 'red' && fits) holds.push('asf:checks-failed-fix-steps-left');
+                  if (open && kind === 'red' && fits && sre) holds.push('asf:event-run-checks-failed-fix-steps-left');
+                  if (open && kind === 'red' && !fits) holds.push('asf:checks-failed-no-fix-steps-left');
+                  if (open && passed) holds.push('asf:checks-passed');
+                  const facts = JSON.stringify({ policy, ci, fixSteps, pr, conflicting, used, sre, undo });
                   check('verify', [{ facts, holds, engine }]);
                   n += 1;
                 }
-              }
-            }
-          }
-        }
       }
     }
-    expect(n).toBeGreaterThan(400);
+    expect(n).toBeGreaterThan(2000);
   });
 
   it(TOTAL.review, () => {
-    // agent.ts:355-367 (`planRound`) and :376-417 (`finish`): one round per run, within the review budget.
+    // agent.ts `planRound` and `finish`: one round per run, within the review budget; an undo run
+    // starts no fix (fix.ts `startFix`), so the agent's request holds the merge.
     for (const findings of [false, true])
       for (const open of [false, true])
         for (const used of [false, true])
-          for (const fits of [false, true])
+          for (const budgetLeft of [false, true])
             for (const ownerApproved of [false, true])
-              for (const sre of [false, true]) {
+              for (const { sre, undo } of [
+                { sre: false, undo: false },
+                { sre: true, undo: false },
+                { sre: false, undo: true },
+              ]) {
+                const fits = budgetLeft && !undo;
                 const fix = (findings || open) && !used && fits && !(!findings && ownerApproved);
                 const engine = fix ? (sre ? 'event-fix' : 'fix') : 'merge';
                 const holds: AsfPredicate[] = ['asf:review-done'];
                 if (fix) holds.push('asf:review-asked-fixes-fix-steps-left');
                 if (fix && sre) holds.push('asf:event-run-review-asked-fixes-fix-steps-left');
-                check('review', [
-                  { facts: JSON.stringify({ findings, open, used, fits, ownerApproved, sre }), holds, engine },
-                ]);
+                const facts = JSON.stringify({ findings, open, used, budgetLeft, ownerApproved, sre, undo });
+                check('review', [{ facts, holds, engine }]);
               }
   });
 
   it(TOTAL.merge, () => {
-    // poller.ts `pollRun` and `reviewPhase`; fix.ts `startFix`; agent.ts `reviewAgentPhase`.
+    // poller.ts `pollRun` and `reviewPhase`; fix.ts `startFix`; agent.ts `reviewAgentPhase`. The
+    // owner's latest review, as `reviewAction` reads it (a new kind fails to compile here).
     const owner = {
       fix: 'a fix, or the end',
-      merge: 'merged or waiting',
-      none: 'agent, auto-merge or waiting',
-    } as const;
+      merge: 'the service merges, or it waits',
+      none: 'the agent, auto-merge, or it waits',
+    } as const satisfies Record<ReviewAction['kind'], string>;
     type OwnerKind = keyof typeof owner;
     for (const pr of ['open', 'merged', 'closed'] as const)
       for (const headMoved of [false, true])
         for (const held of [false, true])
           for (const left of [false, true])
             for (const o of Object.keys(owner) as OwnerKind[])
-              for (const fits of [false, true])
+              for (const budgetLeft of [false, true])
                 for (const merges of [false, true])
-                  for (const sre of [false, true])
+                  for (const { sre, undo } of [
+                    { sre: false, undo: false },
+                    { sre: true, undo: false },
+                    { sre: false, undo: true },
+                  ])
                     for (const agentWaits of [false, true]) {
+                      const fits = budgetLeft && !undo;
+                      const steps = left && !undo;
                       // The agent runs only with no owner decision: on, for this route, and not yet on this head.
                       const agent = o === 'none' && agentWaits;
                       const engine =
@@ -654,7 +720,7 @@ describe('plan-ofs §6.4: totality (each edge list covers the engine outcomes, i
                           : headMoved
                             ? 'verify'
                             : held
-                              ? left
+                              ? steps
                                 ? sre
                                   ? 'event-conflict-fix'
                                   : 'conflict-fix'
@@ -671,21 +737,33 @@ describe('plan-ofs §6.4: totality (each edge list covers the engine outcomes, i
                                     ? 'end'
                                     : null;
                       const holds: AsfPredicate[] = [];
-                      if (pr !== 'open' || (!headMoved && !held && o !== 'fix' && !agent && merges))
-                        holds.push('asf:merged-or-closed');
+                      const live = pr === 'open' && !headMoved;
+                      if (pr !== 'open') holds.push('asf:pull-request-merged-or-closed');
                       if (pr === 'open' && headMoved) holds.push('asf:head-moved');
-                      if (pr === 'open' && !headMoved && held && left) {
+                      if (live && held && steps) {
                         holds.push('asf:conflict-steps-left');
                         if (sre) holds.push('asf:event-run-conflict-steps-left');
                       }
-                      if (pr === 'open' && !headMoved && !held && o === 'fix') {
+                      if (live && !held && o === 'fix') {
                         holds.push(
                           fits ? 'asf:change-requested-fix-steps-left' : 'asf:change-requested-no-fix-steps-left',
                         );
                         if (fits && sre) holds.push('asf:event-run-change-requested-fix-steps-left');
                       }
-                      if (pr === 'open' && !headMoved && !held && agent) holds.push('asf:review-agent-on');
-                      const facts = JSON.stringify({ pr, headMoved, held, left, o, fits, merges, sre, agentWaits });
+                      if (live && !held && agent) holds.push('asf:review-agent-on');
+                      if (live && !held && o !== 'fix' && !agent && merges) holds.push('asf:service-merged');
+                      const facts = JSON.stringify({
+                        pr,
+                        headMoved,
+                        held,
+                        left,
+                        o,
+                        budgetLeft,
+                        merges,
+                        sre,
+                        undo,
+                        agentWaits,
+                      });
                       check('merge', [{ facts, holds, engine }]);
                     }
   });
@@ -938,14 +1016,69 @@ d('plan-ofs §6.4: observed engine transitions (real store, FakeForge)', () => {
       state: 'approved',
       commitSha: run.headSha as string,
     });
-    expect(await observe(run.id)).toEqual(['merge', edge('merge', 'asf:merged-or-closed')]);
+    expect(await observe(run.id)).toEqual(['merge', edge('merge', 'asf:service-merged')]);
     expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+    expect(h.forge.ownerMerges).toEqual([]);
+  });
+
+  it('verify: a pull request closed in the CI wait ends the run', async () => {
+    const { run } = await waitingRun(h);
+    await red(run.headSha as string);
+    await h.forge.closePr(h.repo, run.prNumber as number);
+    expect(await observe(run.id)).toEqual(['verify', edge('verify', 'asf:pull-request-merged-or-closed')]);
+    expect(await db.store.getRun(run.id)).toMatchObject({ state: 'cancelled', reason: 'closed' });
+    expect(h.steps.calls).toEqual([]);
+  });
+
+  it('verify: a pull request the owner merges by hand in the CI wait ends the run', async () => {
+    const { run } = await waitingRun(h);
+    await red(run.headSha as string);
+    // The ruleset still asks for an approval: the owner approves, then merges by hand on the forge.
+    h.forge.addReview(h.repo, run.prNumber as number, {
+      authorId: h.forge.owner.id,
+      state: 'approved',
+      commitSha: run.headSha as string,
+      body: '',
+    });
+    await h.forge.mergeByOwner(h.repo, run.prNumber as number, run.headSha as string, 'by hand');
+    expect(await observe(run.id)).toEqual(['verify', edge('verify', 'asf:pull-request-merged-or-closed')]);
+    expect(await db.store.getRun(run.id)).toMatchObject({ state: 'done' });
+    expect(h.steps.calls).toEqual([]);
+  });
+
+  it('merge: with the review agent on, the owner requests changes: a fix, and no agent step', async () => {
+    setPolicy({ reviewAgent: { fixOn: ['high', 'medium'] } });
+    const { run } = await inReview();
+    h.forge.addReview(h.repo, run.prNumber as number, {
+      authorId: h.forge.owner.id,
+      state: 'changes_requested',
+      commitSha: run.headSha as string,
+      body: 'Print YAML too.',
+    });
+    fixScript();
+    const calls = h.steps.calls.length;
+    const to = edge('merge', 'asf:change-requested-fix-steps-left');
+    expect(await observe(run.id)).toEqual(['merge', to, edge(to, null)]);
+    expect(h.steps.calls.slice(calls).map((c) => c.reviewAgent === true)).toEqual([false]);
+  });
+
+  it('§6.4: an entry stage run is never a child of a pipeline run', async () => {
+    // The store has no run-to-run link: a run belongs to one item (or none: ask, alert), and the only
+    // parent link is the item's `parentId`, set for Program children and follow-ups, which enter at
+    // the pipeline's accept gate. An event run (the event-build entry) is a run of its own item.
+    const { run, item } = await waitingRun(h);
+    await asEvent(run.id);
+    const event = await db.store.getRun(run.id);
+    if (!event) throw new Error('gone');
+    expect(event.agent).toBe(SRE);
+    expect(Object.keys(event).filter((k) => /parent/i.test(k))).toEqual([]);
+    expect((await db.store.getWorkItem(item.id))?.parentId).toBeNull();
   });
 
   it('merge: a pull request closed unmerged ends the run', async () => {
     const { run } = await inReview();
     await h.forge.closePr(h.repo, run.prNumber as number);
-    expect(await observe(run.id)).toEqual(['merge', edge('merge', 'asf:merged-or-closed')]);
+    expect(await observe(run.id)).toEqual(['merge', edge('merge', 'asf:pull-request-merged-or-closed')]);
     expect(await db.store.getRun(run.id)).toMatchObject({ state: 'cancelled', reason: 'closed' });
   });
 
