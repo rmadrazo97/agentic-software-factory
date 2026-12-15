@@ -23,6 +23,9 @@
       "path": "../spec"
     },
     {
+      "path": "../factory"
+    },
+    {
       "path": "../store"
     },
     {

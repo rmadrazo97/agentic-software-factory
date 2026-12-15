@@ -21,6 +21,8 @@ export const FACTORY_CODES = [
   'nested-factory-root',
   'case-duplicate',
   'unknown-stage-file',
+  // A3 the fixed blueprint (§6.4, WP3)
+  'blueprint-differs',
   // WP2b, A3 (§5.6, §6.10)
   'network-policy-required',
   // WP2b, A4 guardrails: the legacy rule ids, kept verbatim (S/guardrails.ts, S/subset-table.ts)
@@ -102,6 +104,7 @@ const LAYER: Readonly<Record<FactoryCode, FactoryLayer>> = {
   'nested-factory-root': 'resolve',
   'case-duplicate': 'resolve',
   'unknown-stage-file': 'resolve',
+  'blueprint-differs': 'resolve',
   'network-policy-required': 'resolve',
   'guardrail.ceiling-models': 'guardrails',
   'guardrail.ceiling-max-turns': 'guardrails',
