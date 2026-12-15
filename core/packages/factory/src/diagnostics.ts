@@ -108,6 +108,14 @@ export const FACTORY_CODES = [
   'onboard.app-exists',
   'onboard.not-one-app',
   'onboard.auto-merge-app',
+  // WP7d: the drift checks (§7.7).
+  'rulesets-weaker',
+  'rulesets-unreadable',
+  'app-installation',
+  'slots',
+  'secrets-bound',
+  // WP6c: the whole-tree secret scan (§7.3, S19; `scan.ts`).
+  'secret-in-tree',
 ] as const;
 export type FactoryCode = (typeof FACTORY_CODES)[number];
 
@@ -216,6 +224,12 @@ const LAYER: Readonly<Record<FactoryCode, FactoryLayer>> = {
   'onboard.app-exists': 'resolve',
   'onboard.not-one-app': 'resolve',
   'onboard.auto-merge-app': 'resolve',
+  'rulesets-weaker': 'resolve',
+  'rulesets-unreadable': 'resolve',
+  'app-installation': 'resolve',
+  slots: 'resolve',
+  'secrets-bound': 'resolve',
+  'secret-in-tree': 'resolve',
 };
 
 export function layerOf(code: FactoryCode): FactoryLayer {

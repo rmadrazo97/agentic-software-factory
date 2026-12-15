@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { checkCodeowners } from './codeowners.js';
 import { loadFactory, pinsOfFactory } from './load.js';
-import { baseSpec, COMMIT, CONTROL, edited, specFiles, type TreeSpec, xa } from './testing/tree.js';
+import { baseSpec, COMMIT, CONTROL, edited, keyBudgets, specFiles, type TreeSpec, xa } from './testing/tree.js';
 
 const files = (s: TreeSpec, extra: Record<string, string> = {}) =>
   new Map(Object.entries({ ...specFiles(s), ...extra }).map(([p, t]) => [p, new TextEncoder().encode(t)]));
@@ -42,6 +42,31 @@ describe('loadFactory', () => {
     const lock = `lockVersion: 2\npacks:\n  core:\n    git: "https://github.com/asf-packs/core"\n    ref: "v0.9.0"\n    commit: "${'a'.repeat(40)}"\n    contentHash: "sha256:${'b'.repeat(64)}"\n    files: {}\n`;
     const r = loadFactory({ files: files(baseSpec(), { 'factory.lock': lock }), commit: COMMIT, controlRepo: CONTROL });
     expect(rules(r)).toContain('lock-stale');
+  });
+});
+
+describe('secrets-bound (§7.7, WP7d): with the host view', () => {
+  const host = (secrets: Record<string, { use: string }>) => ({ secrets, trust: {} });
+  /** A key route (`harness.auth.secretName`) with its caps and a model map of concrete IDs. */
+  const keyRoute = (s: TreeSpec) => {
+    keyBudgets(s);
+    xa(s).models = { provider: 'anthropic', tiers: { 'tier/standard': 'claude-test-1' } };
+  };
+  it('a key route whose model secret host.yaml does not bind is refused; bound, it loads', () => {
+    const s = edited(keyRoute);
+    const unbound = loadFactory({ files: files(s), commit: COMMIT, controlRepo: CONTROL, host: host({}) });
+    expect(rules(unbound)).toEqual(['secrets-bound']);
+    const bound = loadFactory({
+      files: files(s),
+      commit: COMMIT,
+      controlRepo: CONTROL,
+      host: host({ ANTHROPIC_API_KEY: { use: 'model' } }),
+    });
+    expect(bound.ok, JSON.stringify(bound.ok ? '' : bound.problems)).toBe(true);
+  });
+
+  it('without the host view (the CLI) nothing is checked', () => {
+    expect(loadFactory({ files: files(edited(keyRoute)), commit: COMMIT, controlRepo: CONTROL }).ok).toBe(true);
   });
 });
 

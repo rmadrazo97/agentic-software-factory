@@ -861,7 +861,9 @@ function adminDepWatch(
         events: [...runFolder.APP_BLOCK_EVENTS],
         limit: 50_000,
       });
-      return runFolder.blocksFromLog(rows).has(app);
+      if (runFolder.blocksFromLog(rows).has(app)) return true;
+      // plan-ofs WP7a (§7.4): or the applied code pauses the app (never set on a legacy install).
+      return (await store.getFactoryState()).operations?.codePausedApps.includes(app) ?? false;
     };
     return runDepWatch(
       {

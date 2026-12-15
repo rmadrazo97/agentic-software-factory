@@ -417,6 +417,9 @@ importers:
       '@asf/ofs':
         specifier: workspace:*
         version: link:../ofs
+      '@asf/service':
+        specifier: workspace:*
+        version: link:../service
       '@asf/shadowing':
         specifier: workspace:*
         version: link:../shadowing

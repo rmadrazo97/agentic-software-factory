@@ -41,9 +41,14 @@ import {
 } from '@asf/factory';
 import { type Forge, git, ProtectedTreeRefused } from '@asf/seams';
 import { parse as parseYaml } from 'yaml';
-import { type AppliedSettings, mergeHostConfig } from './config.js';
+import { type AppliedSettings, appliedSettingsOf, harnessAuthSecretNameOf, mergeHostConfig } from './config.js';
+
+// WP6c: kept here for the callers that imported it from this module; it lives in config.ts, which `factory migrate` loads.
+export { appliedSettingsOf };
+
 import type { NewProductContents } from './context.js';
 import { PackRefused } from './context.js';
+import { slotsProblem } from './drift.js';
 
 /** The tree file whose content says the format (§11.2). */
 export const FACTORY_YAML_PATH = '.factory/factory.yaml';
@@ -227,29 +232,6 @@ async function verifyUpstream(
   return diffs.filter((d) => d.severity === 'error').map((d) => mismatch(d.message));
 }
 
-/** The code half the start merge reads back (`factory_state.applied_settings`), JSON only. */
-export function appliedSettingsOf(loaded: LoadedFactory, harnessAuthSecretName: string | undefined): AppliedSettings {
-  const s = loaded.settings;
-  const out: AppliedSettings = JSON.parse(JSON.stringify(s)) as AppliedSettings;
-  if (loaded.extraUsageOffConfirmedAt !== null) out.extraUsageOffConfirmedAt = loaded.extraUsageOffConfirmedAt;
-  if (harnessAuthSecretName !== undefined) out.harnessAuthSecretName = harnessAuthSecretName;
-  return out;
-}
-
-export function harnessAuthSecretNameOf(files: ReadonlyMap<string, Uint8Array>): string | undefined {
-  const bytes = files.get('factory.yaml');
-  if (!bytes) return undefined;
-  try {
-    const f = parseYaml(Buffer.from(bytes).toString('utf8')) as {
-      workerDefaults?: { harness?: { auth?: { secretName?: unknown } } };
-    };
-    const n = f?.workerDefaults?.harness?.auth?.secretName;
-    return typeof n === 'string' ? n : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** Steps 1–6 above, for the tree at `commit` (the head, or the applied commit on restart). */
 export async function loadOfsVersion(deps: OfsApplyDeps, commit: string): Promise<OfsVersion> {
   // 1. host.yaml (§7.2).
@@ -329,6 +311,9 @@ export async function loadOfsVersion(deps: OfsApplyDeps, commit: string): Promis
 
   // 6. The start merge, run now (a commit that applies also starts).
   const settings = appliedSettingsOf(loaded, harnessAuthSecretNameOf(files));
+  // plan-ofs WP7d (§7.7 `slots`): every live step past the first needs its own bound slot VM.
+  const slots = slotsProblem(settings.operations?.liveSteps, host);
+  if (slots) return { ok: false, problems: [slots] };
   try {
     mergeHostConfig(host, settings);
   } catch (e) {
@@ -440,10 +425,29 @@ export function vendoredAddOnLoaders(loaded: LoadedFactory) {
  */
 export function restartNeededKeys(started: AppliedSettings | null, applied: AppliedSettings): string[] {
   if (started === null) return ['host.yaml'];
-  const keys = new Set([...Object.keys(started), ...Object.keys(applied)]);
-  const a = started as Record<string, unknown>;
-  const b = applied as Record<string, unknown>;
+  const a = startTimeView(started);
+  const b = startTimeView(applied);
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
   return [...keys].filter((k) => canonical(a[k]) !== canonical(b[k])).sort();
+}
+
+/**
+ * plan-ofs WP7a (§7.1a): the operations that take effect at apply, not at the next start. A change to
+ * them alone needs no restart.
+ */
+export const AT_APPLY_OPERATIONS = ['paused', 'pauseReason', 'pausedApps', 'dailyRunCap'] as const;
+
+/** The code half without the at-apply operations (an `operations` left empty is dropped). */
+function startTimeView(s: AppliedSettings): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...(s as Record<string, unknown>) };
+  const ops = out.operations;
+  if (typeof ops === 'object' && ops !== null && !Array.isArray(ops)) {
+    const rest: Record<string, unknown> = { ...(ops as Record<string, unknown>) };
+    for (const k of AT_APPLY_OPERATIONS) delete rest[k];
+    if (Object.keys(rest).length === 0) delete out.operations;
+    else out.operations = rest;
+  }
+  return out;
 }
 
 /** JSON with object keys sorted (the store's `jsonb` does not keep key order). */

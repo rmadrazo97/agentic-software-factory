@@ -1055,6 +1055,7 @@ Each row has a notice in `factory explain` and a test.
 | `edit-outside-declared`, `edit-unknown-target`, `edit-no-change`, `edit-base-invalid` (WP7c: the settings writer, §7.6) | resolve | as named |
 | `onboard.app-name`, `onboard.report-invalid`, `onboard.level-mismatch`, `onboard.secret-finding`, `onboard.input-invalid`, `onboard.hidden-text`, `onboard.app-exists`, `onboard.not-one-app`, `onboard.auto-merge-app` (WP7c: `addApp`, the onboarding render's checks on the writer) | resolve | as named |
 | `legacy-format` (notice), `legacy-format-removed`, `legacy-format-downgrade`, `moved-to-code`, `host-not-migrated`, `codeowners-changed`, `restart-needed` (notice) | — | as named |
+| the drift codes of WP7d (§7.7): `rulesets-weaker` (control repo: refuses a new commit, checked again with backoff; app repo: notice), `rulesets-unreadable` (the control repo's rules could not be read: refuses a new commit, checked again like `rulesets-weaker`), `app-installation` (notice), `slots` (apply: `liveSteps - 1` > bound slot VMs), `secrets-bound` (the model secret: error; any other name: notice) | resolve | as named |
 
 ## 7. Everything as code
 

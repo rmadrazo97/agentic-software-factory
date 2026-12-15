@@ -16,6 +16,7 @@
 // What it does not write: workers, stage files, the blueprint and lock v2 (`factory install` writes
 // the blueprint from the pinned packs' fragments, §6.4; WP4–WP5 vendor workers and the lock). The
 // scan-lane agent → entry-stage names are those of WP3's `packs/*/ofs/blueprint.yaml`.
+import { urlSecretProblem } from '../scan.js';
 import {
   FIXED_SECRET_NAMES,
   hookSecretName,
@@ -178,22 +179,9 @@ class Problems {
   }
 }
 
-/**
- * §7.3: a URL in code holds no userinfo, no query, and no path segment of ≥20 `[A-Za-z0-9_-]`.
- * Read strictly: a run of 20 such characters anywhere in the path counts (`/<token>.json` too).
- */
-export function urlSecretProblem(value: string): string | null {
-  let u: URL;
-  try {
-    u = new URL(value);
-  } catch {
-    return null;
-  }
-  if (u.username !== '' || u.password !== '') return 'has userinfo';
-  if (u.search !== '') return 'has a query';
-  if (/[A-Za-z0-9_-]{20,}/.test(u.pathname)) return 'has a long opaque path segment';
-  return null;
-}
+// §7.3's URL rule lives in `scan.ts` (WP6c read it fail-closed: fragments, and runs split by `/`,
+// `.` or percent-escapes count too; #199 Q16). Re-exported for convert's callers.
+export { urlSecretProblem } from '../scan.js';
 
 /** Every string under `value` that is a URL (`<scheme>://…`), with its dotted path. */
 function urlsIn(value: unknown, at: string, out: [string, string][] = []): [string, string][] {
@@ -546,8 +534,11 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
       problems.add(`service.yaml:deploy.schedules.${s}`, 'names no schedule lane: the OFS tree cannot keep it');
     }
   }
-  if (has(deploy, 'ask')) {
-    const ask = deploy.ask;
+  // Row 30. Legacy `ask` left out means on (`DeployAskConfigSchema`), and the OFS service reads "no
+  // enabled ask automation" as off (§6.6, WP6b #204 Q4), so an absent `ask` (or no `deploy` block at
+  // all) is written as an enabled automation, like `{}` (WP2c #199 Q9, settled by WP6b).
+  {
+    const ask = has(deploy, 'ask') ? deploy.ask : {};
     if (has(automations, ASK_AUTOMATION)) {
       problems.add('factory.yaml:spec.lanes.ask', `a lane named ${ASK_AUTOMATION} collides with the Ask automation`);
     } else if (ask === false || (isObj(ask) && Object.keys(ask).length === 0)) {
@@ -840,7 +831,13 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
   for (const [root, v] of moved) {
     for (const [at, url] of urlsIn(v, root)) {
       const why = urlSecretProblem(url);
-      if (why) problems.add(at, `a URL moved into code ${why} (§7.3); it may carry a secret`, 'url-secret');
+      if (why) {
+        problems.add(
+          at,
+          `a URL moved into code ${why} (§7.3), so it may carry a secret; if it does, keep it on the host, else drop the userinfo, query or fragment, or shorten the path`,
+          'url-secret',
+        );
+      }
     }
   }
 

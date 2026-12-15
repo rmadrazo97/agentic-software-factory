@@ -154,8 +154,22 @@ module.exports = {
       comment:
         'The CLI imports api, spec and launcher only (v1.x SHD: and shadowing; plan-ofs WP1: and ofs; WP5: and factory).',
       severity: 'error',
-      from: { path: '^packages/cli/' },
+      from: { path: '^packages/cli/', pathNot: '^packages/cli/src/real-deps\\.ts$' },
       to: { path: FIRST_PARTY, pathNot: ['^packages/(cli|api|spec|launcher|shadowing|ofs|factory)/'] },
+    },
+    {
+      name: 'cli-real-deps-imports-service-config-only',
+      // plan-ofs WP6c (§11.1 steps 2 and 6): `factory migrate` computes the parsed service config of
+      // both sides with the service's own `loadServiceConfig` and `mergeHostConfig`. Only the CLI's
+      // real-deps reaches the service, only its `config.ts` (`@asf/service/config`, a dynamic import).
+      comment:
+        'WP6c: the CLI real-deps may also import @asf/service/config (factory migrate parity); nothing else of the service.',
+      severity: 'error',
+      from: { path: '^packages/cli/src/real-deps\\.ts$' },
+      to: {
+        path: FIRST_PARTY,
+        pathNot: ['^packages/(cli|api|spec|launcher|shadowing|ofs|factory)/', '^packages/service/src/config\\.ts$'],
+      },
     },
     {
       name: 'ofs-imports-no-workspace-package',

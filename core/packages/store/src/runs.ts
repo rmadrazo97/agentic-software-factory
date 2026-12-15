@@ -333,7 +333,14 @@ export async function moveRunIn(db: Db, id: string, m: RunMove): Promise<Run> {
   }
   if (m.unlessPaused) {
     // Share lock: `setPaused` (FOR UPDATE) orders strictly before or after this move.
-    const st = await db.query<{ paused: boolean }>('SELECT paused FROM factory_state WHERE id = 1 FOR SHARE');
+    // plan-ofs WP7a (§7.4): the effective pause, the flag OR (only when the applied tree is OFS) the
+    // applied code's `operations.paused`; `setAppliedOfs` takes the same row lock. A legacy row (format
+    // NULL, or no `format` column yet) reads the flag alone, as before.
+    const st = await db.query<{ paused: boolean }>(
+      `SELECT (f.paused OR coalesce(to_jsonb(f) ->> 'format' = 'ofs'
+         AND coalesce(to_jsonb(f) #> '{applied_settings,operations,paused}', 'false'::jsonb) <> 'false'::jsonb, false))
+         AS paused FROM factory_state f WHERE f.id = 1 FOR SHARE`,
+    );
     if (st[0]?.paused !== false) throw new StoreConflictError('state', 'the factory is paused');
   }
   const run = await lockRun(db, id);

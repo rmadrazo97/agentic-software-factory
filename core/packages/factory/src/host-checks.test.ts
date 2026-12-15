@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   checkHostTrust,
   checkSecretBindings,
+  checkSecretsBound,
   checkTrustAnchorsInCode,
   type HostBindingView,
   SERVICE_ONLY_USES,
@@ -158,5 +159,38 @@ describe('checkHostTrust on a wrong shape (review of #204): outside the trust li
         JSON.stringify(code),
       ).toContain('outside-host-trust');
     }
+  });
+});
+
+describe('plan-ofs WP7d §7.7 secrets-bound: the model secret blocks; any other unbound name only switches its module off', () => {
+  const ALL = {
+    credentials: [NPM],
+    harnessAuthSecretName: 'ANTHROPIC_API_KEY',
+    webhooks: [{ name: 'alerts', secretName: 'ALERT_SIGNING_KEY' }],
+    dumpSecrets: ['DUMP_BUCKET_KEY'],
+    sandboxKey: { runner: 'sandbox', secretName: 'E2B_API_KEY' },
+  };
+
+  it('every name bound: nothing', () => {
+    expect(checkSecretsBound(ALL, SECRETS)).toEqual([]);
+    expect(checkSecretsBound({}, {})).toEqual([]);
+  });
+
+  it('an unbound model secret is an error; the others are notices naming what is off; names only', () => {
+    const ds = checkSecretsBound(ALL, {});
+    expect(ds.map((d) => [d.code, d.severity, d.file, d.path])).toEqual([
+      ['secrets-bound', 'error', 'factory.yaml', 'workerDefaults.harness.auth.secretName'],
+      ['secrets-bound', 'notice', 'factory.yaml', 'x-asf.deployment.credentials[0].secret'],
+      ['secrets-bound', 'notice', 'webhooks/alerts.yaml', 'secretName'],
+      ['secrets-bound', 'notice', 'factory.yaml', 'x-asf.deployment.dump.secrets[0]'],
+      ['secrets-bound', 'notice', 'runners/sandbox.yaml', 'x-asf.sandbox.secretName'],
+    ]);
+    expect(ds[0]?.message).toBe('the model secret ANTHROPIC_API_KEY is not bound in host.yaml; no run can start');
+    expect(ds[2]?.message).toBe('ALERT_SIGNING_KEY is not bound in host.yaml; webhook alerts is off');
+  });
+
+  it('only the model secret unbound: one error; the rest bound: no notice', () => {
+    const { ANTHROPIC_API_KEY: _, ...rest } = SECRETS;
+    expect(checkSecretsBound(ALL, rest).map((d) => d.severity)).toEqual(['error']);
   });
 });

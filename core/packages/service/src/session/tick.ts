@@ -25,7 +25,7 @@ import {
   StepPaused,
 } from '../context.js';
 import { NO_CHECKS_GRACE_MS } from '../review/rules.js';
-import { utcDayStart } from '../run/limits.js';
+import { dailyRunCapOf, utcDayStart } from '../run/limits.js';
 import { laneReads } from './lane.js';
 import { slotStatus } from './templates.js';
 
@@ -446,7 +446,7 @@ async function startAllowed(ctx: SessionTickCtx, config: EffectiveConfig, app: s
     ctx.store.countRunsStartedSince(since),
     ctx.store.countSessionVerifyStepsSince(since),
   ]);
-  if (runs + sessions >= ctx.config.dailyRunCap) {
+  if (runs + sessions >= dailyRunCapOf(ctx)) {
     ctx.log.info('session.daily_cap', { used: runs + sessions });
     return false;
   }

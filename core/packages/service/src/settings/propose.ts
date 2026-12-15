@@ -25,8 +25,7 @@ import {
 } from '@asf/api';
 import { OFS_TREE_PREFIX, onboardingCodeSpan, proposeEdit, type TypedEdit } from '@asf/factory';
 import { type Forge, ProtectedTreeRefused } from '@asf/seams';
-import { appliedSettingsOf, harnessAuthSecretNameOf } from '../apply-ofs.js';
-import { mergeHostConfig } from '../config.js';
+import { appliedSettingsOf, harnessAuthSecretNameOf, mergeHostConfig } from '../config.js';
 import type { Caller, ServiceLogger } from '../context.js';
 import { prUrl } from '../intake/common.js';
 import { ControlPrBranchMoved, openControlPr } from './control-pr.js';
