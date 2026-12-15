@@ -100,3 +100,35 @@ describe.skipIf(!baseUrl)('plan-ofs WP6b: format and applied settings', () => {
     });
   });
 });
+
+describe.skipIf(!baseUrl)('plan-ofs WP6b: new code on a store that has not run ofs_format yet', () => {
+  let db: TestDb;
+  let s: Store;
+
+  beforeAll(async () => {
+    db = await freshDatabase('ofs_format_old');
+    await withAdmin(db.url, (c) =>
+      c.query('ALTER TABLE factory_state DROP COLUMN format, DROP COLUMN applied_settings'),
+    );
+    s = await db.store();
+  }, 60_000);
+
+  afterAll(async () => {
+    await db?.drop();
+  });
+
+  it('the legacy setApplied applies (and again, write-once tiers hold); the format reads legacy', async () => {
+    const st = await s.setApplied({
+      controlRepo: REPO,
+      commit: 'a'.repeat(40),
+      modelMap: { 'tier/x': 'm1' },
+      actor: 'service',
+    });
+    expect(st.appliedCommit).toBe('a'.repeat(40));
+    await s.setApplied({ controlRepo: REPO, commit: 'b'.repeat(40), modelMap: { 'tier/x': 'm1' }, actor: 'service' });
+    expect((await s.getFactoryState()).appliedCommit).toBe('b'.repeat(40));
+    expect(await s.getFactoryFormat()).toEqual({ format: 'legacy', appliedSettings: null });
+    expect(await readFactoryFormat(db.url)).toBe('legacy');
+    expect(await readAppliedSettings(db.url)).toBeNull();
+  });
+});

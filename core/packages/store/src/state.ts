@@ -110,10 +110,11 @@ export async function setApplied(
     }
     const modelMap = { ...current.modelMap, ...i.modelMap };
     // plan-ofs WP6b (review of #204): once an OFS tree has applied, a legacy apply never writes
-    // (S13 in the store too, in this transaction). A legacy row (format NULL) updates as before.
+    // (S13 in the store too, in this transaction). A legacy row (format NULL) updates as before. Read
+    // through `to_jsonb`, so a store that has not run `ofs_format` yet (new code, old schema) applies.
     const rows = await t.query(
       `UPDATE factory_state SET control_repo = $1, applied_commit = $2, model_map = $3
-       WHERE id = 1 AND format IS DISTINCT FROM 'ofs'
+       WHERE id = 1 AND (to_jsonb(factory_state) ->> 'format') IS DISTINCT FROM 'ofs'
        RETURNING ${FACTORY_COLUMNS}`,
       [encodeRepo(i.controlRepo), i.commit, JSON.stringify(modelMap)],
     );
