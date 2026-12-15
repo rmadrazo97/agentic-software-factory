@@ -147,6 +147,15 @@ const seedOf = (s: Stack): Record<string, string> => ({
 /** A temp git checkout of `files` plus the AGENTS.md the onboarding agent writes before the scan. */
 async function checkout(files: Record<string, string>): Promise<{ dir: string; state: string; bin: string }> {
   const root = await mkdtemp(join(tmpdir(), 'asf-ctx-loop-'));
+  try {
+    return await fillCheckout(root, files);
+  } catch (e) {
+    await rm(root, { recursive: true, force: true });
+    throw e;
+  }
+}
+
+async function fillCheckout(root: string, files: Record<string, string>) {
   const dir = join(root, 'repo');
   for (const [p, text] of Object.entries({ ...files, 'AGENTS.md': '# Agents\n\nWritten by fake claude.\n' })) {
     await mkdir(dirname(join(dir, p)), { recursive: true });
@@ -226,10 +235,16 @@ async function policyOf(w: World): Promise<{ spec: Record<string, unknown> & { a
   return parse(text ?? '') as { spec: Record<string, unknown> & { apps: Record<string, unknown> } };
 }
 
-describe.skipIf(!hasDatabase)('the context management system, the whole loop, on four stacks', () => {
-  let w: World;
+describe.skipIf(!hasDatabase)('the context management system, the whole loop, on five apps', () => {
+  let w: World | undefined;
+  const worlds = (made: World) => {
+    w = made;
+  };
   beforeAll(ensureCliBuilt, 180_000);
-  afterEach(async () => w?.close());
+  afterEach(async () => {
+    await w?.close();
+    w = undefined;
+  });
   afterAll(dropTemplates);
 
   for (const stack of STACKS) {
@@ -240,12 +255,13 @@ describe.skipIf(!hasDatabase)('the context management system, the whole loop, on
       // ---- 1. onboarding: the level the real scripts give ----
       const { report, detect } = await scriptsReport(stack.files);
       expect(report.level, detect).toBe(stack.level);
-      w = await World.create(`cl${stack.name.slice(0, 3)}`, {
+      const w = await World.create(`cl${stack.name.slice(0, 3)}`, {
         prepare: (f) => f.addRepo(repo, stack.files, { private: stack.public !== true }).then(() => undefined),
         ...(stack.untested
           ? { autoMerge: { paths: ['docs/**'], maxLines: 50, require: ['ci'], mode: 'low-risk' } }
           : {}),
       });
+      worlds(w);
       w.forge.allowRead(repo, OWNER);
       w.script(onboardBehaviour(stack.level), { onboard: report });
       w.sandbox.plantAfterNextEdit(seed);
@@ -282,7 +298,8 @@ describe.skipIf(!hasDatabase)('the context management system, the whole loop, on
       expect(s1.item.state).toBe('triaged');
       const n1 = (await givenNotes(w)).at(-1);
       expect(n1?.commit).toBe(seeded);
-      expect(n1?.given).toBeGreaterThanOrEqual(1);
+      // The two seed files, nothing recent yet.
+      expect(n1).toMatchObject({ given: 2, recent: 0 });
       // The owner answers: with `remember` on one app; on the public app in their own words.
       if (stack.remember || stack.public) {
         const b = s1.brief;
@@ -312,7 +329,11 @@ describe.skipIf(!hasDatabase)('the context management system, the whole loop, on
         expect(note).not.toContain('Asked:');
         expect(note).not.toContain('pounds sterling');
         expect(note).not.toContain('currency');
-      } else expect(note).toContain('- Asked: Which currency should totals show?');
+      } else {
+        expect(note).toContain('- Asked: Which currency should totals show?');
+        // The positive control of the public check: a private app's note keeps the owner's own answer.
+        if (stack.remember) expect(note).toContain(ANSWER);
+      }
       const decision = `context/decisions/${r1}-1.md`;
       if (stack.remember) {
         expect(pr1.files).toContain(decision);
@@ -348,18 +369,16 @@ describe.skipIf(!hasDatabase)('the context management system, the whole loop, on
       expect((await w.item(r2)).item.state).toBe('triaged');
       const n2 = (await givenNotes(w)).at(-1);
       expect(n2?.commit).toBe(merged);
-      expect(n2?.given).toBeGreaterThanOrEqual(stack.remember ? 3 : 2);
-      expect(n2?.recent).toBeGreaterThanOrEqual(1);
+      // The seed (and the decision on the remember app) and request 1's recent note.
+      expect(n2).toMatchObject({ given: stack.remember ? 3 : 2, recent: 1 });
       const status = await factory(w, ['status', r2]);
       expect(status.code, status.stderr).toBe(0);
       expect(status.stdout).toMatch(new RegExp(`^notes: .*at ${merged.slice(0, 12)}`, 'mu'));
 
       // `factory ask` quotes the seeded product.md, with its source.
-      w.script('edit', {
-        ask: {
-          claims: [{ quote: stack.product, scope: `apps/${stack.name}`, path: 'context/product.md', commit: merged }],
-        },
-      } as never);
+      const claim = { quote: stack.product, scope: `apps/${stack.name}`, path: 'context/product.md', commit: merged };
+      const askOutputs = { build: REPORT, ask: { claims: [claim] } };
+      w.script('edit', askOutputs);
       const ask = await factory(w, ['ask', 'What is this app for?']);
       expect(ask.code, ask.stderr).toBe(0);
       expect(ask.stdout).toContain(`“${stack.product}”`);
@@ -388,9 +407,10 @@ describe.skipIf(!hasDatabase)('the context management system, the whole loop, on
         expect((await w.item(r2)).run).toMatchObject({ state: 'waiting', waitKind: 'review', wouldAutoMerge: true });
         const auto = (await w.events())
           .filter((e) => e.event === 'merge.auto')
-          .map((e) => e.data as { merged: boolean; refusals: string[] });
+          .map((e) => e.data as { merged: boolean; refusals: string[]; headSha: string })
+          .filter((a) => a.headSha === pr2.headSha);
         expect(auto.length).toBeGreaterThan(0);
-        expect(auto.every((a) => !a.merged && a.refusals.includes('reviews-required'))).toBe(true);
+        for (const a of auto) expect(a).toMatchObject({ merged: false, refusals: ['reviews-required'] });
       }
     }, 300_000);
   }
