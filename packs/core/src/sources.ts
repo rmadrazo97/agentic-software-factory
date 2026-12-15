@@ -350,9 +350,12 @@ function checkSkillAgainstOutput(r: Reader, file: string, body: string, firstLin
         ? RaiseInputSchema
         : variant(STEP_OUTPUT_SCHEMAS[output.kind], output.status);
   const kind = 'schema' in output ? 'review verdict' : isTool ? `${output.tool} tool's input` : `${output.kind} output`;
-  // `assumptions` is offered only to a pack whose text explains it, so a skill may leave it out.
+  // `assumptions` and `learned` are offered only to a pack whose text explains them, so a skill may leave them out.
   const asked = schema === DraftBriefSchema ? UnofferedDraftBriefSchema : schema;
-  for (const field of new Set(fieldNames(asked))) {
+  const offered = new Set(
+    schema === STEP_OUTPUT_SCHEMAS.build || schema === STEP_OUTPUT_SCHEMAS.fix ? ['learned'] : [],
+  );
+  for (const field of new Set(fieldNames(asked).filter((f) => !offered.has(f)))) {
     if (!body.includes(`\`${field}\``)) {
       r.add(file, 0, 'schema-fields', `does not name the field \`${field}\` of the ${kind} shape`);
     }

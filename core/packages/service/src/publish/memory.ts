@@ -1,9 +1,13 @@
 // The notes the service writes into a run's change (beside the agent's work, never in the sandbox):
 // - `context/decisions/<key>-<n>.md`: an answer the owner asked to remember, the question and one line;
-// - `context/recent/<accept date>-<key>.md`: what the owner was asked, answered and accepted as assumed,
-//   for a private app only.
-// Both are under the app's root. Their bytes come from the accepted brief and its stored answers alone
-// (no run, commit or clock), so a step that is redone writes the same ones. The names are the service's
+// - `context/recent/<accept date>-<key>.md`: what the build or fix reported it `learned` about the app,
+//   and what the owner was asked, answered and accepted as assumed. The learned lines describe the app's
+//   code, so a public app gets them too; the questions, answers and assumptions only a private app.
+// Both are under the app's root. A decision's bytes come from the accepted brief and its stored answers
+// alone (no run, commit or clock), so a step that is redone writes the same ones. The recent note is
+// written by the first publish of the run that has something for it. Its learned lines are the first
+// step's that has some: a later step adds its own once to the run's note while that note has none (one
+// request, at most three lines), and never changes one that has them. The names are the service's
 // (`isReservedNotePath`): what an agent did to one goes back to the parent's bytes. A note that cannot be
 // written is left out: it never stops the change it goes with.
 import {
@@ -34,7 +38,38 @@ const MAX_NUMBERS = 100;
  * characters with their frame lines, so a longer note would be kept and never read.
  */
 export const RECENT_NOTE_MAX = 1_200;
-const MORE = '- More was asked or assumed: see the pull request.';
+const MORE = '- More is in the pull request.';
+/** The longest a learned line may be once escaped: one that grows past it (much markup) is left out. */
+export const LEARNED_LINE_MAX = 300;
+/**
+ * The forms of a web address a learned line may not hold: a scheme or one written to dodge a filter
+ * (`x:/`, `hxxp`, `//host`, `mailto:`), an IPv4 address, a punycode name, a dot written as `[.]`,
+ * `(.)` or ` . `, a Markdown link, or a dotted name followed by a path (`bit.ly/x`). A bare dotted
+ * name (`ASP.NET`, `java.io.File`, `socket.io`) is code, and stays.
+ */
+const WEB_ADDRESS: readonly RegExp[] = [
+  /[a-z][a-z0-9+.-]*:\//iu,
+  /hxxps?/iu,
+  /(?:^|[^\w:/])\/\/[a-z0-9]/iu,
+  /\bmailto:/iu,
+  /\b\d{1,3}(?:\.\d{1,3}){3}\b/u,
+  /xn--/iu,
+  /\[\.\]|\(\.\)|\S \. \S/u,
+  /\]\(/u,
+  /\b[\w-]+(?:\.[\w-]+)+\/\S/u,
+];
+
+/** Whether a learned line holds a web address (`WEB_ADDRESS`): such a line is left out. */
+export function holdsWebAddress(text: string): boolean {
+  return WEB_ADDRESS.some((re) => re.test(text));
+}
+
+/** How many of a step's learned lines (the first `learnedMax`) are left out for a web address. */
+export function learnedLeftOut(learned: readonly string[]): number {
+  return learned.slice(0, STEP_LIMITS.learnedMax).filter(holdsWebAddress).length;
+}
+/** The prefix of a learned line in a recent note: the only lines a public app's note keeps. */
+export const LEARNED_PREFIX = '- Learned: ';
 
 // ---- the text ----
 
@@ -90,21 +125,29 @@ export function decisionsOf(answers: StoredAnswers, mask: Mask): Decision[] {
 }
 
 /**
- * The recent note: the plan's questions with their answers and its assumptions, one line each. Null
- * when nothing was asked or assumed. What does not fit (`RECENT_NOTE_MAX`) is left out whole, and the
- * note says so. `answers`: null when none were stored for the run.
+ * The recent note: what the step `learned` (first, so it always fits), then the plan's questions with
+ * their answers and its assumptions, one line each. Null when nothing was learned, asked or assumed.
+ * A learned line with a web address, or longer than `LEARNED_LINE_MAX` once escaped, is left out. The
+ * lines go in order until one does not fit (`RECENT_NOTE_MAX`): it and the rest are left out whole, and
+ * the note says more is in the pull request. `answers`: null when none were stored for the run.
  */
 export function recentNote(
   key: string,
   brief: Pick<BriefBody, 'title' | 'questions' | 'assumptions'>,
   answers: StoredAnswers | null,
   mask: Mask,
+  learned: readonly string[] = [],
 ): string | null {
   const asked = (answers ?? []).map((a) => ({ question: a.question, answer: a.answer as string | null }));
   // On route Spec the stored answers are to the spec's own questions: the plan's stand without one.
   const known = new Set(asked.map((a) => a.question));
   const open = brief.questions.map((q) => maskCapped(mask, q, STEP_LIMITS.question)).filter((q) => !known.has(q));
   const items: string[] = [];
+  for (const l of learned.slice(0, STEP_LIMITS.learnedMax)) {
+    const line = holdsWebAddress(l) ? null : noteLine(l.slice(0, STEP_LIMITS.learned), mask);
+    if (line !== null && line.length <= LEARNED_LINE_MAX && !holdsWebAddress(line))
+      items.push(`${LEARNED_PREFIX}${line}`);
+  }
   for (const { question, answer } of [...open.map((q) => ({ question: q, answer: null })), ...asked]) {
     const { text, suggested } = questionOf(question, mask);
     const q = noteLine(text, mask);
@@ -122,8 +165,38 @@ export function recentNote(
     `# ${key}: ${noteLine(brief.title, mask) ?? 'no title'}\n\n${list.join('\n')}\n`;
   if (note(items).length <= RECENT_NOTE_MAX) return note(items);
   const fit: string[] = [];
-  for (const i of items) if (note([...fit, i, MORE]).length <= RECENT_NOTE_MAX) fit.push(i);
+  for (const i of items) {
+    if (note([...fit, i, MORE]).length > RECENT_NOTE_MAX) break;
+    fit.push(i);
+  }
   return note([...fit, MORE]);
+}
+
+/**
+ * What of a recent note a public app may hold: its title and its learned lines, which describe the app's
+ * code. The questions, answers and assumptions are the owner's and stay private. Null when no learned
+ * line is left. Read from the text alone, so it is the same whichever publish asks.
+ */
+export function publicNote(note: string): string | null {
+  const lines = note.split('\n');
+  const learned = lines.filter((l) => l.startsWith(LEARNED_PREFIX));
+  if (learned.length === 0 || !lines[0]?.startsWith('# ')) return null;
+  return `${lines[0]}\n\n${learned.join('\n')}\n`;
+}
+
+/** A note's learned lines as plain text (the Markdown escapes taken off), for the pull request. */
+export function learnedLines(note: string): string[] {
+  return note
+    .split('\n')
+    .filter((l) => l.startsWith(LEARNED_PREFIX))
+    .map((l) =>
+      l
+        .slice(LEARNED_PREFIX.length)
+        .replace(/\\([\\`*_[\]~|@])/gu, '$1')
+        .replace(/&lt;/gu, '<')
+        .replace(/&gt;/gu, '>')
+        .replace(/&amp;/gu, '&'),
+    );
 }
 
 // ---- the names an agent may not touch ----
@@ -265,10 +338,13 @@ const daysOld = (date: string, now: Date): number =>
 
 /**
  * `entries` with the notes that are not on the branch yet, or null when there is none to add. One the
- * run wrote before stays as it is now, whoever changed or deleted it since. The publish that writes the
- * run's recent note also takes away the recent notes past their days. `isPrivate` is asked only when
- * there is a recent note to write or one on the branch. Anything but a yes, a failed read included, counts
- * as public: no note is written, and the run takes its own out of the change again, for good.
+ * run wrote before stays as it is now, whoever changed or deleted it since, but for two things: while the
+ * run's recent note is still the service's own bytes without a learned line (`base`), a step that learned
+ * something rewrites it once with its lines; and a public app's note is cut to its public form. The publish that writes the
+ * run's recent note also takes away the recent notes past their days. `isPrivate` is asked only when a
+ * recent note to write, or the run's own on the branch, holds more than its public form (`publicNote`).
+ * Anything but a yes, a failed read included, counts as public: only the public form is written, and the
+ * run cuts its own note on the branch down to that form (or takes it out, when nothing is left), for good.
  * That read is one request to the forge for each such publish.
  */
 export async function withNotes(i: {
@@ -277,8 +353,11 @@ export async function withNotes(i: {
   parent: ParentView;
   deny: readonly string[];
   decisions: readonly PlacedDecision[];
-  /** `date`: the day of the accept, `YYYY-MM-DD`. */
-  recent: { date: string; content: string } | null;
+  /**
+   * `date`: the day of the accept, `YYYY-MM-DD`. `content`: the note with this step's learned lines;
+   * `base`: the same note without them (null: none), as an earlier step without learned lines wrote it.
+   */
+  recent: { date: string; content: string; base?: string | null } | null;
   isPrivate: () => Promise<boolean>;
   /** Paths the checks refused: not written. */
   without: ReadonlySet<string>;
@@ -307,13 +386,34 @@ export async function withNotes(i: {
   }
   if (i.recent !== null) {
     const path = recentNotePath(i.recent.date, place.key, place.appRoot);
-    if (parent.exportable.has(path)) {
-      if ((await blobAt(place.gitDir, place.start, path)) === null && !(await i.isPrivate())) remove.add(path);
-    } else if ((await wanted(path)) && (await i.isPrivate())) {
-      add.set(path, i.recent.content);
-      for (const [old, e] of parent.exportable) {
-        const note = e.mode === MODE_FILE ? parseRecentNotePath(old, place.appRoot) : null;
-        if (note && daysOld(note.date, i.now) > TEXT_TTL_DAYS) remove.add(old);
+    const onBranch = parent.exportable.get(path);
+    if (onBranch) {
+      if ((await blobAt(place.gitDir, place.start, path)) === null) {
+        const text = onBranch.mode === MODE_FILE ? (await place.reader.read(onBranch.id)).toString('utf8') : null;
+        // The run's own note, unchanged and without learned lines, takes this step's once.
+        const own =
+          text !== null && text === i.recent.base && !text.split('\n').some((l) => l.startsWith(LEARNED_PREFIX));
+        const learnedNow = i.recent.content.split('\n').some((l) => l.startsWith(LEARNED_PREFIX));
+        const writable = !i.without.has(path) && !isDenied(path, i.deny);
+        const next = own && learnedNow && writable ? i.recent.content : text;
+        const open = next === null ? null : publicNote(next);
+        if (next === null) {
+          if (!(await i.isPrivate())) remove.add(path);
+        } else {
+          const keep = next === open || (await i.isPrivate()) ? next : open;
+          if (keep === null) remove.add(path);
+          else if (keep !== text) add.set(path, keep);
+        }
+      }
+    } else if (await wanted(path)) {
+      const open = publicNote(i.recent.content);
+      const text = open === i.recent.content || (await i.isPrivate()) ? i.recent.content : open;
+      if (text !== null) {
+        add.set(path, text);
+        for (const [old, e] of parent.exportable) {
+          const note = e.mode === MODE_FILE ? parseRecentNotePath(old, place.appRoot) : null;
+          if (note && daysOld(note.date, i.now) > TEXT_TTL_DAYS) remove.add(old);
+        }
       }
     }
   }
