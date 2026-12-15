@@ -305,7 +305,9 @@ export function mergeForParity(
     d.redactor = { ...((dep.redactor as Obj | undefined) ?? {}), ...structuredClone(host.redactor ?? {}) };
   }
   if (Object.keys(d).length > 0) {
-    // host.yaml writes a null sandbox or proxy as absent; a cloud deploy block reads absent as null.
+    // convert writes a null sandbox or proxy as absent (WP6a's keys are never null); the legacy
+    // loader turns absent into null in local mode only, so in cloud mode this stand-in writes the
+    // null back (an assumption for WP6b's merge, asked as Q9).
     if (dep.mode !== 'local') for (const k of ['sandbox', 'proxy']) if (!Object.hasOwn(d, k)) d[k] = null;
     out.deploy = d;
   }

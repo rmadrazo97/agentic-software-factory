@@ -8,6 +8,7 @@
 // and `packFromVendored` are WP4/WP5), and its workers are stand-ins (see `support/ofs-parity.ts`).
 import {
   applyParityIgnores,
+  codeSettingsFromOfs,
   effectiveFromOfs,
   normaliseLegacyServiceConfig,
   PARITY_COMMIT,
@@ -58,7 +59,7 @@ const PENDING_PROFILE_ERRORS: Readonly<Record<string, string>> = {
  */
 const PENDING_REFUSALS: Readonly<Record<string, string>> = {
   'e2e-ah-pack-url':
-    'WP5: resolve.pack-not-allowed checks a pinned pack against packs.allow at pack resolution, which lock v2 brings',
+    'WP5: @asf/factory has no pack resolution yet (packs.allow is checked when lock v2 pins and re-verifies the packs)',
 };
 
 describe.each(corpusNames())('parity: corpus entry %s', (name) => {
@@ -105,13 +106,12 @@ describe.each(corpusNames())('parity: corpus entry %s', (name) => {
   });
 
   it('the full parsed service config: legacy (normalised) and code half + host.yaml are equal', async () => {
-    if (e.meta.legacyProblems) return;
     if (!ofs.tree) throw new Error('the migrated tree does not load');
-    const b = effectiveFromOfs(ofs.tree, { commit: PARITY_COMMIT, controlRepo: e.controlRepo, packs: { pack: null } });
-    if (!b.ok) throw new Error(`refused: ${b.problems.map((p) => `${p.code} ${p.file}`).join(', ')}`);
+    // Every entry, refused trees too: the code half is read without A4 (`codeSettingsFromOfs`).
+    const settings = codeSettingsFromOfs(ofs.tree);
     const a = normaliseLegacyServiceConfig(await loadServiceConfig(privateFile(e.serviceText), FAKE_HOME));
     const factory = parse(ofsFiles.get('factory.yaml') ?? '') as Obj;
-    const { service } = mergeForParity(b.settings, factory, e.hostRaw);
+    const { service } = mergeForParity(settings, factory, e.hostRaw);
     const merged = normaliseLegacyServiceConfig(await loadServiceConfig(privateFile(stringify(service)), FAKE_HOME));
     expect(parityDiff(applyParityIgnores({ service: a }, name), applyParityIgnores({ service: merged }, name))).toEqual(
       [],
