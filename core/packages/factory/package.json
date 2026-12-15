@@ -2,7 +2,7 @@
   "name": "@asf/factory",
   "version": "0.1.0",
   "private": true,
-  "description": "plan-ofs WP2a: the ASF profile of OFS (profile 1): the x-asf schemas, the profile table and the fixed layout and path rules",
+  "description": "plan-ofs WP2a-WP2b: the ASF profile of OFS (profile 1): the x-asf schemas, the profile table, the fixed layout and path rules, guardrails, combine and the effective configuration (fromOfs)",
   "license": "UNLICENSED",
   "type": "module",
   "engines": {
@@ -25,13 +25,14 @@
     "test": "vitest run --config ../../vitest.workspace.ts --project @asf/factory"
   },
   "dependencies": {
+    "@asf/api": "workspace:*",
+    "@asf/ofs": "workspace:*",
     "ajv": "catalog:",
     "ajv-formats": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@asf/api": "workspace:*",
-    "@asf/ofs": "workspace:*",
+    "@asf/service": "workspace:*",
     "@asf/spec": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",

@@ -490,6 +490,12 @@ importers:
 
   packages/factory:
     dependencies:
+      '@asf/api':
+        specifier: workspace:*
+        version: link:../api
+      '@asf/ofs':
+        specifier: workspace:*
+        version: link:../ofs
       ajv:
         specifier: 'catalog:'
         version: 8.20.0
@@ -500,12 +506,9 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
     devDependencies:
-      '@asf/api':
+      '@asf/service':
         specifier: workspace:*
-        version: link:../api
-      '@asf/ofs':
-        specifier: workspace:*
-        version: link:../ofs
+        version: link:../service
       '@asf/spec':
         specifier: workspace:*
         version: link:../spec

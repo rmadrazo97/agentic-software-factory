@@ -20,6 +20,7 @@ import {
   DEFAULT_PORTS,
   type DoorAuthOutcome,
   type DoorKind,
+  type FactoryFormat,
   type HttpActionName,
   type InvokeCaller,
   LOOPBACK_HOST,
@@ -38,7 +39,7 @@ import { startMcpDoor } from '@asf/mcp';
 import { corePack } from '@asf/pack-core';
 import { ForgeError, noopTelemetry, systemClock } from '@asf/seams';
 import { loadAddOnPack, loadPackOrThrow, loadWithPack, spec as specApi, validateFactory } from '@asf/spec';
-import { openStore } from '@asf/store';
+import { openStore, readFactoryFormat, StoreFormatError } from '@asf/store';
 import {
   type ApplyPackSource,
   configAction,
@@ -48,7 +49,7 @@ import {
 } from './apply.js';
 import {
   defaultServiceConfigPath,
-  loadServiceConfig,
+  loadStartConfig,
   parseServiceConfig,
   readApiToken,
   readSlackApiToken,
@@ -1095,11 +1096,37 @@ export async function startService(
   }
 }
 
+/** What `main` reads before wiring (tests replace the store read). */
+export interface MainOptions {
+  /** plan-ofs WP6a: `factory_state.format` (default: `@asf/store`'s `readFactoryFormat`). */
+  readFormat?: (databaseUrl: string) => Promise<FactoryFormat>;
+}
+
 /** `node dist/main.js [--config <path>]`: real config, real adapters. */
-export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<RunningService> {
+export async function main(
+  argv: readonly string[] = process.argv.slice(2),
+  o: MainOptions = {},
+): Promise<RunningService> {
   const i = argv.indexOf('--config');
   const path = i >= 0 && argv[i + 1] ? (argv[i + 1] as string) : defaultServiceConfigPath();
-  const loaded = await loadServiceConfig(path);
+  // plan-ofs WP6a (§7.2): the applied tree's format picks the host file. Unset (every install
+  // today) is legacy, so this is `service.yaml`, read exactly as before.
+  const readFormat = o.readFormat ?? readFactoryFormat;
+  const loaded = await loadStartConfig(path, async (url) => {
+    try {
+      return await readFormat(url);
+    } catch (e) {
+      // A stored format this release does not know: a config refusal, never read as legacy.
+      if (e instanceof StoreFormatError) throw new ServiceStartError('config', e.message);
+      // No `factory_state` (42P01) or no grant on it (42501): what `checkPostgres` below says today.
+      const pgCode = (e as { code?: unknown } | null)?.code;
+      if (pgCode === '42P01' || pgCode === '42501') {
+        throw new ServiceStartError('postgres', 'Postgres is not reachable or not migrated');
+      }
+      // Otherwise the same refusal (code and text) as the store open below gives.
+      throw new ServiceStartError('postgres', 'Postgres is not reachable or the login is not the service role');
+    }
+  });
   // v0.4 §3.1 step 9: the four standard `OTEL_*` variables, read here once. The headers hold the
   // ingest key. `scripts/poc.sh` passes only the path of their 0600 file (`ASF_OTLP_HEADERS_FILE`,
   // review m4), so the key is never in this process's start environment (`/proc/<pid>/environ`).
