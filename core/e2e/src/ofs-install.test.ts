@@ -263,6 +263,24 @@ describe('factory init', () => {
     expect(await run('install', '--frozen')).toBe(0);
   }, 60_000);
 
+  it("a pin from this repository (setup's default) gets its packs.allow line and its folder in the lock", async () => {
+    const factoryUrl = 'https://github.com/rmadrazo97/agentic-software-factory';
+    const repo: Repo = { owner: 'rmadrazo97', name: 'agentic-software-factory' };
+    const files = Object.fromEntries(Object.entries(ofsPackFiles('core')).map(([p, t]) => [`packs/core/${p}`, t]));
+    await forge.addPackRepo(repo, { ...files, 'README.md': 'the factory\n' }, TAG);
+    origins.set(factoryUrl, forge.originDir(repo));
+    expect(await init(answers({ packs: { core: { git: factoryUrl, ref: TAG, path: 'packs/core' } } })), stdout()).toBe(
+      0,
+    );
+    expect(parse(await read('factory.yaml'))['x-asf'].policy.packs).toEqual({ allow: [factoryUrl] });
+    expect(readLock(await read('factory.lock'))).toMatchObject({
+      ok: true,
+      lock: { packs: { core: { git: factoryUrl, path: 'packs/core' } } },
+    });
+    expect(profileProblems()).toEqual([]);
+    expect(await run('install', '--frozen')).toBe(0);
+  }, 60_000);
+
   it('refuses a .factory/ that exists, and answers that do not parse; writes nothing', async () => {
     await mkdir(join(control, '.factory'));
     await writeFile(F('README.md'), 'mine\n');
@@ -346,6 +364,26 @@ describe('factory install --update / --frozen', () => {
     expect(await run('install', '--frozen')).toBe(1);
     expect(stdout()).toContain('there is no factory.lock');
   }, 90_000);
+
+  it('--update rewrites the blueprint through the Document API: comments elsewhere stay', async () => {
+    expect(await init()).toBe(0);
+    const t = await read('factory.yaml');
+    const edited = t
+      .replace('schemaVersion: "0.1"', '# the owner\'s note\nschemaVersion: "0.1"')
+      .replace('  profile: 1', '  profile: 1 # always 1')
+      .replace('to: verify', 'to: review');
+    expect(edited).not.toBe(t);
+    await writeFile(F('factory.yaml'), edited);
+    expect(await run('install', '--frozen')).toBe(1);
+    out.length = 0;
+    expect(await run('install', '--update'), stdout()).toBe(0);
+    expect(stdout()).toContain('blueprint written');
+    const after = await read('factory.yaml');
+    expect(after).toContain("# the owner's note");
+    expect(after).toContain('profile: 1 # always 1');
+    expect(parse(after).blueprint).toEqual(parse(t).blueprint);
+    expect(await run('install', '--frozen')).toBe(0);
+  }, 60_000);
 
   it('packs.allow: a pack outside the built-in list is refused before any fetch; an allow line admits it', async () => {
     await publish('elsewhere-core', ofsPackFiles('core'));

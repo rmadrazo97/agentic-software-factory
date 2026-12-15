@@ -6,7 +6,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OFFICIAL_PACK_PREFIX } from '@asf/api';
 import { describe, expect, it } from 'vitest';
-import { BUILT_IN_PACKS_ALLOW, FACTORY_REPO_URL, packsAllowOf, packUrlAllowed } from './allow.js';
+import { BUILT_IN_PACKS_ALLOW, packsAllowOf, packUrlAllowed } from './allow.js';
+
+const FACTORY_REPO_URL = 'https://github.com/rmadrazo97/agentic-software-factory';
+
 import { checkPins, type FetchedPack, frozenDifferences, type PackPin, planInstall } from './install.js';
 import { type FactoryLockV2, formatLock, isVendoredShape, lockListed, readLock } from './lock.js';
 import { packFromVendored } from './pack-from-vendored.js';
@@ -45,7 +48,7 @@ const plan = (packs: FetchedPack[], existing = new Map<string, Uint8Array>(), ol
 
 describe('packs.allow (copied matcher, built-in list)', () => {
   it('the built-in list is the official organisation and this repository', () => {
-    expect(BUILT_IN_PACKS_ALLOW).toEqual([OFFICIAL_PACK_PREFIX, FACTORY_REPO_URL]);
+    expect(BUILT_IN_PACKS_ALLOW).toEqual([OFFICIAL_PACK_PREFIX]);
     expect(packsAllowOf(undefined)).toBe(BUILT_IN_PACKS_ALLOW);
     expect(packsAllowOf(['https://github.com/me/'])).toEqual(['https://github.com/me/']);
   });
@@ -53,9 +56,10 @@ describe('packs.allow (copied matcher, built-in list)', () => {
   it('matches on segment boundaries and refuses URLs that could name another place', () => {
     const allow = BUILT_IN_PACKS_ALLOW;
     expect(packUrlAllowed('https://github.com/asf-packs/core', allow)).toBe(true);
-    expect(packUrlAllowed(FACTORY_REPO_URL, allow)).toBe(true);
-    expect(packUrlAllowed(`${FACTORY_REPO_URL}.git`, allow)).toBe(true);
-    expect(packUrlAllowed(`${FACTORY_REPO_URL}-fork`, allow)).toBe(false);
+    expect(packUrlAllowed(FACTORY_REPO_URL, allow)).toBe(false); // today's built-in list: an allow line
+    expect(packUrlAllowed(FACTORY_REPO_URL, [FACTORY_REPO_URL])).toBe(true);
+    expect(packUrlAllowed(`${FACTORY_REPO_URL}.git`, [FACTORY_REPO_URL])).toBe(true);
+    expect(packUrlAllowed(`${FACTORY_REPO_URL}-fork`, [FACTORY_REPO_URL])).toBe(false);
     expect(packUrlAllowed('https://github.com/asf-packs-evil/core', allow)).toBe(false);
     expect(packUrlAllowed('https://github.com/asf-packs/../me/core', allow)).toBe(false);
     expect(packUrlAllowed('https://user@github.com/asf-packs/core', allow)).toBe(false);
@@ -74,7 +78,7 @@ describe('checkPins (§8.4 steps 1–2, before any fetch)', () => {
 
   it('accepts a tag and a full SHA, with or without a folder', () => {
     expect(codes([pin()])).toEqual([]);
-    expect(codes([pin({ ref: COMMIT, path: 'packs/core', git: FACTORY_REPO_URL })])).toEqual([]);
+    expect(codes([pin({ ref: COMMIT, path: 'packs/core', git: FACTORY_REPO_URL })], [FACTORY_REPO_URL])).toEqual([]);
   });
 
   it('refuses branches, short SHAs and other refs', () => {
@@ -146,6 +150,8 @@ describe('lock v2 (§8.3)', () => {
       'skills/../factory.yaml',
       '/etc/passwd',
       'stages/a/b.md',
+      'skills/style/SKILL.md', // a local skill: never lock-listed, so never deleted
+      'skills/visual-flow/SKILL.md', // another pack's skill
     ]) {
       const r = readLock(lockText(`{${JSON.stringify(p)}: "${HASH}"}`));
       expect(r.ok, p).toBe(false);
@@ -155,7 +161,7 @@ describe('lock v2 (§8.3)', () => {
   });
 
   it('refuses a path two packs list', () => {
-    const t = `${lockText(`{"skills/x/SKILL.md": "${HASH}"}`)}\n  visual:\n    git: "https://github.com/asf-packs/visual"\n    ref: "v0.9.0"\n    commit: "${COMMIT}"\n    contentHash: "${HASH}"\n    files: {"skills/x/SKILL.md": "${HASH}"}\n`;
+    const t = `${lockText(`{"stages/x.md": "${HASH}"}`)}\n  visual:\n    git: "https://github.com/asf-packs/visual"\n    ref: "v0.9.0"\n    commit: "${COMMIT}"\n    contentHash: "${HASH}"\n    files: {"stages/x.md": "${HASH}"}\n`;
     const r = readLock(t);
     expect(r.ok).toBe(false);
     expect(r.ok ? '' : r.diagnostics[0]?.message).toContain('both core and visual');

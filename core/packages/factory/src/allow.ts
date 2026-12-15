@@ -6,13 +6,12 @@
 import { OFFICIAL_PACK_PREFIX } from '@asf/api';
 
 /**
- * This repository, which ships the core, security, new-product and visual packs under `packs/`
- * (§8.4 step 1: "built-in `https://github.com/asf-packs/` **and this repo's URL** when it is unset").
+ * The built-in `packs.allow` of profile 1, used when `x-asf.policy.packs.allow` is unset: today's
+ * built-in list exactly (official packs only, `@asf/spec` `combine/table.ts`), so install never
+ * accepts a pin apply refuses. A pack from this repository's `packs/` needs an allow line, which
+ * `factory init` writes (as `poc-setup.sh` `policy_yaml` does).
  */
-export const FACTORY_REPO_URL = 'https://github.com/rmadrazo97/agentic-software-factory';
-
-/** The built-in `packs.allow` of profile 1, used when `x-asf.policy.packs.allow` is unset (§8.4). */
-export const BUILT_IN_PACKS_ALLOW: readonly string[] = [OFFICIAL_PACK_PREFIX, FACTORY_REPO_URL];
+export const BUILT_IN_PACKS_ALLOW: readonly string[] = [OFFICIAL_PACK_PREFIX];
 
 /** The effective `packs.allow`: the tree's own line replaces the built-in list (as a legacy local policy did). */
 export function packsAllowOf(own: readonly string[] | undefined): readonly string[] {

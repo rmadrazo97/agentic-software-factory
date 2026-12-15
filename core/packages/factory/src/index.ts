@@ -3,7 +3,7 @@
 // `@asf/service`; its dependencies are ajv, ajv-formats and zod.
 
 // plan-ofs WP5: packs.allow, lock v2 and `factory install` (the pure half).
-export { BUILT_IN_PACKS_ALLOW, FACTORY_REPO_URL, isPlainPackUrl, packsAllowOf, packUrlAllowed } from './allow.js';
+export { BUILT_IN_PACKS_ALLOW, isPlainPackUrl, packsAllowOf, packUrlAllowed } from './allow.js';
 export type { BlueprintFragment } from './blueprint.js';
 export {
   BLUEPRINT_DIFFERS_FIX,

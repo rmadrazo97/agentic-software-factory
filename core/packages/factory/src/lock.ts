@@ -45,15 +45,17 @@ export function isSafeRelPath(p: string): boolean {
 
 /**
  * Whether `pack` may vendor `path` at all: the shapes §8.3's mapping produces (`workers/`, `stages/`,
- * `skills/`, `x-asf/kit/`, and its own `x-asf/packs/<pack>/`). Everything else is refused in a lock.
+ * its own `skills/<pack>-*`, core's `x-asf/kit/`, and its own `x-asf/packs/<pack>/`). Everything
+ * else is refused in a lock.
  */
 export function isVendoredShape(pack: string, path: string): boolean {
   if (!isSafeRelPath(path)) return false;
   return (
     /^workers\/[^/]+\/(worker\.md|skills\/[^/]+\/.+)$/.test(path) ||
     /^stages\/[^/]+\.md$/.test(path) ||
-    /^skills\/[^/]+\/.+$/.test(path) ||
-    /^x-asf\/kit\/[^/]+$/.test(path) ||
+    // A pack skill is named for its pack (§5.4): a local skill is never lock-listed, so never deleted.
+    (path.startsWith(`skills/${pack}-`) && /^skills\/[^/]+\/.+$/.test(path)) ||
+    (pack === 'core' && /^x-asf\/kit\/[^/]+$/.test(path)) ||
     path.startsWith(`x-asf/packs/${pack}/`)
   );
 }
@@ -75,7 +77,7 @@ const LockSchema = z.strictObject({
   packs: z.record(z.string(), PackSchema),
 });
 
-const FIX = 'run `factory install --update`; never edit the lock by hand';
+const FIX = 'restore factory.lock from git (never edit it by hand), or delete it and run `factory install --update`';
 
 export type ReadLockResult = { ok: true; lock: FactoryLockV2 } | { ok: false; diagnostics: FactoryDiagnostic[] };
 
