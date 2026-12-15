@@ -82,7 +82,9 @@ The served edits are the closed R1 union of §7.6, without `addApp` (only onboar
 **Pausing is not a settings proposal.** The schema still accepts `setPaused`, `setAppPaused` and
 `setOperation` with `key: pauseReason`, but the service refuses any proposal that holds one
 (`invalid-input`, rule `operations-owned`) and proposes nothing. Pause, kill and resume own those
-keys: they stop at once and open their own pull request (see "The emergency stop").
+keys: they stop at once and open their own pull request (see "The emergency stop"). The CLI never
+sends such an edit: `factory settings propose paused=true` fails locally with "pausing is not a
+settings proposal".
 
 `triggers` values: `backlog`, `schedule`, `request`, `alert`, `ci-failure`, `dependency-update`,
 `security-update`.
@@ -118,7 +120,7 @@ Never an edit (hand edits by pull request only): protected settings, attestation
 | Setting | Takes effect |
 |---|---|
 | `dailyRunCap`, app triggers | At apply (the next protected-head apply) |
-| `liveSteps`, `sessionPollSeconds`, automation switches | At the next service start. After the apply, `restartNeeded` in the `operations` action lists the keys, `factory status` shows `restart needed: <keys>`, and the service logs `config.restart_needed` |
+| `liveSteps`, `sessionPollSeconds`, automation switches | At the next service start. After the apply, `restartNeeded` in the `operations` action lists the keys, `factory status` shows a line `restart      needed: <keys>`, and the service logs `config.restart_needed` |
 
 ### Errors
 
@@ -174,7 +176,7 @@ The answer (`OperationsViewSchema`):
 | `drift` | `checkedAt` and `items[]` of `{check, level: blocks\|notice, app?, reason}`. `blocks`: the last apply was refused for it |
 
 A PR here is `{number, url, state: open|merged|closed}`. `status`, the digest and `config` keep
-their schemas. On an OFS install, `factory status` adds lines from this answer: `restart needed`,
+their schemas. On an OFS install, `factory status` adds lines from this answer: `restart      needed: <keys>`,
 `stop PR pending`, `emergency stop not in code` and the resume PR.
 
 For asf-gui: the console door does not hold `operations`. The console server can show it only by

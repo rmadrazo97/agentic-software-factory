@@ -8,6 +8,15 @@ From release R1 the control repo's `.factory/` can be an [Open Factory Spec](../
 ([factory as code](../factory-as-code/README.md)). The steps below were written for the legacy
 format and stay true on a legacy install. On an OFS install, read them with this table.
 
+**Keep the install legacy for step 7.3 in R1.** The 7.3 switch to the key route cannot run on an
+OFS install yet: the service refuses to start on a tree that uses the key route
+(`workerDefaults.harness.auth.secretName`, "which this release cannot start with yet"), and
+`factory migrate` refuses an install on the key route. Do 7.3 on the legacy install. After the
+switch the install is on the key route, so it stays legacy until a later release carries the key
+route. The same holds for the Slack door, webhook alert sources and the accept page's sign-in
+client. The table's key-route rows (`deploy.modelKey.file`, `source: secret`) say where those keys
+will live; R1 does not start with them.
+
 | This page says | On an OFS install |
 |---|---|
 | `~/.config/asf/service.yaml` holds the `deploy` block | Machine facts go in `~/.config/asf/host.yaml` (0600), beside `service.yaml`: bindings, trust anchors and typed secret bindings. Behaviour goes in `.factory/factory.yaml` by pull request. Keep `service.yaml`: start still reads it first |
@@ -21,16 +30,18 @@ format and stay true on a legacy install. On an OFS install, read them with this
 | `.factory/policies/local.yaml` | `x-asf.policy` in `.factory/factory.yaml` |
 | the extra-usage date in setup state | `x-asf.models.seat.extraUsageOffConfirmedAt` |
 
-- **Moving an install.** `factory migrate` in a control repo checkout prints the plan.
-  `factory migrate --write` writes the OFS tree, `host.yaml` and `migrate-report.md`, and keeps
-  `service.yaml`. Merge the tree by pull request; then `scripts/poc.sh restart` when
-  `factory status` shows `restart needed` ([runbook §0](../../core/README.md)).
+- **Moving an install.** It is one way: once an OFS commit applies, a legacy tree is refused
+  (`legacy-format-downgrade`). Move the pack pins to `v0.9.0` first (required). Then
+  `factory migrate` in a control repo checkout prints the plan, and `factory migrate --write`
+  writes the OFS tree, `host.yaml` and `migrate-report.md`, and keeps `service.yaml`. Commit only
+  `.factory/` and merge it by pull request. When `factory status` shows `restart      needed:
+  host.yaml`, restart safely: `factory pause`, wait until no item is `running`,
+  `scripts/poc.sh restart`, `factory resume`. Then delete `.factory-legacy-<time>/`. All steps:
+  [the R1 notes](../releases/r1-v0.9.0.md#upgrade-an-install).
 - **A new install** (1.2, 1.3). `./scripts/poc-setup.sh --init-repo` writes an OFS
   tree with `factory init`, puts your setting answers into it (so into the `asf-init` pull
   request), and writes `host.yaml`.
-- **The switch in 7.3** on an OFS install: pause, merge one pull request that changes
-  `x-asf.models` and `x-asf.deployment`, add the `use: model` binding to `host.yaml`, remove
-  `seatBox` from it, restart, then resume.
+- **The switch in 7.3** stays on a legacy install in R1 (above). Follow 7.3 as written.
 - **The pack tag.** R1 pins the core pack at tag `v0.9.0` of this repository (`path: packs/core`).
   Only you push tags.
 

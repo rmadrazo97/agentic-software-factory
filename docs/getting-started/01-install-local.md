@@ -262,7 +262,7 @@ Fill the `AGENTS.md` stub in an ordinary pull request: install, build and test c
          keyPrefix: GH
    ```
 
-   `x-asf.deployment` takes effect at the next service start. After the apply, `service.log` has a `config.restart_needed` line naming the keys; run `./scripts/poc.sh restart`.
+   `x-asf.deployment` takes effect at the next service start. After the apply, `service.log` has a `config.restart_needed` line naming the keys. Restart safely ([§10](#restart-safely)): `factory pause`, wait until `factory status` lists no item `running`, `./scripts/poc.sh restart`, `factory resume`.
 
    On a legacy install, step 2 is all: there is no `x-asf` block.
 
@@ -318,7 +318,7 @@ On a legacy install, the cap is `dailyRunCap` in `~/.config/asf/service.yaml`: s
 1. `./scripts/poc-setup.sh --slots 2` creates and provisions the slot-2 VM (`asf-2`; `asf-2-<name>` for a named instance), with its own key, and writes `vm.slots` in `service.yaml` (and in `host.yaml` on an OFS install: slot VMs are a binding). Rerunning it changes nothing that is already there.
 2. `./scripts/poc.sh copy-login 2` copies slot 1's Claude login into slot 2 inside one pipe: nothing lands on the Mac and nothing is printed. If slot 2's steps then fail on the login (`factory status` shows `login BROKEN` on the `slot 2` line), sign in there yourself with `./scripts/poc.sh login 2` and exit `claude` when done. The copy may stop working if the seat's login tokens rotate; this is not verified yet.
 3. Set `x-asf.operations.liveSteps: 2` in `.factory/factory.yaml` by a pull request you merge (or `factory settings propose liveSteps=2 --reason "two live steps"`). It needs `x-asf.deployment.mode: local`.
-4. Live steps take effect at the next start (`service.log` has `config.restart_needed` after the apply). `./scripts/poc.sh restart`, then `factory status` shows one `slot` line per slot VM.
+4. Live steps take effect at the next start (`service.log` has `config.restart_needed` after the apply). Restart safely ([§10](#restart-safely)), then `factory status` shows one `slot` line per slot VM.
 
 
 On a legacy install, step 3 is a `run:` block in `~/.config/asf/service.yaml` (`run: { maxLiveSteps: 2 }`; setup keeps it on every rerun).
@@ -358,6 +358,11 @@ Your first install is the instance `default`: nothing about it changes. A named 
 
 **Why.** In R1 the service reads a legacy control repo (`apiVersion: asf.dev/v1alpha1` in `.factory/factory.yaml`) or an OFS tree (`schemaVersion: "0.1"`). The legacy format is removed in a later release, so move each control repo while both work. A new install from step 5 is OFS already.
 
+**Before you start.**
+- **It is one way.** Once an OFS commit has applied, a later legacy tree is refused (`legacy-format-downgrade`) and the last valid config stays. Merging the old tree back does not undo it.
+- **Some installs cannot move yet in R1.** `migrate` refuses, with the reason, an install that uses the accept page's sign-in client (`deploy.pages.<page>.client.file`), the Slack door (`deploy.chat`), webhook alert sources (`deploy.hooks.sources`, the log watch) or the key route (`plan: api`). Keep those installs on the legacy format for now ([07](07-optional-modules.md#where-each-switch-lives)).
+- **Move the pack pins first. This is required.** Migrate vendors the packs from the pinned commit, and a pin with no `ofs/pack.ofs.yaml` (any tag before `v0.9.0`) is refused with `lock-pack-manifest`. Set `spec.packs.core.ref` (and each add-on pack's) to `v0.9.0`, or to a full 40-character commit SHA of main before the tag exists. Run `factory install --update`, and merge that pull request first ([the R1 notes](../releases/r1-v0.9.0.md#move-the-pack-pins-to-v090)).
+
 `factory migrate` runs on your machine with your own git. It never talks to the service. In a checkout of the control repo:
 
 ```sh
@@ -365,15 +370,26 @@ factory migrate .                 # the plan: prints what moves where; writes no
 factory migrate . --write         # writes the OFS tree, host.yaml (0600) and migrate-report.md
 ```
 
-- It reads the checkout's `.factory/`, and `service.yaml` and setup's state beside the host file (default `~/.config/asf/host.yaml`; `--host <path>` for another, for example a named instance's). `--control-repo <owner/name>` names the control repo when the checkout's `origin` does not.
+- It reads the checkout's `.factory/`, and `service.yaml` and setup's state beside the host file. The host file is `~/.config/asf/host.yaml` by default. For a named instance, add `--instance <name>` (or set `ASF_INSTANCE`), or give `--host <path>`. `--control-repo <owner/name>` names the control repo when the checkout's `origin` does not.
 - It writes only when the new tree gives the service exactly the same config as the legacy one. Any difference is listed path by path, and nothing is written.
 - It scans every source for secret values first. A hit names the path, never the value, and nothing is written.
-- `--write` keeps `service.yaml` and setup's state, so a restart before your merge still runs the legacy tree.
+- `--write` moves the legacy tree to `.factory-legacy-<time>/` beside the new `.factory/`, and writes `migrate-report.md` there too. It keeps `service.yaml` and setup's state, so a restart before your merge still runs the legacy tree.
 - On a tree that is OFS already, it prints `already OFS` and does nothing.
 
-Then commit the new `.factory/` on a branch, open the pull request and merge it yourself. After the merged commit applies, `service.log` has `config.restart_needed` (keys `host.yaml`); run `./scripts/poc.sh restart` so the service starts from `host.yaml`. Once an OFS commit has applied, a later legacy commit is refused (`legacy-format-downgrade`) and the last valid config stays.
+Then:
+1. Commit only `.factory/` on a branch. Do not commit `.factory-legacy-<time>/` or `migrate-report.md`. Open the pull request and merge it yourself.
+2. After the merged commit applies, `service.log` has `config.restart_needed` (key `host.yaml`), and `factory status` shows `restart      needed: host.yaml`. Restart safely (below), so the service starts from `host.yaml`.
+3. Once the service runs well on the OFS tree, delete `.factory-legacy-<time>/`.
 
-Some settings cannot move yet in R1, and `migrate` then refuses with the reason: the accept page's identity client, the team chat door, webhook alert sources (the log watch) and a key route. Keep those installs on the legacy format for now ([07](07-optional-modules.md#where-each-switch-lives)).
+### Restart safely
+
+A restart in the middle of a step ends that step: the run is requeued and spends one of its attempts. So:
+1. `factory pause`. No new step starts; a live step runs on.
+2. Wait until `factory status` lists no item `running`.
+3. `./scripts/poc.sh restart`, in your checkout's `core/`.
+4. `factory resume`.
+
+On an OFS install, `factory pause` also opens a stop pull request. Leave it unmerged: `factory resume` closes it. If you merged it, `resume` opens a resume pull request, and runs start again once you merge it.
 
 ## Before the first real run
 

@@ -6,7 +6,8 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { BUILT_IN_PACKS_ALLOW } from './allow.js';
+import { parse } from 'yaml';
+import { BUILT_IN_PACKS_ALLOW, packsAllowOf } from './allow.js';
 import { type FetchedPack, type PackPin, planInstall } from './install.js';
 import { loadFactory } from './load.js';
 
@@ -106,4 +107,69 @@ describe('docs/factory-as-code/examples: the refused examples', () => {
       'pack-cannot-govern review-kit:ofs/runners/review.yaml',
     ]);
   });
+});
+
+// Byte drift: each example's vendored pack files are exactly what `factory install --update` writes
+// from this checkout's packs/*, and its `blueprint:` is the union install computes. A pack change
+// fails here until the examples are refreshed (copy the files, or run `factory init` again).
+type Rec = Record<string, unknown>;
+const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** A pin's pack as install fetches it: the `ofs/` and `x-asf/` files of `packs/<alias>`. */
+function packAt(pin: PackPin): FetchedPack {
+  const dir = join(PACKS, pin.alias);
+  const files = new Map<string, Uint8Array>();
+  for (const top of ['ofs', 'x-asf']) {
+    let paths: string[] = [];
+    try {
+      paths = walk(dir, top);
+    } catch {
+      continue; // a pack with no x-asf/ folder
+    }
+    for (const p of paths) files.set(p, new Uint8Array(readFileSync(join(dir, p))));
+  }
+  return { pin, commit: '3'.repeat(40), contentHash: HASH, files };
+}
+
+/** The `.factory/` prefixes only install writes (no person's file lives under them). */
+const PACK_ONLY = ['x-asf/packs/', 'x-asf/kit/'];
+
+describe('docs/factory-as-code/examples: no drift from packs/*', () => {
+  for (const name of ['hello-world', 'startup', 'multi-app']) {
+    it(`${name}: the vendored files and the blueprint are what install writes today`, () => {
+      const files = tree(name);
+      const yaml = parse(new TextDecoder().decode(files.get('factory.yaml'))) as Rec;
+      const x = isRec(yaml['x-asf']) ? yaml['x-asf'] : {};
+      const packs = isRec(x.packs) ? x.packs : {};
+      const pins: PackPin[] = Object.entries(packs).map(([alias, v]) => {
+        const p = v as { git: string; ref: string; path?: string };
+        return { alias, git: p.git, ref: p.ref, ...(p.path === undefined ? {} : { path: p.path }) };
+      });
+      const policy = isRec(x.policy) ? x.policy : {};
+      const own =
+        isRec(policy.packs) && Array.isArray(policy.packs.allow) ? (policy.packs.allow as string[]) : undefined;
+      const r = planInstall({
+        pins,
+        allow: packsAllowOf(own),
+        fetched: pins.map(packAt),
+        oldLock: null,
+        existing: files,
+      });
+      expect(
+        r.ok ? [] : r.diagnostics.map((d) => `${d.code} ${d.file} ${d.message}`),
+        'refresh the example from packs/*',
+      ).toEqual([]);
+      if (!r.ok) return;
+      expect(r.plan.vendored.size).toBeGreaterThan(0);
+      const stale = [...r.plan.vendored]
+        .filter(([p, bytes]) => !Buffer.from(bytes).equals(Buffer.from(files.get(p) ?? new Uint8Array([0xff]))))
+        .map(([p]) => p);
+      expect(stale, 'refresh these example files from packs/*').toEqual([]);
+      const extra = [...files.keys()].filter(
+        (p) => PACK_ONLY.some((pre) => p.startsWith(pre)) && !r.plan.vendored.has(p),
+      );
+      expect(extra, 'no pack writes these any more: delete them').toEqual([]);
+      expect(yaml.blueprint).toEqual(r.plan.blueprint);
+    });
+  }
 });

@@ -53,6 +53,11 @@ The examples are **lock-less** on purpose (`--no-lock`): a lock pins a real comm
 not pin one. A lock-less tree validates, but every run fails the start check `lock`. See
 [Packs and the lock](#packs-and-the-lock) for what a lock looks like.
 
+Tests keep the examples in step with the code. `hello-world` must equal what `factory init` writes
+(`core/packages/cli/src/examples-init.test.ts`). Each example's copied pack files and `blueprint:`
+must equal what `factory install` writes from `packs/*` (`core/packages/factory/src/examples.test.ts`).
+After a pack change, copy the changed files into the examples.
+
 ## Layout
 
 The control repo's `.factory/` is the OFS root.
@@ -89,8 +94,8 @@ The control repo's `.factory/` is the OFS root.
 - A lock-less tree skips the lock-listed rules.
 
 You edit `factory.yaml`, your automations, the runner, webhooks and local skills. You never edit a
-vendored file by hand: `factory install` writes them, and apply refuses a changed one
-(`vendored-file-changed`).
+vendored file by hand: `factory install` writes them, and with a lock apply refuses a changed one
+(`vendored-file-changed`). A lock-less tree has no hashes, so an edit there is not caught.
 
 ## The files
 
@@ -579,14 +584,14 @@ Each binding names exactly one of `file`, `env` or `secretRef`, and a `use`. **U
 ## Operations and the emergency stop
 
 
-`x-asf.operations`, all optional; the defaults are today's behaviour:
+`x-asf.operations`, all optional; the defaults are today's behaviour (a local install shown):
 
 ```yaml
 operations:
   paused: false            # true: no new run starts
   pauseReason: ""
   pausedApps: []           # apps that start no new runs
-  dailyRunCap: 1000        # 0 to 1000
+  dailyRunCap: 1000        # 0 to 1000; default 1000 in local mode, 10 in cloud mode
   liveSteps: 1             # 1 to 4; above 1 in local mode only
   sessionPollSeconds: 60   # 30 to 3600
 ```
@@ -594,8 +599,10 @@ operations:
 **When each takes effect.** `paused`, `pauseReason`, `pausedApps` and `dailyRunCap` take effect at
 the next apply. `liveSteps` and `sessionPollSeconds` take effect at the next service
 start, as do `x-asf.deployment`, the runner sandbox, the chat door, webhooks, harness digests and
-automation switches (`enabled`). An apply stores them. `factory status` then shows
-`restart needed: <keys>` and `factory operations` lists them under `restart-needed`.
+automation switches (`enabled`). An apply stores them. `factory status` then shows a line
+`restart      needed: <keys>`, and `factory operations` shows `restart-needed: <keys>`. Restart
+safely: `factory pause`, wait until `factory status` lists no item `running`, `scripts/poc.sh
+restart`, `factory resume`. A restart mid-step ends the step and costs the run an attempt.
 
 **Stopping is instant.** `factory pause`, `factory kill --all` and `factory kill --app <app>` stop at
 once, as before, and never wait for GitHub. On an OFS install the service then carries the stop
@@ -637,8 +644,9 @@ factory settings propose dailyRunCap=500 app.web.triggers=request,ci-failure --r
 | `app.<app>.triggers=<t1,t2>` | the app's `triggers` (empty: none) |
 | `automation.<name>.enabled=true\|false` | the automation's `enabled` |
 
-- **It does not pause.** `paused=…`, `pauseReason=…` and `app.<app>.paused=…` parse, but the service
-  refuses the proposal (`operations-owned`) and proposes nothing. Use `factory pause`,
+- **It does not pause.** The CLI refuses `paused=…`, `pauseReason=…` and `app.<app>.paused=…`
+  itself, before it calls the service ("pausing is not a settings proposal"). Through MCP, the
+  console or the API, the action refuses such an edit (`operations-owned`) and proposes nothing. Use `factory pause`,
   `factory kill --app` and `factory resume`: they stop at once and open their own pull request.
 - The same action is the MCP tool `settings_propose` (owner, `/mcp` only) and the console route
   `POST /v1/settings/proposals`. See [the settings API](../console-v2/settings-api.md).
@@ -691,10 +699,15 @@ means legacy.
 - Once an OFS commit has applied, a later legacy tree is refused (`legacy-format-downgrade`) and the
   last valid config stays.
 
-**Moving a control repo:** run `factory migrate` in a checkout of it. Without `--write` it only plans.
-With `--write` it writes the OFS tree, `host.yaml` (0600) and `migrate-report.md`, and keeps
-`service.yaml`. It refuses unless the effective config stays equal. Merge the result by pull
-request. See [the OFS page](../ofs/README.md) and plan-ofs §11.
+**Moving a control repo** is one way: once an OFS commit applies, a legacy tree is refused
+(`legacy-format-downgrade`). An install with the accept page's sign-in client, the Slack door,
+webhook alert sources or the key route cannot move in R1. Move the pack pins to `v0.9.0` first
+(required: a pin with no `ofs/pack.ofs.yaml` is refused `lock-pack-manifest`). Then run
+`factory migrate` in a checkout of the control repo. Without `--write` it only plans. With
+`--write` it writes the OFS tree, `host.yaml` (0600) and `migrate-report.md`, moves the legacy tree
+to `.factory-legacy-<time>/`, and keeps `service.yaml`. It refuses unless the effective config stays
+equal. Commit only `.factory/` and merge it by pull request. All steps:
+[the R1 notes](../releases/r1-v0.9.0.md#upgrade-an-install).
 
 R2 removes the legacy reader after every control repo has moved. The legacy kinds are described in
 [the drafts](drafts/v0.md) and in this page's git history.

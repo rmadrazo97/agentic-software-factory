@@ -49,7 +49,7 @@ Work it top to bottom: accept or let expire, answer, review, retry or kill.
 | Stop one item | `factory kill <key>` | Cancels its run |
 | Stop everything now | `factory kill --all` | Pauses the factory and ends the live step. `factory resume` to go on |
 | Stop the processes | `scripts/poc.sh down` (in `~/asf/core`) | Stops the service and the Slack door; `down --all` also Postgres and the VM |
-| Restart the service | `scripts/poc.sh restart` | Needed after setup's `--redo` steps |
+| Restart the service | `factory pause`, wait until no item is `running`, `scripts/poc.sh restart`, `factory resume` | Needed after setup's `--redo` steps, and when `factory status` shows `restart      needed: <keys>`. A restart mid-step ends the step and costs the run an attempt ([01 §10](01-install-local.md#restart-safely)) |
 
 **On an OFS install, a stop is also carried into code.** `pause`, `kill --all` and `kill --app` stop at once, as above, and never wait for GitHub. Then the service opens a **stop pull request** on the control repo (branch `factory/operations-stop-…`) that sets `x-asf.operations.paused: true` (with the reason) or adds the app to `x-asf.operations.pausedApps`. Merge it: once it applies, the code holds the stop. If GitHub is down, the stop holds and the pull request comes later.
 
@@ -57,7 +57,7 @@ Work it top to bottom: accept or let expire, answer, review, retry or kill.
 - `factory resume` once the code says paused: the service opens a **resume pull request** that clears it (with no app: `paused` and every `pausedApps` entry; with `--app`: that app). Runs start again only when you merge it and it applies. `resume` never lifts a stop the code holds by itself.
 - A new stop closes any open resume pull request for the same scope.
 - A stop pull request edited to say `paused: false` and merged leaves the factory stopped.
-- `factory settings propose` does not pause. It refuses `paused`, `pauseReason` and `app.<app>.paused` (`operations-owned`): use `factory pause`, `factory kill --app` and `factory resume`, which stop at once and open their own pull request.
+- `factory settings propose` does not pause. It refuses `paused=…`, `pauseReason=…` and `app.<app>.paused=…` ("pausing is not a settings proposal"; the MCP tool and the console refuse them `operations-owned`): use `factory pause`, `factory kill --app` and `factory resume`, which stop at once and open their own pull request.
 - `factory operations` shows what is in force: the effective pause, each stop flag and its stop or resume pull request, drift, and the keys that need a restart.
 
 The service never merges these pull requests. On a legacy install, `pause` and `kill` set the instant stop only, as before.
@@ -116,7 +116,7 @@ Every change to `.factory/` is a pull request you merge. There is no command tha
 | When | Do |
 |---|---|
 | A new Claude Code version | `./scripts/poc-setup.sh --claude-version <x.y.z>`, then change `workerDefaults.harness.x-asf.version` in `.factory/factory.yaml` (`runners.default.harness.version` on a legacy install) by a pull request you merge. Runs refuse until the two match |
-| A new core pack version | Pull the factory (`git pull` in your checkout, rebuild), change `x-asf.packs.core.ref` (`packs.core.ref` on a legacy install) to the new tag or commit (guide 01, step 4), `factory install --update` (it rewrites the copied pack files and the lock), `factory validate .`, merge |
+| A new core pack version | Pull the factory (`git pull` in your checkout, rebuild), change `x-asf.packs.core.ref` (`spec.packs.core.ref` on a legacy install) to the new tag or commit (guide 01, step 4), `factory install --update` (it rewrites the copied pack files and the lock), `factory validate .`, merge |
 | More or fewer review slots | Change `x-asf.maxOpenPRs` in `.factory/automations/attended/automation.md` (at most `x-asf.policy.ceilings.maxOpenPRs`) by a pull request. Legacy: `lanes.attended.maxOpenPRs` in `factory.yaml` |
 | Rotate Slack tokens | New tokens in Slack, then `./scripts/poc-setup.sh --redo slack` |
 | Rotate the Langfuse key (yearly, and after `kill --all`) | New keys in Langfuse, `--redo telemetry`, `scripts/poc.sh restart`, delete the old key |

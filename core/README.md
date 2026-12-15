@@ -68,15 +68,42 @@ secrets:
 | `factory explain blueprint\|operations\|automations\|deviations` | on an OFS tree: rows with an origin (`file:line` or `built-in`) and a note |
 | `factory settings propose <name=value...> --reason <text>` | opens a control-repo pull request for a typed setting; you merge it on GitHub |
 | `factory github rulesets check\|apply <owner/name>` | compares the committed `github/rulesets/*.json` with a repository's live rulesets, through your own `gh` |
-
 | `factory operations [--json]` | on an OFS install: the effective pause and cap, each stop with its stop or resume pull request, the keys that need a restart, and drift |
 
-**Moving a legacy install.** In a checkout of the control repo: `factory migrate` (it prints the plan and
-writes nothing), then `factory migrate --write` (it also writes `migrate-report.md`). Commit the new
-`.factory/` on a branch and merge the pull request yourself. Until it applies, the service keeps
-running the legacy tree with `service.yaml`. After the first OFS apply, `service.log` has a
-`config.restart_needed` line naming keys that take effect only at start: run
-`scripts/poc.sh restart`.
+**Moving a legacy install.** Read these first:
+- **It is one way.** Once an OFS commit has applied, a later legacy tree is refused
+  (`legacy-format-downgrade`). Merging the old tree back does not undo it.
+- **Some installs cannot move in R1.** `factory migrate` refuses, and the install stays legacy, when
+  it uses the accept page's sign-in client (`deploy.pages.<page>.client.file`), the Slack door
+  (`deploy.chat`), webhook alert sources (`deploy.hooks.sources`) or the key route
+  (`models.yaml plan: api`).
+- **Move the pack pins first.** Migrate vendors the packs from the pinned commit. A pin with no
+  `ofs/pack.ofs.yaml` is refused (`lock-pack-manifest`). Pin `v0.9.0`, or a full 40-character commit
+  SHA of main before the tag exists, with `factory install --update` in its own pull request
+  ([the R1 notes](../docs/releases/r1-v0.9.0.md#move-the-pack-pins-to-v090)).
+
+Then, in a checkout of the control repo:
+1. `factory migrate` prints the plan and writes nothing. For a named instance, add
+   `--instance <name>` or `--host <path to its host.yaml>`.
+2. `factory migrate --write` writes `host.yaml` (0600), replaces `.factory/`, and writes
+   `migrate-report.md`. The legacy tree is moved to `.factory-legacy-<time>/` beside it.
+3. Commit only `.factory/` on a branch, and merge the pull request yourself. Do not commit the
+   backup folder or `migrate-report.md`. Until it applies, the service keeps running the legacy tree
+   with `service.yaml`.
+4. After the first OFS apply, `service.log` has `config.restart_needed` (key `host.yaml`). Restart
+   safely (below).
+5. Once the service runs well on the OFS tree, delete `.factory-legacy-<time>/`.
+
+**Restart safely.** A restart in the middle of a step ends that step. The run is requeued and spends
+one of its attempts. So:
+1. `factory pause`. No new step starts; a live step runs on.
+2. Wait until `factory status` lists no item `running`.
+3. `scripts/poc.sh restart`.
+4. `factory resume`.
+
+On an OFS install, `factory pause` also opens a stop pull request. Leave it unmerged:
+`factory resume` closes it. If you merged it, `resume` opens a resume pull request, and runs start
+again once you merge it.
 
 **What apply checks on an OFS tree.** A refusal keeps the last valid config. In order:
 1. `host.yaml` exists and is valid, for the same control repo (`host-not-migrated`).
@@ -105,8 +132,9 @@ apps, the policy, the models and the skills take effect at the next apply.
 `x-asf.deployment`, the runner's sandbox settings, the team chat door and webhooks take effect at
 the next service start.
 
-After such an apply, `factory status` shows `restart needed: <keys>` and `factory operations`
-lists them; the service also logs `config.restart_needed`.
+After such an apply, `factory status` shows a line `restart      needed: <keys>`, `factory
+operations` shows `restart-needed: <keys> (restart the service: scripts/poc.sh restart)`, and the
+service logs `config.restart_needed`. Restart safely (above).
 
 **Pause and app kills on an OFS install.**
 
@@ -124,8 +152,10 @@ lists them; the service also logs `config.restart_needed`.
 
 - `factory operations` shows each stop, its pull request, "stop PR pending" and "emergency stop not
   in code". `factory status` adds a line when one needs you.
-- `factory settings propose` cannot pause: it refuses `paused`, `pauseReason` and
-  `app.<app>.paused` (`operations-owned`). Pausing is `pause`, `kill` and `resume` only.
+- `factory settings propose` cannot pause. The CLI refuses `paused=…`, `pauseReason=…` and
+  `app.<app>.paused=…` itself ("pausing is not a settings proposal"). The `settingsPropose` action
+  (MCP, console, API) refuses those edits with `operations-owned`. Pausing is `pause`, `kill` and
+  `resume` only.
 
 **Not built yet.** The `factory install --frozen` required status check on control-repo pull
 requests is a follow-up (#210 Q4). Run `factory install --frozen` yourself before you merge a lock
@@ -1488,7 +1518,7 @@ them.
   request you merge, or let the factory open one: `factory settings propose dailyRunCap=500
   --reason "launch week"`. It proposes only `dailyRunCap`, `liveSteps`, `sessionPollSeconds`,
   `app.<app>.triggers` and `automation.<name>.enabled`, at Ship level (pausing is `pause`, `kill`
-  and `resume`; a pause edit is refused `operations-owned`). Everything else (the policy, the models, the
+  and `resume`; the CLI refuses a pause edit itself, and the action refuses it `operations-owned`). Everything else (the policy, the models, the
   deployment, packs, secrets, runners, webhooks) is a hand edit. Check a hand edit with
   `factory validate .` before you push.
 
@@ -1572,7 +1602,7 @@ them.
 | An OFS commit is not applied: `vendored-file-changed` or `vendored-upstream-mismatch` | A vendored pack file differs from the lock or from upstream. Do not edit vendored files: run `factory install --update` and merge that pull request |
 | An OFS commit is not applied: `blueprint-differs` | Profile 1's pipeline is fixed: run `factory install --update` (or `--frozen` to see the difference) |
 | `host.yaml` refused: `moved-to-code` | That key is a setting now: move it to `.factory/factory.yaml`, where the message says |
-| `service.log`: `config.restart_needed` | An applied setting takes effect only at start: `scripts/poc.sh restart` |
+| `service.log`: `config.restart_needed` | An applied setting takes effect only at start. Restart safely (§0): `factory pause`, wait until no item is `running`, `scripts/poc.sh restart`, `factory resume` |
 | A legacy tree is not applied: `legacy-format-downgrade` | An OFS commit has applied on this install; a legacy tree is refused. Revert to the OFS tree |
 
 ## 13. What spikes S0, S3, S4, S5 and S6 check, and what setup assumes until then
