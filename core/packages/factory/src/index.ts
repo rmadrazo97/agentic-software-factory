@@ -56,6 +56,15 @@ export {
 export type { LayoutInput } from './fixed.js';
 export { AUTOMATION_NAME_RE, checkLayout, DNS_LABEL_RE, ROOT_FILES, UNSUPPORTED_DIRS } from './fixed.js';
 export { AGENT_REVIEWED_RULE, CI_RUNNER_RULE, checkGuardrails, SECRET_FIXTURE_RULE } from './guardrails.js';
+// WP6a: the code half checked against the host half (§7.2, §7.3; S23, S25).
+export type { CodeDestinations, CodeSecretRefs, HostBindingView, HostTrustView } from './host-checks.js';
+export {
+  checkHostTrust,
+  checkSecretBindings,
+  checkTrustAnchorsInCode,
+  SERVICE_ONLY_USES,
+  TRUST_ANCHOR_KEYS,
+} from './host-checks.js';
 export { checkModelMap, ModelMapError, toEffectiveModelMap } from './model-map.js';
 export type { ModelMapV07, RouteSelection } from './model-route.js';
 export {

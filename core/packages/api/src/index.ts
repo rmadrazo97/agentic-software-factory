@@ -28,6 +28,8 @@ export * from './export.js';
 export * from './harness.js';
 export * from './heartbeat.js';
 export * from './hidden-text.js';
+// plan-ofs WP6a: host.yaml, typed secret bindings and trust anchors.
+export * from './host.js';
 export * from './ids.js';
 export * from './key-form.js';
 export * from './launch.js';

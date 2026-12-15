@@ -67,6 +67,11 @@ export const FACTORY_CODES = [
   // WP2b, A3 codes §6.10 already names (the webhook auth table and automation enabled rule, §6.2, §6.6)
   'webhook-auth-unsupported',
   'automation-enabled-unsupported',
+  // WP6a, A3 secret bindings and trust anchors (§7.2, §7.3, §10 S23, S25)
+  'secret-use-mismatch',
+  'secret-host-not-allowed',
+  'outside-host-trust',
+  'moved-to-code',
 ] as const;
 export type FactoryCode = (typeof FACTORY_CODES)[number];
 
@@ -138,6 +143,11 @@ const LAYER: Readonly<Record<FactoryCode, FactoryLayer>> = {
   'required-in-v0.1': 'subset',
   'webhook-auth-unsupported': 'resolve',
   'automation-enabled-unsupported': 'resolve',
+  'secret-use-mismatch': 'resolve',
+  'secret-host-not-allowed': 'resolve',
+  'outside-host-trust': 'resolve',
+  // §6.10 gives `moved-to-code` no layer; a code-side trust anchor is a resolve-time refusal.
+  'moved-to-code': 'resolve',
 };
 
 export function layerOf(code: FactoryCode): FactoryLayer {

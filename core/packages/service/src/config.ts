@@ -2,33 +2,24 @@
 // hold secrets (App key, API token, ssh key) and never a secret itself; every file it names, and
 // the config file itself, must be 0600 (or narrower) and a regular file.
 import { homedir } from 'node:os';
-import { isAbsolute, join, normalize } from 'node:path';
+import { dirname, isAbsolute, join, normalize } from 'node:path';
 import {
-  AcceptDeployConfigSchema,
-  ChatDeployConfigSchema,
+  checkE2bUrl,
+  checkOAuthIssuer,
+  checkPostgresUrl,
   DEFAULT_PORTS,
   DEPLOY_ASK_HELP,
-  DEPLOY_MODES,
-  DeployAskConfigSchema,
-  DeployCredentialSchema,
-  DeployDumpSchema,
-  DeployImageSchema,
-  DeployListenSchema,
-  DeployModelKeySchema,
-  DeployPagesSchema,
-  DeploySchedulesSchema,
-  DeployTrackerSchema,
-  DepWatchConfigSchema,
-  type HooksConfig,
+  DeploySchema,
+  type FactoryFormat,
+  HOST_CONFIG_FILE,
+  HOST_MIGRATE_COMMAND,
+  type HostConfig,
+  HostConfigSchema,
+  hostMovedKeys,
+  isGitHubIssuer,
   LOCAL_FILES,
-  LOOPBACK_HOST,
   MCP_AUTH_MODES,
-  MODEL_PROVIDERS,
-  ModelAccountSchema,
-  type OpenRouterRouteConfig,
-  PresidioRedactorConfigSchema,
   PrivateFileError,
-  RELEASE_CHANNELS,
   RepoSchema,
   readPrivateFileChecked,
 } from '@asf/api';
@@ -49,7 +40,9 @@ export class ServiceConfigError extends Error {
       | 'not-owner-repo'
       | 'postgres-url'
       | 'token'
-      | 'too-large',
+      | 'too-large'
+      // plan-ofs WP6a (§7.2): a behaviour key in `host.yaml`; the message names its destination.
+      | 'moved-to-code',
     message: string,
     /** Dotted paths of the invalid fields (schema errors), never their values. */
     readonly fields: string[] = [],
@@ -108,225 +101,10 @@ const absPath = z
   .max(4096)
   .refine((p) => isAbsolute(p) && normalize(p) === p && !p.includes('\0'), 'must be a normalised absolute path');
 
-/** Postgres must be local: a unix socket (`?host=/dir`) or a loopback host, with no password in the URL. */
-export function checkPostgresUrl(raw: string): string | null {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return 'not a URL';
-  }
-  if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') return 'not a postgres URL';
-  if (url.password !== '') return 'holds a password (use the unix socket and peer or trust auth)';
-  const socketHost = url.searchParams.get('host');
-  if (socketHost !== null) return isAbsolute(socketHost) ? null : 'host parameter must be a socket folder';
-  return ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ? null : 'host must be local';
-}
-
-/**
- * v0.3 §3.6: the MCP door's authorization server. `https`, or loopback `http` (the fake IdP in
- * tests), with no credentials, query or fragment; the MCP door refuses anything else at start.
- */
-export function checkOAuthIssuer(raw: string): string | null {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return 'not a URL';
-  }
-  if (url.username !== '' || url.password !== '') return 'holds credentials';
-  if (url.search !== '' || url.hash !== '') return 'has a query or fragment';
-  if (url.protocol === 'https:') return null;
-  if (url.protocol === 'http:' && url.hostname === LOOPBACK_HOST) return null;
-  return 'must be https (or http on 127.0.0.1)';
-}
-
-/** True when the issuer is GitHub's own authorization server (any other is a test server). */
-function isGitHubIssuer(raw: string): boolean {
-  try {
-    return new URL(raw).hostname.toLowerCase() === 'github.com';
-  } catch {
-    return false;
-  }
-}
-
-/**
- * v0.6: `deploy.sandbox.e2bUrl`, the E2B Embed control plane: http(s), no credentials, query or
- * fragment (the key, when Embed needs one, is in the 0600 file `apiKeyPath`, never in the URL).
- */
-export function checkE2bUrl(raw: string): string | null {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return 'not a URL';
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return 'must be http(s)';
-  if (url.username !== '' || url.password !== '') return 'holds credentials';
-  if (url.search !== '' || url.hash !== '') return 'has a query or fragment';
-  return null;
-}
-
-/** A lowercase DNS name of two or more labels (a mirror host): no IP literal, port, path or `*`. */
-const DNS_NAME_RE =
-  /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
-const IPV4_RE = /^(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
-/**
- * Review m1: the address Envoy's listeners bind is one unicast address: never the wildcard
- * (0.0.0.0/8), which would make each run's listeners a relay for anyone who reaches this host, nor
- * multicast, reserved or broadcast. Loopback stays allowed: it widens nothing (the end-to-end
- * suite binds there); on a KVM host no microVM reaches it, so no step would start.
- */
-function listenHostProblem(a: string): string | null {
-  const first = Number(a.split('.')[0]);
-  if (first === 0) return 'must not be 0.0.0.0 (or 0.0.0.0/8): bind one address the microVMs reach';
-  if (first >= 224) return 'must be a unicast address';
-  return null;
-}
-/** A pin: `sha256:<64 hex>`. */
-const SHA256_PIN_RE = /^sha256:[0-9a-f]{64}$/;
-/** A template ID or build as E2B issues it (the adapter checks the same). */
-const TEMPLATE_RE = /^[A-Za-z0-9._@:-]{1,128}$/;
-
-/**
- * v0.6 §5 (`DeployConfig`): the sandbox adapter, the run proxy and the seat box. Paths, pins and
- * addresses only, never a secret. The block may be absent or null here (a v0.5 config parses), but
- * wiring refuses to start without `sandbox`, `proxy` and `seatBox` (review M3): ring 0 stays on the
- * v0.5 release until the owner's real conformance run (plan §10 check 2, V6-12).
- */
-const DeploySchema = z
-  .object({
-    // Decision 80: `local` wires the Lima VM, the seat route and the owner's own repos only; absent
-    // is `cloud` (today's path). `local-mode.ts` refuses the start on anything local mode excludes.
-    mode: z.enum(DEPLOY_MODES).optional(),
-    // Decision 80: local mode needs the literal `false` (absent: unknown, refused).
-    clientWork: z.boolean().optional(),
-    sandbox: z
-      .object({
-        adapter: z.literal('e2b'),
-        e2bUrl: z
-          .string()
-          .max(2048)
-          .superRefine((u, c) => {
-            const why = checkE2bUrl(u);
-            if (why) c.addIssue({ code: 'custom', message: why });
-          }),
-        templateId: z.string().regex(TEMPLATE_RE),
-        templateDigest: z.string().regex(TEMPLATE_RE),
-        // Spike RT-2: one microVM per service today (the sandbox slot holds it).
-        maxConcurrent: z.number().int().min(1).max(64),
-        mirrors: z.array(z.string().regex(DNS_NAME_RE)).max(64),
-        apiKeyPath: absPath.optional(),
-      })
-      .strict()
-      .nullable(),
-    proxy: z
-      .object({
-        envoyBin: absPath,
-        envoyDigest: z.string().regex(SHA256_PIN_RE),
-        listenHost: z
-          .string()
-          .regex(IPV4_RE)
-          .superRefine((a, c) => {
-            const why = listenHostProblem(a);
-            if (why) c.addIssue({ code: 'custom', message: why });
-          }),
-        seatPort: z.number().int().min(1).max(65535),
-        // Request V6-5: never root (the host firewall is keyed on this uid).
-        envoyUser: z
-          .object({
-            uid: z
-              .number()
-              .int()
-              .min(1)
-              .max(2 ** 31 - 2),
-            gid: z
-              .number()
-              .int()
-              .min(1)
-              .max(2 ** 31 - 2),
-          })
-          .strict(),
-        runRoot: absPath,
-      })
-      .strict()
-      .nullable(),
-    seatBox: z
-      .object({
-        sshTarget: z.string().regex(/^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/),
-        sshKeyPath: absPath,
-        // Review m9: the seat box's address as a microVM would reach it; every `create` probes it.
-        address: z.string().regex(IPV4_RE).optional(),
-      })
-      .strict()
-      .optional(),
-    // v0.7 (plan-v0.7 3.1, 3.2, 3.4, 3.5; request V7-10b §4): the key route's deployment facts,
-    // paths, names and figures only, never a key.
-    modelKey: DeployModelKeySchema.optional(),
-    // v0.7 review fix W1: route `openrouter`'s own key file.
-    openrouterKey: DeployModelKeySchema.optional(),
-    modelAccount: ModelAccountSchema.optional(),
-    harness: z
-      .object({ digests: z.record(z.string().regex(/^\d+\.\d+\.\d+$/), z.string().regex(SHA256_PIN_RE)) })
-      .strict()
-      .optional(),
-    meter: z
-      .object({ usage: z.partialRecord(z.enum(MODEL_PROVIDERS), z.boolean()) })
-      .strict()
-      .optional(),
-    // Checked in full by route-key's loader at wiring (`openRouterRoute`); the route is off unless it passes.
-    openrouter: z
-      .custom<OpenRouterRouteConfig>((v) => v !== null && typeof v === 'object' && !Array.isArray(v))
-      .optional(),
-    // v0.8 (plan-v0.8 3.1, 3.2, 3.6; requests V8-9 §3, V8-11 §4): the install's own fields, names,
-    // paths, addresses and pins only, never a value. Each schema is api's (strict: no field for an
-    // `age` identity, inv-82; no endpoint the service reads from, inv-84).
-    organisation: z
-      .string()
-      .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/)
-      .optional(),
-    credentials: z.array(DeployCredentialSchema).max(64).optional(),
-    dump: DeployDumpSchema.optional(),
-    pages: DeployPagesSchema.optional(),
-    tracker: DeployTrackerSchema.optional(),
-    listen: DeployListenSchema.optional(),
-    channel: z.enum(RELEASE_CHANNELS).optional(),
-    image: DeployImageSchema.optional(),
-    // v0.8 agentic defence (plan-v0.8-security §4): names, hours and prefixes only. `hooks` is checked
-    // in full by `@asf/webhooks`' loader at wiring (VS-1); absent, no listener is bound (inv-X-1).
-    hooks: z.custom<HooksConfig>((v) => v !== null && typeof v === 'object' && !Array.isArray(v)).optional(),
-    depWatch: DepWatchConfigSchema.optional(),
-    // v1.x wave 1 (plan-v1.x §4; the start-up refusals lifted only for these three): each module is
-    // off while its key is absent (inv-X-1), and a present but wrong one refuses the start, naming
-    // the module (X-4). ACC: the accept page (`accept/`, `@asf/accept-screen` loaded by wiring only
-    // when set). TRG: the clock (`triggers/clock.ts`; each cron is parsed at start). `ask` is
-    // the owner's no: `false` is off, left out or an older block is the pinned core pack's to decide.
-    accept: AcceptDeployConfigSchema.optional(),
-    schedules: DeploySchedulesSchema.optional(),
-    ask: DeployAskConfigSchema.optional(),
-    // ---- v1.x PRS (wave 3): the redactor in front of triage. Absent: the built-in mask only, nothing
-    // loaded (inv-X-1, X-2); `@asf/redactor-presidio` is loaded by `wiring.redactorFor` only when set.
-    // A present but wrong block (a public host, an unknown field, no `request.text`) refuses the
-    // start, naming `redactor` (X-4). ----
-    redactor: PresidioRedactorConfigSchema.optional(),
-    // ---- end v1.x PRS ----
-    // v1.x wave 2, CHT (the `chat` start-up refusal lifted): the team chat door. Off while absent
-    // (nothing of `@asf/chat-team` is loaded, no route is bound, `chat_links` stays empty); present,
-    // it needs `accept` (the link page and the install run on ACC's page) and its registry entries,
-    // checked at wiring (`resolveChat`), and a wrong one refuses the start naming `chat door` (X-4).
-    chat: ChatDeployConfigSchema.optional(),
-  })
-  .strict()
-  .superRefine((d, c) => {
-    // Candidate A (3.4): the microVM holds no harness, so a sandbox without its seat box runs
-    // nothing. v0.7: a key-route deployment (`modelKey`) runs the harness in the microVM and never
-    // builds a seat box (inv-64).
-    if (d.sandbox && !d.seatBox && !d.modelKey)
-      c.addIssue({ code: 'custom', path: ['seatBox'], message: 'required with sandbox (or modelKey, v0.7)' });
-    if (d.modelKey && d.seatBox)
-      c.addIssue({ code: 'custom', path: ['seatBox'], message: 'a key-route deployment builds no seat box (inv-64)' });
-    if (d.sandbox && !d.proxy) c.addIssue({ code: 'custom', path: ['proxy'], message: 'required with sandbox' });
-  });
+// plan-ofs WP6a: `checkPostgresUrl`, `checkOAuthIssuer` and `isGitHubIssuer` moved to `@asf/api`
+// (`host.ts`, shared with `HostConfigSchema`), and the zod `DeploySchema` with `checkE2bUrl` is
+// `@asf/api`'s (`deploy.ts`); this file's own copies are gone. Both are re-exported unchanged.
+export { checkE2bUrl, checkOAuthIssuer, checkPostgresUrl };
 
 /** Decision 80: `mode: local` with no `sandbox` or `proxy` key reads them as null (nothing else changes). */
 function localDeployDefaults(raw: unknown): unknown {
@@ -647,6 +425,100 @@ export async function loadServiceConfig(path: string, home: string = homedir()):
     );
   }
   return config;
+}
+
+// ---- plan-ofs WP6a (§7.2): the applied tree's format picks the host file ----
+
+/** `host.yaml` sits beside `service.yaml` (`~/.config/asf`, `instances/<n>`, `/etc/asf`). */
+export function hostConfigPathBeside(serviceConfigPath: string): string {
+  return join(dirname(serviceConfigPath), HOST_CONFIG_FILE);
+}
+
+/**
+ * Loads and validates `host.yaml` (§7.2): strict `HostConfigSchema`, the same 0600 and YAML rules as
+ * `service.yaml`. A missing file refuses with the command to run; a behaviour key refuses with
+ * `moved-to-code`, naming each key and its destination (never a value).
+ */
+export async function loadHostConfig(path: string, home: string = homedir()): Promise<HostConfig> {
+  let bytes: Buffer;
+  try {
+    bytes = await readPrivateFile(path);
+  } catch (e) {
+    if (e instanceof ServiceConfigError && e.code === 'missing') {
+      throw new ServiceConfigError(
+        'missing',
+        `host config not found: ${path}. The applied factory is an OFS tree, so start reads ${HOST_CONFIG_FILE}: run \`${HOST_MIGRATE_COMMAND}\` in the control repo checkout to write it`,
+      );
+    }
+    throw e;
+  }
+  let raw: unknown;
+  try {
+    raw = parseYaml(bytes.toString('utf8'), { schema: 'core', uniqueKeys: true, maxAliasCount: 0 });
+  } catch {
+    throw new ServiceConfigError('yaml', 'host config is not valid YAML');
+  }
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new ServiceConfigError('invalid', 'host config is empty');
+  }
+  const moved = hostMovedKeys(raw);
+  if (moved.length > 0) {
+    const fields = moved.map((m) => m.path);
+    const lines = moved.map((m) => `${m.path} -> ${m.to}`).join('; ');
+    throw new ServiceConfigError(
+      moved.some((m) => m.kind === 'code') ? 'moved-to-code' : 'invalid',
+      `host config holds keys that live elsewhere now: ${lines}`,
+      fields,
+    );
+  }
+  const r = HostConfigSchema.safeParse(expandHome(raw, home));
+  if (!r.success) {
+    const fields = [...new Set(r.error.issues.map((i) => i.path.join('.') || '(root)'))];
+    if (r.error.issues.some((i) => i.path[0] === 'controlRepo' && i.code === 'custom')) {
+      throw new ServiceConfigError('not-owner-repo', 'the control repo is not in the owner account', fields);
+    }
+    if (r.error.issues.some((i) => i.path[0] === 'postgres' && i.code === 'custom')) {
+      throw new ServiceConfigError('postgres-url', 'postgres must be local, with no password in the URL', fields);
+    }
+    throw new ServiceConfigError('invalid', `host config invalid: ${fields.join(', ')}`, fields);
+  }
+  // Ported from `loadServiceConfig`: optional in the schema (tests build configs without it), required
+  // to start, because without the identity-only client every accept is refused.
+  if (!r.data.identityApp) {
+    throw new ServiceConfigError(
+      'invalid',
+      'host config invalid: identityApp (the identity-only GitHub client; run scripts/poc-setup.sh)',
+      ['identityApp'],
+    );
+  }
+  return r.data;
+}
+
+/** Why start refused to pick a host file (beyond the file's own `ServiceConfigError`). */
+export class HostFormatError extends Error {
+  override readonly name = 'HostFormatError';
+  readonly code = 'config';
+}
+
+/**
+ * Start's config (§7.2, R1): `service.yaml` is read as today; then the applied tree's format
+ * (`factory_state.format`, read through `service.yaml`'s own `postgres.url`; unset or absent is
+ * legacy) picks the file start runs on. Legacy: that config, unchanged. OFS: `host.yaml` in full,
+ * which must exist and be valid; merging it with the applied code half is WP6b's, so until then an
+ * OFS format refuses the start after checking the file.
+ */
+export async function loadStartConfig(
+  servicePath: string,
+  readFormat: (databaseUrl: string) => Promise<FactoryFormat>,
+  home: string = homedir(),
+): Promise<ServiceConfig> {
+  const legacy = await loadServiceConfig(servicePath, home);
+  const format = await readFormat(legacy.postgres.url);
+  if (format === 'legacy') return legacy;
+  await loadHostConfig(hostConfigPathBeside(servicePath), home);
+  throw new HostFormatError(
+    'the applied factory is an OFS tree, and this release cannot yet merge host.yaml with the applied settings (plan-ofs WP6b)',
+  );
 }
 
 /** Reads the API bearer token (0600 file). Never logged. */

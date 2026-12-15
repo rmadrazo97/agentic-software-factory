@@ -28,8 +28,7 @@ tests prove that they match the zod schemas in `@asf/api`.
 `DeploySchema`, copied verbatim from `service/src/config.ts` into `@asf/api` `deploy.ts`, is not used
 for it (see below). `schemas/x-asf/deployment.schema.json` is
 generated from it with `z.toJSONSchema` and exists only for docs and the schema walk. A test fails if
-the file goes stale. The service still uses its own copy until WP6a, and
-`service/src/deploy-copy.test.ts` proves that the two copies agree.
+the file goes stale. Since WP6a the service uses this copy and its own is deleted.
 
 `DeploySchema` is still the host-era shape: `sandbox` and `proxy` are required keys, and credentials
 carry a `file`. So `checkXAsf` does not validate `x-asf.deployment` yet. The profile table already
