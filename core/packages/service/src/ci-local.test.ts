@@ -372,6 +372,15 @@ describe('ci-local.sh stamp-base (no CI outage on the first apply)', () => {
     expect(await readFile(join(root, 'agents', 'com.asf.ci-slot-3.plist'), 'utf8')).toBe(todaysAgent(3));
   });
 
+  it('refuses to run from a checkout other than the one the agents run (exit 2), writing no stamp', async () => {
+    await todaysMac({ stamped: false });
+    env.ASF_CI_CHECKOUT = join(root, 'other');
+    const s = await ciLocal('stamp-base');
+    expect(s.code).toBe(2);
+    expect(s.stderr).toContain('but the agents run');
+    await expect(readFile(join(root, 'lima', 'asf-ci-base', 'asf-ci-pins'), 'utf8')).rejects.toThrow();
+  });
+
   it('refuses when there is no base VM', async () => {
     const s = await ciLocal('stamp-base');
     expect(s.code).toBe(1);

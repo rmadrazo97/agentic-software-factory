@@ -99,6 +99,8 @@ export const FACTORY_CODES = [
   'app-installation',
   'slots',
   'secrets-bound',
+  // WP6c: the whole-tree secret scan (§7.3, S19; `scan.ts`).
+  'secret-in-tree',
 ] as const;
 export type FactoryCode = (typeof FACTORY_CODES)[number];
 
@@ -198,6 +200,7 @@ const LAYER: Readonly<Record<FactoryCode, FactoryLayer>> = {
   'app-installation': 'resolve',
   slots: 'resolve',
   'secrets-bound': 'resolve',
+  'secret-in-tree': 'resolve',
 };
 
 export function layerOf(code: FactoryCode): FactoryLayer {

@@ -146,7 +146,7 @@ same_checkout() {
   local want
   want=$(cd "$checkout/core/scripts/ci-local" 2>/dev/null && pwd -P) || want=
   if [ "$want" != "$(cd "$here" && pwd -P)" ]; then
-    echo "ci-local.sh apply runs from $here, but the agents run $checkout/core/scripts/ci-local/ci-local.sh;" \
+    echo "ci-local.sh $1 runs from $here, but the agents run $checkout/core/scripts/ci-local/ci-local.sh;" \
       "run it from that checkout (or set ASF_CI_CHECKOUT)" >&2
     exit 2
   fi
@@ -180,6 +180,7 @@ load() {
 # first apply after runners.yaml lands.
 cmd_stamp_base() {
   load_runners
+  same_checkout stamp-base
   local vms
   vms=$(limactl list -q 2>/dev/null) || vms=
   grep -Fqx asf-ci-base <<< "$vms" || { echo "asf-ci-base does not exist; run apply" >&2; exit 1; }
@@ -192,7 +193,7 @@ cmd_stamp_base() {
 cmd_apply() {
   local tmp n label plist f vm
   load_runners
-  same_checkout
+  same_checkout apply
   uid=$(id -u)
   tmp=$(mktemp -d)
   mkdir -p "$agents" "$HOME/.local/share/asf-ci"

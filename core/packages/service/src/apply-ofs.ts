@@ -41,7 +41,11 @@ import {
 } from '@asf/factory';
 import { type Forge, git, ProtectedTreeRefused } from '@asf/seams';
 import { parse as parseYaml } from 'yaml';
-import { type AppliedSettings, mergeHostConfig } from './config.js';
+import { type AppliedSettings, appliedSettingsOf, harnessAuthSecretNameOf, mergeHostConfig } from './config.js';
+
+// WP6c: kept here for the callers that imported it from this module; it lives in config.ts, which `factory migrate` loads.
+export { appliedSettingsOf };
+
 import type { NewProductContents } from './context.js';
 import { PackRefused } from './context.js';
 import { slotsProblem } from './drift.js';
@@ -226,29 +230,6 @@ async function verifyUpstream(
     blueprint: loaded.blueprint,
   });
   return diffs.filter((d) => d.severity === 'error').map((d) => mismatch(d.message));
-}
-
-/** The code half the start merge reads back (`factory_state.applied_settings`), JSON only. */
-export function appliedSettingsOf(loaded: LoadedFactory, harnessAuthSecretName: string | undefined): AppliedSettings {
-  const s = loaded.settings;
-  const out: AppliedSettings = JSON.parse(JSON.stringify(s)) as AppliedSettings;
-  if (loaded.extraUsageOffConfirmedAt !== null) out.extraUsageOffConfirmedAt = loaded.extraUsageOffConfirmedAt;
-  if (harnessAuthSecretName !== undefined) out.harnessAuthSecretName = harnessAuthSecretName;
-  return out;
-}
-
-function harnessAuthSecretNameOf(files: ReadonlyMap<string, Uint8Array>): string | undefined {
-  const bytes = files.get('factory.yaml');
-  if (!bytes) return undefined;
-  try {
-    const f = parseYaml(Buffer.from(bytes).toString('utf8')) as {
-      workerDefaults?: { harness?: { auth?: { secretName?: unknown } } };
-    };
-    const n = f?.workerDefaults?.harness?.auth?.secretName;
-    return typeof n === 'string' ? n : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /** Steps 1–6 above, for the tree at `commit` (the head, or the applied commit on restart). */
