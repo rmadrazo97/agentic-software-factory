@@ -1,10 +1,72 @@
-// @asf/factory (plan-ofs WP2a): the ASF profile of OFS (profile 1). It holds the x-asf schemas (A1),
-// the profile table (A2) and the fixed layout and path rules (A3, §4.1). It never imports
-// `@asf/service`; its dependencies are ajv, ajv-formats and zod.
+// @asf/factory (plan-ofs WP2a, WP2b): the ASF profile of OFS (profile 1). It holds the x-asf schemas
+// (A1), the profile table (A2), the fixed layout and path rules (A3, §4.1), the guardrails (A4) and
+// the effective configuration (A5: combine + `fromOfs`, §5.9). It imports only `@asf/api` and
+// `@asf/ofs` (never `@asf/service` or the legacy `@asf/spec`); its npm dependencies are ajv,
+// ajv-formats and zod.
+
+// ---- WP2b ----
+export type { AppSkillFindings, LocalSkillFolder, LocalSkillRead } from './app-skills.js';
+export {
+  APP_SKILL_RULES,
+  appSkillRowsOf,
+  checkAddOnSkillPins,
+  checkAppSkills,
+  effectiveAppSkills,
+  localSkills,
+  readLocalSkill,
+  splitRef,
+} from './app-skills.js';
+export type { AlertCeilings, AsfPolicySpec } from './combine/table.js';
+export {
+  areaKey,
+  BUILT_IN_POLICY,
+  combine,
+  DEFAULT_APP_TRIGGERS,
+  EGRESS_ORDER,
+  HISTORY_ORDER,
+  ISOLATION_ORDER,
+  meet,
+  TIER_ORDER,
+} from './combine/table.js';
+export type { CombinedAppGate, CombinedCeilings, CombinedPolicy } from './combine.js';
+export { autopilotFactoryFacts, autopilotOf, combinedOf, toCombined, treePolicy } from './combine.js';
+export { cronProblem } from './cron.js';
 export type { FactoryCode, FactoryDiagnostic, FactoryLayer, Severity } from './diagnostics.js';
-export { FACTORY_CODES, hasErrors } from './diagnostics.js';
+export { FACTORY_CODES, hasErrors, layerOf } from './diagnostics.js';
+export type {
+  CodeSettings,
+  EffectiveAlertSource,
+  EffectivePacks,
+  EffectiveResult,
+  FromOfsOptions,
+} from './effective.js';
+export {
+  codeSettingsFromOfs,
+  EffectiveConfigError,
+  effectiveAgentTools,
+  effectiveAlertSources,
+  effectiveFromOfs,
+  effectiveHistory,
+  effectiveLevels,
+  fromOfs,
+  hookSourceOf,
+  isLogWatchSource,
+  withPackAgentTools,
+} from './effective.js';
 export type { LayoutInput } from './fixed.js';
 export { AUTOMATION_NAME_RE, checkLayout, DNS_LABEL_RE, ROOT_FILES, UNSUPPORTED_DIRS } from './fixed.js';
+export { AGENT_REVIEWED_RULE, CI_RUNNER_RULE, checkGuardrails, SECRET_FIXTURE_RULE } from './guardrails.js';
+export { checkModelMap, ModelMapError, toEffectiveModelMap } from './model-map.js';
+export type { ModelMapV07, RouteSelection } from './model-route.js';
+export {
+  modelIdProblem,
+  onKeyRoute,
+  onSeatPlan,
+  pricesFit,
+  routeOfMap,
+  selectRoute,
+  usdProblem,
+} from './model-route.js';
 export type {
   Classification,
   ProfileClass,
@@ -14,6 +76,16 @@ export type {
   ProfileTable,
 } from './profile-table.js';
 export { checkProfile, classify, PROFILE_DOCS, PROFILE_TABLE } from './profile-table.js';
+export type { SandboxCeilings } from './sandbox.js';
+export {
+  effectiveSandbox,
+  effectiveSandboxCeilings,
+  egressRank,
+  egressWithin,
+  hostsOutside,
+  isolationWithin,
+  RUNNER_SANDBOX_DEFAULTS,
+} from './sandbox.js';
 export type { SchemaPath, SchemaSource, Segment, WalkResult } from './schema-walk.js';
 export { formatPath, parsePath, walkSchema } from './schema-walk.js';
 export type { XAsfSchemaFile } from './schemas.js';
@@ -25,3 +97,14 @@ export {
   X_ASF_SCHEMA_FILES,
   xAsfAjv,
 } from './schemas.js';
+export type {
+  AsfView,
+  RunnerSandbox,
+  ViewApp,
+  ViewAutomation,
+  ViewLaneKind,
+  ViewRunner,
+  ViewWebhook,
+  XAsfModels,
+} from './view.js';
+export { defaultSandboxOf, modelPlanOf, policySpecOf, viewOf } from './view.js';

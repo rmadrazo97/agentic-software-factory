@@ -43,3 +43,25 @@ WP6a, the host split, brings the settings-half schema and the validation that go
 
 `fixtures/paths/accepted/*.json` and `fixtures/paths/rejected/*.json` are tree listings, each with its
 expected diagnostics: `{description, lock: [paths] | null, paths, expect: [{code, file}]}`.
+
+## WP2b: guardrails, combine and the effective configuration
+
+`src/view.ts` is the one seam: it reads a tree `@asf/ofs` loaded into the shapes the code copied
+from the legacy reader expects (plan-ofs §5): the policy (`x-asf.policy` plus the App gates), the
+default runner (`workerDefaults`), the sandbox (`networkPolicy` and the runner's `x-asf.isolation`,
+§5.6 inverted), the model map (`plan` derived from `workerDefaults.harness.auth`, §5.5), and the
+lanes (automations).
+
+| Layer | File | Copied from (never moved) |
+|---|---|---|
+| combine (§5.2) | `src/combine/table.ts`, `src/combine.ts` | `S/combine/table.ts`, `S/combine.ts`; no pack policies, so no floor rule (§8.5); new row `ceilings.alerts` (min) |
+| A4 guardrails | `src/guardrails.ts`, `src/app-skills.ts`, `src/cron.ts` | `S/guardrails.ts`, `S/app-skills.ts`, the per-repo subset rows, and the service's `parseCron` |
+| A5 effective | `src/effective.ts` (`fromOfs`, `codeSettingsFromOfs`, `effectiveFromOfs`) | `S/effective.ts`, per the §5.9 table |
+| helpers | `src/sandbox.ts`, `src/model-route.ts`, `src/model-map.ts` | the same names in `S/` |
+
+`effectiveFromOfs(tree, {commit, controlRepo, packs})` runs A4 and then A5, and returns problems for a
+refused tree; it never throws on input. The locked packs and the pack agent's tools are parameters
+(`EffectivePacks`) until lock v2 (WP5) and `packFromVendored` (WP4) supply them. The code half of
+the service config (`codeSettingsFromOfs`) is the settings half only; the merge with `host.yaml` is
+WP6a's. A depcruise rule (`factory-imports-only-api-ofs`) keeps this package off `@asf/service` and
+off the legacy `@asf/spec`.
