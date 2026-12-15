@@ -23,13 +23,11 @@ format and stay true on a legacy install. On an OFS install, read them with this
 
 - **Moving an install.** `factory migrate` in a control repo checkout prints the plan.
   `factory migrate --write` writes the OFS tree, `host.yaml` and `migrate-report.md`, and keeps
-  `service.yaml`. Merge the tree by pull request; then `scripts/poc.sh restart` when `service.log`
-  shows `config.restart_needed` ([runbook §0](../../core/README.md)).
-- **A new install** (1.2, 1.3). With PR #210, `./scripts/poc-setup.sh --init-repo` writes an OFS
+  `service.yaml`. Merge the tree by pull request; then `scripts/poc.sh restart` when
+  `factory status` shows `restart needed` ([runbook §0](../../core/README.md)).
+- **A new install** (1.2, 1.3). `./scripts/poc-setup.sh --init-repo` writes an OFS
   tree with `factory init`, puts your setting answers into it (so into the `asf-init` pull
   request), and writes `host.yaml`.
-
-  > **Re-check when #210 merges.**
 - **The switch in 7.3** on an OFS install: pause, merge one pull request that changes
   `x-asf.models` and `x-asf.deployment`, add the `use: model` binding to `host.yaml`, remove
   `seatBox` from it, restart, then resume.

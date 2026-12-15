@@ -15,14 +15,17 @@ in its pull request, with a fail-closed default.
 
 - **Decision 95 code paths.** Add `service/src/{apply-ofs,drift}.ts`, `service/src/settings/`
   and `service/src/run/{operations,stop-pr}.ts`, `core/scripts/ci-local/runners.yaml`, and CLI
-  `validate`, `explain` and `github rulesets` (#204, #206, #207, #208, #210).
+  `validate`, `explain`, `operations` and `github rulesets` (#204, #206, #207, #208, #210, #213).
 - **When settings take effect.** Automation switches take effect at the next service start, not at
   apply, because modules are wired at start (#206).
 - **`settingsPropose` is narrower than §7.6.** It excludes `addApp` (only onboarding calls it), and a
   pause reason is one line of at most 300 characters (#206).
 - **The `legacy-format` notice of §11.2 is not built.** A legacy tree applies as before; a legacy
   tree after an OFS apply is refused (`legacy-format-downgrade`).
-- **Not built in R1:** the `operations` read action (WP7b), the `factory install --frozen` required
+- **Pausing is not a settings proposal.** `settingsPropose` refuses pause edits (`operations-owned`);
+  `pause`, `kill` and `resume` own those keys and open their own pull request (#206, #208).
+- **`operations`** (#213) is served to the CLI and MCP, not the console door.
+- **Not built in R1:** the `factory install --frozen` required
   check (#210, owner question 4), served explain rows with OFS origins (the CLI prints them), and the
   `operations.reconciled` run-log event (#208, owner question 1: it would change the X-1 snapshot).
 - **The docs examples** (`docs/factory-as-code/examples`) are lock-less trees, because a lock would pin

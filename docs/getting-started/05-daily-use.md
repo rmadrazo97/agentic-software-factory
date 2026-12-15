@@ -57,11 +57,11 @@ Work it top to bottom: accept or let expire, answer, review, retry or kill.
 - `factory resume` once the code says paused: the service opens a **resume pull request** that clears it (with no app: `paused` and every `pausedApps` entry; with `--app`: that app). Runs start again only when you merge it and it applies. `resume` never lifts a stop the code holds by itself.
 - A new stop closes any open resume pull request for the same scope.
 - A stop pull request edited to say `paused: false` and merged leaves the factory stopped.
-- You can also pause in code yourself: `factory settings propose paused=true pauseReason=holiday --reason "away this week"`, or `app.<app>.paused=true`. Both open a pull request you merge.
+- `factory settings propose` does not pause. It refuses `paused`, `pauseReason` and `app.<app>.paused` (`operations-owned`): use `factory pause`, `factory kill --app` and `factory resume`, which stop at once and open their own pull request.
+- `factory operations` shows what is in force: the effective pause, each stop flag and its stop or resume pull request, drift, and the keys that need a restart.
 
 The service never merges these pull requests. On a legacy install, `pause` and `kill` set the instant stop only, as before.
 
-> **Re-check when #208 and #206 merge.** The stop and resume pull requests are #208; `factory settings propose` is #206.
 
 **Crash or sleep.** At start-up and on every tick, the service requeues a run that lost its step, from the commit it last pushed, up to three attempts. Otherwise the run fails `interrupted`: `factory retry <key>`. A waiting run (questions, accept, review) loses nothing.
 
@@ -85,13 +85,12 @@ With Slack set up, the door also posts last week's digest to your DM on Monday f
 | The applied config (pack, apps, triggers) | `factory config` (`--refresh` reads the control repo's head now) |
 | Every value and where it comes from | `factory explain` in your control repo checkout. On an OFS tree: `factory explain blueprint`, `operations`, `automations` or `deviations` (or a row path such as `operations.dailyRunCap`) |
 | What a `.factory/` branch changes | `factory explain --diff origin/main` (paste it into the pull request). Legacy trees only in R1; on an OFS tree read the diff on GitHub |
-| Change an operation (daily run cap, live steps, pause, an app's triggers, an automation on or off) | `factory settings propose <name>=<value> --reason "…"` (OFS install, Ship level): it opens a pull request you merge |
+| Change an operation (daily run cap, live steps, an app's triggers, an automation on or off) | `factory settings propose <name>=<value> --reason "…"` (OFS install, Ship level): it opens a pull request you merge |
 | Check `.factory/` before a pull request | `factory validate .` |
 | The lock still holds | `factory install --frozen` |
 
 Every change to `.factory/` is a pull request you merge. There is no command that raises a cap: `factory settings propose` only opens a pull request.
 
-> **Re-check when #206 and #210 merge.** `factory settings propose` is #206; the OFS explain targets and `--diff` refused are #210.
 
 ## Replay, levels, app kill: not on the local release
 

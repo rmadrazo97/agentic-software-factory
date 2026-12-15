@@ -38,7 +38,6 @@
 
 ## The OFS format (R1)
 
-> **Re-check when #208 and #210 merge.** The resume pull request is #208; `factory init` in setup is #210.
 
 | Symptom | Cause | Fix |
 |---|---|---|

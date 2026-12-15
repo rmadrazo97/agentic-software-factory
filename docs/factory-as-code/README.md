@@ -28,6 +28,7 @@ loads in R1. See [R1: the legacy format still loads](#r1-the-legacy-format-still
 - [The fixed blueprint](#the-fixed-blueprint)
 - [Automations and triggers](#automations-and-triggers)
 - [Skills](#skills)
+- [The context management system](#the-context-management-system)
 - [Packs and the lock](#packs-and-the-lock)
 - [Secrets, bindings and trust anchors](#secrets-bindings-and-trust-anchors)
 - [Owner review](#owner-review)
@@ -433,6 +434,28 @@ start with a pack's prefix (`reserved-skill-prefix`).
 **Limits (unchanged):** at most 8 attached; a local skill at most 16 KiB, 48 KiB in total; text
 only. `factory validate` notes each local skill as `skill-loaded` or `skill-not-loaded`.
 
+## The context management system
+
+Skills are text the owner attaches in `.factory/`. The **notes** are different: each app keeps them
+in its own repository, so they travel with the code. They are not part of the OFS tree.
+
+- **Where.** `AGENTS.md` and Markdown files under `context/` hold the app's rules and decisions.
+  `context/recent/` holds recent answers and learned lines: hints, not rules.
+- **Read.** Triage gets the notes as input, read at the protected branch; when room runs out, a note
+  goes in as its title and first sentence. A private app's notes are given only when the item's
+  issue repository is private too. Spec, build and fix read `context/` (not `context/recent/`).
+  Verify, and the review agent when it is on, read them before they judge; no note loosens a check.
+  `factory status <key>` has a `notes:` line.
+- **Grown.** A build or fix may report up to three `learned` lines. The service writes them into the
+  run's own pull request, in `context/recent/<accept date>-<key>.md`.
+- **Approved.** A note reaches the main branch only through a pull request the owner merges. The
+  pull request body shows the learned lines, and lists any other note the run changed.
+- **Seeded.** Onboarding may add `context/product.md` and `context/terms.md` to the app pull request.
+  For an app onboarded before that, one plain `factory request --app <app> "Seed the context
+  management system: add context/product.md and context/terms.md …"` adds them.
+
+  > **Re-check when #214 merges.** The onboarding seed is #214.
+
 ## Packs and the lock
 
 A pack is a git repository whose `packs/<name>/ofs/` and `x-asf/` folders are built from its
@@ -555,7 +578,6 @@ Each binding names exactly one of `file`, `env` or `secretRef`, and a `use`. **U
 
 ## Operations and the emergency stop
 
-> **Re-check when #208 merges.**
 
 `x-asf.operations`, all optional; the defaults are today's behaviour:
 
@@ -569,11 +591,11 @@ operations:
   sessionPollSeconds: 60   # 30 to 3600
 ```
 
-**When each takes effect.** With #208, `paused`, `pauseReason`, `pausedApps` and `dailyRunCap`
-take effect at the next apply. `liveSteps` and `sessionPollSeconds` take effect at the next service
+**When each takes effect.** `paused`, `pauseReason`, `pausedApps` and `dailyRunCap` take effect at
+the next apply. `liveSteps` and `sessionPollSeconds` take effect at the next service
 start, as do `x-asf.deployment`, the runner sandbox, the chat door, webhooks, harness digests and
-automation switches (`enabled`). An apply stores them, and the service logs `config.restart_needed` with
-the keys. `factory status` does not show it yet.
+automation switches (`enabled`). An apply stores them. `factory status` then shows
+`restart needed: <keys>` and `factory operations` lists them under `restart-needed`.
 
 **Stopping is instant.** `factory pause`, `factory kill --all` and `factory kill --app <app>` stop at
 once, as before, and never wait for GitHub. On an OFS install the service then carries the stop
@@ -594,9 +616,13 @@ The effective pause of a scope is the emergency flag **or** the applied code. A 
 `paused: false` edited in leaves the factory stopped. On a legacy install nothing of this changes:
 the stop is the flag and the app blocks, as before.
 
+**`factory operations`** (OFS installs; also the MCP tool `operations`) shows what is in force: the
+effective pause and cap, what the code says, each stop with its stop or resume pull request, "stop
+PR pending", "emergency stop not in code", the keys that need a restart, and drift. `factory status`
+adds a line when one of these needs you.
+
 ## The settings writer
 
-> **Re-check when #206 merges.**
 
 CLI, MCP and console changes to settings become control-repo pull requests. The service never
 merges, approves or reviews them.
@@ -607,12 +633,13 @@ factory settings propose dailyRunCap=500 app.web.triggers=request,ci-failure --r
 
 | Edit word | Changes |
 |---|---|
-| `dailyRunCap=<n>`, `liveSteps=<n>`, `sessionPollSeconds=<n>`, `pauseReason=<text>` | `x-asf.operations.<key>` |
-| `paused=true\|false` | `x-asf.operations.paused` |
-| `app.<app>.paused=true\|false` | `x-asf.operations.pausedApps` |
+| `dailyRunCap=<n>`, `liveSteps=<n>`, `sessionPollSeconds=<n>` | `x-asf.operations.<key>` |
 | `app.<app>.triggers=<t1,t2>` | the app's `triggers` (empty: none) |
 | `automation.<name>.enabled=true\|false` | the automation's `enabled` |
 
+- **It does not pause.** `paused=…`, `pauseReason=…` and `app.<app>.paused=…` parse, but the service
+  refuses the proposal (`operations-owned`) and proposes nothing. Use `factory pause`,
+  `factory kill --app` and `factory resume`: they stop at once and open their own pull request.
 - The same action is the MCP tool `settings_propose` (owner, `/mcp` only) and the console route
   `POST /v1/settings/proposals`. See [the settings API](../console-v2/settings-api.md).
 - It needs Ship level. Run tokens and agent sessions are refused.
@@ -635,9 +662,8 @@ factory settings propose dailyRunCap=500 app.web.triggers=request,ci-failure --r
 | `factory explain [target]` | Rows with an origin (`file:line` or `built-in`) and a note |
 | `factory install --frozen` / `--update` | Check the lock, or rewrite it (see above) |
 | `factory migrate [path]` | Plan the move of a legacy tree; `--write` writes it |
+| `factory github rulesets check\|apply <owner/name>` | Compare a repository's live rulesets with the committed ones, or apply them |
 
-> **Re-check when #210 merges.** On main today, `factory validate` without `--ofs-only` runs only the
-> legacy reader. #210 adds the profile-1 path and the explain targets below.
 
 `factory explain` targets on an OFS tree:
 

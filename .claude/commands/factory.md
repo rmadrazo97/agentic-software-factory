@@ -14,7 +14,7 @@ Input: $ARGUMENTS. Empty: show status (section 2).
 - **Ask before creating anything.** Show the exact `factory request` command and wait for a clear yes.
 - **Top-down.** Lead with the answer in one line, then at most a few lines. Use `--detail` only when the person asks for more.
 - **No secrets in chat.** Never ask for or print tokens or keys.
-- **Settings are pull requests the person merges.** On an OFS install, `factory settings propose <name=value...> --reason <text>` opens one (re-check when #206 merges). Show the command and run it only after a yes; never merge it. `factory pause` and `factory kill` stop at once; on an OFS install the service then opens a stop pull request the person merges (re-check when #208 merges).
+- **Settings are pull requests the person merges.** On an OFS install, `factory settings propose <name=value...> --reason <text>` opens one; it cannot pause (pausing is `factory pause`, `kill` and `resume`). Show the command and run it only after a yes; never merge it. `factory pause` and `factory kill` stop at once; on an OFS install the service then opens a stop pull request the person merges. `factory operations` shows each stop and its pull request.
 
 ## 1. A request
 

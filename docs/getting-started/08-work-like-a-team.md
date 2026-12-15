@@ -95,7 +95,6 @@ git add .factory && git commit -m "Turn on autopilot" && git push    # open the 
 
 `factory install --update` prints `note: core … has no review agent kit` if the ref is still too old.
 
-> **Re-check when #210 merges.** `factory explain` on an OFS tree (four targets, no `policy.*`) is #210.
 
 ### Step 3. The app repo: two CI jobs and the review rule
 

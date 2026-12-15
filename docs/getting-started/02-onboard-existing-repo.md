@@ -40,7 +40,6 @@ Locally (v0.5) onboarding proposes level 1 or 2. Levels 3 and 4, the history ana
 
 **Level 1 is not a dead end.** Fix what blocks level 2 in your own session (`factory start`) or by hand, then raise the trigger in a pull request on the control repo (the app's `triggers` in `.factory/factory.yaml`, or `factory settings propose app.<app>.triggers=request --reason "…"` on an OFS install).
 
-> **Re-check when #206 merges.** `factory settings propose` is #206.
 
 ## Steps
 
@@ -124,7 +123,6 @@ Title `ASF-12: onboard app <app> (control repo)`, branch `factory/ASF-12-<run>-c
 
 On a legacy install the files are `factory.yaml` (`apps.<app>`), `policies/local.yaml` (`apps.<app>.triggers`) and `onboarding/<app>/onboarding-report.md`, plus `HANDOVER.md`, which the OFS path does not write.
 
-> **Re-check when #206 and #210 merge.** Onboarding on the OFS writer is #206; `--diff` refused and `factory validate` of profile 1 on an OFS tree are #210.
 
 How to review it:
 - **The level is a claim.** It is the agent's report of the scripts' output. Check it against the baseline line and the gaps. Lower it if in doubt; never raise it here.

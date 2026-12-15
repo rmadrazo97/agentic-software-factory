@@ -35,7 +35,6 @@ Moving the pin is an ordinary PR that re-vendors the files and updates the check
 | `factory validate --ofs-only <dir>` | Pure OFS 0.1 (schemas, the spec's invariants and resolution). Works on any OFS tree. |
 | `factory validate` | OFS 0.1 plus ASF profile 1 (the profile table, `x-asf` schemas, the fixed blueprint, guardrails). |
 
-> **Re-check when #210 merges.** Until then `factory validate` reads only legacy trees.
 
 ## Examples and release
 

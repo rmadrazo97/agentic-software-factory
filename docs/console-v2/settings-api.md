@@ -11,10 +11,10 @@ This page is the contract between asf-gui and the service. The design is
 
 | Part | Status |
 |---|---|
-| `settingsPropose` action | Built in #206 (WP7c). Not merged yet |
-| Emergency stop and its stop and resume PRs | Built in #208 (WP7a). Not merged yet |
-| `operations` read action | Not built yet (WP7b) |
-| Explain rows with OFS origins | CLI only, built in #210 (WP8b). Not merged yet. No served action |
+| `settingsPropose` action | Built (#206, WP7c) |
+| Emergency stop and its stop and resume PRs | Built (#208, WP7a) |
+| `operations` read action | Built (#213, WP7b). Doors: CLI and MCP, not the console |
+| Explain rows with OFS origins | CLI only (#210, WP8b). No served action |
 | `factory install --frozen` required check | Not built yet (#210, owner question 4) |
 
 ## Who may change what
@@ -31,7 +31,6 @@ This page is the contract between asf-gui and the service. The design is
 
 ## `settingsPropose`
 
-> **Re-check when #206 merges.**
 
 | | |
 |---|---|
@@ -74,11 +73,16 @@ The served edits are the closed R1 union of §7.6, without `addApp` (only onboar
 | `setOperation` | `key: dailyRunCap`, `value` 0–1000 | `x-asf.operations.dailyRunCap` |
 | `setOperation` | `key: liveSteps`, `value` 1–4 | `x-asf.operations.liveSteps` |
 | `setOperation` | `key: sessionPollSeconds`, `value` 30–3600 | `x-asf.operations.sessionPollSeconds` |
-| `setOperation` | `key: pauseReason`, `value` one line, ≤300 characters | `x-asf.operations.pauseReason` |
-| `setPaused` | `paused`, optional `reason` | `x-asf.operations.paused` (and `pauseReason`) |
-| `setAppPaused` | `app`, `paused` | `x-asf.operations.pausedApps` |
+| `setOperation` | `key: pauseReason`, `value` one line, ≤300 characters | Refused: `operations-owned` (see below) |
+| `setPaused` | `paused`, optional `reason` | Refused: `operations-owned` (see below) |
+| `setAppPaused` | `app`, `paused` | Refused: `operations-owned` (see below) |
 | `setAutomationEnabled` | `name`, `enabled` | `enabled` in `automations/<name>/automation.md` |
 | `setAppTriggers` | `app`, `triggers` (each once) | `repositories[].x-asf.apps.<app>.triggers` |
+
+**Pausing is not a settings proposal.** The schema still accepts `setPaused`, `setAppPaused` and
+`setOperation` with `key: pauseReason`, but the service refuses any proposal that holds one
+(`invalid-input`, rule `operations-owned`) and proposes nothing. Pause, kill and resume own those
+keys: they stop at once and open their own pull request (see "The emergency stop").
 
 `triggers` values: `backlog`, `schedule`, `request`, `alert`, `ci-failure`, `dependency-update`,
 `security-update`.
@@ -113,12 +117,8 @@ Never an edit (hand edits by pull request only): protected settings, attestation
 
 | Setting | Takes effect |
 |---|---|
-| `paused`, `pauseReason`, `pausedApps`, `dailyRunCap`, app triggers | At apply (the next protected-head apply) |
-| `liveSteps`, `sessionPollSeconds`, automation switches | At the next service start. After the apply the service logs `config.restart_needed` with the keys. `factory status` does not show it yet |
-
-> **Re-check when #206 and #208 merge.** #206 alone does not read `paused`, `pauseReason` or
-> `pausedApps` from code (`PAUSE_READ_FROM_CODE = false`), and its pull request body says so.
-> #208 reads them. Merge #208 before #206.
+| `dailyRunCap`, app triggers | At apply (the next protected-head apply) |
+| `liveSteps`, `sessionPollSeconds`, automation switches | At the next service start. After the apply, `restartNeeded` in the `operations` action lists the keys, `factory status` shows `restart needed: <keys>`, and the service logs `config.restart_needed` |
 
 ### Errors
 
@@ -130,14 +130,14 @@ Never an edit (hand edits by pull request only): protected settings, attestation
 | `refused` | `level-too-low` | The person is below Ship |
 | `refused` | `sign-in-again` | A console call with no user token |
 | `invalid-input` | `settings-invalid` | The resulting tree, or the start merge, would be refused |
-| `invalid-input` | `hidden-text`, `secret-shaped` | The reason or a pause reason |
+| `invalid-input` | `operations-owned` | An edit of `paused`, `pauseReason` or an app's pause |
+| `invalid-input` | `hidden-text`, `secret-shaped` | Hidden text in the reason or a pause reason; a pause reason that looks like a secret. Checked before `operations-owned` |
 | `conflict` | `no-change` | Every edit leaves the tree as it is |
 | `conflict` | `branch-moved` | The settings branch holds other changes. Nothing is forced |
 | `unavailable` | — | The forge, the control repo or `host.yaml` could not be read. Nothing was proposed |
 
 ## The emergency stop
 
-> **Re-check when #208 merges.**
 
 The stop actions are unchanged: `pause`, `kill` (`--all`, `--app`) and `resume`, with their schemas
 and levels. On an OFS install:
@@ -152,18 +152,36 @@ and levels. On an OFS install:
 - The `resume` answer is `{paused: true}` while the code still holds the stop. `pauseReason: 'code'`
   appears when only the code holds it.
 
-## `operations` (not built yet)
+## `operations`
 
-> **Re-check when WP7b has a pull request.**
+| | |
+|---|---|
+| Kind | Optional action (`OPTIONAL_ACTIONS.operations`), read only |
+| Route | `POST /v1/operations`, input `{}` |
+| Doors | `cli` (`factory operations [--json]`) and `mcp` (tool `operations`). **Not the console** |
+| Level | The level `status` needs |
+| Served | Only while the applied tree is OFS. A legacy install answers as an unbound route |
 
-Plan §7.5 adds a read action, `operations`, served only while the applied tree is OFS. It will show
-the effective operations, the emergency flags, the stop and resume pull request links, drift and
-the keys that need a restart. Until it exists, the console has no served view of "stop PR pending" or
-"emergency stop not in code". `status`, the digest and `config` stay byte-equal.
+The answer (`OperationsViewSchema`):
+
+| Field | Meaning |
+|---|---|
+| `appliedCommit` | The applied control-repo commit, or null |
+| `operations` | What is in force: `paused`, `pauseReason`, `pausedApps`, `dailyRunCap` (the emergency flags OR the applied code), and the `liveSteps` and `sessionPollSeconds` this process started with |
+| `code` | The applied `x-asf.operations` as written. An absent key means the default |
+| `scopes[]` | The factory, then each app with a flag, a code pause or a stop or resume record: `scope`, `paused`, `emergency`, `codePaused`, `stopPr`, `resumePr` (a PR, `pending`, or null), `stopPrPending`, `notInCode` ("emergency stop not in code") |
+| `restartNeeded` | The applied keys that take effect only at the next start |
+| `drift` | `checkedAt` and `items[]` of `{check, level: blocks\|notice, app?, reason}`. `blocks`: the last apply was refused for it |
+
+A PR here is `{number, url, state: open|merged|closed}`. `status`, the digest and `config` keep
+their schemas. On an OFS install, `factory status` adds lines from this answer: `restart needed`,
+`stop PR pending`, `emergency stop not in code` and the resume PR.
+
+For asf-gui: the console door does not hold `operations`. The console server can show it only by
+another route the owner decides on (owner question in the WP8c pull request).
 
 ## Explain rows with OFS origins
 
-> **Re-check when #210 merges.**
 
 `factory explain [target] --json` on an OFS tree prints rows. It reads only `.factory/`, never the
 service. Targets: `blueprint`, `operations`, `automations` and `deviations`, or a row path under one

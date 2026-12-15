@@ -80,7 +80,6 @@ Setup does not write the `deploy` block of `service.yaml`: until you add it, set
 
 On an OFS install (one whose control repo holds an OFS tree, step 5), setup also writes `~/.config/asf/host.yaml` (0600) beside `service.yaml`: only bindings, trust anchors and secret bindings, never a setting. It rewrites the keys it owns (the GitHub Apps, Postgres, the VM, ports, the door token bindings, `oauth`) and keeps every other key and binding you added. It does not keep comments. It checks the file with the service's own loader and says `the service accepts it (read at start once the applied factory is an OFS tree)`. A legacy install never gets a `host.yaml`.
 
-> **Re-check when #210 merges.** `host.yaml` from setup and the OFS `--init-repo` below are in #210.
 
 | Setup step | What you do | Success |
 |---|---|---|
@@ -177,7 +176,6 @@ To pin a pack repository of your own instead (as before), pass `--pack-url <http
 
 **Success:** `factory init` prints `.factory: <n> files written; .factory/factory.lock written (core <ref> at <commit>)`. If it refuses the pin, setup says `factory init refused (above): asf-init goes without .factory/` and lists what to fix.
 
-> **Re-check when #210 merges.** Setup running `factory init` is #210; on `main`, `--init-repo` still writes lock v1.
 
 ## 5. Prepare the control repo
 
@@ -216,7 +214,6 @@ Your answers that are settings go into `factory.yaml`, so into this pull request
 
 With `--no-github`, setup writes no `.factory/` (init must fetch the pack) and a to-do says how to finish. A control repo that already has a `.factory/` is left as it is; if that tree is OFS, setup marks the install OFS and writes `host.yaml`.
 
-> **Re-check when #210 merges.** Until then, `--init-repo` on `main` still writes the legacy tree (`factory.yaml` with `apiVersion`, `policies/local.yaml`, `models.yaml`, lock v1).
 
 Open the pull request (setup prints the link), read it, and **merge it yourself as repository admin**.
 
@@ -313,7 +310,6 @@ factory settings propose dailyRunCap=500 --reason "Fewer runs while I am away"
 
 It prints the pull request; you review and merge it on GitHub. The service never merges it.
 
-> **Re-check when #206 and #208 merge.** `factory settings propose` is #206. The cap taking effect at apply (not at the next start) is #208.
 
 On a legacy install, the cap is `dailyRunCap` in `~/.config/asf/service.yaml`: setup keeps the line on every rerun, `ASF_DAILY_RUN_CAP=<n> ./scripts/poc-setup.sh` writes it, and it takes effect at restart.
 
@@ -324,7 +320,6 @@ On a legacy install, the cap is `dailyRunCap` in `~/.config/asf/service.yaml`: s
 3. Set `x-asf.operations.liveSteps: 2` in `.factory/factory.yaml` by a pull request you merge (or `factory settings propose liveSteps=2 --reason "two live steps"`). It needs `x-asf.deployment.mode: local`.
 4. Live steps take effect at the next start (`service.log` has `config.restart_needed` after the apply). `./scripts/poc.sh restart`, then `factory status` shows one `slot` line per slot VM.
 
-> **Re-check when #206 merges.** `factory settings propose` is #206.
 
 On a legacy install, step 3 is a `run:` block in `~/.config/asf/service.yaml` (`run: { maxLiveSteps: 2 }`; setup keeps it on every rerun).
 

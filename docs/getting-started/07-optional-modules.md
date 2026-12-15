@@ -20,7 +20,6 @@ None of this is needed for daily use. Do guides 01 to 05 first.
 - **Secrets stay in files.** Code names a secret (`secretName: ALERT_HOOK_SECRET`); `host.yaml` binds that name to a 0600 file with a declared use. Never a value in code or in chat.
 - **Explain in R1.** On an OFS tree, `factory explain` has four targets: `blueprint`, `operations`, `automations` and `deviations`. The `factory explain policy.…`, `factory explain apps.…`, `--diff` and `--would-accept` lines below work on a legacy tree only in this release; on an OFS tree read the value in `factory.yaml` and run `factory validate .`.
 
-> **Re-check when #210 merges.** OFS `factory validate` and `factory explain` are #210.
 
 On a legacy install: keys in the `deploy` block of `~/.config/asf/service.yaml` take effect when you restart the service; keys in `.factory/` once you merge them.
 
@@ -235,7 +234,6 @@ On a legacy install it is three switches: `deploy.schedules.<lane>: "<cron>"` in
 
 **Off.** Set `enabled: false` in the automation (or delete it) by a pull request, then restart; `factory settings propose automation.nightly.enabled=false --reason "…"` opens that pull request for you. Or remove `schedule` from the app's triggers. On a legacy install, remove the lane's key from `deploy.schedules` and restart.
 
-> **Re-check when #206 merges.** `factory settings propose` is #206.
 
 ## ASK
 
@@ -1033,7 +1031,6 @@ These are not modules, but each has a switch, and absent means today's install. 
 
 **Switch on.** Nothing: absent, local mode allows 1000 runs a day and a cloud install 10 (`defaultDailyRunCap`, the one source). To choose another, set `x-asf.operations.dailyRunCap: <0 to 1000>` in `.factory/factory.yaml` by a pull request, or let `factory settings propose dailyRunCap=<n> --reason "…"` open it. It takes effect when the merge applies. On a legacy install, add `dailyRunCap: <0 to 1000>` to `~/.config/asf/service.yaml` (or run setup with `ASF_DAILY_RUN_CAP=<n>`) and restart; setup keeps the line on every rerun.
 
-> **Re-check when #206 and #208 merge.** `settings propose` is #206; the cap at apply is #208.
 
 **Check.** `factory status` shows `daily runs <used>/<cap>`. A value over 1000, negative or not a whole number is refused: at validate and apply on an OFS tree, at start on a legacy install.
 

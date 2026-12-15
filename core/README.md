@@ -69,11 +69,7 @@ secrets:
 | `factory settings propose <name=value...> --reason <text>` | opens a control-repo pull request for a typed setting; you merge it on GitHub |
 | `factory github rulesets check\|apply <owner/name>` | compares the committed `github/rulesets/*.json` with a repository's live rulesets, through your own `gh` |
 
-> **Re-check when #210 merges:** `factory validate [path]` on an OFS tree, the four `explain`
-> targets and `factory github rulesets` are in PR #210. On main today `validate` and `explain` read
-> only legacy trees.
->
-> **Re-check when #206 merges:** `factory settings propose` is in PR #206.
+| `factory operations [--json]` | on an OFS install: the effective pause and cap, each stop with its stop or resume pull request, the keys that need a restart, and drift |
 
 **Moving a legacy install.** In a checkout of the control repo: `factory migrate` (it prints the plan and
 writes nothing), then `factory migrate --write` (it also writes `migrate-report.md`). Commit the new
@@ -109,12 +105,10 @@ apps, the policy, the models and the skills take effect at the next apply.
 `x-asf.deployment`, the runner's sandbox settings, the team chat door and webhooks take effect at
 the next service start.
 
-> **Re-check when #208 merges.** Until PR #208, the service does not read `paused`, `pauseReason`
-> or `pausedApps` from code, and `dailyRunCap` takes effect at the next start, not at apply.
+After such an apply, `factory status` shows `restart needed: <keys>` and `factory operations`
+lists them; the service also logs `config.restart_needed`.
 
 **Pause and app kills on an OFS install.**
-
-> **Re-check when #208 merges.** This describes PR #208.
 
 - `factory pause`, `factory kill --all` and `factory kill --app <name>` still stop at once, as
   before. On an OFS install the service then opens a stop pull request on
@@ -128,8 +122,10 @@ the next service start.
 - `factory kill <key>` cancels one run, sets no flag and opens no pull request.
 - A legacy install behaves exactly as before.
 
-The `operations` read action (the effective operations, the emergency flags, the pull request
-links, drift and the keys that need a restart) is planned (plan-ofs WP7b) and **not built yet**.
+- `factory operations` shows each stop, its pull request, "stop PR pending" and "emergency stop not
+  in code". `factory status` adds a line when one needs you.
+- `factory settings propose` cannot pause: it refuses `paused`, `pauseReason` and
+  `app.<app>.paused` (`operations-owned`). Pausing is `pause`, `kill` and `resume` only.
 
 **Not built yet.** The `factory install --frozen` required status check on control-repo pull
 requests is a follow-up (#210 Q4). Run `factory install --frozen` yourself before you merge a lock
@@ -238,14 +234,13 @@ URL: setup then works in a temporary clone made with your own git, so `--push` k
 
 Publish the core pack first (§5.6): setup pins it in `.factory/` and locks it.
 
-> **Re-check when #210 merges.** With PR #210, `--init-repo` on a control repo with no `.factory/`
-> writes an OFS tree with `factory init --from-answers`, checks it with `factory validate`, and
-> stages it on `asf-init`. Your answers that are settings (the model ID, the pack pin, the session
-> lane number, autopilot, the daily run cap, `run.maxLiveSteps`, `deploy.mode`, the extra-usage
-> date) go into that tree, so into the pull request. Setup then also writes `host.yaml` beside
-> `service.yaml`. With `--no-github` it writes no `.factory/`, and a to-do says how to finish. An
-> existing `.factory/` is left as it is. The bullets below describe the legacy tree. A second
-repository is prepared the same way and then onboarded (§5.5).
+On a control repo with no `.factory/`, `--init-repo` writes an OFS tree with
+`factory init --from-answers`, checks it with `factory validate`, and stages it on `asf-init`. Your
+answers that are settings (the model ID, the pack pin, the session lane number, autopilot, the
+daily run cap, `run.maxLiveSteps`, `deploy.mode`, the extra-usage date) go into that tree, so into
+the pull request. Setup then also writes `host.yaml` beside `service.yaml`. With `--no-github` it
+writes no `.factory/`, and a to-do says how to finish. An existing `.factory/` is left as it is.
+Some bullets below still describe the legacy tree. A second repository is prepared the same way and then onboarded (§5.5).
 
 - **Rulesets.** It shows the three rulesets (`github/rulesets/`) and, after you confirm, applies
   them through your own `gh` session. Running it again updates them in place.
@@ -1492,10 +1487,10 @@ them.
 - **On an OFS install** (§0), settings are lines in `.factory/factory.yaml`. Change them by a pull
   request you merge, or let the factory open one: `factory settings propose dailyRunCap=500
   --reason "launch week"`. It proposes only `dailyRunCap`, `liveSteps`, `sessionPollSeconds`,
-  `pauseReason`, `paused`, `app.<app>.paused`, `app.<app>.triggers` and
-  `automation.<name>.enabled`, at Ship level. Everything else (the policy, the models, the
+  `app.<app>.triggers` and `automation.<name>.enabled`, at Ship level (pausing is `pause`, `kill`
+  and `resume`; a pause edit is refused `operations-owned`). Everything else (the policy, the models, the
   deployment, packs, secrets, runners, webhooks) is a hand edit. Check a hand edit with
-  `factory validate .` before you push. (Re-check when #206 merges.)
+  `factory validate .` before you push.
 
 ## 12. Troubleshooting
 
@@ -1572,7 +1567,7 @@ them.
 | The service refuses `deploy.*` at start (v0.6) | The message names the field, never its value: fix it in `service.yaml` (§8.2) |
 | An OFS commit is not applied: `host-not-migrated` | `host.yaml` is missing or invalid: `factory migrate --write` writes it (§0) |
 | An OFS commit is not applied: `codeowners-changed` | The CODEOWNERS file GitHub uses must say exactly `* @<owner>`, the owner in `host.yaml` |
-| An OFS commit is not applied: `rulesets-weaker` or `rulesets-unreadable` | The control repo's live rulesets are weaker than committed, or cannot be read. Restore them (`factory github rulesets apply <owner/name>` with #210, or `--init-repo` again); the same commit then applies |
+| An OFS commit is not applied: `rulesets-weaker` or `rulesets-unreadable` | The control repo's live rulesets are weaker than committed, or cannot be read. Restore them (`factory github rulesets apply <owner/name>`, or `--init-repo` again); the same commit then applies |
 | An OFS commit is not applied: `slots` | `liveSteps` needs more slot VMs than `host.yaml vm.slots` binds: lower `liveSteps` or add a slot VM |
 | An OFS commit is not applied: `vendored-file-changed` or `vendored-upstream-mismatch` | A vendored pack file differs from the lock or from upstream. Do not edit vendored files: run `factory install --update` and merge that pull request |
 | An OFS commit is not applied: `blueprint-differs` | Profile 1's pipeline is fixed: run `factory install --update` (or `--frozen` to see the difference) |

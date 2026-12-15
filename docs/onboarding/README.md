@@ -124,8 +124,6 @@ Open questions: closed in the [decision log](../decisions/README.md).
 
 ## 11. On an OFS control repo (R1)
 
-> **Re-check when #206 merges.** This section describes the onboarding path of the settings writer as PR #206 builds it.
-
 Since R1 the control repo's `.factory/` can be an Open Factory Spec tree ([the ASF profile](../factory-as-code/README.md)). The legacy kinds above (`Policy.apps`, `spec.apps`) then live in new places:
 
 | Legacy | OFS tree |
