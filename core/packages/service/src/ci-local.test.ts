@@ -4,7 +4,7 @@
 // ASF_CI_AGENTS_DIR to temporary folders, and puts stubs first on PATH for launchctl (its `list` is a
 // fixture file; bootstrap and bootout edit it), limactl (VMs kept in a file), pkill, gh and sleep.
 // Every stub call is recorded. No launchd job or VM is touched.
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const CI_LOCAL = fileURLToPath(new URL('../../../scripts/ci-local/', import.meta.url));
 const FIXTURE = join(CI_LOCAL, 'testdata', 'launchctl-list.txt');
+const BASELINE = fileURLToPath(new URL('./testdata/ci-local-slot-baseline.sh', import.meta.url));
 
 // `list <label>` exits 0 only for a loaded job. $FAKE/slow-bootout: a bootout takes effect at the
 // third `list <label>` after it. $FAKE/bootstrap-fails-once: the next bootstrap fails once.
@@ -58,6 +59,17 @@ exit 0
 `;
 
 const RECORD = (name: string) => `#!/bin/sh\nprintf '%s\\n' "$*" >> "$FAKE/${name}.log"\nexit 0\n`;
+// Records like RECORD; with $FAKE/stop-after (N), the Nth call stops the slot loop it is in: it TERMs
+// the pid in $FAKE/stop-pid, so the loop's trap runs right after this sleep returns, a fixed number of
+// iterations in, whatever the timing.
+const SLEEP = `#!/bin/sh
+printf '%s\\n' "$*" >> "$FAKE/sleep.log"
+if [ -f "$FAKE/stop-after" ] && [ "$(wc -l < "$FAKE/sleep.log")" -ge "$(cat "$FAKE/stop-after")" ]; then
+  while [ ! -s "$FAKE/stop-pid" ]; do /bin/sleep 0.05; done
+  kill -TERM "$(cat "$FAKE/stop-pid")"
+fi
+exit 0
+`;
 
 const run = promisify(execFile);
 let root: string;
@@ -85,7 +97,7 @@ beforeEach(async () => {
     limactl: LIMACTL,
     pkill: RECORD('pkill'),
     gh: RECORD('gh'),
-    sleep: RECORD('sleep'),
+    sleep: SLEEP,
   })) {
     await writeFile(join(bin, name), body);
     await chmod(join(bin, name), 0o755);
@@ -231,18 +243,23 @@ describe('runners.yaml (the committed file)', () => {
 
 describe('ci-local.sh slot: exactly as before (what the live agents run on their next respawn)', () => {
   /** One loop turn: the stubbed gh gives no runner config, `sleep` is stubbed, and a TERM ends it. */
-  const turn = async (extra: NodeJS.ProcessEnv = {}) => {
-    await writeFile(join(fake, 'gh.log'), '');
+  /**
+   * Runs `slot 3` for exactly `loops` turns of its loop (the stubbed gh gives no runner config, so
+   * each turn ends in `sleep 60`; the sleep stub TERMs the script at the `loops`th).
+   */
+  const turn = async (extra: NodeJS.ProcessEnv = {}, loops = 1) => {
+    for (const f of ['gh.log', 'sleep.log', 'stop-pid']) await rm(join(fake, f), { force: true });
+    await writeFile(join(fake, 'stop-after'), `${loops}\n`);
     const all: NodeJS.ProcessEnv = { ...env, ...extra };
     for (const [k, v] of Object.entries(all)) if (v === undefined) delete all[k];
-    const child = execFile('bash', [join(dir, 'ci-local.sh'), 'slot', '3'], { env: all });
+    const child = execFile('bash', [join(dir, 'ci-local.sh'), 'slot', '3'], { env: all, timeout: 20_000 });
+    await writeFile(join(fake, 'stop-pid'), `${child.pid}\n`);
     let stderr = '';
     child.stderr?.on('data', (d) => {
       stderr += String(d);
     });
-    for (let i = 0; i < 100 && !(await log('gh')); i++) await new Promise((r) => setTimeout(r, 50));
-    child.kill('SIGTERM');
     const code = await new Promise((r) => child.on('exit', (c) => r(c)));
+    await rm(join(fake, 'stop-after'), { force: true });
     return { gh: await log('gh'), code, stderr };
   };
 
@@ -256,24 +273,27 @@ describe('ci-local.sh slot: exactly as before (what the live agents run on their
   });
 
   it('the same gh and limactl calls as the script before runners.yaml, and no HOME needed', async () => {
-    const before = execFileSync('git', ['show', 'origin/main:core/scripts/ci-local/ci-local.sh'], {
-      cwd: CI_LOCAL,
-      encoding: 'utf8',
-    });
-    if (!before.includes('ci-local.sh slot <n>') || before.includes('runners.yaml')) return; // main moved on
+    // The script before runners.yaml, committed beside this test (no git at test time).
+    const before = await readFile(BASELINE, 'utf8');
+    expect(before).toContain('ci-local.sh slot <n>');
+    expect(before).not.toContain('runners.yaml');
     const calls = async () => {
-      const t = await turn({
-        HOME: undefined,
-        LIMA_HOME: undefined,
-        ASF_CI_AGENTS_DIR: undefined,
-        ASF_CI_CHECKOUT: undefined,
-      });
+      const t = await turn(
+        {
+          HOME: undefined,
+          LIMA_HOME: undefined,
+          ASF_CI_AGENTS_DIR: undefined,
+          ASF_CI_CHECKOUT: undefined,
+        },
+        3,
+      );
       const lima = (await log('limactl')).replace(/asf-ci-3-[0-9]+/g, 'VM');
       await rm(join(fake, 'limactl.log'), { force: true });
       return { gh: t.gh.replace(/asf-ci-3-[0-9]+/g, 'VM'), lima, code: t.code };
     };
     const now = await calls();
-    expect(now.gh).toContain('generate-jitconfig');
+    expect(now.gh.split('\n').filter((l) => l.includes('generate-jitconfig'))).toHaveLength(3);
+    expect(now.code).toBe(0);
     expect(now.lima).toContain('[clone]');
     await writeFile(join(dir, 'ci-local.sh'), before);
     expect(now).toEqual(await calls());
