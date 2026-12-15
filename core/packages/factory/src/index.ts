@@ -181,6 +181,17 @@ export {
   isolationWithin,
   RUNNER_SANDBOX_DEFAULTS,
 } from './sandbox.js';
+// plan-ofs WP6c (§7.3, S19): the whole-tree secret scan `factory migrate` runs before it writes.
+export type { ScanDoc } from './scan.js';
+export {
+  redactSecrets,
+  SECRET_NAME_SLOTS,
+  SECRET_NAME_VALUE,
+  SECRET_SCAN_RULES,
+  scanTreeDocs,
+  secretRuleOf,
+  urlSecretProblem,
+} from './scan.js';
 export type { SchemaPath, SchemaSource, Segment, WalkResult } from './schema-walk.js';
 export { formatPath, parsePath, walkSchema } from './schema-walk.js';
 export type { XAsfSchemaFile } from './schemas.js';

@@ -6,6 +6,7 @@ import {
   AppNameSchema,
   KEY_ROUTES,
   type KeyRouteName,
+  mask,
   NO_ACCEPTED_BRIEF_RULE,
   PERSON_CLOSE_REASONS,
   type PersonCloseReason,
@@ -19,6 +20,7 @@ import {
   type V05ActionErrorRule,
   WorkItemKeySchema,
 } from '@asf/api';
+import { redactSecrets } from '@asf/factory';
 import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import { ZodError } from 'zod';
 import { acceptCommand, assertTypedKeyPossible, requestCommand } from './commands/accept.js';
@@ -46,6 +48,7 @@ import { installAnyCommand } from './commands/install-ofs.js';
 import { instancesCommand, pickInstance } from './commands/instances.js';
 import { briefCommand, onboardCommand } from './commands/items.js';
 import { loginCommand, logoutCommand, startCommand, upCommand } from './commands/local.js';
+import { migrateCommand } from './commands/migrate.js';
 import { shadowBundleCommand, shadowCheckCommand, shadowCleanCommand, shadowPrepCommand } from './commands/shadow.js';
 import { statusCommand } from './commands/status.js';
 import { undoCommand } from './commands/undo.js';
@@ -235,7 +238,8 @@ function report(deps: CliDeps, e: unknown, url: string | null): ExitCode {
     deps.io.err(`factory: cannot reach the factory service${url ? ` at ${url}` : ''}: run \`factory up\``);
     return EXIT.error;
   }
-  deps.io.err(`factory: unexpected error: ${e instanceof Error ? line(e.message) : 'unknown'}`);
+  // WP6c review: an unexpected error's message may quote an input (a config line); masked and redacted.
+  deps.io.err(`factory: unexpected error: ${e instanceof Error ? line(redactSecrets(mask(e.message))) : 'unknown'}`);
   return EXIT.error;
 }
 
@@ -574,6 +578,25 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     .requiredOption('--from-answers <json>', 'the answers file (JSON) setup writes')
     .option('--no-lock', 'write the vendored files without factory.lock (a lock-less tree)')
     .action(run(async (path: string, o: { fromAnswers: string; lock: boolean }) => initCommand(deps, path, o)));
+
+  // plan-ofs WP6c (§11.1): the legacy .factory/ and service.yaml → an OFS tree and host.yaml; local.
+  program
+    .command('migrate')
+    .description(
+      'Move a legacy .factory/ to an Open Factory Spec tree and write host.yaml, only when the config stays equal; local, never the service (plan without --write)',
+    )
+    .argument('[path]', 'the control repo checkout’s root', '.')
+    .option('--control-repo <owner/name>', 'the control repo (default: the checkout’s origin)')
+    .option(
+      '--host <path>',
+      'the host.yaml to write; service.yaml and setup/ are read beside it (default: ~/.config/asf/host.yaml)',
+    )
+    .option('--write', 'write the tree, host.yaml (0600) and migrate-report.md (service.yaml is kept)')
+    .action(
+      run(async (path: string, o: { controlRepo?: string; host?: string; write?: boolean }) =>
+        migrateCommand(deps, path, o),
+      ),
+    );
 
   program
     .command('start')

@@ -93,6 +93,8 @@ export const FACTORY_CODES = [
   'legacy-format-downgrade',
   'vendored-upstream-mismatch',
   'restart-needed',
+  // WP6c: the whole-tree secret scan (§7.3, S19; `scan.ts`).
+  'secret-in-tree',
 ] as const;
 export type FactoryCode = (typeof FACTORY_CODES)[number];
 
@@ -187,6 +189,7 @@ const LAYER: Readonly<Record<FactoryCode, FactoryLayer>> = {
   'legacy-format-downgrade': 'resolve',
   'vendored-upstream-mismatch': 'resolve',
   'restart-needed': 'resolve',
+  'secret-in-tree': 'resolve',
 };
 
 export function layerOf(code: FactoryCode): FactoryLayer {
