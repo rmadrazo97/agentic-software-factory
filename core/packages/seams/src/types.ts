@@ -519,6 +519,12 @@ export interface Forge {
    */
   readProtectedTree(r: Repo, prefix: string, at?: string): Promise<ProtectedTree>;
   /**
+   * plan-ofs WP6b (§8.1): the commit `refs/tags/<tag>` of `r` points at upstream now (an annotated
+   * tag peeled to its commit), asked of the forge itself, never of a mirror's copy. `ForgeError`
+   * `not-found` for a bad tag name or a tag the repo does not have.
+   */
+  resolveTag(r: Repo, tag: string): Promise<string>;
+  /**
    * Pushes `commit` (an object in `gitDir`) to `branch`. Refuses (`ForgeError`) a branch outside
    * `factory/**` (`refused-branch`), a head other than `expectHead` (null: must not exist) (`head-moved`),
    * and a non-fast-forward (`not-fast-forward`). Never forces.

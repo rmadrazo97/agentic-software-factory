@@ -1,7 +1,7 @@
 // plan-ofs WP6b (§7.2, §8.4, §8.6): `loadFactory`, the service's one entry onto an OFS tree. It runs
 // every layer in order and stops at the first that refuses; the host view adds the host checks.
 import { describe, expect, it } from 'vitest';
-import { CODEOWNERS_PATHS, checkCodeowners, pickCodeownersFile } from './codeowners.js';
+import { checkCodeowners } from './codeowners.js';
 import { loadFactory, pinsOfFactory } from './load.js';
 import { baseSpec, COMMIT, CONTROL, edited, specFiles, type TreeSpec, xa } from './testing/tree.js';
 
@@ -46,33 +46,51 @@ describe('loadFactory', () => {
 });
 
 describe('codeowners (§7.8, S26)', () => {
-  const at = (path: string, text: string | null) =>
-    new Map<string, string | null>(CODEOWNERS_PATHS.map((p) => [p, p === path ? text : null]));
-  const check = (text: string | null, path = '.github/CODEOWNERS') =>
-    checkCodeowners(pickCodeownersFile(at(path, text)), 'Octo').map((d) => d.code);
+  const enc = (t: string) => new TextEncoder().encode(t);
+  const check = (text: string, path = '.github/CODEOWNERS') =>
+    checkCodeowners({ path, bytes: enc(text) }, 'Octo').map((d) => d.code);
 
-  it('accepts exactly `* @owner`, with comments and blank lines, in any of the three places', () => {
+  it('accepts exactly `* @owner`, with comments, blank lines and CRLF, at .github/ or the root', () => {
     expect(check('* @octo\n')).toEqual([]);
-    expect(check('# owner review\n\n* @Octo  # the owner\n')).toEqual([]);
+    expect(check('* @octo')).toEqual([]);
+    expect(check('# owner review\n\n* @Octo\n')).toEqual([]);
+    expect(check('# owner review\r\n* @octo\r\n')).toEqual([]);
     expect(check('* @octo\n', 'CODEOWNERS')).toEqual([]);
-    expect(check('* @octo\n', 'docs/CODEOWNERS')).toEqual([]);
   });
 
   it('refuses no file, no rule, another owner, a second owner, another pattern and a repeated rule', () => {
-    expect(check(null)).toEqual(['codeowners-changed']);
-    expect(check('# nothing\n')).toEqual(['codeowners-changed']);
-    expect(check('* @someone-else\n')).toEqual(['codeowners-changed']);
-    expect(check('* @octo @someone-else\n')).toEqual(['codeowners-changed']);
-    expect(check('* @octo\n.factory/ @octo\n')).toEqual(['codeowners-changed']);
-    expect(check('* @octo\n* @octo\n')).toEqual(['codeowners-changed']);
+    expect(checkCodeowners(null, 'octo').map((d) => d.code)).toEqual(['codeowners-changed']);
+    for (const bad of [
+      '# nothing\n',
+      '* @someone-else\n',
+      '* @octo @someone-else\n',
+      '* @octo\n.factory/ @octo\n',
+      '* @octo\n* @octo\n',
+    ]) {
+      expect(check(bad), bad).toEqual(['codeowners-changed']);
+    }
   });
 
-  it('GitHub uses the first file present: a good docs/ file does not mend a bad .github/ one', () => {
-    const read = new Map<string, string | null>([
-      ['.github/CODEOWNERS', '* @someone-else\n'],
-      ['CODEOWNERS', null],
-      ['docs/CODEOWNERS', '* @octo\n'],
-    ]);
-    expect(checkCodeowners(pickCodeownersFile(read), 'octo').map((d) => d.code)).toEqual(['codeowners-changed']);
+  it('no leniency: extra spaces, tabs, a trailing comment, a BOM, non-ASCII or invalid UTF-8 refuse', () => {
+    for (const bad of [
+      '*  @octo\n',
+      ' * @octo\n',
+      '* @octo \n',
+      '*\t@octo\n',
+      '* @octo # me\n',
+      '\ufeff* @octo\n',
+      '* @octo\n# é\n',
+      '* @octo\u00a0\n',
+    ]) {
+      expect(check(bad), JSON.stringify(bad)).toEqual(['codeowners-changed']);
+    }
+    expect(
+      checkCodeowners({ path: 'CODEOWNERS', bytes: new Uint8Array([0x2a, 0x20, 0x40, 0xff]) }, 'octo'),
+    ).toHaveLength(1);
+  });
+
+  it('a location that cannot be read refuses (never the next location), and docs/CODEOWNERS refuses (interim, Q10)', () => {
+    expect(checkCodeowners({ path: '.github/CODEOWNERS', refused: 'it is too large' }, 'octo')).toHaveLength(1);
+    expect(check('* @octo\n', 'docs/CODEOWNERS')).toEqual(['codeowners-changed']);
   });
 });

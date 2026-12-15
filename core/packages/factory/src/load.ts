@@ -244,13 +244,29 @@ function secretRefsOf(f: Rec, tree: OfsTree): CodeSecretRefs {
 /** The destination-naming protected settings of `x-asf.deployment` (§7.1 rows 15, 19, 20, 25). */
 function destinationsOf(f: Rec): CodeDestinations {
   const xa = isRecord(f['x-asf']) ? f['x-asf'] : {};
-  const d = isRecord(xa.deployment) ? xa.deployment : {};
+  return destinationsOfDeployment(xa.deployment);
+}
+
+function destinationsOfDeployment(deployment: unknown): CodeDestinations {
+  const d = isRecord(deployment) ? deployment : {};
   const out: Record<string, unknown> = {};
   if (isRecord(d.dump)) out.dump = d.dump;
   if (isRecord(d.pages)) out.pages = d.pages;
   if (isRecord(d.image)) out.image = d.image;
   if (isRecord(d.openrouter)) out.openrouter = d.openrouter;
   return out as CodeDestinations;
+}
+
+/**
+ * plan-ofs WP6b (review of #204): the trust checks of `load`, run again at start over the stored
+ * `x-asf.deployment` (`factory_state.applied_settings.deployment`) against the `host.yaml` start
+ * reads now: every destination inside `trust.*`, and no trust anchor in code. Errors only.
+ */
+export function settingsTrustProblems(deployment: unknown, trust: LoadHostView['trust']): FactoryDiagnostic[] {
+  return errorsOf([
+    ...checkHostTrust(destinationsOfDeployment(deployment), trust),
+    ...checkTrustAnchorsInCode(deployment),
+  ]);
 }
 
 /** `FactoryApi.load` (§9): every layer over one tree; problems instead of a throw on user input. */

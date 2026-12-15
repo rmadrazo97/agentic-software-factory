@@ -85,6 +85,15 @@ describe.skipIf(!baseUrl)('plan-ofs WP6b: format and applied settings', () => {
     expect((await s.getFactoryFormat()).appliedSettings).toEqual(settings);
   });
 
+  it('S13 in the store: after an OFS apply the legacy setApplied refuses and writes nothing', async () => {
+    const before = await s.getFactoryState();
+    await expect(
+      s.setApplied({ controlRepo: REPO, commit: 'd'.repeat(40), modelMap: {}, actor: 'service' }),
+    ).rejects.toMatchObject({ name: 'StoreConflictError', code: 'state' });
+    expect(await s.getFactoryState()).toEqual(before);
+    expect((await s.getFactoryFormat()).format).toBe('ofs');
+  });
+
   it('the column refuses a format this release does not know', async () => {
     await expect(withAdmin(db.url, (c) => c.query("UPDATE factory_state SET format = 'v2'"))).rejects.toMatchObject({
       code: '23514',

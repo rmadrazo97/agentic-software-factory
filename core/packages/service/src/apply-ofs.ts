@@ -26,7 +26,9 @@ import type {
   SpecProblem,
 } from '@asf/api';
 import {
+  CODEOWNERS_MAX_BYTES,
   CODEOWNERS_PATHS,
+  type CodeownersFile,
   checkCodeowners,
   type FactoryLockV2,
   frozenDifferences,
@@ -34,16 +36,14 @@ import {
   loadFactory,
   OFS_TREE_PREFIX,
   type PackPin,
-  pickCodeownersFile,
   planInstall,
   toSpecProblem,
 } from '@asf/factory';
-import { type Forge, ProtectedTreeRefused } from '@asf/seams';
+import { type Forge, git, ProtectedTreeRefused } from '@asf/seams';
 import { parse as parseYaml } from 'yaml';
 import { type AppliedSettings, mergeHostConfig } from './config.js';
 import type { NewProductContents } from './context.js';
 import { PackRefused } from './context.js';
-import { readPathsAt } from './skills/read.js';
 
 /** The tree file whose content says the format (§11.2). */
 export const FACTORY_YAML_PATH = '.factory/factory.yaml';
@@ -89,6 +89,8 @@ export interface OfsApplyDeps {
   /** The pack source's OFS reads (`LockedPackSource`). Absent: a locked tree is refused. */
   readonly packs?: {
     ofsPackFiles?(l: LockedPack<'core' | AddOnPack>, allow?: readonly string[]): Promise<Map<string, Uint8Array>>;
+    /** §8.1: the commit the lock's `ref` names upstream now (a tag asked of the forge). */
+    resolveRef?(l: LockedPack<'core' | AddOnPack>): Promise<string>;
     adoptVendored?(v: {
       core?: { lock: LockedPack; pack: CorePack };
       security?: { lock: LockedPack<'security'>; pack: import('@asf/api').AddOnPackContents };
@@ -144,7 +146,8 @@ async function verifyUpstream(
   const lock = loaded.lock;
   if (!lock || loaded.lockText === null) return [];
   const fetch = deps.packs?.ofsPackFiles;
-  if (!fetch) {
+  const resolveRef = deps.packs?.resolveRef;
+  if (!fetch || !resolveRef) {
     return [
       ofsProblem(
         'vendored-upstream-mismatch',
@@ -158,6 +161,31 @@ async function verifyUpstream(
   for (const pin of loaded.pins) {
     const l = lockedOf(lock, pin.alias);
     if (!l) continue; // `load` already refused a pin the lock lacks.
+    // The locked commit must be what the ref names upstream now: a vendored tree and lock pointed
+    // at another commit of the same repo (an untagged branch) under the same tag is refused here.
+    let named: string;
+    try {
+      named = await resolveRef(l);
+    } catch {
+      return [
+        ofsProblem(
+          'vendored-upstream-mismatch',
+          `${OFS_TREE_PREFIX}factory.lock`,
+          `the ${pin.alias} pack's ref ${l.ref} could not be resolved upstream`,
+          'pin a release tag the pack repository has, then run factory install --update',
+        ),
+      ];
+    }
+    if (named !== l.commit) {
+      return [
+        ofsProblem(
+          'vendored-upstream-mismatch',
+          `${OFS_TREE_PREFIX}factory.lock`,
+          `the ${pin.alias} pack's locked commit is not the commit ${l.ref} names upstream`,
+          'run `factory install --update` from a clean checkout and merge that change; never edit factory.lock',
+        ),
+      ];
+    }
     try {
       fetched.push({ pin, commit: l.commit, contentHash: l.contentHash, files: await fetch(l, loaded.allow) });
     } catch (e) {
@@ -280,8 +308,7 @@ export async function loadOfsVersion(deps: OfsApplyDeps, commit: string): Promis
   }
 
   // 3. CODEOWNERS (§7.8), at the same commit.
-  const owners = await readPathsAt(deps.forge, deps.controlRepo, commit, CODEOWNERS_PATHS, { maxBytes: 64 * 1024 });
-  const co = checkCodeowners(pickCodeownersFile(owners), host.owner.login);
+  const co = checkCodeowners(await readCodeownersAt(deps.forge, deps.controlRepo, commit), host.owner.login);
   if (co.length > 0) {
     return { ok: false, problems: co.map((d) => ({ ...toSpecProblem(d), file: d.file })) };
   }
@@ -324,29 +351,86 @@ export async function loadOfsVersion(deps: OfsApplyDeps, commit: string): Promis
     };
   }
 
-  // The packs, from the vendored files (§8.6), now verified against upstream.
   const packs = loaded.packs;
-  if (packs && loaded.lock && deps.packs?.adoptVendored) {
-    const lock = loaded.lock;
-    const core = lockedOf(lock, 'core') as LockedPack | null;
-    const sec = lockedOf(lock, 'security') as LockedPack<'security'> | null;
-    const vis = lockedOf(lock, 'visual') as LockedPack<'visual'> | null;
-    const np = lockedOf(lock, 'new-product') as LockedPack<'new-product'> | null;
-    deps.packs.adoptVendored({
-      ...(core ? { core: { lock: core, pack: packs.core } } : {}),
-      ...(sec && packs.addOns.security ? { security: { lock: sec, pack: packs.addOns.security } } : {}),
-      ...(vis && packs.addOns.visual ? { visual: { lock: vis, pack: packs.addOns.visual } } : {}),
-      ...(np && packs.addOns['new-product']
-        ? {
-            newProduct: {
-              lock: np,
-              contents: { pack: packs.addOns['new-product'], files: packs.newProductFiles ?? {} },
-            },
-          }
-        : {}),
-    });
-  }
   return { ok: true, config: loaded.config, pack: packs?.core ?? null, settings, host, loaded };
+}
+
+/**
+ * §7.8: the CODEOWNERS file in effect at `commit`, read from the mirror by object: the first of the
+ * three locations present in the commit's tree decides. Too large, not a regular file (a link, a
+ * submodule) or unreadable there refuses; it never falls through to the next location.
+ */
+export async function readCodeownersAt(
+  forge: Pick<Forge, 'mirror'>,
+  repo: Repo,
+  commit: string,
+): Promise<CodeownersFile> {
+  const { gitDir } = await forge.mirror(repo);
+  for (const path of CODEOWNERS_PATHS) {
+    const ls = await git(['ls-tree', '-l', '-z', '--full-tree', commit, '--', path], { gitDir, check: false });
+    if (ls.code !== 0) return { path, refused: 'the commit could not be listed' };
+    const rec = ls.stdoutBuffer.toString('utf8').split('\0')[0] ?? '';
+    if (rec === '') continue;
+    const tab = rec.indexOf('\t');
+    const [mode, type, sha, size] = (tab < 0 ? '' : rec.slice(0, tab)).trim().split(/ +/);
+    if (tab < 0 || rec.slice(tab + 1) !== path) return { path, refused: 'the listing is malformed' };
+    if (type !== 'blob' || (mode !== '100644' && mode !== '100755'))
+      return { path, refused: 'it is not a regular file' };
+    const n = Number(size);
+    if (!Number.isSafeInteger(n) || n > CODEOWNERS_MAX_BYTES) return { path, refused: 'it is too large' };
+    const blob = await git(['cat-file', 'blob', sha as string], { gitDir, check: false });
+    if (blob.code !== 0 || blob.stdoutBuffer.length !== n) return { path, refused: 'it could not be read' };
+    return { path, bytes: new Uint8Array(blob.stdoutBuffer) };
+  }
+  return null;
+}
+
+/**
+ * §8.6: makes a verified version's vendored packs what the pack source's loaders return. Called
+ * only after every apply check passed (the version is about to become current).
+ */
+export function adoptOfsPacks(deps: OfsApplyDeps, loaded: LoadedFactory): void {
+  const packs = loaded.packs;
+  if (!packs || !loaded.lock || !deps.packs?.adoptVendored) return;
+  const lock = loaded.lock;
+  const core = lockedOf(lock, 'core') as LockedPack | null;
+  const sec = lockedOf(lock, 'security') as LockedPack<'security'> | null;
+  const vis = lockedOf(lock, 'visual') as LockedPack<'visual'> | null;
+  const np = lockedOf(lock, 'new-product') as LockedPack<'new-product'> | null;
+  deps.packs.adoptVendored({
+    ...(core ? { core: { lock: core, pack: packs.core } } : {}),
+    ...(sec && packs.addOns.security ? { security: { lock: sec, pack: packs.addOns.security } } : {}),
+    ...(vis && packs.addOns.visual ? { visual: { lock: vis, pack: packs.addOns.visual } } : {}),
+    ...(np && packs.addOns['new-product']
+      ? {
+          newProduct: { lock: np, contents: { pack: packs.addOns['new-product'], files: packs.newProductFiles ?? {} } },
+        }
+      : {}),
+  });
+}
+
+/**
+ * The add-on loaders of a version not yet current: its own vendored packs, matched by lock entry
+ * (apply's add-on skill check reads these, never the pack source, so nothing is adopted early).
+ */
+export function vendoredAddOnLoaders(loaded: LoadedFactory) {
+  const packs = loaded.packs;
+  const same = (l: { git: string; commit: string; contentHash: string }, alias: string) => {
+    const e = loaded.lock ? lockedOf(loaded.lock, alias) : null;
+    return e !== null && e.git === l.git && e.commit === l.commit && e.contentHash === l.contentHash;
+  };
+  return {
+    loadSecurity: async (l: LockedPack<'security'>) => {
+      const p = packs?.addOns.security;
+      if (!p || !same(l, 'security')) throw new PackRefused('invalid');
+      return p;
+    },
+    loadNewProduct: async (l: LockedPack<'new-product'>): Promise<NewProductContents> => {
+      const p = packs?.addOns['new-product'];
+      if (!p || !same(l, 'new-product')) throw new PackRefused('invalid');
+      return { pack: p, files: packs?.newProductFiles ?? {} };
+    },
+  };
 }
 
 /**

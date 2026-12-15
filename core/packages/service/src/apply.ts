@@ -37,10 +37,11 @@ import {
   type Store,
   StoreConflictError,
 } from '@asf/api';
-import { checkModelMap, toSpecProblem } from '@asf/factory';
+import { checkModelMap, type LoadedFactory, toSpecProblem } from '@asf/factory';
 import type { Forge } from '@asf/seams';
 import { withPackAgentTools } from '@asf/spec';
 import {
+  adoptOfsPacks,
   DOWNGRADE_PROBLEM,
   FACTORY_YAML_PATH,
   loadOfsVersion,
@@ -48,6 +49,7 @@ import {
   ofsProblem,
   restartNeededKeys,
   treeFormatOf,
+  vendoredAddOnLoaders,
 } from './apply-ofs.js';
 import { type AppliedSettings, mergeHostConfig } from './config.js';
 import {
@@ -77,6 +79,8 @@ export interface ApplyPackSource {
   loadSecurity?: PackSource['loadSecurity'];
   /** plan-ofs WP6b (§8.1): a pinned pack's `ofs/` and `x-asf/` output at its locked commit. */
   ofsPackFiles?: NonNullable<OfsApplyDeps['packs']>['ofsPackFiles'];
+  /** plan-ofs WP6b (§8.1): the commit the lock's ref names upstream now. */
+  resolveRef?: NonNullable<OfsApplyDeps['packs']>['resolveRef'];
   /** plan-ofs WP6b (§8.6): an OFS apply's vendored packs become what the loaders return. */
   adoptVendored?: NonNullable<OfsApplyDeps['packs']>['adoptVendored'];
 }
@@ -429,9 +433,9 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
    * is tried again on the next refresh (m2).
    */
   async function restoreApplied(appliedCommit: string, modelMap: Record<string, string>): Promise<boolean> {
-    // plan-ofs WP6b (§9): after an OFS apply, the restart fallback reads the applied commit's tree.
-    if ((await storedFormat()) === 'ofs') return restoreOfs(appliedCommit, modelMap);
     try {
+      // plan-ofs WP6b (§9): after an OFS apply, the restart fallback reads the applied commit's tree.
+      if ((await storedFormat()) === 'ofs') return restoreOfs(appliedCommit, modelMap);
       const files = await readAtCommit(deps.forge, deps.controlRepo, appliedCommit);
       const v = await validate(files, appliedCommit, modelMap);
       if (v.ok) {
@@ -473,6 +477,7 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
             ...(deps.packSource.adoptVendored
               ? { adoptVendored: deps.packSource.adoptVendored.bind(deps.packSource) }
               : {}),
+            ...(deps.packSource.resolveRef ? { resolveRef: deps.packSource.resolveRef.bind(deps.packSource) } : {}),
           },
         }
       : {}),
@@ -483,7 +488,7 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     commit: string,
     storedModelMap: Record<string, string>,
   ): Promise<
-    | { ok: true; config: EffectiveConfig; pack: CorePack | null; settings: AppliedSettings }
+    | { ok: true; config: EffectiveConfig; pack: CorePack | null; settings: AppliedSettings; loaded: LoadedFactory }
     | { ok: false; problems: SpecProblem[] }
   > {
     const v = await loadOfsVersion(ofsDeps(), commit);
@@ -519,15 +524,21 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
       ),
     );
     if (multiApp.length > 0) return { ok: false, problems: multiApp };
-    if (deps.packSource) {
-      const skillProblems = await addOnSkillProblems(deps.packSource, v.config);
-      if (skillProblems.length > 0) return { ok: false, problems: skillProblems };
-    }
-    return { ok: true, config: v.config, pack: v.pack, settings: v.settings };
+    // The version's own vendored add-ons, not the pack source: nothing is adopted before it applies.
+    const skillProblems = await addOnSkillProblems(vendoredAddOnLoaders(v.loaded), v.config);
+    if (skillProblems.length > 0) return { ok: false, problems: skillProblems };
+    return { ok: true, config: v.config, pack: v.pack, settings: v.settings, loaded: v.loaded };
   }
 
   /** Makes an OFS version current and computes what waits for a restart (§7.1a). */
-  async function makeCurrentOfs(config: EffectiveConfig, pack: CorePack | null, settings: AppliedSettings) {
+  async function makeCurrentOfs(
+    config: EffectiveConfig,
+    pack: CorePack | null,
+    settings: AppliedSettings,
+    loaded: LoadedFactory,
+  ) {
+    // §8.6: every check passed (and the store took the write-once tiers): its packs become current.
+    adoptOfsPacks(ofsDeps(), loaded);
     await makeCurrent(config, pack);
     currentFormat = 'ofs';
     knownFormat = 'ofs';
@@ -577,7 +588,7 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
       }
       deps.log.info('config.applied');
     }
-    await makeCurrentOfs(v.config, v.pack, v.settings);
+    await makeCurrentOfs(v.config, v.pack, v.settings, v.loaded);
     lastProblems = [];
     return { applied: true, commit, problems: [] };
   }
@@ -587,7 +598,7 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     try {
       const v = await validateOfs(appliedCommit, modelMap);
       if (v.ok) {
-        await makeCurrentOfs(v.config, v.pack, v.settings);
+        await makeCurrentOfs(v.config, v.pack, v.settings, v.loaded);
         deps.log.info('config.restored');
       } else {
         deps.log.warn('config.restore_refused', { problems: v.problems.length });

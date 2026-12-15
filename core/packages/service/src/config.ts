@@ -24,6 +24,7 @@ import {
   RepoSchema,
   readPrivateFileChecked,
 } from '@asf/api';
+import { settingsTrustProblems } from '@asf/factory';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import type { ServiceConfig } from './context.js';
@@ -543,9 +544,52 @@ export class HostMergeError extends Error {
 type Rec = Record<string, unknown>;
 const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** The `x-asf.deployment` keys the merge places itself, or refuses (never copied verbatim). */
-// `credentials` stay verbatim: the x-asf schema keeps each entry's `file` (a path, never a value).
-const DEPLOYMENT_PLACED = new Set(['environment', 'spikeS3', 'proxy']);
+/**
+ * Review of #204: the merge is an allowlist. Only these `x-asf.deployment` keys are code's and are
+ * copied as they are (each is a name, a flag, a figure or a destination `load` checked against the
+ * host's trust lists); `environment`, `spikeS3`, `proxy` and `redactor` are placed key by key below.
+ * Any other key (a host-only key such as `sandbox`, `seatBox`, `listen`, `organisation`, or
+ * `credentials`, which profile 1 cannot express yet) refuses the merge: host keys never come from code.
+ */
+const DEPLOYMENT_CODE_KEYS = new Set([
+  'accept',
+  'channel',
+  'clientWork',
+  'depWatch',
+  'dump',
+  'image',
+  'meter',
+  'mode',
+  'modelAccount',
+  'modelKey',
+  'openrouter',
+  'openrouterKey',
+  'pages',
+  'tracker',
+]);
+const DEPLOYMENT_PLACED = new Set(['environment', 'spikeS3', 'proxy', 'redactor']);
+/** The applied-settings keys this release reads; any other refuses (a store it did not write). */
+const APPLIED_KEYS = new Set([
+  'schedules',
+  'ask',
+  'hookSources',
+  'chat',
+  'deployment',
+  'operations',
+  'sandbox',
+  'harnessDigests',
+  'extraUsageOffConfirmedAt',
+  'harnessAuthSecretName',
+]);
+/** The runner's `x-asf.sandbox` keys (§7.1 row 11); `e2bUrl` and the key are the host's. */
+const SANDBOX_CODE_KEYS = ['adapter', 'templateId', 'templateDigest', 'maxConcurrent', 'mirrors'] as const;
+/** Code's keys of the two split blocks; the rest of each is the host's. */
+const PROXY_CODE_KEYS = ['envoyDigest'] as const;
+const REDACTOR_HOST_KEYS = new Set(['url', 'anonymizerUrl']);
+const SPIKE_HOST_KEYS = new Set(['mcpAuthMode']);
+
+const pick = (r: Rec, keys: readonly string[]): Rec =>
+  Object.fromEntries(keys.filter((k) => r[k] !== undefined).map((k) => [k, r[k]]));
 /**
  * Code keys whose secrets the host binds by name (`use: hook`, the door tokens, a key route), where
  * the legacy shape needs a credential registry entry (owner, rotatesOn) or a `modelKey` file the
@@ -586,25 +630,57 @@ export function mergeHostConfig(host: HostConfig, applied: AppliedSettings, home
       blocked,
     );
   }
+  const unknownApplied = Object.keys(applied).filter((k) => !APPLIED_KEYS.has(k));
+  if (unknownApplied.length > 0) {
+    throw new HostMergeError('the applied settings hold keys this release does not read', unknownApplied);
+  }
   const deployment: Rec = isRec(applied.deployment) ? { ...applied.deployment } : {};
+  const notCode = Object.keys(deployment).filter((k) => !DEPLOYMENT_CODE_KEYS.has(k) && !DEPLOYMENT_PLACED.has(k));
+  const codeProxy = isRec(deployment.proxy) ? deployment.proxy : {};
+  const codeRedactor = isRec(deployment.redactor) ? deployment.redactor : {};
+  const codeSpike = isRec(deployment.spikeS3) ? deployment.spikeS3 : {};
+  notCode.push(
+    ...Object.keys(codeProxy)
+      .filter((k) => !(PROXY_CODE_KEYS as readonly string[]).includes(k))
+      .map((k) => `proxy.${k}`),
+    ...Object.keys(codeRedactor)
+      .filter((k) => REDACTOR_HOST_KEYS.has(k))
+      .map((k) => `redactor.${k}`),
+    ...Object.keys(codeSpike)
+      .filter((k) => SPIKE_HOST_KEYS.has(k))
+      .map((k) => `spikeS3.${k}`),
+  );
+  const codeSandbox = isRec(applied.sandbox) ? applied.sandbox : undefined;
+  if (codeSandbox) {
+    notCode.push(
+      ...Object.keys(codeSandbox)
+        .filter((k) => !(SANDBOX_CODE_KEYS as readonly string[]).includes(k))
+        .map((k) => `sandbox.${k}`),
+    );
+  }
+  if (notCode.length > 0) {
+    throw new HostMergeError(
+      'x-asf.deployment holds keys code does not own (host keys live in host.yaml)',
+      notCode.map((k) => `x-asf.deployment.${k}`),
+    );
+  }
   const ops: Rec = isRec(applied.operations) ? applied.operations : {};
   const appKey = bindingFile(host, GITHUB_APP_KEY_SECRET, 'github-app', 'the factory App key');
   if (appKey === undefined) throw new HostMergeError('host.yaml binds no GITHUB_APP_PRIVATE_KEY', ['secrets']);
 
   const deploy: Rec = {};
-  for (const [k, v] of Object.entries(deployment)) if (!DEPLOYMENT_PLACED.has(k)) deploy[k] = v;
+  for (const [k, v] of Object.entries(deployment)) if (DEPLOYMENT_CODE_KEYS.has(k)) deploy[k] = v;
   const local = deploy.mode === 'local';
-  if (applied.sandbox) {
+  if (codeSandbox) {
     const e2bUrl = host.sandbox?.e2bUrl;
     const apiKeyPath = bindingFile(host, null, 'sandbox', 'the E2B key');
     deploy.sandbox = {
-      ...applied.sandbox,
+      ...pick(codeSandbox, SANDBOX_CODE_KEYS),
       ...(e2bUrl === undefined ? {} : { e2bUrl }),
       ...(apiKeyPath === undefined ? {} : { apiKeyPath }),
     };
   } else if (!local) deploy.sandbox = null;
-  const codeProxy = isRec(deployment.proxy) ? deployment.proxy : {};
-  if (host.proxy) deploy.proxy = { ...host.proxy, ...codeProxy };
+  if (host.proxy) deploy.proxy = { ...host.proxy, ...pick(codeProxy, PROXY_CODE_KEYS) };
   else if (!local) deploy.proxy = null;
   if (host.seatBox) deploy.seatBox = host.seatBox;
   if (host.organisation) deploy.organisation = host.organisation;
@@ -615,9 +691,9 @@ export function mergeHostConfig(host: HostConfig, applied: AppliedSettings, home
   // An enabled one is `{}`: Ask on, which `service.yaml` says by leaving `ask` out (P1: same object).
   if (applied.ask === undefined) deploy.ask = false;
   else if (!(isRec(applied.ask) && Object.keys(applied.ask).length === 0)) deploy.ask = applied.ask;
-  if (isRec(deploy.redactor) && host.redactor) deploy.redactor = { ...deploy.redactor, ...host.redactor };
+  if (isRec(deployment.redactor)) deploy.redactor = { ...codeRedactor, ...(host.redactor ?? {}) };
 
-  const spike = isRec(deployment.spikeS3) ? deployment.spikeS3 : undefined;
+  const spike = isRec(deployment.spikeS3) ? codeSpike : undefined;
   const raw: Rec = {
     controlRepo: host.controlRepo,
     owner: host.owner,
@@ -682,6 +758,15 @@ export async function loadStart(
   // a store this release did not write: refuse, never start on guessed settings.
   if (!isRec(applied)) {
     throw new HostFormatError('the applied factory is an OFS tree, but factory_state.applied_settings is not set');
+  }
+  // Review of #204: the stored code half is checked against the host file start reads now (it may
+  // have changed since apply): every destination inside `trust.*`, no trust anchor in code.
+  const trust = settingsTrustProblems((applied as AppliedSettings).deployment, host.trust);
+  if (trust.length > 0) {
+    throw new HostMergeError(
+      `the applied settings fall outside host.yaml trust: ${trust.map((d) => d.message).join('; ')}`,
+      trust.map((d) => d.path ?? d.file),
+    );
   }
   return { config: mergeHostConfig(host, applied as AppliedSettings, home), format, host, applied };
 }

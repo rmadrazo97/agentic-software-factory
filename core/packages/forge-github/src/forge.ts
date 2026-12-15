@@ -279,6 +279,15 @@ export class GitHubForge implements Forge {
    * plan-ofs WP6b (§9): the files under `prefix` at the default head (or at `at`), read from the
    * mirror with plumbing only; a link or submodule under the folder refuses the read.
    */
+  /** plan-ofs WP6b (§8.1): `git ls-remote` of the one tag, asked of GitHub now (no mirror copy). */
+  async resolveTag(r: Repo, tag: string): Promise<string> {
+    checkRepo(r);
+    if (!isValidBranchName(tag)) throw new ForgeError('not-found', 'not a tag name');
+    const commit = await this.transport.lsRemoteTag(r, tag, await this.auth.installationToken(r, 'read'));
+    if (commit === null || !isSha(commit)) throw new ForgeError('not-found', 'no such tag');
+    return commit;
+  }
+
   async readProtectedTree(r: Repo, prefix: string, at?: string): Promise<ProtectedTree> {
     checkRepo(r);
     if (at !== undefined && !isSha(at)) throw new ForgeError('not-found', 'not a commit SHA');

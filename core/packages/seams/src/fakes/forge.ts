@@ -504,6 +504,20 @@ export class FakeForge implements Forge {
   }
 
   /** plan-ofs WP6b: the files under `prefix` at the head, or at `at` (which must be in the repo). */
+  async resolveTag(r: Repo, tag: string): Promise<string> {
+    const s = this.state(r);
+    if (!isValidRefName(tag)) throw new ForgeError('not-found', 'not a tag name');
+    const sha = await git(['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`], {
+      gitDir: s.origin,
+      check: false,
+    });
+    const commit = sha.stdout.trim();
+    if (sha.code !== 0 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) {
+      throw new ForgeError('not-found', 'no such tag');
+    }
+    return commit;
+  }
+
   async readProtectedTree(r: Repo, prefix: string, at?: string): Promise<ProtectedTree> {
     const s = this.state(r);
     let commit: string;

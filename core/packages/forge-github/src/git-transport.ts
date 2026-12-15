@@ -93,6 +93,29 @@ export class GitTransport {
   }
 
   /**
+   * plan-ofs WP6b (§8.1): the commit `refs/tags/<tag>` points at on the remote now (peeled), or null
+   * when the remote has no such tag. Reads no object and writes nothing. The caller checks the name.
+   */
+  async lsRemoteTag(r: Repo, tag: string, token: string): Promise<string | null> {
+    const ref = `refs/tags/${tag}`;
+    const res = await git([...this.safeArgs(), 'ls-remote', this.remoteUrl(r), ref, `${ref}^{}`], {
+      env: this.authEnv(token),
+      check: false,
+    });
+    if (res.code !== 0) throw new ForgeError('unavailable', 'ls-remote failed');
+    let direct: string | null = null;
+    let peeled: string | null = null;
+    for (const line of res.stdout.split('\n')) {
+      const [sha, name] = line.split('\t');
+      if (!sha || !name) continue;
+      if (name === ref) direct = sha;
+      else if (name === `${ref}^{}`) peeled = sha;
+    }
+    // An annotated tag lists its tag object and, peeled, the commit; a lightweight one the commit.
+    return peeled ?? direct;
+  }
+
+  /**
    * #4: fetches the objects of `refs/tags/<tag>` into `gitDir`, writing no ref (the mirror's refs
    * stay heads only); false if the remote does not have the tag. The caller checks the name.
    */
