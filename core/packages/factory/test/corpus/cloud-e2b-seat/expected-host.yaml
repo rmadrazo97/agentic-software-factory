@@ -51,7 +51,7 @@ trust:
     - bucket: acme-client-asf-dump
       region: eu-west-1
       recipients:
-        - age1qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54kh
+        - age1qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce
   pageOrigins:
     - https://pages.vendor.example
     - https://alerts.acme-client.example

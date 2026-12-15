@@ -290,6 +290,10 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
   const secrets: Record<string, Binding> = {};
   const secretMoves: SecretMove[] = [];
   const bind = (name: string, b: Binding): void => {
+    if (Object.hasOwn(secrets, name)) {
+      problems.add(`host.yaml:secrets.${name}`, 'two legacy secrets derive the same binding name; rename one');
+      return;
+    }
     secrets[name] = Object.fromEntries(Object.entries(b).filter(([, v]) => v !== undefined)) as unknown as Binding;
   };
 
@@ -741,13 +745,15 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
   // slack.yaml (row 40): workspace and user → host; the inline tokens → their own files.
   if (isObj(host.slack)) {
     const slackPath = host.slackPath ?? '~/.config/asf/slack.yaml';
+    // The token files go beside slack.yaml (an instance's own folder for a named instance).
+    const keysDir = `${slackPath.slice(0, Math.max(slackPath.lastIndexOf('/'), 0)) || '.'}/keys`;
     const s = host.slack;
     const slack: Obj = {};
     for (const k of ['workspaceId', 'userId', 'acceptUrl']) put(slack, k, s[k]);
     hostDoc.slack = slack;
     for (const [key, fixed, to] of [
-      ['botToken', FIXED_SECRET_NAMES.slackDoorBot, '~/.config/asf/keys/slack-door-bot'],
-      ['appToken', FIXED_SECRET_NAMES.slackDoorApp, '~/.config/asf/keys/slack-door-app'],
+      ['botToken', FIXED_SECRET_NAMES.slackDoorBot, `${keysDir}/slack-door-bot`],
+      ['appToken', FIXED_SECRET_NAMES.slackDoorApp, `${keysDir}/slack-door-app`],
     ] as const) {
       if (!has(s, key)) continue;
       bind(fixed.name, { file: to, use: fixed.use });

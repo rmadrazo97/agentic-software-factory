@@ -2,5 +2,6 @@
   "description": "A local install as setup writes it and the owner grows it: local mode, the seat route, 2 live steps with a slot VM, core and visual pinned from a folder of one repo, two apps (MAP readers, tracker, toolchains incl. postgres, app skills incl. visual:*, a local skill), ciRunners, an onboarding report, oauth with spikeS3.mcpAuthMode, Ask on, the Slack DM door and setup state. A named instance's own paths.",
   "controlRepo": "octo-owner/factory-control",
   "source": "named feature tree (§14.1: local mode with 2 live steps, seat route, app skills, local skills, toolchains, MAP readers, tracker, ciRunners)",
-  "rows": [1, 3, 6, 7, 8, 9, 10, 21, 30, 32, 33, 34, 35, 36, 37, 39, 40]
+  "rows": [1, 3, 6, 7, 8, 9, 10, 21, 30, 32, 33, 34, 35, 36, 37, 39, 40],
+  "slackPath": "/home/fake/.config/asf/instances/work/slack.yaml"
 }

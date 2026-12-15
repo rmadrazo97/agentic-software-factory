@@ -110,7 +110,7 @@ x-asf:
       prefix: asf/nightly
       region: eu-west-1
       recipients:
-        - age1qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54kh
+        - age1qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce
       at: 02:30
     pages:
       ours:

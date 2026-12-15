@@ -8,12 +8,13 @@
 // enabled once WP2b merges. Both modules are loaded with a computed `import()`, so this file
 // type-checks and builds before they exist. What can run today runs in corpus.test.ts: the legacy
 // side loads, convert reproduces the goldens, and the host split round-trips service.yaml.
-import { readFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { EffectiveConfig } from '@asf/api';
 import { validateFactory } from '@asf/spec';
 import { describe, expect, it } from 'vitest';
-import { parse } from 'yaml';
+import { parse, stringify } from 'yaml';
 import { normaliseLegacyServiceConfig, PARITY_COMMIT, PARITY_IGNORED_PATHS, parityDiff } from './parity.js';
 import { controlRepoOf, corpusNames, readCorpusEntry, readDir } from './testing/corpus.js';
 
@@ -34,7 +35,8 @@ interface Wp2bApi {
 
 /** The legacy service config parser (`@asf/service`), loaded only when the suite runs. */
 interface LegacyServiceApi {
-  parseServiceConfig(raw: unknown): unknown;
+  /** Today's loader: it fills the default token paths and the pack cache, and expands `~`. */
+  loadServiceConfig(path: string, home?: string): Promise<unknown>;
 }
 
 // Computed specifiers: no build-time dependency on modules that do not exist yet (WP2b) or that
@@ -80,7 +82,11 @@ describe.skip('parity: legacy inputs vs migrated inputs (plan-ofs §1.4 item 2)'
       const b = wp2b.fromOfs({ files: ofsFiles, commit: PARITY_COMMIT, controlRepo });
       expect(b.ok).toBe(true);
       if (!b.ok) return;
-      const a = normaliseLegacyServiceConfig((await loadService()).parseServiceConfig(e.host.service));
+      // The fake service.yaml goes to a 0600 file in a temp folder: the loader reads only such files.
+      const file = join(mkdtempSync(join(tmpdir(), 'asf-parity-')), 'service.yaml');
+      writeFileSync(file, stringify(e.host.service));
+      chmodSync(file, 0o600);
+      const a = normaliseLegacyServiceConfig(await (await loadService()).loadServiceConfig(file, '/home/fake'));
       expect(parityDiff(a, wp2b.mergeHost(b.codeHalf, host))).toEqual([]);
     });
 

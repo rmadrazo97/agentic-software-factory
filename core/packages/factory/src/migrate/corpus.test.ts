@@ -5,6 +5,7 @@
 // `UPDATE_CORPUS=1` rewrites the goldens; review the diff before committing it.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { DeploySchema } from '@asf/api';
 import { loadOfsTree, memoryTreeFs } from '@asf/ofs';
 import { validateFactory } from '@asf/spec';
 import { describe, expect, it } from 'vitest';
@@ -13,9 +14,11 @@ import { checkLayout } from '../fixed.js';
 import { checkProfile, type ProfileDocId } from '../profile-table.js';
 import { checkXAsf, type XAsfSchemaFile } from '../schemas.js';
 import { convertLegacy } from './convert.js';
-import { foldMcpAuthMode, PARITY_COMMIT } from './parity.js';
+import { foldMcpAuthMode, PARITY_COMMIT, parityDiff } from './parity.js';
+import { hookSecretName, serviceSecretName } from './secret-names.js';
 import {
   type CorpusEntry,
+  canonicalOrder,
   controlRepoOf,
   corpusNames,
   parseTreeFiles,
@@ -49,6 +52,14 @@ const ROWS_OUTSIDE_THE_FILES: Readonly<Record<number, string>> = {
   46: 'GitHub App installation: a drift check (WP7d)',
   48: 'store control tables: records, unchanged',
 };
+
+/** The binding name of a legacy service-secret registry entry (§11.1 step 4). */
+function serviceBindingName(entry: Obj, sources: Obj[]): string {
+  const source = sources.find((s) => s.secret === entry.name);
+  return entry.kind === 'hook-secret' && source
+    ? hookSecretName(String(source.name))
+    : serviceSecretName(String(entry.name));
+}
 
 function legacyFilesMap(e: CorpusEntry): Map<string, Buffer | null> {
   return new Map([...e.legacyFiles].map(([p, t]) => [`.factory/${p}`, Buffer.from(t)]));
@@ -134,6 +145,17 @@ describe.each(names)('corpus entry %s', (name) => {
     expect(report.config === null).toBe(e.meta.legacyProblems !== undefined);
   });
 
+  it("the service.yaml deploy block is valid for today's DeploySchema (@asf/api)", () => {
+    const deploy = (e.host.service as Record<string, unknown>).deploy as Record<string, unknown> | undefined;
+    if (deploy === undefined) return;
+    // The service's preprocess (service/src/config.ts localDeployDefaults, decision 80): local mode
+    // with no sandbox or proxy key reads them as null. The whole file was also checked once with the
+    // service's loadServiceConfig while the corpus was written (the factory may not import it).
+    const local = deploy.mode === 'local' ? { sandbox: null, proxy: null } : {};
+    const r = DeploySchema.safeParse({ ...local, ...deploy });
+    expect(r.success ? [] : r.error.issues.map((i) => i.path.join('.'))).toEqual([]);
+  });
+
   it('convert reproduces the goldens (expected-ofs, expected-host.yaml, expected-report.json)', () => {
     const r = convertLegacy(e.tree, e.host, { controlRepo: controlRepoOf(e.meta) });
     const files = renderTree(r.tree);
@@ -154,7 +176,17 @@ describe.each(names)('corpus entry %s', (name) => {
   it('the host split keeps every service.yaml value (goldens → service.yaml round trip)', () => {
     const tree = parseTreeFiles(readDir(expectedDir));
     const host = parse(readFileSync(join(e.dir, 'expected-host.yaml'), 'utf8')) as Obj;
-    expect(reassembleServiceYaml(tree, host)).toEqual(foldMcpAuthMode(e.host.service));
+    const legacy = foldMcpAuthMode(e.host.service);
+    if (!e.meta.orderLost) {
+      expect(reassembleServiceYaml(tree, host)).toEqual(legacy);
+      return;
+    }
+    // Every value is kept; only the order of the listed arrays is not (asked in the PR).
+    const canonical = canonicalOrder(legacy, serviceBindingName);
+    expect(reassembleServiceYaml(tree, host)).toEqual(canonical);
+    expect(parityDiff(legacy, canonical).map((p) => p.replace(/\.\d+(\..*)?$/, ''))).toEqual(
+      expect.arrayContaining(e.meta.orderLost),
+    );
   });
 
   it('the converted tree gives exactly the pinned OFS and profile diagnostics', () => {

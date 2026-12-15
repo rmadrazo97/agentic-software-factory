@@ -1,0 +1,120 @@
+# Fake values only (plan-ofs §14.1): no real install's names, ids, keys or paths.
+controlRepo: octo-owner/my-app
+owner:
+  login: octo-owner
+  id: 1001
+githubApp:
+  appId: 4242
+  clientId: Iv1.fakeclient0001
+  privateKeyPath: /home/fake/.config/asf/github-app.pem
+identityApp:
+  clientId: Iv1.fakeident0001
+  kind: github-app
+postgres:
+  url: postgres:///asf?host=/var/run/postgresql
+vm:
+  sshTarget: asf-ctl@lima-asf
+  sshKeyPath: /home/fake/.config/asf/vm-key
+  sshConfigPath: /home/fake/.config/asf/ssh-config
+harnessBinaryPath: /opt/asf/harness/2.1.7/bin/claude
+extraUsageOffConfirmedAt: null
+apiTokenPath: /home/fake/.config/asf/api-token
+deploy:
+  mode: local
+  clientWork: false
+  credentials:
+    - name: gh-events
+      kind: hook-secret
+      file: /home/fake/.config/asf/keys/gh-events
+      owner: ops
+      rotatesOn: on-departure
+      production: false
+    - name: alerts-c
+      kind: hook-secret
+      file: /home/fake/.config/asf/keys/alerts-c
+      owner: ops
+      rotatesOn: on-departure
+      production: false
+    - name: alerts-b
+      kind: hook-secret
+      file: /home/fake/.config/asf/keys/alerts-b
+      owner: ops
+      rotatesOn: "2027-01-31"
+      production: false
+    - name: alerts-a
+      kind: hook-secret
+      file: /home/fake/.config/asf/keys/alerts-a
+      owner: ops
+      rotatesOn: on-departure
+      production: false
+    - name: npm-read
+      file: /home/fake/.config/asf/keys/npm-read
+      owner: ops
+      rotatesOn: on-departure
+      production: false
+      host: registry.npmjs.org
+      methods:
+        - GET
+      pathPrefixes:
+        - /
+      header: authorization
+  hooks:
+    listen:
+      host: 127.0.0.1
+      port: 7464
+    sources:
+      - name: gh-events
+        kind: github
+        secret: gh-events
+        replayRetentionHours: 96
+      - name: alerts-c
+        kind: alert
+        secret: alerts-c
+        app: my-app
+        lane: scripts-two
+        windowSeconds: 120
+        perHour: 30
+        maxBodyBytes: 4096
+      - name: alerts-b
+        kind: alert
+        secret: alerts-b
+        auth: token
+        app: my-app
+        lane: scripts-two
+        fields:
+          app:
+            kind: id
+            required: true
+          rule:
+            kind: id
+            required: true
+          severity:
+            kind: id
+            required: true
+          count:
+            kind: number
+            required: true
+          window:
+            kind: number
+            required: true
+          alert_id:
+            kind: id
+            required: true
+      - name: alerts-a
+        kind: alert
+        secret: alerts-a
+        app: my-app
+        lane: logs-one
+        caps:
+          perRuleHour: 1
+          perHour: 4
+          perDay: 12
+  depWatch:
+    hourUtc: 4
+    osv: true
+    privatePrefixes:
+      - "@octo/"
+    scannerDigest: sha256:5555555555555555555555555555555555555555555555555555555555555555
+  schedules:
+    nightly-deps: 0 3 * * *
+  ask: false

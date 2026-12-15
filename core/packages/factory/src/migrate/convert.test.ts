@@ -450,13 +450,65 @@ describe('convertLegacy: the host split (§7.1, §7.2, §7.3)', () => {
       {
         binding: 'ASF_SLACK_DOOR_BOT_TOKEN',
         from: { file: '/home/fake/.config/asf/slack.yaml', key: 'botToken' },
-        to: '~/.config/asf/keys/slack-door-bot',
+        to: '/home/fake/.config/asf/keys/slack-door-bot',
       },
       {
         binding: 'ASF_SLACK_DOOR_APP_TOKEN',
         from: { file: '/home/fake/.config/asf/slack.yaml', key: 'appToken' },
-        to: '~/.config/asf/keys/slack-door-app',
+        to: '/home/fake/.config/asf/keys/slack-door-app',
       },
+    ]);
+  });
+
+  it("a named instance's Slack tokens move into that instance's own keys folder", () => {
+    const slack = { workspaceId: 'TA1', botToken: 'xoxb-2-not-real' };
+    const r = convert(tree(), {
+      service: service(),
+      slack,
+      slackPath: '/home/fake/.config/asf/instances/work/slack.yaml',
+    });
+    expect(r.secretMoves.map((m) => m.to)).toEqual(['/home/fake/.config/asf/instances/work/keys/slack-door-bot']);
+    expect((r.host.secrets as Obj).ASF_SLACK_DOOR_BOT_TOKEN).toEqual({
+      file: '/home/fake/.config/asf/instances/work/keys/slack-door-bot',
+      use: 'slack-bot',
+    });
+  });
+
+  it('refuses two legacy secrets that derive the same binding name', () => {
+    const t = tree((d) => {
+      pspec(d).apps = { 'my-app': { triggers: ['request'], credentials: ['npm'] } };
+    });
+    const credentials = [
+      { name: 'npm', file: '/k/a', owner: 'o', rotatesOn: 'on-departure', production: false, host: 'h.example' },
+      {
+        name: 'npm-token',
+        kind: 'slack-bot-token',
+        file: '/k/b',
+        owner: 'o',
+        rotatesOn: 'on-departure',
+        production: false,
+      },
+      {
+        name: 'e2b-api-key',
+        kind: 'slack-app-token',
+        file: '/k/c',
+        owner: 'o',
+        rotatesOn: 'on-departure',
+        production: false,
+      },
+    ];
+    const sandbox = {
+      adapter: 'e2b',
+      e2bUrl: 'http://10.0.0.5:3000',
+      apiKeyPath: '/k/e2b',
+      templateId: 't',
+      templateDigest: 'd',
+      maxConcurrent: 1,
+      mirrors: [],
+    };
+    expect(problemsOf(() => convert(t, { service: service({ deploy: { credentials, sandbox } }) }))).toEqual([
+      'host.yaml:secrets.NPM_TOKEN: two legacy secrets derive the same binding name; rename one',
+      'host.yaml:secrets.E2B_API_KEY: two legacy secrets derive the same binding name; rename one',
     ]);
   });
 

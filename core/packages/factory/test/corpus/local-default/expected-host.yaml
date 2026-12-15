@@ -45,10 +45,10 @@ secrets:
     file: /home/fake/.config/asf/instances/work/api-token-slack
     use: door-slack
   ASF_SLACK_DOOR_APP_TOKEN:
-    file: ~/.config/asf/keys/slack-door-app
+    file: /home/fake/.config/asf/instances/work/keys/slack-door-app
     use: slack-app
   ASF_SLACK_DOOR_BOT_TOKEN:
-    file: ~/.config/asf/keys/slack-door-bot
+    file: /home/fake/.config/asf/instances/work/keys/slack-door-bot
     use: slack-bot
   GITHUB_APP_PRIVATE_KEY:
     file: /home/fake/.config/asf/instances/work/github-app.pem

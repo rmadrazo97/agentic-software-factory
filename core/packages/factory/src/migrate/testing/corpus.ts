@@ -30,6 +30,13 @@ export interface CorpusMeta {
    * the tree is valid. `factory migrate` refuses such a tree (§11.1 step 1); `convert` still runs.
    */
   legacyProblems?: string[];
+  /** Where the fake install keeps `slack.yaml` (default `~/.config/asf/slack.yaml`). */
+  slackPath?: string;
+  /**
+   * Legacy arrays whose order the OFS tree does not keep (asked in the PR, §16): the round trip
+   * gives them back in the canonical order (`canonicalOrder`), and the test proves they differ.
+   */
+  orderLost?: string[];
 }
 
 export interface CorpusEntry {
@@ -79,7 +86,10 @@ export function readCorpusEntry(name: string): CorpusEntry {
   const slackPath = join(dir, 'slack.yaml');
   const setupDir = join(dir, 'setup');
   const host: LegacyHost = { service: yamlOf(serviceText) };
-  if (exists(slackPath)) host.slack = { ...(yamlOf(readFileSync(slackPath, 'utf8')) as Obj), ...FAKE_SLACK_TOKENS };
+  if (exists(slackPath)) {
+    host.slack = { ...(yamlOf(readFileSync(slackPath, 'utf8')) as Obj), ...FAKE_SLACK_TOKENS };
+    if (meta.slackPath) host.slackPath = meta.slackPath;
+  }
   if (exists(setupDir)) {
     host.setupState = Object.fromEntries([...readDir(setupDir)].map(([k, v]) => [k, v.trim()]));
   }
@@ -164,6 +174,29 @@ export function parseTreeFiles(files: ReadonlyMap<string, string>): OfsTreeDocs 
 }
 
 // ---- the inverse of the host split ----
+
+/**
+ * The order `reassembleServiceYaml` gives the two split arrays: `deploy.credentials` run entries
+ * first (in their order), then service secrets by binding name; `deploy.hooks.sources` by name (one
+ * webhook file each). Applied to a raw `service.yaml` (a copy) to show what order is lost.
+ */
+export function canonicalOrder(service: unknown, bindingOf: (entry: Obj, sources: Obj[]) => string): unknown {
+  const s = structuredClone(service) as Obj;
+  const d = isObj(s.deploy) ? s.deploy : {};
+  const sources = isObj(d.hooks) && Array.isArray(d.hooks.sources) ? (d.hooks.sources as Obj[]) : [];
+  if (Array.isArray(d.credentials)) {
+    const all = d.credentials as Obj[];
+    const run = all.filter((c) => c.kind === undefined || c.kind === 'run');
+    const svc = all
+      .filter((c) => !(c.kind === undefined || c.kind === 'run'))
+      .sort((a, b) => bindingOf(a, sources).localeCompare(bindingOf(b, sources)));
+    d.credentials = [...run, ...svc];
+  }
+  if (isObj(d.hooks) && Array.isArray(d.hooks.sources)) {
+    d.hooks.sources = [...sources].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  }
+  return s;
+}
 
 const o = (v: unknown): Obj => (isObj(v) ? v : {});
 function put(x: Obj, k: string, v: unknown): void {
