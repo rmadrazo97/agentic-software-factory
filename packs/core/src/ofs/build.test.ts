@@ -81,6 +81,23 @@ describe('plan-ofs §6.5: each stage composes its kit (KIT_COMPOSITION, SESSION_
       ]);
     });
 
+    it('a security scan stage that is not the add-on kit', () => {
+      const sec = join(tmp, 'security', 'ofs', 'blueprint.yaml');
+      const text = readFileSync(sec, 'utf8');
+      writeFileSync(
+        sec,
+        text.replace(
+          'compose: [prompt, body, "skill:security-scan"]',
+          'compose: [prompt, body, "skill:security-log-triage"]',
+        ),
+      );
+      writeFileSync(fragment, original);
+      expect(buildOfs(tmp).problems).toEqual([
+        'security: stage scan-scanner composes ["prompt","body","skill:security-log-triage"]; its kit is ["prompt","body","skill:security-scan"]',
+      ]);
+      writeFileSync(sec, text);
+    });
+
     it("a stage's prompt file", () => {
       writeFileSync(
         fragment,

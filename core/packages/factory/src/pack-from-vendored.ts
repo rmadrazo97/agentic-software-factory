@@ -253,6 +253,13 @@ function readWorkers(r: Reader): Map<string, Worker> {
       r.bad(file, `${file}: x-asf.tools is a list of names`);
       continue;
     }
+    if (typeof x.agentRef === 'string') {
+      const twin = [...out.values()].find((w) => w.agentRef === x.agentRef);
+      if (twin) {
+        r.bad(file, `${file}: x-asf.agentRef ${x.agentRef} is also ${twin.file}'s; an agent has one worker`);
+        continue;
+      }
+    }
     out.set(m[1] as string, {
       name: m[1] as string,
       file,
@@ -263,6 +270,21 @@ function readWorkers(r: Reader): Map<string, Worker> {
     });
   }
   return out;
+}
+
+/**
+ * A skill directory name vendored in more than one place (`skills/<n>/`, `workers/<w>/skills/<n>/`):
+ * which copy a stage or `CorePack.skills` reads would depend on the order, so the pack is refused.
+ */
+function checkSkillDirs(r: Reader): void {
+  const seen = new Map<string, string>();
+  for (const file of r.paths()) {
+    const m = /^(?:workers\/[^/]+\/)?skills\/([^/]+)\/SKILL\.md$/.exec(file);
+    if (!m) continue;
+    const had = seen.get(m[1] as string);
+    if (had) r.bad(file, `${file}: the skill ${m[1]} is also vendored at ${had}; a skill has one directory`);
+    else seen.set(m[1] as string, file);
+  }
 }
 
 interface Stage {
@@ -440,12 +462,15 @@ function coreSkillFile(r: Reader, dir: string): string | undefined {
  */
 export function corePackFromVendored(files: VendoredFiles, pin: VendoredPin | null): PackFromVendoredResult<CorePack> {
   const r = new Reader(files);
+  checkSkillDirs(r);
   const workers = new Map([...readWorkers(r)].filter(([, w]) => w.pack === 'core'));
   const stages = readStages(r, 'core');
   const where = vendoredBlueprint('core');
   const stage = (name: string): string | null => {
     const s = stages?.get(name);
     if (!s) return r.bad(where, `the core fragment has no stage ${name}`);
+    // A stage a CorePack field is built from must send its kit: an empty compose would leave it out.
+    if (s.compose.length === 0) return r.bad(where, `stage ${name} composes nothing; its kit text is required`);
     return composeStage(r, s, workers, CORE_TRIM, where);
   };
 
@@ -544,8 +569,10 @@ export function addOnPackFromVendored(
     r.bad('factory.lock', `${String(alias)} is not an add-on pack`);
     return { ok: false, diagnostics: r.out };
   }
+  checkSkillDirs(r);
   const agents: Record<string, PackAgent> = {};
-  const own = [...readWorkers(r).values()].filter((w) => w.pack === alias).slice(0, ADD_ON_ENTRIES_MAX);
+  const all = [...readWorkers(r).values()].filter((w) => w.pack === alias);
+  const own = all.slice(0, ADD_ON_ENTRIES_MAX);
   for (const w of own) {
     if (!NAME_RE.test(w.name) || w.agentRef !== `${alias}:${w.name}`) {
       r.bad(w.file, `${w.file}: x-asf.agentRef is ${alias}:${w.name}`);
@@ -574,6 +601,9 @@ export function addOnPackFromVendored(
     const body = r.skill(file, ADD_ON_TRIM);
     if (body !== null) skills[name] = Object.freeze({ name: `${alias}:${name}`, body: `${body}\n` });
   }
+  // As `loadAddOnPack`: at most ADD_ON_ENTRIES_MAX of each, so at most twice that in all.
+  if (all.length + skillFiles.length > 2 * ADD_ON_ENTRIES_MAX)
+    r.bad(prefix, `the ${alias} pack vendors too many workers or skills`);
   if (own.length + skillFiles.length === 0) r.bad(prefix, `the ${alias} pack vendors no worker and no skill`);
   if (r.out.length > 0) return { ok: false, diagnostics: r.out };
   return {
@@ -643,8 +673,11 @@ function lockProblems(files: VendoredFiles, lock: VendoredLock): FactoryDiagnost
  * Every pinned pack from the vendored tree and lock v2 (§8.6): `CorePack` and each pinned add-on's
  * `AddOnPackContents`. A lock-listed file that changed, or any pack that does not read, refuses all.
  */
-export function packFromVendored(files: VendoredFiles, lock: VendoredLock): PackFromVendoredResult<VendoredPacks> {
-  const changed = lockProblems(files, lock);
+export function packFromVendored(all: VendoredFiles, lock: VendoredLock): PackFromVendoredResult<VendoredPacks> {
+  // Only lock-listed files are read: a file nothing vouches for can never stand in for pack content.
+  const listed = new Set(Object.values(lock.packs).flatMap((p) => Object.keys(p?.files ?? {})));
+  const files: VendoredFiles = new Map([...all].filter(([path]) => listed.has(path)));
+  const changed = lockProblems(all, lock);
   if (changed.length > 0) return { ok: false, diagnostics: changed };
   const out: FactoryDiagnostic[] = [];
   const core = corePackFromVendored(files, lock.packs.core);

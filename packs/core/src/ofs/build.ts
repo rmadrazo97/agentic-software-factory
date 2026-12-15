@@ -399,6 +399,14 @@ function addOnSkills(pack: string, dir: string, out: Map<string, string>, proble
   return names.sort();
 }
 
+/**
+ * The security workers whose skill has another name (`@asf/spec` `ADD_ON_AGENT_SKILLS`, restated:
+ * this package does not import the legacy reader).
+ */
+const ADD_ON_AGENT_SKILLS: Readonly<Record<string, string>> = { scanner: 'scan' };
+/** Core's scan rules, the prompt of every add-on scan stage. */
+const SCAN_STAGE_FILE = 'stages/scan.md';
+
 function buildSecurity(dir: string, problems: string[]): Map<string, string> {
   const out = new Map<string, string>();
   const workers: string[] = [];
@@ -413,6 +421,21 @@ function buildSecurity(dir: string, problems: string[]): Map<string, string> {
     workers.push(name);
   }
   const skills = addOnSkills('security', dir, out, problems);
+  // Each scan stage composes the add-on kit (`addOnKitText`): core's scan rules, the worker's card,
+  // then its skill (`ADD_ON_AGENT_SKILLS`: the scanner reads `scan`, the others their own name).
+  for (const [name, stage] of Object.entries(readFragment(dir))) {
+    const worker = String(stage.worker);
+    const skill = `security-${ADD_ON_AGENT_SKILLS[worker] ?? worker}`;
+    const want = ['prompt', 'body', `skill:${skill}`];
+    if (!workers.includes(worker)) problems.push(`security: stage ${name}'s worker ${worker} is not a security worker`);
+    if (!skills.includes(skill)) problems.push(`security: stage ${name} needs the skill ${skill}`);
+    if (!same(stage['x-asf']?.compose, want)) {
+      const got = JSON.stringify(stage['x-asf']?.compose);
+      problems.push(`security: stage ${name} composes ${got}; its kit is ${JSON.stringify(want)}`);
+    }
+    if (stage.prompt?.file !== SCAN_STAGE_FILE)
+      problems.push(`security: stage ${name}'s prompt file must be ${SCAN_STAGE_FILE}`);
+  }
   for (const rel of walk(dir, 'templates')) out.set(`x-asf/assets/${rel}`, read(dir, rel));
   out.set(
     PACK_OFS_MANIFEST,
