@@ -1,5 +1,5 @@
 // An onboarding run in review (v0.3 §3.4 steps 5 and 6, invariant 26). The run has two pull
-// requests: the app repo's (`runs.pr_number`, `AGENTS.md` only) and the control repo's
+// requests: the app repo’s (`runs.pr_number`, `AGENTS.md` and the context seed only) and the control repo’s
 // (written by the service; its number as `controlPrOf` finds it). Both get full review and the service merges
 // neither: no verify or fix step runs, and the forge's `merge` is never called from here. The run
 // is `done` when both are merged by a person, `cancelled (closed)` when either is closed. Any fact
