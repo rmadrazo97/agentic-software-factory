@@ -1,18 +1,22 @@
 // plan-ofs §1.4 item 2, §14.1 (WP2c): parity over the whole corpus. For every entry the pair
 // (EffectiveConfig, the full parsed service config) from the legacy inputs deep-equals the pair from
 // the migrated inputs, after `normaliseForParity` on both sides (secret file paths are compared as
-// paths) and `PARITY_IGNORED_PATHS` (each line of which names the owner question that would remove it). An entry the legacy loader refuses
-// is refused on the OFS side too.
+// paths) and `PARITY_IGNORED_PATHS` (each line of which names the owner question that would remove
+// it). An entry the legacy loader refuses is refused on the OFS side too: by the tree load
+// (`effectiveFromOfs`) or by the pin check of the `factory install` that follows (WP5 `checkPins`).
 //
-// Both sides load at the fake commit. The OFS side's locked packs are the legacy side's (lock v2
-// and `packFromVendored` are WP4/WP5), and its workers are stand-ins (see `support/ofs-parity.ts`).
+// Both sides load at the fake commit. The OFS side's locked packs are the legacy side's (the tree is
+// not installed here, so there is no lock v2 to read them from), and its workers are stand-ins (see
+// `support/ofs-parity.ts`).
 import {
   applyParityIgnores,
+  checkPins,
   codeSettingsFromOfs,
   effectiveFromOfs,
   normaliseForParity,
   PARITY_COMMIT,
   PARITY_IGNORED_PATHS,
+  packsAllowOf,
   parityDiff,
 } from '@asf/factory';
 import { loadServiceConfig } from '@asf/service';
@@ -50,13 +54,26 @@ const PENDING_PROFILE_ERRORS: Readonly<Record<string, Readonly<Record<string, st
 };
 
 /**
- * Legacy refusals the OFS side cannot make yet, by corpus entry, each naming what would add it.
- * The entry's EffectiveConfig comparison expects the OFS side to accept until then.
+ * The OFS name of a legacy rule that `factory install` checks (WP5 `checkPins`, §8.4 steps 1–2)
+ * rather than the tree load: the legacy resolver refused an unallowed pack URL at load.
  */
-const PENDING_REFUSALS: Readonly<Record<string, string>> = {
-  'e2e-ah-pack-url':
-    'WP5: @asf/factory has no pack resolution yet (packs.allow is checked when lock v2 pins and re-verifies the packs)',
+const INSTALL_CODE_OF_LEGACY: Readonly<Record<string, string>> = {
+  'lock-pack-not-allowed': 'resolve.pack-not-allowed',
 };
+
+/** The pins `factory install` checks before any fetch: `x-asf.packs` and the effective `packs.allow`. */
+function pinProblems(factory: Obj): string[] {
+  const xa = (factory['x-asf'] ?? {}) as Obj;
+  const packs = (xa.packs ?? {}) as Record<string, Obj>;
+  const pins = Object.entries(packs).map(([alias, p]) => ({
+    alias,
+    git: String(p.git ?? ''),
+    ref: String(p.ref ?? ''),
+    ...(typeof p.path === 'string' ? { path: p.path } : {}),
+  }));
+  const policy = (xa.policy ?? {}) as { packs?: { allow?: string[] } };
+  return checkPins(pins, packsAllowOf(policy.packs?.allow)).map((d) => INSTALL_CODE_OF_LEGACY[d.code] ?? d.code);
+}
 
 describe.each(corpusNames())('parity: corpus entry %s', (name) => {
   const e = readParityEntry(name);
@@ -89,12 +106,14 @@ describe.each(corpusNames())('parity: corpus entry %s', (name) => {
         }
       : { pack: null };
     const b = effectiveFromOfs(ofs.tree, { commit: PARITY_COMMIT, controlRepo: e.controlRepo, packs });
+    // The migrated tree's next step is `factory install`, whose pin check makes the pack refusals.
+    const install = pinProblems(parse(ofsFiles.get('factory.yaml') ?? '') as Obj);
     if (e.meta.legacyProblems) {
-      expect(b.ok).toBe(Object.hasOwn(PENDING_REFUSALS, name));
-      // WP2b's guardrail codes are the legacy rule names.
-      if (!b.ok) expect(b.problems.map((p) => p.code)).toEqual(e.meta.legacyProblems);
+      // WP2b's guardrail codes are the legacy rule names; install's are mapped above.
+      expect([...(b.ok ? [] : b.problems.map((p) => p.code)), ...install]).toEqual(e.meta.legacyProblems);
       return;
     }
+    expect(install).toEqual([]);
     if (!b.ok) throw new Error(`refused: ${b.problems.map((p) => `${p.code} ${p.file}`).join(', ')}`);
     expect(
       parityDiff(applyParityIgnores({ effective: a }, name), applyParityIgnores({ effective: b.config }, name)),
@@ -152,6 +171,5 @@ describe('parity: the set-aside differences', () => {
     for (const ig of PARITY_IGNORED_PATHS) expect(ig.question).toMatch(/^Q\d+: /);
     for (const rows of Object.values(PENDING_PROFILE_ERRORS))
       for (const q of Object.values(rows)) expect(q).toMatch(/^Q\d+: /);
-    for (const q of Object.values(PENDING_REFUSALS)) expect(q).toMatch(/^WP\d+: /);
   });
 });
