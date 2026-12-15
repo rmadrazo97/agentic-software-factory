@@ -16,6 +16,7 @@
       "!pnpm-lock.yaml",
       "!packages/spec/src/generated",
       "!packages/ofs/vendor",
+      "!packages/spec/src/testing/fixtures/examples-legacy",
       "!.build"
     ]
   },
