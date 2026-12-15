@@ -680,6 +680,6 @@ export function prBody(i: {
       ? 'Secret scan: the service ran the fixed rules itself over every blob of the repo’s tree at the run’s start commit and found nothing.'
       : `Secret scan: the service ran the fixed rules itself over every blob of the repo’s tree at the run’s start commit and found nothing outside the fixture paths your policy declares for this repo (\`onboarding.secretScan\`); in them it counted ${i.fixtureHits.length === 0 ? 'no hits' : hitsText(i.fixtureHits)}. The onboarding report lists the globs and their reason.`,
     'Written by the service from the onboard step’s report. The level is the agent’s report of the fixed scripts’ output: a claim, checked by you when you merge.',
-    'The service merges neither onboarding pull request. The app goes live when this one and the app repo’s `AGENTS.md` pull request are both merged.',
+    'The service merges neither onboarding pull request. The app goes live when this one and the app repo’s `AGENTS.md` pull request (with its first context notes, `context/product.md` and `context/terms.md`, when the agent wrote them) are both merged.',
   ].join('\n');
 }

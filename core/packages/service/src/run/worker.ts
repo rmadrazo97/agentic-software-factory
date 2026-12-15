@@ -102,7 +102,7 @@ import { answersFor, wasParked } from './parked.js';
 import { SandboxStartRefused, StepDeferred } from './places.js';
 import { deferRun } from './proxy-lost.js';
 import { type Refusal, refusalsOf } from './refusals.js';
-import { AGENTS_MD_LINES_MAX, CONTEXT_SEED, checkWriteScope } from './scope.js';
+import { type AddOnly, AGENTS_MD_LINES_MAX, CONTEXT_SEED, checkWriteScope, seedExistingIn } from './scope.js';
 import { keepReport, putBackIn } from './short-memory.js';
 
 type StartReady = Extract<StartCheckResult, { ok: true }>;
@@ -1170,7 +1170,7 @@ export class Worker {
     }
     const checked = await this.scopeChecked(run, c, commit, res.worktree, scope, {
       agentsMdLinesMax: AGENTS_MD_LINES_MAX,
-      addOnly: CONTEXT_SEED,
+      seed: CONTEXT_SEED,
     });
     if (checked === 'ended') return;
     // Lifecycle review L4: nothing changed and nothing pushed before: there is nothing to review,
@@ -1350,31 +1350,44 @@ export class Worker {
     commit: string,
     worktree: Readable,
     scope: readonly string[],
-    limits: Parameters<typeof checkWriteScope>[3] = {},
+    limits: { agentsMdLinesMax?: number; seed?: Omit<AddOnly, 'existing'> } = {},
   ): Promise<{ worktree: Readable; changed: number } | 'ended'> {
     const ctx = this.ctx();
-    let parent: TarEntry[];
-    try {
-      parent = await readTar(
-        // v1.x fix round (correctness w23 finding 6): a read only; the run's saved view stays.
-        // v1.x MAP: the parent in the run's app view, the one its step's checkout used (executor
-        // `viewApps`), so another app's root held out of the worktree is never read as deleted.
+    // v1.x fix round (correctness w23 finding 6): a read only; the run's saved view stays.
+    // v1.x MAP: the parent in the run's app view, the one its step's checkout used (executor
+    // `viewApps`), so another app's root held out of the worktree is never read as deleted.
+    const read = async (at: string) =>
+      readTar(
         await ctx.publisher.checkout({
           repo: c.repo,
-          commit,
+          commit: at,
           deny: c.config.policy.deny,
           apps: [run.app],
           remember: false,
         }),
       );
+    let parent: TarEntry[];
+    let addOnly: AddOnly | undefined;
+    try {
+      parent = await read(commit);
+      // The context seed may not touch what the app itself had at the run's start; a redo's parent
+      // (the run's pushed head) holds its own earlier seed, which it may write again.
+      if (limits.seed) {
+        const start = commit === run.appCommit ? parent : await read(run.appCommit);
+        addOnly = { ...limits.seed, existing: seedExistingIn(start, limits.seed.paths) };
+      }
     } catch {
       await failRun(ctx, run.id, 'sandbox');
       return 'ended';
     }
-    const r = await checkWriteScope(worktree, parent, scope, limits);
+    const r = await checkWriteScope(worktree, parent, scope, {
+      ...(limits.agentsMdLinesMax === undefined ? {} : { agentsMdLinesMax: limits.agentsMdLinesMax }),
+      ...(addOnly ? { addOnly } : {}),
+    });
     if (r.ok) return { worktree: r.worktree, changed: r.changed };
-    ctx.log.warn('run.write_scope_refused', { runId: run.id, paths: r.paths.length });
-    await failRun(ctx, run.id, r.reason);
+    ctx.log.warn('run.write_scope_refused', { runId: run.id, paths: r.paths.length, check: r.reason });
+    // An overlong seed is `too-large`, as publish names it, and fails the run as publish would.
+    await failRun(ctx, run.id, r.reason === 'too-large' ? publishRefusalReason('too-large') : r.reason);
     return 'ended';
   }
 

@@ -20,9 +20,14 @@ const SEED = {
   'context/terms.md': '# Terms\n\n- Order: one buyer’s purchase, open until it ships.\n',
 };
 
-const STACKS: { name: string; files: Record<string, string> }[] = [
+/**
+ * `label` names the case. The fake agent reports level 2 for both: a real docs-only repo with no
+ * test command lands at level 1 and takes no request until #217, so its level here is scripted.
+ */
+const STACKS: { name: string; label: string; files: Record<string, string> }[] = [
   {
     name: 'orders',
+    label: 'Go app',
     files: {
       'go.mod': 'module example.com/orders\n\ngo 1.22\n',
       'main.go': 'package main\n\nfunc main() {}\n',
@@ -34,6 +39,7 @@ const STACKS: { name: string; files: Record<string, string> }[] = [
   },
   {
     name: 'handbook',
+    label: 'docs-only app (level 2 scripted)',
     files: {
       'README.md': '# Handbook\n\nHow the shop staff work.\n',
       'docs/orders.md': '# Orders\n\nAn order stays open until it ships.\n',
@@ -55,7 +61,7 @@ describe.skipIf(!hasDatabase)('(ct) onboarding seeds the context management syst
   afterAll(dropTemplates);
 
   for (const stack of STACKS) {
-    it(`${stack.name}: the app pull request holds AGENTS.md and the seed; the first request is planned with it`, async () => {
+    it(`${stack.label}: the app pull request holds AGENTS.md and the seed; the first request is planned with it`, async () => {
       const repo: Repo = { owner: OWNER.login, name: stack.name };
       // Both private (the fake forge's default): the app's repo and the tracker's issue repo.
       w = await World.create(`ct${stack.name.slice(0, 2)}`, {

@@ -166,6 +166,8 @@ export const STEP_LIMITS = {
   agentsMdLinesMax: 400,
   /** Each context seed file (`ONBOARD_CONTEXT_SEED`) an `onboard` step adds, in lines *(ours)*. */
   contextSeedLinesMax: 80,
+  /** Each context seed file, in bytes *(ours)*: 80 long lines at most, never a dump. */
+  contextSeedBytesMax: 16_384,
   /** v0.3 §3.4: `OnboardReport.agentsMd` lists at most this many paths. */
   agentsMdFilesMax: 20,
   /** A repo-relative path a step reports (spec paths, `AGENTS.md` paths). */
