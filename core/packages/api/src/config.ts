@@ -333,6 +333,8 @@ export interface EffectivePolicy {
        * read this app's repo. Absent: none (and a pack policy alone can never set it: MAP-2).
        */
       readers?: string[];
+      /** Onboarding level 1 (no test baseline): auto-accept and auto-merge refuse the app. */
+      untested?: true;
     }
   >;
   /**
@@ -481,7 +483,7 @@ export interface EffectiveConfig {
   /**
    * App name → repo. `repo: .` resolves to the control repo. v0.3 §3.4: an app may live in another
    * HTTPS repo of the owner's. `triggers` (v0.3) is `policy.apps.<name>.triggers` copied per app
-   * (level 1 of onboarding: `[]`; level 2: `['request']`); absent means read `policy.apps`, and an
+   * (onboarding levels 1 and 2: `['request']`); absent means read `policy.apps`, and an
    * app absent there allows nothing.
    */
   apps: Record<
@@ -575,7 +577,7 @@ export interface OnboardingRender {
   app: string;
   repo: Repo;
   /**
-   * Sets `Policy.apps.<app>.triggers`: level 1 `[]`, level 2 `['request']`. v0.8: the service's
+   * Sets `Policy.apps.<app>.triggers`: levels 1 and 2 `['request']` (level 1 also `untested`). v0.8: the service's
    * assessed level (1 to 4; `report.level` stays the sandbox's 1 or 2); levels 3 and 4 render
    * `LEVEL_TRIGGERS[level]` (the three event kinds) and the report's level must be `min(level, 2)`.
    */

@@ -284,6 +284,7 @@ const repositoryXAsfRows: ProfileRow[] = [
   e('apps.*.readers[]', VERBATIM),
   e('apps.*.credentials[]', 'run-credential names of x-asf.deployment.credentials'),
   e('apps.*.reviews', VERBATIM),
+  e('apps.*.untested', 'onboarding level 1: no auto-accept, no auto-merge for the app'),
 ];
 
 // ---- x-asf.deployment (leaves of @asf/api CodeDeploySchema; §7.1 says where each field lives) ----

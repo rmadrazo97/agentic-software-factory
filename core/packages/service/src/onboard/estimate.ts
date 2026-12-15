@@ -83,7 +83,7 @@ export function onboardBrief(i: {
     acceptance: [
       `The control-repo pull request adds only apps.${app}, Policy.apps.${app}.triggers and the onboarding report`,
       `The app pull request changes only AGENTS.md files, at most ${STEP_LIMITS.agentsMdLinesMax} lines in all, and may add ${seed}`,
-      'The proposed triggers do not exceed the level: level 1 none, level 2 request',
+      'The proposed triggers do not exceed the level: request at levels 1 and 2',
       'A secret finding opens no pull request',
       ...(i.history ? [ackLine(i.history)] : []),
     ],

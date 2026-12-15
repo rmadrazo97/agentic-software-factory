@@ -124,6 +124,10 @@ export interface AppGate {
    * Required reviews on this app's repo (decision 75). required (the default): the default branch needs one approval and a code owner's review. optional: the client relaxed them on this repo; the CI credential check still wants a pull request, required status checks, no force-push, no deletion and CODEOWNERS, and low-risk auto-merge may merge here. A pack policy cannot set optional.
    */
   reviews?: "required" | "optional";
+  /**
+   * Onboarding level 1: no build and test baseline was shown, so nothing checks this app's changes by tests. Requests still run, but no auto-accept rule accepts a brief for it and auto-merge never merges it: a person accepts and merges each change. Delete the line once the app has tests that pass.
+   */
+  untested?: true;
 }
 /**
  * For these paths, ship/build replace the level's teams. apps omitted means every app.

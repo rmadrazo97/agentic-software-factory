@@ -170,7 +170,7 @@ export interface AutoAcceptInput {
   evidence: 'checked' | 'unverified' | null;
   /** A Program child (an item with a parent that is not a follow-up). */
   programChild: boolean;
-  /** The app takes requests (its Policy lists the `request` trigger: onboarding level 2 or more). */
+  /** The app takes requests (its Policy lists `request`) and is not marked `untested` (level 1). */
   appTakesRequests: boolean;
   // ---- AU-16: the brief's classification (absent or null: unclassified) ----
   /** The brief's kind, as triage gave it. */

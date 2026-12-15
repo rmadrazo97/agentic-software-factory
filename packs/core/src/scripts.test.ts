@@ -1,6 +1,7 @@
 // The onboard skill's fixed scripts (v0.3 §3.4 step 3), run for real on two fixture repos built
 // in temp folders: a node app that reaches level 2, and a make app with a failing test, a flaky
-// test and a committed secret, which stays at level 1. Plus `shellcheck` over all four.
+// test and a committed secret, which stays at level 1. Plus `shellcheck` over all four, and
+// `detect` over one tiny tree per stack (docs only and sub-folder manifests included).
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -333,6 +334,223 @@ describe.skipIf(!has('make'))('onboard scripts on a make app', () => {
     const report = OnboardReportSchema.parse(JSON.parse(ok(script('level', repo, state))));
     expect(report.level).toBe(1);
     expect(report.gaps[0]).toMatch(/^The test command did not finish in every baseline run/);
+  });
+});
+
+// One tiny tree per stack: what `detect` prints for it (commands, or the plain no-commands line).
+// Runs under the `bash` on PATH, so on macOS it checks bash 3.2 too.
+const detectFacts = (files: Record<string, string>) => {
+  const out = ok(script('detect', fixtureRepo(files), temp('asf-onboard-state-')));
+  return {
+    languages: lines(out, 'language').map((f) => f[1]),
+    commands: lines(out, 'command').map((f) => `${f[1]}: ${f[2]}`),
+    ambiguous: lines(out, 'ambiguous').map((f) => `${f[1]}: ${f[2]}`),
+    none: value(out, 'no-commands') ?? null,
+    notes: lines(out, 'note').map((f) => f[1]),
+  };
+};
+const README = { 'README.md': '# app\n' };
+const json = (v: unknown) => `${JSON.stringify(v)}\n`;
+
+describe('detect: one fixture per stack', () => {
+  it.each<[string, Record<string, string>, Partial<ReturnType<typeof detectFacts>>]>([
+    [
+      'docs only',
+      { ...README, 'docs/guide.md': '# guide\n', 'docs/pic.png': 'x', LICENSE: 'MIT\n' },
+      { languages: [], commands: [], none: 'docs-only' },
+    ],
+    [
+      'code but no stack it knows',
+      { ...README, 'site/index.html': '<p>hi</p>\n', 'site/app.js': 'console.log(1)\n' },
+      { languages: [], commands: [], none: 'none-found' },
+    ],
+    [
+      '.NET, one solution and a test project',
+      {
+        'App.sln': '\n',
+        'src/App/App.csproj': '<Project />\n',
+        'tests/App.Tests/App.Tests.csproj': '<Project />\n',
+      },
+      {
+        languages: ['dotnet'],
+        commands: [
+          'install: dotnet restore',
+          'build: dotnet build',
+          'test: dotnet test',
+          'format: dotnet format --verify-no-changes',
+        ],
+        none: null,
+      },
+    ],
+    [
+      '.NET, a solution beside a project names the solution',
+      { 'Shop.sln': '\n', 'Shop.csproj': '<Project />\n' },
+      {
+        commands: [
+          'install: dotnet restore Shop.sln',
+          'build: dotnet build Shop.sln',
+          'format: dotnet format Shop.sln --verify-no-changes',
+        ],
+      },
+    ],
+    [
+      'PHP, composer scripts',
+      {
+        'composer.json': json({ require: { php: '>=8.2' }, scripts: { test: 'phpunit', lint: 'phpcs' } }),
+        'composer.lock': '{}\n',
+        'phpunit.xml': '<phpunit />\n',
+      },
+      {
+        languages: ['php'],
+        commands: ['install: composer install', 'test: composer run-script test', 'lint: composer run-script lint'],
+      },
+    ],
+    [
+      'PHP, phpunit with no test script',
+      { 'composer.json': json({ require: { php: '>=8.2' } }), 'phpunit.xml.dist': '<phpunit />\n' },
+      { commands: ['install: composer install', 'test: vendor/bin/phpunit'] },
+    ],
+    [
+      'Deno, tasks',
+      { 'deno.json': json({ tasks: { build: 'deno run b.ts', dev: 'deno run -A main.ts' } }), 'main_test.ts': '\n' },
+      {
+        languages: ['deno'],
+        commands: [
+          'build: deno task build',
+          'test: deno test',
+          'lint: deno lint',
+          'format: deno fmt --check',
+          'run: deno task dev',
+        ],
+      },
+    ],
+    [
+      'Deno, deno.jsonc is not read',
+      { 'deno.jsonc': '// comment\n{ "tasks": { "test": "x" } }\n' },
+      {
+        commands: ['lint: deno lint', 'format: deno fmt --check'],
+        notes: ['deno.jsonc is not read'],
+      },
+    ],
+    [
+      'Python without a manifest',
+      { 'app.py': 'x = 1\n', 'test_app.py': 'def test_x(): pass\n' },
+      { languages: ['python'], commands: ['test: python3 -m pytest'], none: null },
+    ],
+    [
+      'Python without a manifest or tests',
+      { 'tool.py': 'x = 1\n' },
+      { languages: ['python'], commands: [], none: 'none-found' },
+    ],
+    [
+      'Elixir',
+      { 'mix.exs': 'defmodule A.MixProject do end\n', 'test/a_test.exs': '\n' },
+      {
+        languages: ['elixir'],
+        commands: [
+          'install: mix deps.get',
+          'build: mix compile',
+          'test: mix test',
+          'format: mix format --check-formatted',
+        ],
+      },
+    ],
+    [
+      'Swift',
+      { 'Package.swift': '// swift-tools-version:5.9\n', 'Tests/AppTests/A.swift': '\n' },
+      { languages: ['swift'], commands: ['build: swift build', 'test: swift test'] },
+    ],
+    [
+      'a sub-folder workspace root wins over deeper and same-depth folders',
+      {
+        ...README,
+        'core/package.json': json({ scripts: { build: 'tsc -b', test: 'vitest run' }, devDependencies: { x: '1' } }),
+        'core/pnpm-workspace.yaml': 'packages: [packages/*]\n',
+        'core/pnpm-lock.yaml': '\n',
+        'core/packages/a/package.json': json({ scripts: { test: 'x' } }),
+        'docs/package.json': json({ scripts: { build: 'x' } }),
+      },
+      {
+        languages: ['node'],
+        commands: [
+          'install: cd core && pnpm install --frozen-lockfile',
+          'build: cd core && pnpm run build',
+          'test: cd core && pnpm run test',
+        ],
+        ambiguous: [],
+        none: null,
+        notes: ['the root holds no command; the commands run in the sub-folder core'],
+      },
+    ],
+    [
+      'two sub-folder apps at one depth: the first is taken, the rest reported',
+      {
+        'backend/go.mod': 'module x\n',
+        'frontend/package.json': json({ scripts: { test: 'vitest' } }),
+      },
+      {
+        commands: [
+          'install: cd backend && go mod download',
+          'build: cd backend && go build ./...',
+          'test: cd backend && go test ./...',
+          'lint: cd backend && go vet ./...',
+          'format: cd backend && gofmt -l .',
+        ],
+        ambiguous: ['test: cd backend && go test ./... | cd frontend && npm run test'],
+        notes: ['the root holds no command; the commands run in the sub-folder backend'],
+      },
+    ],
+    [
+      'every command comes from the first sub-folder; the others are only reported',
+      { 'a/package.json': json({ scripts: { build: 'tsc' } }), 'b/go.mod': 'module x\n' },
+      {
+        commands: ['build: cd a && npm run build'],
+        ambiguous: ['build: cd a && npm run build | cd b && go build ./...'],
+        notes: [
+          'the root holds no command; the commands run in the sub-folder a',
+          'not taken, commands in other sub-folders: b',
+        ],
+      },
+    ],
+    [
+      'a sub-folder with unusual characters never enters a command',
+      { 'my app/package.json': json({ scripts: { test: 'x' } }), '.hidden/go.mod': 'module x\n' },
+      { commands: [], none: 'none-found' },
+    ],
+    [
+      'a stray Python test does not hide a sub-folder app',
+      {
+        ...README,
+        'web/package.json': json({ scripts: { test: 'vitest' } }),
+        'tools/test_x.py': 'def test_x(): pass\n',
+      },
+      { languages: ['node'], commands: ['test: cd web && npm run test'], none: null },
+    ],
+    [
+      'a root command keeps the sub-folders out',
+      { 'go.mod': 'module x\n', 'web/package.json': json({ scripts: { test: 'x' } }) },
+      { languages: ['go'], ambiguous: [], notes: [] },
+    ],
+  ])('%s', (_name, files, want) => {
+    expect(detectFacts(files)).toMatchObject(want);
+  });
+
+  it('a docs-only repo runs through baseline, scan and level: level 1, said plainly', { timeout: 120_000 }, () => {
+    const repo = fixtureRepo({ ...README, 'docs/guide.md': '# guide\n' });
+    const state = temp('asf-onboard-state-');
+    expect(value(ok(script('detect', repo, state)), 'no-commands')).toBe('docs-only');
+    const baseline = ok(script('baseline', repo, state));
+    expect(value(baseline, 'build-passed')).toBe('true');
+    ok(script('secret-scan', repo, state));
+    const level = script('level', repo, state);
+    expect(level.status, level.stderr).toBe(0);
+    const report = OnboardReportSchema.parse(JSON.parse(level.stdout));
+    expect(report.level).toBe(1);
+    expect(report.commands).toEqual([]);
+    expect(report.agentsMd).toEqual([]);
+    expect(report.gaps).toContain(
+      'No build or test commands were found (the repository looks like documents only), so changes to it are not checked by tests.',
+    );
   });
 });
 

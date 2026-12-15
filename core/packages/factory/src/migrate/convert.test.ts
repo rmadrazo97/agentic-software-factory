@@ -126,6 +126,16 @@ describe('convertLegacy: factory.yaml (§5.1, §5.2, §5.5)', () => {
     });
   });
 
+  it('a level-1 app keeps untested beside reviews: optional (no auto-accept or auto-merge after migrate)', () => {
+    const t = tree((d) => {
+      (pspec(d).apps as Obj)['my-app'] = { triggers: ['request'], reviews: 'optional', untested: true };
+    });
+    const r = (convert(t).tree.factory.repositories as Obj[])[0] as Obj;
+    expect((r['x-asf'] as Obj).apps).toEqual({
+      'my-app': { triggers: ['request'], reviews: 'optional', untested: true },
+    });
+  });
+
   it('groups apps by repository, case-insensitively, in factory.yaml order', () => {
     const t = tree((d) => {
       spec(d).apps = {

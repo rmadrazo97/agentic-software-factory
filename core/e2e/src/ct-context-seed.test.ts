@@ -21,13 +21,14 @@ const SEED = {
 };
 
 /**
- * `label` names the case. The fake agent reports level 2 for both: a real docs-only repo with no
- * test command lands at level 1 and takes no request until #217, so its level here is scripted.
+ * `label` names the case; `level` is what the fake agent reports. A docs-only repo has no test
+ * command, so it lands at level 1: it takes requests, marked `untested` (#217).
  */
-const STACKS: { name: string; label: string; files: Record<string, string> }[] = [
+const STACKS: { name: string; label: string; level: 1 | 2; files: Record<string, string> }[] = [
   {
     name: 'orders',
     label: 'Go app',
+    level: 2,
     files: {
       'go.mod': 'module example.com/orders\n\ngo 1.22\n',
       'main.go': 'package main\n\nfunc main() {}\n',
@@ -39,7 +40,8 @@ const STACKS: { name: string; label: string; files: Record<string, string> }[] =
   },
   {
     name: 'handbook',
-    label: 'docs-only app (level 2 scripted)',
+    label: 'docs-only app at level 1 (untested)',
+    level: 1,
     files: {
       'README.md': '# Handbook\n\nHow the shop staff work.\n',
       'docs/orders.md': '# Orders\n\nAn order stays open until it ships.\n',
@@ -67,7 +69,7 @@ describe.skipIf(!hasDatabase)('(ct) onboarding seeds the context management syst
       w = await World.create(`ct${stack.name.slice(0, 2)}`, {
         prepare: (f) => f.addRepo(repo, stack.files, { private: true }).then(() => undefined),
       });
-      w.script(onboardBehaviour(2));
+      w.script(onboardBehaviour(stack.level));
       w.sandbox.plantAfterNextEdit(SEED);
       const r = await w.client.onboard({ repo: `https://github.com/${repo.owner}/${repo.name}`, name: stack.name });
       const acc = await w.accept(r.key);
@@ -85,6 +87,15 @@ describe.skipIf(!hasDatabase)('(ct) onboarding seeds the context management syst
       await w.forge.mergeByOwner(repo, app.number, app.headSha, 'Add AGENTS.md and context');
       await w.forge.mergeByOwner(w.repo, control.number, control.headSha, `Onboard ${stack.name}`);
       await w.client.config({ refresh: true });
+      // Level 1 still takes requests; its Policy entry is marked `untested` (no auto-accept, no auto-merge).
+      const policy = (await w.forge.readProtected(w.repo, ['.factory/policies/local.yaml'])).files
+        .get('.factory/policies/local.yaml')
+        ?.toString();
+      expect(policy).toContain(
+        stack.level === 1
+          ? `${stack.name}: { triggers: [request], untested: true }`
+          : `${stack.name}: { triggers: [request] }`,
+      );
       await w.tick();
       const head = (await w.forge.readProtected(repo, ['context/product.md'])).files.get('context/product.md');
       expect(head?.toString()).toBe(SEED['context/product.md']);

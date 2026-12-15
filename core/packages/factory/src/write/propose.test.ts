@@ -492,6 +492,15 @@ describe('addApp (§7.6 onboarding on the writer; S24, inv-26)', () => {
     expect(r.files[0]?.after).toContain('reviews: optional');
   });
 
+  it('level 1 marks the app untested (no auto-accept, no auto-merge); other levels do not', () => {
+    const one = ok(
+      propose([edit({ level: 1, report: { ...report, level: 1 } as OnboardReport, reviews: 'optional' })]),
+    );
+    expect(one.loaded.config.policy.apps.shop).toEqual({ triggers: ['request'], reviews: 'optional', untested: true });
+    expect(one.files[1]?.after).toContain('may not be checked by tests');
+    expect(ok(propose([edit()])).loaded.config.policy.apps.shop).not.toHaveProperty('untested');
+  });
+
   it('refuses what renderOnboarding refused', () => {
     expect(rules(propose([edit({ app: 'web' })]))).toEqual(['onboard.app-exists']);
     expect(rules(propose([edit({ app: 'Bad_Name' })]))).toEqual(['onboard.app-name']);

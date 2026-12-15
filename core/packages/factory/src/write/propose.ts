@@ -592,10 +592,12 @@ function applyAddApp(w: Work, e: AddAppEdit): void {
     return;
   }
 
-  // The entry: exactly the level's triggers, and `reviews: optional` only when the service read it so.
+  // The entry: exactly the level's triggers, `reviews: optional` only when the service read it so,
+  // and `untested: true` at level 1 only (no auto-accept, no auto-merge).
   const entry = doc.createNode({
     triggers: [...LEVEL_TRIGGERS[e.level]],
     ...(reviewsOptional ? { reviews: 'optional' } : {}),
+    ...(e.level === 1 ? { untested: true } : {}),
   });
   if (isMap(entry)) {
     const t = entry.get('triggers', true);
@@ -851,7 +853,8 @@ function addAppEffectiveProblem(config: EffectiveConfig, e: AddAppEdit): Factory
     !app ||
     granted.length !== want.length ||
     !want.every((t) => (granted as readonly string[]).includes(t)) ||
-    (config.policy.apps[e.app]?.reviews === 'optional') !== (e.reviews === 'optional')
+    (config.policy.apps[e.app]?.reviews === 'optional') !== (e.reviews === 'optional') ||
+    (config.policy.apps[e.app]?.untested === true) !== (e.level === 1)
   ) {
     return onboardRefusal(
       'onboard.not-one-app',

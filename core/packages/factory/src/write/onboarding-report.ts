@@ -4,7 +4,7 @@
 // two for levels 1 to 4). Copied, never moved (§17 item 11): the legacy renderer stays as it is
 // until WP9 removes it. Only the file's place changes: `x-asf/onboarding/<app>/report.md` (§4.1).
 import type { OnboardGapCode, OnboardingRender, OnboardLevelV08, OnboardReport } from '@asf/api';
-import { FIXTURE_PATHS_IN_REPORT, findHiddenText, LEVEL_TRIGGERS, mask } from '@asf/api';
+import { FIXTURE_PATHS_IN_REPORT, findHiddenText, LEVEL_1_UNTESTED, LEVEL_TRIGGERS, mask } from '@asf/api';
 
 export const DNS_LABEL = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is replaced.
@@ -105,6 +105,8 @@ export function reportMarkdown(i: {
     '',
     `- Repo: ${i.repoUrl}`,
     `- Level: ${i.level} (triggers: ${granted.length === 0 ? 'none' : granted.join(', ')})`,
+    // Level 1 takes requests too (LEVEL_TRIGGERS): said plainly, as fixed text.
+    ...(i.level === 1 ? [`- ${LEVEL_1_UNTESTED}`] : []),
     // v0.8: level 4's only effect, as fixed text.
     ...(i.level === 4
       ? [
@@ -114,7 +116,7 @@ export function reportMarkdown(i: {
     // Decision 75: fixed text only.
     ...(i.reviewsOptional
       ? [
-          '- Required reviews: off on this repo, so this pull request marks it `reviews: optional` (decision 75). Low-risk auto-merge may then merge here with no approval once it is switched on. To keep reviews required, delete that line and turn them back on in the repo.',
+          '- Required reviews: off on this repo, so this pull request marks it `reviews: optional` (decision 75). Low-risk auto-merge may then merge here with no approval once it is switched on (never while the app is `untested`). To keep reviews required, delete that line and turn them back on in the repo.',
         ]
       : []),
     `- Secret findings: ${r.secretFindings}`,

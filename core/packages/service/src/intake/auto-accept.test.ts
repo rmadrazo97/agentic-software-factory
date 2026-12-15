@@ -158,6 +158,12 @@ describe('AU-1 autoAcceptRuleFor (pure, the §4.3 exclusions as the service read
   it('exclusion: an app below level 2 (its policy has no request trigger)', () => {
     expect(decide({ app: 'quiet' })).toEqual({ refused: 'app-level' });
   });
+  it('exclusion: a level-1 app (`untested`) takes requests, but no rule accepts its briefs', () => {
+    const marked = withPolicy(config, {
+      apps: { ...config.policy.apps, 'my-app': { triggers: ['request'], untested: true } },
+    });
+    expect(decide({}, {}, marked)).toEqual({ refused: 'app-level' });
+  });
   it('exclusion: a cross-app item', () => {
     const crossApp = { apps: ['my-app', 'quiet'] } as unknown as BriefBody['crossApp'];
     expect(decide({}, { crossApp })).toEqual({ refused: 'cross-app' });

@@ -61,7 +61,7 @@
 | `factory accept`: "needs a person at a terminal" | Run it yourself in a terminal: never piped, never inside an agent's shell (`CLAUDECODE` set) |
 | Accept refused `bad-token` | `service.yaml` needs `identityApp`; the token must come from the identity App, not the factory App. `--redo github` |
 | `factory onboard`: `repo-not-installed` / `app-exists` | Install the factory App on that repo; pick another `--name` |
-| `factory request --app <app>` refused for a new app | It is not live yet: merge both onboarding pull requests; at level 1 it takes sessions only |
+| `factory request --app <app>` refused for a new app | It is not live yet: merge both onboarding pull requests. An app onboarded before December 2026 at level 1 has `triggers: []`: in `.factory/policies/local.yaml`, by a pull request, set `apps.<app>` to `{ triggers: [request], untested: true }` (keep any other keys). `untested: true` keeps auto-accept and auto-merge off until the app has tests |
 | `factory answer`: `answers-incomplete` / `not-waiting` / `not-requester` | Answer every question at once; the run is not parked; only the requester answers |
 | `start` exits 3 with `path  class` lines | Takeover hits. Read each file on GitHub at the printed commit, then `factory start <key> --agent claude --reviewed <full SHA>` |
 | `start`: a run is live | `factory kill <key>` first; `start` stops nothing |

@@ -104,7 +104,11 @@ export function autoAcceptRuleFor(i: AutoAcceptRuleInput): AutoAcceptDecision {
       event: item.eventKind != null,
       evidence: item.raise?.evidence ?? null,
       programChild: item.parentId !== null && origin !== 'follow-up',
-      appTakesRequests: gate?.triggers.includes('request') === true && config.lane.triggers.includes('request'),
+      // A level-1 app (`untested`) takes requests, but no rule accepts its briefs.
+      appTakesRequests:
+        gate?.triggers.includes('request') === true &&
+        config.lane.triggers.includes('request') &&
+        gate.untested !== true,
       // AU-16: the brief's kind and effective risk (the model's, raised by the service's floor).
       ...briefRiskFacts(brief.body, config.policy, item.app),
     },

@@ -70,6 +70,9 @@
 // `required` by default. A pack repo's policy cannot set `optional` (refused by `checkSubset`; the
 // combine table's floor drops it anyway).
 //
+// `apps.*.untested` (new leaf), enforced: onboarding level 1 marks an app with no test baseline;
+// auto-accept and auto-merge refuse it. A restriction: the combine keeps it if any policy sets it.
+//
 // Issue 24: `onboarding.secretScan.<repo URL>.{fixtures, reason}` (new block), enforced: onboarding's
 // secret-scan fixtures, keyed by repo because a repo being onboarded is not an app yet (its name may
 // have no `apps` entry anywhere). Each glob passes `fixtureGlobProblem`; a pack repo's policy cannot
@@ -208,6 +211,8 @@ const REVIEW_AGENT_REASON =
 // ---- end AU-3, AU-4, AU-5 ----
 const APP_REVIEWS_REASON =
   "required reviews on the app's repo (decision 75): required (the default), or optional, where the CI credential check accepts a default branch with no required review (still a pull request, required status checks, no force-push or deletion, CODEOWNERS) and low-risk auto-merge may merge; a pack policy cannot set optional";
+const APP_UNTESTED_REASON =
+  'onboarding level 1 (no build and test baseline): requests run, but no auto-accept rule accepts a brief and auto-merge never merges for the app; any policy can set it, none can clear it for another';
 const RAISE_CAP = 'the raise admission caps, counted under the raise lock (built-in default 2 a day, 3 open)';
 const SECRET_FIXTURES =
   "onboarding's secret scan (issue 24): a finding in a declared fixture path of the repo is counted as a fixture and does not block; private keys, live payment keys, files secret by name, .env*, a secrets folder at any depth, *.pem and *.key (any case) always block; a glob must name a test folder, a test file word before a literal extension, a literal file, or a fully literal folder chain with a literal extension; a pack policy cannot declare fixtures";
@@ -916,6 +921,7 @@ export const SUBSET_TABLE: readonly SubsetRow[] = [
   mapRow('policy:spec.apps.*.readers'),
   { path: 'policy:spec.apps.*.credentials', class: 'enforced', reason: CREDENTIALS },
   { path: 'policy:spec.apps.*.reviews', class: 'enforced', reason: APP_REVIEWS_REASON },
+  { path: 'policy:spec.apps.*.untested', class: 'enforced', reason: APP_UNTESTED_REASON },
   { path: 'policy:spec.areas[].apps', class: 'enforced', reason: 'scopes the area to these apps (tier function)' },
   { path: 'policy:spec.areas[].paths', class: 'enforced', reason: 'paths the area covers (tier function)' },
   { path: 'policy:spec.areas[].ship', class: 'refused', reason: AREA_LEVELS },
