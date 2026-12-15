@@ -214,3 +214,30 @@ export type {
   XAsfModels,
 } from './view.js';
 export { defaultSandboxOf, modelPlanOf, policySpecOf, viewOf } from './view.js';
+// ---- WP7c: the settings writer (§7.6) ----
+export type {
+  AddAppEdit,
+  Declared,
+  OperationEditKey,
+  SetAppPausedEdit,
+  SetAppTriggersEdit,
+  SetAutomationEnabledEdit,
+  SetOperationEdit,
+  SetPausedEdit,
+  TypedEdit,
+  TypedEditKind,
+} from './write/edits.js';
+export {
+  automationFile,
+  CONVENTIONS_SKILL_FILE,
+  OPERATION_EDIT_KEYS,
+  onboardingReportFile,
+  TYPED_EDIT_KINDS,
+  verifySkillFile,
+} from './write/edits.js';
+export {
+  codeSpan as onboardingCodeSpan,
+  reportMarkdown as onboardingReportMarkdown,
+} from './write/onboarding-report.js';
+export type { ProposedFile, ProposeInput, ProposeResult } from './write/propose.js';
+export { checkDeclared, declaredOf, proposeEdit, splitFrontmatter } from './write/propose.js';

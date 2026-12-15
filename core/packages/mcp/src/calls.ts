@@ -91,6 +91,9 @@ export interface CallDeps {
   /** v1.x ASK: `McpDoorOptions.ask`; absent or null: no `ask` tool. */
   ask?: McpDoorOptions['ask'] | null;
   askOn?: McpDoorOptions['askOn'];
+  /** plan-ofs WP7c: `McpDoorOptions.settingsPropose`; absent or null: no `settings_propose` tool. */
+  settingsPropose?: McpDoorOptions['settingsPropose'] | null;
+  settingsOn?: McpDoorOptions['settingsOn'];
 }
 
 /**
@@ -223,6 +226,17 @@ export async function callTool(
     if (!parsed.success) return invalidInput();
     const caller = invokeCaller(principal, endpoint);
     return guarded(() => ask(parsed.data, caller));
+  }
+  if (tool.kind === 'settings') {
+    // plan-ofs WP7c: an owner session on `/mcp` only, with the service's handler wired and served.
+    const propose = deps.settingsPropose;
+    if (principal.kind !== 'owner' || endpoint !== 'mcp' || !propose || deps.settingsOn?.() !== true) {
+      return refused('malformed');
+    }
+    const parsed = OPTIONAL_ACTIONS.settingsPropose.input.safeParse(args ?? {});
+    if (!parsed.success) return invalidInput();
+    const caller = invokeCaller(principal, endpoint);
+    return guarded(() => propose(parsed.data, caller));
   }
   if (tool.kind === 'raise') {
     // Only a run token on `/mcp` with a sink wired; anything else never reaches the sink.

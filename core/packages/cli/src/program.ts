@@ -46,6 +46,7 @@ import { installAnyCommand } from './commands/install-ofs.js';
 import { instancesCommand, pickInstance } from './commands/instances.js';
 import { briefCommand, onboardCommand } from './commands/items.js';
 import { loginCommand, logoutCommand, startCommand, upCommand } from './commands/local.js';
+import { settingsProposeCommand } from './commands/settings.js';
 import { shadowBundleCommand, shadowCheckCommand, shadowCleanCommand, shadowPrepCommand } from './commands/shadow.js';
 import { statusCommand } from './commands/status.js';
 import { undoCommand } from './commands/undo.js';
@@ -448,6 +449,22 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     .action(
       run(async (key: string | undefined, o: { app?: string; to?: string; json?: boolean }) =>
         undoCommand(deps, (await api()).client, key, o),
+      ),
+    );
+
+  // plan-ofs WP7c (§7.6): an optional action (`OPTIONAL_ACTIONS.settingsPropose`), served on OFS trees.
+  const settings = program.command('settings').description('Factory settings, changed by pull request');
+  settings
+    .command('propose')
+    .description(
+      'Propose settings as a control-repo pull request you merge on GitHub (Ship level): e.g. dailyRunCap=500 app.web.triggers=request,ci-failure',
+    )
+    .argument('<edit...>', 'name=value edits')
+    .requiredOption('--reason <text>', 'why, shown in the pull request')
+    .option('--json', 'print the answer as JSON')
+    .action(
+      run(async (words: string[], o: { reason: string; json?: boolean }) =>
+        settingsProposeCommand(deps, (await api()).client, words, o),
       ),
     );
 

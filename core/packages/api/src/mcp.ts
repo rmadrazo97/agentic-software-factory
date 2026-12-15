@@ -204,6 +204,17 @@ export interface McpDoorOptions {
   ask?: (input: OptionalActionInput<'ask'>, caller: InvokeCaller) => Promise<OptionalActionOutput<'ask'>>;
   /** Whether `ask` is on now (the pinned core pack holds `core:answer`); false: the tool is not listed. */
   askOn?: () => boolean;
+  /**
+   * plan-ofs WP7c (§7.6): the `settings_propose` tool's handler (the service's optional action, in
+   * process), for an owner session on `/mcp` only (never `/session`, never a run token). Absent:
+   * the tool is not listed (X-1).
+   */
+  settingsPropose?: (
+    input: OptionalActionInput<'settingsPropose'>,
+    caller: InvokeCaller,
+  ) => Promise<OptionalActionOutput<'settingsPropose'>>;
+  /** Whether `settingsPropose` is served now (the applied tree is OFS); false: the tool is not listed. */
+  settingsOn?: () => boolean;
 }
 
 // ---- v0.6 (plan-v0.6 §3.4, §5; request ahead-v06-seatbox 2): the four sandbox tools ----

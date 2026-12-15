@@ -1052,6 +1052,8 @@ Each row has a notice in `factory explain` and a test.
 | the existing guardrail rules (kept verbatim) | guardrails | as today |
 | `guardrail.model-auth`, `guardrail.alert-caps`, `guardrail.schedule-cron`, `guardrail.schedules-max`, `guardrail.live-steps-mode`, `guardrail.local-client-work`, `guardrail.app-name-duplicate`, `guardrail.automation-lane` (WP2b: §5.5, §6.6, S5, S27) | guardrails | as named |
 | `required-in-v0.1` (WP2b: a value §5.9 copies that no schema requires: the `development` automation and its `maxOpenPRs`, the runners' `limits.{maxTurns, timeoutMinutes}`, the merge tiers' size fields; on a key route `limits.maxBudgetUsd` and `ceilings.maxBudgetUsd`) | subset | as named |
+| `edit-outside-declared`, `edit-unknown-target`, `edit-no-change`, `edit-base-invalid` (WP7c: the settings writer, §7.6) | resolve | as named |
+| `onboard.app-name`, `onboard.report-invalid`, `onboard.level-mismatch`, `onboard.secret-finding`, `onboard.input-invalid`, `onboard.hidden-text`, `onboard.app-exists`, `onboard.not-one-app`, `onboard.auto-merge-app` (WP7c: `addApp`, the onboarding render's checks on the writer) | resolve | as named |
 | `legacy-format` (notice), `legacy-format-removed`, `legacy-format-downgrade`, `moved-to-code`, `host-not-migrated`, `codeowners-changed`, `restart-needed` (notice) | — | as named |
 
 ## 7. Everything as code
