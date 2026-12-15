@@ -92,7 +92,7 @@ check "$([[ $findings -eq 0 ]] && echo true || echo false)" secret-scan \
 test_cmd=$(awk -F'\t' '$1 == "command" && $2 == "test" { print $3; exit }' "$state/detect.txt")
 # Said plainly, because the level-1 Policy still takes requests: nothing checks such changes.
 if [[ $(field no-commands "$state/detect.txt") == docs-only ]]; then
-  no_test="The repository holds no code to build or test (documents only), so changes to it are not checked by tests."
+  no_test="No build or test commands were found (the repository looks like documents only), so changes to it are not checked by tests."
 else
   no_test="No test command was found, so changes to this app are not checked by tests."
 fi

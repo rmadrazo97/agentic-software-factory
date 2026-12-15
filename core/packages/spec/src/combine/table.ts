@@ -165,6 +165,8 @@ function appGate(a: AppGate | undefined, b: AppGate | undefined, mode: Mode): Ap
     // Decision 75: `optional` is a grant (unset is `required`): under the floor a pack can put the
     // base's reviews back, never take them off.
     reviews: mode === 'floor' && a?.reviews === undefined ? undefined : ordered(APP_REVIEWS, a?.reviews, b?.reviews),
+    // A restriction: kept when any policy sets it.
+    untested: a?.untested === true || b?.untested === true ? true : undefined,
   });
 }
 

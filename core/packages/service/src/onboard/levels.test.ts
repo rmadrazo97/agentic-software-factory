@@ -3,6 +3,7 @@
 // run time only the merged list counts. A red baseline still onboards (at level 1).
 import { EVENT_KINDS, LEVEL_CHECKS, LEVEL_TRIGGERS, ONBOARD_LEVELS_V08, type Repo } from '@asf/api';
 import { describe, expect, it } from 'vitest';
+import { untestedKept } from './control.js';
 import {
   appTriggers,
   assessLevel,
@@ -196,5 +197,17 @@ describe('triggersKept', () => {
     expect(triggersKept(add('[request]'), add('[request]'), 'shop', 2)).toBe(false);
     expect(triggersKept(BASE, 'spec: [', 'shop', 2)).toBe(false);
     expect(triggersKept(BASE, `${BASE}    shop: {}\n`, 'shop', 1)).toBe(false);
+  });
+});
+
+describe('untestedKept', () => {
+  const doc = (entry: string) => `apiVersion: x\nkind: Policy\nspec:\n  apps:\n    shop: ${entry}\n`;
+
+  it('level 1 must mark the app untested; any other level must not', () => {
+    expect(untestedKept(doc('{ triggers: [request], untested: true }'), 'shop', true)).toBe(true);
+    expect(untestedKept(doc('{ triggers: [request] }'), 'shop', true)).toBe(false);
+    expect(untestedKept(doc('{ triggers: [request] }'), 'shop', false)).toBe(true);
+    expect(untestedKept(doc('{ triggers: [request], untested: true }'), 'shop', false)).toBe(false);
+    expect(untestedKept('spec: [', 'shop', true)).toBe(false);
   });
 });

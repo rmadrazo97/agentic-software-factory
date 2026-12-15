@@ -94,6 +94,8 @@ export function addPolicyRows(rows: RowList, policy: AttributedPolicy, o: Policy
     rows.add(path(`apps.${app}.credentials`), gate.credentials, at('apps', app, 'credentials'));
     // Decision 75: shown only where a policy sets it (unset is `required`).
     rows.add(path(`apps.${app}.reviews`), gate.reviews, at('apps', app, 'reviews'));
+    // Onboarding level 1: shown only where a policy marks the app.
+    rows.add(path(`apps.${app}.untested`), gate.untested, at('apps', app, 'untested'));
   }
 
   const areas = orderedAreas(p.areas ?? []);

@@ -26,6 +26,7 @@ import {
   FIXTURE_PATHS_LISTED,
   fixtureHits,
   type HistoryAggregates,
+  LEVEL_1_UNTESTED,
   LEVEL_TRIGGERS,
   type OnboardGapCode,
   type OnboardLevelV08,
@@ -249,6 +250,8 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
       if (!triggersKept(localPolicy, rendered3[LOCAL_POLICY] ?? '', run.app, level)) throw refuse('render', runId);
       // Decision 75: the app's `reviews` is exactly what the service read; no other app's moves.
       if (!reviewsKept(rendered3[LOCAL_POLICY] ?? '', run.app, reviews)) throw refuse('render', runId);
+      // Level 1 (and only level 1) marks the app `untested`: no auto-accept, no auto-merge.
+      if (!untestedKept(rendered3[LOCAL_POLICY] ?? '', run.app, level === 1)) throw refuse('render', runId);
       const reportText = rendered3[onboardingReportPath(run.app)] ?? '';
       if (hasHiddenText(reportText)) throw refuse('hidden-text', runId);
       let files: Record<string, string> = rendered3;
@@ -480,6 +483,23 @@ export function autoMergeKept(base: Buffer | string, rendered: string, app: stri
 }
 
 /**
+ * Defence in depth over `renderOnboarding`: the rendered local Policy's entry for the new app has
+ * `untested: true` exactly at level 1, and no `untested` otherwise. Unparsable YAML is refused.
+ */
+export function untestedKept(rendered: string, app: string, untested: boolean): boolean {
+  try {
+    const doc: unknown = parse(rendered);
+    const spec = isRecord(doc) ? doc.spec : undefined;
+    const apps = isRecord(spec) ? spec.apps : undefined;
+    const entry = isRecord(apps) ? apps[app] : undefined;
+    if (!isRecord(entry)) return false;
+    return untested ? entry.untested === true : !Object.hasOwn(entry, 'untested');
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Decision 75 (defence in depth over `renderOnboarding`): the rendered local Policy's entry for the
  * new app has `reviews: optional` exactly when the service read the repo as review-optional, and
  * no `reviews` otherwise. Unparsable YAML is refused.
@@ -634,10 +654,6 @@ export function prTitle(key: string, app: string): string {
 }
 
 /** Fixed service text around validated names and numbers; the report's free text is only in the file. */
-/** The fixed line a level-1 onboarding shows: it takes requests, unchecked by tests. */
-export const LEVEL_1_UNTESTED =
-  "Level 1: the app takes requests, but onboarding could not show that its build and tests run, so the factory's changes to it may not be checked by tests. You still accept each brief and approve each pull request.";
-
 export function prBody(i: {
   key: string;
   runId: string;
@@ -673,7 +689,7 @@ export function prBody(i: {
       : [`- Gate gaps the service found itself: ${i.serviceGaps.length === 0 ? 'none' : i.serviceGaps.join(', ')}`]),
     ...(i.reviews === 'optional'
       ? [
-          '- Required reviews: off on this repository, so the Policy marks it `reviews: optional` (decision 75): low-risk auto-merge may merge there with no approval once switched on. Delete that line to keep reviews required.',
+          '- Required reviews: off on this repository, so the Policy marks it `reviews: optional` (decision 75): low-risk auto-merge may merge there with no approval once switched on (never while the app is `untested`). Delete that line to keep reviews required.',
         ]
       : []),
     ...fixturePathLines(i.fixtureHits ?? []),

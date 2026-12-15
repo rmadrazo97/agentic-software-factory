@@ -126,6 +126,14 @@ describe('decision 75: review-optional repos', () => {
     expect(reviewsOptional([marked('optional'), marked()], 'shop')).toBe(false);
     expect(reviewsOptional([marked('optional'), null], 'shop')).toBe(false);
     expect(reviewsOptional([marked('optional', 'other')], 'shop')).toBe(false);
+  });
+
+  it('a level-1 app (`untested`) is never review-optional, so auto-merge and /approve never ship it', () => {
+    const untested = {
+      policy: { apps: { shop: { triggers: ['request'], reviews: 'optional', untested: true } } },
+    } as unknown as EffectiveConfig;
+    expect(reviewsOptional([untested], 'shop')).toBe(false);
+    expect(reviewsOptional([marked('optional'), untested], 'shop')).toBe(false);
     expect(reviewsOptional([marked('yes')], 'shop')).toBe(false);
     expect(reviewsOptional([], 'shop')).toBe(false);
   });

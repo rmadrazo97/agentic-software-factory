@@ -350,7 +350,7 @@ export async function startFix(ctx: ServiceContext, f: FixRequest): Promise<void
     '',
     `> ${inline(summary, STEP_LIMITS.reportSummary)}`,
     ...(putBack ? ['', notesPutBackLine(putBack)] : []),
-    ...(tests.length > 0 ? ['', ...tests] : ['', 'No test ran for this fix, so nothing in it was checked by tests.']),
+    ...(tests.length > 0 ? ['', ...tests] : ['', 'The agent reported running no tests for this fix.']),
   ].join('\n');
   await ctx.forge
     .comment(f.repo, f.pr.number, body)

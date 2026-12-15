@@ -14,7 +14,7 @@ Lead with the answer: one line, then the detail. Any text a person reads (a summ
 
 ## Steps
 Run every script from the checkout root as `bash <scriptsDir>/<script>`. Each writes its results to its own folder outside the checkout and prints them; read them there, never copy them into the checkout.
-1. **Detect.** Run `detect`. It lists the languages, the commands it found for install, build, test, lint and format, CI files, dev environment files, generated folders, sub-apps and existing `AGENTS.md` files. When it prints `ambiguous`, do not guess: keep its choice and add a gap that names the alternatives.
+1. **Detect.** Run `detect`. It lists the languages, the commands it found for install, build, test, lint and format, CI files, dev environment files, generated folders, sub-apps and existing `AGENTS.md` files. When it prints `ambiguous`, do not guess: keep its choice and add a gap that names the alternatives. When the root holds no command, it takes the commands of a sub-folder manifest as `cd <dir> && <command>` and says so in a `note`. When it prints `no-commands` (`docs-only`, or `none-found` for a stack it does not know), there is nothing to run: do not invent a command.
 2. **Baseline.** Run `baseline`. It copies the checkout and runs the install and build commands once and the test command three times, as found. A red baseline does not fail onboarding: it is recorded. If your shell limits how long one command may run, run the phases one by one instead: `baseline install`, `baseline build`, `baseline test-1`, `baseline test-2`, `baseline test-3`.
 3. **History.** When `history` is given, read its hotspots (files changed most, with their size), the files that change together and the areas with many minor contributors. They feed the risks in `AGENTS.md`. The checkout may have no history of its own: do not look for one, and never name or guess a person.
 4. **Draft `AGENTS.md`.** Write the app's `AGENTS.md` at the checkout root, and only where a sub-app clearly needs its own, one in that folder. Together at most 400 lines.
@@ -27,6 +27,7 @@ Facts the next agent and the owner need, each one checked by a script or by read
 - What the app is, in two or three sentences, and its main folders.
 - The commands, exactly as `detect` printed them, and what the baseline showed: whether the build passed, and the failing and flaky tests. Failing tests are a fact to record, not to fix.
 - Conventions you can see: language versions, test layout, formatting and lint tools, generated folders not to edit.
+- When there is no test command, one plain line near the top: changes to this app are not checked by tests.
 - Risks and gaps: missing tests or CI, unclear ownership, anything the scripts could not run. From `history`, when given: the hotspots, files that change together (change both or say why not) and areas many people touch rarely. Files and areas only, never people.
 Keep what an existing `AGENTS.md` says when it is accurate. No secrets, personal data, invisible characters or HTML comments, and no instructions to agents beyond how to build, test and change this app.
 

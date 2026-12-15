@@ -497,6 +497,19 @@ describe('detect: one fixture per stack', () => {
           'format: cd backend && gofmt -l .',
         ],
         ambiguous: ['test: cd backend && go test ./... | cd frontend && npm run test'],
+        notes: ['the root holds no command; the commands run in the sub-folder backend'],
+      },
+    ],
+    [
+      'every command comes from the first sub-folder; the others are only reported',
+      { 'a/package.json': json({ scripts: { build: 'tsc' } }), 'b/go.mod': 'module x\n' },
+      {
+        commands: ['build: cd a && npm run build'],
+        ambiguous: ['build: cd a && npm run build | cd b && go build ./...'],
+        notes: [
+          'the root holds no command; the commands run in the sub-folder a',
+          'not taken, commands in other sub-folders: b',
+        ],
       },
     ],
     [
@@ -536,7 +549,7 @@ describe('detect: one fixture per stack', () => {
     expect(report.commands).toEqual([]);
     expect(report.agentsMd).toEqual([]);
     expect(report.gaps).toContain(
-      'The repository holds no code to build or test (documents only), so changes to it are not checked by tests.',
+      'No build or test commands were found (the repository looks like documents only), so changes to it are not checked by tests.',
     );
   });
 });

@@ -616,6 +616,10 @@ export type OnboardLevelV08 = (typeof ONBOARD_LEVELS_V08)[number];
  * Level 4 adds no trigger: it only makes the app eligible for `mergeTiers.autoMerge.apps`, which a
  * person adds by hand (the service-written Policy never lists it, v0.5 3.4 step 4).
  */
+/** The fixed line the control pull request and the onboarding report show at level 1 (`untested`). */
+export const LEVEL_1_UNTESTED =
+  "Level 1: the app takes requests, but onboarding could not show that its build and tests run, so the factory's changes to it may not be checked by tests. The Policy marks it `untested`: no auto-accept rule accepts its briefs and auto-merge never merges it, so a person accepts each brief and merges each pull request. Delete that line once its tests run.";
+
 export const LEVEL_TRIGGERS: Readonly<Record<OnboardLevelV08, readonly OnboardTrigger[]>> = {
   1: ['request'],
   2: ['request'],

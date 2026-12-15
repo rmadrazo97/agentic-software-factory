@@ -32,7 +32,7 @@ function fakeRender(i: OnboardingRender): ReturnType<SpecApi['renderOnboarding']
     ok: true,
     files: {
       '.factory/factory.yaml': `${i.factoryYaml.toString()}    ${i.app}: { repo: https://github.com/${i.repo.owner}/${i.repo.name} }\n`,
-      '.factory/policies/local.yaml': `${i.localPolicy.toString()}    ${i.app}: { triggers: ${triggers} }\n`,
+      '.factory/policies/local.yaml': `${i.localPolicy.toString()}    ${i.app}: { triggers: ${triggers}${i.level === 1 ? ', untested: true' : ''} }\n`,
       [onboardingReportPath(i.app)]: [
         `# Onboarding report: ${i.app} (${i.key})`,
         '',
@@ -215,10 +215,11 @@ describe('ControlPublisher', () => {
     expect(renders[0]?.level).toBe(1);
     expect(forge.prText(control, pr.number).body).toContain('Level: 1; proposed triggers: request');
     expect(forge.prText(control, pr.number).body).toContain('may not be checked by tests');
+    expect(forge.prText(control, pr.number).body).toContain('auto-merge never merges it');
     const origin = forge.originDir(control);
     const policy = (await git(['show', `refs/heads/${branch()}:.factory/policies/local.yaml`], { gitDir: origin }))
       .stdout;
-    expect(policy).toContain('shop: { triggers: [request] }');
+    expect(policy).toContain('shop: { triggers: [request], untested: true }');
   });
 
   it('a secret finding opens no pull request and reads nothing', async () => {

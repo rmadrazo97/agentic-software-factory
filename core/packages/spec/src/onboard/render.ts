@@ -29,6 +29,7 @@ import {
   FIXTURE_PATHS_IN_REPORT,
   findHiddenText,
   fixtureGlobProblem,
+  LEVEL_1_UNTESTED,
   LEVEL_TRIGGERS,
   mask,
   ONBOARD_GAP_CODES,
@@ -155,11 +156,7 @@ function reportMarkdown(i: {
     `- Repo: ${i.repoUrl}`,
     `- Level: ${i.level} (triggers: ${granted.length === 0 ? 'none' : granted.join(', ')})`,
     // Level 1 takes requests too (LEVEL_TRIGGERS): said plainly, as fixed text.
-    ...(i.level === 1
-      ? [
-          "- Level 1: the app takes requests, but onboarding could not show that its build and tests run, so the factory's changes to it may not be checked by tests. You still accept each brief and approve each pull request.",
-        ]
-      : []),
+    ...(i.level === 1 ? [`- ${LEVEL_1_UNTESTED}`] : []),
     // v0.8: level 4's only effect, as fixed text.
     ...(i.level === 4
       ? [
@@ -169,7 +166,7 @@ function reportMarkdown(i: {
     // Decision 75: fixed text only.
     ...(i.reviewsOptional
       ? [
-          '- Required reviews: off on this repo, so this pull request marks it `reviews: optional` (decision 75). Low-risk auto-merge may then merge here with no approval once it is switched on. To keep reviews required, delete that line and turn them back on in the repo.',
+          '- Required reviews: off on this repo, so this pull request marks it `reviews: optional` (decision 75). Low-risk auto-merge may then merge here with no approval once it is switched on (never while the app is `untested`). To keep reviews required, delete that line and turn them back on in the repo.',
         ]
       : []),
     `- Secret findings: ${r.secretFindings}`,
@@ -371,10 +368,12 @@ export function renderOnboarding(input: OnboardingRender): OnboardingResult {
   // the fixed trigger list of the level.
   const factory = addApp(factoryBefore, i.app, `{ repo: ${repoUrl} }`);
   const reviewsOptional = i.reviews === 'optional';
+  // Level 1 (no test baseline) marks the app `untested`: auto-accept and auto-merge refuse it.
+  const untested = i.level === 1;
   const policy = addApp(
     policyBefore,
     i.app,
-    `{ triggers: [${LEVEL_TRIGGERS[i.level].join(', ')}]${reviewsOptional ? ', reviews: optional' : ''} }`,
+    `{ triggers: [${LEVEL_TRIGGERS[i.level].join(', ')}]${reviewsOptional ? ', reviews: optional' : ''}${untested ? ', untested: true' : ''} }`,
   );
   if (!factory || !policy) {
     return refuse('onboard.base-invalid', FACTORY_YAML, 'the control repo files do not parse', 'Fix them first.');
@@ -441,6 +440,7 @@ export function renderOnboarding(input: OnboardingRender): OnboardingResult {
     !app ||
     !isDeepStrictEqual(granted, [...LEVEL_TRIGGERS[i.level]]) ||
     (report2.config?.policy.apps[i.app]?.reviews === 'optional') !== reviewsOptional ||
+    (report2.config?.policy.apps[i.app]?.untested === true) !== untested ||
     !addsExactlyOneApp(factoryBefore, factoryAfter, i.app) ||
     !addsExactlyOneApp(policyBefore, policyAfter, i.app)
   ) {

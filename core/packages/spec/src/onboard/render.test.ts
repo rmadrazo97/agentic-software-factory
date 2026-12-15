@@ -106,7 +106,7 @@ describe('renderOnboarding: the control-repo pull request', () => {
     const level1 = rendered({ level: 1, report: { ...REPORT, level: 1 } });
     expect((parse(level1['.factory/policies/local.yaml'] as string) as { spec: { apps: unknown } }).spec.apps).toEqual({
       'my-app': { triggers: ['request'] },
-      shop: { triggers: ['request'] },
+      shop: { triggers: ['request'], untested: true },
     });
     expect(level1[onboardingReportPath('shop')]).toContain('- Level: 1 (triggers: request)');
     expect(level1[onboardingReportPath('shop')]).toContain('may not be checked by tests');
@@ -317,6 +317,12 @@ describe('renderOnboarding v0.5: service-computed gaps and the auto-merge tier',
         expect(reportOf(files)).not.toContain('Required reviews');
         expect(files).toEqual(rendered());
       }
+    });
+
+    it('level 1 on a repo with no required reviews keeps the mark and adds untested (auto-merge refuses it)', () => {
+      const files = rendered({ reviews: 'optional', level: 1, report: { ...REPORT, level: 1 } });
+      expect(shopEntry(files)).toEqual({ triggers: ['request'], reviews: 'optional', untested: true });
+      expect(reportOf(files)).toContain('never while the app is `untested`');
     });
 
     it('refuses a mark that is not one of the two', () => {

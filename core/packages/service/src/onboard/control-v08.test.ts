@@ -6,6 +6,7 @@
 import {
   type Brief,
   controlBranch,
+  LEVEL_1_UNTESTED,
   LEVEL_TRIGGERS,
   type OnboardingRender,
   type OnboardReport,
@@ -21,7 +22,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ControlPublisher } from '../context.js';
 import { checkoutTar } from '../publish/checkout.js';
 import { CONVENTIONS_SKILL_PATH, HANDOVER_PATH, verifySkillPath } from './constants.js';
-import { createControlPublisher, LEVEL_1_UNTESTED, OnboardRefused } from './control.js';
+import { createControlPublisher, OnboardRefused } from './control.js';
 import { onboardStepFacts } from './gate.js';
 import { ackLine, scanHistory } from './history-secrets.js';
 import { triggerAllowed } from './levels.js';
@@ -48,7 +49,7 @@ function fakeRender(i: OnboardingRender): ReturnType<SpecApi['renderOnboarding']
     ok: true,
     files: {
       '.factory/factory.yaml': `${i.factoryYaml.toString()}    ${i.app}: { repo: https://github.com/${i.repo.owner}/${i.repo.name} }\n`,
-      '.factory/policies/local.yaml': `${i.localPolicy.toString()}    ${i.app}: { triggers: [${LEVEL_TRIGGERS[i.level].join(', ')}] }\n`,
+      '.factory/policies/local.yaml': `${i.localPolicy.toString()}    ${i.app}: { triggers: [${LEVEL_TRIGGERS[i.level].join(', ')}]${i.level === 1 ? ', untested: true' : ''} }\n`,
       [onboardingReportPath(i.app)]: `# Onboarding report: ${i.app} (${i.key})\n\nLevel ${i.level}.\n`,
     },
   };
@@ -206,7 +207,7 @@ describe('ControlPublisher, v0.8', () => {
     await refusedWith(RED, 'history-unacknowledged');
   });
 
-  it('a red build still onboards, at level 1 with no trigger', async () => {
+  it('a red build still onboards, at level 1, taking requests, marked untested', async () => {
     const sha = await shopRepo({ 'package.json': '{}' });
     current = run({ appCommit: sha });
     const { pr } = await publisher.publishOnboarding(
@@ -216,7 +217,9 @@ describe('ControlPublisher, v0.8', () => {
     expect(renders[0]?.level).toBe(1);
     expect(forge.prText(control, pr.number).body).toContain('Level: 1; proposed triggers: request');
     expect(forge.prText(control, pr.number).body).toContain(LEVEL_1_UNTESTED);
-    expect(await show(control, '.factory/policies/local.yaml')).toContain('shop: { triggers: [request] }');
+    expect(await show(control, '.factory/policies/local.yaml')).toContain(
+      'shop: { triggers: [request], untested: true }',
+    );
   });
 
   it('level 3 from the service’s own checks: the three event kinds, never backlog, schedule or alert', async () => {

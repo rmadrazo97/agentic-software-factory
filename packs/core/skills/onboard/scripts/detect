@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Onboarding step 1, detect. Reads the checkout's tracked file names and manifests as data, runs
-# nothing from the repo. Usage, from the checkout root: bash <scriptsDir>/detect
+# Onboarding step 1, detect: reads tracked file names and manifests as data and runs nothing.
+# Usage, from the checkout root: bash <scriptsDir>/detect
 # Writes <state>/detect.txt (state: $ASF_ONBOARD_STATE, default $TMPDIR/asf-onboard, outside the
 # checkout) and prints it. One fact per line, tab-separated: files <n> | language | tool |
 # command <kind> <command> | ambiguous <kind> <command> | <command> ... | smoke <command> |
 # no-commands docs-only|none-found | ci | devenv | generated | subapp <dir> | agents-md | note.
 # Commands are fixed templates chosen by the files present; no manifest text enters a command.
-# When the root gives none, sub-folder manifests give `cd <dir> && <command>` (workspace roots,
-# then the shallowest; the rest `ambiguous`), the folder only as plain characters. Bash 3.2+.
+# If the root gives none, one sub-folder gives `cd <dir> && <command>` (others: `ambiguous`), the
+# folder only as plain characters. Bash 3.2+.
 set -euo pipefail
 export LC_ALL=C
 
@@ -29,7 +29,7 @@ state=$(cd "$state" && pwd -P)
 case "$state/" in "$root"/*) die "the state folder must be outside the checkout" ;; esac
 cd "$root"
 
-# Tracked paths, one per line, no control characters. From a file: bash reads pipes bytewise.
+# Tracked paths without control characters, from a file (bash reads pipes bytewise).
 list=$state/detect.paths
 nfiles=0
 git ls-files -z >"$list.z"
@@ -46,7 +46,7 @@ rm -f "$list.z"
 P=
 CD=
 has() { grep -Fxq -e "$P$1" -- "$list"; }
-# Paths under the scope whose rest matches an ERE: count and first (`scan`), or any (`under`).
+# Paths under the scope matching an ERE: count and first, or any.
 scan() {
   PFX=$P RE=$1 awk 'index($0, ENVIRON["PFX"]) == 1 { s = substr($0, length(ENVIRON["PFX"]) + 1)
     if (s ~ ENVIRON["RE"] && !n++) f = s } END { print n + 0, f }' "$list"
@@ -63,9 +63,13 @@ fact() { local IFS=$'\t' && facts+=("$*"); }
 # Candidates per kind, in a fixed order: the first is used, the rest are reported.
 KINDS="install build test lint format run smoke"
 for k in $KINDS; do printf -v "first_$k" %s '' && printf -v "others_$k" %s ''; done
+# Once a sub-folder is taken, others add only alternatives (or `skip`).
+taken='' skip=''
 candidate() {
   local f=first_$1 o=others_$1 cmd=$CD$2
-  if [[ -z ${!f} ]]; then
+  if [[ -z ${!f} && -n $taken ]]; then
+    [[ "$skip " == *" ${P%/} "* ]] || skip="$skip ${P%/}"
+  elif [[ -z ${!f} ]]; then
     printf -v "$f" '%s' "$cmd"
   elif [[ ${!f} != "$cmd" && ${!o} != *"$cmd"* ]]; then
     printf -v "$o" '%s' "${!o}${!o:+ | }$cmd"
@@ -83,8 +87,8 @@ any_command() { [[ -n $first_install$first_build$first_test$first_lint$first_for
 languages=0
 language() { fact language "$1" && languages=$((languages + 1)); }
 
-# Reads JSON with a parser (node, else python3), evaluating nothing: `key <name>` per name under
-# <key>, `deps` when a <dep,keys> object is not empty, `workspaces`. json_facts <file> <key> <dep,keys>
+# json_facts <file> <key> <dep,keys>: JSON read by node or python3, nothing evaluated. Prints
+# `key <name>` per name under <key>, `deps` (a non-empty <dep,keys>), `workspaces`.
 json_facts() {
   if command -v node >/dev/null 2>&1; then
     (cd / && node -e '
@@ -134,7 +138,7 @@ stacks() {
     if has pnpm-lock.yaml; then pm=pnpm; elif has yarn.lock; then pm=yarn; elif has bun.lockb || has bun.lock; then pm=bun; fi
     fact tool "$pm"
     read_manifest package.json scripts dependencies,devDependencies,optionalDependencies ||
-      { keys='' deps=0 && fact note "${P}package.json could not be read as JSON; no node command was taken from it"; }
+      { keys='' deps=0 && fact note "${P}package.json is not JSON"; }
     if [[ $deps == 1 ]]; then
       case $pm in
         npm) if has package-lock.json; then candidate install "npm ci"; else candidate install "npm install"; fi ;;
@@ -215,7 +219,7 @@ stacks() {
       if under '(^|/)[^/]*[Tt]ests?[^/]*\.(cs|fs|vb)proj$'; then n="dotnet test$t"; fi
       commands "dotnet restore$t" "dotnet build$t" "$n" "" "dotnet format$t --verify-no-changes"
     else
-      fact note "${P:-./} holds several .NET solution or project files; no dotnet command was taken"
+      fact note "${P:-./} has several .NET solutions or projects"
     fi
   fi
 
@@ -327,15 +331,15 @@ if grep -Fxq -e .gitattributes -- "$list"; then
 fi
 subapp_list=$(printf '%s' "$subapps" | sort -u)
 
-# Sub-folders, when the root gave no command: the first rank (workspace roots, then depth)
-# that gives one is taken, all its folders in name order.
+# Sub-folders, if the root gave no command: in the first rank (workspace roots, then depth)
+# with one, the first folder in name order.
 ws_dirs=$'\n'$(sed -n -E 's#^(.+)/(pnpm-workspace\.yaml|turbo\.json|nx\.json|lerna\.json|go\.work|rush\.json|[^/]+\.slnx?)$#\1#p' "$list" | sort -u)$'\n'
 workspace_root() { # folder, with P set; a top-level folder's package.json `workspaces` counts
   [[ $ws_dirs == *$'\n'"$1"$'\n'* ]] || mentions Cargo.toml '^\[workspace\]' ||
     { [[ $1 != */* ]] && has package.json && read_manifest package.json scripts '' && [[ $workspaces == 1 ]]; }
 }
 if ! any_command && [[ -n $subapp_list ]]; then
-  rank='' taken=''
+  rank=''
   while read -r ws depth d; do
     [[ "$ws $depth" == "$rank" ]] || { [[ -z $taken ]] || break; rank="$ws $depth"; }
     P=$d/ CD="cd $d && "
@@ -348,6 +352,7 @@ if ! any_command && [[ -n $subapp_list ]]; then
     printf '%s %s %s\n' "$ws" "$(tr -cd / <<<"$d" | wc -c)" "$d"
   done <<<"$subapp_list" | sort -k1,1n -k2,2n -k3,3)
   P='' CD=''
+  [[ -z $skip ]] || fact note "not taken, commands in other sub-folders:$skip"
 fi
 
 # Still none: Python files, for pytest.

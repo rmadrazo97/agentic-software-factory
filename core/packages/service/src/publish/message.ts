@@ -102,7 +102,7 @@ export function prBody(i: {
       const tests = i.report.testsRun.map((t) => `${t.passed ? 'passed' : 'failed'}: ${oneLine(m(t.command), 200)}`);
       parts.push('', fenced(tests.join('\n')));
     } else {
-      parts.push('', 'No test ran for this change, so nothing in it was checked by tests.');
+      parts.push('', 'The agent reported running no tests for this change.');
     }
     parts.push('');
   }

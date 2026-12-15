@@ -31,14 +31,14 @@ One onboarding run, inside the VM, on a checkout of the new repository. The pack
 
 | Level | Means | Triggers proposed | Where |
 |---|---|---|---|
-| 1 Listed | Repo clones; secret scan clean | `request`, not checked by tests (and your own sessions, `factory start`) | v0.5 (local) |
+| 1 Listed | Repo clones; secret scan clean | `request`, marked `untested` (no auto-accept, no auto-merge), and your own sessions, `factory start` | v0.5 (local) |
 | 2 Buildable | Build and test commands ran; baseline recorded; `AGENTS.md` merged | `request` | v0.5 (local) |
 | 3 Verifiable | No failing tests outside quarantine; CI on every pull request; `CODEOWNERS` covers the app; smoke boot; CI credential check | `request` plus event triggers | v0.8 only |
 | 4 Trusted | Level 3, plus contract or end-to-end checks are required status checks | may be listed for auto-merge | v0.8 only |
 
 Locally (v0.5) onboarding proposes level 1 or 2. Levels 3 and 4, the history analysis, and the `HANDOVER.md`, `conventions` and `verify-<app>` drafts in the control repo come with v0.8 on a KVM host.
 
-**Level 1 is not a dead end.** A level-1 app takes requests too, so an app on any stack works: docs only, or one with no test command onboarding can find. Its report and every pull request say plainly that the change was not checked by tests; you still accept each brief and approve each pull request. To reach level 2, add a test command (in your own session, `factory start`, or by request), then onboard again or raise the level by hand.
+**Level 1 is not a dead end.** A level-1 app takes requests too, so an app on any stack works: docs only, or one with no test command onboarding can find. Its onboarding report says plainly that changes may not be checked by tests, and each pull request says when the agent reported running none. The Policy marks the app `untested: true`, so you accept each brief and merge each pull request yourself. Once it has a test command that passes (add one in your own session, `factory start`, or by request), delete the `untested: true` line from `apps.<app>` in `.factory/policies/local.yaml` by a pull request.
 
 ## Steps
 
@@ -158,7 +158,7 @@ factory request --app <app> "<a small first change>"
 | No pull request; the run reports secret findings | The scan found likely secrets in the tree | Remove them from the repo (and rotate them), then `factory onboard` again |
 | Secret findings that are only test fixtures | Token-shaped test data counts as a finding until you declare it | Declare the paths in `onboarding.secretScan` (step 4), merge, `factory config --refresh`, then `factory onboard` again. A private key header or a `.env*` file blocks even there: build such test strings at run time, or remove them |
 | Run failed `forbidden-path` | The agent changed a file other than `AGENTS.md` | `factory retry <key>`; if it repeats, read the run's events with `factory status <key>` |
-| Level 1 with a failed build or no test command | The build did not pass as found, or detect found no test command (docs only, or a stack it does not know) | Fine. Merge at level 1: it takes requests, unchecked by tests. Add a test command by request or in a session |
+| Level 1 with a failed build or no test command | The build did not pass as found, or detect found no test command (docs only, or a stack it does not know) | Fine. Merge at level 1: it takes requests, marked `untested`. Add a test command by request or in a session |
 | `factory request --app` refused | One of the two pull requests is not merged | Merge both; check `factory config --refresh` |
 
 More in [troubleshooting](troubleshooting.md).

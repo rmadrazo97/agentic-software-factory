@@ -21,7 +21,10 @@ export type HistoryLevel = 'none' | 'aggregates' | 'full';
 export interface PolicySpec {
   levels?: { ship?: string[]; build?: string[]; propose?: string[] };
   /** Decision 75: `reviews`, the per-repo opt-out of required reviews (`APP_REVIEWS`). */
-  apps?: Record<string, { triggers?: string[]; readers?: string[]; credentials?: string[]; reviews?: AppReviews }>;
+  apps?: Record<
+    string,
+    { triggers?: string[]; readers?: string[]; credentials?: string[]; reviews?: AppReviews; untested?: true }
+  >;
   areas?: { apps?: string[]; paths: string[]; ship?: string[]; build?: string[]; maxTier?: Tier }[];
   mergeTiers?: {
     autoMerge?: { apps?: string[]; paths?: string[]; maxLines?: number; require?: string[]; mode?: AutoMergeMode };

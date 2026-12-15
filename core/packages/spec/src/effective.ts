@@ -183,6 +183,8 @@ export function buildEffectiveConfig(
           ...(gate.reviews === 'optional' ? { reviews: gate.reviews } : {}),
           // v1.x MAP: set only when a policy lists readers; absent stays absent (X1).
           ...(gate.readers !== null ? { readers: [...gate.readers] } : {}),
+          // Onboarding level 1: set only when marked (absent: a test baseline, or an older app).
+          ...(gate.untested ? { untested: true as const } : {}),
         },
       ]),
     ),

@@ -55,6 +55,9 @@ describe('AU-1 factory explain --would-accept', () => {
     expect(no({ app: 'my-app', route: 'spec', requester: 'owner' })).toMatch(/\(no-matching-rule\)$/);
     expect(no({ app: 'my-app', route: 'direct', requester: 'other' })).toMatch(/\(non-owner\)$/);
     expect(no({ app: 'quiet', route: 'direct', requester: 'owner' })).toMatch(/\(app-level\)$/);
+    // A level-1 app takes requests, but its Policy marks it `untested`: no rule accepts it.
+    const untested = [...ROWS, { path: 'policy.apps.my-app.untested', value: true, origin: F }];
+    expect(no({ app: 'my-app', route: 'direct', requester: 'owner' }, untested)).toMatch(/\(app-level\)$/);
     expect(no({ app: 'my-app', route: 'program', requester: 'owner' })).toMatch(/\(program\)$/);
     expect(no({ app: 'my-app', route: 'direct', requester: 'level:propose' })).toMatch(/\(propose-level\)$/);
     expect(no({ app: 'my-app', route: 'direct', requester: 'level:build' })).toMatch(/\(no-matching-rule\)$/);
