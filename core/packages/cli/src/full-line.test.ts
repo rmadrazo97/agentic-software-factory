@@ -503,7 +503,8 @@ describe('one catalogue (inv-28)', () => {
     ];
     // v1.x ASK (wave 1): `ask`, an optional action (`OPTIONAL_ACTIONS`), shown in the help.
     // V1 plan, item 7: `undo` (`UNDO_ACTION`), the CLI's only, on no list of the catalogue.
-    const optional = ['ask', 'undo'];
+    // plan-ofs WP7b: `operations`, an optional action served only on an OFS install.
+    const optional = ['ask', 'undo', 'operations'];
     expect(commands.filter((c) => !Object.values(CLI_COMMAND_OF).includes(c)).sort()).toEqual(
       [...local, ...optional].sort(),
     );

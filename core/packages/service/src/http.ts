@@ -110,6 +110,8 @@ export interface OptionalActionHandlers {
   vmToolchains?: OptionalActionHandler<'vmToolchains'>;
   /** Decision 93: each sandbox slot (bound only with more than one). */
   slots?: OptionalActionHandler<'slots'>;
+  /** plan-ofs WP7b: operations as code; bound always, served only while `operationsOn()`. */
+  operations?: OptionalActionHandler<'operations'>;
   /** V1 plan, item 7: `UNDO_ACTION`, the CLI door's only. */
   undo?: (input: UndoInput, caller: Caller) => Promise<UndoOutput>;
 }
@@ -163,6 +165,12 @@ export interface HttpApiOptions {
    * other check, so the served surface is the default install's (X-1).
    */
   learnOn?: () => boolean;
+  /**
+   * plan-ofs WP7b: whether `operations` is served now (the applied tree is OFS). False or absent: its
+   * route answers exactly as an unbound one (`not-found`, "no such action"), before any other check,
+   * and the in-process call (the MCP door) is refused the same way (X-1).
+   */
+  operationsOn?: () => boolean;
   /** The CLI door's token (`LOCAL_FILES.apiToken`). */
   apiToken: string;
   /** The Slack door's own token (`LOCAL_FILES.slackApiToken`); null or absent: the Slack door cannot call. */
@@ -675,6 +683,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     vmToolchains: 'status',
     // Decision 93: a read of the slots.
     slots: 'status',
+    // plan-ofs WP7b: a read of the operations.
+    operations: 'status',
     undo: UNDO_ACTION.levelAs,
   };
   // ---- v1.x CHT (wave 2): the team chat door's routes (`slack` only; bound only while on) ----
@@ -867,6 +877,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   ): Promise<unknown> {
     const def = SERVABLE[name];
     const handler = optional[name as keyof OptionalActionHandlers];
+    // plan-ofs WP7b: off (a legacy tree), as an unbound action, also in-process.
+    if (name === 'operations' && o.operationsOn?.() !== true) throw new ApiError('not-found', 'no such action');
     if (!handler || !(def.doors as readonly string[]).includes(door)) {
       throw new ApiError('forbidden', `the ${door} door does not hold ${name}`, 'door');
     }
@@ -893,6 +905,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     app.post(def.path as string, async (req: FastifyRequest, reply: FastifyReply) => {
       // AU-17: off, the route answers as the not-found handler does (as if unbound: X-1).
       if (name === 'learnSuggestions' && o.learnOn?.() !== true) return send(reply, 'not-found', 'no such action');
+      // plan-ofs WP7b: off, likewise (a legacy tree).
+      if (name === 'operations' && o.operationsOn?.() !== true) return send(reply, 'not-found', 'no such action');
       const door = doorByRequest.get(req);
       if (door === undefined) return send(reply, 'forbidden', 'unknown door', 'door');
       const userToken = req.headers[USER_TOKEN_HEADER];
@@ -1000,7 +1014,10 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
   return {
     server: app,
     invoker: { call: invoke },
-    optionalActions: () => optionalNames.filter((n) => n !== 'undo'),
+    optionalActions: () =>
+      optionalNames.filter(
+        (n): n is OptionalActionName => n !== 'undo' && (n !== 'operations' || o.operationsOn?.() === true),
+      ),
     async invokeOptional(name, input, who) {
       try {
         const user = who.user ? { login: String(who.user.login), id: Number(who.user.id) } : null;
