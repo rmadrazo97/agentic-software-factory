@@ -43,7 +43,7 @@ import { mergeWaitOf } from '../review/merge-wait.js';
 import { takenBackBy } from '../undo/taken-back.js';
 import { openBlocker } from './blocked.js';
 import { dailyRunsUsed } from './checks.js';
-import { laneOpenPrLimit } from './limits.js';
+import { dailyRunCapOf, laneOpenPrLimit } from './limits.js';
 import { openQuestions } from './parked.js';
 import { refusalsOf } from './refusals.js';
 
@@ -147,7 +147,7 @@ async function factoryStatus(
     health: await health(ctx),
     paused: state.paused,
     pauseReason: state.pauseReason,
-    dailyRuns: { used, cap: ctx.config.dailyRunCap },
+    dailyRuns: { used, cap: dailyRunCapOf(ctx) },
     liveStep:
       running && liveItem
         ? { key: liveItem.key, kind: running.kind, startedAt: running.startedAt.toISOString() }

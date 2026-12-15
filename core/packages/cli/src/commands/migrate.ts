@@ -19,6 +19,7 @@
 // 8. with `--write`: `host.yaml` (0600) first, then the new `.factory/` replaces the legacy one in one
 //    rename, and `migrate-report.md` is written. `service.yaml` and setup state are kept (§7.2).
 // On an OFS tree it prints "already OFS" and exits 0.
+
 import { chmod, lstat, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
@@ -121,6 +122,14 @@ const PROFILE_LEGACY_KEYS: readonly (readonly [RegExp, string])[] = [
 function convertNext(problems: readonly { at: string; message: string }[]): string[] {
   const out: string[] = [];
   for (const p of problems) {
+    const skillFile = /^\.factory\/(skills\/[^/]+)\/(.+)$/.exec(p.at);
+    if (skillFile && p.message === 'a file the OFS tree has no place for') {
+      out.push(
+        `move ${p.at} out of .factory/ (a local skill keeps only ${skillFile[1]}/SKILL.md in the OFS tree; fold what it needs into SKILL.md), commit, and run migrate again`,
+      );
+    } else if (p.message === 'a file the OFS tree has no place for') {
+      out.push(`move ${p.at} out of .factory/ (the OFS tree has no place for it), commit, and run migrate again`);
+    }
     if (p.at === 'factory.yaml:spec.lanes.ask') {
       out.push(
         'rename the lane `ask` in .factory/factory.yaml spec.lanes (and its schedule, if any), commit, and run migrate again',
@@ -161,11 +170,12 @@ function scanDocsOf(t: OfsTreeDocs): ScanDoc[] {
 }
 
 /** `file:line rule` for every line of every source a secret rule matches (S19; the value never). */
-function rawSecretHits(sources: ReadonlyMap<string, string>): string[] {
+function rawSecretHits(sources: ReadonlyMap<string, string>, skip: ReadonlyMap<string, readonly string[]>): string[] {
   const out: string[] = [];
   for (const [file, text] of sources) {
+    const o = { skip: skip.get(file) ?? [] };
     text.split('\n').forEach((l, i) => {
-      const rule = secretRuleOf(l);
+      const rule = secretRuleOf(l, o);
       if (rule) out.push(`${file}:${i + 1} secret-in-tree a value matches the secret rule ${rule}`);
     });
   }
@@ -349,8 +359,10 @@ async function plan(deps: CliDeps, root: string, hostPath: string, o: MigrateOpt
   const sources = new Map<string, string>();
   for (const [p, b] of rel) sources.set(`${OFS_ROOT}/${p}`, b.toString('utf8'));
   sources.set(servicePath, serviceText);
-  const raw = rawSecretHits(sources);
-  if (raw.length > 0) throw new MigrateRefused('a source holds a secret value (S19); nothing written', raw);
+  // `url-password` is not run over service.yaml here: a password in a host-only URL (`postgres.url`)
+  // stays on the host (host.yaml); any URL that moves into code is scanned with it below (§7.3).
+  const raw = rawSecretHits(sources, new Map([[servicePath, ['url-password']]]));
+  if (raw.length > 0) throw new MigrateRefused('a source holds a secret value (S19)', raw);
 
   // 1. The legacy tree (pair A, EffectiveConfig half; agent tools added after the packs load).
   const commit = (await deps.readHead(root)) ?? NO_COMMIT;
@@ -431,6 +443,7 @@ async function plan(deps: CliDeps, root: string, hostPath: string, o: MigrateOpt
   if (writeLock) tree.set(LOCK_FILE, install.plan.lockText);
   const vendoredHits: string[] = [];
   for (const [p, b] of install.plan.writes) {
+    // Every rule, the header rules included: a pack's header built from a template is no hit.
     const rule = secretRuleOf(new TextDecoder().decode(b));
     if (rule) vendoredHits.push(`${OFS_ROOT}/${p} secret-in-tree a vendored file matches the secret rule ${rule}`);
   }
@@ -544,12 +557,28 @@ async function writeTree(root: string, p: Plan, now: Date): Promise<string> {
   return backup;
 }
 
+/** The `.factory-legacy-*` folders beside `.factory/`, oldest first (their names sort by time). */
+async function latestBackups(root: string): Promise<string[]> {
+  const names = await readdir(root).catch(() => [] as string[]);
+  return names.filter((n) => n.startsWith(LEGACY_BACKUP_PREFIX)).sort();
+}
+
 export async function migrateCommand(deps: CliDeps, path: string | undefined, o: MigrateOptions): Promise<ExitCode> {
   let root = resolve(deps.cwd, path ?? '.');
   if (root.endsWith(`/${OFS_ROOT}`)) root = resolve(root, '..');
   const base = join(root, OFS_ROOT);
   const st = await lstat(base).catch(() => null);
-  if (!st?.isDirectory()) throw new CliError(`${base} is not a folder`, EXIT.refused);
+  if (!st?.isDirectory()) {
+    // A `--write` stopped between its two renames leaves no .factory/ and the legacy tree in a backup.
+    const kept = st ? [] : await latestBackups(root);
+    const newest = kept[kept.length - 1];
+    throw new CliError(
+      newest
+        ? `${base} is not a folder: a migrate --write was stopped before it finished, and the legacy tree is in ${join(root, newest)}. Move it back (mv ${join(root, newest)} ${base}) and run migrate again`
+        : `${base} is not a folder`,
+      EXIT.refused,
+    );
+  }
   const factoryYaml = await readFile(join(base, 'factory.yaml'), 'utf8').catch(() => null);
   if (factoryYaml === null) throw new CliError(`${base}/factory.yaml not found`, EXIT.refused);
   if (isOfsFactoryYaml(factoryYaml)) {
