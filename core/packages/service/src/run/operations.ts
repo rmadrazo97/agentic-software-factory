@@ -247,7 +247,9 @@ export class EmergencyStops {
         const prs = parsePausePrs(cur);
         if (prs === null) throw new Error('pause_pr holds a value this release did not write');
         const rec = getScope(prs, scope);
-        if (rec.resume && !('pending' in rec.resume) && rec.resume.state === 'open') return stored(prs);
+        // A resume PR already recorded (open, or merged and not applied yet) is kept: replacing it
+        // with a request would let a later stop forget a resume that can still apply.
+        if (rec.resume && !('pending' in rec.resume) && rec.resume.state !== 'closed') return stored(prs);
         return stored(withScope(prs, scope, { ...rec, resume: { pending: true } }));
       });
     } catch (e) {
@@ -316,7 +318,10 @@ export class EmergencyStops {
       rec = await this.settleResume(scope, rec, code);
       if (rec.resume) resumeLeft = true;
       if (scope.kind === 'app') {
-        const all = await this.settleResume({ kind: 'factory' }, getScope(prs, { kind: 'factory' }), codeSaysAny(st));
+        // Read again: the factory scope may have opened its resume PR earlier in this pass.
+        const fresh = parsePausePrs(await c.store.getPausePrs?.());
+        if (fresh === null) throw new Error('pause_pr holds a value this release did not write');
+        const all = await this.settleResume({ kind: 'factory' }, getScope(fresh, { kind: 'factory' }), codeSaysAny(st));
         if (all.resume) resumeLeft = true;
       }
       if (code && !resumeLeft) {

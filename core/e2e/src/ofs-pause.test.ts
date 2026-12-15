@@ -243,6 +243,39 @@ describe.skipIf(!hasDatabase)('ofs-pause: operations as code and the emergency s
     expect(stop?.title).toBe('Factory operations: emergency stop');
   }, 180_000);
 
+  it('a resume asked again after its PR merged keeps that PR on record: a new stop still holds', async () => {
+    const f = await install();
+    await f.handle('pause', {});
+    await f.merge(((await f.open())[0] as { number: number }).number);
+    await f.loop();
+    await f.handle('resume', {});
+    const [resume] = await f.open();
+    await f.merge(resume?.number as number);
+    await f.handle('resume', {}); // asked again before the merge applies
+    await f.handle('pause', {});
+    expect(await f.flag()).toBe(true);
+    await f.loop();
+    expect(await f.ops()).toMatchObject({ paused: false });
+    expect(await f.paused()).toBe(true);
+  }, 180_000);
+
+  it('an app stop in the same pass as a factory resume closes the resume PR the pass just opened', async () => {
+    const f = await install();
+    await f.handle('pause', {});
+    await f.merge(((await f.open())[0] as { number: number }).number);
+    await f.loop();
+    await f.handle('kill', { app: APP });
+    await f.merge(((await f.open())[0] as { number: number }).number);
+    await f.loop();
+    // resume asked (not opened yet), and a new app kill, then one pass.
+    await f.store.updatePausePrs?.(() => ({ factory: { resume: { pending: true } } }));
+    await f.run.control.killApp(APP, OWNER_ACTOR);
+    await f.run.stops.sync();
+    // The resume PR the factory scope opened was withdrawn by the app's stop: none left open.
+    expect(await f.open()).toEqual([]);
+    expect(await f.run.control.appKilled(APP)).toBe(true);
+  }, 180_000);
+
   it('a new stop closes an open resume PR', async () => {
     const f = await install();
     await f.handle('pause', {});

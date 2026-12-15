@@ -88,6 +88,14 @@ describe('plan-ofs WP7a: closePR', () => {
     await e.forge.closePR(e.repo, n);
     expect((await e.forge.getPR(e.repo, n)).state).toBe('closed');
   });
+
+  it('refuses a pull request whose head is not a factory/** branch (a person’s PR is never closed)', async () => {
+    const e = await setup();
+    await e.emu.pushAs(e.repo, 'session/ASF-9', OWNER.id, { 'c.txt': 'c\n' });
+    const n = e.emu.addPullAs(e.repo, { head: 'session/ASF-9', authorId: OWNER.id, title: 'ASF-9: mine', body: '' });
+    expect(await codeOf(e.forge.closePR(e.repo, n))).toBe('refused-branch');
+    expect((await e.forge.getPR(e.repo, n)).state).toBe('open');
+  });
 });
 
 describe('authentication', () => {
