@@ -4,6 +4,7 @@
 // FakeForge (real git); the store and `renderOnboarding` (V3-2) are stubbed.
 import {
   controlBranch,
+  LEVEL_TRIGGERS,
   type OnboardingRender,
   type OnboardReport,
   onboardingReportPath,
@@ -26,7 +27,7 @@ const REPORT_PATH = onboardingReportPath('shop');
 
 /** A stand-in for V3-2's `renderOnboarding`: adds one app, renders free text as code spans. */
 function fakeRender(i: OnboardingRender): ReturnType<SpecApi['renderOnboarding']> {
-  const triggers = i.level === 2 ? '[request]' : '[]';
+  const triggers = `[${LEVEL_TRIGGERS[i.level].join(', ')}]`;
   return {
     ok: true,
     files: {
@@ -209,14 +210,15 @@ describe('ControlPublisher', () => {
     expect(body).toContain('merges neither');
   });
 
-  it('level 1 proposes no trigger', async () => {
+  it('level 1 proposes request, and says plainly that tests may not check it', async () => {
     const { pr } = await publisher.publishOnboarding(RUN_ID, report({ level: 1 }));
     expect(renders[0]?.level).toBe(1);
-    expect(forge.prText(control, pr.number).body).toContain('Level: 1; proposed triggers: none');
+    expect(forge.prText(control, pr.number).body).toContain('Level: 1; proposed triggers: request');
+    expect(forge.prText(control, pr.number).body).toContain('may not be checked by tests');
     const origin = forge.originDir(control);
     const policy = (await git(['show', `refs/heads/${branch()}:.factory/policies/local.yaml`], { gitDir: origin }))
       .stdout;
-    expect(policy).toContain('shop: { triggers: [] }');
+    expect(policy).toContain('shop: { triggers: [request] }');
   });
 
   it('a secret finding opens no pull request and reads nothing', async () => {
@@ -441,7 +443,7 @@ describe('ControlPublisher', () => {
     expect(yaml).toContain('https://github.com/owner/shop');
     expect(yaml).toContain("my-app: { repo: '.' }");
     const policy = await show('.factory/policies/local.yaml');
-    expect(policy).toMatch(/shop:[\s\S]*triggers: \[\]/);
+    expect(policy).toMatch(/shop:[\s\S]*triggers: \[request\]/);
     const md = await show(REPORT_PATH);
     expect(md).toContain('``no `CODEOWNERS` file``');
     expect(md).toContain('pnpm build');

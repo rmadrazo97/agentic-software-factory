@@ -101,6 +101,8 @@ export function prBody(i: {
     if (i.report.testsRun.length > 0) {
       const tests = i.report.testsRun.map((t) => `${t.passed ? 'passed' : 'failed'}: ${oneLine(m(t.command), 200)}`);
       parts.push('', fenced(tests.join('\n')));
+    } else {
+      parts.push('', 'No test ran for this change, so nothing in it was checked by tests.');
     }
     parts.push('');
   }

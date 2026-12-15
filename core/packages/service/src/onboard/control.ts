@@ -634,6 +634,10 @@ export function prTitle(key: string, app: string): string {
 }
 
 /** Fixed service text around validated names and numbers; the report's free text is only in the file. */
+/** The fixed line a level-1 onboarding shows: it takes requests, unchecked by tests. */
+export const LEVEL_1_UNTESTED =
+  "Level 1: the app takes requests, but onboarding could not show that its build and tests run, so the factory's changes to it may not be checked by tests. You still accept each brief and approve each pull request.";
+
 export function prBody(i: {
   key: string;
   runId: string;
@@ -659,6 +663,8 @@ export function prBody(i: {
     '',
     `- Repository: ${canonicalRepoUrl(i.repo)}`,
     `- Level: ${level}; proposed triggers: ${triggers}`,
+    // Said plainly: level 1 takes requests with nothing to check them.
+    ...(level === 1 ? [`- ${LEVEL_1_UNTESTED}`] : []),
     ...(i.v08 ? v08Lines(i.v08) : []),
     `- Baseline: build ${r.baseline.build ? 'passed' : 'failed'}; ${r.baseline.failing} failing and ${r.baseline.flaky} flaky tests`,
     `- Commands found: ${r.commands.length}; gaps: ${r.gaps.length}; AGENTS.md files: ${r.agentsMd.length}`,

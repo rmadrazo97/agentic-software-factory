@@ -6,6 +6,8 @@
 # `smoke` (passed, failed or none) is the baseline's smoke boot; the service assesses levels 3
 # and 4 from it and its own checks.
 #
+# Runs on bash 3.2 (macOS) and later.
+#
 # Usage, from the checkout root, last: bash <scriptsDir>/level
 # Writes <state>/report.json and prints it; the checks go to stderr.
 set -euo pipefail
@@ -88,7 +90,13 @@ check "$([[ $findings -eq 0 ]] && echo true || echo false)" secret-scan \
 # 2. A test command, and 3. a recorded baseline in which install and build passed and the test
 # command reached its runner in all three runs (level 2: build and test run in the sandbox).
 test_cmd=$(awk -F'\t' '$1 == "command" && $2 == "test" { print $3; exit }' "$state/detect.txt")
-check "$([[ -n $test_cmd ]] && echo true || echo false)" test-command "No test command was found."
+# Said plainly, because the level-1 Policy still takes requests: nothing checks such changes.
+if [[ $(field no-commands "$state/detect.txt") == docs-only ]]; then
+  no_test="The repository holds no code to build or test (documents only), so changes to it are not checked by tests."
+else
+  no_test="No test command was found, so changes to this app are not checked by tests."
+fi
+check "$([[ -n $test_cmd ]] && echo true || echo false)" test-command "$no_test"
 build_passed=false
 failing=0
 flaky=0
@@ -124,7 +132,7 @@ fi
 
 # 4. AGENTS.md at the root, within the line cap for all of them together (onboarding §1).
 lines=0
-for p in "${agents[@]}"; do lines=$((lines + $(awk 'END { print NR }' "$p"))); done
+for p in ${agents[@]+"${agents[@]}"}; do lines=$((lines + $(awk 'END { print NR }' "$p"))); done
 check "$([[ -f AGENTS.md ]] && echo true || echo false)" agents-md "There is no AGENTS.md at the repository root."
 check "$([[ $lines -le $AGENTS_MD_LINES_MAX ]] && echo true || echo false)" agents-md-lines \
   "The AGENTS.md files hold $lines lines together; at most $AGENTS_MD_LINES_MAX."
@@ -164,22 +172,22 @@ while IFS=$'\t' read -r _ kind cmd; do
 done < <(awk -F'\t' '$1 == "command"' "$state/detect.txt")
 
 gap_items=()
-for g in "${gaps[@]}"; do
+for g in ${gaps[@]+"${gaps[@]}"}; do
   [[ -n $g && ${#gap_items[@]} -lt $GAPS_MAX ]] && gap_items+=("$(json_string "$g" 300)")
 done
 agent_items=()
-for p in "${agents[@]}"; do
+for p in ${agents[@]+"${agents[@]}"}; do
   [[ ${#agent_items[@]} -lt $AGENTS_MD_FILES_MAX ]] && agent_items+=("$(json_string "$p" 300)")
 done
 
 {
   printf '{\n'
   printf '  "level": %s,\n' "$level"
-  printf '  "commands": [%s],\n' "$(join "${commands[@]}")"
+  printf '  "commands": [%s],\n' "$(join ${commands[@]+"${commands[@]}"})"
   printf '  "baseline": { "build": %s, "failing": %s, "flaky": %s },\n' "$build_passed" "$failing" "$flaky"
   printf '  "secretFindings": %s,\n' "$findings"
-  printf '  "gaps": [%s],\n' "$(join "${gap_items[@]}")"
-  printf '  "agentsMd": [%s],\n' "$(join "${agent_items[@]}")"
+  printf '  "gaps": [%s],\n' "$(join ${gap_items[@]+"${gap_items[@]}"})"
+  printf '  "agentsMd": [%s],\n' "$(join ${agent_items[@]+"${agent_items[@]}"})"
   printf '  "smoke": "%s"\n' "$smoke"
   printf '}\n'
 } >"$state/report.json.tmp"

@@ -55,15 +55,15 @@ The service scores nothing. The skill computes a level from **fixed checks** and
 
 | Level | Criteria (all fixed checks) | Proposed |
 |---|---|---|
-| 1 Listed | Repo clones; secret scan clean or acknowledged | `session` only (always allowed) |
-| 2 Buildable | Build and test commands run in the sandbox; baseline recorded; `AGENTS.md` merged | + `request` |
+| 1 Listed | Repo clones; secret scan clean or acknowledged | `request` (and `session`, always allowed); the report and each pull request say the change was not checked by tests |
+| 2 Buildable | Build and test commands run in the sandbox; baseline recorded; `AGENTS.md` merged | `request`, checked by the app's tests |
 | 3 Verifiable | No failing tests outside the quarantine list; CI runs on every PR; `CODEOWNERS` covers the app; smoke boot passes; CI credential check passes ([identity](../identity/README.md), including the four CI checks from [security](../security/README.md): on `factory/**` branches no secrets, a read-only token, no persistent self-hosted runner, previews only behind a protected environment) | + `backlog`, `schedule`, `alert`, `ci-failure`, `dependency-update`, `security-update` |
 | 4 Trusted | Level 3; contract or end-to-end checks are required status checks | May be listed in `mergeTiers.autoMerge.apps` |
 
 - Later runs must add **no new failures against the baseline**. Flaky tests are quarantined, never deleted.
 - Readiness is necessary, not sufficient: merge tiers still decide every merge.
 - Validation fails if a listed app has no `Policy.apps` entry.
-- Fix PRs run through `session`, so level 1 is not a dead end.
+- Level 1 takes requests (2026-12-15), so an app on any stack (docs only, or no test command found) is not a dead end. A person still accepts each brief and approves each pull request; fix PRs can also run through `session`.
 - One root `CODEOWNERS` line satisfies level 3; onboarding proposes it, so a solo founder is not held at level 2.
 
 ## 5. Apps

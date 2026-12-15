@@ -21,7 +21,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ControlPublisher } from '../context.js';
 import { checkoutTar } from '../publish/checkout.js';
 import { CONVENTIONS_SKILL_PATH, HANDOVER_PATH, verifySkillPath } from './constants.js';
-import { createControlPublisher, OnboardRefused } from './control.js';
+import { createControlPublisher, LEVEL_1_UNTESTED, OnboardRefused } from './control.js';
 import { onboardStepFacts } from './gate.js';
 import { ackLine, scanHistory } from './history-secrets.js';
 import { triggerAllowed } from './levels.js';
@@ -214,8 +214,9 @@ describe('ControlPublisher, v0.8', () => {
       report({ level: 1, baseline: { build: false, failing: 0, flaky: 0 } }),
     );
     expect(renders[0]?.level).toBe(1);
-    expect(forge.prText(control, pr.number).body).toContain('Level: 1; proposed triggers: none (session only)');
-    expect(await show(control, '.factory/policies/local.yaml')).toContain('shop: { triggers: [] }');
+    expect(forge.prText(control, pr.number).body).toContain('Level: 1; proposed triggers: request');
+    expect(forge.prText(control, pr.number).body).toContain(LEVEL_1_UNTESTED);
+    expect(await show(control, '.factory/policies/local.yaml')).toContain('shop: { triggers: [request] }');
   });
 
   it('level 3 from the service’s own checks: the three event kinds, never backlog, schedule or alert', async () => {

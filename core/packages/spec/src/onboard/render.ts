@@ -2,8 +2,8 @@
 // of an onboarding run, written by the service from validated fields only. The agent writes
 // nothing under `.factory/`. Three files:
 // - `factory.yaml` with one new `apps.<app>: { repo }` entry (comments and layout kept);
-// - the local policy with `apps.<app>.triggers`: `LEVEL_TRIGGERS[level]` (api), never more: level 1
-//   `[]`, level 2 `[request]`, (v0.8) levels 3 and 4 `request` and the three event kinds;
+// - the local policy with `apps.<app>.triggers`: `LEVEL_TRIGGERS[level]` (api), never more: levels 1
+//   and 2 `[request]`, (v0.8) levels 3 and 4 `request` and the three event kinds;
 // - `onboardingReportPath(app)`: fixed headings and numbers; the report's free text (`command`,
 //   `gaps`, `agentsMd` paths) is masked, refused on hidden text and rendered only as code spans.
 // Refused (problems) when the result would not validate, or would change anything but adding
@@ -154,6 +154,12 @@ function reportMarkdown(i: {
     '',
     `- Repo: ${i.repoUrl}`,
     `- Level: ${i.level} (triggers: ${granted.length === 0 ? 'none' : granted.join(', ')})`,
+    // Level 1 takes requests too (LEVEL_TRIGGERS): said plainly, as fixed text.
+    ...(i.level === 1
+      ? [
+          "- Level 1: the app takes requests, but onboarding could not show that its build and tests run, so the factory's changes to it may not be checked by tests. You still accept each brief and approve each pull request.",
+        ]
+      : []),
     // v0.8: level 4's only effect, as fixed text.
     ...(i.level === 4
       ? [

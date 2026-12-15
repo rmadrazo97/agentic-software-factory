@@ -11,7 +11,7 @@
 #   tests-complete true|false | failing <n> | flaky <n> | smoke passed|failed|none
 # Logs: <state>/baseline/<phase>.log. Failing and flaky test names: <state>/baseline/failing.txt,
 # <state>/baseline/flaky.txt. Each command is stopped after $ASF_BASELINE_TIMEOUT seconds
-# (default 600); a stopped command exits 124.
+# (default 600); a stopped command exits 124. Runs on bash 3.2 (macOS) and later.
 set -euo pipefail
 export LC_ALL=C
 
