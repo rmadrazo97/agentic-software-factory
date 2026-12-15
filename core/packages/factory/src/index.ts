@@ -46,6 +46,8 @@ export {
 export type { CombinedAppGate, CombinedCeilings, CombinedPolicy } from './combine.js';
 export { autopilotFactoryFacts, autopilotOf, combinedOf, toCombined, treePolicy } from './combine.js';
 export { cronProblem } from './cron.js';
+export type { OfsDeviation } from './deviations.js';
+export { OFS_DEVIATIONS } from './deviations.js';
 export type { FactoryCode, FactoryDiagnostic, FactoryLayer, Severity } from './diagnostics.js';
 export { FACTORY_CODES, hasErrors, layerOf } from './diagnostics.js';
 export type {
@@ -111,6 +113,7 @@ export type {
   SetupStateRow,
 } from './migrate/convert.js';
 export { ConvertError, convertLegacy, SCAN_AGENT_STAGES } from './migrate/convert.js';
+export { hostOfServiceConfig } from './migrate/host-split.js';
 export type { ParityIgnore } from './migrate/parity.js';
 export {
   applyParityIgnores,
@@ -227,3 +230,31 @@ export type {
   XAsfModels,
 } from './view.js';
 export { defaultSandboxOf, modelPlanOf, policySpecOf, viewOf } from './view.js';
+// ---- WP7c: the settings writer (§7.6) ----
+export type {
+  AddAppEdit,
+  Declared,
+  OperationEditKey,
+  SetAppPausedEdit,
+  SetAppTriggersEdit,
+  SetAutomationEnabledEdit,
+  SetOperationEdit,
+  SetPausedEdit,
+  TypedEdit,
+  TypedEditKind,
+} from './write/edits.js';
+export {
+  automationFile,
+  CONVENTIONS_SKILL_FILE,
+  OPERATION_EDIT_KEYS,
+  onboardingReportFile,
+  TYPED_EDIT_KINDS,
+  verifySkillFile,
+} from './write/edits.js';
+export { changedLines as changedLinesOf } from './write/lines.js';
+export {
+  codeSpan as onboardingCodeSpan,
+  reportMarkdown as onboardingReportMarkdown,
+} from './write/onboarding-report.js';
+export type { ProposedFile, ProposeInput, ProposeResult } from './write/propose.js';
+export { checkDeclared, declaredOf, proposeEdit, splitFrontmatter } from './write/propose.js';

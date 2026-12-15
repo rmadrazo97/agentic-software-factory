@@ -205,6 +205,17 @@ export interface McpDoorOptions {
   /** Whether `ask` is on now (the pinned core pack holds `core:answer`); false: the tool is not listed. */
   askOn?: () => boolean;
   /**
+   * plan-ofs WP7c (§7.6): the `settings_propose` tool's handler (the service's optional action, in
+   * process), for an owner session on `/mcp` only (never `/session`, never a run token). Absent:
+   * the tool is not listed (X-1).
+   */
+  settingsPropose?: (
+    input: OptionalActionInput<'settingsPropose'>,
+    caller: InvokeCaller,
+  ) => Promise<OptionalActionOutput<'settingsPropose'>>;
+  /** Whether `settingsPropose` is served now (the applied tree is OFS); false: the tool is not listed. */
+  settingsOn?: () => boolean;
+  /**
    * plan-ofs WP7b: the `operations` tool's handler (the service's optional action, in process), to
    * an owner on `/mcp` only. Absent: the tool is not listed (X-1).
    */

@@ -219,6 +219,11 @@ function askServed(deps: DoorDeps): boolean {
   return !!deps.ask && deps.askOn?.() !== false;
 }
 
+/** plan-ofs WP7c: `settingsPropose` is wired, and served now (the applied tree is OFS). */
+function settingsServed(deps: DoorDeps): boolean {
+  return !!deps.settingsPropose && deps.settingsOn?.() === true;
+}
+
 /** plan-ofs WP7b: `operations` is wired, and on now (the applied tree is OFS). */
 function operationsServed(deps: DoorDeps): boolean {
   return !!deps.operations && deps.operationsOn?.() === true;
@@ -238,7 +243,16 @@ function calledTool(
 }
 
 function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps): Server {
-  const tools = toolsFor(principal, endpoint, deps.invoke, false, [], askServed(deps), operationsServed(deps));
+  const tools = toolsFor(
+    principal,
+    endpoint,
+    deps.invoke,
+    false,
+    [],
+    askServed(deps),
+    operationsServed(deps),
+    settingsServed(deps),
+  );
   const server = new Server(MCP_SERVER_INFO, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     // `raise` and the sandbox tools are listed only while the token's step is running and may call them.
@@ -253,6 +267,7 @@ function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps
             extra.sandbox,
             askServed(deps),
             operationsServed(deps),
+            settingsServed(deps),
           )
         : tools;
     return {
@@ -364,6 +379,8 @@ export async function startMcpDoor(opts: McpDoorOptions): Promise<McpDoor> {
     acceptLink: opts.acceptLink ?? null,
     ask: opts.ask ?? null,
     ...(opts.askOn ? { askOn: opts.askOn } : {}),
+    settingsPropose: opts.settingsPropose ?? null,
+    ...(opts.settingsOn ? { settingsOn: opts.settingsOn } : {}),
     operations: opts.operations ?? null,
     ...(opts.operationsOn ? { operationsOn: opts.operationsOn } : {}),
     onAuth: safeOnAuth(opts.onAuth),

@@ -539,7 +539,13 @@ export class Executor implements StepExecutor {
     // add-on's skill joins the kit). Replays never may. The result says so, so what is taken back is
     // what was offered.
     const assumptionsOffered = replay === null && i.kind === 'triage' && kitText.includes(FIELD_LABELS.assumptions);
-    const offer = { assumptions: assumptionsOffered };
+    // Build and fix may report `learned` only when the locked pack's own text explains it (never an app's
+    // skill text, which joined the kit above). Replays never may. Unoffered, it is dropped after the step.
+    const learnedOffered =
+      replay === null &&
+      (i.kind === 'build' || i.kind === 'fix') &&
+      runPack?.kitText[i.kind].includes(FIELD_LABELS.learned) === true;
+    const offer = { assumptions: assumptionsOffered, learned: learnedOffered };
     // ---- AU-19: while the visual pack is pinned and attached to the item's app, a `triage` or
     // `spec` step's kit carries the attached visual skills and its output may hold `visuals`. A
     // pinned pack that does not load starts no such step (fail closed). Replays never get them. ----
@@ -996,6 +1002,7 @@ export class Executor implements StepExecutor {
 
       parsed = ctx.harness.parseResult(res.stdout);
       result = trustedResult(parsed, res);
+      if ((i.kind === 'build' || i.kind === 'fix') && !learnedOffered) result = withoutLearned(result);
       // Decision 93: the slot VM's seat login, as this step showed it (`factory status`).
       if (result.ok) this.logins.set(slot, 'ok');
       else if (seatLoginFailed(res)) this.logins.set(slot, 'broken');
@@ -1608,6 +1615,14 @@ export function harnessConfigHashes(entries: readonly TarEntry[]): Map<string, s
     else if (e.type === 'other') out.set(e.path, createHash('sha256').update(`other:${e.tarType}`).digest('hex'));
   }
   return out;
+}
+
+/** A build or fix result without the `learned` it was not offered: what a pack never explained is not kept. */
+export function withoutLearned(r: HarnessResult): HarnessResult {
+  const out = r.structured;
+  if (out === null || typeof out !== 'object' || Array.isArray(out) || !Object.hasOwn(out, 'learned')) return r;
+  const { learned: _dropped, ...rest } = out as Record<string, unknown>;
+  return { ...r, structured: rest };
 }
 
 /**

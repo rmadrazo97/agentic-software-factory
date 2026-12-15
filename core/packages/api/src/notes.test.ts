@@ -12,7 +12,7 @@ import {
 } from './actions.js';
 import { LOG_EVENTS, parseLogEntry } from './events.js';
 import { EXPORT_MAP } from './export.js';
-import { NOTE_LEFT_OUT_REASONS, notesPutBackLine, REMEMBER_STATES } from './notes.js';
+import { NOTE_LEFT_OUT_REASONS, NOTES_OFF_REASONS, notesPutBackLine, REMEMBER_STATES } from './notes.js';
 import { decisionNotePath, isReservedNotePath, parseRecentNotePath, recentNotePath } from './paths.js';
 import {
   BuildInputSchema,
@@ -268,6 +268,13 @@ describe('what the factory says about the notes it used', () => {
     expect(ok({ ...given, leftOut: { 'context/product.md': 1 } })).toBe(false);
     expect(ok({ ...given, paths: ['context/product.md'] })).toBe(false);
     expect(ok({ ...given, commit: 'main' })).toBe(false);
+    // How many were summarised, when any were; and why a step got none, alone.
+    expect(ok({ ...given, summarised: 2 })).toBe(true);
+    expect(ok({ ...given, summarised: 0 })).toBe(false);
+    for (const off of NOTES_OFF_REASONS) expect(ok({ off })).toBe(true);
+    expect(ok({ off: 'gone' })).toBe(false);
+    expect(ok({ off: 'withheld', commit: COMMIT })).toBe(false);
+    expect(ok({ ...given, off: 'withheld' })).toBe(false);
     expect(EXPORT_MAP['notes.given']).toBeNull();
     const row = {
       workItemId: '00000000-0000-4000-8000-000000000001',

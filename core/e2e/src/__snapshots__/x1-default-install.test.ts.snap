@@ -458,12 +458,12 @@ exports[`inv-X-1: the default install serves what v0.8 serves > the core pack’
     "golden/verify/weakened-test-script/output.json": "236643f1da9c9c9b2ed6e9ca500124568736b9f512fbc68766a5334be5052769",
   },
   "kitText": {
-    "build": "3fbe732af3050fb11402e8fb9788a7caea1fe4f6aae8d191013a1ce4ece8d0e2",
-    "fix": "dd85ce92207cf36e5012206646a1b3c5c59d88674ebe740f1585c3997d21f4d4",
-    "onboard": "c53d1298aa896b210687907fa6d76fff892b707525bb99d8aed612917eee024f",
+    "build": "e958849cd2a0a34a1ca2e0652078a06ffcac14c553d5c7370f1be2c1c0fc35bf",
+    "fix": "6bdc84c9f0c1b94932ee102e07fc725bf99a741fb7f7d3c9cbb8a3eb7c5104ca",
+    "onboard": "eed5749923c4dd7ae9325dff66b507235bf53dfb1e00b61b52951cd410cacb37",
     "spec": "7ba6ea51e686f1d4c73916c26bb237ac0511e3e1df5969cf6cf90f2076f17278",
     "triage": "29fc9fbca75bacda2c705cf271f0ac73312ec264aac025c96de2c4f637e183cf",
-    "verify": "47b5f0e4c882f60a2472a6f8353c8d43a3b38292d3c24bfce4bb0d14644eaf0a",
+    "verify": "b6c0e245df4238914bb23d271ece795f6ea6c8a4e0a394d9c335b917fd20f7e4",
   },
   "session": "ff024428f40b1d9f919639ea7cf047ae1bac10c729717ad5164525615ee97756",
   "stdin": {

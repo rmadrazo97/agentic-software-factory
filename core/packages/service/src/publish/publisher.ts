@@ -15,12 +15,13 @@ import {
   type PublishCheck,
   type Repo,
   type Run,
+  recentNotePath,
   type Store,
   type StoreQueries,
   splitFindings,
   type WorkItem,
 } from '@asf/api';
-import { type Forge, ForgeError } from '@asf/seams';
+import { type Forge, ForgeError, git } from '@asf/seams';
 import type {
   AppliedConfig,
   DefencePorts,
@@ -41,6 +42,8 @@ import { BlobReader, commitExists, commitTree, createScratch, MODE_GITLINK, type
 import { type ChangedLockfile, cooldownNote, lockfileRefusals } from './lockfile-check.js';
 import {
   decisionsOf,
+  learnedLeftOut,
+  learnedLines,
   mergedInto,
   type NotePlace,
   placeDecisions,
@@ -51,7 +54,7 @@ import {
 import { blobAt, commitWithParents, hasConflictMarkers, prepareMerge } from './merge.js'; // AU-12
 import { commitMessage, prBody, prTitle } from './message.js';
 import { classifyParent, type PathExclusion } from './parent.js';
-import { writeScopeFor } from './scope.js';
+import { seedExisting, writeScopeFor } from './scope.js';
 import { DEFAULT_TAR_LIMITS, readWorktreeTar, type TarLimits, type WorktreeEntry } from './tar-reader.js';
 
 /** The store calls the publisher makes (a narrow view of `Store`, so tests can stub it). */
@@ -112,6 +115,28 @@ export type FactoryPublisher = Publisher;
 const MAX_REPORTED_PATHS = 50;
 
 type Exported = Extract<ExportResult, { ok: true }>;
+
+/**
+ * A note of the app: a Markdown file under `context/` at the repo root or at an app root, as
+ * `isReservedNotePath` reads roots (case folded), never a `context/` folder deeper in the code.
+ */
+export function isAppNotePath(path: string, appRoots: readonly string[]): boolean {
+  if (!/\.md$/iu.test(path)) return false;
+  const segs = path.split('/').map((s) => s.toLowerCase());
+  return ['', ...appRoots].some((raw) => {
+    const root = raw
+      .split('/')
+      .filter((s) => s !== '')
+      .map((s) => s.toLowerCase());
+    return root.every((s, i) => segs[i] === s) && segs[root.length] === 'context' && segs.length > root.length + 1;
+  });
+}
+
+/** The paths that differ between a commit and a tree, in git's order; none when git cannot say. */
+async function changedBetween(gitDir: string, from: string, to: string): Promise<string[]> {
+  const r = await git(['diff-tree', '-r', '-z', '--no-renames', '--name-only', from, to], { gitDir, check: false });
+  return r.code === 0 ? r.stdout.split('\0').filter((p) => p !== '') : [];
+}
 
 /** GitHub owner and repo names are case-insensitive. */
 function sameRepo(a: Repo, b: Repo): boolean {
@@ -271,7 +296,12 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
    * What the run is to leave in the app's notes, from its accepted brief and stored answers; null when it
    * is nothing, when the answers' text is gone (what is on the branch stays) or cannot be read.
    */
-  async function notesFor(run: Run, accepted: Brief, at: Omit<NotePlace, 'bases'> & { merged: string | null }) {
+  async function notesFor(
+    run: Run,
+    accepted: Brief,
+    at: Omit<NotePlace, 'bases'> & { merged: string | null },
+    learned: readonly string[],
+  ) {
     const brief = accepted.body;
     if (accepted.redactedAt || !accepted.acceptedAt || brief.undo) return null;
     try {
@@ -284,11 +314,14 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
       const { merged, ...rest } = at;
       const bases = await mergedInto(at.gitDir, at.start, at.parentCommit);
       const place: NotePlace = { ...rest, bases: merged === null ? bases : [...bases, merged] };
-      const content = recentNote(at.key, brief, answers, deps.mask);
+      const content = recentNote(at.key, brief, answers, deps.mask, learned);
+      const base = learned.length > 0 ? recentNote(at.key, brief, answers, deps.mask) : content;
+      const date = accepted.acceptedAt.toISOString().slice(0, 10);
       return {
         place,
         decisions: await placeDecisions(decisionsOf(answers ?? [], deps.mask), place),
-        recent: content === null ? null : { date: accepted.acceptedAt.toISOString().slice(0, 10), content },
+        recent: content === null ? null : { date, content, base },
+        recentPath: recentNotePath(date, at.key, at.appRoot),
       };
     } catch (err) {
       deps.log?.warn('publish.notes_failed', { runId: run.id, error: err instanceof Error ? err.name : 'unknown' });
@@ -375,7 +408,18 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           reader,
           viewOf(repo, parentCommit, [run.app]),
         );
-        const scope = writeScopeFor(step.kind, item.key, item.route);
+        const scoped = writeScopeFor(step.kind, item.key, item.route);
+        // The context seed may not touch a file the app itself had at the run's start (in any letter
+        // case); a seed an earlier attempt of this run pushed is its own to write again.
+        const scope = scoped?.addOnly
+          ? {
+              ...scoped,
+              addOnly: {
+                ...scoped.addOnly,
+                existing: await seedExisting(scratch.gitDir, run.appCommit, scoped.addOnly.paths),
+              },
+            }
+          : scoped;
         const roots = appRootsOf(config, repo);
         // An undo is exactly the tree its owner accepted, the service's own notes in it included.
         const undoes = step.kind === 'undo' || extras.tree !== undefined;
@@ -494,15 +538,20 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           item.route !== 'onboard';
         const notes =
           writes && accepted
-            ? await notesFor(run, accepted, {
-                gitDir: scratch.gitDir,
-                reader,
-                parentCommit,
-                start: run.appCommit,
-                merged: merge?.base ?? null,
-                key: item.key,
-                appRoot: config.apps[run.app]?.path ?? '',
-              })
+            ? await notesFor(
+                run,
+                accepted,
+                {
+                  gitDir: scratch.gitDir,
+                  reader,
+                  parentCommit,
+                  start: run.appCommit,
+                  merged: merge?.base ?? null,
+                  key: item.key,
+                  appRoot: config.apps[run.app]?.path ?? '',
+                },
+                extras.report?.learned ?? [],
+              )
             : null;
         if (notes && exp.changes.length > 0) {
           try {
@@ -548,6 +597,24 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           // One a person has rewritten on the branch no longer says this: their text is in the diff.
           if ((await reader.read(id)).toString('utf8') === d.content) remembers.push({ path: d.path, says: d.says });
         }
+        // What the branch's recent note holds of what was learned, read from its tree, as for the decisions:
+        // only the run's own note, never one that stood at that name before the run.
+        const ownNote = notes !== null && (await blobAt(scratch.gitDir, run.appCommit, notes.recentPath)) === null;
+        const learnedId = notes && ownNote ? await blobAt(scratch.gitDir, exp.tree, notes.recentPath) : null;
+        const learned =
+          notes && learnedId !== null
+            ? { path: notes.recentPath, lines: learnedLines((await reader.read(learnedId)).toString('utf8')) }
+            : null;
+        // The app's notes the run changes besides the service's own (an agent may edit `context/`): named
+        // in the pull request, so the owner sees them before the merge.
+        // Against the newest base merged into the branch (a conflict fix's, or one before it), so what
+        // others changed on the protected branch is not named as the run's.
+        const since =
+          merge?.base ?? (await mergedInto(scratch.gitDir, run.appCommit, parentCommit))[0] ?? run.appCommit;
+        const noteChanges = (await changedBetween(scratch.gitDir, since, exp.tree)).filter(
+          (p) => isAppNotePath(p, roots) && !isReservedNotePath(p, roots),
+        );
+        const leftOut = learnedLeftOut(extras.report?.learned ?? []);
         const asked = notes?.decisions.length ?? 0;
         const remember = asked > 0 ? { kept, lost: asked - kept } : null;
         const cooldown = await cooldownNote(
@@ -571,6 +638,9 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
               changed,
               ...putBack,
               remembers,
+              ...(learned && learned.lines.length > 0 ? { learned } : {}),
+              ...(noteChanges.length > 0 ? { noteChanges } : {}),
+              ...(leftOut > 0 ? { learnedLeftOut: leftOut } : {}),
               mask: deps.mask,
             }) + cooldown,
           commit,

@@ -12,7 +12,14 @@ import { loadPack } from '@asf/spec';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServiceContext } from '../context.js';
 import { loadMap } from '../mounts.js';
-import { NOTES_CACHE_MAX, neutraliseNoteFrames, notesForTriage, type RedactText } from './index.js';
+import {
+  NOTES_CACHE_MAX,
+  neutraliseNoteFrames,
+  notesForTriage,
+  pickWhole,
+  type RedactText,
+  SUMMARY_LINE,
+} from './index.js';
 import { NOTES_MAX, RECENT_MAX } from './read.js';
 
 const APP: Repo = { owner: 'o', name: 'app' };
@@ -150,11 +157,13 @@ describe('the app’s notes for a planning step', () => {
     expect(pathsIn((await notes())?.text)).toEqual(['context/product.md']);
   });
 
-  it('whole files only: what does not fit is left out and counted, and a smaller one after it still goes in', async () => {
+  it('whole notes only: from the end of the order, what does not fit gives its title and first sentence', async () => {
     w = await world({
       'context/security.md': 's'.repeat(NOTES_MAX + 1),
-      'context/product.md': 'p'.repeat(5_000),
-      'context/terms.md': 't'.repeat(5_000),
+      'context/product.md': '# Product\n\nWe sell maps. More about maps.\n'.concat('p'.repeat(5_000)),
+      'context/terms.md': '---\nsource: x\n---\n# Terms\n\n- A tile is one square of a map. It has a zoom.\n'.concat(
+        't'.repeat(5_000),
+      ),
       'context/small.md': 'Small.',
       ...Object.fromEntries(
         Array.from({ length: 7 }, (_, n) => [recentNotePath(`2026-12-0${n + 1}`, `GH-${n + 1}`), `Recent ${n + 1}.`]),
@@ -164,15 +173,88 @@ describe('the app’s notes for a planning step', () => {
     });
     const r = await notes();
     expect(pathsIn(r?.text)).toEqual([
+      'context/security.md',
       'context/product.md',
+      'context/terms.md',
       'context/small.md',
       'context/recent/2026-12-11-GH-39.md',
       'context/recent/2026-12-07-GH-7.md',
       'context/recent/2026-12-06-GH-6.md',
     ]);
+    // Too large on its own: only its first sentence, cut short. Product fits whole; terms after it does
+    // not, so it gives its title and first sentence, and the small note after it goes whole as a summary would be longer.
+    expect(r?.text).toContain(`----- NOTE context/security.md -----\n${SUMMARY_LINE}\nsss`);
+    expect(r?.text).toContain('pppp');
+    expect(r?.text).toContain(
+      `----- NOTE context/terms.md -----\n${SUMMARY_LINE}\nTerms\nA tile is one square of a map.\n`,
+    );
     expect(r?.text).not.toContain('tt');
-    expect(r?.given.leftOut).toEqual({ 'too-large': 2, 'no-room': 6 });
+    expect(r?.text).toContain('----- NOTE context/small.md -----\nSmall.\n');
+    expect(r?.given).toMatchObject({ given: 2, summarised: 2, leftOut: { 'too-large': 1, 'no-room': 5 } });
     expect(r?.given.characters).toBeLessThanOrEqual(NOTES_MAX + RECENT_MAX + END.length);
+  });
+
+  it('notes that fit go whole, in order, and none is summarised; never a note cut in the middle', async () => {
+    w = await world({
+      'context/security.md': '# Security\n\nNo secrets in logs.',
+      'context/decisions/0002-b.md': '# B\n\nSecond. '.concat('b'.repeat(3_000)),
+      'context/decisions/0001-a.md': '# A\n\nFirst. '.concat('a'.repeat(3_000)),
+      'context/zz.md': '# Last\n\nThe last one. '.concat('z'.repeat(3_000)),
+    });
+    const r = await notes();
+    expect(pathsIn(r?.text)).toEqual([
+      'context/security.md',
+      'context/decisions/0002-b.md',
+      'context/decisions/0001-a.md',
+      'context/zz.md',
+    ]);
+    expect(r?.given).toMatchObject({ given: 3, summarised: 1 });
+    expect(r?.given.leftOut).toBeUndefined();
+    expect(r?.text).toContain(`----- NOTE context/zz.md -----\n${SUMMARY_LINE}\nLast\nThe last one.\n`);
+    for (const c of ['a', 'b']) expect(r?.text).toContain(c.repeat(3_000));
+    expect(r?.text.length).toBeLessThanOrEqual(NOTES_MAX + END.length);
+  });
+
+  it('pickWhole: whole while it fits, then summaries, then no-room; the first notes stay whole', () => {
+    const n = (p: string, len: number) => ({
+      path: `context/${p}`,
+      text: `# ${p}\n\nWe decided that ${p} holds for the app. ${'y '.repeat(len)}`.slice(0, len),
+    });
+    // The review's repro: many late decisions never push security and product out.
+    for (const count of [10, 20, 40, 60]) {
+      const notes = [n('security.md', 2_000), n('product.md', 1_500)];
+      for (let i = 0; i < count; i++) notes.push(n(`decisions/GH-${200 - i}-1.md`, 400));
+      const r = pickWhole(notes);
+      expect(r.as.slice(0, 2)).toEqual(['whole', 'whole']);
+      expect(r.whole + r.summarised + r.noRoom).toBe(count + 2);
+      expect(r.text.join('').length).toBeLessThanOrEqual(NOTES_MAX);
+    }
+    // A big early note gives its summary; the later ones that fit still go whole.
+    const r = pickWhole([n('security.md', NOTES_MAX + 10), n('product.md', 1_000), n('terms.md', 1_000)]);
+    expect(r.as).toEqual(['summary', 'whole', 'whole']);
+    // Past the room: the last ones are counted.
+    const many = pickWhole(Array.from({ length: 200 }, (_, i) => n(`n${String(i).padStart(3, '0')}.md`, 400)));
+    expect(many.as[0]).toBe('whole');
+    expect(many.noRoom).toBeGreaterThan(0);
+    expect(many.as.lastIndexOf('whole')).toBeLessThan(many.as.indexOf('none'));
+  });
+
+  it('a summary: front matter with CRLF, a setext title, and "e.g." inside the first sentence', () => {
+    const one = (text: string) =>
+      pickWhole([
+        { path: 'context/a.md', text },
+        { path: 'context/big.md', text: 'x'.repeat(NOTES_MAX) },
+      ]);
+    const sum = (text: string) =>
+      pickWhole([{ path: 'context/a.md', text: `${text}${' z'.repeat(NOTES_MAX)}` }]).text[0] ?? '';
+    expect(sum('---\r\nsource: x\r\n---\r\n# Rules\r\n\r\nKeep it short. More.')).toContain(
+      `${SUMMARY_LINE}\nRules\nKeep it short.\n`,
+    );
+    expect(sum('Rules\n=====\n\nKeep it short. More.')).toContain(`${SUMMARY_LINE}\nRules\nKeep it short.\n`);
+    expect(sum('Terms\n-----\n\nUse plain words, e.g. map, i.e. not chart. More.')).toContain(
+      'Terms\nUse plain words, e.g. map, i.e. not chart.\n',
+    );
+    expect(one('# A\n\nShort.').as).toEqual(['whole', 'summary']);
   });
 
   it('many tiny notes stay within the room, frame lines included', async () => {
@@ -497,11 +579,49 @@ describe('the app’s notes for a planning step', () => {
       expect((await notes(async (t) => t))?.given.given).toBe(2);
     });
 
+    it('only what goes in is sent to it: a note left out for room as its summary alone', async () => {
+      w = await world(
+        Object.fromEntries(
+          Array.from({ length: 8 }, (_, n) => [`context/n${n}.md`, `# N${n}\n\nNote ${n}. ${'x'.repeat(2_000)}`]),
+        ),
+      );
+      const sent: string[] = [];
+      const r = await notes(async (t) => {
+        sent.push(t);
+        return t;
+      });
+      expect(r?.given).toMatchObject({ given: 3, summarised: 5 });
+      expect(sent).toHaveLength(8);
+      expect(sent.filter((t) => t.includes('x'.repeat(2_000)))).toHaveLength(3);
+      expect(sent.filter((t) => t.includes(SUMMARY_LINE))).toHaveLength(5);
+    });
+
+    it('the same walk: many late decisions never push security and product out', async () => {
+      const text = (p: string, len: number) =>
+        `# ${p}\n\nWe decided that ${p} holds. ${'y '.repeat(len)}`.slice(0, len);
+      w = await world({
+        'context/security.md': text('security', 2_000),
+        'context/product.md': text('product', 1_500),
+        ...Object.fromEntries(
+          Array.from({ length: 40 }, (_, i) => [`context/decisions/GH-${200 - i}-1.md`, text(`d${i}`, 400)]),
+        ),
+      });
+      for (const redact of [null, async (t: string) => t]) {
+        const r = await notes(redact);
+        expect(r?.text).toContain('----- NOTE context/security.md -----\n# security\n');
+        expect(r?.text).toContain('----- NOTE context/product.md -----\n# product\n');
+        expect(r?.text.length).toBeLessThanOrEqual(NOTES_MAX + END.length);
+      }
+    });
+
     it('a text it makes longer still fits the room, or is left out', async () => {
       w = await world({ 'context/product.md': 'p'.repeat(4_000), 'context/terms.md': 'Terms.' });
       const r = await notes(async (t) => t.replace(/p{2,}/u, 'q'.repeat(NOTES_MAX)));
-      expect(pathsIn(r?.text)).toEqual(['context/terms.md']);
-      expect(r?.given.leftOut).toEqual({ 'too-large': 1 });
+      // Too large once redacted: only a summary of the redacted text, never the text before it.
+      expect(pathsIn(r?.text)).toEqual(['context/product.md', 'context/terms.md']);
+      expect(r?.text).not.toContain('pp');
+      expect(r?.given).toMatchObject({ given: 1, summarised: 1 });
+      expect(r?.given.leftOut).toBeUndefined();
     });
   });
 
@@ -516,7 +636,7 @@ describe('the app’s notes for a planning step', () => {
     w = await world(files);
     expect((await notes())?.text).toBe(golden);
     const template = readFileSync(TEMPLATE, 'utf8');
-    for (const line of [END, '----- NOTE <path> -----', '----- RECENT ANSWERS <path> -----']) {
+    for (const line of [END, '----- NOTE <path> -----', '----- RECENT ANSWERS <path> -----', SUMMARY_LINE]) {
       expect(template).toContain(`\`${line}\``);
     }
   });

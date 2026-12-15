@@ -9,11 +9,14 @@ import {
   type RunStepKind,
   STEP_LIMITS,
   type StepReport,
+  TEXT_TTL_DAYS,
   TRAILER_REFS,
   TRAILER_RUN,
 } from '@asf/api';
 
 export const SUBJECT_MAX = 72;
+/** The most note files the pull request names; the rest are counted. */
+const NOTE_CHANGES_SHOWN = 20;
 export const PR_TITLE_MAX = 120;
 
 /** One line: control characters and line breaks become spaces, runs of spaces collapse. */
@@ -81,6 +84,12 @@ export function prBody(i: {
   notesPutBack?: number;
   /** The notes the change holds because the owner asked to remember an answer. */
   remembers?: readonly { path: string; says: string }[];
+  /** The lines the change's recent note holds of what a step learned about the app, and its path. */
+  learned?: { path: string; lines: readonly string[] };
+  /** Files of the app's notes (`context/`) the change adds, edits or deletes, beside the service's own. */
+  noteChanges?: readonly string[];
+  /** How many of the step's learned lines were left out for holding a web address. */
+  learnedLeftOut?: number;
   mask: Mask;
 }): string {
   const m = (t: string) => noIssueRefs(i.mask(t));
@@ -89,10 +98,32 @@ export function prBody(i: {
     parts.push('### Brief', '', fenced(m(i.brief.intent)), '', '### Acceptance', '');
     parts.push(fenced(i.brief.acceptance.map((a, n) => `${n + 1}. ${oneLine(m(a), 300)}`).join('\n')), '');
   }
+  const learned = i.learned && i.learned.lines.length > 0 ? i.learned : null;
+  if ((i.remembers && i.remembers.length > 0) || learned) parts.push('### It will remember', '');
   if (i.remembers && i.remembers.length > 0) {
     const lines = i.remembers.map((r) => `${r.path}: ${oneLine(m(r.says), STEP_LIMITS.question + STEP_LIMITS.answer)}`);
-    parts.push('### It will remember', '', 'You asked to keep this when the change is merged:', '');
+    parts.push('You asked to keep this when the change is merged:', '');
     parts.push(fenced(lines.join('\n')), '');
+  }
+  if (learned) {
+    parts.push(
+      `What the agent learned about the app, kept as a hint for ${TEXT_TTL_DAYS} days in \`${learned.path}\`:`,
+      '',
+    );
+    parts.push(fenced(learned.lines.map((l) => `- ${oneLine(m(l), STEP_LIMITS.learned)}`).join('\n')), '');
+  }
+  if (i.learnedLeftOut && i.learnedLeftOut > 0) {
+    const n = i.learnedLeftOut;
+    parts.push(
+      `${n} learned line${n === 1 ? ' was' : 's were'} left out: ${n === 1 ? 'it' : 'each'} held a web address.`,
+      '',
+    );
+  }
+  if (i.noteChanges && i.noteChanges.length > 0) {
+    const shown = i.noteChanges.slice(0, NOTE_CHANGES_SHOWN).map((p) => oneLine(m(p), 200));
+    const more = i.noteChanges.length - shown.length;
+    parts.push("### Changes the app's notes", '', 'Read these before you merge: later plans take them as facts.', '');
+    parts.push(fenced([...shown, ...(more > 0 ? [`and ${more} more`] : [])].join('\n')), '');
   }
   parts.push(`Last step: \`${i.kind}\`, ${i.changed} path(s) changed.`, '');
   if (i.notesPutBack) parts.push(notesPutBackLine(i.notesPutBack), '');

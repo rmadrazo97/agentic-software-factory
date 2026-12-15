@@ -57,6 +57,7 @@ import { NotesKnewSchema, RemembersSchema } from './notes.js';
 import { PACK_REFUSALS } from './pack.js';
 import { PLAIN_TEXT_MAX, PlainStatusFields } from './plain.js';
 import { EVIDENCE_STATES, PERSON_CLOSE_REASONS } from './raise.js';
+import { SettingsProposeInputSchema, SettingsProposeOutputSchema } from './settings.js';
 import {
   APP_REVIEWS,
   AUTO_MERGE_BLOCKERS,
@@ -2182,6 +2183,22 @@ export const OPTIONAL_ACTIONS = {
     path: '/v1/slots',
     mcpTool: null,
     mutates: false,
+  }),
+  /**
+   * plan-ofs WP7c (§7.6): typed settings edits as a control-repo pull request, which a person merges
+   * (the service never does: `.factory/**` is ALWAYS_HUMAN). Ship level; the owner's CLI token, the
+   * MCP owner door (`/mcp`, never `/session`) and the console (with the person's own sign-in). Run
+   * tokens and agent sessions are refused. Served only while the applied tree is OFS (§7.5).
+   */
+  settingsPropose: action({
+    name: 'settingsPropose',
+    summary: 'Propose factory settings changes as a control-repo pull request (a person merges it)',
+    input: SettingsProposeInputSchema,
+    output: SettingsProposeOutputSchema,
+    doors: ['cli', 'mcp', 'console'],
+    path: '/v1/settings/proposals',
+    mcpTool: 'settings_propose',
+    mutates: true,
   }),
   /**
    * plan-ofs WP7b (§7.5): the effective operations, the emergency flags and their stop/resume PRs,

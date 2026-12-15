@@ -17,6 +17,7 @@ import {
   MAX_ATTEMPTS,
   NEEDS_YOU_RAISED_MAX,
   type NeedsYouRow,
+  NotesGivenSchema,
   noChangeLine,
   notesPutBackLine,
   type OpenItemRow,
@@ -380,6 +381,41 @@ export function renderKnew(k: NonNullable<ItemStatus['knew']>): string {
   return `knew: ${notes(k.notes, 'note')} and ${notes(k.recent, 'recent one')} at ${k.commit.slice(0, 12)}${out.length > 0 ? ` (left out: ${out.join(', ')})` : ''}`;
 }
 
+const NOTES_OFF_WORDS = {
+  withheld: 'withheld (public issue repo)',
+  'no-place': 'off (the pinned pack has no place for them)',
+  unreadable: 'unreadable',
+} as const;
+
+/**
+ * What the app's notes did for the item's newest plan, in one line, from its newest `notes.given` row
+ * among `events`: how many were given (whole, with how many recent), how many summarised, or plainly
+ * why there were none. Null when the events hold no such row (an older service, or a later page), or
+ * one `knew` says is not the newest plan's.
+ */
+export function notesLine(events: readonly RunLogEntryWire[], knew: ItemStatus['knew']): string | null {
+  const row = events.findLast((e) => e.event === 'notes.given');
+  const parsed = row === undefined ? undefined : NotesGivenSchema.safeParse(row.data);
+  if (!parsed?.success) return null;
+  const d = parsed.data;
+  // Only a row that is the newest plan's, as far as `knew` can tell: the events are one page of them.
+  if ('off' in d) return knew === undefined ? `notes: ${NOTES_OFF_WORDS[d.off]}` : null;
+  if (knew === undefined || knew.commit !== d.commit || knew.notes !== d.given || knew.recent !== d.recent) {
+    return null;
+  }
+  const out = Object.entries(d.leftOut ?? {}).map(([why, n]) => `${n} ${why}`);
+  const left = out.length > 0 ? ` (left out: ${out.join(', ')})` : '';
+  const summarised = d.summarised ?? 0;
+  if (d.given + d.recent + summarised === 0) {
+    return out.length > 0 ? `notes: none given at ${d.commit.slice(0, 12)}${left}` : 'notes: none in this app yet';
+  }
+  const parts = [
+    `${d.given + d.recent} given (${d.recent} recent)`,
+    ...(summarised > 0 ? [`${summarised} summarised`] : []),
+  ];
+  return `notes: ${parts.join(', ')} at ${d.commit.slice(0, 12)}${left}`;
+}
+
 /** What became of the answers the owner asked to remember, in one line. */
 export function renderRemembers(r: NonNullable<ItemStatus['remembers']>): string {
   const what = r.count === 1 ? '1 answer' : `${r.count} answers`;
@@ -462,7 +498,10 @@ export function renderItemHeader(s: ItemStatus, now: Date, month?: string): stri
     const why = st.errorCode ? ` (${st.errorCode})` : '';
     out.push(`step: ${st.kind} #${st.seq} ${st.state}${why}   ${formatElapsed(end - Date.parse(st.startedAt))}`);
   }
-  if (s.knew) out.push(renderKnew(s.knew));
+  // The newest plan's notes row says the most (summaries, or why there were none); `knew` otherwise.
+  const notes = notesLine(s.events, s.knew);
+  if (notes) out.push(notes);
+  else if (s.knew) out.push(renderKnew(s.knew));
   if (s.remembers) out.push(renderRemembers(s.remembers));
   if (s.notesPutBack) out.push(`notes: ${notesPutBackLine(s.notesPutBack)}`);
   if (s.brief && s.brief.status === 'draft') {

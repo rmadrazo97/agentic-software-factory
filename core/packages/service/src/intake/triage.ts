@@ -35,7 +35,7 @@ import {
 } from '@asf/api';
 import { type RunStepResult, type ServiceContext, StartRefused } from '../context.js';
 import { TRIAGE_TEXT_MAX, triageTextOf } from '../items/text.js';
-import { neutraliseNoteFrames, notesForTriage, type TriageNotes } from '../notes/index.js';
+import { type NotesOff, neutraliseNoteFrames, notesOrWhyNot, type TriageNotes } from '../notes/index.js';
 import { StepDeferred } from '../run/places.js';
 import { recordExplain } from '../visuals/explain.js'; // AU-20
 import { recordVisuals } from '../visuals/index.js';
@@ -335,7 +335,8 @@ async function runTriage(
   let result: RunStepResult;
   // The app's notes, only for a pack that has a place for them; a pack without one reads as before.
   // Read again for every planning step, so a re-triage gets today's.
-  const notes = ctx.pack.triageNotes === true ? await notesOf(ctx, item) : null;
+  const got: TriageNotes | NotesOff = ctx.pack.triageNotes === true ? await notesOf(ctx, item) : { off: 'no-place' };
+  const notes = 'off' in got ? null : got;
   // Whether or not there are notes, what looks like their frame in the request or an answer is not ours.
   const request = ctx.pack.triageNotes === true ? neutraliseNoteFrames(maskedText) : maskedText;
   // GH-118: a long request gets the turns a structured-output retry needs; a short one as before.
@@ -373,7 +374,7 @@ async function runTriage(
     }
     return 'ran';
   }
-  if (notes !== null) await logNotes(ctx, item, result.stepId, notes);
+  await logNotes(ctx, item, result.stepId, got);
   // AU-19: offered visuals are split off before the brief's strict validation (not offered: as before).
   const split = splitVisuals(result.result.structured, result.visualsOffered === true);
   // AU-16: so is an offered classification (`kind`, `risk`); not offered: nothing is split.
@@ -467,7 +468,7 @@ function waitsAfterDeferral(ctx: Pick<ServiceContext, 'pack' | 'store' | 'clock'
  * The notes for `item`'s planning step, or null. A settled-decisions heading or rounds footer in a note
  * is taken apart as in the request (issue #69); never longer, so the notes stay within their room.
  */
-async function notesOf(ctx: ServiceContext, item: WorkItem): Promise<TriageNotes | null> {
+async function notesOf(ctx: ServiceContext, item: WorkItem): Promise<TriageNotes | NotesOff> {
   const { redactor } = ctx;
   const redact = redactor
     ? async (text: string): Promise<string | null> => {
@@ -475,18 +476,26 @@ async function notesOf(ctx: ServiceContext, item: WorkItem): Promise<TriageNotes
         return r.ok ? r.text : null;
       }
     : null;
-  const notes = await notesForTriage(ctx, item, redact);
-  if (notes === null) return null;
+  const notes = await notesOrWhyNot(ctx, item, redact);
+  if ('off' in notes) return notes;
   const text = neutraliseMarkers(notes.text);
   return { text, given: { ...notes.given, characters: text.length } };
 }
 
-/** `notes.given`, once the step has run with them. A failed write is a warning: the plan goes on. */
-async function logNotes(ctx: ServiceContext, item: WorkItem, stepId: string, notes: TriageNotes): Promise<void> {
+/**
+ * `notes.given`, once the step has run: the counts of what it got, or why it got none, so `status`
+ * can say it. A failed write is a warning: the plan goes on.
+ */
+async function logNotes(
+  ctx: ServiceContext,
+  item: WorkItem,
+  stepId: string,
+  notes: TriageNotes | NotesOff,
+): Promise<void> {
   try {
     await ctx.store.appendLog({
       event: 'notes.given',
-      data: notes.given,
+      data: 'off' in notes ? { off: notes.off } : notes.given,
       workItemId: item.id,
       runId: null,
       stepId,

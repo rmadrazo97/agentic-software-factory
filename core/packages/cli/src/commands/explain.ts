@@ -28,7 +28,9 @@ import { repoFromRemote } from '../app.js';
 import type { CliDeps, SpecExplain } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { line } from '../render.js';
-import { MAX_TREE_FILE_BYTES, MAX_TREE_FILES, readFactoryTree } from './validate.js';
+import { explainOfsRows, OFS_EXPLAIN_TARGETS, renderOfsRows } from './explain-ofs.js';
+import { isOfsFactoryYaml, readOfsTree } from './install-ofs.js';
+import { isOfsRoot, MAX_TREE_FILE_BYTES, MAX_TREE_FILES, readFactoryTree } from './validate.js';
 
 /** The folder `explain` reads, at the repo root. */
 const FACTORY_DIR = '.factory';
@@ -367,6 +369,8 @@ async function explainHere(
   target: string | undefined,
   o: ExplainOptions,
 ): Promise<ExitCode> {
+  // plan-ofs WP8b: an OFS tree is explained by its own targets (read as install reads it).
+  if (await isOfsRoot(root)) return explainOfsHere(deps, root, await readOfsTree(root), target, o);
   const { mode, files } = await readFactoryTree(root);
   if (mode === 'pack') throw new CliError(`${root} is a pack; explain reads a .factory/ folder`, EXIT.refused);
   const rows = explainOrRefuse(run, files, target, await controlRepoOf(deps, root), root);
@@ -391,6 +395,43 @@ async function explainHere(
   return EXIT.ok;
 }
 
+const FACTORY_YAML = `${FACTORY_DIR}/factory.yaml`;
+const OFS_NO_DIFF = 'explain --diff compares legacy trees in this release; an OFS tree is not compared';
+
+function isOfsTree(files: ReadonlyMap<string, Buffer | null>): boolean {
+  const f = files.get(FACTORY_YAML);
+  return f !== null && f !== undefined && isOfsFactoryYaml(f.toString('utf8'));
+}
+
+function explainOfsHere(
+  deps: CliDeps,
+  root: string,
+  files: ReadonlyMap<string, Uint8Array>,
+  target: string | undefined,
+  o: ExplainOptions,
+): ExitCode {
+  if (o.wouldAccept) {
+    throw new CliError('--would-accept reads a legacy .factory/ in this release; this tree is OFS', EXIT.refused);
+  }
+  const texts = new Map<string, string>();
+  const utf8 = new TextDecoder();
+  for (const [p, b] of files) if (p.endsWith('.yaml') || p.endsWith('.md')) texts.set(p, utf8.decode(b));
+  const r = explainOfsRows(texts, target);
+  if (!r.ok) {
+    deps.io.err(`${root}: ${r.why}`);
+    return EXIT.refused;
+  }
+  if (r.rows.length === 0 && target) {
+    deps.io.err(
+      `${root}: no row under ${line(target)}; an OFS tree is explained by ${OFS_EXPLAIN_TARGETS.join(', ')} (or a row path under one)`,
+    );
+    return EXIT.refused;
+  }
+  if (o.json) deps.io.out(JSON.stringify({ rows: r.rows }, null, 2));
+  else if (r.rows.length > 0) deps.io.out(renderOfsRows(r.rows));
+  return EXIT.ok;
+}
+
 async function explainDiff(
   deps: CliDeps,
   run: SpecExplain,
@@ -402,6 +443,7 @@ async function explainDiff(
   if ((await git(deps, root, ['rev-parse', '--is-inside-work-tree']))?.trim() !== 'true') {
     throw new CliError(`${root} is not in a git repository; --diff compares two commits`);
   }
+  if (await isOfsRoot(root)) throw new CliError(OFS_NO_DIFF, EXIT.refused);
   const head = await commitOf(deps, root, 'HEAD');
   const theirs = await commitOf(deps, root, ref);
   // As a pull request shows it: from where the branch left `ref`, so changes made on `ref`
@@ -413,6 +455,9 @@ async function explainDiff(
   const controlRepo = await controlRepoOf(deps, root);
   const before = await readFactoryAt(deps, root, base);
   const after = await readFactoryAt(deps, root, head);
+  if (isOfsTree(before.files) || isOfsTree(after.files)) {
+    throw new CliError(OFS_NO_DIFF, EXIT.refused);
+  }
   // A branch that adds `.factory/` compares with nothing; a base the spec refuses is reported.
   const beforeRows = before.found
     ? explainOrRefuse(run, before.files, target, controlRepo, `${line(ref)} (${base})`)

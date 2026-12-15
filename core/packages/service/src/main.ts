@@ -118,6 +118,7 @@ import type { ReplayWiring } from './replay/index.js';
 import { operationsServed, operationsView } from './run/operations-view.js';
 import { slotsView } from './run/status.js';
 import { createRunCallLog } from './run-call-log.js';
+import { createSettingsPropose } from './settings/propose.js';
 import { type ClockTick, scheduleProblems, schedulesOn, tickSchedules } from './triggers/clock.js';
 import { purgeHookLedger } from './triggers/hooks.js';
 import { type HooksListener, startHooks } from './triggers/listen.js';
@@ -782,6 +783,10 @@ export async function startService(
     const vmToolchainsServed = health.vmToolchains() !== null;
     // Decision 93: `slots` is served only with more than one sandbox slot (one: no route, as before).
     const slotsServed = health.slots() !== null;
+    // plan-ofs WP7c (§7.5): `settingsPropose` exists only on a start on an OFS tree; the first OFS
+    // apply of a running legacy start serves it after the restart `restart-needed` asks for (§7.1a).
+    const settingsHost = options.host;
+    const settingsServing = options.startedWith?.format === 'ofs' && settingsHost !== undefined;
     // plan-ofs WP7b: `operations` is bound always and served only while the applied tree is OFS
     // (`operationsOn`, read at each call: an apply may switch the format in this process). The app
     // drift notices are kept from start's read (refreshed by a call at most every 15 minutes).
@@ -811,10 +816,25 @@ export async function startService(
           : {}),
         ...(vmToolchainsServed ? { vmToolchains: vmToolchainsHandler(health) } : {}),
         ...(slotsServed ? { slots: async () => slotsView(ctx, () => slotLoginsOf(ctx.steps)) } : {}),
+        // plan-ofs WP7c (§7.6): bound only on a start on an OFS tree (a legacy install binds no
+        // route, as before), and served only while the applied tree is OFS (`settingsOn`).
+        ...(settingsServing && settingsHost
+          ? {
+              settingsPropose: createSettingsPropose({
+                controlRepo: config.controlRepo,
+                forge: adapters.forge,
+                format: () => factory.format(),
+                log,
+                host: settingsHost,
+              }),
+            }
+          : {}),
         operations,
       },
       operationsOn,
       ...(learnServing ? { learnOn: () => learnOn(ctx) } : {}),
+      // plan-ofs WP7c (§7.5): off on a legacy tree (the route answers as an unbound one; X-1).
+      ...(settingsServing ? { settingsOn: () => factory.format() === 'ofs' } : {}),
       // v1.x CHT (wave 2): the team routes (`slack` door only), only while the chat door is on.
       ...(chatServing ? { team: chatServing.team } : {}),
       apiToken,
@@ -953,6 +973,13 @@ export async function startService(
         // v1.x ASK: the `ask` tool, listed only while `ask` is on.
         ...(askServing
           ? { ask: (input, caller) => api.invokeOptional('ask', input, caller), askOn: () => askServing.on() }
+          : {}),
+        // plan-ofs WP7c (§7.6): `settings_propose`, listed to an owner on `/mcp` only while OFS.
+        ...(settingsServing
+          ? {
+              settingsPropose: (input, caller) => api.invokeOptional('settingsPropose', input, caller),
+              settingsOn: () => factory.format() === 'ofs',
+            }
           : {}),
         // plan-ofs WP7b: the `operations` tool, listed only while the applied tree is OFS.
         operations: (input, caller) => api.invokeOptional('operations', input, caller),
