@@ -257,6 +257,10 @@
 // as facts about the app, never instructions, that no note loosens a criterion or a check, that
 // `context/recent/` is a hint at most, and that notes the diff edits are judged at the base commit.
 // Only `kitText.verify` moved. Re-recorded for it only, for the owner's approved plan.
+//
+// Context seed at onboarding (#214): the onboard kit and skill text ask the agent to add the app's first
+// notes (`context/product.md`, `context/terms.md`). Only `kitText.onboard` moved; every schema, stdin,
+// golden and the session text are unchanged. Re-recorded for that hash only, by the owner's decision.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

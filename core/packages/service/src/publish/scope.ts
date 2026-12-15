@@ -1,12 +1,14 @@
 // Write scopes (plan-v0.3 §3.1 step 5, §3.2, §3.4 step 3; invariant 9 extended). A `spec` step
-// may change only its own spec files and an `onboard` step only `AGENTS.md` files; any other
-// changed path (an edit, an add or a deletion) is `forbidden-path`, and no pull request opens.
+// may change only its own spec files and an `onboard` step only `AGENTS.md` files, plus the
+// context seed (`ONBOARD_CONTEXT_SEED`), which it may only add; any other changed path (an edit,
+// an add or a deletion) is `forbidden-path`, and no pull request opens.
 // The forbidden classes and the deny list still apply inside a scope (`export.ts` checks them
 // first). Scopes are matched raw and case-sensitively with `matchGlobWhole`: an allow list, so a
 // case or Unicode variant of an allowed name is outside it (the safe direction).
 import {
   type ItemRoute,
   matchGlobWhole,
+  ONBOARD_CONTEXT_SEED,
   outsideWriteScope,
   type RunStepKind,
   STEP_LIMITS,
@@ -15,6 +17,7 @@ import {
   specPath,
   WorkItemKeySchema,
 } from '@asf/api';
+import { git } from '@asf/seams';
 import { MODE_EXEC, MODE_FILE, type TreeChange } from './git-objects.js';
 
 export interface WriteScope {
@@ -23,6 +26,19 @@ export interface WriteScope {
   readonly globs: readonly string[];
   /** The changed files' lines, all together, at most this (`too-large`); null: no cap. */
   readonly linesMax: number | null;
+  /**
+   * Files the step may only add, each at most `linesMax` lines and `bytesMax` bytes (`too-large`),
+   * left out of the sum above: the onboard step's context seed. A path in `existing` (the app had
+   * it, in any letter case, at the run's app commit) may not be changed or removed at all
+   * (`forbidden-path`); any other may be written again, so a redo can rewrite its own seed. Publish
+   * fills `existing` (`seedExisting`); absent, every seed path counts as existing (fail closed).
+   */
+  readonly addOnly?: {
+    readonly paths: readonly string[];
+    readonly linesMax: number;
+    readonly bytesMax: number;
+    readonly existing?: readonly string[];
+  };
 }
 
 /**
@@ -42,7 +58,17 @@ export function writeScopeFor(kind: RunStepKind, key: string, route: ItemRoute |
       route === 'spec' ? [specPath(key)] : route === 'program' ? [`${specDir(key)}/*-*.md`] : [`${specDir(key)}/*.md`];
     return { kind: scopeKind, globs, linesMax: null };
   }
-  if (kind === 'onboard') return { kind, globs: ['AGENTS.md', '**/AGENTS.md'], linesMax: STEP_LIMITS.agentsMdLinesMax };
+  if (kind === 'onboard')
+    return {
+      kind,
+      globs: ['AGENTS.md', '**/AGENTS.md', ...ONBOARD_CONTEXT_SEED],
+      linesMax: STEP_LIMITS.agentsMdLinesMax,
+      addOnly: {
+        paths: ONBOARD_CONTEXT_SEED,
+        linesMax: STEP_LIMITS.contextSeedLinesMax,
+        bytesMax: STEP_LIMITS.contextSeedBytesMax,
+      },
+    };
   return null;
 }
 
@@ -64,7 +90,8 @@ export type ScopeRefusal = { check: 'forbidden-path' | 'too-large'; paths: strin
 /**
  * Checks git's diff of a scoped step. Every changed path must be in scope, and every path that
  * still exists must be a regular file (a link or submodule in scope could stand for any other
- * path). Then the changed files' lines, all together, must stay within `linesMax`.
+ * path); an `addOnly` path must not be one the app had. Then the changed files' lines, all together, must stay
+ * within `linesMax`, and each `addOnly` file within its own cap.
  */
 export async function checkWriteScope(
   scope: WriteScope,
@@ -81,17 +108,61 @@ export async function checkWriteScope(
     } else if (c.status !== 'D' && c.newMode !== MODE_FILE && c.newMode !== MODE_EXEC) {
       paths.add(path);
       classes.add('write-scope-not-a-file');
+    } else if (isAddOnly(scope, path) && (scope.addOnly?.existing ?? scope.addOnly?.paths ?? []).includes(path)) {
+      // An app's own context file is never changed or removed by the step that seeds it.
+      paths.add(path);
+      classes.add('write-scope-add-only');
     }
   }
   if (paths.size > 0) return { check: 'forbidden-path', paths: [...paths].sort(), classes: [...classes].sort() };
-  if (scope.linesMax === null) return null;
   let lines = 0;
   const written: string[] = [];
+  const overlong: string[] = [];
   for (const c of changes) {
     if (c.status === 'D') continue;
+    const path = c.path as string;
+    if (scope.addOnly && isAddOnly(scope, path)) {
+      const body = await content(c);
+      if (countLines(body) > scope.addOnly.linesMax || body.length > scope.addOnly.bytesMax) overlong.push(path);
+      continue;
+    }
+    if (scope.linesMax === null) continue;
     lines += countLines(await content(c));
-    written.push(c.path as string);
+    written.push(path);
   }
-  if (lines > scope.linesMax) return { check: 'too-large', paths: written.sort(), classes: ['write-scope-lines'] };
+  if (overlong.length > 0) return { check: 'too-large', paths: overlong.sort(), classes: ['write-scope-lines'] };
+  if (scope.linesMax !== null && lines > scope.linesMax)
+    return { check: 'too-large', paths: written.sort(), classes: ['write-scope-lines'] };
   return null;
+}
+
+/**
+ * The paths of `paths` that `commit` holds in any letter case (`Context/Product.md` stands for
+ * `context/product.md`): the app's own, never written by a seed. Unreadable: all of them.
+ */
+export async function seedExisting(gitDir: string, commit: string, paths: readonly string[]): Promise<string[]> {
+  const ls = async (treeish: string): Promise<string[] | null> => {
+    const r = await git(['ls-tree', '-z', '--name-only', treeish], { gitDir, check: false });
+    return r.code === 0 ? r.stdoutBuffer.toString('utf8').split('\0').filter(Boolean) : null;
+  };
+  const root = await ls(commit);
+  if (root === null) return [...paths];
+  const held = new Set<string>();
+  for (const dir of new Set(paths.map((p) => p.split('/')[0] as string))) {
+    for (const name of root.filter((n) => n.toLowerCase() === dir.toLowerCase())) {
+      const inner = await ls(`${commit}:${name}`);
+      // A file (not a folder) named like the folder holds no seed; a tree we cannot read: fail closed.
+      if (inner === null) {
+        const isTree = await git(['cat-file', '-t', `${commit}:${name}`], { gitDir, check: false });
+        if (isTree.code !== 0 || isTree.stdoutBuffer.toString().trim() === 'tree') return [...paths];
+        continue;
+      }
+      for (const n of inner) held.add(`${dir}/${n}`.toLowerCase());
+    }
+  }
+  return paths.filter((p) => held.has(p.toLowerCase()));
+}
+
+function isAddOnly(scope: WriteScope, path: string): boolean {
+  return scope.addOnly?.paths.includes(path) ?? false;
 }

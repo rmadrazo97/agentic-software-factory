@@ -643,7 +643,7 @@ describe.skipIf(!hasDatabase)('route onboard', () => {
       kind: 'onboard',
       input: { kind: 'onboard', app: 'shop', repo, scriptsDir: '../kit/onboard-scripts', history: null },
       checkout: { repo, commit: head.sha },
-      writeScope: ['AGENTS.md', '**/AGENTS.md'],
+      writeScope: ['AGENTS.md', '**/AGENTS.md', 'context/product.md', 'context/terms.md'],
     });
     const names = files[0]?.map((e) => e.path) ?? [];
     expect(names).toEqual(expect.arrayContaining(['onboard-scripts/detect', 'onboard-scripts/level']));

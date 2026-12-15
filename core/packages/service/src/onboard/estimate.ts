@@ -9,9 +9,9 @@ import {
   type EffectiveConfig,
   fixtureHits,
   maskLine,
+  ONBOARD_CONTEXT_SEED,
   type Repo,
   STEP_LIMITS,
-  STEP_WRITE_SCOPE,
 } from '@asf/api';
 import { git } from '@asf/seams';
 import { HISTORY_SCAN_LIMITS } from './constants.js';
@@ -67,7 +67,7 @@ export function onboardBrief(i: {
 }): BriefBody {
   const url = maskLine(canonicalRepoUrl(i.repo), 200);
   const app = maskLine(i.app, 64);
-  const scope = STEP_WRITE_SCOPE.onboard.join(', ');
+  const seed = ONBOARD_CONTEXT_SEED.join(' and ');
   const body: BriefBody = {
     route: 'onboard',
     title: maskLine(`Onboard ${i.repo.owner}/${i.repo.name} as app ${i.app}`, STEP_LIMITS.title),
@@ -76,13 +76,13 @@ export function onboardBrief(i: {
       `Estimate: ${i.counts.files} files and ${i.counts.commits} commits at ${i.counts.head.slice(0, 12)}.`,
       `One onboard step runs in a checkout of the repo, within the Runner's limits: at most ${i.limits.maxTurns} turns and ${i.limits.timeoutMinutes} minutes.`,
       'It detects the stack, builds and tests as found (tests three times), scans the tree for secrets and proposes level 1 or 2.',
-      `The agent may write only ${scope} (at most ${STEP_LIMITS.agentsMdLinesMax} lines in all).`,
+      `The agent may write only AGENTS.md files (at most ${STEP_LIMITS.agentsMdLinesMax} lines in all), and add ${seed} when the repo has none (at most ${STEP_LIMITS.contextSeedLinesMax} lines each).`,
       'The service then opens two pull requests, the control repo first. It merges neither.',
       ...(i.history ? historySentences(i.history) : []),
     ].join(' '),
     acceptance: [
       `The control-repo pull request adds only apps.${app}, Policy.apps.${app}.triggers and the onboarding report`,
-      `The app pull request changes only AGENTS.md files, at most ${STEP_LIMITS.agentsMdLinesMax} lines in all`,
+      `The app pull request changes only AGENTS.md files, at most ${STEP_LIMITS.agentsMdLinesMax} lines in all, and may add ${seed}`,
       'The proposed triggers do not exceed the level: level 1 none, level 2 request',
       'A secret finding opens no pull request',
       ...(i.history ? [ackLine(i.history)] : []),
