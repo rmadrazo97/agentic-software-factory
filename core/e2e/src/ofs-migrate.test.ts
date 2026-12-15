@@ -57,8 +57,8 @@ beforeAll(async () => {
     { ...core, [worker]: `${core[worker]}\nAuthorization: Bearer ${'ab12'.repeat(4)}\n` },
   );
   await publish(
-    { owner: 'asf-packs', name: 'core-token' },
-    { ...core, [worker]: `${core[worker]}\nKey: ghp_${'Wv4'.repeat(12)}\n` },
+    { owner: 'asf-packs', name: 'core-template' },
+    { ...core, [worker]: `${core[worker]}\nAuthorization: Bearer $${'{'}TOKEN}\n` },
   );
 }, 180_000);
 
@@ -771,7 +771,7 @@ describe('ofs-migrate: scan precision (WP6c follow-up)', () => {
     expect(await migrate(p), printed()).toBe(0);
   }, 60_000);
 
-  it('a vendored file the lock verifies is not scanned with the header rules, but with every other rule', async () => {
+  it('a vendored pack file is scanned with the header rules: a value refuses, a template does not', async () => {
     const pinTo = async (name: string) => {
       const fy = join(control, '.factory', 'factory.yaml');
       await writeFile(
@@ -784,10 +784,10 @@ describe('ofs-migrate: scan precision (WP6c follow-up)', () => {
     };
     const p = await place('autonomy');
     await pinTo('core-header');
-    expect(await migrate(p, '--write'), printed()).toBe(0);
-    expect(readFileSync(join(control, '.factory', 'workers', 'foreman', 'worker.md'), 'utf8')).toContain(
-      'Authorization: Bearer',
-    );
+    expect(await migrate(p, '--write')).toBe(1);
+    expect(err.join('\n')).toMatch(/a vendored file holds a secret value \(S19\)/);
+    expect(out.join('\n')).toContain('.factory/workers/foreman/worker.md secret-in-tree');
+    expect(printed()).not.toContain('ab12ab12ab12ab12');
 
     await rm(control, { recursive: true, force: true });
     await rm(cfg, { recursive: true, force: true });
@@ -796,12 +796,41 @@ describe('ofs-migrate: scan precision (WP6c follow-up)', () => {
     out.length = 0;
     err.length = 0;
     const q = await place('autonomy');
-    await pinTo('core-token');
-    expect(await migrate(q, '--write')).toBe(1);
-    expect(err.join('\n')).toMatch(/a vendored file holds a secret value \(S19\)/);
-    expect(out.join('\n')).toContain('.factory/workers/foreman/worker.md secret-in-tree');
-    expect(printed()).not.toContain('Wv4Wv4');
+    await pinTo('core-template');
+    expect(await migrate(q, '--write'), printed()).toBe(0);
+    expect(readFileSync(join(control, '.factory', 'workers', 'foreman', 'worker.md'), 'utf8')).toContain(
+      `Authorization: Bearer ${tpl('TOKEN')}`,
+    );
   }, 120_000);
+
+  // Review of #209: a template with a default, or a template inside a longer value, is a value.
+  it.each([
+    [
+      'a header template with a default',
+      () => `Authorization: Bearer ${tpl('TOKEN:-q9Zk3mXw7Lp2Vt8Rb4Ns6Yc1')}`,
+      'q9Zk3mXw7Lp2Vt8Rb4Ns6Yc1',
+    ],
+    ['a password with a dollar inside', () => 'redis://:my$ecret99@cache.internal:6379', 'my$ecret99'],
+    [
+      'a password template with a default',
+      () => `postgres://asf:${tpl('PGPASSWORD:-hunter2pw99')}@db.internal/asf`,
+      'hunter2pw99',
+    ],
+  ])(
+    '%s in a skill body refuses --write, and the value is not written',
+    async (_n, line, value) => {
+      const p = await place('local-default');
+      const legacyTree = tree(join(control, '.factory'));
+      await addToSkill(line());
+      expect(await migrate(p, '--write')).toBe(1);
+      expect(err.join('\n')).toMatch(/holds a secret value \(S19\)/);
+      expect(printed()).not.toContain(value);
+      expect(tree(cfg).has('host.yaml')).toBe(false);
+      expect(backups()).toEqual([]);
+      expect([...tree(join(control, '.factory')).keys()]).toEqual([...legacyTree.keys()]);
+    },
+    60_000,
+  );
 
   it('a re-run after a --write stopped mid-swap points at the newest legacy backup', async () => {
     const p = await place('local-default');

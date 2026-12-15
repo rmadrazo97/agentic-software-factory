@@ -20,7 +20,6 @@
 //    rename, and `migrate-report.md` is written. `service.yaml` and setup state are kept (§7.2).
 // On an OFS tree it prints "already OFS" and exits 0.
 
-import { createHash } from 'node:crypto';
 import { chmod, lstat, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
@@ -40,7 +39,6 @@ import {
   type ConvertResult,
   convertLegacy,
   type FactoryDiagnostic,
-  HEADER_RULES,
   LOCK_FILE,
   loadFactory,
   normaliseForParity,
@@ -181,14 +179,6 @@ function rawSecretHits(sources: ReadonlyMap<string, string>, skip: ReadonlyMap<s
       if (rule) out.push(`${file}:${i + 1} secret-in-tree a value matches the secret rule ${rule}`);
     });
   }
-  return out;
-}
-
-/** Every lock-listed path with its digest (`sha256:<hex>`). */
-function lockedDigests(lock: unknown): Map<string, string> {
-  const out = new Map<string, string>();
-  const packs = (lock as { packs?: Record<string, { files?: Record<string, string> } | undefined> } | null)?.packs;
-  for (const e of Object.values(packs ?? {})) for (const [f, h] of Object.entries(e?.files ?? {})) out.set(f, h);
   return out;
 }
 
@@ -452,12 +442,9 @@ async function plan(deps: CliDeps, root: string, hostPath: string, o: MigrateOpt
   tree.set('factory.yaml', install.factoryYaml);
   if (writeLock) tree.set(LOCK_FILE, install.plan.lockText);
   const vendoredHits: string[] = [];
-  const locked = lockedDigests(install.plan.lock);
   for (const [p, b] of install.plan.writes) {
-    // A file whose bytes the lock verifies is the pack's own: the header rules match its code that
-    // builds a header from a variable, so they are not run over it (every other rule is).
-    const verified = locked.get(p) === `sha256:${createHash('sha256').update(b).digest('hex')}`;
-    const rule = secretRuleOf(new TextDecoder().decode(b), { skip: verified ? HEADER_RULES : [] });
+    // Every rule, the header rules included: a pack's header built from a template is no hit.
+    const rule = secretRuleOf(new TextDecoder().decode(b));
     if (rule) vendoredHits.push(`${OFS_ROOT}/${p} secret-in-tree a vendored file matches the secret rule ${rule}`);
   }
   if (vendoredHits.length > 0) throw new MigrateRefused('a vendored file holds a secret value (S19)', vendoredHits);

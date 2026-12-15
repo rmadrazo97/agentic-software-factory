@@ -185,4 +185,46 @@ describe('scan precision', () => {
     expect(secretRuleOf(line, { skip: HEADER_RULES })).toBeNull();
     expect(secretRuleOf(`${line} ${GH}`, { skip: HEADER_RULES })).toBe('forge-token');
   });
+
+  // Review of #209: a template is skipped only when it is the whole value, with no default.
+  it.each([
+    [
+      'a header template with a default',
+      `Authorization: Bearer ${tpl('TOKEN:-q9Zk3mXw7Lp2Vt8Rb4Ns6Yc1')}`,
+      'authorization-header',
+    ],
+    ['a password with a dollar inside', 'redis://:my$ecret99@cache.internal:6379', 'url-password'],
+    [
+      'a password template with a default',
+      `postgres://asf:${tpl('PGPASSWORD:-hunter2pw99')}@db.internal/asf`,
+      'url-password',
+    ],
+    [
+      'a header with a template inside a longer value',
+      `Authorization: Bearer x${tpl('A')}q9Zk3m`,
+      'authorization-header',
+    ],
+  ])('%s is a hit', (_n, line, rule) => {
+    expect(secretRuleOf(line)).toBe(rule);
+  });
+
+  it.each([
+    ['a dollar-brace name', `Authorization: Bearer ${tpl('TOKEN')}`],
+    ['a dollar-brace dotted name', `authorization: \`Bearer ${tpl('o.token')}\`,`],
+    ['$NAME', 'Authorization: Bearer $GITHUB_TOKEN'],
+    ['{{ name }}', 'Authorization: Bearer {{ token }}'],
+    ['a password as a dollar-brace name', `postgres://asf:${tpl('PGPASSWORD')}@db.internal/asf`],
+    ['a password $NAME', 'postgres://asf:$PGPASSWORD@db.internal/asf'],
+  ])('a value that is entirely one template (%s) is no hit', (_n, line) => {
+    expect(secretRuleOf(line)).toBeNull();
+  });
+
+  it('prose is only a scheme word followed by nothing or punctuation; a letters-only value is a hit, quoted or not', () => {
+    expect(secretRuleOf('Authorization: Bearer')).toBeNull();
+    expect(secretRuleOf('Authorization: Bearer — see below')).toBeNull();
+    expect(secretRuleOf('Authorization: Bearer abcdefghijkl')).toBe('authorization-header');
+    expect(secretRuleOf('authorization: `Bearer abcdefghijkl`')).toBe('authorization-header');
+    expect(secretRuleOf('Authorization: "Bearer abcdefghijkl"')).toBe('authorization-header');
+    expect(secretRuleOf("Authorization: 'abcdefghijkl'")).toBe('authorization-header');
+  });
 });

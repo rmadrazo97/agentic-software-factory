@@ -46,11 +46,17 @@ export const MASK_SECRET_RULES: readonly string[] = [
 ];
 
 /**
- * The header rules: they match where a credential is sent, so a template that fills it in
- * (`Bearer ${token}`) is not a hit, and the files of a vendored pack the lock verifies are not
- * scanned with them (the security pack's `monitor.mjs` builds its header so).
+ * The header rules: they match where a credential is sent, so a value that is only a template
+ * filled in elsewhere (`Bearer ${token}`, as the security pack's vendored `monitor.mjs` builds its
+ * header) is not a hit. They run on every file, vendored pack files included.
  */
 export const HEADER_RULES: readonly string[] = ['authorization-header', 'bearer-value'];
+
+/**
+ * Mask's `authorization-header`, also when the value is quoted (`Authorization: "Bearer abc…"`,
+ * `` authorization: `Bearer abc…` ``): mask's own pattern stops at the quote and matches nothing.
+ */
+const AUTHORIZATION_HEADER = /\b(authorization\s*[:=]\s*["'`]?)(?:(?:bearer|basic|token|bot)\s+)?[^\s"',;]{6,}/gi;
 
 /** Shapes neither list has: a sandbox provider key, and a password in any URL (`postgres://u:pw@h`). */
 export const EXTRA_SCAN_RULES: readonly (readonly [rule: string, pattern: string])[] = [
@@ -70,7 +76,9 @@ const compile = (rule: string, source: string, flags: string): CompiledRule => (
 const COMPILED: readonly CompiledRule[] = [
   ...SECRET_SCAN_RULES.map(([rule, pattern]) => compile(rule, pattern, '')),
   ...MASK_RULES.filter((r) => MASK_SECRET_RULES.includes(r.name)).map((r) =>
-    compile(r.name, r.pattern.source, r.pattern.flags),
+    r.name === 'authorization-header'
+      ? compile(r.name, AUTHORIZATION_HEADER.source, AUTHORIZATION_HEADER.flags)
+      : compile(r.name, r.pattern.source, r.pattern.flags),
   ),
   ...EXTRA_SCAN_RULES.map(([rule, pattern]) => compile(rule, pattern, '')),
 ];
@@ -78,8 +86,15 @@ const COMPILED: readonly CompiledRule[] = [
 /** §7.3: the value of a secret-name slot. */
 export const SECRET_NAME_VALUE = /^[A-Z][A-Z0-9_]*$/;
 
-/** A template that fills a value in: `${…}`, `{{…}}`, `$NAME`. */
-const TEMPLATE = /\$\{|\{\{|\$[A-Za-z_]/;
+/**
+ * A value that is entirely one template with no default: `${NAME}`, `{{ name }}`, `$NAME`. A default
+ * (`${TOKEN:-q9Zk…}`) or a template inside a longer value (`my$ecret99`) is a value, so a hit.
+ */
+const WHOLE_TEMPLATE = /^(?:\$\{[A-Za-z_][\w.]*\}|\{\{\s*[\w.]+\s*\}\}|\$[A-Za-z_]\w*)$/;
+/** A value with its quotes and trailing punctuation taken off. */
+const bare = (v: string): string => v.replace(/^["'`]+/, '').replace(/["'`,;:.)\]]+$/, '');
+/** Nothing, or only punctuation: prose (`Authorization: Bearer, checked …`), not a value. */
+const noValue = (v: string): boolean => /^[^\p{L}\p{N}$_{}]*$/u.test(v);
 /** The token prefixes the rules match; what follows is the token's own part. */
 const TOKEN_PREFIX =
   /^(?:sk-ant-|sk-or-v1-|sk-proj-|gh[pousr]_|github_pat_|glpat-|xox[abposre]-|xapp-|e2b_|npm_|asfr_|AKIA|ASIA|ABIA|ACCA|AIza|(?:sk|rk)_live_)/;
@@ -94,33 +109,38 @@ const PLACEHOLDER_HOST =
 /**
  * Whether a match is clearly not a secret: fail closed, so only these are skipped.
  * - a token whose own part is only filler (`sk-ant-xxxxxxxx`);
- * - a URL password that is a template, or a stand-in word on a local or documentation host
- *   (`user:password@localhost`);
- * - a header rule whose value is a template (`Authorization: Bearer ${token}`), or a scheme word
- *   followed by a template or by no value (prose: `Authorization: Bearer, checked …`).
+ * - a URL password that is entirely one template with no default, or a stand-in word on a local or
+ *   documentation host (`user:password@localhost`);
+ * - a header rule whose value is entirely one template with no default (`Authorization: Bearer
+ *   ${token}`), or a scheme word followed by nothing or only punctuation (prose: `Authorization:
+ *   Bearer, checked …`). A letters-only value, quoted or not, is a hit.
  */
 function notASecret(rule: string, match: string, rest: string): boolean {
   if (rule === 'url-password') {
     const m = /:\/\/[^\s/:@]*:([^\s/@]+)@([^\s/?#]*)/.exec(`${match}${rest}`);
     if (!m) return false;
     const pw = m[1] as string;
-    return TEMPLATE.test(pw) || (PLACEHOLDER_PASSWORD.test(pw) && PLACEHOLDER_HOST.test(m[2] as string));
+    return WHOLE_TEMPLATE.test(pw) || (PLACEHOLDER_PASSWORD.test(pw) && PLACEHOLDER_HOST.test(m[2] as string));
   }
   if (HEADER_RULES.includes(rule)) {
-    if (TEMPLATE.test(match)) return true;
-    const value = match.replace(/^.*?[:=]\s*/s, '').replace(/^[`"']+/, '');
-    if (/^(?:bearer|basic|token|bot)$/i.test(value)) {
-      const next = rest.trimStart().split(/\s/)[0] ?? '';
-      return TEMPLATE.test(next) || !/[0-9]/.test(next);
+    // The value after `Authorization:` and its quote, and after the scheme word when one is there.
+    const after = rule === 'authorization-header' ? match.replace(/^authorization\s*[:=]\s*["'`]?/i, '') : match;
+    const scheme = /^(?:bearer|basic|token|bot)(?:\s+|$)/i.exec(after);
+    const value = scheme ? after.slice(scheme[0].length) : after;
+    if (value === '' || /^(?:bearer|basic|token|bot)["'`]?$/i.test(after)) {
+      // Only the scheme word matched: the value is the next word on the line.
+      const line = rest.trimStart();
+      const next = /^\{\{[^}]*\}\}/.exec(line)?.[0] ?? line.split(/\s/)[0] ?? '';
+      return noValue(next) || WHOLE_TEMPLATE.test(bare(next));
     }
-    return false;
+    return WHOLE_TEMPLATE.test(bare(value));
   }
   const own = match.replace(TOKEN_PREFIX, '');
   return own !== match && FILLER.test(own);
 }
 
 export interface RuleOptions {
-  /** Rules not run (e.g. `HEADER_RULES` over a vendored file the lock verifies). */
+  /** Rules not run (`url-password` over `service.yaml`'s host-only lines). */
   readonly skip?: readonly string[];
 }
 
