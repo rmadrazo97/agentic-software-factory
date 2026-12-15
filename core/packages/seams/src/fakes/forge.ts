@@ -346,6 +346,16 @@ export class FakeForge implements Forge {
     p.draft = draft;
   }
 
+  /** plan-ofs WP7a: the seam's `closePR` (a `factory/**` head only; closed or merged: left as it is). */
+  async closePR(repo: Repo, n: number): Promise<void> {
+    const p = this.pr(repo, n);
+    if (p.state !== 'open') return;
+    if (!(await this.getPR(repo, n)).headRef.startsWith('factory/')) {
+      throw new ForgeError('refused-branch', 'the App closes only pull requests from factory/**');
+    }
+    await this.closePr(repo, n);
+  }
+
   async closePr(repo: Repo, n: number): Promise<void> {
     const p = this.pr(repo, n);
     p.frozen = await this.getPR(repo, n);

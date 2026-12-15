@@ -236,7 +236,11 @@ export class Control implements RunControl {
    */
   async appKilled(app: string): Promise<boolean> {
     await this.loadBlocks();
-    return this.killedApps.has(app);
+    if (this.killedApps.has(app)) return true;
+    // plan-ofs WP7a (§7.4): the effective pause of the app's scope is its block OR the applied code's
+    // `pausedApps` (read from the store, so it holds from the first claim after a restart). A legacy
+    // install's state has no `operations`: false, as before.
+    return (await this.ctx().store.getFactoryState()).operations?.codePausedApps.includes(app) ?? false;
   }
 
   /** The apps blocked now (sorted). */

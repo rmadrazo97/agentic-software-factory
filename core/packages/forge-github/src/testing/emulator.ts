@@ -1124,6 +1124,8 @@ export class GitHubEmulator {
       if (sub === '' && method === 'PATCH') {
         if (typeof ctx.body.title === 'string') p.title = ctx.body.title;
         if (typeof ctx.body.body === 'string') p.body = ctx.body.body;
+        // plan-ofs WP7a: GitHub closes an open pull request on `state: closed` (a merged one stays).
+        if (ctx.body.state === 'closed' && !p.merged) p.state = 'closed';
         return [200, await this.pullJson(e, p)];
       }
       if (sub === '/files' && method === 'GET') {
@@ -1266,7 +1268,7 @@ export class GitHubEmulator {
       merged: p.merged,
       merged_at: p.mergedAt,
       user: { id: p.authorId, login: this.usersById.get(p.authorId)?.login ?? 'asf[bot]' },
-      head: { ref: p.head, sha: head },
+      head: { ref: p.head, sha: head, repo: { full_name: `${e.repo.owner}/${e.repo.name}` } },
       base: { ref: p.base, sha: baseTip },
       additions: files.reduce((s, f) => s + f.additions, 0),
       deletions: files.reduce((s, f) => s + f.deletions, 0),

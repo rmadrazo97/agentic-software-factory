@@ -63,6 +63,7 @@ import { unregisteredCredentialProblems } from './credentials/index.js';
 import { loadMap, mapConfigProblems, mapOn } from './mounts.js';
 import { packsAllowOf } from './packs/allow.js';
 import { reviewKitNotice } from './review/kit-notice.js'; // autonomy review fixes (C-L5)
+import { dailyRunCapOf } from './run/limits.js';
 // AU-8: the listed local skills are read with the factory files.
 // Issue 14: add-on pack skills are checked at apply.
 import { addOnSkillProblems } from './skills/app-skills.js';
@@ -147,6 +148,8 @@ export interface FactoryConfig extends AppliedConfig {
    * differ from what this process started with (`host.yaml`: it still runs on `service.yaml`).
    */
   restartNeeded(): readonly string[];
+  /** plan-ofs WP7a (§7.1a): the current OFS version's `x-asf.operations`; null on a legacy install. */
+  operations(): Readonly<Record<string, unknown>> | null;
 }
 
 /** The rule a store-side write-once refusal maps to (same as spec's). */
@@ -211,6 +214,10 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
   let knownFormat: FactoryFormat | null = deps.startedWith?.format ?? null;
   let currentFormat: FactoryFormat = 'legacy';
   let restartKeys: readonly string[] = [];
+  // plan-ofs WP7a (§7.1a): the applied `x-asf.operations` of the current OFS version (null: legacy, or
+  // nothing applied yet). Until the first apply of this process, an OFS start's own (same commit).
+  let currentOps: Readonly<Record<string, unknown>> | null =
+    deps.startedWith?.format === 'ofs' && deps.startedWith.settings ? opsOf(deps.startedWith.settings) : null;
 
   async function logPack(event: 'pack.applied' | 'pack.refused', data: { commit: string } | { check: PackRefusal }) {
     try {
@@ -542,6 +549,7 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     await makeCurrent(config, pack);
     currentFormat = 'ofs';
     knownFormat = 'ofs';
+    currentOps = opsOf(settings);
     const started = deps.startedWith?.format === 'ofs' ? (deps.startedWith.settings ?? null) : null;
     const keys = restartNeededKeys(started, settings);
     if (keys.join(',') !== restartKeys.join(',') && keys.length > 0) {
@@ -685,6 +693,7 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     pack: () => currentPack,
     format: () => currentFormat,
     restartNeeded: () => restartKeys,
+    operations: () => currentOps,
     refresh(): Promise<RefreshResult> {
       // One apply at a time: the loop and a `config { refresh }` call share the same promise.
       if (!inFlight) {
@@ -695,6 +704,12 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
       return inFlight;
     },
   };
+}
+
+/** plan-ofs WP7a: an applied code half's `operations` (`{}` when the tree sets none). */
+function opsOf(settings: AppliedSettings): Readonly<Record<string, unknown>> {
+  const ops = (settings as { operations?: unknown }).operations;
+  return typeof ops === 'object' && ops !== null && !Array.isArray(ops) ? (ops as Record<string, unknown>) : {};
 }
 
 const GITHUB = 'https://github.com';
@@ -755,7 +770,7 @@ export async function buildConfigView(
           attended: cfg.attended ? { maxOpenPRs: cfg.attended.maxOpenPRs } : null,
         }
       : null,
-    dailyRunCap: ctx.config.dailyRunCap,
+    dailyRunCap: dailyRunCapOf(ctx),
     paused: state.paused,
     session: { kitText: ctx.pack.sessionKitText, mcpUrl: sessionMcpUrl(mcpUrl) },
     pack: cfg?.pack ? packView(cfg.pack) : null,

@@ -14,6 +14,7 @@ import { Control, type ControlOptions, KilledApps } from './control.js';
 import { Executor, type ExecutorOptions } from './executor.js';
 import { sweepLevelWaits } from './level.js';
 import { LiveSteps } from './live.js';
+import { EmergencyStops, type EmergencyStopsOptions } from './operations.js';
 
 export { type LiveEntry, type LiveStep, LiveSteps } from './live.js';
 
@@ -36,6 +37,15 @@ export {
   stepMaxTurns,
   utcDayStart,
 } from './limits.js';
+export {
+  EmergencyStops,
+  type EmergencyStopsOptions,
+  type PausePr,
+  type PausePrs,
+  parsePausePrs,
+  type ScopePrs,
+  type ScopeView,
+} from './operations.js';
 export { failRun, publishRefusalReason } from './outcome.js';
 export { expireParked, type ParkedQuestion, ParkedRuns, parseQuestions } from './parked.js';
 export {
@@ -61,6 +71,8 @@ export interface RunModuleOptions {
   executor?: ExecutorOptions;
   control?: ControlOptions;
   worker?: WorkerOptions;
+  /** plan-ofs WP7a: the stop and resume pull requests of an OFS install. */
+  stops?: EmergencyStopsOptions;
 }
 
 export interface RunModule {
@@ -81,6 +93,8 @@ export interface RunModule {
   isLive(i: { runId: string | null; stepId: string | null }): boolean;
   /** The run IDs `live` holds now. */
   liveRunIds(): Set<string>;
+  /** plan-ofs WP7a (§7.4): an OFS install's stop and resume pull requests and the reconcile rule. */
+  readonly stops: EmergencyStops;
 }
 
 /** What WP-10's `defaultServiceParts` calls (`MODULE_EXPORTS.run.parts`). */
@@ -103,6 +117,7 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
   const steps = new Executor(ctx, live, stepInputs, opts.executor);
   const killedApps = new KilledApps();
   const control = new Control(ctx, live, opts.control, killedApps);
+  const stops = new EmergencyStops(ctx, control, opts.stops);
   const worker = new Worker(ctx, steps, opts.worker, live, (app) => control.appKilled(app));
   const health = opts.health ?? contextHealth;
   const parked = new ParkedRuns(ctx);
@@ -121,19 +136,30 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
     register(c: ServiceContext, http: Http): void {
       bound = c;
       http.handle('status', (input, caller) => status(c, input, health, caller));
-      http.handle('kill', (input, caller) => kill(c, control, input, caller));
+      // plan-ofs WP7a (§7.4): on an OFS install a stop or resume then carries itself into code, off
+      // this path (`stops`; a legacy install: nothing more happens). `kill {key}` sets no flag.
+      http.handle('kill', async (input, caller) => {
+        const r = await kill(c, control, input, caller);
+        if ('all' in input || 'app' in input) stops.kick();
+        return r;
+      });
       http.handle('pause', async (_input, caller) => {
         await control.pause('owner', false, caller.actor);
+        stops.kick();
         return { paused: true };
       });
       http.handle('resume', async (input, caller) => {
         if ('app' in input) {
           // v0.8 (inv-83): one app's kill only; the pause stays as it was.
           await control.resumeApp(input.app, caller.actor);
+          await stops.requestResume({ kind: 'app', app: input.app });
           return { paused: await control.paused() };
         }
         await control.resume(caller.actor);
-        return { paused: false };
+        // plan-ofs WP7a: `resume` never clears a code pause by itself; the answer says it holds.
+        if (!c.factory.operations?.()) return { paused: false };
+        await stops.requestResume({ kind: 'factory' });
+        return { paused: await control.paused() };
       });
       http.handle('retry', (input, caller) => retry(c, input, caller));
       http.handle('getStepInput', async (input, caller) =>
@@ -144,6 +170,7 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
     async tick(c: ServiceContext): Promise<void> {
       await expireWaits(c);
       await worker.tick();
+      stops.tick();
     },
     // Decision 93: with more than one live step the worker's runs outlive its tick; the loop's
     // stop waits for them (with one, nothing is in flight once the last tick returned).
@@ -164,7 +191,7 @@ export function createRunModule(opts: RunModuleOptions & { ctx?: () => ServiceCo
       }
     },
   };
-  return { module, steps, control, stepInputs, worker, parked, live, isLive, liveRunIds };
+  return { module, steps, control, stepInputs, worker, parked, live, isLive, liveRunIds, stops };
 }
 
 /**

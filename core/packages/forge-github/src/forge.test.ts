@@ -79,6 +79,17 @@ function withBypass(rs: Ruleset[], mode: 'always' | 'pull_request', appId: numbe
   );
 }
 
+describe('plan-ofs WP7a: closePR', () => {
+  it('closes an open factory/** pull request of the repo; a closed one is left as it is', async () => {
+    const e = await setup();
+    const { n } = await openPr(e);
+    await e.forge.closePR(e.repo, n);
+    expect((await e.forge.getPR(e.repo, n)).state).toBe('closed');
+    await e.forge.closePR(e.repo, n);
+    expect((await e.forge.getPR(e.repo, n)).state).toBe('closed');
+  });
+});
+
 describe('authentication', () => {
   it('uses the App JWT only to find the installation and mint tokens; repo calls use a repo-scoped token', async () => {
     const e = await setup();

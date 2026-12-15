@@ -718,6 +718,26 @@ export class GitHubForge implements Forge {
     );
   }
 
+  /**
+   * plan-ofs WP7a (§7.4): closes an open pull request whose head is a `factory/**` branch of this
+   * repository (never a fork's, never a person's branch); closed or merged: left as it is.
+   */
+  async closePR(r: Repo, n: number): Promise<void> {
+    checkRepo(r);
+    const kit = this.kit(r, 'pr');
+    const { data } = await call('GET pull request', () =>
+      kit.rest.pulls.get({ owner: r.owner, repo: r.name, pull_number: n }),
+    );
+    if (data.state !== 'open') return;
+    const sameRepo = data.head.repo?.full_name?.toLowerCase() === `${r.owner}/${r.name}`.toLowerCase();
+    if (!sameRepo || !isFactoryBranch(data.head.ref)) {
+      throw new ForgeError('refused-branch', 'the App closes only pull requests from factory/**');
+    }
+    await call('PATCH pull request', () =>
+      kit.rest.pulls.update({ owner: r.owner, repo: r.name, pull_number: n, state: 'closed' }),
+    );
+  }
+
   /** Autonomy AU-4: a COMMENT review at `commitSha` (never APPROVE or REQUEST_CHANGES). */
   async postReview(r: Repo, n: number, i: { commitSha: string; body: string }): Promise<void> {
     const kit = this.kit(r, 'pr');

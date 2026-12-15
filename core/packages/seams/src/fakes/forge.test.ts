@@ -103,6 +103,29 @@ describe('FakeForge scripting', () => {
     await forge.cleanup();
   });
 
+  it('plan-ofs WP7a: closePR closes an open factory/** PR; refuses another head; leaves a merged one', async () => {
+    const forge = new FakeForge();
+    const repo = fakeRepo();
+    await forge.addRepo(repo, { 'a.txt': 'a\n' });
+    const { gitDir } = await forge.mirror(repo);
+    const base = (await forge.defaultBranch(repo)).sha;
+    const c = await commitFiles(gitDir, { parent: base, files: { 'b.txt': 'b\n' }, message: 'b' });
+    await forge.push(repo, gitDir, c, 'factory/operations-stop-x', null);
+    const pr = await forge.openOrUpdatePR(repo, { branch: 'factory/operations-stop-x', title: 't', body: '' });
+    await forge.closePR(repo, pr.number);
+    expect((await forge.getPR(repo, pr.number)).state).toBe('closed');
+    await forge.closePR(repo, pr.number); // already closed: left as it is
+    const head = await forge.pushAs(repo, 'session/ASF-3', { authorId: forge.appId, files: { 'c.txt': 'c\n' } });
+    const mine = await forge.openPrAs(repo, { branch: 'session/ASF-3', title: 't', authorId: forge.appId });
+    await expect(forge.closePR(repo, mine.number)).rejects.toMatchObject({ code: 'refused-branch' });
+    expect((await forge.getPR(repo, mine.number)).state).toBe('open');
+    forge.addReview(repo, mine.number, { authorId: forge.owner.id, state: 'approved', commitSha: head });
+    await forge.mergeByOwner(repo, mine.number, head, 'ASF-3: t');
+    await forge.closePR(repo, mine.number);
+    expect((await forge.getPR(repo, mine.number)).state).toBe('merged');
+    await forge.cleanup();
+  });
+
   it('session branches and PRs carry the person as author', async () => {
     const forge = new FakeForge();
     const repo = fakeRepo();
