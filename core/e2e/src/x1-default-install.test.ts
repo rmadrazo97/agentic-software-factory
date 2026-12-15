@@ -248,6 +248,10 @@
 // GH-120: `config` output + optional `consoleSignIn {clientId, kind}`, the public client the console signs
 // the owner in with, present only when the console can decide. Only that output hash moved. Re-recorded for
 // it only.
+//
+// plan-ofs WP8a (not re-recorded: no snapshot here changed). The `validate` entry's fixture is now a
+// lock-less OFS tree written by `factory init --no-lock` and read by the profile 1 checks of
+// `@asf/factory` (plan-ofs §7.5); its effective configuration equals the legacy fixture's.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -270,11 +274,11 @@ import {
 import { toolInputJsonSchema } from '@asf/mcp';
 import { corePack } from '@asf/pack-core';
 import { MODULE_ORDER } from '@asf/service';
-import { validateFactory } from '@asf/spec';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { dropTemplates, hasDatabase } from './support/db.js';
-import { appFiles, REPO } from './support/repo.js';
+import { OfsGenerator, validateOfsTree } from './support/ofs-repo.js';
+import { REPO } from './support/repo.js';
 import { World } from './support/world.js';
 
 const CORE = fileURLToPath(new URL('../../', import.meta.url));
@@ -359,15 +363,21 @@ describe('inv-X-1: the default install serves what v0.8 serves', () => {
     expect([...deps].sort()).toMatchSnapshot();
   });
 
-  it('`validate` of the e2e fixture install', () => {
+  it('`validate` of the e2e fixture install', async () => {
     // Recorded on the default key route; pinned so `ASF_E2E_ROUTE=seat` checks the same install.
-    const files = new Map(
-      Object.entries(appFiles({ route: 'anthropic-api' })).map(([k, v]) => [k, Buffer.from(v)] as const),
-    );
-    const report = validateFactory(files, { commit: 'a'.repeat(40), controlRepo: REPO });
-    expect(report.problems).toEqual([]);
-    expect(report.config).toMatchSnapshot();
-  });
+    // plan-ofs WP8a (§7.5): the fixture is a lock-less OFS tree, written by `factory init --no-lock`
+    // with the key route's options at their OFS homes (support/ofs-repo.ts), and read by the
+    // profile 1 checks of `@asf/factory`. Its effective configuration is the legacy one, byte for byte.
+    const gen = await OfsGenerator.create();
+    try {
+      const files = await gen.appFiles({ route: 'anthropic-api' });
+      const report = validateOfsTree(files, { commit: 'a'.repeat(40), controlRepo: REPO });
+      expect(report.problems).toEqual([]);
+      expect(report.config).toMatchSnapshot();
+    } finally {
+      await gen.close();
+    }
+  }, 60_000);
 
   it('the core pack’s text for v0.8’s step kinds, and its goldens', () => {
     expect({
