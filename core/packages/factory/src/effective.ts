@@ -54,7 +54,7 @@ import { DEFAULT_APP_TRIGGERS } from './combine/table.js';
 import type { CombinedPolicy } from './combine.js';
 import { autopilotOf, combinedOf, treePolicy } from './combine.js';
 import { type FactoryDiagnostic, hasErrors } from './diagnostics.js';
-import { checkGuardrails } from './guardrails.js';
+import { checkGuardrails, webhookAuthOf } from './guardrails.js';
 import { toEffectiveModelMap } from './model-map.js';
 import type { ModelMapV07 } from './model-route.js';
 import { effectiveSandbox, effectiveSandboxCeilings } from './sandbox.js';
@@ -350,13 +350,19 @@ const HOOK_KEYS = [
   'replayRetentionHours',
 ] as const;
 
-/** §6.6: a webhook as the legacy `DeployConfig.hooks` source (`token` → `auth: token`; a signature → hmac, the default). */
+/**
+ * §6.6: a webhook as the legacy `DeployConfig.hooks` source, by the auth table A4 enforces
+ * (`webhookAuthOf`): a signature is `hmac` (the legacy default, left unwritten), `token` is written.
+ * Throws `EffectiveConfigError` on a webhook A4 refuses (`webhook-auth-unsupported`).
+ */
 export function hookSourceOf(h: AsfView['webhooks'][number]): HookSourceConfig {
+  const auth = webhookAuthOf(h);
+  if (!auth.ok) throw new EffectiveConfigError(`validated tree has webhook ${h.name} with refused auth: ${auth.why}`);
   const out: Record<string, unknown> = {
     name: h.name,
     kind: h.xasf.kind,
     secret: h.secretName,
-    ...(h.authMode === 'token' ? { auth: 'token' } : {}),
+    ...(auth.auth === 'token' ? { auth: 'token' } : {}),
   };
   for (const k of HOOK_KEYS) if (h.xasf[k] !== undefined) out[k] = structuredClone(h.xasf[k]);
   return out as unknown as HookSourceConfig;

@@ -9,7 +9,7 @@ vi.mock('@asf/api', async (importOriginal) => {
 });
 
 const { MODEL_ROUTES } = await import('@asf/api');
-const { codes, configOf, edited, run, wd, xa } = await import('./testing/tree.js');
+const { configOf, codes, edited, keyBudgets, run, xa } = await import('./testing/tree.js');
 
 describe('after V7-11: route seat removed', () => {
   it('the list this file runs on has no seat', () => {
@@ -27,7 +27,7 @@ describe('after V7-11: route seat removed', () => {
     const c = configOf(
       run(
         edited((s) => {
-          (wd(s).harness as Record<string, unknown>).auth = { source: 'secret', secretName: 'ANTHROPIC_API_KEY' };
+          keyBudgets(s);
           xa(s).models = {
             provider: 'anthropic',
             tiers: { 'tier/standard': 'claude-test-1' },

@@ -3,7 +3,7 @@
 // plan derived from `workerDefaults.harness.auth` (§5.5).
 import { describe, expect, it } from 'vitest';
 import { checkModelMap } from './model-map.js';
-import { codes, configOf, edited, load, run, wd, xa } from './testing/tree.js';
+import { codes, configOf, edited, keyBudgets, load, run, wd, xa } from './testing/tree.js';
 
 describe('S12: tier IDs are write-once (x-asf.models.tiers against factory_state.model_map)', () => {
   const previous = { 'tier/coding-mid': 'model-a', 'tier/small': 'model-s' };
@@ -67,7 +67,7 @@ describe('§5.5: the effective model map', () => {
     const c = configOf(
       run(
         edited((s) => {
-          (wd(s).harness as Record<string, unknown>).auth = { source: 'secret', secretName: 'ANTHROPIC_API_KEY' };
+          keyBudgets(s);
           xa(s).models = {
             provider: 'anthropic',
             tiers: { 'tier/standard': 'claude-test-1' },
@@ -112,7 +112,7 @@ describe('§5.5: the effective model map', () => {
       codes(
         run(
           edited((s) => {
-            (wd(s).harness as Record<string, unknown>).auth = { source: 'secret', secretName: 'ANTHROPIC_API_KEY' };
+            keyBudgets(s);
           }),
         ),
       ),
@@ -122,7 +122,7 @@ describe('§5.5: the effective model map', () => {
   it('a key route with a price row the api refuses is a problem, never a throw', () => {
     const r = run(
       edited((s) => {
-        (wd(s).harness as Record<string, unknown>).auth = { source: 'secret', secretName: 'ANTHROPIC_API_KEY' };
+        keyBudgets(s);
         xa(s).models = {
           provider: 'anthropic',
           tiers: { 'tier/standard': 'claude-test-1' },

@@ -39,6 +39,7 @@ import {
   isKeyRoute,
   policyPathUnderRoot,
   SCHEDULES_MAX,
+  TOKEN_AUTH_KINDS,
 } from '@asf/api';
 import type { OfsDoc } from '@asf/ofs';
 import type { AsfPolicySpec } from './combine/table.js';
@@ -56,7 +57,10 @@ import {
   repoUrl,
   runnerDocOf,
   runnersOf,
+  stageAgentRef,
+  type ViewAutomation,
   type ViewRunner,
+  type ViewWebhook,
 } from './view.js';
 
 const FACTORY = 'factory.yaml';
@@ -311,6 +315,25 @@ function appProblems(v: AsfView): FactoryDiagnostic[] {
     const app = rooted(path, auto?.apps);
     if (app !== undefined) underRoot([...P, 'mergeTiers', 'autoMerge', 'paths', j], path, app);
   });
+  // An app name is the key of every gate and of EffectiveConfig.apps: one name, one app (two
+  // repositories listing the same name would otherwise merge, the last one winning).
+  const named = new Map<string, number>();
+  for (const app of v.apps) {
+    const first = named.get(app.name);
+    if (first !== undefined) {
+      out.push(
+        problem(
+          'guardrail.app-name-duplicate',
+          FACTORY,
+          v.factory.locate(['repositories', app.repoIndex, 'x-asf', 'apps', app.name]),
+          `app ${quote(app.name)} is listed under repositories[${first}] and repositories[${app.repoIndex}]; app names are unique`,
+          'Rename one of the apps.',
+        ),
+      );
+    } else {
+      named.set(app.name, app.repoIndex);
+    }
+  }
   // v1.x MAP (wave 2 wiring): roots are keyed by repo and path; the same repo and root twice is refused.
   const seen = new Map<string, string>();
   for (const app of v.apps) {
@@ -384,6 +407,32 @@ function modelProblems(v: AsfView): FactoryDiagnostic[] {
     return out;
   }
   if (!isKeyRoute(route.route)) return out;
+  // v0.7 (S/subset.ts keyRouteRequirements, decision 59): a key route needs the run's dollar cap on
+  // every runner and its ceiling in the policy (a pack cannot set one; profile 1 has none anyway).
+  for (const site of sitesOf(v)) {
+    if (site.runner.limits?.maxBudgetUsd !== undefined) continue;
+    const where = site.name === 'workerDefaults' ? 'workerDefaults.x-asf.limits' : 'x-asf.nextRunner.limits';
+    out.push(
+      problem(
+        'required-in-v0.1',
+        site.model[0],
+        at(v, site.limit('maxBudgetUsd')[0], site.limit('maxBudgetUsd')[1].slice(0, -1)) ?? at(v, ...site.model),
+        `${where}.maxBudgetUsd is required on route ${route.route}: the run's dollar cap, reported when reached`,
+        `Set ${where}.maxBudgetUsd.`,
+      ),
+    );
+  }
+  if (treePolicySource(v).ceilings?.maxBudgetUsd === undefined) {
+    out.push(
+      problem(
+        'required-in-v0.1',
+        FACTORY,
+        v.factory.locate([...P, 'ceilings']) ?? v.factory.locate([...P]) ?? v.factory.locate(['x-asf']),
+        `x-asf.policy.ceilings.maxBudgetUsd is required on route ${route.route}: the ceiling of the run's dollar cap`,
+        'Set x-asf.policy.ceilings.maxBudgetUsd.',
+      ),
+    );
+  }
   // A key route: every tier and price row names a concrete model of the provider, and the prices
   // parse by the api's own rule set (so `toEffectiveModelMap` never meets a row it refuses).
   for (const [tier, id] of Object.entries(tiers)) {
@@ -509,28 +558,228 @@ const CAP_KEYS = ['perRuleHour', 'perHour', 'perDay'] as const;
 function alertCapProblems(v: AsfView, combined: CombinedPolicy): FactoryDiagnostic[] {
   const out: FactoryDiagnostic[] = [];
   for (const h of v.webhooks) {
-    const caps = h.xasf.caps as Partial<HookAlertCaps> | undefined;
-    if (caps === undefined || caps === null) continue;
+    // Caps bound alert sources only (a forge source has none, SV/webhooks).
+    if (h.xasf.kind !== 'alert') continue;
+    const written = (h.xasf.caps ?? {}) as Partial<HookAlertCaps>;
     const file = `webhooks/${h.name}.yaml`;
+    // An absent cap is the HOOK_ALERT_CAPS default, so a ceiling below it bounds the source too.
+    const caps = { ...HOOK_ALERT_CAPS, ...written } as HookAlertCaps;
     for (const k of CAP_KEYS) {
       const value = caps[k];
-      if (typeof value !== 'number') continue;
       const ceiling = combined.ceilings.alerts?.[k];
       const bound = Math.min(HOOK_ALERT_CAPS[k], ceiling ?? HOOK_ALERT_CAPS[k]);
       if (value > bound) {
         const by =
           ceiling !== undefined && ceiling < HOOK_ALERT_CAPS[k] ? `ceilings.alerts.${k} in ${FROM}` : 'decision 78';
+        const set = written[k] !== undefined;
         out.push(
           problem(
             'guardrail.alert-caps',
             file,
-            h.doc.locate(['x-asf', 'caps', k]),
-            `webhook ${quote(h.name)} caps.${k} is ${value}, above ${bound} (${by})`,
-            `Lower it to ${bound} or less.`,
+            set ? h.doc.locate(['x-asf', 'caps', k]) : h.doc.locate(['x-asf']),
+            set
+              ? `webhook ${quote(h.name)} caps.${k} is ${value}, above ${bound} (${by})`
+              : `webhook ${quote(h.name)} has no caps.${k}, so it takes the default ${value}, above ${bound} (${by})`,
+            `Set x-asf.caps.${k} to ${bound} or less.`,
           ),
         );
       }
     }
+    // SV/webhooks resolveCaps: the caps nest, perRuleHour <= perHour <= perDay (defaults filled in).
+    if (caps.perRuleHour > caps.perHour || caps.perHour > caps.perDay) {
+      out.push(
+        problem(
+          'guardrail.alert-caps',
+          file,
+          h.doc.locate(['x-asf', 'caps']) ?? h.doc.locate(['x-asf']),
+          `webhook ${quote(h.name)} caps must nest, perRuleHour <= perHour <= perDay (absent ones read their defaults ${HOOK_ALERT_CAPS.perRuleHour}, ${HOOK_ALERT_CAPS.perHour}, ${HOOK_ALERT_CAPS.perDay})`,
+          'Lower perRuleHour or perHour, or raise the larger cap (within its bound).',
+        ),
+      );
+    }
+  }
+  return out;
+}
+
+/** §6.6: the webhook auth table; the signature scheme decides the kind, and token is alert only. */
+const SCHEME_KIND: Readonly<Record<string, string>> = {
+  'asf-alert-hmac-sha256': 'alert',
+  'github-hmac-sha256': 'github',
+};
+
+/** The legacy `auth` of a webhook (§6.6), or the reason it is refused. */
+export function webhookAuthOf(h: ViewWebhook): { ok: true; auth: 'hmac' | 'token' } | { ok: false; why: string } {
+  const kind = h.xasf.kind;
+  if (h.authMode === 'signature') {
+    const scheme = h.signatureScheme;
+    const want = scheme === undefined ? undefined : SCHEME_KIND[scheme];
+    if (want === undefined) {
+      return { ok: false, why: `signatureScheme ${quote(scheme ?? '(none)')} is not one profile 1 verifies` };
+    }
+    if (want !== kind)
+      return {
+        ok: false,
+        why: `signatureScheme ${quote(scheme)} signs a ${want} source, but x-asf.kind is ${quote(kind)}`,
+      };
+    return { ok: true, auth: 'hmac' };
+  }
+  if (h.authMode === 'token') {
+    if (!(TOKEN_AUTH_KINDS as readonly unknown[]).includes(kind)) {
+      return {
+        ok: false,
+        why: `authMode token is for alert sources only (a forge always signs), and x-asf.kind is ${quote(kind)}`,
+      };
+    }
+    return { ok: true, auth: 'token' };
+  }
+  return {
+    ok: false,
+    why: `authMode ${quote(h.authMode ?? '(none)')} is refused (a URL token leaks into logs and proxies)`,
+  };
+}
+
+function webhookAuthProblems(v: AsfView): FactoryDiagnostic[] {
+  return v.webhooks.flatMap((h) => {
+    const r = webhookAuthOf(h);
+    if (r.ok) return [];
+    return [
+      problem(
+        'webhook-auth-unsupported',
+        `webhooks/${h.name}.yaml`,
+        h.doc.locate(['authMode']) ?? 1,
+        `webhook ${quote(h.name)}: ${r.why}`,
+        'Use authMode: signature with signatureScheme asf-alert-hmac-sha256 (kind alert) or github-hmac-sha256 (kind github), or authMode: token for an alert source.',
+      ),
+    ];
+  });
+}
+
+const AUTOMATION = (a: { name: string }) => `automations/${a.name}/automation.md`;
+const REQUEST_LANE = 'development';
+
+/**
+ * §6.2, §6.6: the lanes fromOfs reads, so that nothing is dropped silently:
+ * - every automation's lane matches its trigger (a mismatch is no legacy lane);
+ * - exactly one request automation, named development; at most one session and one ask;
+ * - `enabled: false` only on scan and ask automations;
+ * - every scan automation's stage is staffed by a worker with an x-asf.agentRef (the lane's agent).
+ */
+function laneProblems(v: AsfView): FactoryDiagnostic[] {
+  const out: FactoryDiagnostic[] = [];
+  const lane = (a: ViewAutomation, message: string, fix: string, path: (string | number)[] = ['x-asf', 'lane']) =>
+    out.push(problem('guardrail.automation-lane', AUTOMATION(a), a.doc.locate(path) ?? 1, message, fix));
+  for (const a of v.automations) {
+    if (a.kind === 'other') {
+      const key = `${a.trigger?.provider ?? '?'}/${a.trigger?.event ?? '?'}`;
+      const xl = (a.doc.value['x-asf'] as { lane?: unknown } | undefined)?.lane;
+      lane(
+        a,
+        `automation ${quote(a.name)}: lane ${quote(xl ?? '(none)')} with trigger ${quote(key)} is no lane profile 1 runs`,
+        'Pair the lane with its trigger (§6.6): request with asf/request_received, session with asf/session_started, ask with asf/question_asked, scan with schedule/cron_fired or webhook/received.',
+      );
+    }
+    if (a.kind === 'request' && a.name !== REQUEST_LANE) {
+      lane(
+        a,
+        `automation ${quote(a.name)} is a request lane; profile 1 has exactly one, named ${REQUEST_LANE}`,
+        `Rename it to ${REQUEST_LANE}, or delete it.`,
+      );
+    }
+    if ((a.kind === 'request' || a.kind === 'session') && !a.enabled) {
+      out.push(
+        problem(
+          'automation-enabled-unsupported',
+          AUTOMATION(a),
+          a.doc.locate(['enabled']) ?? 1,
+          `automation ${quote(a.name)}: enabled: false is allowed only on scan and ask automations`,
+          a.kind === 'session' ? 'Delete the session automation to switch the lane off.' : 'Delete the enabled line.',
+        ),
+      );
+    }
+    if ((a.kind === 'schedule' || a.kind === 'alert') && stageAgentRef(v, a.stage) === null) {
+      lane(
+        a,
+        `automation ${quote(a.name)}: the worker of stage ${quote(a.stage ?? '(none)')} has no x-asf.agentRef, so the scan lane has no agent`,
+        "Set x-asf.agentRef on the stage's worker (such as security:scanner), or target a staffed scan stage.",
+        ['stage'],
+      );
+    }
+  }
+  for (const kind of ['session', 'ask'] as const) {
+    const all = v.automations.filter((a) => a.kind === kind);
+    for (const a of all.slice(1)) {
+      lane(
+        a,
+        `a second ${kind} automation (${quote(a.name)}); profile 1 allows at most one`,
+        `Keep one ${kind} automation.`,
+      );
+    }
+  }
+  return out;
+}
+
+/**
+ * The values fromOfs needs and no schema requires (the legacy `required-in-v0.1` rows): the
+ * development automation and its maxOpenPRs, the runners' limits and harness version, and the
+ * merge tiers' size fields. Without them A5 would have nothing to copy (§5.9: never guessed).
+ */
+function requiredProblems(v: AsfView): FactoryDiagnostic[] {
+  const out: FactoryDiagnostic[] = [];
+  const req = (file: string, line: number | null, message: string, fix: string) =>
+    out.push(problem('required-in-v0.1', file, line ?? 1, message, fix));
+  const dev = v.automations.find((a) => a.kind === 'request' && a.name === REQUEST_LANE);
+  if (!dev) {
+    req(
+      FACTORY,
+      1,
+      `the request lane is missing: profile 1 needs automations/${REQUEST_LANE}/automation.md (lane request, trigger asf/request_received)`,
+      `Add automations/${REQUEST_LANE}/automation.md.`,
+    );
+  } else if (dev.maxOpenPRs === undefined) {
+    req(
+      AUTOMATION(dev),
+      dev.doc.locate(['x-asf']) ?? dev.doc.locate(['stage']),
+      `automation ${quote(dev.name)} has no x-asf.maxOpenPRs`,
+      'Set x-asf.maxOpenPRs.',
+    );
+  }
+  for (const site of sitesOf(v)) {
+    if (!site.runner.harness?.version) {
+      const where =
+        site.name === 'workerDefaults' ? 'workerDefaults.harness.x-asf.version' : 'x-asf.nextRunner.harness.version';
+      req(FACTORY, at(v, ...site.model), `${where} is required: the exact harness version runs`, `Set ${where}.`);
+    }
+    for (const k of ['maxTurns', 'timeoutMinutes'] as const) {
+      if (typeof site.runner.limits?.[k] !== 'number') {
+        const [file, path] = site.limit(k);
+        req(
+          file,
+          at(v, file, path.slice(0, -2)) ?? at(v, ...site.model),
+          `${site.name === 'workerDefaults' ? 'workerDefaults.x-asf.limits' : 'x-asf.nextRunner.limits'}.${k} is required`,
+          `Set ${k}.`,
+        );
+      }
+    }
+  }
+  const tiers = treePolicySource(v).mergeTiers;
+  const need = (has: boolean, path: (string | number)[], what: string) => {
+    if (!has)
+      req(
+        FACTORY,
+        v.factory.locate(path),
+        `x-asf.policy.mergeTiers.${what} is required when the tier is written`,
+        `Set ${what}.`,
+      );
+  };
+  if (tiers?.approveMerge)
+    need(
+      typeof tiers.approveMerge.maxLines === 'number',
+      [...P, 'mergeTiers', 'approveMerge'],
+      'approveMerge.maxLines',
+    );
+  if (tiers?.autoMerge) {
+    need(Array.isArray(tiers.autoMerge.paths), [...P, 'mergeTiers', 'autoMerge'], 'autoMerge.paths');
+    need(typeof tiers.autoMerge.maxLines === 'number', [...P, 'mergeTiers', 'autoMerge'], 'autoMerge.maxLines');
   }
   return out;
 }
@@ -571,7 +820,11 @@ function codeRefinementProblems(v: AsfView): FactoryDiagnostic[] {
   }
   // §6.6: the cron of every enabled schedule (a disabled one never fires, as a lane without a cron
   // today), and at most SCHEDULES_MAX enabled ones.
-  const schedules = v.automations.filter((a) => a.enabled && a.kind === 'schedule');
+  // Keyed on the trigger, not the lane: a schedule with a wrong lane is still a schedule (and also
+  // refused by guardrail.automation-lane).
+  const schedules = v.automations.filter(
+    (a) => a.enabled && a.trigger?.provider === 'schedule' && a.trigger.event === 'cron_fired',
+  );
   for (const a of schedules) {
     const cron = a.trigger?.schedule?.cron ?? '';
     const why = cronProblem(cron);
@@ -628,6 +881,9 @@ export function checkGuardrails(v: AsfView): FactoryDiagnostic[] {
     ...decisionDoorProblems(v),
     ...alertCapProblems(v, combined),
     ...codeRefinementProblems(v),
+    ...webhookAuthProblems(v),
+    ...laneProblems(v),
+    ...requiredProblems(v),
   ];
   return out.sort((a, b) =>
     a.file !== b.file ? (a.file < b.file ? -1 : 1) : (a.line ?? 0) - (b.line ?? 0) || (a.code < b.code ? -1 : 1),

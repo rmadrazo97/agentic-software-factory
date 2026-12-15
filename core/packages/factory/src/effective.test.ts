@@ -8,12 +8,14 @@ import {
   EffectiveConfigError,
   effectiveAlertSources,
   fromOfs,
+  hookSourceOf,
   isLogWatchSource,
 } from './effective.js';
 import {
   appOf,
   COMMIT,
   CONTROL,
+  codes,
   configOf,
   edited,
   load,
@@ -279,11 +281,82 @@ describe('§5.9: fromOfs, row by row', () => {
     expect(c.policy.reviewAgent).toBeDefined();
   });
 
-  it('fromOfs throws only on a tree the guardrails did not accept (a bug, never input)', () => {
+  it('fromOfs throws only when called on a tree A4 refused (a bug, never input)', () => {
     const { tree } = load(all((s) => void delete s.automations.development));
     expect(() => fromOfs(tree, { commit: COMMIT, controlRepo: CONTROL, packs: { pack: null } })).toThrow(
       EffectiveConfigError,
     );
+  });
+});
+
+describe('§5.9: every value fromOfs needs is a refusal in A4, never a throw (one row per need)', () => {
+  const limits = (s: TreeSpec) => (wd(s)['x-asf'] as Obj).limits as Obj;
+  const next = (s: TreeSpec, n: Obj) => {
+    xa(s).nextRunner = { harness: { type: 'claude-code', version: '2.2.0' }, model: 'tier/standard', ...n };
+  };
+  it.each([
+    ['the development automation', (s: TreeSpec) => void delete s.automations.development, ['required-in-v0.1']],
+    [
+      'the development automation x-asf.maxOpenPRs',
+      (s: TreeSpec) => void delete ((s.automations.development as Obj)['x-asf'] as Obj).maxOpenPRs,
+      ['required-in-v0.1'],
+    ],
+    ['workerDefaults x-asf.limits.maxTurns', (s: TreeSpec) => void delete limits(s).maxTurns, ['required-in-v0.1']],
+    [
+      'workerDefaults x-asf.limits.timeoutMinutes',
+      (s: TreeSpec) => void delete limits(s).timeoutMinutes,
+      ['required-in-v0.1'],
+    ],
+    [
+      'workerDefaults x-asf.limits (both)',
+      (s: TreeSpec) => void delete (wd(s)['x-asf'] as Obj).limits,
+      ['required-in-v0.1', 'required-in-v0.1'],
+    ],
+    ['x-asf.nextRunner limits', (s: TreeSpec) => next(s, {}), ['required-in-v0.1', 'required-in-v0.1']],
+    [
+      'approveMerge.maxLines',
+      (s: TreeSpec) => {
+        policy(s).mergeTiers = { approveMerge: {} };
+      },
+      ['required-in-v0.1'],
+    ],
+    [
+      'autoMerge.paths',
+      (s: TreeSpec) => {
+        policy(s).mergeTiers = { autoMerge: { maxLines: 10 } };
+      },
+      ['required-in-v0.1'],
+    ],
+    [
+      'autoMerge.maxLines',
+      (s: TreeSpec) => {
+        policy(s).mergeTiers = { autoMerge: { paths: ['docs/**'] } };
+      },
+      ['required-in-v0.1'],
+    ],
+    ['x-asf.models', (s: TreeSpec) => void delete xa(s).models, ['guardrail.model-unmapped']],
+    [
+      'workerDefaults.harness.auth (the plan)',
+      (s: TreeSpec) => void delete (wd(s).harness as Obj).auth,
+      ['guardrail.model-auth'],
+    ],
+  ])('%s', (_, edit, want) => {
+    let r: ReturnType<typeof run> | undefined;
+    expect(() => {
+      r = run(all(edit));
+    }).not.toThrow();
+    expect(r ? codes(r) : null).toEqual(want);
+  });
+
+  it('the harness version (both runners) is required by the x-asf schemas (A1), before A4', () => {
+    expect(() => load(all((s) => void delete ((wd(s).harness as Obj)['x-asf'] as Obj).version))).toThrow(
+      /required property 'version'/,
+    );
+  });
+
+  it('the gate of each app is always there: one per listed app name (duplicates are refused, see guardrails)', () => {
+    const c = configOf(run(edited(() => {})));
+    expect(Object.keys(c.policy.apps).sort()).toEqual(Object.keys(c.apps).sort());
   });
 });
 
@@ -363,6 +436,27 @@ describe('§5.9: the code half of the service config', () => {
     });
     expect(settings.chat).toEqual(door);
     expect(settings).not.toHaveProperty('sandbox');
+  });
+});
+
+describe('§6.6: hookSourceOf follows the auth table', () => {
+  it('a webhook A4 refuses is never mapped (a token github source does not become auth: token)', () => {
+    const { view } = load(edited(() => {}));
+    const h = {
+      name: 'gh',
+      doc: view.factory,
+      enabled: true,
+      authMode: 'token',
+      secretName: 'S',
+      xasf: { kind: 'github' },
+    };
+    expect(() => hookSourceOf(h)).toThrow(EffectiveConfigError);
+    expect(hookSourceOf({ ...h, xasf: { kind: 'alert' } })).toEqual({
+      name: 'gh',
+      kind: 'alert',
+      secret: 'S',
+      auth: 'token',
+    });
   });
 });
 

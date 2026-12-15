@@ -10,7 +10,9 @@ describe('cronProblem (the service rule, at validate and apply)', () => {
   it.each([
     ['*/30 * * * *', 'the minute is one number (at least 60 minutes between runs)'],
     ['0,30 * * * *', 'the minute is one number (at least 60 minutes between runs)'],
-    ['@hourly', 'five fields: minute hour day month weekday'],
+    ['@hourly', '9 to 100 characters'],
+    ['@annually', 'five fields: minute hour day month weekday'],
+    [`0 3 * * ${'1,'.repeat(48)}1`, '9 to 100 characters'],
     ['0 0 3 * * *', 'five fields: minute hour day month weekday'],
     ['60 * * * *', 'minute: out of range'],
     ['0 24 * * *', 'hour: out of range'],

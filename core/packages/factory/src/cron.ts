@@ -6,6 +6,10 @@
 // `SCHEDULE_MIN_INTERVAL_MINUTES` apart; names, `@` descriptors and seconds are refused.
 import { SCHEDULE_MIN_INTERVAL_MINUTES } from '@asf/api';
 
+/** `CronSchema`'s bounds (A/triggers.ts: `z.string().min(9).max(100)`). */
+export const CRON_MIN_LENGTH = 9;
+export const CRON_MAX_LENGTH = 100;
+
 const FIELD_RE = /^(?:\*|\d{1,2}(?:-\d{1,2})?)(?:\/\d{1,2})?$/;
 
 function fieldProblem(text: string, min: number, max: number, what: string): string | null {
@@ -28,6 +32,10 @@ function fieldProblem(text: string, min: number, max: number, what: string): str
 
 /** Why a cron line is refused (the service's `CronError` texts), or null when it is valid. */
 export function cronProblem(line: string): string | null {
+  // A/triggers.ts CronSchema: 9 to 100 characters (bounded before it is parsed).
+  if (line.length < CRON_MIN_LENGTH || line.length > CRON_MAX_LENGTH) {
+    return `${CRON_MIN_LENGTH} to ${CRON_MAX_LENGTH} characters`;
+  }
   const parts = line.trim().split(/\s+/);
   if (parts.length !== 5) return 'five fields: minute hour day month weekday';
   const [m = '', h = '', dom = '', mon = '', dow = ''] = parts;

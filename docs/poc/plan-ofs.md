@@ -1049,7 +1049,8 @@ Each row has a notice in `factory explain` and a test.
 | `unexpected-path`, `nested-factory-root`, `case-duplicate`, `unknown-worker`, `unknown-stage-file`, `blueprint-differs`, `unknown-trigger`, `unknown-app`, `vendored-file-changed`, `lock-*`, `reserved-skill-prefix`, `secret-in-tree`, `secret-use-mismatch`, `secret-host-not-allowed`, `outside-host-trust`, `webhook-auth-unsupported`, `automation-body-unsupported`, `automation-enabled-unsupported`, `network-policy-required`, `pack-cannot-govern`, `install-would-overwrite-local` | resolve | as named |
 | `foreign-extension`, `unsupported-in-profile` (+ the leaf) | subset | remove it |
 | the existing guardrail rules (kept verbatim) | guardrails | as today |
-| `guardrail.model-auth`, `guardrail.alert-caps`, `guardrail.schedule-cron`, `guardrail.schedules-max`, `guardrail.live-steps-mode`, `guardrail.local-client-work` (WP2b: §5.5, §6.6, S5, S27) | guardrails | as named |
+| `guardrail.model-auth`, `guardrail.alert-caps`, `guardrail.schedule-cron`, `guardrail.schedules-max`, `guardrail.live-steps-mode`, `guardrail.local-client-work`, `guardrail.app-name-duplicate`, `guardrail.automation-lane` (WP2b: §5.5, §6.6, S5, S27) | guardrails | as named |
+| `required-in-v0.1` (WP2b: a value §5.9 copies that no schema requires: the `development` automation and its `maxOpenPRs`, the runners' `limits.{maxTurns, timeoutMinutes}`, the merge tiers' size fields; on a key route `limits.maxBudgetUsd` and `ceilings.maxBudgetUsd`) | subset | as named |
 | `legacy-format` (notice), `legacy-format-removed`, `legacy-format-downgrade`, `moved-to-code`, `host-not-migrated`, `codeowners-changed`, `restart-needed` (notice) | — | as named |
 
 ## 7. Everything as code

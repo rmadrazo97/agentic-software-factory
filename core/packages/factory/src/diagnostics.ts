@@ -60,6 +60,13 @@ export const FACTORY_CODES = [
   'guardrail.schedules-max',
   'guardrail.live-steps-mode',
   'guardrail.local-client-work',
+  // WP2b review: what fromOfs reads is refused, never dropped or thrown on (rows added to §6.10)
+  'guardrail.app-name-duplicate',
+  'guardrail.automation-lane',
+  'required-in-v0.1',
+  // WP2b, A3 codes §6.10 already names (the webhook auth table and automation enabled rule, §6.2, §6.6)
+  'webhook-auth-unsupported',
+  'automation-enabled-unsupported',
 ] as const;
 export type FactoryCode = (typeof FACTORY_CODES)[number];
 
@@ -78,8 +85,11 @@ export interface FactoryDiagnostic {
   readonly fix: string;
 }
 
-/** The layer of each code that is not `guardrails` (every WP2b code not listed here is A4). */
-const LAYER: Readonly<Partial<Record<FactoryCode, FactoryLayer>>> = {
+/**
+ * The layer of every code (total: a new code must name its layer here). The legacy rules keep the
+ * layer they were reported at (S/app-skills.ts, S/subset-table.ts); the §6.10 A3 codes are `resolve`.
+ */
+const LAYER: Readonly<Record<FactoryCode, FactoryLayer>> = {
   'x-asf-schema': 'schema',
   'foreign-extension': 'subset',
   'unsupported-in-profile': 'subset',
@@ -88,23 +98,50 @@ const LAYER: Readonly<Partial<Record<FactoryCode, FactoryLayer>>> = {
   'case-duplicate': 'resolve',
   'unknown-stage-file': 'resolve',
   'network-policy-required': 'resolve',
-  // As the legacy layers reported them (S/app-skills.ts, S/subset-table.ts).
-  'app-skill.missing': 'resolve',
-  'app-skill.pack': 'resolve',
-  'app-skill.form': 'subset',
-  'app-skill.size': 'subset',
-  'app-skill.count': 'subset',
-  'route-seat-removed': 'subset',
-  'unsupported-in-v0.1': 'subset',
-  'model-map.model-id': 'subset',
-  'usd-six-decimals': 'subset',
-  'policy.decision-doors': 'subset',
+  'guardrail.ceiling-models': 'guardrails',
+  'guardrail.ceiling-max-turns': 'guardrails',
+  'guardrail.ceiling-timeout': 'guardrails',
+  'guardrail.ceiling-budget': 'guardrails',
+  'guardrail.ceiling-max-open-prs': 'guardrails',
+  'guardrail.ceiling-isolation': 'guardrails',
+  'guardrail.ceiling-egress': 'guardrails',
+  'guardrail.ceiling-allow-hosts': 'guardrails',
+  'guardrail.app-unknown': 'guardrails',
+  'guardrail.policy-path-app-root': 'guardrails',
+  'guardrail.app-repo-duplicate': 'guardrails',
+  'guardrail.model-unmapped': 'guardrails',
+  'guardrail.automerge-agent-reviewed': 'guardrails',
   'onboarding.secret-fixture': 'subset',
   'ci-runners.label': 'subset',
+  'policy.decision-doors': 'subset',
+  'route-seat-removed': 'subset',
+  'unsupported-in-v0.1': 'subset',
+  'app-skill.missing': 'resolve',
+  'app-skill.form': 'subset',
+  'app-skill.size': 'subset',
+  'app-skill.pack': 'resolve',
+  'app-skill.count': 'subset',
+  'skill-loaded': 'guardrails',
+  'skill-not-loaded': 'guardrails',
+  'model-map.tier-removed': 'guardrails',
+  'model-map.tier-changed': 'guardrails',
+  'model-map.model-id': 'subset',
+  'usd-six-decimals': 'subset',
+  'guardrail.model-auth': 'guardrails',
+  'guardrail.alert-caps': 'guardrails',
+  'guardrail.schedule-cron': 'guardrails',
+  'guardrail.schedules-max': 'guardrails',
+  'guardrail.live-steps-mode': 'guardrails',
+  'guardrail.local-client-work': 'guardrails',
+  'guardrail.app-name-duplicate': 'guardrails',
+  'guardrail.automation-lane': 'guardrails',
+  'required-in-v0.1': 'subset',
+  'webhook-auth-unsupported': 'resolve',
+  'automation-enabled-unsupported': 'resolve',
 };
 
 export function layerOf(code: FactoryCode): FactoryLayer {
-  return LAYER[code] ?? 'guardrails';
+  return LAYER[code];
 }
 
 export function diag(

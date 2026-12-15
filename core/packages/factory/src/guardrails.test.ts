@@ -422,3 +422,164 @@ describe('the app and model guardrails (ported)', () => {
     });
   });
 });
+
+describe('review of #198: nothing fromOfs reads is dropped silently', () => {
+  it('an app name listed under two repositories is refused (no silent last-wins)', () => {
+    const r = run(
+      all((s) => {
+        const repo = (s.factory.repositories as Obj[])[1] as Obj;
+        ((repo['x-asf'] as Obj).apps as Obj).console = { triggers: ['request'], path: 'console' };
+      }),
+    );
+    expect(codes(r)).toEqual(['guardrail.app-name-duplicate']);
+    expect(r.ok ? null : r.problems[0]?.line).toBeGreaterThan(1);
+  });
+
+  it('S5: ceilings.alerts bounds a webhook that writes no caps (the defaults count)', () => {
+    const r = run(
+      all(ceilings({ alerts: { perHour: 3 } }), (s) => {
+        s.webhooks.alerts = { ...webhook({}), 'x-asf': { kind: 'alert', app: 'web', lane: 'alerts' } };
+      }),
+    );
+    expect(codes(r)).toEqual(['guardrail.alert-caps']);
+    expect(r.ok ? null : r.problems[0]?.message).toContain('takes the default 6');
+  });
+
+  it('S27: alert caps must nest, perRuleHour <= perHour <= perDay (SV/webhooks resolveCaps)', () => {
+    const hook = (caps: Obj) => (s: TreeSpec) => {
+      s.webhooks.alerts = webhook(caps);
+    };
+    expect(codes(run(all(hook({ perRuleHour: 2, perHour: 1, perDay: 24 }))))).toEqual(['guardrail.alert-caps']);
+    expect(codes(run(all(hook({ perRuleHour: 2, perHour: 6, perDay: 4 }))))).toEqual(['guardrail.alert-caps']);
+    expect(codes(run(all(hook({ perRuleHour: 1, perHour: 1, perDay: 1 }))))).toEqual([]);
+  });
+
+  it('a key route needs the run dollar cap on every runner and its ceiling (legacy keyRouteRequirements)', () => {
+    const key = (s: TreeSpec) => {
+      (wd(s).harness as Obj).auth = { source: 'secret', secretName: 'ANTHROPIC_API_KEY' };
+      xa(s).models = { provider: 'anthropic', tiers: { 'tier/standard': 'claude-test-1' } };
+    };
+    const r = run(all(key));
+    expect(codes(r)).toEqual(['required-in-v0.1', 'required-in-v0.1']);
+    expect(r.ok ? [] : r.problems.map((p) => p.message).join('\n')).toMatch(
+      /limits\.maxBudgetUsd[\s\S]*ceilings\.maxBudgetUsd/,
+    );
+    expect(codes(run(all(key, limits({ maxBudgetUsd: 2 }), ceilings({ maxBudgetUsd: 2 }))))).toEqual([]);
+    const next = (s: TreeSpec) => {
+      xa(s).nextRunner = {
+        harness: { type: 'claude-code', version: '2.2.0' },
+        model: 'tier/standard',
+        limits: { maxTurns: 10, timeoutMinutes: 10 },
+      };
+    };
+    expect(codes(run(all(key, limits({ maxBudgetUsd: 2 }), ceilings({ maxBudgetUsd: 2 }), next)))).toEqual([
+      'required-in-v0.1',
+    ]);
+    // The seat route needs neither (decision 59).
+    expect(codes(run(edited(() => {})))).toEqual([]);
+  });
+
+  describe('§6.6: the webhook auth table', () => {
+    const hook = (h: Obj) => (s: TreeSpec) => {
+      s.webhooks.h = { secretName: 'HOOK_SECRET', ...h };
+    };
+    it.each([
+      [
+        'asf alert signature, kind alert',
+        { authMode: 'signature', signatureScheme: 'asf-alert-hmac-sha256', 'x-asf': { kind: 'alert' } },
+      ],
+      [
+        'github signature, kind github',
+        { authMode: 'signature', signatureScheme: 'github-hmac-sha256', 'x-asf': { kind: 'github' } },
+      ],
+      ['token, kind alert', { authMode: 'token', 'x-asf': { kind: 'alert' } }],
+    ])('accepted: %s', (_, h) => {
+      expect(codes(run(all(hook(h))))).toEqual([]);
+    });
+    it.each([
+      [
+        'github scheme on an alert',
+        { authMode: 'signature', signatureScheme: 'github-hmac-sha256', 'x-asf': { kind: 'alert' } },
+      ],
+      [
+        'alert scheme on a github',
+        { authMode: 'signature', signatureScheme: 'asf-alert-hmac-sha256', 'x-asf': { kind: 'github' } },
+      ],
+      ['token on github (a forge always signs)', { authMode: 'token', 'x-asf': { kind: 'github' } }],
+      ['url-token', { authMode: 'url-token', 'x-asf': { kind: 'alert' } }],
+    ])('refused (webhook-auth-unsupported): %s', (_, h) => {
+      const r = run(all(hook(h)));
+      expect(codes(r)).toEqual(['webhook-auth-unsupported']);
+      expect(r.ok ? null : r.problems[0]?.layer).toBe('resolve');
+    });
+  });
+
+  it('§6.2: enabled: false on the development or session automation is refused', () => {
+    expect(
+      codes(
+        run(
+          all((s) => {
+            (s.automations.development as Obj).enabled = false;
+          }),
+        ),
+      ),
+    ).toEqual(['automation-enabled-unsupported']);
+    expect(
+      codes(
+        run(
+          all((s) => {
+            s.automations.session = {
+              enabled: false,
+              triggers: [{ provider: 'asf', event: 'session_started' }],
+              stage: 'session',
+              'x-asf': { lane: 'session', maxOpenPRs: 1 },
+            };
+          }),
+        ),
+      ),
+    ).toEqual(['automation-enabled-unsupported']);
+  });
+
+  it('a scan automation whose stage worker has no x-asf.agentRef is refused (not dropped from scanLanes)', () => {
+    const r = run(
+      all((s) => {
+        delete ((s.workers.scanner as { frontmatter: Obj }).frontmatter['x-asf'] as Obj).agentRef;
+        s.automations.nightly = scan('nightly', '0 3 * * *');
+      }),
+    );
+    expect(codes(r)).toEqual(['guardrail.automation-lane']);
+  });
+
+  it('a schedule with a non-scan lane is refused, and still cron-checked and counted', () => {
+    const r = run(
+      all((s) => {
+        s.automations.nightly = { ...scan('nightly', '*/5 * * * *'), 'x-asf': { lane: 'ask' } };
+      }),
+    );
+    expect(codes(r).sort()).toEqual(['guardrail.automation-lane', 'guardrail.schedule-cron']);
+  });
+
+  it('a second request lane, or a second session or ask automation, is refused', () => {
+    const request = {
+      triggers: [{ provider: 'asf', event: 'request_received' }],
+      stage: 'triage',
+      'x-asf': { lane: 'request', maxOpenPRs: 1 },
+    };
+    expect(codes(run(all((s) => void Object.assign(s.automations, { 'dev-two': request }))))).toEqual([
+      'guardrail.automation-lane',
+    ]);
+    const ask = { triggers: [{ provider: 'asf', event: 'question_asked' }], stage: 'ask', 'x-asf': { lane: 'ask' } };
+    expect(codes(run(all((s) => void Object.assign(s.automations, { 'ask-a': ask, 'ask-b': ask }))))).toEqual([
+      'guardrail.automation-lane',
+    ]);
+  });
+
+  it('S27: a cron over 100 characters is refused (CronSchema)', () => {
+    const r = run(
+      all((s) => {
+        s.automations.nightly = scan('nightly', `0 3 * * ${'1,'.repeat(48)}1`);
+      }),
+    );
+    expect(codes(r)).toEqual(['guardrail.schedule-cron']);
+  });
+});

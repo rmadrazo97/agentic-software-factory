@@ -228,3 +228,11 @@ export function configOf(r: EffectiveResult): EffectiveConfig {
   if (!r.ok) throw new Error(`refused: ${JSON.stringify(r.problems)}`);
   return r.config;
 }
+
+/** A key route (auth source secret) with the dollar caps it requires (v0.7 keyRouteRequirements). */
+export function keyBudgets(s: TreeSpec, usd = 5): void {
+  (wd(s).harness as Record<string, unknown>).auth = { source: 'secret', secretName: 'ANTHROPIC_API_KEY' };
+  Object.assign((wd(s)['x-asf'] as { limits: Record<string, unknown> }).limits, { maxBudgetUsd: usd });
+  const p = policy(s);
+  p.ceilings = { ...(p.ceilings as Record<string, unknown> | undefined), maxBudgetUsd: usd };
+}
