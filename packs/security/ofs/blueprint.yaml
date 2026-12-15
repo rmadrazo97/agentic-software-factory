@@ -1,0 +1,27 @@
+# The security pack's blueprint fragment (plan-ofs §6.4, WP3): entry stages only, staffed by this
+# pack's own workers, with no edge into or out of a core stage. `factory install` vendors it to
+# `.factory/x-asf/packs/security/blueprint.yaml` and adds these stages to the union in
+# `factory.yaml`. A stage is reached only by a human-authored automation (a schedule or a webhook
+# lane). The three share core's `stages/scan.md`. The `compose` lists are illustrative until WP4.
+stages:
+  scan-scanner:
+    displayName: Scan (scanner)
+    description: A scheduled read-only scan by the scanner; it may raise an item, never write.
+    worker: scanner
+    prompt: { file: stages/scan.md }
+    x-asf: { compose: [prompt, body, "skill:security-scan"] }
+    to: end
+  scan-log-triage:
+    displayName: Scan (log triage)
+    description: An alert's read-only log triage; it may raise an item, never write.
+    worker: log-triage
+    prompt: { file: stages/scan.md }
+    x-asf: { compose: [prompt, body, "skill:security-log-triage"] }
+    to: end
+  scan-script-triage:
+    displayName: Scan (script triage)
+    description: An alert's read-only script triage; it may raise an item, never write.
+    worker: script-triage
+    prompt: { file: stages/scan.md }
+    x-asf: { compose: [prompt, body, "skill:security-script-triage"] }
+    to: end

@@ -63,6 +63,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@asf/factory": "workspace:*",
     "@types/node": "catalog:",
     "@types/pg": "catalog:",
     "@types/tar-stream": "catalog:",

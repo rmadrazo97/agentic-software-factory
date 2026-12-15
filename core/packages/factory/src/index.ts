@@ -16,6 +16,16 @@ export {
   readLocalSkill,
   splitRef,
 } from './app-skills.js';
+// ---- WP3: the fixed blueprint (§6.4) ----
+export type { BlueprintFragment } from './blueprint.js';
+export {
+  BLUEPRINT_DIFFERS_FIX,
+  blueprintUnion,
+  canonicalBlueprint,
+  checkBlueprint,
+  INERT_GATE_KEYS,
+  INERT_STAGE_KEYS,
+} from './blueprint.js';
 export type { AlertCeilings, AsfPolicySpec } from './combine/table.js';
 export {
   areaKey,
@@ -76,6 +86,8 @@ export {
   selectRoute,
   usdProblem,
 } from './model-route.js';
+export type { AsfPredicate } from './predicates.js';
+export { ASF_PREDICATE_KEYS, ASF_PREDICATES, ASF_RUN_ENDED } from './predicates.js';
 export type {
   Classification,
   ProfileClass,
