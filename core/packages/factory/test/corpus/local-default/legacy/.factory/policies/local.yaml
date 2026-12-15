@@ -1,0 +1,16 @@
+apiVersion: asf.dev/v1alpha1
+kind: Policy
+metadata: { name: local }
+spec:
+  apps:
+    console: { triggers: [request] }
+    web: { triggers: [request, ci-failure], readers: [console] }
+  mergeTiers:
+    autoMerge: { paths: ["docs/**"], maxLines: 40, require: [factory/verify], mode: report-only }
+    approveMerge: { maxLines: 200, require: [factory/verify] }
+  ceilings: { models: [tier/standard], maxTurns: 120, timeoutMinutes: 90, maxOpenPRs: 5 }
+  dataBoundaries: { history: aggregates, deny: [".env*", "secrets/**"] }
+  ciRunners:
+    "https://github.com/octo-owner/factory-control":
+      { labels: [asf-ci], reason: "Each job runs in a fresh Lima VM that is deleted after the job." }
+  packs: { allow: ["https://github.com/acme-tools/agentic-factory"] }

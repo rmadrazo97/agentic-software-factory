@@ -43,3 +43,19 @@ WP6a, the host split, brings the settings-half schema and the validation that go
 
 `fixtures/paths/accepted/*.json` and `fixtures/paths/rejected/*.json` are tree listings, each with its
 expected diagnostics: `{description, lock: [paths] | null, paths, expect: [{code, file}]}`.
+
+## Migration (WP2c)
+
+`src/migrate/convert.ts` is the pure legacy → OFS converter of `factory migrate` (§11.1 steps 3–5).
+It takes the parsed legacy `.factory/` documents and the raw host files (`service.yaml`, the Slack
+door's `slack.yaml`, setup's state keys) and returns the OFS tree as documents, the `host.yaml`
+document, the secret moves and notes. Every legacy host key has a §7.1 row; a key without one
+refuses the conversion. It writes no workers, stage files, blueprint or lock v2 yet (WP3–WP5).
+`secret-names.ts` derives the binding names; `parity.ts` holds `PARITY_IGNORED_PATHS` (empty) and
+the two legacy-side normalisations of §1.4.
+
+`test/corpus/<name>/` is the parity corpus (§14.1): a legacy tree, a fake `service.yaml` (and
+`slack.yaml`, setup state), and the goldens `expected-ofs/.factory/**`, `expected-host.yaml`,
+`expected-report.json` and `expected-diagnostics.json` (what today's OFS and profile layers say about
+the converted tree). `UPDATE_CORPUS=1` rewrites the goldens. `parity.test.ts` is skipped until
+WP2b's `fromOfs` exists.

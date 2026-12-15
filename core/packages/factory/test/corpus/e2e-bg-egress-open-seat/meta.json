@@ -1,0 +1,7 @@
+{
+  "description": "factoryYaml({ route: \"seat\", sandbox: { egress: \"open\" } }) of bg-egress-open-and-mirrors.test.ts, with a local seat-route service.yaml. The e2e test expects the legacy loader to refuse it; `factory migrate` refuses it at step 1, and the profile must refuse the converted tree with the same guardrail (WP2b).",
+  "controlRepo": "octo-owner/my-app",
+  "source": "core/e2e/src/bg-egress-open-and-mirrors.test.ts:46",
+  "rows": [10, 32, 33],
+  "legacyProblems": ["guardrail.ceiling-egress"]
+}

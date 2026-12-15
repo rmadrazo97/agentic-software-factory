@@ -1,0 +1,6 @@
+{
+  "description": "The autonomy settings: autopilot, standing accept rules, accept from the tracker, the review agent, fix and conflict steps, follow-up on exhaustion, learn, the merge risk limit, a low-risk auto-merge tier, people levels and areas, raise tools, secret-scan fixtures, and a review-optional app.",
+  "controlRepo": "octo-owner/my-app",
+  "source": "named feature tree (§14.1: autopilot, autoAccept, reviewAgent, conflict and fix steps, learn)",
+  "rows": [47, 49]
+}

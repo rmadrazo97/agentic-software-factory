@@ -1,0 +1,6 @@
+{
+  "removed": ["factory.yaml", "models.yaml", "policies/local.yaml"],
+  "secretMoves": [],
+  "setupState": [],
+  "notes": []
+}

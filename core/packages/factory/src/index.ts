@@ -5,6 +5,29 @@ export type { FactoryCode, FactoryDiagnostic, FactoryLayer, Severity } from './d
 export { FACTORY_CODES, hasErrors } from './diagnostics.js';
 export type { LayoutInput } from './fixed.js';
 export { AUTOMATION_NAME_RE, checkLayout, DNS_LABEL_RE, ROOT_FILES, UNSUPPORTED_DIRS } from './fixed.js';
+// plan-ofs WP2c (§11.1): the pure legacy → OFS converter, its secret names and the parity helpers.
+export type {
+  ConvertOptions,
+  ConvertProblem,
+  ConvertResult,
+  LegacyHost,
+  LegacyTree,
+  OfsMarkdown,
+  OfsTreeDocs,
+  SecretMove,
+  SetupStateRow,
+} from './migrate/convert.js';
+export { ConvertError, convertLegacy, SCAN_AGENT_STAGES } from './migrate/convert.js';
+export {
+  foldMcpAuthMode,
+  normaliseLegacyServiceConfig,
+  PARITY_COMMIT,
+  PARITY_IGNORED_PATHS,
+  parityDiff,
+  secretPathsToBindingNames,
+} from './migrate/parity.js';
+export type { SecretUse } from './migrate/secret-names.js';
+export { FIXED_SECRET_NAMES, SECRET_NAME_RE, SECRET_USES } from './migrate/secret-names.js';
 export type {
   Classification,
   ProfileClass,

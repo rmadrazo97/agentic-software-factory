@@ -1,0 +1,7 @@
+[
+  "error automation-target automations/development/automation.md stage",
+  "error foreman-count workers",
+  "error unsupported-in-profile factory.yaml x-asf.deployment.credentials[].secret",
+  "error unsupported-in-profile factory.yaml x-asf.deployment.environment",
+  "error unsupported-in-profile factory.yaml x-asf.deployment.pages.client.secret"
+]

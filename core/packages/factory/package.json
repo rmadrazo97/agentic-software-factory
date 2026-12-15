@@ -32,8 +32,10 @@
   "devDependencies": {
     "@asf/api": "workspace:*",
     "@asf/ofs": "workspace:*",
+    "@asf/spec": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "yaml": "catalog:"
   }
 }

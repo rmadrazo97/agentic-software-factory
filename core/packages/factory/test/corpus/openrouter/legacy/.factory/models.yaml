@@ -1,0 +1,4 @@
+provider: openrouter
+plan: api
+tiers: { tier/coding-mid: vendor/fake-model-mid-1 }
+monthlyBudgetUsd: 300

@@ -1,0 +1,22 @@
+apiVersion: asf.dev/v1alpha1
+kind: Factory
+metadata: { name: owner }
+spec:
+  packs:
+    core: { git: https://github.com/asf-packs/core, ref: v0.1.0 }
+    security: { git: https://github.com/asf-packs/security, ref: v0.1.0 }
+  policies: [local]
+  runners:
+    default:
+      harness: { type: claude-code, version: "2.1.7" }
+      model: tier/coding-mid
+      limits: { maxTurns: 60, timeoutMinutes: 45 }
+  lanes:
+    development: { triggers: [request], agent: core:implementer, intake: core:triage, maxOpenPRs: 2 }
+    nightly-deps: { triggers: [schedule], agent: security:scanner, maxOpenPRs: 1 }
+    weekly-audit: { triggers: [schedule], agent: security:scanner }
+    logs-none: { triggers: [alert], agent: security:log-triage, maxOpenPRs: 1 }
+    logs-one: { triggers: [alert], agent: security:log-triage, maxOpenPRs: 1 }
+    scripts-two: { triggers: [alert], agent: security:script-triage, maxOpenPRs: 2 }
+  apps:
+    my-app: { repo: . }

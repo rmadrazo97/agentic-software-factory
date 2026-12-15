@@ -506,6 +506,9 @@ importers:
       '@asf/ofs':
         specifier: workspace:*
         version: link:../ofs
+      '@asf/spec':
+        specifier: workspace:*
+        version: link:../spec
       '@types/node':
         specifier: 'catalog:'
         version: 24.10.1
@@ -515,6 +518,9 @@ importers:
       vitest:
         specifier: 'catalog:'
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@24.10.1)(vite@8.4.0(@types/node@24.10.1)(jiti@2.7.0)(yaml@2.9.1))
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.1
 
   packages/forge-github:
     dependencies:

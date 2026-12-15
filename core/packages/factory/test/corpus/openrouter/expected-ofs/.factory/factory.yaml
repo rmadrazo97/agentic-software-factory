@@ -1,0 +1,86 @@
+schemaVersion: "0.1"
+name: owner
+codeForges:
+  - github
+repositories:
+  - owner: octo-owner
+    name: my-app
+    x-asf:
+      apps:
+        my-app:
+          triggers:
+            - request
+secrets:
+  - OPENROUTER_API_KEY
+networkPolicy:
+  allowedHosts: []
+  x-asf:
+    packageMirrors: true
+workerDefaults:
+  harness:
+    type: claude-code
+    model: tier/coding-mid
+    auth:
+      source: secret
+      secretName: OPENROUTER_API_KEY
+    x-asf:
+      version: 2.1.7
+  runner: sandbox
+  x-asf:
+    limits:
+      maxTurns: 60
+      timeoutMinutes: 45
+      maxBudgetUsd: 6
+x-asf:
+  profile: 1
+  packs:
+    core:
+      git: https://github.com/asf-packs/core
+      ref: v0.1.0
+  models:
+    provider: openrouter
+    tiers:
+      tier/coding-mid: vendor/fake-model-mid-1
+    monthlyBudgetUsd: 300
+    seat:
+      extraUsageOffConfirmedAt: null
+  policy:
+    mergeTiers:
+      approveMerge:
+        maxLines: 200
+        require:
+          - factory/verify
+    ceilings:
+      maxTurns: 80
+      timeoutMinutes: 60
+      maxOpenPRs: 3
+      models:
+        - tier/coding-mid
+      maxBudgetUsd: 10
+    dataBoundaries:
+      deny:
+        - .env*
+  deployment:
+    meter:
+      usage:
+        openrouter: true
+    openrouter:
+      enabled: true
+      spikes:
+        or1: passed
+        t1: passed
+      model: vendor/fake-model-mid-1
+      helperModels: []
+      upstream:
+        slug: vendor
+        answersAs: Vendor
+      secretRef: openrouter-key
+      byok:
+        exclusive: true
+        includeInKeyLimit: true
+        includeInWorkspaceBudget: true
+      account:
+        training: off
+        promptLogging: off
+        responseCache: off
+        zdr: true

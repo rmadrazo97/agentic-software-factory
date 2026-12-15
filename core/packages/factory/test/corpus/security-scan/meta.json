@@ -1,0 +1,6 @@
+{
+  "description": "The security add-on pinned with scan lanes: a schedule lane with a cron, one without (disabled, never fires), and alert lanes with 0, 1 and 2 sources (hmac and token auth, log-watch fields), a github hook source, their hook secrets in the registry, the dependency watch, every sre trigger kind on the app, and Ask switched off.",
+  "controlRepo": "octo-owner/my-app",
+  "source": "named feature tree (§14.1: security pinned, scan lanes with and without cron, alert lanes with 0, 1 and 2 sources, the sre trigger kinds)",
+  "rows": [26, 27, 29, 30]
+}

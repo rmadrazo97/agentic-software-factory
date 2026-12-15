@@ -1,0 +1,55 @@
+controlRepo: octo-owner/factory-control
+owner:
+  login: octo-owner
+  id: 1001
+oauth:
+  issuer: https://github.com/login/oauth
+  clientId: Iv1.fakeident0001
+  mode: proxy
+githubApp:
+  appId: 4242
+  clientId: Iv1.fakeclient0001
+identityApp:
+  clientId: Iv1.fakeident0001
+  kind: github-app
+workerId: asf-work
+postgres:
+  url: postgres:///asf_work?host=/var/run/postgresql
+ports:
+  api: 7471
+  mcp: 7472
+harnessBinaryPath: /opt/asf/harness/2.1.30/bin/claude
+mirrorRoot: /home/fake/.local/share/asf/instances/work/mirrors
+packCacheDir: /home/fake/.local/share/asf/instances/work/packs
+vm:
+  sshTarget: asf-ctl@lima-asf-work
+  sshKeyPath: /home/fake/.config/asf/instances/work/vm-key
+  sshConfigPath: /home/fake/.config/asf/instances/work/ssh-config
+  slots:
+    - sshTarget: asf-ctl@lima-asf-work-2
+      sshKeyPath: /home/fake/.config/asf/instances/work/vm-key-2
+slack:
+  workspaceId: TFAKE0001
+  userId: UFAKE0001
+secrets:
+  ASF_DOOR_CLI_TOKEN:
+    file: /home/fake/.config/asf/instances/work/api-token
+    use: door-cli
+  ASF_DOOR_CONSOLE_TOKEN:
+    file: /home/fake/.config/asf/instances/work/api-token-console
+    use: door-console
+  ASF_DOOR_SLACK_TEAM_TOKEN:
+    file: /home/fake/.config/asf/instances/work/api-token-slack-team
+    use: door-slack-team
+  ASF_DOOR_SLACK_TOKEN:
+    file: /home/fake/.config/asf/instances/work/api-token-slack
+    use: door-slack
+  ASF_SLACK_DOOR_APP_TOKEN:
+    file: ~/.config/asf/keys/slack-door-app
+    use: slack-app
+  ASF_SLACK_DOOR_BOT_TOKEN:
+    file: ~/.config/asf/keys/slack-door-bot
+    use: slack-bot
+  GITHUB_APP_PRIVATE_KEY:
+    file: /home/fake/.config/asf/instances/work/github-app.pem
+    use: github-app

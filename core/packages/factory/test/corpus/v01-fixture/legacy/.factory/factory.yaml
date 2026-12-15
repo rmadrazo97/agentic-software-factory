@@ -1,0 +1,17 @@
+# The three v0.1 files of plan §9, with setup's placeholders filled in.
+apiVersion: asf.dev/v1alpha1
+kind: Factory
+metadata: { name: owner }
+spec:
+  packs: { core: { git: https://github.com/asf-packs/core, ref: v0.1.0 } }
+  policies: [local]
+  runners:
+    default:
+      harness: { type: claude-code, version: "2.1.7" }
+      model: tier/coding-mid
+      limits: { maxTurns: 60, timeoutMinutes: 45 }
+  lanes:
+    development: { triggers: [request], agent: core:implementer, intake: core:triage, maxOpenPRs: 2 }
+    attended: { triggers: [session], maxOpenPRs: 2 }
+  apps:
+    my-app: { repo: . }
