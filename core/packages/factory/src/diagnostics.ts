@@ -93,6 +93,12 @@ export const FACTORY_CODES = [
   'legacy-format-downgrade',
   'vendored-upstream-mismatch',
   'restart-needed',
+  // WP7d: the drift checks (§7.7).
+  'rulesets-weaker',
+  'rulesets-unreadable',
+  'app-installation',
+  'slots',
+  'secrets-bound',
   // WP6c: the whole-tree secret scan (§7.3, S19; `scan.ts`).
   'secret-in-tree',
 ] as const;
@@ -189,6 +195,11 @@ const LAYER: Readonly<Record<FactoryCode, FactoryLayer>> = {
   'legacy-format-downgrade': 'resolve',
   'vendored-upstream-mismatch': 'resolve',
   'restart-needed': 'resolve',
+  'rulesets-weaker': 'resolve',
+  'rulesets-unreadable': 'resolve',
+  'app-installation': 'resolve',
+  slots: 'resolve',
+  'secrets-bound': 'resolve',
   'secret-in-tree': 'resolve',
 };
 

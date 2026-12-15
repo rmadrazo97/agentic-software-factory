@@ -1053,6 +1053,7 @@ Each row has a notice in `factory explain` and a test.
 | `guardrail.model-auth`, `guardrail.alert-caps`, `guardrail.schedule-cron`, `guardrail.schedules-max`, `guardrail.live-steps-mode`, `guardrail.local-client-work`, `guardrail.app-name-duplicate`, `guardrail.automation-lane` (WP2b: §5.5, §6.6, S5, S27) | guardrails | as named |
 | `required-in-v0.1` (WP2b: a value §5.9 copies that no schema requires: the `development` automation and its `maxOpenPRs`, the runners' `limits.{maxTurns, timeoutMinutes}`, the merge tiers' size fields; on a key route `limits.maxBudgetUsd` and `ceilings.maxBudgetUsd`) | subset | as named |
 | `legacy-format` (notice), `legacy-format-removed`, `legacy-format-downgrade`, `moved-to-code`, `host-not-migrated`, `codeowners-changed`, `restart-needed` (notice) | — | as named |
+| the drift codes of WP7d (§7.7): `rulesets-weaker` (control repo: refuses a new commit, checked again with backoff; app repo: notice), `rulesets-unreadable` (the control repo's rules could not be read: refuses a new commit, checked again like `rulesets-weaker`), `app-installation` (notice), `slots` (apply: `liveSteps - 1` > bound slot VMs), `secrets-bound` (the model secret: error; any other name: notice) | resolve | as named |
 
 ## 7. Everything as code
 
