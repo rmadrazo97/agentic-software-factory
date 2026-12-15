@@ -417,10 +417,9 @@ export type DepWatchConfig = z.infer<typeof DepWatchConfigSchema>;
 export const DEP_WATCH_DEFAULTS = { hourUtc: 4, osv: true, privatePrefixes: [] } as const satisfies DepWatchConfig;
 
 // ---- plan-ofs WP2a (§6.3): the zod deploy schema, copied verbatim from `service/src/config.ts` ----
-// `DeploySchema` and its helpers below are a copy of the service's own (`SV/config.ts`), which stays
-// untouched until WP6a switches it to this copy and deletes its own. `@asf/factory` does not validate
-// `x-asf.deployment` with it: this is the host-era shape, and the code-half schema is WP6a work.
-// `service/src/deploy-copy.test.ts` proves the two still agree.
+// Since WP6a this is the only copy: the service's `ServiceConfigSchema.deploy` uses it, and its own
+// copy is gone. `@asf/factory` does not validate `x-asf.deployment` with it: this is the host-era
+// (legacy `service.yaml`) shape; `host.ts` holds the host half of an OFS install.
 
 const absPath = z
   .string()

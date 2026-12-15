@@ -141,4 +141,17 @@ describe('plan-ofs §8.2: the synthetic-tree check (O1-O5, A1, A2, A3)', () => {
     const { 'stages/scan.md': _scan, ...noScan } = good;
     expect(checkVendoredPacks(noScan, ['core', 'security']).map((d) => d.code)).toContain('prompt-file-missing');
   });
+
+  it('reads the synthetic tree through A4 and A5 (guardrails and the effective configuration)', () => {
+    const packs = [pack('core'), pack('security')];
+    const good = vendored(packs);
+    expect(checkVendoredPacks(good, ['core', 'security'])).toEqual([]);
+    // A4: a scan stage whose worker names no agent has no lane agent (the fixture's scan automation).
+    const worker = 'workers/scanner/worker.md';
+    const unstaffed = (good[worker] as string).replace(/\n {2}agentRef: [^\n]+/, '');
+    expect(unstaffed).not.toBe(good[worker]);
+    expect(
+      checkVendoredPacks({ ...good, [worker]: unstaffed }, ['core', 'security']).map((d) => `${d.code} ${d.file}`),
+    ).toContain('guardrail.automation-lane automations/scan-scanner/automation.md');
+  });
 });

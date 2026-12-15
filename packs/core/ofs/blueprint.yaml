@@ -59,6 +59,7 @@ stages:
     prompt: { file: stages/verify.md }
     x-asf: { compose: [prompt, "skill:core-kit-verify"] }
     to:
+      - { stage: end, when: "asf:pull-request-merged-or-closed" }
       - { stage: event-conflict-fix, when: "asf:event-run-conflict-steps-left" }
       - { stage: conflict-fix, when: "asf:conflict-steps-left" }
       - { stage: event-fix, when: "asf:event-run-checks-failed-fix-steps-left" }
@@ -94,7 +95,7 @@ stages:
         prompt: "Approve and merge this pull request, or ask for changes."
         outputs: "approved, or a change request."
     to:
-      - { stage: end, when: "asf:merged-or-closed" }
+      - { stage: end, when: "asf:pull-request-merged-or-closed" }
       - { stage: verify, when: "asf:head-moved" }
       - { stage: event-conflict-fix, when: "asf:event-run-conflict-steps-left" }
       - { stage: conflict-fix, when: "asf:conflict-steps-left" }
@@ -102,6 +103,7 @@ stages:
       - { stage: fix, when: "asf:change-requested-fix-steps-left" }
       - { stage: end, when: "asf:change-requested-no-fix-steps-left" }
       - { stage: review, when: "asf:review-agent-on" }
+      - { stage: end, when: "asf:service-merged" }
   conflict-fix:
     displayName: Conflict fix
     description: A fix-kind step on the merge of the base into the head (its own budget, conflictSteps).
