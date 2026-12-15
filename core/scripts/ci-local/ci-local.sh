@@ -16,10 +16,6 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 runners="$here/runners.yaml"
 rn() { node "$here/runners.mjs" "$@"; }
-lima_home=${LIMA_HOME:-$HOME/.lima}
-agents=${ASF_CI_AGENTS_DIR:-$HOME/Library/LaunchAgents}
-checkout=${ASF_CI_CHECKOUT:-$HOME/asf}
-stamp="$lima_home/asf-ci-base/asf-ci-pins"
 log() { echo "$(date -u +%FT%TZ) $*"; }
 
 # runners.yaml, for every command but `slot`: the pins (the sha256 of actions-runner-linux-arm64 and
@@ -27,6 +23,11 @@ log() { echo "$(date -u +%FT%TZ) $*"; }
 # `sudo bash <script>` don't see setup-node's PATH).
 load_runners() {
   local env_out k v
+  # Paths, here and not at the top: `slot` needs none of them (nor HOME).
+  lima_home=${LIMA_HOME:-$HOME/.lima}
+  agents=${ASF_CI_AGENTS_DIR:-$HOME/Library/LaunchAgents}
+  checkout=${ASF_CI_CHECKOUT:-$HOME/asf}
+  stamp="$lima_home/asf-ci-base/asf-ci-pins"
   command -v node >/dev/null || { echo "ci-local.sh needs node on PATH (it reads runners.yaml with runners.mjs)" >&2; exit 2; }
   env_out=$(rn env "$runners") || { echo "runners.yaml is refused" >&2; exit 2; }
   while IFS='=' read -r k v; do
@@ -179,7 +180,9 @@ load() {
 # first apply after runners.yaml lands.
 cmd_stamp_base() {
   load_runners
-  limactl list -q 2>/dev/null | grep -Fqx asf-ci-base || { echo "asf-ci-base does not exist; run apply" >&2; exit 1; }
+  local vms
+  vms=$(limactl list -q 2>/dev/null) || vms=
+  grep -Fqx asf-ci-base <<< "$vms" || { echo "asf-ci-base does not exist; run apply" >&2; exit 1; }
   rn stamp "$runners" > "$stamp"
   log "asf-ci-base stamped with runners.yaml's pins"
 }

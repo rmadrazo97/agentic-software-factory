@@ -4,7 +4,7 @@
 // ASF_CI_AGENTS_DIR to temporary folders, and puts stubs first on PATH for launchctl (its `list` is a
 // fixture file; bootstrap and bootout edit it), limactl (VMs kept in a file), pkill, gh and sleep.
 // Every stub call is recorded. No launchd job or VM is touched.
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -233,7 +233,9 @@ describe('ci-local.sh slot: exactly as before (what the live agents run on their
   /** One loop turn: the stubbed gh gives no runner config, `sleep` is stubbed, and a TERM ends it. */
   const turn = async (extra: NodeJS.ProcessEnv = {}) => {
     await writeFile(join(fake, 'gh.log'), '');
-    const child = execFile('bash', [join(dir, 'ci-local.sh'), 'slot', '3'], { env: { ...env, ...extra } });
+    const all: NodeJS.ProcessEnv = { ...env, ...extra };
+    for (const [k, v] of Object.entries(all)) if (v === undefined) delete all[k];
+    const child = execFile('bash', [join(dir, 'ci-local.sh'), 'slot', '3'], { env: all });
     let stderr = '';
     child.stderr?.on('data', (d) => {
       stderr += String(d);
@@ -251,6 +253,30 @@ describe('ci-local.sh slot: exactly as before (what the live agents run on their
     expect(t.gh).toContain('-f labels[]=asf-ci -f work_folder=_work');
     expect(t.stderr).not.toMatch(/runners\.yaml|node/);
     expect(t.code).toBe(0);
+  });
+
+  it('the same gh and limactl calls as the script before runners.yaml, and no HOME needed', async () => {
+    const before = execFileSync('git', ['show', 'origin/main:core/scripts/ci-local/ci-local.sh'], {
+      cwd: CI_LOCAL,
+      encoding: 'utf8',
+    });
+    if (!before.includes('ci-local.sh slot <n>') || before.includes('runners.yaml')) return; // main moved on
+    const calls = async () => {
+      const t = await turn({
+        HOME: undefined,
+        LIMA_HOME: undefined,
+        ASF_CI_AGENTS_DIR: undefined,
+        ASF_CI_CHECKOUT: undefined,
+      });
+      const lima = (await log('limactl')).replace(/asf-ci-3-[0-9]+/g, 'VM');
+      await rm(join(fake, 'limactl.log'), { force: true });
+      return { gh: t.gh.replace(/asf-ci-3-[0-9]+/g, 'VM'), lima, code: t.code };
+    };
+    const now = await calls();
+    expect(now.gh).toContain('generate-jitconfig');
+    expect(now.lima).toContain('[clone]');
+    await writeFile(join(dir, 'ci-local.sh'), before);
+    expect(now).toEqual(await calls());
   });
 
   it("registers its agent's labels (ASF_CI_LABELS) when the agent names them", async () => {
