@@ -13,7 +13,7 @@ import { suggestionsBlock } from '../learn.js';
 import { line, renderConfig, renderNeedsYou } from '../render.js';
 import { renderReplay } from '../render-launch.js';
 import { renderOperations } from '../render-operations.js';
-import { operationsOf, vmToolchainsOf } from './status.js';
+import { OPERATIONS_UNREADABLE_LINE, type OperationsRead, readOperations, vmToolchainsOf } from './status.js';
 
 // plan-ofs WP7b (WP7a Q9): on an OFS install a stop is carried into code (a stop PR the service
 // opens), and once the code holds it `factory resume` opens a resume PR; runs start only when that is
@@ -33,6 +33,18 @@ function stopLine(v: OperationsView, app?: string): string | null {
   }
   if (app !== undefined && !PR_APP_RE.test(app)) return null;
   return OFS_STOP_LINE;
+}
+
+/** The view when served; null on legacy or when it could not be read. */
+const viewOf = (r: OperationsRead): OperationsView | null => (r.kind === 'served' ? r.view : null);
+
+/** Review of #213: the resume PR line, only when one is recorded; else what to do if none appears. */
+function resumePrLine(pr: OperationsView['scopes'][number]['resumePr'] | undefined, who: string): string {
+  if (pr === null || pr === undefined) {
+    return 'No resume PR is recorded yet; if none appears in `factory operations`, run `factory resume` again.';
+  }
+  const which = pr === 'pending' ? 'is being opened' : `is open: #${pr.number} ${line(pr.url)}`;
+  return `A resume PR clearing it ${which}; ${who} start once it is merged and applied. \`factory operations\` shows it.`;
 }
 
 function scopeOf(v: OperationsView, app?: string): OperationsView['scopes'][number] | undefined {
@@ -66,7 +78,8 @@ export async function killCommand(
   for (const c of r.cancelled) deps.io.out(`Cancelled ${c.key} (run ${c.runId}).`);
   if (r.killedLiveStep) deps.io.out('The live step was ended.');
   // plan-ofs WP7b: an app or factory stop on an OFS install is carried into code as well.
-  const ofs = key === undefined ? await operationsOf(client) : null;
+  const read: OperationsRead = key === undefined ? await readOperations(client) : { kind: 'legacy' };
+  const ofs = viewOf(read);
   if (r.paused)
     deps.io.out(
       ofs
@@ -75,14 +88,17 @@ export async function killCommand(
     );
   const carried = ofs ? stopLine(ofs, o.app) : null;
   if (carried) deps.io.out(carried);
+  if (read.kind === 'unreadable') deps.io.out(OPERATIONS_UNREADABLE_LINE);
   return EXIT.ok;
 }
 
 export async function pauseCommand(deps: CliDeps, client: ApiClient): Promise<ExitCode> {
   await client.pause({});
-  const ofs = await operationsOf(client);
+  const read = await readOperations(client);
+  const ofs = viewOf(read);
   if (!ofs) {
     deps.io.out('Paused: no run starts until `factory resume`. A live step runs on; `factory kill --all` ends it.');
+    if (read.kind === 'unreadable') deps.io.out(OPERATIONS_UNREADABLE_LINE);
     return EXIT.ok;
   }
   deps.io.out(OFS_PAUSED_LINE);
@@ -94,12 +110,14 @@ export async function pauseCommand(deps: CliDeps, client: ApiClient): Promise<Ex
 export async function resumeCommand(deps: CliDeps, client: ApiClient, o: { app?: string } = {}): Promise<ExitCode> {
   if (o.app) {
     const r = await client.resume({ app: o.app });
-    const ofs = await operationsOf(client);
+    const read = await readOperations(client);
+    const ofs = viewOf(read);
     const app = ofs ? scopeOf(ofs, o.app) : undefined;
     if (app?.codePaused) {
       deps.io.out(
-        `App ${line(o.app)}: its emergency stop is lifted, but the applied code still pauses it (x-asf.operations.pausedApps). A resume PR clearing it is opened; its runs start once that is merged and applied. \`factory operations\` shows it.`,
+        `App ${line(o.app)}: its emergency stop is lifted, but the applied code still pauses it (x-asf.operations.pausedApps).`,
       );
+      deps.io.out(resumePrLine(app.resumePr, 'its runs'));
     } else {
       deps.io.out(`App ${line(o.app)} resumed: its runs may be claimed again.`);
     }
@@ -112,23 +130,26 @@ export async function resumeCommand(deps: CliDeps, client: ApiClient, o: { app?:
           : 'The factory is still paused: no run starts until `factory resume`.',
       );
     }
+    if (read.kind === 'unreadable') deps.io.out(OPERATIONS_UNREADABLE_LINE);
     return EXIT.ok;
   }
   const r = await client.resume({});
   // A legacy service always answers `paused: false`; true means the applied code holds the stop.
-  const ofs = await operationsOf(client);
+  const read = await readOperations(client);
+  const ofs = viewOf(read);
   const held = ofs ? ofs.scopes.filter((s) => s.codePaused) : [];
   if (!r.paused && held.length === 0) {
     deps.io.out('Resumed: queued runs may start; every app kill is lifted.');
+    if (read.kind === 'unreadable') deps.io.out(OPERATIONS_UNREADABLE_LINE);
     return EXIT.ok;
   }
   const names = held.map((s) => (s.scope.kind === 'factory' ? 'the factory' : `app ${line(s.scope.app)}`));
   deps.io.out(
     `Emergency stops lifted, but the applied code still holds a stop (x-asf.operations)${names.length > 0 ? `: ${names.join(', ')}` : ''}.`,
   );
-  deps.io.out(
-    'A resume PR clearing it is opened; runs start once it is merged and applied. `factory operations` shows it.',
-  );
+  // The resume of everything is recorded on the factory scope.
+  deps.io.out(resumePrLine(ofs ? scopeOf(ofs)?.resumePr : null, 'runs'));
+  if (read.kind === 'unreadable') deps.io.out(OPERATIONS_UNREADABLE_LINE);
   return EXIT.ok;
 }
 

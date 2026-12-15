@@ -94,7 +94,7 @@ async function install() {
         ctx,
         restartNeeded: () => applied.restartNeeded(),
         killedApps: () => run.control.killedAppList(),
-        appDrift: () => ({ notices: drift.notices, checkedAt: '2026-12-15T10:00:00.000Z' }),
+        appDrift: () => ({ notices: drift.notices, checkedAt: '2026-12-15T10:00:00.000Z', failedAt: null }),
       }),
     );
   return {
@@ -188,7 +188,11 @@ describe.skipIf(!hasDatabase)('ofs-operations: the operations action (plan-ofs W
     v = await f.view();
     expect(v.code).toMatchObject({ paused: true });
     expect(factoryScope(v)).toMatchObject({ paused: true, emergency: false, codePaused: true, notInCode: false });
-    expect(v.operations).toMatchObject({ paused: true, pauseReason: 'code' });
+    // Review of #213: the reason the code wrote, not the store's `code` marker.
+    expect(v.operations).toMatchObject({
+      paused: true,
+      pauseReason: expect.stringContaining('Emergency stop (owner)'),
+    });
     // resume: the code still holds it; the resume PR is recorded, then opened and linked.
     expect(await f.handle('resume', {})).toEqual({ paused: true });
     v = await f.view();

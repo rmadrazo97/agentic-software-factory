@@ -793,7 +793,7 @@ describe.skipIf(!hasDatabase)('ofs-migrate: a running legacy install moves to OF
     const migrated = tree(join(control, '.factory'));
     expect(migrated.has('factory.lock')).toBe(true);
 
-    // plan-ofs WP7b: on the legacy tree the `operations` route answers byte for byte as an unbound one.
+    // plan-ofs WP7b: on the legacy tree the `operations` route answers as an unbound one (same status and body).
     const raw = async (path: string) => {
       const r = await fetch(`${world.svc.apiUrl}${path}`, {
         method: 'POST',

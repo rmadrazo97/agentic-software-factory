@@ -2,8 +2,9 @@
 // (an OFS install), and the stop and resume messages (WP7a Q9: on OFS the code holds the stop, so
 // `factory resume` opens a resume PR). A legacy install (`operations` not served) prints exactly what
 // it printed before.
-import type { OperationsView } from '@asf/api';
+import { type ApiClient, ApiError, type OperationsView } from '@asf/api';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { OPERATIONS_UNREADABLE_LINE, readOperations } from './commands/status.js';
 import { makeTestEnv, type TestEnv } from './testing/env.js';
 import { factoryStatus } from './testing/fixtures.js';
 
@@ -96,7 +97,7 @@ describe('OFS install', () => {
     expect(await t.run('resume')).toBe(0);
     const out = t.stdout();
     expect(out).toContain('the applied code still holds a stop (x-asf.operations): the factory, app shop.');
-    expect(out).toContain('A resume PR clearing it is opened; runs start once it is merged and applied.');
+    expect(out).toContain('A resume PR clearing it is being opened; runs start once it is merged and applied.');
     expect(out).not.toContain('Resumed: queued runs may start');
     expect(out).not.toContain('until `factory resume`');
   });
@@ -111,12 +112,18 @@ describe('OFS install', () => {
   it('resume --app (WP7a Q9): the factory paused in code says resume opens a resume PR', async () => {
     t.server.on('resume', () => ({ paused: true }));
     t.server.onOptional('operations', () =>
-      view({ scopes: [factory({ paused: true, codePaused: true }), app('shop', { paused: true, codePaused: true })] }),
+      view({
+        scopes: [
+          factory({ paused: true, codePaused: true }),
+          app('shop', { paused: true, codePaused: true, resumePr: { number: 7, url: URL7, state: 'open' } }),
+        ],
+      }),
     );
     expect(await t.run('resume', '--app', 'shop')).toBe(0);
     expect(t.stdout()).toBe(
       [
-        'App shop: its emergency stop is lifted, but the applied code still pauses it (x-asf.operations.pausedApps). A resume PR clearing it is opened; its runs start once that is merged and applied. `factory operations` shows it.',
+        'App shop: its emergency stop is lifted, but the applied code still pauses it (x-asf.operations.pausedApps).',
+        `A resume PR clearing it is open: #7 ${URL7}; its runs start once it is merged and applied. \`factory operations\` shows it.`,
         'The factory is still paused in code (x-asf.operations.paused): `factory resume` opens a resume PR, and runs start once it is merged and applied.',
       ].join('\n'),
     );
@@ -153,6 +160,47 @@ describe('OFS install', () => {
     );
     expect(await t.run('kill', '--app', 'shop')).toBe(0);
     expect(t.stdout()).toContain('opens a stop PR');
+  });
+
+  it('review of #213: no resume PR recorded: no claim one is opened; run resume again if none appears', async () => {
+    t.server.on('resume', () => ({ paused: true }));
+    t.server.onOptional('operations', () => view({ scopes: [factory({ paused: true, codePaused: true })] }));
+    expect(await t.run('resume')).toBe(0);
+    expect(t.stdout()).not.toContain('A resume PR clearing it');
+    expect(t.stdout()).toContain(
+      'No resume PR is recorded yet; if none appears in `factory operations`, run `factory resume` again.',
+    );
+  });
+
+  it('review of #213: operations unreadable (not not-found): a neutral line, exit unchanged', async () => {
+    t.server.on('pause', () => ({ paused: true }));
+    t.server.on('resume', () => ({ paused: false }));
+    t.server.on('kill', () => ({ cancelled: [], paused: true, killedLiveStep: false }));
+    t.server.on('status', () => factoryStatus());
+    t.server.onOptional('operations', () => {
+      throw new ApiError('unavailable', 'store down');
+    });
+    for (const args of [['pause'], ['resume'], ['resume', '--app', 'shop'], ['kill', '--all'], ['status']]) {
+      expect(await t.run(...args), args.join(' ')).toBe(0);
+    }
+    const lines = t.stdout().split('\n');
+    expect(lines.filter((l) => l === OPERATIONS_UNREADABLE_LINE)).toHaveLength(5);
+    // The legacy wording otherwise (nothing claimed about code).
+    expect(t.stdout()).toContain('Paused: no run starts until `factory resume`.');
+  });
+
+  it('review of #213: the advisory read gives up after its timeout; not-found is legacy', async () => {
+    const never = { operations: () => new Promise<never>(() => {}) } as unknown as ApiClient;
+    const t0 = Date.now();
+    expect(await readOperations(never, 50)).toEqual({ kind: 'unreadable' });
+    expect(Date.now() - t0).toBeLessThan(2000);
+    const legacy = {
+      operations: () => Promise.reject(new ApiError('not-found', 'no such action')),
+    } as unknown as ApiClient;
+    expect(await readOperations(legacy)).toEqual({ kind: 'legacy' });
+    expect(await readOperations({} as ApiClient)).toEqual({ kind: 'legacy' });
+    const other = { operations: () => Promise.reject(new Error('socket hang up')) } as unknown as ApiClient;
+    expect(await readOperations(other)).toEqual({ kind: 'unreadable' });
   });
 
   it('factory status: restart-needed, a stop not in code, a pending stop PR, a resume PR and blocking drift', async () => {

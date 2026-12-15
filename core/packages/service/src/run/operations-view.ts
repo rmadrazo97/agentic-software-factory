@@ -71,6 +71,13 @@ function driftItems(problems: readonly SpecProblem[], app: AppDriftRead): Operat
     const check = BLOCKING_DRIFT[p.rule];
     if (check) items.push({ check, level: 'blocks', reason: p.message });
   }
+  if (app.failedAt !== null) {
+    items.push({
+      check: 'drift',
+      level: 'notice',
+      reason: `the app repos' drift could not be read (last tried ${app.failedAt}); the service tries again`,
+    });
+  }
   for (const n of app.notices) {
     items.push({
       check: n.check === APP_INSTALLATION_RULE ? 'app-installation' : 'rulesets',
@@ -113,7 +120,12 @@ export async function operationsView(d: OperationsViewDeps): Promise<OperationsV
     appliedCommit: ctx.factory.current()?.commit ?? st.appliedCommit,
     operations: {
       paused: st.paused,
-      pauseReason: st.paused ? (st.pauseReason ?? '') : '',
+      // Held by code alone, the store says `code`: show the reason the code wrote instead.
+      pauseReason: !st.paused
+        ? ''
+        : st.pauseReason === 'code'
+          ? (codeOf(ops).pauseReason ?? '')
+          : (st.pauseReason ?? ''),
       pausedApps: views.flatMap((v) => (v.view.scope.kind === 'app' && v.paused ? [v.view.scope.app] : [])),
       dailyRunCap: dailyRunCapOf(ctx),
       liveSteps: ctx.config.run?.maxLiveSteps ?? 1,

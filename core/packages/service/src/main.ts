@@ -74,7 +74,7 @@ import {
 } from './context.js';
 import { checkCredentialRegistry } from './credentials/index.js';
 import { createDoorAuthLog } from './door-auth-log.js';
-import { AppDriftCache, startupDriftNotices } from './drift.js';
+import { AppDriftCache, operationsDriftRead } from './drift.js';
 import { createHealth, createHealthz, type HealthProbe } from './health.js';
 import { createHttpApi, type DoorAuthorization, type HttpApi, type OptionalActionHandlers } from './http.js';
 import { handleUndo } from './intake/undo.js';
@@ -785,8 +785,9 @@ export async function startService(
     // plan-ofs WP7b: `operations` is bound always and served only while the applied tree is OFS
     // (`operationsOn`, read at each call: an apply may switch the format in this process). The app
     // drift notices are kept from start's read (refreshed by a call at most every 15 minutes).
+    const driftLogged = new Set<string>();
     const appDrift = new AppDriftCache(
-      () => startupDriftNotices(factory, adapters.forge, config.controlRepo, log),
+      () => operationsDriftRead(factory, adapters.forge, config.controlRepo, log, driftLogged),
       () => clock.now(),
     );
     const operationsOn = () => operationsServed(factory);
