@@ -64,6 +64,8 @@ interface Install {
   failClose: { value: boolean };
   /** The service's own forge calls, by name. */
   calls: string[];
+  /** The next call of each named method fails once. */
+  failNext: Set<string>;
   flag(): Promise<boolean>;
   paused(): Promise<boolean>;
   open(): Promise<{ number: number; title: string; headRef: string }[]>;
@@ -96,6 +98,7 @@ async function install(): Promise<Install> {
   const down = { value: false };
   const failClose = { value: false };
   const calls: string[] = [];
+  const failNext = new Set<string>();
   // The service's own forge: every call throws while `down` (the apply above uses the real one).
   const serviceForge = new Proxy(forge, {
     get(target, prop, receiver) {
@@ -105,6 +108,7 @@ async function install(): Promise<Install> {
         calls.push(String(prop));
         if (down.value) throw new ForgeError('unavailable', 'forge unavailable');
         if (failClose.value && prop === 'closePR') throw new ForgeError('unavailable', 'close failed');
+        if (failNext.delete(String(prop))) throw new ForgeError('unavailable', `${String(prop)} failed`);
         return (v as (...a: unknown[]) => unknown).apply(target, args);
       };
     },
@@ -128,6 +132,7 @@ async function install(): Promise<Install> {
     down,
     failClose,
     calls,
+    failNext,
     handle: async (name, input, actor = OWNER_ACTOR) => {
       const out = await (handlers.get(name) as Handler)(input, caller(actor));
       await run.stops.sync(); // the pass the handler kicked, finished
@@ -393,14 +398,14 @@ describe.skipIf(!hasDatabase)('ofs-pause: operations as code and the emergency s
     const original = store.reconcilePause?.bind(f.store);
     let injected = false;
     const answers: boolean[] = [];
+    let flagAfterRefusal: boolean | null = null;
     store.reconcilePause = async (i, actor) => {
       if (!injected) {
         injected = true;
         await f.store.updatePausePrs?.((cur) => ({ ...(cur as object), factory: { resume: { pending: true } } }));
         const r = await (original as NonNullable<Store['reconcilePause']>)(i, actor);
         answers.push(r);
-        // That pass ends with the flag still set.
-        expect(await f.flag()).toBe(true);
+        flagAfterRefusal = await f.flag();
         return r;
       }
       const r = await (original as NonNullable<Store['reconcilePause']>)(i, actor);
@@ -412,6 +417,7 @@ describe.skipIf(!hasDatabase)('ofs-pause: operations as code and the emergency s
     expect(injected).toBe(true);
     // Refused first; the next pass withdraws that resume (a new stop is in force), then reconciles.
     expect(answers).toEqual([false, true]);
+    expect(flagAfterRefusal).toBe(true);
     expect(await f.flag()).toBe(false);
     expect(await f.paused()).toBe(true);
     expect(await f.open()).toEqual([]);
@@ -446,6 +452,20 @@ describe.skipIf(!hasDatabase)('ofs-pause: operations as code and the emergency s
     expect(prs.map((p) => p.headRef)).toEqual([`${planted}-r1`]);
     const pr = await forge.getPR(f.repo, (prs[0] as { number: number }).number);
     expect(pr.files).toEqual(['.factory/factory.yaml']);
+  }, 180_000);
+
+  it('review of #208: the branch a failed pass pushed (the very edit) is adopted under its own name', async () => {
+    const f = await install();
+    const head = await forge.defaultBranch(f.repo);
+    f.failNext.add('openOrUpdatePR');
+    // The first pass pushes the branch and fails to open the PR; the pass after it (kicked by the
+    // handler) finds the branch, checks its tip is the very edit, and opens the PR on it.
+    await f.handle('pause', {});
+    await f.run.stops.sync();
+    const name = `factory/operations-stop-factory-${head.sha.slice(0, 12)}`;
+    expect(f.calls.filter((c) => c === 'openOrUpdatePR')).toHaveLength(2);
+    expect(f.calls.filter((c) => c === 'push')).toHaveLength(1);
+    expect((await f.open()).map((p) => p.headRef)).toEqual([name]);
   }, 180_000);
 
   it('review of #208: a stop PR whose close failed stays on record, with no comment, and is closed later', async () => {

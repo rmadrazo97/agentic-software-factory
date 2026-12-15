@@ -1362,9 +1362,10 @@ them.
 - **Roll back the service after an emergency stop went into code (OFS installs).** Once a stop
   pull request is merged and applied, the service drops the emergency flag: the stop is held by
   `x-asf.operations.paused` (or `pausedApps`) alone. A release from before WP7a reads only the
-  flag and does not know that key, so it runs again. Before you roll back, or while two versions
-  share one database, run `factory pause` (or `factory kill --app <app>`) on the older version
-  first, and check `factory status` says paused.
+  flag and does not know that key, so it runs again. A `factory pause` given to the newer service
+  does not stick (it drops the flag again while the code holds the stop), and two versions on one
+  database undo each other. So stop the newer service first, start the older one, and run
+  `factory pause` (or `factory kill --app <app>`) on it; check `factory status` says paused.
 
 ## 12. Troubleshooting
 

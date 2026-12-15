@@ -171,6 +171,10 @@ export class EmergencyStops {
   private lastPass = Number.NEGATIVE_INFINITY;
   private lastCommit: string | null = null;
   private readonly backoff = new Map<string, { next: number; delay: number }>();
+  /** The control repo's open PRs, read at most once per pass (`sweepResumes`). */
+  private openList: Promise<{ number: number; headRef: string }[]> | null = null;
+  /** The PRs this pass closed (the shared list above still shows them open). */
+  private readonly closedInPass = new Set<number>();
   /** App blocks with no PR (a name outside the DNS label pattern), logged once each. */
   private readonly skipped = new Set<string>();
   private readonly views = new Map<string, ScopeView>();
@@ -288,6 +292,8 @@ export class EmergencyStops {
       ...[...apps].sort().map((app) => ({ kind: 'app' as const, app })),
     ];
     this.views.clear();
+    this.openList = null;
+    this.closedInPass.clear();
     for (const scope of scopes) {
       try {
         await this.scope(scope, st);
@@ -355,7 +361,8 @@ export class EmergencyStops {
         // The reconcile rule: the code holds the stop now, so the flag is redundant.
         const arg =
           scope.kind === 'factory' ? { scope: 'factory' as const } : { scope: 'app' as const, app: scope.app };
-        if (await c.store.reconcilePause?.(arg, ACTOR)) {
+        const reconciled = (await c.store.reconcilePause?.(arg, ACTOR)) === true;
+        if (reconciled) {
           if (scope.kind === 'app') this.control.killedApps.unblock(scope.app);
           c.log.info('operations.reconciled', { scope: scope.kind });
         }
@@ -368,7 +375,8 @@ export class EmergencyStops {
         }
         // A stop PR whose close failed stays on record (a later pass closes it).
         if (stopGone) rec = await this.save(scope, (r) => ({ ...(r.resume ? { resume: r.resume } : {}) }));
-        this.record(scope, st, rec, false);
+        // Refused (a resume was recorded meanwhile): the flag still holds; the next pass settles it.
+        this.record(scope, st, rec, !reconciled);
         return;
       }
       if (!code) {
@@ -456,15 +464,17 @@ export class EmergencyStops {
     const all = operationsBranchPattern('resume', { kind: 'factory' });
     let open: { number: number; headRef: string }[];
     try {
-      open = (await c.forge.listOpenPRs(c.config.controlRepo as Repo)).filter(
-        (p) => mine.test(p.headRef) || all.test(p.headRef),
-      );
+      // One list per pass, shared by its scopes.
+      this.openList ??= c.forge.listOpenPRs(c.config.controlRepo as Repo);
+      open = (await this.openList).filter((p) => mine.test(p.headRef) || all.test(p.headRef));
     } catch (e) {
+      this.openList = null;
       c.log.warn('operations.pr_list_failed', { error: e instanceof ForgeError ? e.code : 'unknown' });
       return false;
     }
     let ok = true;
     for (const p of open) {
+      if (this.closedInPass.has(p.number)) continue;
       const closed = await this.close(
         { number: p.number, branch: p.headRef, state: 'open' },
         'A new emergency stop is in force; this resume is withdrawn.',
@@ -550,6 +560,7 @@ export class EmergencyStops {
       return false;
     }
     this.backoff.delete(key);
+    this.closedInPass.add(pr.number);
     try {
       await c.forge.comment(repo, pr.number, `${why}\n\nClosed by the factory service.`);
     } catch {
