@@ -33,6 +33,7 @@ import {
   configCommand,
   killCommand,
   needsYouCommand,
+  operationsCommand,
   pauseCommand,
   replayCommand,
   resumeCommand,
@@ -427,6 +428,15 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     .description('Start runs again and lift every app kill; --app lifts one app kill only')
     .option('--app <name>', 'lift one app kill; the pause stays as it is', parseAppName)
     .action(run(async (o: { app?: string }) => resumeCommand(deps, (await api()).client, o)));
+
+  // plan-ofs WP7b: the optional `operations` action (served only on an OFS install).
+  program
+    .command('operations')
+    .description(
+      'Operations as code (OFS installs): effective pause, emergency stops and their stop/resume PRs, drift, restart-needed',
+    )
+    .option('--json', 'print the answer as JSON')
+    .action(run(async (o: { json?: boolean }) => operationsCommand(deps, (await api()).client, o)));
 
   program
     .command('retry')

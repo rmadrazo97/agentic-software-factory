@@ -74,7 +74,7 @@ import {
 } from './context.js';
 import { checkCredentialRegistry } from './credentials/index.js';
 import { createDoorAuthLog } from './door-auth-log.js';
-import { startupDriftNotices } from './drift.js';
+import { AppDriftCache, operationsDriftRead } from './drift.js';
 import { createHealth, createHealthz, type HealthProbe } from './health.js';
 import { createHttpApi, type DoorAuthorization, type HttpApi, type OptionalActionHandlers } from './http.js';
 import { handleUndo } from './intake/undo.js';
@@ -115,6 +115,7 @@ import { newProductSkillFiles } from './packs/new-product.js';
 import { checkListen, createPeople } from './people/index.js';
 import { checkGitVersion } from './publish/git-version.js'; // autonomy review fixes (C-L3)
 import type { ReplayWiring } from './replay/index.js';
+import { operationsServed, operationsView } from './run/operations-view.js';
 import { slotsView } from './run/status.js';
 import { createRunCallLog } from './run-call-log.js';
 import { type ClockTick, scheduleProblems, schedulesOn, tickSchedules } from './triggers/clock.js';
@@ -781,6 +782,22 @@ export async function startService(
     const vmToolchainsServed = health.vmToolchains() !== null;
     // Decision 93: `slots` is served only with more than one sandbox slot (one: no route, as before).
     const slotsServed = health.slots() !== null;
+    // plan-ofs WP7b: `operations` is bound always and served only while the applied tree is OFS
+    // (`operationsOn`, read at each call: an apply may switch the format in this process). The app
+    // drift notices are kept from start's read (refreshed by a call at most every 15 minutes).
+    const driftLogged = new Set<string>();
+    const appDrift = new AppDriftCache(
+      () => operationsDriftRead(factory, adapters.forge, config.controlRepo, log, driftLogged),
+      () => clock.now(),
+    );
+    const operationsOn = () => operationsServed(factory);
+    const operations: NonNullable<OptionalActionHandlers['operations']> = async () =>
+      operationsView({
+        ctx,
+        restartNeeded: () => factory.restartNeeded(),
+        killedApps: () => killedAppListOf(ctx.control),
+        appDrift: () => appDrift.current(),
+      });
     const api: HttpApi = createHttpApi({
       optional: {
         // V1 plan, item 7: always served.
@@ -794,7 +811,9 @@ export async function startService(
           : {}),
         ...(vmToolchainsServed ? { vmToolchains: vmToolchainsHandler(health) } : {}),
         ...(slotsServed ? { slots: async () => slotsView(ctx, () => slotLoginsOf(ctx.steps)) } : {}),
+        operations,
       },
+      operationsOn,
       ...(learnServing ? { learnOn: () => learnOn(ctx) } : {}),
       // v1.x CHT (wave 2): the team routes (`slack` door only), only while the chat door is on.
       ...(chatServing ? { team: chatServing.team } : {}),
@@ -863,7 +882,7 @@ export async function startService(
     // the owner's account (`repo-not-owned`) and a route this deployment does not wire.
     const applied = factory.current();
     // plan-ofs WP7d (§7.7): on an OFS install, the `app-installation` and app-repo `rulesets` notices.
-    void startupDriftNotices(factory, adapters.forge, config.controlRepo, log);
+    void appDrift.refresh();
     if (applied) {
       const appProblems = localModeAppProblems(config, applied);
       if (appProblems.length > 0) throw new ServiceStartError('config', localModeRefusal(appProblems));
@@ -935,6 +954,9 @@ export async function startService(
         ...(askServing
           ? { ask: (input, caller) => api.invokeOptional('ask', input, caller), askOn: () => askServing.on() }
           : {}),
+        // plan-ofs WP7b: the `operations` tool, listed only while the applied tree is OFS.
+        operations: (input, caller) => api.invokeOptional('operations', input, caller),
+        operationsOn,
         // v1.x ACC: the hand-over links the accept page while it is bound (read at each call).
         ...(config.deploy?.accept ? { acceptLink: (key: string) => acceptPage?.link(key) ?? null } : {}),
         ...mcpOAuthOptions(config, adapters, ctx, (outcome) => doorAuth(outcome)),
@@ -1222,6 +1244,16 @@ function vmToolchainsHandler(health: HealthProbe): NonNullable<OptionalActionHan
 }
 
 /** Decision 93: each slot's seat login as the executor last saw it (empty from any other executor). */
+/**
+ * plan-ofs WP7b: the app blocks of the run log, read now, from the run module's control (seen by its
+ * shape, as `slotLoginsOf` does). A control without the read fails the call (never an empty list).
+ */
+async function killedAppListOf(control: unknown): Promise<readonly string[]> {
+  const read = (control as { killedAppList?: () => Promise<string[]> }).killedAppList;
+  if (typeof read !== 'function') throw new Error('the run control cannot list app blocks');
+  return read.call(control);
+}
+
 function slotLoginsOf(steps: unknown): ReadonlyMap<number, 'ok' | 'broken'> {
   const read = (steps as { slotLogins?: () => ReadonlyMap<number, 'ok' | 'broken'> }).slotLogins;
   return typeof read === 'function' ? read.call(steps) : new Map();

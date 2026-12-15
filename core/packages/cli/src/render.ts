@@ -20,6 +20,7 @@ import {
   noChangeLine,
   notesPutBackLine,
   type OpenItemRow,
+  type OperationsView,
   PERSON_CLOSE_REASONS,
   type PlainWho,
   type RunLogEntryWire,
@@ -35,6 +36,7 @@ import {
 import { answerRunCommand, draftNext, draftQuestions } from './answer-command.js';
 import { renderAutoMergeSwitch } from './render-auto-merge.js';
 import { BUDGET_REASON_NOTES, renderBudgetConfig, renderSpend, spendMarker } from './render-budget.js';
+import { operationsStatusLines } from './render-operations.js';
 import { deniedMarker, renderSandbox, renderSandboxConfig, SANDBOX_REASON_NOTES } from './render-sandbox.js';
 
 /** Fixed notes beside a reason code: v0.6's sandbox reasons and v0.7's budget reasons. */
@@ -263,10 +265,12 @@ export function renderSlot(sl: SlotsView['slots'][number]): string {
 
 // AU-7: `toolchains`, the optional `vmToolchains` action's check (served only on the PoC VM).
 // Decision 93: `slots`, the optional `slots` action's answer (served only with more than one slot).
+// plan-ofs WP7b: `operations`, the optional `operations` action's answer (served only on an OFS install).
 export function renderFactoryStatus(
   s: FactoryStatus,
   toolchains?: ToolchainsCheck | null,
   slots?: SlotsView | null,
+  operations?: OperationsView | null,
 ): string {
   const h = s.health;
   const out: string[] = [];
@@ -297,6 +301,8 @@ export function renderFactoryStatus(
   // v0.4 §3.1 step 8: export on|off, backlog rows, the oldest unsent row's age.
   out.push(`export       ${renderExportHealth(h.export)}`);
   out.push(`factory      ${s.paused ? `paused${s.pauseReason ? ` (${line(s.pauseReason)})` : ''}` : 'running'}`);
+  // plan-ofs WP7b: restart-needed, stops not in code, resume PRs and blocking drift (OFS only).
+  if (operations) out.push(...operationsStatusLines(operations));
   out.push(`daily runs   ${s.dailyRuns.used}/${s.dailyRuns.cap}`);
   out.push(
     `live step    ${s.liveStep ? `${s.liveStep.key} ${s.liveStep.kind} since ${s.liveStep.startedAt}` : 'none'}`,

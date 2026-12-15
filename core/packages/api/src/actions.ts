@@ -1989,6 +1989,91 @@ export const SlotsViewSchema = z
   .strict();
 export type SlotsView = z.infer<typeof SlotsViewSchema>;
 
+/**
+ * plan-ofs WP7b (§7.5, §7.1a, §7.4, §7.7): the optional `operations` action's answer, served only
+ * while the applied tree is OFS. Read only.
+ * - `operations`: what is in force now. `paused`, `pauseReason`, `pausedApps` and `dailyRunCap` are
+ *   the effective values (the emergency flags OR the applied code); `liveSteps` and
+ *   `sessionPollSeconds` are what this process started with.
+ * - `code`: the applied `x-asf.operations` as written (absent keys: the defaults apply).
+ * - `scopes`: the factory, then each app with a flag, a code pause or a stop/resume record. `emergency`
+ *   is the scope's flag; `codePaused` what the applied code says; `stopPrPending`: a flag with no
+ *   stop PR opened yet; `notInCode`: a flag with no open stop PR and no code pause ("emergency stop
+ *   not in code"). `resumePr` `pending`: asked for and not opened yet.
+ * - `restartNeeded`: the applied keys that take effect only at the next start (§7.1a).
+ * - `drift`: the §7.7 checks. `blocks`: the last apply was refused for it (the last valid config
+ *   stays); `notice`: an app repo's check, read at start and at most every 15 minutes after.
+ *   `checkedAt`: when the app notices were last read (null: not read yet).
+ */
+const OperationsPrSchema = z
+  .object({
+    number: z.number().int().positive(),
+    url: z.string().max(400),
+    state: z.enum(['open', 'merged', 'closed']),
+  })
+  .strict();
+const OperationsAppNameSchema = z.string().min(1).max(100);
+export const OperationsViewSchema = z
+  .object({
+    appliedCommit: z.string().nullable(),
+    operations: z
+      .object({
+        paused: z.boolean(),
+        pauseReason: z.string().max(500),
+        pausedApps: z.array(OperationsAppNameSchema),
+        dailyRunCap: z.number().int().min(0),
+        liveSteps: z.number().int().min(1),
+        // What this process runs; a test start may set 0 (no session timer).
+        sessionPollSeconds: z.number().int().min(0),
+      })
+      .strict(),
+    code: z
+      .object({
+        paused: z.boolean().optional(),
+        pauseReason: z.string().max(500).optional(),
+        pausedApps: z.array(OperationsAppNameSchema).optional(),
+        dailyRunCap: z.number().int().min(0).optional(),
+        liveSteps: z.number().int().min(1).optional(),
+        sessionPollSeconds: z.number().int().min(1).optional(),
+      })
+      .strict(),
+    scopes: z.array(
+      z
+        .object({
+          scope: z.union([
+            z.object({ kind: z.literal('factory') }).strict(),
+            z.object({ kind: z.literal('app'), app: OperationsAppNameSchema }).strict(),
+          ]),
+          paused: z.boolean(),
+          emergency: z.boolean(),
+          codePaused: z.boolean(),
+          stopPr: OperationsPrSchema.nullable(),
+          resumePr: z.union([OperationsPrSchema, z.literal('pending')]).nullable(),
+          stopPrPending: z.boolean(),
+          notInCode: z.boolean(),
+        })
+        .strict(),
+    ),
+    restartNeeded: z.array(z.string().max(200)),
+    drift: z
+      .object({
+        checkedAt: z.string().nullable(),
+        items: z.array(
+          z
+            .object({
+              check: z.string().max(100),
+              level: z.enum(['blocks', 'notice']),
+              app: z.string().max(100).optional(),
+              reason: z.string().max(2000),
+            })
+            .strict(),
+        ),
+      })
+      .strict(),
+  })
+  .strict();
+export type OperationsView = z.infer<typeof OperationsViewSchema>;
+
 export const OPTIONAL_ACTIONS = {
   ask: action({
     name: 'ask',
@@ -2096,6 +2181,22 @@ export const OPTIONAL_ACTIONS = {
     doors: ['cli'],
     path: '/v1/slots',
     mcpTool: null,
+    mutates: false,
+  }),
+  /**
+   * plan-ofs WP7b (§7.5): the effective operations, the emergency flags and their stop/resume PRs,
+   * drift and `restart-needed`. Served only while the applied tree is OFS; on a legacy install the
+   * route answers as an unbound one. Read only. Its own action: `status`, `config` and the digest do
+   * not grow (inv-X-1).
+   */
+  operations: action({
+    name: 'operations',
+    summary: 'Operations as code: effective pause, emergency stops and their PRs, drift, restart-needed',
+    input: z.object({}).strict(),
+    output: OperationsViewSchema,
+    doors: ['cli', 'mcp'],
+    path: '/v1/operations',
+    mcpTool: 'operations',
     mutates: false,
   }),
 } as const;
