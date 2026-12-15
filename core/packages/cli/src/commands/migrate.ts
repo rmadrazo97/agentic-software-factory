@@ -19,7 +19,7 @@
 // 8. with `--write`: `host.yaml` (0600) first, then the new `.factory/` replaces the legacy one in one
 //    rename, and `migrate-report.md` is written. `service.yaml` and setup state are kept (§7.2).
 // On an OFS tree it prints "already OFS" and exits 0.
-import { lstat, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
   type EffectiveConfig,
@@ -81,19 +81,53 @@ export interface MigrateOptions {
 }
 
 type Rec = Record<string, unknown>;
-const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** Every line printed passes here: masked (invariant 15) and every secret-rule match redacted. */
 const safe = (text: string): string => line(redactSecrets(mask(text)));
 
-/** A refusal: problems printed (safe), the reason on stderr, exit 1. Nothing has been written. */
+/** A refusal: problems printed (safe), the reason on stderr, then what to do; exit 1. Nothing has been written. */
 class MigrateRefused extends Error {
   constructor(
     readonly why: string,
     readonly lines: readonly string[] = [],
+    readonly next: readonly string[] = [],
   ) {
     super(why);
   }
+}
+
+/** The one line every refusal for something this release cannot carry yet ends with. */
+const LATER =
+  'stay on the legacy tree: nothing changed, and the service keeps running on it; this is supported in a later release';
+
+/**
+ * The start merge's refusals (WP6b `NOT_MERGEABLE`), by field: the legacy key that carries it, so
+ * the owner knows what to change to migrate now (dropping the feature) or to keep (staying legacy).
+ */
+const MERGE_BLOCKED_KEYS: Readonly<Record<string, string>> = {
+  hookSources: 'service.yaml deploy.hooks.sources (the inbound webhooks)',
+  chat: 'service.yaml deploy.chat (the Slack door)',
+  harnessAuthSecretName: 'models.yaml plan: api (the key route; the model key file in service.yaml)',
+};
+
+/** Profile refusals of the loaded tree, by the `x-asf` path in the problem: the legacy key it came from. */
+const PROFILE_LEGACY_KEYS: readonly (readonly [RegExp, string])[] = [
+  [/x-asf\.deployment\.pages\.([^.\s]+)\.client\.file/, 'service.yaml deploy.pages.$1.client.file'],
+  [/x-asf\.deployment\.pages\.([^.\s]+)\.file/, 'service.yaml deploy.pages.$1.file'],
+  [/x-asf\.deployment\.accept\.listen/, 'service.yaml deploy.accept.listen'],
+];
+
+/** The legacy keys a convert refusal names, with what to do for the ones the owner can fix. */
+function convertNext(problems: readonly { at: string; message: string }[]): string[] {
+  const out: string[] = [];
+  for (const p of problems) {
+    if (p.at === 'factory.yaml:spec.lanes.ask') {
+      out.push(
+        'rename the lane `ask` in .factory/factory.yaml spec.lanes (and its schedule, if any), commit, and run migrate again',
+      );
+    }
+  }
+  return out;
 }
 
 const YAML_OPTS = { lineWidth: 0 } as const;
@@ -194,7 +228,8 @@ export function reportText(o: {
     lines.push('These paths differ between the legacy and the migrated config (values are not shown):', '');
     for (const d of o.diffs) lines.push(`- \`${d}\``);
   }
-  if (o.convert) {
+  // On a parity failure nothing is replaced or written, so the report lists no tree.
+  if (o.convert && o.diffs.length === 0) {
     lines.push('', '## Legacy files replaced', '');
     for (const r of o.convert.removed) lines.push(`- \`.factory/${r}\``);
     if (o.written.length > 0) {
@@ -215,13 +250,74 @@ export function reportText(o: {
   return `${redactSecrets(mask(lines.join('\n')))}\n`;
 }
 
-/** Writes `text` to `path` atomically, 0600, refusing to replace anything that is not a regular file. */
+/**
+ * What `host.yaml` at `path` is now, against the text migrate would write. Only a missing file
+ * (ENOENT) is absent; a file that cannot be checked or read is a refusal, never overwritten.
+ */
+type HostState = { kind: 'absent' } | { kind: 'same' } | { kind: 'refuse'; why: string };
+
+async function hostStateOf(path: string, text: string): Promise<HostState> {
+  let st: Awaited<ReturnType<typeof lstat>>;
+  try {
+    st = await lstat(path);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'absent' };
+    return {
+      kind: 'refuse',
+      why: `${path} cannot be checked (${(e as NodeJS.ErrnoException).code ?? 'error'}); fix its folder's permissions and run migrate again`,
+    };
+  }
+  if (!st.isFile()) {
+    return {
+      kind: 'refuse',
+      why: `${path} is not a regular file (a link or a folder); replace it with a regular file, or move it away, and run migrate again`,
+    };
+  }
+  let existing: string;
+  try {
+    existing = await readFile(path, 'utf8');
+  } catch (e) {
+    return {
+      kind: 'refuse',
+      why: `${path} cannot be read (${(e as NodeJS.ErrnoException).code ?? 'error'}); fix its permissions and run migrate again`,
+    };
+  }
+  if (existing !== text) {
+    return { kind: 'refuse', why: `${path} exists with other content; move it away and run migrate again` };
+  }
+  if ((st.mode & 0o777) !== 0o600) {
+    return {
+      kind: 'refuse',
+      why: `${path} has mode ${(st.mode & 0o777).toString(8).padStart(3, '0')}, not 600; run \`chmod 600 ${path}\` and run migrate again`,
+    };
+  }
+  return { kind: 'same' };
+}
+
+/** Writes `text` to a new `path` atomically, 0600 (the caller checked it is absent). */
 async function writePrivateAtomic(path: string, text: string): Promise<void> {
-  const st = await lstat(path).catch(() => null);
-  if (st && !st.isFile()) throw new CliError(`${path} is not a regular file; refusing to replace it`, EXIT.refused);
   const tmp = join(dirname(path), `.${HOST_CONFIG_FILE}.${process.pid}.tmp`);
   await writeFile(tmp, text, { mode: 0o600, flag: 'wx' });
+  await chmod(tmp, 0o600);
   await rename(tmp, path);
+}
+
+/**
+ * `.factory/` must hold no uncommitted change before `--write` replaces it (the backup then is the
+ * commit too). Not a git checkout: allowed, with a warning. Null: go on.
+ */
+async function uncommittedOf(deps: CliDeps, root: string): Promise<string | null> {
+  const inside = await deps.git(root, ['rev-parse', '--is-inside-work-tree']).catch(() => null);
+  if (inside?.code !== 0 || inside.stdout.trim() !== 'true') {
+    deps.io.err(safe(`${root} is not a git checkout: the legacy ${OFS_ROOT}/ is kept only as the backup folder below`));
+    return null;
+  }
+  const st = await deps.git(root, ['status', '--porcelain', '--untracked-files=all', '--', OFS_ROOT]);
+  if (st.code !== 0) return `git status failed in ${root}; commit or stash ${OFS_ROOT}/ and run migrate again`;
+  const n = st.stdout.split('\n').filter((l) => l.trim() !== '').length;
+  return n === 0
+    ? null
+    : `${OFS_ROOT}/ has ${n} uncommitted change${n === 1 ? '' : 's'}; commit or stash them and run migrate again`;
 }
 
 interface Plan {
@@ -301,6 +397,7 @@ async function plan(deps: CliDeps, root: string, hostPath: string, o: MigrateOpt
         ? 'a URL moving into code may carry a secret (S19, §7.3)'
         : 'the legacy config cannot move without changing behaviour (§11.1 step 4)',
       e.problems.map((p) => `${p.at}${p.code ? ` ${p.code}` : ''} ${p.message}`),
+      convertNext(e.problems),
     );
   }
   const hits = scanTreeDocs(scanDocsOf(convert.tree));
@@ -347,26 +444,37 @@ async function plan(deps: CliDeps, root: string, hostPath: string, o: MigrateOpt
     host: hostParsed.data,
   });
   if (!loaded.ok) {
+    const lines = loaded.problems.map((p: SpecProblem) => formatSpecProblem(p));
+    const keys = new Set<string>();
+    for (const l of lines) {
+      for (const [re, key] of PROFILE_LEGACY_KEYS) {
+        const m = re.exec(l);
+        if (m) keys.add(m[0].replace(re, key));
+      }
+    }
     throw new MigrateRefused(
       'the migrated tree does not load as the service would apply it',
-      loaded.problems.map((p: SpecProblem) => formatSpecProblem(p)),
+      lines,
+      keys.size > 0
+        ? [LATER, ...[...keys].map((k) => `the legacy key that carries it: ${k}; remove it to migrate now without it`)]
+        : [],
     );
   }
-  const applied: Rec = JSON.parse(JSON.stringify(loaded.loaded.settings)) as Rec;
-  if (loaded.loaded.extraUsageOffConfirmedAt !== null) {
-    applied.extraUsageOffConfirmedAt = loaded.loaded.extraUsageOffConfirmedAt;
-  }
-  const harness = (convert.tree.factory.workerDefaults as Rec | undefined)?.harness;
-  const secretName = isRec(harness) && isRec(harness.auth) ? harness.auth.secretName : undefined;
-  if (typeof secretName === 'string') applied.harnessAuthSecretName = secretName;
+  const treeFiles = new Map([...tree].map(([f, t]) => [f, new TextEncoder().encode(t)]));
   let serviceB: unknown;
   try {
-    serviceB = api.mergeHostConfig(hostParsed.data, applied, deps.homeDir);
+    // The service's own appliedSettingsOf + mergeHostConfig, as apply then start compute it.
+    serviceB = api.startConfigOf(loaded.loaded, treeFiles, hostParsed.data, deps.homeDir);
   } catch (e) {
     const fields = (e as { fields?: unknown }).fields;
+    const list = Array.isArray(fields) ? fields.map(String) : [];
+    const keys = list.map((f) => MERGE_BLOCKED_KEYS[f]).filter((k): k is string => k !== undefined);
     throw new MigrateRefused(
       `the migrated install would not start: ${(e as Error).message}`,
-      Array.isArray(fields) ? fields.map((f) => `field ${String(f)}`) : [],
+      list.map((f) => `field ${f}`),
+      keys.length > 0
+        ? [LATER, ...keys.map((k) => `the legacy key that carries it: ${k}; remove it to migrate now without it`)]
+        : [],
     );
   }
 
@@ -400,24 +508,40 @@ async function plan(deps: CliDeps, root: string, hostPath: string, o: MigrateOpt
   };
 }
 
-/** Replaces `.factory/` with the new tree: built beside it, then swapped in by renames. */
-async function writeTree(root: string, p: Plan): Promise<void> {
+/** The folder the legacy `.factory/` is moved to by `--write` (beside it, kept until the owner deletes it). */
+export const LEGACY_BACKUP_PREFIX = '.factory-legacy-';
+
+/**
+ * Replaces `.factory/` with the new tree: built beside it, then swapped in by renames. The legacy
+ * tree is moved to a backup folder beside it first and is never deleted here: on a failed swap it is
+ * moved back, and when that fails too it stays in the backup. Returns the backup folder.
+ */
+async function writeTree(root: string, p: Plan, now: Date): Promise<string> {
   const base = join(root, OFS_ROOT);
+  const backup = join(root, `${LEGACY_BACKUP_PREFIX}${now.toISOString().replace(/[:.]/g, '-')}`);
   const stage = await mkdtemp(join(root, '.factory-migrate-'));
   try {
     await writeOfsFiles(stage, new Map([...p.pre].filter(([f]) => f !== 'factory.yaml')));
     await applyOfsInstall(stage, p.install, { oldFactoryYaml: null, oldLock: null, writeLock: p.writeLock });
-    const old = join(stage, 'legacy');
-    await rename(base, old);
+    await rename(base, backup);
     try {
       await rename(join(stage, OFS_ROOT), base);
     } catch (e) {
-      await rename(old, base);
+      try {
+        await rename(backup, base);
+      } catch {
+        throw new CliError(
+          `the new ${OFS_ROOT}/ could not be moved in (${(e as Error).message}), and the legacy tree could not be moved back: it is in ${backup}; move it back to ${base}`,
+          EXIT.error,
+        );
+      }
       throw e;
     }
   } finally {
+    // The stage holds only the new tree (never the legacy one).
     await rm(stage, { recursive: true, force: true });
   }
+  return backup;
 }
 
 export async function migrateCommand(deps: CliDeps, path: string | undefined, o: MigrateOptions): Promise<ExitCode> {
@@ -446,6 +570,7 @@ export async function migrateCommand(deps: CliDeps, path: string | undefined, o:
     if (!(e instanceof MigrateRefused)) throw e;
     for (const l of e.lines) deps.io.out(safe(l));
     deps.io.err(safe(`${root}: migrate refused: ${e.why}; nothing written`));
+    for (const n of e.next) deps.io.err(safe(n));
     return EXIT.refused;
   }
 
@@ -479,21 +604,33 @@ export async function migrateCommand(deps: CliDeps, path: string | undefined, o:
     deps.io.out(safe(`  write  ${hostPath} (0600; keys: ${hostKeys.join(', ')})`));
     deps.io.out(safe(`  keep   ${join(dirname(hostPath), LEGACY_SERVICE_CONFIG_FILE)}`));
     for (const l of report.trimEnd().split('\n')) deps.io.out(safe(l));
+    const host = await hostStateOf(hostPath, p.hostText);
+    if (host.kind === 'refuse') deps.io.err(safe(`warning: --write would refuse: ${host.why}`));
     return EXIT.ok;
   }
 
-  // host.yaml first: an existing one must hold the same text (a re-run after a failed write).
-  const existingHost = await readFile(hostPath, 'utf8').catch(() => null);
-  if (existingHost !== null && existingHost !== p.hostText) {
-    deps.io.err(safe(`${hostPath} exists with other content; move it away and run migrate again. Nothing written`));
+  // Nothing is written until every check passes: host.yaml's state, then .factory/'s git state.
+  const host = await hostStateOf(hostPath, p.hostText);
+  if (host.kind === 'refuse') {
+    deps.io.err(safe(`${root}: migrate refused: ${host.why}; nothing written`));
     return EXIT.refused;
   }
-  if (existingHost === null) await writePrivateAtomic(hostPath, p.hostText);
-  await writeTree(root, p);
+  const dirty = await uncommittedOf(deps, root);
+  if (dirty !== null) {
+    deps.io.err(safe(`${root}: migrate refused: ${dirty}; nothing written`));
+    return EXIT.refused;
+  }
+  if (host.kind === 'absent') await writePrivateAtomic(hostPath, p.hostText);
+  const backup = await writeTree(root, p, new Date());
   await writeFile(join(root, MIGRATE_REPORT), report);
   deps.io.out(
     safe(
-      `${OFS_ROOT}: ${written.length} files written (${p.lockSummary ? `lock v2: ${p.lockSummary}` : 'no lock: the legacy tree had none'}); ${hostPath} written; ${MIGRATE_REPORT} written`,
+      `${OFS_ROOT}: ${written.length} files written (${p.lockSummary ? `lock v2: ${p.lockSummary}` : 'no lock: the legacy tree had none'}); ${hostPath} ${host.kind === 'same' ? 'unchanged' : 'written'}; ${MIGRATE_REPORT} written`,
+    ),
+  );
+  deps.io.out(
+    safe(
+      `The legacy ${OFS_ROOT}/ is kept in ${backup}: do not commit it; delete it once the pull request merges and the service has restarted.`,
     ),
   );
   deps.io.out(

@@ -1,10 +1,13 @@
 // plan-ofs WP6c (§7.3, S19): the whole-tree secret scan.
 import { describe, expect, it } from 'vitest';
-import { redactSecrets, scanTreeDocs, secretRuleOf, urlSecretProblem } from './scan.js';
+import { redactSecrets, scanTreeDocs, secretRuleOf, URL_HIT_FIX, urlSecretProblem } from './scan.js';
 
 // Built at run time: no secret-shaped literal sits in the repo.
 const GH = `ghp_${'Ab1'.repeat(12)}`;
 const AWS = `AKIA${'Q'.repeat(16)}`;
+const OR = `sk-or-v1-${'a1'.repeat(16)}`;
+const E2B = `e2b_${'0f'.repeat(20)}`;
+const PG = `postgres://svc:${'Pw9'.repeat(4)}@db.example/asf`;
 
 const codes = (docs: Parameters<typeof scanTreeDocs>[0]) =>
   scanTreeDocs(docs).map((d) => `${d.file} ${d.path} ${d.code}`);
@@ -87,17 +90,52 @@ describe('scanTreeDocs (§7.3)', () => {
 });
 
 describe('the URL rule and the helpers', () => {
-  it('closes the WP2c gaps (#199 Q16)', () => {
-    expect(urlSecretProblem('https://h.example/ABCDEFGHIJ.KLMNOPQRSTUV')).toMatch(/long opaque path/);
-    expect(urlSecretProblem('https://h.example/ABCDEFGHIJ/KLMNOPQRSTUV')).toMatch(/long opaque path/);
+  it('closes the WP2c gaps (#199 Q16) without refusing paths of words (WP6c review)', () => {
+    expect(urlSecretProblem('https://h.example/Ab3DeFgH9j.KlMn0pQrStUv')).toMatch(/long mixed-case token/);
+    expect(urlSecretProblem('https://h.example/Ab3DeFgH9j/KlMn0pQrStUv')).toMatch(/long mixed-case token/);
+    expect(urlSecretProblem('https://h.example/ABCDEFGHIJ/KLMNOPQRSTUV')).toBeNull();
+    expect(urlSecretProblem('https://h.example/acme-tools/agentic-factory')).toBeNull();
     expect(urlSecretProblem('https://h.example/x#frag')).toBe('has a fragment');
     expect(urlSecretProblem('https://h.example/short/path')).toBeNull();
-    expect(urlSecretProblem('https://h.example/ABCDEFGHIJ/KLMNOPQRSTUV', { opaquePath: false })).toBeNull();
+    expect(urlSecretProblem('https://h.example/Ab3DeFgH9j/KlMn0pQrStUv', { opaquePath: false })).toBeNull();
   });
 
   it('secretRuleOf and redactSecrets', () => {
     expect(secretRuleOf(`a\nb ${GH}`)).toBe('forge-token');
     expect(secretRuleOf('nothing here')).toBeNull();
     expect(redactSecrets(`key ${AWS} and ${GH}`)).toBe('key [secret] and [secret]');
+  });
+
+  // WP6c review: the scan knows every token shape mask() knows, plus a sandbox key and a URL password.
+  it.each([
+    ['an OpenRouter key', OR, 'openrouter-key'],
+    ['an E2B key', E2B, 'sandbox-api-key'],
+    ['a password in a postgres URL', PG, 'url-password'],
+    ['a shorter forge token (mask shape)', `ghp_${'Ab1'.repeat(8)}`, 'github-token'],
+  ])('finds %s', (_n, value, rule) => {
+    expect(secretRuleOf(`x ${value}`)).toBe(rule);
+    expect(redactSecrets(`x ${value}`)).toMatch(/^x \[secret\]/);
+    expect(redactSecrets(`x ${value}`)).not.toContain(value.slice(0, 24));
+    const ds = scanTreeDocs([
+      { file: 'factory.yaml', value: { 'x-asf': { models: { tiers: { 'tier/standard': value } } } } },
+    ]);
+    expect(ds.map((d) => d.path)).toEqual(['x-asf.models.tiers.tier/standard']);
+    expect(JSON.stringify(ds)).not.toContain(value);
+  });
+
+  it('a URL with leading whitespace, or inside a longer string, is checked; a URL hit names both ways out', () => {
+    const ds = scanTreeDocs([
+      {
+        file: 'factory.yaml',
+        value: {
+          a: '  https://h.example/x?token=1',
+          b: 'run curl https://deploy@h.example/x then stop',
+          c: 'see https://docs.example/guide?page=2 for more',
+          d: 'see https://docs.example/guide#install for more',
+        },
+      },
+    ]);
+    expect(ds.map((d) => d.path)).toEqual(['a', 'b', 'c']);
+    expect(ds.every((d) => d.fix === URL_HIT_FIX)).toBe(true);
   });
 });

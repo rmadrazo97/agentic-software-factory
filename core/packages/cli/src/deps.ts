@@ -2,6 +2,7 @@
 // stub server, a temp home and fake prompts in tests. `bin.ts` builds the real set.
 
 import type { HostConfig, SpecApi } from '@asf/api';
+import type { LoadedFactory } from '@asf/factory';
 import type { StartDeps, StartOptions, StartOutcome } from '@asf/launcher';
 import type { validateFactory } from '@asf/spec';
 
@@ -60,8 +61,12 @@ export type SpecExplain = SpecApi['explain'];
 export interface ServiceConfigApi {
   /** `loadServiceConfig`: `service.yaml` read (0600 checks) and parsed, the object start runs on. */
   loadServiceConfig(path: string, home: string): Promise<unknown>;
-  /** `mergeHostConfig`: `host.yaml` + the applied code half → the same object (§7.1a). Throws a refusal. */
-  mergeHostConfig(host: HostConfig, applied: Readonly<Record<string, unknown>>, home: string): unknown;
+  /**
+   * The object start runs on after an OFS apply: the service's own `appliedSettingsOf` over the
+   * loaded tree (its `factory.yaml` files give the key route's secret name), then `mergeHostConfig`
+   * with `host.yaml` (§7.1a). Throws the merge's refusal.
+   */
+  startConfigOf(loaded: LoadedFactory, files: ReadonlyMap<string, Uint8Array>, host: HostConfig, home: string): unknown;
 }
 
 export interface GitResult {

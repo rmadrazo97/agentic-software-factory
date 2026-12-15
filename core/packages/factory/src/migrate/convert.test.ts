@@ -513,7 +513,7 @@ describe('convertLegacy: the host split (§7.1, §7.2, §7.3)', () => {
       'a long opaque path segment',
       { pages: { ours: { url: 'https://pages.example/AbCdEfGhIjKlMnOpQrStUv' } } },
       'x-asf.deployment.pages.ours.url',
-      'has a long opaque path (≥20 token characters, separators ignored)',
+      'has a path segment with a long opaque run (≥20 token characters)',
     ],
     [
       'a dump endpoint with userinfo',
@@ -531,26 +531,53 @@ describe('convertLegacy: the host split (§7.1, §7.2, §7.3)', () => {
     expect(err).toBeInstanceOf(ConvertError);
     const p = (err as ConvertError).problems.filter((x) => x.code === 'url-secret');
     expect(p).toEqual([
-      { at, message: `a URL moved into code ${why} (§7.3); it may carry a secret`, code: 'url-secret' },
+      {
+        at,
+        message: `a URL moved into code ${why} (§7.3), so it may carry a secret; if it does, keep it on the host, else drop the userinfo, query or fragment, or shorten the path`,
+        code: 'url-secret',
+      },
     ]);
     expect(JSON.stringify((err as ConvertError).problems)).not.toMatch(/pw@|token=abc|AbCdEf|k:s@/);
   });
 
-  it('the URL rule passes plain URLs and short paths', () => {
+  it('the URL rule passes plain URLs, short paths and paths of words', () => {
     expect(urlSecretProblem('https://accept.example/callback')).toBeNull();
     expect(urlSecretProblem('https://pages.example/v1/short-seg')).toBeNull();
     expect(urlSecretProblem('not a url')).toBeNull();
+    // WP6c review: per segment, as §7.3 says; a path of words is no token.
+    expect(urlSecretProblem('https://pages.example/v1/short-seg_19chars0')).toBeNull();
+    expect(urlSecretProblem('https://github.com/acme-tools/agentic-factory')).toBeNull();
+    expect(urlSecretProblem('https://docs.example/report.final.version.pdf')).toBeNull();
+    expect(urlSecretProblem('https://docs.example/guides/getting-started/install')).toBeNull();
   });
 
-  // WP6c (#199 Q16, read fail-closed): the gaps of the WP2c rule are closed.
+  // §7.3: a segment with a run of ≥20 token characters.
   it.each([
     ['a long segment', 'https://pages.example/a/ABCDEFGHIJKLMNOPQRST'],
     ['a run before a dot', 'https://pages.example/a/ABCDEFGHIJKLMNOPQRSTUV.json'],
-    ['a run split by a dot', 'https://pages.example/ABCDEFGHIJ.KLMNOPQRSTUV'],
-    ['a run split across segments', 'https://pages.example/ABCDEFGHIJ/KLMNOPQRSTUV'],
-    ['a run split by a percent-escape', 'https://pages.example/ABCDEFGHIJ%2FKLMNOPQRSTUV'],
+    ['a long word segment', 'https://pages.example/a/abcdefghijklmnopqrstuv'],
   ])('the URL rule refuses %s', (_n, url) => {
-    expect(urlSecretProblem(url)).toBe('has a long opaque path (≥20 token characters, separators ignored)');
+    expect(urlSecretProblem(url)).toBe('has a path segment with a long opaque run (≥20 token characters)');
+  });
+
+  // WP2c #199 Q16: a token split by separators, caught when the joined run looks random.
+  it.each([
+    ['a run split by a dot', 'https://pages.example/Ab3DeFgH9j.KlMn0pQrStUv'],
+    ['a run split across segments', 'https://pages.example/Ab3DeFgH9j/KlMn0pQrStUv'],
+    ['a run split by a percent-escape', 'https://pages.example/Ab3DeFgH9j%2FKlMn0pQrStUv'],
+  ])('the URL rule refuses %s', (_n, url) => {
+    expect(urlSecretProblem(url)).toBe(
+      'has a path that joins into a long mixed-case token (≥20 characters across separators)',
+    );
+  });
+
+  it('pack pins: the path is a repository, and ssh://git@ is allowed as git@host:owner/repo is', () => {
+    expect(urlSecretProblem('https://github.com/acme/AbCdEfGhIjKlMnOpQrStUv', { repository: true })).toBeNull();
+    expect(urlSecretProblem('ssh://git@github.com/acme/tools', { repository: true })).toBeNull();
+    expect(urlSecretProblem('ssh://git@github.com/acme/tools')).toBe('has userinfo');
+    expect(urlSecretProblem('ssh://git:pw@github.com/acme/tools', { repository: true })).toBe('has userinfo');
+    expect(urlSecretProblem('https://u@github.com/acme/tools', { repository: true })).toBe('has userinfo');
+    expect(urlSecretProblem('https://github.com/acme/tools?ref=x', { repository: true })).toBe('has a query');
   });
 
   it('the URL rule refuses a fragment, an empty query and userinfo', () => {

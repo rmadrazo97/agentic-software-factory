@@ -141,12 +141,16 @@ export function secretPathsToBindingNames(config: unknown): unknown {
  * binding name. Secret file paths stay paths, so each binding's file is compared where it lands.
  * WP6c: `deploy.ask: {}` is dropped, because `{}` and a left-out `ask` are one value to the service
  * (`DeployAskConfigSchema`: Ask on); the start merge writes an enabled ask automation as left out.
+ * WP6c review: a `deploy` whose every key is null (the start merge's `{sandbox: null, proxy: null}`
+ * for a cloud install with neither), a null one, and none (the legacy file with no deploy block) are
+ * one value, and all three normalise to none.
  */
 export function normaliseForParity(config: unknown): unknown {
   const c = foldMcpAuthMode(config);
   if (!isObj(c)) return c;
+  if (isObj(c.deploy) && isObj(c.deploy.ask) && Object.keys(c.deploy.ask).length === 0) delete c.deploy.ask;
+  if (c.deploy === null || (isObj(c.deploy) && Object.values(c.deploy).every((v) => v === null))) delete c.deploy;
   const d = c.deploy;
-  if (isObj(d) && isObj(d.ask) && Object.keys(d.ask).length === 0) delete d.ask;
   const sources = isObj(d) && isObj(d.hooks) && Array.isArray(d.hooks.sources) ? (d.hooks.sources as Obj[]) : [];
   for (const src of sources) if (typeof src.secret === 'string') src.secret = hookSecretName(String(src.name));
   return c;

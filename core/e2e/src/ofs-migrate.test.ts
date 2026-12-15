@@ -6,8 +6,10 @@
 //
 // §11.1's precondition is played first: the legacy pins are bumped to the R1 tag (and a legacy lock is
 // rewritten by the legacy `factory install --update`), so migration changes no pack version.
+
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HostConfigSchema, LEGACY_DEPLOY_KEYS, LOCAL_FILES, type Repo } from '@asf/api';
@@ -172,9 +174,24 @@ const OUTCOME: Readonly<Record<string, 'migrates' | RegExp>> = {
   openrouter: /would not start: .*workerDefaults\.harness\.auth\.secretName/,
   'order-lost': /would not start: .*webhooks/,
   'security-scan': /would not start: .*webhooks/,
-  // Parity: the legacy service.yaml has no deploy block, and the merge writes {sandbox: null, proxy: null}.
-  'v01-fixture': /differs from the legacy one in 1 place/,
+  // No deploy block: the merge writes {sandbox: null, proxy: null}, one value with none (WP6c review).
+  'v01-fixture': 'migrates',
 };
+
+/** What a refusal tells the owner to do next (stderr, after the reason): WP6c review item 6. */
+const LATER =
+  /stay on the legacy tree: nothing changed, and the service keeps running on it; this is supported in a later release/;
+const NEXT: Readonly<Record<string, readonly RegExp[]>> = {
+  'cloud-e2b-seat': [LATER, /the legacy key that carries it: service\.yaml deploy\.pages\.client\.file/],
+  'e2e-x1-anthropic-api': [LATER, /the legacy key that carries it: models\.yaml plan: api/],
+  'key-route': [LATER, /the legacy key that carries it: models\.yaml plan: api/],
+  openrouter: [LATER, /the legacy key that carries it: models\.yaml plan: api/],
+  'order-lost': [LATER, /the legacy key that carries it: service\.yaml deploy\.hooks\.sources/],
+  'security-scan': [LATER, /the legacy key that carries it: service\.yaml deploy\.hooks\.sources/],
+};
+
+/** The legacy backup folders `--write` left beside `.factory/`. */
+const backups = (): string[] => readdirSync(control).filter((n) => n.startsWith('.factory-legacy-'));
 
 describe('ofs-migrate: every corpus entry (plan, write, idempotence)', () => {
   it('every corpus entry has an expected outcome', () => {
@@ -196,13 +213,15 @@ describe('ofs-migrate: every corpus entry (plan, write, idempotence)', () => {
       if (want !== 'migrates') {
         expect(planned, printed()).toBe(1);
         expect(err.join('\n')).toMatch(want as RegExp);
+        for (const next of NEXT[name] ?? []) expect(err.join('\n')).toMatch(next);
         out.length = 0;
         err.length = 0;
         // --write refuses the same way; a parity failure writes only the report, never the tree.
         expect(await migrate(p, '--write')).toBe(1);
         expect(tree(join(control, '.factory'))).toEqual(legacyTree);
         expect(tree(cfg).has('host.yaml')).toBe(false);
-        expect(tree(control).has('migrate-report.md')).toBe(name === 'v01-fixture');
+        expect(tree(control).has('migrate-report.md')).toBe(false);
+        expect(backups()).toEqual([]);
         return;
       }
       expect(planned, printed()).toBe(0);
@@ -232,6 +251,14 @@ describe('ofs-migrate: every corpus entry (plan, write, idempotence)', () => {
       expect(readFileSync(p.servicePath, 'utf8')).toBe(p.serviceText);
       const report = readFileSync(join(control, 'migrate-report.md'), 'utf8');
       expect(report).toContain('equal on both sides');
+      // The legacy tree is kept, whole, in a backup folder beside the new one, and the output says where.
+      const [backup] = backups();
+      expect(backups()).toHaveLength(1);
+      expect(tree(join(control, backup as string))).toEqual(legacyTree);
+      expect(out.join('\n')).toContain(`The legacy .factory/ is kept in ${join(control, backup as string)}`);
+      expect(out.join('\n')).toContain(`${p.hostPath} written`);
+      // Not a git checkout: allowed, with a warning.
+      expect(err.join('\n')).toContain('is not a git checkout');
 
       // Idempotent: an OFS tree is "already OFS", and nothing changes.
       out.length = 0;
@@ -251,25 +278,6 @@ describe('ofs-migrate: every corpus entry (plan, write, idempotence)', () => {
   );
 });
 
-describe('ofs-migrate: the parity-failure report (§11.1 step 6)', () => {
-  it('a config that would change is never written: the report names the paths, never a value', async () => {
-    const p = await place('v01-fixture');
-    const legacyTree = tree(join(control, '.factory'));
-    expect(await migrate(p, '--write')).toBe(1);
-    expect(out).toContain('parity: service.deploy differs');
-    expect(err.join('\n')).toMatch(
-      /differs from the legacy one in 1 place; the tree is not written \(see migrate-report\.md\)/,
-    );
-    // Nothing of the migration is written but the report.
-    expect(tree(join(control, '.factory'))).toEqual(legacyTree);
-    expect(tree(cfg).has('host.yaml')).toBe(false);
-    const report = readFileSync(join(control, 'migrate-report.md'), 'utf8');
-    expect(report).toContain('- `service.deploy`');
-    // The section names the path, never the values on either side (`null`, `{sandbox: null, …}`).
-    expect(report.slice(0, report.indexOf('## Legacy files'))).not.toMatch(/null|sandbox|proxy/);
-  }, 120_000);
-});
-
 describe('ofs-migrate: the parity-failure report through a seam', () => {
   it('a merged config that differs in one value is refused with its path, and nothing but the report is written', async () => {
     const p = await place('local-default');
@@ -281,7 +289,7 @@ describe('ofs-migrate: the parity-failure report through a seam', () => {
       ...d,
       loadServiceConfigApi: async () => ({
         ...real,
-        mergeHostConfig: (h, a, hm) => ({ ...(real.mergeHostConfig(h, a, hm) as object), dailyRunCap: 999 }),
+        startConfigOf: (l, f, h, hm) => ({ ...(real.startConfigOf(l, f, h, hm) as object), dailyRunCap: 999 }),
       }),
     };
     expect(
@@ -294,7 +302,151 @@ describe('ofs-migrate: the parity-failure report through a seam', () => {
     const report = readFileSync(join(control, 'migrate-report.md'), 'utf8');
     expect(report).toContain('- `service.dailyRunCap`');
     expect(report).not.toMatch(/999|500/);
+    // Nothing was replaced or written, so the report lists no tree (WP6c review item 7).
+    expect(report).not.toContain('## Legacy files replaced');
+    expect(report).not.toContain('## OFS tree');
+    expect(backups()).toEqual([]);
   }, 120_000);
+});
+
+describe('ofs-migrate: host.yaml is never overwritten or trusted loose (WP6c review items 1 and 2)', () => {
+  /** A first --write, then the legacy tree back from its backup, so --write runs again over the same host.yaml. */
+  async function writtenOnce(): Promise<{ p: Placed; hostText: string }> {
+    const p = await place('local-default');
+    expect(await migrate(p, '--write'), printed()).toBe(0);
+    const hostText = readFileSync(p.hostPath, 'utf8');
+    await rm(join(control, '.factory'), { recursive: true });
+    await rename(join(control, backups()[0] as string), join(control, '.factory'));
+    await rm(join(control, 'migrate-report.md'));
+    out.length = 0;
+    err.length = 0;
+    return { p, hostText };
+  }
+  const legacyStill = () =>
+    expect(readFileSync(join(control, '.factory', 'factory.yaml'), 'utf8')).not.toMatch(/^x-asf:/m);
+
+  it('an identical host.yaml at 0600 is left as it is, and the output says unchanged', async () => {
+    const { p, hostText } = await writtenOnce();
+    expect(await migrate(p, '--write'), printed()).toBe(0);
+    expect(out.join('\n')).toContain(`${p.hostPath} unchanged`);
+    expect(readFileSync(p.hostPath, 'utf8')).toBe(hostText);
+  }, 120_000);
+
+  it('an identical host.yaml with loose permissions is refused with the chmod to run; plan warns', async () => {
+    const { p } = await writtenOnce();
+    await chmod(p.hostPath, 0o644);
+    expect(await migrate(p), printed()).toBe(0);
+    expect(err.join('\n')).toContain(
+      `warning: --write would refuse: ${p.hostPath} has mode 644, not 600; run \`chmod 600 ${p.hostPath}\``,
+    );
+    err.length = 0;
+    expect(await migrate(p, '--write')).toBe(1);
+    expect(err.join('\n')).toContain(`run \`chmod 600 ${p.hostPath}\` and run migrate again; nothing written`);
+    expect(statSync(p.hostPath).mode & 0o777).toBe(0o644);
+    legacyStill();
+  }, 120_000);
+
+  it('a host.yaml that is a link, even to the same text, is refused and left alone', async () => {
+    const { p, hostText } = await writtenOnce();
+    const target = join(cfg, 'elsewhere.yaml');
+    await writeFile(target, hostText, { mode: 0o600 });
+    await rm(p.hostPath);
+    await symlink(target, p.hostPath);
+    expect(await migrate(p, '--write')).toBe(1);
+    expect(err.join('\n')).toContain(`${p.hostPath} is not a regular file`);
+    expect(readFileSync(target, 'utf8')).toBe(hostText);
+    legacyStill();
+  }, 120_000);
+
+  it('a host.yaml with other content is refused; plan warns', async () => {
+    const { p } = await writtenOnce();
+    await writeFile(p.hostPath, 'other: 1\n', { mode: 0o600 });
+    expect(await migrate(p), printed()).toBe(0);
+    expect(err.join('\n')).toContain(`warning: --write would refuse: ${p.hostPath} exists with other content`);
+    err.length = 0;
+    expect(await migrate(p, '--write')).toBe(1);
+    expect(readFileSync(p.hostPath, 'utf8')).toBe('other: 1\n');
+    legacyStill();
+  }, 120_000);
+
+  it.skipIf(process.getuid?.() === 0)(
+    'an unreadable host.yaml is refused, never treated as absent and overwritten',
+    async () => {
+      const p = await place('local-default');
+      await writeFile(p.hostPath, 'mine: 1\n', { mode: 0o600 });
+      await chmod(p.hostPath, 0o000);
+      try {
+        expect(await migrate(p, '--write')).toBe(1);
+        expect(err.join('\n')).toContain(`${p.hostPath} cannot be read (EACCES)`);
+      } finally {
+        await chmod(p.hostPath, 0o600);
+      }
+      expect(readFileSync(p.hostPath, 'utf8')).toBe('mine: 1\n');
+      legacyStill();
+      expect(backups()).toEqual([]);
+    },
+    120_000,
+  );
+});
+
+describe('ofs-migrate: --write keeps the legacy tree and refuses uncommitted changes (WP6c review item 5)', () => {
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', control, ...args], {
+      env: { PATH: process.env.PATH ?? '', HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+      encoding: 'utf8',
+    });
+  async function committed(): Promise<Placed> {
+    const p = await place('local-default');
+    git('init', '-q', '-b', 'main');
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '.factory');
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'legacy');
+    return p;
+  }
+
+  it('an uncommitted change in .factory/ refuses --write; nothing is written', async () => {
+    const p = await committed();
+    const fy = join(control, '.factory', 'factory.yaml');
+    await writeFile(fy, `${readFileSync(fy, 'utf8')}# edited\n`);
+    const legacyTree = tree(join(control, '.factory'));
+    expect(await migrate(p, '--write')).toBe(1);
+    expect(err.join('\n')).toContain('.factory/ has 1 uncommitted change; commit or stash them and run migrate again');
+    expect(tree(join(control, '.factory'))).toEqual(legacyTree);
+    expect(tree(cfg).has('host.yaml')).toBe(false);
+    expect(backups()).toEqual([]);
+  }, 120_000);
+
+  it('an untracked file in .factory/ refuses --write too', async () => {
+    const p = await committed();
+    await cp(join(control, '.factory', 'skills', 'style'), join(control, '.factory', 'skills', 'style-copy'), {
+      recursive: true,
+    });
+    expect(await migrate(p, '--write')).toBe(1);
+    expect(err.join('\n')).toContain('uncommitted change');
+  }, 120_000);
+
+  it('a clean checkout writes, with no warning, and keeps the legacy tree in the backup folder', async () => {
+    const p = await committed();
+    const legacyTree = tree(join(control, '.factory'));
+    expect(await migrate(p, '--write'), printed()).toBe(0);
+    expect(err.join('\n')).not.toContain('is not a git checkout');
+    expect(tree(join(control, backups()[0] as string))).toEqual(legacyTree);
+  }, 120_000);
+});
+
+describe('ofs-migrate: an unexpected error is masked and redacted (WP6c review item 7)', () => {
+  it('a token in an unexpected error message is never printed', async () => {
+    const p = await place('local-default');
+    const token = `ghp_${'Xy5'.repeat(12)}`;
+    const broken: CliDeps = {
+      ...deps(),
+      loadServiceConfigApi: async () => {
+        throw new Error(`boom near ${token}`);
+      },
+    };
+    expect(await main(['migrate', '--control-repo', p.controlRepo, '--host', p.hostPath], broken)).not.toBe(0);
+    expect(err.join('\n')).toContain('factory: unexpected error: boom near');
+    expect(printed()).not.toContain(token);
+  }, 60_000);
 });
 
 describe('ofs-migrate: S19 (a planted secret is refused, and its value is never printed or written)', () => {
@@ -421,6 +573,17 @@ describe('ofs-migrate: S19 (a planted secret is refused, and its value is never 
     }
   }, 60_000);
 
+  it('an OpenRouter key in models.yaml tiers (a shape only mask knew) is refused (WP6c review item 3)', async () => {
+    const p = await place('local-default');
+    const models = join(control, '.factory', 'models.yaml');
+    const key = `sk-or-v1-${'c3'.repeat(16)}`;
+    await writeFile(models, `provider: anthropic\nplan: seat\ntiers: { tier/standard: ${key} }\n`);
+    await expectRefusedWithoutLeak(p, models, key, /holds a secret value \(S19\)/);
+    expect(out.join('\n')).toContain(
+      '.factory/models.yaml:3 secret-in-tree a value matches the secret rule openrouter-key',
+    );
+  }, 60_000);
+
   it.each(SERVICE_ROWS.map((k) => [k]))(
     'service.yaml %s',
     async (key) => {
@@ -519,6 +682,27 @@ describe('ofs-migrate: a restart between migrate --write and the merge keeps eve
       'alerts-c',
       'gh-events',
     ]);
+  }, 120_000);
+});
+
+describe('ofs-migrate: a refusal the owner can fix says how (WP6c review item 6)', () => {
+  it('a schedule lane named ask collides with the Ask automation: rename the lane', async () => {
+    const p = await place('security-scan');
+    const fy = join(control, '.factory', 'factory.yaml');
+    const f = parse(await readFile(fy, 'utf8')) as { spec: { lanes: Record<string, unknown> } };
+    for (const l of ['logs-none', 'logs-one', 'scripts-two']) delete f.spec.lanes[l];
+    f.spec.lanes.ask = f.spec.lanes['weekly-audit'];
+    delete f.spec.lanes['weekly-audit'];
+    await writeFile(fy, stringify(f));
+    const svc = parse(p.serviceText) as { deploy: Record<string, unknown> };
+    delete svc.deploy.hooks;
+    delete svc.deploy.credentials;
+    await writeFile(p.servicePath, stringify(svc), { mode: 0o600 });
+    expect(await migrate(p)).toBe(1);
+    expect(out.join('\n')).toContain('factory.yaml:spec.lanes.ask');
+    expect(err.join('\n')).toContain(
+      'rename the lane `ask` in .factory/factory.yaml spec.lanes (and its schedule, if any), commit, and run migrate again',
+    );
   }, 120_000);
 });
 

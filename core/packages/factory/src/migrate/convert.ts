@@ -831,7 +831,13 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
   for (const [root, v] of moved) {
     for (const [at, url] of urlsIn(v, root)) {
       const why = urlSecretProblem(url);
-      if (why) problems.add(at, `a URL moved into code ${why} (§7.3); it may carry a secret`, 'url-secret');
+      if (why) {
+        problems.add(
+          at,
+          `a URL moved into code ${why} (§7.3), so it may carry a secret; if it does, keep it on the host, else drop the userinfo, query or fragment, or shorten the path`,
+          'url-secret',
+        );
+      }
     }
   }
 

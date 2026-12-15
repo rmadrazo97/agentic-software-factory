@@ -129,7 +129,8 @@ export function realDeps(): CliDeps {
       const c = await import('@asf/service/config');
       return {
         loadServiceConfig: (path, home) => c.loadServiceConfig(path, home),
-        mergeHostConfig: (host, applied, home) => c.mergeHostConfig(host, applied as never, home),
+        startConfigOf: (loaded, files, host, home) =>
+          c.mergeHostConfig(host, c.appliedSettingsOf(loaded, c.harnessAuthSecretNameOf(files)), home),
       };
     },
     git: makeGit(env),

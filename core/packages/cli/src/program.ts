@@ -6,6 +6,7 @@ import {
   AppNameSchema,
   KEY_ROUTES,
   type KeyRouteName,
+  mask,
   NO_ACCEPTED_BRIEF_RULE,
   PERSON_CLOSE_REASONS,
   type PersonCloseReason,
@@ -19,6 +20,7 @@ import {
   type V05ActionErrorRule,
   WorkItemKeySchema,
 } from '@asf/api';
+import { redactSecrets } from '@asf/factory';
 import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import { ZodError } from 'zod';
 import { acceptCommand, assertTypedKeyPossible, requestCommand } from './commands/accept.js';
@@ -236,7 +238,8 @@ function report(deps: CliDeps, e: unknown, url: string | null): ExitCode {
     deps.io.err(`factory: cannot reach the factory service${url ? ` at ${url}` : ''}: run \`factory up\``);
     return EXIT.error;
   }
-  deps.io.err(`factory: unexpected error: ${e instanceof Error ? line(e.message) : 'unknown'}`);
+  // WP6c review: an unexpected error's message may quote an input (a config line); masked and redacted.
+  deps.io.err(`factory: unexpected error: ${e instanceof Error ? line(redactSecrets(mask(e.message))) : 'unknown'}`);
   return EXIT.error;
 }
 
