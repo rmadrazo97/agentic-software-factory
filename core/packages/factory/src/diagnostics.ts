@@ -24,6 +24,15 @@ export const FACTORY_CODES = [
   // A3 the vendored packs (§8.4, §8.6, WP4)
   'vendored-file-changed',
   'vendored-pack-invalid',
+  // A3 lock v2 and `factory install` (§8.3, §8.4, WP5; the `lock-*` row of §6.10)
+  'lock-invalid',
+  'lock-stale',
+  'lock-pack-pin',
+  'lock-pack-not-allowed',
+  'lock-ref-not-pinned',
+  'lock-pack-manifest',
+  'pack-cannot-govern',
+  'install-would-overwrite-local',
 ] as const;
 export type FactoryCode = (typeof FACTORY_CODES)[number];
 
@@ -51,6 +60,14 @@ const LAYER: Readonly<Record<FactoryCode, FactoryLayer>> = {
   'blueprint-differs': 'resolve',
   'vendored-file-changed': 'resolve',
   'vendored-pack-invalid': 'resolve',
+  'lock-invalid': 'resolve',
+  'lock-stale': 'resolve',
+  'lock-pack-pin': 'resolve',
+  'lock-pack-not-allowed': 'resolve',
+  'lock-ref-not-pinned': 'resolve',
+  'lock-pack-manifest': 'resolve',
+  'pack-cannot-govern': 'resolve',
+  'install-would-overwrite-local': 'resolve',
 };
 
 export function diag(

@@ -41,7 +41,8 @@ import { digestCommand, parseWeek } from './commands/digest.js';
 import { explainCommand, parseRef, parseTarget, parseWouldAccept, type WouldAccept } from './commands/explain.js';
 // AU-20: `factory explain-feature <key> [--open]`.
 import { explainFeatureCommand } from './commands/explain-feature.js';
-import { installCommand } from './commands/install.js';
+import { initCommand } from './commands/init.js';
+import { installAnyCommand } from './commands/install-ofs.js';
 import { instancesCommand, pickInstance } from './commands/instances.js';
 import { briefCommand, onboardCommand } from './commands/items.js';
 import { loginCommand, logoutCommand, startCommand, upCommand } from './commands/local.js';
@@ -561,7 +562,18 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     .argument('[path]', 'a repo root holding .factory/, or the .factory folder', '.')
     .option('--frozen', 'fail on a missing, stale or tampered lock; write nothing')
     .option('--update', 'fetch packs.core at its ref and rewrite the lock')
-    .action(run(async (path: string, o: { frozen?: boolean; update?: boolean }) => installCommand(deps, path, o)));
+    .action(run(async (path: string, o: { frozen?: boolean; update?: boolean }) => installAnyCommand(deps, path, o)));
+
+  // plan-ofs WP5: a new control repo's `.factory/` as an OFS tree, with its packs installed.
+  program
+    .command('init')
+    .description(
+      'Write a new .factory/ (an Open Factory Spec tree) from setup’s answers and install its packs; local, with your own git',
+    )
+    .argument('[path]', 'the control repo’s root (it must not hold a .factory/ yet)', '.')
+    .requiredOption('--from-answers <json>', 'the answers file (JSON) setup writes')
+    .option('--no-lock', 'write the vendored files without factory.lock (a lock-less tree)')
+    .action(run(async (path: string, o: { fromAnswers: string; lock: boolean }) => initCommand(deps, path, o)));
 
   program
     .command('start')

@@ -28,6 +28,7 @@
   },
   "dependencies": {
     "@asf/api": "workspace:*",
+    "@asf/factory": "workspace:*",
     "@asf/launcher": "workspace:*",
     "@asf/ofs": "workspace:*",
     "@asf/shadowing": "workspace:*",

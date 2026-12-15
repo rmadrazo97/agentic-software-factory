@@ -2,6 +2,8 @@
 // the profile table (A2) and the fixed layout and path rules (A3, §4.1). It never imports
 // `@asf/service`; its dependencies are ajv, ajv-formats and zod.
 
+// plan-ofs WP5: packs.allow, lock v2 and `factory install` (the pure half).
+export { BUILT_IN_PACKS_ALLOW, FACTORY_REPO_URL, isPlainPackUrl, packsAllowOf, packUrlAllowed } from './allow.js';
 export type { BlueprintFragment } from './blueprint.js';
 export {
   BLUEPRINT_DIFFERS_FIX,
@@ -15,6 +17,22 @@ export type { FactoryCode, FactoryDiagnostic, FactoryLayer, Severity } from './d
 export { FACTORY_CODES, hasErrors } from './diagnostics.js';
 export type { LayoutInput } from './fixed.js';
 export { AUTOMATION_NAME_RE, checkLayout, DNS_LABEL_RE, ROOT_FILES, UNSUPPORTED_DIRS } from './fixed.js';
+export type { FetchedPack, InstallPlan, PackPin, PlanResult } from './install.js';
+export { checkPins, frozenDifferences, planInstall, textBytes } from './install.js';
+export type { FactoryLockV2, ReadLockResult } from './lock.js';
+export {
+  formatLock,
+  isSafeRelPath,
+  isShaRef,
+  isTagRef,
+  isVendoredShape,
+  LOCK_FILE,
+  LOCK_PACK_ORDER,
+  LOCK_VERSION,
+  lockListed,
+  PINNED_REF,
+  readLock,
+} from './lock.js';
 export type { PackCheckProblem } from './pack-check.js';
 export { checkVendoredPacks, SYNTHETIC_RUNNER, syntheticFactory } from './pack-check.js';
 export type {

@@ -496,6 +496,8 @@ describe('one catalogue (inv-28)', () => {
       'vm',
       // AU-20: `explain-feature` reads the GET route `/v1/items/<key>/explain` (no service action).
       'explain-feature',
+      // plan-ofs WP5: `init` writes a new .factory/ and installs its packs, locally (no service action).
+      'init',
     ];
     // v1.x ASK (wave 1): `ask`, an optional action (`OPTIONAL_ACTIONS`), shown in the help.
     // V1 plan, item 7: `undo` (`UNDO_ACTION`), the CLI's only, on no list of the catalogue.

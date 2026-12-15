@@ -45,6 +45,12 @@
     },
     {
       "path": "../packages/factory"
+    },
+    {
+      "path": "../packages/cli"
+    },
+    {
+      "path": "../packages/ofs"
     }
   ]
 }
