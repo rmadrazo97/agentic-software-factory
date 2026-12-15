@@ -31,9 +31,11 @@ export const ASF_PREDICATES = {
     'The service may not merge this head by itself (tier full-review or approve-merge without auto-merge, or an onboarding or Program route), so a person approves it.',
   // ---- triage and spec ----
   'asf:declined': 'The draft was not accepted: a person cancelled the item, or the draft or its accept wait expired.',
-  'asf:change-requested': 'A person asked for a change to the draft brief (adjust with a note): triage runs again.',
+  'asf:change-requested':
+    'A person asked for a change to the draft brief (adjust with a note), or answered its questions on the tracker: triage runs again.',
   'asf:route-spec-or-program': "The accepted brief's route is spec or program: the run's first step is a spec step.",
-  'asf:route-direct-or-brief': "The accepted brief's route is direct or brief: the run's first step is a build step.",
+  'asf:route-direct-or-brief':
+    "The accepted brief's route is direct or brief and it is not an undo: the run's first step is a build step.",
   'asf:questions-asked':
     'The spec step asked questions (its one round): the run waits for the answers, then the spec step runs again.',
   'asf:route-program':
@@ -44,33 +46,36 @@ export const ASF_PREDICATES = {
   'asf:event-run-conflict-steps-left':
     'An event run whose pull request a conflict holds (see asf:conflict-steps-left), with a conflict step left.',
   'asf:conflict-steps-left':
-    'A conflict holds the pull request (it conflicts with its base and conflict fixes are on: conflictSteps, fixSteps or the autopilot) and the conflict budget has a step left; with none left it waits for a person.',
+    'A conflict holds the pull request (it conflicts with its base and conflict fixes are on: conflictSteps, fixSteps or the autopilot), the run is not an undo and the conflict budget has a step left; else it waits for a person.',
   'asf:event-run-checks-failed-fix-steps-left':
     'An event run with no conflict holding its pull request, whose CI checks all finished with a failure, and its checks fix budget has a step left.',
   'asf:checks-failed-fix-steps-left':
-    "No conflict holds the pull request, the CI checks all finished with at least one failure, and the run's checks fix budget has a step left.",
+    'No conflict holds the pull request, the CI checks all finished with at least one failure, the run is not an undo, and its checks fix budget has a step left.',
   'asf:checks-failed-no-fix-steps-left':
-    'No conflict holds the pull request, the CI checks all finished with a failure and the checks fix budget is spent: the run fails (checks).',
+    'No conflict holds the pull request, the CI checks all finished with a failure, and the checks fix budget is spent or the run is an undo: the run fails (checks).',
   'asf:checks-passed':
     'No conflict holds the pull request, CI is green (or showed no check past the grace time) and the verify step reported or was parked: the run waits for its merge.',
   // ---- the review agent (entered from the review wait) ----
   'asf:event-run-review-asked-fixes-fix-steps-left':
     'An event run whose review agent asked for changes (findings at fixOn severity, or criteria verify left open), in its one round, with the review fix budget left.',
   'asf:review-asked-fixes-fix-steps-left':
-    'The review agent asked for changes (findings at fixOn severity, or criteria verify left open), in its one round, with the review fix budget left.',
+    'The review agent asked for changes (findings at fixOn severity, or criteria verify left open), in its one round, the run is not an undo, and the review fix budget has a step left.',
   'asf:review-done':
     "The review agent's try on this head is recorded (a verdict, a request no fix can take, or it gave up): the run waits for its merge.",
   // ---- the merge wait ----
-  'asf:merged-or-closed': 'The pull request was merged (by the service or a person) or closed unmerged: the run ends.',
+  'asf:pull-request-merged-or-closed':
+    'The forge shows the pull request merged (by a person) or closed unmerged: the run ends, before anything else is read.',
   'asf:head-moved': 'Someone else pushed the branch: the new head waits for CI and is verified again.',
   'asf:event-run-change-requested-fix-steps-left':
     'An event run with no conflict holding its pull request, whose owner requested changes, with the review fix budget left.',
   'asf:change-requested-fix-steps-left':
-    "No conflict holds the pull request, the owner requested changes on its head, and the run's review fix budget has a step left.",
+    'No conflict holds the pull request, the owner requested changes on its head, the run is not an undo, and its review fix budget has a step left.',
   'asf:change-requested-no-fix-steps-left':
-    'No conflict holds the pull request, the owner requested changes and the fix budget is spent: the run fails (checks or review) or hands over to a follow-up item (followUpOnExhausted).',
+    'No conflict holds the pull request, the owner requested changes, and the fix budget is spent or the run is an undo: the run fails (checks or review) or hands over to a follow-up item (followUpOnExhausted).',
   'asf:review-agent-on':
     "No conflict holds the pull request, the owner's latest review neither approves its head nor asks for changes, and the review agent is on for this route and has not reviewed this head.",
+  'asf:service-merged':
+    "The service merged the pull request: the owner approved its head, or auto-merge took it after the review agent's turn.",
 } as const satisfies Readonly<Record<`asf:${string}`, string>>;
 
 export type AsfPredicate = keyof typeof ASF_PREDICATES;

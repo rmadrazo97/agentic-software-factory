@@ -81,6 +81,23 @@ describe('plan-ofs §6.5: each stage composes its kit (KIT_COMPOSITION, SESSION_
       ]);
     });
 
+    it('a security scan stage that is not the add-on kit', () => {
+      const sec = join(tmp, 'security', 'ofs', 'blueprint.yaml');
+      const text = readFileSync(sec, 'utf8');
+      writeFileSync(
+        sec,
+        text.replace(
+          'compose: [prompt, body, "skill:security-scan"]',
+          'compose: [prompt, body, "skill:security-log-triage"]',
+        ),
+      );
+      writeFileSync(fragment, original);
+      expect(buildOfs(tmp).problems).toEqual([
+        'security: stage scan-scanner composes ["prompt","body","skill:security-log-triage"]; its kit is ["prompt","body","skill:security-scan"]',
+      ]);
+      writeFileSync(sec, text);
+    });
+
     it("a stage's prompt file", () => {
       writeFileSync(
         fragment,
@@ -123,5 +140,18 @@ describe('plan-ofs §8.2: the synthetic-tree check (O1-O5, A1, A2, A3)', () => {
     // A stage file the blueprint names, gone.
     const { 'stages/scan.md': _scan, ...noScan } = good;
     expect(checkVendoredPacks(noScan, ['core', 'security']).map((d) => d.code)).toContain('prompt-file-missing');
+  });
+
+  it('reads the synthetic tree through A4 and A5 (guardrails and the effective configuration)', () => {
+    const packs = [pack('core'), pack('security')];
+    const good = vendored(packs);
+    expect(checkVendoredPacks(good, ['core', 'security'])).toEqual([]);
+    // A4: a scan stage whose worker names no agent has no lane agent (the fixture's scan automation).
+    const worker = 'workers/scanner/worker.md';
+    const unstaffed = (good[worker] as string).replace(/\n {2}agentRef: [^\n]+/, '');
+    expect(unstaffed).not.toBe(good[worker]);
+    expect(
+      checkVendoredPacks({ ...good, [worker]: unstaffed }, ['core', 'security']).map((d) => `${d.code} ${d.file}`),
+    ).toContain('guardrail.automation-lane automations/scan-scanner/automation.md');
   });
 });

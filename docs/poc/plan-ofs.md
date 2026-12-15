@@ -1050,6 +1050,8 @@ Each row has a notice in `factory explain` and a test.
 | the `lock-*` codes of WP5: `lock-invalid` (lock v2 unreadable, v1, or listing a path no pack vendors), `lock-stale` (`install --frozen`: a difference), `lock-pack-pin`, `lock-pack-not-allowed`, `lock-ref-not-pinned` (a branch), `lock-pack-manifest` (`pack.ofs.yaml` name, requires or version) | resolve | as named |
 | `foreign-extension`, `unsupported-in-profile` (+ the leaf) | subset | remove it |
 | the existing guardrail rules (kept verbatim) | guardrails | as today |
+| `guardrail.model-auth`, `guardrail.alert-caps`, `guardrail.schedule-cron`, `guardrail.schedules-max`, `guardrail.live-steps-mode`, `guardrail.local-client-work`, `guardrail.app-name-duplicate`, `guardrail.automation-lane` (WP2b: §5.5, §6.6, S5, S27) | guardrails | as named |
+| `required-in-v0.1` (WP2b: a value §5.9 copies that no schema requires: the `development` automation and its `maxOpenPRs`, the runners' `limits.{maxTurns, timeoutMinutes}`, the merge tiers' size fields; on a key route `limits.maxBudgetUsd` and `ceilings.maxBudgetUsd`) | subset | as named |
 | `legacy-format` (notice), `legacy-format-removed`, `legacy-format-downgrade`, `moved-to-code`, `host-not-migrated`, `codeowners-changed`, `restart-needed` (notice) | — | as named |
 
 ## 7. Everything as code
