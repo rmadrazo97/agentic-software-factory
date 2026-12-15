@@ -171,8 +171,8 @@ export function toolsFor(
   mayRaise = false,
   sandboxTools: readonly SandboxToolName[] = [],
   withAsk = false,
-  withSettings = false,
   withOperations = false,
+  withSettings = false,
 ): DoorTool[] {
   if (principal.kind === 'run') {
     if (endpoint !== 'mcp') return [];

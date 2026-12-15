@@ -250,8 +250,8 @@ function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps
     false,
     [],
     askServed(deps),
-    settingsServed(deps),
     operationsServed(deps),
+    settingsServed(deps),
   );
   const server = new Server(MCP_SERVER_INFO, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => {
@@ -266,8 +266,8 @@ function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps
             extra.mayRaise,
             extra.sandbox,
             askServed(deps),
-            settingsServed(deps),
             operationsServed(deps),
+            settingsServed(deps),
           )
         : tools;
     return {

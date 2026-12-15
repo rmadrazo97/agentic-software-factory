@@ -34,7 +34,7 @@ beforeEach(() => {
 });
 
 const names = (p: Principal, e: 'mcp' | 'session', withSettings: boolean) =>
-  toolsFor(p, e, invoker, false, [], false, withSettings).map((t) => t.name);
+  toolsFor(p, e, invoker, false, [], false, false, withSettings).map((t) => t.name);
 
 describe('settings_propose (§7.6)', () => {
   it('listed only to an owner on /mcp while served; never on /session or to a run token', () => {
