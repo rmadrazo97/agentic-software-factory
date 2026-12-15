@@ -70,6 +70,11 @@ export type ApiClient = {
    */
   settingsPropose?(input: OptionalActionInput<'settingsPropose'>): Promise<OptionalActionOutput<'settingsPropose'>>;
   /**
+   * plan-ofs WP7b: `operations`, an optional action served only while the applied tree is OFS;
+   * elsewhere the call answers `not-found`. Optional here so a hand-made client need not carry it.
+   */
+  operations?(input: OptionalActionInput<'operations'>): Promise<OptionalActionOutput<'operations'>>;
+  /**
    * V1 plan, item 7: `undo` (`UNDO_ACTION`). A service that does not serve it answers `not-found`.
    * Optional here so a hand-made client need not carry it.
    */
@@ -187,6 +192,9 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
       post(OPTIONAL_ACTIONS.settingsPropose as unknown as Def, input) as Promise<
         OptionalActionOutput<'settingsPropose'>
       >,
+    // plan-ofs WP7b: operations as code (served only on an OFS install).
+    operations: (input: OptionalActionInput<'operations'>) =>
+      post(OPTIONAL_ACTIONS.operations as unknown as Def, input) as Promise<OptionalActionOutput<'operations'>>,
     // V1 plan, item 7.
     undo: (input: UndoInput) => post(UNDO_ACTION as unknown as Def, input) as Promise<UndoOutput>,
   } as Record<string, unknown>;

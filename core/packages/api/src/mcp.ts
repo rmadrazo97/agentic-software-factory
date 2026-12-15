@@ -215,6 +215,16 @@ export interface McpDoorOptions {
   ) => Promise<OptionalActionOutput<'settingsPropose'>>;
   /** Whether `settingsPropose` is served now (the applied tree is OFS); false: the tool is not listed. */
   settingsOn?: () => boolean;
+  /**
+   * plan-ofs WP7b: the `operations` tool's handler (the service's optional action, in process), to
+   * an owner on `/mcp` only. Absent: the tool is not listed (X-1).
+   */
+  operations?: (
+    input: OptionalActionInput<'operations'>,
+    caller: InvokeCaller,
+  ) => Promise<OptionalActionOutput<'operations'>>;
+  /** Whether `operations` is served now (the applied tree is OFS); false: the tool is not listed. */
+  operationsOn?: () => boolean;
 }
 
 // ---- v0.6 (plan-v0.6 §3.4, §5; request ahead-v06-seatbox 2): the four sandbox tools ----

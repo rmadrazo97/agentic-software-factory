@@ -16,6 +16,7 @@ import {
   type NoChangeKind,
   type NoChangeNext,
   noChangeLine,
+  type OperationsView,
   RUN_FAIL_CHECK_LINES,
   type SlotsView,
   type VmToolchainsView,
@@ -134,6 +135,50 @@ export async function slotsOf(client: ApiClient): Promise<SlotsView | null> {
   }
 }
 
+/** plan-ofs WP7b: the optional `operations` action, read as advice beside another command. */
+export type OperationsRead =
+  | { kind: 'served'; view: OperationsView }
+  /** `not-found` (or a client without the action): a legacy install. Nothing more is printed. */
+  | { kind: 'legacy' }
+  /** Any other error, or no answer within the timeout: said in one neutral line. */
+  | { kind: 'unreadable' };
+
+/** Review of #213: what a command prints when the advisory `operations` read fails (exit unchanged). */
+export const OPERATIONS_UNREADABLE_LINE = 'operations could not be read; see `factory operations`';
+
+/** How long a command waits for the advisory `operations` read. */
+export const OPERATIONS_ADVICE_TIMEOUT_MS = 3000;
+
+/**
+ * plan-ofs WP7b: the `operations` answer beside `pause`, `kill`, `resume` and `status`. Only
+ * `not-found` means legacy; any other failure, or no answer within `timeoutMs`, is `unreadable`.
+ * Never throws.
+ */
+export async function readOperations(
+  client: ApiClient,
+  timeoutMs = OPERATIONS_ADVICE_TIMEOUT_MS,
+): Promise<OperationsRead> {
+  const read = client.operations;
+  if (!read) return { kind: 'legacy' };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<OperationsRead>((resolve) => {
+    timer = setTimeout(() => resolve({ kind: 'unreadable' }), timeoutMs);
+    timer.unref?.();
+  });
+  const answer = read
+    .call(client, {})
+    .then((view): OperationsRead => ({ kind: 'served', view }))
+    .catch(
+      (e: unknown): OperationsRead =>
+        e instanceof ApiError && e.code === 'not-found' ? { kind: 'legacy' } : { kind: 'unreadable' },
+    );
+  try {
+    return await Promise.race([answer, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ---- AU-16 ----
 /**
  * The item's latest `brief.classified` row as one line (kind, effective risk, the service's floor and
@@ -238,6 +283,7 @@ export async function statusCommand(
     if (s.kind !== 'factory') throw new CliError('the service answered status without health');
     // AU-11 (#18): with more than one instance, the first line names this one and its ports.
     const first = o.json ? null : await instanceStatusLine(deps);
+    const ops: OperationsRead = o.json ? { kind: 'legacy' } : await readOperations(client);
     if (first) deps.io.out(first);
     // AU-7: the toolchain line, from the optional `vmToolchains` action (served only on the PoC VM;
     // the `--json` answer stays `status`'s own).
@@ -245,8 +291,15 @@ export async function statusCommand(
     deps.io.out(
       o.json
         ? JSON.stringify(s, null, 2)
-        : renderFactoryStatus(s, (await vmToolchainsOf(client))?.check, await slotsOf(client)),
+        : renderFactoryStatus(
+            s,
+            (await vmToolchainsOf(client))?.check,
+            await slotsOf(client),
+            // plan-ofs WP7b: restart-needed, stops and drift, only while `operations` is served (OFS).
+            ops.kind === 'served' ? ops.view : null,
+          ),
     );
+    if (!o.json && ops.kind === 'unreadable') deps.io.out(OPERATIONS_UNREADABLE_LINE);
     // Exit 0 even when a check is not ok: the checks are shown, and setup runs this as its last step.
     return EXIT.ok;
   }

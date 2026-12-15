@@ -180,6 +180,8 @@ describe('ASK', () => {
       'slots',
       // plan-ofs WP7c (§7.5)
       'settingsPropose',
+      // plan-ofs WP7b
+      'operations',
     ]);
     expect(ACTION_NAMES).not.toContain('ask');
     expect(Object.values(ACTIONS).map((a) => a.path)).not.toContain('/v1/ask');

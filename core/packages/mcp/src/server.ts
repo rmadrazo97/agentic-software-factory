@@ -224,6 +224,11 @@ function settingsServed(deps: DoorDeps): boolean {
   return !!deps.settingsPropose && deps.settingsOn?.() === true;
 }
 
+/** plan-ofs WP7b: `operations` is wired, and on now (the applied tree is OFS). */
+function operationsServed(deps: DoorDeps): boolean {
+  return !!deps.operations && deps.operationsOn?.() === true;
+}
+
 /** The tool a call names. `raise` and the sandbox tools check the step themselves, so they are not "unknown". */
 function calledTool(
   principal: Principal,
@@ -238,7 +243,16 @@ function calledTool(
 }
 
 function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps): Server {
-  const tools = toolsFor(principal, endpoint, deps.invoke, false, [], askServed(deps), settingsServed(deps));
+  const tools = toolsFor(
+    principal,
+    endpoint,
+    deps.invoke,
+    false,
+    [],
+    askServed(deps),
+    settingsServed(deps),
+    operationsServed(deps),
+  );
   const server = new Server(MCP_SERVER_INFO, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     // `raise` and the sandbox tools are listed only while the token's step is running and may call them.
@@ -253,6 +267,7 @@ function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps
             extra.sandbox,
             askServed(deps),
             settingsServed(deps),
+            operationsServed(deps),
           )
         : tools;
     return {
@@ -366,6 +381,8 @@ export async function startMcpDoor(opts: McpDoorOptions): Promise<McpDoor> {
     ...(opts.askOn ? { askOn: opts.askOn } : {}),
     settingsPropose: opts.settingsPropose ?? null,
     ...(opts.settingsOn ? { settingsOn: opts.settingsOn } : {}),
+    operations: opts.operations ?? null,
+    ...(opts.operationsOn ? { operationsOn: opts.operationsOn } : {}),
     onAuth: safeOnAuth(opts.onAuth),
     onRunCall: safeOnRunCall(opts.onRunCall),
     ...oauthDeps(opts),
