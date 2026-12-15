@@ -103,6 +103,13 @@ describe('plan-ofs §7.2: HostConfigSchema', () => {
     ).toEqual([]);
     expect(errs({ ...HOST, hooks: { listen: { host: '127.0.0.1', port: 7464 }, sources: [] } })).not.toEqual([]);
     expect(errs({ ...HOST, redactor: { url: 'http://presidio.internal:5002', kind: 'presidio' } })).not.toEqual([]);
+    expect(
+      errs({
+        ...HOST,
+        redactor: { url: 'http://presidio.internal:5002', anonymizerUrl: 'http://presidio.internal:5001' },
+      }),
+    ).toEqual([]);
+    expect(errs({ ...HOST, hooks: { listen: { host: '127.0.0.1', port: 7464, extra: 1 } } })).not.toEqual([]);
   });
 
   it('trust lists take origins, buckets and repositories only', () => {

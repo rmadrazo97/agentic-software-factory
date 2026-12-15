@@ -1,7 +1,14 @@
 // plan-ofs WP6a (§10 S23, S25): a service secret never reaches a run or an unlisted host, and trust
 // anchors are host-only. Names and fake destinations only; no secret value exists in this file.
+import { SERVICE_SECRET_USES } from '@asf/api';
 import { describe, expect, it } from 'vitest';
-import { checkHostTrust, checkSecretBindings, checkTrustAnchorsInCode, type HostBindingView } from './host-checks.js';
+import {
+  checkHostTrust,
+  checkSecretBindings,
+  checkTrustAnchorsInCode,
+  type HostBindingView,
+  SERVICE_ONLY_USES,
+} from './host-checks.js';
 
 const SECRETS: Readonly<Record<string, HostBindingView>> = {
   NPM_READ_TOKEN: { use: 'run', hosts: ['registry.npmjs.org'] },
@@ -124,5 +131,11 @@ describe('plan-ofs S25: trust anchors are host-only', () => {
     expect(
       checkHostTrust({ openrouter: { upstream: { slug: 'anthropic' } } }, { modelUpstreams: ['anthropic'] }),
     ).toEqual([]);
+  });
+});
+
+describe('plan-ofs §7.3: one list of service-secret uses', () => {
+  it('SERVICE_ONLY_USES equals @asf/api SERVICE_SECRET_USES', () => {
+    expect([...SERVICE_ONLY_USES].sort()).toEqual([...SERVICE_SECRET_USES].sort());
   });
 });

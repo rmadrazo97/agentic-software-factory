@@ -482,6 +482,15 @@ export async function loadHostConfig(path: string, home: string = homedir()): Pr
     }
     throw new ServiceConfigError('invalid', `host config invalid: ${fields.join(', ')}`, fields);
   }
+  // Ported from `loadServiceConfig`: optional in the schema (tests build configs without it), required
+  // to start, because without the identity-only client every accept is refused.
+  if (!r.data.identityApp) {
+    throw new ServiceConfigError(
+      'invalid',
+      'host config invalid: identityApp (the identity-only GitHub client; run scripts/poc-setup.sh)',
+      ['identityApp'],
+    );
+  }
   return r.data;
 }
 

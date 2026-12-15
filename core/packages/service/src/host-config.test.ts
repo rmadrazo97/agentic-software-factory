@@ -5,7 +5,8 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type FactoryFormat, HOST_MOVED_KEYS, HostConfigSchema } from '@asf/api';
-import { StoreFormatError } from '@asf/store';
+import { migrate, StoreFormatError, StoreRoleError } from '@asf/store';
+import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { stringify } from 'yaml';
 import {
@@ -113,6 +114,17 @@ describe('plan-ofs §7.2: loadHostConfig', () => {
     expect(e.message).not.toContain('77');
   });
 
+  it('identityApp is required to start, as in service.yaml', async () => {
+    const { identityApp: _, ...noIdentity } = HOST;
+    const d = await folder({ 'host.yaml': noIdentity });
+    const e = await refusal(loadHostConfig(join(d, 'host.yaml')));
+    expect(e.code).toBe('invalid');
+    expect(e.fields).toEqual(['identityApp']);
+    expect(e.message).toBe(
+      'host config invalid: identityApp (the identity-only GitHub client; run scripts/poc-setup.sh)',
+    );
+  });
+
   it('a legacy secret path names its binding (a host rename, not code)', async () => {
     const d = await folder({ 'host.yaml': { ...HOST, apiTokenPath: '/nonexistent/fake-api-token' } });
     const e = await refusal(loadHostConfig(join(d, 'host.yaml')));
@@ -183,6 +195,18 @@ describe('plan-ofs §7.2: the applied format picks the host file', () => {
       Object.assign(new Error('relation'), { code: '42P01' }),
       'postgres',
       'Postgres is not reachable or not migrated',
+    ],
+    [
+      'no grant on factory_state',
+      Object.assign(new Error('permission denied'), { code: '42501' }),
+      'postgres',
+      'Postgres is not reachable or not migrated',
+    ],
+    [
+      'a login that is not the service role',
+      new StoreRoleError('store connections must run as asf_service'),
+      'postgres',
+      'Postgres is not reachable or the login is not the service role',
     ],
     [
       'a format this release does not know',
@@ -328,5 +352,61 @@ describe('plan-ofs §7.1a: the refinement ports (host-only rules, today’s mess
       secrets: { ...HOST.secrets, SLACK_DOOR_TOKEN: { file: HOST.secrets.ASF_API_TOKEN.file, use: 'door-slack' } },
     });
     expect(messages(host)).toContain('each door reads its own token file');
+  });
+});
+
+// ---- the real store read: main() with @asf/store's readFactoryFormat on real Postgres ----
+
+const baseUrl = process.env.DATABASE_URL;
+/** The service refuses a password in its URL; a CI password goes to PGPASSWORD (as main.test.ts). */
+const urlFor = (db: string) => {
+  const u = new URL(baseUrl ?? '');
+  if (u.password) process.env.PGPASSWORD = decodeURIComponent(u.password);
+  u.password = '';
+  u.pathname = `/${db}`;
+  return u.toString();
+};
+async function admin(url: string, sql: string): Promise<void> {
+  const c = new pg.Client({ connectionString: url });
+  await c.connect();
+  try {
+    await c.query(sql);
+  } finally {
+    await c.end();
+  }
+}
+
+describe.skipIf(!baseUrl)('plan-ofs §7.2: main() reads factory_state.format from the real store', () => {
+  const dbName = `asf_wp6a_main_${Date.now().toString(36)}`;
+  let dbUrl = '';
+  beforeAll(async () => {
+    await admin(urlFor('postgres'), `CREATE DATABASE ${dbName}`);
+    dbUrl = urlFor(dbName);
+    await migrate({ databaseUrl: dbUrl });
+  }, 60_000);
+  afterAll(async () => {
+    if (baseUrl) await admin(urlFor('postgres'), `DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
+  });
+
+  it('no format column: legacy, so start goes past the format read to wiring (no postgres refusal)', async () => {
+    const d = await folder({ 'service.yaml': { ...LEGACY, postgres: { url: dbUrl } } });
+    const e = await main(['--config', join(d, 'service.yaml')]).then(
+      async (svc) => {
+        await svc.stop();
+        return null;
+      },
+      (x: unknown) => x,
+    );
+    // The fake App key does not exist, so wiring refuses; what matters is that the store read passed.
+    expect(e).not.toMatchObject({ name: 'ServiceStartError', code: 'postgres' });
+    expect(e).toMatchObject({ name: 'ServiceConfigError', message: 'file not found: /nonexistent/fake-app.pem' });
+  });
+
+  it('format ofs (column added by hand, as WP6b will): start refuses for the missing host.yaml', async () => {
+    await admin(dbUrl, "ALTER TABLE factory_state ADD COLUMN format text; UPDATE factory_state SET format = 'ofs'");
+    const d = await folder({ 'service.yaml': { ...LEGACY, postgres: { url: dbUrl } } });
+    const e = await refusal(main(['--config', join(d, 'service.yaml')]));
+    expect(e.code).toBe('missing');
+    expect(e.message).toContain('factory migrate --write');
   });
 });

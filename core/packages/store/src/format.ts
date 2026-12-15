@@ -16,8 +16,10 @@ export class StoreFormatError extends Error {
 /** `factory_state.format` through one service-role connection: `legacy` unless it says `ofs`. */
 export async function readFactoryFormat(databaseUrl: string): Promise<FactoryFormat> {
   const client = new pg.Client(serviceClientConfig(databaseUrl));
-  await client.connect();
+  // A connection dropped mid-read must surface as this call's rejection, never an unhandled 'error'.
+  client.on('error', () => undefined);
   try {
+    await client.connect();
     const role = await client.query<{ role: string }>('SELECT current_user AS role');
     if (role.rows[0]?.role !== SERVICE_ROLE) throw new StoreRoleError(`store connections must run as ${SERVICE_ROLE}`);
     const r = await client.query<{ format: string | null }>(

@@ -306,11 +306,22 @@ export const HostConfigSchema = z
     listen: DeployListenSchema.optional(),
     /** Row 26: the inbound endpoint's listener (the sources are `webhooks/*.yaml`). */
     hooks: z
-      .object({ listen: z.object({ host: z.string().min(1).max(255), port: z.number().int().min(1).max(65535) }) })
+      .object({
+        listen: z.object({ host: z.string().min(1).max(255), port: z.number().int().min(1).max(65535) }).strict(),
+      })
       .strict()
       .optional(),
-    /** Row 31: the Presidio Analyzer's URL (the switch and settings are `x-asf.deployment.redactor`). */
-    redactor: z.object({ url: PresidioRedactorConfigSchema.shape.url }).strict().optional(),
+    /**
+     * Row 31: the Presidio Analyzer's URL and the optional Anonymizer's (both receive pre-redaction
+     * text, so both are data destinations the host binds; the switch and settings are code).
+     */
+    redactor: z
+      .object({
+        url: PresidioRedactorConfigSchema.shape.url,
+        anonymizerUrl: PresidioRedactorConfigSchema.shape.anonymizerUrl,
+      })
+      .strict()
+      .optional(),
     // ---- §7.3 ----
     secrets: SecretBindingsSchema.default({}),
   })
@@ -424,7 +435,7 @@ const DEPLOY_KEY_HOMES: Readonly<Record<string, MovedKey | null>> = {
   accept: code(28, 'factory.yaml x-asf.deployment.accept'),
   schedules: code(29, 'automations/<lane>/automation.md schedule.cron'),
   ask: code(30, 'automations/ask/automation.md (asf/question_asked)'),
-  redactor: code(31, 'factory.yaml x-asf.deployment.redactor (url: host.yaml redactor.url)'),
+  redactor: code(31, 'factory.yaml x-asf.deployment.redactor (url, anonymizerUrl: host.yaml redactor)'),
   chat: code(24, 'factory.yaml integrations[type=slack].x-asf.door'),
 };
 
@@ -460,7 +471,6 @@ export const HOST_MOVED_KEYS: Readonly<Record<string, MovedKey>> = (() => {
     'proxy.envoyDigest': code(12, 'factory.yaml x-asf.deployment.proxy.envoyDigest'),
     'hooks.sources': code(26, 'webhooks/<name>.yaml'),
     'redactor.kind': code(31, 'factory.yaml x-asf.deployment.redactor.kind'),
-    'redactor.anonymizerUrl': code(31, 'factory.yaml x-asf.deployment.redactor.anonymizerUrl'),
     'redactor.timeoutMs': code(31, 'factory.yaml x-asf.deployment.redactor.timeoutMs'),
     'redactor.maxChars': code(31, 'factory.yaml x-asf.deployment.redactor.maxChars'),
     'redactor.fields': code(31, 'factory.yaml x-asf.deployment.redactor.fields'),
