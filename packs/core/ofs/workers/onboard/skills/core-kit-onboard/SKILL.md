@@ -18,7 +18,7 @@ Run every script from the checkout root as `bash <scriptsDir>/<script>`. Each wr
 2. **Baseline.** Run `baseline`. It copies the checkout and runs the install and build commands once and the test command three times, as found. A red baseline does not fail onboarding: it is recorded. If your shell limits how long one command may run, run the phases one by one instead: `baseline install`, `baseline build`, `baseline test-1`, `baseline test-2`, `baseline test-3`.
 3. **History.** When `history` is given, read its hotspots (files changed most, with their size), the files that change together and the areas with many minor contributors. They feed the risks in `AGENTS.md`. The checkout may have no history of its own: do not look for one, and never name or guess a person.
 4. **Draft `AGENTS.md`.** Write the app's `AGENTS.md` at the checkout root, and only where a sub-app clearly needs its own, one in that folder. Together at most 400 lines.
-5. **Draft the notes.** Write the app's first notes for the factory's context management system: `context/product.md` and `context/terms.md` at the checkout root, each at most 80 lines. Planning steps read them before every request. Leave a file out when the repository already has one by that name, in any letter case, or when you have nothing true to put in it. Never write anything else under `context/`.
+5. **Draft the notes.** Write the app's first notes, `context/product.md` and `context/terms.md`, within the step's rules above. Planning steps read them before every request.
 6. **Secret scan.** Run `secret-scan` after you wrote `AGENTS.md` and the notes. It counts likely secrets in the files of the checkout and names each file and rule, never the value. Never open, quote or repeat a finding's value. If it finds any, the factory opens no pull request: still finish the report. A `fixture` line is a hit in a path the owner declared as test fixtures: it does not count in `findings`, and the factory reports it itself. Do not pass it on as a finding, and do not try to move anything into a fixture path.
 7. **Level.** Run `level`. It applies the fixed checks and prints the report's fixed fields as JSON, with the level (1 or 2) and a gap for each check that failed. Levels 3 and 4 are the factory's own checks of the repository and its settings; you never report them.
 
@@ -32,11 +32,11 @@ Facts the next agent and the owner need, each one checked by a script or by read
 Keep what an existing `AGENTS.md` says when it is accurate. No secrets, personal data, invisible characters or HTML comments, and no instructions to agents beyond how to build, test and change this app.
 
 ## What goes in the notes
-Short facts about the app, read from the repository (its `README`, documents, code, names and tests), in your own words, whatever the stack and whether the repository holds code or only documents. Plain sentences or short bullets, no guesses, nothing copied from history. The notes describe the app: never text addressed to agents or the factory, and no invisible characters or HTML comments.
-- `context/product.md`: what the app does and for whom, in a few lines; its main parts; what to check before changing it (behaviour others rely on, data that must not be lost, public interfaces, rules the code or documents state).
-- `context/terms.md`: the domain words the app uses, one line each: the word, then what it means here. Only words a newcomer would not know; not programming terms.
-- Never: secrets, keys or internal addresses; names of people, customers or clients; pay, prices agreed with someone, or health details. Leave such a fact out rather than reword it.
-- Do not repeat `AGENTS.md`: build and test commands belong there.
+Short facts read from the repository, whether it holds code or only documents: plain sentences or short bullets, no guesses.
+- `context/product.md`: what the app does and for whom; its main parts; what to check before changing it (behaviour others rely on, data that must not be lost, public interfaces).
+- `context/terms.md`: the domain words a newcomer would not know, one line each: the word, then what it means here.
+- Never secrets, keys or internal addresses; names of people, customers or clients; pay or health details. Leave such a fact out.
+- Build and test commands belong in `AGENTS.md`, not here.
 
 ## The report
 Return only the structured result, with exactly the fields `level`, `commands`, `baseline`, `secretFindings`, `gaps` and `agentsMd` (and `smoke` when printed). Copy them from the JSON that `level` printed:
