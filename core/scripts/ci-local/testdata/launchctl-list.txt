@@ -1,7 +1,8 @@
 PID	Status	Label
 -	0	com.apple.SafariHistoryServiceAgent
-412	0	com.asf.ci-slot-1
--	78	com.asf.ci-slot-2
--	0	com.asf.ci-slot-10
+412	0	com.asf.ci-slot-3
+-	78	com.asf.ci-slot-4
+-	0	com.asf.ci-slot-34
+-	0	com.asf.ci-slot-03
 533	0	com.asf.service
--	-9	com.asf.ci-slot-1.old
+-	-9	com.asf.ci-slot-3.old

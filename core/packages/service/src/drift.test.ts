@@ -14,6 +14,8 @@ import {
   logAppDrift,
   onlyRulesetsProblems,
   RULESETS_RULE,
+  RULESETS_UNREADABLE_RULE,
+  rulesetsBackoffMs,
   SLOTS_RULE,
   slotsProblem,
   startupDriftNotices,
@@ -105,18 +107,46 @@ describe('controlRulesetsProblems (the control repo, at apply)', () => {
     ]);
   });
 
-  it('fails closed: a forge without the reads, a read that throws', async () => {
-    expect((await controlRulesetsProblems({}, CONTROL)).map((p) => p.rule)).toEqual([RULESETS_RULE]);
+  it('fails closed as rulesets-unreadable: a forge without the reads, a read that throws; no probe after a failed or weaker read', async () => {
+    expect((await controlRulesetsProblems({}, CONTROL)).map((p) => p.rule)).toEqual([RULESETS_UNREADABLE_RULE]);
+    const probes: string[] = [];
     const throwing = {
       defaultBranch: () => Promise.reject(new Error('down')),
       branchRules: () => Promise.reject(new Error('down')),
-      probeRefCreate: () => Promise.reject(new Error('down')),
+      probeRefCreate: async (_r: Repo, ref: string) => {
+        probes.push(ref);
+        return 'refused' as const;
+      },
     };
     const r = await controlRulesetsProblems(throwing, CONTROL);
-    expect(r.map((p) => p.message)).toEqual([
-      "the control repo's live protection is weaker than committed: the default branch rules could not be read",
-      "the control repo's live protection is weaker than committed: the branch-creation rule could not be checked",
+    expect(r.map((p) => [p.rule, p.message])).toEqual([
+      [
+        RULESETS_UNREADABLE_RULE,
+        "the control repo's live protection could not be checked: the default branch rules could not be read",
+      ],
     ]);
+    forge.setBranchRules(CONTROL, 'main', { ...FAKE_DEFAULT_RULES, codeOwnerReview: false });
+    const weak = await controlRulesetsProblems(
+      {
+        ...forge,
+        defaultBranch: forge.defaultBranch.bind(forge),
+        branchRules: forge.branchRules.bind(forge),
+        probeRefCreate: throwing.probeRefCreate,
+      },
+      CONTROL,
+    );
+    expect(weak.map((p) => p.rule)).toEqual([RULESETS_RULE]);
+    expect(probes).toEqual([]);
+    const probeDown = {
+      defaultBranch: forge.defaultBranch.bind(forge),
+      branchRules: async () => ({ ...FAKE_DEFAULT_RULES }),
+      probeRefCreate: () => Promise.reject(new Error('down')),
+    };
+    expect((await controlRulesetsProblems(probeDown, CONTROL)).map((p) => p.rule)).toEqual([RULESETS_UNREADABLE_RULE]);
+  });
+
+  it('backoff between rules checks of a held commit: 1, 2, 5, then 15 minutes', () => {
+    expect([0, 1, 2, 3, 4, 50].map(rulesetsBackoffMs)).toEqual([60_000, 120_000, 300_000, 900_000, 900_000, 900_000]);
   });
 
   it('onlyRulesetsProblems: true only for a refusal made of rulesets-weaker problems', async () => {
@@ -124,6 +154,7 @@ describe('controlRulesetsProblems (the control repo, at apply)', () => {
     const drift = await controlRulesetsProblems(forge, CONTROL);
     expect(onlyRulesetsProblems(drift)).toBe(true);
     expect(onlyRulesetsProblems([])).toBe(false);
+    expect(onlyRulesetsProblems(await controlRulesetsProblems({}, CONTROL))).toBe(true);
     expect(
       onlyRulesetsProblems([...drift, { ...(drift[0] as (typeof drift)[number]), rule: 'codeowners-changed' }]),
     ).toBe(false);
@@ -158,6 +189,17 @@ describe('appDriftNotices (app-installation, app-repo rulesets): notices only', 
     expect(n).toEqual([
       { check: RULESETS_RULE, app: 'shop', reason: 'force pushes are not blocked' },
       { check: APP_INSTALLATION_RULE, app: 'zed', reason: 'the App is not installed on the repository' },
+    ]);
+  });
+
+  it("only the forge's not-found reads as not installed; any other error is an unreadable installation", async () => {
+    const down = {
+      installation: () => Promise.reject(new Error('rate limited')),
+      defaultBranch: forge.defaultBranch.bind(forge),
+      branchRules: forge.branchRules.bind(forge),
+    };
+    expect(await appDriftNotices(down, config({ shop: APP }), CONTROL)).toEqual([
+      { check: APP_INSTALLATION_RULE, app: 'shop', reason: 'the installation could not be read' },
     ]);
   });
 

@@ -1,8 +1,9 @@
 # This repository's own CI runner slots on the owner's Mac (plan-ofs §7.1 row 2, §7.7; docs/ci-local-runner.md).
-# `ci-local.sh apply` renders the base VM and one launchd agent per slot (com.asf.ci-slot-<n>) from this file;
+# `slots` lists the slot numbers (com.asf.ci-slot-<n>; this Mac runs 3 and 4). `ci-local.sh apply` renders the base
+# VM and one launchd agent per slot from this file;
 # `ci-local.sh check` reports any drift from it and exits non-zero. The user name and paths come from the
 # environment, never from here. A strict subset of YAML: these keys only, one value per line.
-slots: 2
+slots: [3, 4]
 labels: [asf-ci]
 runner:
   version: 2.339.0

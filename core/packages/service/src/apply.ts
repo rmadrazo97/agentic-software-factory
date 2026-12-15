@@ -60,7 +60,13 @@ import {
   type ServiceLogger,
 } from './context.js';
 import { unregisteredCredentialProblems } from './credentials/index.js';
-import { controlRulesetsProblems, onlyRulesetsProblems, type RulesetsForge } from './drift.js';
+import {
+  controlRulesetsProblems,
+  onlyRulesetsProblems,
+  RULESETS_RULE,
+  type RulesetsForge,
+  rulesetsBackoffMs,
+} from './drift.js';
 import { loadMap, mapConfigProblems, mapOn } from './mounts.js';
 import { packsAllowOf } from './packs/allow.js';
 import { reviewKitNotice } from './review/kit-notice.js'; // autonomy review fixes (C-L5)
@@ -130,6 +136,8 @@ export interface ApplyDeps {
    * half it merged. Absent: the format is read from the store on the first new commit.
    */
   startedWith?: { format: FactoryFormat; settings: AppliedSettings | null };
+  /** plan-ofs WP7d: milliseconds now, for the rules-check backoff. Absent: `Date.now`. */
+  now?: () => number;
 }
 
 export interface RefreshResult {
@@ -215,6 +223,14 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
   let knownFormat: FactoryFormat | null = deps.startedWith?.format ?? null;
   let currentFormat: FactoryFormat = 'legacy';
   let restartKeys: readonly string[] = [];
+  // plan-ofs WP7d: the version held only for the control repo's live rules, and when to check again.
+  let heldForRules: {
+    commit: string;
+    v: Extract<Awaited<ReturnType<typeof validateOfs>>, { ok: true }>;
+    attempt: number;
+    nextAt: number;
+  } | null = null;
+  const clock = deps.now ?? (() => Date.now());
 
   async function logPack(event: 'pack.applied' | 'pack.refused', data: { commit: string } | { check: PackRefusal }) {
     try {
@@ -555,7 +571,11 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
   }
 
   async function refreshOfs(commit: string, state: FactoryState): Promise<RefreshResult> {
-    const v = await validateOfs(commit, state.modelMap);
+    // plan-ofs WP7d: a commit held only for the control repo's live rules is not validated again
+    // (no upstream fetch that could replace the retryable refusal); only the rules are, with backoff.
+    const held = heldForRules !== null && heldForRules.commit === commit ? heldForRules : null;
+    if (held && clock() < held.nextAt) return { applied: false, commit, problems: lastProblems };
+    const v = held ? held.v : await validateOfs(commit, state.modelMap);
     if (!v.ok) {
       const result = await refuse(commit, v.problems, state.lastFailedCommit === commit);
       if (current === null && !restored && state.appliedCommit !== null && state.appliedCommit !== commit) {
@@ -569,6 +589,9 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     if (state.appliedCommit !== commit) {
       const drift = await controlRulesetsProblems(deps.forge, deps.controlRepo);
       if (drift.length > 0) {
+        const attempt = held ? held.attempt + 1 : 0;
+        heldForRules = { commit, v, attempt, nextAt: clock() + rulesetsBackoffMs(attempt) };
+        deps.log.warn('config.held_for_rules', { rule: drift[0]?.rule ?? RULESETS_RULE, attempt });
         const result = await refuse(commit, drift, state.lastFailedCommit === commit);
         if (current === null && !restored && state.appliedCommit !== null) {
           restored = await restoreApplied(state.appliedCommit, state.modelMap);
@@ -576,6 +599,7 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
         return result;
       }
     }
+    heldForRules = null;
     if (!deps.store.setAppliedOfs) throw new Error('the store cannot record an OFS apply');
     if (state.appliedCommit !== commit || (await storedFormat()) !== 'ofs') {
       try {

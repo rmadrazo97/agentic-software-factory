@@ -95,6 +95,7 @@ export const FACTORY_CODES = [
   'restart-needed',
   // WP7d: the drift checks (§7.7).
   'rulesets-weaker',
+  'rulesets-unreadable',
   'app-installation',
   'slots',
   'secrets-bound',
@@ -193,6 +194,7 @@ const LAYER: Readonly<Record<FactoryCode, FactoryLayer>> = {
   'vendored-upstream-mismatch': 'resolve',
   'restart-needed': 'resolve',
   'rulesets-weaker': 'resolve',
+  'rulesets-unreadable': 'resolve',
   'app-installation': 'resolve',
   slots: 'resolve',
   'secrets-bound': 'resolve',

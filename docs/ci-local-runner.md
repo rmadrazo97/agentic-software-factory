@@ -52,29 +52,39 @@ owner's Mac instead.
 
 ## Set up
 
-The slots are code: `core/scripts/ci-local/runners.yaml` holds the slot count, the runner labels, the runner and
-node pins (version and sha256) and the base VM's size (plan-ofs §7.1 row 2). Change them there, by pull request.
+The slots are code: `core/scripts/ci-local/runners.yaml` holds the slot numbers (`slots: [3, 4]`, the agents this
+Mac runs), the runner labels, the runner and node pins (version and sha256) and the base VM's size (plan-ofs §7.1
+row 2). Change them there, by pull request. Run the commands from `~/asf`, the checkout the agents run.
 
 ```sh
-core/scripts/ci-local/ci-local.sh apply    # builds asf-ci-base if it is missing or its pins changed, and loads
-                                           # one launchd agent per slot (~/Library/LaunchAgents/com.asf.ci-slot-<n>.plist)
-core/scripts/ci-local/ci-local.sh check    # reports drift from runners.yaml; exits 1 on any
+core/scripts/ci-local/ci-local.sh stamp-base  # once, on a Mac whose asf-ci-base predates runners.yaml (below)
+core/scripts/ci-local/ci-local.sh apply       # builds asf-ci-base if it is missing or its pins changed, and loads
+                                              # one launchd agent per slot (~/Library/LaunchAgents/com.asf.ci-slot-<n>.plist)
+core/scripts/ci-local/ci-local.sh check       # reports drift from runners.yaml; exits 1 on any
 ```
 
+- **`stamp-base`** records that the existing `asf-ci-base` was built from `runners.yaml`'s pins and size, without
+  rebuilding it (it writes `~/.lima/asf-ci-base/asf-ci-pins`). A base built before `runners.yaml` has no stamp, and
+  `apply` would otherwise stop every slot and rebuild it: a CI outage of the length of a base build. Use it only when
+  the base really has those pins (runner 2.339.0, node 24.24.0, 3 CPUs, 6 GiB, 60 GiB when `runners.yaml` landed).
 - **`apply`** renders the base VM (`base.yaml` plus the size from `runners.yaml`) and the agents, loads new or
   changed agents with `launchctl bootstrap`, and unloads and removes the agents of slots `runners.yaml` no longer
-  has. When the pins or size change, it stops every slot first and rebuilds `asf-ci-base` (every job VM is a clone
-  of it). It writes the pins the base was built from beside it (`~/.lima/asf-ci-base/asf-ci-pins`). It then runs
-  `check`.
+  has. After each `launchctl bootout` it waits (up to 30 s) until the job is gone, and it retries a refused
+  `bootstrap`. When the pins or size change, it stops every slot first and rebuilds `asf-ci-base` (every job VM is a
+  clone of it), then writes the stamp. It then runs `check`. It refuses (exit 2) when run from a checkout other than
+  `~/asf` (or `ASF_CI_CHECKOUT`), since the agents would then run that checkout's script.
 - **`check`** reads `launchctl list`, `limactl list` and the agent files, and changes nothing. Drift is:
   - a slot's agent missing, different from `runners.yaml`, not loaded, or loaded but not running;
-  - an agent loaded or on disk for a slot `runners.yaml` does not have;
-  - `asf-ci-base` missing, or built from other pins or size. A base built before `runners.yaml` has no pin stamp
-    and counts as drift until `apply` rebuilds it.
-- The user name and paths come from the environment: `HOME`, `LIMA_HOME` and `ASF_CI_AGENTS_DIR`. The agents run
-  with the folder of the `node` that ran `apply` first on `PATH`, then Homebrew's and the system's.
-- `ci-local.sh slot <n>` still runs one slot by hand. It registers the labels its agent names, or else
-  `runners.yaml`'s.
+  - an agent loaded or on disk for a slot `runners.yaml` does not have (`com.asf.ci-slot-<digits>` only, so
+    `com.asf.ci-slot-03` is not slot 3; other names, such as a `.old` file, are never touched);
+  - `asf-ci-base` missing, without a stamp, or built from other pins or size.
+- An agent is compared by what it does, not byte for byte: its label, `<checkout>/core/scripts/ci-local/ci-local.sh
+  slot <n>` (run directly or through bash), KeepAlive, `ThrottleInterval` 60, the log
+  `~/.local/share/asf-ci/slot-<n>.log`, and the labels it registers (`ASF_CI_LABELS`, else `asf-ci`). `PATH` and
+  other keys are not compared; rendered agents use Homebrew's and the system's `PATH`.
+- `ci-local.sh slot <n>`, what the agents run, needs only `limactl` and `gh`, as before: it reads neither
+  `runners.yaml` nor node. It registers the labels its agent names (`ASF_CI_LABELS`), else `asf-ci`.
+- The user name and paths come from the environment: `HOME`, `LIMA_HOME`, `ASF_CI_AGENTS_DIR` and `ASF_CI_CHECKOUT`.
 
 With two slots free, both jobs of a run start at once. A second run at the same time queues.
 

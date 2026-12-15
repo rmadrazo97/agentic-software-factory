@@ -3,24 +3,36 @@
 // applies (the base VM's size, one launchd agent per slot) and reports drift from it. No
 // dependencies: the file is a strict subset of YAML (the keys below, one value per line), and
 // anything else is refused. ci-local.sh is the only caller; it runs launchctl and limactl and passes
-// their output here as files, so this script reads no live state itself.
-//   runners.mjs env <runners.yaml>                          KEY=value lines for ci-local.sh
-//   runners.mjs base-yaml <runners.yaml> <base.yaml>         base.yaml with cpus, memory and disk
-//   runners.mjs plist <runners.yaml> <n> <script> <home> <node-dir>   the launchd agent of slot <n>
-//   runners.mjs slot-labels <launchctl-list>                 the loaded com.asf.ci-slot-* labels
-//   runners.mjs stray-vms <runners.yaml> <lima-list>         job VMs of slots runners.yaml does not have
+// their output here as files, so this script reads no live state itself. `ci-local.sh slot` (what the
+// agents run) never calls it.
+//   runners.mjs env <runners.yaml>                                KEY=value lines for ci-local.sh
+//   runners.mjs stamp <runners.yaml>                              what the base VM was built from
+//   runners.mjs base-yaml <runners.yaml> <base.yaml>              base.yaml with cpus, memory and disk
+//   runners.mjs plist <runners.yaml> <n> <checkout> <home>        the launchd agent of slot <n>
+//   runners.mjs same-agent <runners.yaml> <n> <plist> <checkout> <home>   exit 0 when it is that agent
+//   runners.mjs slot-labels <launchctl-list>                      the loaded com.asf.ci-slot-* labels
+//   runners.mjs extra-labels <runners.yaml> <launchctl-list>      loaded slot agents runners.yaml lacks
+//   runners.mjs extra-plists <runners.yaml> <agents-dir>          agent files runners.yaml lacks
+//   runners.mjs stray-vms <runners.yaml> <lima-list>              job VMs of slots runners.yaml lacks
 //   runners.mjs check <runners.yaml> --launchctl-list <f> --lima-list <f> --agents-dir <d>
-//                     --stamp <f> --script <path> --home <dir> --node-dir <dir>
-// Exit 0: done (check: no drift). Exit 1: drift. Exit 2: usage, or runners.yaml refused.
+//                     --stamp <f> --checkout <dir> --home <dir>
+// Exit 0: done (check: no drift; same-agent: the same). Exit 1: drift (or not the same). Exit 2:
+// usage, or runners.yaml refused.
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 export const LABEL_PREFIX = 'com.asf.ci-slot-';
-/** The PATH a slot agent runs with, after the folder of the node that ran apply: Homebrew (limactl, gh), the system's. */
+/** The PATH a slot agent runs with: Homebrew's (limactl, gh), then the system's. Not compared by check. */
 export const AGENT_PATH = '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin';
+/** Today's agents: launchd waits 60 s before starting a slot that exited. */
+export const THROTTLE_SECONDS = 60;
+/** The labels a slot registers when its agent names none (`ci-local.sh slot`'s default). */
+export const DEFAULT_LABELS = 'asf-ci';
 const MAX_SLOTS = 8;
+/** A slot agent's label: `com.asf.ci-slot-<n>`, n written without leading zeros (01 is not 1). */
+const SLOT_LABEL = /^com\.asf\.ci-slot-([0-9]+)$/;
 
 class Refused extends Error {}
 
@@ -93,15 +105,21 @@ function pin(o, where) {
 export function readRunners(text) {
   const r = parseRunnersYaml(text);
   only(r, ['slots', 'labels', 'runner', 'node', 'base'], 'runners.yaml');
+  if (!Array.isArray(r.slots) || r.slots.length === 0)
+    throw new Refused('slots must be a non-empty list of slot numbers');
+  if (r.slots.length > MAX_SLOTS) throw new Refused(`at most ${MAX_SLOTS} slots`);
+  const slots = r.slots.map((n) => int(/^[1-9][0-9]*$/.test(n) ? Number(n) : Number.NaN, 1, 99, 'a slot number'));
+  if (new Set(slots).size !== slots.length) throw new Refused('slot numbers are repeated');
   const labels = r.labels;
   if (!Array.isArray(labels) || labels.length === 0) throw new Refused('labels must be a non-empty list');
   for (const l of labels) {
-    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(l)) throw new Refused(`label ${l} is not a runner label`);
+    if (typeof l !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(l))
+      throw new Refused(`label ${l} is not a runner label`);
   }
   if (new Set(labels).size !== labels.length) throw new Refused('labels are repeated');
   only(r.base, ['cpus', 'memoryGiB', 'diskGiB'], 'base');
   return {
-    slots: int(r.slots, 1, MAX_SLOTS, 'slots'),
+    slots,
     labels,
     runner: pin(r.runner, 'runner'),
     node: pin(r.node, 'node'),
@@ -113,7 +131,7 @@ export function readRunners(text) {
   };
 }
 
-/** What the base VM was built from: written beside it by `ci-local.sh base`, compared by `check`. */
+/** What the base VM was built from: written beside it by `ci-local.sh base` or `stamp-base`, compared by `check`. */
 export function pinsStamp(r) {
   return (
     `runner=${r.runner.version}@${r.runner.sha256} node=${r.node.version}@${r.node.sha256} ` +
@@ -130,47 +148,158 @@ export function renderBaseYaml(r, base) {
 
 const xml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-/** The launchd agent of slot `n`: `ci-local.sh slot <n>`, kept alive, with the labels it registers. */
-export function renderPlist(r, n, script, home, nodeDir) {
-  const label = `${LABEL_PREFIX}${n}`;
-  const log = join(home, 'Library', 'Logs', `asf-ci-slot-${n}.log`);
+/** What a slot agent must say (the fields check compares); everything else in the file is free. */
+export function agentSpec(r, n, checkout, home) {
+  return {
+    label: `com.asf.ci-slot-${n}`,
+    script: join(checkout, 'core', 'scripts', 'ci-local', 'ci-local.sh'),
+    slot: String(n),
+    log: join(home, '.local', 'share', 'asf-ci', `slot-${n}.log`),
+    labels: r.labels.join(','),
+  };
+}
+
+/** The launchd agent of slot `n`: `ci-local.sh slot <n>` of the checkout, kept alive, throttled 60 s. */
+export function renderPlist(r, n, checkout, home) {
+  const a = agentSpec(r, n, checkout, home);
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Rendered by core/scripts/ci-local/ci-local.sh apply from runners.yaml; ci-local.sh check compares it. -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>${label}</string>
+  <string>${a.label}</string>
   <key>ProgramArguments</key>
   <array>
     <string>/bin/bash</string>
-    <string>${xml(script)}</string>
+    <string>${xml(a.script)}</string>
     <string>slot</string>
-    <string>${n}</string>
+    <string>${a.slot}</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
-    <string>${xml(`${nodeDir}:${AGENT_PATH}`)}</string>
+    <string>${AGENT_PATH}</string>
     <key>ASF_CI_LABELS</key>
-    <string>${r.labels.join(',')}</string>
+    <string>${xml(a.labels)}</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
   <true/>
+  <key>ThrottleInterval</key>
+  <integer>${THROTTLE_SECONDS}</integer>
   <key>StandardOutPath</key>
-  <string>${xml(log)}</string>
+  <string>${xml(a.log)}</string>
   <key>StandardErrorPath</key>
-  <string>${xml(log)}</string>
+  <string>${xml(a.log)}</string>
 </dict>
 </plist>
 `;
 }
 
+const unxml = (s) =>
+  s
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+
+/**
+ * An XML property list (what launchd agents are written as): dict, array, string, integer, true,
+ * false. Throws on anything else (a binary plist, real, data, date), so check reports it as unreadable.
+ */
+export function parsePlist(text) {
+  const body = text
+    .replace(/<\?xml[^>]*\?>/, '')
+    .replace(/<!DOCTYPE[^>]*>/, '')
+    .replace(/<!--[\s\S]*?-->/g, '');
+  const tokens = body.match(/<[^>]+>|[^<]+/g) ?? [];
+  let i = 0;
+  const next = () => {
+    while (i < tokens.length && /^\s*$/.test(tokens[i])) i++;
+    return tokens[i++];
+  };
+  const text_ = (tag) => {
+    let out = '';
+    while (i < tokens.length && tokens[i] !== `</${tag}>`) out += tokens[i++];
+    if (tokens[i++] !== `</${tag}>`) throw new Error(`unclosed <${tag}>`);
+    return unxml(out);
+  };
+  const value = (t) => {
+    if (t === '<true/>') return true;
+    if (t === '<false/>') return false;
+    if (t === '<string/>') return '';
+    if (t === '<string>') return text_('string');
+    if (t === '<integer>') {
+      const v = text_('integer').trim();
+      if (!/^-?[0-9]+$/.test(v)) throw new Error('bad integer');
+      return Number(v);
+    }
+    if (t === '<array/>') return [];
+    if (t === '<array>') {
+      const out = [];
+      for (let u = next(); u !== '</array>'; u = next()) {
+        if (u === undefined) throw new Error('unclosed <array>');
+        out.push(value(u));
+      }
+      return out;
+    }
+    if (t === '<dict/>') return {};
+    if (t === '<dict>') {
+      const out = {};
+      for (let u = next(); u !== '</dict>'; u = next()) {
+        if (u !== '<key>') throw new Error('a dict holds key and value pairs');
+        out[text_('key')] = value(next());
+      }
+      return out;
+    }
+    throw new Error(`unsupported plist element ${t}`);
+  };
+  if (next() !== '<plist version="1.0">') throw new Error('not an XML property list');
+  const v = value(next());
+  if (next() !== '</plist>') throw new Error('trailing content');
+  return v;
+}
+
+/**
+ * How an agent file differs from what runners.yaml asks of slot `n`, as short reasons; empty: the
+ * same agent. Compared: the label, the program (`ci-local.sh slot <n>` of the checkout, run directly
+ * or through a bash), kept alive, throttled 60 s, the log path and the labels it registers (its
+ * ASF_CI_LABELS, else asf-ci). Not compared: PATH and any other key.
+ */
+export function agentDifferences(r, n, text, checkout, home) {
+  let p;
+  try {
+    p = parsePlist(text);
+  } catch (e) {
+    return [`it is not a readable XML property list (${e instanceof Error ? e.message : 'unreadable'})`];
+  }
+  if (typeof p !== 'object' || p === null || Array.isArray(p)) return ['it is not a property list dict'];
+  const a = agentSpec(r, n, checkout, home);
+  const out = [];
+  if (p.Label !== a.label) out.push(`Label is not ${a.label}`);
+  const args = Array.isArray(p.ProgramArguments) ? [...p.ProgramArguments] : [];
+  if (args.length === 4 && typeof args[0] === 'string' && /(^|\/)bash$/.test(args[0])) args.shift();
+  if (JSON.stringify(args) !== JSON.stringify([a.script, 'slot', a.slot])) {
+    out.push(`ProgramArguments is not ${a.script} slot ${a.slot}`);
+  }
+  if (p.KeepAlive === undefined || p.KeepAlive === false) out.push('KeepAlive is off');
+  if (p.ThrottleInterval !== THROTTLE_SECONDS) out.push(`ThrottleInterval is not ${THROTTLE_SECONDS}`);
+  if (p.StandardOutPath !== a.log || p.StandardErrorPath !== a.log) out.push(`the log is not ${a.log}`);
+  const env =
+    typeof p.EnvironmentVariables === 'object' && p.EnvironmentVariables !== null ? p.EnvironmentVariables : {};
+  const registers =
+    typeof env.ASF_CI_LABELS === 'string' && env.ASF_CI_LABELS !== '' ? env.ASF_CI_LABELS : DEFAULT_LABELS;
+  if (registers !== a.labels) out.push(`it registers labels ${registers}, not ${a.labels}`);
+  return out;
+}
+
 /**
  * `launchctl list` output: a `PID Status Label` header, then one job per line, tab-separated (`-`
- * for a job that is not running). Returns the com.asf.ci-slot-* jobs only, label matched whole.
+ * for a job that is not running). Returns the com.asf.ci-slot-<digits> jobs only, label matched
+ * whole (`com.asf.ci-slot-1.old` is another job, never a slot's).
  */
 export function parseLaunchctlList(text) {
   const jobs = [];
@@ -181,26 +310,44 @@ export function parseLaunchctlList(text) {
     if (cols.length < 3) continue;
     const [pid, status, ...rest] = cols;
     const label = rest.join('\t').trim();
-    if (pid === 'PID' && label === 'Label') continue;
-    if (!label.startsWith(LABEL_PREFIX)) continue;
-    jobs.push({
-      label,
-      slot: /^[1-9][0-9]*$/.test(label.slice(LABEL_PREFIX.length)) ? Number(label.slice(LABEL_PREFIX.length)) : null,
-      running: /^[0-9]+$/.test(pid),
-      status: status.trim(),
-    });
+    const m = SLOT_LABEL.exec(label);
+    if (!m) continue;
+    jobs.push({ label, suffix: m[1], running: /^[0-9]+$/.test(pid), status: status.trim() });
   }
   return jobs;
 }
 
+const wanted = (r) => new Set(r.slots.map(String));
+
+/** Loaded slot agents (`com.asf.ci-slot-<digits>`) whose number runners.yaml does not have (`01` is not `1`). */
+export function extraLabels(r, launchctlList) {
+  const w = wanted(r);
+  return parseLaunchctlList(launchctlList)
+    .filter((j) => !w.has(j.suffix))
+    .map((j) => j.label);
+}
+
+/** Agent files `com.asf.ci-slot-<digits>.plist` whose number runners.yaml does not have; other files are left alone. */
+export function extraPlists(r, agentsDir) {
+  const w = wanted(r);
+  const files = existsSync(agentsDir) ? readdirSync(agentsDir) : [];
+  return files
+    .filter((f) => {
+      const m = /^com\.asf\.ci-slot-([0-9]+)\.plist$/.exec(f);
+      return m !== null && !w.has(m[1]);
+    })
+    .sort();
+}
+
 /** Job VMs (`asf-ci-<n>-<time>`, cloned by `ci-local.sh slot <n>`) of slots runners.yaml does not have. */
 export function strayVms(r, limaList) {
+  const w = wanted(r);
   return limaList
     .split('\n')
     .map((s) => s.trim())
     .filter((vm) => {
       const m = /^asf-ci-([0-9]+)-[0-9]+$/.exec(vm);
-      return m !== null && !(Number(m[1]) >= 1 && Number(m[1]) <= r.slots);
+      return m !== null && !w.has(m[1]);
     });
 }
 
@@ -208,46 +355,50 @@ export function strayVms(r, limaList) {
 export function driftOf(r, live) {
   const out = [];
   const jobs = parseLaunchctlList(live.launchctlList);
-  const want = new Set(Array.from({ length: r.slots }, (_, i) => i + 1));
-  for (const n of want) {
-    const label = `${LABEL_PREFIX}${n}`;
+  for (const n of r.slots) {
+    const label = `com.asf.ci-slot-${n}`;
     const file = join(live.agentsDir, `${label}.plist`);
     if (!existsSync(file)) out.push(`slot ${n}: ${label}.plist is missing`);
-    else if (readFileSync(file, 'utf8') !== renderPlist(r, n, live.script, live.home, live.nodeDir)) {
-      out.push(`slot ${n}: ${label}.plist differs from runners.yaml`);
+    else {
+      for (const d of agentDifferences(r, n, readFileSync(file, 'utf8'), live.checkout, live.home)) {
+        out.push(`slot ${n}: ${label}.plist: ${d}`);
+      }
     }
     const job = jobs.find((j) => j.label === label);
     if (!job) out.push(`slot ${n}: ${label} is not loaded`);
     else if (!job.running) out.push(`slot ${n}: ${label} is loaded but not running (last exit status ${job.status})`);
   }
-  for (const j of jobs) {
-    if (j.slot === null || !want.has(j.slot)) out.push(`${j.label} is loaded, but runners.yaml has ${r.slots} slot(s)`);
-  }
-  const files = existsSync(live.agentsDir) ? readdirSync(live.agentsDir) : [];
-  for (const f of files.sort()) {
-    const m = /^com\.asf\.ci-slot-(.+)\.plist$/.exec(f);
-    if (!m) continue;
-    const n = /^[1-9][0-9]*$/.test(m[1]) ? Number(m[1]) : null;
-    if (n === null || !want.has(n)) out.push(`${f} exists, but runners.yaml has ${r.slots} slot(s)`);
-  }
+  const has = `runners.yaml has slots ${r.slots.join(', ')}`;
+  for (const l of extraLabels(r, live.launchctlList)) out.push(`${l} is loaded, but ${has}`);
+  for (const f of extraPlists(r, live.agentsDir)) out.push(`${f} exists, but ${has}`);
   for (const vm of strayVms(r, live.limaList))
     out.push(`the job VM ${vm} belongs to a slot runners.yaml does not have`);
   const vms = live.limaList.split('\n').map((s) => s.trim());
   if (!vms.includes('asf-ci-base')) out.push('the base VM asf-ci-base is missing');
-  else if (live.stamp === null) out.push('asf-ci-base has no pin stamp (built before runners.yaml): ci-local.sh apply');
-  else if (live.stamp !== pinsStamp(r)) out.push('asf-ci-base was built from other pins or size: ci-local.sh apply');
+  else if (live.stamp === null) {
+    out.push('asf-ci-base has no pin stamp (built before runners.yaml): ci-local.sh stamp-base, or apply to rebuild');
+  } else if (live.stamp !== pinsStamp(r)) out.push('asf-ci-base was built from other pins or size: ci-local.sh apply');
   return out;
 }
 
 function main(argv) {
   const [cmd, ...rest] = argv;
   const read = (f) => readFileSync(f, 'utf8');
+  const need = (n, what) => {
+    if (rest.length < n || rest.slice(0, n).some((x) => !x)) throw new Refused(`${cmd} needs ${what}`);
+  };
+  const slotOf = (r, raw) => {
+    const n = Number(raw);
+    if (!r.slots.includes(n) || String(n) !== raw) throw new Refused(`slot ${raw} is not in runners.yaml`);
+    return n;
+  };
   switch (cmd) {
     case 'env': {
+      need(1, '<runners.yaml>');
       const r = readRunners(read(rest[0]));
       process.stdout.write(
         [
-          `SLOTS=${r.slots}`,
+          `SLOTS=${r.slots.join(' ')}`,
           `LABELS=${r.labels.join(',')}`,
           `RUNNER_VERSION=${r.runner.version}`,
           `RUNNER_SHA256=${r.runner.sha256}`,
@@ -259,24 +410,39 @@ function main(argv) {
       return 0;
     }
     case 'stamp':
+      need(1, '<runners.yaml>');
       process.stdout.write(pinsStamp(readRunners(read(rest[0]))));
       return 0;
     case 'base-yaml':
+      need(2, '<runners.yaml> <base.yaml>');
       process.stdout.write(renderBaseYaml(readRunners(read(rest[0])), read(rest[1])));
       return 0;
     case 'plist': {
+      need(4, '<runners.yaml> <n> <checkout> <home>');
       const r = readRunners(read(rest[0]));
-      const n = Number(rest[1]);
-      if (!Number.isSafeInteger(n) || n < 1 || n > r.slots) throw new Refused(`slot ${rest[1]} is not in runners.yaml`);
-      if (!rest[2] || !rest[3] || !rest[4]) throw new Refused('plist needs <script> <home> <node-dir>');
-      process.stdout.write(renderPlist(r, n, rest[2], rest[3], rest[4]));
+      process.stdout.write(renderPlist(r, slotOf(r, rest[1]), rest[2], rest[3]));
       return 0;
     }
-    case 'stray-vms':
-      for (const vm of strayVms(readRunners(read(rest[0])), read(rest[1]))) process.stdout.write(`${vm}\n`);
-      return 0;
+    case 'same-agent': {
+      need(5, '<runners.yaml> <n> <plist> <checkout> <home>');
+      const r = readRunners(read(rest[0]));
+      return agentDifferences(r, slotOf(r, rest[1]), read(rest[2]), rest[3], rest[4]).length === 0 ? 0 : 1;
+    }
     case 'slot-labels':
+      need(1, '<launchctl-list>');
       for (const j of parseLaunchctlList(read(rest[0]))) process.stdout.write(`${j.label}\n`);
+      return 0;
+    case 'extra-labels':
+      need(2, '<runners.yaml> <launchctl-list>');
+      for (const l of extraLabels(readRunners(read(rest[0])), read(rest[1]))) process.stdout.write(`${l}\n`);
+      return 0;
+    case 'extra-plists':
+      need(2, '<runners.yaml> <agents-dir>');
+      for (const f of extraPlists(readRunners(read(rest[0])), rest[1])) process.stdout.write(`${f}\n`);
+      return 0;
+    case 'stray-vms':
+      need(2, '<runners.yaml> <lima-list>');
+      for (const vm of strayVms(readRunners(read(rest[0])), read(rest[1]))) process.stdout.write(`${vm}\n`);
       return 0;
     case 'check': {
       const { values, positionals } = parseArgs({
@@ -287,12 +453,11 @@ function main(argv) {
           'lima-list': { type: 'string' },
           'agents-dir': { type: 'string' },
           stamp: { type: 'string' },
-          script: { type: 'string' },
+          checkout: { type: 'string' },
           home: { type: 'string' },
-          'node-dir': { type: 'string' },
         },
       });
-      for (const k of ['launchctl-list', 'lima-list', 'agents-dir', 'stamp', 'script', 'home', 'node-dir']) {
+      for (const k of ['launchctl-list', 'lima-list', 'agents-dir', 'stamp', 'checkout', 'home']) {
         if (values[k] === undefined) throw new Refused(`check needs --${k}`);
       }
       const r = readRunners(read(positionals[0]));
@@ -301,17 +466,18 @@ function main(argv) {
         limaList: read(values['lima-list']),
         agentsDir: values['agents-dir'],
         stamp: existsSync(values.stamp) ? read(values.stamp) : null,
-        script: values.script,
+        checkout: values.checkout,
         home: values.home,
-        nodeDir: values['node-dir'],
       });
       for (const d of drift) process.stdout.write(`drift: ${d}\n`);
       if (drift.length > 0) return 1;
-      process.stdout.write(`ci-local: no drift (${r.slots} slot(s))\n`);
+      process.stdout.write(`ci-local: no drift (slots ${r.slots.join(', ')})\n`);
       return 0;
     }
     default:
-      process.stderr.write('usage: runners.mjs env|stamp|base-yaml|plist|slot-labels|stray-vms|check ...\n');
+      process.stderr.write(
+        'usage: runners.mjs env|stamp|base-yaml|plist|same-agent|slot-labels|extra-labels|extra-plists|stray-vms|check ...\n',
+      );
       return 2;
   }
 }

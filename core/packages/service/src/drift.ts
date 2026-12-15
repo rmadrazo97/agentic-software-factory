@@ -11,11 +11,13 @@
 // see is listed in `RULESETS_UNOBSERVED` (the WP7d owner questions).
 import { randomBytes } from 'node:crypto';
 import type { AppReviews, EffectiveConfig, FactoryFormat, HostConfig, Repo, SpecProblem } from '@asf/api';
-import type { BranchRules, Forge } from '@asf/seams';
+import { type BranchRules, type Forge, ForgeError } from '@asf/seams';
 import type { ServiceLogger } from './context.js';
 
 /** The rule of a control-repo apply refused for weaker live protection (§7.7). */
 export const RULESETS_RULE = 'rulesets-weaker';
+/** A control-repo rules read that failed (retried; never a pass). */
+export const RULESETS_UNREADABLE_RULE = 'rulesets-unreadable';
 export const APP_INSTALLATION_RULE = 'app-installation';
 export const SLOTS_RULE = 'slots';
 
@@ -130,7 +132,9 @@ const FIX =
 
 /**
  * §7.7 `rulesets` on the control repo: `[]` when live protection is at least what is committed.
- * Any read that fails, or a forge without the reads, is a refusal (fail closed).
+ * Weaker is `rulesets-weaker`; a read that fails, or a forge without the reads, is
+ * `rulesets-unreadable` (fail closed, and retried like weaker). The branch-creation probe (a real
+ * ref-create GitHub must refuse) runs only when the branch rules were read and passed.
  */
 export async function controlRulesetsProblems(
   forge: Partial<RulesetsForge>,
@@ -138,39 +142,55 @@ export async function controlRulesetsProblems(
   expected: ExpectedRules = COMMITTED_RULES,
   probeRef: () => string = () => `asf-probe/${randomBytes(6).toString('hex')}`,
 ): Promise<SpecProblem[]> {
-  const problem = (reason: string) =>
+  const weaker = (reason: string) =>
     driftProblem(
       RULESETS_RULE,
       'github:rulesets',
       `the control repo's live protection is weaker than committed: ${reason}`,
       FIX,
     );
+  const unreadable = (reason: string) =>
+    driftProblem(
+      RULESETS_UNREADABLE_RULE,
+      'github:rulesets',
+      `the control repo's live protection could not be checked: ${reason}`,
+      'make the control repo and its rules readable by the App; apply checks again by itself',
+    );
   if (!forge.defaultBranch || !forge.branchRules || !forge.probeRefCreate) {
-    return [problem('the forge cannot read the rules')];
+    return [unreadable('the forge cannot read the rules')];
   }
-  const out: SpecProblem[] = [];
   try {
     const { name } = await forge.defaultBranch(repo);
     const live = await forge.branchRules(repo, name);
-    out.push(...weakerThanCommitted(live, expected.defaultBranch).map(problem));
+    const out = weakerThanCommitted(live, expected.defaultBranch).map(weaker);
+    if (out.length > 0) return out;
   } catch {
-    out.push(problem('the default branch rules could not be read'));
+    return [unreadable('the default branch rules could not be read')];
   }
   if (expected.refusesOtherBranchCreation) {
     try {
       if ((await forge.probeRefCreate(repo, probeRef())) !== 'refused') {
-        out.push(problem('a branch outside factory/** can be created'));
+        return [weaker('a branch outside factory/** can be created')];
       }
     } catch {
-      out.push(problem('the branch-creation rule could not be checked'));
+      return [unreadable('the branch-creation rule could not be checked')];
     }
   }
-  return out;
+  return [];
 }
+
+/** The live-state rules: a refusal made only of these is checked again later, never revalidated. */
+export const RETRYABLE_RULES: readonly string[] = Object.freeze([RULESETS_RULE, RULESETS_UNREADABLE_RULE]);
 
 /** True when every problem is a live-protection refusal: the same commit is checked again later. */
 export function onlyRulesetsProblems(problems: readonly SpecProblem[]): boolean {
-  return problems.length > 0 && problems.every((p) => p.rule === RULESETS_RULE);
+  return problems.length > 0 && problems.every((p) => RETRYABLE_RULES.includes(p.rule));
+}
+
+/** The wait before the next rules check of a held commit, by attempt: 1, 2, 5, then 15 minutes. */
+export const RULESETS_BACKOFF_MS: readonly number[] = Object.freeze([60_000, 120_000, 300_000, 900_000]);
+export function rulesetsBackoffMs(attempt: number): number {
+  return RULESETS_BACKOFF_MS[Math.min(Math.max(attempt, 0), RULESETS_BACKOFF_MS.length - 1)] as number;
 }
 
 /** One drift notice (never blocks): the check, the repo or app it is about, and why. */
@@ -199,8 +219,13 @@ export async function appDriftNotices(
   for (const [app, a] of Object.entries(config.apps).sort(([x], [y]) => x.localeCompare(y))) {
     try {
       await forge.installation(a.repo);
-    } catch {
-      out.push({ check: APP_INSTALLATION_RULE, app, reason: 'the App is not installed on the repository' });
+    } catch (e) {
+      // Only the forge's own "not found" means not installed; anything else is a failed read.
+      const reason =
+        e instanceof ForgeError && e.code === 'not-found'
+          ? 'the App is not installed on the repository'
+          : 'the installation could not be read';
+      out.push({ check: APP_INSTALLATION_RULE, app, reason });
       continue;
     }
     if (same(a.repo, controlRepo)) continue;
