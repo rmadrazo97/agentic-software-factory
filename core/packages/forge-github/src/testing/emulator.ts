@@ -46,6 +46,8 @@ interface EPr {
   touched: { hash: string; at: string } | null;
   /** v0.8 tests: a fixed `updated_at` that no change moves. */
   updatedAtPinned: string | null;
+  /** plan-ofs WP7a tests: the head's repository when it is a fork (absent: this repository). */
+  headRepo?: string;
 }
 
 interface EReview {
@@ -480,7 +482,10 @@ export class GitHubEmulator {
   }
 
   /** A pull request opened by a person or another bot (not through the App), from a pushed branch. */
-  addPullAs(repo: Repo, i: { head: string; base?: string; authorId: number; title: string; body: string }): number {
+  addPullAs(
+    repo: Repo,
+    i: { head: string; base?: string; authorId: number; title: string; body: string; headRepo?: string },
+  ): number {
     const e = this.repoOf(repo);
     const n = this.nextPr++;
     e.prs.set(n, {
@@ -499,6 +504,7 @@ export class GitHubEmulator {
       draft: false,
       touched: null,
       updatedAtPinned: null,
+      ...(i.headRepo ? { headRepo: i.headRepo } : {}),
     });
     return n;
   }
@@ -1267,8 +1273,11 @@ export class GitHubEmulator {
       draft: p.draft,
       merged: p.merged,
       merged_at: p.mergedAt,
-      user: { id: p.authorId, login: this.usersById.get(p.authorId)?.login ?? 'asf[bot]' },
-      head: { ref: p.head, sha: head, repo: { full_name: `${e.repo.owner}/${e.repo.name}` } },
+      user:
+        p.authorId === this.botId
+          ? { id: p.authorId, login: this.appBotLogin, type: 'Bot' }
+          : { id: p.authorId, login: this.usersById.get(p.authorId)?.login ?? 'asf[bot]', type: 'User' },
+      head: { ref: p.head, sha: head, repo: { full_name: p.headRepo ?? `${e.repo.owner}/${e.repo.name}` } },
       base: { ref: p.base, sha: baseTip },
       additions: files.reduce((s, f) => s + f.additions, 0),
       deletions: files.reduce((s, f) => s + f.deletions, 0),

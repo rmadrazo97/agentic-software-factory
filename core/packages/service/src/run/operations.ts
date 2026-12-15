@@ -24,7 +24,13 @@ import type { Actor, FactoryState, Repo } from '@asf/api';
 import { ForgeError } from '@asf/seams';
 import type { ServiceContext } from '../context.js';
 import type { Control } from './control.js';
-import { type OperationsEdit, openOperationsPr, type StopScope, stopReasonText } from './stop-pr.js';
+import {
+  type OperationsEdit,
+  openOperationsPr,
+  operationsBranchPattern,
+  type StopScope,
+  stopReasonText,
+} from './stop-pr.js';
 
 /** A pull request this module opened, as last read. */
 export interface PausePr {
@@ -165,6 +171,8 @@ export class EmergencyStops {
   private lastPass = Number.NEGATIVE_INFINITY;
   private lastCommit: string | null = null;
   private readonly backoff = new Map<string, { next: number; delay: number }>();
+  /** App blocks with no PR (a name outside the DNS label pattern), logged once each. */
+  private readonly skipped = new Set<string>();
   private readonly views = new Map<string, ScopeView>();
   private readonly intervalMs: number;
   private readonly backoffMs: number;
@@ -282,7 +290,7 @@ export class EmergencyStops {
     this.views.clear();
     for (const scope of scopes) {
       try {
-        await this.scope(scope, st, prs);
+        await this.scope(scope, st);
       } catch (e) {
         c.log.warn('operations.scope_failed', {
           scope: scope.kind,
@@ -305,11 +313,28 @@ export class EmergencyStops {
     return saved;
   }
 
-  private async scope(scope: StopScope, st: FactoryState, prs: PausePrs): Promise<void> {
+  /** The stored `pause_pr`, read now (not the pass's first read: a resume may have been recorded since). */
+  private async fresh(): Promise<PausePrs> {
+    const prs = parsePausePrs(await this.ctx().store.getPausePrs?.());
+    if (prs === null) throw new Error('pause_pr holds a value this release did not write');
+    return prs;
+  }
+
+  private async scope(scope: StopScope, st: FactoryState): Promise<void> {
     const c = this.ctx();
     const flag = scope.kind === 'factory' ? st.operations?.emergency === true : this.control.killedApps.has(scope.app);
     const code = codeSays(st, scope);
-    let rec = getScope(prs, scope);
+    if (scope.kind === 'app' && !APP_RE.test(scope.app)) {
+      // Review of #208 (Q5): a block for a name no `pausedApps` entry can hold (outside the DNS
+      // label pattern) has no PR; the flag alone holds it, and nothing is recorded or retried.
+      if (!this.skipped.has(scope.app)) {
+        this.skipped.add(scope.app);
+        c.log.warn('operations.pr_skipped', { scope: scope.kind, why: 'app-name' });
+      }
+      this.record(scope, st, {}, flag);
+      return;
+    }
+    let rec = getScope(await this.fresh(), scope);
 
     if (flag) {
       // A new stop closes any resume PR for the scope. The factory's resume clears every app too, so
@@ -319,11 +344,13 @@ export class EmergencyStops {
       if (rec.resume) resumeLeft = true;
       if (scope.kind === 'app') {
         // Read again: the factory scope may have opened its resume PR earlier in this pass.
-        const fresh = parsePausePrs(await c.store.getPausePrs?.());
-        if (fresh === null) throw new Error('pause_pr holds a value this release did not write');
+        const fresh = await this.fresh();
         const all = await this.settleResume({ kind: 'factory' }, getScope(fresh, { kind: 'factory' }), codeSaysAny(st));
         if (all.resume) resumeLeft = true;
       }
+      // Review of #208: also every open resume PR on the forge for the scope (or the factory's resume
+      // of everything), recorded or not: a lost record must not leave one that can still merge.
+      if (!(await this.sweepResumes(scope))) resumeLeft = true;
       if (code && !resumeLeft) {
         // The reconcile rule: the code holds the stop now, so the flag is redundant.
         const arg =
@@ -332,10 +359,15 @@ export class EmergencyStops {
           if (scope.kind === 'app') this.control.killedApps.unblock(scope.app);
           c.log.info('operations.reconciled', { scope: scope.kind });
         }
+        let stopGone = true;
         if (rec.stop?.state === 'open' && (await this.prState(rec.stop)) === 'open') {
-          await this.close(rec.stop, 'The applied code now holds this stop; this pull request is no longer needed.');
+          stopGone = await this.close(
+            rec.stop,
+            'The applied code now holds this stop; this pull request is no longer needed.',
+          );
         }
-        rec = await this.save(scope, (r) => ({ ...(r.resume ? { resume: r.resume } : {}) }));
+        // A stop PR whose close failed stays on record (a later pass closes it).
+        if (stopGone) rec = await this.save(scope, (r) => ({ ...(r.resume ? { resume: r.resume } : {}) }));
         this.record(scope, st, rec, false);
         return;
       }
@@ -357,10 +389,14 @@ export class EmergencyStops {
       return;
     }
 
-    // No flag: a stop PR left open is closed (the scope was resumed).
+    // No flag: a stop PR left open is closed (the scope was resumed). Kept on record while the close
+    // fails (review of #208), so a later pass closes it.
     if (rec.stop) {
-      if (rec.stop.state === 'open') await this.close(rec.stop, 'The emergency stop was lifted (`factory resume`).');
-      rec = await this.save(scope, (r) => ({ ...(r.resume ? { resume: r.resume } : {}) }));
+      const gone =
+        rec.stop.state !== 'open' ||
+        (await this.close(rec.stop, 'The emergency stop was lifted (`factory resume`).')) ||
+        (await this.prState(rec.stop)) !== 'open';
+      if (gone) rec = await this.save(scope, (r) => ({ ...(r.resume ? { resume: r.resume } : {}) }));
     }
     const resume = rec.resume;
     const holds = scope.kind === 'factory' ? codeSaysAny(st) : code;
@@ -374,8 +410,8 @@ export class EmergencyStops {
       const now = resume.state === 'open' ? await this.prState(resume) : resume.state;
       // Applied (the code no longer holds the stop), or declined (closed unmerged): the record goes.
       if (!holds || now === 'closed') {
-        if (now === 'open') await this.close(resume, 'The applied code no longer holds this stop.');
-        rec = await this.save(scope, (r) => ({ ...(r.stop ? { stop: r.stop } : {}) }));
+        const gone = now !== 'open' || (await this.close(resume, 'The applied code no longer holds this stop.'));
+        if (gone) rec = await this.save(scope, (r) => ({ ...(r.stop ? { stop: r.stop } : {}) }));
       } else if (now !== resume.state) {
         rec = await this.save(scope, (r) => ({ ...r, resume: { ...resume, state: now } }));
       }
@@ -395,8 +431,10 @@ export class EmergencyStops {
     let state = resume.state;
     if (state === 'open') {
       state = await this.prState(resume);
-      if (state === 'open') {
-        await this.close(resume, 'A new emergency stop is in force; this resume is withdrawn.');
+      if (
+        state === 'open' &&
+        (await this.close(resume, 'A new emergency stop is in force; this resume is withdrawn.'))
+      ) {
         state = await this.prState(resume);
       }
     }
@@ -405,6 +443,35 @@ export class EmergencyStops {
     }
     if (state !== resume.state) return this.save(scope, (r) => ({ ...r, resume: { ...resume, state } }));
     return rec;
+  }
+
+  /**
+   * Under a new stop: closes every open resume PR on the forge whose head is a resume branch for the
+   * scope, or the factory's resume of everything (`operationsBranchPattern`). True when none is left
+   * open; false when the list cannot be read or a close failed (then the flag stays: fail closed).
+   */
+  private async sweepResumes(scope: StopScope): Promise<boolean> {
+    const c = this.ctx();
+    const mine = operationsBranchPattern('resume', scope);
+    const all = operationsBranchPattern('resume', { kind: 'factory' });
+    let open: { number: number; headRef: string }[];
+    try {
+      open = (await c.forge.listOpenPRs(c.config.controlRepo as Repo)).filter(
+        (p) => mine.test(p.headRef) || all.test(p.headRef),
+      );
+    } catch (e) {
+      c.log.warn('operations.pr_list_failed', { error: e instanceof ForgeError ? e.code : 'unknown' });
+      return false;
+    }
+    let ok = true;
+    for (const p of open) {
+      const closed = await this.close(
+        { number: p.number, branch: p.headRef, state: 'open' },
+        'A new emergency stop is in force; this resume is withdrawn.',
+      );
+      if (!closed) ok = false;
+    }
+    return ok;
   }
 
   /** Opens the PR for `edit`, with backoff per scope and kind. Null: not opened (yet). */
@@ -459,17 +526,36 @@ export class EmergencyStops {
     }
   }
 
-  /** Comments on and closes an open PR. A failure is logged; the record stays open (fail closed). */
-  private async close(pr: PausePr, why: string): Promise<void> {
+  /**
+   * Closes an open PR of ours (its head must be `pr.branch`, opened by the App: the forge checks),
+   * then comments why: never a comment on a PR the check refused. True: closed. False: refused or
+   * failed, logged, and not tried again before a backoff (the caller keeps its record; fail closed).
+   */
+  private async close(pr: PausePr, why: string): Promise<boolean> {
     const c = this.ctx();
     const repo = c.config.controlRepo as Repo;
+    const key = `close:${pr.number}`;
+    const now = c.clock.now().getTime();
+    const b = this.backoff.get(key);
+    if (b && now < b.next) return false;
     try {
       if (!c.forge.closePR) throw new Error('the forge cannot close a pull request');
-      await c.forge.comment(repo, pr.number, `${why}\n\nClosed by the factory service.`);
-      await c.forge.closePR(repo, pr.number);
+      await c.forge.closePR(repo, pr.number, pr.branch);
     } catch (e) {
-      c.log.warn('operations.pr_close_failed', { pr: pr.number, error: e instanceof Error ? e.name : 'unknown' });
+      c.log.warn('operations.pr_close_failed', {
+        pr: pr.number,
+        error: e instanceof ForgeError ? e.code : e instanceof Error ? e.name : 'unknown',
+      });
+      this.delay(key, now);
+      return false;
     }
+    this.backoff.delete(key);
+    try {
+      await c.forge.comment(repo, pr.number, `${why}\n\nClosed by the factory service.`);
+    } catch {
+      // The PR is closed; the comment is only its explanation.
+    }
+    return true;
   }
 
   private record(scope: StopScope, st: FactoryState, rec: ScopePrs, flag: boolean): void {

@@ -154,6 +154,9 @@ export async function reconcilePause(
     const st = await lockFactory(t);
     const ops = st.operations;
     if (!ops) return false; // not an OFS install: nothing reconciles
+    // Review of #208: never while `pause_pr` (same row, under the same lock) holds a resume for the
+    // scope, or the factory's resume of everything: that resume could still merge after the flag goes.
+    if (resumeRecorded(await getPausePrs(t), i)) return false;
     if (i.scope === 'factory') {
       if (!ops.codePaused || !ops.emergency) return false;
       // No run-log row: `factory.resumed {}` would lift every app block too, and a new event name
@@ -175,6 +178,26 @@ export async function reconcilePause(
     });
     return true;
   });
+}
+
+/**
+ * Whether `pause_pr` holds a resume that covers the scope (its own, or the factory's resume of every
+ * scope). A value of any other shape counts as holding one (fail closed).
+ */
+function resumeRecorded(raw: unknown, i: { scope: 'factory' } | { scope: 'app'; app: string }): boolean {
+  if (raw === null || raw === undefined) return false;
+  if (typeof raw !== 'object' || Array.isArray(raw)) return true;
+  const o = raw as { factory?: unknown; apps?: unknown };
+  const has = (rec: unknown): boolean => {
+    if (rec === undefined) return false;
+    if (typeof rec !== 'object' || rec === null || Array.isArray(rec)) return true;
+    return (rec as { resume?: unknown }).resume !== undefined;
+  };
+  if (has(o.factory)) return true;
+  if (i.scope === 'factory') return false;
+  if (o.apps === undefined) return false;
+  if (typeof o.apps !== 'object' || o.apps === null || Array.isArray(o.apps)) return true;
+  return has((o.apps as Record<string, unknown>)[i.app]);
 }
 
 /** plan-ofs WP7a: `factory_state.pause_pr`, through `to_jsonb` (null before the migration). */

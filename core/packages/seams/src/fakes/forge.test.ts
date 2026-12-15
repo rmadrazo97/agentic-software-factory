@@ -112,16 +112,23 @@ describe('FakeForge scripting', () => {
     const c = await commitFiles(gitDir, { parent: base, files: { 'b.txt': 'b\n' }, message: 'b' });
     await forge.push(repo, gitDir, c, 'factory/operations-stop-x', null);
     const pr = await forge.openOrUpdatePR(repo, { branch: 'factory/operations-stop-x', title: 't', body: '' });
-    await forge.closePR(repo, pr.number);
+    await expect(forge.closePR(repo, pr.number, 'factory/other')).rejects.toMatchObject({ code: 'refused-branch' });
+    await forge.closePR(repo, pr.number, 'factory/operations-stop-x');
     expect((await forge.getPR(repo, pr.number)).state).toBe('closed');
-    await forge.closePR(repo, pr.number); // already closed: left as it is
+    await forge.closePR(repo, pr.number, 'factory/operations-stop-x'); // already closed: left as it is
+    // A factory/** PR a person opened is not the App's: refused.
+    await forge.pushAs(repo, 'factory/person', { authorId: forge.owner.id, files: { 'd.txt': 'd\n' } });
+    const theirs = await forge.openPrAs(repo, { branch: 'factory/person', title: 't', authorId: forge.owner.id });
+    await expect(forge.closePR(repo, theirs.number, 'factory/person')).rejects.toMatchObject({
+      code: 'refused-branch',
+    });
     const head = await forge.pushAs(repo, 'session/ASF-3', { authorId: forge.appId, files: { 'c.txt': 'c\n' } });
     const mine = await forge.openPrAs(repo, { branch: 'session/ASF-3', title: 't', authorId: forge.appId });
-    await expect(forge.closePR(repo, mine.number)).rejects.toMatchObject({ code: 'refused-branch' });
+    await expect(forge.closePR(repo, mine.number, 'session/ASF-3')).rejects.toMatchObject({ code: 'refused-branch' });
     expect((await forge.getPR(repo, mine.number)).state).toBe('open');
     forge.addReview(repo, mine.number, { authorId: forge.owner.id, state: 'approved', commitSha: head });
     await forge.mergeByOwner(repo, mine.number, head, 'ASF-3: t');
-    await forge.closePR(repo, mine.number);
+    await forge.closePR(repo, mine.number, 'session/ASF-3');
     expect((await forge.getPR(repo, mine.number)).state).toBe('merged');
     await forge.cleanup();
   });

@@ -60,6 +60,10 @@ interface Install {
   merge(n: number): Promise<void>;
   /** The forge is down for the service's own calls (the apply's reads stay up when `apply` is set). */
   down: { value: boolean };
+  /** `closePR` fails while set (every other call works). */
+  failClose: { value: boolean };
+  /** The service's own forge calls, by name. */
+  calls: string[];
   flag(): Promise<boolean>;
   paused(): Promise<boolean>;
   open(): Promise<{ number: number; title: string; headRef: string }[]>;
@@ -90,13 +94,17 @@ async function install(): Promise<Install> {
   expect(first.applied).toBe(true);
 
   const down = { value: false };
+  const failClose = { value: false };
+  const calls: string[] = [];
   // The service's own forge: every call throws while `down` (the apply above uses the real one).
   const serviceForge = new Proxy(forge, {
     get(target, prop, receiver) {
       const v = Reflect.get(target, prop, receiver);
       if (typeof v !== 'function') return v;
       return (...args: unknown[]) => {
+        calls.push(String(prop));
         if (down.value) throw new ForgeError('unavailable', 'forge unavailable');
+        if (failClose.value && prop === 'closePR') throw new ForgeError('unavailable', 'close failed');
         return (v as (...a: unknown[]) => unknown).apply(target, args);
       };
     },
@@ -118,6 +126,8 @@ async function install(): Promise<Install> {
     store,
     run,
     down,
+    failClose,
+    calls,
     handle: async (name, input, actor = OWNER_ACTOR) => {
       const out = await (handlers.get(name) as Handler)(input, caller(actor));
       await run.stops.sync(); // the pass the handler kicked, finished
@@ -368,6 +378,102 @@ describe.skipIf(!hasDatabase)('ofs-pause: operations as code and the emergency s
     await f.loop();
     expect((await f.open()).map((p) => p.title)).toEqual(['Factory operations: emergency stop']);
     expect(await f.paused()).toBe(true);
+  }, 180_000);
+
+  it('review of #208: pause → resume → pause, a resume recorded just before the reconcile keeps the flag', async () => {
+    const f = await install();
+    await f.handle('pause', {});
+    await f.merge(((await f.open())[0] as { number: number }).number);
+    await f.loop();
+    await f.handle('resume', {});
+    expect((await f.open()).map((p) => p.title)).toEqual(['Factory operations: resume (factory and every app)']);
+    // The second stop's pass: a resume lands in pause_pr after the pass settled the scope and just
+    // before it reconciles (a concurrent `resume`). The store's own check refuses the reconcile.
+    const store = f.store as { reconcilePause?: Store['reconcilePause'] };
+    const original = store.reconcilePause?.bind(f.store);
+    let injected = false;
+    const answers: boolean[] = [];
+    store.reconcilePause = async (i, actor) => {
+      if (!injected) {
+        injected = true;
+        await f.store.updatePausePrs?.((cur) => ({ ...(cur as object), factory: { resume: { pending: true } } }));
+        const r = await (original as NonNullable<Store['reconcilePause']>)(i, actor);
+        answers.push(r);
+        // That pass ends with the flag still set.
+        expect(await f.flag()).toBe(true);
+        return r;
+      }
+      const r = await (original as NonNullable<Store['reconcilePause']>)(i, actor);
+      answers.push(r);
+      return r;
+    };
+    await f.handle('pause', {});
+    await f.run.stops.sync();
+    expect(injected).toBe(true);
+    // Refused first; the next pass withdraws that resume (a new stop is in force), then reconciles.
+    expect(answers).toEqual([false, true]);
+    expect(await f.flag()).toBe(false);
+    expect(await f.paused()).toBe(true);
+    expect(await f.open()).toEqual([]);
+    expect(await f.store.getPausePrs?.()).toBeNull();
+  }, 180_000);
+
+  it('review of #208: a new stop closes an open resume PR found on the forge even with no record of it', async () => {
+    const f = await install();
+    await f.handle('pause', {});
+    await f.merge(((await f.open())[0] as { number: number }).number);
+    await f.loop();
+    await f.handle('resume', {});
+    const [resume] = await f.open();
+    await f.store.updatePausePrs?.(() => null); // the record is lost
+    await f.handle('pause', {});
+    expect((await forge.getPR(f.repo, resume?.number as number)).state).toBe('closed');
+    expect(await f.open()).toEqual([]);
+    expect(await f.flag()).toBe(false);
+    expect(await f.paused()).toBe(true);
+  }, 180_000);
+
+  it('review of #208: a branch of the stop PR’s name holding anything else is never opened', async () => {
+    const f = await install();
+    const head = await forge.defaultBranch(f.repo);
+    const planted = `factory/operations-stop-factory-${head.sha.slice(0, 12)}`;
+    await forge.pushAs(f.repo, planted, {
+      authorId: OWNER.id,
+      files: { '.github/CODEOWNERS': '* @someone-else\n' },
+    });
+    await f.handle('pause', {});
+    const prs = await f.open();
+    expect(prs.map((p) => p.headRef)).toEqual([`${planted}-r1`]);
+    const pr = await forge.getPR(f.repo, (prs[0] as { number: number }).number);
+    expect(pr.files).toEqual(['.factory/factory.yaml']);
+  }, 180_000);
+
+  it('review of #208: a stop PR whose close failed stays on record, with no comment, and is closed later', async () => {
+    const f = await install();
+    await f.handle('pause', {});
+    const [stop] = await f.open();
+    f.failClose.value = true;
+    await f.handle('resume', {});
+    expect(await f.paused()).toBe(false);
+    expect((await forge.getPR(f.repo, stop?.number as number)).state).toBe('open');
+    expect(f.calls).not.toContain('comment');
+    expect(await f.store.getPausePrs?.()).toMatchObject({ factory: { stop: { number: stop?.number } } });
+    f.failClose.value = false;
+    await f.run.stops.sync();
+    expect((await forge.getPR(f.repo, stop?.number as number)).state).toBe('closed');
+    expect(f.calls).toContain('comment');
+    expect(await f.store.getPausePrs?.()).toBeNull();
+  }, 180_000);
+
+  it('review of #208 (Q5): an app block named outside the DNS label pattern opens no PR and records nothing', async () => {
+    const f = await install();
+    await f.run.control.killApp('Bad_App', OWNER_ACTOR);
+    await f.run.stops.sync();
+    await f.run.stops.sync();
+    expect(await f.run.control.appKilled('Bad_App')).toBe(true);
+    expect(await f.open()).toEqual([]);
+    expect(await f.store.getPausePrs?.()).toBeNull();
+    expect(f.calls.filter((c) => c === 'openOrUpdatePR' || c === 'push')).toEqual([]);
   }, 180_000);
 
   it('a Build-level stop opens its PR (the service opens it as itself)', async () => {

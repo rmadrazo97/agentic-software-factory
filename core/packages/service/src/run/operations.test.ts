@@ -116,7 +116,12 @@ function legacyCtx(calls: string[], state: Partial<FactoryState> = {}) {
     log: { info() {}, warn() {}, error() {} },
     clock: { now: () => new Date() },
     config: { controlRepo: { owner: 'o', name: 'c' }, dailyRunCap: 10 },
-    factory: { current: () => null, lastProblems: () => [], refresh: async () => ({}), operations: () => null },
+    factory: {
+      current: () => ({ commit: 'c'.repeat(40), apps: { shop: {} } }),
+      lastProblems: () => [],
+      refresh: async () => ({}),
+      operations: () => null,
+    },
   } as unknown as ServiceContext;
 }
 
@@ -130,6 +135,10 @@ describe('legacy installs are unchanged (§7.4 applies only to OFS trees)', () =
     const caller = { door: 'cli', owner: { login: 'o', id: 1001 }, actor: OWNER };
     expect(await handlers.get('pause')?.({}, caller)).toEqual({ paused: true });
     expect(await handlers.get('resume')?.({}, caller)).toEqual({ paused: false });
+    expect(await handlers.get('kill')?.({ all: true }, caller)).toMatchObject({ paused: true, cancelled: [] });
+    expect(await handlers.get('resume')?.({}, caller)).toEqual({ paused: false });
+    expect(await handlers.get('kill')?.({ app: 'shop' }, caller)).toMatchObject({ paused: false, cancelled: [] });
+    expect(await handlers.get('resume')?.({ app: 'shop' }, caller)).toEqual({ paused: false });
     await run.stops.sync();
     run.stops.tick();
     run.stops.kick();

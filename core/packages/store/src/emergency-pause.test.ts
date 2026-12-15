@@ -138,6 +138,21 @@ describe.skipIf(!baseUrl)('plan-ofs WP7a: the effective pause and the reconcile 
     expect(rows.at(-1)).toMatchObject({ data: { app: 'shop' }, actor: 'service' });
   });
 
+  it('review of #208: reconcile refuses while pause_pr holds a resume for the scope or the factory', async () => {
+    await applyOfs({ paused: true, pausedApps: ['shop'] }, 'f'.repeat(40));
+    await s.setPaused({ paused: true, reason: 'owner', killLive: false, actor: 'service' });
+    await s.updatePausePrs?.(() => ({ factory: { resume: { pending: true } } }));
+    expect(await s.reconcilePause?.({ scope: 'factory' }, 'service')).toBe(false);
+    expect(await s.reconcilePause?.({ scope: 'app', app: 'shop' }, 'service')).toBe(false);
+    expect((await s.getFactoryState()).operations?.emergency).toBe(true);
+    await s.updatePausePrs?.(() => ({ apps: { shop: { resume: { number: 4, branch: 'b', state: 'merged' } } } }));
+    expect(await s.reconcilePause?.({ scope: 'app', app: 'shop' }, 'service')).toBe(false);
+    expect(await s.reconcilePause?.({ scope: 'factory' }, 'service')).toBe(true);
+    await s.updatePausePrs?.(() => ({ factory: { stop: { number: 5, branch: 'b', state: 'open' } } }));
+    expect(await s.reconcilePause?.({ scope: 'app', app: 'shop' }, 'service')).toBe(true);
+    await s.updatePausePrs?.(() => null);
+  });
+
   it('pause_pr: read and rewritten under the row lock; refuses a non-object', async () => {
     expect(await s.getPausePrs?.()).toBeNull();
     await s.updatePausePrs?.((cur) => ({ ...(cur as object | null), factory: { stop: { number: 7 } } }));
