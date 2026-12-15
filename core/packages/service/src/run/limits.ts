@@ -1,5 +1,7 @@
 // Time and count bounds of a run (plan §12 "Limits", invariant 8). Pure.
 import { type EffectiveConfig, type Run, STEP_LIMITS } from '@asf/api';
+import { defaultDailyRunCap } from '../config.js';
+import type { ServiceContext } from '../context.js';
 
 const MINUTE_MS = 60_000;
 const KIB = 1024;
@@ -51,4 +53,15 @@ export function utcDayStart(now: Date): Date {
 export function runnerModelId(config: EffectiveConfig): string | null {
   if (!config.policy.ceilings.models.includes(config.runner.model)) return null;
   return config.models.tiers[config.runner.model] ?? null;
+}
+
+/**
+ * plan-ofs WP7a (§7.1a): the daily run cap in force. On an OFS install it is the applied code's
+ * `x-asf.operations.dailyRunCap`, taking effect at apply (absent: the mode's default, as start
+ * gives); on a legacy install the service config's, as before.
+ */
+export function dailyRunCapOf(ctx: Pick<ServiceContext, 'config' | 'factory'>): number {
+  const ops = ctx.factory.operations?.() ?? null;
+  if (ops === null) return ctx.config.dailyRunCap;
+  return typeof ops.dailyRunCap === 'number' ? ops.dailyRunCap : defaultDailyRunCap(ctx.config.deploy?.mode);
 }

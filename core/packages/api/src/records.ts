@@ -378,6 +378,23 @@ export interface FactoryState {
    */
   lastOfferedRelease?: string | null;
   offeredAt?: Date | null;
+  /**
+   * plan-ofs WP7a (§7.4): present only when the applied tree is OFS (absent on every legacy install,
+   * whose `paused` is the flag alone, as before). There `paused` is the **effective** pause: the
+   * emergency flag OR the applied code's `x-asf.operations.paused`; `pauseReason` is the flag's code,
+   * or `code` when only the code holds the stop.
+   */
+  operations?: FactoryOperationsState;
+}
+
+/** plan-ofs WP7a (§7.4): the two halves of an OFS install's stop, as the store holds them. */
+export interface FactoryOperationsState {
+  /** The emergency flag (`factory_state.paused`), set by `pause` and `kill --all`. */
+  emergency: boolean;
+  /** The applied code says `operations.paused` (anything but an absent or false value is paused). */
+  codePaused: boolean;
+  /** The applied code's `operations.pausedApps`. */
+  codePausedApps: readonly string[];
 }
 
 export interface AppCheck {

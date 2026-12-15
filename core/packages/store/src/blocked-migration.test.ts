@@ -23,7 +23,9 @@ describe('GH-143 blocked migration file', () => {
     expect(files).toContain(MIGRATION);
     expect(
       files
-        .filter((f) => f !== MIGRATION && !/_(undo_step|undo_kept|step_report|ofs_format)\.sql$/.test(f))
+        .filter(
+          (f) => f !== MIGRATION && !/_(undo_step|undo_kept|step_report|ofs_format|emergency_pause)\.sql$/.test(f),
+        )
         .every((f) => f.localeCompare(MIGRATION) < 0),
     ).toBe(true);
   });

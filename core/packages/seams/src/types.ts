@@ -570,6 +570,14 @@ export interface Forge {
   merge(r: Repo, n: number, expectHeadSha: string, title: string): Promise<{ sha: string }>;
   comment(r: Repo, n: number, body: string): Promise<void>;
   /**
+   * plan-ofs WP7a (§7.4): closes open PR `n`, unmerged, when its head is the branch `expectHeadRef`
+   * (a `factory/**` branch) of `r` itself and the App opened it (the service's own stop and resume
+   * pull requests); any other is refused (`refused-branch`: a fork's head, another branch, another
+   * author). A PR already closed or merged is left as it is. Optional: a forge without it closes
+   * nothing, and its caller keeps the PR recorded as open (fail closed).
+   */
+  closePR?(r: Repo, n: number, expectHeadRef: string): Promise<void>;
+  /**
    * Autonomy AU-4: posts a review of kind COMMENT on PR `n` at `commitSha` as the App: never an
    * approval or a request for changes (the App's review counts for no branch rule and no owner
    * decision). Optional: a forge without it gets a plain `comment` instead.

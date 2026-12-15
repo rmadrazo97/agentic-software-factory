@@ -17,7 +17,10 @@ describe('step report migration file', () => {
     const files = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort((a, b) => a.localeCompare(b));
-    expect(files.slice(files.indexOf(MIGRATION) + 1)).toEqual(['20261214000000000_ofs_format.sql']);
+    expect(files.slice(files.indexOf(MIGRATION) + 1)).toEqual([
+      '20261214000000000_ofs_format.sql',
+      '20261215070000000_emergency_pause.sql',
+    ]);
     const text = readFileSync(`${migrationsDir}/${MIGRATION}`, 'utf8');
     expect(text.startsWith('-- Up Migration\n')).toBe(true);
     expect(

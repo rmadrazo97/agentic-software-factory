@@ -43,6 +43,8 @@ export { jsonLogger, main, ServiceStartError, type StartOptions, startService } 
 // plan-ofs WP6b: the pack source an OFS apply verifies upstream through.
 export { newProductSkillFiles } from './packs/new-product.js';
 export { createPackSource, LockedPackSource } from './packs/source.js';
+// plan-ofs WP7a: the run module (its control and the emergency stops), for e2e `ofs-pause`.
+export { createRunModule, EmergencyStops, type RunModule } from './run/index.js';
 // v0.8 agentic defence (VS-6): the watch's run guard and reports, for the e2e suite and tools.
 export { type DepWatchAppReport, maliciousRunGuard } from './watch/index.js';
 // v0.4: the adapter choice by the `OTEL_*` variables (the e2e suite builds its exporter with it).

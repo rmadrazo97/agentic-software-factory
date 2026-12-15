@@ -80,6 +80,9 @@ export function bindQueries(db: Db): StoreQueries {
     // plan-ofs WP6b: the applied tree's format and code half (OFS applies only).
     getFactoryFormat: () => state.getFactoryFormat(db),
     setAppliedOfs: (i) => state.setAppliedOfs(db, i),
+    reconcilePause: (i, actor) => state.reconcilePause(db, i, actor),
+    getPausePrs: () => state.getPausePrs(db),
+    updatePausePrs: (update) => state.updatePausePrs(db, update),
 
     parkRun: (i) => fullLine.parkRun(db, i),
     blockRun: (i) => fullLine.blockRun(db, i),

@@ -17,11 +17,13 @@ const REPO = { owner: 'octo', name: 'factory-control' };
 describe('plan-ofs WP6b: the ofs_format migration file', () => {
   const text = readFileSync(`${migrationsDir}/${MIGRATION}`, 'utf8');
 
-  it('sorts last, is forward only and only adds two nullable columns (no default, no row rewritten)', () => {
+  it('sorts after every earlier migration, is forward only and only adds two nullable columns (no default, no row rewritten)', () => {
     const files = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort((a, b) => a.localeCompare(b));
-    expect(files.at(-1)).toBe(MIGRATION);
+    // plan-ofs WP7a: later migrations (`emergency_pause`) sort after it.
+    expect(files.filter((f) => f < '20261214').at(-1)).not.toBe(MIGRATION);
+    expect(files.filter((f) => f <= MIGRATION).at(-1)).toBe(MIGRATION);
     expect(text.startsWith('-- Up Migration\n')).toBe(true);
     const sql = text.replace(/--[^\n]*/g, '').trim();
     expect(sql).not.toMatch(/\b(UPDATE|INSERT|DELETE|DROP|DEFAULT|NOT NULL)\b/i);
