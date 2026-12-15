@@ -39,6 +39,18 @@ owner's Mac instead.
         reason: one disposable Lima VM per job on the owner's Mac (docs/ci-local-runner.md)
   ```
 
+  On a control repo whose `.factory/` is an OFS tree (R1), the same entry sits under `x-asf.policy` in
+  `.factory/factory.yaml`. It is a hand edit; `factory settings propose` cannot change it:
+
+  ```yaml
+  x-asf:
+    policy:
+      ciRunners:
+        https://github.com/rmadrazo97/agentic-software-factory:
+          labels: [asf-ci]
+          reason: one disposable Lima VM per job on the owner's Mac (docs/ci-local-runner.md)
+  ```
+
   **Deploy order:** deploy the factory service with this change (draft decision 94) first, then merge the
   control-repo Policy `ciRunners` entry. An older service refuses the unknown key, and the whole config then fails
   to apply.
@@ -55,6 +67,19 @@ owner's Mac instead.
 The slots are code: `core/scripts/ci-local/runners.yaml` holds the slot numbers (`slots: [3, 4]`, the agents this
 Mac runs), the runner labels, the runner and node pins (version and sha256) and the base VM's size (plan-ofs §7.1
 row 2). Change them there, by pull request. Run the commands from `~/asf`, the checkout the agents run.
+
+`runners.yaml` holds these keys only, one value per line (a strict subset of YAML; an unknown key, a tab or a
+quoted value is refused with exit 2):
+
+| Key | What |
+|---|---|
+| `slots` | the slot numbers, one launchd agent `com.asf.ci-slot-<n>` each |
+| `labels` | the runner labels each slot registers |
+| `runner.version`, `runner.sha256` | the GitHub Actions runner the base VM installs |
+| `node.version`, `node.sha256` | the Node the base VM installs |
+| `base.cpus`, `base.memoryGiB`, `base.diskGiB` | the base VM's size; every job VM is a clone of it |
+
+`base`, `apply`, `check` and `stamp-base` need `node` on the Mac to read the file. `slot` does not.
 
 ```sh
 core/scripts/ci-local/ci-local.sh stamp-base  # once, on a Mac whose asf-ci-base predates runners.yaml (below)
@@ -73,6 +98,8 @@ core/scripts/ci-local/ci-local.sh check       # reports drift from runners.yaml;
   `bootstrap`. When the pins or size change, it stops every slot first and rebuilds `asf-ci-base` (every job VM is a
   clone of it), then writes the stamp. It then runs `check`. It refuses (exit 2) when run from a checkout other than
   `~/asf` (or `ASF_CI_CHECKOUT`), since the agents would then run that checkout's script.
+- **`base`** builds `asf-ci-base` from `base.yaml` and `runners.yaml` by hand. It refuses when the VM exists
+  (delete it first with `limactl delete -f asf-ci-base`). `apply` calls the same build when it needs one.
 - **`check`** reads `launchctl list`, `limactl list` and the agent files, and changes nothing. Drift is:
   - a slot's agent missing, different from `runners.yaml`, not loaded, or loaded but not running;
   - an agent loaded or on disk for a slot `runners.yaml` does not have (`com.asf.ci-slot-<digits>` only, so

@@ -1,0 +1,7 @@
+{
+  "minLines": 5,
+  "minTokens": 50,
+  "gitignore": true,
+  "absolute": false,
+  "ignore": ["**/node_modules/**", "**/dist/**", "**/build/**", "**/coverage/**", "**/*.min.js"]
+}

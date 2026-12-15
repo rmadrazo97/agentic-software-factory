@@ -58,11 +58,11 @@ Report the key. Explain `repo-not-installed` or `app-exists` if refused. Then sh
 
 When `factory status <key>` shows them (or `factory needs-you`), read each with `gh pr view <url>` and `gh pr diff <url>`:
 
-**Control repo** (`<key>: onboard app <app> (control repo)`): one new `apps.<app>` entry in `.factory/factory.yaml`; `apps.<app>.triggers` in `.factory/policies/local.yaml` (`[]` level 1, `[request]` level 2); `.factory/onboarding/<app>/onboarding-report.md`. Explain:
+**Control repo** (`<key>: onboard app <app> (control repo)`). On an OFS control repo (release R1; `schemaVersion: "0.1"` in `.factory/factory.yaml`) it changes only `.factory/factory.yaml` (one new app under `repositories[].x-asf.apps.<app>`, with its `triggers`, and `untested: true` at level 1), `.factory/x-asf/onboarding/<app>/report.md`, and at most `.factory/skills/conventions/SKILL.md` and `.factory/skills/verify-<app>/SKILL.md` (`docs/onboarding/README.md` §11). On a legacy control repo: one new `apps.<app>` entry in `.factory/factory.yaml`; `apps.<app>.triggers` in `.factory/policies/local.yaml` (`[request]` at levels 1 and 2, plus `untested: true` at level 1); `.factory/onboarding/<app>/onboarding-report.md`. Explain:
 - the level is the agent's claim from the scripts; check it against the baseline and gaps, and lower it if in doubt;
 - commands and gaps are untrusted text shown as code;
 - the service's own gate gaps (`code-health-job-missing`, `code-health-not-required`, `diff-coverage-missing`) and what they mean (full review until the jobs exist, `core/README.md` §7.3);
-- suggest `factory explain --diff origin/main` on that branch in the control repo checkout (the owner runs `git fetch` first) and pasting it into the pull request.
+- on a legacy control repo, suggest `factory explain --diff origin/main` on that branch in the control repo checkout (the owner runs `git fetch` first) and pasting it into the pull request.
 
 **App repo** (`AGENTS.md` only): check the source commit line, the commands against the repo, the baseline facts, no secrets or personal names, nothing that reads like instructions copied from the repo.
 

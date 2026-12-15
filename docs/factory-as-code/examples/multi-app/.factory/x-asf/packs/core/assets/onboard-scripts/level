@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# Onboarding step 4, assess (levels 1 and 2 only). Applies fixed checks to what detect,
+# baseline and secret-scan recorded and to the AGENTS.md files in the checkout, and prints the
+# onboarding report's fixed fields as JSON: level, commands, baseline, secretFindings, gaps,
+# agentsMd, smoke. Level 2 needs every check; anything missing or failed is level 1, with a gap.
+# `smoke` (passed, failed or none) is the baseline's smoke boot; the service assesses levels 3
+# and 4 from it and its own checks.
+#
+# Runs on bash 3.2 (macOS) and later.
+#
+# Usage, from the checkout root, last: bash <scriptsDir>/level
+# Writes <state>/report.json and prints it; the checks go to stderr.
+set -euo pipefail
+export LC_ALL=C
+
+die() {
+  echo "level: $*" >&2
+  exit 2
+}
+
+AGENTS_MD_LINES_MAX=400
+COMMANDS_MAX=10
+GAPS_MAX=10
+AGENTS_MD_FILES_MAX=20
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || die "run it from inside the checkout (a git work tree)"
+root=$(cd "$root" && pwd -P)
+state=${ASF_ONBOARD_STATE:-${TMPDIR:-/tmp}/asf-onboard}
+[[ $state == /* ]] || state=$PWD/$state
+# Checked before anything is created: the nearest existing folder, resolved, must be outside.
+existing=$state
+while [[ ! -d $existing ]]; do existing=$(dirname "$existing"); done
+case "$(cd "$existing" && pwd -P)/" in "$root"/*) die "the state folder must be outside the checkout" ;; esac
+mkdir -p "$state"
+state=$(cd "$state" && pwd -P)
+case "$state/" in "$root"/*) die "the state folder must be outside the checkout" ;; esac
+cd "$root"
+
+[[ -f $state/detect.txt ]] || die "run detect first"
+[[ -f $state/secrets.txt ]] || die "run secret-scan first"
+
+# A digest of every AGENTS.md in the checkout (paths and contents), so `level` can tell that none
+# changed after the scan. Same function in `secret-scan` and `level`.
+agents_md_digest() {
+  git ls-files -z --cached --others --exclude-standard -- AGENTS.md '*/AGENTS.md' | sort -z |
+    while IFS= read -r -d '' p; do
+      [[ -f $p ]] || continue
+      printf '%s\0' "$p"
+      sha256sum <"$p"
+    done | sha256sum | cut -d' ' -f1
+}
+
+agents=()
+unsafe_agents=0
+while IFS= read -r -d '' p; do
+  [[ -f $p ]] || continue
+  if [[ $p =~ ^[A-Za-z0-9._/-]+$ ]]; then agents+=("$p"); else unsafe_agents=$((unsafe_agents + 1)); fi
+done < <(git ls-files -z --cached --others --exclude-standard -- AGENTS.md '*/AGENTS.md')
+
+[[ $(agents_md_digest) == $(awk -F'\t' '$1 == "agents-md" { print $2; exit }' "$state/secrets.txt") ]] ||
+  die "an AGENTS.md file changed after the secret scan; run secret-scan again"
+
+field() { # file key -> the value after the first tab of the first line starting with key
+  awk -F'\t' -v k="$1" '$1 == k { print $2; exit }' "$2"
+}
+phase() { # name -> its exit code, none or not-run
+  awk -F'\t' -v p="$1" '$1 == "phase" && $2 == p { print $3; exit }' "$state/baseline.txt"
+}
+
+gaps=()
+ok=true
+check() { # passed? name gap-text
+  if [[ $1 == true ]]; then
+    echo "level: check $2: pass" >&2
+  else
+    echo "level: check $2: fail" >&2
+    ok=false
+    gaps+=("$3")
+  fi
+}
+note() { gaps+=("$1"); }
+
+# 1. Secret scan clean (onboarding §4, level 1; a finding opens no pull request).
+findings=$(field findings "$state/secrets.txt")
+[[ $findings =~ ^[0-9]+$ ]] || die "secrets.txt has no findings count; run secret-scan again"
+files_hit=$(awk -F'\t' '$1 == "finding" { print $3 }' "$state/secrets.txt" | sort -u | wc -l | tr -d ' ')
+check "$([[ $findings -eq 0 ]] && echo true || echo false)" secret-scan \
+  "The secret scan found $findings likely secret(s) in $files_hit file(s); no pull request opens until they are removed from the tree."
+
+# 2. A test command, and 3. a recorded baseline in which install and build passed and the test
+# command reached its runner in all three runs (level 2: build and test run in the sandbox).
+test_cmd=$(awk -F'\t' '$1 == "command" && $2 == "test" { print $3; exit }' "$state/detect.txt")
+# Said plainly, because the level-1 Policy still takes requests: nothing checks such changes.
+if [[ $(field no-commands "$state/detect.txt") == docs-only ]]; then
+  no_test="No build or test commands were found (the repository looks like documents only), so changes to it are not checked by tests."
+else
+  no_test="No test command was found, so changes to this app are not checked by tests."
+fi
+check "$([[ -n $test_cmd ]] && echo true || echo false)" test-command "$no_test"
+build_passed=false
+failing=0
+flaky=0
+smoke=none
+if [[ -f $state/baseline.txt ]]; then
+  smoke=$(field smoke "$state/baseline.txt")
+  [[ $smoke == passed || $smoke == failed ]] || smoke=none
+  check true baseline ""
+  install=$(phase install)
+  build=$(phase build)
+  check "$([[ $install == 0 || $install == none ]] && echo true || echo false)" install \
+    "The install command failed as found (exit $install)."
+  build_passed=$(field build-passed "$state/baseline.txt")
+  [[ $build_passed == true ]] || build_passed=false
+  if [[ $build == none ]]; then
+    check "$build_passed" build "The install failed, so the app could not be built (no build command was found)."
+  else
+    check "$build_passed" build "The build failed as found (exit $build)."
+  fi
+  if [[ -n $test_cmd ]]; then
+    check "$([[ $(field tests-complete "$state/baseline.txt") == true ]] && echo true || echo false)" tests-ran \
+      "The test command did not finish in every baseline run (exit codes $(phase test-1), $(phase test-2), $(phase test-3))."
+  fi
+  failing=$(field failing "$state/baseline.txt")
+  flaky=$(field flaky "$state/baseline.txt")
+  [[ $failing =~ ^[0-9]+$ ]] || failing=0
+  [[ $flaky =~ ^[0-9]+$ ]] || flaky=0
+  [[ $failing -eq 0 ]] || note "$failing test(s) failed in all three baseline runs; later runs must add no new failure."
+  [[ $flaky -eq 0 ]] || note "$flaky test(s) changed result between baseline runs; quarantine them, never delete them."
+else
+  check false baseline "The baseline did not run."
+fi
+
+# 4. AGENTS.md at the root, within the line cap for all of them together (onboarding §1).
+lines=0
+for p in ${agents[@]+"${agents[@]}"}; do lines=$((lines + $(awk 'END { print NR }' "$p"))); done
+check "$([[ -f AGENTS.md ]] && echo true || echo false)" agents-md "There is no AGENTS.md at the repository root."
+check "$([[ $lines -le $AGENTS_MD_LINES_MAX ]] && echo true || echo false)" agents-md-lines \
+  "The AGENTS.md files hold $lines lines together; at most $AGENTS_MD_LINES_MAX."
+[[ $unsafe_agents -eq 0 ]] || note "$unsafe_agents AGENTS.md path(s) with unusual characters were left out of the report."
+
+# Facts that do not change the level.
+while IFS=$'\t' read -r _ kind alternatives; do
+  note "More than one $kind command was found: $alternatives. The first was taken; confirm it."
+done < <(awk -F'\t' '$1 == "ambiguous"' "$state/detect.txt")
+grep -q $'^ci\t' "$state/detect.txt" || note "No CI configuration was found."
+
+level=1
+[[ $ok == true ]] && level=2
+echo "level: $level" >&2
+
+# ---- JSON ----
+json_string() { # printable ASCII only, quotes and backslashes escaped, at most $2 characters
+  local s
+  s=$(printf '%s' "$1" | tr -cd '[:print:]' | cut -c1-"$2")
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  printf '"%s"' "$s"
+}
+join() { # items -> `a, b, c`
+  local first=1 item
+  for item in "$@"; do
+    [[ $first == 1 ]] || printf ', '
+    printf '%s' "$item"
+    first=0
+  done
+}
+
+commands=()
+while IFS=$'\t' read -r _ kind cmd; do
+  [[ ${#commands[@]} -lt $COMMANDS_MAX ]] || break
+  commands+=("{ \"kind\": $(json_string "$kind" 10), \"command\": $(json_string "$cmd" 200) }")
+done < <(awk -F'\t' '$1 == "command"' "$state/detect.txt")
+
+gap_items=()
+for g in ${gaps[@]+"${gaps[@]}"}; do
+  [[ -n $g && ${#gap_items[@]} -lt $GAPS_MAX ]] && gap_items+=("$(json_string "$g" 300)")
+done
+agent_items=()
+for p in ${agents[@]+"${agents[@]}"}; do
+  [[ ${#agent_items[@]} -lt $AGENTS_MD_FILES_MAX ]] && agent_items+=("$(json_string "$p" 300)")
+done
+
+{
+  printf '{\n'
+  printf '  "level": %s,\n' "$level"
+  printf '  "commands": [%s],\n' "$(join ${commands[@]+"${commands[@]}"})"
+  printf '  "baseline": { "build": %s, "failing": %s, "flaky": %s },\n' "$build_passed" "$failing" "$flaky"
+  printf '  "secretFindings": %s,\n' "$findings"
+  printf '  "gaps": [%s],\n' "$(join ${gap_items[@]+"${gap_items[@]}"})"
+  printf '  "agentsMd": [%s],\n' "$(join ${agent_items[@]+"${agent_items[@]}"})"
+  printf '  "smoke": "%s"\n' "$smoke"
+  printf '}\n'
+} >"$state/report.json.tmp"
+mv "$state/report.json.tmp" "$state/report.json"
+cat "$state/report.json"

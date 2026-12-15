@@ -2,6 +2,49 @@
 
 > 2026-12-01. What needs you, a real account or a real machine to close v0.1 to v0.8. Sources: [progress.json](progress.json), the plans' spike tables and §10 exit checks, `core/.build/notes/`, [core/README.md](../../core/README.md), [packs/kit/checklist.md](../../packs/kit/checklist.md). Where no script exists, this page says so.
 
+## 0. Since release R1: the setup and host files
+
+From release R1 the control repo's `.factory/` can be an [Open Factory Spec](../ofs/README.md) tree
+([factory as code](../factory-as-code/README.md)). The steps below were written for the legacy
+format and stay true on a legacy install. On an OFS install, read them with this table.
+
+**Keep the install legacy for step 7.3 in R1.** The 7.3 switch to the key route cannot run on an
+OFS install yet: the service refuses to start on a tree that uses the key route
+(`workerDefaults.harness.auth.secretName`, "which this release cannot start with yet"), and
+`factory migrate` refuses an install on the key route. Do 7.3 on the legacy install. After the
+switch the install is on the key route, so it stays legacy until a later release carries the key
+route. The same holds for the Slack door, webhook alert sources and the accept page's sign-in
+client. The table's key-route rows (`deploy.modelKey.file`, `source: secret`) say where those keys
+will live; R1 does not start with them.
+
+| This page says | On an OFS install |
+|---|---|
+| `~/.config/asf/service.yaml` holds the `deploy` block | Machine facts go in `~/.config/asf/host.yaml` (0600), beside `service.yaml`: bindings, trust anchors and typed secret bindings. Behaviour goes in `.factory/factory.yaml` by pull request. Keep `service.yaml`: start still reads it first |
+| `deploy.mode`, `deploy.modelAccount`, `deploy.meter`, `deploy.dump`, `deploy.pages` | `x-asf.deployment.*` in `.factory/factory.yaml` |
+| `deploy.harness.digests` | `workerDefaults.harness.x-asf.digests` |
+| `deploy.modelKey.file` | a secret binding in `host.yaml`, `use: model`, named by `workerDefaults.harness.auth.secretName` |
+| `deploy.seatBox`, `deploy.proxy` (except `envoyDigest`), `vm`, ports | `host.yaml` (`seatBox`, `proxy`, `vm`, `ports`) |
+| `deploy.proxy.envoyDigest` | `x-asf.deployment.proxy.envoyDigest` |
+| `.factory/models.yaml` (`plan`, prices, `monthlyBudgetUsd`) | `x-asf.models` in `.factory/factory.yaml` (prices, `monthlyBudgetUsd`). The plan follows `workerDefaults.harness.auth`: `source: environment` is the seat route, `source: secret` the key route |
+| the daily run cap, `run.maxLiveSteps` | `x-asf.operations.dailyRunCap`, `x-asf.operations.liveSteps` |
+| `.factory/policies/local.yaml` | `x-asf.policy` in `.factory/factory.yaml` |
+| the extra-usage date in setup state | `x-asf.models.seat.extraUsageOffConfirmedAt` |
+
+- **Moving an install.** It is one way: once an OFS commit applies, a legacy tree is refused
+  (`legacy-format-downgrade`). Move the pack pins to `v0.9.0` first (required). Then
+  `factory migrate` in a control repo checkout prints the plan, and `factory migrate --write`
+  writes the OFS tree, `host.yaml` and `migrate-report.md`, and keeps `service.yaml`. Commit only
+  `.factory/` and merge it by pull request. When `factory status` shows `restart      needed:
+  host.yaml`, restart safely: `factory pause`, wait until no item is `running`,
+  `scripts/poc.sh restart`, `factory resume`. Then delete `.factory-legacy-<time>/`. All steps:
+  [the R1 notes](../releases/r1-v0.9.0.md#upgrade-an-install).
+- **A new install** (1.2, 1.3). `./scripts/poc-setup.sh --init-repo` writes an OFS
+  tree with `factory init`, puts your setting answers into it (so into the `asf-init` pull
+  request), and writes `host.yaml`.
+- **The switch in 7.3** stays on a legacy install in R1 (above). Follow 7.3 as written.
+- **The pack tag.** R1 pins the core pack at tag `v0.9.0` of this repository (`path: packs/core`).
+  Only you push tags.
+
 ## 1. Where you are
 
 - v0.1 to v0.7 are built and tested on fakes. v0.8 is in wave C; decisions 58 to 65 are being applied. Nothing has run on a real machine yet.

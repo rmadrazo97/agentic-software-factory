@@ -1,0 +1,5 @@
+description: "The run sandbox (local mode: one Lima VM per live slot)."
+platform:
+  os: linux
+  linux:
+    dockerImage: asf-local-vm

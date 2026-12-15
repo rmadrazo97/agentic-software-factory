@@ -121,3 +121,25 @@ Run-time detection; app graph fields; merge-order enforcement; service-side read
 | Hotspot, ownership, DORA | S-247 to S-252 | Corrected in §2 | Draft claims did not match sources |
 
 Open questions: closed in the [decision log](../decisions/README.md).
+
+## 11. On an OFS control repo (R1)
+
+Since R1 the control repo's `.factory/` can be an Open Factory Spec tree ([the ASF profile](../factory-as-code/README.md)). The legacy kinds above (`Policy.apps`, `spec.apps`) then live in new places:
+
+| Legacy | OFS tree |
+|---|---|
+| `spec.apps.<app>` and `Policy.apps.<app>` | `repositories[].x-asf.apps.<app>` in `factory.yaml` |
+| `Policy.apps.<app>.triggers`, `readers`, `untested` | the same fields on that app entry |
+| `mergeTiers.autoMerge.apps`, `dataBoundaries`, `ceilings` | `x-asf.policy` |
+| `.factory/onboarding/<app>/onboarding-report.md` | `.factory/x-asf/onboarding/<app>/report.md` |
+
+What changes in step 6, on an OFS tree:
+- The control-repo PR is written by the settings writer, as one `addApp` edit. Comments and key order in `factory.yaml` are kept, and only the lines of the new app entry change.
+- The PR may touch only these files under `.factory/`: `factory.yaml`, `x-asf/onboarding/<app>/report.md`, `skills/conventions/SKILL.md` and `skills/verify-<app>/SKILL.md`. Anything else is refused.
+- `HANDOVER.md` is not written on this path, because the allowlist does not name it.
+- Every check of the legacy path still runs: exactly one app added (inv-26), the level's triggers, `untested: true` exactly at level 1 and no other app moved (inv-77), the auto-merge list unchanged, `reviews` kept (decision 75), the secret and fixture checks, no hidden text, and the 400-line cap.
+- The whole tree is validated as profile 1 before the PR opens.
+- Branch, title, body and refusals are the same as on the legacy path. The service never merges the PR.
+
+On a legacy control repo nothing changes. To move a control repo to OFS, run `factory migrate` (see [the runbook](../../core/README.md)).
+

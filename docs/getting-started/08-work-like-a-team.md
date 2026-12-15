@@ -52,48 +52,49 @@ The running service still runs the old code. Nothing else is needed here: the re
 
 On a branch of your control repo:
 
-**`.factory/policies/local.yaml`**, under `spec` (setup already wrote `apps`, `mergeTiers.approveMerge` and `packs.allow`; add the two marked lines):
+**`.factory/factory.yaml`** (setup already wrote the app, `x-asf.policy.mergeTiers.approveMerge`, `x-asf.policy.packs.allow` and the core pin; add or change the marked lines):
 
 ```yaml
-spec:
-  autopilot: true                                     # add
-  apps:
-    getrusty: { triggers: [request], reviews: optional }   # add reviews: optional
-  mergeTiers: { approveMerge: { maxLines: 200, require: [factory/verify] } }
+repositories:
+  - owner: octo-owner
+    name: getrusty
+    x-asf:
+      apps:
+        getrusty:
+          triggers: [request]
+          reviews: optional        # add
+          tracker: issues          # add: ask on the app's own issues (the App needs Issues: read and write there)
+          maxParallelRuns: 1       # add: one run at a time, no conflicting PRs
+          # skills: [visual:explain]               # with the visual pin below
+          # toolchains: { rust: 1.91.1 }           # then: factory vm toolchain sync
+x-asf:
+  packs:
+    core: { git: https://github.com/<you>/<factory repo>, ref: <new ref from step 1>, path: packs/core }   # change the ref
+    # visual: { git: https://github.com/<you>/<factory repo>, ref: <same ref>, path: packs/visual }      # the feature explainer
+  policy:
+    autopilot: true                                   # add
+    mergeTiers: { approveMerge: { maxLines: 200, require: [factory/verify] } }
 ```
 
 - `autopilot: true` turns on standing accept rules, `/accept` on the issue, the review agent, agent-reviewed auto-merge and `autoMergeMaxRisk: low`. With no `mergeTiers.autoMerge` of yours, it adds `autoMerge: { paths: ["**"], maxLines: 100, mode: agent-reviewed }` (capped by `approveMerge.maxLines`). That tier only ever narrows: protected paths, dependency manifests and your `areas` are full review before it is read.
 - `reviews: optional` is your choice, per app. It tells the factory that you relax GitHub's required review on that repo's default branch (step 3). Without it, every pull request on the app still waits for your approval, which is a safe way to start. If the app is your control repo, relaxing reviews also lets anyone with write access merge a `.factory/**` change without a review (the factory itself never merges one). Keep write access to yourself, or move the app to its own repo.
 - To choose the paths yourself, write the tier: `mergeTiers: { autoMerge: { paths: ["src/**", "docs/**"], maxLines: 100 } }`. Autopilot then only sets its `mode`.
 
-**`.factory/factory.yaml`**, under `spec`:
-
-```yaml
-spec:
-  packs:
-    core: { git: "https://github.com/<you>/<factory repo>", ref: <new ref from step 1>, path: packs/core }
-    # visual: { git: "https://github.com/<you>/<factory repo>", ref: <same ref>, path: packs/visual }   # the feature explainer
-  apps:
-    getrusty:
-      repo: .                    # or https://github.com/<you>/getrusty
-      tracker: issues            # ask on the app's own issues (the App needs Issues: read and write there)
-      maxParallelRuns: 1         # one run at a time: no conflicting PRs
-      # skills: [visual:explain]               # with the visual line above
-      # toolchains: { rust: 1.91.1 }           # then: factory vm toolchain sync
-```
+On a legacy install the same keys are split: `autopilot`, `mergeTiers` and the app's `triggers` and `reviews` under `spec` in `.factory/policies/local.yaml`; `packs` and the app's `repo`, `tracker`, `maxParallelRuns`, `skills` and `toolchains` under `spec` in `.factory/factory.yaml`.
 
 The `visual` pack comes from the same factory checkout as the core pack: its URL is already in `packs.allow` and the App is already installed there. No pack repo of yours.
 
 Then, in the control repo:
 
 ```sh
-factory install --update                 # rewrites .factory/factory.lock for every pack listed
+factory install --update                 # rewrites the copied pack files and .factory/factory.lock for every pack listed
 factory validate .
-factory explain policy.autopilot         # "missing" must not list mergeTiers or apps.getrusty.reviews
+factory explain policy.autopilot         # legacy tree only in R1: "missing" must not list mergeTiers or apps.getrusty.reviews
 git add .factory && git commit -m "Turn on autopilot" && git push    # open the PR, merge it yourself
 ```
 
 `factory install --update` prints `note: core … has no review agent kit` if the ref is still too old.
+
 
 ### Step 3. The app repo: two CI jobs and the review rule
 
@@ -204,13 +205,16 @@ Only for apps marked `reviews: optional`. Nothing merges by itself without all t
 
 ### Step 4. Replies on the issue, then restart
 
-In `~/.config/asf/service.yaml`, inside the `deploy.tracker` block guide 01 wrote:
+In `.factory/factory.yaml`, inside the `x-asf.deployment.tracker` block guide 01 wrote, by a pull request you merge (it takes effect at the next start):
 
 ```yaml
-deploy:
-  tracker:
-    updates: brief               # or: detailed (also posts the plan's text)
+x-asf:
+  deployment:
+    tracker:
+      updates: brief             # or: detailed (also posts the plan's text)
 ```
+
+On a legacy install it goes inside `deploy.tracker` in `~/.config/asf/service.yaml`.
 
 ```sh
 cd ~/asf/core && scripts/poc.sh restart   # applies pending migrations, updates the VM's runner, runs the code from step 1
@@ -221,8 +225,9 @@ If a migration or the runner update fails, the restart stops with one `error:` l
 
 <details><summary>Fine-tuning instead of autopilot</summary>
 
+Under `x-asf.policy` in `.factory/factory.yaml` (legacy: `spec` in `.factory/policies/local.yaml`):
+
 ```yaml
-spec:
   autoAccept:                    # standing rules: matching requests start with no accept
     - app: getrusty
       routes: [direct, brief]

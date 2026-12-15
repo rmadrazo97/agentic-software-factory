@@ -62,7 +62,7 @@ Create the accounts the pitch names (hosting, database, auth, payments, error tr
 
 ### 4. Onboard it
 
-**Why.** No run touches a repo until it is listed in the control repo's policy, and that listing comes only from onboarding.
+**Why.** No run touches a repo until it is listed as an app in the control repo's `.factory/factory.yaml`, and that listing comes only from onboarding.
 
 Follow [02. Onboard an existing repo](02-onboard-existing-repo.md) from step 2: install the factory App, `--init-repo <url> --push`, merge `asf-init`, `factory onboard <url> --name <app>`, `factory accept <key>`, then review and merge the two pull requests.
 

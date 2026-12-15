@@ -8,6 +8,30 @@
 |---|---|---|---|---|
 | 95 | Factory definition format | **The Open Factory Spec v0.1 is the only factory-definition format**, read as the restricting **ASF profile 1**: the control repo's `.factory/` is the OFS root, and ASF-only meaning sits under `x-asf`. **The OFS core fields bound what a run gets**; a deviation register lists where ASF replaces OFS runtime semantics (deterministic service foreman, `asf:` predicates instead of prose `when`, attachment-only skills, and others). **Everything that changes behaviour is code**: the host keeps only bindings, typed secret bindings (use + allowed hosts) and a short list of trust anchors (owner, organisation, door auth mode, destination allowlists); every `.factory` change is owner-reviewed (CODEOWNERS and the committed ruleset, checked at apply); pause and app kills are code with an instant emergency stop that is always reconciled by PR; CLI, MCP and console changes become control-repo PRs. **Packs are vendored OFS fragments**, pinned by lock v2 and **re-verified upstream at apply**; packs cannot govern (stronger than inv-25). inv-92 keeps two keys for inbound modules (a code switch + a host secret binding) and is redefined for schedules and Ask, which become one code file each. The fixed kit is listed per stage in `x-asf.compose`; runtime prompt additions stay in service code. Refused for now: scorers, benchmarks, per-worker models, MCP servers, GitHub/Slack/Linear/Jira triggers. Warp's runtime cannot load ASF trees (it reads `v1alpha1` and rejects `x-` keys); that is accepted | One open, documented format; every prompt and setting readable and reviewable in one place; the owner's rule that everything is code | `core/packages/{ofs,factory}`, `api/src/{config,deploy,actions}.ts`, `seams` Forge, `service/src/{apply,config,main,wiring}.ts`, CLI `install/init/migrate/settings`, `packs/*/ofs`, `core/scripts/*` |
 
+## As built for R1 (WP8c)
+
+The row stands as decided. Building it showed these differences in detail. Each is an owner question
+in its pull request, with a fail-closed default.
+
+- **Decision 95 code paths.** Add `service/src/{apply-ofs,drift}.ts`, `service/src/settings/`
+  and `service/src/run/{operations,stop-pr}.ts`, `core/scripts/ci-local/runners.yaml`, and CLI
+  `validate`, `explain`, `operations` and `github rulesets` (#204, #206, #207, #208, #210, #213).
+- **When settings take effect.** Automation switches take effect at the next service start, not at
+  apply, because modules are wired at start (#206).
+- **`settingsPropose` is narrower than §7.6.** It excludes `addApp` (only onboarding calls it), and a
+  pause reason is one line of at most 300 characters (#206).
+- **The `legacy-format` notice of §11.2 is not built.** A legacy tree applies as before; a legacy
+  tree after an OFS apply is refused (`legacy-format-downgrade`).
+- **Pausing is not a settings proposal.** `settingsPropose` refuses pause edits (`operations-owned`);
+  `pause`, `kill` and `resume` own those keys and open their own pull request (#206, #208).
+- **`operations`** (#213) is served to the CLI and MCP, not the console door.
+- **Not built in R1:** the `factory install --frozen` required
+  check (#210, owner question 4), served explain rows with OFS origins (the CLI prints them), and the
+  `operations.reconciled` run-log event (#208, owner question 1: it would change the X-1 snapshot).
+- **The docs examples** (`docs/factory-as-code/examples`) are lock-less trees, because a lock would pin
+  a commit of a tag that does not exist yet. The legacy examples are frozen in `@asf/spec`'s test
+  fixtures until WP9 deletes it.
+
 ## The pin
 
 OFS upstream `warpdotdev/open-factory-spec` at `a2e08ab586c0c962b19a74cec89781c8bd6f88fa` (2026-12-10, MIT), vendored verbatim with checksums. See [docs/ofs](../../ofs/README.md).

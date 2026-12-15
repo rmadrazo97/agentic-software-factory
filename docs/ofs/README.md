@@ -35,6 +35,14 @@ Moving the pin is an ordinary PR that re-vendors the files and updates the check
 | `factory validate --ofs-only <dir>` | Pure OFS 0.1 (schemas, the spec's invariants and resolution). Works on any OFS tree. |
 | `factory validate` | OFS 0.1 plus ASF profile 1 (the profile table, `x-asf` schemas, the fixed blueprint, guardrails). |
 
+
+## Examples and release
+
+- [Factory as code](../factory-as-code/README.md) is the full guide to the ASF profile.
+- `docs/factory-as-code/examples` holds four trees: `hello-world` and `startup` are valid; `multi-app`
+  and `pack` show what profile 1 and a pack may not do.
+- [Release R1](../releases/r1-v0.9.0.md) is the dual-read release, with the packs at `v0.9.0`.
+
 ## Not covered
 
 - **Running on Warp.** Warp's runtime reads only `v1alpha1` and rejects `x-` keys, so it cannot load ASF trees. We build no importer or exporter.

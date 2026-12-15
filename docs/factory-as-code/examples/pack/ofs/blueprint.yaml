@@ -1,0 +1,10 @@
+# The pack's blueprint fragment: one entry stage, staffed by the pack's own worker, with no edge
+# into or out of a core stage. It reuses core's `stages/scan.md`.
+stages:
+  scan-second-review:
+    displayName: Scan (second review)
+    description: A read-only second review of one app; it may raise an item, never write.
+    worker: reviewer
+    prompt: { file: stages/scan.md }
+    x-asf: { compose: [prompt, body, "skill:review-kit-checklist"] }
+    to: end

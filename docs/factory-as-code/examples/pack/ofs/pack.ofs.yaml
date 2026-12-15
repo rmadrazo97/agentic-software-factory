@@ -1,0 +1,17 @@
+# An add-on pack's manifest, as a pack build writes it (plan-ofs §8.2). `factory install` reads it
+# and never vendors it. Install refuses any file `provides` does not cover.
+name: review-kit
+version: 0.1.0
+description: An example add-on pack. A second-opinion reviewer, reached only by an automation a person writes.
+requires:
+  ofs: "0.1"
+  asfProfile: 1
+provides:
+  workers:
+    - reviewer
+  stages: []
+  skills:
+    - review-kit-checklist
+  blueprint: true
+  kit: []
+  assets: []

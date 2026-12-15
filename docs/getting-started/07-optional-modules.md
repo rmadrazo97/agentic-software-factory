@@ -2,19 +2,26 @@
 
 > **In short**
 > - **You get:** how to switch on, check and switch off each optional module; each is off until you do.
-> - **The one command:** per module, a key in `~/.config/asf/service.yaml` (then `scripts/poc.sh restart`) or in `.factory/` (by a pull request you merge).
+> - **The one command:** per module, a key or a file in the control repo's `.factory/` (by a pull request you merge), sometimes with a secret binding in `~/.config/asf/host.yaml`.
 > - **Next:** nothing here is needed for daily use; do guides 01 to 05 first.
 
 > 2026-12-02. The v1.x modules are built on `main` and tested on fakes. Each is **off** until you switch it on. This page says how to switch on each one on your local install (`deploy.mode: local`, decision 80), how to check it, and how to switch it off. Sources: the [v1.x plan](../poc/plan-v1.x.md) and the build notes in `core/.build/notes/` (`v1x-closeout.md`, `v1x-wave1.md`, `v1x-cht-cur.md`, `v1x-map-npr.md`, `v1x-shd-prs.md`, `v1x-fix-*.md`). Every key below was checked against the code on `main`.
+
+> 2026-12-15, release R1. Each switch is now code in `.factory/` (an [OFS profile-1 tree](../factory-as-code/README.md)), and the host keeps only bindings in `host.yaml`. [Where each switch lives](#where-each-switch-lives) maps every legacy key to its new home. A legacy install keeps the old homes (`service.yaml` `deploy`, `.factory/policies/local.yaml`, `spec` in `factory.yaml`) through R1.
 
 None of this is needed for daily use. Do guides 01 to 05 first.
 
 ## How the switches work
 
-- **Absent is off.** With a module's key absent, nothing of it is loaded, bound, listed or ticked. Your install behaves as v0.8.
-- **Present but wrong refuses.** A wrong key in `service.yaml` refuses the start and names the module: `start refused (config): accept: …`, `schedules.<lane>: …`, `ask …`, `chat door: …`, `redactor presidio: …`. A wrong module setting in `.factory/` makes apply refuse that version, and `service.log` names it (`MAP: …`, `pack.new-product-…`).
-- **Two kinds of switch.** Keys in the `deploy` block of `~/.config/asf/service.yaml` take effect when you restart the service (`scripts/poc.sh restart` in your checkout's `core/`). Keys in `.factory/` take effect once you merge them in the control repo, as usual: `factory validate .`, `factory explain --diff origin/main`, pull request, merge.
-- **Secrets stay in files.** `service.yaml` names files and registry entries, never a value. Every secret file is 0600. Never paste a secret into chat.
+- **Absent is off.** With a module's key or file absent, nothing of it is loaded, bound, listed or ticked. Your install behaves as v0.8.
+- **Present but wrong refuses.** A wrong module setting in `.factory/` makes apply refuse that version (the last valid one stays), and `service.log` names it (`MAP: …`, `pack.new-product-…`). A wrong value the start reads refuses the start and names the module: `start refused (config): accept: …`, `schedules.<lane>: …`, `ask …`, `chat door: …`, `redactor presidio: …`.
+- **Everything is a pull request.** Write the change in `.factory/`, run `factory validate .`, open a pull request on the control repo and merge it yourself. The service never merges a `.factory/` change.
+- **When it takes effect.** At the next apply (once the merge applies): `x-asf.policy`, the apps' settings, skills, packs, `x-asf.operations.dailyRunCap` and pauses. At the next service start (`service.log` has `config.restart_needed` until then; restart safely: `factory pause`, wait until `factory status` lists no item `running`, `scripts/poc.sh restart`, `factory resume`, in your checkout's `core/`, because a restart mid-step ends the step and costs the run an attempt; [01 §10](01-install-local.md#restart-safely)): `x-asf.deployment`, automations (`enabled` and their cron), webhooks, `x-asf.operations.liveSteps` and `sessionPollSeconds`, and anything in `host.yaml`.
+- **Secrets stay in files.** Code names a secret (`secretName: ALERT_HOOK_SECRET`); `host.yaml` binds that name to a 0600 file with a declared use. Never a value in code or in chat.
+- **Explain in R1.** On an OFS tree, `factory explain` has four targets: `blueprint`, `operations`, `automations` and `deviations`. The `factory explain policy.…`, `factory explain apps.…`, `--diff` and `--would-accept` lines below work on a legacy tree only in this release; on an OFS tree read the value in `factory.yaml` and run `factory validate .`.
+
+
+On a legacy install: keys in the `deploy` block of `~/.config/asf/service.yaml` take effect when you restart the service; keys in `.factory/` once you merge them.
 
 **Check a start.** After a restart, read the start-up lines:
 
@@ -22,31 +29,54 @@ None of this is needed for daily use. Do guides 01 to 05 first.
 grep -E '"startup\.(accept|schedules|ask|chat|redactor)"' ~/.local/share/asf/logs/service.log | tail -n 5
 ```
 
+## Where each switch lives
+
+| Legacy home | OFS home (R1) |
+|---|---|
+| `.factory/policies/local.yaml`, `spec.<key>` (`autoAccept`, `reviewAgent`, `mergeTiers`, `ceilings`, `levels`, `onboarding`, `autopilot`, `learn`, …) | `.factory/factory.yaml`, `x-asf.policy.<key>`, the same fields |
+| `spec.apps.<app>` in a policy (`triggers`, `readers`, `credentials`, `reviews`) and in `factory.yaml` (`repo`, `path`, `skills`, `toolchains`, `tracker`, `maxParallelRuns`) | one entry `repositories[].x-asf.apps.<app>` under the app's repository (`owner`, `name`) |
+| `spec.skills`, `spec.packs` in `factory.yaml` | `x-asf.skills`, `x-asf.packs` |
+| `spec.lanes.<lane>` | a file `.factory/automations/<lane>/automation.md` |
+| `deploy.schedules.<lane>` | the `schedule.cron` of that automation |
+| `deploy.ask` | `.factory/automations/ask/automation.md` (`enabled: false`, or no file, is off) |
+| `deploy.hooks.sources` | `.factory/webhooks/<name>.yaml` + a `use: hook` binding in `host.yaml` |
+| `deploy.chat` and `spec.chat` | `integrations: [{type: slack, x-asf: {door, history}}]` |
+| `deploy.tracker`, `depWatch`, `accept`, `redactor` (minus its URLs), `mode`, `clientWork` | `x-asf.deployment.<key>` |
+| `deploy.redactor.url`, `anonymizerUrl` | `host.yaml` `redactor` |
+| `dailyRunCap`, `run.maxLiveSteps`, `sessionPollSeconds` in `service.yaml` | `x-asf.operations.dailyRunCap`, `liveSteps`, `sessionPollSeconds` |
+| a registry file path (`deploy.credentials[].file`) | `x-asf.deployment.credentials[].secret` + a secret binding in `host.yaml` (`secrets.<NAME>: {file, use}`). Not startable in R1: see below |
+
+**Not on an OFS install in R1.** These cannot start yet from an OFS tree: the service refuses with `this release cannot start with yet`, or the module cannot find its credential, and `factory migrate` refuses an install that uses them. Keep them on a legacy install for now:
+- [ACC](#acc-accept-screen), the accept page (its identity client is a credential registry entry the host binding cannot carry yet);
+- [CHT](#cht-team-chat), the team chat door;
+- webhook alert sources (the log watch, [guide 06](06-security.md));
+- a key route (`workerDefaults.harness.auth.source: secret`).
+
 ## At a glance
 
 | Module | What it does | Switch (absent = off) | Works in local mode? |
 |---|---|---|---|
-| [ACC](#acc-accept-screen) | Accept a brief on a web page | `deploy.accept` | Yes (tested in local mode on fakes) |
-| [TRG](#trg-schedules) | Start a lane's agent on a clock | `deploy.schedules` + a `schedule` lane + `schedule` in the app's triggers | Yes (tested in local mode) |
-| [ASK](#ask) | Answer a question from your context files, with checked quotes | On by itself while the locked core pack holds `core:answer`; off with `deploy.ask: false` | Yes (tested in local mode) |
-| [CHT](#cht-team-chat) | A Slack door for your team, each person as themselves | `deploy.chat` (needs `accept`) + the team door's own token | On fakes yes; a real Slack install on a loopback page is untried |
-| [CUR](#cur-curator) | Propose removals of stale context, one pull request at a time | a `schedule` lane naming `core:context-review` | Yes (tested in local mode) |
-| [MAP](#map-multi-app) | Several apps in one repo; read access to other apps | `apps.<n>.path` in `factory.yaml`, `apps.<n>.readers` in a policy | Yes, one-repo apps and readers (tested in local mode). Cross-app items are not built |
-| [NPR](#npr-new-product-pack) | The new-product skill in every `spec` step | `packs.new-product` in `factory.yaml` and the lock | Yes (tested in local mode) |
-| [SEC](#sec-scheduled-scan) | A scheduled security scan that raises a private request | the security pack pinned + a `schedule` lane naming `security:scanner` | Should: the clock is tested locally, this scenario on the key route only |
+| [ACC](#acc-accept-screen) | Accept a brief on a web page | `x-asf.deployment.accept` (legacy: `deploy.accept`) | Legacy install only in R1 |
+| [TRG](#trg-schedules) | Start a lane's agent on a clock | an automation with a `schedule` trigger + `schedule` in the app's triggers | Yes (tested in local mode) |
+| [ASK](#ask) | Answer a question from your context files, with checked quotes | `automations/ask/automation.md`, enabled (legacy: on by itself; off with `deploy.ask: false`) | Yes (tested in local mode) |
+| [CHT](#cht-team-chat) | A Slack door for your team, each person as themselves | legacy `deploy.chat` (needs `accept`) + the team door's own token | Legacy install only in R1; on fakes yes, a real Slack install on a loopback page is untried |
+| [CUR](#cur-curator) | Propose removals of stale context, one pull request at a time | a schedule automation on stage `context-review` | Yes (tested in local mode) |
+| [MAP](#map-multi-app) | Several apps in one repo; read access to other apps | `path` and `readers` of the app in `repositories[].x-asf.apps` | Yes, one-repo apps and readers (tested in local mode). Cross-app items are not built |
+| [NPR](#npr-new-product-pack) | The new-product skill in every `spec` step | `x-asf.packs.new-product` and the lock | Yes (tested in local mode) |
+| [SEC](#sec-scheduled-scan) | A scheduled security scan that raises a private request | `x-asf.packs.security` + a schedule automation on stage `scan-scanner` | Should: the clock is tested locally, this scenario on the key route only |
 | [SHD](#shd-shadowing) | Draft a skill from one recorded task, text only | the sheet's shadowing block + written consent, on your machine | Yes: no service involved |
-| [SKL](#skl-skills-per-app) | Give one app's runs (or every app's) your own skills (for example Rust conventions) | `apps.<n>.skills` or `skills` in `factory.yaml` | Yes (tested on fakes and the real store) |
-| [VIS](#vis-visuals-mermaid-and-html) | Mermaid diagrams and an HTML mock of each feature at triage and spec (AU-19) | `packs.visual` pinned + `visual:<name>` in `apps.<n>.skills` | Yes (tested on fakes and the real store) |
-| [EXP](#exp-feature-explainer) | A clickable block diagram of a feature, with the code behind each box once it is built (AU-20) | `packs.visual` pinned + `visual:explain` in `apps.<n>.skills` | Yes (tested on fakes, the real store and in Chromium) |
-| [PRS](#prs-presidio) | Redact names and the like before triage reads a request | `deploy.redactor` | The code yes (tested in local mode with a fake Analyzer); the shipped Compose overlay is not for a Mac |
+| [SKL](#skl-skills-per-app) | Give one app's runs (or every app's) your own skills (for example Rust conventions) | the app's `skills`, or `x-asf.skills` | Yes (tested on fakes and the real store) |
+| [VIS](#vis-visuals-mermaid-and-html) | Mermaid diagrams and an HTML mock of each feature at triage and spec (AU-19) | `x-asf.packs.visual` + `visual:<name>` in the app's `skills` | Yes (tested on fakes and the real store) |
+| [EXP](#exp-feature-explainer) | A clickable block diagram of a feature, with the code behind each box once it is built (AU-20) | `x-asf.packs.visual` + `visual:explain` in the app's `skills` | Yes (tested on fakes, the real store and in Chromium) |
+| [PRS](#prs-presidio) | Redact names and the like before triage reads a request | `x-asf.deployment.redactor` + `host.yaml` `redactor.url` | The code yes (tested in local mode with a fake Analyzer); the shipped Compose overlay is not for a Mac |
 
 A good order: ACC, then ASK, then TRG with CUR or SEC. MAP and NPR when a project needs them. CHT, SHD and PRS only when you have the need.
 
 ## Shared steps
 
-### A credential registry entry
+### A credential registry entry (legacy install)
 
-ACC and CHT name **registry entries**, not secrets. Each entry is one item of `deploy.credentials`; the secret sits in its own 0600 file.
+ACC and CHT name **registry entries**, not secrets. In R1 both run on a legacy install only, so this block is `service.yaml`'s. Each entry is one item of `deploy.credentials`; the secret sits in its own 0600 file.
 
 ```yaml
 deploy:
@@ -62,9 +92,27 @@ deploy:
 
 A name that looks like a token (`xoxb-…`, `xapp-…`, `sk-ant-…`) is refused: a token never goes in this file.
 
-### Publish an add-on pack (NPR, SEC)
+### Pin an add-on pack (NPR, SEC, VIS)
 
-One repo per pack, tagged (the core pack needs none: [01](01-install-local.md) step 4). For the security pack:
+On an OFS install, pin the add-on pack from the factory repository, like the core pack: the same `git` and `ref` as `x-asf.packs.core`, with its own `path`. That URL is already in `x-asf.policy.packs.allow`, and the App is already installed there, so there is nothing to publish:
+
+```yaml
+x-asf:
+  packs:
+    core: { git: https://github.com/<you>/<factory repo>, ref: v0.9.0, path: packs/core }   # as setup wrote it
+    security: { git: https://github.com/<you>/<factory repo>, ref: v0.9.0, path: packs/security }
+```
+
+Then, in your control repo checkout:
+
+```sh
+factory install --update      # copies the pack's files into .factory/, adds its stages to blueprint:, rewrites factory.lock
+factory validate .
+```
+
+Open the pull request with everything `install` wrote and merge it. Never edit the copied files by hand: with a lock, apply refuses a copied file whose hash differs from it (`vendored-file-changed`). A lock-less tree (`--no-lock`) has no hashes, so an edit there is not caught. The pack's folder must ship the `ofs/` output; `packs/security`, `packs/new-product` and `packs/visual` do. A pack may not ship automations, runners, webhooks or policy (`pack-cannot-govern`): only your own automation turns a pack's stage on.
+
+**On a legacy install**, publish one repo per pack, tagged (the core pack needs none: [01](01-install-local.md) step 4). For the security pack:
 
 ```sh
 cd ~/asf
@@ -90,7 +138,7 @@ For the new-product pack: `packs/new-product`, archive `pack.yaml skills`, repo 
 
 ### Turn on agent requests (SEC)
 
-A scan reports by raising a request, so the policy must allow the `raise` tool: `ceilings.tools: [raise]` in `.factory/policies/local.yaml` ([core/README.md](../../core/README.md) §7.1).
+A scan reports by raising a request, so the policy must allow the `raise` tool: `ceilings.tools: [raise]` under `x-asf.policy` in `.factory/factory.yaml` (legacy: `.factory/policies/local.yaml`; [core/README.md](../../core/README.md) §7.1).
 
 ---
 
@@ -99,6 +147,8 @@ A scan reports by raising a request, so the policy must allow the `raise` tool: 
 **What it does.** A page on `127.0.0.1` where you read a brief and accept it, instead of `factory accept` in your terminal.
 
 **Why.** Hand-overs from your MCP door (and Slack, if set) then carry a link you can click. Only you, the owner, can open a brief or accept on it.
+
+**Legacy install only in R1.** On an OFS install the page's identity client has no home in `host.yaml` yet, so the start cannot bind the page. The steps below are for a legacy install.
 
 **Switch on.** In `~/.config/asf/service.yaml`, inside `deploy`:
 
@@ -132,44 +182,58 @@ A scan reports by raising a request, so the policy must allow the `raise` tool: 
 
 **Why.** Recurring checks (SEC, CUR) start without you. It is the clock only: a schedule runs nothing unless its lane names an agent that can run on a schedule.
 
-**Switch on.** Three switches, all needed.
+**Switch on.** Two switches, both needed, in the control repo.
 
-`~/.config/asf/service.yaml`, inside `deploy` (restart after):
+An automation file, `.factory/automations/nightly/automation.md` (one trigger; the body stays empty):
 
-```yaml
-  schedules:
-    nightly: "17 3 * * *"        # lane name → cron line: five fields, UTC
+```markdown
+---
+triggers:
+  - provider: schedule
+    event: cron_fired
+    schedule:
+      name: nightly            # the automation's own name
+      cron: "17 3 * * *"       # five fields, UTC
+stage: scan-scanner            # or context-review (CUR)
+x-asf:
+  lane: scan
+  maxOpenPRs: 1
+---
 ```
 
-`.factory/factory.yaml`, under `spec.lanes` (one trigger per lane):
+And `schedule` in the app's triggers, in `.factory/factory.yaml`:
 
 ```yaml
-    nightly: { triggers: [schedule], agent: security:scanner, maxOpenPRs: 1 }
+repositories:
+  - owner: octo-owner
+    name: my-app
+    x-asf:
+      apps:
+        my-app:
+          triggers: [request, schedule]
 ```
 
-`.factory/policies/local.yaml`, the app's triggers:
+The automation takes effect at the next service start after the merge.
 
-```yaml
-  apps:
-    my-app: { triggers: [request, schedule] }
-```
+On a legacy install it is three switches: `deploy.schedules.<lane>: "<cron>"` in `service.yaml` (restart after), a lane `spec.lanes.<lane>: { triggers: [schedule], agent: security:scanner, maxOpenPRs: 1 }` in `factory.yaml`, and `schedule` in the app's triggers in `policies/local.yaml`.
 
 **Rules.**
 
 | Rule | Value |
 |---|---|
 | Cron | Five fields in UTC. The minute is one number, so runs are at least an hour apart. No names, `@` macros or seconds |
-| Schedules | At most 16. A lane name is `a-z`, `0-9`, `-`, starting with a letter |
+| Schedules | At most 16. An automation name is `a-z`, `0-9`, `-`, starting with a letter, at most 32 characters |
 | First sight | Records the due time only: switching a schedule on starts no burst |
 | Missed times | One run per due time; after your Mac slept, the catch-up is one run |
 | Live runs | One per app and lane at a time |
-| Agents | Only `security:scanner` (SEC, with the security pack pinned) and `core:context-review` (CUR). Any other is logged `schedule.no-agent` and fires nothing |
+| Stages | Only `scan-scanner` (SEC, with the security pack pinned) and `context-review` (CUR); legacy agents `security:scanner` and `core:context-review`. Any other has no agent: on an OFS tree validate refuses it (`guardrail.automation-lane`); on a legacy tree it is logged `schedule.no-agent` and fires nothing |
 
 **Needs.** Nothing else. A scheduled run is read-only, gets no credential and opens no pull request (CUR's is the service's own, below).
 
 **Check.** `service.log` has `startup.schedules` with the lane count. After the next due time: `schedule.fired` (app, lane, run ID). `schedule.live` means a run of that lane is still going.
 
-**Off.** Remove the lane's key from `deploy.schedules` (or the whole `schedules` key: the clock stops) and restart. Or remove `schedule` from the app's triggers by a pull request.
+**Off.** Set `enabled: false` in the automation (or delete it) by a pull request, then restart; `factory settings propose automation.nightly.enabled=false --reason "…"` opens that pull request for you. Or remove `schedule` from the app's triggers. On a legacy install, remove the lane's key from `deploy.schedules` and restart.
+
 
 ## ASK
 
@@ -177,7 +241,22 @@ A scan reports by raising a request, so the policy must allow the `raise` tool: 
 
 **Why.** A fast, read-only answer that cites the file it came from. It never changes anything.
 
-**Switch on.** Nothing to set on the host: `ask` is on while the **locked core pack** holds the `core:answer` agent (`agents/answer.md`, `skills/answer/`, `kit/ask.md`). `main`'s `packs/core` has them; a core pack tag published before v1.x does not. Pin a newer commit of the factory's `packs/core` ([01](01-install-local.md) step 4), change `packs.core.ref` in `.factory/factory.yaml`, `factory install --update`, merge. To turn it off on your host, write `ask: false` under `deploy` in `service.yaml`; an older `ask: {}` line changes nothing and can go.
+**Switch on.** On an OFS install, `ask` is on while the tree has an enabled ask automation, `.factory/automations/ask/automation.md`:
+
+```markdown
+---
+triggers:
+  - provider: asf
+    event: question_asked
+stage: ask
+x-asf:
+  lane: ask
+---
+```
+
+The core pack ships the `answer` worker and `stages/ask.md`. With no such file, or `enabled: false`, Ask is off. It takes effect at the next service start after the merge.
+
+On a legacy install, `ask` is on while the **locked core pack** holds the `core:answer` agent (`agents/answer.md`, `skills/answer/`, `kit/ask.md`). A core pack tag published before v1.x does not: pin a newer commit, `factory install --update`, merge. To turn it off there, write `ask: false` under `deploy` in `service.yaml`; an older `ask: {}` line changes nothing and can go.
 
 **Who can ask what.** Any member, from the command line, the console, the MCP door or Slack. The answer holds only text from repos that person can read on GitHub, the control repo included.
 
@@ -193,13 +272,15 @@ factory ask "Where are the deploy steps written down?"
 
 Your own `claude` on the MCP door lists an `ask` tool; the Slack DM door takes `ask <question>`. A question never holds up a request. While every sandbox slot is busy, or the factory is paused, a question is refused with "ask again". A request that needs the slot of a running question takes it: that question ends without an answer. A question counts towards your 20 from the moment the factory starts reading the notes for it, whatever happens next (no free slot after all, a request that took its place, GitHub not answering); one refused before that does not.
 
-**Off.** Write `ask: false` under `deploy` and restart, or pin a core pack without `agents/answer.md`. `factory ask` then says `ask is not enabled on this factory`, and the MCP tool is gone. To keep only some files out, deny their paths (`dataBoundaries.deny`): what only they hold is answered with "I don't know".
+**Off.** Set `enabled: false` in `automations/ask/automation.md` (or delete it) by a pull request and restart; on a legacy install write `ask: false` under `deploy` and restart, or pin a core pack without `agents/answer.md`. `factory ask` then says `ask is not enabled on this factory`, and the MCP tool is gone. To keep only some files out, deny their paths (`dataBoundaries.deny`): what only they hold is answered with "I don't know".
 
 ## CHT: team chat
 
 **What it does.** A Slack app for your team: each person links their GitHub login once, then uses `/factory request | status | needs-you | ask` in a DM, as themselves.
 
 **Why.** Others can file and follow work without your CLI or your token. Each call runs at the person's own level; they see only their own items.
+
+**Legacy install only in R1.** On an OFS install the door's tokens need credential registry entries the host bindings cannot carry yet, so the service refuses to start with `integrations[type=slack].x-asf.door` in the applied code. The steps below are for a legacy install.
 
 **Switch on.** Needs ACC. In `service.yaml`, inside `deploy`:
 
@@ -220,7 +301,7 @@ Your own `claude` on the MCP door lists an `ask` tool; the Slack DM door takes `
     channels: [C0123ABCD]                          # optional: with history on, only these are read
 ```
 
-Optional, in `.factory/factory.yaml` under `spec` (decision 65):
+Optional, in `.factory/factory.yaml` under `spec` (decision 65; on an OFS tree: `integrations: [{type: slack, x-asf: {history: false}}]`):
 
 ```yaml
   chat: { history: false }     # default. true: the bot may also read mentions in channels it is in
@@ -255,21 +336,26 @@ Optional, in `.factory/factory.yaml` under `spec` (decision 65):
 
 **Why.** Context files drift. The curator proposes; you decide. No model call, no item.
 
-**Switch on.** TRG's three switches, with the curator as the lane's agent:
+**Switch on.** TRG's switches, with the curator's stage. `.factory/automations/context-review/automation.md` (as in [examples/startup](../factory-as-code/examples/startup/.factory/automations/context-review/automation.md)):
 
-```yaml
-# service.yaml, inside deploy
-  schedules:
-    context: "41 4 * * 1"              # Mondays 04:41 UTC
-
-# .factory/factory.yaml, spec.lanes
-    context: { triggers: [schedule], agent: core:context-review, maxOpenPRs: 1 }
-
-# .factory/policies/local.yaml, spec.apps
-    my-app: { triggers: [request, schedule] }
+```markdown
+---
+triggers:
+  - provider: schedule
+    event: cron_fired
+    schedule:
+      name: context-review
+      cron: "41 4 * * 1"       # Mondays 04:41 UTC
+stage: context-review
+x-asf:
+  lane: scan
+  maxOpenPRs: 1
+---
 ```
 
-**Needs.** Nothing else: `core:context-review` is built in, and no pack change is needed. It reads `AGENTS.md`, `**/AGENTS.md` and `context/**/*.md` (with MAP, also each app root's `context/**/*.md`).
+Plus `schedule` in the app's `triggers`. On a legacy install: `deploy.schedules.context: "41 4 * * 1"`, a lane `context: { triggers: [schedule], agent: core:context-review, maxOpenPRs: 1 }`, and `schedule` in the app's triggers.
+
+**Needs.** Nothing else: the curator is part of the core pack (`workers/curator/`), and no pack change is needed. It reads `AGENTS.md`, `**/AGENTS.md` and `context/**/*.md` (with MAP, also each app root's `context/**/*.md`).
 
 **How it behaves.**
 - The pull request comes from a branch `factory/context-review/<id>`. It never auto-merges, the service never merges it, and it does not take a development lane slot.
@@ -279,7 +365,7 @@ Optional, in `.factory/factory.yaml` under `spec` (decision 65):
 
 **Check.** `schedule.fired` for the lane, then a pull request from `factory/context-review/…`. A proposal that needs written text is held and logged `curator.held needs-text` (not built, below).
 
-**Off.** Remove the `context` schedule (or the lane) and restart or merge. Close any open curator pull request.
+**Off.** `enabled: false` in the automation (or delete it), merge and restart; on a legacy install remove the `context` schedule or the lane. Close any open curator pull request.
 
 ## MAP: multi-app
 
@@ -287,23 +373,24 @@ Optional, in `.factory/factory.yaml` under `spec` (decision 65):
 
 **Why.** A monorepo works without one app's run touching another's code.
 
-**Switch on.** `.factory/factory.yaml`, under `spec`:
+**Switch on.** `.factory/factory.yaml`: each app sits under its repository, with its folder (`path`) and who may read it (`readers`):
 
 ```yaml
-  apps:
-    web:    { repo: ., path: apps/web }
-    admin:  { repo: ., path: apps/admin }
-    shared: { repo: https://github.com/<you>/shared }
+repositories:
+  - owner: octo-owner
+    name: storefront
+    x-asf:
+      apps:
+        web:   { triggers: [request], path: apps/web }
+        admin: { triggers: [request], path: apps/admin }
+  - owner: octo-owner
+    name: shared
+    x-asf:
+      apps:
+        shared: { triggers: [request], readers: [web] }   # web's runs may read shared; "*" means all apps
 ```
 
-`.factory/policies/local.yaml`, under `spec` (readers only in a local policy):
-
-```yaml
-  apps:
-    web:    { triggers: [request] }
-    admin:  { triggers: [request] }
-    shared: { triggers: [request], readers: [web] }    # web's runs may read shared; "*" means all apps
-```
+On a legacy install, `repo` and `path` go under `spec.apps` in `factory.yaml`, and `triggers` and `readers` under `spec.apps` in `policies/local.yaml`.
 
 **What changes.**
 - A run sees its own app root, files under no root, and roots that grant it `readers`. Nothing else.
@@ -314,11 +401,11 @@ Optional, in `.factory/factory.yaml` under `spec` (decision 65):
 
 **Needs.** No secret. In local mode every app repo must be in your own account.
 
-**Check.** `factory validate .` passes; `factory explain` shows each `apps.<n>.readers` row and where it comes from. A version whose settings break a MAP rule is refused at apply, one `MAP: <code> (app <name>)` line each in `service.log`.
+**Check.** `factory validate .` passes; on a legacy tree `factory explain` shows each `apps.<n>.readers` row and where it comes from. A version whose settings break a MAP rule is refused at apply, one `MAP: <code> (app <name>)` line each in `service.log`.
 
 **Off.** Remove `path` and `readers` by a pull request. Two apps on one repo with no `path` are refused (`guardrail.app-repo-duplicate`), so going back means one app per repo.
 
-**Not built.** `apps.<n>.environment` (a devcontainer per app) stays refused. Cross-app items (decision 21) are not wired: a brief that spans apps is refused at accept (`cross-app-plan`). The agent is not yet told where the reader mounts are. Two apps of one repo that both list an event trigger (`ci-failure`, `dependency-update`) each poll that repo: let one app per repo list event triggers.
+**Not built.** A devcontainer per app (legacy `apps.<n>.environment`) stays refused; profile 1 has no such field. Cross-app items (decision 21) are not wired: a brief that spans apps is refused at accept (`cross-app-plan`). The agent is not yet told where the reader mounts are. Two apps of one repo that both list an event trigger (`ci-failure`, `dependency-update`) each poll that repo: let one app per repo list event triggers.
 
 ## NPR: new-product pack
 
@@ -326,22 +413,22 @@ Optional, in `.factory/factory.yaml` under `spec` (decision 65):
 
 **Why.** Helps guide [03](03-start-new-project.md): a new product's first spec starts from a checklist, not a blank page.
 
-**Switch on.** Publish `packs/new-product` ([shared steps](#publish-an-add-on-pack-npr-sec)), allow it, then in `.factory/factory.yaml`:
+**Switch on.** Pin `packs/new-product` ([shared steps](#pin-an-add-on-pack-npr-sec-vis)) in `.factory/factory.yaml`:
 
 ```yaml
-spec:
+x-asf:
   packs:
     core: { git: https://github.com/<you>/<factory repo>, ref: v0.9.0, path: packs/core }   # as setup wrote it
-    new-product: { git: https://github.com/<you>/asf-pack-new-product, ref: v0.1.0 }
+    new-product: { git: https://github.com/<you>/<factory repo>, ref: v0.9.0, path: packs/new-product }
 ```
 
-`factory install --update` writes the lock entry; merge both together.
+`factory install --update` copies the pack's files and writes the lock entry; merge everything together. On a legacy install, publish the pack ([shared steps](#pin-an-add-on-pack-npr-sec-vis)) and pin it under `spec.packs`.
 
-**Needs.** The pack repo, the factory App installed on it, its URL in `packs.allow`.
+**Needs.** The pack's repository with the factory App installed on it, its URL in `packs.allow`.
 
 **Check.** `factory install --frozen` passes. The pin is strict: a lock entry without the `factory.yaml` entry, the reverse, or a git or ref mismatch is `resolve.lock-mismatch`; a URL outside `packs.allow` is `resolve.pack-not-allowed`. A pack that does not load refuses the version (`pack.new-product-<check>`), and no `spec` step starts (`preflight: new-product-pack`). Triage, build, fix and verify are unchanged.
 
-**Off.** Remove `packs.new-product` from `factory.yaml` and run `factory install --update` (it drops the lock entry). Merge both in one pull request.
+**Off.** Remove `new-product` from `x-asf.packs` (legacy: `packs.new-product`) and run `factory install --update` (it removes the copied files and the lock entry). Merge both in one pull request.
 
 ## SEC: scheduled scan
 
@@ -349,35 +436,34 @@ spec:
 
 **Why.** A regular second look, and nothing happens without you: the raised item waits for you to accept it.
 
-**Switch on.** Publish and allow `packs/security` ([shared steps](#publish-an-add-on-pack-npr-sec)), then:
+**Switch on.** Pin `packs/security` ([shared steps](#pin-an-add-on-pack-npr-sec-vis)), then:
 
 ```yaml
-# .factory/factory.yaml, spec
+# .factory/factory.yaml
+repositories:
+  - owner: octo-owner
+    name: my-app
+    x-asf:
+      apps:
+        my-app: { triggers: [request, schedule] }
+x-asf:
   packs:
-    core: { git: https://github.com/<you>/<factory repo>, ref: v0.9.0, path: packs/core }   # as setup wrote it
-    security: { git: https://github.com/<you>/asf-pack-security, ref: v0.1.0 }
-  lanes:
-    nightly: { triggers: [schedule], agent: security:scanner, maxOpenPRs: 1 }
-
-# .factory/policies/local.yaml, spec
-  apps:
-    my-app: { triggers: [request, schedule] }
-  ceilings: { …, tools: [raise] }
-
-# service.yaml, inside deploy
-  schedules:
-    nightly: "17 3 * * *"
+    security: { git: https://github.com/<you>/<factory repo>, ref: v0.9.0, path: packs/security }
+  policy:
+    ceilings: { …, tools: [raise] }
 ```
 
-`factory install --update`, `factory validate .`, merge; restart for `schedules`.
+Plus TRG's automation, `.factory/automations/nightly/automation.md`, with `stage: scan-scanner`. `factory install --update`, `factory validate .`, merge, then restart (the automation is read at start).
 
-**Needs.** The pack repo with the factory App on it. No secret.
+On a legacy install: publish and allow the pack, pin it under `spec.packs`, add the lane `nightly: { triggers: [schedule], agent: security:scanner, maxOpenPRs: 1 }`, `schedule` and `tools: [raise]` in `policies/local.yaml`, and `deploy.schedules.nightly: "17 3 * * *"` in `service.yaml`.
 
-**Check.** `schedule.fired` for the lane; the run (agent `security:scanner`) ends `done` with no pull request. When it raises, `factory needs-you` shows a private agent-raised item; nothing runs on it until you accept it. `schedule.no-agent` means the security pack is not loaded. Unlike NPR, a security pin that disagrees with `factory.yaml` is silently off (v0.8 behaviour, an open call), so check `factory install --frozen`.
+**Needs.** The pack's repository with the factory App on it. No secret.
+
+**Check.** `schedule.fired` for the lane; the run (agent `security:scanner`) ends `done` with no pull request. When it raises, `factory needs-you` shows a private agent-raised item; nothing runs on it until you accept it. `schedule.no-agent` means the security pack is not loaded. On a legacy install, unlike NPR, a security pin that disagrees with `factory.yaml` is silently off (v0.8 behaviour, an open call), so check `factory install --frozen`. On an OFS tree the lock must agree with `x-asf.packs`, or apply refuses (`lock-stale`).
 
 **Local mode.** The clock and the scan step run in local mode (tested). The scheduled-scan scenario itself is tested on the key route only.
 
-**Off.** Remove the lane's schedule (or the lane) and restart or merge. To unpin, remove `packs.security` and run `factory install --update`.
+**Off.** `enabled: false` in the automation (or delete it), merge and restart. To unpin, remove `security` from `x-asf.packs` and run `factory install --update`. Legacy: remove the lane's schedule or the lane; unpin `packs.security`.
 
 ## SHD: shadowing
 
@@ -429,7 +515,7 @@ factory shadow clean ~/takes/t1 --merged                    # or --withdrawn
 <!-- AU-8 (issues 14, 29): skills per app. -->
 ## SKL: skills per app
 
-**What it does.** Attaches skills to one app, or to every app. Their text joins the kit text of that app's `spec`, `build`, `fix`, `verify` and (once it exists) `review` steps, after the fixed rules. Other apps' runs never see an app's own skills. Skills come in three tiers: built in (the core pack's own steps), the factory's own (`spec.skills`, every app's), and per app (`apps.<n>.skills`, added after the factory's; a skill in both loads once). Either list names local skills (`.factory/skills/<name>/SKILL.md` in the control repo), core pack skills (`core:<name>`) or skills of a pinned add-on pack (`security:<name>`, `new-product:<name>`; `visual:<name>` as in VIS). A skill is text only: its frontmatter holds `name` and `description` and nothing else, so it cannot add a tool, a network host or a credential.
+**What it does.** Attaches skills to one app, or to every app. Their text joins the kit text of that app's `spec`, `build`, `fix`, `verify` and (once it exists) `review` steps, after the fixed rules. Other apps' runs never see an app's own skills. Skills come in three tiers: built in (the core pack's own steps), the factory's own (`x-asf.skills`, every app's; legacy `spec.skills`), and per app (the app's `skills`, added after the factory's; a skill in both loads once). Either list names local skills (`.factory/skills/<name>/SKILL.md` in the control repo), core pack skills (`core:<name>`) or skills of a pinned add-on pack (`security:<name>`, `new-product:<name>`; `visual:<name>` as in VIS). A skill is text only: its frontmatter holds `name` and `description` and nothing else, so it cannot add a tool, a network host or a credential.
 
 **Why.** A Rust project's runs should know your Rust conventions without copying them into the app repo or writing a pack.
 
@@ -449,18 +535,21 @@ description: How this app handles errors in Rust.
 Then list it for the app in `.factory/factory.yaml`:
 
 ```yaml
-spec:
-  apps:
-    getrusty:
-      repo: https://github.com/<you>/getrusty
-      skills: [rust-errors, verify-getrusty]   # local names; core:<name> for a core pack skill
+repositories:
+  - owner: octo-owner
+    name: getrusty
+    x-asf:
+      apps:
+        getrusty:
+          triggers: [request]
+          skills: [rust-errors, verify-getrusty]   # local names; core:<name> for a core pack skill
 ```
 
-For every app, list it under `spec` instead (`skills: [conventions]`, beside `apps`). Onboarding's own drafts (`conventions`, `verify-<app>`) are skills like any other: they load once you list them. Then `factory validate .`, pull request, merge. `.factory/**` is an always-human path: no run can change a skill or the list.
+For every app, list it under `x-asf.skills` instead (`skills: [conventions]`). On a legacy install, the app's `skills` sit under `spec.apps.<app>` and the factory's under `spec.skills`. A local skill name may not start with a pack's name and a dash (`core-`, `security-`, `new-product-`, `visual-`: `reserved-skill-prefix`), and on an OFS tree a local skill folder holds only `SKILL.md`. Onboarding's own drafts (`conventions`, `verify-<app>`) are skills like any other: they load once you list them. Then `factory validate .`, pull request, merge. `.factory/**` is an always-human path: no run can change a skill or the list.
 
-**Check.** `factory validate .` prints one line per skill folder: `skill-loaded … for app getrusty` (or `for every app (spec.skills)`) or `skill-not-loaded … no app lists it` (a notice, never a refusal: the service does not read a folder no app lists). `factory explain skills` shows the factory's tier and `factory explain apps.getrusty.skills` the skills each step kind receives, the factory's first (a step whose kit already carries a core skill, such as `verify` and `core:verify`, does not get it twice). Refusals name the skill: `app-skill.missing` (no `SKILL.md`), `app-skill.form` (frontmatter other than `name` and `description`, a name that is not the folder's, hidden text or an HTML comment, an empty body, over 16 KiB), `app-skill.size` (over 48 KiB of skill text per app, both tiers together: local skills at validate, local plus add-on pack skills at apply; core pack skills are not counted), `app-skill.count` (over 8 per app, both tiers together), `app-skill.pack` (a pack that is not `core` or a loaded add-on pack, a pack not pinned and on (`factory.yaml` and the lock agree, the URL in `packs.allow`), or a core skill an app may not attach: only `core:verify`, `core:interview`, `core:spec`, `core:migrate` and `core:review`). When the service applies a version, it loads each add-on pack a list names (allow, commit, content hash) and refuses the version if the pack does not load or does not ship the named skill (`app-skill.pack`); the last valid version stays, so a typo such as `security:scna` never reaches a run. A core skill the locked pack does not ship refuses the step's start (`preflight: app-skill`).
+**Check.** `factory validate .` prints one line per skill folder: `skill-loaded … for app getrusty` (or `for every app (spec.skills)`) or `skill-not-loaded … no app lists it` (a notice, never a refusal: the service does not read a folder no app lists). On a legacy tree, `factory explain skills` shows the factory's tier and `factory explain apps.getrusty.skills` the skills each step kind receives, the factory's first (a step whose kit already carries a core skill, such as `verify` and `core:verify`, does not get it twice). Refusals name the skill: `app-skill.missing` (no `SKILL.md`), `app-skill.form` (frontmatter other than `name` and `description`, a name that is not the folder's, hidden text or an HTML comment, an empty body, over 16 KiB), `app-skill.size` (over 48 KiB of skill text per app, both tiers together: local skills at validate, local plus add-on pack skills at apply; core pack skills are not counted), `app-skill.count` (over 8 per app, both tiers together), `app-skill.pack` (a pack that is not `core` or a loaded add-on pack, a pack not pinned and on (`factory.yaml` and the lock agree, the URL in `packs.allow`), or a core skill an app may not attach: only `core:verify`, `core:interview`, `core:spec`, `core:migrate` and `core:review`). When the service applies a version, it loads each add-on pack a list names (allow, commit, content hash) and refuses the version if the pack does not load or does not ship the named skill (`app-skill.pack`); the last valid version stays, so a typo such as `security:scna` never reaches a run. A core skill the locked pack does not ship refuses the step's start (`preflight: app-skill`).
 
-**Off.** Remove `skills` from the app, or from `spec` (the folders may stay; they are then not loaded). Merge.
+**Off.** Remove `skills` from the app, or from `x-asf` (legacy: `spec`). The folders may stay; they are then not loaded. Merge.
 
 **Not yet.** A third-party skill folder by URL (a pinned source and licence, without writing a pack): copy it into `.factory/skills/<name>/` with its licence in the pull request. (Add-on packs are the factory's own: `security`, `new-product`, `visual`.)
 
@@ -472,18 +561,24 @@ For every app, list it under `spec` instead (`skills: [conventions]`, beside `ap
 
 **Why.** People see what a feature would do before they read the brief, on the item and (with AU-2's status comments) on the issue, on the phone too.
 
-**Switch on.** Pin it from the factory checkout you run, like setup's core pack: the same `git` and `ref` as `packs.core`, with `path: packs/visual`. That URL is already in `packs.allow` and the App is already installed there, so there is nothing to publish. (A pack repo of your own works too: publish `packs/visual` like the other add-on packs, [shared steps](#publish-an-add-on-pack-npr-sec), archive `pack.yaml skills`, repo `asf-pack-visual`, allow its URL.) Then attach the skills to each app that should get them:
+**Switch on.** Pin it from the factory checkout you run, like setup's core pack: the same `git` and `ref` as the core pin, with `path: packs/visual` ([shared steps](#pin-an-add-on-pack-npr-sec-vis)). That URL is already in `packs.allow` and the App is already installed there, so there is nothing to publish. Then attach the skills to each app that should get them (as in [examples/startup](../factory-as-code/examples/startup/.factory/factory.yaml)):
 
 ```yaml
-spec:
+repositories:
+  - owner: octo-owner
+    name: getrusty
+    x-asf:
+      apps:
+        getrusty:
+          triggers: [request]
+          skills: [visual:flow, visual:mock, visual:status]   # any of the three; AU-8's field
+x-asf:
   packs:
-    core: { git: https://github.com/<you>/<factory repo>, ref: <commit>, path: packs/core }     # as setup wrote it
-    visual: { git: https://github.com/<you>/<factory repo>, ref: <commit>, path: packs/visual } # P-L: same repo and ref
-  apps:
-    getrusty:
-      repo: https://github.com/<you>/getrusty
-      skills: [visual:flow, visual:mock, visual:status]   # any of the three; AU-8's field
+    core: { git: https://github.com/<you>/<factory repo>, ref: v0.9.0, path: packs/core }     # as setup wrote it
+    visual: { git: https://github.com/<you>/<factory repo>, ref: v0.9.0, path: packs/visual } # same repo and ref
 ```
+
+On a legacy install, the same pins sit under `spec.packs` and the skills under `spec.apps.<app>.skills`.
 
 `factory install --update` writes the lock entry (every pack `factory.yaml` lists, each with its folder); merge everything in one pull request. Pinning alone attaches nothing: only apps that list `visual:<name>` get it.
 
@@ -496,7 +591,7 @@ spec:
 
 **Safety.** A visual is untrusted model text. Mermaid is kept as plain diagram text only (no HTML, `click`, links, URLs, `%%{init}%%` or frontmatter); the console renders it, never the page. An HTML mock is kept only with no `<script`, no `on…=` handler, no `javascript:`, no URL attribute at all (`src`, `href`, `srcset`, `xlink:href`, `action`, `formaction`, `poster`, `background`, …, whatever the value), no `<iframe`/`<object`/`<embed`/`<link`/`<meta`/`<base`/`<form`, no `@import` or `image-set(`, and `url(` only to `data:image/`, all read after character references and CSS escapes are decoded; only an allowlist of plain elements, inline SVG shapes and their attributes, and the common named references; at most 60 KB. Bodies are masked and expire with other run text (30 days). An unaccepted or private agent item's visuals reach the CLI door only, like its brief. The check is one layer: every surface that renders a mock (the API's raw route, the console, anything later) must send `VISUAL_HTML_CSP` (`@asf/api`, as `VISUAL_RAW_HEADERS`) and show it only in `<iframe sandbox="">` <!-- AU fixes S-L4 -->.
 
-**Off.** Remove the `visual:*` refs from the apps (visuals stop at once), and remove `packs.visual` with `factory install --update`. Merge. Stored visuals expire on their own.
+**Off.** Remove the `visual:*` refs from the apps (visuals stop once the merge applies), and remove the `visual` pin with `factory install --update`. Merge. Stored visuals expire on their own.
 
 **Console (follow-up, filed on `asf-gui`).** A board by status with a visual per card: Mermaid rendered by the console itself (`securityLevel: 'strict'`), HTML only in `<iframe sandbox="" srcdoc="…">` (no `allow-scripts`, no `allow-same-origin`) fed from `GET /v1/items/<key>/visuals`.
 <!-- /AU-19 -->
@@ -524,18 +619,27 @@ spec:
 
 **Why.** Less personal data reaches the model. It fails closed: no redaction, no triage.
 
-**Switch on.** In `service.yaml`, inside `deploy`:
+**Switch on.** Two halves. The behaviour is code, in `.factory/factory.yaml`:
 
 ```yaml
-  redactor:
-    kind: presidio
-    url: http://127.0.0.1:3000      # an internal host only: loopback, a private address, one label, or .internal/.local/.localhost/.home.arpa
-    fields:
-      request.text: { entities: [PERSON, EMAIL_ADDRESS, PHONE_NUMBER] }   # request.text is required
-    # optional: timeoutMs (default 5000), maxChars (default 20000; at least 8000), anonymizerUrl
+x-asf:
+  deployment:
+    redactor:
+      kind: presidio
+      fields:
+        request.text: { entities: [PERSON, EMAIL_ADDRESS, PHONE_NUMBER] }   # request.text is required
+      # optional: timeoutMs (default 5000), maxChars (default 20000; at least 8000)
 ```
 
-The URL takes no credentials, query or fragment. Each field may also set `language` (default `en`) and `scoreThreshold`.
+Where the Analyzer runs is a binding, in `~/.config/asf/host.yaml`:
+
+```yaml
+redactor:
+  url: http://127.0.0.1:3000      # an internal host only: loopback, a private address, one label, or .internal/.local/.localhost/.home.arpa
+  # optional: anonymizerUrl
+```
+
+Merge, then restart. On a legacy install the whole block, `url` included, goes under `deploy.redactor` in `service.yaml`. The URL takes no credentials, query or fragment. Each field may also set `language` (default `en`) and `scoreThreshold`.
 
 **Needs.** A Presidio Analyzer image, **pinned by digest** (none is shipped; you choose it). The shipped overlay, `core/deploy/compose.presidio.yaml`, is for a Compose install: the Analyzer on an internal network at `172.31.250.2:3000`, no published port, no egress, `ASF_PRESIDIO_ANALYZER_IMAGE` set to the digest. On a Mac, Docker Desktop's containers are not reachable from the host by that address, so locally you would publish it on loopback only, with the overlay's hardening:
 
@@ -549,7 +653,7 @@ This sets aside one rule of the design (the Analyzer "publishes no port"), which
 
 **Check.** At start the service checks the Analyzer's `/health` and the entities; a failure refuses the start, naming `redactor presidio`. `service.log` has `startup.redactor`, then one `redactor.call` line per triage (field, `ok`, span count, time; never text). If the Analyzer goes down later, items stay `created` (`intake.triage.redactor-unavailable`) and triage goes on when it is back.
 
-**Off.** Remove `redactor` and restart: triage uses the built-in mask only. Stop the container.
+**Off.** Remove `redactor` (from `x-asf.deployment` by a pull request, and from `host.yaml`) and restart: triage uses the built-in mask only. Stop the container.
 
 <!-- AU-1: standing accept rules and accept from the tracker (plan-autonomy §3, §4; issue #20) -->
 ## AU-1: standing accept rules and accept from the tracker
@@ -571,11 +675,11 @@ This sets aside one rule of the design (the Analyzer "publishes no port"), which
 
 A Propose-level member's request is never accepted by a rule: a Build or Ship person accepts it, on the CLI or with `/accept` on the issue. An unknown author is never accepted by a rule. Comment and issue text never acts: only the forge's record of who commented or labelled counts. The factory App's own acts never count. <!-- R-M4 --> A request through any door is `owner` only when the signed-in person is you; a member is recorded at their level.
 
-<!-- R-L --> **Who accepted, at merge time.** For AU-5's agent-reviewed merge, an accept by you, by a rule, or by a person at Ship level (read again at the merge) counts as yours. A Build member's accept counts only while a rule names `level:build` for that app and brief (its kinds and `maxRisk` included); otherwise you or a Ship person merges it. Your `/accept` counts by your forge ID even if your GitHub login changed; `service.log` then warns `owner.login-mismatch`: update `owner.login` in `service.yaml`.
+<!-- R-L --> **Who accepted, at merge time.** For AU-5's agent-reviewed merge, an accept by you, by a rule, or by a person at Ship level (read again at the merge) counts as yours. A Build member's accept counts only while a rule names `level:build` for that app and brief (its kinds and `maxRisk` included); otherwise you or a Ship person merges it. Your `/accept` counts by your forge ID even if your GitHub login changed; `service.log` then warns `owner.login-mismatch`: update `owner.login` in `host.yaml` (`service.yaml` on a legacy install).
 
 **Never accepted by a rule.** Onboarding, a Program and its children, private items, briefs with open questions, apps below level 2 (no `request` in the app's triggers), cross-app items, expired rules, non-owner authors (and Propose members), event items, gated items, raised items without checked evidence.
 
-**Switch on.** In `.factory/policies/local.yaml`, under `spec`:
+**Switch on.** In `.factory/factory.yaml`, under `x-asf.policy` (legacy: `.factory/policies/local.yaml`, under `spec`):
 
 ```yaml
   autoAccept:
@@ -586,14 +690,14 @@ A Propose-level member's request is never accepted by a rule: a Build or Ship pe
   acceptFromTracker: true
 ```
 
-Only one local policy may set them. A pack policy never can. A wrong value (an unknown app, a `program` route, `level:propose`, a date that does not exist) makes `factory validate .` refuse with a named problem.
+Only your own policy may set them; a pack never can. A wrong value (an unknown app, a `program` route, `level:propose`, a date that does not exist) makes `factory validate .` refuse with a named problem.
 
 **Check.**
 
 ```sh
 factory validate .
 factory explain policy.autoAccept
-factory explain --would-accept my-app:direct:owner      # exit 0: names the rule; exit 1: says why not
+factory explain --would-accept my-app:direct:owner      # legacy tree only in R1. exit 0: names the rule; exit 1: says why not
 factory explain --would-accept my-app:direct:level:propose
 ```
 
@@ -604,7 +708,7 @@ After a merge, an accepted item's `factory status <key>` says `accepted: accepte
 <!-- autonomy AU-3 to AU-6 (agent C): docs/poc/plan-autonomy.md §3, §4 -->
 ## Autonomy: fix budget, review agent, agent-reviewed merge (AU-3 to AU-6)
 
-> 2026-12-05. Built on fakes from the [autonomy plan](../poc/plan-autonomy.md); notes in `core/.build/notes/au-review.md`. Every key below is in `.factory/policies/local.yaml` under `spec`, so it takes effect once you merge it in the control repo. A pack policy can set none of them (`unsupported-in-v0.1`).
+> 2026-12-05. Built on fakes from the [autonomy plan](../poc/plan-autonomy.md); notes in `core/.build/notes/au-review.md`. Every key below is in `.factory/factory.yaml` under `x-asf.policy` (legacy: `.factory/policies/local.yaml` under `spec`), so it takes effect once you merge it in the control repo. A pack can set none of them.
 
 <!-- AU-3 -->
 ### AU-3: fix budget and hand-over
@@ -623,7 +727,7 @@ After a merge, an accepted item's `factory status <key>` says `accepted: accepte
 - <!-- S-M5 --> Setting `fixSteps` also turns on conflict fixes (AU-12, below): one step per run, or `conflictSteps` if you set it.
 - With `followUpOnExhausted`, a change request past the budget files a follow-up item in the tracker. It is made the same way as AU-2's comment follow-ups (one per review): its body is a fixed line naming the pull request and its head, then your masked review text, and it is linked to the parent. The run is cancelled with reason `review`, the old pull request stays open, and the PR gets a "Handed over" comment. The follow-up goes through triage and accept like any request. Its run starts from the pull request's head while that is open, else from the default branch.
 
-**Needs.** `followUpOnExhausted` needs the tracker (`deploy.tracker`). Without it, the run fails `review` instead.
+**Needs.** `followUpOnExhausted` needs the tracker (`x-asf.deployment.tracker`; legacy `deploy.tracker`). Without it, the run fails `review` instead.
 
 **Check.** `factory explain` shows `policy.fixSteps` and `policy.followUpOnExhausted`. `factory status <key>` shows the run's `fix.started` rows with their cause, and `followup.created` with the new key.
 
@@ -646,7 +750,7 @@ After a merge, an accepted item's `factory status <key>` says `accepted: accepte
 - The review is a COMMENT. It never approves or requests changes on the forge, so it counts for no branch rule. Your approval still merges, and it skips the agent.
 - Past the fix budget, the agent's request starts nothing and fails nothing. The run waits for you.
 - An output that cannot be read is logged with no verdict, and nothing is approved.
-- Skills an app attaches for `review` (`apps.<app>.skills`, AU-8) follow the review kit.
+- Skills an app attaches for `review` (the app's `skills`, AU-8) follow the review kit.
 
 **Needs.** The locked core pack must ship the review kit (`skills/review/SKILL.md`). An older pack refuses the step (`preflight: no-kit-text`).
 
@@ -669,15 +773,15 @@ After a merge, an accepted item's `factory status <key>` says `accepted: accepte
       maxLines: 200
       require: [ci/test]
       mode: agent-reviewed
-  apps:
-    my-app: { triggers: [request], reviews: optional }
 ```
+
+and `reviews: optional` on the app (`repositories[].x-asf.apps.my-app`; legacy: `apps.my-app` in the policy).
 
 **What changes.**
 - Never auto-merged: always-human and never-auto-merge paths, check-weakening flags, onboarding and Program runs, PRs over `maxLines`, and PRs the agent did not approve at the head. Each refusal is a `merge.auto` row naming the mode and the reason (`agent-review-missing`, `check-weakening`, `not-accepted`, or a `low-risk` one).
 - Where several policies judge a head, the stricter mode wins: `agent-reviewed` over `low-risk`.
 
-**Needs.** `reviewAgent` in a local policy in force. Without it, validate refuses the mode (`guardrail.automerge-agent-reviewed`). The repo must be marked `reviews: optional`, as for `low-risk`.
+**Needs.** `reviewAgent` in your policy. Without it, validate refuses the mode (`guardrail.automerge-agent-reviewed`). The repo must be marked `reviews: optional`, as for `low-risk`.
 
 **Check.** `factory status` shows `Auto-merge: agent-reviewed (...)`. The digest lists each `merge.auto` row.
 
@@ -716,22 +820,28 @@ A flag makes the tier full review (reason `check-weakening`) and is listed in th
 
 Every VM also has the pnpm the factory pins (`core/package.json`'s `packageManager`, the `pnpm` line of `core/vm/toolchains.lock`) in a root-owned, read-only corepack cache (`/opt/asf/toolchains/corepack`). The run user's home is reset before every step, so before this each step downloaded pnpm again. Now the home skeleton links that version into `~/.cache/node/corepack`, corepack's own cache folder: `pnpm` starts offline, and a step cannot change the cached copy for the next step. An app that pins another pnpm, or yarn, still works: corepack downloads it into the home, as before, and it goes with the home after the step. The network rule is unchanged. A VM gets the cache with its next `factory vm toolchain sync` or provisioning.
 
-**Switch on.** `.factory/factory.yaml`, under `spec.apps.<app>`:
+**Switch on.** `.factory/factory.yaml`, on each app (legacy: under `spec.apps.<app>`):
 
 ```yaml
-  apps:
-    getrusty:
-      repo: https://github.com/<you>/getrusty
-      toolchains:
-        rust: 1.91.1                      # an exact release: no "stable", no range
-        rustComponents: [clippy, rustfmt]
-        packages: [libxkbcommon-dev, libgtk-3-dev, libxcb-render0-dev, libxcb-shape0-dev, libxcb-xfixes0-dev, libssl-dev]
-    web:
-      repo: https://github.com/<you>/web
-      toolchains: { node: 24 }            # 22 or 24, the majors the table pins
-    store-app:
-      repo: https://github.com/<you>/store-app
-      toolchains: { postgres: 16 }        # Postgres 16 server binaries for the app's tests
+repositories:
+  - owner: octo-owner
+    name: getrusty
+    x-asf:
+      apps:
+        getrusty:
+          triggers: [request]
+          toolchains:
+            rust: 1.91.1                      # an exact release: no "stable", no range
+            rustComponents: [clippy, rustfmt]
+            packages: [libxkbcommon-dev, libgtk-3-dev, libxcb-render0-dev, libxcb-shape0-dev, libxcb-xfixes0-dev, libssl-dev]
+  - owner: octo-owner
+    name: web
+    x-asf:
+      apps:
+        web:
+          triggers: [request]
+          toolchains: { node: 24 }            # 22 or 24, the majors the table pins
+          # toolchains: { postgres: 16 }      # Postgres 16 server binaries for the app's tests
 ```
 
 Merge it, then on your machine:
@@ -761,23 +871,27 @@ factory vm toolchain sync             # installs it in the VM (log: ~/.local/sha
 ## AU-2: app trackers, status comments, comment follow-ups
 
 **What it does.** Three switches, each off when its key is absent:
-- `apps.<app>.tracker: issues` gives an app its own tracker: its repo's GitHub issues with your tracker label.
-- `deploy.tracker.updates` makes the factory comment on each item's issue as the work moves. It also lists triage's open questions, and re-triages the item when the requester answers them in a comment.
+- `tracker: issues` on an app gives it its own tracker: its repo's GitHub issues with your tracker label.
+- `x-asf.deployment.tracker.updates` (legacy `deploy.tracker.updates`) makes the factory comment on each item's issue as the work moves. It also lists triage's open questions, and re-triages the item when the requester answers them in a comment.
 - With either switch on, once an item has a pull request, an owner comment starting `/factory ` on the issue or the PR conversation becomes a follow-up item.
 
 **Why.** You and non-engineers can file and follow work where the code lives, in plain words, without the CLI.
 
 ### App trackers (`apps.<app>.tracker`)
 
-**Switch on.** In `.factory/factory.yaml`, under `spec`:
+**Switch on.** In `.factory/factory.yaml`, on the app (legacy: `spec.apps.web.tracker`):
 
 ```yaml
-  apps:
-    web: { repo: https://github.com/<you>/web, tracker: issues }
+repositories:
+  - owner: octo-owner
+    name: web
+    x-asf:
+      apps:
+        web: { triggers: [request], tracker: issues }
 ```
 
 **What changes.**
-- An issue on `<you>/web` that carries your tracker label (`factory`) is polled like a control-repo item. Its key is `WEB-<n>`: the app name in capitals, letters and digits only.
+- An issue on `octo-owner/web` that carries your tracker label (`factory`) is polled like a control-repo item. Its key is `WEB-<n>`: the app name in capitals, letters and digits only.
 - Who wrote the issue still decides everything: a non-member's issue is gated.
 - `factory request --app web` files in that repo.
 - An event item (an advisory) always stays in the control repo.
@@ -793,9 +907,9 @@ factory vm toolchain sync             # installs it in the VM (log: ~/.local/sha
 
 **Off.** Remove `tracker` by a pull request. Items already filed keep their keys. Their issues are no longer polled.
 
-### Status comments (`deploy.tracker.updates`)
+### Status comments (`x-asf.deployment.tracker.updates`)
 
-**Switch on.** In `~/.config/asf/service.yaml`, inside `deploy.tracker`, add `updates: brief` (or `detailed`), then restart the service.
+**Switch on.** In `.factory/factory.yaml`, inside `x-asf.deployment.tracker`, add `updates: brief` (or `detailed`), merge, then restart the service. On a legacy install it goes inside `deploy.tracker` in `~/.config/asf/service.yaml`.
 
 **What changes.**
 - Each item's issue gets one comment when it is picked up, accepted, gets a pull request, needs you, or fails. "Shipped" is still the Merged label and comment. <!-- AU fixes C-L2 --> It also gets one when its pull request conflicts and the factory hands the conflict to a person, and when a change request past the fix budget is handed over to a follow-up item (the comment names the new key).
@@ -811,7 +925,7 @@ factory vm toolchain sync             # installs it in the VM (log: ~/.local/sha
 
 **Check.** File a request, wait about a minute after triage, and read the issue. In `service.log`, look for `intake.tracker.updates` and `intake.tracker.answers`.
 
-**Off.** Remove `updates` and restart. Nothing more is posted, and no answer is read.
+**Off.** Remove `updates` (by a pull request on an OFS install) and restart. Nothing more is posted, and no answer is read.
 
 ### Follow-ups from comments
 
@@ -821,7 +935,7 @@ factory vm toolchain sync             # installs it in the VM (log: ~/.local/sha
 - Once an item has a pull request, a comment of yours (your forge ID, nobody else's) on its issue or on the PR conversation whose first line starts with `/factory ` (any case) becomes one new item, `Follow-up to <KEY>: …`, filed by the factory. The rest of the comment is the request. Any other comment ("thanks", a remark) is just a comment. `/accept` and `/approve` stay commands.
 - Its run starts from the parent's PR head while that PR is open, and from the default branch once the parent is merged.
 - While the parent's PR is open, a follow-up builds on unmerged code, so no rule accepts it and it never merges by itself: you comment `/accept` on its issue. Once the parent is merged, rules may accept it like any request.
-- With `apps.<app>.maxParallelRuns`, a follow-up does not wait for its own parent's run that is waiting on review; any other run still counts.
+- With the app's `maxParallelRuns`, a follow-up does not wait for its own parent's run that is waiting on review; any other run still counts.
 - A merged parent is watched for 14 days.
 - One follow-up per comment.
 
@@ -833,14 +947,15 @@ factory vm toolchain sync             # installs it in the VM (log: ~/.local/sha
 <!-- AU-16: autopilot (plan-autonomy §3 "Autopilot", §4) -->
 ## AU-16: autopilot
 
-**Turn on autopilot.** In `.factory/policies/local.yaml`, add one line under `spec` and merge:
+**Turn on autopilot.** In `.factory/factory.yaml`, add one line under `x-asf.policy` and merge (legacy: under `spec` in `.factory/policies/local.yaml`):
 
 ```yaml
-spec:
-  autopilot: true
+x-asf:
+  policy:
+    autopilot: true
 ```
 
-Triage then labels each request with a kind (maintenance, bugfix, small-feature, feature) and a risk (low, medium, high). The service checks that risk itself and only ever raises it. Low-risk work is accepted, built, reviewed by the review agent and merged with no one involved. Medium-risk work starts by itself (it is built and checked in the sandbox; nothing ships) and waits for one `/approve` before the merge. High-risk work waits for one approval at the start (`/accept` on the issue, or `factory accept`) and one before the merge (`/approve` on the pull request or the issue, or a normal GitHub approval). Each setting the switch turns on is written out by `factory explain`, and any of them you set yourself wins.
+Triage then labels each request with a kind (maintenance, bugfix, small-feature, feature) and a risk (low, medium, high). The service checks that risk itself and only ever raises it. Low-risk work is accepted, built, reviewed by the review agent and merged with no one involved. Medium-risk work starts by itself (it is built and checked in the sandbox; nothing ships) and waits for one `/approve` before the merge. High-risk work waits for one approval at the start (`/accept` on the issue, or `factory accept`) and one before the merge (`/approve` on the pull request or the issue, or a normal GitHub approval). Each setting the switch turns on is written out by `factory explain policy.autopilot` (legacy tree), and any of them you set yourself wins.
 
 **How risk is decided.** The effective risk is the higher of triage's risk and the service's floor. The floor never lowers anything.
 
@@ -867,11 +982,11 @@ A false hit only asks you for one approval. Nothing ever lowers a risk.
 | `reviewAgent` | on, default severities (AU-4) |
 | `mergeTiers.autoMerge` | P-H1: with your `approveMerge` tier and no `autoMerge` tier, `{ paths: ["**"], maxLines: 100, mode: agent-reviewed }` (`maxLines` capped by `approveMerge.maxLines`). With your own `autoMerge` tier, only its `mode: agent-reviewed` (AU-5) |
 | `autoMergeMaxRisk` | `low`: above it, a merge waits for one `/approve` |
-| `apps.<app>.triggers` | adds `security-update` (dependency watch), `schedule` (with a `security:` schedule lane and the security pack) and `alert` (with an alert lane), unless the app lists its triggers itself |
+| the app's `triggers` | adds `security-update` (dependency watch), `schedule` (with a security schedule automation and the security pack) and `alert` (with an alert automation), unless the app lists its triggers itself |
 
 <!-- S-M5 --> Autopilot also turns on conflict fixes (AU-12): one step per run, or `conflictSteps` if you set it.
 
-To choose which paths may merge by themselves, write `mergeTiers.autoMerge` yourself (see AU-5). Protected paths, dependency manifests and `areas` capped at full review never reach the tier. Each repo still needs `reviews: optional` (your call per app), the `code-health` and `diff-coverage` jobs and a relaxed ruleset: [guide 08 §2](08-work-like-a-team.md#2-turn-it-on) has the steps for an existing install. `factory explain policy.autopilot` lists what is missing, including the `service.yaml` half of each scheduled module. The service never refuses to start over it.
+To choose which paths may merge by themselves, write `mergeTiers.autoMerge` yourself (see AU-5). Protected paths, dependency manifests and `areas` capped at full review never reach the tier. Each repo still needs `reviews: optional` (your call per app), the `code-health` and `diff-coverage` jobs and a relaxed ruleset: [guide 08 §2](08-work-like-a-team.md#2-turn-it-on) has the steps for an existing install. On a legacy tree, `factory explain policy.autopilot` lists what is missing, including the `service.yaml` half of each scheduled module. The service never refuses to start over it.
 
 **One-tap approval.** Comment exactly `/approve` on the pull request or the item's issue. Only the owner's forge account, or a person the people registry places at Ship, counts. The forge records who wrote it: the comment's text never acts, and the App's own comments, bots and other Apps never count. An approval holds only for the head it was given on: a new push needs a new `/approve`. Slack has no approve button yet.
 
@@ -881,8 +996,8 @@ To choose which paths may merge by themselves, write `mergeTiers.autoMerge` your
 
 ```sh
 factory validate .
-factory explain policy.autopilot                        # expanded, explicit, missing
-factory explain --would-accept my-app:direct:owner:bugfix:low
+factory explain policy.autopilot                        # legacy tree only in R1: expanded, explicit, missing
+factory explain --would-accept my-app:direct:owner:bugfix:low   # legacy tree only in R1
 factory status <key>                                    # risk: bugfix, high (triage said low; sensitive: auth)
 ```
 
@@ -898,41 +1013,41 @@ These are not modules, but each has a switch, and absent means today's install. 
 
 ### Named instances (several factories on one machine)
 
-**Switch on.** `./scripts/poc-setup.sh --instance <name>` (lower case, at most 16 characters), then `--init-repo … --instance <name>`, then `factory --instance <name> up` (or `ASF_INSTANCE=<name>`, or the `factory-<name>` link). The instance gets its own folders under `~/.config/asf/instances/<name>` and `~/.local/share/asf/instances/<name>`, the VM `asf-<name>`, its own services, and the next free block of ten ports.
+**Switch on.** `./scripts/poc-setup.sh --instance <name>` (lower case, at most 16 characters), then `--init-repo … --instance <name>`, then `factory --instance <name> up` (or `ASF_INSTANCE=<name>`, or the `factory-<name>` link). The instance gets its own folders under `~/.config/asf/instances/<name>` (its `host.yaml` there) and `~/.local/share/asf/instances/<name>`, the VM `asf-<name>`, its own services, and the next free block of ten ports.
 
 **Check.** `factory instances` lists every instance with its API, MCP and Postgres socket numbers and `running` or `stopped`. `factory --instance <name> status` names the instance on its first line. A port another instance claims is refused at setup and at `up`, naming that instance.
 
 **Off.** `scripts/poc.sh --instance <name> down` (and `uninstall-service` if you installed it), then delete the instance's folders and its VM (`limactl delete asf-<name>`). Without `--instance`, everything is the instance `default`: your first install, as before.
 
-### The core pack from the factory (`packs.core.path`)
+### The core pack from the factory (`x-asf.packs.core.path`)
 
-**Switch on.** It is the default of `--init-repo` on a checkout with a GitHub `origin`: `factory.yaml` gets `packs.core: { git: <factory repo>, ref: <tag or commit>, path: packs/core }`, and `factory install --update` locks that folder only (its tree hash; `path` is written into the lock). By hand: add `path: <folder>` under `packs.core` and run `factory install --update`. A path with `..`, a hidden folder, or a link or file in place of a folder is refused.
+**Switch on.** It is the default of `--init-repo` on a checkout with a GitHub `origin`: `factory.yaml` gets `x-asf.packs.core: { git: <factory repo>, ref: <tag or commit>, path: packs/core }` (legacy: `packs.core`), and `factory init` (later `factory install --update`) copies that folder's `ofs/` and `x-asf/` output into `.factory/` and locks each copied file. By hand: add `path: <folder>` under the pin and run `factory install --update`. A path with `..`, a hidden folder, or a link or file in place of a folder is refused.
 
-**Check.** `factory install --frozen` says `matches`; the lock has a `path:` line; a path that differs between `factory.yaml` and the lock is `install.lock-stale` and refuses apply (`resolve.lock-mismatch`).
+**Check.** `factory install --frozen` passes; the lock has a `path:` line; a lock that disagrees with `x-asf.packs` refuses apply (`lock-stale`; legacy: `install.lock-stale` and `resolve.lock-mismatch`).
 
 **Off.** Remove `path` and pin a pack repository at its root (`--pack-url`, `--pack-ref`), `factory install --update`, merge.
 
-### The daily run cap (`dailyRunCap`)
+### The daily run cap (`x-asf.operations.dailyRunCap`)
 
-**Switch on.** Nothing: absent, local mode allows 1000 runs a day and a cloud install 10 (`defaultDailyRunCap`, the one source). To choose another, add `dailyRunCap: <0 to 1000>` to `~/.config/asf/service.yaml` (or run setup with `ASF_DAILY_RUN_CAP=<n>`), then restart. Setup keeps the line on every rerun.
+**Switch on.** Nothing: absent, local mode allows 1000 runs a day and a cloud install 10 (`defaultDailyRunCap`, the one source). To choose another, set `x-asf.operations.dailyRunCap: <0 to 1000>` in `.factory/factory.yaml` by a pull request, or let `factory settings propose dailyRunCap=<n> --reason "…"` open it. It takes effect when the merge applies. On a legacy install, add `dailyRunCap: <0 to 1000>` to `~/.config/asf/service.yaml` (or run setup with `ASF_DAILY_RUN_CAP=<n>`) and restart; setup keeps the line on every rerun.
 
-**Check.** `factory status` shows `daily runs <used>/<cap>`. A value over 1000, negative or not a whole number refuses the start, naming `dailyRunCap`.
 
-**Off.** It cannot be switched off: it stays as a safety net against a runaway loop. Delete the line to go back to the default; `0` stops new runs.
+**Check.** `factory status` shows `daily runs <used>/<cap>`. A value over 1000, negative or not a whole number is refused: at validate and apply on an OFS tree, at start on a legacy install.
+
+**Off.** It cannot be switched off: it stays as a safety net against a runaway loop. Remove the key to go back to the default; `0` stops new runs.
 <!-- AU-11 end -->
 
 <!-- AU-12 -->
 ## AU-12: one app's runs at once, and conflict fixes
 
-**What it does.** `apps.<n>.maxParallelRuns` caps how many runs of one app are under way at once (running, or waiting on CI, review, an answer or an accept). A run over the cap stays queued and starts when one of the app's runs ends. Other apps' runs are not held up.
+**What it does.** An app's `maxParallelRuns` caps how many runs of one app are under way at once (running, or waiting on CI, review, an answer or an accept). A run over the cap stays queued and starts when one of the app's runs ends. Other apps' runs are not held up.
 
 **Why.** Two runs on one app at once often change the same files, and the second pull request then conflicts with the first.
 
-**Switch on.** `.factory/factory.yaml`, under `spec`:
+**Switch on.** `.factory/factory.yaml`, on the app (legacy: `spec.apps.web`):
 
 ```yaml
-  apps:
-    web: { repo: ., maxParallelRuns: 1 }    # a whole number, 1 or more
+        web: { triggers: [request], maxParallelRuns: 1 }    # under repositories[].x-asf.apps; a whole number, 1 or more
 ```
 
 **Check.** `factory validate .` passes (0, a fraction or text is refused, naming `factory.yaml`). With a run of the app under way, a second one stays `queued`. `factory status <key>` shows `run.start_refused` with `app-busy` (`app-parallel-runs`).
@@ -944,17 +1059,18 @@ These are not modules, but each has a switch, and absent means today's install. 
 
 **What it does.** When a factory pull request conflicts with its base, the service runs a fix step on it. The step's checkout is the base branch merged into the pull request's branch. The agent resolves the conflicts, keeping both sides' intent, and runs the app's checks. The service pushes a merge commit and the run goes back to waiting on CI. This budget is separate from the budget for red checks and requested changes. If the step fails, leaves conflict markers, or the budget is used, `factory needs-you` shows the pull request with **needs you: conflict**. Merge the base branch yourself and push: the run carries on from your push. A conflicting pull request is not checked, verified or merged while it waits.
 
-**Switch on.** It runs unattended and pushes a merge commit, so it needs a switch. Any one of these in the factory's own policy turns it on (a pack policy cannot set `conflictSteps`):
+**Switch on.** It runs unattended and pushes a merge commit, so it needs a switch. Any one of these in the factory's own policy turns it on (a pack cannot set `conflictSteps`):
 
 ```yaml
-# .factory/policies/local.yaml
-spec:
-  conflictSteps: 1     # conflict fix steps per run, 0 to 5; 0 = no step, straight to needs you: conflict
+# .factory/factory.yaml (legacy: spec in .factory/policies/local.yaml)
+x-asf:
+  policy:
+    conflictSteps: 1     # conflict fix steps per run, 0 to 5; 0 = no step, straight to needs you: conflict
 ```
 
-`fixSteps` (AU-3) or `autopilot: true` (AU-16) also turn it on, with one step per run unless `conflictSteps` says otherwise. Two local policies that both set it: the lower number wins.
+`fixSteps` (AU-3) or `autopilot: true` (AU-16) also turn it on, with one step per run unless `conflictSteps` says otherwise.
 
-**Check.** `factory explain policy.conflictSteps` shows the value and its line. On a conflict, `factory status <key>` shows `fix.started` with cause `conflict`, or `conflict.needs_you`.
+**Check.** On a legacy tree `factory explain policy.conflictSteps` shows the value and its line. On a conflict, `factory status <key>` shows `fix.started` with cause `conflict`, or `conflict.needs_you`.
 
 **Off.** With none of the three set (the default), there is no conflict fix: a conflicting pull request goes on as before. It is checked and verified as usual, your approval is refused at merge with `not-mergeable`, and it waits for you to merge the base branch and push.
 <!-- end AU-12 -->
@@ -966,21 +1082,22 @@ spec:
 
 **What it keeps.** One lesson per event, as codes and numbers only: your change-request reviews on factory pull requests, factory pull requests closed without merging, the review agent's findings (once AU-4's review step is on), and your comments that became follow-ups. Each lesson holds a category, a coarse area (a path class such as `dependency-manifest`, or the top folder name), a severity, the item's route and key, a count and a date. Never a review, comment, finding or title text. Lessons expire after 90 days. A private item leaves none.
 
-**Switch on.** In the factory's own policy (a pack policy cannot set it), merged by you:
+**Switch on.** In the factory's own policy (a pack cannot set it), merged by you:
 
 ```yaml
-# .factory/policies/local.yaml
-spec:
-  learn: true
+# .factory/factory.yaml (legacy: spec in .factory/policies/local.yaml)
+x-asf:
+  policy:
+    learn: true
 ```
 
 For the lessons file you also need the CUR curator lane (above); the lessons proposal rides on its weekly run.
 
 **How it behaves.**
 - **Lessons file.** When the curator's own plan has nothing to propose and no curator pull request is open, its run may open one pull request from `factory/context-review/les-…` that writes `context/lessons.md` (the app root's, with MAP): at most 40 lines, the five most frequent lessons first. It never auto-merges. At most one a week per app. Closing it declines that content for good, even if you delete the branch; new lessons make a new proposal.
-- **Rule suggestions.** When you accepted at least 5 items of one app and route in 30 days, all merged with no changes requested, and no `autoAccept` rule covers them, `factory digest` and `factory needs-you` print "You accepted N <route> items on <app> in 30 days with no changes requested — add a standing rule?" with the exact `spec.autoAccept` lines (AU-1). The factory never writes or applies the rule: you add the lines and merge.
+- **Rule suggestions.** When you accepted at least 5 items of one app and route in 30 days, all merged with no changes requested, and no `autoAccept` rule covers them, `factory digest` and `factory needs-you` print "You accepted N <route> items on <app> in 30 days with no changes requested — add a standing rule?" with the exact `autoAccept` lines (AU-1). The factory never writes or applies the rule: you add the lines and merge.
 
-**Check.** `factory explain policy.learn` shows `true` with its line. After a change request or a closed factory pull request, the curator's next run (with lessons) logs `curator.proposed`. `factory needs-you` prints suggestions once there are enough clean accepts.
+**Check.** On a legacy tree `factory explain policy.learn` shows `true` with its line. After a change request or a closed factory pull request, the curator's next run (with lessons) logs `curator.proposed`. `factory needs-you` prints suggestions once there are enough clean accepts.
 
 **Off.** Remove `learn` (or set `false`) and merge. Nothing new is recorded, proposed or suggested; kept lessons expire on their own. Close any open lessons pull request.
 <!-- AU-17 end -->
@@ -994,10 +1111,10 @@ For the lessons file you also need the CUR curator lane (above); the lessons pro
 | CMP campaigns | Skill half only; nothing switches it on. One pull request per run until owner call 10 |
 | ORT OpenRouter | Refused until spike OR-1; local mode runs the seat route only anyway |
 | TMS, CLD, K8S, BAO, SPR | Held (decision 70) |
-| ACC | Members cannot accept on the page: owner only |
-| CHT | `factory up` does not start the team door or create its token. The external status view is not served. Logins are remembered in memory only |
+| ACC | Members cannot accept on the page: owner only. Not on an OFS install in R1 |
+| CHT | Not on an OFS install in R1. `factory up` does not start the team door or create its token. The external status view is not served. Logins are remembered in memory only |
 | CUR | Proposals that need written text (a refresh, a rule) are held; the model step is not wired. Reverts, failed checks and citations are not counted yet |
-| MAP | Cross-app items; `apps.<n>.environment`; the agent is not told about reader mounts |
+| MAP | Cross-app items; a devcontainer per app; the agent is not told about reader mounts |
 | SEC | No digest line for scheduled scans; the security pin is not strict |
 | SHD | Media inputs; the drafting session's permission config |
 | PRS | A health or digest line; the recall spike on real tickets; a shipped image digest; host reachability on Docker |
