@@ -13,9 +13,11 @@ import {
   ApiError,
   type FactoryFormat,
   findHiddenText,
+  type HostConfig,
   mask,
   type Repo,
   SETTINGS_BRANCH_PREFIX,
+  SETTINGS_EDITS_MAX,
   type SettingsEdit,
   type SettingsProposeInput,
   type SettingsProposeOutput,
@@ -23,6 +25,8 @@ import {
 } from '@asf/api';
 import { OFS_TREE_PREFIX, onboardingCodeSpan, proposeEdit, type TypedEdit } from '@asf/factory';
 import { type Forge, ProtectedTreeRefused } from '@asf/seams';
+import { appliedSettingsOf, harnessAuthSecretNameOf } from '../apply-ofs.js';
+import { mergeHostConfig } from '../config.js';
 import type { Caller, ServiceLogger } from '../context.js';
 import { prUrl } from '../intake/common.js';
 import { ControlPrBranchMoved, openControlPr } from './control-pr.js';
@@ -33,11 +37,47 @@ export interface SettingsProposeDeps {
   /** The applied tree's format, read at each call (served only for `ofs`). */
   format: () => FactoryFormat;
   log: ServiceLogger;
+  /**
+   * `host.yaml`, read at each call: the tree is validated with its secrets and trust, and the start
+   * merge is run on the result, so a proposal the next apply (or start) would refuse is refused now.
+   */
+  host: () => Promise<HostConfig>;
   scratchRoot?: string;
 }
 
-/** §7.1a: settings that take effect only at the next service start. */
-const AT_RESTART = new Set(['liveSteps', 'sessionPollSeconds']);
+/**
+ * §7.1a: settings the service reads only at start (into its config; an apply stores them and
+ * `factory status` shows `restart-needed`). `dailyRunCap` too: an apply does not refresh it.
+ */
+const AT_RESTART = ['dailyRunCap', 'liveSteps', 'sessionPollSeconds'] as const;
+
+/**
+ * Whether this service reads `paused`, `pauseReason` and `pausedApps` from code. Not yet: the
+ * stop switch moves to code with plan WP7a, which turns this on. Until then a merged pause
+ * proposal records the setting and pauses nothing, and the body says so.
+ */
+export const PAUSE_READ_FROM_CODE = false;
+
+/** The free text a served edit carries into the tree (`pauseReason`), for the reason's own checks. */
+function freeTextOf(e: SettingsEdit): string | null {
+  if (e.kind === 'setOperation' && e.key === 'pauseReason') return e.value;
+  if (e.kind === 'setPaused' && e.reason !== undefined) return e.reason;
+  return null;
+}
+
+/** Hidden characters and secret-shaped values never reach the tree or the pull request. */
+function refuseUnsafeText(text: string, what: string): void {
+  if (findHiddenText(text).length > 0) {
+    throw new ApiError('invalid-input', `the ${what} holds hidden characters`, 'hidden-text');
+  }
+  if (mask(text) !== text) {
+    throw new ApiError(
+      'invalid-input',
+      `the ${what} looks like it holds a secret (a token or key); nothing was proposed`,
+      'secret-shaped',
+    );
+  }
+}
 
 /** A served edit as the writer's typed edit (the served union is the writer's minus `addApp`). */
 export function toTypedEdit(e: SettingsEdit): TypedEdit {
@@ -101,20 +141,30 @@ export function settingsBody(i: {
   proposer: string;
   door: string;
 }): string {
-  const restart = i.input.edits.some((e) => e.kind === 'setOperation' && AT_RESTART.has(e.key));
+  const restart = AT_RESTART.filter((k) => i.input.edits.some((e) => e.kind === 'setOperation' && e.key === k));
+  const automations = i.input.edits.some((e) => e.kind === 'setAutomationEnabled');
+  const pause = i.input.edits.some(
+    (e) =>
+      e.kind === 'setPaused' || e.kind === 'setAppPaused' || (e.kind === 'setOperation' && e.key === 'pauseReason'),
+  );
   return [
     `Factory settings proposed by \`${i.proposer}\` through the ${i.door} door, on \`${i.base.slice(0, 12)}\`.`,
     '',
     `- Reason: ${i.reasonSpan}`,
     '- Changes:',
-    ...i.explain.map((row) => `  - \`${row}\``),
+    ...i.explain.map((row) => `  - ${onboardingCodeSpan(row)}`),
     `- Files: ${i.files.map((p) => `\`${p}\``).join(', ')}`,
     '',
     'Written by the factory service from typed edits: each one changes only its own settings, and the whole tree was validated before this pull request was opened.',
-    'The service never merges it. The settings take effect when you merge it and the service applies the merged commit.',
-    ...(restart
+    'The service never merges it. A person merges it, and the service applies the merged commit.',
+    ...(restart.length > 0 || automations
       ? [
-          '`liveSteps` and `sessionPollSeconds` take effect at the next service start (`factory status` shows `restart-needed`).',
+          `${[...restart.map((k) => `\`${k}\``), ...(automations ? ['an automation switch'] : [])].join(', ')}: takes effect at the next service start, not at the merge (\`factory status\` shows \`restart-needed\`).`,
+        ]
+      : []),
+    ...(pause && !PAUSE_READ_FROM_CODE
+      ? [
+          '`paused`, `pauseReason` and `pausedApps`: this service does not read them from code yet, so merging this pauses nothing. For a stop now, use `factory pause`.',
         ]
       : []),
   ].join('\n');
@@ -130,6 +180,11 @@ export function createSettingsPropose(
     if (findHiddenText(reason).length > 0 || findHiddenText(mask(reason)).length > 0) {
       throw new ApiError('invalid-input', 'the reason holds hidden characters', 'hidden-text');
     }
+    // A pause reason is written into the tree itself: hidden text and secrets are refused, not masked.
+    for (const e of input.edits) {
+      const text = freeTextOf(e);
+      if (text !== null) refuseUnsafeText(text, 'pause reason');
+    }
     let reasonSpan: string;
     try {
       reasonSpan = onboardingCodeSpan(reason);
@@ -138,6 +193,12 @@ export function createSettingsPropose(
     }
 
     if (!deps.forge.readProtectedTree) throw new ApiError('unavailable', 'the forge cannot read the control repo');
+    let host: HostConfig;
+    try {
+      host = await deps.host();
+    } catch {
+      throw new ApiError('unavailable', 'host.yaml could not be read; nothing was proposed');
+    }
     let base: string;
     let files: Map<string, Uint8Array>;
     try {
@@ -149,7 +210,10 @@ export function createSettingsPropose(
       throw new ApiError('unavailable', 'the control repo’s .factory/ could not be read; nothing was proposed');
     }
 
-    const r = proposeEdit({ files, commit: base, controlRepo: deps.controlRepo }, input.edits.map(toTypedEdit));
+    const r = proposeEdit(
+      { files, commit: base, controlRepo: deps.controlRepo, host: { secrets: host.secrets, trust: host.trust } },
+      input.edits.map(toTypedEdit),
+    );
     if (!r.ok) {
       const rules = [...new Set(r.diagnostics.map((d) => d.rule))];
       deps.log.info('settings.refused', { rules: rules.join(',') });
@@ -162,6 +226,29 @@ export function createSettingsPropose(
         noChange ? 'conflict' : 'invalid-input',
         `nothing was proposed: ${first}`,
         noChange ? 'no-change' : 'settings-invalid',
+      );
+    }
+
+    // The start merge on the result, as apply runs it (`loadOfsVersion` step 6).
+    try {
+      const after = new Map(files);
+      for (const f of r.files) after.set(f.path, new TextEncoder().encode(f.after));
+      mergeHostConfig(host, appliedSettingsOf(r.loaded, harnessAuthSecretNameOf(after)));
+    } catch (e) {
+      const fields = (e as { fields?: unknown }).fields;
+      const named = Array.isArray(fields) && fields.length > 0 ? ` (${fields.join(', ')})` : '';
+      deps.log.info('settings.refused', { rules: 'host-merge' });
+      throw new ApiError(
+        'invalid-input',
+        `nothing was proposed: with host.yaml, the result does not make a service config${named}`,
+        'settings-invalid',
+      );
+    }
+    if (r.files.length > SETTINGS_EDITS_MAX) {
+      throw new ApiError(
+        'invalid-input',
+        `nothing was proposed: more than ${SETTINGS_EDITS_MAX} files`,
+        'settings-invalid',
       );
     }
 

@@ -22,9 +22,9 @@ import {
   RepoSchema,
   WorkItemKeySchema,
 } from '@asf/api';
-import { type Document, isMap, isSeq, parse, parseDocument } from 'yaml';
+import { type Document, isMap, isScalar, isSeq, parse, parseDocument } from 'yaml';
 import { diag, type FactoryDiagnostic } from '../diagnostics.js';
-import { type LoadedFactory, loadFactory, toSpecProblem } from '../load.js';
+import { type LoadedFactory, type LoadHostView, loadFactory, toSpecProblem } from '../load.js';
 import {
   type AddAppEdit,
   automationFile,
@@ -40,6 +40,7 @@ import {
   type TypedEdit,
   verifySkillFile,
 } from './edits.js';
+import { eolOf, fromLf, keepUntouchedLines, layoutOnlyHunks, type Meaning, toLf } from './lines.js';
 import { DNS_LABEL, HiddenText, reportMarkdown } from './onboarding-report.js';
 
 type Rec = Record<string, unknown>;
@@ -57,6 +58,8 @@ export interface ProposeInput {
   readonly files: ReadonlyMap<string, Uint8Array>;
   readonly commit: string;
   readonly controlRepo: Repo;
+  /** The host half (`host.yaml` secrets and trust), so the tree is validated as apply validates it. */
+  readonly host?: LoadHostView;
 }
 
 export type ProposeResult =
@@ -112,6 +115,17 @@ function parsePlain(text: string): { ok: true; value: unknown } | { ok: false } 
   }
 }
 
+/** What a tree file means, for the line checks: a YAML file's value; a Markdown file's frontmatter and body. */
+function meaningOf(path: string): Meaning {
+  if (!path.endsWith('.md')) return parsePlain;
+  return (text) => {
+    const s = splitFrontmatter(text);
+    if (!s) return { ok: false };
+    const fm = parsePlain(s.frontmatter);
+    return fm.ok ? { ok: true, value: { frontmatter: fm.value ?? {}, body: s.body } } : { ok: false };
+  };
+}
+
 // ---- the declared slots (what `strip` removes before before and after are compared) ----
 
 function stripOperations(keys: readonly string[]): (doc: unknown) => unknown {
@@ -120,6 +134,8 @@ function stripOperations(keys: readonly string[]): (doc: unknown) => unknown {
     const xa = isRecord(d) ? d['x-asf'] : undefined;
     if (!isRecord(xa)) return d;
     const ops = xa.operations;
+    // `operations:` left empty (null) is the slot with nothing in it, as an absent block is.
+    if (ops === null) delete xa.operations;
     if (!isRecord(ops)) return d;
     for (const k of keys) delete ops[k];
     if (Object.keys(ops).length === 0) delete xa.operations;
@@ -233,10 +249,28 @@ export function checkDeclared(
       }
       continue;
     }
-    const bt = textOf(b);
-    const at = textOf(a);
-    if (bt === null || at === null) {
+    const bRaw = textOf(b);
+    const aRaw = textOf(a);
+    if (bRaw === null || aRaw === null) {
       out.push(outside(path, `${path} is not UTF-8 text before and after`));
+      continue;
+    }
+    const eol = eolOf(bRaw);
+    if (eolOf(aRaw) !== eol && aRaw.includes('\n')) {
+      out.push(outside(path, `${path}: its line endings changed`));
+      continue;
+    }
+    const bt = toLf(bRaw, eol);
+    const at = toLf(aRaw, eol);
+    // Every changed run of lines is one an edit needs: none re-lays-out a line and means the same.
+    const layout = layoutOnlyHunks(bt, at, meaningOf(path), deepEqual);
+    if (layout === null) {
+      out.push(outside(path, `${path} is too large for the writer to compare`));
+      continue;
+    }
+    if (layout.length > 0) {
+      const first = layout[0] as { bFrom: number };
+      out.push(outside(path, `${path}: line ${first.bFrom + 1} changed, and no edit needs it`));
       continue;
     }
     let bDoc: unknown;
@@ -291,7 +325,8 @@ interface Work {
   readonly problems: FactoryDiagnostic[];
 }
 
-const LINE = { lineWidth: 0 } as const;
+/** No folding, and flow collections as people write them (`[a, b]`, `{k: v}`); the rest is put back by `keepUntouchedLines`. */
+const LINE = { lineWidth: 0, flowCollectionPadding: false } as const;
 
 function factoryDoc(w: Work): Document | null {
   if (w.factory) return w.factory;
@@ -302,7 +337,7 @@ function factoryDoc(w: Work): Document | null {
     );
     return null;
   }
-  const doc = parseDocument(text, { uniqueKeys: true });
+  const doc = parseDocument(toLf(text, eolOf(text)), { uniqueKeys: true });
   if (doc.errors.length > 0 || !isMap(doc.contents)) {
     w.problems.push(
       diag('edit-base-invalid', FACTORY_YAML, 'factory.yaml does not parse as one mapping', 'fix it by hand first'),
@@ -337,6 +372,22 @@ function flowSeq(doc: Document, items: readonly unknown[]) {
 function applyOperation(w: Work, path: string[], value: unknown): void {
   const doc = factoryDoc(w);
   if (!doc) return;
+  const xa = doc.get('x-asf', true);
+  const ops = isMap(xa) ? xa.get('operations', true) : undefined;
+  // `operations:` with no value is an empty mapping to fill; any other non-mapping is refused.
+  const emptyOps = isScalar(ops) && ops.value === null;
+  if ((xa !== undefined && !isMap(xa)) || (ops !== undefined && !emptyOps && !isMap(ops))) {
+    w.problems.push(
+      diag(
+        'edit-base-invalid',
+        FACTORY_YAML,
+        'x-asf or x-asf.operations in factory.yaml is not a mapping',
+        'fix it by hand first',
+      ),
+    );
+    return;
+  }
+  if (emptyOps) doc.setIn(['x-asf', 'operations'], doc.createNode({}));
   doc.setIn(['x-asf', 'operations', ...path], Array.isArray(value) ? flowSeq(doc, value) : value);
   w.factoryDirty = true;
 }
@@ -382,12 +433,12 @@ function applySetAutomationEnabled(w: Work, e: SetAutomationEnabledEdit): void {
   const file = automationFile(e.name);
   let entry = w.frontmatter.get(file);
   if (!entry) {
-    const text = textOf(w.before.get(file));
-    if (text === null) {
+    const raw = textOf(w.before.get(file));
+    if (raw === null) {
       w.problems.push(unknownTarget(file, `no automation ${e.name}`));
       return;
     }
-    const split = splitFrontmatter(text);
+    const split = splitFrontmatter(toLf(raw, eolOf(raw)));
     const doc: Document | null = split ? parseDocument(split.frontmatter, { uniqueKeys: true }) : null;
     if (!split || !doc || doc.errors.length > 0 || !(doc.contents === null || isMap(doc.contents))) {
       w.problems.push(diag('edit-base-invalid', file, `${file} has no readable frontmatter`, 'fix it by hand first'));
@@ -578,6 +629,22 @@ function applyAddApp(w: Work, e: AddAppEdit): void {
 }
 
 function apply(w: Work, e: TypedEdit): void {
+  try {
+    applyOne(w, e);
+  } catch {
+    // A shape the checks above did not foresee (a scalar where a mapping goes): refused, never thrown.
+    w.problems.push(
+      diag(
+        'edit-base-invalid',
+        FACTORY_YAML,
+        `the ${e.kind} edit does not fit the tree's shape`,
+        'fix it by hand first',
+      ),
+    );
+  }
+}
+
+function applyOne(w: Work, e: TypedEdit): void {
   switch (e.kind) {
     case 'setOperation':
       applySetOperation(w, e);
@@ -652,7 +719,9 @@ function explainOf(e: TypedEdit, before: unknown, after: unknown, fm: (name: str
  * A rewritten file that means what it meant (the same document, and the same body for a Markdown
  * file): left as it was, so a value set to what it already is changes no byte.
  */
-function sameMeaning(path: string, before: string, after: string): boolean {
+function sameMeaning(path: string, beforeRaw: string, afterRaw: string): boolean {
+  const before = toLf(beforeRaw, eolOf(beforeRaw));
+  const after = toLf(afterRaw, eolOf(afterRaw));
   if (path.endsWith('.md')) {
     const b = splitFrontmatter(before);
     const a = splitFrontmatter(after);
@@ -700,8 +769,20 @@ export function proposeEdit(input: ProposeInput, edits: readonly TypedEdit[]): P
   }
   for (const [file, text] of w.added) changedText.set(file, text);
   const files: ProposedFile[] = [];
-  for (const [path, text] of [...changedText].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+  for (const [path, serialised] of [...changedText].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const beforeText = textOf(input.files.get(path));
+    let text = serialised;
+    if (beforeText !== null) {
+      // Only the lines the edits need change; every other line keeps its bytes and line ending.
+      const eol = eolOf(beforeText);
+      const kept = keepUntouchedLines(toLf(beforeText, eol), serialised, meaningOf(path), deepEqual);
+      if (kept === null) {
+        return refused([
+          diag('edit-base-invalid', path, `${path} is too large for the writer`, 'make the change by hand'),
+        ]);
+      }
+      text = fromLf(kept, eol);
+    }
     if (beforeText === text || (beforeText !== null && sameMeaning(path, beforeText, text))) continue;
     after.set(path, enc.encode(text));
     files.push({ path, before: beforeText, after: text });
@@ -717,7 +798,12 @@ export function proposeEdit(input: ProposeInput, edits: readonly TypedEdit[]): P
   if (scope.length > 0) return refused(scope);
 
   // Step 3: the whole resulting tree.
-  const r = loadFactory({ files: after, commit: input.commit, controlRepo: input.controlRepo });
+  const r = loadFactory({
+    files: after,
+    commit: input.commit,
+    controlRepo: input.controlRepo,
+    ...(input.host ? { host: input.host } : {}),
+  });
   if (!r.ok) return { ok: false, diagnostics: r.problems };
 
   // Step 4: onboarding's effective checks (as `renderOnboarding`'s, on the effective config).
@@ -733,7 +819,8 @@ export function proposeEdit(input: ProposeInput, edits: readonly TypedEdit[]): P
   const fmOf = (name: string): [unknown, unknown] => {
     const f = automationFile(name);
     const read = (bytes: Uint8Array | undefined) => {
-      const s = splitFrontmatter(textOf(bytes) ?? '');
+      const t = textOf(bytes) ?? '';
+      const s = splitFrontmatter(toLf(t, eolOf(t)));
       return s ? plain(s.frontmatter) : undefined;
     };
     return [read(input.files.get(f)), read(after.get(f))];
@@ -741,7 +828,8 @@ export function proposeEdit(input: ProposeInput, edits: readonly TypedEdit[]): P
   return {
     ok: true,
     files,
-    explain: edits.flatMap((e) => explainOf(e, factoryBefore, factoryAfter, fmOf)),
+    // One row per slot: two edits of one setting show it once, from the tree's value to the last.
+    explain: [...new Set(edits.flatMap((e) => explainOf(e, factoryBefore, factoryAfter, fmOf)))],
     loaded: r.loaded,
   };
 }

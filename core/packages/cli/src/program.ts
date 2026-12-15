@@ -453,7 +453,9 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     );
 
   // plan-ofs WP7c (§7.6): an optional action (`OPTIONAL_ACTIONS.settingsPropose`), served on OFS trees.
-  const settings = program.command('settings').description('Factory settings, changed by pull request');
+  const settings = program
+    .command('settings')
+    .description('Factory settings, changed by pull request (an install whose control repo holds an OFS tree)');
   settings
     .command('propose')
     .description(

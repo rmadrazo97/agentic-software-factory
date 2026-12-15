@@ -235,6 +235,7 @@ export {
   TYPED_EDIT_KINDS,
   verifySkillFile,
 } from './write/edits.js';
+export { changedLines as changedLinesOf } from './write/lines.js';
 export {
   codeSpan as onboardingCodeSpan,
   reportMarkdown as onboardingReportMarkdown,

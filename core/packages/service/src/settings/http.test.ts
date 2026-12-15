@@ -6,6 +6,7 @@
 import {
   AGENT_SHELL_HEADER,
   createApiClient,
+  createConsoleApiClient,
   DOOR_HEADER,
   HTTP_ACTION_NAMES,
   type HttpActionName,
@@ -155,6 +156,13 @@ describe('settingsPropose on the loopback API (§7.5, §7.6)', () => {
     const r = await post({ token: CONSOLE_TOKEN, headers: { [USER_TOKEN_HEADER]: 'ana-token' } });
     expect(r.status).toBe(200);
     expect(handled).toEqual([{ caller: expect.objectContaining({ door: 'console' }), user: { login: 'ana', id: 7 } }]);
+  });
+
+  it('the console client proposes as the signed-in person (their user token)', async () => {
+    const consoleClient = createConsoleApiClient({ baseUrl: url, apiToken: CONSOLE_TOKEN });
+    await expect(consoleClient.settingsPropose(BODY, 'ana-token')).resolves.toEqual(OUT);
+    expect(handled).toEqual([{ caller: expect.objectContaining({ door: 'console' }), user: { login: 'ana', id: 7 } }]);
+    await expect(consoleClient.settingsPropose(BODY, 'bo-token')).rejects.toMatchObject({ rule: 'level-too-low' });
   });
 
   it('the Slack door does not hold it', async () => {

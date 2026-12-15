@@ -15,7 +15,7 @@ import {
   type Run,
   type WorkItem,
 } from '@asf/api';
-import { proposeEdit } from '@asf/factory';
+import { changedLinesOf, proposeEdit } from '@asf/factory';
 import { git } from '@asf/seams';
 import { FakeForge } from '@asf/seams/fakes';
 import { renderOnboarding, spec } from '@asf/spec';
@@ -249,9 +249,16 @@ describe('publishOnboarding on an OFS control repo (§7.6)', () => {
         await git(['show', `refs/heads/${pr.headRef}:.factory/factory.yaml`], { gitDir: forge.originDir(control) })
       ).stdout;
       expect(yaml).toContain("# The owner's factory (hand-written).");
-      expect(yaml).toContain(
-        '  - owner: owner\n    name: shop\n    x-asf:\n      apps:\n        shop:\n          triggers: [ request ]\n',
-      );
+      // Only the new repository entry's lines; every other line keeps its bytes.
+      const lines = yaml.split('\n');
+      expect(changedLinesOf(ofsTreeFiles()['factory.yaml'] as string, yaml).map((n) => lines[n - 1])).toEqual([
+        '  - owner: owner',
+        '    name: shop',
+        '    x-asf:',
+        '      apps:',
+        '        shop:',
+        '          triggers: [request]',
+      ]);
       expect(calls.filter((c) => /merge|approve|review/i.test(c))).toEqual([]);
       expect(calls).toContain('readProtectedTree control');
       expect(calls).not.toContain('readProtected control');

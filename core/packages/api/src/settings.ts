@@ -74,8 +74,8 @@ export const SettingsProposeOutputSchema = z
   .object({
     pr: z.object({ number: z.number().int().positive(), url: z.url() }).strict(),
     branch: z.string().regex(/^factory\/settings\/[a-z0-9-]{1,80}$/),
-    /** The `.factory/` files the pull request changes, sorted. */
-    files: z.array(z.string().max(256)).max(8),
+    /** The `.factory/` files the pull request changes, sorted: each served edit changes one file at most. */
+    files: z.array(z.string().max(256)).max(SETTINGS_EDITS_MAX),
   })
   .strict();
 export type SettingsProposeOutput = z.infer<typeof SettingsProposeOutputSchema>;

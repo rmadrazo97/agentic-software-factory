@@ -236,7 +236,7 @@ export function appliedSettingsOf(loaded: LoadedFactory, harnessAuthSecretName: 
   return out;
 }
 
-function harnessAuthSecretNameOf(files: ReadonlyMap<string, Uint8Array>): string | undefined {
+export function harnessAuthSecretNameOf(files: ReadonlyMap<string, Uint8Array>): string | undefined {
   const bytes = files.get('factory.yaml');
   if (!bytes) return undefined;
   try {

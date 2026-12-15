@@ -783,7 +783,8 @@ export async function startService(
     const slotsServed = health.slots() !== null;
     // plan-ofs WP7c (§7.5): `settingsPropose` exists only on a start on an OFS tree; the first OFS
     // apply of a running legacy start serves it after the restart `restart-needed` asks for (§7.1a).
-    const settingsServing = options.startedWith?.format === 'ofs';
+    const settingsHost = options.host;
+    const settingsServing = options.startedWith?.format === 'ofs' && settingsHost !== undefined;
     const api: HttpApi = createHttpApi({
       optional: {
         // V1 plan, item 7: always served.
@@ -799,13 +800,14 @@ export async function startService(
         ...(slotsServed ? { slots: async () => slotsView(ctx, () => slotLoginsOf(ctx.steps)) } : {}),
         // plan-ofs WP7c (§7.6): bound only on a start on an OFS tree (a legacy install binds no
         // route, as before), and served only while the applied tree is OFS (`settingsOn`).
-        ...(settingsServing
+        ...(settingsServing && settingsHost
           ? {
               settingsPropose: createSettingsPropose({
                 controlRepo: config.controlRepo,
                 forge: adapters.forge,
                 format: () => factory.format(),
                 log,
+                host: settingsHost,
               }),
             }
           : {}),

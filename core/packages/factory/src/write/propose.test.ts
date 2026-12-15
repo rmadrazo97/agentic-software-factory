@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { parse, stringify } from 'yaml';
 import { appOf, baseSpec, COMMIT, CONTROL, specFiles, type TreeSpec } from '../testing/tree.js';
 import { type Declared, TYPED_EDIT_KINDS, type TypedEdit } from './edits.js';
+import { changedLines as diffLines } from './lines.js';
 import { checkDeclared, declaredOf, type ProposeResult, proposeEdit } from './propose.js';
 
 const enc = (t: string) => new TextEncoder().encode(t);
@@ -46,9 +47,10 @@ const ok = (r: ProposeResult) => {
   if (!r.ok) throw new Error(`refused: ${JSON.stringify(r.diagnostics)}`);
   return r;
 };
+/** The lines of `after` a line diff against `before` marks changed (`lines.ts`). */
 const changedLines = (before: string | null, after: string) => {
-  const b = new Set((before ?? '').split('\n'));
-  return after.split('\n').filter((l) => !b.has(l));
+  const lines = after.split('\n');
+  return diffLines(before ?? '', after).map((n) => lines[n - 1]);
 };
 
 describe('proposeEdit (§7.6)', () => {
@@ -72,7 +74,7 @@ describe('proposeEdit (§7.6)', () => {
     );
     const doc = parse(r.files[0]?.after ?? '') as { 'x-asf': { operations: unknown } };
     expect(doc['x-asf'].operations).toEqual({ paused: true, pauseReason: 'release freeze', pausedApps: ['web'] });
-    expect(r.files[0]?.after).toContain('pausedApps: [ web ]');
+    expect(r.files[0]?.after).toContain('pausedApps: [web]');
     expect(r.explain).toEqual([
       'x-asf.operations.paused: (unset) → true',
       'x-asf.operations.pauseReason: (unset) → "release freeze"',
@@ -98,7 +100,7 @@ describe('proposeEdit (§7.6)', () => {
   it('setAppTriggers sets one app’s triggers; an unknown app is refused', () => {
     const r = ok(propose([{ kind: 'setAppTriggers', app: 'web', triggers: ['request', 'ci-failure'] }]));
     expect(changedLines(r.files[0]?.before ?? null, r.files[0]?.after ?? '')).toEqual([
-      '          triggers: [ request, ci-failure ]',
+      '          triggers: [request, ci-failure]',
     ]);
     expect(r.explain).toEqual(['app web triggers: ["request"] → ["request","ci-failure"]']);
     expect(rules(propose([{ kind: 'setAppTriggers', app: 'nope', triggers: [] }]))).toEqual(['edit-unknown-target']);
@@ -150,9 +152,59 @@ describe('proposeEdit (§7.6)', () => {
   });
 });
 
+describe('proposeEdit: odd shapes and repeated edits (review of #206)', () => {
+  const withOps = (ops: string) => {
+    const t = treeOf();
+    const f = dec(t.get('factory.yaml')) ?? '';
+    return new Map(t).set(
+      'factory.yaml',
+      enc(
+        f.replace('x-asf:\n  profile: 1 # ASF profile 1', `x-asf:\n  profile: 1 # ASF profile 1\n  operations: ${ops}`),
+      ),
+    );
+  };
+
+  it('x-asf.operations as a scalar or a list is a diagnostic, never a throw', () => {
+    for (const ops of ['7', '"off"', '[a, b]']) {
+      for (const e of [
+        { kind: 'setOperation', key: 'dailyRunCap', value: 5 },
+        { kind: 'setPaused', paused: true },
+        { kind: 'setAppPaused', app: 'web', paused: true },
+      ] as TypedEdit[]) {
+        expect(rules(propose([e], withOps(ops))), `${ops} ${e.kind}`).toEqual(['edit-base-invalid']);
+      }
+    }
+  });
+
+  it('x-asf.operations written empty (null) is filled', () => {
+    const r = ok(propose([{ kind: 'setOperation', key: 'dailyRunCap', value: 5 }], withOps('')));
+    expect((parse(r.files[0]?.after ?? '') as { 'x-asf': { operations: unknown } })['x-asf'].operations).toEqual({
+      dailyRunCap: 5,
+    });
+  });
+
+  it('two edits of one setting: one row, from the tree’s value to the last', () => {
+    const r = ok(
+      propose([
+        { kind: 'setOperation', key: 'dailyRunCap', value: 5 },
+        { kind: 'setOperation', key: 'dailyRunCap', value: 9 },
+        { kind: 'setPaused', paused: true, reason: 'a' },
+        { kind: 'setOperation', key: 'pauseReason', value: 'b' },
+      ]),
+    );
+    expect(r.explain).toEqual([
+      'x-asf.operations.dailyRunCap: (unset) → 9',
+      'x-asf.operations.paused: (unset) → true',
+      'x-asf.operations.pauseReason: (unset) → "b"',
+    ]);
+  });
+});
+
 describe('checkDeclared (§7.6: the writer refuses any diff outside the declared paths; S1, S22)', () => {
-  const before = treeOf(baseSpec(), { 'automations/nightly-deps/automation.md': scanAutomation() });
-  const factory = parse(dec(before.get('factory.yaml')) ?? '') as Record<string, unknown>;
+  const base = treeOf(baseSpec(), { 'automations/nightly-deps/automation.md': scanAutomation() });
+  const factory = parse(dec(base.get('factory.yaml')) ?? '') as Record<string, unknown>;
+  // The base factory.yaml as `stringify` lays it out, so a tamper changes only the lines it means to.
+  const before = new Map(base).set('factory.yaml', enc(stringify(factory)));
   const withFactory = (edit: (f: Record<string, unknown>) => void) => {
     const f = structuredClone(factory);
     edit(f);
@@ -321,6 +373,22 @@ describe('checkDeclared (§7.6: the writer refuses any diff outside the declared
       xaOf(f).operations = { dailyRunCap: 3, paused: false };
     });
     expect(checkDeclared(before, beside, declared).map((d) => d.code)).toEqual(['edit-outside-declared']);
+  });
+
+  it('a line re-laid-out beside the edit (same meaning) is refused too: bytes outside the edit stay', () => {
+    const declared: Declared[] = declaredOf({ kind: 'setOperation', key: 'dailyRunCap', value: 3 });
+    const text = stringify({ ...factory, 'x-asf': { ...xaOf(factory), operations: { dailyRunCap: 3 } } });
+    const relaid = new Map(before).set(
+      'factory.yaml',
+      enc(text.replace('name: ', 'name: "').replace(/^(name: ".*)$/m, '$1"')),
+    );
+    expect(dec(relaid.get('factory.yaml'))).toMatch(/^name: ".*"$/m);
+    const found = checkDeclared(before, relaid, declared);
+    expect(found.map((d) => d.code)).toEqual(['edit-outside-declared']);
+    expect(found[0]?.message).toContain('no edit needs it');
+    // Line endings are bytes too.
+    const crlf = new Map(before).set('factory.yaml', enc(text.replaceAll('\n', '\r\n')));
+    expect(checkDeclared(before, crlf, declared).map((d) => d.code)).toEqual(['edit-outside-declared']);
   });
 
   it('a new file may only be added: an existing one is refused, an unlisted one too', () => {

@@ -216,6 +216,15 @@ export interface ConsoleApiClient {
    * that person can read on GitHub. Without one the service refuses (`unauthorized`, rule `user-token`).
    */
   ask(input: OptionalActionInput<'ask'>, userToken: string): Promise<OptionalActionOutput<'ask'>>;
+  /**
+   * plan-ofs WP7c (§7.6): a settings proposal, as the signed-in person (`userToken`: their GitHub
+   * token; the service checks their level and names them in the pull request). Served only while
+   * the applied tree is OFS; without a user token the service refuses (`sign-in-again`).
+   */
+  settingsPropose(
+    input: OptionalActionInput<'settingsPropose'>,
+    userToken: string,
+  ): Promise<OptionalActionOutput<'settingsPropose'>>;
 }
 
 /** GH-115 part 3: a console decision's input: the nonce, the user token and the sign-in time, required. */
@@ -233,7 +242,7 @@ type ConsoleAdjust = z.infer<(typeof ACTIONS)['adjust']['consoleInput']>;
 
 /**
  * GH-115 part 2: the console server's client. `apiToken` is the console's own token
- * (`LOCAL_FILES.consoleApiToken`), never the CLI's. Only `ask` sends the user-token header: the owner's
+ * (`LOCAL_FILES.consoleApiToken`), never the CLI's. Only `ask` and `settingsPropose` send the user-token header: the owner's
  * GitHub proof travels in the decision's body (`accept`, `adjust`, `cancel`, `answer`).
  */
 export function createConsoleApiClient(
@@ -248,5 +257,10 @@ export function createConsoleApiClient(
     cancel: (input) => c.cancel(input),
     answer: (input) => c.answer(input),
     ask: (input, userToken) => createApiClient({ ...o, door: { kind: 'console' }, userToken }).ask(input),
+    settingsPropose: async (input, userToken) => {
+      const client = createApiClient({ ...o, door: { kind: 'console' }, userToken });
+      if (!client.settingsPropose) throw new Error('settingsPropose is not in this client');
+      return client.settingsPropose(input);
+    },
   };
 }

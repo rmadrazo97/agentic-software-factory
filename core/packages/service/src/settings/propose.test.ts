@@ -7,18 +7,35 @@ import {
   ApiError,
   type FactoryFormat,
   forbiddenClass,
+  HostConfigSchema,
   matchAny,
+  SETTINGS_EDITS_MAX,
   type SettingsProposeInput,
+  SettingsProposeOutputSchema,
 } from '@asf/api';
+import { changedLinesOf } from '@asf/factory';
 import { git } from '@asf/seams';
 import { FakeForge } from '@asf/seams/fakes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Caller, ServiceLogger } from '../context.js';
 import { createSettingsPropose, settingsBranch } from './propose.js';
-import { OFS_CONTROL, ofsControlFiles } from './testing/ofs-tree.js';
+import { OFS_CONTROL, ofsControlFiles, ofsTreeFiles } from './testing/ofs-tree.js';
 
 const OWNER = { login: 'owner', id: 1001 };
 const quiet: ServiceLogger = { info() {}, warn() {}, error() {} };
+/** A host file for the control repo (fake paths; no secret value exists). */
+const HOST = HostConfigSchema.parse({
+  controlRepo: 'owner/control',
+  owner: OWNER,
+  githubApp: { appId: 12, clientId: 'Iv1.abc123' },
+  postgres: { url: 'postgresql://asf@localhost/asf?host=/nonexistent-socket-dir' },
+  vm: { sshTarget: 'asf-ctl@lima-asf', sshKeyPath: '/nonexistent/vm-key' },
+  harnessBinaryPath: '/opt/asf/harness/2.1.30/claude',
+  secrets: {
+    GITHUB_APP_PRIVATE_KEY: { file: '/nonexistent/fake-app.pem', use: 'github-app' },
+    ASF_API_TOKEN: { file: '/nonexistent/fake-api-token', use: 'door-cli' },
+  },
+});
 const CLI: Caller = { door: 'cli', owner: OWNER, actor: 'owner:1001@cli' as Caller['actor'] };
 
 /** The forge's calls by method name (a merge, an approval or a review would show here). */
@@ -44,14 +61,21 @@ describe('settingsPropose (§7.6)', () => {
   let calls: string[];
   let propose: ReturnType<typeof createSettingsPropose>;
 
-  beforeEach(async () => {
+  async function setUp(files: Record<string, string>): Promise<void> {
     fake = new FakeForge({ owner: OWNER });
-    ({ sha: base } = await fake.addRepo(OFS_CONTROL, { ...ofsControlFiles(), 'README.md': '# control\n' }));
+    ({ sha: base } = await fake.addRepo(OFS_CONTROL, { ...files, 'README.md': '# control\n' }));
     format = 'ofs';
     const r = recorded(fake);
     calls = r.calls;
-    propose = createSettingsPropose({ controlRepo: OFS_CONTROL, forge: r.forge, format: () => format, log: quiet });
-  });
+    propose = createSettingsPropose({
+      controlRepo: OFS_CONTROL,
+      forge: r.forge,
+      format: () => format,
+      log: quiet,
+      host: async () => HOST,
+    });
+  }
+  beforeEach(() => setUp(ofsControlFiles()));
   afterEach(() => fake.cleanup());
 
   const input = (over: Partial<SettingsProposeInput> = {}): SettingsProposeInput => ({
@@ -105,13 +129,117 @@ describe('settingsPropose (§7.6)', () => {
     expect(await fake.listOpenPRs(OFS_CONTROL)).toEqual([]);
   });
 
-  it('the restart-time settings say so in the body (§7.1a)', async () => {
-    const out = await propose(
+  it('the body says when each setting takes effect: dailyRunCap at the next start; pause not yet', async () => {
+    const cap = await propose(input(), CLI, null);
+    const capBody = fake.prText(OFS_CONTROL, cap.pr.number).body;
+    expect(capBody).toContain('`dailyRunCap`: takes effect at the next service start, not at the merge');
+    expect(capBody).not.toContain('pauses nothing');
+    const poll = await propose(
       input({ edits: [{ kind: 'setOperation', key: 'sessionPollSeconds', value: 120 }] }),
       CLI,
       null,
     );
-    expect(fake.prText(OFS_CONTROL, out.pr.number).body).toContain('take effect at the next service start');
+    expect(fake.prText(OFS_CONTROL, poll.pr.number).body).toContain('`sessionPollSeconds`: takes effect at the next');
+    const pause = await propose(input({ edits: [{ kind: 'setPaused', paused: true, reason: 'freeze' }] }), CLI, null);
+    const pauseBody = fake.prText(OFS_CONTROL, pause.pr.number).body;
+    expect(pauseBody).toContain('merging this pauses nothing. For a stop now, use `factory pause`.');
+    expect(pauseBody).not.toContain('take effect when you merge');
+  });
+
+  it('every explain row is one code span, whatever its value holds', async () => {
+    const out = await propose(
+      input({ edits: [{ kind: 'setOperation', key: 'pauseReason', value: 'see `x` and ``y``' }] }),
+      CLI,
+      null,
+    );
+    const body = fake.prText(OFS_CONTROL, out.pr.number).body;
+    expect(body).toContain('  - ```x-asf.operations.pauseReason: (unset) → "see `x` and ``y``"```');
+  });
+
+  it('a pause reason with hidden text or a secret is refused; nothing is read or pushed', async () => {
+    const token = `ghp_${'a'.repeat(36)}`;
+    for (const [edits, rule] of [
+      [[{ kind: 'setOperation', key: 'pauseReason', value: 'freeze\u{E0041}' }], 'hidden-text'],
+      [[{ kind: 'setPaused', paused: true, reason: 'ok\u202etxt' }], 'hidden-text'],
+      [[{ kind: 'setOperation', key: 'pauseReason', value: `rotate ${token}` }], 'secret-shaped'],
+      [[{ kind: 'setPaused', paused: true, reason: `key ${token}` }], 'secret-shaped'],
+    ] as [SettingsProposeInput['edits'], string][]) {
+      await expect(propose(input({ edits }), CLI, null)).rejects.toMatchObject({ code: 'invalid-input', rule });
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('flow-style lines no edit touches keep their bytes (the review’s changedLines check)', async () => {
+    const out = await propose(
+      input({ edits: [{ kind: 'setAppTriggers', app: 'web', triggers: ['request', 'alert'] }] }),
+      CLI,
+      null,
+    );
+    const before = ofsTreeFiles()['factory.yaml'] as string;
+    const after = await show(`refs/heads/${out.branch}`, '.factory/factory.yaml');
+    const lines = after.split('\n');
+    expect(changedLinesOf(before, after).map((n) => lines[n - 1])).toEqual([
+      '        web: {triggers: [request, alert]}',
+    ]);
+    // The other flow lines, untouched, as written.
+    expect(after).toContain('        core: {triggers: [request], maxParallelRuns: 1}\n');
+    expect(after).toContain('  x-asf: {packageMirrors: true}\n');
+    expect(after).toContain('    triage: {worker: triage, prompt: {file: stages/triage.md}, to: build}\n');
+    const op = await propose(input(), CLI, null);
+    const opAfter = await show(`refs/heads/${op.branch}`, '.factory/factory.yaml');
+    const opLines = opAfter.split('\n');
+    expect(changedLinesOf(before, opAfter).map((n) => opLines[n - 1])).toEqual([
+      '  operations:',
+      '    dailyRunCap: 500',
+    ]);
+  });
+
+  it('a CRLF tree keeps its line endings, and only the edited lines change', async () => {
+    await fake.cleanup();
+    const crlf = Object.fromEntries(Object.entries(ofsControlFiles()).map(([p, t]) => [p, t.replaceAll('\n', '\r\n')]));
+    await setUp(crlf);
+    const out = await propose(
+      input({ edits: [{ kind: 'setAutomationEnabled', name: 'nightly-deps', enabled: false }] }),
+      CLI,
+      null,
+    );
+    const before = crlf['.factory/automations/nightly-deps/automation.md'] as string;
+    const after = await show(`refs/heads/${out.branch}`, '.factory/automations/nightly-deps/automation.md');
+    expect(after.split('\r\n').length - 1).toBe(after.split('\n').length - 1);
+    expect(changedLinesOf(before, after).map((n) => after.split('\n')[n - 1])).toEqual(['enabled: false\r']);
+    const y = await propose(input(), CLI, null);
+    const yAfter = await show(`refs/heads/${y.branch}`, '.factory/factory.yaml');
+    expect(yAfter.split('\r\n').length - 1).toBe(yAfter.split('\n').length - 1);
+    expect(yAfter.replaceAll('\r\n', '\n')).toContain("# The owner's factory (hand-written).\n");
+  });
+
+  it('validated with host.yaml: a result the start merge refuses is refused up front', async () => {
+    await fake.cleanup();
+    // Local mode (two live steps allowed by the tree), but host.yaml binds no slot VM for the second.
+    const local = (ofsTreeFiles()['factory.yaml'] as string).replace(
+      '  policy: {}',
+      '  policy: {}\n  deployment: {mode: local, clientWork: false}',
+    );
+    await setUp(ofsControlFiles({ factoryYaml: local }));
+    const err = await propose(
+      input({ edits: [{ kind: 'setOperation', key: 'liveSteps', value: 2 }] }),
+      CLI,
+      null,
+    ).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: 'invalid-input', rule: 'settings-invalid' });
+    expect((err as ApiError).message).toContain('with host.yaml');
+    expect(await fake.listOpenPRs(OFS_CONTROL)).toEqual([]);
+    // One live step is fine with one VM.
+    await expect(
+      propose(input({ edits: [{ kind: 'setOperation', key: 'liveSteps', value: 1 }] }), CLI, null),
+    ).resolves.toHaveProperty('pr');
+  });
+
+  it('caps agree: a full proposal’s files always fit the output (one file per served edit at most)', () => {
+    const files = Array.from({ length: SETTINGS_EDITS_MAX }, (_, i) => `.factory/automations/a${i}/automation.md`);
+    const out = { pr: { number: 1, url: 'https://github.com/o/c/pull/1' }, branch: 'factory/settings/x-1', files };
+    expect(SettingsProposeOutputSchema.safeParse(out).success).toBe(true);
+    expect(SettingsProposeOutputSchema.safeParse({ ...out, files: [...files, 'one-more'] }).success).toBe(false);
   });
 
   it('switches a scan automation off in its frontmatter; the body bytes stay', async () => {
