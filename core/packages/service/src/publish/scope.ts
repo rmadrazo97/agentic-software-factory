@@ -1,12 +1,14 @@
 // Write scopes (plan-v0.3 §3.1 step 5, §3.2, §3.4 step 3; invariant 9 extended). A `spec` step
-// may change only its own spec files and an `onboard` step only `AGENTS.md` files; any other
-// changed path (an edit, an add or a deletion) is `forbidden-path`, and no pull request opens.
+// may change only its own spec files and an `onboard` step only `AGENTS.md` files, plus the
+// context seed (`ONBOARD_CONTEXT_SEED`), which it may only add; any other changed path (an edit,
+// an add or a deletion) is `forbidden-path`, and no pull request opens.
 // The forbidden classes and the deny list still apply inside a scope (`export.ts` checks them
 // first). Scopes are matched raw and case-sensitively with `matchGlobWhole`: an allow list, so a
 // case or Unicode variant of an allowed name is outside it (the safe direction).
 import {
   type ItemRoute,
   matchGlobWhole,
+  ONBOARD_CONTEXT_SEED,
   outsideWriteScope,
   type RunStepKind,
   STEP_LIMITS,
@@ -23,6 +25,11 @@ export interface WriteScope {
   readonly globs: readonly string[];
   /** The changed files' lines, all together, at most this (`too-large`); null: no cap. */
   readonly linesMax: number | null;
+  /**
+   * Files the step may only add, never change or remove (`forbidden-path`), each at most
+   * `linesMax` lines (`too-large`), and left out of the sum above. The onboard step's context seed.
+   */
+  readonly addOnly?: { readonly paths: readonly string[]; readonly linesMax: number };
 }
 
 /**
@@ -42,7 +49,13 @@ export function writeScopeFor(kind: RunStepKind, key: string, route: ItemRoute |
       route === 'spec' ? [specPath(key)] : route === 'program' ? [`${specDir(key)}/*-*.md`] : [`${specDir(key)}/*.md`];
     return { kind: scopeKind, globs, linesMax: null };
   }
-  if (kind === 'onboard') return { kind, globs: ['AGENTS.md', '**/AGENTS.md'], linesMax: STEP_LIMITS.agentsMdLinesMax };
+  if (kind === 'onboard')
+    return {
+      kind,
+      globs: ['AGENTS.md', '**/AGENTS.md', ...ONBOARD_CONTEXT_SEED],
+      linesMax: STEP_LIMITS.agentsMdLinesMax,
+      addOnly: { paths: ONBOARD_CONTEXT_SEED, linesMax: STEP_LIMITS.contextSeedLinesMax },
+    };
   return null;
 }
 
@@ -64,7 +77,8 @@ export type ScopeRefusal = { check: 'forbidden-path' | 'too-large'; paths: strin
 /**
  * Checks git's diff of a scoped step. Every changed path must be in scope, and every path that
  * still exists must be a regular file (a link or submodule in scope could stand for any other
- * path). Then the changed files' lines, all together, must stay within `linesMax`.
+ * path); an `addOnly` path must be new. Then the changed files' lines, all together, must stay
+ * within `linesMax`, and each `addOnly` file within its own cap.
  */
 export async function checkWriteScope(
   scope: WriteScope,
@@ -81,17 +95,33 @@ export async function checkWriteScope(
     } else if (c.status !== 'D' && c.newMode !== MODE_FILE && c.newMode !== MODE_EXEC) {
       paths.add(path);
       classes.add('write-scope-not-a-file');
+    } else if (isAddOnly(scope, path) && c.status !== 'A') {
+      // An app's own context file is never changed or removed by the step that seeds it.
+      paths.add(path);
+      classes.add('write-scope-add-only');
     }
   }
   if (paths.size > 0) return { check: 'forbidden-path', paths: [...paths].sort(), classes: [...classes].sort() };
-  if (scope.linesMax === null) return null;
   let lines = 0;
   const written: string[] = [];
+  const overlong: string[] = [];
   for (const c of changes) {
     if (c.status === 'D') continue;
+    const path = c.path as string;
+    if (scope.addOnly && isAddOnly(scope, path)) {
+      if (countLines(await content(c)) > scope.addOnly.linesMax) overlong.push(path);
+      continue;
+    }
+    if (scope.linesMax === null) continue;
     lines += countLines(await content(c));
-    written.push(c.path as string);
+    written.push(path);
   }
-  if (lines > scope.linesMax) return { check: 'too-large', paths: written.sort(), classes: ['write-scope-lines'] };
+  if (overlong.length > 0) return { check: 'too-large', paths: overlong.sort(), classes: ['write-scope-lines'] };
+  if (scope.linesMax !== null && lines > scope.linesMax)
+    return { check: 'too-large', paths: written.sort(), classes: ['write-scope-lines'] };
   return null;
+}
+
+function isAddOnly(scope: WriteScope, path: string): boolean {
+  return scope.addOnly?.paths.includes(path) ?? false;
 }

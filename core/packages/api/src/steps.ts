@@ -164,6 +164,8 @@ export const STEP_LIMITS = {
   onboardGap: 300,
   /** v0.3 §3.4 (onboarding §1): every `AGENTS.md` the `onboard` step writes, in lines, all together. */
   agentsMdLinesMax: 400,
+  /** Each context seed file (`ONBOARD_CONTEXT_SEED`) an `onboard` step adds, in lines *(ours)*. */
+  contextSeedLinesMax: 80,
   /** v0.3 §3.4: `OnboardReport.agentsMd` lists at most this many paths. */
   agentsMdFilesMax: 20,
   /** A repo-relative path a step reports (spec paths, `AGENTS.md` paths). */
@@ -1035,7 +1037,8 @@ export type ProgramSpecs = z.infer<typeof ProgramSpecsSchema>;
  * v0.3 §3.4 step 3: an `onboard` step's input. `repo` is the new repo (its checkout is the
  * worktree); `scriptsDir` is where the pack's fixed scripts (`detect`, `baseline`,
  * `secret-scan`, `level`) arrive beside the worktree, relative to the step's working directory
- * (e.g. `../kit/scripts`). The step may write only `AGENTS.md` files (`STEP_WRITE_SCOPE`).
+ * (e.g. `../kit/scripts`). The step may write only `AGENTS.md` files and add the context seed
+ * (`STEP_WRITE_SCOPE`, `ONBOARD_CONTEXT_SEED`).
  */
 // ---- v0.8 (onboarding §2; plan-v0.8 3.5 step 3; request ahead-v08-onboard 1): history aggregates ----
 

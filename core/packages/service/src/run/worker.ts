@@ -102,7 +102,7 @@ import { answersFor, wasParked } from './parked.js';
 import { SandboxStartRefused, StepDeferred } from './places.js';
 import { deferRun } from './proxy-lost.js';
 import { type Refusal, refusalsOf } from './refusals.js';
-import { AGENTS_MD_LINES_MAX, checkWriteScope } from './scope.js';
+import { AGENTS_MD_LINES_MAX, CONTEXT_SEED, checkWriteScope } from './scope.js';
 import { keepReport, putBackIn } from './short-memory.js';
 
 type StartReady = Extract<StartCheckResult, { ok: true }>;
@@ -1077,7 +1077,7 @@ export class Worker {
 
   /**
    * The `onboard` step (§3.4 steps 3 and 4): the pack's fixed scripts beside a checkout of the
-   * new repo; the agent may write `AGENTS.md` files only. A secret finding opens nothing. The
+   * new repo; the agent may write `AGENTS.md` files and add the context seed only. A secret finding opens nothing. The
    * service's control-repo pull request is opened first, then the app-repo one; neither is merged.
    */
   private async onboardStep(claimedRun: Run, item: WorkItem, c: StartReady): Promise<void> {
@@ -1168,7 +1168,10 @@ export class Worker {
       await this.onboardFailed(run, res.stepId, 'no-worktree', 'sandbox');
       return;
     }
-    const checked = await this.scopeChecked(run, c, commit, res.worktree, scope, AGENTS_MD_LINES_MAX);
+    const checked = await this.scopeChecked(run, c, commit, res.worktree, scope, {
+      agentsMdLinesMax: AGENTS_MD_LINES_MAX,
+      addOnly: CONTEXT_SEED,
+    });
     if (checked === 'ended') return;
     // Lifecycle review L4: nothing changed and nothing pushed before: there is nothing to review,
     // so no control pull request either.
@@ -1347,7 +1350,7 @@ export class Worker {
     commit: string,
     worktree: Readable,
     scope: readonly string[],
-    agentsMdLinesMax?: number,
+    limits: Parameters<typeof checkWriteScope>[3] = {},
   ): Promise<{ worktree: Readable; changed: number } | 'ended'> {
     const ctx = this.ctx();
     let parent: TarEntry[];
@@ -1368,12 +1371,7 @@ export class Worker {
       await failRun(ctx, run.id, 'sandbox');
       return 'ended';
     }
-    const r = await checkWriteScope(
-      worktree,
-      parent,
-      scope,
-      agentsMdLinesMax === undefined ? {} : { agentsMdLinesMax },
-    );
+    const r = await checkWriteScope(worktree, parent, scope, limits);
     if (r.ok) return { worktree: r.worktree, changed: r.changed };
     ctx.log.warn('run.write_scope_refused', { runId: run.id, paths: r.paths.length });
     await failRun(ctx, run.id, r.reason);
