@@ -57,7 +57,7 @@ const OPAQUE_RUN = /[A-Za-z0-9_-]{20,}/;
  * segments by `/` or `.`, or by percent-escapes (`/abcdefghij.klmnopqrstuv`,
  * `/abcdefghij/klmnopqrstuv`). Null: the URL passes, or the string is not a URL.
  */
-export function urlSecretProblem(value: string): string | null {
+export function urlSecretProblem(value: string, o: { opaquePath?: boolean } = {}): string | null {
   let u: URL;
   try {
     u = new URL(value);
@@ -67,6 +67,7 @@ export function urlSecretProblem(value: string): string | null {
   if (u.username !== '' || u.password !== '') return 'has userinfo';
   if (u.search !== '' || value.includes('?')) return 'has a query';
   if (u.hash !== '' || value.includes('#')) return 'has a fragment';
+  if (o.opaquePath === false) return null;
   const joined = u.pathname.replace(/%[0-9A-Fa-f]{2}|[/.]/g, '');
   if (OPAQUE_RUN.test(joined)) return 'has a long opaque path (≥20 token characters, separators ignored)';
   return null;
@@ -97,7 +98,26 @@ export const SECRET_NAME_SLOTS: readonly (readonly [file: RegExp, path: string])
   [/^webhooks\/[^/]+\.yaml$/, 'secretName'],
 ];
 
+/**
+ * Pack pins name a repository, not a credential: `x-asf.packs.<alias>.git` and the `packs.allow`
+ * lines (`install` checks both against `packs.allow`, a forge repository URL pattern, §8.4). A
+ * repository path is often ≥20 token characters (`/acme-tools/agentic-factory`), so here the URL
+ * rule checks userinfo, query and fragment only (asked in the WP6c PR).
+ */
+export const URL_REPOSITORY_SLOTS: readonly (readonly [file: RegExp, path: string])[] = [
+  [/^factory\.yaml$/, 'x-asf.packs.*.git'],
+  [/^factory\.yaml$/, 'x-asf.policy.packs.allow[]'],
+];
+
 const slotOf = (path: string): string => path.replace(/\[\d+\]/g, '[]');
+/** `slot` (dotted, `*` = any one key) matches `path` with its array indexes as `[]`. */
+function slotMatches(slot: string, path: string): boolean {
+  const a = slot.split('.');
+  const b = slotOf(path).split('.');
+  return a.length === b.length && a.every((seg, k) => seg === '*' || seg === b[k]);
+}
+const isRepositorySlot = (file: string, path: string): boolean =>
+  URL_REPOSITORY_SLOTS.some(([f, p]) => f.test(file) && slotMatches(p, path));
 const isNameSlot = (file: string, path: string): boolean =>
   SECRET_NAME_SLOTS.some(([f, p]) => f.test(file) && p === slotOf(path));
 
@@ -119,7 +139,7 @@ function walk(file: string, value: unknown, path: string, out: FactoryDiagnostic
     const rule = secretRuleOf(value);
     if (rule) out.push(hit(file, path, `matches the secret rule ${rule}`));
     else if (isUrl(value)) {
-      const why = urlSecretProblem(value);
+      const why = urlSecretProblem(value, { opaquePath: !isRepositorySlot(file, path) });
       if (why) out.push(hit(file, path, `is a URL that ${why}`));
     }
   } else if (Array.isArray(value)) {

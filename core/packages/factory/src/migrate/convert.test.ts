@@ -513,7 +513,7 @@ describe('convertLegacy: the host split (§7.1, §7.2, §7.3)', () => {
       'a long opaque path segment',
       { pages: { ours: { url: 'https://pages.example/AbCdEfGhIjKlMnOpQrStUv' } } },
       'x-asf.deployment.pages.ours.url',
-      'has a long opaque path segment',
+      'has a long opaque path (≥20 token characters, separators ignored)',
     ],
     [
       'a dump endpoint with userinfo',
@@ -536,14 +536,28 @@ describe('convertLegacy: the host split (§7.1, §7.2, §7.3)', () => {
     expect(JSON.stringify((err as ConvertError).problems)).not.toMatch(/pw@|token=abc|AbCdEf|k:s@/);
   });
 
-  it('the URL rule passes plain URLs and short path segments', () => {
+  it('the URL rule passes plain URLs and short paths', () => {
     expect(urlSecretProblem('https://accept.example/callback')).toBeNull();
-    expect(urlSecretProblem('https://pages.example/v1/short-seg_19chars0')).toBeNull();
-    expect(urlSecretProblem('https://pages.example/a/ABCDEFGHIJKLMNOPQRST')).toBe('has a long opaque path segment');
-    expect(urlSecretProblem('https://pages.example/a/ABCDEFGHIJKLMNOPQRSTUV.json')).toBe(
-      'has a long opaque path segment',
-    );
+    expect(urlSecretProblem('https://pages.example/v1/short-seg')).toBeNull();
     expect(urlSecretProblem('not a url')).toBeNull();
+  });
+
+  // WP6c (#199 Q16, read fail-closed): the gaps of the WP2c rule are closed.
+  it.each([
+    ['a long segment', 'https://pages.example/a/ABCDEFGHIJKLMNOPQRST'],
+    ['a run before a dot', 'https://pages.example/a/ABCDEFGHIJKLMNOPQRSTUV.json'],
+    ['a run split by a dot', 'https://pages.example/ABCDEFGHIJ.KLMNOPQRSTUV'],
+    ['a run split across segments', 'https://pages.example/ABCDEFGHIJ/KLMNOPQRSTUV'],
+    ['a run split by a percent-escape', 'https://pages.example/ABCDEFGHIJ%2FKLMNOPQRSTUV'],
+  ])('the URL rule refuses %s', (_n, url) => {
+    expect(urlSecretProblem(url)).toBe('has a long opaque path (≥20 token characters, separators ignored)');
+  });
+
+  it('the URL rule refuses a fragment, an empty query and userinfo', () => {
+    expect(urlSecretProblem('https://pages.example/x#tok')).toBe('has a fragment');
+    expect(urlSecretProblem('https://pages.example/x#')).toBe('has a fragment');
+    expect(urlSecretProblem('https://pages.example/x?')).toBe('has a query');
+    expect(urlSecretProblem('https://u:p@pages.example/x')).toBe('has userinfo');
   });
 
   it('refuses a github-app registry entry: its clientId has no home in a binding (Q1)', () => {

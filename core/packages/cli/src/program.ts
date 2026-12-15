@@ -43,6 +43,7 @@ import { explainCommand, parseRef, parseTarget, parseWouldAccept, type WouldAcce
 import { explainFeatureCommand } from './commands/explain-feature.js';
 import { initCommand } from './commands/init.js';
 import { installAnyCommand } from './commands/install-ofs.js';
+import { migrateCommand } from './commands/migrate.js';
 import { instancesCommand, pickInstance } from './commands/instances.js';
 import { briefCommand, onboardCommand } from './commands/items.js';
 import { loginCommand, logoutCommand, startCommand, upCommand } from './commands/local.js';
@@ -574,6 +575,22 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
     .requiredOption('--from-answers <json>', 'the answers file (JSON) setup writes')
     .option('--no-lock', 'write the vendored files without factory.lock (a lock-less tree)')
     .action(run(async (path: string, o: { fromAnswers: string; lock: boolean }) => initCommand(deps, path, o)));
+
+  // plan-ofs WP6c (§11.1): the legacy .factory/ and service.yaml → an OFS tree and host.yaml; local.
+  program
+    .command('migrate')
+    .description(
+      'Move a legacy .factory/ to an Open Factory Spec tree and write host.yaml, only when the config stays equal; local, never the service (plan without --write)',
+    )
+    .argument('[path]', 'the control repo checkout’s root', '.')
+    .option('--control-repo <owner/name>', 'the control repo (default: the checkout’s origin)')
+    .option('--host <path>', 'the host.yaml to write; service.yaml and setup/ are read beside it (default: ~/.config/asf/host.yaml)')
+    .option('--write', 'write the tree, host.yaml (0600) and migrate-report.md (service.yaml is kept)')
+    .action(
+      run(async (path: string, o: { controlRepo?: string; host?: string; write?: boolean }) =>
+        migrateCommand(deps, path, o),
+      ),
+    );
 
   program
     .command('start')

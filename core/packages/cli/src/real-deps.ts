@@ -1,5 +1,5 @@
 // The real dependencies of the CLI: process I/O, git, the GitHub device flow, `@asf/spec`,
-// `@asf/launcher` and the start-up script.
+// `@asf/launcher` and the start-up script; and for `factory migrate` the service's config module.
 import { execFile, spawn } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import { connect as netConnect } from 'node:net';
@@ -124,6 +124,14 @@ export function realDeps(): CliDeps {
     loadValidator: async () => validateFactory,
     loadSpecLock: async () => spec,
     loadSpecExplain: async () => (files, target, opts) => spec.explain(files, target, opts),
+    // WP6c: loaded only by `factory migrate` (the service's config module, nothing else of it).
+    loadServiceConfigApi: async () => {
+      const c = await import('@asf/service/config');
+      return {
+        loadServiceConfig: (path, home) => c.loadServiceConfig(path, home),
+        mergeHostConfig: (host, applied, home) => c.mergeHostConfig(host, applied as never, home),
+      };
+    },
     git: makeGit(env),
     loadLauncher: async () => factoryStart,
     runScript: (path, args) =>

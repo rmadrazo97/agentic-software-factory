@@ -1,7 +1,7 @@
 // Everything the commands touch outside their own logic, injected so each command runs against a
 // stub server, a temp home and fake prompts in tests. `bin.ts` builds the real set.
 
-import type { SpecApi } from '@asf/api';
+import type { HostConfig, SpecApi } from '@asf/api';
 import type { StartDeps, StartOptions, StartOutcome } from '@asf/launcher';
 import type { validateFactory } from '@asf/spec';
 
@@ -52,6 +52,18 @@ export type SpecLock = Pick<SpecApi, 'readLock' | 'treeHash'>;
 /** `@asf/spec`'s `explain` (v0.4 §3.3): the same resolve and combine code the service applies. */
 export type SpecExplain = SpecApi['explain'];
 
+/**
+ * plan-ofs WP6c (§11.1 steps 2 and 6): the service's own config functions (`@asf/service/config`),
+ * so `factory migrate` compares the parsed service config exactly as start computes it. Typed here
+ * by shape: the CLI imports nothing of the service but this, in `real-deps.ts`.
+ */
+export interface ServiceConfigApi {
+  /** `loadServiceConfig`: `service.yaml` read (0600 checks) and parsed, the object start runs on. */
+  loadServiceConfig(path: string, home: string): Promise<unknown>;
+  /** `mergeHostConfig`: `host.yaml` + the applied code half → the same object (§7.1a). Throws a refusal. */
+  mergeHostConfig(host: HostConfig, applied: Readonly<Record<string, unknown>>, home: string): unknown;
+}
+
 export interface GitResult {
   code: number;
   stdout: string;
@@ -93,6 +105,8 @@ export interface CliDeps {
   loadSpecLock(): Promise<SpecLock>;
   /** `@asf/spec`'s `explain` (`factory explain`). */
   loadSpecExplain(): Promise<SpecExplain>;
+  /** WP6c: the service's config functions (`factory migrate`); absent: migrate cannot run. */
+  loadServiceConfigApi?(): Promise<ServiceConfigApi>;
   /** The person's own git (`factory install`, `factory explain --diff`). */
   git: GitRunner;
   loadLauncher(): Promise<StartSession>;
