@@ -30,19 +30,34 @@ export type NotesLeftOut = z.infer<typeof NotesLeftOutSchema>;
 const count = z.number().int().nonnegative();
 
 /**
- * `LOG_EVENTS['notes.given']`: notes were read for a planning step at `commit` of the app's protected
- * branch. `given`: the notes that stay true; `recent`: the recent ones beside them; `characters`: both
- * together, as handed over.
+ * Why a planning step got no notes at all, though it could have: the item's issue is in a public
+ * repository and the app's is private (`withheld`), the pinned pack has no place for them (`no-place`),
+ * or they could not be read in time (`unreadable`: the forge, git, the redactor, the time).
  */
-export const NotesGivenSchema = z
+export const NOTES_OFF_REASONS = ['withheld', 'no-place', 'unreadable'] as const;
+export type NotesOffReason = (typeof NOTES_OFF_REASONS)[number];
+
+/** Notes were read for a planning step at `commit`: see `NotesGivenSchema`. */
+export const NotesReadSchema = z
   .object({
     commit: ShaSchema,
     given: count,
     recent: count,
+    /** Notes left out for room that gave their title and first sentence instead. Absent: none. */
+    summarised: z.number().int().positive().optional(),
     characters: count,
     leftOut: NotesLeftOutSchema.optional(),
   })
   .strict();
+
+/**
+ * `LOG_EVENTS['notes.given']`: what a planning step got of the app's notes. Either notes were read at
+ * `commit` of the app's protected branch (`given`: the notes that stay true, whole; `recent`: the recent
+ * ones beside them; `summarised`: notes left out for room, as a title and first sentence; `characters`:
+ * all of it together, as handed over), or `off`: why it got none.
+ */
+export const NotesGivenSchema = z.union([NotesReadSchema, z.object({ off: z.enum(NOTES_OFF_REASONS) }).strict()]);
+export type NotesGiven = z.infer<typeof NotesGivenSchema>;
 
 /** The same on one item's `status`: `notes` is the event's `given`. */
 export const NotesKnewSchema = z

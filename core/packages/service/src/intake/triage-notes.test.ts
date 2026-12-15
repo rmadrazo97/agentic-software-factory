@@ -163,7 +163,8 @@ describe.skipIf(!hasDatabase)('triage with the app’s notes', () => {
     expect(stdin).toBe(TEST_PACK.triageStdin(stdin.slice(stdin.indexOf('Fix it'), stdin.indexOf('\n</request>'))));
     expect(stdin).toContain('----- NOTE context/security.md -----');
     expect(asked.map((spy) => spy.mock.calls.length)).toEqual([0, 0, 0]);
-    expect(await given(item.id)).toEqual([]);
+    // The row says why: `status` shows that the notes are off, not that the app has none.
+    expect((await given(item.id)).map((r) => r.data)).toEqual([{ off: 'no-place' }]);
   });
 
   it('a request and an answer cannot fake a note, with notes or without', async () => {
@@ -195,12 +196,16 @@ describe.skipIf(!hasDatabase)('triage with the app’s notes', () => {
     expect(await retriageWithAnswer(w.t.ctx, item, [round])).toBe('ran');
     // The issue's repository is public by now: a private app's notes stay where they are.
     expect(w.t.steps.requests.at(-1)?.stdinText).not.toContain(CANARY);
-    expect(await given(item.id)).toHaveLength(1);
+    expect((await given(item.id)).map((r) => r.data).at(-1)).toEqual({ off: 'withheld' });
     vi.restoreAllMocks();
     draft();
     expect(await retriageWithAnswer(w.t.ctx, item, [round, round])).toBe('ran');
     expect(w.t.steps.requests.at(-1)?.stdinText).toContain(CANARY);
-    expect((await given(item.id)).map((r) => (r.data as { commit: string }).commit)).toEqual([headSha, headSha]);
+    expect((await given(item.id)).map((r) => (r.data as { commit?: string }).commit)).toEqual([
+      headSha,
+      undefined,
+      headSha,
+    ]);
   });
 
   it('an app with no notes: the step runs without any, and the row says none were found', async () => {
@@ -231,7 +236,7 @@ describe.skipIf(!hasDatabase)('triage with the app’s notes', () => {
       const { item, stdin } = await triaged(undefined, fail);
       expect(item.state).toBe('triaged');
       expect(stdin.startsWith('Draft.\n\n----- REQUEST -----\n')).toBe(true);
-      expect(await given(item.id)).toEqual([]);
+      expect((await given(item.id)).map((r) => r.data)).toEqual([{ off: 'unreadable' }]);
       expect(w.t.log.lines.filter((l) => l.includes('"level":"warn"'))).toHaveLength(1);
       expect(w.t.log.lines.join('\n')).not.toContain(CANARY);
       vi.restoreAllMocks();

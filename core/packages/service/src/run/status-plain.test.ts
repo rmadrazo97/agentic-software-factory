@@ -425,7 +425,15 @@ describe.skipIf(!hasDatabase)('status: what the plan knew and what is remembered
     // An app with no notes: said as none, not left unsaid.
     await planned({ commit: 'b'.repeat(40), given: 0, recent: 0, characters: 0 });
     expect(await says()).toEqual({ commit: 'b'.repeat(40), notes: 0, recent: 0 });
-    // Planned again with no notes handed over (withheld, unreadable, a pack with no place for them).
+    // Planned again with a row that says why it got none (withheld, unreadable, no place): it knew nothing,
+    // and the row is among the item's events for the CLI to say why.
+    await planned({ ...given, summarised: 2 });
+    expect(await says()).toEqual({ commit: given.commit, notes: 3, recent: 2 });
+    await planned({ off: 'withheld' });
+    const status = await one(w, job.item.key);
+    expect(status).not.toHaveProperty('knew');
+    expect(status.events.filter((e) => e.event === 'notes.given').at(-1)?.data).toEqual({ off: 'withheld' });
+    // Planned again with no row at all (an older service): as before.
     await planned();
     expect(await one(w, job.item.key)).not.toHaveProperty('knew');
   });
