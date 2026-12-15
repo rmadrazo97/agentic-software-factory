@@ -460,7 +460,7 @@ exports[`inv-X-1: the default install serves what v0.8 serves > the core pack’
   "kitText": {
     "build": "3fbe732af3050fb11402e8fb9788a7caea1fe4f6aae8d191013a1ce4ece8d0e2",
     "fix": "dd85ce92207cf36e5012206646a1b3c5c59d88674ebe740f1585c3997d21f4d4",
-    "onboard": "962b8d424663a4c6f0364d779c8b1863f0b2eb7f731a5531c891091c6b277bfe",
+    "onboard": "62c7543c5d24998e23d10162d672284277a7478c7c0d70d933f4535d03de85e2",
     "spec": "7ba6ea51e686f1d4c73916c26bb237ac0511e3e1df5969cf6cf90f2076f17278",
     "triage": "29fc9fbca75bacda2c705cf271f0ac73312ec264aac025c96de2c4f637e183cf",
     "verify": "47b5f0e4c882f60a2472a6f8353c8d43a3b38292d3c24bfce4bb0d14644eaf0a",

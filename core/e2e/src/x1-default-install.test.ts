@@ -252,6 +252,10 @@
 // plan-ofs WP8a (not re-recorded: no snapshot here changed). The `validate` entry's fixture is now a
 // lock-less OFS tree written by `factory init --no-lock` and read by the profile 1 checks of
 // `@asf/factory` (plan-ofs §7.5); its effective configuration equals the legacy fixture's.
+//
+// Context seed at onboarding (#214): the onboard kit and skill text ask the agent to add the app's first
+// notes (`context/product.md`, `context/terms.md`). Only `kitText.onboard` moved; every schema, stdin,
+// golden and the session text are unchanged. Re-recorded for that hash only, by the owner's decision.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
