@@ -458,6 +458,27 @@ describe('plan-ofs WP8b init: --init-repo writes an OFS tree with factory init',
     expect(git(bare, 'rev-parse', 'main').trim()).toBe(git(work, 'rev-parse', 'HEAD').trim());
   }, 120_000);
 
+  it('an error inside init_tree stops setup: a daily run cap out of range writes no asf-init', async () => {
+    const { work, bare } = await fakeGitHub();
+    await mkdir(conf(), { recursive: true, mode: 0o700 });
+    await writeFile(
+      conf('service.yaml'),
+      `dailyRunCap: 99999999 # yours\n${OWNER_SERVICE_YAML.split('\n').slice(1).join('\n')}`,
+      {
+        mode: 0o600,
+      },
+    );
+    const { ASF_DAILY_RUN_CAP: _c, ...noCap } = ENV;
+    const r = await sh(`init_path=${JSON.stringify(work)}; repo_arg=owner/app; assume_yes=1; push=1; main`, {
+      env: noCap,
+    });
+    expect(r.code, r.out).not.toBe(0);
+    expect(r.out).toContain('must be a whole number');
+    expect(r.out).not.toContain('.factory/ (OFS profile 1');
+    expect(git(bare, 'branch', '--list', 'asf-init').trim()).toBe('');
+    expect(git(work, 'branch', '--list', 'asf-init').trim()).toBe('');
+  }, 120_000);
+
   it('--no-github writes no .factory/ (no pack fetch) and says how to finish', async () => {
     const { work } = await fakeGitHub();
     const r = await sh(`init_path=${JSON.stringify(work)}; repo_arg=owner/app; no_github=1; main`, { env: ENV });

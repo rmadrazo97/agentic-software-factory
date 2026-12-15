@@ -151,6 +151,7 @@ readonly LANGFUSE_PUBLIC_KEY_RE='^pk-lf-[A-Za-z0-9-]{8,128}$'
 readonly LANGFUSE_SECRET_KEY_RE='^sk-lf-[A-Za-z0-9-]{8,128}$'
 
 no_github=0
+init_tree_wrote=0 # WP8b: init_tree sets it (1: it wrote .factory/)
 no_slack=0
 no_oauth=0
 no_telemetry=0
@@ -2285,9 +2286,10 @@ init_repo() {
     pack_path="${pack##* }"
     [ "$pack_path" != - ] || pack_path=
     autopilot="$(pick_autopilot)"
-    if ! init_tree "$app" "$login" "$ver" "$lane" "$pack_url" "$pack_ref" "$pack_path" "$autopilot"; then
-      keep_earlier_factory
-    fi
+    # Called bare (not under `if`), so set -e holds inside it: an error stops setup, never a
+    # partial .factory/. It says by init_tree_wrote whether it wrote the tree.
+    init_tree "$app" "$login" "$ver" "$lane" "$pack_url" "$pack_ref" "$pack_path" "$autopilot"
+    if [ "$init_tree_wrote" = 0 ]; then keep_earlier_factory; fi
   fi
 
   # CODEOWNERS: the file GitHub uses must say `* @<owner>` and nothing else.
@@ -2449,7 +2451,8 @@ init_daily_run_cap() {
 # the date you confirmed extra usage is off.
 # Setup no longer keeps model-id or the pack pin in its state. Without GitHub, or when init refuses
 # (a pack it cannot fetch or lock), asf-init goes without .factory/ (or keeps an earlier asf-init's,
-# keep_earlier_factory) and a to-do says how to finish. Returns 1 when it wrote nothing.
+# keep_earlier_factory) and a to-do says how to finish. Sets init_tree_wrote to 1 when it wrote
+# the tree, 0 when not.
 # WP8b: init_tree wrote nothing (--no-github, or init refused). An earlier asf-init that setup wrote
 # (its trailer, one commit) and that holds .factory/ keeps that .factory/, so a rerun never replaces
 # the open pull request's tree with one that has none. Without one, asf-init goes without .factory/.
@@ -2467,11 +2470,12 @@ keep_earlier_factory() {
 
 init_tree() { # app, owner login, harness version, lane number, pack URL, pack ref, pack folder, autopilot
   local model cap live mode client extra out where="$5 $6" f
+  init_tree_wrote=0
   if [ -n "$7" ]; then where="$7 of $5 at $6"; fi
   if [ "$no_github" = 1 ]; then
     asf_skip ".factory/ (--no-github: factory init fetches and locks the core pack, $where)"
     todo "write .factory/: run --init-repo $init_path again without --no-github (factory init fetches the core pack)"
-    return 1
+    return 0
   fi
   model="$model_id_arg"
   if [ -z "$model" ]; then
@@ -2494,7 +2498,7 @@ init_tree() { # app, owner login, harness version, lane number, pack URL, pack r
     else
       todo "publish the core pack at $5 $6 (README §5.6), then run --init-repo $init_path again"
     fi
-    return 1
+    return 0
   fi
   # The same validation the service runs at apply (profile 1), before anything is staged.
   if ! out="$(cd "$tmp/check" && node "$ASF_CORE_DIR/packages/cli/dist/bin.js" validate . 2>&1)"; then
@@ -2522,6 +2526,7 @@ init_tree() { # app, owner login, harness version, lane number, pack URL, pack r
     asf_ok "autopilot on: low-risk requests start on their own and get the review agent"
     todo "for low-risk work on $slug to merge by itself: the code-health and diff-coverage jobs, a required status check, then reviews: optional on the app (guide 08 §2); until then each pull request waits for your approval"
   fi
+  init_tree_wrote=1
 }
 
 # Legacy (until WP9): the lock for a legacy .factory/. --init-repo now writes an OFS tree with

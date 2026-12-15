@@ -327,6 +327,10 @@ describe('factory init', () => {
     await symlink(real, join(control, 'linked'));
     expect(await run('init', join(control, 'linked'), '--from-answers', file), err.join('\n')).toBe(0);
     expect(readdirSync(join(real, '.factory'))).toContain('factory.yaml');
+    // A link to nothing is refused clearly (not a raw ENOENT), and left as it is.
+    await symlink(join(control, 'nowhere'), join(control, 'dangling'));
+    expect(await run('init', join(control, 'dangling'), '--from-answers', file)).toBe(1);
+    expect(err.join('\n')).toContain('is a symbolic link to nothing');
   }, 60_000);
 
   it('the key route and the extra-usage date land at their homes; absent, the tree is unchanged', async () => {

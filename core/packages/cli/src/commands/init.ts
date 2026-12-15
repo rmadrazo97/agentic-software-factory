@@ -273,6 +273,9 @@ export async function initCommand(deps: CliDeps, path: string | undefined, o: In
     if (e.code === 'ENOENT') return null;
     throw new CliError(`${root} cannot be checked (${e.code ?? 'error'})`, EXIT.refused);
   });
+  if (!rootSt && (await lstat(root).catch(() => null))?.isSymbolicLink()) {
+    throw new CliError(`${root} is a symbolic link to nothing; point it at a folder or remove it`, EXIT.refused);
+  }
   if (rootSt && !rootSt.isDirectory()) {
     throw new CliError(`${root} is not a folder; init writes .factory/ into a folder`, EXIT.refused);
   }
