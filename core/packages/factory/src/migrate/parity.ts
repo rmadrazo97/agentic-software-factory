@@ -54,7 +54,7 @@ export const PARITY_IGNORED_PATHS: readonly ParityIgnore[] = Object.freeze([
     by: 'file',
     where: isServiceSecretEntry,
     question:
-      'Q1: a service-secret entry becomes a binding in the host.yaml secrets map, so its place among the credentials is not kept',
+      'Q18: a service-secret entry becomes a binding in the host.yaml secrets map, so its place among the credentials is not kept',
   },
   {
     path: 'service.deploy.hooks.sources',
