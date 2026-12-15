@@ -552,7 +552,6 @@ const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !
  * `credentials`, which profile 1 cannot express yet) refuses the merge: host keys never come from code.
  */
 const DEPLOYMENT_CODE_KEYS = new Set([
-  'accept',
   'channel',
   'clientWork',
   'depWatch',
@@ -561,13 +560,14 @@ const DEPLOYMENT_CODE_KEYS = new Set([
   'meter',
   'mode',
   'modelAccount',
-  'modelKey',
   'openrouter',
-  'openrouterKey',
   'pages',
   'tracker',
 ]);
-const DEPLOYMENT_PLACED = new Set(['environment', 'spikeS3', 'proxy', 'redactor']);
+// `modelKey` and `openrouterKey` name key files (host bindings): not code's, so they refuse.
+const DEPLOYMENT_PLACED = new Set(['environment', 'spikeS3', 'proxy', 'redactor', 'accept']);
+/** Code's keys of `accept` (the page URL and the OAuth client's registry name); `listen` is the host's. */
+const ACCEPT_CODE_KEYS = ['url', 'oauthClient'] as const;
 /** The applied-settings keys this release reads; any other refuses (a store it did not write). */
 const APPLIED_KEYS = new Set([
   'schedules',
@@ -639,6 +639,7 @@ export function mergeHostConfig(host: HostConfig, applied: AppliedSettings, home
   const codeProxy = isRec(deployment.proxy) ? deployment.proxy : {};
   const codeRedactor = isRec(deployment.redactor) ? deployment.redactor : {};
   const codeSpike = isRec(deployment.spikeS3) ? deployment.spikeS3 : {};
+  const codeAccept = isRec(deployment.accept) ? deployment.accept : {};
   notCode.push(
     ...Object.keys(codeProxy)
       .filter((k) => !(PROXY_CODE_KEYS as readonly string[]).includes(k))
@@ -649,6 +650,9 @@ export function mergeHostConfig(host: HostConfig, applied: AppliedSettings, home
     ...Object.keys(codeSpike)
       .filter((k) => SPIKE_HOST_KEYS.has(k))
       .map((k) => `spikeS3.${k}`),
+    ...Object.keys(codeAccept)
+      .filter((k) => !(ACCEPT_CODE_KEYS as readonly string[]).includes(k))
+      .map((k) => `accept.${k}`),
   );
   const codeSandbox = isRec(applied.sandbox) ? applied.sandbox : undefined;
   if (codeSandbox) {
@@ -691,6 +695,7 @@ export function mergeHostConfig(host: HostConfig, applied: AppliedSettings, home
   // An enabled one is `{}`: Ask on, which `service.yaml` says by leaving `ask` out (P1: same object).
   if (applied.ask === undefined) deploy.ask = false;
   else if (!(isRec(applied.ask) && Object.keys(applied.ask).length === 0)) deploy.ask = applied.ask;
+  if (deployment.accept !== undefined) deploy.accept = pick(codeAccept, ACCEPT_CODE_KEYS);
   if (isRec(deployment.redactor)) deploy.redactor = { ...codeRedactor, ...(host.redactor ?? {}) };
 
   const spike = isRec(deployment.spikeS3) ? codeSpike : undefined;

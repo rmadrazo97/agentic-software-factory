@@ -139,3 +139,24 @@ describe('plan-ofs §7.3: one list of service-secret uses', () => {
     expect([...SERVICE_ONLY_USES].sort()).toEqual([...SERVICE_SECRET_USES].sort());
   });
 });
+
+describe('checkHostTrust on a wrong shape (review of #204): outside the trust list, never a throw', () => {
+  it('reports each malformed destination block as outside-host-trust', () => {
+    const trust = { dumpSinks: [{ bucket: 'b', recipients: [] }], pageOrigins: ['https://a.example'] };
+    for (const code of [
+      { dump: { bucket: 'b' } },
+      { dump: 'b' },
+      { pages: {} },
+      { pages: { ours: {} } },
+      { image: {} },
+      { openrouter: 'x' },
+      { openrouter: { upstream: {} } },
+    ]) {
+      const ds = checkHostTrust(code as never, trust);
+      expect(
+        ds.map((d) => d.code),
+        JSON.stringify(code),
+      ).toContain('outside-host-trust');
+    }
+  });
+});

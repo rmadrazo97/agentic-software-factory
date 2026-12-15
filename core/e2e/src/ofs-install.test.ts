@@ -939,6 +939,45 @@ describe.skipIf(!hasDatabase)('WP6b: the service applies an OFS control repo', (
     expect(restarted.restartNeeded()).toEqual([]);
   }, 180_000);
 
+  it('a malformed x-asf.deployment destination block is refused (not thrown); a restart falls back to the applied commit', async () => {
+    expect(await init()).toBe(0);
+    const repo: Repo = { owner: CONTROL.owner, name: 'factory-control-shape' };
+    const tree = Object.fromEntries([...walk()].map(([p, t]) => [`.factory/${p}`, t]));
+    const first = (await forge.addRepo(repo, { ...tree, '.github/CODEOWNERS': `* @${OWNER.login}\n` })).sha;
+    const d = await freshDatabase('ofs_apply_shape');
+    dbs.push(d);
+    const st = await openStore({ databaseUrl: d.url, poolMax: 2 });
+    stores.push(st);
+    const make = () =>
+      createAppliedConfig({
+        controlRepo: repo,
+        forge,
+        spec,
+        store: st,
+        log: quiet,
+        packSource: packSource(),
+        host: async () => HostConfigSchema.parse(hostYaml({ controlRepo: `${repo.owner}/${repo.name}` })),
+      });
+    expect(await make().refresh()).toMatchObject({ applied: true, commit: first });
+    const { stringify } = await import('yaml');
+    for (const block of [{ pages: {} }, { pages: { ours: {} } }, { dump: { bucket: 'b' } }]) {
+      const doc = parse(tree['.factory/factory.yaml'] as string);
+      doc['x-asf'].deployment = { ...(doc['x-asf'].deployment ?? {}), ...block };
+      const bad = await forge.pushAs(repo, 'main', {
+        authorId: OWNER.id,
+        files: { '.factory/factory.yaml': stringify(doc) },
+      });
+      const applied = make(); // a restart: the head is bad, the applied commit is not
+      const r = await applied.refresh();
+      expect(r.applied, JSON.stringify(block)).toBe(false);
+      expect(r.commit).toBe(bad);
+      expect(rules(r), JSON.stringify(block)).toContain('outside-host-trust');
+      expect((await st.getFactoryState()).lastFailedCommit).toBe(bad);
+      expect(applied.current()?.commit, JSON.stringify(block)).toBe(first);
+      expect((await st.getFactoryState()).appliedCommit).toBe(first);
+    }
+  }, 180_000);
+
   it('S10 swap: a vendored tree and lock pointed at an untagged commit of the pack repo, ref still the tag, is refused', async () => {
     // The attacker's commit: the core pack with a changed worker, on a branch no tag names.
     const packRepo: Repo = { owner: 'asf-packs', name: 'core' };

@@ -250,10 +250,10 @@ function destinationsOf(f: Rec): CodeDestinations {
 function destinationsOfDeployment(deployment: unknown): CodeDestinations {
   const d = isRecord(deployment) ? deployment : {};
   const out: Record<string, unknown> = {};
-  if (isRecord(d.dump)) out.dump = d.dump;
-  if (isRecord(d.pages)) out.pages = d.pages;
-  if (isRecord(d.image)) out.image = d.image;
-  if (isRecord(d.openrouter)) out.openrouter = d.openrouter;
+  if (d.dump !== undefined) out.dump = d.dump;
+  if (d.pages !== undefined) out.pages = d.pages;
+  if (d.image !== undefined) out.image = d.image;
+  if (d.openrouter !== undefined) out.openrouter = d.openrouter;
   return out as CodeDestinations;
 }
 

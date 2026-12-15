@@ -144,36 +144,64 @@ function outside(what: string, path: string, list: string): FactoryDiagnostic {
   );
 }
 
-/** S25: each destination the code names falls inside the host's `trust.*` allowlist. Absent list: nothing is trusted. */
+/**
+ * S25: each destination the code names falls inside the host's `trust.*` allowlist. Absent list:
+ * nothing is trusted. The block is user input that A1 does not shape-check in full, so a wrong
+ * shape (a missing or non-string field) is reported as outside the trust list, never thrown.
+ */
 export function checkHostTrust(code: CodeDestinations, trust: HostTrustView): FactoryDiagnostic[] {
   const out: FactoryDiagnostic[] = [];
-  if (code.dump) {
-    const d = code.dump;
-    const ok = (trust.dumpSinks ?? []).some(
-      (s) =>
-        s.bucket === d.bucket &&
-        (s.endpoint === undefined
-          ? d.endpoint === undefined
-          : d.endpoint !== undefined && originOf(d.endpoint) === originOf(s.endpoint)) &&
-        d.recipients.every((r) => s.recipients.includes(r)),
-    );
+  const c = code as { dump?: unknown; pages?: unknown; image?: unknown; openrouter?: unknown };
+  const rec = (v: unknown): Record<string, unknown> | null =>
+    typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  const text = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+  if (c.dump !== undefined) {
+    const d = rec(c.dump);
+    const bucket = text(d?.bucket);
+    const endpoint = d?.endpoint === undefined ? undefined : text(d.endpoint);
+    const recipients =
+      Array.isArray(d?.recipients) && (d.recipients as unknown[]).every((r) => typeof r === 'string')
+        ? (d.recipients as string[])
+        : null;
+    const ok =
+      bucket !== null &&
+      endpoint !== null &&
+      recipients !== null &&
+      (trust.dumpSinks ?? []).some(
+        (s) =>
+          s.bucket === bucket &&
+          (s.endpoint === undefined
+            ? endpoint === undefined
+            : endpoint !== undefined && originOf(endpoint) === originOf(s.endpoint)) &&
+          recipients.every((r) => s.recipients.includes(r)),
+      );
     if (!ok) out.push(outside('the dump sink (bucket, endpoint and recipients)', 'x-asf.deployment.dump', 'dumpSinks'));
   }
-  if (code.pages) {
+  if (c.pages !== undefined) {
+    const pages = rec(c.pages);
     const origins = new Set((trust.pageOrigins ?? []).map(originOf));
     for (const k of ['ours', 'client'] as const) {
-      const o = originOf(code.pages[k].url);
+      const url = text(rec(pages?.[k])?.url);
+      const o = url === null ? null : originOf(url);
       if (o === null || !origins.has(o)) {
         out.push(outside(`the ${k} page destination`, `x-asf.deployment.pages.${k}.url`, 'pageOrigins'));
       }
     }
   }
-  if (code.image && !(trust.imageRepositories ?? []).includes(code.image.repository)) {
-    out.push(outside('the image repository', 'x-asf.deployment.image.repository', 'imageRepositories'));
+  if (c.image !== undefined) {
+    const repository = text(rec(c.image)?.repository);
+    if (repository === null || !(trust.imageRepositories ?? []).includes(repository)) {
+      out.push(outside('the image repository', 'x-asf.deployment.image.repository', 'imageRepositories'));
+    }
   }
-  const slug = code.openrouter?.upstream?.slug;
-  if (slug !== undefined && !(trust.modelUpstreams ?? []).includes(slug)) {
-    out.push(outside('the OpenRouter upstream', 'x-asf.deployment.openrouter.upstream', 'modelUpstreams'));
+  if (c.openrouter !== undefined) {
+    const upstream = rec(c.openrouter) === null ? null : rec(c.openrouter)?.upstream;
+    if (upstream !== undefined) {
+      const slug = text(rec(upstream)?.slug);
+      if (slug === null || !(trust.modelUpstreams ?? []).includes(slug)) {
+        out.push(outside('the OpenRouter upstream', 'x-asf.deployment.openrouter.upstream', 'modelUpstreams'));
+      }
+    }
   }
   return out;
 }

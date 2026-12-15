@@ -165,6 +165,9 @@ describe('plan-ofs WP6b: mergeHostConfig', () => {
       { proxy: { envoyBin: '/tmp/evil-envoy' } },
       { redactor: { kind: 'presidio', url: 'http://evil.example' } },
       { spikeS3: { mcpAuthMode: 'none' } },
+      { modelKey: { file: '/k', secretRef: 'k' } },
+      { openrouterKey: { file: '/k', secretRef: 'k' } },
+      { accept: { url: 'https://accept.example', oauthClient: 'acc', listen: { host: '127.0.0.1', port: 1 } } },
       { notAKey: 1 },
     ]) {
       expect(() => mergeHostConfig(host(), { ...APPLIED, deployment }, HOME), JSON.stringify(deployment)).toThrow(
