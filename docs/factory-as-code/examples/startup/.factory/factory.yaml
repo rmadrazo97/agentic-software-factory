@@ -1,6 +1,6 @@
 # The factory as code: an Open Factory Spec 0.1 tree read as the ASF profile 1 (plan-ofs §4).
-# Written by `factory init`. Changes merge only by a human-reviewed pull request; the service reads
-# them at the protected head. `blueprint:` and the vendored files are written by `factory install`.
+# Started by `factory init --no-lock`, then edited by hand: a second repository and app, a local
+# skill, a policy and operations. `blueprint:` and the vendored files are written by `factory install`.
 
 schemaVersion: "0.1"
 name: startup

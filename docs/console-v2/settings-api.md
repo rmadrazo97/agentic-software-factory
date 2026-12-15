@@ -1,0 +1,197 @@
+# Settings API: the contract for asf-gui
+
+The console shows and changes factory settings. Since the move to the Open Factory Spec (OFS), every
+setting that changes behaviour is a file in the control repo's `.factory/` tree. So the console
+never writes a setting. It **proposes** a change, and the service opens a control-repo pull request.
+The owner reviews and merges it on GitHub. The service applies it from the protected head.
+
+This page is the contract between asf-gui and the service. The design is
+[plan-ofs §7.4–§7.6 and §8.4](../poc/plan-ofs.md). The file format is
+[Factory as code](../factory-as-code/README.md).
+
+| Part | Status |
+|---|---|
+| `settingsPropose` action | Built in #206 (WP7c). Not merged yet |
+| Emergency stop and its stop and resume PRs | Built in #208 (WP7a). Not merged yet |
+| `operations` read action | Not built yet (WP7b) |
+| Explain rows with OFS origins | CLI only, built in #210 (WP8b). Not merged yet. No served action |
+| `factory install --frozen` required check | Not built yet (#210, owner question 4) |
+
+## Who may change what
+
+- **Only OFS installs serve these actions.** An install whose applied tree is OFS serves them. A
+  legacy install answers `not-found` ("no such action"), and the console's token is refused with
+  rule `door`, exactly as before.
+- **The service never merges, approves or reviews a settings pull request.** `.factory/**` is
+  always human. CODEOWNERS and the committed ruleset require the owner's review.
+- **The console only proposes.** It never approves its own pull requests (owner question 4,
+  default "no").
+- **Pause, kill and resume stay instant.** They are the existing actions with unchanged schemas.
+  On an OFS install the service also carries the stop into code by a pull request (see below).
+
+## `settingsPropose`
+
+> **Re-check when #206 merges.**
+
+| | |
+|---|---|
+| Kind | Optional action (`OPTIONAL_ACTIONS.settingsPropose`), outside `ACTIONS`, so the X-1 surface is unchanged |
+| Route | `POST /v1/settings/proposals` |
+| Doors | `cli` (`factory settings propose`), `mcp` (tool `settings_propose`, owner door `/mcp` only), `console` |
+| Level | Ship (the level `replay` needs) |
+| Served | Only while the applied tree is OFS and the handler is bound. The handler is bound only when the service starts on an OFS tree with a `host.yaml`. After the first OFS apply of a legacy start, it needs the restart that `restart-needed` asks for |
+
+### The console client
+
+```ts
+createConsoleApiClient(options).settingsPropose(input, userToken)
+```
+
+- `userToken` is the signed-in person's GitHub token. The service checks their level and names them
+  in the pull request.
+- Without a user token the call is refused (`refused`, rule `sign-in-again`).
+
+### Input
+
+```json
+{
+  "edits": [
+    { "kind": "setOperation", "key": "dailyRunCap", "value": 300 },
+    { "kind": "setAppTriggers", "app": "web", "triggers": ["request", "ci-failure"] }
+  ],
+  "reason": "Fewer runs while the team is away"
+}
+```
+
+- `edits`: 1 to 16 edits (`SETTINGS_EDITS_MAX`).
+- `reason`: one line, 1 to 300 characters, no control characters. It is shown in the pull request
+  body as code, masked.
+
+The served edits are the closed R1 union of §7.6, without `addApp` (only onboarding calls it):
+
+| `kind` | Fields | What it changes |
+|---|---|---|
+| `setOperation` | `key: dailyRunCap`, `value` 0–1000 | `x-asf.operations.dailyRunCap` |
+| `setOperation` | `key: liveSteps`, `value` 1–4 | `x-asf.operations.liveSteps` |
+| `setOperation` | `key: sessionPollSeconds`, `value` 30–3600 | `x-asf.operations.sessionPollSeconds` |
+| `setOperation` | `key: pauseReason`, `value` one line, ≤300 characters | `x-asf.operations.pauseReason` |
+| `setPaused` | `paused`, optional `reason` | `x-asf.operations.paused` (and `pauseReason`) |
+| `setAppPaused` | `app`, `paused` | `x-asf.operations.pausedApps` |
+| `setAutomationEnabled` | `name`, `enabled` | `enabled` in `automations/<name>/automation.md` |
+| `setAppTriggers` | `app`, `triggers` (each once) | `repositories[].x-asf.apps.<app>.triggers` |
+
+`triggers` values: `backlog`, `schedule`, `request`, `alert`, `ci-failure`, `dependency-update`,
+`security-update`.
+
+Never an edit (hand edits by pull request only): protected settings, attestations, `secrets`,
+`workerDefaults`, `webhooks/**`, `runners/**`, `integrations`, `x-asf.deployment`, `x-asf.models`,
+`x-asf.packs`, `x-asf.policy`, `App.credentials`, `App.readers` and `networkPolicy`.
+
+### Output
+
+```json
+{
+  "pr": { "number": 42, "url": "https://github.com/acme/factory-control/pull/42" },
+  "branch": "factory/settings/daily-run-cap-1a2b3c",
+  "files": ["factory.yaml"]
+}
+```
+
+- `branch` is always under `factory/settings/`.
+- `files` lists the `.factory/` files the pull request changes, sorted.
+
+### What the service checks before it opens the pull request
+
+- The writer changes only the lines each edit needs. Comments, key order and line endings are kept.
+- The whole resulting tree is validated as apply validates it, with `host.yaml`'s secrets and trust.
+  The start merge is run on the result too. A proposal the next apply or start would refuse is
+  refused up front.
+- A pause reason with hidden characters, or one that looks like a secret, is refused before anything
+  is read or pushed.
+
+### When a merged setting takes effect
+
+| Setting | Takes effect |
+|---|---|
+| `paused`, `pauseReason`, `pausedApps`, `dailyRunCap`, app triggers | At apply (the next protected-head apply) |
+| `liveSteps`, `sessionPollSeconds`, automation switches | At the next service start. `factory status` shows `restart-needed` until then |
+
+> **Re-check when #206 and #208 merge.** #206 alone does not read `paused`, `pauseReason` or
+> `pausedApps` from code (`PAUSE_READ_FROM_CODE = false`), and its pull request body says so.
+> #208 reads them. Merge #208 before #206.
+
+### Errors
+
+| Code | Rule | When |
+|---|---|---|
+| `not-found` | — | Not served: a legacy tree, or no handler bound |
+| `forbidden` | `door` | The door does not hold the action (for example Slack), or the console token on a legacy install |
+| `forbidden` | `agent-session` | An agent session: the MCP `/session` door, or a CLI in an agent shell |
+| `refused` | `level-too-low` | The person is below Ship |
+| `refused` | `sign-in-again` | A console call with no user token |
+| `invalid-input` | `settings-invalid` | The resulting tree, or the start merge, would be refused |
+| `invalid-input` | `hidden-text`, `secret-shaped` | The reason or a pause reason |
+| `conflict` | `no-change` | Every edit leaves the tree as it is |
+| `conflict` | `branch-moved` | The settings branch holds other changes. Nothing is forced |
+| `unavailable` | — | The forge, the control repo or `host.yaml` could not be read. Nothing was proposed |
+
+## The emergency stop
+
+> **Re-check when #208 merges.**
+
+The stop actions are unchanged: `pause`, `kill` (`--all`, `--app`) and `resume`, with their schemas
+and levels. On an OFS install:
+
+- **Stopping is instant.** The flag is set at once, as today.
+- **The service carries the stop into code.** It opens a **stop pull request** on
+  `factory/operations-stop-<scope>-<head12>`. It sets `paused: true` with the reason, or adds the
+  app to `pausedApps`. A forge failure is retried. The stop holds meanwhile.
+- **Reconcile.** Once the applied code says paused, the flag is dropped.
+- **Resume.** A `resume` while the code holds the stop opens a **resume pull request**. Runs restart
+  only once it is merged and applied. `resume` never clears a code pause by itself.
+- The `resume` answer is `{paused: true}` while the code still holds the stop. `pauseReason: 'code'`
+  appears when only the code holds it.
+
+## `operations` (not built yet)
+
+> **Re-check when WP7b has a pull request.**
+
+Plan §7.5 adds a read action, `operations`, served only while the applied tree is OFS. It will show
+the effective operations, the emergency flags, the stop and resume pull request links, drift and
+`restart-needed`. Until it exists, the console has no served view of "stop PR pending" or
+"emergency stop not in code". `status`, the digest and `config` stay byte-equal.
+
+## Explain rows with OFS origins
+
+> **Re-check when #210 merges.**
+
+`factory explain [target] --json` on an OFS tree prints rows. It reads only `.factory/`, never the
+service. Targets: `blueprint`, `operations`, `automations` and `deviations`, or a row path under one
+(for example `operations.dailyRunCap`).
+
+```json
+{
+  "rows": [
+    {
+      "path": "operations.dailyRunCap",
+      "value": 300,
+      "origin": { "file": "factory.yaml", "line": 58 },
+      "note": "takes effect at apply"
+    }
+  ]
+}
+```
+
+- `origin` is `{file, line}`, or the string `built-in` for a default.
+- `note` says what the value means or when it takes effect.
+- No action serves these rows yet. A settings pull request's body lists each edit's before and after
+  values instead.
+
+## The `factory install --frozen` check (not built yet)
+
+Plan §8.4 asks for `factory install --frozen` as a required status check on control-repo pull
+requests that touch the lock or the vendored files. The command exists: it writes nothing and exits
+non-zero on any difference. The required check does not exist yet. #210 left it as a follow-up
+(owner question 4): a control-repo-only ruleset and a workflow template that always reports. Until
+then, the service's apply checks still refuse a changed vendored file (`vendored-file-changed`) and a
+blueprint that differs from the packs (`blueprint-differs`).

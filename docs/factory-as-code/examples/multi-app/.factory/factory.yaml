@@ -1,6 +1,6 @@
 # The factory as code: an Open Factory Spec 0.1 tree read as the ASF profile 1 (plan-ofs §4).
-# Written by `factory init`. Changes merge only by a human-reviewed pull request; the service reads
-# them at the protected head. `blueprint:` and the vendored files are written by `factory install`.
+# Refused on purpose. Each line marked "refused" is valid OFS 0.1 that profile 1 does not accept.
+# Remove those five and the tree is valid: four apps in three repositories.
 
 schemaVersion: "0.1"
 name: acme
@@ -45,7 +45,7 @@ repositories:
             node: 24
   - owner: acme
     name: payments
-    deferred: true
+    deferred: true # refused: repositories are mounted per App.readers
     x-asf:
       apps:
         payments:
@@ -55,12 +55,12 @@ repositories:
           toolchains:
             node: 24
             postgres: 16
-mcpServers:
+mcpServers: # refused: no MCP servers in runs
   github:
     url: https://api.githubcopilot.example/mcp
 networkPolicy:
   allowedHosts: []
-  deniedHosts:
+  deniedHosts: # refused: egress is an allowlist (allowedHosts)
     - tracking.example.com
   x-asf:
     packageMirrors: true
@@ -68,7 +68,7 @@ workerDefaults:
   harness:
     type: claude-code
     model: tier/coding-mid
-    reasoningLevel: high
+    reasoningLevel: high # refused: not supported on the harness route
     auth:
       source: environment
     x-asf:
@@ -302,7 +302,7 @@ blueprint:
       x-asf:
         compose: [ prompt ]
       to: end
-x-acme:
+x-acme: # refused: profile 1 accepts no x- key but x-asf
   costCentre: platform
 x-asf:
   profile: 1
