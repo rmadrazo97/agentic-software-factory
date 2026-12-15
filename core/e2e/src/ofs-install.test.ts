@@ -1036,9 +1036,26 @@ describe.skipIf(!hasDatabase)('WP6b: the service applies an OFS control repo', (
     forge.setRefCreate(repo, 'refused');
     expect(await applied.refresh()).toMatchObject({ applied: true, commit: next, problems: [] });
     expect((await st.getFactoryState()).appliedCommit).toBe(next);
+    // The commit refused earlier is now both the applied and the last failed commit (as the store keeps it).
+    expect(await st.getFactoryState()).toMatchObject({ appliedCommit: next, lastFailedCommit: next });
     // The applied commit stays applied when the rules weaken later; only a new commit is held.
     forge.setBranchRules(repo, 'main', { ...FAKE_DEFAULT_RULES, codeOwnerReview: false });
     expect(await make().refresh()).toMatchObject({ applied: true, commit: next });
+    forge.setBranchRules(repo, 'main', { ...FAKE_DEFAULT_RULES });
+
+    // §7.7 `slots`: two live steps (local mode) need one slot VM beside vm in host.yaml; none is bound.
+    const { stringify } = await import('yaml');
+    const doc = parse(factoryYaml);
+    doc['x-asf'].deployment = { ...(doc['x-asf'].deployment ?? {}), mode: 'local', clientWork: false };
+    doc['x-asf'].operations = { ...(doc['x-asf'].operations ?? {}), liveSteps: 2 };
+    const two = await forge.pushAs(repo, 'main', {
+      authorId: OWNER.id,
+      files: { '.factory/factory.yaml': stringify(doc) },
+    });
+    const rSlots = await applied.refresh();
+    expect(rSlots.commit).toBe(two);
+    expect(rules(rSlots), JSON.stringify(rSlots.problems)).toEqual(['slots']);
+    expect(applied.current()?.commit).toBe(next);
   }, 180_000);
 
   it('S10 swap: a vendored tree and lock pointed at an untagged commit of the pack repo, ref still the tag, is refused', async () => {

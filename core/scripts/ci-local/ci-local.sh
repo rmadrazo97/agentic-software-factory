@@ -15,6 +15,7 @@ runners="$here/runners.yaml"
 rn() { node "$here/runners.mjs" "$@"; }
 # The pins (keep them as the sha256 of actions-runner-linux-arm64 and node-v<version>-linux-arm64.tar.xz).
 # A system-wide node, as on GitHub's image: steps that run `sudo bash <script>` don't see setup-node's PATH.
+command -v node >/dev/null || { echo "ci-local.sh needs node on PATH (it reads runners.yaml with runners.mjs)" >&2; exit 2; }
 env_out=$(rn env "$runners") || { echo "runners.yaml is refused" >&2; exit 2; }
 while IFS='=' read -r k v; do
   case $k in
@@ -169,6 +170,12 @@ cmd_apply() {
     launchctl bootout "gui/$uid/$label" 2>/dev/null || true
     log "apply: $label unloaded"
   done <<< "$loaded"
+  # Job VMs of those slots, left behind when an unloaded slot could not clean up after itself.
+  while read -r k; do
+    [ -n "$k" ] || continue
+    drop_vm "$k"
+    log "apply: $k deleted (its slot is not in runners.yaml)"
+  done < <(rn stray-vms "$runners" "$tmp/lima-list")
   for f in "$agents"/com.asf.ci-slot-*.plist; do
     [ -e "$f" ] || continue
     k=$(basename "$f" .plist); k=${k#com.asf.ci-slot-}

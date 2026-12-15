@@ -74,7 +74,7 @@ import {
 } from './context.js';
 import { checkCredentialRegistry } from './credentials/index.js';
 import { createDoorAuthLog } from './door-auth-log.js';
-import { appDriftNotices, logAppDrift } from './drift.js';
+import { startupDriftNotices } from './drift.js';
 import { createHealth, createHealthz, type HealthProbe } from './health.js';
 import { createHttpApi, type DoorAuthorization, type HttpApi, type OptionalActionHandlers } from './http.js';
 import { handleUndo } from './intake/undo.js';
@@ -863,9 +863,7 @@ export async function startService(
     // the owner's account (`repo-not-owned`) and a route this deployment does not wire.
     const applied = factory.current();
     // plan-ofs WP7d (§7.7): on an OFS install, the `app-installation` and app-repo `rulesets` notices.
-    if (applied && factory.format() === 'ofs') {
-      void logAppDrift(log, () => appDriftNotices(adapters.forge, applied, config.controlRepo));
-    }
+    void startupDriftNotices(factory, adapters.forge, config.controlRepo, log);
     if (applied) {
       const appProblems = localModeAppProblems(config, applied);
       if (appProblems.length > 0) throw new ServiceStartError('config', localModeRefusal(appProblems));

@@ -156,6 +156,15 @@ describe('runners.yaml (the committed file)', () => {
   });
 });
 
+describe('ci-local.sh without node', () => {
+  it('says node is missing (exit 2), not that runners.yaml is refused', async () => {
+    env.PATH = `${join(root, 'bin')}:/usr/bin:/bin`;
+    const r = await ciLocal('check');
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('ci-local.sh needs node on PATH');
+  });
+});
+
 describe('ci-local.sh check (a fixture launchctl list; exit 1 on drift)', () => {
   it('parses a fixture `launchctl list`: a stopped slot, an extra slot and a look-alike label are drift', async () => {
     await matching();
@@ -190,6 +199,7 @@ describe('ci-local.sh check (a fixture launchctl list; exit 1 on drift)', () => 
     await writeFile(join(root, 'agents', 'com.asf.ci-slot-1.plist'), '<plist/>\n');
     await writeFile(join(root, 'agents', 'com.asf.ci-slot-3.plist'), '<plist/>\n');
     await writeFile(join(root, 'lima', 'asf-ci-base', 'asf-ci-pins'), 'runner=2.338.0@x\n');
+    await writeFile(join(fake, 'vms'), 'asf-ci-base\nasf\nasf-ci-1-1765800000\nasf-ci-3-1765800000\n');
     const r = await ciLocal('check');
     expect(r.code).toBe(1);
     expect(r.stdout.trim().split('\n')).toEqual([
@@ -197,6 +207,7 @@ describe('ci-local.sh check (a fixture launchctl list; exit 1 on drift)', () => 
       'drift: slot 2: com.asf.ci-slot-2.plist is missing',
       'drift: slot 2: com.asf.ci-slot-2 is not loaded',
       'drift: com.asf.ci-slot-3.plist exists, but runners.yaml has 2 slot(s)',
+      'drift: the job VM asf-ci-3-1765800000 belongs to a slot runners.yaml does not have',
       'drift: asf-ci-base was built from other pins or size: ci-local.sh apply',
     ]);
     await rm(join(root, 'lima', 'asf-ci-base', 'asf-ci-pins'));
@@ -248,6 +259,10 @@ describe('ci-local.sh apply (renders from runners.yaml, then checks)', () => {
       `${await readFile(join(fake, 'launchctl-list'), 'utf8')}-\t0\tcom.asf.ci-slot-10\n`,
     );
     await writeFile(join(root, 'agents', 'com.asf.ci-slot-10.plist'), '<plist/>\n');
+    await writeFile(
+      join(fake, 'vms'),
+      `${await readFile(join(fake, 'vms'), 'utf8')}asf-ci-10-1765800000\nasf-ci-1-1765800000\n`,
+    );
     const yaml = await readFile(join(dir, 'runners.yaml'), 'utf8');
     await writeFile(
       join(dir, 'runners.yaml'),
@@ -269,7 +284,11 @@ describe('ci-local.sh apply (renders from runners.yaml, then checks)', () => {
     expect(await readFile(join(root, 'agents', 'com.asf.ci-slot-1.plist'), 'utf8')).toContain(
       '<string>asf-ci,arm64</string>',
     );
-    expect(await log('limactl')).not.toMatch(/create|delete/);
+    // The removed slot's leftover job VM is deleted; slot 1's running job VM is not.
+    expect(await log('limactl')).not.toMatch(/create/);
+    expect((await log('limactl')).split('\n').filter((l) => l.startsWith('[delete]'))).toEqual([
+      '[delete][-f][asf-ci-10-1765800000]',
+    ]);
   });
 
   it('new pins: every slot is stopped before the base is rebuilt', async () => {

@@ -8,6 +8,7 @@
 //   runners.mjs base-yaml <runners.yaml> <base.yaml>         base.yaml with cpus, memory and disk
 //   runners.mjs plist <runners.yaml> <n> <script> <home> <node-dir>   the launchd agent of slot <n>
 //   runners.mjs slot-labels <launchctl-list>                 the loaded com.asf.ci-slot-* labels
+//   runners.mjs stray-vms <runners.yaml> <lima-list>         job VMs of slots runners.yaml does not have
 //   runners.mjs check <runners.yaml> --launchctl-list <f> --lima-list <f> --agents-dir <d>
 //                     --stamp <f> --script <path> --home <dir> --node-dir <dir>
 // Exit 0: done (check: no drift). Exit 1: drift. Exit 2: usage, or runners.yaml refused.
@@ -192,6 +193,17 @@ export function parseLaunchctlList(text) {
   return jobs;
 }
 
+/** Job VMs (`asf-ci-<n>-<time>`, cloned by `ci-local.sh slot <n>`) of slots runners.yaml does not have. */
+export function strayVms(r, limaList) {
+  return limaList
+    .split('\n')
+    .map((s) => s.trim())
+    .filter((vm) => {
+      const m = /^asf-ci-([0-9]+)-[0-9]+$/.exec(vm);
+      return m !== null && !(Number(m[1]) >= 1 && Number(m[1]) <= r.slots);
+    });
+}
+
 /** Every difference between runners.yaml and what the Mac has, one line each; empty: no drift. */
 export function driftOf(r, live) {
   const out = [];
@@ -218,6 +230,8 @@ export function driftOf(r, live) {
     const n = /^[1-9][0-9]*$/.test(m[1]) ? Number(m[1]) : null;
     if (n === null || !want.has(n)) out.push(`${f} exists, but runners.yaml has ${r.slots} slot(s)`);
   }
+  for (const vm of strayVms(r, live.limaList))
+    out.push(`the job VM ${vm} belongs to a slot runners.yaml does not have`);
   const vms = live.limaList.split('\n').map((s) => s.trim());
   if (!vms.includes('asf-ci-base')) out.push('the base VM asf-ci-base is missing');
   else if (live.stamp === null) out.push('asf-ci-base has no pin stamp (built before runners.yaml): ci-local.sh apply');
@@ -258,6 +272,9 @@ function main(argv) {
       process.stdout.write(renderPlist(r, n, rest[2], rest[3], rest[4]));
       return 0;
     }
+    case 'stray-vms':
+      for (const vm of strayVms(readRunners(read(rest[0])), read(rest[1]))) process.stdout.write(`${vm}\n`);
+      return 0;
     case 'slot-labels':
       for (const j of parseLaunchctlList(read(rest[0]))) process.stdout.write(`${j.label}\n`);
       return 0;
@@ -294,7 +311,7 @@ function main(argv) {
       return 0;
     }
     default:
-      process.stderr.write('usage: runners.mjs env|stamp|base-yaml|plist|slot-labels|check ...\n');
+      process.stderr.write('usage: runners.mjs env|stamp|base-yaml|plist|slot-labels|stray-vms|check ...\n');
       return 2;
   }
 }

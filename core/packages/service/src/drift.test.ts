@@ -16,6 +16,7 @@ import {
   RULESETS_RULE,
   SLOTS_RULE,
   slotsProblem,
+  startupDriftNotices,
   weakerThanCommitted,
 } from './drift.js';
 
@@ -178,6 +179,43 @@ describe('appDriftNotices (app-installation, app-repo rulesets): notices only', 
       'drift.notice {"check":"app-installation","app":"zed","reason":"r"}',
       'drift.unreadable {"error":"TypeError"}',
     ]);
+  });
+});
+
+describe('startupDriftNotices (the main.ts hook): an OFS install only', () => {
+  it('legacy, or no applied config: no forge read, nothing logged; ofs: the notices are logged', async () => {
+    const forge = new FakeForge({ owner: OWNER });
+    try {
+      await forge.addRepo(CONTROL, { 'README.md': 'x\n' });
+      const reads: string[] = [];
+      const counting = {
+        installation: (r: Repo) => {
+          reads.push(`installation ${r.name}`);
+          return forge.installation(r);
+        },
+        defaultBranch: (r: Repo) => forge.defaultBranch(r),
+        branchRules: (r: Repo, b: string) => forge.branchRules(r, b),
+      };
+      const lines: string[] = [];
+      const log = { warn: (e: string, f?: Record<string, unknown>) => lines.push(`${e} ${JSON.stringify(f)}`) };
+      const applied = {
+        apps: { factory: { repo: CONTROL }, gone: { repo: { owner: OWNER.login, name: 'gone' } } },
+        policy: { apps: {} },
+      } as unknown as Pick<EffectiveConfig, 'apps' | 'policy'>;
+      expect(
+        startupDriftNotices({ format: () => 'legacy', current: () => applied }, counting, CONTROL, log),
+      ).toBeNull();
+      expect(startupDriftNotices({ format: () => 'ofs', current: () => null }, counting, CONTROL, log)).toBeNull();
+      expect(reads).toEqual([]);
+      const run = startupDriftNotices({ format: () => 'ofs', current: () => applied }, counting, CONTROL, log);
+      await run;
+      expect(reads).toEqual(['installation factory-control', 'installation gone']);
+      expect(lines).toEqual([
+        'drift.notice {"check":"app-installation","app":"gone","reason":"the App is not installed on the repository"}',
+      ]);
+    } finally {
+      await forge.cleanup();
+    }
   });
 });
 

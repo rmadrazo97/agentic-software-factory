@@ -9,7 +9,8 @@
 //   `vm.slots` (refused at apply, as the start merge would refuse it).
 // The comparison reads only what `Forge.branchRules` and `probeRefCreate` can see; what they cannot
 // see is listed in `RULESETS_UNOBSERVED` (the WP7d owner questions).
-import type { AppReviews, EffectiveConfig, HostConfig, Repo, SpecProblem } from '@asf/api';
+import { randomBytes } from 'node:crypto';
+import type { AppReviews, EffectiveConfig, FactoryFormat, HostConfig, Repo, SpecProblem } from '@asf/api';
 import type { BranchRules, Forge } from '@asf/seams';
 import type { ServiceLogger } from './context.js';
 
@@ -135,7 +136,7 @@ export async function controlRulesetsProblems(
   forge: Partial<RulesetsForge>,
   repo: Repo,
   expected: ExpectedRules = COMMITTED_RULES,
-  probeRef: () => string = () => `asf-probe/${Math.random().toString(16).slice(2, 14)}`,
+  probeRef: () => string = () => `asf-probe/${randomBytes(6).toString('hex')}`,
 ): Promise<SpecProblem[]> {
   const problem = (reason: string) =>
     driftProblem(
@@ -229,6 +230,22 @@ export async function logAppDrift(
     log.warn('drift.unreadable', { error: e instanceof Error ? e.name : 'unknown' });
     return [];
   }
+}
+
+/**
+ * Start's hook (`main.ts`): on an OFS install with an applied config, the app notices are read and
+ * logged in the background. A legacy install reads nothing and logs nothing. Returns the run (or
+ * null when nothing runs), so a test can wait for it.
+ */
+export function startupDriftNotices(
+  factory: { format(): FactoryFormat; current(): Pick<EffectiveConfig, 'apps' | 'policy'> | null },
+  forge: Pick<Forge, 'installation' | 'defaultBranch' | 'branchRules'>,
+  controlRepo: Repo,
+  log: Pick<ServiceLogger, 'warn'>,
+): Promise<DriftNotice[]> | null {
+  const applied = factory.current();
+  if (factory.format() !== 'ofs' || applied === null) return null;
+  return logAppDrift(log, () => appDriftNotices(forge, applied, controlRepo));
 }
 
 /**
