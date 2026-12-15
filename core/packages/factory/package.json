@@ -25,13 +25,13 @@
     "test": "vitest run --config ../../vitest.workspace.ts --project @asf/factory"
   },
   "dependencies": {
+    "@asf/api": "workspace:*",
+    "@asf/ofs": "workspace:*",
     "ajv": "catalog:",
     "ajv-formats": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@asf/api": "workspace:*",
-    "@asf/ofs": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"

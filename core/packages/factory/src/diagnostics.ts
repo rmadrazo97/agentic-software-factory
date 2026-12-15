@@ -21,6 +21,9 @@ export const FACTORY_CODES = [
   'unknown-stage-file',
   // A3 the fixed blueprint (§6.4, WP3)
   'blueprint-differs',
+  // A3 the vendored packs (§8.4, §8.6, WP4)
+  'vendored-file-changed',
+  'vendored-pack-invalid',
 ] as const;
 export type FactoryCode = (typeof FACTORY_CODES)[number];
 
@@ -46,6 +49,8 @@ const LAYER: Readonly<Record<FactoryCode, FactoryLayer>> = {
   'case-duplicate': 'resolve',
   'unknown-stage-file': 'resolve',
   'blueprint-differs': 'resolve',
+  'vendored-file-changed': 'resolve',
+  'vendored-pack-invalid': 'resolve',
 };
 
 export function diag(

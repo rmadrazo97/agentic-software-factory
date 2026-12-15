@@ -134,3 +134,42 @@ export async function publishSecurityPack(forge: FakeForge): Promise<LockedPack<
   const core = await lockFor(forge, SECURITY_PACK_REPO, PACK_TAG, commit);
   return { ...core, alias: 'security' };
 }
+
+// ---- plan-ofs WP4: packs that also ship their OFS output (`ofs/`, `x-asf/`) ----
+
+/** The packs that ship OFS output, and each one's folder. `visual` is not a workspace package. */
+export const OFS_PACK_DIRS = {
+  core: PACK_DIR,
+  security: SECURITY_DIR,
+  'new-product': NEW_PRODUCT_DIR,
+  visual: fileURLToPath(new URL('../../../../packs/visual/', import.meta.url)),
+} as const;
+export type OfsPackAlias = keyof typeof OFS_PACK_DIRS;
+
+/** What each pack published before WP4 (what `loadPack` / `loadAddOnPack` read). */
+const LEGACY_PUBLISHED: Readonly<Record<OfsPackAlias, readonly string[]>> = {
+  core: PUBLISHED,
+  security: ['pack.yaml', 'agents', 'skills'],
+  'new-product': ['pack.yaml', 'skills'],
+  visual: ['pack.yaml', 'skills'],
+};
+
+/**
+ * A pack's files as a tag from R1 ships them: the legacy files and the OFS output `build:ofs`
+ * committed (`ofs/`, `x-asf/`). The existing scenarios keep publishing the legacy files only.
+ */
+export function ofsPackFiles(alias: OfsPackAlias): Record<string, string> {
+  const dir = OFS_PACK_DIRS[alias];
+  const files: Record<string, string> = {};
+  for (const top of [...LEGACY_PUBLISHED[alias], 'ofs', 'x-asf']) {
+    const abs = join(dir, top);
+    let paths: string[];
+    try {
+      paths = top.includes('.') ? [abs] : walk(abs);
+    } catch {
+      continue; // a pack with no x-asf/ output
+    }
+    for (const p of paths) files[relative(dir, p).split('\\').join('/')] = readFileSync(p, 'utf8');
+  }
+  return files;
+}
