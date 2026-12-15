@@ -13,7 +13,8 @@ import {
   contextRefusal,
   isRecentNotePath,
   type NoteLeftOutReason,
-  type NotesGivenSchema,
+  type NotesOffReason,
+  type NotesReadSchema,
   parseRecentNotePath,
   type Repo,
   TEXT_TTL_DAYS,
@@ -41,7 +42,12 @@ const DAY_MS = 86_400_000;
 export interface TriageNotes {
   /** Framed notes; empty when the app has none that may be handed over. */
   text: string;
-  given: z.infer<typeof NotesGivenSchema>;
+  given: z.infer<typeof NotesReadSchema>;
+}
+
+/** No notes for the step, and why: never a path or a word of a note. */
+export interface NotesOff {
+  off: NotesOffReason;
 }
 
 /** Redacts one text; null when it cannot. */
@@ -75,6 +81,17 @@ export async function notesForTriage(
   redact: RedactText | null,
   deadlineMs: number = NOTES_DEADLINE_MS,
 ): Promise<TriageNotes | null> {
+  const r = await notesOrWhyNot(ctx, item, redact, deadlineMs);
+  return 'off' in r ? null : r;
+}
+
+/** The same, or why there are none, for the run log and `status`. Never throws. */
+export async function notesOrWhyNot(
+  ctx: Ctx,
+  item: Pick<WorkItem, 'key' | 'app' | 'trackerId'>,
+  redact: RedactText | null,
+  deadlineMs: number = NOTES_DEADLINE_MS,
+): Promise<TriageNotes | NotesOff> {
   let timer: NodeJS.Timeout | undefined;
   try {
     const late = new Promise<never>((_, reject) => {
@@ -87,7 +104,7 @@ export async function notesForTriage(
       key: item.key,
       why: e instanceof NotesFailed ? e.why : 'read',
     });
-    return null;
+    return { off: 'unreadable' };
   } finally {
     clearTimeout(timer);
   }
@@ -97,14 +114,14 @@ async function pickNotes(
   ctx: Ctx,
   item: Pick<WorkItem, 'key' | 'app' | 'trackerId'>,
   redact: RedactText | null,
-): Promise<TriageNotes | null> {
+): Promise<TriageNotes | NotesOff> {
   const config = ctx.factory.current();
   const app = config && Object.hasOwn(config.apps, item.app) ? config.apps[item.app] : undefined;
-  if (!config || !app) return null;
+  if (!config || !app) return { off: 'unreadable' };
   const repo: Repo = app.repo;
   if (!(await part('visibility', () => mayGive(ctx, item, repo)))) {
     ctx.log.info('intake.triage.notes-withheld', { key: item.key });
-    return null;
+    return { off: 'withheld' };
   }
   const { commit, gitDir } = await part('commit', async () => {
     const { sha } = await ctx.forge.defaultBranch(repo);
@@ -131,7 +148,9 @@ async function pickNotes(
       leftOut[why] = (leftOut[why] ?? 0) + 1;
     };
     const given = { notes: [] as string[], recent: [] as string[] };
-    const used = { notes: 0, recent: 0 };
+    let usedRecent = 0;
+    // The notes that stay true, in order, each as it may be handed over: picked once all are known.
+    const whole: { path: string; text: string }[] = [];
     for (const f of files) {
       if (notOurs.has(f.path)) continue;
       const refused = refusalOf(f, { deny, scope, root, today, oldest });
@@ -144,16 +163,17 @@ async function pickNotes(
         continue;
       }
       if (f.content.text === '') continue; // blank: nothing to hand over
-      const kind = f.recent ? 'recent' : 'notes';
-      const max = f.recent ? RECENT_MAX : NOTES_MAX;
+      if (!f.recent) {
+        whole.push(f.content);
+        continue;
+      }
       const fits = (framed: string): boolean => {
-        if (framed.length > max) skip('too-large');
-        else if (used[kind] + framed.length > max || (f.recent && given.recent.length >= RECENT_MAX_FILES)) {
-          skip('no-room');
-        } else return true;
+        if (framed.length > RECENT_MAX) skip('too-large');
+        else if (usedRecent + framed.length > RECENT_MAX || given.recent.length >= RECENT_MAX_FILES) skip('no-room');
+        else return true;
         return false;
       };
-      let framed = frameOf(f.recent, f.content);
+      let framed = frameOf(true, f.content);
       if (!fits(framed)) continue;
       if (redact !== null) {
         const content = await redacted(f.content, redact, ctx.mask);
@@ -161,25 +181,191 @@ async function pickNotes(
           skip(content.leftOut);
           continue;
         }
-        framed = frameOf(f.recent, content);
+        framed = frameOf(true, content);
         if (!fits(framed)) continue;
       }
-      given[kind].push(framed);
-      used[kind] += framed.length;
+      given.recent.push(framed);
+      usedRecent += framed.length;
     }
+    const picked = await redactedPick(pickWhole(whole), whole, redact, ctx.mask, skip);
+    given.notes = picked.text;
+    for (let n = 0; n < picked.noRoom; n++) skip('no-room');
     const all = [...given.notes, ...given.recent];
     const text = all.length === 0 ? '' : `${all.join('')}${NOTES_END}`;
     return {
       text,
       given: {
         commit,
-        given: given.notes.length,
+        given: picked.whole,
         recent: given.recent.length,
+        ...(picked.summarised > 0 ? { summarised: picked.summarised } : {}),
         characters: text.length,
         ...(Object.keys(leftOut).length > 0 ? { leftOut } : {}),
       },
     };
   });
+}
+
+/** A summary's title and first sentence, at most *(ours)*: a summary is a pointer, not the note. */
+const SUMMARY_TITLE_MAX = 120;
+const SUMMARY_SENTENCE_MAX = 300;
+/** The line under a summary's frame line, so the step knows it holds only part of the note. */
+export const SUMMARY_LINE = '(Left out for room: only its title and first sentence.)';
+
+/**
+ * Appendix B: while the notes fit `NOTES_MAX`, all of them, whole, in their order. When they do not,
+ * whole notes are left out from the end of the order and each gives its title and first sentence
+ * instead; a note too large on its own gives only those, wherever it is. A note is never cut in the
+ * middle. Summaries that still do not fit are left out from the end and counted as `no-room`.
+ */
+export interface Picked {
+  /** Framed, in order: whole notes and summaries. */
+  text: string[];
+  /** Per note of the input: how it goes in, or that it does not. */
+  as: ('whole' | 'summary' | 'none')[];
+  whole: number;
+  summarised: number;
+  noRoom: number;
+}
+
+export function pickWhole(notes: readonly { path: string; text: string }[]): Picked {
+  const as: Picked['as'] = [];
+  const text: string[] = [];
+  let used = 0;
+  for (const c of notes) {
+    const full = frameOf(false, c);
+    const short = summaryOf(c);
+    const framed = used + full.length <= NOTES_MAX ? full : used + short.length <= NOTES_MAX ? short : null;
+    if (framed === null) {
+      as.push('none');
+      continue;
+    }
+    as.push(framed === full ? 'whole' : 'summary');
+    text.push(framed);
+    used += framed.length;
+  }
+  return { text, as, ...countsOf(as) };
+}
+
+function countsOf(as: Picked['as']): Pick<Picked, 'whole' | 'summarised' | 'noRoom'> {
+  const n = (k: Picked['as'][number]) => as.filter((a) => a === k).length;
+  return { whole: n('whole'), summarised: n('summary'), noRoom: n('none') };
+}
+
+/**
+ * `pickWhole` with the redactor: the same walk, and only what could go in is sent to it, a summary as
+ * its own short text, so a long note left out costs no call. A text the redactor makes longer than
+ * what is left gives its summary instead, or nothing.
+ */
+async function redactedPick(
+  plan: Picked,
+  notes: readonly { path: string; text: string }[],
+  redact: RedactText | null,
+  mask: Ctx['mask'],
+  skip: (why: NoteLeftOutReason) => void,
+): Promise<Picked> {
+  if (redact === null) return plan;
+  const as: Picked['as'] = [];
+  const text: string[] = [];
+  let used = 0;
+  const fits = (framed: string): boolean => used + framed.length <= NOTES_MAX;
+  for (const note of notes) {
+    let framed: string | null = null;
+    let kind: 'whole' | 'summary' = 'whole';
+    if (fits(frameOf(false, note))) {
+      const c = await redacted(note, redact, mask);
+      if ('leftOut' in c) {
+        skip(c.leftOut);
+        continue;
+      }
+      if (fits(frameOf(false, c))) framed = frameOf(false, c);
+      // Made longer: the summary of the redacted text, with no second call.
+      else if (fits(summaryOf(c))) {
+        framed = summaryOf(c);
+        kind = 'summary';
+      } else {
+        as.push('none');
+        continue;
+      }
+    }
+    if (framed === null && fits(summaryOf(note))) {
+      const c = await redacted({ path: note.path, text: summaryTextOf(note) }, redact, mask);
+      if ('leftOut' in c) {
+        skip(c.leftOut);
+        continue;
+      }
+      if (fits(frameOf(false, c))) {
+        framed = frameOf(false, c);
+        kind = 'summary';
+      }
+    }
+    if (framed === null) {
+      as.push('none');
+      continue;
+    }
+    as.push(kind);
+    text.push(framed);
+    used += framed.length;
+  }
+  return { text, as, ...countsOf(as) };
+}
+
+/** One note as its frame line, `SUMMARY_LINE`, its title and its first sentence: from its masked, checked text. */
+function summaryOf(c: { path: string; text: string }): string {
+  const clean = cleanNote(c.path, summaryTextOf(c));
+  return 'leftOut' in clean ? frameOf(false, { path: c.path, text: SUMMARY_LINE }) : frameOf(false, clean);
+}
+
+/** `SUMMARY_LINE`, the note's title and its first sentence, one to a line. */
+function summaryTextOf(c: { path: string; text: string }): string {
+  const lines = c.text
+    .replace(/\r\n?/gu, '\n')
+    .replace(/^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/u, '')
+    .split('\n');
+  let title = '';
+  const prose: string[] = [];
+  for (const [i, raw] of lines.entries()) {
+    const l = raw.trim();
+    if (l === '') {
+      if (prose.length > 0) break;
+      continue;
+    }
+    // A setext underline: the line above it was the heading.
+    if (/^(?:=+|-+)$/u.test(l) && prose.length === 1 && lines[i - 1]?.trim() === prose[0]) {
+      if (title === '') title = prose[0] as string;
+      prose.length = 0;
+      continue;
+    }
+    const heading = /^#{1,6}\s+(.*)$/u.exec(l);
+    if (heading) {
+      if (prose.length > 0) break;
+      if (title === '') title = (heading[1] as string).replace(/\s+#+$/u, '').trim();
+      continue;
+    }
+    prose.push(l.replace(/^(?:[-*+]|\d{1,3}[.)])\s+/u, ''));
+  }
+  const paragraph = prose.join(' ');
+  const sentence = firstSentence(paragraph);
+  const body = [cap(title, SUMMARY_TITLE_MAX), cap(sentence, SUMMARY_SENTENCE_MAX)].filter((t) => t !== '');
+  return [SUMMARY_LINE, ...body].join('\n');
+}
+
+/** Up to the first `.`, `!` or `?` before a space or the end; not the dots of "e.g." or "i.e.". */
+function firstSentence(paragraph: string): string {
+  for (const m of paragraph.matchAll(/[.!?](?=\s|$)/gu)) {
+    const upTo = paragraph.slice(0, (m.index as number) + 1);
+    if (!/\b(?:e\.g|i\.e)\.$/iu.test(upTo)) return upTo;
+  }
+  return paragraph;
+}
+
+/** `text` within `max` characters, cut at a space where there is one. */
+function cap(text: string, max: number): string {
+  const chars = [...text];
+  if (chars.length <= max) return text;
+  const cut = chars.slice(0, max - 1).join('');
+  const space = cut.lastIndexOf(' ');
+  return `${space > max / 2 ? cut.slice(0, space) : cut}…`;
 }
 
 const dayOf = (d: Date): string => d.toISOString().slice(0, 10);

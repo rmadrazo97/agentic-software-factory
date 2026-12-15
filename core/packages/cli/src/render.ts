@@ -17,9 +17,11 @@ import {
   MAX_ATTEMPTS,
   NEEDS_YOU_RAISED_MAX,
   type NeedsYouRow,
+  NotesGivenSchema,
   noChangeLine,
   notesPutBackLine,
   type OpenItemRow,
+  type OperationsView,
   PERSON_CLOSE_REASONS,
   type PlainWho,
   type RunLogEntryWire,
@@ -35,6 +37,7 @@ import {
 import { answerRunCommand, draftNext, draftQuestions } from './answer-command.js';
 import { renderAutoMergeSwitch } from './render-auto-merge.js';
 import { BUDGET_REASON_NOTES, renderBudgetConfig, renderSpend, spendMarker } from './render-budget.js';
+import { operationsStatusLines } from './render-operations.js';
 import { deniedMarker, renderSandbox, renderSandboxConfig, SANDBOX_REASON_NOTES } from './render-sandbox.js';
 
 /** Fixed notes beside a reason code: v0.6's sandbox reasons and v0.7's budget reasons. */
@@ -263,10 +266,12 @@ export function renderSlot(sl: SlotsView['slots'][number]): string {
 
 // AU-7: `toolchains`, the optional `vmToolchains` action's check (served only on the PoC VM).
 // Decision 93: `slots`, the optional `slots` action's answer (served only with more than one slot).
+// plan-ofs WP7b: `operations`, the optional `operations` action's answer (served only on an OFS install).
 export function renderFactoryStatus(
   s: FactoryStatus,
   toolchains?: ToolchainsCheck | null,
   slots?: SlotsView | null,
+  operations?: OperationsView | null,
 ): string {
   const h = s.health;
   const out: string[] = [];
@@ -297,6 +302,8 @@ export function renderFactoryStatus(
   // v0.4 §3.1 step 8: export on|off, backlog rows, the oldest unsent row's age.
   out.push(`export       ${renderExportHealth(h.export)}`);
   out.push(`factory      ${s.paused ? `paused${s.pauseReason ? ` (${line(s.pauseReason)})` : ''}` : 'running'}`);
+  // plan-ofs WP7b: restart-needed, stops not in code, resume PRs and blocking drift (OFS only).
+  if (operations) out.push(...operationsStatusLines(operations));
   out.push(`daily runs   ${s.dailyRuns.used}/${s.dailyRuns.cap}`);
   out.push(
     `live step    ${s.liveStep ? `${s.liveStep.key} ${s.liveStep.kind} since ${s.liveStep.startedAt}` : 'none'}`,
@@ -372,6 +379,41 @@ export function renderKnew(k: NonNullable<ItemStatus['knew']>): string {
   const notes = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
   const out = Object.entries(k.leftOut ?? {}).map(([why, n]) => `${n} ${why}`);
   return `knew: ${notes(k.notes, 'note')} and ${notes(k.recent, 'recent one')} at ${k.commit.slice(0, 12)}${out.length > 0 ? ` (left out: ${out.join(', ')})` : ''}`;
+}
+
+const NOTES_OFF_WORDS = {
+  withheld: 'withheld (public issue repo)',
+  'no-place': 'off (the pinned pack has no place for them)',
+  unreadable: 'unreadable',
+} as const;
+
+/**
+ * What the app's notes did for the item's newest plan, in one line, from its newest `notes.given` row
+ * among `events`: how many were given (whole, with how many recent), how many summarised, or plainly
+ * why there were none. Null when the events hold no such row (an older service, or a later page), or
+ * one `knew` says is not the newest plan's.
+ */
+export function notesLine(events: readonly RunLogEntryWire[], knew: ItemStatus['knew']): string | null {
+  const row = events.findLast((e) => e.event === 'notes.given');
+  const parsed = row === undefined ? undefined : NotesGivenSchema.safeParse(row.data);
+  if (!parsed?.success) return null;
+  const d = parsed.data;
+  // Only a row that is the newest plan's, as far as `knew` can tell: the events are one page of them.
+  if ('off' in d) return knew === undefined ? `notes: ${NOTES_OFF_WORDS[d.off]}` : null;
+  if (knew === undefined || knew.commit !== d.commit || knew.notes !== d.given || knew.recent !== d.recent) {
+    return null;
+  }
+  const out = Object.entries(d.leftOut ?? {}).map(([why, n]) => `${n} ${why}`);
+  const left = out.length > 0 ? ` (left out: ${out.join(', ')})` : '';
+  const summarised = d.summarised ?? 0;
+  if (d.given + d.recent + summarised === 0) {
+    return out.length > 0 ? `notes: none given at ${d.commit.slice(0, 12)}${left}` : 'notes: none in this app yet';
+  }
+  const parts = [
+    `${d.given + d.recent} given (${d.recent} recent)`,
+    ...(summarised > 0 ? [`${summarised} summarised`] : []),
+  ];
+  return `notes: ${parts.join(', ')} at ${d.commit.slice(0, 12)}${left}`;
 }
 
 /** What became of the answers the owner asked to remember, in one line. */
@@ -456,7 +498,10 @@ export function renderItemHeader(s: ItemStatus, now: Date, month?: string): stri
     const why = st.errorCode ? ` (${st.errorCode})` : '';
     out.push(`step: ${st.kind} #${st.seq} ${st.state}${why}   ${formatElapsed(end - Date.parse(st.startedAt))}`);
   }
-  if (s.knew) out.push(renderKnew(s.knew));
+  // The newest plan's notes row says the most (summaries, or why there were none); `knew` otherwise.
+  const notes = notesLine(s.events, s.knew);
+  if (notes) out.push(notes);
+  else if (s.knew) out.push(renderKnew(s.knew));
   if (s.remembers) out.push(renderRemembers(s.remembers));
   if (s.notesPutBack) out.push(`notes: ${notesPutBackLine(s.notesPutBack)}`);
   if (s.brief && s.brief.status === 'draft') {
