@@ -7,17 +7,22 @@
 // §11.1's precondition is played first: the legacy pins are bumped to the R1 tag (and a legacy lock is
 // rewritten by the legacy `factory install --update`), so migration changes no pack version.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { chmod, cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Repo } from '@asf/api';
+import { HostConfigSchema, LOCAL_FILES, type Repo } from '@asf/api';
 import { type CliDeps, main, makeGit, realDeps } from '@asf/cli';
-import { FakeForge } from '@asf/seams/fakes';
+import { normaliseForParity } from '@asf/factory';
+import { FAKE_CLAUDE_EDIT_FILE, FakeForge } from '@asf/seams/fakes';
 import { loadServiceConfig, loadStart } from '@asf/service';
+import { readAppliedSettings, readFactoryFormat } from '@asf/store';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { parse, stringify } from 'yaml';
+import { dropTemplates, hasDatabase } from './support/db.js';
 import { CORPUS_DIR, corpusNames, readDir } from './support/ofs-parity.js';
 import { type OfsPackAlias, ofsPackFiles } from './support/pack.js';
+import { OWNER, PIN } from './support/repo.js';
+import { World } from './support/world.js';
 
 const TAG = 'v0.9.0';
 const ALIASES: readonly OfsPackAlias[] = ['core', 'security', 'new-product', 'visual'];
@@ -464,4 +469,139 @@ describe('ofs-migrate: a restart between migrate --write and the merge keeps eve
       'gh-events',
     ]);
   }, 120_000);
+});
+
+// ---- §14.4 `ofs-migrate`: legacy → OFS → merge → apply → restart → a request end to end ----
+
+describe.skipIf(!hasDatabase)('ofs-migrate: a running legacy install moves to OFS and serves a request', () => {
+  let w: World | null = null;
+  afterEach(async () => {
+    await w?.close();
+    w = null;
+  });
+  afterAll(dropTemplates);
+
+  it('migrate --write, the owner merges, the service applies the OFS tree, restarts on host.yaml and runs a request to a PR', async () => {
+    w = await World.create('ofs_migrate', { local: true, route: 'seat' });
+    const world = w;
+    // The R1 pack release, in the world's own forge (the legacy pins point at the pre-R1 tag).
+    const r1: Repo = { owner: 'asf-packs', name: 'core-r1' };
+    await world.forge.addPackRepo(r1, ofsPackFiles('core'), TAG);
+    const r1Url = `https://github.com/${r1.owner}/${r1.name}`;
+    const worldDeps = (): CliDeps => {
+      const d = deps();
+      return {
+        ...d,
+        git: makeGit({
+          PATH: process.env.PATH ?? '',
+          HOME: home,
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_GLOBAL: '/dev/null',
+          GIT_CONFIG_COUNT: '1',
+          GIT_CONFIG_KEY_0: `url.file://${world.forge.originDir(r1)}.insteadOf`,
+          GIT_CONFIG_VALUE_0: r1Url,
+        }),
+      };
+    };
+    const cli = (...argv: string[]) => main(argv, worldDeps());
+
+    // The owner's checkout of the control repo.
+    const files = await world.forge.readProtected(world.repo, [
+      '.factory/factory.yaml',
+      '.factory/policies/local.yaml',
+      '.factory/models.yaml',
+      '.factory/factory.lock',
+    ]);
+    for (const [p, b] of files.files) {
+      if (!b) continue;
+      await mkdir(join(control, p, '..'), { recursive: true });
+      await writeFile(join(control, p), b);
+    }
+    // §11.1's precondition: the legacy pins bumped to the R1 tag with the legacy install.
+    const fy = join(control, '.factory', 'factory.yaml');
+    await writeFile(
+      fy,
+      (await readFile(fy, 'utf8')).replace(
+        /git: https:\/\/github\.com\/asf-packs\/core, ref: v0\.1\.0/,
+        `git: ${r1Url}, ref: ${TAG}`,
+      ),
+    );
+    expect(await cli('install', '--update'), printed()).toBe(0);
+
+    // The install's service.yaml, as the world started it (local mode, the owner's tracker).
+    const servicePath = join(cfg, 'service.yaml');
+    const hostPath = join(cfg, 'host.yaml');
+    const serviceRaw = {
+      controlRepo: world.repo,
+      owner: { ...OWNER },
+      githubApp: { appId: 1, clientId: 'Iv1.e2e', privateKeyPath: '/nonexistent/app.pem' },
+      identityApp: { clientId: 'Iv23li.e2e.identity' },
+      postgres: { url: world.db.url },
+      vm: { sshTarget: 'asf-ctl@vm', sshKeyPath: '/nonexistent/key' },
+      ports: { api: 7471, mcp: 0 },
+      harnessBinaryPath: `/opt/asf/harness/${PIN}/claude`,
+      extraUsageOffConfirmedAt: '2026-11-30',
+      apiTokenPath: join(world.home, LOCAL_FILES.apiToken),
+      slackApiTokenPath: join(world.home, LOCAL_FILES.slackApiToken),
+      slackTeamApiTokenPath: join(world.home, LOCAL_FILES.slackTeamApiToken),
+      workerId: 'asf-e2e',
+      deploy: await world.deploy(),
+    };
+    const serviceText = stringify(serviceRaw);
+    await writeFile(servicePath, serviceText, { mode: 0o600 });
+    const legacyConfig = await loadServiceConfig(servicePath, home);
+
+    // migrate --write: the tree, host.yaml and the report; service.yaml kept.
+    const controlRepo = `${world.repo.owner}/${world.repo.name}`;
+    expect(await cli('migrate', '--control-repo', controlRepo, '--host', hostPath, '--write'), printed()).toBe(0);
+    expect(readFileSync(servicePath, 'utf8')).toBe(serviceText);
+    const migrated = tree(join(control, '.factory'));
+    expect(migrated.has('factory.lock')).toBe(true);
+
+    // A restart before the merge still runs the legacy tree on service.yaml.
+    expect(await world.store.getFactoryFormat()).toMatchObject({ format: 'legacy' });
+    expect((await loadStart(servicePath, readFactoryFormat, home, readAppliedSettings)).config).toEqual(legacyConfig);
+
+    // The owner merges the migration PR: the new .factory/, the legacy files gone.
+    const head = await world.forge.pushAs(world.repo, 'main', {
+      authorId: OWNER.id,
+      files: Object.fromEntries([...migrated].map(([p, t]) => [`.factory/${p}`, t])),
+      deletes: ['.factory/policies/local.yaml', '.factory/models.yaml'],
+      message: 'factory migrate',
+    });
+    // The service (restarted with host.yaml beside its service.yaml, as main passes it) applies it.
+    const factoryOf = () => world.svc.ctx.factory as unknown as { format(): string; restartNeeded(): string[] };
+    const host = async () => HostConfigSchema.parse(parse(readFileSync(hostPath, 'utf8')));
+    await world.svc.stop();
+    await world.start({ freshPorts: true, options: { host } });
+    const applied = await world.svc.ctx.factory.refresh();
+    expect(applied, JSON.stringify(applied.problems)).toMatchObject({ applied: true, commit: head, problems: [] });
+    expect(factoryOf().format()).toBe('ofs');
+    expect(factoryOf().restartNeeded()).toEqual(['host.yaml']);
+
+    // Restart: start reads format ofs and merges host.yaml with the applied settings; the parsed
+    // config is the legacy one (P1), and the restarted service has nothing waiting.
+    const start = await loadStart(servicePath, readFactoryFormat, home, readAppliedSettings);
+    expect(start.format).toBe('ofs');
+    expect(normaliseForParity(start.config)).toEqual(normaliseForParity(legacyConfig));
+    await world.svc.stop();
+    await world.start({
+      freshPorts: true,
+      options: { host, startedWith: { format: start.format, settings: start.applied ?? null } },
+    });
+    expect((await world.svc.ctx.factory.refresh()).applied).toBe(true);
+    expect(factoryOf().restartNeeded()).toEqual([]);
+
+    // A request end to end on the OFS tree: triage, the owner's accept, build, the PR, merge.
+    const { key } = await world.accepted();
+    await world.tick();
+    expect(world.sandbox.of('build-or-fix')).toHaveLength(1);
+    const pr = await world.pr(key);
+    expect(pr.files).toEqual([FAKE_CLAUDE_EDIT_FILE]);
+    await world.mergeOnApproval(key);
+    expect((await world.item(key)).item.state).toBe('merged');
+    // It ran on the applied OFS tree, at the merged commit.
+    expect(factoryOf().format()).toBe('ofs');
+    expect(world.svc.ctx.factory.current()?.commit).toBe(head);
+  }, 300_000);
 });
