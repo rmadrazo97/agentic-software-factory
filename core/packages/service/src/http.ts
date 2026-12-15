@@ -110,6 +110,11 @@ export interface OptionalActionHandlers {
   vmToolchains?: OptionalActionHandler<'vmToolchains'>;
   /** Decision 93: each sandbox slot (bound only with more than one). */
   slots?: OptionalActionHandler<'slots'>;
+  /**
+   * plan-ofs WP7c (§7.6): typed settings edits as a control-repo pull request. Ship level; served
+   * only while `HttpApiOptions.settingsOn()` (the applied tree is OFS). Refused to agent sessions.
+   */
+  settingsPropose?: OptionalActionHandler<'settingsPropose'>;
   /** plan-ofs WP7b: operations as code; bound always, served only while `operationsOn()`. */
   operations?: OptionalActionHandler<'operations'>;
   /** V1 plan, item 7: `UNDO_ACTION`, the CLI door's only. */
@@ -165,6 +170,13 @@ export interface HttpApiOptions {
    * other check, so the served surface is the default install's (X-1).
    */
   learnOn?: () => boolean;
+  /**
+   * plan-ofs WP7c (§7.5): whether `settingsPropose` is served now (the applied tree is OFS). False or
+   * absent: its route answers exactly as an unbound one (`not-found`, "no such action"), and the
+   * console's token does not reach it (`forbidden`, rule `door`, as before), so a legacy install
+   * serves what it served (X-1).
+   */
+  settingsOn?: () => boolean;
   /**
    * plan-ofs WP7b: whether `operations` is served now (the applied tree is OFS). False or absent: its
    * route answers exactly as an unbound one (`not-found`, "no such action"), before any other check,
@@ -369,6 +381,11 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     ...CONSOLE_ACTIONS.map((n) => ACTIONS[n].path as string),
     OPTIONAL_ACTIONS.ask.path,
   ]);
+  /** plan-ofs WP7c: `settingsPropose` is served now (its handler bound and the applied tree OFS). */
+  const settingsServed = (): boolean => o.optional?.settingsPropose !== undefined && o.settingsOn?.() === true;
+  /** WP7c: the console's token reaches `settingsPropose` only while it is served. */
+  const consoleReaches = (path: string): boolean =>
+    consolePaths.has(path) || (path === OPTIONAL_ACTIONS.settingsPropose.path && settingsServed());
   const teamCalls = new WeakSet<FastifyRequest>();
   const actorOf = o.actorOf ?? ((door: DoorKind): Actor => ownerActor(o.owner.id, door));
 
@@ -454,7 +471,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
       teamCalls.add(req);
     }
     // GH-115 part 2: the console's token reaches its own actions only, before any body is read.
-    if (found.door === 'console' && (req.method !== 'POST' || !consolePaths.has((req.url ?? '').split('?')[0] ?? ''))) {
+    if (found.door === 'console' && (req.method !== 'POST' || !consoleReaches((req.url ?? '').split('?')[0] ?? ''))) {
       o.log.warn('http.door_refused', { action: 'console-only', door: found.door });
       return send(reply, 'forbidden', 'the console door holds no such action', 'door');
     }
@@ -683,6 +700,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     vmToolchains: 'status',
     // Decision 93: a read of the slots.
     slots: 'status',
+    // plan-ofs WP7c (§7.6): proposing settings is Ship, as `replay`.
+    settingsPropose: 'replay',
     // plan-ofs WP7b: a read of the operations.
     operations: 'status',
     undo: UNDO_ACTION.levelAs,
@@ -874,6 +893,7 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     user: VerifiedUser | null,
     extra: Pick<Caller, 'sessionUserId'> = {},
     teamCall = false,
+    agentShell = false,
   ): Promise<unknown> {
     const def = SERVABLE[name];
     const handler = optional[name as keyof OptionalActionHandlers];
@@ -881,6 +901,18 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     if (name === 'operations' && o.operationsOn?.() !== true) throw new ApiError('not-found', 'no such action');
     if (!handler || !(def.doors as readonly string[]).includes(door)) {
       throw new ApiError('forbidden', `the ${door} door does not hold ${name}`, 'door');
+    }
+    if (name === 'settingsPropose') {
+      // §7.5: off (a legacy tree), it is no action at all.
+      if (!settingsServed()) throw new ApiError('not-found', 'no such action');
+      // §7.6: never an agent: not the MCP door's read-only `/session`, not a CLI in an agent session.
+      if (extra.sessionUserId !== undefined || agentShell) {
+        throw new ApiError('forbidden', 'an agent session may not propose settings', 'agent-session');
+      }
+      // The console's token is no person's credential: its call names its person, or is refused.
+      if (door === 'console' && user === null) {
+        throw new ApiError('refused', 'sign in on the console to propose settings', 'sign-in-again');
+      }
     }
     const input = def.input.safeParse(raw ?? {});
     if (!input.success) {
@@ -905,6 +937,8 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     app.post(def.path as string, async (req: FastifyRequest, reply: FastifyReply) => {
       // AU-17: off, the route answers as the not-found handler does (as if unbound: X-1).
       if (name === 'learnSuggestions' && o.learnOn?.() !== true) return send(reply, 'not-found', 'no such action');
+      // plan-ofs WP7c: the same while the applied tree is not OFS.
+      if (name === 'settingsPropose' && !settingsServed()) return send(reply, 'not-found', 'no such action');
       // plan-ofs WP7b: off, likewise (a legacy tree).
       if (name === 'operations' && o.operationsOn?.() !== true) return send(reply, 'not-found', 'no such action');
       const door = doorByRequest.get(req);
@@ -921,9 +955,11 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
         if (teamCall && userToken !== undefined) {
           throw new ApiError('invalid-input', 'a team call carries no user token', 'user-token');
         }
+        // plan-ofs WP7c: the CLI's agent-session marker (any value) refuses `settingsPropose`.
+        const agentShell = req.headers[AGENT_SHELL_HEADER] !== undefined;
         const out = teamCall
           ? await runOptional(name, door, req.body, null, {}, true)
-          : await runOptional(name, door, req.body, await userOf(userToken, 'status'));
+          : await runOptional(name, door, req.body, await userOf(userToken, 'status'), {}, false, agentShell);
         o.log.info('http.ok', { action: name, door });
         return reply.code(200).type('application/json').send(out);
       } catch (e) {
@@ -1016,7 +1052,10 @@ export function createHttpApi(o: HttpApiOptions): HttpApi {
     invoker: { call: invoke },
     optionalActions: () =>
       optionalNames.filter(
-        (n): n is OptionalActionName => n !== 'undo' && (n !== 'operations' || o.operationsOn?.() === true),
+        (n): n is OptionalActionName =>
+          n !== 'undo' &&
+          (n !== 'settingsPropose' || settingsServed()) &&
+          (n !== 'operations' || o.operationsOn?.() === true),
       ),
     async invokeOptional(name, input, who) {
       try {

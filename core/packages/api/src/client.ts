@@ -65,6 +65,11 @@ export type ApiClient = {
    */
   slots?(input: OptionalActionInput<'slots'>): Promise<OptionalActionOutput<'slots'>>;
   /**
+   * plan-ofs WP7c: `settingsPropose`, an optional action served only while the applied tree is OFS;
+   * elsewhere the call answers `not-found`. Optional here so a hand-made client need not carry it.
+   */
+  settingsPropose?(input: OptionalActionInput<'settingsPropose'>): Promise<OptionalActionOutput<'settingsPropose'>>;
+  /**
    * plan-ofs WP7b: `operations`, an optional action served only while the applied tree is OFS;
    * elsewhere the call answers `not-found`. Optional here so a hand-made client need not carry it.
    */
@@ -182,6 +187,11 @@ export function createApiClient(o: ApiClientOptions): ApiClient {
     // Decision 93: each sandbox slot (served only with more than one).
     slots: (input: OptionalActionInput<'slots'>) =>
       post(OPTIONAL_ACTIONS.slots as unknown as Def, input) as Promise<OptionalActionOutput<'slots'>>,
+    // plan-ofs WP7c: settings as a control-repo pull request (served only on an OFS tree).
+    settingsPropose: (input: OptionalActionInput<'settingsPropose'>) =>
+      post(OPTIONAL_ACTIONS.settingsPropose as unknown as Def, input) as Promise<
+        OptionalActionOutput<'settingsPropose'>
+      >,
     // plan-ofs WP7b: operations as code (served only on an OFS install).
     operations: (input: OptionalActionInput<'operations'>) =>
       post(OPTIONAL_ACTIONS.operations as unknown as Def, input) as Promise<OptionalActionOutput<'operations'>>,
@@ -214,6 +224,15 @@ export interface ConsoleApiClient {
    * that person can read on GitHub. Without one the service refuses (`unauthorized`, rule `user-token`).
    */
   ask(input: OptionalActionInput<'ask'>, userToken: string): Promise<OptionalActionOutput<'ask'>>;
+  /**
+   * plan-ofs WP7c (§7.6): a settings proposal, as the signed-in person (`userToken`: their GitHub
+   * token; the service checks their level and names them in the pull request). Served only while
+   * the applied tree is OFS; without a user token the service refuses (`sign-in-again`).
+   */
+  settingsPropose(
+    input: OptionalActionInput<'settingsPropose'>,
+    userToken: string,
+  ): Promise<OptionalActionOutput<'settingsPropose'>>;
 }
 
 /** GH-115 part 3: a console decision's input: the nonce, the user token and the sign-in time, required. */
@@ -231,7 +250,7 @@ type ConsoleAdjust = z.infer<(typeof ACTIONS)['adjust']['consoleInput']>;
 
 /**
  * GH-115 part 2: the console server's client. `apiToken` is the console's own token
- * (`LOCAL_FILES.consoleApiToken`), never the CLI's. Only `ask` sends the user-token header: the owner's
+ * (`LOCAL_FILES.consoleApiToken`), never the CLI's. Only `ask` and `settingsPropose` send the user-token header: the owner's
  * GitHub proof travels in the decision's body (`accept`, `adjust`, `cancel`, `answer`).
  */
 export function createConsoleApiClient(
@@ -246,5 +265,10 @@ export function createConsoleApiClient(
     cancel: (input) => c.cancel(input),
     answer: (input) => c.answer(input),
     ask: (input, userToken) => createApiClient({ ...o, door: { kind: 'console' }, userToken }).ask(input),
+    settingsPropose: async (input, userToken) => {
+      const client = createApiClient({ ...o, door: { kind: 'console' }, userToken });
+      if (!client.settingsPropose) throw new Error('settingsPropose is not in this client');
+      return client.settingsPropose(input);
+    },
   };
 }

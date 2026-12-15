@@ -13,6 +13,7 @@ import {
   type DeployProxyConfig,
   deployModeOf,
   type EffectiveModels,
+  type FactoryFormat,
   type ModelRouteName,
   type Repo,
   routeOf,
@@ -62,6 +63,7 @@ import { createAppliedConfig } from './apply.js';
 import { type BudgetOptions, createBudget, type LedgerBudget, meterModeOf } from './budget/index.js';
 import { readPrivateFile } from './config.js';
 import {
+  type AppliedConfig,
   type Budget,
   BudgetNotWired,
   type ControlPublisher,
@@ -1302,6 +1304,8 @@ export function defaultServiceParts(
             account: linkedAccount(c.config),
             now: () => c.clock.now(),
           },
+          // plan-ofs WP7c (§7.6): onboarding on the settings writer, only while the applied tree is OFS.
+          ofs: { format: () => appliedFormatOf(c.factory), forge: c.forge },
         }),
         ['publishOnboarding'],
         'controlPublisher',
@@ -1711,3 +1715,12 @@ async function writeBotToken(bot: DeployCredential | undefined, value: string): 
   await renameFile(tmp, bot.file);
 }
 // ---- end v1.x wave 2 CHT ----
+
+/**
+ * plan-ofs WP7c: the applied tree's format. The context's `factory` is the service's `FactoryConfig`
+ * (`apply.ts`), typed as `AppliedConfig`; one without `format()` (a test's) is legacy.
+ */
+function appliedFormatOf(f: AppliedConfig): FactoryFormat {
+  const read = (f as { format?: () => FactoryFormat }).format;
+  return typeof read === 'function' ? read.call(f) : 'legacy';
+}

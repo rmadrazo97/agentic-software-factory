@@ -178,6 +178,8 @@ describe('ASK', () => {
       'vmToolchains',
       // Decision 93
       'slots',
+      // plan-ofs WP7c (§7.5)
+      'settingsPropose',
       // plan-ofs WP7b
       'operations',
     ]);

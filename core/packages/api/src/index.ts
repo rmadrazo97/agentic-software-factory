@@ -56,6 +56,8 @@ export * from './redactor.js';
 export * from './review-agent.js';
 export * from './script-monitor.js';
 export * from './secret-fixtures.js';
+// plan-ofs WP7c: the settings writer's served half (`settingsPropose`).
+export * from './settings.js';
 export * from './sre.js';
 export * from './states.js';
 export * from './steps.js';
