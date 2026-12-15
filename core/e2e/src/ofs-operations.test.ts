@@ -46,7 +46,7 @@ afterAll(async () => {
   await gen?.close();
 });
 
-async function install(restartNeeded: readonly string[] = []) {
+async function install() {
   n += 1;
   const repo: Repo = { owner: OWNER.login, name: `factory-ops-${n}` };
   await forge.addRepo(repo, { ...tree, '.github/CODEOWNERS': `* @${OWNER.login}\n` });
@@ -92,7 +92,7 @@ async function install(restartNeeded: readonly string[] = []) {
     OPTIONAL_ACTIONS.operations.output.parse(
       await operationsView({
         ctx,
-        restartNeeded: () => restartNeeded,
+        restartNeeded: () => applied.restartNeeded(),
         killedApps: () => run.control.killedAppList(),
         appDrift: () => ({ notices: drift.notices, checkedAt: '2026-12-15T10:00:00.000Z' }),
       }),
@@ -155,7 +155,8 @@ describe.skipIf(!hasDatabase)('ofs-operations: the operations action (plan-ofs W
         notInCode: false,
       },
     ]);
-    expect(v.restartNeeded).toEqual([]);
+    // No `startedWith` here: as a process started on service.yaml, the apply says it waits for a restart.
+    expect(v.restartNeeded).toEqual(['host.yaml']);
     expect(v.drift).toEqual({ checkedAt: '2026-12-15T10:00:00.000Z', items: [] });
   }, 180_000);
 
@@ -223,13 +224,22 @@ describe.skipIf(!hasDatabase)('ofs-operations: the operations action (plan-ofs W
     expect(appScope(await f.view(), APP)).toMatchObject({ stopPrPending: false, notInCode: false });
   }, 180_000);
 
-  it('restart-needed and drift: the applied start-time keys, blocking refusals and app notices', async () => {
-    const f = await install(['operations']);
+  it('drift: a real codeowners refusal blocks (the last valid config stays); app notices are notices', async () => {
+    const f = await install();
+    // The owner pushes a CODEOWNERS with another rule: apply refuses it (§7.8) and keeps the last config.
+    await forge.pushAs(f.repo, 'main', {
+      authorId: OWNER.id,
+      files: { '.github/CODEOWNERS': `* @${OWNER.login}\n/docs @someone-else\n` },
+      message: 'codeowners',
+    });
+    const r = await f.applied.refresh();
+    expect(r.applied).toBe(false);
     f.drift.notices = [{ check: 'app-installation', app: APP, reason: 'the App is not installed on the repository' }];
     const v = await f.view();
-    expect(v.restartNeeded).toEqual(['operations']);
     expect(v.drift.items).toEqual([
+      expect.objectContaining({ check: 'codeowners', level: 'blocks' }),
       { check: 'app-installation', level: 'notice', app: APP, reason: 'the App is not installed on the repository' },
     ]);
+    expect(v.drift.items[0]?.reason).toBe(r.problems[0]?.message);
   }, 180_000);
 });

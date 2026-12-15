@@ -23,6 +23,18 @@ const OFS_STOP_LINE =
   'The service also opens a stop PR that holds this stop in code (x-asf.operations); once that is merged, `factory resume` opens a resume PR, and runs start when the resume PR is merged. `factory operations` shows both.';
 const OFS_PAUSED_LINE = 'Paused: no run starts until it is resumed. A live step runs on; `factory kill --all` ends it.';
 
+/** The service's app-name pattern for a `pausedApps` entry: a name outside it gets no stop PR. */
+const PR_APP_RE = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
+
+/** What carries this stop into code on OFS: a stop PR, the code already, or (an odd app name) nothing. */
+function stopLine(v: OperationsView, app?: string): string | null {
+  if (scopeOf(v, app)?.codePaused) {
+    return 'The applied code already holds this stop (x-asf.operations), so no stop PR is needed; `factory resume` opens a resume PR, and runs start when it is merged.';
+  }
+  if (app !== undefined && !PR_APP_RE.test(app)) return null;
+  return OFS_STOP_LINE;
+}
+
 function scopeOf(v: OperationsView, app?: string): OperationsView['scopes'][number] | undefined {
   return v.scopes.find((s) =>
     app === undefined ? s.scope.kind === 'factory' : s.scope.kind === 'app' && s.scope.app === app,
@@ -61,7 +73,8 @@ export async function killCommand(
         ? 'The factory is paused: no run starts until it is resumed.'
         : 'The factory is paused: no run starts until `factory resume`.',
     );
-  if (ofs) deps.io.out(OFS_STOP_LINE);
+  const carried = ofs ? stopLine(ofs, o.app) : null;
+  if (carried) deps.io.out(carried);
   return EXIT.ok;
 }
 
@@ -73,7 +86,8 @@ export async function pauseCommand(deps: CliDeps, client: ApiClient): Promise<Ex
     return EXIT.ok;
   }
   deps.io.out(OFS_PAUSED_LINE);
-  deps.io.out(OFS_STOP_LINE);
+  const carried = stopLine(ofs);
+  if (carried) deps.io.out(carried);
   return EXIT.ok;
 }
 

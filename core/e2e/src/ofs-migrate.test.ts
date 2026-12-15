@@ -24,7 +24,7 @@ import { dropTemplates, hasDatabase } from './support/db.js';
 import { CORPUS_DIR, corpusNames, readDir } from './support/ofs-parity.js';
 import { type OfsPackAlias, ofsPackFiles } from './support/pack.js';
 import { OWNER, PIN } from './support/repo.js';
-import { World } from './support/world.js';
+import { API_TOKEN, World } from './support/world.js';
 
 const TAG = 'v0.9.0';
 const ALIASES: readonly OfsPackAlias[] = ['core', 'security', 'new-product', 'visual'];
@@ -793,6 +793,19 @@ describe.skipIf(!hasDatabase)('ofs-migrate: a running legacy install moves to OF
     const migrated = tree(join(control, '.factory'));
     expect(migrated.has('factory.lock')).toBe(true);
 
+    // plan-ofs WP7b: on the legacy tree the `operations` route answers byte for byte as an unbound one.
+    const raw = async (path: string) => {
+      const r = await fetch(`${world.svc.apiUrl}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${API_TOKEN}`, 'x-asf-door': 'cli' },
+        body: '{}',
+      });
+      return { status: r.status, text: await r.text() };
+    };
+    const unbound = await raw('/v1/no-such-action');
+    expect(unbound.status).toBe(404);
+    expect(await raw('/v1/operations')).toEqual(unbound);
+
     // A restart before the merge still runs the legacy tree on service.yaml.
     expect(await world.store.getFactoryFormat()).toMatchObject({ format: 'legacy' });
     expect((await loadStart(servicePath, readFactoryFormat, home, readAppliedSettings)).config).toEqual(legacyConfig);
@@ -813,6 +826,12 @@ describe.skipIf(!hasDatabase)('ofs-migrate: a running legacy install moves to OF
     expect(applied, JSON.stringify(applied.problems)).toMatchObject({ applied: true, commit: head, problems: [] });
     expect(factoryOf().format()).toBe('ofs');
     expect(factoryOf().restartNeeded()).toEqual(['host.yaml']);
+    // plan-ofs WP7b: the first OFS apply of this running process serves `operations` with no restart;
+    // it says the service still runs on service.yaml (restart-needed), and nothing is stopped.
+    const ops = await world.client.operations?.({});
+    expect(ops?.restartNeeded).toEqual(['host.yaml']);
+    expect(ops?.appliedCommit).toBe(head);
+    expect(ops?.scopes).toEqual([expect.objectContaining({ scope: { kind: 'factory' }, paused: false })]);
 
     // Restart: start reads format ofs and merges host.yaml with the applied settings; the parsed
     // config is the legacy one (P1), and the restarted service has nothing waiting.
@@ -826,6 +845,8 @@ describe.skipIf(!hasDatabase)('ofs-migrate: a running legacy install moves to OF
     });
     expect((await world.svc.ctx.factory.refresh()).applied).toBe(true);
     expect(factoryOf().restartNeeded()).toEqual([]);
+    // plan-ofs WP7b: an OFS start serves `operations` from the start; nothing waits for a restart.
+    expect((await world.client.operations?.({}))?.restartNeeded).toEqual([]);
 
     // A request end to end on the OFS tree: triage, the owner's accept, build, the PR, merge.
     const { key } = await world.accepted();

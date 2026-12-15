@@ -138,6 +138,23 @@ describe('OFS install', () => {
     expect(t.stdout()).not.toContain('until `factory resume`');
   });
 
+  it('pause while the code already holds the stop: no stop PR is promised', async () => {
+    t.server.on('pause', () => ({ paused: true }));
+    t.server.onOptional('operations', () => view({ scopes: [factory({ paused: true, codePaused: true })] }));
+    expect(await t.run('pause')).toBe(0);
+    expect(t.stdout()).toContain('The applied code already holds this stop');
+    expect(t.stdout()).not.toContain('opens a stop PR');
+  });
+
+  it('kill --app names the stop PR', async () => {
+    t.server.on('kill', () => ({ cancelled: [], paused: false, killedLiveStep: false }));
+    t.server.onOptional('operations', () =>
+      view({ scopes: [factory(), app('shop', { paused: true, emergency: true })] }),
+    );
+    expect(await t.run('kill', '--app', 'shop')).toBe(0);
+    expect(t.stdout()).toContain('opens a stop PR');
+  });
+
   it('factory status: restart-needed, a stop not in code, a pending stop PR, a resume PR and blocking drift', async () => {
     t.server.on('status', () => factoryStatus());
     t.server.onOptional('operations', () =>

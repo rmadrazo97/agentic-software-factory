@@ -2020,57 +2020,54 @@ export const OperationsViewSchema = z
       .object({
         paused: z.boolean(),
         pauseReason: z.string().max(500),
-        pausedApps: z.array(OperationsAppNameSchema).max(500),
+        pausedApps: z.array(OperationsAppNameSchema),
         dailyRunCap: z.number().int().min(0),
         liveSteps: z.number().int().min(1),
-        sessionPollSeconds: z.number().int().min(1),
+        // What this process runs; a test start may set 0 (no session timer).
+        sessionPollSeconds: z.number().int().min(0),
       })
       .strict(),
     code: z
       .object({
         paused: z.boolean().optional(),
         pauseReason: z.string().max(500).optional(),
-        pausedApps: z.array(OperationsAppNameSchema).max(500).optional(),
+        pausedApps: z.array(OperationsAppNameSchema).optional(),
         dailyRunCap: z.number().int().min(0).optional(),
         liveSteps: z.number().int().min(1).optional(),
         sessionPollSeconds: z.number().int().min(1).optional(),
       })
       .strict(),
-    scopes: z
-      .array(
-        z
-          .object({
-            scope: z.union([
-              z.object({ kind: z.literal('factory') }).strict(),
-              z.object({ kind: z.literal('app'), app: OperationsAppNameSchema }).strict(),
-            ]),
-            paused: z.boolean(),
-            emergency: z.boolean(),
-            codePaused: z.boolean(),
-            stopPr: OperationsPrSchema.nullable(),
-            resumePr: z.union([OperationsPrSchema, z.literal('pending')]).nullable(),
-            stopPrPending: z.boolean(),
-            notInCode: z.boolean(),
-          })
-          .strict(),
-      )
-      .max(501),
-    restartNeeded: z.array(z.string().max(200)).max(100),
+    scopes: z.array(
+      z
+        .object({
+          scope: z.union([
+            z.object({ kind: z.literal('factory') }).strict(),
+            z.object({ kind: z.literal('app'), app: OperationsAppNameSchema }).strict(),
+          ]),
+          paused: z.boolean(),
+          emergency: z.boolean(),
+          codePaused: z.boolean(),
+          stopPr: OperationsPrSchema.nullable(),
+          resumePr: z.union([OperationsPrSchema, z.literal('pending')]).nullable(),
+          stopPrPending: z.boolean(),
+          notInCode: z.boolean(),
+        })
+        .strict(),
+    ),
+    restartNeeded: z.array(z.string().max(200)),
     drift: z
       .object({
         checkedAt: z.string().nullable(),
-        items: z
-          .array(
-            z
-              .object({
-                check: z.string().max(100),
-                level: z.enum(['blocks', 'notice']),
-                app: z.string().max(100).optional(),
-                reason: z.string().max(2000),
-              })
-              .strict(),
-          )
-          .max(500),
+        items: z.array(
+          z
+            .object({
+              check: z.string().max(100),
+              level: z.enum(['blocks', 'notice']),
+              app: z.string().max(100).optional(),
+              reason: z.string().max(2000),
+            })
+            .strict(),
+        ),
       })
       .strict(),
   })
