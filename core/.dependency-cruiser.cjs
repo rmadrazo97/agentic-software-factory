@@ -174,6 +174,14 @@ module.exports = {
       },
     },
     {
+      name: 'factory-imports-only-api-ofs',
+      comment:
+        'plan-ofs §6.4, WP2b: @asf/factory imports api and ofs only: never @asf/service, and never the legacy reader @asf/spec (its modules are copied, never imported, so WP9 can delete it).',
+      severity: 'error',
+      from: { path: '^packages/factory/' },
+      to: { path: FIRST_PARTY, pathNot: ['^packages/(factory|api|ofs)/'] },
+    },
+    {
       name: 'factory-npm-only-its-three',
       comment: 'plan-ofs WP2a: @asf/factory uses no npm package but ajv, ajv-formats and zod (tests: vitest too).',
       severity: 'error',
