@@ -76,6 +76,7 @@ export type { CodeDestinations, CodeSecretRefs, HostBindingView, HostTrustView }
 export {
   checkHostTrust,
   checkSecretBindings,
+  checkSecretsBound,
   checkTrustAnchorsInCode,
   SERVICE_ONLY_USES,
   TRUST_ANCHOR_KEYS,
