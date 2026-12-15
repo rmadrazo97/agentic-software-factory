@@ -1,0 +1,6 @@
+{
+  "description": "policy.decisionDoors (GH-115), a legacy Policy field that §5.2 does not list and the WP2a x-asf policy schema lacks; convert moves it verbatim (§5.2 \"every other spec field\") and the x-asf schema refuses it today (asked in the PR).",
+  "controlRepo": "octo-owner/my-app",
+  "source": "named feature tree (a field outside §5.2’s list)",
+  "rows": [47]
+}

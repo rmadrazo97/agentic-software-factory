@@ -1,0 +1,6 @@
+[
+  "error automation-target automations/ask/automation.md stage",
+  "error automation-target automations/attended/automation.md stage",
+  "error automation-target automations/development/automation.md stage",
+  "error foreman-count workers"
+]

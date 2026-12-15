@@ -1,0 +1,5 @@
+# Written by factory install (lock v1). Fake commit and hashes.
+lockVersion: 1
+packs:
+  core: { git: "https://github.com/acme-tools/agentic-factory", ref: v0.8.1, commit: "1111111111111111111111111111111111111111", contentHash: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", path: packs/core }
+  visual: { git: "https://github.com/acme-tools/agentic-factory", ref: v0.8.1, commit: "1111111111111111111111111111111111111111", contentHash: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", path: packs/visual }

@@ -1,0 +1,77 @@
+{
+  "removed": [
+    "factory.lock",
+    "factory.yaml",
+    "models.yaml",
+    "onboarding/web/onboarding-report.md",
+    "policies/local.yaml"
+  ],
+  "setupState": [
+    {
+      "key": "app-id",
+      "becomes": "binding",
+      "destination": "kept: a binding answer"
+    },
+    {
+      "key": "claude-version",
+      "becomes": "code",
+      "destination": "workerDefaults.harness.x-asf.version"
+    },
+    {
+      "key": "client-id",
+      "becomes": "binding",
+      "destination": "kept: a binding answer"
+    },
+    {
+      "key": "extra-usage-off",
+      "becomes": "code",
+      "destination": "x-asf.models.seat.extraUsageOffConfirmedAt"
+    },
+    {
+      "key": "mcp-auth-mode",
+      "becomes": "code",
+      "destination": "host oauth.mode"
+    },
+    {
+      "key": "model-id",
+      "becomes": "code",
+      "destination": "x-asf.models.tiers"
+    },
+    {
+      "key": "owner-id",
+      "becomes": "binding",
+      "destination": "kept: a binding answer"
+    },
+    {
+      "key": "owner-login",
+      "becomes": "binding",
+      "destination": "kept: a binding answer"
+    },
+    {
+      "key": "pack-path",
+      "becomes": "code",
+      "destination": "x-asf.packs.core.path"
+    },
+    {
+      "key": "pack-ref",
+      "becomes": "code",
+      "destination": "x-asf.packs.core.ref"
+    },
+    {
+      "key": "pack-url",
+      "becomes": "code",
+      "destination": "x-asf.packs.core.git"
+    },
+    {
+      "key": "port-base",
+      "becomes": "binding",
+      "destination": "kept: a binding answer"
+    },
+    {
+      "key": "vm-slots",
+      "becomes": "code",
+      "destination": "x-asf.operations.liveSteps (the slot VMs stay host vm.slots)"
+    }
+  ],
+  "notes": ["factory.lock (v1) is replaced by lock v2, written when the packs are vendored (WP5)"]
+}

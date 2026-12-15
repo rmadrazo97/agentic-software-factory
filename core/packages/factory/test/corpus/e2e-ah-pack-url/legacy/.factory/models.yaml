@@ -1,0 +1,5 @@
+provider: anthropic
+plan: api
+tiers: { tier/coding-mid: claude-e2e-model-1 }
+prices: { claude-e2e-model-1: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, maxCallUsd: 2 } }
+monthlyBudgetUsd: 300

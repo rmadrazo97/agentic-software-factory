@@ -1,0 +1,55 @@
+schemaVersion: "0.1"
+name: owner
+codeForges:
+  - github
+repositories:
+  - owner: octo-owner
+    name: my-app
+    x-asf:
+      apps:
+        my-app:
+          triggers:
+            - request
+networkPolicy:
+  allowedHosts: []
+  x-asf:
+    packageMirrors: true
+workerDefaults:
+  harness:
+    type: claude-code
+    model: tier/coding-mid
+    auth:
+      source: environment
+    x-asf:
+      version: 2.1.7
+  runner: sandbox
+  x-asf:
+    limits:
+      maxTurns: 60
+      timeoutMinutes: 45
+x-asf:
+  profile: 1
+  packs:
+    core:
+      git: https://github.com/asf-packs/core
+      ref: v0.1.0
+  models:
+    provider: anthropic
+    tiers:
+      tier/coding-mid: model-id-from-setup
+  policy:
+    mergeTiers:
+      approveMerge:
+        maxLines: 200
+        require:
+          - factory/verify
+    ceilings:
+      maxTurns: 80
+      timeoutMinutes: 60
+      maxOpenPRs: 3
+      models:
+        - tier/coding-mid
+    dataBoundaries:
+      deny:
+        - .env*
+        - secrets/**

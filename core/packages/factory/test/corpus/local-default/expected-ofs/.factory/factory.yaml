@@ -1,0 +1,120 @@
+schemaVersion: "0.1"
+name: owner-factory
+codeForges:
+  - github
+repositories:
+  - owner: octo-owner
+    name: factory-control
+    x-asf:
+      apps:
+        console:
+          maxParallelRuns: 1
+          toolchains:
+            node: 24
+          triggers:
+            - request
+  - owner: octo-owner
+    name: web
+    x-asf:
+      apps:
+        web:
+          path: apps/web
+          skills:
+            - style
+            - visual:flow
+          tracker: issues
+          toolchains:
+            node: 24
+            postgres: 16
+            packages:
+              - libpq-dev
+          triggers:
+            - request
+            - ci-failure
+          readers:
+            - console
+networkPolicy:
+  allowedHosts: []
+  x-asf:
+    packageMirrors: true
+workerDefaults:
+  harness:
+    type: claude-code
+    model: tier/standard
+    auth:
+      source: environment
+    x-asf:
+      version: 2.1.30
+  runner: sandbox
+  x-asf:
+    limits:
+      maxTurns: 80
+      timeoutMinutes: 60
+x-asf:
+  profile: 1
+  packs:
+    core:
+      git: https://github.com/acme-tools/agentic-factory
+      ref: v0.8.1
+      path: packs/core
+    visual:
+      git: https://github.com/acme-tools/agentic-factory
+      ref: v0.8.1
+      path: packs/visual
+  skills:
+    - core:verify
+  models:
+    provider: anthropic
+    tiers:
+      tier/standard: fake-model-standard-1
+    seat:
+      extraUsageOffConfirmedAt: 2026-11-02
+  policy:
+    mergeTiers:
+      autoMerge:
+        paths:
+          - docs/**
+        maxLines: 40
+        require:
+          - factory/verify
+        mode: report-only
+      approveMerge:
+        maxLines: 200
+        require:
+          - factory/verify
+    ceilings:
+      models:
+        - tier/standard
+      maxTurns: 120
+      timeoutMinutes: 90
+      maxOpenPRs: 5
+    dataBoundaries:
+      history: aggregates
+      deny:
+        - .env*
+        - secrets/**
+    ciRunners:
+      https://github.com/octo-owner/factory-control:
+        labels:
+          - asf-ci
+        reason: Each job runs in a fresh Lima VM that is deleted after the job.
+    packs:
+      allow:
+        - https://github.com/acme-tools/agentic-factory
+  deployment:
+    mode: local
+    clientWork: false
+    tracker:
+      adapter: github-issues
+      repo:
+        owner: octo-owner
+        name: factory-control
+      label: factory
+      keyPrefix: GH
+      updates: brief
+    spikeS3:
+      settingsMayLoadMidRun: false
+  operations:
+    dailyRunCap: 500
+    liveSteps: 2
+    sessionPollSeconds: 120

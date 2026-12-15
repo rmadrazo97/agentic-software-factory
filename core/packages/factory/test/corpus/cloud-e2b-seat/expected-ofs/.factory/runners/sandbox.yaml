@@ -1,0 +1,13 @@
+platform:
+  os: linux
+  linux:
+    dockerImage: asf-run@build-0001
+x-asf:
+  isolation: vm
+  sandbox:
+    adapter: e2b
+    templateId: asf-run
+    templateDigest: build-0001
+    maxConcurrent: 2
+    mirrors:
+      - npm.mirror.acme-client.example

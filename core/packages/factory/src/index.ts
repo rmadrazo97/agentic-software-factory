@@ -94,6 +94,30 @@ export {
   PINNED_REF,
   readLock,
 } from './lock.js';
+// plan-ofs WP2c (§11.1): the pure legacy → OFS converter, its secret names and the parity helpers.
+export type {
+  ConvertOptions,
+  ConvertProblem,
+  ConvertResult,
+  LegacyHost,
+  LegacyTree,
+  OfsMarkdown,
+  OfsTreeDocs,
+  SetupStateRow,
+} from './migrate/convert.js';
+export { ConvertError, convertLegacy, SCAN_AGENT_STAGES } from './migrate/convert.js';
+export type { ParityIgnore } from './migrate/parity.js';
+export {
+  applyParityIgnores,
+  foldMcpAuthMode,
+  normaliseForParity,
+  normaliseLegacyServiceConfig,
+  PARITY_COMMIT,
+  PARITY_IGNORED_PATHS,
+  parityDiff,
+  secretPathsToBindingNames,
+} from './migrate/parity.js';
+export { FIXED_SECRET_NAMES, SECRET_NAME_RE, SERVICE_SECRET_USE } from './migrate/secret-names.js';
 export { checkModelMap, ModelMapError, toEffectiveModelMap } from './model-map.js';
 export type { ModelMapV07, RouteSelection } from './model-route.js';
 export {

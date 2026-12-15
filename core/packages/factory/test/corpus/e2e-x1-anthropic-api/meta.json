@@ -1,0 +1,6 @@
+{
+  "description": "appFiles({ route: \"anthropic-api\" }) of x1-default-install.test.ts, which is also what World.create writes by default (world.ts:479, E2E_ROUTE anthropic-api), with a key-route cloud service.yaml.",
+  "controlRepo": "octo-owner/my-app",
+  "source": "core/e2e/src/x1-default-install.test.ts:365 and core/e2e/src/support/world.ts:479 (e2e generators, unchanged options)",
+  "rows": [15, 16, 32, 33, 36]
+}

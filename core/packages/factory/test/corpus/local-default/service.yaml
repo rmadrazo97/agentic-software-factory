@@ -1,0 +1,40 @@
+# Fake values only (plan-ofs §14.1): no real install's names, ids, keys or paths.
+controlRepo: octo-owner/factory-control
+owner: { login: octo-owner, id: 1001 }
+githubApp:
+  { appId: 4242, clientId: Iv1.fakeclient0001, privateKeyPath: /home/fake/.config/asf/instances/work/github-app.pem }
+identityApp: { clientId: Iv1.fakeident0001, kind: github-app }
+postgres: { url: "postgres:///asf_work?host=/var/run/postgresql" }
+vm:
+  sshTarget: asf-ctl@lima-asf-work
+  sshKeyPath: /home/fake/.config/asf/instances/work/vm-key
+  sshConfigPath: /home/fake/.config/asf/instances/work/ssh-config
+  slots:
+    - { sshTarget: asf-ctl@lima-asf-work-2, sshKeyPath: /home/fake/.config/asf/instances/work/vm-key-2 }
+ports: { api: 7471, mcp: 7472 }
+dailyRunCap: 500
+run: { maxLiveSteps: 2 }
+harnessBinaryPath: /opt/asf/harness/2.1.30/bin/claude
+extraUsageOffConfirmedAt: "2026-11-02"
+apiTokenPath: /home/fake/.config/asf/instances/work/api-token
+slackApiTokenPath: /home/fake/.config/asf/instances/work/api-token-slack
+consoleApiTokenPath: /home/fake/.config/asf/instances/work/api-token-console
+slackTeamApiTokenPath: /home/fake/.config/asf/instances/work/api-token-slack-team
+mirrorRoot: /home/fake/.local/share/asf/instances/work/mirrors
+packCacheDir: /home/fake/.local/share/asf/instances/work/packs
+workerId: asf-work
+sessionPollSeconds: 120
+oauth: { issuer: "https://github.com/login/oauth", clientId: Iv1.fakeident0001 }
+spikeS3: { settingsMayLoadMidRun: false, mcpAuthMode: proxy }
+deploy:
+  mode: local
+  clientWork: false
+  tracker:
+    {
+      adapter: github-issues,
+      repo: { owner: octo-owner, name: factory-control },
+      label: factory,
+      keyPrefix: GH,
+      updates: brief,
+    }
+  ask: {}

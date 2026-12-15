@@ -1,0 +1,11 @@
+authMode: signature
+signatureScheme: asf-alert-hmac-sha256
+secretName: ALERTS_A_HOOK_SECRET
+x-asf:
+  kind: alert
+  app: my-app
+  lane: logs-one
+  caps:
+    perRuleHour: 1
+    perHour: 4
+    perDay: 12

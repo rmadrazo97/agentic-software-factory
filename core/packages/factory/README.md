@@ -64,3 +64,22 @@ refused tree; it never throws on input. The locked packs and the pack agent's to
 the service config (`codeSettingsFromOfs`) is the settings half only; the merge with `host.yaml` is
 WP6a's. A depcruise rule (`factory-imports-only-api-ofs`) keeps this package off `@asf/service` and
 off the legacy `@asf/spec`.
+## Migration (WP2c)
+
+`src/migrate/convert.ts` is the pure legacy → OFS converter of `factory migrate` (§11.1 steps 3–5).
+It takes the parsed legacy `.factory/` documents and the raw `service.yaml` (plus setup's state keys)
+and returns the OFS tree as documents, the `host.yaml` document (valid for WP6a's
+`HostConfigSchema`) and notes. Every legacy host key has a §7.1 row; a key without one refuses the
+conversion. It writes no blueprint, workers or lock v2 (`factory install`, WP4, WP5).
+It also applies §7.3's URL rule to every URL it moves into code (no userinfo, query or long opaque
+run); the whole-tree secret scan of §11.1 step 3 is `factory migrate`'s (WP6c).
+`secret-names.ts` derives the binding names; `parity.ts` holds §1.4's legacy-side normalisations
+(for `factory migrate`), `normaliseForParity` (what the parity suite applies to both sides: secret
+file paths stay paths) and `PARITY_IGNORED_PATHS`, each line naming the owner question that would
+remove it.
+
+`test/corpus/<name>/` is the parity corpus (§14.1): a legacy tree, a fake `service.yaml` (and
+setup state), and the goldens `expected-ofs/.factory/**`, `expected-host.yaml`,
+`expected-report.json` and `expected-diagnostics.json`. `UPDATE_CORPUS=1` rewrites the goldens (run
+`biome check --write` after it). The parity suite is `core/e2e/src/ofs-parity.test.ts`: it needs the
+legacy side (`@asf/spec`, `@asf/service`), which this package never imports.

@@ -1,0 +1,6 @@
+{
+  "description": "Route openrouter: provider openrouter with plan api, the OpenRouter key file and the route config whose upstream seeds trust.modelUpstreams.",
+  "controlRepo": "octo-owner/my-app",
+  "source": "named feature tree (§14.1: openrouter)",
+  "rows": [15, 16]
+}
