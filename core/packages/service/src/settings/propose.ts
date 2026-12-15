@@ -51,11 +51,24 @@ export interface SettingsProposeDeps {
 const AT_RESTART = ['dailyRunCap', 'liveSteps', 'sessionPollSeconds'] as const;
 
 /**
- * Whether this service reads `paused`, `pauseReason` and `pausedApps` from code. Not yet: the
- * stop switch moves to code with plan WP7a, which turns this on. Until then a merged pause
- * proposal records the setting and pauses nothing, and the body says so.
+ * Whether this service reads `paused`, `pauseReason` and `pausedApps` from code: yes, since plan
+ * WP7a (the effective pause is the emergency flag or the applied code). When false, a body that
+ * touches them says a merge pauses nothing.
  */
-export const PAUSE_READ_FROM_CODE = false;
+export const PAUSE_READ_FROM_CODE = true;
+
+/**
+ * plan-ofs WP7a owns these keys: `factory pause`, `factory resume` and `factory kill --app` set the
+ * emergency flag at once and carry it into code through their own stop and resume pull requests
+ * (`run/stop-pr.ts`, branches `factory/operations-*`). Its reconcile drops the flag only while no
+ * resume pull request could still merge, and it knows only its own. A settings pull request that
+ * paused or unpaused would be one it cannot see (a stale resume), so `settingsPropose` refuses them.
+ */
+export const OPERATIONS_OWNED_KEYS = ['paused', 'pauseReason', 'pausedApps'] as const;
+
+function ownedByOperations(e: SettingsEdit): boolean {
+  return e.kind === 'setPaused' || e.kind === 'setAppPaused' || (e.kind === 'setOperation' && e.key === 'pauseReason');
+}
 
 /** The free text a served edit carries into the tree (`pauseReason`), for the reason's own checks. */
 function freeTextOf(e: SettingsEdit): string | null {
@@ -207,6 +220,13 @@ export function createSettingsPropose(
     for (const e of input.edits) {
       const text = freeTextOf(e);
       if (text !== null) refuseUnsafeText(text, 'pause reason');
+    }
+    if (input.edits.some(ownedByOperations)) {
+      throw new ApiError(
+        'invalid-input',
+        'pausing goes through `factory pause`, `factory resume` and `factory kill --app` (they stop at once and open their own pull request); nothing was proposed',
+        'operations-owned',
+      );
     }
     let reasonSpan: string;
     try {

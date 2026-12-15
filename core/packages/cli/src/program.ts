@@ -48,8 +48,8 @@ import { installAnyCommand } from './commands/install-ofs.js';
 import { instancesCommand, pickInstance } from './commands/instances.js';
 import { briefCommand, onboardCommand } from './commands/items.js';
 import { loginCommand, logoutCommand, startCommand, upCommand } from './commands/local.js';
-import { settingsProposeCommand } from './commands/settings.js';
 import { migrateCommand } from './commands/migrate.js';
+import { settingsProposeCommand } from './commands/settings.js';
 import { shadowBundleCommand, shadowCheckCommand, shadowCleanCommand, shadowPrepCommand } from './commands/shadow.js';
 import { statusCommand } from './commands/status.js';
 import { undoCommand } from './commands/undo.js';
@@ -463,7 +463,7 @@ export function buildProgram(baseDeps: CliDeps, setResult: (code: ExitCode) => v
   settings
     .command('propose')
     .description(
-      'Propose settings as a control-repo pull request you merge on GitHub (Ship level): e.g. dailyRunCap=500 app.web.triggers=request,ci-failure',
+      'Propose settings as a control-repo pull request you merge on GitHub (Ship level): e.g. dailyRunCap=500 app.web.triggers=request,ci-failure; to pause, use factory pause, resume or kill --app',
     )
     .argument('<edit...>', 'name=value edits')
     .requiredOption('--reason <text>', 'why, shown in the pull request')

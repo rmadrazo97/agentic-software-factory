@@ -18,7 +18,8 @@ import { git } from '@asf/seams';
 import { FakeForge } from '@asf/seams/fakes';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Caller, ServiceLogger } from '../context.js';
-import { createSettingsPropose, settingsBranch } from './propose.js';
+import { operationsBranchPattern } from '../run/stop-pr.js';
+import { createSettingsPropose, PAUSE_READ_FROM_CODE, settingsBody, settingsBranch } from './propose.js';
 import { OFS_CONTROL, ofsControlFiles, ofsTreeFiles } from './testing/ofs-tree.js';
 
 const OWNER = { login: 'owner', id: 1001 };
@@ -129,7 +130,7 @@ describe('settingsPropose (§7.6)', () => {
     expect(await fake.listOpenPRs(OFS_CONTROL)).toEqual([]);
   });
 
-  it('the body says when each setting takes effect: dailyRunCap at the next start; pause not yet', async () => {
+  it('the body says when each setting takes effect: dailyRunCap at the next start', async () => {
     const cap = await propose(input(), CLI, null);
     const capBody = fake.prText(OFS_CONTROL, cap.pr.number).body;
     expect(capBody).toContain('`dailyRunCap`: takes effect at the next service start, not at the merge');
@@ -140,10 +141,38 @@ describe('settingsPropose (§7.6)', () => {
       null,
     );
     expect(fake.prText(OFS_CONTROL, poll.pr.number).body).toContain('`sessionPollSeconds`: takes effect at the next');
-    const pause = await propose(input({ edits: [{ kind: 'setPaused', paused: true, reason: 'freeze' }] }), CLI, null);
-    const pauseBody = fake.prText(OFS_CONTROL, pause.pr.number).body;
-    expect(pauseBody).toContain('merging this pauses nothing. For a stop now, use `factory pause`.');
-    expect(pauseBody).not.toContain('take effect when you merge');
+    // WP7a is in: the service reads the pause keys from code, so no body says a merge pauses nothing.
+    expect(PAUSE_READ_FROM_CODE).toBe(true);
+  });
+
+  it('pausing is WP7a’s: setPaused, setAppPaused and pauseReason are refused, nothing read or pushed', async () => {
+    for (const edits of [
+      [{ kind: 'setPaused', paused: true, reason: 'freeze' }],
+      [{ kind: 'setPaused', paused: false }],
+      [{ kind: 'setAppPaused', app: 'web', paused: true }],
+      [{ kind: 'setAppPaused', app: 'web', paused: false }],
+      [{ kind: 'setOperation', key: 'pauseReason', value: 'freeze' }],
+      // Mixed with an allowed edit: the whole proposal is refused.
+      [
+        { kind: 'setOperation', key: 'dailyRunCap', value: 5 },
+        { kind: 'setPaused', paused: false },
+      ],
+    ] as SettingsProposeInput['edits'][]) {
+      const err = await propose(input({ edits }), CLI, null).catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: 'invalid-input', rule: 'operations-owned' });
+      expect((err as ApiError).message).toContain('factory pause');
+    }
+    expect(calls).toEqual([]);
+    expect(await fake.listOpenPRs(OFS_CONTROL)).toEqual([]);
+  });
+
+  it('a settings pull request never takes a WP7a operations branch name', async () => {
+    const out = await propose(input(), CLI, null);
+    for (const kind of ['stop', 'resume'] as const) {
+      for (const scope of [{ kind: 'factory' as const }, { kind: 'app' as const, app: 'web' }]) {
+        expect(operationsBranchPattern(kind, scope).test(out.branch)).toBe(false);
+      }
+    }
   });
 
   it('two edits of one setting: the title names it once, with the final value', async () => {
@@ -163,13 +192,16 @@ describe('settingsPropose (§7.6)', () => {
     );
   });
 
-  it('every explain row is one code span, whatever its value holds', async () => {
-    const out = await propose(
-      input({ edits: [{ kind: 'setOperation', key: 'pauseReason', value: 'see `x` and ``y``' }] }),
-      CLI,
-      null,
-    );
-    const body = fake.prText(OFS_CONTROL, out.pr.number).body;
+  it('every explain row is one code span, whatever its value holds', () => {
+    const body = settingsBody({
+      input: input(),
+      reasonSpan: '`r`',
+      explain: ['x-asf.operations.pauseReason: (unset) → "see `x` and ``y``"'],
+      files: ['.factory/factory.yaml'],
+      base: base,
+      proposer: 'owner',
+      door: 'cli',
+    });
     expect(body).toContain('  - ```x-asf.operations.pauseReason: (unset) → "see `x` and ``y``"```');
   });
 

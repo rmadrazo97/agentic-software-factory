@@ -2,10 +2,10 @@
 // a control-repo pull request, which you merge on GitHub; the service never merges it. Served only
 // while the applied tree is OFS (a legacy install answers "not served"). Ship level. Each edit is
 // one `name=value` word:
-//   dailyRunCap=<n>  liveSteps=<n>  sessionPollSeconds=<n>  pauseReason=<text>
-//   paused=true|false
-//   app.<app>.paused=true|false      app.<app>.triggers=<t1,t2,...> (empty: none)
+//   dailyRunCap=<n>  liveSteps=<n>  sessionPollSeconds=<n>
+//   app.<app>.triggers=<t1,t2,...> (empty: none)
 //   automation.<name>.enabled=true|false
+// Pausing is not a proposal (plan-ofs WP7a): `factory pause`, `resume` and `kill --app` own the keys.
 import {
   type ApiClient,
   ApiError,
@@ -36,21 +36,21 @@ export function parseSettingsEdit(word: string): SettingsEdit {
   const value = word.slice(eq + 1);
   let edit: unknown;
   const parts = name.split('.');
+  // plan-ofs WP7a owns the pause keys: its commands stop at once and open their own pull request.
+  if (name === 'paused' || name === 'pauseReason' || (parts[0] === 'app' && parts[2] === 'paused')) {
+    throw new CliError(
+      `${word}: pausing is not a settings proposal; use \`factory pause\`, \`factory resume\` or \`factory kill --app <app>\``,
+    );
+  }
   if (name === 'dailyRunCap' || name === 'liveSteps' || name === 'sessionPollSeconds') {
     edit = { kind: 'setOperation', key: name, value: int(value, word) };
-  } else if (name === 'pauseReason') {
-    edit = { kind: 'setOperation', key: name, value };
-  } else if (name === 'paused') {
-    edit = { kind: 'setPaused', paused: bool(value, word) };
-  } else if (parts.length === 3 && parts[0] === 'app' && parts[2] === 'paused') {
-    edit = { kind: 'setAppPaused', app: parts[1], paused: bool(value, word) };
   } else if (parts.length === 3 && parts[0] === 'app' && parts[2] === 'triggers') {
     edit = { kind: 'setAppTriggers', app: parts[1], triggers: value === '' ? [] : value.split(',') };
   } else if (parts.length === 3 && parts[0] === 'automation' && parts[2] === 'enabled') {
     edit = { kind: 'setAutomationEnabled', name: parts[1], enabled: bool(value, word) };
   } else {
     throw new CliError(
-      `${word}: not a setting the factory proposes (dailyRunCap, liveSteps, sessionPollSeconds, pauseReason, paused, app.<app>.paused, app.<app>.triggers, automation.<name>.enabled)`,
+      `${word}: not a setting the factory proposes (dailyRunCap, liveSteps, sessionPollSeconds, app.<app>.triggers, automation.<name>.enabled)`,
     );
   }
   const parsed = SettingsEditSchema.safeParse(edit);

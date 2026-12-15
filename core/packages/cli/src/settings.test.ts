@@ -6,13 +6,6 @@ import { parseSettingsEdit } from './commands/settings.js';
 describe('parseSettingsEdit (§7.6)', () => {
   it('reads every served edit kind', () => {
     expect(parseSettingsEdit('dailyRunCap=40')).toEqual({ kind: 'setOperation', key: 'dailyRunCap', value: 40 });
-    expect(parseSettingsEdit('pauseReason=quiet week')).toEqual({
-      kind: 'setOperation',
-      key: 'pauseReason',
-      value: 'quiet week',
-    });
-    expect(parseSettingsEdit('paused=true')).toEqual({ kind: 'setPaused', paused: true });
-    expect(parseSettingsEdit('app.web.paused=false')).toEqual({ kind: 'setAppPaused', app: 'web', paused: false });
     expect(parseSettingsEdit('app.web.triggers=request,alert')).toEqual({
       kind: 'setAppTriggers',
       app: 'web',
@@ -24,6 +17,12 @@ describe('parseSettingsEdit (§7.6)', () => {
       name: 'nightly-deps',
       enabled: false,
     });
+  });
+
+  it('pausing is not a proposal: the pause keys point at factory pause, resume and kill --app (WP7a)', () => {
+    for (const w of ['paused=true', 'paused=false', 'pauseReason=quiet week', 'app.web.paused=true']) {
+      expect(() => parseSettingsEdit(w), w).toThrow(/factory pause/);
+    }
   });
 
   it('refuses unknown names, bad values and out-of-range numbers', () => {
