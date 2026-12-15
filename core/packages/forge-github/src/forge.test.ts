@@ -79,6 +79,66 @@ function withBypass(rs: Ruleset[], mode: 'always' | 'pull_request', appId: numbe
   );
 }
 
+describe('plan-ofs WP7a: closePR', () => {
+  it('closes an open factory/** pull request of the repo; a closed one is left as it is', async () => {
+    const e = await setup();
+    const { n } = await openPr(e);
+    const head = (await e.forge.getPR(e.repo, n)).headRef;
+    await e.forge.closePR(e.repo, n, head);
+    expect((await e.forge.getPR(e.repo, n)).state).toBe('closed');
+    await e.forge.closePR(e.repo, n, head);
+    expect((await e.forge.getPR(e.repo, n)).state).toBe('closed');
+  });
+
+  it('refuses another head ref than the one expected', async () => {
+    const e = await setup();
+    const { n } = await openPr(e);
+    expect(await codeOf(e.forge.closePR(e.repo, n, 'factory/operations-stop-factory-000000000000'))).toBe(
+      'refused-branch',
+    );
+    expect((await e.forge.getPR(e.repo, n)).state).toBe('open');
+  });
+
+  it('refuses a fork’s factory/** head (same branch name, head.repo of another full_name)', async () => {
+    const e = await setup();
+    await e.emu.pushAs(e.repo, 'factory/operations-stop-factory-0123456789ab', e.emu.botId, { 'c.txt': 'c\n' });
+    const n = e.emu.addPullAs(e.repo, {
+      head: 'factory/operations-stop-factory-0123456789ab',
+      authorId: e.emu.botId,
+      title: 'Factory operations: emergency stop',
+      body: '',
+      headRepo: 'mallory/app',
+    });
+    expect(await codeOf(e.forge.closePR(e.repo, n, 'factory/operations-stop-factory-0123456789ab'))).toBe(
+      'refused-branch',
+    );
+    expect((await e.forge.getPR(e.repo, n)).state).toBe('open');
+  });
+
+  it('refuses a factory/** pull request a person opened (the App closes only its own)', async () => {
+    const e = await setup();
+    await e.emu.pushAs(e.repo, 'factory/operations-stop-factory-0123456789ab', OWNER.id, { 'c.txt': 'c\n' });
+    const n = e.emu.addPullAs(e.repo, {
+      head: 'factory/operations-stop-factory-0123456789ab',
+      authorId: OWNER.id,
+      title: 'Factory operations: emergency stop',
+      body: '',
+    });
+    expect(await codeOf(e.forge.closePR(e.repo, n, 'factory/operations-stop-factory-0123456789ab'))).toBe(
+      'refused-branch',
+    );
+    expect((await e.forge.getPR(e.repo, n)).state).toBe('open');
+  });
+
+  it('refuses a pull request whose head is not a factory/** branch (a person’s PR is never closed)', async () => {
+    const e = await setup();
+    await e.emu.pushAs(e.repo, 'session/ASF-9', OWNER.id, { 'c.txt': 'c\n' });
+    const n = e.emu.addPullAs(e.repo, { head: 'session/ASF-9', authorId: OWNER.id, title: 'ASF-9: mine', body: '' });
+    expect(await codeOf(e.forge.closePR(e.repo, n, 'session/ASF-9'))).toBe('refused-branch');
+    expect((await e.forge.getPR(e.repo, n)).state).toBe('open');
+  });
+});
+
 describe('authentication', () => {
   it('uses the App JWT only to find the installation and mint tokens; repo calls use a repo-scoped token', async () => {
     const e = await setup();

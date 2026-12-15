@@ -63,6 +63,7 @@ describe('GH-115 console door migration file', () => {
       '20261213000004000_undo_kept.sql',
       '20261213000005000_step_report.sql',
       '20261214000000000_ofs_format.sql',
+      '20261215070000000_emergency_pause.sql',
     ]);
   });
 
