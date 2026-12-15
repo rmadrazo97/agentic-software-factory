@@ -679,18 +679,24 @@ export function packFromVendored(all: VendoredFiles, lock: VendoredLock): PackFr
   const files: VendoredFiles = new Map([...all].filter(([path]) => listed.has(path)));
   const changed = lockProblems(all, lock);
   if (changed.length > 0) return { ok: false, diagnostics: changed };
+  // Each pack reads only its own lock-listed files: a file another pack vendored (a worker skill in a
+  // core worker's folder, say) can never stand in for core's text, nor core's for an add-on's.
+  const own = (alias: string): VendoredFiles => {
+    const mine = lock.packs[alias as keyof typeof lock.packs]?.files ?? {};
+    return new Map([...files].filter(([path]) => Object.hasOwn(mine, path)));
+  };
   const out: FactoryDiagnostic[] = [];
-  const core = corePackFromVendored(files, lock.packs.core);
+  const core = corePackFromVendored(own('core'), lock.packs.core);
   if (!core.ok) out.push(...core.diagnostics);
   const addOns: { [K in AddOnPack]?: AddOnPackContents } = {};
   let newProductFiles: Record<string, string> | undefined;
   for (const alias of Object.keys(lock.packs).filter(isAddOnPack).sort()) {
     const pin = lock.packs[alias] as VendoredLockPack;
-    const r = addOnPackFromVendored(alias, files, pin);
+    const r = addOnPackFromVendored(alias, own(alias), pin);
     if (r.ok) addOns[alias] = r.value;
     else out.push(...r.diagnostics);
     if (alias === 'new-product') {
-      const f = newProductFilesFromVendored(files);
+      const f = newProductFilesFromVendored(own(alias));
       if (f.ok) newProductFiles = f.value;
       else out.push(...f.diagnostics);
     }
