@@ -150,10 +150,12 @@ module.exports = {
       name: 'cli-imports-api-spec-launcher',
       // v1.x SHD (wave 3): and `shadowing`, the local prep `factory shadow` loads (dynamic import).
       // plan-ofs WP1: and `ofs`, for `factory validate --ofs-only`.
-      comment: 'The CLI imports api, spec and launcher only (v1.x SHD: and shadowing; plan-ofs WP1: and ofs).',
+      // plan-ofs WP5: and `factory`, for `factory install` (lock v2) and `factory init` (§9).
+      comment:
+        'The CLI imports api, spec and launcher only (v1.x SHD: and shadowing; plan-ofs WP1: and ofs; WP5: and factory).',
       severity: 'error',
       from: { path: '^packages/cli/' },
-      to: { path: FIRST_PARTY, pathNot: ['^packages/(cli|api|spec|launcher|shadowing|ofs)/'] },
+      to: { path: FIRST_PARTY, pathNot: ['^packages/(cli|api|spec|launcher|shadowing|ofs|factory)/'] },
     },
     {
       name: 'ofs-imports-no-workspace-package',

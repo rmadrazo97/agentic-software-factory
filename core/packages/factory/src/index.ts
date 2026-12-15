@@ -17,6 +17,9 @@ export {
   splitRef,
 } from './app-skills.js';
 // ---- WP3: the fixed blueprint (§6.4) ----
+
+// plan-ofs WP5: packs.allow, lock v2 and `factory install` (the pure half).
+export { BUILT_IN_PACKS_ALLOW, isPlainPackUrl, packsAllowOf, packUrlAllowed } from './allow.js';
 export type { BlueprintFragment } from './blueprint.js';
 export {
   BLUEPRINT_DIFFERS_FIX,
@@ -75,6 +78,22 @@ export {
   SERVICE_ONLY_USES,
   TRUST_ANCHOR_KEYS,
 } from './host-checks.js';
+export type { FetchedPack, InstallPlan, PackPin, PlanResult } from './install.js';
+export { blueprintIsInstalled, checkPins, frozenDifferences, planInstall, textBytes } from './install.js';
+export type { FactoryLockV2, ReadLockResult } from './lock.js';
+export {
+  formatLock,
+  isSafeRelPath,
+  isShaRef,
+  isTagRef,
+  isVendoredShape,
+  LOCK_FILE,
+  LOCK_PACK_ORDER,
+  LOCK_VERSION,
+  lockListed,
+  PINNED_REF,
+  readLock,
+} from './lock.js';
 export { checkModelMap, ModelMapError, toEffectiveModelMap } from './model-map.js';
 export type { ModelMapV07, RouteSelection } from './model-route.js';
 export {
