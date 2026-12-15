@@ -22,6 +22,7 @@ import {
   type CodeSecretRefs,
   checkHostTrust,
   checkSecretBindings,
+  checkSecretsBound,
   checkTrustAnchorsInCode,
   type HostBindingView,
   type HostTrustView,
@@ -365,12 +366,16 @@ export function loadFactory(i: LoadFactoryInput): FactoryLoadResult {
   // The host checks (S23, S25).
   if (i.host) {
     const xa = isRecord(f['x-asf']) ? f['x-asf'] : {};
+    const refs = secretRefsOf(f, tree);
     const host = [
-      ...checkSecretBindings(secretRefsOf(f, tree), i.host.secrets),
+      ...checkSecretBindings(refs, i.host.secrets),
+      // plan-ofs WP7d (§7.7): the model secret unbound refuses; any other name is a notice.
+      ...checkSecretsBound(refs, i.host.secrets),
       ...checkHostTrust(destinationsOf(f), i.host.trust),
       ...checkTrustAnchorsInCode(xa.deployment),
     ];
     if (hasErrors(host)) return refused(host);
+    notices.push(...noticesOf(host).map(toSpecProblem));
   }
 
   const xa = isRecord(f['x-asf']) ? f['x-asf'] : {};

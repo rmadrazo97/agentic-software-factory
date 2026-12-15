@@ -118,6 +118,50 @@ export function checkSecretBindings(
   return out;
 }
 
+/**
+ * plan-ofs WP7d (§7.3, §7.7 `secrets-bound`): every secret the code names must be bound in
+ * `host.yaml`. The model secret (`workerDefaults.harness.auth.secretName`) is an error: no run can
+ * work without it, so a commit naming an unbound one is refused (a commit that applies also starts).
+ * Any other unbound name is a notice: only its module or credential is off. Names only, never a value.
+ */
+export function checkSecretsBound(
+  refs: CodeSecretRefs,
+  secrets: Readonly<Record<string, HostBindingView>>,
+): FactoryDiagnostic[] {
+  const out: FactoryDiagnostic[] = [];
+  const bound = (name: string) => Object.hasOwn(secrets, name);
+  const fix = (name: string) => `bind ${name} in host.yaml secrets`;
+  if (refs.harnessAuthSecretName !== undefined && !bound(refs.harnessAuthSecretName)) {
+    const n = refs.harnessAuthSecretName;
+    out.push(
+      diag('secrets-bound', FACTORY, `the model secret ${n} is not bound in host.yaml; no run can start`, fix(n), {
+        path: 'workerDefaults.harness.auth.secretName',
+      }),
+    );
+  }
+  const off = (name: string, file: string, path: string, what: string) => {
+    if (bound(name)) return;
+    out.push(
+      diag('secrets-bound', file, `${name} is not bound in host.yaml; ${what} is off`, fix(name), {
+        path,
+        severity: 'notice',
+      }),
+    );
+  };
+  for (const [i, c] of (refs.credentials ?? []).entries()) {
+    off(c.secret, FACTORY, `x-asf.deployment.credentials[${i}].secret`, `the credential ${c.name}`);
+  }
+  for (const w of refs.webhooks ?? []) off(w.secretName, `webhooks/${w.name}.yaml`, 'secretName', `webhook ${w.name}`);
+  for (const [i, s] of (refs.dumpSecrets ?? []).entries()) {
+    off(s, FACTORY, `x-asf.deployment.dump.secrets[${i}]`, 'the dump');
+  }
+  if (refs.sandboxKey) {
+    const r = refs.sandboxKey;
+    off(r.secretName, `runners/${r.runner}.yaml`, 'x-asf.sandbox.secretName', 'the sandbox');
+  }
+  return out;
+}
+
 /** The destination-naming protected settings of `x-asf.deployment` (only what the checks read). */
 export interface CodeDestinations {
   readonly dump?: { bucket: string; endpoint?: string; recipients: readonly string[] };
