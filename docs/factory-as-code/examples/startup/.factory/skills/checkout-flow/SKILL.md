@@ -1,9 +1,9 @@
 ---
 name: checkout-flow
-description: How to change and verify the Acme checkout flow. Use for any change under apps/web/checkout.
+description: How the storefront's checkout works and what must never change in it.
 ---
 # Checkout flow
 
-1. Read `apps/web/checkout/README.md` before editing.
-2. Never call the live Stripe API. Test keys are added by the egress proxy; you never see them.
-3. Verify with the `checkout.spec.ts` browser test and attach the recording to the PR.
+- The cart, address, payment and confirmation steps live in `apps/web/src/checkout/`.
+- Prices come from the API in cents. Never round or format them before the confirmation step.
+- Every change to a checkout step needs a test in `apps/web/src/checkout/__tests__/`.

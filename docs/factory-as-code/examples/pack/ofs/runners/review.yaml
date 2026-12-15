@@ -1,0 +1,5 @@
+# Refused at install: a pack cannot ship runners (pack-cannot-govern). The control repo has one runner.
+platform:
+  os: linux
+  linux:
+    dockerImage: asf-local-vm

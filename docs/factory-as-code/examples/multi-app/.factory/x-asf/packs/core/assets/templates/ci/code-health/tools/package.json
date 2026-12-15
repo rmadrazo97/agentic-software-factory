@@ -1,0 +1,11 @@
+{
+  "name": "code-health-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The code-health job's pinned tools, installed by the job itself (npm ci), never from the app's manifest.",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@biomejs/biome": "2.6.9",
+    "jscpd": "5.4.3"
+  }
+}

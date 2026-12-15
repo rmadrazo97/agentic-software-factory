@@ -10,7 +10,8 @@ import { makeTestEnv, type TestEnv, type TestEnvOptions } from './testing/env.js
 const mkdirP = promisify(mkdir);
 const write = promisify(writeFile);
 const link = promisify(symlink);
-const examples = fileURLToPath(new URL('../../../../docs/factory-as-code/examples/', import.meta.url));
+// The legacy examples, frozen in @asf/spec when the docs examples became OFS trees (plan-ofs WP8c).
+const examples = fileURLToPath(new URL('../../spec/src/testing/fixtures/examples-legacy/', import.meta.url));
 
 let t: TestEnv;
 async function env(o: TestEnvOptions = {}) {

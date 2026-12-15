@@ -1,5 +1,6 @@
-// Test fixtures: a full `MapConfig` built from the multi-app example
-// (docs/factory-as-code/examples/multi-app), plus a stand-in for the service's tier function.
+// Test fixtures: a full `MapConfig` built from the legacy multi-app example
+// (packages/spec/src/testing/fixtures/examples-legacy/multi-app), plus a stand-in for the service's
+// tier function.
 import { matchAny, neverAutoMergeClass, type Repo, TIER_REASONS, type TierReason } from '@asf/api';
 import type {
   ChooseTier,

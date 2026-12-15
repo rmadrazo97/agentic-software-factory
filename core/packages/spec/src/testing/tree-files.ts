@@ -4,7 +4,8 @@ import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SPEC_DIR = fileURLToPath(new URL('../..', import.meta.url));
-export const EXAMPLES_DIR = join(SPEC_DIR, '..', '..', '..', 'docs', 'factory-as-code', 'examples');
+// The legacy examples, frozen here when docs/factory-as-code/examples became OFS trees (plan-ofs WP8c).
+export const EXAMPLES_DIR = join(SPEC_DIR, 'src', 'testing', 'fixtures', 'examples-legacy');
 export const V01_FIXTURE_DIR = join(SPEC_DIR, 'src', 'testing', 'fixtures', 'v0.1');
 
 function walk(dir: string): string[] {

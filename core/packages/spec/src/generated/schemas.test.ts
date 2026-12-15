@@ -18,7 +18,8 @@ import type { Policy } from './policy.js';
 
 const specDir = fileURLToPath(new URL('../..', import.meta.url));
 const schemasDir = join(specDir, 'schemas');
-const examplesDir = join(specDir, '..', '..', '..', 'docs', 'factory-as-code', 'examples');
+// The legacy examples, frozen here when docs/factory-as-code/examples became OFS trees (plan-ofs WP8c).
+const examplesDir = join(specDir, 'src', 'testing', 'fixtures', 'examples-legacy');
 
 type SchemaName = 'factory' | 'agent' | 'policy' | 'pack' | 'lock' | 'models';
 

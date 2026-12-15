@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# Onboarding step 2, baseline. Runs the commands `detect` chose, as found: install and build
+# once, the test command three times, then the smoke boot once (v0.8). It works in a copy of the
+# checkout's tracked files inside the state folder, so the checkout itself never changes. A red
+# baseline is recorded, not failed.
+#
+# Usage, from the checkout root: bash <scriptsDir>/baseline [phase ...]
+#   phases: install build test-1 test-2 test-3 smoke (default: all, in order, on a fresh copy)
+# Writes <state>/baseline.txt and prints it. Tab-separated lines:
+#   phase <name> <exit code | none | not-run> | build-passed true|false |
+#   tests-complete true|false | failing <n> | flaky <n> | smoke passed|failed|none
+# Logs: <state>/baseline/<phase>.log. Failing and flaky test names: <state>/baseline/failing.txt,
+# <state>/baseline/flaky.txt. Each command is stopped after $ASF_BASELINE_TIMEOUT seconds
+# (default 600); a stopped command exits 124.
+set -euo pipefail
+export LC_ALL=C
+
+die() {
+  echo "baseline: $*" >&2
+  exit 2
+}
+
+PHASES=(install build test-1 test-2 test-3 smoke)
+# A test run that ended with one of these never reached the test runner: timeout, not
+# executable, not found, killed.
+NOT_RUN_CODES=" 124 126 127 137 "
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || die "run it from inside the checkout (a git work tree)"
+root=$(cd "$root" && pwd -P)
+state=${ASF_ONBOARD_STATE:-${TMPDIR:-/tmp}/asf-onboard}
+[[ $state == /* ]] || state=$PWD/$state
+# Checked before anything is created: the nearest existing folder, resolved, must be outside.
+existing=$state
+while [[ ! -d $existing ]]; do existing=$(dirname "$existing"); done
+case "$(cd "$existing" && pwd -P)/" in "$root"/*) die "the state folder must be outside the checkout" ;; esac
+mkdir -p "$state"
+state=$(cd "$state" && pwd -P)
+case "$state/" in "$root"/*) die "the state folder must be outside the checkout" ;; esac
+[[ -f $state/detect.txt ]] || die "run detect first"
+limit=${ASF_BASELINE_TIMEOUT:-600}
+[[ $limit =~ ^[1-9][0-9]{0,5}$ ]] || die "ASF_BASELINE_TIMEOUT must be a number of seconds"
+
+tree=$state/tree
+out=$state/baseline
+
+command_for() { # kind -> the command detect chose, or nothing
+  if [[ $1 == smoke ]]; then
+    awk -F'\t' '$1 == "smoke" { print $2; exit }' "$state/detect.txt"
+  else
+    awk -F'\t' -v k="$1" '$1 == "command" && $2 == k { print $3; exit }' "$state/detect.txt"
+  fi
+}
+
+fresh_copy() {
+  rm -rf "$tree" "$out"
+  mkdir -p "$tree" "$out"
+  # The tracked files as they are in the checkout, symlinks kept as links.
+  (cd "$root" && git ls-files -z | tar --null --no-recursion -T - -cf -) | tar -C "$tree" -xf -
+  # Some test suites need a repository; give the copy its own, with one commit.
+  (
+    cd "$tree" &&
+      git init -q . &&
+      git add -A &&
+      git -c user.name=onboard -c user.email=onboard@localhost -c commit.gpgsign=false \
+        commit -q --no-verify -m baseline
+  ) >/dev/null 2>&1 || true
+}
+
+run_phase() {
+  local phase=$1 kind=${1%%-*} cmd code=0
+  cmd=$(command_for "$kind")
+  if [[ -z $cmd ]]; then
+    echo none >"$out/$phase.exit"
+    return
+  fi
+  echo "baseline: $phase: $cmd" >&2
+  (
+    cd "$tree"
+    export CI=true NO_COLOR=1 FORCE_COLOR=0 TERM=dumb
+    if command -v timeout >/dev/null 2>&1; then
+      timeout --kill-after=10 "$limit" bash -c "$cmd"
+    else
+      bash -c "$cmd"
+    fi
+  ) </dev/null >"$out/$phase.log" 2>&1 || code=$?
+  echo "$code" >"$out/$phase.exit"
+}
+
+# Test names a failed run printed, in the formats of common runners; one per line, printable,
+# at most 200 characters. A failed run with no name it recognises counts as one failure.
+failed_names() { # log file
+  sed -n -E \
+    -e '/# (SKIP|TODO)/d' \
+    -e 's/^--- FAIL: ([^ ]+).*/\1/p' \
+    -e 's/^test ([^ ]+) \.\.\. FAILED$/\1/p' \
+    -e 's/^FAILED ([^ ]+).*/\1/p' \
+    -e 's/^[[:space:]]*not ok [0-9]+ - (.+)$/\1/p' \
+    -e 's/^ ?FAIL  (.+ > .+)$/\1/p' \
+    -e 's/^  ● (.+ › .+)$/\1/p' \
+    "$1" | tr -cd '[:print:]\n' | cut -c1-200 | sort -u
+}
+
+summarise() {
+  local phase code ran=0 complete=true build_passed=false i
+  {
+    for phase in "${PHASES[@]}"; do
+      code=not-run
+      [[ -f $out/$phase.exit ]] && code=$(<"$out/$phase.exit")
+      printf 'phase\t%s\t%s\n' "$phase" "$code"
+    done
+  } >"$out/phases.txt"
+
+  local install build smoke
+  install=$(awk -F'\t' '$2 == "install" { print $3 }' "$out/phases.txt")
+  build=$(awk -F'\t' '$2 == "build" { print $3 }' "$out/phases.txt")
+  if [[ $build == 0 ]] || [[ $build == none && ($install == none || $install == 0) ]]; then
+    build_passed=true
+  fi
+
+  : >"$out/all-failed.txt"
+  for i in 1 2 3; do
+    code=$(awk -F'\t' -v p="test-$i" '$2 == p { print $3 }' "$out/phases.txt")
+    : >"$out/test-$i.failed"
+    case $code in
+      none) complete=false ;;
+      not-run) complete=false ;;
+      0) ran=$((ran + 1)) ;;
+      *)
+        ran=$((ran + 1))
+        [[ $NOT_RUN_CODES == *" $code "* ]] && complete=false
+        failed_names "$out/test-$i.log" >"$out/test-$i.failed"
+        [[ -s $out/test-$i.failed ]] || echo "(the test command)" >"$out/test-$i.failed"
+        ;;
+    esac
+    cat "$out/test-$i.failed" >>"$out/all-failed.txt"
+  done
+  # failing: in all three runs; flaky: in some runs but not all.
+  sort "$out/all-failed.txt" | uniq -c | awk '$1 == 3 { sub(/^ *3 /, ""); print }' >"$out/failing.txt"
+  sort "$out/all-failed.txt" | uniq -c | awk '$1 < 3 { sub(/^ *[12] /, ""); print }' >"$out/flaky.txt"
+  [[ $ran -eq 3 ]] || complete=false
+  # The smoke boot: passed on exit 0, none when there is no smoke command or it was not run.
+  smoke=$(awk -F'\t' '$2 == "smoke" { print $3 }' "$out/phases.txt")
+  case $smoke in
+    0) smoke=passed ;;
+    none | not-run) smoke=none ;;
+    *) smoke=failed ;;
+  esac
+
+  {
+    cat "$out/phases.txt"
+    printf 'build-passed\t%s\n' "$build_passed"
+    printf 'tests-complete\t%s\n' "$complete"
+    printf 'failing\t%s\n' "$(wc -l <"$out/failing.txt" | tr -d ' ')"
+    printf 'flaky\t%s\n' "$(wc -l <"$out/flaky.txt" | tr -d ' ')"
+    printf 'smoke\t%s\n' "$smoke"
+  } >"$state/baseline.txt.tmp"
+  mv "$state/baseline.txt.tmp" "$state/baseline.txt"
+  cat "$state/baseline.txt"
+}
+
+if [[ $# -eq 0 ]]; then
+  fresh_copy
+  for phase in "${PHASES[@]}"; do run_phase "$phase"; done
+else
+  for phase in "$@"; do
+    [[ " ${PHASES[*]} " == *" $phase "* ]] || die "unknown phase '$phase'; phases: ${PHASES[*]}"
+  done
+  [[ -d $tree && -d $out ]] || fresh_copy
+  for phase in "$@"; do run_phase "$phase"; done
+fi
+summarise
