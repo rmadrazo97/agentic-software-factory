@@ -45,7 +45,8 @@ export type DoorTool =
   | { kind: 'handover'; name: typeof ACCEPT_HANDOVER_TOOL; description: string; inputSchema: ToolInputSchema }
   | { kind: 'raise'; name: typeof RAISE_TOOL; description: string; inputSchema: ToolInputSchema }
   | { kind: 'sandbox'; name: SandboxToolName; description: string; inputSchema: ToolInputSchema }
-  | { kind: 'ask'; name: 'ask'; description: string; inputSchema: ToolInputSchema };
+  | { kind: 'ask'; name: 'ask'; description: string; inputSchema: ToolInputSchema }
+  | { kind: 'operations'; name: 'operations'; description: string; inputSchema: ToolInputSchema };
 
 /**
  * The JSON Schema of a Zod input, as listed: the catalogue's schema converted whole. MCP wants an
@@ -91,6 +92,17 @@ export const ASK_DOOR_TOOL: DoorTool = {
   name: 'ask',
   description: OPTIONAL_ACTIONS.ask.summary,
   inputSchema: toolInputJsonSchema(OPTIONAL_ACTIONS.ask.input),
+};
+
+/**
+ * plan-ofs WP7b: the `operations` tool, listed to an owner session on `/mcp` only while the service
+ * serves it (`McpDoorOptions.operations`, `operationsOn`: the applied tree is OFS). Read only.
+ */
+export const OPERATIONS_DOOR_TOOL: DoorTool = {
+  kind: 'operations',
+  name: 'operations',
+  description: OPTIONAL_ACTIONS.operations.summary,
+  inputSchema: toolInputJsonSchema(OPTIONAL_ACTIONS.operations.input),
 };
 
 /** v0.5: the `raise` tool, listed to a run token whose step may raise (`server.ts` `runExtras`). */
@@ -142,6 +154,7 @@ export function toolsFor(
   mayRaise = false,
   sandboxTools: readonly SandboxToolName[] = [],
   withAsk = false,
+  withOperations = false,
 ): DoorTool[] {
   if (principal.kind === 'run') {
     if (endpoint !== 'mcp') return [];
@@ -149,7 +162,12 @@ export function toolsFor(
   }
   if (!invoke) return [];
   if (endpoint === 'session') return MCP_SESSION_ACTION_NAMES.map(actionTool);
-  return [...MCP_ACTION_NAMES.map(actionTool), HANDOVER_TOOL, ...(withAsk ? [ASK_DOOR_TOOL] : [])];
+  return [
+    ...MCP_ACTION_NAMES.map(actionTool),
+    HANDOVER_TOOL,
+    ...(withAsk ? [ASK_DOOR_TOOL] : []),
+    ...(withOperations ? [OPERATIONS_DOOR_TOOL] : []),
+  ];
 }
 
 /** The tool `name` among `tools`, or null (an unknown or unlisted tool is never called). */

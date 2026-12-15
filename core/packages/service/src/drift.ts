@@ -288,3 +288,52 @@ export function slotsProblem(liveSteps: unknown, host: Pick<HostConfig, 'vm'>): 
     'create the slot VMs (scripts/poc-setup.sh --slots <n>) and bind them in host.yaml, or lower liveSteps',
   );
 }
+
+/** plan-ofs WP7b: the app notices as last read, and when (null: not read yet). */
+export interface AppDriftRead {
+  notices: readonly DriftNotice[];
+  checkedAt: string | null;
+}
+
+/**
+ * plan-ofs WP7b: keeps the last app drift notices for the `operations` action, so a call never reads
+ * the forge itself. `refresh` runs `read` (one at a time; a null run, such as a legacy install, leaves
+ * nothing read). `current` answers the last result and starts a background refresh when it is older
+ * than `maxAgeMs` or was never read. Never throws.
+ */
+export class AppDriftCache {
+  private last: { notices: DriftNotice[]; at: Date } | null = null;
+  private running: Promise<void> | null = null;
+
+  constructor(
+    private readonly read: () => Promise<DriftNotice[]> | null,
+    private readonly now: () => Date,
+    private readonly maxAgeMs = 15 * 60_000,
+  ) {}
+
+  refresh(): Promise<void> {
+    if (this.running) return this.running;
+    const run = (async () => {
+      try {
+        const p = this.read();
+        if (p === null) return;
+        const notices = await p;
+        this.last = { notices, at: this.now() };
+      } catch {
+        // Kept as it was: the next call tries again.
+      }
+    })().finally(() => {
+      this.running = null;
+    });
+    this.running = run;
+    return run;
+  }
+
+  current(): AppDriftRead {
+    const last = this.last;
+    if (last === null || this.now().getTime() - last.at.getTime() >= this.maxAgeMs) void this.refresh();
+    return last === null
+      ? { notices: [], checkedAt: null }
+      : { notices: last.notices, checkedAt: last.at.toISOString() };
+  }
+}

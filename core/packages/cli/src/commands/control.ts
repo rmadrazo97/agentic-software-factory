@@ -1,11 +1,33 @@
 // Run-, app- (v0.8) and factory-level controls (plan §10, invariant 16), `retry`, `close`, `needs-you`, `config`.
-import { type ApiClient, KEY_BLOCK_DAYS, type LocalModeView, type PersonCloseReason } from '@asf/api';
+import {
+  type ApiClient,
+  ApiError,
+  KEY_BLOCK_DAYS,
+  type LocalModeView,
+  type OperationsView,
+  type PersonCloseReason,
+} from '@asf/api';
 import type { CliDeps } from '../deps.js';
 import { CliError, EXIT, type ExitCode } from '../errors.js';
 import { suggestionsBlock } from '../learn.js';
 import { line, renderConfig, renderNeedsYou } from '../render.js';
 import { renderReplay } from '../render-launch.js';
-import { vmToolchainsOf } from './status.js';
+import { renderOperations } from '../render-operations.js';
+import { operationsOf, vmToolchainsOf } from './status.js';
+
+// plan-ofs WP7b (WP7a Q9): on an OFS install a stop is carried into code (a stop PR the service
+// opens), and once the code holds it `factory resume` opens a resume PR; runs start only when that is
+// merged and applied. The lines below say so there. A legacy install (`operations` not served)
+// prints exactly what it printed before.
+const OFS_STOP_LINE =
+  'The service also opens a stop PR that holds this stop in code (x-asf.operations); once that is merged, `factory resume` opens a resume PR, and runs start when the resume PR is merged. `factory operations` shows both.';
+const OFS_PAUSED_LINE = 'Paused: no run starts until it is resumed. A live step runs on; `factory kill --all` ends it.';
+
+function scopeOf(v: OperationsView, app?: string): OperationsView['scopes'][number] | undefined {
+  return v.scopes.find((s) =>
+    app === undefined ? s.scope.kind === 'factory' : s.scope.kind === 'app' && s.scope.app === app,
+  );
+}
 
 /**
  * `kill <key>`, `kill --app <name>` (v0.8 3.1, inv-83) or `kill --all`: exactly one target. An app
@@ -31,25 +53,86 @@ export async function killCommand(
   if (r.cancelled.length === 0) deps.io.out('No run was cancelled.');
   for (const c of r.cancelled) deps.io.out(`Cancelled ${c.key} (run ${c.runId}).`);
   if (r.killedLiveStep) deps.io.out('The live step was ended.');
-  if (r.paused) deps.io.out('The factory is paused: no run starts until `factory resume`.');
+  // plan-ofs WP7b: an app or factory stop on an OFS install is carried into code as well.
+  const ofs = key === undefined ? await operationsOf(client) : null;
+  if (r.paused)
+    deps.io.out(
+      ofs
+        ? 'The factory is paused: no run starts until it is resumed.'
+        : 'The factory is paused: no run starts until `factory resume`.',
+    );
+  if (ofs) deps.io.out(OFS_STOP_LINE);
   return EXIT.ok;
 }
 
 export async function pauseCommand(deps: CliDeps, client: ApiClient): Promise<ExitCode> {
   await client.pause({});
-  deps.io.out('Paused: no run starts until `factory resume`. A live step runs on; `factory kill --all` ends it.');
+  const ofs = await operationsOf(client);
+  if (!ofs) {
+    deps.io.out('Paused: no run starts until `factory resume`. A live step runs on; `factory kill --all` ends it.');
+    return EXIT.ok;
+  }
+  deps.io.out(OFS_PAUSED_LINE);
+  deps.io.out(OFS_STOP_LINE);
   return EXIT.ok;
 }
 
 export async function resumeCommand(deps: CliDeps, client: ApiClient, o: { app?: string } = {}): Promise<ExitCode> {
   if (o.app) {
     const r = await client.resume({ app: o.app });
-    deps.io.out(`App ${line(o.app)} resumed: its runs may be claimed again.`);
-    if (r.paused) deps.io.out('The factory is still paused: no run starts until `factory resume`.');
+    const ofs = await operationsOf(client);
+    const app = ofs ? scopeOf(ofs, o.app) : undefined;
+    if (app?.codePaused) {
+      deps.io.out(
+        `App ${line(o.app)}: its emergency stop is lifted, but the applied code still pauses it (x-asf.operations.pausedApps). A resume PR clearing it is opened; its runs start once that is merged and applied. \`factory operations\` shows it.`,
+      );
+    } else {
+      deps.io.out(`App ${line(o.app)} resumed: its runs may be claimed again.`);
+    }
+    if (r.paused) {
+      // WP7a Q9: on OFS the code may hold the factory's stop: then only a resume PR lifts it.
+      const f = ofs ? scopeOf(ofs) : undefined;
+      deps.io.out(
+        f?.codePaused
+          ? 'The factory is still paused in code (x-asf.operations.paused): `factory resume` opens a resume PR, and runs start once it is merged and applied.'
+          : 'The factory is still paused: no run starts until `factory resume`.',
+      );
+    }
     return EXIT.ok;
   }
-  await client.resume({});
-  deps.io.out('Resumed: queued runs may start; every app kill is lifted.');
+  const r = await client.resume({});
+  // A legacy service always answers `paused: false`; true means the applied code holds the stop.
+  const ofs = await operationsOf(client);
+  const held = ofs ? ofs.scopes.filter((s) => s.codePaused) : [];
+  if (!r.paused && held.length === 0) {
+    deps.io.out('Resumed: queued runs may start; every app kill is lifted.');
+    return EXIT.ok;
+  }
+  const names = held.map((s) => (s.scope.kind === 'factory' ? 'the factory' : `app ${line(s.scope.app)}`));
+  deps.io.out(
+    `Emergency stops lifted, but the applied code still holds a stop (x-asf.operations)${names.length > 0 ? `: ${names.join(', ')}` : ''}.`,
+  );
+  deps.io.out(
+    'A resume PR clearing it is opened; runs start once it is merged and applied. `factory operations` shows it.',
+  );
+  return EXIT.ok;
+}
+
+/** plan-ofs WP7b: `operations [--json]`, the optional `operations` action (OFS installs only). */
+export async function operationsCommand(deps: CliDeps, client: ApiClient, o: { json?: boolean }): Promise<ExitCode> {
+  if (!client.operations) throw new CliError('this client cannot read operations');
+  let v: OperationsView;
+  try {
+    v = await client.operations({});
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'not-found') {
+      throw new CliError(
+        'operations is served only on an install whose applied tree is OFS (.factory/factory.yaml); this one runs a legacy tree',
+      );
+    }
+    throw e;
+  }
+  deps.io.out(o.json ? JSON.stringify(v, null, 2) : renderOperations(v));
   return EXIT.ok;
 }
 

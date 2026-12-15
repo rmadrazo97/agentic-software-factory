@@ -165,6 +165,29 @@ function codeSaysAny(st: FactoryState): boolean {
   return !!st.operations && (st.operations.codePaused || st.operations.codePausedApps.length > 0);
 }
 
+/**
+ * One scope's view from its flag, what the applied code says and its record: the pass's `record` and
+ * the WP7b `operations` action (read at call time) share it.
+ */
+export function scopeViewOf(scope: StopScope, flag: boolean, code: boolean, rec: ScopePrs): ScopeView {
+  const resume = rec.resume ? ('pending' in rec.resume ? ('pending' as const) : rec.resume) : null;
+  const stopOpen = rec.stop?.state === 'open';
+  return {
+    scope,
+    emergency: flag,
+    codePaused: code,
+    stopPr: rec.stop ?? null,
+    resumePr: resume,
+    stopPrPending: flag && !code && !rec.stop,
+    notInCode: flag && !code && !stopOpen,
+  };
+}
+
+/** A scope's record in `pause_pr` (empty when it has none). */
+export function scopePrsIn(prs: PausePrs, scope: StopScope): ScopePrs {
+  return getScope(prs, scope);
+}
+
 export class EmergencyStops {
   private inFlight: Promise<void> | null = null;
   private again = false;
@@ -570,18 +593,7 @@ export class EmergencyStops {
   }
 
   private record(scope: StopScope, st: FactoryState, rec: ScopePrs, flag: boolean): void {
-    const code = codeSays(st, scope);
-    const resume = rec.resume ? ('pending' in rec.resume ? ('pending' as const) : rec.resume) : null;
-    const stopOpen = rec.stop?.state === 'open';
-    const view: ScopeView = {
-      scope,
-      emergency: flag,
-      codePaused: code,
-      stopPr: rec.stop ?? null,
-      resumePr: resume,
-      stopPrPending: flag && !code && !rec.stop,
-      notInCode: flag && !code && !stopOpen,
-    };
+    const view = scopeViewOf(scope, flag, codeSays(st, scope), rec);
     this.views.set(keyOf(scope), view);
     if (view.notInCode) this.ctx().log.warn('operations.stop_not_in_code', { scope: scope.kind });
   }

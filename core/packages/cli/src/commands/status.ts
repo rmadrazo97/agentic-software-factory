@@ -16,6 +16,7 @@ import {
   type NoChangeKind,
   type NoChangeNext,
   noChangeLine,
+  type OperationsView,
   RUN_FAIL_CHECK_LINES,
   type SlotsView,
   type VmToolchainsView,
@@ -134,6 +135,18 @@ export async function slotsOf(client: ApiClient): Promise<SlotsView | null> {
   }
 }
 
+/**
+ * plan-ofs WP7b: the optional `operations` action's answer, or null when it is not served (a legacy
+ * install: `not-found`) or cannot be read. Never fails the command it serves.
+ */
+export async function operationsOf(client: ApiClient): Promise<OperationsView | null> {
+  try {
+    return (await client.operations?.({})) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // ---- AU-16 ----
 /**
  * The item's latest `brief.classified` row as one line (kind, effective risk, the service's floor and
@@ -245,7 +258,13 @@ export async function statusCommand(
     deps.io.out(
       o.json
         ? JSON.stringify(s, null, 2)
-        : renderFactoryStatus(s, (await vmToolchainsOf(client))?.check, await slotsOf(client)),
+        : renderFactoryStatus(
+            s,
+            (await vmToolchainsOf(client))?.check,
+            await slotsOf(client),
+            // plan-ofs WP7b: restart-needed, stops and drift, only while `operations` is served (OFS).
+            await operationsOf(client),
+          ),
     );
     // Exit 0 even when a check is not ok: the checks are shown, and setup runs this as its last step.
     return EXIT.ok;

@@ -219,6 +219,11 @@ function askServed(deps: DoorDeps): boolean {
   return !!deps.ask && deps.askOn?.() !== false;
 }
 
+/** plan-ofs WP7b: `operations` is wired, and on now (the applied tree is OFS). */
+function operationsServed(deps: DoorDeps): boolean {
+  return !!deps.operations && deps.operationsOn?.() === true;
+}
+
 /** The tool a call names. `raise` and the sandbox tools check the step themselves, so they are not "unknown". */
 function calledTool(
   principal: Principal,
@@ -233,14 +238,22 @@ function calledTool(
 }
 
 function buildServer(principal: Principal, endpoint: McpEndpoint, deps: DoorDeps): Server {
-  const tools = toolsFor(principal, endpoint, deps.invoke, false, [], askServed(deps));
+  const tools = toolsFor(principal, endpoint, deps.invoke, false, [], askServed(deps), operationsServed(deps));
   const server = new Server(MCP_SERVER_INFO, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     // `raise` and the sandbox tools are listed only while the token's step is running and may call them.
     const extra = await runExtras(principal, endpoint, deps);
     const listed =
       extra.mayRaise || extra.sandbox.length > 0
-        ? toolsFor(principal, endpoint, deps.invoke, extra.mayRaise, extra.sandbox, askServed(deps))
+        ? toolsFor(
+            principal,
+            endpoint,
+            deps.invoke,
+            extra.mayRaise,
+            extra.sandbox,
+            askServed(deps),
+            operationsServed(deps),
+          )
         : tools;
     return {
       tools: listed.map((t) => ({
@@ -351,6 +364,8 @@ export async function startMcpDoor(opts: McpDoorOptions): Promise<McpDoor> {
     acceptLink: opts.acceptLink ?? null,
     ask: opts.ask ?? null,
     ...(opts.askOn ? { askOn: opts.askOn } : {}),
+    operations: opts.operations ?? null,
+    ...(opts.operationsOn ? { operationsOn: opts.operationsOn } : {}),
     onAuth: safeOnAuth(opts.onAuth),
     onRunCall: safeOnRunCall(opts.onRunCall),
     ...oauthDeps(opts),

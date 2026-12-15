@@ -178,6 +178,8 @@ describe('ASK', () => {
       'vmToolchains',
       // Decision 93
       'slots',
+      // plan-ofs WP7b
+      'operations',
     ]);
     expect(ACTION_NAMES).not.toContain('ask');
     expect(Object.values(ACTIONS).map((a) => a.path)).not.toContain('/v1/ask');
