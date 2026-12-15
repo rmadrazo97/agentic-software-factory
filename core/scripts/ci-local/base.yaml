@@ -3,9 +3,7 @@
 base: template:_images/ubuntu-24.04
 vmType: vz
 minimumLimaVersion: 2.3.0
-cpus: 3
-memory: 6GiB
-disk: 60GiB
+# cpus, memory and disk come from runners.yaml base: ci-local.sh renders them in (runners.mjs base-yaml).
 mounts: []
 mountType: null
 # Nothing a job listens on is forwarded to the Mac: guestIP 0.0.0.0 with guestIPMustBeZero false matches

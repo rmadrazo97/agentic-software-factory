@@ -21,7 +21,7 @@ import {
   readLock,
 } from '@asf/factory';
 import { loadOfsTree, nodeTreeFs, parseYamlResource } from '@asf/ofs';
-import { FakeForge } from '@asf/seams/fakes';
+import { FAKE_DEFAULT_RULES, FakeForge } from '@asf/seams/fakes';
 import { createAppliedConfig, createPackSource, loadStart, newProductSkillFiles } from '@asf/service';
 import { loadAddOnPack, loadPackOrThrow, spec } from '@asf/spec';
 import { openStore, readAppliedSettings, readFactoryFormat } from '@asf/store';
@@ -976,6 +976,69 @@ describe.skipIf(!hasDatabase)('WP6b: the service applies an OFS control repo', (
       expect(applied.current()?.commit, JSON.stringify(block)).toBe(first);
       expect((await st.getFactoryState()).appliedCommit).toBe(first);
     }
+  }, 180_000);
+
+  it('S26 rulesets (§7.7, WP7d): weaker live protection refuses a new commit and keeps the last valid one; restored, the same commit applies', async () => {
+    expect(await init()).toBe(0);
+    const repo: Repo = { owner: CONTROL.owner, name: 'factory-control-rulesets' };
+    const tree = Object.fromEntries([...walk()].map(([p, t]) => [`.factory/${p}`, t]));
+    const first = (await forge.addRepo(repo, { ...tree, '.github/CODEOWNERS': `* @${OWNER.login}\n` })).sha;
+    const d = await freshDatabase('ofs_apply_rulesets');
+    dbs.push(d);
+    const st = await openStore({ databaseUrl: d.url, poolMax: 2 });
+    stores.push(st);
+    const make = () =>
+      createAppliedConfig({
+        controlRepo: repo,
+        forge,
+        spec,
+        store: st,
+        log: quiet,
+        packSource: packSource(),
+        host: async () => HostConfigSchema.parse(hostYaml({ controlRepo: `${repo.owner}/${repo.name}` })),
+      });
+    // The fake's default protection is what core/github/rulesets/*.json commits: the tree applies.
+    const applied = make();
+    expect(await applied.refresh()).toMatchObject({ applied: true, commit: first });
+
+    const factoryYaml = tree['.factory/factory.yaml'] as string;
+    const next = await forge.pushAs(repo, 'main', {
+      authorId: OWNER.id,
+      files: { '.factory/factory.yaml': `# a comment\n${factoryYaml}` },
+    });
+    for (const weaker of [
+      { ...FAKE_DEFAULT_RULES, codeOwnerReview: false },
+      { ...FAKE_DEFAULT_RULES, approvals: 0 },
+      { ...FAKE_DEFAULT_RULES, requiresPR: false },
+      { ...FAKE_DEFAULT_RULES, blocksForcePush: false },
+      { ...FAKE_DEFAULT_RULES, blocksDeletion: null },
+      { ...FAKE_DEFAULT_RULES, appCanBypass: null },
+    ]) {
+      forge.setBranchRules(repo, 'main', weaker);
+      const r = await applied.refresh();
+      expect(r.applied, JSON.stringify(weaker)).toBe(false);
+      expect(r.commit).toBe(next);
+      expect(rules(r)).toEqual(['rulesets-weaker']);
+      expect(applied.current()?.commit).toBe(first);
+      expect((await st.getFactoryState()).appliedCommit).toBe(first);
+      expect((await st.getFactoryState()).lastFailedCommit).toBe(next);
+    }
+    // Ruleset 2: a branch outside factory/** that can be created is weaker too.
+    forge.setBranchRules(repo, 'main', { ...FAKE_DEFAULT_RULES });
+    forge.setRefCreate(repo, 'created');
+    expect(rules(await applied.refresh())).toEqual(['rulesets-weaker']);
+    // A restart with the rules still weak serves the applied commit (it is never refused for drift).
+    const restarted = make();
+    expect((await restarted.refresh()).applied).toBe(false);
+    expect(restarted.current()?.commit).toBe(first);
+
+    // The rules restored: the same commit applies on the next refresh (live state, not the commit).
+    forge.setRefCreate(repo, 'refused');
+    expect(await applied.refresh()).toMatchObject({ applied: true, commit: next, problems: [] });
+    expect((await st.getFactoryState()).appliedCommit).toBe(next);
+    // The applied commit stays applied when the rules weaken later; only a new commit is held.
+    forge.setBranchRules(repo, 'main', { ...FAKE_DEFAULT_RULES, codeOwnerReview: false });
+    expect(await make().refresh()).toMatchObject({ applied: true, commit: next });
   }, 180_000);
 
   it('S10 swap: a vendored tree and lock pointed at an untagged commit of the pack repo, ref still the tag, is refused', async () => {

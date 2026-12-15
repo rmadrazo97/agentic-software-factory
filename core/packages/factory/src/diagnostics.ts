@@ -93,6 +93,11 @@ export const FACTORY_CODES = [
   'legacy-format-downgrade',
   'vendored-upstream-mismatch',
   'restart-needed',
+  // WP7d: the drift checks (§7.7).
+  'rulesets-weaker',
+  'app-installation',
+  'slots',
+  'secrets-bound',
 ] as const;
 export type FactoryCode = (typeof FACTORY_CODES)[number];
 
@@ -187,6 +192,10 @@ const LAYER: Readonly<Record<FactoryCode, FactoryLayer>> = {
   'legacy-format-downgrade': 'resolve',
   'vendored-upstream-mismatch': 'resolve',
   'restart-needed': 'resolve',
+  'rulesets-weaker': 'resolve',
+  'app-installation': 'resolve',
+  slots: 'resolve',
+  'secrets-bound': 'resolve',
 };
 
 export function layerOf(code: FactoryCode): FactoryLayer {

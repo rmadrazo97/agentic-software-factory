@@ -44,6 +44,7 @@ import { parse as parseYaml } from 'yaml';
 import { type AppliedSettings, mergeHostConfig } from './config.js';
 import type { NewProductContents } from './context.js';
 import { PackRefused } from './context.js';
+import { slotsProblem } from './drift.js';
 
 /** The tree file whose content says the format (§11.2). */
 export const FACTORY_YAML_PATH = '.factory/factory.yaml';
@@ -329,6 +330,9 @@ export async function loadOfsVersion(deps: OfsApplyDeps, commit: string): Promis
 
   // 6. The start merge, run now (a commit that applies also starts).
   const settings = appliedSettingsOf(loaded, harnessAuthSecretNameOf(files));
+  // plan-ofs WP7d (§7.7 `slots`): every live step past the first needs its own bound slot VM.
+  const slots = slotsProblem(settings.operations?.liveSteps, host);
+  if (slots) return { ok: false, problems: [slots] };
   try {
     mergeHostConfig(host, settings);
   } catch (e) {

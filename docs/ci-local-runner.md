@@ -52,13 +52,32 @@ owner's Mac instead.
 
 ## Set up
 
+The slots are code: `core/scripts/ci-local/runners.yaml` holds the slot count, the runner labels, the runner and
+node pins (version and sha256) and the base VM's size (plan-ofs §7.1 row 2). Change them there, by pull request.
+
 ```sh
-core/scripts/ci-local/ci-local.sh base                 # once: builds asf-ci-base (Docker, pinned runner)
-core/scripts/ci-local/ci-local.sh slot 1 &             # one job at a time; add `slot 2` for two in parallel
+core/scripts/ci-local/ci-local.sh apply    # builds asf-ci-base if it is missing or its pins changed, and loads
+                                           # one launchd agent per slot (~/Library/LaunchAgents/com.asf.ci-slot-<n>.plist)
+core/scripts/ci-local/ci-local.sh check    # reports drift from runners.yaml; exits 1 on any
 ```
+
+- **`apply`** renders the base VM (`base.yaml` plus the size from `runners.yaml`) and the agents, loads new or
+  changed agents with `launchctl bootstrap`, and unloads and removes the agents of slots `runners.yaml` no longer
+  has. When the pins or size change, it stops every slot first and rebuilds `asf-ci-base` (every job VM is a clone
+  of it). It writes the pins the base was built from beside it (`~/.lima/asf-ci-base/asf-ci-pins`). It then runs
+  `check`.
+- **`check`** reads `launchctl list`, `limactl list` and the agent files, and changes nothing. Drift is:
+  - a slot's agent missing, different from `runners.yaml`, not loaded, or loaded but not running;
+  - an agent loaded or on disk for a slot `runners.yaml` does not have;
+  - `asf-ci-base` missing, or built from other pins or size. A base built before `runners.yaml` has no pin stamp
+    and counts as drift until `apply` rebuilds it.
+- The user name and paths come from the environment: `HOME`, `LIMA_HOME` and `ASF_CI_AGENTS_DIR`. The agents run
+  with the folder of the `node` that ran `apply` first on `PATH`, then Homebrew's and the system's.
+- `ci-local.sh slot <n>` still runs one slot by hand. It registers the labels its agent names, or else
+  `runners.yaml`'s.
 
 With two slots free, both jobs of a run start at once. A second run at the same time queues.
 
-Each slot uses 3 CPUs and 6 GiB while its VM is up. Jobs queue while no slot is free, and nothing runs while the
+Each slot uses the base VM's size (`runners.yaml base`, 3 CPUs and 6 GiB) while its VM is up. Jobs queue while no slot is free, and nothing runs while the
 Mac sleeps. That includes the Sunday 23:50 UTC run (#54, `core-weekly.yml`), whose last step says whether its tests
 really crossed Monday 00:00 UTC.

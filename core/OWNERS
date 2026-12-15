@@ -26,6 +26,8 @@ e2e/tsconfig.json                               WP-0a   full
 packs/core/package.json                         WP-0a   full
 packs/core/tsconfig.json                        WP-0a   full
 .github/workflows/core.yml                      WP-0a   full
+# plan-ofs §7.1 row 2: this repo's CI runner slots (the root CODEOWNERS `*` rule already covers it).
+scripts/ci-local/runners.yaml                   WP-7d   full
 
 packages/api/**                                 WP-0b   full
 packages/seams/**                               WP-0b   full

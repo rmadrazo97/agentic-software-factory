@@ -60,6 +60,7 @@ import {
   type ServiceLogger,
 } from './context.js';
 import { unregisteredCredentialProblems } from './credentials/index.js';
+import { controlRulesetsProblems, onlyRulesetsProblems, type RulesetsForge } from './drift.js';
 import { loadMap, mapConfigProblems, mapOn } from './mounts.js';
 import { packsAllowOf } from './packs/allow.js';
 import { reviewKitNotice } from './review/kit-notice.js'; // autonomy review fixes (C-L5)
@@ -101,7 +102,10 @@ export interface PackPolicyLoads {
 export interface ApplyDeps {
   controlRepo: Repo;
   /** plan-ofs WP6b: `readProtectedTree` reads an OFS tree; absent, an OFS commit cannot apply. */
-  forge: Pick<Forge, 'readProtected' | 'mirror'> & Partial<Pick<Forge, 'readProtectedTree'>>;
+  forge: Pick<Forge, 'readProtected' | 'mirror'> &
+    Partial<Pick<Forge, 'readProtectedTree'>> &
+    // plan-ofs WP7d (§7.7): the `rulesets` drift check of an OFS apply; absent, a new OFS commit is refused.
+    Partial<RulesetsForge>;
   spec: SpecApi;
   /** plan-ofs WP6b: `getFactoryFormat` and `setAppliedOfs` are read and written for OFS trees only. */
   store: Pick<Store, 'getFactoryState' | 'setApplied' | 'setLastFailed'> &
@@ -559,6 +563,19 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
       }
       return result;
     }
+    // plan-ofs WP7d (§7.7 `rulesets`, S26): a new commit applies only while the control repo's live
+    // protection is at least what is committed; the last valid config is kept. The applied commit
+    // itself (a restart) is never refused for it.
+    if (state.appliedCommit !== commit) {
+      const drift = await controlRulesetsProblems(deps.forge, deps.controlRepo);
+      if (drift.length > 0) {
+        const result = await refuse(commit, drift, state.lastFailedCommit === commit);
+        if (current === null && !restored && state.appliedCommit !== null) {
+          restored = await restoreApplied(state.appliedCommit, state.modelMap);
+        }
+        return result;
+      }
+    }
     if (!deps.store.setAppliedOfs) throw new Error('the store cannot record an OFS apply');
     if (state.appliedCommit !== commit || (await storedFormat()) !== 'ofs') {
       try {
@@ -617,7 +634,13 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     const state = await deps.store.getFactoryState();
     // Nothing new: the current version is this commit, or this commit was already refused.
     if (current !== null && current.commit === commit) return { applied: true, commit, problems: [] };
-    if (current !== null && state.lastFailedCommit === commit && lastProblems.length > 0) {
+    // plan-ofs WP7d: a refusal for live protection only is checked again (the rules may be restored).
+    if (
+      current !== null &&
+      state.lastFailedCommit === commit &&
+      lastProblems.length > 0 &&
+      !onlyRulesetsProblems(lastProblems)
+    ) {
       return { applied: false, commit, problems: lastProblems };
     }
     // plan-ofs WP6b (§11.2): an OFS tree, or a legacy tree once an OFS tree has applied, takes the
