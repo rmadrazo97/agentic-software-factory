@@ -24,7 +24,7 @@ import {
   RepoSchema,
   readPrivateFileChecked,
 } from '@asf/api';
-import { settingsTrustProblems } from '@asf/factory';
+import { type LoadedFactory, settingsTrustProblems } from '@asf/factory';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import type { ServiceConfig } from './context.js';
@@ -804,5 +804,29 @@ export async function readSlackApiToken(path: string | undefined): Promise<strin
   } catch (e) {
     if (e instanceof ServiceConfigError && e.code === 'missing') return null;
     throw e;
+  }
+}
+
+/** The code half the start merge reads back (`factory_state.applied_settings`), JSON only. */
+export function appliedSettingsOf(loaded: LoadedFactory, harnessAuthSecretName: string | undefined): AppliedSettings {
+  const s = loaded.settings;
+  const out: AppliedSettings = JSON.parse(JSON.stringify(s)) as AppliedSettings;
+  if (loaded.extraUsageOffConfirmedAt !== null) out.extraUsageOffConfirmedAt = loaded.extraUsageOffConfirmedAt;
+  if (harnessAuthSecretName !== undefined) out.harnessAuthSecretName = harnessAuthSecretName;
+  return out;
+}
+
+/** `workerDefaults.harness.auth.secretName` of a tree's `factory.yaml` bytes, when it is a string. */
+export function harnessAuthSecretNameOf(files: ReadonlyMap<string, Uint8Array>): string | undefined {
+  const bytes = files.get('factory.yaml');
+  if (!bytes) return undefined;
+  try {
+    const f = parseYaml(Buffer.from(bytes).toString('utf8')) as {
+      workerDefaults?: { harness?: { auth?: { secretName?: unknown } } };
+    };
+    const n = f?.workerDefaults?.harness?.auth?.secretName;
+    return typeof n === 'string' ? n : undefined;
+  } catch {
+    return undefined;
   }
 }
