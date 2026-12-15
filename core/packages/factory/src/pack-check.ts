@@ -165,7 +165,7 @@ export function checkVendoredPacks(
   } catch (e) {
     if (!(e instanceof EffectiveConfigError)) throw e;
     if (Object.hasOwn(stages, 'triage')) {
-      out.push({ code: 'effective-config', file: 'factory.yaml', message: e.message });
+      out.push({ code: 'vendored-pack-invalid', file: 'factory.yaml', message: e.message });
     }
   }
   return out;
