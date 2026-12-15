@@ -288,19 +288,13 @@
               "header": {
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9-]{0,63}$"
+              },
+              "secret": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9_]{0,127}$"
               }
             },
-            "required": [
-              "name",
-              "file",
-              "owner",
-              "rotatesOn",
-              "production",
-              "host",
-              "methods",
-              "pathPrefixes",
-              "header"
-            ],
+            "required": ["name", "owner", "rotatesOn", "production", "host", "methods", "pathPrefixes", "header"],
             "additionalProperties": false
           },
           {
@@ -724,6 +718,19 @@
         }
       },
       "required": ["kind", "workspace", "install"],
+      "additionalProperties": false
+    },
+    "environment": {
+      "type": "string",
+      "enum": ["production", "pilot", "local"]
+    },
+    "spikeS3": {
+      "type": "object",
+      "properties": {
+        "settingsMayLoadMidRun": {
+          "type": "boolean"
+        }
+      },
       "additionalProperties": false
     }
   },

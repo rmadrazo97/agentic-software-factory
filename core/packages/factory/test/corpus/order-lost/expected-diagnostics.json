@@ -6,6 +6,5 @@
   "error automation-target automations/nightly-deps/automation.md stage",
   "error automation-target automations/scripts-two/automation.md stage",
   "error automation-target automations/weekly-audit/automation.md stage",
-  "error foreman-count workers",
-  "error unsupported-in-profile factory.yaml x-asf.deployment.credentials[].secret"
+  "error foreman-count workers"
 ]

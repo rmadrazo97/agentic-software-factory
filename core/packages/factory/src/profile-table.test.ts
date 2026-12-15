@@ -123,6 +123,28 @@ describe('plan-ofs §6.2 A2: the profile table applied to documents', () => {
     ]);
   });
 
+  it('accepts the code-half keys §7.1 puts in x-asf.deployment (rows 10, 18, 35); keeps pages.*.file and accept.listen refused', () => {
+    const deployment = {
+      mode: 'local',
+      clientWork: false,
+      environment: 'production',
+      spikeS3: { settingsMayLoadMidRun: false },
+      credentials: [{ name: 'npm-read', kind: 'run', secret: 'NPM_READ_TOKEN', host: 'registry.npmjs.org' }],
+    };
+    const doc = (d: object) => ({ ...FACTORY, 'x-asf': { ...FACTORY['x-asf'], deployment: d } });
+    expect(codes(checkProfile('factory.schema.json', doc(deployment), 'factory.yaml'))).toEqual([]);
+    const refused = {
+      ...deployment,
+      pages: { ours: { url: 'https://p.example/a', file: '/k/p' }, client: { url: 'https://p.example/b' } },
+      accept: { url: 'https://a.example', oauthClient: 'acc', listen: { host: '127.0.0.1', port: 7463 } },
+    };
+    expect(codes(checkProfile('factory.schema.json', doc(refused), 'factory.yaml'))).toEqual([
+      'unsupported-in-profile x-asf.deployment.pages.ours.file',
+      'unsupported-in-profile x-asf.deployment.accept.listen.host',
+      'unsupported-in-profile x-asf.deployment.accept.listen.port',
+    ]);
+  });
+
   it('reports prototype-named keys (constructor, toString, __proto__) instead of throwing', () => {
     // JSON.parse makes `__proto__` an own key; an object literal would set the prototype instead.
     const withKeys = (base: object): Record<string, unknown> =>

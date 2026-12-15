@@ -37,20 +37,14 @@ type Obj = Record<string, unknown>;
  * entry's EffectiveConfig is still compared (A4 and A5 run on the tree as loaded).
  */
 const PENDING_PROFILE_ERRORS: Readonly<Record<string, string>> = {
-  'unsupported-in-profile factory.yaml x-asf.deployment.environment':
-    'Q5: WP6a moves environment to x-asf.deployment.environment; the profile table has no row for it',
-  'unsupported-in-profile factory.yaml x-asf.deployment.spikeS3':
-    'Q5: WP6a moves spikeS3.settingsMayLoadMidRun to x-asf.deployment.spikeS3; the profile table has no row for it',
-  'unsupported-in-profile factory.yaml x-asf.deployment.credentials[].secret':
-    'Q5: row 18 and WP6a checks name credentials[].secret; the profile table and deployment schema still have file',
   'unsupported-in-profile factory.yaml x-asf.deployment.pages.ours.file':
-    'Q5: pages keep their token file in code (no page use in §7.3); the profile table refuses pages.*.file',
+    'Q2: a page token file path stays in code (no page use in §7.3, no host key in WP6a); the profile refuses it, rightly',
   'unsupported-in-profile factory.yaml x-asf.deployment.pages.client.file':
-    'Q5: pages keep their token file in code (no page use in §7.3); the profile table refuses pages.*.file',
+    'Q2: a page token file path stays in code (no page use in §7.3, no host key in WP6a); the profile refuses it, rightly',
   'unsupported-in-profile factory.yaml x-asf.deployment.accept.listen.host':
-    'Q5: WP6a has no host accept key, so accept.listen stays in code; the profile table refuses it',
+    'Q2: accept.listen is a listener address (host, like hooks.listen), but WP6a has no host accept key',
   'unsupported-in-profile factory.yaml x-asf.deployment.accept.listen.port':
-    'Q5: WP6a has no host accept key, so accept.listen stays in code; the profile table refuses it',
+    'Q2: accept.listen is a listener address (host, like hooks.listen), but WP6a has no host accept key',
 };
 
 /**

@@ -2,6 +2,5 @@
   "error automation-target automations/ask/automation.md stage",
   "error automation-target automations/attended/automation.md stage",
   "error automation-target automations/development/automation.md stage",
-  "error foreman-count workers",
-  "error unsupported-in-profile factory.yaml x-asf.deployment.spikeS3"
+  "error foreman-count workers"
 ]

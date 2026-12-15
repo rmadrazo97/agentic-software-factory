@@ -375,12 +375,13 @@ describe('§5.9: the code half of the service config', () => {
     expect(codeSettingsFromOfs(view).schedules).toEqual({ 'nightly-deps': '0 3 * * *' });
   });
 
-  it('DeployConfig.ask is {} iff an enabled asf/question_asked automation exists', () => {
+  it('DeployConfig.ask is {} iff an enabled asf/question_asked automation exists, false when one exists disabled (WP2c)', () => {
     const ask = (enabled: boolean) => (s: TreeSpec) => {
       s.automations.ask = automation('asf', 'question_asked', 'ask', 'ask', { enabled });
     };
     expect(codeSettingsFromOfs(load(all(ask(true))).view).ask).toEqual({});
-    expect(codeSettingsFromOfs(load(all(ask(false))).view)).not.toHaveProperty('ask');
+    expect(codeSettingsFromOfs(load(all(ask(false))).view).ask).toBe(false);
+    expect(codeSettingsFromOfs(load(all()).view)).not.toHaveProperty('ask');
   });
 
   it('hook sources: one per enabled webhook, its x-asf verbatim, token auth kept, a signature read as hmac', () => {

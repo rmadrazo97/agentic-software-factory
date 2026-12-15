@@ -41,27 +41,20 @@ export const PARITY_IGNORED_PATHS: readonly ParityIgnore[] = Object.freeze([
     path: 'service.deploy.modelKey.secretRef',
     kind: 'value',
     question:
-      'Q2: a WP6a binding names exactly one of file, env and secretRef; the legacy key has a file and a secretRef',
+      'Q1: a WP6a binding names exactly one of file, env and secretRef; the legacy key has a file and a secretRef',
   },
   {
     path: 'service.deploy.openrouterKey.secretRef',
     kind: 'value',
     question:
-      'Q2: a WP6a binding names exactly one of file, env and secretRef; the legacy key has a file and a secretRef',
-  },
-  {
-    path: 'service.deploy.ask',
-    kind: 'value',
-    entries: ['security-scan', 'order-lost'],
-    question:
-      'Q4: legacy ask: false switches Ask off; the migrated ask automation is disabled, and WP2b codeSettingsFromOfs then leaves ask absent, which the service reads as on (a behaviour change, not only a shape one)',
+      'Q1: a WP6a binding names exactly one of file, env and secretRef; the legacy key has a file and a secretRef',
   },
   {
     path: 'service.deploy.hooks.sources',
     kind: 'order',
     by: 'name',
     entries: ['order-lost'],
-    question: 'Q7: one webhooks/<name>.yaml per source, so the legacy order of hooks.sources is not kept',
+    question: 'Q5: one webhooks/<name>.yaml per source, so the legacy order of hooks.sources is not kept',
   },
 ]);
 

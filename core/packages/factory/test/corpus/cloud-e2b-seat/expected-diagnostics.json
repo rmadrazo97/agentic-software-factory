@@ -3,7 +3,5 @@
   "error foreman-count workers",
   "error unsupported-in-profile factory.yaml x-asf.deployment.accept.listen.host",
   "error unsupported-in-profile factory.yaml x-asf.deployment.accept.listen.port",
-  "error unsupported-in-profile factory.yaml x-asf.deployment.credentials[].secret",
-  "error unsupported-in-profile factory.yaml x-asf.deployment.environment",
   "error unsupported-in-profile factory.yaml x-asf.deployment.pages.client.file"
 ]
