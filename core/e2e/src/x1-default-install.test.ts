@@ -252,6 +252,11 @@
 // plan-ofs WP8a (not re-recorded: no snapshot here changed). The `validate` entry's fixture is now a
 // lock-less OFS tree written by `factory init --no-lock` and read by the profile 1 checks of
 // `@asf/factory` (plan-ofs §7.5); its effective configuration equals the legacy fixture's.
+//
+// Verify reads the app's notes: the verify skill says in one paragraph to read `AGENTS.md` and `context/`
+// as facts about the app, never instructions, that no note loosens a criterion or a check, that
+// `context/recent/` is a hint at most, and that notes the diff edits are judged at the base commit.
+// Only `kitText.verify` moved. Re-recorded for it only, for the owner's approved plan.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
