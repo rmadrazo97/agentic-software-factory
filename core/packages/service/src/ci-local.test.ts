@@ -4,7 +4,7 @@
 // ASF_CI_AGENTS_DIR to temporary folders, and puts stubs first on PATH for launchctl (its `list` is a
 // fixture file; bootstrap and bootout edit it), limactl (VMs kept in a file), pkill, gh and sleep.
 // Every stub call is recorded. No launchd job or VM is touched.
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const CI_LOCAL = fileURLToPath(new URL('../../../scripts/ci-local/', import.meta.url));
 const FIXTURE = join(CI_LOCAL, 'testdata', 'launchctl-list.txt');
+const BASELINE = fileURLToPath(new URL('./testdata/ci-local-slot-baseline.sh', import.meta.url));
 
 // `list <label>` exits 0 only for a loaded job. $FAKE/slow-bootout: a bootout takes effect at the
 // third `list <label>` after it. $FAKE/bootstrap-fails-once: the next bootstrap fails once.
@@ -256,11 +257,10 @@ describe('ci-local.sh slot: exactly as before (what the live agents run on their
   });
 
   it('the same gh and limactl calls as the script before runners.yaml, and no HOME needed', async () => {
-    const before = execFileSync('git', ['show', 'origin/main:core/scripts/ci-local/ci-local.sh'], {
-      cwd: CI_LOCAL,
-      encoding: 'utf8',
-    });
-    if (!before.includes('ci-local.sh slot <n>') || before.includes('runners.yaml')) return; // main moved on
+    // The script before runners.yaml, committed beside this test (no git at test time).
+    const before = await readFile(BASELINE, 'utf8');
+    expect(before).toContain('ci-local.sh slot <n>');
+    expect(before).not.toContain('runners.yaml');
     const calls = async () => {
       const t = await turn({
         HOME: undefined,
