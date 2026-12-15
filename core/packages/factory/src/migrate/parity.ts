@@ -8,7 +8,11 @@ import { FIXED_SECRET_NAMES, hookSecretName, runCredentialSecretName, serviceSec
  * would remove it. Applied to both sides before they are compared:
  * - `value`: the value at `path` is removed;
  * - `order`: the array at `path` is sorted by its elements' `by` key (the values are still compared);
- * - `elements`: the array elements at `path` that `where` matches are removed.
+ *   with `where`, only the matching elements are sorted, and they move after the others, whose
+ *   order is still compared;
+ * - `elements`: the array elements at `path` that `where` matches are removed;
+ * - `fields`: the listed keys are removed from the array elements at `path` that `where` matches
+ *   (their other keys are still compared).
  * `entries`: only these corpus entries (absent: every entry). `path` is dotted; `*` matches one segment.
  */
 export type ParityIgnore = {
@@ -17,8 +21,14 @@ export type ParityIgnore = {
   readonly entries?: readonly string[];
 } & (
   | { readonly kind: 'value' }
-  | { readonly kind: 'order'; readonly by: string }
+  | { readonly kind: 'order'; readonly by: string; readonly where?: (element: unknown) => boolean }
   | { readonly kind: 'elements'; readonly what: string; readonly where: (element: unknown) => boolean }
+  | {
+      readonly kind: 'fields';
+      readonly what: string;
+      readonly fields: readonly string[];
+      readonly where: (element: unknown) => boolean;
+    }
 );
 
 const isServiceSecretEntry = (e: unknown): boolean => isObj(e) && e.kind !== undefined && e.kind !== 'run';
@@ -31,23 +41,20 @@ const isServiceSecretEntry = (e: unknown): boolean => isObj(e) && e.kind !== und
 export const PARITY_IGNORED_PATHS: readonly ParityIgnore[] = Object.freeze([
   {
     path: 'service.deploy.credentials',
-    kind: 'elements',
-    what: 'service-secret registry entries (kind other than run)',
+    kind: 'fields',
+    what: 'the registry facts of a service-secret entry (kind other than run)',
+    fields: ['name', 'owner', 'rotatesOn', 'production'],
     where: isServiceSecretEntry,
     question:
-      "Q2: row 18 makes a service secret a host binding only; WP6a's binding keeps file, use and clientId, so the entry's name, kind, owner, rotatesOn and production have no home",
+      "Q1: row 18 makes a service secret a host binding; WP6a's binding keeps file, use and clientId, so the entry's name, owner, rotatesOn and production have no home",
   },
   {
-    path: 'service.deploy.modelKey.secretRef',
-    kind: 'value',
+    path: 'service.deploy.credentials',
+    kind: 'order',
+    by: 'file',
+    where: isServiceSecretEntry,
     question:
-      'Q1: a WP6a binding names exactly one of file, env and secretRef; the legacy key has a file and a secretRef',
-  },
-  {
-    path: 'service.deploy.openrouterKey.secretRef',
-    kind: 'value',
-    question:
-      'Q1: a WP6a binding names exactly one of file, env and secretRef; the legacy key has a file and a secretRef',
+      'Q1: a service-secret entry becomes a binding in the host.yaml secrets map, so its place among the credentials is not kept',
   },
   {
     path: 'service.deploy.hooks.sources',
@@ -127,6 +134,21 @@ export function secretPathsToBindingNames(config: unknown): unknown {
   return c;
 }
 
+/**
+ * What the parity check normalises on both sides (stronger than §1.4's normalisation 2, which
+ * would hide a swapped binding): `spikeS3.mcpAuthMode` folded (normalisation 1), and a hook
+ * source's `secret` (a registry name the OFS side cannot give back) replaced by the source's
+ * binding name. Secret file paths stay paths, so each binding's file is compared where it lands.
+ */
+export function normaliseForParity(config: unknown): unknown {
+  const c = foldMcpAuthMode(config);
+  if (!isObj(c)) return c;
+  const d = c.deploy;
+  const sources = isObj(d) && isObj(d.hooks) && Array.isArray(d.hooks.sources) ? (d.hooks.sources as Obj[]) : [];
+  for (const src of sources) if (typeof src.secret === 'string') src.secret = hookSecretName(String(src.name));
+  return c;
+}
+
 function segmentsMatch(pattern: readonly string[], path: readonly string[]): boolean {
   return pattern.length === path.length && pattern.every((s, i) => s === '*' || s === path[i]);
 }
@@ -150,9 +172,14 @@ export function applyParityIgnores(
           if (ig.kind === 'elements') {
             const kept = node.filter((e) => !ig.where(e));
             node.splice(0, node.length, ...kept);
+          } else if (ig.kind === 'fields') {
+            for (const e of node) if (isObj(e) && ig.where(e)) for (const f of ig.fields) delete e[f];
           } else {
+            const where = ig.where ?? (() => true);
             const by = (e: unknown) => String(isObj(e) ? e[ig.by] : e);
-            node.sort((a, b) => (by(a) < by(b) ? -1 : by(a) > by(b) ? 1 : 0));
+            const moved = node.filter((e) => where(e));
+            moved.sort((a, b) => (by(a) < by(b) ? -1 : by(a) > by(b) ? 1 : 0));
+            node.splice(0, node.length, ...node.filter((e) => !where(e)), ...moved);
           }
         }
         return;

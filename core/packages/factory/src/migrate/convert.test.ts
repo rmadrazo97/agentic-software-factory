@@ -9,10 +9,12 @@ import {
   LOCAL_VM_IMAGE,
   NEVER_CRON,
   SCAN_AGENT_STAGES,
+  urlSecretProblem,
 } from './convert.js';
 import {
   applyParityIgnores,
   foldMcpAuthMode,
+  normaliseForParity,
   normaliseLegacyServiceConfig,
   PARITY_COMMIT,
   PARITY_IGNORED_PATHS,
@@ -365,15 +367,42 @@ describe('convertLegacy: the host split (§7.1, §7.2, §7.3)', () => {
       service: service({
         apiTokenPath: '/k/cli',
         slackApiTokenPath: '/k/slack',
-        deploy: { modelKey: { file: '/k/anthropic', secretRef: 'anthropic-key' } },
+        slackTeamApiTokenPath: '/k/slack-team',
+        deploy: {
+          modelKey: { file: '/k/anthropic', secretRef: 'anthropic-key' },
+          openrouterKey: { file: '/k/openrouter', secretRef: 'openrouter-key' },
+          sandbox: { e2bUrl: 'https://e2b.example', apiKeyPath: '/k/e2b' },
+          hooks: {
+            sources: [{ name: 'pager', kind: 'alert', secret: 'pager-hs', app: 'my-app', lane: 'development' }],
+          },
+          credentials: [
+            {
+              name: 'pager-hs',
+              kind: 'hook-secret',
+              file: '/k/pager',
+              owner: 'ops',
+              rotatesOn: 'on-departure',
+              production: false,
+            },
+          ],
+        },
       }),
     });
+    // Each binding holds its own key's file: a swap between two keys of one use fails here.
     expect(r.host.secrets).toEqual({
       ANTHROPIC_API_KEY: { file: '/k/anthropic', use: 'model' },
+      OPENROUTER_API_KEY: { file: '/k/openrouter', use: 'model' },
       ASF_DOOR_CLI_TOKEN: { file: '/k/cli', use: 'door-cli' },
       ASF_DOOR_SLACK_TOKEN: { file: '/k/slack', use: 'door-slack' },
+      ASF_DOOR_SLACK_TEAM_TOKEN: { file: '/k/slack-team', use: 'door-slack-team' },
+      E2B_API_KEY: { file: '/k/e2b', use: 'sandbox' },
+      PAGER_HOOK_SECRET: { file: '/k/pager', use: 'hook' },
       GITHUB_APP_PRIVATE_KEY: { file: '/home/fake/app.pem', use: 'github-app' },
     });
+    // A model key's secretRef is a name the key route matches on, not a value: it stays in code.
+    const dep = (r.tree.factory['x-asf'] as Obj).deployment as Obj;
+    expect(dep.modelKey).toEqual({ secretRef: 'anthropic-key' });
+    expect(dep.openrouterKey).toEqual({ secretRef: 'openrouter-key' });
     expect(r.host.githubApp).toEqual({ appId: 1, clientId: 'Iv1.a' });
     expect(JSON.stringify(r.tree)).not.toContain('/k/');
   });
@@ -456,6 +485,104 @@ describe('convertLegacy: the host split (§7.1, §7.2, §7.3)', () => {
     expect(dep.accept).toEqual(deploy.accept);
     expect(r.host.consoleApiTokenPath).toBe('/k/console');
     expect(r.host).not.toHaveProperty('accept');
+    // Both are keys the profile refuses today, so convert says so (asked, Q2).
+    expect(r.notes).toContain(
+      'x-asf.deployment.pages.ours.file is written to code: the profile refuses it until a page binding exists',
+    );
+    expect(r.notes.join()).not.toMatch(/pages\.client\.file/);
+    expect(r.notes).toContain(
+      'x-asf.deployment.accept.listen is written to code: the profile refuses it until host.yaml has an accept key',
+    );
+    const quiet = convert(tree(), { service: service({ deploy: { accept: { url: 'https://accept.example' } } }) });
+    expect(quiet.notes.join()).not.toMatch(/accept\.listen|pages\./);
+  });
+
+  it.each([
+    ['userinfo', { accept: { url: 'https://user:pw@accept.example' } }, 'x-asf.deployment.accept.url', 'has userinfo'],
+    [
+      'a query token',
+      { accept: { url: 'https://accept.example/cb?token=abc' } },
+      'x-asf.deployment.accept.url',
+      'has a query',
+    ],
+    [
+      'a long opaque path segment',
+      { pages: { ours: { url: 'https://pages.example/AbCdEfGhIjKlMnOpQrStUv' } } },
+      'x-asf.deployment.pages.ours.url',
+      'has a long opaque path segment',
+    ],
+    [
+      'a dump endpoint with userinfo',
+      { dump: { bucket: 'b', endpoint: 'https://k:s@s3.example', recipients: ['age1x'] } },
+      'x-asf.deployment.dump.endpoint',
+      'has userinfo',
+    ],
+  ])('refuses a URL moved into code that has %s (§7.3), naming the path only', (_, deploy, at, why) => {
+    let err: unknown;
+    try {
+      convert(tree(), { service: service({ deploy }) });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(ConvertError);
+    const p = (err as ConvertError).problems.filter((x) => x.code === 'url-secret');
+    expect(p).toEqual([
+      { at, message: `a URL moved into code ${why} (§7.3); it may carry a secret`, code: 'url-secret' },
+    ]);
+    expect(JSON.stringify((err as ConvertError).problems)).not.toMatch(/pw@|token=abc|AbCdEf|k:s@/);
+  });
+
+  it('the URL rule passes plain URLs and short path segments', () => {
+    expect(urlSecretProblem('https://accept.example/callback')).toBeNull();
+    expect(urlSecretProblem('https://pages.example/v1/short-seg_19chars0')).toBeNull();
+    expect(urlSecretProblem('https://pages.example/a/ABCDEFGHIJKLMNOPQRST')).toBe('has a long opaque path segment');
+    expect(urlSecretProblem('not a url')).toBeNull();
+  });
+
+  it('refuses a github-app registry entry: its clientId has no home in a binding (Q1)', () => {
+    const entry = {
+      name: 'second-app',
+      kind: 'github-app',
+      clientId: 'Iv1.y',
+      file: '/k/second',
+      owner: 'ops',
+      rotatesOn: 'on-departure',
+      production: false,
+    };
+    expect(problemsOf(() => convert(tree(), { service: service({ deploy: { credentials: [entry] } }) }))).toEqual([
+      'service.yaml:deploy.credentials.second-app: a github-app registry entry: its clientId has no home in a WP6a binding (use oauth-app, or wait for the host schema)',
+    ]);
+  });
+
+  it('notes an absent deploy.mode and keeps it absent (legacy reads cloud; asked)', () => {
+    const r = convert(tree(), { service: service({ deploy: { clientWork: false } }) });
+    expect((r.tree.factory['x-asf'] as Obj).deployment).not.toHaveProperty('mode');
+    expect(r.notes.join()).toMatch(/deploy\.mode is absent: legacy reads it as cloud/);
+    const local = convert(tree(), { service: service({ deploy: { mode: 'local' } }) });
+    expect(local.notes.join()).not.toMatch(/deploy\.mode is absent/);
+  });
+
+  it('writes no host hooks block for hooks without listen, and refuses a hook kind with no signature scheme', () => {
+    const t = tree((d) => {
+      spec(d).lanes = { ...(spec(d).lanes as Obj), loud: { triggers: ['alert'], agent: 'security:log-triage' } };
+    });
+    const cred = {
+      name: 'a-secret',
+      kind: 'hook-secret',
+      file: '/k/a',
+      owner: 'ops',
+      rotatesOn: 'on-departure',
+      production: false,
+    };
+    const src = { name: 'a', kind: 'alert', secret: 'a-secret', app: 'my-app', lane: 'loud' };
+    const r = convert(t, { service: service({ deploy: { hooks: { sources: [src] }, credentials: [cred] } }) });
+    expect(r.host).not.toHaveProperty('hooks');
+    const odd = { ...src, kind: 'pager' };
+    expect(
+      problemsOf(() =>
+        convert(t, { service: service({ deploy: { hooks: { sources: [odd] }, credentials: [cred] } }) }),
+      ),
+    ).toContain('service.yaml:deploy.hooks.sources.a.kind: no signature scheme for kind pager');
   });
 
   it('writes a null proxy or sandbox as absent in host.yaml', () => {
@@ -642,6 +769,53 @@ describe('parity helpers (§1.4 item 2)', () => {
     const a = { x: 1, y: { z: [1, 2] }, k: 'secret-a' };
     const b = { x: 1, y: { z: [1, 3] }, k: 'secret-b', extra: true };
     expect(parityDiff(a, b)).toEqual(['extra', 'k', 'y.z.1']);
+  });
+
+  it('normaliseForParity keeps secret file paths and gives a hook source its binding name, on either side', () => {
+    const c = {
+      githubApp: { privateKeyPath: '/k/app.pem' },
+      deploy: { hooks: { sources: [{ name: 'alerts', secret: 'hs' }] }, modelKey: { file: '/k/m', secretRef: 'm' } },
+    };
+    const n = normaliseForParity(c) as typeof c;
+    expect(n.githubApp.privateKeyPath).toBe('/k/app.pem');
+    expect(n.deploy.modelKey.file).toBe('/k/m');
+    expect(n.deploy.hooks.sources[0]?.secret).toBe('ALERTS_HOOK_SECRET');
+    expect(c.deploy.hooks.sources[0]?.secret).toBe('hs');
+  });
+
+  it('applyParityIgnores drops listed fields of matching elements and regroups only matching elements', () => {
+    const svc = (e: unknown) => (e as Obj).kind !== 'run';
+    const ignores: ParityIgnore[] = [
+      { path: 'c', kind: 'fields', what: 'svc', fields: ['name'], where: svc, question: 'Q0: test' },
+      { path: 'c', kind: 'order', by: 'file', where: svc, question: 'Q0: test' },
+    ];
+    const v = {
+      c: [
+        { kind: 'hook-secret', name: 'x', file: 'Z' },
+        { kind: 'run', name: 'r2', file: 'R2' },
+        { kind: 'oauth-app', name: 'y', file: 'A', clientId: 'c' },
+        { kind: 'run', name: 'r1', file: 'R1' },
+      ],
+    };
+    expect(applyParityIgnores(v, 'any', ignores)).toEqual({
+      c: [
+        { kind: 'run', name: 'r2', file: 'R2' },
+        { kind: 'run', name: 'r1', file: 'R1' },
+        { kind: 'oauth-app', file: 'A', clientId: 'c' },
+        { kind: 'hook-secret', file: 'Z' },
+      ],
+    });
+  });
+
+  it('PARITY_IGNORED_PATHS sets aside only the registry facts with no home: file, kind and clientId are compared', () => {
+    const lines = PARITY_IGNORED_PATHS.filter((l) => l.path === 'service.deploy.credentials');
+    expect(lines.flatMap((l) => (l.kind === 'fields' ? l.fields : []))).toEqual([
+      'name',
+      'owner',
+      'rotatesOn',
+      'production',
+    ]);
+    expect(PARITY_IGNORED_PATHS.some((l) => l.kind === 'elements' || l.path.includes('secretRef'))).toBe(false);
   });
 
   it('applyParityIgnores removes a value, sorts an array, or drops matching elements, per entry', () => {

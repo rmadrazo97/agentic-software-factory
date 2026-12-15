@@ -91,13 +91,14 @@ export type { ParityIgnore } from './migrate/parity.js';
 export {
   applyParityIgnores,
   foldMcpAuthMode,
+  normaliseForParity,
   normaliseLegacyServiceConfig,
   PARITY_COMMIT,
   PARITY_IGNORED_PATHS,
   parityDiff,
   secretPathsToBindingNames,
 } from './migrate/parity.js';
-export { FIXED_SECRET_NAMES, SECRET_NAME_RE } from './migrate/secret-names.js';
+export { FIXED_SECRET_NAMES, SECRET_NAME_RE, SERVICE_SECRET_USE } from './migrate/secret-names.js';
 export { checkModelMap, ModelMapError, toEffectiveModelMap } from './model-map.js';
 export type { ModelMapV07, RouteSelection } from './model-route.js';
 export {

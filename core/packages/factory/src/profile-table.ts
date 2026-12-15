@@ -286,7 +286,7 @@ const repositoryXAsfRows: ProfileRow[] = [
   e('apps.*.reviews', VERBATIM),
 ];
 
-// ---- x-asf.deployment (leaves of DeploySchema plus the code-half keys of §7.1; §7.1 says where each field lives) ----
+// ---- x-asf.deployment (leaves of @asf/api CodeDeploySchema; §7.1 says where each field lives) ----
 const HOST = 'a binding or trust anchor: host.yaml (§7.1), never code';
 const SECRET = 'a secret value: a host secret binding (§7.3), never code';
 const deploymentRows: ProfileRow[] = [
@@ -305,8 +305,14 @@ const deploymentRows: ProfileRow[] = [
   r('proxy.envoyUser.gid', HOST),
   r('proxy.runRoot', HOST),
   rs('seatBox', HOST),
-  rs('modelKey', SECRET),
-  rs('openrouterKey', SECRET),
+  e(
+    'modelKey.secretRef',
+    'the name the key route matches on, not a value; the key file is a use: model binding (§7.1 row 16)',
+  ),
+  e(
+    'openrouterKey.secretRef',
+    'the name route openrouter matches on, not a value; the key file is a use: model binding (§7.1 row 16)',
+  ),
   e('modelAccount.spendLimitUsd', 'an attestation (§7.1 row 15)', { ps: true }),
   e('modelAccount.tierUsd', 'an attestation (§7.1 row 15)', { ps: true }),
   e('modelAccount.checkedOn', 'an attestation (§7.1 row 15)', { ps: true }),

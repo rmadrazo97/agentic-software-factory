@@ -84,3 +84,5 @@ x-asf:
         promptLogging: off
         responseCache: off
         zdr: true
+    openrouterKey:
+      secretRef: openrouter-key

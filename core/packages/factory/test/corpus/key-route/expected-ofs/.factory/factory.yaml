@@ -90,3 +90,5 @@ x-asf:
     meter:
       usage:
         anthropic: true
+    modelKey:
+      secretRef: anthropic-key

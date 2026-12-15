@@ -1,4 +1,6 @@
-// plan-ofs WP2c (§5, §7.1, §11.1 steps 3–5): the pure legacy → OFS converter, host split included.
+// plan-ofs WP2c (§5, §7.1, §11.1 step 4): the pure legacy → OFS converter, host split included.
+// It is not §11.1 step 3's whole-tree secret scan (S19; `factory migrate --write` must run that
+// first, WP6c). It does apply §7.3's URL rule to every URL it moves into code.
 //
 // Input: the parsed legacy `.factory/` documents (factory.yaml, policies/local.yaml, models.yaml),
 // the other `.factory/` files as text, and the raw parsed `service.yaml` plus setup's state
@@ -90,6 +92,8 @@ export interface ConvertProblem {
   /** Where: `service.yaml:deploy.ask.model`, `factory.yaml:spec.lanes.x`, … */
   at: string;
   message: string;
+  /** `url-secret`: a URL that would move into code breaks §7.3's URL rule. Absent: a plain refusal. */
+  code?: 'url-secret';
 }
 
 /** The legacy input has something the OFS tree cannot carry without changing behaviour. */
@@ -169,9 +173,35 @@ function originOf(url: string): string {
 
 class Problems {
   readonly list: ConvertProblem[] = [];
-  add(at: string, message: string): void {
-    this.list.push({ at, message });
+  add(at: string, message: string, code?: ConvertProblem['code']): void {
+    this.list.push(code ? { at, message, code } : { at, message });
   }
+}
+
+/** §7.3: a URL in code holds no userinfo, no query, and no path segment of ≥20 `[A-Za-z0-9_-]`. */
+export function urlSecretProblem(value: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(value);
+  } catch {
+    return null;
+  }
+  if (u.username !== '' || u.password !== '') return 'has userinfo';
+  if (u.search !== '') return 'has a query';
+  if (u.pathname.split('/').some((seg) => /^[A-Za-z0-9_-]{20,}$/.test(seg))) return 'has a long opaque path segment';
+  return null;
+}
+
+/** Every string under `value` that is a URL (`<scheme>://…`), with its dotted path. */
+function urlsIn(value: unknown, at: string, out: [string, string][] = []): [string, string][] {
+  if (typeof value === 'string') {
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) out.push([at, value]);
+  } else if (Array.isArray(value)) {
+    for (const [i, v] of value.entries()) urlsIn(v, `${at}[${i}]`, out);
+  } else if (value !== null && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) urlsIn(v, `${at}.${k}`, out);
+  }
+  return out;
 }
 
 /** WP6a's binding of a service-secret registry entry: the file, the use, and a client ID. */
@@ -338,6 +368,15 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
       problems.add(`service.yaml:deploy.credentials.${name}`, `unknown registry kind ${String(kind)}`);
       continue;
     }
+    if (kind === 'github-app') {
+      // The accept page reads this entry's clientId; WP6a's binding holds a clientId only for
+      // oauth-app and slack-oauth, so the entry cannot move without losing it (asked, Q1).
+      problems.add(
+        `service.yaml:deploy.credentials.${name}`,
+        'a github-app registry entry: its clientId has no home in a WP6a binding (use oauth-app, or wait for the host schema)',
+      );
+      continue;
+    }
     // A hook secret named by a source is bound under the source's name (below).
     if (kind === 'hook-secret' && hookSecretNames.has(name)) continue;
     bind(serviceSecretName(name), bindingOfServiceEntry(c, use));
@@ -376,16 +415,18 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
     problems.add('models.yaml:plan', `plan ${String(plan)}: only seat and api derive a harness auth (§5.5)`);
     auth = { source: 'environment' };
   }
+  const modelKeyRefs: Obj = {};
   for (const [key, fixed] of [
     ['modelKey', FIXED_SECRET_NAMES.modelKey],
     ['openrouterKey', FIXED_SECRET_NAMES.openrouterKey],
   ] as const) {
     const k = deploy[key];
     if (!isObj(k)) continue;
-    // WP6a: a binding names exactly one of file, env and secretRef; the legacy key has a file and a
-    // registry secretRef, so the file is the binding and the secretRef is not kept (asked).
+    // The file is the binding. The legacy `secretRef` is a name, not a value (the SDS name the key
+    // route's lease and `deploy.openrouter.secretRef` match on), so it stays code:
+    // `x-asf.deployment.<key>.secretRef` (a WP6a binding's own `secretRef` is a value location).
     bind(fixed.name, { file: k.file as string, use: 'model' });
-    if (has(k, 'secretRef')) notes.push(`deploy.${key}.secretRef is not kept: the binding is the file`);
+    if (has(k, 'secretRef')) modelKeyRefs[key] = { secretRef: k.secretRef };
   }
 
   // ---- apps → repositories (§5.1, §5.2) ----
@@ -526,8 +567,16 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
     const w: Obj = {};
     if (auth === 'token') w.authMode = 'token';
     else {
+      const scheme = SIGNATURE_SCHEMES[String(s.kind)];
+      if (scheme === undefined) {
+        problems.add(
+          `service.yaml:deploy.hooks.sources.${name}.kind`,
+          `no signature scheme for kind ${String(s.kind)}`,
+        );
+        continue;
+      }
       w.authMode = 'signature';
-      w.signatureScheme = SIGNATURE_SCHEMES[String(s.kind)];
+      w.signatureScheme = scheme;
     }
     const secret = hookSecretName(name);
     w.secretName = secret;
@@ -582,17 +631,36 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
   // ---- x-asf.deployment (rows 10–31) ----
   const deployment: Obj = {};
   put(deployment, 'mode', deploy.mode);
+  // Row 10 is verbatim; a legacy absent mode reads as cloud, but §7.1a takes a fresh start's mode
+  // from the host's capability, so the absence is flagged (asked; writing `cloud` would need a
+  // parity ignore line).
+  if (!has(deploy, 'mode')) {
+    notes.push('deploy.mode is absent: legacy reads it as cloud; x-asf.deployment.mode stays absent (§7.1 row 10)');
+  }
   put(deployment, 'clientWork', deploy.clientWork);
   put(deployment, 'environment', service.environment);
   if (isObj(deploy.proxy)) deployment.proxy = { envoyDigest: deploy.proxy.envoyDigest };
   for (const k of ['modelAccount', 'meter', 'openrouter']) put(deployment, k, clone(deploy[k]));
+  for (const [k, v] of Object.entries(modelKeyRefs)) deployment[k] = v;
   if (has(deploy, 'credentials')) deployment.credentials = runCredentials;
   put(deployment, 'dump', clone(deploy.dump));
   // Row 20, as WP6a landed it: verbatim (the token file paths too; §7.3 has no page use, asked).
   put(deployment, 'pages', clone(deploy.pages));
+  for (const side of ['ours', 'client']) {
+    if (isObj(deploy.pages) && has(objOf(deploy.pages[side]), 'file')) {
+      notes.push(
+        `x-asf.deployment.pages.${side}.file is written to code: the profile refuses it until a page binding exists`,
+      );
+    }
+  }
   for (const k of ['tracker', 'channel', 'image', 'depWatch']) put(deployment, k, clone(deploy[k]));
   // Row 28: verbatim, `listen` too (WP6a's host.yaml has no accept key).
   put(deployment, 'accept', clone(deploy.accept));
+  if (isObj(deploy.accept) && has(deploy.accept, 'listen')) {
+    notes.push(
+      'x-asf.deployment.accept.listen is written to code: the profile refuses it until host.yaml has an accept key',
+    );
+  }
   if (isObj(deploy.redactor)) deployment.redactor = without(clone(deploy.redactor), ['url', 'anonymizerUrl']);
   const spike = objOf(service.spikeS3);
   if (has(spike, 'settingsMayLoadMidRun')) deployment.spikeS3 = { settingsMayLoadMidRun: spike.settingsMayLoadMidRun };
@@ -710,7 +778,7 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
   if (isObj(deploy.proxy)) hostDoc.proxy = without(clone(deploy.proxy), ['envoyDigest']);
   if (isObj(sb) && has(sb, 'e2bUrl')) hostDoc.sandbox = { e2bUrl: sb.e2bUrl };
   put(hostDoc, 'listen', clone(deploy.listen));
-  if (isObj(deploy.hooks)) hostDoc.hooks = { listen: clone(deploy.hooks.listen) };
+  if (isObj(deploy.hooks) && has(deploy.hooks, 'listen')) hostDoc.hooks = { listen: clone(deploy.hooks.listen) };
   put(hostDoc, 'consoleApiTokenPath', service.consoleApiTokenPath);
   if (isObj(deploy.redactor)) {
     const r: Obj = {};
@@ -757,6 +825,21 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
         ? { key, becomes: 'code' as const, destination: SETUP_KEYS_TO_CODE[key] as string }
         : { key, becomes: 'binding' as const, destination: 'kept: a binding answer' },
     );
+
+  // §7.3's URL rule over everything this moves from the host into code (S19 scans the whole tree).
+  const moved: [string, unknown][] = [
+    ['x-asf.deployment', deployment],
+    ['x-asf.operations', operations],
+    ['integrations', integrations],
+    ['runners/sandbox.yaml x-asf', runnerDoc['x-asf']],
+    ...Object.entries(webhooks).map(([n, w]): [string, unknown] => [`webhooks/${n}.yaml x-asf`, w['x-asf']]),
+  ];
+  for (const [root, v] of moved) {
+    for (const [at, url] of urlsIn(v, root)) {
+      const why = urlSecretProblem(url);
+      if (why) problems.add(at, `a URL moved into code ${why} (§7.3); it may carry a secret`, 'url-secret');
+    }
+  }
 
   if (problems.list.length > 0) throw new ConvertError(problems.list);
   return {

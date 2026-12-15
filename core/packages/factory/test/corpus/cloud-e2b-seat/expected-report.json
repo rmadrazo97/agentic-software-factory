@@ -1,5 +1,9 @@
 {
   "removed": ["factory.yaml", "models.yaml", "policies/local.yaml"],
   "setupState": [],
-  "notes": ["service-secret registry entries: owner, rotatesOn and production are not kept (no home in host.yaml)"]
+  "notes": [
+    "service-secret registry entries: owner, rotatesOn and production are not kept (no home in host.yaml)",
+    "x-asf.deployment.pages.client.file is written to code: the profile refuses it until a page binding exists",
+    "x-asf.deployment.accept.listen is written to code: the profile refuses it until host.yaml has an accept key"
+  ]
 }

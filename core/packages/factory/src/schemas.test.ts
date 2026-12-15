@@ -1,14 +1,7 @@
 // plan-ofs WP2a (§6.3): the x-asf schemas. They compile with Ajv 2020, every object is closed
 // (`additionalProperties: false`) with no nested `x-` key, the §4.2 example blocks validate, and the
 // x-asf definitions that came from zod match the zod schemas copied into `@asf/api` `deploy.ts`.
-import {
-  ChatDeployConfigSchema,
-  ClientSecretSchema,
-  DeploySchema,
-  RunCredentialSchema,
-  SecretNameSchema,
-  TokenSecretSchema,
-} from '@asf/api';
+import { ChatDeployConfigSchema, CodeDeploySchema, DeploySchema } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { checkXAsf, DEPLOYMENT_SCHEMA_FILE, readXAsfSchema, X_ASF_SCHEMA_FILES, xAsfAjv } from './schemas.js';
@@ -124,34 +117,6 @@ describe('plan-ofs §6.3: the x-asf schema files', () => {
   });
 });
 
-/**
- * WP2c: what `x-asf.deployment` holds beyond today's DeploySchema, per §7.1: `environment` (row 10)
- * and `spikeS3.settingsMayLoadMidRun` (row 35), top-level `service.yaml` keys today, and a run
- * credential's `secret` (row 18) in place of its `file`. The service-secret entries keep their
- * legacy shape so the profile table can name (and refuse) their fields. The cross-field refinements
- * of DeploySchema have no JSON Schema form, so the shape is enough here.
- */
-const CODE_HALF_DEPLOY = z
-  .object({
-    ...DeploySchema.shape,
-    environment: z.enum(['production', 'pilot', 'local']).optional(),
-    spikeS3: z.object({ settingsMayLoadMidRun: z.boolean().optional() }).strict().optional(),
-    credentials: z
-      .array(
-        z.union([
-          RunCredentialSchema.extend({
-            file: RunCredentialSchema.shape.file.optional(),
-            secret: SecretNameSchema.optional(),
-          }),
-          ClientSecretSchema,
-          TokenSecretSchema,
-        ]),
-      )
-      .max(64)
-      .optional(),
-  })
-  .strict();
-
 describe('plan-ofs §6.3: the zod schemas copied into @asf/api deploy.ts match the x-asf definitions', () => {
   it.skipIf(process.env.UPDATE_DEPLOYMENT_SCHEMA !== '1')(
     'writes deployment.schema.json (UPDATE_DEPLOYMENT_SCHEMA=1)',
@@ -159,15 +124,15 @@ describe('plan-ofs §6.3: the zod schemas copied into @asf/api deploy.ts match t
       const { writeFileSync } = await import('node:fs');
       const { X_ASF_SCHEMA_DIR } = await import('./schemas.js');
       const json = JSON.parse(
-        JSON.stringify(z.toJSONSchema(CODE_HALF_DEPLOY, { unrepresentable: 'any', io: 'input' })),
+        JSON.stringify(z.toJSONSchema(CodeDeploySchema, { unrepresentable: 'any', io: 'input' })),
       );
       writeFileSync(new URL(DEPLOYMENT_SCHEMA_FILE, X_ASF_SCHEMA_DIR), `${JSON.stringify(json, null, 2)}\n`);
     },
   );
 
-  it('deployment.schema.json is the JSON Schema of the @asf/api DeploySchema plus the code-half keys of §7.1 (generated, docs only)', () => {
+  it('deployment.schema.json is the JSON Schema of the @asf/api CodeDeploySchema (DeploySchema plus the code-half keys of §7.1; generated, docs only)', () => {
     expect(readXAsfSchema(DEPLOYMENT_SCHEMA_FILE)).toEqual(
-      JSON.parse(JSON.stringify(z.toJSONSchema(CODE_HALF_DEPLOY, { unrepresentable: 'any', io: 'input' }))),
+      JSON.parse(JSON.stringify(z.toJSONSchema(CodeDeploySchema, { unrepresentable: 'any', io: 'input' }))),
     );
   });
 

@@ -74,3 +74,5 @@ x-asf:
       tierUsd: 400
       checkedOn: 2026-11-30
       dedicated: true
+    modelKey:
+      secretRef: anthropic-key

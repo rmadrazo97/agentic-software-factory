@@ -22,7 +22,9 @@ import {
   checkLayout,
   checkProfile,
   checkXAsf,
+  FIXED_SECRET_NAMES,
   type ProfileDocId,
+  SERVICE_SECRET_USE,
   type XAsfSchemaFile,
 } from '@asf/factory';
 import { loadOfsTree, memoryTreeFs, type OfsTree } from '@asf/ofs';
@@ -213,8 +215,9 @@ export const hookRegistryStandIn = (binding: string): string => binding.toLowerC
  * file where the legacy key named a path, and the code half's settings under their legacy keys.
  * The result goes through the same `loadServiceConfig` and normalisation as the legacy file, so
  * defaults apply alike. What WP6b's merge must do; written only as far as the corpus needs.
- * Two values the OFS side cannot give back get a stand-in, and parity sets both aside (Q2):
- * a model key's `secretRef`, and a hook source's registry name (its `secret`).
+ * The values the OFS side cannot give back get a stand-in, and parity sets them aside (Q1): a
+ * service-secret entry's name, owner, rotatesOn and production (rebuilt from its binding: file,
+ * kind from use, clientId), and a hook source's registry name (its `secret`, normalised).
  */
 export function mergeForParity(
   settings: CodeSettings,
@@ -223,17 +226,16 @@ export function mergeForParity(
 ): { host: HostConfig; service: Obj } {
   const host = HostConfigSchema.parse(hostRaw);
   const raw = hostRaw as Obj;
-  const fileOfUse = (use: string): string | undefined => Object.values(host.secrets).find((b) => b.use === use)?.file;
   const fileOf = (name: string): string | undefined => host.secrets[name]?.file;
   const xa = isObj(factory['x-asf']) ? factory['x-asf'] : {};
   const out: Obj = {};
   for (const k of ['controlRepo', 'owner', 'oauth', 'identityApp', 'workerId', 'postgres', 'ports'])
     put(out, k, raw[k]);
-  out.githubApp = { ...(raw.githubApp as Obj), privateKeyPath: fileOfUse('github-app') };
+  out.githubApp = { ...(raw.githubApp as Obj), privateKeyPath: fileOf(FIXED_SECRET_NAMES.githubAppPrivateKey.name) };
   for (const k of ['harnessBinaryPath', 'mirrorRoot', 'packCacheDir', 'vm', 'consoleApiTokenPath']) put(out, k, raw[k]);
-  put(out, 'apiTokenPath', fileOfUse('door-cli'));
-  put(out, 'slackApiTokenPath', fileOfUse('door-slack'));
-  put(out, 'slackTeamApiTokenPath', fileOfUse('door-slack-team'));
+  put(out, 'apiTokenPath', fileOf(FIXED_SECRET_NAMES.apiTokenPath.name));
+  put(out, 'slackApiTokenPath', fileOf(FIXED_SECRET_NAMES.slackApiTokenPath.name));
+  put(out, 'slackTeamApiTokenPath', fileOf(FIXED_SECRET_NAMES.slackTeamApiTokenPath.name));
   const ops = (settings.operations ?? {}) as Obj;
   put(out, 'dailyRunCap', ops.dailyRunCap);
   if (ops.liveSteps !== undefined) out.run = { maxLiveSteps: ops.liveSteps };
@@ -251,17 +253,20 @@ export function mergeForParity(
   if (settings.sandbox) {
     const sb: Obj = { ...structuredClone(settings.sandbox) };
     if (host.sandbox) sb.e2bUrl = host.sandbox.e2bUrl;
-    put(sb, 'apiKeyPath', fileOfUse('sandbox'));
+    put(sb, 'apiKeyPath', fileOf(FIXED_SECRET_NAMES.e2bApiKey.name));
     d.sandbox = sb;
   }
   if (host.proxy) d.proxy = { ...structuredClone(host.proxy), ...((dep.proxy as Obj | undefined) ?? {}) };
   put(d, 'seatBox', raw.seatBox);
   put(d, 'organisation', raw.organisation);
   for (const k of ['modelAccount', 'meter', 'openrouter']) put(d, k, dep[k]);
-  const key = fileOf('ANTHROPIC_API_KEY');
-  if (key) d.modelKey = { file: key, secretRef: 'parity-stand-in' };
-  const orKey = fileOf('OPENROUTER_API_KEY');
-  if (orKey) d.openrouterKey = { file: orKey, secretRef: 'parity-stand-in' };
+  for (const [k, fixed] of [
+    ['modelKey', FIXED_SECRET_NAMES.modelKey],
+    ['openrouterKey', FIXED_SECRET_NAMES.openrouterKey],
+  ] as const) {
+    const file = fileOf(fixed.name);
+    if (file) d[k] = { file, ...((dep[k] as Obj | undefined) ?? {}) };
+  }
   if (settings.harnessDigests) d.harness = { digests: structuredClone(settings.harnessDigests) };
   const credentials: Obj[] = [];
   for (const c of (dep.credentials as Obj[] | undefined) ?? []) {
@@ -286,6 +291,24 @@ export function mergeForParity(
     });
     return s;
   });
+  // A service-secret registry entry is a binding (row 18): rebuilt from its file, use and clientId.
+  const kindOfUse = new Map(Object.entries(SERVICE_SECRET_USE).map(([kind, use]) => [use, kind]));
+  const fixedNames = new Set<string>(Object.values(FIXED_SECRET_NAMES).map((f) => f.name));
+  const sourceBindings = new Set((settings.hookSources ?? []).map((src) => String(src.secret)));
+  for (const [bname, b] of Object.entries(host.secrets)) {
+    if (fixedNames.has(bname) || sourceBindings.has(bname) || b.use === 'run') continue;
+    const kind = kindOfUse.get(b.use);
+    if (kind === undefined) continue;
+    credentials.push({
+      name: bname.toLowerCase().replace(/_/g, '-'),
+      kind,
+      file: b.file,
+      ...(b.clientId === undefined ? {} : { clientId: b.clientId }),
+      owner: 'parity',
+      rotatesOn: 'on-departure',
+      production: false,
+    });
+  }
   if (Array.isArray(dep.credentials) || credentials.length > 0) d.credentials = credentials;
   for (const k of ['dump', 'pages', 'tracker']) put(d, k, dep[k]);
   put(d, 'listen', raw.listen);
@@ -307,7 +330,7 @@ export function mergeForParity(
   if (Object.keys(d).length > 0) {
     // convert writes a null sandbox or proxy as absent (WP6a's keys are never null); the legacy
     // loader turns absent into null in local mode only, so in cloud mode this stand-in writes the
-    // null back (an assumption for WP6b's merge, asked as Q9).
+    // null back (an assumption for WP6b's merge, asked as Q7).
     if (dep.mode !== 'local') for (const k of ['sandbox', 'proxy']) if (!Object.hasOwn(d, k)) d[k] = null;
     out.deploy = d;
   }

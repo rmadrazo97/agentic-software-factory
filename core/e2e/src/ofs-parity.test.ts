@@ -1,7 +1,7 @@
 // plan-ofs §1.4 item 2, §14.1 (WP2c): parity over the whole corpus. For every entry the pair
 // (EffectiveConfig, the full parsed service config) from the legacy inputs deep-equals the pair from
-// the migrated inputs, after the two legacy-side normalisations and `PARITY_IGNORED_PATHS` (each
-// line of which names the owner question that would remove it). An entry the legacy loader refuses
+// the migrated inputs, after `normaliseForParity` on both sides (secret file paths are compared as
+// paths) and `PARITY_IGNORED_PATHS` (each line of which names the owner question that would remove it). An entry the legacy loader refuses
 // is refused on the OFS side too.
 //
 // Both sides load at the fake commit. The OFS side's locked packs are the legacy side's (lock v2
@@ -10,7 +10,7 @@ import {
   applyParityIgnores,
   codeSettingsFromOfs,
   effectiveFromOfs,
-  normaliseLegacyServiceConfig,
+  normaliseForParity,
   PARITY_COMMIT,
   PARITY_IGNORED_PATHS,
   parityDiff,
@@ -36,15 +36,17 @@ type Obj = Record<string, unknown>;
  * (WP2a) refuses a key the host split (WP6a) puts in code. Each names its owner question; the
  * entry's EffectiveConfig is still compared (A4 and A5 run on the tree as loaded).
  */
-const PENDING_PROFILE_ERRORS: Readonly<Record<string, string>> = {
-  'unsupported-in-profile factory.yaml x-asf.deployment.pages.ours.file':
-    'Q2: a page token file path stays in code (no page use in §7.3, no host key in WP6a); the profile refuses it, rightly',
-  'unsupported-in-profile factory.yaml x-asf.deployment.pages.client.file':
-    'Q2: a page token file path stays in code (no page use in §7.3, no host key in WP6a); the profile refuses it, rightly',
-  'unsupported-in-profile factory.yaml x-asf.deployment.accept.listen.host':
-    'Q2: accept.listen is a listener address (host, like hooks.listen), but WP6a has no host accept key',
-  'unsupported-in-profile factory.yaml x-asf.deployment.accept.listen.port':
-    'Q2: accept.listen is a listener address (host, like hooks.listen), but WP6a has no host accept key',
+const PENDING_PROFILE_ERRORS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'cloud-e2b-seat': {
+    'unsupported-in-profile factory.yaml x-asf.deployment.pages.ours.file':
+      'Q2: a page token file path stays in code (no page use in §7.3, no host key in WP6a); the profile refuses it, rightly',
+    'unsupported-in-profile factory.yaml x-asf.deployment.pages.client.file':
+      'Q2: a page token file path stays in code (no page use in §7.3, no host key in WP6a); the profile refuses it, rightly',
+    'unsupported-in-profile factory.yaml x-asf.deployment.accept.listen.host':
+      'Q2: accept.listen is a listener address (host, like hooks.listen), but WP6a has no host accept key',
+    'unsupported-in-profile factory.yaml x-asf.deployment.accept.listen.port':
+      'Q2: accept.listen is a listener address (host, like hooks.listen), but WP6a has no host accept key',
+  },
 };
 
 /**
@@ -71,7 +73,7 @@ describe.each(corpusNames())('parity: corpus entry %s', (name) => {
 
   it('the migrated tree loads (O1–O5, A1–A3) with no error but the pending profile rows', () => {
     expect(ofs.tree).not.toBeNull();
-    expect(ofs.errors.filter((d) => !Object.hasOwn(PENDING_PROFILE_ERRORS, d))).toEqual([]);
+    expect(ofs.errors.filter((d) => !Object.hasOwn(PENDING_PROFILE_ERRORS[name] ?? {}, d))).toEqual([]);
   });
 
   it('EffectiveConfig: legacy and migrated are equal, or both refuse', () => {
@@ -99,14 +101,14 @@ describe.each(corpusNames())('parity: corpus entry %s', (name) => {
     ).toEqual([]);
   });
 
-  it('the full parsed service config: legacy (normalised) and code half + host.yaml are equal', async () => {
+  it('the full parsed service config: legacy and code half + host.yaml are equal (secret file paths included)', async () => {
     if (!ofs.tree) throw new Error('the migrated tree does not load');
     // Every entry, refused trees too: the code half is read without A4 (`codeSettingsFromOfs`).
     const settings = codeSettingsFromOfs(ofs.tree);
-    const a = normaliseLegacyServiceConfig(await loadServiceConfig(privateFile(e.serviceText), FAKE_HOME));
+    const a = normaliseForParity(await loadServiceConfig(privateFile(e.serviceText), FAKE_HOME));
     const factory = parse(ofsFiles.get('factory.yaml') ?? '') as Obj;
     const { service } = mergeForParity(settings, factory, e.hostRaw);
-    const merged = normaliseLegacyServiceConfig(await loadServiceConfig(privateFile(stringify(service)), FAKE_HOME));
+    const merged = normaliseForParity(await loadServiceConfig(privateFile(stringify(service)), FAKE_HOME));
     expect(parityDiff(applyParityIgnores({ service: a }, name), applyParityIgnores({ service: merged }, name))).toEqual(
       [],
     );
@@ -116,7 +118,8 @@ describe.each(corpusNames())('parity: corpus entry %s', (name) => {
 describe('parity: the set-aside differences', () => {
   it('every PARITY_IGNORED_PATHS line and pending profile row names an owner question', () => {
     for (const ig of PARITY_IGNORED_PATHS) expect(ig.question).toMatch(/^Q\d+: /);
-    for (const q of Object.values(PENDING_PROFILE_ERRORS)) expect(q).toMatch(/^Q\d+: /);
+    for (const rows of Object.values(PENDING_PROFILE_ERRORS))
+      for (const q of Object.values(rows)) expect(q).toMatch(/^Q\d+: /);
     for (const q of Object.values(PENDING_REFUSALS)) expect(q).toMatch(/^WP\d+: /);
   });
 });
