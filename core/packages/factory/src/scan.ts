@@ -1,0 +1,154 @@
+// plan-ofs §7.3 (A3 `scan.ts`), §10 S19, §11.1 step 3 (WP6c): no secret values anywhere in the tree.
+// The fixed secret-scan rules of the service's onboarding scan (`SV/onboard/secrets.ts`
+// `SECRET_RULES`, copied here because `@asf/factory` never imports `@asf/service`; an e2e test keeps
+// the two lists equal) run over every string leaf, every mapping key and every body of the tree,
+// `x-asf` included. §7.3's URL rule runs over every string that is a URL. The secret-name slots are
+// exempt from both, and only they; their values must be secret names.
+//
+// A hit is reported with its file, its path and the rule, never the value. `redactSecrets` is for a
+// caller that prints text which may hold one (a refusal message that quotes an input).
+//
+// WP6c runs this in `factory migrate` before anything is written (§11.1 step 3). Wiring it into the
+// service's apply (A3) is not part of WP6c (asked in the WP6c PR).
+import { diag, type FactoryDiagnostic } from './diagnostics.js';
+
+/**
+ * Rule and extended regular expression, matched per line: the same lines as `SECRET_RULES` in
+ * `core/packages/service/src/onboard/secrets.ts` (and the core pack's `secret-scan` script).
+ */
+export const SECRET_SCAN_RULES: readonly (readonly [rule: string, pattern: string])[] = [
+  ['private-key', '-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----'],
+  ['cloud-access-key', '(AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}'],
+  ['forge-token', '(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}|glpat-[A-Za-z0-9_-]{20,})'],
+  ['chat-token', '(xox[abposr]-[A-Za-z0-9-]{10,}|xapp-[0-9]+-[A-Za-z0-9-]{10,})'],
+  ['model-api-key', '(sk-ant-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,})'],
+  ['cloud-api-key', 'AIza[0-9A-Za-z_-]{35}'],
+  ['payment-live-key', '(sk|rk)_live_[0-9A-Za-z]{20,}'],
+  ['package-token', 'npm_[A-Za-z0-9]{36}'],
+];
+
+const COMPILED = SECRET_SCAN_RULES.map(([rule, pattern]) => ({ rule, re: new RegExp(pattern) }));
+const GLOBAL = SECRET_SCAN_RULES.map(([, pattern]) => new RegExp(pattern, 'g'));
+
+/** §7.3: the value of a secret-name slot. */
+export const SECRET_NAME_VALUE = /^[A-Z][A-Z0-9_]*$/;
+
+/** The first rule that matches any line of `text`, or null. */
+export function secretRuleOf(text: string): string | null {
+  for (const line of text.split('\n')) {
+    for (const { rule, re } of COMPILED) if (re.test(line)) return rule;
+  }
+  return null;
+}
+
+/** `text` with every match of a rule replaced by `[secret]` (for printing a message that quotes input). */
+export function redactSecrets(text: string): string {
+  let out = text;
+  for (const re of GLOBAL) out = out.replace(re, '[secret]');
+  return out;
+}
+
+/** A run of 20 or more characters a token is made of. */
+const OPAQUE_RUN = /[A-Za-z0-9_-]{20,}/;
+
+/**
+ * §7.3's URL rule, read fail-closed (WP2c #199 Q16): a URL in code holds no userinfo, no query, no
+ * fragment, and no run of ≥20 `[A-Za-z0-9_-]` in its path, also when the run is split into
+ * segments by `/` or `.`, or by percent-escapes (`/abcdefghij.klmnopqrstuv`,
+ * `/abcdefghij/klmnopqrstuv`). Null: the URL passes, or the string is not a URL.
+ */
+export function urlSecretProblem(value: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(value);
+  } catch {
+    return null;
+  }
+  if (u.username !== '' || u.password !== '') return 'has userinfo';
+  if (u.search !== '' || value.includes('?')) return 'has a query';
+  if (u.hash !== '' || value.includes('#')) return 'has a fragment';
+  const joined = u.pathname.replace(/%[0-9A-Fa-f]{2}|[/.]/g, '');
+  if (OPAQUE_RUN.test(joined)) return 'has a long opaque path (≥20 token characters, separators ignored)';
+  return null;
+}
+
+/** A string that is a URL (`<scheme>://…`). */
+const isUrl = (s: string): boolean => /^[a-z][a-z0-9+.-]*:\/\//i.test(s);
+
+/** One document of the tree: the parsed YAML (or a resource's frontmatter) and a resource body. */
+export interface ScanDoc {
+  /** The path relative to the OFS root (`factory.yaml`, `automations/a/automation.md`, `skills/s/SKILL.md`). */
+  readonly file: string;
+  /** The parsed document or frontmatter; absent for a plain text file. */
+  readonly value?: unknown;
+  /** A markdown resource's body, or a text file's whole content. */
+  readonly body?: string;
+}
+
+/**
+ * §7.3: the secret-name slots, and only they, are exempt (their values must be names). Each is a
+ * file pattern and a dotted path in which `[]` stands for any array index.
+ */
+export const SECRET_NAME_SLOTS: readonly (readonly [file: RegExp, path: string])[] = [
+  [/^factory\.yaml$/, 'secrets[]'],
+  [/^factory\.yaml$/, 'workerDefaults.secrets[]'],
+  [/^factory\.yaml$/, 'workerDefaults.harness.auth.secretName'],
+  [/^factory\.yaml$/, 'x-asf.deployment.credentials[].secret'],
+  [/^webhooks\/[^/]+\.yaml$/, 'secretName'],
+];
+
+const slotOf = (path: string): string => path.replace(/\[\d+\]/g, '[]');
+const isNameSlot = (file: string, path: string): boolean =>
+  SECRET_NAME_SLOTS.some(([f, p]) => f.test(file) && p === slotOf(path));
+
+const hit = (file: string, path: string, why: string): FactoryDiagnostic =>
+  diag(
+    'secret-in-tree',
+    file,
+    `${path === '' ? 'the file' : path} ${why}; a secret value may not be in the tree (§7.3)`,
+    'name the secret instead and bind the name to its value in host.yaml secrets',
+    { path },
+  );
+
+function walk(file: string, value: unknown, path: string, out: FactoryDiagnostic[]): void {
+  if (typeof value === 'string') {
+    if (isNameSlot(file, path)) {
+      if (!SECRET_NAME_VALUE.test(value)) out.push(hit(file, path, 'is a secret-name slot that holds no secret name'));
+      return;
+    }
+    const rule = secretRuleOf(value);
+    if (rule) out.push(hit(file, path, `matches the secret rule ${rule}`));
+    else if (isUrl(value)) {
+      const why = urlSecretProblem(value);
+      if (why) out.push(hit(file, path, `is a URL that ${why}`));
+    }
+  } else if (Array.isArray(value)) {
+    value.forEach((v, i) => walk(file, v, `${path}[${i}]`, out));
+  } else if (value !== null && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      // A key that is a secret is never part of a reported path: `<key>` stands for it.
+      const rule = secretRuleOf(k);
+      const at = `${path === '' ? '' : `${path}.`}${rule ? '<key>' : k}`;
+      if (rule) out.push(hit(file, at, `is a key that matches the secret rule ${rule}`));
+      walk(file, v, at, out);
+    }
+  }
+}
+
+/**
+ * §7.3 over the documents of a tree: every string leaf and key of each document, and every body
+ * line. One `secret-in-tree` error per hit, naming the file and path (or body line), never the value.
+ */
+export function scanTreeDocs(docs: readonly ScanDoc[]): FactoryDiagnostic[] {
+  const out: FactoryDiagnostic[] = [];
+  for (const d of docs) {
+    if (d.value !== undefined) walk(d.file, d.value, '', out);
+    if (d.body !== undefined) {
+      d.body.split('\n').forEach((line, i) => {
+        const rule = secretRuleOf(line);
+        if (rule) out.push(hit(d.file, `body line ${i + 1}`, `matches the secret rule ${rule}`));
+      });
+    }
+  }
+  return out;
+}

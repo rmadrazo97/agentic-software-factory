@@ -546,8 +546,11 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
       problems.add(`service.yaml:deploy.schedules.${s}`, 'names no schedule lane: the OFS tree cannot keep it');
     }
   }
-  if (has(deploy, 'ask')) {
-    const ask = deploy.ask;
+  // Row 30. Legacy `ask` left out means on (`DeployAskConfigSchema`), and the OFS service reads "no
+  // enabled ask automation" as off (§6.6, WP6b #204 Q4), so an absent `ask` (or no `deploy` block at
+  // all) is written as an enabled automation, like `{}` (WP2c #199 Q9, settled by WP6b).
+  {
+    const ask = has(deploy, 'ask') ? deploy.ask : {};
     if (has(automations, ASK_AUTOMATION)) {
       problems.add('factory.yaml:spec.lanes.ask', `a lane named ${ASK_AUTOMATION} collides with the Ask automation`);
     } else if (ask === false || (isObj(ask) && Object.keys(ask).length === 0)) {

@@ -299,7 +299,11 @@ describe('convertLegacy: automations (§5.1, §6.6)', () => {
   });
 
   it.each([
-    ['absent', undefined, undefined],
+    [
+      'absent',
+      undefined,
+      { triggers: [{ provider: 'asf', event: 'question_asked' }], stage: 'ask', 'x-asf': { lane: 'ask' } },
+    ],
     ['{}', {}, { triggers: [{ provider: 'asf', event: 'question_asked' }], stage: 'ask', 'x-asf': { lane: 'ask' } }],
     [
       'false',

@@ -139,11 +139,14 @@ export function secretPathsToBindingNames(config: unknown): unknown {
  * would hide a swapped binding): `spikeS3.mcpAuthMode` folded (normalisation 1), and a hook
  * source's `secret` (a registry name the OFS side cannot give back) replaced by the source's
  * binding name. Secret file paths stay paths, so each binding's file is compared where it lands.
+ * WP6c: `deploy.ask: {}` is dropped, because `{}` and a left-out `ask` are one value to the service
+ * (`DeployAskConfigSchema`: Ask on); the start merge writes an enabled ask automation as left out.
  */
 export function normaliseForParity(config: unknown): unknown {
   const c = foldMcpAuthMode(config);
   if (!isObj(c)) return c;
   const d = c.deploy;
+  if (isObj(d) && isObj(d.ask) && Object.keys(d.ask).length === 0) delete d.ask;
   const sources = isObj(d) && isObj(d.hooks) && Array.isArray(d.hooks.sources) ? (d.hooks.sources as Obj[]) : [];
   for (const src of sources) if (typeof src.secret === 'string') src.secret = hookSecretName(String(src.name));
   return c;
