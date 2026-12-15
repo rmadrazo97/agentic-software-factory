@@ -1,0 +1,39 @@
+// plan-ofs WP6a (§7.2): start reads `factory_state.format`, legacy when unset. The column comes with
+// WP6b's migration; here the test adds it by hand to prove each value, and proves that its absence
+// (every store today) reads as legacy with no error swallowed.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { readFactoryFormat, StoreFormatError } from './format.js';
+import { baseUrl, freshDatabase, type TestDb, withAdmin } from './testing/db.js';
+
+describe.skipIf(!baseUrl)('plan-ofs WP6a: readFactoryFormat', () => {
+  let db: TestDb;
+
+  beforeAll(async () => {
+    db = await freshDatabase('format');
+  }, 60_000);
+
+  afterAll(async () => {
+    await db?.drop();
+  });
+
+  it('no format column (every store before WP6b) reads as legacy', async () => {
+    expect(await readFactoryFormat(db.url)).toBe('legacy');
+  });
+
+  it('NULL and legacy read as legacy; ofs as ofs; anything else is refused', async () => {
+    await withAdmin(db.url, (c) => c.query('ALTER TABLE factory_state ADD COLUMN format text'));
+    expect(await readFactoryFormat(db.url)).toBe('legacy');
+    await withAdmin(db.url, (c) => c.query("UPDATE factory_state SET format = 'legacy'"));
+    expect(await readFactoryFormat(db.url)).toBe('legacy');
+    await withAdmin(db.url, (c) => c.query("UPDATE factory_state SET format = 'ofs'"));
+    expect(await readFactoryFormat(db.url)).toBe('ofs');
+    await withAdmin(db.url, (c) => c.query("UPDATE factory_state SET format = 'v2'"));
+    await expect(readFactoryFormat(db.url)).rejects.toBeInstanceOf(StoreFormatError);
+  });
+
+  it('a database that cannot be reached throws (never read as legacy)', async () => {
+    const url = new URL(db.url);
+    url.pathname = '/asf_wp6a_no_such_database';
+    await expect(readFactoryFormat(url.toString())).rejects.toThrow();
+  });
+});

@@ -5,6 +5,15 @@ export type { FactoryCode, FactoryDiagnostic, FactoryLayer, Severity } from './d
 export { FACTORY_CODES, hasErrors } from './diagnostics.js';
 export type { LayoutInput } from './fixed.js';
 export { AUTOMATION_NAME_RE, checkLayout, DNS_LABEL_RE, ROOT_FILES, UNSUPPORTED_DIRS } from './fixed.js';
+// WP6a: the code half checked against the host half (§7.2, §7.3; S23, S25).
+export type { CodeDestinations, CodeSecretRefs, HostBindingView, HostTrustView } from './host-checks.js';
+export {
+  checkHostTrust,
+  checkSecretBindings,
+  checkTrustAnchorsInCode,
+  SERVICE_ONLY_USES,
+  TRUST_ANCHOR_KEYS,
+} from './host-checks.js';
 export type {
   Classification,
   ProfileClass,
