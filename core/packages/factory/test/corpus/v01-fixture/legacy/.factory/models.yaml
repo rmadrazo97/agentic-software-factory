@@ -1,0 +1,4 @@
+# cost's "provider and plan"; deployment config under an always-human path
+provider: anthropic
+plan: seat
+tiers: { tier/coding-mid: model-id-from-setup }

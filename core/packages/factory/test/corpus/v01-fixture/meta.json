@@ -1,0 +1,6 @@
+{
+  "description": "The v0.1 legacy fixture (lock-less), with the smallest cloud service.yaml the service accepts (no deploy block).",
+  "controlRepo": "octo-owner/my-app",
+  "source": "core/packages/spec/src/testing/fixtures/v0.1/.factory (copied verbatim)",
+  "rows": [8, 32, 33, 36]
+}

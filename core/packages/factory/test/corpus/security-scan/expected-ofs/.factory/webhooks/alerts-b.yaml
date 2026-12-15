@@ -1,0 +1,25 @@
+authMode: token
+secretName: ALERTS_B_HOOK_SECRET
+x-asf:
+  kind: alert
+  app: my-app
+  lane: scripts-two
+  fields:
+    app:
+      kind: id
+      required: true
+    rule:
+      kind: id
+      required: true
+    severity:
+      kind: id
+      required: true
+    count:
+      kind: number
+      required: true
+    window:
+      kind: number
+      required: true
+    alert_id:
+      kind: id
+      required: true

@@ -286,12 +286,15 @@ const repositoryXAsfRows: ProfileRow[] = [
   e('apps.*.reviews', VERBATIM),
 ];
 
-// ---- x-asf.deployment (leaves of the host-era zod DeploySchema; §7.1 says where each field lives) ----
+// ---- x-asf.deployment (leaves of @asf/api CodeDeploySchema; §7.1 says where each field lives) ----
 const HOST = 'a binding or trust anchor: host.yaml (§7.1), never code';
 const SECRET = 'a secret value: a host secret binding (§7.3), never code';
 const deploymentRows: ProfileRow[] = [
   e('mode', 'matches the host capability (§7.1 row 10)', { ps: true }),
   e('clientWork', 'local mode needs false (§7.1 row 10)', { ps: true }),
+  // WP2c: §7.1 rows 10 and 35 put these service.yaml top-level keys in code under x-asf.deployment.
+  e('environment', 'the deployment environment (§7.1 row 10)', { ps: true }),
+  e('spikeS3.settingsMayLoadMidRun', 'the .claude/** byte-compare defence switch (§7.1 row 35)', { ps: true }),
   rs('sandbox', 'runner x-asf.sandbox (settings), host.yaml e2bUrl and a use: sandbox binding (§7.1 row 11)'),
   e('proxy', 'only envoyDigest is code (§7.1 row 12)'),
   e('proxy.envoyDigest', 'a sha256 pin (§7.1 row 12)', { ps: true }),
@@ -302,8 +305,14 @@ const deploymentRows: ProfileRow[] = [
   r('proxy.envoyUser.gid', HOST),
   r('proxy.runRoot', HOST),
   rs('seatBox', HOST),
-  rs('modelKey', SECRET),
-  rs('openrouterKey', SECRET),
+  e(
+    'modelKey.secretRef',
+    'the name the key route matches on, not a value; the key file is a use: model binding (§7.1 row 16)',
+  ),
+  e(
+    'openrouterKey.secretRef',
+    'the name route openrouter matches on, not a value; the key file is a use: model binding (§7.1 row 16)',
+  ),
   e('modelAccount.spendLimitUsd', 'an attestation (§7.1 row 15)', { ps: true }),
   e('modelAccount.tierUsd', 'an attestation (§7.1 row 15)', { ps: true }),
   e('modelAccount.checkedOn', 'an attestation (§7.1 row 15)', { ps: true }),
@@ -321,6 +330,7 @@ const deploymentRows: ProfileRow[] = [
   e('credentials[].owner', VERBATIM),
   e('credentials[].rotatesOn', VERBATIM),
   e('credentials[].production', 'false'),
+  e('credentials[].secret', 'a host binding with use: run whose hosts list the entry host (§7.1 row 18, §7.3)'),
   r('credentials[].file', 'replaced by secret: <NAME>, a host binding with use: run (§7.1 row 18)'),
   r('credentials[].clientId', 'service-secret entries are host bindings (§7.1 row 18)'),
   e('dump.adapter', '§7.1 row 19', { ps: true }),

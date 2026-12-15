@@ -1,0 +1,19 @@
+controlRepo: octo-owner/my-app
+owner:
+  login: octo-owner
+  id: 1001
+githubApp:
+  appId: 4242
+  clientId: Iv1.fakeclient0001
+identityApp:
+  clientId: Iv1.fakeident0001
+postgres:
+  url: postgres:///asf?host=/var/run/postgresql
+harnessBinaryPath: /opt/asf/harness/2.1.7/bin/claude
+vm:
+  sshTarget: asf-ctl@lima-asf
+  sshKeyPath: /home/fake/.config/asf/vm-key
+secrets:
+  GITHUB_APP_PRIVATE_KEY:
+    file: /home/fake/.config/asf/github-app.pem
+    use: github-app

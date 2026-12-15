@@ -1,0 +1,6 @@
+platform:
+  os: linux
+  linux:
+    dockerImage: asf-local-vm
+x-asf:
+  isolation: container

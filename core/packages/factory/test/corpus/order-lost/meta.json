@@ -1,0 +1,6 @@
+{
+  "description": "The security-scan tree with deploy.credentials holding service secrets before a run credential and hooks.sources out of name order: the run entries keep their order in code, the sources do not (one webhook file each; asked in the PR).",
+  "controlRepo": "octo-owner/my-app",
+  "source": "order check (review of WP2c)",
+  "rows": [18, 27]
+}

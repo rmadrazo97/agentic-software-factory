@@ -1,6 +1,10 @@
 // The owner's app repo for the scenarios: the three `.factory/` files of plan §9 (with setup's
 // placeholders filled in), v0.3's `factory.lock` and `AGENTS.md` (start checks `lock`, `agents-md`), CODEOWNERS and a CI workflow that pass the CI credential check (§11),
 // a protected harness config, and denied files (`dataBoundaries.deny`).
+//
+// plan-ofs WP8a: `support/ofs-repo.ts` writes the same repo with an OFS `.factory/` (`factory init
+// --no-lock`, then each option below at its OFS home). These legacy generators stay the default until
+// the service reads OFS trees (WP6b): `World` and every scenario that drives the service use them.
 import type { Repo } from '@asf/api';
 
 export const OWNER = { login: 'octo-owner', id: 1001 } as const;

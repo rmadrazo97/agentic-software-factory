@@ -1,0 +1,10 @@
+authMode: signature
+signatureScheme: asf-alert-hmac-sha256
+secretName: ALERTS_C_HOOK_SECRET
+x-asf:
+  kind: alert
+  app: my-app
+  lane: scripts-two
+  windowSeconds: 120
+  perHour: 30
+  maxBodyBytes: 4096

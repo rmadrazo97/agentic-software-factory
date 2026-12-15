@@ -12,6 +12,7 @@ export * from './chat.js';
 // Draft decision 94: declared self-hosted CI runners.
 export * from './ci-runners.js';
 export * from './client.js';
+export * from './code-deploy.js';
 export * from './config.js';
 export * from './context-paths.js';
 export * from './context-review.js';

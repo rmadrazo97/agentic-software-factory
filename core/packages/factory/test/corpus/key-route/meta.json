@@ -1,0 +1,6 @@
+{
+  "description": "The Anthropic key route: plan api with the model key file, prices, the monthly figure, a run budget and its ceiling, the provider console attestation, the usage meter, a replay runner (runners.next), and egress none with allowed hosts.",
+  "controlRepo": "octo-owner/my-app",
+  "source": "named feature tree (§14.1: key route)",
+  "rows": [15, 16]
+}

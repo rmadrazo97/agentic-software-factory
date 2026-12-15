@@ -1,7 +1,7 @@
 // plan-ofs WP2a (§6.3): the x-asf schemas. They compile with Ajv 2020, every object is closed
 // (`additionalProperties: false`) with no nested `x-` key, the §4.2 example blocks validate, and the
 // x-asf definitions that came from zod match the zod schemas copied into `@asf/api` `deploy.ts`.
-import { ChatDeployConfigSchema, DeploySchema } from '@asf/api';
+import { ChatDeployConfigSchema, CodeDeploySchema, DeploySchema } from '@asf/api';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { checkXAsf, DEPLOYMENT_SCHEMA_FILE, readXAsfSchema, X_ASF_SCHEMA_FILES, xAsfAjv } from './schemas.js';
@@ -118,9 +118,21 @@ describe('plan-ofs §6.3: the x-asf schema files', () => {
 });
 
 describe('plan-ofs §6.3: the zod schemas copied into @asf/api deploy.ts match the x-asf definitions', () => {
-  it('deployment.schema.json is the JSON Schema of the @asf/api DeploySchema (generated, docs only)', () => {
+  it.skipIf(process.env.UPDATE_DEPLOYMENT_SCHEMA !== '1')(
+    'writes deployment.schema.json (UPDATE_DEPLOYMENT_SCHEMA=1)',
+    async () => {
+      const { writeFileSync } = await import('node:fs');
+      const { X_ASF_SCHEMA_DIR } = await import('./schemas.js');
+      const json = JSON.parse(
+        JSON.stringify(z.toJSONSchema(CodeDeploySchema, { unrepresentable: 'any', io: 'input' })),
+      );
+      writeFileSync(new URL(DEPLOYMENT_SCHEMA_FILE, X_ASF_SCHEMA_DIR), `${JSON.stringify(json, null, 2)}\n`);
+    },
+  );
+
+  it('deployment.schema.json is the JSON Schema of the @asf/api CodeDeploySchema (DeploySchema plus the code-half keys of §7.1; generated, docs only)', () => {
     expect(readXAsfSchema(DEPLOYMENT_SCHEMA_FILE)).toEqual(
-      JSON.parse(JSON.stringify(z.toJSONSchema(DeploySchema, { unrepresentable: 'any', io: 'input' }))),
+      JSON.parse(JSON.stringify(z.toJSONSchema(CodeDeploySchema, { unrepresentable: 'any', io: 'input' }))),
     );
   });
 
