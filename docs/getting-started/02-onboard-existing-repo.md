@@ -36,9 +36,11 @@ One onboarding run, inside the VM, on a checkout of the new repository. The pack
 | 3 Verifiable | No failing tests outside quarantine; CI on every pull request; `CODEOWNERS` covers the app; smoke boot; CI credential check | `request` plus event triggers | v0.8 only |
 | 4 Trusted | Level 3, plus contract or end-to-end checks are required status checks | may be listed for auto-merge | v0.8 only |
 
-Locally (v0.5) onboarding proposes level 1 or 2. Levels 3 and 4, the history analysis, and the `HANDOVER.md`, `conventions` and `verify-<app>` drafts in the control repo come with v0.8 on a KVM host.
+Locally (v0.5) onboarding proposes level 1 or 2. Levels 3 and 4, the history analysis, and the `HANDOVER.md`, `conventions` and `verify-<app>` drafts in the control repo come with v0.8 on a KVM host. On an OFS control repo, onboarding writes the two skill drafts but not `HANDOVER.md`.
 
-**Level 1 is not a dead end.** Fix what blocks level 2 in your own session (`factory start`) or by hand, then raise the trigger in a policy pull request.
+**Level 1 is not a dead end.** Fix what blocks level 2 in your own session (`factory start`) or by hand, then raise the trigger in a pull request on the control repo (the app's `triggers` in `.factory/factory.yaml`, or `factory settings propose app.<app>.triggers=request --reason "…"` on an OFS install).
+
+> **Re-check when #206 merges.** `factory settings propose` is #206.
 
 ## Steps
 
@@ -83,18 +85,21 @@ factory onboard https://github.com/<you>/<repo> --name <app>
 
 **Success:** it prints an item key, for example `ASF-12`. Refusals: `repo-not-installed` (step 2), `app-exists` (pick another `--name`).
 
-**Repos with fake tokens in their tests.** If the repo's tests hold token-shaped fixtures (SDK tests with fake GitHub, Slack or Stripe tokens, masking tests), the secret scan blocks onboarding. Declare those paths before you run `factory onboard`, in the control repo's `.factory/policies/local.yaml`, by an ordinary pull request you merge:
+**Repos with fake tokens in their tests.** If the repo's tests hold token-shaped fixtures (SDK tests with fake GitHub, Slack or Stripe tokens, masking tests), the secret scan blocks onboarding. Declare those paths before you run `factory onboard`, in the control repo's `.factory/factory.yaml` under `x-asf.policy`, by an ordinary pull request you merge:
 
 ```yaml
-spec:
-  onboarding:
-    secretScan:
-      https://github.com/<you>/<repo>:
-        fixtures: ["**/*.test.ts", "test/fixtures/**"]
-        reason: Fake tokens for the SDK's masking tests; no real secret.
+x-asf:
+  policy:
+    onboarding:
+      secretScan:
+        https://github.com/octo-owner/web:
+          fixtures: ["**/*.test.ts", "test/fixtures/**"]
+          reason: Fake tokens for the SDK's masking tests; no real secret.
 ```
 
-Keyed by the repo URL, because the repo is not an app yet. Then `factory config --refresh` and ask for the estimate. The estimate, the step and the control pull request all read the list as applied then: changing it while an onboarding is open can make the history acknowledgement stale, and the run then stops `checks`. A hit in a declared path is counted by rule and path (in the estimate, the control pull request and the onboarding report; `factory explain` shows the globs and the reason), not blocking. Content that was ever also committed outside the fixture paths counts as a finding there. A glob is allowed only when (1) it uses `A-Za-z0-9 . _ - @ + / *`, is relative, and has no empty, `.` or `..` segment; (2) it is not only wildcards; (3) it is narrow, one of: a test folder, a whole wildcard-free segment that is `test`, `tests`, `fixture`, `fixtures`, `golden`, `mock`, `mocks`, `fake`, `fakes` or `testdata` (case-insensitive, surrounding underscores dropped, so `__tests__/` counts); a test file name, a whole wildcard-free `.`/`-`/`_`-separated word of the file name that is one of those or `spec`, before a literal extension (`*.test.ts`, `*_spec.rb`, `*.fixture.json`; `test*`, `*fake*`, `*example*` do not count); a literal file path (no wildcard, the file name has an extension); or a fully literal folder chain, two or more folders with no `**` and no wildcard, and a file name with a literal extension (`core/.build/ahead-patches/*.patch`); (4) its file name is not a wildcard around one or two characters (`*i*`, `*_*`, `*.c`); (5) no segment could name `.env*`, `secrets`, `*.pem` or `*.key`, in any case. So `**/*.test.ts`, `packs/core/golden/**`, `core/.build/ahead-patches/*.patch` and `research/desk.html` pass; `src/**`, `*.ts`, `src/*.ts`, `config/**`, `*i*`, `core/packages/**/*.ts`, `**/spec/**`, `*fake*` and `test*` are refused. Private keys, live payment keys, files secret by name, and anything under `.env*`, a `secrets` folder at any depth, `*.pem` or `*.key` (in any case) block even inside a fixture path. Remove those from the repo.
+On a legacy install the same block sits under `spec:` in `.factory/policies/local.yaml`.
+
+Keyed by the repo URL, because the repo is not an app yet. Then `factory config --refresh` and ask for the estimate. The estimate, the step and the control pull request all read the list as applied then: changing it while an onboarding is open can make the history acknowledgement stale, and the run then stops `checks`. A hit in a declared path is counted by rule and path (in the estimate, the control pull request and the onboarding report; `factory explain` shows the globs and the reason on a legacy install), not blocking. Content that was ever also committed outside the fixture paths counts as a finding there. A glob is allowed only when (1) it uses `A-Za-z0-9 . _ - @ + / *`, is relative, and has no empty, `.` or `..` segment; (2) it is not only wildcards; (3) it is narrow, one of: a test folder, a whole wildcard-free segment that is `test`, `tests`, `fixture`, `fixtures`, `golden`, `mock`, `mocks`, `fake`, `fakes` or `testdata` (case-insensitive, surrounding underscores dropped, so `__tests__/` counts); a test file name, a whole wildcard-free `.`/`-`/`_`-separated word of the file name that is one of those or `spec`, before a literal extension (`*.test.ts`, `*_spec.rb`, `*.fixture.json`; `test*`, `*fake*`, `*example*` do not count); a literal file path (no wildcard, the file name has an extension); or a fully literal folder chain, two or more folders with no `**` and no wildcard, and a file name with a literal extension (`core/.build/ahead-patches/*.patch`); (4) its file name is not a wildcard around one or two characters (`*i*`, `*_*`, `*.c`); (5) no segment could name `.env*`, `secrets`, `*.pem` or `*.key`, in any case. So `**/*.test.ts`, `packs/core/golden/**`, `core/.build/ahead-patches/*.patch` and `research/desk.html` pass; `src/**`, `*.ts`, `src/*.ts`, `config/**`, `*i*`, `core/packages/**/*.ts`, `**/spec/**`, `*fake*` and `test*` are refused. Private keys, live payment keys, files secret by name, and anything under `.env*`, a `secrets` folder at any depth, `*.pem` or `*.key` (in any case) block even inside a fixture path. Remove those from the repo.
 
 ### 5. Accept it, in your own terminal
 
@@ -113,15 +118,19 @@ Title `ASF-12: onboard app <app> (control repo)`, branch `factory/ASF-12-<run>-c
 
 | File | Check |
 |---|---|
-| `.factory/factory.yaml` | Exactly one new `apps.<app>` entry with the repo URL |
-| `.factory/policies/local.yaml` | `apps.<app>.triggers`: `[]` at level 1, `[request]` at level 2 |
-| `.factory/onboarding/<app>/onboarding-report.md` | Level, commands, baseline, gaps |
+| `.factory/factory.yaml` | Exactly one new app: a `repositories[]` entry for the repo (or the existing one) with one new `x-asf.apps.<app>`, whose `triggers` are `[]` at level 1 and `[request]` at level 2. Only those lines change |
+| `.factory/x-asf/onboarding/<app>/report.md` | Level, commands, baseline, gaps |
+| `.factory/skills/conventions/SKILL.md`, `.factory/skills/verify-<app>/SKILL.md` (v0.8, optional) | Skill drafts: loaded only once an app lists them |
+
+On a legacy install the files are `factory.yaml` (`apps.<app>`), `policies/local.yaml` (`apps.<app>.triggers`) and `onboarding/<app>/onboarding-report.md`, plus `HANDOVER.md`, which the OFS path does not write.
+
+> **Re-check when #206 and #210 merge.** Onboarding on the OFS writer is #206; `--diff` refused and `factory validate` of profile 1 on an OFS tree are #210.
 
 How to review it:
 - **The level is a claim.** It is the agent's report of the scripts' output. Check it against the baseline line and the gaps. Lower it if in doubt; never raise it here.
 - **Commands and gaps are shown as code**, because they are text from an untrusted repository. Read them; do not run them blindly.
 - **"Gate gaps the service found itself"** lists `code-health-job-missing`, `code-health-not-required`, `diff-coverage-missing`. They are fine for a first test; they mean full review on every change until you add the jobs ([core/README.md](../../core/README.md) §7.3).
-- Run `factory explain --diff origin/main` on the branch (in your checkout of the control repo, after `git fetch`) and paste the output into the pull request.
+- Run `factory explain --diff origin/main` on the branch (in your checkout of the control repo, after `git fetch`) and paste the output into the pull request. On an OFS tree `--diff` is refused in R1: run `factory validate .` and read the diff on GitHub instead.
 
 Merge it yourself when it is right.
 
