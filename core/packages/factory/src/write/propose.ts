@@ -40,7 +40,7 @@ import {
   type TypedEdit,
   verifySkillFile,
 } from './edits.js';
-import { eolOf, fromLf, keepUntouchedLines, layoutOnlyHunks, type Meaning, toLf } from './lines.js';
+import { changedLines, eolOf, fromLf, keepUntouchedLines, type Meaning, toLf } from './lines.js';
 import { DNS_LABEL, HiddenText, reportMarkdown } from './onboarding-report.js';
 
 type Rec = Record<string, unknown>;
@@ -262,15 +262,16 @@ export function checkDeclared(
     }
     const bt = toLf(bRaw, eol);
     const at = toLf(aRaw, eol);
-    // Every changed run of lines is one an edit needs: none re-lays-out a line and means the same.
-    const layout = layoutOnlyHunks(bt, at, meaningOf(path), deepEqual);
-    if (layout === null) {
+    // Per line: every changed line is one an edit needs. Putting back each line whose change
+    // means nothing (a re-laid-out line, a rewritten comment) must leave the file as it is.
+    const kept = keepUntouchedLines(bt, at, meaningOf(path), deepEqual);
+    if (kept === null) {
       out.push(outside(path, `${path} is too large for the writer to compare`));
       continue;
     }
-    if (layout.length > 0) {
-      const first = layout[0] as { bFrom: number };
-      out.push(outside(path, `${path}: line ${first.bFrom + 1} changed, and no edit needs it`));
+    if (kept !== at) {
+      const bad = changedLines(kept, at)[0] ?? 1;
+      out.push(outside(path, `${path}: line ${bad} changed, and no edit needs it`));
       continue;
     }
     let bDoc: unknown;

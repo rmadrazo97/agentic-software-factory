@@ -146,6 +146,23 @@ describe('settingsPropose (§7.6)', () => {
     expect(pauseBody).not.toContain('take effect when you merge');
   });
 
+  it('two edits of one setting: the title names it once, with the final value', async () => {
+    const out = await propose(
+      input({
+        edits: [
+          { kind: 'setOperation', key: 'dailyRunCap', value: 5 },
+          { kind: 'setOperation', key: 'sessionPollSeconds', value: 60 },
+          { kind: 'setOperation', key: 'dailyRunCap', value: 9 },
+        ],
+      }),
+      CLI,
+      null,
+    );
+    expect(fake.prText(OFS_CONTROL, out.pr.number).title).toBe(
+      'Factory settings: dailyRunCap 9, sessionPollSeconds 60',
+    );
+  });
+
   it('every explain row is one code span, whatever its value holds', async () => {
     const out = await propose(
       input({ edits: [{ kind: 'setOperation', key: 'pauseReason', value: 'see `x` and ``y``' }] }),

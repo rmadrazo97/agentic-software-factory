@@ -386,6 +386,20 @@ describe('checkDeclared (§7.6: the writer refuses any diff outside the declared
     const found = checkDeclared(before, relaid, declared);
     expect(found.map((d) => d.code)).toEqual(['edit-outside-declared']);
     expect(found[0]?.message).toContain('no edit needs it');
+    // A comment rewritten on the line next to a real edit (one run of changed lines): refused per line.
+    const lines = text.split('\n');
+    const at = lines.indexOf('  operations:') - 1;
+    const plain = dec(before.get('factory.yaml')) ?? '';
+    const prev = lines[at] as string;
+    expect(plain.split('\n')).toContain(prev);
+    const commented = new Map(before).set('factory.yaml', enc(plain.replace(`${prev}\n`, `${prev} # ours\n`)));
+    lines[at] = `${prev} # rewritten`;
+    const edited = new Map(before).set('factory.yaml', enc(lines.join('\n')));
+    const perLine = checkDeclared(commented, edited, declared);
+    expect(perLine.map((d) => d.code)).toEqual(['edit-outside-declared']);
+    expect(perLine[0]?.message).toContain('no edit needs it');
+    lines[at] = `${prev} # ours`;
+    expect(checkDeclared(commented, new Map(before).set('factory.yaml', enc(lines.join('\n'))), declared)).toEqual([]);
     // Line endings are bytes too.
     const crlf = new Map(before).set('factory.yaml', enc(text.replaceAll('\n', '\r\n')));
     expect(checkDeclared(before, crlf, declared).map((d) => d.code)).toEqual(['edit-outside-declared']);

@@ -126,8 +126,32 @@ function summaryOf(e: SettingsEdit): string {
   }
 }
 
+/** The setting an edit sets: two edits of one setting are one change, to the last value. */
+function slotOf(e: SettingsEdit): string {
+  switch (e.kind) {
+    case 'setOperation':
+      return `op:${e.key}`;
+    case 'setPaused':
+      return 'op:paused';
+    case 'setAppPaused':
+      return `paused-app:${e.app}`;
+    case 'setAutomationEnabled':
+      return `automation:${e.name}`;
+    case 'setAppTriggers':
+      return `triggers:${e.app}`;
+  }
+}
+
 export function settingsTitle(input: SettingsProposeInput): string {
-  const t = `Factory settings: ${input.edits.map(summaryOf).join(', ')}`;
+  // One entry per setting, where it first appears, with the last edit's value.
+  const last = new Map<string, SettingsEdit>();
+  for (const e of input.edits) {
+    const k = slotOf(e);
+    last.delete(k);
+    last.set(k, e);
+  }
+  const order = [...new Set(input.edits.map(slotOf))];
+  const t = `Factory settings: ${order.map((k) => summaryOf(last.get(k) as SettingsEdit)).join(', ')}`;
   return t.length <= 100 ? t : `${t.slice(0, 99)}…`;
 }
 
