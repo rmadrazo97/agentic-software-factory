@@ -5,6 +5,7 @@
 // files (`invalid`). Only then is it cached, in memory and on disk, by hash and commit.
 // A refusal caches nothing; the caller logs `pack.refused` and keeps the last valid version.
 import {
+  type AddOnPack,
   type AddOnPackContents,
   type CorePack,
   type LockedPack,
@@ -32,7 +33,7 @@ export type PackLoader = (i: { files: ReadonlyMap<string, Buffer>; origin: PackO
 
 export interface PackSourceOptions {
   /** #4: `mirrorCommit`, so the locked commit is fetched itself, not only what branches reach. */
-  forge: Pick<Forge, 'mirrorCommit'>;
+  forge: Pick<Forge, 'mirrorCommit'> & Partial<Pick<Forge, 'resolveTag'>>;
   /** `SpecApi.treeHash`: the same function `factory install` uses. */
   treeHash: SpecApi['treeHash'];
   loadPack: PackLoader;
@@ -87,8 +88,11 @@ export class LockedPackSource implements PackSource {
     if (!CONTENT_HASH.test(l.contentHash)) throw new PackRefused('hash');
 
     const key = `${l.git}\n${l.commit}\n${l.contentHash}`;
+    const vendored = this.vendoredOf<CorePack>('core', key);
+    if (vendored) return vendored;
     const hit = this.memory.get(key);
     if (hit) return hit;
+    this.refuseAfterOfs();
     const pending = this.inFlight.get(key);
     if (pending) return pending;
     const p = this.fetchAndLoad(l).finally(() => this.inFlight.delete(key));
@@ -107,8 +111,11 @@ export class LockedPackSource implements PackSource {
     if (!OBJECT_ID.test(l.commit)) throw new PackRefused('fetch');
     if (!CONTENT_HASH.test(l.contentHash)) throw new PackRefused('hash');
     const key = `${l.git}\n${l.commit}\n${l.contentHash}`;
+    const vendored = this.vendoredOf<AddOnPackContents>('security', key);
+    if (vendored) return vendored;
     const hit = this.addOns.get(key);
     if (hit) return hit;
+    this.refuseAfterOfs();
     const tree = await this.fetchTree(l as unknown as LockedPack);
     if (!this.o.loadAddOn) throw new PackRefused('invalid');
     let pack: AddOnPackContents;
@@ -127,7 +134,8 @@ export class LockedPackSource implements PackSource {
   }
 
   loadedSecurity(l: LockedPack<'security'>): AddOnPackContents | null {
-    return this.addOns.get(`${l.git}\n${l.commit}\n${l.contentHash}`) ?? null;
+    const key = `${l.git}\n${l.commit}\n${l.contentHash}`;
+    return this.vendoredOf<AddOnPackContents>('security', key) ?? this.addOns.get(key) ?? null;
   }
 
   private readonly newProducts = new Map<string, NewProductContents>();
@@ -139,8 +147,11 @@ export class LockedPackSource implements PackSource {
     if (!OBJECT_ID.test(l.commit)) throw new PackRefused('fetch');
     if (!CONTENT_HASH.test(l.contentHash)) throw new PackRefused('hash');
     const key = `${l.git}\n${l.commit}\n${l.contentHash}`;
+    const vendored = this.vendoredOf<NewProductContents>('new-product', key);
+    if (vendored) return vendored;
     const hit = this.newProducts.get(key);
     if (hit) return hit;
+    this.refuseAfterOfs();
     const tree = await this.fetchTree(l as unknown as LockedPack);
     if (!this.o.loadNewProductPack) throw new PackRefused('invalid');
     let pack: NewProductContents;
@@ -168,8 +179,11 @@ export class LockedPackSource implements PackSource {
     if (!OBJECT_ID.test(l.commit)) throw new PackRefused('fetch');
     if (!CONTENT_HASH.test(l.contentHash)) throw new PackRefused('hash');
     const key = `${l.git}\n${l.commit}\n${l.contentHash}`;
+    const vendored = this.vendoredOf<AddOnPackContents>('visual', key);
+    if (vendored) return vendored;
     const hit = this.visuals.get(key);
     if (hit) return hit;
+    this.refuseAfterOfs();
     const tree = await this.fetchTree(l as unknown as LockedPack);
     if (!this.o.loadVisualPack) throw new PackRefused('invalid');
     let pack: AddOnPackContents;
@@ -187,6 +201,82 @@ export class LockedPackSource implements PackSource {
     return pack;
   }
   // ---- end AU-19 ----
+
+  // ---- plan-ofs WP6b (§8.1, §8.6) ----
+
+  /**
+   * The pack's built OFS output (`ofs/**`, `x-asf/**`, pack-relative) at the locked commit, for the
+   * upstream re-verification: the same checks as `load` (allow, the commit itself, the tree hash
+   * against the lock's content hash), and nothing is cached or loaded.
+   */
+  async ofsPackFiles(l: LockedPack<'core' | AddOnPack>, allow?: readonly string[]): Promise<Map<string, Uint8Array>> {
+    const prefixes = allow ?? this.o.packsAllow?.() ?? [OFFICIAL_PACK_PREFIX];
+    if (!packAllowed(l.git, prefixes)) throw new PackRefused('not-allowed');
+    if (!OBJECT_ID.test(l.commit)) throw new PackRefused('fetch');
+    if (!CONTENT_HASH.test(l.contentHash)) throw new PackRefused('hash');
+    const tree = await this.fetchTree(l as unknown as LockedPack, isOfsOutputPath);
+    return new Map([...tree.files].map(([p, b]) => [p, new Uint8Array(b)]));
+  }
+
+  /**
+   * plan-ofs WP6b (§8.6): an OFS apply's packs, built from the vendored files by `packFromVendored`
+   * after the upstream re-verification passed, become what `load` and the add-on loaders return for
+   * the same lock entry (git, commit, content hash). Nothing is fetched or written to disk.
+   */
+  adoptVendored(v: {
+    core?: { lock: LockedPack; pack: CorePack };
+    security?: { lock: LockedPack<'security'>; pack: AddOnPackContents };
+    visual?: { lock: LockedPack<'visual'>; pack: AddOnPackContents };
+    newProduct?: { lock: LockedPack<'new-product'>; contents: NewProductContents };
+  }): void {
+    const key = (l: { git: string; commit: string; contentHash: string }) => `${l.git}\n${l.commit}\n${l.contentHash}`;
+    this.ofsAdopted = true;
+    if (v.core) this.keepVendored('core', key(v.core.lock), v.core.pack);
+    if (v.security) this.keepVendored('security', key(v.security.lock), v.security.pack);
+    if (v.visual) this.keepVendored('visual', key(v.visual.lock), v.visual.pack);
+    if (v.newProduct) this.keepVendored('new-product', key(v.newProduct.lock), v.newProduct.contents);
+  }
+
+  /**
+   * §8.1: the commit the lock's `ref` names upstream now. A SHA ref is itself; a release tag is
+   * asked of the forge (`resolveTag`), never taken from the lock. Anything else refuses.
+   */
+  async resolveRef(l: LockedPack<'core' | AddOnPack>): Promise<string> {
+    if (OBJECT_ID.test(l.ref)) return l.ref;
+    if (!PACK_TAG.test(l.ref) || !this.o.forge.resolveTag) throw new PackRefused('fetch');
+    const repo = packRepo(l.git);
+    if (!repo) throw new PackRefused('not-allowed');
+    try {
+      return await this.o.forge.resolveTag(repo, l.ref);
+    } catch {
+      throw new PackRefused('fetch');
+    }
+  }
+
+  // Packs built from vendored files, kept apart from the evicting caches (§8.6). Once an OFS tree
+  // has applied, a pack that is in neither is refused, never rebuilt from the pack's legacy files.
+  private readonly vendored = new Map<string, unknown>();
+  private ofsAdopted = false;
+  private static readonly VENDORED_ENTRIES = 64;
+
+  private keepVendored(kind: string, key: string, pack: unknown): void {
+    const k = `${kind}\n${key}`;
+    this.vendored.delete(k);
+    this.vendored.set(k, pack);
+    while (this.vendored.size > LockedPackSource.VENDORED_ENTRIES) {
+      const oldest = this.vendored.keys().next().value;
+      if (oldest === undefined) break;
+      this.vendored.delete(oldest);
+    }
+  }
+
+  private vendoredOf<T>(kind: string, key: string): T | undefined {
+    return this.vendored.get(`${kind}\n${key}`) as T | undefined;
+  }
+
+  private refuseAfterOfs(): void {
+    if (this.ofsAdopted) throw new PackRefused('fetch');
+  }
 
   private remember(key: string, pack: CorePack): void {
     this.memory.delete(key);
@@ -207,7 +297,7 @@ export class LockedPackSource implements PackSource {
     return pack;
   }
 
-  private async fetchTree(l: LockedPack): Promise<PackTree> {
+  private async fetchTree(l: LockedPack, readPath?: (path: string) => boolean): Promise<PackTree> {
     const repo = packRepo(l.git);
     if (!repo) throw new PackRefused('not-allowed');
     let gitDir: string;
@@ -219,7 +309,10 @@ export class LockedPackSource implements PackSource {
     } catch {
       throw new PackRefused('fetch');
     }
-    const tree = await readPackTree(gitDir, l.commit, this.limits, l.path); // AU-11: `path` pins a subtree
+    const tree =
+      readPath === undefined
+        ? await readPackTree(gitDir, l.commit, this.limits, l.path) // AU-11: `path` pins a subtree
+        : await readPackTree(gitDir, l.commit, this.limits, l.path, readPath);
     let hash: string;
     try {
       hash = this.o.treeHash(tree.entries);
@@ -243,6 +336,11 @@ export class LockedPackSource implements PackSource {
     }
     return pack;
   }
+}
+
+/** plan-ofs WP6b: a pack's built OFS output (§8.2), which install vendors and apply re-verifies. */
+export function isOfsOutputPath(path: string): boolean {
+  return (path.startsWith('ofs/') || path.startsWith('x-asf/')) && path.length > 'x-asf/'.length;
 }
 
 export function createPackSource(o: PackSourceOptions): LockedPackSource {

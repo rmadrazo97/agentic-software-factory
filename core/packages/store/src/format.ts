@@ -33,3 +33,25 @@ export async function readFactoryFormat(databaseUrl: string): Promise<FactoryFor
     await client.end().catch(() => undefined);
   }
 }
+
+/**
+ * plan-ofs WP6b (§7.1a): `factory_state.applied_settings`, the code half of the service config the
+ * last OFS apply validated and stored, through one service-role connection; null while unset (every
+ * legacy install, and a store before `ofs_format`). Start reads it only when the format is `ofs`.
+ */
+export async function readAppliedSettings(databaseUrl: string): Promise<unknown> {
+  const client = new pg.Client(serviceClientConfig(databaseUrl));
+  client.on('error', () => undefined);
+  try {
+    await client.connect();
+    const role = await client.query<{ role: string }>('SELECT current_user AS role');
+    if (role.rows[0]?.role !== SERVICE_ROLE) throw new StoreRoleError(`store connections must run as ${SERVICE_ROLE}`);
+    const r = await client.query<{ settings: unknown }>(
+      "SELECT to_jsonb(s) -> 'applied_settings' AS settings FROM factory_state s WHERE s.id = 1",
+    );
+    const settings = r.rows[0]?.settings;
+    return settings === undefined ? null : settings;
+  } finally {
+    await client.end().catch(() => undefined);
+  }
+}

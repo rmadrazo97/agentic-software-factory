@@ -20,6 +20,9 @@ import {
   EGRESS_ORDER,
   FACTORY_FILES,
   FACTORY_LOCK_FILE,
+  type FactoryFormat,
+  type FactoryState,
+  type HostConfig,
   INJECTION_MODE,
   isKeyRoute,
   type LockedPack,
@@ -34,8 +37,21 @@ import {
   type Store,
   StoreConflictError,
 } from '@asf/api';
+import { checkModelMap, type LoadedFactory, toSpecProblem } from '@asf/factory';
 import type { Forge } from '@asf/seams';
 import { withPackAgentTools } from '@asf/spec';
+import {
+  adoptOfsPacks,
+  DOWNGRADE_PROBLEM,
+  FACTORY_YAML_PATH,
+  loadOfsVersion,
+  type OfsApplyDeps,
+  ofsProblem,
+  restartNeededKeys,
+  treeFormatOf,
+  vendoredAddOnLoaders,
+} from './apply-ofs.js';
+import { type AppliedSettings, mergeHostConfig } from './config.js';
 import {
   type AppliedConfig,
   PackRefused,
@@ -61,6 +77,12 @@ export interface ApplyPackSource {
   loadVisual?: PackSource['loadVisual'];
   /** Issue 14: the pinned security pack, read at apply only when a skills list names one of its skills. */
   loadSecurity?: PackSource['loadSecurity'];
+  /** plan-ofs WP6b (§8.1): a pinned pack's `ofs/` and `x-asf/` output at its locked commit. */
+  ofsPackFiles?: NonNullable<OfsApplyDeps['packs']>['ofsPackFiles'];
+  /** plan-ofs WP6b (§8.1): the commit the lock's ref names upstream now. */
+  resolveRef?: NonNullable<OfsApplyDeps['packs']>['resolveRef'];
+  /** plan-ofs WP6b (§8.6): an OFS apply's vendored packs become what the loaders return. */
+  adoptVendored?: NonNullable<OfsApplyDeps['packs']>['adoptVendored'];
 }
 
 /** The spec loads apply needs for a listed `core:<policy>` (V3-2: `validateFactory`, `loadWithPack`). */
@@ -78,9 +100,12 @@ export interface PackPolicyLoads {
 
 export interface ApplyDeps {
   controlRepo: Repo;
-  forge: Pick<Forge, 'readProtected' | 'mirror'>;
+  /** plan-ofs WP6b: `readProtectedTree` reads an OFS tree; absent, an OFS commit cannot apply. */
+  forge: Pick<Forge, 'readProtected' | 'mirror'> & Partial<Pick<Forge, 'readProtectedTree'>>;
   spec: SpecApi;
-  store: Pick<Store, 'getFactoryState' | 'setApplied' | 'setLastFailed'> & Partial<Pick<Store, 'appendLog'>>;
+  /** plan-ofs WP6b: `getFactoryFormat` and `setAppliedOfs` are read and written for OFS trees only. */
+  store: Pick<Store, 'getFactoryState' | 'setApplied' | 'setLastFailed'> &
+    Partial<Pick<Store, 'appendLog' | 'getFactoryFormat' | 'setAppliedOfs'>>;
   log: ServiceLogger;
   /**
    * v0.3: loads the locked pack. Absent (v0.2 tests): a version with a lock is applied without its
@@ -91,6 +116,16 @@ export interface ApplyDeps {
   packPolicies?: PackPolicyLoads;
   /** v0.8 (inv-79): the deployment, whose credential registry every name an app lists must be in. */
   deploy?: DeployConfig;
+  /**
+   * plan-ofs WP6b (§7.2): loads `host.yaml` (throws when it is missing or invalid). Absent: every
+   * OFS commit is refused `host-not-migrated`. A legacy tree never calls it.
+   */
+  host?: () => Promise<HostConfig>;
+  /**
+   * plan-ofs WP6b (§7.1a): what this process started on: the applied format, and for `ofs` the code
+   * half it merged. Absent: the format is read from the store on the first new commit.
+   */
+  startedWith?: { format: FactoryFormat; settings: AppliedSettings | null };
 }
 
 export interface RefreshResult {
@@ -105,6 +140,13 @@ export interface FactoryConfig extends AppliedConfig {
   headCommit(): string | null;
   /** v0.3: the locked pack of the current version (null: none applied, or the version has no lock). */
   pack(): CorePack | null;
+  /** plan-ofs WP6b: the format of the current version (`legacy` until an OFS tree applies). */
+  format(): FactoryFormat;
+  /**
+   * plan-ofs WP6b (§7.1a): the applied code-half keys that take effect only at the next start, and
+   * differ from what this process started with (`host.yaml`: it still runs on `service.yaml`).
+   */
+  restartNeeded(): readonly string[];
 }
 
 /** The rule a store-side write-once refusal maps to (same as spec's). */
@@ -165,6 +207,10 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
   let head: string | null = null;
   let restored = false;
   let inFlight: Promise<RefreshResult> | null = null;
+  // plan-ofs WP6b: the stored format (null: not read yet) and what waits for a restart.
+  let knownFormat: FactoryFormat | null = deps.startedWith?.format ?? null;
+  let currentFormat: FactoryFormat = 'legacy';
+  let restartKeys: readonly string[] = [];
 
   async function logPack(event: 'pack.applied' | 'pack.refused', data: { commit: string } | { check: PackRefusal }) {
     try {
@@ -388,10 +434,171 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
    */
   async function restoreApplied(appliedCommit: string, modelMap: Record<string, string>): Promise<boolean> {
     try {
+      // plan-ofs WP6b (§9): after an OFS apply, the restart fallback reads the applied commit's tree.
+      if ((await storedFormat()) === 'ofs') return restoreOfs(appliedCommit, modelMap);
       const files = await readAtCommit(deps.forge, deps.controlRepo, appliedCommit);
       const v = await validate(files, appliedCommit, modelMap);
       if (v.ok) {
         await makeCurrent(v.config, v.pack);
+        deps.log.info('config.restored');
+      } else {
+        deps.log.warn('config.restore_refused', { problems: v.problems.length });
+      }
+      return true;
+    } catch (e) {
+      deps.log.warn('config.restore_failed', { error: e instanceof Error ? e.name : 'unknown' });
+      return false;
+    }
+  }
+
+  // ---- plan-ofs WP6b: the OFS branch (`apply-ofs.ts`) ----
+
+  /** The stored format, read once (only this apply changes it while the process runs). */
+  async function storedFormat(): Promise<FactoryFormat> {
+    if (knownFormat !== null) return knownFormat;
+    if (!deps.store.getFactoryFormat) {
+      knownFormat = 'legacy';
+      return knownFormat;
+    }
+    knownFormat = (await deps.store.getFactoryFormat()).format;
+    return knownFormat;
+  }
+
+  const ofsDeps = (): OfsApplyDeps => ({
+    controlRepo: deps.controlRepo,
+    forge: deps.forge,
+    ...(deps.host ? { host: deps.host } : {}),
+    ...(deps.packSource
+      ? {
+          packs: {
+            ...(deps.packSource.ofsPackFiles
+              ? { ofsPackFiles: deps.packSource.ofsPackFiles.bind(deps.packSource) }
+              : {}),
+            ...(deps.packSource.adoptVendored
+              ? { adoptVendored: deps.packSource.adoptVendored.bind(deps.packSource) }
+              : {}),
+            ...(deps.packSource.resolveRef ? { resolveRef: deps.packSource.resolveRef.bind(deps.packSource) } : {}),
+          },
+        }
+      : {}),
+  });
+
+  /** An OFS version through the OFS steps, then the legacy apply's own checks on its config. */
+  async function validateOfs(
+    commit: string,
+    storedModelMap: Record<string, string>,
+  ): Promise<
+    | { ok: true; config: EffectiveConfig; pack: CorePack | null; settings: AppliedSettings; loaded: LoadedFactory }
+    | { ok: false; problems: SpecProblem[] }
+  > {
+    const v = await loadOfsVersion(ofsDeps(), commit);
+    if (!v.ok) return v;
+    let merged: DeployConfig | undefined;
+    try {
+      merged = mergeHostConfig(v.host, v.settings).deploy;
+    } catch {
+      merged = undefined; // `loadOfsVersion` already ran the merge; it passed.
+    }
+    const unregistered = unregisteredCredentialProblems(v.config, merged);
+    if (unregistered.length > 0) return { ok: false, problems: unregistered };
+    const mapProblems = checkModelMap(storedModelMap, v.config.models.tiers).map(toSpecProblem);
+    if (mapProblems.length > 0) return { ok: false, problems: mapProblems };
+    if (mapOn(v.config)) {
+      try {
+        await loadMap();
+      } catch {
+        return {
+          ok: false,
+          problems: [
+            ofsProblem('MAP.config', FACTORY_YAML_PATH, 'MAP: module-unavailable', 'reinstall the factory image'),
+          ],
+        };
+      }
+    }
+    const multiApp = mapConfigProblems(v.config).map((line) =>
+      ofsProblem(
+        'MAP.config',
+        FACTORY_YAML_PATH,
+        line,
+        'Give each app its own root in its repo, and list only other apps in readers.',
+      ),
+    );
+    if (multiApp.length > 0) return { ok: false, problems: multiApp };
+    // The version's own vendored add-ons, not the pack source: nothing is adopted before it applies.
+    const skillProblems = await addOnSkillProblems(vendoredAddOnLoaders(v.loaded), v.config);
+    if (skillProblems.length > 0) return { ok: false, problems: skillProblems };
+    return { ok: true, config: v.config, pack: v.pack, settings: v.settings, loaded: v.loaded };
+  }
+
+  /** Makes an OFS version current and computes what waits for a restart (§7.1a). */
+  async function makeCurrentOfs(
+    config: EffectiveConfig,
+    pack: CorePack | null,
+    settings: AppliedSettings,
+    loaded: LoadedFactory,
+  ) {
+    // §8.6: every check passed (and the store took the write-once tiers): its packs become current.
+    adoptOfsPacks(ofsDeps(), loaded);
+    await makeCurrent(config, pack);
+    currentFormat = 'ofs';
+    knownFormat = 'ofs';
+    const started = deps.startedWith?.format === 'ofs' ? (deps.startedWith.settings ?? null) : null;
+    const keys = restartNeededKeys(started, settings);
+    if (keys.join(',') !== restartKeys.join(',') && keys.length > 0) {
+      deps.log.warn('config.restart_needed', { keys: keys.join(',') });
+    }
+    restartKeys = keys;
+  }
+
+  async function refreshOfs(commit: string, state: FactoryState): Promise<RefreshResult> {
+    const v = await validateOfs(commit, state.modelMap);
+    if (!v.ok) {
+      const result = await refuse(commit, v.problems, state.lastFailedCommit === commit);
+      if (current === null && !restored && state.appliedCommit !== null && state.appliedCommit !== commit) {
+        restored = await restoreApplied(state.appliedCommit, state.modelMap);
+      }
+      return result;
+    }
+    if (!deps.store.setAppliedOfs) throw new Error('the store cannot record an OFS apply');
+    if (state.appliedCommit !== commit || (await storedFormat()) !== 'ofs') {
+      try {
+        await deps.store.setAppliedOfs({
+          controlRepo: deps.controlRepo,
+          commit,
+          modelMap: v.config.models.tiers,
+          appliedSettings: v.settings as Record<string, unknown>,
+          actor: 'service',
+        });
+      } catch (e) {
+        if (e instanceof StoreConflictError && e.code === 'version') {
+          return refuse(
+            commit,
+            [
+              ofsProblem(
+                TIER_CHANGED_RULE,
+                FACTORY_YAML_PATH,
+                'a tier changes its model ID; tier IDs are write-once',
+                'Keep the applied model ID and add a new tier name for the new model.',
+              ),
+            ],
+            false,
+          );
+        }
+        throw e;
+      }
+      deps.log.info('config.applied');
+    }
+    await makeCurrentOfs(v.config, v.pack, v.settings, v.loaded);
+    lastProblems = [];
+    return { applied: true, commit, problems: [] };
+  }
+
+  /** The restart fallback of an OFS install: the applied commit's tree, if it still validates. */
+  async function restoreOfs(appliedCommit: string, modelMap: Record<string, string>): Promise<boolean> {
+    try {
+      const v = await validateOfs(appliedCommit, modelMap);
+      if (v.ok) {
+        await makeCurrentOfs(v.config, v.pack, v.settings, v.loaded);
         deps.log.info('config.restored');
       } else {
         deps.log.warn('config.restore_refused', { problems: v.problems.length });
@@ -413,6 +620,17 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     if (current !== null && state.lastFailedCommit === commit && lastProblems.length > 0) {
       return { applied: false, commit, problems: lastProblems };
     }
+    // plan-ofs WP6b (§11.2): an OFS tree, or a legacy tree once an OFS tree has applied, takes the
+    // OFS branch. A legacy tree on a legacy install goes on below, exactly as before.
+    if (treeFormatOf(read.files.get(FACTORY_YAML_PATH)) === 'ofs') return refreshOfs(commit, state);
+    if ((await storedFormat()) === 'ofs') {
+      const result = await refuse(commit, [DOWNGRADE_PROBLEM], state.lastFailedCommit === commit);
+      if (current === null && !restored && state.appliedCommit !== null && state.appliedCommit !== commit) {
+        restored = await restoreApplied(state.appliedCommit, state.modelMap);
+      }
+      return result;
+    }
+
     // AU-8 (issues 14, 29): plus the local skills factory.yaml lists, at the same commit (none: unchanged).
     const files = await withListedSkills(deps.forge, deps.controlRepo, commit, read.files);
 
@@ -465,6 +683,8 @@ export function createAppliedConfig(deps: ApplyDeps): FactoryConfig {
     lastProblems: () => lastProblems,
     headCommit: () => head,
     pack: () => currentPack,
+    format: () => currentFormat,
+    restartNeeded: () => restartKeys,
     refresh(): Promise<RefreshResult> {
       // One apply at a time: the loop and a `config { refresh }` call share the same promise.
       if (!inFlight) {

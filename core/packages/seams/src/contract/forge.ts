@@ -131,6 +131,43 @@ export function forgeContract(name: string, make: () => Promise<ForgeContractEnv
       expect(Buffer.isBuffer(files.get('README.md'))).toBe(true);
     });
 
+    // plan-ofs WP6b (§9): `readProtectedTree`.
+    it('readProtectedTree reads a folder at the default head; a missing folder is empty', async () => {
+      const head = await f.defaultBranch(r);
+      const root = await f.readProtectedTree(r, '');
+      expect(root.commit).toBe(head.sha);
+      const readme = root.entries.find((e) => e.path === 'README.md');
+      expect(readme && Buffer.isBuffer(readme.bytes)).toBe(true);
+      expect(readme?.mode).toMatch(/^1006(44|55)$/);
+      expect(await f.readProtectedTree(r, `no-such-${randomUUID()}/`)).toEqual({ commit: head.sha, entries: [] });
+    });
+
+    it('readProtectedTree reads at a given commit, paths relative to the prefix; an unknown commit is not-found', async (t) => {
+      if (!env.arrangeTag) return t.skip();
+      const { commit } = await env.arrangeTag(`v0.0.${Math.floor(Math.random() * 1e6)}`, {
+        '.factory/factory.yaml': 'schemaVersion: "0.1"\n',
+        '.factory/workers/a/worker.md': '---\n---\n',
+        'outside.txt': 'not read\n',
+      });
+      const tree = await f.readProtectedTree(r, '.factory/', commit);
+      expect(tree.commit).toBe(commit);
+      expect(tree.entries.map((e) => e.path).sort()).toEqual(['factory.yaml', 'workers/a/worker.md']);
+      expect(tree.entries.find((e) => e.path === 'factory.yaml')?.bytes.toString('utf8')).toBe(
+        'schemaVersion: "0.1"\n',
+      );
+      await isForgeError(f.readProtectedTree(r, '.factory/', 'f'.repeat(40)), 'not-found');
+    });
+
+    // plan-ofs WP6b (§8.1): `resolveTag`, asked of the forge itself.
+    it('resolveTag peels an annotated tag to its commit; an unknown or bad tag is not-found', async (t) => {
+      if (!env.arrangeTag) return t.skip();
+      const tag = `v0.0.${Math.floor(Math.random() * 1e6)}`;
+      const { commit } = await env.arrangeTag(tag, { 'tagged.txt': 'x\n' });
+      expect(await f.resolveTag(r, tag)).toBe(commit);
+      await isForgeError(f.resolveTag(r, `v9.9.${Math.floor(Math.random() * 1e6)}`), 'not-found');
+      await isForgeError(f.resolveTag(r, 'bad..name'), 'not-found');
+    });
+
     it('push refuses outside factory/** and changes nothing', async () => {
       const { gitDir } = await f.mirror(r);
       const before = await f.defaultBranch(r);

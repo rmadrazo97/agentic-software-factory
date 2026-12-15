@@ -22,6 +22,7 @@ import { isFactoryBranch, LOCKFILE_MAX_DEPTH, LOCKFILE_TABLE, type LockfileName 
 import type { LockfileRef } from '../advisory.js';
 import { ForgeError } from '../errors.js';
 import { commitFiles, git, revParse } from '../git.js';
+import { type ProtectedTree, readTreeAt } from '../protected-tree.js';
 import { FAILURE_ANNOTATION_LIMITS } from '../rules.js';
 import type {
   BranchRules,
@@ -500,6 +501,34 @@ export class FakeForge implements Forge {
       files.set(p, res.code === 0 ? res.stdoutBuffer : null);
     }
     return { commit: sha, files };
+  }
+
+  /** plan-ofs WP6b: the files under `prefix` at the head, or at `at` (which must be in the repo). */
+  async resolveTag(r: Repo, tag: string): Promise<string> {
+    const s = this.state(r);
+    if (!isValidRefName(tag)) throw new ForgeError('not-found', 'not a tag name');
+    const sha = await git(['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`], {
+      gitDir: s.origin,
+      check: false,
+    });
+    const commit = sha.stdout.trim();
+    if (sha.code !== 0 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) {
+      throw new ForgeError('not-found', 'no such tag');
+    }
+    return commit;
+  }
+
+  async readProtectedTree(r: Repo, prefix: string, at?: string): Promise<ProtectedTree> {
+    const s = this.state(r);
+    let commit: string;
+    if (at === undefined) commit = (await this.defaultBranch(r)).sha;
+    else {
+      if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(at) || (await revParse(s.origin, at)) !== at) {
+        throw new ForgeError('not-found', 'commit not in the repository');
+      }
+      commit = at;
+    }
+    return { commit, entries: await readTreeAt(s.origin, commit, prefix) };
   }
 
   async push(r: Repo, gitDir: string, commit: string, branch: string, expectHead: string | null): Promise<void> {

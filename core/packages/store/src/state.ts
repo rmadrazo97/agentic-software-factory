@@ -2,6 +2,7 @@
 import {
   type Actor,
   type AppCheck,
+  type FactoryFormat,
   type FactoryState,
   type Repo,
   RUN_TEXT_KINDS,
@@ -108,10 +109,79 @@ export async function setApplied(
       if (was !== undefined && was !== model) throw new StoreConflictError('version', `model ID of ${tier} changed`);
     }
     const modelMap = { ...current.modelMap, ...i.modelMap };
+    // plan-ofs WP6b (review of #204): once an OFS tree has applied, a legacy apply never writes
+    // (S13 in the store too, in this transaction). A legacy row (format NULL) updates as before. Read
+    // through `to_jsonb`, so a store that has not run `ofs_format` yet (new code, old schema) applies.
     const rows = await t.query(
-      `UPDATE factory_state SET control_repo = $1, applied_commit = $2, model_map = $3 WHERE id = 1
+      `UPDATE factory_state SET control_repo = $1, applied_commit = $2, model_map = $3
+       WHERE id = 1 AND (to_jsonb(factory_state) ->> 'format') IS DISTINCT FROM 'ofs'
        RETURNING ${FACTORY_COLUMNS}`,
       [encodeRepo(i.controlRepo), i.commit, JSON.stringify(modelMap)],
+    );
+    if (rows.length === 0) {
+      throw new StoreConflictError('state', 'an OFS tree is applied; a legacy tree cannot be applied over it');
+    }
+    await appendLog(t, {
+      event: 'config.applied',
+      data: { commit: i.commit },
+      workItemId: null,
+      runId: null,
+      stepId: null,
+      decision: 'ok',
+      reason: null,
+      actor: i.actor,
+    });
+    return toFactoryState(rows[0] ?? {});
+  });
+}
+
+/**
+ * plan-ofs WP6b (§7.1a, §11.2): `factory_state.format` and `applied_settings`, read through
+ * `to_jsonb` so a store that has not run `ofs_format` reads as legacy with no settings (never an
+ * error). Unset (every legacy install) is legacy.
+ */
+export async function getFactoryFormat(db: Db): Promise<{ format: FactoryFormat; appliedSettings: unknown }> {
+  const rows = await db.query<{ format: string | null; applied_settings: unknown }>(
+    "SELECT to_jsonb(s) ->> 'format' AS format, to_jsonb(s) -> 'applied_settings' AS applied_settings FROM factory_state s WHERE s.id = 1",
+  );
+  if (!rows[0]) throw new StoreConflictError('not-found', 'factory_state row missing');
+  const raw = rows[0].format;
+  if (raw !== null && raw !== 'legacy' && raw !== 'ofs') {
+    throw new StoreConflictError('state', 'factory_state.format holds a value this release does not know');
+  }
+  const settings = rows[0].applied_settings;
+  return { format: raw === 'ofs' ? 'ofs' : 'legacy', appliedSettings: settings === undefined ? null : settings };
+}
+
+/**
+ * plan-ofs WP6b: `setApplied` for an OFS tree. In the same transaction it records the commit, the
+ * write-once model map (as `setApplied`), `format = 'ofs'` and the validated code half of the
+ * service config (`applied_settings`, a JSON object). The legacy `setApplied` never touches either.
+ */
+export async function setAppliedOfs(
+  db: Db,
+  i: {
+    controlRepo: Repo;
+    commit: string;
+    modelMap: Record<string, string>;
+    appliedSettings: Readonly<Record<string, unknown>>;
+    actor: Actor;
+  },
+): Promise<FactoryState> {
+  if (typeof i.appliedSettings !== 'object' || i.appliedSettings === null || Array.isArray(i.appliedSettings)) {
+    throw new StoreInputError('applied-settings', 'applied settings must be an object');
+  }
+  return db.atomic(async (t) => {
+    const current = await lockFactory(t);
+    for (const [tier, model] of Object.entries(i.modelMap)) {
+      const was = current.modelMap[tier];
+      if (was !== undefined && was !== model) throw new StoreConflictError('version', `model ID of ${tier} changed`);
+    }
+    const modelMap = { ...current.modelMap, ...i.modelMap };
+    const rows = await t.query(
+      `UPDATE factory_state SET control_repo = $1, applied_commit = $2, model_map = $3, format = 'ofs',
+       applied_settings = $4 WHERE id = 1 RETURNING ${FACTORY_COLUMNS}`,
+      [encodeRepo(i.controlRepo), i.commit, JSON.stringify(modelMap), JSON.stringify(i.appliedSettings)],
     );
     await appendLog(t, {
       event: 'config.applied',

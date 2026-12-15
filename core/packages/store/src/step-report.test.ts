@@ -13,11 +13,11 @@ const MIGRATION = '20261213000005000_step_report.sql';
 const NOBODY = '00000000-0000-4000-8000-000000000000';
 
 describe('step report migration file', () => {
-  it('sorts last, is forward only, adds one column and its index', () => {
+  it('sorts after every earlier one (only plan-ofs WP6b’s format follows), is forward only, adds one column and its index', () => {
     const files = readdirSync(migrationsDir)
       .filter((f) => f.endsWith('.sql'))
       .sort((a, b) => a.localeCompare(b));
-    expect(files.at(-1)).toBe(MIGRATION);
+    expect(files.slice(files.indexOf(MIGRATION) + 1)).toEqual(['20261214000000000_ofs_format.sql']);
     const text = readFileSync(`${migrationsDir}/${MIGRATION}`, 'utf8');
     expect(text.startsWith('-- Up Migration\n')).toBe(true);
     expect(

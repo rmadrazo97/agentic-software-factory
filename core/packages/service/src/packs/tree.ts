@@ -74,6 +74,11 @@ export async function readPackTree(
    * through tree objects only, and a path that is not a folder is refused.
    */
   path?: string,
+  /**
+   * plan-ofs WP6b: which files to read (default: `loadPack`'s `PACK_READ_PATHS`, as before). The
+   * upstream re-verification reads the pack's `ofs/` and `x-asf/` output instead.
+   */
+  readPath: (path: string) => boolean = isPackReadPath,
 ): Promise<PackTree> {
   if (!OBJECT_ID.test(commit)) throw new PackRefused('fetch');
   if (path !== undefined && !isPackPath(path)) throw new PackRefused('invalid');
@@ -100,7 +105,7 @@ export async function readPackTree(
   const entries = parseListing(listed.stdoutBuffer);
   if (entries.length > limits.maxEntries) throw new PackRefused('invalid');
 
-  const read = entries.filter((e) => isPackReadPath(e.path));
+  const read = entries.filter((e) => readPath(e.path));
   if (read.length > limits.maxReadFiles) throw new PackRefused('invalid');
   let total = 0;
   for (const e of read) {

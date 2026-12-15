@@ -11,6 +11,7 @@ import {
   DEPLOY_ASK_HELP,
   DeploySchema,
   type FactoryFormat,
+  GITHUB_APP_KEY_SECRET,
   HOST_CONFIG_FILE,
   HOST_MIGRATE_COMMAND,
   type HostConfig,
@@ -23,6 +24,7 @@ import {
   RepoSchema,
   readPrivateFileChecked,
 } from '@asf/api';
+import { settingsTrustProblems } from '@asf/factory';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import type { ServiceConfig } from './context.js';
@@ -500,25 +502,288 @@ export class HostFormatError extends Error {
   readonly code = 'config';
 }
 
+// ---- plan-ofs WP6b (§7.1a): start merges the host file with the applied code half ----
+
+/**
+ * What an OFS apply stores in `factory_state.applied_settings`: the code half of the service config
+ * (`@asf/factory` `CodeSettings`) plus the two code values the merge needs that are not deploy keys.
+ * JSON only; start reads it back before anything is wired (nothing is read from the forge).
+ */
+export interface AppliedSettings {
+  schedules?: Readonly<Record<string, string>>;
+  ask?: unknown;
+  hookSources?: readonly unknown[];
+  chat?: unknown;
+  /** `x-asf.deployment`, verbatim. */
+  deployment?: Readonly<Record<string, unknown>>;
+  /** `x-asf.operations`, verbatim (§7.4). */
+  operations?: Readonly<Record<string, unknown>>;
+  /** The runner's `x-asf.sandbox` (§7.1 row 11). */
+  sandbox?: Readonly<Record<string, unknown>>;
+  /** `workerDefaults.harness.x-asf.digests` (§7.1 row 17). */
+  harnessDigests?: Readonly<Record<string, string>>;
+  /** `x-asf.models.seat.extraUsageOffConfirmedAt` (§7.1 row 37). */
+  extraUsageOffConfirmedAt?: string;
+  /** `workerDefaults.harness.auth.secretName`: set on a key route. */
+  harnessAuthSecretName?: string;
+}
+
+/** Why the host file and the applied code half do not make a service config (start refuses). */
+export class HostMergeError extends Error {
+  override readonly name = 'HostMergeError';
+  readonly code = 'config';
+  constructor(
+    message: string,
+    /** The code or host keys involved (never a value). */
+    readonly fields: string[] = [],
+  ) {
+    super(message);
+  }
+}
+
+type Rec = Record<string, unknown>;
+const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * Review of #204: the merge is an allowlist. Only these `x-asf.deployment` keys are code's and are
+ * copied as they are (each is a name, a flag, a figure or a destination `load` checked against the
+ * host's trust lists); `environment`, `spikeS3`, `proxy` and `redactor` are placed key by key below.
+ * Any other key (a host-only key such as `sandbox`, `seatBox`, `listen`, `organisation`, or
+ * `credentials`, which profile 1 cannot express yet) refuses the merge: host keys never come from code.
+ */
+const DEPLOYMENT_CODE_KEYS = new Set([
+  'channel',
+  'clientWork',
+  'depWatch',
+  'dump',
+  'image',
+  'meter',
+  'mode',
+  'modelAccount',
+  'openrouter',
+  'pages',
+  'tracker',
+]);
+// `modelKey` and `openrouterKey` name key files (host bindings): not code's, so they refuse.
+const DEPLOYMENT_PLACED = new Set(['environment', 'spikeS3', 'proxy', 'redactor', 'accept']);
+/** Code's keys of `accept` (the page URL and the OAuth client's registry name); `listen` is the host's. */
+const ACCEPT_CODE_KEYS = ['url', 'oauthClient'] as const;
+/** The applied-settings keys this release reads; any other refuses (a store it did not write). */
+const APPLIED_KEYS = new Set([
+  'schedules',
+  'ask',
+  'hookSources',
+  'chat',
+  'deployment',
+  'operations',
+  'sandbox',
+  'harnessDigests',
+  'extraUsageOffConfirmedAt',
+  'harnessAuthSecretName',
+]);
+/** The runner's `x-asf.sandbox` keys (§7.1 row 11); `e2bUrl` and the key are the host's. */
+const SANDBOX_CODE_KEYS = ['adapter', 'templateId', 'templateDigest', 'maxConcurrent', 'mirrors'] as const;
+/** Code's keys of the two split blocks; the rest of each is the host's. */
+const PROXY_CODE_KEYS = ['envoyDigest'] as const;
+const REDACTOR_HOST_KEYS = new Set(['url', 'anonymizerUrl']);
+const SPIKE_HOST_KEYS = new Set(['mcpAuthMode']);
+
+const pick = (r: Rec, keys: readonly string[]): Rec =>
+  Object.fromEntries(keys.filter((k) => r[k] !== undefined).map((k) => [k, r[k]]));
+/**
+ * Code keys whose secrets the host binds by name (`use: hook`, the door tokens, a key route), where
+ * the legacy shape needs a credential registry entry (owner, rotatesOn) or a `modelKey` file the
+ * host binding does not carry. Unspecified (§16): refused, never guessed.
+ */
+const NOT_MERGEABLE: Readonly<Record<string, string>> = {
+  hookSources: 'webhooks/*.yaml (a hook secret needs a credential registry entry: owner, rotatesOn)',
+  chat: 'integrations[type=slack].x-asf.door (its tokens need credential registry entries)',
+  harnessAuthSecretName: 'workerDefaults.harness.auth.secretName (a key route: modelKey needs file and secretRef)',
+};
+
+/** The file a binding of `use` names; `undefined` when there is none. Refuses a non-file binding. */
+function bindingFile(host: HostConfig, name: string | null, use: string, what: string): string | undefined {
+  const entries = Object.entries(host.secrets).filter(([n, b]) => (name === null ? b.use === use : n === name));
+  const [found] = entries;
+  if (!found) return undefined;
+  const [n, b] = found;
+  if (b.use !== use)
+    throw new HostMergeError(`host.yaml secrets.${n} must have use: ${use} (${what})`, [`secrets.${n}`]);
+  if (b.file === undefined) {
+    throw new HostMergeError(`host.yaml secrets.${n} must name a file (${what} is read from a file)`, [`secrets.${n}`]);
+  }
+  return b.file;
+}
+
+/**
+ * §7.1a: the service config of an OFS install, from `host.yaml` (bindings, trust anchors, secret
+ * bindings) and the applied code half. The result is the object `loadServiceConfig` returns for the
+ * same install (P1), and it goes through `parseServiceConfig`, so every refinement holds with
+ * today's messages. A code key whose secret the host bindings cannot carry into the legacy shape
+ * refuses with `HostMergeError` (fail closed; see the WP6b owner questions).
+ */
+export function mergeHostConfig(host: HostConfig, applied: AppliedSettings, home: string = homedir()): ServiceConfig {
+  const blocked = Object.keys(NOT_MERGEABLE).filter((k) => (applied as Rec)[k] !== undefined);
+  if (blocked.length > 0) {
+    throw new HostMergeError(
+      `the applied settings use ${blocked.map((k) => NOT_MERGEABLE[k]).join('; ')}, which this release cannot start with yet`,
+      blocked,
+    );
+  }
+  const unknownApplied = Object.keys(applied).filter((k) => !APPLIED_KEYS.has(k));
+  if (unknownApplied.length > 0) {
+    throw new HostMergeError('the applied settings hold keys this release does not read', unknownApplied);
+  }
+  const deployment: Rec = isRec(applied.deployment) ? { ...applied.deployment } : {};
+  const notCode = Object.keys(deployment).filter((k) => !DEPLOYMENT_CODE_KEYS.has(k) && !DEPLOYMENT_PLACED.has(k));
+  const codeProxy = isRec(deployment.proxy) ? deployment.proxy : {};
+  const codeRedactor = isRec(deployment.redactor) ? deployment.redactor : {};
+  const codeSpike = isRec(deployment.spikeS3) ? deployment.spikeS3 : {};
+  const codeAccept = isRec(deployment.accept) ? deployment.accept : {};
+  notCode.push(
+    ...Object.keys(codeProxy)
+      .filter((k) => !(PROXY_CODE_KEYS as readonly string[]).includes(k))
+      .map((k) => `proxy.${k}`),
+    ...Object.keys(codeRedactor)
+      .filter((k) => REDACTOR_HOST_KEYS.has(k))
+      .map((k) => `redactor.${k}`),
+    ...Object.keys(codeSpike)
+      .filter((k) => SPIKE_HOST_KEYS.has(k))
+      .map((k) => `spikeS3.${k}`),
+    ...Object.keys(codeAccept)
+      .filter((k) => !(ACCEPT_CODE_KEYS as readonly string[]).includes(k))
+      .map((k) => `accept.${k}`),
+  );
+  const codeSandbox = isRec(applied.sandbox) ? applied.sandbox : undefined;
+  if (codeSandbox) {
+    notCode.push(
+      ...Object.keys(codeSandbox)
+        .filter((k) => !(SANDBOX_CODE_KEYS as readonly string[]).includes(k))
+        .map((k) => `sandbox.${k}`),
+    );
+  }
+  if (notCode.length > 0) {
+    throw new HostMergeError(
+      'x-asf.deployment holds keys code does not own (host keys live in host.yaml)',
+      notCode.map((k) => `x-asf.deployment.${k}`),
+    );
+  }
+  const ops: Rec = isRec(applied.operations) ? applied.operations : {};
+  const appKey = bindingFile(host, GITHUB_APP_KEY_SECRET, 'github-app', 'the factory App key');
+  if (appKey === undefined) throw new HostMergeError('host.yaml binds no GITHUB_APP_PRIVATE_KEY', ['secrets']);
+
+  const deploy: Rec = {};
+  for (const [k, v] of Object.entries(deployment)) if (DEPLOYMENT_CODE_KEYS.has(k)) deploy[k] = v;
+  const local = deploy.mode === 'local';
+  if (codeSandbox) {
+    const e2bUrl = host.sandbox?.e2bUrl;
+    const apiKeyPath = bindingFile(host, null, 'sandbox', 'the E2B key');
+    deploy.sandbox = {
+      ...pick(codeSandbox, SANDBOX_CODE_KEYS),
+      ...(e2bUrl === undefined ? {} : { e2bUrl }),
+      ...(apiKeyPath === undefined ? {} : { apiKeyPath }),
+    };
+  } else if (!local) deploy.sandbox = null;
+  if (host.proxy) deploy.proxy = { ...host.proxy, ...pick(codeProxy, PROXY_CODE_KEYS) };
+  else if (!local) deploy.proxy = null;
+  if (host.seatBox) deploy.seatBox = host.seatBox;
+  if (host.organisation) deploy.organisation = host.organisation;
+  if (host.listen) deploy.listen = host.listen;
+  if (applied.harnessDigests) deploy.harness = { digests: applied.harnessDigests };
+  if (applied.schedules) deploy.schedules = applied.schedules;
+  // §6.6 "enabled = module on": with no enabled ask automation, Ask is off (fail closed; #199 Q9).
+  // An enabled one is `{}`: Ask on, which `service.yaml` says by leaving `ask` out (P1: same object).
+  if (applied.ask === undefined) deploy.ask = false;
+  else if (!(isRec(applied.ask) && Object.keys(applied.ask).length === 0)) deploy.ask = applied.ask;
+  if (deployment.accept !== undefined) deploy.accept = pick(codeAccept, ACCEPT_CODE_KEYS);
+  if (isRec(deployment.redactor)) deploy.redactor = { ...codeRedactor, ...(host.redactor ?? {}) };
+
+  const spike = isRec(deployment.spikeS3) ? codeSpike : undefined;
+  const raw: Rec = {
+    controlRepo: host.controlRepo,
+    owner: host.owner,
+    githubApp: { appId: host.githubApp.appId, clientId: host.githubApp.clientId, privateKeyPath: appKey },
+    ...(host.identityApp ? { identityApp: host.identityApp } : {}),
+    postgres: host.postgres,
+    vm: host.vm,
+    ports: host.ports,
+    ...(typeof ops.dailyRunCap === 'number' ? { dailyRunCap: ops.dailyRunCap } : {}),
+    ...(typeof ops.liveSteps === 'number' ? { run: { maxLiveSteps: ops.liveSteps } } : {}),
+    harnessBinaryPath: host.harnessBinaryPath,
+    extraUsageOffConfirmedAt: applied.extraUsageOffConfirmedAt ?? null,
+    // #199 Q7: an absent door token binding or pack cache takes `loadServiceConfig`'s default.
+    apiTokenPath: bindingFile(host, null, 'door-cli', 'the CLI door token') ?? join(home, LOCAL_FILES.apiToken),
+    slackApiTokenPath:
+      bindingFile(host, null, 'door-slack', 'the Slack door token') ?? join(home, LOCAL_FILES.slackApiToken),
+    slackTeamApiTokenPath:
+      bindingFile(host, null, 'door-slack-team', 'the team door token') ?? join(home, LOCAL_FILES.slackTeamApiToken),
+    consoleApiTokenPath: host.consoleApiTokenPath ?? join(home, LOCAL_FILES.consoleApiToken),
+    workerId: host.workerId,
+    ...(deployment.environment !== undefined ? { environment: deployment.environment } : {}),
+    ...(typeof ops.sessionPollSeconds === 'number' ? { sessionPollSeconds: ops.sessionPollSeconds } : {}),
+    ...(host.oauth ? { oauth: host.oauth } : {}),
+    packCacheDir: host.packCacheDir ?? join(home, '.cache', 'asf', 'packs'),
+    ...(host.mirrorRoot ? { mirrorRoot: host.mirrorRoot } : {}),
+    ...(spike ? { spikeS3: spike } : {}),
+    deploy,
+  };
+  return parseServiceConfig(raw);
+}
+
+/** What start runs on, and where it came from (§7.2). */
+export interface StartConfig {
+  readonly config: ServiceConfig;
+  readonly format: FactoryFormat;
+  /** OFS only: `host.yaml` as loaded. */
+  readonly host?: HostConfig;
+  /** OFS only: the applied code half start merged. */
+  readonly applied?: AppliedSettings;
+}
+
 /**
  * Start's config (§7.2, R1): `service.yaml` is read as today; then the applied tree's format
  * (`factory_state.format`, read through `service.yaml`'s own `postgres.url`; unset or absent is
  * legacy) picks the file start runs on. Legacy: that config, unchanged. OFS: `host.yaml` in full,
- * which must exist and be valid; merging it with the applied code half is WP6b's, so until then an
- * OFS format refuses the start after checking the file.
+ * which must exist and be valid, merged with `factory_state.applied_settings` (§7.1a). Nothing is
+ * read from the forge before wiring.
  */
+export async function loadStart(
+  servicePath: string,
+  readFormat: (databaseUrl: string) => Promise<FactoryFormat>,
+  home: string = homedir(),
+  readApplied?: (databaseUrl: string) => Promise<unknown>,
+): Promise<StartConfig> {
+  const legacy = await loadServiceConfig(servicePath, home);
+  const format = await readFormat(legacy.postgres.url);
+  if (format === 'legacy') return { config: legacy, format };
+  const host = await loadHostConfig(hostConfigPathBeside(servicePath), home);
+  if (!readApplied) throw new HostFormatError('the applied factory is an OFS tree, and start cannot read its settings');
+  const applied = await readApplied(host.postgres.url);
+  // The format is set only together with the settings (`setAppliedOfs`); one without the other is
+  // a store this release did not write: refuse, never start on guessed settings.
+  if (!isRec(applied)) {
+    throw new HostFormatError('the applied factory is an OFS tree, but factory_state.applied_settings is not set');
+  }
+  // Review of #204: the stored code half is checked against the host file start reads now (it may
+  // have changed since apply): every destination inside `trust.*`, no trust anchor in code.
+  const trust = settingsTrustProblems((applied as AppliedSettings).deployment, host.trust);
+  if (trust.length > 0) {
+    throw new HostMergeError(
+      `the applied settings fall outside host.yaml trust: ${trust.map((d) => d.message).join('; ')}`,
+      trust.map((d) => d.path ?? d.file),
+    );
+  }
+  return { config: mergeHostConfig(host, applied as AppliedSettings, home), format, host, applied };
+}
+
+/** `loadStart`'s config only (WP6a's entry point, kept for its callers). */
 export async function loadStartConfig(
   servicePath: string,
   readFormat: (databaseUrl: string) => Promise<FactoryFormat>,
   home: string = homedir(),
+  readApplied?: (databaseUrl: string) => Promise<unknown>,
 ): Promise<ServiceConfig> {
-  const legacy = await loadServiceConfig(servicePath, home);
-  const format = await readFormat(legacy.postgres.url);
-  if (format === 'legacy') return legacy;
-  await loadHostConfig(hostConfigPathBeside(servicePath), home);
-  throw new HostFormatError(
-    'the applied factory is an OFS tree, and this release cannot yet merge host.yaml with the applied settings (plan-ofs WP6b)',
-  );
+  return (await loadStart(servicePath, readFormat, home, readApplied)).config;
 }
 
 /** Reads the API bearer token (0600 file). Never logged. */

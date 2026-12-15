@@ -170,9 +170,12 @@ describe('plan-ofs §7.2: the applied format picks the host file', () => {
     expect((await refusal(loadStartConfig(join(d, 'service.yaml'), formats('ofs').read))).code).toBe('moved-to-code');
   });
 
-  it('ofs with a valid host.yaml: refused until WP6b merges it with the applied settings', async () => {
+  it('ofs with a valid host.yaml but no applied settings: refused (never started on guessed settings)', async () => {
     const d = await folder({ 'service.yaml': LEGACY, 'host.yaml': HOST });
     await expect(loadStartConfig(join(d, 'service.yaml'), formats('ofs').read)).rejects.toBeInstanceOf(HostFormatError);
+    await expect(
+      loadStartConfig(join(d, 'service.yaml'), formats('ofs').read, undefined, async () => null),
+    ).rejects.toBeInstanceOf(HostFormatError);
   });
 
   it('host.yaml sits beside service.yaml (default, per instance, cloud)', () => {
@@ -402,8 +405,36 @@ describe.skipIf(!baseUrl)('plan-ofs §7.2: main() reads factory_state.format fro
     expect(e).toMatchObject({ name: 'ServiceConfigError', message: 'file not found: /nonexistent/fake-app.pem' });
   });
 
-  it('format ofs (column added by hand, as WP6b will): start refuses for the missing host.yaml', async () => {
-    await admin(dbUrl, "ALTER TABLE factory_state ADD COLUMN format text; UPDATE factory_state SET format = 'ofs'");
+  it('plan-ofs WP6b: format ofs with host.yaml and applied settings: start merges them and goes on to wiring', async () => {
+    await admin(dbUrl, `UPDATE factory_state SET format = 'ofs', applied_settings = '{"ask": {}}'::jsonb`);
+    try {
+      const d = await folder({
+        'service.yaml': { ...LEGACY, postgres: { url: dbUrl } },
+        'host.yaml': {
+          ...HOST,
+          postgres: { url: dbUrl },
+          secrets: {
+            ...HOST.secrets,
+            GITHUB_APP_PRIVATE_KEY: { file: '/nonexistent/host-app.pem', use: 'github-app' },
+          },
+        },
+      });
+      const e = await main(['--config', join(d, 'service.yaml')]).then(
+        async (svc) => {
+          await svc.stop();
+          return null;
+        },
+        (x: unknown) => x,
+      );
+      // The App key host.yaml binds (not service.yaml's) does not exist, so wiring refuses: the merge passed.
+      expect(e).toMatchObject({ name: 'ServiceConfigError', message: 'file not found: /nonexistent/host-app.pem' });
+    } finally {
+      await admin(dbUrl, 'UPDATE factory_state SET format = NULL, applied_settings = NULL');
+    }
+  });
+
+  it('format ofs (the WP6b migration’s column): start refuses for the missing host.yaml', async () => {
+    await admin(dbUrl, "UPDATE factory_state SET format = 'ofs'");
     const d = await folder({ 'service.yaml': { ...LEGACY, postgres: { url: dbUrl } } });
     const e = await refusal(main(['--config', join(d, 'service.yaml')]));
     expect(e.code).toBe('missing');

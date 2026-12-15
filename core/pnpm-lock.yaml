@@ -935,6 +935,9 @@ importers:
       '@asf/dump-s3':
         specifier: workspace:*
         version: link:../dump-s3
+      '@asf/factory':
+        specifier: workspace:*
+        version: link:../factory
       '@asf/forge-github':
         specifier: workspace:*
         version: link:../forge-github
@@ -1017,9 +1020,6 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
     devDependencies:
-      '@asf/factory':
-        specifier: workspace:*
-        version: link:../factory
       '@types/node':
         specifier: 'catalog:'
         version: 24.10.1
