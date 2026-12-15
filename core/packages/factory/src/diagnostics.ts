@@ -19,6 +19,8 @@ export const FACTORY_CODES = [
   'nested-factory-root',
   'case-duplicate',
   'unknown-stage-file',
+  // A3 the fixed blueprint (§6.4, WP3)
+  'blueprint-differs',
 ] as const;
 export type FactoryCode = (typeof FACTORY_CODES)[number];
 
@@ -43,6 +45,7 @@ const LAYER: Readonly<Record<FactoryCode, FactoryLayer>> = {
   'nested-factory-root': 'resolve',
   'case-duplicate': 'resolve',
   'unknown-stage-file': 'resolve',
+  'blueprint-differs': 'resolve',
 };
 
 export function diag(

@@ -184,6 +184,14 @@ module.exports = {
       },
     },
     {
+      name: 'factory-imports-no-service',
+      comment:
+        'plan-ofs §6.4, WP3: @asf/factory never imports @asf/service (the asf: keys are data; the service-side table test binds them).',
+      severity: 'error',
+      from: { path: '^packages/factory/' },
+      to: { path: '^packages/service/' },
+    },
+    {
       name: 'launcher-mcp-slack-import-only-api',
       comment: 'launcher, mcp and the Slack door import api only.',
       severity: 'error',

@@ -1,0 +1,161 @@
+# The core pack's blueprint fragment (plan-ofs §6.4, WP3). `factory install` vendors it to
+# `.factory/x-asf/packs/core/blueprint.yaml` and writes the union of the pinned packs' fragments
+# into `factory.yaml` under `blueprint:`. It DESCRIBES the deterministic engine; it is never sent to
+# a model. Each `when` is a key of `@asf/factory` `predicates.ts`, and
+# `core/packages/service/src/blueprint.test.ts` binds every edge to the engine transition it names.
+#
+# An edge list is read in order; the first key that holds wins. A run that fails, is killed or
+# expires ends from any stage: that exit is not drawn (`ASF_RUN_ENDED`). A stage that waits makes no
+# transition. The `compose` lists are illustrative until WP4 copies the real kit lists.
+worker: foreman
+start: { to: triage }
+stages:
+  # ---- the pipeline ----
+  triage:
+    displayName: Triage
+    description: The triage step drafts a brief from the request; nothing runs until it is accepted.
+    worker: triage
+    prompt: { file: stages/triage.md }
+    outputs: "route: direct, brief, spec or program. brief: the brief. risk: low, medium or high."
+    x-asf: { compose: [prompt, body, "skill:core-kit-triage"] }
+    gates:
+      accept:
+        when: "asf:no-standing-accept-rule"
+        prompt: "Accept, change or decline this brief."
+        outputs: "accepted, declined, or a change request."
+    to:
+      - { stage: end, when: "asf:declined" }
+      - { stage: triage, when: "asf:change-requested" }
+      - { stage: spec, when: "asf:route-spec-or-program" }
+      - { stage: build, when: "asf:route-direct-or-brief" }
+  spec:
+    displayName: Spec
+    description: The run's spec step writes the spec (route spec) or the program's spec files (route program).
+    worker: spec
+    prompt: { file: stages/spec.md }
+    x-asf: { compose: [prompt, body, "skill:core-kit-interview", "skill:core-kit-spec"] }
+    gates:
+      accept-spec:
+        when: "asf:criteria-changed"
+        prompt: "Accept or decline the changed acceptance criteria."
+        outputs: "accepted, or declined."
+    to:
+      - { stage: end, when: "asf:declined" }
+      - { stage: spec, when: "asf:questions-asked" }
+      - { stage: verify, when: "asf:route-program" }
+      - { stage: build, when: "asf:spec-settled" }
+  build:
+    displayName: Build
+    description: The build step implements the accepted brief and publishes a pull request.
+    worker: implement
+    prompt: { file: stages/build.md }
+    x-asf: { compose: [prompt, body] }
+    to: verify
+  verify:
+    displayName: Verify
+    description: The pull request waits for CI; on green checks the verify step reviews the head and the service chooses its tier.
+    worker: verify
+    prompt: { file: stages/verify.md }
+    x-asf: { compose: [prompt, body, "skill:core-kit-verify"] }
+    to:
+      - { stage: event-conflict-fix, when: "asf:event-run-conflict-steps-left" }
+      - { stage: conflict-fix, when: "asf:conflict-steps-left" }
+      - { stage: event-fix, when: "asf:event-run-checks-failed-fix-steps-left" }
+      - { stage: fix, when: "asf:checks-failed-fix-steps-left" }
+      - { stage: end, when: "asf:checks-failed-no-fix-steps-left" }
+      - { stage: review, when: "asf:checks-passed-review-agent-on" }
+      - { stage: merge, when: "asf:checks-passed" }
+  fix:
+    displayName: Fix
+    description: A fix step for red checks or a request for changes; its push waits for CI again.
+    worker: implement
+    prompt: { file: stages/fix.md }
+    x-asf: { compose: [prompt, body] }
+    to: verify
+  review:
+    displayName: Review agent
+    description: The review agent reviews the head once (policy.reviewAgent); its request for changes may start one fix.
+    worker: review
+    prompt: { file: stages/review.md }
+    x-asf: { compose: [prompt, body, "skill:core-kit-review"] }
+    to:
+      - { stage: event-fix, when: "asf:event-run-review-asked-fixes-fix-steps-left" }
+      - { stage: fix, when: "asf:review-asked-fixes-fix-steps-left" }
+      - { stage: merge, when: "asf:review-done" }
+  merge:
+    displayName: Merge
+    description: The review wait. The owner's review, the merge tier and auto-merge decide; the service merges.
+    worker: foreman
+    prompt: { file: stages/merge.md }
+    x-asf: { compose: [] }
+    gates:
+      approve-merge:
+        when: "asf:merge-tier-needs-human"
+        prompt: "Approve and merge this pull request, or ask for changes."
+        outputs: "approved, or a change request."
+    to:
+      - { stage: end, when: "asf:merged-or-closed" }
+      - { stage: verify, when: "asf:head-moved" }
+      - { stage: event-conflict-fix, when: "asf:event-run-conflict-steps-left" }
+      - { stage: conflict-fix, when: "asf:conflict-steps-left" }
+      - { stage: event-fix, when: "asf:event-run-change-requested-fix-steps-left" }
+      - { stage: fix, when: "asf:change-requested-fix-steps-left" }
+      - { stage: end, when: "asf:change-requested-no-fix-steps-left" }
+  conflict-fix:
+    displayName: Conflict fix
+    description: A fix-kind step on the merge of the base into the head (its own budget, conflictSteps).
+    worker: implement
+    prompt: { file: stages/fix.md }
+    x-asf: { compose: [prompt, body] }
+    to: verify
+  # ---- event runs: the sre agent's steps (its card in place of the implementer's) ----
+  event-fix:
+    displayName: Fix (event run)
+    description: A fix step of an event run, with the sre card.
+    worker: sre
+    prompt: { file: stages/fix.md }
+    x-asf: { compose: [prompt, body] }
+    to: verify
+  event-conflict-fix:
+    displayName: Conflict fix (event run)
+    description: A conflict fix of an event run, with the sre card.
+    worker: sre
+    prompt: { file: stages/fix.md }
+    x-asf: { compose: [prompt, body] }
+    to: verify
+  # ---- entry stages: no edge leads into them; an automation or the service enters them ----
+  event-build:
+    displayName: Build (event run)
+    description: "The first step of an event run (ci-failure, dependency-update, security-update), with the sre card."
+    worker: sre
+    prompt: { file: stages/build.md }
+    x-asf: { compose: [prompt, body] }
+    to: verify
+  session:
+    displayName: Session review
+    description: The session lane's review of a session pull request's head (a verify step with no run).
+    worker: session
+    prompt: { file: stages/session.md }
+    x-asf: { compose: [prompt] }
+    to: end
+  ask:
+    displayName: Ask
+    description: An ask run's one answer step.
+    worker: answer
+    prompt: { file: stages/ask.md }
+    x-asf: { compose: [prompt, body, "skill:core-kit-answer"] }
+    to: end
+  onboard:
+    displayName: Onboard
+    description: "factory onboard: the onboard step writes AGENTS.md and the control-repo report; a person merges both pull requests."
+    worker: onboard
+    prompt: { file: stages/onboard.md }
+    x-asf: { compose: [prompt, body, "skill:core-kit-onboard"] }
+    to: end
+  context-review:
+    displayName: Context review
+    description: The curator's scheduled scan of an app's certified context; it may open one bounded pull request.
+    worker: curator
+    prompt: { file: stages/context-review.md }
+    x-asf: { compose: [] }
+    to: end

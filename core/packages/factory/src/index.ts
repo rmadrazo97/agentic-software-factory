@@ -1,10 +1,22 @@
 // @asf/factory (plan-ofs WP2a): the ASF profile of OFS (profile 1). It holds the x-asf schemas (A1),
 // the profile table (A2) and the fixed layout and path rules (A3, §4.1). It never imports
 // `@asf/service`; its dependencies are ajv, ajv-formats and zod.
+
+export type { BlueprintFragment } from './blueprint.js';
+export {
+  BLUEPRINT_DIFFERS_FIX,
+  blueprintUnion,
+  canonicalBlueprint,
+  checkBlueprint,
+  INERT_GATE_KEYS,
+  INERT_STAGE_KEYS,
+} from './blueprint.js';
 export type { FactoryCode, FactoryDiagnostic, FactoryLayer, Severity } from './diagnostics.js';
 export { FACTORY_CODES, hasErrors } from './diagnostics.js';
 export type { LayoutInput } from './fixed.js';
 export { AUTOMATION_NAME_RE, checkLayout, DNS_LABEL_RE, ROOT_FILES, UNSUPPORTED_DIRS } from './fixed.js';
+export type { AsfPredicate } from './predicates.js';
+export { ASF_PREDICATE_KEYS, ASF_PREDICATES, ASF_RUN_ENDED } from './predicates.js';
 export type {
   Classification,
   ProfileClass,
