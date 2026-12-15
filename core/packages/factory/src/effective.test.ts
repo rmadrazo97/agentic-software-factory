@@ -194,6 +194,18 @@ describe('§5.9: fromOfs, row by row', () => {
     expect(c.apps.web?.triggers).toEqual(['request', 'schedule', 'alert']);
   });
 
+  it('apps.<app>.untested (onboarding level 1) reaches policy.apps; an unmarked app has none', () => {
+    const c = configOf(
+      run(
+        all((s) => {
+          Object.assign(appOf(s, 'web'), { triggers: ['request'], reviews: 'optional', untested: true });
+        }),
+      ),
+    );
+    expect(c.policy.apps.web).toEqual({ triggers: ['request'], reviews: 'optional', untested: true });
+    expect(c.policy.apps.console).not.toHaveProperty('untested');
+  });
+
   it('apps.*.skills[]: core:verify is a pack skill; a local one has the .factory/skills path and its body', () => {
     const c = configOf(
       run(

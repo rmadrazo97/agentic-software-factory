@@ -26,6 +26,7 @@ import {
   FIXTURE_PATHS_LISTED,
   fixtureHits,
   type HistoryAggregates,
+  LEVEL_1_UNTESTED,
   LEVEL_TRIGGERS,
   type OnboardGapCode,
   type OnboardLevelV08,
@@ -265,6 +266,8 @@ export function createControlPublisher(deps: ControlPublisherDeps): ControlPubli
       if (!triggersKept(localPolicy, rendered3[LOCAL_POLICY] ?? '', run.app, level)) throw refuse('render', runId);
       // Decision 75: the app's `reviews` is exactly what the service read; no other app's moves.
       if (!reviewsKept(rendered3[LOCAL_POLICY] ?? '', run.app, reviews)) throw refuse('render', runId);
+      // Level 1 (and only level 1) marks the app `untested`: no auto-accept, no auto-merge.
+      if (!untestedKept(rendered3[LOCAL_POLICY] ?? '', run.app, level === 1)) throw refuse('render', runId);
       const reportText = rendered3[onboardingReportPath(run.app)] ?? '';
       if (hasHiddenText(reportText)) throw refuse('hidden-text', runId);
       let files: Record<string, string> = rendered3;
@@ -557,6 +560,23 @@ export function autoMergeKept(base: Buffer | string, rendered: string, app: stri
 }
 
 /**
+ * Defence in depth over `renderOnboarding`: the rendered local Policy's entry for the new app has
+ * `untested: true` exactly at level 1, and no `untested` otherwise. Unparsable YAML is refused.
+ */
+export function untestedKept(rendered: string, app: string, untested: boolean): boolean {
+  try {
+    const doc: unknown = parse(rendered);
+    const spec = isRecord(doc) ? doc.spec : undefined;
+    const apps = isRecord(spec) ? spec.apps : undefined;
+    const entry = isRecord(apps) ? apps[app] : undefined;
+    if (!isRecord(entry)) return false;
+    return untested ? entry.untested === true : !Object.hasOwn(entry, 'untested');
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Decision 75 (defence in depth over `renderOnboarding`): the rendered local Policy's entry for the
  * new app has `reviews: optional` exactly when the service read the repo as review-optional, and
  * no `reviews` otherwise. Unparsable YAML is refused.
@@ -736,6 +756,8 @@ export function prBody(i: {
     '',
     `- Repository: ${canonicalRepoUrl(i.repo)}`,
     `- Level: ${level}; proposed triggers: ${triggers}`,
+    // Said plainly: level 1 takes requests with nothing to check them.
+    ...(level === 1 ? [`- ${LEVEL_1_UNTESTED}`] : []),
     ...(i.v08 ? v08Lines(i.v08) : []),
     `- Baseline: build ${r.baseline.build ? 'passed' : 'failed'}; ${r.baseline.failing} failing and ${r.baseline.flaky} flaky tests`,
     `- Commands found: ${r.commands.length}; gaps: ${r.gaps.length}; AGENTS.md files: ${r.agentsMd.length}`,
@@ -744,7 +766,7 @@ export function prBody(i: {
       : [`- Gate gaps the service found itself: ${i.serviceGaps.length === 0 ? 'none' : i.serviceGaps.join(', ')}`]),
     ...(i.reviews === 'optional'
       ? [
-          '- Required reviews: off on this repository, so the Policy marks it `reviews: optional` (decision 75): low-risk auto-merge may merge there with no approval once switched on. Delete that line to keep reviews required.',
+          '- Required reviews: off on this repository, so the Policy marks it `reviews: optional` (decision 75): low-risk auto-merge may merge there with no approval once switched on (never while the app is `untested`). Delete that line to keep reviews required.',
         ]
       : []),
     ...fixturePathLines(i.fixtureHits ?? []),
@@ -757,6 +779,6 @@ export function prBody(i: {
       ? 'Secret scan: the service ran the fixed rules itself over every blob of the repo’s tree at the run’s start commit and found nothing.'
       : `Secret scan: the service ran the fixed rules itself over every blob of the repo’s tree at the run’s start commit and found nothing outside the fixture paths your policy declares for this repo (\`onboarding.secretScan\`); in them it counted ${i.fixtureHits.length === 0 ? 'no hits' : hitsText(i.fixtureHits)}. The onboarding report lists the globs and their reason.`,
     'Written by the service from the onboard step’s report. The level is the agent’s report of the fixed scripts’ output: a claim, checked by you when you merge.',
-    'The service merges neither onboarding pull request. The app goes live when this one and the app repo’s `AGENTS.md` pull request are both merged.',
+    'The service merges neither onboarding pull request. The app goes live when this one and the app repo’s `AGENTS.md` pull request (with its first context notes, `context/product.md` and `context/terms.md`, when the agent wrote them) are both merged.',
   ].join('\n');
 }

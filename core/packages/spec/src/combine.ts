@@ -68,6 +68,8 @@ export interface CombinedAppGate {
   reviews: AppReviews | null;
   /** v1.x MAP: the apps whose runs may read this one (`"*"`: all); null: none set (none). */
   readers: string[] | null;
+  /** Onboarding level 1: no test baseline; auto-accept and auto-merge refuse the app. */
+  untested: boolean;
 }
 
 /** v0.8: `levels.*` as combined; a level no policy sets is null (nobody holds it from teams). */
@@ -138,6 +140,7 @@ export function toCombined(spec: PolicySpec): CombinedPolicy {
           credentials: gate.credentials ?? null,
           reviews: gate.reviews ?? null,
           readers: gate.readers ?? null,
+          untested: gate.untested === true,
         },
       ]),
     ),

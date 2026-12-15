@@ -579,8 +579,8 @@ lists it. It goes live only through two pull requests that you merge.
    `AGENTS.md` files, 400 lines in all.
 5. **Two pull requests, both full review; the service merges neither.**
    - First, in the control repo, on `factory/<key>-<run>-control`, written by the service: the
-     `apps.shop` entry in `factory.yaml`, `apps.shop.triggers` in `policies/local.yaml` (level 1:
-     none, sessions only; level 2: `[request]`) and `.factory/onboarding/shop/onboarding-report.md`.
+     `apps.shop` entry in `factory.yaml`, `apps.shop.triggers` in `policies/local.yaml` (levels 1 and 2:
+     `[request]`; level 1 also sets `untested: true`, so no auto-accept and no auto-merge) and `.factory/onboarding/shop/onboarding-report.md`.
      The report's commands and gaps are the agent's words from an untrusted repository: they are
      masked and shown as code, never as prose. The level is the agent's report of the scripts'
      output: check it before you merge.
@@ -1538,7 +1538,7 @@ them.
 | `factory answer`: `answers-incomplete` / `not-waiting` / `not-requester` | Answer every open question at once (`factory answer <key>` lists them); the run is not parked (`factory status <key>`); only the requester answers |
 | A Spec run waits `(accept)` after the questions | The spec changed the acceptance criteria: read the new version and `factory accept <key>` again (§5.2) |
 | `factory onboard`: `repo-not-installed` / `app-exists` | Install the factory App on that repository (§5.5 step 1); pick another `--name` |
-| `factory request --app <app>` refused for a new app | It is not live yet: merge both onboarding pull requests (§5.5); at level 1 it takes sessions only |
+| `factory request --app <app>` refused for a new app | It is not live yet: merge both onboarding pull requests (§5.5). An app onboarded at level 1 before December 2026 has `triggers: []`: by a pull request set `apps.<app>` in `policies/local.yaml` to `{ triggers: [request], untested: true }` (on OFS, the same keys under `x-asf.apps.<app>` in `factory.yaml`) |
 | MCP: `refused: no-token`, `expired` or `not-owner` | Sign in again in your agent's `/mcp` menu, as the owner. `service.yaml` needs `oauth` (setup without `--no-oauth`) and the identity App its callback URLs (`--redo oauth`) |
 | MCP: `refused: session-token-retired` | A v0.2 session config: start the session again with `factory start` |
 | MCP: `refused: bad-origin` | A request with an `Origin` header or a non-loopback `Host`: browsers and forwarded hosts cannot use the door |

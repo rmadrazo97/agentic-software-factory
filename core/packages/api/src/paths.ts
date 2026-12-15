@@ -393,6 +393,14 @@ export function isHiddenTextScope(path: string, appRoots: readonly string[] = []
 // ---- write scopes (v0.3 §3.1 step 5, §3.4 step 3; invariant 9 extended) ----
 
 /**
+ * The context seed an `onboard` step may add beside `AGENTS.md`: the first notes of the context
+ * management system, at the repo root. Each file is new (an existing one is never changed or
+ * removed) and at most `STEP_LIMITS.contextSeedLinesMax` lines. `context/decisions/` and
+ * `context/recent/` stay the service's own.
+ */
+export const ONBOARD_CONTEXT_SEED = ['context/product.md', 'context/terms.md'] as const;
+
+/**
  * The only paths a step of these kinds may change (`matchGlob` semantics). Publish refuses any
  * other changed path with `forbidden-path` and opens no pull request; the forbidden classes and
  * `dataBoundaries.deny` still apply inside a scope. Kinds absent here (build, fix) are bounded by
@@ -402,7 +410,8 @@ export function isHiddenTextScope(path: string, appRoots: readonly string[] = []
  */
 export const STEP_WRITE_SCOPE = {
   spec: ['specs/**'],
-  onboard: ['AGENTS.md', '**/AGENTS.md'],
+  /** The app's `AGENTS.md` files, and its first context seed (`ONBOARD_CONTEXT_SEED`), new files only. */
+  onboard: ['AGENTS.md', '**/AGENTS.md', ...ONBOARD_CONTEXT_SEED],
   ask: [],
   scan: [],
   /**

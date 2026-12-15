@@ -134,7 +134,11 @@ export function wouldAcceptLine(rows: readonly ExplainRow[], w: WouldAccept, now
       event: false,
       evidence: w.requester === 'raised' ? 'checked' : null,
       programChild: false,
-      appTakesRequests: laneTakesRequests && triggers(`policy.apps.${w.app}.triggers`).includes('request'),
+      // A level-1 app (`untested`) takes requests, but no rule accepts its briefs.
+      appTakesRequests:
+        laneTakesRequests &&
+        triggers(`policy.apps.${w.app}.triggers`).includes('request') &&
+        rows.find((r) => r.path === `policy.apps.${w.app}.untested`)?.value !== true,
       // AU-16
       kind: w.kind ?? null,
       risk: w.risk ?? null,

@@ -55,15 +55,15 @@ The service scores nothing. The skill computes a level from **fixed checks** and
 
 | Level | Criteria (all fixed checks) | Proposed |
 |---|---|---|
-| 1 Listed | Repo clones; secret scan clean or acknowledged | `session` only (always allowed) |
-| 2 Buildable | Build and test commands run in the sandbox; baseline recorded; `AGENTS.md` merged | + `request` |
+| 1 Listed | Repo clones; secret scan clean or acknowledged | `request` (and `session`, always allowed), with `untested: true`: no auto-accept, no auto-merge; the report says changes may not be checked by tests |
+| 2 Buildable | Build and test commands run in the sandbox; baseline recorded; `AGENTS.md` merged | `request`, checked by the app's tests |
 | 3 Verifiable | No failing tests outside the quarantine list; CI runs on every PR; `CODEOWNERS` covers the app; smoke boot passes; CI credential check passes ([identity](../identity/README.md), including the four CI checks from [security](../security/README.md): on `factory/**` branches no secrets, a read-only token, no persistent self-hosted runner, previews only behind a protected environment) | + `backlog`, `schedule`, `alert`, `ci-failure`, `dependency-update`, `security-update` |
 | 4 Trusted | Level 3; contract or end-to-end checks are required status checks | May be listed in `mergeTiers.autoMerge.apps` |
 
 - Later runs must add **no new failures against the baseline**. Flaky tests are quarantined, never deleted.
 - Readiness is necessary, not sufficient: merge tiers still decide every merge.
 - Validation fails if a listed app has no `Policy.apps` entry.
-- Fix PRs run through `session`, so level 1 is not a dead end.
+- Level 1 takes requests (2026-12-15), so an app on any stack (docs only, or no test command found) is not a dead end. The Policy marks it `untested: true`, so no auto-accept rule accepts its briefs and auto-merge never merges it: a person accepts each brief and merges each pull request. Fix PRs can also run through `session`.
 - One root `CODEOWNERS` line satisfies level 3; onboarding proposes it, so a solo founder is not held at level 2.
 
 ## 5. Apps
@@ -129,7 +129,7 @@ Since R1 the control repo's `.factory/` can be an Open Factory Spec tree ([the A
 | Legacy | OFS tree |
 |---|---|
 | `spec.apps.<app>` and `Policy.apps.<app>` | `repositories[].x-asf.apps.<app>` in `factory.yaml` |
-| `Policy.apps.<app>.triggers`, `readers` | the same fields on that app entry |
+| `Policy.apps.<app>.triggers`, `readers`, `untested` | the same fields on that app entry |
 | `mergeTiers.autoMerge.apps`, `dataBoundaries`, `ceilings` | `x-asf.policy` |
 | `.factory/onboarding/<app>/onboarding-report.md` | `.factory/x-asf/onboarding/<app>/report.md` |
 
@@ -137,7 +137,7 @@ What changes in step 6, on an OFS tree:
 - The control-repo PR is written by the settings writer, as one `addApp` edit. Comments and key order in `factory.yaml` are kept, and only the lines of the new app entry change.
 - The PR may touch only these files under `.factory/`: `factory.yaml`, `x-asf/onboarding/<app>/report.md`, `skills/conventions/SKILL.md` and `skills/verify-<app>/SKILL.md`. Anything else is refused.
 - `HANDOVER.md` is not written on this path, because the allowlist does not name it.
-- Every check of the legacy path still runs: exactly one app added (inv-26), the level's triggers and no other app moved (inv-77), the auto-merge list unchanged, `reviews` kept (decision 75), the secret and fixture checks, no hidden text, and the 400-line cap.
+- Every check of the legacy path still runs: exactly one app added (inv-26), the level's triggers, `untested: true` exactly at level 1 and no other app moved (inv-77), the auto-merge list unchanged, `reviews` kept (decision 75), the secret and fixture checks, no hidden text, and the 400-line cap.
 - The whole tree is validated as profile 1 before the PR opens.
 - Branch, title, body and refusals are the same as on the legacy path. The service never merges the PR.
 

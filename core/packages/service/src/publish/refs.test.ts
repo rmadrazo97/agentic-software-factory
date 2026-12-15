@@ -40,5 +40,19 @@ describe('inv-73: no issue reference but the Refs trailer', () => {
     });
     expect(body).not.toMatch(REF);
     expect(body).not.toMatch(CLOSING);
+    expect(body).not.toContain('running no tests');
+  });
+
+  it('a pull request whose agent ran no test says the agent reported none', () => {
+    const body = prBody({
+      key: 'GH-7',
+      runId: RUN,
+      kind: 'build',
+      brief: null,
+      report: { summary: 'Fixed the typo in the guide.', testsRun: [] },
+      changed: 1,
+      mask,
+    });
+    expect(body).toContain('The agent reported running no tests for this change.');
   });
 });

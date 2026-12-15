@@ -232,7 +232,7 @@ describe('paths (v0.3 §5 paths.ts)', () => {
     // writes nothing either, CUR's `context-review` context files only.
     expect(STEP_WRITE_SCOPE).toEqual({
       spec: ['specs/**'],
-      onboard: ['AGENTS.md', '**/AGENTS.md'],
+      onboard: ['AGENTS.md', '**/AGENTS.md', 'context/product.md', 'context/terms.md'],
       ask: [],
       scan: [],
       'context-review': ['AGENTS.md', '**/AGENTS.md', 'context/**/*.md'],
@@ -246,6 +246,11 @@ describe('paths (v0.3 §5 paths.ts)', () => {
     }
     expect(outsideWriteScope('onboard', 'AGENTS.md')).toBe(false);
     expect(outsideWriteScope('onboard', 'web/api/AGENTS.md')).toBe(false);
+    // The context seed: two files at the root, nothing else under `context/`.
+    expect(outsideWriteScope('onboard', 'context/product.md')).toBe(false);
+    expect(outsideWriteScope('onboard', 'context/terms.md')).toBe(false);
+    for (const p of ['context/security.md', 'context/decisions/a-1.md', 'web/context/product.md'])
+      expect(outsideWriteScope('onboard', p), p).toBe(true);
     // A folder named like the allowed file is not the file (gitignore-style folder matching would allow it).
     for (const p of ['AGENTS.md/run.sh', 'a/AGENTS.md/x', 'AGENTS.md.bak', 'CLAUDE.md', '.github/workflows/ci.yml']) {
       expect(outsideWriteScope('onboard', p), p).toBe(true);

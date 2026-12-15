@@ -23,7 +23,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ControlPublisher } from '../context.js';
 import { OFS_CONTROL, ofsControlFiles, ofsTreeFiles } from '../settings/testing/ofs-tree.js';
 import { createControlPublisher, OnboardRefused } from './control.js';
-import { ofsControlFiles as allowed, ofsAutoMergeKept, ofsReviewsKept, ofsTriggersKept } from './control-ofs.js';
+import {
+  ofsControlFiles as allowed,
+  ofsAutoMergeKept,
+  ofsReviewsKept,
+  ofsTriggersKept,
+  ofsUntestedKept,
+} from './control-ofs.js';
 import { appliedConfig, OWNER, RUN_ID, report, run, workItem } from './testing/fixtures.js';
 
 /** The legacy template's two files (as `control.test.ts` renders with). */
@@ -160,6 +166,13 @@ describe('the ported checks on OFS shapes (autoMergeKept, triggersKept, reviewsK
     expect(ofsReviewsKept(withShop('{triggers: [request], reviews: optional}'), 'shop', 'optional')).toBe(true);
     expect(ofsReviewsKept(withShop('{triggers: [request]}'), 'shop', 'optional')).toBe(false);
     expect(ofsReviewsKept(withShop('{triggers: [request], reviews: optional}'), 'shop', 'required')).toBe(false);
+  });
+
+  it('untestedKept: untested: true exactly at level 1', () => {
+    expect(ofsUntestedKept(withShop('{triggers: [request], untested: true}'), 'shop', true)).toBe(true);
+    expect(ofsUntestedKept(withShop('{triggers: [request]}'), 'shop', true)).toBe(false);
+    expect(ofsUntestedKept(withShop('{triggers: [request]}'), 'shop', false)).toBe(true);
+    expect(ofsUntestedKept(withShop('{triggers: [request], untested: true}'), 'shop', false)).toBe(false);
   });
 
   it('the allowlist: factory.yaml and the report, at most the two skill drafts, nothing else', () => {

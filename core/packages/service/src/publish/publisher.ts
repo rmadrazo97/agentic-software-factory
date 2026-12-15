@@ -54,7 +54,7 @@ import {
 import { blobAt, commitWithParents, hasConflictMarkers, prepareMerge } from './merge.js'; // AU-12
 import { commitMessage, prBody, prTitle } from './message.js';
 import { classifyParent, type PathExclusion } from './parent.js';
-import { writeScopeFor } from './scope.js';
+import { seedExisting, writeScopeFor } from './scope.js';
 import { DEFAULT_TAR_LIMITS, readWorktreeTar, type TarLimits, type WorktreeEntry } from './tar-reader.js';
 
 /** The store calls the publisher makes (a narrow view of `Store`, so tests can stub it). */
@@ -408,7 +408,18 @@ export function createPublisher(deps: PublisherDeps): FactoryPublisher {
           reader,
           viewOf(repo, parentCommit, [run.app]),
         );
-        const scope = writeScopeFor(step.kind, item.key, item.route);
+        const scoped = writeScopeFor(step.kind, item.key, item.route);
+        // The context seed may not touch a file the app itself had at the run's start (in any letter
+        // case); a seed an earlier attempt of this run pushed is its own to write again.
+        const scope = scoped?.addOnly
+          ? {
+              ...scoped,
+              addOnly: {
+                ...scoped.addOnly,
+                existing: await seedExisting(scratch.gitDir, run.appCommit, scoped.addOnly.paths),
+              },
+            }
+          : scoped;
         const roots = appRootsOf(config, repo);
         // An undo is exactly the tree its owner accepted, the service's own notes in it included.
         const undoes = step.kind === 'undo' || extras.tree !== undefined;

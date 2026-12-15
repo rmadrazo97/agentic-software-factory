@@ -180,6 +180,8 @@ export function fromOfs(tree: OfsTree | AsfView, opts: FromOfsOptions): Effectiv
           ...(gate.credentials !== null ? { credentials: [...gate.credentials] } : {}),
           ...(gate.reviews === 'optional' ? { reviews: gate.reviews } : {}),
           ...(gate.readers !== null ? { readers: [...gate.readers] } : {}),
+          // Onboarding level 1: set only when marked.
+          ...(gate.untested ? { untested: true as const } : {}),
         },
       ]),
     ),

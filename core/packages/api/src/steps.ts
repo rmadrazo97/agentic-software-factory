@@ -167,6 +167,10 @@ export const STEP_LIMITS = {
   onboardGap: 300,
   /** v0.3 §3.4 (onboarding §1): every `AGENTS.md` the `onboard` step writes, in lines, all together. */
   agentsMdLinesMax: 400,
+  /** Each context seed file (`ONBOARD_CONTEXT_SEED`) an `onboard` step adds, in lines *(ours)*. */
+  contextSeedLinesMax: 80,
+  /** Each context seed file, in bytes *(ours)*: 80 long lines at most, never a dump. */
+  contextSeedBytesMax: 16_384,
   /** v0.3 §3.4: `OnboardReport.agentsMd` lists at most this many paths. */
   agentsMdFilesMax: 20,
   /** A repo-relative path a step reports (spec paths, `AGENTS.md` paths). */
@@ -610,7 +614,7 @@ export const ONBOARD_GAP_CODES = [
 export type OnboardGapCode = (typeof ONBOARD_GAP_CODES)[number];
 
 export const ONBOARD_COMMAND_KINDS = ['install', 'build', 'test', 'lint', 'format', 'run'] as const;
-/** v0.3 §3.4 (onboarding §1): level 1, no lane trigger yet; level 2, `request` allowed. */
+/** v0.3 §3.4 (onboarding §1): level 1, listed; level 2, buildable and tested. Both propose `request`. */
 export const ONBOARD_LEVELS = [1, 2] as const;
 export type OnboardLevel = (typeof ONBOARD_LEVELS)[number];
 
@@ -626,12 +630,19 @@ export const ONBOARD_LEVELS_V08 = [1, 2, 3, 4] as const;
 export type OnboardLevelV08 = (typeof ONBOARD_LEVELS_V08)[number];
 
 /**
- * What onboarding proposes per level (onboarding §4; plan-v0.8 3.5). Level 4 adds no trigger:
- * it only makes the app eligible for `mergeTiers.autoMerge.apps`, which a person adds by hand
- * (the service-written Policy never lists it, v0.5 3.4 step 4).
+ * What onboarding proposes per level (onboarding §4; plan-v0.8 3.5). Level 1 proposes `request`
+ * too, so an app on any stack (docs only, or with no test command the pack can find) takes
+ * requests once a person merges its Policy: the owner still accepts each brief and approves each
+ * pull request, and the report and the pull request say plainly that no test checked the change.
+ * Level 4 adds no trigger: it only makes the app eligible for `mergeTiers.autoMerge.apps`, which a
+ * person adds by hand (the service-written Policy never lists it, v0.5 3.4 step 4).
  */
+/** The fixed line the control pull request and the onboarding report show at level 1 (`untested`). */
+export const LEVEL_1_UNTESTED =
+  "Level 1: the app takes requests, but onboarding could not show that its build and tests run, so the factory's changes to it may not be checked by tests. The Policy marks it `untested`: no auto-accept rule accepts its briefs and auto-merge never merges it, so a person accepts each brief and merges each pull request. Delete that line once its tests run.";
+
 export const LEVEL_TRIGGERS: Readonly<Record<OnboardLevelV08, readonly OnboardTrigger[]>> = {
-  1: [],
+  1: ['request'],
   2: ['request'],
   3: ['request', ...EVENT_KINDS],
   4: ['request', ...EVENT_KINDS],
@@ -1064,7 +1075,8 @@ export type ProgramSpecs = z.infer<typeof ProgramSpecsSchema>;
  * v0.3 §3.4 step 3: an `onboard` step's input. `repo` is the new repo (its checkout is the
  * worktree); `scriptsDir` is where the pack's fixed scripts (`detect`, `baseline`,
  * `secret-scan`, `level`) arrive beside the worktree, relative to the step's working directory
- * (e.g. `../kit/scripts`). The step may write only `AGENTS.md` files (`STEP_WRITE_SCOPE`).
+ * (e.g. `../kit/scripts`). The step may write only `AGENTS.md` files and add the context seed
+ * (`STEP_WRITE_SCOPE`, `ONBOARD_CONTEXT_SEED`).
  */
 // ---- v0.8 (onboarding §2; plan-v0.8 3.5 step 3; request ahead-v08-onboard 1): history aggregates ----
 

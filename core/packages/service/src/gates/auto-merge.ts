@@ -108,11 +108,16 @@ export function autoMergeSwitch(configs: readonly (EffectiveConfig | null)[]): b
 /**
  * Decision 75: whether `app`'s repo is marked review-optional by every judging Policy (readable
  * and `apps.<app>.reviews: optional` in each). Anything else is `required`: the switch refuses.
+ * An app marked `untested` (onboarding level 1, no test baseline) counts as `required` here, so
+ * auto-merge and an `/approve` never ship its change: a person merges it.
  */
 export function reviewsOptional(configs: readonly (EffectiveConfig | null)[], app: string): boolean {
   return (
     configs.length > 0 &&
-    configs.every((c) => c !== null && Object.hasOwn(c.policy.apps, app) && c.policy.apps[app]?.reviews === 'optional')
+    configs.every((c) => {
+      const gate = c !== null && Object.hasOwn(c.policy.apps, app) ? c.policy.apps[app] : undefined;
+      return gate?.reviews === 'optional' && gate.untested !== true;
+    })
   );
 }
 

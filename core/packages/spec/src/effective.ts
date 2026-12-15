@@ -183,6 +183,8 @@ export function buildEffectiveConfig(
           ...(gate.reviews === 'optional' ? { reviews: gate.reviews } : {}),
           // v1.x MAP: set only when a policy lists readers; absent stays absent (X1).
           ...(gate.readers !== null ? { readers: [...gate.readers] } : {}),
+          // Onboarding level 1: set only when marked (absent: a test baseline, or an older app).
+          ...(gate.untested ? { untested: true as const } : {}),
         },
       ]),
     ),
@@ -272,7 +274,7 @@ export function buildEffectiveConfig(
       sandbox: effectiveSandbox(runner.sandbox, combined.ceilings),
     },
     attended: session?.maxOpenPRs !== undefined ? { maxOpenPRs: session.maxOpenPRs } : null,
-    // v0.3: each app's allowed triggers, copied from the policy (onboarding level 1 is []).
+    // v0.3: each app's allowed triggers, copied from the policy (an app listed by hand may have []).
     apps: Object.fromEntries(
       Object.entries(spec.apps ?? {}).map(([name, app]) => [
         name,

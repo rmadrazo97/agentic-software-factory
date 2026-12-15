@@ -450,11 +450,11 @@ in its own repository, so they travel with the code. They are not part of the OF
   run's own pull request, in `context/recent/<accept date>-<key>.md`.
 - **Approved.** A note reaches the main branch only through a pull request the owner merges. The
   pull request body shows the learned lines, and lists any other note the run changed.
-- **Seeded.** Onboarding may add `context/product.md` and `context/terms.md` to the app pull request.
-  For an app onboarded before that, one plain `factory request --app <app> "Seed the context
-  management system: add context/product.md and context/terms.md …"` adds them.
-
-  > **Re-check when #214 merges.** The onboarding seed is #214.
+- **Seeded.** Onboarding may add `context/product.md` and `context/terms.md` to the app pull request,
+  beside `AGENTS.md`. Each is a new file only, at most 80 lines and 16 KB, written from facts read in
+  the repo. Any other `context/` file refuses the step. For an app onboarded before that, one plain
+  `factory request --app <app> "Seed the context management system: add context/product.md and
+  context/terms.md …"` adds them.
 
 ## Packs and the lock
 

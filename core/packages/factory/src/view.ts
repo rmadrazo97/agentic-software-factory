@@ -279,7 +279,7 @@ export function modelPlanOf(v: AsfView): 'seat' | 'api' | null {
 // ---- governance (§5.2) ----
 
 /** The App gate fields that move into the policy's `apps.<app>` (§5.2). */
-const GATE_KEYS = ['triggers', 'readers', 'credentials', 'reviews'] as const;
+const GATE_KEYS = ['triggers', 'readers', 'credentials', 'reviews', 'untested'] as const;
 
 /**
  * §5.2: the one governance block as a legacy `PolicySpec`: `x-asf.policy` verbatim, with

@@ -3,6 +3,7 @@
 // run time only the merged list counts. A red baseline still onboards (at level 1).
 import { EVENT_KINDS, LEVEL_CHECKS, LEVEL_TRIGGERS, ONBOARD_LEVELS_V08, type Repo } from '@asf/api';
 import { describe, expect, it } from 'vitest';
+import { untestedKept } from './control.js';
 import {
   appTriggers,
   assessLevel,
@@ -117,8 +118,10 @@ describe('assessLevel (onboarding §4)', () => {
 });
 
 describe('triggers (inv-77)', () => {
-  it('proposes request at level 2 and the three event kinds from level 3; never backlog, schedule or alert', () => {
-    expect(proposedTriggers(1)).toEqual([]);
+  it('proposes request from level 1 and the three event kinds from level 3; never backlog, schedule or alert', () => {
+    // Level 1 takes requests too: an app on any stack (docs only, no test command found) is not
+    // stuck; the owner still accepts each brief and approves each pull request.
+    expect(proposedTriggers(1)).toEqual(['request']);
     expect(proposedTriggers(2)).toEqual(['request']);
     expect(proposedTriggers(3)).toEqual(['request', ...EVENT_KINDS]);
     expect(proposedTriggers(4)).toEqual(proposedTriggers(3));
@@ -138,6 +141,15 @@ describe('triggers (inv-77)', () => {
 
   it('a ci-failure event starts nothing at level 2 (scenario bu)', () => {
     expect(triggerAllowed(mergedAt(2), 'shop', 'ci-failure')).toBe(false);
+  });
+
+  it('a level-1 app takes requests and no event; an app merged before with [] still takes none', () => {
+    expect(triggerAllowed(mergedAt(1), 'shop', 'request')).toBe(true);
+    for (const t of EVENT_KINDS) expect(triggerAllowed(mergedAt(1), 'shop', t)).toBe(false);
+    const legacy = mergedAt(1);
+    legacy.policy.apps.shop = { triggers: [] };
+    expect(triggerAllowed(legacy, 'shop', 'request')).toBe(false);
+    expect(triggerAllowed(legacy, 'shop', 'session')).toBe(true);
   });
 
   it('a Policy that lists a refused trigger still starts nothing on it; an unlisted app starts only session', () => {
@@ -163,13 +175,14 @@ describe('triggersKept', () => {
   const add = (triggers: string) => `${BASE}    shop: { triggers: ${triggers} }\n`;
 
   it('accepts exactly the level’s triggers, in any order', () => {
-    expect(triggersKept(BASE, add('[]'), 'shop', 1)).toBe(true);
+    expect(triggersKept(BASE, add('[request]'), 'shop', 1)).toBe(true);
     expect(triggersKept(BASE, add('[request]'), 'shop', 2)).toBe(true);
     expect(triggersKept(BASE, add('[security-update, request, ci-failure, dependency-update]'), 'shop', 3)).toBe(true);
   });
 
   it('refuses more or fewer triggers, duplicates, another app changed, or a listed app', () => {
-    expect(triggersKept(BASE, add('[request]'), 'shop', 1)).toBe(false);
+    expect(triggersKept(BASE, add('[]'), 'shop', 1)).toBe(false);
+    expect(triggersKept(BASE, add('[request, ci-failure]'), 'shop', 1)).toBe(false);
     expect(triggersKept(BASE, add('[request, alert]'), 'shop', 2)).toBe(false);
     expect(triggersKept(BASE, add('[request, request]'), 'shop', 2)).toBe(false);
     expect(triggersKept(BASE, add('[request]'), 'shop', 3)).toBe(false);
@@ -184,5 +197,17 @@ describe('triggersKept', () => {
     expect(triggersKept(add('[request]'), add('[request]'), 'shop', 2)).toBe(false);
     expect(triggersKept(BASE, 'spec: [', 'shop', 2)).toBe(false);
     expect(triggersKept(BASE, `${BASE}    shop: {}\n`, 'shop', 1)).toBe(false);
+  });
+});
+
+describe('untestedKept', () => {
+  const doc = (entry: string) => `apiVersion: x\nkind: Policy\nspec:\n  apps:\n    shop: ${entry}\n`;
+
+  it('level 1 must mark the app untested; any other level must not', () => {
+    expect(untestedKept(doc('{ triggers: [request], untested: true }'), 'shop', true)).toBe(true);
+    expect(untestedKept(doc('{ triggers: [request] }'), 'shop', true)).toBe(false);
+    expect(untestedKept(doc('{ triggers: [request] }'), 'shop', false)).toBe(true);
+    expect(untestedKept(doc('{ triggers: [request], untested: true }'), 'shop', false)).toBe(false);
+    expect(untestedKept('spec: [', 'shop', true)).toBe(false);
   });
 });

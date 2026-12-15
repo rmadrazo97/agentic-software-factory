@@ -6,7 +6,8 @@
 // - the file allowlist: `factory.yaml`, `x-asf/onboarding/<app>/report.md`, `skills/conventions/SKILL.md`
 //   and `skills/verify-<app>/SKILL.md` (the writer's declared files for `addApp`, checked again here);
 // - `autoMergeKept` (`x-asf.policy.mergeTiers.autoMerge` unchanged, the app not in it), `triggersKept`
-//   (inv-77: exactly the level's triggers, no other app moved) and `reviewsKept` (decision 75);
+//   (inv-77: exactly the level's triggers, no other app moved), `reviewsKept` (decision 75) and
+//   `untested` exactly at level 1;
 // - inv-26: exactly one app added; the report and drafts free of hidden text; under 400 lines.
 // `HANDOVER.md` (outside `.factory/`) is not written on this path: §7.6's allowlist does not list it.
 // The pull request goes through the generalised control-PR path (`settings/control-pr.ts`), on the
@@ -157,6 +158,13 @@ export function ofsTriggersKept(before: string, after: string, app: string, leve
   );
 }
 
+/** Level 1 on OFS: the new app has `untested: true` exactly at level 1 (no auto-accept, no auto-merge). */
+export function ofsUntestedKept(after: string, app: string, untested: boolean): boolean {
+  const entry = appsOf(after)?.[app];
+  if (!isRecord(entry)) return false;
+  return untested ? entry.untested === true : !Object.hasOwn(entry, 'untested');
+}
+
 /** Decision 75 on OFS: the new app has `reviews: optional` exactly when the service read it so. */
 export function ofsReviewsKept(after: string, app: string, reviews: AppReviews): boolean {
   const entry = appsOf(after)?.[app];
@@ -234,6 +242,7 @@ export async function publishOnboardingOfs(deps: OnboardOfsDeps, i: OfsOnboardIn
   if (!ofsAutoMergeKept(before, after, i.run.app)) throw i.refuse('render');
   if (!ofsTriggersKept(before, after, i.run.app, i.level)) throw i.refuse('render');
   if (!ofsReviewsKept(after, i.run.app, i.reviews)) throw i.refuse('render');
+  if (!ofsUntestedKept(after, i.run.app, i.level === 1)) throw i.refuse('render');
   const reportText = files[`${OFS_TREE_PREFIX}${onboardingReportFile(i.run.app)}`] ?? '';
   if (hasHiddenText(reportText)) throw i.refuse('hidden-text');
   const service = Object.entries(files)
