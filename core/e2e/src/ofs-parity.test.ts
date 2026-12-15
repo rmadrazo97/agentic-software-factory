@@ -115,6 +115,38 @@ describe.each(corpusNames())('parity: corpus entry %s', (name) => {
   });
 });
 
+describe('parity: the service-config half catches a swapped binding', () => {
+  it.each([
+    [
+      'local-default',
+      'ASF_DOOR_CLI_TOKEN',
+      'ASF_DOOR_SLACK_TOKEN',
+      ['service.apiTokenPath', 'service.slackApiTokenPath'],
+    ],
+    [
+      'e2e-x1-anthropic-api',
+      'ANTHROPIC_API_KEY',
+      'GITHUB_APP_PRIVATE_KEY',
+      ['service.deploy.modelKey.file', 'service.githubApp.privateKeyPath'],
+    ],
+  ])('%s: %s and %s with their files swapped differ from legacy', async (name, x, y, paths) => {
+    const e = readParityEntry(name);
+    const ofs = loadOfsSide(withPackPart(e.ofsFiles));
+    if (!ofs.tree) throw new Error('the migrated tree does not load');
+    const host = structuredClone(e.hostRaw) as { secrets: Record<string, { file: string }> };
+    const [fx, fy] = [host.secrets[x]?.file, host.secrets[y]?.file];
+    if (!fx || !fy) throw new Error(`${name} has no ${x} or ${y} file binding`);
+    host.secrets[x] = { ...host.secrets[x], file: fy };
+    host.secrets[y] = { ...host.secrets[y], file: fx };
+    const factory = parse(withPackPart(e.ofsFiles).get('factory.yaml') ?? '') as Obj;
+    const { service } = mergeForParity(codeSettingsFromOfs(ofs.tree), factory, host);
+    const a = normaliseForParity(await loadServiceConfig(privateFile(e.serviceText), FAKE_HOME));
+    const merged = normaliseForParity(await loadServiceConfig(privateFile(stringify(service)), FAKE_HOME));
+    const diff = parityDiff(applyParityIgnores({ service: a }, name), applyParityIgnores({ service: merged }, name));
+    expect(diff.sort()).toEqual([...paths].sort());
+  });
+});
+
 describe('parity: the set-aside differences', () => {
   it('every PARITY_IGNORED_PATHS line and pending profile row names an owner question', () => {
     for (const ig of PARITY_IGNORED_PATHS) expect(ig.question).toMatch(/^Q\d+: /);

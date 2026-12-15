@@ -178,7 +178,10 @@ class Problems {
   }
 }
 
-/** §7.3: a URL in code holds no userinfo, no query, and no path segment of ≥20 `[A-Za-z0-9_-]`. */
+/**
+ * §7.3: a URL in code holds no userinfo, no query, and no path segment of ≥20 `[A-Za-z0-9_-]`.
+ * Read strictly: a run of 20 such characters anywhere in the path counts (`/<token>.json` too).
+ */
 export function urlSecretProblem(value: string): string | null {
   let u: URL;
   try {
@@ -188,7 +191,7 @@ export function urlSecretProblem(value: string): string | null {
   }
   if (u.username !== '' || u.password !== '') return 'has userinfo';
   if (u.search !== '') return 'has a query';
-  if (u.pathname.split('/').some((seg) => /^[A-Za-z0-9_-]{20,}$/.test(seg))) return 'has a long opaque path segment';
+  if (/[A-Za-z0-9_-]{20,}/.test(u.pathname)) return 'has a long opaque path segment';
   return null;
 }
 
@@ -373,7 +376,7 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
       // oauth-app and slack-oauth, so the entry cannot move without losing it (asked, Q1).
       problems.add(
         `service.yaml:deploy.credentials.${name}`,
-        'a github-app registry entry: its clientId has no home in a WP6a binding (use oauth-app, or wait for the host schema)',
+        'a github-app registry entry: its clientId has no home in a WP6a binding (asked)',
       );
       continue;
     }

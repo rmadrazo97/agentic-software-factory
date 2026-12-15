@@ -145,6 +145,17 @@ describe('plan-ofs §6.2 A2: the profile table applied to documents', () => {
     ]);
   });
 
+  it('accepts a model key secretRef in x-asf.deployment (a name, not a value) and refuses its key file', () => {
+    const doc = (d: object) => ({ ...FACTORY, 'x-asf': { ...FACTORY['x-asf'], deployment: d } });
+    const refs = { modelKey: { secretRef: 'anthropic-key' }, openrouterKey: { secretRef: 'openrouter-key' } };
+    expect(codes(checkProfile('factory.schema.json', doc(refs), 'factory.yaml'))).toEqual([]);
+    const files = { modelKey: { file: '/k/m', secretRef: 'm' }, openrouterKey: { file: '/k/o', secretRef: 'o' } };
+    expect(codes(checkProfile('factory.schema.json', doc(files), 'factory.yaml'))).toEqual([
+      'unsupported-in-profile x-asf.deployment.modelKey.file',
+      'unsupported-in-profile x-asf.deployment.openrouterKey.file',
+    ]);
+  });
+
   it('reports prototype-named keys (constructor, toString, __proto__) instead of throwing', () => {
     // JSON.parse makes `__proto__` an own key; an object literal would set the prototype instead.
     const withKeys = (base: object): Record<string, unknown> =>

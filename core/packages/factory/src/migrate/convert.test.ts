@@ -536,6 +536,9 @@ describe('convertLegacy: the host split (§7.1, §7.2, §7.3)', () => {
     expect(urlSecretProblem('https://accept.example/callback')).toBeNull();
     expect(urlSecretProblem('https://pages.example/v1/short-seg_19chars0')).toBeNull();
     expect(urlSecretProblem('https://pages.example/a/ABCDEFGHIJKLMNOPQRST')).toBe('has a long opaque path segment');
+    expect(urlSecretProblem('https://pages.example/a/ABCDEFGHIJKLMNOPQRSTUV.json')).toBe(
+      'has a long opaque path segment',
+    );
     expect(urlSecretProblem('not a url')).toBeNull();
   });
 
@@ -550,7 +553,7 @@ describe('convertLegacy: the host split (§7.1, §7.2, §7.3)', () => {
       production: false,
     };
     expect(problemsOf(() => convert(tree(), { service: service({ deploy: { credentials: [entry] } }) }))).toEqual([
-      'service.yaml:deploy.credentials.second-app: a github-app registry entry: its clientId has no home in a WP6a binding (use oauth-app, or wait for the host schema)',
+      'service.yaml:deploy.credentials.second-app: a github-app registry entry: its clientId has no home in a WP6a binding (asked)',
     ]);
   });
 

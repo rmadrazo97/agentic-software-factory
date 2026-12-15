@@ -71,8 +71,12 @@ It takes the parsed legacy `.factory/` documents and the raw `service.yaml` (plu
 and returns the OFS tree as documents, the `host.yaml` document (valid for WP6a's
 `HostConfigSchema`) and notes. Every legacy host key has a §7.1 row; a key without one refuses the
 conversion. It writes no blueprint, workers or lock v2 (`factory install`, WP4, WP5).
-`secret-names.ts` derives the binding names; `parity.ts` holds the two legacy-side normalisations
-of §1.4 and `PARITY_IGNORED_PATHS`, each line naming the owner question that would remove it.
+It also applies §7.3's URL rule to every URL it moves into code (no userinfo, query or long opaque
+run); the whole-tree secret scan of §11.1 step 3 is `factory migrate`'s (WP6c).
+`secret-names.ts` derives the binding names; `parity.ts` holds §1.4's legacy-side normalisations
+(for `factory migrate`), `normaliseForParity` (what the parity suite applies to both sides: secret
+file paths stay paths) and `PARITY_IGNORED_PATHS`, each line naming the owner question that would
+remove it.
 
 `test/corpus/<name>/` is the parity corpus (§14.1): a legacy tree, a fake `service.yaml` (and
 setup state), and the goldens `expected-ofs/.factory/**`, `expected-host.yaml`,
