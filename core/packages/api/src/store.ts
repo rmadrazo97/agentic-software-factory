@@ -876,6 +876,26 @@ export interface StoreQueries extends RaiseStore, LaunchStore {
     appliedSettings: Readonly<Record<string, unknown>>;
     actor: Actor;
   }): Promise<FactoryState>;
+  /**
+   * plan-ofs WP7a (§7.4, the reconcile rule): drops one scope's emergency stop because the applied
+   * code holds it. In one transaction, under the `factory_state` row lock (so no apply lands between
+   * the check and the write): only when the stored applied tree is OFS and its operations say paused
+   * for the scope. `factory`: clears `paused` (only if set) and writes no run-log row (never
+   * `factory.resumed {}`, which would lift every app block). `app`: logs `factory.resumed {app}` as
+   * the caller (the service), which lifts that app's block in the log. False: nothing written. Optional:
+   * a store without it never reconciles (the flag stays; fail closed).
+   */
+  reconcilePause?(i: { scope: 'factory' } | { scope: 'app'; app: string }, actor: Actor): Promise<boolean>;
+  /**
+   * plan-ofs WP7a (§7.4): `factory_state.pause_pr`, the stop and resume pull requests per scope (null
+   * while unset, and on a store before the `emergency_pause` migration).
+   */
+  getPausePrs?(): Promise<unknown>;
+  /**
+   * plan-ofs WP7a: replaces `pause_pr` with `update(current)` in one transaction under the row lock
+   * (null clears it). Throws on a store before the `emergency_pause` migration.
+   */
+  updatePausePrs?(update: (current: unknown) => Record<string, unknown> | null): Promise<void>;
 
   // ---- v0.3 (plan-v0.3 §3.1 to §3.4): parked runs, requeue, onboarding, Program children ----
 

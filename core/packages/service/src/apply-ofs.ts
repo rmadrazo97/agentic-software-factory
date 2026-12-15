@@ -425,10 +425,29 @@ export function vendoredAddOnLoaders(loaded: LoadedFactory) {
  */
 export function restartNeededKeys(started: AppliedSettings | null, applied: AppliedSettings): string[] {
   if (started === null) return ['host.yaml'];
-  const keys = new Set([...Object.keys(started), ...Object.keys(applied)]);
-  const a = started as Record<string, unknown>;
-  const b = applied as Record<string, unknown>;
+  const a = startTimeView(started);
+  const b = startTimeView(applied);
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
   return [...keys].filter((k) => canonical(a[k]) !== canonical(b[k])).sort();
+}
+
+/**
+ * plan-ofs WP7a (§7.1a): the operations that take effect at apply, not at the next start. A change to
+ * them alone needs no restart.
+ */
+export const AT_APPLY_OPERATIONS = ['paused', 'pauseReason', 'pausedApps', 'dailyRunCap'] as const;
+
+/** The code half without the at-apply operations (an `operations` left empty is dropped). */
+function startTimeView(s: AppliedSettings): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...(s as Record<string, unknown>) };
+  const ops = out.operations;
+  if (typeof ops === 'object' && ops !== null && !Array.isArray(ops)) {
+    const rest: Record<string, unknown> = { ...(ops as Record<string, unknown>) };
+    for (const k of AT_APPLY_OPERATIONS) delete rest[k];
+    if (Object.keys(rest).length === 0) delete out.operations;
+    else out.operations = rest;
+  }
+  return out;
 }
 
 /** JSON with object keys sorted (the store's `jsonb` does not keep key order). */
