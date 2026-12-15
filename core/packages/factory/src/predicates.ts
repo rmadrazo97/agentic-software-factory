@@ -51,11 +51,9 @@ export const ASF_PREDICATES = {
     "No conflict holds the pull request, the CI checks all finished with at least one failure, and the run's checks fix budget has a step left.",
   'asf:checks-failed-no-fix-steps-left':
     'No conflict holds the pull request, the CI checks all finished with a failure and the checks fix budget is spent: the run fails (checks).',
-  'asf:checks-passed-review-agent-on':
-    'No conflict holds the pull request, CI is green (or showed no check past the grace time), the verify step reported or was parked, and the review agent is on for this route and has not reviewed this head.',
   'asf:checks-passed':
     'No conflict holds the pull request, CI is green (or showed no check past the grace time) and the verify step reported or was parked: the run waits for its merge.',
-  // ---- the review agent ----
+  // ---- the review agent (entered from the review wait) ----
   'asf:event-run-review-asked-fixes-fix-steps-left':
     'An event run whose review agent asked for changes (findings at fixOn severity, or criteria verify left open), in its one round, with the review fix budget left.',
   'asf:review-asked-fixes-fix-steps-left':
@@ -71,6 +69,8 @@ export const ASF_PREDICATES = {
     "No conflict holds the pull request, the owner requested changes on its head, and the run's review fix budget has a step left.",
   'asf:change-requested-no-fix-steps-left':
     'No conflict holds the pull request, the owner requested changes and the fix budget is spent: the run fails (checks or review) or hands over to a follow-up item (followUpOnExhausted).',
+  'asf:review-agent-on':
+    "No conflict holds the pull request, the owner's latest review neither approves its head nor asks for changes, and the review agent is on for this route and has not reviewed this head.",
 } as const satisfies Readonly<Record<`asf:${string}`, string>>;
 
 export type AsfPredicate = keyof typeof ASF_PREDICATES;

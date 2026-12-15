@@ -63,7 +63,6 @@ stages:
       - { stage: event-fix, when: "asf:event-run-checks-failed-fix-steps-left" }
       - { stage: fix, when: "asf:checks-failed-fix-steps-left" }
       - { stage: end, when: "asf:checks-failed-no-fix-steps-left" }
-      - { stage: review, when: "asf:checks-passed-review-agent-on" }
       - { stage: merge, when: "asf:checks-passed" }
   fix:
     displayName: Fix
@@ -74,7 +73,7 @@ stages:
     to: verify
   review:
     displayName: Review agent
-    description: The review agent reviews the head once (policy.reviewAgent); its request for changes may start one fix.
+    description: From the review wait, the review agent reviews the head once (policy.reviewAgent); its request for changes may start one fix.
     worker: review
     prompt: { file: stages/review.md }
     x-asf: { compose: [prompt, body, "skill:core-kit-review"] }
@@ -84,7 +83,7 @@ stages:
       - { stage: merge, when: "asf:review-done" }
   merge:
     displayName: Merge
-    description: The review wait. The owner's review, the merge tier and auto-merge decide; the service merges.
+    description: The review wait. The owner's review comes first, then the review agent when it is on, then the merge tier and auto-merge; the service merges.
     worker: foreman
     prompt: { file: stages/merge.md }
     x-asf: { compose: [] }
@@ -101,6 +100,7 @@ stages:
       - { stage: event-fix, when: "asf:event-run-change-requested-fix-steps-left" }
       - { stage: fix, when: "asf:change-requested-fix-steps-left" }
       - { stage: end, when: "asf:change-requested-no-fix-steps-left" }
+      - { stage: review, when: "asf:review-agent-on" }
   conflict-fix:
     displayName: Conflict fix
     description: A fix-kind step on the merge of the base into the head (its own budget, conflictSteps).

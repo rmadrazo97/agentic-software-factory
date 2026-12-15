@@ -29,7 +29,6 @@ import { ASF_PREDICATE_KEYS, ASF_PREDICATES, type AsfPredicate, blueprintUnion }
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import type { RunStepRequest } from './context.js';
-import { reviewedByAgent } from './review/agent.js';
 import { conflictBudget, conflictFixOn } from './review/conflict.js';
 import { reviewMergePath } from './review/merge-path.js';
 import { newPollerMemory, type PollerMemory, pollReviews } from './review/poller.js';
@@ -79,8 +78,11 @@ function firstMatch(stage: string, holds: ReadonlySet<AsfPredicate>): string | n
 
 // ---- 1. the table ----
 
-/** Engine code that makes a transition: a file under `service/src`, a line, and text that line holds. */
-type Pin = readonly [file: string, line: number, text: string];
+/**
+ * Engine code that makes a transition: a file under `service/src` and text it holds exactly once (the
+ * PR checklist names the line; the pin follows the text, so an unrelated edit that moves it keeps it).
+ */
+type Pin = readonly [file: string, text: string];
 
 interface EdgeRow {
   stage: string;
@@ -92,56 +94,51 @@ interface EdgeRow {
 }
 
 const P = {
-  sequence: ['run/worker.ts', 661, "if (c.route === 'spec' || c.route === 'program') {"],
-  program: ['run/worker.ts', 666, "if (c.route === 'program') {"],
-  build: ['run/worker.ts', 671, 'await this.buildStep(run, item, c);'],
-  questions: ['run/worker.ts', 967, "if (out.status === 'questions') {"],
-  criteria: ['run/worker.ts', 1008, 'if (!sameCriteria(c.brief.body.acceptance, out.acceptance, ctx.mask)) {'],
-  settled: ['run/worker.ts', 1019, "return 'continue';"],
-  toCi: ['run/worker.ts', 1413, "waitKind: 'ci',"],
-  resume: [
-    'run/worker.ts',
-    1601,
-    "if (last.kind === 'build' && route !== 'program' && route !== 'onboard') return 'ci';",
+  sequence: ['run/worker.ts', "if (c.route === 'spec' || c.route === 'program') {"],
+  program: ['run/worker.ts', "if (c.route === 'program') {"],
+  build: ['run/worker.ts', 'await this.buildStep(run, item, c);'],
+  questions: ['run/worker.ts', "if (out.status === 'questions') {"],
+  criteria: ['run/worker.ts', 'if (!sameCriteria(c.brief.body.acceptance, out.acceptance, ctx.mask)) {'],
+  settled: ['run/worker.ts', "return 'continue';"],
+  toCi: ['run/worker.ts', 'private async toCi(runId: string): Promise<void> {'],
+  resume: ['run/worker.ts', "if (last.kind === 'build' && route !== 'program' && route !== 'onboard') return 'ci';"],
+  onboardStep: ['run/worker.ts', 'await this.onboardStep(run, item, c);'],
+  expireDraft: ['intake/expiry.ts', "to: 'cancelled', reason: 'expired'"],
+  expireWait: ['run/index.ts', 'const n = await expireParked(ctx);'],
+  retriage: ['intake/adjust.ts', 'const r = await retriageWithAnswer(ctx, item, [entry.round]);'],
+  standing: ['intake/auto-accept.ts', 'export async function standingAccepts(ctx: ServiceContext)'],
+  parkAccept: ['run/criteria.ts', "kind: 'accept',"],
+  merged: ['review/poller.ts', "if (pr.state === 'merged') {"],
+  closed: ['review/poller.ts', "if (pr.state === 'closed') {"],
+  headMoved: ['review/poller.ts', 'if (pr.headSha !== run.headSha) {'],
+  conflict: ['review/poller.ts', 'if (pr.mergeable === false && conflictFixOn(config.policy)) {'],
+  conflictBudget: ['review/conflict.ts', 'if (state.used >= conflictBudget(f.config.policy)'],
+  conflictBack: ['review/conflict.ts', "waitKind: 'ci',"],
+  red: ['review/poller.ts', "if (state.kind === 'red') {"],
+  verify: ['review/poller.ts', 'await startVerify(ctx, f);'],
+  toReview: [
+    'review/verify.ts',
+    'await q.updateRun(run.id, { tier: tier.tier, verifyIncomplete: null, budgetFromMs: null });',
   ],
-  onboardStep: ['run/worker.ts', 658, 'await this.onboardStep(run, item, c);'],
-  expireDraft: ['intake/expiry.ts', 30, "to: 'cancelled', reason: 'expired'"],
-  expireWait: ['run/index.ts', 247, 'const n = await expireParked(ctx);'],
-  retriage: ['intake/adjust.ts', 249, 'const r = await retriageWithAnswer(ctx, item, [entry.round]);'],
-  standing: ['intake/auto-accept.ts', 608, 'export async function standingAccepts(ctx: ServiceContext)'],
-  parkAccept: ['run/criteria.ts', 52, "kind: 'accept',"],
-  merged: ['review/poller.ts', 102, "if (pr.state === 'merged') {"],
-  closed: ['review/poller.ts', 116, "if (pr.state === 'closed') {"],
-  headMoved: ['review/poller.ts', 122, 'if (pr.headSha !== run.headSha) {'],
-  conflict: ['review/poller.ts', 131, 'if (pr.mergeable === false && conflictFixOn(config.policy)) {'],
-  conflictBudget: ['review/conflict.ts', 112, 'if (state.used >= conflictBudget(f.config.policy)'],
-  conflictBack: ['review/conflict.ts', 193, "waitKind: 'ci',"],
-  red: ['review/poller.ts', 205, "if (state.kind === 'red') {"],
-  verify: ['review/poller.ts', 209, 'await startVerify(ctx, f);'],
-  toReview: ['review/verify.ts', 428, "waitKind: 'review',"],
-  ownerFix: ['review/poller.ts', 235, "if (action.kind === 'fix') {"],
-  agentPhase: ['review/poller.ts', 245, "if ((await reviewAgentPhase(notingApproval(ctx, f), f)) === 'wait') return;"],
-  tryMerge: ['review/poller.ts', 258, 'const outcome = await tryMerge(ctx, f, (check) => {'],
-  noFixLeft: ['review/fix.ts', 167, "if (budget.kind === 'shared' || f.cause === 'checks') return endWith('checks');"],
-  followUp: ['review/fix.ts', 168, 'if (budget.followUp) return handOver(ctx, f, seen);'],
-  endReview: ['review/fix.ts', 169, "return endWith('review');"],
-  fixBack: ['review/fix.ts', 363, "waitKind: 'ci',"],
-  agentOff: ['review/agent.ts', 344, "if (!settings) return 'merge-check';"],
-  agentFix: ['review/agent.ts', 393, 'await startFix(ctx, {'],
-  agentDone: ['review/agent.ts', 416, "return 'merge-check';"],
-  personRoute: ['review/merge-path.ts', 71, "if (personRoute(item)) return { kind: 'person', why: 'never-auto' };"],
-  lowestTier: [
-    'review/merge-path.ts',
-    73,
-    "if (!isLowestTier(run)) return { kind: 'person', why: 'not-lowest-tier' };",
-  ],
-  sre: ['run/executor.ts', 513, "if (run.agent === 'core:sre') kitText = sreKitText(kitText, locked.pack);"],
-  sreRun: ['events/poll.ts', 487, 'agent: SRE_AGENT,'],
-  session: ['session/tick.ts', 269, 'result = await ctx.reviewer.reviewHead({'],
-  ask: ['ask/index.ts', 156, "kind: 'ask',"],
-  onboarding: ['review/onboarding.ts', 65, 'export async function pollOnboarding('],
-  curator: ['context/curator.ts', 68, "const sw = curatorSwitch(lanesOf(config), ['schedule']);"],
-  scan: ['run/executor.ts', 488, 'const text = addOnKitText(locked.pack.kitText.scan, addOn.pack, run.agent);'],
+  ownerFix: ['review/poller.ts', "if (action.kind === 'fix') {"],
+  agentPhase: ['review/poller.ts', "if ((await reviewAgentPhase(notingApproval(ctx, f), f)) === 'wait') return;"],
+  tryMerge: ['review/poller.ts', 'const outcome = await tryMerge(ctx, f, (check) => {'],
+  noFixLeft: ['review/fix.ts', "if (budget.kind === 'shared' || f.cause === 'checks') return endWith('checks');"],
+  followUp: ['review/fix.ts', 'if (budget.followUp) return handOver(ctx, f, seen);'],
+  endReview: ['review/fix.ts', "return endWith('review');"],
+  fixBack: ['review/fix.ts', "waitKind: 'ci',"],
+  agentOff: ['review/agent.ts', "if (!settings) return 'merge-check';"],
+  agentFix: ['review/agent.ts', 'await startFix(ctx, {'],
+  agentDone: ['review/agent.ts', 'if (blocked) needsOwner(ctx, run.id, pr.headSha, blocked);'],
+  personRoute: ['review/merge-path.ts', "if (personRoute(item)) return { kind: 'person', why: 'never-auto' };"],
+  lowestTier: ['review/merge-path.ts', "if (!isLowestTier(run)) return { kind: 'person', why: 'not-lowest-tier' };"],
+  sre: ['run/executor.ts', "if (run.agent === 'core:sre') kitText = sreKitText(kitText, locked.pack);"],
+  sreRun: ['events/poll.ts', 'agent: SRE_AGENT,'],
+  session: ['session/tick.ts', 'result = await ctx.reviewer.reviewHead({'],
+  ask: ['ask/index.ts', "const input: AnswerStepInput = { kind: 'ask'"],
+  onboarding: ['review/onboarding.ts', 'export async function pollOnboarding('],
+  curator: ['context/curator.ts', "const sw = curatorSwitch(lanesOf(config), ['schedule']);"],
+  scan: ['run/executor.ts', 'const text = addOnKitText(locked.pack.kitText.scan, addOn.pack, run.agent);'],
 } as const satisfies Record<string, Pin>;
 
 const TOTAL = {
@@ -210,13 +207,6 @@ const EDGES: readonly EdgeRow[] = [
   },
   {
     stage: 'verify',
-    to: 'review',
-    when: 'asf:checks-passed-review-agent-on',
-    pins: [P.verify, P.toReview, P.agentPhase],
-    proof: 'verify: green checks and a verify report lead to the review agent when it is on',
-  },
-  {
-    stage: 'verify',
     to: 'merge',
     when: 'asf:checks-passed',
     pins: [P.verify, P.toReview],
@@ -245,7 +235,7 @@ const EDGES: readonly EdgeRow[] = [
     pins: [P.agentDone],
     proof: 'review: the review agent approves: the run waits for its merge',
   },
-  // merge: the review wait (poller order: merged, closed, head moved, conflict, the owner's review)
+  // merge: the review wait (poller order: merged, closed, head moved, conflict, the owner's review, the agent)
   {
     stage: 'merge',
     to: 'end',
@@ -294,6 +284,13 @@ const EDGES: readonly EdgeRow[] = [
     when: 'asf:change-requested-no-fix-steps-left',
     pins: [P.endReview, P.followUp],
     proof: 'merge: the owner requests changes with no fix step left: the run ends',
+  },
+  {
+    stage: 'merge',
+    to: 'review',
+    when: 'asf:review-agent-on',
+    pins: [P.agentPhase, P.agentOff],
+    proof: 'merge: with the review agent on, the agent reviews the head before any merge',
   },
   {
     stage: 'conflict-fix',
@@ -398,7 +395,7 @@ const SCENARIOS = new Set<string>([
   'verify: red checks of an event run start a fix with the sre card',
   'verify: red checks with no fix step left fail the run',
   'verify: green checks and a verify report lead to the merge wait',
-  'verify: green checks and a verify report lead to the review agent when it is on',
+  'merge: with the review agent on, the agent reviews the head before any merge',
   'verify: a conflict in the CI wait starts a conflict fix',
   'verify: a conflict in the CI wait of an event run starts its conflict fix',
   'review: the review agent asks for changes: a fix step',
@@ -449,18 +446,12 @@ describe('plan-ofs §6.4: the blueprint table', () => {
     for (const key of used) expect(ASF_PREDICATES[key as AsfPredicate]).toBeTruthy();
   });
 
-  it('every pin still holds its text (the engine moved: update the row and the PR checklist)', () => {
-    const files = new Map<string, string[]>();
-    const lines = (f: string) => {
-      let l = files.get(f);
-      if (!l) {
-        l = readFileSync(new URL(f, SRC), 'utf8').split('\n');
-        files.set(f, l);
-      }
-      return l;
-    };
+  it('every pin is in its file exactly once (the engine changed there: update the row and the PR checklist)', () => {
     for (const r of [...EDGES, ...GATES]) {
-      for (const [file, line, text] of r.pins) expect(lines(file)[line - 1], `${file}:${line}`).toContain(text);
+      for (const [file, text] of r.pins) {
+        const source = readFileSync(new URL(file, SRC), 'utf8');
+        expect(source.split(text).length - 1, `${file}: ${text}`).toBe(1);
+      }
     }
   });
 
@@ -579,43 +570,36 @@ describe('plan-ofs §6.4: totality (each edge list covers the engine outcomes, i
           for (const conflicting of [false, true]) {
             for (const used of [0, 1]) {
               for (const sre of [false, true]) {
-                for (const agentOn of [false, true]) {
-                  for (const route of ['direct', 'program'] as const) {
-                    // The engine (poller.ts:131-138, 185-209; conflict.ts:112; agent.ts:343-347).
-                    const held = conflicting && conflictFixOn(policy);
-                    const left = used < conflictBudget(policy);
-                    const passed = kind === 'green' || kind === 'none';
-                    const reviewer = agentOn && route !== 'program';
-                    const engine = held
-                      ? left
-                        ? sre
-                          ? 'event-conflict-fix'
-                          : 'conflict-fix'
-                        : null
-                      : kind === 'pending'
-                        ? null
-                        : kind === 'red'
-                          ? fits
-                            ? sre
-                              ? 'event-fix'
-                              : 'fix'
-                            : 'end'
-                          : reviewer
-                            ? 'review'
-                            : 'merge';
-                    const holds: AsfPredicate[] = [];
-                    if (held && left) holds.push('asf:conflict-steps-left');
-                    if (held && left && sre) holds.push('asf:event-run-conflict-steps-left');
-                    if (!held && kind === 'red' && fits) holds.push('asf:checks-failed-fix-steps-left');
-                    if (!held && kind === 'red' && fits && sre)
-                      holds.push('asf:event-run-checks-failed-fix-steps-left');
-                    if (!held && kind === 'red' && !fits) holds.push('asf:checks-failed-no-fix-steps-left');
-                    if (!held && passed) holds.push('asf:checks-passed');
-                    if (!held && passed && reviewer) holds.push('asf:checks-passed-review-agent-on');
-                    const facts = JSON.stringify({ policy, ci, fixSteps, conflicting, used, sre, agentOn, route });
-                    check('verify', [{ facts, holds, engine }]);
-                    n += 1;
-                  }
+                // The engine (poller.ts `pollRun` and `ciPhase`; conflict.ts `conflictPhase`).
+                {
+                  const held = conflicting && conflictFixOn(policy);
+                  const left = used < conflictBudget(policy);
+                  const passed = kind === 'green' || kind === 'none';
+                  const engine = held
+                    ? left
+                      ? sre
+                        ? 'event-conflict-fix'
+                        : 'conflict-fix'
+                      : null
+                    : kind === 'pending'
+                      ? null
+                      : kind === 'red'
+                        ? fits
+                          ? sre
+                            ? 'event-fix'
+                            : 'fix'
+                          : 'end'
+                        : 'merge';
+                  const holds: AsfPredicate[] = [];
+                  if (held && left) holds.push('asf:conflict-steps-left');
+                  if (held && left && sre) holds.push('asf:event-run-conflict-steps-left');
+                  if (!held && kind === 'red' && fits) holds.push('asf:checks-failed-fix-steps-left');
+                  if (!held && kind === 'red' && fits && sre) holds.push('asf:event-run-checks-failed-fix-steps-left');
+                  if (!held && kind === 'red' && !fits) holds.push('asf:checks-failed-no-fix-steps-left');
+                  if (!held && passed) holds.push('asf:checks-passed');
+                  const facts = JSON.stringify({ policy, ci, fixSteps, conflicting, used, sre });
+                  check('verify', [{ facts, holds, engine }]);
+                  n += 1;
                 }
               }
             }
@@ -623,7 +607,7 @@ describe('plan-ofs §6.4: totality (each edge list covers the engine outcomes, i
         }
       }
     }
-    expect(n).toBeGreaterThan(1000);
+    expect(n).toBeGreaterThan(400);
   });
 
   it(TOTAL.review, () => {
@@ -646,7 +630,7 @@ describe('plan-ofs §6.4: totality (each edge list covers the engine outcomes, i
   });
 
   it(TOTAL.merge, () => {
-    // poller.ts:102-138 and 212-270; fix.ts:161-170.
+    // poller.ts `pollRun` and `reviewPhase`; fix.ts `startFix`; agent.ts `reviewAgentPhase`.
     const owner = {
       fix: 'a fix, or the end',
       merge: 'merged or waiting',
@@ -660,44 +644,50 @@ describe('plan-ofs §6.4: totality (each edge list covers the engine outcomes, i
             for (const o of Object.keys(owner) as OwnerKind[])
               for (const fits of [false, true])
                 for (const merges of [false, true])
-                  for (const sre of [false, true]) {
-                    const engine =
-                      pr !== 'open'
-                        ? 'end'
-                        : headMoved
-                          ? 'verify'
-                          : held
-                            ? left
-                              ? sre
-                                ? 'event-conflict-fix'
-                                : 'conflict-fix'
-                              : null
-                            : o === 'fix'
-                              ? fits
+                  for (const sre of [false, true])
+                    for (const agentWaits of [false, true]) {
+                      // The agent runs only with no owner decision: on, for this route, and not yet on this head.
+                      const agent = o === 'none' && agentWaits;
+                      const engine =
+                        pr !== 'open'
+                          ? 'end'
+                          : headMoved
+                            ? 'verify'
+                            : held
+                              ? left
                                 ? sre
-                                  ? 'event-fix'
-                                  : 'fix'
-                                : 'end'
-                              : merges
-                                ? 'end'
-                                : null;
-                    const holds: AsfPredicate[] = [];
-                    if (pr !== 'open' || (!headMoved && !held && o !== 'fix' && merges))
-                      holds.push('asf:merged-or-closed');
-                    if (pr === 'open' && headMoved) holds.push('asf:head-moved');
-                    if (pr === 'open' && !headMoved && held && left) {
-                      holds.push('asf:conflict-steps-left');
-                      if (sre) holds.push('asf:event-run-conflict-steps-left');
+                                  ? 'event-conflict-fix'
+                                  : 'conflict-fix'
+                                : null
+                              : o === 'fix'
+                                ? fits
+                                  ? sre
+                                    ? 'event-fix'
+                                    : 'fix'
+                                  : 'end'
+                                : agent
+                                  ? 'review'
+                                  : merges
+                                    ? 'end'
+                                    : null;
+                      const holds: AsfPredicate[] = [];
+                      if (pr !== 'open' || (!headMoved && !held && o !== 'fix' && !agent && merges))
+                        holds.push('asf:merged-or-closed');
+                      if (pr === 'open' && headMoved) holds.push('asf:head-moved');
+                      if (pr === 'open' && !headMoved && held && left) {
+                        holds.push('asf:conflict-steps-left');
+                        if (sre) holds.push('asf:event-run-conflict-steps-left');
+                      }
+                      if (pr === 'open' && !headMoved && !held && o === 'fix') {
+                        holds.push(
+                          fits ? 'asf:change-requested-fix-steps-left' : 'asf:change-requested-no-fix-steps-left',
+                        );
+                        if (fits && sre) holds.push('asf:event-run-change-requested-fix-steps-left');
+                      }
+                      if (pr === 'open' && !headMoved && !held && agent) holds.push('asf:review-agent-on');
+                      const facts = JSON.stringify({ pr, headMoved, held, left, o, fits, merges, sre, agentWaits });
+                      check('merge', [{ facts, holds, engine }]);
                     }
-                    if (pr === 'open' && !headMoved && !held && o === 'fix') {
-                      holds.push(
-                        fits ? 'asf:change-requested-fix-steps-left' : 'asf:change-requested-no-fix-steps-left',
-                      );
-                      if (fits && sre) holds.push('asf:event-run-change-requested-fix-steps-left');
-                    }
-                    const facts = JSON.stringify({ pr, headMoved, held, left, o, fits, merges, sre });
-                    check('merge', [{ facts, holds, engine }]);
-                  }
   });
 });
 
@@ -742,19 +732,16 @@ d('plan-ofs §6.4: observed engine transitions (real store, FakeForge)', () => {
     h.config.current = effectiveConfig(h.repo, current.commit, over);
   }
 
-  /** The stage a run is in, read from the engine's own state (the CI wait is `verify`, the review wait `merge`). */
+  /**
+   * The stage a run waits in, read from the engine's own state: the CI wait is `verify`, the review
+   * wait `merge` (the review agent is a step the engine starts from it).
+   */
   async function stageNow(runId: string): Promise<string> {
     const run = await db.store.getRun(runId);
     if (!run) throw new Error('no run');
     if (TERMINAL_RUN_STATES.includes(run.state)) return 'end';
     if (run.state === 'waiting' && run.waitKind === 'ci') return 'verify';
-    if (run.state === 'waiting' && run.waitKind === 'review') {
-      const item = await db.store.getWorkItem(run.workItemId);
-      const agentOn =
-        h.config.current?.policy.reviewAgent !== undefined && item?.route !== 'program' && item?.route !== 'onboard';
-      if (agentOn && !(await reviewedByAgent(h.ctx, run.id, run.headSha as string))) return 'review';
-      return 'merge';
-    }
+    if (run.state === 'waiting' && run.waitKind === 'review') return 'merge';
     return `${run.state}/${run.waitKind ?? '-'}`;
   }
 
@@ -866,13 +853,43 @@ d('plan-ofs §6.4: observed engine transitions (real store, FakeForge)', () => {
     expect((await reviewMergePath(h.ctx, { config: h.config.current, item, run: now })).kind).toBe('person');
   });
 
-  it('verify: green checks and a verify report lead to the review agent when it is on', async () => {
+  it('merge: with the review agent on, the agent reviews the head before any merge', async () => {
     setPolicy({ reviewAgent: { fixOn: ['high', 'medium'] } });
     const { run } = await waitingRun(h);
     await green(run.headSha as string);
     h.steps.push({ result: { structured: reviewBrief('pass') } });
-    expect(await observe(run.id)).toEqual(['verify', edge('verify', 'asf:checks-passed-review-agent-on')]);
+    expect(await observe(run.id)).toEqual(['verify', edge('verify', 'asf:checks-passed')]);
+    h.steps.push({ result: { structured: APPROVE } });
+    expect(await observe(run.id)).toEqual(['merge', edge('merge', 'asf:review-agent-on'), 'merge']);
   });
+
+  // The owner's review, a closed pull request and a moved head come before the agent (poller order):
+  // with the agent on and the head not reviewed by it, none of them runs it.
+  const before = {
+    'the owner approves': ['merge', 'end'],
+    'the pull request is closed': ['merge', 'end'],
+    'someone pushes the branch': ['merge', 'verify'],
+  } as const;
+  for (const [what, path] of Object.entries(before)) {
+    it(`merge: with the review agent on, ${what} before the agent runs`, async () => {
+      setPolicy({ reviewAgent: { fixOn: ['high', 'medium'] } });
+      const { run } = await inReview();
+      if (what === 'the owner approves') {
+        h.forge.addReview(h.repo, run.prNumber as number, {
+          authorId: h.forge.owner.id,
+          state: 'approved',
+          commitSha: run.headSha as string,
+        });
+      } else if (what === 'the pull request is closed') {
+        await h.forge.closePr(h.repo, run.prNumber as number);
+      } else {
+        await h.forge.pushAs(h.repo, run.branch, { authorId: h.forge.owner.id, files: { 'src/other.ts': 'x\n' } });
+      }
+      const calls = h.steps.calls.length;
+      expect(await observe(run.id)).toEqual(path);
+      expect(h.steps.calls.slice(calls).filter((c) => c.reviewAgent === true)).toEqual([]);
+    });
+  }
 
   for (const event of [false, true]) {
     const title = event
@@ -896,14 +913,13 @@ d('plan-ofs §6.4: observed engine transitions (real store, FakeForge)', () => {
     it(title, async () => {
       setPolicy({ reviewAgent: { fixOn: ['high', 'medium'] } });
       const { run } = await inReview(event);
-      expect(await stageNow(run.id)).toBe('review');
       h.steps.push({ result: { structured: HIGH } });
       fixScript();
       const to = edge(
         'review',
         event ? 'asf:event-run-review-asked-fixes-fix-steps-left' : 'asf:review-asked-fixes-fix-steps-left',
       );
-      expect(await observe(run.id)).toEqual(['review', to, edge(to, null)]);
+      expect(await observe(run.id)).toEqual(['merge', 'review', to, edge(to, null)]);
     });
   }
 
@@ -911,7 +927,7 @@ d('plan-ofs §6.4: observed engine transitions (real store, FakeForge)', () => {
     setPolicy({ reviewAgent: { fixOn: ['high', 'medium'] } });
     const { run } = await inReview();
     h.steps.push({ result: { structured: APPROVE } });
-    expect(await observe(run.id)).toEqual(['review', edge('review', 'asf:review-done')]);
+    expect(await observe(run.id)).toEqual(['merge', 'review', edge('review', 'asf:review-done')]);
   });
 
   it("merge: the owner's approval merges the pull request", async () => {

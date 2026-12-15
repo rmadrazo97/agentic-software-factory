@@ -37,7 +37,7 @@ function targets(to: unknown): string[] {
 
 /**
  * The union of the fragments, in install's order: the root keys of the fragment that has them,
- * then the stages reachable from `start` in that fragment's order (the pipeline), then every other
+ * then the stages reachable from `start` in the fragments' order (the pipeline), then every other
  * stage by name (the entry stages). A stage named by two fragments, or a root given by none or by
  * two, is reported (`blueprint-differs`): the union is then not defined and nothing can equal it.
  */
@@ -84,16 +84,17 @@ export function blueprintUnion(fragments: readonly BlueprintFragment[]): {
   }
   if (out.length > 0) return { blueprint: null, diagnostics: out };
   const root = roots[0]?.blueprint as Rec;
-  // The pipeline: breadth-first from `start`, each stage's edges in order.
-  const pipeline: string[] = [];
+  // The pipeline: the stages reachable from `start`, in the fragments' own order.
+  const reached = new Set<string>();
   const queue = targets(isRecord(root.start) ? root.start.to : undefined);
   while (queue.length > 0) {
     const name = queue.shift() as string;
-    if (name === 'end' || pipeline.includes(name) || !stages.has(name)) continue;
-    pipeline.push(name);
+    if (name === 'end' || reached.has(name) || !stages.has(name)) continue;
+    reached.add(name);
     const stage = stages.get(name);
     queue.push(...targets(isRecord(stage) ? stage.to : undefined));
   }
+  const pipeline = order.filter((n) => reached.has(n));
   const entries = order.filter((n) => !pipeline.includes(n)).sort();
   const union: Rec = { worker: root.worker, start: root.start, stages: {} };
   for (const name of [...pipeline, ...entries]) (union.stages as Rec)[name] = stages.get(name);
