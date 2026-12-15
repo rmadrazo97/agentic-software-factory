@@ -16,10 +16,13 @@ export {
   type StartConfig,
 } from './config.js';
 export * from './context.js';
+// Onboarding level 1 (`untested`): the e2e suite checks an OFS install refuses auto-merge and auto-accept.
+export { reviewsOptional } from './gates/auto-merge.js';
 // Decision 80: the sandbox start gate (the e2e suite checks local mode's branch is in it).
 export { type SandboxGateResult, sandboxStartGate } from './gates/sandbox.js';
 export { createHealth, type HealthDeps, type HealthProbe, type Healthz } from './health.js';
 export { MAX_BODY_BYTES } from './http.js';
+export { autoAcceptRuleFor } from './intake/auto-accept.js';
 // Decision 80: `deploy.mode: local` (its start checks and its egress plan).
 export {
   isLocalMode,

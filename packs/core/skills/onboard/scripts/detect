@@ -138,7 +138,7 @@ stacks() {
     if has pnpm-lock.yaml; then pm=pnpm; elif has yarn.lock; then pm=yarn; elif has bun.lockb || has bun.lock; then pm=bun; fi
     fact tool "$pm"
     read_manifest package.json scripts dependencies,devDependencies,optionalDependencies ||
-      { keys='' deps=0 && fact note "${P}package.json is not JSON"; }
+      { keys='' deps=0 && fact note "${P}package.json could not be read as JSON; no node command was taken from it"; }
     if [[ $deps == 1 ]]; then
       case $pm in
         npm) if has package-lock.json; then candidate install "npm ci"; else candidate install "npm install"; fi ;;

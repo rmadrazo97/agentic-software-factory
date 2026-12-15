@@ -140,6 +140,8 @@ function appGate(a: AppGate | undefined, b: AppGate | undefined): AppGate | unde
     credentials: intersect(a?.credentials, b?.credentials),
     // Decision 75: `optional` is a grant (unset is `required`): min in `APP_REVIEWS` order.
     reviews: ordered(APP_REVIEWS, a?.reviews, b?.reviews),
+    // A restriction: kept when any policy sets it.
+    untested: a?.untested === true || b?.untested === true ? true : undefined,
   });
 }
 

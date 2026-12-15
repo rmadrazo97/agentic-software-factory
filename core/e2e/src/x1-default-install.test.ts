@@ -252,6 +252,11 @@
 // plan-ofs WP8a (not re-recorded: no snapshot here changed). The `validate` entry's fixture is now a
 // lock-less OFS tree written by `factory init --no-lock` and read by the profile 1 checks of
 // `@asf/factory` (plan-ofs §7.5); its effective configuration equals the legacy fixture's.
+//
+// Onboarding on any stack (PR #217): the onboard skill explains detect's `cd <dir>` and `no-commands`
+// facts and asks for one plain line when there is no test command. Only `kitText.onboard` moved; every
+// input, output, MCP tool's listed schema, stdin, golden and the session text are unchanged.
+// Re-recorded for that hash only, on the owner's go-ahead for context pack text.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
