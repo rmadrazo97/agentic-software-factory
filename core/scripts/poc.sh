@@ -37,6 +37,11 @@
 #                              ASF_INSTANCE). Without it: instance `default`, today's install.
 #   poc.sh instances           Every instance on this machine, its ports and processes.
 #
+# plan-ofs §7.2 (R1): the service is always started with --config service.yaml; once the applied
+# factory is an OFS tree it reads host.yaml beside it instead (setup writes host.yaml for an OFS
+# install only). A legacy install, with service.yaml alone, starts exactly as before. An OFS
+# install's host.yaml ports are claimed between instances like service.yaml's.
+#
 # Every path derives from $HOME: config in ~/.config/asf (0700, files 0600), data, logs and
 # Postgres in ~/.local/share/asf; a named instance uses ~/.config/asf/instances/<name> and
 # ~/.local/share/asf/instances/<name>, its own VM, user services and port block. Nothing here prints a secret. poc-setup.sh sources this file
@@ -123,6 +128,9 @@ asf_instance_paths() {
   ASF_RUN_DIR="$ASF_DATA_DIR/run"
   ASF_MIRROR_DIR="$ASF_DATA_DIR/mirrors"
   ASF_SERVICE_YAML="$ASF_CONFIG_DIR/service.yaml"
+  # plan-ofs §7.2 (WP8b): the host file of an install whose factory is an OFS tree, beside
+  # service.yaml (which start still reads first in R1). Absent on a legacy install.
+  ASF_HOST_YAML="$ASF_CONFIG_DIR/host.yaml"
   ASF_SLACK_YAML="$ASF_CONFIG_DIR/slack.yaml"
   ASF_API_TOKEN="$ASF_CONFIG_DIR/api-token"
   # The Slack door's own API token: the service knows a door by its token (review m2).
@@ -173,7 +181,9 @@ asf_instance_ports() {
 # named ones under ~/.config/asf/instances.
 asf_instance_names() {
   local d n
-  if [ -d "$HOME/.config/asf/setup" ] || [ -f "$HOME/.config/asf/service.yaml" ]; then printf 'default\n'; fi
+  if [ -d "$HOME/.config/asf/setup" ] || [ -f "$HOME/.config/asf/service.yaml" ] || [ -f "$HOME/.config/asf/host.yaml" ]; then
+    printf 'default\n'
+  fi
   for d in "$HOME/.config/asf/instances"/*; do
     [ -d "$d" ] || continue
     n="$(basename "$d")"
@@ -257,6 +267,9 @@ asf_instance_claims() { # name
     # Only a written accept port is claimed (see asf_instance_accept_port).
     if [ "$what" != accept ] || [ "$p" != - ]; then printf '%s %s\n' "$p" "$what"; fi
   done < <(asf_yaml_ports "$dir/service.yaml")
+  # plan-ofs §7.2 (WP8b): an OFS install's host.yaml names its ports and Postgres too (nothing for a
+  # legacy install, which has none).
+  asf_yaml_ports "$dir/host.yaml"
   base="$(head -n 1 "$dir/setup/port-base" 2>/dev/null || true)"
   case "$base" in
     '' | *[!0-9]*) ;;
@@ -1446,6 +1459,10 @@ asf_cmd_status() {
   # AU-11: named only when another instance exists (a single install prints what it did before).
   if [ "$ASF_INSTANCE" != default ] || [ -d "$HOME/.config/asf/instances" ]; then
     asf_say "instance  $ASF_INSTANCE (api $(asf_api_port), mcp $(asf_mcp_port), postgres socket $ASF_PG_PORT)"
+  fi
+  # plan-ofs §7.2 (WP8b): only an OFS install has host.yaml (a legacy install prints what it did before).
+  if [ -f "$ASF_HOST_YAML" ]; then
+    asf_say "config    $ASF_SERVICE_YAML and $ASF_HOST_YAML (the applied tree's format picks one at start)"
   fi
   if asf_pg_running; then asf_say "postgres  running ($ASF_PG_SOCKET_DIR)"; else asf_say "postgres  stopped"; fi
   # #33: migrations this checkout has and the database has not run (until they are applied, the

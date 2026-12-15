@@ -304,6 +304,141 @@ describe('factory init', () => {
     expect(stdout()).toContain('lock-ref-not-pinned');
     expect(await exists('factory.yaml')).toBe(false);
   });
+
+  // WP8b: before, a root that did not exist failed with a raw ENOENT (exit 2) after the fetch.
+  it('init into a folder that does not exist creates it; a refusal removes it again; a file is refused', async () => {
+    const file = join(control, 'answers.json');
+    await writeFile(file, JSON.stringify(answers()));
+    const fresh = join(control, 'new', 'checkout');
+    expect(await run('init', fresh, '--from-answers', file), err.join('\n')).toBe(0);
+    expect(readdirSync(join(fresh, '.factory'))).toContain('factory.yaml');
+    await writeFile(file, JSON.stringify(answers({ packs: { core: { git: url('core'), ref: 'main' } } })));
+    const refused = join(control, 'gone', 'deeper');
+    expect(await run('init', refused, '--from-answers', file)).toBe(1);
+    expect(stdout()).toContain('lock-ref-not-pinned');
+    expect(readdirSync(control)).not.toContain('gone');
+    await writeFile(join(control, 'plain-file'), 'x\n');
+    expect(await run('init', join(control, 'plain-file'), '--from-answers', file)).toBe(1);
+    expect(err.join('\n')).toContain('is not a folder');
+  }, 60_000);
+
+  it('the key route and the extra-usage date land at their homes; absent, the tree is unchanged', async () => {
+    expect(await init(), stdout()).toBe(0);
+    const seat = await read('factory.yaml');
+    await rm(join(control, '.factory'), { recursive: true });
+    expect(
+      await init(
+        answers({
+          keyRoute: {
+            provider: 'anthropic',
+            maxBudgetUsd: 6,
+            ceilingMaxBudgetUsd: 10,
+            monthlyBudgetUsd: 300,
+            prices: {
+              'model-id-from-setup': { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, maxCallUsd: 2 },
+            },
+          },
+        }),
+      ),
+      stdout(),
+    ).toBe(0);
+    const fy = parse(await read('factory.yaml'));
+    expect(fy.secrets).toEqual(['ANTHROPIC_API_KEY']);
+    expect(fy.workerDefaults.harness.auth).toEqual({ source: 'secret', secretName: 'ANTHROPIC_API_KEY' });
+    expect(fy.workerDefaults['x-asf'].limits).toEqual({ maxTurns: 60, timeoutMinutes: 45, maxBudgetUsd: 6 });
+    expect(fy['x-asf'].policy.ceilings.maxBudgetUsd).toBe(10);
+    expect(fy['x-asf'].models).toMatchObject({ provider: 'anthropic', monthlyBudgetUsd: 300 });
+    expect(Object.keys(fy['x-asf'].models.prices)).toEqual(['model-id-from-setup']);
+    expect(profileProblems()).toEqual([]);
+    await rm(join(control, '.factory'), { recursive: true });
+    expect(await init(answers({ extraUsageOffConfirmedAt: '2026-12-01' })), stdout()).toBe(0);
+    const dated = await read('factory.yaml');
+    expect(parse(dated)['x-asf'].models.seat).toEqual({ extraUsageOffConfirmedAt: '2026-12-01' });
+    expect(profileProblems()).toEqual([]);
+    // Only the new lines differ from the seat tree.
+    expect(dated.replace(/\n {4}seat:\n {6}extraUsageOffConfirmedAt: "?2026-12-01"?/, '')).toBe(seat);
+    await rm(join(control, '.factory'), { recursive: true });
+    expect(await init(answers({ extraUsageOffConfirmedAt: '1 December' }))).toBe(1);
+    expect(err.join('\n')).toContain('extraUsageOffConfirmedAt');
+  }, 60_000);
+});
+
+describe('factory validate and explain on an OFS tree (WP8b)', () => {
+  it('validate checks the tree as profile 1, as apply does; a broken tree is refused', async () => {
+    expect(await init(), stdout()).toBe(0);
+    out.length = 0;
+    expect(await run('validate'), stdout() + err.join('\n')).toBe(0);
+    expect(stdout()).toContain('valid (OFS profile 1; 1 app: my-app; harness 2.1.7)');
+    const fy = await read('factory.yaml');
+    await writeFile(F('factory.yaml'), fy.replace('profile: 1', 'profile: 2'));
+    expect(await run('validate')).toBe(1);
+    expect(err.join('\n')).toContain('refused');
+  }, 60_000);
+
+  it('explain blueprint, operations, automations and deviations: origins, defaults and notes', async () => {
+    expect(await init(answers({ operations: { dailyRunCap: 250 } })), stdout()).toBe(0);
+    const fy = (await read('factory.yaml')).split('\n');
+    const lineOf = (re: RegExp) => fy.findIndex((l) => re.test(l)) + 1;
+
+    out.length = 0;
+    expect(await run('explain', 'operations', '--json')).toBe(0);
+    const ops = JSON.parse(stdout()).rows as { path: string; value: unknown; origin: unknown; note: string }[];
+    expect(ops.map((r) => r.path)).toEqual([
+      'operations.paused',
+      'operations.pauseReason',
+      'operations.pausedApps',
+      'operations.dailyRunCap',
+      'operations.liveSteps',
+      'operations.sessionPollSeconds',
+    ]);
+    const cap = ops.find((r) => r.path === 'operations.dailyRunCap');
+    expect(cap).toMatchObject({ value: 250, origin: { file: 'factory.yaml', line: lineOf(/^ {4}dailyRunCap: 250$/) } });
+    expect(cap?.note).toBe('takes effect at apply');
+    expect(ops.find((r) => r.path === 'operations.liveSteps')).toMatchObject({ value: 1, origin: 'built-in' });
+    expect(ops.find((r) => r.path === 'operations.liveSteps')?.note).toContain('next service start');
+
+    out.length = 0;
+    expect(await run('explain', 'blueprint.triage')).toBe(0);
+    const bp = stdout();
+    expect(bp).toContain('blueprint.triage.gates.accept');
+    expect(bp).toContain('No standing accept rule');
+    expect(bp).toMatch(/blueprint\.triage\.to\[0\] +end +factory\.yaml:\d+ +when asf:declined: /);
+    expect(bp).toContain('the triage stdin envelope');
+    out.length = 0;
+    expect(await run('explain', 'blueprint', '--json')).toBe(0);
+    const stages = (JSON.parse(stdout()).rows as { path: string; note?: string }[]).filter((r) =>
+      /^blueprint\.[^.]+\.to(\[\d+\])?$/.test(r.path),
+    );
+    expect(stages.length).toBeGreaterThan(10);
+    // Every edge names an asf: key this release describes.
+    for (const r of stages) expect(r.note ?? '', r.path).not.toContain('not an asf: key');
+
+    out.length = 0;
+    expect(await run('explain', 'automations')).toBe(0);
+    expect(stdout()).toMatch(
+      /automations\.development\.trigger +asf\/request_received +automations\/development\/automation\.md:\d+/,
+    );
+    expect(stdout()).toMatch(/automations\.attended\.maxOpenPRs +2 /);
+
+    out.length = 0;
+    expect(await run('explain', 'deviations', '--json')).toBe(0);
+    expect((JSON.parse(stdout()).rows as { path: string }[]).map((r) => r.path)).toEqual([
+      'deviations.skills-attachment',
+      'deviations.foreman',
+      'deviations.when-keys',
+      'deviations.automation-targets',
+      'deviations.factory-secrets',
+      'deviations.auth-environment',
+      'deviations.repository-clone',
+      'deviations.runner-image',
+      'deviations.stage-io',
+      'deviations.stdin-envelopes',
+    ]);
+
+    expect(await run('explain', 'lanes.development')).toBe(1);
+    expect(err.join('\n')).toContain('blueprint, operations, automations, deviations');
+    expect(await run('explain', '--would-accept', 'my-app:direct:owner')).toBe(1);
+  }, 60_000);
 });
 
 describe('factory install --update / --frozen', () => {

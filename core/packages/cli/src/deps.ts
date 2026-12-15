@@ -114,6 +114,11 @@ export interface CliDeps {
   loadServiceConfigApi?(): Promise<ServiceConfigApi>;
   /** The person's own git (`factory install`, `factory explain --diff`). */
   git: GitRunner;
+  /**
+   * WP8b: the person's own `gh` (`factory github rulesets`), never through a shell; `input` goes to
+   * its stdin. Absent: the command refuses.
+   */
+  gh?(args: readonly string[], input?: string): Promise<GitResult>;
   loadLauncher(): Promise<StartSession>;
   /** Runs a local script with inherited stdio; resolves to its exit code. */
   runScript(path: string, args: readonly string[]): Promise<number>;

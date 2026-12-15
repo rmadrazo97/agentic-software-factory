@@ -34,6 +34,10 @@
 #     identity App; --no-oauth skips it)               12 `factory status`
 #   6 the claude login command (VM)
 # --redo <step> asks again for a step already done: github, oauth, slack, extra-usage, vm, telemetry.
+# plan-ofs §7.2 (WP8b): step 10 also writes host.yaml beside service.yaml for an OFS install (one
+# whose host.yaml exists, or whose control repo --init-repo gave an OFS tree): bindings, trust
+# anchors and secret bindings only, split by the code `factory migrate` runs; the keys setup does
+# not own are kept. A legacy install (service.yaml alone) never gets one and is set up as before.
 #
 # --init-repo shows the three rulesets and applies them through your own `gh` session, writes
 # branch `asf-init` (CODEOWNERS, read-only `permissions` on workflows that lack one and, on the
@@ -45,8 +49,13 @@
 # On the control repo it asks the session lane number (default 2): how many of your ready session
 # pull requests get a review brief at a time (lanes.attended.maxOpenPRs, v0.2 §3.2). It must be 0 to
 # the policy's ceiling (3); 0 means no session pull request gets a review brief. --lane-number sets
-# it without asking. It pins the core pack and allows that URL in the local policy (packs.allow), then
-# writes .factory/factory.lock with `factory install --update` (your own git; not with --no-github).
+# it without asking. plan-ofs WP8b: .factory/ is an Open Factory Spec tree (profile 1) that
+# `factory init --from-answers` writes, pinning the core pack (a packs.allow line for a pack outside
+# the official org), vendoring it and writing .factory/factory.lock (your own git). Not with
+# --no-github: asf-init then goes without .factory/ and a to-do says how to finish. The answers that
+# are settings (the model ID, the pin, the lane number, autopilot, your daily run cap, your
+# run.maxLiveSteps and the extra-usage date) go into the tree, so into the pull request you merge;
+# setup keeps no model ID or pin in its state. That install then also gets host.yaml (step 10).
 # AU-11 (#4): by default the core pack is the factory's own packs/core, at the commit this checkout
 # runs (its vX.Y.Z tag when HEAD has one), from this checkout's GitHub origin: no pack repo, branch
 # or tag of yours. --pack-url, --pack-ref and --pack-path (ASF_PACK_URL, ASF_PACK_REF,
@@ -431,6 +440,122 @@ switch (cmd) {
       console.log(`${e.code ?? e.name}: ${e.message}`);
       process.exit(1);
     }
+    break;
+  }
+  case 'host-yaml': {
+    // host-yaml <service.yaml> <host.yaml> [oauth mode]: plan-ofs §7.2 (WP8b). Prints host.yaml: the
+    // keys setup owns, split from the service.yaml setup rendered by the very code `factory migrate`
+    // runs (hostOfServiceConfig), over every other key and secret binding of the existing host.yaml,
+    // which are the owner's and kept as they are. The existing oauth.mode (a trust anchor) is kept
+    // unless a mode is given (ASF_MCP_AUTH_MODE). Prints keys only on a refusal, never a value.
+    const require = createRequire(`${core}/packages/service/package.json`);
+    const { parse, stringify } = require('yaml');
+    const { hostOfServiceConfig } = await load('packages/factory/dist/index.js');
+    const OWNED = ['controlRepo', 'owner', 'githubApp', 'identityApp', 'postgres', 'vm', 'ports',
+      'harnessBinaryPath', 'consoleApiTokenPath', 'mirrorRoot', 'packCacheDir', 'oauth'];
+    const OWNED_SECRETS = ['GITHUB_APP_PRIVATE_KEY', 'ASF_DOOR_CLI_TOKEN', 'ASF_DOOR_SLACK_TOKEN',
+      'ASF_DOOR_SLACK_TEAM_TOKEN'];
+    const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+    let mine;
+    try {
+      mine = hostOfServiceConfig(parse(readFileSync(args[0], 'utf8')));
+    } catch (e) {
+      console.error(`host-yaml: ${e?.name === 'ConvertError' ? e.problems.map((p) => p.at).join(', ') : 'unreadable'}`);
+      process.exit(1);
+    }
+    let old = {};
+    if (args[1]) {
+      try {
+        old = parse(readFileSync(args[1], 'utf8')) ?? {};
+      } catch (e) {
+        if (e?.code !== 'ENOENT') {
+          console.error(`host-yaml: ${args[1]} is not readable YAML; fix or move it, then run setup again`);
+          process.exit(1);
+        }
+      }
+      if (!isObj(old)) {
+        console.error(`host-yaml: ${args[1]} is not a mapping; fix or move it, then run setup again`);
+        process.exit(1);
+      }
+    }
+    const out = {};
+    for (const k of OWNED) if (mine[k] !== undefined) out[k] = mine[k];
+    if (isObj(out.oauth) && isObj(old.oauth) && typeof old.oauth.mode === 'string' && !args[2]) {
+      out.oauth = { ...out.oauth, mode: old.oauth.mode };
+    }
+    for (const [k, v] of Object.entries(old)) if (!OWNED.includes(k) && k !== 'secrets') out[k] = v;
+    const secrets = {};
+    for (const [n, b] of Object.entries(isObj(old.secrets) ? old.secrets : {})) {
+      if (!OWNED_SECRETS.includes(n)) secrets[n] = b;
+    }
+    for (const [n, b] of Object.entries(isObj(mine.secrets) ? mine.secrets : {})) secrets[n] = b;
+    const names = Object.keys(secrets).sort();
+    if (names.length > 0) out.secrets = Object.fromEntries(names.map((n) => [n, secrets[n]]));
+    process.stdout.write(
+      '# Written by core/scripts/poc-setup.sh (plan-ofs §7.2): bindings, trust anchors and secret bindings\n' +
+        '# only; every setting is code in the control repo. Setup rewrites the keys it owns on each run\n' +
+        '# (the GitHub Apps, Postgres, the VM, ports, the door token bindings, oauth); every other key and\n' +
+        '# secret binding is yours and kept. It names files that hold secrets and never holds one.\n' +
+        stringify(out, { lineWidth: 0 }),
+    );
+    break;
+  }
+  case 'host-config': {
+    // host-config <host.yaml>: the service's own loader (strict schema, 0600, moved-to-code).
+    const cfg = await load('packages/service/dist/config.js');
+    try {
+      await cfg.loadHostConfig(args[0]);
+      console.log('ok');
+    } catch (e) {
+      console.log(`${e.code ?? e.name}: ${e.message}`);
+      process.exit(1);
+    }
+    break;
+  }
+  case 'init-answers': {
+    // init-answers <name> <controlRepo> <app> <harness> <model> <lane> <autopilot 0|1> <pack url>
+    //   <pack ref> <pack path|-> <daily cap|-> <live steps|-> <extra-usage date|-> <deploy mode|->
+    //   <client work true|false|->: the answers file of `factory init --from-answers` (WP8b), as
+    // JSON. `-` leaves a value out. The deploy mode and client work are service.yaml's, verbatim (as
+    // migrate carries them, §7.1 row 10): local mode's live steps need both.
+    const [name, controlRepo, app, harnessVersion, modelId, lane, autopilot, git, ref, path, cap, live, extra, mode, client] =
+      args;
+    const opt = (v) => (v === undefined || v === '-' || v === '' ? undefined : v);
+    const operations = {};
+    if (opt(cap) !== undefined) operations.dailyRunCap = Number(cap);
+    if (opt(live) !== undefined) operations.liveSteps = Number(live);
+    const deployment = {};
+    if (opt(mode) !== undefined) deployment.mode = mode;
+    if (opt(client) !== undefined) deployment.clientWork = client === 'true';
+    const answers = {
+      name,
+      controlRepo,
+      app,
+      harnessVersion,
+      modelId,
+      sessionMaxOpenPRs: Number(lane),
+      autopilot: autopilot === '1',
+      packs: { core: { git, ref, ...(opt(path) !== undefined ? { path } : {}) } },
+      ...(Object.keys(operations).length > 0 ? { operations } : {}),
+      ...(Object.keys(deployment).length > 0 ? { deployment } : {}),
+      ...(opt(extra) !== undefined ? { extraUsageOffConfirmedAt: extra } : {}),
+    };
+    console.log(JSON.stringify(answers, null, 2));
+    break;
+  }
+  case 'service-field': {
+    // service-field <service.yaml> <dotted path>: one number, true/false or one-word string of
+    // service.yaml (the owner's run and deploy blocks), or nothing.
+    const require = createRequire(`${core}/packages/service/package.json`);
+    const { parse } = require('yaml');
+    let doc;
+    try {
+      doc = parse(readFileSync(args[0], 'utf8'));
+    } catch {
+      break;
+    }
+    const v = args[1].split('.').reduce((o, k) => (o == null ? o : o[k]), doc);
+    if (Number.isInteger(v) || typeof v === 'boolean' || (typeof v === 'string' && /^[a-z]+$/.test(v))) console.log(v);
     break;
   }
   case 'slack-config': {
@@ -1617,6 +1742,49 @@ step_service_config() {
     asf_warn "the service refuses it: $out"
     todo "fix service.yaml ($out)"
   fi
+  # plan-ofs §7.2 (WP8b): an OFS install also gets host.yaml; a legacy install never does.
+  if ofs_install; then step_host_config; fi
+}
+
+# plan-ofs §7.2 (WP8b): whether this install's factory is an OFS tree: host.yaml exists beside
+# service.yaml (factory migrate --write, or an earlier setup wrote it), or --init-repo wrote an OFS
+# tree (setup state `factory-format`: which host file this install binds, a binding answer). A
+# legacy install has neither: setup then writes service.yaml alone, exactly as before.
+ofs_install() {
+  [ -f "$ASF_HOST_YAML" ] || [ "$(asf_state_get factory-format)" = ofs ]
+}
+
+# plan-ofs §7.2 (WP8b): prints host.yaml. The keys setup owns are split from the service.yaml setup
+# renders (render_service_yaml, without the owner's deploy: and run: blocks) by the code factory
+# migrate runs, so nothing that moved into code (dailyRunCap, extraUsageOffConfirmedAt) is in it.
+# Every other key and secret binding of an existing host.yaml (trust.*, a credential's binding) is
+# the owner's and kept. Call service_yaml_missing first.
+render_host_yaml() {
+  local src="$work_dir/host-source.yaml"
+  render_service_yaml >"$src"
+  asf_js host-yaml "$src" "$ASF_HOST_YAML" "${ASF_MCP_AUTH_MODE:-}"
+}
+
+step_host_config() {
+  local text out
+  step "Host config ($ASF_HOST_YAML)"
+  if ! text="$(render_host_yaml)"; then
+    asf_warn "host.yaml not written (the line above says why)"
+    todo "fix $ASF_HOST_YAML (or what the line above names), then run setup again"
+    return 0
+  fi
+  if [ -f "$ASF_HOST_YAML" ] && [ "$(cat "$ASF_HOST_YAML")" = "$text" ]; then
+    asf_ok "unchanged"
+  else
+    printf '%s\n' "$text" | asf_write_private "$ASF_HOST_YAML"
+    asf_ok "written (0600)"
+  fi
+  if out="$(asf_js host-config "$ASF_HOST_YAML")"; then
+    asf_ok "the service accepts it (read at start once the applied factory is an OFS tree)"
+  else
+    asf_warn "the service refuses it: $out"
+    todo "fix host.yaml ($out)"
+  fi
 }
 
 step_user_service() {
@@ -1790,12 +1958,20 @@ factory_checkout_pack() {
   printf 'https://github.com/%s %s\n' "$slug" "$ref"
 }
 
-pick_pack() { # → "url ref folder" of the core pack on stdout, folder `-` for the repo root (questions on stderr)
+# plan-ofs WP8b: `nostate` reads no pin setup kept (pack-url, pack-ref, pack-path, §7.1 row 39):
+# the pin is code in the init pull request, so only the flags and the defaults apply.
+pick_pack() { # [nostate] → "url ref folder" of the core pack on stdout, folder `-` for the repo root (questions on stderr)
   local url ref login path from_factory
   login="$(asf_state_get owner-login)"
-  url="${pack_url_arg:-$(asf_state_get pack-url)}"
-  ref="${pack_ref_arg:-$(asf_state_get pack-ref)}"
-  path="${pack_path_arg:-$(asf_state_get pack-path)}"
+  if [ "${1:-}" = nostate ]; then
+    url="$pack_url_arg"
+    ref="$pack_ref_arg"
+    path="$pack_path_arg"
+  else
+    url="${pack_url_arg:-$(asf_state_get pack-url)}"
+    ref="${pack_ref_arg:-$(asf_state_get pack-ref)}"
+    path="${pack_path_arg:-$(asf_state_get pack-path)}"
+  fi
   if [ -z "$url" ] && [ -z "$ref" ] && [ -z "$path" ] && from_factory="$(factory_checkout_pack)" && [ -n "$from_factory" ]; then
     # AU-11 (#4): the default: the factory's own packs/core at the commit this checkout runs.
     url="${from_factory% *}"
@@ -1834,8 +2010,13 @@ earlier_lane_number() { # → the lane number of an unmerged asf-init that setup
   local old
   old="$(g rev-parse --verify -q refs/heads/asf-init 2>/dev/null)" || return 0
   g log -1 --format=%B "$old" | grep -qx 'Asf-Setup: init' || return 0
-  blob_at "$old" .factory/factory.yaml 2>/dev/null |
-    sed -E -n 's/^    attended: \{ triggers: \[session\], maxOpenPRs: ([0-9]+) \}$/\1/p' | head -n 1 || true
+  {
+    blob_at "$old" .factory/factory.yaml 2>/dev/null |
+      sed -E -n 's/^    attended: \{ triggers: \[session\], maxOpenPRs: ([0-9]+) \}$/\1/p' || true
+    # plan-ofs WP8b: an OFS tree's session lane (factory init's automations/attended).
+    blob_at "$old" .factory/automations/attended/automation.md 2>/dev/null |
+      sed -E -n 's/^  maxOpenPRs: ([0-9]+)$/\1/p' || true
+  } | head -n 1
 }
 
 pick_lane_number() { # → the session lane number on stdout (questions and warnings on stderr)
@@ -2043,11 +2224,6 @@ init_repo() {
   step "Branch asf-init (from $default_branch at ${base:0:12})"
   ver="$(claude_version)"
   [[ $ver =~ $CLAUDE_VERSION_RE ]] || asf_die "the harness version is unknown: run setup (VM step) first, or pass --claude-version"
-  model="${model_id_arg:-$(asf_state_get model-id)}"
-  if [ -z "$model" ]; then
-    if [ "$interactive" = 1 ]; then model="$(ask "Model ID for tier/coding-mid (write-once)" "$DEFAULT_MODEL_ID")"; else model=$DEFAULT_MODEL_ID; fi
-  fi
-  [[ $model =~ $MODEL_RE ]] || asf_die "that is not a model ID"
   app="$(app_name_for "${slug#*/}")"
 
   tmp="$work_dir/init"
@@ -2067,6 +2243,10 @@ init_repo() {
     lane_not_applied "$control"
   elif blob_at "$base" .factory/factory.yaml >/dev/null; then
     asf_ok ".factory/ exists on $default_branch: left as it is"
+    # plan-ofs WP8b: an OFS tree there needs host.yaml on this machine (apply refuses it without).
+    if blob_at "$base" .factory/factory.yaml | grep -Eq '^schemaVersion:'; then
+      asf_state_set factory-format ofs
+    fi
     lane_not_applied "$slug"
     if ! blob_at "$base" .factory/factory.lock >/dev/null; then
       todo "pin the core pack in $slug: factory install --update, then merge the lock by a pull request (README §5.6); until then every run fails start check lock"
@@ -2074,45 +2254,14 @@ init_repo() {
   else
     lane="$(pick_lane_number)"
     lane_number_ok "$lane" || asf_die "the session lane number is not a whole number from 0 to $CEILING_MAX_OPEN_PRS"
-    pack="$(pick_pack)"
+    pack="$(pick_pack nostate)"
     pack_url="${pack%% *}"
     pack_ref="${pack#* }"
     pack_ref="${pack_ref%% *}"
     pack_path="${pack##* }"
     [ "$pack_path" != - ] || pack_path=
     autopilot="$(pick_autopilot)"
-    mkdir -p "$tmp/check/.factory/policies"
-    factory_yaml "$app" "$login" "$ver" "$lane" "$pack_url" "$pack_ref" "$pack_path" >"$tmp/check/.factory/factory.yaml"
-    policy_yaml "$app" "$pack_url" "$autopilot" >"$tmp/check/.factory/policies/local.yaml"
-    models_yaml "$model" >"$tmp/check/.factory/models.yaml"
-    write_lock "$tmp/check" "$pack_url" "$pack_ref" "$pack_path"
-    # The same validation the service runs (factory validate), before anything is written.
-    if ! out="$(cd "$tmp/check" && node "$ASF_CORE_DIR/packages/cli/dist/bin.js" validate . 2>&1)"; then
-      printf '%s\n' "$out" >&2
-      rm -rf "$tmp"
-      asf_die "the generated .factory/ does not validate (findings above)"
-    fi
-    stage_file .factory/factory.yaml "$tmp/check/.factory/factory.yaml"
-    stage_file .factory/policies/local.yaml "$tmp/check/.factory/policies/local.yaml"
-    stage_file .factory/models.yaml "$tmp/check/.factory/models.yaml"
-    if [ -f "$tmp/check/.factory/factory.lock" ]; then
-      stage_file .factory/factory.lock "$tmp/check/.factory/factory.lock"
-    fi
-    asf_state_set model-id "$model"
-    asf_state_set pack-url "$pack_url"
-    asf_state_set pack-ref "$pack_ref"
-    if [ -n "$pack_path" ]; then asf_state_set pack-path "$pack_path"; else rm -f "$ASF_STATE_DIR/pack-path"; fi
-    if [ -n "$pack_path" ] && [ "$(lower "${pack_url#https://github.com/}")" != "$(lower "$slug")" ]; then
-      todo "install the factory App on ${pack_url#https://github.com/} too (only that repository is read): the service fetches the core pack from it"
-    fi
-    asf_ok ".factory/ (app '$app', claude $ver, tier/coding-mid → $model, session lane number $lane, core pack $pack_ref) validates"
-    if [ "$lane" = 0 ]; then
-      asf_warn "session lane number 0: no session pull request gets a review brief until you raise it"
-    fi
-    if [ "$autopilot" = 1 ]; then
-      asf_ok "autopilot on: low-risk requests start on their own and get the review agent"
-      todo "for low-risk work on $slug to merge by itself: the code-health and diff-coverage jobs, a required status check, then apps.$app.reviews: optional (guide 08 §2); until then each pull request waits for your approval"
-    fi
+    init_tree "$app" "$login" "$ver" "$lane" "$pack_url" "$pack_ref" "$pack_path" "$autopilot"
   fi
 
   # CODEOWNERS: the file GitHub uses must say `* @<owner>` and nothing else.
@@ -2249,6 +2398,92 @@ init_repo() {
   step_service_config
 }
 
+# plan-ofs WP8b: the owner's own daily run cap for the init pull request (x-asf.operations.dailyRunCap),
+# or nothing (the service's default for its mode): ASF_DAILY_RUN_CAP, else a `dailyRunCap: N # yours`
+# line of service.yaml. Setup's old state file (daily-run-cap) is not read.
+init_daily_run_cap() {
+  local v='' line
+  if [ -n "${ASF_DAILY_RUN_CAP:-}" ]; then
+    v=$ASF_DAILY_RUN_CAP
+  elif [ -f "$ASF_SERVICE_YAML" ] && line="$(grep -E '^dailyRunCap:[[:space:]]*[0-9]+.*# yours' "$ASF_SERVICE_YAML" | head -n 1)" &&
+    [ -n "$line" ]; then
+    v="$(printf '%s\n' "$line" | sed -E 's/^dailyRunCap:[[:space:]]*([0-9]+).*$/\1/')"
+  fi
+  if [ -n "$v" ] && ! daily_run_cap_ok "$v"; then
+    asf_die "the daily run cap ($v) must be a whole number from 0 to $MAX_DAILY_RUN_CAP"
+  fi
+  printf '%s' "$v"
+}
+
+# plan-ofs WP8b (§4.2, §7.1 row 39): a new control repo's .factory/ is an OFS tree (profile 1),
+# written by `factory init --from-answers` with your own git (the core pack is fetched, vendored and
+# locked). The answers that are settings go into the tree, so into the asf-init pull request you
+# merge: the model ID, the core pack pin, the session lane number, autopilot, your daily run cap,
+# your run.maxLiveSteps (as operations.liveSteps) with your deploy.mode and deploy.clientWork, and
+# the date you confirmed extra usage is off.
+# Setup no longer keeps model-id or the pack pin in its state. Without GitHub, or when init refuses
+# (a pack it cannot fetch or lock), asf-init goes without .factory/ and a to-do says how to finish.
+init_tree() { # app, owner login, harness version, lane number, pack URL, pack ref, pack folder, autopilot
+  local model cap live mode client extra out where="$5 $6" f
+  if [ -n "$7" ]; then where="$7 of $5 at $6"; fi
+  if [ "$no_github" = 1 ]; then
+    asf_skip ".factory/ (--no-github: factory init fetches and locks the core pack, $where)"
+    todo "write .factory/: run --init-repo $init_path again without --no-github (factory init fetches the core pack)"
+    return 0
+  fi
+  model="$model_id_arg"
+  if [ -z "$model" ]; then
+    if [ "$interactive" = 1 ]; then model="$(ask "Model ID for tier/coding-mid (write-once)" "$DEFAULT_MODEL_ID")"; else model=$DEFAULT_MODEL_ID; fi
+  fi
+  [[ $model =~ $MODEL_RE ]] || asf_die "that is not a model ID"
+  cap="$(init_daily_run_cap)"
+  live="$(asf_js service-field "$ASF_SERVICE_YAML" run.maxLiveSteps)"
+  mode="$(asf_js service-field "$ASF_SERVICE_YAML" deploy.mode)"
+  client="$(asf_js service-field "$ASF_SERVICE_YAML" deploy.clientWork)"
+  extra="$(asf_state_get extra-usage-off)"
+  asf_js init-answers "$(app_name_for "$2")" "$slug" "$1" "$3" "$model" "$4" "$8" "$5" "$6" "${7:--}" \
+    "${cap:--}" "${live:--}" "${extra:--}" "${mode:--}" "${client:--}" >"$tmp/answers.json"
+  if ! out="$(node "$ASF_CORE_DIR/packages/cli/dist/bin.js" init "$tmp/check" --from-answers "$tmp/answers.json" 2>&1)"; then
+    printf '%s\n' "$out" | sed 's/^/   /' >&2
+    rm -rf "$tmp/check"
+    asf_warn "factory init refused (above): asf-init goes without .factory/"
+    if [ -n "$7" ]; then
+      todo "push $6 to $5 (factory init locks what GitHub has), then run --init-repo $init_path again"
+    else
+      todo "publish the core pack at $5 $6 (README §5.6), then run --init-repo $init_path again"
+    fi
+    return 0
+  fi
+  # The same validation the service runs at apply (profile 1), before anything is staged.
+  if ! out="$(cd "$tmp/check" && node "$ASF_CORE_DIR/packages/cli/dist/bin.js" validate . 2>&1)"; then
+    printf '%s\n' "$out" >&2
+    rm -rf "$tmp"
+    asf_die "the generated .factory/ does not validate (findings above)"
+  fi
+  while IFS= read -r -d '' f; do
+    f="${f#./}"
+    stage_file ".factory/$f" "$tmp/check/.factory/$f"
+  done < <(cd "$tmp/check/.factory" && find . -type f -print0)
+  # Which host file this install binds (a binding answer): host.yaml is written with service.yaml.
+  asf_state_set factory-format ofs
+  if [ -n "$7" ] && [ "$(lower "${5#https://github.com/}")" != "$(lower "$slug")" ]; then
+    todo "install the factory App on ${5#https://github.com/} too (only that repository is read): the service fetches the core pack from it"
+  fi
+  asf_ok ".factory/ (OFS profile 1: app '$1', claude $3, tier/coding-mid → $model, session lane number $4, core pack $6, factory.lock) validates"
+  if [ -z "$extra" ]; then
+    todo "confirm that extra usage is off (setup --redo extra-usage), then set x-asf.models.seat.extraUsageOffConfirmedAt in $slug's .factory/factory.yaml by a pull request you merge (no run starts until then)"
+  fi
+  if [ "$4" = 0 ]; then
+    asf_warn "session lane number 0: no session pull request gets a review brief until you raise it"
+  fi
+  if [ "$8" = 1 ]; then
+    asf_ok "autopilot on: low-risk requests start on their own and get the review agent"
+    todo "for low-risk work on $slug to merge by itself: the code-health and diff-coverage jobs, a required status check, then reviews: optional on the app (guide 08 §2); until then each pull request waits for your approval"
+  fi
+}
+
+# Legacy (until WP9): the lock for a legacy .factory/. --init-repo now writes an OFS tree with
+# factory init, which locks it itself; nothing here calls this any more.
 # The lock for a new .factory/ (plan-v0.3 §3.5): `factory install --update`, local, with your own
 # git (the pack is fetched into a temporary bare repo and hashed; nothing from it runs). Without
 # GitHub, or when the pack is not published yet, no lock is written: the .factory/ still validates,

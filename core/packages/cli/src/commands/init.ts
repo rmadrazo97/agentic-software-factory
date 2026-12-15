@@ -1,9 +1,9 @@
 // `factory init [path] --from-answers <json> [--no-lock]` (plan-ofs §4.2, §9, WP5): writes a new
 // control repo's `.factory/` as an OFS tree (profile 1) from setup's answers, then installs the
 // pinned packs into it (the vendored files, the blueprint and lock v2, as `factory install --update`).
-// `poc-setup.sh --init-repo` calls it from WP8b on; until then the values are those of its
-// `factory_yaml`, `policy_yaml` and `models_yaml` generators (and of `factory migrate`'s converter
-// for the same answers).
+// `poc-setup.sh --init-repo` calls it (WP8b) for a control repo with no `.factory/`; the values are
+// those of its legacy `factory_yaml`, `policy_yaml` and `models_yaml` generators (and of `factory
+// migrate`'s converter for the same answers). A root folder that does not exist yet is created.
 //
 // `--no-lock` writes the same tree without `factory.lock`: a lock-less tree (§8.4). Its vendored
 // files are still written, because an OFS tree needs its foreman worker and blueprint to be valid;
@@ -11,7 +11,7 @@
 // adopts those files (same bytes) and writes the lock.
 //
 // Nothing is written until every check passed, and an existing `.factory/` is never touched.
-import { lstat, mkdtemp, readdir, rename, rm, rmdir } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, rename, rm, rmdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { formatSpecProblem } from '@asf/api';
 import { BUILT_IN_PACKS_ALLOW, LOCK_PACK_ORDER, packUrlAllowed } from '@asf/factory';
@@ -34,6 +34,30 @@ export const INIT_TIER = 'tier/coding-mid';
 export const INIT_RUNNER = 'sandbox';
 
 const PackSchema = z.strictObject({ git: z.string(), ref: z.string(), path: z.string().optional() });
+
+const USD = z.number().positive().max(1_000_000);
+/** A price row (`x-asf.models.prices.<model>`, decision 42): every field, USD per million tokens. */
+const PriceRowSchema = z.strictObject({ input: USD, output: USD, cacheRead: USD, cacheWrite: USD, maxCallUsd: USD });
+
+/**
+ * WP8b (#203 Q1): the key route instead of the seat (§5.5, §5.9). The harness reads the provider's
+ * key from the binding its `secretName` names (`ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY`); the
+ * budgets are the ones a key route needs. Absent: the seat route, as setup writes it.
+ */
+const KeyRouteSchema = z.strictObject({
+  provider: z.enum(['anthropic', 'openrouter']),
+  /** `workerDefaults.x-asf.limits.maxBudgetUsd`. */
+  maxBudgetUsd: USD,
+  /** `x-asf.policy.ceilings.maxBudgetUsd`. */
+  ceilingMaxBudgetUsd: USD,
+  /** `x-asf.models.monthlyBudgetUsd` (decision 59: optional). */
+  monthlyBudgetUsd: USD.optional(),
+  /** `x-asf.models.prices` (decision 59: optional). */
+  prices: z.record(z.string(), PriceRowSchema).optional(),
+});
+
+/** §5.9: the binding name a key route's harness auth names, by provider. */
+export const KEY_ROUTE_SECRET = { anthropic: 'ANTHROPIC_API_KEY', openrouter: 'OPENROUTER_API_KEY' } as const;
 
 /**
  * Setup's answers: the arguments of `poc-setup.sh`'s generators, plus the operations it asks for
@@ -60,6 +84,20 @@ export const InitAnswersSchema = z.strictObject({
   autopilot: z.boolean().default(false),
   /** The pinned packs (`core` required): written to `x-asf.packs` and installed. */
   packs: z.record(z.string(), PackSchema).refine((p) => 'core' in p, 'packs.core is required'),
+  /** WP8b (#203 Q1): the key route; absent: the seat route. */
+  keyRoute: KeyRouteSchema.optional(),
+  /**
+   * WP8b (§7.1 row 37): the owner's attestation that the seat's extra usage is off, a date
+   * (`x-asf.models.seat.extraUsageOffConfirmedAt`). Absent: not written (no run starts until it is).
+   */
+  extraUsageOffConfirmedAt: z.iso.date().optional(),
+  /**
+   * WP8b: `x-asf.deployment.mode` and `.clientWork`, setup's from the install's service.yaml verbatim
+   * (as migrate carries them, §7.1 row 10). Absent: not written (the host's capability decides).
+   */
+  deployment: z
+    .strictObject({ mode: z.enum(['local', 'cloud']).optional(), clientWork: z.boolean().optional() })
+    .optional(),
   /** `x-asf.operations`, when setup asks. */
   operations: z
     .strictObject({
@@ -102,35 +140,57 @@ export function initFactoryYaml(a: InitAnswers): string {
       .map(([alias, p]) => [alias, { git: p.git, ref: p.ref, ...(p.path === undefined ? {} : { path: p.path }) }]),
   );
   const allow = initPacksAllow(Object.values(a.packs).map((p) => p.git));
+  const key = a.keyRoute;
   const policy: Record<string, unknown> = {
     mergeTiers: { approveMerge: { maxLines: 200, require: ['factory/verify'] } },
-    ceilings: { maxTurns: 80, timeoutMinutes: 60, maxOpenPRs: a.ceilingMaxOpenPRs, models: [INIT_TIER] },
+    ceilings: {
+      maxTurns: 80,
+      timeoutMinutes: 60,
+      maxOpenPRs: a.ceilingMaxOpenPRs,
+      models: [INIT_TIER],
+      ...(key ? { maxBudgetUsd: key.ceilingMaxBudgetUsd } : {}),
+    },
     dataBoundaries: { deny: ['.env*', 'secrets/**'] },
     ...(a.autopilot ? { autopilot: true } : {}),
     ...(allow ? { packs: { allow } } : {}),
   };
   const ops = a.operations && Object.keys(a.operations).length > 0 ? a.operations : undefined;
+  // The seat route: the seat proxy supplies the credentials (§6.9). A key route names its binding.
+  const secret = key ? KEY_ROUTE_SECRET[key.provider] : undefined;
+  const models: Record<string, unknown> = {
+    provider: key?.provider ?? 'anthropic',
+    tiers: { [INIT_TIER]: a.modelId },
+    ...(key?.prices ? { prices: key.prices } : {}),
+    ...(key?.monthlyBudgetUsd !== undefined ? { monthlyBudgetUsd: key.monthlyBudgetUsd } : {}),
+    ...(a.extraUsageOffConfirmedAt !== undefined
+      ? { seat: { extraUsageOffConfirmedAt: a.extraUsageOffConfirmedAt } }
+      : {}),
+  };
   const doc = new Document({
     schemaVersion: '0.1',
     name: a.name,
     codeForges: ['github'],
     repositories: [{ owner, name, 'x-asf': { apps: { [a.app]: { triggers: ['request'] } } } }],
     networkPolicy: { allowedHosts: [], 'x-asf': { packageMirrors: true } },
+    ...(secret ? { secrets: [secret] } : {}),
     workerDefaults: {
       harness: {
         type: 'claude-code',
         model: INIT_TIER,
-        auth: { source: 'environment' },
+        auth: secret ? { source: 'secret', secretName: secret } : { source: 'environment' },
         'x-asf': { version: a.harnessVersion },
       },
       runner: INIT_RUNNER,
-      'x-asf': { limits: { maxTurns: 60, timeoutMinutes: 45 } },
+      'x-asf': {
+        limits: { maxTurns: 60, timeoutMinutes: 45, ...(key ? { maxBudgetUsd: key.maxBudgetUsd } : {}) },
+      },
     },
     'x-asf': {
       profile: 1,
       packs,
-      models: { provider: 'anthropic', tiers: { [INIT_TIER]: a.modelId } },
+      models,
       policy,
+      ...(a.deployment && Object.keys(a.deployment).length > 0 ? { deployment: a.deployment } : {}),
       ...(ops ? { operations: ops } : {}),
     },
   });
@@ -206,7 +266,16 @@ export async function initCommand(deps: CliDeps, path: string | undefined, o: In
   if (!o.fromAnswers) throw new CliError('init needs --from-answers <json>');
   const root = resolve(deps.cwd, path ?? '.');
   const base = join(root, OFS_ROOT);
-  const st = await lstat(base).catch(() => null);
+  // WP8b: the root is checked before anything is fetched. A root that is not a folder is refused;
+  // a missing one is created below (as `git init <dir>` does) and removed again on a refusal.
+  const rootSt = await lstat(root).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return null;
+    throw new CliError(`${root} cannot be checked (${e.code ?? 'error'})`, EXIT.refused);
+  });
+  if (rootSt && !rootSt.isDirectory()) {
+    throw new CliError(`${root} is not a folder; init writes .factory/ into a folder`, EXIT.refused);
+  }
+  const st = rootSt ? await lstat(base).catch(() => null) : null;
   if (st && (!st.isDirectory() || (await readdir(base)).length > 0)) {
     throw new CliError(`${base} already exists; init writes a new tree only`, EXIT.refused);
   }
@@ -215,6 +284,9 @@ export async function initCommand(deps: CliDeps, path: string | undefined, o: In
   const existing = new Map([...files].map(([p, t]) => [p, new TextEncoder().encode(t)]));
   const s = await deps.loadSpecLock();
   const writeLock = o.lock !== false;
+  // Created here only when absent; `created` is then the topmost folder made, removed on failure.
+  const created = rootSt ? undefined : await mkdir(root, { recursive: true });
+  let done = false;
   try {
     const r = await planOfsInstall(deps, s, files.get('factory.yaml') as string, existing);
     // The whole tree is built in a fresh folder beside it, then renamed into place: a failure part
@@ -241,11 +313,31 @@ export async function initCommand(deps: CliDeps, path: string | undefined, o: In
       }`,
     );
     deps.io.out('Commit it on a branch and open a pull request: the factory definition is merged by a person.');
+    done = true;
     return EXIT.ok;
   } catch (e) {
     if (!(e instanceof Refused)) throw e;
     for (const p of e.problems) deps.io.out(line(formatSpecProblem(p)));
     deps.io.err(`${root}: init refused; nothing written`);
     return EXIT.refused;
+  } finally {
+    // Nothing written: the folders init made are removed again (only while still empty).
+    if (!done && created !== undefined) await removeEmptyUpTo(root, created);
+  }
+}
+
+/** Removes `dir` and its parents up to and including `top` while each is an empty folder. */
+async function removeEmptyUpTo(dir: string, top: string): Promise<void> {
+  let d = dir;
+  for (;;) {
+    try {
+      await rmdir(d);
+    } catch {
+      return;
+    }
+    if (d === top) return;
+    const up = resolve(d, '..');
+    if (up === d) return;
+    d = up;
   }
 }
