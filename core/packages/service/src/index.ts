@@ -41,6 +41,7 @@ export {
 } from './loop.js';
 export { jsonLogger, main, ServiceStartError, type StartOptions, startService } from './main.js';
 // plan-ofs WP6b: the pack source an OFS apply verifies upstream through.
+export { newProductSkillFiles } from './packs/new-product.js';
 export { createPackSource, LockedPackSource } from './packs/source.js';
 // v0.8 agentic defence (VS-6): the watch's run guard and reports, for the e2e suite and tools.
 export { type DepWatchAppReport, maliciousRunGuard } from './watch/index.js';

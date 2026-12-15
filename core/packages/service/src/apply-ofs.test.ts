@@ -152,6 +152,18 @@ describe('the legacy path is unchanged (hard rule)', () => {
     forge = new FakeForge({ owner: OWNER });
     await forge.addRepo(REPO, { ...LEGACY_FILES, 'README.md': 'app\n' });
     const after = await legacyRun({ tree: true, format: 'legacy', startedWith: 'legacy' });
+    // The sequence main's apply makes (pinned, so the comparison is not only new code against itself).
+    const round = (r: boolean, write: string) => [
+      'forge.readProtected',
+      'store.getFactoryState',
+      write,
+      `refresh ${r}`,
+    ];
+    expect(before).toEqual([
+      ...round(true, 'store.setApplied'),
+      ...round(false, 'store.setLastFailed'),
+      ...round(true, 'store.setApplied'),
+    ]);
     expect(after).toEqual(before);
     expect(after).not.toContain('forge.readProtectedTree');
     expect(after).not.toContain('host');

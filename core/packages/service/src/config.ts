@@ -544,13 +544,16 @@ type Rec = Record<string, unknown>;
 const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** The `x-asf.deployment` keys the merge places itself, or refuses (never copied verbatim). */
-const DEPLOYMENT_PLACED = new Set(['environment', 'spikeS3', 'proxy', 'credentials']);
-/** Code keys whose secrets need a legacy registry entry the host binding cannot describe (§16). */
+// `credentials` stay verbatim: the x-asf schema keeps each entry's `file` (a path, never a value).
+const DEPLOYMENT_PLACED = new Set(['environment', 'spikeS3', 'proxy']);
+/**
+ * Code keys whose secrets the host binds by name (`use: hook`, the door tokens, a key route), where
+ * the legacy shape needs a credential registry entry (owner, rotatesOn) or a `modelKey` file the
+ * host binding does not carry. Unspecified (§16): refused, never guessed.
+ */
 const NOT_MERGEABLE: Readonly<Record<string, string>> = {
   hookSources: 'webhooks/*.yaml (a hook secret needs a credential registry entry: owner, rotatesOn)',
   chat: 'integrations[type=slack].x-asf.door (its tokens need credential registry entries)',
-  'deployment.accept': 'x-asf.deployment.accept (its OAuth client needs a credential registry entry)',
-  'deployment.dump': 'x-asf.deployment.dump (its bucket credentials binding has no legacy home)',
   harnessAuthSecretName: 'workerDefaults.harness.auth.secretName (a key route: modelKey needs file and secretRef)',
 };
 
@@ -576,10 +579,7 @@ function bindingFile(host: HostConfig, name: string | null, use: string, what: s
  * refuses with `HostMergeError` (fail closed; see the WP6b owner questions).
  */
 export function mergeHostConfig(host: HostConfig, applied: AppliedSettings, home: string = homedir()): ServiceConfig {
-  const blocked = Object.keys(NOT_MERGEABLE).filter((k) => {
-    if (!k.startsWith('deployment.')) return (applied as Rec)[k] !== undefined;
-    return isRec(applied.deployment) && applied.deployment[k.slice('deployment.'.length)] !== undefined;
-  });
+  const blocked = Object.keys(NOT_MERGEABLE).filter((k) => (applied as Rec)[k] !== undefined);
   if (blocked.length > 0) {
     throw new HostMergeError(
       `the applied settings use ${blocked.map((k) => NOT_MERGEABLE[k]).join('; ')}, which this release cannot start with yet`,
@@ -591,30 +591,12 @@ export function mergeHostConfig(host: HostConfig, applied: AppliedSettings, home
   const appKey = bindingFile(host, GITHUB_APP_KEY_SECRET, 'github-app', 'the factory App key');
   if (appKey === undefined) throw new HostMergeError('host.yaml binds no GITHUB_APP_PRIVATE_KEY', ['secrets']);
 
-  // Run credentials: `secret: <NAME>` back to the legacy `file`, from a `use: run` binding.
-  const credentials = Array.isArray(deployment.credentials)
-    ? deployment.credentials.map((c, i) => {
-        if (!isRec(c) || typeof c.secret !== 'string') {
-          throw new HostMergeError(`x-asf.deployment.credentials[${i}] names no secret`, [`credentials[${i}]`]);
-        }
-        const { secret, ...rest } = c;
-        const file = bindingFile(host, secret, 'run', `credential ${String(c.name)}`);
-        if (file === undefined) {
-          throw new HostMergeError(`host.yaml binds no ${secret} (credential ${String(c.name)})`, [
-            `secrets.${secret}`,
-          ]);
-        }
-        return { ...rest, file };
-      })
-    : undefined;
-
   const deploy: Rec = {};
   for (const [k, v] of Object.entries(deployment)) if (!DEPLOYMENT_PLACED.has(k)) deploy[k] = v;
   const local = deploy.mode === 'local';
-  if (credentials) deploy.credentials = credentials;
   if (applied.sandbox) {
     const e2bUrl = host.sandbox?.e2bUrl;
-    const apiKeyPath = bindingFile(host, 'E2B_API_KEY', 'sandbox', 'the E2B key');
+    const apiKeyPath = bindingFile(host, null, 'sandbox', 'the E2B key');
     deploy.sandbox = {
       ...applied.sandbox,
       ...(e2bUrl === undefined ? {} : { e2bUrl }),

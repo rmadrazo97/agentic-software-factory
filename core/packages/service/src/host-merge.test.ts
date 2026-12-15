@@ -96,19 +96,17 @@ describe('plan-ofs WP6b: mergeHostConfig', () => {
     ).toBe('local');
   });
 
-  it('refuses a code key whose secrets have no legacy home (hooks, chat, accept, dump, a key route)', () => {
+  it('refuses a code key whose host-bound secrets have no legacy home (hooks, chat, a key route)', () => {
     for (const extra of [
       { hookSources: [{ name: 'x' }] },
       { chat: { mode: 'slack' } },
-      { deployment: { accept: {} } },
-      { deployment: { dump: {} } },
       { harnessAuthSecretName: 'ANTHROPIC_API_KEY' },
     ]) {
       expect(() => mergeHostConfig(host(), { ...APPLIED, ...extra }, HOME)).toThrow(HostMergeError);
     }
   });
 
-  it('refuses a GitHub App key binding that is not a file, and a run credential with no binding', () => {
+  it('refuses a GitHub App key binding that is not a file', () => {
     expect(() =>
       mergeHostConfig(
         host({ secrets: { GITHUB_APP_PRIVATE_KEY: { env: 'APP_KEY', use: 'github-app' } } }),
@@ -116,18 +114,57 @@ describe('plan-ofs WP6b: mergeHostConfig', () => {
         HOME,
       ),
     ).toThrow(HostMergeError);
-    expect(() =>
-      mergeHostConfig(
-        host(),
-        {
-          ...APPLIED,
-          deployment: {
-            credentials: [{ name: 'npm', secret: 'NPM_TOKEN', owner: 'octo', rotatesOn: 'manual', scope: 'run' }],
-          },
+  });
+
+  it('P1 with a full cloud deploy block: sandbox, proxy, seat box, organisation and run credentials', async () => {
+    const credential = {
+      name: 'npm',
+      file: '/nonexistent/npm-token',
+      owner: 'dev-lead',
+      rotatesOn: 'on-departure',
+      production: false,
+      host: 'registry.npmjs.org',
+      methods: ['GET'],
+      pathPrefixes: ['/'],
+      header: 'authorization',
+    };
+    const sandboxCode = { adapter: 'e2b', templateId: 'tpl-1', templateDigest: 'dg-1', maxConcurrent: 1, mirrors: [] };
+    const proxyHost = {
+      envoyBin: '/opt/envoy/bin/envoy',
+      listenHost: '10.0.0.1',
+      seatPort: 9443,
+      envoyUser: { uid: 1501, gid: 1501 },
+      runRoot: '/var/run/asf',
+    };
+    const envoyDigest = `sha256:${'a'.repeat(64)}`;
+    const seatBox = { sshTarget: 'asf@seat-box', sshKeyPath: '/nonexistent/seat-key' };
+    const e2bUrl = 'https://api.e2b.app';
+    const d = await folder({
+      'service.yaml': {
+        ...LEGACY,
+        deploy: {
+          ...LEGACY.deploy,
+          sandbox: { ...sandboxCode, e2bUrl, apiKeyPath: '/nonexistent/e2b-key' },
+          proxy: { ...proxyHost, envoyDigest },
+          seatBox,
+          organisation: 'octo',
+          credentials: [credential],
         },
-        HOME,
-      ),
-    ).toThrow(HostMergeError);
+      },
+    });
+    const legacy = await loadServiceConfig(join(d, 'service.yaml'), HOME);
+    const merged = mergeHostConfig(
+      host({
+        sandbox: { e2bUrl },
+        proxy: proxyHost,
+        seatBox,
+        organisation: 'octo',
+        secrets: { ...HOST.secrets, E2B_API_KEY: { file: '/nonexistent/e2b-key', use: 'sandbox' } },
+      }),
+      { ...APPLIED, sandbox: sandboxCode, deployment: { proxy: { envoyDigest }, credentials: [credential] } },
+      HOME,
+    );
+    expect(merged).toEqual(legacy);
   });
 
   it('the merged config still goes through parseServiceConfig (its refinements hold)', () => {

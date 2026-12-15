@@ -22,7 +22,7 @@ import {
 } from '@asf/factory';
 import { loadOfsTree, nodeTreeFs, parseYamlResource } from '@asf/ofs';
 import { FakeForge } from '@asf/seams/fakes';
-import { createAppliedConfig, createPackSource, loadStart } from '@asf/service';
+import { createAppliedConfig, createPackSource, loadStart, newProductSkillFiles } from '@asf/service';
 import { loadAddOnPack, loadPackOrThrow, spec } from '@asf/spec';
 import { openStore, readAppliedSettings, readFactoryFormat } from '@asf/store';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -775,6 +775,8 @@ describe.skipIf(!hasDatabase)('WP6b: the service applies an OFS control repo', (
   let db: Database;
   let store: Store;
   let cfg: string;
+  const dbs: Database[] = [];
+  const stores: Store[] = [];
 
   beforeAll(async () => {
     db = await freshDatabase('ofs_apply');
@@ -782,6 +784,8 @@ describe.skipIf(!hasDatabase)('WP6b: the service applies an OFS control repo', (
     cfg = await mkdtemp(join(tmpdir(), 'asf-ofs-cfg-'));
   }, 120_000);
   afterAll(async () => {
+    for (const st of stores) await st.close();
+    for (const d of dbs) await d.drop();
     await store?.close();
     await db?.drop();
     await dropTemplates();
@@ -930,5 +934,74 @@ describe.skipIf(!hasDatabase)('WP6b: the service applies an OFS control repo', (
     });
     expect((await restarted.refresh()).applied).toBe(true);
     expect(restarted.restartNeeded()).toEqual([]);
+  }, 180_000);
+
+  it('§8.6: with every pack pinned, the loaders return the packs built from the vendored files, fetching nothing more', async () => {
+    expect(await init()).toBe(0);
+    await setPins(
+      Object.fromEntries(ALIASES.map((a) => [a, { git: url(a), ref: TAG }])) as Record<
+        string,
+        { git: string; ref: string }
+      >,
+    );
+    expect(await run('install', '--update'), stdout()).toBe(0);
+    const repo: Repo = { owner: CONTROL.owner, name: 'factory-control-all' };
+    const tree = Object.fromEntries([...walk()].map(([p, t]) => [`.factory/${p}`, t]));
+    await forge.addRepo(repo, { ...tree, '.github/CODEOWNERS': `* @${OWNER.login}\n` });
+    const fetched: string[] = [];
+    const counted = {
+      mirrorCommit: (r: Repo, c: string, o?: { tag?: string }) => {
+        fetched.push(r.name);
+        return forge.mirrorCommit(r, c, o);
+      },
+    };
+    const packs = createPackSource({
+      forge: counted,
+      treeHash: (e) => spec.treeHash(e),
+      loadPack: loadPackOrThrow,
+      loadAddOn: (i) => loadAddOnPack('security', { files: i.files, lock: i.lock }),
+      loadNewProductPack: (i) => ({
+        pack: loadAddOnPack('new-product', { files: i.files, lock: i.lock }),
+        files: newProductSkillFiles(i.files),
+      }),
+      loadVisualPack: (i) => loadAddOnPack('visual', { files: i.files, lock: i.lock }),
+    });
+    const applied = createAppliedConfig({
+      controlRepo: repo,
+      forge,
+      spec,
+      store: await (async () => {
+        const d = await freshDatabase('ofs_apply_all');
+        dbs.push(d);
+        const st = await openStore({ databaseUrl: d.url, poolMax: 2 });
+        stores.push(st);
+        return st;
+      })(),
+      log: quiet,
+      packSource: packs,
+      host: async () => HostConfigSchema.parse(hostYaml({ controlRepo: `${repo.owner}/${repo.name}` })),
+    });
+    const r = await applied.refresh();
+    expect(r, JSON.stringify(r.problems)).toMatchObject({ applied: true });
+    // Upstream re-verification fetched each pinned pack once, at its locked commit.
+    expect([...fetched].sort()).toEqual([...ALIASES].sort());
+    fetched.length = 0;
+    const lock = readLock(tree['.factory/factory.lock'] as string);
+    if (!lock.ok) throw new Error('the lock does not read');
+    const locked = <A extends OfsPackAlias>(alias: A) => {
+      const e = lock.lock.packs[alias];
+      if (!e) throw new Error(`no ${alias} in the lock`);
+      return { alias, git: e.git, ref: e.ref, commit: e.commit, contentHash: e.contentHash };
+    };
+    const allow = ['https://github.com/asf-packs/'];
+    expect(await packs.load(locked('core'), allow)).toBe(applied.pack());
+    const security = await packs.loadSecurity(locked('security'), allow);
+    const visual = await packs.loadVisual(locked('visual'), allow);
+    const newProduct = await packs.loadNewProduct(locked('new-product'), allow);
+    expect(security.alias).toBe('security');
+    expect(visual.alias).toBe('visual');
+    expect(newProduct.pack.alias).toBe('new-product');
+    // Every loader answered from what apply adopted: nothing was fetched from upstream again.
+    expect(fetched).toEqual([]);
   }, 180_000);
 });
