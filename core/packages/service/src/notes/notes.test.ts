@@ -215,17 +215,46 @@ describe('the app’s notes for a planning step', () => {
     expect(r?.text.length).toBeLessThanOrEqual(NOTES_MAX + END.length);
   });
 
-  it('pickWhole: summaries that still do not fit are left out from the end and counted', () => {
-    const many = Array.from({ length: 200 }, (_, n) => ({
-      path: `context/n${String(n).padStart(3, '0')}.md`,
-      text: `# Note ${n}\n\n${'w '.repeat(200)}.`,
-    }));
-    const r = pickWhole(many);
-    expect(r.whole).toBe(0);
-    expect(r.summarised + r.noRoom).toBe(200);
-    expect(r.noRoom).toBeGreaterThan(0);
-    expect(r.text.join('').length).toBeLessThanOrEqual(NOTES_MAX);
-    expect(r.text[0]).toContain('context/n000.md');
+  it('pickWhole: whole while it fits, then summaries, then no-room; the first notes stay whole', () => {
+    const n = (p: string, len: number) => ({
+      path: `context/${p}`,
+      text: `# ${p}\n\nWe decided that ${p} holds for the app. ${'y '.repeat(len)}`.slice(0, len),
+    });
+    // The review's repro: many late decisions never push security and product out.
+    for (const count of [10, 20, 40, 60]) {
+      const notes = [n('security.md', 2_000), n('product.md', 1_500)];
+      for (let i = 0; i < count; i++) notes.push(n(`decisions/GH-${200 - i}-1.md`, 400));
+      const r = pickWhole(notes);
+      expect(r.as.slice(0, 2)).toEqual(['whole', 'whole']);
+      expect(r.whole + r.summarised + r.noRoom).toBe(count + 2);
+      expect(r.text.join('').length).toBeLessThanOrEqual(NOTES_MAX);
+    }
+    // A big early note gives its summary; the later ones that fit still go whole.
+    const r = pickWhole([n('security.md', NOTES_MAX + 10), n('product.md', 1_000), n('terms.md', 1_000)]);
+    expect(r.as).toEqual(['summary', 'whole', 'whole']);
+    // Past the room: the last ones are counted.
+    const many = pickWhole(Array.from({ length: 200 }, (_, i) => n(`n${String(i).padStart(3, '0')}.md`, 400)));
+    expect(many.as[0]).toBe('whole');
+    expect(many.noRoom).toBeGreaterThan(0);
+    expect(many.as.lastIndexOf('whole')).toBeLessThan(many.as.indexOf('none'));
+  });
+
+  it('a summary: front matter with CRLF, a setext title, and "e.g." inside the first sentence', () => {
+    const one = (text: string) =>
+      pickWhole([
+        { path: 'context/a.md', text },
+        { path: 'context/big.md', text: 'x'.repeat(NOTES_MAX) },
+      ]);
+    const sum = (text: string) =>
+      pickWhole([{ path: 'context/a.md', text: `${text}${' z'.repeat(NOTES_MAX)}` }]).text[0] ?? '';
+    expect(sum('---\r\nsource: x\r\n---\r\n# Rules\r\n\r\nKeep it short. More.')).toContain(
+      `${SUMMARY_LINE}\nRules\nKeep it short.\n`,
+    );
+    expect(sum('Rules\n=====\n\nKeep it short. More.')).toContain(`${SUMMARY_LINE}\nRules\nKeep it short.\n`);
+    expect(sum('Terms\n-----\n\nUse plain words, e.g. map, i.e. not chart. More.')).toContain(
+      'Terms\nUse plain words, e.g. map, i.e. not chart.\n',
+    );
+    expect(one('# A\n\nShort.').as).toEqual(['whole', 'summary']);
   });
 
   it('many tiny notes stay within the room, frame lines included', async () => {
@@ -565,6 +594,24 @@ describe('the app’s notes for a planning step', () => {
       expect(sent).toHaveLength(8);
       expect(sent.filter((t) => t.includes('x'.repeat(2_000)))).toHaveLength(3);
       expect(sent.filter((t) => t.includes(SUMMARY_LINE))).toHaveLength(5);
+    });
+
+    it('the same walk: many late decisions never push security and product out', async () => {
+      const text = (p: string, len: number) =>
+        `# ${p}\n\nWe decided that ${p} holds. ${'y '.repeat(len)}`.slice(0, len);
+      w = await world({
+        'context/security.md': text('security', 2_000),
+        'context/product.md': text('product', 1_500),
+        ...Object.fromEntries(
+          Array.from({ length: 40 }, (_, i) => [`context/decisions/GH-${200 - i}-1.md`, text(`d${i}`, 400)]),
+        ),
+      });
+      for (const redact of [null, async (t: string) => t]) {
+        const r = await notes(redact);
+        expect(r?.text).toContain('----- NOTE context/security.md -----\n# security\n');
+        expect(r?.text).toContain('----- NOTE context/product.md -----\n# product\n');
+        expect(r?.text.length).toBeLessThanOrEqual(NOTES_MAX + END.length);
+      }
     });
 
     it('a text it makes longer still fits the room, or is left out', async () => {

@@ -229,30 +229,21 @@ export interface Picked {
 }
 
 export function pickWhole(notes: readonly { path: string; text: string }[]): Picked {
-  const full = notes.map((c) => frameOf(false, c));
-  // A summary longer than its note is no summary: the note goes whole instead.
-  const short = notes.map((c, i) => {
-    const sum = summaryOf(c);
-    return sum.length < (full[i] as string).length ? sum : (full[i] as string);
-  });
-  const forced = full.map((f) => f.length > NOTES_MAX);
-  const cost = (k: number): number =>
-    full.reduce((sum, f, i) => sum + (i < k && !forced[i] ? f.length : (short[i] as string).length), 0);
-  let k = notes.length;
-  while (k > 0 && cost(k) > NOTES_MAX) k -= 1;
   const as: Picked['as'] = [];
   const text: string[] = [];
   let used = 0;
-  full.forEach((f, i) => {
-    const framed = i < k && !forced[i] ? f : (short[i] as string);
-    if (used + framed.length > NOTES_MAX) {
+  for (const c of notes) {
+    const full = frameOf(false, c);
+    const short = summaryOf(c);
+    const framed = used + full.length <= NOTES_MAX ? full : used + short.length <= NOTES_MAX ? short : null;
+    if (framed === null) {
       as.push('none');
-      return;
+      continue;
     }
-    as.push(framed === f ? 'whole' : 'summary');
+    as.push(framed === full ? 'whole' : 'summary');
     text.push(framed);
     used += framed.length;
-  });
+  }
   return { text, as, ...countsOf(as) };
 }
 
@@ -262,9 +253,9 @@ function countsOf(as: Picked['as']): Pick<Picked, 'whole' | 'summarised' | 'noRo
 }
 
 /**
- * The pick once more after the redactor: only what goes in is sent to it, a summary as its own short
- * text, so a long note left out costs no call. A text the redactor makes longer can push the last
- * whole notes out to their summaries, then the last summaries out of the room.
+ * `pickWhole` with the redactor: the same walk, and only what could go in is sent to it, a summary as
+ * its own short text, so a long note left out costs no call. A text the redactor makes longer than
+ * what is left gives its summary instead, or nothing.
  */
 async function redactedPick(
   plan: Picked,
@@ -274,40 +265,49 @@ async function redactedPick(
   skip: (why: NoteLeftOutReason) => void,
 ): Promise<Picked> {
   if (redact === null) return plan;
-  const done: { as: 'whole' | 'summary'; whole: { path: string; text: string } | null; framed: string }[] = [];
-  for (const [i, as] of plan.as.entries()) {
-    if (as === 'none') continue;
-    const note = notes[i] as { path: string; text: string };
-    const source = as === 'whole' ? note : { path: note.path, text: summaryTextOf(note) };
-    const c = await redacted(source, redact, mask);
-    if ('leftOut' in c) {
-      skip(c.leftOut);
+  const as: Picked['as'] = [];
+  const text: string[] = [];
+  let used = 0;
+  const fits = (framed: string): boolean => used + framed.length <= NOTES_MAX;
+  for (const note of notes) {
+    let framed: string | null = null;
+    let kind: 'whole' | 'summary' = 'whole';
+    if (fits(frameOf(false, note))) {
+      const c = await redacted(note, redact, mask);
+      if ('leftOut' in c) {
+        skip(c.leftOut);
+        continue;
+      }
+      if (fits(frameOf(false, c))) framed = frameOf(false, c);
+      // Made longer: the summary of the redacted text, with no second call.
+      else if (fits(summaryOf(c))) {
+        framed = summaryOf(c);
+        kind = 'summary';
+      } else {
+        as.push('none');
+        continue;
+      }
+    }
+    if (framed === null && fits(summaryOf(note))) {
+      const c = await redacted({ path: note.path, text: summaryTextOf(note) }, redact, mask);
+      if ('leftOut' in c) {
+        skip(c.leftOut);
+        continue;
+      }
+      if (fits(frameOf(false, c))) {
+        framed = frameOf(false, c);
+        kind = 'summary';
+      }
+    }
+    if (framed === null) {
+      as.push('none');
       continue;
     }
-    done.push({ as, whole: as === 'whole' ? c : null, framed: frameOf(false, c) });
+    as.push(kind);
+    text.push(framed);
+    used += framed.length;
   }
-  const size = (): number => done.reduce((sum, d) => sum + d.framed.length, 0);
-  let noRoom = plan.noRoom;
-  while (size() > NOTES_MAX) {
-    // The last whole note that can still be shortened gives its summary; with none left, the last one goes.
-    const last = done.findLastIndex((d) => d.whole !== null);
-    const d = done[last];
-    if (d?.whole) {
-      const sum = summaryOf(d.whole);
-      done[last] = sum.length < d.framed.length ? { as: 'summary', whole: null, framed: sum } : { ...d, whole: null };
-      continue;
-    }
-    done.pop();
-    noRoom += 1;
-  }
-  const whole = done.filter((d) => d.as === 'whole').length;
-  return {
-    text: done.map((d) => d.framed),
-    as: plan.as,
-    whole,
-    summarised: done.length - whole,
-    noRoom,
-  };
+  return { text, as, ...countsOf(as) };
 }
 
 /** One note as its frame line, `SUMMARY_LINE`, its title and its first sentence: from its masked, checked text. */
@@ -318,27 +318,45 @@ function summaryOf(c: { path: string; text: string }): string {
 
 /** `SUMMARY_LINE`, the note's title and its first sentence, one to a line. */
 function summaryTextOf(c: { path: string; text: string }): string {
-  const lines = c.text.replace(/^---\n[\s\S]*?\n---(?:\n|$)/u, '').split('\n');
+  const lines = c.text
+    .replace(/\r\n?/gu, '\n')
+    .replace(/^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/u, '')
+    .split('\n');
   let title = '';
   const prose: string[] = [];
-  for (const raw of lines) {
+  for (const [i, raw] of lines.entries()) {
     const l = raw.trim();
     if (l === '') {
       if (prose.length > 0) break;
       continue;
     }
+    // A setext underline: the line above it was the heading.
+    if (/^(?:=+|-+)$/u.test(l) && prose.length === 1 && lines[i - 1]?.trim() === prose[0]) {
+      if (title === '') title = prose[0] as string;
+      prose.length = 0;
+      continue;
+    }
     const heading = /^#{1,6}\s+(.*)$/u.exec(l);
     if (heading) {
       if (prose.length > 0) break;
-      if (title === '') title = (heading[1] as string).trim();
+      if (title === '') title = (heading[1] as string).replace(/\s+#+$/u, '').trim();
       continue;
     }
     prose.push(l.replace(/^(?:[-*+]|\d{1,3}[.)])\s+/u, ''));
   }
   const paragraph = prose.join(' ');
-  const sentence = /^.*?[.!?](?=\s|$)/u.exec(paragraph)?.[0] ?? paragraph;
+  const sentence = firstSentence(paragraph);
   const body = [cap(title, SUMMARY_TITLE_MAX), cap(sentence, SUMMARY_SENTENCE_MAX)].filter((t) => t !== '');
   return [SUMMARY_LINE, ...body].join('\n');
+}
+
+/** Up to the first `.`, `!` or `?` before a space or the end; not the dots of "e.g." or "i.e.". */
+function firstSentence(paragraph: string): string {
+  for (const m of paragraph.matchAll(/[.!?](?=\s|$)/gu)) {
+    const upTo = paragraph.slice(0, (m.index as number) + 1);
+    if (!/\b(?:e\.g|i\.e)\.$/iu.test(upTo)) return upTo;
+  }
+  return paragraph;
 }
 
 /** `text` within `max` characters, cut at a space where there is one. */
