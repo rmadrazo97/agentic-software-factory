@@ -212,9 +212,15 @@ importers:
       '@asf/chat-team':
         specifier: workspace:*
         version: link:../packages/chat-team
+      '@asf/factory':
+        specifier: workspace:*
+        version: link:../packages/factory
       '@asf/mcp':
         specifier: workspace:*
         version: link:../packages/mcp
+      '@asf/ofs':
+        specifier: workspace:*
+        version: link:../packages/ofs
       '@asf/pack-core':
         specifier: workspace:*
         version: link:../../packs/core
@@ -506,12 +512,6 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
     devDependencies:
-      '@asf/service':
-        specifier: workspace:*
-        version: link:../service
-      '@asf/spec':
-        specifier: workspace:*
-        version: link:../spec
       '@types/node':
         specifier: 'catalog:'
         version: 24.10.1

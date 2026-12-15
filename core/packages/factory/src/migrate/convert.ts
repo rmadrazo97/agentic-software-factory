@@ -1,19 +1,19 @@
 // plan-ofs WP2c (§5, §7.1, §11.1 steps 3–5): the pure legacy → OFS converter, host split included.
 //
 // Input: the parsed legacy `.factory/` documents (factory.yaml, policies/local.yaml, models.yaml),
-// the other `.factory/` files as text, and the raw parsed host files (`service.yaml`, the Slack
-// door's `slack.yaml`) plus setup's state answers. Output: the OFS tree as documents (no YAML text:
-// `@asf/factory` uses no YAML library; the CLI writes the files), the `host.yaml` document, the
-// secret moves the writer must do, and notes. It never reads a file and never sees a secret value:
-// `slack.yaml`'s inline tokens are named by their key only (a `secretMove`), never copied.
+// the other `.factory/` files as text, and the raw parsed `service.yaml` plus setup's state
+// answers. Output: the OFS tree as documents (no YAML text: `@asf/factory` uses no YAML library; the
+// CLI writes the files), the `host.yaml` document (WP6a's `HostConfigSchema`), and notes. It never
+// reads a file and never sees a secret value. The Slack DM door's `slack.yaml` is left where it is:
+// `HostConfigSchema` has no key for row 40 yet (asked in the WP2c PR).
 //
 // It works on the raw (unparsed) host file, so an absent key stays absent and no default is baked
 // into code or host (the merge at start applies the same defaults as `loadServiceConfig`). Every
 // legacy key has a row below; a key without one refuses the conversion, never a silent drop.
 //
-// What it does not write yet: workers, stage files, the blueprint and lock v2 (WP3–WP5 vendor
-// them from the pinned packs). The scan-lane agent → entry-stage names come from §6.4's draft and
-// are provisional until WP3 makes the blueprint true.
+// What it does not write: workers, stage files, the blueprint and lock v2 (`factory install` writes
+// the blueprint from the pinned packs' fragments, §6.4; WP4–WP5 vendor workers and the lock). The
+// scan-lane agent → entry-stage names are those of WP3's `packs/*/ofs/blueprint.yaml`.
 import {
   FIXED_SECRET_NAMES,
   hookSecretName,
@@ -38,10 +38,6 @@ export interface LegacyTree {
 export interface LegacyHost {
   /** `~/.config/asf/service.yaml` (or an instance's, or `/etc/asf/service.yaml`). */
   service: unknown;
-  /** The Slack DM door's `slack.yaml`, when present. Its tokens are never copied. */
-  slack?: unknown;
-  /** Where `slack.yaml` is, for the secret moves (default `~/.config/asf/slack.yaml`). */
-  slackPath?: string;
   /** Setup's state answers (`~/.config/asf/setup/<key>`): the key names only are used. */
   setupState?: Readonly<Record<string, string>>;
 }
@@ -71,13 +67,6 @@ export interface OfsTreeDocs {
   files: Record<string, string>;
 }
 
-/** A secret value the writer moves from a file that holds it inline into its binding's own file. */
-export interface SecretMove {
-  binding: string;
-  from: { file: string; key: string };
-  to: string;
-}
-
 /** What happens to one setup state key (§7.1 row 39). */
 export interface SetupStateRow {
   key: string;
@@ -90,7 +79,6 @@ export interface ConvertResult {
   tree: OfsTreeDocs;
   /** `host.yaml` (§7.2): bindings, trust anchors, `trust.*` and secret bindings. */
   host: Obj;
-  secretMoves: SecretMove[];
   /** Legacy `.factory/` files the written tree replaces (deleted by `--write`). */
   removed: string[];
   setupState: SetupStateRow[];
@@ -186,6 +174,13 @@ class Problems {
   }
 }
 
+/** WP6a's binding of a service-secret registry entry: the file, the use, and a client ID. */
+function bindingOfServiceEntry(c: Obj, use: SecretUse): Binding {
+  const b: Binding = { file: c.file as string, use };
+  if ((use === 'oauth-app' || use === 'slack-oauth') && typeof c.clientId === 'string') b.clientId = c.clientId;
+  return b;
+}
+
 // ---- the host split table (§7.1): every top-level service.yaml key and every deploy key ----
 
 /** Where each top-level `service.yaml` key goes. `special` keys are handled by name below. */
@@ -205,7 +200,7 @@ const SERVICE_KEYS: Readonly<Record<string, string>> = {
   apiTokenPath: 'binding ASF_DOOR_CLI_TOKEN (row 36)',
   slackApiTokenPath: 'binding ASF_DOOR_SLACK_TOKEN (row 36)',
   slackTeamApiTokenPath: 'binding ASF_DOOR_SLACK_TEAM_TOKEN (row 36)',
-  consoleApiTokenPath: 'binding ASF_DOOR_CONSOLE_TOKEN (row 36, asked)',
+  consoleApiTokenPath: 'host consoleApiTokenPath (row 36; WP6a: no door use names it)',
   dailyRunCap: 'x-asf.operations.dailyRunCap (row 3)',
   run: 'x-asf.operations.liveSteps (row 6)',
   sessionPollSeconds: 'x-asf.operations.sessionPollSeconds (row 9)',
@@ -230,7 +225,7 @@ const DEPLOY_KEYS: Readonly<Record<string, string>> = {
   harness: 'workerDefaults.harness.x-asf.digests (row 17)',
   credentials: 'run entries → x-asf.deployment.credentials; service secrets → host bindings (row 18)',
   dump: 'x-asf.deployment.dump + host trust.dumpSinks (row 19)',
-  pages: 'x-asf.deployment.pages + host trust.pageOrigins (row 20)',
+  pages: 'x-asf.deployment.pages verbatim + host trust.pageOrigins (row 20)',
   tracker: 'x-asf.deployment.tracker (row 21)',
   listen: 'host listen (row 22)',
   channel: 'x-asf.deployment.channel (row 23)',
@@ -238,7 +233,7 @@ const DEPLOY_KEYS: Readonly<Record<string, string>> = {
   image: 'x-asf.deployment.image + host trust.imageRepositories (row 25)',
   hooks: 'webhooks/<name>.yaml + bindings + host hooks.listen (row 26)',
   depWatch: 'x-asf.deployment.depWatch (row 27)',
-  accept: 'x-asf.deployment.accept + host accept.listen (row 28)',
+  accept: 'x-asf.deployment.accept verbatim (row 28; WP6a has no host accept key)',
   schedules: 'the scan automations’ schedule.cron (row 29)',
   ask: 'automations/ask (row 30)',
   redactor: 'x-asf.deployment.redactor + host redactor.{url,anonymizerUrl} (row 31)',
@@ -279,8 +274,8 @@ interface Binding {
   file?: string;
   use: SecretUse;
   hosts?: string[];
-  secretRef?: string;
-  registry?: Obj;
+  /** The public client ID beside a client secret (`oauth-app`, `slack-oauth`; WP6a). */
+  clientId?: string;
 }
 
 /** Converts a validated legacy tree and its host files into an OFS tree and `host.yaml`. Pure. */
@@ -288,7 +283,6 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
   const problems = new Problems();
   const notes: string[] = [];
   const secrets: Record<string, Binding> = {};
-  const secretMoves: SecretMove[] = [];
   const bind = (name: string, b: Binding): void => {
     if (Object.hasOwn(secrets, name)) {
       problems.add(`host.yaml:secrets.${name}`, 'two legacy secrets derive the same binding name; rename one');
@@ -346,7 +340,12 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
     }
     // A hook secret named by a source is bound under the source's name (below).
     if (kind === 'hook-secret' && hookSecretNames.has(name)) continue;
-    bind(serviceSecretName(name), { file: c.file as string, use, registry: without(c, ['file']) });
+    bind(serviceSecretName(name), bindingOfServiceEntry(c, use));
+  }
+  // Row 18: a service secret is a host binding only; WP6a's binding keeps the file, the use and a
+  // client ID. The registry facts (owner, rotatesOn, production) have no home yet (asked).
+  if (registry.some((c) => c.kind !== undefined && c.kind !== 'run')) {
+    notes.push('service-secret registry entries: owner, rotatesOn and production are not kept (no home in host.yaml)');
   }
 
   // ---- packs, policies, runners ----
@@ -382,7 +381,11 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
     ['openrouterKey', FIXED_SECRET_NAMES.openrouterKey],
   ] as const) {
     const k = deploy[key];
-    if (isObj(k)) bind(fixed.name, { file: k.file as string, use: 'model', secretRef: k.secretRef as string });
+    if (!isObj(k)) continue;
+    // WP6a: a binding names exactly one of file, env and secretRef; the legacy key has a file and a
+    // registry secretRef, so the file is the binding and the secretRef is not kept (asked).
+    bind(fixed.name, { file: k.file as string, use: 'model' });
+    if (has(k, 'secretRef')) notes.push(`deploy.${key}.secretRef is not kept: the binding is the file`);
   }
 
   // ---- apps → repositories (§5.1, §5.2) ----
@@ -533,7 +536,7 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
     webhooks[name] = w;
     const reg = byName.get(String(s.secret));
     if (!reg) problems.add(`service.yaml:deploy.hooks.sources.${name}.secret`, 'names no registry entry');
-    else bind(secret, { file: reg.file as string, use: 'hook', registry: without(reg, ['file']) });
+    else bind(secret, bindingOfServiceEntry(reg, 'hook'));
   }
 
   // ---- the runner (rows 10, 11) ----
@@ -585,22 +588,11 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
   for (const k of ['modelAccount', 'meter', 'openrouter']) put(deployment, k, clone(deploy[k]));
   if (has(deploy, 'credentials')) deployment.credentials = runCredentials;
   put(deployment, 'dump', clone(deploy.dump));
-  if (isObj(deploy.pages)) {
-    const pages: Obj = {};
-    for (const side of ['ours', 'client'] as const) {
-      const p = objOf(deploy.pages[side]);
-      const out: Obj = { url: p.url };
-      if (typeof p.file === 'string') {
-        const fixed = side === 'ours' ? FIXED_SECRET_NAMES.pagesOurs : FIXED_SECRET_NAMES.pagesClient;
-        out.secret = fixed.name;
-        bind(fixed.name, { file: p.file, use: fixed.use });
-      }
-      pages[side] = out;
-    }
-    deployment.pages = pages;
-  }
+  // Row 20, as WP6a landed it: verbatim (the token file paths too; §7.3 has no page use, asked).
+  put(deployment, 'pages', clone(deploy.pages));
   for (const k of ['tracker', 'channel', 'image', 'depWatch']) put(deployment, k, clone(deploy[k]));
-  if (isObj(deploy.accept)) deployment.accept = without(clone(deploy.accept), ['listen']);
+  // Row 28: verbatim, `listen` too (WP6a's host.yaml has no accept key).
+  put(deployment, 'accept', clone(deploy.accept));
   if (isObj(deploy.redactor)) deployment.redactor = without(clone(deploy.redactor), ['url', 'anonymizerUrl']);
   const spike = objOf(service.spikeS3);
   if (has(spike, 'settingsMayLoadMidRun')) deployment.spikeS3 = { settingsMayLoadMidRun: spike.settingsMayLoadMidRun };
@@ -647,11 +639,6 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
   if (auth.source === 'secret') catalogue.add(String(auth.secretName));
   for (const w of Object.values(webhooks)) catalogue.add(String(w.secretName));
   for (const c of runCredentials) catalogue.add(String(c.secret));
-  const pagesOut = objOf(deployment.pages);
-  for (const side of ['ours', 'client']) {
-    const s = objOf(pagesOut[side]).secret;
-    if (typeof s === 'string') catalogue.add(s);
-  }
 
   const factory: Obj = {
     schemaVersion: '0.1',
@@ -719,13 +706,12 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
     put(hostDoc, k, clone(service[k]));
   }
   put(hostDoc, 'seatBox', clone(deploy.seatBox));
+  // A null proxy or sandbox is written as absent (WP6a's keys are optional, never null).
   if (isObj(deploy.proxy)) hostDoc.proxy = without(clone(deploy.proxy), ['envoyDigest']);
-  else if (has(deploy, 'proxy')) hostDoc.proxy = deploy.proxy;
   if (isObj(sb) && has(sb, 'e2bUrl')) hostDoc.sandbox = { e2bUrl: sb.e2bUrl };
-  else if (has(deploy, 'sandbox') && sb === null && !local) hostDoc.sandbox = null;
   put(hostDoc, 'listen', clone(deploy.listen));
   if (isObj(deploy.hooks)) hostDoc.hooks = { listen: clone(deploy.hooks.listen) };
-  if (isObj(deploy.accept) && has(deploy.accept, 'listen')) hostDoc.accept = { listen: clone(deploy.accept.listen) };
+  put(hostDoc, 'consoleApiTokenPath', service.consoleApiTokenPath);
   if (isObj(deploy.redactor)) {
     const r: Obj = {};
     put(r, 'url', deploy.redactor.url);
@@ -736,41 +722,16 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
     ['apiTokenPath', FIXED_SECRET_NAMES.apiTokenPath],
     ['slackApiTokenPath', FIXED_SECRET_NAMES.slackApiTokenPath],
     ['slackTeamApiTokenPath', FIXED_SECRET_NAMES.slackTeamApiTokenPath],
-    ['consoleApiTokenPath', FIXED_SECRET_NAMES.consoleApiTokenPath],
   ] as const) {
     const p = service[key];
     if (typeof p === 'string') bind(fixed.name, { file: p, use: fixed.use });
-  }
-
-  // slack.yaml (row 40): workspace and user → host; the inline tokens → their own files.
-  if (isObj(host.slack)) {
-    const slackPath = host.slackPath ?? '~/.config/asf/slack.yaml';
-    // The token files go beside slack.yaml (an instance's own folder for a named instance).
-    const keysDir = `${slackPath.slice(0, Math.max(slackPath.lastIndexOf('/'), 0)) || '.'}/keys`;
-    const s = host.slack;
-    const slack: Obj = {};
-    for (const k of ['workspaceId', 'userId', 'acceptUrl']) put(slack, k, s[k]);
-    hostDoc.slack = slack;
-    for (const [key, fixed, to] of [
-      ['botToken', FIXED_SECRET_NAMES.slackDoorBot, `${keysDir}/slack-door-bot`],
-      ['appToken', FIXED_SECRET_NAMES.slackDoorApp, `${keysDir}/slack-door-app`],
-    ] as const) {
-      if (!has(s, key)) continue;
-      bind(fixed.name, { file: to, use: fixed.use });
-      secretMoves.push({ binding: fixed.name, from: { file: slackPath, key }, to });
-    }
-    for (const k of Object.keys(s)) {
-      if (!['workspaceId', 'userId', 'acceptUrl', 'botToken', 'appToken'].includes(k)) {
-        problems.add(`slack.yaml:${k}`, 'no §7.1 row for this key');
-      }
-    }
   }
 
   // trust.* (§7.2), seeded from the values the host has now (§11.1 step 4).
   const trust: Obj = {};
   if (isObj(deploy.dump)) {
     const d = deploy.dump;
-    const sink: Obj = { bucket: d.bucket, region: d.region };
+    const sink: Obj = { bucket: d.bucket };
     put(sink, 'endpoint', d.endpoint);
     sink.recipients = clone(d.recipients);
     trust.dumpSinks = [sink];
@@ -801,7 +762,6 @@ export function convertLegacy(tree: LegacyTree, host: LegacyHost, opts: ConvertO
   return {
     tree: { factory, automations, runners: { [RUNNER_NAME]: runnerDoc }, webhooks, files: outFiles },
     host: hostDoc,
-    secretMoves,
     removed: removed.sort(),
     setupState,
     notes,

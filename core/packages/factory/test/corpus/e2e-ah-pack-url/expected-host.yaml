@@ -18,19 +18,14 @@ vm:
   sshTarget: asf-ctl@lima-asf
   sshKeyPath: /home/fake/.config/asf/vm-key
   sshConfigPath: /home/fake/.config/asf/ssh-config
-proxy: null
-sandbox: null
+consoleApiTokenPath: /home/fake/.config/asf/api-token-console
 secrets:
   ANTHROPIC_API_KEY:
     file: /home/fake/.config/asf/keys/anthropic
     use: model
-    secretRef: anthropic-key
   ASF_DOOR_CLI_TOKEN:
     file: /home/fake/.config/asf/api-token
     use: door-cli
-  ASF_DOOR_CONSOLE_TOKEN:
-    file: /home/fake/.config/asf/api-token-console
-    use: door-console
   ASF_DOOR_SLACK_TOKEN:
     file: /home/fake/.config/asf/api-token-slack
     use: door-slack

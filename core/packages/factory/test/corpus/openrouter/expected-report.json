@@ -1,6 +1,8 @@
 {
   "removed": ["factory.yaml", "models.yaml", "policies/local.yaml"],
-  "secretMoves": [],
   "setupState": [],
-  "notes": ["deploy.sandbox is null in a cloud install: the runner names the local VM until a sandbox is set"]
+  "notes": [
+    "deploy.openrouterKey.secretRef is not kept: the binding is the file",
+    "deploy.sandbox is null in a cloud install: the runner names the local VM until a sandbox is set"
+  ]
 }

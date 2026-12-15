@@ -75,6 +75,29 @@ export {
   SERVICE_ONLY_USES,
   TRUST_ANCHOR_KEYS,
 } from './host-checks.js';
+// plan-ofs WP2c (§11.1): the pure legacy → OFS converter, its secret names and the parity helpers.
+export type {
+  ConvertOptions,
+  ConvertProblem,
+  ConvertResult,
+  LegacyHost,
+  LegacyTree,
+  OfsMarkdown,
+  OfsTreeDocs,
+  SetupStateRow,
+} from './migrate/convert.js';
+export { ConvertError, convertLegacy, SCAN_AGENT_STAGES } from './migrate/convert.js';
+export type { ParityIgnore } from './migrate/parity.js';
+export {
+  applyParityIgnores,
+  foldMcpAuthMode,
+  normaliseLegacyServiceConfig,
+  PARITY_COMMIT,
+  PARITY_IGNORED_PATHS,
+  parityDiff,
+  secretPathsToBindingNames,
+} from './migrate/parity.js';
+export { FIXED_SECRET_NAMES, SECRET_NAME_RE } from './migrate/secret-names.js';
 export { checkModelMap, ModelMapError, toEffectiveModelMap } from './model-map.js';
 export type { ModelMapV07, RouteSelection } from './model-route.js';
 export {
@@ -86,29 +109,6 @@ export {
   selectRoute,
   usdProblem,
 } from './model-route.js';
-// plan-ofs WP2c (§11.1): the pure legacy → OFS converter, its secret names and the parity helpers.
-export type {
-  ConvertOptions,
-  ConvertProblem,
-  ConvertResult,
-  LegacyHost,
-  LegacyTree,
-  OfsMarkdown,
-  OfsTreeDocs,
-  SecretMove,
-  SetupStateRow,
-} from './migrate/convert.js';
-export { ConvertError, convertLegacy, SCAN_AGENT_STAGES } from './migrate/convert.js';
-export {
-  foldMcpAuthMode,
-  normaliseLegacyServiceConfig,
-  PARITY_COMMIT,
-  PARITY_IGNORED_PATHS,
-  parityDiff,
-  secretPathsToBindingNames,
-} from './migrate/parity.js';
-export type { SecretUse } from './migrate/secret-names.js';
-export { FIXED_SECRET_NAMES, SECRET_NAME_RE, SECRET_USES } from './migrate/secret-names.js';
 export type { AsfPredicate } from './predicates.js';
 export { ASF_PREDICATE_KEYS, ASF_PREDICATES, ASF_RUN_ENDED } from './predicates.js';
 export type {

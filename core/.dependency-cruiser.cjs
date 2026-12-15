@@ -15,8 +15,6 @@ const ADAPTER_TEST_CODE = `^packages/${ADAPTERS}/(.*\\.(test|spec)\\.[cm]?[jt]s$
 // (v0.8 agentic defence: security; v1.x: new-product).
 const FIRST_PARTY = '^(packages/[^/]+|e2e|\\.\\./packs/(core|security|new-product))/';
 // Test code: test files, test folders, the e2e suite.
-// plan-ofs WP2c: the migrate tests (parity, the corpus) and their testing/ helpers.
-const MIGRATE_PARITY_TESTS = '^packages/factory/src/migrate/(.*\\.test\\.ts$|testing/)';
 const TEST_CODE = ['\\.(test|spec)\\.[cm]?[jt]s$', '(^|/)(test|tests|__tests__|testing)/', '^e2e/'];
 
 // v0.8 agentic defence and v1.x (V1x contracts design C6; inv-X-2): each optional module imports
@@ -180,16 +178,8 @@ module.exports = {
       comment:
         'plan-ofs §6.4, WP2b: @asf/factory imports api and ofs only: never @asf/service, and never the legacy reader @asf/spec (its modules are copied, never imported, so WP9 can delete it).',
       severity: 'error',
-      from: { path: '^packages/factory/', pathNot: MIGRATE_PARITY_TESTS },
+      from: { path: '^packages/factory/' },
       to: { path: FIRST_PARTY, pathNot: ['^packages/(factory|api|ofs)/'] },
-    },
-    {
-      name: 'factory-parity-tests-import-the-legacy-side',
-      comment:
-        'plan-ofs WP2c (§6.4: "only the R1 legacy path, factory migrate and the parity tests import [@asf/spec]"): the migrate tests and their testing/ helpers also read the legacy side (@asf/spec, and @asf/service for loadServiceConfig), and nothing else. WP9 deletes them with @asf/spec.',
-      severity: 'error',
-      from: { path: MIGRATE_PARITY_TESTS },
-      to: { path: FIRST_PARTY, pathNot: ['^packages/(factory|api|ofs|spec|service)/'] },
     },
     {
       name: 'factory-npm-only-its-three',

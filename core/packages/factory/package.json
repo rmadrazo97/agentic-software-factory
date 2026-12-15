@@ -32,8 +32,6 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@asf/service": "workspace:*",
-    "@asf/spec": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:",

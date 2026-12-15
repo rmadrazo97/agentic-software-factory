@@ -1,3 +1,0 @@
-# The Slack DM door's config, minus its two tokens (the corpus reader adds fake ones in memory).
-workspaceId: TFAKE0001
-userId: UFAKE0001

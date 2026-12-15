@@ -28,28 +28,17 @@ vm:
   slots:
     - sshTarget: asf-ctl@lima-asf-work-2
       sshKeyPath: /home/fake/.config/asf/instances/work/vm-key-2
-slack:
-  workspaceId: TFAKE0001
-  userId: UFAKE0001
+consoleApiTokenPath: /home/fake/.config/asf/instances/work/api-token-console
 secrets:
   ASF_DOOR_CLI_TOKEN:
     file: /home/fake/.config/asf/instances/work/api-token
     use: door-cli
-  ASF_DOOR_CONSOLE_TOKEN:
-    file: /home/fake/.config/asf/instances/work/api-token-console
-    use: door-console
   ASF_DOOR_SLACK_TEAM_TOKEN:
     file: /home/fake/.config/asf/instances/work/api-token-slack-team
     use: door-slack-team
   ASF_DOOR_SLACK_TOKEN:
     file: /home/fake/.config/asf/instances/work/api-token-slack
     use: door-slack
-  ASF_SLACK_DOOR_APP_TOKEN:
-    file: /home/fake/.config/asf/instances/work/keys/slack-door-app
-    use: slack-app
-  ASF_SLACK_DOOR_BOT_TOKEN:
-    file: /home/fake/.config/asf/instances/work/keys/slack-door-bot
-    use: slack-bot
   GITHUB_APP_PRIVATE_KEY:
     file: /home/fake/.config/asf/instances/work/github-app.pem
     use: github-app

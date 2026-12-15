@@ -40,16 +40,11 @@ listen:
   host: 10.0.0.2
   names:
     - factory.acme-client.example
-accept:
-  listen:
-    host: 127.0.0.1
-    port: 7463
 redactor:
   url: http://10.0.0.9:5002
 trust:
   dumpSinks:
     - bucket: acme-client-asf-dump
-      region: eu-west-1
       recipients:
         - age1qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce
   pageOrigins:
@@ -61,19 +56,10 @@ secrets:
   ACCEPT_CLIENT:
     file: /etc/asf/keys/accept-client
     use: oauth-app
-    registry:
-      name: accept-client
-      kind: oauth-app
-      clientId: Iv1.fakeaccept0002
-      owner: platform-team
-      rotatesOn: on-departure
-      production: false
+    clientId: Iv1.fakeaccept0002
   ASF_DOOR_CLI_TOKEN:
     file: /etc/asf/keys/api-token
     use: door-cli
-  ASF_PAGES_CLIENT_TOKEN:
-    file: /etc/asf/keys/pages-client
-    use: page
   E2B_API_KEY:
     file: /etc/asf/keys/e2b
     use: sandbox
@@ -88,28 +74,10 @@ secrets:
   SLACK_APP:
     file: /etc/asf/keys/slack-app
     use: slack-app
-    registry:
-      name: slack-app
-      kind: slack-app-token
-      owner: platform-team
-      rotatesOn: on-departure
-      production: false
   SLACK_BOT:
     file: /etc/asf/keys/slack-bot
     use: slack-bot
-    registry:
-      name: slack-bot
-      kind: slack-bot-token
-      owner: platform-team
-      rotatesOn: on-departure
-      production: false
   SLACK_OAUTH:
     file: /etc/asf/keys/slack-oauth
     use: slack-oauth
-    registry:
-      name: slack-oauth
-      kind: slack-oauth-client
-      clientId: "1234567890.0987654321"
-      owner: platform-team
-      rotatesOn: on-departure
-      production: false
+    clientId: "1234567890.0987654321"

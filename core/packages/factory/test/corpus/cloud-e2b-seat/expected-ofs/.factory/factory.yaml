@@ -13,7 +13,6 @@ repositories:
           credentials:
             - npm-read
 secrets:
-  - ASF_PAGES_CLIENT_TOKEN
   - NPM_READ_TOKEN
 networkPolicy:
   allowedHosts:
@@ -117,7 +116,7 @@ x-asf:
         url: https://pages.vendor.example/asf
       client:
         url: https://alerts.acme-client.example/asf
-        secret: ASF_PAGES_CLIENT_TOKEN
+        file: /etc/asf/keys/pages-client
     channel: stable
     image:
       repository: registry.acme-client.example/asf/service
@@ -125,6 +124,9 @@ x-asf:
     accept:
       url: https://accept.acme-client.example
       oauthClient: accept-client
+      listen:
+        host: 127.0.0.1
+        port: 7463
     redactor:
       kind: presidio
       timeoutMs: 3000

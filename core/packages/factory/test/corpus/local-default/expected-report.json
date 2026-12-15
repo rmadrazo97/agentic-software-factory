@@ -6,24 +6,6 @@
     "onboarding/web/onboarding-report.md",
     "policies/local.yaml"
   ],
-  "secretMoves": [
-    {
-      "binding": "ASF_SLACK_DOOR_BOT_TOKEN",
-      "from": {
-        "file": "/home/fake/.config/asf/instances/work/slack.yaml",
-        "key": "botToken"
-      },
-      "to": "/home/fake/.config/asf/instances/work/keys/slack-door-bot"
-    },
-    {
-      "binding": "ASF_SLACK_DOOR_APP_TOKEN",
-      "from": {
-        "file": "/home/fake/.config/asf/instances/work/slack.yaml",
-        "key": "appToken"
-      },
-      "to": "/home/fake/.config/asf/instances/work/keys/slack-door-app"
-    }
-  ],
   "setupState": [
     {
       "key": "app-id",

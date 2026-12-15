@@ -1,30 +1,25 @@
 // plan-ofs §14.1 (WP2c): the parity corpus. Each entry under `test/corpus/<name>/` holds a legacy
-// `.factory/`, a fake `service.yaml` (and `slack.yaml`, setup state), and the goldens of `convert`:
+// `.factory/`, a fake `service.yaml` (and setup state), and the goldens of `convert`:
 // `expected-ofs/.factory/**`, `expected-host.yaml`, `expected-report.json`, plus the diagnostics the
-// OFS and profile layers give the converted tree today (`expected-diagnostics.json`).
-// `UPDATE_CORPUS=1` rewrites the goldens; review the diff before committing it.
+// OFS and profile layers give the converted tree (`expected-diagnostics.json`). The legacy side and
+// parity itself are in `core/e2e/src/ofs-parity.test.ts` (this package never imports @asf/spec or
+// @asf/service). `UPDATE_CORPUS=1` rewrites the goldens; run `biome check --write` after it.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { DeploySchema } from '@asf/api';
+import { DeploySchema, HostConfigSchema } from '@asf/api';
 import { loadOfsTree, memoryTreeFs } from '@asf/ofs';
-import { validateFactory } from '@asf/spec';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { checkLayout } from '../fixed.js';
+import { checkHostTrust, checkSecretBindings } from '../host-checks.js';
 import { checkProfile, type ProfileDocId } from '../profile-table.js';
 import { checkXAsf, type XAsfSchemaFile } from '../schemas.js';
-import { convertLegacy } from './convert.js';
-import { foldMcpAuthMode, PARITY_COMMIT, parityDiff } from './parity.js';
-import { hookSecretName, serviceSecretName } from './secret-names.js';
+import { convertLegacy, type OfsTreeDocs } from './convert.js';
 import {
-  type CorpusEntry,
-  canonicalOrder,
   controlRepoOf,
   corpusNames,
-  parseTreeFiles,
   readCorpusEntry,
   readDir,
-  reassembleServiceYaml,
   renderReport,
   renderTree,
   renderYaml,
@@ -51,22 +46,11 @@ const ROWS_OUTSIDE_THE_FILES: Readonly<Record<number, string>> = {
   45: 'GitHub rulesets: committed JSON, a drift check (WP7d)',
   46: 'GitHub App installation: a drift check (WP7d)',
   48: 'store control tables: records, unchanged',
+  40: 'slack.yaml: WP6a host.yaml has no key for the DM door yet, so the file stays (asked in the WP2c PR)',
 };
 
-/** The binding name of a legacy service-secret registry entry (§11.1 step 4). */
-function serviceBindingName(entry: Obj, sources: Obj[]): string {
-  const source = sources.find((s) => s.secret === entry.name);
-  return entry.kind === 'hook-secret' && source
-    ? hookSecretName(String(source.name))
-    : serviceSecretName(String(entry.name));
-}
-
-function legacyFilesMap(e: CorpusEntry): Map<string, Buffer | null> {
-  return new Map([...e.legacyFiles].map(([p, t]) => [`.factory/${p}`, Buffer.from(t)]));
-}
-
 /** The diagnostics today's OFS (O1–O5) and profile (A1–A3) layers give a converted tree, as `code file` lines. */
-function profileDiagnostics(files: ReadonlyMap<string, string>): string[] {
+function profileDiagnostics(files: ReadonlyMap<string, string>, t: OfsTreeDocs): string[] {
   const out: string[] = [];
   const add = (d: { code: string; file: string; severity: string; path?: unknown }): void => {
     const at = Array.isArray(d.path) ? d.path.join('.') : typeof d.path === 'string' ? d.path : '';
@@ -78,7 +62,6 @@ function profileDiagnostics(files: ReadonlyMap<string, string>): string[] {
   });
   ofs.diagnostics.forEach(add);
   checkLayout({ paths: [...files.keys()], lockListed: null }).forEach(add);
-  const t = parseTreeFiles(files);
   const docs: [ProfileDocId, unknown, string][] = [['factory.schema.json', t.factory, 'factory.yaml']];
   for (const [n, a] of Object.entries(t.automations)) {
     docs.push(['automation.schema.json', a.frontmatter, `automations/${n}/automation.md`]);
@@ -139,12 +122,6 @@ describe.each(names)('corpus entry %s', (name) => {
   const e = readCorpusEntry(name);
   const expectedDir = join(e.dir, 'expected-ofs', '.factory');
 
-  it('the legacy loader (@asf/spec, unchanged) accepts the tree, or refuses it with the recorded rules', () => {
-    const report = validateFactory(legacyFilesMap(e), { commit: PARITY_COMMIT, controlRepo: controlRepoOf(e.meta) });
-    expect(report.problems.map((p) => p.rule)).toEqual(e.meta.legacyProblems ?? []);
-    expect(report.config === null).toBe(e.meta.legacyProblems !== undefined);
-  });
-
   it("the service.yaml deploy block is valid for today's DeploySchema (@asf/api)", () => {
     const deploy = (e.host.service as Record<string, unknown>).deploy as Record<string, unknown> | undefined;
     if (deploy === undefined) return;
@@ -173,30 +150,45 @@ describe.each(names)('corpus entry %s', (name) => {
     expect(JSON.parse(report)).toEqual(JSON.parse(readFileSync(join(e.dir, 'expected-report.json'), 'utf8')));
   });
 
-  it('the host split keeps every service.yaml value (goldens → service.yaml round trip)', () => {
-    const tree = parseTreeFiles(readDir(expectedDir));
-    const host = parse(readFileSync(join(e.dir, 'expected-host.yaml'), 'utf8')) as Obj;
-    const legacy = foldMcpAuthMode(e.host.service);
-    if (!e.meta.orderLost) {
-      expect(reassembleServiceYaml(tree, host)).toEqual(legacy);
-      return;
+  it("expected-host.yaml is a valid WP6a host.yaml (HostConfigSchema), and the code's secrets and destinations fit it", () => {
+    const raw = parse(readFileSync(join(e.dir, 'expected-host.yaml'), 'utf8')) as unknown;
+    const r = HostConfigSchema.safeParse(raw);
+    expect(r.success ? [] : r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`)).toEqual([]);
+    if (!r.success) return;
+    const { tree } = convertLegacy(e.tree, e.host, { controlRepo: controlRepoOf(e.meta) });
+    const f = tree.factory;
+    const dep = (isObj(f['x-asf']) && isObj(f['x-asf'].deployment) ? f['x-asf'].deployment : {}) as Obj;
+    const auth = ((f.workerDefaults as Obj).harness as Obj).auth as Obj;
+    const refs = {
+      credentials: (Array.isArray(dep.credentials) ? (dep.credentials as Obj[]) : []).map((c) => ({
+        name: String(c.name),
+        secret: String(c.secret),
+        host: String(c.host),
+      })),
+      ...(typeof auth.secretName === 'string' ? { harnessAuthSecretName: auth.secretName } : {}),
+      webhooks: Object.entries(tree.webhooks).map(([name, w]) => ({ name, secretName: String(w.secretName) })),
+    };
+    expect(checkSecretBindings(refs, r.data.secrets)).toEqual([]);
+    expect(checkHostTrust(dep as Parameters<typeof checkHostTrust>[0], r.data.trust)).toEqual([]);
+    // Every name the code references is bound.
+    for (const n of [
+      ...refs.credentials.map((c) => c.secret),
+      ...refs.webhooks.map((w) => w.secretName),
+      ...(refs.harnessAuthSecretName ? [refs.harnessAuthSecretName] : []),
+    ]) {
+      expect(Object.keys(r.data.secrets)).toContain(n);
     }
-    // Every value is kept; only the order of the listed arrays is not (asked in the PR).
-    const canonical = canonicalOrder(legacy, serviceBindingName);
-    expect(reassembleServiceYaml(tree, host)).toEqual(canonical);
-    expect(parityDiff(legacy, canonical).map((p) => p.replace(/\.\d+(\..*)?$/, ''))).toEqual(
-      expect.arrayContaining(e.meta.orderLost),
-    );
   });
 
   it('the converted tree gives exactly the pinned OFS and profile diagnostics', () => {
-    const got = profileDiagnostics(readDir(expectedDir));
+    const { tree } = convertLegacy(e.tree, e.host, { controlRepo: controlRepoOf(e.meta) });
+    const got = profileDiagnostics(readDir(expectedDir), tree);
     const path = join(e.dir, 'expected-diagnostics.json');
     if (UPDATE) writeGolden(path, `${JSON.stringify(got, null, 2)}\n`);
     expect(got).toEqual(JSON.parse(readFileSync(path, 'utf8')));
   });
 
-  it('no secret value reaches the tree or the host file (the fake Slack tokens stay out)', () => {
+  it('no secret value reaches the tree or the host file', () => {
     const all = [
       ...readDir(join(e.dir, 'expected-ofs')).values(),
       readFileSync(join(e.dir, 'expected-host.yaml'), 'utf8'),

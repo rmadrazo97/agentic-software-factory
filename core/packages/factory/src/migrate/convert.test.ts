@@ -11,12 +11,13 @@ import {
   SCAN_AGENT_STAGES,
 } from './convert.js';
 import {
+  applyParityIgnores,
   foldMcpAuthMode,
   normaliseLegacyServiceConfig,
   PARITY_COMMIT,
   PARITY_IGNORED_PATHS,
+  type ParityIgnore,
   parityDiff,
-  parityIgnored,
 } from './parity.js';
 import {
   FIXED_SECRET_NAMES,
@@ -364,14 +365,12 @@ describe('convertLegacy: the host split (§7.1, §7.2, §7.3)', () => {
       service: service({
         apiTokenPath: '/k/cli',
         slackApiTokenPath: '/k/slack',
-        consoleApiTokenPath: '/k/console',
         deploy: { modelKey: { file: '/k/anthropic', secretRef: 'anthropic-key' } },
       }),
     });
     expect(r.host.secrets).toEqual({
-      ANTHROPIC_API_KEY: { file: '/k/anthropic', use: 'model', secretRef: 'anthropic-key' },
+      ANTHROPIC_API_KEY: { file: '/k/anthropic', use: 'model' },
       ASF_DOOR_CLI_TOKEN: { file: '/k/cli', use: 'door-cli' },
-      ASF_DOOR_CONSOLE_TOKEN: { file: '/k/console', use: 'door-console' },
       ASF_DOOR_SLACK_TOKEN: { file: '/k/slack', use: 'door-slack' },
       GITHUB_APP_PRIVATE_KEY: { file: '/home/fake/app.pem', use: 'github-app' },
     });
@@ -411,7 +410,7 @@ describe('convertLegacy: the host split (§7.1, §7.2, §7.3)', () => {
     expect(r.tree.factory.secrets).toEqual(['NPM_READ_TOKEN']);
   });
 
-  it('a service secret is a host binding that keeps its registry entry, and never reaches code', () => {
+  it('a service secret is a host binding (file, use, client ID) and never reaches code (row 18)', () => {
     const entry = {
       name: 'accept-client',
       kind: 'oauth-app',
@@ -425,9 +424,10 @@ describe('convertLegacy: the host split (§7.1, §7.2, §7.3)', () => {
     expect((r.host.secrets as Obj).ACCEPT_CLIENT).toEqual({
       file: '/k/accept',
       use: 'oauth-app',
-      registry: { ...entry, file: undefined },
+      clientId: 'Iv1.x',
     });
     expect(((r.tree.factory['x-asf'] as Obj).deployment as Obj).credentials).toEqual([]);
+    expect(r.notes.join()).toMatch(/owner, rotatesOn and production are not kept/);
   });
 
   it('folds spikeS3.mcpAuthMode into host oauth.mode, unless oauth.mode is set (§7.1 row 34)', () => {
@@ -441,37 +441,27 @@ describe('convertLegacy: the host split (§7.1, §7.2, §7.3)', () => {
     expect(((r.tree.factory['x-asf'] as Obj).deployment as Obj).spikeS3).toEqual({ settingsMayLoadMidRun: true });
   });
 
-  it("never copies the Slack door's tokens: it names a move instead", () => {
-    const slack = { workspaceId: 'TA1', userId: 'UA1', botToken: 'xoxb-1-not-real', appToken: 'xapp-1-not-real' };
-    const r = convert(tree(), { service: service(), slack, slackPath: '/home/fake/.config/asf/slack.yaml' });
-    expect(JSON.stringify(r)).not.toMatch(/not-real/);
-    expect(r.host.slack).toEqual({ workspaceId: 'TA1', userId: 'UA1' });
-    expect(r.secretMoves).toEqual([
-      {
-        binding: 'ASF_SLACK_DOOR_BOT_TOKEN',
-        from: { file: '/home/fake/.config/asf/slack.yaml', key: 'botToken' },
-        to: '/home/fake/.config/asf/keys/slack-door-bot',
+  it('keeps pages and accept verbatim in code, and consoleApiTokenPath as a host key (as WP6a landed them)', () => {
+    const deploy = {
+      pages: { ours: { url: 'https://a.example/x', file: '/k/p1' }, client: { url: 'https://b.example/y' } },
+      accept: {
+        url: 'https://accept.example',
+        oauthClient: 'accept-client',
+        listen: { host: '127.0.0.1', port: 7463 },
       },
-      {
-        binding: 'ASF_SLACK_DOOR_APP_TOKEN',
-        from: { file: '/home/fake/.config/asf/slack.yaml', key: 'appToken' },
-        to: '/home/fake/.config/asf/keys/slack-door-app',
-      },
-    ]);
+    };
+    const r = convert(tree(), { service: service({ consoleApiTokenPath: '/k/console', deploy }) });
+    const dep = (r.tree.factory['x-asf'] as Obj).deployment as Obj;
+    expect(dep.pages).toEqual(deploy.pages);
+    expect(dep.accept).toEqual(deploy.accept);
+    expect(r.host.consoleApiTokenPath).toBe('/k/console');
+    expect(r.host).not.toHaveProperty('accept');
   });
 
-  it("a named instance's Slack tokens move into that instance's own keys folder", () => {
-    const slack = { workspaceId: 'TA1', botToken: 'xoxb-2-not-real' };
-    const r = convert(tree(), {
-      service: service(),
-      slack,
-      slackPath: '/home/fake/.config/asf/instances/work/slack.yaml',
-    });
-    expect(r.secretMoves.map((m) => m.to)).toEqual(['/home/fake/.config/asf/instances/work/keys/slack-door-bot']);
-    expect((r.host.secrets as Obj).ASF_SLACK_DOOR_BOT_TOKEN).toEqual({
-      file: '/home/fake/.config/asf/instances/work/keys/slack-door-bot',
-      use: 'slack-bot',
-    });
+  it('writes a null proxy or sandbox as absent in host.yaml', () => {
+    const r = convert(tree(), { service: service({ deploy: { sandbox: null, proxy: null } }) });
+    expect(r.host).not.toHaveProperty('proxy');
+    expect(r.host).not.toHaveProperty('sandbox');
   });
 
   it('refuses two legacy secrets that derive the same binding name', () => {
@@ -607,8 +597,8 @@ describe('secret names (§11.1 step 4)', () => {
 });
 
 describe('parity helpers (§1.4 item 2)', () => {
-  it('PARITY_IGNORED_PATHS starts empty and both sides load at the fake commit', () => {
-    expect(PARITY_IGNORED_PATHS).toEqual([]);
+  it('every PARITY_IGNORED_PATHS line names its owner question; both sides load at the fake commit', () => {
+    for (const ig of PARITY_IGNORED_PATHS) expect(ig.question).toMatch(/^Q\d+: /);
     expect(PARITY_COMMIT).toBe('c'.repeat(40));
   });
 
@@ -639,7 +629,7 @@ describe('parity helpers (§1.4 item 2)', () => {
           { name: 'hs', kind: 'hook-secret', file: 'ALERTS_HOOK_SECRET' },
           { name: 'slack-bot', kind: 'slack-bot-token', file: 'SLACK_BOT' },
         ],
-        hooks: { sources: [{ name: 'alerts', secret: 'hs' }] },
+        hooks: { sources: [{ name: 'alerts', secret: 'ALERTS_HOOK_SECRET' }] },
       },
     });
     expect(legacy.apiTokenPath).toBe('/k/cli');
@@ -648,12 +638,29 @@ describe('parity helpers (§1.4 item 2)', () => {
     });
   });
 
-  it('parityDiff names the differing paths, never the values, and honours ignored paths', () => {
+  it('parityDiff names the differing paths, never the values', () => {
     const a = { x: 1, y: { z: [1, 2] }, k: 'secret-a' };
     const b = { x: 1, y: { z: [1, 3] }, k: 'secret-b', extra: true };
     expect(parityDiff(a, b)).toEqual(['extra', 'k', 'y.z.1']);
-    expect(parityDiff(a, b, ['k', 'y.z.*', 'extra'])).toEqual([]);
-    expect(parityIgnored('a.b', ['a.*'])).toBe(true);
-    expect(parityIgnored('a.b.c', ['a.*'])).toBe(false);
+  });
+
+  it('applyParityIgnores removes a value, sorts an array, or drops matching elements, per entry', () => {
+    const ignores: ParityIgnore[] = [
+      { path: 'a.*.secretRef', kind: 'value', question: 'Q0: test' },
+      { path: 'list', kind: 'order', by: 'name', entries: ['one'], question: 'Q0: test' },
+      { path: 'creds', kind: 'elements', what: 'kind b', where: (e) => (e as Obj).kind === 'b', question: 'Q0: test' },
+    ];
+    const v = {
+      a: { k: { file: 'F', secretRef: 'r' } },
+      list: [{ name: 'z' }, { name: 'a' }],
+      creds: [{ kind: 'a' }, { kind: 'b' }],
+    };
+    expect(applyParityIgnores(v, 'one', ignores)).toEqual({
+      a: { k: { file: 'F' } },
+      list: [{ name: 'a' }, { name: 'z' }],
+      creds: [{ kind: 'a' }],
+    });
+    expect((applyParityIgnores(v, 'two', ignores) as typeof v).list).toEqual(v.list);
+    expect(v.a.k.secretRef).toBe('r');
   });
 });

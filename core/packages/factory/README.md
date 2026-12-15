@@ -67,15 +67,15 @@ off the legacy `@asf/spec`.
 ## Migration (WP2c)
 
 `src/migrate/convert.ts` is the pure legacy → OFS converter of `factory migrate` (§11.1 steps 3–5).
-It takes the parsed legacy `.factory/` documents and the raw host files (`service.yaml`, the Slack
-door's `slack.yaml`, setup's state keys) and returns the OFS tree as documents, the `host.yaml`
-document, the secret moves and notes. Every legacy host key has a §7.1 row; a key without one
-refuses the conversion. It writes no workers, stage files, blueprint or lock v2 yet (WP3–WP5).
-`secret-names.ts` derives the binding names; `parity.ts` holds `PARITY_IGNORED_PATHS` (empty) and
-the two legacy-side normalisations of §1.4.
+It takes the parsed legacy `.factory/` documents and the raw `service.yaml` (plus setup's state keys)
+and returns the OFS tree as documents, the `host.yaml` document (valid for WP6a's
+`HostConfigSchema`) and notes. Every legacy host key has a §7.1 row; a key without one refuses the
+conversion. It writes no blueprint, workers or lock v2 (`factory install`, WP4, WP5).
+`secret-names.ts` derives the binding names; `parity.ts` holds the two legacy-side normalisations
+of §1.4 and `PARITY_IGNORED_PATHS`, each line naming the owner question that would remove it.
 
 `test/corpus/<name>/` is the parity corpus (§14.1): a legacy tree, a fake `service.yaml` (and
-`slack.yaml`, setup state), and the goldens `expected-ofs/.factory/**`, `expected-host.yaml`,
-`expected-report.json` and `expected-diagnostics.json` (what today's OFS and profile layers say about
-the converted tree). `UPDATE_CORPUS=1` rewrites the goldens. `parity.test.ts` is skipped until
-WP2b's `fromOfs` exists.
+setup state), and the goldens `expected-ofs/.factory/**`, `expected-host.yaml`,
+`expected-report.json` and `expected-diagnostics.json`. `UPDATE_CORPUS=1` rewrites the goldens (run
+`biome check --write` after it). The parity suite is `core/e2e/src/ofs-parity.test.ts`: it needs the
+legacy side (`@asf/spec`, `@asf/service`), which this package never imports.

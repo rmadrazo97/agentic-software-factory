@@ -1,6 +1,5 @@
 {
   "removed": ["factory.yaml", "models.yaml", "policies/local.yaml"],
-  "secretMoves": [],
   "setupState": [],
-  "notes": []
+  "notes": ["service-secret registry entries: owner, rotatesOn and production are not kept (no home in host.yaml)"]
 }

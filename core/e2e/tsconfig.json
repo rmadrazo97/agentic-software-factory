@@ -17,6 +17,12 @@
       "path": "../packages/chat-team"
     },
     {
+      "path": "../packages/factory"
+    },
+    {
+      "path": "../packages/ofs"
+    },
+    {
       "path": "../packages/seams"
     },
     {

@@ -1,13 +1,69 @@
-// plan-ofs §1.4 item 2, §11.1 step 6 (WP2c): what the parity check may ignore, and the two
+// plan-ofs §1.4 item 2, §11.1 step 6 (WP2c): what the parity check sets aside, and the two
 // documented normalisations of the legacy side. Pure. Used by the parity tests now and by
 // `factory migrate` (WP6c) later.
 import { FIXED_SECRET_NAMES, hookSecretName, runCredentialSecretName, serviceSecretName } from './secret-names.js';
 
 /**
- * JSON paths (dotted, `*` for any key or index) the parity comparison ignores. It starts empty
- * (§1.4): both sides load at the fake commit `'c'.repeat(40)`. Adding a path is an owner decision.
+ * One difference the parity check sets aside (§1.4 item 2), each tied to the owner question that
+ * would remove it. Applied to both sides before they are compared:
+ * - `value`: the value at `path` is removed;
+ * - `order`: the array at `path` is sorted by its elements' `by` key (the values are still compared);
+ * - `elements`: the array elements at `path` that `where` matches are removed.
+ * `entries`: only these corpus entries (absent: every entry). `path` is dotted; `*` matches one segment.
  */
-export const PARITY_IGNORED_PATHS: readonly string[] = Object.freeze([]);
+export type ParityIgnore = {
+  readonly path: string;
+  readonly question: string;
+  readonly entries?: readonly string[];
+} & (
+  | { readonly kind: 'value' }
+  | { readonly kind: 'order'; readonly by: string }
+  | { readonly kind: 'elements'; readonly what: string; readonly where: (element: unknown) => boolean }
+);
+
+const isServiceSecretEntry = (e: unknown): boolean => isObj(e) && e.kind !== undefined && e.kind !== 'run';
+
+/**
+ * The differences parity sets aside today. §1.4 starts this list empty; each line here is a place
+ * where the merged WP2b/WP6a code and the plan leave no way to keep a legacy value, and it names
+ * the owner question in the WP2c PR (§16) that would remove it. Adding a line is an owner decision.
+ */
+export const PARITY_IGNORED_PATHS: readonly ParityIgnore[] = Object.freeze([
+  {
+    path: 'service.deploy.credentials',
+    kind: 'elements',
+    what: 'service-secret registry entries (kind other than run)',
+    where: isServiceSecretEntry,
+    question:
+      "Q2: row 18 makes a service secret a host binding only; WP6a's binding keeps file, use and clientId, so the entry's name, kind, owner, rotatesOn and production have no home",
+  },
+  {
+    path: 'service.deploy.modelKey.secretRef',
+    kind: 'value',
+    question:
+      'Q2: a WP6a binding names exactly one of file, env and secretRef; the legacy key has a file and a secretRef',
+  },
+  {
+    path: 'service.deploy.openrouterKey.secretRef',
+    kind: 'value',
+    question:
+      'Q2: a WP6a binding names exactly one of file, env and secretRef; the legacy key has a file and a secretRef',
+  },
+  {
+    path: 'service.deploy.ask',
+    kind: 'value',
+    entries: ['security-scan', 'order-lost'],
+    question:
+      'Q4: legacy ask: false switches Ask off; the migrated ask automation is disabled, and WP2b codeSettingsFromOfs then leaves ask absent, which the service reads as on (a behaviour change, not only a shape one)',
+  },
+  {
+    path: 'service.deploy.hooks.sources',
+    kind: 'order',
+    by: 'name',
+    entries: ['order-lost'],
+    question: 'Q7: one webhooks/<name>.yaml per source, so the legacy order of hooks.sources is not kept',
+  },
+]);
 
 /** The fake commit both sides of a parity check load at (§1.4). */
 export const PARITY_COMMIT = 'c'.repeat(40);
@@ -20,7 +76,8 @@ const isObj = (v: unknown): v is Obj => v !== null && typeof v === 'object' && !
  * object `loadServiceConfig` returns) before it is compared:
  * 1. `spikeS3.mcpAuthMode` is folded into `oauth.mode` (§7.1 row 34): `oauth.mode` keeps its value,
  *    else takes `mcpAuthMode`; the key leaves `spikeS3` (and an emptied `spikeS3` goes).
- * 2. Secret file paths are replaced by their binding names (§11.1 step 4).
+ * 2. Secret file paths are replaced by their binding names (§11.1 step 4), and so is the registry
+ *    name a hook source gives as its `secret` (the webhook names the binding, §6.6).
  * Returns a new object; the input is not changed.
  */
 export function normaliseLegacyServiceConfig(config: unknown): unknown {
@@ -47,7 +104,8 @@ export function secretPathsToBindingNames(config: unknown): unknown {
   if (isObj(c.githubApp) && typeof c.githubApp.privateKeyPath === 'string') {
     c.githubApp.privateKeyPath = FIXED_SECRET_NAMES.githubAppPrivateKey.name;
   }
-  for (const key of ['apiTokenPath', 'slackApiTokenPath', 'slackTeamApiTokenPath', 'consoleApiTokenPath'] as const) {
+  // consoleApiTokenPath stays a host key with its path (WP6a: no door use names it).
+  for (const key of ['apiTokenPath', 'slackApiTokenPath', 'slackTeamApiTokenPath'] as const) {
     if (typeof c[key] === 'string') c[key] = FIXED_SECRET_NAMES[key].name;
   }
   const d = c.deploy;
@@ -57,15 +115,7 @@ export function secretPathsToBindingNames(config: unknown): unknown {
     if (isObj(d.sandbox) && typeof d.sandbox.apiKeyPath === 'string') {
       d.sandbox.apiKeyPath = FIXED_SECRET_NAMES.e2bApiKey.name;
     }
-    if (isObj(d.pages)) {
-      for (const [side, fixed] of [
-        ['ours', FIXED_SECRET_NAMES.pagesOurs],
-        ['client', FIXED_SECRET_NAMES.pagesClient],
-      ] as const) {
-        const p = d.pages[side];
-        if (isObj(p) && typeof p.file === 'string') p.file = fixed.name;
-      }
-    }
+    // pages keep their token file paths in code (row 20 as WP6a landed it): nothing to replace.
     const sources = isObj(d.hooks) && Array.isArray(d.hooks.sources) ? (d.hooks.sources as Obj[]) : [];
     const sourceOf = new Map(sources.map((s) => [String(s.secret), String(s.name)]));
     if (Array.isArray(d.credentials)) {
@@ -76,28 +126,61 @@ export function secretPathsToBindingNames(config: unknown): unknown {
         else e.file = serviceSecretName(name);
       }
     }
+    // A hook source names its secret by the binding (`webhooks/<name>.yaml secretName`, §6.6).
+    for (const src of sources) {
+      if (typeof src.secret === 'string') src.secret = hookSecretName(String(src.name));
+    }
   }
   return c;
 }
 
-/** True when `path` (dotted) matches an entry of `PARITY_IGNORED_PATHS` (`*` matches one segment). */
-export function parityIgnored(path: string, ignored: readonly string[] = PARITY_IGNORED_PATHS): boolean {
-  const segs = path.split('.');
-  return ignored.some((p) => {
-    const ps = p.split('.');
-    return ps.length === segs.length && ps.every((s, i) => s === '*' || s === segs[i]);
-  });
+function segmentsMatch(pattern: readonly string[], path: readonly string[]): boolean {
+  return pattern.length === path.length && pattern.every((s, i) => s === '*' || s === path[i]);
+}
+
+/** `value` with every ignore that applies to `entry` done (a copy; the input is not changed). */
+export function applyParityIgnores(
+  value: unknown,
+  entry: string,
+  ignores: readonly ParityIgnore[] = PARITY_IGNORED_PATHS,
+): unknown {
+  const root = structuredClone(value);
+  for (const ig of ignores) {
+    if (ig.entries && !ig.entries.includes(entry)) continue;
+    const pattern = ig.path.split('.');
+    const visit = (node: unknown, at: string[], parent: Obj | unknown[] | null, key: string | number | null) => {
+      if (segmentsMatch(pattern, at)) {
+        if (ig.kind === 'value') {
+          if (Array.isArray(parent)) parent.splice(Number(key), 1);
+          else if (parent && key !== null) delete (parent as Obj)[String(key)];
+        } else if (Array.isArray(node)) {
+          if (ig.kind === 'elements') {
+            const kept = node.filter((e) => !ig.where(e));
+            node.splice(0, node.length, ...kept);
+          } else {
+            const by = (e: unknown) => String(isObj(e) ? e[ig.by] : e);
+            node.sort((a, b) => (by(a) < by(b) ? -1 : by(a) > by(b) ? 1 : 0));
+          }
+        }
+        return;
+      }
+      if (at.length >= pattern.length) return;
+      if (Array.isArray(node)) {
+        for (let i = node.length - 1; i >= 0; i--) visit(node[i], [...at, String(i)], node, i);
+      } else if (isObj(node)) for (const [k, v] of Object.entries(node)) visit(v, [...at, k], node, k);
+    };
+    visit(root, [], null, null);
+  }
+  return root;
 }
 
 /**
- * The dotted paths where `a` and `b` differ (deep, order-sensitive for arrays), minus the ignored
- * ones. Empty means parity holds. Values are never returned, so a report can show secret-bearing
- * paths safely.
+ * The dotted paths where `a` and `b` differ (deep, order-sensitive for arrays). Empty means parity
+ * holds. Values are never returned, so a report can show secret-bearing paths safely.
  */
-export function parityDiff(a: unknown, b: unknown, ignored: readonly string[] = PARITY_IGNORED_PATHS): string[] {
+export function parityDiff(a: unknown, b: unknown): string[] {
   const out: string[] = [];
   const walk = (x: unknown, y: unknown, path: string): void => {
-    if (path !== '' && parityIgnored(path, ignored)) return;
     if (Array.isArray(x) && Array.isArray(y)) {
       if (x.length !== y.length) out.push(`${path}(length)`);
       for (let i = 0; i < Math.min(x.length, y.length); i++) walk(x[i], y[i], path ? `${path}.${i}` : String(i));
@@ -108,7 +191,7 @@ export function parityDiff(a: unknown, b: unknown, ignored: readonly string[] = 
       for (const k of [...keys].sort()) {
         const p = path ? `${path}.${k}` : k;
         if (!Object.hasOwn(x, k) || !Object.hasOwn(y, k)) {
-          if (!parityIgnored(p, ignored)) out.push(p);
+          out.push(p);
           continue;
         }
         walk(x[k], y[k], p);

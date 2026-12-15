@@ -15,8 +15,6 @@ vm:
   sshTarget: asf-ctl@lima-asf
   sshKeyPath: /home/fake/.config/asf/vm-key
   sshConfigPath: /home/fake/.config/asf/ssh-config
-proxy: null
-sandbox: null
 trust:
   modelUpstreams:
     - vendor
@@ -30,4 +28,3 @@ secrets:
   OPENROUTER_API_KEY:
     file: /home/fake/.config/asf/keys/openrouter
     use: model
-    secretRef: openrouter-key
