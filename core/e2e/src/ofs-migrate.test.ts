@@ -10,7 +10,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HostConfigSchema, LOCAL_FILES, type Repo } from '@asf/api';
+import { HostConfigSchema, LEGACY_DEPLOY_KEYS, LOCAL_FILES, type Repo } from '@asf/api';
 import { type CliDeps, main, makeGit, realDeps } from '@asf/cli';
 import { normaliseForParity } from '@asf/factory';
 import { FAKE_CLAUDE_EDIT_FILE, FakeForge } from '@asf/seams/fakes';
@@ -270,6 +270,33 @@ describe('ofs-migrate: the parity-failure report (§11.1 step 6)', () => {
   }, 120_000);
 });
 
+describe('ofs-migrate: the parity-failure report through a seam', () => {
+  it('a merged config that differs in one value is refused with its path, and nothing but the report is written', async () => {
+    const p = await place('local-default');
+    const legacyTree = tree(join(control, '.factory'));
+    const d = deps();
+    const real = await d.loadServiceConfigApi?.();
+    if (!real) throw new Error('no service config api');
+    const skewed: CliDeps = {
+      ...d,
+      loadServiceConfigApi: async () => ({
+        ...real,
+        mergeHostConfig: (h, a, hm) => ({ ...(real.mergeHostConfig(h, a, hm) as object), dailyRunCap: 999 }),
+      }),
+    };
+    expect(
+      await main(['migrate', '--control-repo', p.controlRepo, '--host', p.hostPath, '--write'], skewed),
+      printed(),
+    ).toBe(1);
+    expect(out).toEqual(['parity: service.dailyRunCap differs']);
+    expect(tree(join(control, '.factory'))).toEqual(legacyTree);
+    expect(tree(cfg).has('host.yaml')).toBe(false);
+    const report = readFileSync(join(control, 'migrate-report.md'), 'utf8');
+    expect(report).toContain('- `service.dailyRunCap`');
+    expect(report).not.toMatch(/999|500/);
+  }, 120_000);
+});
+
 describe('ofs-migrate: S19 (a planted secret is refused, and its value is never printed or written)', () => {
   // Built at run time, so no secret-shaped literal is in the repo.
   const TOKEN = `ghp_${'Zq7'.repeat(12)}`;
@@ -369,6 +396,30 @@ describe('ofs-migrate: S19 (a planted secret is refused, and its value is never 
       expect(tree(control).has('migrate-report.md')).toBe(false);
     }
   }
+
+  it('the deploy rows are every legacy deploy key (a new key cannot skip S19)', () => {
+    expect([...DEPLOY_ROWS].sort()).toEqual([...LEGACY_DEPLOY_KEYS].sort());
+  });
+
+  it('a token the line scan cannot see (a YAML escape) is caught in the value moving into code', async () => {
+    const p = await place('local-default');
+    const models = join(control, '.factory', 'models.yaml');
+    // In the file the token is split by an escape; parsed, `\x41` is `A` and the value is a forge token.
+    const escaped = `ghp_\\x41${'Zq7'.repeat(12)}`;
+    const parsedToken = `ghp_A${'Zq7'.repeat(12)}`;
+    await writeFile(models, `provider: anthropic\nplan: seat\ntiers: { tier/standard: "${escaped}" }\n`);
+    expect(readFileSync(models, 'utf8')).not.toContain(parsedToken);
+    for (const flags of [[], ['--write']]) {
+      out.length = 0;
+      err.length = 0;
+      expect(await migrate(p, ...flags), printed()).toBe(1);
+      expect(err.join('\n')).toMatch(/a value moving into code is a secret \(S19\)/);
+      expect(out.join('\n')).toContain('.factory/factory.yaml x-asf.models.tiers.tier/standard secret-in-tree');
+      expect(printed()).not.toContain(parsedToken);
+      expect(leaks(parsedToken, models)).toEqual([]);
+      expect(tree(cfg).has('host.yaml')).toBe(false);
+    }
+  }, 60_000);
 
   it.each(SERVICE_ROWS.map((k) => [k]))(
     'service.yaml %s',
